@@ -25,15 +25,12 @@ namespace Durin
 			return Texture;
 		}
 
-		auto CreateShadowArrayTexture(
+		auto CreateShadowDepthTexture(
 			FRHICommandListImmediate& CommandList,
 			const char* DebugName) -> FTextureRHIRef
 		{
 			FRHITextureCreateDesc Desc =
-				FRHITextureCreateDesc::Create2DArray(DebugName)
-					.SetExtent(1)
-					.SetArraySize(3)
-					.SetFormat(EPixelFormat::D32)
+				FRHITextureCreateDesc::Create2D(DebugName, 1, 1, EPixelFormat::D32)
 					.SetFlags(ETextureCreateFlags::ShaderResource);
 			FTextureRHIRef Texture =
 				GDynamicRHI->RHICreateTexture(CommandList, Desc);
@@ -65,7 +62,7 @@ namespace Durin
 		FlatNormal = Solid2D("DefaultFlatNormal", EPixelFormat::RGBA32_FLOAT, std::array{0.5f, 0.5f, 1.0f, 1.0f});
 		BlackCube = SolidCube("DefaultBlackCube", BlackColor);
 		WhiteCube = SolidCube("DefaultWhiteCube", WhiteColor);
-		ShadowArray = CreateShadowArrayTexture(CommandList, "DefaultShadowArray");
+		ShadowDepth = CreateShadowDepthTexture(CommandList, "DefaultShadowDepth");
 	}
 
 	auto FDefaultTextureResources::Get_RenderThread(
@@ -88,10 +85,10 @@ namespace Durin
 			: Texture == EDefaultTexture::Black ? BlackCube.GetReference() : nullptr;
 	}
 
-	auto FDefaultTextureResources::GetArray_RenderThread() const -> FRHITexture*
+	auto FDefaultTextureResources::GetShadowDepth_RenderThread() const -> FRHITexture*
 	{
 		check(IsInRenderingThread());
-		return ShadowArray.GetReference();
+		return ShadowDepth.GetReference();
 	}
 
 	auto FDefaultTextureResources::ReleaseResources_RenderThread() -> void
@@ -102,7 +99,7 @@ namespace Durin
 		FlatNormal = nullptr;
 		BlackCube = nullptr;
 		WhiteCube = nullptr;
-		ShadowArray = nullptr;
+		ShadowDepth = nullptr;
 	}
 
 	auto SetActiveDefaultTextureResources(
@@ -145,9 +142,4 @@ namespace Durin
 		return GetDefaultTextureResources().GetCube_RenderThread();
 	}
 
-	auto GetDefaultArrayTexture_RenderThread() -> FRHITexture*
-	{
-		check(IsInRenderingThread());
-		return GetDefaultTextureResources().GetArray_RenderThread();
-	}
 } // namespace Durin

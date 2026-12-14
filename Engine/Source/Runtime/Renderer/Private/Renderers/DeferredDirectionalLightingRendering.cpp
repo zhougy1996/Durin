@@ -17,9 +17,9 @@ namespace Durin
 	auto CreateDeferredShadowParameters(FRDGBuilder& Graph, FRDGTextureRef Texture, FRHISampler* Sampler) -> FDeferredShadowParameters
 	{
 		const auto Desc = Graph.GetTextureDesc(Texture);
-		if (!Desc) return {};
+		if (!Desc || Desc->Dimension != ETextureDimension::Texture2D) return {};
 		return {
-			.DirectionalShadowTexture = Graph.CreateSRV(Texture, {ERHITextureAspect::Depth, 0, Desc->NumMips, 0, Desc->ArraySize}),
+			.DirectionalShadowTexture = Graph.CreateSRV(Texture, {ERHITextureAspect::Depth, 0, 1, 0, 1}),
 			.DirectionalShadowSampler = Sampler};
 	}
 

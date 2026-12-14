@@ -691,20 +691,16 @@ namespace Durin
 			}
 			const auto Shadow = std::ranges::find(Capture.Resources, "Scene.DirectionalShadow", &FRDGResourceCapture::Name);
 			ASSERT_NE(Shadow, Capture.Resources.end());
-			for (uint16 Layer = 0; Layer < 3; ++Layer)
-			{
-				EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
-					return Transition.ResourceId == Shadow->ResourceId
-						&& Transition.bDiscardContents && !Transition.bFinal
-						&& Transition.TextureRange.FirstArrayLayer == Layer
-						&& Transition.TextureRange.NumArrayLayers == 1;
-				}), 1) << "shadow layer=" << Layer << " capture=" << Index;
-				EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
-					return Transition.ResourceId == Shadow->ResourceId
-						&& Transition.Before == ERHIAccess::DepthStencilReadWrite && Transition.After == ERHIAccess::GraphicsShaderRead
-						&& Transition.TextureRange.FirstArrayLayer == Layer && Transition.TextureRange.NumArrayLayers == 1;
-				}), 1) << "shadow read layer=" << Layer << " capture=" << Index;
-			}
+			ASSERT_EQ(Shadow->TextureArraySize, 1u);
+			const FRHITextureSubresourceRange AtlasRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
+			EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
+				return Transition.ResourceId == Shadow->ResourceId && Transition.TextureRange == AtlasRange
+					&& Transition.bDiscardContents && !Transition.bFinal;
+			}), 1) << "shadow atlas clear capture=" << Index;
+			EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
+				return Transition.ResourceId == Shadow->ResourceId && Transition.TextureRange == AtlasRange
+					&& Transition.Before == ERHIAccess::DepthStencilReadWrite && Transition.After == ERHIAccess::GraphicsShaderRead;
+			}), 1) << "shadow atlas read capture=" << Index;
 			// Frame-local backing has no external final-state consumer.
 			for (const auto& Transition : Capture.Transitions)
 				if (Transition.bFinal)

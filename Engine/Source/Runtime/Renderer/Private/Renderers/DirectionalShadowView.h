@@ -4,7 +4,6 @@
 
 #include "RendererAPI.h"
 
-#include "Math/Box.h"
 #include "Rendering/LightSceneProxy.h"
 #include "Rendering/LightComponentId.h"
 #include "SceneView.h"
@@ -14,13 +13,7 @@ namespace Durin
 	class FPrimitiveSceneInfo;
 	struct FRHISamplerDesc;
 	class FScene;
-	inline constexpr uint32 DirectionalShadowResolution = FSceneViewDirectionalShadowSettings::DefaultResolution;
 	inline constexpr uint32 DirectionalShadowCascadeCount = 3;
-	inline constexpr uint64 DirectionalShadowLogicalBytes =
-		static_cast<uint64>(DirectionalShadowResolution)
-		* DirectionalShadowResolution * sizeof(float)
-		* DirectionalShadowCascadeCount;
-	inline constexpr double DirectionalShadowDistance = FSceneViewDirectionalShadowSettings::DefaultMaxDistance;
 	inline constexpr double DirectionalShadowCasterExtrusion = 256.0;
 	inline constexpr double DirectionalShadowSplitLambda = 0.65;
 	inline constexpr double DirectionalShadowTransitionFraction = 0.10;
@@ -65,16 +58,12 @@ namespace Durin
 	};
 
 	// Owns one independently fitted receiver slice and its caster-view contract.
-	struct FPreparedDirectionalShadowCascade
+	struct FProjectedShadowInfo
 	{
 		bool bEnabled = false;
-		uint32 Layer = 0;
 		double NearDepth = 0.0;
 		double FarDepth = 0.0;
 		double TransitionStartDepth = 0.0;
-		FMatrix LightViewMatrix{1.0};
-		FMatrix LightProjectionMatrix{1.0};
-		FMatrix LightViewProjectionMatrix{1.0};
 		FMatrix WorldToShadowMatrix{1.0};
 		FDirectionalShadowVolume CasterVolume;
 		std::array<FVector3, 8> ReceiverCorners{};
@@ -92,14 +81,20 @@ namespace Durin
 		EDirectionalShadowCandidate Candidate =
 			EDirectionalShadowCandidate::SingleMap;
 		uint32 CascadeCount = 0;
-		uint32 Resolution = DirectionalShadowResolution;
+		uint32 Resolution = FSceneViewDirectionalShadowSettings::DefaultResolution;
 		std::array<double, DirectionalShadowCascadeCount + 1> SplitDepths{};
 		FVector4 ViewDepthTransform{0.0};
 		FVector3 LightDirection{0.0, 0.0, -1.0};
 		EDirectionalShadowDiagnosticMode DiagnosticMode =
 			EDirectionalShadowDiagnosticMode::Lit;
-		std::array<FPreparedDirectionalShadowCascade,
+		std::array<FProjectedShadowInfo,
 			DirectionalShadowCascadeCount> Cascades{};
+
+		auto GetProjections() const -> std::span<const FProjectedShadowInfo>
+		{
+			check(CascadeCount <= Cascades.size());
+			return std::span(Cascades).first(CascadeCount);
+		}
 	};
 
 	struct FDirectionalShadowCasterCandidates
@@ -134,36 +129,19 @@ namespace Durin
 		size_t MembershipPopcount = 0;
 	};
 
-	enum class EDirectionalShadowBoundsClassification : uint8
-	{
-		InsideOrIntersecting,
-		Outside,
-		InvalidBoundsFallback,
-	};
-
 	RENDERER_API auto TryPrepareDirectionalShadowView(
 		const FSceneView& View,
 		FLightComponentId LightId,
 		const FDirectionalLightSceneData& Light,
-		FPreparedDirectionalShadowView& OutShadow) -> bool;
-
-	RENDERER_API auto ClassifyDirectionalShadowCasterBounds(
-		const FPreparedDirectionalShadowCascade& Cascade,
-		const FBox& WorldBounds) -> EDirectionalShadowBoundsClassification;
+		FPreparedDirectionalShadowView& OutShadow,
+		uint32 MaxResolution = FSceneViewDirectionalShadowSettings::MaximumResolution) -> bool;
 
 	// Classifies authoritative scene primitives against every enabled cascade in
 	// one traversal. Returned references remain valid only for the scene snapshot.
 	RENDERER_API auto PrepareDirectionalShadowCasterTable(
 		const FScene& Scene,
-		const FPreparedDirectionalShadowView& Shadow,
+		std::span<const FProjectedShadowInfo> Projections,
 		bool bDisableCulling = false) -> FDirectionalShadowCasterTable;
-
-	RENDERER_API auto SelectDirectionalShadowCascade(
-		const FPreparedDirectionalShadowView& Shadow,
-		double ReceiverDepth,
-		uint32& OutCascade,
-		uint32& OutNearCascade,
-		double& OutTransitionWeight) -> bool;
 
 	RENDERER_API auto MakeDirectionalShadowSamplerDesc() -> FRHISamplerDesc;
 	RENDERER_API auto PrepareDirectionalShadowFilter(

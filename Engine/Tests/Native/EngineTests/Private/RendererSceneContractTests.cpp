@@ -1975,14 +1975,14 @@ TEST(FRendererSceneContractTests, DirectionalShadowCandidatesStartFromSceneAndKe
 	));
 	EXPECT_EQ(Shadow.Cascades[0].CasterView.GetFeatureLevel(), View.GetFeatureLevel());
 	const Durin::FDirectionalShadowCasterTable Table =
-		Durin::PrepareDirectionalShadowCasterTable(Scene, Shadow);
+		Durin::PrepareDirectionalShadowCasterTable(Scene, Shadow.GetProjections());
 	const Durin::FDirectionalShadowCasterCandidates& Casters = Table.Cascades[0];
 	ASSERT_EQ(Casters.SceneInfos.size(), 2u);
 	EXPECT_EQ(Casters.SceneInfos[0]->GetId().Value, 1u);
 	EXPECT_EQ(Casters.SceneInfos[1]->GetId().Value, 2u);
 	EXPECT_EQ(Casters.Culled, 1u);
 	const Durin::FDirectionalShadowCasterTable ComparisonTable =
-		Durin::PrepareDirectionalShadowCasterTable(Scene, Shadow, true);
+		Durin::PrepareDirectionalShadowCasterTable(Scene, Shadow.GetProjections(), true);
 	const Durin::FDirectionalShadowCasterCandidates& Comparison =
 		ComparisonTable.Cascades[0];
 	EXPECT_EQ(Comparison.SceneInfos.size(), 3u);
@@ -2028,7 +2028,7 @@ TEST(FRendererSceneContractTests, DirectionalShadowCasterTableBuildsZeroThroughA
 		Cascade.CasterVolume.Maximum = {Extent, Extent, Extent};
 	}
 	const Durin::FDirectionalShadowCasterTable Table =
-		Durin::PrepareDirectionalShadowCasterTable(Scene, Shadow);
+		Durin::PrepareDirectionalShadowCasterTable(Scene, Shadow.GetProjections());
 	ASSERT_EQ(Table.Records.size(), 4u);
 	std::array<uint8, 4> Masks{};
 	for (const Durin::FDirectionalShadowCasterRecord& Record : Table.Records)
@@ -2130,6 +2130,22 @@ TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	EXPECT_EQ(Visibility.Counts.HiddenPrimitives, 1u);
 	EXPECT_EQ(Visibility.Counts.FrustumCulledPrimitives, 1u);
 	EXPECT_EQ(Visibility.Counts.InvalidBoundsFallbacks, 1u);
+
+	Durin::FProjectedShadowInfo Projection;
+	Projection.bEnabled = true;
+	Projection.CasterVolume.Right = {1, 0, 0};
+	Projection.CasterVolume.Up = {0, 1, 0};
+	Projection.CasterVolume.Forward = {0, 0, 1};
+	Projection.CasterVolume.Minimum = {-4, -4, -4};
+	Projection.CasterVolume.Maximum = {4, 4, 4};
+	const auto Table = Durin::PrepareDirectionalShadowCasterTable(Scene, std::span(&Projection, 1));
+	const auto& Casters = Table.Cascades[0];
+	ASSERT_EQ(Casters.SceneInfos.size(), 2u);
+	EXPECT_EQ(Casters.SceneInfos[0]->GetId().Value, 1u);
+	EXPECT_EQ(Casters.SceneInfos[1]->GetId().Value, 4u);
+	EXPECT_EQ(Casters.InvalidBoundsFallbacks, 1u);
+	EXPECT_EQ(Casters.Culled, 1u);
+
 	EXPECT_EQ(Visibility.Counts.InvalidViewFallbacks, 0u);
 	EXPECT_EQ(Visibility.SceneInfos.size(), 2u);
 	const auto CandidateCapacity = Visibility.SceneInfos.capacity();

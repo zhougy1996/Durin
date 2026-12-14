@@ -92,7 +92,7 @@ namespace Durin
 		Shared.Environment = CreateDeferredEnvironmentParameters(Graph,
 			ImportSceneEnvironment(Graph, Meshes.Environment.get(), Resources.DefaultTextures));
 		// Mesh and fullscreen shaders use different fallback samplers for the same shadow SRV.
-		Shared.FallbackShadow = CreateDeferredShadowParameters(Graph, Shared.DefaultShadowArray, nullptr);
+		Shared.FallbackShadow = CreateDeferredShadowParameters(Graph, Shared.DefaultShadowDepth, nullptr);
 		if (bMeshLighting)
 			Shared.BasePassUniformBuffer = CreateBasePassUniformBuffer(Graph, View, Resources.SurfaceMaterials.GetFallbackSampler_RenderThread());
 		if (bFullscreenLighting)

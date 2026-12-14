@@ -11,6 +11,7 @@
 namespace Durin
 {
 	struct FPreparedDirectionalShadowView;
+	struct FDirectionalShadowMapLayout;
 	struct FSceneView;
 	struct FViewInfo;
 
@@ -32,8 +33,8 @@ namespace Durin
 		FMatrix4f WorldToShadow{1.0f};
 		// xy = texel world size, z = normalized comparison bias, w = normal world offset.
 		FVector4f TexelBias{0.0f};
-		// xyz = raster terms, w = normalized raster separation.
-		FVector4f RasterBias{0.0f};
+		// xy = atlas origin in texels, z = tile size, w = normalized raster separation.
+		FVector4f MapInfo{0.0f};
 		// xy = texture texel step, z = quality identity, w = footprint radius.
 		FVector4f Filter{0.0f};
 		// xy = minimum valid UV, zw = maximum valid UV.
@@ -70,7 +71,7 @@ namespace Durin
 	static_assert(sizeof(FForwardLocalLightUniform) == 64);
 	static_assert(sizeof(FForwardDirectionalShadowCascadeUniform) == 128);
 	static_assert(offsetof(FForwardDirectionalShadowCascadeUniform, TexelBias) == 64);
-	static_assert(offsetof(FForwardDirectionalShadowCascadeUniform, RasterBias) == 80);
+	static_assert(offsetof(FForwardDirectionalShadowCascadeUniform, MapInfo) == 80);
 	static_assert(offsetof(FForwardDirectionalShadowCascadeUniform, Filter) == 96);
 	static_assert(offsetof(FForwardDirectionalShadowCascadeUniform, ValidRegion) == 112);
 	static_assert(sizeof(FForwardDirectionalShadowUniform) == 448);
@@ -99,7 +100,12 @@ namespace Durin
 
 	RENDERER_API auto BuildViewLightingUniform(
 		const FDirectionalLightSceneProxy* MainDirectionalLight,
+		const FSceneView& View) -> FViewLightingUniform;
+
+	RENDERER_API auto BuildViewLightingUniform(
+		const FDirectionalLightSceneProxy* MainDirectionalLight,
 		const FSceneView& View,
-		const FPreparedDirectionalShadowView* Shadow = nullptr)
+		const FPreparedDirectionalShadowView& Shadow,
+		const FDirectionalShadowMapLayout& Layout)
 		-> FViewLightingUniform;
 }

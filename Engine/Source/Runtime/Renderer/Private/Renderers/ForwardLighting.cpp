@@ -14,6 +14,7 @@
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Profiling/Profiling.h"
 #include "Renderers/DirectionalShadowView.h"
+#include "Renderers/ShadowMapLayout.h"
 
 #include "Math/Operations.h"
 #include "Scene.h"
@@ -39,30 +40,39 @@ namespace Durin
 
 	auto BuildViewLightingUniform(
 		const FDirectionalLightSceneProxy* MainDirectionalLight,
-		const FSceneView& View,
-		const FPreparedDirectionalShadowView* Shadow) -> FViewLightingUniform
+		const FSceneView&) -> FViewLightingUniform
 	{
 		FViewLightingUniform Result;
 		Result.ViewPosition = FVector4f(0.0f);
 		Result.HasDirectionalLight = MainDirectionalLight != nullptr;
 		if (MainDirectionalLight) Result.Directional = PackDirectionalLight(*MainDirectionalLight);
-		if (Shadow != nullptr && Shadow->bEnabled
+		return Result;
+	}
+
+	auto BuildViewLightingUniform(
+		const FDirectionalLightSceneProxy* MainDirectionalLight,
+		const FSceneView& View,
+		const FPreparedDirectionalShadowView& Shadow,
+		const FDirectionalShadowMapLayout& Layout) -> FViewLightingUniform
+	{
+		auto Result = BuildViewLightingUniform(MainDirectionalLight, View);
+		if (Shadow.bEnabled && Layout.IsValidFor(Shadow)
 			&& MainDirectionalLight
-			&& Shadow->LightId == MainDirectionalLight->GetDesc().Id)
+			&& Shadow.LightId == MainDirectionalLight->GetDesc().Id)
 		{
 			Result.DirectionalShadow.Control = {
-				1.0f, static_cast<float>(Shadow->DiagnosticMode),
-				static_cast<float>(Shadow->CascadeCount),
-				static_cast<float>(Shadow->Candidate)};
+				1.0f, static_cast<float>(Shadow.DiagnosticMode),
+				static_cast<float>(Shadow.CascadeCount),
+				static_cast<float>(Shadow.Candidate)};
 			Result.DirectionalShadow.ViewDepthTransform = FVector4f(
-				FVector4(FVector3(Shadow->ViewDepthTransform),
-					Shadow->ViewDepthTransform.w + Math::Dot(FVector3(Shadow->ViewDepthTransform), View.ViewLocation)));
+				FVector4(FVector3(Shadow.ViewDepthTransform),
+					Shadow.ViewDepthTransform.w + Math::Dot(FVector3(Shadow.ViewDepthTransform), View.ViewLocation)));
 			Result.DirectionalShadow.SplitDepths = {
-				static_cast<float>(Shadow->SplitDepths[0]),
-				static_cast<float>(Shadow->SplitDepths[1]),
-				static_cast<float>(Shadow->SplitDepths[2]),
-				static_cast<float>(Shadow->SplitDepths[3])};
-			if (Shadow->CascadeCount == 1)
+				static_cast<float>(Shadow.SplitDepths[0]),
+				static_cast<float>(Shadow.SplitDepths[1]),
+				static_cast<float>(Shadow.SplitDepths[2]),
+				static_cast<float>(Shadow.SplitDepths[3])};
+			if (Shadow.CascadeCount == 1)
 			{
 				Result.DirectionalShadow.SplitDepths.z =
 					Result.DirectionalShadow.SplitDepths.y;
@@ -70,17 +80,23 @@ namespace Durin
 					Result.DirectionalShadow.SplitDepths.y;
 			}
 			Result.DirectionalShadow.LightTransition = {
-				static_cast<float>(Shadow->LightDirection.x),
-				static_cast<float>(Shadow->LightDirection.y),
-				static_cast<float>(Shadow->LightDirection.z),
+				static_cast<float>(Shadow.LightDirection.x),
+				static_cast<float>(Shadow.LightDirection.y),
+				static_cast<float>(Shadow.LightDirection.z),
 				static_cast<float>(DirectionalShadowTransitionFraction)};
 			for (uint32 CascadeIndex = 0;
-				CascadeIndex < Shadow->CascadeCount; ++CascadeIndex)
+				CascadeIndex < Shadow.CascadeCount; ++CascadeIndex)
 			{
-				const auto& Cascade = Shadow->Cascades[CascadeIndex];
+				const auto& Cascade = Shadow.Cascades[CascadeIndex];
 				auto& Packed = Result.DirectionalShadow.Cascades[CascadeIndex];
-				const FMatrix TranslatedWorldToShadow = Cascade.WorldToShadowMatrix
-					* Math::TranslationMatrix(View.ViewLocation);
+				const auto& Rect = Layout.Regions[CascadeIndex];
+				FMatrix LocalToMap(1.0);
+				LocalToMap[0][0] = static_cast<double>(Rect.Width) / Layout.Width;
+				LocalToMap[1][1] = static_cast<double>(Rect.Height) / Layout.Height;
+				LocalToMap[3][0] = static_cast<double>(Rect.X) / Layout.Width;
+				LocalToMap[3][1] = static_cast<double>(Rect.Y) / Layout.Height;
+				const FMatrix TranslatedWorldToShadow = LocalToMap
+					* (Cascade.WorldToShadowMatrix * Math::TranslationMatrix(View.ViewLocation));
 				for (uint32 Column = 0; Column < 4; ++Column)
 					for (uint32 Row = 0; Row < 4; ++Row)
 						Packed.WorldToShadow[Column][Row] = static_cast<float>(
@@ -89,21 +105,19 @@ namespace Durin
 					static_cast<float>(Cascade.TexelWorldSize.x),
 					static_cast<float>(Cascade.TexelWorldSize.y),
 					Cascade.Bias.ComparisonDepth, Cascade.Bias.NormalWorld};
-				Packed.RasterBias = {
-					Cascade.Bias.RasterConstant, Cascade.Bias.RasterSlope,
-					Cascade.Bias.RasterClamp,
+				const float StepX = 1.0f / static_cast<float>(Layout.Width);
+				const float StepY = 1.0f / static_cast<float>(Layout.Height);
+				const float Guard = Shadow.Candidate == EDirectionalShadowCandidate::ThreeCascades
+					? static_cast<float>(Cascade.Filter.GuardTexels) : 0.0f;
+				Packed.MapInfo = {static_cast<float>(Rect.X), static_cast<float>(Rect.Y), static_cast<float>(Rect.Width),
 					Cascade.Bias.NormalizedRasterSeparation};
-				Packed.Filter = {
-					1.0f / static_cast<float>(Shadow->Resolution),
-					1.0f / static_cast<float>(Shadow->Resolution),
-					static_cast<float>(Cascade.Filter.Quality),
+				Packed.Filter = {StepX, StepY, static_cast<float>(Cascade.Filter.Quality),
 					Cascade.Filter.FootprintRadiusTexels};
-				const float Guard = Shadow->Candidate
-					== EDirectionalShadowCandidate::ThreeCascades
-					? static_cast<float>(Cascade.Filter.GuardTexels)
-						/ static_cast<float>(Shadow->Resolution)
-					: 0.0f;
-				Packed.ValidRegion = {Guard, Guard, 1.0f - Guard, 1.0f - Guard};
+				Packed.ValidRegion = {
+					(static_cast<float>(Rect.X) + Guard) * StepX,
+					(static_cast<float>(Rect.Y) + Guard) * StepY,
+					(static_cast<float>(Rect.X + Rect.Width) - Guard) * StepX,
+					(static_cast<float>(Rect.Y + Rect.Height) - Guard) * StepY};
 			}
 		}
 		return Result;

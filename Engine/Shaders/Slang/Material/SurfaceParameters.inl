@@ -5,5 +5,5 @@ MATERIAL_PARAMETER(Pass, EnvironmentIrradiance, TextureCube<float4>, Texture, Te
 MATERIAL_PARAMETER(Pass, EnvironmentPrefiltered, TextureCube<float4>, Texture, Texture, true, Pass)
 MATERIAL_PARAMETER(Pass, EnvironmentBrdfLut, Texture2D<float4>, Texture, Texture, true, Pass)
 MATERIAL_PARAMETER(Pass, EnvironmentSampler, SamplerState, Sampler, Sampler, true, Pass)
-MATERIAL_PARAMETER(Pass, DirectionalShadowTexture, Texture2DArray<float>, Texture, Texture, true, Pass)
+MATERIAL_PARAMETER(Pass, DirectionalShadowTexture, Texture2D<float>, Texture, Texture, true, Pass)
 MATERIAL_PARAMETER(Pass, DirectionalShadowSampler, SamplerComparisonState, Sampler, Sampler, true, Pass)

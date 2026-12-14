@@ -236,7 +236,7 @@ namespace Durin
 			{
 				auto& Bindings = GraphResources.DirectionalVisibility[Shadow.Light];
 				Bindings.Shadow = CreateDeferredShadowParameters(Graph, Depth, Resources.Target.Sampler.GetReference());
-				const auto Lighting = BuildViewLightingUniform(Shadow.Light, View, &Shadow.View);
+				const auto Lighting = BuildViewLightingUniform(Shadow.Light, View, Shadow.View, Resources.Target.Layout);
 				Bindings.Lighting = Commands.CreateUniformBufferRange(&Lighting, sizeof(Lighting));
 			}
 		}
@@ -397,8 +397,8 @@ namespace Durin
 		GraphResources.DefaultWhite = ImportPersistentTexture(
 			"Scene.Default.White",
 			SharedResources.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
-		GraphResources.DefaultShadowArray = ImportPersistentTexture(
-			"Scene.Default.ShadowArray", SharedResources.DefaultTextures.GetArray_RenderThread());
+		GraphResources.DefaultShadowDepth = ImportPersistentTexture(
+			"Scene.Default.ShadowDepth", SharedResources.DefaultTextures.GetShadowDepth_RenderThread());
 	}
 
 } // namespace Durin

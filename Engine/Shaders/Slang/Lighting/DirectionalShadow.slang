@@ -34,7 +34,7 @@ public struct FDirectionalShadowCascadeUniform
 {
     public float4x4 WorldToShadow;
     public float4 TexelBias; // xy = world texel size, z = comparison bias, w = normal bias
-    public float4 RasterBias;
+    public float4 MapInfo; // xy = atlas origin in texels, z = tile size, w = normalized raster separation
     public float4 Filter; // xy = inverse texture extent, z = quality, w = footprint radius
     public float4 ValidRegion;
 };
@@ -47,11 +47,11 @@ float3 ProjectShadow(float3 worldPosition, float4x4 worldToShadow)
     return projected.xyz / projected.w;
 }
 
-bool IsValidShadowCoordinate(float3 coordinate)
+bool IsValidShadowCoordinate(float3 coordinate, float4 bounds)
 {
     return all(isfinite(coordinate))
-        && all(coordinate.xy >= float2(0.0))
-        && all(coordinate.xy <= float2(1.0))
+        && all(coordinate.xy >= bounds.xy)
+        && all(coordinate.xy <= bounds.zw)
         && coordinate.z >= 0.0 && coordinate.z <= 1.0;
 }
 
@@ -59,13 +59,13 @@ float SampleDirectionalShadowKernel(
     float3 coordinate,
     float4 filter,
     float4 validRegion,
-    uint layer,
-    Texture2DArray<float> shadowTexture,
+    float4 bounds,
+    Texture2D<float> shadowTexture,
     SamplerComparisonState shadowSampler,
     out float validWeight)
 {
     validWeight = 0.0;
-    if (!IsValidShadowCoordinate(coordinate))
+    if (!IsValidShadowCoordinate(coordinate, bounds))
         return 1.0;
     uint quality = min((uint)(filter.z + 0.5), ShadowFilterHigh);
     int radius = quality == ShadowFilterLow ? 0 : (quality == ShadowFilterMedium ? 1 : 2);
@@ -88,12 +88,12 @@ float SampleDirectionalShadowKernel(
             float2 tap = coordinate.xy + float2(x, y) * filter.xy;
             float2 halfTexel = filter.xy * 0.5;
             bool tapValid = all(isfinite(tap))
-                && all(tap >= max(halfTexel, validRegion.xy))
-                && all(tap <= min(1.0 - halfTexel, validRegion.zw));
+                && all(tap >= max(bounds.xy + halfTexel, validRegion.xy))
+                && all(tap <= min(bounds.zw - halfTexel, validRegion.zw));
             if (tapValid)
             {
                 accumulated += weight * shadowTexture.SampleCmpLevelZero(
-                    shadowSampler, float3(tap, float(layer)), coordinate.z);
+                    shadowSampler, tap, coordinate.z);
                 validWeight += weight;
             }
             else
@@ -110,8 +110,7 @@ FDirectionalShadowSample EvaluateDirectionalShadowCascade(
     float4 control,
     float3 lightDirection,
     FDirectionalShadowCascadeUniform cascade,
-    uint layer,
-    Texture2DArray<float> shadowTexture,
+    Texture2D<float> shadowTexture,
     SamplerComparisonState shadowSampler)
 {
     FDirectionalShadowSample result;
@@ -121,20 +120,22 @@ FDirectionalShadowSample EvaluateDirectionalShadowCascade(
         return result;
     float4x4 worldToShadow = cascade.WorldToShadow;
     float4 texelBias = cascade.TexelBias;
-    float4 rasterBias = cascade.RasterBias;
     float4 filter = cascade.Filter;
     float4 validRegion = cascade.ValidRegion;
+    float2 tileMin = cascade.MapInfo.xy;
+    float2 tileMax = tileMin + cascade.MapInfo.z;
+    float4 bounds = float4(tileMin, tileMax) * filter.xyxy;
     float3 coordinate = ProjectShadow(worldPosition, worldToShadow);
-    if (!IsValidShadowCoordinate(coordinate))
+    if (!IsValidShadowCoordinate(coordinate, bounds))
     {
         result.diagnosticColor = float3(0.1, 0.25, 1.0);
         return result;
     }
     uint width;
     uint height;
-    uint layers;
-    shadowTexture.GetDimensions(width, height, layers);
-    filter.xy = 1.0 / float2(width, height);
+    shadowTexture.GetDimensions(width, height);
+    int2 minTexel = int2(tileMin);
+    int2 maxTexel = int2(tileMax) - 1;
 	// Comparison bias and normal displacement have independent light controls.
 	// Normal displacement uses geometry rather than the material's mapped normal.
 	float normalWorld = 0.0;
@@ -154,7 +155,7 @@ FDirectionalShadowSample EvaluateDirectionalShadowCascade(
 	}
 	float validTapWeight = 0.0;
 	float finalComparison = SampleDirectionalShadowKernel(
-		finalCoordinate, filter, validRegion, layer,
+		finalCoordinate, filter, validRegion, bounds,
 		shadowTexture, shadowSampler, validTapWeight);
 	result.attenuation = finalComparison;
 
@@ -169,29 +170,29 @@ FDirectionalShadowSample EvaluateDirectionalShadowCascade(
         || mode == ShadowDiagnosticClassification)
     {
         int2 texel = clamp(int2(coordinate.xy * float2(width, height)),
-            int2(0), int2(int(width) - 1, int(height) - 1));
-        storedDepth = shadowTexture.Load(int4(texel, int(layer), 0));
+            minTexel, maxTexel);
+        storedDepth = shadowTexture.Load(int3(texel, 0));
     }
     bool covered = storedDepth < 0.999999;
 	bool unbiasedDirect = coordinate.z <= storedDepth;
 	bool receiverDirect = true;
-	if (mode == ShadowDiagnosticReceiverBiased && IsValidShadowCoordinate(receiverCoordinate))
+	if (mode == ShadowDiagnosticReceiverBiased && IsValidShadowCoordinate(receiverCoordinate, bounds))
 	{
 		int2 receiverTexel = clamp(
 			int2(receiverCoordinate.xy * float2(width, height)),
-			int2(0), int2(int(width) - 1, int(height) - 1));
+			minTexel, maxTexel);
 		receiverDirect = receiverCoordinate.z
-			<= shadowTexture.Load(int4(receiverTexel, int(layer), 0));
+			<= shadowTexture.Load(int3(receiverTexel, 0));
 	}
 	bool finalDirect = true;
 	if ((mode == ShadowDiagnosticReceiverNormalOffset || mode == ShadowDiagnosticClassification)
-        && IsValidShadowCoordinate(finalCoordinate))
+        && IsValidShadowCoordinate(finalCoordinate, bounds))
 	{
 		int2 finalTexel = clamp(
 			int2(finalCoordinate.xy * float2(width, height)),
-			int2(0), int2(int(width) - 1, int(height) - 1));
+			minTexel, maxTexel);
 		finalDirect = finalCoordinate.z
-			<= shadowTexture.Load(int4(finalTexel, int(layer), 0));
+			<= shadowTexture.Load(int3(finalTexel, 0));
 	}
 
     if (mode == ShadowDiagnosticShadowDepthCoverage)
@@ -213,20 +214,19 @@ FDirectionalShadowSample EvaluateDirectionalShadowCascade(
     else if (mode == ShadowDiagnosticTexelGrid)
     {
         float2 grid = abs(frac(coordinate.xy * float2(width, height)) - 0.5);
-        float2 guardUv = validRegion.xy;
-        bool outsideGuard = any(coordinate.xy < guardUv)
-            || any(coordinate.xy > 1.0 - guardUv);
+        bool outsideGuard = any(coordinate.xy < validRegion.xy)
+            || any(coordinate.xy > validRegion.zw);
         result.diagnosticColor = outsideGuard ? float3(1.0, 1.0, 0.0)
             : (max(grid.x, grid.y) > 0.47
                 ? float3(0.0, 1.0, 1.0) : float3(0.05));
     }
     else if (mode == ShadowDiagnosticBiasContributions)
 		result.diagnosticColor = totalClamped ? float3(1.0)
-			: float3(saturate(rasterBias.w), saturate((texelBias.z - 0.00005) / 0.00015),
+			: float3(saturate(cascade.MapInfo.w), saturate((texelBias.z - 0.00005) / 0.00015),
 				saturate(normalWorld / 0.08));
 	else if (mode == ShadowDiagnosticClassification)
 	{
-		bool displaced = IsValidShadowCoordinate(finalCoordinate)
+		bool displaced = IsValidShadowCoordinate(finalCoordinate, bounds)
 			&& distance(finalCoordinate, coordinate) > 0.01;
 		result.diagnosticColor = !covered ? float3(1.0, 0.0, 0.0)
 			: (!unbiasedDirect && finalDirect
@@ -259,7 +259,7 @@ FDirectionalShadowSample EvaluateDirectionalShadowCascade(
             finalCoordinate,
             float4(filter.xy, float(ShadowFilterLow), 0.5),
             validRegion,
-            layer,
+            bounds,
             shadowTexture,
             shadowSampler,
             unusedLowValidWeight);
@@ -282,7 +282,7 @@ public FDirectionalShadowSample EvaluateDirectionalShadow(
     float4 splitDepths,
     float4 lightTransition,
     FDirectionalShadowCascadeUniform cascades[3],
-    Texture2DArray<float> shadowTexture,
+    Texture2D<float> shadowTexture,
     SamplerComparisonState shadowSampler)
 {
     FDirectionalShadowSample result;
@@ -331,13 +331,13 @@ public FDirectionalShadowSample EvaluateDirectionalShadow(
         localControl.y = float(ShadowDiagnosticLit);
     FDirectionalShadowSample nearSample = EvaluateDirectionalShadowCascade(
         worldPosition, geometricNormal, localControl, lightTransition.xyz,
-        cascades[nearCascade], nearCascade, shadowTexture, shadowSampler);
+        cascades[nearCascade], shadowTexture, shadowSampler);
     FDirectionalShadowSample farSample = nearSample;
     if (farCascade != nearCascade)
     {
         farSample = EvaluateDirectionalShadowCascade(
             worldPosition, geometricNormal, localControl, lightTransition.xyz,
-            cascades[farCascade], farCascade, shadowTexture, shadowSampler);
+            cascades[farCascade], shadowTexture, shadowSampler);
     }
     result.attenuation = lerp(
         nearSample.attenuation, farSample.attenuation, transitionWeight);
@@ -362,13 +362,13 @@ public FDirectionalShadowSample EvaluateDirectionalShadow(
         coverageControl.y = float(ShadowDiagnosticShadowDepthCoverage);
         FDirectionalShadowSample nearCoverage = EvaluateDirectionalShadowCascade(
             worldPosition, geometricNormal, coverageControl, lightTransition.xyz,
-            cascades[nearCascade], nearCascade, shadowTexture, shadowSampler);
+            cascades[nearCascade], shadowTexture, shadowSampler);
         FDirectionalShadowSample farCoverage = nearCoverage;
         if (farCascade != nearCascade)
         {
             farCoverage = EvaluateDirectionalShadowCascade(
                 worldPosition, geometricNormal, coverageControl, lightTransition.xyz,
-                cascades[farCascade], farCascade, shadowTexture, shadowSampler);
+                cascades[farCascade], shadowTexture, shadowSampler);
         }
         result.diagnosticColor = lerp(
             nearCoverage.diagnosticColor, farCoverage.diagnosticColor,

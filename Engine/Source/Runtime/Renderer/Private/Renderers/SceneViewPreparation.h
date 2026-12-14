@@ -61,13 +61,14 @@ namespace Durin
 	struct FSceneViewRenderOptions;
 	struct FSceneViewRequirements;
 	RENDERER_API auto BuildSceneViewRequirements(const FSceneView& View, const FSceneViewRenderOptions& Options) -> FSceneViewRequirements;
+	class FRHICommandList;
 	class FRHICommandListImmediate;
 	struct FRHIUniformBufferRange;
 } // namespace Durin
 
 namespace Durin::RendererPrivate
 {
-	auto SetViewportAndScissor(FRHICommandListImmediate& Commands, const FSceneViewRect& Rect) -> void;
+	auto SetViewportAndScissor(FRHICommandList& Commands, const FSceneViewRect& Rect) -> void;
 
 	auto PrepareDirectViewUniform(FRHICommandListImmediate& Commands, const FSceneView& View) -> FRHIUniformBufferRange;
 }

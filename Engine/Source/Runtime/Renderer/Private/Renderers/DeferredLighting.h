@@ -55,7 +55,7 @@ namespace Durin
 	struct FDeferredShadowShaderParameters
 	{
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredShadowShaderParameters, "FDeferredShadowParameters", ERDGPassType::Graphics)
-			RDG_SHADER_TEXTURE_SRV(DirectionalShadowTexture, "Texture2DArray<float>")
+			RDG_SHADER_TEXTURE_SRV(DirectionalShadowTexture, "Texture2D<float>")
 			RDG_SHADER_SAMPLER(DirectionalShadowSampler)
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};

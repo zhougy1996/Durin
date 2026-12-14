@@ -2,7 +2,7 @@ module DeferredDirectionalLighting;
 
 #include "DeferredSurface.inl"
 
-Texture2DArray<float> DirectionalShadowTexture;
+Texture2D<float> DirectionalShadowTexture;
 SamplerComparisonState DirectionalShadowSampler;
 ConstantBuffer<FDirectionalLightUniform> Directional;
 Texture2D<float> ContactVisibility;

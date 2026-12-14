@@ -2,7 +2,7 @@
 
 **Status:** Open
 
-**Last reviewed:** 2026-12-06
+**Last reviewed:** 2026-12-14
 
 ## Scope and verdict
 
@@ -77,6 +77,6 @@ no HDR capture, including when the reflection uniform is also unavailable.
 | Path | Behavior worth preserving |
 | --- | --- |
 | Forward, GBuffer and mesh submission | Required scene attachments gate publication. Rejected individual draws leave other records available for lighting. Direct drawing covers unsupported or ineligible indirect groups, and vertex factories without GPUScene support can require primitive uniforms. [GBuffer contract](../Runtime/Rendering/Pipeline/GBuffer.md) |
-| Lighting, directional shadows, Contact Shadow, GTAO and environment maps | Disabled or unavailable optional inputs have defined neutral values. White visibility and AO, a correctly typed shadow array, and black environment inputs also satisfy shader binding requirements. Removing a duplicate allocation requires preserving the resource type, range, sampler and sampled value. [Deferred lighting](../Runtime/Rendering/Features/DeferredDirectionalLighting.md) |
+| Lighting, directional shadows, Contact Shadow, GTAO and environment maps | White visibility and AO and black environment inputs provide neutral values. Disabled shadow sampling still requires a 2D D32 texture and comparison sampler. Preserve the resource type, range, sampler and any sampled value when consolidating allocations. [Deferred lighting](../Runtime/Rendering/Features/DeferredDirectionalLighting.md) |
 | Temporal history, HZB and environment capture | Invalid history uses the current frame. Culling feedback and generated environment resources require a completed, compatible result before publication. Reusing a partial or stale result can affect subsequent frames. [Cloud history](../../Engine/Source/Runtime/Renderer/Private/Renderers/VolumetricCloudRendering.cpp) · [Occlusion](../../Engine/Source/Runtime/Renderer/Private/Renderers/SceneOcclusion.cpp) · [Environment capture](../../Engine/Source/Runtime/Renderer/Private/Resources/EnvironmentLightingResources.cpp) |
 | RDG queues, output and editor overlays | Single-queue execution supports devices without independent compute. The final view-success gate prevents post processing and editor overlays from presenting a failed view. [Queue selection](../../Engine/Source/Runtime/RenderCore/Private/RDG/RDGExecution.cpp) · [Editor overlay](../../Engine/Source/Runtime/Renderer/Private/Renderers/EditorAssistanceRendering.cpp) |

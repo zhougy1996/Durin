@@ -1,4 +1,6 @@
 #include "Renderers/DirectionalShadowRenderer.h"
+#include "DynamicRHI.h"
+#include "Renderers/ShadowMapLayout.h"
 #include "RHITransition.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/RenderStageTimings.h"
@@ -23,13 +25,13 @@ namespace Durin
 	{
 		size_t LightIndex;
 		uint32 Resolution;
-		uint32 Layers;
+		uint32 CascadeCount;
 		TRenderResourceCreationSlot<FDirectionalShadowTarget> Resources{
 			ERenderResourceGenerationDependency::Device | ERenderResourceGenerationDependency::Manual};
 
 		bool Matches(size_t Index, const FPreparedDirectionalShadowView& View) const
 		{
-			return LightIndex == Index && Resolution == View.Resolution && Layers == View.CascadeCount;
+			return LightIndex == Index && Resolution == View.Resolution && CascadeCount == View.CascadeCount;
 		}
 	};
 
@@ -80,40 +82,38 @@ namespace Durin
 		ResolvedShadow.Target = {};
 		if (!Shadow.View.bEnabled) return true;
 		const uint32 Resolution = Shadow.View.Resolution;
-		const uint32 Layers = Shadow.View.CascadeCount;
+		const uint32 CascadeCount = Shadow.View.CascadeCount;
 		const auto It = std::ranges::find_if(Slots, [&](const FSlot& Slot) { return Slot.Matches(LightIndex, Shadow.View); });
-		auto& Slot = It == Slots.end() ? Slots.emplace_back(FSlot{LightIndex, Resolution, Layers}) : *It;
+		auto& Slot = It == Slots.end() ? Slots.emplace_back(FSlot{LightIndex, Resolution, CascadeCount}) : *It;
 		const auto* Resources = Slot.Resources.Resolve(
 			Coordinator.GetGeneration_RenderThread(),
-			[&CommandList, Resolution, Layers]() -> FResult {
+			[&CommandList, &View = Shadow.View]() -> FResult {
 				FDirectionalShadowTarget Candidate;
-				Candidate.Views = std::make_shared<FRHITextureViewCache>();
-				FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create2DArray(
-					"DirectionalShadowDepthArray")
-					.SetExtent(Resolution, Resolution)
-					.SetArraySize(Layers)
-					.SetFormat(EPixelFormat::D32)
-					.SetFlags(ETextureCreateFlags::DepthStencilTargetable
-						| ETextureCreateFlags::ShaderResource)
-					.SetClearValue(FClearValueBinding(1.0f, 0u));
+				const auto* Caps = GDynamicRHI->RHIGetCapabilities();
+				Candidate.Layout = FDirectionalShadowMapLayout::MakeAtlas(View.Resolution, View.CascadeCount,
+					Caps ? Caps->MaxTextureDimension2D : 0u);
+				const auto& Layout = Candidate.Layout;
 				const auto Failure = [] {
 					return FResult::Failure(MakeRendererResourceCreateError(
-						ERenderResourceCreateErrorCategory::RHIResource, "DirectionalShadow", "Cascade depth array",
+						ERenderResourceCreateErrorCategory::RHIResource, "DirectionalShadow", "Cascade depth atlas",
 						ERenderResourceCreateErrorReason::Unspecified,
 						ERenderResourceGenerationDependency::Device | ERenderResourceGenerationDependency::Manual));
 				};
+				if (!Layout.IsValidFor(View)) return Failure();
+				Candidate.Views = std::make_shared<FRHITextureViewCache>();
+				FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create2D(
+					"DirectionalShadowDepthAtlas", Layout.Width, Layout.Height, EPixelFormat::D32)
+					.SetFlags(ETextureCreateFlags::DepthStencilTargetable
+						| ETextureCreateFlags::ShaderResource)
+					.SetClearValue(FClearValueBinding(1.0f, 0u));
 				Candidate.Depth = GDynamicRHI->RHICreateTexture(CommandList, Desc);
 				if (!Candidate.Depth) return Failure();
 				// Metal can reject a sampled view even when the texture was created.
 				const auto Sampled = MakeDefaultTextureViewDesc(*Candidate.Depth, ERHITextureViewUsage::Sampled);
 				if (!Candidate.Views->GetOrCreate(Candidate.Depth, Sampled)) return Failure();
 
-				auto Attachment = MakeDefaultTextureViewDesc(*Candidate.Depth, ERHITextureViewUsage::DepthStencilAttachment);
-				for (uint32 Layer = 0; Layer < Layers; ++Layer)
-				{
-					Attachment.Range.FirstArrayLayer = Layer;
-					if (!Candidate.Views->GetOrCreate(Candidate.Depth, Attachment)) return Failure();
-				}
+				const auto Attachment = MakeDefaultTextureViewDesc(*Candidate.Depth, ERHITextureViewUsage::DepthStencilAttachment);
+				if (!Candidate.Views->GetOrCreate(Candidate.Depth, Attachment)) return Failure();
 				Candidate.Sampler = RHICreateSampler(MakeDirectionalShadowSamplerDesc());
 				if (!Candidate.Sampler) return Failure();
 				const std::array InitialTransition{FRHITextureTransition::Whole(
@@ -124,7 +124,7 @@ namespace Durin
 			}, ReportRendererResourceCreateDiagnostic);
 		if (!Resources) return false;
 		Telemetry.DirectionalShadow.ShadowTargetLogicalBytes +=
-			static_cast<uint64>(Resolution) * Resolution * sizeof(float) * Layers;
+			static_cast<uint64>(Resources->Layout.Width) * Resources->Layout.Height * sizeof(float);
 		Telemetry.DirectionalShadow.ShadowTargetBackendBytes += static_cast<size_t>(
 			Resources->Depth->GetBackendAllocationBytes());
 

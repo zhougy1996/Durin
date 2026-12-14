@@ -111,7 +111,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Volumetric-cloud spatial inputs, compute/fragment fallback, composition order, target budget, or recovery | [Volumetric cloud spatial rendering](Runtime/Rendering/Features/VolumetricCloudSpatialRendering.md) |
 | Volumetric-cloud quality tiers, low-resolution reconstruction, per-view history, invalidation, temporal diagnostics, or 4K budgets | [Volumetric cloud temporal reconstruction](Runtime/Rendering/Features/VolumetricCloudTemporalReconstruction.md) |
 | StaticMesh retained batch inputs, publication invalidation, or capture lifetime | [Retained StaticMesh batch inputs](Runtime/Rendering/Scene/StaticMeshBatchPublication.md) |
-| Shadow quality, bias, PCF, cascades, or contact shadows | [Directional shadows](Runtime/Rendering/Features/DirectionalShadows.md) |
+| Shadow quality, bias, PCF, cascades, or contact shadows | [Directional shadows](Runtime/Rendering/Features/DirectionalShadows.md), [Contact shadows](Runtime/Rendering/Features/ContactShadows.md) |
 | Material ownership, parameter updates, compilation, publication, or render fallback | [Material system](Runtime/Rendering/Materials/MaterialSystem.md) |
 | Loaded material dependencies, mesh and primitive queries, batch caches, or notification reentrancy | [Scoped material and component queries](Runtime/Rendering/Materials/MaterialQueries.md) |
 | Material geometry/Pass usage, required shader stages, or vertex/pixel artifact reuse | [Shader stage selection and sharing](Runtime/Rendering/Materials/MaterialShaderStages.md) |

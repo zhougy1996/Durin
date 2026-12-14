@@ -6,6 +6,7 @@
 #include "RHIResources.h"
 
 #include "Renderers/DirectionalShadowView.h"
+#include "Renderers/ShadowMapLayout.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/SceneViewState.h"
@@ -45,6 +46,7 @@ namespace Durin
 	// Keep the exact allocation selected for this shadow alive through graph setup.
 	struct FDirectionalShadowTarget
 	{
+		FDirectionalShadowMapLayout Layout;
 		FTextureRHIRef Depth;
 		std::shared_ptr<FRHITextureViewCache> Views;
 		FSamplerRHIRef Sampler;

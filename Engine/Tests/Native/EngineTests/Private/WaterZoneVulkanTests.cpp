@@ -31,7 +31,6 @@ namespace Durin::Tests
 {
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureVertexShader);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureFragmentShader);
-	DURIN_IMPLEMENT_GLOBAL_SHADER(FShadowCaptureFragmentShader);
 }
 
 TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
@@ -52,11 +51,11 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModuleChecked("Water");
-	GeometryDepthCaptureOutputs[0] = FShaderCompilingManager::Get().CompileGeneratedSync({
+	GeometryDepthCaptureOutput = FShaderCompilingManager::Get().CompileGeneratedSync({
 		.Target = VulkanShaderTarget, .VirtualPath = "/Generated/Qualification/WaterDepthCapture",
 		.Source = std::string(DepthCaptureSource), .EntryPoints = {"VertexMain", "FragmentMain"},
 		.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment}});
-	ASSERT_TRUE(GeometryDepthCaptureOutputs[0]) << FormatShaderCompilerErrors(GeometryDepthCaptureOutputs[0].Errors);
+	ASSERT_TRUE(GeometryDepthCaptureOutput) << FormatShaderCompilerErrors(GeometryDepthCaptureOutput.Errors);
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
 	RHIInit(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);

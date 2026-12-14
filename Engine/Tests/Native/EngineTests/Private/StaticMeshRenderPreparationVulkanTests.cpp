@@ -1683,7 +1683,6 @@ namespace Durin::Tests
 	DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FQualificationVertexShader);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureVertexShader);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureFragmentShader);
-	DURIN_IMPLEMENT_GLOBAL_SHADER(FShadowCaptureFragmentShader);
 }
 
 namespace Durin::Tests
@@ -1710,7 +1709,7 @@ namespace Durin::Tests
 		auto TearDown() -> void override
 		{
 			// Per-case shutdown would make later cases attempt a forbidden restart.
-			GeometryDepthCaptureOutputs = {};
+			GeometryDepthCaptureOutput = {};
 			ShutdownAssetCompilingManager();
 			FModuleManager::Get().ShutdownModule("ShaderBuild");
 		}

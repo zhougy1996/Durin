@@ -4,6 +4,7 @@
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/SceneRenderPlan.h"
+#include "Renderers/SceneViewPreparation.h"
 #include "Renderers/RendererProfilingSamples.h"
 
 #include "DynamicRHI.h"
@@ -28,11 +29,12 @@ namespace Durin
 		auto& Resolved = Inputs.Shadow;
 		if (!Resolved.IsEnabled()) return nullptr;
 		const auto Count = Shadow.CascadeCount;
-		if (!Count || Count > DirectionalShadowCascadeCount) return nullptr;
+		const auto& Layout = Resolved.Target.Layout;
 
 		auto* Target = Resolved.Target.Depth.GetReference();
-		check(Count == Target->GetArraySize() && Shadow.Resolution == Target->GetSizeX());
-		const auto Array = Graph.RegisterExternalTexture(Target, DirectionalShadowPassName,
+		check(Target->GetDimension() == ETextureDimension::Texture2D && Layout.Width == Target->GetSizeX()
+			&& Layout.Height == Target->GetSizeY());
+		const auto Atlas = Graph.RegisterExternalTexture(Target, DirectionalShadowPassName,
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Resolved.Target.Views);
 		const char* Setting = std::getenv("DURIN_SHADOW_RECORDING");
 		const std::string_view Policy = Setting ? Setting : "auto";
@@ -53,12 +55,12 @@ namespace Durin
 			if (!P->View.operator->()) return nullptr;
 			P->InstanceCulling = Resolved.StaticMeshes[Cascade].GetInstanceCullingDrawParams(
 				Graph, Inputs.SceneUniformBuffer);
-			P->RenderTargets.DepthStencil = {Array, {ERHITextureAspect::Depth, 0, 1, Cascade, 1}, ERHIRenderTargetLoadAction::Clear};
+			P->RenderTargets.DepthStencil = {Atlas, {ERHITextureAspect::Depth, 0, 1, 0, 1},
+				Cascade == 0 ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);
-			auto Record = [Params = &P.Get(), Resolution = static_cast<float>(Target->GetSizeX()),
+			auto Record = [Params = &P.Get(), Rect = Layout.Regions[Cascade],
 				&Meshes = Resolved.StaticMeshes[Cascade]](FRHICommandList& Cmd) {
-				Cmd.SetViewport(0.0f, 0.0f, 0.0f, Resolution, Resolution, 1.0f);
-				Cmd.SetScissor(0.0f, 0.0f, Resolution, Resolution);
+				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
 				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, &Params->InstanceCulling);
 			};
 			LastCascade = Policy == "immediate" || Query
@@ -76,7 +78,7 @@ namespace Durin
 			Graph.AddPassDependency(LastCascade, EndTiming);
 			Graph.MarkPassRoot(EndTiming, "Directional shadow GPU timing");
 		}
-		return Array;
+		return Atlas;
 	}
 } // namespace Durin
 

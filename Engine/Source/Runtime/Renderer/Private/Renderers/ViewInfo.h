@@ -84,7 +84,7 @@ namespace Durin
 			FRHIUniformBufferRange FullscreenLighting;
 			TRDGUniformBufferRef<FBasePassUniformParameters> BasePassUniformBuffer;
 			FRDGTextureRef DefaultWhite = nullptr;
-			FRDGTextureRef DefaultShadowArray = nullptr;
+			FRDGTextureRef DefaultShadowDepth = nullptr;
 		};
 
 		// Scene indices address visibility. Deferred and grid indices count only visible local lights.

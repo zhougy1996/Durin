@@ -74,7 +74,10 @@ descriptor covers the same bytes. Both routes use the common directional and cas
 
 Both composition variants declare independent SRVs for irradiance, prefiltered environment, and the BRDF LUT during graph setup. Each cubemap view preserves the imported face and mip range. With no complete sky generation, both cube slots sample the shared default cube and the LUT samples the default black 2D texture.
 
-Only directional draws select the directional shadow array and comparison sampler at graph setup. The declared depth SRV covers every layer of the selected array. When cascades are unavailable, lighting binds the default depth array and fallback comparison sampler and disables shadow sampling.
+Each directional draw binds its [D32 shadow atlas](DirectionalShadows.md) as a
+2D depth SRV with a comparison sampler. When the atlas is unavailable, the
+draw binds a default 1×1 D32 texture and comparison sampler with shadow
+sampling disabled.
 
 Each directional draw reads the first color mip and layer of its contact
 texture and cloud shadow map. Missing producers share the white SRV used by
@@ -112,7 +115,7 @@ A missing required attachment prevents publication of the deferred view. An empt
 view uses the cleared attachments and produces the clear color. If a mesh draw is
 rejected during recording, lighting still shades the geometry written by other draws.
 
-Contact Shadow contributes an optional R8 visibility texture. Graph construction checks the route,
+[Contact shadows](ContactShadows.md) contribute an optional R8 visibility texture. Graph construction checks the route,
 GBuffer inputs, uniforms and route-specific drawing resources before declaring its producer.
 Contact Shadow schedules visibility for views with admitted GBuffer draw commands.
 The texture dependency orders the lighting read after the contact draw or dispatch.
@@ -219,7 +222,7 @@ An isolated deferred target costs 8 bytes per pixel, or `16,588,800` bytes at
 1920x1080. Production renders directly into Scene Color and allocates no
 isolated target. The qualification fixture's Scene Color/depth, GBuffer,
 half-resolution GTAO, and SDR output subtotal is `61,689,600` bytes, or
-`112,021,248` bytes with the directional-shadow array. These are named fixture
+`112,021,248` bytes with the 6144×2048 D32 shadow atlas. These are named fixture
 subtotals, not a frame-wide allocation ceiling or a count of every optional
 cloud/contact/debug resource.
 

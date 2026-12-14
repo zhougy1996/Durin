@@ -16,7 +16,7 @@ namespace Durin
 		auto Initialize_RenderThread(FRHICommandListImmediate& CommandList) -> void;
 		auto Get_RenderThread(EDefaultTexture Texture) const -> FRHITexture*;
 		auto GetCube_RenderThread(EDefaultTexture Texture = EDefaultTexture::Black) const -> FRHITexture*;
-		auto GetArray_RenderThread() const -> FRHITexture*;
+		auto GetShadowDepth_RenderThread() const -> FRHITexture*;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
@@ -25,7 +25,7 @@ namespace Durin
 		FTextureRHIRef FlatNormal;
 		FTextureRHIRef BlackCube;
 		FTextureRHIRef WhiteCube;
-		FTextureRHIRef ShadowArray;
+		FTextureRHIRef ShadowDepth;
 	};
 
 	// Binds the public default-texture forwarding API to the active module owner.

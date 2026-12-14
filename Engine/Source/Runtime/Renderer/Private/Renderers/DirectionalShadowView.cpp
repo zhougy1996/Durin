@@ -2,6 +2,7 @@
 
 #include "SceneViewProjection.h"
 
+#include "Math/Box.h"
 #include "Math/Operations.h"
 #include "RHIResources.h"
 #include "Scene.h"
@@ -296,14 +297,12 @@ namespace Durin
 			const FVector3& Right,
 			const FVector3& Up,
 			const FVector3& Forward,
-			uint32 Layer,
 			double NearDepth,
 			double FarDepth,
 			double TransitionStartDepth,
-			FPreparedDirectionalShadowCascade& OutCascade) -> bool
+			FProjectedShadowInfo& OutCascade) -> bool
 		{
-			FPreparedDirectionalShadowCascade Candidate;
-			Candidate.Layer = Layer;
+			FProjectedShadowInfo Candidate;
 			Candidate.NearDepth = NearDepth;
 			Candidate.FarDepth = FarDepth;
 			Candidate.TransitionStartDepth = TransitionStartDepth;
@@ -359,18 +358,14 @@ namespace Durin
 				std::min(1.0, FootprintDepth / DirectionalShadowComparisonDepthBias));
 			Candidate.CasterVolume.Minimum = Minimum;
 			Candidate.CasterVolume.Maximum = Maximum;
-			Candidate.LightViewMatrix = BuildWorldToLight(Right, Up, Forward);
-			Candidate.LightProjectionMatrix = BuildLightProjection(Minimum, Maximum);
-			Candidate.LightViewProjectionMatrix =
-				Candidate.LightProjectionMatrix * Candidate.LightViewMatrix;
-			Candidate.WorldToShadowMatrix = BuildClipToTexture()
-				* Candidate.LightViewProjectionMatrix;
-			if (!Math::IsFinite(Candidate.LightViewProjectionMatrix)
-				|| !Math::IsFinite(Candidate.WorldToShadowMatrix)) return false;
-			Candidate.CasterView.ViewMatrix = Candidate.LightViewMatrix;
-			Candidate.CasterView.ProjectionMatrix = Candidate.LightProjectionMatrix;
+			Candidate.CasterView.ViewMatrix = BuildWorldToLight(Right, Up, Forward);
+			Candidate.CasterView.ProjectionMatrix = BuildLightProjection(Minimum, Maximum);
 			Candidate.CasterView.ViewProjectionMatrix =
-				Candidate.LightViewProjectionMatrix;
+				Candidate.CasterView.ProjectionMatrix * Candidate.CasterView.ViewMatrix;
+			Candidate.WorldToShadowMatrix = BuildClipToTexture()
+				* Candidate.CasterView.ViewProjectionMatrix;
+			if (!Math::IsFinite(Candidate.CasterView.ViewProjectionMatrix)
+				|| !Math::IsFinite(Candidate.WorldToShadowMatrix)) return false;
 			Candidate.CasterView.ViewRect.Width = Resolution;
 			Candidate.CasterView.ViewRect.Height = Resolution;
 			Candidate.CasterView.DepthConvention = ESceneDepthConvention::ForwardZ;
@@ -385,13 +380,14 @@ namespace Durin
 		const FSceneView& View,
 		FLightComponentId LightId,
 		const FDirectionalLightSceneData& Light,
-		FPreparedDirectionalShadowView& OutShadow) -> bool
+		FPreparedDirectionalShadowView& OutShadow, uint32 MaxResolution) -> bool
 	{
 		FPreparedDirectionalShadowView Candidate;
 		using FSettings = FSceneViewDirectionalShadowSettings;
 		const auto& Settings = View.Settings.DirectionalShadow;
-		Candidate.Resolution = Settings.Resolution == 0 ? FSettings::DefaultResolution
-			: std::clamp(Settings.Resolution, FSettings::MinimumResolution, FSettings::MaximumResolution);
+		if (MaxResolution < FSettings::MinimumResolution) return false;
+		Candidate.Resolution = std::clamp(Settings.Resolution ? Settings.Resolution : FSettings::DefaultResolution,
+			FSettings::MinimumResolution, std::min(MaxResolution, FSettings::MaximumResolution));
 		const double MaxDistance = !std::isfinite(Settings.MaxDistance) || Settings.MaxDistance <= 0.0
 			? FSettings::DefaultMaxDistance
 			: std::clamp(Settings.MaxDistance, FSettings::MinimumMaxDistance, FSettings::MaximumMaxDistance);
@@ -480,7 +476,7 @@ namespace Durin
 				SliceCorners = LegacyCorners;
 			}
 			if (!TryFitCascade(SliceCorners, Candidate.Resolution, Filter, Light.ShadowBias, Right, Up, Forward,
-					CascadeIndex, NearDepth, FarDepth, TransitionStart,
+					NearDepth, FarDepth, TransitionStart,
 					Candidate.Cascades[CascadeIndex])) return false;
 			Candidate.Cascades[CascadeIndex].CasterView.MaterialTimeSeconds = View.MaterialTimeSeconds;
 			Candidate.Cascades[CascadeIndex].CasterView.FeatureLevel = View.GetFeatureLevel();
@@ -495,6 +491,13 @@ namespace Durin
 
 	namespace
 	{
+		enum class EDirectionalShadowBoundsClassification : uint8
+		{
+			InsideOrIntersecting,
+			Outside,
+			InvalidBoundsFallback,
+		};
+
 		struct FCasterWorldBox
 		{
 			FVector3 Center;
@@ -611,17 +614,6 @@ namespace Durin
 		}
 	}
 
-	auto ClassifyDirectionalShadowCasterBounds(
-		const FPreparedDirectionalShadowCascade& Cascade,
-		const FBox& WorldBounds) -> EDirectionalShadowBoundsClassification
-	{
-		if (!Cascade.bEnabled) return EDirectionalShadowBoundsClassification::InvalidBoundsFallback;
-		const auto Box = PrepareCasterWorldBox(WorldBounds);
-		return ClassifyProjectedCasterBox(Cascade.CasterVolume,
-			Box ? ProjectCasterBox(MakeCasterProjectionBasis(Cascade.CasterVolume), *Box) : std::nullopt,
-			WorldBounds);
-	}
-
 	auto MakeDirectionalShadowSamplerDesc() -> FRHISamplerDesc
 	{
 		FRHISamplerDesc Result = FRHISamplerDesc::LinearClamp();
@@ -638,13 +630,13 @@ namespace Durin
 
 	auto PrepareDirectionalShadowCasterTable(
 		const FScene& Scene,
-		const FPreparedDirectionalShadowView& Shadow,
+		std::span<const FProjectedShadowInfo> Projections,
 		bool bDisableCulling) -> FDirectionalShadowCasterTable
 	{
 		static_assert(DirectionalShadowCascadeCount <= 8);
 		FDirectionalShadowCasterTable Result;
-		check(Shadow.CascadeCount <= DirectionalShadowCascadeCount);
-		if (Shadow.CascadeCount > DirectionalShadowCascadeCount) return Result;
+		check(Projections.size() <= DirectionalShadowCascadeCount);
+		if (Projections.size() > DirectionalShadowCascadeCount) return Result;
 		Result.SceneTraversals = 1;
 		Result.Records.reserve(Scene.GetPrimitiveSceneInfos().size());
 		std::array<FCasterProjectionBasis, DirectionalShadowCascadeCount> ProjectionBases;
@@ -652,10 +644,10 @@ namespace Durin
 		uint32 ProjectionCount = 0;
 		if (!bDisableCulling)
 		{
-			for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
+			for (uint32 Index = 0; Index < Projections.size(); ++Index)
 			{
-				if (!Shadow.Cascades[Index].bEnabled) continue;
-				const auto& Volume = Shadow.Cascades[Index].CasterVolume;
+				if (!Projections[Index].bEnabled) continue;
+				const auto& Volume = Projections[Index].CasterVolume;
 				uint32 Owner = 0;
 				for (; Owner < ProjectionCount; ++Owner)
 					if (ProjectionBases[Owner].Right == Volume.Right
@@ -690,9 +682,9 @@ namespace Durin
 						ProjectedBoxes[Owner] = ProjectCasterBox(ProjectionBases[Owner], *Box);
 			}
 			for (uint32 CascadeIndex = 0;
-				 CascadeIndex < Shadow.CascadeCount; ++CascadeIndex)
+				 CascadeIndex < Projections.size(); ++CascadeIndex)
 			{
-				const auto& Cascade = Shadow.Cascades[CascadeIndex];
+				const auto& Cascade = Projections[CascadeIndex];
 				if (!Cascade.bEnabled) continue;
 				++Result.CascadeClassificationTests;
 				const EDirectionalShadowBoundsClassification Classification =
@@ -712,12 +704,12 @@ namespace Durin
 		}
 		size_t EnabledCascades = 0;
 		for (uint32 CascadeIndex = 0;
-			 CascadeIndex < Shadow.CascadeCount; ++CascadeIndex)
-			EnabledCascades += Shadow.Cascades[CascadeIndex].bEnabled ? 1u : 0u;
+			 CascadeIndex < Projections.size(); ++CascadeIndex)
+			EnabledCascades += Projections[CascadeIndex].bEnabled ? 1u : 0u;
 		check(Result.CascadeClassificationTests
 			== Result.Records.size() * EnabledCascades);
 		for (uint32 CascadeIndex = 0;
-			 CascadeIndex < Shadow.CascadeCount; ++CascadeIndex)
+			 CascadeIndex < Projections.size(); ++CascadeIndex)
 		{
 			auto& Candidates = Result.Cascades[CascadeIndex];
 			Candidates.Submitted = Result.UniqueSubmitted;
@@ -740,49 +732,5 @@ namespace Durin
 				+ Memberships);
 		}
 		return Result;
-	}
-
-	auto SelectDirectionalShadowCascade(
-		const FPreparedDirectionalShadowView& Shadow,
-		double ReceiverDepth,
-		uint32& OutCascade,
-		uint32& OutNearCascade,
-		double& OutTransitionWeight) -> bool
-	{
-		OutCascade = 0;
-		OutNearCascade = 0;
-		OutTransitionWeight = 0.0;
-		if (!Shadow.bEnabled || Shadow.CascadeCount == 0
-			|| Shadow.CascadeCount > DirectionalShadowCascadeCount
-			|| !std::isfinite(ReceiverDepth)
-			|| ReceiverDepth < Shadow.SplitDepths[0]
-			|| ReceiverDepth > Shadow.SplitDepths[Shadow.CascadeCount])
-			return false;
-		uint32 Primary = Shadow.CascadeCount - 1;
-		for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
-		{
-			if (ReceiverDepth <= Shadow.SplitDepths[Index + 1])
-			{
-				Primary = Index;
-				break;
-			}
-		}
-		OutCascade = Primary;
-		OutNearCascade = Primary;
-		if (Primary + 1 < Shadow.CascadeCount)
-		{
-			const auto& FarCascade = Shadow.Cascades[Primary + 1];
-			if (ReceiverDepth >= FarCascade.TransitionStartDepth)
-			{
-				const double Width = FarCascade.NearDepth
-					- FarCascade.TransitionStartDepth;
-				if (!std::isfinite(Width) || Width <= MatrixEpsilon) return false;
-				OutCascade = Primary + 1;
-				OutTransitionWeight = std::clamp(
-					(ReceiverDepth - FarCascade.TransitionStartDepth) / Width,
-					0.0, 1.0);
-			}
-		}
-		return true;
 	}
 }

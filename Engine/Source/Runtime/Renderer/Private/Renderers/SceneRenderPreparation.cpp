@@ -1,4 +1,6 @@
 #include "Renderers/SceneRenderer.h"
+#include "DynamicRHI.h"
+#include "Renderers/ShadowMapLayout.h"
 #include "RHITextureReference.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
@@ -125,10 +127,10 @@ namespace Durin
 				auto& Shadow = PreparedView.DirectionalShadows.emplace_back();
 				Shadow.Light = &Selected;
 				Shadow.bMainLight = bMainLight;
-				if (TryPrepareDirectionalShadowView(
-						ViewInfo, Selected.GetDesc().Id, Selected.GetData(),
-						Shadow.View
-					))
+				const auto* Caps = GDynamicRHI->RHIGetCapabilities();
+				if (Caps && TryPrepareDirectionalShadowView(ViewInfo, Selected.GetDesc().Id, Selected.GetData(),
+					Shadow.View, FDirectionalShadowMapLayout::MaxProjectionSize(
+						Caps->MaxTextureDimension2D, ViewInfo.Settings.DirectionalShadow.Candidate)))
 				{
 					if (!bMainLight) Shadow.View.DiagnosticMode = EDirectionalShadowDiagnosticMode::Lit;
 					++Telemetry.View.DirectionalShadow.ShadowValidReceiverViews;
@@ -158,7 +160,7 @@ namespace Durin
 					const auto DiscoveryStart = std::chrono::steady_clock::now();
 					const auto CasterTable =
 						PrepareDirectionalShadowCasterTable(
-							*Scene, Shadow.View
+							*Scene, Shadow.View.GetProjections()
 						);
 					Telemetry.View.DirectionalShadow.ShadowDiscoveryMembershipNanoseconds +=
 						static_cast<uint64>(std::chrono::duration_cast<
@@ -438,9 +440,10 @@ namespace Durin
 			if (!GridBatch.Observe(PrecacheLightGridPipeline())) return ERenderViewResult::RendererResourcesUnavailable;
 		}
 		auto& Lighting = ResolvedSceneResources.Lighting;
-		Lighting = BuildViewLightingUniform(
-			ViewInfo.GetMainDirectionalLight(), View,
-			bShadowEnabled ? &MainShadow->View : nullptr);
+		Lighting = bShadowEnabled
+			? BuildViewLightingUniform(ViewInfo.GetMainDirectionalLight(), View, MainShadow->View,
+				ResolvedSceneResources.DirectionalShadows.front().Target.Layout)
+			: BuildViewLightingUniform(ViewInfo.GetMainDirectionalLight(), View);
 		Lighting.NumGridLights = bBuildGrid ? static_cast<uint32>(ViewInfo.NumVisibleLocalLights) : 0;
 		if (const auto Light = Scene ? Scene->GetSkyLight_RenderThread() : nullptr)
 		{
