@@ -7,7 +7,8 @@ namespace Durin::LowLevelTasks
 {
 	class FScheduler;
 
-	// The owner keeps this embedded delivery alive until the entry point consumes it.
+	// One owner reference backs either a direct execution or a queued delivery.
+	// Callers racing submission or inspecting state must hold their own lifetime pin.
 	class FTask
 	{
 	public:
@@ -22,25 +23,81 @@ namespace Durin::LowLevelTasks
 			: Owner(InOwner), Entry(InEntry), ReleaseOwner([](void* P) { static_cast<T*>(P)->Release(); }),
 			  Priority(ResolvePriority(InPriority)) {}
 
+		auto IsReady() const -> bool { return State.load(std::memory_order_relaxed) == EState::Ready; }
+		auto IsCompleted() const -> bool { return State.load(std::memory_order_acquire) == EState::Completed; }
+
+		// UE's WasExpedited also accepts ordinary completion. The queue may still
+		// hold this task when the expedited entry has already returned.
+		auto WasExpedited() const -> bool
+		{
+			const auto Current = State.load(std::memory_order_acquire);
+			return Current == EState::Expedited || Current == EState::Completed;
+		}
+
+		auto TryExecute() -> bool
+		{
+			auto Expected = EState::Ready;
+			if (!State.compare_exchange_strong(Expected, EState::Running, std::memory_order_acq_rel)) return false;
+			RunEntry();
+			Complete();
+			return true;
+		}
+
+		auto TryExpedite() -> bool
+		{
+			if (!TryClaimScheduled()) return false;
+			RunEntry();
+			FinishExpedition(EState::Expedited);
+			return true;
+		}
+
 	private:
 		friend class FScheduler;
-		enum class EState : uint8 { Ready, Scheduled, Running, Completed };
+		friend struct FTaskTestHarness;
+		enum class EState : uint8 { Ready, Scheduled, Running, Expediting, Expedited, Completed };
 		auto TryPrepareLaunch() -> bool
 		{
 			auto Expected = EState::Ready;
 			return State.compare_exchange_strong(Expected, EState::Scheduled, std::memory_order_release);
 		}
 
-		// A queue hands each published delivery to exactly one consumer. A waiter
-		// can claim the owner's body independently without retiring this delivery.
+		auto TryClaimScheduled() -> bool
+		{
+			auto Expected = EState::Scheduled;
+			return State.compare_exchange_strong(Expected, EState::Running, std::memory_order_acquire);
+		}
+
+		// Exactly one queue consumer arrives, even if a helper claimed the entry.
 		auto ExecuteTask() -> void
 		{
-			State.store(EState::Running, std::memory_order_relaxed);
+			if (!TryClaimScheduled()) return FinishExpedition(EState::Expediting);
+			RunEntry();
+			Complete();
+		}
+
+		auto RunEntry() -> void
+		{
 			const auto Previous = std::exchange(ActivePriority, Priority);
 			Entry(Owner);
 			ActivePriority = Previous;
+		}
+
+		// The first arrival publishes its side of the handoff. The second
+		// acquires it and alone releases the delivery reference.
+		auto FinishExpedition(EState Arrival) -> void
+		{
+			auto Expected = EState::Running;
+			if (State.compare_exchange_strong(Expected, Arrival, std::memory_order_acq_rel)) return;
+			assert(Expected == (Arrival == EState::Expedited ? EState::Expediting : EState::Expedited));
+			Complete();
+		}
+
+		auto Complete() -> void
+		{
+			const auto Release = ReleaseOwner;
+			auto* Context = Owner;
 			State.store(EState::Completed, std::memory_order_release);
-			ReleaseOwner(Owner);
+			Release(Context);
 		}
 
 		inline static thread_local Tasks::ETaskPriority ActivePriority = Tasks::ETaskPriority::Normal;

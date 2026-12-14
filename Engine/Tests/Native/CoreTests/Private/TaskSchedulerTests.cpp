@@ -9,6 +9,7 @@
 #include "Threading/QueuedThreadPool.h"
 #include "Threading/Private/EventCount.h"
 #include "Threading/Private/QueuedWorkNode.h"
+#include "Tasks/Private/LowLevelTask.h"
 #include "Tasks/Private/NamedTaskThread.h"
 #include "Tasks/TaskScheduler.h"
 #include "Threading/Runnable.h"
@@ -18,6 +19,124 @@
 
 namespace Durin
 {
+	namespace LowLevelTasks
+	{
+		// Split queue submission from consumption to control both handoff orders.
+		struct FTaskTestHarness
+		{
+			FTask Task{this, Execute, Tasks::ETaskPriority::High};
+			std::atomic<int> Runs = 0, Releases = 0;
+			bool Pause = false;
+			FThreadEvent Started, Resume;
+
+			auto Schedule() -> bool { return Task.TryPrepareLaunch(); }
+			auto Consume() -> void { Task.ExecuteTask(); }
+			auto Release() -> void
+			{
+				EXPECT_TRUE(Task.IsCompleted());
+				++Releases;
+			}
+			static auto Execute(void* Context) -> void
+			{
+				auto& Owner = *static_cast<FTaskTestHarness*>(Context);
+				++Owner.Runs;
+				EXPECT_EQ(FTask::ResolvePriority(Tasks::ETaskPriority::Inherit), Tasks::ETaskPriority::High);
+				EXPECT_FALSE(Owner.Task.IsCompleted());
+				if (Owner.Pause)
+				{
+					Owner.Started.Trigger();
+					EXPECT_TRUE(Owner.Resume.WaitFor(5));
+				}
+			}
+		};
+	}
+
+	TEST(FLowLevelTaskTests, DirectExecutionAndSubmissionAreMutuallyExclusive)
+	{
+		LowLevelTasks::FTaskTestHarness Direct;
+		EXPECT_TRUE(Direct.Task.IsReady());
+		EXPECT_FALSE(Direct.Task.TryExpedite());
+		EXPECT_TRUE(Direct.Task.TryExecute());
+		EXPECT_FALSE(Direct.Schedule());
+		EXPECT_FALSE(Direct.Task.TryExecute());
+		EXPECT_TRUE(Direct.Task.WasExpedited());
+		EXPECT_EQ(Direct.Runs.load(), 1);
+		EXPECT_EQ(Direct.Releases.load(), 1);
+
+		LowLevelTasks::FTaskTestHarness Queued;
+		ASSERT_TRUE(Queued.Schedule());
+		EXPECT_FALSE(Queued.Task.IsReady());
+		EXPECT_FALSE(Queued.Schedule());
+		EXPECT_FALSE(Queued.Task.TryExecute());
+		Queued.Consume();
+		EXPECT_TRUE(Queued.Task.IsCompleted());
+		EXPECT_FALSE(Queued.Task.TryExpedite());
+		EXPECT_EQ(Queued.Runs.load(), 1);
+		EXPECT_EQ(Queued.Releases.load(), 1);
+	}
+
+	TEST(FLowLevelTaskTests, ExpeditedEntryRetainsDeliveryUntilDequeued)
+	{
+		LowLevelTasks::FTaskTestHarness Owner;
+		ASSERT_TRUE(Owner.Schedule());
+		const auto Previous = LowLevelTasks::FTask::ResolvePriority(Tasks::ETaskPriority::Inherit);
+		ASSERT_TRUE(Owner.Task.TryExpedite());
+		EXPECT_EQ(LowLevelTasks::FTask::ResolvePriority(Tasks::ETaskPriority::Inherit), Previous);
+		EXPECT_TRUE(Owner.Task.WasExpedited());
+		EXPECT_FALSE(Owner.Task.IsCompleted());
+		EXPECT_FALSE(Owner.Task.TryExpedite());
+		EXPECT_EQ(Owner.Releases.load(), 0);
+		Owner.Consume();
+		EXPECT_TRUE(Owner.Task.IsCompleted());
+		EXPECT_EQ(Owner.Runs.load(), 1);
+		EXPECT_EQ(Owner.Releases.load(), 1);
+	}
+
+	TEST(FLowLevelTaskTests, DequeueDuringExpeditionLeavesReleaseToHelper)
+	{
+		LowLevelTasks::FTaskTestHarness Owner;
+		Owner.Pause = true;
+		ASSERT_TRUE(Owner.Schedule());
+		std::thread Helper([&] { EXPECT_TRUE(Owner.Task.TryExpedite()); });
+		EXPECT_TRUE(Owner.Started.WaitFor(5));
+		Owner.Consume();
+		EXPECT_FALSE(Owner.Task.WasExpedited());
+		EXPECT_FALSE(Owner.Task.IsCompleted());
+		EXPECT_EQ(Owner.Releases.load(), 0);
+		Owner.Resume.Trigger();
+		Helper.join();
+		EXPECT_TRUE(Owner.Task.IsCompleted());
+		EXPECT_EQ(Owner.Runs.load(), 1);
+		EXPECT_EQ(Owner.Releases.load(), 1);
+	}
+
+	TEST(FLowLevelTaskTests, QueueAndHelpersRaceForOneEntryAndRelease)
+	{
+		std::array<LowLevelTasks::FTaskTestHarness, 256> Owners;
+		std::barrier Start(3);
+		auto Help = [&] {
+			for (auto& Owner : Owners)
+			{
+				Start.arrive_and_wait();
+				Owner.Task.TryExpedite();
+			}
+		};
+		std::thread First(Help), Second(Help);
+		for (auto& Owner : Owners)
+		{
+			EXPECT_TRUE(Owner.Schedule());
+			Start.arrive_and_wait();
+			Owner.Consume();
+		}
+		First.join();
+		Second.join();
+		for (auto& Owner : Owners)
+		{
+			EXPECT_TRUE(Owner.Task.IsCompleted());
+			EXPECT_EQ(Owner.Runs.load(), 1);
+			EXPECT_EQ(Owner.Releases.load(), 1);
+		}
+	}
 
 	namespace
 	{
@@ -863,6 +982,60 @@ namespace Durin
 			EXPECT_EQ(131u * 130u / 2u + 131u * 7u, Sum.load());
 			EXPECT_EQ(1u, Destroyed.load());
 		}
+	}
+
+	TEST(FParallelForTests, ExpeditedDeliveriesOutliveLoopWithoutGraphNodesOrCaptures)
+	{
+		FTaskSchedulerTestScope Guard;
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
+		FThreadEvent Started, Release;
+		auto Blocker = Tasks::Launch("Occupy worker", [&] {
+			Started.Trigger();
+			EXPECT_TRUE(Release.WaitFor(5));
+		});
+		EXPECT_TRUE(Started.WaitFor(2));
+		const auto Before = GetTaskSchedulerDiagnostics();
+		std::atomic<int> Visits = 0;
+		auto Capture = std::make_shared<int>(1);
+		std::weak_ptr<int> Weak = Capture;
+		Tasks::ParallelFor("Expedite", 64, [Value = std::move(Capture), &Visits](uint64) {
+			Visits += *Value;
+		}, Tasks::EParallelForFlags::BackgroundPriority);
+		const auto After = GetTaskSchedulerDiagnostics();
+		EXPECT_EQ(After.QueueDepth, 1u);
+		EXPECT_EQ(After.PeakTrackedTaskCount, Before.PeakTrackedTaskCount);
+		EXPECT_EQ(After.CompletedTaskCount, Before.CompletedTaskCount);
+		EXPECT_TRUE(Weak.expired());
+		EXPECT_EQ(Visits.load(), 64);
+		Release.Trigger();
+		ShutdownTaskScheduler();
+		EXPECT_TRUE(Blocker.IsCompleted());
+		EXPECT_EQ(Visits.load(), 64);
+	}
+
+	TEST(FParallelForTests, WorkerNestedTaskJoinsBeforeReturn)
+	{
+		FTaskSchedulerTestScope Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+		FThreadEvent Registered, CallerEntered;
+		bool Completed = false;
+		Tasks::ParallelFor("Join nested", 2, [&](uint64) {
+			if (IsInWorkerThread())
+			{
+				Tasks::AddNested(Tasks::Launch("Nested game task", [&] { Completed = true; },
+					Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri));
+				Registered.Trigger();
+				EXPECT_TRUE(CallerEntered.WaitFor(2));
+			}
+			else
+			{
+				CallerEntered.Trigger();
+				EXPECT_TRUE(Registered.WaitFor(2));
+			}
+		});
+		EXPECT_TRUE(Completed);
+		ShutdownTaskSystem();
 	}
 
 	TEST(FParallelForTests, LoopOnOnlyWorkerFinishesBeforeReturning)

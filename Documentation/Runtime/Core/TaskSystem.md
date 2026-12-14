@@ -720,6 +720,12 @@ index once. Callers implementing cooperative cancellation check their own cancel
 state in the body and decide whether to publish the result after the join. An unhandled
 callback exception is fatal under the ordinary task contract on both caller and worker.
 
+ParallelFor uses low-level deliveries and a shared completion signal. Workers
+do not contribute graph nodes to scheduler diagnostics. The caller can expedite
+queued deliveries and releases the loop body on return even if a queue entry
+still awaits retirement. Worker calls to `AddNested` share a lazily created
+completion event that the caller joins after all batches finish. Caller-side
+iterations retain the enclosing task context.
 By default a join helps only its loop tasks and their dependencies.
 Pass `EParallelForFlags::PumpRenderingThread` to let a waiting render owner service
 its local task queue. The queue's reentry guard applies. Combining the flag with

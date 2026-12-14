@@ -85,6 +85,13 @@ namespace Durin
 		uint64 GCompletedTaskSchedulerShutdowns = 0;
 
 		thread_local FTaskBase* GCurrentTaskState = nullptr;
+		// ParallelFor workers only need a graph join when a body calls AddNested.
+		struct FParallelForNested
+		{
+			std::mutex Mutex;
+			std::optional<Tasks::FTaskEvent> Join;
+		};
+		thread_local FParallelForNested* GParallelForNested = nullptr;
 		thread_local Tasks::FPipe* GCurrentPipe = nullptr;
 		thread_local FTaskScheduler* GCurrentTaskScheduler = nullptr;
 		thread_local bool GExecutingGameTask = false;
@@ -522,6 +529,14 @@ namespace Durin
 		}
 
 		auto GetWorkerCount() const -> uint32 { return WorkerCount; }
+		static auto GetParallelForScheduler(Tasks::ETaskPriority Priority) -> LowLevelTasks::FScheduler&
+		{
+			// A synchronous loop is covered by its enclosing task or external caller.
+			auto* Owner = GAcceptingScheduler.load(std::memory_order_acquire);
+			requiref(Owner, "ParallelFor requires a running scheduler.");
+			Owner->CheckWorkerPriority(LowLevelTasks::FTask::ResolvePriority(Priority));
+			return Owner->Workers;
+		}
 		static auto Admit(FTaskBase& Task, const std::shared_ptr<Private::FNamedTaskThread>& OwnerQueue) noexcept -> void
 		{
 			auto* Owner = GAcceptingScheduler.load(std::memory_order_acquire);
@@ -984,10 +999,8 @@ namespace Durin
 
 			auto Dispatch() -> void
 			{
-				if (Claimed.load(std::memory_order_acquire)) return;
-				AddRef(); // The published slot may already have been claimed by a waiter.
-				const bool Launched = Scheduler->GetWorkerScheduler().TryLaunch(LowLevelTask);
-				require(Launched);
+				// A waiter can win TryExecute between slot publication and submission.
+				(void)Scheduler->GetWorkerScheduler().TryLaunch(LowLevelTask);
 			}
 			static auto ExecuteDelivery(void* Context) -> void
 			{
@@ -999,7 +1012,6 @@ namespace Durin
 			std::shared_ptr<FTaskConcurrencyLimiterState> Limiter;
 			LowLevelTasks::FTask LowLevelTask;
 			std::shared_ptr<FTaskScheduler> Scheduler;
-			std::atomic<bool> Claimed = false;
 			uint32 Slot = 0;
 		};
 
@@ -1018,6 +1030,9 @@ namespace Durin
 				auto Task = std::move(Pending.front());
 				Pending.pop_front();
 				Task->Slot = Slot;
+				// Reserve the delivery reference before either execution path can win.
+				// LowLevelTask releases it after direct execution or queue retirement.
+				Task->AddRef();
 				Scheduled[Slot] = Task;
 				return Task;
 			}
@@ -1053,7 +1068,7 @@ namespace Durin
 
 		auto FLimiterTask::Execute() -> void
 		{
-			if (Claimed.exchange(true, std::memory_order_acq_rel)) return;
+			TGuardValue NestedScope(GParallelForNested, static_cast<FParallelForNested*>(nullptr));
 			TGuardValue TaskScope(GCurrentTaskState, static_cast<FTaskBase*>(nullptr));
 			TGuardValue SchedulerScope(GCurrentTaskScheduler, static_cast<FTaskScheduler*>(nullptr));
 			InvokeTaskBody(Name.c_str(), [&] { Body(Slot); });
@@ -1114,11 +1129,11 @@ namespace Durin
 		if (!HasWork()) return true;
 		if (!(TimeoutSeconds > 0)) return false;
 		const FTaskWaitDeadline Deadline(TimeoutSeconds);
-		LowLevelTasks::FOversubscriptionScope Blocking;
 		do
 		{
 			const auto Token = EmptyEvent->PrepareWait();
 			if (!HasWork()) return true;
+			// ParkingLot's thread event requests worker compensation only when it blocks.
 			if (!EmptyEvent->WaitFor(Token, Deadline.Remaining())) return false;
 		} while (!Deadline.IsExpired());
 		return !HasWork();
@@ -1554,6 +1569,15 @@ namespace Durin
 
 		auto FTaskRuntimeAccess::AddNested(const Tasks::FTask& Child) -> void
 		{
+			if (!GCurrentTaskState && GParallelForNested)
+			{
+				requiref(Child.IsValid(), "ParallelFor cannot add an empty nested task.");
+				std::lock_guard Lock(GParallelForNested->Mutex);
+				auto& Join = GParallelForNested->Join;
+				if (!Join) Join.emplace("ParallelFor nested tasks");
+				Join->AddPrerequisites(Child);
+				return;
+			}
 			requiref(GCurrentTaskState, "AddNested requires a running task body.");
 			FTaskBase::AddCompletionDependency(GCurrentTaskState, Child.State);
 		}
@@ -1709,7 +1733,8 @@ namespace Durin
 					std::lock_guard Lock(Limiter->Mutex);
 					Task = std::move(Limiter->Scheduled[Slot]);
 				}
-				if (Task) Task->Execute();
+				if (Task && !Task->LowLevelTask.TryExecute())
+					Task->LowLevelTask.TryExpedite();
 			}
 			std::lock_guard Lock(Limiter->Mutex);
 			if (Limiter->TaskCount == 0) break;
@@ -1848,19 +1873,68 @@ namespace Durin
 		const bool LatencySensitive = Role == EThreadRole::GameThread || Role == EThreadRole::RenderingThread || Role == EThreadRole::RHIThread;
 		const auto Priority = EnumHasAnyFlags(Flags, BackgroundPriority) ? Tasks::ETaskPriority::BackgroundNormal
 			: LatencySensitive ? Tasks::ETaskPriority::High : Tasks::ETaskPriority::Inherit;
-		std::vector<Tasks::FTask> WorkerTasks;
-		WorkerTasks.reserve(Participants - 1);
-		for (uint64 Index = 1; Index < Participants; ++Index)
-			WorkerTasks.emplace_back(Tasks::Launch(DebugName, [&] { RunBatches(); }, Priority));
+		auto& Scheduler = FTaskScheduler::GetParallelForScheduler(Priority);
+		FParallelForNested Nested;
+		auto RunWorker = [&] {
+			DURIN_PROFILE_CPU_ZONE_NAMED("ParallelFor.Worker");
+			TGuardValue TaskScope(GCurrentTaskState, static_cast<FTaskBase*>(nullptr));
+			TGuardValue NestedScope(GParallelForNested, &Nested);
+			InvokeTaskBody(DebugName, RunBatches);
+		};
+
+		// The join covers access to the caller's stack. Expedited queue entries
+		// can outlive it, so their storage and completion signal share a lifetime.
+		struct FWorkerGroup final : Private::FTaskRefCount
+		{
+			FWorkerGroup(uint32 Count, decltype(RunWorker)& InRun)
+				: Run(InRun), Remaining(Count), Deliveries(Count) {}
+
+			static auto Execute(void* Context) -> void
+			{
+				auto& Group = *static_cast<FWorkerGroup*>(Context);
+				Group.Run();
+				if (Group.Remaining.fetch_sub(1, std::memory_order_acq_rel) == 1)
+					Group.Finished.Notify();
+			}
+
+			decltype(RunWorker)& Run;
+			std::atomic<uint32> Remaining;
+			Private::FEventCount Finished;
+			std::vector<std::optional<LowLevelTasks::FTask>> Deliveries;
+		};
+		auto Group = MakeRefCount<FWorkerGroup>(static_cast<uint32>(Participants - 1), RunWorker);
+		for (auto& Delivery : Group->Deliveries)
+		{
+			Delivery.emplace(Group.GetReference(), FWorkerGroup::Execute, Priority);
+			Group->AddRef();
+			const bool Launched = Scheduler.TryLaunch(*Delivery);
+			require(Launched);
+		}
 		InvokeTaskBody(DebugName, RunBatches);
 
-		for (const auto& Task : WorkerTasks)
+		// Claim queued participants before parking, including in saturated nested loops.
+		for (auto& Delivery : Group->Deliveries)
+			Delivery->TryExpedite();
+
+		const bool Pump = EnumHasAnyFlags(Flags, PumpRenderingThread);
+		constexpr auto Local = Tasks::ETaskThread::RenderThread_Local;
+		if (Group->Remaining.load(std::memory_order_acquire))
 		{
-			if (EnumHasAnyFlags(Flags, PumpRenderingThread))
-				Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Task, std::numeric_limits<double>::infinity(),
-					Tasks::ETaskThread::RenderThread_Local);
-			else
-				Task.Wait();
+			FNamedThreadWait Wait(Pump ? FNamedThreadWaitTarget::Current(Local) : FNamedThreadWaitTarget{}, Group->Finished);
+			const FTaskWaitDeadline Never(std::numeric_limits<double>::infinity());
+			for (;;)
+			{
+				const auto Token = Group->Finished.PrepareWait();
+				if (!Group->Remaining.load(std::memory_order_acquire)) break;
+				Wait.WaitForProgress(Token, Never);
+			}
+		}
+		if (Nested.Join)
+		{
+			Nested.Join->Trigger();
+			if (Pump)
+				Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(*Nested.Join, std::numeric_limits<double>::infinity(), Local);
+			else Nested.Join->Wait();
 		}
 	}
 

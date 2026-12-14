@@ -1,4 +1,5 @@
 #include "TaskLifecycleTestSupport.h"
+#include "Threading/Oversubscription.h"
 #include "Threading/QueuedWorkPriority.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
@@ -37,6 +38,34 @@ namespace Durin
 	}
 
 #endif
+
+	TEST_F(FTaskCloseTests, OnePipeWaitActivatesOnlyOneStandby)
+	{
+		// Leave room for two standbys so the capacity limit cannot hide double registration.
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 3.0f}));
+		Tasks::FPipe Pipe;
+		Tasks::FTaskEvent Gate("Start pipe after waiter");
+		FThreadEvent Waiting, InPipe, Release, ProbeRan, Drained;
+		Pipe.Launch("Occupy replacement", [&] {
+			LowLevelTasks::Private::FOversubscriptionAllowedScope NoCompensation(false);
+			InPipe.Trigger();
+			EXPECT_TRUE(Release.WaitFor(5));
+		}, Gate);
+		Tasks::Launch("Drain pipe", [&] {
+			Waiting.Trigger();
+			EXPECT_TRUE(Pipe.WaitUntilEmpty(5));
+			Drained.Trigger();
+		});
+		EXPECT_TRUE(Waiting.WaitFor(2));
+		Gate.Trigger();
+		EXPECT_TRUE(InPipe.WaitFor(2));
+		Tasks::Launch("Probe second standby", [&] { ProbeRan.Trigger(); });
+		EXPECT_FALSE(ProbeRan.WaitFor(0.05));
+		Release.Trigger();
+		EXPECT_TRUE(Drained.WaitFor(2));
+		EXPECT_TRUE(ProbeRan.WaitFor(2));
+		ShutdownTaskScheduler();
+	}
 
 	TEST_F(FTaskCloseTests, PipeScheduleFollowsReadyOrderAndNestedCompletionAcrossTargets)
 	{

@@ -233,6 +233,32 @@ namespace Durin
 		EXPECT_TRUE(Parent.Wait());
 	}
 
+	TEST(FTaskConcurrencyLimiterTests, ExpeditedBodyInheritsLimiterPriorityAndRestoresWaiterPriority)
+	{
+		FTaskSchedulerTestScope Guard;
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
+		FThreadEvent Started, Release;
+		auto Worker = Tasks::Launch("Occupy worker", [&] {
+			Started.Trigger();
+			EXPECT_TRUE(Release.WaitFor(5));
+		});
+		EXPECT_TRUE(Started.WaitFor(2));
+
+		// All three tasks are queued by the same thread. Normal tasks run FIFO
+		// before the background task, even though it was submitted first.
+		std::vector<int> Order;
+		Tasks::FTaskConcurrencyLimiter Limiter(1, Tasks::ETaskPriority::BackgroundNormal);
+		Limiter.Push("Background work", [&](uint32) {
+			Tasks::Launch("Inherit limiter", [&] { Order.push_back(1); }, Tasks::ETaskPriority::Inherit);
+		});
+		EXPECT_TRUE(Limiter.Wait(0));
+		Tasks::Launch("Inherit waiter", [&] { Order.push_back(2); }, Tasks::ETaskPriority::Inherit);
+		Tasks::Launch("Normal", [&] { Order.push_back(3); }, Tasks::ETaskPriority::Normal);
+		Release.Trigger();
+		ShutdownTaskScheduler();
+		EXPECT_EQ(Order, (std::vector<int>{2, 3, 1}));
+	}
+
 	TEST(FTaskConcurrencyLimiterTests, RetiringCaptureCanDrainTheFormerLimiter)
 	{
 		FTaskSchedulerTestScope Guard;
@@ -337,9 +363,15 @@ namespace Durin
 		Waiter.join();
 		OtherWaiter.join();
 		for (const auto& Run : Runs) EXPECT_EQ(1, Run.load());
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().QueueDepth, Runs.size());
+		// The initial pair stays queued. A waiter may execute a later handoff
+		// before submission, in which case it never occupies a queue entry.
+		const auto Depth = GetTaskSchedulerDiagnostics().QueueDepth;
+		EXPECT_GE(Depth, 2u);
+		EXPECT_LE(Depth, Runs.size());
 		ReleaseWorker.Trigger();
-		EXPECT_TRUE(Worker.Wait());
+		ShutdownTaskScheduler();
+		EXPECT_TRUE(Worker.IsCompleted());
+		for (const auto& Run : Runs) EXPECT_EQ(1, Run.load());
 	}
 
 	TEST(FTaskConcurrencyLimiterTests, ConcurrentWaitersObserveBodyCompletion)
