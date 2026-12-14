@@ -103,6 +103,7 @@ namespace Durin
 		std::optional<TPromise<FResult>> Promise;
 		TFuture<FResult> Future;
 		std::expected<FTextureRHIRef, std::string> RenderedTexture;
+		bool bUsedFallbackEnvironment = false;
 		std::atomic<bool> DrawFinished = false;
 		std::atomic<bool> PollInFlight = false;
 		std::shared_ptr<FRHITextureReadback> Readback;
@@ -187,6 +188,7 @@ namespace Durin
 		Output.FinishOutput = [Weak = std::weak_ptr(Capture)](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Result) {
 			auto Capture = Weak.lock();
 			if (!Capture) return;
+			Capture->bUsedFallbackEnvironment = Result.Result == ERenderViewResult::Success && !Result.bPrimaryViewHasEnvironment;
 			if (Result.Result == ERenderViewResult::Success)
 				Capture->FinishDraw(Commands, FTextureRHIRef(Target));
 			else
@@ -223,6 +225,11 @@ namespace Durin
 			}
 		);
 		return FAsyncObjectThumbnail(std::move(Capture));
+	}
+
+	auto FAsyncObjectThumbnail::UsedFallbackEnvironment() const -> bool
+	{
+		return State && State->DrawFinished.load() && State->bUsedFallbackEnvironment;
 	}
 
 	auto FAsyncObjectThumbnail::GetRenderedTexture() const -> std::expected<FTextureRHIRef, std::string>

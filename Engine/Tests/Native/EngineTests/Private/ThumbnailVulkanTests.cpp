@@ -739,11 +739,9 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 	EXPECT_GT(RedReference[Center], RedReference[Center + 1]);
 	EXPECT_GT(GreenReference[Center + 1], GreenReference[Center]);
 
-	// Take the exact comparison images after the studio environment has warmed up.
-	ASSERT_NO_FATAL_FAILURE(Draw(Red, ContextA, SharedTarget));
-	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextA), RedReference, Error)) << Error;
-	ASSERT_NO_FATAL_FAILURE(Draw(Green, ContextB, SharedTarget));
-	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextB), GreenReference, Error)) << Error;
+	// The first captures must already include the same studio lighting as warm draws.
+	ASSERT_TRUE(FThumbnailManagerTestAccess::Validate(ContextA));
+	ASSERT_TRUE(FThumbnailManagerTestAccess::Validate(ContextB));
 	ASSERT_NE(RedReference, GreenReference);
 
 	// Submit both families before polling either output, then consume in reverse order.
@@ -818,6 +816,8 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	ASSERT_EQ(Extension.PrepareDraw(Mesh, *Context), false);
 	std::expected<bool, std::string> Ready = false;
 	ASSERT_TRUE(WaitForResourcePublication([&] {
+		// The studio cubemap is compiled asynchronously after the preview scene is created.
+		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		Ready = Extension.PrepareDraw(Mesh, *Context);
 		return !Ready || *Ready;
 	}));
@@ -1106,6 +1106,28 @@ TEST_F(FThumbnailVulkanTests, SupersededReadbackNeverPublishesOrPersists)
 			}
 		EXPECT_EQ(Objects, 1u);
 	}
+}
+
+TEST_F(FThumbnailVulkanTests, MaterialSavePublishesStudioLightingWithoutAdvancingTheEditorFrame)
+{
+	using namespace Durin;
+	DMaterial* Material = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_StudioSave"), Material));
+	auto Recipe = Testing::MakePBRMaterialExpressionsForTest();
+	ASSERT_TRUE(Recipe.Apply(*Material));
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+
+	DThumbnailManager Manager;
+	auto Registration = Manager.RegisterCustomRenderer(DMaterial::StaticClass(),
+		MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
+	ASSERT_TRUE(Registration);
+	auto* Owner = Material->GetPackage();
+	Manager.PrepareThumbnailsForSave(*Owner);
+	ASSERT_TRUE(Owner->HasThumbnailMap());
+	ASSERT_TRUE(Owner->GetThumbnailMap().contains(Material->GetName()));
+	EXPECT_FALSE(Owner->GetThumbnailMap().at(Material->GetName()).CompressedImageData.empty());
+	ASSERT_TRUE(SavePackageDetailed(Owner));
 }
 
 TEST_F(FThumbnailVulkanTests, EditorSaveGeneratesMissingAndDirtyPackageThumbnails)

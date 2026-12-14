@@ -13,6 +13,10 @@
 #include "Asset/StreamableHandle.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
+#include "DynamicRHI.h"
+#include "Engine/Engine.h"
+#include "IRendererModule.h"
+#include "Rendering/SkyLightSceneProxy.h"
 
 namespace Durin
 {
@@ -42,6 +46,12 @@ namespace Durin
 			ProcessAsyncLoading();
 			FAssetCompilingManager::Get().ProcessAsyncTasks(true);
 			ProcessThreadUntilIdle();
+			// A synchronous save holds the editor frame open, including pending sky and PSO work.
+			if (auto* Module = GEngine ? GEngine->GetRendererModule() : nullptr)
+				EnqueueRenderCommand("AdvanceSaveThumbnailResources", [Module](FRHICommandListImmediate& Commands) {
+					if (GDynamicRHI) GDynamicRHI->RHICollectCompletedResources();
+					Module->BeginFrame_RenderThread(Commands);
+				});
 			FlushRenderingCommands();
 			if (!IsValid(&Asset) || !IsValid(&Renderer)) return false;
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -91,6 +101,9 @@ namespace Durin
 		const auto* Object = Impl->Object.Get();
 		if (Status != EState::Submitted) return std::unexpected("The thumbnail draw has not been submitted.");
 		if (!Object) return std::unexpected("The submitted thumbnail asset is unavailable.");
+		if (SkyStatus && (SkyStatus->State.load() != ESkyLightUpdateState::Ready
+			|| SkyStatus->CompletedUpdates.load() != SkyPublication || Result.UsedFallbackEnvironment()))
+			return std::unexpected("The thumbnail studio lighting changed or was unavailable while rendering.");
 		if (Impl->Validator && !Impl->Validator())
 			return std::unexpected("The thumbnail resources changed while rendering.");
 		return {};

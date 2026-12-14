@@ -23,8 +23,13 @@ namespace Durin
 	auto DThumbnailRenderer::GetPreviewScene() -> FThumbnailPreviewScene&
 	{
 		checkf(IsInGameThread(), "Thumbnail preview scenes belong to the game thread.");
-		if (!PreviewScene) PreviewScene = std::make_unique<FThumbnailPreviewScene>();
+		if (!PreviewScene) PreviewScene = CreatePreviewScene();
 		return *PreviewScene;
+	}
+
+	auto DThumbnailRenderer::CreatePreviewScene() -> std::unique_ptr<FThumbnailPreviewScene>
+	{
+		return std::make_unique<FThumbnailPreviewScene>();
 	}
 
 } // namespace Durin

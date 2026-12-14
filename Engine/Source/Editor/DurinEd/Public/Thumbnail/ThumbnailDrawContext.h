@@ -32,6 +32,8 @@ namespace Durin
 		friend class DThumbnailManager;
 		static auto GenerateForSave(class DThumbnailRenderer& Renderer, DObject& Asset, struct FObjectThumbnail& Out) -> bool;
 		friend class FThumbnailPreviewScene;
+		std::shared_ptr<const struct FSkyLightUpdateStatus> SkyStatus;
+		uint64 SkyPublication = 0;
 		std::vector<FMaterialPSOPrecacheRequestID> ComponentPSOs;
 		friend struct FThumbnailManagerTestAccess;
 		DURINED_API auto DrawPrepared(class DThumbnailRenderer& Renderer, DObject* Object, FThumbnailRenderTarget& Output) -> void;

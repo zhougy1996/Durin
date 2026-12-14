@@ -13,6 +13,7 @@
 #include "Math/Operations.h"
 #include "Preview/PreviewScene.h"
 #include "RenderingThread.h"
+#include "Rendering/SkyLightSceneProxy.h"
 
 namespace Durin
 {
@@ -38,6 +39,7 @@ namespace Durin
 	{
 		std::unique_ptr<FPreviewScene> PreviewScene;
 		TObjectPtr<AActor> Actor;
+		std::shared_ptr<const FSkyLightUpdateStatus> SkyStatus;
 		std::string Error;
 		explicit FImpl(const FThumbnailVisualContract& Contract)
 		{
@@ -55,7 +57,7 @@ namespace Durin
 				return;
 			}
 			FSoftObjectPath EnvironmentPath;
-			if (!FSoftObjectPath::TryCreate("/Engine/Renderer/ThumbnailStudioCube.ThumbnailStudioCube", EnvironmentPath))
+			if (!FSoftObjectPath::TryCreate(Contract.EnvironmentCubePath, EnvironmentPath))
 			{
 				Error = "The thumbnail studio environment path is invalid.";
 				return;
@@ -68,7 +70,10 @@ namespace Durin
 				Error = "The neutral thumbnail studio environment could not be loaded or created.";
 				return;
 			}
-			SkyLight->GetSkyLightComponent()->SetSource(ESkyLightSourceMode::SpecifiedCube, EnvironmentCube);
+			auto* Sky = SkyLight->GetSkyLightComponent();
+			Sky->SetIntensity(Contract.SkyLightIntensity);
+			Sky->SetSource(ESkyLightSourceMode::SpecifiedCube, EnvironmentCube);
+			SkyStatus = Sky->GetUpdateStatus();
 			AActor* LightActor = PreviewScene->GetWorld()->SpawnActor<AActor>(
 				"RenderedAssetThumbnailLightActor"
 			);
@@ -84,7 +89,7 @@ namespace Durin
 			Light->SetWorldRotation(RotationFromForward({Contract.KeyLightDirectionX, Contract.KeyLightDirectionY, Contract.KeyLightDirectionZ}));
 			Light->SetIntensity(Contract.KeyLightIntensity);
 			Light->SetAmbientIntensity(Contract.FillLightIntensity);
-			Light->SetRimLightIntensity(0.16f);
+			Light->SetRimLightIntensity(Contract.RimLightIntensity);
 		}
 		~FImpl()
 		{
@@ -119,7 +124,22 @@ namespace Durin
 			return std::unexpected(Error.empty() ? "Thumbnail component PSO preparation failed." : Error);
 		}
 		DPrimitiveComponent::ProcessPSOPrecacheRequests(GetWorld());
-		return Primitive.HasSceneProxy();
+		if (!Primitive.HasSceneProxy()) return false;
+		if (!Impl->SkyStatus) return std::unexpected(GetDiagnostic());
+		switch (Impl->SkyStatus->State.load())
+		{
+		case ESkyLightUpdateState::Ready:
+			// Specified cubemaps use revision zero. Count completed publications instead.
+			Context.SkyStatus = Impl->SkyStatus;
+			Context.SkyPublication = Impl->SkyStatus->CompletedUpdates.load();
+			return true;
+		case ESkyLightUpdateState::Unsupported:
+			return std::unexpected("The renderer does not support thumbnail studio lighting.");
+		case ESkyLightUpdateState::Failed:
+			return std::unexpected("The thumbnail studio lighting update failed.");
+		default:
+			return false;
+		}
 	}
 	auto FThumbnailPreviewScene::GetRenderScene() -> FSceneInterface*
 	{

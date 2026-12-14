@@ -282,6 +282,7 @@ namespace Durin
 			const auto DrawSetup = SetupMeshDrawCommands(Graph, Commands, View);
 			if (DrawSetup != ERenderViewResult::Success) return DrawSetup;
 			auto& ResolvedScene = View.Resolved.Scene;
+			if (Index == 0) Result.bPrimaryViewHasEnvironment = ResolvedScene.Receiver.StaticMeshes.Environment != nullptr;
 			if (ResolvedScene.GBufferInstanceCullingMode == EInstanceCullingMode::Enabled)
 			{
 				ResolvedScene.InstanceCullingViewId = InstanceCullingManager.RegisterView(

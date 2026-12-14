@@ -12,11 +12,11 @@ namespace Durin
 	class DPrimitiveComponent;
 
 	// Renderer-owned native scene. Fixtures persist; each draw releases its asset bindings.
-	class FThumbnailPreviewScene final
+	class FThumbnailPreviewScene
 	{
 	public:
 		DURINED_API explicit FThumbnailPreviewScene(FThumbnailVisualContract Contract = {});
-		DURINED_API ~FThumbnailPreviewScene();
+		DURINED_API virtual ~FThumbnailPreviewScene();
 		FThumbnailPreviewScene(const FThumbnailPreviewScene&) = delete;
 		FThumbnailPreviewScene& operator=(const FThumbnailPreviewScene&) = delete;
 		DURINED_API auto IsAvailable() const -> bool;

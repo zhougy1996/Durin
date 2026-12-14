@@ -84,6 +84,9 @@ namespace Durin
 		float KeyLightDirectionZ = -2.4f;
 		float KeyLightIntensity = 1.0f;
 		float FillLightIntensity = 0.15f;
+		float RimLightIntensity = 0.16f;
+		float SkyLightIntensity = 1.0f;
+		std::string_view EnvironmentCubePath = "/Engine/Renderer/ThumbnailStudioCube.ThumbnailStudioCube";
 		float Exposure = 1.0f;
 		float SphereUniformScale = 1.0f;
 		float SphereRotationPitchDegrees = 0.0f;

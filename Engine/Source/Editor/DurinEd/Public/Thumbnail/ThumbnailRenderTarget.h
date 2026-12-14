@@ -23,6 +23,8 @@ namespace Durin
 		DURINED_API auto PollCapture() -> std::expected<std::optional<FByteBuffer>, std::string>;
 	private:
 		friend class FThumbnailRenderTarget;
+		friend class FThumbnailDrawContext;
+		auto UsedFallbackEnvironment() const -> bool;
 		struct FState;
 		explicit FAsyncObjectThumbnail(std::shared_ptr<FState> InState) : State(std::move(InState)) {}
 		std::shared_ptr<FState> State;

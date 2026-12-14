@@ -33,6 +33,7 @@ namespace Durin
 		// Submit the image or view family during Draw. Report setup errors with Context.Fail().
 		virtual auto Draw(DObject* Object, FThumbnailDrawContext& Context) -> void = 0;
 	protected:
+		DURINED_API virtual auto CreatePreviewScene() -> std::unique_ptr<FThumbnailPreviewScene>;
 		DURINED_API explicit DThumbnailRenderer(
 			const FObjectInitializer& ObjectInitializer);
 	private:

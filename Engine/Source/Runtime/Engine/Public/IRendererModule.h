@@ -43,6 +43,8 @@ namespace Durin
 	struct FSceneViewFamilyResult
 	{
 		ERenderViewResult Result = ERenderViewResult::InvalidOutput;
+		// The primary view resolved a published environment instead of the default black textures.
+		bool bPrimaryViewHasEnvironment = false;
 		// Requested prefix of the views in family order: empty, primary only, or all views.
 		std::vector<FSceneViewStatistics> PerViewStatistics;
 		std::shared_ptr<const FRDGCapture> GraphCapture;

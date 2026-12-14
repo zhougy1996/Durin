@@ -11,6 +11,7 @@
 
 #include "CoreMinimal.h"
 #include "CoreGlobals.h"
+#include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "IRendererModule.h"
 
@@ -54,7 +55,8 @@ namespace Durin::Tests
 		auto* Renderer = GEngine ? GEngine->GetRendererModule() : nullptr;
 		EnqueueRenderCommand("AdvanceThumbnailCaptureTestFrame", [Renderer](FRHICommandListImmediate& Commands) {
 			++GRenderFrameCounterRenderThread;
-			// The fixture holds an RHI frame open. Advance readbacks once per simulated frame.
+			// The fixture holds an RHI frame open. Sky filtering can finish before any readback exists.
+			if (GDynamicRHI) GDynamicRHI->RHICollectCompletedResources();
 			Commands.PollReadbacks();
 			if (Renderer) Renderer->BeginFrame_RenderThread(Commands);
 		});
