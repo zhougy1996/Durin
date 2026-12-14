@@ -26,6 +26,7 @@ namespace Durin::PropertyEditor
 		using EEnd = MonaImGui::PropertyEdit::EPropertyInteractionEnd;
 
 		auto IsActive() const -> bool { return ActiveId.has_value(); }
+		auto GetActiveId() const -> const std::optional<TId>& { return ActiveId; }
 		auto Matches(const TId& Id) const -> bool { return ActiveId == Id; }
 
 		auto HasObservations() const -> bool { return ActiveObservation.has_value() || NewProposal.has_value(); }
@@ -54,17 +55,23 @@ namespace Durin::PropertyEditor
 			return Close(Reason, FinishEdit);
 		}
 
+		// Synchronous writes need the same callback guard, but have no widget identity.
+		auto Apply(auto&& Write, auto&& FinishEdit) -> bool
+		{
+			const TGuardValue Guard(bSettling, true);
+			if (Write() && !PendingEnd) return true;
+			Close(PendingEnd.value_or(EEditEndReason::WriteFailed), FinishEdit);
+			return false;
+		}
+
 		auto EndFrame(auto&& BeginEdit, auto&& ApplyValue, auto&& FinishEdit) -> bool
 		{
 			if (bSettling) return false;
 			const TGuardValue Guard(bSettling, true);
 			const auto Previous = std::exchange(ActiveObservation, {});
 			const auto Next = std::exchange(NewProposal, {});
-			const auto Apply = [&](const TValue& Value) {
-				const bool bApplied = ApplyValue(Value);
-				if (bApplied && !PendingEnd) return true;
-				Close(PendingEnd.value_or(EEditEndReason::WriteFailed), FinishEdit);
-				return false;
+			const auto Publish = [&](const TValue& Value) {
+				return Apply([&] { return ApplyValue(Value); }, FinishEdit);
 			};
 
 			if (ActiveId)
@@ -75,7 +82,7 @@ namespace Durin::PropertyEditor
 				}
 				else
 				{
-					if (Previous->Value && !Apply(*Previous->Value)) return false;
+					if (Previous->Value && !Publish(*Previous->Value)) return false;
 					if (Previous->End == EEnd::Commit || Next)
 						if (!Close(Previous->End == EEnd::Commit ? EEditEndReason::Commit : EEditEndReason::Handoff, FinishEdit)) return false;
 				}
@@ -92,7 +99,7 @@ namespace Durin::PropertyEditor
 				Close(*PendingEnd, FinishEdit);
 				return false;
 			}
-			if (!Apply(Next->Value)) return false;
+			if (!Publish(Next->Value)) return false;
 			return Next->End != EEnd::Commit || Close(EEditEndReason::Commit, FinishEdit);
 		}
 

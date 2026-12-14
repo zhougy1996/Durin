@@ -17,7 +17,7 @@
 #include "Engine/World.h"
 #include "Modules/ModuleManager.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "RoadNet/RoadNetActor.h"
 #include "RoadNet/RoadNetBuilder.h"
@@ -455,11 +455,11 @@ namespace
 	{
 		const auto Changed = AddRoad();
 		ASSERT_TRUE(ValidateDefinition(Changed));
-		Durin::PropertyEditor::FPropertyControl Session;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Asset, Property)), true));
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Capture(Changed)));
+		Durin::PropertyEditor::FPropertyEditSession Session;
+		ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Asset, Property)), true));
+		ASSERT_TRUE(Session.Update(Capture(Changed)));
 		ExpectPreview(Changed);
-		ASSERT_TRUE(Session.Finish(false));
+		ASSERT_TRUE(Session.Commit());
 		EXPECT_EQ((Transactor->GetQueueLength() - Transactor->GetUndoCount()), 1u);
 		EXPECT_TRUE(Package->IsDirty());
 		ASSERT_TRUE(Transactor->Undo());
@@ -472,11 +472,11 @@ namespace
 
 	TEST_P(FRoadEditorIntegrationTests, InterruptedStructuralEditRemainsUndoable)
 	{
-		Durin::PropertyEditor::FPropertyControl Session;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Asset, Property)), true));
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Capture(AddRoad())));
+		Durin::PropertyEditor::FPropertyEditSession Session;
+		ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Asset, Property)), true));
+		ASSERT_TRUE(Session.Update(Capture(AddRoad())));
 		ASSERT_EQ(Actor->GetAlignments().size(), 2u);
-		ASSERT_TRUE(Session.Finish(true));
+		ASSERT_TRUE(Session.Cancel());
 		EXPECT_TRUE(Package->IsDirty());
 		ASSERT_EQ(Transactor->GetQueueLength(), 1u);
 		ASSERT_TRUE(Transactor->Undo());
@@ -488,10 +488,10 @@ namespace
 		auto Invalid = AddRoad();
 		Invalid.Roads.back().LaneSections.front().Lanes.front().Id = Original.Roads.front().LaneSections.front().Lanes.front().Id;
 		const auto Before = Actor->GetAlignments().front();
-		Durin::PropertyEditor::FPropertyControl Session;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Asset, Property)), true));
-		EXPECT_FALSE(Durin::Testing::ApplyControlInput(Session, Capture(Invalid)));
-		EXPECT_TRUE(Session.Finish(false));
+		Durin::PropertyEditor::FPropertyEditSession Session;
+		ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Asset, Property)), true));
+		EXPECT_FALSE(Session.Update(Capture(Invalid)));
+		EXPECT_TRUE(Session.Commit());
 		ExpectPreview(Original);
 		EXPECT_EQ(Actor->GetAlignments().front(), Before);
 		EXPECT_FALSE(Package->IsDirty());

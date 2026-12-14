@@ -12,6 +12,7 @@
 #include "Math/Vector.h"
 #include "PropertyEditor/PropertyValueDraft.h"
 #include "Transactions/Transactor.h"
+#include "PropertyEditor/PropertyEditSession.h"
 
 namespace Durin::PropertyEditor
 {
@@ -108,8 +109,8 @@ namespace Durin::PropertyEditor
 		: Object(&InObject), Member(InMember), ArrayIndex(InArrayIndex)
 	{}
 
-	FPropertyHandleBase::FPropertyHandleBase(FPropertyEditTarget Target, std::function<void(FPropertyEditTarget&)> InRefreshPath)
-		: Object(Target.Object), PathTarget(std::move(Target)), RefreshPath(std::move(InRefreshPath))
+	FPropertyHandleBase::FPropertyHandleBase(FPropertyEditTarget Target)
+		: Object(Target.Object), PathTarget(std::move(Target))
 	{}
 
 	auto FPropertyHandleBase::ResolveMember(DObject*& OutOwner) const -> const FProperty*
@@ -189,7 +190,7 @@ namespace Durin::PropertyEditor
 		{
 			auto Target = *PathTarget;
 			Target.Object = Object.Get();
-			if (Target.Object && RefreshPath) RefreshPath(Target);
+			if (!Target.ResolveArrayRow()) Target.Object = nullptr;
 			return Target;
 		}
 		DObject* Owner = nullptr;
@@ -252,19 +253,21 @@ namespace Durin::PropertyEditor
 	static auto PreparePropertyWrite(const FPropertyEditTarget& Target, DObject* Owner,
 		EPropertyValueSetFlags::Type Flags, std::optional<FScopedTransaction>& Scope) -> bool
 	{
-		if (!CanApplyEditorEdit()) return false;
+		if (!CanApplyEditorEdit() || !FPropertyEditSession::CanPublish()) return false;
 		const bool bTransactional = !Target.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional);
 		Scope.emplace("ReflectedProperty", std::format("Edit {}", Target.MemberProperty->NamePrivate),
 			Owner, bTransactional && !(Flags & EPropertyValueSetFlags::NotTransactable));
 		if (!CanApplyEditorEdit() || !IsValid(Owner)) return false;
-		if (!bTransactional || !GUndo) return true;
+		const auto Recording = ResolveEditorTransactor(false);
+		if (!Recording) return false;
+		if (!bTransactional || !*Recording) return true;
 		if (!Owner->IsTemplateObject()) Owner->SetFlags(EObjectFlags::Transactional);
 		return CanTransactObject(*Owner) && Owner->HasAnyObjectFlags(EObjectFlags::Transactional);
 	}
 
 	auto FPropertyHandleBase::FinishInteractiveChange() -> void
 	{
-		if (Object.IsValid()) NotifyValueSet(ResolveTarget(), EPropertyValueSetFlags::DefaultFlags, false);
+		if (const auto Target = ResolveTarget(); Target.Object) NotifyValueSet(Target, EPropertyValueSetFlags::DefaultFlags, false);
 	}
 
 	auto FPropertyHandleBase::SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags)
@@ -280,9 +283,16 @@ namespace Durin::PropertyEditor
 	auto FPropertyHandleBase::SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
 		-> std::expected<bool, EPropertyWriteFailure>
 	{
-		return PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before) {
+		auto Result = PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before) {
 			return WriteDraft(Target, Draft, Flags, Before);
 		});
+		if (Result.value_or(false) && PathTarget && Draft.GetRenamedKey())
+		{
+			auto& Segment = PathTarget->Path[PathTarget->Path.size() - 2];
+			Segment.MapKey = Draft.GetRenamedKey()->GetPayload();
+			Segment.MapKeyData = SerializeMapPathKey(*Draft.GetRenamedKey());
+		}
+		return Result;
 	}
 
 	template<typename TWrite>

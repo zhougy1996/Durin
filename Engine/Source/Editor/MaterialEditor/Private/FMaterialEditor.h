@@ -97,19 +97,17 @@ namespace Durin::MaterialEditor
 		auto DrawDetailsPanel(std::string_view Resource, DMaterialInterface* Material) -> void;
 		auto DrawParametersPanel(std::string_view Resource, DMaterialInterface* Material) -> void;
 		auto DrawSelectedFunction(const FMaterialGraphCanvas& Canvas, DMaterial& Base) -> void;
-		auto FinishActivePropertyEdit(bool bCancel) -> bool;
+		auto FinishPendingEdits(PropertyEditor::EEditEndReason Reason) -> bool;
 		auto MakePropertyViewContext() -> FPropertyViewContext;
 		auto SetError(std::string Message) -> void;
 		auto GetOrCreateCanvas()
 			-> FMaterialGraphCanvas&;
-		auto CancelCanvasInteraction() -> bool;
 		auto CaptureCanvasViewport() -> void;
 
 		auto ResetFunctionSession(DMaterialFunction& Source) -> bool;
 		auto RegisterUndo() -> void;
 		auto UnregisterUndo() -> void;
 		auto HandleTransaction(const FTransactionContext& Context) -> void;
-		auto CancelFunctionInteractions() -> bool;
 		auto ResetFunctionLayout() -> void;
 		auto DrawFunction(bool bActive) -> bool;
 		auto DrawMaterialFunctionView(std::string_view Resource, FMaterialFunctionEditingSession& Session) -> void;

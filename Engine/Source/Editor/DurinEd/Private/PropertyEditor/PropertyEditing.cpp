@@ -13,6 +13,7 @@
 #include "Logging/LogMacros.h"
 #include "Misc/AssertionMacros.h"
 #include "Tools/EditorScriptCall.h"
+#include "PropertyEditor/PropertyEditSession.h"
 
 namespace Durin
 {
@@ -318,6 +319,26 @@ namespace Durin
 		return Target;
 	}
 
+	auto FPropertyEditTarget::ResolveArrayRow() -> bool
+	{
+		if (!MatchesRow) return true;
+		if (!Object || !MemberProperty || Path.size() < 2 || Path.front().Selector != EPropertyPathSelector::ArrayIndex
+			|| MemberProperty->GetKind() != DurinCodeGen::EPropertyGenFlags::Array) return false;
+		const auto* Array = static_cast<const FArrayProperty*>(MemberProperty);
+		const auto* Inner = Array->GetInner();
+		if (!Inner || Inner->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct || Path[1].Property != Inner) return false;
+		const auto* Type = static_cast<const FStructProperty*>(Inner)->GetStruct();
+		const uint64 Count = Array->Num(Object, SnapshotArrayIndex);
+		for (uint64 Index = 0; Index < Count; ++Index)
+		{
+			const auto* Row = Array->GetMutableElementPtr(Object, Index, SnapshotArrayIndex);
+			if (!Row || !MatchesRow(Type, Row)) continue;
+			Path.front().Index = Index;
+			return true;
+		}
+		return false;
+	}
+
 	auto FPropertyEditTarget::ForMapEntry(const FProperty* EntryProperty, FByteBuffer SerializedKey) const -> FPropertyEditTarget
 	{
 		return ForMapEntry(EntryProperty, FPropertyValueSnapshotPayload{}, std::move(SerializedKey));
@@ -350,18 +371,7 @@ namespace Durin
 
 	auto FPropertyEditTarget::IsSameMutationTarget(const FPropertyEditTarget& Other) const -> bool
 	{
-		if (Object != Other.Object || MemberProperty != Other.MemberProperty
-			|| LeafProperty != Other.LeafProperty || SnapshotProperty != Other.SnapshotProperty
-			|| SnapshotContainer != Other.SnapshotContainer || SnapshotArrayIndex != Other.SnapshotArrayIndex
-			|| LogicalIdentity != Other.LogicalIdentity || Path.size() != Other.Path.size()) return false;
-		for (size_t Index = 0; Index < Path.size(); ++Index)
-		{
-			const FPropertyEditPathSegment& Left = Path[Index];
-			const FPropertyEditPathSegment& Right = Other.Path[Index];
-			if (Left.Property != Right.Property || Left.Selector != Right.Selector || Left.Index != Right.Index
-				|| Left.MapKeyData != Right.MapKeyData || Left.MapKey != Right.MapKey) return false;
-		}
-		return true;
+		return SnapshotContainer == Other.SnapshotContainer && IsSameStableTarget(Other);
 	}
 
 	auto FPropertyEditTarget::IsSameStableTarget(const FPropertyEditTarget& Other) const -> bool
@@ -380,34 +390,65 @@ namespace Durin
 		return true;
 	}
 
-	namespace
+	auto SerializeMapPathKey(const FPropertyValueSnapshot& Snapshot) -> FByteBuffer
 	{
-		auto IsMapKeyTarget(const FPropertyEditTarget& Target) -> bool
+		FByteBuffer Result = Snapshot.GetBytes();
+		// Snapshot object tokens are local indices. Pointer identities keep distinct
+		// object keys from collapsing to the same synchronous event path.
+		for (DObject* Reference : Snapshot.GetReferencedObjects())
 		{
-			if (Target.Path.size() < 2) return false;
-			const auto& Parent = Target.Path[Target.Path.size() - 2];
-			return Parent.Selector == EPropertyPathSelector::MapKey && Parent.Property
-				&& Parent.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Map
-				&& static_cast<const FMapProperty*>(Parent.Property)->GetKeyProp() == Target.LeafProperty;
+			const uintptr_t Identity = reinterpret_cast<uintptr_t>(Reference);
+			const size_t Offset = Result.size();
+			Result.resize(Offset + sizeof(Identity));
+			std::memcpy(Result.data() + Offset, &Identity, sizeof(Identity));
 		}
+		return Result;
+	}
+
+	auto IsMapKeyTarget(const FPropertyEditTarget& Target) -> bool
+	{
+		if (Target.Path.size() < 2) return false;
+		const auto& Parent = Target.Path[Target.Path.size() - 2];
+		return Parent.Selector == EPropertyPathSelector::MapKey && Parent.Property
+			&& Parent.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Map
+			&& static_cast<const FMapProperty*>(Parent.Property)->GetKeyProp() == Target.LeafProperty;
+	}
+
+	auto FPropertyValueDraft::RenameMapKey(const FPropertyEditTarget& Target, const FResolvedPropertyValue& OldKey,
+		const std::function<void(FProperty*, void*, uint32)>& Assign, bool& bDuplicate) -> std::expected<void, std::string>
+	{
+		auto Parent = Target;
+		Parent.Path.pop_back();
+		Parent.LeafProperty = Parent.Path.back().Property;
+		FResolvedPropertyValue Map;
+		if (auto Result = Resolve(Parent, Map.Property, Map.Container, Map.ArrayIndex); !Result)
+			return std::unexpected(FormatPropertyValueDraftError(Result.error()));
+
+		const auto* MapProperty = static_cast<const FMapProperty*>(Map.Property);
+		auto* Key = MapProperty->GetKeyProp();
+		FReflectedValueStorage Proposed;
+		if (auto Result = Proposed.DefaultConstruct(Key, 0); !Result) return std::unexpected(ToString(Result.error()));
+		Assign(Key, Proposed.GetContainer(), 0);
+		FPropertyValueSnapshot Snapshot;
+		if (auto Result = CapturePropertyValue(Key, Proposed.GetValue(), 0, Snapshot); !Result)
+			return std::unexpected(ToString(Result.error()));
+		if (Snapshot.GetPayload() == Parent.Path.back().MapKey) return {};
+
+		const auto Result = MapProperty->RenameKeyChecked(Map.Container, OldKey.Container, Proposed.GetValue(), Map.ArrayIndex);
+		if (Result == EContainerOpResult::DuplicateKey)
+		{
+			bDuplicate = true;
+			return std::unexpected(std::string("Map keys must be unique."));
+		}
+		if (Result != EContainerOpResult::Success)
+			return std::unexpected(std::format("Reflected map key rename failed (result {}).", static_cast<uint32>(Result)));
+		RenamedKey = std::move(Snapshot);
+		return {};
 	}
 
 	auto FPropertyEditTarget::MatchesContinuousEdit(const FPropertyEditTarget& Other) const -> bool
 	{
-		if (Object != Other.Object || MemberProperty != Other.MemberProperty
-			|| LeafProperty != Other.LeafProperty || SnapshotProperty != Other.SnapshotProperty
-			|| SnapshotContainer != Other.SnapshotContainer || SnapshotArrayIndex != Other.SnapshotArrayIndex
-			|| ChangeType != Other.ChangeType || LogicalIdentity != Other.LogicalIdentity
-			|| Path.size() != Other.Path.size()) return false;
-		for (size_t Index = 0; Index < Path.size(); ++Index)
-		{
-			const FPropertyEditPathSegment& Left = Path[Index];
-			const FPropertyEditPathSegment& Right = Other.Path[Index];
-			if (Left.Property != Right.Property || Left.Selector != Right.Selector || Left.Index != Right.Index) return false;
-			const bool bContinuousKeyRename = Index + 2 == Path.size() && IsMapKeyTarget(*this);
-			if (!bContinuousKeyRename && (Left.MapKeyData != Right.MapKeyData || Left.MapKey != Right.MapKey)) return false;
-		}
-		return true;
+		return ChangeType == Other.ChangeType && IsSameMutationTarget(Other);
 	}
 
 	auto PropertyEditor::FPropertyHandleBase::WriteDraft(const FPropertyEditTarget& WriteTarget, FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags,
@@ -463,11 +504,23 @@ namespace Durin
 			return std::unexpected(ReadOnly);
 		}
 		if (Normalized == LiveValue) return false;
+		constexpr auto Stale = "The property transaction is no longer active.";
+		if (!PropertyEditor::FPropertyEditSession::CanPublish()) return std::unexpected(Stale);
 		if (WriteTarget.SnapshotProperty->HasAnyPropertyFlags(EPropertyFlags::NonTransactional))
 			Object->MarkPackageDirty();
 		else
 			(void)Object->Modify();
+		if (!PropertyEditor::FPropertyEditSession::CanPublish()) return std::unexpected(Stale);
 		if (!TargetObject.IsValid()) return std::unexpected(Unavailable);
+		// A hook may have changed a keyed container after the draft was resolved.
+		// Publishing that draft would overwrite the new rows or resurrect a removed one.
+		if (WriteTarget.MatchesRow || IsMapKeyTarget(WriteTarget))
+		{
+			FPropertyValueSnapshotPayload Current;
+			if (auto Result = CaptureTargetValue(WriteTarget, Current); !Result)
+				return std::unexpected(ToString(Result.error()));
+			if (Current != LiveValue) return std::unexpected("The property container changed during the edit.");
+		}
 		FPropertyValueSnapshotPayload Applied;
 		if (const auto Publication = RestoreTargetValue(WriteTarget, Normalized, Proposal.bPreserveOmittedFields); !Publication)
 		{

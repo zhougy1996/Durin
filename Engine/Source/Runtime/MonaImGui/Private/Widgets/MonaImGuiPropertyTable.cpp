@@ -358,6 +358,16 @@ namespace Durin::MonaImGui::PropertyEdit
 		return bChanged;
 	}
 
+	auto FPropertyInteractionState::FromLastItem(bool bChanged, bool bReadOnly) -> FPropertyInteractionState
+	{
+		return FromWidget(ImGui::GetItemID(), {ImGui::IsItemActive(), ImGui::IsItemDeactivatedAfterEdit()}, bReadOnly, bChanged);
+	}
+
+	auto FPropertyInteractionState::FromGroup(const char* Label, const FWidgetState& State, bool bChanged, bool bReadOnly) -> FPropertyInteractionState
+	{
+		return FromWidget(ImGui::GetID(Label), State, bReadOnly, bChanged);
+	}
+
 	auto FPropertyInteractionState::FromWidget(ImGuiID Id, const FWidgetState& State, bool bReadOnly, bool bChanged) -> FPropertyInteractionState
 	{
 		return {Id, EPropertyInteractionBoundary::Widget, bReadOnly ? EPropertyInteractionEnd::Cancel
@@ -375,9 +385,14 @@ namespace Durin::MonaImGui::PropertyEdit
 			: bClosed ? EPropertyInteractionEnd::Commit : EPropertyInteractionEnd::None};
 	}
 
+	auto FPropertyInteractionState::EscapePressed() -> bool
+	{
+		return ImGui::GetCurrentContext() && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+	}
+
 	auto FPropertyInteractionState::IsCancelled() const -> bool
 	{
-		return End == EPropertyInteractionEnd::Cancel || (ImGui::GetCurrentContext() && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
+		return End == EPropertyInteractionEnd::Cancel || EscapePressed();
 	}
 
 	auto DrawColorPicker(FLinearColor& Color, EColorPickerMode Mode, bool bShowAlpha,

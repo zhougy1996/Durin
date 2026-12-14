@@ -1,4 +1,4 @@
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "Texture/TextureCube.h"
 #include "Texture/Texture2D.h"
 #include "DObject/Package.h"
@@ -3053,16 +3053,16 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	const auto LastBuild = [&] { return Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId; };
 	const auto BeforeGesture = LastBuild();
-	Durin::PropertyEditor::FPropertyControl Gesture;
-	ASSERT_TRUE(Gesture.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, AlphaCoverageThresholdProperty)), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Gesture, 1.0f));
+	Durin::PropertyEditor::FPropertyEditSession Gesture;
+	ASSERT_TRUE(Gesture.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Texture, AlphaCoverageThresholdProperty)), true));
+	ASSERT_TRUE(Gesture.Update(1.0f));
 	EXPECT_FLOAT_EQ(Texture->GetAlphaCoverageThreshold(), 0.5f);
 	Durin::FPropertyValueSnapshot Corrected;
 	ASSERT_TRUE(Durin::CapturePropertyValue(AlphaCoverageThresholdProperty, Texture, 0, Corrected));
-	EXPECT_TRUE(Durin::Testing::ApplyControlInput(Gesture, Corrected));
+	EXPECT_TRUE(Gesture.Update(Corrected));
 	EXPECT_FLOAT_EQ(Texture->GetAlphaCoverageThreshold(), 0.5f);
 	EXPECT_EQ(LastBuild(), BeforeGesture);
-	ASSERT_TRUE(Gesture.Finish(false));
+	ASSERT_TRUE(Gesture.Commit());
 	EXPECT_NE(LastBuild(), BeforeGesture);
 	EXPECT_FLOAT_EQ(Texture->GetAlphaCoverageThreshold(), 0.5f);
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));

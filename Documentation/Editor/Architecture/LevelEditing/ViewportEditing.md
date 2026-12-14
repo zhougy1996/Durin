@@ -312,6 +312,10 @@ Aligned spline tangent handles include the opposite tangent in that comparison.
 The gesture also restores history-free previews and surviving targets when its
 recording was lost or its bindings became invalid. The fallback waits for
 any other recorder to release `GUndo` before writing initial values.
+A busy gizmo declines new capture. If shutdown occurs after the gesture
+lost its recording and restoration is still blocked, the viewport releases
+capture with a warning. The last preview remains in place. No restore is
+written into the replacement recording or retried through a destroyed viewport.
 
 The Actor adapter preserves translation, rotation, scale, shared-pivot,
 hierarchy filtering, local/world axes, snapping, Undo/Redo, and dirty-state

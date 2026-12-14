@@ -1,4 +1,4 @@
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "MaterialProxyTestAccess.h"
 #include "MaterialResourceTestSupport.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
@@ -293,11 +293,11 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 		const auto StaticId = Static->GetMaterialCompileDebugInfo().RequestId;
 		const auto Previous = Static->GetGameThreadShaderMap();
 		ASSERT_TRUE(Previous);
-		PropertyEditor::FPropertyControl Gesture;
-		ASSERT_TRUE(Gesture.BeginGesture(PropertyEditor::MakePropertyHandle(*Constant, "Value"), false));
+		PropertyEditor::FPropertyEditSession Gesture;
+		ASSERT_TRUE(Gesture.Begin(PropertyEditor::MakePropertyHandle(*Constant, "Value"), false));
 		for (float Offset : {.125f, .25f})
 		{
-			ASSERT_TRUE(Testing::ApplyControlInput(Gesture, Offset + Step * .25f));
+			ASSERT_TRUE(Gesture.Update(Offset + Step * .25f));
 			Manager.ProcessAsyncTasks();
 			EXPECT_EQ(Leaf->GetFunctionRevision(), Revision);
 			EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, BaseId);
@@ -305,7 +305,7 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 			EXPECT_FALSE(Base->GetMaterialCompileStatus().HasScheduledEdits());
 			EXPECT_FALSE(Static->GetMaterialCompileStatus().HasScheduledEdits());
 		}
-		ASSERT_TRUE(Gesture.Finish(false));
+		ASSERT_TRUE(Gesture.Commit());
 		if (ApplyDraft)
 		{
 			EXPECT_EQ(Leaf->GetFunctionRevision(), Revision);

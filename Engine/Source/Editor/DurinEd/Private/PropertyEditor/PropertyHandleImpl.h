@@ -19,7 +19,7 @@ namespace Durin::PropertyEditor
 		};
 
 		FPropertyHandleBase(DObject& Object, FName Member, std::optional<uint32> ArrayIndex);
-		explicit FPropertyHandleBase(FPropertyEditTarget Target, std::function<void(FPropertyEditTarget&)> RefreshPath = {});
+		explicit FPropertyHandleBase(FPropertyEditTarget Target);
 		auto GetLayoutProperty() const -> FLayoutProperty;
 		auto SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags)
 			-> std::expected<bool, EPropertyWriteFailure> override;
@@ -61,6 +61,5 @@ namespace Durin::PropertyEditor
 		FName Member;
 		std::optional<uint32> ArrayIndex;
 		std::optional<FPropertyEditTarget> PathTarget;
-		std::function<void(FPropertyEditTarget&)> RefreshPath;
 	};
 }

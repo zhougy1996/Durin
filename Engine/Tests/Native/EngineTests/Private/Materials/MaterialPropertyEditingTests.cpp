@@ -1,4 +1,4 @@
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -351,10 +351,10 @@ TEST(FMaterialPropertyEditingTests, ReflectedPositionalMaterialOverrideUsesShare
 	ASSERT_TRUE(Durin::CapturePropertyValue(OverridesProperty, Component, 0, Proposed));
 	ASSERT_TRUE(Durin::RestorePropertyValue(OverridesProperty, Component, 0, Original));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyControl EditSession;
-	ASSERT_TRUE(EditSession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, OverridesProperty)), true));
-	EXPECT_TRUE(Durin::Testing::ApplyControlInput(EditSession, Proposed));
-	EXPECT_TRUE(EditSession.Finish(false));
+	Durin::PropertyEditor::FPropertyEditSession EditSession;
+	ASSERT_TRUE(EditSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, OverridesProperty)), true));
+	EXPECT_TRUE(EditSession.Update(Proposed));
+	EXPECT_TRUE(EditSession.Commit());
 	const FSceneSnapshot After = CaptureScene(Harness.Scene);
 
 	ExpectColorNear(GetMaterialBinding(After.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
@@ -466,13 +466,13 @@ TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverri
 	Inner->SetObjectPropertyValue(Overrides->GetMutableElementPtr(Component, 0), Mesh);
 	ASSERT_TRUE(Durin::CapturePropertyValue(Overrides, Component, 0, InvalidProposal));
 	ASSERT_TRUE(Durin::RestorePropertyValue(Overrides, Component, 0, Original));
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, Overrides)), false));
-	const bool EditResult1 = Durin::Testing::ApplyControlInput(Session, InvalidProposal, &Error);
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, Overrides)), false));
+	const bool EditResult1 = Session.Update(InvalidProposal, &Error);
 	EXPECT_FALSE(EditResult1);
 	EXPECT_NE(Error.find("incompatible object at material index 0"), std::string::npos);
 	EXPECT_EQ(Component->GetMaterialOverride(0), Material);
-	EXPECT_TRUE(Session.Finish(true));
+	EXPECT_TRUE(Session.Cancel());
 
 	Inner->SetObjectPropertyValue(Overrides->GetMutableElementPtr(Component, 0), Mesh);
 	Component->PostLoad();
@@ -524,19 +524,19 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantDragSubmitsFinalValueOnceOn
 	ASSERT_TRUE(Constant);
 	const auto* Value = Constant->GetClass()->FindPropertyByName("Value");
 	ASSERT_TRUE(Value);
-	PropertyEditor::FPropertyControl Gesture;
+	PropertyEditor::FPropertyEditSession Gesture;
 	const auto Handle = PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Constant, Value));
-	ASSERT_TRUE(Gesture.BeginGesture(Handle, false));
+	ASSERT_TRUE(Gesture.Begin(Handle, false));
 	for (const float Sample : {.3125f, .8125f})
 	{
-		ASSERT_TRUE(Testing::ApplyControlInput(Gesture, Sample));
+		ASSERT_TRUE(Gesture.Update(Sample));
 		EXPECT_FLOAT_EQ(Constant->Value, Sample);
 		Manager.ProcessAsyncTasks();
 		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Before.RequestId);
 		EXPECT_FALSE(Material->GetMaterialCompileStatus().HasScheduledEdits());
 		EXPECT_EQ(Material->GetGameThreadShaderMap(), InitialMap);
 	}
-	ASSERT_TRUE(Gesture.Finish(false));
+	ASSERT_TRUE(Gesture.Commit());
 	ASSERT_EQ(Handle->SetValue(.8125f), PropertyEditor::FPropertyAccess::Success);
 	EXPECT_EQ(Dependent->GetMaterialCompileDebugInfo().RequestId, DependentRequest);
 	EXPECT_TRUE(Dependent->GetMaterialCompileStatus().HasScheduledEdits());
@@ -684,11 +684,11 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideS
 	ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()}));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	std::string Error;
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, Property)), true));
-	const bool EditResult2 = Durin::Testing::ApplyControlInput(Session, Proposed, &Error);
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, Property)), true));
+	const bool EditResult2 = Session.Update(Proposed, &Error);
 	EXPECT_TRUE(EditResult2);
-	EXPECT_TRUE(Session.Finish(false));
+	EXPECT_TRUE(Session.Commit());
 	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()}));
 	EXPECT_TRUE(Error.empty());
 	ASSERT_TRUE(Transactions->Undo());
@@ -720,13 +720,13 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestore
 	ASSERT_TRUE(CapturePropertyValue(Property, Instance, 0, Proposed));
 	ASSERT_TRUE(Instance->SetPropertyOverrides({}));
 	Tests::FTestEditorTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Instance, Property)), true));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Instance, Property)), true));
 	const auto Before = Instance->GetRenderChangeCount();
 	std::string Error;
-	const bool EditResult3 = Durin::Testing::ApplyControlInput(Session, Proposed, &Error);
+	const bool EditResult3 = Session.Update(Proposed, &Error);
 	EXPECT_TRUE(EditResult3) << Error;
-	EXPECT_TRUE(Session.Finish(false));
+	EXPECT_TRUE(Session.Commit());
 	EXPECT_GT(Instance->GetRenderChangeCount(), Before);
 	EXPECT_EQ(Instance->GetPropertyOverrides(), Overrides);
 	ASSERT_TRUE(Transactions->Undo());
@@ -739,12 +739,12 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestore
 	FPropertyValueSnapshot Invalid;
 	ASSERT_TRUE(CapturePropertyValue(Property, Instance, 0, Invalid));
 	ASSERT_TRUE(Instance->SetPropertyOverrides(Overrides));
-	Durin::PropertyEditor::FPropertyControl Rejected;
-	ASSERT_TRUE(Rejected.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Instance, Property)), true));
-	const bool EditResult4 = Durin::Testing::ApplyControlInput(Rejected, Invalid, &Error);
+	Durin::PropertyEditor::FPropertyEditSession Rejected;
+	ASSERT_TRUE(Rejected.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Instance, Property)), true));
+	const bool EditResult4 = Rejected.Update(Invalid, &Error);
 	EXPECT_FALSE(EditResult4);
 	EXPECT_FALSE(Error.empty());
-	EXPECT_TRUE(Rejected.Finish(true));
+	EXPECT_TRUE(Rejected.Cancel());
 	EXPECT_EQ(Instance->GetPropertyOverrides(), Overrides);
 	EXPECT_FALSE(Transactions->CanUndo());
 	Transactions->Reset();
@@ -782,14 +782,14 @@ TEST(FMaterialPropertyEditingTests, ParentHookRejectsCyclesWithoutCreatingHistor
 	ASSERT_TRUE(Durin::RestorePropertyValue(ParentProperty, Second, 0, Original));
 
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Second, ParentProperty)), true));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Second, ParentProperty)), true));
 	std::string Error;
-	const bool EditResult5 = Durin::Testing::ApplyControlInput(Session, Proposed, &Error);
+	const bool EditResult5 = Session.Update(Proposed, &Error);
 	EXPECT_FALSE(EditResult5);
 	EXPECT_EQ(Error, "A material instance cannot create a parent cycle.");
 	EXPECT_EQ(Second->GetParent(), nullptr);
-	EXPECT_TRUE(Session.Finish(false));
+	EXPECT_TRUE(Session.Commit());
 	EXPECT_FALSE(Transactions->CanUndo());
 
 	First->SetParentEditorOnly(nullptr);
@@ -828,23 +828,23 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonical
 	ASSERT_TRUE(Durin::RestorePropertyValue(ParentProperty, Instance, 0, Original));
 
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyControl CancelledSession;
-	ASSERT_TRUE(CancelledSession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, ParentProperty)), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(CancelledSession, Proposed));
+	Durin::PropertyEditor::FPropertyEditSession CancelledSession;
+	ASSERT_TRUE(CancelledSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, ParentProperty)), true));
+	ASSERT_TRUE(CancelledSession.Update(Proposed));
 	EXPECT_EQ(Instance->GetParent(), SecondParent);
 	const FSceneSnapshot Interactive = CaptureScene(Harness.Scene);
 	ExpectColorNear(GetMaterialBinding(Interactive.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
-	ASSERT_TRUE(CancelledSession.Finish(true));
+	ASSERT_TRUE(CancelledSession.Cancel());
 	EXPECT_EQ(Instance->GetParent(), SecondParent);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Instance->GetParent(), FirstParent);
 	const FSceneSnapshot Cancelled = CaptureScene(Harness.Scene);
 	ExpectColorNear(GetMaterialBinding(Cancelled.Material).BaseColor, Durin::FVector4f(0.1f, 0.2f, 0.3f, 1.0f));
 
-	Durin::PropertyEditor::FPropertyControl CommittedSession;
-	ASSERT_TRUE(CommittedSession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, ParentProperty)), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(CommittedSession, Proposed));
-	ASSERT_TRUE(CommittedSession.Finish(false));
+	Durin::PropertyEditor::FPropertyEditSession CommittedSession;
+	ASSERT_TRUE(CommittedSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, ParentProperty)), true));
+	ASSERT_TRUE(CommittedSession.Update(Proposed));
+	ASSERT_TRUE(CommittedSession.Commit());
 	EXPECT_EQ(Instance->GetParent(), SecondParent);
 	const FSceneSnapshot Committed = CaptureScene(Harness.Scene);
 	ExpectColorNear(GetMaterialBinding(Committed.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));

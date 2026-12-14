@@ -471,39 +471,65 @@ namespace Durin
 	{
 		Bind(Owner, Owner.Begin(Context, Description));
 	}
+	namespace
+	{
+		// A listener's access expires when its synchronous broadcast ends.
+		struct FCallbackGrant
+		{
+			uint64 OperationId = 0;
+			ETransactionStateEventType Event{};
+		};
+		thread_local FCallbackGrant Callback;
+
+		auto RecordingOperation(const DTransactor& Owner) -> uint64
+		{
+			if (!GUndo) return 0;
+			const auto Context = GUndo->GetContext();
+			return Context.HistoryId == Owner.GetHistoryId() ? Context.OperationId : 0;
+		}
+
+	}
+
+	auto GetTransactionCallback() -> std::optional<ETransactionStateEventType>
+	{
+		if (GUndo && Callback.OperationId && Callback.OperationId == GUndo->GetContext().OperationId)
+			return Callback.Event;
+		return {};
+	}
+
+	FTransactionToken::FTransactionToken(DTransactor& Owner)
+		: Transactor(&Owner), OperationId(RecordingOperation(Owner)) {}
+
+	auto FTransactionToken::IsRecording() const -> bool
+	{
+		const auto* Owner = Transactor.Get();
+		return Owner && OperationId && RecordingOperation(*Owner) == OperationId;
+	}
+
 	auto FScopedTransaction::Bind(DTransactor& Owner, int32 Index) -> void
 	{
-		if (Index < 0 || !GUndo) return;
-		const auto Context = GUndo->GetContext();
-		if (Context.HistoryId != Owner.GetHistoryId() || !Context.OperationId) return;
-		Transactor = &Owner;
-		OperationId = Context.OperationId;
-		StartIndex = Index;
+		if (Index < 0) return;
+		Token = FTransactionToken(Owner);
+		if (Token.HasOperation()) StartIndex = Index;
 	}
 	auto FScopedTransaction::IsRecording() const -> bool
 	{
-		return StartIndex >= 0 && Transactor.IsValid() && GUndo && GUndo->GetContext().OperationId == OperationId;
+		return IsOutstanding() && Token.IsRecording();
 	}
 	FScopedTransaction::~FScopedTransaction()
 	{
-		if (IsRecording()) Transactor.Get()->End();
+		if (IsRecording()) Token.GetTransactor()->End();
 	}
 	auto FScopedTransaction::Cancel() -> void
 	{
 		if (IsRecording())
 		{
-			auto* Owner = Transactor.Get();
+			auto* Owner = Token.GetTransactor();
 			if (!Owner->CanTransact()) return;
 			Owner->Cancel(StartIndex);
 		}
 		StartIndex = -1;
 	}
-
-
-}
-
-namespace Durin
-{
 
 	DTransactor::DTransactor(const FObjectInitializer& ObjectInitializer)
 		: DObject(ObjectInitializer)
@@ -586,7 +612,11 @@ namespace Durin
 		const auto Id = Recording->GetId();
 		try
 		{
-			OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::TransactionStarted);
+			{
+				const auto Started = Recording->GetContext();
+				const TGuardValue Admit(Callback, FCallbackGrant{Started.OperationId, ETransactionStateEventType::TransactionStarted});
+				OnTransactionStateChanged().Broadcast(Started, Callback.Event);
+			}
 			if (IsRecordingTransaction(Id))
 				NotifyUndoBufferChanged();
 		}
@@ -621,7 +651,11 @@ namespace Durin
 		try
 		{
 			if (ActiveCount == 1)
-				OnTransactionStateChanged().Broadcast(Recording->GetContext(), ETransactionStateEventType::PreTransactionFinalized);
+			{
+				const auto Finalizing = Recording->GetContext();
+				const TGuardValue Admit(Callback, FCallbackGrant{Finalizing.OperationId, ETransactionStateEventType::PreTransactionFinalized});
+				OnTransactionStateChanged().Broadcast(Finalizing, Callback.Event);
+			}
 			if (--ActiveCount != 0) return Result;
 			Recording = GetRecordingTransaction();
 			if (!Recording) return Result;

@@ -2164,6 +2164,32 @@ TEST(FTransformGizmoTests, ForeignRecordingDefersRestoreWithoutJoiningItsHistory
 	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Initial.Translation);
 }
 
+TEST(FTransformGizmoTests, ShutdownReleasesDeferredCaptureWithoutWritingIntoReplacement)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Tests::FTestEditorTransactorOwner History;
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(1));
+	Probe.Begin(History.Get());
+	Probe.Move(History.Get());
+	ASSERT_TRUE(Probe.Gizmo.IsDragging());
+	const auto Preview = Probe.Objects.front()->GetTransform();
+	History->Cancel();
+	ASSERT_EQ(History->Begin("ForeignEdit", "Replacement"), 0);
+	const auto Operation = GUndo->GetContext().OperationId;
+	Probe.Gizmo.CancelUpdate();
+	EXPECT_TRUE(Probe.Gizmo.IsDragging());
+	Probe.Gizmo.Shutdown();
+	EXPECT_FALSE(Probe.Gizmo.IsDragging());
+	EXPECT_EQ(Probe.Gizmo.GetActiveTarget(), nullptr);
+	ASSERT_NE(GUndo, nullptr);
+	EXPECT_EQ(GUndo->GetContext().OperationId, Operation);
+	History->End();
+	EXPECT_FALSE(History->CanUndo());
+	ExpectVectorNear(Probe.Objects.front()->GetTransform().Translation, Preview.Translation);
+}
+
 TEST(FTransformGizmoTests, CancelDuringBindingCaptureAbortsBeforeOpeningTheTransaction)
 {
 	using namespace Durin;
@@ -2256,14 +2282,30 @@ TEST(FTransformGizmoTests, RejectedTransactionDoesNotStartAnEditSequence)
 
 TEST(FTransformGizmoTests, IdleGizmoYieldsToPropertyRecordingWithoutReportingFailure)
 {
-	InitializeDObjectSystem(); FGizmoGestureProbe Probe; ASSERT_TRUE(Probe.Initialize(1));
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(1));
+	const auto Before = Probe.Objects.front()->GetTransform().Translation;
 	Durin::Tests::FTestEditorTransactorOwner Buffer;
 	ASSERT_GE(Buffer->Begin("ReflectedProperty", "Edit Color"), 0);
 	EXPECT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, Buffer.Get()));
 	EXPECT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, Buffer.Get()));
 	EXPECT_FALSE(Probe.Gizmo.IsDragging());
 	EXPECT_FALSE(Probe.Gizmo.IsHovered());
+	EXPECT_EQ(Probe.Objects.front()->GetTransform().Translation, Before);
 	EXPECT_TRUE(Buffer->IsActive());
-	Buffer->End();
+	EXPECT_EQ(Buffer->End(), 1);
 	EXPECT_FALSE(Buffer->CanUndo());
+
+	// A fresh press after the other host finishes must be able to acquire capture.
+	ASSERT_TRUE(Probe.AimAtHandle());
+	Probe.Begin(Buffer.Get());
+	ASSERT_TRUE(Probe.Gizmo.IsDragging());
+	Probe.Move(Buffer.Get());
+	Probe.Release(Buffer.Get());
+	EXPECT_FALSE(Buffer->IsActive());
+	EXPECT_NE(Probe.Objects.front()->GetTransform().Translation, Before);
+	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
+	ASSERT_TRUE(Buffer->Undo());
+	EXPECT_EQ(Probe.Objects.front()->GetTransform().Translation, Before);
 }

@@ -131,20 +131,16 @@ namespace Durin::MaterialEditor
 			ImGui::PopID();
 		}
 
-		auto SubmitContinuousEdit(bool bChanged, const FMaterialParameterValue& Value,
-			bool bDeactivatedAfterEdit, bool bActive) -> void
+		auto EditItem(bool bChanged, const FMaterialParameterValue& Value) -> void
 		{
-			const auto Interaction = MonaImGui::PropertyEdit::FPropertyInteractionState::FromWidget(
-				ImGui::GetID("##ParameterInteraction"), {bActive, bDeactivatedAfterEdit}, false, bChanged);
-			if (bOverrideEnabled)
-				Model.UpdateValueEdit(Editor.PropertyView, Editor.MakePropertyViewContext(), Entry, Interaction, bChanged ? &Value : nullptr);
+			Submit(bChanged, Value, MonaImGui::PropertyEdit::FPropertyInteractionState::FromLastItem(bChanged, bDisabled));
 		}
 
-		auto SubmitColorEdit(bool bChanged, const FMaterialParameterValue& Value,
-			const MonaImGui::PropertyEdit::FPropertyInteractionState& Picker) -> void
+		auto Submit(bool bChanged, const FMaterialParameterValue& Value,
+			const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction) -> void
 		{
-			if (!bOverrideEnabled) return;
-			Model.UpdateValueEdit(Editor.PropertyView, Editor.MakePropertyViewContext(), Entry, Picker, bChanged ? &Value : nullptr);
+			if (bOverrideEnabled)
+				Model.UpdateValueEdit(Editor.PropertyView, Editor.MakePropertyViewContext(), Entry, Interaction, bChanged ? &Value : nullptr);
 		}
 
 		auto IsReadOnly() const -> bool { return bDisabled; }
@@ -657,8 +653,8 @@ namespace Durin::MaterialEditor
 		FMaterialParameterValue Edited = Entry.Value;
 		FVector4& Value = Edited.GetVector4();
 		const bool bChanged = MonaImGui::PropertyEdit::EditVectorValue("##Value", Value, 0.01, &WidgetState, WidgetConfig);
-		Row.SubmitContinuousEdit(bChanged, Edited,
-			WidgetState.bDeactivatedAfterEdit, WidgetState.bActive);
+		Row.Submit(bChanged, Edited, MonaImGui::PropertyEdit::FPropertyInteractionState::FromGroup(
+			"##Value", WidgetState, bChanged, Row.IsReadOnly()));
 	}
 
 	auto FMaterialInstanceEditor::DrawColorParameter(
@@ -675,7 +671,7 @@ namespace Durin::MaterialEditor
 			static_cast<float>(Value.z), static_cast<float>(Value.w));
 		const bool bChanged = DrawColorPicker(Color, EColorPickerMode::Linear, true, Row.IsReadOnly(), &Picker);
 		if (bChanged) Value = FVector4(Color.R, Color.G, Color.B, Color.A);
-		Row.SubmitColorEdit(bChanged, Edited, Picker);
+		Row.Submit(bChanged, Edited, Picker);
 	}
 
 	auto FMaterialInstanceEditor::DrawScalarParameter(
@@ -693,8 +689,7 @@ namespace Durin::MaterialEditor
 		const ImGuiSliderFlags Flags = Definition.bHasRange ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
 		const bool bChanged = ImGui::DragFloat("##Value", &Value, 0.01f,
 			Minimum, Maximum, "%.3f", Flags);
-		Row.SubmitContinuousEdit(bChanged, Edited,
-			ImGui::IsItemDeactivatedAfterEdit(), ImGui::IsItemActive());
+		Row.EditItem(bChanged, Edited);
 	}
 
 	auto FMaterialInstanceEditor::DrawIntegerParameter(
@@ -721,8 +716,7 @@ namespace Durin::MaterialEditor
 			Minimum, Maximum, "%d", Flags);
 		FMaterialParameterValue Edited = Entry.Value;
 		if (bChanged) Edited.GetScalar() = static_cast<float>(Value);
-		Row.SubmitContinuousEdit(bChanged, Edited,
-			ImGui::IsItemDeactivatedAfterEdit(), ImGui::IsItemActive());
+		Row.EditItem(bChanged, Edited);
 	}
 
 	auto FMaterialInstanceEditor::DrawTextureParameter(

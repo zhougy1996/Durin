@@ -137,7 +137,7 @@ namespace Durin::MaterialEditor
 		CaptureCanvasViewport();
 		UnregisterUndo();
 		SettingsPage = {};
-		if (!IsFunctionEditor()) FinishActivePropertyEdit(true);
+		RequestDeactivate();
 		ProfileSettings->Save();
 		ReleaseActiveSession();
 	}
@@ -178,8 +178,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::RequestDeactivate() -> bool
 	{
-		if (IsFunctionEditor()) return CancelFunctionInteractions();
-		return CancelCanvasInteraction() && FinishActivePropertyEdit(true);
+		return FinishPendingEdits(PropertyEditor::EEditEndReason::Cancel);
 	}
 
 	auto FMaterialEditor::OnCloseAsset(DObject&) -> void
@@ -279,7 +278,7 @@ namespace Durin::MaterialEditor
 			},
 			[&](DObject&, bool bVisible) {
 				if (bVisible) return;
-				CancelCanvasInteraction();
+				RequestDeactivate();
 				if (Session->Preview) Session->Preview->SetVisible(false);
 				const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
 				if (ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(DockType, Workspace::LayoutVersion)))
@@ -352,9 +351,7 @@ namespace Durin::MaterialEditor
 		};
 		if (!GetActiveAsset() || !GetWorkingObject()) return false;
 		const TGuardValue Applying(bExecutingApply, true);
-		const bool bReady = IsFunctionEditor()
-			? GetFunctionSession()->Canvas->FinishDetailsEdit(false) && IsCurrent() && CancelFunctionInteractions()
-			: FinishActivePropertyEdit(false) && IsCurrent() && CancelCanvasInteraction();
+		const bool bReady = FinishPendingEdits(PropertyEditor::EEditEndReason::Commit);
 		if (!IsCurrent()) return false;
 		if (!bReady)
 		{
@@ -445,7 +442,7 @@ namespace Durin::MaterialEditor
 					}
 					ImGui::SameLine();
 				}
-				if (ImGui::Button("Compile") && FinishActivePropertyEdit(false)) Base->CompileEdits();
+				if (ImGui::Button("Compile") && FinishPendingEdits(PropertyEditor::EEditEndReason::Commit)) Base->CompileEdits();
 			}
 			const FMaterialCompileStatus& Status = Material->GetMaterialCompileStatus();
 			const bool bPending = Status.State == EMaterialCompileState::Running || Status.HasScheduledEdits();
@@ -867,12 +864,20 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	auto FMaterialEditor::FinishActivePropertyEdit(bool bCancel) -> bool
+	auto FMaterialEditor::FinishPendingEdits(PropertyEditor::EEditEndReason Reason) -> bool
 	{
+		const auto FinishCanvas = [Reason](FMaterialGraphCanvas& Canvas) {
+			return Reason == PropertyEditor::EEditEndReason::Commit ? Canvas.CommitPendingEdits() : Canvas.CancelPendingEdits();
+		};
+		if (IsFunctionEditor())
+		{
+			const auto Session = GetFunctionSession();
+			return !Session || (!Session->IsPublishing() && FinishCanvas(*Session->Canvas));
+		}
 		const auto Session = GetMaterialSession();
 		const FPropertyViewContext Context = MakePropertyViewContext();
-		if (!PropertyView.FinishActiveEdit(&Context, bCancel ? PropertyEditor::EEditEndReason::Cancel : PropertyEditor::EEditEndReason::Commit) || Session != GetMaterialSession()) return false;
-		return !Session || !Session->Canvas || Session->Canvas->FinishDetailsEdit(bCancel);
+		if (!PropertyView.FinishActiveEdit(&Context, Reason) || Session != GetMaterialSession()) return false;
+		return !Session || !Session->Canvas || FinishCanvas(*Session->Canvas);
 	}
 
 	auto FMaterialEditor::MakePropertyViewContext() -> FPropertyViewContext
@@ -886,14 +891,6 @@ namespace Durin::MaterialEditor
 	{
 		ErrorMessage = std::move(Message);
 		DURIN_ERROR("Material editor: {}", ErrorMessage);
-	}
-
-
-
-	auto FMaterialEditor::CancelCanvasInteraction() -> bool
-	{
-		const auto Session = GetMaterialSession();
-		return !Session || !Session->Canvas || Session->Canvas->CancelInteraction();
 	}
 
 	auto FMaterialEditor::GetOrCreateCanvas() -> FMaterialGraphCanvas&

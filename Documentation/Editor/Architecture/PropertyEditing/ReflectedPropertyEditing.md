@@ -112,6 +112,14 @@ contain no resolved leaf address. Draft construction resolves temporary draft
 storage internally, while sessions and transactions retain only the stable
 snapshot root and owned path.
 
+For an object-owned array of records, `BindArrayRow()` retains two identity
+fields by value. Material overrides bind the stored `ParameterInfo` and
+`ParameterId`. The handle looks up the current index before a write, preview
+restore or final notification. A different ID at the same name fails the
+lookup. Identical name and ID denote the same logical row, even across a
+reallocation. The event names the array member and the record's `Value`
+field. The preview baseline covers only that field.
+
 Target validation and path resolution return `FPropertyEditPathError` with
 owned location and nested failure context. Failed resolution leaves its output
 unchanged. `FPropertyValueDraft` returns `FPropertyValueDraftError`, preserving
@@ -156,56 +164,86 @@ change synchronously. The snapshot setter accepts complete detached values,
 including structures and containers. Access and validation failures carry
 diagnostics for the caller.
 
-Activation alone creates no recording, notification or Undo entry. An active
-control holds the same handle throughout a drag. Each update uses
+A host owns one `FPropertyEditSession` per continuous edit. `Begin(Handle)`
+retains the handle and target owner without recording or notifying. Call
+`Update(Value)` for each proposal, then `Commit()` on release. No view or
+ImGui context is required. A successful update can be a no-op. Each update uses
 `InteractiveChange | NotTransactable` inside the gesture transaction. On
 release, the handle sends one final `ValueSet` if an interactive change was
 published. It can finish with the same value as the last frame. Further
 identical writes are silent. Escape, a hidden control and owner changes end
 ordinary drags at the last published value. Undo reverses the whole drag.
 
-Ordinary widgets, custom `UpdatePropertyValueEdit` observations and Map key
+MonaImGui reads the last item, aggregates compound controls and tracks popup
+boundaries. The view adapts these observations to session calls. The session
+and transaction APIs have no ImGui dependencies.
+
+Ordinary widgets, custom `EditItem` and `ColorPicker` calls and Map key
 renames share one `TPropertyControlFrame` per view. At frame end the view
 applies the outgoing final value and closes its gesture before applying the
 last eligible incoming assignment, independent of row order. Failed or
 reentrant settlement blocks the incoming write. The widget ID, popup boundary
-and target path together identify the gesture. A retained path callback can
-locate a logical row on the live owner again before writing or restoring it.
+and target path together identify the gesture. The frame keeps the ImGui row ID stable
+during a rename. The property handle owns the current key.
 
 `SubmitPropertyValueEdit` settles queued widget input before an explicit
 command. Continuous explicit submissions use the target path and logical
-identity and publish synchronously. A later `EndInteractionFrame` still
-reports widget changes published early by the command.
+identity and publish synchronously. They have no widget ID. An empty draw
+frame leaves an explicit edit open until the caller finishes it or hands
+off to another edit. A later `EndInteractionFrame` still reports changes
+and failures from widget input flushed early by the command.
 
 Map key edits use the same frame and gesture as other continuous widgets.
 Settlement resolves the old key by snapshot in a fresh draft, so a change in
 iteration order cannot redirect a rename. A missing key fails the write.
 A duplicate leaves the last published key in place and the active input can
-continue. Only a successful change advances the key used by the retained
-handle. Undo and Redo replay the whole gesture.
+continue. `FPropertyValueDraft::RenameMapKey` records the proposed key on
+the draft. Only a successful publication advances the handle. Replacing a
+whole Map snapshot does not imply a rename. Matching checks the exact key
+so a sibling can reuse the original name. Undo and Redo replay the whole
+gesture.
 
-A color picker keeps its original color through multiple drags in the popup.
-Commit and handoff with a context flush queued observations before closing.
-Escape discards the pending proposal and accepts the last published value.
-Cancel, disappearance, a change of owner, a read-only transition or a failed
-write request restoration of the original color. Ordinary drags have no
-preview to restore.
-A failed restoration reports its diagnostic and ends the owned
-transaction normally so an outstanding change can be undone. Successful
-restoration cancels an owned recording. A picker that joins an outer
-transaction restores only its own value and leaves the outer recording open.
+For a bound array row or Map key, the handle compares the live container
+with its pre-hook snapshot before publishing. A hook that changes the
+container invalidates the draft. The edit fails without overwriting the
+hook's changes.
 
-Gesture state belongs to the control. A stale recording is checked against
-both its transactor and transaction ID before writing or finishing. Late input
-reports an error and retires the stale gesture without writing to or closing
-the replacement recording. Finishing from within a protected transaction operation
-is invalid.
+Passing `bPreview = true` to `Begin` enables restoration.
+The session captures only the target value immediately before the first
+update. Ordinary edits keep no baseline. Cancelling before the first update
+leaves the target untouched. `Commit()` accepts the last published value.
+
+For a preview, `Cancel()` resolves the path in a fresh draft of the current
+root and restores only the edited value. This preserves sibling changes.
+The handle validates and publishes the draft. The session reads the live
+value back before discarding its own recording. A failed restoration reports
+a diagnostic and ends owned history normally so outstanding changes remain
+undoable where recording is available. Borrowed history stays open.
+
+The color picker uses one preview across all drags in its popup. Normal
+dismissal and handoff with a context flush queued observations before
+acceptance. Escape drops pending input and accepts the last published value.
+Explicit cancellation, disappearance, a change of owner, a read-only
+transition or a failed write request restoration.
+
+The session checks its [recording identity](../Transactions/Transactors.md#property-sessions-and-nesting)
+before writing or finishing. Late input retires a stale session without
+writing to or closing a replacement recording. A reentrant `Commit()` or
+`Cancel()` during input queues completion until the outermost update returns.
+The host can use `Finish` to distinguish deferred completion from closure.
+Outside an update, finishing during a protected transaction operation is invalid.
 
 ## History Submission
 
-The first proposal opens a gesture transaction when requested. With
-`bShouldTransact = false`, an existing recording still captures eligible
-writes. NonTransactional property metadata excludes that member from history.
+Call `Begin(Handle)` inside an existing editor transaction to group synchronous
+changes. No parent parameter is needed. Finish before the enclosing operation
+ends. `Begin(Handle, false)` skips opening new history and still joins an
+existing batch. NonTransactional metadata excludes that member from history.
+
+When idle, the first update with a valid target opens history if requested.
+A rejected or identical proposal alone creates no Undo entry. Input queued
+by a widget cannot start a gesture in a recording active at delivery.
+Commands issued during another view's property drag must wait for release.
 
 A normalized change calls `Modify()` before publication, or marks the package
 directly for an excluded property. Rejected and identical proposals leave the

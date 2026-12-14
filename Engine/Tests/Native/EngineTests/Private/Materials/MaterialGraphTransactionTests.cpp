@@ -20,7 +20,7 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "PropertyEditor/PropertyEditing.h"
 
 TEST(FMaterialGraphOperationsTests, GroupedConfigurationAndOrdinaryOwnerEditsReplayInBothOrders)
@@ -828,16 +828,16 @@ TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplaceme
 	FMaterialEditorPreviewParameters Parameters(Material);
 	auto Preview = Parameters.Find(ParameterId);
 	ASSERT_TRUE(Preview);
-	PropertyEditor::FPropertyControl Edit;
-	ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, .75f));
-	ASSERT_TRUE(Edit.Finish(true));
+	PropertyEditor::FPropertyEditSession Edit;
+	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
+	ASSERT_TRUE(Edit.Update(.75f));
+	ASSERT_TRUE(Edit.Cancel());
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .75f);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .25f);
-	ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, .5f));
-	ASSERT_TRUE(Edit.Finish(false));
+	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
+	ASSERT_TRUE(Edit.Update(.5f));
+	ASSERT_TRUE(Edit.Commit());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .25f);
 
@@ -845,10 +845,10 @@ TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplaceme
 	Parameters.RegenerateArrays();
 	Preview = Parameters.Find(ParameterId);
 	ASSERT_TRUE(Preview);
-	ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, .9f));
+	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
+	ASSERT_TRUE(Edit.Update(.9f));
 	Transactions->Cancel();
-	EXPECT_FALSE(Edit.Finish(false));
+	EXPECT_FALSE(Edit.Commit());
 	ASSERT_EQ(Transactions->Begin("test", "Replacement"), 0);
 	EXPECT_TRUE(Transactions->IsActive());
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .25f);

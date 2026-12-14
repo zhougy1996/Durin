@@ -1,4 +1,4 @@
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "ReflectedPropertyEditingTestSupport.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "DObject/Class.h"
@@ -19,10 +19,10 @@ TEST(FReflectedPropertyEditSessionTests,
 	Durin::FPropertyValueSnapshot Proposed;
 	ASSERT_TRUE(Durin::CapturePropertyValue(Priority, Proposal, 0, Proposed));
 	FTestTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, Priority)), true));
-	EXPECT_TRUE(Durin::Testing::ApplyControlInput(Session, Proposed));
-	EXPECT_TRUE(Session.Finish(false));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, Priority)), true));
+	EXPECT_TRUE(Session.Update(Proposed));
+	EXPECT_TRUE(Session.Commit());
 	EXPECT_EQ(Component->GetPriority(), 75);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Component->GetPriority(), 0);
@@ -42,11 +42,11 @@ TEST(FReflectedPropertyEditSessionTests,
 	Durin::FPropertyValueSnapshot ProposedFrequency;
 	ASSERT_TRUE(Durin::CapturePropertyValue(
 		BaseFrequency, Proposal, 0, ProposedFrequency));
-	Durin::PropertyEditor::FPropertyControl FrequencySession;
-	ASSERT_TRUE(FrequencySession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, BaseFrequency)
+	Durin::PropertyEditor::FPropertyEditSession FrequencySession;
+	ASSERT_TRUE(FrequencySession.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, BaseFrequency)
 			.ForStructMember(BaseFrequencyX)), true));
-	EXPECT_TRUE(Durin::Testing::ApplyControlInput(FrequencySession, ProposedFrequency));
-	EXPECT_TRUE(FrequencySession.Finish(false));
+	EXPECT_TRUE(FrequencySession.Update(ProposedFrequency));
+	EXPECT_TRUE(FrequencySession.Commit());
 	EXPECT_EQ(Component->GetBaseFrequency(),
 		Durin::FVector3f(1.0f, 0.25f, 0.5f));
 	ASSERT_TRUE(Transactions.Get()->Undo());
@@ -76,11 +76,11 @@ TEST(FReflectedPropertyEditSessionTests, GenericHookPipelineAppliesNestedStructF
 	ASSERT_TRUE(Durin::CapturePropertyValue(Projection, ProposedCamera, 0, Proposed));
 	const Durin::FPropertyEditTarget Target = Durin::FPropertyEditTarget::ForMember(Camera, Projection)
 		.ForStructMember(NearClip);
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), false));
-	EXPECT_TRUE(Durin::Testing::ApplyControlInput(Session, Proposed));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), false));
+	EXPECT_TRUE(Session.Update(Proposed));
 	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 4.0f);
-	EXPECT_TRUE(Session.Finish(true));
+	EXPECT_TRUE(Session.Cancel());
 	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 4.f);
 
 	Durin::MarkAsGarbage(Camera);
@@ -105,12 +105,12 @@ TEST(FReflectedPropertyEditSessionTests, RelativeTransformHookNormalizesAndRefre
 	Durin::FPropertyValueSnapshot Proposed;
 	ASSERT_TRUE(Durin::CapturePropertyValue(Property, ProposalObject, 0, Proposed));
 
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Child, Property)), false));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Proposed));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Child, Property)), false));
+	ASSERT_TRUE(Session.Update(Proposed));
 	EXPECT_NEAR(Durin::Math::Length(Child->GetRelativeRotation()), 1.0, 1.e-8);
 	EXPECT_DOUBLE_EQ(Child->GetWorldRotation().z, 1.0);
-	ASSERT_TRUE(Session.Finish(true));
+	ASSERT_TRUE(Session.Cancel());
 	EXPECT_DOUBLE_EQ(Child->GetWorldRotation().z, 1.0);
 
 	Child->DetachFromComponent(Durin::EDetachmentTransformRule::KeepWorld);
@@ -141,23 +141,54 @@ TEST(FReflectedPropertyEditSessionTests, FailedPublicationLeavesPartialWriteUnti
 	FManagedEditObserver Object;
 	auto Target = FPropertyEditTarget::ForMember(Object.Get(), Array.get());
 	Target.SnapshotContainer = &Container;
-	PropertyEditor::FPropertyControl Edit;
-	ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target.ForArrayElement(Inner.get(), 0)), false));
+	PropertyEditor::FPropertyEditSession Edit;
+	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Target.ForArrayElement(Inner.get(), 0)), false));
 
 	std::string Error;
 	FArrayValueContainer Proposed{{19}};
 	FPropertyValueSnapshot Snapshot;
 	ASSERT_TRUE(CapturePropertyValue(Array.get(), &Proposed, 0, Snapshot));
 	FailingDestination = &Container.Values;
-	const bool bApplied = Durin::Testing::ApplyControlInput(Edit, Snapshot, &Error);
+	const bool bApplied = Edit.Update(Snapshot, &Error);
 	FailingDestination = nullptr;
 	EXPECT_FALSE(bApplied);
 	EXPECT_NE(Error.find("Commit"), std::string::npos) << Error;
 	EXPECT_EQ(Container.Values, FValues{17});
 	EXPECT_TRUE(Object.Changes.empty());
 	EXPECT_TRUE(Edit.IsActive());
-	ASSERT_TRUE(Edit.Finish(true, &Error)) << Error;
+	ASSERT_TRUE(Edit.Cancel(&Error)) << Error;
 	EXPECT_EQ(Container.Values, FValues{17});
+}
+
+TEST(FReflectedPropertyEditSessionTests, CancellingElementPreviewRestoresOnlyTheEditedValue)
+{
+	using namespace Durin;
+	auto Inner = MakeValueProperty();
+	auto Array = MakeArrayProperty(*Inner);
+	FArrayValueContainer Container{{3, 7, 11}};
+	FManagedEditObserver Object;
+	auto Target = FPropertyEditTarget::ForMember(Object.Get(), Array.get());
+	Target.SnapshotContainer = &Container;
+	const auto Handle = PropertyEditor::MakePropertyHandle(Target.ForArrayElement(Inner.get(), 1));
+	PropertyEditor::FPropertyEditSession Session;
+	std::string Error;
+	ASSERT_TRUE(Session.Begin(Handle, false, true));
+	for (int32 Value : {19, 23})
+	{
+		FArrayValueContainer Proposed{{3, Value, 11}};
+		FPropertyValueSnapshot Snapshot;
+		ASSERT_TRUE(CapturePropertyValue(Array.get(), &Proposed, 0, Snapshot));
+		ASSERT_TRUE(Session.Update(Snapshot, &Error)) << Error;
+	}
+	ASSERT_EQ(Container.Values, (std::vector<int32>{3, 23, 11}));
+
+	Container.Values.push_back(13);
+	Container.Values.front() = 5;
+	ASSERT_TRUE(Session.Cancel(&Error)) << Error;
+	EXPECT_EQ(Container.Values, (std::vector<int32>{5, 7, 11, 13}));
+	EXPECT_FALSE(Session.HasPreview());
+	ASSERT_EQ(Object.Changes.size(), 3u);
+	EXPECT_EQ(Object.Changes.back().ChangeType, EPropertyChangeType::ValueSet);
 }
 
 TEST(FReflectedPropertyEditSessionTests, ArrayElementUsesStableContainerSnapshotAndExactPathDuringEdit)
@@ -169,13 +200,13 @@ TEST(FReflectedPropertyEditSessionTests, ArrayElementUsesStableContainerSnapshot
 	Durin::FPropertyEditTarget ArrayTarget = Durin::FPropertyEditTarget::ForMember(Object.Get(), Array.get());
 	ArrayTarget.SnapshotContainer = &Container;
 	Durin::FPropertyEditTarget ElementTarget = ArrayTarget.ForArrayElement(Inner.get(), 1);
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(ElementTarget), false));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(ElementTarget), false));
 
 	FArrayValueContainer FirstProposal{{3, 19, 11}};
 	Durin::FPropertyValueSnapshot FirstSnapshot;
 	ASSERT_TRUE(Durin::CapturePropertyValue(Array.get(), &FirstProposal, 0, FirstSnapshot));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, FirstSnapshot));
+	ASSERT_TRUE(Session.Update(FirstSnapshot));
 	// Whole-container restore is allowed to move storage, but path identity must
 	// keep the same continuous widget in one edit session.
 	ElementTarget = ArrayTarget.ForArrayElement(Inner.get(), 1);
@@ -183,8 +214,8 @@ TEST(FReflectedPropertyEditSessionTests, ArrayElementUsesStableContainerSnapshot
 	FArrayValueContainer SecondProposal{{3, 23, 11}};
 	Durin::FPropertyValueSnapshot SecondSnapshot;
 	ASSERT_TRUE(Durin::CapturePropertyValue(Array.get(), &SecondProposal, 0, SecondSnapshot));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, SecondSnapshot));
-	ASSERT_TRUE(Session.Finish(false));
+	ASSERT_TRUE(Session.Update(SecondSnapshot));
+	ASSERT_TRUE(Session.Commit());
 	ASSERT_EQ(Container.Values, (std::vector<int32>{3, 23, 11}));
 
 	ASSERT_EQ(Object.Changes.size(), 3u);
@@ -210,12 +241,12 @@ TEST(FReflectedPropertyEditSessionTests, ArrayStructuralKindsPublishCommittedEle
 		FArrayValueContainer Proposed{std::move(Values)};
 		Durin::FPropertyValueSnapshot Snapshot;
 		EXPECT_TRUE(Durin::CapturePropertyValue(Array.get(), &Proposed, 0, Snapshot));
-		Durin::PropertyEditor::FPropertyControl Session;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), false));
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Snapshot));
+		Durin::PropertyEditor::FPropertyEditSession Session;
+		ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), false));
+		ASSERT_TRUE(Session.Update(Snapshot));
 		ASSERT_FALSE(Object.Changes.empty());
 		EXPECT_EQ(Object.Changes.back().ChangeType, ChangeType | Durin::EPropertyChangeType::Interactive);
-		EXPECT_TRUE(Session.Finish(false));
+		EXPECT_TRUE(Session.Commit());
 		EXPECT_EQ(Object.Changes.back().ChangeType, ChangeType);
 	};
 
@@ -243,13 +274,13 @@ TEST(FReflectedPropertyEditSessionTests, MapEditsPreserveStableKeyPathsAndStruct
 	Durin::FPropertyEditTarget ValueTarget = MapTarget.ForMapEntry(
 		ValueProperty.get(), KeySnapshot, KeySnapshot.GetBytes()
 	);
-	Durin::PropertyEditor::FPropertyControl ValueSession;
-	ASSERT_TRUE(ValueSession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(ValueTarget), false));
+	Durin::PropertyEditor::FPropertyEditSession ValueSession;
+	ASSERT_TRUE(ValueSession.Begin(Durin::PropertyEditor::MakePropertyHandle(ValueTarget), false));
 	FMapValueContainer ValueProposal{{{"Alpha", 9}, {"Beta", 2}}};
 	Durin::FPropertyValueSnapshot ValueSnapshot;
 	ASSERT_TRUE(Durin::CapturePropertyValue(MapProperty.get(), &ValueProposal, 0, ValueSnapshot));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(ValueSession, ValueSnapshot));
-	ASSERT_TRUE(ValueSession.Finish(false));
+	ASSERT_TRUE(ValueSession.Update(ValueSnapshot));
+	ASSERT_TRUE(ValueSession.Commit());
 	ASSERT_EQ(Object.Changes.back().Selectors.size(), 2u);
 	EXPECT_EQ(Object.Changes.back().Selectors[0], Durin::EPropertyPathSelector::MapKey);
 	EXPECT_EQ(Object.Changes.back().MapKeyData, KeySnapshot.GetBytes());
@@ -265,10 +296,10 @@ TEST(FReflectedPropertyEditSessionTests, MapEditsPreserveStableKeyPathsAndStruct
 		FMapValueContainer Proposed{std::move(Values)};
 		Durin::FPropertyValueSnapshot Snapshot;
 		ASSERT_TRUE(Durin::CapturePropertyValue(MapProperty.get(), &Proposed, 0, Snapshot));
-		Durin::PropertyEditor::FPropertyControl Session;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), false));
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Snapshot));
-		ASSERT_TRUE(Session.Finish(false));
+		Durin::PropertyEditor::FPropertyEditSession Session;
+		ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), false));
+		ASSERT_TRUE(Session.Update(Snapshot));
+		ASSERT_TRUE(Session.Commit());
 		EXPECT_EQ(Object.Changes.back().ChangeType, ChangeType);
 		EXPECT_EQ(Object.Changes.back().MapKeyData, StableKey.GetBytes());
 	};
@@ -279,17 +310,16 @@ TEST(FReflectedPropertyEditSessionTests, MapEditsPreserveStableKeyPathsAndStruct
 	EXPECT_FALSE(Container.Values.contains("Alpha"));
 
 	Container.Values = {{"Alpha", 1}, {"Beta", 2}};
-	std::string EditedKey = "Alpha";
 	Durin::FPropertyEditTarget RenameTarget = MapTarget.ForMapEntry(
 		&KeyProperty, KeySnapshot, KeySnapshot.GetBytes());
 
-	Durin::PropertyEditor::FPropertyControl RenameSession;
-	ASSERT_TRUE(RenameSession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(RenameTarget), false));
+	Durin::PropertyEditor::FPropertyEditSession RenameSession;
+	ASSERT_TRUE(RenameSession.Begin(Durin::PropertyEditor::MakePropertyHandle(RenameTarget), false));
 	FMapValueContainer FirstRename{{{"Renamed", 1}, {"Beta", 2}}};
 	Durin::FPropertyValueSnapshot FirstRenameSnapshot;
 	ASSERT_TRUE(Durin::CapturePropertyValue(MapProperty.get(), &FirstRename, 0, FirstRenameSnapshot));
 	std::string RenameError;
-	const bool EditResult1 = Durin::Testing::ApplyControlInput(RenameSession, FirstRenameSnapshot, &RenameError);
+	const bool EditResult1 = RenameSession.Update(FirstRenameSnapshot, &RenameError);
 	ASSERT_TRUE(EditResult1) << RenameError;
 	const std::string Renamed = "Renamed";
 	Durin::FPropertyValueSnapshot RenamedKeySnapshot;
@@ -297,12 +327,14 @@ TEST(FReflectedPropertyEditSessionTests, MapEditsPreserveStableKeyPathsAndStruct
 	Durin::FPropertyEditTarget ContinuedRename = MapTarget.ForMapEntry(
 		&KeyProperty, RenamedKeySnapshot, RenamedKeySnapshot.GetBytes());
 
-	EXPECT_TRUE(RenameSession.MatchesTarget(ContinuedRename));
+	// A whole-root snapshot cannot identify which key became which. Only an
+	// explicit rename advances the retained path.
+	EXPECT_FALSE(RenameSession.MatchesTarget(ContinuedRename));
 	FMapValueContainer FinalRename{{{"Final", 1}, {"Beta", 2}}};
 	Durin::FPropertyValueSnapshot FinalRenameSnapshot;
 	ASSERT_TRUE(Durin::CapturePropertyValue(MapProperty.get(), &FinalRename, 0, FinalRenameSnapshot));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(RenameSession, FinalRenameSnapshot));
-	ASSERT_TRUE(RenameSession.Finish(false));
+	ASSERT_TRUE(RenameSession.Update(FinalRenameSnapshot));
+	ASSERT_TRUE(RenameSession.Commit());
 	EXPECT_TRUE(Container.Values.contains("Final"));
 	EXPECT_FALSE(Container.Values.contains("Renamed"));
 }

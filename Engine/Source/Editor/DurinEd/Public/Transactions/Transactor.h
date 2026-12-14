@@ -329,6 +329,23 @@ namespace Durin
 
 namespace Durin
 {
+	// Recording identity only. Possessing it neither admits writes nor closes a scope.
+	class FTransactionToken
+	{
+	public:
+		FTransactionToken() = default;
+		DURINED_API explicit FTransactionToken(DTransactor& Owner);
+		DURINED_API auto IsRecording() const -> bool;
+		auto HasOperation() const -> bool { return OperationId != 0; }
+		auto GetTransactor() const -> DTransactor* { return Transactor.Get(); }
+
+	private:
+		TWeakObjectPtr<DTransactor> Transactor;
+		uint64 OperationId = 0;
+	};
+
+	DURINED_API auto GetTransactionCallback() -> std::optional<ETransactionStateEventType>;
+
 	class FScopedTransaction
 	{
 	public:
@@ -343,8 +360,7 @@ namespace Durin
 		DURINED_API auto IsRecording() const -> bool;
 	private:
 		auto Bind(DTransactor& Transactor, int32 Index) -> void;
-		TWeakObjectPtr<DTransactor> Transactor;
-		uint64 OperationId = 0;
+		FTransactionToken Token;
 		int32 StartIndex = -1;
 	};
 

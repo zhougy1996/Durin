@@ -1,4 +1,4 @@
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "DObject/Package.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "MaterialGraph.h"
@@ -1363,11 +1363,11 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 			FMaterialEditorPreviewParameters Parameters(Material);
 			auto Preview = Parameters.Find(Id);
 			ASSERT_TRUE(Preview);
-			PropertyEditor::FPropertyControl Edit;
-			ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-			if (Id == WeightId) { ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, Value.GetScalar())); }
-			else { ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, Value.GetVector4())); }
-			ASSERT_TRUE(Edit.Finish(false));
+			PropertyEditor::FPropertyEditSession Edit;
+			ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
+			if (Id == WeightId) { ASSERT_TRUE(Edit.Update(Value.GetScalar())); }
+			else { ASSERT_TRUE(Edit.Update(Value.GetVector4())); }
+			ASSERT_TRUE(Edit.Commit());
 			const auto Updated=Testing::CaptureMaterialRenderData(*Material); EXPECT_FALSE(Updated.IsError());
 			ASSERT_TRUE(Updated.ShaderMap); EXPECT_EQ(Updated.ShaderMap,Program);
 			const auto Field=std::ranges::find(Updated.Representation.GetLayout().Fields,Material->FindParameterDefinition(Id)->Name.ToString(),&FMaterialRenderField::ParameterId);

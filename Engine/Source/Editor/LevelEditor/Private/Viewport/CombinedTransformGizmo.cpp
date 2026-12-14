@@ -5,6 +5,7 @@
 
 #include "Transactions/Transactor.h"
 #include "Templates/GuardValue.h"
+#include "Logging/LogMacros.h"
 #include "Math/Operations.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectLifecycle.h"
@@ -96,7 +97,15 @@ namespace Durin
 	void DCombinedTransformGizmo::Shutdown()
 	{
 		CancelUpdate();
-		if (IsDragging()) return;
+		if (IsDragging())
+		{
+			if (bUpdating || StateTarget->TransactionProvider.IsRecording()) return;
+			// A lost recording can leave restoration waiting for a foreign edit. The
+			// viewport is going away, so never retry callbacks against it after shutdown.
+			DURIN_WARN("Transform shutdown released capture before the preview could be restored.");
+			StateTarget->ReleaseGesture();
+			ClearDrag();
+		}
 		SetActiveTarget(nullptr);
 		HoveredHandle = nullptr;
 		ClearInputBehaviors();
@@ -155,7 +164,7 @@ namespace Durin
 
 	DCombinedTransformGizmo::~DCombinedTransformGizmo()
 	{
-		if (IsDragging()) CancelUpdate();
+		if (IsDragging()) Shutdown();
 	}
 
 	bool DCombinedTransformGizmo::CanContinueDrag(const FTransformGizmoTargetSet& Targets, DTransactor* Transactions)

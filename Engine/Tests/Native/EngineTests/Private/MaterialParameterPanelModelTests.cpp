@@ -1,4 +1,4 @@
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "Texture/Texture.h"
 #include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -454,6 +454,23 @@ TEST(FMaterialParameterPanelModelTests, ColorPopupCoalescesReflectedOverridesAnd
 	EXPECT_FALSE(View.IsEditing());
 	EXPECT_FALSE(Transactions->CanUndo());
 	EXPECT_TRUE(Error.empty()) << Error;
+
+	// A replacement with the same name must not receive the old preview baseline.
+	IO.AddKeyEvent(ImGuiKey_Escape, false);
+	Frame(nullptr, true);
+	Frame(&First);
+	ASSERT_TRUE(View.IsEditing());
+	auto* Property = Instance->GetClass()->FindPropertyByName(FMaterialVectorParameterValue::PropertyName());
+	ASSERT_NE(Property, nullptr);
+	auto& Rows = *Property->ContainerPtrToValuePtr<std::vector<FMaterialVectorParameterValue>>(Instance.Get());
+	const auto Row = std::ranges::find(Rows, FMaterialParameterInfo{.Name = BaseColorName()}, &FMaterialVectorParameterValue::ParameterInfo);
+	ASSERT_NE(Row, Rows.end());
+	Row->ParameterId = FGuid::NewGuid();
+	const auto Replacement = Rows;
+	EXPECT_FALSE(View.FinishActiveEdit(&Context, PropertyEditor::EEditEndReason::Cancel));
+	EXPECT_FALSE(Error.empty());
+	EXPECT_EQ(Rows, Replacement);
+	EXPECT_FALSE(View.IsEditing());
 }
 
 TEST(FMaterialParameterPanelModelTests, ContinuousScalarAndVectorCommitOnEscapeAndDisappearance)
@@ -526,6 +543,48 @@ TEST(FMaterialParameterPanelModelTests, ContinuousScalarAndVectorCommitOnEscapeA
 	}
 }
 
+TEST(FMaterialParameterPanelModelTests, QueuedOverrideRejectsRemovedAndReplacedRows)
+{
+	using namespace Durin;
+	using namespace Durin::MaterialEditor;
+	using namespace AssetForge::Builtins::MaterialParameters;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("StaleRowBase"));
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
+	FPropertyTransactionHarness Transactions;
+	FPropertyView View;
+	std::string Error;
+	const auto Context = MakeContext(Transactions, Error);
+	const auto Id = GetBuiltinParameterIds(EMaterialBuiltinParameterRole::Opacity).Value;
+	FMaterialParameterPanelModel Model(Instance.Get());
+	ASSERT_TRUE(Model.SetOverrideEnabled(View, Context, *FindEntry(Model, Id), true));
+	Model.Refresh();
+	Transactions->Reset();
+	const auto* Entry = FindEntry(Model, Id);
+	ASSERT_NE(Entry, nullptr);
+	auto* Property = Instance->GetClass()->FindPropertyByName(FMaterialScalarParameterValue::PropertyName());
+	ASSERT_NE(Property, nullptr);
+	auto& Rows = *Property->ContainerPtrToValuePtr<std::vector<FMaterialScalarParameterValue>>(Instance.Get());
+	ASSERT_EQ(Rows.size(), 1u);
+	const auto Original = Rows.front();
+	const auto Edited = FMaterialParameterValue::MakeScalar(.123f);
+	for (bool bReplace : {false, true})
+	{
+		Rows = {Original};
+		Error.clear();
+		ASSERT_TRUE(Model.UpdateValueEdit(View, Context, *Entry, {.Id = 7}, &Edited));
+		if (bReplace) Rows.front().ParameterId = FGuid::NewGuid();
+		else Rows.clear();
+		const auto Before = Rows;
+		EXPECT_FALSE(View.EndInteractionFrame(Context));
+		EXPECT_FALSE(Error.empty());
+		EXPECT_EQ(Rows, Before);
+		EXPECT_FALSE(View.IsEditing());
+		EXPECT_FALSE(Transactions->CanUndo());
+	}
+}
+
 TEST(FMaterialParameterPanelModelTests, SwitchingOverrideCommitsEachParameterSeparately)
 {
 	using namespace Durin;
@@ -590,17 +649,17 @@ TEST(FMaterialParameterPanelModelTests, GraphDefaultSessionsRemainParameterScope
 	auto ColorPreview = Parameters.Find(BaseColor->ParameterId);
 	ASSERT_TRUE(OpacityPreview);
 	ASSERT_TRUE(ColorPreview);
-	Durin::PropertyEditor::FPropertyControl OpacitySession, ColorSession;
-	ASSERT_TRUE(OpacitySession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(OpacityPreview->GetEditTarget()), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(OpacitySession, OpacityValue.GetScalar()));
-	ASSERT_TRUE(OpacitySession.Finish(false));
+	Durin::PropertyEditor::FPropertyEditSession OpacitySession, ColorSession;
+	ASSERT_TRUE(OpacitySession.Begin(Durin::PropertyEditor::MakePropertyHandle(OpacityPreview->GetEditTarget()), true));
+	ASSERT_TRUE(OpacitySession.Update(OpacityValue.GetScalar()));
+	ASSERT_TRUE(OpacitySession.Commit());
 	auto ColorValue = BaseColor->Value;
 	ColorValue.GetVector4() = Durin::FVector4(0.1, 0.2, 0.3, 0);
-	ASSERT_TRUE(ColorSession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(ColorPreview->GetEditTarget()), true, true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(ColorSession, ColorValue.GetVector4()));
+	ASSERT_TRUE(ColorSession.Begin(Durin::PropertyEditor::MakePropertyHandle(ColorPreview->GetEditTarget()), true, true));
+	ASSERT_TRUE(ColorSession.Update(ColorValue.GetVector4()));
 	// Switching logical GUIDs commits the first continuous edit. Cancelling the
 	// second must not restore the entire collection to the first edit's origin.
-	ASSERT_TRUE(ColorSession.Finish(true));
+	ASSERT_TRUE(ColorSession.Cancel());
 
 	float ResolvedOpacity = 0.0f;
 	ASSERT_TRUE(Base->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), ResolvedOpacity));

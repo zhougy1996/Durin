@@ -4,7 +4,7 @@ Summary: Define UE-shaped native recording, synchronous Undo/Redo, package dirty
 
 Modules: Core, CoreDObject, Engine, DurinEd
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-14
 
 ## Service Ownership
 
@@ -63,6 +63,33 @@ Ordinary commands open a local scope and call `Modify()` before writing.
 A disabled or unavailable scope leaves the command result to the edit itself.
 Editor commands reject writes during history replay and editor shutdown.
 Interactive sessions can additionally require their original transactor at commit.
+
+### Property sessions and nesting
+
+A synchronous `FPropertyEditSession` uses the recording already open on the
+current editor when it begins. Both values of `bShouldTransact` participate
+in that batch. The session tracks its identity with `FTransactionToken`
+and leaves the nesting depth unchanged. Commit and preview cancellation
+leave the enclosing recording open. Finish the session inside the batch.
+
+| State at Begin | Session lifetime |
+| --- | --- |
+| Idle, history requested | Bind the host. Construct an in-place `FScopedTransaction` at the first valid update if the host is still idle. Only this session can discard its own recording after successful preview restoration. |
+| Idle, no history requested | Edit without recording. Reject a recording started later. |
+| Current editor batch | Join the existing operation. Late writes and closure cannot affect a replacement. |
+| TransactionStarted or PreTransactionFinalized listener | Access expires when the synchronous broadcast returns. |
+| Independent widget or another property drag | A queued widget cannot start inside an unrelated recording. A new session or unrelated direct setter cannot enter a property drag between updates. Retry after release. |
+
+A property write checks its session before publication and again after
+`Modify()`. A callback may cancel or replace history. A rejected write leaves
+the replacement alone. Earlier published changes and package dirty flags
+can survive external cancellation.
+
+UE 5.8 also groups nested scoped transactions and cancels the entire
+recording on inner transaction cancellation. Durin additionally verifies
+the weak transactor and operation identity. Property preview cancellation
+restores a value locally. Calling `FScopedTransaction::Cancel()` on a nested
+scope would discard the entire batch.
 
 ### Everyday Object Editing
 

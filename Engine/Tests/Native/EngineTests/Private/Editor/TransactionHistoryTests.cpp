@@ -1,4 +1,4 @@
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "DObject/Package.h"
 #include "Editor/TransactionRecordTestSupport.h"
 
@@ -764,11 +764,11 @@ TEST(FTransBufferTests, FinalizedPropertyObserverFaultIsTerminal)
 		FPropertyValueSnapshot Proposed;
 		ASSERT_TRUE(CapturePropertyValue(Property, Object.Get(), 0, Proposed));
 		Object->Value = 0;
-		Durin::PropertyEditor::FPropertyControl Edit;
-		ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Property)), true));
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, Proposed));
+		Durin::PropertyEditor::FPropertyEditSession Edit;
+		ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Property)), true));
+		ASSERT_TRUE(Edit.Update(Proposed));
 		Object->TransactionObserver = [](const auto&) { throw std::runtime_error("Finalization observer failed"); };
-		Edit.Finish(false);
+		Edit.Commit();
 	};
 	EXPECT_DEATH(Run(), "Finalization observer failed");
 }

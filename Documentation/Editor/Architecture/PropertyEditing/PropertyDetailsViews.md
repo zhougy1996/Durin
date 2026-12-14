@@ -19,17 +19,39 @@ before drawing controls. The Details panel settles its own rows. Hosts with
 separate headers can call `PrepareToDraw()` and must still call
 `EndInteractionFrame()` when they skip the table.
 
-Use `UpdatePropertyValueEdit()` for continuous custom widgets. Supply a stable
-nonzero ImGui ID and observe the widget even on release without a new value.
+For a custom float or int32 item, report the result immediately after drawing
+it, including release frames with no new value. Use the same handle across
+frames. The color helper draws its own row in the property table.
+
+```cpp
+float Value = 0.f;
+if (Speed->GetValue(Value) != PropertyEditor::FPropertyAccess::Success) return;
+const bool Changed = ImGui::DragFloat("Speed", &Value, 0.1f);
+View.EditItem(Context, Speed, Changed, Value);
+View.ColorPicker(Context, "Tint", Tint);
+```
+
+Compound controls can use `UpdatePropertyValueEdit()` with the interaction
+supplied by MonaImGui. Report a held item or release without a new value by
+omitting the assignment. Bind moving rows on the target before submission.
+The widget supplies no path refresh callback. Material widgets report
+typed values to the panel model, which prepares the reflected assignment.
 Capture proposed values and row identities by value. The assignment runs on
 resolved draft storage and may outlive the draw call. A successful observation
 only means the view accepted the input. For an embedded view, call
 `EndInteractionFrame()` once after all rows. Check its return for success and
 pass a change flag initialized to false for refresh decisions. The view ORs
 changes into that flag, including widget writes flushed by an earlier command.
+A failed early flush also fails that frame so dependent actions stay blocked.
 
-Use `SubmitPropertyValueEdit()` for explicit synchronous edits. Check its
-result before performing a dependent action.
+The view applies the outgoing item's final value before starting the last
+incoming edit proposed in that frame. Reusing an ImGui ID for a different
+target starts a separate edit. Earlier incoming proposals have no effect.
+
+Use `SubmitPropertyValueEdit()` for explicit synchronous assignments that
+must finish pending work in this view first. Check its result before
+performing a dependent action. Standalone typed commands can call
+`IPropertyHandle::SetValue()` directly.
 
 ## Host Transitions And Teardown
 

@@ -1,4 +1,4 @@
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "DObject/Package.h"
 #include "ReflectedPropertyEditingTestSupport.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
@@ -162,11 +162,11 @@ TEST(FReflectedPropertyEditSessionTests, KeepsTargetAliveForTheSession)
 	Target.SnapshotContainer = &Container;
 	Target.Path.push_back({Property.get()});
 
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), false));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), false));
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(Durin::GDObjectArray.Contains(Object));
-	ASSERT_TRUE(Session.Finish(true));
+	ASSERT_TRUE(Session.Cancel());
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_FALSE(Durin::GDObjectArray.Contains(Object));
 }
@@ -180,9 +180,9 @@ TEST(FReflectedPropertyEditSessionTests, RejectsACollectedTargetBeforeReadingIts
 		Durin::FPropertyEditTarget::ForMember(Object, Property);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-	Durin::PropertyEditor::FPropertyControl Session;
+	Durin::PropertyEditor::FPropertyEditSession Session;
 	std::string Error;
-	const bool EditResult1 = Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), false, false, &Error);
+	const bool EditResult1 = Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), false, false, &Error);
 	EXPECT_FALSE(EditResult1);
 	EXPECT_EQ(Error, "The reflected-property edit target is no longer live.");
 }
@@ -203,12 +203,12 @@ TEST(FReflectedPropertyEditSessionTests, ContinuousCommitCreatesOneUndoRedoTrans
 		return Snapshot;
 	};
 	FTestTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Object, Property)), true));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Object, Property)), true));
 
-	EXPECT_TRUE(Durin::Testing::ApplyControlInput(Session, Capture(11)));
-	EXPECT_TRUE(Durin::Testing::ApplyControlInput(Session, Capture(19)));
-	EXPECT_TRUE(Session.Finish(false));
+	EXPECT_TRUE(Session.Update(Capture(11)));
+	EXPECT_TRUE(Session.Update(Capture(19)));
+	EXPECT_TRUE(Session.Commit());
 	EXPECT_TRUE(Transactions.Get()->CanUndo());
 	EXPECT_FALSE(Transactions.Get()->CanRedo());
 	EXPECT_EQ(Transactions.Get()->GetUndoContext(false).Description, "Edit Value");
@@ -247,10 +247,10 @@ TEST(FReflectedPropertyEditSessionTests, SynchronizesPackageDirtyStateAtSavedRev
 	FTestTransactorOwner Transactions;
 	Package->ClearDirty();
 
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Proposed));
-	ASSERT_TRUE(Session.Finish(false));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
+	ASSERT_TRUE(Session.Update(Proposed));
+	ASSERT_TRUE(Session.Commit());
 	EXPECT_TRUE(Package->IsDirty());
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Object->Value, 7);
@@ -280,15 +280,15 @@ TEST(FReflectedPropertyEditSessionTests, DirtyStartsAtValidatedWriteAndSurvivesG
 	for (bool bCancel : {false, true})
 	{
 		Package->ClearDirty();
-		FPropertyControl Edit;
-		ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, int32{7}));
+		FPropertyEditSession Edit;
+		ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
+		ASSERT_TRUE(Edit.Update(int32{7}));
 		EXPECT_FALSE(Package->IsDirty());
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, int32{19}));
+		ASSERT_TRUE(Edit.Update(int32{19}));
 		EXPECT_TRUE(Package->IsDirty());
 		if (bCancel)
 		{
-			ASSERT_TRUE(Edit.Finish(true));
+			ASSERT_TRUE(Edit.Cancel());
 			EXPECT_EQ(Object->Value, 19);
 			ASSERT_TRUE(Transactions.Get()->Undo());
 			EXPECT_EQ(Object->Value, 7);
@@ -296,8 +296,8 @@ TEST(FReflectedPropertyEditSessionTests, DirtyStartsAtValidatedWriteAndSurvivesG
 		}
 		else
 		{
-			ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, int32{7}));
-			ASSERT_TRUE(Edit.Finish(false));
+			ASSERT_TRUE(Edit.Update(int32{7}));
+			ASSERT_TRUE(Edit.Commit());
 		}
 		EXPECT_EQ(Object->Value, 7);
 		EXPECT_TRUE(Package->IsDirty());
@@ -401,6 +401,92 @@ TEST(FReflectedPropertyEditSessionTests, CancellingRecordingDuringModifyPublishe
 	EXPECT_FALSE(Transactions.Get()->CanUndo());
 }
 
+TEST(FReflectedPropertyEditSessionTests, PendingSessionCapturesOnlyOnFirstInput)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	InitializeDObjectSystem();
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
+	const auto Handle = MakePropertyHandle(*Object, "Value");
+	FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Handle, true, true));
+	EXPECT_FALSE(History.Get()->IsActive());
+	Object->Value = 4;
+	ASSERT_TRUE(Session.Cancel());
+	EXPECT_EQ(Object->Value, 4);
+	EXPECT_TRUE(Object->Changes.empty());
+	ASSERT_TRUE(Session.Begin(Handle, true, true));
+	Object->Value = 5;
+	ASSERT_TRUE(Session.Update(8));
+	EXPECT_TRUE(History.Get()->IsActive());
+	ASSERT_TRUE(Session.Cancel());
+	EXPECT_EQ(Object->Value, 5);
+	EXPECT_FALSE(History.Get()->CanUndo());
+	ASSERT_TRUE(Session.Begin(Handle));
+	ASSERT_TRUE(Session.Update(5));
+	ASSERT_TRUE(Session.Commit());
+	EXPECT_FALSE(History.Get()->IsActive());
+	EXPECT_FALSE(History.Get()->CanUndo());
+}
+
+TEST(FReflectedPropertyEditSessionTests, ReplacingTheRecordingDuringModifyBlocksSessionPublication)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	auto* Package = MakeReflectedRevisionTestPackage();
+	auto* Object = NewObject<DReflectedTransactionTestObject>(Package, "SessionReplacementTarget");
+	FTestTransactorOwner History;
+	FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(MakePropertyHandle(*Object, "Value")));
+	Package->ClearDirty();
+	bool bReplaced = false;
+	const auto Listener = OnAssetPackagesChanged().AddLambda([&](const FPackagePath*) {
+		if (bReplaced || !Package->IsDirty() || !History.Get()->IsActive()) return;
+		bReplaced = true;
+		History.Get()->Cancel();
+		EXPECT_EQ(History.Get()->Begin("test", "Replacement"), 0);
+	});
+	const bool bWritten = Session.Update(19);
+	OnAssetPackagesChanged().Remove(Listener);
+	EXPECT_TRUE(bReplaced);
+	EXPECT_FALSE(bWritten);
+	EXPECT_FALSE(Session.Commit());
+	EXPECT_EQ(Object->Value, 0);
+	EXPECT_TRUE(Object->Changes.empty());
+	EXPECT_EQ(History.Get()->End(), 1);
+	EXPECT_FALSE(History.Get()->CanUndo());
+}
+
+TEST(FReflectedPropertyEditSessionTests, ReplacingTheRecordingDuringProposalBlocksPublication)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	InitializeDObjectSystem();
+	FTestTransactorOwner History;
+	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
+	const auto Handle = MakePropertyHandle(*Object, "Value");
+	FPropertyEditSession Drag;
+	ASSERT_TRUE(Drag.Begin(Handle, true));
+	EXPECT_FALSE(History.Get()->IsActive());
+	ASSERT_TRUE(Drag.Update(int32{0}));
+	ASSERT_TRUE(History.Get()->IsActive());
+	EXPECT_EQ(Handle->SetValue(4), FPropertyAccess::Fail);
+	EXPECT_EQ(Object->PreChangeCount, 0u);
+	Object->PreChange = [&](FPropertyEditProposal&) -> std::expected<void, FObjectValidationError> {
+		History.Get()->Cancel();
+		EXPECT_EQ(History.Get()->Begin("test", "Replacement"), 0);
+		return {};
+	};
+	EXPECT_FALSE(Drag.Update(int32{8}));
+	EXPECT_FALSE(Drag.Commit());
+	EXPECT_EQ(Object->Value, 0);
+	EXPECT_TRUE(Object->Changes.empty());
+	EXPECT_TRUE(History.Get()->IsActive());
+	EXPECT_EQ(History.Get()->End(), 1);
+	EXPECT_FALSE(History.Get()->CanUndo());
+}
+
 TEST(FReflectedPropertyEditSessionTests, RetiringTargetInPreEditRejectsWrite)
 {
 	using namespace Durin;
@@ -469,10 +555,10 @@ TEST(FReflectedPropertyEditSessionTests, EndingGestureDuringModifyFinishesAfterP
 	auto* Object = NewObject<DReflectedTransactionTestObject>(Package, "UnrecordedPreview");
 	Object->Value = 7;
 	auto* Property = DReflectedTransactionTestObject::FindProperty("Value");
-	FPropertyControl Edit;
-	ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object, Property)), false));
+	FPropertyEditSession Edit;
+	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object, Property)), false));
 	Package->ClearDirty();
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, int32{11}));
+	ASSERT_TRUE(Edit.Update(int32{11}));
 	EXPECT_EQ(Object->Value, 11);
 	Package->ClearDirty();
 	EXPECT_FALSE(Package->IsDirty());
@@ -480,14 +566,14 @@ TEST(FReflectedPropertyEditSessionTests, EndingGestureDuringModifyFinishesAfterP
 	EXPECT_EQ(Object->Changes.front().ChangeType, EPropertyChangeType::Interactive);
 
 	const auto Listener = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
-		if (Package->IsDirty() && Edit.IsActive()) EXPECT_TRUE(Edit.Finish(false));
+		if (Package->IsDirty() && Edit.IsActive()) EXPECT_TRUE(Edit.Commit());
 	});
-	const bool bWritten = Durin::Testing::ApplyControlInput(Edit, int32{19});
+	const bool bWritten = Edit.Update(int32{19});
 	OnAssetPackagesChanged().Remove(Listener);
 	EXPECT_TRUE(bWritten);
 	EXPECT_FALSE(Edit.IsActive());
 	EXPECT_EQ(Object->Value, 19);
-	EXPECT_EQ(Edit.GetHandle(), nullptr);
+	EXPECT_EQ(Edit.ResolveTarget().Object, nullptr);
 	ASSERT_EQ(Object->Changes.size(), 3u);
 	EXPECT_EQ(Object->Changes[1].ChangeType, EPropertyChangeType::Interactive);
 	EXPECT_EQ(Object->Changes.back().ChangeType, EPropertyChangeType::ValueSet);
@@ -510,12 +596,12 @@ TEST(FReflectedPropertyEditSessionTests, RecordedEditEnrollsOrdinaryTargetAndRes
 		Package->ClearDirty();
 		if (bInitiallyDirty) Package->MarkDirty();
 		FTestTransactorOwner Transactions;
-		Durin::PropertyEditor::FPropertyControl Session;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Object, Property)), true));
+		Durin::PropertyEditor::FPropertyEditSession Session;
+		ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Object, Property)), true));
 		EXPECT_EQ(Package->IsDirty(), bInitiallyDirty);
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Proposed));
+		ASSERT_TRUE(Session.Update(Proposed));
 		EXPECT_TRUE(Object->HasAnyObjectFlags(Durin::EObjectFlags::Transactional));
-		ASSERT_TRUE(Session.Finish(false));
+		ASSERT_TRUE(Session.Commit());
 		EXPECT_TRUE(Package->IsDirty());
 		ASSERT_TRUE(Transactions.Get()->Undo());
 		EXPECT_EQ(Object->Value, 7);
@@ -536,18 +622,18 @@ TEST(FReflectedPropertyEditSessionTests, HostShutdownKeepsDragValueAndCannotEndR
 	FPropertyValueSnapshot Preview;
 	ASSERT_TRUE(CapturePropertyValue(Property, Object.Get(), 0, Preview));
 	Object->Value = 3;
-	Durin::PropertyEditor::FPropertyControl Session;
+	Durin::PropertyEditor::FPropertyEditSession Session;
 	{
 		Tests::FTestEditorTransactorOwner First;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Property)), true));
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Preview));
+		ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Property)), true));
+		ASSERT_TRUE(Session.Update(Preview));
 		ASSERT_EQ(Object->Value, 7);
 	}
 	EXPECT_EQ(Object->Value, 7);
 	Tests::FTestEditorTransactorOwner Second;
 	FScopedTransaction Next("Replacement");
 	ASSERT_TRUE(Next.IsOutstanding());
-	EXPECT_FALSE(Session.Finish(true));
+	EXPECT_FALSE(Session.Cancel());
 	EXPECT_TRUE(Second->IsActive());
 }
 
@@ -565,14 +651,14 @@ TEST(FReflectedPropertyEditSessionTests, NoOpCreatesNoHistoryAndInterruptedDragI
 	Object->Value = 3;
 	FTestTransactorOwner Transactions;
 
-	Durin::PropertyEditor::FPropertyControl NoOpSession;
-	ASSERT_TRUE(NoOpSession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-	EXPECT_TRUE(NoOpSession.Finish(false));
+	Durin::PropertyEditor::FPropertyEditSession NoOpSession;
+	ASSERT_TRUE(NoOpSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
+	EXPECT_TRUE(NoOpSession.Commit());
 
-	Durin::PropertyEditor::FPropertyControl CancelledSession;
-	ASSERT_TRUE(CancelledSession.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(CancelledSession, Proposed));
-	EXPECT_TRUE(CancelledSession.Finish(true));
+	Durin::PropertyEditor::FPropertyEditSession CancelledSession;
+	ASSERT_TRUE(CancelledSession.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
+	ASSERT_TRUE(CancelledSession.Update(Proposed));
+	EXPECT_TRUE(CancelledSession.Cancel());
 	EXPECT_EQ(Object->Value, 9);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Object->Value, 3);
@@ -591,10 +677,10 @@ TEST(FReflectedPropertyEditSessionTests, TransactionHistoryKeepsTargetAlive)
 	ASSERT_TRUE(Durin::CapturePropertyValue(Property, Object, 0, Proposed));
 	Object->Value = 4;
 	FTestTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Proposed));
-	ASSERT_TRUE(Session.Finish(false));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
+	ASSERT_TRUE(Session.Update(Proposed));
+	ASSERT_TRUE(Session.Commit());
 
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(Durin::GDObjectArray.Contains(Object));
@@ -618,10 +704,10 @@ TEST(FReflectedPropertyEditSessionTests, TransactionSnapshotsKeepObjectValuesAli
 	Owner->ObjectValue = Before;
 	const auto Target = Durin::FPropertyEditTarget::ForMember(Owner, Property);
 	FTestTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, Proposed));
-	ASSERT_TRUE(Session.Finish(false));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
+	ASSERT_TRUE(Session.Update(Proposed));
+	ASSERT_TRUE(Session.Commit());
 
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(Durin::GDObjectArray.Contains(Owner));
@@ -651,7 +737,7 @@ TEST(FReflectedPropertyEditSessionTests, RejectedRecordingKeepsOnlyTransactionSt
 	TStrongObjectPtr<DReflectedTransactionTestObject> Other(NewObject<DReflectedTransactionTestObject>());
 	const auto Handle = MakePropertyHandle(*Object, "Value");
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Object->GetClass()->FindPropertyByName("Value"));
-	FPropertyControl Session;
+	FPropertyEditSession Session;
 	for (bool bBeginSession : {false, true})
 	{
 		for (bool bEditOther : {false, true})
@@ -670,9 +756,9 @@ TEST(FReflectedPropertyEditSessionTests, RejectedRecordingKeepsOnlyTransactionSt
 				});
 			if (bBeginSession)
 			{
-				ASSERT_TRUE(Session.BeginGesture(MakePropertyHandle(Target), true));
-				EXPECT_FALSE(Durin::Testing::ApplyControlInput(Session, int32{7}));
-				EXPECT_TRUE(Session.Finish(false));
+				ASSERT_TRUE(Session.Begin(MakePropertyHandle(Target), true));
+				EXPECT_FALSE(Session.Update(int32{7}));
+				EXPECT_TRUE(Session.Commit());
 			}
 			else EXPECT_EQ(Handle->SetValue(7), FPropertyAccess::Fail);
 			Transactions.Get()->OnTransactionStateChanged().Remove(Listener);
@@ -701,20 +787,21 @@ TEST(FReflectedPropertyEditSessionTests, FailedPreviewRestoreKeepsReflectedMembe
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Object->FindProperty("Value"));
 	Object->Value = 5;
-	FPropertyControl Session;
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true, true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, int32{8}));
+	FPropertyEditSession Session;
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true, true));
+	ASSERT_TRUE(Session.Update(int32{8}));
 
-	// Restoring this member from inside its own edit hook is rejected as a nested write.
+	// A foreign setter cannot enter this gesture. Reject the restore proposal itself.
 	std::string Error;
 	Object->PreChange = [&](FPropertyEditProposal&) -> std::expected<void, FObjectValidationError> {
-		EXPECT_FALSE(Session.Finish(true, &Error));
 		return std::unexpected(FObjectValidationError{.Code = EObjectValidationError::PropertyRejected,
 			.PropertyReason = EPropertyEditRejection::Rejected});
 	};
 	const auto Handle = MakePropertyHandle(Target);
 	EXPECT_EQ(Handle->SetValue(9), FPropertyAccess::Fail);
-	EXPECT_EQ(Error, "A reflected property hook cannot start a nested edit of the same target.");
+	EXPECT_TRUE(Session.IsActive());
+	EXPECT_FALSE(Session.Cancel(&Error));
+	EXPECT_FALSE(Error.empty());
 	EXPECT_FALSE(Session.IsActive());
 	EXPECT_FALSE(Transactions.Get()->IsActive());
 	ASSERT_EQ(Object->Value, 8);
@@ -726,18 +813,108 @@ TEST(FReflectedPropertyEditSessionTests, FailedPreviewRestoreKeepsReflectedMembe
 	EXPECT_EQ(Object->Value, 8);
 }
 
+TEST(FReflectedPropertyEditSessionTests, NestedSessionsShareOneUndoWithoutClosingTheOuterScope)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	InitializeDObjectSystem();
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DReflectedTransactionTestObject> A(NewObject<DReflectedTransactionTestObject>());
+	TStrongObjectPtr<DReflectedTransactionTestObject> B(NewObject<DReflectedTransactionTestObject>());
+	{
+		FScopedTransaction Outer("Batch");
+		ASSERT_EQ(MakePropertyHandle(*A, "Value")->SetValue(7), FPropertyAccess::Success);
+		{
+			FPropertyEditSession Edit;
+			ASSERT_TRUE(Edit.Begin(MakePropertyHandle(*B, "Value")));
+			ASSERT_TRUE(Edit.Update(8));
+			ASSERT_TRUE(Edit.Update(9));
+			ASSERT_TRUE(Edit.Commit());
+			ASSERT_TRUE(Edit.Commit());
+		}
+		EXPECT_TRUE(Outer.IsRecording());
+	}
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	EXPECT_EQ(History->GetUndoContext().Description, "Batch");
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(A->Value, 0);
+	EXPECT_EQ(B->Value, 0);
+	ASSERT_TRUE(History->Redo());
+	EXPECT_EQ(A->Value, 7);
+	EXPECT_EQ(B->Value, 9);
+}
+
+TEST(FReflectedPropertyEditSessionTests, SessionCannotAdoptARecordingStartedAfterBegin)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	InitializeDObjectSystem();
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
+	const auto Handle = MakePropertyHandle(*Object, "Value");
+	for (bool bRecord : {false, true})
+	{
+		FPropertyEditSession Edit;
+		ASSERT_TRUE(Edit.Begin(Handle, bRecord));
+		FScopedTransaction Later("Later");
+		EXPECT_FALSE(Edit.Update(7));
+		EXPECT_FALSE(Edit.IsActive());
+		EXPECT_TRUE(Later.IsRecording());
+	}
+	FPropertyEditSession Nested;
+	{
+		FScopedTransaction Batch("Batch");
+		ASSERT_TRUE(Nested.Begin(Handle));
+		Batch.Cancel();
+	}
+	FScopedTransaction Replacement("Replacement");
+	EXPECT_FALSE(Nested.Update(8));
+	EXPECT_TRUE(Replacement.IsRecording());
+	EXPECT_EQ(Object->Value, 0);
+	EXPECT_TRUE(Object->Changes.empty());
+}
+
+TEST(FReflectedPropertyEditSessionTests, TransactionStartedEditExpiresWhenTheCallbackReturns)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	InitializeDObjectSystem();
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
+	FPropertyEditSession Escaped;
+	bool bChecked = false;
+	const auto Listener = History->OnTransactionStateChanged().AddLambda([&](const FTransactionContext&, ETransactionStateEventType State) {
+		if (State == ETransactionStateEventType::TransactionStarted)
+			EXPECT_TRUE(Escaped.Begin(MakePropertyHandle(*Object, "Value")));
+		if (State == ETransactionStateEventType::PreTransactionFinalized)
+		{
+			bChecked = true;
+			EXPECT_FALSE(Escaped.Update(10));
+		}
+	});
+	{
+		FScopedTransaction Outer("Batch");
+		EXPECT_TRUE(Escaped.IsActive());
+	}
+	History->OnTransactionStateChanged().Remove(Listener);
+	EXPECT_TRUE(bChecked);
+	EXPECT_FALSE(Escaped.IsActive());
+	EXPECT_EQ(Object->Value, 0);
+	EXPECT_FALSE(History->CanUndo());
+}
+
 TEST(FReflectedPropertyEditSessionTests, UnchangedNestedSessionPreservesOuterRecording)
 {
-	using namespace Durin; using namespace Durin;
+	using namespace Durin;
 	InitializeDObjectSystem(); FTestTransactorOwner Transactions;
 	TStrongObjectPtr<DReflectedTransactionTestObject> First(NewObject<DReflectedTransactionTestObject>());
 	TStrongObjectPtr<DReflectedTransactionTestObject> Second(NewObject<DReflectedTransactionTestObject>());
 	{
 		Durin::FScopedTransaction Outer("test", "Outer edit", nullptr);
 		ASSERT_TRUE(First->Modify()); First->Value = 7;
-		Durin::PropertyEditor::FPropertyControl Session;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Second.Get(), Second->GetClass()->FindPropertyByName("Value"))), true));
-		EXPECT_TRUE(Session.Finish(false));
+		Durin::PropertyEditor::FPropertyEditSession Session;
+		ASSERT_TRUE(Session.Begin(PropertyEditor::MakePropertyHandle(*Second, "Value")));
+		EXPECT_TRUE(Session.Commit());
 		EXPECT_TRUE(Transactions.Get()->IsActive());
 	}
 	ASSERT_TRUE(Transactions.Get()->Undo()); EXPECT_EQ(First->Value, 0);
@@ -753,10 +930,10 @@ TEST(FReflectedPropertyEditSessionTests, CancellingChangedNestedPreviewPreserves
 		FScopedTransaction Outer("Outer edit");
 		ASSERT_TRUE(Object->Modify());
 		Object->Value = 5;
-		PropertyEditor::FPropertyControl Session;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Object.Get(), Object->FindProperty("Value"))), true, true));
-		ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, int32{8}));
-		ASSERT_TRUE(Session.Finish(true));
+		PropertyEditor::FPropertyEditSession Session;
+		ASSERT_TRUE(Session.Begin(PropertyEditor::MakePropertyHandle(*Object, "Value"), true, true));
+		ASSERT_TRUE(Session.Update(int32{8}));
+		ASSERT_TRUE(Session.Cancel());
 		EXPECT_FALSE(Session.IsActive());
 		EXPECT_EQ(Object->Value, 5);
 		EXPECT_TRUE(Transactions.Get()->IsActive());
@@ -772,24 +949,25 @@ TEST(FReflectedPropertyEditSessionTests, DisablingThePropertyScopePreservesOuter
 	using namespace Durin;
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Object->GetClass()->FindPropertyByName("Value"));
-	Durin::PropertyEditor::FPropertyControl Session;
-	EXPECT_FALSE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true));
+	Durin::PropertyEditor::FPropertyEditSession Session;
+	EXPECT_FALSE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
 	EXPECT_FALSE(Session.IsActive());
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), false));
-	ASSERT_TRUE(Session.Finish(true));
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), false));
+	ASSERT_TRUE(Session.Cancel());
 	Tests::FTestEditorTransactorOwner History;
 	{
 		FScopedTransaction Outer("Outer property edit");
 		ASSERT_TRUE(Object->Modify());
 		Object->Value = 7;
-		ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), false));
-		ASSERT_TRUE(Session.Finish(false));
+		ASSERT_TRUE(Session.Begin(PropertyEditor::MakePropertyHandle(Target), false));
+		ASSERT_TRUE(Session.Update(int32{9}));
+		ASSERT_TRUE(Session.Commit());
 		EXPECT_TRUE(History->IsActive());
-		EXPECT_EQ(Object->Value, 7);
+		EXPECT_EQ(Object->Value, 9);
 	}
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Object->Value, 0);
 	EXPECT_FALSE(History->CanUndo());
 	ASSERT_TRUE(History->Redo());
-	EXPECT_EQ(Object->Value, 7);
+	EXPECT_EQ(Object->Value, 9);
 }

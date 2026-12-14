@@ -250,7 +250,7 @@ namespace Durin::MaterialEditor
 					const auto* Preview = PreviewParameters.Find(Id);
 					// A committed preview already holds the published default. An active draft still needs rebinding.
 					const auto* Definition = Material->FindParameterDefinition(Id);
-					return ParameterControl.IsActive() || !Preview || !Definition || Preview->GetValue() != Definition->Value;
+					return ParameterSession.IsActive() || !Preview || !Definition || Preview->GetValue() != Definition->Value;
 				}))
 				PreviewParameters.RegenerateArrays();
 		});
@@ -325,24 +325,10 @@ namespace Durin::MaterialEditor
 		return true;
 	}
 
-	auto FMaterialGraphCanvas::CancelInteraction() -> bool
-	{
-		ParameterTextDraft.reset();
-		NodeLiteralDraft.reset();
-		if (!FinishDetailsEdit(true)) return false;
-		RootInputFrame.Finish(PropertyEditor::EEditEndReason::Cancel, [this](auto Reason) { return FinishRootInputEdit(ShouldRestorePreview(Reason)); });
-		std::string Error;
-		ParameterFrame = {};
-		const bool bFinished = ParameterControl.Finish(true, &Error);
-		if (!Error.empty()) ReportError(Error);
-		if (!bFinished) return false;
-		Interaction = FIdleInteraction{};
-		return true;
-	}
-
+	// Completing a pointer gesture must not cancel edits in the Details panel.
 	auto FMaterialGraphCanvas::ResetInteraction() -> void
 	{
-		CancelInteraction();
+		Interaction = FIdleInteraction{};
 	}
 
 	auto FMaterialGraphCanvas::ToggleNodePins(const FGuid& NodeId) -> void
@@ -1145,7 +1131,7 @@ namespace Durin::MaterialEditor
 		float Height) -> void
 	{
 		const auto& OpenFunction = Services.OpenFunction;
-		if (!EditorGraph->GetMaterialOrFunction()) { CancelInteraction(); return; }
+		if (!EditorGraph->GetMaterialOrFunction()) { CancelPendingEdits(); return; }
 		auto& Owner = *EditorGraph->GetMaterialOrFunction();
 		auto* Material = Cast<DMaterial>(&Owner);
 		ImGui::PushID(this);

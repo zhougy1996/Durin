@@ -1,6 +1,6 @@
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionTextureCoordinates.h"
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCommands.h"
@@ -135,7 +135,7 @@ TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscape
 		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
 		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Generation);
 		EXPECT_EQ(Errors, 0);
-		Canvas.CancelInteraction();
+		Canvas.CancelPendingEdits();
 		ImGui::DestroyContext(Context);
 		MarkObjectHierarchyAsGarbage(Package);
 	}
@@ -269,9 +269,10 @@ namespace Durin::MaterialEditor
 		{
 			ObserveParameter(Canvas, Id, 1, MonaImGui::PropertyEdit::EPropertyInteractionEnd::None, .75f);
 			Canvas.EndEditFrame();
-			ASSERT_TRUE(Canvas.ParameterControl.IsActive());
+			ASSERT_TRUE(Canvas.ParameterSession.IsActive());
 		}
-		static auto ParameterActive(const FMaterialGraphCanvas& Canvas) -> bool { return Canvas.ParameterControl.IsActive(); }
+		static auto ParameterActive(const FMaterialGraphCanvas& Canvas) -> bool { return Canvas.ParameterSession.IsActive(); }
+		static auto ResetPointer(FMaterialGraphCanvas& Canvas) -> void { Canvas.ResetInteraction(); }
 		static auto DrawRootInputValue(FMaterialGraphCanvas& Canvas, const FMaterialGraphPinView& Pin, uint64 Revision) -> void
 		{
 			Canvas.DrawRootInputValue(Pin, Revision, Pin.InlineDefault, 240.0f);
@@ -454,8 +455,8 @@ TEST(FMaterialGraphInteractionTests, PreviewBindingRejectsWrongTypesAndStaleSour
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialGraphCanvas Canvas(*DMaterialGraph::Create(*Material));
 	const auto& Parameters = FMaterialGraphCanvasTestAccess::Parameters(Canvas);
-	PropertyEditor::FPropertyControl Edit;
-	EXPECT_TRUE(Edit.Finish(false));
+	PropertyEditor::FPropertyEditSession Edit;
+	EXPECT_TRUE(Edit.Commit());
 	const auto Missing = Parameters.Find(FGuid::NewGuid());
 	ASSERT_FALSE(Missing);
 	FMaterialParameterDefinition Definition;
@@ -467,22 +468,22 @@ TEST(FMaterialGraphInteractionTests, PreviewBindingRejectsWrongTypesAndStaleSour
 	const auto Id = CreatedParameter->Metadata.Id;
 	auto Preview = Parameters.Find(Id);
 	ASSERT_TRUE(Preview);
-	ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), false));
-	EXPECT_FALSE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), false));
-	EXPECT_FALSE(Durin::Testing::ApplyControlInput(Edit, FVector4(1, 2, 3, 4)));
+	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), false));
+	EXPECT_FALSE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), false));
+	EXPECT_FALSE(Edit.Update(FVector4(1, 2, 3, 4)));
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(Id)->Value.GetScalar(), .25f);
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, .75f));
-	ASSERT_TRUE(Edit.Finish(false));
+	ASSERT_TRUE(Edit.Update(.75f));
+	ASSERT_TRUE(Edit.Commit());
 	Preview = Parameters.Find(Id);
 	ASSERT_TRUE(Preview);
-	ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), false));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, .5f));
+	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), false));
+	ASSERT_TRUE(Edit.Update(.5f));
 	ASSERT_TRUE(MaterialEditing::DeleteParameter(*Material, Id, false));
 	Definition.Id = Id;
 	Definition.Value = FMaterialParameterValue::MakeScalar(.75f);
 	ASSERT_TRUE(MaterialEditing::CreateParameter(*Material, Definition, false));
 	std::string Error;
-	EXPECT_FALSE(Edit.Finish(false, &Error));
+	EXPECT_FALSE(Edit.Commit(&Error));
 	EXPECT_EQ(Error, "The property is no longer editable.");
 	EXPECT_FLOAT_EQ(Preview->Scalar, .5f);
 	EXPECT_FALSE(Edit.IsActive());
@@ -490,10 +491,10 @@ TEST(FMaterialGraphInteractionTests, PreviewBindingRejectsWrongTypesAndStaleSour
 
 	Preview = Parameters.Find(Id);
 	ASSERT_TRUE(Preview);
-	ASSERT_TRUE(Edit.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), false));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Edit, .5f));
+	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), false));
+	ASSERT_TRUE(Edit.Update(.5f));
 	ASSERT_TRUE(Material->SetParameterValueByInfo(Definition.GetParameterInfo(), FMaterialParameterValue::MakeScalar(.8f)));
-	EXPECT_FALSE(Edit.Finish(false));
+	EXPECT_FALSE(Edit.Commit());
 	EXPECT_FALSE(Edit.IsActive());
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(Id)->Value.GetScalar(), .8f);
 
@@ -628,6 +629,17 @@ TEST(FMaterialGraphInteractionTests, ParameterHandoffHasTheSameHistoryInBothDraw
 		ASSERT_TRUE(Transactions->Redo());
 		EXPECT_FLOAT_EQ(Read(Incoming.Id), 2.f);
 		EXPECT_FALSE(Transactions->CanRedo());
+
+		FMaterialGraphCanvasTestAccess::ObserveParameter(Canvas, Incoming.Id, 2, EEnd::None, 3.f);
+		FMaterialGraphCanvasTestAccess::ResetPointer(Canvas);
+		ASSERT_TRUE(Canvas.CommitPendingEdits());
+		EXPECT_FLOAT_EQ(Read(Incoming.Id), 3.f);
+		EXPECT_FALSE(Transactions->IsActive());
+		FMaterialGraphCanvasTestAccess::ObserveParameter(Canvas, Incoming.Id, 2, EEnd::None, 4.f);
+		ASSERT_TRUE(Canvas.CancelPendingEdits());
+		EXPECT_FLOAT_EQ(Read(Incoming.Id), 3.f);
+		ASSERT_TRUE(Transactions->Undo());
+		EXPECT_FLOAT_EQ(Read(Incoming.Id), 2.f);
 	}
 }
 
@@ -839,7 +851,7 @@ TEST(FMaterialGraphInteractionTests, FunctionNodesCanBeCreatedFromSearchBeforeWi
 	FMaterialGraphCanvasTestAccess::OpenCreationAt(Canvas, {0, 0});
 	Frame(); Frame();
 	EXPECT_EQ(FMaterialGraphCanvasTestAccess::FirstMenuAction(Canvas), MakeFunctionCreationAction(Callee->GetObjectPath()).Id);
-	Canvas.CancelInteraction(); ImGui::DestroyContext(Context);
+	Canvas.CancelPendingEdits(); ImGui::DestroyContext(Context);
 	Transactions->Reset(); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -972,6 +984,16 @@ TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 	EXPECT_FALSE(Canvas.GetRootInputDraft());
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	EXPECT_FLOAT_EQ(Material->GetNumericInputForProperty(Property)->Constant[0], Preview);
+
+	Drag();
+	ASSERT_TRUE(Canvas.GetRootInputDraft());
+	const float Pending = Canvas.GetRootInputDraft()->second.Literal.X;
+	ASSERT_NE(Pending, Preview);
+	ASSERT_TRUE(Canvas.CommitPendingEdits());
+	EXPECT_FALSE(Canvas.GetRootInputDraft());
+	EXPECT_FLOAT_EQ(Material->GetNumericInputForProperty(Property)->Constant[0], Pending);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_FLOAT_EQ(Material->GetNumericInputForProperty(Property)->Constant[0], Preview);
 	ImGui::DestroyContext(Context);
 }
 
@@ -1042,7 +1064,7 @@ TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedCom
 		EXPECT_TRUE(std::ranges::all_of(Call->FunctionInputs, [](const auto& Input) { return Input.InputDefault.empty(); }));
 		Frame();
 		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
-		Canvas.CancelInteraction();
+		Canvas.CancelPendingEdits();
 		ImGui::DestroyContext(Context);
 	}
 }
@@ -1150,7 +1172,7 @@ TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithout
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Generation);
 	EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
 	EXPECT_FALSE(Canvas.HasSelection());
-	Canvas.CancelInteraction();
+	Canvas.CancelPendingEdits();
 	ImGui::DestroyContext(Context);
 }
 
@@ -1812,7 +1834,7 @@ TEST(FMaterialGraphInteractionTests, CanvasLinkReleaseEndsGestureAcrossFrames)
 	Frame({500, 500}, true);
 	Frame({500, 500}, false);
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::Menu(Canvas));
-	Canvas.CancelInteraction();
+	Canvas.CancelPendingEdits();
 	Transactions->Reset();
 	ImGui::DestroyContext(Context);
 	MarkAsGarbage(Material);
@@ -2102,7 +2124,7 @@ TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUn
 	Frame(Point, true, true); Frame(Point, false, true);
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 0u);
 	EXPECT_EQ(Errors, 0);
-	Canvas.CancelInteraction();
+	Canvas.CancelPendingEdits();
 	Transactions->Reset();
 	ImGui::DestroyContext(Context);
 	MarkAsGarbage(Material); CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -2155,7 +2177,7 @@ TEST(FMaterialGraphInteractionTests, CanvasMenusDoNotInterruptMoveAndKeepSearchR
 	// A second gesture remains available after the menu attempts.
 	Frame(Moved, false); Frame(Moved, true);
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::MoveActive(Canvas));
-	Canvas.CancelInteraction(); Frame(Moved, false);
+	Canvas.CancelPendingEdits(); Frame(Moved, false);
 	FMaterialGraphCanvasTestAccess::SearchMenu(Canvas, ""); Frame({900, 600}, false);
 	FMaterialGraphCanvasTestAccess::Remember(Canvas, DMaterialExpressionAdd::StaticClass());
 	FMaterialGraphCanvasTestAccess::Remember(Canvas, DMaterialExpressionMultiply::StaticClass());
@@ -2165,7 +2187,7 @@ TEST(FMaterialGraphInteractionTests, CanvasMenusDoNotInterruptMoveAndKeepSearchR
 	FMaterialGraphCanvasTestAccess::SearchMenu(Canvas, "texture"); Frame({900, 600}, false);
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::SearchOrder(Canvas));
 	EXPECT_EQ(Errors, 0);
-	Canvas.CancelInteraction(); ImGui::DestroyContext(Context);
+	Canvas.CancelPendingEdits(); ImGui::DestroyContext(Context);
 	Transactions->Reset(); MarkAsGarbage(Material); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -2570,7 +2592,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	Click({850, 510}); Click({850, 510});
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::Menu(Canvas));
 	EXPECT_EQ(Errors, 0);
-	Canvas.CancelInteraction();
+	Canvas.CancelPendingEdits();
 	Transactions->Reset();
 	ImGui::DestroyContext(Context);
 	MarkAsGarbage(Owner); MarkAsGarbage(Dependency); CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -2713,7 +2735,7 @@ TEST(FMaterialGraphInteractionTests, FunctionPortDetailsCommitValidEditsAndSuppo
 	auto Invalid = Original;
 	Invalid.Name.clear();
 	FMaterialGraphCanvasTestAccess::SetPortControlEdit(Canvas, NodeId, Original, Invalid);
-	EXPECT_FALSE(Canvas.FinishDetailsEdit(false));
+	EXPECT_FALSE(Canvas.CommitPendingEdits());
 	EXPECT_FALSE(Error.empty());
 	EXPECT_EQ(ReadPort(), Original);
 	EXPECT_EQ(Transactions->GetQueueLength(), 0u);

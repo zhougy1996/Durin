@@ -35,6 +35,9 @@ namespace Durin::MonaImGui::PropertyEdit
 		ImGuiID Id = 0;
 		EPropertyInteractionBoundary Boundary = EPropertyInteractionBoundary::Widget;
 		EPropertyInteractionEnd End = EPropertyInteractionEnd::None;
+		static MONAIMGUI_API auto FromLastItem(bool bChanged, bool bReadOnly = false) -> FPropertyInteractionState;
+		static MONAIMGUI_API auto FromGroup(const char* Label, const FWidgetState& State, bool bChanged, bool bReadOnly = false) -> FPropertyInteractionState;
+		static MONAIMGUI_API auto EscapePressed() -> bool;
 		static MONAIMGUI_API auto FromWidget(ImGuiID Id, const FWidgetState& State, bool bReadOnly = false, bool bChanged = false) -> FPropertyInteractionState;
 		static MONAIMGUI_API auto FromPopup(ImGuiID Id, bool bDrawnOpen, bool bCancel = false) -> FPropertyInteractionState;
 		MONAIMGUI_API auto IsCancelled() const -> bool;

@@ -83,19 +83,19 @@ namespace Durin
 			Layout->AddDefaultFunctions();
 			if (bCacheLayout) Layout->ClearHostContext();
 		}
-		if (!MonaImGui::PropertyEdit::BeginTable(Options.PropertyTableId))
+		FDetailLayoutBuilderResult Declared;
+		Result.bTableDrawn = MonaImGui::PropertyEdit::BeginTable(Options.PropertyTableId);
+		if (Result.bTableDrawn)
 		{
-			PropertyView.EndInteractionFrame(Context);
-			return Result;
+			Layout->SetSearchText(Options.SearchText);
+			Layout->RefreshSearchData();
+			Declared = Layout->DrawRows(PropertyView, Context);
+			Result.VisibleRowCount = Declared.VisibleRowCount;
+			Result.bChanged = Declared.bChanged;
+			MonaImGui::PropertyEdit::EndTable();
 		}
-		Result.bTableDrawn = true;
-		Layout->SetSearchText(Options.SearchText);
-		Layout->RefreshSearchData();
-		const auto Declared = Layout->DrawRows(PropertyView, Context);
-		Result.VisibleRowCount = Declared.VisibleRowCount;
-		Result.bChanged = Declared.bChanged;
-		MonaImGui::PropertyEdit::EndTable();
 		const bool bSettled = PropertyView.EndInteractionFrame(Context, &Result.bChanged);
+		if (!Result.bTableDrawn) return Result;
 		if (bSettled && Declared.FunctionRequest)
 		{
 			const auto Action = ExecuteEditorFunction(PropertyView, Context, *Declared.FunctionRequest);

@@ -133,8 +133,7 @@ namespace Durin::MaterialEditor
 		const FMaterialParameterValue& Value) -> std::expected<void, std::string>
 	{
 		std::string Error;
-		ParameterFrame = {};
-		if (!ParameterControl.Finish(false, &Error)) return std::unexpected(std::move(Error));
+		if (!CommitParameterEdit(Error)) return std::unexpected(std::move(Error));
 		if (!Error.empty()) ReportError(std::move(Error));
 		auto* Preview = PreviewParameters.Find(Parameter.Id);
 		if (!Preview) return std::unexpected("The material parameter definition is unavailable.");
@@ -169,17 +168,16 @@ namespace Durin::MaterialEditor
 		const FMaterialParameterDefinition& Parameter) -> void
 	{
 		auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
-		if (!Material) { CancelInteraction(); return; }
+		if (!Material) { CancelPendingEdits(); return; }
 		if (Parameter.Type == EMaterialParameterType::Texture)
 		{
 			DrawParameterTexture(Parameter);
 			return;
 		}
 		auto* Preview = PreviewParameters.Find(Parameter.Id);
-		const bool bEditing = Preview && ParameterControl.IsEditingObject(Preview);
+		const bool bEditing = Preview && ParameterSession.IsEditingObject(Preview);
 		ImGui::PushID(Parameter.Id.ToString().c_str());
 		MonaImGui::PropertyEdit::BeginRow("Default value");
-		const ImGuiID Widget = ImGui::GetID("##Value");
 		using namespace MonaImGui::PropertyEdit;
 		FPropertyInteractionState Interaction;
 		auto Value = bEditing ? Preview->GetValue() : Parameter.Value;
@@ -214,9 +212,7 @@ namespace Durin::MaterialEditor
 				Value.GetVector4() = FVector4(Components[0], Components[1], Components[2], Components[3]);
 			}
 		}
-		const bool Active = ImGui::IsItemActive();
-		const bool Deactivated = ImGui::IsItemDeactivatedAfterEdit();
-		if (Interaction.Id == 0) Interaction = FPropertyInteractionState::FromWidget(Widget, {Active, Deactivated}, false, Edited);
+		if (!Interaction.Id) Interaction = FPropertyInteractionState::FromLastItem(Edited);
 		if (Preview && (Edited || bEditing))
 		{
 			std::optional<FParameterInput> Proposed;
@@ -234,38 +230,77 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::EndEditFrame() -> void
 	{
-		EndParameterTextFrame();
-		EndNodeLiteralFrame();
-		EndRootInputFrame();
+		const int Frame = ImGui::GetFrameCount();
+		const bool bEscape = MonaImGui::PropertyEdit::FPropertyInteractionState::EscapePressed();
+		if (ExpressionDetailsFrame != Frame && ExpressionDetails->FinishActiveEdit({.ReportPropertyError = Services.ReportError}, bEscape))
+			ExpressionDetails->SetObject(nullptr);
+
 		std::string Error;
-		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+		if (bEscape)
 		{
-			ParameterFrame = {};
-			ParameterControl.Finish(false, &Error);
+			ParameterTextDraft.reset();
+			NodeLiteralDraft.reset();
+			FunctionPortControlEdit.reset();
+			ParameterFrame.Finish(PropertyEditor::EEditEndReason::Escape, [&](auto) { return ParameterSession.Commit(&Error); });
+			RootInputFrame.Finish(PropertyEditor::EEditEndReason::Escape, [this](auto) { return FinishRootInputEdit(false); });
 		}
-		else ApplyParameterFrame(Error);
+		else
+		{
+			if (ParameterTextDraft && ParameterTextDraft->ActiveFrame != Frame) CommitParameterText();
+			if (FunctionPortControlEdit && FunctionPortControlEdit->ActiveFrame != Frame) CommitFunctionPortEdit();
+			if (NodeLiteralDraft && NodeLiteralDraft->ActiveFrame != Frame) CommitNodeLiteral();
+			ApplyRootInputFrame();
+			ApplyParameterFrame(Error);
+		}
 		if (!Error.empty()) ReportError(std::move(Error));
+	}
+
+	auto FMaterialGraphCanvas::CommitParameterEdit(std::string& Error) -> bool
+	{
+		if (ParameterFrame.HasObservations() && !ApplyParameterFrame(Error)) return false;
+		return ParameterFrame.Finish(PropertyEditor::EEditEndReason::Commit, [&](auto) { return ParameterSession.Commit(&Error); });
+	}
+
+	auto FMaterialGraphCanvas::CommitPendingEdits() -> bool
+	{
+		ResetInteraction();
+		if (!ExpressionDetails->FinishActiveEdit({.ReportPropertyError = Services.ReportError}, false)) return false;
+		std::string Error;
+		const bool bCommitted = CommitParameterEdit(Error);
+		if (!Error.empty()) ReportError(std::move(Error));
+		if (!bCommitted) return false;
+		if (RootInputFrame.HasObservations() && !ApplyRootInputFrame()) return false;
+		return RootInputFrame.Finish(PropertyEditor::EEditEndReason::Commit, [this](auto) { return FinishRootInputEdit(false); })
+			&& CommitParameterText() && CommitNodeLiteral() && CommitFunctionPortEdit();
+	}
+
+	auto FMaterialGraphCanvas::CancelPendingEdits() -> bool
+	{
+		ResetInteraction();
+		ParameterTextDraft.reset();
+		NodeLiteralDraft.reset();
+		FunctionPortControlEdit.reset();
+		const bool bRoot = RootInputFrame.Finish(PropertyEditor::EEditEndReason::Cancel, [this](auto) { return FinishRootInputEdit(true); });
+		std::string Error;
+		const bool bParameter = ParameterFrame.Finish(PropertyEditor::EEditEndReason::Cancel, [&](auto) { return ParameterSession.Cancel(&Error); });
+		if (!Error.empty()) ReportError(std::move(Error));
+		return ExpressionDetails->FinishActiveEdit({.ReportPropertyError = Services.ReportError}, true) && bParameter && bRoot;
 	}
 
 	auto FMaterialGraphCanvas::ApplyParameterFrame(std::string& Error) -> bool
 	{
 		return ParameterFrame.EndFrame(
 			[&](ImGuiID, const FParameterWidget& Widget) {
-				return ParameterControl.BeginGesture(Widget.Handle, true, Widget.bColorPicker, &Error);
+				return ParameterSession.Begin(Widget.Handle, true, Widget.bPreview, &Error);
 			},
 			[&](const FParameterInput& Value) {
-				PropertyEditor::FPropertyControl::FInput Input(ParameterControl, &Error);
-				if (!Input) return false;
-				const auto Result = std::visit([&](const auto& V) { return Input->SetValue(V, PropertyEditor::FPropertyControl::InteractiveFlags); }, Value);
-				if (Result == PropertyEditor::FPropertyAccess::Success) return true;
-				Error = Input->GetLastError();
-				return false;
+				return std::visit([&](const auto& V) { return ParameterSession.Update(V, &Error); }, Value);
 			},
 			[&](PropertyEditor::EEditEndReason Reason) {
 				const bool bRestore = Reason != PropertyEditor::EEditEndReason::WriteFailed && ShouldRestorePreview(Reason);
-				using EResult = PropertyEditor::FPropertyControl::EFinishResult;
-				const auto Result = ParameterControl.FinishSession(bRestore, &Error, nullptr);
-				return !ParameterControl.IsActive() && (Result == EResult::Closed || Result == EResult::NoLongerEditable);
+				using EResult = PropertyEditor::FPropertyEditSession::EFinishResult;
+				const auto Result = ParameterSession.Finish(bRestore, &Error);
+				return !ParameterSession.IsActive() && (Result == EResult::Closed || Result == EResult::NoLongerEditable);
 			});
 	}
 
@@ -303,17 +338,16 @@ namespace Durin::MaterialEditor
 		return EditorGraph->ReplaceExpression(*Candidate);
 	}
 
-	auto FMaterialGraphCanvas::EndParameterTextFrame() -> void
+	auto FMaterialGraphCanvas::CommitParameterText() -> bool
 	{
-		if (!ParameterTextDraft) return;
+		if (!ParameterTextDraft) return true;
 		auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
-		if (!Material || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+		if (!Material)
 		{
 			ParameterTextDraft.reset();
-			return;
+			return true;
 		}
 		// Keep the draft attached to its original parameter or node when the row disappears.
-		if (ParameterTextDraft->ActiveFrame == ImGui::GetFrameCount()) return;
 		const auto Draft = *std::exchange(ParameterTextDraft, std::nullopt);
 		const auto& Expressions = Material->GetExpressionCollection().Expressions;
 		const auto It = std::ranges::find_if(Expressions, [&](const auto& Entry) {
@@ -321,42 +355,38 @@ namespace Durin::MaterialEditor
 			return Parameter && (Draft.Field == EParameterTextField::Binding
 				? Parameter->Id : Parameter->Metadata.Id) == Draft.TargetId;
 		});
-		if (It == Expressions.end()) return;
+		if (It == Expressions.end()) return true;
 		const auto& Expression = *Cast<DMaterialExpressionParameter>(It->Get());
 		auto Definition = Expression.GetParameterDefinition();
 		switch (Draft.Field)
 		{
 		case EParameterTextField::Name:
 			if (Definition.Name.ToString() == Draft.Original)
-				CheckCommand(MaterialEditing::RenameParameter(*Material, Definition.Id, FName(Draft.Text)));
-			return;
+				return CheckCommand(MaterialEditing::RenameParameter(*Material, Definition.Id, FName(Draft.Text)));
+			return true;
 		case EParameterTextField::DisplayName:
-			if (Definition.DisplayName != Draft.Original) return;
+			if (Definition.DisplayName != Draft.Original) return true;
 			Definition.DisplayName = Draft.Text;
 			break;
 		case EParameterTextField::Group:
-			if (Definition.GroupName.ToString() != Draft.Original) return;
+			if (Definition.GroupName.ToString() != Draft.Original) return true;
 			Definition.GroupName = FName(Draft.Text);
 			break;
 		case EParameterTextField::Binding:
-			if (Definition.Name.ToString() != Draft.Original) return;
+			if (Definition.Name.ToString() != Draft.Original) return true;
 			Definition.Name = FName(Draft.Text);
 			break;
 		}
-		CheckCommand(ReplaceParameterDefinition(Expression, Definition));
+		return CheckCommand(ReplaceParameterDefinition(Expression, Definition));
 	}
 
-	auto FMaterialGraphCanvas::EndRootInputFrame() -> void
+	auto FMaterialGraphCanvas::ApplyRootInputFrame() -> bool
 	{
 		const auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
-		const bool bStale = RootInputDraft && (!Material || RootInputRevision != Material->GetMaterialContentRevision());
 		const auto Finish = [this](PropertyEditor::EEditEndReason Reason) { return FinishRootInputEdit(ShouldRestorePreview(Reason)); };
-		if (bStale || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-		{
-			RootInputFrame.Finish(bStale ? PropertyEditor::EEditEndReason::Cancel : PropertyEditor::EEditEndReason::Escape, Finish);
-			return;
-		}
-		RootInputFrame.EndFrame(
+		if (RootInputDraft && (!Material || RootInputRevision != Material->GetMaterialContentRevision()))
+			return RootInputFrame.Finish(PropertyEditor::EEditEndReason::Cancel, Finish);
+		return RootInputFrame.EndFrame(
 			[this](const FRootInputControlId& Id, uint64 Revision) {
 				RootInputRevision = Revision;
 				RootInputDraft.emplace(Id.first, FMaterialInputDefault{});
@@ -377,7 +407,7 @@ namespace Durin::MaterialEditor
 		if (Material && RootInputRevision == Material->GetMaterialContentRevision())
 		{
 			const auto Result = GraphEditInternals::WriteInputDefault(Material, Draft->first, Draft->second);
-			CheckCommand(Result);
+			if (!CheckCommand(Result)) return false;
 			if (Result.GetStatus() == EMaterialGraphCommandStatus::Succeeded && Services.RootInputCommitted)
 				Services.RootInputCommitted(RootInputRevision);
 		}
@@ -392,7 +422,6 @@ namespace Durin::MaterialEditor
 		if (RootInputDraft && RootInputDraft->first == Pin.MaterialProperty && RootInputRevision == Revision)
 			Value = RootInputDraft->second;
 		FPropertyInteractionState Interaction;
-		const auto Widget = ImGui::GetID("##Value");
 		bool bEdited = false;
 		ImGui::BeginGroup();
 		ImGui::SetNextItemWidth(Width);
@@ -416,13 +445,13 @@ namespace Durin::MaterialEditor
 			FWidgetState State;
 			bEdited = EditVectorValue("##Value", Vector, 0.01, &State,
 				{.MaximumWidthInEm = Width / ImGui::GetFontSize(), .Format = "%.4g"});
-			Interaction = FPropertyInteractionState::FromWidget(Widget, State, false, bEdited);
+			Interaction = FPropertyInteractionState::FromGroup("##Value", State, bEdited);
 			if (bEdited) Value.Literal = {Vector.x, Vector.y, Vector.z};
 		}
 		else
 		{
 			bEdited = ImGui::DragFloat("##Value", &Value.Literal.X, 0.01f, 0.0f, 0.0f, "%.4g");
-			Interaction = FPropertyInteractionState::FromWidget(Widget, {ImGui::IsItemActive(), ImGui::IsItemDeactivatedAfterEdit()}, false, bEdited);
+			Interaction = FPropertyInteractionState::FromLastItem(bEdited);
 		}
 		ImGui::EndGroup();
 		RootInputFrame.Observe({*Pin.MaterialProperty, Interaction.Id}, Revision, Interaction.End,
@@ -456,35 +485,14 @@ namespace Durin::MaterialEditor
 			NodeLiteralDraft.reset();
 	}
 
-	auto FMaterialGraphCanvas::FinishDetailsEdit(bool bCancel) -> bool
+	auto FMaterialGraphCanvas::CommitNodeLiteral() -> bool
 	{
-		return ExpressionDetails->FinishActiveEdit({.ReportPropertyError = Services.ReportError}, bCancel)
-			&& FinishFunctionPortEdit(bCancel);
-	}
-
-	auto FMaterialGraphCanvas::EndNodeLiteralFrame() -> void
-	{
-		const int Frame = ImGui::GetFrameCount();
-		const bool bCancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-		if (ExpressionDetailsFrame != Frame)
-		{
-			if (ExpressionDetails->FinishActiveEdit({.ReportPropertyError = Services.ReportError}, bCancel))
-				ExpressionDetails->SetObject(nullptr);
-		}
-		if (FunctionPortControlEdit && (bCancel || FunctionPortControlEdit->ActiveFrame != Frame))
-			FinishFunctionPortEdit(bCancel);
-		if (!NodeLiteralDraft) return;
+		auto Draft = std::exchange(NodeLiteralDraft, std::nullopt);
+		if (!Draft) return true;
 		const auto* Owner = EditorGraph->GetMaterialOrFunction();
-		if (!Owner || bCancel || NodeLiteralDraft->Revision != GetNodeLiteralRevision(Owner))
-		{
-			NodeLiteralDraft.reset();
-			return;
-		}
-		// A canvas selection change can remove the input before Details draws its deactivation frame.
-		if (NodeLiteralDraft->ActiveFrame == Frame) return;
-		const auto Draft = *std::exchange(NodeLiteralDraft, std::nullopt);
-		if (const auto* Pin = Draft.Pin.Resolve(*EditorGraph))
-			CheckCommand(Pin->GetOwningNode()->PinDefaultValueChanged(Pin, Draft.Value));
+		if (!Owner || Draft->Revision != GetNodeLiteralRevision(Owner)) return true;
+		const auto* Pin = Draft->Pin.Resolve(*EditorGraph);
+		return !Pin || CheckCommand(Pin->GetOwningNode()->PinDefaultValueChanged(Pin, Draft->Value));
 	}
 
 	auto FMaterialGraphCanvas::DrawFunctionPortDetails(DMaterialGraphNode& Node, DMaterialFunction& Function,
@@ -540,21 +548,19 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	auto FMaterialGraphCanvas::FinishFunctionPortEdit(bool bCancel) -> bool
+	auto FMaterialGraphCanvas::CommitFunctionPortEdit() -> bool
 	{
 		auto Edit = std::exchange(FunctionPortControlEdit, std::nullopt);
-		if (bCancel || !Edit) return true;
+		if (!Edit) return true;
 		auto* Node = EditorGraph->FindNode(Edit->NodeId);
 		const auto* Port = Node ? GetFunctionPort(Node->GetMaterialExpression()) : nullptr;
 		if (!Port || *Port != Edit->Baseline) return true;
-		const auto Result = Node->SetFunctionPort(std::move(Edit->Value));
-		CheckCommand(Result);
-		return static_cast<bool>(Result);
+		return CheckCommand(Node->SetFunctionPort(std::move(Edit->Value)));
 	}
 
 	auto FMaterialGraphCanvas::DrawSelectionDetails() -> void
 	{
-		if (!EditorGraph->GetMaterialOrFunction()) { CancelInteraction(); return; }
+		if (!EditorGraph->GetMaterialOrFunction()) { CancelPendingEdits(); return; }
 		auto& Owner = *EditorGraph->GetMaterialOrFunction();
 		auto* SelectedNode = ResolveSingleSelectedNode();
 		if (!SelectedNode) return;

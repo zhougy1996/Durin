@@ -4,7 +4,7 @@ Summary: Define material and function graph ownership, commands, transaction rec
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-14
 
 ## Task routing
 
@@ -214,7 +214,9 @@ their separate lifecycle.
 
 ## Transactions and gestures
 
-A graph command requests one editor transaction by default.
+A graph command requests a scoped transaction by default. Nested commands
+share the outer recording. Graph commands do not settle another tool's
+gesture. Capture remains best effort for objects that cannot be recorded.
 `bShouldTransact = false` skips opening a transaction. An active outer recording
 can still capture its edits. Commands also support standalone use where the
 caller has no editor transactor. Inspection, copy, and layout calculation
@@ -238,6 +240,14 @@ operate without recording history.
   publication fails after the graph write, the transactor reports it and the
   published edit remains applied. Canceling recording from a graph notification
   discards its undo record while leaving the write in place.
+
+The canvas settles controls once per frame. Completing a pointer gesture
+or closing a menu clears only the pointer interaction. Apply and Compile call
+`CommitPendingEdits()` before using the working copy. This flushes queued
+parameter and root input changes, commits valid text, literal and port drafts,
+and stops the dependent action on command failure. Deactivation and Discard
+use `CancelPendingEdits()` to drop unsubmitted drafts and restore previews.
+Unreleased node moves remain local and are discarded on either transition.
 
 A parameter gesture records its transactional preview object and the shared
 declarations it updates. The preview carries the draft across frames. The

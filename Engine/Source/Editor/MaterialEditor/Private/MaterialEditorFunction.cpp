@@ -99,12 +99,6 @@ namespace Durin::MaterialEditor
 		return true;
 	}
 
-	auto FMaterialEditor::CancelFunctionInteractions() -> bool
-	{
-		const auto Session = GetFunctionSession();
-		return !Session || (!Session->IsPublishing() && Session->Canvas->CancelInteraction());
-	}
-
 	auto FMaterialEditor::ResetFunctionLayout() -> void
 	{
 		ProfileSettings->bPreviewVisible = true;
@@ -204,7 +198,7 @@ namespace Durin::MaterialEditor
 		if (ImGui::Button("Save")) SaveCurrent();
 		if (!IsCurrent()) return;
 		ImGui::SameLine();
-		if (ImGui::Button("Compile Preview") && Session.Canvas->FinishDetailsEdit(false))
+		if (ImGui::Button("Compile Preview") && Session.Canvas->CommitPendingEdits())
 			Preview.RequestRefresh();
 		ImGui::SameLine();
 		const auto& Outputs = Function.GetFunctionSignature().Outputs;

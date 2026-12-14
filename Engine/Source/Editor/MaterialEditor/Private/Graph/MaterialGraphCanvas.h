@@ -10,7 +10,7 @@
 #include "MaterialGraph.h"
 #include "MonaImGui.h"
 #include "PropertyEditor/DetailPanel.h"
-#include "PropertyEditor/PropertyControl.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "PropertyEditor/PropertyControlFrame.h"
 
 namespace Durin
@@ -44,7 +44,7 @@ namespace Durin::MaterialEditor
 			float Height) -> void;
 		auto SelectAndFrame(const FGuid& NodeId) -> bool;
 		auto DrawSelectionDetails() -> void;
-		auto FinishDetailsEdit(bool bCancel) -> bool;
+		auto CommitPendingEdits() -> bool;
 		auto DrawParameterValue(const FMaterialParameterDefinition& Parameter) -> void;
 		enum class EParameterTextField { Name, DisplayName, Group, Binding };
 		auto DrawParameterText(const char* Label, EParameterTextField Field, const FGuid& TargetId,
@@ -59,7 +59,7 @@ namespace Durin::MaterialEditor
 		}
 		auto SelectAndFrameDiagnostic(
 			const FMaterialProgramDiagnostic& Diagnostic) -> bool;
-		auto CancelInteraction() -> bool;
+		auto CancelPendingEdits() -> bool;
 		// Sets detached viewport state for editor automation and rendered qualification.
 		auto SetViewport(float InZoom, const ImVec2& InPan) -> void
 		{
@@ -84,9 +84,10 @@ namespace Durin::MaterialEditor
 		auto CommitParameterValue(const FMaterialParameterDefinition& Parameter, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
 		auto DrawParameterTexture(const FMaterialParameterDefinition& Parameter) -> bool;
 		auto ApplyParameterFrame(std::string& Error) -> bool;
-		auto EndParameterTextFrame() -> void;
-		auto EndNodeLiteralFrame() -> void;
-		auto EndRootInputFrame() -> void;
+		auto CommitParameterEdit(std::string& Error) -> bool;
+		auto CommitParameterText() -> bool;
+		auto CommitNodeLiteral() -> bool;
+		auto ApplyRootInputFrame() -> bool;
 		auto FinishRootInputEdit(bool bCancel) -> bool;
 		auto DrawRootInputValue(const FMaterialGraphPinView& Pin, uint64 Revision,
 			FMaterialInputDefault Value, float Width) -> void;
@@ -232,7 +233,7 @@ namespace Durin::MaterialEditor
 		auto ResolveSingleSelectedNode() const -> DMaterialGraphNode*;
 		auto DrawFunctionPortDetails(DMaterialGraphNode& Node, DMaterialFunction& Function,
 			const FMaterialFunctionPort& Port, bool bOutput) -> void;
-		auto FinishFunctionPortEdit(bool bCancel) -> bool;
+		auto CommitFunctionPortEdit() -> bool;
 		auto HandleCreationShortcut(const ImVec2& Position) -> bool;
 		auto DrawNodeHeading(const FVisualNode& Visual, ImDrawList& DrawList,
 			const DMaterial* Material = nullptr) const -> void;
@@ -274,11 +275,11 @@ namespace Durin::MaterialEditor
 		struct FParameterWidget
 		{
 			std::shared_ptr<PropertyEditor::IPropertyHandle> Handle;
-			bool bColorPicker = false;
+			bool bPreview = false;
 		};
 		using FParameterInput = std::variant<float, FVector4>;
 		PropertyEditor::TPropertyControlFrame<ImGuiID, FParameterWidget, FParameterInput> ParameterFrame;
-		PropertyEditor::FPropertyControl ParameterControl;
+		PropertyEditor::FPropertyEditSession ParameterSession;
 		struct FParameterTextDraft
 		{
 			EParameterTextField Field;

@@ -12,6 +12,8 @@
 namespace Durin
 {
 	class DObject;
+	class DStruct;
+	namespace PropertyEditor { class FPropertyHandleBase; }
 	class FProperty;
 }
 
@@ -105,6 +107,16 @@ namespace Durin
 		DURINED_API static auto ForMember(DObject* Object, const FProperty* Property, uint32 ArrayIndex = 0) -> FPropertyEditTarget;
 		DURINED_API auto ForStructMember(const FProperty* Property, uint32 ArrayIndex = 0) const -> FPropertyEditTarget;
 		DURINED_API auto ForArrayElement(const FProperty* ElementProperty, uint64 ElementIndex) const -> FPropertyEditTarget;
+		// Follow a logical row in an object-owned array, even when its index changes.
+		template<typename TRecord, typename TKey, typename TId>
+		auto BindArrayRow(TKey TRecord::* KeyMember, TKey Key, TId TRecord::* IdMember, TId Id) -> void
+		{
+			MatchesRow = [=](const DStruct* Type, const void* Data) {
+				if (Type != TRecord::StaticStruct()) return false;
+				const auto& Row = *static_cast<const TRecord*>(Data);
+				return Row.*KeyMember == Key && Row.*IdMember == Id;
+			};
+		}
 		DURINED_API auto ForMapEntry(const FProperty* EntryProperty, FByteBuffer SerializedKey) const -> FPropertyEditTarget;
 		DURINED_API auto ForMapEntry(const FProperty* EntryProperty,
 			FPropertyValueSnapshotPayload KeySnapshot,
@@ -117,8 +129,12 @@ namespace Durin
 		DURINED_API auto IsSameMutationTarget(const FPropertyEditTarget& Other) const -> bool;
 		// Ignores transient storage addresses when matching a retained UI draft.
 		DURINED_API auto IsSameStableTarget(const FPropertyEditTarget& Other) const -> bool;
-		// Treats the changing key value of one continuous map-key rename as the same edit.
+		// Match the current path, including the last successfully published Map key.
 		DURINED_API auto MatchesContinuousEdit(const FPropertyEditTarget& Other) const -> bool;
+	private:
+		friend class PropertyEditor::FPropertyHandleBase;
+		auto ResolveArrayRow() -> bool;
+		std::function<bool(const DStruct*, const void*)> MatchesRow;
 	};
 
 }

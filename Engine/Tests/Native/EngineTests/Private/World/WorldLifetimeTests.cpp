@@ -1,5 +1,5 @@
 #include "EndPlayReasonTestSupport.h"
-#include "NativePropertyControlTestSupport.h"
+#include "PropertyEditor/PropertyEditSession.h"
 #include "DObject/Package.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "WorldTestSupport.h"
@@ -547,21 +547,21 @@ TEST(FWorldTests, ReflectedActorVisibilitySynchronizesInteractiveCancelAndHistor
 	ASSERT_TRUE(Durin::CapturePropertyValue(Hidden, Light, 0, HiddenValue));
 	Light->SetActorHiddenInGame(false);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::PropertyEditor::FPropertyControl Session;
+	Durin::PropertyEditor::FPropertyEditSession Session;
 	const auto Target = Durin::FPropertyEditTarget::ForMember(Light, Hidden);
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, HiddenValue));
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
+	ASSERT_TRUE(Session.Update(HiddenValue));
 	EXPECT_TRUE(Light->IsHidden());
 	EXPECT_TRUE(Scene.Lights.empty());
-	ASSERT_TRUE(Session.Finish(true));
+	ASSERT_TRUE(Session.Cancel());
 	EXPECT_TRUE(Light->IsHidden());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Light->IsHidden());
 	EXPECT_TRUE(Scene.Lights.contains(Light->GetLightComponent()));
 	EXPECT_FALSE(Transactions->CanUndo());
-	ASSERT_TRUE(Session.BeginGesture(Durin::PropertyEditor::MakePropertyHandle(Target), true));
-	ASSERT_TRUE(Durin::Testing::ApplyControlInput(Session, HiddenValue));
-	ASSERT_TRUE(Session.Finish(false));
+	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Target), true));
+	ASSERT_TRUE(Session.Update(HiddenValue));
+	ASSERT_TRUE(Session.Commit());
 	EXPECT_TRUE(Scene.Lights.empty());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(Scene.Lights.contains(Light->GetLightComponent()));

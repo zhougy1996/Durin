@@ -47,7 +47,7 @@ namespace Durin::PropertyEditor
 		}
 
 	private:
-		friend class FPropertyControl;
+		friend class FPropertyEditSession;
 		friend class ::Durin::FPropertyView;
 		virtual auto SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
 			-> std::expected<bool, EPropertyWriteFailure> = 0;

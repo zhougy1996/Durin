@@ -128,7 +128,7 @@ namespace Durin
 				bReplay = Proxy->HasValidTargets() && TransactionProvider.IsRecording();
 			});
 		}
-		if (TransactionProvider.CancelUndoTransaction(bReplay)) bReplayed = true;
+		if (TransactionProvider.CancelUndoTransaction(bReplay && !bReplayed)) bReplayed = true;
 		if (TransactionProvider.IsRecording() || ((Interaction || OwnsEditState()) && GUndo)) return;
 		const auto Restore = [&](DTransformProxy& EditProxy, bool bPivot, bool bWritePending) {
 			// A replayed interactive command already restored its place in the gesture.
@@ -185,6 +185,8 @@ namespace Durin
 		Proxy.Reset();
 		TransactionProvider = {};
 		bPivotEdit = false;
+		bProxySequenceOpen = false;
+		bProxyWritePending = false;
 		bCancelPending = false;
 	}
 }

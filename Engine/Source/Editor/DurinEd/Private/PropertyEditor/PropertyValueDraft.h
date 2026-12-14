@@ -19,6 +19,9 @@ namespace Durin
 	auto ResolveReflectedPropertyValue(const FPropertyEditTarget& Target,
 		FResolvedPropertyValue& OutValue) -> std::expected<void, FPropertyEditPathError>;
 
+	auto SerializeMapPathKey(const FPropertyValueSnapshot& Snapshot) -> FByteBuffer;
+	auto IsMapKeyTarget(const FPropertyEditTarget& Target) -> bool;
+
 	// Owns detached snapshot-root storage and retains typed initialization failures.
 	class FPropertyValueDraft
 	{
@@ -64,6 +67,10 @@ namespace Durin
 		FPropertyValueDraft(const FPropertyValueDraft&) = delete;
 		auto operator=(const FPropertyValueDraft&) -> FPropertyValueDraft& = delete;
 		auto IsValid() const -> bool { return InitializationError.Code == EPropertyValueDraftError::None; }
+		auto RenameMapKey(const FPropertyEditTarget& Target, const FResolvedPropertyValue& OldKey,
+			const std::function<void(FProperty*, void*, uint32)>& Assign, bool& bDuplicate) -> std::expected<void, std::string>;
+		auto GetRenamedKey() const -> const std::optional<FPropertyValueSnapshot>& { return RenamedKey; }
+
 		auto GetError() const -> const FPropertyValueDraftError& { return InitializationError; }
 		auto GetRootProperty() const -> const FProperty* { return Property; }
 		auto GetRootContainer() const -> void* { return Memory; }
@@ -136,6 +143,7 @@ namespace Durin
 		uint32 ArrayIndex = 0;
 		FReflectedValueStorage Storage;
 		void* Memory = nullptr;
+		std::optional<FPropertyValueSnapshot> RenamedKey;
 		FPropertyValueDraftError Context;
 		FPropertyValueDraftError InitializationError;
 	};

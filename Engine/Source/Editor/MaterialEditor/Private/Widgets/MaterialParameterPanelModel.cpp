@@ -32,22 +32,6 @@ namespace Durin::MaterialEditor
 			return FMaterialParameterValue::MakeScalar(std::floor(Scalar + 0.5f));
 		}
 
-		template<typename TEntry>
-		auto FindScratchEntry(
-			const FArrayProperty& Property,
-			void* Container,
-			uint32 ArrayIndex,
-			const FMaterialParameterInfo& Info
-		) -> TEntry*
-		{
-			for (uint64 Index = 0; Index < Property.Num(Container, ArrayIndex); ++Index)
-			{
-				auto* Entry = static_cast<TEntry*>(Property.GetMutableElementPtr(Container, Index, ArrayIndex));
-				if (Entry && Entry->ParameterInfo == Info) return Entry;
-			}
-			return nullptr;
-		}
-
 		auto SetOverrideIdentity(FPropertyEditTarget& Target, const FMaterialParameterInfo& Info, const FGuid& OrphanId) -> void
 		{
 			if (Info.IsGlobal())
@@ -244,33 +228,10 @@ namespace Durin::MaterialEditor
 	{
 		FPropertyEditTarget Target;
 		std::function<void(FProperty*, void*, uint32)> Assign;
-		if (!PrepareValueEdit(Entry, ProposedValue, Target, Assign)) return false;
-		if (Interaction.Boundary != MonaImGui::PropertyEdit::EPropertyInteractionBoundary::Popup)
-			return PropertyView.UpdatePropertyValueEdit(Context, Target, Interaction, Assign);
-
-		// Restore only this color. Other overrides can move the row while the popup is open.
-		if (Entry.Definition->Type != EMaterialParameterType::Vector4) return false;
-		const auto* Array = static_cast<const FArrayProperty*>(Target.MemberProperty);
-		const auto* Record = static_cast<const FStructProperty*>(Array->GetInner());
-		const auto* Color = Record->GetStruct()->FindPropertyByName("Value");
-		if (!Color) return false;
-		Target = Target.ForArrayElement(Record, 0).ForStructMember(Color);
-		if (ProposedValue)
-			Assign = [Value = FVector4f(ProposedValue->GetVector4())](FProperty* Field, void* Container, uint32 Slot) {
-				*Field->ContainerPtrToValuePtr<FVector4f>(Container, Slot) = Value;
-			};
-		return PropertyView.UpdatePropertyValueEdit(Context, Target, Interaction, Assign,
-			[Info = Entry.ParameterInfo](FPropertyEditTarget& Current) {
-				const auto* Property = static_cast<const FArrayProperty*>(Current.MemberProperty);
-				const uint64 Count = Property->Num(Current.Object, 0);
-				auto& Index = Current.Path.front().Index;
-				// A missing row resolves out of bounds and rejects publication.
-				for (Index = 0; Index < Count; ++Index)
-				{
-					const auto* Row = static_cast<const FMaterialVectorParameterValue*>(Property->GetMutableElementPtr(Current.Object, Index, 0));
-					if (Row && Row->ParameterInfo == Info) break;
-				}
-			});
+		if (Interaction.Boundary == MonaImGui::PropertyEdit::EPropertyInteractionBoundary::Popup
+			&& (!Entry.Definition || Entry.Definition->Type != EMaterialParameterType::Vector4)) return false;
+		return PrepareValueEdit(Entry, ProposedValue, Target, Assign)
+			&& PropertyView.UpdatePropertyValueEdit(Context, Target, Interaction, Assign);
 	}
 
 	auto FMaterialParameterPanelModel::PrepareValueEdit(const FMaterialParameterPanelEntry& Entry,
@@ -282,16 +243,30 @@ namespace Durin::MaterialEditor
 			|| (Value->GetType() == EMaterialParameterType::Texture && !Value->GetTexture().IsValid()))) return false;
 		return VisitMaterialParameterValueType(Entry.Definition->Type, [&]<typename TRecord>() {
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
-			if (!Property) return false;
-			Target = FPropertyEditTarget::ForMember(Instance, Property);
-			SetOverrideIdentity(Target, Entry.ParameterInfo, {});
-			if (Value)
-				Assign = [Info = Entry.ParameterInfo, CanonicalValue = CanonicalizeValue(*Entry.Definition, *Value)](
-					FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
-					if (auto* Override = FindScratchEntry<TRecord>(*static_cast<FArrayProperty*>(ScratchProperty),
-						ScratchContainer, ScratchArrayIndex, Info)) Override->SetValue(CanonicalValue);
-				};
-			return true;
+			if (!Property || !Property->GetInner() || Property->GetInner()->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return false;
+			const auto* Record = static_cast<const FStructProperty*>(Property->GetInner());
+			if (Record->GetStruct() != TRecord::StaticStruct()) return false;
+			const auto* Field = Record->GetStruct()->FindPropertyByName("Value");
+			if (!Field) return false;
+			const uint64 Count = Property->Num(Instance, 0);
+			for (uint64 Index = 0; Index < Count; ++Index)
+			{
+				const auto* Row = static_cast<const TRecord*>(Property->GetMutableElementPtr(Instance, Index, 0));
+				if (!Row || Row->ParameterInfo != Entry.ParameterInfo) continue;
+				Target = FPropertyEditTarget::ForMember(Instance, Property).ForArrayElement(Record, Index).ForStructMember(Field);
+				Target.BindArrayRow(&TRecord::ParameterInfo, Row->ParameterInfo, &TRecord::ParameterId, Row->ParameterId);
+				SetOverrideIdentity(Target, Entry.ParameterInfo, Row->ParameterId);
+				if (Value)
+				{
+					TRecord Proposed;
+					Proposed.SetValue(CanonicalizeValue(*Entry.Definition, *Value));
+					Assign = [Edited = Proposed.Value](FProperty*, void* Container, uint32) {
+						static_cast<TRecord*>(Container)->Value = Edited;
+					};
+				}
+				return true;
+			}
+			return false;
 		});
 	}
 
