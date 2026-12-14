@@ -185,29 +185,30 @@ namespace Durin::DeferredLighting
 		return bIsolatedReady && bLightReady && bProductionReady;
 	}
 
-	static bool IsContactVisibilityDebugEnabled(const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Parameters)
+	static bool IsDirectionalDiagnosticEnabled(const FViewInfo& View)
 	{
-		return Parameters.Visibility.bContactEnabled && View.Settings.DirectionalShadow.bShowContactDebug;
+		const auto& Main = View.GraphResources.GetDirectionalVisibility(View.GetMainDirectionalLight());
+		const auto& Settings = View.Settings.DirectionalShadow;
+		return (Main.HasShadow() && Settings.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit)
+			|| (Main.Contact && Settings.bShowContactDebug);
 	}
 
-	static bool IsShadowDiagnosticEnabled(const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Inputs)
-	{
-		return Inputs.Shadow.bEnabled && View.GetMainDirectionalLight()
-			&& View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit;
-	}
-
-	static auto MakeDirectionalUniform(const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Inputs,
-		const FDirectionalLightSceneProxy& Light) -> FDirectionalLightUniform
+	static auto MakeDirectionalUniform(const FViewInfo& View, const FDirectionalLightSceneProxy& Light,
+		const FViewInfo::FGraphResources::FDirectionalVisibility& Visibility) -> FDirectionalLightUniform
 	{
 		FDirectionalLightUniform Uniform;
 		Uniform.Light = PackDirectionalLight(Light);
-		if (&Light == View.GetMainDirectionalLight())
+		Uniform.DirectionalShadowEnabled = Visibility.HasShadow();
+		Uniform.ContactVisibilityEnabled = Visibility.Contact != nullptr;
+		Uniform.ContactVisibilityDebug = &Light == View.GetMainDirectionalLight() && Uniform.ContactVisibilityEnabled
+			&& View.Settings.DirectionalShadow.bShowContactDebug;
+		if (Visibility.Cloud)
 		{
-			Uniform.DirectionalShadowEnabled = Inputs.Shadow.bEnabled;
-			Uniform.ContactVisibilityEnabled = Inputs.Visibility.bContactEnabled;
-			Uniform.ContactVisibilityDebug = IsContactVisibilityDebugEnabled(View, Inputs);
-			Uniform.CloudVisibilityEnabled = Inputs.Visibility.bCloudEnabled;
+			Uniform.CloudProjection = Visibility.CloudProjection;
+			const auto& Data = Light.GetData();
+			Uniform.CloudShadowStrength = std::clamp(Data.CloudShadowStrength * Data.CloudShadowOnSurfaceStrength, 0.0f, 1.0f);
 		}
+
 		return Uniform;
 	}
 
@@ -241,13 +242,12 @@ namespace Durin::DeferredLighting
 			&& Composition.Environment.EnvironmentIrradiance
 			&& Composition.Environment.EnvironmentPrefiltered
 			&& Composition.Environment.EnvironmentBrdfLut
-			&& Parameters.Shadow.DirectionalShadowTexture && Parameters.Shadow.DirectionalShadowSampler
+			&& Parameters.FallbackShadow.DirectionalShadowTexture && Parameters.FallbackShadow.DirectionalShadowSampler
 			&& Composition.AmbientOcclusion.GroundTruthAmbientOcclusionRaw
 			&& Composition.AmbientOcclusion.GroundTruthAmbientOcclusionFiltered
 			&& Composition.AmbientOcclusion.GroundTruthAmbientOcclusionResolved
 			&& Composition.AmbientOcclusion.GroundTruthAmbientOcclusionSelector
-			&& Parameters.Visibility.ContactVisibility
-			&& Parameters.Visibility.VolumetricCloudVisibility
+			&& Parameters.White
 			&& Composition.LocalLighting.LocalLights && Composition.Lighting.Buffer;
 	}
 
@@ -281,7 +281,7 @@ namespace Durin::DeferredLighting
 		constexpr auto LightPass = bIsolated ? RDG_EVENT_NAME("Scene.IsolatedDirectionalLight")
 			: RDG_EVENT_NAME("Scene.DeferredDirectionalLight");
 		const auto Rect = View.ViewRect;
-		const bool bDiagnostic = IsShadowDiagnosticEnabled(View, Inputs) || IsContactVisibilityDebugEnabled(View, Inputs);
+		const bool bDiagnostic = IsDirectionalDiagnosticEnabled(View);
 		const auto* MainLight = View.GetMainDirectionalLight();
 		std::span<const FDirectionalLightSceneProxy* const> Lights;
 		if (bDiagnostic)
@@ -314,11 +314,13 @@ namespace Durin::DeferredLighting
 		{
 			auto Parameters = Graph.AllocParameters<FDeferredDirectionalLightPS::FParameters>();
 			Parameters->View = Base.View;
-			Parameters->Lighting = Base.Inputs.Lighting;
+			const auto& Visibility = View.GraphResources.GetDirectionalVisibility(Light);
+			Parameters->Lighting = Visibility.HasShadow() ? Visibility.Lighting : Base.Inputs.Lighting;
 			Parameters->GBuffer = Base.Inputs.GBuffer;
-			Parameters->Shadow = Inputs.Shadow;
-			Parameters->Visibility = Inputs.Visibility;
-			const auto Uniform = MakeDirectionalUniform(View, Inputs, *Light);
+			Parameters->Shadow = Visibility.HasShadow() ? Visibility.Shadow : Inputs.FallbackShadow;
+			Parameters->Visibility.ContactVisibility = Visibility.Contact ? Visibility.Contact : Inputs.White;
+			Parameters->Visibility.VolumetricCloudVisibility = Visibility.Cloud ? Visibility.Cloud : Inputs.White;
+			const auto Uniform = MakeDirectionalUniform(View, *Light, Visibility);
 			Parameters->Directional = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 			Parameters->RenderTargets = Base.RenderTargets;
 			if (!bDiagnostic) Parameters->RenderTargets[0].LoadAction = ERHIRenderTargetLoadAction::Load;

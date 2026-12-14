@@ -4,7 +4,7 @@
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/SceneRenderPlan.h"
-#include "Renderers/DirectionalShadowRenderer.h"
+#include "Renderers/RendererProfilingSamples.h"
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
@@ -24,16 +24,16 @@ namespace Durin
 
 	auto AddDirectionalShadowPasses(FRDGBuilder& Graph, const FDirectionalShadowFeatureInputs& Inputs) -> FRDGTextureRef
 	{
-		const auto* Shadow = Inputs.ShadowRecord;
-		auto* Resolved = Inputs.Resolved.DirectionalShadow ? &*Inputs.Resolved.DirectionalShadow : nullptr;
-		if (!Shadow || !Shadow->View.bEnabled || !Resolved || !Resolved->bEnabled) return nullptr;
-		const auto Count = Shadow->View.CascadeCount;
+		const auto& Shadow = Inputs.ShadowRecord.View;
+		auto& Resolved = Inputs.Shadow;
+		if (!Resolved.IsEnabled()) return nullptr;
+		const auto Count = Shadow.CascadeCount;
 		if (!Count || Count > DirectionalShadowCascadeCount) return nullptr;
 
-		auto* Target = Inputs.Renderer.GetTexture_RenderThread();
-		if (!Target || Count > Target->GetArraySize()) return nullptr;
+		auto* Target = Resolved.Target.Depth.GetReference();
+		check(Count == Target->GetArraySize() && Shadow.Resolution == Target->GetSizeX());
 		const auto Array = Graph.RegisterExternalTexture(Target, DirectionalShadowPassName,
-			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Inputs.Renderer.GetViewCache_RenderThread());
+			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Resolved.Target.Views);
 		const char* Setting = std::getenv("DURIN_SHADOW_RECORDING");
 		const std::string_view Policy = Setting ? Setting : "auto";
 		const auto TimingSink = RendererSamples::ShadowDepth.Get();
@@ -49,14 +49,14 @@ namespace Durin
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto P = Graph.AllocParameters<FDirectionalShadowPassResources>();
-			P->View = CreateViewUniformBuffer(Graph, Shadow->View.Cascades[Cascade].CasterView, false, Inputs.View->WaterData);
+			P->View = CreateViewUniformBuffer(Graph, Shadow.Cascades[Cascade].CasterView, false, Inputs.View->WaterData);
 			if (!P->View.operator->()) return nullptr;
-			P->InstanceCulling = Resolved->StaticMeshes[Cascade].GetInstanceCullingDrawParams(
-				Graph, Inputs.Resolved.SceneUniformBuffer);
+			P->InstanceCulling = Resolved.StaticMeshes[Cascade].GetInstanceCullingDrawParams(
+				Graph, Inputs.SceneUniformBuffer);
 			P->RenderTargets.DepthStencil = {Array, {ERHITextureAspect::Depth, 0, 1, Cascade, 1}, ERHIRenderTargetLoadAction::Clear};
 			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);
 			auto Record = [Params = &P.Get(), Resolution = static_cast<float>(Target->GetSizeX()),
-				&Meshes = Resolved->StaticMeshes[Cascade]](FRHICommandList& Cmd) {
+				&Meshes = Resolved.StaticMeshes[Cascade]](FRHICommandList& Cmd) {
 				Cmd.SetViewport(0.0f, 0.0f, 0.0f, Resolution, Resolution, 1.0f);
 				Cmd.SetScissor(0.0f, 0.0f, Resolution, Resolution);
 				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, &Params->InstanceCulling);

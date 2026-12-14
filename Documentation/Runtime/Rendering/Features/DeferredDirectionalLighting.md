@@ -76,7 +76,12 @@ Both composition variants declare independent SRVs for irradiance, prefiltered e
 
 Only directional draws select the directional shadow array and comparison sampler at graph setup. The declared depth SRV covers every layer of the selected array. When cascades are unavailable, lighting binds the default depth array and fallback comparison sampler and disables shadow sampling.
 
-Directional draws declare the contact and cloud visibility SRVs independently during graph setup. Each slot reads its producer's first color mip and layer when available. Missing producers share the white SRV used by GTAO. The corresponding enable bits track producer availability.
+Each directional draw reads the first color mip and layer of its contact
+texture and cloud shadow map. Missing producers share the white SRV used by
+GTAO. The per-light uniform derives contact enablement and cloud strength from
+the available resources before the draw substitutes fallback textures.
+Composition and directional draws declare their own RDG parameters. The
+view stores their common inputs and fallback resources in a CPU structure.
 
 The fullscreen and volume passes reference the same RDG `View` uniform buffer
 as geometry. Its `ViewToClip` projection, translated `ViewToWorld` transform,
@@ -89,10 +94,13 @@ valid lighting inputs.
 
 Composition binds the 16-byte `FDeferredLightingUniform` with the grid
 boundary, AO downsample factor and diagnostic modes. Isolated composition
-uses the full grid. Each directional draw binds a 48-byte `FDirectionalLightUniform`.
+uses the full grid. Each directional draw binds a 96-byte `FDirectionalLightUniform`.
 The first 32 bytes store travel direction and linear RGB with intensity.
-Four 32-bit fields control cascades, contact visibility, cloud visibility
-and contact diagnostics.
+Four 32-bit fields control cascades, contact visibility, cloud shadow strength
+and contact diagnostics. Three additional float4 values describe the
+light-space cloud projection and layer. Every directional draw uses the
+same per-proxy lookup for its cascade array, lighting uniform, contact
+visibility and cloud map. Forward passes use the main entry from that lookup.
 The volume pass binds the shared view and individual light uniforms.
 
 Missing environment resources bind the same black cube/black LUT fallback as
@@ -116,7 +124,7 @@ contact factor to one and disables contact debug output.
 During graph construction, production and isolated draws copy each visible
 proxy's parameters into a dynamic uniform range. `PackDirectionalLight`
 provides the same direction, color and intensity layout for forward shading.
-The view retains the selected main proxy for visibility controls. A view
+The view associates visibility resources with each directional proxy. A view
 with no directional lights allocates no directional ranges or fallback buffer.
 The [local light grid](ForwardLighting.md#shared-view-lighting-abi) retains
 its own storage and upload rules.
@@ -131,8 +139,11 @@ Every visible directional light gets one `Scene.DeferredDirectionalLight` or
 `Scene.IsolatedDirectionalLight` raster pass in ascending component ID order.
 The directional shader reads its light directly from the uniform and has
 no light list, environment, grid, AO or emissive descriptors. Each draw loads the target, adds
-direct RGB, preserves alpha and discards unlit or invalid pixels. Only the
-main light enables cascade, contact and cloud attenuation. Diagnostics for
+direct RGB, preserves alpha and discards unlit or invalid pixels. Each light
+uses its own cascade and contact visibility when available. Up to two
+atmosphere lights can independently attenuate their direct terms with
+[cloud shadows](VolumetricCloudLightingAndShadows.md). Shadow and contact
+diagnostics follow the forward main light. Diagnostics for
 other terms skip directional draws. Contact and shadow diagnostics use the directional shader
 in a replacement pass when the corresponding visibility data is available.
 Without that data the view retains normal composition and per-light draws.

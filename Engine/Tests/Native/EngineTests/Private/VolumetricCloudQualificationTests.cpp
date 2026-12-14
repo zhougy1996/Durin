@@ -263,7 +263,7 @@ namespace Durin
 				{
 					const FVolumetricCloudShadowRenderer::FRenderInput Shadow{
 						.bRequested = true, .View = Input.View, .QualityTier = Input.QualityTier,
-						.Width = Input.View->ViewRect.Width, .Height = Input.View->ViewRect.Height};
+						.Width = FVolumetricCloudShadowRenderer::MapResolution, .Height = FVolumetricCloudShadowRenderer::MapResolution};
 					Ready &= Shadows->PrepareRoute_RenderThread(Commands, Shadow, true, true).Route == FVolumetricCloudShadowRenderer::ERoute::Compute;
 				}
 				return Ready ? ERenderResourcePreparationState::Ready : ERenderResourcePreparationState::Pending;
@@ -581,13 +581,7 @@ namespace Durin
 								 )
 									 .SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)
 				);
-				FTextureRHIRef ShadowDepth = GDynamicRHI->RHICreateTexture(
-					CommandList, FRHITextureCreateDesc::Create2D(
-									 "CloudShadowQualificationDepth", OutputWidth, OutputHeight,
-									 EPixelFormat::D32
-								 )
-									 .SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)
-				);
+
 				std::vector<Durin::FByteBuffer> ReferenceFrames;
 				ReferenceFrames.reserve(6);
 				if (QualificationDepth)
@@ -604,20 +598,7 @@ namespace Durin
 					CommandList.EndRenderPass();
 					CommandList.GetExecutor().SubmitEndFrame();
 				}
-				if (ShadowDepth)
-				{
-					CommandList.GetExecutor().SubmitBeginFrame();
-					FRHIRenderPassInfo DepthPass{};
-					DepthPass.RenderTargetLayout =
-						RenderTargetLayouts::MakeDirectionalShadowDepth();
-					DepthPass.DepthStencilRenderTarget = ShadowDepth;
-					DepthPass.DepthStencilClearValue = FClearValueBinding(0.5f, 0u);
-					CommandList.BeginRenderPass(
-						DepthPass, "CloudShadowQualificationDepthClear"
-					);
-					CommandList.EndRenderPass();
-					CommandList.GetExecutor().SubmitEndFrame();
-				}
+
 
 				auto BuildQualificationView = [](uint32 Frame) {
 					FSceneView View;
@@ -660,11 +641,12 @@ namespace Durin
 					auto CompositeTargets =
 						Tests::FRendererFeatureTargetFixture::CreateCloudComposite(
 							OutputWidth, OutputHeight);
+					constexpr uint32 MapSize = FVolumetricCloudShadowRenderer::MapResolution;
 					auto ShadowFragmentTargets = Tests::FRendererFeatureTargetFixture::CreateCloudShadowFragment(
-						OutputWidth, OutputHeight
+						MapSize, MapSize
 					);
 					auto ShadowComputeTargets = Tests::FRendererFeatureTargetFixture::CreateCloudShadowCompute(
-						OutputWidth, OutputHeight
+						MapSize, MapSize
 					);
 					FTextureRHIRef SceneColor = GDynamicRHI->RHICreateTexture(
 						CommandList, FRHITextureCreateDesc::Create2D(
@@ -680,7 +662,7 @@ namespace Durin
 						.OutputWidth = OutputWidth, .OutputHeight = OutputHeight};
 					ASSERT_TRUE(PrepareCloudResources(CommandList, TierClouds, PreparationInput, &TierShadows));
 					FSamplerRHIRef TierSampler = TierClouds.EnsureDensitySampler_RenderThread();
-					Profile.bComplete = QualificationDepth && ShadowDepth
+					Profile.bComplete = QualificationDepth
 										&& FragmentTargets && ComputeTargets && CompositeTargets
 										&& ShadowFragmentTargets
 										&& ShadowComputeTargets && SceneColor && TierSampler;
@@ -713,7 +695,7 @@ namespace Durin
 						const auto Shadow = TierShadows.Render_RenderThread(
 							CommandList, &*ShadowFragmentTargets,
 							&*ShadowComputeTargets,
-							{.bRequested = true, .BaseDensity = Base, .DetailDensity = Detail, .Weather = Weather, .SceneDepth = ShadowDepth, .DensitySampler = TierSampler, .View = &View, .QualityTier = Profile.Tier, .Width = OutputWidth, .Height = OutputHeight}
+							{.bRequested = true, .BaseDensity = Base, .DetailDensity = Detail, .Weather = Weather, .DensitySampler = TierSampler, .View = &View, .QualityTier = Profile.Tier, .Width = MapSize, .Height = MapSize}
 						);
 						const auto Spatial = TierClouds.Render_RenderThread(
 							CommandList, &*FragmentTargets, &*ComputeTargets,
@@ -744,8 +726,7 @@ namespace Durin
 						Profile.Counters = Spatial.Counters;
 						Profile.ShadowRoute = Shadow.Route;
 						Profile.ShadowTargetBytes = Shadow.TargetBytes;
-						Profile.ShadowSamples = static_cast<uint64>(OutputWidth)
-												* OutputHeight * Shadow.SampleCount;
+						Profile.ShadowSamples = static_cast<uint64>(MapSize) * MapSize * Shadow.SampleCount;
 						ViewState.GetVolumetricCloudHistory().Abort();
 						if (!(Shadow.Visibility && Spatial.Cloud && Temporal.Cloud
 							&& Temporal.bCandidatePublished && Composite))
@@ -859,7 +840,7 @@ namespace Durin
 							OutputWidth, OutputHeight);
 					Profile.ShadowRetainedBytes = 2ull
 						* FVolumetricCloudShadowRenderer::CalculateTargetBytes(
-							OutputWidth, OutputHeight);
+							MapSize, MapSize);
 					Profile.HistoryBytes =
 						SequenceState.GetVolumetricCloudHistory().GetRetainedBytes();
 					Profile.TotalRetainedBytes = Profile.RetainedTargetBytes
@@ -1013,8 +994,8 @@ namespace Durin
 			EXPECT_GT(Profile.ShadowTiming.MedianNanoseconds, 0u);
 			EXPECT_GT(Profile.ShadowTiming.P95Nanoseconds, 0u);
 			EXPECT_EQ(Profile.ShadowRoute, FVolumetricCloudShadowRenderer::ERoute::Compute);
-			EXPECT_EQ(Profile.ShadowTargetBytes, 8'294'400u);
-			EXPECT_EQ(Profile.ShadowSamples, 8'294'400u * FVolumetricCloudShadowRenderer::ResolveSampleCount(Profile.Tier));
+			EXPECT_EQ(Profile.ShadowTargetBytes, 512u * 512u * 8u);
+			EXPECT_EQ(Profile.ShadowSamples, 512u * 512u * FVolumetricCloudShadowRenderer::ResolveSampleCount(Profile.Tier));
 			EXPECT_LE(Profile.TotalRetainedBytes, 224ull * 1024ull * 1024ull);
 
 			if (Policy.IsFullResolution())

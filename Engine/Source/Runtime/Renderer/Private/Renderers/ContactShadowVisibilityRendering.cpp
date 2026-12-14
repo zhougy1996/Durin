@@ -325,9 +325,8 @@ namespace Durin
 	{
 		using ERoute = ContactShadow::ERoute;
 		using EReason = ContactShadow::ERouteReason;
-		const auto& Prepared = Inputs.Resolved.ContactShadow;
-		if (!Prepared || !Inputs.Shadow || !Inputs.Resolved.DirectionalShadow
-			|| !Inputs.Resolved.DirectionalShadow->bEnabled || !Inputs.GBuffer.bHasDrawCommands) return {};
+		const auto& Prepared = Inputs.Prepared;
+		if (!Prepared || !Inputs.GBuffer.bHasDrawCommands) return {};
 
 		const auto PreparedContactRoute = Prepared->Decision;
 		const auto Route = PreparedContactRoute.Route;
@@ -338,7 +337,7 @@ namespace Durin
 		const bool bHasInputs = Textures && GBuffer.Depth
 			&& std::ranges::all_of(Textures->Colors, [](auto Color) { return Color != nullptr; });
 		const auto UniformBuffer = Route != ERoute::FactorOne && bHasInputs
-			? CreateContactVisibilityUniformBuffer(Commands, Inputs.View, Inputs.Shadow->View.LightDirection)
+			? CreateContactVisibilityUniformBuffer(Commands, Inputs.View, Inputs.Shadow.View.LightDirection)
 			: FRHIUniformBufferRange{};
 		std::optional<EReason> Failure;
 		if (Route == ERoute::FactorOne)
@@ -398,7 +397,7 @@ namespace Durin
 					Cmd.EndGPUTimingQuery(Query);
 					TimingSink(Query, PreparedContactRoute.Route);
 				}
-				Stats.ContactShadowActiveBytes = TargetBytes;
+				Stats.ContactShadowActiveBytes += TargetBytes;
 				++Stats.ContactShadowRouteReasons[static_cast<size_t>(PreparedContactRoute.Reason)];
 			};
 		};

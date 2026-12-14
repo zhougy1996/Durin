@@ -214,7 +214,7 @@ namespace Durin
 	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
 		const FSortedLightSetSceneInfo& SortedLightSet) -> void
 	{
-		const auto& GraphResources = View.GraphResources;
+		auto& GraphResources = View.GraphResources;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeLighting");
 		const auto& Logical = View.Logical;
 		auto& Resolved = View.Resolved;
@@ -222,16 +222,24 @@ namespace Durin
 		const auto& Options = Family.Options;
 		const bool bDeferredSceneColor = FamilyPipelineState.UsesDeferredSceneColor();
 		auto& Telemetry = View.Observation.Telemetry;
-		const FPreparedDirectionalShadow* DirectionalShadow =
-			PreparedView.DirectionalShadow ? &*PreparedView.DirectionalShadow : nullptr;
 		const FPreparedVolumetricCloud* VolumetricCloud =
 			PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr;
 		const FResolvedVolumetricCloud* ResolvedCloud =
 			Resolved.Scene.VolumetricCloud ? &*Resolved.Scene.VolumetricCloud : nullptr;
-		const auto DirectionalShadowOutput =
-			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow, .View = View.GetShaderParameters(),
-				.Renderer = SharedResources.DirectionalShadowRenderer,
-				.Resolved = Resolved.Scene});
+		for (size_t I = 0; I < PreparedView.DirectionalShadows.size(); ++I)
+		{
+			const auto& Shadow = PreparedView.DirectionalShadows[I];
+			auto& Resources = Resolved.Scene.DirectionalShadows[I];
+			const auto Depth = AddDirectionalShadowPasses(Graph, {.ShadowRecord = Shadow, .View = View.GetShaderParameters(),
+				.Shadow = Resources, .SceneUniformBuffer = Resolved.Scene.SceneUniformBuffer});
+			if (Depth)
+			{
+				auto& Bindings = GraphResources.DirectionalVisibility[Shadow.Light];
+				Bindings.Shadow = CreateDeferredShadowParameters(Graph, Depth, Resources.Target.Sampler.GetReference());
+				const auto Lighting = BuildViewLightingUniform(Shadow.Light, View, &Shadow.View);
+				Bindings.Lighting = Commands.CreateUniformBufferRange(&Lighting, sizeof(Lighting));
+			}
+		}
 		const auto AmbientOcclusionOutput =
 			AddAmbientOcclusionPasses(Graph, Commands, { .View = View,
 				.GBuffer = View.GBufferOutput,
@@ -240,29 +248,45 @@ namespace Durin
 				.Telemetry = Telemetry,
 				.Extent = SceneTextures.Extent,
 				.Prepared = Resolved.Scene.AmbientOcclusion});
-		const auto ContactShadowOutput =
-			AddContactShadowVisibilityPasses(Graph, Commands, { .View = View,
-				.Shadow = DirectionalShadow,
-				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
+		for (size_t I = 0; I < PreparedView.DirectionalShadows.size(); ++I)
+		{
+			const auto& Shadow = PreparedView.DirectionalShadows[I];
+			if (!Resolved.Scene.DirectionalShadows[I].IsEnabled()) continue;
+			const auto Contact = AddContactShadowVisibilityPasses(Graph, Commands, { .View = View,
+				.Shadow = Shadow, .Prepared = Resolved.Scene.ContactShadow, .Telemetry = Telemetry,
 				.Allocator = SharedResources.RDGAllocator,
 				.FullscreenGeometry = SharedResources.FullscreenGeometry,
 				.GBuffer = View.GBufferOutput,
 				.Extent = SceneTextures.Extent});
-		const auto CloudShadowOutput =
-			AddVolumetricCloudShadowPasses(Graph, Commands, {
-				.Record = {View, VolumetricCloud},
-				.GBuffer = View.GBufferOutput,
-				.Allocator = SharedResources.RDGAllocator,
-				.Renderer = SharedResources.VolumetricCloudShadowRenderer,
-				.Resolved = ResolvedCloud, .Telemetry = Telemetry,
-				.SceneTextures = SceneTextures,
-				.Density = GraphResources.CloudDensity,
-				.Prepared = Resolved.Scene.VolumetricCloudPasses.Shadow});
-		SetupSharedBasePassParameters(Graph, Commands, View, SharedResources, DirectionalShadowOutput, bDeferredSceneColor);
+			if (Contact.Visibility)
+				GraphResources.DirectionalVisibility[Shadow.Light].Contact = Graph.CreateSRV(Contact.Visibility,
+					{ERHITextureAspect::Color, 0, 1, 0, 1});
+		}
+		FRDGTextureRef DebugShadowMap = nullptr;
+		if (VolumetricCloud && ResolvedCloud && Resolved.Scene.VolumetricCloudPasses.Shadow)
+		{
+			for (const auto* Light : View.AtmosphereLights)
+			{
+				if (!FViewInfo::CastsCloudShadow(Light)) continue;
+				const auto Output = AddVolumetricCloudShadowPasses(Graph, Commands, {
+					.View = View, .Cloud = *VolumetricCloud, .LightDirection = -FVector3f(Light->GetData().Direction),
+					.Allocator = SharedResources.RDGAllocator,
+					.Renderer = SharedResources.VolumetricCloudShadowRenderer,
+					.Resolved = *ResolvedCloud, .Telemetry = Telemetry,
+					.Density = GraphResources.CloudDensity,
+					.Prepared = *Resolved.Scene.VolumetricCloudPasses.Shadow});
+				if (!Output.Visibility) continue;
+				auto& Bindings = GraphResources.DirectionalVisibility[Light];
+				Bindings.CloudProjection = Output.Projection;
+				Bindings.Cloud = Graph.CreateSRV(Output.Visibility,
+					{ERHITextureAspect::Color, 0, 1, 0, 1});
+				if (!DebugShadowMap) DebugShadowMap = Output.Visibility;
+			}
+		}
+		SetupSharedBasePassParameters(Graph, Commands, View, SharedResources, bDeferredSceneColor);
 		View.DeferredOutput =
 			AddDeferredDirectionalLightingPasses(Graph, Commands, { .View = View,
 				.Options = Options, .AmbientOcclusion = AmbientOcclusionOutput,
-				.ContactShadow = ContactShadowOutput, .CloudShadow = CloudShadowOutput,
 				.FullscreenGeometry = SharedResources.FullscreenGeometry, .LightingResources = SharedResources.DeferredLighting,
 				.Telemetry = Telemetry, .Extent = SceneTextures.Extent});
 		// A failed view must not leave partial scene color passes in the family graph.
@@ -299,7 +323,7 @@ namespace Durin
 			.Resolved = ResolvedCloud, .Telemetry = Telemetry,
 			.Temporal = View.Transaction.Temporal, .ViewState = View.Transaction.ViewState,
 			.Density = GraphResources.CloudDensity, .Prepared = Resolved.Scene.VolumetricCloudPasses.Spatial,
-			.BaseScene = *BaseSceneOutput, .CloudShadow = CloudShadowOutput,
+			.BaseScene = *BaseSceneOutput, .DebugShadowMap = DebugShadowMap,
 			.Extent = SceneTextures.Extent});
 		AddSingleLayerWaterPasses(Graph, Commands, View, SharedResources.FullscreenGeometry, SceneTextures.Extent);
 		AddSceneColorPasses(Graph, { .Record = GeometryInputs,

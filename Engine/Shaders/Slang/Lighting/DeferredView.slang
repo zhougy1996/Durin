@@ -15,6 +15,9 @@ public struct FDirectionalLightUniform
     public float4 ColorIntensity;
     public uint DirectionalShadowEnabled;
     public uint ContactVisibilityEnabled;
-    public uint CloudVisibilityEnabled;
+    public float CloudShadowStrength;
     public uint ContactVisibilityDebug;
+    public float4 CloudAxisU;
+    public float4 CloudAxisV;
+    public float4 CloudLayer;
 };

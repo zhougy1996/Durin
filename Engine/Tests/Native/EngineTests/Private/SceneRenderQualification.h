@@ -300,6 +300,8 @@ namespace Durin
 		Engine.SetWorld(World);
 		auto* Sun = World->SpawnActor<ADirectionalLightActor>("SceneSun");
 		ASSERT_NE(Sun, nullptr);
+		EXPECT_FALSE(Sun->GetLightComponent()->GetSceneData().bCastCloudShadows);
+		Sun->GetLightComponent()->SetCastCloudShadows(true);
 		auto* Actor = World->SpawnActor<AVolumetricCloudActor>("SceneCloud");
 		DVolumetricCloudComponent* Component =
 			Actor->GetVolumetricCloudComponent();
@@ -483,6 +485,7 @@ namespace Durin
 		Tests::ExpectPassRoute(GraphCaptures.back(), "Scene.VolumetricCloudShadow", ERDGPassType::Compute);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowDispatches, 1u);
 		EXPECT_GT(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowSamples, 0u);
+		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudShadowActiveBytes, 512u * 512u * 8u);
 		// Missing optional weather still imports the normalized white fallback.
 		ASSERT_EQ(Component->GetWeatherTexture(), nullptr);
 		const auto Weather = std::ranges::find_if(GraphCaptures.back().Resources,
@@ -726,12 +729,6 @@ namespace Durin
 			EXPECT_EQ(std::ranges::any_of(Capture.Passes, [](const auto& Pass) {
 				return Pass.Name == "Scene.VolumetricCloudShadow";
 			}), Index >= 2);
-			EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
-				return Resource.Name == "Scene.ContactShadowVisibilityValue";
-			}));
-			EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
-				return Resource.Name == "Scene.CloudShadowValue" || Resource.Name == "Scene.DirectionalShadowValue";
-			}));
 			const auto IsShadowVisibility = [](const auto& Resource) {
 				return Resource.Name.starts_with("Scene.VolumetricCloudShadow.");
 			};
@@ -760,7 +757,10 @@ namespace Durin
 				const bool bCompute = Index % 2 == 0;
 				if (!bCompute) CheckCloudRasterOutput(Capture, "Scene.VolumetricCloudSpatial", "Scene.VolumetricCloud.Fragment");
 				const auto ReadAccess = bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
-				for (const auto Binding : {"BaseDensity", "DetailDensity", "WeatherTexture", "SceneDepth"})
+				EXPECT_TRUE(std::ranges::none_of(Capture.Parameters, [&](const auto& Parameter) {
+					return Parameter.PassDeclarationIndex == ShadowPass->DeclarationIndex && Parameter.ShaderBindingName == "SceneDepth";
+				}));
+				for (const auto Binding : {"BaseDensity", "DetailDensity", "WeatherTexture"})
 				{
 					EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Parameter) {
 						return Parameter.PassDeclarationIndex == ShadowPass->DeclarationIndex
@@ -1275,36 +1275,74 @@ namespace Durin
 			RivalData.Direction = {-1, 0, 0};
 			RivalData.Color = {3, 0.1f, 0.1f};
 			RivalData.Intensity = 0.9f;
+			RivalData.AtmosphereSunLightIndex = 1;
 			const FLightComponentId RivalId(90001);
 			auto* Rival = PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, RivalId, RivalData);
 			ASSERT_NE(Rival, nullptr);
-			const auto CheckWinner = [&](FLightComponentId Id, const FDirectionalLightSceneData& Data) {
+			const auto CheckWinner = [&](FLightComponentId Id, const FDirectionalLightSceneData& Data, bool bOpaqueReceiver) {
 				bool bObserved = false;
 				Reads.InspectPlan = [&](const FSceneRenderPlan& Plan) {
-					ASSERT_TRUE(Plan.DirectionalShadow);
-					EXPECT_TRUE(Plan.DirectionalShadow->View.bEnabled);
-					EXPECT_EQ(Plan.DirectionalShadow->View.LightId, Id);
+					ASSERT_EQ(Plan.DirectionalShadows.size(), 2u);
+					ASSERT_TRUE(Plan.GetMainShadow());
+					EXPECT_TRUE(Plan.GetMainShadow()->View.bEnabled);
+					EXPECT_EQ(Plan.GetMainShadow()->View.LightId, Id);
 					ASSERT_TRUE(Plan.VolumetricCloud);
 					EXPECT_EQ(Plan.VolumetricCloud->Parameters.LightColor, Data.Color * Data.Intensity);
 					EXPECT_EQ(Plan.VolumetricCloud->Parameters.LightDirection, -FVector3f(Data.Direction));
 					bObserved = true;
 				};
 				Component->SetEnabled(true);
-				RenderOffscreen(false, false);
+				bContactShadows = true;
+				RenderFrame(true, nullptr, false, false);
+				bContactShadows = false;
 				Reads.InspectPlan = {};
 				EXPECT_TRUE(bObserved);
+				const auto& Capture = GraphCaptures.back();
+				for (const auto* Binding : {"DirectionalShadowTexture", "VolumetricCloudVisibility", "ContactVisibility"})
+				{
+					std::vector<uint32> Maps;
+					for (const auto& Pass : Capture.Passes)
+					{
+						if (Pass.Name != "Scene.DeferredDirectionalLight") continue;
+						for (const auto& Field : Capture.Parameters)
+							if (Field.PassDeclarationIndex == Pass.DeclarationIndex && Field.ShaderBindingName == Binding)
+								Maps.push_back(Field.ResourceId);
+					}
+					EXPECT_EQ(Maps.size(), 2u) << Binding;
+					if (Maps.size() != 2) continue;
+					if (!bOpaqueReceiver && std::string_view(Binding) == "ContactVisibility")
+						EXPECT_EQ(Maps.front(), Maps.back()); // Both draws bind white without GBuffer receivers.
+					else
+						EXPECT_NE(Maps.front(), Maps.back()) << Binding;
+				}
+				EXPECT_EQ(std::ranges::count(Capture.Passes, "Scene.ContactShadowVisibility", &FRDGPassCapture::Name), bOpaqueReceiver ? 2 : 0);
+				EXPECT_EQ(std::ranges::count(Capture.Passes, "Scene.VolumetricCloudShadow", &FRDGPassCapture::Name), 2);
 				Component->SetEnabled(false);
 				return RenderOffscreen(false, false);
 			};
 			// The opaque receiver gets both lights. The translucent receiver follows the forward winner.
-			const auto DeferredBoth = CheckWinner(RivalId, RivalData);
+			const auto DeferredBoth = CheckWinner(RivalId, RivalData, true);
 			SetReceiver(TranslucentMaterial);
 			const auto BrighterSurface = RenderOffscreen(false, false);
 			Primary->SetForwardShadingPriority(1);
-			const auto PrioritySurface = CheckWinner(Primary->GetLightComponentId(), PrimaryData);
+			const auto PrioritySurface = CheckWinner(Primary->GetLightComponentId(), PrimaryData, false);
 			EXPECT_NE(*BrighterSurface, *PrioritySurface);
 			SetReceiver(LitMaterial);
 			EXPECT_EQ(*DeferredBoth, *RenderOffscreen(false, false));
+			Primary->SetCastShadows(false);
+			Primary->SetCastCloudShadows(false);
+			Component->SetEnabled(true);
+			Reads.InspectPlan = [&](const FSceneRenderPlan& Plan) {
+				EXPECT_EQ(Plan.GetMainShadow(), nullptr);
+				ASSERT_EQ(Plan.DirectionalShadows.size(), 1u);
+				EXPECT_EQ(Plan.DirectionalShadows.front().View.LightId, RivalId);
+			};
+			RenderFrame(true, nullptr, false, false);
+			Reads.InspectPlan = {};
+			EXPECT_EQ(std::ranges::count(GraphCaptures.back().Passes, "Scene.VolumetricCloudShadow", &FRDGPassCapture::Name), 1);
+			Component->SetEnabled(false);
+			Primary->SetCastShadows(true);
+			Primary->SetCastCloudShadows(true);
 			SetReceiver(TranslucentMaterial);
 			Primary->SetIntensity(0);
 			EXPECT_EQ(*BrighterSurface, *RenderOffscreen(false, false));
@@ -1314,6 +1352,31 @@ namespace Durin
 			EXPECT_EQ(*PrioritySurface, *RenderOffscreen(false, false));
 			SetReceiver(LitMaterial);
 			EXPECT_NE(*DeferredBoth, *RenderOffscreen(false, false));
+
+			// Hold cloud radiance and the main light fixed. Reuse the direction
+			// that lit the two-sided receiver in the deferred comparison above.
+			Primary->SetForwardShadingPriority(1);
+			Component->SetEnabled(true);
+			RivalData.Color = {1, 0, 0};
+			RivalData.bCastShadows = false;
+			const auto CaptureSecondary = [&](bool bEnable) {
+				RivalData.bCastCloudShadows = bEnable;
+				auto* Secondary = PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, RivalId, RivalData);
+				EXPECT_NE(Secondary, nullptr);
+				auto Pixels = RenderOffscreen(false, false);
+				EXPECT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Secondary));
+				return Pixels;
+			};
+			const auto Clear = CaptureSecondary(false);
+			const auto Shadowed = CaptureSecondary(true);
+			EXPECT_EQ(*Clear, *CaptureSecondary(false));
+			ASSERT_EQ(Clear->size(), Shadowed->size());
+			size_t Darkened = 0;
+			for (size_t I = 0; I < Clear->size(); I += 4)
+				if ((*Shadowed)[I] < (*Clear)[I]) ++Darkened;
+			EXPECT_GT(Darkened, 0u);
+			Component->SetEnabled(false);
+			Primary->SetForwardShadingPriority(0);
 		}
 
 		// The lit and emissive quads overlap. Keep the emissive receiver in front

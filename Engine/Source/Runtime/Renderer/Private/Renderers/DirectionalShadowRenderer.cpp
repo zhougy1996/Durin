@@ -7,6 +7,7 @@
 #include "RenderResourceCreation.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/SceneRenderPlan.h"
+#include "Renderers/ViewInfo.h"
 #include "Renderers/RendererResourceDiagnostics.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "Resources/RendererResourceCoordinator.h"
@@ -18,31 +19,42 @@
 
 namespace Durin
 {
-	struct FDirectionalShadowRenderer::FState
+	struct FDirectionalShadowRenderer::FSlot
 	{
-		struct FResources
-		{
-			FTextureRHIRef Target;
-			std::shared_ptr<FRHITextureViewCache> Views = std::make_shared<FRHITextureViewCache>();
-			FSamplerRHIRef Sampler;
-		};
+		size_t LightIndex;
+		uint32 Resolution;
+		uint32 Layers;
+		TRenderResourceCreationSlot<FDirectionalShadowTarget> Resources{
+			ERenderResourceGenerationDependency::Device | ERenderResourceGenerationDependency::Manual};
 
-		TRenderResourceCreationSlot<FResources> Resources{
-			ERenderResourceGenerationDependency::Device
-				| ERenderResourceGenerationDependency::Manual};
-		uint32 Resolution = 0;
+		bool Matches(size_t Index, const FPreparedDirectionalShadowView& View) const
+		{
+			return LightIndex == Index && Resolution == View.Resolution && Layers == View.CascadeCount;
+		}
 	};
 
 	FDirectionalShadowRenderer::FDirectionalShadowRenderer(
 		FRendererResourceCoordinator& InCoordinator)
-		: Coordinator(InCoordinator), State(std::make_unique<FState>())
+		: Coordinator(InCoordinator)
 	{
 	}
 
 	FDirectionalShadowRenderer::~FDirectionalShadowRenderer() = default;
 
+	auto FDirectionalShadowRenderer::Trim_RenderThread(std::span<const FViewInfo> Views) -> void
+	{
+		check(IsInRenderingThread());
+		std::erase_if(Slots, [&](const FSlot& Slot) {
+			return std::ranges::none_of(Views, [&](const FViewInfo& View) {
+				const auto& Plan = View.Logical.PreparedView;
+				return Plan && Slot.LightIndex < Plan->DirectionalShadows.size()
+					&& Slot.Matches(Slot.LightIndex, Plan->DirectionalShadows[Slot.LightIndex].View);
+			});
+		});
+	}
+
 	auto FDirectionalShadowRenderer::PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
-		FStaticMeshRenderer& StaticMeshes, const FPreparedDirectionalShadow& Shadow,
+		FStaticMeshRenderer& StaticMeshes, size_t LightIndex, const FPreparedDirectionalShadow& Shadow,
 		FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
 		FStaticMeshSectionResourceContext& ResourceContext, bool bPrepareOnly) -> bool
 	{
@@ -58,60 +70,63 @@ namespace Durin
 			uint64& Nanoseconds;
 			~FPreparationTimingScope()
 			{
-				Nanoseconds = static_cast<uint64>(std::chrono::duration_cast<
+				Nanoseconds += static_cast<uint64>(std::chrono::duration_cast<
 					std::chrono::nanoseconds>(
 						std::chrono::steady_clock::now() - Start).count());
 			}
 		} PreparationTimingScope{
 			PreparationStart, Telemetry.DirectionalShadow.ShadowResourcePreparationNanoseconds};
-		using FResult = TRenderResourceCreateResult<FState::FResources>;
-		ResolvedShadow.bEnabled = false;
+		using FResult = TRenderResourceCreateResult<FDirectionalShadowTarget>;
+		ResolvedShadow.Target = {};
 		if (!Shadow.View.bEnabled) return true;
 		const uint32 Resolution = Shadow.View.Resolution;
-		if (State->Resolution != Resolution)
-		{
-			State->Resources.Reset();
-			State->Resolution = Resolution;
-		}
-		FState::FResources* Resources = State->Resources.Resolve(
+		const uint32 Layers = Shadow.View.CascadeCount;
+		const auto It = std::ranges::find_if(Slots, [&](const FSlot& Slot) { return Slot.Matches(LightIndex, Shadow.View); });
+		auto& Slot = It == Slots.end() ? Slots.emplace_back(FSlot{LightIndex, Resolution, Layers}) : *It;
+		const auto* Resources = Slot.Resources.Resolve(
 			Coordinator.GetGeneration_RenderThread(),
-			[&CommandList, Resolution]() -> FResult {
-				FState::FResources Candidate;
+			[&CommandList, Resolution, Layers]() -> FResult {
+				FDirectionalShadowTarget Candidate;
+				Candidate.Views = std::make_shared<FRHITextureViewCache>();
 				FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create2DArray(
 					"DirectionalShadowDepthArray")
 					.SetExtent(Resolution, Resolution)
-					.SetArraySize(DirectionalShadowCascadeCount)
+					.SetArraySize(Layers)
 					.SetFormat(EPixelFormat::D32)
 					.SetFlags(ETextureCreateFlags::DepthStencilTargetable
 						| ETextureCreateFlags::ShaderResource)
 					.SetClearValue(FClearValueBinding(1.0f, 0u));
-				Candidate.Target = GDynamicRHI->RHICreateTexture(CommandList, Desc);
-				// Metal can reject a sampled view even when the texture was created.
-				const auto Sampled = MakeDefaultTextureViewDesc(*Candidate.Target, ERHITextureViewUsage::Sampled);
-				if (!Candidate.Views->GetOrCreate(Candidate.Target, Sampled))
+				const auto Failure = [] {
 					return FResult::Failure(MakeRendererResourceCreateError(
 						ERenderResourceCreateErrorCategory::RHIResource, "DirectionalShadow", "Cascade depth array",
 						ERenderResourceCreateErrorReason::Unspecified,
 						ERenderResourceGenerationDependency::Device | ERenderResourceGenerationDependency::Manual));
+				};
+				Candidate.Depth = GDynamicRHI->RHICreateTexture(CommandList, Desc);
+				if (!Candidate.Depth) return Failure();
+				// Metal can reject a sampled view even when the texture was created.
+				const auto Sampled = MakeDefaultTextureViewDesc(*Candidate.Depth, ERHITextureViewUsage::Sampled);
+				if (!Candidate.Views->GetOrCreate(Candidate.Depth, Sampled)) return Failure();
 
-				auto Attachment = MakeDefaultTextureViewDesc(*Candidate.Target, ERHITextureViewUsage::DepthStencilAttachment);
-				for (uint32 Layer = 0; Layer < DirectionalShadowCascadeCount; ++Layer)
+				auto Attachment = MakeDefaultTextureViewDesc(*Candidate.Depth, ERHITextureViewUsage::DepthStencilAttachment);
+				for (uint32 Layer = 0; Layer < Layers; ++Layer)
 				{
 					Attachment.Range.FirstArrayLayer = Layer;
-					(void)Candidate.Views->GetOrCreate(Candidate.Target, Attachment);
+					if (!Candidate.Views->GetOrCreate(Candidate.Depth, Attachment)) return Failure();
 				}
 				Candidate.Sampler = RHICreateSampler(MakeDirectionalShadowSamplerDesc());
+				if (!Candidate.Sampler) return Failure();
 				const std::array InitialTransition{FRHITextureTransition::Whole(
-					Candidate.Target, ERHIAccess::Discard,
+					Candidate.Depth, ERHIAccess::Discard,
 					ERHIAccess::GraphicsShaderRead)};
 				CommandList.TransitionTextures(InitialTransition);
 				return FResult::Success(std::move(Candidate));
 			}, ReportRendererResourceCreateDiagnostic);
 		if (!Resources) return false;
-		Telemetry.DirectionalShadow.ShadowTargetLogicalBytes =
-			static_cast<uint64>(Resolution) * Resolution * sizeof(float) * DirectionalShadowCascadeCount;
-		Telemetry.DirectionalShadow.ShadowTargetBackendBytes = static_cast<size_t>(
-			Resources->Target->GetBackendAllocationBytes());
+		Telemetry.DirectionalShadow.ShadowTargetLogicalBytes +=
+			static_cast<uint64>(Resolution) * Resolution * sizeof(float) * Layers;
+		Telemetry.DirectionalShadow.ShadowTargetBackendBytes += static_cast<size_t>(
+			Resources->Depth->GetBackendAllocationBytes());
 
 		bool bCanRender = true;
 		bool bComplete = true;
@@ -135,32 +150,12 @@ namespace Durin
 			bCanRender = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed;
 		}
 		if (!bCanRender) ++Telemetry.DirectionalShadow.ShadowPreparationFailures;
-		ResolvedShadow.bEnabled = bCanRender;
+		if (bCanRender) ResolvedShadow.Target = *Resources;
 		return bComplete;
-	}
-
-	auto FDirectionalShadowRenderer::GetViewCache_RenderThread() const -> std::shared_ptr<FRHITextureViewCache>
-	{
-		const auto* Resources = State->Resources.GetPayload();
-		return Resources ? Resources->Views : nullptr;
-	}
-
-	auto FDirectionalShadowRenderer::GetTexture_RenderThread() const
-		-> FRHITexture*
-	{
-		const FState::FResources* Resources = State->Resources.GetPayload();
-		return Resources != nullptr ? Resources->Target.GetReference() : nullptr;
-	}
-
-	auto FDirectionalShadowRenderer::GetSampler_RenderThread() const
-		-> FRHISampler*
-	{
-		const FState::FResources* Resources = State->Resources.GetPayload();
-		return Resources != nullptr ? Resources->Sampler.GetReference() : nullptr;
 	}
 
 	auto FDirectionalShadowRenderer::ReleaseResources_RenderThread() -> void
 	{
-		State->Resources.Reset();
+		Slots.clear();
 	}
 }

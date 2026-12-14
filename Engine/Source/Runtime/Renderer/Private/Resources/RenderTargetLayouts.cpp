@@ -124,7 +124,7 @@ namespace Durin::RenderTargetLayouts
 		FRHIRenderTargetLayout Layout;
 		Layout.NumColorRenderTargets = 1;
 		Layout.ColorAttachments[0].RenderTarget = MakeColorAttachment(
-			EPixelFormat::R8_UNORM,
+			EPixelFormat::RGBA16_FLOAT,
 			ERHIRenderTargetLoadAction::Clear,
 			ERHITextureLayout::Undefined,
 			ERHIAccess::None,

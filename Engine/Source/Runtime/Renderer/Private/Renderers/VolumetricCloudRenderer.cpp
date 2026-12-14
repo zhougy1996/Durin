@@ -916,7 +916,7 @@ namespace Durin
 		const auto SceneColor = Inputs.BaseScene.Color.Texture;
 		if (!Inputs.Prepared->bCompositeReady || !SceneColor) return Inputs.BaseScene;
 		const auto Uniform = PrepareCompositeUniform(Inputs.Commands, SceneColor->Desc.Extent, Temporal.Cloud->Desc.Extent,
-			Inputs.CloudShadow.Visibility != nullptr, Temporal.Status, Inputs.View);
+			Inputs.DebugShadowMap != nullptr, Temporal.Status, Inputs.View);
 		if (!Uniform.Buffer) return Inputs.BaseScene;
 
 		const auto [Width, Height] = Inputs.Extent;
@@ -932,7 +932,7 @@ namespace Durin
 				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudComposite);
 		};
 		AddCloudCompositeDraw(Graph, *State->CompositeResources, FullscreenGeometry, CompositeTexture, SceneColor,
-			Temporal.Cloud, Inputs.BaseScene.Depth, Inputs.CloudShadow.Visibility, Uniform, RecordStats, RendererSamples::VolumetricCloud.Get());
+			Temporal.Cloud, Inputs.BaseScene.Depth, Inputs.DebugShadowMap, Uniform, RecordStats, RendererSamples::VolumetricCloud.Get());
 		auto Output = Inputs.BaseScene;
 		Output.Color.Texture = CompositeTexture;
 		return Output;

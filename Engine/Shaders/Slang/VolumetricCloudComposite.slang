@@ -14,7 +14,7 @@ struct VSOutput { float4 pos : SV_Position; float2 uv : TEXCOORD; };
 Texture2D<float4> SceneColorTexture;
 Texture2D<float4> CloudTexture;
 Texture2D<float> SceneDepthTexture;
-Texture2D<float> DebugTexture;
+Texture2D<float4> DebugTexture;
 
 struct VolumetricCloudCompositeUniform
 {
@@ -99,7 +99,10 @@ float4 FragmentMain(VSOutput input) : SV_Target0
 	if (debugMode == CloudDebugShadowVisibility)
 	{
 		if (Params.Debug.z < 0.5) return float4(0.35, 0.35, 0.35, 1.0);
-		float visibility = DebugTexture.Load(pixel);
+		uint width, height;
+		DebugTexture.GetDimensions(width, height);
+		float2 uv = (float2(pixel.xy) + 0.5 - Params.Viewport.xy) / Params.Viewport.zw;
+		float visibility = exp(-DebugTexture.Load(int3(int2(uv * float2(width, height)), 0)).z);
 		return float4(visibility.xxx, 1.0);
 	}
 	// CloudDebugLit and unknown values retain the normal composite.

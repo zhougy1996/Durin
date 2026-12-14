@@ -1009,7 +1009,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 					[&Fixture, &DepthLayers](Durin::FRDGBuilder& Graph, const Durin::FRDGTextureParameter& Depth, uint32) {
 					ASSERT_EQ(Depth.Texture->Desc.Extent.x, Fixture.ShadowResolution);
 					ASSERT_EQ(Depth.Texture->Desc.Extent.y, Fixture.ShadowResolution);
-					ASSERT_EQ(Depth.Texture->Desc.ArraySize, Durin::DirectionalShadowCascadeCount);
+					ASSERT_EQ(Depth.Texture->Desc.ArraySize, Fixture.Candidate == Durin::EDirectionalShadowCandidate::ThreeCascades
+						? Durin::DirectionalShadowCascadeCount : 1u);
 					if (std::string_view(Fixture.RecordingPolicy) == "auto") return;
 					const uint32 Layer = Depth.Range.FirstArrayLayer;
 					ASSERT_EQ(Depth.Range.NumArrayLayers, 1u);
@@ -1059,9 +1060,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 						const auto& Camera = Plan.Receiver.StaticMeshes;
 						ASSERT_EQ(Camera.GetNumSections(), 1u);
 						EXPECT_EQ(Camera.GetPrimitive(Camera.GetDraw(0))->PrimitiveId.Value, 1u);
-						ASSERT_TRUE(Plan.DirectionalShadow);
+						ASSERT_TRUE(Plan.GetMainShadow());
 						bool FoundCaster = false;
-						for (const auto& Cascade : Plan.DirectionalShadow->StaticMeshes)
+						for (const auto& Cascade : Plan.GetMainShadow()->StaticMeshes)
 							for (uint32 Index = 0; Index < Cascade.GetNumSections(); ++Index)
 								FoundCaster |= Cascade.GetPrimitive(Cascade.GetDraw(Index))->PrimitiveId.Value == 2u;
 						EXPECT_EQ(FoundCaster, Fixture.Primitives.size() == 2);
@@ -1101,8 +1102,12 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		}
 		else if (Fixture.bCastShadows)
 		{
+			const uint32 ExpectedLayers = Fixture.Candidate == Durin::EDirectionalShadowCandidate::ThreeCascades
+				? Durin::DirectionalShadowCascadeCount : 1u;
+			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowTargetLogicalBytes,
+				static_cast<uint64>(Fixture.ShadowResolution) * Fixture.ShadowResolution * sizeof(float) * ExpectedLayers);
 			if (Fixture.RenderMode == Durin::ERenderMode::Lit)
-				CheckDeferredShadowSlot("Scene.DirectionalShadow", Durin::DirectionalShadowCascadeCount);
+				CheckDeferredShadowSlot("Scene.DirectionalShadow", ExpectedLayers);
 			uint32 CoveredLayers = 0;
 			for (const auto& Parameter : GraphCapture->Parameters)
 			{
@@ -1200,9 +1205,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				EXPECT_EQ(
 					GLastTelemetry.DirectionalShadow.ShadowTransitionComparisonOperations, 18u
 				);
-				EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowTargetLogicalBytes,
-					static_cast<uint64>(Fixture.ShadowResolution) * Fixture.ShadowResolution
-					* sizeof(float) * Durin::DirectionalShadowCascadeCount);
 				EXPECT_GE(GLastTelemetry.DirectionalShadow.ShadowTargetBackendBytes, GLastTelemetry.DirectionalShadow.ShadowTargetLogicalBytes);
 				EXPECT_LE(GLastTelemetry.DirectionalShadow.ShadowTargetBackendBytes, 64ull * 1024 * 1024);
 				size_t CascadeAttempts = 0;
@@ -1637,7 +1639,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					for (uint32 Index = 0; Index < Meshes.GetNumSections(); ++Index)
 						MainPrimitiveIds.push_back(Meshes.GetPrimitive(Meshes.GetDraw(Index))->PrimitiveId.Value);
 					ReceiverPresent = std::ranges::find(MainPrimitiveIds, 2u) != MainPrimitiveIds.end();
-					CasterPresent = Plan.DirectionalShadow && std::ranges::any_of(Plan.DirectionalShadow->StaticMeshes, ContainsReceiver);
+					CasterPresent = Plan.GetMainShadow() && std::ranges::any_of(Plan.GetMainShadow()->StaticMeshes, ContainsReceiver);
 				};
 				if (bWarmupWithoutHistory)
 				{

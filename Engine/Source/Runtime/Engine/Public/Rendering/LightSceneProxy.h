@@ -38,6 +38,11 @@ namespace Durin
 		bool bCastShadows = true;
 		FDirectionalLightShadowBiasSettings ShadowBias;
 		int32 ForwardShadingPriority = 0;
+		bool bAtmosphereSunLight = true;
+		int32 AtmosphereSunLightIndex = 0;
+		bool bCastCloudShadows = false;
+		float CloudShadowStrength = 1.0f;
+		float CloudShadowOnSurfaceStrength = 1.0f;
 	};
 
 	// Captures renderer-facing point-light state in world space.

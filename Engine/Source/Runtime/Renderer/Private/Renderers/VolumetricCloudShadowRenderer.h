@@ -3,6 +3,7 @@
 #include "Renderers/RendererProfilingSamples.h"
 
 #include "CoreMinimal.h"
+#include "Renderers/CloudShadowProjection.h"
 
 #include "RDG/RDGDefinitions.h"
 
@@ -47,7 +48,6 @@ namespace Durin
 			FRHITexture* BaseDensity = nullptr;
 			FRHITexture* DetailDensity = nullptr;
 			FRHITexture* Weather = nullptr;
-			FRHITexture* SceneDepth = nullptr;
 			FRHISampler* DensitySampler = nullptr;
 			FVolumetricCloudSpatialRenderer::FParameters Parameters;
 			const FSceneView* View = nullptr;
@@ -81,12 +81,13 @@ namespace Durin
 		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
 		static TRendererSampleChannel<FTimingQuerySink> TimingSamples;
 
-		static constexpr uint64 BytesPerPixel = 1;
+		static constexpr uint32 MapResolution = 512;
+		static constexpr uint64 BytesPerPixel = 8;
 		static constexpr uint64 MaximumRetainedBytesPerRoute = 16ull * 1024ull * 1024ull;
 		static constexpr uint32 ThreadGroupSize = 8;
 		static constexpr auto CalculateTargetBytes(uint32 Width, uint32 Height) -> uint64
 		{
-			return static_cast<uint64>(Width) * Height;
+			return static_cast<uint64>(Width) * Height * BytesPerPixel;
 		}
 		static constexpr auto CalculateGroupCount(uint32 Extent) -> uint32
 		{

@@ -717,7 +717,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		));
 	}
 
-	TEST_F(FShaderReflectionTests, VolumetricCloudShadowPublishesMatchedR8VisibilityBindings)
+	TEST_F(FShaderReflectionTests, VolumetricCloudShadowPublishesMatchedLightSpaceBindings)
 	{
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
@@ -734,13 +734,13 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_EQ(Output.CompiledShaders.size(), 3u);
 		const FShaderCode& Fragment = Output.CompiledShaders[1];
 		const FShaderCode& Compute = Output.CompiledShaders[2];
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 6u);
-		ASSERT_EQ(Compute.Reflection.ResourceBindings.size(), 7u);
+		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 5u);
+		ASSERT_EQ(Compute.Reflection.ResourceBindings.size(), 6u);
 		for (const FShaderCode* Shader : {&Fragment, &Compute})
 		{
 			const EShaderStageFlags Stage = Shader == &Fragment ? EShaderStageFlags::Fragment : EShaderStageFlags::Compute;
-			const std::array<const char*, 4> Textures{
-				"BaseDensity", "DetailDensity", "WeatherTexture", "SceneDepth"
+			const std::array<const char*, 3> Textures{
+				"BaseDensity", "DetailDensity", "WeatherTexture"
 			};
 			for (uint32 Index = 0; Index < Textures.size(); ++Index)
 				ExpectResource(*Shader, Textures[Index], ERHIBindingType::Texture, Stage);

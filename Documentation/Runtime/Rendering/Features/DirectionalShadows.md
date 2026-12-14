@@ -8,27 +8,29 @@ Last reviewed: 2026-12-11
 
 ## Ownership and selection
 
-`FDirectionalShadowRenderer` belongs to the module’s private `FRendererResources`. The
-main directional light selected for the view may own one shadow for
-the current view when its detached `bCastShadows` value is enabled. The light
-component, proxy, SceneInfo, and prepared-light path copy this value; render
-code never reads a component. Missing, invalid, disabled, or failed shadow
-state leaves the existing directional light fully unshadowed.
+Each visible deferred directional light with `bCastShadows` enabled prepares
+its own cascades and caster lists. Forward shading, water and shadow diagnostics
+use the main light. Render code reads detached light data. Missing, invalid
+or disabled shadow data leaves that light unshadowed.
 
-The selected representation is one reusable three-layer square D32
-`Texture2DArray`, one sampled array view, three exact single-layer 2D depth
-views, and one linear clamp-to-border opaque-white `LessOrEqual` comparison
-sampler. Creation publishes only a complete target/view/sampler aggregate.
-`FSceneViewSettings.DirectionalShadow.Resolution` sets the common layer size,
-defaulting to 2048. Zero restores that default; other values clamp to 256–4096.
-Changing the resolved size replaces the complete resource aggregate through
-ordinary RHI retirement, without a device wait. Fitting, texel snapping, caster
-LOD, raster viewport, forward filter metadata, and valid-region guards use the
-same resolved size. Logical storage is `3 * Resolution * Resolution * 4` bytes;
-the default is 50,331,648 bytes, matching measured RTX 3090 backend storage. Each
-enabled view regenerates all of its prepared layers before Scene Color; target
-dimensions do not follow viewport resize. `SingleMap` remains a bounded
-per-view comparison candidate and uses layer zero of the same complete array.
+One `FDirectionalShadowRenderer` manages a flat pool of depth targets.
+A slot matches a shadow ordinal within a view, resolution and cascade count.
+Views can reuse a matching slot in graph order. A family with mixed resolutions
+or cascade counts keeps separate targets for those layouts. Preparation and
+draw submissions trim unused slots after collecting the family. Each
+`FResolvedDirectionalShadow` retains its target, view cache and comparison
+sampler through graph setup. The depth pass registers that target directly.
+
+Each slot owns a square D32 `Texture2DArray` with one layer for `SingleMap`
+or three for `ThreeCascades`. Creation publishes a complete sampled array
+view, one 2D depth attachment per layer and a linear clamp-to-border
+opaque-white `LessOrEqual` sampler. Each view regenerates its active layers.
+`FSceneViewSettings.DirectionalShadow.Resolution` defaults to 2048. Zero
+restores the default. Other values clamp to 256–4096. Fitting, texel snapping,
+caster LOD, raster viewport, filter metadata and valid-region guards all use
+this size independently of viewport dimensions. Logical storage is
+`CascadeCount * Resolution * Resolution * 4` bytes per target, or 16 MiB
+and 48 MiB respectively at the default resolution.
 
 ## Fitting and caster preparation
 
@@ -80,7 +82,7 @@ construct and later erase translucent shadow buckets. Shadow preparation reuses 
 strict opacity-mask threshold behavior, vertex factories, spline deformation,
 two-sided state, and mirrored winding.
 
-Three ordered depth-only passes have no color attachment. Each binds and clears
+Each cascade has one depth-only pass with no color attachment. Each pass binds and clears
 only its exact layer view to 1.0, writes with `Less`, and leaves the array ready
 for `GraphicsShaderRead` before Scene Color. They force filled
 rasterization even for Wireframe camera views. For shadow texel world size
@@ -179,13 +181,13 @@ environment/ambient, emissive, rim assistance, and Unlit output are unchanged.
 
 The optional contact-shadow pass is a deferred visibility producer for valid
 standard-Lit opaque and masked GBuffer receivers. It runs after the GBuffer is
-complete and before deferred lighting, writes one on-demand `R8_UNORM` scalar
+complete and before deferred lighting, writes a per-light `R8_UNORM` scalar
 target, and never reads or writes Scene Color. Eligible views normally use an
 `8x8x1` synchronous compute dispatch over the complete owning target. The
 existing fullscreen fragment pass remains an independently owned same-feature
 fallback; if neither route is available, deferred lighting samples the white
 factor-one texture. Deferred lighting multiplies
-only the selected directional term after cascade attenuation by this factor;
+only the corresponding directional term after cascade attenuation by this factor,
 local lights, environment lighting, emissive output, Unlit
 and translucent surfaces, and already-shadowed contributions are unchanged.
 

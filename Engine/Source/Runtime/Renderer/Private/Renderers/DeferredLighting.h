@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/CloudShadowProjection.h"
 
 #include "Math/DurinMath.h"
 #include "RendererAPI.h"
@@ -56,7 +57,6 @@ namespace Durin
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredShadowShaderParameters, "FDeferredShadowParameters", ERDGPassType::Graphics)
 			RDG_SHADER_TEXTURE_SRV(DirectionalShadowTexture, "Texture2DArray<float>")
 			RDG_SHADER_SAMPLER(DirectionalShadowSampler)
-			RDG_SHADER_CPU_FIELD(bool, bEnabled)
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};
 	using FDeferredShadowParameters = FDeferredShadowShaderParameters::FParameters;
@@ -65,12 +65,9 @@ namespace Durin
 	{
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredVisibilityShaderParameters, "FDeferredVisibilityParameters", ERDGPassType::Graphics)
 			RDG_SHADER_TEXTURE_SRV(ContactVisibility, "Texture2D<float>")
-			RDG_SHADER_TEXTURE_SRV(VolumetricCloudVisibility, "Texture2D<float>")
-			RDG_SHADER_CPU_FIELD(bool, bContactEnabled)
-			RDG_SHADER_CPU_FIELD(bool, bCloudEnabled)
+			RDG_SHADER_TEXTURE_SRV(VolumetricCloudVisibility, "Texture2D<float4>")
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};
-	using FDeferredVisibilityParameters = FDeferredVisibilityShaderParameters::FParameters;
 
 	struct FDeferredAOShaderParameters
 	{
@@ -110,16 +107,13 @@ namespace Durin
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};
 
-	// Prepared once per view. Only the relevant subset is submitted to each raster pass.
-	struct FDeferredLightingShaderParameters
+	// View-wide inputs shared by composition and the per-light draws.
+	struct FDeferredDirectionalLightingPassResources
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredLightingShaderParameters, "FDeferredDirectionalLightingPassResources", ERDGPassType::Graphics)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Composition)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredShadowShaderParameters, Shadow)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredVisibilityShaderParameters, Visibility)
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		FDeferredCompositionShaderParameters::FParameters Composition{};
+		FDeferredShadowParameters FallbackShadow{};
+		FRDGTextureSRVRef White = nullptr;
 	};
-	using FDeferredDirectionalLightingPassResources = FDeferredLightingShaderParameters::FParameters;
 
 	class FDeferredDirectionalLightPS final : public FGlobalShader
 	{
@@ -192,11 +186,12 @@ namespace Durin
 			FDirectionalLightParameters Light;
 			uint32 DirectionalShadowEnabled = 0;
 			uint32 ContactVisibilityEnabled = 0;
-			uint32 CloudVisibilityEnabled = 0;
+			float CloudShadowStrength = 0;
 			uint32 ContactVisibilityDebug = 0;
+			FCloudShadowProjection CloudProjection{};
 		};
 		static_assert(offsetof(FDirectionalLightUniform, DirectionalShadowEnabled) == 32);
-		static_assert(sizeof(FDirectionalLightUniform) == 48);
+		static_assert(sizeof(FDirectionalLightUniform) == 96);
 
 		RENDERER_API auto PrepareResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
 			FDeferredLightingResources& Resources, FViewResourcePreparation::FBatch& Preparation,

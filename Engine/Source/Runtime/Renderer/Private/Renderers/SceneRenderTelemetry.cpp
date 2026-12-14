@@ -172,11 +172,11 @@ namespace Durin
 			Telemetry.DirectionalShadow.ShadowPersistentCommandHits += Observations.PersistentCommandHits;
 			Telemetry.DirectionalShadow.ShadowPersistentCommandMisses += Observations.PersistentCommandMisses;
 			auto& CascadeTelemetry = Telemetry.DirectionalShadow.ShadowCascades[CascadeIndex];
-			CascadeTelemetry.AttemptedDraws = Observations.AttemptedDraws;
-			CascadeTelemetry.SuccessfulDraws = Observations.SuccessfulDraws;
-			CascadeTelemetry.RejectedDraws = Observations.RejectedDraws;
-			Telemetry.DirectionalShadow.ShadowAttemptedDraws += CascadeTelemetry.AttemptedDraws;
-			Telemetry.DirectionalShadow.ShadowSuccessfulDraws += CascadeTelemetry.SuccessfulDraws;
+			CascadeTelemetry.AttemptedDraws += Observations.AttemptedDraws;
+			CascadeTelemetry.SuccessfulDraws += Observations.SuccessfulDraws;
+			CascadeTelemetry.RejectedDraws += Observations.RejectedDraws;
+			Telemetry.DirectionalShadow.ShadowAttemptedDraws += Observations.AttemptedDraws;
+			Telemetry.DirectionalShadow.ShadowSuccessfulDraws += Observations.SuccessfulDraws;
 		}
 		if (!bDetailed) return;
 		Telemetry.DirectionalShadow.ShadowRejectedDraws =
@@ -191,9 +191,13 @@ namespace Durin
 
 		if (!Sink && !OutStatistics) return;
 		const auto& Resolved = RenderView.Resolved.Scene;
-		if (const auto& Shadow = Resolved.DirectionalShadow; Shadow && Shadow->bEnabled)
-			ReduceShadowTelemetry(std::span(Shadow->StaticMeshes).first(Prepared.DirectionalShadow->View.CascadeCount),
-				View, Sink != nullptr);
+		for (size_t I = 0; I < Resolved.DirectionalShadows.size(); ++I)
+		{
+			const auto& Shadow = Resolved.DirectionalShadows[I];
+			if (Shadow.IsEnabled())
+				ReduceShadowTelemetry(std::span(Shadow.StaticMeshes).first(Prepared.DirectionalShadows[I].View.CascadeCount),
+					View, Sink != nullptr);
+		}
 		if (Sink)
 		{
 			View.LocalRecordUploadBytes = Resolved.Lighting.NumGridLights * sizeof(FForwardLocalLightUniform);

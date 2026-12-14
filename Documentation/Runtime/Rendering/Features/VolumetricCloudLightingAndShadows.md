@@ -8,8 +8,8 @@ Last reviewed: 2026-12-11
 
 ## Selected light and cloud radiance
 
-Clouds consume the current view's selected directional-light proxy, shared with
-surface lighting and directional shadows. Renderer copies
+Cloud radiance and self-transmittance use the forward main directional light.
+The renderer copies
 its direction and scene-linear color multiplied by intensity into the immutable
 cloud parameter block. Ambient radiance is the same color multiplied by the
 light's ambient intensity. With no eligible light both colors are zero, the
@@ -36,30 +36,47 @@ motion remains eligible.
 
 ## Directional receiver visibility
 
-`FVolumetricCloudShadowRenderer` creates one full-output-resolution
-screen-space `R8_UNORM` visibility target for every eligible Lit view. Opaque
-device depth reconstructs the receiver position. A midpoint ray toward the
-selected directional light samples the same cloud density field until the
-cloud-slab exit and writes
-`exp(-opticalDepth * LightExtinction)`.
+Directional lights participate in atmosphere selection by default
+(`bAtmosphereSunLight`, index 0). Each view selects the brightest visible
+atmosphere light by linear luminance per index (0 or 1), breaking ties by
+component ID. Forward priority does not affect this selection. The winner
+must enable `bCastCloudShadows` independently of `bCastShadows`. Existing
+scenes without this field default to off. Call `SetCastCloudShadows(true)`
+on the intended light to restore receiver shadows. Assign distinct indices
+to cast cloud shadows from two directions.
 
-The quality-owned shadow sample counts are 4, 6, 8, and 8 for `Performance`,
-`High`, `Epic`, and `Reference`. The target follows the fitted viewport and
-supports both depth conventions; pixels outside the fitted viewport and
-background receivers retain visibility one. It is regenerated each eligible
-view. There is no cross-frame shadow reuse or camera-dependent
-shadow cache key.
+`FVolumetricCloudShadowRenderer` traces a 512 × 512 orthographic map per
+eligible light in each Lit view. The camera anchors a 20 km square in the
+plane perpendicular to the light. The center snaps to world-space texels
+before translation to view-relative coordinates. Camera rotation, projection,
+depth convention, viewport and output resolution do not enter map generation.
+
+Compute and fragment routes sample the height slab at step midpoints. The
+trace is bounded to 20 km on either side of the light plane. Sample counts
+are 4, 6, 8 and 8 for `Performance`, `High`, `Epic` and `Reference`. Each
+`RGBA16_FLOAT` texel records signed cloud front distance toward the light
+in km, mean extinction per km, maximum optical depth and a reserved channel.
+Empty texels store zeros. Maps are regenerated each eligible view.
+
+Each directional draw projects its translated receiver position onto the
+same plane. For each of four neighboring texels it evaluates
+`exp(-min(maxOpticalDepth, meanExtinction * max(frontKm - receiverKm, 0)))`
+and bilinearly interpolates the transmissions. This approximates the density
+between the first and last occupied steps by its mean. Attenuation fades to
+zero over the outer 5% of the map and stays zero beyond its bounds.
+`CloudShadowStrength` and `CloudShadowOnSurfaceStrength` multiply the
+attenuation. Both default to one. A zero weight skips the pass.
+Shadow debug displays full-column transmission for the first available map.
 
 Deferred directional lighting multiplies the existing geometric visibility,
 contact visibility, and cloud visibility. Cloud visibility affects only the
-selected directional-light contribution. Environment/ambient, emissive, sky,
+corresponding directional-light contribution. Environment/ambient, emissive, sky,
 clear color, Unlit, translucency, and the cloud composite are unchanged. A
 missing, invalid, disabled, or failed cloud-shadow producer binds the white
 identity texture and does not fail the containing view. The producer checks
-its density and depth inputs, sampler, uniform and route resources before
-publishing the RDG texture. Deferred lighting and the cloud debug composite
-declare reads of that texture. Both require a completed receiver GBuffer to
-sample it. A completed GBuffer with background depth yields visibility one.
+its density inputs, sampler, uniform and route resources before publishing
+the RDG texture. Only the deferred receiver uses GBuffer depth for position
+reconstruction. The debug composite reads the map directly.
 
 ## Routes, diagnostics, and lifetime
 
@@ -67,16 +84,16 @@ The producer prefers synchronous compute when its shader, canonical
 sampled/storage target views, and public dispatch limits are complete. A
 matched fullscreen fragment producer is the explicit fallback. Both use the
 same uniform layout and shader density helper. Vulkan integration compares the
-two `R8_UNORM` images on a non-identity receiver fixture within one quantization
-level.
+three optical channels across both routes and checks that invalidating the
+camera projection and viewport leaves each map byte-identical.
 
 Per-view diagnostics expose enabled state, route/reason, draw or dispatch
 count, sample work, active bytes, retained bytes, identity fallback, and
 lighting-sensitive history behavior. Timing and capture sinks identify the
 shadow route independently from complete cloud-route timing.
 
-A full-resolution `R8_UNORM` visibility target costs one byte per pixel,
-8,294,400 bytes at 4K. The selected route declares a transient graph target;
+Each light uses 2 MiB of logical texture storage at any output resolution.
+The selected route declares a transient graph target. The
 [frame resource lifetimes](../Pipeline/RendererFramePreparation.md#resource-lifetime-classes)
 own allocation and retention. Feature shader/pipeline payloads follow Renderer
 resource generations and complete-or-null publication for the requested generation. Invalidation
@@ -88,8 +105,8 @@ The [`VolumetricCloudQualificationTests`](../../../../Engine/Tests/Native/Engine
 frozen gate is NVIDIA GeForce RTX 3090 / Vulkan 1.4.325 at 3840x2160. It
 runs six deterministic frames per tier with static, translated, rotated, and
 cut cameras, and executes explicit inline and threaded lanes. Production tiers
-render the cloud body at 1920x1080 and reconstruct temporally; receiver
-visibility remains 3840x2160. Image and history acceptance are defined by
+render the cloud body at 1920x1080 and reconstruct temporally. The shadow
+map stays at 512x512. Image and history acceptance are defined by
 [Temporal Reconstruction](VolumetricCloudTemporalReconstruction.md#qualification).
 The timed complete route uses 12 warm-up and 48 measured frames per tier.
 

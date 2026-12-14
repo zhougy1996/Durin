@@ -19,6 +19,9 @@ namespace Durin
 		ENGINE_API auto GetSceneData() const -> FDirectionalLightSceneData;
 		ENGINE_API auto SetIntensity(float InIntensity) -> void;
 		ENGINE_API auto SetForwardShadingPriority(int32 InPriority) -> void;
+		ENGINE_API auto SetAtmosphereSunLight(bool bEnabled, int32 Index) -> void;
+		ENGINE_API auto SetCastCloudShadows(bool bEnabled) -> void;
+		ENGINE_API auto SetCloudShadowStrength(float Strength, float SurfaceStrength) -> void;
 		ENGINE_API auto SetAmbientIntensity(float InIntensity) -> void;
 		ENGINE_API auto SetRimLightIntensity(float InIntensity) -> void;
 		ENGINE_API auto SetCastShadows(bool bInCastShadows) -> void;
@@ -41,6 +44,21 @@ namespace Durin
 
 		DPROPERTY(Category = "Light", Edit)
 		float AmbientIntensity = 0.08f;
+
+		DPROPERTY(Edit, Category = "Atmosphere")
+		bool bAtmosphereSunLight = true;
+
+		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1")
+		int32 AtmosphereSunLightIndex = 0;
+
+		DPROPERTY(Edit, Category = "Atmosphere")
+		bool bCastCloudShadows = false;
+
+		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1")
+		float CloudShadowStrength = 1.0f;
+
+		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1")
+		float CloudShadowOnSurfaceStrength = 1.0f;
 
 		DPROPERTY(Edit, Category = "Shadows")
 		bool bCastShadows = true;

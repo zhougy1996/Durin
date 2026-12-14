@@ -63,7 +63,24 @@ namespace Durin
 			FCloudDensityInputs CloudDensity;
 			FRDGBufferSRVRef LocalLights = nullptr;
 			FDeferredEnvironmentParameters Environment{};
-			FDeferredShadowParameters Shadow{};
+			FDeferredShadowParameters FallbackShadow{};
+			struct FDirectionalVisibility
+			{
+				FDeferredShadowParameters Shadow{};
+				FRHIUniformBufferRange Lighting;
+				FRDGTextureSRVRef Contact = nullptr;
+				FRDGTextureSRVRef Cloud = nullptr;
+				FCloudShadowProjection CloudProjection{};
+
+				bool HasShadow() const { return Shadow.DirectionalShadowTexture && Shadow.DirectionalShadowSampler; }
+			};
+			std::unordered_map<const FDirectionalLightSceneProxy*, FDirectionalVisibility> DirectionalVisibility;
+			auto GetDirectionalVisibility(const FDirectionalLightSceneProxy* Light) const -> const FDirectionalVisibility&
+			{
+				static const FDirectionalVisibility Empty{};
+				const auto It = DirectionalVisibility.find(Light);
+				return It != DirectionalVisibility.end() ? It->second : Empty;
+			}
 			FRHIUniformBufferRange FullscreenLighting;
 			TRDGUniformBufferRef<FBasePassUniformParameters> BasePassUniformBuffer;
 			FRDGTextureRef DefaultWhite = nullptr;
@@ -72,9 +89,16 @@ namespace Durin
 
 		// Scene indices address visibility. Deferred and grid indices count only visible local lights.
 		std::vector<FVisibleLightViewInfo> VisibleLightInfos;
-		// Ordered by component ID. Forward shading and shadow consumers select one entry.
+		// Ordered by component ID. Forward shading selects one entry, deferred shading visits all.
 		std::vector<const FDirectionalLightSceneProxy*> VisibleDirectionalLights;
 		const FDirectionalLightSceneProxy* MainDirectionalLight = nullptr;
+		std::array<const FDirectionalLightSceneProxy*, 2> AtmosphereLights{};
+		static bool CastsCloudShadow(const FDirectionalLightSceneProxy* Light)
+		{
+			if (!Light) return false;
+			const auto& Data = Light->GetData();
+			return Data.bCastCloudShadows && Data.CloudShadowStrength > 0 && Data.CloudShadowOnSurfaceStrength > 0;
+		}
 		RENDERER_API auto SelectDirectionalLights(const FSortedLightSetSceneInfo& Lights) -> void;
 		auto GetMainDirectionalLight() const -> const FDirectionalLightSceneProxy* { return MainDirectionalLight; }
 		size_t NumVisibleLocalLights = 0;

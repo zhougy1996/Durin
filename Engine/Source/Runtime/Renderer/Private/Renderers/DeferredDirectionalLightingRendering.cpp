@@ -1,6 +1,5 @@
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Renderers/GBufferRendering.h"
-#include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/ViewInfo.h"
 #include "Resources/DeferredLightingResources.h"
 #include "RDG/RDG.h"
@@ -15,16 +14,13 @@ namespace Durin
 		return {View(Inputs.Irradiance), View(Inputs.Prefiltered), View(Inputs.BrdfLut), Inputs.Sampler};
 	}
 
-	auto CreateDeferredShadowParameters(FRDGBuilder& Graph, FRDGTextureRef Cascades, FRDGTextureRef Fallback,
-		FRHISampler* ShadowSampler, FRHISampler* FallbackSampler) -> FDeferredShadowParameters
+	auto CreateDeferredShadowParameters(FRDGBuilder& Graph, FRDGTextureRef Texture, FRHISampler* Sampler) -> FDeferredShadowParameters
 	{
-		const auto Texture = Cascades ? Cascades : Fallback;
 		const auto Desc = Graph.GetTextureDesc(Texture);
 		if (!Desc) return {};
 		return {
 			.DirectionalShadowTexture = Graph.CreateSRV(Texture, {ERHITextureAspect::Depth, 0, Desc->NumMips, 0, Desc->ArraySize}),
-			.DirectionalShadowSampler = Cascades && ShadowSampler ? ShadowSampler : FallbackSampler,
-			.bEnabled = Cascades != nullptr};
+			.DirectionalShadowSampler = Sampler};
 	}
 
 	auto CreateDeferredAOParameters(const FAmbientOcclusionGraphOutput& Output, FRDGTextureSRVRef WhiteView) -> FDeferredAOParameters
@@ -37,15 +33,6 @@ namespace Durin
 			.GroundTruthAmbientOcclusionResolved = Output.Resolved ? Output.Resolved : Output.Filtered,
 			.GroundTruthAmbientOcclusionSelector = Output.Selector ? Output.Selector : WhiteView,
 			.bEnabled = true, .bHalfResolution = Output.Resolved != nullptr};
-	}
-
-	auto CreateDeferredVisibilityParameters(FRDGBuilder& Graph, FRDGTextureRef Contact,
-		FRDGTextureRef Cloud, FRDGTextureSRVRef WhiteView) -> FDeferredVisibilityParameters
-	{
-		const auto Select = [&](FRDGTextureRef Texture) {
-			return Texture ? Graph.CreateSRV(Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}) : WhiteView;
-		};
-		return {Select(Contact), Select(Cloud), Contact != nullptr, Cloud != nullptr};
 	}
 
 	auto CreateDeferredGBufferSRVs(FRDGBuilder& Graph, const FGBufferTextures& Textures, FRDGTextureRef Depth) -> FDeferredGBufferParameters
@@ -76,17 +63,14 @@ namespace Durin
 		Parameters.Lighting = Shared.FullscreenLighting;
 		Parameters.LocalLighting.LocalLights = Shared.LocalLights;
 		Parameters.GBuffer = CreateDeferredGBufferSRVs(Graph, *GBuffer.Textures, GBuffer.Depth);
-		Output.Inputs.Shadow = Shared.Shadow;
-		auto& Shadow = Output.Inputs.Shadow;
-		if (Shadow.DirectionalShadowTexture && !Shadow.DirectionalShadowSampler)
-			Shadow.DirectionalShadowSampler = Inputs.LightingResources.FallbackShadowSampler.GetReference();
+		Output.Inputs.FallbackShadow = Shared.FallbackShadow;
+		Output.Inputs.FallbackShadow.DirectionalShadowSampler = Inputs.LightingResources.FallbackShadowSampler.GetReference();
 		Parameters.Environment = Shared.Environment;
 		if (!Parameters.Environment.EnvironmentSampler)
 			Parameters.Environment.EnvironmentSampler = Inputs.LightingResources.FallbackEnvironmentSampler.GetReference();
 		const auto WhiteView = Shared.DefaultWhite ? Graph.CreateSRV(Shared.DefaultWhite, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
 		Parameters.AmbientOcclusion = CreateDeferredAOParameters(Inputs.AmbientOcclusion, WhiteView);
-		Output.Inputs.Visibility = CreateDeferredVisibilityParameters(Graph, Inputs.ContactShadow.Visibility,
-			Inputs.CloudShadow.Visibility, WhiteView);
+		Output.Inputs.White = WhiteView;
 		if (View.Logical.Requirements.bIsolatedDeferred)
 			Output.IsolatedLighting = DeferredLighting::AddIsolatedLightingPass(Graph, Commands, Inputs, Output.Inputs);
 		return Output;

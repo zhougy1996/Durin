@@ -10,7 +10,6 @@
 
 namespace Durin
 {
-	class FDirectionalShadowRenderer;
 	struct FPreparedDirectionalShadow;
 
 	BEGIN_RDG_PARAMETERS(FDirectionalShadowPassResources, RENDERER_API)
@@ -21,10 +20,10 @@ namespace Durin
 
 	struct FDirectionalShadowFeatureInputs final
 	{
-		const FPreparedDirectionalShadow* ShadowRecord;
+		const FPreparedDirectionalShadow& ShadowRecord;
 		FViewUniformBufferRef View;
-		FDirectionalShadowRenderer& Renderer;
-		FResolvedSceneResources& Resolved;
+		FResolvedDirectionalShadow& Shadow;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 	};
 
 	inline constexpr std::string_view DirectionalShadowPassName = "Scene.DirectionalShadow";

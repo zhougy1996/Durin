@@ -73,7 +73,7 @@ namespace Durin
 		std::optional<FPreparedWaterReflection> WaterReflection;
 		FViewLightingUniform Lighting{};
 		FResolvedReceiverGeometry Receiver;
-		std::optional<FResolvedDirectionalShadow> DirectionalShadow;
+		std::vector<FResolvedDirectionalShadow> DirectionalShadows;
 		std::optional<FResolvedVolumetricCloud> VolumetricCloud;
 	};
 

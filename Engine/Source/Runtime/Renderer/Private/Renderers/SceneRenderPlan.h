@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
+#include "RHIResources.h"
 
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/SceneVisibility.h"
@@ -28,6 +29,8 @@ namespace Durin
 	// Owns one complete directional-shadow preparation and its cascade draws.
 	struct FPreparedDirectionalShadow
 	{
+		const FDirectionalLightSceneProxy* Light = nullptr;
+		bool bMainLight = false;
 		FPreparedDirectionalShadowView View;
 		std::array<FPreparedStaticMeshView,
 			DirectionalShadowCascadeCount> StaticMeshes;
@@ -39,10 +42,18 @@ namespace Durin
 		FResolvedStaticMeshView StaticMeshes;
 	};
 
-	// Owns per-cascade execution resources separately from shadow membership.
+	// Keep the exact allocation selected for this shadow alive through graph setup.
+	struct FDirectionalShadowTarget
+	{
+		FTextureRHIRef Depth;
+		std::shared_ptr<FRHITextureViewCache> Views;
+		FSamplerRHIRef Sampler;
+	};
+
 	struct FResolvedDirectionalShadow
 	{
-		bool bEnabled = false;
+		FDirectionalShadowTarget Target;
+		auto IsEnabled() const -> bool { return Target.Depth != nullptr; }
 		std::array<FResolvedStaticMeshView,
 			DirectionalShadowCascadeCount> StaticMeshes;
 	};
@@ -74,7 +85,11 @@ namespace Durin
 		FSceneRenderPreparationConfig PreparationConfig;
 		FPreparedReceiverGeometry Receiver;
 		std::shared_ptr<FOcclusionFeedback> OcclusionFeedback;
-		std::optional<FPreparedDirectionalShadow> DirectionalShadow;
+		std::vector<FPreparedDirectionalShadow> DirectionalShadows;
+		auto GetMainShadow() const -> const FPreparedDirectionalShadow*
+		{
+			return !DirectionalShadows.empty() && DirectionalShadows.front().bMainLight ? &DirectionalShadows.front() : nullptr;
+		}
 		std::optional<FPreparedVolumetricCloud> VolumetricCloud;
 	};
 

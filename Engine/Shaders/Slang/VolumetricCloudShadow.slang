@@ -5,25 +5,26 @@ struct VSOutput { float4 pos : SV_Position; float2 uv : TEXCOORD; };
 
 struct CloudShadowUniform
 {
-    float4x4 InverseViewProjection;
-    float4 Layer;       // min Z, max Z, light extinction, reversed Z
-    float4 Density;     // coverage, erosion, sample count, unused
+    float4 AxisU;
+    float4 AxisV;
+    float4 Layer; // translated min/max Z, map span, inverse span
+    float4 Density; // coverage, erosion, sample count, light extinction
     float4 BaseFrequency;
     float4 DetailFrequency;
     float4 BasePhase;
     float4 DetailPhase;
     float4 Weather;
     float4 LightDirection;
-    float4 Viewport;    // inverse local extent.xy, absolute origin.zw
+    float4 MapSize; // inverse map dimensions
 };
 
 Texture3D<float> BaseDensity;
 Texture3D<float> DetailDensity;
 Texture2D<float> WeatherTexture;
-Texture2D<float> SceneDepth;
 SamplerState DensitySampler;
 ConstantBuffer<CloudShadowUniform> Params;
-RWTexture2D<unorm float> CloudVisibilityOutput;
+[[vk::image_format("rgba16f")]]
+RWTexture2D<float4> CloudVisibilityOutput;
 
 [shader("vertex")]
 VSOutput VertexMain(VSInput input)
@@ -32,13 +33,6 @@ VSOutput VertexMain(VSInput input)
     output.pos = float4(input.pos, 0.0, 1.0);
     output.uv = input.uv;
     return output;
-}
-
-float3 ReconstructWorld(float2 localUV, float deviceDepth)
-{
-    float4 worldH = mul(Params.InverseViewProjection,
-        float4(localUV * 2.0 - 1.0, deviceDepth, 1.0));
-    return worldH.xyz / worldH.w;
 }
 
 float SampleDensity(float3 position)
@@ -59,50 +53,53 @@ float SampleDensity(float3 position)
     return saturate(shape - detail * Params.Density.y) * heightProfile;
 }
 
-bool IntersectLayer(float3 origin, float3 direction,
-    out float nearDistance, out float farDistance)
+float4 TraceCloudShadow(int2 pixel)
 {
-    nearDistance = 0.0;
-    farDistance = 0.0;
-    if (abs(direction.z) <= 1.0e-7)
-        return false;
-    float first = (Params.Layer.x - origin.z) / direction.z;
-    float second = (Params.Layer.y - origin.z) / direction.z;
-    nearDistance = max(0.0, min(first, second));
-    farDistance = max(first, second);
-    return farDistance > nearDistance;
-}
-
-float CalculateCloudVisibility(int2 pixel)
-{
-    float deviceDepth = SceneDepth.Load(int3(pixel, 0));
-    bool sceneValid = Params.Layer.w > 0.5
-        ? deviceDepth > 0.001 : deviceDepth < 0.999;
-    if (!sceneValid)
-        return 1.0;
-    float2 localUV = (float2(pixel) + 0.5 - Params.Viewport.zw)
-        * Params.Viewport.xy;
-    float3 receiver = ReconstructWorld(localUV, deviceDepth);
-    float3 toLight = normalize(Params.LightDirection.xyz);
-    float nearDistance;
-    float farDistance;
-    if (!IntersectLayer(receiver, toLight, nearDistance, farDistance))
-        return 1.0;
+    float2 plane = ((float2(pixel) + 0.5) * Params.MapSize.xy - 0.5) * Params.Layer.z;
+    float3 origin = Params.AxisU.xyz * (plane.x + Params.AxisU.w)
+                  + Params.AxisV.xyz * (plane.y + Params.AxisV.w);
+    float3 toLight = Params.LightDirection.xyz;
+    // Clip the orthographic ray to the slab and bound grazing rays.
+    float nearDistance = -Params.Layer.z;
+    float farDistance = Params.Layer.z;
+    if (abs(toLight.z) > 1.0e-6)
+    {
+        float2 t = (Params.Layer.xy - origin.z) / toLight.z;
+        nearDistance = max(nearDistance, min(t.x, t.y));
+        farDistance = min(farDistance, max(t.x, t.y));
+    }
+    else if (origin.z <= Params.Layer.x || origin.z >= Params.Layer.y)
+        return float4(0.0);
+    if (farDistance <= nearDistance)
+        return float4(0.0);
     int sampleCount = clamp((int)round(Params.Density.z), 1, 8);
     float stepDistance = (farDistance - nearDistance) / (float)sampleCount;
+    // March from the light toward receivers. Positive distances point toward the light.
+    float front = nearDistance;
+    float back = farDistance;
     float opticalDepth = 0.0;
     for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex)
     {
-        float distance = nearDistance + ((float)sampleIndex + 0.5) * stepDistance;
-        opticalDepth += SampleDensity(receiver + toLight * distance) * stepDistance;
+        float end = farDistance - float(sampleIndex) * stepDistance;
+        float density = SampleDensity(origin + toLight * (end - 0.5 * stepDistance));
+        if (density > 0.0)
+        {
+            front = max(front, end);
+            back = end - stepDistance;
+            opticalDepth += density * stepDistance * Params.Density.w;
+        }
     }
-    return saturate(exp(-opticalDepth * Params.Layer.z));
+    if (opticalDepth <= 0.0)
+        return float4(0.0);
+    // Signed front in km, mean extinction per km, maximum optical depth.
+    float mean = opticalDepth * 1000.0 / max(front - back, 1.0e-5);
+    return float4(front * 0.001, min(mean, 65504.0), min(opticalDepth, 65504.0), 0.0);
 }
 
 [shader("fragment")]
-float CloudVisibilityFragmentMain(VSOutput input) : SV_Target0
+float4 CloudVisibilityFragmentMain(VSOutput input) : SV_Target0
 {
-    return CalculateCloudVisibility(int2(input.pos.xy));
+    return TraceCloudShadow(int2(input.pos.xy));
 }
 
 [shader("compute")]
@@ -115,8 +112,5 @@ void CloudVisibilityComputeMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     if (dispatchThreadId.x >= width || dispatchThreadId.y >= height)
         return;
     int2 pixel = int2(dispatchThreadId.xy);
-    int2 origin = int2(Params.Viewport.zw);
-    int2 extent = max(int2(round(rcp(Params.Viewport.xy))), int2(1));
-    bool inside = all(pixel >= origin) && all(pixel < origin + extent);
-    CloudVisibilityOutput[pixel] = inside ? CalculateCloudVisibility(pixel) : 1.0;
+    CloudVisibilityOutput[pixel] = TraceCloudShadow(pixel);
 }

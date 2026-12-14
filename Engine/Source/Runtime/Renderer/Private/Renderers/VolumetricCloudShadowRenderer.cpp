@@ -3,7 +3,6 @@
 #include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
-#include "Renderers/GBufferRendering.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/RendererRDGAllocator.h"
@@ -43,7 +42,6 @@ namespace Durin
 			RDG_SHADER_TEXTURE_SRV(BaseDensity, "Texture3D") \
 			RDG_SHADER_TEXTURE_SRV(DetailDensity, "Texture3D") \
 			RDG_SHADER_TEXTURE_SRV(WeatherTexture, "Texture2D") \
-			RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D") \
 			RDG_SHADER_SAMPLER(DensitySampler)
 
 		class FCloudShadowFragmentShader final : public FGlobalShader
@@ -87,8 +85,7 @@ namespace Durin
 			 &FCloudShadowFragmentShader::StaticType()});
 		struct alignas(16) FCloudShadowUniform
 		{
-			float InverseViewProjection[16]{};
-			float Layer[4]{};
+			FCloudShadowProjection Projection;
 			float Density[4]{};
 			float BaseFrequency[4]{};
 			float DetailFrequency[4]{};
@@ -96,30 +93,34 @@ namespace Durin
 			float DetailPhase[4]{};
 			float Weather[4]{};
 			float LightDirection[4]{};
-			float Viewport[4]{};
+			float MapSize[4]{};
 		};
-		static_assert(sizeof(FCloudShadowUniform) == 208);
+		static_assert(sizeof(FCloudShadowUniform) == 176);
 
 		constexpr FRHITextureSubresourceRange CloudShadowColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-		constexpr FRHITextureSubresourceRange CloudShadowDepthRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
 
 		auto CreateCloudShadowUniform(FRHICommandListImmediate& Commands,
-			const FVolumetricCloudShadowRenderer::FRenderInput& Input) -> FRHIUniformBufferRange
+			const FVolumetricCloudShadowRenderer::FRenderInput& Input, FCloudShadowProjection* OutProjection) -> FRHIUniformBufferRange
 		{
 			const auto* View = Input.View;
-			if (!View || !View->ViewRect.Width || !View->ViewRect.Height) return {};
-			FMatrix InverseViewProjection;
-			if (!Math::TryInverse(View->GetTranslatedWorldToClip(), InverseViewProjection, 1.0e-8))
-				return {};
+			if (!View || !Input.Width || !Input.Height) return {};
+			const auto Light = Math::Normalize(FVector3(Input.Parameters.LightDirection));
+			const auto Up = std::abs(Light.z) < 0.99 ? FVector3(0, 0, 1) : FVector3(0, 1, 0);
+			const auto U = Math::Normalize(Math::Cross(Up, Light));
+			const auto V = Math::Cross(Light, U);
+			constexpr double Span = 20'000.0;
+			const auto SnapAxis = [&](const FVector3& Axis, uint32 Resolution) {
+				const double Texel = Span / Resolution;
+				const double Center = Math::Dot(View->ViewLocation, Axis);
+				return FVector4f(FVector3f(Axis), static_cast<float>(std::round(Center / Texel) * Texel - Center));
+			};
 			FCloudShadowUniform Uniform;
-			for (uint32 Row = 0; Row < 4; ++Row)
-				for (uint32 Col = 0; Col < 4; ++Col)
-					Uniform.InverseViewProjection[Row * 4 + Col] =
-						static_cast<float>(InverseViewProjection[Col][Row]);
-			Uniform.Layer[0] = static_cast<float>(Input.Parameters.MinimumZ - View->ViewLocation.z);
-			Uniform.Layer[1] = static_cast<float>(Input.Parameters.MaximumZ - View->ViewLocation.z);
-			Uniform.Layer[2] = Input.Parameters.LightExtinction;
-			Uniform.Layer[3] = View->DepthConvention == ESceneDepthConvention::ReversedZ ? 1.0f : 0.0f;
+			Uniform.Projection.AxisU = SnapAxis(U, Input.Width);
+			Uniform.Projection.AxisV = SnapAxis(V, Input.Height);
+			Uniform.Projection.Layer = FVector4f(static_cast<float>(Input.Parameters.MinimumZ - View->ViewLocation.z),
+				static_cast<float>(Input.Parameters.MaximumZ - View->ViewLocation.z), float(Span), float(1.0 / Span));
+			if (OutProjection) *OutProjection = Uniform.Projection;
+			Uniform.Density[3] = Input.Parameters.LightExtinction;
 			Uniform.Density[0] = Input.Parameters.Coverage;
 			Uniform.Density[1] = Input.Parameters.DetailErosion;
 			Uniform.Density[2] = static_cast<float>(FVolumetricCloudShadowRenderer::ResolveSampleCount(Input.QualityTier));
@@ -135,11 +136,9 @@ namespace Durin
 			Uniform.Weather[1] = Input.Parameters.WeatherFrequency.y;
 			Uniform.Weather[2] = Phases.Weather.x;
 			Uniform.Weather[3] = Phases.Weather.y;
-			Copy3(Uniform.LightDirection, Math::Normalize(Input.Parameters.LightDirection));
-			Uniform.Viewport[0] = 1.0f / static_cast<float>(View->ViewRect.Width);
-			Uniform.Viewport[1] = 1.0f / static_cast<float>(View->ViewRect.Height);
-			Uniform.Viewport[2] = static_cast<float>(View->ViewRect.X);
-			Uniform.Viewport[3] = static_cast<float>(View->ViewRect.Y);
+			Copy3(Uniform.LightDirection, FVector3f(Light));
+			Uniform.MapSize[0] = 1.0f / static_cast<float>(Input.Width);
+			Uniform.MapSize[1] = 1.0f / static_cast<float>(Input.Height);
 			return Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 		}
 
@@ -174,18 +173,18 @@ namespace Durin
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
 		return FRHITextureCreateDesc::Create2D(
-			"VolumetricCloudVisibility", Width, Height, EPixelFormat::R8_UNORM)
+			"VolumetricCloudVisibility", Width, Height, EPixelFormat::RGBA16_FLOAT)
 			.SetFlags(ETextureCreateFlags::RenderTargetable
 				| ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy
 				| ETextureCreateFlags::CPUReadback)
-			.SetClearValue(FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f));
+			.SetClearValue(FClearValueBinding(0.f, 0.f, 0.f, 0.f));
 	}
 
 	auto FVolumetricCloudShadowRenderer::DescribeComputeTarget(
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
 		return FRHITextureCreateDesc::Create2D(
-			"VolumetricCloudVisibilityCompute", Width, Height, EPixelFormat::R8_UNORM)
+			"VolumetricCloudVisibilityCompute", Width, Height, EPixelFormat::RGBA16_FLOAT)
 			.SetFlags(ETextureCreateFlags::Storage | ETextureCreateFlags::ShaderResource
 				| ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback);
 	}
@@ -273,11 +272,7 @@ namespace Durin
 		const FSceneView* View = Input.View;
 		const double LightLengthSquared = Math::Dot(
 			Input.Parameters.LightDirection, Input.Parameters.LightDirection);
-		const bool bViewFits = View && View->ViewRect.X <= Input.Width
-			&& View->ViewRect.Y <= Input.Height
-			&& View->ViewRect.Width <= Input.Width - View->ViewRect.X
-			&& View->ViewRect.Height <= Input.Height - View->ViewRect.Y;
-		const bool bInputsValid = View && bViewFits && Input.Parameters.IsValid()
+		const bool bInputsValid = View && Input.Parameters.IsValid()
 			&& std::isfinite(LightLengthSquared) && LightLengthSquared > 1.0e-8;
 		if (!bInputsValid)
 			return {ERoute::FactorOne, ERouteReason::InvalidInputs};
@@ -319,7 +314,8 @@ namespace Durin
 	{
 		FRenderInput Draw;
 		FRouteDecision Decision;
-		FRDGTextureParameter BaseDensity, DetailDensity, Weather, Depth;
+		FRDGTextureParameter BaseDensity, DetailDensity, Weather;
+		FCloudShadowProjection* Projection = nullptr;
 		FRDGTextureRef Output = nullptr;
 		FRendererRDGAllocator* Allocator = nullptr;
 		FSceneRenderTelemetry* Telemetry = nullptr;
@@ -333,9 +329,9 @@ namespace Durin
 		const uint32 Width = Inputs.Draw.Width;
 		const uint32 Height = Inputs.Draw.Height;
 		const uint32 SampleCount = ResolveSampleCount(Inputs.Draw.QualityTier);
-		const auto Uniform = CreateCloudShadowUniform(Commands, Inputs.Draw);
+		const auto Uniform = CreateCloudShadowUniform(Commands, Inputs.Draw, Inputs.Projection);
 		const bool bComputeRoute = Decision.Route == ERoute::Compute;
-		const bool bInputsValid = Uniform.Buffer && Inputs.Draw.DensitySampler && Inputs.Depth.Texture
+		const bool bInputsValid = Uniform.Buffer && Inputs.Draw.DensitySampler
 			&& Inputs.BaseDensity.Texture && Inputs.DetailDensity.Texture && Inputs.Weather.Texture;
 		const bool bRouteReady = bComputeRoute ? State->ComputeResources.has_value()
 			: State->FragmentResources && FullscreenGeometry.GetVertexBuffer_RenderThread() && FullscreenGeometry.GetIndexBuffer_RenderThread();
@@ -344,7 +340,7 @@ namespace Durin
 			const auto Reason = !bInputsValid ? ERouteReason::InvalidInputs
 				: bComputeRoute ? ERouteReason::ComputePayloadUnavailable : ERouteReason::FragmentUnavailable;
 			if (Inputs.ImmediateResult) *Inputs.ImmediateResult = {.Reason = Reason};
-			if (Inputs.Telemetry && Inputs.Depth.Texture)
+			if (Inputs.Telemetry)
 			{
 				auto& Stats = Inputs.Telemetry->View.VolumetricCloud;
 				++Stats.VolumetricCloudShadowRouteReasons[static_cast<size_t>(Reason)];
@@ -367,7 +363,6 @@ namespace Durin
 			Parameters.BaseDensity = MakeSRV(Inputs.BaseDensity);
 			Parameters.DetailDensity = MakeSRV(Inputs.DetailDensity);
 			Parameters.WeatherTexture = MakeSRV(Inputs.Weather);
-			Parameters.SceneDepth = MakeSRV(Inputs.Depth);
 			Parameters.DensitySampler = Inputs.Draw.DensitySampler;
 			Parameters.Params = Uniform;
 		};
@@ -397,8 +392,8 @@ namespace Durin
 				auto& Stats = Telemetry->View.VolumetricCloud;
 				++Stats.VolumetricCloudShadowRouteReasons[static_cast<size_t>(Decision.Reason)];
 				Stats.VolumetricCloudShadowRetainedBytes = GetRetainedShadowBytes(*Allocator);
-				Stats.VolumetricCloudShadowActiveBytes = TargetBytes;
-				Stats.VolumetricCloudShadowSamples = Samples;
+				Stats.VolumetricCloudShadowActiveBytes += TargetBytes;
+				Stats.VolumetricCloudShadowSamples += Samples;
 
 				if (Decision.Route == ERoute::Compute)
 				{
@@ -432,9 +427,9 @@ namespace Durin
 			SetCommonParameters(Parameters.Get());
 			Parameters->RenderTargets[0] = {Output, CloudShadowColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			const auto* Params = &Parameters.Get();
-			const auto Rect = Inputs.Draw.View->ViewRect;
+			const decltype(Inputs.Draw.View->ViewRect) Rect{0, 0, Width, Height};
 			FRDGRasterPassOptions Options;
-			Options.ColorClearValues[0] = FClearValueBinding(1.f, 1.f, 1.f, 1.f);
+			Options.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
 			Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), Parameters,
 				WithTimingAndStats([Params, Rect, &Geometry = FullscreenGeometry, Draw = *State->FragmentResources](FRHICommandListImmediate& Cmd) {
 					auto* Visibility = Params->RenderTargets[0].Texture->GetRHI();
@@ -453,7 +448,7 @@ namespace Durin
 		check(IsInRenderingThread());
 		check(!Commands.IsInsideRenderPass());
 		if (!Input.bRequested) return {};
-		if (!Input.BaseDensity || !Input.DetailDensity || !Input.Weather || !Input.SceneDepth || !Input.DensitySampler)
+		if (!Input.BaseDensity || !Input.DetailDensity || !Input.Weather || !Input.DensitySampler)
 			return {.Reason = ERouteReason::InvalidInputs};
 		const auto Decision = PrepareRoute_RenderThread(Commands, Input,
 			FragmentTargets && FragmentTargets->Visibility, ComputeTargets && ComputeTargets->Visibility);
@@ -477,7 +472,6 @@ namespace Durin
 			.BaseDensity = DensityReads.BaseDensity,
 			.DetailDensity = DensityReads.DetailDensity,
 			.Weather = DensityReads.Weather,
-			.Depth = FRDGTextureParameter{Import(Input.SceneDepth, "CloudShadow.Depth"), CloudShadowDepthRange},
 			.Output = Graph.RegisterExternalTexture(Target, "CloudShadow.Visibility", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead),
 			.ImmediateResult = &Result});
 		if (Visibility) Graph.Execute(Commands);
@@ -487,28 +481,25 @@ namespace Durin
 	auto AddVolumetricCloudShadowPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		const FCloudShadowFeatureInputs& Inputs) -> FCloudShadowGraphOutput
 	{
-		if (!Inputs.Prepared) return {};
 		using FRenderer = FVolumetricCloudShadowRenderer;
-		using ERoute = FRenderer::ERoute;
-		const auto Decision = *Inputs.Prepared;
-		const auto [Width, Height] = Inputs.SceneTextures.Extent;
-		const auto* Cloud = Inputs.Record.Cloud;
-		const auto* Resolved = Inputs.Resolved;
-		if (Decision.Route == ERoute::FactorOne || !Inputs.GBuffer.Textures || !Cloud || !Resolved
-			|| !Cloud->Textures.BaseDensity
-			|| !Cloud->Textures.DetailDensity || !Resolved->DensitySampler || !Inputs.SceneTextures.Depth) return {};
-		const auto Density = DescribeCloudDensityReads(Inputs.Density, Cloud->Textures.BaseDensity, Cloud->Textures.DetailDensity, Resolved->Weather);
+		const auto& Textures = Inputs.Cloud.Textures;
+		if (Inputs.Prepared.Route == FRenderer::ERoute::FactorOne || !Textures.BaseDensity
+			|| !Textures.DetailDensity || !Inputs.Resolved.DensitySampler) return {};
+		const auto Density = DescribeCloudDensityReads(Inputs.Density, Textures.BaseDensity, Textures.DetailDensity, Inputs.Resolved.Weather);
+		FCloudShadowGraphOutput Output;
 		FRenderer::FPassInputs Pass{
-			.Draw = {.bRequested = true, .DensitySampler = Resolved->DensitySampler,
-				.Parameters = Cloud->Parameters,
-				.View = &Inputs.Record.View, .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.Record.View.Settings.VolumetricCloud.Quality),
-				.Width = Width, .Height = Height},
-			.Decision = Decision,
+			.Draw = {.bRequested = true, .DensitySampler = Inputs.Resolved.DensitySampler,
+				.Parameters = Inputs.Cloud.Parameters,
+				.View = &Inputs.View, .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality),
+				.Width = FRenderer::MapResolution, .Height = FRenderer::MapResolution},
+			.Decision = Inputs.Prepared,
 			.BaseDensity = Density.BaseDensity, .DetailDensity = Density.DetailDensity, .Weather = Density.Weather,
-			.Depth = {Inputs.SceneTextures.Depth, CloudShadowDepthRange},
+			.Projection = &Output.Projection,
 			.Allocator = &Inputs.Allocator,
 			.Telemetry = &Inputs.Telemetry};
-		return {.Visibility = Inputs.Renderer.AddShadowPass(Graph, Commands, Pass)};
+		Pass.Draw.Parameters.LightDirection = Inputs.LightDirection;
+		Output.Visibility = Inputs.Renderer.AddShadowPass(Graph, Commands, Pass);
+		return Output;
 	}
 
 	auto FVolumetricCloudShadowRenderer::ReleaseResources_RenderThread() -> void

@@ -7,6 +7,11 @@ namespace Durin
 {
 	namespace
 	{
+		auto NormalizeCloudStrength(float Value) -> float
+		{
+			return std::isfinite(Value) ? std::clamp(Value, 0.0f, 1.0f) : 1.0f;
+		}
+
 		auto NormalizeShadowBias(float Value, float Default) -> float
 		{
 			return std::isfinite(Value) ? std::clamp(Value, 0.0f, 4.0f) : Default;
@@ -23,6 +28,11 @@ namespace Durin
 		Result.RimLightIntensity = FMath::Max(0.0f, RimLightIntensity);
 		Result.ForwardShadingPriority = ForwardShadingPriority;
 		Result.bCastShadows = bCastShadows;
+		Result.bAtmosphereSunLight = bAtmosphereSunLight;
+		Result.AtmosphereSunLightIndex = std::clamp(AtmosphereSunLightIndex, 0, 1);
+		Result.bCastCloudShadows = bCastCloudShadows;
+		Result.CloudShadowStrength = NormalizeCloudStrength(CloudShadowStrength);
+		Result.CloudShadowOnSurfaceStrength = NormalizeCloudStrength(CloudShadowOnSurfaceStrength);
 		Result.ShadowBias = {
 			NormalizeShadowBias(ShadowDepthBias, 1.0f),
 			NormalizeShadowBias(ShadowSlopeBias, 1.0f),
@@ -44,6 +54,26 @@ namespace Durin
 			ForwardShadingPriority = InPriority;
 			MarkRenderStateDirty();
 		}
+	}
+
+	auto DDirectionalLightComponent::SetAtmosphereSunLight(bool bEnabled, int32 Index) -> void
+	{
+		bAtmosphereSunLight = bEnabled;
+		AtmosphereSunLightIndex = std::clamp(Index, 0, 1);
+		MarkRenderStateDirty();
+	}
+
+	auto DDirectionalLightComponent::SetCastCloudShadows(bool bEnabled) -> void
+	{
+		bCastCloudShadows = bEnabled;
+		MarkRenderStateDirty();
+	}
+
+	auto DDirectionalLightComponent::SetCloudShadowStrength(float Strength, float SurfaceStrength) -> void
+	{
+		CloudShadowStrength = NormalizeCloudStrength(Strength);
+		CloudShadowOnSurfaceStrength = NormalizeCloudStrength(SurfaceStrength);
+		MarkRenderStateDirty();
 	}
 
 	auto DDirectionalLightComponent::SetAmbientIntensity(float InIntensity) -> void

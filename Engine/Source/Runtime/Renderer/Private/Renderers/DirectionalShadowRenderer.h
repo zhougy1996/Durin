@@ -1,19 +1,12 @@
 #pragma once
 
-#include "Renderers/RendererProfilingSamples.h"
-
 #include "CoreMinimal.h"
-
-#include "RendererAPI.h"
-#include "RHIResources.h"
 
 namespace Durin
 {
 	class FRendererResourceCoordinator;
 	class FRHICommandListImmediate;
-	class FRHICommandList;
-	struct FPreparedStaticMeshView;
-	struct FInstanceCullingDrawParams;
+	struct FViewInfo;
 	class FStaticMeshRenderer;
 	class FStaticMeshSectionResourceContext;
 	class FScene;
@@ -21,7 +14,7 @@ namespace Durin
 	struct FResolvedDirectionalShadow;
 	struct FViewRenderTelemetry;
 
-	// Owns the fixed shadow target, exact views/sampler, failure slot, and pass.
+	// Each active shadow light needs a distinct depth array until lighting has consumed it.
 	class FDirectionalShadowRenderer final
 	{
 	public:
@@ -29,19 +22,17 @@ namespace Durin
 			FRendererResourceCoordinator& InCoordinator);
 		~FDirectionalShadowRenderer();
 
-		// Returns whether all requested caster resources are complete. bEnabled permits drawing ready casters.
+		// Returns whether all requested caster resources are complete. The resolved target permits drawing ready casters.
 		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
-			FStaticMeshRenderer& StaticMeshes, const FPreparedDirectionalShadow& Shadow,
+			FStaticMeshRenderer& StaticMeshes, size_t LightIndex, const FPreparedDirectionalShadow& Shadow,
 			FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
 			FStaticMeshSectionResourceContext& ResourceContext, bool bPrepareOnly) -> bool;
-		auto GetViewCache_RenderThread() const -> std::shared_ptr<FRHITextureViewCache>;
-		auto GetTexture_RenderThread() const -> FRHITexture*;
-		auto GetSampler_RenderThread() const -> FRHISampler*;
+		auto Trim_RenderThread(std::span<const FViewInfo> Views) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
-		struct FState;
+		struct FSlot;
 		FRendererResourceCoordinator& Coordinator;
-		std::unique_ptr<FState> State;
+		std::vector<FSlot> Slots;
 	};
 }

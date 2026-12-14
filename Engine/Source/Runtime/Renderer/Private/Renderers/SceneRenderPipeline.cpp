@@ -87,18 +87,18 @@ namespace Durin
 		}
 		if (!Preparation) return Preparation.error();
 		ViewInfo.Logical.PreparedView = std::move(*Preparation);
-		const FSceneRenderPlan& PreparedView = *ViewInfo.Logical.PreparedView;
+		FSceneRenderPlan& PreparedView = *ViewInfo.Logical.PreparedView;
 		ViewInfo.PipelineState = BuildPerViewPipelineState(ViewInfo);
 		const auto& Settings = PreparedView.PreparationConfig.Settings;
 		if ((!FamilyPipelineState.UsesDeferredSceneColor() && !Settings.bForward)
 			|| (ViewInfo.PipelineState.bNeedsGBuffer && !Settings.bHybrid))
 			return ERenderViewResult::RendererResourcesUnavailable;
-		if (PreparedView.DirectionalShadow)
-		{
-			ViewInfo.Resolved.Scene.DirectionalShadow.emplace();
-			for (uint32 Cascade = 0; Cascade < PreparedView.DirectionalShadow->View.CascadeCount; ++Cascade)
-				FinishShadowCascade(ViewInfo, Cascade);
-		}
+		ViewInfo.Resolved.Scene.DirectionalShadows.resize(PreparedView.DirectionalShadows.size());
+		size_t WorkIndex = 0;
+		for (auto& Shadow : PreparedView.DirectionalShadows)
+			for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
+				FinishShadowCascade(ViewInfo, Shadow, Cascade, WorkIndex++);
+		check(WorkIndex == ViewInfo.Logical.PendingShadowCascades.size());
 		return ERenderViewResult::Success;
 	}
 
@@ -130,15 +130,20 @@ namespace Durin
 		if (!RendererPrivate::SetupMeshDrawCommands(CommandList, ViewPlan.Receiver.StaticMeshes,
 			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph))
 			return ERenderViewResult::RendererResourcesUnavailable;
-		if (ViewInfo.Resolved.Scene.DirectionalShadow && ViewInfo.Resolved.Scene.DirectionalShadow->bEnabled)
-			for (uint32 Cascade = 0; Cascade < ViewPlan.DirectionalShadow->View.CascadeCount; ++Cascade)
+		for (size_t I = 0; I < ViewPlan.DirectionalShadows.size(); ++I)
+		{
+			auto& Shadow = ViewPlan.DirectionalShadows[I];
+			auto& Resolved = ViewInfo.Resolved.Scene.DirectionalShadows[I];
+			if (!Resolved.IsEnabled()) continue;
+			for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
 			{
-				Telemetry.View.DirectionalShadow.ShadowCascades[Cascade].WithheldPrimitives = AdmitStaticMeshDraws(
-					ViewPlan.DirectionalShadow->StaticMeshes[Cascade], ViewInfo.Resolved.Scene.DirectionalShadow->StaticMeshes[Cascade]);
-				if (!RendererPrivate::SetupMeshDrawCommands(CommandList,
-					ViewPlan.DirectionalShadow->StaticMeshes[Cascade], ViewInfo.Resolved.Scene.DirectionalShadow->StaticMeshes[Cascade], Options.bEnableDynamicInstancing, &Graph))
+				auto& Meshes = Shadow.StaticMeshes[Cascade];
+				auto& Draws = Resolved.StaticMeshes[Cascade];
+				Telemetry.View.DirectionalShadow.ShadowCascades[Cascade].WithheldPrimitives += AdmitStaticMeshDraws(Meshes, Draws);
+				if (!RendererPrivate::SetupMeshDrawCommands(CommandList, Meshes, Draws, Options.bEnableDynamicInstancing, &Graph))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
+		}
 		return ERenderViewResult::Success;
 	}
 
@@ -210,6 +215,7 @@ namespace Durin
 			if (Collected != ERenderViewResult::Success) break;
 			++Count;
 		}
+		SharedResources.DirectionalShadowRenderer.Trim_RenderThread(std::span(Views).first(Count));
 		FInstanceCullingResources CullingResources;
 		for (auto& View : std::span(Views).first(Count))
 		{
@@ -253,6 +259,7 @@ namespace Durin
 				Prep.CollectionResult = CollectViewGPUScene(View);
 			if (Prep.CollectionResult != ERenderViewResult::Success) break;
 		}
+		SharedResources.DirectionalShadowRenderer.Trim_RenderThread(Views);
 		// World ticks already service their scene at frame start. Direct draws service
 		// it once for the family before any view resolves its environment binding.
 		if (Preparations.front().CollectionResult == ERenderViewResult::Success
@@ -468,7 +475,7 @@ namespace Durin
 			ResolvedSceneResources.VolumetricCloudPasses = PrepareVolumetricCloudResources_RenderThread(CommandList,
 				{.View = ViewInfo,
 				 .Cloud = PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr,
-				 .bHasMainDirectionalLight = ViewInfo.GetMainDirectionalLight() != nullptr,
+				 .bHasCloudShadowLight = std::ranges::any_of(ViewInfo.AtmosphereLights, FViewInfo::CastsCloudShadow),
 				 .Resolved = ResolvedSceneResources.VolumetricCloud ? &*ResolvedSceneResources.VolumetricCloud : nullptr,
 				 .bAllowCompute = Family.Options.bAllowVolumetricCloudCompute,
 				 .OutputExtent = OutputExtent, .bProductionDeferred = bWantsProductionDeferred},

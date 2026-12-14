@@ -3042,6 +3042,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLights
 				FSceneViewInitOptions View(Family);
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+				View.Settings.DirectionalShadow.Resolution = Eye == 0 ? 256u : 512u;
 				View.ViewLightingChannelMask = Eye == 0 ? 1 : RightMask;
 				View.UnconstrainedViewRect = {Eye * 64, 0, 64, 64};
 				View.ViewLocation = {1.5 * Eye, 0, 0};
@@ -3066,6 +3067,18 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLights
 						return Field.PassDeclarationIndex == Pass.DeclarationIndex && Field.ShaderBindingName == Name;
 					});
 				};
+				if (bLight)
+				{
+					const auto Binding = std::ranges::find_if(Result.GraphCapture->Parameters, [&](const auto& Field) {
+						return Field.PassDeclarationIndex == Pass.DeclarationIndex && Field.ShaderBindingName == "DirectionalShadowTexture";
+					});
+					ASSERT_NE(Binding, Result.GraphCapture->Parameters.end());
+					const auto Depth = std::ranges::find(Result.GraphCapture->Resources, Binding->ResourceId, &FRDGResourceCapture::ResourceId);
+					ASSERT_NE(Depth, Result.GraphCapture->Resources.end());
+					const int32 Size = Pass.Name.starts_with("View[0]/") ? 256 : 512;
+					EXPECT_EQ(Depth->TextureExtent, (FIntPoint{Size, Size})) << Pass.Name;
+					EXPECT_EQ(Depth->TextureArraySize, 1u);
+				}
 				EXPECT_FALSE(HasBinding("DirectionalLights")) << Pass.Name;
 				for (const auto Name : {"DirectionalShadowTexture", "ContactVisibility", "VolumetricCloudVisibility"})
 					EXPECT_EQ(HasBinding(Name), bLight) << Pass.Name << " " << Name;

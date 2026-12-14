@@ -273,10 +273,11 @@ namespace Durin
 		EXPECT_EQ(FShadow::ResolveSampleCount(ETier::High), 6u);
 		EXPECT_EQ(FShadow::ResolveSampleCount(ETier::Epic), 8u);
 		EXPECT_EQ(FShadow::ResolveSampleCount(ETier::Reference), 8u);
-		EXPECT_EQ(FShadow::CalculateTargetBytes(3840, 2160), 8'294'400u);
-		EXPECT_EQ(FShadow::CalculateGroupCount(3840), 480u);
-		EXPECT_EQ(FShadow::CalculateGroupCount(2160), 270u);
-		EXPECT_LT(FShadow::CalculateTargetBytes(3840, 2160), FShadow::MaximumRetainedBytesPerRoute);
+		constexpr uint32 Size = FShadow::MapResolution;
+		EXPECT_EQ(Size, 512u);
+		EXPECT_EQ(FShadow::CalculateTargetBytes(Size, Size), 2u * 1024u * 1024u);
+		EXPECT_EQ(FShadow::CalculateGroupCount(Size), 64u);
+		EXPECT_LT(FShadow::CalculateTargetBytes(Size, Size), FShadow::MaximumRetainedBytesPerRoute);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudHeightSlabCoversCameraRegimes)
@@ -510,7 +511,7 @@ namespace Durin
 		EXPECT_EQ(Color.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
 		EXPECT_EQ(Color.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
 		EXPECT_EQ(sizeof(DeferredLighting::FDeferredLightingUniform), 16u);
-		EXPECT_EQ(sizeof(DeferredLighting::FDirectionalLightUniform), 48u);
+		EXPECT_EQ(sizeof(DeferredLighting::FDirectionalLightUniform), 96u);
 		EXPECT_EQ(DeferredLighting::BytesPerPixel, 8u);
 		EXPECT_EQ(DeferredLighting::CalculateTargetBytes(1920, 1080), 16'588'800u);
 		EXPECT_EQ(DeferredLighting::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());

@@ -308,7 +308,7 @@ namespace Durin
 				auto ShadowComputeTargets =
 					Tests::FRendererFeatureTargetFixture::CreateCloudShadowCompute(64, 32);
 				FVolumetricCloudShadowRenderer::FRenderInput ShadowInput{
-					.bRequested = true, .BaseDensity = Base, .DetailDensity = Detail, .Weather = Weather, .SceneDepth = Depth, .DensitySampler = Sampler, .Parameters = Input.Parameters, .View = &View, .QualityTier = FVolumetricCloudRenderer::EQualityTier::High, .Width = 64, .Height = 32
+					.bRequested = true, .BaseDensity = Base, .DetailDensity = Detail, .Weather = Weather, .DensitySampler = Sampler, .Parameters = Input.Parameters, .View = &View, .QualityTier = FVolumetricCloudRenderer::EQualityTier::High, .Width = 64, .Height = 32
 				};
 				const auto FragmentShadow = CloudShadows.Render_RenderThread(
 					CommandList, &*ShadowFragmentTargets, nullptr, ShadowInput
@@ -318,7 +318,7 @@ namespace Durin
 								 && FragmentShadow.Route
 										== FVolumetricCloudShadowRenderer::ERoute::Fragment;
 				(*Results)[29] = FragmentShadow.SampleCount == 6
-								 && FragmentShadow.TargetBytes == 64u * 32u;
+								 && FragmentShadow.TargetBytes == 64u * 32u * 8u;
 				Durin::FByteBuffer FragmentShadowPixels;
 				const bool bFragmentShadowRead = GDynamicRHI->RHIReadTexture2D(
 					CommandList, FragmentShadow.Visibility, 0, 0, FragmentShadowPixels
@@ -333,44 +333,39 @@ namespace Durin
 										== FVolumetricCloudShadowRenderer::ERoute::Compute;
 				(*Results)[31] = ShadowFragmentTargets && ShadowComputeTargets
 					&& FVolumetricCloudShadowRenderer::CalculateTargetBytes(64, 32)
-						== 64u * 32u;
+						== 64u * 32u * 8u;
 				Durin::FByteBuffer ComputeShadowPixels;
 				const bool bComputeShadowRead = GDynamicRHI->RHIReadTexture2D(
 					CommandList, ComputeShadow.Visibility, 0, 0, ComputeShadowPixels
 				);
 				bool bShadowParity = bFragmentShadowRead && bComputeShadowRead
-					&& FragmentShadowPixels.size() == size_t(ShadowInput.Width) * ShadowInput.Height
+					&& FragmentShadowPixels.size() == size_t(ShadowInput.Width) * ShadowInput.Height * 8u
 					&& ComputeShadowPixels.size() == FragmentShadowPixels.size();
 				bool bHasOcclusion = false;
-				for (uint32 Y = 0; bShadowParity && Y < ShadowInput.Height; ++Y)
+				for (size_t Offset = 0; bShadowParity && Offset < ComputeShadowPixels.size(); Offset += 8)
 				{
-					for (uint32 X = 0; bShadowParity && X < ShadowInput.Width; ++X)
+					for (size_t Channel = 0; Channel < 3; ++Channel)
 					{
-						const size_t Index = size_t(Y) * ShadowInput.Width + X;
-						const auto& Rect = View.ViewRect;
-						if (X < Rect.X || X >= Rect.X + Rect.Width || Y < Rect.Y || Y >= Rect.Y + Rect.Height)
-						{
-							bShadowParity = FragmentShadowPixels[Index] == std::byte{255};
-							continue;
-						}
-						bShadowParity = std::abs(std::to_integer<int>(FragmentShadowPixels[Index])
-							- std::to_integer<int>(ComputeShadowPixels[Index])) <= 1;
-						bHasOcclusion |= ComputeShadowPixels[Index] < std::byte{255};
+						const float A = DecodeHalf(FragmentShadowPixels.data() + Offset + 2 * Channel);
+						const float B = DecodeHalf(ComputeShadowPixels.data() + Offset + 2 * Channel);
+						bShadowParity &= std::abs(A - B) <= std::max(1.0f, std::abs(A)) / 512.0f;
 					}
+					bHasOcclusion |= DecodeHalf(ComputeShadowPixels.data() + Offset + 4) > 0.0f;
 				}
 				(*Results)[34] = bShadowParity && bHasOcclusion;
-				// Invalid uniform after route preparation must publish neither target.
+				// Light-space generation is independent of the camera projection and viewport.
 				auto SingularView = View;
 				SingularView.ProjectionMatrix = FMatrix(0.0);
+				SingularView.ViewRect = {};
 				auto SingularInput = ShadowInput;
 				SingularInput.View = &SingularView;
 				for (const bool UseCompute : {false, true})
 				{
-					const auto Failed = CloudShadows.Render_RenderThread(CommandList, &*ShadowFragmentTargets,
+					const auto Independent = CloudShadows.Render_RenderThread(CommandList, &*ShadowFragmentTargets,
 						UseCompute ? &*ShadowComputeTargets : nullptr, SingularInput);
-					EXPECT_EQ(Failed.Visibility, nullptr);
-					EXPECT_EQ(Failed.Route, FVolumetricCloudShadowRenderer::ERoute::FactorOne);
-					EXPECT_EQ(Failed.Reason, FVolumetricCloudShadowRenderer::ERouteReason::InvalidInputs);
+					Durin::FByteBuffer Pixels;
+					EXPECT_TRUE(Independent.Visibility && GDynamicRHI->RHIReadTexture2D(CommandList, Independent.Visibility, 0, 0, Pixels));
+					EXPECT_EQ(Pixels, UseCompute ? ComputeShadowPixels : FragmentShadowPixels);
 				}
 				ShadowInput.Parameters.LightDirection = FVector3f(0.0f);
 				const auto InvalidShadow = CloudShadows.Render_RenderThread(
@@ -488,15 +483,13 @@ namespace Durin
 					&& DebugPixels.size() >= Center + 8u
 					&& DecodeHalf(DebugPixels.data() + Center + 2u) > 0.8f;
 				DebugPixels.clear();
-				const size_t ShadowCenter = 15u * 64u + 32u;
+				const size_t ShadowCenter = (15u * 64u + 32u) * 8u + 4u;
 				(*Results)[38] = ReadDebug(EVolumetricCloudDebugMode::ShadowVisibility,
 					ComputeShadow.Visibility, false, false, DebugPixels)
 					&& DebugPixels.size() >= Center + 8u
-					&& ComputeShadowPixels.size() > ShadowCenter
+					&& ComputeShadowPixels.size() >= ShadowCenter + 2u
 					&& std::abs(DecodeHalf(DebugPixels.data() + Center)
-						- static_cast<float>(std::to_integer<uint8>(
-							ComputeShadowPixels[ShadowCenter])) / 255.0f)
-						<= 2.0f / 255.0f;
+						- std::exp(-DecodeHalf(ComputeShadowPixels.data() + ShadowCenter))) <= 2.0f / 1024.0f;
 				View.Settings.VolumetricCloud.DebugMode = EVolumetricCloudDebugMode::Lit;
 
 				std::vector<uint16> EdgeCloud(32u * 16u * 4u, 0u);

@@ -67,14 +67,15 @@ namespace Durin
 				PrecacheCloudPipeline(Initializer);
 			Initializers.clear();
 		};
-		if (Inputs.bHasMainDirectionalLight)
+		if (Inputs.bHasCloudShadowLight)
 		{
 			// Keep a requested shadow's factor-one result when its inputs are unresolved.
 			Prepared.Shadow.emplace();
 			if (Inputs.Resolved)
 				*Prepared.Shadow = ShadowRenderer.PrepareRoute_RenderThread(Commands,
 					{.bRequested = true, .Parameters = Cloud.Parameters, .View = &View,
-						.Width = Width, .Height = Height}, true, bAllowCompute, RouteInitializers);
+						.Width = FVolumetricCloudShadowRenderer::MapResolution,
+						.Height = FVolumetricCloudShadowRenderer::MapResolution}, true, bAllowCompute, RouteInitializers);
 			PrecacheRoutePipelines();
 		}
 

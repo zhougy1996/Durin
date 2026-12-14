@@ -132,6 +132,8 @@ namespace Durin
 	{
 		VisibleDirectionalLights.clear();
 		MainDirectionalLight = nullptr;
+		AtmosphereLights.fill(nullptr);
+		std::array<double, 2> Luminance{};
 		std::pair<int32, double> SelectedRank{};
 		for (const auto& Entry : Lights.GetDirectionalLights())
 		{
@@ -146,6 +148,16 @@ namespace Durin
 				SelectedRank = Rank;
 			}
 			VisibleDirectionalLights.push_back(&Light);
+			const auto Slot = static_cast<size_t>(Data.AtmosphereSunLightIndex);
+			if (Data.bAtmosphereSunLight && Slot < AtmosphereLights.size())
+			{
+				const double Brightness = Math::Dot(FVector3(Data.Color), FVector3(0.2126, 0.7152, 0.0722)) * Data.Intensity;
+				if (!AtmosphereLights[Slot] || Brightness > Luminance[Slot])
+				{
+					AtmosphereLights[Slot] = &Light;
+					Luminance[Slot] = Brightness;
+				}
+			}
 		}
 	}
 

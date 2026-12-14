@@ -11,7 +11,7 @@ namespace Durin
 	class FRHICommandListImmediate;
 
 	void SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
-		FRendererResources& Resources, FRDGTextureRef DirectionalShadow, bool bDeferredSceneColor);
+		FRendererResources& Resources, bool bDeferredSceneColor);
 
 	struct FBasePassUniformParameters
 	{

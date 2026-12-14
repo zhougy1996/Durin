@@ -16,7 +16,6 @@ namespace Durin
 	struct FPreparedContactShadow;
 	struct FGBufferGraphOutput;
 	struct FPreparedDirectionalShadow;
-	struct FResolvedSceneResources;
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
 
@@ -98,8 +97,8 @@ namespace Durin
 	struct FContactShadowFeatureInputs final
 	{
 		const FSceneView& View;
-		const FPreparedDirectionalShadow* Shadow;
-		FResolvedSceneResources& Resolved;
+		const FPreparedDirectionalShadow& Shadow;
+		const std::shared_ptr<const FPreparedContactShadow>& Prepared;
 		FSceneRenderTelemetry& Telemetry;
 		FRendererRDGAllocator& Allocator;
 		FFullscreenGeometryResources& FullscreenGeometry;

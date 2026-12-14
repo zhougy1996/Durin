@@ -61,7 +61,8 @@ namespace Durin
 	{
 		const auto& Resources = View.GraphResources;
 		const auto& Sky = Resources.Environment;
-		const auto& Shadow = Resources.Shadow;
+		const auto& Main = Resources.GetDirectionalVisibility(View.GetMainDirectionalLight());
+		const auto& Shadow = Main.HasShadow() ? Main.Shadow : Resources.FallbackShadow;
 		return Graph.CreateUniformBuffer(FBasePassUniformParameters{
 			.Lighting = View.Resolved.Scene.Lighting,
 			.LocalLights = Resources.LocalLights,
@@ -74,7 +75,7 @@ namespace Durin
 	}
 
 	void SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
-		FRendererResources& Resources, FRDGTextureRef DirectionalShadow, bool bDeferredSceneColor)
+		FRendererResources& Resources, bool bDeferredSceneColor)
 	{
 		using RendererPrivate::EMeshPipelinePass;
 		const auto& Scene = View.Resolved.Scene;
@@ -91,8 +92,7 @@ namespace Durin
 		Shared.Environment = CreateDeferredEnvironmentParameters(Graph,
 			ImportSceneEnvironment(Graph, Meshes.Environment.get(), Resources.DefaultTextures));
 		// Mesh and fullscreen shaders use different fallback samplers for the same shadow SRV.
-		Shared.Shadow = CreateDeferredShadowParameters(Graph, DirectionalShadow, Shared.DefaultShadowArray,
-			Resources.DirectionalShadowRenderer.GetSampler_RenderThread(), nullptr);
+		Shared.FallbackShadow = CreateDeferredShadowParameters(Graph, Shared.DefaultShadowArray, nullptr);
 		if (bMeshLighting)
 			Shared.BasePassUniformBuffer = CreateBasePassUniformBuffer(Graph, View, Resources.SurfaceMaterials.GetFallbackSampler_RenderThread());
 		if (bFullscreenLighting)

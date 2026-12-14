@@ -40,7 +40,7 @@ namespace Durin
 	{
 		const FSceneView& View;
 		const FPreparedVolumetricCloud* Cloud = nullptr;
-		bool bHasMainDirectionalLight = false;
+		bool bHasCloudShadowLight = false;
 		const FResolvedVolumetricCloud* Resolved = nullptr;
 		bool bAllowCompute = true;
 		FSceneTextureExtent OutputExtent;
@@ -50,12 +50,6 @@ namespace Durin
 	RENDERER_API auto PrepareVolumetricCloudResources_RenderThread(FRHICommandListImmediate& Commands,
 		const FVolumetricCloudPreparationInputs& Inputs, FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer,
 		FVolumetricCloudShadowRenderer& ShadowRenderer) -> FPreparedVolumetricCloudPasses;
-
-	struct FVolumetricCloudShadowRecordInputs final
-	{
-		const FSceneView& View;
-		const FPreparedVolumetricCloud* Cloud = nullptr;
-	};
 
 	template<typename Owner, typename Member>
 	constexpr auto MakeCloudTextureAccessMetadata(const char* Name, uint32 Offset)
@@ -102,7 +96,7 @@ namespace Durin
 
 	struct FCloudShadowGraphOutput final
 	{
-		// A scheduled shadow is valid when its receiver GBuffer completes.
+		FCloudShadowProjection Projection{};
 		FRDGTextureRef Visibility = nullptr;
 	};
 
@@ -126,15 +120,15 @@ namespace Durin
 
 	struct FCloudShadowFeatureInputs final
 	{
-		FVolumetricCloudShadowRecordInputs Record;
-		const FGBufferGraphOutput& GBuffer;
+		const FSceneView& View;
+		const FPreparedVolumetricCloud& Cloud;
+		FVector3f LightDirection;
 		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudShadowRenderer& Renderer;
-		const FResolvedVolumetricCloud* Resolved = nullptr;
+		const FResolvedVolumetricCloud& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		const FSceneTextures& SceneTextures;
 		FCloudDensityInputs Density;
-		const std::optional<FVolumetricCloudShadowRenderer::FRouteDecision>& Prepared;
+		FVolumetricCloudShadowRenderer::FRouteDecision Prepared;
 	};
 
 	struct FVolumetricCloudPassInputs final
@@ -151,7 +145,7 @@ namespace Durin
 		FCloudDensityInputs Density;
 		const std::optional<FPreparedCloudSpatial>& Prepared;
 		const FSceneColorGraphOutput& BaseScene;
-		const FCloudShadowGraphOutput& CloudShadow;
+		FRDGTextureRef DebugShadowMap = nullptr;
 		FSceneTextureExtent Extent;
 	};
 
