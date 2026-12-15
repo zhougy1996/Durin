@@ -21,6 +21,8 @@ namespace Durin
 	class FSourceReferenceIndex
 	{
 	public:
+		// GameThread lifecycle boundary before asset services or DurinEd retire.
+		static DURINED_API auto Drain() -> void;
 		DURINED_API auto RequestRefresh(size_t MaximumPackageInspections = 4096) -> void;
 		DURINED_API auto Refresh(size_t MaximumPackageInspections = 4096) -> void;
 		DURINED_API auto Invalidate() -> void;

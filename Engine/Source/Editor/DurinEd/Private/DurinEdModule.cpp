@@ -1,4 +1,6 @@
 #include "Modules/ModuleManager.h"
+#include "Misc/CoreDelegates.h"
+#include "Source/SourceReferenceIndex.h"
 #include "Preview/TexturePreview.h"
 #include "Editor/EditorEngine.h"
 #include "DObject/ObjectLifecycle.h"
@@ -27,17 +29,21 @@ namespace Durin
 				.Type = DEditorToolSubsystem::StaticClass(), .Provider = FModuleStartup::GetModuleName()});
 			AssetEditors = std::make_unique<FEditorSubsystemRegistration>(FSubsystemDescriptor{
 				.Type = DAssetEditorSubsystem::StaticClass(), .Provider = FModuleStartup::GetModuleName()});
+			PreExitHandle = FCoreDelegates::OnPreExit.AddStatic(&FSourceReferenceIndex::Drain);
 		}
 		auto CanShutdownModule() const -> bool override
 		{ return !IsGarbageCollecting() && (!GEditor || (!GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating())); }
 		auto ShutdownModule() -> void override
 		{
+			FCoreDelegates::OnPreExit.Remove(PreExitHandle);
 			if (GEditor) GEditor->RemoveEditorSubsystems(Provider);
+			FSourceReferenceIndex::Drain();
 			Placement.reset();
 			AssetEditors.reset(); Tools.reset(); Notifications.reset(); Actors.reset();
 			FTexturePreview::ReleaseSharedResources();
 		}
 	private:
+		FDelegateHandle PreExitHandle;
 		FName Provider;
 		std::unique_ptr<FEditorSubsystemRegistration> Placement;
 		std::unique_ptr<FEditorSubsystemRegistration> Actors;

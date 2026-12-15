@@ -1,6 +1,7 @@
 #include "DObject/PackageFormat.h"
 #include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
+#include "Tasks/Task.h"
 #include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
 #include "TextureTestSupport.h"
@@ -203,4 +204,53 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 	EXPECT_TRUE(AsyncReload->HasPlatformData());
 	EXPECT_FALSE(Durin::IsGameThreadAcceptingTasks());
 	ASSERT_TRUE(Durin::UnloadPackage(Texture2DPath));
+}
+
+TEST(FTextureCookedBaseStateTests, AssetShutdownRetiresDecodesAndPublicationsWithoutPumpingUnrelatedWork)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	struct FRestoreTasks
+	{
+		std::optional<FTaskSchedulerConfig> Config = GetTaskSchedulerConfig();
+		bool bGame = IsGameThreadAcceptingTasks();
+		~FRestoreTasks()
+		{
+			ShutdownTaskSystem();
+			if (Config) EXPECT_TRUE(InitializeTaskScheduler(*Config));
+			if (bGame) EXPECT_TRUE(InitializeGameThreadTaskExecutor());
+		}
+	} Restore;
+	ShutdownTaskSystem();
+	ASSERT_TRUE(InitializeTaskScheduler(2));
+	Testing::FScopedAssetRuntimeForTests Runtime;
+	ASSERT_TRUE(Runtime.RestartCooked(CopyFixtureTree("CookedPackages")));
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/Texture2D", Path));
+	ASSERT_TRUE(AdmitAssetPackageToCatalog(Path));
+	auto* Loaded = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Path), EObjectLoadFlags::NoWarn);
+	ASSERT_TRUE(Loaded);
+	TStrongObjectPtr<DTexture2D> Offline(NewObject<DTexture2D>(GetTransientPackage(), FName{}));
+	const_cast<FBulkData&>(Offline->GetCookedPlatformData()) = Loaded->GetCookedPlatformData();
+	Offline->PostLoad();
+	ASSERT_FALSE(Offline->IsAsyncCacheComplete());
+
+	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+	TStrongObjectPtr<DTexture2D> Automatic(NewObject<DTexture2D>(GetTransientPackage(), FName{}));
+	const_cast<FBulkData&>(Automatic->GetCookedPlatformData()) = Loaded->GetCookedPlatformData();
+	Automatic->PostLoad();
+	ASSERT_FALSE(Automatic->IsAsyncCacheComplete());
+	auto Unrelated = Tasks::Launch("Unrelated game callback", [] {}, Tasks::ETaskPriority::Default,
+		Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+	ShutdownAssetRuntime();
+	EXPECT_FALSE(Unrelated.IsCompleted());
+	EXPECT_TRUE(Offline->IsAsyncCacheComplete());
+	EXPECT_TRUE(Automatic->IsAsyncCacheComplete());
+	EXPECT_EQ(1u, GetTaskExecutorDiagnostics(Tasks::ETaskThread::GameThread).CurrentNodes);
+	ProcessThreadUntilIdle();
+	EXPECT_TRUE(Unrelated.IsCompleted());
+	EXPECT_FALSE(Automatic->HasPlatformData());
+	EXPECT_FALSE(Offline->HasPlatformData());
 }

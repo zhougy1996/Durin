@@ -893,6 +893,17 @@ namespace Durin
 		return bInUse ? Error(Durin::AssetLoadErrors::InUse, "Packages remain referenced or have unsaved state.") : std::expected<void, Durin::UnifiedError::FError>{};
 	}
 
+	auto FAssetRuntimeState::TrackCookedTextureLoad(const std::shared_ptr<FPackageResourceRequest>& Request,
+		Tasks::FTask Completion, std::function<void()> Cancel) -> void
+	{
+		CheckGameThread();
+		check(IsAcceptingRequests());
+		// Without a Game queue the owner may still need to publish a completed decode.
+		if (CookedTextureLoads.size() == CookedTextureLoads.capacity())
+			std::erase_if(CookedTextureLoads, [](const auto& Load) { return Load.Request.expired() && Load.Completion.IsCompleted(); });
+		CookedTextureLoads.push_back({Request, std::move(Completion), std::move(Cancel)});
+	}
+
 	auto FAssetRuntimeState::Shutdown() -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
@@ -903,6 +914,11 @@ namespace Durin
 			return;
 		}
 		StopAcceptingRequests();
+		for (auto& Load : CookedTextureLoads) Load.Cancel();
+		// Timed waits claim only the target dependency chain, never unrelated Game work.
+		for (auto& Load : CookedTextureLoads)
+			Load.Completion.Wait(std::numeric_limits<double>::infinity());
+		CookedTextureLoads.clear();
 		CancelAsyncLoading();
 		PackageSavePrivate::SetAsyncSaveAdmission(false);
 		std::optional<UnifiedError::FError> DrainError;

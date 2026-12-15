@@ -5,6 +5,7 @@
 #include "EngineAPI.h"
 #include "Asset/PackageResourceError.h"
 #include "Asset/PackageBulkData.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
@@ -36,6 +37,8 @@ namespace Durin
 		ENGINE_API auto Wait(std::optional<double> TimeoutSeconds = std::nullopt) const -> bool;
 		// Wait for completion and retrieve the shared read result.
 		ENGINE_API auto GetResult() const -> FPackageResourceReadResult;
+		// Completion dependency for Transform requests. Plain reads have no worker task.
+		ENGINE_API auto GetTransformTask() const -> Tasks::FTask;
 
 		ENGINE_API static auto Completed(FPackageResourceReadResult Result)
 			-> FPackageResourceRequest;

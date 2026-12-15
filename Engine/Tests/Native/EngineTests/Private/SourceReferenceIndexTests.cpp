@@ -1,4 +1,6 @@
 #include "Source/SourceReferenceIndex.h"
+#include "CoreGlobals.h"
+#include "Templates/GuardValue.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureTestSupport.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
@@ -110,6 +112,24 @@ TEST(FSourceReferenceIndexTests, PublishesOneSharedAsynchronousSnapshot)
 	EXPECT_TRUE(Second.IsCurrent());
 	EXPECT_EQ(Second.GetRegistryRevision(), First.GetRegistryRevision());
 	EXPECT_EQ(Second.GetInspectedPackageCount(), First.GetInspectedPackageCount());
+}
+
+TEST(FSourceReferenceIndexTests, ExitDrainsSharedBuildAndRejectsFurtherRefreshes)
+{
+	InitializeDObjectSystem();
+	Durin::FSourceReferenceIndex Index;
+	Index.Invalidate();
+	Index.RequestRefresh();
+	ASSERT_TRUE(Index.IsBuilding());
+	Durin::TGuardValue Exit(Durin::GIsRequestingExit, true);
+	Durin::FSourceReferenceIndex::Drain();
+	EXPECT_FALSE(Index.IsBuilding());
+	Durin::FSourceReferenceIndex Late;
+	Late.RequestRefresh();
+	Late.Refresh();
+	EXPECT_FALSE(Late.IsBuilding());
+	EXPECT_FALSE(Late.IsCurrent());
+	EXPECT_EQ(0u, Late.GetRegistryRevision());
 }
 
 #include "TextureAssetTestEnvironment.h"

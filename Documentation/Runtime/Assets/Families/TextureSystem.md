@@ -152,9 +152,15 @@ persistence failure does not discard valid in-memory platform data.
 Both warm DDC reads and cold builds return from authored Texture2D/TextureCube
 `PostLoad` in a pending CPU readiness phase. Thumbnails poll
 `IsAsyncCacheComplete()` before inspecting platform data. Cook and reload use
-`FinishCachePlatformData()` explicitly. Cooked PostLoad starts asynchronous
-range reads and decode when the owner executor is available, then applies and
-uploads through the resource owner. Getters remain nonblocking; see
+`FinishCachePlatformData()` explicitly.
+
+For asynchronous cooked loads, the Game thread publishes the result after
+the range read and decode task completes. Without a Game queue, the owner
+calls `FinishCachePlatformData()` to publish it. The asset runtime tracks
+the last task in each chain even if the texture drops the request during
+destruction or invalidation. Shutdown detaches pending publications, cancels
+the reads and waits for those chains before retiring packages. It leaves
+unrelated Game callbacks queued. Getters remain nonblocking. See
 [load preparation](../../Rendering/Pipeline/LoadPreparation.md#object-and-program-readiness).
 Save and cook can only observe committed asset
 state; the Texture Editor requires an explicit Wait for Build or Cancel Build

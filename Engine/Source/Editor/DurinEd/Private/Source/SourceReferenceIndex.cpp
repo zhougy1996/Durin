@@ -1,5 +1,7 @@
 #include "Tasks/Task.h"
 #include "Source/SourceReferenceIndex.h"
+#include "CoreGlobals.h"
+#include "Threading/RunnableThread.h"
 
 #include "Asset/Asset.h"
 #include "Asset/AssetImportData.h"
@@ -28,17 +30,10 @@ namespace Durin
 	{
 		struct FSourceReferenceService
 		{
-			~FSourceReferenceService()
-			{
-				(void)BuildTask.Wait();
-			}
-
 			std::mutex Mutex;
 			std::shared_ptr<const SourceReferencePrivate::FSourceReferenceSnapshot> Published;
 			Tasks::TTask<std::shared_ptr<const SourceReferencePrivate::FSourceReferenceSnapshot>> BuildTask;
 			uint64 Generation = 1;
-			uint64 BuildingGeneration = 0;
-			size_t BuildingMaximumPackageInspections = 0;
 		};
 
 		auto GetSourceReferenceService() -> FSourceReferenceService&
@@ -119,13 +114,27 @@ namespace Durin
 			const auto& Result = Service.BuildTask.GetResult();
 			if (Result->Generation == Service.Generation) Service.Published = Result;
 			Service.BuildTask = {};
-			Service.BuildingGeneration = 0;
-			Service.BuildingMaximumPackageInspections = 0;
 		}
 	} // namespace
 
+	auto FSourceReferenceIndex::Drain() -> void
+	{
+		CheckGameThread();
+		auto& Service = GetSourceReferenceService();
+		decltype(Service.BuildTask) Pending;
+		{
+			std::lock_guard Lock(Service.Mutex);
+			Pending = std::move(Service.BuildTask);
+			Service.Published.reset();
+			++Service.Generation;
+		}
+		if (Pending.IsValid()) Pending.Wait();
+	}
+
 	auto FSourceReferenceIndex::RequestRefresh(size_t MaximumPackageInspections) -> void
 	{
+		CheckGameThread();
+		if (IsEngineExitRequested()) return;
 		FSourceReferenceService& Service = GetSourceReferenceService();
 		std::lock_guard Lock(Service.Mutex);
 		PublishCompletedBuild(Service);
@@ -142,8 +151,6 @@ namespace Durin
 		}
 		if (!Service.BuildTask.IsValid())
 		{
-			Service.BuildingGeneration = Service.Generation;
-			Service.BuildingMaximumPackageInspections = MaximumPackageInspections;
 			Service.BuildTask = Tasks::Launch(
 				"BuildSourceReferenceIndex",
 				[Generation = Service.Generation, MaximumPackageInspections] {
@@ -157,6 +164,8 @@ namespace Durin
 
 	auto FSourceReferenceIndex::Refresh(size_t MaximumPackageInspections) -> void
 	{
+		CheckGameThread();
+		if (IsEngineExitRequested()) return;
 		FSourceReferenceService& Service = GetSourceReferenceService();
 		uint64 Generation = 0;
 		{
@@ -211,7 +220,7 @@ namespace Durin
 
 	auto FSourceReferenceIndex::IsCurrent() const -> bool
 	{
-		return Snapshot
+		return !IsEngineExitRequested() && Snapshot
 			&& Snapshot->Generation == RequestedGeneration
 			&& Snapshot->MaximumPackageInspections == RequestedMaximumPackageInspections
 			&& Snapshot->RegistryRevision == GetAssetCatalogRevision();

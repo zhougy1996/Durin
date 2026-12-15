@@ -8,9 +8,11 @@
 #include "AssetRuntimeServicesInternal.h"
 #include "CookedAssetRegistry.h"
 #include "DObject/ObjectLifecycle.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
+	class FPackageResourceRequest;
 	// Owns the Engine Asset subsystem's private services and shared lifecycle.
 	class FAssetRuntimeState
 	{
@@ -23,6 +25,8 @@ namespace Durin
 		auto IsAcceptingRequests() const -> bool { return State == EState::Running; }
 		ENGINE_API auto CheckRequestAdmission() const -> std::expected<void, Durin::UnifiedError::FError>;
 		ENGINE_API auto Shutdown() -> void;
+		auto TrackCookedTextureLoad(const std::shared_ptr<FPackageResourceRequest>& Request,
+			Tasks::FTask Completion, std::function<void()> Cancel) -> void;
 		auto GetRuntimeConfiguration() const -> const FAssetRuntimeConfiguration&
 		{
 			check(State != EState::Uninitialized);
@@ -37,6 +41,14 @@ namespace Durin
 	private:
 		enum class EState : uint8 { Uninitialized, Running, Stopping, Stopped };
 		FAssetRuntimeState();
+
+		struct FCookedTextureLoad
+		{
+			std::weak_ptr<FPackageResourceRequest> Request;
+			Tasks::FTask Completion;
+			std::function<void()> Cancel;
+		};
+		std::vector<FCookedTextureLoad> CookedTextureLoads;
 
 		FAssetRuntimeConfiguration RuntimeConfiguration =
 			FAssetRuntimeConfiguration::Authored();

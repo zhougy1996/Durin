@@ -601,6 +601,11 @@ namespace Durin
 		return *Original.State->Result;
 	}
 
+	auto FPackageResourceRequest::GetTransformTask() const -> Tasks::FTask
+	{
+		return State ? State->TransformTask : Tasks::FTask{};
+	}
+
 	auto FPackageResourceRequest::Completed(FPackageResourceReadResult InResult)
 		-> FPackageResourceRequest
 	{

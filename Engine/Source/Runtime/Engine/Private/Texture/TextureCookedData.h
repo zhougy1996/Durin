@@ -6,6 +6,7 @@
 
 #include "Asset/BulkData.h"
 #include "Asset/Cook.h"
+#include "Asset/PackageResource.h"
 #include "Texture/Texture.h"
 #include "Logging/LogMacros.h"
 #include "Serialization/Archive.h"
@@ -15,6 +16,7 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
+#include "../Asset/AssetRuntimeStateInternal.h"
 #include "../Asset/CookedArchiveTarget.h"
 #include "Asset/CookedPreparation.h"
 #include "Asset/AssetBuildTaskContext.h"
@@ -76,6 +78,8 @@ namespace Durin::TexturePrivate
 	template<class TPlatformData, class TTexture>
 	auto LoadCookedPlatformData(TTexture& Texture, bool bAsync) -> void
 	{
+		auto& Runtime = FAssetRuntimeState::Get();
+		if (!Runtime.IsAcceptingRequests()) return;
 		auto& CookedData = Texture.GetMutableCookedPlatformData();
 		const auto Revision = CookedData.GetContentRevision();
 		const auto Target = AssetPrivate::CookedArchiveTarget(GetAssetRuntimeConfiguration());
@@ -128,37 +132,27 @@ namespace Durin::TexturePrivate
 			Publish();
 			return;
 		}
+		*Pending = FPackageResourceRequest::Transform(CookedData.ReloadAsync(),
+			[Candidate, Decode](FPackageResourceReadResult Read) {
+				*Candidate = Read ? Decode(Read->GetBytes())
+					: std::expected<std::unique_ptr<TPlatformData>, std::string>(std::unexpected(FormatPackageResourceReadError(Read)));
+				return Read;
+			});
 		Texture.CookedLoad = Pending;
 		Texture.CookedPublication = Publish;
-		std::optional<Tasks::FTaskEvent> Completion;
+		auto Completion = Pending->GetTransformTask();
 		if (IsGameThreadAcceptingTasks())
-		{
-			Completion.emplace("CookedTextureDecode");
-			// Register automatic publication before IO, so shutdown needs no new admission.
-			auto Publication = Tasks::Launch("CookedTexturePublication", Publish, *Completion, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		}
-		try
-		{
-			*Pending = FPackageResourceRequest::Transform(CookedData.ReloadAsync(),
-				[Candidate, Completion, Decode](FPackageResourceReadResult Read) {
-					struct FCompleteOnExit
-					{
-						decltype(Completion) Signal;
-						~FCompleteOnExit() { if (Signal) Signal->Trigger(); }
-					} Complete{Completion};
-					// The accepted Transform task owns this callable through capture
-					// retirement. This signal only releases Candidate publication.
-					*Candidate = Read ? Decode(Read->GetBytes())
-						: std::expected<std::unique_ptr<TPlatformData>, std::string>(std::unexpected(FormatPackageResourceReadError(Read)));
-					return Read;
-				});
-		}
-		catch (...)
-		{
-			// Failed producer setup must also release the pre-admitted publication.
-			// Candidate already carries a failure if no decode was performed.
-			if (Completion) Completion->Trigger();
-			throw;
-		}
+			Completion = Tasks::Launch("CookedTexturePublication", Publish, Completion,
+				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+		Runtime.TrackCookedTextureLoad(Pending, std::move(Completion), [Owner, RequestIdentity] {
+			const auto Request = RequestIdentity.lock();
+			if (!Request) return;
+			if (auto* Current = Owner.Get(); Current && Current->CookedLoad == Request)
+			{
+				Current->CookedLoad.reset();
+				Current->CookedPublication = {};
+			}
+			Request->Cancel();
+		});
 	}
 }
