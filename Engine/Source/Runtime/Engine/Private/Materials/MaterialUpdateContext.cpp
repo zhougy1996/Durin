@@ -104,7 +104,6 @@ namespace Durin
 		if (Resource)
 		{
 			Item.ShaderMap = Resource->GetGameThreadShaderMap();
-			Item.Collections = Resource->CollectionBindings;
 			Item.Properties = Resource->GetEffectiveProperties(Owner);
 			Item.Parameters = Owner.BuildMaterialRenderParameters(*Resource);
 		}

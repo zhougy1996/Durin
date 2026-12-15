@@ -4045,16 +4045,16 @@ TEST(FRendererSceneContractTests, CollectionSnapshotsDoNotMergeAcrossConsumersOr
     Scene.UpdateMaterialParameterCollection(First);
     std::shared_ptr<const FMaterialParameterCollectionSnapshot> Between, Removed, Final;
     EnqueueRenderCommand("ReadFirstCollection", [&](FRHICommandListImmediate&) {
-        Between = Scene.GetMaterialParameterCollection_RenderThread(Id);
+        Between = FSceneInterfaceTestAccess::GetCollectionSnapshot_RenderThread(Scene, Id);
     });
     Scene.UpdateMaterialParameterCollection(Second);
     Scene.RemoveMaterialParameterCollection(Id);
     EnqueueRenderCommand("ReadRemovedCollection", [&](FRHICommandListImmediate&) {
-        Removed = Scene.GetMaterialParameterCollection_RenderThread(Id);
+        Removed = FSceneInterfaceTestAccess::GetCollectionSnapshot_RenderThread(Scene, Id);
     });
     Scene.UpdateMaterialParameterCollection(First);
     EnqueueRenderCommand("ReadRepublishedCollection", [&](FRHICommandListImmediate&) {
-        Final = Scene.GetMaterialParameterCollection_RenderThread(Id);
+        Final = FSceneInterfaceTestAccess::GetCollectionSnapshot_RenderThread(Scene, Id);
     });
     Release.set_value();
     FlushRenderingCommands();

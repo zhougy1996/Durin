@@ -68,8 +68,6 @@ namespace Durin
 			-> const FRDGParameterLayout&;
 
 	private:
-		friend RENDERCORE_API auto MakeRDGParallelRecording(const FRHICommandListBase& RecordingParent, FRHISubCommandList& Child,
-			TMoveOnlyFunction<void(FRHISubCommandList&)> Record) -> TMoveOnlyFunction<void()>;
 		friend class FRDGBuilder;
 		template<ERDGResourceKind> friend class TRDGResource;
 		friend struct FRDGColorAttachmentBinding;

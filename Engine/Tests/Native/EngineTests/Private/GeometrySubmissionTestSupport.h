@@ -16,10 +16,9 @@ namespace Durin::Tests
 	class FProceduralBinding final : public FVertexFactoryInputBinding
 	{
 	public:
-		std::shared_ptr<FUniformBuffer> DeformationUniform = FUniformBuffer::Create();
+		std::shared_ptr<const FUniformBuffer> DeformationUniform;
 		bool bCustom = false;
 		bool bForwardOnly = false;
-		FVector4f DisplacementScale{0.0f, 0.0f, 0.0f, 1.0f};
 		auto GetFactoryKey() const -> FXxHash64 override
 		{
 			if (bForwardOnly) return FXxHash64::HashBuffer("ForwardOnlyQualification", sizeof("ForwardOnlyQualification") - 1);
@@ -44,7 +43,8 @@ namespace Durin::Tests
 		FGeometryBufferView Indices;
 		FGeometryBufferView Instances;
 		static auto Create(FRHICommandListImmediate& CommandList, uint64 Generation, bool bCustom,
-			ETestTriangleLayout Layout = ETestTriangleLayout::SideBySide) -> FProceduralGeometry
+			ETestTriangleLayout Layout = ETestTriangleLayout::SideBySide,
+			FVector4f DisplacementScale = {0.0f, 0.0f, 0.0f, 1.0f}) -> FProceduralGeometry
 		{
 			struct FVertex
 			{
@@ -95,6 +95,9 @@ namespace Durin::Tests
 			Binding.Streams = {{0, Result.Vertices.Buffer, 0, sizeof(FVertex)}};
 			if (bCustom)
 			{
+				auto Deformation = FUniformBuffer::Create();
+				require(Deformation->Update(CommandList, std::as_bytes(std::span(&DisplacementScale, 1))));
+				Binding.DeformationUniform = std::move(Deformation);
 				const std::array<FVector4f, 4> InstanceData{{{0.5f,0,0,0}, {0.5f,0,0,0}, {0,0,0,0}, {0,0,0,0}}};
 				auto InstanceDesc = FRHIBufferCreateDesc::Create("IndependentInstances", sizeof(InstanceData), sizeof(FVector4f), EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::Static);
 				InstanceDesc.InitialData = {InstanceData.data(), sizeof(InstanceData)};
@@ -218,15 +221,13 @@ namespace Durin::Tests
 		auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> override { return Bindings; }
 		auto GetReflection() const -> const FShaderReflectionData* override { return Shader ? &Shader.GetShader()->GetReflection() : nullptr; }
 		auto GetRHIShader(bool bRequired) const -> FRHIShader* override { return Shader.GetRHIShader(bRequired); }
-		auto Prepare(FRHICommandListImmediate& CommandList, const FRHIUniformBufferRange& Transform,
+		auto Prepare(const FRHIUniformBufferRange& Transform,
 			const FVertexFactoryBinding& Binding) const -> RendererPrivate::FMeshDrawShaderBindings override
 		{
-			EXPECT_FALSE(CommandList.IsInsideRenderPass());
 			const auto* Typed = dynamic_cast<const FProceduralBinding*>(&Binding);
-			if (!Typed || !Typed->bCustom) return {};
+			if (!Typed || !Typed->DeformationUniform) return {};
 			FQualificationVertexShader::FParameters Parameters;
 			Parameters.Transform = Transform;
-			if (!Typed->DeformationUniform->Update(CommandList, std::as_bytes(std::span(&Typed->DisplacementScale, 1)))) return {};
 			Parameters.Deformation = Typed->DeformationUniform->GetRange();
 			return RendererPrivate::PrepareMeshVertexFactoryParameters(Shader, Parameters);
 		}

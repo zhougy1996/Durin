@@ -86,6 +86,8 @@ namespace Durin
 		}
 
 		ERDGBuilderState Lifecycle = ERDGBuilderState::Building;
+		std::vector<Tasks::FTask> CompileSetupTasks;
+		std::vector<Tasks::FTask> ExecuteSetupTasks;
 		bool bCompiled = false;
 		uint32 PendingConstructions = 0;
 	};

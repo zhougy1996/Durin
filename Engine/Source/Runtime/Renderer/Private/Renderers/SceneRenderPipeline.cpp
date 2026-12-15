@@ -9,6 +9,7 @@
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/DeferredLighting.h"
 #include "Resources/RendererResources.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRenderer.h"
@@ -203,11 +204,11 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::BeginInitViews(FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult
+	auto FSceneRenderer::BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult
 	{
 		const auto Layout = InitFamilyLayout();
 		if (Layout != ERenderViewResult::Success) return Layout;
-		if (Scene) Scene->UpdateAllPrimitiveSceneInfos(&SharedResources);
+		if (Scene) Scene->UpdateAllPrimitiveSceneInfos(Graph, SharedResources);
 		PrepareFamilyLights();
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
@@ -230,6 +231,10 @@ namespace Durin
 			const auto CollectionResult = FinishViewCollection(View);
 			if (CollectionResult != ERenderViewResult::Success) return CollectionResult;
 		}
+		// Dynamic providers and post process materials can first appear during view collection.
+		for (const auto& View : Views)
+			if (auto& Proxy = View.Settings.PostProcess.Material) Proxy->QueryMaterial_RenderThread();
+		SharedResources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
 		// World ticks already service their scene at frame start. Direct draws service
 		// it once for the family before any view resolves its environment binding.
 		if (Scene && Scene->SkyLighting->WorldUpdateFrame != GRenderFrameCounterRenderThread)
@@ -280,7 +285,7 @@ namespace Durin
 		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, GetSceneUniforms(), CullingResources);
 		const auto InitViewsTimingSink = RendererSamples::SceneInitViews.Get();
 		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-		auto Initialized = BeginInitViews(Commands, Result);
+		auto Initialized = BeginInitViews(Graph, Commands, Result);
 		if (Initialized == ERenderViewResult::Success)
 			Initialized = EndInitViews(Graph, Commands, Result, CullingResources, InstanceCullingManager);
 		if (InitViewsTimingSink)

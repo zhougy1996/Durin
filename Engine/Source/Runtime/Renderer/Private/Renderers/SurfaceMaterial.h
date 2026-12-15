@@ -15,20 +15,11 @@
 namespace Durin
 {
 	struct FShaderBindingState;
+	class FScene;
 	class FDefaultTextureResources;
 
 	namespace RendererPrivate
 	{
-		enum class ESurfaceMaterialPass : uint8
-		{
-			OpaqueShadow,
-			MaskedShadow,
-			Forward,
-			GBuffer,
-			PostProcess,
-			Background,
-		};
-
 		class FSurfaceParameterProviders
 		{
 		public:
@@ -172,22 +163,6 @@ namespace Durin
 				"ShadowFragmentMain");
 		};
 
-		struct FResolvedSurfaceMaterial
-		{
-			bool bCompiledLayout = false;
-			bool bError = false;
-			std::vector<FRHITexture*> CompiledTextures;
-			std::vector<FRHITexture*> CompiledTextureFallbacks;
-			std::vector<FRHISampler*> CompiledSamplers;
-		};
-
-		// Resolved material state and the immutable uniform shared by compatible draws.
-		struct FPreparedSurfaceMaterial
-		{
-			FResolvedSurfaceMaterial Surface;
-			FRHIUniformBufferRange Uniform;
-		};
-
 		enum class ESurfaceBindingMode : uint8 { Direct, MeshDrawCommand };
 
 		// Non-owning shader bindings. Sources outlive recording; RHI commands copy their payload.
@@ -214,7 +189,6 @@ namespace Durin
 
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
 			FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
-			const FResolvedSurfaceMaterial& Material,
 			const FRHIUniformBufferRange& MaterialBuffer,
 			const FRHIUniformBufferRange& Lighting,
 			const FRHIUniformBufferRange& HitProxy,
@@ -224,7 +198,6 @@ namespace Durin
 			FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode = ESurfaceBindingMode::Direct) -> bool;
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
 			FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
-			const FResolvedSurfaceMaterial& Material,
 			const FRHIUniformBufferRange& MaterialBuffer,
 			const FRHIUniformBufferRange& Lighting,
 			const FRHIUniformBufferRange& HitProxy,
@@ -242,16 +215,14 @@ namespace Durin
 			auto operator=(const FSurfaceMaterialResources&)
 				-> FSurfaceMaterialResources& = delete;
 
-			auto Ensure_RenderThread(const FMaterialRenderData& Material) -> bool;
-			auto Resolve_RenderThread(const FMaterialRenderData& Material, FResolvedSurfaceMaterial& OutMaterial) const -> bool;
-			RENDERER_API auto UpdateUniformExpressionCache_RenderThread(FRHICommandListImmediate& Commands,
-				const FMaterialRenderData& Material, std::span<const FRHIUniformBufferRange> Collections) const -> bool;
-			auto Prepare_RenderThread(FRHICommandListImmediate& Commands, const FMaterialRenderData& Material,
-				FPreparedSurfaceMaterial& OutMaterial, const FRHIUniformBufferRange& SharedUniform = {}) const -> bool;
+			void UpdateDeferredMaterials(FRHICommandListImmediate& Commands);
+			static auto ResolveCollectionUniforms_RenderThread(const FScene* Scene, const FMaterialRenderData& Material,
+				std::vector<FRHIUniformBufferRange>& Ranges) -> bool;
 			auto ReleaseResources_RenderThread() -> void;
 			auto GetFallbackSampler_RenderThread() -> FRHISampler*;
 
 		private:
+			auto Publish(FRHICommandListImmediate& Commands, const FMaterialRenderData& Material) -> bool;
 			struct FState;
 			FDefaultTextureResources& DefaultTextures;
 			std::unique_ptr<FState> State;

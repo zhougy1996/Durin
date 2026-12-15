@@ -242,7 +242,7 @@ namespace Durin
 		friend class DMaterial;
 		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface& Function, bool bRefreshCalls) -> void;
 		friend ENGINE_API auto NotifyMaterialParameterCollectionChanged(
-			DMaterialParameterCollection& Collection) -> void;
+			DMaterialParameterCollection& Collection, bool bSchemaChanged) -> void;
 	public:
 		ENGINE_API explicit DMaterialInterface(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API ~DMaterialInterface() override;
@@ -403,6 +403,9 @@ namespace Durin
 		friend ENGINE_API auto RequestMaterialRecompile(DMaterialInterface& Material, FObjectCacheContext* Context) -> bool;
 		auto ScheduleMaterialEdit(FObjectCacheContext* Context = nullptr) -> void;
 		auto RescheduleMaterialEdit(FObjectCacheContext* Context) -> void;
+		// Cooked materials have no editor expression graph to retain collection assets.
+		DPROPERTY(Transient)
+		std::vector<TObjectPtr<DMaterialParameterCollection>> CookedCollections;
 #if DURIN_WITH_EDITORONLY_DATA
 		DPROPERTY(EditorOnly, AlwaysSerialize)
 		TObjectPtr<DMaterialInterfaceEditorOnlyData> EditorOnlyData;

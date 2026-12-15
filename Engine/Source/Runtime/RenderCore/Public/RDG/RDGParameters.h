@@ -764,10 +764,6 @@ namespace Durin
 
 	class FRHICommandListBase;
 	class FRHISubCommandList;
-	// The creating group joins this recording before the parent pass returns.
-	RENDERCORE_API auto MakeRDGParallelRecording(const FRHICommandListBase& RecordingParent, FRHISubCommandList& Child,
-		TMoveOnlyFunction<void(FRHISubCommandList&)> Record) -> TMoveOnlyFunction<void()>;
-
 	namespace RDGPrivate
 	{
 		RENDERCORE_API auto GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*;

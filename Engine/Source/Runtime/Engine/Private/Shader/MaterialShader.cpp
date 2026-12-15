@@ -100,6 +100,7 @@ namespace Durin
 		// Per-frequency pointers borrow from ShaderMap for the lifetime of this payload.
 		static constexpr size_t NumFrequencies = static_cast<size_t>(EShaderFrequency::Count);
 		std::array<FShader*, NumFrequencies> Shaders{};
+		std::array<FRHIShader*, NumFrequencies> RHIShaders{};
 		std::array<uint32, NumFrequencies> PermutationIds{};
 		bool bUsesMaterialView = false;
 		FMeshMaterialShaderMapIdentity Identity;
@@ -413,7 +414,7 @@ namespace Durin
 			}
 
 			if (Input.bCreateRHIShaders
-				&& Shader->GetOrCreateRHIShader(false) == nullptr)
+				&& !(Candidate->RHIShaders[Stage] = Shader->GetOrCreateRHIShader(false)))
 			{
 				return {ERenderResourceCreateErrorCategory::RHIResource,
 					std::format("RHI shader creation returned null for Material type '{}'.", Type->GetName())};
@@ -574,7 +575,23 @@ namespace Durin
 		NextShaderSweep = 64;
 	}
 
-	auto FMaterialShaderMap::TryGetShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
+	auto FMaterialShaderMap::GetPublishedShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
+		const FRenderResourceGeneration& Generation) -> std::vector<std::pair<FMaterialShaderQuery, FMaterialShaders>>
+	{
+		CheckRenderingThread();
+		std::vector<std::pair<FMaterialShaderQuery, FMaterialShaders>> Result;
+		const auto Found = RuntimeShaderMaps.find(Program);
+		if (Program && Found == RuntimeShaderMaps.end()) return Result;
+		for (const auto& Entry : Program ? Found->second : FixedMeshShaders)
+		{
+			const auto& Slot = Entry->Slot;
+			if (const auto* Ready = Slot.GetPayload(); Ready && Slot.GetPayloadGeneration().Shader == Generation.Shader)
+				Result.emplace_back(Entry->Query, *Ready);
+		}
+		return Result;
+	}
+
+	auto FMaterialShaderMap::RequestShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
 		const FMaterialShaderQuery& Query, const FRenderResourceGeneration& Generation, FMaterialShaders& Out) -> FShaderMapQueryResult
 	{
 		check(IsInRenderingThread());
@@ -697,6 +714,12 @@ namespace Durin
 	{
 		const auto Index = static_cast<size_t>(Frequency);
 		return Payload && Index < Payload->Shaders.size() ? Payload->Shaders[Index] : nullptr;
+	}
+
+	auto FMeshMaterialShaderMap::GetRHIShader(EShaderFrequency Frequency) const -> FRHIShader*
+	{
+		const auto Index = static_cast<size_t>(Frequency);
+		return Payload && Index < Payload->RHIShaders.size() ? Payload->RHIShaders[Index] : nullptr;
 	}
 
 	auto FMaterialShaders::MatchesShaderTypes(const FMaterialShaderTypes& Types) const -> bool

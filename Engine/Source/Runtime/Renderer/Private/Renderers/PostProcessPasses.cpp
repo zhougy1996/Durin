@@ -290,7 +290,7 @@ namespace Durin::PostProcess
 		FMaterialShaders Shaders;
 		FMaterialShaderQuery Query{.Identity = Data->PlanningPassIdentity.ShaderMap};
 		Query.Types.AddShaderType<FPostProcessMaterialShader>();
-		if (!FMaterialShaderMap::TryGetShaders(Program, Query, Generation, Shaders)) return {};
+		if (!FMaterialShaderMap::RequestShaders(Program, Query, Generation, Shaders)) return {};
 		TMaterialShaderRef<FPostProcessMaterialShader> Pixel;
 		if (!Shaders.TryGetShader(EShaderFrequency::Fragment, Pixel)) return {};
 		auto MaterialDraw = std::make_shared<FPreparedPostProcessMaterial>();
@@ -311,33 +311,18 @@ namespace Durin::PostProcess
 		MaterialDraw->FallbackPipeline.BoundShaders.FragmentShader = FallbackFragment;
 		MaterialDraw->FallbackPipeline.PipelineLayout = MaterialDraw->FallbackShader.GetPipelineLayout();
 		MaterialDraw->Material = *Data;
-		FResolvedSurfaceMaterial Material;
-		if (!SurfaceMaterials.Ensure_RenderThread(MaterialDraw->Material)
-			|| !SurfaceMaterials.Resolve_RenderThread(MaterialDraw->Material, Material)) return {};
+		if (!Data->UniformExpressionCache->IsUpToDate(Data->Representation)) return {};
+		const auto Uniform = Data->UniformExpressionCache->GetRetainedUniformRange();
 		const auto Layout = FCompiledSurfaceBindingLayout(Pixel.GetShader()->GetAcceptedParameterBindings()).WithoutSceneInputs();
 		if (!Layout.IsValid()) return {};
 
-		const auto RetainUniform = [&](FByteView Payload) {
-			const auto Range = Payload.empty() ? FRHIUniformBufferRange{} : Commands.CreateUniformBufferRange(Payload.data(), Payload.size());
-			if (Range.Buffer) MaterialDraw->Resources.emplace_back(Range.Buffer);
-			return Range;
-		};
-		const auto MaterialBuffer = RetainUniform(MaterialDraw->Material.Representation.GetUniformPayload());
 		const auto ViewBuffer = PrepareDirectViewUniform(Commands, View);
 		if (!ViewBuffer.Buffer) return {};
 		MaterialDraw->Resources.emplace_back(ViewBuffer.Buffer);
 		std::vector<FRHIUniformBufferRange> Collections;
-		for (const auto& Required : Data->GetActiveCollections())
-		{
-			const auto Snapshot = Scene ? Scene->GetMaterialParameterCollection_RenderThread(Required.CollectionId) : nullptr;
-			if (Snapshot && !Snapshot->Layout.HasCompatibleSchema(Required)) return {};
-			const FByteView Payload = Snapshot ? FByteView(Snapshot->Payload) : FByteView(Required.DefaultPayload);
-			if (Payload.size() != Required.UniformLayout.UniformPayloadSize) return {};
-			Collections.push_back(RetainUniform(Payload));
-			if (!Collections.back().Buffer) return {};
-		}
+		if (!SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, *Data, Collections)) return {};
 		FMeshDrawShaderBindings Bindings;
-		if (!PrepareCompiledSurfaceMaterial(MaterialDraw->Fragment, Layout, Material, MaterialBuffer, {}, {}, ViewBuffer, {}, Collections, Bindings)) return {};
+		if (!PrepareCompiledSurfaceMaterial(MaterialDraw->Fragment, Layout, Uniform, {}, {}, ViewBuffer, {}, Collections, Bindings)) return {};
 		MaterialDraw->Bindings = std::move(Bindings.Parameters);
 		for (auto& Binding : MaterialDraw->Bindings)
 		{

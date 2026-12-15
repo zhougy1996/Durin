@@ -67,7 +67,7 @@ namespace
         auto GetRHIShader(bool Required) const -> Durin::FRHIShader* override { return Shader.GetRHIShader(Required); }
         auto GetReflection() const -> const Durin::FShaderReflectionData* override { return Shader ? &Shader.GetReflection() : nullptr; }
         // This fixture collects real PSO initializers but never records geometry draws.
-        auto Prepare(Durin::FRHICommandListImmediate&, const Durin::FRHIUniformBufferRange&,
+        auto Prepare(const Durin::FRHIUniformBufferRange&,
             const Durin::FVertexFactoryBinding&) const -> Durin::RendererPrivate::FMeshDrawShaderBindings override { return {}; }
     };
     // Real registry contributions must precede shader-inventory freeze. These

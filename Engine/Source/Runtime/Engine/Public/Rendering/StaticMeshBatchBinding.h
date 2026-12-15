@@ -35,7 +35,6 @@ namespace Durin
 			return FXxHash64::HashBuffer("SplineMeshBinding.v1");
 		}
 		FSplineMeshRenderDynamicData DynamicData;
-		// RHI state is initialized on RenderThread when this binding is prepared.
-		mutable std::shared_ptr<FUniformBuffer> UniformBuffer;
+		std::shared_ptr<const FUniformBuffer> UniformBuffer;
 	};
 }

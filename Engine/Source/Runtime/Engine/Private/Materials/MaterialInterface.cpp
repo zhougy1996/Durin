@@ -192,14 +192,14 @@ namespace Durin
 	}
 
 	auto NotifyMaterialParameterCollectionChanged(
-		DMaterialParameterCollection& Collection) -> void
+		DMaterialParameterCollection& Collection, bool bSchemaChanged) -> void
 	{
 		CheckMaterialQueryThread();
 		for (auto* Subsystem : GDObjectArray.GetObjectsOfClass<DMaterialParameterCollectionSubsystem>(EObjectQueryScope::LiveOnly))
 			if (auto Refreshed = Subsystem->RefreshCollection(Collection); !Refreshed)
 				DURIN_ERROR("Failed to refresh material parameter collection '{}': {}",
 					Collection.GetObjectPath(), Refreshed.error().Message);
-		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		if (!bSchemaChanged || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		FObjectCacheContext Context;
 		const auto Owners = QueryLoadedMaterialHandles(
 			EMaterialLoadedQueryOperation::Dependents,
@@ -822,7 +822,7 @@ namespace Durin
 		}
 		const bool ProgramChanged = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain);
 		if (ProgramChanged || (ChangedParameters.empty() && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters)))
-			Proxy.SetShaderMap_GameThread(Resource ? Resource->ShaderMap : nullptr, Resource ? Resource->CollectionBindings : nullptr);
+			Proxy.SetShaderMap_GameThread(Resource ? Resource->ShaderMap : nullptr);
 		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::PipelineState))
 			Proxy.SetProperties_GameThread(Resource ? std::optional(Resource->GetEffectiveProperties(*this)) : std::nullopt);
 		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters))

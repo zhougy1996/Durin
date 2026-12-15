@@ -9,6 +9,8 @@
 namespace Durin
 {
 	struct FStaticMeshRenderData;
+	class FUniformBuffer;
+	class FRHICommandListBase;
 	class FMeshGeometryRecord;
 	class FVertexFactoryInputBinding;
 
@@ -35,7 +37,8 @@ namespace Durin
 		ENGINE_API auto CaptureLODSelection_RenderThread() const -> std::optional<FMeshLODSelectionSnapshot> override;
 		ENGINE_API auto GetMaterialRenderProxy(uint32 SlotIndex) const -> const FMaterialRenderProxyRef&;
 		ENGINE_API auto UpdateMaterialBinding_RenderThread(const FMaterialRenderProxyBindingUpdate& Update) -> bool override;
-		ENGINE_API auto UpdateDynamicData_RenderThread(FSplineMeshRenderDynamicData InDynamicData) -> bool;
+		ENGINE_API void CreateRenderThreadResources(FRHICommandListBase& Commands);
+		ENGINE_API auto UpdateDynamicData_RenderThread(FRHICommandListBase& Commands, FSplineMeshRenderDynamicData InDynamicData) -> bool;
 		ENGINE_API auto ResolveGeometryRecord_RenderThread(uint32 LODIndex,
 			const FMeshGeometryRecord& Geometry) const
 			-> std::shared_ptr<const FMeshGeometryRecord>;
@@ -48,6 +51,7 @@ namespace Durin
 		std::vector<FMaterialRenderProxyRef> Materials;
 
 		FSplineMeshRenderDynamicData DynamicData;
+		std::shared_ptr<FUniformBuffer> UniformBuffer;
 		uint64 AcceptedDynamicUpdateCount = 0;
 		struct FCachedBinding
 		{

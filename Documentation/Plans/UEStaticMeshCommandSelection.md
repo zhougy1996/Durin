@@ -2,12 +2,18 @@
 
 Summary: Select retained static mesh draw commands during pass relevance and bypass redundant resource preparation for receiver and directional shadow hits.
 
-Last reviewed: 2026-12-12
+Last reviewed: 2026-12-15
 
 Status: Active
 Completed:
 
 ## Current Status
+
+[Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.md)
+owns the transition from retained buffer address checks to stable compatible
+bindings. Follow its [test decisions](MeshDrawCommandResourceOwnership.md#which-old-tests-define-the-new-contract)
+for ordered material updates and stale binding rejection. This transition
+leaves the quiet baseline and consumer switch gates in this plan.
 
 Stage 0 is open. Source review found that Durin already publishes commands for
 dirty static meshes and shares admitted batches across views. Selection in
@@ -86,7 +92,7 @@ Keep the logical plan free of resource owners. No second index table is needed.
 | Entry and bucket | `FCachedMeshDrawCommandStorage::Publish` replaces source info even at the same slot. `RemoveEntry` invalidates the old info before index reuse. Buckets can outlive individual sources. | Match the current info and storage, reject retired indices and enter `BeginRecording` after publication. A shared canonical command cannot establish source validity. |
 | Pipeline and route | `SetTransform` invalidates validity and winding changes. `SetPreparationSettings_GameThread` flags a full update for Forward or Hybrid changes. `GetCachedMeshDrawCommands` resets changed generations. | Apply these updates before selection. Require solid eligibility, current factory and pass, depth comparison and final attachment count. Retain the full pipeline comparison for unproven variants. |
 | Material and shaders | `UpdateMaterialBinding`, proxy shader map, properties, compiling state, stable-depth changes and RHI release invalidate affected sources through deferred updates or scene references. | Keep current program readiness and ordered material updates. Recheck source identity after a resubmission. |
-| Uniform and collection resources | `FUniformExpressionCache::UpdateUniformBuffer` can replace the buffer on a changed publication. Explicit recreation now retires dependent commands before release. Parameter or collection updates need not invalidate every draw slot. | Compare the effective cache and buffer identity after updates until replacement reliably retires affected entries. Preserve same-buffer value updates, collection ranges and current texture targets. |
+| Uniform and collection resources | Compatible material edits preserve the logical uniform buffer. Layout changes or explicit teardown can replace it. Collections bind separately. | Validate the current binding before recording. Preserve same-buffer updates, collection ranges and current texture targets. |
 | Per-view data | GPUScene, view and pass preparation supply instance IDs, lighting, texture views and cascade bias. | Validate current scene membership and ranges. Rebind per submission and preserve the non-GPUScene primitive uniform path. |
 
 ### Admission and retries
@@ -315,15 +321,14 @@ Keep that distinction private to the storage. The per-view packet classifies
 hits, provider builds and static publication retries. Reuse statistics live
 on the existing resolved record. Selection still follows material updates.
 
-The classification fixture publishes two scalar representations through one
-uniform expression cache. Their retained Vulkan buffers differ. Until the
-slot is republished, the older submission can still use its own buffer and
-the new one must miss. After republication, the old pass fails to begin
-recording, exposes no visible commands and a new pass records successfully.
-Preserve the exact range captured for each submission. Invalidating every
-source sharing the cache on each such change could retire a valid earlier
-submission. This covers recording retry at the pass boundary. End-to-end
-failure recovery with early consumption still needs coverage.
+The original classification fixture published two scalar representations
+through one expression cache. Different retained Vulkan buffers led to a miss
+and republication. The old pass then failed to begin recording and the new
+pass recorded successfully. These observations describe the original update
+policy. Resource ownership Stage 2 now checks a retained scalar hit, explicit
+teardown and a larger constant layout. Current selection rejects a mismatched
+binding before adding it to the pass. Retry succeeds after republication.
+End-to-end failure recovery with early consumption still needs coverage.
 
 Release repeated all 200 cases above with tracing enabled. The 12 reports
 and raw logs are under `Build/MeshSelection/packet-*` and `packetGame-trace.*`.
@@ -452,7 +457,7 @@ The existing primitive dirty queue handles later rebuilds.
 - [x] Verify parent and instance batching, detach and stable
   parameter edits. Preserve independent RHI release and submitted ranges.
 - [x] Verify explicit registration, independent scopes, default recreation,
-  component reregistration and exclusive versus retained uniform updates.
+  component reregistration and retained uniform updates across compatible edits and recreation.
 - [ ] Profile scene traversal cost during multi-material compile completion
   and shader reload on a quiet host.
 

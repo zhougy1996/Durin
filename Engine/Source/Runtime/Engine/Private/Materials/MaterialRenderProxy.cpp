@@ -7,19 +7,55 @@
 #include "Materials/MaterialInterface.h"
 
 #include "RenderingThread.h"
+#include "RDG/RDG.h"
 #include "Rendering/SceneInterface.h"
 #include "Texture/Texture2D.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
 {
+	namespace
+	{
+		// Configured proxies already separate feature levels. Only the render thread mutates this set.
+		std::unordered_set<FMaterialRenderProxy*> DeferredUniformExpressions;
+	}
+
+	void FMaterialRenderProxy::RequestUniformExpressions()
+	{
+		if (bUniformsRequested) return;
+		bUniformsRequested = true;
+		DeferredUniformExpressions.insert(this);
+	}
+
+	void FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(FRHICommandListImmediate& Commands,
+		const std::function<bool(const FMaterialRenderData&)>& Publish)
+	{
+		CheckRenderingThread();
+		check(!Commands.IsInsideRenderPass());
+		if (auto* Default = GetFallbackMaterialRenderProxy_RenderThread(nullptr)) Default->RequestUniformExpressions();
+		if (DeferredUniformExpressions.empty()) return;
+		FRDGBuilder::WaitForAsyncExecuteTask();
+		for (auto* Proxy : std::exchange(DeferredUniformExpressions, {}))
+		{
+			if (!Proxy->bUniformsRequested || !Proxy->RenderingThreadShaderMap) continue;
+			if (!Proxy->IsInitialized()) Proxy->InitResource(Commands);
+			const auto* Material = Proxy->GetMaterialNoFallback();
+			if (Material && !Proxy->UniformExpressionCache->IsUpToDate(Material->Representation)
+				&& !Publish(*Material)) DeferredUniformExpressions.insert(Proxy);
+		}
+	}
+
 	auto FMaterialRenderProxy::ReleaseRHIForAllResources() -> void
 	{
 		std::vector<FMaterialRenderProxy*> Proxies;
 		VisitInitializedRenderResources([&](FRenderResource& Resource) {
 			if (auto* Proxy = dynamic_cast<FMaterialRenderProxy*>(&Resource)) Proxies.push_back(Proxy);
 		});
-		for (auto* Proxy : Proxies) Proxy->ReleaseResource();
+		for (auto* Proxy : Proxies)
+		{
+			Proxy->ReleaseResource();
+			Proxy->RequestUniformExpressions();
+		}
 	}
 
 	namespace
@@ -120,7 +156,11 @@ namespace Durin
 	}
 
 	auto FMaterialRenderProxy::AddSceneReference(FSceneInterface& Scene) -> void
-	{ CheckRenderingThread(); ++SceneReferences[&Scene]; }
+	{
+		CheckRenderingThread();
+		RequestUniformExpressions();
+		++SceneReferences[&Scene];
+	}
 	auto FMaterialRenderProxy::RemoveSceneReference(FSceneInterface& Scene) -> void
 	{
 		CheckRenderingThread();
@@ -129,6 +169,9 @@ namespace Durin
 	}
 	auto FMaterialRenderProxy::ReleaseRHI() -> void
 	{
+		DeferredUniformExpressions.erase(this);
+		bUniformsRequested = false;
+		FRDGBuilder::WaitForAsyncExecuteTask();
 		InvalidateOcclusionHistory_RenderThread();
 		FMaterialRenderProxy* Material = this;
 		for (const auto& [Scene, References] : SceneReferences) Scene->UpdateStaticDrawListsForMaterials(std::span(&Material, 1));
@@ -151,9 +194,19 @@ namespace Durin
 		if (Remaining == 0)
 		{
 			std::atomic_thread_fence(std::memory_order_acquire);
-			DeleteRenderResource(const_cast<FMaterialRenderProxy*>(this));
+			auto* Proxy = const_cast<FMaterialRenderProxy*>(this);
+			if (IsRenderingThreadRunning() && !IsInRenderingThread())
+				EnqueueRenderCommand("RetireMaterialProxy", [Proxy](FRHICommandListImmediate&) { Proxy->Retire_RenderThread(); });
+			else Proxy->Retire_RenderThread();
 		}
 		return Remaining;
+	}
+
+	void FMaterialRenderProxy::Retire_RenderThread()
+	{
+		DeferredUniformExpressions.erase(this);
+		bUniformsRequested = false;
+		DeleteRenderResource(this);
 	}
 
 	namespace
@@ -196,7 +249,7 @@ namespace Durin
 				auto& Proxy = *Item.Proxy;
 				Proxy.RecordUpdate_RenderThread();
 				TGuardValue Guard(Proxy.bDrawListsAlreadyUpdated, true);
-				Proxy.SetShaderMap_RenderThread(std::move(Item.ShaderMap), std::move(Item.Collections));
+				Proxy.SetShaderMap_RenderThread(std::move(Item.ShaderMap));
 				Proxy.SetProperties_RenderThread(Item.Properties);
 				Proxy.InitParameters_RenderThread(std::move(Item.Parameters));
 				Proxy.SetCompiling_RenderThread(Item.Compiling);
@@ -258,26 +311,19 @@ namespace Durin
 		}
 	}
 
-	auto FMaterialRenderProxy::SetShaderMap_GameThread(std::shared_ptr<const FMaterialShaderMap> Program, FMaterialCollectionBindings Collections) -> void
-	{ QueueMaterialUpdate(*this, [Program = std::move(Program), Collections = std::move(Collections)](auto& Proxy) mutable { Proxy.SetShaderMap_RenderThread(std::move(Program), std::move(Collections)); }); }
-	auto FMaterialRenderProxy::SetShaderMap_RenderThread(std::shared_ptr<const FMaterialShaderMap> Program, FMaterialCollectionBindings Collections) -> void
+	auto FMaterialRenderProxy::SetShaderMap_GameThread(std::shared_ptr<const FMaterialShaderMap> Program) -> void
+	{ QueueMaterialUpdate(*this, [Program = std::move(Program)](auto& Proxy) mutable { Proxy.SetShaderMap_RenderThread(std::move(Program)); }); }
+	auto FMaterialRenderProxy::SetShaderMap_RenderThread(std::shared_ptr<const FMaterialShaderMap> Program) -> void
 	{
 		RecordUpdate_RenderThread();
-		if (RenderingThreadShaderMap == Program && CollectionBindings == Collections) return;
+		if (RenderingThreadShaderMap == Program) return;
 		const bool LayoutChanged = !RenderingThreadShaderMap || !Program
 			|| RenderingThreadShaderMap->GetUniformExpressionSet().Layout.Identity != Program->GetUniformExpressionSet().Layout.Identity;
-		const bool ShaderMapChanged = RenderingThreadShaderMap != Program;
-		if (ShaderMapChanged)
-		{
-			ParameterValues = {};
-			// A layout change retires these bindings in the buffer recreation path.
-			if (!LayoutChanged) InvalidateStaticDrawLists_RenderThread();
-			bProgramUsesWPO = Program && std::ranges::any_of(Program->GetCompilationOutput().Entries,
-				[](const auto& Entry) { return Entry.Requirements.bUsesWPO; });
-		}
-		CollectionBindings = std::move(Collections);
+		ParameterValues = {};
+		if (!LayoutChanged) InvalidateStaticDrawLists_RenderThread();
+		bProgramUsesWPO = Program && std::ranges::any_of(Program->GetCompilationOutput().Entries,
+			[](const auto& Entry) { return Entry.Requirements.bUsesWPO; });
 		RenderingThreadShaderMap = std::move(Program);
-		UniformExpressionCache->InvalidateUniformExpressionCache();
 		InvalidateUniformExpressionCache_RenderThread(LayoutChanged);
 		InvalidateOcclusionHistory_RenderThread();
 		GMaterialRenderProxyCounters.ProgramUpdateCount.fetch_add(1);
@@ -344,6 +390,7 @@ namespace Durin
 		InvalidateStaticDrawLists_RenderThread();
 		Properties = std::move(NewProperties);
 		bHasResolvedData = false;
+		if (bUniformsRequested) DeferredUniformExpressions.insert(this);
 		InvalidateOcclusionHistory_RenderThread();
 		GMaterialRenderProxyCounters.PropertyUpdateCount.fetch_add(1);
 	}
@@ -362,6 +409,7 @@ namespace Durin
 		InvalidateStaticDrawLists_RenderThread();
 		bCompiling = Compiling;
 		bHasResolvedData = false;
+		if (bUniformsRequested) DeferredUniformExpressions.insert(this);
 		InvalidateOcclusionHistory_RenderThread();
 	}
 	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_GameThread(bool RecreateUniformBuffer) -> void
@@ -371,10 +419,12 @@ namespace Durin
 		CheckRenderingThread();
 		if (RecreateUniformBuffer)
 		{
+			FRDGBuilder::WaitForAsyncExecuteTask();
 			InvalidateStaticDrawLists_RenderThread();
 			UniformExpressionCache->ReleaseRHI();
 		}
-		else UniformExpressionCache->InvalidateUniformValues();
+		else UniformExpressionCache->InvalidateUniformExpressionCache();
+		if (bUniformsRequested) DeferredUniformExpressions.insert(this);
 		bHasResolvedData = false;
 		GMaterialRenderProxyCounters.UniformCacheInvalidationCount.fetch_add(1);
 	}
@@ -425,6 +475,12 @@ namespace Durin
 		return FieldIndex < Fields.size() && Fields[FieldIndex].Storage == EMaterialRenderFieldStorage::Uniform && Fields[FieldIndex].Type == Type;
 	}
 
+	auto FMaterialRenderData::GetActiveCollections() const -> std::span<const FMaterialParameterCollectionLayout>
+	{
+		if (!ShaderMap) return {};
+		return ShaderMap->GetUniformExpressionSet().CollectionLayouts;
+	}
+
 	auto FMaterialRenderProxy::GetMaterialNoFallback() -> const FMaterialRenderData*
 	{
 		CheckRenderingThread();
@@ -446,6 +502,7 @@ namespace Durin
 		-> const FMaterialRenderData&
 	{
 		CheckRenderingThread();
+		RequestUniformExpressions();
 		if (bHasResolvedData)
 		{
 			GMaterialRenderProxyCounters.ResolutionCacheHitCount.fetch_add(1);
@@ -464,7 +521,6 @@ namespace Durin
 		if (RenderingThreadShaderMap)
 		{
 			CachedResolvedData.ShaderMap = RenderingThreadShaderMap;
-			CachedResolvedData.CollectionBindings = CollectionBindings;
 			CachedResolvedData.PlanningPassIdentity.ShaderMap.ProgramIdentity =
 				RenderingThreadShaderMap->ShaderMapId;
 		}
@@ -500,7 +556,6 @@ namespace Durin
 			RecordMaterialFallbackReason(
 				EMaterialFallbackReason::MaterialDataInvalid);
 			CachedResolvedData = GetErrorMaterialRenderData();
-			CachedResolvedData.UniformExpressionCache = UniformExpressionCache;
 			GMaterialRenderProxyCounters.RepresentationValidationFailureCount
 				.fetch_add(1);
 		}

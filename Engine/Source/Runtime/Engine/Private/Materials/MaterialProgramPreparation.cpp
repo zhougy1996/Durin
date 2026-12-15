@@ -209,8 +209,11 @@ namespace Durin
 			for (const auto& Collection : Collections)
 			{
 				FSoftObjectPath Path;
-				if (!FSoftObjectPath::TryCreate(Collection.AssetPath, Path) || !LoadObject<DMaterialParameterCollection>(Path))
+				auto* Asset = FSoftObjectPath::TryCreate(Collection.AssetPath, Path) ? LoadObject<DMaterialParameterCollection>(Path) : nullptr;
+				if (!Asset || Asset->GetCollectionId() != Collection.CollectionId)
 					return FailPreparation("Missing cooked material parameter collection.");
+				if (std::ranges::none_of(Owner->CookedCollections, [Asset](const auto& Item) { return Item.Get() == Asset; }))
+					Owner->CookedCollections.emplace_back(Asset);
 			}
 			BeginRequest(*Owner);
 			return SetGameThreadShaderMap(Owner, FMaterialShaderMap::Register(DecodedMap), Map.Target, Map.RequiredEntries,

@@ -74,14 +74,18 @@ namespace Durin::RendererPrivate
 		FRHIVertexDeclaration* Declaration, const FPipelineLayoutDesc& Layout) const -> FGraphicsMinimalPipelineStateInitializer
 	{
 		return {.VertexShader = Vertex, .FragmentShader = Fragment, .VertexDeclaration = Declaration,
-			.RasterizerState = RHICreateRasterizerState(Rasterizer), .DepthStencilState = RHICreateDepthStencilState(Depth),
-			.BlendState = RHICreateBlendState(ColorBlends), .PipelineLayout = Layout, .PrimitiveTopology = Topology};
+			.RasterizerState = std::make_shared<const FRHIRasterizerState>(Rasterizer),
+			.DepthStencilState = std::make_shared<const FRHIDepthStencilState>(Depth),
+			.BlendState = std::make_shared<const FRHIBlendState>(ColorBlends), .PipelineLayout = Layout, .PrimitiveTopology = Topology};
 	}
 
 	auto FMeshPipelineDescription::MakeInitializer(FRHIShader* Vertex, FRHIShader* Fragment,
 		FRHIVertexDeclaration* Declaration, const FPipelineLayoutDesc& Layout) const -> FGraphicsPipelineStateInitializer
 	{
-		auto Result = MakeMinimalInitializer(Vertex, Fragment, Declaration, Layout).AsGraphicsPipelineStateInitializer();
+		FGraphicsPipelineStateInitializer Result{.BoundShaders = {Vertex, Fragment}, .VertexDeclaration = Declaration,
+			.PipelineLayout = Layout, .RasterizerState = RHICreateRasterizerState(Rasterizer),
+			.DepthStencilState = RHICreateDepthStencilState(Depth), .BlendState = RHICreateBlendState(ColorBlends),
+			.PrimitiveTopology = Topology};
 		Result.SetRenderTargets(RenderTargets);
 		return Result;
 	}

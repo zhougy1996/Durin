@@ -77,11 +77,11 @@ namespace Durin
 		FGPUScenePrimitiveHandle GPUSceneHandle;
 		uint32 InstanceSceneDataOffset = INDEX_NONE_U32;
 		uint32 NumInstanceSceneDataEntries = 0;
-		static auto CacheMeshDrawCommands(FScene* Scene, std::span<FPrimitiveSceneInfo* const> SceneInfos,
+		static auto CacheMeshDrawCommands(FScene* Scene, std::vector<FPrimitiveSceneInfo*> SceneInfos,
 			FStaticMeshRenderer& StaticMeshes, const FSceneRenderPreparationConfig& Config) -> void;
+		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
 		RENDERER_API auto RemoveCachedMeshDrawCommands() -> void;
-		RENDERER_API auto GetPrimitiveUniformBuffer(uint64 Batch) -> FUniformBuffer&;
-		RENDERER_API auto RetainPrimitiveUniformBuffers(std::span<const uint64> Batches) -> void;
+		RENDERER_API auto GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange;
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
 		auto GetStaticMeshes() const -> const std::shared_ptr<const FStaticMeshBatchList>& { return StaticMeshes; }
 		auto GetCachedMeshDrawCommandStorage() const -> const RendererPrivate::FCachedMeshDrawCommandStorage* { return DrawLists; }
@@ -110,13 +110,15 @@ namespace Durin
 		RENDERER_API auto DetachFromScene() -> void;
 		RendererPrivate::FCachedMeshDrawCommandStorage* DrawLists = nullptr;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
-		std::map<uint64, std::shared_ptr<FUniformBuffer>> PrimitiveUniformBuffers;
+		void UpdateUniformBuffer(FRHICommandListBase& Commands);
+		std::shared_ptr<FUniformBuffer> PrimitiveUniformBuffer;
 		FScene* Scene = nullptr;
 		auto UpdateWorldBounds() -> void;
 		// Dense scene order is independent of persistent GPUScene identity.
 		int32 PackedIndex = INDEX_NONE;
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		int32 StaticMeshUpdateIndex = INDEX_NONE;
+		uint64 StaticMeshCommandRevision = 0;
 		int32 TransformUpdateIndex = INDEX_NONE;
 		bool bNeedsStaticMeshResubmission = false;
 		FPrimitiveComponentId Id = InvalidPrimitiveComponentId;

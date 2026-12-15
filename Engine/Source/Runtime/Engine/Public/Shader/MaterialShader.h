@@ -348,6 +348,7 @@ namespace Durin
 			: Payload(std::move(InPayload)) {}
 
 		ENGINE_API auto GetShader(EShaderFrequency Frequency) const -> FShader*;
+		ENGINE_API auto GetRHIShader(EShaderFrequency Frequency) const -> FRHIShader*;
 		std::shared_ptr<FMeshMaterialShaderMapPayload> Payload;
 		friend struct FMaterialShaders;
 		template<typename ShaderType> friend class TMaterialShaderRef;
@@ -370,7 +371,9 @@ namespace Durin
 		auto GetShader() const -> ShaderType* { return Shader; }
 		auto GetRHIShader(bool bRequired = true) const -> FRHIShader*
 		{
-			return Shader ? Shader->GetOrCreateRHIShader(bRequired) : nullptr;
+			auto* Published = Shader ? Owner.GetRHIShader(Shader->GetType()->GetFrequency()) : nullptr;
+			check(!bRequired || Published);
+			return Published;
 		}
 		auto GetIdentity() const -> const FMeshMaterialShaderMapIdentity&
 		{
@@ -397,6 +400,7 @@ namespace Durin
 		auto GetPipelineLayout() const -> const FPipelineLayoutDesc& { return Owner.GetPipelineLayout(); }
 
 		auto GetShader(EShaderFrequency Frequency) const -> FShader* { return Owner.GetShader(Frequency); }
+		auto GetRHIShader(EShaderFrequency Frequency) const -> FRHIShader* { return Owner.GetRHIShader(Frequency); }
 		ENGINE_API auto MatchesShaderTypes(const FMaterialShaderTypes& Types) const -> bool;
 		ENGINE_API auto UsesMaterialView() const -> bool;
 
@@ -427,16 +431,4 @@ namespace Durin
 			*ShaderType::GetParametersMetadata(), Content->GetParameterBindings(), &Parameters);
 	}
 
-	template<typename ShaderType>
-	auto SetShaderParameters(
-		FRHIComputeCommandList& RHICmdList,
-		const TMaterialShaderRef<ShaderType>& Shader,
-		const typename ShaderType::FParameters& Parameters) -> void
-	{
-		SetShaderParameters(
-			RHICmdList,
-			TShaderRef<ShaderType>(Shader.GetShader(),
-				Shader.GetShader() ? Shader.GetShader()->GetShaderMap() : nullptr),
-			Parameters);
-	}
 }

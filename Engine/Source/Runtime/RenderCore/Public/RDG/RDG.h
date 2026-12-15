@@ -8,6 +8,7 @@
 #include "RDG/RDGExecution.h"
 #include "RDG/RDGParameters.h"
 #include "RDG/RDGPass.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
@@ -22,6 +23,12 @@ namespace Durin
 		std::optional<uint32> Version; // Zero-based. Omit to observe every matching write.
 		bool bReadback = false;
 		std::function<void(FRDGBuilder&, const FRDGTextureParameter&, uint32 CaptureId)> CreateContentCapturePass;
+	};
+
+	enum class ERDGSetupTaskWaitPoint : uint8
+	{
+		Compile, // Produces data required by compilation.
+		Execute  // Independent of compilation, required before resource preparation.
 	};
 
 	struct FRDGBuilderOptions final
@@ -48,6 +55,11 @@ namespace Durin
 		RENDERCORE_API FRDGBuilder();
 		RENDERCORE_API ~FRDGBuilder();
 
+		RENDERCORE_API static auto LaunchParallelRecording(const char* Name, const FRHICommandListBase& Parent,
+			FRHISubCommandList& Child, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
+			std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask;
+		RENDERCORE_API static void WaitForAsyncExecuteTask();
+
 		FRDGBuilder(const FRDGBuilder&) = delete;
 		auto operator=(const FRDGBuilder&)
 			-> FRDGBuilder& = delete;
@@ -57,6 +69,30 @@ namespace Durin
 
 		// Replaces all graph-wide policies while building. Omitted fields take their defaults.
 		RENDERCORE_API auto Configure(const FRDGBuilderOptions& Options) -> void;
+
+		// CPU setup may fill private outputs but cannot author graph declarations.
+		// Inline work waits for prerequisites and returns an empty (completed) handle.
+		auto AddSetupTask(TMoveOnlyFunction<void()> Task, bool bCondition = true,
+			ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask
+		{ return AddSetupTask(std::move(Task), nullptr, {}, Tasks::ETaskPriority::Normal, bCondition, WaitPoint); }
+
+		auto AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::ETaskPriority Priority, bool bCondition = true,
+			ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask
+		{ return AddSetupTask(std::move(Task), nullptr, {}, Priority, bCondition, WaitPoint); }
+
+		auto AddSetupTask(TMoveOnlyFunction<void()> Task, std::span<const Tasks::FTask> Prerequisites,
+			Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal, bool bCondition = true,
+			ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask
+		{ return AddSetupTask(std::move(Task), nullptr, Prerequisites, Priority, bCondition, WaitPoint); }
+
+		auto AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::FPipe* Pipe,
+			Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal, bool bCondition = true,
+			ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask
+		{ return AddSetupTask(std::move(Task), Pipe, {}, Priority, bCondition, WaitPoint); }
+
+		RENDERCORE_API auto AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::FPipe* Pipe,
+			std::span<const Tasks::FTask> Prerequisites, Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal,
+			bool bCondition = true, ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask;
 
 		RENDERCORE_API auto ContainsUniformBuffer(const void* Data) const -> bool;
 
@@ -233,6 +269,7 @@ namespace Durin
 		friend class FRDGPassResources;
 		friend class FRDGParameterStruct;
 		RENDERCORE_API auto RequireBuilding() const -> void;
+		auto WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint WaitPoint) -> void;
 		// Test-only runtime evidence in logical batch order, never a graph-success proof.
 		RENDERCORE_API auto GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>;
 		auto Compile() -> std::expected<void, std::string>;

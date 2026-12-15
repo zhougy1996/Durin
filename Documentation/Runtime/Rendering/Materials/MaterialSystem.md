@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-15
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -106,6 +106,26 @@ shader maps, PSOs, or material proxies. Requests capture a detached collection
 layout. At installation the requesting resource resolves the live asset and
 checks layout compatibility. Renderer binds the accepted layout with the scene
 snapshot, using compatible defaults when world values are absent.
+
+The render thread publishes dirty world buffers during scene update, including
+hit-proxy preparation. Compatible value updates reuse their buffer. A change
+of binding source or schema retires affected static commands and advances
+their owner revision before the old buffer is released. Missing overrides
+select the default. Incompatible or unpublished overrides reject the draw.
+The collection publishes its own default resource on load or edit. A render
+thread lookup by collection ID validates the schema and returns a retained
+range. Removing an older definition cannot unregister a newer owner.
+Device initialization restores the live defaults. Shader maps provide the
+ordered collection IDs and schemas. Cook requests retain their captured
+payload for serialization. Cooked materials retain the loaded collections
+through reflected references because the editor expression graph is absent.
+Editing a default refreshes world instances
+without requesting a new shader map.
+
+Vertex and pixel shaders bind collection ranges directly. Material uniform
+resource tables contain texture, sampler and fallback resources only. Mesh,
+hit-proxy and post-process preparation share the same collection lookup.
+Readers retain the resolved resources without borrowing the scene map.
 
 ### Configuration and invalidation
 
@@ -315,9 +335,9 @@ To cook the instance chain and replay it in a separate Win64 Game process, run
 both commands in the same PowerShell session. Editor cooks the same output as
 base properties and static switch overrides change. Edits confined to disabled
 switch records preserve the compiled inputs and schedule no shader work. Game
-loads only the texture-override leaf in each snapshot. It checks shader identity
-and resource sharing, then verifies texture sampling and back-face culling by
-pixel readback.
+loads only the texture-override leaf in each snapshot. It checks shader identity,
+resource sharing and the retained collection range that supplies the default
+normal, then verifies texture sampling and back-face culling by pixel readback.
 
 ```powershell
 $env:DURIN_MATERIAL_GAME_CORPUS_DIR = Join-Path $PWD 'Build/MaterialCookGameReplay'
@@ -380,17 +400,36 @@ shader requests. `SkipUpdateStaticDrawLists` requires detached proxies.
 The optional platform filter uses Durin's active `ERHIBackend`.
 
 Value-only edits with stable pass eligibility use the parameter path.
-An exclusively owned uniform buffer can update in place for the same layout.
-When another command or range retains a previous publication, changed bytes
-or resources can require a replacement. Validate the resulting binding
-before reusing a cached draw. Direct RHI teardown remains synchronous on
-the render thread.
+Scene registration and first use request a uniform expression update.
+The render thread drains the set of dirty proxies before static mesh
+addition and again after view collection for late dynamic and post-process
+materials. Hit-proxy preparation uses the same producer. A drain takes the
+current requests, leaving new invalidations queued for the next drain.
+Pending programs defer publication until a shader map arrives. Retirement
+cancels the request and device recovery requests fresh bindings.
+
+Each proxy owns one logical material uniform buffer. Compatible scalar,
+vector and texture changes preserve its identity regardless of retained
+ranges or cached draws. Give independently authored simultaneous values
+separate expression caches. A retained range keeps the binding alive and
+observes updates ordered before its use.
+
+Publish changes on the render thread through the immediate command list
+outside render passes. Finish earlier recording readers before publishing.
+Recording resolves texture and sampler members and retains those resources.
+RHI replay selects the physical constant allocation in submission order.
+Keep both observations in the same update interval. See
+[uniform update ordering](../RHI/RHIResourceViewsAndTransfers.md).
+Incompatible layouts and RHI teardown require a new binding. Validate the
+current binding before admitting a cached command to a pass.
 
 The accepted shader map and effective pipeline properties suffice for PSO
 collection. Draws retain their map, immutable render representation, and
 uniform-expression cache through submission. Layout or binding validation
-rejects an incompatible packet before it can be drawn. Native uniform resources
-are evaluated lazily and reused while the selected publication permits it.
+rejects an incompatible packet before it can be drawn. Mesh and post-process
+binding read published ranges and address texture and sampler table members
+by index. Each view shares one set of material and collection ranges across
+its passes for each material group.
 Eviction of a cached map or pipeline releases the cache's ownership while
 prepared draws retain their own references. See
 [stage and binding admission](MaterialShaderStages.md#atomic-admission) and

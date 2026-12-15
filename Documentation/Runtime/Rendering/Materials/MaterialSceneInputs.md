@@ -4,7 +4,7 @@ Summary: Define logical material scene reads, viewport/depth conversion and Rend
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-15
 
 ## Authoring and Compilation
 
@@ -107,7 +107,8 @@ retirement, and [Material System](MaterialSystem.md) for material publication.
 its counted render proxy. Copied `FSceneViewPostProcessSettings::Material` owns
 only that proxy; RenderCore does not inspect assets or material graphs. Renderer
 uses `GetMaterialNoFallback`, accepts only the current PostProcess entry ABI,
-and snapshots material uniforms, textures, samplers and collection payloads.
+and captures material uniforms, textures, samplers and the resolved
+[collection buffers](MaterialSystem.md#world-scoped-parameter-collections).
 The snapshot has no primitive, Vertex Factory, lighting or environment binding.
 
 `Scene.PostProcessMaterial` depends on completed HDR composition. Bloom and
@@ -116,7 +117,7 @@ Final display performs exposure, tone mapping and optional FXAA once. GBuffer,
 AO, isolated-light, shadow/contact and cloud diagnostic routes bypass the effect.
 
 An admitted slot adds one full-resolution target (8 bytes/pixel).
-The pass queries the material fragment shader through `FMaterialShaderMap::TryGetShaders`
+The pass requests the material fragment shader through `FMaterialShaderMap::RequestShaders`
 with no vertex factory. It pairs that shader with the global full-screen vertex
 shader and uses the RHI pipeline cache for both the effect and its copy fallback.
 Pending compilation uses an intact accepted generation when available.

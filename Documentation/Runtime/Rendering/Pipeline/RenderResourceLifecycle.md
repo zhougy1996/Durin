@@ -4,7 +4,7 @@ Summary: Define RenderCore resource state, deferred C++ cleanup, producer teardo
 
 Modules: RenderCore, Engine, Renderer, MonaImGui
 
-Last reviewed: 2026-11-24
+Last reviewed: 2026-12-15
 
 Scene-owned Primitive/Instance buffer mirrors, upload transactions and native
 recovery follow [Persistent GPU scene storage](../Scene/GPUScene.md). This owner
@@ -74,12 +74,13 @@ lock: source destructors may release child resources and reenter cleanup.
 
 Material proxies own `FUniformExpressionCache` and its real `FUniformBuffer`.
 Standalone material representations own an expression cache too. Scene owns live
-Collection buffers; material caches own compiled-program defaults. Primitive scene
-information owns source cache associations and optional unsupported-factory
+collection buffers. Renderer surface resources own [shared collection defaults](../Materials/MaterialSystem.md#world-scoped-parameter-collections).
+Primitive scene information owns source cache associations and optional unsupported-factory
 uniform buffers. Scene-owned GPUScene retains the authoritative attribute buffers;
 source invalidation never turns cached command memory into resource ownership. Vertex-factory input bindings own deformation
-buffers. HitProxy request storage owns its temporary pipelines and Collection
-buffers. Cached `FMeshDrawCommand` values borrow these resources directly and
+buffers. HitProxy request storage owns temporary pipelines. Scene cache entries
+and hit-proxy requests retain their direct collection ranges. Cached
+`FMeshDrawCommand` values borrow these resources directly and
 store non-owning `FMeshDrawShaderBindings`. Each pass owns its dynamic commands by value.
 Scene cache state buckets own shared draws until their last source is removed.
 Each source entry owns its unshared draw directly.

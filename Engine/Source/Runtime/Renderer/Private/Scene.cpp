@@ -1,5 +1,8 @@
 #include "Scene.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshVertexFactory.h"
+#include "Renderers/StaticMeshRenderPreparation.h"
+#include "UniformBuffer.h"
 #include "Resources/RendererResources.h"
 #include "RendererModule.h"
 #include "SceneRegistry.h"
@@ -19,6 +22,7 @@
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
+#include "RDG/RDG.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
@@ -223,7 +227,16 @@ namespace Durin
 				CheckRenderingThread();
 				++HitProxyRevision;
 				const auto Id = Snapshot->Layout.CollectionId;
-				MaterialParameterCollections.insert_or_assign(Id, std::move(Snapshot));
+				auto& Collection = MaterialParameterCollections[Id];
+				if (!Collection.Snapshot || !Collection.Snapshot->Layout.HasCompatibleSchema(Snapshot->Layout)
+					|| Collection.Snapshot->Payload.size() != Snapshot->Payload.size())
+				{
+					InvalidateCollectionBindings(Id);
+					Collection.Uniform.reset();
+				}
+				Collection.Snapshot = std::move(Snapshot);
+				Collection.bDirty = true;
+				bCollectionsDirty = true;
 			});
 	}
 
@@ -235,17 +248,41 @@ namespace Durin
 			[this, CollectionId](FRHICommandListImmediate&) {
 				++HitProxyRevision;
 				CheckRenderingThread();
+				if (!MaterialParameterCollections.contains(CollectionId)) return;
+				InvalidateCollectionBindings(CollectionId);
 				MaterialParameterCollections.erase(CollectionId);
-				ParameterCollectionUniformBuffers.erase(CollectionId);
 			});
 	}
 
-	auto FScene::GetMaterialParameterCollection_RenderThread(FGuid CollectionId) const
-		-> std::shared_ptr<const FMaterialParameterCollectionSnapshot>
+	auto FScene::GetParameterCollectionBuffer(const FMaterialParameterCollectionLayout& Required) const
+		-> std::optional<FRHIUniformBufferRange>
 	{
 		CheckRenderingThread();
-		const auto Found = MaterialParameterCollections.find(CollectionId);
-		return Found == MaterialParameterCollections.end() ? nullptr : Found->second;
+		const auto It = MaterialParameterCollections.find(Required.CollectionId);
+		if (It == MaterialParameterCollections.end()) return std::nullopt;
+		const auto& Collection = It->second;
+		if (Collection.bDirty || !Collection.Snapshot->Layout.HasCompatibleSchema(Required)
+			|| !Collection.Uniform || !Collection.Uniform->GetRHI()) return FRHIUniformBufferRange{};
+		auto Range = Collection.Uniform->GetRange();
+		Range.ResourceOwner = Collection.Uniform->GetRHI();
+		return Range;
+	}
+
+	auto FScene::InvalidateCollectionBindings(FGuid CollectionId) -> void
+	{
+		FRDGBuilder::WaitForAsyncExecuteTask();
+		// Advance the primitive revision even if the first build is still pending.
+		for (auto* Primitive : Primitives)
+		{
+			const auto& List = Primitive->GetStaticMeshes();
+			if (!Primitive->GetScene() || !List) continue;
+			if (std::ranges::any_of(List->Meshes, [CollectionId](const FStaticMeshBatch& Mesh) {
+				if (!Mesh.MaterialInputs) return false;
+				const auto Required = Mesh.MaterialInputs->Material.GetActiveCollections();
+				return std::ranges::find(Required, CollectionId, &FMaterialParameterCollectionLayout::CollectionId) != Required.end();
+			}))
+				Primitive->BeginDeferredUpdateStaticMeshes();
+		}
 	}
 
 	auto FScene::RequireActive(std::string_view Operation) const -> void
@@ -384,9 +421,15 @@ namespace Durin
 		struct FBatchingSPDI final : FStaticPrimitiveDrawInterface
 		{
 			FStaticMeshBatchList List;
+			bool bNeedsUniform = false;
 			auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize) -> void override
 			{
 				require(Mesh.GeometryRecord && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size() && Mesh.SelectedLOD < Mesh.LODCount);
+				if (!bNeedsUniform && (List.Meshes.empty() || List.Meshes.back().FactoryKey != Mesh.FactoryKey))
+				{
+					const auto Factory = RendererPrivate::FindMeshVertexFactory(Mesh.FactoryKey);
+					bNeedsUniform = Factory && !Factory->SupportsGPUScene();
+				}
 				if (List.LODs.size() < Mesh.LODCount) List.LODs.resize(Mesh.LODCount);
 				List.LODs[Mesh.SelectedLOD].ScreenSize = ScreenSize;
 				List.LODs[Mesh.SelectedLOD].bReadyForRendering = true;
@@ -396,9 +439,35 @@ namespace Durin
 		Proxy->DrawStaticElements(&PDI);
 		if (StaticMeshes || !PDI.List.Meshes.empty()) RemoveCachedMeshDrawCommands();
 		StaticMeshRelevances.resize(PDI.List.Meshes.size());
+		// CaptureMeshBatch supplies the same proxy transform and custom data to every retained section.
+		if (!PDI.bNeedsUniform) PrimitiveUniformBuffer.reset();
+		else
+		{
+			if (!PrimitiveUniformBuffer) PrimitiveUniformBuffer = FUniformBuffer::Create();
+			UpdateUniformBuffer(FRHICommandListImmediate::Get());
+		}
 		if (PDI.List.Meshes.empty()) { StaticMeshes.reset(); return; }
 		if (auto LODs = Proxy->CaptureLODSelection_RenderThread()) PDI.List.LODs = std::move(*LODs);
 		StaticMeshes = std::make_shared<const FStaticMeshBatchList>(std::move(PDI.List));
+	}
+
+	void FPrimitiveSceneInfo::UpdateUniformBuffer(FRHICommandListBase& Commands)
+	{
+		const auto& Transform = Proxy->GetPrimitiveSceneTransform();
+		if (!PrimitiveUniformBuffer || !Transform.bValid) return;
+		const auto Data = RendererPrivate::BuildFallbackPrimitiveUniform({
+			.CustomPrimitiveData = Proxy->GetCustomPrimitiveData(), .CustomInstanceData = Proxy->GetDefaultInstanceCustomData(),
+			.LocalToWorld = Proxy->GetLocalToWorld(), .NormalToWorld = Transform.NormalToWorld,
+			.WorldToLocal = Transform.WorldToLocal, .BoundsCenter = WorldBounds.GetCenter()});
+		if (!PrimitiveUniformBuffer->Update(Commands, std::as_bytes(std::span(&Data, 1)))) RemoveCachedMeshDrawCommands();
+	}
+
+	auto FPrimitiveSceneInfo::GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange
+	{
+		if (!PrimitiveUniformBuffer) return {};
+		auto Range = PrimitiveUniformBuffer->GetRange();
+		Range.ResourceOwner = Range.Buffer;
+		return Range;
 	}
 
 	FPrimitiveSceneInfo::FPrimitiveSceneInfo(FPrimitiveComponentId InId,
@@ -456,6 +525,7 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		if (Materials.empty()) return;
+		FRDGBuilder::WaitForAsyncExecuteTask();
 		std::unordered_set<FMaterialRenderProxy*> Affected;
 		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
 		bool Updated = false;
@@ -482,7 +552,33 @@ namespace Durin
 		StaticMeshUpdateIndex = static_cast<int32>(Scene->PrimitivesNeedingStaticMeshUpdate.size());
 		Scene->PrimitivesNeedingStaticMeshUpdate.push_back(this);
 	}
-	auto FScene::UpdateAllPrimitiveSceneInfos(FRendererResources* Resources) -> void
+	void FScene::UpdateSceneUniformBuffers(FRHICommandListBase& Commands, uint64 Device)
+	{
+		CheckRenderingThread();
+		if (UniformDevice != Device)
+		{
+			UniformDevice = Device;
+			for (auto* Info : Primitives)
+			{
+				if (Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
+					Info->GetSplineMeshProxy().CreateRenderThreadResources(Commands);
+				Info->UpdateUniformBuffer(Commands);
+			}
+		}
+		else if (!bCollectionsDirty) return;
+		bCollectionsDirty = false;
+		for (auto& [Id, Collection] : MaterialParameterCollections)
+		{
+			if (!Collection.bDirty && Collection.Uniform && Collection.Uniform->GetRHI()) continue;
+			const auto& Snapshot = *Collection.Snapshot;
+			if (Snapshot.Payload.empty() || Snapshot.Payload.size() != Snapshot.Layout.UniformLayout.UniformPayloadSize) continue;
+			if (!Collection.Uniform) Collection.Uniform = FUniformBuffer::Create();
+			Collection.bDirty = !Collection.Uniform->Update(Commands, Snapshot.Payload);
+			if (Collection.bDirty) bCollectionsDirty = true;
+		}
+	}
+
+	auto FScene::UpdateAllPrimitiveSceneInfos() -> void
 	{
 		CheckRenderingThread();
 		DURIN_PROFILE_CPU_ZONE_NAMED("Scene.UpdateAllPrimitiveSceneInfos");
@@ -514,12 +610,18 @@ namespace Durin
 		RemovedPrimitives.clear();
 
 		GPUScene->UpdateCPUData();
-		if (!Resources) return;
-		const auto Config = Resources->GetPreparationConfig_RenderThread(GetFeatureLevel());
+	}
+
+	auto FScene::UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> void
+	{
+		require(Graph.GetState() == ERDGBuilderState::Building);
+		Resources.SurfaceMaterials.UpdateDeferredMaterials(FRHICommandListImmediate::Get());
+		UpdateSceneUniformBuffers(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread().Device);
+		UpdateAllPrimitiveSceneInfos();
+		const auto Config = Resources.GetPreparationConfig_RenderThread(GetFeatureLevel());
 		if (!Config.Version) return;
-		GetCachedMeshDrawCommands(FRHICommandListImmediate::Get(), Resources->Coordinator.GetGeneration_RenderThread());
-		const auto Dirty = UpdateStaticMeshes();
-		FPrimitiveSceneInfo::CacheMeshDrawCommands(this, Dirty, Resources->StaticMeshRenderer, Config);
+		GetCachedMeshDrawCommands(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread());
+		FPrimitiveSceneInfo::CacheMeshDrawCommands(this, UpdateStaticMeshes(), Resources.StaticMeshRenderer, Config);
 	}
 
 	auto FScene::UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>
@@ -568,6 +670,7 @@ namespace Durin
 		if (Current.bValid != Previous.bValid || (Current.Determinant < 0) != (Previous.Determinant < 0))
 			BeginDeferredUpdateStaticMeshes();
 		UpdateWorldBounds();
+		if (PrimitiveUniformBuffer) UpdateUniformBuffer(FRHICommandListImmediate::Get());
 		RequestGPUSceneUpdate(EGPUSceneDirtyState::Transform);
 	}
 
@@ -587,7 +690,7 @@ namespace Durin
 	) -> bool
 	{
 		if (Kind != EPrimitiveSceneProxyKind::SplineMesh
-			|| !GetSplineMeshProxy().UpdateDynamicData_RenderThread(std::move(DynamicData))) return false;
+			|| !GetSplineMeshProxy().UpdateDynamicData_RenderThread(FRHICommandListImmediate::Get(), std::move(DynamicData))) return false;
 		LocalBounds = GetSplineMeshProxy().GetLocalBounds();
 		UpdateWorldBounds();
 		RequestGPUSceneUpdate(EGPUSceneDirtyState::Bounds);
@@ -695,11 +798,13 @@ namespace Durin
 		requiref(Math::IsFinite(Transform), "AddPrimitiveProxy requires a finite transform.");
 		Proxy->SetFeatureLevel(GetFeatureLevel());
 		std::shared_ptr<FPrimitiveSceneProxy> SharedProxy(std::move(Proxy));
-		EnqueueRenderCommand("AddPrimitive", [this, PrimitiveId, SharedProxy = std::move(SharedProxy), Transform, bVisible](FRHICommandListImmediate&) {
+		EnqueueRenderCommand("AddPrimitive", [this, PrimitiveId, SharedProxy = std::move(SharedProxy), Transform, bVisible](FRHICommandListImmediate& Commands) {
 			++HitProxyRevision;
 			CheckRenderingThread();
 			requiref(!PrimitiveInfosById.contains(PrimitiveId), "A primitive scene ID cannot be published twice.");
 			auto Info = std::make_unique<FPrimitiveSceneInfo>(PrimitiveId, SharedProxy, Transform, this);
+			if (Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
+				Info->GetSplineMeshProxy().CreateRenderThreadResources(Commands);
 			Info->SetVisible(bVisible);
 			AddedPrimitives.push_back(Info.get());
 			PrimitiveInfosById.emplace(PrimitiveId, std::move(Info));
@@ -766,11 +871,12 @@ namespace Durin
 		require(IsInGameThread());
 		RequireActive("UpdatePrimitiveCustomData");
 		if (!Data.IsValid()) return;
-		EnqueueRenderCommand("UpdatePrimitiveCustomData", [this, Id, Data](FRHICommandListImmediate&) {
+		EnqueueRenderCommand("UpdatePrimitiveCustomData", [this, Id, Data](FRHICommandListImmediate& Commands) {
 			++HitProxyRevision;
 			if (const auto Found = PrimitiveInfosById.find(Id); Found != PrimitiveInfosById.end())
 			{
 				Found->second->GetProxy().SetCustomPrimitiveData(Data);
+				Found->second->UpdateUniformBuffer(Commands);
 				Found->second->RequestGPUSceneUpdate(EGPUSceneDirtyState::PrimitiveCustomData);
 			}
 		});
@@ -788,13 +894,6 @@ namespace Durin
 			auto* Proxy = dynamic_cast<FInstancedStaticMeshSceneProxy*>(&Primitive.GetProxy());
 			if (!Proxy || !Proxy->UpdateInstances_RenderThread(Instances)) return;
 
-			std::vector<uint64> LiveBatches;
-			if (Instances)
-			{
-				LiveBatches.reserve(Instances->size());
-				for (const auto& Instance : *Instances) LiveBatches.push_back(Instance.Id);
-			}
-			Primitive.RetainPrimitiveUniformBuffers(LiveBatches);
 			++HitProxyRevision;
 			++OcclusionRevision;
 			InvalidateMeshPreparation();
@@ -870,7 +969,6 @@ namespace Durin
 		if (Renderer) GetRendererResources().PendingSkyScenes.erase(this);
 		SkyLighting = {};
 		MaterialParameterCollections.clear();
-		ParameterCollectionUniformBuffers.clear();
 	}
 
 	auto FLightSceneRegistry::Add(std::shared_ptr<FLightSceneProxy> Proxy) -> void

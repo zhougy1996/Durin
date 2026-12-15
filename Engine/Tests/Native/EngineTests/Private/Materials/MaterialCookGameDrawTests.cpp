@@ -3,6 +3,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialInstance.h"
@@ -189,6 +190,11 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		if (auto* ParentMaterial = Material->GetParent()) EXPECT_NE(Proxy, ParentMaterial->GetRenderProxy(Level));
 		EnqueueRenderCommand("CaptureConfiguredProxy", [&](FRHICommandListImmediate&) {
 			Materials[Index] = Proxy->GetMaterialWithFallback();
+			const auto Collections = Materials[Index].GetActiveCollections();
+			ASSERT_EQ(Collections.size(), 1u);
+			const auto Default = DMaterialParameterCollection::FindDefaultResource(Collections.front());
+			EXPECT_TRUE(Default.Buffer);
+			EXPECT_TRUE(Default.ResourceOwner);
 		});
 		FlushRenderingCommands();
 		ASSERT_FALSE(Materials[Index].IsError());

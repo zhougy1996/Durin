@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-15
 
 ## Reading and Calling the Graph
 
@@ -120,6 +120,38 @@ Callbacks and allocators cannot reopen authoring. The state gate does not make
 concurrent calls thread-safe. External initial access must match the actual ordered entrance
 state; a fresh builder cannot discover unrelated external uses or infer the
 previous graph's final access.
+
+### CPU setup tasks
+
+During Building, `FRDGBuilder::AddSetupTask` accepts a move-only CPU callback,
+an optional `Tasks::FPipe`, a span of completion prerequisites, priority,
+parallel condition and wait point. Use `Tasks::Prerequisites(...)` to combine
+task handles and events. Setup dependencies order CPU work only. Pass resource
+declarations still determine GPU hazards and execution order.
+
+The default `ERDGSetupTaskWaitPoint::Compile` joins before compilation reads
+inputs. Choose `Execute` only for outputs independent of compilation. Those
+tasks can overlap compilation and finish before execution preparation.
+Earlier CPU consumers must depend on or wait for the returned task themselves.
+The graph retains scheduled tasks even when callers discard every handle.
+Destruction joins outstanding work before releasing the blackboard and arena,
+including on early return, failed compilation and compile-only inspection.
+
+With a false condition or stopped scheduler, registration waits for prerequisites,
+invokes the callback on the caller outside any supplied pipe and returns an
+empty, completed handle. Otherwise a supplied pipe orders ready tasks. The
+caller keeps the pipe and any external borrowed data alive until completion.
+Prerequisites must progress independently of the waiting graph owner. Trigger
+external events on every exit path. Destroy pending graphs before stopping the
+scheduler.
+
+Allocate inputs and output storage on the owner before dispatch. Setup code
+can write disjoint output data. It cannot author passes, allocate graph
+objects or call `Blackboard.GetOrCreate`. The callback guard also applies
+when the owner runs the task while waiting. Completion carries no success
+status. Publish recoverable errors in the output and check them at consumption.
+An inline exception unwinds the caller. An uncaught worker exception follows
+the Core task fatal-error policy.
 
 ### Failure Channels
 
@@ -436,6 +468,14 @@ producer in the group, an alias handoff or a transition touching any earlier
 declared resource ends the group. This conservative check includes read-only
 layout changes. Each list owns its static bindings and raster boundaries.
 Immediate work, GPU queue handoffs and releases retain their order.
+
+`FRDGBuilder::LaunchParallelRecording` captures the graph and pass index
+and constructs a recording scope on the worker. The worker can outlive
+the dispatch function. The graph must still own its parameters and resources
+until recording completes. Render-thread material and collection mutations
+use `WaitForAsyncExecuteTask` to finish outstanding recording readers before
+replacing shared state. This wait covers CPU recording only. The mesh pass
+still joins workers for its synchronous result and statistics.
 
 These Renderer helpers use their selected shaders to clear unused graph bindings
 before registering the pass. The fullscreen helper uses graph-owned raster

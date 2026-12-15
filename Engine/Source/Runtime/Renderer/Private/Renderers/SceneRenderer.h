@@ -56,7 +56,7 @@ namespace Durin
 		void GatherAndSortLights(FSortedLightSetSceneInfo& OutSortedLights) const;
 		auto AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool;
 		auto InitFamilyLayout() -> ERenderViewResult;
-		auto BeginInitViews(FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult;
+		auto BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult;
 		auto EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 			FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,

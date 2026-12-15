@@ -67,6 +67,8 @@ namespace Durin
 		ENGINE_API auto RemoveSceneReference(FSceneInterface& Scene) -> void;
 		ENGINE_API auto ReleaseRHI() -> void override;
 		ENGINE_API static auto ReleaseRHIForAllResources() -> void;
+		ENGINE_API static void UpdateDeferredCachedUniformExpressions(FRHICommandListImmediate& Commands,
+			const std::function<bool(const FMaterialRenderData&)>& Publish);
 		auto GetFriendlyName() const -> std::string override { return "MaterialRenderProxy"; }
 
 		ENGINE_API auto AddRef() const -> uint32;
@@ -80,8 +82,8 @@ namespace Durin
 			-> std::optional<FMaterialInstanceParameterSet>;
 		ENGINE_API auto UpdateUniformExpressions_GameThread(const DMaterialInterface& Owner, const FMaterialShaderMap* Map,
 			std::span<const FMaterialParameterInfo> ChangedParameters) -> void;
-		ENGINE_API auto SetShaderMap_GameThread(std::shared_ptr<const FMaterialShaderMap> Program, FMaterialCollectionBindings Collections = {}) -> void;
-		ENGINE_API auto SetShaderMap_RenderThread(std::shared_ptr<const FMaterialShaderMap> Program, FMaterialCollectionBindings Collections = {}) -> void;
+		ENGINE_API auto SetShaderMap_GameThread(std::shared_ptr<const FMaterialShaderMap> Program) -> void;
+		ENGINE_API auto SetShaderMap_RenderThread(std::shared_ptr<const FMaterialShaderMap> Program) -> void;
 		ENGINE_API auto InitParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void;
 		ENGINE_API auto InitParameters_RenderThread(FMaterialInstanceParameterSet Parameters) -> void;
 		ENGINE_API auto UpdateParameter_GameThread(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void;
@@ -110,11 +112,13 @@ namespace Durin
 	private:
 		friend class FMaterialUpdateContext;
 		~FMaterialRenderProxy() override = default;
+		void RequestUniformExpressions();
+		void Retire_RenderThread();
+		bool bUniformsRequested = false;
 
 		mutable std::atomic<uint32> ReferenceCount = 0;
 		const std::shared_ptr<FUniformExpressionCache> UniformExpressionCache = std::make_shared<FUniformExpressionCache>();
 		std::shared_ptr<const FMaterialShaderMap> RenderingThreadShaderMap;
-		FMaterialCollectionBindings CollectionBindings;
 		FMaterialInstanceParameterSet ParameterValues;
 		std::optional<FMaterialStaticProperties> Properties;
 		bool bCompiling = false;

@@ -3,6 +3,7 @@
 #include "RHIResources.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
+#include "Tasks/Pipe.h"
 #include "RDGCompileTestSupport.h"
 #include "../../RDGTestAccess.h"
 #include "../../RDGTestParameters.h"
@@ -1237,6 +1238,151 @@ namespace Durin
 		};
 
 	} // namespace
+
+	class FRDGSetupTests : public FRDGTests
+	{
+	protected:
+		void SetUp() override
+		{
+			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+			ASSERT_TRUE(InitializeTaskScheduler(2));
+		}
+		void TearDown() override { ShutdownTaskScheduler(); }
+	};
+
+	TEST_F(FRDGTests, SetupWithoutSchedulerCompletesInlineAndCannotAuthor)
+	{
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		FRDGBuilder Graph;
+		int Value = 0;
+		auto Done = Graph.AddSetupTask([&Value, Input = std::make_unique<int>(21)] { Value = *Input; });
+		EXPECT_FALSE(Done.IsValid());
+		EXPECT_TRUE(Done.IsCompleted());
+		Graph.AddSetupTask([&] { Value *= 2; }, Tasks::Prerequisites(Done));
+		EXPECT_EQ(Value, 42);
+		EXPECT_DEATH(Graph.AddSetupTask([&] { Graph.Configure({}); }), "setup tasks cannot modify");
+		EXPECT_DEATH(Graph.AddSetupTask([&] { Graph.Blackboard.GetOrCreate<int>(); }), "setup tasks cannot modify");
+		Graph.Execute(GetCommandList());
+		EXPECT_DEATH(Graph.AddSetupTask([] {}), "Building state");
+	}
+
+	TEST_F(FRDGSetupTests, PrerequisitesOverlapAuthoringAndFeedInlineWork)
+	{
+		Tasks::FPipe Pipe;
+		Tasks::FTaskEvent Gate("RDG.Test.Input");
+		FRDGBuilder Graph;
+		int Value = 0;
+		auto First = Graph.AddSetupTask([&] { Value = 20; }, Tasks::Prerequisites(Gate));
+		auto Second = Graph.AddSetupTask([&] {
+			EXPECT_TRUE(Pipe.IsInContext());
+			Value += 1;
+		}, &Pipe, Tasks::Prerequisites(First, Tasks::FTask{}), Tasks::ETaskPriority::High);
+		EXPECT_TRUE(First.IsValid());
+		EXPECT_FALSE(Second.IsCompleted());
+		auto* Independent = Graph.AllocObject<int>(2);
+		Gate.Trigger();
+		const auto Owner = FPlatformLTS::GetCurrentThreadId();
+		auto Done = Graph.AddSetupTask([&] {
+			EXPECT_EQ(FPlatformLTS::GetCurrentThreadId(), Owner);
+			EXPECT_TRUE(Second.IsCompleted());
+			Value *= *Independent;
+		}, Tasks::Prerequisites(Second), Tasks::ETaskPriority::Normal, false);
+		EXPECT_FALSE(Done.IsValid());
+		EXPECT_EQ(Value, 42);
+	}
+
+	TEST_F(FRDGTests, WorkerSetupCannotMutateDeclarations)
+	{
+		EXPECT_DEATH({
+			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+			require(InitializeTaskScheduler(2));
+			FRDGBuilder Graph;
+			Graph.AddSetupTask([&] { Graph.AllocObject<int>(); }).Wait();
+			ShutdownTaskScheduler();
+		}, "setup tasks cannot modify");
+	}
+
+	TEST_F(FRDGSetupTests, InlineFailureUnwindsWithOutstandingSetup)
+	{
+		Tasks::FTask Pending;
+		auto Build = [&] {
+			FRDGBuilder Graph;
+			auto* Input = Graph.AllocObject<int>(21);
+			Tasks::FTaskEvent Gate("RDG.Test.Abort");
+			Pending = Graph.AddSetupTask([Input] { EXPECT_EQ(*Input, 21); }, Tasks::Prerequisites(Gate));
+			Graph.AddSetupTask([&] {
+				EXPECT_FALSE(Pending.IsCompleted());
+				Gate.Trigger();
+				throw std::runtime_error("setup aborted");
+			}, false);
+		};
+		EXPECT_THROW(Build(), std::runtime_error);
+		EXPECT_TRUE(Pending.IsCompleted());
+	}
+
+	TEST_F(FRDGSetupTests, CompileWaitsOnlyForCompileInputs)
+	{
+		FThreadEvent Started, Release;
+		FRDGBuilder Graph;
+		auto Late = Graph.AddSetupTask([&] {
+			Started.Trigger();
+			EXPECT_TRUE(Release.WaitFor(10.0));
+		}, true, ERDGSetupTaskWaitPoint::Execute);
+		EXPECT_TRUE(Started.WaitFor(5.0));
+		int Value = 0;
+		auto Early = Graph.AddSetupTask([&] { Value = 1; });
+		EXPECT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
+		EXPECT_TRUE(Early.IsCompleted());
+		EXPECT_EQ(Value, 1);
+		EXPECT_FALSE(Late.IsCompleted());
+		Release.Trigger();
+	}
+
+	TEST_F(FRDGSetupTests, ExecutionConsumesSetupBeforeRecording)
+	{
+		FRDGBuilder Graph;
+		auto* Value = Graph.AllocObject<int>(0);
+		auto Early = Graph.AddSetupTask([Value] { *Value = 41; });
+		auto Late = Graph.AddSetupTask([Value] { ++*Value; }, Tasks::Prerequisites(Early),
+			Tasks::ETaskPriority::Normal, true, ERDGSetupTaskWaitPoint::Execute);
+		bool bRecorded = false;
+		RDGTest::AddPass(Graph, "ReadSetup", ERDGPassType::Copy, RDGTest::FEmpty{}, [&](FRHICommandListImmediate&) {
+			EXPECT_TRUE(Late.IsCompleted());
+			EXPECT_EQ(*Value, 42);
+			bRecorded = true;
+		});
+		Graph.Execute(GetCommandList());
+		EXPECT_TRUE(bRecorded);
+	}
+
+	TEST_F(FRDGSetupTests, AbandonAndFailedCompileDrainBeforeGraphStorage)
+	{
+		for (bool bFailCompile : {false, true})
+		{
+			Tasks::FTask Done;
+			std::weak_ptr<int> Borrowed;
+			{
+				FRDGBuilder Graph;
+				Graph.Configure({.Budget = {.MaxPasses = 0}});
+				RDGTest::AddPass(Graph, "ExceedsBudget", ERDGPassType::Copy, RDGTest::FEmpty{});
+				auto& Input = Graph.Blackboard.GetOrCreate<std::shared_ptr<int>>();
+				Input = std::make_shared<int>(42);
+				Borrowed = Input;
+				Done = Graph.AddSetupTask([Borrowed] {
+					auto Pin = Borrowed.lock();
+					ASSERT_TRUE(Pin);
+					EXPECT_EQ(*Pin, 42);
+				}, true, ERDGSetupTaskWaitPoint::Execute);
+				if (bFailCompile)
+				{
+					EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
+					EXPECT_TRUE(Done.IsCompleted());
+				}
+			}
+			EXPECT_TRUE(Done.IsCompleted());
+			EXPECT_TRUE(Borrowed.expired());
+		}
+	}
 
 	TEST_F(FRDGTests, OwnedRasterProloguesStayBehindExplicitDependencies)
 	{

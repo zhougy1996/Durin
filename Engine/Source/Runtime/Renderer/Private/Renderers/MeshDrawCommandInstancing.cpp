@@ -2,7 +2,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "RHICommandList.h"
-#include "RDG/RDGParameters.h"
+#include "RDG/RDG.h"
 #include "Renderers/InstanceCulling.h"
 #include "InstanceUniformShaderParameters.h"
 #include "SceneView.h"
@@ -51,9 +51,8 @@ namespace Durin::RendererPrivate
 		auto Commands = std::make_unique<FRHISubCommandList>(CompletePass ? CompletePass : Parent.GetActiveRenderPass());
 		SetViewportAndScissor(*Commands);
 		if (Prepare) Prepare(*Commands);
-		auto Worker = MakeRDGParallelRecording(Parent, *Commands, std::move(Record));
 		auto& Entry = Recordings.emplace_back(std::move(Commands), Tasks::FTask{});
-		Entry.Completion = Tasks::Launch(TaskName, std::move(Worker), Prerequisites);
+		Entry.Completion = FRDGBuilder::LaunchParallelRecording(TaskName, Parent, *Entry.Commands, std::move(Record), Prerequisites);
 		return Entry.Completion;
 	}
 

@@ -1,6 +1,7 @@
 #include "Resources/RendererResources.h"
 
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/MeshPassProcessor.h"
@@ -41,6 +42,9 @@ namespace Durin
 	auto FRendererResources::InitializeDefaultResources_RenderThread(FRHICommandListImmediate& Commands) -> void
 	{
 		DefaultTextures.Initialize_RenderThread(Commands);
+		const auto& Error = GetErrorMaterialRenderData();
+		require(Error.UniformExpressionCache->UpdateUniformBuffer(Commands, Error.Representation));
+		DMaterialParameterCollection::InitDefaultResources(Commands);
 		const auto CreateDefaultBuffer = [&](const char* Name, const auto& Value) {
 			auto Desc = FRHIBufferCreateDesc::Create(Name, sizeof(Value), sizeof(Value),
 				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::Static);
@@ -76,6 +80,7 @@ namespace Durin
 	auto FRendererResources::ReleaseDeviceResources_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
+		FRDGBuilder::WaitForAsyncExecuteTask();
 		EmptyLocalLights = nullptr;
 		EmptyWaterData = nullptr;
 		DefaultTextures.ReleaseResources_RenderThread();

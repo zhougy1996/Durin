@@ -88,7 +88,7 @@ namespace Durin
 			-> FCommandPreparationResult;
 
 	private:
-		auto BindDrawPasses_RenderThread(FRHICommandListImmediate& Commands,
+		auto BindDrawPasses_RenderThread(
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
 		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 			FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
@@ -99,9 +99,6 @@ namespace Durin
 		auto PrepareSectionResources_RenderThread(const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
 			const FPreparedStaticMeshDraw& Draw,
 			RendererPrivate::EMeshPipelinePass Pass, FStaticMeshSectionResourceContext* ResourceContext) -> bool;
-		auto EnsureMaterialSamplers_RenderThread(
-			const FMaterialRenderData& Material
-		) -> bool;
 		auto EnsureSectionResources_RenderThread(
 			const FPreparedStaticMeshPrimitive& Primitive,
 			const FPreparedStaticMeshDraw& Item,

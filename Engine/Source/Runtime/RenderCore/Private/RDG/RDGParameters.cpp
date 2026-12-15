@@ -2,6 +2,7 @@
 #include "RDG/RDGParameterStruct.h"
 #include "Templates/GuardValue.h"
 #include "DynamicRHI.h"
+#include "RenderingThread.h"
 
 namespace Durin::RDGPrivate
 {
@@ -739,23 +740,44 @@ namespace Durin
 		return GExecutingPass ? GExecutingPass->Resources.GetDeclaredUniformBuffer(Data) : nullptr;
 	}
 
-	auto MakeRDGParallelRecording(const FRHICommandListBase& RecordingParent, FRHISubCommandList& Child,
-		TMoveOnlyFunction<void(FRHISubCommandList&)> Record) -> TMoveOnlyFunction<void()>
+	// Render-thread dispatch can outlive its caller. The graph owns pass parameters and names.
+	static std::vector<Tasks::FTask> AsyncExecuteTasks;
+
+	auto FRDGBuilder::LaunchParallelRecording(const char* Name, const FRHICommandListBase& Parent,
+		FRHISubCommandList& Child, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
+		std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask
 	{
-		const auto* ScopeToInherit = GExecutingPass && &GExecutingPass->Commands == &RecordingParent ? GExecutingPass : nullptr;
-		return [Parent = ScopeToInherit, &Child, Record = std::move(Record)]() mutable {
-			if (Parent)
+		const auto* Pass = GExecutingPass && &GExecutingPass->Commands == &Parent ? GExecutingPass : nullptr;
+		auto Task = Tasks::Launch(Name, [Graph = Pass ? &Pass->Resources.Graph : nullptr,
+			Index = Pass ? Pass->Resources.PassIndex : 0u, Parameters = Pass ? &Pass->Parameters : nullptr,
+			PassName = Pass ? Pass->PassName : std::string_view{}, Type = Pass ? Pass->PassType : ERDGPassType::Graphics,
+			&Child, Record = std::move(Record)]() mutable {
+			if (Graph)
 			{
-				FRDGRecordingScope Scope(Child, Parent->Resources, Parent->Parameters, Parent->PassName, Parent->PassType);
+				const FRDGPassResources Resources(*Graph, Index);
+				FRDGRecordingScope Scope(Child, Resources, *Parameters, PassName, Type);
 				Record(Child);
 			}
 			else
 			{
-				// A native task may run inline while its worker is servicing a different RDG pass.
 				TGuardValue<const FRDGRecordingScope*> Scope(GExecutingPass, nullptr);
 				Record(Child);
 			}
-		};
+		}, Prerequisites);
+		if (IsInRenderingThread() && !Task.IsCompleted())
+		{
+			if (AsyncExecuteTasks.size() == AsyncExecuteTasks.capacity())
+				std::erase_if(AsyncExecuteTasks, [](const auto& Reader) { return Reader.IsCompleted(); });
+			AsyncExecuteTasks.push_back(Task);
+		}
+		return Task;
+	}
+
+	void FRDGBuilder::WaitForAsyncExecuteTask()
+	{
+		CheckRenderingThread();
+		for (const auto& Reader : AsyncExecuteTasks) require(Reader.Wait());
+		AsyncExecuteTasks.clear();
 	}
 
 	FRDGRecordingScope::~FRDGRecordingScope()

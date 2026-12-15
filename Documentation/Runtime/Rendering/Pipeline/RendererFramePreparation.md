@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-15
 
 ## Ownership Boundary
 
@@ -13,8 +13,12 @@ preparation data through `GetCachedMeshDrawCommands`.
 A view-family submission creates one `FSceneRenderer`. It owns a fixed collection
 of `FViewInfo` records and the family scene color,
 depth, GBuffer and output handles. Queued submissions acquire the output on the render thread. Synchronous callers supply their output directly to `RenderViewFamily_RenderThread`. Both paths invoke the family renderer.
-`BeginInitViews` validates the layout and calls `FScene::UpdateAllPrimitiveSceneInfos`
-before collecting visibility and starting shadow preparation for all views.
+`BeginInitViews` validates the layout and passes the existing family graph and
+shared resources to `FScene::UpdateAllPrimitiveSceneInfos` before visibility
+and shadow preparation. This overload requires a graph in Building state and
+builds dirty commands synchronously. Resource-free updates publish scene and
+GPUScene CPU changes while leaving dirty commands queued for a resource-bearing
+update. See [CPU setup tasks](RenderGraph.md#cpu-setup-tasks) for graph lifetime.
 `EndInitViews` finishes shadow collection and gathers GPUScene inputs for every
 view. It uploads the shared scene revision, resolves per-view resources,
 sets up mesh draw commands and begins temporal transactions. The renderer then builds one graph in stages
@@ -150,11 +154,22 @@ continues to report logical chunks. Join time measures the completion wait.
   The shading path and mesh pass identify the registration, including its factory,
   flags and PSO collector index. Desktop Forward and Hybrid use the Deferred
   shading path at all supported feature levels.
-  Each pass processor checks the material and vertex factory and emits eligible
-  commands through its cached draw-list context. Receiver depth
+  RenderThread freezes batches, material data, uniforms and published shader
+  references once per update. Each range (one primitive in Editor, up to 12 in
+  Game) runs enabled pass processors and builds private commands. Receiver depth
   conventions and GBuffer attachment counts occupy distinct cache slots.
-  Geometry release and LOD readiness changes retire the affected primitives'
-  slots. Shader work still pending can be retried on a subsequent scene update.
+  RenderThread merges in range order, checking generation, owner, list,
+  revision and binding before sharing pipeline identities and publishing.
+  Geometry release and LOD readiness changes retire the affected slots.
+  For missing shader stages the merge requests each program and query once.
+  A ready or pending response marks only affected live primitives for the
+  next update, including hidden ones. This preserves existing slots and
+  does not resubmit geometry. Terminal failures do not schedule retries.
+  Each completed material shader map publishes its RHI pointers alongside
+  its shader metadata.
+  Typed lookup reads those pointers, including a null result for a metadata-only
+  map. The command builder packs factory parameters from retained inputs without
+  a command list. Static, dynamic and hit-proxy draws use the same binding call.
   Changing forward or hybrid route support marks initialized scene draw lists
   for a full static mesh update. A hit-proxy-only settings change leaves the
   ordinary mesh commands valid.
@@ -163,9 +178,14 @@ continues to report logical chunks. Join time measures the completion wait.
   lighting, instance IDs and cascade bias remain submission inputs. Providers
   that supply batches only during view collection build frame-local commands.
   View preparation never inserts those batches into the scene draw cache.
+- The scene drains deferred material updates before adding static meshes.
+  View collection can discover new proxies. A second drain publishes them
+  before draw binding. The material group retains the published uniform and
+  scene-specific collection ranges once for all passes. Static command
+  construction and draw binding only read those resources.
 - Persistent material, Primitive and Collection uniforms update in command order.
-  View/pass values have frame owners. Same-layout updates preserve command identity;
-  layout/shader/buffer replacement invalidates affected source slots.
+  View/pass values have frame owners. Same-layout updates preserve command identity.
+  Layout, shader or buffer replacement invalidates affected source slots.
 - Primitive removal/rebinding invalidates its own cached locations. Static
   mesh indices may be reused. Resolve them again after each scene update.
   Structural material publication invalidates scenes using that proxy. Texture
@@ -181,8 +201,14 @@ binding resolution. Every drawing graph declares its exact reads and registers
 terminal completion for retirement. Pass-owned visible lists, CPU/GPU compaction,
 source lookup and optional statistics follow [GPUScene](../Scene/GPUScene.md#cpu-dynamic-instancing).
 That contract is the authority for mesh submission; this document does not duplicate
-its command-storage or culling tables. Unsupported factories use the explicit
-primitive-uniform fallback.
+its command-storage or culling tables. For factories without GPUScene support,
+the scene info updates one multi-frame primitive buffer for retained sections
+on publication and changes to transform or custom data. Dynamic batches can
+supply their own transform and custom data, so collection resolves a separate
+single-frame range for each. The prepared primitive retains that range.
+Spline proxies publish a shared deformation buffer across LODs and update it
+when accepting new parameters. Scene device recovery restores both persistent
+buffer types before drawing. The spline shader still uses the buffer on desktop.
 
 GBuffer and opaque/masked forward recording partition the finalized visible list
 through `FParallelMeshDrawCommandPass::DispatchDraw`. Each worker records a

@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-15
 
 ## Scope and Ownership
 
@@ -364,21 +364,24 @@ owners, preparation eligibility flags or borrowed CPU instance-ID spans.
 GPUScene records, including instance ranges. Setup consumes these references
 synchronously. The graph receives only the completed culling batches.
 
-`FMeshPassProcessor` binds its draw-list context through CreateMeshPassProcessor
-or SetDrawListContext. AddMeshBatch selects eligible static mesh elements.
-Processors and contexts are reused per pass and build destination. Contexts
-reference the destination storage and output lists for the build. AddCommand selects writable
-build storage: dynamic contexts append a stable frame command, while cached contexts
-reuse the single-command initializer before state bucketing. FinalizeCommand
-publishes the stored dynamic command without moving it again, or deduplicates and
-publishes the cached command. Only finalize a command returned by the same context,
-once; only FinalizeCommand marks the command complete. SetDrawParameters prepares
-geometry without finalizing; AddCommand starts an unfinished build even when seeded
-from a completed command. Published commands are immutable. Failed builds publish
-nothing, and unfinished dynamic entries expire with frame storage. Callers keep a
-context alive across processor use, with no reverse binding or destructor
-detach protocol. Shared prototypes serve read-only selection/PSO preparation and
-never receive build contexts.
+`FMeshPassProcessor` binds a draw-list context through CreateMeshPassProcessor
+or SetDrawListContext. The caller keeps that context alive during processor use.
+Shared prototypes serve read-only selection and PSO preparation.
+
+For cached draws, AddMeshBatch selects eligible elements on the render thread.
+The owner prepares material, primitive and vertex factory resources, then captures
+a retained source shared by compatible variants. Each pass range has a private
+`FCachedPassMeshDrawListContextDeferred` and processor. AddCommand reuses the
+initializer. FinalizeCommand seals the result in that range. After all ranges
+finish, DeferredFinalizeMeshDrawCommands visits them in capture order on the
+render thread. It checks resource generation, owner identity, retained mesh list
+and revision before publishing to shared storage and updating state buckets.
+
+Dynamic contexts append a stable frame command and publish it during
+FinalizeCommand without moving it again. In either path, SetDrawParameters
+prepares geometry and AddCommand starts an unfinished build. Only the same
+context may finalize it, once. Published commands are immutable. Failed builds
+publish nothing. Unfinished dynamic entries expire with frame storage.
 
 During preparation, each `FResolvedMeshDrawRecord` stores its first set of
 shader bindings inline. Additional passes share a contiguous array in

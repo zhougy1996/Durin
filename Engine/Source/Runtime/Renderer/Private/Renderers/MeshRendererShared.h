@@ -17,7 +17,6 @@
 #include "Resources/EnvironmentLightingResources.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "Resources/RenderTargetLayouts.h"
-#include "Rendering/SplineMeshSceneProxy.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Math/Operations.h"
 #include "RHI.h"
@@ -98,7 +97,7 @@ namespace Durin::RendererPrivate
 
 	inline auto PrepareMeshVertexMaterial(const FMeshVertexShaderBinding& Shader,
 		FMeshDrawShaderBindings Base,
-		const FResolvedSurfaceMaterial& Material, const FRHIUniformBufferRange& Uniform,
+		const FRHIUniformBufferRange& Uniform,
 		std::span<const FRHIUniformBufferRange> Collections)
 		-> FMeshDrawShaderBindings
 	{
@@ -113,7 +112,7 @@ namespace Durin::RendererPrivate
         if (Remaining.empty()) return Bindings;
         FCompiledSurfaceBindingLayout Layout(Remaining);
 		FMeshDrawShaderBindings Additional;
-		if (!PrepareCompiledSurfaceMaterial(Shader.GetRHIShader(false), Layout, Material, Uniform,
+		if (!PrepareCompiledSurfaceMaterial(Bindings.Shader, Layout, Uniform,
 			{}, {}, {}, {}, Collections, Additional, ESurfaceBindingMode::MeshDrawCommand)) return {};
 		Bindings.Parameters.insert(Bindings.Parameters.end(), Additional.Parameters.begin(), Additional.Parameters.end());
 		Bindings.StaticBindings = std::move(Additional.StaticBindings);
@@ -162,32 +161,6 @@ namespace Durin::RendererPrivate
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, FMeshMaterialShader, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
 	};
 
-
-	struct FSplineMeshUniform
-	{
-		FVector4f StartPosition{0.0f};
-		FVector4f StartTangent{0.0f};
-		FVector4f EndPosition{0.0f};
-		FVector4f EndTangent{0.0f};
-		FVector4f StartEndScale{1.0f};
-		FVector4f StartEndOffset{0.0f};
-		FVector4f RollUpAxis{0.0f};
-		FVector4f SourceRangePolicy{0.0f};
-	};
-
-	inline auto MakeSplineMeshUniform(const FSplineMeshParams& Params) -> FSplineMeshUniform
-	{
-		FSplineMeshUniform Result;
-		Result.StartPosition = FVector4f(FVector3f(Params.StartPosition), static_cast<float>(Params.StartRollRadians));
-		Result.StartTangent = FVector4f(FVector3f(Params.StartTangent), static_cast<float>(Params.EndRollRadians));
-		Result.EndPosition = FVector4f(FVector3f(Params.EndPosition), 0.0f);
-		Result.EndTangent = FVector4f(FVector3f(Params.EndTangent), 0.0f);
-		Result.StartEndScale = FVector4f(FVector2f(Params.StartScale), FVector2f(Params.EndScale));
-		Result.StartEndOffset = FVector4f(FVector2f(Params.StartOffset), FVector2f(Params.EndOffset));
-		Result.RollUpAxis = FVector4f(FVector3f(Params.SplineUpDirection), static_cast<float>(Params.ForwardAxis));
-		Result.SourceRangePolicy = FVector4f(static_cast<float>(Params.SourceForwardMin), static_cast<float>(Params.SourceForwardMax), Params.Interpolation == ESplineMeshInterpolation::SmoothStep ? 1.0f : 0.0f, 0.0f);
-		return Result;
-	}
 
 	inline auto MakeMeshDrawSortKey(
 		EMeshBasePass Pass,

@@ -11,6 +11,10 @@
 namespace Durin
 {
 	class FSceneInterface;
+	class FRHICommandListImmediate;
+	struct FRHIUniformBufferRange;
+
+	class FUniformBuffer;
 
 	inline constexpr uint32 MaterialParameterCollectionMaxDeclarationCount = 128;
 
@@ -74,6 +78,9 @@ namespace Durin
 	public:
 		ENGINE_API explicit DMaterialParameterCollection(const FObjectInitializer& Initializer);
 		ENGINE_API auto PostLoad() -> void override;
+		ENGINE_API auto BeginDestroy() -> void override;
+		ENGINE_API static auto FindDefaultResource(const FMaterialParameterCollectionLayout& Layout) -> FRHIUniformBufferRange;
+		ENGINE_API static void InitDefaultResources(FRHICommandListImmediate& Commands);
 		ENGINE_API auto PostEditChangeProperty(
 			const FPropertyChangedEvent& Event) -> void override;
 
@@ -110,6 +117,8 @@ namespace Durin
 		DPROPERTY()
 		uint32 SchemaVersion = CurrentMaterialParameterCollectionSchemaVersion;
 
+		void UpdateDefaultResource();
+		std::shared_ptr<FUniformBuffer> DefaultResource;
 		uint64 SchemaRevision = 1;
 		uint64 DefaultsRevision = 1;
 		std::vector<FMaterialParameterCollectionDeclaration> LastValidDeclarations;
@@ -118,9 +127,9 @@ namespace Durin
 	};
 
 	// Refreshes loaded material owners that captured this collection. Schema edits
-	// request a new identity; default-only edits reuse the existing shader artifact.
+	// request a new identity. Default edits update only the collection and its world instances.
 	ENGINE_API auto NotifyMaterialParameterCollectionChanged(
-		DMaterialParameterCollection& Collection) -> void;
+		DMaterialParameterCollection& Collection, bool bSchemaChanged = true) -> void;
 
 	enum class EMaterialParameterCollectionUpdateOperation : uint8 { Set, Clear };
 

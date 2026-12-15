@@ -507,7 +507,7 @@ namespace Durin
 	}
 
 	auto PrepareStaticMeshView_RenderThread(
-		const FRHICommandListImmediate& CommandList,
+		FRHICommandListImmediate& CommandList,
 		std::span<const FPrimitiveSceneInfo* const> SceneInfos,
 		const FSceneView& View, ERasterMode RasterMode,
 		ERenderPreparationMode Mode, FStaticMeshPreparationCache* SharedCache) -> FPreparedStaticMeshView
@@ -518,7 +518,7 @@ namespace Durin
 	}
 
 	auto ResolveCollectedStaticMeshView_RenderThread(
-		const FRHICommandListImmediate& CommandList,
+		FRHICommandListImmediate& CommandList,
 		std::shared_ptr<const FCollectedStaticMeshView> Collected,
 		FStaticMeshPreparationCache* SharedCache) -> std::shared_ptr<const FStaticMeshPreparationInputs>
 	{
@@ -536,6 +536,8 @@ namespace Durin
 			return Resolved;
 		}
 		const auto& View = Resolved->Collected->View;
+		auto* Default = GetFallbackMaterialRenderProxy_RenderThread(nullptr);
+		const auto* Fallback = Default ? Default->GetMaterialNoFallback() : nullptr;
 		const auto RasterMode = Resolved->Collected->RasterMode;
 		const bool bDeferred = View.Settings.Mode.RenderMode == ERenderMode::Lit && RasterMode == ERasterMode::Solid;
 		const auto Mode = Resolved->Collected->Mode;
@@ -629,6 +631,24 @@ namespace Durin
 					continue;
 				}
 				const auto Factory = Captured.StaticFacts ? Captured.StaticFacts->Factory : FindMeshVertexFactory(Batch.FactoryKey);
+				if (Factory && !Factory->SupportsGPUScene())
+				{
+					if (Primitive.StaticMeshes)
+					{
+						if (const auto* Info = Primitive.SceneInfo.Resolve())
+							FrozenBatch.PrimitiveUniform = Info->GetPrimitiveUniformBuffer();
+					}
+					else
+					{
+						// Dynamic batches may override the proxy transform and custom data independently.
+						const auto Uniform = BuildFallbackPrimitiveUniform({
+							.CustomPrimitiveData = Batch.CustomPrimitiveData, .CustomInstanceData = Batch.CustomInstanceData,
+							.LocalToWorld = Batch.LocalToWorld, .NormalToWorld = FrozenBatch.Transform.NormalToWorld,
+							.WorldToLocal = FrozenBatch.Transform.WorldToLocal,
+							.BoundsCenter = Batch.WorldBounds.bIsValid ? Batch.WorldBounds.GetCenter() : FVector3(Batch.LocalToWorld[3])});
+						FrozenBatch.PrimitiveUniform = CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+					}
+				}
 				bool bStableMaterials = true;
 				FrozenBatch.Elements.resize(Batch.GetNumElements());
 				for (size_t ElementIndex = 0; ElementIndex < Batch.GetNumElements(); ++ElementIndex)
@@ -650,7 +670,7 @@ namespace Durin
 					else if (bDeferred && Identity.ShaderMap.ShadingModel == EMaterialShadingModel::SingleLayerWater) Pass = EMeshPipelinePass::SingleLayerWater;
 					else if (bDeferred) Pass = EMeshPipelinePass::GBuffer;
 					const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
-					const auto* Selected = Processor.SelectMaterial(Requested, Batch.MaterialRenderProxy.GetReference(),
+					const auto* Selected = Processor.SelectMaterial(Requested, Batch.MaterialRenderProxy.GetReference() == Default ? nullptr : Fallback,
 						*Factory, Primitive.FeatureLevel, Facts.bSupportsGBuffer);
 					if (!Selected) { bStableMaterials = false; continue; }
 					const auto& Material = *Selected;
@@ -733,7 +753,7 @@ namespace Durin
 	}
 
 	auto BeginStaticMeshView_RenderThread(
-		const FRHICommandListImmediate& CommandList,
+		FRHICommandListImmediate& CommandList,
 		std::span<const FPrimitiveSceneInfo* const> SceneInfos,
 		const FSceneView& View, ERasterMode RasterMode, ERenderPreparationMode Mode,
 		FStaticMeshPreparationCache* SharedCache) -> FStaticMeshPreparationWork
@@ -857,7 +877,8 @@ namespace Durin
 						.NormalToWorld = NormalToWorld,
 						.WorldToLocal = WorldToLocal,
 						.BoundsCenter = BoundsCenter,
-						.StaticMeshes = Primitive.StaticMeshes, .SceneInfo = Primitive.SceneInfo});
+						.StaticMeshes = Primitive.StaticMeshes, .SceneInfo = Primitive.SceneInfo,
+						.PrimitiveUniform = FrozenBatch.PrimitiveUniform});
 				}
 				const size_t FirstSectionCount = Result.GetNumSections();
 				const size_t FirstTriangleCount = Result.SelectedTriangles;
@@ -1385,13 +1406,6 @@ namespace Durin::RendererPrivate
 		TransformUniform.WorldOriginLow = FVector4f(FVector3f(Origin - FVector3(OriginHigh)), 0.0f);
 		TransformUniform.TransformParams.x = Math::LinearDeterminant(Primitive.LocalToWorld) < 0.0 ? -1.0f : 1.0f;
 		return TransformUniform;
-	}
-
-	auto PrepareFallbackPrimitiveUniform(FRHICommandListImmediate& Commands, const FPreparedStaticMeshPrimitive& Primitive) -> FRHIUniformBufferRange
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PreparePrimitiveUniform");
-		const auto Uniform = BuildFallbackPrimitiveUniform(Primitive);
-		return Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 	}
 
 	auto ResolveMeshVertexDeclaration(const FPreparedStaticMeshPrimitive& Primitive, const FPreparedStaticMeshDraw& Draw) -> FVertexDeclarationRHIRef

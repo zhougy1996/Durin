@@ -19,8 +19,7 @@ namespace Durin::RendererPrivate
 			{
 				return Shader.GetRHIShader(bRequired);
 			}
-			auto Prepare(FRHICommandListImmediate& CommandList,
-				const FRHIUniformBufferRange& Transform,
+			auto Prepare(const FRHIUniformBufferRange& Transform,
 				const FVertexFactoryBinding& Binding) const -> FMeshDrawShaderBindings override
 			{
 				typename TShader::FParameters Parameters;
@@ -28,10 +27,7 @@ namespace Durin::RendererPrivate
 				if constexpr (bSpline)
 				{
 					const auto* Spline = dynamic_cast<const FSplineMeshBatchBinding*>(&Binding);
-					if (!Spline || Spline->GetLayoutKey() != FSplineMeshBatchBinding{}.GetLayoutKey()) return {};
-					const auto Uniform = MakeSplineMeshUniform(Spline->DynamicData.Params);
-					if (!Spline->UniformBuffer) Spline->UniformBuffer = FUniformBuffer::Create();
-					if (!Spline->UniformBuffer->Update(CommandList, std::as_bytes(std::span(&Uniform, 1)))) return {};
+					if (!Spline || !Spline->UniformBuffer) return {};
 					Parameters.SplineMesh = Spline->UniformBuffer->GetRange();
 				}
 				else if (Binding.GetLayoutKey() != FStaticMeshBatchBinding{}.GetLayoutKey()) return {};

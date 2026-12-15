@@ -17,6 +17,7 @@ namespace Durin
 {
 	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; }
 	class FScene;
+	class FRDGBuilder;
 	class FGPUScene;
 	class FRendererModule;
 	struct FRendererResources;
@@ -30,6 +31,7 @@ namespace Durin
 	class FRHICommandListBase;
 	struct FSplineMeshRenderDynamicData;
 	struct FRenderResourceGeneration;
+	struct FMaterialParameterCollectionLayout;
 
 	struct FVolumetricCloudSceneSnapshot
 	{
@@ -61,11 +63,13 @@ namespace Durin
 			-> RendererPrivate::FCachedMeshDrawCommandStorage&;
 		std::shared_ptr<FGPUScene> GPUScene;
 		// Publish queued primitive changes before any consumer reads the packed scene.
-		RENDERER_API auto UpdateAllPrimitiveSceneInfos(FRendererResources* Resources = nullptr) -> void;
+		RENDERER_API auto UpdateAllPrimitiveSceneInfos() -> void;
+		auto UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> void;
 		RENDERER_API auto UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>;
 		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Materials) -> void override;
-		// Stable world identity; renderer resource caches own native allocations.
-		std::unordered_map<FGuid, std::shared_ptr<FUniformBuffer>> ParameterCollectionUniformBuffers;
+		// Missing overrides use defaults. An incompatible or unpublished override fails closed.
+		RENDERER_API auto GetParameterCollectionBuffer(const FMaterialParameterCollectionLayout& Required) const
+			-> std::optional<FRHIUniformBufferRange>;
 		RENDERER_API auto Release() -> void override;
 		RENDERER_API auto UpdatePrimitiveTransform(FPrimitiveComponentId PrimitiveId, const FMatrix& Transform) -> void override;
 		RENDERER_API auto UpdatePrimitiveVisibility(FPrimitiveComponentId PrimitiveId, bool bVisible) -> void override;
@@ -75,8 +79,6 @@ namespace Durin
 		RENDERER_API auto UpdateMaterialParameterCollection(
 			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void override;
 		RENDERER_API auto RemoveMaterialParameterCollection(FGuid CollectionId) -> void override;
-		RENDERER_API auto GetMaterialParameterCollection_RenderThread(FGuid CollectionId) const
-			-> std::shared_ptr<const FMaterialParameterCollectionSnapshot>;
 		RENDERER_API auto UpdateSplineMeshDynamicData(
 			FPrimitiveComponentId PrimitiveId,
 			FSplineMeshRenderDynamicData DynamicData
@@ -149,7 +151,17 @@ namespace Durin
 		std::unique_ptr<FLightSceneRegistry> Lights;
 		std::unique_ptr<FVolumetricCloudSceneRegistry> VolumetricClouds;
 		std::unordered_map<const FSkyLightSceneProxy*, std::shared_ptr<const FSkyLightSceneProxy>> SkyLights;
-		std::unordered_map<FGuid, std::shared_ptr<const FMaterialParameterCollectionSnapshot>> MaterialParameterCollections;
+		struct FSceneCollection
+		{
+			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot;
+			std::shared_ptr<FUniformBuffer> Uniform;
+			bool bDirty = true;
+		};
+		auto InvalidateCollectionBindings(FGuid CollectionId) -> void;
+		void UpdateSceneUniformBuffers(FRHICommandListBase& Commands, uint64 Device);
+		std::optional<uint64> UniformDevice;
+		bool bCollectionsDirty = false;
+		std::unordered_map<FGuid, FSceneCollection> MaterialParameterCollections;
 		std::atomic<ELifecycleState> LifecycleState{ELifecycleState::Active};
 
 		friend class FPrimitiveSceneInfo;

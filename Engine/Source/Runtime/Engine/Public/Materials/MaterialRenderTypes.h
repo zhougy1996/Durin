@@ -11,6 +11,7 @@
 namespace Durin
 {
 	class FMaterialShaderMap;
+	class FRHICommandListImmediate;
 
 	struct FMaterialRenderValidationDiagnostic
 	{
@@ -118,12 +119,10 @@ namespace Durin
 	struct FUniformExpressionCache
 	{
 		std::shared_ptr<FUniformBuffer> UniformBuffer;
-		auto InvalidateUniformExpressionCache() -> void { CachedRepresentation = 0; ParameterCollections.clear(); }
-		auto InvalidateUniformValues() -> void { CachedRepresentation = 0; }
+		auto InvalidateUniformExpressionCache() -> void { CachedRepresentation = 0; }
 		auto ReleaseRHI() -> void
 		{
 			if (UniformBuffer) UniformBuffer->ReleaseRHI();
-			for (const auto& [Key, Buffer] : ParameterCollections) Buffer->ReleaseRHI();
 			InvalidateUniformExpressionCache();
 		}
 		auto GetRetainedUniformRange() const -> FRHIUniformBufferRange
@@ -135,13 +134,10 @@ namespace Durin
 		}
 		auto IsUpToDate(const FMaterialRenderRepresentation& Material) const -> bool
 		{ return CachedRepresentation == Material.GetRecordId() && UniformBuffer && UniformBuffer->GetRHI(); }
-		ENGINE_API auto UpdateUniformBuffer(FRHICommandListBase& Commands, const FMaterialRenderRepresentation& Material,
+		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const FMaterialRenderRepresentation& Material,
 			std::span<FRHIResource* const> Resources = {}, std::span<const FRHIUniformBufferResource> Members = {}) -> bool;
-		ENGINE_API auto GetParameterCollectionUniformBuffer(const FMaterialCollectionBindings& Bindings,
-			FGuid Collection) -> FUniformBuffer&;
 	private:
 		uint64 CachedRepresentation = 0;
-		std::map<std::pair<FMaterialCollectionBindings, FGuid>, std::shared_ptr<FUniformBuffer>> ParameterCollections;
 	};
 	struct FMaterialRenderData
 	{
@@ -149,9 +145,7 @@ namespace Durin
 		std::shared_ptr<FUniformExpressionCache> UniformExpressionCache = std::make_shared<FUniformExpressionCache>();
 		FMaterialRenderRepresentation Representation;
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-		FMaterialCollectionBindings CollectionBindings;
-		auto GetActiveCollections() const -> std::span<const FMaterialParameterCollectionLayout>
-		{ return CollectionBindings ? std::span(*CollectionBindings) : std::span<const FMaterialParameterCollectionLayout>{}; }
+		ENGINE_API auto GetActiveCollections() const -> std::span<const FMaterialParameterCollectionLayout>;
 		bool bPending = false;
 		ENGINE_API auto IsError() const -> bool;
 		auto IsReadyForRendering() const -> bool

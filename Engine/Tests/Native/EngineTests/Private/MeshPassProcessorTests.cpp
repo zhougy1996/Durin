@@ -223,14 +223,14 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
             }
             FPreparedStaticMeshPrimitive Primitive; FPreparedStaticMeshDraw Draw;
             FResolvedStaticMeshView::FMaterialUniform Uniform;
-            const FMeshDrawCommandBuildInput Input{Commands, Primitive, Draw, {}, Uniform};
+            const FMeshDrawCommandBuildInput Input{Primitive, Draw, {}, Uniform};
             FParallelMeshDrawCommandPass Published(Pass);
             FDynamicPassMeshDrawListContext Context(Published);
             Processor.SetDrawListContext(&Context);
             const auto Result = Processor.BuildMeshDrawCommands(Batch, Input);
             EXPECT_EQ(Result.Status, Relevant ? EShaderBuildStatus::Error : EShaderBuildStatus::Ok);
             if (Relevant) {
-                EXPECT_EQ(Result.Error, "Mesh bindings require an admitted draw and an outside-pass preparation context.");
+                EXPECT_EQ(Result.Error, "Mesh bindings require an admitted draw and prepared pipeline.");
             } else {
                 EXPECT_TRUE(Result.Error.empty());
                 if (GBuffer) {
@@ -262,12 +262,12 @@ TEST(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPa
         FPreparedStaticMeshDraw Draw; Draw.Command = Description; Draw.MaterialUniformIndex = 0;
         auto Pipeline = FMeshPassShaderBindings(EMeshPipelinePass::GBuffer);
         FResolvedStaticMeshView::FMaterialUniform Material;
-        FMeshDrawCommandBuildInput Input{Commands, Primitive, Draw, Pipeline, Material};
+        FMeshDrawCommandBuildInput Input{Primitive, Draw, Pipeline, Material};
         const FMeshPassProcessorBatch Batch{Description->Material.PlanningPassIdentity, *Factory,
             {Description->PipelineKey.Rasterizer, Description->PipelineKey.Depth, Description->PipelineKey.ColorBlend}, Description->PipelineKey.Topology, {}};
         auto ProcessorInstance = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward); auto& Processor = *ProcessorInstance;
         FCachedMeshDrawCommandStorage Persistent;
-        FCachedPassMeshDrawListContext Cached(Persistent, EMeshPipelinePass::Forward);
+        FCachedPassMeshDrawListContextDeferred Cached;
         Processor.SetDrawListContext(&Cached);
         const auto CachedResult = Processor.BuildMeshDrawCommands(Batch, Input);
         EXPECT_EQ(CachedResult.Status, EShaderBuildStatus::Error); EXPECT_EQ(Persistent.Num(), 0u);
@@ -606,34 +606,32 @@ TEST(FRendererSceneContractTests, PreparedSurfaceBindingsClearPreviousPayloadOnF
     Schema = CanonicalizeShaderParameterSchema(std::move(*Schema)); ASSERT_TRUE(Schema);
     const auto Accepted = DescribeMaterialShaderBindings(Reflection, *Schema); ASSERT_TRUE(Accepted);
     const FCompiledSurfaceBindingLayout Layout(*Accepted);
-	FResolvedSurfaceMaterial Material;
-	Material.bCompiledLayout = true;
 	FMeshDrawShaderBindings Bindings;
 	const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
 	const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 		"PreparedSurface", 64, 16, EBufferUsageFlags::UniformBuffer));
 	const FRHIUniformBufferRange Range{Buffer.GetReference(), 16, 32};
-	ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout, Material,
+	ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout,
 		Range, {}, {}, {}, {}, Bindings));
 	ASSERT_EQ(Bindings.GetResources().size(), 1u);
 	EXPECT_EQ(Bindings.GetResources()[0].SetIndex, 2u);
 	EXPECT_EQ(Bindings.GetResources()[0].BindingIndex, 11u);
 	EXPECT_EQ(Bindings.GetResources()[0].Offset, 16u);
 	EXPECT_EQ(Bindings.GetResources()[0].Resource, Buffer.GetReference());
-	EXPECT_FALSE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout, Material,
+	EXPECT_FALSE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout,
 		{Buffer.GetReference(), 48, 32}, {}, {}, {}, {}, Bindings));
 	EXPECT_EQ(Bindings.GetShader(), nullptr);
 	EXPECT_TRUE(Bindings.GetResources().empty());
 	FRHICommandList Commands;
 	const auto Uniform = Commands.CreateUniformBuffer({64}, ERHIBufferLifetimeUsage::MultiFrame, FByteBuffer(64));
 	ASSERT_TRUE(Uniform);
-	ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout, Material,
+	ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout,
 		{Uniform.GetReference(), 16, 32}, {}, {}, {}, {}, Bindings));
 	ASSERT_EQ(Bindings.GetResources().size(), 1u);
 	EXPECT_EQ(Bindings.GetResources()[0].Resource, Uniform.GetReference());
 	EXPECT_EQ(Bindings.GetResources()[0].Offset, 16u);
 	EXPECT_EQ(Bindings.GetResources()[0].Size, 32u);
-	EXPECT_FALSE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout, Material,
+	EXPECT_FALSE(PrepareCompiledSurfaceMaterial(Shader.GetReference(), Layout,
 		{Uniform.GetReference(), 48, 32}, {}, {}, {}, {}, Bindings));
 	EXPECT_EQ(Bindings.GetShader(), nullptr);
 	EXPECT_TRUE(Bindings.GetResources().empty());
@@ -681,7 +679,7 @@ TEST(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageBef
     FPreparedStaticMeshPrimitive Primitive;
     FPreparedStaticMeshDraw Draw; Draw.ResolvedIndex = 7;
     FResolvedStaticMeshView::FMaterialUniform Material;
-    FMeshDrawCommandBuildInput Input{FRHICommandListImmediate::Get(), Primitive, Draw, Pipeline, Material};
+    FMeshDrawCommandBuildInput Input{Primitive, Draw, Pipeline, Material};
     FMeshDrawCommand Initializer; Initializer.CachedPipelineId = Pipeline.GetPipelineId();
     Input.InstanceIdOffset = 17;
     FResolvedStaticMeshView View;
@@ -747,15 +745,17 @@ TEST(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingE
     });
     FlushRenderingCommands();
 }
-TEST(FRendererSceneContractTests, RemovingASourceUniformSlotInvalidatesItsCachedCommand)
+TEST(FRendererSceneContractTests, RepublishingStaticMeshesInvalidatesBorrowedBindings)
 {
     using namespace Durin; using namespace RendererPrivate;
     FMeshPassRenderingThreadScope RenderingThread;
     FSceneTestOwner Scene;
-    EnqueueRenderCommand("RemoveSourceUniformSlot", [&](FRHICommandListImmediate& Commands) {
+    EnqueueRenderCommand("RepublishStaticMeshes", [&](FRHICommandListImmediate& Commands) {
         auto Source = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene.Get());
         Source->AddStaticMeshes();
-        auto& Uniform = Source->GetPrimitiveUniformBuffer(45);
+        ASSERT_FALSE(Source->GetPrimitiveUniformBuffer().Buffer);
+        auto Storage = FUniformBuffer::Create();
+        auto& Uniform = *Storage;
         ASSERT_TRUE(Uniform.Update(Commands, FByteBuffer(16)));
         const TRefCountPtr<FRHIResource> ObservedBuffer(Uniform.GetRange().Buffer);
         const auto InitialReferences = ObservedBuffer->GetRefCount();
@@ -768,8 +768,8 @@ TEST(FRendererSceneContractTests, RemovingASourceUniformSlotInvalidatesItsCached
         const auto Cached = Cache.Publish(Key, std::move(Draw), *Source, DrawSource.Pipeline);
         ASSERT_TRUE(Cache.FindCachedCommand(Key, *Source));
         EXPECT_EQ(ObservedBuffer->GetRefCount(), InitialReferences);
-        Source->RetainPrimitiveUniformBuffers({});
-        EXPECT_EQ(ObservedBuffer->GetRefCount(), InitialReferences - 1);
+        Source->AddStaticMeshes();
+        EXPECT_EQ(ObservedBuffer->GetRefCount(), InitialReferences);
         EXPECT_EQ(Cache.Num(), 0u); EXPECT_FALSE(Cache.FindCachedCommand(Key, *Source));
     });
     FlushRenderingCommands();
@@ -839,6 +839,26 @@ TEST(FRendererSceneContractTests, ShaderBindingsRecordOnlyChangedSlotsAndRespect
     ASSERT_TRUE(Pass.SetOnCommandList(Commands, State));
     ASSERT_EQ(State.Changed.size(), 1u);
     EXPECT_EQ(State.Changed[0].BindingIndex, 1u);
+}
+
+TEST(FRendererSceneContractTests, ResourceFreeSceneUpdatesPreserveDirtyStaticCommands)
+{
+    using namespace Durin; using namespace RendererPrivate;
+    FMeshPassRenderingThreadScope RenderingThread;
+    FSceneTestOwner Scene;
+    FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(9100),
+        std::make_unique<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1));
+    FlushRenderingCommands();
+    EnqueueRenderCommand("ResourceFreeSceneUpdates", [&](FRHICommandListImmediate&) {
+        Scene->UpdateAllPrimitiveSceneInfos();
+        Scene->UpdateAllPrimitiveSceneInfos();
+        ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
+        const auto Dirty = Scene->UpdateStaticMeshes();
+        ASSERT_EQ(Dirty.size(), 1u);
+        EXPECT_EQ(Dirty.front(), Scene->GetPrimitiveSceneInfos().front());
+        EXPECT_TRUE(Scene->UpdateStaticMeshes().empty());
+    });
+    FlushRenderingCommands();
 }
 
 TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPrimitivesUsingThatProxy)

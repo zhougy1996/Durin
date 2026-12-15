@@ -4,12 +4,22 @@
 #include "RDG/RDGParameterStruct.h"
 #include "RHIGPUReadback.h"
 #include "Misc/Time.h"
+#include "Profiling/Profiling.h"
 #include "Templates/GuardValue.h"
+#include "Tasks/Pipe.h"
+#include "Tasks/TaskScheduler.h"
 #include "Backend/RHITextureUpload.h"
 #include "Backend/RHIValidation.h"
 
 namespace Durin::RDGPrivate
 {
+	static thread_local bool GInSetupTask = false;
+
+	auto RequireOutsideSetupTask() -> void
+	{
+		requiref(!GInSetupTask, "RDG setup tasks cannot modify graph declarations");
+	}
+
 	namespace
 	{
 		auto ExternalContractsEqual(const FGraphResource& Left, const FGraphResource& Right) -> bool
@@ -161,7 +171,49 @@ namespace Durin
 		State->Owner = NextOwner.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	FRDGBuilder::~FRDGBuilder() = default;
+	FRDGBuilder::~FRDGBuilder()
+	{
+		// Abandoned graphs still own all task inputs, including Blackboard and arena objects.
+		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
+	}
+
+	auto FRDGBuilder::AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::FPipe* Pipe,
+		std::span<const Tasks::FTask> Prerequisites, Tasks::ETaskPriority Priority, bool bCondition,
+		ERDGSetupTaskWaitPoint WaitPoint) -> Tasks::FTask
+	{
+		RequireBuilding();
+		require(Task);
+		require(WaitPoint == ERDGSetupTaskWaitPoint::Compile || WaitPoint == ERDGSetupTaskWaitPoint::Execute);
+		auto Run = [Body = std::move(Task)]() mutable {
+			TGuardValue<bool> Guard(RDGPrivate::GInSetupTask, true);
+			Body();
+		};
+		if (!bCondition || !IsTaskSchedulerRunning())
+		{
+			require(Tasks::Wait(Prerequisites));
+			Run();
+			return {};
+		}
+
+		// Allocate the graph's reference before launch. The task can finish before Launch returns.
+		auto& Pending = WaitPoint == ERDGSetupTaskWaitPoint::Compile ? State->CompileSetupTasks : State->ExecuteSetupTasks;
+		auto& Handle = Pending.emplace_back();
+		Handle = Pipe ? Pipe->Launch("RDG.SetupTask", std::move(Run), Prerequisites, Priority)
+			: Tasks::Launch("RDG.SetupTask", std::move(Run), Prerequisites, Priority);
+		return Handle;
+	}
+
+	auto FRDGBuilder::WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint WaitPoint) -> void
+	{
+		auto Drain = [](std::vector<Tasks::FTask>& Pending) {
+			if (Pending.empty()) return;
+			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForSetupTasks");
+			require(Tasks::Wait(Pending));
+			Pending.clear();
+		};
+		Drain(State->CompileSetupTasks);
+		if (WaitPoint == ERDGSetupTaskWaitPoint::Execute) Drain(State->ExecuteSetupTasks);
+	}
 
 	auto FRDGBuilder::AllocObjectStorage(size_t Size, size_t Alignment) -> void*
 	{
@@ -175,6 +227,7 @@ namespace Durin
 
 	auto FRDGBuilder::RequireBuilding() const -> void
 	{
+		RDGPrivate::RequireOutsideSetupTask();
 		requiref(State->Lifecycle == ERDGBuilderState::Building,
 			"render graph declarations require Building state");
 	}
@@ -210,6 +263,7 @@ namespace Durin
 		State->Lifecycle = ERDGBuilderState::Compiling;
 		auto Error = Compile();
 		if (Error) State->Lifecycle = ERDGBuilderState::Preparing;
+		else WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
 		return Error;
 	}
 

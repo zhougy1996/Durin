@@ -52,7 +52,6 @@ namespace Durin
 		{
 			FMaterialRenderProxyRef Proxy;
 			std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-			FMaterialCollectionBindings Collections;
 			std::optional<FMaterialStaticProperties> Properties;
 			FMaterialInstanceParameterSet Parameters;
 			bool Compiling;

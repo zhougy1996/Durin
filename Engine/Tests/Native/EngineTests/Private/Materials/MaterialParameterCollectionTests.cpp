@@ -333,16 +333,11 @@ TEST_F(FMaterialParameterCollectionTests,
 
 	ASSERT_TRUE(Collection->SetDefaultValue(Value.Id,
 		FVector4(0.0, 1.0, 0.0, 0.0)));
-	(void)FAssetCompilingManager::Get().FinishAllCompilation();
-	const auto Refreshed = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(Refreshed);
-	EXPECT_EQ(Refreshed, First);
-	EXPECT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
-	EXPECT_EQ(FirstBindings->front().DefaultPayload, FirstDefaults);
-	const auto RefreshedBindings = Material->GetMaterialResource()->GetCollectionBindings();
-	ASSERT_TRUE(RefreshedBindings);
-	ASSERT_EQ(RefreshedBindings->size(), 1u);
-	EXPECT_NE(RefreshedBindings->front().DefaultPayload, FirstDefaults);
+	EXPECT_EQ(Material->GetGameThreadShaderMap(), First);
+	EXPECT_EQ(Material->GetMaterialResource()->GetCollectionBindings(), FirstBindings);
+	const auto Edited = Collection->BuildLayout();
+	ASSERT_TRUE(Edited);
+	EXPECT_NE(Edited->DefaultPayload, FirstDefaults);
 
 	const auto Extra = MakeDeclaration("Extra");
 	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value, Extra}));

@@ -142,10 +142,8 @@ namespace Durin
 		struct FHitProxyDraw
 		{
 			const FPreparedStaticMeshPrimitive* Primitive = nullptr;
-			FPreparedSurfaceMaterial Material;
+			FResolvedStaticMeshView::FMaterialUniform Material;
 			FMeshPassShaderBindings ShaderBindings;
-			std::vector<FRHIUniformBufferRange> Collections;
-			FRHIUniformBufferRange Transform;
 			FRHIUniformBufferRange Id;
 		};
 	}
@@ -176,11 +174,14 @@ namespace Durin
 		FSceneVisibilityResult Visibility;
 		if (Request.bSceneGeometry)
 		{
+			SurfaceMaterials.UpdateDeferredMaterials(Commands);
+			Scene->UpdateSceneUniformBuffers(Commands, Coordinator.GetGeneration_RenderThread().Device);
 			Scene->UpdateAllPrimitiveSceneInfos();
 			PrepareSceneVisibility(*Scene, View, Visibility);
 		}
 		const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Visibility.SceneInfos, View, ERasterMode::Solid, ERenderPreparationMode::HitProxy);
 		if (Prepared.HasResourceFailure()) return {};
+		SurfaceMaterials.UpdateDeferredMaterials(Commands);
 		FXxHash128Builder MaterialHash;
 		std::vector<FTextureRHIRef> TextureLeases;
 		ForEachBasePassBucket(Prepared, [&](const auto& Bucket, EMeshBasePass) {
@@ -247,32 +248,20 @@ namespace Durin
 				if (ShaderCompletion.Status == ERenderResourceAvailability::Canceled) { bReady = false; break; }
 				if (!ShaderCompletion) { DURIN_ERROR("Hit proxy material shader failed: {}", std::string(ShaderCompletion.Error)); bReady = false; break; }
 				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Shaders.MaterialShaders.UsesMaterialView();
-				if (!SurfaceMaterials.Ensure_RenderThread(Draw.Command->Material)
-					|| !SurfaceMaterials.Prepare_RenderThread(Commands, Draw.Command->Material, Item.Material)) { bReady = false; break; }
+				const auto& Material = Draw.Command->Material;
+				if (!Material.UniformExpressionCache->IsUpToDate(Material.Representation)) { bReady = false; break; }
+				Item.Material.Uniform = Material.UniformExpressionCache->GetRetainedUniformRange();
 				if (!Processor.PreparePipeline(Batch, Shaders, Item.Primitive->CollectedBinding->Declaration, Item.ShaderBindings)) { bReady = false; break; }
-				if (!Factory->SupportsGPUScene()) Item.Transform = PrepareFallbackPrimitiveUniform(Commands, *Item.Primitive);
 				const auto It = Ids.find(Item.Primitive->PrimitiveId.Value);
 				struct FIdUniform { std::array<uint32, 4> Id; FVector4f ViewOrigin; };
 				const FIdUniform Id{{It == Ids.end() ? 0u : It->second, 0, 0, 0}, FVector4f(0.f)};
 				Item.Id = Commands.CreateUniformBufferRange(&Id, sizeof(Id));
-				auto& Collections = Item.Collections;
-				if (Program)
-					for (const auto& Required : Draw.Command->Material.GetActiveCollections())
-					{
-						FByteView Payload = Required.DefaultPayload;
-						if (Scene)
-							if (const auto Snapshot = Scene->GetMaterialParameterCollection_RenderThread(Required.CollectionId))
-							{
-								if (!Snapshot->Layout.HasCompatibleSchema(Required)) { bReady = false; break; }
-								Payload = Snapshot->Payload;
-							}
-						if (Payload.size() != Required.UniformLayout.UniformPayloadSize) { bReady = false; break; }
-						Collections.push_back(Commands.CreateUniformBufferRange(Payload.data(), Payload.size()));
-					}
-				if (!bReady) break;
-				const FResolvedStaticMeshView::FMaterialUniform Material{Item.Material.Surface, Item.Material.Uniform, Collections};
-				FMeshDrawCommandBuildInput Input{Commands, *Item.Primitive, Draw, Item.ShaderBindings, Material,
-					Item.Transform, Item.Id};
+				if (!SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, Material, Item.Material.CollectionUniforms))
+				{
+					bReady = false;
+					break;
+				}
+				FMeshDrawCommandBuildInput Input{*Item.Primitive, Draw, Item.ShaderBindings, Item.Material, Item.Id};
 				if (Factory->SupportsGPUScene())
 				{
 					const auto& GPU = SceneData.GPUScenePrimitives.Records[Draw.PrimitiveIndex];

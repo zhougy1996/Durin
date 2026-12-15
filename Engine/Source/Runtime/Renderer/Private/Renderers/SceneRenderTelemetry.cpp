@@ -156,7 +156,6 @@ namespace Durin
 		Telemetry.StaticMesh.PersistentCommandHits = Resolved.Observations.PersistentCommandHits;
 		Telemetry.StaticMesh.PersistentCommandMisses = Resolved.Observations.PersistentCommandMisses;
 		Telemetry.StaticMesh.PrimitiveUniformUploads = Resolved.Observations.PrimitiveUniformUploads;
-		Telemetry.StaticMesh.SurfaceMaterialPreparations = Resolved.Observations.SurfaceMaterialPreparations;
 	}
 
 	static auto ReduceShadowTelemetry(std::span<const FResolvedStaticMeshView> Cascades,

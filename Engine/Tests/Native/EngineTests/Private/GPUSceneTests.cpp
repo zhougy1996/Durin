@@ -1429,13 +1429,11 @@ namespace
                         .SetIndex = 1, .BindingIndex = 6, .Type = ERHIBindingType::UniformBuffer,
                         .RuntimeType = ERHIBindingType::UniformBuffer, .Scope = EShaderParameterBindingScope::Pass}};
                 const FCompiledSurfaceBindingLayout Layout(Reflected);
-                FResolvedSurfaceMaterial Material;
-                Material.bCompiledLayout = true;
                 for (auto Frequency : {EShaderFrequency::Vertex, EShaderFrequency::Fragment})
                 {
                     const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(Frequency, FXxHash128{}));
                     FMeshDrawShaderBindings Bindings;
-                    ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader, Layout, Material, {}, {}, {}, {}, {}, {}, Bindings,
+                    ASSERT_TRUE(PrepareCompiledSurfaceMaterial(Shader, Layout, {}, {}, {}, {}, {}, {}, Bindings,
                         ESurfaceBindingMode::MeshDrawCommand));
                     EXPECT_TRUE(Bindings.GetResources().empty());
                     ASSERT_EQ(Bindings.StaticBindings.size(), 3u);

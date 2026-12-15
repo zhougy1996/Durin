@@ -2868,6 +2868,65 @@ namespace Durin::RHICommandListTest
 		Commands.EndRenderPass();
 	}
 
+	TEST(FRHICommandListTests, RetainedUniformBindingsObserveOrderedConstantsAndResourcesDespiteReverseCompletion)
+	{
+		for (const bool bThreaded : {false, true})
+		{
+			SCOPED_TRACE(bThreaded);
+			struct FContext final : FRecordingCommandContext
+			{
+				std::vector<std::pair<std::byte, FRHIResource*>> Observed;
+				void RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>& Parameters) override
+				{
+					ASSERT_EQ(Parameters.size(), 2u);
+					auto* Buffer = static_cast<FRHIUniformBuffer*>(Parameters[0].Resource);
+					Observed.emplace_back(Buffer->GetPendingData()->GetData()[0], Parameters[1].Resource);
+				}
+			} Context;
+			FRHIThread Thread;
+			if (bThreaded) ASSERT_TRUE(Thread.Start());
+			auto Executor = bThreaded
+				? std::make_unique<FRHICommandListExecutor>(Context, Thread)
+				: std::make_unique<FRHICommandListExecutor>(Context);
+			const auto Shader = MakeRefCount<FTestShader>(EShaderFrequency::Fragment, 1);
+			const auto A = MakeRefCount<FRHISampler>();
+			const auto B = MakeRefCount<FRHISampler>();
+			std::array<FRHIResource*, 1> References{A.GetReference()};
+			const auto Uniform = Executor->GetImmediateCommandList().CreateUniformBuffer(
+				{16, {{ERHIBindingType::Sampler}}}, ERHIBufferLifetimeUsage::MultiFrame, FByteBuffer(16, std::byte{1}), References);
+			// Prepare both bindings under A. Resolve members only when each list records its use.
+			const std::array<FRHIShaderParameterResource, 2> Bindings{{
+				{.Resource = Uniform.GetReference(), .Type = ERHIBindingType::UniformBuffer, .Size = 16},
+				{.Resource = Uniform.GetReference(), .BindingIndex = 1, .Type = ERHIBindingType::Sampler, .ResourceIndex = 0}}};
+			auto Record = [&](FRHICommandList& List) {
+				List.SwitchPipeline(ERHIPipeline::Graphics);
+				List.SetShaderParameters(Shader, Bindings);
+			};
+			FRHICommandList First, Update, Second;
+			std::promise<void> Recorded, Finish;
+			std::jthread Worker([&] {
+				Record(First);
+				Recorded.set_value();
+				Finish.get_future().wait();
+				First.FinishRecording();
+			});
+			Recorded.get_future().wait();
+			References[0] = B.GetReference();
+			Update.UpdateUniformBuffer(Uniform, FByteBuffer(16, std::byte{2}), References);
+			Update.FinishRecording();
+			std::jthread Later([&] {
+				Record(Second);
+				Second.FinishRecording();
+			});
+			Later.join();
+			Finish.set_value();
+			Worker.join();
+			Executor->Submit({&First, &Update, &Second}, ERHISubmitFlags::None);
+			(void)Executor->CreateFence().Wait();
+			EXPECT_EQ(Context.Observed, (decltype(Context.Observed){{std::byte{1}, A.GetReference()}, {std::byte{2}, B.GetReference()}}));
+		}
+	}
+
 	TEST(FRHICommandListTests, UniformResourceMembersResolveCurrentValuesAndRecordedBindingsRemainOwned)
 	{
 		FRecordingCommandContext Context;

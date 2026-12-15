@@ -7,6 +7,8 @@
 #include "Image/Image.h"
 #include "Texture/Texture2D.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -92,7 +94,20 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Quality->High = Testing::MakeLink(Color);
 	Quality->Low = {&Sample, 1};
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Testing::MakeLink(QualityNode);
-	Graph.Outputs.Get(EMaterialProperty::MP_Normal).SetConstant({0.8f, 0.f, 0.6f});
+	FPackagePath CollectionPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Defaults", CollectionPath));
+	DMaterialParameterCollection* Defaults{};
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(CollectionPath, Defaults));
+	const FMaterialParameterCollectionDeclaration Normal{.Id = FGuid::NewGuid(), .Name = FName("DefaultNormal"),
+		.Type = EMaterialParameterType::Vector, .DefaultValue = FVector4(0.8, 0, 0.6, 0)};
+	ASSERT_TRUE(Defaults->SetDeclarations(std::array{Normal}));
+	ASSERT_TRUE(SavePackage(Defaults->GetPackage()));
+	auto* Read = NewObject<DMaterialExpressionCollectionParameter>();
+	Read->Id = FGuid::NewGuid();
+	Read->Collection = Defaults;
+	Read->ParameterId = Normal.Id;
+	Graph.Expressions.emplace_back(Read);
+	Graph.Outputs.Get(EMaterialProperty::MP_Normal).Connection.Connect(0, Read);
 	ASSERT_TRUE(Graph.Apply(*Base));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(TextureInstance->SetParentEditorOnly(Instance));
@@ -111,7 +126,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {TextureInstancePath}};
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 5u);
+	ASSERT_EQ(Result.Packages.size(), 6u);
 
 	const auto CheckStoredProgram = [&](const FPackagePath& Path, bool Expected) {
 		FAssetPackageInspection Package;
@@ -163,7 +178,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-		ASSERT_EQ(Result.Packages.size(), 5u);
+		ASSERT_EQ(Result.Packages.size(), 6u);
 		const auto BasePackage = std::ranges::find_if(Result.Packages, [&](const auto& Package) { return Package.PackagePath == BasePath; });
 		ASSERT_NE(BasePackage, Result.Packages.end());
 		EXPECT_EQ(BasePackage->Status, ECookPackageStatus::CookHit);
@@ -205,7 +220,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	const auto BeforeHits = FFileHelper::LoadFileToArray(LibraryPath);
 	ASSERT_TRUE(BeforeHits);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 5u);
+	ASSERT_EQ(Result.Packages.size(), 6u);
 	for (const auto& Package : Result.Packages) ASSERT_EQ(Package.Status, ECookPackageStatus::CookHit);
 	const auto AfterHits = FFileHelper::LoadFileToArray(LibraryPath);
 	ASSERT_TRUE(AfterHits);
@@ -333,7 +348,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 5u);
+	ASSERT_EQ(Result.Packages.size(), 6u);
 	for (const auto& Package : Result.Packages)
 	{
 		EXPECT_EQ(Package.Status, (Package.PackagePath == InstancePath || Package.PackagePath == TextureInstancePath) ? ECookPackageStatus::Captured : ECookPackageStatus::CookHit)
@@ -353,7 +368,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NO_FATAL_FAILURE(CookInstances(false));
 
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 5u);
+	ASSERT_EQ(Result.Packages.size(), 6u);
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
 	ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(nullptr));
 }

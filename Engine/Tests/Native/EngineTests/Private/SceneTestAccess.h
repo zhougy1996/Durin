@@ -15,6 +15,14 @@ namespace Durin
 	class FSceneInterfaceTestAccess final
 	{
 	public:
+		static auto GetCollectionSnapshot_RenderThread(const FScene& Scene, FGuid Id)
+			-> std::shared_ptr<const FMaterialParameterCollectionSnapshot>
+		{
+			check(IsInRenderingThread());
+			const auto It = Scene.MaterialParameterCollections.find(Id);
+			return It == Scene.MaterialParameterCollections.end() ? nullptr : It->second.Snapshot;
+		}
+
 		static auto FindViewState_RenderThread(FScene& Scene, FSceneViewStateId Id) -> FSceneViewState*
 		{
 			check(IsInRenderingThread());

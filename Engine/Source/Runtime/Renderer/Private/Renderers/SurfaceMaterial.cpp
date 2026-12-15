@@ -1,4 +1,8 @@
 #include "Renderers/SurfaceMaterial.h"
+#include "Scene.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialRenderProxy.h"
+#include "UniformBuffer.h"
 #include "Renderers/BasePassRendering.h"
 #include "RHITextureReference.h"
 #include "GPUScene.h"
@@ -64,29 +68,11 @@ namespace Durin::RendererPrivate
 
 	FSurfaceMaterialResources::~FSurfaceMaterialResources() = default;
 
-	auto FSurfaceMaterialResources::Ensure_RenderThread(const FMaterialRenderData& Material) -> bool
+	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const FMaterialRenderData& Material) -> bool
 	{
-		check(IsInRenderingThread());
 		const auto& Representation = Material.Representation;
-		if (!Material.IsReadyForRendering()) return false;
-		if (Material.IsError()) return true;
-		for (const auto& Sampler : Representation.GetSamplers()) State->EnsureSampler(Sampler);
-		return true;
-	}
-
-	auto FSurfaceMaterialResources::Resolve_RenderThread(
-		const FMaterialRenderData& Material,
-		FResolvedSurfaceMaterial& OutMaterial) const -> bool
-	{
-		check(IsInRenderingThread());
-		OutMaterial = {};
-
-		const auto& Representation = Material.Representation;
-		if (!Material.IsReadyForRendering()) return false;
-		OutMaterial.bCompiledLayout = true;
-		OutMaterial.bError = Material.IsError();
-		if (OutMaterial.bError) return true;
-
+		std::vector<FRHIResource*> Resources;
+		std::vector<FRHIUniformBufferResource> Members;
 		const auto Textures = Representation.GetResources();
 		const auto Samplers = Representation.GetSamplers();
 		const auto Fallbacks = Representation.GetTextureFallbacks();
@@ -111,14 +97,14 @@ namespace Durin::RendererPrivate
 			if (Actual && Actual->GetDimension() != (Cube ? ETextureDimension::TextureCube : ETextureDimension::Texture2D)) return false;
 			FRHITexture* FallbackTexture = Cube ? DefaultTextures.GetCube_RenderThread(Fallback) : DefaultTextures.Get_RenderThread(Fallback);
 			if (!Texture) Texture = FallbackTexture;
-			OutMaterial.CompiledTextureFallbacks.push_back(FallbackTexture);
-			FRHISampler* Sampler = State->FindSampler(Samplers[Index]);
-			if (!Texture || !Sampler) return false;
-			OutMaterial.CompiledTextures.push_back(Texture);
-			OutMaterial.CompiledSamplers.push_back(Sampler);
+			State->EnsureSampler(Samplers[Index]);
+			auto* Sampler = State->FindSampler(Samplers[Index]);
+			if (!Texture || !Sampler || !FallbackTexture) return false;
+			const uint32 FallbackIndex = static_cast<uint32>(Resources.size()) + 2;
+			Resources.insert(Resources.end(), {Texture, Sampler, FallbackTexture});
+			Members.insert(Members.end(), {{ERHIBindingType::Texture, FallbackIndex}, {ERHIBindingType::Sampler}, {ERHIBindingType::Texture}});
 		}
-
-		return true;
+		return Material.UniformExpressionCache->UpdateUniformBuffer(Commands, Representation, Resources, Members);
 	}
 
 	auto FSurfaceMaterialResources::GetFallbackSampler_RenderThread() -> FRHISampler*
@@ -132,6 +118,7 @@ namespace Durin::RendererPrivate
 	{
 		check(IsInRenderingThread());
 		State->Samplers.clear();
+
 	}
 
     FCompiledSurfaceBindingLayout::FCompiledSurfaceBindingLayout(std::span<const FMaterialShaderBinding> Bindings)
@@ -193,15 +180,14 @@ namespace Durin::RendererPrivate
     }
 
     auto PrepareCompiledSurfaceMaterial(FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
-        const FResolvedSurfaceMaterial& Material, const FRHIUniformBufferRange& MaterialBuffer,
+        const FRHIUniformBufferRange& MaterialBuffer,
         const FRHIUniformBufferRange& Lighting, const FRHIUniformBufferRange& HitProxy,
         const FRHIUniformBufferRange& View, const FRHIUniformBufferRange& Primitive,
         std::span<const FRHIUniformBufferRange> Collections,
         FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode) -> bool
     {
         OutBindings = {};
-        if (!Shader || !Layout.IsValid() || !Material.bCompiledLayout
-            || Material.CompiledTextures.size() != Material.CompiledSamplers.size()) return false;
+        if (!Shader || !Layout.IsValid()) return false;
         FSurfaceParameterProviders::FParameters Values;
         Values.Material = MaterialBuffer; Values.MaterialView = View; Values.MaterialPrimitive = Primitive;
         Values.Lighting = Lighting; Values.HitProxy = HitProxy;
@@ -245,21 +231,11 @@ namespace Durin::RendererPrivate
                 if (E.Storage == FCompiledSurfaceBindingLayout::EStorage::Collection) {
                     if (I >= Collections.size()) return false;
                     const auto& Range = Collections[I];
-                    if (!Member(R, static_cast<uint32>(Material.CompiledTextures.size() * 3) + I)) {
-                        if (!ValidUniformRange(Range.Buffer, Range.Offset, Range.Size, E.ConstantBufferSize)) return false;
-                        R.Resource = Range.Buffer; R.Offset = Range.Offset; R.Size = Range.Size;
-                    }
+                    if (!ValidUniformRange(Range.Buffer, Range.Offset, Range.Size, E.ConstantBufferSize)) return false;
+                    R.Resource = Range.Buffer; R.Offset = Range.Offset; R.Size = Range.Size;
                 } else if (E.Storage == FCompiledSurfaceBindingLayout::EStorage::Texture) {
-                    if (I >= Material.CompiledTextures.size()) return false;
-                    R.Resource = Material.CompiledTextures[I];
-                    if (!Member(R, I * 3) && R.Resource && R.Resource->GetResourceType() == ERHIResourceType::TextureReference) {
-                        R.Resource = static_cast<FRHITextureReference*>(R.Resource)->GetReferencedTexture_RenderThread();
-                        if (!R.Resource && I < Material.CompiledTextureFallbacks.size()) R.Resource = Material.CompiledTextureFallbacks[I];
-                    }
-                } else {
-                    if (I >= Material.CompiledSamplers.size()) return false;
-                    R.Resource = Material.CompiledSamplers[I]; Member(R, I * 3 + 1);
-                }
+                    if (!Member(R, I * 3)) return false;
+                } else if (!Member(R, I * 3 + 1)) return false;
                 if (!R.Resource) return false;
                 Resources.push_back(R);
             }
@@ -270,7 +246,6 @@ namespace Durin::RendererPrivate
 
 	auto PrepareCompiledSurfaceMaterial(FRHIShader* Shader,
 		const FCompiledSurfaceBindingLayout& Layout,
-		const FResolvedSurfaceMaterial& Material,
 		const FRHIUniformBufferRange& MaterialBuffer,
 		const FRHIUniformBufferRange& Lighting,
 		const FRHIUniformBufferRange& HitProxy,
@@ -278,75 +253,29 @@ namespace Durin::RendererPrivate
 		const FRHIUniformBufferRange& Primitive,
 		FMeshDrawShaderBindings& OutBindings) -> bool
 	{
-		return PrepareCompiledSurfaceMaterial(Shader, Layout, Material,
+		return PrepareCompiledSurfaceMaterial(Shader, Layout,
 			MaterialBuffer, Lighting, HitProxy, View, Primitive, {}, OutBindings);
 	}
 
-} // namespace Durin::RendererPrivate
+	auto FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(const FScene* Scene,
+		const FMaterialRenderData& Material, std::vector<FRHIUniformBufferRange>& Ranges) -> bool
+	{
+		CheckRenderingThread();
+		for (const auto& Required : Material.GetActiveCollections())
+		{
+			auto Override = Scene ? Scene->GetParameterCollectionBuffer(Required) : std::nullopt;
+			auto Range = Override ? std::move(*Override) : DMaterialParameterCollection::FindDefaultResource(Required);
+			if (!Range.Buffer) return false;
+			Ranges.push_back(std::move(Range));
+		}
+		return true;
+	}
 
-namespace Durin::RendererPrivate
-{
-	namespace
+	void FSurfaceMaterialResources::UpdateDeferredMaterials(FRHICommandListImmediate& Commands)
 	{
-		auto CollectMaterialUniformResources(const FResolvedSurfaceMaterial& Surface,
-			std::span<const FRHIUniformBufferRange> Collections, std::vector<FRHIResource*>& Resources,
-			std::vector<FRHIUniformBufferResource>& Members) -> void
-		{
-			for (uint32 Index = 0; Index < Surface.CompiledTextures.size(); ++Index)
-			{
-				const uint32 FallbackIndex = static_cast<uint32>(Resources.size()) + 2;
-				Resources.insert(Resources.end(), {Surface.CompiledTextures[Index], Surface.CompiledSamplers[Index], Surface.CompiledTextureFallbacks[Index]});
-				Members.insert(Members.end(), {{ERHIBindingType::Texture, FallbackIndex}, {ERHIBindingType::Sampler}, {ERHIBindingType::Texture}});
-			}
-			for (const auto& Collection : Collections)
-			{ require(Collection.Offset == 0); Resources.push_back(Collection.Buffer); Members.push_back({ERHIBindingType::UniformBuffer}); }
-		}
-	}
-	auto FSurfaceMaterialResources::UpdateUniformExpressionCache_RenderThread(FRHICommandListImmediate& Commands,
-		const FMaterialRenderData& Material, std::span<const FRHIUniformBufferRange> Collections) const -> bool
-	{
-		const auto& Representation = Material.Representation;
-		auto& Cache = *Material.UniformExpressionCache;
-		const auto* Uniform = Cache.UniformBuffer ? Cache.UniformBuffer->GetRHI() : nullptr;
-		const size_t Base = Representation.GetResources().size() * 3;
-		if (Cache.IsUpToDate(Representation) && Uniform->GetResourceTable().size() == Base + Collections.size())
-		{
-			const auto Table = Uniform->GetResourceTable();
-			bool Current = true;
-			for (size_t Index = 0; Index < Collections.size(); ++Index) Current &= Table[Base + Index].GetReference() == Collections[Index].Buffer;
-			if (Current) return true;
-		}
-		FResolvedSurfaceMaterial Surface;
-		if (!Resolve_RenderThread(Material, Surface)) return false;
-		std::vector<FRHIResource*> Resources;
-		std::vector<FRHIUniformBufferResource> Members;
-		CollectMaterialUniformResources(Surface, Collections, Resources, Members);
-		return Cache.UpdateUniformBuffer(Commands, Representation, Resources, Members);
-	}
-	auto FSurfaceMaterialResources::Prepare_RenderThread(FRHICommandListImmediate& Commands, const FMaterialRenderData& Material,
-		FPreparedSurfaceMaterial& OutMaterial, const FRHIUniformBufferRange& SharedUniform) const -> bool
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareSurfaceMaterial");
-		if (!Resolve_RenderThread(Material, OutMaterial.Surface))
-		{
-			return false;
-		}
-		if (OutMaterial.Surface.bCompiledLayout)
-		{
-			OutMaterial.Uniform = SharedUniform;
-			if (!OutMaterial.Uniform.Buffer)
-			{
-				std::vector<FRHIResource*> Resources;
-				std::vector<FRHIUniformBufferResource> Members;
-				CollectMaterialUniformResources(OutMaterial.Surface, {}, Resources, Members);
-				const auto Payload = Material.Representation.GetUniformPayload();
-				const auto Buffer = Commands.CreateUniformBuffer({static_cast<uint32>(Payload.size()), std::move(Members)},
-					ERHIBufferLifetimeUsage::SingleFrame, Payload, Resources);
-				OutMaterial.Uniform = {Buffer.GetReference(), 0, static_cast<uint32>(Payload.size()), Buffer};
-			}
-			return OutMaterial.Uniform.Buffer != nullptr;
-		}
-		return false;
+		FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterialRenderData& Material) {
+			return Publish(Commands, Material);
+		});
 	}
 
 }

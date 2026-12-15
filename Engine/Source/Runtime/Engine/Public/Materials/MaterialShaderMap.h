@@ -177,8 +177,11 @@ namespace Durin
 			const auto It = std::ranges::find(CompiledShaders, Variant, &FMaterialCompiledShader::Variant);
 			return It == CompiledShaders.end() ? nullptr : &*It;
 		}
-		// Render-thread lookup. Pass a factory for mesh material stages.
-		ENGINE_API static auto TryGetShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
+		// Freeze ready stages once per program. Readers never traverse mutable creation slots.
+		ENGINE_API static auto GetPublishedShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
+			const FRenderResourceGeneration& Generation) -> std::vector<std::pair<FMaterialShaderQuery, FMaterialShaders>>;
+		// Render-thread request. Only selected stages are created and published to Out.
+		ENGINE_API static auto RequestShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
 			const FMaterialShaderQuery& Query, const FRenderResourceGeneration& Generation, FMaterialShaders& Out) -> FShaderMapQueryResult;
 		ENGINE_API static auto ReleaseRHIForAllResources() -> void;
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,

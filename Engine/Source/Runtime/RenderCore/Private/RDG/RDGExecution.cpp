@@ -148,6 +148,7 @@ namespace Durin
 		RequireBuilding();
 		State->Lifecycle = ERDGBuilderState::Compiling;
 		const auto CompiledGraph = Compile();
+		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
 		requiref(CompiledGraph, "RDG compilation failed: {}", CompiledGraph.error());
 		State->Lifecycle = ERDGBuilderState::Preparing;
 		Record(CommandList, Allocator);

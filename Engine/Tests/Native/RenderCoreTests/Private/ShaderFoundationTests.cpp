@@ -640,6 +640,8 @@ namespace Durin
 		TMaterialShaderRef<FMaterialFixtureFragmentShader> Fragment(MapA);
 		ASSERT_TRUE(Fragment);
 		EXPECT_EQ(Fragment.GetIdentity(), Identity);
+		// Metadata-only maps must never enter RHI creation on lookup.
+		EXPECT_EQ(Fragment.GetRHIShader(false), nullptr);
 		MapA = {};
 		EXPECT_TRUE(Fragment);
 		EXPECT_EQ(Fragment.GetShader()->GetType(), &FragmentType);

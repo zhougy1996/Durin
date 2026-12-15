@@ -83,6 +83,7 @@ namespace Durin
 	class FMeshDrawDescriptionCache;
 	struct FResolvedStaticMeshBatch
 	{
+		FRHIUniformBufferRange PrimitiveUniform;
 		FPrimitiveSceneTransform Transform;
 		std::vector<FResolvedStaticMeshSection> Elements;
 		std::shared_ptr<const std::vector<FResolvedStaticMeshSection>> StaticElements;
@@ -207,6 +208,7 @@ namespace Durin
 		FVector3 BoundsCenter{0.0};
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		FPrimitiveSceneInfoRef SceneInfo;
+		FRHIUniformBufferRange PrimitiveUniform;
 
 		// Primitive visibility covers the entire ISM proxy, including individually emitted instances.
 		auto NeedsInstanceCulling() const -> bool { return InstanceSceneDataId.IsValid() || InstanceRuns; }
@@ -382,8 +384,6 @@ namespace Durin
 		size_t PrimitiveUniformReuses = 0;
 		size_t PersistentCommandHits = 0;
 		size_t PersistentCommandMisses = 0;
-		size_t MaterialUniformUploads = 0;
-		size_t SurfaceMaterialPreparations = 0;
 		size_t ResourcePreparationAttemptedDraws = 0;
 		size_t ResourcePreparationSuccessfulDraws = 0;
 		size_t ResourcePreparationRejectedDraws = 0;
@@ -423,22 +423,13 @@ namespace Durin
 		std::shared_ptr<const FSkyLightingGeneration> Environment;
 		struct FMaterialUniform
 		{
-			RendererPrivate::FResolvedSurfaceMaterial Surface;
 			FRHIUniformBufferRange Uniform;
 			std::vector<FRHIUniformBufferRange> CollectionUniforms;
 		};
 		std::vector<FResolvedMeshDrawRecord> Draws;
 		size_t SelectedShadowCommands = 0;
-		// A retained command can reuse its geometry/pipelines while Collection ranges change.
-		// Only unsupported vertex factories allocate the legacy uniform contract.
-        std::unordered_map<uint32, FRHIUniformBufferRange> FallbackPrimitiveUniforms;
-        auto GetFallbackPrimitiveUniform(uint32 Index) const -> FRHIUniformBufferRange
-        {
-            const auto Found = FallbackPrimitiveUniforms.find(Index);
-            return Found == FallbackPrimitiveUniforms.end() ? FRHIUniformBufferRange{} : Found->second;
-        }
 		// Typed surface resources can be shared by compatible mesh passes.
-		std::vector<std::map<RendererPrivate::ESurfaceMaterialPass, std::optional<FMaterialUniform>>> MaterialUniforms;
+		std::vector<FMaterialUniform> MaterialUniforms;
 		struct FMeshPassDeleter
 		{
 			RENDERER_API auto operator()(RendererPrivate::FParallelMeshDrawCommandPass* Pass) const -> void;
@@ -544,7 +535,7 @@ namespace Durin
 	};
 
 	RENDERER_API auto ResolveCollectedStaticMeshView_RenderThread(
-		const FRHICommandListImmediate& CommandList,
+		FRHICommandListImmediate& CommandList,
 		std::shared_ptr<const FCollectedStaticMeshView> Collected,
 		FStaticMeshPreparationCache* SharedCache = nullptr) -> std::shared_ptr<const FStaticMeshPreparationInputs>;
 
@@ -602,14 +593,14 @@ namespace Durin
 	RENDERER_API auto PrepareStaticMeshInputs(const FStaticMeshPreparationInputs& Resolved) -> FPreparedStaticMeshView;
 
 	RENDERER_API auto BeginStaticMeshView_RenderThread(
-		const FRHICommandListImmediate& CommandList,
+		FRHICommandListImmediate& CommandList,
 		std::span<const FPrimitiveSceneInfo* const> SceneInfos,
 		const FSceneView& View, ERasterMode RasterMode, ERenderPreparationMode Mode,
 		FStaticMeshPreparationCache* SharedCache = nullptr) -> FStaticMeshPreparationWork;
 	RENDERER_API auto FinishStaticMeshView(FStaticMeshPreparationWork Work) -> FPreparedStaticMeshView;
 
 	RENDERER_API auto PrepareStaticMeshView_RenderThread(
-		const FRHICommandListImmediate& CommandList,
+		FRHICommandListImmediate& CommandList,
 		std::span<const FPrimitiveSceneInfo* const> SceneInfos,
 		const FSceneView& View,
 		ERasterMode RasterMode,
@@ -622,8 +613,6 @@ namespace Durin::RendererPrivate
 {
 	RENDERER_API auto BuildFallbackPrimitiveUniform(const FPreparedStaticMeshPrimitive& Primitive) -> FMeshFallbackPrimitiveUniform;
 	// Explicit uniform transport for factories without GPUScene capability.
-	auto PrepareFallbackPrimitiveUniform(FRHICommandListImmediate& Commands, const FPreparedStaticMeshPrimitive& Primitive) -> FRHIUniformBufferRange;
-	// Returns no declaration when the admitted draw's geometry is invalid.
 	auto ResolveMeshVertexDeclaration(const FPreparedStaticMeshPrimitive& Primitive,
 		const FPreparedStaticMeshDraw& Draw) -> FVertexDeclarationRHIRef;
 

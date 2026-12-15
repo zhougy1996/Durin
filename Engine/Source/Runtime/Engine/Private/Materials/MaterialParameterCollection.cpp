@@ -1,5 +1,9 @@
 #include "MaterialParameterValidation.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "RenderingThread.h"
+#include "RDG/RDG.h"
+#include "RHICommandList.h"
+#include "UniformBuffer.h"
 
 #include "Engine/World.h"
 #include "DObject/Property.h"
@@ -8,6 +12,69 @@
 
 namespace Durin
 {
+	namespace
+	{
+		struct FCollectionDefault
+		{
+			FMaterialParameterCollectionLayout Layout;
+			std::shared_ptr<FUniformBuffer> Uniform;
+		};
+		std::unordered_map<FGuid, FCollectionDefault> CollectionDefaults;
+	}
+
+	void DMaterialParameterCollection::UpdateDefaultResource()
+	{
+		auto Layout = BuildLayout();
+		if (!Layout) return;
+		if (!DefaultResource) DefaultResource = FUniformBuffer::Create();
+		FCollectionDefault Entry{std::move(*Layout), DefaultResource};
+		if (!IsRenderingThreadRunning())
+		{
+			CollectionDefaults[CollectionId] = std::move(Entry);
+			return;
+		}
+		EnqueueRenderCommand("UpdateCollectionDefault", [Entry = std::move(Entry)](FRHICommandListImmediate& Commands) mutable {
+			FRDGBuilder::WaitForAsyncExecuteTask();
+			const auto Id = Entry.Layout.CollectionId;
+			const auto& Payload = Entry.Layout.DefaultPayload;
+			if (Payload.empty() || Entry.Uniform->Update(Commands, Payload)) CollectionDefaults[Id] = std::move(Entry);
+			else CollectionDefaults.erase(Id);
+		});
+	}
+
+	void DMaterialParameterCollection::InitDefaultResources(FRHICommandListImmediate& Commands)
+	{
+		for (auto& [Id, Entry] : CollectionDefaults)
+			if (!Entry.Layout.DefaultPayload.empty()) Entry.Uniform->Update(Commands, Entry.Layout.DefaultPayload);
+	}
+
+	auto DMaterialParameterCollection::FindDefaultResource(const FMaterialParameterCollectionLayout& Layout) -> FRHIUniformBufferRange
+	{
+		CheckRenderingThread();
+		const auto It = CollectionDefaults.find(Layout.CollectionId);
+		if (It == CollectionDefaults.end() || !It->second.Layout.HasCompatibleSchema(Layout)) return {};
+		auto Range = It->second.Uniform->GetRange();
+		Range.ResourceOwner = It->second.Uniform->GetRHI();
+		return Range;
+	}
+
+	auto DMaterialParameterCollection::BeginDestroy() -> void
+	{
+		if (DefaultResource)
+		{
+			auto Remove = [Id = CollectionId, Uniform = std::move(DefaultResource)] {
+				const auto It = CollectionDefaults.find(Id);
+				if (It != CollectionDefaults.end() && It->second.Uniform == Uniform) CollectionDefaults.erase(It);
+			};
+			if (!IsRenderingThreadRunning()) Remove();
+			else EnqueueRenderCommand("RemoveCollectionDefault", [Remove = std::move(Remove)](FRHICommandListImmediate&) {
+				FRDGBuilder::WaitForAsyncExecuteTask();
+				Remove();
+			});
+		}
+		Super::BeginDestroy();
+	}
+
 	namespace
 	{
 		auto IsNumericType(EMaterialParameterType Type) -> bool
@@ -98,6 +165,7 @@ namespace Durin
 				Declaration.DefaultValue = CanonicalValue(
 					Declaration.DefaultValue, Declaration.Type);
 			LastValidDeclarations = Declarations;
+			UpdateDefaultResource();
 		}
 	}
 
@@ -236,7 +304,11 @@ namespace Durin
 			return Result;
 		};
 		const bool bSchemaChanged = Schema(Previous) != Schema(Declarations);
-		if (bSchemaChanged) ++SchemaRevision;
+		if (bSchemaChanged)
+		{
+			++SchemaRevision;
+			DefaultResource.reset();
+		}
 		else
 		{
 			const auto Defaults = [](const auto& Values) {
@@ -252,7 +324,8 @@ namespace Durin
 			if (Defaults(Previous) != Defaults(Declarations)) ++DefaultsRevision;
 		}
 		MarkPackageDirty();
-		NotifyMaterialParameterCollectionChanged(*this);
+		UpdateDefaultResource();
+		NotifyMaterialParameterCollectionChanged(*this, bSchemaChanged);
 		LastValidDeclarations = Declarations;
 	}
 
@@ -274,7 +347,8 @@ namespace Durin
 		Declaration->DefaultValue = Canonical;
 		++DefaultsRevision;
 		MarkPackageDirty();
-		NotifyMaterialParameterCollectionChanged(*this);
+		UpdateDefaultResource();
+		NotifyMaterialParameterCollectionChanged(*this, false);
 		LastValidDeclarations = Declarations;
 		return {};
 	}

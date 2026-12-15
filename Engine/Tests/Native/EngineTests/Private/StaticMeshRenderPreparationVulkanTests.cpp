@@ -618,7 +618,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	);
 	Durin::FlushRenderingCommands();
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
-		[&](Durin::FRHICommandListImmediate&) {
+		[&](Durin::FRHICommandListImmediate& Commands) {
 			using namespace Durin;
 			FMeshCollectionContext Context;
 			Context.PrimitiveId = FPrimitiveComponentId(700);
@@ -652,17 +652,23 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_EQ(Original.GetElement(0).Material.PlanningPassIdentity.ShaderMap.BlendMode, EMaterialBlendMode::Opaque);
 			FSplineMeshRenderDynamicData Dynamic{.LocalBounds = Context.WorldBounds};
 			FSplineMeshSceneProxy SplineProxy(RenderData.get(), {Opaque, Masked, Translucent, Opaque}, Dynamic);
+			SplineProxy.CreateRenderThreadResources(Commands);
 			FMeshBatchCollector SplineBefore(EMeshCollectionPurpose::Receiver);
 			SplineProxy.CollectMeshBatches(Context, SplineBefore);
 			ASSERT_EQ(SplineBefore.GetBatches().size(), 1u);
 			const auto OldBinding = std::dynamic_pointer_cast<const FSplineMeshBatchBinding>(SplineBefore.GetBatches()[0].Binding);
 			ASSERT_TRUE(OldBinding);
+			ASSERT_TRUE(OldBinding->UniformBuffer);
+			const auto* SplineRHI = OldBinding->UniformBuffer->GetRHI();
+			ASSERT_TRUE(SplineRHI);
+			const auto BeforeData = OldBinding->UniformBuffer->GetData();
+			const FByteBuffer OriginalData(BeforeData.begin(), BeforeData.end());
 			FMeshBatchCollector SplineRepeated(EMeshCollectionPurpose::Receiver);
 			SplineProxy.CollectMeshBatches(Context, SplineRepeated);
 			ASSERT_EQ(SplineRepeated.GetBatches().size(), 1u);
 			EXPECT_EQ(OldBinding, SplineRepeated.GetBatches()[0].Binding);
 			Dynamic.Params.EndPosition = {12.0, 34.0, 56.0};
-			ASSERT_TRUE(SplineProxy.UpdateDynamicData_RenderThread(Dynamic));
+			ASSERT_TRUE(SplineProxy.UpdateDynamicData_RenderThread(Commands, Dynamic));
 			FMeshBatchCollector SplineAfter(EMeshCollectionPurpose::Shadow);
 			Context.Purpose = EMeshCollectionPurpose::Shadow;
 			SplineProxy.CollectMeshBatches(Context, SplineAfter);
@@ -674,9 +680,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_EQ(OldBinding->DynamicData.Params.EndPosition, FSplineMeshParams{}.EndPosition);
 			EXPECT_EQ(NewBinding->DynamicData.Params.EndPosition, Dynamic.Params.EndPosition);
 			EXPECT_NE(OldBinding.get(), NewBinding.get());
+			ASSERT_EQ(NewBinding->UniformBuffer, OldBinding->UniformBuffer);
+			EXPECT_EQ(NewBinding->UniformBuffer->GetRHI(), SplineRHI);
+			EXPECT_FALSE(std::ranges::equal(OriginalData, NewBinding->UniformBuffer->GetData()));
 			auto InvalidDynamic = Dynamic;
 			InvalidDynamic.LocalBounds = {};
-			EXPECT_FALSE(SplineProxy.UpdateDynamicData_RenderThread(InvalidDynamic));
+			EXPECT_FALSE(SplineProxy.UpdateDynamicData_RenderThread(Commands, InvalidDynamic));
 			FMeshBatchCollector SplineRejectedUpdate(EMeshCollectionPurpose::Shadow);
 			SplineProxy.CollectMeshBatches(Context, SplineRejectedUpdate);
 			ASSERT_EQ(SplineRejectedUpdate.GetBatches().size(), 1u);
@@ -808,7 +817,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			FStaticMeshBatchBinding OtherInput;
 			EXPECT_EQ(Cache.FindStaticCommandInfo(Owner, *List, First.StaticMeshIndex, Location.Variant, Input), FirstCommand);
 			EXPECT_FALSE(Cache.FindStaticCommandInfo(Owner, *List, First.StaticMeshIndex, Location.Variant, &OtherInput));
-			EXPECT_FALSE(Cache.FindCachedCommand(FirstKey, Owner, nullptr, &OtherInput));
+			EXPECT_FALSE(Cache.FindCachedCommand(FirstKey, Owner, &OtherInput));
 			FCachedMeshDrawCommandStorage OtherCache;
 			EXPECT_FALSE(OtherCache.GetRetainedBindings(FirstCommand, {}));
 			EXPECT_FALSE(OtherCache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), First, Forward, nullptr));
@@ -829,8 +838,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_FALSE(OtherCache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), First, Base, nullptr));
 			EXPECT_NE(BaseCommand, ExtendedCommand);
 
-			// Two publications can share a material cache while the first submission
-			// still retains its original uniform. A slot alone cannot validate either.
+			// Compatible scalar updates reuse the current material buffer.
 			auto Description = std::make_shared<FMeshDrawDescription>();
 			auto MaterialDraw = First;
 			MaterialDraw.Command = Description;
@@ -851,6 +859,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Data.Representation));
 			EXPECT_EQ(Expressions.UniformBuffer->GetRHI(), Unshared);
 			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Data.Representation.GetUniformPayload()));
+
+			// Holding a range and publishing a command must not freeze the old scalar.
 			const auto OldRange = Expressions.GetRetainedUniformRange();
 			ASSERT_NE(OldRange.Buffer, nullptr);
 			const auto OldKey = Cache.MakeKey(MaterialDraw, *Receiver.GetPrimitive(First), Forward, OldRange.Buffer);
@@ -859,6 +869,17 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			ASSERT_TRUE(Before);
 			ASSERT_TRUE(Builder.SetScalar(Scalar, 0.25f));
 			ASSERT_TRUE(Builder.Build(Data.Representation, Diagnostic));
+			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Data.Representation));
+			EXPECT_TRUE(Expressions.IsUpToDate(Data.Representation));
+			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Data.Representation.GetUniformPayload()));
+			const auto Retained = Expressions.GetRetainedUniformRange();
+			EXPECT_EQ(Retained.Buffer, OldRange.Buffer);
+			EXPECT_EQ(Cache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), MaterialDraw, Forward, Retained.Buffer), Before);
+			EXPECT_EQ(Cache.FindCachedCommand(Cache.MakeKey(MaterialDraw, *Receiver.GetPrimitive(First), Forward, Retained.Buffer), Owner), Before);
+
+			// Explicit teardown recreates even an unchanged representation.
+			Expressions.ReleaseRHI();
+			EXPECT_FALSE(Expressions.IsUpToDate(Data.Representation));
 			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Data.Representation));
 			const auto NewRange = Expressions.GetRetainedUniformRange();
 			ASSERT_NE(NewRange.Buffer, nullptr);
@@ -878,16 +899,42 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_EQ(Direct(NewRange), Replacement);
 			EXPECT_EQ(Cache.GetRetainedBindings(Replacement, {}).GetDrawKey(), Forward.GetDrawKey());
 			EXPECT_FALSE(Cache.FindCachedCommand(OldKey, Owner));
-			{
-				FParallelMeshDrawCommandPass Pass(EMeshPipelinePass::Forward);
-				Pass.AddCachedMeshDrawCommand(*Cache.GetCommand(Replacement), {});
-				ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
-				EXPECT_EQ(Pass.GetMeshDrawCommands().front().Command, Cache.GetCommand(Replacement));
-			}
 			EXPECT_EQ(Replacement.CommandIndex, PreviousIndex);
 			EXPECT_EQ(Candidate(FirstKey), Replacement);
 			EXPECT_FALSE(Cache.FindCachedCommand(FirstKey, Owner));
 			EXPECT_EQ(Cache.FindCachedCommand(Changed, Owner), Replacement);
+
+			// A larger constant layout must miss before the pass can borrow a command.
+			const auto Vector = FGuid::NewGuid();
+			const auto Larger = CompileMaterialLayout(std::array{Fields[0],
+				FMaterialCompilerParameterDeclaration{Vector, EMaterialParameterType::Vector4}});
+			ASSERT_TRUE(Larger);
+			FMaterialRenderRepresentationBuilder Expanded(Larger.Layout);
+			ASSERT_TRUE(Expanded.SetScalar(Scalar, 0.25f));
+			ASSERT_TRUE(Expanded.SetVector4(Vector, FVector4(1, 0, 0, 1)));
+			ASSERT_TRUE(Expanded.Build(Data.Representation, Diagnostic));
+			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Data.Representation));
+			const auto ExpandedRange = Expressions.GetRetainedUniformRange();
+			ASSERT_TRUE(ExpandedRange.Buffer);
+			ASSERT_NE(ExpandedRange.Buffer, NewRange.Buffer);
+			const auto ExpandedKey = Cache.MakeKey(MaterialDraw, *Receiver.GetPrimitive(First), Forward, ExpandedRange.Buffer);
+			EXPECT_FALSE(Cache.FindCachedCommand(ExpandedKey, Owner));
+			{
+				FParallelMeshDrawCommandPass Pass(EMeshPipelinePass::Forward);
+				const auto TryAdd = [&](const FRHIUniformBufferRange& Range) {
+					const auto Match = Direct(Range);
+					if (Match) Pass.AddCachedMeshDrawCommand(*Cache.GetCommand(Match), {});
+					return Match;
+				};
+				EXPECT_FALSE(TryAdd(ExpandedRange));
+				EXPECT_TRUE(Pass.GetMeshDrawCommands().empty());
+				const auto Rebuilt = Publish(ExpandedKey, Forward);
+				ASSERT_TRUE(Rebuilt);
+				EXPECT_FALSE(TryAdd(NewRange));
+				EXPECT_EQ(TryAdd(ExpandedRange), Rebuilt);
+				ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
+				EXPECT_EQ(Pass.GetMeshDrawCommands().front().Command, Cache.GetCommand(Rebuilt));
+			}
 			Opaque->SetCompiling_RenderThread(true);
 			SplineScene.UpdateStaticMeshes();
 			EXPECT_EQ(Cache.Num(), 0u);
@@ -1840,6 +1887,16 @@ namespace
 		bool bCaptureFirstReadyFrame = false;
 	};
 
+	struct FReleaseMesh
+	{
+		Durin::FStaticMeshRenderData& Data;
+		~FReleaseMesh()
+		{
+			Durin::EnqueueRenderCommand("ReleasePreparedStaticMeshResources", [this](Durin::FRHICommandListImmediate&) { Data.ReleaseResources(); });
+			Durin::FlushRenderingCommands();
+		}
+	};
+
 	auto RenderPreparedGeometryView(Durin::FRendererModule& Renderer, Durin::FSceneInterface& Scene,
 		const Durin::FSceneViewInitOptions& View, const Durin::FRHITextureCreateDesc& TargetDesc,
 		const std::function<void()>& BeforeDraw = {},
@@ -2028,8 +2085,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 				}));
 		}
 		Geometries[0] = FProceduralGeometry::Create(CommandList, 1, false);
-		Geometries[1] = FProceduralGeometry::Create(CommandList, 2, true);
-		Geometries[1].Binding->DisplacementScale = {0.05f, 0.0f, 0.0f, 0.8f};
+		Geometries[1] = FProceduralGeometry::Create(CommandList, 2, true,
+			ETestTriangleLayout::SideBySide, {0.05f, 0.0f, 0.0f, 0.8f});
 	});
 	FlushRenderingCommands();
 	// Change only this independent factory's fixed VS. Both preparations use the same
@@ -2123,6 +2180,36 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		PublishedProxy->Materials = Materials;
 		PublishedProxy->bReverse = true;
 		ASSERT_TRUE(PublishedProxy->PublishGeometry());
+		// Retained sections share the proxy buffer. A transform update changes its contents before binding.
+		struct FRetainedProxy final : FPrimitiveSceneProxy
+		{
+			FMeshGeometryRecord::FRef Record;
+			Durin::FBox GetLocalBounds() const override { return Durin::FBox({-1,-1,0}, {1,1,1}); }
+			void DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const override
+			{
+				FMeshBatch Batch;
+				Batch.GeometryRecord = Record;
+				Batch.FactoryKey = Record->GetBinding()->GetFactoryKey();
+				Batch.SegmentIndex = 0;
+				PDI->DrawMesh(Batch, 1.f);
+			}
+		};
+		auto Retained = std::make_shared<FRetainedProxy>();
+		Retained->Record = PublishedProxy->Publications.front();
+		FPrimitiveSceneInfo RetainedInfo(FPrimitiveComponentId(102), Retained, FMatrix(1.0));
+		RetainedInfo.AddStaticMeshes();
+		const auto Initial = RetainedInfo.GetPrimitiveUniformBuffer();
+		ASSERT_TRUE(Initial.Buffer);
+		EXPECT_EQ(static_cast<FRHIUniformBuffer*>(Initial.Buffer)->GetLifetimeUsage(), ERHIBufferLifetimeUsage::MultiFrame);
+		const auto BeforeMove = CommandList.GetNumRecordedCommands();
+		FMatrix Moved(1.0);
+		Moved[3].x = 0.25;
+		RetainedInfo.SetTransform(Moved);
+		EXPECT_GT(CommandList.GetNumRecordedCommands(), BeforeMove);
+		const auto AfterMove = CommandList.GetNumRecordedCommands();
+		RetainedInfo.SetTransform(Moved);
+		EXPECT_EQ(RetainedInfo.GetPrimitiveUniformBuffer().Buffer, Initial.Buffer);
+		EXPECT_EQ(CommandList.GetNumRecordedCommands(), AfterMove);
 		FPrimitiveSceneInfo PublishedInfo(FPrimitiveComponentId(101), PublishedProxy, FMatrix(1.0));
 		const std::array<const FPrimitiveSceneInfo*, 1> PublishedInfos{&PublishedInfo};
 		const auto CapturedPublished = CollectStaticMeshView_RenderThread(CommandList, PublishedInfos, View, ERasterMode::Solid);
@@ -2133,6 +2220,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		FrozenCache.Commands = &TemplateCache;
 		FrozenInput = ResolveCollectedStaticMeshView_RenderThread(CommandList, CapturedPublished, &FrozenCache);
 		const auto PublishedView = PrepareStaticMeshInputs(*FrozenInput);
+		ASSERT_EQ(PublishedView.Primitives.size(), 2u);
+		for (const auto& Batch : PublishedView.Primitives)
+		{
+			ASSERT_TRUE(Batch.PrimitiveUniform.ResourceOwner);
+			EXPECT_EQ(static_cast<FRHIUniformBuffer*>(Batch.PrimitiveUniform.Buffer)->GetLifetimeUsage(), ERHIBufferLifetimeUsage::SingleFrame);
+		}
+		EXPECT_NE(PublishedView.Primitives.front().PrimitiveUniform.Buffer, PublishedView.Primitives.back().PrimitiveUniform.Buffer);
 		FrozenExpected = PublishedView;
 		EXPECT_EQ(FQualificationFactory::SupportQueries.load(std::memory_order_relaxed), QueriesBeforeReplay);
 		ASSERT_GT(QueriesBeforeReplay, 0u);
@@ -2746,6 +2840,11 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 		const auto MaterialProxy = Material->GetRenderProxy();
 		const FMaterialFieldKey TextureParameterKey(Sample->Metadata.Name.ToString());
 		const FMaterialFieldKey BrightnessParameterKey(Brightness->Metadata.Name.ToString());
+		TStrongObjectPtr<DMaterialInstanceDynamic> Bright(DMaterialInstanceDynamic::Create(Material.Get()));
+		ASSERT_TRUE(Bright);
+		const auto BrightProxy = Bright->GetRenderProxy();
+		FMaterialRenderData BrightSection;
+		uint32 TextureIndex = 0, BrightnessIndex = 0;
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 			const std::array<std::array<uint8, 4>, 2> Colors{{{255, 0, 0, 255}, {0, 255, 0, 255}}};
 			for (size_t Index = 0; Index < Textures.size(); ++Index)
@@ -2761,11 +2860,17 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 			}
 			Reference.SetReferencedTexture_RenderThread(Textures[0]);
+			const auto& Fields = MaterialProxy->GetMaterialWithFallback().Representation.GetLayout().Fields;
+			TextureIndex = static_cast<uint32>(std::ranges::find(Fields, TextureParameterKey, &FMaterialRenderField::ParameterId) - Fields.begin());
+			BrightnessIndex = static_cast<uint32>(std::ranges::find(Fields, BrightnessParameterKey, &FMaterialRenderField::ParameterId) - Fields.begin());
+			ASSERT_LT(TextureIndex, Fields.size());
+			ASSERT_LT(BrightnessIndex, Fields.size());
+			FMaterialTextureValue Texture;
+			Texture.TextureReference = Reference.GetTextureReferenceRHI();
+			MaterialProxy->UpdateParameter_RenderThread(TextureIndex, Texture);
+			BrightProxy->UpdateParameter_RenderThread(TextureIndex, Texture);
 			Data = MaterialProxy->GetMaterialWithFallback();
-			FMaterialRenderRepresentationBuilder Builder(Data.Representation);
-			ASSERT_TRUE(Builder.SetTexture(TextureParameterKey, Reference.GetTextureReferenceRHI()));
-			FMaterialRenderValidationDiagnostic Diagnostic;
-			ASSERT_TRUE(Builder.Build(Data.Representation, Diagnostic));
+			BrightSection = BrightProxy->GetMaterialWithFallback();
 			FProceduralProxy Proxy;
 			Proxy.Geometry = FProceduralGeometry::Create(Commands, 1, false);
 			Proxy.Materials = {Data, Data};
@@ -2797,17 +2902,19 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)),
 			ERenderViewResult::Success);
 		std::array<FByteBuffer, 12> Pixels;
-		std::shared_ptr<const FMeshDrawDescription> OldDraw;
+
 		const auto WarmPSOs = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations;
 		static FViewRenderTelemetry Telemetry;
 		for (size_t Frame = 0; Frame < Pixels.size(); ++Frame)
 		{
 			if (Frame == 5)
 			{
-				FMaterialRenderRepresentationBuilder Builder(Data.Representation);
-				ASSERT_TRUE(Builder.SetScalar(BrightnessParameterKey, 0.25f));
-				FMaterialRenderValidationDiagnostic Diagnostic;
-				ASSERT_TRUE(Builder.Build(Data.Representation, Diagnostic));
+				EnqueueRenderCommand("ChangeBrightness", [&](FRHICommandListImmediate&) {
+					MaterialProxy->UpdateParameter_RenderThread(BrightnessIndex, 0.5f);
+					MaterialProxy->UpdateParameter_RenderThread(BrightnessIndex, 0.25f);
+					Data = MaterialProxy->GetMaterialWithFallback();
+				});
+				FlushRenderingCommands();
 				Publish(Data);
 			}
 			if (Frame == 6) { Transform = Math::ScaleMatrix(FVector3(0.5)); Owner->UpdatePrimitiveTransform(FPrimitiveComponentId(410), Transform); }
@@ -2815,24 +2922,19 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 			if (Frame == 9) Owner->UpdatePrimitiveVisibility(FPrimitiveComponentId(410), true);
 			if (Frame == 10)
 			{
-				FMaterialRenderRepresentationBuilder Builder(Data.Representation);
-				FMaterialSamplerState Sampler;
-				Sampler.MagFilter = EMaterialSamplerMagFilter::Nearest;
-				ASSERT_TRUE(Builder.SetTexture(TextureParameterKey, Reference.GetTextureReferenceRHI(), Sampler));
-				FMaterialRenderValidationDiagnostic Diagnostic;
-				ASSERT_TRUE(Builder.Build(Data.Representation, Diagnostic));
+				EnqueueRenderCommand("ChangeSampler", [&](FRHICommandListImmediate&) {
+					FMaterialTextureValue Texture;
+					Texture.TextureReference = Reference.GetTextureReferenceRHI();
+					Texture.SamplerState.MagFilter = EMaterialSamplerMagFilter::Nearest;
+					MaterialProxy->UpdateParameter_RenderThread(TextureIndex, Texture);
+					Data = MaterialProxy->GetMaterialWithFallback();
+				});
+				FlushRenderingCommands();
 				Publish(Data);
 			}
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				if (Frame == 2) Reference.SetReferencedTexture_RenderThread(Textures[1]);
-				if (Frame == 4)
-				{
-					Reference.Clear_RenderThread();
-					Owner->UpdateAllPrimitiveSceneInfos();
-					const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Owner->GetPrimitiveSceneInfos(), MakeGeometryTestView(View), ERasterMode::Solid);
-					ASSERT_FALSE(Prepared.Opaque.empty());
-					OldDraw = Prepared.Opaque.front().Command;
-				}
+				if (Frame == 4) Reference.Clear_RenderThread();
 				View.MaterialTimeSeconds = Frame;
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("EarlyCommandOutput", 192, 108, EPixelFormat::SRGBA8_UNORM)
@@ -2880,12 +2982,8 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 			EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations, WarmPSOs) << Frame;
 			if (Frame == 6) EXPECT_EQ(Telemetry.StaticMesh.PrimitiveUniformUploads, 0u);
 		}
-		// Both draws share the proxy cache. Prepare old and new scalar values in one frame.
-		ASSERT_TRUE(OldDraw);
-		ASSERT_TRUE(Data.UniformExpressionCache);
-		ASSERT_EQ(OldDraw->Material.UniformExpressionCache, Data.UniformExpressionCache);
 		Transform = FMatrix(1.0);
-		Publish(OldDraw->Material);
+		Publish(BrightSection);
 		FByteBuffer Mixed;
 		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Owner, View,
 			FRHITextureCreateDesc::Create2D("MixedMaterialPublications", 192, 108, EPixelFormat::SRGBA8_UNORM)
@@ -4413,6 +4511,55 @@ TEST(FMaterialParameterCollectionVulkanTests,
 			[&](FRHICommandListImmediate& Commands) {
 				Geometry = FProceduralGeometry::Create(Commands, 901, false);
 				const auto Resolved = MaterialProxy->GetMaterialWithFallback();
+				// Exercise proxy retirement and a second invalidation arriving during the drain.
+				auto Pending = MakeRefCount<FMaterialRenderProxy>();
+				Pending->SetCompiling_RenderThread(true);
+				EXPECT_TRUE(Pending->QueryMaterial_RenderThread().bPending);
+				auto Deleted = MakeRefCount<FMaterialRenderProxy>();
+				Deleted->SetShaderMap_RenderThread(Resolved.ShaderMap);
+				const auto DeletedCache = Deleted->QueryMaterial_RenderThread().UniformExpressionCache;
+				Deleted = nullptr;
+				const auto Cache = Pending->QueryMaterial_RenderThread().UniformExpressionCache;
+				uint32 Refreshes = 0;
+				auto Drain = [&] {
+					FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterialRenderData& Data) {
+						EXPECT_NE(Data.UniformExpressionCache, DeletedCache);
+						if (Data.UniformExpressionCache != Cache) return false;
+						++Refreshes;
+						const bool Updated = Cache->UpdateUniformBuffer(Commands, Data.Representation);
+						if (Refreshes == 1) Pending->InvalidateUniformExpressionCache_RenderThread();
+						return Updated;
+					});
+				};
+				Drain();
+				EXPECT_EQ(Refreshes, 0u);
+				Pending->SetShaderMap_RenderThread(Resolved.ShaderMap);
+				Pending->SetCompiling_RenderThread(false);
+				Pending->InvalidateUniformExpressionCache_RenderThread();
+				Drain();
+				ASSERT_EQ(Refreshes, 1u);
+				const auto First = Cache->GetRetainedUniformRange();
+				ASSERT_TRUE(First.Buffer);
+				Drain();
+				Drain();
+				EXPECT_EQ(Refreshes, 2u);
+				EXPECT_EQ(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
+
+				Tasks::FTaskEvent Gate("Material.Record");
+				FRHISubCommandList Child(std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, FName("MaterialReader")));
+				auto Reader = FRDGBuilder::LaunchParallelRecording("Material.Reader", Commands, Child,
+					[First](FRHISubCommandList& List) {
+						EXPECT_TRUE(First.ResourceOwner);
+						List.FinishRecording();
+					}, Tasks::Prerequisites(Gate));
+				EXPECT_FALSE(Reader.IsCompleted());
+				Gate.Trigger();
+				Pending->InvalidateUniformExpressionCache_RenderThread(true);
+				EXPECT_TRUE(Reader.IsCompleted());
+				Pending->InvalidateUniformExpressionCache_RenderThread();
+				Drain();
+				EXPECT_EQ(Refreshes, 3u);
+				EXPECT_NE(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
 				for (FScene* Scene : {RedWorld.Get(), GreenWorld.Get()})
 				{
 					auto Proxy = std::make_unique<FProceduralProxy>();
@@ -4480,6 +4627,142 @@ TEST(FMaterialParameterCollectionVulkanTests,
 			RenderCollection(Scene, Pixels, &Mesh);
 			return Mesh;
 		};
+		// Share one material across persistent draws in two worlds and a default-only scene.
+		{
+			using namespace RendererPrivate;
+			auto Mesh = MakeRenderData();
+			Mesh->LODResources[0].Sections.resize(1);
+			Mesh->RecalculateBounds();
+			EnqueueRenderCommand("InitCollectionMesh", [&](FRHICommandListImmediate& Commands) {
+				ASSERT_TRUE(Mesh->InitResources(Commands));
+			});
+			FlushRenderingCommands();
+			FSceneTestOwner A, B, Defaults;
+			A->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(1,0,0,0), 1.0f, 1));
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f, 1));
+			for (auto* Scene : {A.Get(), B.Get(), Defaults.Get()})
+				FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(951),
+					std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector{MaterialProxy}), FMatrix(1.0));
+			FlushRenderingCommands();
+			TRefCountPtr<FRHIUniformBuffer> MaterialBuffer;
+			struct FBinding
+			{
+				FRHIUniformBufferRange Collection;
+				uint64 Revision = 0;
+				int32 Slot = INDEX_NONE;
+			};
+			auto Observe = [&](FScene* Scene, FByteBuffer& Pixels) {
+				FBinding Binding;
+				const auto Stats = MeasureCollection(Scene, Pixels);
+				EXPECT_GT(Stats.PersistentCommandHits, 0u);
+				EnqueueRenderCommand("InspectCollectionCommand", [&](FRHICommandListImmediate&) {
+					const auto* Storage = Scene->FindCachedMeshDrawCommands();
+					ASSERT_TRUE(Storage);
+					ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
+					const auto* Owner = Scene->GetPrimitiveSceneInfos().front();
+					ASSERT_TRUE(Owner->GetStaticMeshes());
+					const auto Info = Storage->FindStaticCommandInfo(*Owner, *Owner->GetStaticMeshes(), 0,
+						{EMeshPipelinePass::Forward, ERHIDepthCompareOp::Less, 1});
+					const auto& MaterialData = MaterialProxy->GetMaterialWithFallback();
+					ASSERT_TRUE(MaterialData.UniformExpressionCache->UniformBuffer);
+					auto* Uniform = MaterialData.UniformExpressionCache->UniformBuffer->GetRHI();
+					ASSERT_TRUE(Uniform);
+					if (!MaterialBuffer) MaterialBuffer = Uniform;
+					EXPECT_EQ(MaterialBuffer.GetReference(), Uniform);
+					EXPECT_TRUE(Uniform->GetResourceTable().empty());
+					const auto* Draw = Storage->GetCommand(Info);
+					ASSERT_TRUE(Draw);
+					Binding.Slot = Info.CommandIndex;
+					Binding.Revision = Owner->GetStaticMeshCommandRevision();
+					if (auto Override = Scene->GetParameterCollectionBuffer(*Layout))
+					{
+						ASSERT_TRUE(Override->ResourceOwner);
+						Binding.Collection = std::move(*Override);
+						EXPECT_TRUE(std::ranges::any_of(Draw->FragmentBindings.Parameters, [&](const auto& Parameter) {
+							return Parameter.Resource == Binding.Collection.Buffer && Parameter.ResourceIndex == INDEX_NONE_U32;
+						}));
+					}
+				});
+				FlushRenderingCommands();
+				return Binding;
+			};
+			FByteBuffer First, Second, Current;
+			auto InitialA = Observe(A.Get(), First);
+			const auto InitialB = Observe(B.Get(), Second);
+			EXPECT_NE(InitialA.Collection.Buffer, InitialB.Collection.Buffer);
+			Observe(Defaults.Get(), Current);
+			EXPECT_EQ(Current, First);
+			EXPECT_NE(First, Second);
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,0,1,0), 1.0f, 2));
+			const auto Edited = Observe(B.Get(), Current);
+			EXPECT_NE(Current, Second);
+			EXPECT_EQ(Edited.Collection.Buffer, InitialB.Collection.Buffer);
+			EXPECT_EQ(Edited.Slot, InitialB.Slot);
+			EXPECT_EQ(Edited.Revision, InitialB.Revision);
+			Observe(A.Get(), Current);
+			EXPECT_EQ(Current, First);
+			B->RemoveMaterialParameterCollection(Layout->CollectionId);
+			const auto Fallback = Observe(B.Get(), Current);
+			EXPECT_FALSE(Fallback.Collection.Buffer);
+			EXPECT_GT(Fallback.Revision, Edited.Revision);
+			EXPECT_EQ(Current, First);
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f, 3));
+			const auto Restored = Observe(B.Get(), Current);
+			EXPECT_GT(Restored.Revision, Fallback.Revision);
+			EXPECT_EQ(Current, Second);
+			auto Invalid = MakeSnapshot(FVector4(0,1,0,0), 1.0f, 4);
+			++Invalid->Layout.SchemaVersion;
+			B->UpdateMaterialParameterCollection(Invalid);
+			EXPECT_EQ(MeasureCollection(B.Get(), Current).StaticMeshSuccessfulDraws, 0u);
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 1.0f, 5));
+			Observe(B.Get(), Current);
+			EXPECT_EQ(Current, Second);
+
+			FHitProxyRenderRequest Picking;
+			Picking.View.ViewRect.Width = Picking.View.ViewRect.Height = 64;
+			Picking.View.ProjectionMatrix = FMatrix(1.0);
+			Picking.View.ProjectionMatrix[3][2] = 0.5;
+			Picking.View.ViewProjectionMatrix = Picking.View.ProjectionMatrix;
+			Picking.Primitives = {{951, {17}}};
+			Picking.Cache = std::make_shared<FHitProxyMapCache>();
+			auto Pick = [&]() -> uint32 {
+				std::shared_ptr<const FHitProxyMap> Map;
+				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+				do
+				{
+					EnqueueRenderCommand("PickCollectionMesh", [&](FRHICommandListImmediate& Commands) {
+						FGeometryQualificationFrame Frame(Commands);
+						Map = Renderer.RenderHitProxies(Commands, B.Get(), Picking);
+					});
+					FlushRenderingCommands();
+				} while (!Map && std::chrono::steady_clock::now() < Deadline);
+				FHitProxyPixel Pixel;
+				if (!Map || !Map->ReadPixel(32, 32, Pixel)) return INDEX_NONE_U32;
+				return Pixel.Id.Value;
+			};
+			EXPECT_EQ(Pick(), 17u);
+			B->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,1,0,0), 0.0f, 6));
+			EXPECT_EQ(Pick(), 0u);
+
+			for (auto* Scene : {A.Get(), B.Get(), Defaults.Get()}) PreparedCollectionScenes.erase(Scene);
+			// A pending CPU reader keeps just the published range, never the scene map.
+			std::atomic<bool> Released = false;
+			std::jthread Reader([Range = std::move(InitialA.Collection), &Released] {
+				Released.wait(false);
+				ASSERT_TRUE(Range.ResourceOwner);
+				EXPECT_EQ(Range.ResourceOwner.GetReference(), Range.Buffer);
+				EXPECT_EQ(static_cast<FRHIUniformBuffer*>(Range.Buffer)->GetSize(), Range.Size);
+			});
+			A.Reset();
+			FlushRenderingCommands();
+			Released.store(true);
+			Released.notify_one();
+			Reader.join();
+			B.Reset();
+			Defaults.Reset();
+			EnqueueRenderCommand("ReleaseCollectionMesh", [&](FRHICommandListImmediate&) { Mesh->ReleaseResources(); });
+			FlushRenderingCommands();
+		}
 		FByteBuffer Red, Green, Repeated, Blue;
 		RenderCollection(RedWorld.Get(), Red);
 		RenderCollection(GreenWorld.Get(), Green);
@@ -4705,30 +4988,16 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		EXPECT_GT(CountDominant(Repeated, 0), 100u);
 		EXPECT_GT(CountDominant(Repeated, 1), 100u);
 		EXPECT_EQ(CountDominant(Repeated, 2), 0u);
-		// Retained programs can carry different default payloads for the same ID.
-		// Default values do not participate in shader identity.
-		FSceneTestOwner DefaultsWorld;
-		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
-			auto Proxy = std::make_unique<FProceduralProxy>();
-			Proxy->Geometry = Geometry;
-			const auto Primary = MaterialProxy->GetMaterialWithFallback();
-			auto Alternate = Primary;
-			// Different simultaneous default bindings need an independent material source.
-			Alternate.UniformExpressionCache = std::make_shared<FUniformExpressionCache>();
-			ASSERT_EQ(Primary.GetActiveCollections().size(), 1u);
-			auto Collections = std::make_shared<std::vector<FMaterialParameterCollectionLayout>>(*Primary.CollectionBindings);
-			Collections->front().DefaultPayload = OtherLayout->DefaultPayload;
-			Alternate.CollectionBindings = std::move(Collections);
-			Proxy->Materials = {Primary, Alternate};
-			ASSERT_TRUE(Proxy->PublishGeometry());
-			FSceneInterfaceTestAccess::AddPrimitiveProxy(*DefaultsWorld, FPrimitiveComponentId(903), std::move(Proxy), FMatrix(1.0));
-		});
-		RenderCollection(DefaultsWorld.Get(), MixedPixels);
-		EXPECT_GT(CountDominant(MixedPixels, 0), 100u);
-		EXPECT_GT(CountDominant(MixedPixels, 2), 100u);
-		EXPECT_EQ(MeasureCollection(DefaultsWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
-		EXPECT_EQ(Repeated, MixedPixels);
-		DefaultsWorld.Reset();
+		// An authored default edit affects existing bindings after the world override is removed.
+		ASSERT_TRUE(OtherCollection->SetDefaultValue(ColorId, FVector4(1,0,0,0)));
+		FlushRenderingCommands();
+		EXPECT_EQ(MeasureCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
+		EXPECT_GT(CountDominant(Repeated, 1), 100u);
+		MixedWorld->RemoveMaterialParameterCollection(OtherLayout->CollectionId);
+		EXPECT_EQ(MeasureCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
+		EXPECT_GT(CountDominant(Repeated, 0), 100u);
+		EXPECT_EQ(CountDominant(Repeated, 1), 0u);
+		EXPECT_EQ(CountDominant(Repeated, 2), 0u);
 		MixedWorld.Reset();
 		RedWorld.Reset();
 		GreenWorld.Reset();
@@ -5704,7 +5973,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SharedFactsRejectChangedTransforms
 	FMaterialRenderData Copy = First;
 	EXPECT_EQ(Cache.ResolveMaterial(Copy), FirstIndex);
 	ASSERT_TRUE(Builder.SetTexture(Texture, {}, {}, EMaterialTextureFallback::Black));
-	FMaterialRenderData Other = First;
+	FMaterialRenderData Other;
 	ASSERT_TRUE(Builder.Build(Other.Representation, Diagnostic));
 	const FMaterialUniformSortKey EqualUniformKey{Other.Representation};
 	EXPECT_NE(FirstSortKey.Representation.GetRecordId(), EqualUniformKey.Representation.GetRecordId());
@@ -5832,15 +6101,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 	Lifecycle.Start(Renderer);
 	FGeometryRendererCleanup RendererCleanup(Lifecycle);
 	auto Data = MakeMultiLODRenderData();
-	struct FReleaseMesh
-	{
-		FStaticMeshRenderData& Data;
-		~FReleaseMesh()
-		{
-			EnqueueRenderCommand("InitializePreparedStaticMeshResources", [this](FRHICommandListImmediate&) { Data.ReleaseResources(); });
-			FlushRenderingCommands();
-		}
-	} ReleaseMesh{*Data};
+	FReleaseMesh ReleaseMesh{*Data};
 	FSceneTestOwner Scene;
 	const auto Material = MakeMaterial(EMaterialBlendMode::Opaque);
 	EnqueueRenderCommand("InitializePreparedStaticMeshResources", [&](FRHICommandListImmediate& Commands) {
@@ -5906,11 +6167,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 		});
 		FlushRenderingCommands();
 	};
-	const auto TwoLODs = RenderHidden(1);
-	ASSERT_GT(TwoLODs, 0u);
+	// Wait through pending shader results. Forward and shadow can publish before GBuffer.
+	const size_t PerLOD = GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5 ? 7u : 5u;
+	const auto TwoLODs = RenderHidden(2 * PerLOD);
+	ASSERT_EQ(TwoLODs, 2 * PerLOD);
 	SetLastLODReady(true);
-	const auto ThreeLODs = RenderHidden(TwoLODs + 1);
-	ASSERT_GT(ThreeLODs, TwoLODs);
+	const auto ThreeLODs = RenderHidden(3 * PerLOD);
+	ASSERT_EQ(ThreeLODs, 3 * PerLOD);
 	SetLastLODReady(false);
 	const auto Restored = RenderHidden(TwoLODs);
 	EXPECT_EQ(Restored * 3, ThreeLODs * 2);
@@ -5918,12 +6181,123 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 	const auto OriginalSettings = Settings;
 	Settings.bHybrid = false;
 	ASSERT_TRUE(Renderer.SetPreparationSettings(Settings));
-	const auto ForwardOnly = RenderHidden(1);
+	const auto ForwardOnly = RenderHidden(6);
+	EXPECT_EQ(ForwardOnly, 6u);
 	EXPECT_LT(ForwardOnly, Restored);
 	ASSERT_TRUE(Renderer.SetPreparationSettings(OriginalSettings));
 	EXPECT_EQ(RenderHidden(Restored), Restored);
 	SetLastLODReady(true, true);
 	EXPECT_EQ(RenderHidden(3), 3u); // One shadow command per LOD, with every receiver pass rejecting the same batches.
+
+	// Reproduce the Stage 0 bulk update across range boundaries with two materials
+	// and both transform signs. Each source retains both depth variants.
+	const auto TwoSided = MakeMaterial(EMaterialBlendMode::Opaque, true);
+	for (uint32 Index = 0; Index < 8; ++Index)
+	{
+		FMatrix Transform(1.0);
+		if (Index & 1) Transform[0][0] = -1.0;
+		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(850 + Index),
+			std::make_unique<FCountingProxy>(Data.get(), std::vector{Index & 2 ? TwoSided : Material}), Transform, false);
+	}
+	FlushRenderingCommands();
+	const size_t Bulk = 3 + 8 * 3 * PerLOD;
+	ASSERT_EQ(RenderHidden(Bulk), Bulk);
+	EXPECT_EQ(RenderHidden(Bulk), Bulk);
+	EnqueueRenderCommand("VerifyStaticCommandVariants", [&](FRHICommandListImmediate&) {
+		using namespace RendererPrivate;
+		const auto& Storage = *Scene->FindCachedMeshDrawCommands();
+		for (auto* Owner : Scene->GetPrimitiveSceneInfos())
+		{
+			if (Owner->GetId().Value == 831) continue;
+			const auto& List = *Owner->GetStaticMeshes();
+			ASSERT_EQ(List.Meshes.size(), 3u);
+			for (uint32 Mesh = 0; Mesh < 3; ++Mesh)
+			{
+				const auto Check = [&](EMeshPipelinePass Pass, ERHIDepthCompareOp Depth, uint8 Targets) {
+					const auto Info = Storage.FindStaticCommandInfo(*Owner, List, Mesh, {Pass, Depth, Targets});
+					const auto* Command = Storage.GetCommand(Info);
+					ASSERT_TRUE(Command && Command->bFinalized && Command->bCached);
+					EXPECT_EQ(Command->CachedPipelineId->DepthStencilState->GetInitializer().CompareOp, Depth);
+				};
+				Check(EMeshPipelinePass::ShadowDepth, ERHIDepthCompareOp::Less, 0);
+				for (const auto Depth : {ERHIDepthCompareOp::Less, ERHIDepthCompareOp::GreaterOrEqual})
+				{
+					Check(EMeshPipelinePass::Forward, Depth, 1);
+					Check(EMeshPipelinePass::GBuffer, Depth, 4);
+					if (PerLOD == 7) Check(EMeshPipelinePass::GBuffer, Depth, 5);
+				}
+			}
+		}
+	});
+	FlushRenderingCommands();
+	using FDeferred = RendererPrivate::FCachedPassMeshDrawListContextDeferred;
+	FDeferred::FContexts Delayed;
+	const auto Config = Renderer.GetSceneRenderPreparationConfig(Scene->GetFeatureLevel());
+	FRenderResourceGeneration Generation;
+	EnqueueRenderCommand("ProbePrimitiveRanges", [&](FRHICommandListImmediate&) {
+		using namespace RendererPrivate;
+		const auto& Owners = Scene->GetPrimitiveSceneInfos();
+		ASSERT_EQ(Owners.size(), 9u);
+		Generation = Scene->FindCachedMeshDrawCommands()->Generation;
+		const auto Single = std::span(Owners).first(1);
+		auto One = FDeferred::Capture(*Scene, Single, Config, Generation);
+		ASSERT_EQ(One.size(), 1u);
+		std::jthread SingleWorker([&] { EXPECT_EQ(One.front().Build(), 3u); });
+		SingleWorker.join();
+		FCachedMeshDrawCommandStorage Stale;
+		Stale.Generation = Generation;
+		++Stale.Generation.Device;
+		FDeferred::DeferredFinalizeMeshDrawCommands(One, Stale);
+		EXPECT_EQ(Stale.Num(), 0u);
+
+		auto Ranges = FDeferred::Capture(*Scene, Owners, Config, Generation);
+		ASSERT_EQ(Ranges.size(), Owners.size());
+		FCachedMeshDrawCommandStorage Published;
+		Published.Generation = Generation;
+		size_t Commands = 0;
+		std::jthread Worker([&] {
+			for (auto It = Ranges.rbegin(); It != Ranges.rend(); ++It) Commands += It->Build();
+		});
+		Worker.join();
+		EXPECT_EQ(Commands, Bulk);
+		EXPECT_EQ(Published.Num(), 0u);
+		FDeferred::DeferredFinalizeMeshDrawCommands(Ranges, Published);
+		ASSERT_EQ(Published.Num(), Bulk);
+		int32 First = 0;
+		for (auto* Owner : Owners)
+		{
+			const bool ShadowOnly = Owner->GetId().Value == 831;
+			const auto Pass = ShadowOnly ? EMeshPipelinePass::ShadowDepth : EMeshPipelinePass::Forward;
+			const auto Slot = Published.FindStaticCommandInfo(*Owner, *Owner->GetStaticMeshes(), 0,
+				{Pass, ERHIDepthCompareOp::Less, static_cast<uint8>(ShadowOnly ? 0 : 1)});
+			EXPECT_EQ(Slot.CommandIndex, First);
+			First += ShadowOnly ? 3 : 3 * static_cast<int32>(PerLOD);
+		}
+		auto Replaced = FDeferred::Capture(*Scene, Single, Config, Generation);
+		Owners.front()->AddStaticMeshes();
+		std::jthread Late([&] { EXPECT_EQ(Replaced.front().Build(), 3u); });
+		Late.join();
+		Stale.Generation = Generation;
+		FDeferred::DeferredFinalizeMeshDrawCommands(Replaced, Stale);
+		EXPECT_EQ(Stale.Num(), 0u);
+		Delayed = FDeferred::Capture(*Scene, Owners, Config, Generation);
+	});
+	FlushRenderingCommands();
+	Scene.Reset();
+	FlushRenderingCommands();
+	std::jthread AfterTeardown([&] {
+		size_t Count = 0;
+		for (auto& Range : Delayed) Count += Range.Build();
+		EXPECT_EQ(Count, Bulk);
+	});
+	AfterTeardown.join();
+	EnqueueRenderCommand("RejectDetachedCommands", [&](FRHICommandListImmediate&) {
+		RendererPrivate::FCachedMeshDrawCommandStorage Detached;
+		Detached.Generation = Generation;
+		FDeferred::DeferredFinalizeMeshDrawCommands(Delayed, Detached);
+		EXPECT_EQ(Detached.Num(), 0u);
+	});
+	FlushRenderingCommands();
 }
 
 TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentMaterialAndPSOSelection)
@@ -6163,7 +6537,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 #endif
 					FSceneView BindingView; BindingView.ViewRect.Width = BindingView.ViewRect.Height = 64;
 					BindingView.FeatureLevel = LowScene->GetFeatureLevel();
-					const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, static_cast<FScene*>(LowScene.get())->GetPrimitiveSceneInfos(), BindingView, ERasterMode::Solid);
+					const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, static_cast<FScene*>(LowScene.get())->GetPrimitiveSceneInfos(), BindingView, ERasterMode::Solid, ERenderPreparationMode::ShadowDepth);
 					ASSERT_FALSE(Prepared.Opaque.empty());
 					auto BindingDraw = Prepared.Opaque.front();
 					const auto* Primitive = Prepared.GetPrimitive(BindingDraw); ASSERT_TRUE(Primitive && Primitive->CollectedBinding);
@@ -6212,14 +6586,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					const auto& Publication = BindingDraw.Command->Material.Representation;
 					ASSERT_TRUE(BindingDraw.Command->Material.IsReadyForRendering());
 					FResolvedStaticMeshView::FMaterialUniform PassMaterial;
-					PassMaterial.Surface.bCompiledLayout = true; PassMaterial.Surface.bError = BindingDraw.Command->Material.IsError();
-					PassMaterial.Uniform = Commands.CreateUniformBufferRange(Publication.GetUniformPayload().data(), static_cast<uint32>(Publication.GetUniformPayload().size()));
-					const auto Transform = BuildFallbackPrimitiveUniform(*Primitive);
-					const auto PrimitiveUniform = Commands.CreateUniformBufferRange(&Transform, sizeof(Transform));
+					const auto& Cache = BindingDraw.Command->Material.UniformExpressionCache;
+					ASSERT_TRUE(Cache->UpdateUniformBuffer(Commands, Publication));
+					PassMaterial.Uniform = Cache->GetRetainedUniformRange();
 					FViewUniformShaderParameters ViewParameters;
 					ViewParameters.MaterialView.Viewport = FVector4f(0, 0, 64, 64);
-					FMeshDrawCommandBuildInput Input{Commands, *Primitive, BindingDraw, Pipeline, PassMaterial,
-						PrimitiveUniform};
+					FMeshDrawCommandBuildInput Input{*Primitive, BindingDraw, Pipeline, PassMaterial};
 					FRendererResourceCoordinator UploadCoordinator;
                     FRendererRDGAllocator UploadAllocator(UploadCoordinator);
                     FGPUSceneDynamicContext SceneContext;
@@ -6230,17 +6602,30 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					Input.InstanceIdOffset = SceneData.Records[BindingDraw.PrimitiveIndex].InstanceIdOffset;
 					const FMeshDrawCommand* Cached = nullptr;
 					const auto Source = Primitive->SceneInfo.Resolve(); ASSERT_TRUE(Source);
-					auto& SourceUniform = Source->GetPrimitiveUniformBuffer(Primitive->BatchId);
-					ASSERT_TRUE(SourceUniform.Update(Commands, std::as_bytes(std::span(&Transform, 1))));
-					Input.PrimitiveUniform = SourceUniform.GetRange();
 					const FMeshDrawCommand *DynamicA = nullptr, *DynamicB = nullptr;
 					FCachedMeshDrawCommandStorage Persistent;
 					FParallelMeshDrawCommandPass PassA(EMeshPipelinePass::ShadowDepth), PassB(EMeshPipelinePass::ShadowDepth);
-					FCachedPassMeshDrawListContext CachedContext(Persistent, EMeshPipelinePass::ShadowDepth); PassProcessor.SetDrawListContext(&CachedContext); const auto CachedContextResult = PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input);
-					ASSERT_TRUE(CachedContextResult) << CachedContextResult.Error;
-					const auto Published = CachedContext.GetCommandInfoAndReset();
+					using FDeferred = FCachedPassMeshDrawListContextDeferred;
+					auto ShadowConfig = InitialConfig;
+					ShadowConfig.Settings.bForward = ShadowConfig.Settings.bHybrid = false;
+					auto& Low = *static_cast<FScene*>(LowScene.get());
+					Persistent.Generation = Generation;
+					auto Deferred = FDeferred::Capture(Low, Low.GetPrimitiveSceneInfos(), ShadowConfig, Generation);
+					ASSERT_FALSE(Deferred.empty());
+					for (auto& Range : Deferred) Range.Build();
+					FDeferred::DeferredFinalizeMeshDrawCommands(Deferred, Persistent);
+					if (!Persistent.Num()) { CommandReady = false; return; }
+					ASSERT_EQ(Persistent.Num(), 1u);
+					const auto Info = Persistent.FindStaticCommandInfo(*Source, *Primitive->StaticMeshes, BindingDraw.StaticMeshIndex,
+						Pipeline.GetStaticVariant(), Primitive->CollectedBinding.get());
+					ASSERT_TRUE(Info);
+					const auto Retained = Persistent.GetRetainedBindings(Info, Generation);
+					ASSERT_TRUE(Retained);
+					EXPECT_EQ(Retained.GetState().DepthStencilState, Pipeline.GetState().DepthStencilState);
+					EXPECT_EQ(Retained.GetState().RasterizerState, Pipeline.GetState().RasterizerState);
+					Pipeline = Retained;
+					const auto Published = Persistent.FindStaticCommand(*Source, *Primitive, BindingDraw, Pipeline, Input.Material.Uniform.Buffer);
 					ASSERT_TRUE(Published);
-					EXPECT_FALSE(CachedContext.GetCommandInfoAndReset());
 					const auto Selected = Persistent.FindCachedCommand(FCachedMeshDrawCommandStorage::MakeKey(BindingDraw, *Primitive, Pipeline, Input.Material.Uniform.Buffer), *Source);
 					EXPECT_EQ(Published, Selected);
 					Cached = Persistent.GetCommand(Published);
@@ -6577,6 +6962,21 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 		FSceneViewInitOptions View; View.UnconstrainedViewRect.Width = 96; View.UnconstrainedViewRect.Height = 96;
 		View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+		using namespace RendererPrivate;
+		auto Mesh = MakeRenderData();
+		FReleaseMesh ReleaseMesh{*Mesh};
+		Mesh->LODResources[0].Sections.resize(1);
+		Mesh->RecalculateBounds();
+		EnqueueRenderCommand("InitCubeMaterialMesh", [&](FRHICommandListImmediate& Commands) {
+			ASSERT_TRUE(Mesh->InitResources(Commands));
+		});
+		FSceneTestOwner Persistent;
+		const auto InstanceProxy = Instance->GetRenderProxy();
+		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Persistent, FPrimitiveComponentId(8002),
+			std::make_unique<FStaticMeshSceneProxy>(Mesh.get(), std::vector{InstanceProxy}), FMatrix(1.0));
+		TRefCountPtr<FRHIUniformBuffer> Held;
+		int32 Slot = INDEX_NONE;
+		uint64 Revision = 0;
 		const auto Capture = [&](const std::array<uint8,3>& Expected, DMaterialInterface* PreviewInstance = nullptr) {
 			FlushRenderingCommands();
 			const auto ProxyRef = PreviewInstance
@@ -6593,20 +6993,65 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 			FlushRenderingCommands();
 			FByteBuffer Pixels;
 			FSceneViewStatistics Statistics;
-			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View,
-				FRHITextureCreateDesc::Create2D("CubeMaterialPixel",96,96,EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::SourceCopy),
-				{},
-				[&](FRHICommandListImmediate& Commands, FRHITexture* Target) { ReadGeometryTexture(Commands,Target,Pixels); }, {.Statistics = &Statistics});
-			ASSERT_EQ(Result, ERenderViewResult::Success);
+			const auto TargetDesc = FRHITextureCreateDesc::Create2D("CubeMaterialPixel", 96, 96, EPixelFormat::SRGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
+			const auto CheckPixel = [&](uint32 X) {
+				ASSERT_EQ(Pixels.size(), 96u * 96u * 4u);
+				const uint32 Pixel = (48 * 96 + X) * 4;
+				for (uint32 C = 0; C < 3; ++C)
+				{
+					if (Expected[C]) { EXPECT_GT(std::to_integer<int>(Pixels[Pixel+C]), 100) << C; }
+					else { EXPECT_LT(std::to_integer<int>(Pixels[Pixel+C]), 20) << C; }
+				}
+			};
+			const auto Read = [&](FRHICommandListImmediate& Commands, FRHITexture* Target) {
+				ReadGeometryTexture(Commands, Target, Pixels);
+			};
+			ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, TargetDesc, {}, Read, {.Statistics = &Statistics}),
+				ERenderViewResult::Success);
 			EXPECT_EQ(Statistics.StaticMesh.DrawCalls, 2u);
-			ASSERT_EQ(Pixels.size(),96u*96u*4u);
-			const uint32 Pixel = (48*96+26)*4;
-			for (uint32 C = 0; C < 3; ++C)
-			{
-				if (Expected[C]) { EXPECT_GT(std::to_integer<int>(Pixels[Pixel+C]),100) << C; }
-				else { EXPECT_LT(std::to_integer<int>(Pixels[Pixel+C]),20) << C; }
-			}
-			EXPECT_EQ(Material->GetGameThreadShaderMap(),Program);
+			CheckPixel(26);
+			EXPECT_EQ(Material->GetGameThreadShaderMap(), Program);
+			if (PreviewInstance) return;
+
+			Pixels.clear();
+			static uint64 Hits;
+			Hits = 0;
+			const auto Result = RenderPreparedGeometryView(Renderer, *Persistent, View, TargetDesc, [] {
+				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Hits = Value.StaticMesh.PersistentCommandHits; });
+			}, Read);
+			EnqueueRenderCommand("InspectCubeMaterialCommand", [&](FRHICommandListImmediate&) {
+				SetViewRenderTelemetrySink(nullptr);
+				const auto* Storage = Persistent->FindCachedMeshDrawCommands();
+				ASSERT_TRUE(Storage);
+				ASSERT_EQ(Persistent->GetPrimitiveSceneInfos().size(), 1u);
+				const auto* Owner = Persistent->GetPrimitiveSceneInfos().front();
+				ASSERT_TRUE(Owner->GetStaticMeshes());
+				const auto Info = Storage->FindStaticCommandInfo(*Owner, *Owner->GetStaticMeshes(), 0,
+					{EMeshPipelinePass::Forward, ERHIDepthCompareOp::Less, 1});
+				const auto* Draw = Storage->GetCommand(Info);
+				ASSERT_TRUE(Draw);
+				const auto& Data = InstanceProxy->GetMaterialWithFallback();
+				ASSERT_TRUE(Data.UniformExpressionCache->UniformBuffer);
+				auto* Uniform = Data.UniformExpressionCache->UniformBuffer->GetRHI();
+				ASSERT_TRUE(Uniform);
+				if (!Held)
+				{
+					Held = Uniform;
+					Slot = Info.CommandIndex;
+					Revision = Owner->GetStaticMeshCommandRevision();
+				}
+				EXPECT_EQ(Held.GetReference(), Uniform);
+				EXPECT_EQ(Slot, Info.CommandIndex);
+				EXPECT_EQ(Revision, Owner->GetStaticMeshCommandRevision());
+				EXPECT_TRUE(std::ranges::any_of(Draw->FragmentBindings.Parameters, [&](const auto& Parameter) {
+					return Parameter.Resource == Uniform && Parameter.ResourceIndex != INDEX_NONE_U32;
+				}));
+			});
+			FlushRenderingCommands();
+			ASSERT_EQ(Result, ERenderViewResult::Success);
+			EXPECT_GT(Hits, 0u);
+			CheckPixel(48);
 		};
 		TStrongObjectPtr<DMaterialInstanceConstant> PreviewInstance(NewObject<DMaterialInstanceConstant>());
 		ASSERT_TRUE(PreviewInstance->SetParentEditorOnly(Material.Get()));

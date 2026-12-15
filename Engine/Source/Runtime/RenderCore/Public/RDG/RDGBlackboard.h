@@ -1,10 +1,16 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RenderCoreAPI.h"
 #include <typeindex>
 
 namespace Durin
 {
+	namespace RDGPrivate
+	{
+		RENDERCORE_API auto RequireOutsideSetupTask() -> void;
+	}
+
 	// Typed state owned by one graph. Populate it during graph construction.
 	class FRDGBlackboard final
 	{
@@ -19,6 +25,7 @@ namespace Durin
 		template<class T>
 		auto GetOrCreate() -> T&
 		{
+			RDGPrivate::RequireOutsideSetupTask();
 			if (const auto Entry = Entries.find(typeid(T)); Entry != Entries.end())
 				return *static_cast<T*>(Entry->second.get());
 			auto Value = std::make_shared<T>();

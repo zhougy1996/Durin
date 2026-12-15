@@ -1150,6 +1150,7 @@ namespace Durin
 
 	auto FRDGBuilder::Compile() -> FRDGCompileResult
 	{
+		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Compile);
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Compile");
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("passes={} resources={}", State->Passes.size(), State->Resources.size()));
 		std::optional<FScopedMicrosecondTimer> CompileTimer;

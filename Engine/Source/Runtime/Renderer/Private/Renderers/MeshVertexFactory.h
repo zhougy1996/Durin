@@ -25,8 +25,7 @@ namespace Durin::RendererPrivate
 		// sources own every resource referenced by the returned parameters; the result
 		// itself is only a preparation temporary and cannot extend resource lifetime.
 		// One primitive/shader pair may share the result across its sections.
-		virtual auto Prepare(FRHICommandListImmediate& CommandList,
-			const FRHIUniformBufferRange& Transform,
+		virtual auto Prepare(const FRHIUniformBufferRange& Transform,
 			const FVertexFactoryBinding& Binding) const -> FMeshDrawShaderBindings = 0;
 
 	};

@@ -1,0 +1,109 @@
+# UE 5.8 Renderer Architecture Roadmap
+
+Summary: Align scene publication, visibility, mesh pass setup and RDG recording with UE 5.8 through one production rendering path.
+
+Last reviewed: 2026-12-15
+
+Status: Active
+Completed:
+
+## Current Status
+
+P1 is active in [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
+[Mesh Draw Command Resource Ownership](../Plans/MeshDrawCommandResourceOwnership.md)
+moved pass selection and command construction into private primitive ranges.
+P1 Stage 3 owns RDG scheduling and the first consumer wait.
+Durin already publishes static batches and builds persistent commands for dirty
+primitives. The build runs synchronously during scene update. View preparation
+still resolves resources before many command lookups, and parallel draw recording
+joins before returning its result. These observations identify dependencies.
+Their cost requires measurement.
+
+The reference checkout at `E:/Programs/Epic Games/UE_5.8` reports 5.8.0,
+CL 53629095. Record the version again when comparing another installation.
+Earlier plans retain their original reference versions and evidence.
+
+## Outcome
+
+Scene updates own stable geometry, material and command identity. Visibility
+selects cached commands and emits dynamic build requests. A mesh pass owns
+setup, instance data and recording inputs. RDG carries task dependencies and
+retains pass data through its last CPU consumer. RHI owns ordered translation,
+submission and GPU retirement. RenderThread publishes mutable state and waits
+only where a consumer needs it.
+
+Follow the ownership and dependency boundaries in UE's `RendererScene.cpp`,
+`PrimitiveSceneInfo.cpp`, `SceneVisibility.cpp`, `MeshDrawCommands.cpp`,
+`BasePassRendering.cpp` and `RenderGraphBuilder.cpp`. Change shared contracts
+and migrate callers together when existing APIs force earlier waits.
+
+## Program decisions
+
+- Each migrated operation has one production owner. Inline execution uses the
+  same work and publication rules. Dynamic providers, unsupported variants and
+  backend capability fallbacks remain explicit supported cases.
+- A comparison path needs a named removal stage in its owning plan. Remove it
+  when that consumer switches. P8 audits removal across projects. Avoid adding
+  asynchronous copies of the collected, prepared and resolved view pipeline.
+- Separate command readiness and terminal failures from optional observations.
+  Preserve output transactions, cache invalidation, resource retry, deterministic
+  draw order and shutdown safety through every migration.
+- Keep existing acceptance gates. The [static selection plan](../Plans/UEStaticMeshCommandSelection.md)
+  owns retained hit admission and consumption, [shadow preparation](../Plans/ShadowPreparationOptimization.md)
+  owns caster reuse and projection, and [render thread alignment](../Plans/UERenderThreadMechanismAlignment.md)
+  owns recording handoff, backend qualification and end-to-end budgets. Reconcile
+  changes in the owning plan before replacing a decision. Reuse the completed
+  [RHI roadmap](RHICommandRecordingAndTranslation.md) for lower-level evidence.
+
+## Milestones
+
+- [ ] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
+  Start from the dirty queue and existing storage. Complete
+  [resource ownership](../Plans/MeshDrawCommandResourceOwnership.md) before
+  scheduling dirty builds. Exit when an RDG setup task
+  can build eligible commands with private worker outputs, publish once before
+  the first reader and reject stale work without a duplicate producer.
+- [ ] P2: RDG Dispatch Pass and Recording Lifetime. Extend P1 task ownership to
+  dispatched command lists. Exit when a raster pass can return before recording
+  finishes, ordered submission honors prerequisites, and failed or abandoned
+  graphs retire all borrowed data. Coordinate the RHI handoff with render
+  thread alignment Stage 4.
+- [ ] P3: Parallel Mesh Draw Command Pass Setup. After P1 and P2, move dynamic
+  command construction, sorting, instancing and CPU culling preparation into
+  pass tasks. Exit when recording can depend on setup directly and the old
+  synchronous setup loop has no migrated callers.
+  Spline instance payload extensions can proceed independently of P1.
+  Preserve proxy-owned bindings until the GPUScene capability path replaces
+  them for eligible platforms.
+- [ ] P4: Visibility and Relevance Tasks. After P3, launch visibility from scene
+  update. Allow bounds classification to overlap command caching. Exit when
+  relevance depends on published commands, dynamic gathering feeds pass setup,
+  and multi-view visibility has no mandatory per-range joins on RenderThread.
+- [ ] P5: Receiver Command Consumption. Integrate P4 with the static selection
+  plan and its baseline gates. Exit when eligible warm hits bypass section and
+  material reconstruction, dynamic requests remain correct, and receiver
+  rendering has one selection path across interactive and prepare-only views.
+- [ ] P6: Shadow and Remaining Mesh Passes. After P5, migrate directional
+  cascades, forward, water, translucency and auxiliary consumers. Exit when
+  each uses the common pass contract with its own relevance and bindings,
+  including verified caster reuse, hit proxies and resource recovery.
+- [ ] P7: Frame Lifecycle and Recording Integration. After P6, align scene
+  update, init views, dynamic gathering, GPUScene publication, graph execution
+  and final observation. Exit when the final consumers use completion events,
+  the dedicated parallel raster route and fixed recording-wave joins are
+  retired, and required output decisions still observe errors in time.
+- [ ] P8: Renderer Migration Acceptance. After P7, audit every workspace
+  consumer for duplicate caches, view intermediates, source mappings, switches
+  and legacy task drains. Exit after obsolete paths are gone, retained state
+  has a documented owner, and linked correctness and performance gates pass.
+
+## Acceptance across plans
+
+Follow [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+selection. Preserve direct, instanced and indirect output across supported
+thread modes. Include cold updates, warm static scenes, multi-view families,
+cascades, material changes and resource replacement. Use the
+[performance protocol](../Development/Build/RenderingPerformanceBaseline.md)
+to separate dispatch delay, runnable time, actual overlap, consumer waits,
+translation and frame time. Task counts alone cannot establish improvement.
+Publish lasting contracts under Runtime Rendering as each owner changes.
