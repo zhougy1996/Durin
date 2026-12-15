@@ -24,7 +24,9 @@ The [static command follow-up](#stage-0-static-command-follow-up-2026-12-16)
 removed all 512 warm GBuffer shader queries and layout requests in the
 frozen fixture. The [material group follow-up](#stage-0-material-group-follow-up-2026-12-16)
 remeasured InitViews after indexed selection, direct borrowing and combined
-request collection. P4 scheduling is unchanged.
+request collection. The [latest breakdown](#stage-0-after-combined-command-preparation-2026-12-16)
+identifies static batch recapture, per-view section resolution and dynamic
+vertex binding layout construction as the next targets. P4 scheduling is unchanged.
 The host was busy. No performance gate or speedup is claimed. P4 in the
 [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md) permits baseline
 work now. Production changes start after P1 command publication, P2 recording
@@ -716,6 +718,181 @@ CSV (InitViews, receiver, shadow sum in ns), CTest and XML, adapter samples,
 `summary.py`, `probe.py`, `test.patch` and `run.ps1`. Removed the instrumentation
 before stock validation.
 
+#### Stage 0 after combined command preparation, 2026-12-16
+
+Base `67142474b`, after the static command changes were rebased onto
+`b8838cd59`. The largest warm static cost is creating and resolving
+per-view mesh inputs on the RenderThread. With dynamic providers the
+largest cost moves to vertex binding during command construction. First
+publication has a separate cost profile. Keep the Stage 0 gate open until
+P3 and a quiet run are available.
+
+**Method.** Used the same Win64 Release Editor Vulkan high-overlap fixture
+on an RTX 3090. Three runs per input with 120 measured families per cascade
+count after one initial family and 30 warmups. Each cell is the median of
+run medians in ms. The final column uses the median of run p95s. First
+publication is family zero of the one-cascade run only. Markers partition
+BeginInitViews through EndInitViews on the RenderThread. Worker durations
+are never added to this wall clock. Separate component medians need not
+sum to the total.
+
+| Warm input | Cascades | Scene update | Visibility and lights | Mesh collection and resolution | Task joins | GPUScene collection | Upload entry | Command preparation | Pass setup | InitViews | p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 static | 1 | 0.002 | 0.063 | 0.965 | 0.147 | 0.060 | 0.0003 | 0.137 | 0.045 | 1.440 | 2.313 |
+| 512 static | 3 | 0.003 | 0.092 | 1.431 | 0.064 | 0.135 | 0.0003 | 0.228 | 0.086 | 2.074 | 3.606 |
+| 1,024 static | 1 | 0.003 | 0.110 | 2.023 | 0.229 | 0.117 | 0.0003 | 0.290 | 0.082 | 2.914 | 3.451 |
+| 1,024 static | 3 | 0.003 | 0.156 | 2.830 | 0.111 | 0.260 | 0.0004 | 0.493 | 0.163 | 4.061 | 6.127 |
+| 704 static + 320 dynamic | 1 | 0.003 | 0.115 | 2.333 | 0.298 | 0.124 | 0.0004 | 3.308 | 0.137 | 6.403 | 7.304 |
+| 704 static + 320 dynamic | 3 | 0.003 | 0.139 | 3.422 | 0.188 | 0.268 | 0.0004 | 6.396 | 0.260 | 10.743 | 14.027 |
+
+Visibility includes caster discovery. Mesh time includes launches, finish
+bookkeeping and view cleanup. Range cleanup after joins, deferred materials,
+sky, remaining features and temporal work are included in totals only.
+The 512-static totals agree closely with the previous 1.464 / 2.086 ms
+medians. The mixed three-cascade run medians were 10.632, 21.349 and
+10.743 ms. GPU utilization reached 100% in launcher samples. Use these
+data to prioritize work, not to infer a speedup or a stable tail budget.
+
+**Scene update and GPUScene.** First publication of 512 primitives took
+26.620 of 29.379 ms in InitViews. CPU scene edits took 1.209 ms. Deferred
+command capture, serial range builds and publication took 0.343, 21.646
+and 3.178 ms. Dirty GPUScene update scheduling took 0.106 ms. This measures
+CPU submission only. No warm family in the table rebuilt the static list
+or submitted a dirty GPUScene update. The dynamic control changes the mesh
+provider while retaining scene primitive IDs. It does not measure streaming
+or transform churn.
+
+In a separate 512-static three-cascade split, the factory and instance
+count walk took 0.063 ms, persistent record resolution 0.071 ms and commit
+0.003 ms. `CollectGPUScenePrimitives` calls `FindMeshVertexFactory` per
+draw before walking primitives. Carry GPUScene support from the admitted
+factory and compute the required instance range when emitting draws.
+Preserve per-view dynamic offsets, persistent ID validation and the
+freeze boundary. The upload early return offers negligible savings.
+
+**Static collection.** With three cascades, 1.431 ms is about 69% of
+InitViews. Input gathering took 0.109 ms, batch collection 0.728 ms,
+resolution 0.406 ms, launching mesh work 0.052 ms and the receiver return
+and view cleanup interval 0.109 ms. For one cascade batch collection and
+resolution took 0.455 and 0.314 ms. An independent count run verified
+the following for every measured 512-static three-cascade family.
+
+- Receiver and cascades made 2,048 admission visits and 2,048 static fact
+  hits. The receiver still captured, validated and allocated 512 snapshots
+  through `GetAdmittedStaticBatch`. Cascades reused those admissions.
+- The receiver and first cascade found 1,024 stable section entries but
+  created 1,024 view-family resolved section arrays and called
+  `ResolveMaterial` 1,024 times. This counts lookups, not distinct materials.
+  Cascades two and three reused 1,024 resolved shadow batches in total.
+- The retained command path still follows these steps. Moving stable
+  admission and pass facts to publication can avoid the intermediate
+  snapshots and section arrays for ordinary static hits. Preserve current
+  owner/list, LOD, purpose, material identity and uniform readiness.
+  Invalidate on publication changes. Read current transforms, bounds,
+  instance data and bias separately. Keep actual dynamic input validation.
+
+**Synchronization.** The join timer includes completion checks, task
+execution by the caller and parking. The parked interval measures
+`ParkingLot::WaitUntil` when `bDidWait` is true. It includes wake latency.
+The execution counter covers task bodies invoked on the RenderThread.
+Do not infer worker queue delay from either number.
+
+| Warm input, three cascades | Join wall median / p95 µs | Parked median µs | Caller task bodies median µs | Range waits per family |
+| --- | ---: | ---: | ---: | ---: |
+| 512 static | 63.5 / 175.0 | 59.0 | 0.0 | 0 |
+| 1,024 static | 111.4 / 263.1 | 101.8 | 1.2 | 1 visibility |
+| Mixed | 188.3 / 386.5 | 104.4 | 68.5 | 1 visibility + 4 LOD |
+| 320 splines, one diagnostic run | 233.0 / 406.6 | 101.5 | 103.8 | 4 LOD + 4 validation |
+
+Of 1,440 explicit mesh completion waits in the 512-static three-cascade
+sample, 1,090 were already ready, six entered incomplete on cascade two
+and 344 on cascade three. All 7,200 destructor checks were ready and cost
+about 2 µs per family combined. With one cascade, 357 of 360 shadow joins
+entered incomplete and two receiver joins entered incomplete. Parking
+rose to 144.3 µs. Later cascades provide overlap even though they add work.
+Forcing only mesh chunk preparation inline changed InitViews medians from
+1.440 to 1.692 ms and 2.074 to 2.505 ms. Keep parallel chunks. Move joins
+to actual consumers and remove redundant successful-path drains only
+with cancellation and partial-launch cleanup covered.
+
+Mixed geometry records bypassed snapshot validation. The spline control
+confirmed the separate validation threshold. No warm sample in the main
+table entered the occlusion readback wait or increased synchronous RHI
+operations or executor wait time. This fixture cannot clear pending-history
+risk. Retain the separate readback qualification in Stage 3.
+
+**Pass setup and dynamic work.** For 512 static meshes and three cascades
+the 0.086 ms setup interval includes 0.013 ms admission, 0.026 ms payload
+generation, 0.014 ms sorting and 0.020 ms grouping. Receiver and cascade
+command preparation occur earlier and took 0.072 and 0.154 ms. In the
+mixed case each family had 2,112 shadow hits and 960 expected misses.
+Including the receiver, 1,280 dynamic builds were required. Separate
+nested timing runs measured the following three-cascade medians. Each
+row has its own instrumentation overhead. Do not add rows together.
+
+| Scope | Components in ms |
+| --- | --- |
+| Dynamic misses | Vertex declaration 0.046, pipeline resolution 1.005, command build including checks 4.903 |
+| Command construction | Selection and validation 0.174, geometry 0.466, vertex bindings 3.972, fragment bindings 0.196, finalization 0.048 |
+| Vertex bindings | Factory preparation 0.424, filtering 0.421, surface binding layout construction 2.449, material application 0.307 |
+
+`PrepareMeshVertexMaterial` copies accepted bindings, removes factory
+resources and constructs `FCompiledSurfaceBindingLayout(Remaining)`.
+The vertex probe recorded 1,280 such constructions per mixed warm family
+with three cascades. A separate static run recorded 3,584 constructions
+during first publication (8.432 ms in that run) and none in warm frames.
+This is shader parameter metadata, distinct from the RHI pipeline layout.
+
+**UE 5.8 alignment and order.** References are under the local
+`Engine/Source/Runtime/Renderer` tree. These are proposed changes only.
+
+1. For dynamic commands and cold publication, follow the split between
+   `GetShaderBindings` and `GetElementShaderBindings` in
+   `Public/MeshPassProcessor.inl` (145–206). At shader binding acceptance
+   partition factory-owned parameters from material and pass parameters.
+   Build the immutable vertex surface layout once per shader and factory
+   binding contract, as the fragment path already does in `SurfaceMaterial.h`.
+   Do not key it on actual draw resource pointers. Prove ownership by slot,
+   including optional spline parameters, before removing per-draw filtering.
+   Keep actual uniform ranges, collections and factory resources per draw.
+   Verify zero per-draw layout construction, preserved binding slots and
+   failure behavior, shader replacement and the same static/dynamic counts.
+2. For steady static views, prioritize the publication-to-relevance
+   contract above. UE `Private/SceneRendering.cpp` (4211–4363) selects
+   asynchronous scene operations and launches visibility with a static
+   update prerequisite. `Private/SceneVisibility.cpp` (1293–1323, 4504)
+   selects direct or bucket commands and gates relevance on cache work.
+   Publish stable section facts once, select by index in relevance and
+   emit requests only for misses. Target zero batch recapture and zero
+   resolved section arrays on eligible hits. For dirty scenes parallelize
+   pure range builds after capture and publish before the first reader.
+3. Keep the Stage 1–5 dependency order. UE `SceneVisibility.cpp`
+   (4932–4959) joins dynamic work, submits thread-bound results, launches
+   pass setup and waits before reclaiming packets. `MeshDrawCommands.cpp`
+   (1373–1521) allows parallel and inline setup and defers the consumer
+   wait to instance culling. Transfer owned inputs to P3 and overlap
+   independent cascade work before joining the last producer. Avoid
+   scheduling a separate task per small sort or group. Preserve join and
+   lifetime guarantees for failed and canceled work.
+4. Separate persistent scene updates from dynamic upload as in
+   `RendererScene.cpp` (6792) and `DeferredShadingRenderer.cpp` (2242).
+   Retest with dirty transforms, dynamic IDs, view history, partial
+   failures and low shadow overlap before changing upload dependencies.
+   Recheck worker queue delay and overlap after P3. This run measured
+   RenderThread waits and the inline control, not scheduler queue latency.
+
+**Receipt.** Local `Build/PostInit/` contains the CSV, CTest, XML and
+adapter logs, probe sources, instrumented snapshots and analysis scripts.
+`report.py` and `audit.py` use `base1–3`, `baseinline1–3`, `large1–3` and
+`mix2–4`. Exclude `mix1`, whose static-only assertion rejected the expected
+dynamic misses. Subsequent mixed runs checked exact hits and misses at both
+cascade counts. `spline1` checks wait sites only with instancing disabled.
+`hot.py` checks section counts and dynamic costs in `basehot1–3`,
+`mixhot1–3` and `mixpiece1–3`. `vert.py` uses `basevert1` and `mixvert1–3`
+with a timed copy of the vertex helper. The detailed runs are separate
+from the baseline. All probes were removed and the original high-overlap,
+five-box and ready-occlusion directional qualification cases passed.
+
 ### Stage 1: Make visibility and relevance view-owned
 
 Depends on Stage 0 and P1–P3. Establish inline semantics first.
@@ -805,6 +982,9 @@ Depends on Stage 3 and the published command and pass interfaces.
   when integrating cached references and build requests. Verify static
   hits bypass shader selection and measure dynamic layout reuse separately
   from command binding. Coordinate ownership with P1 and P3.
+- [ ] Repeat the [post-refactor counters](#stage-0-after-combined-command-preparation-2026-12-16)
+  for batch capture, validation, resolved sections and vertex surface layouts.
+  Preserve independent dynamic, spline and material replacement controls.
 - [ ] Gather dynamic indices in packet-local buffers with view membership.
   Dispatch immutable providers on workers and service thread-bound callbacks
   on RenderThread. Merge in deterministic order. Use `FinalizeRelevance`
