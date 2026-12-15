@@ -522,7 +522,12 @@ namespace Durin
 		check(World && Scene && !bShutdownRequested);
 
 		TStrongObjectPtr<DWorld> Previous(MainWorld.Get());
-		if (Previous) Previous->SetRenderScene(nullptr);
+		if (Previous && Previous.Get() != World)
+		{
+			Previous->BeginTearingDown();
+			Previous->EndPlay(EEndPlayReason::LevelTransition);
+			Previous->CleanupWorld();
+		}
 		if (MainScene) { MainScene->Release(); MainScene.reset(); }
 		MainScene = std::move(Scene);
 		SceneGeneration = Generation;
@@ -532,12 +537,6 @@ namespace Durin
 		}
 		for (const auto& Viewport : AuxiliarySceneViewports) if (Viewport) Viewport->SetSceneGeneration(Generation);
 		SetWorld(World);
-		if (Previous && Previous.Get() != World)
-		{
-			Previous->BeginTearingDown();
-			Previous->EndPlay(EEndPlayReason::LevelTransition);
-			Previous->CleanupWorld();
-		}
 	}
 	auto DEngine::SetWorld(DWorld* InWorld) -> void
 	{

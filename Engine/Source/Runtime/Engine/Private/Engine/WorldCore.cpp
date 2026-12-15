@@ -50,7 +50,7 @@ namespace Durin
 			if (!IsValid(Entry) || Entry->GetOuter() != &Host || !Entry->GetInstanceId().IsValid()) return false;
 			const auto& Path = Entry->GetWorldAsset().ToSoftObjectPath();
 			return Path.IsTopLevelAsset() && Path.ToString() != Host.GetObjectPath()
-				&& Entry->GetInitialTarget() <= ELevelPlacementTarget::Visible;
+				&& Entry->GetInitialTarget() <= ELevelPlacementTarget::VisibleAtStartup;
 		}
 	}
 

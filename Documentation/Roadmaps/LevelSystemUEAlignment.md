@@ -13,8 +13,10 @@ P0 passed in [Level Lifecycle and Ownership](../Plans/LevelLifecycleAndOwnership
 [P1](../Plans/PersistentLevelWorldActivation.md) completed with four independently
 reproduced baseline failures recorded in its validation evidence.
 [P2](../Plans/LevelStreamingStateAndPlacement.md) completed with one streaming
-state machine and checked placement edits. P3 is ready for planning.
-P4 and P5 remain gated by their dependencies.
+state machine and checked placement edits.
+[P3](../Plans/WorldPublicationAndStartupLevels.md) completed with publication
+before gameplay and explicit startup readiness in Game and PIE.
+P4 is ready for planning. P5 depends on P4.
 P6 and P7 require evidence.
 
 ## Outcome
@@ -71,7 +73,7 @@ Do not import networking, replication or UE editor infrastructure solely for par
   on valid replacement and validate editor replay. Exit when target reversal,
   duplicate placements, stale completions, transform edits and save/reload
   pass with one state machine.
-- [ ] P3: **World Publication and Startup Levels**. Requires P1 and P2.
+- [x] P3: **World Publication and Startup Levels**. Requires P1 and P2.
   Prepare and validate the candidate, including explicitly required levels,
   before retiring the old World. Publish the new context before BeginPlay.
   Keep ordinary Visible placements asynchronous. Exit when cancellation leaves

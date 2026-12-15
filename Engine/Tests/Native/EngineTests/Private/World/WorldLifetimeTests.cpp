@@ -1216,7 +1216,92 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	EXPECT_TRUE(Unloaded) << Unloaded.error();
 }
 
-TEST(FWorldTests, CandidateBeginPlayObservesItsOwnWorldBeforeEnginePublication)
+TEST(FWorldTests, TravelWaitsOnlyForRequiredPlacementsAndPreservesTheOldWorldUntilReady)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	const auto Root = Testing::CreateTestFixtureDirectory("StartupTravel");
+	const std::array MountDefinitions{FMountPoint{.VirtualRoot = "/StartupTravel/", .Owner = EMountOwner::Test, .Root = Root}};
+	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
+	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
+	FPackagePath Map, RoomPath, Missing;
+	ASSERT_TRUE(FPackagePath::TryCreate("/StartupTravel/Destination", Map));
+	ASSERT_TRUE(FPackagePath::TryCreate("/StartupTravel/Room", RoomPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/StartupTravel/Missing", Missing));
+	DWorld* Source = nullptr;
+	DWorld* Room = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Map, Source));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(RoomPath, Room));
+	ASSERT_NE(Room->GetPersistentLevel()->SpawnActor<APlayerStart>("OnlyStart"), nullptr);
+	auto* Required = NewObject<DLevelStreaming>(Source, "Required");
+	ASSERT_TRUE(Required->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Missing))));
+	ASSERT_TRUE(Required->SetInitialTarget(ELevelPlacementTarget::VisibleAtStartup));
+	ASSERT_TRUE(Source->AddStreamingLevel(Required));
+	auto* Ordinary = NewObject<DLevelStreaming>(Source, "Ordinary");
+	ASSERT_TRUE(Ordinary->SetWorldAsset(Required->GetWorldAsset()));
+	ASSERT_TRUE(Ordinary->SetInitialTarget(ELevelPlacementTarget::Visible));
+	ASSERT_TRUE(Source->AddStreamingLevel(Ordinary));
+
+	FPreviewLifecycleRenderer Renderer;
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
+	auto* Previous = CreateWorld(Host.Get());
+	Host->SetWorld(Previous);
+	ASSERT_TRUE(Previous->BeginPlay());
+	auto Travel = [&](bool bCancel, bool bWithdraw = false) {
+		EXPECT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(Map), .GameMode = AGameMode::StaticClass()}));
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
+		{
+			ProcessAsyncLoading();
+			FMapChangeTestAccess::Tick(*Host);
+			if (Host->GetMapChangeProgress()->Phase == EMapChangePhase::PreparingLevels)
+			{
+				EXPECT_EQ(Host->GetWorld(), Previous);
+				EXPECT_TRUE(Previous->HasBegunPlay());
+				if (bCancel) Host->CancelPendingMapChange();
+			}
+			if (bWithdraw && Host->GetMapChangeProgress()->Phase == EMapChangePhase::Ready)
+				for (const auto& Context : Host->GetWorldContexts())
+					if (Context.World() != Previous) Context.World()->GetStreamingLevels().front()->SetShouldBeVisible(false);
+			std::this_thread::yield();
+		}
+		return *Host->GetMapChangeProgress();
+	};
+	const auto Failed = Travel(false);
+	ASSERT_EQ(Failed.Phase, EMapChangePhase::Failed);
+	EXPECT_NE(Failed.Diagnostic.find("/StartupTravel/Missing"), std::string::npos) << Failed.Diagnostic;
+	ASSERT_EQ(Host->GetWorld(), Previous);
+	EXPECT_TRUE(Previous->HasBegunPlay());
+	EXPECT_EQ(Host->GetWorldContexts().size(), 1u);
+	ASSERT_TRUE(Required->SetWorldAsset(TSoftObjectPtr<DWorld>(Room)));
+	ASSERT_EQ(Travel(true).Phase, EMapChangePhase::Canceled);
+	ASSERT_EQ(Host->GetWorld(), Previous);
+	EXPECT_TRUE(Previous->HasBegunPlay());
+	EXPECT_EQ(Host->GetWorldContexts().size(), 1u);
+	ASSERT_EQ(Travel(false, true).Phase, EMapChangePhase::Failed);
+	ASSERT_EQ(Host->GetWorld(), Previous);
+	EXPECT_TRUE(Previous->HasBegunPlay());
+	const auto Started = Travel(false);
+	ASSERT_EQ(Started.Phase, EMapChangePhase::Committed) << Started.Diagnostic;
+	auto* Play = Host->GetWorld();
+	ASSERT_TRUE(Play && Play->HasBegunPlay());
+	ASSERT_NE(Play->GetGameMode(), nullptr);
+	const auto& Entries = Play->GetStreamingLevels();
+	ASSERT_EQ(Entries.size(), 2u);
+	EXPECT_TRUE(Entries[0]->IsLevelVisible());
+	EXPECT_EQ(Entries[1]->GetCurrentState(), DLevelStreaming::ECurrentState::Unloaded);
+	Entries[0]->SetShouldBeLoaded(false);
+	Play->UpdateLevelStreaming();
+	EXPECT_FALSE(Entries[0]->IsLevelLoaded());
+	Host->PreExit();
+	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(Map, EAssetPackageUnloadPolicy::DiscardUnsaved));
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(RoomPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
+}
+
+TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -1251,9 +1336,10 @@ TEST(FWorldTests, CandidateBeginPlayObservesItsOwnWorldBeforeEnginePublication)
 		FMapChangeQueryActor::OnEnd = [&](AActor& Actor) {
 			if (&Actor != Departing) return;
 			++Departures;
+			EXPECT_EQ(Begins, 0);
 			EXPECT_EQ(Actor.GetLevel()->GetWorld(), Previous);
-			EXPECT_EQ(Host->GetWorld(), Candidate.Get());
-			// Publication has already taken effect; a late cancel must leave it playing.
+			EXPECT_EQ(Host->GetWorld(), Previous);
+			// The irreversible handoff has started.
 			Host->CancelPendingMapChange();
 		};
 		FMapChangeQueryActor::OnBegin = [&](AActor& Actor) {
@@ -1264,15 +1350,16 @@ TEST(FWorldTests, CandidateBeginPlayObservesItsOwnWorldBeforeEnginePublication)
 			ASSERT_TRUE(Candidate.IsValid());
 			EXPECT_NE(Candidate.Get(), Source);
 			EXPECT_NE(Candidate.Get(), Previous);
-			EXPECT_EQ(Host->GetWorld(), Previous);
+			EXPECT_EQ(Departures, 1);
+			EXPECT_EQ(Host->GetWorld(), Candidate.Get());
 			EXPECT_NE(Host->GetWorldContextFromWorld(Candidate.Get()), nullptr);
-			EXPECT_NE(Host->GetWorldContextFromWorld(Previous), nullptr);
-			if (bCancel) Host->CancelPendingMapChange();
+			EXPECT_EQ(Host->GetWorldContextFromWorld(Previous), nullptr);
+			Host->CancelPendingMapChange();
 		};
 		ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(Path), .GameMode = nullptr,
 			.OnComplete = [&](const FMapChangeProgress& Progress) {
 				++Completions;
-				EXPECT_EQ(Begins, 1);
+				EXPECT_EQ(Begins, bCancel ? 0 : 1);
 				EXPECT_EQ(Progress.Phase, bCancel ? EMapChangePhase::Canceled : EMapChangePhase::Committed) << Progress.Diagnostic;
 				EXPECT_FALSE(Host->IsPreparingMapChange());
 				ASSERT_EQ(Host->GetWorldContexts().size(), 1u);
@@ -1297,6 +1384,12 @@ TEST(FWorldTests, CandidateBeginPlayObservesItsOwnWorldBeforeEnginePublication)
 		{
 			ProcessAsyncLoading();
 			FMapChangeTestAccess::Tick(*Host);
+			if (bCancel && Host->GetMapChangeProgress()->Phase == EMapChangePhase::Ready)
+			{
+				EXPECT_EQ(Host->GetWorld(), Previous);
+				EXPECT_EQ(Host->GetWorldContexts().size(), 2u);
+				Host->CancelPendingMapChange();
+			}
 			std::this_thread::yield();
 		}
 		ASSERT_EQ(Completions, 1);
@@ -1304,6 +1397,23 @@ TEST(FWorldTests, CandidateBeginPlayObservesItsOwnWorldBeforeEnginePublication)
 		FMapChangeQueryActor::OnBegin = {};
 		FMapChangeQueryActor::OnEnd = {};
 	}
+	FMapChangeQueryActor::OnBegin = [&](AActor& Actor) {
+		EXPECT_EQ(Host->GetWorld(), Actor.GetLevel()->GetWorld());
+		throw std::runtime_error("Injected gameplay failure");
+	};
+	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(Path), .GameMode = nullptr}));
+	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
+	{
+		ProcessAsyncLoading();
+		FMapChangeTestAccess::Tick(*Host);
+		std::this_thread::yield();
+	}
+	const auto Failure = Host->GetMapChangeProgress();
+	ASSERT_EQ(Failure->Phase, EMapChangePhase::Failed);
+	EXPECT_NE(Failure->Diagnostic.find("Injected gameplay failure"), std::string::npos) << Failure->Diagnostic;
+	EXPECT_EQ(Host->GetWorld(), nullptr);
+	EXPECT_TRUE(Host->GetWorldContexts().empty());
 	Host->PreExit();
 	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired);
 	CollectGarbage(EObjectFlags::Standalone);

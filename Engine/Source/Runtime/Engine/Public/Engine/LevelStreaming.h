@@ -20,7 +20,7 @@ namespace Durin
 	DECLARE_MULTICAST_DELEGATE(FLevelStreamingEvent);
 
 	DENUM()
-	enum class ELevelPlacementTarget : uint8 { Unloaded, LoadedHidden, Visible };
+	enum class ELevelPlacementTarget : uint8 { Unloaded, LoadedHidden, Visible, VisibleAtStartup };
 
 	DCLASS()
 	class DLevelStreaming : public DObject
@@ -41,8 +41,9 @@ namespace Durin
 		auto GetCurrentState() const -> ECurrentState { return State; }
 		auto IsLevelVisible() const -> bool { return State == ECurrentState::LoadedVisible; }
 		auto IsLevelLoaded() const -> bool { return GetLoadedLevel() != nullptr; }
+		auto IsRequiredAtStartup() const -> bool { return InitialTarget == ELevelPlacementTarget::VisibleAtStartup; }
 		auto ShouldBeLoaded() const -> bool { return LoadRequested.value_or(InitialTarget != ELevelPlacementTarget::Unloaded); }
-		auto ShouldBeVisible() const -> bool { return VisibilityRequested.value_or(InitialTarget == ELevelPlacementTarget::Visible); }
+		auto ShouldBeVisible() const -> bool { return VisibilityRequested.value_or(InitialTarget == ELevelPlacementTarget::Visible || IsRequiredAtStartup()); }
 		ENGINE_API auto SetShouldBeLoaded(bool bLoaded) -> void;
 		ENGINE_API auto SetShouldBeVisible(bool bVisible) -> void;
 		auto GetLastError() const -> const std::string& { return LastError; }
@@ -67,8 +68,8 @@ namespace Durin
 		ELevelPlacementTarget InitialTarget = ELevelPlacementTarget::Unloaded;
 
 		auto BeginPlacementEdit() -> bool;
-		auto UpdateStreamingState(DWorld& Host) -> void;
-		auto RequestLevel(DWorld& Host) -> void;
+		auto UpdateStreamingState(DWorld& Host, bool bBlock = false) -> void;
+		auto RequestLevel(DWorld& Host, bool bBlock) -> void;
 		auto SetLoadedWorld(DWorld& World) -> void;
 		auto Show(DWorld& Host) -> void;
 		auto Hide(DWorld& Host) -> void;

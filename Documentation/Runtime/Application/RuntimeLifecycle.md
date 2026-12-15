@@ -4,7 +4,7 @@ Summary: Define application startup, frame execution, project admission, and shu
 
 Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
 
-Last reviewed: 2026-11-22
+Last reviewed: 2026-12-16
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.
@@ -282,17 +282,23 @@ creates the proxy. Failed required requests keep that component withheld and
 diagnosable without failing or rolling back the map change.
 View-dependent renderer preparation runs through the committed viewport, and
 Game startup and editor automation still wait for its actual presentation receipt.
-When a travel request starts play, candidate Actor `BeginPlay` callbacks resolve
-their own World through `GetLevel()->GetWorld()`. The initialized candidate
-already has an Engine World context. During these callbacks, `Engine->GetWorld()`
-still returns the previously published World. Use the Actor's World for gameplay
-work local to the candidate. On commit, Engine publishes the candidate before
-retiring the previous World. Cancellation closes when scene adoption starts.
-During the departing Actor's EndPlay, its Level still identifies the old World
-and Engine already returns the new one. The committed completion callback sees the same
-World through both the surviving Actor and Engine. Cancellation from candidate
-`BeginPlay` retires the candidate and its context before delivering the canceled
-completion callback. The previous World remains published and retains its play state.
+Game travel validates the selected mode and mounts the direct placements
+marked `VisibleAtStartup` during reversible preparation. See
+[Level System](../World/LevelSystem.md#startup-levels). A registered candidate
+has a World context, while `Engine->GetWorld()` still selects the departing
+World. Loading failure or cancellation through `Ready` releases the candidate
+and keeps the previous World playable. The handler rechecks startup demand
+before closing cancellation.
+
+`Publishing` begins the irreversible handoff. Departing EndPlay observes the
+old World through both the Actor and Engine. Cleanup retires that context.
+Engine then adopts the new scene and selects its World before GameMode
+bootstrap, subsystem and Actor BeginPlay. Cancellation inside either gameplay
+callback cannot reverse the handoff. A rejected or throwing BeginPlay closes
+the new session and releases its scene. The completion reports `Failed` with
+the map and startup diagnostic. No previous World is restored in Game.
+Successful completion reports `Committed` after requested play has started.
+
 Editor map opening has a separate editor-owned destructive lifecycle, matching
 UE's `Map_Load`: an admitted owner call validates the map, resets transactions,
 destroys the current editor World and scene, releases document references and
@@ -344,7 +350,7 @@ asset residency transfers to the active World and is released when its Level is
 replaced or detached. No completed loading Handler is retained by callers.
 Native World initialization/registration callbacks
 and package object application remain atomic owner-thread work. Game BeginPlay
-runs once on the candidate; spawned resources use the same owner preparation paths.
+runs once on the published World. Spawned resources use the same owner preparation paths.
 Simulation and input wait until the committed generation has actually presented.
 
 Automated running-tick counts and startup-command dispatch begin only after startup

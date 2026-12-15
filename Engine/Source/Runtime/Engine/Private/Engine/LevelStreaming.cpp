@@ -72,7 +72,7 @@ namespace Durin
 	auto DLevelStreaming::SetInitialTarget(ELevelPlacementTarget Target) -> bool
 	{
 		CheckGameThread();
-		if (Target > ELevelPlacementTarget::Visible || State != EState::Unloaded) return false;
+		if (Target > ELevelPlacementTarget::VisibleAtStartup || State != EState::Unloaded) return false;
 		if (InitialTarget == Target) return true;
 		const bool bEditing = BeginPlacementEdit();
 		InitialTarget = Target;
@@ -147,6 +147,46 @@ namespace Durin
 		if (Visible != ShouldBeVisible()) SetShouldBeVisible(Visible);
 	}
 
+	auto DWorld::PrepareStartupLevels() -> std::expected<bool, std::string>
+	{
+		CheckGameThread();
+		if (Operation != EOperation::Idle || PlayState != EWorldPlayState::Stopped || !IsPersistentLevelActive()
+			|| !CanDispatchSubsystems() || (WorldType != EWorldType::Game && WorldType != EWorldType::PIE))
+			return std::unexpected("Startup requires an active, stopped Game or PIE World.");
+
+		FOperationScope Scope(*this, EOperation::Streaming);
+		const bool bBlock = WorldType == EWorldType::PIE;
+		auto Required = [](const auto& Entry) {
+			return Entry && Entry->IsRequiredAtStartup() && !Cast<DWorldPartitionCell>(Entry.Get());
+		};
+		const auto Entries = StreamingLevels;
+		for (const auto& Entry : Entries)
+		{
+			if (!Required(Entry)) continue;
+			while (!Entry->IsLevelVisible())
+			{
+				const auto Before = Entry->GetCurrentState();
+				Entry->UpdateStreamingState(*this, bBlock);
+				if (Entry->GetCurrentState() == EState::FailedToLoad) return std::unexpected(Entry->GetLastError());
+				if (!CanDispatchSubsystems() || Entry->DetermineTargetState() != ELevelPlacementTarget::Visible
+					|| Entry->GetCurrentState() == EState::Unloaded
+					|| (Before == Entry->GetCurrentState() && (bBlock || Before != EState::Loading)))
+					return std::unexpected("Startup activation interrupted for " + Entry->GetWorldAsset().ToSoftObjectPath().ToString());
+				if (!bBlock) break;
+			}
+		}
+		// A later placement's callbacks may withdraw an earlier one.
+		bool bReady = true;
+		for (const auto& Entry : StreamingLevels)
+		{
+			if (!Required(Entry)) continue;
+			if (Entry->DetermineTargetState() != ELevelPlacementTarget::Visible)
+				return std::unexpected("Startup visibility withdrawn for " + Entry->GetWorldAsset().ToSoftObjectPath().ToString());
+			bReady &= Entry->IsLevelVisible();
+		}
+		return bReady;
+	}
+
 	auto DWorld::UpdateLevelStreaming() -> void
 	{
 		if (StreamingLevels.empty() || !IsPersistentLevelActive() || !CanDispatchSubsystems() || Operation != EOperation::Idle) return;
@@ -176,7 +216,7 @@ namespace Durin
 		}
 	}
 
-	auto DLevelStreaming::UpdateStreamingState(DWorld& Host) -> void
+	auto DLevelStreaming::UpdateStreamingState(DWorld& Host, bool bBlock) -> void
 	{
 		const auto Target = DetermineTargetState();
 		try
@@ -190,7 +230,7 @@ namespace Durin
 			{
 			case EState::Unloaded:
 			case EState::Loading:
-				RequestLevel(Host);
+				RequestLevel(Host, bBlock);
 				break;
 			case EState::LoadedNotVisible:
 				if (Target == ELevelPlacementTarget::Visible) Show(Host);
@@ -214,13 +254,18 @@ namespace Durin
 		}
 	}
 
-	auto DLevelStreaming::RequestLevel(DWorld& Host) -> void
+	auto DLevelStreaming::RequestLevel(DWorld& Host, bool bBlock) -> void
 	{
 		auto* Cell = Cast<DWorldPartitionCell>(this);
 		auto* Source = Cell ? Cell->PlayCellSource.Get() : nullptr;
 		if (State == EState::Unloaded)
 		{
-			if (!Source) Residency = GetStreamableManager().RequestAsyncLoad(WorldAsset.ToSoftObjectPath(), {}, DWorld::StaticClass());
+			if (!Source)
+			{
+				auto& Manager = GetStreamableManager();
+				Residency = bBlock ? Manager.RequestSyncLoad(WorldAsset.ToSoftObjectPath(), DWorld::StaticClass())
+					: Manager.RequestAsyncLoad(WorldAsset.ToSoftObjectPath(), {}, DWorld::StaticClass());
+			}
 			State = EState::Loading;
 			return;
 		}

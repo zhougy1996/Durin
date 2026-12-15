@@ -874,6 +874,26 @@ namespace Durin
 			return false;
 		}
 
+		try
+		{
+			if (!NewPlayWorld->ActivatePersistentLevel())
+			{
+				if (OutError) *OutError = "Could not activate the duplicated Play level.";
+				return false;
+			}
+			const auto Prepared = NewPlayWorld->PrepareStartupLevels();
+			if (!Prepared || !*Prepared || bShutdownRequested || PlayState != EPlayState::Starting)
+			{
+				if (OutError) *OutError = Prepared ? "PIE preparation interrupted." : Prepared.error();
+				return false;
+			}
+		}
+		catch (const std::exception& Error)
+		{
+			if (OutError) *OutError = Error.what();
+			return false;
+		}
+
 		EditorPlacementsBeforePlay.clear();
 		for (const auto& Entry : EditorWorld->GetStreamingLevels())
 			if (Entry && Entry->IsLevelVisible())
@@ -892,15 +912,6 @@ namespace Durin
 			return false;
 		}
 		SetWorld(NewPlayWorld);
-		if (!NewPlayWorld->ActivatePersistentLevel())
-		{
-			RestoreEditorLevelsAfterPlay();
-			PlayWorld = nullptr;
-			EditorToPlayObjects.clear();
-			PlayToEditorObjects.clear();
-			if (OutError) *OutError = "Could not activate the duplicated Play level.";
-			return false;
-		}
 		InitializationCleanup.World = nullptr;
 		NewPlayWorld->SetPhysicsSimulationEnabled(Request.bSimulatePhysics);
 		AActor* ViewTargetOverride = nullptr;
@@ -942,13 +953,13 @@ namespace Durin
 		}
 		Trans->SetUndoBarrier();
 		bPlayUndoBarrier = true;
-		NewPlayWorld->BeginPlay({
+		const auto Started = NewPlayWorld->BeginPlay({
 			.GameModeClass = Mode.GameModeClass,
 			.ViewTargetOverride = ViewTargetOverride});
-		if (NewPlayWorld->GetPlayState() != EWorldPlayState::Playing)
+		if (!Started)
 		{
 			StopPlaySession();
-			if (OutError) *OutError = "The Play World could not begin play. See World diagnostics for details.";
+			if (OutError) *OutError = "PIE BeginPlay failed: " + Started.error();
 			return false;
 		}
 		PlayState = EPlayState::Playing;
@@ -963,6 +974,12 @@ namespace Durin
 			return;
 		}
 		if (PlayState == EPlayState::Stopped || PlayState == EPlayState::Stopping) return;
+		if (PlayState == EPlayState::Starting && PlayWorld && !PlayWorld->IsReadyForFinishDestroy())
+		{
+			// BeginPlay handles the deferred stop before returning to StartPlaySession.
+			PlayWorld->EndPlay(EEndPlayReason::EndPlayInEditor);
+			return;
+		}
 		TeardownPlaySession();
 		RestoreEditorLevelsAfterPlay();
 	}

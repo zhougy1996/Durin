@@ -176,7 +176,12 @@ namespace Durin
 
 	auto ResolveWorldGameMode(const DWorld& World, std::optional<DClass*> Override) -> FNativeGameModeResolution
 	{
-		if (Override) return {{}, *Override};
+		if (Override)
+		{
+			if (*Override && !CanConstructObjectOfClass(*Override, AGameMode::StaticClass()))
+				return {{EProjectGameSettingsError::InvalidGameModeClass, "GameMode override must be a constructible AGameMode."}, nullptr};
+			return {{}, *Override};
+		}
 		const FName MapClass = World.DefaultGameMode;
 		DClass* Mode = MapClass.IsNone() ? nullptr : FindClassByQualifiedName(MapClass);
 		if (!Mode)

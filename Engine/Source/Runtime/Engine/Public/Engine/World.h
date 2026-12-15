@@ -112,6 +112,8 @@ namespace Durin
 		auto GetWorldPartition() const -> DWorldPartition* { return WorldPartition.Get(); }
 		auto GetPersistentLevel() const -> DLevel* { return PersistentLevel.Get(); }
 		ENGINE_API auto UpdateLevelStreaming() -> void;
+		// Returns false while Game travel is pending. PIE resolves synchronously.
+		ENGINE_API auto PrepareStartupLevels() -> std::expected<bool, std::string>;
 		auto GetStreamingLevels() const -> const std::vector<TObjectPtr<DLevelStreaming>>& { return StreamingLevels; }
 		ENGINE_API auto AddStreamingLevel(DLevelStreaming* StreamingLevel) -> bool;
 		auto GetLevels() const -> const std::vector<TObjectPtr<DLevel>>& { return Levels; }
@@ -154,8 +156,8 @@ namespace Durin
 		// Stopped hosts attach or suspend their own persistent level without replacing it.
 		ENGINE_API auto ActivatePersistentLevel() -> bool;
 		ENGINE_API auto DeactivatePersistentLevel() -> bool;
-		// Synchronous lifecycle command. Check GetPlayState() after callbacks for completed startup.
-		ENGINE_API auto BeginPlay(const FWorldPlayRequest& Request = {}) -> void;
+		// Reports rejection, callback failure or interruption after lifecycle requests settle.
+		ENGINE_API auto BeginPlay(const FWorldPlayRequest& Request = {}) -> std::expected<void, std::string>;
 		ENGINE_API auto Tick(const FWorldTickContext& Context) -> void;
 		// During an operation, requests a stop; entered callbacks and the Tick frame finish first.
 		ENGINE_API auto EndPlay(EEndPlayReason Reason = EEndPlayReason::Quit) -> void;
@@ -296,7 +298,7 @@ namespace Durin
 		bool bBeginningSubsystemPlay = false;
 		auto CanDispatchSubsystems() const -> bool;
 		auto FlushLifecycleRequests() -> void;
-		auto BeginPlayInternal(const FWorldPlayRequest& Request) -> void;
+		auto BeginPlayInternal(const FWorldPlayRequest& Request) -> std::expected<void, std::string>;
 		auto EndPlayInternal(EEndPlayReason Reason) -> void;
 		auto DeactivatePersistentLevelInternal() -> void;
 		friend class FWorldSubsystemCollection;

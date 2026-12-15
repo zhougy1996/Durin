@@ -10,8 +10,8 @@ namespace Durin
 	class DClass;
 	enum class EMapChangePhase : uint8
 	{
-		LoadingAssets, RegisteringWorld,
-		Ready, Committed, Failed, Canceled
+		LoadingAssets, RegisteringWorld, PreparingLevels,
+		Ready, Publishing, Committed, Failed, Canceled
 	};
 	constexpr auto IsMapChangeComplete(EMapChangePhase Phase) -> bool
 	{
@@ -23,7 +23,9 @@ namespace Durin
 		{
 		case EMapChangePhase::LoadingAssets: return "Loading assets";
 		case EMapChangePhase::RegisteringWorld: return "Registering scene";
+		case EMapChangePhase::PreparingLevels: return "Preparing startup levels";
 		case EMapChangePhase::Ready: return "Ready to commit";
+		case EMapChangePhase::Publishing: return "Publishing World";
 		case EMapChangePhase::Committed: return "Committed";
 		case EMapChangePhase::Failed: return "Failed";
 		case EMapChangePhase::Canceled: return "Canceled";

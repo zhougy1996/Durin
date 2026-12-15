@@ -55,6 +55,30 @@ path and cause through `GetLastError()`. Set the load target again to retry.
 Direct child maps are supported. A source map containing streaming entries is
 rejected before activation.
 
+## Startup Levels
+
+Set `ELevelPlacementTarget::VisibleAtStartup` on direct placements that supply
+content needed during startup, such as the only PlayerStart. The serialized
+value follows the original three targets. Ordinary `Visible` and `LoadedHidden`
+placements and generated partition cells stay on the regular update path.
+After startup, a required placement responds to normal hide and unload requests.
+
+`DWorld::PrepareStartupLevels()` advances the same streaming entries on a
+stopped World with an active root. Game travel advances requests across frames.
+A successful false result means more work remains. PIE uses synchronous loads
+and drains those entries before suspending the editor World. Missing sources,
+withdrawn visibility and activation failures reject preparation. Successful
+readiness includes scene membership and component registration.
+
+PIE publishes the play World before gameplay. A stop during startup callbacks
+is deferred to the World operation boundary. A failed start tears down the
+session and restores the editor root and saved mounts. Game travel retires
+the previous World before starting the published one. See
+[Runtime Lifecycle](../Application/RuntimeLifecycle.md) for cancellation and
+post-publication failures.
+
+## Actor Spawning
+
 Gameplay code can call `World->SpawnActor<T>(Params)` with
 `FActorSpawnParameters`. `OverrideLevel` selects the destination first, followed
 by `Owner->GetLevel()`, then the current level. Game, PIE and preview hosts use their attached root.
@@ -303,7 +327,7 @@ playing (after subsystem BeginPlay dispatch) and false while ending, so EndPlay 
 playing Actor. Spawn is accepted while stopped, beginning, or playing. A Spawn
 while beginning or playing dispatches Actor BeginPlay exactly once through the
 Spawn path. Spawn is rejected before allocation while the World is ending.
-Repeated or recursive World BeginPlay and EndPlay calls are idempotent.
+Repeated or recursive BeginPlay is rejected without dispatching gameplay twice. Repeated EndPlay is idempotent.
 
 Actor and component `EndPlay(EEndPlayReason)` callbacks receive the cause
 of the current play interval ending. Overrides forward the reason to their
@@ -314,13 +338,11 @@ play interval on the same objects. Map replacement sends
 sends `Quit`. A plain `World->EndPlay()` also defaults to `Quit`. Deferred
 EndPlay requests preserve the first requested reason through callback unwind.
 
-`AController::Possess`, `APlayerController::SetViewTarget`, and
-`DWorld::BeginPlay` are synchronous `void` commands, matching the UE interface
-shape. Rejected operations log their reason at the owning boundary; there is no
-stored command result or completion history. Possession and view-target callers
-query `GetPawn`, `GetController`, and `GetViewTarget`. Startup hosts check
-`GetPlayState() == EWorldPlayState::Playing` after `BeginPlay` returns, since
-callbacks can interrupt startup and `HasBegunPlay()` also includes Actor startup.
+`AController::Possess` and `APlayerController::SetViewTarget` are synchronous
+commands. Callers query `GetPawn`, `GetController` and `GetViewTarget`.
+`DWorld::BeginPlay` returns `std::expected<void, std::string>` to pass a
+startup failure directly to the host. Success means the World reached Playing
+after deferred requests settled. No command history is stored.
 Invalid possession or view-target membership preserves the existing association;
 failed gameplay bootstrap retires its newly created actors and leaves the World
 stopped. Durin retains an explicit `FWorldPlayRequest` for lifecycle-only Worlds

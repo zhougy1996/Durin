@@ -13,14 +13,16 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Input/GameInputState.h"
+#include <exception>
 
 namespace Durin
 {
 	namespace
 	{
-		auto PlayFailure(std::string_view Message) -> void
+		auto PlayFailure(std::string_view Message) -> std::expected<void, std::string>
 		{
 			DURIN_WARN("Cannot begin World play: {}", Message);
+			return std::unexpected(std::string(Message));
 		}
 
 		auto RestartFailure(EPlayerRestartError Error, std::string Message) -> FPlayerRestartResult
@@ -29,15 +31,28 @@ namespace Durin
 		}
 	}
 
-	auto DWorld::BeginPlay(const FWorldPlayRequest& Request) -> void
+	auto DWorld::BeginPlay(const FWorldPlayRequest& Request) -> std::expected<void, std::string>
 	{
 		if (Operation != EOperation::Idle)
 			return PlayFailure("World operation is in progress.");
-		FOperationScope OperationScope(*this, EOperation::BeginningPlay);
-		return BeginPlayInternal(Request);
+		try
+		{
+			FOperationScope OperationScope(*this, EOperation::BeginningPlay);
+			if (auto Result = BeginPlayInternal(Request); !Result) return Result;
+		}
+		catch (...)
+		{
+			bBeginningSubsystemPlay = false;
+			EndPlay();
+			try { throw; }
+			catch (const std::exception& Error) { return PlayFailure(Error.what()); }
+			catch (...) { return PlayFailure("Unknown exception during BeginPlay."); }
+		}
+		if (PlayState != EWorldPlayState::Playing) return PlayFailure("World stopped during BeginPlay.");
+		return {};
 	}
 
-	auto DWorld::BeginPlayInternal(const FWorldPlayRequest& Request) -> void
+	auto DWorld::BeginPlayInternal(const FWorldPlayRequest& Request) -> std::expected<void, std::string>
 	{
 		if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::Stopped)
 			return PlayFailure("The World must be stopped before play begins.");
@@ -138,7 +153,7 @@ namespace Durin
 
 		auto AbortBeginPlay = [this](std::string_view Message) {
 			EndPlayInternal(EEndPlayReason::Quit);
-			PlayFailure(Message);
+			return PlayFailure(Message);
 		};
 		DLevel* CapturedLevel = GetPersistentLevel();
 		PlayState = EWorldPlayState::BeginningPlay;
@@ -182,7 +197,7 @@ namespace Durin
 		}
 		PlayState = EWorldPlayState::Playing;
 		DispatchOverlapNotifications();
-		return;
+		return {};
 	}
 
 	auto DWorld::SetTimeScale(float InTimeScale) -> bool

@@ -69,6 +69,8 @@ namespace Durin
 	public:
 		explicit FMapLifecycleSubsystem(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		inline static int Deinitializations = 0;
+		inline static std::function<void(DWorld*)> OnBegin;
+		auto OnWorldBeginPlay() noexcept -> void override { if (OnBegin) OnBegin(GetWorld()); }
 		auto Deinitialize() noexcept -> void override { ++Deinitializations; Super::Deinitialize(); }
 	};
 	auto FMapLifecycleSubsystem::GetPrivateStaticClass() -> DClass*
@@ -450,6 +452,55 @@ namespace
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
 	}
 
+	TEST_F(FLevelMapLifecycleTests, RequiredPIELevelSuppliesPlayerStartBeforeGameplay)
+	{
+		FPackagePath Missing, RoomPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/MissingStartup", Missing));
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/StartingRoom", RoomPath));
+		auto* Entry = NewObject<DLevelStreaming>(World, "Required");
+		ASSERT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Missing))));
+		ASSERT_TRUE(Entry->SetInitialTarget(ELevelPlacementTarget::VisibleAtStartup));
+		ASSERT_TRUE(World->AddStreamingLevel(Entry));
+		std::string Error;
+		const FPlayRequest Request{.SourceLevel = Level, .GameMode = AGameMode::StaticClass()};
+		EXPECT_FALSE(Host->StartPlaySession(Request, &Error));
+		EXPECT_NE(Error.find("MissingStartup"), std::string::npos) << Error;
+		EXPECT_EQ(Host->GetWorld(), World);
+		EXPECT_EQ(Host->GetPlayWorld(), nullptr);
+		EXPECT_EQ(Host->GetPIEWorldContext(), nullptr);
+		EXPECT_EQ(World->GetCurrentLevel(), Level);
+		EXPECT_TRUE(World->IsPersistentLevelActive());
+
+		DWorld* Room = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(RoomPath, Room));
+		ASSERT_NE(Room->GetPersistentLevel()->SpawnActor<APlayerStart>("OnlyStart"), nullptr);
+		ASSERT_TRUE(SavePackage(Room->GetPackage()));
+		ASSERT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Room)));
+		bool Observed = false;
+		FMapLifecycleSubsystem::OnBegin = [&](DWorld* Started) {
+			Observed = true;
+			EXPECT_EQ(Host->GetWorld(), Started);
+			EXPECT_EQ(Host->GetPlayWorld(), Started);
+			EXPECT_EQ(Host->GetPIEWorldContext(), Host->GetWorldContextFromWorld(Started));
+			EXPECT_TRUE(Started->GetStreamingLevels().front()->IsLevelVisible());
+			Host->StopPlaySession();
+		};
+		EXPECT_FALSE(Host->StartPlaySession(Request, &Error));
+		FMapLifecycleSubsystem::OnBegin = {};
+		EXPECT_TRUE(Observed);
+		EXPECT_NE(Error.find("BeginPlay"), std::string::npos) << Error;
+		EXPECT_EQ(Host->GetWorld(), World);
+		EXPECT_EQ(Host->GetPIEWorldContext(), nullptr);
+		ASSERT_TRUE(Host->StartPlaySession(Request, &Error)) << Error;
+		auto* Play = Host->GetPlayWorld();
+		ASSERT_EQ(Host->GetWorld(), Play);
+		ASSERT_NE(Play->GetGameMode(), nullptr);
+		ASSERT_TRUE(Play->GetStreamingLevels().front()->IsLevelVisible());
+		Host->StopPlaySession();
+		EXPECT_EQ(Host->GetWorld(), World);
+		EXPECT_EQ(World->GetCurrentLevel(), Level);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, UndoSourceReplacementDetachesTheNewlyMountedLevel)
 	{
 		FPackagePath FirstPath, SecondPath;
@@ -643,14 +694,20 @@ namespace
 			EXPECT_TRUE(Child->GetPackage()->IsDirty());
 			EXPECT_FALSE(World->GetPackage()->IsDirty());
 		};
-		// Invalid gameplay bootstrap fails after the editor root has been detached.
 		ASSERT_FALSE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, AActor::StaticClass(), &Error));
+		EXPECT_NE(Error.find("GameMode"), std::string::npos) << Error;
+		ExpectRestored();
+		// A valid mode with no player start fails after publication.
+		ASSERT_FALSE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, AGameMode::StaticClass(), &Error));
+		EXPECT_NE(Error.find("BeginPlay"), std::string::npos) << Error;
 		ExpectRestored();
 		ASSERT_TRUE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, nullptr, &Error)) << Error;
 		auto* Play = Host->GetPlayWorld();
 		ASSERT_NE(Play, nullptr);
 		ASSERT_EQ(Play->GetStreamingLevels().size(), 3u);
 		auto* Runtime = Play->GetStreamingLevels()[1].Get();
+		EXPECT_TRUE(Play->HasBegunPlay());
+		EXPECT_EQ(Runtime->GetCurrentState(), DLevelStreaming::ECurrentState::Unloaded);
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		while (!Runtime->IsLevelVisible() && std::chrono::steady_clock::now() < Deadline)
 		{

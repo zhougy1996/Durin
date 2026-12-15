@@ -134,7 +134,7 @@ namespace Durin
 	auto FMapChangeHandler::Cancel() -> void
 	{
 		CheckGameThread();
-		if (bPublicationStarted || IsMapChangeComplete(Phase)) return;
+		if (Phase == EMapChangePhase::Publishing || IsMapChangeComplete(Phase)) return;
 		if (bAdvancing)
 		{
 			bCancelRequested = true;
@@ -168,18 +168,11 @@ namespace Durin
 				if (Loading.bCancelRequested) Loading.Cancel();
 			}
 		} Scope{*this};
-		try
-		{
-			Advance();
-		}
+		const bool bWasReady = Phase == EMapChangePhase::Ready;
+		try { Advance(); }
 		catch (...) { Fail(DescribeException()); }
-		// Publishing the World is irreversible. Do not turn a publication fault
-		// into a recoverable preparation failure and tear down an adopted World.
-		if (Phase == EMapChangePhase::Ready)
-		{
-			if (bCancelRequested || World->IsShutdownRequested()) Cancel();
-			else Commit();
-		}
+		// Recheck demand after the last cancellable frame, outside gameplay.
+		if (bWasReady && Phase == EMapChangePhase::Ready && !bCancelRequested) Commit();
 	}
 
 	auto FMapChangeHandler::Advance() -> void
@@ -235,12 +228,17 @@ namespace Durin
 			{
 				const auto Mode = ResolveWorldGameMode(*World, GameMode);
 				if (!Mode) return Fail(Mode.Result.Message);
-				World->BeginPlay({.GameModeClass = Mode.GameModeClass});
-				if (World->GetPlayState() != EWorldPlayState::Playing) return Fail("The loaded World could not begin play. See World diagnostics for details.");
-				if (bCancelRequested) return;
+				GameMode = Mode.GameModeClass;
 			}
-			SetPhase(EMapChangePhase::Ready);
+			[[fallthrough]];
+		case EMapChangePhase::Ready:
+		case EMapChangePhase::PreparingLevels:
+		{
+			const auto Prepared = World->PrepareStartupLevels();
+			if (!Prepared) return Fail(Prepared.error());
+			SetPhase(*Prepared ? EMapChangePhase::Ready : EMapChangePhase::PreparingLevels);
 			return;
+		}
 		default: return;
 		}
 	}
@@ -249,10 +247,24 @@ namespace Durin
 		World->LevelResidency = std::move(Assets);
 		World->PackageWorldResidency = std::move(PackagedWorld);
 		Preload.reset();
-		// Scene adoption can invoke the departing World's EndPlay callbacks.
-		bPublicationStarted = true;
+		// EndPlay and BeginPlay callbacks can no longer cancel this change.
+		SetPhase(EMapChangePhase::Publishing);
 		Host.AdoptSceneWorld(World.Get(), std::move(Scene), Id);
+		auto* Published = World.Get();
 		World.Reset();
+		if (GameMode)
+		{
+			if (auto Result = Published->BeginPlay({.GameModeClass = *GameMode}); !Result)
+			{
+				Published->CleanupWorld();
+				Host.SetWorld(nullptr);
+				Host.MainScene->Release();
+				Host.MainScene.reset();
+				Error = std::format("Map change {} / BeginPlay after publication of {}: {}", Id, Path.ToString(), Result.error());
+				SetPhase(EMapChangePhase::Failed);
+				return;
+			}
+		}
 		SetPhase(EMapChangePhase::Committed);
 	}
 }

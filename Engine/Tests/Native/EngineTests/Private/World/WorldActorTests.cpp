@@ -290,7 +290,7 @@ TEST(FLevelAssetTests, MapsRoundTripRepeatedStreamingPlacements)
 	ASSERT_NE(Room->GetPersistentLevel()->SpawnActor<APointLightActor>("Marker"), nullptr);
 	auto* East = NewObject<DLevelStreaming>(Host, "East");
 	EXPECT_TRUE(East->SetWorldAsset(TSoftObjectPtr<DWorld>(Room)));
-	EXPECT_TRUE(East->SetInitialTarget(ELevelPlacementTarget::Visible));
+	EXPECT_TRUE(East->SetInitialTarget(ELevelPlacementTarget::VisibleAtStartup));
 	ASSERT_TRUE(Host->AddStreamingLevel(East));
 	auto* West = NewObject<DLevelStreaming>(Host, "West");
 	EXPECT_TRUE(West->SetWorldAsset(TSoftObjectPtr<DWorld>(Room)));
@@ -317,7 +317,7 @@ TEST(FLevelAssetTests, MapsRoundTripRepeatedStreamingPlacements)
 	ASSERT_EQ(Entries.size(), 2u);
 	ASSERT_TRUE(Entries[0] && Entries[1]);
 	EXPECT_EQ(Entries[0]->GetOuter(), Host);
-	EXPECT_EQ(Entries[0]->GetInitialTarget(), ELevelPlacementTarget::Visible);
+	EXPECT_EQ(Entries[0]->GetInitialTarget(), ELevelPlacementTarget::VisibleAtStartup);
 	EXPECT_EQ(Entries[1]->GetInitialTarget(), ELevelPlacementTarget::LoadedHidden);
 	EXPECT_EQ(Entries[1]->GetInstanceId(), WestId);
 	EXPECT_NE(Entries[0]->GetInstanceId(), WestId);
