@@ -88,13 +88,13 @@ namespace Durin
 			.CatalogCacheWarning = Candidate.CacheWarning};
 		if (!Refresh.Succeeded()) return Refresh;
 
-		FAssetRegistryResult PublishResult = PublishAssetRegistryPublication({
+		FAssetRegistryResult PublishResult = AssetPrivate::GetAssetRegistryState().Publish({
 			.ExpectedRevision = PriorRevision,
 			.Assets = Candidate.Assets,
 			.ReferenceEdges = ReferenceEdges,
 			.ReferenceFingerprints = Fingerprints,
 			.ReferenceErrors = {},
-			.bReferenceIndexComplete = true});
+			.bReferenceIndexComplete = true}, /*bFromScan=*/true);
 		if (!PublishResult)
 		{
 			Refresh.bCatalogComplete = false;
@@ -103,9 +103,6 @@ namespace Durin
 			Refresh.Errors.push_back(std::move(PublishResult));
 			return Refresh;
 		}
-		const std::vector<FPackagePath> ReconciledFences =
-			CaptureAssetRegistryProjectionFences();
-		ClearAssetRegistryProjectionFence(ReconciledFences);
 		Refresh.bPublished = true;
 		Refresh.bRetainedPriorRevision = false;
 		Refresh.ResultingRevision = GetAssetCatalogRevision();

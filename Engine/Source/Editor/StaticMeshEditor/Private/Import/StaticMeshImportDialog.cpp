@@ -46,7 +46,6 @@ namespace Durin::StaticMeshEditor
 	{
 		FObjectKey Owner;
 		FPackagePath Package;
-		bool bSaveFailed = false;
 	};
 
 	FStaticMeshImportDialog::~FStaticMeshImportDialog()
@@ -79,7 +78,7 @@ namespace Durin::StaticMeshEditor
 				| ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings))
 			return;
 
-		if (bAllowAssetMutation && Operation && !Operation->bSaveFailed && FinishImport())
+		if (bAllowAssetMutation && Operation && FinishImport())
 		{
 			ImGui::CloseCurrentPopup();
 			ImGui::EndPopup();
@@ -88,16 +87,6 @@ namespace Durin::StaticMeshEditor
 		const auto* PendingMesh = Operation ? Cast<DStaticMesh>(ResolveObjectKey(Operation->Owner)) : nullptr;
 		const bool bBusy = PendingMesh && PendingMesh->IsCompiling();
 		if (bBusy) ImGui::TextDisabled("Building mesh...");
-		if (Operation && Operation->bSaveFailed)
-		{
-			ImGui::TextWrapped("The mesh was imported, but its package could not be saved. Retry saving or close and keep the dirty asset.");
-			if (ImGui::Button("Retry Save") && bAllowAssetMutation && FinishImport())
-			{
-				ImGui::CloseCurrentPopup();
-				ImGui::EndPopup();
-				return;
-			}
-		}
 		ImGui::BeginDisabled(Operation != nullptr);
 		ImGui::TextUnformatted("Create one geometry-only StaticMesh from a model file.");
 		ImGui::TextDisabled("Materials and textures are not created; use Scene Source for a complete FBX or glTF scene.");
@@ -296,22 +285,16 @@ namespace Durin::StaticMeshEditor
 		Mesh->FinishCompilation();
 		if (auto* Body = Mesh->GetBodySetup()) Body->FinishPhysicsMeshes(); // Saving waits for collision retirement.
 		const auto AssetPath = Operation->Package;
-		std::string SavedError;
-		FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
-			if (Level >= ELogLevel::Error) SavedError += Message;
-		});
-		FScopedFeedbackContext SaveScope(Feedback);
-		FScopedPackageSaveObserver SavedObserver([this](const FPackagePath& Path) { Callbacks.NotifyAssetCreated(Path.ToString()); });
-		auto* Package = Mesh->GetPackage();
-		if (!DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, true))
-		{
-			Operation->bSaveFailed = true;
-			SetError(SavedError.empty()
-				? "StaticMesh was created but its package could not be saved."
-				: SavedError);
-			return false;
-		}
+		const auto Result = DEditorLoadingAndSavingUtils::SavePackage(Mesh->GetPackage());
 		Operation.reset();
+		if (!Result)
+		{
+			SetError((Result.State != EPackageWriteState::NotCommitted
+				? "Mesh imported. "
+				: "Mesh imported, but saving failed. Use File > Save All Packages. ") + Result.Error->ToString());
+			return true;
+		}
+		Callbacks.NotifyAssetCreated(AssetPath.ToString());
 		DPackageTools::UnloadPackages(std::array{FindResidentPackage(AssetPath)});
 		return true;
 	}

@@ -1,3 +1,4 @@
+#include "Misc/PackageWriter.h"
 #include "NativePackageNotificationTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
@@ -8,7 +9,6 @@
 #include "Project/Project.h"
 #include "HAL/PlatformFile.h"
 #include "Logging/Logger.h"
-#include "Asset/Testing/PackageSaveTesting.h"
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
@@ -7297,19 +7297,15 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	}
 	ASSERT_FALSE(Asset->Payload.IsMemoryResident());
 	Asset->GetPackage()->MarkDirty();
-	Tasks::TTask<FSavePackageResult> Save;
-	{
-		Testing::FScopedPackageSaveFault Fault([](auto Phase, size_t) {
-			return Phase == Testing::EPackageSaveFaultPoint::PublishPackage;
-		});
-		Save = SavePackageAsync(Asset->GetPackage());
-	}
+	auto Access = FPackageFileAccess::TryReadPackage(FindPackageExact(Path)->PhysicalPath);
+	ASSERT_TRUE(Access);
+	auto Save = SavePackageAsync(Asset->GetPackage());
 	ASSERT_TRUE(Save.IsValid());
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	ASSERT_TRUE(Save.IsCompleted());
 	EXPECT_FALSE(Save.GetResult());
+	Access.reset();
 	EXPECT_EQ(Save.GetResult().State, EPackageWriteState::NotCommitted);
-	EXPECT_EQ(Save.GetResult().RegistryState, EPackageRegistryState::NotAttempted);
 	EXPECT_TRUE(Asset->GetPackage()->IsDirty());
 	EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
 	const auto Retained = Asset->Payload.GetPayload().GetResult();
@@ -7372,7 +7368,7 @@ TEST(FPackageAssetTests, AsyncSaveClearsDirtyOnSubmissionUnlessKeepDirtyIsReques
 	EXPECT_EQ(Asset->Label, "Edited");
 }
 
-TEST(FPackageAssetTests, AsyncSaveChecksHardReferenceIdentityButIgnoresDependencyContentAndSoftTargets)
+TEST(FPackageAssetTests, AsyncSavePublishesCapturedReferencesAfterCatalogRemoval)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -7381,44 +7377,28 @@ TEST(FPackageAssetTests, AsyncSaveChecksHardReferenceIdentityButIgnoresDependenc
 	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	PackageSavePrivate::SetAsyncSaveAdmission(true);
 	struct FSchedulerScope { bool bOwn; ~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); } } Scheduler{bOwnScheduler};
-	FPackagePath SourcePath, HardPath, SoftPath;
+	FPackagePath SourcePath, HardPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncSource", SourcePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncHard", HardPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncSoft", SoftPath));
 	DAuthoredArchiveAssetForTest* Source = nullptr;
 	DPackageAssetForTest* Hard = nullptr;
-	DPackageAssetForTest* Soft = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Source));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(HardPath, Hard));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SoftPath, Soft));
 	ASSERT_TRUE(SavePackage(Hard->GetPackage()));
-	ASSERT_TRUE(SavePackage(Soft->GetPackage()));
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	Source->HardReference = Hard;
-	Source->SoftReference = Testing::MakePackageLeafAssetObjectPathForTests(SoftPath);
-	auto Save = SavePackageAsync((Source->GetPackage()));
-	ASSERT_TRUE(Save.IsValid());
-	Hard->Label = "Changed dependency content";
-	Hard->GetPackage()->MarkDirty();
-	ASSERT_TRUE(SavePackage(Hard->GetPackage()));
-	FAssetRegistryDelta Delta{.ExpectedRevision = CaptureAssetRegistryPublication().ExpectedRevision};
-	Delta.Removes.push_back(SoftPath);
-	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
-	DPackage::WaitForAsyncFileWrites();
-	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_TRUE(Save.GetResult());
-	Save = {};
 	Source->GetPackage()->MarkDirty();
-	Save = SavePackageAsync((Source->GetPackage()));
+	auto Save = SavePackageAsync(Source->GetPackage());
 	ASSERT_TRUE(Save.IsValid());
-	auto Changed = *FindPackageExact(HardPath);
-	Changed.TopLevelAssets.front().AssetClassName = "Tests::OtherClass";
-	Delta = {.ExpectedRevision = CaptureAssetRegistryPublication().ExpectedRevision};
-	Delta.Replaces.push_back(std::move(Changed));
-	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
 	DPackage::WaitForAsyncFileWrites();
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {SourcePath, HardPath}}));
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_TRUE(Save.GetResult().Error && Save.GetResult().Error->Is(AssetWriteErrors::StaleData));
-	EXPECT_TRUE(Source->GetPackage()->IsDirty());
+	ASSERT_TRUE(Save.GetResult()) << Save.GetResult().Error->ToString();
+	EXPECT_FALSE(Source->GetPackage()->IsDirty());
+	EXPECT_FALSE(FindPackageExact(HardPath));
+	const auto Saved = FindPackageExact(SourcePath);
+	ASSERT_TRUE(Saved);
+	EXPECT_TRUE(std::ranges::contains(Saved->Dependencies, HardPath));
 }
 
 TEST(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFiles)
@@ -7494,58 +7474,50 @@ TEST(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFiles
 TEST(FPackageAssetTests, BatchFailureKeepsEarlierCommitAndDoesNotAttemptLaterPackages)
 {
 	using namespace Durin;
-	for (const auto Failure : {Durin::Testing::EPackageSaveFaultPoint::StagePackage,
-		Durin::Testing::EPackageSaveFaultPoint::PublishPackage, Durin::Testing::EPackageSaveFaultPoint::PublishRegistry})
+	InitializeAssetTests();
+	std::array<FPackagePath, 3> Paths;
+	std::array<DPackage*, 3> Packages;
+	std::array<DBulkPackageAssetForTest*, 3> Assets{};
+	const FByteBuffer Original(EditorBulkDataExternalThreshold + 1, std::byte{0x51});
+	const FByteBuffer Edited(Original.size(), std::byte{0x73});
+	const auto Root = Testing::GetTestWorkDirectory() / "Assets";
+	for (size_t Index = 0; Index < 3; ++Index)
 	{
-		InitializeAssetTests();
-		std::array<FPackagePath, 3> Paths;
-		std::array<DPackage*, 3> Packages;
-		std::array<DBulkPackageAssetForTest*, 3> Assets{};
-		const FByteBuffer Original(EditorBulkDataExternalThreshold + 1, std::byte{0x51});
-		const FByteBuffer Edited(Original.size(), std::byte{0x73});
-		const auto Root = Testing::GetTestWorkDirectory() / "Assets";
-		for (size_t Index = 0; Index < 3; ++Index)
-		{
-			ASSERT_TRUE(FPackagePath::TryCreate(std::format("/TestAssets/Sequential{}", Index), Paths[Index]));
-			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Paths[Index], Assets[Index]));
-			Packages[Index] = Assets[Index]->GetPackage();
-			ASSERT_TRUE(Assets[Index]->Payload.UpdatePayload(Original));
-			ASSERT_TRUE(SavePackage(Packages[Index]));
-			ASSERT_TRUE(Assets[Index]->Payload.UpdatePayload(Edited));
-			Packages[Index]->MarkDirty();
-		}
-		// The batch must follow the explicitly supplied order, without choosing a root.
-		const std::array Input{Packages[2], Packages[0], Packages[1]};
-		bool bAttemptedThird = false;
-		const auto Batch = ([&] { Durin::Testing::FScopedPackageSaveFault Fault([&](Durin::Testing::EPackageSaveFaultPoint Phase, size_t Index) {
-				bAttemptedThird |= Index == 2;
-				return Phase == Failure && Index == 1;
-			}); return Durin::SavePackages(Input, {}); }());
-		EXPECT_FALSE(Batch);
-		EXPECT_EQ(Batch.SavedPackages, std::vector{Paths[2]});
-		EXPECT_EQ(Batch.FailedPackage, Paths[0]);
-		EXPECT_FALSE(bAttemptedThird);
-		EXPECT_EQ(Packages[0]->IsDirty(), Failure != Durin::Testing::EPackageSaveFaultPoint::PublishRegistry);
-		EXPECT_TRUE(Packages[1]->IsDirty());
-		EXPECT_FALSE(Packages[2]->IsDirty());
-		for (size_t Index = 0; Index < 3; ++Index)
-		{
-			FByteBuffer Bytes;
-			auto BytesRead = FFileHelper::LoadFileToArray(Root / std::format("Sequential{}.dbulk", Index));
-			ASSERT_TRUE(BytesRead) << BytesRead.error().GetMessage();
-			Bytes = std::move(*BytesRead);
-			EXPECT_EQ(Bytes, Index == 2 || (Index == 0 && Failure == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry) ? Edited : Original);
-			EXPECT_TRUE(FindPackageExact(Paths[Index]));
-			EXPECT_EQ(IsAssetRegistryProjectionFenced(Paths[Index]),
-				Index == 0 && Failure == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry);
-		}
-		ASSERT_TRUE(RefreshAssetRegistry());
-		const std::array RetryInput{Packages[0], Packages[1]};
-		const auto Retry = SavePackages(RetryInput);
-		ASSERT_TRUE(Retry) << (Retry.Result.Error ? Retry.Result.Error->ToString() : std::string{});
-		EXPECT_EQ(Retry.SavedPackages, (std::vector{Paths[0], Paths[1]}));
-		for (const auto& Path : Paths) ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
+		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/TestAssets/Sequential{}", Index), Paths[Index]));
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Paths[Index], Assets[Index]));
+		Packages[Index] = Assets[Index]->GetPackage();
+		ASSERT_TRUE(Assets[Index]->Payload.UpdatePayload(Original));
+		ASSERT_TRUE(SavePackage(Packages[Index]));
+		ASSERT_TRUE(Assets[Index]->Payload.UpdatePayload(Edited));
+		Packages[Index]->MarkDirty();
 	}
+	// The batch must follow the explicitly supplied order, without choosing a root.
+	const std::array Input{Packages[2], Packages[0], Packages[1]};
+	auto Access = FPackageFileAccess::TryReadPackage(Root / "Sequential0.dasset");
+	ASSERT_TRUE(Access);
+	const auto Batch = SavePackages(Input);
+	Access.reset();
+	EXPECT_FALSE(Batch);
+	EXPECT_EQ(Batch.SavedPackages, std::vector{Paths[2]});
+	EXPECT_EQ(Batch.FailedPackage, Paths[0]);
+	EXPECT_TRUE(Packages[0]->IsDirty());
+	EXPECT_TRUE(Packages[1]->IsDirty());
+	EXPECT_FALSE(Packages[2]->IsDirty());
+	for (size_t Index = 0; Index < 3; ++Index)
+	{
+		FByteBuffer Bytes;
+		auto BytesRead = FFileHelper::LoadFileToArray(Root / std::format("Sequential{}.dbulk", Index));
+		ASSERT_TRUE(BytesRead) << BytesRead.error().GetMessage();
+		Bytes = std::move(*BytesRead);
+		EXPECT_EQ(Bytes, Index == 2 ? Edited : Original);
+		EXPECT_TRUE(FindPackageExact(Paths[Index]));
+		EXPECT_FALSE(IsAssetRegistryProjectionFenced(Paths[Index]));
+	}
+	const std::array RetryInput{Packages[0], Packages[1]};
+	const auto Retry = SavePackages(RetryInput);
+	ASSERT_TRUE(Retry) << (Retry.Result.Error ? Retry.Result.Error->ToString() : std::string{});
+	EXPECT_EQ(Retry.SavedPackages, (std::vector{Paths[0], Paths[1]}));
+	for (const auto& Path : Paths) ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
 TEST(FPackageAssetTests, BatchSaveFreezesInputOrderAcrossSaveCallbacks)
@@ -7560,20 +7532,15 @@ TEST(FPackageAssetTests, BatchSaveFreezesInputOrderAcrossSaveCallbacks)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(FirstPath, First));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SecondPath, Second));
 	std::array Packages{First->GetPackage(), Second->GetPackage()};
-	FAssetBatchSaveResult Saved;
-	{
-		Durin::Testing::FScopedPackageSaveFault Fault([&](auto Phase, size_t Index) {
-			if (Phase == Durin::Testing::EPackageSaveFaultPoint::StagePackage && Index == 0)
-				Packages[1] = nullptr;
-			return false;
-		});
-		Saved = SavePackages(Packages);
-	}
+	const auto Handle = OnPackageSaved().AddLambda([&](DPackage& Package) {
+		if (&Package == Packages[0]) Packages[1] = nullptr;
+	});
+	const auto Saved = SavePackages(Packages);
+	OnPackageSaved().Remove(Handle);
 	ASSERT_TRUE(Saved) << (Saved.Result.Error ? Saved.Result.Error->ToString() : std::string{});
 	EXPECT_EQ(Packages[1], nullptr);
 	EXPECT_EQ(Saved.SavedPackages, (std::vector{FirstPath, SecondPath}));
 	EXPECT_EQ(Saved.Result.State, EPackageWriteState::Committed);
-	EXPECT_EQ(Saved.Result.RegistryState, EPackageRegistryState::Published);
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(FirstPath));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(SecondPath));
 }
@@ -7596,62 +7563,6 @@ TEST(FPackageAssetTests, BatchInvalidLaterPackageKeepsNewlyCreatedFirstPackage)
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, OrdinaryBatchRegistryFailureKeepsCurrentContentAndStopsBeforeNextPackage)
-{
-	using namespace Durin;
-	InitializeAssetTests();
-	FPackagePath ExistingPath, NewPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TransactionalExisting", ExistingPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TransactionalNew", NewPath));
-	DBulkPackageAssetForTest* Existing = nullptr;
-	DBulkPackageAssetForTest* Added = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ExistingPath, Existing));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(NewPath, Added));
-	const FByteBuffer Original(EditorBulkDataExternalThreshold + 1, std::byte{0x51});
-	const FByteBuffer Edited(Original.size(), std::byte{0x73});
-	ASSERT_TRUE(Existing->Payload.UpdatePayload(Original));
-	ASSERT_TRUE(SavePackage(Existing->GetPackage()));
-	const auto Root = Testing::GetTestWorkDirectory() / "Assets";
-	FByteBuffer BeforeMain, BeforeBulk;
-	auto BeforeMainRead = FFileHelper::LoadFileToArray(Root / "TransactionalExisting.dasset");
-	ASSERT_TRUE(BeforeMainRead) << BeforeMainRead.error().GetMessage();
-	BeforeMain = std::move(*BeforeMainRead);
-	auto BeforeBulkRead = FFileHelper::LoadFileToArray(Root / "TransactionalExisting.dbulk");
-	ASSERT_TRUE(BeforeBulkRead) << BeforeBulkRead.error().GetMessage();
-	BeforeBulk = std::move(*BeforeBulkRead);
-	ASSERT_TRUE(Existing->Payload.UpdatePayload(Edited));
-	ASSERT_TRUE(Added->Payload.UpdatePayload(Edited));
-	Existing->GetPackage()->MarkDirty();
-	Added->GetPackage()->MarkDirty();
-	const auto Projection = CaptureAssetRegistryPublication();
-	DPackage* Packages[]{Existing->GetPackage(), Added->GetPackage()};
-	const auto Failed = ([&] { Durin::Testing::FScopedPackageSaveFault Fault([](Durin::Testing::EPackageSaveFaultPoint Phase, size_t) { return Phase == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry; }); return Durin::SavePackages(Packages, {}); }()).Result;
-	EXPECT_FALSE(Failed);
-	EXPECT_TRUE(IsPackageSaveCommitted(Failed));
-	EXPECT_EQ(Failed.State, Durin::EPackageWriteState::Committed);
-	EXPECT_EQ(Failed.RegistryState, Durin::EPackageRegistryState::Pending);
-	FByteBuffer AfterMain, AfterBulk;
-	auto AfterMainRead = FFileHelper::LoadFileToArray(Root / "TransactionalExisting.dasset");
-	ASSERT_TRUE(AfterMainRead) << AfterMainRead.error().GetMessage();
-	AfterMain = std::move(*AfterMainRead);
-	auto AfterBulkRead = FFileHelper::LoadFileToArray(Root / "TransactionalExisting.dbulk");
-	ASSERT_TRUE(AfterBulkRead) << AfterBulkRead.error().GetMessage();
-	AfterBulk = std::move(*AfterBulkRead);
-	EXPECT_NE(AfterMain, BeforeMain);
-	EXPECT_EQ(AfterBulk, Edited);
-	EXPECT_FALSE(std::filesystem::exists(Root / "TransactionalNew.dasset"));
-	EXPECT_FALSE(std::filesystem::exists(Root / "TransactionalNew.dbulk"));
-	EXPECT_FALSE(Existing->GetPackage()->IsDirty());
-	EXPECT_TRUE(Added->GetPackage()->IsDirty());
-	EXPECT_EQ(CaptureAssetRegistryPublication().ExpectedRevision, Projection.ExpectedRevision);
-	EXPECT_TRUE(IsAssetRegistryProjectionFenced(ExistingPath));
-	EXPECT_FALSE(IsAssetRegistryProjectionFenced(NewPath));
-	ASSERT_TRUE(RefreshAssetRegistry());
-	ASSERT_TRUE(SavePackages(Packages, {}).Result);
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(NewPath));
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(ExistingPath));
-}
-
 TEST(FPackageAssetTests, BackupCleanupFailurePreservesCommittedContentAndPublishedRegistry)
 {
 	using namespace Durin;
@@ -7669,7 +7580,7 @@ TEST(FPackageAssetTests, BackupCleanupFailurePreservesCommittedContentAndPublish
 		for (const auto& Entry : std::filesystem::directory_iterator(Root))
 		{
 			const auto Name = Entry.path().filename().string();
-			if (!Name.starts_with("BackupCleanupFailure.dasset.save-") || !Name.ends_with(".backup.tmp")) continue;
+			if (!Name.starts_with("BackupCleanupFailure.dasset.") || !Name.ends_with(".backup.tmp")) continue;
 			Backup = Entry.path();
 			// A non-empty directory forces backup removal to fail on every platform.
 			ASSERT_TRUE(std::filesystem::remove(Backup));
@@ -7683,7 +7594,6 @@ TEST(FPackageAssetTests, BackupCleanupFailurePreservesCommittedContentAndPublish
 	ASSERT_FALSE(Backup.empty());
 	EXPECT_FALSE(Saved);
 	EXPECT_EQ(Saved.State, EPackageWriteState::Committed);
-	EXPECT_EQ(Saved.RegistryState, EPackageRegistryState::Published);
 	EXPECT_EQ(Saved.RecoveryFiles, std::vector{Backup});
 	EXPECT_TRUE(std::filesystem::is_regular_file(Root / "BackupCleanupFailure.dasset"));
 	EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
@@ -7692,58 +7602,7 @@ TEST(FPackageAssetTests, BackupCleanupFailurePreservesCommittedContentAndPublish
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, RegistryFailureKeepsCommittedStableClosure)
-{
-	std::optional<Durin::UnifiedError::FError> ObjectLoadError;
-	std::optional<Durin::UnifiedError::FError> PackageLoadError;
-	InitializeAssetTests();
-	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/V8FirstFailure", Path));
-	DBulkPackageAssetForTest* Asset = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Asset));
-	Durin::FByteBuffer Payload(
-		static_cast<size_t>(Durin::EditorBulkDataExternalThreshold + 1),
-		std::byte{0x51});
-	ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
-	Durin::DPackage* Packages[] = {Asset->GetPackage()};
-	Durin::Testing::FScopedPackageNotificationCount Saved(Durin::OnPackageSaved(), Asset->GetPackage());
-	const Durin::FSavePackageResult Result = ([&] { Durin::Testing::FScopedPackageSaveFault Fault([](Durin::Testing::EPackageSaveFaultPoint Phase, size_t) {
-				return Phase == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry;
-			}); return Durin::SavePackages(
-		Packages, {}); }()).Result;
-	EXPECT_TRUE(Result.Error && Result.Error->Is(Durin::AssetWriteErrors::StaleData));
-	EXPECT_EQ(Saved.Count, 1);
-	EXPECT_EQ(Result.State, Durin::EPackageWriteState::Committed);
-	EXPECT_EQ(Result.RegistryState, Durin::EPackageRegistryState::Pending);
-	const std::filesystem::path Root =
-		Durin::Testing::GetTestWorkDirectory() / "Assets";
-	EXPECT_TRUE(std::filesystem::exists(Root / "V8FirstFailure.dasset"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "V8FirstFailure.dbulk"));
-	for (const auto& Entry : std::filesystem::directory_iterator(Root))
-		if (Entry.path().filename().string().starts_with("V8FirstFailure."))
-			EXPECT_NE(Entry.path().extension(), ".tmp");
-	EXPECT_TRUE(Durin::IsAssetRegistryProjectionFenced(Path));
-	Durin::DPackage* BlockedPackage = nullptr;
-	Durin::FAssetLoadReport BlockedReport;
-	const auto PackageLoad = Durin::LoadPackage(Path, &BlockedReport, &PackageLoadError);
-	BlockedPackage = PackageLoad;
-	EXPECT_FALSE(PackageLoad);
-	EXPECT_EQ(BlockedPackage, nullptr);
-
-	EXPECT_EQ(BlockedReport.PackageFileReadCount, 0u);
-	DBulkPackageAssetForTest* BlockedObject = nullptr;
-	const auto ObjectLoad = Durin::LoadObject<DBulkPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &BlockedReport, &ObjectLoadError);
-	BlockedObject = ObjectLoad;
-	EXPECT_FALSE(ObjectLoad);
-	EXPECT_EQ(BlockedObject, nullptr);
-
-	EXPECT_EQ(BlockedReport.PackageFileReadCount, 0u);
-	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	EXPECT_FALSE(Durin::IsAssetRegistryProjectionFenced(Path));
-	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Path));
-}
-
-TEST(FPackageAssetTests, OrdinaryV8PublishesLoadsAndRollsBackExternalClosure)
+TEST(FPackageAssetTests, OrdinaryV8PublishesAndLoadsExternalClosure)
 {
 	std::optional<Durin::UnifiedError::FError> ReloadBulkResultError;
 	InitializeAssetTests();
@@ -7808,32 +7667,11 @@ TEST(FPackageAssetTests, OrdinaryV8PublishesLoadsAndRollsBackExternalClosure)
 	EXPECT_TRUE(std::filesystem::exists(BackupPath));
 	ASSERT_TRUE(std::filesystem::remove(BackupPath));
 
-	Durin::FByteBuffer BeforeFailedReplacement;
-	auto BeforeFailedReplacementRead = Durin::FFileHelper::LoadFileToArray(Companions.front());
-	ASSERT_TRUE(BeforeFailedReplacementRead) << BeforeFailedReplacementRead.error().GetMessage();
-	BeforeFailedReplacement = std::move(*BeforeFailedReplacementRead);
 	std::ranges::fill(Payload, std::byte{0x63});
 	ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
-	Durin::DPackage* ReplacementUnit[] = {Asset->GetPackage()};
-	const Durin::FSavePackageResult FailedReplacement = ([&] { Durin::Testing::FScopedPackageSaveFault Fault([](Durin::Testing::EPackageSaveFaultPoint Phase, size_t) {
-					return Phase == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry;
-				}); return Durin::SavePackages(ReplacementUnit, {}); }()).Result;
-	EXPECT_TRUE(FailedReplacement.Error && FailedReplacement.Error->Is(Durin::AssetWriteErrors::StaleData));
-	Durin::FByteBuffer AfterFailedReplacement;
-	auto AfterFailedReplacementRead = Durin::FFileHelper::LoadFileToArray(Companions.front());
-	ASSERT_TRUE(AfterFailedReplacementRead) << AfterFailedReplacementRead.error().GetMessage();
-	AfterFailedReplacement = std::move(*AfterFailedReplacementRead);
-	EXPECT_NE(AfterFailedReplacement, BeforeFailedReplacement);
+	ASSERT_TRUE(Durin::SavePackage(Asset->GetPackage()));
 	EXPECT_FALSE(std::filesystem::exists(BackupPath));
-	EXPECT_TRUE(Durin::IsAssetRegistryProjectionFenced(Path));
-	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	EXPECT_FALSE(Durin::IsAssetRegistryProjectionFenced(Path));
-	Durin::FByteBuffer AfterCommittedReplacement;
-	auto AfterCommittedReplacementRead = Durin::FFileHelper::LoadFileToArray(Companions.front());
-	ASSERT_TRUE(AfterCommittedReplacementRead) << AfterCommittedReplacementRead.error().GetMessage();
-	AfterCommittedReplacement = std::move(*AfterCommittedReplacementRead);
-	EXPECT_EQ(AfterCommittedReplacement, AfterFailedReplacement);
-	EXPECT_FALSE(std::filesystem::exists(BackupPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	DBulkPackageAssetForTest* ReloadedBulk = nullptr;
 	const auto ReloadBulkResult =
@@ -7869,7 +7707,7 @@ TEST(FPackageAssetTests, OrdinaryV8PublishesLoadsAndRollsBackExternalClosure)
 		Durin::OrdinaryAssetPackageWriterVersion);
 }
 
-TEST(FPackageAssetTests, InlineSaveKeepsObsoleteCompanionRemovalAfterProjectionFailure)
+TEST(FPackageAssetTests, InlineSaveRemovesObsoleteCompanion)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -7885,34 +7723,22 @@ TEST(FPackageAssetTests, InlineSaveKeepsObsoleteCompanionRemovalAfterProjectionF
 		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 		const auto Main = std::filesystem::path(FindPackageExact(Path)->PhysicalPath);
 		auto Bulk = Main; Bulk.replace_extension(".dbulk");
-		FByteBuffer MainBefore, BulkBefore, MainAfter, BulkAfter;
+		FByteBuffer MainBefore, MainAfter;
 		auto MainBeforeRead = FFileHelper::LoadFileToArray(Main);
 		ASSERT_TRUE(MainBeforeRead) << MainBeforeRead.error().GetMessage();
 		MainBefore = std::move(*MainBeforeRead);
-		auto BulkBeforeRead = FFileHelper::LoadFileToArray(Bulk);
-		ASSERT_TRUE(BulkBeforeRead) << BulkBeforeRead.error().GetMessage();
-		BulkBefore = std::move(*BulkBeforeRead);
+		ASSERT_TRUE(std::filesystem::exists(Bulk));
 		Payload.resize(1);
 		ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
 		Asset->GetPackage()->MarkDirty();
 		DPackage* Unit[] = {Asset->GetPackage()};
-		const auto Failed = ([&] { Durin::Testing::FScopedPackageSaveFault Fault([](Durin::Testing::EPackageSaveFaultPoint Phase, size_t) {
-				return Phase == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry;
-			}); return Durin::SavePackages(Unit, {}); }()).Result;
-		EXPECT_FALSE(Failed);
+		const auto Saved = bBundle ? SavePackages(Unit).Result : SavePackageDetailed(Asset->GetPackage());
+		ASSERT_TRUE(Saved) << Saved.Error->ToString();
 		EXPECT_FALSE(Asset->GetPackage()->IsDirty());
 		auto MainAfterRead = FFileHelper::LoadFileToArray(Main);
 		ASSERT_TRUE(MainAfterRead) << MainAfterRead.error().GetMessage();
 		MainAfter = std::move(*MainAfterRead);
 		EXPECT_NE(MainAfter, MainBefore);
-		EXPECT_FALSE(std::filesystem::exists(Bulk));
-		EXPECT_EQ(Failed.State, Durin::EPackageWriteState::Committed);
-		EXPECT_EQ(Failed.RegistryState, Durin::EPackageRegistryState::Pending);
-		ASSERT_TRUE(RefreshAssetRegistry());
-		FSavePackageResult Saved;
-		if (bBundle) Saved = SavePackages(Unit).Result;
-		else Saved = SavePackageDetailed(Asset->GetPackage());
-		ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 		EXPECT_FALSE(std::filesystem::exists(Bulk));
 		for (const auto& Entry : std::filesystem::directory_iterator(Bulk.parent_path()))
 			if (Entry.path().filename().string().starts_with(Bulk.stem().string() + "."))
@@ -12094,7 +11920,6 @@ TEST(FPackageAssetTests, InvalidPackagesAreRejectedBeforeWriting)
 		ASSERT_TRUE(Result.Error);
 		EXPECT_TRUE(Result.Error->Is(AssetWriteErrors::InvalidData));
 		EXPECT_EQ(Result.State, EPackageWriteState::NotCommitted);
-		EXPECT_EQ(Result.RegistryState, EPackageRegistryState::NotAttempted);
 	}
 }
 
@@ -12161,69 +11986,6 @@ TEST(FPackageAssetTests, SequentialPackageSavesPublishEarlierPackagesBeforeLater
 	EXPECT_EQ(Durin::FindResidentPackage(BlockedPath), Second->GetPackage());
 	EXPECT_FALSE(Second->GetPackage()->IsNewlyCreated());
 	EXPECT_TRUE(Durin::FindPackageExact(BlockedPath));
-}
-
-TEST(FPackageAssetTests, BatchRegistryFailureKeepsEarlierSuccessAndCurrentContent)
-{
-	InitializeAssetTests();
-	Durin::FPackagePath ExistingPath;
-	Durin::FPackagePath NewPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/AtomicBundleExisting", ExistingPath));
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/AtomicBundleNew", NewPath));
-
-	DPackageAssetForTest* Existing = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(ExistingPath, Existing));
-	Existing->Value = 11;
-	ASSERT_TRUE(Durin::SavePackage(Existing->GetPackage()));
-	const Durin::FPackageData ExistingRegistry =
-		*Durin::FindPackageExact(ExistingPath);
-	Durin::FByteBuffer ExistingBytes;
-	auto ExistingBytesRead = Durin::FFileHelper::LoadFileToArray(ExistingRegistry.PhysicalPath);
-	ASSERT_TRUE(ExistingBytesRead) << ExistingBytesRead.error().GetMessage();
-	ExistingBytes = std::move(*ExistingBytesRead);
-
-	DPackageAssetForTest* Added = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(NewPath, Added));
-	Added->Value = 22;
-	Existing->Value = 33;
-	Existing->MarkPackageDirty();
-	const std::array Packages = {
-		Existing->GetPackage(),
-		Added->GetPackage()
-	};
-	const auto Batch = ([&] { Durin::Testing::FScopedPackageSaveFault Fault([](Durin::Testing::EPackageSaveFaultPoint Phase, size_t Index) {
-			 return Index == 1 && Phase == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry;
-		 }); return Durin::SavePackages(
-		Packages, {}); }());
-	EXPECT_EQ(Batch.SavedPackages, std::vector{ExistingPath});
-	EXPECT_EQ(Batch.FailedPackage, NewPath);
-	const auto& Result = Batch.Result;
-	EXPECT_TRUE(Result.Error && Result.Error->Is(Durin::AssetWriteErrors::StaleData));
-	EXPECT_EQ(Result.State, Durin::EPackageWriteState::Committed);
-	EXPECT_EQ(Result.RegistryState, Durin::EPackageRegistryState::Pending);
-
-	Durin::FByteBuffer CommittedBytes;
-	auto CommittedBytesRead = Durin::FFileHelper::LoadFileToArray(ExistingRegistry.PhysicalPath);
-	ASSERT_TRUE(CommittedBytesRead) << CommittedBytesRead.error().GetMessage();
-	CommittedBytes = std::move(*CommittedBytesRead);
-	EXPECT_NE(CommittedBytes, ExistingBytes);
-	EXPECT_NE(*Durin::FindPackageExact(ExistingPath), ExistingRegistry);
-	EXPECT_FALSE(Durin::IsAssetRegistryProjectionFenced(ExistingPath));
-	EXPECT_TRUE(Durin::IsAssetRegistryProjectionFenced(NewPath));
-	EXPECT_EQ(Durin::FindPackageExact(NewPath), nullptr);
-	EXPECT_TRUE(std::filesystem::exists(
-		Durin::Testing::GetTestWorkDirectory() / "Assets" / "AtomicBundleNew.dasset"
-	));
-	EXPECT_FALSE(Existing->GetPackage()->IsDirty());
-	EXPECT_FALSE(Added->GetPackage()->IsDirty());
-	EXPECT_EQ(Durin::FindResidentPackage(NewPath), Added->GetPackage());
-	EXPECT_FALSE(Added->GetPackage()->IsNewlyCreated());
-	const uint64 RevisionBeforeCommit = Durin::GetAssetCatalogRevision();
-	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	EXPECT_EQ(Durin::GetAssetCatalogRevision(), RevisionBeforeCommit + 1);
-	EXPECT_TRUE(Durin::FindPackageExact(ExistingPath));
-	EXPECT_TRUE(Durin::FindPackageExact(NewPath));
-	ASSERT_TRUE(Durin::UnloadPackage(Added->GetPackage(), Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
 TEST(FPackageAssetTests, OrdinaryV8SavesAreDeterministic)

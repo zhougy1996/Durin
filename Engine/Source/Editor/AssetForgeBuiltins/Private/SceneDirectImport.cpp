@@ -1,6 +1,5 @@
 #include "Misc/FeedbackContext.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Asset/Testing/PackageSaveTesting.h"
 #include "Asset/Load.h"
 #include "Physics/BodySetup.h"
 #include "Physics/PhysicsMeshCompilation.h"
@@ -323,7 +322,6 @@ struct FSceneImportState final : IAsyncAssetImportResult, FPreparedSceneImport
 	std::string DestinationName;
 	FSceneMaterialImportOptions MaterialOptions;
 	std::optional<FAssetPackageSaveArgs> SaveArgs;
-	Testing::FPackageSaveFault SaveFault;
 	std::vector<FPreparedSceneOutput> Prepared;
 	Tasks::TTask<std::expected<bool, std::exception_ptr>> PreparationTask;
 	enum class EStage
@@ -1042,9 +1040,6 @@ auto FSceneImportState::AdvanceSave() -> void
 		Progress = {EAssetImportPhase::Saving, Package->GetPackagePath(), Index, Pairs.size()};
 		if (!IsCancellationRequested())
 		{
-			Testing::FScopedPackageSaveFault Scope([Captured = SaveFault, Index](Testing::EPackageSaveFaultPoint Phase, size_t) {
-				return Captured && Captured(Phase, Index);
-			});
 			SaveTask = SavePackageAsync(Package, *SaveArgs);
 			return;
 		}
@@ -1053,9 +1048,7 @@ auto FSceneImportState::AdvanceSave() -> void
 	if (!Batch.Result)
 	{
 		Batch.FailedPackage = Package->GetPackagePathIdentity();
-		const std::string_view Disposition = Batch.Result.RegistryState == EPackageRegistryState::Pending
-			? "Current package content was saved; the asset catalog requires synchronization. "
-			: Batch.Result.State == EPackageWriteState::NotCommitted ? ""
+		const std::string_view Disposition = Batch.Result.State == EPackageWriteState::Committed || Batch.Result.State == EPackageWriteState::NotCommitted ? ""
 			: "Current package files may have changed; inspect recovery details. ";
 		Report.Message = std::format("Import complete; saved {} of {} packages; save failed for {}: {}{}",
 			Batch.SavedPackages.size(), Pairs.size(), Batch.FailedPackage.ToString(), Disposition,
@@ -1402,7 +1395,6 @@ auto FSceneImportState::Accept(const DAssetImportTask& Inputs) -> std::expected<
 	State->DestinationName = Inputs.DestinationName;
 	if (Options) State->MaterialOptions = Options->Materials;
 	if (Inputs.bSave) State->SaveArgs.emplace();
-	State->SaveFault = Testing::CapturePackageSaveFault();
 	return State;
 }
 

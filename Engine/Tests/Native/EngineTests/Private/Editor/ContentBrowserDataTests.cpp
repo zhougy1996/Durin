@@ -1,3 +1,4 @@
+#include "Misc/PackageWriter.h"
 #include "ObjectTools.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/FeedbackContext.h"
@@ -20,7 +21,6 @@
 #include "AssetTools/ContentMutation.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
-#include "Asset/Testing/PackageSaveTesting.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Redirector.h"
 #include "Asset/Load.h"
@@ -1798,7 +1798,7 @@ namespace
 		EXPECT_FALSE(FileData.GetOwnerDataSource()->CanSaveItem(FileData, EContentBrowserItemSaveFlags::None));
 		EXPECT_FALSE(FileData.GetOwnerDataSource()->CanDuplicateItem(FileData));
 	}
-	TEST_F(FContentBrowserDataTests, BulkSaveStopsUnknownWriteRecoveryAndKeepsEarlierCommit)
+	TEST_F(FContentBrowserDataTests, BulkSaveStopsOnWriteConflictAndKeepsEarlierCommit)
 	{
 		auto* Source = Data->GetActiveDataSource(FName("Asset"));
 		ASSERT_NE(nullptr, Source);
@@ -1812,15 +1812,13 @@ namespace
 			FContentBrowserItem Description = Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Asset->GetObjectPath(), .PackagePath = Path};
 			Items.push_back(Source->BindItemData(*Description.GetPrimaryInternalItem()));
 		}
-		int Stages = 0;
-		Testing::FScopedPackageSaveFault Fault([&](auto Point, size_t) {
-			return Point == Testing::EPackageSaveFaultPoint::StagePackage && ++Stages == 2;
-		});
+		auto Access = FPackageFileAccess::TryReadPackage(Root / "10Fault.dasset");
+		ASSERT_TRUE(Access);
 		const auto Result = Data->BulkSaveItems(Items, EContentBrowserItemSaveFlags::SaveOnlyIfDirty);
 		EXPECT_TRUE(Result);
 		EXPECT_TRUE(std::filesystem::exists(Root / "00Committed.dasset"));
 		EXPECT_FALSE(std::filesystem::exists(Root / "20Unattempted.dasset"));
-		EXPECT_EQ(2, Stages);
+		EXPECT_FALSE(std::filesystem::exists(Root / "10Fault.dasset"));
 	}
 	TEST_F(FContentBrowserDataTests, CopyRetainsEarlierFileCommitAndRetriesOnlyFailedInput)
 	{

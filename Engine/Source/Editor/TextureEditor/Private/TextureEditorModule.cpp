@@ -29,7 +29,6 @@ namespace Durin
 	{
 		std::vector<ContentBrowser::FScopedExtensionRegistration> TypeExtras;
 		ContentBrowser::FScopedExtensionRegistration ImportExtension;
-		ContentBrowser::FScopedExtensionRegistration RetrySaveExtension;
 		std::shared_ptr<TextureEditor::FTextureFileImport> FileImport;
 		std::string LastSourceDirectory;
 		FNotificationId ImportProgress = 0;
@@ -164,16 +163,6 @@ namespace Durin
 					.Type = Importer.GetFailedCount() ? ENotificationType::Warning
 						: Importer.GetCanceledCount() ? ENotificationType::Info : ENotificationType::Success,
 					.Message = Summary, .Details = std::move(Details)};
-				if (Importer.HasPendingSaves())
-					Result.Action = FNotificationAction{
-						.Label = "Retry saves",
-						.IsEnabled = [Weak = std::weak_ptr(Integration->FileImport)] {
-							auto Importer = Weak.lock();
-							return Importer && Importer->CanRetrySaves();
-						},
-						.Invoke = [Weak = std::weak_ptr(Integration->FileImport)] {
-							if (auto Importer = Weak.lock()) Importer->RetryPendingSaves();
-						}};
 				Notifications.Post(std::move(Result));
 			},
 			.StopHostPresentation = [this](const std::weak_ptr<void>& Lifetime) {
@@ -193,28 +182,6 @@ namespace Durin
 			return false;
 		}
 		Integration->ImportExtension = std::move(ImportExtension);
-		Integration->RetrySaveExtension = ContentBrowser::RegisterExtension({
-			.Id = "texture.retry-import-save",
-			.Label = "Retry Texture Saves",
-			.Category = ContentBrowser::EExtensionCategory::Import,
-			.Order = 110,
-			.Mutation = ContentBrowser::EContentMutation::MutatesContent,
-			.IsApplicable = [this](const auto&) {
-				return Integration->FileImport && !Integration->FileImport->IsRunning() && Integration->FileImport->HasPendingSaves();
-			},
-			.Invoke = [this](const auto& Invocation) {
-				if (!Integration->FileImport->SetCallbacks(ContentBrowser::MakeImportDialogCallbacks(Invocation, {}))) return;
-				Integration->Presentation.Bind(Invocation.Host);
-				Integration->ImportEditor = GetTransactionEditor();
-				Integration->FileImport->RetryPendingSaves();
-			},
-		}, Error);
-		if (!Integration->RetrySaveExtension.IsValid())
-		{
-			DURIN_ERROR("Could not register texture import save retry: {}", Error);
-			UnregisterContributions();
-			return false;
-		}
 		std::string PresentationError;
 
 		{
@@ -238,7 +205,6 @@ namespace Durin
 	auto FTextureEditorModule::StopFileImport() -> void
 	{
 		Integration->ImportExtension.Reset();
-		Integration->RetrySaveExtension.Reset();
 		if (auto* Owner = Integration->ImportEditor.Get(); Owner && Integration->ImportProgress)
 			Owner->GetNotificationManager().CancelProgress(Integration->ImportProgress, "Texture import stopped.");
 		Integration->ImportProgress = 0;

@@ -759,13 +759,15 @@ TEST(PrimaryAssetValueTests, IdentityAndBundleEncodingRejectMalformedInputs)
 	ASSERT_TRUE(Data.AddBundleAsset(FName("Game"), Path("A")));
 	ASSERT_TRUE(Data.AddBundleAsset(FName("Game"), Path("A")));
 	ASSERT_EQ(Data.Bundles[0].BundleAssets.size(), 2u);
-	FBinaryWriter Writer; WriteAssetManagementMetadata(Writer, Value, Data);
+	FBinaryWriter Writer;
+	ASSERT_TRUE(WriteAssetManagementMetadata(Writer, Value, Data));
 	FBinaryReader Reader(Writer.GetBytes());
 	FPrimaryAssetId Loaded; FAssetBundleData LoadedData;
 	ASSERT_TRUE(ReadAssetManagementMetadata(Reader, Loaded, LoadedData));
 	EXPECT_EQ(Loaded, Value); EXPECT_EQ(LoadedData, Data);
 	Data.Bundles.push_back(Data.Bundles[0]);
-	FBinaryWriter Bad; WriteAssetManagementMetadata(Bad, Value, Data);
+	FBinaryWriter Bad;
+	ASSERT_TRUE(WriteAssetManagementMetadata(Bad, Value, Data));
 	FBinaryReader BadReader(Bad.GetBytes()); LoadedData = {};
 	EXPECT_FALSE(ReadAssetManagementMetadata(BadReader, Loaded, LoadedData));
 }

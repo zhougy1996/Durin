@@ -1,3 +1,5 @@
+#include "NativePackageNotificationTestSupport.h"
+#include "Misc/PackageWriter.h"
 #include "AssetTools/AssetImportAdapter.h"
 #include "CoreGlobals.h"
 #include "Misc/CoreDelegates.h"
@@ -24,7 +26,6 @@
 
 #include "Asset/PackageSerialization.h"
 #include "Asset/RegistryOperations.h"
-#include "Asset/Testing/PackageSaveTesting.h"
 #include "Asset/Load.h"
 #include "CoreGlobals.h"
 #include "DObject/Class.h"
@@ -49,11 +50,9 @@
 
 namespace
 {
-	auto SavePackagesForTest(std::vector<Durin::FPackagePath> Paths, Durin::FFeedbackContext* Feedback = nullptr,
-		std::function<void(const Durin::FPackagePath&)> OnSaved = {}) -> bool
+	auto SavePackagesForTest(std::vector<Durin::FPackagePath> Paths, Durin::FFeedbackContext* Feedback = nullptr) -> bool
 	{
 		Durin::FScopedFeedbackContext Scope(Feedback ? *Feedback : Durin::FFeedbackContext::Get());
-		Durin::FScopedPackageSaveObserver Observer(std::move(OnSaved));
 		std::vector<Durin::DPackage*> Packages;
 		for (const auto& Path : Paths) Packages.push_back(Durin::FindResidentPackage(Path));
 		return Durin::DEditorLoadingAndSavingUtils::SavePackages(Packages, true);
@@ -778,14 +777,13 @@ TEST(DFactoryTests, SaveNotifiesEachSavedPackageAndDuplicateRequiresExplicitSave
 	ASSERT_TRUE(FPackagePath::TryCreate("/AssetToolsTests/OperationSource", SourcePath));
 	auto* Created = CreateAssetForTest(SourcePath, DFactoryAssetForTest::StaticClass(), MakeFactory(DAssetToolsFactoryForTest::EMode::Success), &(Durin::FFeedbackContext::Get()));
 	ASSERT_NE(Created, nullptr);
-	std::vector<FPackagePath> Saved;
-	ASSERT_TRUE(SavePackagesForTest({SourcePath}, nullptr, [&](const FPackagePath& Path) { Saved.push_back(Path); }));
-	EXPECT_EQ(Saved, std::vector{SourcePath});
+	ASSERT_TRUE(SavePackagesForTest({SourcePath}));
+	EXPECT_FALSE(Created->GetPackage()->IsDirty());
 	auto* Copy = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); auto* Source = Durin::LoadObject(Testing::MakePackageLeafTopLevelAssetPathForTests(SourcePath), nullptr); std::vector<Durin::DObject*> Copies; Durin::ObjectTools::DuplicateObjects(std::span{&Source, 1}, {}, "/AssetToolsTests/", false, &Copies); return Copies.empty() ? nullptr : Copies.front(); }());
 	ASSERT_NE(Copy, nullptr);
 	EXPECT_TRUE(Copy->GetPackage()->IsDirty());
 	const auto CopyPath = Copy->GetPackage()->GetPackagePathIdentity();
-	ASSERT_TRUE(SavePackagesForTest({CopyPath}, nullptr, {}));
+	ASSERT_TRUE(SavePackagesForTest({CopyPath}));
 	EXPECT_TRUE(UnloadPackage(CopyPath));
 	if (FindResidentPackage(SourcePath)) EXPECT_TRUE(UnloadPackage(SourcePath));
 	EXPECT_EQ(FindResidentPackage(SourcePath), nullptr);
@@ -813,15 +811,15 @@ TEST(DFactoryTests, BatchSaveContinuesAfterFailureAndPublishesOnlySavedPackages)
 	}
 	const auto Blocker = Testing::GetTestWorkDirectory() / "AssetTools" / "BatchBlocked.dasset";
 	ASSERT_TRUE(std::filesystem::create_directory(Blocker));
-	std::vector<FPackagePath> Notifications;
 	std::string ResultError;
 	Durin::FFeedbackContext ResultFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!ResultError.empty()) ResultError += "\n"; ResultError += Message; }
 	});
-	const auto Result = SavePackagesForTest({Paths[0], Paths[1], Paths[2], Paths[0]}, &ResultFeedback, [&](const FPackagePath& Path) { Notifications.push_back(Path); });
+	const auto Result = SavePackagesForTest({Paths[0], Paths[1], Paths[2], Paths[0]}, &ResultFeedback);
 	EXPECT_FALSE(Result);
 	EXPECT_NE(ResultError.find(Paths[1].ToString()), std::string::npos);
-	EXPECT_EQ(Notifications, (std::vector{Paths[0], Paths[2]}));
+	EXPECT_TRUE(std::filesystem::is_regular_file(Blocker.parent_path() / "BatchFirst.dasset"));
+	EXPECT_TRUE(std::filesystem::is_regular_file(Blocker.parent_path() / "BatchLast.dasset"));
 	EXPECT_FALSE(Packages[0]->IsDirty());
 	EXPECT_TRUE(Packages[1]->IsDirty());
 	EXPECT_FALSE(Packages[2]->IsDirty());
@@ -829,15 +827,15 @@ TEST(DFactoryTests, BatchSaveContinuesAfterFailureAndPublishesOnlySavedPackages)
 	Durin::FFeedbackContext FailedOnlyFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!FailedOnlyError.empty()) FailedOnlyError += "\n"; FailedOnlyError += Message; }
 	});
-	const auto FailedOnly = SavePackagesForTest({Paths[1]}, &FailedOnlyFeedback, [&](const FPackagePath& Path) { Notifications.push_back(Path); });
+	const auto FailedOnly = SavePackagesForTest({Paths[1]}, &FailedOnlyFeedback);
 	EXPECT_FALSE(FailedOnly);
-	EXPECT_EQ(Notifications, (std::vector{Paths[0], Paths[2]}));
+	EXPECT_FALSE(std::filesystem::is_regular_file(Blocker));
 	std::filesystem::remove(Blocker);
 	std::string RetryError;
 	Durin::FFeedbackContext RetryFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!RetryError.empty()) RetryError += "\n"; RetryError += Message; }
 	});
-	const auto Retry = SavePackagesForTest({Paths[1]}, &RetryFeedback, {});
+	const auto Retry = SavePackagesForTest({Paths[1]}, &RetryFeedback);
 	EXPECT_TRUE(Retry) << RetryError;
 	for (const auto& Path : Paths)
 	{
@@ -903,24 +901,22 @@ TEST(DFactoryTests, DuplicateSaveFailureRetainsLiveCopyAndAllowsOrdinarySaveRetr
 	ASSERT_TRUE(Created);
 	TStrongObjectPtr<DObject> SourceOwner(Created);
 	ASSERT_TRUE(SavePackage(Created->GetPackage()));
-	for (auto Phase : {Testing::EPackageSaveFaultPoint::PublishPackage, Testing::EPackageSaveFaultPoint::PublishRegistry})
 	{
-		SCOPED_TRACE(static_cast<int>(Phase));
 		auto* Copy = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); auto* Source = Durin::LoadObject(Testing::MakePackageLeafTopLevelAssetPathForTests(SourcePath), nullptr); std::vector<Durin::DObject*> Copies; Durin::ObjectTools::DuplicateObjects(std::span{&Source, 1}, {}, "/AssetToolsTests/FailedCopies", false, &Copies); return Copies.empty() ? nullptr : Copies.front(); }());
 		ASSERT_NE(Copy, nullptr);
 		FSavePackageResult Saved;
 		{
-			Testing::FScopedPackageSaveFault Fault([Phase](auto Current, size_t) { return Current == Phase; });
+			const auto Name = Copy->GetPackage()->GetPackagePathIdentity().GetPackageName();
+			auto Access = FPackageFileAccess::TryReadPackage(
+				Testing::GetTestWorkDirectory() / "AssetTools/FailedCopies" / (std::string(Name) + ".dasset"));
+			ASSERT_TRUE(Access);
 			Saved = SavePackageDetailed(Copy->GetPackage());
 		}
 		EXPECT_FALSE(Saved);
-		EXPECT_EQ(Saved.State, Phase == Testing::EPackageSaveFaultPoint::PublishRegistry
-			? EPackageWriteState::Committed : EPackageWriteState::NotCommitted);
-		EXPECT_EQ(Saved.RegistryState, Phase == Testing::EPackageSaveFaultPoint::PublishRegistry
-			? EPackageRegistryState::Pending : EPackageRegistryState::NotAttempted);
+		EXPECT_EQ(Saved.State, EPackageWriteState::NotCommitted);
 		const auto Path = Copy->GetPackage()->GetPackagePathIdentity();
 		EXPECT_EQ(FindResidentPackage(Path), Copy->GetPackage());
-		EXPECT_EQ(Copy->GetPackage()->IsDirty(), Phase != Testing::EPackageSaveFaultPoint::PublishRegistry);
+		EXPECT_TRUE(Copy->GetPackage()->IsDirty());
 		EXPECT_EQ(FindResidentPackage(SourcePath), Created->GetPackage());
 		auto Retry = SavePackageDetailed(Copy->GetPackage());
 		ASSERT_TRUE(Retry) << (Retry.Error ? Retry.Error->ToString() : std::string{});
@@ -1060,13 +1056,13 @@ TEST(DFactoryTests, SuccessfulReimportSaveReportsOwnedPersistenceResult)
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(DFactoryTests, ReimportProjectionFailureRetainsSaveEffectAndImportSuccess)
+TEST(DFactoryTests, ReimportReportsWriteFailureSeparatelyFromImportSuccess)
 {
 	InitializeFactoryTestGameThread();
 	EnsureAssetToolsTestMount();
 	FStandaloneReimportHandlerForTest Handler(100);
 	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/AssetToolsTests/ReimportProjectionResult", Path));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/AssetToolsTests/ReimportWriteResult", Path));
 	std::string CreatedError;
 	Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }
@@ -1075,9 +1071,8 @@ TEST(DFactoryTests, ReimportProjectionFailureRetainsSaveEffectAndImportSuccess)
 	ASSERT_TRUE(Created) << CreatedError;
 	Durin::FReimportResult Result;
 	{
-		Durin::Testing::FScopedPackageSaveFault Fault([](Durin::Testing::EPackageSaveFaultPoint Point, size_t) {
-			return Point == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry;
-		});
+		auto Access = Durin::FPackageFileAccess::TryReadPackage(Durin::Testing::GetTestWorkDirectory() / "AssetTools/ReimportWriteResult.dasset");
+		ASSERT_TRUE(Access);
 		Durin::FReimportManager::Reimport(*Created, {.bSave = true},
 			[&](Durin::FReimportResult Completed) { Result = std::move(Completed); });
 	}
@@ -1085,11 +1080,9 @@ TEST(DFactoryTests, ReimportProjectionFailureRetainsSaveEffectAndImportSuccess)
 	EXPECT_EQ(Result.Message, "100");
 	ASSERT_TRUE(Result.SaveResult);
 	EXPECT_FALSE(*Result.SaveResult);
-	EXPECT_EQ(Result.SaveResult->State, Durin::EPackageWriteState::Committed);
-	EXPECT_EQ(Result.SaveResult->RegistryState, Durin::EPackageRegistryState::Pending);
+	EXPECT_EQ(Result.SaveResult->State, Durin::EPackageWriteState::NotCommitted);
 	EXPECT_FALSE(Result.FactoryCause);
-	EXPECT_FALSE(Created->GetPackage()->IsDirty());
-	ASSERT_TRUE(Durin::RefreshAssetRegistry());
+	ASSERT_TRUE(Durin::SavePackage(Created->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Path));
 }
 
@@ -1200,10 +1193,9 @@ TEST(DFactoryTests, SaveFilteringAndPromptDecisionsDoNotConfuseDeclineWithCancel
 	EXPECT_EQ(FEditorFileUtils::PromptForCheckoutAndSave(std::span{&Package, 1}, Params), FEditorFileUtils::PR_Cancelled);
 	EXPECT_TRUE(Package->IsDirty());
 	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, true));
-	uint32 Saves = 0;
-	FScopedPackageSaveObserver Observer([&](const FPackagePath&) { ++Saves; });
+	auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/PromptSave.dasset");
+	ASSERT_TRUE(Access);
 	EXPECT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, true));
-	EXPECT_EQ(Saves, 0u);
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(Path));
 }
 
@@ -1225,7 +1217,7 @@ TEST(DFactoryTests, DirtyPackageTransitionGateDistinguishesDeclineCancelAndWrite
 	auto Decision = FEditorFileUtils::PR_Declined;
 	FEditorFileUtils::SetSavePrompt([&](auto Packages, const auto& Params) {
 		++Prompts;
-		EXPECT_TRUE(Params.bIsExplicitSave);
+		EXPECT_TRUE(Params.bPromptToSave);
 		EXPECT_EQ(std::ranges::contains(Packages, MapPackage), Maps);
 		EXPECT_EQ(std::ranges::contains(Packages, Content->GetPackage()), Assets);
 		return Decision;
@@ -1243,7 +1235,8 @@ TEST(DFactoryTests, DirtyPackageTransitionGateDistinguishesDeclineCancelAndWrite
 	Assets = false;
 	Decision = FEditorFileUtils::PR_Success;
 	{
-		Testing::FScopedPackageSaveFault Fault([](auto Phase, size_t) { return Phase == Testing::EPackageSaveFaultPoint::StagePackage; });
+		auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/GateMap.dasset");
+		ASSERT_TRUE(Access);
 		EXPECT_FALSE(FEditorFileUtils::SaveDirtyPackages(true, true, false));
 	}
 	EXPECT_TRUE(MapPackage->IsDirty());
@@ -1255,63 +1248,71 @@ TEST(DFactoryTests, DirtyPackageTransitionGateDistinguishesDeclineCancelAndWrite
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(DFactoryTests, SaveObserverExcludesNestedBatchesAndIncludesProjectionPendingPersistence)
+TEST(DFactoryTests, SavingPartiallyResidentPackageRestoresMissingExports)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
-	auto* First = IAssetTools::Get().CreateAsset("ObservedFirst", "/AssetToolsTests", DFactoryAssetForTest::StaticClass(), nullptr);
-	auto* Second = IAssetTools::Get().CreateAsset("ObservedSecond", "/AssetToolsTests", DFactoryAssetForTest::StaticClass(), nullptr);
-	ASSERT_NE(First, nullptr); ASSERT_NE(Second, nullptr);
-	auto* FirstPackage = First->GetPackage(); auto* SecondPackage = Second->GetPackage();
-	const auto FirstPath = FirstPackage->GetPackagePathIdentity(), SecondPath = SecondPackage->GetPackagePathIdentity();
-	std::vector<FPackagePath> Observed;
+	auto* Asset = IAssetTools::Get().CreateAsset("PartialSave", "/AssetToolsTests", DFactoryAssetForTest::StaticClass(), nullptr);
+	ASSERT_NE(Asset, nullptr);
+	auto* Package = Asset->GetPackage();
+	const auto Path = Package->GetPackagePathIdentity();
 	{
-		FScopedPackageSaveObserver Observer([&](const FPackagePath& Path) {
-			Observed.push_back(Path);
-			EXPECT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(std::span{&SecondPackage, 1}, true));
-		});
-		EXPECT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(std::span{&FirstPackage, 1}, true));
+		TStrongObjectPtr<DObject> Kept(Asset);
+		ASSERT_NE(NewObject<DFactoryAssetForTest>(Package, "Sibling", EObjectFlags::Public), nullptr);
+		ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackage(Package).Succeeded());
+		CollectGarbage(EObjectFlags::NoFlags);
+		ASSERT_FALSE(Package->IsFullyLoaded());
+		Package->MarkDirty();
+		ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, true));
+		EXPECT_TRUE(Package->IsFullyLoaded());
+		EXPECT_EQ(Package->FindTopLevelAsset("PartialSave"), Asset);
+		EXPECT_NE(Package->FindTopLevelAsset("Sibling"), nullptr);
 	}
-	EXPECT_EQ(Observed, std::vector{FirstPath});
-	FirstPackage->MarkDirty();
-	{
-		Testing::FScopedPackageSaveFault Fault([](auto Phase, size_t) { return Phase == Testing::EPackageSaveFaultPoint::PublishRegistry; });
-		FScopedPackageSaveObserver Observer([&](const FPackagePath& Path) { Observed.push_back(Path); });
-		EXPECT_FALSE(DEditorLoadingAndSavingUtils::SavePackages(std::span{&FirstPackage, 1}, true));
-	}
-	EXPECT_EQ(Observed, (std::vector{FirstPath, FirstPath}));
-	EXPECT_TRUE(Testing::EnsurePackageNotResident(FirstPath));
-	EXPECT_TRUE(Testing::EnsurePackageNotResident(SecondPath));
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(DFactoryTests, PromptSaveObserverExcludesNestedPromptWritesAndObservesEverySelectedPackage)
+TEST(DFactoryTests, SaveFailurePromptRetriesSkipsCancelsAndRejectsNestedPrompts)
 {
 	using namespace Durin;
+	using Files = FEditorFileUtils;
+	using Action = Files::ESaveFailureAction;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
-	auto* First = IAssetTools::Get().CreateAsset("PromptObservedFirst", "/AssetToolsTests", DFactoryAssetForTest::StaticClass(), nullptr);
-	auto* Second = IAssetTools::Get().CreateAsset("PromptObservedSecond", "/AssetToolsTests", DFactoryAssetForTest::StaticClass(), nullptr);
-	auto* Nested = IAssetTools::Get().CreateAsset("PromptObservedNested", "/AssetToolsTests", DFactoryAssetForTest::StaticClass(), nullptr);
-	ASSERT_NE(First, nullptr); ASSERT_NE(Second, nullptr); ASSERT_NE(Nested, nullptr);
-	std::array Packages{First->GetPackage(), Second->GetPackage()};
-	auto* NestedPackage = Nested->GetPackage();
-	const auto FirstPath = Packages[0]->GetPackagePathIdentity(), SecondPath = Packages[1]->GetPackagePathIdentity();
-	const auto NestedPath = NestedPackage->GetPackagePathIdentity();
-	std::vector<FPackagePath> Observed;
-	FEditorFileUtils::SetSavePrompt([&](auto, const auto&) {
-		EXPECT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(std::span{&NestedPackage, 1}, true));
-		return FEditorFileUtils::PR_Success;
-	});
+	std::vector<DPackage*> Packages;
+	for (const auto* Name : {"RetryFirst", "SkipSecond", "CancelThird", "NotAttempted"})
 	{
-		FScopedPackageSaveObserver Observer([&](const FPackagePath& Path) { Observed.push_back(Path); });
-		FEditorFileUtils::FPromptForCheckoutAndSaveParams Params;
-		Params.bPromptToSave = true;
-		EXPECT_EQ(FEditorFileUtils::PromptForCheckoutAndSave(Packages, Params), FEditorFileUtils::PR_Success);
+		auto* Asset = IAssetTools::Get().CreateAsset(Name, "/AssetToolsTests", DFactoryAssetForTest::StaticClass(), nullptr);
+		ASSERT_NE(Asset, nullptr);
+		Packages.push_back(Asset->GetPackage());
 	}
-	FEditorFileUtils::SetSavePrompt({});
-	EXPECT_EQ(Observed, (std::vector{FirstPath, SecondPath}));
-	EXPECT_TRUE(Testing::EnsurePackageNotResident(FirstPath));
-	EXPECT_TRUE(Testing::EnsurePackageNotResident(SecondPath));
-	EXPECT_TRUE(Testing::EnsurePackageNotResident(NestedPath));
+	struct FResetPrompt { ~FResetPrompt() { Files::SetSavePrompt({}); } } ResetPrompt;
+	std::vector<DPackage*> Failed{Packages.back()};
+	const auto Root = Testing::GetTestWorkDirectory() / "AssetTools";
+	auto First = FPackageFileAccess::TryReadPackage(Root / "RetryFirst.dasset");
+	auto Second = FPackageFileAccess::TryReadPackage(Root / "SkipSecond.dasset");
+	auto Third = FPackageFileAccess::TryReadPackage(Root / "CancelThird.dasset");
+	ASSERT_TRUE(First && Second && Third);
+	int Decisions = 0;
+	Files::SetSavePrompt([&](auto Selected, const auto&) {
+		EXPECT_EQ(Selected.size(), 4u);
+		EXPECT_EQ(Files::PromptForCheckoutAndSave(Selected, {.bPromptToSave = true}), Files::PR_Cancelled);
+		return Files::PR_Success;
+	}, [&](std::string_view Error) {
+		EXPECT_FALSE(Error.empty());
+		if (++Decisions == 1) { First.reset(); return Action::Retry; }
+		return Decisions == 2 ? Action::Continue : Action::Cancel;
+	});
+	EXPECT_EQ(Files::PromptForCheckoutAndSave(Packages, {.bPromptToSave = true, .OutFailedPackages = &Failed}),
+		Files::PR_Cancelled);
+	Second.reset();
+	Third.reset();
+	EXPECT_EQ(Decisions, 3);
+	EXPECT_EQ(Failed, (std::vector{Packages[1], Packages[2]}));
+	EXPECT_FALSE(Packages[0]->IsDirty());
+	EXPECT_TRUE(Packages.back()->IsDirty());
+	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(Packages, true));
+	EXPECT_EQ(Decisions, 3);
+	for (auto* Package : Packages)
+		EXPECT_TRUE(Testing::EnsurePackageNotResident(Package->GetPackagePathIdentity()));
 }
 
 TEST(DFactoryTests, ReloadModesPreserveDirtyStateUnlessExplicitlyAccepted)
@@ -1472,7 +1473,8 @@ TEST(DAssetRenameTests, FailedPersistenceRetainsUnsavedValuesAndIdentityForOrdin
 	FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view) { Errors += Level >= ELogLevel::Error; });
 	{
 		FScopedFeedbackContext Scope(Feedback);
-		Testing::FScopedPackageSaveFault Fault([](auto Point, size_t) { return Point == Testing::EPackageSaveFaultPoint::PublishPackage; });
+		auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/RenameFaultTarget.dasset");
+		ASSERT_TRUE(Access);
 		EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
 		EXPECT_EQ(IdentityEvents, 1); EXPECT_EQ(PostEvents, 1);
 		EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
@@ -1555,7 +1557,8 @@ TEST(DAssetRenameTests, SoftOnlyRepairSucceedsWhenItsFollowUpSaveFails)
 	const FAssetRenameData Repair{Old, New, true};
 	{
 		FScopedFeedbackContext Scope(Feedback);
-		Testing::FScopedPackageSaveFault Fault([](auto Point, size_t) { return Point == Testing::EPackageSaveFaultPoint::PublishPackage; });
+		auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/RenameSoftSaveFault.dasset");
+		ASSERT_TRUE(Access);
 		EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Repair, 1}));
 	}
 	EXPECT_GT(Errors, 0);
@@ -1615,7 +1618,27 @@ TEST(DAssetRenameTests, WritableMountMoveAndReadOnlyRejectionUseTheSameLiveObjec
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(Object->GetPackage()->GetPackagePathIdentity(), EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
-TEST(DAssetRenameTests, RegistryLagRetryPreservesIdentityAndPublishesItsAlias)
+TEST(DAssetRenameTests, SamePackageRenameWritesObjectAndAliasOnce)
+{
+	using namespace Durin;
+	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
+	auto* Object = IAssetTools::Get().CreateAsset("RenameWithin", "/AssetToolsTests", DMaterial::StaticClass(), nullptr);
+	ASSERT_NE(Object, nullptr);
+	ASSERT_TRUE(SavePackage(Object->GetPackage()));
+	FSoftObjectPath Old, New;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(Object->GetObjectPath(), Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/AssetToolsTests/RenameWithin.NewName", New));
+	const FAssetRenameData Rename{Old, New};
+	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Object->GetPackage());
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
+	EXPECT_EQ(Saved.Count, 1);
+	const auto Entry = FindPackageExact(Old.GetPackagePath());
+	ASSERT_TRUE(Entry);
+	EXPECT_EQ(Entry->TopLevelAssets.size(), 2u);
+	EXPECT_TRUE(Testing::EnsurePackageNotResident(Old.GetPackagePath()));
+}
+
+TEST(DAssetRenameTests, RepeatingCommittedRenameDoesNotRewritePackageOrAlias)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
@@ -1623,13 +1646,15 @@ TEST(DAssetRenameTests, RegistryLagRetryPreservesIdentityAndPublishesItsAlias)
 	ASSERT_NE(Object, nullptr); ASSERT_TRUE(SavePackage(Object->GetPackage()));
 	const auto Old = Object->GetPackage()->GetPackagePathIdentity();
 	const FAssetRenameData Rename{TWeakObjectPtr<DObject>(Object), "/AssetToolsTests", "RenameLagTarget"};
-	{
-		Testing::FScopedPackageSaveFault Fault([](auto Point, size_t) { return Point == Testing::EPackageSaveFaultPoint::PublishRegistry; });
-		EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
-	}
-	const auto New = Object->GetPackage()->GetPackagePathIdentity();
-	EXPECT_TRUE(IsAssetRegistryProjectionFenced(New));
 	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
+	const auto New = Object->GetPackage()->GetPackagePathIdentity();
+	Testing::FScopedPackageNotificationCount TargetSaved(OnPackageSaved(), Object->GetPackage());
+	auto* Alias = FindResidentPackage(Old);
+	ASSERT_NE(Alias, nullptr);
+	Testing::FScopedPackageNotificationCount AliasSaved(OnPackageSaved(), Alias);
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
+	EXPECT_EQ(TargetSaved.Count, 0);
+	EXPECT_EQ(AliasSaved.Count, 0);
 	EXPECT_FALSE(IsAssetRegistryProjectionFenced(New));
 	EXPECT_EQ(LoadObject(Testing::MakePackageLeafTopLevelAssetPathForTests(Old), nullptr), Object);
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(Old, EAssetPackageUnloadPolicy::DiscardUnsaved));
@@ -1696,18 +1721,14 @@ TEST(DAssetRenameTests, FixupSavesDirtyHardReferencersBeforeDeletingPureAliases)
 	const auto Old = Object->GetPackage()->GetPackagePathIdentity();
 	Ref->Value = 789; Ref->MarkPackageDirty();
 	const FAssetRenameData Rename{TWeakObjectPtr<DObject>(Object), "/AssetToolsTests", "RenameHardTarget"};
-	{
-		int Publications = 0;
-		Testing::FScopedPackageSaveFault Fault([&](auto Point, size_t) { return Point == Testing::EPackageSaveFaultPoint::PublishPackage && ++Publications == 3; });
-		EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
-	}
+	auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/RenameHardRef.dasset");
+	ASSERT_TRUE(Access);
+	EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
 	ASSERT_TRUE(Ref->GetPackage()->IsDirty());
 	auto* Alias = Cast<DAssetRedirector>(FindResidentPackage(Old)->FindTopLevelAsset(FName("RenameHardSource")));
 	ASSERT_NE(Alias, nullptr);
-	{
-		Testing::FScopedPackageSaveFault Fault([](auto Point, size_t) { return Point == Testing::EPackageSaveFaultPoint::PublishPackage; });
-		IAssetTools::Get().FixupReferencers(std::span{&Alias, 1});
-	}
+	IAssetTools::Get().FixupReferencers(std::span{&Alias, 1});
+	Access.reset();
 	EXPECT_EQ(FindResidentPackage(Old)->FindTopLevelAsset(FName("RenameHardSource")), Alias);
 	EXPECT_TRUE(Ref->GetPackage()->IsDirty());
 	IAssetTools::Get().FixupReferencers(std::span{&Alias, 1});
@@ -1962,7 +1983,8 @@ TEST(DAssetRenameTests, FixupAttributesFailedReferencerSaveAndContinuesIndepende
 	FFeedbackContext Feedback({}, [&](ELogLevel, std::string_view Message) { Report.append(Message); });
 	{
 		FScopedFeedbackContext Scope(Feedback);
-		Testing::FScopedPackageSaveFault Fault([](auto Point, size_t) { return Point == Testing::EPackageSaveFaultPoint::PublishPackage; });
+		auto Access = FPackageFileAccess::TryReadPackage(File);
+		ASSERT_TRUE(Access);
 		IAssetTools::Get().FixupReferencers(Aliases);
 	}
 	EXPECT_NE(Report.find(Ref->GetPackage()->GetPackagePath()), std::string::npos);
@@ -2354,9 +2376,8 @@ TEST(DAssetImportTaskTests, SaveFailureKeepsPublishedOutputAndOrdinarySaveRetrie
 	Task->Filename = "source.factorytest"; Task->DestinationPath = "/AssetToolsTests"; Task->DestinationName = "TaskSaveRetry";
 	Task->bSave = true;
 	{
-		Testing::FScopedPackageSaveFault Fault([](Testing::EPackageSaveFaultPoint Point, size_t) {
-			return Point == Testing::EPackageSaveFaultPoint::StagePackage;
-		});
+		auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "AssetTools/TaskSaveRetry.dasset");
+		ASSERT_TRUE(Access);
 		IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	}
 	ASSERT_EQ(Task->GetObjects().size(), 1u); ASSERT_EQ(Task->ImportedObjectPaths.size(), 1u);

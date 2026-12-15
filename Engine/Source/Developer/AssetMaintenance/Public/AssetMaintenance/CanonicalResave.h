@@ -88,9 +88,6 @@ namespace Durin
 		Revalidate,
 		LoadPackageDetailed,
 		SerializePackage,
-		StagePackage,
-		PublishPackage,
-		PublishRegistry,
 		VerifyPackage,
 		ReconcileRegistry
 	};

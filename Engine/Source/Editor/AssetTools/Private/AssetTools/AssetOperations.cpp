@@ -85,20 +85,20 @@ namespace Durin
 	{
 		auto* Package = Asset->GetPackage();
 		FSavePackageResult Result;
-		if (Package->IsDirty() || Package->IsNewlyCreated() || IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity()))
+		if (Package->IsDirty() || Package->IsNewlyCreated())
 			Result = SavePackageDetailed(Package);
 		if (!Result)
 		{
-			FFeedbackContext::Get().Error(Package->GetPackagePath() + (Result.RegistryState == EPackageRegistryState::Pending ? " saved; catalog synchronization pending. " : " save failed. ") + (Result.Error ? Result.Error->ToString() : ""));
+			FFeedbackContext::Get().Error(Package->GetPackagePath() + ": " + Result.Error->ToString());
 			if (!IsPackageSaveCommitted(Result)) return false;
 		}
-		bool Success = Result.Succeeded();
+		bool Success = Result.Succeeded() && !IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity());
 		// A retry of an already committed identity also retries its unsaved aliases.
 		std::vector<FStrongObjectPtr> Owners;
 		std::vector<DPackage*> Aliases;
 		for (auto* Alias : GDObjectArray.GetObjectsOfClass<DAssetRedirector>(EObjectQueryScope::LiveOnly))
 			if (Alias->GetDestinationObject() == Asset
-				&& Alias->GetPackage() != Package && (Alias->GetPackage()->IsDirty() || IsAssetRegistryProjectionFenced(Alias->GetPackage()->GetPackagePathIdentity()))
+				&& Alias->GetPackage() != Package && Alias->GetPackage()->IsDirty()
 				&& !std::ranges::contains(Aliases, Alias->GetPackage()))
 			{ Aliases.push_back(Alias->GetPackage()); KeepPackage(Alias->GetPackage(), Owners); }
 		if (!DEditorLoadingAndSavingUtils::SavePackages(Aliases, false)) Success = false;
@@ -256,7 +256,7 @@ namespace Durin
 			if (!Data.bOnlyFixSoftReferences)
 				std::erase_if(ToSave, [&](auto* Package) { return Package == SourcePackage || Package == Object->GetPackage(); });
 			std::vector<DPackage*> Failed;
-			FEditorFileUtils::PromptForCheckoutAndSave(ToSave, false, false, &Failed);
+			FEditorFileUtils::PromptForCheckoutAndSave(ToSave, {.OutFailedPackages = &Failed});
 			for (auto* Package : Failed)
 			{
 				Item.FailedReferencingPackages.push_back(Package->GetPackagePathIdentity());
@@ -265,7 +265,6 @@ namespace Durin
 		}
 		Success &= Item.FailedReferencingPackages.empty();
 		if (Data.bOnlyFixSoftReferences) return Success;
-		if (Alias && SourcePackage == DestinationPackage && !DEditorLoadingAndSavingUtils::SavePackages(std::span{&SourcePackage, 1}, false)) Success = false;
 		if (Success && Alias && ExternalStore && std::ranges::all_of(SourcePackage->GetTopLevelAssets(), [&](auto* Export) {
 			auto* Redirector = Cast<DAssetRedirector>(Export);
 			return Redirector && Redirector->GetDestinationObject() && Redirector->GetDestinationObject()->GetPackage() == Object->GetPackage();
@@ -371,7 +370,8 @@ namespace Durin
 			if (!FSoftObjectPath::TryCreate(Alias->GetObjectPath(), Old) || !FSoftObjectPath::TryCreate(Destination->GetObjectPath(), New)) { bRepairFailed = true; Reject("A selected redirector has an invalid identity."); continue; }
 			for (auto* Export : Package->GetTopLevelAssets())
 				if (std::ranges::none_of(Selection, [&](const auto& Selected) { return Selected.Get() == Export; })) SiblingOwners.emplace_back(Export);
-			if (!AssetToolsPrivate::FAssetRenameManager::SaveRenamed(Destination)) { bRepairFailed = true; continue; }
+			if (!AssetToolsPrivate::FAssetRenameManager::SaveRenamed(Destination)
+				|| IsAssetRegistryProjectionFenced(Old.GetPackagePath())) { bRepairFailed = true; continue; }
 			FAssetRenameDataWithReferencers Repair{FAssetRenameData(Old, New, true)};
 			if (!AssetToolsPrivate::FAssetRenameManager::RenameAndPersist(Repair, Facts, true)) { bRepairFailed = true; continue; }
 			const auto Exports = Package->GetTopLevelAssets();
@@ -416,7 +416,7 @@ namespace Durin
 			}
 			MarkObjectHierarchyAsGarbage(Alias);
 			RequestGarbageCollection();
-			if (!Saved) Reject(Written.Error ? Written.Error->ToString() : "Sibling package saved; catalog synchronization is pending.");
+			if (!Saved) Reject(Written.Error->ToString());
 		}
 		Selection.clear();
 		SiblingOwners.clear();

@@ -1,4 +1,3 @@
-#include "Asset/Testing/PackageSaveTesting.h"
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
@@ -506,16 +505,6 @@ namespace Durin
 				Result.Diagnostic = "Injected canonical-resave serialization failure.";
 				return Result;
 			}
-			Testing::FScopedPackageSaveFault SaveFault([&](Testing::EPackageSaveFaultPoint Phase, size_t) {
-				if (!Options.ShouldFail) return false;
-				if (Phase == Testing::EPackageSaveFaultPoint::StagePackage)
-					return Options.ShouldFail(EAssetCanonicalResaveApplyPhase::StagePackage, Index);
-				if (Phase == Testing::EPackageSaveFaultPoint::PublishPackage)
-					return Options.ShouldFail(EAssetCanonicalResaveApplyPhase::PublishPackage, Index);
-				if (Phase == Testing::EPackageSaveFaultPoint::PublishRegistry)
-					return Options.ShouldFail(EAssetCanonicalResaveApplyPhase::PublishRegistry, Index);
-				return false;
-			});
 			const auto Save = SavePackageDetailed(Package);
 			if (!Save)
 			{

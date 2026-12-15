@@ -13,7 +13,6 @@ namespace Durin
 		case EAssetRegistryFailure::None: return {};
 		case EAssetRegistryFailure::MissingRoot: return std::format("The Asset Registry has no entry for dependency root '{}'.", Context.Path);
 		case EAssetRegistryFailure::MissingDependency: return std::format("The Asset Registry has no entry for dependency '{}'.", Context.Path);
-		case EAssetRegistryFailure::InvalidBatch: return "Asset metadata batch contains an invalid or duplicate package path.";
 		case EAssetRegistryFailure::IncompleteProjection: return "Asset registry publication requires a complete catalog/reference projection.";
 		case EAssetRegistryFailure::InconsistentMetadata: return "Asset registry publication contains inconsistent package metadata.";
 		case EAssetRegistryFailure::InvalidPublicationAssets: return "Asset registry publication contains invalid exact asset metadata.";

@@ -12,7 +12,7 @@ namespace Durin
 
 	// Versioned package/cache projection; the value types have no wire dependency.
 	COREDOBJECT_API auto WriteAssetManagementMetadata(FBinaryWriter& Writer,
-		const FPrimaryAssetId& Id, const FAssetBundleData& Data) -> void;
+		const FPrimaryAssetId& Id, const FAssetBundleData& Data) -> bool;
 	COREDOBJECT_API auto ReadAssetManagementMetadata(FBinaryReader& Reader,
 		FPrimaryAssetId& Id, FAssetBundleData& Data) -> bool;
 }

@@ -64,42 +64,12 @@ namespace Durin::TextureEditor
 		MarkAsGarbage(Task.Get()); Task.Reset();
 		if (!Imported || bBatchImport) return Imported;
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Imported);
-		if (!Save(Destination)) PendingSaves.push_back(Destination);
+		const auto Result = DEditorLoadingAndSavingUtils::SavePackage(Imported->GetPackage());
+		if (Result) Callbacks.NotifyAssetCreated(Destination.ToString());
+		else Callbacks.Report(std::format("Imported {}. {}{}",
+			Destination.ToString(), Result.State != EPackageWriteState::NotCommitted
+				? "" : "Package save failed. Use File > Save All Packages. ", Result.Error->ToString()));
 		return Imported;
-	}
-
-	auto FTextureFileImport::Save(const FPackagePath& Path) -> bool
-	{
-		std::string Error;
-		FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
-			if (Level >= ELogLevel::Error)
-			{
-				if (!Error.empty()) Error += "\n";
-				Error += Message;
-			}
-		});
-		FScopedFeedbackContext Scope(Feedback);
-		auto* Package = FindResidentPackage(Path);
-		const bool bSaved = DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, true);
-		if (bSaved)
-		{
-			if (bRunning) Published.push_back(Path.ToString());
-			else Callbacks.NotifyAssetCreated(Path.ToString());
-		}
-		else if (!bRunning) Callbacks.Report(std::format(
-			"Texture {} was imported but could not be saved. Use Import > Retry Texture Saves. {}", Path.ToString(), Error));
-		return bSaved;
-	}
-
-	auto FTextureFileImport::RetryPendingSaves() -> void
-	{
-		if (!CanRetrySaves()) return;
-		Callbacks.Clear();
-		std::erase_if(PendingSaves, [this](const FPackagePath& Path) {
-			if (!Save(Path)) return false;
-			DPackageTools::UnloadPackages(std::array{FindResidentPackage(Path)});
-			return true;
-		});
 	}
 
 	FTextureFileImport::~FTextureFileImport()
@@ -175,7 +145,9 @@ namespace Durin::TextureEditor
 			SaveMilliseconds = std::chrono::duration<double, std::milli>(
 				std::chrono::steady_clock::now() - SaveStarted).count();
 			if (Result) { Published.push_back(Path.ToString()); ++SavedCount; ++Next; }
-			else { PendingSaves.push_back(Path); Fail("Imported, but save failed: " + (Result.Error ? Result.Error->ToString() : std::string{})); }
+			else Fail(std::format("Imported. {}{}",
+				Result.State != EPackageWriteState::NotCommitted ? "" : "Package save failed. Use File > Save All Packages. ",
+				Result.Error->ToString()));
 			Active.Reset();
 			if (Result && !Package->IsDirty()) DPackageTools::UnloadPackages(std::array{Package});
 			TimingDetails += std::format(

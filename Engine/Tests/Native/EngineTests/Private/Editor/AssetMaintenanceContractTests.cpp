@@ -243,7 +243,7 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewAndSaveFailurePreserv
 	EXPECT_TRUE(Preview.Plan.Packages[0].TextureSources[0].bChanged);
 	EXPECT_EQ(Texture->GetSource().GetCompression(), ETextureSourceCompression::Raw);
 	for (const auto Failure : {EAssetCanonicalResaveApplyPhase::SerializePackage,
-		EAssetCanonicalResaveApplyPhase::PublishPackage, EAssetCanonicalResaveApplyPhase::VerifyPackage})
+		EAssetCanonicalResaveApplyPhase::VerifyPackage})
 	{
 		const auto Failed = ApplyAssetCanonicalResaves(MakePlan(), {},
 			{.ShouldFail = [Failure](auto Phase, size_t) { return Phase == Failure; }});

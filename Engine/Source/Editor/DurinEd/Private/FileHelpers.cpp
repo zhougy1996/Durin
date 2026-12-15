@@ -3,6 +3,8 @@
 #include "Editor/EditorEngine.h"
 #include "Engine/World.h"
 #include "Asset/PackageSerialization.h"
+#include "Asset/Load.h"
+#include "Templates/GuardValue.h"
 #include "DObject/AssetPath.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
@@ -14,8 +16,9 @@ namespace Durin
 {
 	namespace
 	{
-		thread_local FScopedPackageSaveObserver* SaveObserver = nullptr;
 		FEditorFileUtils::FSavePrompt SavePrompt;
+		FEditorFileUtils::FSaveFailurePrompt SaveFailurePrompt;
+		bool Prompting = false;
 
 		auto IsSaveCandidate(const DPackage* Package) -> bool
 		{
@@ -63,121 +66,111 @@ namespace Durin
 		return FEditorFileUtils::LoadMap(Filename) ? GEditor->GetEditorWorld() : nullptr;
 	}
 
-	FScopedPackageSaveObserver::FScopedPackageSaveObserver(std::function<void(const FPackagePath&)> OnSaved)
-		: Previous(std::exchange(SaveObserver, this)), Callback(std::move(OnSaved)) {}
-	FScopedPackageSaveObserver::~FScopedPackageSaveObserver() { SaveObserver = Previous; }
-
 	auto DEditorLoadingAndSavingUtils::SavePackage(DPackage* Package) -> FSavePackageResult
 	{
 		CheckGameThread();
+		if (Package && !Package->IsFullyLoaded())
+		{
+			const auto Path = Package->GetPackagePathIdentity();
+			std::optional<UnifiedError::FError> Error;
+			if (LoadPackage(Path, nullptr, &Error) != Package || !Package->IsFullyLoaded())
+			{
+				if (!Error) Error.emplace(AssetLoadErrors::InUse, "Cannot complete the selected package before saving.");
+				return {.Error = std::move(Error)};
+			}
+		}
 		if (Package) GetDefaultThumbnailManager().PrepareThumbnailsForSave(*Package);
 		return SavePackageDetailed(Package);
 	}
 
-	auto DEditorLoadingAndSavingUtils::SavePackages(std::span<DPackage* const> Input, bool OnlyDirty) -> bool
+	namespace
 	{
-		check(IsInGameThread());
-		const auto Packages = FilterPackages(Input, OnlyDirty);
-		std::vector<FStrongObjectPtr> Owners;
-		for (auto* Package : Packages)
+		using Files = FEditorFileUtils;
+
+		auto InternalSavePackages(std::span<DPackage* const> Input, const Files::FPromptForCheckoutAndSaveParams& Params)
+			-> Files::EPromptReturnCode
 		{
-			Owners.emplace_back(Package);
-			for (auto* Asset : Package->GetTopLevelAssets()) Owners.emplace_back(Asset);
-		}
-		// Detach the observer before any writer/feedback callback may start another batch.
-		auto* Observer = std::exchange(SaveObserver, nullptr);
-		struct FRestore { FScopedPackageSaveObserver* Value; ~FRestore() { SaveObserver = Value; } } Restore{Observer};
-		bool Success = true;
-		for (auto* Package : Packages)
-		{
-			const auto Path = Package->GetPackagePathIdentity();
-			const auto Written = SavePackage(Package);
-			const bool Saved = Written.Succeeded();
-			const bool Committed = IsPackageSaveCommitted(Written);
-			if (Observer && Observer->Callback && Committed) Observer->Callback(Path);
-			if (!Saved)
+			CheckGameThread();
+			const auto Packages = FilterPackages(Input, Params.bCheckDirty);
+			if (Params.OutFailedPackages) Params.OutFailedPackages->clear();
+			if (Packages.empty()) return Files::PR_Success;
+			std::vector<FStrongObjectPtr> Owners;
+			for (auto* Package : Packages)
 			{
-				Success = false;
-				FFeedbackContext::Get().Error(Path.ToString() + ": " +
-					(Written.RegistryState == EPackageRegistryState::Pending ? "Content saved; catalog synchronization pending. " : "") +
-					(Written.Error ? Written.Error->ToString() : "Package save failed."));
+				Owners.emplace_back(Package);
+				for (auto* Asset : Package->GetTopLevelAssets()) Owners.emplace_back(Asset);
 			}
+			if (Params.bPromptToSave)
+			{
+				const auto Prompt = SavePrompt;
+				const auto Decision = Prompt ? Prompt(Packages, Params) : Files::PR_Cancelled;
+				if (Decision != Files::PR_Success)
+					return Decision == Files::PR_Declined && !Params.bCanBeDeclined ? Files::PR_Cancelled : Decision;
+			}
+
+			auto Status = Files::PR_Success;
+			for (auto* Package : Packages)
+			{
+				const auto Path = Package->GetPackagePathIdentity();
+				for (;;)
+				{
+					std::string Error;
+					bool bCanRetry = false;
+					if (!IsSaveCandidate(Package) || Package->GetPackagePathIdentity() != Path)
+						Error = "The selected package is no longer available.";
+					else
+					{
+						const auto Written = DEditorLoadingAndSavingUtils::SavePackage(Package);
+						if (Written) break;
+						Error = Written.Error->ToString();
+						bCanRetry = Written.State == EPackageWriteState::NotCommitted;
+					}
+					const auto Message = Path.ToString() + ": " + Error;
+					const auto Prompt = SaveFailurePrompt;
+					const auto Action = bCanRetry && Params.bPromptToSave && Prompt ? Prompt(Message) : Files::ESaveFailureAction::Continue;
+					if (Action == Files::ESaveFailureAction::Retry) continue;
+					FFeedbackContext::Get().Error(Message);
+					if (Params.OutFailedPackages) Params.OutFailedPackages->push_back(Package);
+					if (Action == Files::ESaveFailureAction::Cancel) return Files::PR_Cancelled;
+					Status = Files::PR_Failure;
+					break;
+				}
+			}
+			return Status;
 		}
-		return Success;
 	}
 
-	auto FEditorFileUtils::SetSavePrompt(FSavePrompt Prompt) -> void
-	{ check(IsInGameThread()); SavePrompt = std::move(Prompt); }
+	auto DEditorLoadingAndSavingUtils::SavePackages(std::span<DPackage* const> Input, bool OnlyDirty) -> bool
+	{ return InternalSavePackages(Input, {.bCheckDirty = OnlyDirty}) == Files::PR_Success; }
+
+	auto FEditorFileUtils::SetSavePrompt(FSavePrompt Prompt, FSaveFailurePrompt OnFailure) -> void
+	{
+		CheckGameThread();
+		SavePrompt = std::move(Prompt);
+		SaveFailurePrompt = std::move(OnFailure);
+	}
 
 	auto FEditorFileUtils::SaveDirtyPackages(bool bPromptUserToSave, bool bSaveMapPackages, bool bSaveContentPackages) -> bool
 	{
-		check(IsInGameThread());
-		FPromptForCheckoutAndSaveParams Params;
-		Params.bCheckDirty = true;
-		Params.bPromptToSave = bPromptUserToSave;
-		Params.bIsExplicitSave = bPromptUserToSave;
-		const auto Result = PromptForCheckoutAndSave(GetDirtyPackages(bSaveMapPackages, bSaveContentPackages), Params);
+		const auto Result = PromptForCheckoutAndSave(GetDirtyPackages(bSaveMapPackages, bSaveContentPackages),
+			{.bCheckDirty = true, .bPromptToSave = bPromptUserToSave});
 		return Result == PR_Success || Result == PR_Declined;
 	}
 
 	auto FEditorFileUtils::PromptForCheckoutAndSave(std::span<DPackage* const> Input,
-		FPromptForCheckoutAndSaveParams& Params) -> EPromptReturnCode
+		const FPromptForCheckoutAndSaveParams& Params) -> EPromptReturnCode
 	{
-		check(IsInGameThread());
-		const auto Packages = FilterPackages(Input, Params.bCheckDirty);
-		// A prompt may invoke another save. Reserve this invocation's observer
-		// before handing control to the host, then expose it only to our writes.
-		auto* Observer = std::exchange(SaveObserver, nullptr);
-		struct FRestore { FScopedPackageSaveObserver* Value; ~FRestore() { SaveObserver = Value; } } Restore{Observer};
-		if (Params.OutFailedPackages) Params.OutFailedPackages->clear();
-		std::vector<FStrongObjectPtr> Owners;
-		for (auto* Package : Packages)
-		{
-			Owners.emplace_back(Package);
-			for (auto* Asset : Package->GetTopLevelAssets()) Owners.emplace_back(Asset);
-		}
-		if (Packages.empty()) return PR_Success;
-		if (Params.bPromptToSave)
-		{
-			const auto Prompt = SavePrompt;
-			const auto Decision = Prompt ? Prompt(Packages, Params) : PR_Cancelled;
-			if (Decision != PR_Success) return Decision == PR_Declined && !Params.bCanBeDeclined ? PR_Cancelled : Decision;
-		}
-		bool Success = true;
-		for (auto* Package : Packages)
-		{
-			SaveObserver = Observer;
-			if (!DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, false))
-			{
-				Success = false;
-				if (Params.OutFailedPackages) Params.OutFailedPackages->push_back(Package);
-			}
-			SaveObserver = nullptr;
-		}
-		return Success ? PR_Success : PR_Failure;
+		CheckGameThread();
+		if (!Params.bPromptToSave) return InternalSavePackages(Input, Params);
+		if (Prompting) return PR_Cancelled;
+		TGuardValue Guard(Prompting, true);
+		return InternalSavePackages(Input, Params);
 	}
 
-	auto FEditorFileUtils::PromptForCheckoutAndSave(std::span<DPackage* const> Packages,
-		bool Dirty, bool Prompt, std::vector<DPackage*>* Failed, bool CheckedOut, bool Decline) -> EPromptReturnCode
-	{
-		FPromptForCheckoutAndSaveParams Params;
-		Params.bCheckDirty = Dirty; Params.bPromptToSave = Prompt;
-		Params.bAlreadyCheckedOut = CheckedOut; Params.bCanBeDeclined = Decline; Params.OutFailedPackages = Failed;
-		return PromptForCheckoutAndSave(Packages, Params);
-	}
-	auto FEditorFileUtils::PromptForCheckoutAndSave(std::span<DPackage* const> Packages,
-		bool Dirty, bool Prompt, std::string_view Title, std::string_view Message,
-		std::vector<DPackage*>* Failed, bool CheckedOut, bool Decline) -> EPromptReturnCode
-	{
-		FPromptForCheckoutAndSaveParams Params;
-		Params.bCheckDirty = Dirty; Params.bPromptToSave = Prompt; Params.Title = Title; Params.Message = Message;
-		Params.bAlreadyCheckedOut = CheckedOut; Params.bCanBeDeclined = Decline; Params.OutFailedPackages = Failed;
-		return PromptForCheckoutAndSave(Packages, Params);
-	}
 	auto DEditorLoadingAndSavingUtils::SavePackagesWithDialog(std::span<DPackage* const> Packages, bool Dirty) -> bool
-	{ return FEditorFileUtils::PromptForCheckoutAndSave(Packages, Dirty, true) == FEditorFileUtils::PR_Success; }
+	{ return Files::PromptForCheckoutAndSave(Packages, {.bCheckDirty = Dirty, .bPromptToSave = true}) == Files::PR_Success; }
 	auto DEditorLoadingAndSavingUtils::SaveDirtyPackages(bool Maps, bool Content) -> bool
-	{ return SavePackages(FEditorFileUtils::GetDirtyPackages(Maps, Content), true); }
+	{ return SavePackages(Files::GetDirtyPackages(Maps, Content), true); }
 	auto DEditorLoadingAndSavingUtils::SaveDirtyPackagesWithDialog(bool Maps, bool Content) -> bool
-	{ return SavePackagesWithDialog(FEditorFileUtils::GetDirtyPackages(Maps, Content), true); }
+	{ return SavePackagesWithDialog(Files::GetDirtyPackages(Maps, Content), true); }
 }

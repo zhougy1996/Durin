@@ -84,6 +84,13 @@ namespace Durin::MainFrame
 				const auto Result = ShowMessageDialog(Params.Title, Message, Params.bCanBeDeclined, GEditor && GEditor->GetCapabilities().bPresentWorkspace);
 				return Result == EMessageDialogResult::Yes ? FEditorFileUtils::PR_Success
 					: Result == EMessageDialogResult::No ? FEditorFileUtils::PR_Declined : FEditorFileUtils::PR_Cancelled;
+			}, [](std::string_view Error) {
+				using Action = FEditorFileUtils::ESaveFailureAction;
+				const auto Result = ShowMessageDialog("Save Failed", std::string(Error) +
+					"\n\nRetry this package? Choose No to skip it or Cancel to stop saving.",
+					true, GEditor && GEditor->GetCapabilities().bPresentWorkspace);
+				return Result == EMessageDialogResult::Yes ? Action::Retry
+					: Result == EMessageDialogResult::No ? Action::Continue : Action::Cancel;
 			});
 			DPackageTools::SetReloadPrompt([](std::span<DPackage* const> Packages) {
 				std::string Message = "Discard unsaved changes and reload these packages?";
@@ -645,6 +652,9 @@ namespace Durin::MainFrame
                 ImGui::MenuItem("Export Game...",nullptr,&ViewState.bExportOpen);
 				if (ImGui::MenuItem("Save Current", "Ctrl+S", false, ActiveWorkspace && ActiveWorkspace->CanSaveCurrent()))
 					ActiveWorkspace->SaveCurrent();
+				if (ImGui::MenuItem("Save All Packages", nullptr, false,
+					GEditor && GEditor->GetCapabilities().bEditWorld && GEditor->CanTransact()))
+					DEditorLoadingAndSavingUtils::SaveDirtyPackagesWithDialog(true, true);
 				ImGui::Separator();
 				for (const std::shared_ptr<FAssetEditorToolkit>& Workspace : Toolkits) Workspace->DrawFileMenu();
 				if (ImGui::BeginMenu("Recent Assets"))

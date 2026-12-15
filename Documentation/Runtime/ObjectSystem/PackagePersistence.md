@@ -31,9 +31,14 @@ require the asset runtime. Private prepared graphs are owned by Engine publicati
 and are not admitted by these ordinary save members.
 
 `FSavePackageContext` owns effective `FPackageSaveOptions` and a shared
-`IPackageWriter`. Synchronous saves use the default file writer. Asynchronous saves
-retain the configured writer and effective options through staged publication. `Capture` maps
-the effective mode and generic archive target once; `BeginWrite` transfers detached
+`IPackageWriter`. Both save paths prepare one operation that captures the package,
+stages the main and bulk files, commits them and notifies listeners. The synchronous
+path runs these steps inline without a scheduler. For verified saves,
+`ObjectPackage::WritePackage` produces `FPackageRegistryData` while encoding the
+Registry section. Preparation passes the metadata to the asset layer on success.
+A verified commit returns a file stamp
+even if backup cleanup fails.
+`Capture` applies the save mode and archive target. `BeginWrite` transfers detached
 file descriptors and buffers without recapturing objects.
 
 `CapturePackageLinker` captures reflected and native archive fields into the
@@ -93,39 +98,30 @@ is not proof of target-policy stripping and retains its existing failure contrac
 Byte-producing capture still requires exports; the Engine Cook entrypoint reports
 omitted packages before invoking it. See [Cooking](../Assets/Build/Cooking.md).
 
-Capture and live-object access run on GameThread. With the default file writer,
-accepted `SaveAsync` calls transfer detached buffers and an exclusive lease for
-both destinations to the file I/O pool. The worker writes the bulk companion
-(or removes an obsolete companion), then writes the main file directly. A
-partial write reports the affected paths and has no staged backup. The typed
-task completes with the write result after the handles and lease are released.
-Waiting for the result requires no GameThread publication.
+Capture and live-object access run on GameThread. All asynchronous saves stage
+detached output on the file I/O pool. The dependent GameThread task validates
+and commits the staged files, then finalizes the write or rolls it back.
+The task result includes any staging, commit or cleanup error. Dropping the
+task handle leaves accepted work running through completion.
 
-Default authored saves record disk exports, clear Dirty unless `bKeepDirty`,
-and broadcast on GameThread at admission. Later edits stay dirty. A subsequent
-I/O error is reported by the task. Filtered, cooked and overridden snapshots
-preserve authored state. Callers can stop before submitting the next package.
-An accepted save runs to completion even if the caller drops its handle.
+For authored saves, CoreDObject clears Dirty on accepted submission unless
+`bKeepDirty` is set. An uncommitted failure restores a previously dirty
+package. Edits made during staging stay dirty. Only a committed save records
+disk exports and broadcasts the saved event. Filtered, cooked and overridden
+snapshots preserve authored state.
 
-Custom writers and Engine's asset saves stage detached output on the file I/O pool.
-Engine passes its synchronous encoder, precommit validation and final Registry
-publication to `FSavePackageContext::SaveAsync`. The asset path clears Dirty
-at accepted submission and restores it on an uncommitted failure. Its final
-task carries the Engine result, including physical and Registry failures. The staging worker releases its write closure and triggers a
-task event. The dependent GameThread publication validates
-the transaction, commits and finalizes or rolls back. Its typed task includes
-the publication outcome. The publication owns object-affine captures until its
-body finishes. Normal host ticks advance pending publication and retire saves.
-Submission and drain from within publication or cleanup are rejected.
+File-only and asset saves share `FPackageSaveOperation`. Its asynchronous
+launcher schedules staging on the file I/O pool and a single dependent
+GameThread task. The asset operation completes the file save and publishes
+its Registry metadata in that task. The operation retains package and export
+references until completion returns on GameThread. Reentrant submission and
+drain during completion are rejected.
 
-The shared owner admits at most 64 operations and 256 MiB of detached output
-across asynchronous saves. Slots and byte accounting remain held
-until terminal work is reaped. Admission requires a running scheduler and an
-accepting Game named-thread executor. Disk work is gated until the completion
-task has been admitted. An event releases the gate only after an
-explicit admission decision has been written; disk work reads that decision,
-not event success/cancellation. Failed setup also triggers the gate with a
-rejected decision and cannot start a destructive write.
+The shared owner admits at most 64 operations and 256 MiB of detached output.
+Admission requires a running scheduler and an accepting GameThread executor.
+The staging worker releases its reference before signaling the disk event.
+The owner tracks the disk event and final task until a host tick or drain
+retires the completed entry and releases its capacity.
 
 `DPackage::HasAsyncFileWrites()` reports disk work only, including protected
 staging. `WaitForAsyncFileWrites()` snapshots admitted disk tasks and waits that
@@ -147,8 +143,7 @@ This drain reports host-drain success, not aggregate save-domain success; inspec
 individual results. It rejects reentrant publication callbacks. Shutdown closes
 admission, drains saves and diagnostics, then tears down resources, objects,
 modules and the task system. Engine and asset-runtime shutdown perform this drain; standalone owners must drain before shutting down
-the scheduler. The owner reaps terminal publications and releases retained operation captures on
-host ticks or drain, so object-affine save captures remain owned until GameThread retirement.
+the scheduler.
 
 ## Commit and Recovery Boundaries
 
@@ -186,23 +181,20 @@ between inspection and rename. Internal staging files are trusted. Atomic write
 error handling, destination conflict checks and rollback remain required.
 
 Staged CoreDObject saves commit the companion before its main file and remove obsolete
-companions transactionally. Engine uses the same writer while retaining
-multi-package ordering, transaction-specific sibling paths, catalog snapshots and
-registry projection fencing. Editor callbacks and notifications remain attached to
-final Engine publication.
+companions transactionally. Engine handles batch ordering and publishes saved
+metadata after finalization.
 
 Two file renames are not crash-atomic. These primitives offer in-process rollback,
 not persistent multi-file crash recovery. Cross-process writers require external
 coordination; destination stamps provide optimistic conflict detection. Engine
-retains its manual-repair and projection-pending dispositions. Asset mutation
+reports manual repair paths and fences stale catalog entries. Asset mutation
 jobs execute once; Engine does not persist journals or replay
 interrupted jobs at startup.
 
 ### Writer Outcome Reports
 
 `FSavePackageResult` is shared by staging, commit, finalization, rollback, and the CoreDObject and Engine save APIs.
-The report retains an optional owning `Error`, the physical `State`, the independent
-`RegistryState` (NotAttempted, Published or Pending), and
+The report retains an optional owning `Error`, the physical `State`, and
 `RecoveryFiles`/`AffectedFiles`; no second save-result type or state translation
 exists. Success is absence of an error. A successful phase is not necessarily a
 committed save. File and capture failures convert once in their owning domains,
@@ -217,8 +209,7 @@ no cached message or duplicate typed cause in the completion report.
 | Rollback cannot restore a member | `RecoveryRequired`, error and retained `RecoveryFiles` | Manual recovery may be necessary; failure does not imply unchanged files. |
 | Finalize fails to release a backup | `Committed`, error and retained `RecoveryFiles` | Content was committed even though cleanup failed. |
 
-Keep these payloads on both completion branches. Each staging failure carries the writer鈥檚 error to completion.
-Commit, rollback
+Both completion paths preserve staging errors. Commit, rollback
 and finalization retain their observed physical state and recovery paths.
 
 ## Physical File Admission

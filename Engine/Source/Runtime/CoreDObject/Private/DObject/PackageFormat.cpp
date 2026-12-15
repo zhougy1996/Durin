@@ -44,10 +44,8 @@ namespace Durin::ObjectPackage
 			std::vector<uint32> ExportOrder;
 			std::vector<uint32> ImportRemap;
 			std::vector<uint32> ExportRemap;
-			std::vector<std::string> ImportPaths;
 			std::vector<std::string> ExportPaths;
 			std::vector<FBulkOccurrence> BulkValues;
-			FPackageWriterManifest Manifest;
 		};
 
 		struct FSection
@@ -117,6 +115,13 @@ namespace Durin::ObjectPackage
 				: static_cast<uint32>(std::distance(Frozen.Schemas.begin(), It) + 1);
 		}
 
+		auto FindFieldId(const FSerializedSchema& Schema, std::string_view Name) -> uint32
+		{
+			const auto It = std::ranges::lower_bound(Schema.Fields, Name, BytewiseLess, &FSerializedField::Name);
+			return It == Schema.Fields.end() || It->Name != Name ? 0
+				: static_cast<uint32>(It - Schema.Fields.begin() + 1);
+		}
+
 		auto ValidateType(const FSerializedType& Type, uint32 Depth,
 			FPackageWriterResult* Diagnostic, std::string_view Path) -> bool
 		{
@@ -155,24 +160,23 @@ namespace Durin::ObjectPackage
 			return true;
 		}
 
-		auto ResolvePaths(const FLinkerTables& Linker, bool bImports,
+		auto ResolveExportPaths(const FLinkerTables& Linker,
 			std::vector<std::string>& Out, FPackageWriterResult* Diagnostic) -> bool
 		{
-			const size_t Count = bImports ? Linker.Imports.size() : Linker.Exports.size();
-			Out.resize(Count);
-			for (size_t Index = 0; Index < Count; ++Index)
+			Out.resize(Linker.Exports.size());
+			for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
 			{
 				FPackageIndex PackageIndex;
-				const bool bIndexOk = bImports ? FPackageIndex::TryImport(Index, PackageIndex)
-					: FPackageIndex::TryExport(Index, PackageIndex);
-				const auto PathResult = bIndexOk ? Linker.TryResolvePath(PackageIndex, Out[Index]) : std::expected<void, FLinkerError>{};
-				if (!bIndexOk || !PathResult
-					|| Out[Index].empty())
+				if (!FPackageIndex::TryExport(Index, PackageIndex))
+					return Fail(Diagnostic, EPackageWriterFailure::InvalidIndex,
+						EPackageWriterReason::UnresolvedTablePath, "Exports[" + std::to_string(Index) + "]");
+				const auto Result = Linker.TryResolvePath(PackageIndex, Out[Index]);
+				if (!Result || Out[Index].empty())
 					return Fail(Diagnostic,
-						!PathResult && PathResult.error().Code == ELinkerError::OuterCycle
+						!Result && Result.error().Code == ELinkerError::OuterCycle
 							? EPackageWriterFailure::InvalidTopology : EPackageWriterFailure::InvalidIndex,
 						EPackageWriterReason::UnresolvedTablePath,
-						std::string(bImports ? "Imports[" : "Exports[") + std::to_string(Index) + "]", PathResult ? std::string{} : ToString(PathResult.error()));
+						"Exports[" + std::to_string(Index) + "]", Result ? std::string{} : ToString(Result.error()));
 			}
 			return true;
 		}
@@ -243,10 +247,17 @@ namespace Durin::ObjectPackage
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
 						EPackageWriterReason::InvalidString, std::move(Path));
 				break;
-			case EValueKind::Name:
 			case EValueKind::SoftReference:
-				if (!AddName(Frozen.Names, Value.Text, Diagnostic, Path,
-					Type.Kind == EValueKind::SoftReference)) return false;
+			{
+				if (Value.Text.empty()) break;
+				FSoftObjectPath ObjectPath;
+				if (!FSoftObjectPath::TryCreate(Value.Text, ObjectPath))
+					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
+						EPackageWriterReason::InvalidSoftPath, std::move(Path));
+				[[fallthrough]];
+			}
+			case EValueKind::Name:
+				if (!AddName(Frozen.Names, Value.Text, Diagnostic, Path)) return false;
 				break;
 			case EValueKind::HardReference:
 			{
@@ -265,16 +276,6 @@ namespace Durin::ObjectPackage
 				break;
 			}
 			case EValueKind::Struct:
-				if (bTypeRelative)
-				{
-					const auto Schema = std::ranges::find(Frozen.Source->Schemas, Type.QualifiedName, &FSerializedSchema::QualifiedName);
-					if (Schema == Frozen.Source->Schemas.end())
-						return Fail(Diagnostic, EPackageWriterFailure::InvalidType, EPackageWriterReason::MissingStructSchema, Path);
-					for (const auto& Field : Schema->Fields)
-						if (ContainsHardReferenceType(Field.Type) && !std::ranges::contains(Value.FieldNames, Field.Name))
-							return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
-								EPackageWriterReason::MissingHardReferenceFields, Path);
-				}
 				if (Value.Baseline == EArchiveStructBaseline::Complete
 					&& Value.Elements.size() != Type.Children.size())
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::MissingCompleteFields, Path);
@@ -283,7 +284,19 @@ namespace Durin::ObjectPackage
 					|| (!Value.Provenances.empty() && Value.Provenances.size() != Value.Elements.size()))
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
 						EPackageWriterReason::StructDescriptor, std::move(Path));
+				if (Value.Elements.empty() && !bTypeRelative) break;
 				{
+					const uint32 StructSchemaId = FindSchemaId(Frozen, Type.QualifiedName);
+					if (!StructSchemaId)
+						return Fail(Diagnostic, EPackageWriterFailure::InvalidType, EPackageWriterReason::MissingStructSchema, Path);
+					const auto& Schema = Frozen.Schemas[StructSchemaId - 1];
+					if (bTypeRelative)
+					{
+						for (const auto& Field : Schema.Fields)
+							if (ContainsHardReferenceType(Field.Type) && !std::ranges::contains(Value.FieldNames, Field.Name))
+								return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
+									EPackageWriterReason::MissingHardReferenceFields, Path);
+					}
 					std::vector<size_t> Order(Value.Elements.size());
 					std::iota(Order.begin(), Order.end(), 0);
 					std::ranges::sort(Order, [&](size_t A, size_t B)
@@ -296,12 +309,9 @@ namespace Durin::ObjectPackage
 						if (Position != 0 && Value.FieldNames[Order[Position - 1]] == Value.FieldNames[Index])
 							return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity,
 								EPackageWriterReason::DuplicateStructField, Path);
-						const auto Schema = std::ranges::find(Frozen.Source->Schemas, Type.QualifiedName, &FSerializedSchema::QualifiedName);
-						if (Schema == Frozen.Source->Schemas.end()) return Fail(Diagnostic, EPackageWriterFailure::InvalidType, EPackageWriterReason::MissingStructSchema, Path);
-						const auto Field = std::ranges::find(Schema->Fields, Value.FieldNames[Index], &FSerializedField::Name);
-						if (Field == Schema->Fields.end() || Field->Type != StructFieldTypes(Type, Value)[Index])
+						const uint32 StructFieldId = FindFieldId(Schema, Value.FieldNames[Index]);
+						if (!StructFieldId || Schema.Fields[StructFieldId - 1].Type != StructFieldTypes(Type, Value)[Index])
 							return Fail(Diagnostic, EPackageWriterFailure::InvalidType, EPackageWriterReason::StructFieldType, Path);
-						if (!AddName(Frozen.Names, Value.FieldNames[Index], Diagnostic, Path)) return false;
 						if (!CollectValue(Frozen, StructFieldTypes(Type, Value)[Index], Value.Elements[Index], ExportId,
 							SchemaId, FieldId, Path + "." + Value.FieldNames[Index], Depth + 1, Diagnostic,
 							Value.Baseline != EArchiveStructBaseline::Complete && (Value.Provenances.empty()
@@ -381,45 +391,6 @@ namespace Durin::ObjectPackage
 			return true;
 		}
 
-		auto ValidateObjectPaths(const FSerializedType& Type,
-			const FSerializedValue& Value, std::string_view Path, uint32 Depth,
-			FPackageWriterResult* Diagnostic) -> bool
-		{
-			if (Depth > DastMaximumValueDepth)
-				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
-					EPackageWriterReason::ReferenceDepth, std::string(Path));
-			if (Type.Kind == EValueKind::SoftReference)
-			{
-				FSoftObjectPath ObjectPath;
-				if (!Value.Text.empty() && !FSoftObjectPath::TryCreate(Value.Text, ObjectPath))
-					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
-						EPackageWriterReason::InvalidSoftPath, std::string(Path));
-				return true;
-			}
-			if (Type.Kind == EValueKind::Struct)
-			{
-				if (StructFieldTypes(Type, Value).size() != Value.Elements.size()) return true;
-				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-					if (!ValidateObjectPaths(StructFieldTypes(Type, Value)[Index], Value.Elements[Index],
-						Path, Depth + 1, Diagnostic)) return false;
-			}
-			else if (Type.Kind == EValueKind::FixedArray || Type.Kind == EValueKind::Array)
-			{
-				if (Type.Children.empty()) return true;
-				for (const FSerializedValue& Element : Value.Elements)
-					if (!ValidateObjectPaths(Type.Children.front(), Element,
-						Path, Depth + 1, Diagnostic)) return false;
-			}
-			else if (Type.Kind == EValueKind::Map)
-			{
-				if (Type.Children.size() != 2) return true;
-				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-					if (!ValidateObjectPaths(Type.Children[Index % 2], Value.Elements[Index],
-						Path, Depth + 1, Diagnostic)) return false;
-			}
-			return true;
-		}
-
 		auto Freeze(const FLinkerTables& Linker, FFrozenPackage& Out,
 			FPackageWriterResult* Diagnostic) -> bool
 		{
@@ -440,7 +411,7 @@ namespace Durin::ObjectPackage
 				{
 					if (!Asset.Export.IsExport() || Asset.Export.GetTableIndex() >= Linker.Exports.size()
 						|| !Asset.AssetPath.IsValid()
-						|| Asset.AssetPath.GetPackagePath() != Linker.Summary.PackagePath
+						|| Asset.AssetPath.GetPackagePath().GetView() != Linker.Summary.PackagePath.GetView()
 						|| Asset.ClassName.empty() || !Asset.AssetBundleData.IsValid())
 					{
 						return Fail(Diagnostic, EPackageWriterFailure::InvalidTopology,
@@ -476,32 +447,45 @@ namespace Durin::ObjectPackage
 			for (const std::string& Name : Linker.Names)
 				if (!AddName(Frozen.Names, Name, Diagnostic, "Names")) return false;
 
-			if (!ResolvePaths(Linker, true, Frozen.ImportPaths, Diagnostic)
-				|| !ResolvePaths(Linker, false, Frozen.ExportPaths, Diagnostic)) return false;
+			// Imports have no outer. Sort by their serialized bytes already in the name table.
+			const size_t ImportStart = Frozen.Names.size();
+			for (size_t Index = 0; Index < Linker.Imports.size(); ++Index)
+			{
+				const FPackageImport& Import = Linker.Imports[Index];
+				if (!Import.Outer.IsNull())
+				{
+					std::string Ignored;
+					const auto Outer = Linker.TryResolvePath(Import.Outer, Ignored);
+					return Fail(Diagnostic, !Outer && Outer.error().Code != ELinkerError::OuterCycle
+						? EPackageWriterFailure::InvalidIndex : EPackageWriterFailure::InvalidTopology,
+						EPackageWriterReason::UnresolvedTablePath, "Imports[" + std::to_string(Index) + "]",
+						Outer ? std::string{} : ToString(Outer.error()));
+				}
+				if (!Import.ObjectPath.IsValid() || Import.ObjectPath.IsPackage())
+					return Fail(Diagnostic, EPackageWriterFailure::InvalidIndex, EPackageWriterReason::UnresolvedTablePath,
+						"Imports[" + std::to_string(Index) + "]");
+				if (!AddName(Frozen.Names, Import.ObjectPath.ToString(), Diagnostic, "Imports.ObjectPath")) return false;
+			}
+			Frozen.ImportOrder.resize(Linker.Imports.size());
+			std::iota(Frozen.ImportOrder.begin(), Frozen.ImportOrder.end(), 0u);
+			const auto ImportPath = [&](uint32 Index) -> const std::string& { return Frozen.Names[ImportStart + Index]; };
+			std::ranges::sort(Frozen.ImportOrder, BytewiseLess, ImportPath);
+			Frozen.ImportRemap.resize(Linker.Imports.size());
+			for (uint32 Index = 0; Index < Frozen.ImportOrder.size(); ++Index)
+			{
+				const uint32 OldIndex = Frozen.ImportOrder[Index];
+				if (Index && ImportPath(Frozen.ImportOrder[Index - 1]) == ImportPath(OldIndex))
+					return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity,
+						EPackageWriterReason::DuplicateImport, ImportPath(OldIndex));
+				Frozen.ImportRemap[OldIndex] = Index;
+			}
 			for (const FPackageImport& Import : Linker.Imports)
-				if (!Import.ObjectPath.IsValid() || Import.ObjectPath.IsPackage() || !Import.Outer.IsNull()
-					|| !AddName(Frozen.Names, Import.ObjectPath.ToString(), Diagnostic, "Imports.ObjectPath")
-					|| !AddName(Frozen.Names, Import.ClassName, Diagnostic, "Imports.ClassName", true)) return false;
+				if (!AddName(Frozen.Names, Import.ClassName, Diagnostic, "Imports.ClassName", true)) return false;
+
+			if (!ResolveExportPaths(Linker, Frozen.ExportPaths, Diagnostic)) return false;
 			for (const FPackageExport& Export : Linker.Exports)
 				if (!AddName(Frozen.Names, Export.ObjectName, Diagnostic, "Exports.ObjectName")
 					|| !AddName(Frozen.Names, Export.ClassName, Diagnostic, "Exports.ClassName")) return false;
-
-			Frozen.ImportOrder.resize(Linker.Imports.size());
-			std::iota(Frozen.ImportOrder.begin(), Frozen.ImportOrder.end(), 0u);
-			std::ranges::sort(Frozen.ImportOrder, [&](uint32 Left, uint32 Right)
-			{
-				const FPackageImport& A = Linker.Imports[Left];
-				const FPackageImport& B = Linker.Imports[Right];
-				return CompareIdentity({{A.ObjectPath.ToString(), B.ObjectPath.ToString()},
-					{A.ClassName, B.ClassName}, {Frozen.ImportPaths[Left], Frozen.ImportPaths[Right]}}) < 0;
-			});
-			Frozen.ImportRemap.resize(Linker.Imports.size());
-			for (uint32 NewIndex = 0; NewIndex < Frozen.ImportOrder.size(); ++NewIndex)
-				Frozen.ImportRemap[Frozen.ImportOrder[NewIndex]] = NewIndex;
-			for (size_t Index = 1; Index < Frozen.ImportOrder.size(); ++Index)
-				if (Frozen.ImportPaths[Frozen.ImportOrder[Index - 1]] == Frozen.ImportPaths[Frozen.ImportOrder[Index]])
-					return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity,
-						EPackageWriterReason::DuplicateImport, Frozen.ImportPaths[Frozen.ImportOrder[Index]]);
 
 			Frozen.ExportOrder.resize(Linker.Exports.size());
 			std::iota(Frozen.ExportOrder.begin(), Frozen.ExportOrder.end(), 0u);
@@ -612,15 +596,10 @@ namespace Durin::ObjectPackage
 						return Fail(Diagnostic, EPackageWriterFailure::ManifestMismatch,
 							EPackageWriterReason::MissingPropertySchema, Path);
 					const FSerializedSchema& Schema = Frozen.Schemas[SchemaId - 1];
-					const auto FieldIt = std::lower_bound(Schema.Fields.begin(), Schema.Fields.end(), Property.FieldName,
-						[](const FSerializedField& Field, std::string_view Name) { return BytewiseLess(Field.Name, Name); });
-					if (FieldIt == Schema.Fields.end() || FieldIt->Name != Property.FieldName || FieldIt->Type != Property.Type)
+					const uint32 FieldId = FindFieldId(Schema, Property.FieldName);
+					if (!FieldId || Schema.Fields[FieldId - 1].Type != Property.Type)
 						return Fail(Diagnostic, EPackageWriterFailure::ManifestMismatch,
 							EPackageWriterReason::PropertySchemaMismatch, Path);
-					if (!CollectType(Property.Type, Frozen.Types, Frozen.Names, Diagnostic, Path)) return false;
-					if (!ValidateObjectPaths(Property.Type, Property.Value,
-						Path, 0, Diagnostic)) return false;
-					const uint32 FieldId = static_cast<uint32>(std::distance(Schema.Fields.begin(), FieldIt) + 1);
 					if (!CollectValue(Frozen, Property.Type, Property.Value, NewExport + 1,
 						SchemaId, FieldId, Path, 0, Diagnostic,
 						Export.bUseClassDefaults && Property.Provenance != EPropertyProvenance::Forced,
@@ -628,8 +607,6 @@ namespace Durin::ObjectPackage
 				}
 			}
 
-			std::ranges::sort(Frozen.Types);
-			Frozen.Types.erase(std::unique(Frozen.Types.begin(), Frozen.Types.end()), Frozen.Types.end());
 			for (const FBulkOccurrence& Bulk : Frozen.BulkValues)
 				if (!AddName(Frozen.Names, Bulk.LogicalPath, Diagnostic, "BulkData.LogicalPath")) return false;
 			std::ranges::sort(Frozen.Names, BytewiseLess);
@@ -638,13 +615,6 @@ namespace Durin::ObjectPackage
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
 					EPackageWriterReason::NameTableLimit);
 
-			Frozen.Manifest.Names = Frozen.Names;
-			Frozen.Manifest.Types = Frozen.Types;
-			for (const FSerializedSchema& Schema : Frozen.Schemas)
-				Frozen.Manifest.Schemas.push_back(Schema.QualifiedName);
-			for (uint32 Index : Frozen.ImportOrder) Frozen.Manifest.Imports.push_back(Frozen.ImportPaths[Index]);
-			for (uint32 Index : Frozen.ExportOrder) Frozen.Manifest.Exports.push_back(Frozen.ExportPaths[Index]);
-			for (const FBulkOccurrence& Bulk : Frozen.BulkValues) Frozen.Manifest.BulkValues.push_back(Bulk.LogicalPath);
 			Out = std::move(Frozen);
 			return true;
 		}
@@ -863,7 +833,7 @@ namespace Durin::ObjectPackage
 
 		auto EncodeSections(const FFrozenPackage& Frozen, std::vector<FSection>& Sections,
 			FByteBuffer* External, uint64 BoundExternalExtent,
-			FXxHash128 BoundExternalHash, FPackageWriterResult* Diagnostic) -> bool
+			FXxHash128 BoundExternalHash, FPackageWriterResult* Diagnostic, FPackageRegistryData* Registry = nullptr) -> bool
 		{
 			FByteBuffer Inline;
 			std::vector<FPlacedBulk> Placed;
@@ -872,8 +842,8 @@ namespace Durin::ObjectPackage
 			const FXxHash128 ExternalHash = External
 				? (External->empty() ? FXxHash128{} : FXxHash128::HashBuffer(*External))
 				: BoundExternalHash;
-			if (!External && (ExternalExtent != BoundExternalExtent
-					|| ((ExternalExtent == 0) != ExternalHash.IsZero())))
+			if ((!External && ExternalExtent != BoundExternalExtent)
+				|| (ExternalExtent == 0) != ExternalHash.IsZero())
 				return Fail(Diagnostic, EPackageWriterFailure::InvalidBulkData,
 					EPackageWriterReason::BulkBindingMismatch);
 
@@ -887,15 +857,25 @@ namespace Durin::ObjectPackage
 				return true;
 			};
 
+			const auto& Summary = Frozen.Source->Summary;
+			if (Registry)
+			{
+				Registry->PackagePath = Summary.PackagePath;
+				Registry->ExportCount = static_cast<uint32>(Frozen.ExportOrder.size());
+				Registry->TopLevelAssets.reserve(Summary.TopLevelAssets.size());
+				Registry->ExternalBulkBytes = ExternalExtent;
+				Registry->ExternalBulkHash = ExternalHash;
+			}
 			auto Writer = MakeWriter();
 			Writer->WriteU32(DastRegistryVersion);
 			{
 				Writer->WriteVarUInt(Frozen.ExportOrder.size());
 				std::vector<const FPackageSummary::FTopLevelAsset*> Assets;
-				for (const FPackageSummary::FTopLevelAsset& Asset : Frozen.Source->Summary.TopLevelAssets)
+				for (const FPackageSummary::FTopLevelAsset& Asset : Summary.TopLevelAssets)
 					Assets.push_back(&Asset);
 				std::ranges::sort(Assets, [](const auto* Left, const auto* Right) {
-					return Left->AssetPath < Right->AssetPath;
+					// All assets share the exact package prefix. DAST orders the remaining bytes.
+					return BytewiseLess(Left->AssetPath.GetAssetName(), Right->AssetPath.GetAssetName());
 				});
 				Writer->WriteVarUInt(Assets.size());
 				for (const FPackageSummary::FTopLevelAsset* Asset : Assets)
@@ -908,28 +888,48 @@ namespace Durin::ObjectPackage
 					Writer->WriteVarUInt(FindNameId(Frozen, Asset->ClassName));
 					Writer->WriteVarUInt(FindNameId(Frozen, Asset->RedirectDestination.ToString()));
 
-					WriteAssetManagementMetadata(*Writer, Asset->PrimaryAssetId, Asset->AssetBundleData);
+					if (!WriteAssetManagementMetadata(*Writer, Asset->PrimaryAssetId, Asset->AssetBundleData))
+						return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
+							EPackageWriterReason::InvalidTopLevelAsset, "Registry.ManagementMetadata");
+					if (Registry)
+						Registry->TopLevelAssets.push_back({
+							.ExportId = static_cast<uint32>(Export),
+							.AssetPath = Asset->AssetPath,
+							.AssetClassName = Asset->ClassName,
+							.RedirectDestination = Asset->RedirectDestination,
+							.PrimaryAssetId = Asset->PrimaryAssetId.IsValid() ? Asset->PrimaryAssetId : FPrimaryAssetId{},
+							.AssetBundleData = Asset->AssetBundleData});
 				}
 			}
-			std::array<std::vector<std::string>, 4> RegistryLists;
+			// Name IDs encode byte order. Keep the typed source alongside each ID so
+			// the file and the optional projection share the same sort and deduplication.
+			auto WriteList = [&]<typename T>(const std::vector<T>& Values, std::vector<T> FPackageRegistryData::* Field)
 			{
-				for (const FPackagePath& Path : Frozen.Source->Summary.HardPackageDependencies)
-					RegistryLists[0].push_back(Path.ToString());
-				for (const FPackagePath& Path : Frozen.Source->Summary.SoftPackageDependencies)
-					RegistryLists[1].push_back(Path.ToString());
-			}
-			RegistryLists[2] = Frozen.Source->Summary.SearchableNames;
-			for (const auto& Path : Frozen.Source->Summary.BuildPackageDependencies)
-				RegistryLists[3].push_back(Path.ToString());
-			for (size_t ListIndex = 0; ListIndex < RegistryLists.size(); ++ListIndex)
-			{
-				const auto& List = RegistryLists[ListIndex];
-				std::vector<uint32> Ids;
-				for (const std::string& Name : List) Ids.push_back(FindNameId(Frozen, Name));
-				std::ranges::sort(Ids); Ids.erase(std::unique(Ids.begin(), Ids.end()), Ids.end());
-				Writer->WriteVarUInt(Ids.size());
-				for (uint32 Id : Ids) Writer->WriteVarUInt(Id);
-			}
+				using FEntry = std::pair<uint32, const T*>;
+				std::vector<FEntry> Entries;
+				Entries.reserve(Values.size());
+				for (const T& Value : Values)
+				{
+					if constexpr (std::is_same_v<T, FPackagePath>)
+						Entries.emplace_back(FindNameId(Frozen, Value.GetView()), &Value);
+					else
+						Entries.emplace_back(FindNameId(Frozen, Value), &Value);
+				}
+				std::ranges::sort(Entries, {}, &FEntry::first);
+				const auto Tail = std::ranges::unique(Entries, {}, &FEntry::first);
+				Entries.erase(Tail.begin(), Tail.end());
+				Writer->WriteVarUInt(Entries.size());
+				if (Registry) (Registry->*Field).reserve(Entries.size());
+				for (const auto& [Id, Value] : Entries)
+				{
+					Writer->WriteVarUInt(Id);
+					if (Registry) (Registry->*Field).push_back(*Value);
+				}
+			};
+			WriteList(Summary.HardPackageDependencies, &FPackageRegistryData::HardPackageReferences);
+			WriteList(Summary.SoftPackageDependencies, &FPackageRegistryData::SoftPackageReferences);
+			WriteList(Summary.SearchableNames, &FPackageRegistryData::SearchableNames);
+			WriteList(Summary.BuildPackageDependencies, &FPackageRegistryData::BuildPackageReferences);
 			Writer->WriteU64(ExternalExtent);
 			Writer->WriteHash128(ExternalHash);
 			if (!Publish(EDastSection::Registry, std::move(Writer))) return false;
@@ -945,8 +945,7 @@ namespace Durin::ObjectPackage
 				Writer->WriteVarUInt(FindNameId(Frozen, Import.ObjectPath.ToString()));
 				Writer->WriteVarUInt(0);
 				Writer->WriteVarUInt(FindNameId(Frozen, Import.ClassName));
-				int64 Outer = 0; if (!RemapIndex(Frozen, Import.Outer, Outer, Diagnostic, "Imports.Outer")) return false;
-				Writer->WriteVarInt(Outer);
+				Writer->WriteVarInt(0); // Imports always have a null outer.
 			}
 			if (!Publish(EDastSection::Imports, std::move(Writer))) return false;
 
@@ -1012,11 +1011,8 @@ namespace Durin::ObjectPackage
 				for (const FPropertyTag* Property : Properties)
 				{
 					const uint32 SchemaId = FindSchemaId(Frozen, Property->DeclaringType);
-					const FSerializedSchema& Schema = Frozen.Schemas[SchemaId - 1];
-					const auto FieldIt = std::lower_bound(Schema.Fields.begin(), Schema.Fields.end(), Property->FieldName,
-						[](const FSerializedField& Field, std::string_view Name) { return BytewiseLess(Field.Name, Name); });
 					Writer->WriteVarUInt(SchemaId);
-					Writer->WriteVarUInt(std::distance(Schema.Fields.begin(), FieldIt) + 1);
+					Writer->WriteVarUInt(FindFieldId(Frozen.Schemas[SchemaId - 1], Property->FieldName));
 					Writer->WriteVarUInt(FindTypeId(Frozen, Property->Type));
 					Writer->WriteU8(static_cast<uint8>(Property->Provenance));
 					const std::string Path = Frozen.ExportPaths[OldIndex] + "."
@@ -1057,7 +1053,8 @@ namespace Durin::ObjectPackage
 				Directory.WriteVarUInt(Thumbnails.size());
 				for (const auto& [Name, Image] : Thumbnails)
 				{
-					if (!std::ranges::binary_search(Frozen.Manifest.Exports, Name, BytewiseLess)
+					if (!std::ranges::binary_search(Frozen.ExportOrder, Name, BytewiseLess,
+						[&](uint32 Index) -> const std::string& { return Frozen.ExportPaths[Index]; })
 						|| (Image.Width == 0) != Image.CompressedImageData.empty()
 						|| (Image.Height == 0) != Image.CompressedImageData.empty())
 						return Fail(Diagnostic, EPackageWriterFailure::InvalidInput, EPackageWriterReason::RecordLimit, Name);
@@ -1138,19 +1135,9 @@ namespace Durin::ObjectPackage
 		}
 	}
 
-	static auto FreezePackageInternal(const FLinkerTables& Linker, FPackageWriterManifest& OutManifest,
-		FPackageWriterResult* OutDiagnostic) -> bool
-	{
-		if (OutDiagnostic) OutDiagnostic->Reset();
-		FFrozenPackage Frozen;
-		if (!Freeze(Linker, Frozen, OutDiagnostic)) return false;
-		OutManifest = std::move(Frozen.Manifest);
-		return true;
-	}
-
 	static auto WritePackageInternal(const FLinkerTables& Linker,
 		FByteBuffer& OutPackageBytes,
-		FByteBuffer& OutBulkBytes,
+		FByteBuffer& OutBulkBytes, FPackageRegistryData* OutRegistry,
 		FPackageWriterResult* OutDiagnostic) -> bool
 	{
 		if (OutDiagnostic) OutDiagnostic->Reset();
@@ -1161,10 +1148,13 @@ namespace Durin::ObjectPackage
 		if (!Freeze(Linker, Frozen, OutDiagnostic)) return false;
 		std::vector<FSection> Sections;
 		FByteBuffer BulkBytes;
-		if (!EncodeSections(Frozen, Sections, &BulkBytes, 0, {}, OutDiagnostic)) return false;
+		FPackageRegistryData Registry;
+		if (!EncodeSections(Frozen, Sections, &BulkBytes, 0, {}, OutDiagnostic,
+			OutRegistry ? &Registry : nullptr)) return false;
 		FByteBuffer PackageBytes;
 		if (!Assemble(Sections, PackageBytes, OutDiagnostic,
 			Linker.FormatVersion, false)) return false;
+		if (OutRegistry) *OutRegistry = std::move(Registry);
 		OutPackageBytes = std::move(PackageBytes);
 		OutBulkBytes = std::move(BulkBytes);
 		return true;
@@ -1191,19 +1181,11 @@ namespace Durin::ObjectPackage
 		return true;
 	}
 
-	auto FreezePackage(const FLinkerTables& Linker, FPackageWriterManifest& OutManifest) -> FPackageWriterResult
-	{
-		FPackageWriterResult Result;
-		if (!FreezePackageInternal(Linker, OutManifest, &Result) && Result.Succeeded())
-			Result = {EPackageWriterFailure::InvalidValue, {}, EPackageWriterReason::IncompleteEncoding};
-		return Result;
-	}
-
 	auto WritePackage(const FLinkerTables& Linker, FByteBuffer& OutPackageBytes,
-		FByteBuffer& OutBulkBytes) -> FPackageWriterResult
+		FByteBuffer& OutBulkBytes, FPackageRegistryData* OutRegistry) -> FPackageWriterResult
 	{
 		FPackageWriterResult Result;
-		if (!WritePackageInternal(Linker, OutPackageBytes, OutBulkBytes, &Result) && Result.Succeeded())
+		if (!WritePackageInternal(Linker, OutPackageBytes, OutBulkBytes, OutRegistry, &Result) && Result.Succeeded())
 			Result = {EPackageWriterFailure::InvalidValue, {}, EPackageWriterReason::IncompleteEncoding};
 		return Result;
 	}

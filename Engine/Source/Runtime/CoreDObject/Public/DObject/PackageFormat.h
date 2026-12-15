@@ -113,7 +113,6 @@ namespace Durin::ObjectPackage
 		DuplicateMapKey,
 		BlobLimit,
 		InvalidBulkDescriptor,
-		ReferenceDepth,
 		InvalidSoftPath,
 		UnsupportedVersion,
 		TableLimit,
@@ -172,24 +171,11 @@ namespace Durin::ObjectPackage
 	// Convert a failed encoding result while preserving an existing lower-layer cause.
 	COREDOBJECT_API auto ToError(const FPackageWriterResult& Error) -> UnifiedError::FError;
 
-
-	struct FPackageWriterManifest
-	{
-		std::vector<std::string> Names;
-		std::vector<FSerializedType> Types;
-		std::vector<std::string> Schemas;
-		std::vector<std::string> Imports;
-		std::vector<std::string> Exports;
-		std::vector<std::string> BulkValues;
-
-		auto operator==(const FPackageWriterManifest&) const -> bool = default;
-	};
-
 	struct FPackageAssetRegistryData
 	{
 		uint32 ExportId = 0;
 		FTopLevelAssetPath AssetPath;
-		std::string ClassName;
+		std::string AssetClassName;
 		FSoftObjectPath RedirectDestination;
 		FPrimaryAssetId PrimaryAssetId;
 		FAssetBundleData AssetBundleData;
@@ -325,15 +311,11 @@ namespace Durin::ObjectPackage
 	};
 	COREDOBJECT_API auto FormatPackageError(const FPackageReaderResult& Error) -> std::string;
 
-
-	// Freezes a detached linker model without emitting package bytes.
-	COREDOBJECT_API auto FreezePackage(
-		const FLinkerTables& Linker,
-		FPackageWriterManifest& OutManifest) -> FPackageWriterResult;
+	// On success, optional metadata contains the Registry records emitted during encoding.
 	COREDOBJECT_API auto WritePackage(
 		const FLinkerTables& Linker,
 		FByteBuffer& OutPackageBytes,
-		FByteBuffer& OutBulkBytes) -> FPackageWriterResult;
+		FByteBuffer& OutBulkBytes, FPackageRegistryData* OutRegistry = nullptr) -> FPackageWriterResult;
 	COREDOBJECT_API auto WritePackageMain(
 		const FLinkerTables& Linker,
 		uint64 ExternalBulkBytes,

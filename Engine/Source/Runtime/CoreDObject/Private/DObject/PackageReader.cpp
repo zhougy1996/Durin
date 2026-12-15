@@ -345,7 +345,7 @@ namespace Durin::ObjectPackage
 				Registry.TopLevelAssets.push_back({
 					.ExportId = static_cast<uint32>(ExportId),
 					.AssetPath = std::move(AssetPath),
-					.ClassName = Names[ClassId - 1],
+					.AssetClassName = Names[ClassId - 1],
 					.RedirectDestination = std::move(RedirectDestination)});
 				if (!ReadAssetManagementMetadata(Reader, Registry.TopLevelAssets.back().PrimaryAssetId, Registry.TopLevelAssets.back().AssetBundleData))
 					return Fail(Diagnostic, EPackageReaderFailure::InvalidRegistry, EPackageReaderReason::TopLevelRecord, "Registry.ManagementMetadata");
@@ -991,7 +991,7 @@ namespace Durin::ObjectPackage
 						EPackageReaderReason::TopLevelExportIndex, "Registry.TopLevelAssets");
 				const FPackageExport& Export = Linker.Exports[ExportIndex];
 				if (!Export.Outer.IsNull() || Export.ObjectName != Asset.AssetPath.GetAssetName()
-					|| Export.ClassName != Asset.ClassName)
+					|| Export.ClassName != Asset.AssetClassName)
 					return Fail(OutDiagnostic, EPackageReaderFailure::InvalidTopology,
 						EPackageReaderReason::TopLevelTopology,
 						Asset.AssetPath.ToString());
@@ -1002,7 +1002,7 @@ namespace Durin::ObjectPackage
 				Linker.Summary.TopLevelAssets.push_back({
 					.Export = ExportId,
 					.AssetPath = Asset.AssetPath,
-					.ClassName = Asset.ClassName,
+					.ClassName = Asset.AssetClassName,
 					.RedirectDestination = Asset.RedirectDestination,
 					.PrimaryAssetId = Asset.PrimaryAssetId,
 					.AssetBundleData = Asset.AssetBundleData});

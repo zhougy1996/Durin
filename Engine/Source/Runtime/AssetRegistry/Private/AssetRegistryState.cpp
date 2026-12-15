@@ -158,6 +158,32 @@ namespace Durin
 			}
 		}
 
+		auto ValidateMetadata(const FPackageData& Data) -> FAssetRegistryResult
+		{
+			const auto& Path = Data.PackagePath;
+			const auto PathsCanonical = [](const std::vector<FPackagePath>& Paths) {
+				return std::ranges::is_sorted(Paths,
+					[](const FPackagePath& Left, const FPackagePath& Right) {
+						return Left.GetView() < Right.GetView();
+					}) && std::adjacent_find(Paths.begin(), Paths.end()) == Paths.end();
+			};
+			if (Data.ObjectCount == 0 || !PathsCanonical(Data.Dependencies)
+				|| !PathsCanonical(Data.SoftDependencies)
+				|| !PathsCanonical(Data.BuildDependencies)
+				|| !std::ranges::is_sorted(Data.SearchableNames)
+				|| std::adjacent_find(Data.SearchableNames.begin(),
+					Data.SearchableNames.end()) != Data.SearchableNames.end()
+				|| ((Data.BulkSegmentExtent == 0)
+					!= Data.BulkSegmentDigest.IsZero()))
+				return {EAssetRegistryError::CorruptFile,
+					{.Reason = EAssetRegistryFailure::InconsistentMetadata, .Path = Path.ToString()}};
+			if (!ArePackageAssetsValid(Data.TopLevelAssets, Path,
+				Data.ObjectCount, Data.Dependencies))
+				return {EAssetRegistryError::CorruptFile,
+					{.Reason = EAssetRegistryFailure::InvalidPublicationAssets, .Path = Path.ToString()}};
+			return {};
+		}
+
 		auto ValidatePublication(
 			const FAssetRegistryPublication& Publication) -> FAssetRegistryResult
 		{
@@ -166,31 +192,13 @@ namespace Durin
 				|| Publication.ReferenceFingerprints.size() != Publication.Assets.size())
 				return {EAssetRegistryError::StaleData,
 					{.Reason = EAssetRegistryFailure::IncompleteProjection}};
-			const auto PathsCanonical = [](const std::vector<FPackagePath>& Paths) {
-				return std::ranges::is_sorted(Paths,
-					[](const FPackagePath& Left, const FPackagePath& Right) {
-						return Left.GetView() < Right.GetView();
-					}) && std::adjacent_find(Paths.begin(), Paths.end()) == Paths.end();
-			};
 			std::vector<FAssetPackageReferenceEdge> ExpectedEdges;
 			for (const auto& [Path, Data] : Publication.Assets)
 			{
-				if (Path != Data.PackagePath
-					|| !Publication.ReferenceFingerprints.contains(Path)
-					|| Data.ObjectCount == 0 || !PathsCanonical(Data.Dependencies)
-					|| !PathsCanonical(Data.SoftDependencies)
-					|| !PathsCanonical(Data.BuildDependencies)
-					|| !std::ranges::is_sorted(Data.SearchableNames)
-					|| std::adjacent_find(Data.SearchableNames.begin(),
-						Data.SearchableNames.end()) != Data.SearchableNames.end()
-					|| ((Data.BulkSegmentExtent == 0)
-						!= Data.BulkSegmentDigest.IsZero()))
+				if (Path != Data.PackagePath || !Publication.ReferenceFingerprints.contains(Path))
 					return {EAssetRegistryError::CorruptFile,
 						{.Reason = EAssetRegistryFailure::InconsistentMetadata, .Path = Path.ToString()}};
-				if (!ArePackageAssetsValid(Data.TopLevelAssets, Path,
-					Data.ObjectCount, Data.Dependencies))
-					return {EAssetRegistryError::CorruptFile,
-						{.Reason = EAssetRegistryFailure::InvalidPublicationAssets, .Path = Path.ToString()}};
+				if (auto Result = ValidateMetadata(Data); !Result) return Result;
 				const FAssetPackageFingerprint ExpectedFingerprint{
 					.FileSize = Data.FileSize,
 					.LastWriteTimeTicks = Data.LastWriteTimeTicks,
@@ -457,7 +465,7 @@ namespace Durin
 	}
 
 	auto FAssetRegistryState::Publish(
-		FAssetRegistryPublication Publication) -> FAssetRegistryResult
+		FAssetRegistryPublication Publication, bool bFromScan) -> FAssetRegistryResult
 	{
 		std::unique_lock Lock(Mutex);
 		if (Publication.ExpectedRevision != Revision)
@@ -465,12 +473,17 @@ namespace Durin
 				.Actual = Revision, .Expected = Publication.ExpectedRevision}};
 		if (FAssetRegistryResult Validation = ValidatePublication(Publication); !Validation)
 			return Validation;
+		// Only a complete scan reconciles all paths. Listeners may fence new changes.
+		if (bFromScan) ProjectionFences.clear();
 		if (Assets == Publication.Assets
 			&& CaptureReferenceEdgesLocked() == Publication.ReferenceEdges
 			&& References.SourceFingerprints == Publication.ReferenceFingerprints
 			&& References.bComplete == Publication.bReferenceIndexComplete)
 		{
 			References.Errors = std::move(Publication.ReferenceErrors);
+			Lock.unlock();
+			MarkAssetRegistryCachesDirty();
+			Durin::Private::InvalidateSoftObjectCaches();
 			return {};
 		}
 		FContentChangeBatch Batch{Revision, Revision + 1};
@@ -496,8 +509,15 @@ namespace Durin
 		References.bComplete = Publication.bReferenceIndexComplete;
 		++Revision;
 		Lock.unlock();
+		MarkAssetRegistryCachesDirty();
+		Durin::Private::InvalidateSoftObjectCaches();
 		OnAssetCatalogChanged().Broadcast(Batch);
 		return {};
+	}
+
+	auto FAssetRegistryState::AssetsSaved(std::vector<FPackageData> Saved) -> void
+	{
+		if (!Saved.empty()) ApplyChanges(std::unique_lock(Mutex), Saved);
 	}
 
 	auto FAssetRegistryState::PublishDelta(FAssetRegistryDelta Delta) -> FAssetRegistryResult
@@ -507,7 +527,6 @@ namespace Durin
 			return {EAssetRegistryError::StaleData, {.Reason = EAssetRegistryFailure::DeltaRevision,
 				.Actual = Revision, .Expected = Delta.ExpectedRevision}};
 		// Validate the changed packages as a self-contained projection before mutating state.
-		FAssetRegistryPublication Publication;
 		std::unordered_set<FPackagePath> Touched;
 		auto Touch = [&](const FPackagePath& Path) -> bool {
 			return Path.IsValid() && Touched.insert(Path).second;
@@ -517,14 +536,14 @@ namespace Durin
 			if (!Touch(Data.PackagePath) || Assets.contains(Data.PackagePath))
 				return {EAssetRegistryError::StaleData,
 					{.Reason = EAssetRegistryFailure::InvalidAdd, .Path = Data.PackagePath.ToString()}};
-			Publication.Assets.emplace(Data.PackagePath, std::move(Data));
+			if (auto Result = ValidateMetadata(Data); !Result) return Result;
 		}
 		for (FPackageData& Data : Delta.Replaces)
 		{
 			if (!Touch(Data.PackagePath) || !Assets.contains(Data.PackagePath))
 				return {EAssetRegistryError::StaleData,
 					{.Reason = EAssetRegistryFailure::InvalidReplace, .Path = Data.PackagePath.ToString()}};
-			Publication.Assets.insert_or_assign(Data.PackagePath, std::move(Data));
+			if (auto Result = ValidateMetadata(Data); !Result) return Result;
 		}
 		for (const FPackagePath& Path : Delta.Removes)
 		{
@@ -537,70 +556,64 @@ namespace Durin
 				return {EAssetRegistryError::CorruptFile,
 					{.Reason = EAssetRegistryFailure::InvalidInvalidation, .Path = Path.ToString()}};
 
-		for (const auto& [Path, Data] : Publication.Assets)
-		{
-			const FAssetPackageFingerprint Fingerprint{
-				.FileSize = Data.FileSize,
-				.LastWriteTimeTicks = Data.LastWriteTimeTicks,
-				.ReaderVersion = Data.FormatVersion};
-			Publication.ReferenceFingerprints.emplace(Path, Fingerprint);
-			auto AddEdge = [&](EAssetReferenceKind Kind, const FPackagePath& Target) {
-				Publication.ReferenceEdges.push_back({.SourcePackage = Path,
-					.SourceFingerprint = Fingerprint, .Kind = Kind, .TargetPath = Target});
-			};
-			VisitAssetPackageReferences(Data, AddEdge);
-		}
-		std::ranges::sort(Publication.ReferenceEdges,
-			[](const FAssetPackageReferenceEdge& Left,
-				const FAssetPackageReferenceEdge& Right) {
-				return std::tuple(Left.TargetPath.GetView(), Left.SourcePackage.GetView(), Left.Kind)
-					< std::tuple(Right.TargetPath.GetView(), Right.SourcePackage.GetView(), Right.Kind);
-			});
-		Publication.ReferenceEdges.erase(std::unique(Publication.ReferenceEdges.begin(),
-			Publication.ReferenceEdges.end()), Publication.ReferenceEdges.end());
-		Publication.bReferenceIndexComplete = true;
-		if (FAssetRegistryResult Validation = ValidatePublication(Publication); !Validation)
-			return Validation;
+		Delta.Adds.append_range(std::views::as_rvalue(Delta.Replaces));
+		ApplyChanges(std::move(Lock), Delta.Adds, Delta.Removes, Delta.ReferenceInvalidations);
+		return {};
+	}
 
+	auto FAssetRegistryState::ApplyChanges(std::unique_lock<std::shared_mutex> Lock,
+		std::span<FPackageData> Updates, std::span<const FPackagePath> Removes,
+		std::span<const FPackagePath> Invalidations) -> void
+	{
 		FContentChangeBatch Batch{Revision, Revision + 1};
-		for (const FPackagePath& Path : Touched)
+		for (auto& Data : Updates)
 		{
+			const auto Path = Data.PackagePath;
+			ProjectionFences.erase(Path);
 			const auto Before = Assets.find(Path);
-			const auto After = Publication.Assets.find(Path);
-			if (Before != Assets.end() && After != Publication.Assets.end()
-				&& Before->second == After->second) continue;
-			Batch.Changes.push_back({Before == Assets.end() ? EContentChangeKind::Added
-				: After == Publication.Assets.end() ? EContentChangeKind::Removed
-				: EContentChangeKind::Modified,
-				Before == Assets.end() ? "" : Before->second.PhysicalPath,
-				After == Publication.Assets.end() ? "" : After->second.PhysicalPath,
-				Before == Assets.end() ? "" : Path.ToString(),
-				After == Publication.Assets.end() ? "" : Path.ToString()});
+			if (Before != Assets.end() && Before->second == Data) continue;
+			Batch.Changes.push_back({Before == Assets.end() ? EContentChangeKind::Added : EContentChangeKind::Modified,
+				Before == Assets.end() ? "" : Before->second.PhysicalPath, Data.PhysicalPath,
+				Before == Assets.end() ? "" : Path.ToString(), Path.ToString()});
+
+			const FAssetPackageFingerprint Fingerprint{
+				.FileSize = Data.FileSize, .LastWriteTimeTicks = Data.LastWriteTimeTicks,
+				.ReaderVersion = Data.FormatVersion};
+			std::vector<FAssetPackageReferenceEdge> Edges;
+			VisitAssetPackageReferences(Data, [&](EAssetReferenceKind Kind, const FPackagePath& Target) {
+				Edges.push_back({.SourcePackage = Path, .SourceFingerprint = Fingerprint, .Kind = Kind, .TargetPath = Target});
+			});
+			std::ranges::sort(Edges, [](const auto& Left, const auto& Right) {
+				return std::tuple(Left.TargetPath.GetView(), Left.Kind) < std::tuple(Right.TargetPath.GetView(), Right.Kind);
+			});
+			Edges.erase(std::unique(Edges.begin(), Edges.end()), Edges.end());
+			// Replace keys as well as values to preserve case-only renames.
+			Assets.erase(Path);
+			Assets.emplace(Path, std::move(Data));
+			References.SourceFingerprints.erase(Path);
+			References.SourceFingerprints.emplace(Path, Fingerprint);
+			ReferenceEdgesBySource.erase(Path);
+			if (!Edges.empty()) ReferenceEdgesBySource.emplace(Path, std::move(Edges));
+		}
+		for (const auto& Path : Removes)
+		{
+			Batch.Changes.push_back({EContentChangeKind::Removed, Assets.at(Path).PhysicalPath, {}, Path.ToString(), {}});
+			Assets.erase(Path);
+			References.SourceFingerprints.erase(Path);
+			ReferenceEdgesBySource.erase(Path);
+			ProjectionFences.erase(Path);
 		}
 		const bool Changed = !Batch.Changes.empty();
-		if (!Batch.Changes.empty())
+		if (Changed)
 		{
-			for (const FPackagePath& Path : Touched)
-			{
-				ReferenceEdgesBySource.erase(Path);
-				References.SourceFingerprints.erase(Path);
-				Assets.erase(Path);
-			}
-			for (auto& [Path, Data] : Publication.Assets)
-				Assets.emplace(Path, std::move(Data));
-			for (const auto& [Path, Fingerprint] : Publication.ReferenceFingerprints)
-				References.SourceFingerprints.emplace(Path, Fingerprint);
-			for (auto& Edge : Publication.ReferenceEdges)
-				ReferenceEdgesBySource[Edge.SourcePackage].push_back(std::move(Edge));
 			Changes.Append(Batch);
 			++Revision;
 		}
-		for (const FPackagePath& Path : Touched) ProjectionFences.erase(Path);
-		for (const FPackagePath& Path : Delta.ReferenceInvalidations)
-			ProjectionFences.erase(Path);
+		for (const FPackagePath& Path : Invalidations) ProjectionFences.erase(Path);
 		Lock.unlock();
+		MarkAssetRegistryCachesDirty();
+		Durin::Private::InvalidateSoftObjectCaches();
 		if (Changed) OnAssetCatalogChanged().Broadcast(Batch);
-		return {};
 	}
 
 	auto FAssetRegistryState::Fence(std::span<const FPackagePath> Paths) -> void
@@ -704,50 +717,17 @@ namespace Durin
 	auto PublishAssetRegistryPublication(
 		FAssetRegistryPublication Publication) -> FAssetRegistryResult
 	{
-		FAssetRegistryResult Result = AssetPrivate::GetAssetRegistryState().Publish(
-			std::move(Publication));
-		if (Result)
-		{
-			AssetPrivate::MarkAssetRegistryCachesDirty();
-			Durin::Private::InvalidateSoftObjectCaches();
-		}
-		return Result;
+		return AssetPrivate::GetAssetRegistryState().Publish(std::move(Publication));
 	}
 
-	auto AssetsSaved(
-		std::vector<FPackageData> Assets, const FAssetRegistryPublication& Expected) -> FAssetRegistryResult
+	auto AssetsSaved(std::vector<FPackageData> Assets) -> void
 	{
-		if (Assets.empty()) return {};
-		std::unordered_set<FPackagePath> SeenPaths;
-		for (const FPackageData& Data : Assets)
-		{
-			if (!Data.PackagePath.IsValid()
-				|| !SeenPaths.insert(Data.PackagePath).second)
-				return {EAssetRegistryError::InvalidPath, {.Reason = EAssetRegistryFailure::InvalidBatch, .Path = Data.PackagePath.ToString()}};
-		}
-		FAssetRegistryDelta Delta{.ExpectedRevision = Expected.ExpectedRevision};
-		for (FPackageData& Data : Assets)
-		{
-			const FPackagePath Path = Data.PackagePath;
-			if (Expected.Assets.contains(Path))
-				Delta.Replaces.push_back(std::move(Data));
-			else
-				Delta.Adds.push_back(std::move(Data));
-			Delta.ReferenceInvalidations.push_back(Path);
-		}
-		return PublishAssetRegistryDelta(std::move(Delta));
+		AssetPrivate::GetAssetRegistryState().AssetsSaved(std::move(Assets));
 	}
 
 	auto PublishAssetRegistryDelta(FAssetRegistryDelta Delta) -> FAssetRegistryResult
 	{
-		FAssetRegistryResult Result = AssetPrivate::GetAssetRegistryState().PublishDelta(
-			std::move(Delta));
-		if (Result)
-		{
-			AssetPrivate::MarkAssetRegistryCachesDirty();
-			Durin::Private::InvalidateSoftObjectCaches();
-		}
-		return Result;
+		return AssetPrivate::GetAssetRegistryState().PublishDelta(std::move(Delta));
 	}
 
 	auto FenceAssetRegistryProjection(std::span<const FPackagePath> Paths) -> void

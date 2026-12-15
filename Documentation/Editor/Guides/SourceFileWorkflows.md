@@ -49,9 +49,10 @@ the background; final publication waits until the editor permits content changes
 The browser refreshes once at batch
 completion, revealing a single asset or the destination folder for multiple assets.
 The result notification summarizes successes, failures, and canceled items; failure
-details remain in notification history. Save failure keeps the asset resident;
-**Retry saves** on the notification or **Import > Retry Texture Saves** retries
-persistence without rereading or rebuilding the source.
+details remain in notification history. If a texture or static mesh imports
+but fails to save, fix the reported issue and choose **File > Save All Packages**.
+This saves other modified packages too.
+You do not need to import the source again.
 
 For every single-output choice, the editor creates the final package and final
 asset object directly through the selected concrete Factory. Import is not a

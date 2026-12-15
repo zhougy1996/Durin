@@ -50,9 +50,8 @@ namespace Durin
 		FAssetRegistryPublication Publication) -> FAssetRegistryResult;
 	ASSETREGISTRY_API auto PublishAssetRegistryDelta(FAssetRegistryDelta Delta)
 		-> FAssetRegistryResult;
-	// Owned saved metadata, checked against the caller's admission revision.
-	ASSETREGISTRY_API auto AssetsSaved(std::vector<FPackageData> Assets,
-		const FAssetRegistryPublication& Expected) -> FAssetRegistryResult;
+	// Notify the Registry of committed packages using their validated save headers.
+	ASSETREGISTRY_API auto AssetsSaved(std::vector<FPackageData> Assets) -> void;
 	ASSETREGISTRY_API auto FenceAssetRegistryProjection(
 		std::span<const FPackagePath> Paths) -> void;
 	ASSETREGISTRY_API auto ClearAssetRegistryProjectionFence(

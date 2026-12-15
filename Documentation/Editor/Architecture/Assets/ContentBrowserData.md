@@ -238,7 +238,7 @@ gated by the live provider and current permission policy. Retirement revokes adm
 while external notifications for committed changes remain deliverable.
 
 Diagnostics use feedback or Core logging; actual changes use `FContentChangeBatch`.
-Save collects only its own `OnSaved` changes; nested operations publish separately.
+Save derives changes from each selected package's commit result. Nested operations publish separately.
 Providers keep local success/stop state for transfers and observed directory
 effects. Asset staging, persistence/recovery evidence and deletion attempts remain
 with their native owners. Creating an incidental parent directory does not make

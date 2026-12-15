@@ -1,3 +1,4 @@
+#include "Misc/PackageWriter.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Texture/Texture2D.h"
 #include "DObject/Class.h"
@@ -15,7 +16,6 @@
 using Durin::Testing::FSceneTaskHarness;
 using Durin::Testing::ImportSceneForTest;
 #include "Misc/FeedbackContext.h"
-#include "Asset/Testing/PackageSaveTesting.h"
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "NativeAssetBuildTestSupport.h"
@@ -528,68 +528,6 @@ TEST(FSceneImportTests, CombinedPreviewRejectsOccupiedMeshOutputAndRebasesFromCa
 	EXPECT_EQ(Rebased.Materials.size(), Preview.Materials.size());
 }
 
-TEST(FSceneImportTests, OptionalSaveFailureRetainsEveryImportedOutput)
-{
-	using namespace Durin;
-	using namespace Durin::AssetForge;
-	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("SplitPartial", "StaticModelMaterials/PrimitiveProjection.gltf");
-	std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials/Triangle.bin",
-		std::filesystem::path(Fixture.Source).parent_path() / "Triangle.bin");
-	FAssetImportReport Result;
-	{
-		Testing::FScopedPackageSaveFault Fault([](Testing::EPackageSaveFaultPoint Phase, size_t Index) {
-			return Phase == Testing::EPackageSaveFaultPoint::StagePackage && Index == 1;
-		});
-		Result = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory,
-			FStaticMeshImportSettings::MakeDurin(), {}, {}, {}, FAssetPackageSaveArgs{});
-	}
-	ASSERT_TRUE(Result) << Result.Message;
-	ASSERT_TRUE(Result.SaveResult);
-	EXPECT_FALSE(*Result.SaveResult);
-	EXPECT_EQ(Result.SaveResult->SavedPackages.size(), 1u);
-	EXPECT_EQ(Result.ImportedPackages.size(), 5u);
-	EXPECT_EQ(std::ranges::count(Result.Outputs, EImportOutputState::Imported, &FImportOutputSummary::State), 5);
-	std::vector<DPackage*> Packages;
-	for (const auto& Path : Result.ImportedPackages)
-	{
-		auto* Package = FindResidentPackage(Path);
-		ASSERT_NE(Package, nullptr);
-		EXPECT_FALSE(Package->IsGraphPrivate());
-		EXPECT_EQ(Package->IsDirty(), Path != Result.SaveResult->SavedPackages.front());
-		Packages.push_back(Package);
-	}
-	EXPECT_TRUE(SavePackages(Packages));
-}
-
-TEST(FSceneImportTests, ThrowingSavePublicationReportsBatchFailure)
-{
-	using namespace Durin;
-	using namespace Durin::AssetForge;
-	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("ThrowingSavePublication");
-	Testing::FScopedPackageSaveFault Fault([](Testing::EPackageSaveFaultPoint Phase, size_t Index) {
-		if (Index == 1 && Phase == Testing::EPackageSaveFaultPoint::PublishPackage)
-			throw std::runtime_error("injected scene save publication exception");
-		return false;
-	});
-	const auto Result = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory,
-		FStaticMeshImportSettings::MakeDurin(), {.MeshMode = EAssetImportMeshMode::Combined}, {}, {}, FAssetPackageSaveArgs{});
-
-	ASSERT_TRUE(Result) << Result.Message;
-	ASSERT_TRUE(Result.SaveResult);
-	const auto& Batch = *Result.SaveResult;
-	EXPECT_FALSE(Batch);
-	ASSERT_GE(Result.ImportedPackages.size(), 2u);
-	ASSERT_EQ(Batch.SavedPackages.size(), 1u);
-	EXPECT_EQ(Batch.SavedPackages.front(), Result.ImportedPackages[0]);
-	EXPECT_EQ(Batch.FailedPackage, Result.ImportedPackages[1]);
-	EXPECT_NE(Result.Message.find("injected scene save publication exception"), std::string::npos) << Result.Message;
-	EXPECT_TRUE(std::ranges::any_of(Result.Diagnostics, [](const auto& Diagnostic) {
-		return Diagnostic.Category == EImportDiagnosticCategory::PersistenceFailure && Diagnostic.Phase == "scene-save";
-	}));
-}
-
 TEST(FSceneImportTests, PreparationAdvancesOneOutputPerTickInEachPass)
 {
 	using namespace Durin;
@@ -811,19 +749,25 @@ TEST(FSceneImportTests, AsyncSessionCancelsBeforePublication)
 TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
 {
 	using namespace Durin;
+	using namespace Durin::AssetForge;
 	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("AsyncPartial");
-	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory,
-		FStaticMeshImportSettings::MakeDurin(),
-		{.MeshMode = EAssetImportMeshMode::Combined});
+	const auto Fixture = InitializeFixture("SplitPartial", "StaticModelMaterials/PrimitiveProjection.gltf");
+	std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials/Triangle.bin",
+		std::filesystem::path(Fixture.Source).parent_path() / "Triangle.bin");
+	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(), {});
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
-	{
-		Testing::FScopedPackageSaveFault Fault([](Testing::EPackageSaveFaultPoint Phase, size_t Index) {
-			return Index == 1 && Phase == Testing::EPackageSaveFaultPoint::PublishRegistry;
-		});
-		ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}, FAssetPackageSaveArgs{}));
-	}
+	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory);
+	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
+	ASSERT_EQ(Preview.Outputs.size(), 5u);
+	const auto Mesh = std::ranges::find(Preview.Outputs, "StaticMesh", &FImportOutputSummary::Role);
+	ASSERT_NE(Mesh, Preview.Outputs.end());
+	const auto Physical = FMountPaths::ResolveAssetPath(Mesh->AssetPath.GetView());
+	ASSERT_TRUE(Physical);
+	auto Access = FPackageFileAccess::TryReadPackage(Physical->PhysicalPath.generic_string() + ".dasset");
+	ASSERT_TRUE(Access);
+	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}, FAssetPackageSaveArgs{}));
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	Access.reset();
 	const auto& Result = Session.GetReport();
 	ASSERT_TRUE(Result);
 	ASSERT_TRUE(Result.SaveResult);
@@ -831,16 +775,26 @@ TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
 	ASSERT_NE(Session.GetTask(), nullptr);
 	EXPECT_EQ(Session.GetTask()->GetObjects().size(), Result.ImportedPackages.size());
 
-	EXPECT_EQ(Result.SaveResult->SavedPackages.size(), 1u) << Result.Message;
-	EXPECT_EQ(Result.SaveResult->Result.State, Durin::EPackageWriteState::Committed);
-	EXPECT_EQ(Result.SaveResult->Result.RegistryState, Durin::EPackageRegistryState::Pending);
-	EXPECT_NE(Result.Message.find("saved 1 of"), std::string::npos);
-	EXPECT_NE(Result.Message.find("asset catalog requires synchronization"), std::string::npos);
-	for (const auto& Path : Result.ImportedPackages) EXPECT_NE(FindResidentPackage(Path), nullptr);
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_EQ(Result.ImportedPackages.size(), 5u);
+	const auto& Batch = *Result.SaveResult;
+	EXPECT_EQ(Batch.FailedPackage, Mesh->AssetPath);
+	EXPECT_EQ(Batch.Result.State, EPackageWriteState::NotCommitted);
+	const auto Failed = std::ranges::find(Result.ImportedPackages, Mesh->AssetPath);
+	ASSERT_NE(Failed, Result.ImportedPackages.end());
+	ASSERT_NE(Failed, Result.ImportedPackages.begin());
+	EXPECT_EQ(Batch.SavedPackages, std::vector<FPackagePath>(Result.ImportedPackages.begin(), Failed));
+	EXPECT_EQ(std::ranges::count(Result.Outputs, EImportOutputState::Imported, &FImportOutputSummary::State), 5);
 	std::vector<DPackage*> Packages;
-	for (const auto& Path : Result.ImportedPackages) Packages.push_back(FindResidentPackage(Path));
-	EXPECT_TRUE(SavePackages(Packages));
+	for (const auto& Path : Result.ImportedPackages)
+	{
+		auto* Package = FindResidentPackage(Path);
+		ASSERT_NE(Package, nullptr);
+		EXPECT_FALSE(Package->IsGraphPrivate());
+		EXPECT_EQ(Package->IsDirty(), !std::ranges::contains(Batch.SavedPackages, Path));
+		if (Package->IsDirty()) Packages.push_back(Package);
+	}
+	ASSERT_TRUE(SavePackages(Packages));
+	for (const auto& Path : Result.ImportedPackages) EXPECT_TRUE(FindPackageExact(Path));
 }
 
 TEST(FSceneImportTests, BatchCancellationFinishesSubmittedPackageAndSkipsRemainingPackages)
@@ -1130,53 +1084,6 @@ TEST(FSceneImportTests, StandaloneMeshReplacementCannotIntroduceGltfOrFbxSources
 	ASSERT_EQ(Dialogs.size(), 1u);
 	EXPECT_EQ(Dialogs.front().Pattern.find("*.fbx"), std::string::npos);
 	EXPECT_EQ(Dialogs.front().Pattern.find("*.gltf"), std::string::npos);
-}
-
-TEST(FSceneImportTests, SaveFaultsKeepImportedGraphsAndUseOrdinaryRetry)
-{
-	using namespace Durin;
-	using namespace Durin::AssetForge;
-	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("SaveRetry");
-	for (const auto Failure : {Testing::EPackageSaveFaultPoint::CreateDirectories,
-		Testing::EPackageSaveFaultPoint::StagePackage, Testing::EPackageSaveFaultPoint::PublishPackage,
-		Testing::EPackageSaveFaultPoint::PublishRegistry})
-	{
-		const auto Destination = MakeAssetPath(Fixture.DestinationDirectory.ToString() + std::format("/Fault{}", static_cast<int>(Failure)));
-		FAssetImportReport Result;
-		bool bInjected = false;
-		{
-			Testing::FScopedPackageSaveFault Fault([&](Testing::EPackageSaveFaultPoint Phase, size_t) {
-				if (Phase != Failure) return false;
-				bInjected = true;
-				return true;
-			});
-			Result = ImportSceneForTest(Fixture.Source, Destination,
-				FStaticMeshImportSettings::MakeDurin(),
-				{.MeshMode = EAssetImportMeshMode::Combined}, {}, {}, FAssetPackageSaveArgs{});
-		}
-		ASSERT_TRUE(Result) << Result.Message;
-		EXPECT_TRUE(bInjected);
-		ASSERT_TRUE(Result.SaveResult);
-		EXPECT_FALSE(*Result.SaveResult);
-		ASSERT_FALSE(Result.ImportedPackages.empty());
-		std::vector<DPackage*> Packages;
-		for (const auto& Path : Result.ImportedPackages)
-		{
-			auto* Package = FindResidentPackage(Path);
-			ASSERT_NE(Package, nullptr);
-			EXPECT_FALSE(Package->IsGraphPrivate());
-			Packages.push_back(Package);
-		}
-		// Registry publication failure keeps valid committed content; reconcile it before retry.
-		if (Failure == Testing::EPackageSaveFaultPoint::PublishRegistry) ASSERT_TRUE(RefreshAssetRegistry());
-		ASSERT_TRUE(SavePackages(Packages));
-		for (auto* Package : Packages)
-		{
-			EXPECT_FALSE(Package->IsDirty());
-			EXPECT_TRUE(FindPackageExact(Package->GetPackagePathIdentity()));
-		}
-	}
 }
 
 TEST(FSceneImportTests, SourceTransformsMaskFactorAndTexturelessEmissiveArePublished)

@@ -27,6 +27,28 @@ namespace Durin
 		}
 	}
 
+	auto FAssetPackageHeader::FromRegistry(ObjectPackage::FPackageRegistryData Registry,
+		uint32 FormatVersion) -> FAssetPackageHeader
+	{
+		FAssetPackageHeader Header{
+			.PackagePath = Registry.PackagePath,
+			.FormatVersion = FormatVersion,
+			.ObjectCount = Registry.ExportCount,
+			.BulkSegmentExtent = Registry.ExternalBulkBytes,
+			.BulkSegmentDigest = Registry.ExternalBulkHash};
+		for (auto& Asset : Registry.TopLevelAssets)
+			Header.TopLevelAssets.push_back({.AssetPath = std::move(Asset.AssetPath),
+				.AssetClassName = std::move(Asset.AssetClassName),
+				.RedirectDestination = std::move(Asset.RedirectDestination),
+				.PrimaryAssetId = Asset.PrimaryAssetId,
+				.AssetBundleData = std::move(Asset.AssetBundleData)});
+		Header.Dependencies = std::move(Registry.HardPackageReferences);
+		Header.SoftDependencies = std::move(Registry.SoftPackageReferences);
+		Header.BuildDependencies = std::move(Registry.BuildPackageReferences);
+		Header.SearchableNames = std::move(Registry.SearchableNames);
+		return Header;
+	}
+
 	auto ReadAssetPackageHeaderBytes(FByteView FrontMatter,
 		uint64 PhysicalFileBytes, uint64 PhysicalBulkBytes,
 		const FPackagePath& PackagePath, FAssetPackageHeader& OutHeader)
@@ -58,25 +80,8 @@ namespace Durin
 			Registry)))
 			return ReaderError(ReaderDiagnostic);
 
-		FAssetPackageHeader Header{
-			.PackagePath = Registry.PackagePath,
-			.FormatVersion = Preamble.FormatVersion,
-			.ObjectCount = Registry.ExportCount,
-			.BulkSegmentExtent = Registry.ExternalBulkBytes,
-			.BulkSegmentDigest = Registry.ExternalBulkHash,
-			.BytesRead = Preamble.HeaderBytes};
-		for (auto& Asset : Registry.TopLevelAssets)
-			Header.TopLevelAssets.push_back({.AssetPath = std::move(Asset.AssetPath),
-				.AssetClassName = std::move(Asset.ClassName),
-				.RedirectDestination = std::move(Asset.RedirectDestination),
-				.PrimaryAssetId = Asset.PrimaryAssetId,
-				.AssetBundleData = std::move(Asset.AssetBundleData)});
-		Header.Dependencies.assign(Registry.HardPackageReferences.begin(),
-			Registry.HardPackageReferences.end());
-		Header.SoftDependencies.assign(Registry.SoftPackageReferences.begin(),
-			Registry.SoftPackageReferences.end());
-		Header.BuildDependencies = std::move(Registry.BuildPackageReferences);
-		Header.SearchableNames = std::move(Registry.SearchableNames);
+		auto Header = FAssetPackageHeader::FromRegistry(std::move(Registry), Preamble.FormatVersion);
+		Header.BytesRead = Preamble.HeaderBytes;
 		if (!ArePackageAssetsValid(Header.TopLevelAssets, PackagePath,
 			Header.ObjectCount, Header.Dependencies))
 			return Error(EAssetRegistryError::CorruptFile,

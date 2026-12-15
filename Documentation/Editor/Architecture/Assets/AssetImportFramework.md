@@ -239,7 +239,7 @@ set. `SaveResult` is an optional owned `FSavePackageResult`: absent when saving 
 not attempted, and present for both successful and failed saves. Failed or canceled
 reimports never attempt saving. A save error does not rewrite the reimport status,
 message or factory cause. It retains the ordinary save error and observed effects,
-including committed content with a pending Registry projection.
+including committed content when backup cleanup fails.
 
 Editor completion handlers refresh source-dependent presentation after successful
 reimport even when saving fails, and display the save error separately. Discovery
@@ -517,7 +517,7 @@ policy.
 
 TextureEditor uses a native multi-select file picker for Texture2D. Its private
 `FTextureFileImport` service owns a bounded batch queue, factory
-invocation, save, and failed-save retry independently from UI. One detached source
+invocation and initial persistence independently from UI. One detached source
 is captured, decoded, and classified on a worker at a time. A prepared-source
 factory opt-in submits asynchronous texture compilation; the accepted object is
 pinned until completion, and saving waits for successful build and provenance
@@ -530,13 +530,11 @@ filename stem and an empty suffix, following the shared
 package and asset names; naming proposes a destination without reserving it, and
 task admission still checks occupancy before publishing the asset.
 
-The import queue directly consumes Engine's `DPackage::SaveAsync` Task for disk
+The import queue directly consumes Engine's `SavePackageAsync` Task for disk
 saving. The Task owns final persistence and Registry publication; the queue owns
-batch presentation after observing completion. Failure tests use ordinary package
-save fault injection, so batch execution has one asynchronous save path. Importer
+batch presentation after observing completion. Importer
 teardown drops observation without leaving UI callbacks in admitted Engine work.
-On `FCoreDelegates::OnPreExit`, TextureEditor removes the batch import and save
-retry actions and releases its importer. This joins any outstanding decode,
+On `FCoreDelegates::OnPreExit`, TextureEditor removes the batch import action and releases its importer. This joins any outstanding decode,
 discards unpublished input, and finishes compilation of the current committed
 texture while its compiler is still available. Launch drains already submitted saves.
 CoreDObject package-only saves do not publish catalog metadata or editor notifications.
@@ -545,8 +543,9 @@ final publication run on the GameThread, while package/bulk staging and byte
 verification run on the shared file I/O pool. The presenter reports
 `Saving` and polls without waiting. Mutation pauses defer final publication;
 teardown drains and abandons the staged save before discarding the candidate.
-Snapshot conflicts retain the dirty asset for retry. Explicit Retry Texture
-Saves and ordinary synchronous callers continue to use the existing save path.
+Failed writes leave dirty assets available to the
+[editor save commands](AssetTools.md#saving-and-feedback). The importer
+releases each asset after its initial save attempt.
 See [asynchronous save staging](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md#asynchronous-save-staging)
 for ownership and transaction boundaries.
 
@@ -576,7 +575,7 @@ to mutation admission. Cancellation skips queued files after the current item;
 failures continue to the next item. Batch completion coalesces browser presentation
 and reports counts and diagnostics through notifications. Teardown joins decoding,
 cancels/drains active compilation, and discards the unfinished package before
-releasing feature code. Failed saves retain completed resident assets for retry.
+releasing feature code. Ordinary package lifetime rules apply after a failed save.
 
 Standalone StaticMesh dialogs are host presentations owned by their feature
 module. The Scene dialog

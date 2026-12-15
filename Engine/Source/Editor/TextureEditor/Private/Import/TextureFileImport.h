@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "FileHelpers.h"
 #include "Misc/FeedbackContext.h"
 #include "Misc/SavePackageResult.h"
 #include "Tasks/Task.h"
@@ -12,8 +11,7 @@
 
 namespace Durin::TextureEditor
 {
-	// UI-independent first-import/save policy. Failed saves retain resident assets
-	// and can be retried without reopening or decoding the source.
+	// Failed imports that produced assets use ordinary package recovery.
 	class FTextureFileImport
 	{
 	public:
@@ -39,17 +37,12 @@ namespace Durin::TextureEditor
 		auto GetTimingDetails() const -> const std::string& { return TimingDetails; }
 		auto ImportFile(std::string_view Filename, std::string_view Directory)
 			-> DObject*;
-		auto RetryPendingSaves() -> void;
-		auto HasPendingSaves() const -> bool { return !PendingSaves.empty(); }
-		auto CanRetrySaves() const -> bool { return bMutationAllowed && !bRunning && HasPendingSaves(); }
 
 	private:
 		auto AdmitFile(std::string_view Filename, std::string_view Directory,
 			std::shared_ptr<const AssetForge::Builtins::FPreparedTexture2DImport> Prepared = {}, FFeedbackContext* Warn = nullptr) -> DObject*;
 		auto FinishBatch() -> void;
-		auto Save(const FPackagePath& Path) -> bool;
 		FImportDialogCallbacks Callbacks;
-		std::vector<FPackagePath> PendingSaves;
 		struct FPreparation
 		{
 			std::shared_ptr<AssetForge::Builtins::FPreparedTexture2DImport> Data;

@@ -178,8 +178,9 @@ refresh. `PostEditChange` starts independent render compilation.
 
 Factories report authored import success with `EReimportResult`; compilation failure,
 cancellation or stale work cannot undo it. `FReimportManager` and the dialog own
-persistence. Save failure retains the Dirty authored object and reports only a save
-cause. Retry Save performs persistence without decoding or rebuilding.
+persistence. The dialog releases its operation after the first save attempt
+and notifies the host on success. Use [Save All Packages](AssetTools.md#saving-and-feedback)
+to recover a failed write.
 
 The dialog queries `DStaticMesh::IsCompiling`, explicitly finishes selected work
 before persistence and saves even when DDC failed. It owns no compile callback or

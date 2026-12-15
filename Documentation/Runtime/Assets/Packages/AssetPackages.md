@@ -383,6 +383,13 @@ record. DAST v12 uses registry-v4. The rebuildable
 AssetRegistry cache schema is 7. See [Primary Asset Management](PrimaryAssetManagement.md). No package class, redirect, or
 main-export id exists at package level.
 
+The writer orders top-level paths by serialized bytes and uses the final export
+IDs. It sorts and deduplicates each dependency and searchable-name list by name
+ID. The same traversal supplies the optional in-memory Registry result, including
+the external bulk size and digest. Primary asset IDs use a single colon as the
+separator. Both writer and reader allow up to 65,536 bundles per asset and
+65,536 paths per bundle.
+
 ### Defaults And Version Policy
 
 Ordinary `SavePackage(Package)` writes v12 deltas against paired class/default
@@ -505,29 +512,29 @@ parameter in ordinary saves. Clean resident packages may be saved; Dirty control
 which packages the editor chooses to submit, not save admission.
 
 Synchronous, asynchronous, and batch saves share destination admission,
-version validation, destination stamp capture, closure encoding,
-and physical commit verification. Asynchronous asset saves delegate staging,
+destination stamp capture, closure encoding and physical commit verification.
+The codec validates the newly encoded header before staging. Save admission
+never infers the on-disk format from a Registry record.
+Asynchronous asset saves delegate staging,
 commit and finalization to CoreDObject and publish Registry metadata in the
 tracked completion. Batches stop at the first failure and never roll
 back earlier successful packages. Saving validates the complete new
 v12 closure, publishes owned payloads before the main image that binds them,
 verifies the stable closure, broadcasts the saved package, and publishes
-a revisioned Registry delta. Asynchronous saves clear Dirty once the serialized
+the captured package metadata through `AssetsSaved`. Asynchronous saves clear Dirty once the serialized
 bytes are accepted for writing. Publication preserves edits made after submission.
 Synchronous and batch saves clear Dirty on physical commit. Set `bKeepDirty`
 to preserve the current dirty flag. Ordinary editor asset saves complete synchronously.
 Edits made by saved-event
 listeners after dirty clearing remain dirty. Failure before authored commit
-restores the prior closure and leaves the package retryably Dirty. Registry
-failure after authored commit keeps valid bytes, fences the affected path, and
-reports `State = Committed` and `RegistryState = Pending` for reconciliation.
+restores the prior closure and leaves the package retryably Dirty.
 
 The private implementation separates stage inputs and failure ownership:
 
 | Boundary | Input and owned state | Failure responsibility |
 | --- | --- | --- |
-| `AssetPackageOperations.cpp` | Engine capture and submission. The async publication holds the canonical header, destination and participant snapshot. CoreDObject owns the package pins and detached write. | Reject stale async participants; stop batches without undoing completed members. Workers stage only the writer; the operation is released on GameThread. |
-| `AssetPackageSavePublication.cpp` | The staged preparation, publication options and expected Registry revision. | The transaction entrypoint revalidates live-state admission. The physical writer owns file recovery; CoreDObject verifies the replacement before releasing backups. Engine fences the affected projection when Registry publication fails. |
+| `AssetPackageOperations.cpp` | Engine capture and submission. The async publication holds the captured header and destination. CoreDObject owns the package pins and detached write. | Recheck the resident package and destination mapping; stop batches without undoing completed members. Workers stage only the writer; the operation is released on GameThread. |
+| `AssetPackageSavePublication.cpp` | The staged package and validated header. | Rechecks admission before commit, verifies the replacement, finalizes the writer and notifies the Registry. |
 | `AssetPackageInspection.cpp` | Immutable package/bulk bytes and mounted identity; inspection outputs. | Inspection remains construct-free and publishes no state. Explicit typed reads delegate value restoration to the load Archive. |
 | `AssetPackageLoadArchive.cpp` | Borrowed linker property tags, structured values and load bindings; separate byte-tool reads. | Own Archive traversal and consumption checks; typed byte-tool restoration may resolve external object references. Graph construction and rollback belong to the caller. |
 | `AssetPackageCook.cpp` | Source/output identities and immutable closures; relocated buffers and reference mappings. | Return canonical output or an encoding/read failure; no file publication. |
@@ -586,22 +593,18 @@ indexed traversal rather than requiring a sequential formatter cursor.
 
 Synchronous `SavePackage` returns `bool`. Callers that need diagnostics or commit
 effects use `SavePackageDetailed`, which returns `FSavePackageResult` by value.
-Asynchronous saves return the same result. `FAssetBatchSaveResult` also records batch progress. Each result carries an optional owning `Error`, physical write `State`,
-and `RegistryState`. An error with an empty message still reports failure.
+Asynchronous saves return the same result. `FAssetBatchSaveResult` also records batch progress. Each result carries an optional owning `Error` and physical write `State`. An error with an empty message still reports failure.
 
 | Outcome | Report evidence | Caller interpretation |
 | --- | --- | --- |
-| Complete synchronous save | No error, `Committed`, `Published` | Both content and catalog are current. |
-| Rejection before commit or successful rollback | Error, `NotCommitted`, `NotAttempted` | The previous content remains in place. |
-| Ordinary Registry publication failure after commit | Error; `Committed + Pending` | Valid committed bytes remain, with projection fenced for reconciliation. |
+| Complete synchronous save | No error, `Committed` | Both content and catalog are current. |
+| Rejection before commit or successful rollback | Error, `NotCommitted` | The previous content remains in place. |
 | Failed restoration | Error, `RecoveryRequired` | Retained backup paths identify the files to recover. |
-| Failed backup cleanup after commit | Error, `Committed` | Valid content remains committed. The result retains backup paths and reports Registry publication separately. |
-| Later batch member fails | `SavedPackages`, `FailedPackage`, and `Result` | Earlier members stay committed. The failed member can have committed content while its registry publication is pending. |
+| Failed backup cleanup after commit | Error, `Committed` | Valid content remains committed. The result retains backup paths. A cleanup error alone does not fence the package. |
+| Later batch member fails | `SavedPackages`, `FailedPackage`, and `Result` | Earlier members stay committed. Check the failed member’s physical write state. |
 
 Physical writer reports retain recovery/affected paths as described in
 [writer outcome reports](../../ObjectSystem/PackagePersistence.md#writer-outcome-reports).
-The same result carries those paths through Engine publication. When registry publication
-and backup cleanup both fail, the registry error retains the cleanup diagnostic as context.
 Capture and encoding errors retain their original identities. Runtime initialization, save-readiness and mutation admission,
 byte relocation/reference rewriting and Cook canonicalization return
 `std::expected<void, UnifiedError::FError>` instead of publication reports. Encoding
@@ -634,13 +637,6 @@ requesting any persistence. Applied packages remain Dirty and NewlyCreated until
 ordinary save publishes them. There is no public prepared-save protocol or
 import-specific Registry rollback policy. Optional persistence uses `SavePackage`
 or `DPackage::SaveAsync`; a save failure retains the imported live graph for retry.
-
-Save fault injection is separate from content parameters, in
-`Asset/Testing/PackageSaveTesting.h`. Synchronous calls observe the scoped hook;
-asynchronous operations copy it at admission. Callback captures must own what they
-need through completion. Scene import captures its hook at import admission and
-maps per-package faults to its explicit input sequence; no thread-local scope is
-kept across a coroutine suspension.
 
 Load resolves the source-version policy, validates the main/bulk closure and
 obtains detached linker tables. It constructs package/export skeletons, follows

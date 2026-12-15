@@ -48,7 +48,7 @@ namespace Durin
 		bool bKeepDirty = false;
 	};
 
-	// Applies to one ordinary package save. Catalog publication may still need reconciliation.
+	// A cleanup error does not undo a committed write.
 	inline auto IsPackageSaveCommitted(const FSavePackageResult& Result) -> bool
 	{
 		return Result.State == EPackageWriteState::Committed;
@@ -78,7 +78,7 @@ namespace Durin
 		explicit operator bool() const { return Succeeded(); }
 	};
 	// Saves in input order. Stops at the first failure;
-	// SavedPackages stay committed. FailedPackage may have its own write and Registry states.
+	// SavedPackages stay committed. Result describes the last attempted write.
 	ENGINE_API auto SavePackages(
 		std::span<DPackage* const> Packages,
 		const FAssetPackageSaveArgs& Args = {}

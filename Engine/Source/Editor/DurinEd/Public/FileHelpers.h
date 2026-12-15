@@ -2,27 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
-#include "DObject/AssetPath.h"
 
 namespace Durin
 {
 	class DPackage;
 	class DWorld;
 	struct FSavePackageResult;
-
-	// Observes this lexical batch's physical saves; nested batches require their own observer.
-	class FScopedPackageSaveObserver
-	{
-	public:
-		DURINED_API explicit FScopedPackageSaveObserver(std::function<void(const FPackagePath&)> OnSaved);
-		DURINED_API ~FScopedPackageSaveObserver();
-		FScopedPackageSaveObserver(const FScopedPackageSaveObserver&) = delete;
-		auto operator=(const FScopedPackageSaveObserver&) -> FScopedPackageSaveObserver& = delete;
-	private:
-		friend class DEditorLoadingAndSavingUtils;
-		FScopedPackageSaveObserver* Previous;
-		std::function<void(const FPackagePath&)> Callback;
-	};
 
 	// Editor loading and saving policy. Filtering an empty set succeeds; failures preserve prior committed files.
 	class DEditorLoadingAndSavingUtils
@@ -50,26 +35,19 @@ namespace Durin
 		{
 			bool bCheckDirty = false;
 			bool bPromptToSave = false;
-			bool bAlreadyCheckedOut = false;
 			bool bCanBeDeclined = true;
-			bool bIsExplicitSave = false;
 			std::string Title = "Save Content";
 			std::string Message = "Select Content to Save";
 			std::vector<DPackage*>* OutFailedPackages = nullptr;
 		};
 		// The host must outlive its binding. An unavailable requested prompt cancels.
 		using FSavePrompt = std::function<EPromptReturnCode(std::span<DPackage* const>, const FPromptForCheckoutAndSaveParams&)>;
-		DURINED_API static auto SetSavePrompt(FSavePrompt Prompt) -> void;
+		enum class ESaveFailureAction { Retry, Continue, Cancel };
+		using FSaveFailurePrompt = std::function<ESaveFailureAction(std::string_view)>;
+		DURINED_API static auto SetSavePrompt(FSavePrompt Prompt, FSaveFailurePrompt OnFailure = {}) -> void;
 		[[nodiscard]] DURINED_API static auto SaveDirtyPackages(bool bPromptUserToSave,
 			bool bSaveMapPackages, bool bSaveContentPackages) -> bool;
 		DURINED_API static auto PromptForCheckoutAndSave(std::span<DPackage* const> Packages,
-			FPromptForCheckoutAndSaveParams& Params) -> EPromptReturnCode;
-		DURINED_API static auto PromptForCheckoutAndSave(std::span<DPackage* const> Packages,
-			bool bCheckDirty, bool bPromptToSave, std::vector<DPackage*>* OutFailedPackages = nullptr,
-			bool bAlreadyCheckedOut = false, bool bCanBeDeclined = true) -> EPromptReturnCode;
-		DURINED_API static auto PromptForCheckoutAndSave(std::span<DPackage* const> Packages,
-			bool bCheckDirty, bool bPromptToSave, std::string_view Title, std::string_view Message,
-			std::vector<DPackage*>* OutFailedPackages = nullptr, bool bAlreadyCheckedOut = false,
-			bool bCanBeDeclined = true) -> EPromptReturnCode;
+			const FPromptForCheckoutAndSaveParams& Params) -> EPromptReturnCode;
 	};
 }

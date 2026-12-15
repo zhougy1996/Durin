@@ -329,8 +329,8 @@ namespace Durin
 				const auto Report = SavePackageDetailed(Package);
 				if (!Report)
 				{
-					const std::array Paths{Package->GetPackagePathIdentity()};
-					FenceAssetRegistryProjection(Paths);
+					if (Report.State != EPackageWriteState::NotCommitted && !IsPackageSaveCommitted(Report))
+						FenceAssetRegistryProjection(std::array{Package->GetPackagePathIdentity()});
 					if (Report.Error) FFeedbackContext::Get().Error(Report.Error->ToString());
 				}
 				if (Partial.bDirty) Package->MarkDirty();

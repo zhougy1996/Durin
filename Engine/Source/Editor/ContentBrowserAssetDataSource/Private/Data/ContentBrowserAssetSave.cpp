@@ -5,6 +5,7 @@
 #include "Misc/FeedbackContext.h"
 #include "AssetRegistry/Catalog.h"
 #include "Asset/Load.h"
+#include "Asset/PackageSerialization.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/MountPaths.h"
@@ -76,40 +77,34 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				Report(ELogLevel::Error, Item.PackagePath.ToString() + ": " + Error);
 				continue;
 			}
-			bool Committed = false;
-			bool ReportedFailure = false;
-			FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
-				ReportedFailure |= Level >= ELogLevel::Error;
-				Report(Level, Message);
-			});
+			FFeedbackContext Feedback({}, Report);
 			FScopedFeedbackContext Scope(Feedback);
-			const auto OnSaved = [&](const FPackagePath& Path) {
-				if (Path != Item.PackagePath) return;
-				Committed = true;
-				const auto Physical = ContentStorage::FContentMountPaths::VirtualToPhysical(Path.ToString() + ".dasset");
-				Changes.Changes.push_back({EContentChangeKind::Modified, Physical, Physical, Path.ToString(), Path.ToString()});
-			};
 			auto* Package = FindResidentPackage(Item.PackagePath);
 			std::optional<UnifiedError::FError> LoadError;
 			if (!Package && Flags == EContentBrowserItemSaveFlags::None) Package = LoadPackage(Item.PackagePath, nullptr, &LoadError);
-			if (!Package && LoadError) Feedback.Error(LoadError->ToString());
-			std::vector<FStrongObjectPtr> Owners;
-			if (Package)
+			if (!Package)
 			{
-				Owners.emplace_back(Package);
-				for (auto* Asset : Package->GetTopLevelAssets()) Owners.emplace_back(Asset);
+				Feedback.Error(LoadError ? LoadError->ToString() : "Package unavailable: " + Item.PackagePath.ToString());
+				continue;
 			}
+			std::vector<FStrongObjectPtr> Owners;
+			Owners.emplace_back(Package);
+			for (auto* Asset : Package->GetTopLevelAssets()) Owners.emplace_back(Asset);
 			if (Host.CanMutateContent && !Host.CanMutateContent()) { Report(ELogLevel::Error, "Save admission was withdrawn during loading."); break; }
-			FScopedPackageSaveObserver Observer(OnSaved);
-			const bool Saved = Package && DEditorLoadingAndSavingUtils::SavePackages(std::span{&Package, 1}, EnumHasAnyFlags(Flags, EContentBrowserItemSaveFlags::SaveOnlyIfDirty));
-
-			Success |= Committed;
-			if (!Saved || !Committed)
+			if (Package->GetPackagePathIdentity() != Item.PackagePath) continue;
+			if (EnumHasAnyFlags(Flags, EContentBrowserItemSaveFlags::SaveOnlyIfDirty) && !Package->IsDirty()) continue;
+			const auto Written = DEditorLoadingAndSavingUtils::SavePackage(Package);
+			if (IsPackageSaveCommitted(Written))
 			{
-				if (!ReportedFailure) Report(ELogLevel::Error, "Package save did not complete: " + Item.PackagePath.ToString());
-				// The bool native service cannot qualify recovery after a failed write.
-				// Preserve committed files; stop later packages when effects are unknown.
-				Stopped = Package && !Committed;
+				Success = true;
+				const auto Path = Item.PackagePath.ToString();
+				const auto Physical = ContentStorage::FContentMountPaths::VirtualToPhysical(Path + ".dasset");
+				Changes.Changes.push_back({EContentChangeKind::Modified, Physical, Physical, Path, Path});
+			}
+			else Stopped = true;
+			if (!Written)
+			{
+				Feedback.Error(Item.PackagePath.ToString() + ": " + Written.Error->ToString());
 				Changes.bFullRefresh = true;
 			}
 		}

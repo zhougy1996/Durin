@@ -202,7 +202,8 @@ namespace
 		Linker.FormatVersion = Package::DastV12FormatVersion;
 		Durin::FSoftObjectPath DepA;
 		Durin::FSoftObjectPath DepB;
-		EXPECT_TRUE(Durin::FSoftObjectPath::TryCreate("/Game/DepA.DepA", DepA));
+		// Serialized byte order differs from case-insensitive object path order.
+		EXPECT_TRUE(Durin::FSoftObjectPath::TryCreate("/Game/depA.depA", DepA));
 		EXPECT_TRUE(Durin::FSoftObjectPath::TryCreate("/Game/DepB.DepB", DepB));
 		Linker.Schemas = {{.QualifiedName = "Example::References", .Fields = {{.Name = "Target", .Type = Hard}}}};
 		Linker.Imports = bShuffled
@@ -289,8 +290,9 @@ TEST(FPackageFormatContractTests, MultipleTopLevelAssetsRoundTripAndProjectExact
 
 	Durin::FByteBuffer Main;
 	Durin::FByteBuffer Bulk;
+	Package::FPackageRegistryData Saved;
 	Package::FPackageWriterResult WriterDiagnostic;
-	ASSERT_TRUE((WriterDiagnostic = Package::WritePackage(Linker, Main, Bulk)))
+	ASSERT_TRUE((WriterDiagnostic = Package::WritePackage(Linker, Main, Bulk, &Saved)))
 		<< Durin::ObjectPackage::FormatPackageError(WriterDiagnostic);
 	EXPECT_EQ(Read<uint32>(Main, 24), Package::DastV12FormatVersion);
 	const Durin::FXxHash128 FixtureHash = Durin::FXxHash128::HashBuffer(Main);
@@ -301,7 +303,9 @@ TEST(FPackageFormatContractTests, MultipleTopLevelAssetsRoundTripAndProjectExact
 	ASSERT_TRUE((ReaderDiagnostic = Package::ReadPackageRegistry(
 		std::span(Main).first(static_cast<size_t>(Read<uint64>(Main, 32))),
 		Main.size(), Bulk.size(), Linker.Summary.PackagePath, Registry))) << Durin::ObjectPackage::FormatPackageError(ReaderDiagnostic);
+	EXPECT_EQ(Saved, Registry);
 	ASSERT_EQ(Registry.TopLevelAssets.size(), 2u);
+	EXPECT_EQ(Registry.TopLevelAssets[0].ExportId, 1u);
 	EXPECT_EQ(Registry.TopLevelAssets[0].AssetPath.ToString(),
 		"/Game/WriterFixture.Secondary");
 	EXPECT_EQ(Registry.TopLevelAssets[0].RedirectDestination, Redirect);
@@ -370,27 +374,10 @@ TEST(FPackageWriterContractTests, FrozenLayoutAndFixtureHashAreExact)
 	EXPECT_EQ(Durin::FXxHash128::HashBuffer(Bulk).ToString(), "ab65044d6377f7528d403d7d59bb88f3");
 }
 
-TEST(FPackageWriterContractTests, EquivalentDiscoveryOrdersProduceIdenticalManifestAndBytes)
+TEST(FPackageWriterContractTests, EquivalentDiscoveryOrdersProduceIdenticalBytes)
 {
 	const Package::FLinkerTables Canonical = MakeFixture(false);
 	const Package::FLinkerTables Shuffled = MakeFixture(true);
-	Package::FPackageWriterManifest CanonicalManifest;
-	Package::FPackageWriterManifest ShuffledManifest;
-	ASSERT_TRUE(Package::FreezePackage(Canonical, CanonicalManifest));
-	ASSERT_TRUE(Package::FreezePackage(Shuffled, ShuffledManifest));
-	EXPECT_EQ(CanonicalManifest, ShuffledManifest);
-	EXPECT_EQ(CanonicalManifest.Names, (std::vector<std::string>{
-		"/Game/HardA", "/Game/HardB", "/Game/SoftA", "/Game/WriterFixture",
-		"/Game/WriterFixture.WriterFixture", "Count",
-		"Example::WriterAsset", "External", "Inline", "Labels", "SearchA", "SearchB",
-		"WriterFixture", "WriterFixture.Example::WriterAsset.External",
-		"WriterFixture.Example::WriterAsset.Inline", "unused-a", "unused-z"}));
-	EXPECT_EQ(CanonicalManifest.Schemas, (std::vector<std::string>{"Example::WriterAsset"}));
-	EXPECT_TRUE(CanonicalManifest.Imports.empty());
-	EXPECT_EQ(CanonicalManifest.Exports, (std::vector<std::string>{"WriterFixture"}));
-	EXPECT_EQ(CanonicalManifest.BulkValues, (std::vector<std::string>{
-		"WriterFixture.Example::WriterAsset.External",
-		"WriterFixture.Example::WriterAsset.Inline"}));
 	Durin::FByteBuffer MainA, BulkA, MainB, BulkB;
 	ASSERT_TRUE(Package::WritePackage(Canonical, MainA, BulkA));
 	ASSERT_TRUE(Package::WritePackage(Shuffled, MainB, BulkB));
@@ -496,27 +483,31 @@ TEST(FPackageWriterContractTests, ImportExportAndReferenceIdsRemapAcrossShuffled
 	ASSERT_TRUE((Diagnostic = Package::WritePackage(B, MainB, BulkB))) << Durin::ObjectPackage::FormatPackageError(Diagnostic);
 	EXPECT_EQ(MainA, MainB);
 	EXPECT_EQ(BulkA, BulkB);
-	Package::FPackageWriterManifest Manifest;
-	ASSERT_TRUE(Package::FreezePackage(B, Manifest));
-	EXPECT_EQ(Manifest.Imports, (std::vector<std::string>{
-		"/Game/DepA.DepA", "/Game/DepB.DepB"}));
-	EXPECT_EQ(Manifest.Exports, (std::vector<std::string>{"References", "References/Child"}));
 }
 
 TEST(FPackageReaderContractTests, RegistryProjectionUsesOnlyDeclaredFrontMatter)
 {
 	Durin::FByteBuffer Main;
 	Durin::FByteBuffer Bulk;
-	const Package::FLinkerTables Fixture = MakeFixture();
-	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
+	auto Fixture = MakeFixture();
+	auto& Summary = Fixture.Summary;
+	Summary.HardPackageDependencies.push_back(PackagePath("/Game/HardA"));
+	Summary.BuildPackageDependencies = Summary.HardPackageDependencies;
+	Summary.SearchableNames.push_back("SearchB");
+	auto& Asset = Summary.TopLevelAssets.front();
+	ASSERT_TRUE(Durin::FPrimaryAssetId::TryParse("Type:WriterFixture", Asset.PrimaryAssetId));
+	ASSERT_TRUE(Asset.AssetBundleData.AddBundleAsset(Durin::FName("Game"), Asset.AssetPath));
+	Package::FPackageRegistryData Saved;
+	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk, &Saved));
 	const uint64 HeaderBytes = Read<uint64>(Main, 32);
 	Package::FPackageRegistryData Registry;
 	Package::FPackageReaderResult Diagnostic;
 	ASSERT_TRUE((Diagnostic = Package::ReadPackageRegistry(std::span(Main).first(static_cast<size_t>(HeaderBytes)),
 		Main.size(), Bulk.size(), Fixture.Summary.PackagePath, Registry))) << Durin::ObjectPackage::FormatPackageError(Diagnostic);
+	EXPECT_EQ(Saved, Registry);
 	EXPECT_EQ(Registry.PackagePath, Fixture.Summary.PackagePath);
 	ASSERT_EQ(Registry.TopLevelAssets.size(), 1u);
-	EXPECT_EQ(Registry.TopLevelAssets.front().ClassName, "Example::WriterAsset");
+	EXPECT_EQ(Registry.TopLevelAssets.front().AssetClassName, "Example::WriterAsset");
 	EXPECT_EQ(Registry.TopLevelAssets.front().ExportId, 1u);
 	EXPECT_EQ(Registry.ExportCount, 1u);
 	ASSERT_EQ(Registry.HardPackageReferences.size(), 2u);
@@ -524,7 +515,44 @@ TEST(FPackageReaderContractTests, RegistryProjectionUsesOnlyDeclaredFrontMatter)
 	EXPECT_EQ(Registry.HardPackageReferences[1].ToString(), "/Game/HardB");
 	EXPECT_EQ(Registry.SoftPackageReferences, Fixture.Summary.SoftPackageDependencies);
 	EXPECT_EQ(Registry.SearchableNames, (std::vector<std::string>{"SearchA", "SearchB"}));
+	EXPECT_EQ(Registry.BuildPackageReferences, Registry.HardPackageReferences);
 	EXPECT_EQ(Registry.ExternalBulkBytes, Bulk.size());
+	EXPECT_EQ(Registry.ExternalBulkHash, Durin::FXxHash128::HashBuffer(Bulk));
+}
+
+TEST(FPackageFormatContractTests, RegistryUsesSerializedByteOrderWithOrWithoutProjection)
+{
+	auto Linker = MakeFixture();
+	Package::FPackageIndex Index;
+	Durin::FTopLevelAssetPath Path;
+	ASSERT_TRUE(Package::FPackageIndex::TryExport(1, Index));
+	ASSERT_TRUE(Durin::FTopLevelAssetPath::TryCreate(Linker.Summary.PackagePath, "apple", Path));
+	Linker.Exports.push_back({.ObjectName = "apple", .ClassName = "Example::Secondary"});
+	auto& Assets = Linker.Summary.TopLevelAssets;
+	Assets.insert(Assets.begin(), {Index, Path, "Example::Secondary"});
+
+	Durin::FByteBuffer Main, Bulk, OtherMain, OtherBulk;
+	Package::FPackageRegistryData Saved, ReadBack;
+	ASSERT_TRUE(Package::WritePackage(Linker, Main, Bulk, &Saved));
+	ASSERT_TRUE(Package::WritePackage(Linker, OtherMain, OtherBulk));
+	EXPECT_EQ(Main, OtherMain);
+	EXPECT_EQ(Bulk, OtherBulk);
+	ASSERT_TRUE(Package::ReadPackageRegistry(std::span(Main).first(static_cast<size_t>(Read<uint64>(Main, 32))),
+		Main.size(), Bulk.size(), Linker.Summary.PackagePath, ReadBack));
+	EXPECT_EQ(Saved, ReadBack);
+	ASSERT_EQ(Saved.TopLevelAssets.size(), 2u);
+	EXPECT_EQ(Saved.TopLevelAssets.back().AssetPath, Path);
+}
+
+TEST(FPackageFormatContractTests, RejectsAmbiguousPrimaryAssetIdWithOrWithoutProjection)
+{
+	auto Linker = MakeFixture();
+	Linker.Summary.TopLevelAssets.front().PrimaryAssetId = {
+		Durin::FPrimaryAssetType(Durin::FName("Invalid:Type")), Durin::FName("Asset")};
+	Durin::FByteBuffer Main, Bulk;
+	Package::FPackageRegistryData Saved;
+	EXPECT_FALSE(Package::WritePackage(Linker, Main, Bulk, &Saved));
+	EXPECT_FALSE(Package::WritePackage(Linker, Main, Bulk));
 }
 
 TEST(FPackageReaderContractTests, CanonicalFixturesReadAndWriteByteIdentically)
@@ -740,6 +768,22 @@ TEST(FPackageReaderContractTests, CustomVersionRecordsRejectInvalidFactsAndRetir
 	Fixture.CustomVersions.front().Version = 7;
 	Fixture.CustomVersions.push_back(Fixture.CustomVersions.front());
 	EXPECT_FALSE(Package::WritePackage(Fixture, Main, Bulk));
+}
+
+TEST(FPackageWriterContractTests, NestedSoftReferencesAllowNullAndReportInvalidElement)
+{
+	auto Fixture = MakeFixture();
+	auto& Labels = Fixture.Exports.front().Properties.back();
+	Labels.Type.Children[1].Kind = Package::EValueKind::SoftReference;
+	Fixture.Schemas.front().Fields.back().Type = Labels.Type;
+	Labels.Value.Elements = {{.Text = "z"}, {.Text = "/Game/Soft.Target"}, {.Text = "a"}, {}};
+	Durin::FByteBuffer Main, Bulk;
+	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
+	Labels.Value.Elements[1].Text = "invalid";
+	const auto Result = Package::WritePackage(Fixture, Main, Bulk);
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.Reason, Package::EPackageWriterReason::InvalidSoftPath);
+	EXPECT_EQ(Result.LogicalPath, "WriterFixture.Example::WriterAsset.Labels[1].Value");
 }
 
 TEST(FPackageWriterContractTests, WriterFailuresPreserveContextAndOutputs)

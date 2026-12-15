@@ -188,8 +188,16 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 		Bulk, ContentRoot / "Owner.dbulk"));
 
 	Durin::FPaths::SetDerivedDataCacheDirForTests(CacheRoot.generic_string());
+	const Durin::FPackagePath Owner = Path("/P3/Owner");
+	FenceAssetRegistryProjection(std::span{&Owner, 1});
+	const auto Handle = OnAssetCatalogChanged().AddLambda([&](const FContentChangeBatch&) {
+		EXPECT_FALSE(IsAssetRegistryProjectionFenced(Owner));
+		FenceAssetRegistryProjection(std::span{&Owner, 1});
+	});
 	const FAssetCatalogRefreshResult Cold = RefreshAssetRegistry(
 		EAssetRegistryScanMode::FullValidation);
+	OnAssetCatalogChanged().Remove(Handle);
+	EXPECT_TRUE(IsAssetRegistryProjectionFenced(Owner));
 	ASSERT_TRUE(Cold) << (Cold.Errors.empty() ? "" : FormatAssetRegistryError(Cold.Errors.front()));
 	EXPECT_EQ(Cold.CatalogStats.Enumerated, 1u);
 	EXPECT_EQ(Cold.CatalogStats.Reparsed, 1u);
@@ -200,7 +208,6 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 	EXPECT_FALSE(std::filesystem::exists(
 		CacheRoot / "AssetRegistry" / "References.bin"));
 
-	const Durin::FPackagePath Owner = Path("/P3/Owner");
 	const FPackageCatalogEntry Data = FindPackageExact(Owner);
 	ASSERT_TRUE(Data);
 	ASSERT_EQ(Data->TopLevelAssets.size(), 2u);
@@ -231,6 +238,7 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 
 	const FAssetCatalogRefreshResult Warm = RefreshAssetRegistry();
 	ASSERT_TRUE(Warm);
+	EXPECT_FALSE(IsAssetRegistryProjectionFenced(Owner));
 	EXPECT_EQ(Warm.CatalogStats.Reused, 1u);
 	EXPECT_EQ(Warm.CatalogStats.Reparsed, 0u);
 	EXPECT_EQ(Warm.CatalogStats.HeaderReadAttempts, 0u);
@@ -579,7 +587,7 @@ TEST(FPackageRegistryContractTests, OwnedQueriesResolveUnloadedTypesAndExactRedi
 	EXPECT_EQ(Changed.ResolveAssetObjectPath(Input).State, EAssetPathResolveState::CorruptRedirector);
 }
 
-TEST(FPackageRegistryContractTests, AssetsSavedPreservesAdmissionAndUnrelatedReferenceState)
+TEST(FPackageRegistryContractTests, AssetsSavedUpdatesCurrentRecordsAndPreservesUnrelatedReferences)
 {
 	Testing::InitializeDObjectSystemForTests();
 	const auto Root = Testing::CreateTestFixtureDirectory("AssetsSaved");
@@ -594,14 +602,28 @@ TEST(FPackageRegistryContractTests, AssetsSavedPreservesAdmissionAndUnrelatedRef
 	auto Changed = Expected.Assets.at(Path("/Saved/Original"));
 	Changed.FileSize += 1;
 	Changed.SoftDependencies = {Path("/Saved/Target")};
-	EXPECT_TRUE(AssetsSaved({}, {}));
+	AssetsSaved({});
 	EXPECT_EQ(GetAssetCatalogRevision(), Expected.ExpectedRevision);
-	EXPECT_FALSE(AssetsSaved({Changed, Changed}, Expected));
-	auto Invalid = Changed; Invalid.PackagePath = {};
-	EXPECT_FALSE(AssetsSaved({Invalid}, Expected));
+	auto Invalid = Changed;
+	Invalid.TopLevelAssets.clear();
+	EXPECT_FALSE(PublishAssetRegistryDelta({.ExpectedRevision = Expected.ExpectedRevision, .Replaces = {Invalid}}));
 	EXPECT_EQ(CaptureAssetRegistryPublication().Assets, Expected.Assets);
-	ASSERT_TRUE(AssetsSaved({Changed}, Expected));
-	EXPECT_FALSE(AssetsSaved({Changed}, Expected));
+	int Notifications = 0;
+	const auto Handle = OnAssetCatalogChanged().AddLambda([&](const FContentChangeBatch& Batch) {
+		++Notifications;
+		EXPECT_EQ(Batch.Changes.size(), 1u);
+		auto Current = FindPackageExact(Changed.PackagePath);
+		ASSERT_TRUE(Current);
+		EXPECT_EQ(Current->FileSize, Changed.FileSize);
+		EXPECT_EQ(CaptureAssetReferenceIndex().FindTargets(Changed.PackagePath), Changed.SoftDependencies);
+	});
+	AssetsSaved({Changed});
+	const auto UpdatedRevision = GetAssetCatalogRevision();
+	AssetsSaved({Changed});
+	OnAssetCatalogChanged().Remove(Handle);
+	EXPECT_EQ(Notifications, 1);
+	EXPECT_EQ(GetAssetCatalogRevision(), UpdatedRevision);
+	EXPECT_FALSE(PublishAssetRegistryDelta({.ExpectedRevision = Expected.ExpectedRevision, .Replaces = {Changed}}));
 	auto After = CaptureAssetRegistryPublication();
 	EXPECT_EQ(After.bReferenceIndexComplete, Expected.bReferenceIndexComplete);
 	ASSERT_EQ(After.ReferenceErrors.size(), Expected.ReferenceErrors.size());
@@ -616,7 +638,7 @@ TEST(FPackageRegistryContractTests, AssetsSavedPreservesAdmissionAndUnrelatedRef
 	FTopLevelAssetPath AssetPath;
 	ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Added.PackagePath, "RegistryFixture", AssetPath));
 	Added.TopLevelAssets.front().AssetPath = AssetPath;
-	ASSERT_TRUE(AssetsSaved({Added}, After));
+	AssetsSaved({Added});
 	EXPECT_TRUE(FindPackageExact(Added.PackagePath));
 }
 

@@ -32,7 +32,8 @@ namespace Durin::AssetPrivate
 		auto CapturePublication() const -> FAssetRegistryPublication;
 		auto GetRevision() const -> uint64;
 		auto CaptureChanges(uint64 FromRevision) const -> FContentChangeBatch;
-		auto Publish(FAssetRegistryPublication Publication) -> FAssetRegistryResult;
+		auto Publish(FAssetRegistryPublication Publication, bool bFromScan = false) -> FAssetRegistryResult;
+		auto AssetsSaved(std::vector<FPackageData> Saved) -> void;
 		auto PublishDelta(FAssetRegistryDelta Delta) -> FAssetRegistryResult;
 		auto Fence(std::span<const FPackagePath> Paths) -> void;
 		auto ClearFence(std::span<const FPackagePath> Paths) -> void;
@@ -40,6 +41,8 @@ namespace Durin::AssetPrivate
 		auto CaptureFences() const -> std::vector<FPackagePath>;
 
 	private:
+		auto ApplyChanges(std::unique_lock<std::shared_mutex> Lock, std::span<FPackageData> Updates,
+			std::span<const FPackagePath> Removes = {}, std::span<const FPackagePath> Invalidations = {}) -> void;
 		// Caller holds Mutex; full ordering is materialized only for owned snapshots.
 		auto CaptureReferenceEdgesLocked() const -> std::vector<FAssetPackageReferenceEdge>;
 		mutable std::shared_mutex Mutex;

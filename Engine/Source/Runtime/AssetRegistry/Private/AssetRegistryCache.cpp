@@ -283,7 +283,11 @@ namespace Durin::AssetPrivate
 				Writer.WriteString(Asset.AssetPath.ToString());
 				Writer.WriteString(Asset.AssetClassName);
 				Writer.WriteString(Asset.RedirectDestination.ToString());
-				WriteAssetManagementMetadata(Writer, Asset.PrimaryAssetId, Asset.AssetBundleData);
+				if (!WriteAssetManagementMetadata(Writer, Asset.PrimaryAssetId, Asset.AssetBundleData))
+				{
+					OutWarning = "Cannot encode asset management metadata for " + Asset.AssetPath.ToString();
+					return false;
+				}
 			}
 			Writer.WriteU32(Entry.FormatVersion);
 			Writer.WriteU32(static_cast<uint32>(Entry.Dependencies.size()));

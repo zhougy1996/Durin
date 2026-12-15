@@ -11,6 +11,9 @@ namespace Durin
 {
 	struct FAssetPackageHeader
 	{
+		ASSETREGISTRY_API static auto FromRegistry(ObjectPackage::FPackageRegistryData Registry,
+			uint32 FormatVersion) -> FAssetPackageHeader;
+
 		FPackagePath PackagePath;
 		std::vector<FAssetData> TopLevelAssets;
 		uint32 FormatVersion = 0;

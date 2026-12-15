@@ -115,6 +115,9 @@ namespace Durin::AssetPrivate
 			-> FPackageGraphPrepareResult;
 	};
 
+	auto CaptureRedirectDestinations(DPackage* Package, FPackageCaptureOptions& Capture)
+		-> std::expected<void, FPackageCaptureError>;
+
 	auto CaptureLivePackageLinker(
 		DPackage* Package,
 		const FAssetPackageCaptureOptions& Options,

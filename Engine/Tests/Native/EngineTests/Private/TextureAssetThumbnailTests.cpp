@@ -201,10 +201,9 @@ TEST(FTextureEditorPreExitDeathTest, RetiresImportActionsBeforeModuleShutdown)
 			return std::ranges::contains(Actions, Id, &ContentBrowser::FExtensionDescriptor::Id);
 		};
 		EXPECT_TRUE(HasAction("texture.import-texture"));
-		EXPECT_TRUE(HasAction("texture.retry-import-save"));
+		EXPECT_FALSE(HasAction("texture.retry-import-save"));
 		FCoreDelegates::OnPreExit.Broadcast();
 		EXPECT_FALSE(HasAction("texture.import-texture"));
-		EXPECT_FALSE(HasAction("texture.retry-import-save"));
 		EXPECT_TRUE(GetDefaultThumbnailManager().Find(DTexture2D::StaticClass()->GetQualifiedName().ToString()));
 		Harness.Shutdown();
 		ShutdownTaskSystem();

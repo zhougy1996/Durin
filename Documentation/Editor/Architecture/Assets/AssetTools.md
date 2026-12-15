@@ -119,12 +119,11 @@ through preparation, then providers are recaptured for commit validation and
 post-write verification. Both layers use the same Before/After soft-path record
 and preserve authored descendant suffixes; changed live values reject before
 mutation. These records remain private and introduce no public multi-stage protocol.
-Retry includes clean but projection-fenced alias packages; clearing Dirty after a
-physical commit does not establish that Registry publication succeeded.
+Retry saves dirty aliases. Refresh the catalog to reconcile clean fenced packages.
 Uncertain/partial persistence still requires native diagnostics and inspection.
 
 The return value reports whether every requested identity change or soft-reference
-repair succeeded. Subsequent save and Registry publication failures remain
+repair succeeded. Subsequent persistence failures remain
 visible in diagnostics and native persistence results. Repeating an already applied request may
 retry persistence without emitting another identity event. Callers must not use
 the rename bool as a saved-state checkpoint; Level Editor checks the package's
@@ -238,30 +237,25 @@ AssetTools exposes package companion ownership through
 packages, deduplicates identities and optionally filters clean packages. Empty
 filtered work succeeds. It retains packages and exports through writer and
 feedback callbacks, continues after independent failures and reports false if
-any selected write or Registry publication fails.
+any selected save fails.
 
-`FScopedPackageSaveObserver` receives this lexical batch's actual committed
-package paths, including content committed with Registry publication pending.
-The observer is reserved before a save prompt and detached while prompting or
-writing; nested saves need their own observer and cannot enter the caller's
-notification list. Browser observers attach after loading, immediately around
-the selected save. Diagnostics do not
-stand in for physical persistence evidence. Browser saves translate their own
-observed paths into updates; native write effects remain at the writer boundary.
+`DEditorLoadingAndSavingUtils::SavePackage` prepares thumbnails and returns the
+individual write result. Callers that need commit evidence use
+`IsPackageSaveCommitted` on that result. Backup cleanup can still fail after a commit. Before preparing thumbnails, the editor asks the
+loader to complete a partially loaded package. It rejects a failed load or a
+different package instance.
 
-`FEditorFileUtils::PromptForCheckoutAndSave` distinguishes PR_Success,
-PR_Failure, PR_Declined and PR_Cancelled. A declined save allows the caller to
-continue without saving; cancellation aborts the requested action. Failed
-packages are returned separately and earlier file commits remain valid.
-Dialog entrypoints use a registered host; missing interaction cancels before
-writing. The current MainFrame host confirms the filtered batch through a native
-dialog; subsequent retries use ordinary Save. No checkout or source-control
-state is fabricated when no provider exists.
+`FEditorFileUtils::PromptForCheckoutAndSave` and noninteractive saves share
+one filter, lifetime scope and write loop. The host can decline a batch when
+allowed or cancel it. A missing requested confirmation or nested interactive
+prompt cancels the request. For a write that returned `NotCommitted`, the host can retry,
+skip the package, or cancel the remaining work. Other failures are reported
+without offering another write. Failed packages populate `OutFailedPackages`.
+Noninteractive callers continue after
+independent failures. Successful retries leave no failed entry.
 
-The UE-shaped parameters retain checkout and explicit-save intent. With no
-source-control provider or external-world save preparation in this branch,
-`bAlreadyCheckedOut` and `bIsExplicitSave` cause no additional work. The prompt
-host receives those fields; it cannot claim checkout or preparation occurred.
+**File > Save All Packages** saves dirty maps and content. No import
+queue retains the package for a later retry.
 
 `FScopedFeedbackContext` in Core overrides `FFeedbackContext::Get()` on the
 current thread and restores the previous context on lexical exit. It neither

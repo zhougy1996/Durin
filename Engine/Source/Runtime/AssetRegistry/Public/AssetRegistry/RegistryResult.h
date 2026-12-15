@@ -23,7 +23,7 @@ namespace Durin
 
 	enum class EAssetRegistryFailure : uint8
 	{
-		None, MissingRoot, MissingDependency, InvalidBatch, IncompleteProjection, InconsistentMetadata, InvalidPublicationAssets, FingerprintMismatch, EdgeMismatch, InvalidAdd, InvalidReplace, InvalidRemove, InvalidInvalidation, InvalidRedirector, TruncatedFrontMatter, InvalidPackageIdentity, InvalidHeaderAssets, WriteInProgress, FileTooLarge, TruncatedLegacyHeader, InvalidFrontMatterExtent, BulkTooLarge, Envelope, Reader, UnsupportedVersion, LegacyVersion, OpenFailed, SizeFailed, ReadFailed, MapPathFailed, FingerprintFailed, DuplicatePath, EnumerationFailed, PublicationRevision, DeltaRevision
+		None, MissingRoot, MissingDependency, IncompleteProjection, InconsistentMetadata, InvalidPublicationAssets, FingerprintMismatch, EdgeMismatch, InvalidAdd, InvalidReplace, InvalidRemove, InvalidInvalidation, InvalidRedirector, TruncatedFrontMatter, InvalidPackageIdentity, InvalidHeaderAssets, WriteInProgress, FileTooLarge, TruncatedLegacyHeader, InvalidFrontMatterExtent, BulkTooLarge, Envelope, Reader, UnsupportedVersion, LegacyVersion, OpenFailed, SizeFailed, ReadFailed, MapPathFailed, FingerprintFailed, DuplicatePath, EnumerationFailed, PublicationRevision, DeltaRevision
 	};
 	struct FAssetRegistryErrorContext
 	{

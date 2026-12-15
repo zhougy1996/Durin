@@ -1,3 +1,4 @@
+#include "Misc/PackageWriter.h"
 #include "AssetDeleteModel.h"
 #include "ObjectTools.h"
 #include "AssetTools/DeleteItemsHost.h"
@@ -20,7 +21,6 @@
 #include "AssetTools/MutationTesting.h"
 #include "NativeAssetRenameTestSupport.h"
 #include "Asset/RegistryOperations.h"
-#include "Asset/Testing/PackageSaveTesting.h"
 #include "Asset/Load.h"
 #include "Asset/PackageInspection.h"
 #include "NativeAssetTestSupport.h"
@@ -3516,36 +3516,6 @@ TEST_F(FContentBrowserModelTests, ContentMoveRejectsUnknownPackagesAndKeepsFirst
 	std::string Contents; std::ifstream(Root / "Content/same.txt") >> Contents; EXPECT_EQ("a", Contents);
 }
 
-TEST_F(FContentBrowserModelTests, ContentMoveReportsNativePartialPublicationAndRetainsRecoveryEvidence)
-{
-	FPackagePath Package;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/ProjectionAsset", Package));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package, Material));
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	std::ofstream(Root / "Content/A/notes.txt") << "notes";
-	FProviderTransferFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); }});
-	Observe(Service);
-	std::vector<std::string> Warnings;
-	Service.SetDiagnosticSink([&](ELogLevel Level, std::string_view Message) {
-		if (Level >= ELogLevel::Error) OperationError = Message;
-		else if (Level == ELogLevel::Warn) Warnings.emplace_back(Message);
-	});
-	Testing::FScopedPackageSaveFault Fault([](auto Point, size_t) { return Point == Testing::EPackageSaveFaultPoint::PublishRegistry; });
-
-	const FContentBrowserItem Folder{.Kind = EContentBrowserItemKind::Folder,
-		.PhysicalPath = (Root / "Content/A").generic_string()};
-	const auto Result = Service.BulkMoveItems(std::span{&Folder, 1}, (Root / "Content/B").generic_string());
-	EXPECT_TRUE(Result);
-
-	EXPECT_FALSE(OperationError.empty());
-	EXPECT_FALSE(std::filesystem::exists(Root / "Content/A/notes.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/A/notes.txt"));
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/B/A/ProjectionAsset.dasset")) << OperationError;
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/ProjectionAsset.dasset"));
-	EXPECT_TRUE(ObservedChanges.bFullRefresh);
-}
-
 TEST_F(FContentBrowserModelTests, ContentMoveMovesMultipleFilesAndRejectsIdentityMoves)
 {
 	std::ofstream(Root / "Content/A/one.txt") << "one";
@@ -3733,7 +3703,8 @@ TEST_F(FContentBrowserModelTests, PasteKeepsDirtyCopyAndExplicitSaveFailureAllow
 	EXPECT_EQ(FindResidentPackage(CopyPath.GetPackagePath()), Copy->GetPackage());
 	EXPECT_FALSE(std::filesystem::exists(TestPhysicalPath(ResultItem)));
 	{
-		Testing::FScopedPackageSaveFault Fault([](auto Phase, size_t) { return Phase == Testing::EPackageSaveFaultPoint::PublishPackage; });
+		auto Access = FPackageFileAccess::TryReadPackage(TestPhysicalPath(ResultItem));
+		ASSERT_TRUE(Access);
 		EXPECT_FALSE(SavePackage(Copy->GetPackage()));
 	}
 	EXPECT_TRUE(Copy->GetPackage()->IsDirty());
@@ -3776,34 +3747,6 @@ TEST_F(FContentBrowserModelTests, ContentCopyBulkTravelsOnlyThroughOwningAssetDu
 	ASSERT_NE(Copied, nullptr);
 	EXPECT_GT(Copied->BulkSegmentExtent, 0u);
 	EXPECT_TRUE(std::filesystem::exists(Root / "Content/A/CopyTexture.dbulk"));
-}
-
-TEST_F(FContentBrowserModelTests, SaveReportsCommittedFileWhenRegistryPublicationFails)
-{
-	InitializeDObjectSystem();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/SaveProjectionPending", Path));
-	DMaterial* Asset = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	int Notifications = 0;
-	FProviderSaveFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = Batch; ++Notifications; }});
-	Observe(Service);
-	bool Result = false;
-	FContentBrowserItem ResultItem;
-	{
-		Testing::FScopedPackageSaveFault Fault([](auto Phase, size_t) {
-			return Phase == Testing::EPackageSaveFaultPoint::PublishRegistry;
-		});
-		Result = Service.BulkSaveItems(std::array{AssetItem(Path)});
-	}
-	EXPECT_TRUE(Result);
-	EXPECT_TRUE((ObservedChanges.bFullRefresh || !ObservedChanges.Changes.empty()));
-	EXPECT_EQ(Notifications, 1);
-	EXPECT_TRUE(std::filesystem::exists(Root / "Content/SaveProjectionPending.dasset"));
-	EXPECT_FALSE(Asset->GetPackage()->IsDirty());
-	EXPECT_TRUE(IsAssetRegistryProjectionFenced(Path));
-	EXPECT_FALSE(OperationError.empty());
-	EXPECT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::Incremental));
 }
 
 TEST_F(FContentBrowserModelTests, CapabilityQueriesExplainRejectionWithoutExecutingOrReporting)
@@ -3850,7 +3793,8 @@ TEST_F(FContentBrowserModelTests, FixUpPublishesCommittedChangesAndFallsBackForP
 	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
 	Material->MarkPackageDirty();
 	{
-		Testing::FScopedPackageSaveFault Fault([](auto Point, size_t) { return Point == Testing::EPackageSaveFaultPoint::PublishPackage; });
+		auto Access = FPackageFileAccess::TryReadPackage(FindPackageExact(Material->GetPackage()->GetPackagePathIdentity())->PhysicalPath);
+		ASSERT_TRUE(Access);
 		// The Browser return value means the request was handled, as the UE fix-up entry is void.
 		EXPECT_TRUE(Service.FixUpRedirectorsInFolder("/ContentBrowserTests/A/"));
 	}
@@ -4290,20 +4234,17 @@ TEST_F(FContentBrowserModelTests, DuplicateDoesNotSaveAndPublishesDirtyOutput)
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	int Notifications = 0, Errors = 0, SaveAttempts = 0;
+	int Notifications = 0, Errors = 0;
 	FContentChangeBatch Published;
 	FProviderAssetActionFixture Operation({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ++Notifications; Published = std::move(Batch); }});
 	Operation.SetDiagnosticSink([&](ELogLevel Level, std::string_view Text) { if (Level >= ELogLevel::Error && !Text.empty()) ++Errors; });
 	FContentBrowserItem Output;
-	{
-		Testing::FScopedPackageSaveFault Fault([&](auto Phase, size_t) { ++SaveAttempts; return Phase == Testing::EPackageSaveFaultPoint::PublishPackage; });
-		EXPECT_TRUE(Operation.DuplicateItem(AssetItem(Path), Output));
-	}
+	EXPECT_TRUE(Operation.DuplicateItem(AssetItem(Path), Output));
 	EXPECT_EQ(Testing::MakePackageLeafTopLevelAssetPathForTests(Copy).ToString(), TestVirtualPath(Output));
 	ASSERT_NE(FindResidentPackage(Copy), nullptr);
 	EXPECT_TRUE(FindResidentPackage(Copy)->IsDirty());
 	EXPECT_EQ(0, Errors);
-	EXPECT_EQ(0, SaveAttempts);
+	EXPECT_FALSE(FindPackageExact(Copy));
 	EXPECT_EQ(1, Notifications);
 	EXPECT_FALSE(Published.bFullRefresh);
 	ASSERT_EQ(1u, Published.Changes.size());

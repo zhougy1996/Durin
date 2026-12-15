@@ -81,7 +81,6 @@ namespace Durin::ObjectPackage
 		case EPackageWriterReason::DuplicateMapKey: return "A Map contains colliding canonical keys.";
 		case EPackageWriterReason::BlobLimit: return "A byte blob exceeds the format package limit.";
 		case EPackageWriterReason::InvalidBulkDescriptor: return "BulkData requires explicit valid storage, element size, alignment, and extent.";
-		case EPackageWriterReason::ReferenceDepth: return "A value exceeds the nesting limit.";
 		case EPackageWriterReason::InvalidSoftPath: return "A soft reference is not a canonical complete object path.";
 		case EPackageWriterReason::UnsupportedVersion: return "Unsupported writer version.";
 		case EPackageWriterReason::TableLimit: return "A package table exceeds the format entry limit.";

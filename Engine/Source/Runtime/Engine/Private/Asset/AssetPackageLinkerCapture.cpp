@@ -6,6 +6,22 @@
 
 namespace Durin::AssetPrivate
 {
+ auto CaptureRedirectDestinations(DPackage* Package, FPackageCaptureOptions& Capture)
+  -> std::expected<void, FPackageCaptureError>
+ {
+  if (Package) for (DObject* Asset : Package->GetTopLevelAssets())
+   if (auto* Redirector = Cast<DAssetRedirector>(Asset))
+   {
+    DObject* Destination = Redirector->GetDestinationObject();
+    FSoftObjectPath Path;
+    if (!Destination || Destination == Asset || !Destination->GetPackage()
+     || !FSoftObjectPath::TryCreate(Destination->GetObjectPath(), Path))
+     return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::AssetIdentity, .Message = "Redirector destination is invalid."});
+    Capture.RedirectDestinations.emplace(Asset, std::move(Path));
+   }
+  return {};
+ }
+
  auto CaptureLivePackageLinker(DPackage* Package,
   const FAssetPackageCaptureOptions& Options, ObjectPackage::FLinkerTables& OutLinker,
   uint32 FormatVersion) -> std::expected<void, FPackageCaptureError>
@@ -19,16 +35,7 @@ namespace Durin::AssetPrivate
   if (Options.CookTarget) Capture.Target = *Options.CookTarget;
   Capture.SaveOverrides = Options.Serialization.SaveOverrides;
   Capture.PropertyFilter = Options.Serialization.PropertyFilter;
-  if (Package) for (DObject* Asset : Package->GetTopLevelAssets())
-   if (auto* Redirector = Cast<DAssetRedirector>(Asset))
-   {
-    DObject* Destination = Redirector->GetDestinationObject();
-    FSoftObjectPath Path;
-    if (!Destination || Destination == Asset || !Destination->GetPackage()
-     || !FSoftObjectPath::TryCreate(Destination->GetObjectPath(), Path))
-     return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::AssetIdentity, .Message = "Redirector destination is invalid."});
-    Capture.RedirectDestinations.emplace(Asset, std::move(Path));
-   }
-  return SaveContext.Capture(Package, OutLinker, FormatVersion, Options.OutExports);
+  if (auto Result = CaptureRedirectDestinations(Package, Capture); !Result) return Result;
+  return SaveContext.Capture(Package, OutLinker, FormatVersion);
  }
 }
