@@ -468,7 +468,17 @@ namespace
 		ASSERT_TRUE(SavePackage(World->GetPackage()));
 
 		std::string Error;
+		bool Shown = false;
+		const auto Handle = Entry->OnLevelShown.AddLambda([&] {
+			Shown = true;
+			EXPECT_EQ(Entry->GetLoadedLevel(), Source->GetPersistentLevel());
+			EXPECT_EQ(Entry->GetLoadedLevel()->GetWorld(), World);
+			EXPECT_EQ(World->GetCurrentLevel(), World->GetRootLevel());
+			EXPECT_FALSE(World->HasBegunPlay());
+		});
 		ASSERT_TRUE(Host->MakeLevelCurrent(Entry, Error)) << Error;
+		Entry->OnLevelShown.Remove(Handle);
+		EXPECT_TRUE(Shown);
 		ASSERT_EQ(World->GetCurrentLevel(), Source->GetPersistentLevel());
 		EXPECT_FALSE(World->GetPackage()->IsDirty());
 		EXPECT_FALSE(Source->GetPackage()->IsDirty());
@@ -518,7 +528,18 @@ namespace
 		EXPECT_EQ(Reloaded->GetRootLevel()->FindActorByName("Placed"), nullptr);
 
 		ASSERT_TRUE(Saved->SetActorLabel("Saved on close"));
+		bool Hidden = false;
+		const auto HiddenHandle = Placement->OnLevelHidden.AddLambda([&] {
+			Hidden = true;
+			EXPECT_EQ(Reloaded->GetCurrentLevel(), Reloaded->GetRootLevel());
+			EXPECT_EQ(Child->GetWorld(), nullptr);
+			EXPECT_FALSE(Reloaded->ContainsActor(Saved));
+			EXPECT_FALSE(Saved->GetRootComponent()->IsRegistered());
+		});
 		ASSERT_TRUE(Host->MakeLevelCurrent(Reloaded->GetStreamingLevels()[1].Get(), Error)) << Error;
+		Placement->OnLevelHidden.Remove(HiddenHandle);
+		EXPECT_TRUE(Hidden);
+		EXPECT_TRUE(Saved->GetRootComponent()->IsRegistered());
 		EXPECT_EQ(Reloaded->GetCurrentLevel()->FindActorByName("Placed"), Saved);
 		EXPECT_EQ(Saved->GetActorTransform().Translation.x, 42.);
 		EXPECT_FALSE(Placement->IsLevelVisible());

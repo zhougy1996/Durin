@@ -1,0 +1,104 @@
+# Level System UE Alignment Roadmap
+
+Summary: Align World ownership, level activation, map startup and streaming with UE while removing duplicate lifecycle paths.
+
+Last reviewed: 2026-12-16
+
+Status: Active
+Completed:
+
+## Current Status
+
+P0 passed in [Level Lifecycle and Ownership](../Plans/LevelLifecycleAndOwnership.md).
+P1 is ready for planning. P2 through P5 remain gated by their dependencies.
+P6 and P7 require evidence.
+
+## Outcome
+
+A map has one persistent level. A World controls scene membership through
+one activation and removal path. A streaming entry owns its instance and
+state transitions. Partition policy selects demand. Gameplay can rely on a
+published World and a defined set of startup levels.
+
+The baseline is UE 5.8.2 CL 56702186 under `Engine/Source/Runtime/Engine`.
+Use `Private/World.cpp` (AddToWorld, RemoveFromWorld, GetCurrentLevel),
+`Private/Level.cpp` (RouteActorInitialize, RouteActorEndPlayForRemoveFromWorld),
+`Private/LevelStreaming.cpp` (DetermineTargetState, RequestLevel, SetLoadedLevel),
+`Private/UnrealEngine.cpp` (LoadMap) and
+`Private/WorldPartition/WorldPartitionStreamingPolicy.cpp` as behavioral references.
+Check the relevant World type and transition before adopting a UE invariant.
+For example, UE binds an initially loaded level to its World and can clear
+that binding on game-world removal. Hidden state alone cannot establish membership.
+
+## Contract changes
+
+| Existing obligation | Selected direction | Owner |
+|---|---|---|
+| Removing membership clears every departing gameplay owner | Preserve live relationships within a hidden instance. Cut edges across the departing boundary. | P0 |
+| World-wide destruction name with root-only behavior | Remove the World wrapper. Select a Level explicitly. | P0 |
+| Separate root and streaming registration and cleanup loops | Share lifecycle operations. Keep resource ownership and gameplay recovery outside them. | P0 |
+| Independently replaceable RootLevel, destruction flag and deferred replacement queue | Use PersistentLevel and explicit World activation. Replace actual map travel through the World context. | P1 |
+| Writable placement identity and source during an outstanding request | Stabilize identity and mediate source changes. Derive one target from independent load and visibility intent. | P2 |
+| Candidate BeginPlay before publication and implicit first-tick startup | Separate reversible preparation from gameplay. Declare required startup levels explicitly. | P3 |
+| Whole-level activation and per-component linear membership checks | Use resumable work and cheap membership validation. | P4 |
+| Authored order determines both iteration and streaming urgency | Keep deterministic iteration independent of spatial priority. | P5 |
+
+Retain source asset isolation, local placement transforms, precommit recovery,
+editor source editing and per-instance residency. Keep the existing serialized
+map shape unless a child plan supplies migration and round-trip coverage.
+Do not import networking, replication or UE editor infrastructure solely for parity.
+
+## Milestones
+
+- [x] P0: **Level Lifecycle and Ownership**. No prerequisite. Exit when root,
+  editor placement and runtime streaming use the same membership operations,
+  owner lifetime and notification order pass regression tests, and failed
+  activation leaves no partial registrations.
+- [ ] P1: **Persistent Level and World Activation**. Requires P0. Retire
+  `RootLevel`, `SetRootLevel`, `bDestroyPreviousOwnedLevel` and the
+  `RequestLevelTransition` queue after migrating consumers. The initial search
+  found queue callers in tests only. Recheck all projects. Transfer mutation,
+  GC and shutdown coverage to real lifecycle boundaries. Exit when preview,
+  empty editor, PIE restore, travel, Sandbox and RoadWeaver fixtures work
+  without substituting a foreign root or retaining a compatibility queue.
+- [ ] P2: **Level Streaming State and Placement**. Requires P1. Move request,
+  failure, retry and target transitions to DLevelStreaming. Keep DWorld as
+  scheduler. Reject source changes while resident or loading, reset failures
+  on valid replacement and validate editor replay. Exit when target reversal,
+  duplicate placements, stale completions, transform edits and save/reload
+  pass with one state machine.
+- [ ] P3: **World Publication and Startup Levels**. Requires P1 and P2.
+  Prepare and validate the candidate, including explicitly required levels,
+  before retiring the old World. Publish the new context before BeginPlay.
+  Keep ordinary Visible placements asynchronous. Exit when cancellation leaves
+  the old World playable before commit, callbacks observe the correct context,
+  required-load failure prevents commit and postcommit startup failure closes
+  the failed session with a diagnostic. Cover standalone and PIE.
+- [ ] P4: **Incremental Level Activation**. Requires P2 and P3. Budget component
+  registration, actor initialization and reverse work across ticks. Define
+  query, render, collision and tick visibility for partially mounted levels.
+  Exit when a large single cell spans ticks under a fixed work limit,
+  cancellation at every phase unwinds cleanly and startup can drain required
+  work. Record membership probe counts and isolate duplication time.
+- [ ] P5: **World Partition Demand and Scheduling**. Requires P4. Move spatial
+  decisions out of DWorld, query candidates in the existing grid and prioritize
+  pending work by source relevance with stable ties. Exit when results match
+  a full-scan oracle for movement, overlapping sources and withdrawal, nearby
+  cells win under load and unrelated idle cells avoid per-frame advancement.
+- [ ] P6 (conditional): **Map Package Instancing**. After P4, proceed only if
+  measured source retention or duplication exceeds a recorded project budget.
+  Exit with object remapping, cross-instance isolation, GC, PIE and cooked
+  parity plus before/after measurements, or record why duplication remains.
+- [ ] P7 (conditional): **Nested Level Instances**. After P5, require a concrete
+  nested authoring use case. Exit with ancestry, cycle rejection, composed
+  identity and transforms, editor save and cooked lifetime tests, or retain
+  the direct-placement restriction with rationale.
+
+## Completion
+
+Each child owns its implementation evidence and updates the
+[Level System](../Runtime/World/LevelSystem.md) and affected domain contracts
+when behavior ships. Follow the [build](../Agents/BuildAndRun.md) and
+[test](../Agents/Testing.md) workflows. Close after P0 through P5 pass and
+both conditional plans have a recorded disposition. Data Layers, HLOD and
+additional spatial indexes need separate product requirements.

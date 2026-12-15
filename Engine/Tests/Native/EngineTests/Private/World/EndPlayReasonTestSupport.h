@@ -8,6 +8,7 @@ namespace Durin
 {
 	struct FEndPlayHistory
 	{
+		bool HadOwner = false;
 		std::vector<EEndPlayReason> Actor;
 		std::vector<EEndPlayReason> Component;
 	};
@@ -35,8 +36,11 @@ namespace Durin
 		auto EndPlay(EEndPlayReason Reason) -> void override
 		{
 			History->Actor.push_back(Reason);
+			History->HadOwner = GetOwner() != nullptr;
 			Super::EndPlay(Reason);
+			if (AfterEndPlay) AfterEndPlay();
 		}
+		std::function<void()> AfterEndPlay;
 		std::shared_ptr<FEndPlayHistory> History = std::make_shared<FEndPlayHistory>();
 	};
 }

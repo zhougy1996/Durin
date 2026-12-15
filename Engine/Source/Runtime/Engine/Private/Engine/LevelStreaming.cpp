@@ -4,12 +4,8 @@
 #include "Actors/PlayerController.h"
 #include "WorldOperation.h"
 
-#include "Actors/Controller.h"
-#include "Actors/Pawn.h"
-#include "Components/ActorComponent.h"
 #include "DObject/Archive.h"
 #include "DObject/ObjectLifecycle.h"
-#include "Engine/Actor.h"
 #include "Engine/StreamableManager.h"
 #include "Logging/LogMacros.h"
 #include <exception>
@@ -217,33 +213,16 @@ namespace Durin
 		auto* Level = Entry.GetLoadedLevel();
 		Entry.State = EState::MakingVisible;
 		Entry.ActivationOrder = ++StreamingActivationOrder;
-		AddLevelMembership(Level);
+		DLevel* Before = nullptr;
 		// Insert in authored order even when loads complete out of order.
 		const auto Placement = std::ranges::find(StreamingLevels, &Entry, &TObjectPtr<DLevelStreaming>::Get);
 		for (auto Next = std::next(Placement); Next != StreamingLevels.end(); ++Next)
 			if (*Next && (*Next)->IsLevelVisible())
 			{
-				std::rotate(std::ranges::find(Levels, (*Next)->GetLoadedLevel(), &TObjectPtr<DLevel>::Get), Levels.end() - 1, Levels.end());
+				Before = (*Next)->GetLoadedLevel();
 				break;
 			}
-		Subsystems.LevelChanged(*Level, true);
-		auto ShouldMount = [&] { return CanDispatchSubsystems() && (WorldType == EWorldType::Editor || (Entry.ShouldBeLoaded() && Entry.ShouldBeVisible())); };
-		const auto Actors = Level->GetActors();
-		for (const auto& Actor : Actors)
-		{
-			if (!ShouldMount()) break;
-			if (Actor && !Actor->IsBeingDestroyed()) Level->ActivateActor(Actor.Get());
-		}
-		if (HasBegunPlay())
-		{
-			const auto RegisteredActors = Level->GetActors();
-			for (const auto& Actor : RegisteredActors)
-			{
-				if (!ShouldMount()) break;
-				if (Actor && Level->ContainsActor(Actor.Get())) Actor->DispatchBeginPlay();
-			}
-		}
-		if (!ShouldMount())
+		if (!AddToWorld(Level, &Entry, Before))
 		{
 			HideStreamingLevel(Entry);
 			if (!Entry.ShouldBeLoaded()) UnloadStreamingLevel(Entry);
@@ -257,56 +236,10 @@ namespace Durin
 	{
 		auto* Level = Entry.GetLoadedLevel();
 		const bool bWasVisible = Entry.IsLevelVisible();
-		std::exception_ptr FirstError;
-		auto Cleanup = [&](auto&& Callback) {
-			try { Callback(); }
-			catch (...) { if (!FirstError) FirstError = std::current_exception(); }
-		};
 		Entry.State = EState::MakingInvisible;
-		RemoveLevelMembership(Level);
-		// Repair surviving controllers before the departing actors receive EndPlay.
-		for (const auto& Candidate : GetActors())
-		{
-			auto* Controller = Cast<AController>(Candidate.Get());
-			if (!Controller) continue;
-			auto* Player = Cast<APlayerController>(Controller);
-			TObjectPtr<AActor> PreviousView = Player ? Player->GetViewTarget() : nullptr;
-			const auto* Pawn = Controller->GetPawn();
-			if (Pawn && Pawn->GetLevel() == Level)
-			{
-				Cleanup([&] { Controller->UnPossess(); });
-				if (!ContainsActor(Candidate.Get())) continue;
-				auto* Default = GetDefaultPawn();
-				if (Player && Player == GetLocalPlayerController() && !Controller->GetPawn() && ContainsActor(Default)
-					&& !Default->GetController() && !Default->IsBeingDestroyed())
-					Cleanup([&] { Player->Possess(Default); });
-				if (!ContainsActor(Candidate.Get())) continue;
-				if (Player && ContainsActor(PreviousView.Get())) Player->SetViewTarget(PreviousView.Get());
-			}
-			if (Player && PreviousView && PreviousView->GetLevel() == Level)
-				Player->SetViewTarget(Player->GetPawn());
-		}
-		const auto Actors = Level->GetActors();
-		for (auto It = Actors.rbegin(); It != Actors.rend(); ++It)
-		{
-			auto* Actor = It->Get();
-			if (!Actor || !Level->ContainsActor(Actor)) continue;
-			Cleanup([&] { Actor->RouteEndPlay(EEndPlayReason::RemovedFromWorld); });
-			if (auto* Controller = Cast<AController>(Actor)) Cleanup([&] { Controller->UnPossess(); });
-			Actor->UnregisterTickFunction();
-			Timers.ClearAllTimersForObject(Actor);
-			for (const auto& Component : Actor->GetComponentsSnapshot())
-				if (Component)
-				{
-					Timers.ClearAllTimersForObject(Component.Get());
-					Cleanup([&] { Component->RouteEndPlay(EEndPlayReason::RemovedFromWorld); });
-					if (Component->IsRegistered()) Cleanup([&] { Component->UnregisterComponent(); });
-				}
-		}
-		Timers.ClearAllTimersForObject(Level);
-		Subsystems.LevelChanged(*Level, false);
-		Level->TickRegistry.Reset();
-		Level->SetOwningWorld(nullptr);
+		std::exception_ptr FirstError;
+		try { RemoveFromWorld(Level); }
+		catch (...) { FirstError = std::current_exception(); }
 		Entry.State = EState::LoadedNotVisible;
 		if (bWasVisible) Notify(Entry.OnLevelHidden);
 		if (FirstError) std::rethrow_exception(FirstError);

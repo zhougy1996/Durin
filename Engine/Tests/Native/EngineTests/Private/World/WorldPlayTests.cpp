@@ -17,7 +17,6 @@ TEST(FWorldTests, StartsWithoutALevelAndActorOperationsAreSafe)
 	EXPECT_FALSE(World->ContainsActor(nullptr));
 	EXPECT_EQ(World->FindActorByName("Camera"), nullptr);
 	EXPECT_FALSE(World->DestroyActor(nullptr));
-	World->DestroyAllActors();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

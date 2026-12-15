@@ -30,6 +30,11 @@ sources activate and evict cell instances through the usual World lifecycle.
 Generated fragments have no editor actor mapping for Keep Simulation Changes.
 
 The editor root and visible sublevel placements detach from the active scene.
+When a selected placement hides, the current Level falls back to the editor
+root before the hidden notification. Restoration mounts the source and
+registers its components before selecting it again. Code observing the shown
+event must wait for the editor selection step before using the placement as
+the current editing target.
 PIE starts from the parent map even when a child is the editing target.
 Stopping PIE or rolling back startup after detachment remounts the previously
 visible editor placements and restores the selected placement. Multiple placements

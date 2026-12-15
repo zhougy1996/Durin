@@ -17,8 +17,10 @@
 #include "DObject/StrongObjectPtr.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
+#include "Engine/LevelStreaming.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
+#include <exception>
 
 namespace Durin
 {
@@ -211,11 +213,6 @@ namespace Durin
 		return Level && Level->GetWorld() == this && Level->DestroyActor(Actor);
 	}
 
-	auto DWorld::DestroyAllActors() -> void
-	{
-		if (RootLevel) RootLevel->DestroyAllActors();
-	}
-
 	auto DWorld::ContainsActor(const AActor* Actor) const -> bool
 	{
 		auto* Level = IsValid(Actor) ? Actor->GetLevel() : nullptr;
@@ -256,12 +253,13 @@ namespace Durin
 		return SetRootLevelInternal(Level, bDestroyPreviousOwnedLevel);
 	}
 
-	auto DWorld::AddLevelMembership(DLevel* Level) -> void
+	auto DWorld::AddLevelMembership(DLevel* Level, DLevel* Before) -> void
 	{
 		require(Level && !Level->GetWorld());
+		auto Position = Before ? std::ranges::find(Levels, Before, &TObjectPtr<DLevel>::Get) : Levels.end();
+		Levels.emplace(Position, Level);
 		Level->bStreamingInstance = Level != RootLevel.Get();
 		Level->SetOwningWorld(this);
-		Levels.emplace_back(Level);
 	}
 
 	auto DWorld::RemoveLevelMembership(DLevel* Level) -> void
@@ -269,7 +267,8 @@ namespace Durin
 		if (EditingLevel.Get() == Level) EditingLevel = nullptr;
 		for (const auto& Active : Levels)
 			for (const auto& Actor : Active->GetActors())
-				if (Actor && (Active.Get() == Level || (Actor->GetOwner() && Actor->GetOwner()->GetLevel() == Level)))
+				if (auto* Owner = Actor ? Actor->GetOwner() : nullptr;
+					Owner && (Active.Get() == Level) != (Owner->GetLevel() == Level))
 					Actor->GameplayOwner.Reset();
 		std::erase_if(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; });
 	}
@@ -288,61 +287,135 @@ namespace Durin
 		TStrongObjectPtr<DLevel> AttachmentGuard(Level);
 		DLevel* Previous = RootLevel.Get();
 		TStrongObjectPtr<DLevel> PreviousGuard(Previous);
+		auto DetachRoot = [this](DLevel* Root) {
+			try { RemoveFromWorld(Root); }
+			catch (const std::exception& Error) { DURIN_ERROR("Root level teardown failed for {}: {}", Root->GetObjectPath(), Error.what()); }
+			catch (...) { DURIN_ERROR("Root level teardown failed for {}", Root->GetObjectPath()); }
+		};
 		if (Previous)
 		{
 			RetireStreamingLevels();
-			RemoveLevelMembership(Previous);
-			for (const TObjectPtr<AActor>& Actor : Previous->GetActors())
-			{
-				if (auto* Controller = Cast<AController>(Actor.Get())) Controller->UnPossess();
-			}
-			std::vector<TObjectPtr<DActorComponent>> Components;
-			for (const TObjectPtr<AActor>& Actor : Previous->GetActors())
-			{
-				if (!Actor) continue;
-				for (const TObjectPtr<DActorComponent>& Component : Actor->GetComponents())
-				{
-					if (Component && Component->IsRegistered()) Components.push_back(Component);
-				}
-			}
-			for (const TObjectPtr<DActorComponent>& Component : Components)
-			{
-				if (Component && Component->IsRegistered()) Component->UnregisterComponent();
-			}
-			Subsystems.LevelChanged(*Previous, false);
-			Previous->TickRegistry.Reset();
-			Previous->SetOwningWorld(nullptr);
+			DetachRoot(Previous);
 		}
 		RootLevel = Level;
 		LevelResidency.reset();
 		PackageWorldResidency.Reset();
+		auto ReleasePrevious = [&] {
+			if (bDestroyPreviousOwnedLevel && Previous && Previous != PersistentLevel.Get() && Previous->GetOuter() == this)
+				MarkObjectHierarchyAsGarbage(Previous);
+		};
 		if (Level)
 		{
-			AddLevelMembership(Level);
-			Subsystems.LevelChanged(*Level, true);
-			const std::vector<TObjectPtr<AActor>> Actors = Level->GetActors();
-			for (const TObjectPtr<AActor>& Actor : Actors)
+			try
 			{
-				if (RootLevel.Get() != Level || !CanDispatchSubsystems()) break;
-				if (Actor && !Actor->IsPendingKill() && Actor->GetOuter() == Level
-					&& !Actor->IsBeingDestroyed()) Level->ActivateActor(Actor.Get());
+				AddToWorld(Level);
 			}
-			// Registration can enqueue an early capture before every provider exists.
-			// Coalesce a final request after all actors and construction scripts settle.
-			if (RootLevel.Get() == Level && CanDispatchSubsystems())
+			catch (...)
 			{
-				for (const auto& Actor : Level->GetActors())
-				{
-					if (!Actor || Actor->IsPendingKill() || Actor->IsBeingDestroyed()) continue;
-					for (const auto& Component : Actor->GetComponentsSnapshot())
-						if (auto* SkyLight = Cast<DSkyLightComponent>(Component.Get()); SkyLight && SkyLight->IsRegistered())
-							SkyLight->Recapture();
-				}
+				if (Level->GetWorld() == this) DetachRoot(Level);
+				RootLevel = nullptr;
+				ReleasePrevious();
+				throw;
 			}
 		}
-		if (bDestroyPreviousOwnedLevel && Previous && Previous != PersistentLevel.Get() && Previous->GetOuter() == this)
-			MarkObjectHierarchyAsGarbage(Previous);
+		ReleasePrevious();
 		return !bShutdownRequested;
+	}
+
+	auto DWorld::RemoveFromWorld(DLevel* Level) -> void
+	{
+		std::exception_ptr FirstError;
+		auto Cleanup = [&](auto&& Callback) {
+			try { Callback(); }
+			catch (...) { if (!FirstError) FirstError = std::current_exception(); }
+		};
+		RemoveLevelMembership(Level);
+		if (Level != RootLevel.Get())
+		{
+			// Repair surviving controllers before the departing actors receive EndPlay.
+			for (const auto& Candidate : GetActors())
+			{
+				auto* Controller = Cast<AController>(Candidate.Get());
+				if (!Controller) continue;
+				auto* Player = Cast<APlayerController>(Controller);
+				TObjectPtr<AActor> PreviousView = Player ? Player->GetViewTarget() : nullptr;
+				const auto* Pawn = Controller->GetPawn();
+				if (Pawn && Pawn->GetLevel() == Level)
+				{
+					Cleanup([&] { Controller->UnPossess(); });
+					if (!ContainsActor(Candidate.Get())) continue;
+					auto* Default = GetDefaultPawn();
+					if (Player && Player == GetLocalPlayerController() && !Controller->GetPawn() && ContainsActor(Default)
+						&& !Default->GetController() && !Default->IsBeingDestroyed())
+						Cleanup([&] { Player->Possess(Default); });
+					if (!ContainsActor(Candidate.Get())) continue;
+					if (Player && ContainsActor(PreviousView.Get())) Cleanup([&] { Player->SetViewTarget(PreviousView.Get()); });
+				}
+				if (Player && PreviousView && PreviousView->GetLevel() == Level)
+					Cleanup([&] { Player->SetViewTarget(Player->GetPawn()); });
+			}
+		}
+		const auto Actors = Level->GetActors();
+		for (auto It = Actors.rbegin(); It != Actors.rend(); ++It)
+		{
+			auto* Actor = It->Get();
+			if (!Actor || !Level->ContainsActor(Actor)) continue;
+			Cleanup([&] { Actor->RouteEndPlay(EEndPlayReason::RemovedFromWorld); });
+			if (auto* Controller = Cast<AController>(Actor)) Cleanup([&] { Controller->UnPossess(); });
+			Actor->UnregisterTickFunction();
+			Timers.ClearAllTimersForObject(Actor);
+			for (const auto& Component : Actor->GetComponentsSnapshot())
+				if (Component)
+				{
+					Timers.ClearAllTimersForObject(Component.Get());
+					Cleanup([&] { Component->RouteEndPlay(EEndPlayReason::RemovedFromWorld); });
+					if (Component->IsRegistered()) Cleanup([&] { Component->UnregisterComponent(); });
+				}
+		}
+		Timers.ClearAllTimersForObject(Level);
+		Subsystems.LevelChanged(*Level, false);
+		Level->TickRegistry.Reset();
+		Level->SetOwningWorld(nullptr);
+		if (FirstError) std::rethrow_exception(FirstError);
+	}
+
+	auto DWorld::AddToWorld(DLevel* Level, DLevelStreaming* Placement, DLevel* Before) -> bool
+	{
+		AddLevelMembership(Level, Before);
+		const auto Binding = Level->WorldBindingSerial;
+		auto CanContinue = [&] {
+			return CanDispatchSubsystems() && IsValid(Level) && Level->WorldBindingSerial == Binding
+				&& (!Placement || WorldType == EWorldType::Editor || (Placement->ShouldBeLoaded() && Placement->ShouldBeVisible()));
+		};
+		Subsystems.LevelChanged(*Level, true);
+		if (!CanContinue()) return false;
+		const auto Actors = Level->GetActors();
+		for (const auto& Actor : Actors)
+		{
+			if (Actor && !Actor->IsBeingDestroyed()) Level->ActivateActor(Actor.Get());
+			if (!CanContinue()) return false;
+		}
+		if (!Placement)
+		{
+			// Coalesce early capture requests after all root providers have registered.
+			for (const auto& Actor : Level->GetActors())
+			{
+				if (!Actor || Actor->IsPendingKill() || Actor->IsBeingDestroyed()) continue;
+				for (const auto& Component : Actor->GetComponentsSnapshot())
+					if (auto* SkyLight = Cast<DSkyLightComponent>(Component.Get()); SkyLight && SkyLight->IsRegistered())
+						SkyLight->Recapture();
+			}
+		}
+		if (HasBegunPlay())
+		{
+			const auto RegisteredActors = Level->GetActors();
+			for (const auto& Actor : RegisteredActors)
+			{
+				if (IsValid(Actor.Get()) && Level->ContainsActor(Actor.Get())) Actor->DispatchBeginPlay();
+				if (!CanContinue()) return false;
+			}
+		}
+		return CanContinue();
 	}
 
 	auto DWorld::RequestLevelTransition(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool

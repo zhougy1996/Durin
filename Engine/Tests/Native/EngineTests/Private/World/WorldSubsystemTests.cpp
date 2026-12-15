@@ -614,6 +614,32 @@ TEST_F(FWorldSubsystemTests, FailedInitializationReleasesRetainedServiceWithoutF
 	FSubsystemProbeA::Callback = {};
 }
 
+TEST_F(FWorldSubsystemTests, RootMembershipBracketsComponentRegistration)
+{
+	FWorldSubsystemRegistration Registration({.Type = FSubsystemProbeA::StaticClass()});
+	auto* World = MakeWorld();
+	World->InitializeSubsystems();
+	auto* Level = NewObject<DLevel>(World, "Root");
+	auto* Camera = Level->SpawnActor<ACameraActor>();
+	ASSERT_NE(Camera, nullptr);
+	std::vector<std::string> Events;
+	FSubsystemProbeA::Callback = [&](FSubsystemProbeA&, std::string_view Event) {
+		if (Event != "Attach" && Event != "Detach") return;
+		Events.emplace_back(Event);
+		EXPECT_EQ(World->GetCurrentLevel(), Level);
+		EXPECT_EQ(Level->GetWorld(), World);
+		EXPECT_EQ(World->ContainsActor(Camera), Event == "Attach");
+		EXPECT_FALSE(Camera->GetRootComponent()->IsRegistered());
+		EXPECT_FALSE(Camera->HasBegunPlay());
+	};
+	ASSERT_TRUE(World->SetRootLevel(Level));
+	EXPECT_TRUE(Camera->GetRootComponent()->IsRegistered());
+	ASSERT_TRUE(World->SetRootLevel(nullptr, false));
+	EXPECT_EQ(Level->GetWorld(), nullptr);
+	EXPECT_EQ(Events, (std::vector<std::string>{"Attach", "Detach"}));
+	World->CleanupWorld();
+}
+
 TEST_F(FWorldSubsystemTests, SurvivesLevelReplacementAndPairsRepeatedPlay)
 {
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});

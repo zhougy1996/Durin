@@ -148,7 +148,6 @@ namespace Durin
 		}
 
 		ENGINE_API auto DestroyActor(AActor* Actor) -> bool;
-		ENGINE_API auto DestroyAllActors() -> void;
 		ENGINE_API auto ContainsActor(const AActor* Actor) const -> bool;
 		ENGINE_API auto FindActorByName(FName Name) const -> AActor*;
 		ENGINE_API auto GetActors() const -> std::vector<TObjectPtr<AActor>>;
@@ -231,7 +230,9 @@ namespace Durin
 
 		DPROPERTY(Transient)
 		std::vector<TObjectPtr<DLevel>> Levels;
-		ENGINE_API auto AddLevelMembership(DLevel* Level) -> void;
+		auto AddToWorld(DLevel* Level, DLevelStreaming* Placement = nullptr, DLevel* Before = nullptr) -> bool;
+		auto RemoveFromWorld(DLevel* Level) -> void;
+		ENGINE_API auto AddLevelMembership(DLevel* Level, DLevel* Before = nullptr) -> void;
 		ENGINE_API auto RemoveLevelMembership(DLevel* Level) -> void;
 		friend struct FWorldLevelTestAccess;
 		auto ResolveSpawnLevel(const FActorSpawnParameters& Parameters) const -> DLevel*;

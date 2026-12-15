@@ -4,7 +4,7 @@ Summary: Define native per-World service registration, ownership, lifecycle, Tic
 
 Modules: Engine, Core, DurinEd
 
-Last reviewed: 2026-11-10
+Last reviewed: 2026-12-16
 
 ## Registration And Ownership
 
@@ -102,6 +102,12 @@ World subsystem destruction does not shut down its World or wait for World
 finish-destroy readiness; the World owns service cleanup.
 
 ## Play And Level Boundaries
+
+For roots and streamed placements, `OnLevelAttached` sees the Level in
+`GetLevels()` before the registration pass. `OnLevelDetached` runs after
+unregistration with membership already withdrawn and `Level.GetWorld()`
+still bound. This pairing also applies to a registration failure after the
+attach batch. See [scene membership](LevelSystem.md#scene-membership).
 
 Native gameplay bootstrap first validates and creates/possesses its gameplay
 roles. Failure at this point produces no subsystem play callbacks. Then services

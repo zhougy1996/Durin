@@ -4,7 +4,7 @@ Summary: Define levels, actors, world ownership, lifecycle mutation, and iterati
 
 Modules: Engine
 
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-16
 
 A map is a top-level `DWorld` in a `.dasset` package. Its serialized
 `PersistentLevel` points to a `DLevel` named PersistentLevel whose Outer is
@@ -48,7 +48,12 @@ An editor World defaults to its root and may select another attached Level. An o
 same host even when an override is supplied. A rejected request returns null
 before adding an actor. `Name` and `NameMode` apply in the chosen level.
 `Actor->GetLevel()` returns its structural Outer. `Actor->GetOwner()` resolves a
-weak gameplay relationship. An authored level can still create actors offline.
+weak gameplay relationship. Removing a Level cuts ownership across the Level
+boundary in both directions before streaming EndPlay. Actors in the same
+instance retain their live owners through hide and reactivation. Destroying
+an owner invalidates the weak reference. Reloading creates a separate instance.
+An authored level can still create actors offline. To destroy all actors in a
+particular Level, call `DLevel::DestroyAllActors()` on that Level.
 
 Actor object `Name` and serialized `ActorLabel` have different contracts. Object
 names identify paths and are unique across live objects directly under the Level,
@@ -121,10 +126,24 @@ The persistent level survives detachment while the World owns it. Each active
 level owns its actor/component tick registry and clears it before detachment.
 See [Tick Scheduling](TickScheduling.md) for ordering and lifetime rules.
 
-The single `DWorld` contract is implemented in three responsibility-focused
-translation units: `WorldCore.cpp` owns level/actor/render-scene ownership,
-`World.cpp` owns play, restart, tick, pause, and transition lifecycle, and
-`WorldCollision.cpp` owns physics queries and collision debug snapshots.
+### Scene membership
+
+Root attachment, editor source mounts and runtime placements share
+`DWorld::AddToWorld` and `RemoveFromWorld`. Attachment publishes the final
+membership order and World binding before subsystem callbacks. Registration
+precedes play dispatch for the surviving actors. The streaming entry broadcasts
+shown only after activation succeeds. A root registration exception unwinds
+the failed attachment, leaves the root empty and propagates to the caller.
+The previous root stays alive through replacement callbacks but is not remounted.
+
+Removal first withdraws membership and restores the default editing target.
+Surviving controllers can release departing pawns before streaming EndPlay.
+The departing Level retains its World binding for cleanup. Actor and component
+retirement runs in reverse actor order, clearing bound timers, ticks and
+registrations. After subsystem detachment the World resets the tick registry
+and clears the binding. A previously shown entry then broadcasts hidden.
+Cleanup continues after callback exceptions. The first error is reported
+after detachment. Root teardown logs it so shutdown can continue.
 
 Each World also owns one synchronous `FPhysicsScene`. Primitive components
 publish and retire their query bodies with the same registration lifecycle as
