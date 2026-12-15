@@ -163,7 +163,7 @@ namespace Durin::VulkanRHI
 
 	TEST_F(FVulkanResourceIntegrationTests, NativeResourceFactoriesRunOutsideReplayAndReleaseResources)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
 		FSlangShaderCompiler Compiler;
@@ -451,7 +451,7 @@ namespace Durin::VulkanRHI
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_TEST_DATA_DIR)
 			/ "RecoverableResourceFactories.slang";
-		FShaderCompileOptions CompileOptions;
+		FShaderCompileOptions CompileOptions(VulkanShaderTarget);
 		CompileOptions.EntryPoints = {
 			"VertexMain", "FragmentMain", "FragmentMrtMain"};
 		CompileOptions.Frequencies = {

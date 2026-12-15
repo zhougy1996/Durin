@@ -19,11 +19,11 @@ namespace Durin::RendererPrivate
 		FRasterizerStateRHIRef RasterizerState = RHICreateRasterizerState();
 		FDepthStencilStateRHIRef DepthStencilState = RHICreateDepthStencilState();
 		FBlendStateRHIRef BlendState = RHICreateBlendState();
-		FPipelineLayoutDesc PipelineLayout;
+		std::shared_ptr<const FPipelineLayoutDesc> PipelineLayout;
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology PrimitiveTopology{};
 		bool bEnableAlphaToCoverage = false;
 
-		auto IsBound() const -> bool { return VertexShader && FragmentShader && VertexDeclaration && RasterizerState && DepthStencilState && BlendState; }
+		auto IsBound() const -> bool { return VertexShader && FragmentShader && VertexDeclaration && RasterizerState && DepthStencilState && BlendState && PipelineLayout; }
 		RENDERER_API auto AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer;
 		auto Matches(const FMeshPipelineDescription& Description) const -> bool;
 		auto operator==(const FGraphicsMinimalPipelineStateInitializer& Other) const -> bool;
@@ -89,7 +89,7 @@ namespace Durin::RendererPrivate
 		auto operator==(const FMeshPipelineDescription&) const -> bool = default;
 
 		RENDERER_API auto MakeMinimalInitializer(FRHIShader* Vertex, FRHIShader* Fragment,
-			FRHIVertexDeclaration* Declaration, const FPipelineLayoutDesc& Layout) const
+			FRHIVertexDeclaration* Declaration, std::shared_ptr<const FPipelineLayoutDesc> Layout) const
 			-> FGraphicsMinimalPipelineStateInitializer;
 
 		// The returned initializer borrows shaders/declaration. The caller retains

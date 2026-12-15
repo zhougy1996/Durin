@@ -1,4 +1,5 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "Shader/ShaderData.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
 #include "RHITextureReference.h"
@@ -269,11 +270,10 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	EXPECT_EQ(Child->GetRenderChangeCount(), ChildRevision + 1);
 	EXPECT_EQ(Revision(), Before + 1);
 	EXPECT_FALSE(CaptureMaterialProxy(A).RenderData.bPending);
-	const auto Backend = GetActiveRHIBackend().value_or(
-		ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND")).value_or(ERHIBackend::Vulkan));
+	const auto Backend = GetRuntimeShaderTarget().Backend;
 	{
 		FMaterialUpdateContext Inactive(FMaterialUpdateContext::EOptions::Default,
-			Backend == ERHIBackend::Vulkan ? ERHIBackend::Metal : ERHIBackend::Vulkan);
+			Backend == EShaderRuntimeBackend::Vulkan ? ERHIBackend::Metal : ERHIBackend::Vulkan);
 		Inactive.AddMaterial(Parent);
 		EXPECT_TRUE(First->HasSceneProxy());
 	}

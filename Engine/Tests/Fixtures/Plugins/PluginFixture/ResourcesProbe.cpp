@@ -137,7 +137,7 @@ int main(int Argc, char** Argv)
 #if DURIN_WITH_EDITOR
     if (!Modules.LoadModule("ShaderBuild")) return Finish(27);
     auto* Shader = IShaderBuildModule::Get();
-    FShaderCompileOptions Options; Options.Target = VulkanShaderTarget;
+    FShaderCompileOptions Options(VulkanShaderTarget);
     Options.EntryPoints = {"VertexMain"}; Options.Frequencies = {EShaderFrequency::Vertex};
     FShaderSourceDependencyFingerprint Fingerprint;
     const auto Fingerprinted = Shader->BuildSourceTreeFingerprint("/Plugins/PluginFixtureRuntime/Fixture", Options, Fingerprint);

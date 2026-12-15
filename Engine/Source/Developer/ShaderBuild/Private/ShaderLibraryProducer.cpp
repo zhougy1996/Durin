@@ -15,11 +15,8 @@ namespace Durin
 	{
 		auto MakeCompileOptions(
 			std::span<const FShaderType* const> Types,
-			FShaderTargetIdentity Target,
 			FShaderCompileOptions& OutOptions) -> bool
 		{
-			OutOptions = {};
-			OutOptions.Target = Target;
 			if (Types.empty() || Types.front() == nullptr) return false;
 			OutOptions.VirtualShaderPath = Types.front()->GetVirtualShaderPath();
 			for (const FShaderType* Type : Types)
@@ -70,8 +67,8 @@ namespace Durin
 			std::vector<const FShaderType*> Types;
 			if (auto Result = GetShaderRuntimeRequestBuildTypes(Request, Types); !Result)
 				return Result;
-			FShaderCompileOptions Options;
-			if (!MakeCompileOptions(Types, TargetProfile == EShaderTargetProfile::Game ? Resolved->GetCookedShaderTarget() : Resolved->GetShaderTarget(), Options))
+			FShaderCompileOptions Options(TargetProfile == EShaderTargetProfile::Game ? Resolved->GetCookedShaderTarget() : Resolved->GetShaderTarget());
+			if (!MakeCompileOptions(Types, Options))
 				return std::unexpected(std::string("Shader request build types do not match canonical members."));
 			Options.Target = TargetProfile == EShaderTargetProfile::Game ? Resolved->GetCookedShaderTarget() : Resolved->GetShaderTarget();
 			Options.SourceArtifacts = Artifacts;

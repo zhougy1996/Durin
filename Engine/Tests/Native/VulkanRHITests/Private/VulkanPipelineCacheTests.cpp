@@ -23,7 +23,7 @@ namespace Durin::VulkanRHI
 
 	TEST_F(FVulkanPipelineCacheTests, FrameMaintenanceTrimsUnusedPipelinesAndPreservesPinnedEntries)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
 		FSlangShaderCompiler Compiler;
@@ -68,7 +68,7 @@ namespace Durin::VulkanRHI
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"VertexMain", "FragmentMain", "ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
 		FSlangShaderCompiler Compiler;
@@ -163,7 +163,7 @@ namespace Durin::VulkanRHI
 
 	TEST_F(FVulkanPipelineCacheTests, PipelineCapacityLimitsRetentionWhileLivePipelinesRemainUsable)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"VertexMain", "FragmentMain", "ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment,
 			EShaderFrequency::Compute};
@@ -265,7 +265,7 @@ namespace Durin::VulkanRHI
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
 		FSlangShaderCompiler Compiler;

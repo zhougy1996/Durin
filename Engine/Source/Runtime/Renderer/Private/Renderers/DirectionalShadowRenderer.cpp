@@ -58,7 +58,7 @@ namespace Durin
 	auto FDirectionalShadowRenderer::PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
 		FStaticMeshRenderer& StaticMeshes, size_t LightIndex, const FPreparedDirectionalShadow& Shadow,
 		FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
-		FStaticMeshSectionResourceContext& ResourceContext, const FGPUSceneDynamicContext& ExpectedContext) -> void
+		const FGPUSceneDynamicContext& ExpectedContext) -> void
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
@@ -134,7 +134,7 @@ namespace Durin
 			const auto& PreparedMeshes = Shadow.StaticMeshes[Cascade];
 			auto& ResolvedMeshes = ResolvedShadow.StaticMeshes[Cascade];
 			Timings.Next("CascadeGeometry");
-			(void)StaticMeshes.PrepareShadowResources_RenderThread(CommandList, PreparedMeshes, ResolvedMeshes, &ResourceContext);
+			(void)StaticMeshes.PrepareShadowResources_RenderThread(CommandList, PreparedMeshes, ResolvedMeshes);
 			if (PreparedMeshes.bPreparationFailed) bCanRender = false;
 			if (!bCanRender) continue;
 

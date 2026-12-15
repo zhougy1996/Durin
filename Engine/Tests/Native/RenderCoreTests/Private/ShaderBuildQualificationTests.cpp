@@ -200,7 +200,7 @@ namespace Durin
 					<< Index << ".0, 0.0, 1.0); }\n";
 				ASSERT_TRUE(File.good());
 			}
-			FShaderCompileOptions Options;
+			FShaderCompileOptions Options(VulkanShaderTarget);
 			Options.EntryPoints = {"VertexMain"};
 			Options.Frequencies = {EShaderFrequency::Vertex};
 			std::array<FShaderCompilerOutput, BatchSize> Cold;

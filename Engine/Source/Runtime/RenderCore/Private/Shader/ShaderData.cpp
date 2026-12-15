@@ -10,11 +10,17 @@ namespace Durin
 {
 	namespace
 	{
+		struct FShaderDataSelection
+		{
+			EShaderDataDomain Domain;
+			const FShaderTargetIdentity& Target;
+		};
+
 		struct FShaderDataState
 		{
 			std::mutex Mutex;
 			std::optional<FShaderDataConfiguration> Configuration;
-			std::atomic<EShaderCodeFormat> DefaultFormat{EShaderCodeFormat{0}};
+			std::atomic<const FShaderDataSelection*> Selection{nullptr};
 			std::vector<FShaderRuntimeRequest> Requests;
 			FShaderCookedLibrary Library;
 			std::unordered_map<FXxHash128, FShaderRHIRef> StageShaders;
@@ -88,9 +94,13 @@ namespace Durin
 			});
 		}
 		State.Configuration = std::move(Configuration);
-		State.DefaultFormat.store(State.Configuration->TargetPlatform != EShaderTargetPlatform::MacOS
-			? EShaderCodeFormat::Spirv15 : State.Configuration->Domain == EShaderDataDomain::Cooked
-			? EShaderCodeFormat::MetalLibrary : EShaderCodeFormat::Msl20Source, std::memory_order_release);
+		static const FShaderDataSelection AuthoredWin{EShaderDataDomain::Authored, VulkanShaderTarget};
+		static const FShaderDataSelection AuthoredMac{EShaderDataDomain::Authored, MetalShaderTarget};
+		static const FShaderDataSelection CookedWin{EShaderDataDomain::Cooked, VulkanShaderTarget};
+		static const FShaderDataSelection CookedMac{EShaderDataDomain::Cooked, MetalLibraryShaderTarget};
+		const bool Mac = State.Configuration->TargetPlatform == EShaderTargetPlatform::MacOS;
+		State.Selection.store(State.Configuration->Domain == EShaderDataDomain::Cooked
+			? (Mac ? &CookedMac : &CookedWin) : (Mac ? &AuthoredMac : &AuthoredWin), std::memory_order_release);
 
 		return {};
 	}
@@ -108,29 +118,29 @@ namespace Durin
 		State.Library = {};
 		State.Requests.clear();
 		State.Configuration.reset();
-		State.DefaultFormat.store(EShaderCodeFormat{0}, std::memory_order_release);
+		State.Selection.store(nullptr, std::memory_order_release);
 	}
 
-	auto GetConfiguredShaderTarget() -> std::optional<FShaderTargetIdentity>
+	static auto GetShaderDataSelection() -> const FShaderDataSelection&
 	{
-		// Library loading holds the configuration lock while constructing options.
-		// Read only the independently published immutable default here.
-		switch (ShaderDataState().DefaultFormat.load(std::memory_order_acquire))
-		{
-		case EShaderCodeFormat::Spirv15: return VulkanShaderTarget;
-		case EShaderCodeFormat::Msl20Source: return MetalShaderTarget;
-		case EShaderCodeFormat::MetalLibrary: return MetalLibraryShaderTarget;
-		default: return {};
-		}
+		const auto* Selection = ShaderDataState().Selection.load(std::memory_order_acquire);
+		requiref(Selection, "Shader data has not been initialized");
+		return *Selection;
+	}
+
+	auto GetRuntimeShaderTarget() -> FShaderTargetIdentity
+	{
+		const auto& Selection = GetShaderDataSelection();
+		// Authored startup may switch devices after a failed automatic Metal initialization.
+		if (Selection.Domain == EShaderDataDomain::Authored)
+			if (const auto Backend = GetActiveRHIBackend())
+				return *Backend == ERHIBackend::Metal ? MetalShaderTarget : VulkanShaderTarget;
+		return Selection.Target;
 	}
 
 	auto GetShaderDataDomain() -> EShaderDataDomain
 	{
-		FShaderDataState& State = ShaderDataState();
-		std::lock_guard Lock(State.Mutex);
-		requiref(State.Configuration.has_value(),
-			"Shader data domain has not been initialized");
-		return State.Configuration->Domain;
+		return GetShaderDataSelection().Domain;
 	}
 
 	static auto OpenCookedLibrary(FShaderDataState& State) -> FShaderOperationResult

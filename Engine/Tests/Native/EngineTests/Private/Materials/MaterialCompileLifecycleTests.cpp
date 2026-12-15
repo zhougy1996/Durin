@@ -1443,7 +1443,7 @@ TEST_F(FMaterialAsyncCompileTests, ShaderCompilerRegistersOnceAndStopsBothReques
 	Compiler.Shutdown();
 	EXPECT_FALSE(IsMaterialCompilationAcceptingRequests());
 	uint32 ShaderCalls = 0;
-	auto Shader = Compiler.PrepareJobs("/Closed", {}, {}, [&](auto Output) { EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled); ++ShaderCalls; });
+	auto Shader = Compiler.PrepareJobs("/Closed", FShaderCompileOptions(VulkanShaderTarget), {}, [&](auto Output) { EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled); ++ShaderCalls; });
 	EXPECT_EQ(ShaderCalls, 0u);
 	Compiler.SubmitJobs(Shader);
 	EXPECT_EQ(Shader.Wait(), EShaderBuildWaitResult::Completed);

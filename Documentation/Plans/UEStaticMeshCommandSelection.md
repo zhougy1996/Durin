@@ -2,7 +2,7 @@
 
 Summary: Select retained static mesh draw commands during pass relevance and bypass redundant resource preparation for receiver and directional shadow hits.
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-16
 
 Status: Active
 Completed:
@@ -12,31 +12,19 @@ Completed:
 [Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.md)
 owns the transition from retained buffer address checks to stable compatible
 bindings. Follow its [test decisions](MeshDrawCommandResourceOwnership.md#which-old-tests-define-the-new-contract)
-for ordered material updates and stale binding rejection. This transition
-leaves the quiet baseline and consumer switch gates in this plan.
+for ordered material updates and stale binding rejection.
 
-Stage 0 is open. Source review found that Durin already publishes commands for
-dirty static meshes and shares admitted batches across views. Selection in
-`StaticMeshRenderer.cpp` still calls `MakeKey` with a resolved pipeline and
-material uniform after section and group preparation. The water demo Debug
-editor capture `2.tracy` (SHA-256
+The direct migration supersedes the original consumer switch gate. Stage 2 now selects retained bindings by default. Stage 3 uses the
+same path for directional cascades. The former comparison modes and
+command-local section cache have been removed. Earlier switches and
+packet descriptions below document historical experiments only.
+
+Stage 0's quiet GPU baseline and remaining parity, failure recovery
+and image checks stay open. The original water demo Debug editor capture
+`2.tracy` (SHA-256
 `08429DA159A953E52332B28F08BF337A7E641DB18B07BE898557E2A7D1766236`)
-motivates this investigation. Zero observed uniform uploads do not establish
-command hits. The capture has no GPU zones and cannot qualify a speedup.
-The source audit, admission rules and opt-in counts are complete. The next
-gate is a quiet Release baseline and numerical budgets. Keep the existing
-consumer checks until Stage 1 proves equivalence. Use standalone native
-tests and offscreen rendering. No editor launch is needed.
-
-The Release Game reference is recorded below. Desktop GPU activity still
-prevents budget acceptance. Stage 1 can compare sources and test reuse of
-an immutable pipeline in a non-shipping opt-in run. Keep the default path
-and full command admission unchanged until the quiet baseline is accepted.
-
-Stage 1 carries the selected source alongside the pipeline in each resolved
-pass. The opt-in packet validates the live entry directly after material
-updates. The default packet builds a key. Both still require the same
-input, material and pipeline identity checks.
+has no GPU zones. Use the new work counts to assess redundant preparation
+and keep end-to-end performance qualification separate.
 
 ## Goal
 
@@ -101,9 +89,9 @@ Keep the logical plan free of resource owners. No second index table is needed.
 | --- | --- |
 | Processor rejects this pass | Omit only the rejected pass. Determine this from relevance independently of slot presence. |
 | Eligible matching slot | Validate the source and current resources. Honor the existing preparation handle and native PSO completion before reporting ready. |
-| Missing ordinary variant | Use the current frame build path if ready. Request a later static update for eligible solid draws with a retained uniform. Never infer pass rejection from absence. |
+| Missing ordinary variant | Use the current frame build path if ready. Only scene changes schedule republication. Never infer pass rejection from absence. |
 | Stale selection | Discard it and re-resolve against the current source. Reject a removed source. Fail recording on invalid retained metadata and release readers before mutation. |
-| Dynamic or view-only provider | Keep dynamic construction and the existing same-submission cache build for eligible providers. A newly published command can validate without a lookup hit. |
+| Dynamic or view-only provider | Build frame-local commands without publishing scene entries. |
 | Pending shader or native PSO | Keep the request pending. The scene retries pending static work, shader preparation tracks dependencies and the pipeline owner polls accepted PSOs. Interactive admission keeps only ready draws. |
 | Terminal resource error or exhaustion | Propagate the existing typed failure through the owning batch. Do not retry as a cache miss or mark the request ready. |
 
@@ -192,11 +180,11 @@ logs. Median/P95 in microseconds were 500.05/660.5, 496.6/662.6 and
 487.1/620.4. Other GPU clients were active during preflight. Use these
 as diagnostic references only.
 
-Before changing draw admission, collect quiet runs under the linked performance policy. Use
+For performance qualification, collect quiet runs under the linked performance policy. Use
 a fixed offscreen water view (the Game test's initial ForceLOD0 projection,
 time 0.75, no readback in the measured interval), small and overlap shadows
 and mixed control. Record noise and agree on improvement and regression
-budgets for the measured phases before making any change to selection.
+budgets for the measured phases before accepting any speedup.
 
 ## Implementation Stages
 
@@ -225,7 +213,7 @@ removing any consumer checks.
 ### Stage 1: Select commands by source and variant
 
 Comparison depends on the Stage 0 identity audit and count probes.
-Keep the existing consumer authoritative until the remaining baseline gate passes.
+Historical comparison runs below precede the direct Stage 2 migration.
 
 - [x] Add a Renderer-private relevance lookup independent of resolved pipelines
   and material buffers. Reuse the scene's command indices. Preserve the full
@@ -339,9 +327,8 @@ classification test. Both water passes retained 789 matches and 15 misses each.
 
 #### Pipeline reuse experiment
 
-Set `DURIN_MESH_DRAW_CACHE=early` in a non-shipping process to try the
-published pipeline before resolving the section's shader map. Unset the
-variable for the reference run. `off` still disables persistent draws.
+The historical experiment compared an opt-in early lookup, ordinary
+resolution and disabled persistence. Those modes have been retired.
 The first experiment used existing retained local mesh eligibility
 checks and excluded GBuffer. Verify current source and storage, generation,
 input, pass description, declaration, factory, layout and shader map identity.
@@ -494,13 +481,33 @@ or lifecycle test. The cause remains unconfirmed.
 
 ### Stage 2: Consume retained receiver commands
 
-Depends on Stage 1 parity. Start with ordinary solid local static meshes.
+The direct migration covers ordinary solid local static meshes. Track
+remaining Stage 1 parity checks separately.
 
-- [ ] Split retained selections from dynamic build requests after relevance.
+On 2026-12-16, `TrySelectStaticCommand` began reading the submitted slot
+before pipeline resolution. The pass retains the existing bindings and
+source indices. After uniform updates, `GetValidatedCommand` validates the
+live owner, mesh, input, pipeline and buffer in the binding loop. Only
+misses construct frame build inputs. Generation checks stay at scene
+publication and submission boundaries. Teardown releases the scene cache.
+No per-section epoch or cross-device survival contract is required.
+
+The [InitViews receipt](UE58VisibilityAndInitViews.md#stage-0-static-command-follow-up-2026-12-16)
+covers all 720 static samples and a mixed control. The final uninstrumented
+Win64 Release Editor build passed 234 cases across renderer scene contracts,
+static mesh preparation, renderer resource reload, water surface and zone,
+editor grid, and three directional shadow cases (high overlap, five boxes
+and ready main-view occlusion). The source validation tests cover a wrong
+mesh, incompatible pipeline, retired list and replaced material buffer.
+The water pass ordering test checks that only the depth pass keeps its
+selected source when the shading pass requires a frame build. Metal and
+full image qualification remain unverified.
+
+- [x] Split retained selections from dynamic build requests after relevance.
   Resolve current ownership and frame bindings without reconstructing
   `Record.Pipelines` and `SelectedCachedCommands` for validated hits. Preserve
   resolved indices, final admission, instance mapping and culling.
-- [ ] Move selection ahead of resource resolution in the same packet. Keep
+- [x] Move selection ahead of shader and layout resolution in pass preparation. Keep
   variant derivation private and pass frame bindings to recording separately.
   Remove `MakeKey` from the eligible static hit path only after proving current
   input, program and exact submission buffer identity without resolving a PSO.
@@ -517,7 +524,7 @@ Depends on Stage 1 parity. Start with ordinary solid local static meshes.
 
 Depends on Stage 2. Use the same selection and fallback decisions for shadows.
 
-- [ ] Route eligible shadow draws through the common lookup. Preserve unified
+- [x] Route eligible shadow draws through the common lookup. Preserve unified
   shadow batches, masked casters, per-cascade visibility, bias and LOD.
   Keep separate source validation and current frame data for each pass.
 - [ ] Prove that a shared eligible caster uses the same command across

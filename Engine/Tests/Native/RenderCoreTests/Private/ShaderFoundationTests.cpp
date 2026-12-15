@@ -71,7 +71,7 @@ namespace Durin
         Invalid = Reflection; Invalid.ResourceBindings[0].ArraySize = 2; Reject(Invalid);
         Invalid = Reflection; Invalid.ResourceBindings[0].Name = "Extra"; Reject(Invalid);
         Invalid = Reflection; Invalid.ResourceBindings.erase(Invalid.ResourceBindings.begin()); Reject(Invalid);
-        FShaderCompileOptions Options;
+        FShaderCompileOptions Options(VulkanShaderTarget);
         Type.ModifyCompilationEnvironment({}, Options);
         const auto FirstKey = Options.Macros;
 		Options.Macros.front().Value = "0";
@@ -85,7 +85,7 @@ namespace Durin
         ChangedMetadata.Members = ChangedMembers;
         FShaderType ChangedType("OrdinarySchemaAdmissionChanged", "/Unit/Schema", EShaderFrequency::Fragment,
             "Main", {}, nullptr, nullptr, nullptr, &ChangedMetadata);
-        FShaderCompileOptions ChangedOptions;
+        FShaderCompileOptions ChangedOptions(VulkanShaderTarget);
         ChangedType.ModifyCompilationEnvironment({}, ChangedOptions);
         EXPECT_NE(FirstKey.back().Value, ChangedOptions.Macros.back().Value);
     }
@@ -611,6 +611,8 @@ namespace Durin
 		Accepted->CompiledShaders = {
 			{MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "MaterialVertex", 51), std::string(VertexType.GetName())},
 			{MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 52), std::string(FragmentType.GetName())}};
+		// Permutation 8 overlaps this range. Selection must still succeed before pipeline validation.
+		Accepted->CompiledShaders[0].Reflection.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 8});
 		Accepted->CompilationOutput.Entries[0].Shader.PermutationId = 3;
 		Accepted->CompiledShaders[0].Variant.PermutationId = 3;
 		Accepted->CompilationOutput.Entries[1].Shader.PermutationId = 7;
@@ -664,6 +666,13 @@ namespace Durin
 		EXPECT_TRUE(Fragment.GetReflection().PushConstantRanges.empty());
 		ASSERT_EQ(Other.GetReflection().PushConstantRanges.size(), 1u);
 		EXPECT_EQ(Other.GetReflection().PushConstantRanges.front().Size, 4u);
+		const auto& VertexLayout = Vertex.GetShader()->GetBindingLayout();
+		const auto& FragmentLayout = Fragment.GetShader()->GetBindingLayout();
+		const auto First = FragmentLayout.GetGraphicsPipelineLayout(VertexLayout);
+		ASSERT_TRUE(First);
+		ASSERT_EQ((*First)->PushConstantRanges.size(), 1u);
+		EXPECT_FALSE(Other.GetShader()->GetBindingLayout().GetGraphicsPipelineLayout(VertexLayout));
+		EXPECT_EQ(FragmentLayout.GetGraphicsPipelineLayout(VertexLayout), First);
 		EXPECT_EQ(Fragment.GetShader()->GetType(), &FragmentType);
 	}
 
@@ -803,7 +812,7 @@ namespace Durin
 			MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "UnitFragmentShader", 21)
 		};
 
-		FShaderCompileOptions CompileOptions;
+		FShaderCompileOptions CompileOptions(VulkanShaderTarget);
 		CompileOptions.VirtualShaderPath = "/Unit/TestShader";
 		CompileOptions.EntryPoints = {"vertexMain", "fragmentMain"};
 		CompileOptions.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -831,7 +840,7 @@ namespace Durin
 		FShaderCompilerOutput Output;
 		Output.Status = EShaderBuildStatus::Ok;
 		Output.CompiledShaders = {MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "ReclaimableShader", 77)};
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Unit/ReclaimableShader";
 		Options.EntryPoints = {"vertexMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex};
@@ -866,7 +875,7 @@ namespace Durin
 		FShaderCompilerOutput OutputB = OutputA;
 		OutputB.CompiledShaders[1] = MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "UnitFragmentShaderVariant", 23);
 
-		FShaderCompileOptions BaseOptions;
+		FShaderCompileOptions BaseOptions(VulkanShaderTarget);
 		BaseOptions.VirtualShaderPath = "/Unit/TestShader";
 		BaseOptions.EntryPoints = {"vertexMain", "fragmentMain"};
 		BaseOptions.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -916,7 +925,7 @@ namespace Durin
 			MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "UnitVertexShader", 5)
 		};
 
-		FShaderCompileOptions PresenceOnlyOptions;
+		FShaderCompileOptions PresenceOnlyOptions(VulkanShaderTarget);
 		PresenceOnlyOptions.VirtualShaderPath = "/Unit/TestShader";
 		PresenceOnlyOptions.EntryPoints = {"vertexMain"};
 		PresenceOnlyOptions.Frequencies = {EShaderFrequency::Vertex};
@@ -1007,7 +1016,7 @@ namespace Durin
 		VulkanOutput.Status = EShaderBuildStatus::Ok;
 		VulkanOutput.CompiledShaders = {
 			MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "TargetVertexShader", 5)};
-		FShaderCompileOptions VulkanOptions;
+		FShaderCompileOptions VulkanOptions(VulkanShaderTarget);
 		VulkanOptions.VirtualShaderPath = "/Unit/TargetShader";
 		VulkanOptions.EntryPoints = {"vertexMain"};
 		VulkanOptions.Frequencies = {EShaderFrequency::Vertex};
@@ -1827,10 +1836,10 @@ namespace Durin
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture()); FScopedShaderCompletionStub Backend;
 		auto& Manager = FShaderCompilingManager::Get();
-		auto First = Manager.PrepareJobs("/Engine/Gizmo", {}, {.bInlineExecution = true}, [](auto) {});
+		auto First = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {.bInlineExecution = true}, [](auto) {});
 		Manager.SubmitJobs(First); EXPECT_TRUE(First.IsComplete());
 		FShaderBuildHandle Second; uint32 Calls = 0;
-		Second = Manager.PrepareJobs("/Engine/Gizmo", {}, {.bInlineExecution = true}, [&](auto) {
+		Second = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {.bInlineExecution = true}, [&](auto) {
 			EXPECT_EQ(First.Wait(), EShaderBuildWaitResult::Completed);
 			EXPECT_EQ(Second.Wait(), EShaderBuildWaitResult::WouldBlock); ++Calls;
 		});
@@ -1842,7 +1851,7 @@ namespace Durin
 		ASSERT_TRUE(InitializeGlobalShaderFixture()); FScopedShaderCompletionStub Backend;
 		Backend.Stub->DeferMounted = true;
 		auto& Manager = FShaderCompilingManager::Get(); uint32 Calls = 0;
-		auto Group = Manager.PrepareJobs("/Engine/Gizmo", {}, {.Priority = EShaderBuildPriority::Low}, [&](auto) { ++Calls; });
+		auto Group = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {.Priority = EShaderBuildPriority::Low}, [&](auto) { ++Calls; });
 		bool Raised = false;
 		Backend.Stub->OnPriority = [&](auto) { if (!std::exchange(Raised, true)) Group.SetPriority(EShaderBuildPriority::High); };
 		Manager.SubmitJobs(Group);
@@ -1861,22 +1870,22 @@ namespace Durin
 		Backend.Stub->Completion = FShaderCompilerOutput::Failure("explicit sync diagnostic");
 		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
 		FShaderMapBase Map;
-		const auto Sync = InitializeShaderMapFromTypesSync(Map, Types, {});
+		const auto Sync = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
 		EXPECT_EQ(Sync.Error, "explicit sync diagnostic");
 		EXPECT_TRUE(Backend.Stub->LastInlineExecution);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		{
 			FPreparedShaderMapScope Capture;
-			EXPECT_EQ(InitializeShaderMapFromTypesSync(Map, Types, {}).Status, EShaderBuildStatus::Error);
+			EXPECT_EQ(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		}
 		Backend.Stub->DeferMounted = true;
 		// A host-side ordinary demand must remain nonblocking too.
-		EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, {}).Status, ERenderResourceAvailability::Pending);
+		EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, ERenderResourceAvailability::Pending);
 		EXPECT_FALSE(Backend.Stub->LastInlineExecution);
 		EXPECT_EQ(Backend.Stub->Waits, 1u);
 		auto& Manager = FShaderCompilingManager::Get();
-		auto Unsubmitted = Manager.PrepareJobs("/Engine/Gizmo", {}, {}, [](auto) {});
+		auto Unsubmitted = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {}, [](auto) {});
 		class FRenderInvocation final : public FRunnable
 		{
 		public:
@@ -1884,13 +1893,13 @@ namespace Durin
 			auto Run() -> uint32 override { Function(); return 0; }
 		} Invocation;
 		Invocation.Function = [&] {
-			EXPECT_EQ(Manager.CompileMountedSync("/Engine/Gizmo", {}).Status, EShaderBuildStatus::Error);
+			EXPECT_EQ(Manager.CompileMountedSync("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(Manager.CompileGeneratedSync({}).Status, EShaderBuildStatus::Error);
-			EXPECT_EQ(InitializeShaderMapFromTypesSync(Map, Types, {}).Status, EShaderBuildStatus::Error);
+			EXPECT_EQ(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(Unsubmitted.Wait(), EShaderBuildWaitResult::WouldBlock);
 			EXPECT_EQ(Manager.FinishCompilation(Unsubmitted), EShaderBuildWaitResult::WouldBlock);
 			uint32 Delivered = 0;
-			auto Inline = Manager.PrepareJobs("/Engine/Gizmo", {}, {.bInlineExecution = true}, [&](auto Output) {
+			auto Inline = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {.bInlineExecution = true}, [&](auto Output) {
 				EXPECT_EQ(Output.Status, EShaderBuildStatus::Error);
 				EXPECT_NE(FormatShaderCompilerErrors(Output.Errors).find("rendering thread"), std::string::npos);
 				++Delivered;
@@ -1931,7 +1940,7 @@ namespace Durin
 		auto Factory = [&] {
 			++Attempts;
 			FShaderMapBase Map;
-			const auto Completion = InitializeShaderMapFromTypes(Map, Types, {});
+			const auto Completion = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
 			if (Completion.Status == ERenderResourceAvailability::Pending) return FResult::Pending();
 			EXPECT_EQ(Completion.Status, ERenderResourceAvailability::Canceled);
 			return FResult::Canceled();
@@ -1991,7 +2000,7 @@ namespace Durin
 		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
 		FPreparedShaderMapScope Capture;
 		FShaderMapBase Map;
-		EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, {}).Status, ERenderResourceAvailability::Pending);
+		EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, ERenderResourceAvailability::Pending);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 	}
 
@@ -2040,7 +2049,7 @@ namespace Durin
 		{
 			FPreparedShaderMapScope Capture;
 			FShaderMapBase Map;
-			const auto Result = InitializeShaderMapFromTypes(Map, Types, {});
+			const auto Result = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
 			EXPECT_EQ(Result.Status, ERenderResourceAvailability::Pending);
 			EXPECT_TRUE(Result.Error.empty());
 		}
@@ -2055,7 +2064,7 @@ namespace Durin
 		{
 			FPreparedShaderMapScope Capture;
 			FShaderMapBase Map;
-			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, {}).Status, ERenderResourceAvailability::Pending);
+			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, ERenderResourceAvailability::Pending);
 		}
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 	}
@@ -2130,7 +2139,7 @@ namespace Durin
 		auto Resolve = [&] {
 			return Slot.Resolve(Generation, [&] {
 				FShaderMapBase Map;
-				const auto Completion = InitializeShaderMapFromTypes(Map, Types, {});
+				const auto Completion = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
 				EXPECT_FALSE(Completion);
 				if (Completion.Status == ERenderResourceAvailability::Pending) return TRenderResourceCreateResult<int>::Pending();
 				return TRenderResourceCreateResult<int>::Failure({.Category = ERenderResourceCreateErrorCategory::ShaderCompile,
@@ -2169,7 +2178,7 @@ namespace Durin
 		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
 		OnRenderThread([&] {
 			FShaderMapBase Map;
-			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, {}).Status, ERenderResourceAvailability::Canceled);
+			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, ERenderResourceAvailability::Canceled);
 		});
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
@@ -2182,7 +2191,7 @@ namespace Durin
 		auto& Manager = FShaderCompilingManager::Get();
 		std::string Name = "VertexMain";
 		auto Job = [&] {
-			FShaderCompileOptions Options;
+			FShaderCompileOptions Options(VulkanShaderTarget);
 			Options.EntryPoints = {Name.c_str(), "PixelMain"};
 			Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
 			return Manager.PrepareJobs("/Mounted", Options, {.bInlineExecution = true}, [](auto) {});
@@ -2213,7 +2222,7 @@ namespace Durin
 		for (const auto& Warning : Output.Errors) EXPECT_EQ(Warning.StrippedErrorMessage, "warning from stage");
 		ASSERT_EQ(Output.CompiledShaders.size(), 3u); EXPECT_EQ(Calls, 1u);
 		for (size_t Index = 0; Index < 3; ++Index) EXPECT_EQ(Output.CompiledShaders[Index].DebugName, std::string(1, char('A' + Index)));
-		auto Mounted = Manager.PrepareJobs("/Mounted", {}, {.bInlineExecution = true}, [&](auto Result) { EXPECT_TRUE(Result); ++Calls; });
+		auto Mounted = Manager.PrepareJobs("/Mounted", FShaderCompileOptions(VulkanShaderTarget), {.bInlineExecution = true}, [&](auto Result) { EXPECT_TRUE(Result); ++Calls; });
 		FShaderCompilingManager::Get().SubmitJobs(Mounted);
 		Manager.SubmitJobs(Mounted);
 		EXPECT_EQ(Manager.FinishCompilation(Mounted), EShaderBuildWaitResult::Completed);
@@ -2316,7 +2325,7 @@ namespace Durin
 		const FShaderType* Types[] = {&FragmentType, &Type};
 		FGlobalShaderSetRegistration Set("Tests", "Tests.Published", EShaderRequestEligibility::GameAndEditor, {&Type, &FragmentType});
 		FShaderMapBase Prepared;
-		ASSERT_TRUE(InitializeShaderMapFromTypesSync(Prepared, Types, {}));
+		ASSERT_TRUE(InitializeShaderMapFromTypesSync(Prepared, Types, FShaderCompileOptions(VulkanShaderTarget)));
 		FScopedShaderCompletionStub Backend;
 		Backend.Stub->Completion.CompiledShaders.clear();
 		for (const auto* Stage : Types)
@@ -2560,6 +2569,44 @@ namespace Durin
 	}
 
 
+	TEST_F(FShaderFoundationTests, PipelineLayoutsUseEffectiveBindingsAndRetainNoVertexOwner)
+	{
+		auto Raw = std::make_shared<FShaderReflectionData>();
+		Raw->ResourceBindings.push_back({.StageFlags = EShaderStageFlags::Vertex, .Type = ERHIBindingType::UniformBuffer});
+		auto Pixel = std::make_shared<FShaderReflectionData>();
+		Pixel->ResourceBindings.push_back({.StageFlags = EShaderStageFlags::Fragment, .Type = ERHIBindingType::UniformBufferDynamic});
+		FRHIShaderBindingLayout Fragment(Pixel, {});
+		EXPECT_FALSE(Fragment.GetGraphicsPipelineLayout(FRHIShaderBindingLayout(Raw, {})));
+
+		std::weak_ptr<const FShaderReflectionData> Lifetime;
+		std::shared_ptr<const FPipelineLayoutDesc> Retained;
+		{
+			const FShaderParameterBinding Override{.Type = ERHIBindingType::UniformBufferDynamic};
+			const FRHIShaderBindingLayout Vertex(Raw, std::span(&Override, 1));
+			EXPECT_EQ(Raw->ResourceBindings[0].Type, ERHIBindingType::UniformBuffer);
+			const auto Resolve = [&] { return Fragment.GetGraphicsPipelineLayout(Vertex); };
+			auto Worker = std::async(std::launch::async, Resolve);
+			const auto First = Resolve();
+			ASSERT_TRUE(First);
+			EXPECT_EQ(Worker.get(), First);
+			Retained = *First;
+			ASSERT_EQ(Retained->BindingLayouts.size(), 1u);
+			ASSERT_EQ(Retained->BindingLayouts[0].BindingLayouts.size(), 1u);
+			const auto& Binding = Retained->BindingLayouts[0].BindingLayouts.front();
+			EXPECT_EQ(Binding.Type, ERHIBindingType::UniformBufferDynamic);
+			EXPECT_EQ(Binding.StageFlags, EShaderStageFlags::Vertex | EShaderStageFlags::Fragment);
+		}
+		auto Replacement = std::make_shared<FShaderReflectionData>();
+		Replacement->PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 8});
+		Lifetime = Replacement;
+		const auto Updated = Fragment.GetGraphicsPipelineLayout(FRHIShaderBindingLayout(Replacement, {}));
+		ASSERT_TRUE(Updated);
+		Replacement.reset();
+		EXPECT_TRUE(Lifetime.expired());
+		EXPECT_EQ((*Updated)->PushConstantRanges.size(), 1u);
+		EXPECT_TRUE(Retained->PushConstantRanges.empty());
+	}
+
 	TEST_F(FShaderFoundationTests, ShaderLayoutValidationRejectsConflictingBindingsAndRanges)
 	{
 		std::array<FShaderReflectionData, 2> Reflections;
@@ -2608,30 +2655,12 @@ namespace Durin
 		EXPECT_EQ(Failed.Status, EShaderBuildStatus::Error); EXPECT_EQ(Failed.Error.size(), ShaderBuildDiagnosticMaxBytes);
 	}
 
-	TEST_F(FShaderFoundationTests, DefaultCompileTargetFollowsSelectedRHIBackend)
+	TEST_F(FShaderFoundationTests, CompileOptionsRequireAnExplicitTarget)
 	{
-		const char* Previous = std::getenv("DURIN_RHI_BACKEND");
-		const std::optional<std::string> Saved = Previous
-			? std::optional<std::string>(Previous) : std::nullopt;
-		auto SetBackend = [](const char* Value) {
-#ifdef _WIN32
-			_putenv_s("DURIN_RHI_BACKEND", Value ? Value : "");
-#else
-			if (Value) setenv("DURIN_RHI_BACKEND", Value, 1);
-			else unsetenv("DURIN_RHI_BACKEND");
-#endif
-		};
-		SetBackend(nullptr);
-#if defined(__APPLE__)
-		EXPECT_EQ(FShaderCompileOptions{}.Target, MetalShaderTarget);
-#else
-		EXPECT_EQ(FShaderCompileOptions{}.Target, VulkanShaderTarget);
-#endif
-		SetBackend("metal");
-		EXPECT_EQ(FShaderCompileOptions{}.Target, MetalShaderTarget);
-		SetBackend("vulkan");
-		EXPECT_EQ(FShaderCompileOptions{}.Target, VulkanShaderTarget);
-		SetBackend(Saved ? Saved->c_str() : nullptr);
+		static_assert(!std::is_default_constructible_v<FShaderCompileOptions>);
+		EXPECT_EQ(FShaderCompileOptions(MetalShaderTarget).Target, MetalShaderTarget);
+		EXPECT_EQ(FShaderCompileOptions(MetalLibraryShaderTarget).Target, MetalLibraryShaderTarget);
+		EXPECT_EQ(FShaderCompileOptions(VulkanShaderTarget).Target, VulkanShaderTarget);
 	}
 
 } // namespace Durin

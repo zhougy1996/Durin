@@ -18,7 +18,6 @@ namespace Durin
 	class FUniformBuffer;
 	class FVertexFactoryInputBinding;
 	class FScene;
-	class FStaticMeshRenderer;
 	struct FViewInfo;
 	struct FSceneRenderPreparationConfig;
 	class FSplineMeshSceneProxy;
@@ -77,7 +76,7 @@ namespace Durin
 		uint32 InstanceSceneDataOffset = INDEX_NONE_U32;
 		uint32 NumInstanceSceneDataEntries = 0;
 		static auto CacheMeshDrawCommands(FScene* Scene, std::vector<FPrimitiveSceneInfo*> SceneInfos,
-			FStaticMeshRenderer& StaticMeshes, const FSceneRenderPreparationConfig& Config) -> void;
+			const FSceneRenderPreparationConfig& Config) -> void;
 		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
 		RENDERER_API auto RemoveCachedMeshDrawCommands() -> void;
 		RENDERER_API auto GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange;

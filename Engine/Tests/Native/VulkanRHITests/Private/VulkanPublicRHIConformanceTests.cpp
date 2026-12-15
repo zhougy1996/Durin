@@ -32,7 +32,7 @@ namespace Durin::VulkanRHI
 	TEST_F(FVulkanPublicRHIConformanceTests, DynamicOffsetsReuseSparseArrayDescriptorsAndSelectCorrectPixels)
 	{
 		const auto ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "RecoverableResourceFactories.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"VertexMain", "FragmentDynamicMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
 		FSlangShaderCompiler Compiler;
@@ -191,7 +191,7 @@ namespace Durin::VulkanRHI
 	{
 		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
 		const auto ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "RecoverableResourceFactories.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"VertexMain", "FragmentFrequencyMain", "FragmentFrequencyAlternateMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Fragment};
 		FSlangShaderCompiler Compiler;
@@ -548,7 +548,7 @@ namespace Durin::VulkanRHI
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_TEST_DATA_DIR)
 			/ "RecoverableResourceFactories.slang";
-		FShaderCompileOptions CompileOptions;
+		FShaderCompileOptions CompileOptions(VulkanShaderTarget);
 		CompileOptions.EntryPoints = {"VertexMain", "FragmentMain"};
 		CompileOptions.Frequencies = {
 			EShaderFrequency::Vertex, EShaderFrequency::Fragment};

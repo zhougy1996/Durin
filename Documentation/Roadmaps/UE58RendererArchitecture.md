@@ -15,6 +15,10 @@ moved pass selection and command construction into private primitive ranges.
 [ShaderMap Resource Publication](../Plans/ShaderMapResourcePublication.md)
 removed scene shader requests and visible-miss retries. P1 Stage 3 now
 owns RDG scheduling and the first consumer wait.
+P4 [Visibility and InitViews](../Plans/UE58VisibilityAndInitViews.md) is open
+for Stage 0 dependency mapping and baseline capture alongside P1. This lets
+P1 through P3 expose the prerequisites their first visibility consumers need.
+Production migration still follows P3.
 Durin already publishes static batches and builds persistent commands for dirty
 primitives. The build runs synchronously during scene update. View preparation
 still resolves resources before many command lookups, and parallel draw recording
@@ -77,7 +81,8 @@ and migrate callers together when existing APIs force earlier waits.
   Spline instance payload extensions can proceed independently of P1.
   Preserve proxy-owned bindings until the GPUScene capability path replaces
   them for eligible platforms.
-- [ ] P4: Visibility and Relevance Tasks. After P3, launch visibility from scene
+- [ ] P4: [Visibility and Relevance Tasks](../Plans/UE58VisibilityAndInitViews.md).
+  After P3, launch visibility from scene
   update. Allow bounds classification to overlap command caching. Exit when
   relevance depends on published commands, dynamic gathering feeds pass setup,
   and multi-view visibility has no mandatory per-range joins on RenderThread.

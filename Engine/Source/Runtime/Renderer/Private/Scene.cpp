@@ -621,7 +621,7 @@ namespace Durin
 		const auto Config = Resources.GetPreparationConfig_RenderThread(GetFeatureLevel());
 		if (!Config.Version) return;
 		GetCachedMeshDrawCommands(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread());
-		FPrimitiveSceneInfo::CacheMeshDrawCommands(this, UpdateStaticMeshes(), Resources.StaticMeshRenderer, Config);
+		FPrimitiveSceneInfo::CacheMeshDrawCommands(this, UpdateStaticMeshes(), Config);
 	}
 
 	auto FScene::UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>

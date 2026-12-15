@@ -255,11 +255,12 @@ namespace Durin::RendererPrivate
 			uint32 MeshIndex, FStaticMeshCommandVariant Variant, const FVertexFactoryInputBinding* Input = nullptr) const
 			-> FCachedMeshDrawCommandInfo;
 		RENDERER_API auto GetCommand(const FCachedMeshDrawCommandInfo& Source) const -> const FMeshDrawCommand*;
-		RENDERER_API auto GetRetainedBindings(const FCachedMeshDrawCommandInfo& Source, const FRenderResourceGeneration& Current) const
+		RENDERER_API auto GetRetainedBindings(const FCachedMeshDrawCommandInfo& Source) const
 			-> FMeshPassShaderBindings;
-		RENDERER_API auto FindStaticCommand(const FPrimitiveSceneInfo& Owner, const FPreparedStaticMeshPrimitive& Primitive,
+		RENDERER_API auto GetValidatedCommand(const FCachedMeshDrawCommandInfo& Source,
+			const FPrimitiveSceneInfo& Owner, const FPreparedStaticMeshPrimitive& Primitive,
 			const FPreparedStaticMeshDraw& Draw, const FMeshPassShaderBindings& Pipeline, const FRHIResource* MaterialUniform) const
-			-> FCachedMeshDrawCommandInfo;
+			-> const FMeshDrawCommand*;
 		RENDERER_API auto FindCachedCommand(const FKey& Key, const FPrimitiveSceneInfo& Owner,
 			const FVertexFactoryInputBinding* Input = nullptr) const
 			-> FCachedMeshDrawCommandInfo;
@@ -287,6 +288,8 @@ namespace Durin::RendererPrivate
 		};
 		struct FEntry
 		{
+			const FPrimitiveSceneInfo* Owner = nullptr;
+			uint32 MeshIndex = INDEX_NONE_U32;
 			std::unique_ptr<FStoredDraw> DirectDraw;
 			FCachedMeshDrawCommandInfo Info;
 			std::array<uint64, 2> Bindings;
@@ -376,7 +379,7 @@ namespace Durin::RendererPrivate
 			return ShouldDrawBatch(Batch.Material, Batch.Factory, Batch.Participation, Batch.bSupportsGBuffer);
 		}
 		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,
-			const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out, FMaterialRenderProxy* Dependent = nullptr) const -> FShaderMapQueryResult;
+			const std::shared_ptr<const FMaterialShaderMap>& Program, FMeshPassShaders& Out, FMaterialRenderProxy* Dependent = nullptr) const -> FShaderMapQueryResult;
 		auto ResolvePipeline(const FMeshPassProcessorBatch& Batch, const std::shared_ptr<const FMaterialShaderMap>& Program,
 			FRHIVertexDeclaration* Declaration) const -> FMeshPassShaderBindings;
 		RENDERER_API auto PreparePipeline(const FMeshPassProcessorBatch& Batch,
@@ -427,7 +430,8 @@ namespace Durin::RendererPrivate
 			FMeshPassShaders& Candidate) -> FShaderMapQueryResult;
 		auto SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out, std::string& Error) const -> bool;
 		auto ResolvePipelineShaders(const FMeshPassProcessorBatch& Batch, const FMeshPassShaders& Shaders,
-			FRHIVertexDeclaration* Declaration, FSelection& Selection, FBoundShaders& Bound) const -> FShaderCompletion;
+			FRHIVertexDeclaration* Declaration, FSelection& Selection, FBoundShaders& Bound) const
+			-> std::expected<std::shared_ptr<const FPipelineLayoutDesc>, std::string>;
 		auto MatchesBatch(const FMeshPassProcessorBatch& Batch, const FMeshDrawDescription& Draw,
 			const FVertexFactoryInputBinding& Input) const -> bool;
 

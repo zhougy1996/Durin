@@ -57,8 +57,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 
 		auto MakeCompileOptions() -> FShaderCompileOptions
 		{
-			FShaderCompileOptions Options;
-			Options.Target = VulkanShaderTarget;
+			FShaderCompileOptions Options(VulkanShaderTarget);
 			Options.EntryPoints = {"VertexMain"};
 			Options.Frequencies = {EShaderFrequency::Vertex};
 			return Options;
@@ -1618,7 +1617,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			(std::filesystem::path(FPaths::EngineDir()) / "Shaders/Slang").generic_string(),
 			(Root / "ProductionErrorShaders").generic_string());
 		constexpr std::string_view VirtualPath = "/ProductionErrorShaders/StaticMeshBasePass";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"FragmentMain", "GeometryFragmentMain",
 			"OpaqueShadowFragmentMain", "ShadowFragmentMain"};
 		Options.Frequencies.assign(Options.EntryPoints.size(), EShaderFrequency::Fragment);

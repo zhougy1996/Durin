@@ -3,7 +3,7 @@
 Summary: Ordinary StaticMesh publishes immutable geometry and material inputs and shares admitted batches across views of the same submission.
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-16
 
 ## Publication boundary
 
@@ -134,44 +134,25 @@ not an implementation of UE's complete AddToScene command cache or shadow pass.
 
 ## Command-local Section resources
 
-`FStaticMeshSectionResourceContext` belongs to one invocation of
-`ResolveSceneRenderResources_RenderThread`. Receiver and shadow cascade resource
-preparation borrow it serially on the render thread. Each prepared-pipeline retry
-creates a fresh context; a standalone directional-shadow call creates one for its
-cascade loop. Receiver preparation consumes the mesh pass selected during material
-resolution. Deferred water also prepares its depth pass. GBuffer prepares material
-samplers here and resolves the PSO once the view's attachment layout is known.
+The scene owns published commands. Receiver and cascade preparation select
+the current primitive's submitted mesh and pass variant before requesting
+shaders or a pipeline layout. Eligible local StaticMesh draws use the exact
+published geometry record and binding. Derived bindings and view-only
+providers keep frame-local preparation. Water depth and shading select
+independently. GBuffer waits for the view's final attachment count.
 
-Only captured ordinary, non-instanced StaticMesh inputs with the exact local
-`FStaticMeshBatchBinding` opt in. The current collected binding must match the
-description's geometry owner, with a declaration and nonempty streams. Dynamic
-providers, derived bindings and explicit instances retain independent resource
-preparation. That cache admission decision does not select direct versus
-CPU-instanced or GPU-culled submission.
+A resolved pass retains shader bindings and source indices. Selection
+checks the requested draw state, factory layout, material identity and
+vertex declaration. A missing or incompatible variant resolves normally.
+Overlapping cascades share the scene command without a second per-view
+resource cache. Each keeps its own visibility, instance mapping and bias.
 
-Entries key the immutable draw description and the requested mesh pass. Before lookup, the current primitive
-geometry owner and collected binding must match the description's immutable
-geometry record; declaration, streams, local domain and exact binding type are
-still checked. The description already owns that record, binding and declaration,
-so neither extra pointer keys nor a second binding owner are needed. Entries
-retain the description, material publication and resolved pipeline. These
-identities cover material/program, geometry/LOD Section, factory layout, winding,
-raster, depth and topology. Replacement publication selects a new entry; mutable
-edits to published records remain outside the publication contract.
-
-Renderer identity, the complete Shader/Device/Manual generation and renderer
-release epoch invalidate the context before reuse. The surface-material resource
-revision additionally covers sampler creation/replacement, failed creation,
-bounded eviction and independent release. Only successful preparation enters
-the context; pending or failed work follows the existing retry path.
-
-Cache hits reuse the prepared resources and restore the pipeline when present. Live texture and
-sampler currentness, collection schemas/payloads, environment and shadow pass
-refresh, selected scene IDs, capability-fallback and view uniforms, final bindings, visibility and shadow bias
-remain in their existing paths. Each draw still records resource readiness and
-success/failure. Context owners survive underlying cache-slot replacement and
-retire when the invocation ends; they are never shared with worker jobs or kept
-across commands, frames or device teardown.
+After ordered material updates, submission checks the live source, owner,
+list, mesh index, vertex input, pipeline and exact uniform buffer. An index
+alone cannot authorize a recycled slot. A binding miss builds that pass in
+frame storage. Scene changes drive republication. Scene update resets the
+storage when renderer resources change and RHI release clears its entries.
+A prepared draw cannot survive device teardown.
 
 ## Primitive transforms and command-local instance validation
 

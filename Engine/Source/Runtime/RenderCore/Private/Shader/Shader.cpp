@@ -142,7 +142,7 @@ namespace Durin
 	FShader::FShader(const FShaderType* InType, FShaderMapBase* InShaderMap, const FShaderReflectionData& InReflection)
 		: Type(InType)
 		, ShaderMap(InShaderMap)
-		, Reflection(InReflection)
+		, Reflection(std::make_shared<const FShaderReflectionData>(InReflection))
 	{
 	}
 
@@ -154,8 +154,15 @@ namespace Durin
 
 	auto FShader::InitializeParameterBindings() -> FShaderOperationResult
 	{
-		if (Type) return Bindings.Bind(*Type, Reflection);
-		auto Map = FShaderParameterMap::FromReflection(Reflection);
+		if (auto Result = BindParameters(); !Result) return Result;
+		BindingLayout.emplace(Reflection, GetParameterBindings());
+		return {};
+	}
+
+	auto FShader::BindParameters() -> FShaderOperationResult
+	{
+		if (Type) return Bindings.Bind(*Type, GetReflection());
+		auto Map = FShaderParameterMap::FromReflection(GetReflection());
 		if (!Map) { Bindings = {}; return std::unexpected(Map.error()); }
 		return Bindings.Bind(nullptr, *Map);
 	}

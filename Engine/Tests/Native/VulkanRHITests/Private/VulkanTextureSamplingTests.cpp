@@ -342,7 +342,7 @@ namespace Durin
 
 			const std::filesystem::path ShaderPath =
 				std::filesystem::path(DURIN_TEST_DATA_DIR) / "VulkanTextureSampling.slang";
-			FShaderCompileOptions CompileOptions;
+			FShaderCompileOptions CompileOptions(VulkanShaderTarget);
 			CompileOptions.EntryPoints = {"computeMain"};
 			CompileOptions.Frequencies = {EShaderFrequency::Compute};
 			FSlangShaderCompiler Compiler;
@@ -879,7 +879,7 @@ namespace Durin
 	TEST(FVulkanTextureSamplingTests, ComputePartialRebindRetainsUnchangedExplicitViews)
 	{
 		VulkanRHI::FScopedVulkanTestDevice Scope;
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
 		const auto Compiled = FSlangShaderCompiler().Compile(
@@ -938,7 +938,7 @@ namespace Durin
 
 	TEST(FVulkanTextureSamplingTests, UniformBindingsCaptureVersionsAndStorageUsesExplicitBuffers)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain", "VertexMain", "FragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Compute, EShaderFrequency::Vertex, EShaderFrequency::Fragment};
 		const auto Compiled = FSlangShaderCompiler().Compile(
@@ -1395,7 +1395,7 @@ namespace Durin
 	TEST(FVulkanTextureSamplingTests,
 		PublicComputePipelineWritesBufferAndImageInlineAndThreaded)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain", "ComputeSecondMain"};
 		Options.Frequencies = {
 			EShaderFrequency::Compute, EShaderFrequency::Compute};
@@ -1410,7 +1410,7 @@ namespace Durin
 		ASSERT_TRUE((ReflectionError = BuildPipelineLayoutFromReflection(std::span(&CompiledShader.Reflection, 1), ReflectedLayout))) << std::string(ReflectionError.error());
 		FPipelineLayoutDesc SecondReflectedLayout;
 		ASSERT_TRUE((ReflectionError = BuildPipelineLayoutFromReflection(std::span(&Compiled.CompiledShaders[1].Reflection, 1), SecondReflectedLayout))) << std::string(ReflectionError.error());
-		FShaderCompileOptions InteropOptions;
+		FShaderCompileOptions InteropOptions(VulkanShaderTarget);
 		InteropOptions.EntryPoints = {"VertexMain", "FragmentMain"};
 		InteropOptions.Frequencies = {
 			EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -1713,7 +1713,7 @@ namespace Durin
 	TEST(FVulkanTextureSamplingTests,
 		PublicTexture3DSamplingAndStorageWritesInlineAndThreaded)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
 		const FShaderCompilerOutput Compiled = FSlangShaderCompiler().Compile(
@@ -1853,7 +1853,7 @@ namespace Durin
 	TEST(FVulkanTextureSamplingTests,
 		VolumetricCloudDeterministicInputsUploadAndSampleInlineAndThreaded)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
 		const FShaderCompilerOutput Compiled = FSlangShaderCompiler().Compile(
@@ -2042,7 +2042,7 @@ namespace Durin
 		VulkanRHI::FScopedVulkanValidationTestConfig ValidationConfig;
 		ASSERT_TRUE(ValidationConfig.Set("on"));
 
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"VertexMain", "StorageMain", "SampleMain", "StoreWordMain", "ReadWordMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex,
 			EShaderFrequency::Fragment, EShaderFrequency::Fragment, EShaderFrequency::Fragment, EShaderFrequency::Fragment};

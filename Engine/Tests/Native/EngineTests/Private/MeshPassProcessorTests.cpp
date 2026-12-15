@@ -661,13 +661,16 @@ TEST(FRendererSceneContractTests, WaterPassesKeepEnumOrderWhenDepthIsPreparedFir
 {
     using namespace Durin; using namespace RendererPrivate;
     FResolvedMeshDrawRecord Record;
-    Record.AddPass(FMeshPassShaderBindings(EMeshPipelinePass::SingleLayerWaterDepth));
+    const FCachedMeshDrawCommandInfo Depth{7, INDEX_NONE, EMeshPipelinePass::SingleLayerWaterDepth};
+    Record.AddPass(FMeshPassShaderBindings(EMeshPipelinePass::SingleLayerWaterDepth), Depth);
     EXPECT_FALSE(Record.HasPass(EMeshPipelinePass::SingleLayerWater));
     Record.AddPass(FMeshPassShaderBindings(EMeshPipelinePass::SingleLayerWater));
     const auto Passes = Record.Passes.View();
     ASSERT_EQ(Passes.size(), 2u);
     EXPECT_EQ(Passes[0].GetPass(), EMeshPipelinePass::SingleLayerWater);
     EXPECT_EQ(Passes[1].GetPass(), EMeshPipelinePass::SingleLayerWaterDepth);
+    EXPECT_FALSE(Passes[0].Source);
+    EXPECT_EQ(Passes[1].Source, Depth);
     EXPECT_FALSE(Record.HasPass(EMeshPipelinePass::GBuffer));
 }
 

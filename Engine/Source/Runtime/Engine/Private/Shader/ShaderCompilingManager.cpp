@@ -41,7 +41,7 @@ namespace Durin
 		std::vector<std::optional<FShaderCompilerOutput>> Outputs;
 		std::vector<std::shared_ptr<FShaderBuildHandle>> Handles;
 		std::string MountedPath;
-		FShaderCompileOptions MountedOptions;
+		std::optional<FShaderCompileOptions> MountedOptions;
 		FShaderBuildRequestOptions Options;
 		FShaderBuildCompletion Completion;
 		uint64 MaximumBytes = 0, Retained = 0, Reserved = 0;
@@ -161,7 +161,7 @@ namespace Durin
 					ShaderGroupCallbacks.pop_back();
 					std::function<bool()> RetiredObserver;
 					std::shared_ptr<const FShaderSourceArtifacts> RetiredSources;
-					{ std::lock_guard Lock(Mutex); Completed = true; RetiredObserver = std::move(Options.IsCancelled); RetiredSources = std::move(MountedOptions.SourceArtifacts); }
+					{ std::lock_guard Lock(Mutex); Completed = true; RetiredObserver = std::move(Options.IsCancelled); if (MountedOptions) RetiredSources = std::move(MountedOptions->SourceArtifacts); }
 					Callback = {}; RetiredObserver = {}; RetiredSources.reset();
 					Condition.notify_all(); return;
 				}
@@ -171,7 +171,7 @@ namespace Durin
 				};
 				auto Complete = [Self = shared_from_this(), Index, Allowance](FShaderCompilerOutput Output) { Self->FinishJob(Index, Allowance, std::move(Output)); };
 				auto Submitted = [&] {
-					if (!MountedPath.empty()) return Backend->CompileMounted(MountedPath, MountedOptions, std::move(RequestOptions), std::move(Complete));
+					if (!MountedPath.empty()) return Backend->CompileMounted(MountedPath, *MountedOptions, std::move(RequestOptions), std::move(Complete));
 					Jobs[Index].Request.MaximumOutputBytes = Allowance;
 					return Backend->CompileGenerated(std::move(Jobs[Index].Request), std::move(RequestOptions), std::move(Complete));
 				}();

@@ -52,7 +52,7 @@ namespace Durin::VulkanRHI
 		constexpr uint32 Warmup = 30;
 		constexpr uint32 Samples = 120;
 		constexpr uint32 Runs = 6; // Three A/A pairs before comparing a candidate.
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain", "VertexMain", "FragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Compute, EShaderFrequency::Vertex, EShaderFrequency::Fragment};
 		const auto Compiled = FSlangShaderCompiler().Compile(
@@ -249,7 +249,7 @@ namespace Durin::VulkanRHI
 
 	TEST_F(FVulkanCreationQualificationTests, ColdHotAndConcurrentRequests)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"VertexMain", "FragmentMain", "ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment,
 			EShaderFrequency::Compute};
@@ -390,7 +390,7 @@ namespace Durin::VulkanRHI
 	}
 	TEST_F(FVulkanCreationQualificationTests, ResourceBatches)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
 		FSlangShaderCompiler Compiler;
@@ -484,7 +484,7 @@ namespace Durin::VulkanRHI
 
 	TEST_F(FVulkanCreationQualificationTests, AsyncRequestsOnSerialCreator)
 	{
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"VertexMain", "FragmentMain", "ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
 		FSlangShaderCompiler Compiler;

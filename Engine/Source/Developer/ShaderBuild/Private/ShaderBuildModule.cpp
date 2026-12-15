@@ -68,9 +68,9 @@ namespace Durin
 			std::shared_future<void> Pending;
 			{
 				std::lock_guard Lock(WarmupMutex);
-				if (Warmup.valid() && !Options.SourceArtifacts && WarmupOptions.VirtualShaderPath == VirtualShaderPath
-					&& WarmupOptions.Target == Options.Target
-					&& std::ranges::equal(WarmupOptions.Macros, Options.Macros, [](const auto& A, const auto& B) {
+				if (Warmup.valid() && !Options.SourceArtifacts && WarmupOptions->VirtualShaderPath == VirtualShaderPath
+					&& WarmupOptions->Target == Options.Target
+					&& std::ranges::equal(WarmupOptions->Macros, Options.Macros, [](const auto& A, const auto& B) {
 						return A.Name == B.Name && A.Value == B.Value;
 					}))
 					Pending = Warmup;
@@ -177,7 +177,7 @@ namespace Durin
 		std::unique_ptr<FShaderSourceChanges> SourceChanges;
 		std::unique_ptr<FShaderBuilder> Builder;
 		std::mutex WarmupMutex;
-		FShaderCompileOptions WarmupOptions;
+		std::optional<FShaderCompileOptions> WarmupOptions;
 		std::shared_future<void> Warmup;
 	};
 	namespace ShaderBuildPrivate

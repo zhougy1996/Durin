@@ -432,7 +432,7 @@ TEST_F(FThumbnailVulkanTests, PreparedShadersAreSharedAndCaptureNeverCompiles)
 		return Slot.Resolve(Generation, [&] {
 			using FResult = TRenderResourceCreateResult<std::shared_ptr<FShaderMapBase>>;
 			auto Map = std::make_shared<FShaderMapBase>();
-			const auto Completion = InitializeShaderMapFromTypes(*Map, Types, {});
+			const auto Completion = InitializeShaderMapFromTypes(*Map, Types, FShaderCompileOptions(VulkanShaderTarget));
 			if (Completion.Status == ERenderResourceAvailability::Pending) return FResult::Pending();
 			if (Completion) return FResult::Success(std::move(Map));
 			return FResult::Failure({.Category = ERenderResourceCreateErrorCategory::ShaderCompile,

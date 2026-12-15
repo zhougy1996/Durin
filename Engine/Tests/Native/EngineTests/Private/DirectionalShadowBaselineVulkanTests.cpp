@@ -2171,15 +2171,18 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 	EXPECT_GT(CascadeLogical.MedianNanoseconds, 0u);
 	EXPECT_GT(CascadeDiscovery.MedianNanoseconds, 0u);
 	EXPECT_GT(CascadeStatic.MedianNanoseconds, 0u);
-	const char* CacheSetting = std::getenv("DURIN_MESH_DRAW_CACHE");
-	if (bBoxes && (!CacheSetting || std::string_view(CacheSetting) != "off"))
+	for (const auto* Profile : {&SingleMap, &ThreeCascades})
+	{
+		const auto& Shadow = Profile->LastTelemetry.DirectionalShadow;
+		EXPECT_GT(Shadow.ShadowPersistentCommandHits, 0u);
+		EXPECT_EQ(Shadow.ShadowPersistentCommandMisses, 0u);
+	}
+	if (bBoxes)
 	{
 		EXPECT_EQ(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowPrimitiveUniformUploads, 0u);
 		// The local vertex factory reads GPUScene and skips fallback primitive uniforms.
 		EXPECT_EQ(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowPrimitiveUniformReuses, 0u);
 		EXPECT_GT(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, 0u);
-		EXPECT_GT(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowPersistentCommandHits, 0u);
-		EXPECT_EQ(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowPersistentCommandMisses, 0u);
 	}
 	std::cout
 		<< "Directional shadow preparation qualification: primitives=" << PrimitiveCount << ",boxes=" << bBoxes << ",single_median_ns="

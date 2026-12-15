@@ -87,7 +87,7 @@ namespace Durin
 		{
 			std::string Name;
 			std::vector<const FShaderType*> Types;
-			FShaderCompileOptions Options;
+			FShaderCompileOptions Options{GetRuntimeShaderTarget()};
 			std::shared_ptr<FShaderCompilerOutput> Output = std::make_shared<FShaderCompilerOutput>();
 			FShaderBuildHandle Job;
 		};
@@ -114,7 +114,7 @@ namespace Durin
 			auto& Options = Section.Options;
 			auto Result = GetShaderRuntimeRequestBuildTypes(Request, Types);
 			if (Result && bCooked) Result = LoadCookedShaderRuntimeRequest(Section.Name, Types, *Section.Output);
-			else if (Result && (Result = BuildShaderMapCompileOptions(Types, nullptr, Options)))
+			else if (Result && (Result = BuildShaderMapCompileOptions(Types, Options)))
 			{
 				for (const auto* Type : Types)
 					Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),

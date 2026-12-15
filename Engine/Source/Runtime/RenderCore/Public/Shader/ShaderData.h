@@ -37,8 +37,9 @@ namespace Durin
 	RENDERCORE_API auto InitializeShaderData(FShaderDataConfiguration Configuration) -> FShaderOperationResult;
 	RENDERCORE_API auto ShutdownShaderData() -> void;
 	RENDERCORE_API auto GetShaderDataDomain() -> EShaderDataDomain;
-	// Defaults can be constructed before process Shader initialization in tools.
-	RENDERCORE_API auto GetConfiguredShaderTarget() -> std::optional<FShaderTargetIdentity>;
+	// Requires initialized Shader data. Authored builds follow the active device after startup.
+	// Cooked libraries keep their packaged target. Offline builds pass a target explicitly.
+	RENDERCORE_API auto GetRuntimeShaderTarget() -> FShaderTargetIdentity;
 	RENDERCORE_API auto LoadCookedMaterialShaderCode(FXxHash128 Hash, std::string& OutError) -> FSharedByteBuffer;
 	RENDERCORE_API auto LoadCookedShaderRuntimeRequest(
 		std::string_view RequestName,

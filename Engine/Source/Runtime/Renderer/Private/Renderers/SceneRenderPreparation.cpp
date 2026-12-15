@@ -7,7 +7,6 @@
 #include "Renderers/RenderStageTimings.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "GPUScene.h"
-#include "Renderers/StaticMeshSectionResources.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneViewPreparation.h"
 
@@ -398,16 +397,15 @@ namespace Durin
 		const auto& ReceiverMeshes = PreparedView.Receiver.StaticMeshes;
 		if (ReceiverMeshes.bPreparationFailed) return ERenderViewResult::RendererResourcesUnavailable;
 		ResolvedSceneResources.Receiver.StaticMeshes.Environment = SharedResources.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
-		FStaticMeshSectionResourceContext SectionResources;
 		(void)SharedResources.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, ReceiverMeshes,
-			ResolvedSceneResources.Receiver.StaticMeshes, &SectionResources);
+			ResolvedSceneResources.Receiver.StaticMeshes);
 		Timings.Next("DirectionalShadowResources");
 		for (size_t I = 0; I < PreparedView.DirectionalShadows.size(); ++I)
 		{
 			const auto& Shadow = PreparedView.DirectionalShadows[I];
 			SharedResources.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, Scene,
 				SharedResources.StaticMeshRenderer, I, Shadow, ResolvedSceneResources.DirectionalShadows[I],
-				Telemetry.View, SectionResources, GPUSceneDynamicContext);
+				Telemetry.View, GPUSceneDynamicContext);
 		}
 
 		Timings.Next("LocalLightResources");

@@ -85,7 +85,6 @@ namespace Durin
 		DefaultTextures.ReleaseResources_RenderThread();
 		EnvironmentLighting.ReleaseResources_RenderThread(FRHICommandListImmediate::Get());
 		SurfaceMaterials.ReleaseResources_RenderThread();
-		StaticMeshRenderer.ReleaseResources_RenderThread();
 		RendererPrivate::FCachedMeshDrawCommandStorage::ReleaseRHIForAllResources();
 		FMaterialRenderProxy::ReleaseRHIForAllResources();
 		FUniformBuffer::ReleaseRHIForAllResources();

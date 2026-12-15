@@ -189,7 +189,7 @@ namespace Durin
 		struct FPass
 		{
 			RendererPrivate::FMeshPassShaderBindings ShaderBindings;
-			const RendererPrivate::FMeshDrawCommand* Selected = nullptr;
+			RendererPrivate::FCachedMeshDrawCommandInfo Source;
 			auto GetPass() const -> RendererPrivate::EMeshPipelinePass { return ShaderBindings.GetPass(); }
 		};
 		// Most draws have one pass. Water and isolated GBuffer capture can add a second.
@@ -198,15 +198,14 @@ namespace Durin
 		{
 			return std::ranges::contains(Passes.View(), Pass, &FPass::GetPass);
 		}
-		auto AddPass(RendererPrivate::FMeshPassShaderBindings Bindings) -> void
+		auto AddPass(RendererPrivate::FMeshPassShaderBindings Bindings, RendererPrivate::FCachedMeshDrawCommandInfo Source = {}) -> void
 		{
-			check(Bindings && !HasPass(Bindings.GetPass()));
-			Passes.Push({std::move(Bindings)});
+			check(Bindings && !HasPass(Bindings.GetPass()) && (!Source || Source.MeshPass == Bindings.GetPass()));
+			Passes.Push({std::move(Bindings), Source});
 			if (Passes.View().size() > 1)
 				std::ranges::sort(Passes.View(), {}, &FPass::GetPass);
 		}
 		bool bReady = false;
-		bool bReusedAllCommands = false;
 	};
 
 	template <typename... TBuckets>

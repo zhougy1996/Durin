@@ -45,8 +45,9 @@ namespace Durin::RendererPrivate
 
 	auto FGraphicsMinimalPipelineStateInitializer::AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer
 	{
+		check(PipelineLayout);
 		return {.BoundShaders = {VertexShader, FragmentShader}, .VertexDeclaration = VertexDeclaration,
-			.PipelineLayout = PipelineLayout, .RasterizerState = RasterizerState,
+			.PipelineLayout = *PipelineLayout, .RasterizerState = RasterizerState,
 			.MultisampleState = {.bEnableAlphaToCoverage = bEnableAlphaToCoverage},
 			.DepthStencilState = DepthStencilState, .BlendState = BlendState, .PrimitiveTopology = PrimitiveTopology};
 	}
@@ -65,18 +66,19 @@ namespace Durin::RendererPrivate
 		return VertexShader == Other.VertexShader && FragmentShader == Other.FragmentShader
 			&& PrimitiveTopology == Other.PrimitiveTopology && bEnableAlphaToCoverage == Other.bEnableAlphaToCoverage
 			&& SameState(RasterizerState, Other.RasterizerState) && SameState(DepthStencilState, Other.DepthStencilState)
-			&& SameState(BlendState, Other.BlendState) && PipelineLayout == Other.PipelineLayout
+			&& SameState(BlendState, Other.BlendState) && (PipelineLayout == Other.PipelineLayout
+				|| (PipelineLayout && Other.PipelineLayout && *PipelineLayout == *Other.PipelineLayout))
 			&& (VertexDeclaration == Other.VertexDeclaration || (VertexDeclaration && Other.VertexDeclaration
 				&& VertexDeclaration->GetElements() == Other.VertexDeclaration->GetElements()));
 	}
 
 	auto FMeshPipelineDescription::MakeMinimalInitializer(FRHIShader* Vertex, FRHIShader* Fragment,
-		FRHIVertexDeclaration* Declaration, const FPipelineLayoutDesc& Layout) const -> FGraphicsMinimalPipelineStateInitializer
+		FRHIVertexDeclaration* Declaration, std::shared_ptr<const FPipelineLayoutDesc> Layout) const -> FGraphicsMinimalPipelineStateInitializer
 	{
 		return {.VertexShader = Vertex, .FragmentShader = Fragment, .VertexDeclaration = Declaration,
 			.RasterizerState = std::make_shared<const FRHIRasterizerState>(Rasterizer),
 			.DepthStencilState = std::make_shared<const FRHIDepthStencilState>(Depth),
-			.BlendState = std::make_shared<const FRHIBlendState>(ColorBlends), .PipelineLayout = Layout, .PrimitiveTopology = Topology};
+			.BlendState = std::make_shared<const FRHIBlendState>(ColorBlends), .PipelineLayout = std::move(Layout), .PrimitiveTopology = Topology};
 	}
 
 	auto FMeshPipelineDescription::MakeInitializer(FRHIShader* Vertex, FRHIShader* Fragment,

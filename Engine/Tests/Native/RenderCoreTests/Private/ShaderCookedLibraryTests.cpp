@@ -293,6 +293,7 @@ namespace Durin
 			std::filesystem::absolute("MissingShaderCookRoot").lexically_normal();
 		ASSERT_TRUE((Error = InitializeShaderData(FShaderDataConfiguration::Cooked(MissingRoot)))) << std::string(Error.error());
 		EXPECT_EQ(GetShaderDataDomain(), EShaderDataDomain::Cooked);
+		EXPECT_EQ(GetRuntimeShaderTarget(), VulkanShaderTarget);
 		FShaderCompilerOutput Output;
 		EXPECT_FALSE((Error = LoadCookedShaderRuntimeRequest("Tests.Primary", {}, Output)));
 		ShutdownShaderData();
@@ -310,6 +311,7 @@ namespace Durin
 			MissingRoot, EShaderTargetPlatform::MacOS))))
 			<< std::string(Error.error());
 		EXPECT_EQ(GetShaderDataDomain(), EShaderDataDomain::Cooked);
+		EXPECT_EQ(GetRuntimeShaderTarget(), MetalLibraryShaderTarget);
 		FShaderCompilerOutput Output;
 		EXPECT_FALSE((Error = LoadCookedShaderRuntimeRequest("Absent", {}, Output)));
 		ShutdownShaderData();

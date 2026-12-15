@@ -9,7 +9,6 @@ namespace Durin
 	struct FViewInfo;
 	class FStaticMeshRenderer;
 	class FGPUSceneDynamicContext;
-	class FStaticMeshSectionResourceContext;
 	class FScene;
 	struct FPreparedDirectionalShadow;
 	struct FResolvedDirectionalShadow;
@@ -27,7 +26,7 @@ namespace Durin
 		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
 			FStaticMeshRenderer& StaticMeshes, size_t LightIndex, const FPreparedDirectionalShadow& Shadow,
 			FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
-			FStaticMeshSectionResourceContext& ResourceContext, const FGPUSceneDynamicContext& ExpectedContext) -> void;
+			const FGPUSceneDynamicContext& ExpectedContext) -> void;
 		auto Trim_RenderThread(std::span<const FViewInfo> Views) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 

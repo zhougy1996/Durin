@@ -11,6 +11,7 @@ namespace Durin
 {
 	struct FPreparedShaderMapState : FRenderPreparationDependency
 	{
+		explicit FPreparedShaderMapState(const FShaderCompileOptions& InOptions) : Options(InOptions) {}
 		uint64 Generation = 0;
 		uint64 Epoch = 0;
 		std::vector<const FShaderType*> Types;
@@ -77,12 +78,11 @@ namespace Durin
 				}
 				if (!State)
 				{
-					State = std::make_shared<FPreparedShaderMapState>();
+					State = std::make_shared<FPreparedShaderMapState>(Options);
 					State->Generation = GetShaderReloadGeneration();
 					State->Epoch = PreparationEpoch.load();
 					State->Priority = Priority;
 					State->Types.assign(Types.begin(), Types.end());
-					State->Options = Options;
 					State->Handle = FShaderCompilingManager::Get().PrepareJobs(State->Options.VirtualShaderPath,
 						State->Options, {.Priority = Priority}, [Weak = std::weak_ptr(State)](FShaderCompilerOutput Output) {
 							if (const auto Owner = Weak.lock())
@@ -144,8 +144,8 @@ namespace Durin
 			if (auto Result = GetShaderRuntimeRequestBuildTypes({.Owner = Owner, .Name = Program}, Types); !Result)
 			{ Error = std::string(Result.error()); return; }
 			std::ranges::sort(Types, {}, &FShaderType::GetName);
-			FShaderCompileOptions Options;
-			if (auto Result = BuildShaderMapCompileOptions(Types, nullptr, Options); !Result)
+			FShaderCompileOptions Options(GetRuntimeShaderTarget());
+			if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result)
 			{ Error = std::string(Result.error()); return; }
 			// Match the registered-type environment used by the Cook producer and
 			// material fixed-stage compilation before publishing a preparation key.
@@ -200,8 +200,8 @@ namespace Durin
 		const FShaderCompileOptions& CompileOptions) -> FShaderMapQueryResult
 	{
 		FShaderOperationResult Result;
-		FShaderCompileOptions EffectiveCompileOptions;
-		if (!(Result = BuildShaderMapCompileOptions(ShaderTypes, &CompileOptions, EffectiveCompileOptions)))
+		auto EffectiveCompileOptions = CompileOptions;
+		if (!(Result = BuildShaderMapCompileOptions(ShaderTypes, EffectiveCompileOptions)))
 		{
 			Map.Reset();
 			return Result;
@@ -253,8 +253,8 @@ namespace Durin
 			return FShaderCompletion::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
 		if (FPreparedShaderMapScope::IsActive() && !FPreparedShaderMapScope::AllowsAsyncRequests())
 			return FShaderCompletion::Failure("Synchronous shader compilation is forbidden during shader capture.");
-		FShaderCompileOptions EffectiveCompileOptions;
-		if (auto Result = BuildShaderMapCompileOptions(ShaderTypes, &CompileOptions, EffectiveCompileOptions); !Result)
+		auto EffectiveCompileOptions = CompileOptions;
+		if (auto Result = BuildShaderMapCompileOptions(ShaderTypes, EffectiveCompileOptions); !Result)
 		{
 			Map.Reset();
 			return Result;

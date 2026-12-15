@@ -119,8 +119,7 @@ namespace Durin::VulkanRHI
 
 	TEST_P(FVulkanQueueQualificationTests, NativeSplitMatchesFullComputeBufferAndImage)
 	{
-		FShaderCompileOptions Options;
-		Options.Target = VulkanShaderTarget;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
 		const auto Code = FShaderCompilingManager::Get().CompileMountedSync("/Engine/Qualification/QueueProducer", Options);

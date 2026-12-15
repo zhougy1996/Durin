@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-11
+Last reviewed: 2026-12-16
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -413,9 +413,10 @@ winding, render mode, and every visible material policy select compatible PSOs.
 StaticMesh and SplineMesh vertex stages are registered
 `FMeshMaterialShader` types. Their exact typed map identity combines the
 Material identity with the stable Local or Spline Vertex Factory type and the
-forward, GBuffer, or shadow mesh pass. The pipeline retains strong typed vertex
-and fragment refs plus their merged layout; no draw-time raw shader-map lookup
-or cast is permitted. Forward and shadow map caches remain independent and are
+forward, GBuffer, or shadow mesh pass. The shader selection retains typed vertex and fragment
+references. [Pipeline preparation](../Materials/MaterialShaderStages.md#atomic-admission)
+retains their shared layout. Draws must consume these retained bindings
+without a raw shader-map lookup or cast. Forward and shadow map caches remain independent and are
 bounded to 256 exact maps, while their dependent pipeline caches retain at most
 512 entries.
 Texture resources use role-specific white, black, or flat-normal fallbacks;

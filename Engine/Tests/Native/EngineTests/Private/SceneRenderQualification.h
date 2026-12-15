@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NativeRHITestTiming.h"
+#include "Shader/ShaderData.h"
 #include "../../SceneViewWarmup.h"
 #include "RenderGraphAssertionTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -1548,8 +1549,7 @@ namespace Durin
 		// The presentation smoke also runs on devices limited to direct submission.
 		if (bGPUCullingQualification && (!bPresentation || GDynamicRHI->RHIGetCapabilities()->bSupportsIndirectDraw))
 		{
-			FShaderCompileOptions DepthOptions;
-			DepthOptions.Target = std::string_view(Backend ? Backend : "") == "metal" ? MetalShaderTarget : VulkanShaderTarget;
+			FShaderCompileOptions DepthOptions(GetRuntimeShaderTarget());
 			DepthOptions.EntryPoints = {"ComputeMain"};
 			DepthOptions.Frequencies = {EShaderFrequency::Compute};
 			const auto CullCode = FShaderCompilingManager::Get().CompileMountedSync("/Engine/InstanceCulling", [&] { auto C = DepthOptions; C.EntryPoints = {"CullMain"}; return C; }());

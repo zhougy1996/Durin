@@ -536,8 +536,7 @@ namespace Durin
 			|| Request.EntryPoints.size() != Request.Frequencies.size() || Request.EntryPoints.size() > 8))
 			return std::unexpected("Generated shader request is invalid.");
 
-		FShaderCompileOptions Options;
-		Options.Target = Request.Target;
+		FShaderCompileOptions Options(Request.Target);
 		Options.VirtualShaderPath = Request.VirtualPath;
 		Options.CompilerEnvironment = CompilerEnvironmentIdentity;
 		Options.EntryPoints = Request.EntryPoints;
@@ -595,8 +594,7 @@ namespace Durin
 	auto FShaderBuilder::CaptureExpectedSourceTree(const FShaderSourceTreeDescription& Tree, const FShaderCompileOptions& Options,
 		bool bUseSnapshot) -> FArtifactResult
 	{
-		FShaderCompileOptions EnvironmentOptions;
-		EnvironmentOptions.Target = Options.Target;
+		FShaderCompileOptions EnvironmentOptions(Options.Target);
 		EnvironmentOptions.VirtualShaderPath = Tree.VirtualPath;
 		EnvironmentOptions.CompilerEnvironment = CompilerEnvironmentIdentity;
 		EnvironmentOptions.EntryPoints = Tree.EntryPoints;

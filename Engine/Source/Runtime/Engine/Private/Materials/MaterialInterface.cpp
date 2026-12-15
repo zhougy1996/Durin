@@ -12,7 +12,6 @@
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialEditCompileQueue.h"
 #include "MaterialTranslatedProgram.h"
-#include "DynamicRHI.h"
 #include "RHIGlobals.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialUpdateContext.h"
@@ -447,8 +446,7 @@ namespace Durin
 			|| !IsSupportedMaterialFeatureLevel(FeatureLevel)
 			|| IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return {};
 		FModuleManager::Get().LoadModule("RenderCore");
-		const auto* Capabilities = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
-		if (FeatureLevel > (Capabilities ? Capabilities->FeatureLevel : ERHIFeatureLevel::SM5)) return {};
+		if (FeatureLevel > GetRenderingConfiguration().FeatureLevel) return {};
 		auto Resource = GetCompilationResource(FeatureLevel, Quality, true);
 		Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background);
 		return Resource;

@@ -58,12 +58,12 @@ namespace Durin
 	class FMaterialShader : public FShader
 	{
 	public:
-		ENGINE_API auto InitializeParameterBindings() -> FShaderOperationResult override;
 		using FShader::FShader;
 		auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> { return AcceptedBindings; }
 	private:
 		friend class FMaterialShaderMap;
 		friend struct FFixedMaterialShader;
+		ENGINE_API auto BindParameters() -> FShaderOperationResult override;
 		auto SetAcceptedParameterBindings(std::span<const FMaterialShaderBinding> Bindings) -> void
 		{ AcceptedBindings.assign(Bindings.begin(), Bindings.end()); OnAcceptedParameterBindings(); }
 	protected:
@@ -300,12 +300,11 @@ namespace Durin
 
 	template<typename ShaderType> class TMaterialShaderRef;
 
-	// Each typed reference keeps the selected stages and their validated layout alive.
+	// Typed references retain the selected stages and their owning shader maps.
 	struct FMaterialShaders
 	{
 		explicit operator bool() const { return bool(Owner); }
 		ENGINE_API auto GetIdentity() const -> const FMeshMaterialShaderMapIdentity&;
-		ENGINE_API auto GetPipelineLayout() const -> const FPipelineLayoutDesc&;
 		ENGINE_API auto GetShader(EShaderFrequency Frequency) const -> FShader*;
 		ENGINE_API auto MatchesShaderTypes(const FMaterialShaderTypes& Types) const -> bool;
 		ENGINE_API auto UsesMaterialView() const -> bool;

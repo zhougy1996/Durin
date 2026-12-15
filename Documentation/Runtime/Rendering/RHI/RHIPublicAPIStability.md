@@ -4,7 +4,7 @@ Summary: Define the source and semantic stability boundary of public RHI headers
 
 Modules: RHI, RenderCore, ShaderFormat, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-16
 
 ## Directory Contract
 
@@ -58,6 +58,19 @@ values. RHI owns `ShaderCore.h` so ShaderFormat, RenderCore and native backends
 can share `FShaderCode` without depending on a higher-level module.
 `FRHIShaderCreateDesc` retains the immutable owner by pointer. Code that reads
 the owner includes `ShaderCore.h` directly.
+
+`RHIPipelineLayout.h` owns reflection merging and the immutable effective
+bindings of each published shader. Parameter metadata can override the
+descriptor type at a reflected set and slot. Graphics pipeline preparation
+asks the fragment binding layout for a descriptor paired with the vertex
+binding layout. Concurrent requests for the same live pair share a result.
+The fragment holds a weak reference to the vertex binding data and retains
+successful descriptors. A failed merge publishes no layout. Shader reload
+changes the owning stages without mutating older results.
+
+These descriptors contain CPU values only. Device handles stay within
+the existing backend and pipeline cache lifetimes. Releasing device resources
+does not require reconstructing shader binding data.
 
 ## Frozen Meaning
 

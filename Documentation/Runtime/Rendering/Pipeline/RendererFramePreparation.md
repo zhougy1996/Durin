@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-16
 
 ## Ownership Boundary
 
@@ -176,8 +176,11 @@ continues to report logical chunks. Join time measures the completion wait.
   for a full static mesh update. A hit-proxy-only settings change leaves the
   ordinary mesh commands valid.
 - A view selects scene commands after deciding its LOD and pass.
-  `FindStaticCommand` checks the primitive's slot, input binding, material
-  bindings and pipeline. A miss builds just that pass in frame storage.
+  `TrySelectStaticCommand` reads the source slot by mesh and pass variant.
+  A match supplies retained bindings without a shader or layout query.
+  After uniform updates, `GetValidatedCommand` checks the live source,
+  input binding, material buffer and pipeline by index. A miss builds just
+  that pass in frame storage.
   Selection never queues a static update. Registration, changes to batches
   or material resources, and renderer invalidation drive persistent updates.
   A view can request a variant the scene will never publish. Retrying the

@@ -14,6 +14,7 @@
 #if DURIN_WITH_EDITOR
 #include "Shader/Shader.h"
 #include "Shader/IShaderBuildModule.h"
+#include "Shader/ShaderData.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Modules/ModuleManager.h"
 #endif
@@ -67,8 +68,7 @@ static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTar
 	ASSERT_TRUE(Durin::FModuleManager::Get().LoadModule("ShaderBuild"));
 	auto* Builder = Durin::IShaderBuildModule::Get();
 	ASSERT_NE(Builder, nullptr);
-	Durin::FShaderCompileOptions Options;
-	Options.Target = MetalTarget;
+	Durin::FShaderCompileOptions Options(MetalTarget);
 	Options.EntryPoints = {"VertexMain", "FragmentMain"};
 	Options.Frequencies = {Durin::EShaderFrequency::Vertex,
 		Durin::EShaderFrequency::Fragment};
@@ -355,8 +355,7 @@ TEST(FMetalRHIHeadlessTests, AuthoredHitProxyIdsMatchVulkanThroughProductionRHI)
 	ASSERT_TRUE(Durin::FModuleManager::Get().LoadModule("ShaderBuild"));
 	auto* Builder = Durin::IShaderBuildModule::Get();
 	ASSERT_NE(Builder, nullptr);
-	Durin::FShaderCompileOptions Options;
-	Options.Target = Durin::MetalShaderTarget;
+	Durin::FShaderCompileOptions Options(Durin::MetalShaderTarget);
 	Options.EntryPoints = {"VertexMain", "FragmentMain"};
 	Options.Frequencies = {Durin::EShaderFrequency::Vertex,
 		Durin::EShaderFrequency::Fragment};
@@ -1687,9 +1686,6 @@ TEST(FMetalRHIHeadlessTests, UnsetBackendDefaultsToMetalInBothExecutionModes)
 		FScopedRHIExit Exit;
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			EXPECT_EQ(GetActiveRHIBackend(), ERHIBackend::Metal);
-	#if DURIN_WITH_EDITOR
-			EXPECT_EQ(FShaderCompileOptions{}.Target, MetalShaderTarget);
-	#endif
 		});
 		RHIExit();
 		EXPECT_FALSE(GetActiveRHIBackend());
@@ -1700,6 +1696,7 @@ TEST(FMetalRHIHeadlessTests, UnsetBackendDefaultsToMetalInBothExecutionModes)
 TEST(FMetalRHIHeadlessTests, AutomaticMetalFailureFallsBackAndExplicitMetalRemainsStrict)
 {
 	using namespace Durin;
+	ASSERT_TRUE(FModuleManager::Get().LoadModule("ShaderBuild"));
 	class FUnavailableMetalModule final : public IDynamicRHIModule
 	{
 	public:
@@ -1728,10 +1725,9 @@ TEST(FMetalRHIHeadlessTests, AutomaticMetalFailureFallsBackAndExplicitMetalRemai
 			ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				EXPECT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
-				EXPECT_EQ(FShaderCompileOptions{}.Target, VulkanShaderTarget);
 				// Live backend identity wins over a later configuration change.
 				FScopedEnvironmentVariable Override("DURIN_RHI_BACKEND", "metal");
-				EXPECT_EQ(FShaderCompileOptions{}.Target, VulkanShaderTarget);
+				EXPECT_EQ(GetRuntimeShaderTarget(), VulkanShaderTarget);
 			});
 			RHIExit();
 			EXPECT_FALSE(GetActiveRHIBackend());

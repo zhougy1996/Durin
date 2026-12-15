@@ -345,7 +345,7 @@ float4 FragmentMain() : SV_Target
 					Observation->Payload = Slot.Resolve(
 						Observation->Snapshot.Generation,
 						[&Attempts]() -> FResult {
-							FShaderCompileOptions CompileOptions;
+							FShaderCompileOptions CompileOptions(VulkanShaderTarget);
 							FShaderType& VertexShaderType =
 								FReloadTestVertexShader::StaticType();
 							FShaderType& FragmentShaderType =

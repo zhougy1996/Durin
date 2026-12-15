@@ -54,7 +54,7 @@ namespace Durin
 				FPreparedShaderMapScope Scope;
 				EXPECT_EQ(Slot.Resolve(Generation, [&] {
 					FShaderMapBase Map;
-					const auto Completion = InitializeShaderMapFromTypes(Map, Types, {});
+					const auto Completion = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
 					EXPECT_FALSE(Completion);
 					EXPECT_EQ(Completion.Status, ERenderResourceAvailability::Pending);
 					EXPECT_TRUE(Completion.Error.empty());

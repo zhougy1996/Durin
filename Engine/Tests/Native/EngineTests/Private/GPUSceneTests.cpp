@@ -355,17 +355,24 @@ namespace
 			Material.ShaderMap = Compiled->CompilationOutput.Entries.front().Shader.Material;
 			const FMeshPassProcessorBatch Batch{Material, *Factory, {}, EGeometryTopology::TriangleList, {}};
 			FMeshPassShaders Shaders;
-			ASSERT_TRUE(Processor.PrepareShaders(Batch, Compiled, {}, Shaders));
+			ASSERT_TRUE(Processor.PrepareShaders(Batch, Compiled, Shaders));
 			EXPECT_EQ(RHI.ShaderCreationCount, 0u);
 			const auto Declaration = MakeRefCount<FDeclaration>();
 			FMeshPassShaderBindings Pipeline;
 			ASSERT_TRUE(Processor.PreparePipeline(Batch, Shaders, Declaration, Pipeline));
 			EXPECT_EQ(RHI.ShaderCreationCount, 2u);
+			const auto Layout = Pipeline.GetState().PipelineLayout;
+			ASSERT_TRUE(Layout);
+			FGraphicsPipelineStateInitializer Initializer;
+			ASSERT_TRUE(Processor.BuildPSOInitializer(Batch, Shaders, Declaration, Initializer));
+			EXPECT_EQ(Initializer.PipelineLayout, *Layout);
+			ASSERT_TRUE(Processor.PrepareShaders(Batch, Compiled, Shaders));
 			ASSERT_TRUE(Processor.PreparePipeline(Batch, Shaders, Declaration, Pipeline));
+			EXPECT_EQ(Pipeline.GetState().PipelineLayout, Layout);
 			EXPECT_EQ(RHI.ShaderCreationCount, 2u);
 
 			Material.ShaderMap.OpacityMaskThreshold = std::numeric_limits<float>::quiet_NaN();
-			const auto Invalid = Processor.PrepareShaders(Batch, Compiled, {}, Shaders);
+			const auto Invalid = Processor.PrepareShaders(Batch, Compiled, Shaders);
 			EXPECT_EQ(Invalid.Status, ERenderResourceAvailability::Failed);
 			EXPECT_EQ(Invalid.FailureCategory, ERenderResourceCreateErrorCategory::InvalidConfiguration);
 			EXPECT_EQ(Invalid.Error, "Invalid material opacity mask threshold.");
@@ -1113,17 +1120,19 @@ namespace
             {
                 const auto FirstDeclaration = MakeRefCount<FDeclaration>();
                 FMeshPassShaderBindings First(EMeshPipelinePass::Forward,
-                    MeshDesc.MakeMinimalInitializer(VertexShader, FragmentShader, FirstDeclaration, {}));
+                    MeshDesc.MakeMinimalInitializer(VertexShader, FragmentShader, FirstDeclaration, std::make_shared<const FPipelineLayoutDesc>()));
                 MeshDesc.RenderTargets.ColorAttachments[0].RenderTarget.Format = EPixelFormat::BGRA8_UNORM;
                 MeshDesc.RenderTargets.ColorAttachments[0].RenderTarget.NumSamples = 4;
-                auto Initializer = MeshDesc.MakeMinimalInitializer(VertexShader, FragmentShader, Declaration, {});
+                auto Initializer = MeshDesc.MakeMinimalInitializer(VertexShader, FragmentShader, Declaration, std::make_shared<const FPipelineLayoutDesc>());
                 Pipeline = FMeshPassShaderBindings(EMeshPipelinePass::Forward, Initializer);
                 EXPECT_EQ(Pipeline.GetPipelineId(), First.GetPipelineId());
                 EXPECT_EQ(Pipeline.GetState().AsGraphicsPipelineStateInitializer().VertexDeclaration, FirstDeclaration.GetReference());
                 Initializer.bEnableAlphaToCoverage = true;
                 EXPECT_NE(Pipeline.GetPipelineId(), FMeshPassShaderBindings(EMeshPipelinePass::Forward, Initializer).GetPipelineId());
                 Initializer.bEnableAlphaToCoverage = false;
-                Initializer.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+                auto ChangedLayout = std::make_shared<FPipelineLayoutDesc>();
+                ChangedLayout->PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, 4});
+                Initializer.PipelineLayout = ChangedLayout;
                 EXPECT_NE(Pipeline.GetPipelineId(), FMeshPassShaderBindings(EMeshPipelinePass::Forward, Initializer).GetPipelineId());
             }
             // The shared PSO still owns its original declaration after the first publisher exits.
@@ -1857,7 +1866,7 @@ namespace
 				ASSERT_NE(First.StateBucketId, INDEX_NONE);
 				EXPECT_NE(First.StateBucketId, Other.StateBucketId);
 				EXPECT_NE(Cache.GetCommand(First), Cache.GetCommand(Other));
-				EXPECT_EQ(Cache.GetRetainedBindings(Other, {}).GetDrawKey(), OtherKey.Pipeline);
+				EXPECT_EQ(Cache.GetRetainedBindings(Other).GetDrawKey(), OtherKey.Pipeline);
 				SourceC->RemoveCachedMeshDrawCommands();
 				auto Multi = MakeCommand(OtherLayout);
 				std::get<FRHIDrawIndexedArguments>(Multi.DrawParameters).InstanceCount = 2;
@@ -1865,7 +1874,7 @@ namespace
 				ASSERT_TRUE(Direct);
 				EXPECT_EQ(Direct.StateBucketId, INDEX_NONE);
 				ASSERT_TRUE(Cache.GetCommand(Direct));
-				EXPECT_EQ(Cache.GetRetainedBindings(Direct, {}).GetDrawKey(), OtherKey.Pipeline);
+				EXPECT_EQ(Cache.GetRetainedBindings(Direct).GetDrawKey(), OtherKey.Pipeline);
 				const auto Reused = Cache.Publish(OtherKey, MakeCommand(OtherLayout), *SourceC, OtherLayout);
 				EXPECT_EQ(Reused.StateBucketId, Other.StateBucketId);
 				EXPECT_EQ(Cache.FindCachedCommand(OtherKey, *SourceC), Reused);
@@ -1910,7 +1919,7 @@ namespace
 			ASSERT_TRUE(Cache.GetCommand(Second));
 			EXPECT_EQ(Cache.GetCommand(Second)->CachedPipelineId, KeyB.Pipeline.PipelineId);
 			// A new publication may reuse both indices. Resolve through the current binding key.
-			auto ReplacementPipeline = Cache.GetRetainedBindings(InfoB, {});
+			auto ReplacementPipeline = Cache.GetRetainedBindings(InfoB);
 			ASSERT_TRUE(ReplacementPipeline);
 			EXPECT_EQ(ReplacementPipeline.GetDrawKey(), KeyB.Pipeline);
 			auto Replacement = MakeCommand(ReplacementPipeline); Replacement.DepthBias[0] = 1.f;

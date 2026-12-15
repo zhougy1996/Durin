@@ -13,11 +13,11 @@
 
 namespace Durin
 {
-	auto FMaterialShader::InitializeParameterBindings() -> FShaderOperationResult
+	auto FMaterialShader::BindParameters() -> FShaderOperationResult
 	{
 		// Registered owner metadata is only the static projection. The complete
 		// dynamic Material/VF schema is admitted before accepted bindings publish.
-		auto Map = FShaderParameterMap::FromReflection(Reflection);
+		auto Map = FShaderParameterMap::FromReflection(GetReflection());
 		if (!Map) { Bindings = {}; return std::unexpected(Map.error()); }
 		return Bindings.Bind(Type ? Type->GetParametersMetadata() : nullptr, *Map);
 	}
@@ -103,7 +103,6 @@ namespace Durin
 		std::array<FShader*, NumFrequencies> Shaders{};
 		FMaterialShaderTypes Types;
 		FMeshMaterialShaderMapIdentity Identity;
-		FPipelineLayoutDesc Layout;
 		bool bUsesMaterialView = false;
 	};
 
@@ -343,8 +342,7 @@ namespace Durin
 			Output.CompiledShaders.push_back(Code);
 		}
 		auto Content = std::make_shared<FShaderMapBase>();
-		FShaderCompileOptions Options;
-		Options.Target = Target;
+		FShaderCompileOptions Options(Target);
 		if (auto Result = Content->InitializeContent(Keys, Output, Options, true); !Result) return Result;
 		for (uint32 Index = 0; Index < Entries.size(); ++Index)
 		{
@@ -359,6 +357,7 @@ namespace Durin
 	// A fixed stage is independent of the material programs and passes selecting it.
 	struct FFixedMaterialShader final : FRenderPreparationDependency
 	{
+		explicit FFixedMaterialShader(FShaderTargetIdentity Target) : Options(Target) {}
 		FShaderMapKey Key;
 		FShaderCompileOptions Options;
 		std::string Request;
@@ -420,7 +419,7 @@ namespace Durin
 		std::vector<std::shared_ptr<FFixedMaterialShader>> FixedStages;
 
 		auto GetFixedShader(const FMaterialShaderQuery& Input, const FShaderType* Type,
-			const FShaderCompileOptions* Overrides, const FMaterialShaderMap* Program, FMaterialRenderProxy* Dependent, std::shared_ptr<const FShaderMapBase>& Out) -> FShaderMapQueryResult
+			const FMaterialShaderMap* Program, FMaterialRenderProxy* Dependent, std::shared_ptr<const FShaderMapBase>& Out) -> FShaderMapQueryResult
 		{
 			const auto Frequency = Type->GetFrequency();
 			const FShaderMapKey Key{Type, Input.Types.GetPermutationId(Frequency),
@@ -431,35 +430,37 @@ namespace Durin
 			if (bCooked && (Key.PermutationId || Request.empty()))
 				return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Cooked fixed shaders require a registered request and permutation zero."};
 
-			FShaderCompileOptions Options;
+			const auto Target = Program ? Program->Target : GetRuntimeShaderTarget();
 			const std::span Types(&Type, 1);
-			if (auto Build = BuildShaderMapCompileOptions(Types, Overrides, Options); !Build) return Build;
-			if (Program) Options.Target = Program->Target;
-			Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
-				Frequency, Options.Target, Key.PermutationId, Key.Factory}, Options);
-			std::vector<FShaderMacroDefinition> Macros;
-			if (auto Normalize = NormalizeShaderMacros(Options, Macros); !Normalize) return Normalize;
-			Options.Macros = std::move(Macros);
-
-			std::shared_ptr<FFixedMaterialShader> Stage;
-			bool bStart = false;
-			{
-				std::lock_guard Lock(FixedMutex);
+			const auto FindLocked = [&]() -> std::shared_ptr<FFixedMaterialShader> {
 				for (const auto& Existing : FixedStages)
-					if (Existing->Key == Key && Existing->Request == Request && Existing->Options.Target == Options.Target
-						&& std::ranges::equal(Existing->Options.Macros, Options.Macros, [](const auto& A, const auto& B) {
-							return A.Name == B.Name && A.Value == B.Value;
-						}))
-					{
-						Stage = Existing;
-						break;
-					}
+					if (Existing->Key == Key && Existing->Request == Request && Existing->Options.Target == Target)
+						return Existing;
+				return {};
+			};
+			std::unique_lock CacheLock(FixedMutex);
+			auto Stage = FindLocked();
+			bool bStart = false;
+			if (!Stage)
+			{
+				// Shader type callbacks run outside the cache lock. Only the winner submits a job.
+				CacheLock.unlock();
+				auto Candidate = std::make_shared<FFixedMaterialShader>(Target);
+				auto& Options = Candidate->Options;
+				if (auto Build = BuildShaderMapCompileOptions(Types, Options); !Build) return Build;
+				Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
+					Frequency, Options.Target, Key.PermutationId, Key.Factory}, Options);
+				std::vector<FShaderMacroDefinition> Macros;
+				if (auto Normalize = NormalizeShaderMacros(Options, Macros); !Normalize) return Normalize;
+				Options.Macros = std::move(Macros);
+				Candidate->Key = Key;
+				Candidate->Request = Request;
+
+				CacheLock.lock();
+				Stage = FindLocked();
 				if (!Stage)
 				{
-					Stage = std::make_shared<FFixedMaterialShader>();
-					Stage->Key = Key;
-					Stage->Request = Request;
-					Stage->Options = std::move(Options);
+					Stage = std::move(Candidate);
 					if (!bCooked)
 						Stage->Job = FShaderCompilingManager::Get().PrepareJobs(Stage->Options.VirtualShaderPath,
 							Stage->Options, {}, [Weak = std::weak_ptr(Stage)](FShaderCompilerOutput Output) {
@@ -469,6 +470,7 @@ namespace Durin
 					bStart = true;
 				}
 			}
+			CacheLock.unlock();
 			if (bStart && bCooked)
 			{
 				FShaderCompilerOutput Output;
@@ -510,8 +512,7 @@ namespace Durin
 	}
 
 	auto FMaterialShaderMap::TryGetShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
-		const FMaterialShaderQuery& Query, FMaterialShaders& Out, FMaterialRenderProxy* Dependent,
-		const FShaderCompileOptions* Options) -> FShaderMapQueryResult
+		const FMaterialShaderQuery& Query, FMaterialShaders& Out, FMaterialRenderProxy* Dependent) -> FShaderMapQueryResult
 	{
 		Out = {};
 		using EError = ERenderResourceCreateErrorCategory;
@@ -532,8 +533,7 @@ namespace Durin
 		auto Selection = std::make_shared<FMaterialShaderSelection>();
 		Selection->Identity = Query.Identity;
 		Selection->Types = Query.Types;
-		std::array<FShader*, FMaterialShaderTypes::NumFrequencies> Stages{};
-		size_t Count = 0;
+		bool Selected = false;
 		bool Pending = false;
 		for (const auto* Type : Query.Types.ShaderType)
 		{
@@ -545,7 +545,7 @@ namespace Durin
 			auto& Owner = Selection->Owners[Index];
 			if (!Program || (Frequency == EShaderFrequency::Vertex && !Query.FixedVertexRuntimeRequest.empty()))
 			{
-				auto Result = GetFixedShader(Query, Type, Options, Program.get(), Dependent, Owner);
+				auto Result = GetFixedShader(Query, Type, Program.get(), Dependent, Owner);
 				if (Result.Status == ERenderResourceAvailability::Pending) { Pending = true; continue; }
 				if (!Result) return Result;
 				Selection->Shaders[Index] = Owner->GetShaderByIndex(0);
@@ -563,11 +563,10 @@ namespace Durin
 				Owner = Program->ShaderContent;
 				Selection->Shaders[Index] = Owner->GetShaderByIndex(static_cast<uint32>(*Slot));
 			}
-			Stages[Count++] = Selection->Shaders[Index];
+			Selected = true;
 		}
 		if (Pending) return {ERenderResourceAvailability::Pending};
-		if (!Count) return {EError::InvalidConfiguration, "Material shader map requires at least one shader type."};
-		if (auto Result = BuildPipelineLayoutFromShaders(std::span(Stages).first(Count), Selection->Layout); !Result) return Result;
+		if (!Selected) return {EError::InvalidConfiguration, "Material shader map requires at least one shader type."};
 		Out.Owner = std::move(Selection);
 		return {};
 	}
@@ -576,12 +575,6 @@ namespace Durin
 	{
 		check(Owner);
 		return Owner->Identity;
-	}
-
-	auto FMaterialShaders::GetPipelineLayout() const -> const FPipelineLayoutDesc&
-	{
-		check(Owner);
-		return Owner->Layout;
 	}
 
 	auto FMaterialShaders::GetShader(EShaderFrequency Frequency) const -> FShader*

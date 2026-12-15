@@ -83,20 +83,25 @@ namespace Durin
 			const auto* Bytes = Context.FindConstant<std::string>("Options");
 			if (!Bytes) return {};
 			FBinaryReader Reader(std::as_bytes(std::span(Bytes->data(), Bytes->size())), {.MaximumTotalBytes = 1024 * 1024});
-			FOptions Result; uint32 Version = 0, Generated = 0, Count = 0; uint64 StaticLayoutId = 0;
+			std::string Path, Environment;
+			FShaderTargetIdentity Target;
+			uint32 Version = 0, Generated = 0, Count = 0; uint64 StaticLayoutId = 0;
 			if (!Reader.ReadU32(Version) || Version != ShaderCompileConstantsSchemaVersion
 				|| !Reader.ReadU64(StaticLayoutId) || StaticLayoutId != FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId()
-				|| !Reader.ReadString(Result.Value.VirtualShaderPath, ShaderCaptureLimits::MaximumPathBytes) || Result.Value.VirtualShaderPath.empty()
-				|| !Reader.ReadString(Result.Value.CompilerEnvironment, 32768)) return {};
+				|| !Reader.ReadString(Path, ShaderCaptureLimits::MaximumPathBytes) || Path.empty()
+				|| !Reader.ReadString(Environment, 32768)) return {};
 			uint32 Platform = 0, Backend = 0, Intermediate = 0, Output = 0;
 			if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Backend)
 				|| !Reader.ReadU32(Intermediate) || !Reader.ReadU32(Output)
-				|| !Reader.ReadU64(Result.Value.Target.SettingsDigest.HashLow)
-				|| !Reader.ReadU64(Result.Value.Target.SettingsDigest.HashHigh)) return {};
-			Result.Value.Target.Platform = EShaderTargetPlatform(Platform);
-			Result.Value.Target.Backend = EShaderRuntimeBackend(Backend);
-			Result.Value.Target.IntermediateFormat = EShaderCodeFormat(Intermediate);
-			Result.Value.Target.OutputFormat = EShaderCodeFormat(Output);
+				|| !Reader.ReadU64(Target.SettingsDigest.HashLow)
+				|| !Reader.ReadU64(Target.SettingsDigest.HashHigh)) return {};
+			Target.Platform = EShaderTargetPlatform(Platform);
+			Target.Backend = EShaderRuntimeBackend(Backend);
+			Target.IntermediateFormat = EShaderCodeFormat(Intermediate);
+			Target.OutputFormat = EShaderCodeFormat(Output);
+			FOptions Result{FShaderCompileOptions(Target)};
+			Result.Value.VirtualShaderPath = std::move(Path);
+			Result.Value.CompilerEnvironment = std::move(Environment);
 			if ((Result.Value.Target != VulkanShaderTarget && Result.Value.Target != MetalShaderTarget)
 				|| !Reader.ReadU32(Generated) || Generated > 1
 				|| !Reader.ReadU32(Count) || !Count || Count > 32) return {};

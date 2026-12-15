@@ -27,8 +27,7 @@ namespace Durin
 	{
 		FSlangShaderCompiler Compiler;
 		FSlangModuleCache Cache;
-		FShaderCompileOptions Options;
-		Options.Target = VulkanShaderTarget;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Generated/MaterialStages/Test";
 		Options.EntryPoints = {"Main"};
 		Options.Frequencies = {EShaderFrequency::Fragment};
@@ -473,8 +472,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		std::vector<std::future<std::string>> Workers;
 		for (uint32 Worker = 0; Worker < WorkerCount; ++Worker)
 			Workers.push_back(std::async(std::launch::async, [&] {
-				FShaderCompileOptions Options;
-				Options.Target = VulkanShaderTarget;
+				FShaderCompileOptions Options(VulkanShaderTarget);
 				Options.VirtualShaderPath = "/Unit/SessionLifetime";
 				Options.EntryPoints = {"ComputeMain"};
 				Options.Frequencies = {EShaderFrequency::Compute};
@@ -501,8 +499,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	{
 		FSlangShaderCompiler Compiler;
 		const auto Path = (std::filesystem::path(DURIN_TEST_DATA_DIR) / "StorageResources.slang").string();
-		FShaderCompileOptions Options;
-		Options.Target = VulkanShaderTarget;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"fragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Fragment};
 		for (uint32 Iteration = 0; Iteration < 16; ++Iteration)
@@ -525,7 +522,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	TEST_F(FShaderReflectionTests, ReflectsStorageBuffersAndImages)
 	{
 		const std::filesystem::path ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "StorageResources.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"fragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Fragment};
 
@@ -548,8 +545,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
     {
         for (const auto Program : {"ImGui", "TexturePreview"}) {
             SCOPED_TRACE(Program);
-            FShaderCompileOptions Options;
-            Options.Target = VulkanShaderTarget;
+            FShaderCompileOptions Options(VulkanShaderTarget);
             Options.VirtualShaderPath = std::format("/Engine/{}", Program);
             Options.EntryPoints = {"VertexMain", "FragmentMain"};
             Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -588,7 +584,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	{
 		const auto ShaderPath = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "TexturePreview.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/TexturePreview";
 		Options.EntryPoints = {"VertexMain", "FragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -609,8 +605,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	{
 		const auto ShaderPath = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "TexturePreview.slang";
-		FShaderCompileOptions Options;
-		Options.Target = MetalShaderTarget;
+		FShaderCompileOptions Options(MetalShaderTarget);
 		Options.VirtualShaderPath = "/Engine/TexturePreview";
 		Options.EntryPoints = {"VertexMain", "FragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -658,8 +653,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
     Output[id.x] = uint(Inputs[id.x].SampleLevel(InputSamplers[id.x], float2(0.5, 0.5), 0).r * 255) + Push.Offset;
 }
 )";
-		FShaderCompileOptions Options;
-		Options.Target = MetalShaderTarget;
+		FShaderCompileOptions Options(MetalShaderTarget);
 		Options.VirtualShaderPath = "/Unit/MetalBindingArrays";
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
@@ -683,7 +677,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "VolumetricCloud.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/VolumetricCloud";
 		Options.EntryPoints = {"VertexMain", "CloudFragmentMain", "CloudComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
@@ -722,7 +716,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "VolumetricCloudShadow.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/VolumetricCloudShadow";
 		Options.EntryPoints = {"VertexMain", "CloudVisibilityFragmentMain", "CloudVisibilityComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
@@ -755,7 +749,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "VolumetricCloudComposite.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/VolumetricCloudComposite";
 		Options.EntryPoints = {"VertexMain", "FragmentMain"};
 		Options.Frequencies = {
@@ -780,7 +774,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "VolumetricCloudTemporal.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/VolumetricCloudTemporal";
 		Options.EntryPoints = {"VertexMain", "FragmentMain"};
 		Options.Frequencies = {
@@ -802,7 +796,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	TEST_F(FShaderReflectionTests, FragmentDepthOutputCompilesWithoutPipelineBindings)
 	{
 		const std::filesystem::path ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "FragmentDepth.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"fragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Fragment};
 
@@ -829,7 +823,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "StaticMeshBasePass.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/StaticMeshBasePass";
 		Options.EntryPoints = {"VertexMain", "FragmentMain"};
 		Options.Frequencies = {
@@ -898,7 +892,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		FSlangShaderCompiler Compiler;
 		for (const auto& [Name, DomainMacro] : Domains)
 		{
-			FShaderCompileOptions Options;
+			FShaderCompileOptions Options(VulkanShaderTarget);
 			Options.VirtualShaderPath = "/Engine/StaticMeshBasePass";
 			Options.EntryPoints = {"VertexMain", "GeometryFragmentMain"};
 			Options.Frequencies = {
@@ -939,7 +933,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "GBufferDebug.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/GBufferDebug";
 		Options.EntryPoints = {"VertexMain", "DebugFragmentMain"};
 		Options.Frequencies = {
@@ -964,7 +958,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
     TEST_F(FShaderReflectionTests, RegisteredGraphicsIsolatesIndependentStageAllocations)
     {
         FSlangShaderCompiler Compiler;
-        FShaderCompileOptions VertexOptions, FragmentOptions;
+        FShaderCompileOptions VertexOptions(VulkanShaderTarget), FragmentOptions(VulkanShaderTarget);
         VertexOptions.Target = FragmentOptions.Target = VulkanShaderTarget;
         VertexOptions.EntryPoints = {"Main"}; FragmentOptions.EntryPoints = {"Main"};
         VertexOptions.Frequencies = {EShaderFrequency::Vertex};
@@ -996,8 +990,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         auto Loaded = FFileHelper::LoadFileToString(Path);
         ASSERT_TRUE(Loaded);
         std::string Source = *Loaded;
-        FShaderCompileOptions Options;
-        Options.Target = VulkanShaderTarget;
+        FShaderCompileOptions Options(VulkanShaderTarget);
         Options.VirtualShaderPath = "/Engine/ContactShadow";
         Options.EntryPoints = {"VertexMain", "ContactVisibilityFragmentMain", "ContactVisibilityComputeMain"};
         Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
@@ -1127,7 +1120,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	TEST_F(FShaderReflectionTests, DeferredDirectionalLightingPublishesNamedInputs)
 	{
 		const auto Path = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "DeferredDirectionalLighting.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/DeferredDirectionalLighting";
 		Options.EntryPoints = {"VertexMain", "DirectionalLightMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -1151,7 +1144,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "DeferredComposition.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/DeferredComposition";
 		Options.EntryPoints = {"VertexMain", "FragmentMain"};
 		Options.Frequencies = {
@@ -1192,7 +1185,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	TEST_F(FShaderReflectionTests, ProductionDeferredDoesNotSampleItsSceneColorAttachment)
 	{
 		const auto Path = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "DeferredComposition.slang";
-		FShaderCompileOptions Options;
+		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/DeferredComposition";
 		Options.EntryPoints = {"ProductionFragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Fragment};

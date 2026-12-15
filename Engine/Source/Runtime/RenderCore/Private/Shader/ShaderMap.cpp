@@ -3,21 +3,11 @@
 #include "ShaderCore.h"
 #include "Hash/CanonicalHash.h"
 #include "DynamicRHI.h"
-#include "RHIGlobals.h"
 #include "RenderPipelineCreation.h"
 #include "Shader/ShaderCookedLibrary.h"
-#include "Shader/ShaderData.h"
 
 namespace Durin
 {
-	FShaderCompileOptions::FShaderCompileOptions()
-		: Target(GetActiveRHIBackend().value_or(
-			ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND")).value_or(ERHIBackend::Vulkan))
-			== ERHIBackend::Metal ? (GetConfiguredShaderTarget() == MetalLibraryShaderTarget
-				? MetalLibraryShaderTarget : MetalShaderTarget) : VulkanShaderTarget)
-	{
-	}
-
 	namespace
 	{
 		class FShaderMapResourceCache
@@ -61,24 +51,6 @@ namespace Durin
 			static FShaderMapResourceCache Cache;
 			return Cache;
 		}
-
-		auto ApplyShaderParameterBindingOverrides(
-			std::span<const FShaderParameterBinding> Bindings,
-			const FShaderReflectionData& InReflection,
-			FShaderReflectionData& OutReflection
-		) -> void
-		{
-			OutReflection = InReflection;
-			for (FShaderResourceBinding& ResourceBinding : OutReflection.ResourceBindings)
-			{
-				const auto Found = std::ranges::find_if(Bindings, [&](const auto& Binding) {
-					return Binding.SetIndex == ResourceBinding.SetIndex && Binding.BindingIndex == ResourceBinding.BindingIndex;
-				});
-				if (Found != Bindings.end()) ResourceBinding.Type = Found->Type;
-			}
-		}
-
-
 
 		auto BuildShaderMapCacheKey(
 			const FShaderCompileOptions& CompileOptions,
@@ -215,14 +187,12 @@ namespace Durin
 		std::span<const FShaderType* const> ShaderTypes,
 		const FShaderCompilerOutput& Output) -> FShaderOperationResult
 	{
-		FShaderOperationResult Result;
-		FShaderCompileOptions CompileOptions;
-		if (!(Result = BuildShaderMapCompileOptions(ShaderTypes, nullptr, CompileOptions)))
+		if (Output.CompiledShaders.empty())
 		{
 			Reset();
-			return Result;
+			return std::unexpected("Shader map requires compiled stages.");
 		}
-		return Initialize(ShaderTypes, Output, CompileOptions);
+		return Initialize(ShaderTypes, Output, FShaderCompileOptions(Output.CompiledShaders.front().Target));
 	}
 
 	auto FShaderMapBase::Initialize(
@@ -236,9 +206,10 @@ namespace Durin
 		for (auto* Type : ShaderTypes) Keys.push_back({Type});
 		auto Result = InitializeContent(Keys, Output, CompileOptions, bAllowMixedSources);
 		if (!Result) return Result;
-		std::vector<FShader*> Stages;
-		for (const auto& Shader : ShaderInstances) Stages.push_back(Shader.get());
-		Result = BuildPipelineLayoutFromShaders(Stages, MergedPipelineLayout);
+		std::vector<FShaderReflectionData> Stages;
+		Stages.reserve(ShaderInstances.size());
+		for (const auto& Shader : ShaderInstances) Stages.push_back(Shader->GetBindingLayout().GetReflection());
+		Result = BuildPipelineLayoutFromReflection(Stages, MergedPipelineLayout);
 		if (!Result) Reset();
 		return Result;
 	}
@@ -253,8 +224,8 @@ namespace Durin
 		ShaderTypes.reserve(Keys.size());
 		for (const auto& Key : Keys) ShaderTypes.push_back(Key.Type);
 
-		FShaderCompileOptions EffectiveCompileOptions;
-		if (!(Result = BuildShaderMapCompileOptions(ShaderTypes, &CompileOptions, EffectiveCompileOptions, bAllowMixedSources)))
+		auto EffectiveCompileOptions = CompileOptions;
+		if (!(Result = BuildShaderMapCompileOptions(ShaderTypes, EffectiveCompileOptions, bAllowMixedSources)))
 		{
 			Reset();
 			return Result;
@@ -324,15 +295,6 @@ namespace Durin
 		return {};
 	}
 
-	auto BuildPipelineLayoutFromShaders(std::span<FShader* const> Shaders, FPipelineLayoutDesc& Layout) -> FShaderOperationResult
-	{
-		std::vector<FShaderReflectionData> Reflections;
-		Reflections.reserve(Shaders.size());
-		for (const FShader* Shader : Shaders)
-			ApplyShaderParameterBindingOverrides(Shader->GetParameterBindings(), Shader->GetReflection(), Reflections.emplace_back());
-		return BuildPipelineLayoutFromReflection(Reflections, Layout);
-	}
-
 	auto FShaderMapBase::FindShaderIndex(const FShaderType* ShaderType, uint32 PermutationId,
 		const FVertexFactoryType* Factory) const -> const uint32*
 	{
@@ -384,24 +346,19 @@ namespace Durin
 	}
 	auto BuildShaderMapCompileOptions(
 		std::span<const FShaderType* const> ShaderTypes,
-		const FShaderCompileOptions* InCompileOptions,
-		FShaderCompileOptions& OutCompileOptions,
+		FShaderCompileOptions& InCompileOptions,
 		bool bAllowMixedSources) -> FShaderOperationResult
 	{
-		OutCompileOptions = {};
-
-		if (InCompileOptions)
-		{
-			OutCompileOptions.Target = InCompileOptions->Target;
-			OutCompileOptions.Macros = InCompileOptions->Macros;
-		}
+		FShaderCompileOptions OutCompileOptions(InCompileOptions.Target);
+		OutCompileOptions.Macros = InCompileOptions.Macros;
 
 		if (ShaderTypes.empty())
 		{
-			if (InCompileOptions && !InCompileOptions->VirtualShaderPath.empty())
+			if (!InCompileOptions.VirtualShaderPath.empty())
 			{
-				OutCompileOptions.VirtualShaderPath = InCompileOptions->VirtualShaderPath;
+				OutCompileOptions.VirtualShaderPath = InCompileOptions.VirtualShaderPath;
 			}
+			InCompileOptions = std::move(OutCompileOptions);
 			return {};
 		}
 
@@ -414,11 +371,11 @@ namespace Durin
 			return std::unexpected(std::string("Shader type virtual shader path must not be empty"));
 		}
 
-		if (InCompileOptions && !InCompileOptions->VirtualShaderPath.empty() && InCompileOptions->VirtualShaderPath != ShaderPath)
+		if (!InCompileOptions.VirtualShaderPath.empty() && InCompileOptions.VirtualShaderPath != ShaderPath)
 		{
 			return std::unexpected(std::format(
 				"Shader compile options virtual path '{}' does not match shader type virtual path '{}'",
-				(InCompileOptions->VirtualShaderPath), (std::string(ShaderPath))));
+				(InCompileOptions.VirtualShaderPath), (std::string(ShaderPath))));
 		}
 
 		OutCompileOptions.VirtualShaderPath = std::string(ShaderPath);
@@ -441,10 +398,10 @@ namespace Durin
 			OutCompileOptions.Frequencies.push_back(ShaderType->GetFrequency());
 			ShaderType->ApplyParameterCompilationEnvironment(OutCompileOptions);
 
-			if (InCompileOptions && !InCompileOptions->EntryPoints.empty())
+			if (!InCompileOptions.EntryPoints.empty())
 			{
-				if (ShaderTypeIndex >= InCompileOptions->EntryPoints.size()
-					|| std::string_view(InCompileOptions->EntryPoints[ShaderTypeIndex]) != ShaderType->GetEntryPoint())
+				if (ShaderTypeIndex >= InCompileOptions.EntryPoints.size()
+					|| std::string_view(InCompileOptions.EntryPoints[ShaderTypeIndex]) != ShaderType->GetEntryPoint())
 				{
 					return std::unexpected(std::format(
 				"Shader compile options entry point at index {} does not match shader type '{}'",
@@ -452,10 +409,10 @@ namespace Durin
 				}
 			}
 
-			if (InCompileOptions && !InCompileOptions->Frequencies.empty())
+			if (!InCompileOptions.Frequencies.empty())
 			{
-				if (ShaderTypeIndex >= InCompileOptions->Frequencies.size()
-					|| InCompileOptions->Frequencies[ShaderTypeIndex] != ShaderType->GetFrequency())
+				if (ShaderTypeIndex >= InCompileOptions.Frequencies.size()
+					|| InCompileOptions.Frequencies[ShaderTypeIndex] != ShaderType->GetFrequency())
 				{
 					return std::unexpected(std::format(
 				"Shader compile options frequency at index {} does not match shader type '{}'",
@@ -464,20 +421,21 @@ namespace Durin
 			}
 		}
 
-		if (InCompileOptions && !InCompileOptions->EntryPoints.empty() && InCompileOptions->EntryPoints.size() != ShaderTypes.size())
+		if (!InCompileOptions.EntryPoints.empty() && InCompileOptions.EntryPoints.size() != ShaderTypes.size())
 		{
 			return std::unexpected(std::format(
 				"Shader compile options entry point count ({}) does not match shader type count ({})",
-				(InCompileOptions->EntryPoints.size()), (ShaderTypes.size())));
+				(InCompileOptions.EntryPoints.size()), (ShaderTypes.size())));
 		}
 
-		if (InCompileOptions && !InCompileOptions->Frequencies.empty() && InCompileOptions->Frequencies.size() != ShaderTypes.size())
+		if (!InCompileOptions.Frequencies.empty() && InCompileOptions.Frequencies.size() != ShaderTypes.size())
 		{
 			return std::unexpected(std::format(
 				"Shader compile options frequency count ({}) does not match shader type count ({})",
-				(InCompileOptions->Frequencies.size()), (ShaderTypes.size())));
+				(InCompileOptions.Frequencies.size()), (ShaderTypes.size())));
 		}
 
+		InCompileOptions = std::move(OutCompileOptions);
 		return {};
 	}
 }

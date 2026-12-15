@@ -127,11 +127,9 @@ namespace Durin
 		}
 
 		auto MakeCompileOptions(
-			const FShaderRuntimeRequest& Request,
-			FShaderCompileOptions& OutOptions) -> void
+			const FShaderRuntimeRequest& Request) -> FShaderCompileOptions
 		{
-			OutOptions = {};
-			OutOptions.Target = TargetForPlatform(Request.TargetPlatform, Request.TargetProfile);
+			FShaderCompileOptions OutOptions(TargetForPlatform(Request.TargetPlatform, Request.TargetProfile));
 			OutOptions.EntryPoints.reserve(Request.Members.size());
 			OutOptions.Frequencies.reserve(Request.Members.size());
 			for (const auto& Member : Request.Members)
@@ -139,6 +137,7 @@ namespace Durin
 				OutOptions.EntryPoints.push_back(Member.EntryPoint);
 				OutOptions.Frequencies.push_back(Member.Frequency);
 			}
+			return OutOptions;
 		}
 
 		auto WriteHash(FBinaryWriter& Writer, const FXxHash128& Hash) -> void
@@ -504,8 +503,7 @@ namespace Durin
 				return std::unexpected(std::string("Shader library record target or production identity is invalid."));
 			FDirectoryRecord Item;
 			if (auto Result = BuildShaderRuntimeRequestIdentity(Record.Request, Item.RuntimeIdentity); !Result) return Result;
-			FShaderCompileOptions Options;
-			MakeCompileOptions(Record.Request, Options);
+			auto Options = MakeCompileOptions(Record.Request);
 			FByteBuffer Payload;
 			if (auto Result = ShaderCompiledOutput::Encode(Options, Record.Output, Payload); !Result)
 			{
@@ -769,8 +767,7 @@ namespace Durin
 		const auto Payload = State->LoadPayload(*Found, &Error);
 		if (Payload.IsEmpty())
 			return std::unexpected(std::move(Error));
-		FShaderCompileOptions Options;
-		MakeCompileOptions(Request, Options);
+		auto Options = MakeCompileOptions(Request);
 		return ShaderCompiledOutput::Decode(Payload, Options, OutOutput);
 	}
 

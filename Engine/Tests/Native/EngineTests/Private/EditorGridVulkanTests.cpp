@@ -337,8 +337,7 @@ namespace Durin
     TEST_F(FEditorGridVulkanTests, ImGuiAutomaticBindingsPreserveClippingAndColor)
     {
         FModuleManager::Get().LoadModuleChecked("ShaderBuild");
-        FShaderCompileOptions Options;
-        Options.Target = VulkanShaderTarget;
+        FShaderCompileOptions Options(VulkanShaderTarget);
         Options.EntryPoints = {"VertexMain", "FragmentMain"};
         Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
         auto VertexType = MakeShaderType<FShader>("ImGuiDrawVertex", "/Engine/ImGui", EShaderFrequency::Vertex, "VertexMain");

@@ -47,7 +47,7 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 	{
 		const std::array<const FShaderType*, 2> Types{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
 		FShaderMapBase Map;
-		if (auto Result = InitializeShaderMapFromTypesSync(Map, Types, {}); !Result) return Result;
+		if (auto Result = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)); !Result) return Result;
 		GeometryDepthCaptureOutput = {.Status = EShaderBuildStatus::Ok};
 		for (const auto* Type : Types)
 			GeometryDepthCaptureOutput.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(*Map.FindShaderIndex(Type)));

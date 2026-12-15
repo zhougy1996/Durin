@@ -1,4 +1,5 @@
 #include "MaterialInstructionEncoding.h"
+#include "Shader/ShaderData.h"
 #include "Shader/MaterialShader.h"
 #include "VertexFactory.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -244,7 +245,7 @@ namespace Durin
 
 	auto MakeMaterialShaderMacroOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions
 	{
-		FShaderCompileOptions Options; Options.Target = Target;
+		FShaderCompileOptions Options(Target);
 		Options.Macros.emplace_back("DURIN_MATERIAL_TWO_SIDED", Properties.bTwoSided ? "1" : "0");
 		Options.Macros.emplace_back("DURIN_MATERIAL_BLEND_MODE", std::to_string(static_cast<uint8>(Properties.BlendMode)));
 		Options.Macros.emplace_back("DURIN_MATERIAL_SHADING_MODEL", std::to_string(static_cast<uint8>(Properties.ShadingModel)));
@@ -318,15 +319,16 @@ namespace Durin
 	{
 		if (auto* ShaderBuild = IShaderBuildModule::Get())
 			ShaderBuild->StartSourceTreeWarmup(MaterialEnvironmentPath,
-				MakeMaterialShaderMacroOptions(FShaderCompileOptions{}.Target, {.OpacityMaskThreshold = 0.5f}));
+				MakeMaterialShaderMacroOptions(GetRuntimeShaderTarget(), {.OpacityMaskThreshold = 0.5f}));
 	}
 
 	static auto BuildCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, std::optional<FShaderTargetIdentity> Target,
 		const FMaterialStaticProperties* Properties, EMaterialDomain Domain, const FMaterialCompilationConfiguration* Configuration,
 		bool IncludeEditor, FMaterialShaderMapLayoutPtr* Selection = nullptr, const DMaterialInterface* Material = nullptr) -> std::expected<void, std::string>
 	{
-		FShaderCompileOptions Options;
-		const auto SelectedTarget = Target.value_or(Options.Target);
+		auto* ShaderBuild = IShaderBuildModule::Get();
+		if (!ShaderBuild) return std::unexpected("ShaderBuild module is unavailable.");
+		const auto SelectedTarget = Target ? *Target : GetRuntimeShaderTarget();
 #if DURIN_WITH_EDITOR
 		const auto Platform = ToCookTargetPlatform(SelectedTarget.Platform);
 		const auto Resolved = Platform ? ResolveTargetPlatform(*Platform)
@@ -334,9 +336,7 @@ namespace Durin
 		if (!Resolved || (Resolved->GetShaderTarget() != SelectedTarget && Resolved->GetCookedShaderTarget() != SelectedTarget)) return std::unexpected("Material shader target is unsupported.");
 #endif
 		if (GetMaterialTargetLabel(SelectedTarget).empty()) return std::unexpected("Unsupported material target profile.");
-		Options = MakeMaterialShaderCompileOptions(SelectedTarget, {.OpacityMaskThreshold = 0.5f});
-		auto* ShaderBuild = IShaderBuildModule::Get();
-		if (!ShaderBuild) return std::unexpected("ShaderBuild module is unavailable.");
+		auto Options = MakeMaterialShaderCompileOptions(SelectedTarget, {.OpacityMaskThreshold = 0.5f});
 		auto BaseTree = ShaderBuild->BuildSourceTree(MaterialEnvironmentPath, Options);
 		if (!BaseTree) return std::unexpected(std::move(BaseTree.error()));
 
@@ -870,10 +870,10 @@ namespace Durin
 	// Hash the immutable selection once for all maps sharing this layout.
 	FMaterialShaderMapLayout::FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties,
 		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain)
+		: ManifestOptions(MakeMaterialShaderCompileOptions(Environment.Target, {.OpacityMaskThreshold = 0.5f}))
 	{
 		ShaderProperties = Properties;
 		Select(Properties, Environment, Domain);
-		ManifestOptions = MakeMaterialShaderCompileOptions(Environment.Target, {.OpacityMaskThreshold = 0.5f});
 		FByteBuffer Contract;
 		AppendLittleEndian(Contract, Domain);
 		AppendLittleEndian(Contract, ShaderProperties.GeometryUsage);

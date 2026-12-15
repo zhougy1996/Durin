@@ -3603,7 +3603,7 @@ TEST(FRendererSceneContractTests, ResolvesRegisteredMeshFactoriesWithoutFamilyDi
 	EXPECT_FALSE(RegisterMeshVertexFactory(nullptr));
 	EXPECT_FALSE(RegisterMeshVertexFactory(Local));
 	EXPECT_EQ(FindMeshVertexFactory(Local->GetType().GetStableKey()), Local);
-	FShaderCompileOptions Options;
+	FShaderCompileOptions Options(VulkanShaderTarget);
 	const auto* SplineShader = Spline->GetShaderType(MaterialMeshPassForward);
 	SplineShader->ModifyCompilationEnvironment({SplineShader, SplineShader->GetVirtualShaderPath(), SplineShader->GetEntryPoint(), SplineShader->GetFrequency()}, Options);
 	EXPECT_TRUE(std::ranges::any_of(Options.Macros, [](const auto& Macro) {

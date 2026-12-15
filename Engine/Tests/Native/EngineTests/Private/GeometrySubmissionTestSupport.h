@@ -204,6 +204,10 @@ namespace Durin::Tests
 			MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, UniformBufferDynamic, false, Pass);
 			MATERIAL_PARAMETER(VertexFactory, Deformation, ConstantBuffer<DeformationData>, UniformBuffer, UniformBufferDynamic, false, Draw);
 		END_SHADER_PARAMETERS();
+		static auto ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& Options) -> void
+		{
+			if (Parameters.PermutationId == 1) Options.Macros.emplace_back("QUALIFICATION_SHIFT_VERTEX", "1");
+		}
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(FQualificationVertexShader, FMeshMaterialShader,
 			"/GeometryQualification/Vertex", EShaderFrequency::Vertex, "VertexMain");
 	};
@@ -239,8 +243,11 @@ namespace Durin::Tests
 	class FQualificationFactory final : public RendererPrivate::FMeshVertexFactoryImplementation
 	{
 		bool bForwardOnly;
+		uint32 Permutation;
 	public:
-		explicit FQualificationFactory(bool InForwardOnly = false) : bForwardOnly(InForwardOnly) {}
+		explicit FQualificationFactory(bool InForwardOnly = false, uint32 InPermutation = 0)
+			: bForwardOnly(InForwardOnly), Permutation(InPermutation) {}
+		auto GetShaderPermutationId(uint32 Pass) const -> uint32 override { return Permutation; }
 		inline static std::atomic<uint64> SupportQueries = 0;
 		inline static std::atomic<uint64> GBufferQueries = 0;
 		auto Supports(uint32 Pass, const FGeometryDrawRange& Draw) const -> bool override

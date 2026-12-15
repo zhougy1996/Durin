@@ -228,7 +228,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 				const auto& Identity = Material.PlanningPassIdentity;
 				FMeshPassProcessorBatch Batch{Identity, *Factory, MakeMeshPipelineState(Identity, {}),
 					EGeometryTopology::TriangleList, {}};
-				const auto Prepared = Processor->PrepareShaders(Batch, Material.ShaderMap, {}, Shaders[Slot]);
+				const auto Prepared = Processor->PrepareShaders(Batch, Material.ShaderMap, Shaders[Slot]);
 				ASSERT_TRUE(Prepared) << Prepared.Error;
 			}
 			auto* ParentVS = Shaders[Parent].MaterialShaders.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();

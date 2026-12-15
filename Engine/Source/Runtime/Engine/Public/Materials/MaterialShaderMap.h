@@ -17,7 +17,6 @@ namespace Durin
 	class DMaterialInterface;
 	class FShaderType;
 	class FMaterialRenderProxy;
-	struct FShaderCompileOptions;
 	class FShaderMapBase;
 	struct FMaterialShaders;
 	struct FMaterialShaderQuery;
@@ -185,8 +184,7 @@ namespace Durin
 		}
 		// Reads published stages. Only a fixed stage still compiling needs a completion notification.
 		ENGINE_API static auto TryGetShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
-			const FMaterialShaderQuery& Query, FMaterialShaders& Out, FMaterialRenderProxy* Dependent = nullptr,
-			const FShaderCompileOptions* Options = nullptr) -> FShaderMapQueryResult;
+			const FMaterialShaderQuery& Query, FMaterialShaders& Out, FMaterialRenderProxy* Dependent = nullptr) -> FShaderMapQueryResult;
 		ENGINE_API static auto ReleaseFixedShaders() -> void;
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;

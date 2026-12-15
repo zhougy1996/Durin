@@ -292,6 +292,9 @@ namespace Durin::PostProcess
 		if (!FMaterialShaderMap::TryGetShaders(Program, Query, Shaders)) return {};
 		TMaterialShaderRef<FPostProcessMaterialShader> Pixel;
 		if (!Shaders.TryGetShader(EShaderFrequency::Fragment, Pixel)) return {};
+		const auto& VertexLayout = Draw.VertexShader.GetShader()->GetBindingLayout();
+		const auto PipelineLayout = Pixel.GetShader()->GetBindingLayout().GetGraphicsPipelineLayout(VertexLayout);
+		if (!PipelineLayout) return {};
 		auto MaterialDraw = std::make_shared<FPreparedPostProcessMaterial>();
 		MaterialDraw->Vertex = Draw.VertexShader.GetRHIShader(false);
 		MaterialDraw->Fragment = Pixel.GetRHIShader(false);
@@ -302,13 +305,15 @@ namespace Durin::PostProcess
 		Targets.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,
 			ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
 		MaterialDraw->PipelineInitializer = CreateScreenPassPipeline(MaterialDraw->Vertex, MaterialDraw->Fragment,
-			Draw.VertexDeclaration, Shaders.GetPipelineLayout(), Targets);
+			Draw.VertexDeclaration, **PipelineLayout, Targets);
 		MaterialDraw->FallbackShader = GetGlobalShaderMap().GetShader<FPostProcessMaterialFallbackShader>();
 		auto* FallbackFragment = MaterialDraw->FallbackShader.GetRHIShader(false);
 		if (!FallbackFragment) return {};
 		MaterialDraw->FallbackPipeline = MaterialDraw->PipelineInitializer;
 		MaterialDraw->FallbackPipeline.BoundShaders.FragmentShader = FallbackFragment;
-		MaterialDraw->FallbackPipeline.PipelineLayout = MaterialDraw->FallbackShader.GetPipelineLayout();
+		const auto FallbackLayout = MaterialDraw->FallbackShader.GetShader()->GetBindingLayout().GetGraphicsPipelineLayout(VertexLayout);
+		if (!FallbackLayout) return {};
+		MaterialDraw->FallbackPipeline.PipelineLayout = **FallbackLayout;
 		MaterialDraw->Material = *Data;
 		if (!Data->UniformExpressionCache->IsUpToDate(Data->Representation)) return {};
 		const auto Uniform = Data->UniformExpressionCache->GetRetainedUniformRange();

@@ -1,4 +1,5 @@
 #include "Shader/ShaderMapPreparation.h"
+#include "Shader/ShaderData.h"
 #include "ImGuiRHIImpl.h"
 #include "Rendering/ViewportPresentation.h"
 #include "ImGuiRHIDrawState.h"
@@ -237,7 +238,7 @@ namespace Durin::MonaImGui
 
 	static auto ImGuiRHIImpl_CreateMainPipeline()
 	{
-		FShaderCompileOptions CompileOptions;
+		FShaderCompileOptions CompileOptions(GetRuntimeShaderTarget());
 		FShaderType& VertexShaderType = FImGuiVertexShader::StaticType();
 		FShaderType& FragmentShaderType = FImGuiFragmentShader::StaticType();
 		std::array<const FShaderType*, 2> ShaderTypes = {&VertexShaderType, &FragmentShaderType};

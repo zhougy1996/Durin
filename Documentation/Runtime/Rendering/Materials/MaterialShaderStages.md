@@ -1,9 +1,9 @@
 # Material Shader Stage Selection and Sharing
 
 Summary: Material geometry and Pass usages select an atomic required stage set whose compatible binaries share independently through ShaderBuild.
-Modules: Engine, RenderCore, Renderer, ShaderBuild
+Modules: Engine, RenderCore, Renderer, RHI, ShaderBuild
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-16
 
 ## Declared usages
 
@@ -257,7 +257,10 @@ requirements; it may not introduce unrelated bindings. No partial set publishes.
 
 Mesh draw commands, PSO collection, hit proxies and post processing use
 `FMaterialShaderMap::TryGetShaders`. The selection retains the contributing
-maps and the merged layout. A missing generated permutation fails lookup.
+maps and typed stage references. A missing generated permutation fails lookup.
+Selection neither merges reflection nor creates device shaders. A successful
+query establishes stage availability. Cross-stage incompatibility can still
+reject pipeline preparation.
 The accepted program supplies the opaque or masked shadow fragment selected
 by the pass. Independent factories can select a fixed vertex stage.
 Built-in draws without an accepted program use fixed stages for both
@@ -271,6 +274,15 @@ with library bytecode. Shader reload or explicit retry retires these
 resources and cancels outstanding jobs. Existing selections keep their
 maps through use. Failure diagnostics persist until invalidation. Global
 shader shutdown retires fixed material stages before module unload.
+
+Mesh draw and PSO precache preparation resolve the same vertex and fragment
+pair before creating RHI shaders. Post processing pairs each effect or copy
+fragment with the actual full-screen vertex shader. They use the
+[RHI binding layout contract](../RHI/RHIPublicAPIStability.md#resource-header-dependencies).
+The minimal mesh pipeline retains the shared descriptor and compares
+layouts by value when references differ. The complete initializer includes
+the descriptor value in its PSO identity. Reload publishes new stages while
+existing commands can finish with their original owners and descriptor.
 
 Compatible dynamic instances share the accepted shader map and allocation
 records; numeric updates replace parameter payloads without compiling another

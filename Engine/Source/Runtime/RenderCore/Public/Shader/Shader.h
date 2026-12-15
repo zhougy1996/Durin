@@ -8,6 +8,7 @@
 
 #include "RenderCoreAPI.h"
 #include "RHIResources.h"
+#include "RHIPipelineLayout.h"
 #include "RHIShaderParameters.h"
 #include "RDG/RDGParameterTraits.h"
 
@@ -111,20 +112,23 @@ namespace Durin
 
 		auto GetType() const -> const FShaderType* { return Type; }
 		auto GetShaderMap() const -> FShaderMapBase* { return ShaderMap; }
-		auto GetReflection() const -> const FShaderReflectionData& { return Reflection; }
+		auto GetReflection() const -> const FShaderReflectionData& { return *Reflection; }
+		auto GetBindingLayout() const -> const FRHIShaderBindingLayout& { check(BindingLayout); return *BindingLayout; }
 		auto GetBindings() const -> const FShaderParameterBindings& { return Bindings; }
 		auto GetParameterBindings() const -> std::span<const FShaderParameterBinding> { return Bindings.GetResources(); }
 
 		RENDERCORE_API auto GetOrCreateRHIShader(bool bRequired = true) -> FRHIShader*;
-		RENDERCORE_API virtual auto InitializeParameterBindings() -> FShaderOperationResult;
+		RENDERCORE_API auto InitializeParameterBindings() -> FShaderOperationResult;
 
 	protected:
 		const FShaderType* Type = nullptr;
 		FShaderMapBase* ShaderMap = nullptr;
-		FShaderReflectionData Reflection;
 		FShaderParameterBindings Bindings;
+		RENDERCORE_API virtual auto BindParameters() -> FShaderOperationResult;
 	private:
 		friend class FShaderMapBase;
+		std::shared_ptr<const FShaderReflectionData> Reflection;
+		std::optional<FRHIShaderBindingLayout> BindingLayout;
 		uint32 ResourceIndex = INDEX_NONE_U32;
 	};
 
@@ -570,13 +574,8 @@ namespace Durin
 
 	RENDERCORE_API auto MakeShaderCreateDesc(const FShaderCode& CompiledShader) -> FRHIShaderCreateDesc;
 	RENDERCORE_API auto MakeShaderCreateDesc(std::shared_ptr<const FShaderCode> Code) -> FRHIShaderCreateDesc;
-	RENDERCORE_API auto BuildPipelineLayoutFromReflection(
-		std::span<const FShaderReflectionData> ReflectionData,
-		FPipelineLayoutDesc& OutPipelineLayout) -> FShaderOperationResult;
 	RENDERCORE_API auto BuildPipelineLayoutFromShaders(
 		std::span<const FShaderCode> CompiledShaders,
-		FPipelineLayoutDesc& OutPipelineLayout) -> FShaderOperationResult;
-	RENDERCORE_API auto BuildPipelineLayoutFromShaders(std::span<FShader* const> Shaders,
 		FPipelineLayoutDesc& OutPipelineLayout) -> FShaderOperationResult;
 	// Reports cache occupancy for compiled shader-map resource code.
 	struct FShaderMapResourceCacheStats
@@ -740,7 +739,7 @@ namespace Durin
 	}
 
 	RENDERCORE_API auto BuildShaderMapCompileOptions(std::span<const FShaderType* const> ShaderTypes,
-		const FShaderCompileOptions* Input, FShaderCompileOptions& Output, bool AllowMixedSources = false) -> FShaderOperationResult;
+		FShaderCompileOptions& Options, bool AllowMixedSources = false) -> FShaderOperationResult;
 	RENDERCORE_API auto NormalizeShaderMacros(const FShaderCompileOptions& Options,
 		std::vector<FShaderMacroDefinition>& OutMacros) -> FShaderOperationResult;
 }

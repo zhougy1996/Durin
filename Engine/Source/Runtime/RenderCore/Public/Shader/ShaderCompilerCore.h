@@ -66,7 +66,7 @@ namespace Durin
 	// Carries source identity, entry points, variants, and cache policy into compilation.
 	struct FShaderCompileOptions
 	{
-		RENDERCORE_API FShaderCompileOptions();
+		explicit FShaderCompileOptions(FShaderTargetIdentity InTarget) : Target(InTarget) {}
 		FShaderTargetIdentity Target;
 		// Stable cache identity resolved by the caller. Leave empty to disable disk-backed shader cache reads and writes.
 		std::string VirtualShaderPath;

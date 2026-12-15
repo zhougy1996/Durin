@@ -62,8 +62,7 @@ namespace Durin
 			FragmentTypes[Pass] = *Found;
 			if (Pass == 3) continue;
 			FShaderMapBase Compiled;
-			FShaderCompileOptions Options;
-			Options.Target = Metal ? MetalLibraryShaderTarget : VulkanShaderTarget;
+			FShaderCompileOptions Options(Metal ? MetalLibraryShaderTarget : VulkanShaderTarget);
 			Options.bForceRecompile = true;
 			Options.Macros.emplace_back("DURIN_MATERIAL_BLEND_MODE", Pass == 2 ? "1" : "0");
 			Options.Macros.emplace_back("DURIN_MATERIAL_OPACITY_MASK_THRESHOLD_BITS", std::to_string(std::bit_cast<uint32>(0.4f)));

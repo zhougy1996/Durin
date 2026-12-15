@@ -1,4 +1,5 @@
 #include "Shader/ShaderCompilerCore.h"
+#include "Shader/ShaderData.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -42,18 +43,16 @@ namespace Durin
 		return true;
 	}
 
-	static auto PreparationBackend() -> ERHIBackend
+	static auto GetMaterialShaderBackend() -> ERHIBackend
 	{
-		return GetActiveRHIBackend().value_or(ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND")).value_or(ERHIBackend::Vulkan));
+		return GetRuntimeShaderTarget().Backend == EShaderRuntimeBackend::Metal
+			? ERHIBackend::Metal : ERHIBackend::Vulkan;
 	}
-	static auto PreparationFeatureLevel() -> ERHIFeatureLevel
-	{
-		return GDynamicRHI && GDynamicRHI->RHIGetCapabilities() ? GDynamicRHI->RHIGetCapabilities()->FeatureLevel : ERHIFeatureLevel::SM5;
-	}
+
 	auto DMaterialInterface::GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create) const
 		-> std::shared_ptr<FMaterialResource>
 	{
-		return GetCompilationResource({Level, Quality, PreparationBackend()}, Create);
+		return GetCompilationResource({Level, Quality, GetMaterialShaderBackend()}, Create);
 	}
 
 	auto DMaterialInterface::GetCompilationResource(const FMaterialCompilationConfiguration& Key, bool Create) const
@@ -68,7 +67,13 @@ namespace Durin
 	}
 
 	auto DMaterialInterface::GetRenderingConfiguration() -> FMaterialCompilationConfiguration
-	{ return {PreparationFeatureLevel(), GetMaterialQualityLevel(), PreparationBackend()}; }
+	{
+		FMaterialCompilationConfiguration Config;
+		Config.Backend = GetMaterialShaderBackend();
+		Config.Quality = GetMaterialQualityLevel();
+		if (GDynamicRHI) Config.FeatureLevel = GDynamicRHI->RHIGetCapabilities()->FeatureLevel;
+		return Config;
+	}
 
 	auto FMaterial::GetCompileStatus() const -> FMaterialCompileStatus
 	{
@@ -187,7 +192,7 @@ namespace Durin
 			RetireProgram(Context);
 			return false;
 		};
-		if (Configuration.FeatureLevel > PreparationFeatureLevel())
+		if (Configuration.FeatureLevel > DMaterialInterface::GetRenderingConfiguration().FeatureLevel)
 			return FailPreparation("Material feature level exceeds RHI capability.");
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
 		{
@@ -286,7 +291,7 @@ namespace Durin
 		CheckGameThread();
 		if (IsTemplateObject() || !bAcceptingMaterialProxyPublications
 			|| !IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
-		auto& Entry = ConfiguredRenderProxies[{Level, Quality, PreparationBackend()}];
+		auto& Entry = ConfiguredRenderProxies[{Level, Quality, GetMaterialShaderBackend()}];
 		if (!Entry.Proxy) Entry.Proxy = MakeRefCount<FMaterialRenderProxy>();
 		if (IsRenderingThreadRunning())
 		{
@@ -320,7 +325,7 @@ namespace Durin
 		}
 		for (auto& [Key, Entry] : ConfiguredRenderProxies)
 		{
-			if (Key.Backend == PreparationBackend() && IsRenderingThreadRunning())
+			if (Key.Backend == GetMaterialShaderBackend() && IsRenderingThreadRunning())
 			{
 				SubmitMaterialProxyUpdates(*Entry.Proxy, GetMaterialResource(Key.FeatureLevel, Key.Quality),
 					Entry.bInitialized ? Flags : EMaterialRenderDirtyFlags::AllRenderState, ChangedParameters, Updates);
