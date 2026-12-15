@@ -180,7 +180,7 @@ There is no public rejection enum or `expected` acquisition protocol.
 Identities expose Pending/Ready/Failed/Canceled, immutable layout metadata, and
 type-specific nullable `GetRHIPipeline()` results. `Wait()` returns the observed
 domain state: Pending means the caller cannot safely wait; the other states are
-terminal. Replay waits, typed native accessors, and
+terminal. Dispatch prerequisites, typed native accessors, and
 `FPipelineCompilation` belong to the Backend implementation seam. Public state
 objects hide compilation storage behind an incomplete type.
 `GetStateObservation()` returns read-only outcome metadata without atomic storage,
@@ -237,8 +237,9 @@ compatibility. Shader preparation itself is not made asynchronous by this helper
 Recorded command lists retain typed cache identities and their internal creation
 dependencies. Pending identities expose immutable layout metadata, never
 unfinished native handles.
-Inline and threaded replay wait at the acquisition command. Earlier commands
-execute in stream order, including inside an open pass. A required PSO that
+[RHI dispatch](../RHI/RHICommandExecution.md#submission-and-completion)
+gates the dependent immediate segment or finite list on publication. Earlier
+immediate commands can execute inside an open pass. A required PSO that
 cannot supply its native pipeline is fatal. Optional precompile requests can
 still be canceled when the cache closes.
 Neither creator work nor its dependencies may depend on replay. Compute stage

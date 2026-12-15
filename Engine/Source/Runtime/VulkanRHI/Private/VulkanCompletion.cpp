@@ -55,10 +55,10 @@ namespace Durin::VulkanRHI
 		FSubmission Submission;
 		Submission.Fence = Fence;
 		Submission.Payloads.assign(Payloads.begin(), Payloads.end());
-		require(Payloads.size() == 1);
-		Submission.SyncPoint = Payloads.front()->GetSyncPoint();
+		// BuildSubmissionOrder validated the full queue prefix before the first native call.
+		Submission.SyncPoint = Payloads.back()->GetSyncPoint();
 		Submission.Token = FRHIGPUSyncPointBackend::GetPoint(Submission.SyncPoint).Value;
-		require(Timeline.CanSubmit(Submission.SyncPoint));
+		require(Timeline.CanSubmit(Payloads.front()->GetSyncPoint()));
 		Submissions.push_back(std::move(Submission));
 	}
 
@@ -67,8 +67,11 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		require(!bFailed && !Submissions.empty() && !Submissions.back().bSubmitted);
 		auto& Submission = Submissions.back();
-		const bool bAccepted = Timeline.MarkSubmitted(Submission.SyncPoint);
-		require(bAccepted);
+		for (auto* Payload : Submission.Payloads)
+		{
+			const bool bAccepted = Timeline.MarkSubmitted(Payload->GetSyncPoint());
+			require(bAccepted);
+		}
 		Submission.bSubmitted = true;
 		LastSubmittedToken = Submission.Token;
 		return Submission.Token;
@@ -107,11 +110,7 @@ namespace Durin::VulkanRHI
 			{
 				break;
 			}
-			// Result processing is part of completion publication, not just recycling.
-			if (!ResolveResults(Submission)) break;
-			const bool bObserved = Timeline.ObserveCompleted(Submission.SyncPoint);
-			require(bObserved);
-			CompletedToken.store(Submission.Token, std::memory_order_release);
+			if (!PublishCompletion(Submission)) break;
 		}
 		ReleaseCompleted();
 	}
@@ -125,8 +124,7 @@ namespace Durin::VulkanRHI
 		{
 			return;
 		}
-		const auto It = std::ranges::find(Submissions, Token,
-			&FSubmission::Token);
+		const auto It = std::ranges::lower_bound(Submissions, Token, {}, &FSubmission::Token);
 		requiref(It != Submissions.end(),
 			"Unknown Vulkan completion token: token={}, completed={}, submitted={}",
 			Token, CompletedToken.load(std::memory_order_acquire), LastSubmittedToken.load());
@@ -139,7 +137,7 @@ namespace Durin::VulkanRHI
 		const auto WaitDuration = std::chrono::steady_clock::now() - WaitStart;
 		GVulkanMemoryBaselineTracker.RecordFrameFenceWait(
 			std::chrono::duration_cast<std::chrono::nanoseconds>(WaitDuration).count());
-		ObserveThrough(Token);
+		ObserveThrough(It->Token);
 		ReleaseCompleted();
 	}
 
@@ -166,7 +164,7 @@ namespace Durin::VulkanRHI
 			case ERHIGPUSubmissionState::Submitted: break;
 			}
 			const auto Token = FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value;
-			const auto It = std::ranges::find(Submissions, Token, &FSubmission::Token);
+			const auto It = std::ranges::lower_bound(Submissions, Token, {}, &FSubmission::Token);
 			require(It != Submissions.end() && It->bSubmitted);
 			const auto Start = std::chrono::steady_clock::now();
 			const bool bComplete = [&] {
@@ -176,7 +174,7 @@ namespace Durin::VulkanRHI
 			GVulkanMemoryBaselineTracker.RecordFrameFenceWait(std::chrono::duration_cast<std::chrono::nanoseconds>(
 				std::chrono::steady_clock::now() - Start).count());
 			if (!bComplete) return ERHIGPUWaitResult::Timeout;
-			ObserveThrough(Token);
+			ObserveThrough(It->Token);
 			ReleaseCompleted();
 			return SyncPoint.IsComplete() ? ERHIGPUWaitResult::Complete : ERHIGPUWaitResult::Timeout;
 		}
@@ -231,10 +229,7 @@ namespace Durin::VulkanRHI
 			requiref(Device.GetFenceManager().IsFenceSignaled(Submission.Fence),
 				"Vulkan queue completion was not contiguous at token {}.",
 				Submission.Token);
-			if (!ResolveResults(Submission)) break;
-			const bool bObserved = Timeline.ObserveCompleted(Submission.SyncPoint);
-			require(bObserved);
-			CompletedToken.store(Submission.Token, std::memory_order_release);
+			if (!PublishCompletion(Submission)) break;
 		}
 	}
 
@@ -251,12 +246,19 @@ namespace Durin::VulkanRHI
 				}
 	}
 
-	auto FVulkanCompletionTracker::ResolveResults(FSubmission& Submission) -> bool
+	auto FVulkanCompletionTracker::PublishCompletion(FSubmission& Submission) -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.ResolveResults");
 		for (auto* Payload : Submission.Payloads)
 			if (!Payload->TimingQueries.empty()
 				&& !Device.GetGPUTimingManager().ResolveCompleted(Payload->TimingQueries)) return false;
+		// The fence covers the group. Publish every reservation in order after resolving results.
+		for (auto* Payload : Submission.Payloads)
+		{
+			const bool bObserved = Timeline.ObserveCompleted(Payload->GetSyncPoint());
+			require(bObserved);
+		}
+		CompletedToken.store(Submission.Token, std::memory_order_release);
 		return true;
 	}
 

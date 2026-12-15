@@ -425,9 +425,17 @@ For regular renderer passes, use the overloads in `Renderers/ComputePass.h` and
 and a group count, then binds the pass parameters and dispatches. The fullscreen
 overload takes the fullscreen geometry, a prepared shader and pipeline object, and
 the output rectangle. The caller uses the source rectangle to prepare sampling
-parameters. The optional `BeforeDraw` callback runs inside the RDG raster pass,
-before binding shader parameters and drawing. Returning `false` skips parameter
-binding and drawing. RDG still applies the attachment load and clear actions.
+parameters. The prepared fullscreen helper captures strong geometry buffer
+references on the render thread and records with `FRHICommandList&`. A callback
+requiring live render-thread state, a timing interval spanning passes or final
+GTAO allocator telemetry uses `FRHICommandListImmediate&`.
+
+Within one prepared recording wave and submission, RDG can emit consecutive
+owned raster prologues before queuing their lists in declaration order. A
+producer in the group, an alias handoff or a transition touching any earlier
+declared resource ends the group. This conservative check includes read-only
+layout changes. Each list owns its static bindings and raster boundaries.
+Immediate work, GPU queue handoffs and releases retain their order.
 
 These Renderer helpers use their selected shaders to clear unused graph bindings
 before registering the pass. The fullscreen helper uses graph-owned raster

@@ -73,7 +73,10 @@ namespace Durin::VulkanRHI
 		std::vector<FVulkanPayload*> Views;
 		for (const auto& Payload : Payloads) Views.push_back(Payload.get());
 		const auto Order = BuildSubmissionOrder(Views);
-		for (size_t Index : Order) SubmitNative(std::move(Payloads[Index]));
+		std::vector<std::unique_ptr<FVulkanPayload>> Ordered;
+		Ordered.reserve(Order.size());
+		for (size_t Index : Order) Ordered.push_back(std::move(Payloads[Index]));
+		SubmitNative(Ordered);
 	}
 
 	auto FVulkanSubmissionCoordinator::BuildSubmissionOrder(const std::vector<FVulkanPayload*>& Payloads)
@@ -184,25 +187,39 @@ namespace Durin::VulkanRHI
 			Batch.push_back(std::move(*It));
 		}
 		std::erase_if(PendingPayloads, [](const auto& Payload) { return !Payload; });
-		for (auto& Payload : Batch) SubmitNative(std::move(Payload));
+		SubmitNative(Batch);
 		return true;
 	}
 
-	auto FVulkanSubmissionCoordinator::SubmitNative(std::unique_ptr<FVulkanPayload> Payload) -> void
+	auto FVulkanSubmissionCoordinator::SubmitNative(std::span<std::unique_ptr<FVulkanPayload>> Ordered) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.SubmitNative");
 		CheckRHIExecutionThread();
-		require(Payload && Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(Payload->SyncPoint).Queue) == &Payload->Queue);
-		std::vector<FVulkanPayload*> NativePayloads{Payload.get()};
-		try { Payload->Queue.SubmitPayloads(NativePayloads); }
-		catch (...)
+		std::vector<FVulkanPayload*> Native;
+		Native.reserve(Ordered.size());
+		while (!Ordered.empty())
 		{
-			// An ambiguous native failure transfers ownership into quarantine.
-			if (NativePayloads.empty()) Payload.release();
-			throw;
+			auto& Queue = Ordered.front()->Queue;
+			Native.clear();
+			// Never extend an earlier fence across a new wait. Each payload keeps its own signals.
+			for (const auto& Payload : Ordered)
+			{
+				if (&Payload->Queue != &Queue || (!Native.empty()
+					&& (!Payload->CompletionWaits.empty() || !Payload->WaitSemaphores.empty()))) break;
+				Native.push_back(Payload.get());
+			}
+			const auto Group = Ordered.first(Native.size());
+			try { Queue.SubmitPayloads(Native); }
+			catch (...)
+			{
+				// An ambiguous native failure transfers the whole group into quarantine.
+				if (Native.empty()) for (auto& Payload : Group) Payload.release();
+				throw;
+			}
+			for (auto& Payload : Group) Payload.release();
+			for (auto* Payload : Native) Device.GetGPUTimingManager().MarkSubmitted(Payload->TimingQueries);
+			Ordered = Ordered.subspan(Group.size());
 		}
-		auto* Submitted = Payload.release(); // The queue completion tracker now owns it.
-		Device.GetGPUTimingManager().MarkSubmitted(Submitted->TimingQueries);
 	}
 
 	auto FVulkanSubmissionCoordinator::EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef
@@ -213,6 +230,12 @@ namespace Durin::VulkanRHI
 		const auto SyncPoint = Payload->GetSyncPoint();
 		PendingPayloads.push_back(std::move(Payload));
 		return SyncPoint;
+	}
+
+	auto FVulkanSubmissionCoordinator::EnqueueTranslation(FVulkanPlatformCommandBatch& Batch) -> void
+	{
+		CheckRHIExecutionThread();
+		for (auto& Payload : Batch.Payloads) PendingPayloads.push_back(std::move(Payload));
 	}
 
 	auto FVulkanSubmissionCoordinator::DiscardPending() -> void

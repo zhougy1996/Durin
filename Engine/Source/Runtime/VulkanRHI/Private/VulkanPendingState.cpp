@@ -415,8 +415,8 @@ namespace Durin::VulkanRHI
 			ArgumentBuffer, Offset);
 	}
 
-	FVulkanPendingGraphicsState::FVulkanPendingGraphicsState(FVulkanDevice& InDevice, bool bInSecondary)
-		: Device(InDevice), bSecondary(bInSecondary)
+	FVulkanPendingGraphicsState::FVulkanPendingGraphicsState(FVulkanDevice& InDevice, bool bInIndependent)
+		: Device(InDevice), bIndependent(bInIndependent)
 	{
 		const char* Validation = std::getenv("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION");
 		bFullDescriptorValidation = Validation && std::string_view(Validation) == "on";
@@ -536,15 +536,15 @@ namespace Durin::VulkanRHI
 	auto FVulkanPendingGraphicsState::ResolveUniformBuffers() -> void
 	{
 		check(CurrentDescriptorState);
-		CurrentDescriptorState->ResolveUniformBuffers(bSecondary);
+		CurrentDescriptorState->ResolveUniformBuffers(bIndependent);
 	}
 
 	auto FVulkanPendingGraphicsState::PrepareForDraw(FVulkanCommandListContext& InContext) -> void
 	{
 		check(CurrentPipelineState);
 		check(CurrentDescriptorState);
-		CurrentDescriptorState->UniformBindings.PrepareForUse(InContext, ERHIPipeline::Graphics, bSecondary);
-		const uint64 Generation = bSecondary ? 0 : Device.GetGlobalDescriptorPool().GetGeneration();
+		CurrentDescriptorState->UniformBindings.PrepareForUse(InContext, ERHIPipeline::Graphics, bIndependent);
+		const uint64 Generation = bIndependent ? 0 : Device.GetGlobalDescriptorPool().GetGeneration();
 		if (DescriptorPoolGeneration != Generation)
 		{
 			ClearDescriptorSetCache();
@@ -558,7 +558,7 @@ namespace Durin::VulkanRHI
 		FVulkanGraphicsPipelineDescriptorState::FDescriptorSetsForDraw DescriptorSetsForDraw = CurrentDescriptorState->GetOrCreateDescriptorSetsForDraw(Device, *CurrentPipelineState);
 		if (DescriptorSetsForDraw.DescriptorSets && !DescriptorSetsForDraw.DescriptorSets->empty())
 		{
-			if (!bSecondary) InContext.RetainAllocation(Device.GetGlobalDescriptorPool().GetAllocationOwner());
+			if (!bIndependent) InContext.RetainAllocation(Device.GetGlobalDescriptorPool().GetAllocationOwner());
 			CmdBuffer->BindDescriptorSets(
 				vk::PipelineBindPoint::eGraphics,
 				CurrentPipelineState->GetPipelineLayout(),
@@ -570,7 +570,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanPendingGraphicsState::ExchangeDescriptorCache(FVulkanPendingGraphicsState& Other) -> void
 	{
-		require(!bSecondary && !Other.bSecondary && &Device == &Other.Device);
+		require(!bIndependent && !Other.bIndependent && &Device == &Other.Device);
 		DescriptorSetCache.swap(Other.DescriptorSetCache);
 		DescriptorSetCacheIndex.swap(Other.DescriptorSetCacheIndex);
 		std::swap(DescriptorPoolGeneration, Other.DescriptorPoolGeneration);
@@ -777,13 +777,26 @@ namespace Durin::VulkanRHI
 	auto FVulkanPendingGraphicsState::AllocateDescriptorSet(vk::DescriptorSetLayout Layout,
 		const FVulkanDescriptorRequirements& Requirements) -> vk::DescriptorSet
 	{
-		if (!bSecondary)
+		if (!bIndependent)
 			return Device.GetGlobalDescriptorPool().AllocateDescriptorSets(std::span(&Layout, 1), Requirements).front();
-		// Each secondary exclusively owns these pools until the parent payload retires.
-		auto It = std::ranges::find_if(ChildDescriptorPools, [&](const auto& Pool) { return Pool->CanAllocate(Requirements); });
-		auto& Pool = It == ChildDescriptorPools.end()
-			? ChildDescriptorPools.emplace_back(std::make_unique<FVulkanDescriptorPool>(&Device, Requirements.ScaleToSetCapacity(8)))
-			: *It;
+		// Each independent encoder uses private pools retained through GPU completion.
+		// Match UE's typed pool growth, in sets per private pool.
+		constexpr uint32 InitialCapacity = 32;
+		constexpr uint32 MaxCapacity = 128;
+		uint32 Capacity = InitialCapacity;
+		for (const auto& Pool : LocalDescriptorPools)
+		{
+			if (Pool->CanAllocate(Requirements))
+				return Pool->AllocateSets(std::span(&Layout, 1), Requirements).front();
+			// Grow only when the previous pool filled up with compatible sets.
+			if (Pool->GetAllocatedSets() == Pool->GetMaxSets()
+				&& std::ranges::all_of(Requirements.DescriptorCounts, [&](const auto& Entry) {
+					return Pool->GetDescriptorCapacity(Entry.first) / Pool->GetMaxSets() >= Entry.second;
+				}))
+				Capacity = std::max(Capacity, std::min(MaxCapacity, Pool->GetMaxSets() * 2));
+		}
+		auto& Pool = LocalDescriptorPools.emplace_back(
+			std::make_unique<FVulkanDescriptorPool>(&Device, Requirements.ScaleToSetCapacity(Capacity)));
 		return Pool->AllocateSets(std::span(&Layout, 1), Requirements).front();
 	}
 

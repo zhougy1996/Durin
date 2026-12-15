@@ -84,6 +84,10 @@ namespace Durin::VulkanRHI
 		StateTracker.Apply({ERHITextureAspect::Color, 0, 1, 0, 1}, Access);
 		if (Viewport->AcquiredSemaphore != nullptr)
 		{
+			// The acquire lambda retires after translation. Its semaphore belongs to
+			// the viewport, and the selected back buffer can change before completion.
+			using FAcquireOwners = std::pair<TRefCountPtr<FVulkanViewport>, TRefCountPtr<FVulkanBackBuffer>>;
+			Context.RetainAllocation(std::make_shared<FAcquireOwners>(Viewport, this));
 			Context.AddWaitSemaphore(vk::PipelineStageFlagBits::eColorAttachmentOutput, Viewport->AcquiredSemaphore);
 		}
 		return true;

@@ -30,13 +30,14 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::CheckRecordingThread() const -> void
 	{
-		if (Pool->GetLevel() == vk::CommandBufferLevel::eSecondary) require(IsExecutingRHICommands());
+		if (bIndependentPrimary || Pool->GetLevel() == vk::CommandBufferLevel::eSecondary) require(IsExecutingRHICommands());
 		else CheckRHIExecutionThread();
 	}
 
-	auto FVulkanCommandBuffer::Begin(const vk::CommandBufferInheritanceInfo* Inheritance) -> void
+	auto FVulkanCommandBuffer::Begin(const vk::CommandBufferInheritanceInfo* Inheritance, bool bIndependent) -> void
 	{
 		CheckRHIExecutionThread();
+		bIndependentPrimary = bIndependent;
 		check(State == EState::ReadyForBegin);
 		vk::CommandBufferBeginInfo BeginInfo;
 		if (Inheritance)
@@ -213,7 +214,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::BeginRenderPass(FVulkanRenderPass* InRenderPass, FVulkanFramebuffer* InFramebuffer, std::span<const vk::ClearValue> InClearValues, FName DebugName, vk::SubpassContents Contents) -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		check(State == EState::IsInsideBegin);
 		Device.GetRHI().GetDebugUtils().InsertNameLabel(Handle, DebugName);
 		vk::RenderPassBeginInfo BeginInfo;
@@ -231,7 +232,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::EndRenderPass() -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		check(State == EState::IsInsideRenderPass);
 		Handle.endRenderPass();
 		State = EState::IsInsideBegin;
@@ -239,7 +240,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::BeginDiagnosticRegion(std::string_view Name) -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
 		if (Device.GetRHI().GetDebugUtils().BeginLabel(Handle, Name))
 			++DiagnosticRegionDepth;
@@ -247,7 +248,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::EndDiagnosticRegion() -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
 		if (DiagnosticRegionDepth == 0) return;
 		Device.GetRHI().GetDebugUtils().EndLabel(Handle);

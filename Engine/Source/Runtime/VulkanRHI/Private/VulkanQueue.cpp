@@ -145,7 +145,6 @@ namespace Durin::VulkanRHI
 			return Device->GetFenceManager().AllocateFence(false);
 		}();
 		auto& Tracker = GetCompletionTracker();
-		check(Payloads.size() == 1);
 		try
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.PrepareSubmission");

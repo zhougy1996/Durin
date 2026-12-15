@@ -32,6 +32,8 @@ namespace Durin::VulkanRHI
 	class FVulkanTexture;
 	class FVulkanGPUTimingQuery;
 	class FVulkanQueueTransfer;
+	class FVulkanRenderPass;
+	class FVulkanFramebuffer;
 
 	// Translates backend-neutral command-list operations into Vulkan command recording.
 	class FVulkanCommandListContext : public IRHICommandContext
@@ -41,7 +43,10 @@ namespace Durin::VulkanRHI
 
 		~FVulkanCommandListContext() override;
 		auto RHIAcquirePrimaryContext() -> std::unique_ptr<IRHICommandContext> override;
-		auto RHIFinishPrimaryTranslation() -> void override;
+		auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool override;
+		auto RHIAcquireIndependentPrimary(const FRHIRenderPassInfo* Pass) -> std::unique_ptr<IRHICommandContext> override;
+		auto RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
+		auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override;
 		auto RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext* override;
 		auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override;
 		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override;
@@ -173,7 +178,8 @@ namespace Durin::VulkanRHI
 		auto AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
 	protected:
-		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue, vk::CommandBufferLevel Level);
+		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue,
+			vk::CommandBufferLevel Level, bool bIndependent = false);
 		auto BeginRenderPass(const FRHIRenderPassInfo& Info, FName Name, FVulkanParallelRenderPassState* Parallel) -> void;
 		auto RestoreCommandBufferState(FVulkanCommandBuffer& Commands, FVulkanPayload& Payload) -> void;
 		auto CheckRecordingThread() const -> void;
@@ -201,6 +207,9 @@ namespace Durin::VulkanRHI
 		auto ResolveTranslationQueue(FRHIQueueId Id) -> FVulkanCommandListContext*;
 
 		FVulkanCommandBufferPool* Pool; // Exclusively borrowed from Queue.
+		bool bIndependentPrimary = false;
+		FVulkanRenderPass* PreparedPass = nullptr;
+		FVulkanFramebuffer* PreparedFramebuffer = nullptr;
 
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;

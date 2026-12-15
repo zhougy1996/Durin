@@ -1237,6 +1237,49 @@ namespace Durin
 
 	} // namespace
 
+	TEST_F(FRDGTests, OwnedRasterProloguesStayBehindExplicitDependencies)
+	{
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		class FContext final : public FBarrierRecordingContext
+		{
+		public:
+			uint32 Transitions = 0;
+			std::vector<uint32> AtBegin;
+			auto RHITransitionTextures(std::span<const FRHITextureTransition> Entries) -> void override
+			{
+				Transitions += static_cast<uint32>(Entries.size());
+				FBarrierRecordingContext::RHITransitionTextures(Entries);
+			}
+			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override { AtBegin.push_back(Transitions); }
+			auto RHIEndRenderPass() -> void override {}
+		};
+		for (bool bDependency : {false, true})
+		{
+			FContext Backend;
+			FRHICommandListExecutor Executor(Backend);
+			FRDGBuilder Builder;
+			auto Add = [&](const char* Name) {
+				auto Physical = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(Name, 16, 16,
+					EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
+				auto Target = Builder.RegisterExternalTexture(Physical, Name, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+				auto Parameters = Builder.AllocParameters<FRenderTargetBindingSlots>();
+				Parameters->Output[0] = FRDGColorAttachmentBinding{Target, WholeColor(),
+					ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
+				return Builder.AddRasterPass(Name, Parameters, [](FRHICommandList& Commands) {
+					EXPECT_TRUE(Commands.IsInsideRenderPass());
+				});
+			};
+			const auto First = Add("First");
+			const auto Second = Add("Second");
+			if (bDependency) Builder.AddPassDependency(First, Second);
+			Builder.Execute(Executor.GetImmediateCommandList());
+			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			EXPECT_EQ(Backend.AtBegin, (std::vector<uint32>{bDependency ? 1u : 2u, 2u}));
+		}
+	}
+
 	TEST_F(FRDGTests, GraphRasterOwnsBoundariesAndMergesOnlyCompatibleAttachments)
 	{
 		class FContext final : public FBarrierRecordingContext

@@ -560,9 +560,13 @@ namespace Durin::VulkanRHI
 				// Submitting a new context recording drains its sealed predecessor too.
 				auto& Coordinator = Device.GetSubmissionCoordinator();
 				const auto Last = Coordinator.EnqueueContext(Context);
+				const auto Pending = Tracker.GetPendingSubmissionCount();
 				Coordinator.SubmitPendingContexts();
+				bPassed &= Tracker.GetPendingSubmissionCount() == Pending + 1;
 				bPassed &= FRHIGPUSyncPointBackend::GetPoint(Last).Value > FRHIGPUSyncPointBackend::GetPoint(Queued).Value;
-				bPassed &= Tracker.WaitForSyncPoint(Last, 1'000'000'000) == ERHIGPUWaitResult::Complete;
+				// Waiting on the first reservation must find the shared fence and retire both.
+				bPassed &= Tracker.WaitForSyncPoint(Queued, 1'000'000'000) == ERHIGPUWaitResult::Complete;
+				bPassed &= Last.IsComplete();
 				Result.bQueuedStorageRetired = bPassed && Observer.expired()
 					&& Queued.GetState() == ERHIGPUSubmissionState::Complete;
 			}

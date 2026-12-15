@@ -103,6 +103,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Render graph compilation order, dependency kinds, barrier batches, submission batching, or queue policy | [Render graph execution](Runtime/Rendering/Pipeline/RenderGraphExecution.md) |
 | Render graph validation, capture contents, structural budgets, or compile timing | [Render graph diagnostics](Runtime/Rendering/Pipeline/RenderGraphDiagnostics.md) |
 | RHI public API stability, experimental headers, backend-only interfaces, deprecation, or compatibility | [RHI public API stability](Runtime/Rendering/RHI/RHIPublicAPIStability.md) |
+| RHI command recording, replay lifetime, or parallel translation evolution | [RHI command recording and translation roadmap](Roadmaps/RHICommandRecordingAndTranslation.md) |
 | Production frame preparation, feature ordering, transient allocation, or output transactions | [Renderer frame preparation](Runtime/Rendering/Pipeline/RendererFramePreparation.md) |
 | Rendering statistics overlay, diagnostics panel, or sampled graph inspection UI | [Viewport rendering diagnostics](Editor/Architecture/LevelEditing/ViewportRenderingDiagnostics.md) |
 | GBuffer encoding, reconstruction, diagnostics, memory, or lifecycle | [Minimal GBuffer contract](Runtime/Rendering/Pipeline/GBuffer.md) |

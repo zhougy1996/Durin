@@ -119,7 +119,7 @@ render-local tasks while joining recorders. For a complete mesh pass the set ins
 then joins recording and merges observations in that same order. Prepared
 scene data may be borrowed until the call returns. RHI inspects all published
 children before choosing native parallel translation. Actual recorded commands,
-including canonical shader bindings and cold pipeline waits, determine whether
+including canonical shader bindings and cold pipeline validation, determine whether
 the whole pass qualifies. Serial replay and native child submission both consume
 the original child order. Inside an already open pass, the set joins all children
 before insertion and discards the group if any child failed to finish.
@@ -131,7 +131,7 @@ policy before tasks launch. Auto uses up to eight recorders, bounded by the
 scheduler's worker count, with UE's 64-command default target grain; parallel
 permits smaller ranges, while a singleton remains serial.
 
-`FRHICommandBatch` is the RHI module's private immutable transfer boundary.
+`FBatch` holds a sealed command stream or the task that publishes it.
 Renderer-facing code never receives or submits one directly. Queueing a
 finished regular list seals any earlier immediate segment, inserts the regular
 batch at that point, and lets later immediate recording continue in a new
@@ -153,13 +153,32 @@ all record before executor replay.
 
 Each recorded command owns the data needed after its caller returns. Raw byte
 payloads, attachment values, parameter arrays, and upload rows are copied into
-command storage. The executor retains this storage through replay and ordered
-events. `RHISetReplayStorageOwner` additionally gives GPU contexts an owning
-storage lease before replay begins. Vulkan attaches that lease to every
-payload touched by the group, including intermediate upload/readback
-submissions and work recorded without `SubmitToGPU`. Clearing the active
-replay owner does not clear pending or in-flight payload leases. CPU-only
-contexts need no GPU retention.
+command storage. Replay saves the next link before calling `ExecuteAndDestruct`.
+Each typed record destroys its payload before the next command executes.
+If execution throws, storage still owns the failing record and the unexecuted
+suffix. Discard destroys all remaining records without executing them.
+After each batch translates and publishes late counts, the executor releases
+its recording handle and linear blocks. This can happen before the next
+segment is ready. A lambda capture guarantees CPU replay lifetime only.
+A lambda that emits native work
+must arrange backend retention for every dependency of that work.
+
+Before replay, `RHISetReplayStorageOwner` gives GPU contexts an opaque lease
+on a resource set. The translator populates it before each native use.
+It holds references to buffers, textures, views, shaders, native pipeline
+wrappers, attachment owners, transitions, transfers, viewports and timing
+reservations. Command nodes, parameter arrays, compile requests, lambdas and
+recording tasks stay outside this set. Each parallel child translation has
+a separate writer and lease. The complete pass uses one command to begin,
+join and finish translation. It counts once in addition to child commands.
+
+Every touched backend payload retains its lease, including intermediate
+upload/readback submissions and work recorded without `SubmitToGPU`.
+All serial segments in the group share the set, so the last retaining
+payload bounds resource release. Backends copy borrowed spans while encoding
+and independently own staging allocations, mapped ranges and readback requests.
+Clearing active context leases leaves pending and in-flight leases intact.
+CPU-only contexts need no GPU retention.
 
 Backend pending shader bindings also retain their resource views independently
 of command storage. A partial parameter update preserves unchanged bindings.
@@ -172,7 +191,7 @@ Explicit GPU submission replay resolves `RHIGetQueueContext` from the default
 context. Pipeline and non-pipeline commands use that selected context until
 the matching end restores the default context. Pipeline switches change the
 command domain without changing the selected physical queue. Each newly
-selected context receives the group's storage owner before its first command;
+selected context receives the group's resource lease before its first command;
 normal completion and exception unwinding detach active owners from every
 touched context. Their retained GPU leases remain independent. Single-context
 backends keep the default resolver and validate their supported queue at begin.
@@ -212,12 +231,62 @@ RHI owner available for independent named tasks. Inline execution waits for each
 publication at the corresponding dispatch boundary. The fence covers the whole
 group, including its trailing frame and submission events.
 
-Vulkan translates each nonempty finite list on an executor-owned primary context
-on the replay thread. It seals earlier work on the target queue, and acquires
-another primary only if the translation touches another physical queue. The
-finite list establishes its draw bindings. Serial primary contexts reuse the
-queue's graphics descriptor snapshots, preserve outstanding readbacks and hand
-sealed payloads to the submission coordinator before returning the context lease.
+Ordinary lists and render-pass children use `FTranslationExecutor`. It splits
+input at unresolved publication gates and processes the resulting ranges in
+order. A nested pass waits on the RHI local queue only, so a ready child may
+start before a later recorder finishes without admitting a later submission.
+Serial children replay on the parent. Independent children share a context
+until the next list would exceed the command budget. Zero combines all
+children and a negative budget starts one chain per child. Chain tasks run
+in order and finalize into slots assigned at dispatch. The parent joins all
+chains before consuming slots in input order. Dispatch or translation failure
+joins outstanding tasks and closes the pass without executing any results.
+
+A ready finite list can dispatch on its own when the scheduler has at least
+two workers and the backend accepts it. Adjacent independent lists can run
+concurrently, up to one list per available worker. Cached graphics pipeline
+bindings retain the compilation request and resolve the native object during
+replay. Publication and required validation still precede use.
+
+Threaded dispatch gates the following serial range or final submit on the
+close tasks of the preceding translation wave. The RHI thread can service
+independent named work during this gap. The continuation enqueues results
+in order and retires the corresponding CPU storage before immediate replay.
+It shares the original admission, resource leases and completion serial.
+Inline execution joins locally. A worker dispatch alone does not imply two
+lists overlapped.
+
+Vulkan accepts buffer copies and single graphics passes with independently
+replayable bindings and unchanged tracked attachment access. Within an open
+GPU submission only a stable graphics pass on the graphics queue qualifies.
+Waits stay on the owner's earlier payload and the signal follows the ordered
+primary on that same queue. External attachments, queue operations, explicit
+barriers, diagnostic and timing scopes, readbacks, lambdas and unsupported
+bindings stay serial. Unsupported backends retain owner replay.
+The parent pipeline is restored only when fallback replay changes it.
+An isolated list leaves no synthetic restore command in the next segment.
+[RDG](../Pipeline/RenderGraph.md) can queue adjacent owned raster lists
+after a common prologue. Barriers stay on the owner and translation still
+joins before the next serial segment. Worker participation alone does not
+prove overlapping replay.
+
+The owner seals earlier queue work and reserves sync points, command pools,
+render passes, framebuffers and uniform ranges before launching workers.
+Each worker records one primary with its own bindings, descriptor pools and
+resource lease. Full compatible private descriptor pools grow from 32 to 64
+and then 128 sets. Successful results retain native descriptor pools
+through GPU completion. All chains join before ordered enqueue or following serial
+work. A translation failure discards the group's results on the owner.
+The translation probe can force serial execution or observe entry to each
+ordinary chain. Install and clear the probe only with replay drained.
+
+Serial Vulkan primaries reuse the queue's graphics descriptor snapshots,
+preserve outstanding readbacks and acquire another primary only for work
+that touches another physical queue. Each finite list establishes its bindings.
+`RHIFinalizePrimaryTranslation` returns a sealed `IRHIPlatformCommandBatch`
+or null for empty work. The owner calls `RHIEnqueuePrimaryTranslation` in
+input order before returning the context lease. Enqueue adds pending work to
+the coordinator without submitting it to the GPU.
 The immediate stream resumes with its own binding state. The executor schedules
 ordinary lists and handles explicit submits. During replay Vulkan may also
 submit pending native work to make a readback available or reclaim upload
@@ -229,7 +298,8 @@ Ready normal-priority RHI tasks enter the same main FIFO as replay callbacks.
 High-priority tasks may run ahead of queued submissions. A serial covers
 accepted submissions through that serial. A CPU task waiting on an external
 prerequisite can become ready after a later submission completes. Named waits
-on the owner can claim CPU tasks. Only the outer consumer loop executes replay.
+on the owner can claim CPU tasks. Only the outer consumer loop advances
+ordered replay. Independent workers operate on assigned contexts.
 
 RHI queue admission is independent of frame pacing. Entry count, batch count
 and owned payload bytes are tracked for peak diagnostics. Producers outside
@@ -237,26 +307,40 @@ the game frame loop can accumulate queued work and retained payloads.
 Vulkan's two-slot GPU pacing operates independently. Admission is explicit
 `Stopped -> Running -> Draining -> Stopped`. Once stopped, a thread object
 cannot start again. A new RHI lifecycle creates a fresh thread and serial space.
-Submitting after admission closes reports a fatal lifecycle error. The RHI thread is the sole runtime owner of command-context
-replay, Vulkan command-pool/buffer mutation, graphics and present queue
-submission, frame state, and ordered backend deletion.
+Submitting after admission closes reports a fatal lifecycle error. The RHI
+thread owns immediate replay, Vulkan command-pool assignment, graphics and
+present queue submission, frame state and ordered backend deletion. Workers
+record and seal exclusively assigned command buffers before the owner
+reclaims their contexts.
 
-Required graphics and compute acquisition promotes pending compilation to Highest
-priority and records a wait at that position in the command stream. Ready PSOs
-need no wait command. Inline and threaded replay execute preceding commands,
-including commands inside an open GPU submission or render pass, before waiting
-on the shared compilation outcome. Required compilation failure is fatal.
-The FIFO consumer retains the serial and command storage until replay
-finishes. Later submissions and the current submission's trailing events remain
-ordered behind the wait.
+Required graphics and compute acquisition and direct cached binds promote
+pending compilation to Highest priority. Consumers share a lazy publication
+event. Ready PSOs need no event. The compiler publishes the outcome before
+signaling, including failure and cancellation. Replay validates the terminal
+outcome in order, even for an acquisition without a bind. A failed or canceled
+required compilation is fatal.
+
+An immediate list seals its preceding commands before a pending dependency.
+This prefix can replay inside an open GPU submission or render pass. The next
+segment resumes on the same context without a GPU flush. An independent finite
+list gates translation as a unit before acquiring its primary context. A late
+recorder publishes its prerequisites with its result. Ordinary render-pass
+children contribute prerequisites at the group insertion point. Restricted
+independent children retain their individual early translation path.
+
+Threaded dispatch defers FIFO insertion of the dependent suffix, leaving the
+RHI thread available for independent named tasks. Inline dispatch resolves
+each dependency before entering replay. A Core worker cannot synchronously
+wait for pending dispatch work. All segments share one serial and GPU resource
+set. Later submissions, trailing events and fence completion remain ordered.
 
 Ordered events execute in this sequence:
 
-1. replay every batch;
+1. replay each batch, destroying each CPU command as it completes;
 2. optionally submit backend commands;
 3. optionally end the frame and, only after successful backend `RHIEndFrame`,
    advance the executor-owned `FrameNumber` once;
-4. release the executor's command-storage ownership, preserving backend leases;
+4. release the executor's GPU resource lease, preserving backend leases;
 5. optionally drain deferred RHI deletion;
 6. publish the completed serial.
 
@@ -500,7 +584,7 @@ relative to recorded commands without adding a device-wide wait.
 
 Vulkan reserves a queue token while recording and publishes it only after
 successful submission. CPU replay completion can release command-list storage,
-but backend command-storage leases, submitted payloads, command buffers, fences, native dependencies, transfer
+but backend resource leases, submitted payloads, command buffers, fences, native dependencies, transfer
 ranges, uniform pages, and descriptor pools remain retained until their exact
 token completes. See [Vulkan memory and GPU completion](VulkanMemoryAndGPUCompletion.md).
 

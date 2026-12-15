@@ -130,7 +130,7 @@ namespace Durin::VulkanRHI
 	class FVulkanPendingGraphicsState
 	{
 	public:
-		explicit FVulkanPendingGraphicsState(FVulkanDevice& InDevice, bool bInSecondary = false);
+		explicit FVulkanPendingGraphicsState(FVulkanDevice& InDevice, bool bInIndependent = false);
 
 		~FVulkanPendingGraphicsState() { Reset(); }
 
@@ -148,6 +148,14 @@ namespace Durin::VulkanRHI
 		auto SetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void;
 
 		auto PrepareForDraw(FVulkanCommandListContext& InContext) -> void;
+
+		// Independent primaries release their CPU binding cache at the join.
+		// Only the native descriptor pools follow the sealed payload.
+		auto TakeDescriptorPools() -> std::shared_ptr<void>
+		{
+			if (LocalDescriptorPools.empty()) return {};
+			return std::make_shared<decltype(LocalDescriptorPools)>(std::move(LocalDescriptorPools));
+		}
 
 		auto ClearDescriptorSetCache() -> void;
 
@@ -180,8 +188,8 @@ namespace Durin::VulkanRHI
 		auto VerifyDescriptorCacheOccupancy() const -> void;
 
 		FVulkanDevice& Device;
-		bool bSecondary;
-		std::vector<std::unique_ptr<FVulkanDescriptorPool>> ChildDescriptorPools;
+		bool bIndependent;
+		std::vector<std::unique_ptr<FVulkanDescriptorPool>> LocalDescriptorPools;
 		auto AllocateDescriptorSet(vk::DescriptorSetLayout Layout, const FVulkanDescriptorRequirements& Requirements) -> vk::DescriptorSet;
 		FVulkanDescriptorWriteScratch DescriptorWriteScratch;
 

@@ -36,14 +36,25 @@ namespace Durin
 	public:
 		virtual ~IRHICommandContext() = default;
 		// Acquire on the replay owner. A backend with a single encoder may return null to
-		// continue serial translation on this context. Finish seals work without GPU submission.
+		// continue serial translation on this context. Finalize seals only this chain.
+		// The owner enqueues nonempty results in input order without submitting to the GPU.
 		virtual auto RHIAcquirePrimaryContext() -> std::unique_ptr<IRHICommandContext> { return {}; }
-		virtual auto RHIFinishPrimaryTranslation() -> void { require(false); }
+		// Called on the owner before any worker starts. Null Pass denotes buffer copies.
+		// Isolated contexts must never borrow mutable parent state or submit work.
+		virtual auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool { return false; }
+		virtual auto RHIAcquireIndependentPrimary(const FRHIRenderPassInfo* Pass) -> std::unique_ptr<IRHICommandContext>
+		{
+			require(false);
+			return {};
+		}
+		virtual auto RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch> { require(false); return {}; }
+		virtual auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch>) -> void { require(false); }
 		// Resolve a physical queue for an explicit submission. Single-context
 		// backends validate the requested queue in RHIBeginGPUSubmission.
 		virtual auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* { return this; }
-		// GPU backends retain this owner in every payload touched during replay,
-		// including intermediate submissions. CPU-only contexts need no retention.
+		// GPU backends retain this opaque resource set in every touched payload,
+		// including intermediate submissions. Command storage retires separately.
+		// Copy borrowed spans during translation. CPU-only contexts need no lease.
 		virtual auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void {}
 		// Explicit execution batches may coalesce on one physical queue. Waits are
 		// GPU ordering requirements, never CPU waits inserted between callbacks.

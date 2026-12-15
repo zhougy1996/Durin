@@ -67,11 +67,16 @@ namespace Durin
 			auto Peer = Owner.RequestCompute(Initializer, "same compilation");
 			EXPECT_EQ(Request, Peer);
 			EXPECT_EQ(Request.GetStateObservation(), Peer.GetStateObservation());
+			const auto Gate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Request);
+			EXPECT_FALSE(Gate.IsCompleted());
+			EXPECT_EQ(Gate.GetTaskId(), FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Peer).GetTaskId());
 			auto Waiting = std::async(std::launch::async, [&] {
 				return Peer.Wait();
 			});
 			Release.set_value();
 			EXPECT_EQ(Waiting.get(), Expected);
+			EXPECT_TRUE(Gate.Wait(5.0));
+			EXPECT_FALSE(FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Peer).IsValid());
 			EXPECT_EQ(FRHIPipelineStateCacheBackend::GetComputePipeline(Peer) != nullptr,
 				Expected == ERHIPipelineState::Ready);
 			// Joining after publication must return the same result immediately.
@@ -683,6 +688,8 @@ namespace Durin
 			EXPECT_EQ(EnteredFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 			Initializer.PipelineLayout.PushConstantRanges.push_back({EShaderStageFlags::Compute, 0, 4});
 			auto Queued = Owner.RequestCompute(Initializer, "never started");
+			const auto QueuedGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Queued);
+			const auto ActiveGate = FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(Request);
 			auto QueuedWait = std::async(std::launch::async, [&] {
 				return Queued.Wait();
 			});
@@ -696,8 +703,11 @@ namespace Durin
 			// Queued work can settle immediately; the active compile must retire first.
 			EXPECT_EQ(Queued.GetState(), ERHIPipelineState::Canceled);
 			EXPECT_EQ(Queued.Wait(), ERHIPipelineState::Canceled);
+			EXPECT_TRUE(QueuedGate.Wait(5.0));
+			EXPECT_FALSE(ActiveGate.IsCompleted());
 			Release.set_value();
 			Owner.Shutdown();
+			EXPECT_TRUE(ActiveGate.IsCompleted());
 			ConcurrentStop.get();
 			EXPECT_EQ(QueuedWait.get(), ERHIPipelineState::Canceled);
 			EXPECT_TRUE(Exited.load());

@@ -70,18 +70,24 @@ namespace Durin
 			const auto Next = QueueClosed.load() ? ERHIPipelineState::Canceled
 				: Native ? ERHIPipelineState::Ready : ERHIPipelineState::Failed;
 			if (Next == ERHIPipelineState::Ready) Pipeline = std::move(Native);
-			Outcome->store(Next, std::memory_order_release);
-			Lock.unlock();
-			Outcome->notify_all();
+			Complete(Next, Lock);
 		}
 		auto Cancel() -> void
 		{
 			std::unique_lock Lock(Mutex);
 			if (Outcome->load() != ERHIPipelineState::Pending) return;
-			Outcome->store(ERHIPipelineState::Canceled, std::memory_order_release);
+			Complete(ERHIPipelineState::Canceled, Lock);
+		}
+		auto Complete(ERHIPipelineState Result, std::unique_lock<std::mutex>& Lock) -> void
+		{
+			Outcome->store(Result, std::memory_order_release);
+			auto Event = std::move(Publication);
 			Lock.unlock();
 			Outcome->notify_all();
+			// Inline dispatch continuations can access the published native pipeline.
+			if (Event.IsValid()) Private::FTaskRuntimeAccess::TriggerTaskEvent(Event);
 		}
+		Tasks::FTask Publication;
 		const std::shared_ptr<const FKey> Identity;
 		std::shared_ptr<std::atomic<ERHIPipelineState>> Outcome = std::make_shared<std::atomic<ERHIPipelineState>>(ERHIPipelineState::Pending);
 		std::atomic<EPSOPrecachePriority> Priority = EPSOPrecachePriority::Medium;
@@ -132,18 +138,14 @@ namespace Durin
 	}
 	auto FPipelineCompilation::GetPriority() const -> EPSOPrecachePriority
 	{ return State ? State->Priority.load() : EPSOPrecachePriority::NotSet; }
-	auto FRHIPipelineStateCacheBackend::WaitForRequiredPipeline(const FPipelineCompilation& Request) -> void
+	auto FRHIPipelineStateCacheBackend::GetDispatchPrerequisite(const FPipelineCompilation& Request) -> Tasks::FTask
 	{
-		auto State = Request.GetState();
-		if (State == ERHIPipelineState::Pending)
-		{
-			if (GInPipelineCreator || IsInWorkerThread())
-				RHITerminateOnFailure("RHI replay", "DependencyWaitUnsupported");
-			DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.PipelineWait");
-			State = Request.WaitForPublication();
-		}
-		if (State != ERHIPipelineState::Ready)
-			RHITerminateOnFailure("PSO", "Required pipeline compilation failed");
+		auto& State = *Request.State;
+		std::lock_guard Lock(State.Mutex);
+		if (Request.GetState() != ERHIPipelineState::Pending) return {};
+		if (!State.Publication.IsValid())
+			State.Publication = Private::FTaskRuntimeAccess::CreateTaskEvent("RHI.PipelinePublication");
+		return State.Publication;
 	}
 
 	auto FPipelineCompilation::CanWait() const -> bool

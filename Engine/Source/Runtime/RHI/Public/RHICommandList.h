@@ -40,6 +40,8 @@ namespace Durin
 		void (*Report)(FName Name, size_t Children, size_t NativeContexts, uint64 Draws, double Microseconds) = nullptr;
 		// Target RHI commands per job. Zero combines all compatible lists, negative splits every list.
 		int32 MaxCommandsPerTranslate = DefaultMaxCommandsPerTranslate;
+		// Optional concurrency probe, called inside each isolated primary translation.
+		std::function<void(size_t)> OnPrimary = {};
 	};
 	RHI_API auto SetRenderPassTranslationProbe(const FRHIRenderPassTranslationProbe* Probe) -> void;
 
@@ -94,7 +96,8 @@ namespace Durin
 		auto operator=(const FRHICommandListBase&) -> FRHICommandListBase& = delete;
 
 		// Stores an owned callable in the command arena. Captures must own every
-		// value they need when the callable eventually replays. Callers must report
+		// value they need when the callable eventually replays. Native work must
+		// retain its own GPU dependencies beyond that CPU batch. Callers must report
 		// heap storage exclusively owned by the capture so queue byte limits remain
 		// accurate; retained external resource objects are not payload bytes.
 		template<typename CallableType>
@@ -111,21 +114,13 @@ namespace Durin
 		{
 			using FStoredCallable = std::remove_cvref_t<CallableType>;
 			static_assert(std::is_invocable_r_v<void, FStoredCallable&>);
-			static_assert(alignof(FStoredCallable) <= alignof(std::max_align_t));
-
-			const FCommandAllocation Allocation = AllocateCommand(
-				sizeof(FStoredCallable),
-				alignof(FStoredCallable),
-				[](void* Payload, FRHICommandReplayContext&) {
-					std::invoke(*static_cast<FStoredCallable*>(Payload));
-				},
-				[](void* Payload) {
-					std::destroy_at(static_cast<FStoredCallable*>(Payload));
-				});
-			std::construct_at(
-				static_cast<FStoredCallable*>(Allocation.Payload),
-				std::forward<CallableType>(Callable));
-			CommitCommand(Allocation.Node, OwnedPayloadBytes);
+			struct FLambdaCommand
+			{
+				FStoredCallable Function;
+				auto Execute(FRHICommandReplayContext&) -> void { std::invoke(Function); }
+			};
+			auto* Node = ConstructCommand<FLambdaCommand>(ECommandAccess::Serial, std::forward<CallableType>(Callable));
+			CommitCommand(*Node, sizeof(FStoredCallable), OwnedPayloadBytes);
 		}
 
 		RHI_API auto IsRecording() const -> bool;
@@ -247,61 +242,68 @@ namespace Durin
 			MovedFrom
 		};
 
-		struct FCommandAllocation
+		friend class FRHICommandStorage;
+
+		struct FRHICommandBase
 		{
-			void* Node = nullptr;
-			void* Payload = nullptr;
+			FRHICommandBase* Next = nullptr;
+			virtual auto ExecuteAndDestruct(FRHICommandReplayContext& Context) -> void = 0;
+			virtual ~FRHICommandBase() = default;
+		};
+		static_assert(sizeof(FRHICommandBase) == 2 * sizeof(void*));
+
+		template<typename CommandType>
+		struct TRHICommand final : FRHICommandBase
+		{
+			template<typename... ArgumentTypes>
+			explicit TRHICommand(ArgumentTypes&&... Arguments)
+				: Payload(std::forward<ArgumentTypes>(Arguments)...) {}
+
+			auto ExecuteAndDestruct(FRHICommandReplayContext& Context) -> void override
+			{
+				Payload.Execute(Context);
+				std::destroy_at(this);
+			}
+
+			CommandType Payload;
 		};
 
-		using FCommandFunction = void (*)(void*, FRHICommandReplayContext&);
-		using FCommandDestroyFunction = void (*)(void*);
+		enum class ECommandAccess : uint8 { Serial, Graphics, Primary, Copy };
+		RHI_API auto AllocateCommand(size_t Size, size_t Alignment, ECommandAccess Access) -> void*;
+		RHI_API auto CommitCommand(FRHICommandBase& Command, size_t PayloadSize, size_t OwnedPayloadBytes) -> void;
 
-		RHI_API auto AllocateCommand(
-			size_t PayloadSize,
-			size_t PayloadAlignment,
-			FCommandFunction Execute,
-			FCommandDestroyFunction Destroy, bool bIndependentGraphics = false) -> FCommandAllocation;
-		template<typename CommandType, bool bIndependentGraphics = false, typename... ArgumentTypes>
+		template<typename CommandType, typename... ArgumentTypes>
+		auto ConstructCommand(ECommandAccess Access, ArgumentTypes&&... Arguments) -> TRHICommand<CommandType>*
+		{
+			using FRecord = TRHICommand<CommandType>;
+			static_assert(alignof(FRecord) <= alignof(std::max_align_t));
+			void* Memory = AllocateCommand(sizeof(FRecord), alignof(FRecord), Access);
+			return std::construct_at(static_cast<FRecord*>(Memory), std::forward<ArgumentTypes>(Arguments)...);
+		}
+
+		template<typename CommandType, ECommandAccess Access = ECommandAccess::Serial, typename... ArgumentTypes>
 		auto RecordCommand(ArgumentTypes&&... Arguments) -> CommandType*
 		{
-			static_assert(alignof(CommandType) <= alignof(std::max_align_t));
-			const FCommandAllocation Allocation = AllocateCommand(
-				sizeof(CommandType),
-				alignof(CommandType),
-				[](void* Payload, FRHICommandReplayContext& ReplayContext) {
-					static_cast<CommandType*>(Payload)->Execute(ReplayContext);
-				},
-				[](void* Payload) {
-					std::destroy_at(static_cast<CommandType*>(Payload));
-				}, bIndependentGraphics);
-			std::construct_at(
-				static_cast<CommandType*>(Allocation.Payload),
-				std::forward<ArgumentTypes>(Arguments)...);
-			const auto* Command = static_cast<const CommandType*>(Allocation.Payload);
+			auto* Node = ConstructCommand<CommandType>(Access, std::forward<ArgumentTypes>(Arguments)...);
 			size_t OwnedPayloadBytes = 0;
-			if constexpr (requires(const CommandType& RecordedCommand) {
-				RecordedCommand.GetOwnedPayloadBytes();
-			})
-			{
-				OwnedPayloadBytes = static_cast<size_t>(
-					Command->GetOwnedPayloadBytes());
-			}
-			CommitCommand(Allocation.Node, OwnedPayloadBytes);
-			return static_cast<CommandType*>(Allocation.Payload);
+			if constexpr (requires(const CommandType& Command) { Command.GetOwnedPayloadBytes(); })
+				OwnedPayloadBytes = Node->Payload.GetOwnedPayloadBytes();
+			CommitCommand(*Node, sizeof(CommandType), OwnedPayloadBytes);
+			return &Node->Payload;
 		}
 		// Only for commands whose replay reads immutable inputs and writes to its assigned context.
 		template<typename CommandType, typename... ArgumentTypes>
 		auto RecordIndependentGraphicsCommand(ArgumentTypes&&... Arguments) -> void
 		{
-			RecordCommand<CommandType, true>(std::forward<ArgumentTypes>(Arguments)...);
+			RecordCommand<CommandType, ECommandAccess::Graphics>(std::forward<ArgumentTypes>(Arguments)...);
 		}
-		RHI_API auto CommitCommand(void* Node, size_t OwnedPayloadBytes) -> void;
 		static auto RecordInvalidDiagnosticRegion() -> void;
 		friend auto PipelineStateCache::GetAndOrCreateGraphicsPipelineState(FRHICommandListBase&,
 			const FGraphicsPipelineStateInitializer&, FName) -> FGraphicsPipelineStateRef;
 		friend auto PipelineStateCache::GetAndOrCreateComputePipelineState(FRHICommandListBase&,
 			const FComputePipelineStateInitializer&, FName) -> FComputePipelineStateRef;
-		auto RecordPipelineWait(const std::shared_ptr<FPipelineState>& Pipeline) -> void;
+		auto RequirePipeline(const std::shared_ptr<FPipelineState>& Pipeline) -> void;
+		auto AddDispatchPrerequisite(Tasks::FTask Task) -> void;
 		auto DetachStorage() -> std::unique_ptr<FRHICommandStorage>;
 		auto IsFinished() const -> bool;
 		auto MarkAdmitted() -> void;
@@ -563,6 +565,7 @@ namespace Durin
 		FRHICommandListImmediate CommandListImmediate;
 
 		friend class FRHICommandListFence;
+		friend class FRHICommandListBase;
 		friend class FRHICommandListImmediate;
 		friend class FRHIGPUBufferReadback;
 	};

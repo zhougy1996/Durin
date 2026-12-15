@@ -59,7 +59,7 @@ namespace Durin::VulkanRHI
 		};
 
 		auto ObserveThrough(FVulkanCompletionToken Token) -> void;
-		auto ResolveResults(FSubmission& Submission) -> bool;
+		auto PublishCompletion(FSubmission& Submission) -> bool;
 		auto ReleaseCompleted() -> void;
 
 		FVulkanDevice& Device;

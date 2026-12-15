@@ -4,7 +4,7 @@ Summary: Define how one declared render graph becomes an ordered, bounded submis
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-09
+Last reviewed: 2026-12-14
 
 ## Compilation and Ordering
 
@@ -238,8 +238,9 @@ resources in compiled order before the next wave, immediate callback, or extract
 The counter must remain alive until recording completes. The caller can read
 the aggregate after execution without retaining per-pass statistics.
 
-Queued command payloads retain their owners independently of
-the graph and release them when replay storage retires.
+Queued command payloads own their CPU inputs independently of the graph until
+batch translation. [GPU resource leases](../RHI/RHICommandExecution.md#ownership-through-replay)
+keep native dependencies alive through payload retirement.
 With a threaded RHI executor and physical queue capabilities, recording dispatches
 the first complete execution batch immediately, then coalesces up to eight
 complete batches per CPU dispatch and dispatches the remainder at graph end.

@@ -64,9 +64,13 @@ The default Vulkan topology has one ordered graphics/present queue; diagnostic
 provisioning can add an independent compute queue. Backend payload creation
 reserves a monotonically increasing completion token; logical signal creation
 during command recording reserves none. Successful `vkQueueSubmit` associates
-the payload with one pooled fence and marks its logical sync points Submitted.
-Polling or an exact
-wait processes required timing results before publishing logical success and
+a consecutive group on one physical queue with one pooled fence. A new
+semaphore or completion wait starts another group. Each payload keeps its
+own submit info, timeline signal and reservation. All reservations in the
+group become Submitted on acceptance and share quarantine on ambiguous
+failure. Waiting for an interior token uses the first fence whose final
+token covers it. Polling or an exact wait processes all timing results in
+that group before publishing each reservation in order and
 advancing a contiguous completed-token watermark; it cannot skip an older
 unsignaled submission. Submission failure publishes no completion and remains
 terminal. Each physical `FVulkanQueue` owns its completion tracker; queue roles
@@ -84,7 +88,7 @@ producer queue. Binary WSI waits/signals remain distinct and use zero values in
 the mixed timeline submit descriptor. Native queue waits do not substitute for
 resource access/layout barriers or exclusive-family ownership transfers.
 
-Submitted payloads, replay-storage leases, command buffers, and fences stay
+Submitted payloads, [GPU resource leases](RHICommandExecution.md#ownership-through-replay), command buffers, and fences stay
 owned by the completion tracker until their sync point retires. Native buffers,
 images, views, samplers,
 pipelines, layouts, framebuffers, descriptor objects, and other deferred

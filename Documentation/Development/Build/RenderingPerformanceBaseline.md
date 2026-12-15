@@ -2,7 +2,7 @@
 
 Summary: Define the reproducible RHI, RDG, and Renderer performance qualification selection, measurement ownership, authority, and comparison rules.
 
-Last reviewed: 2026-10-25
+Last reviewed: 2026-12-15
 
 ## Selection
 
@@ -176,3 +176,6 @@ target inventory or quietly redefine authority.
 - [Render Graph](../../Runtime/Rendering/Pipeline/RenderGraph.md)
 - [2026-09-29 Apple M4 diagnostic receipt](RenderingPerformanceBaselineReceipt20260929.md)
 - [2026-12-02 render graph compile diagnostic receipt](RenderingPerformanceBaselineReceipt20261202.md)
+- [2026-12-15 Vulkan translation diagnostic receipt](RenderingPerformanceBaselineReceipt20261215.md)
+- [2026-12-15 ordinary translation follow-up](RenderingPerformanceBaselineReceipt20261215P7.md)
+- [2026-12-15 independent raster replay](RenderingPerformanceBaselineReceipt20261215P8.md)

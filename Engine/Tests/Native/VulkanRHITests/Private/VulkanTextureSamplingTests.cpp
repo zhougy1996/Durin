@@ -1170,6 +1170,10 @@ namespace Durin
 
 	TEST(FVulkanTextureSamplingTests, PublicCopyMatrixPreservesExactBytesInlineAndThreaded)
 	{
+		const bool bStartScheduler = !IsTaskSchedulerRunning();
+		if (bStartScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{bStartScheduler};
+		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			struct FRHIScope
@@ -1241,11 +1245,27 @@ namespace Durin
 						ERHIAccess::TransferWrite, ERHIAccess::TransferRead},
 					FRHIBufferTransition{SecondBuffer, 0, 64,
 						ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+				// One serial multi-region copy and two isolated primaries write
+				// disjoint ranges between the same two ordered barriers.
 				RHICmdList.CopyBuffer(FirstBuffer, SecondBuffer,
-					std::array{FRHIBufferCopyRegion{0, 0, 32},
-						FRHIBufferCopyRegion{32, 32, 32}});
+					std::array{FRHIBufferCopyRegion{0, 0, 16}, FRHIBufferCopyRegion{16, 16, 16}});
+				std::atomic<uint32> Primaries = 0;
+				FRHIRenderPassTranslationProbe Probe;
+				Probe.OnPrimary = [&](size_t) { ++Primaries; };
+				RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				SetRenderPassTranslationProbe(&Probe);
+				for (uint64 Offset : {32u, 48u})
+				{
+					FRHICommandList Copy;
+					Copy.CopyBuffer(FirstBuffer, SecondBuffer, std::array{FRHIBufferCopyRegion{Offset, Offset, 16}});
+					Copy.FinishRecording();
+					RHICmdList.QueueCommandList(std::move(Copy));
+				}
 				RHICmdList.TransitionBuffers(std::array{FRHIBufferTransition{
 					SecondBuffer, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
+				RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				SetRenderPassTranslationProbe(nullptr);
+				EXPECT_EQ(Primaries.load(), 2u);
 				RHICmdList.TransitionTextures(std::array{FRHITextureTransition{
 					FinalTexture, WholeColor, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				RHICmdList.CopyBufferToTexture(SecondBuffer, FinalTexture, BufferTextureRegion);

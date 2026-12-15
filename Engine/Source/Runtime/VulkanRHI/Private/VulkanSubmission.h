@@ -80,6 +80,7 @@ namespace Durin::VulkanRHI
 	public:
 		explicit FVulkanSubmissionCoordinator(FVulkanDevice& InDevice) : Device(InDevice) {}
 		VULKANRHI_API auto EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef;
+		auto EnqueueTranslation(FVulkanPlatformCommandBatch& Batch) -> void;
 		VULKANRHI_API auto DiscardPending() -> void;
 		VULKANRHI_API auto Submit(std::unique_ptr<FVulkanPayload> Payload) -> FRHIGPUSyncPointRef;
 		VULKANRHI_API auto SubmitBatch(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> void;
@@ -93,7 +94,7 @@ namespace Durin::VulkanRHI
 	private:
 		auto CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
 		auto BuildSubmissionOrder(const std::vector<FVulkanPayload*>& Payloads) -> std::vector<size_t>;
-		auto SubmitNative(std::unique_ptr<FVulkanPayload> Payload) -> void;
+		auto SubmitNative(std::span<std::unique_ptr<FVulkanPayload>> Ordered) -> void;
 		FVulkanDevice& Device;
 		std::vector<std::unique_ptr<FVulkanPayload>> PendingPayloads;
 	};

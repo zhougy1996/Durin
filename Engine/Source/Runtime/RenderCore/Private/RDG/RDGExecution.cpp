@@ -467,6 +467,29 @@ namespace Durin
 					Commands.AliasingBarrier({Physical(State->Execution.Backings[After.AliasSourceId]), Physical(After)});
 			}
 		};
+		// Only move a raster prologue within a prepared wave and a single submission.
+		// Producer edges alone miss layout changes between two readers of the same resource.
+		auto CanSharePrologue = [&](uint32 First, uint32 Next) {
+			const auto& Candidate = Compiled->RuntimePasses[Next];
+			if (!Compiled->Passes[Next].bRaster || !Compiled->Passes[First].bRaster) return false;
+			for (const auto& Edge : Candidate.Declaration.Producers)
+				if (Edge.PassIndex >= Compiled->Passes[First].DeclarationIndex) return false;
+			for (uint32 Id : Candidate.AliasBarrierResources)
+				if (State->Execution.Backings[Id].AliasSourceId != UINT32_MAX) return false;
+
+			const auto& Barriers = Compiled->Passes[Next].Barriers;
+			for (uint32 Prior = First; Prior < Next; ++Prior)
+			{
+				bool bConflict = false;
+				Compiled->RuntimePasses[Prior].Declaration.EnumerateResources([&](uint32 Id, auto, uint32) {
+					auto Matches = [Id](const auto& Transition) { return Transition.ResourceId == Id; };
+					bConflict |= std::ranges::any_of(Barriers.GetTextureTransitions(), Matches)
+						|| std::ranges::any_of(Barriers.GetBufferTransitions(), Matches);
+				});
+				if (bConflict) return false;
+			}
+			return true;
+		};
 		auto RecordOwnedPassCommands = [this](uint32 PassIndex) {
 			FRHICommandList PassCommands;
 			const auto& Pass = Compiled->Passes[PassIndex];
@@ -641,6 +664,30 @@ namespace Durin
 					const auto& Declaration = Compiled->RuntimePasses[Index].Declaration;
 					RecordAliases(CommandList, Index);
 					RecordBarriers(CommandList, Index);
+					if (Index < Wave.End)
+					{
+						uint32 End = Index + 1;
+						while (End < Wave.End && End < Batch.FirstPass + Batch.NumPasses && CanSharePrologue(Index, End))
+						{
+							RecordAliases(CommandList, End);
+							RecordBarriers(CommandList, End);
+							++End;
+						}
+						// Keep a handle for retirement while the executor owns the command list result.
+						for (uint32 List = Index; List < End; ++List)
+						{
+							auto Recording = Wave.Recordings[List - Wave.First];
+							CommandList.QueueAsyncCommandList(std::move(Recording));
+						}
+						Index = End - 1;
+						continue;
+					}
+					if (Declaration.RecordsOwnedList())
+					{
+						CommandList.QueueCommandList(RecordOwnedPassCommands(Index));
+						FinishPass(Index);
+						continue;
+					}
 					if (Declaration.IsSentinel())
 					{
 						// The export has no callback, but its barriers and releases are real.
@@ -659,8 +706,8 @@ namespace Durin
 						FinishPass(Index);
 						continue;
 					}
-					const bool bImmediate = Body.Mode == FRDGPass::EMode::Immediate;
-					if (bImmediate && Pass.bRasterBegin)
+					require(Body.Mode == FRDGPass::EMode::Immediate);
+					if (Pass.bRasterBegin)
 					{
 						BeginRasterPass(CommandList, Index);
 						Raster.bOpen = true;
@@ -668,27 +715,14 @@ namespace Durin
 					{
 						DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PassCallback");
 						DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
-						if (Index < Wave.End)
-						{
-							// Keep a handle for retirement while the executor owns the command list result.
-							auto Recording = Wave.Recordings[Index - Wave.First];
-							CommandList.QueueAsyncCommandList(std::move(Recording));
-						}
-						else if (bImmediate)
-						{
-							Body.Execute(CommandList);
-						}
-						else
-						{
-							CommandList.QueueCommandList(RecordOwnedPassCommands(Index));
-						}
+						Body.Execute(CommandList);
 					}
-					if (bImmediate && Pass.bRasterEnd)
+					if (Pass.bRasterEnd)
 					{
 						CommandList.EndRenderPass();
 						Raster.bOpen = false;
 					}
-					if (Index >= Wave.End) FinishPass(Index);
+					FinishPass(Index);
 				}
 				break;
 			}

@@ -229,19 +229,18 @@ namespace Durin
 			if (!Pipeline) RHITerminateOnFailure(Kind, "Required pipeline could not be acquired");
 			if (Pipeline->GetState() == ERHIPipelineState::Failed)
 				RHITerminateOnFailure(Kind, "Required pipeline compilation failed");
-			if (Pipeline->GetState() == ERHIPipelineState::Pending) Pipeline->BoostPriority(EPSOPrecachePriority::Highest);
 			return Pipeline;
 		}
 		auto GetAndOrCreateGraphicsPipelineState(FRHICommandListBase& CommandList, const FGraphicsPipelineStateInitializer& Initializer, FName Name) -> FGraphicsPipelineStateRef
 		{
 			auto Pipeline = AcquireRequired(Initializer, Name);
-			CommandList.RecordPipelineWait(Pipeline);
+			CommandList.RequirePipeline(Pipeline);
 			return Pipeline;
 		}
 		auto GetAndOrCreateComputePipelineState(FRHICommandListBase& CommandList, const FComputePipelineStateInitializer& Initializer, FName Name) -> FComputePipelineStateRef
 		{
 			auto Pipeline = AcquireRequired(Initializer, Name);
-			CommandList.RecordPipelineWait(Pipeline);
+			CommandList.RequirePipeline(Pipeline);
 			return Pipeline;
 		}
 	}

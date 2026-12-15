@@ -3398,7 +3398,9 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						const int Variant = (Round + Order) % 2;
 						const bool ForceSerial = !bProfileGrouping && Variant == 0;
 						const int32 Budget = bProfileGrouping && Variant == 0 ? -1 : DefaultMaxCommandsPerTranslate;
-						const FRHIRenderPassTranslationProbe Probe{ForceSerial, Report, Budget};
+						std::atomic<size_t> PrimaryLists = 0;
+						const FRHIRenderPassTranslationProbe Probe{ForceSerial, Report, Budget,
+							[&](size_t) { PrimaryLists.fetch_add(1, std::memory_order_relaxed); }};
 						FObservation Frame;
 						Sample.reset();
 						{
@@ -3411,7 +3413,14 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						ASSERT_GE(Sample->Children, 2u);
 						if (!ChildCount) ChildCount = Sample->Children;
 						ASSERT_EQ(Sample->Children, ChildCount);
-						if (bProfileGrouping) ASSERT_EQ(ChildCount, 8u);
+						if (ForceSerial) EXPECT_EQ(PrimaryLists.load(), 0u);
+						if (bProfileGrouping)
+						{
+							ASSERT_EQ(ChildCount, 8u);
+							// Prepared fullscreen passes must contribute ordinary primaries beyond
+							// the two shadow lists. Scheduling overlap is measured separately.
+							if (Round >= Warmups) EXPECT_GT(PrimaryLists.load(), 2u);
+						}
 						if (ForceSerial) ASSERT_EQ(Sample->NativeChildren, 0u);
 						else if (Budget < 0) ASSERT_EQ(Sample->NativeChildren, ChildCount);
 						else { ASSERT_GE(Sample->NativeChildren, 1u); ASSERT_LE(Sample->NativeChildren, ChildCount); }

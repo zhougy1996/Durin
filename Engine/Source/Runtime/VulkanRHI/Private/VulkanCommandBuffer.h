@@ -25,7 +25,7 @@ namespace Durin::VulkanRHI
 
 		VULKANRHI_API ~FVulkanCommandBuffer();
 
-		VULKANRHI_API auto Begin(const vk::CommandBufferInheritanceInfo* Inheritance = nullptr) -> void;
+		VULKANRHI_API auto Begin(const vk::CommandBufferInheritanceInfo* Inheritance = nullptr, bool bIndependent = false) -> void;
 		auto InvalidateCachedState() -> void;
 		auto BindPipeline(vk::PipelineBindPoint BindPoint, vk::Pipeline Pipeline) -> void;
 		auto BindVertexBuffer(uint32 Stream, vk::Buffer Buffer, vk::DeviceSize Offset) -> void;
@@ -79,6 +79,7 @@ namespace Durin::VulkanRHI
 		FVulkanCommandBufferPool* Pool;
 
 		EState State = EState::NotAllocated;
+		bool bIndependentPrimary = false;
 
 		double SubmittedTime = 0.0;
 

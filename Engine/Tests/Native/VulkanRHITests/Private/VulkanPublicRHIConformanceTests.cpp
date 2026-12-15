@@ -2,6 +2,7 @@
 #include "RHITransition.h"
 #include "ShaderCore.h"
 #include "Tasks/TaskScheduler.h"
+#include "Threading/ThreadEvent.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanPipelinePrecacheTestSupport.h"
 #include "VulkanTestSupport.h"
@@ -315,10 +316,9 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Snapshot.PipelineCache.DescriptorValueOccupancy, 4u);
 					EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.Hits, 7u);
 
-					// Freeze three complete command chunks before any pool retirement.
-					// Each must initialize all sparse sets and remain replayable after the
-					// preceding chunk's descriptor allocation lease has retired.
-					std::array<FRHICommandList, 3> Chunks;
+					// The serial control can reuse the parent cache. The independent
+					// primary needs all three snapshots even before pool retirement.
+					std::array<FRHICommandList, 4> Chunks;
 					for (uint32 Index = 0; Index < Chunks.size(); ++Index)
 					{
 						auto& Chunk = Chunks[Index];
@@ -334,11 +334,16 @@ namespace Durin::VulkanRHI
 					}
 					for (uint32 Index = 0; Index < Chunks.size(); ++Index)
 					{
-						if (Index != 0)
+						if (Index > 1)
 							GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 								SubmitAndRetireDescriptorPoolsForTesting();
 								WaitForAllVulkanSubmissionsForTesting();
 							});
+						std::atomic<size_t> Translated = 0;
+						FRHIRenderPassTranslationProbe Probe{.bForceSerial = Index == 0};
+						Probe.OnPrimary = [&](size_t) { ++Translated; };
+						SetRenderPassTranslationProbe(&Probe);
+						struct FClearProbe { ~FClearProbe() { SetRenderPassTranslationProbe(nullptr); } } Clear;
 						Commands.QueueCommandList(std::move(Chunks[Index]));
 						ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 						ASSERT_EQ(Pixels.size(), 256u);
@@ -348,6 +353,7 @@ namespace Durin::VulkanRHI
 						GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 							Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
 						});
+						EXPECT_EQ(Translated.load(), Index == 0 ? 0u : 1u);
 						EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations, 5u + Index * 3u);
 					}
 					// Child A covers the whole target, B only the right half. Reverse their
@@ -395,6 +401,41 @@ namespace Durin::VulkanRHI
 						EXPECT_EQ(Pixels[Right + 1], Reverse ? std::byte{0} : std::byte{255});
 					}
 
+					// Re-establish the final attachment state on the owner after readback.
+					Commands.BeginRenderPass(Pass, "PrimaryPrefix");
+					Commands.EndRenderPass();
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+					FThreadEvent Entered[2];
+					std::thread::id Threads[2];
+					FRHIRenderPassTranslationProbe PrimaryProbe;
+					PrimaryProbe.OnPrimary = [&](size_t Index) {
+						ASSERT_LT(Index, 2u);
+						Threads[Index] = std::this_thread::get_id();
+						Entered[Index].Trigger();
+						EXPECT_TRUE(Entered[1 - Index].WaitFor(5));
+					};
+					SetRenderPassTranslationProbe(&PrimaryProbe);
+					for (auto& Material : {Red, Green})
+					{
+						FRHICommandList List;
+						List.SwitchPipeline(ERHIPipeline::Graphics);
+						List.BeginRenderPass(Pass, "IndependentPrimary");
+						List.SetGraphicsPipelineState(*Pipeline);
+						List.SetViewport(0, 0, 0, 8, 8, 1);
+						List.SetPreparedShaderParameters(Common);
+						List.SetPreparedShaderParameters(Material);
+						List.Draw({.VertexCount = 3});
+						List.EndRenderPass();
+						List.FinishRecording();
+						Commands.QueueCommandList(std::move(List));
+					}
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+					SetRenderPassTranslationProbe(nullptr);
+					EXPECT_NE(Threads[0], Threads[1]);
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+					ASSERT_EQ(Pixels.size(), 256u);
+					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4], std::byte{0});
+					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});
 
 				}
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);

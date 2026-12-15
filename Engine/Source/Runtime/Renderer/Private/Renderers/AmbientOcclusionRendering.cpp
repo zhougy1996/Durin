@@ -376,25 +376,37 @@ namespace Durin
 			Lighting.Resolved = Graph.CreateSRV(Resolved, GTAOColorRange);
 		}
 
-		const auto Timing = std::make_shared<FGTAOTiming>();
+		// A timing interval can span multiple stages and must stay on one list.
+		const bool bTiming = RendererSamples::GroundTruthAmbientOcclusionFeature.Get()
+			|| RendererSamples::GroundTruthAmbientOcclusion.Get()
+			|| RendererSamples::GroundTruthAmbientOcclusionFilter.Get()
+			|| RendererSamples::GroundTruthAmbientOcclusionResolve.Get();
+		const auto Timing = bTiming ? std::make_shared<FGTAOTiming>() : nullptr;
 		auto AddStage = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, const TShaderMapRef<Shader>& Pixel,
 			TRDGParametersRef<typename Shader::FParameters>& Parameters, FRDGTextureRef Output,
 			const FGraphicsPipelineStateInitializer& Pipeline, GTAO::FRectangle Rect) {
 			Parameters->RenderTargets[0] = {Output, GTAOColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = Output->Desc.ClearValue;
-			const auto* Params = &Parameters.Get();
+			const bool bReport = Stage == (bHalf ? EGTAOStage::Resolve : EGTAOStage::Vertical);
+			const FSceneViewRect OutputRect{Rect.X, Rect.Y, Rect.Width, Rect.Height};
+			if (!Timing && !bReport)
+			{
+				const RendererPrivate::TPreparedFullscreenPass<Shader, FGTAOVertexShader> Draw{
+					Vertex, Pixel, Geometry.GetVertexDeclaration_RenderThread(), Pipeline};
+				RendererPrivate::AddFullscreenPass(Graph, Name, Parameters, Geometry, Draw, OutputRect, Options);
+				return;
+			}
 			Graph.AddRasterPass(Name, Parameters,
-				[&Geometry, Timing, Pixel, Pipeline, Params,
-				 Stage, Rect, bHalf, Quality, Width, Height, Debug,
+				[&Geometry, Timing, Pixel, Pipeline, OutputRect,
+				 Stage, bReport, bHalf, Quality, Width, Height, Debug,
 				 &Stats = Inputs.Telemetry.View.AmbientOcclusion, &Allocator = Inputs.Allocator](
-					FRHICommandListImmediate& PassCommands) {
-					Timing->Begin(PassCommands, Stage);
-					RendererPrivate::DrawScreenPass(PassCommands, Geometry, {Rect.X, Rect.Y, Rect.Width, Rect.Height},
-						Pipeline, [&] { SetShaderParameters(PassCommands, Pixel, *Params); });
-
-					Timing->EndStage(PassCommands, Stage, bHalf);
-					if (Stage == (bHalf ? EGTAOStage::Resolve : EGTAOStage::Vertical))
+					FRHICommandListImmediate& PassCommands, const typename Shader::FParameters& Params) {
+					if (Timing) Timing->Begin(PassCommands, Stage);
+					RendererPrivate::DrawScreenPass(PassCommands, Geometry, OutputRect,
+						Pipeline, [&] { SetShaderParameters(PassCommands, Pixel, Params); });
+					if (Timing) Timing->EndStage(PassCommands, Stage, bHalf);
+					if (bReport)
 					{
 						++Stats.GroundTruthAmbientOcclusionAttemptedViews;
 						Stats.GroundTruthAmbientOcclusionRetainedBytes = Allocator.GetObservedRetainedBytes_RenderThread(

@@ -6,7 +6,7 @@ structural candidate rules.
 
 Modules: RHI, VulkanRHI, MetalRHI, ApplicationCore
 
-Last reviewed: 2026-10-18
+Last reviewed: 2026-12-14
 
 ## Public Capability Contract
 
@@ -218,7 +218,7 @@ before draining its pool. Shader/pipeline factories hold RAII candidates and
 publish a complete wrapper or failure; pipeline wrappers retain their RHI shader
 and vertex-declaration dependencies.
 
-A command completion payload independently owns replay storage, RHI resources,
+A command completion payload independently owns [GPU resource leases](RHICommandExecution.md#ownership-through-replay), RHI resources,
 native resources, deferred backing snapshots and readback buffers through actual
 GPU completion. It does not own the command buffer whose handler captures it.
 Handlers capture shared submission state and payloads rather than a raw backend.

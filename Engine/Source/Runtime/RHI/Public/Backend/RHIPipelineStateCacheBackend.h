@@ -4,6 +4,7 @@
 
 #include "PipelineStateCache.h"
 #include "Backend/RHIPipelineCompilation.h"
+#include "Tasks/Task.h"
 
 // Backend implementation seam. Do not include from renderer or feature code.
 namespace Durin
@@ -15,7 +16,7 @@ namespace Durin
 		static auto GetComputePipeline(const FPipelineCompilation& Compilation) -> FComputePipelineStateRHIRef { return Compilation.GetComputePipeline(); }
 		static auto GetGraphicsPipeline(const FPipelineState& Pipeline) -> FGraphicsPipelineStateRHIRef { return Pipeline.Compilation->GetGraphicsPipeline(); }
 		static auto GetComputePipeline(const FPipelineState& Pipeline) -> FComputePipelineStateRHIRef { return Pipeline.Compilation->GetComputePipeline(); }
-		RHI_API static auto WaitForRequiredPipeline(const FPipelineCompilation& Request) -> void;
+		RHI_API static auto GetDispatchPrerequisite(const FPipelineCompilation& Request) -> Tasks::FTask;
 		// Key must describe Initializer and be validated against this device's
 		// capabilities. Cache lifecycle and payload admission still apply.
 		RHI_API static auto GetGraphicsValidated(FRHIPipelineStateCache& Cache,
