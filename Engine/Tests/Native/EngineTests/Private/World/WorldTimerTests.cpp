@@ -275,7 +275,7 @@ TEST_F(FWorldTimerTests, ShutdownFromCallbackStopsForwardDispatch)
 {
 	auto& Timers = World->GetTimerManager();
 	int Calls = 0;
-	Timers.SetTimerForNextTick([&] { World->BeginTearingDown(); });
+	Timers.SetTimerForNextTick([&] { World->CleanupWorld(); });
 	Timers.SetTimerForNextTick([&] { ++Calls; });
 	Tick();
 	EXPECT_FALSE(World->AreSubsystemsInitialized());

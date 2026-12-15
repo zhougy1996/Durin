@@ -5,6 +5,7 @@
 #include "Asset/LoadErrors.h"
 #include "Logging/LogMacros.h"
 #include "Engine/Level.h"
+#include <exception>
 #include "LevelActivation.h"
 #include "Misc/ITransaction.h"
 
@@ -157,9 +158,13 @@ namespace Durin
 		}
 		Actor->DestructionState = EActorDestructionState::Destroying;
 		Actor->UnregisterTickFunction();
-		Actor->OnActorDestroyed();
+		// Possession callbacks may throw even while rolling back a failed spawn.
+		std::exception_ptr Failure;
+		try { Actor->OnActorDestroyed(); }
+		catch (...) { Failure = std::current_exception(); }
 		if (OwningWorld) OwningWorld->OnActorDestroyed(Actor);
-		Actor->RouteEndPlay(EEndPlayReason::Destroyed);
+		try { Actor->RouteEndPlay(EEndPlayReason::Destroyed); }
+		catch (...) { if (!Failure) Failure = std::current_exception(); }
 		const bool bWasPrimaryCamera = PrimaryCameraActor.Get() == Actor;
 		const std::vector<TObjectPtr<DActorComponent>> Components = Actor->GetComponentsSnapshot();
 		for (const TObjectPtr<DActorComponent>& Component : Components)
@@ -186,6 +191,7 @@ namespace Durin
 		}
 		MarkObjectHierarchyAsGarbage(Actor);
 		MarkPackageDirty();
+		if (Failure) std::rethrow_exception(Failure);
 		return true;
 	}
 

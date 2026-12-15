@@ -85,14 +85,14 @@ namespace Durin
 	auto DWorld::SetWorldType(EWorldType InType) -> bool
 	{
 		require(!GIsGameThreadIdInitialized || IsInGameThread());
-		if (bShutdownRequested || Subsystems.IsInitialized()) return false;
+		if (IsShutdownRequested() || Subsystems.IsInitialized()) return false;
 		WorldType = InType;
 		return true;
 	}
 
 	auto DWorld::InitializeSubsystems(DEngine* Host) -> void
 	{
-		requiref(!bShutdownComplete, "World subsystem initialization is one-shot.");
+		requiref(Teardown != ETeardown::Cleaned, "World subsystem initialization is one-shot.");
 		requiref(Operation == EOperation::Idle, "World operation is in progress.");
 		requiref(!Host || !HostEngine.IsValid() || HostEngine.Get() == Host, "World already belongs to another host.");
 		if (!HostEngine.IsValid()) HostEngine = Host ? Host : Cast<DEngine>(GetOuter());
@@ -100,9 +100,13 @@ namespace Durin
 		std::optional<DEngine::FWorldInitializationScope> HostScope;
 		if (auto* Owner = HostEngine.Get()) HostScope.emplace(*Owner, *this);
 		FOperationScope OperationScope(*this, EOperation::Initializing);
-		if (!bShutdownRequested) Subsystems.Initialize();
-		if (!bShutdownRequested)
-			if (auto* Owner = HostEngine.Get()) Owner->RegisterWorldContext(*this);
+		if (!IsShutdownRequested()) Subsystems.Initialize();
+		if (auto* Owner = HostEngine.Get())
+		{
+			// Unpublished Worlds will not be visited by the host's PreExit pass.
+			if (Owner->IsShutdownRequested()) CleanupWorld();
+			else if (!IsShutdownRequested()) Owner->RegisterWorldContext(*this);
+		}
 	}
 
 	auto DWorld::AddReferencedObjects(FReferenceCollector& Collector) -> void
@@ -113,38 +117,45 @@ namespace Durin
 
 	auto DWorld::CanDispatchSubsystems() const -> bool
 	{
-		return !IsPendingKill() && Subsystems.IsInitialized() && !bShutdownRequested
+		return !IsPendingKill() && Subsystems.IsInitialized() && !IsShutdownRequested()
 			&& !PendingEndPlayReason;
-	}
-
-	auto DWorld::FlushLifecycleRequests() -> void
-	{
-		if (Operation != EOperation::Idle) return;
-		if (bShutdownRequested) CleanupWorld();
-		else if (PendingEndPlayReason) EndPlay(*PendingEndPlayReason);
 	}
 
 	auto DWorld::BeginTearingDown() -> void
 	{
 		require(!GIsGameThreadIdInitialized || IsInGameThread());
-		bShutdownRequested = true;
+		if (Teardown == ETeardown::Live) Teardown = ETeardown::Closing;
 	}
 
 	auto DWorld::CleanupWorld() -> void
 	{
-		if (bShutdownComplete) return;
-		requiref(Operation == EOperation::Idle, "CleanupWorld requires an idle World; callbacks must call BeginTearingDown.");
-		BeginTearingDown();
-		FOperationScope OperationScope(*this, EOperation::ShuttingDown);
-		EndPlayInternal(EEndPlayReason::Quit);
-		Timers.Reset();
-		DeactivatePersistentLevelInternal();
-		LevelResidency.reset();
-		PackageWorldResidency.Reset();
-		Subsystems.Deinitialize();
-		RenderScene = nullptr;
-		if (auto* Engine = HostEngine.Get()) Engine->DestroyWorldContext(this);
-		bShutdownComplete = true;
+		require(!GIsGameThreadIdInitialized || IsInGameThread());
+		if (Teardown == ETeardown::Cleaned || Teardown == ETeardown::CleanupPending) return;
+		Teardown = ETeardown::CleanupPending;
+		if (Operation == EOperation::Idle) FinishOperation();
+	}
+
+	auto DWorld::FinishOperation() -> void
+	{
+		// Keep admission closed through callbacks. EndPlay can itself request cleanup.
+		if (PendingEndPlayReason || (Teardown == ETeardown::CleanupPending && PlayState != EWorldPlayState::Stopped))
+		{
+			Operation = EOperation::EndingPlay;
+			EndPlayInternal(EEndPlayReason::Quit);
+		}
+		if (Teardown == ETeardown::CleanupPending)
+		{
+			Operation = EOperation::ShuttingDown;
+			Timers.Reset();
+			DeactivatePersistentLevelInternal();
+			LevelResidency.reset();
+			PackageWorldResidency.Reset();
+			Subsystems.Deinitialize();
+			RenderScene = nullptr;
+			if (auto* Engine = HostEngine.Get()) Engine->DestroyWorldContext(this);
+			Teardown = ETeardown::Cleaned;
+		}
+		Operation = EOperation::Idle;
 	}
 
 	auto DWorld::IsReadyForFinishDestroy() -> bool
@@ -165,7 +176,7 @@ namespace Durin
 
 	auto DWorld::ResolveSpawnLevel(const FActorSpawnParameters& Parameters) const -> DLevel*
 	{
-		if (bShutdownRequested || IsEndingPlay()) return nullptr;
+		if (IsShutdownRequested() || IsEndingPlay()) return nullptr;
 		auto IsActive = [this](DLevel* Level) {
 			return Level && std::ranges::any_of(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; })
 				&& IsValid(Level) && Level->GetWorld() == this;
@@ -230,7 +241,7 @@ namespace Durin
 	auto DWorld::SetCurrentLevel(DLevel* Level) -> bool
 	{
 		CheckGameThread();
-		if (WorldType != EWorldType::Editor || Operation != EOperation::Idle || bShutdownRequested
+		if (WorldType != EWorldType::Editor || Operation != EOperation::Idle || IsShutdownRequested()
 			|| !IsValid(Level) || Level->GetWorld() != this || Level == GetCurrentLevel()) return false;
 		if (std::ranges::find(Levels, Level, &TObjectPtr<DLevel>::Get) == Levels.end()) return false;
 		EditingLevel = Level == GetPersistentLevel() ? nullptr : Level;
@@ -263,7 +274,7 @@ namespace Durin
 		if (Operation != EOperation::Idle || PlayState != EWorldPlayState::Stopped || !CanDispatchSubsystems()) return false;
 		FOperationScope Scope(*this, EOperation::ChangingLevel);
 		DeactivatePersistentLevelInternal();
-		return !bShutdownRequested;
+		return !IsShutdownRequested();
 	}
 
 	auto DWorld::AddLevelMembership(DLevel* Level, DLevel* Before) -> void
@@ -339,20 +350,22 @@ namespace Durin
 			}
 			Work = std::make_unique<FLevelActivation>(*Level, FLevelActivation::EStep::Remove);
 		}
+		// GC can mark the whole graph before EndPlay visits live Actors.
+		const auto Reason = Operation == EOperation::ShuttingDown ? EEndPlayReason::Quit : EEndPlayReason::RemovedFromWorld;
 		while (Work->HasWork())
 		{
 			// On a fault finish cleanup before propagating the first exception.
 			if (!Remaining && !FirstError) return false;
 			if (Remaining) --Remaining;
 			Work->Advance(*Level, [&](AActor& Actor) {
-				Cleanup([&] { Actor.RouteEndPlay(EEndPlayReason::RemovedFromWorld); });
+				Cleanup([&] { Actor.RouteEndPlay(Reason); });
 				if (auto* Controller = Cast<AController>(&Actor)) Cleanup([&] { Controller->UnPossess(); });
 				Actor.UnregisterTickFunction();
 				Timers.ClearAllTimersForObject(&Actor);
 				Work->CaptureComponents(Actor);
 			}, [&](AActor&, DActorComponent& Component) {
 				Timers.ClearAllTimersForObject(&Component);
-				Cleanup([&] { Component.RouteEndPlay(EEndPlayReason::RemovedFromWorld); });
+				Cleanup([&] { Component.RouteEndPlay(Reason); });
 				if (Component.IsRegistered()) Cleanup([&] { Component.UnregisterComponent(); });
 			});
 		}
@@ -420,7 +433,7 @@ namespace Durin
 	auto DWorld::SetRenderScene(FSceneInterface* InRenderScene) -> void
 	{
 		if (RenderScene == InRenderScene) return;
-		if (Operation != EOperation::Idle || bShutdownRequested) return;
+		if (Operation != EOperation::Idle || IsShutdownRequested()) return;
 		// Resume native/script callbacks only after the World operation gate settles.
 		std::vector<std::unique_ptr<FScopedSuspendRerunConstructionScripts>> Suspensions;
 		FOperationScope OperationScope(*this, EOperation::ChangingScene);

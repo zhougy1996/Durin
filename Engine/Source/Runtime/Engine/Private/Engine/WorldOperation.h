@@ -20,8 +20,7 @@ namespace Durin
 		}
 		~FOperationScope()
 		{
-			World.Operation = EOperation::Idle;
-			World.FlushLifecycleRequests();
+			World.FinishOperation();
 		}
 		FOperationScope(const FOperationScope&) = delete;
 		auto operator=(const FOperationScope&) -> FOperationScope& = delete;

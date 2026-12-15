@@ -278,6 +278,36 @@ namespace
 		return GetTestClass<FIntentGameMode, Durin::AGameMode>("Durin::Tests::FIntentGameMode");
 	}
 
+	class FThrowingStartMode final : public Durin::AGameMode
+	{
+	public:
+		using AGameMode::AGameMode;
+		auto ChoosePlayerStart(Durin::DWorld&) const -> Durin::APlayerStart* override
+		{
+			throw std::runtime_error("ChoosePlayerStart fault");
+		}
+	};
+
+	class FThrowingController final : public Durin::APlayerController
+	{
+	public:
+		using APlayerController::APlayerController;
+		auto OnPossessedPawnChanged(Durin::APawn*, Durin::APawn* Pawn) -> void override
+		{
+			throw std::runtime_error(Pawn ? "Possession fault" : "Rollback detach fault");
+		}
+	};
+
+	class FThrowingPossessionMode final : public Durin::AGameMode
+	{
+	public:
+		using AGameMode::AGameMode;
+		auto GetPlayerControllerClass() const -> Durin::DClass* override
+		{
+			return GetTestClass<FThrowingController, Durin::APlayerController>("Durin::Tests::FThrowingController");
+		}
+	};
+
 	class FInvalidPawnGameMode final : public Durin::AGameMode
 	{
 	public:
@@ -770,6 +800,33 @@ TEST(FNativeGameplayBootstrapTests, RollsBackMissingStartAndInvalidSelectedClass
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::MarkObjectHierarchyAsGarbage(ForeignWorld);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FNativeGameplayBootstrapTests, ThrowingBootstrapAndRollbackPreserveTheOriginalErrorAndAllowRetry)
+{
+	using namespace Durin;
+	auto* World = CreateWorld();
+	SpawnPlayerStart(*World, "Start", {0., 0., 0.});
+	const auto Authored = World->GetActors();
+	auto CheckFailure = [&](DClass* Mode, std::string_view Message) {
+		const auto Started = World->BeginPlay({.GameModeClass = Mode});
+		ASSERT_FALSE(Started);
+		EXPECT_EQ(Started.error(), Message);
+		EXPECT_EQ(World->GetActors(), Authored);
+		EXPECT_EQ(World->GetPersistentLevel()->GetActors(), Authored);
+		EXPECT_EQ(World->GetPlayState(), EWorldPlayState::Stopped);
+		EXPECT_EQ(World->GetGameMode(), nullptr);
+		EXPECT_EQ(World->GetLocalPlayerController(), nullptr);
+		EXPECT_EQ(World->GetDefaultPawn(), nullptr);
+	};
+	CheckFailure(GetTestClass<FThrowingStartMode, AGameMode>("Durin::Tests::FThrowingStartMode"), "ChoosePlayerStart fault");
+	CheckFailure(GetTestClass<FThrowingPossessionMode, AGameMode>("Durin::Tests::FThrowingPossessionMode"), "Possession fault");
+	ASSERT_TRUE(World->BeginPlay({.GameModeClass = AGameMode::StaticClass()}));
+	World->EndPlay();
+	EXPECT_EQ(World->GetActors(), Authored);
+	World->CleanupWorld();
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FNativeGameplayBootstrapTests, RestartsPawnAndLeavesControllerUnpossessedOnFailure)
@@ -1360,7 +1417,7 @@ TEST(FNativeGameplayControlTests, InputStopRequestsWaitForWorldOperationCompleti
 		Controller->SetBuildCallback([&] {
 			++Inputs;
 			World->Tick({});
-			if (bShutdown) World->BeginTearingDown();
+			if (bShutdown) World->CleanupWorld();
 			else World->EndPlay();
 			EXPECT_TRUE(World->HasBegunPlay());
 			EXPECT_EQ(World->GetCurrentLevel(), Level);

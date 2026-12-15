@@ -1,5 +1,6 @@
 #include "Rendering/SceneInterface.h"
 #include "Engine/World.h"
+#include "Logging/LogMacros.h"
 #include "WorldOperation.h"
 #include "Tickable.h"
 
@@ -19,6 +20,30 @@ namespace Durin
 {
 	namespace
 	{
+		// Host and GC cleanup must finish even if a gameplay extension throws.
+		template<typename F>
+		void RunExitCallback(AActor& Actor, F Callback)
+		{
+			try { Callback(); }
+			catch (const std::exception& Error) { DURIN_ERROR("World exit callback failed for {}: {}", Actor.GetObjectPath(), Error.what()); }
+			catch (...) { DURIN_ERROR("World exit callback failed for {}.", Actor.GetObjectPath()); }
+		}
+
+		// Own unpublished actors until commit. Moving the session's list here
+		// during normal exit also isolates reverse destruction from callbacks.
+		struct FGameplayActorCleanup
+		{
+			DLevel& Level;
+			std::vector<TObjectPtr<AActor>> Actors;
+
+			~FGameplayActorCleanup()
+			{
+				for (auto It = Actors.rbegin(); It != Actors.rend(); ++It)
+					if (*It && Level.ContainsActor(It->Get()))
+						RunExitCallback(**It, [&] { Level.DestroyActor(It->Get()); });
+			}
+		};
+
 		auto PlayFailure(std::string_view Message) -> std::expected<void, std::string>
 		{
 			DURIN_WARN("Cannot begin World play: {}", Message);
@@ -68,87 +93,52 @@ namespace Durin
 				return PlayFailure("The requested game-mode class is not a constructible AGameMode.");
 
 			DLevel* Level = GetPersistentLevel();
-			std::vector<TObjectPtr<AActor>> CreatedActors;
-			auto Rollback = [&] {
-				for (auto It = CreatedActors.rbegin(); It != CreatedActors.rend(); ++It)
-				{
-					if (*It && Level->ContainsActor(It->Get())) Level->DestroyActor(It->Get());
-				}
-				GameplaySession.reset();
-				PlayState = EWorldPlayState::Stopped;
-			};
-
+			FGameplayActorCleanup Rollback{*Level, {}};
+			Rollback.Actors.reserve(3);
 			auto* GameMode = Cast<AGameMode>(Level->SpawnActor(Request.GameModeClass, "GameMode"));
 			if (!GameMode) return PlayFailure("Could not spawn the requested game mode.");
-			CreatedActors.emplace_back(GameMode);
+			Rollback.Actors.emplace_back(GameMode);
 			DClass* ControllerClass = GameMode->GetPlayerControllerClass();
 			if (!CanConstructObjectOfClass(ControllerClass, APlayerController::StaticClass()))
-			{
-				Rollback();
 				return PlayFailure("The game mode selected an invalid player-controller class.");
-			}
 			DClass* PawnClass = GameMode->GetDefaultPawnClass();
 			if (!CanConstructObjectOfClass(PawnClass, APawn::StaticClass()))
-			{
-				Rollback();
 				return PlayFailure("The game mode selected an invalid default-pawn class.");
-			}
 			APlayerStart* PlayerStart = GameMode->ChoosePlayerStart(*this);
 			if (!PlayerStart || !ContainsActor(PlayerStart))
-			{
-				Rollback();
 				return PlayFailure("The World has no active player start.");
-			}
 
 			auto* Controller = Cast<APlayerController>(Level->SpawnActor(ControllerClass, "LocalPlayerController"));
 			if (!Controller)
-			{
-				Rollback();
 				return PlayFailure("Could not spawn the local player controller.");
-			}
-			CreatedActors.emplace_back(Controller);
+			Rollback.Actors.emplace_back(Controller);
 			auto* Pawn = Cast<APawn>(Level->SpawnActor(PawnClass, "DefaultPawn"));
 			if (!Pawn)
-			{
-				Rollback();
 				return PlayFailure("Could not spawn the default pawn.");
-			}
-			CreatedActors.emplace_back(Pawn);
+			Rollback.Actors.emplace_back(Pawn);
 			if (!Pawn->SetActorTransform(PlayerStart->GetActorTransform()))
-			{
-				Rollback();
 				return PlayFailure("Could not place the default pawn at the selected player start.");
-			}
 			Controller->Possess(Pawn);
 			if (Controller->GetPawn() != Pawn || Pawn->GetController() != Controller)
-			{
-				Rollback();
 				return PlayFailure("Could not possess the default pawn.");
-			}
 			if (Request.ViewTargetOverride)
 			{
 				Controller->SetViewTarget(Request.ViewTargetOverride);
 				if (Controller->GetViewTarget() != Request.ViewTargetOverride)
-				{
-					Rollback();
 					return PlayFailure("Could not apply the requested view target.");
-				}
 			}
+
+			if (!CanDispatchSubsystems())
+				return PlayFailure("Native gameplay bootstrap requested a lifecycle transition.");
 
 			GameplaySession = FNativeGameplaySession{
 				.GameMode = GameMode,
 				.LocalPlayerController = Controller,
 				.DefaultPawn = Pawn,
-				.RuntimeActors = CreatedActors};
+				.RuntimeActors = std::exchange(Rollback.Actors, {})};
 			ExpectedGameMode = GameMode;
 			ExpectedController = Controller;
 			ExpectedPawn = Pawn;
-			// Bootstrap callbacks may close admission before the notification batch starts.
-			if (!CanDispatchSubsystems())
-			{
-				Rollback();
-				return PlayFailure("Native gameplay bootstrap requested a lifecycle transition.");
-			}
 		}
 
 		auto AbortBeginPlay = [this](std::string_view Message) {
@@ -160,7 +150,7 @@ namespace Durin
 		bBeginningSubsystemPlay = true;
 		Subsystems.BeginPlay();
 		bBeginningSubsystemPlay = false;
-		if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::BeginningPlay)
+		if (!CanDispatchSubsystems())
 		{
 			return AbortBeginPlay("Subsystem BeginPlay interrupted play.");
 		}
@@ -169,7 +159,7 @@ namespace Durin
 			if (!Level->Activation) Actors.append_range(Level->GetActors());
 		for (const TObjectPtr<AActor>& Actor : Actors)
 		{
-			if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::BeginningPlay) break;
+			if (!CanDispatchSubsystems()) break;
 			if (Actor
 				&& !Actor->IsPendingKill()
 				&& ContainsActor(Actor.Get())
@@ -179,7 +169,7 @@ namespace Durin
 				Actor->DispatchBeginPlay();
 			}
 		}
-		if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::BeginningPlay)
+		if (!CanDispatchSubsystems())
 		{
 			return AbortBeginPlay("Play was interrupted by a gameplay callback.");
 		}
@@ -211,7 +201,7 @@ namespace Durin
 
 	auto DWorld::Tick(const FWorldTickContext& Context) -> void
 	{
-		if (Operation != EOperation::Idle || bShutdownRequested || !Subsystems.IsInitialized()) return;
+		if (Operation != EOperation::Idle || IsShutdownRequested() || !Subsystems.IsInitialized()) return;
 		const double ScaledDelta = static_cast<double>(Context.DeltaSeconds) * TimeScale;
 		if (!std::isfinite(Context.DeltaSeconds) || Context.DeltaSeconds < 0.0f
 			|| ScaledDelta > std::numeric_limits<float>::max()) return;
@@ -278,7 +268,7 @@ namespace Durin
 
 	auto DWorld::EndPlay(EEndPlayReason Reason) -> void
 	{
-		if (PlayState == EWorldPlayState::EndingPlay) return;
+		if (PlayState == EWorldPlayState::EndingPlay || Operation == EOperation::ShuttingDown) return;
 		if (Operation != EOperation::Idle)
 		{
 			if (!PendingEndPlayReason) PendingEndPlayReason = Reason;
@@ -304,27 +294,22 @@ namespace Durin
 		ClearPendingGameplayIntent();
 		for (auto It = Actors.rbegin(); It != Actors.rend(); ++It)
 		{
-			if (PlayState != EWorldPlayState::EndingPlay) break;
 			if (*It
 				&& !(*It)->IsPendingKill()
 				&& ContainsActor(It->Get())
 				&& !(*It)->IsBeingDestroyed()
 				&& (*It)->HasBegunPlay())
 			{
-				(*It)->RouteEndPlay(Reason);
+				RunExitCallback(**It, [&] { (*It)->RouteEndPlay(Reason); });
 			}
 		}
 		if (GameplaySession && CapturedLevel)
 		{
-			const std::vector<TObjectPtr<AActor>> RuntimeActors = GameplaySession->RuntimeActors;
-			for (auto It = RuntimeActors.rbegin(); It != RuntimeActors.rend(); ++It)
-			{
-				if (*It && CapturedLevel->ContainsActor(It->Get())) CapturedLevel->DestroyActor(It->Get());
-			}
+			FGameplayActorCleanup Cleanup{*CapturedLevel, std::move(GameplaySession->RuntimeActors)};
 		}
 		GameplaySession.reset();
 		Subsystems.EndPlay();
-		if (PlayState == EWorldPlayState::EndingPlay) PlayState = EWorldPlayState::Stopped;
+		PlayState = EWorldPlayState::Stopped;
 	}
 
 	auto DWorld::RestartPlayer(const FPlayerRestartRequest& Request) -> FPlayerRestartResult

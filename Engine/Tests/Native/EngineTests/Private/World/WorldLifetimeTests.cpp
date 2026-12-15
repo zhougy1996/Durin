@@ -1379,8 +1379,9 @@ TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 			EXPECT_EQ(Begins, 0);
 			EXPECT_EQ(Actor.GetLevel()->GetWorld(), Previous);
 			EXPECT_EQ(Host->GetWorld(), Previous);
-			// The irreversible handoff has started.
+			// The irreversible handoff has started. Exit faults must not strand the host.
 			Host->CancelPendingMapChange();
+			throw std::runtime_error("Travel EndPlay fault");
 		};
 		FMapChangeQueryActor::OnBegin = [&](AActor& Actor) {
 			++Begins;

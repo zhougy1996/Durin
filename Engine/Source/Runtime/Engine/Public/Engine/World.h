@@ -125,9 +125,9 @@ namespace Durin
 		// Call after host context/type selection and before attaching a Level. Never creates on lookup.
 		// Explicit host supports package-owned PIE worlds; ordinary worlds infer it from Outer.
 		ENGINE_API auto InitializeSubsystems(DEngine* Host = nullptr) -> void;
-		// Closes admission without cleaning consumers until a World or host operation boundary.
+		// Closes admission. The owner still chooses when to end play and release resources.
 		ENGINE_API auto BeginTearingDown() -> void;
-		// Owner-only cleanup; an active callback must call BeginTearingDown instead.
+		// Idempotent. During a World operation cleanup waits for its outer boundary.
 		ENGINE_API auto CleanupWorld() -> void;
 		auto AreSubsystemsInitialized() const -> bool { return Subsystems.IsInitialized(); }
 		template<typename T> requires std::is_base_of_v<DWorldSubsystem, T>
@@ -169,7 +169,7 @@ namespace Durin
 		auto IsEndingPlay() const -> bool { return PlayState == EWorldPlayState::EndingPlay; }
 		// Includes subsystem BeginPlay, before HasBegunPlay becomes true for Actors.
 		auto GetPlayState() const -> EWorldPlayState { return PlayState; }
-		auto IsShutdownRequested() const -> bool { return bShutdownRequested; }
+		auto IsShutdownRequested() const -> bool { return Teardown != ETeardown::Live; }
 		auto IsPaused() const -> bool { return bPaused; }
 		// Finite nonnegative gameplay multiplier, captured once at Tick entry; zero is not pause.
 		ENGINE_API auto SetTimeScale(float InTimeScale) -> bool;
@@ -296,12 +296,12 @@ namespace Durin
 		enum class EOperation : uint8 { Idle, Initializing, BeginningPlay, Ticking, EndingPlay, ChangingLevel, ShuttingDown, RestartingPlayer, ChangingScene, Streaming };
 		class FOperationScope;
 		EOperation Operation = EOperation::Idle;
-		bool bShutdownRequested = false;
-		bool bShutdownComplete = false;
+		enum class ETeardown : uint8 { Live, Closing, CleanupPending, Cleaned };
+		ETeardown Teardown = ETeardown::Live;
 		std::optional<EEndPlayReason> PendingEndPlayReason;
 		bool bBeginningSubsystemPlay = false;
 		auto CanDispatchSubsystems() const -> bool;
-		auto FlushLifecycleRequests() -> void;
+		auto FinishOperation() -> void;
 		auto BeginPlayInternal(const FWorldPlayRequest& Request) -> std::expected<void, std::string>;
 		auto EndPlayInternal(EEndPlayReason Reason) -> void;
 		auto DeactivatePersistentLevelInternal() -> void;

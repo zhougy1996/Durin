@@ -265,6 +265,140 @@ TEST(FWorldLifecycleMutationTests, DeferredWorldStopPreservesFirstReasonThroughB
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
+TEST(FWorldLifecycleMutationTests, OwnerRetirementKeepsResourcesThroughEndPlay)
+{
+	using namespace Durin;
+	FMutationCallbackScope CallbackScope;
+	auto* World = CreateWorld();
+	auto* Level = World->GetPersistentLevel();
+	auto* Observer = World->SpawnActor<FEndPlayTestActor>();
+	ASSERT_NE(Observer, nullptr);
+	auto History = Observer->History;
+	ASSERT_NE(SpawnMutationActor(World, "EndProbe"), nullptr);
+	ASSERT_TRUE(World->BeginPlay());
+	int Ends = 0;
+	FActorLifecycleMutationTestActor::Callback = [&](auto&, ETestLifecycleEvent Event) {
+		if (Event != ETestLifecycleEvent::EndMutation) return;
+		++Ends;
+		EXPECT_TRUE(World->IsShutdownRequested());
+		EXPECT_TRUE(World->AreSubsystemsInitialized());
+		EXPECT_EQ(Level->GetWorld(), World);
+		EXPECT_EQ(World->GetPlayState(), EWorldPlayState::EndingPlay);
+	};
+	World->BeginTearingDown();
+	EXPECT_TRUE(World->HasBegunPlay());
+	EXPECT_EQ(World->SpawnActor<AActor>(), nullptr);
+	World->EndPlay(EEndPlayReason::LevelTransition);
+	EXPECT_TRUE(World->AreSubsystemsInitialized());
+	EXPECT_EQ(Level->GetWorld(), World);
+	EXPECT_FALSE(World->BeginPlay());
+	World->CleanupWorld();
+	World->CleanupWorld();
+	EXPECT_EQ(Ends, 1);
+	EXPECT_EQ(History->Actor, std::vector{EEndPlayReason::LevelTransition});
+	EXPECT_EQ(History->Component, History->Actor);
+	EXPECT_FALSE(World->AreSubsystemsInitialized());
+	EXPECT_EQ(Level->GetWorld(), nullptr);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldLifecycleMutationTests, ExplicitCleanupDuringEndPlayWaitsForAllActors)
+{
+	using namespace Durin;
+	FMutationCallbackScope CallbackScope;
+	auto* World = CreateWorld();
+	auto* Observer = World->SpawnActor<FEndPlayTestActor>();
+	ASSERT_NE(Observer, nullptr);
+	auto History = Observer->History;
+	ASSERT_NE(SpawnMutationActor(World, "Stopper"), nullptr);
+	ASSERT_TRUE(World->BeginPlay());
+	FActorLifecycleMutationTestActor::Callback = [&](auto&, ETestLifecycleEvent Event) {
+		if (Event != ETestLifecycleEvent::EndMutation) return;
+		World->CleanupWorld();
+		World->CleanupWorld();
+		EXPECT_TRUE(World->IsShutdownRequested());
+		EXPECT_TRUE(World->AreSubsystemsInitialized());
+		EXPECT_TRUE(History->Actor.empty());
+	};
+	World->EndPlay(EEndPlayReason::EndPlayInEditor);
+	EXPECT_EQ(History->Actor, std::vector{EEndPlayReason::EndPlayInEditor});
+	EXPECT_EQ(History->Component, History->Actor);
+	EXPECT_FALSE(World->AreSubsystemsInitialized());
+	EXPECT_FALSE(World->IsPersistentLevelActive());
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldLifecycleMutationTests, EndPlayFaultsDrainSiblingsAndAllowReplay)
+{
+	using namespace Durin;
+	FMutationCallbackScope CallbackScope;
+	auto* World = CreateWorld();
+	auto* Observer = World->SpawnActor<FEndPlayTestActor>();
+	auto* Fault = SpawnMutationActor(World, "Fault");
+	ASSERT_NE(Observer, nullptr);
+	ASSERT_NE(Fault, nullptr);
+	auto* Sibling = AddMutationComponent(Fault, "Sibling");
+	auto* Throwing = AddMutationComponent(Fault, "Throwing");
+	ASSERT_NE(Sibling, nullptr);
+	ASSERT_NE(Throwing, nullptr);
+	int Components = 0;
+	FActorLifecycleMutationTestActor::Callback = [&](auto&, ETestLifecycleEvent Event) {
+		if (Event == ETestLifecycleEvent::EndMutation && !Components)
+			throw std::runtime_error("Actor failed before Super");
+	};
+	FActorLifecycleMutationTestComponent::Callback = [&](auto& Component, ETestLifecycleEvent Event) {
+		if (Event != ETestLifecycleEvent::EndMutation) return;
+		++Components;
+		if (&Component == Throwing) throw std::runtime_error("Component exit fault");
+	};
+	for (int Pass = 1; Pass <= 2; ++Pass)
+	{
+		ASSERT_TRUE(World->BeginPlay());
+		EXPECT_NO_THROW(World->EndPlay());
+		EXPECT_EQ(Components, Pass * 2);
+		EXPECT_EQ(Observer->History->Actor.size(), Pass);
+		EXPECT_EQ(Observer->History->Component, Observer->History->Actor);
+		EXPECT_FALSE(Sibling->HasBegunPlay());
+		EXPECT_FALSE(Throwing->HasBegunPlay());
+		EXPECT_FALSE(Fault->HasBegunPlay());
+		EXPECT_EQ(World->GetPlayState(), EWorldPlayState::Stopped);
+	}
+	World->CleanupWorld();
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldLifecycleMutationTests, DeferredAndGarbageCollectionExitContainEndPlayFaults)
+{
+	using namespace Durin;
+	for (bool Deferred : {true, false})
+	{
+		auto* World = CreateWorld();
+		auto* Fault = World->SpawnActor<FEndPlayTestActor>();
+		ASSERT_NE(Fault, nullptr);
+		auto History = Fault->History;
+		Fault->AfterEndPlay = [] { throw 42; };
+		ASSERT_TRUE(World->BeginPlay());
+		if (Deferred)
+		{
+			World->GetTimerManager().SetTimerForNextTick([&] {
+				World->EndPlay(EEndPlayReason::EndPlayInEditor);
+				World->CleanupWorld();
+				EXPECT_TRUE(World->HasBegunPlay());
+			});
+			EXPECT_NO_THROW(World->Tick({}));
+			EXPECT_FALSE(World->AreSubsystemsInitialized());
+			EXPECT_EQ(World->GetPlayState(), EWorldPlayState::Stopped);
+		}
+		MarkObjectHierarchyAsGarbage(World);
+		EXPECT_NO_THROW(CollectGarbage(EObjectFlags::Standalone));
+		EXPECT_EQ(History->Actor, std::vector{Deferred ? EEndPlayReason::EndPlayInEditor : EEndPlayReason::Quit});
+		EXPECT_EQ(History->Component, History->Actor);
+	}
+}
+
 TEST(FWorldLifecycleMutationTests, MapTravelAndShutdownRouteTheWorldReason)
 {
 	using namespace Durin;

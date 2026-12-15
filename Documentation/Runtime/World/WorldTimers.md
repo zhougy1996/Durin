@@ -95,8 +95,9 @@ and untouched due entries can run on a later admitted frame.
 
 EndPlay and shutdown requests stop further timer
 dispatch after the current callback returns. Recursive World Tick remains
-rejected. Cleanup runs at the existing World operation boundary. Timer callbacks
-request GC; physical collection runs only at a later owner-established safe point.
+rejected. A timer can call `CleanupWorld()` to request release at the World
+operation boundary. `BeginTearingDown()` alone only closes admission. Physical
+collection waits for an owner-established GC safe point.
 
 ## Object Bindings
 

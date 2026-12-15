@@ -1,4 +1,5 @@
 #include "Components/ActorComponent.h"
+#include <exception>
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
 #include "EditorSupportDelegates.h"
@@ -218,11 +219,12 @@ namespace Durin
 		PlayState = EComponentPlayState::EndingPlay;
 		if (auto* Level = GetOwner() ? Cast<DLevel>(GetOwner()->GetOuter()) : nullptr; Level && Level->GetWorld())
 			Level->GetWorld()->GetTimerManager().ClearAllTimersForObject(this);
+		std::exception_ptr Failure;
 		try { EndPlay(Reason); }
-		catch (...) { PlayState = EComponentPlayState::NotBegun; throw; }
-		if (PlayState == EComponentPlayState::EndingPlay) PlayState = EComponentPlayState::NotBegun;
-
+		catch (...) { Failure = std::current_exception(); }
+		PlayState = EComponentPlayState::NotBegun;
 		if (DestructionState == EComponentDestructionState::Requested) DestroyComponent();
+		if (Failure) std::rethrow_exception(Failure);
 	}
 
 	auto DActorComponent::BeginPlay() -> void

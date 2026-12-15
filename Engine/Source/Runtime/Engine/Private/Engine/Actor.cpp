@@ -1,4 +1,5 @@
 #include "Engine/Actor.h"
+#include <exception>
 #include "EditorSupportDelegates.h"
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
@@ -466,6 +467,22 @@ namespace Durin
 			RerunConstructionScripts();
 	}
 
+	namespace
+	{
+		void EndPlayComponents(AActor& Actor, EEndPlayReason Reason, std::exception_ptr& FirstError)
+		{
+			const auto Components = Actor.GetComponentsSnapshot();
+			for (auto It = Components.rbegin(); It != Components.rend(); ++It)
+			{
+				auto* Component = It->Get();
+				if (!Component || Component->IsPendingKill() || Component->GetOwner() != &Actor
+					|| !Component->IsOwnedByActor() || Component->IsBeingDestroyed() || !Component->HasBegunPlay()) continue;
+				try { Component->RouteEndPlay(Reason); }
+				catch (...) { if (!FirstError) FirstError = std::current_exception(); }
+			}
+		}
+	}
+
 	auto AActor::RouteEndPlay(EEndPlayReason Reason) -> void
 	{
 		if (PlayState == EActorPlayState::NotBegun || PlayState == EActorPlayState::EndingPlay) return;
@@ -486,14 +503,21 @@ namespace Durin
 			for (const auto& Component : GetComponentsSnapshot())
 				if (Component) Timers.ClearAllTimersForObject(Component.Get());
 		}
+		std::exception_ptr Failure;
 		try { EndPlay(Reason); }
-		catch (...) { PlayState = EActorPlayState::NotBegun; throw; }
-		if (PlayState == EActorPlayState::EndingPlay) PlayState = EActorPlayState::NotBegun;
+		catch (...)
+		{
+			// A derived callback may fail before Super. Completed components are skipped.
+			Failure = std::current_exception();
+			EndPlayComponents(*this, Reason, Failure);
+		}
+		PlayState = EActorPlayState::NotBegun;
 
 		if (DestructionState == EActorDestructionState::Requested)
 		{
 			if (DLevel* Level = Cast<DLevel>(GetOuter())) Level->DestroyActor(this);
 		}
+		if (Failure) std::rethrow_exception(Failure);
 		if (bNativeConstructionRequested && !bNativeConstructionRunning && !bExecutingConstruction && !IsBeingDestroyed())
 			RerunConstructionScripts();
 	}
@@ -523,19 +547,9 @@ namespace Durin
 
 	auto AActor::EndPlay(EEndPlayReason Reason) -> void
 	{
-		const std::vector<TObjectPtr<DActorComponent>> Components = GetComponentsSnapshot();
-		for (auto It = Components.rbegin(); It != Components.rend(); ++It)
-		{
-			if (*It
-				&& !(*It)->IsPendingKill()
-				&& (*It)->GetOwner() == this
-				&& (*It)->IsOwnedByActor()
-				&& !(*It)->IsBeingDestroyed()
-				&& (*It)->HasBegunPlay())
-			{
-				(*It)->RouteEndPlay(Reason);
-			}
-		}
+		std::exception_ptr Failure;
+		EndPlayComponents(*this, Reason, Failure);
+		if (Failure) std::rethrow_exception(Failure);
 	}
 
 	auto AActor::OnActorDestroyed() -> void

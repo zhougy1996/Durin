@@ -477,7 +477,7 @@ TEST_F(FWorldSubsystemTests, ExcludedServiceIsNotConstructedWhenEligibilityReque
 {
 	FWorldSubsystemRegistration Token({.Type = FSubsystemProbeA::StaticClass()});
 	auto* World = MakeWorld();
-	FSubsystemProbeA::Create = [&](const auto&, DObject*) { World->BeginTearingDown(); return false; };
+	FSubsystemProbeA::Create = [&](const auto&, DObject*) { World->CleanupWorld(); return false; };
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	EXPECT_EQ(FSubsystemProbeA::InstanceConstructions, 0);
 }
@@ -675,7 +675,7 @@ TEST_F(FWorldSubsystemTests, BeginPlayRetirementCompletesBatchBeforeReverseClean
 	FSubsystemProbeA::Callback = [&](FSubsystemProbeA& Object, std::string_view Event) {
 		Events.emplace_back(std::string(Object.GetClass() == FSubsystemProbeA::StaticClass() ? "A." : "B.") + std::string(Event));
 		if (Event == "Begin") {
-			if (Object.GetClass() == FSubsystemProbeA::StaticClass()) World->BeginTearingDown();
+			if (Object.GetClass() == FSubsystemProbeA::StaticClass()) World->CleanupWorld();
 			EXPECT_TRUE(World->IsShutdownRequested());
 			EXPECT_TRUE(World->AreSubsystemsInitialized());
 			EXPECT_NE(World->GetCurrentLevel(), nullptr);
@@ -753,13 +753,13 @@ TEST_F(FWorldSubsystemTests, AttachmentRetirementCompletesBatchAndPairsEveryDeta
 	FSubsystemProbeA::Callback = [&](FSubsystemProbeA& Object, std::string_view Event) {
 		Events.emplace_back(std::string(Object.GetClass() == FSubsystemProbeA::StaticClass() ? "A." : "B.") + std::string(Event));
 		if (Event == "Attach") {
-			if (Object.GetClass() == FSubsystemProbeA::StaticClass()) World->BeginTearingDown();
+			if (Object.GetClass() == FSubsystemProbeA::StaticClass()) World->CleanupWorld();
 			EXPECT_EQ(Level->GetWorld(), World);
 			EXPECT_EQ(World->GetCurrentLevel(), Level);
 		}
 		if (Event == "Detach") {
 			EXPECT_EQ(Level->GetWorld(), World);
-			World->BeginTearingDown();
+			World->CleanupWorld();
 		}
 	};
 	EXPECT_FALSE(World->ActivatePersistentLevel());
@@ -849,7 +849,7 @@ TEST_F(FWorldSubsystemTests, TickRunsAfterTimersAndHonorsTheirRetirementRequests
 	EXPECT_EQ(Events, (std::vector<std::string>{"Timer", "Tick"}));
 	World->GetTimerManager().SetTimerForNextTick([&] {
 		Events.emplace_back("Stop");
-		World->BeginTearingDown();
+		World->CleanupWorld();
 	});
 	World->Tick({});
 	EXPECT_EQ(Events, (std::vector<std::string>{"Timer", "Tick", "Stop"}));
@@ -1143,7 +1143,7 @@ TEST_F(FWorldSubsystemTests, ShutdownDuringInitializeDefersCleanupUntilCallbackR
 	FSubsystemProbeA::Callback = [&](FSubsystemProbeA& Object, std::string_view Event) {
 		if (Event == "Init") {
 			bInsideInitialize = true;
-			Object.GetWorld()->BeginTearingDown();
+			Object.GetWorld()->CleanupWorld();
 			EXPECT_TRUE(Object.GetWorld()->IsShutdownRequested());
 
 			EXPECT_EQ(Cleanup, 0);
@@ -1597,8 +1597,10 @@ TEST_F(FWorldSubsystemTests, EngineRetirementCompletesAdmittedWorldTickBatch)
 	};
 	Host->Tick(0.0f, false);
 	EXPECT_EQ(Ticks, 2);
-	EXPECT_FALSE(World->AreSubsystemsInitialized());
+	EXPECT_TRUE(World->AreSubsystemsInitialized());
+	EXPECT_TRUE(World->IsShutdownRequested());
 	Host->PreExit();
+	EXPECT_FALSE(World->AreSubsystemsInitialized());
 	EXPECT_EQ(Host->GetSubsystem<FEngineSubsystemProbe>(), nullptr);
 }
 

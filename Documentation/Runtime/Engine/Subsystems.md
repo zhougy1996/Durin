@@ -4,7 +4,7 @@ Summary: Define shared native subsystem registration, construction, retention, r
 
 Modules: Engine, Core, CoreDObject
 
-Last reviewed: 2026-11-16
+Last reviewed: 2026-12-16
 
 ## Scope And Ownership
 
@@ -142,7 +142,7 @@ failure cleanup or dynamic removal has completed, including hosts without a loop
 There is no automatic business-stack refusal. Collection cleanup requires
 an idle collection and has no pending or deferred shutdown request. A callback
 uses `DEngine::RequestShutdown()` or `DWorld::BeginTearingDown()` to close admission.
-Only the owner executes `PreExit()` or `CleanupWorld()` at an idle boundary.
+Only the host owner executes `PreExit()` at an idle boundary.
 Once population starts, the batch runs to completion unless a callback throws.
 There is no initialization cancellation API or cancellation state. A shutdown
 request closes host admission immediately but does not interrupt the current
@@ -153,8 +153,10 @@ The host issues its shutdown notification once, including recursive requests.
 Engine `RequestShutdown()` is a host-local admission request, not a process exit;
 Launch uses the existing `RequestEngineExit()` for process exit. `PreExit()` follows
 the UE owner-driven pre-purge shutdown role. World `BeginTearingDown()` closes
-admission and `CleanupWorld()` performs synchronous cleanup at an idle boundary.
-The complete World operation boundary may service pending World cleanup requests.
+admission. `CleanupWorld()` runs immediately at idle or requests cleanup
+at the end of an active World operation. Registered Worlds remain available
+until host exit unless explicitly cleaned. See
+[World Operation Boundaries](../World/LevelSystem.md#world-operation-boundaries).
 
 Host dispatch and public service entries enforce admission. Private synchronous
 execution relies on the caller's lifetime contract. Callbacks must not invoke

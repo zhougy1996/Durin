@@ -82,9 +82,9 @@ then predecessors unwind in reverse order. Collection references
 are released for ordinary GC, and `AreSubsystemsInitialized()` becomes false. A host must
 not publish it. Cleanup and other lifecycle callbacks are `noexcept`.
 
-`BeginTearingDown()` records retirement and rejects further forward dispatch without
-cleaning resources. Callbacks use this request; only owners call `CleanupWorld()`
-at an idle World boundary. Cleanup ends play,
+`BeginTearingDown()` closes admission. Only an explicit `CleanupWorld()`
+requests resource release. It executes immediately at idle or at the end
+of an active World operation. Cleanup ends play,
 unregisters Level components, detaches the Level, deinitializes services in
 reverse order, and clears the render endpoint. Services remain lookup-visible
 for Actor EndPlay and component unregistration. Completed shutdown is idempotent,
@@ -93,8 +93,9 @@ by the World itself: a collection already cleaned after an initialization
 exception does not skip World resource and context teardown. Reinitialization is not supported.
 The request does not cancel collection initialization. An already-started batch
 finishes normally unless a callback throws, with external admission closed.
-The World operation boundary runs shutdown after initialization and callbacks unwind;
-external consumers validate World retirement and clear their own endpoints.
+Host shutdown retires registered Worlds during host exit. An unpublished
+World cleans up at the initialization boundary if its host closes. External
+consumers validate World retirement and clear their own endpoints.
 `DWorld::BeginDestroy` is a fallback; runtime, editor, PIE, and preview hosts explicitly
 shut down before releasing owned scene resources. Suspending EditorWorld through
 `DEngine::SetWorld` during PIE is not retirement.
@@ -121,18 +122,17 @@ Begin/End and Attach/Detach notifications are complete batches over fixed
 membership. A callback may request EndPlay or retirement,
 but cannot interrupt the current batch or destroy its resources. The World
 checks admission after the batch, before starting Actor BeginPlay or component
-registration. An aborted BeginPlay returns `PlayAborted` and pairs the entire
+registration. An interrupted BeginPlay returns an error and pairs the entire
 Begin batch through reverse End notification. Bootstrap failure before entering
 the Begin batch produces no End notification. World play state and the attached
 Level guarantee pairing; the collection keeps no per-service playing/attached flags.
 An admitted generic Tickable batch also completes
 before owner cleanup; explicitly disabling or unregistering a later Tickable still prevents its callback.
 
-World operations, rather than individual subsystem callbacks, define the
-non-reentrant execution boundary. Persistent level activation and suspension
-reject operation reentry. EndPlay and retirement requests close new work
-admission immediately but execute only after the complete operation, including
-Tick registry cleanup, exits. Input, Actor, Component, and Subsystem extensions
+World operations define the non-reentrant execution boundary. Persistent level activation and suspension
+reject operation reentry. EndPlay and cleanup requests stop forward work immediately.
+The World drains those requests after the current operation's work and
+Tick registry cleanup, before returning to idle. Input, Actor, Component, and Subsystem extensions
 inside that operation obey the same rules. Nested synchronous BeginPlay and
 World Tick cannot start a new play lifetime or frame. See
 [World Operation Boundaries](LevelSystem.md#world-operation-boundaries).

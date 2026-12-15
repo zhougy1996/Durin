@@ -434,17 +434,34 @@ the operation phase describes the active execution stack.
 intent before deferred teardown. Editor structural commands and history replay
 use both queries to reject work throughout those lifecycle boundaries.
 
-`EndPlay()` and `BeginTearingDown()` called during an operation record intent;
-`CleanupWorld()` is owner-only and requires an idle World. Retirement closes new
-work admission immediately. Actor and Timer work stops at the next callback
-boundary; an already admitted generic Tickable batch completes before owner cleanup;
-subsystem Begin/End and Attach/Detach notifications finish their complete batch
-before the World checks admission for the next stage. Reverse cleanup remains
-paired by World play state and Level ownership. The operation exits
-before applying shutdown (highest priority) or EndPlay. In Tick, input callbacks
-are followed by admission checks before StartFrame; every started registry frame
-ends before stop requests execute. Recursive World Tick and BeginPlay are
-rejected, including calls from input and Actor extensions.
+The owner chooses the exit path.
+
+| Call | Effect |
+|---|---|
+| `EndPlay(Reason)` | End the current gameplay interval. A live World can start again. |
+| `BeginTearingDown()` | Close admission immediately. Gameplay and resources stay available for the owner's explicit exit sequence. |
+| `CleanupWorld()` | Close admission, finish any remaining play and release the World once. At idle this is synchronous. During an operation the outer boundary completes it. |
+
+Ordinary travel closes admission, ends play with `LevelTransition`, cleans
+up and deselects the old World. EndPlay alone never upgrades a closed
+World to pending cleanup. A callback that needs cleanup at the boundary
+calls `CleanupWorld()`. The owner must retain the World and scene through
+that boundary. Engine shutdown closes admission and retires registered
+Worlds in the host exit sequence. An unpublished World whose host closes
+during initialization cleans up at the end of initialization.
+
+A pending stop keeps its first reason even when cleanup is also requested.
+The operation finishes admitted subsystem notifications and generic Tickable
+batches. Input, Actor and timer dispatch recheck admission between callbacks.
+Every started tick registry frame ends before deferred stop and cleanup.
+The World stays busy throughout reverse dispatch, including cleanup requested
+from EndPlay. Recursive Tick and BeginPlay remain rejected.
+
+World exit logs Actor callback failures and continues reverse dispatch,
+session Actor destruction and subsystem notification. A fault before the
+Actor base call still ends remaining components. Individual streaming
+removal retains its failure diagnostic. During final cleanup, pending-kill
+objects skipped by live dispatch receive `Quit` as they detach.
 
 Persistent activation and deactivation require an idle, stopped World with
 initialized subsystems. Repeating the same command succeeds without replaying
@@ -470,9 +487,10 @@ query order supplies the pawn transform, including a start in a visible streamed
 publishes its private gameplay-session roles, and only then dispatches the
 subsystem callbacks followed by the normal forward Actor BeginPlay pass.
 
-Any class, start, spawn, placement, possession, or view-target failure logs its
-diagnostic, destroys partial runtime Actors in reverse creation order, preserves
-authored Actors, and leaves the World stopped. EndPlay first
+Until publication, a scope owns the newly spawned gameplay Actors.
+Rejected setup and throwing gameplay callbacks roll them back in reverse
+creation order. A secondary detach fault is logged while the original
+diagnostic reaches the caller. Authored membership survives for retry. EndPlay first
 routes the normal reverse Actor pass and then destroys only the session-created
 Actors. `RestartPlayer` preserves the controller, removes the old pawn, and
 uses the same select/place/possess ordering; a failed restart leaves the
