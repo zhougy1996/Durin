@@ -111,7 +111,6 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCompletionTracker::Poll() -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.Poll");
 		CheckRHIExecutionThread();
 		if (bFailed) return;
 		for (FSubmission& Submission : Submissions)
@@ -224,7 +223,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanCompletionTracker::ObserveThrough(
 		FVulkanCompletionToken Token) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.ObserveThrough");
 		for (FSubmission& Submission : Submissions)
 		{
 			if (Submission.Token > Token)
@@ -253,7 +251,6 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCompletionTracker::PublishCompletion(FSubmission& Submission) -> bool
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.ResolveResults");
 		for (auto* Payload : Submission.Payloads)
 			if (!Payload->TimingQueries.empty()
 				&& !Device.GetGPUTimingManager().ResolveCompleted(Payload->TimingQueries)) return false;
@@ -269,7 +266,6 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCompletionTracker::ReleaseCompleted() -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Completion.ReleaseCompleted");
 		while (!Submissions.empty()
 			&& Submissions.front().SyncPoint.IsRetirementEligible())
 		{

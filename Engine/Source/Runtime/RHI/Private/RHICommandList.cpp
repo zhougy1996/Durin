@@ -1511,6 +1511,8 @@ namespace Durin
 				{
 					break;
 				}
+				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.DeleteResourceBatch");
+				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("resources={}", ResourcesToDelete.size()));
 				FRHIResource::DeleteResources(ResourcesToDelete);
 				ResourcesToDelete.clear();
 			}
@@ -2100,6 +2102,8 @@ namespace Durin
 					const auto Gate = Pending.front().Publication;
 					if (!Owner.RHIThread && !Gate.IsCompleted()) Executor.SubmitPipe.Close();
 					DispatchPipe.Enqueue("RHI.Dispatch", Gate, [Self, &Range, Pending = std::move(Pending)](FTaskPipe::FTask&) mutable {
+						DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Dispatch");
+						DURIN_PROFILE_CPU_ZONE_TEXT(std::format("lists={}", Pending.size()));
 						size_t Count = Pending.size();
 						for (const auto& Batch : Pending)
 							Count = CheckedAddPayloadBytes(Count, Batch.List->Storage->AttachedCmdLists.size());

@@ -24,8 +24,7 @@ namespace Durin
 			uint8 NumMips = 1;
 			uint8 NumSamples = 1;
 			EClearBinding ClearBinding = EClearBinding::None;
-			std::array<std::byte, sizeof(FClearValueBinding::FClearValue)>
-				ClearValue{};
+			std::array<uint32, 4> ClearValue{};
 			bool bAliasable = false;
 
 			auto operator==(const FTextureDescriptorKey&) const -> bool = default;
@@ -58,8 +57,8 @@ namespace Durin
 					uint64(Key.Depth), uint64(Key.ArraySize), uint64(Key.NumMips),
 					uint64(Key.NumSamples), uint64(Key.ClearBinding)})
 					Combine(Hash, Value);
-				for (std::byte Value : Key.ClearValue)
-					Combine(Hash, std::to_integer<uint64>(Value));
+				for (uint32 Value : Key.ClearValue)
+					Combine(Hash, Value);
 				Combine(Hash, Key.bAliasable);
 				return Hash;
 			}
@@ -89,8 +88,20 @@ namespace Durin
 				.NumSamples = Desc.NumSamples,
 				.ClearBinding = Desc.ClearValue.Binding,
 				.bAliasable = Desc.Aliasing == ERHITransientAliasing::Enabled};
-			std::memcpy(Key.ClearValue.data(), &Desc.ClearValue.ClearValue,
-				Key.ClearValue.size());
+			// Hash and compare only the active fields. Both signs of zero denote the same clear.
+			const auto FloatKey = [](float Value) { return Value == 0.0f ? 0u : std::bit_cast<uint32>(Value); };
+			const auto& Clear = Desc.ClearValue.ClearValue;
+			switch (Key.ClearBinding)
+			{
+			case EClearBinding::Color:
+				std::ranges::transform(Clear.Color, Key.ClearValue.begin(), FloatKey);
+				break;
+			case EClearBinding::DepthStencil:
+				Key.ClearValue = {FloatKey(Clear.DSValue.Depth), Clear.DSValue.Stencil};
+				break;
+			case EClearBinding::None:
+				break;
+			}
 			return Key;
 		}
 
@@ -280,6 +291,8 @@ namespace Durin
 		const bool bTexture = Request.Kind == ERDGResourceKind::Texture;
 		const uint64 Bytes = bTexture ? GetLogicalTextureBytes(TextureDesc) : Request.BufferDesc.Size;
 		auto MakeRoom = [&] {
+			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Allocator.MakeRoom");
+			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={} retained={}", Bytes, State->RetainedBytes));
 			// Evict oldest idle entries across both descriptor pools.
 			size_t TextureIndex = 0, BufferIndex = 0;
 			std::unordered_set<uint64> Evicted;
@@ -306,10 +319,13 @@ namespace Durin
 			}
 			if (!Evicted.empty())
 			{
+				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Allocator.Evict");
+				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("entries={} retained={}", Evicted.size(), State->RetainedBytes));
+				// Drop pool references now. The normal RHI end-frame deletion pass
+				// drains final releases without closing the submission during recording.
 				auto Remove = [&](const auto& Entry) { return Evicted.contains(Entry.Sequence); };
 				State->Textures.EraseIf(Remove);
 				State->Buffers.EraseIf(Remove);
-				GDynamicRHI->RHICollectCompletedResources();
 			}
 		};
 		if (AliasSource && bAliasable)

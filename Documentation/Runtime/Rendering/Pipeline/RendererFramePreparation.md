@@ -259,8 +259,11 @@ can borrow the same physical object. Overlapping ordinary uses require distinct
 objects. Native aliases use separate objects and share one physical allocation.
 The allocator evicts the oldest idle entries across both pools before a miss,
 protects active borrows and pending GPU retirement, and warns if retained
-usage exceeds the 640 MiB target. Extractions transfer counted ownership out of
-the pool. Physical allocation IDs remain stable across reuse.
+usage exceeds the 640 MiB target. Eviction drops pool references without
+waiting for the RHI thread. Final releases enter the RHI deferred deletion
+queue, normally drained at frame end. Live allocation bytes may temporarily
+exceed retained pool bytes. Extractions transfer counted ownership out of the
+pool. Physical allocation IDs remain stable across reuse.
 
 Compiler-selected alias handoffs and backend alias support remain authoritative;
 the allocator does not infer synchronization. Aliased backing is counted once.

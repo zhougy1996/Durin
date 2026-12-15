@@ -3304,6 +3304,45 @@ namespace Durin::Tests
 		FlushRenderingCommands();
 	}
 
+	TEST(FRendererRDGAllocatorTests, DepthClearKeyReusesAcrossFramesIgnoringInactiveBytes)
+	{
+		FAllocatorRenderingThreadScope RenderingThread;
+		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
+			FRDGAllocationTestRHI RHI;
+			FRendererResourceCoordinator Coordinator;
+			FRendererRDGAllocator Allocator(Coordinator);
+			auto Frame = [&](float Depth, uint32 Stencil, std::byte Pattern) {
+				FRHICommandListExecutor Executor;
+				FRDGBuilder Graph;
+				Graph.BeginCapture();
+				auto Desc = FRHITextureCreateDesc::Create2D("SceneDepth", 256, 256, EPixelFormat::D32)
+					.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)
+					.SetClearValue(FClearValueBinding(Depth, Stencil));
+				// Simulate different prior storage without changing the active depth/stencil fields.
+				auto Bytes = std::as_writable_bytes(std::span(&Desc.ClearValue.ClearValue, 1));
+				std::ranges::fill(Bytes.subspan(sizeof(FClearValueBinding::FDepthStencilValue)), Pattern);
+				auto Targets = Graph.AllocParameters<FRenderTargetBindingSlots>();
+				Targets->DepthStencil = {Graph.CreateTexture({.Texture = Desc}, "Scene.Depth"),
+					{ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+				Graph.AddRasterPass("Depth", Targets, [](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {});
+				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+				return Graph.Capture();
+			};
+
+			const auto First = Frame(0.0f, 0, std::byte{0x11});
+			const auto Reused = Frame(0.0f, 0, std::byte{0xee});
+			const auto Id = First.Resources.at(0).PhysicalAllocationId;
+			EXPECT_EQ(Reused.Resources.at(0).PhysicalAllocationId, Id);
+			EXPECT_EQ(Reused.AllocationStatistics.ReuseHits, 1u);
+			EXPECT_EQ(Reused.AllocationStatistics.ReuseMisses, 1u);
+			EXPECT_EQ(RHI.Creates, 1u);
+			EXPECT_EQ(Frame(-0.0f, 0, std::byte{}).Resources.at(0).PhysicalAllocationId, Id);
+			EXPECT_NE(Frame(1.0f, 0, std::byte{0x11}).Resources.at(0).PhysicalAllocationId, Id);
+			EXPECT_NE(Frame(0.0f, 1, std::byte{0x11}).Resources.at(0).PhysicalAllocationId, Id);
+		});
+		FlushRenderingCommands();
+	}
+
 	TEST(FRendererRDGAllocatorTests, DisjointLifetimesReuseOneEntryPerDescriptor)
 	{
 		FAllocatorRenderingThreadScope RenderingThread;
@@ -3336,7 +3375,11 @@ namespace Durin::Tests
 			EXPECT_EQ(Restored.AllocationStatistics.ActiveResources, 1u);
 			EXPECT_EQ(Restored.AllocationStatistics.Evictions, 3u);
 			EXPECT_EQ(RHI.Creates, 5u);
-			EXPECT_LE(RHI.PeakBytes, 640 * MiB);
+			EXPECT_EQ(RHI.Collections, 0u);
+			EXPECT_EQ(Restored.AllocationStatistics.RetainedBytes, 2 * MiB);
+			FRHICommandListExecutor Executor;
+			Executor.Submit(ERHISubmitFlags::DeleteResources);
+			EXPECT_EQ(RHI.LiveBytes, 2 * MiB);
 		});
 		FlushRenderingCommands();
 	}
@@ -3356,7 +3399,13 @@ namespace Durin::Tests
 			ASSERT_EQ(Evicted.AllocationStatistics.ActiveResources, 1u);
 			EXPECT_EQ(Evicted.AllocationStatistics.Evictions, 3u);
 			EXPECT_EQ(Evicted.AllocationStatistics.RetainedBytes, 546 * MiB);
-			EXPECT_EQ(RHI.Collections, 1u);
+			// The pool gives up ownership immediately, but the old allocations
+			// remain live until the RHI drains its normal deferred deletion queue.
+			EXPECT_EQ(RHI.Collections, 0u);
+			EXPECT_EQ(RHI.LiveBytes, (546 + 98 + 99 + 100) * MiB);
+			FRHICommandListExecutor Executor;
+			Executor.Submit(ERHISubmitFlags::DeleteResources);
+			EXPECT_EQ(RHI.LiveBytes, Evicted.AllocationStatistics.RetainedBytes);
 			const auto Reused = ExecuteAllocationBatch(Allocator,
 				{{true, 102}, {false, 101}, {false, 103}, {false, 240}});
 			ASSERT_EQ(Reused.AllocationStatistics.ActiveResources, 1u);
@@ -3365,7 +3414,7 @@ namespace Durin::Tests
 			EXPECT_EQ(Reused.Resources[2].PhysicalAllocationId, First.Resources[5].PhysicalAllocationId);
 			EXPECT_EQ(Reused.Resources[3].PhysicalAllocationId, Evicted.Resources[0].PhysicalAllocationId);
 			EXPECT_EQ(RHI.Creates, 7u);
-			EXPECT_LE(RHI.PeakBytes, 640 * MiB);
+			EXPECT_EQ(RHI.LiveBytes, 546 * MiB);
 		});
 		FlushRenderingCommands();
 	}

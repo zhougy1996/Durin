@@ -14,7 +14,6 @@
 #include "VulkanTexture.h"
 #include "VulkanView.h"
 #include "Backend/RHIShaderParameterValidationInternal.h"
-#include "Profiling/Profiling.h"
 
 namespace Durin::VulkanRHI
 {
@@ -83,7 +82,6 @@ namespace Durin::VulkanRHI
 		std::span<const FRHIShaderParameterResource> Resources,
 		std::span<const vk::DescriptorSet> DescriptorSets, uint32 FirstSet = 0) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Descriptors.Update");
 		// Vulkan write descriptors store pointers into these arrays until updateDescriptorSets returns.
 		auto& BufferInfos = Scratch.BufferInfos;
 		auto& ImageInfos = Scratch.ImageInfos;
@@ -167,10 +165,7 @@ namespace Durin::VulkanRHI
 			DescriptorWrites.push_back(DescriptorWrite);
 		}
 
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Descriptors.UpdateNative");
-			Device.GetHandle().updateDescriptorSets(DescriptorWrites, {});
-		}
+		Device.GetHandle().updateDescriptorSets(DescriptorWrites, {});
 	}
 
 	auto FVulkanPendingComputeState::SetComputePipelineState(
@@ -805,26 +800,23 @@ namespace Durin::VulkanRHI
 			TouchDescriptorCacheEntry(*Entry);
 			return Entry;
 		}
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Descriptors.CacheMiss");
-			++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.Misses;
-			Entry = std::make_shared<FDescriptorEntry>();
-			Entry->Hash = Hash;
-			Entry->Layout = Layout;
-			Entry->Resources.assign(Resources.begin(), Resources.end());
-			Entry->ResourceOwners.reserve(Resources.size());
-			for (const auto& Resource : Resources) Entry->ResourceOwners.emplace_back(Resource.Resource);
-			Entry->DescriptorSet = AllocateDescriptorSet(Layout, Requirements);
-			UpdateDescriptorSets(Device, DescriptorWriteScratch, Resources, std::span<const vk::DescriptorSet>(&Entry->DescriptorSet, 1), SetIndex);
-			++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.NativeCreations;
-			++Device.AccessPipelineCacheStatistics().Get().DescriptorAllocations;
-			DescriptorSetCache.push_back(Entry);
-			DescriptorSetCacheIndex.emplace(Hash, DescriptorSetCache.size() - 1);
-			AddDescriptorCacheOccupancy(1, Resources.size());
-			TouchDescriptorCacheEntry(*Entry);
-			EnforceDescriptorCacheBudget();
-			return Entry;
-		}
+		++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.Misses;
+		Entry = std::make_shared<FDescriptorEntry>();
+		Entry->Hash = Hash;
+		Entry->Layout = Layout;
+		Entry->Resources.assign(Resources.begin(), Resources.end());
+		Entry->ResourceOwners.reserve(Resources.size());
+		for (const auto& Resource : Resources) Entry->ResourceOwners.emplace_back(Resource.Resource);
+		Entry->DescriptorSet = AllocateDescriptorSet(Layout, Requirements);
+		UpdateDescriptorSets(Device, DescriptorWriteScratch, Resources, std::span<const vk::DescriptorSet>(&Entry->DescriptorSet, 1), SetIndex);
+		++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.NativeCreations;
+		++Device.AccessPipelineCacheStatistics().Get().DescriptorAllocations;
+		DescriptorSetCache.push_back(Entry);
+		DescriptorSetCacheIndex.emplace(Hash, DescriptorSetCache.size() - 1);
+		AddDescriptorCacheOccupancy(1, Resources.size());
+		TouchDescriptorCacheEntry(*Entry);
+		EnforceDescriptorCacheBudget();
+		return Entry;
 	}
 
 	auto FVulkanPendingGraphicsState::TouchDescriptorCacheEntry(

@@ -516,7 +516,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::BeginRenderPass(const FRHIRenderPassInfo& RenderPassInfo, FName DebugName,
 		FVulkanParallelRenderPassState* Parallel) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.RenderPass.Begin");
 		CheckRecordingThread();
 		ValidateRenderPassInfo(RenderPassInfo);
 		// Pass names are deliberately excluded from render-pass identity and only annotate GPU work.
@@ -567,7 +566,6 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandListContext::RHIEndRenderPass() -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.RenderPass.End");
 		CheckRecordingThread();
 		Device.GetRenderPassManager().EndRenderPass(*this);
 	}
@@ -839,7 +837,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHITransitionBuffers(
 		std::span<const FRHIBufferTransition> Transitions) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Barriers.Buffers");
 		CheckRHIExecutionThread();
 		for (const auto& Transition : Transitions)
 		{
@@ -932,7 +929,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHITransitionTextures(
 		std::span<const FRHITextureTransition> Transitions) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Barriers.Textures");
 		CheckRHIExecutionThread();
 		for (const auto& Transition : Transitions)
 			requiref(static_cast<FVulkanTexture*>(Transition.Texture)->GetStateTracker().CanUseOwnership(
@@ -1281,7 +1277,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHIDispatch(uint32 GroupCountX,
 		uint32 GroupCountY, uint32 GroupCountZ) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Compute.Dispatch");
 		CheckRHIExecutionThread();
 		check(PendingComputeState->GetPipelineState());
 		const FRHICapabilities* Capabilities = RHI->RHIGetCapabilities();
@@ -1297,7 +1292,6 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHIDispatchIndirect(
 		FRHIBuffer* ArgumentBuffer, uint64 Offset) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Compute.DispatchIndirect");
 		CheckRHIExecutionThread();
 		check(PendingComputeState->GetPipelineState());
 		const auto* Buffer = FVulkanBuffer::Cast(ArgumentBuffer);

@@ -394,47 +394,31 @@ namespace Durin
 		} RestoreStaticSlots(CommandList);
 		auto AcquirePass = [&](uint32 Index) {
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PreparePassResources");
+			for (uint32 Id : Compiled->ExecutionPlan.PassResourceEvents[Index].Acquire) AcquireResource(Context, Id);
+			for (const auto* View : Compiled->RuntimePasses[Index].Declaration.TextureViews)
 			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareBackings");
-				for (uint32 Id : Compiled->ExecutionPlan.PassResourceEvents[Index].Acquire) AcquireResource(Context, Id);
+				if (View->bPrepared) continue;
+				const auto& Backing = State->Execution.Backings[View->Texture->Index];
+				View->Native = GetOrCreateShaderTextureView(*Backing.TextureViews, Backing.Texture, View->Range, View->Usage).GetReference();
+				View->bPrepared = true;
+				++State->Execution.AllocationStatistics.TextureViewsPrepared;
 			}
+			for (const auto* View : Compiled->RuntimePasses[Index].Declaration.BufferViews)
 			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareViews");
-				for (const auto* View : Compiled->RuntimePasses[Index].Declaration.TextureViews)
-				{
-					if (View->bPrepared) continue;
-					const auto& Backing = State->Execution.Backings[View->Texture->Index];
-					View->Native = GetOrCreateShaderTextureView(*Backing.TextureViews, Backing.Texture, View->Range, View->Usage).GetReference();
-					View->bPrepared = true;
-					++State->Execution.AllocationStatistics.TextureViewsPrepared;
-				}
-				for (const auto* View : Compiled->RuntimePasses[Index].Declaration.BufferViews)
-				{
-					if (View->Native) continue;
-					auto* Buffer = View->Buffer->Native;
-					auto& Views = State->Execution.Backings[View->Buffer->Index].BufferViews;
-					const auto Desc = View->GetNativeDesc();
-					FBufferViewRHIRef Native = GDynamicRHI ? GDynamicRHI->RHICreateBufferView(Buffer, Desc)
-						: FBufferViewRHIRef(new FRHIBufferView(Buffer, Desc));
-					require(Native);
-					View->Native = Views.emplace_back(std::move(Native)).GetReference();
-				}
+				if (View->Native) continue;
+				auto* Buffer = View->Buffer->Native;
+				auto& Views = State->Execution.Backings[View->Buffer->Index].BufferViews;
+				const auto Desc = View->GetNativeDesc();
+				FBufferViewRHIRef Native = GDynamicRHI ? GDynamicRHI->RHICreateBufferView(Buffer, Desc)
+					: FBufferViewRHIRef(new FRHIBufferView(Buffer, Desc));
+				require(Native);
+				View->Native = Views.emplace_back(std::move(Native)).GetReference();
 			}
+			for (auto* Uniform : Compiled->RuntimePasses[Index].Declaration.UniformBuffers)
 			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareUniformBuffers");
-				for (auto* Uniform : Compiled->RuntimePasses[Index].Declaration.UniformBuffers)
-				{
-					{
-						DURIN_PROFILE_CPU_ZONE_NAMED("RDG.CheckUniformBufferNative");
-						if (Uniform->Native) continue;
-						DURIN_PROFILE_CPU_ZONE_TEXT("miss");
-					}
-					{
-						DURIN_PROFILE_CPU_ZONE_NAMED("RDG.CreateUniformBufferRHI");
-						Uniform->CreateRHI(CommandList, FRDGPassResources(*this, Index));
-					}
-					++State->Execution.AllocationStatistics.UniformBuffersCreated;
-				}
+				if (Uniform->Native) continue;
+				Uniform->CreateRHI(CommandList, FRDGPassResources(*this, Index));
+				++State->Execution.AllocationStatistics.UniformBuffersCreated;
 			}
 		};
 		auto ReleasePass = [&](uint32 Index) {
@@ -585,21 +569,30 @@ namespace Durin
 		constexpr uint32 MaxBatchesPerDispatch = 8;
 		uint32 BatchesSinceDispatch = 0;
 		bool bDispatchedFirstBatch = false;
-		bool bDispatchRequested = false;
-		auto DispatchCompletedBatch = [&](bool bFinal, bool bHint = false) {
+		bool bHintPending = false;
+		bool bQueuedLists = false;
+		auto DispatchCompletedBatch = [&](const auto& Batch) {
 			if (!bDispatchWhileRecording) return;
 			++BatchesSinceDispatch;
-			bDispatchRequested |= bHint;
-			if ((!bDispatchedFirstBatch || BatchesSinceDispatch >= MaxBatchesPerDispatch || bFinal || bDispatchRequested)
-				&& CommandList.CanDispatchToRHIThread())
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.DispatchRecordedBatches");
-				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("batches={} final={}", BatchesSinceDispatch, bFinal));
-				CommandList.DispatchToRHIThread();
-				BatchesSinceDispatch = 0;
-				bDispatchedFirstBatch = true;
-				bDispatchRequested = false;
-			}
+			bHintPending |= Batch.bDispatchAfter;
+			const auto Next = Batch.Id.Index + 1;
+			const auto& Batches = Compiled->ExecutionPlan.Batches;
+			// Publish owned lists before recording the next workload. A trailing
+			// epilogue alone offers no overlap unless it must first retire a wave.
+			const bool bFinal = Next == Batches.size();
+			const bool bEarly = bQueuedLists && !bFinal &&
+				(Batches[Next].Type != ERDGSubmissionBatchType::Epilogue || Wave.First != Wave.End);
+			const char* Reason = bHintPending ? "hint" : !bDispatchedFirstBatch ? "first" :
+				bFinal ? "final" : bEarly ? "lists" : BatchesSinceDispatch >= MaxBatchesPerDispatch ? "limit" : nullptr;
+			if (!Reason || !CommandList.CanDispatchToRHIThread()) return;
+			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.DispatchRecordedBatches");
+			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("reason={} batch={} batches={} final={}",
+				Reason, Batch.Id.Index, BatchesSinceDispatch, bFinal));
+			CommandList.DispatchToRHIThread();
+			BatchesSinceDispatch = 0;
+			bDispatchedFirstBatch = true;
+			bHintPending = false;
+			bQueuedLists = false;
 		};
 		for (const auto& Batch : Compiled->ExecutionPlan.Batches)
 		{
@@ -660,6 +653,7 @@ namespace Durin
 				}
 				Uploads.FinishRecording();
 				CommandList.QueueCommandList(std::move(Uploads));
+				bQueuedLists = true;
 				for (uint32 UploadIndex = Batch.FirstPass; UploadIndex < End; ++UploadIndex) ReleasePass(UploadIndex);
 				DispatchRecordingWave(End);
 				break;
@@ -691,6 +685,7 @@ namespace Durin
 						// The wave joins producer tasks for graph lifetime only.
 						for (uint32 List = Index; List < End; ++List)
 							CommandList.QueueCommandList(std::move(Wave.Owners[List - Wave.First]));
+						bQueuedLists = true;
 						Index = End - 1;
 						continue;
 					}
@@ -700,6 +695,7 @@ namespace Durin
 						RecordOwnedPassCommands(Index, List);
 						List.FinishRecording();
 						CommandList.QueueCommandList(std::move(List));
+						bQueuedLists = true;
 						FinishPass(Index);
 						continue;
 					}
@@ -718,6 +714,7 @@ namespace Durin
 						CommandList.SwitchPipeline(ERHIPipeline::Graphics);
 						Body.Execute(CommandList,
 							std::make_shared<FRHIParallelRenderPassInfo>(ResolveRasterPassInfo(Index), FName(Pass.Name)));
+						bQueuedLists = true;
 						FinishPass(Index);
 						continue;
 					}
@@ -727,11 +724,7 @@ namespace Durin
 						BeginRasterPass(CommandList, Index);
 						Raster.bOpen = true;
 					}
-					{
-						DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PassCallback");
-						DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
-						Body.Execute(CommandList);
-					}
+					Body.Execute(CommandList);
 					if (Pass.bRasterEnd)
 					{
 						CommandList.EndRenderPass();
@@ -744,7 +737,7 @@ namespace Durin
 			for (const auto& Transition : Context.TransitionBegins[Batch.Id.Index]) CommandList.BeginTransition(Transition);
 			for (const auto& Transfer : Context.Releases[Batch.Id.Index]) CommandList.ReleaseQueueOwnership(Transfer);
 			CloseSubmission.Close();
-			DispatchCompletedBatch(Batch.Id.Index + 1 == Compiled->ExecutionPlan.Batches.size(), Batch.bDispatchAfter);
+			DispatchCompletedBatch(Batch);
 		}
 		RetireWave();
 	}

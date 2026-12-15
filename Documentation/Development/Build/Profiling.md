@@ -214,17 +214,50 @@ Zone names use bounded, stable strings that describe an owned operation, such as
 `EngineLoop.GameLogic` or `QueuedTask.Execute`. Do not include asset paths,
 object names, task ids, or other unbounded per-item data in zone names.
 
-Renderer view zones separate visibility, mesh collection, transform preparation,
-input validation, material resolution, sorting, and draw recording. Mesh view
+### Permanent CPU zone granularity
+
+Keep zones that answer where a frame spends time or why work cannot proceed.
+Review how often a site runs across all views, shadow cascades and workers.
+Even a short zone emits a begin and end event while connected.
+
+- Trace frame stages, view preparation, RDG passes, recording waves, RHI
+  batches, queue submissions and presentation. Keep waits and fences visible
+  so a gap in one thread can be matched to work on another.
+- Use a single enclosing zone for a loop over primitives, mesh batches, draws,
+  compute dispatches, bindings, barriers, descriptors or uniform buffers.
+  Use existing aggregate statistics for counts, misses and reuse. Avoid
+  adding a per-item zone or formatting text on each iteration.
+- Add a nested zone only when it distinguishes independently useful work.
+  Keep names stable and attach bounded context once at the enclosing scope.
+  Put profiling-only formatting inside `DURIN_PROFILE_CPU_ZONE_TEXT` so it
+  is skipped when disconnected. Active text still requires a copy.
+- For a specific hot function, use a sampling profiler or a temporary probe
+  and remove the probe after investigation. To measure capture overhead,
+  compare warmed runs of the same build and scene with capture disconnected
+  and connected. Use independent frame timings and record the zone count per
+  frame. Event counts alone cannot establish a frame-time improvement.
+
+### Renderer and RDG captures
+
+Renderer view zones separate visibility, mesh collection, preparation,
+material resolution, sorting, and draw recording. Mesh view
 zone text reports candidate and prepared draw counts and the shadow route.
 `RDG.Compile` reports declared pass and resource counts, with child zones for
 validation, range tracking, hazard dependencies, culling, and execution planning.
-`RDG.RecordPass` and `RDG.PassCallback` attach the pass name (up to 128 bytes),
-while `RDG.AllocateResources` reports request, reuse, and failure counts.
-These annotations describe each invocation, not frame-wide totals; shadow
-cascades and multiple views may prepare the same primitive repeatedly. Detailed
-mesh zones add profiling overhead while capturing, so compare like-for-like
-captures when assessing improvements.
+`RDG.RecordPass` attaches the pass name once (up to 128 bytes).
+`RDG.PreparePassResources` covers backings, views and uniform buffers together.
+`RDG.Allocator.MakeRoom` reports requested and retained bytes on a pool miss.
+`RDG.Allocator.Evict` reports removed entries and remaining retained bytes.
+`RHI.DeleteResourceBatch` counts resources drained from the global deferred
+deletion queue, including resources released outside RDG.
+`RDG.DispatchRecordedBatches` records the zero-based batch index, accumulated
+batch count and reason (`first`, `lists`, `hint`, `limit` or `final`).
+`RHI.Dispatch` marks execution of a ready range and reports its input list
+count. One RDG dispatch can produce several ranges.
+Counts describe each invocation. Multiple views can prepare the same
+primitive repeatedly.
+
+### Profiling adapter and UI captures
 
 When `DURIN_WITH_TRACY=0`, these macros do not require Tracy headers or symbols
 and do not evaluate their profiling-only arguments. Tracy types must not appear
@@ -293,17 +326,12 @@ include their nested zones; invocation counts are not frame-wide totals.
 
 ### Vulkan Capture Detail
 
-Ordinary Vulkan captures retain RHI batch replay, submission, synchronization
-waits, presentation, render-pass and barrier zones. Descriptor cache misses,
-allocation and updates remain visible; cache-hit counts use the existing
-backend statistics instead of per-hit zones.
-
-Per-draw, binding, uniform-update and descriptor-cache lookup/hit zones are
-not permanent instrumentation. Add narrowly scoped temporary probes for a
-specific investigation and remove them afterward; there is no backend detail
-build switch. Record the instrumentation used when comparing captures because
-event volume and overhead change with probe granularity. These zones measure
-CPU recording work, not GPU execution time.
+Ordinary Vulkan captures retain frame preparation, RHI batch replay, native
+submission, blocking fence waits, image acquisition and presentation.
+Inspect descriptor snapshot hits, misses and native creations through the
+backend pipeline cache statistics. Render-pass boundaries, barriers, compute
+dispatches and descriptor writes contribute to their enclosing CPU zones.
+Use GPU timestamps to measure device execution.
 
 ### Task Execution
 

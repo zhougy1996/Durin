@@ -434,7 +434,6 @@ namespace Durin
 				Context.bForceLOD0 = View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
 				Context.Purpose = Purpose;
 				Context.bAllowInstanceRanges = SharedCache && SharedCache->bAllowInstanceRanges && Mode == ERenderPreparationMode::Full;
-				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.CollectMeshBatches");
 				SceneInfo->GetProxy().CollectMeshBatches(Context, Collector);
 				for (size_t I = 0; I < Primitive.Outcomes.size(); ++I)
 					Primitive.Outcomes[I] = Collector.GetOutcomeCount(static_cast<EGeometrySubmissionOutcome>(I));
@@ -477,7 +476,6 @@ namespace Durin
 				const auto& Batch = Captured.GetBatch();
 				if (!Batch.GeometryRecord)
 				{
-					DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ValidateMeshInputs");
 					for (size_t ElementIndex = 0; ElementIndex < Captured.Elements.size(); ++ElementIndex)
 					{
 						const auto Element = Batch.GetElement(ElementIndex);
@@ -674,19 +672,14 @@ namespace Durin
 						*Factory, Primitive.FeatureLevel, Facts.bSupportsGBuffer);
 					if (!Selected) { bStableMaterials = false; continue; }
 					const auto& Material = *Selected;
+					const auto MaterialIndex = Cache.ResolveMaterial(Material);
+					if (!MaterialIndex)
 					{
-						DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ResolveMeshMaterial");
-
-						const auto MaterialIndex = Cache.ResolveMaterial(Material);
-						if (!MaterialIndex)
-						{
-							Item.bMaterialUnavailable = true;
-							bStableMaterials = false;
-							continue;
-						}
-						Item.MaterialUniformIndex = *MaterialIndex;
-
+						Item.bMaterialUnavailable = true;
+						bStableMaterials = false;
+						continue;
 					}
+					Item.MaterialUniformIndex = *MaterialIndex;
 					bStableMaterials &=
 						Material.Representation.GetRecordId() == Element.Material.Representation.GetRecordId() &&
 						Material.ShaderMap == Element.Material.ShaderMap && Material.UniformExpressionCache == Element.Material.UniformExpressionCache;
@@ -790,7 +783,6 @@ namespace Durin
 		Result.RenderFrame = Collected.RenderFrame;
 		Result.Primitives.reserve(PrimitiveCount);
 		auto PreparePrimitive = [&](const FCollectedStaticMeshView::FPrimitive& Primitive) {
-			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareMeshPrimitive");
 			if (!Resolved.Primitives[&Primitive - Collected.Primitives.data()].bSourceAvailable)
 			{
 				++Result.VisibleCandidates; ++Result.RejectedPrimitives;
@@ -822,7 +814,6 @@ namespace Durin
 			const size_t FirstPrimitiveBatch = Result.Primitives.size();
 			auto PrepareBatch = [&](const FCollectedStaticMeshView::FBatch& Captured) {
 				const auto& Batch = Captured.GetBatch();
-				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareMeshBatch");
 				const auto& Binding = Captured.InputBinding;
 				if (!Binding || !Binding->Declaration || Binding->Streams.empty())
 				{

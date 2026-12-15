@@ -3770,7 +3770,7 @@ namespace Durin
 		EXPECT_EQ(Replay, (std::vector<int>{1, 2, 3}));
 	}
 
-	TEST_F(FRDGTests, ParallelRecordingDispatchesPrefixBeforeBlockedLaterRecorder)
+	static auto WithThreadedRDGSubmission(void (*Run)(FRHICommandListExecutor&, FThreadEvent&)) -> void
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -3793,37 +3793,79 @@ namespace Durin
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
 		FRHICommandListExecutor Executor(Backend, Thread);
-		FThreadEvent ReleaseFirst, PrefixReplayed, LaterStarted, ReleaseLater;
-		std::vector<int> Replay;
-		FRDGBuilder Builder;
-		for (int Index = 0; Index < 2; ++Index)
-		{
-			const auto Pass = Builder.AddPass(std::to_string(Index), ERDGPassType::Copy,
-				Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
-				[&, Index](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
-					if (Index == 0) ReleaseFirst.Wait();
-					else { LaterStarted.Trigger(); ReleaseLater.Wait(); }
-					Recorded.EnqueueLambda([&, Index] {
-						Replay.push_back(Index);
-						if (Index == 0) PrefixReplayed.Trigger();
-					});
-				});
-			Builder.MarkPassRoot(Pass);
-		}
-		std::thread Observer([&] {
-			EXPECT_TRUE(LaterStarted.WaitFor(5.0));
-			// The owner starts the prefix while both recorders are blocked.
-			EXPECT_TRUE(Backend.Began.WaitFor(5.0));
-			EXPECT_EQ(Executor.GetLastSubmittedSerial(), 0u);
-			ReleaseFirst.Trigger();
-			EXPECT_TRUE(PrefixReplayed.WaitFor(5.0));
-			ReleaseLater.Trigger();
-		});
-		Builder.Execute(Executor.GetImmediateCommandList());
-		Observer.join();
-		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		Run(Executor, Backend.Began);
 		Thread.Stop();
-		EXPECT_EQ(Replay, (std::vector<int>{0, 1}));
+	}
+
+	TEST_F(FRDGTests, DispatchesOwnedMiddleBatchBeforeRecordingSerialTail)
+	{
+		WithThreadedRDGSubmission([](FRHICommandListExecutor& Executor, FThreadEvent&) {
+			FRDGBuilder Builder;
+			FThreadEvent MiddleReplayed;
+			std::vector<int> Replay;
+			RDGTest::AddPass(Builder, "First", ERDGPassType::Graphics, RDGTest::FEmpty{});
+			// Fill the second submission without a dispatch hint. The serial
+			// tail must observe its replay while the CPU submission stays open.
+			for (int Index = 0; Index < 8; ++Index)
+			{
+				const auto Pass = Builder.AddPass(std::to_string(Index), ERDGPassType::Copy,
+					Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
+					[&, Index](FRHICommandList& Recorded) {
+						Recorded.EnqueueLambda([&, Index] {
+							Replay.push_back(Index);
+							if (Index == 7) MiddleReplayed.Trigger();
+						});
+					});
+				Builder.MarkPassRoot(Pass);
+			}
+			const auto Tail = Builder.AddPass("Tail", ERDGPassType::Copy,
+				Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
+				[&](FRHICommandListImmediate& Commands) {
+					EXPECT_TRUE(MiddleReplayed.WaitFor(5.0));
+					EXPECT_EQ(Executor.GetLastSubmittedSerial(), 0u);
+					Commands.EnqueueLambda([&] { Replay.push_back(8); });
+				});
+			Builder.MarkPassRoot(Tail);
+			Builder.Execute(Executor.GetImmediateCommandList());
+			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			EXPECT_EQ(Replay, (std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8}));
+		});
+	}
+
+	TEST_F(FRDGTests, ParallelRecordingDispatchesPrefixBeforeBlockedLaterRecorder)
+	{
+		WithThreadedRDGSubmission([](FRHICommandListExecutor& Executor, FThreadEvent& Began) {
+			FThreadEvent ReleaseFirst, PrefixReplayed, LaterStarted, ReleaseLater;
+			std::vector<int> Replay;
+			FRDGBuilder Builder;
+			for (int Index = 0; Index < 2; ++Index)
+			{
+				const auto Pass = Builder.AddPass(std::to_string(Index), ERDGPassType::Copy,
+					Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
+					[&, Index](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
+						if (Index == 0) ReleaseFirst.Wait();
+						else { LaterStarted.Trigger(); ReleaseLater.Wait(); }
+						Recorded.EnqueueLambda([&, Index] {
+							Replay.push_back(Index);
+							if (Index == 0) PrefixReplayed.Trigger();
+						});
+					});
+				Builder.MarkPassRoot(Pass);
+			}
+			std::thread Observer([&] {
+				EXPECT_TRUE(LaterStarted.WaitFor(5.0));
+				// The owner starts the prefix while both recorders are blocked.
+				EXPECT_TRUE(Began.WaitFor(5.0));
+				EXPECT_EQ(Executor.GetLastSubmittedSerial(), 0u);
+				ReleaseFirst.Trigger();
+				EXPECT_TRUE(PrefixReplayed.WaitFor(5.0));
+				ReleaseLater.Trigger();
+			});
+			Builder.Execute(Executor.GetImmediateCommandList());
+			Observer.join();
+			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			EXPECT_EQ(Replay, (std::vector<int>{0, 1}));
+		});
 	}
 
 	TEST_F(FRDGTests, ParallelRecordingRetainsPayloadsAcrossWavesAndGraphDestruction)

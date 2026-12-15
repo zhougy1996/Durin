@@ -464,6 +464,13 @@ declared resource ends the group. This conservative check includes read-only
 layout changes. Each list owns its static bindings and raster boundaries.
 Immediate work, GPU queue handoffs and releases retain their order.
 
+With explicit GPU submissions and an RHI thread, RDG dispatches queued owned
+lists and parallel raster work at the next safe closed batch boundary before
+recording more work or retiring a wave. A trailing epilogue with no wave to
+retire shares the final dispatch. First, final, hinted and batch-limit
+dispatches still apply. Dispatch allows translation to start while the CPU
+submission stays open.
+
 `FRDGBuilder::LaunchParallelRecording` captures the graph and pass index
 and constructs a recording scope on the worker. The worker can outlive
 the dispatch function. The graph must still own its parameters and resources
