@@ -15,7 +15,7 @@ namespace Durin::RoadNet
 	{
 		using EState = DLevelStreaming::ECurrentState;
 		auto& Cell = *World.GetStreamingLevels()[1].Get();
-		const auto Asset = Cell.WorldAsset.ToSoftObjectPath();
+		const auto Asset = Cell.GetWorldAsset().ToSoftObjectPath();
 		const auto Path = Asset.GetPackagePath();
 		auto Start = [&]() -> std::shared_ptr<FStreamableHandle> {
 			if (Cell.GetCurrentState() != EState::Unloaded || FindResidentPackage(Path)) return {};
@@ -105,7 +105,7 @@ namespace Durin::RoadNet
 					if (Entry->GetCurrentState() != DLevelStreaming::ECurrentState::Unloaded) return false;
 					continue;
 				}
-				if (!Entry->GetLoadedLevel() || !FindResidentPackage(Entry->WorldAsset.ToSoftObjectPath().GetPackagePath())) return false;
+				if (!Entry->GetLoadedLevel() || !FindResidentPackage(Entry->GetWorldAsset().ToSoftObjectPath().GetPackagePath())) return false;
 				if (Entry->IsLevelVisible()) VisibleMask |= 1u << I;
 			}
 			return true;

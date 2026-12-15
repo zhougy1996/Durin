@@ -337,9 +337,9 @@ namespace Durin
 			TStrongObjectPtr<DWorld> Source;
 			try
 			{
-				Source = Placement->WorldAsset.LoadSynchronous();
+				Source = Placement->GetWorldAsset().LoadSynchronous();
 				if (!Source || !World->MountEditorLevel(*Placement, *Source))
-				{ Error = "Cannot edit this source map: " + Placement->WorldAsset.ToSoftObjectPath().ToString(); return false; }
+				{ Error = "Cannot edit this source map: " + Placement->GetWorldAsset().ToSoftObjectPath().ToString(); return false; }
 			}
 			catch (const std::exception& Failure) { Error = Failure.what(); return false; }
 			if (!std::ranges::contains(EditedSublevelWorlds, Source.Get(), &TObjectPtr<DWorld>::Get))
@@ -978,7 +978,7 @@ namespace Durin
 			auto* Entry = Saved.Placement.Get();
 			if (!Entry) continue;
 			// EditedSublevelWorlds retains the original source, including unsaved edits.
-			auto* Source = Entry->WorldAsset.Get();
+			auto* Source = Entry->GetWorldAsset().Get();
 			try
 			{
 				if (Source && World->MountEditorLevel(*Entry, *Source))

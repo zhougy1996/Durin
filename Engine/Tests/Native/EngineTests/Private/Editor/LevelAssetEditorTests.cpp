@@ -450,6 +450,36 @@ namespace
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
 	}
 
+	TEST_F(FLevelMapLifecycleTests, UndoSourceReplacementDetachesTheNewlyMountedLevel)
+	{
+		FPackagePath FirstPath, SecondPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/FirstSource", FirstPath));
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/SecondSource", SecondPath));
+		DWorld* First = nullptr;
+		DWorld* Second = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(FirstPath, First));
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(SecondPath, Second));
+		ASSERT_TRUE(SavePackage(First->GetPackage()));
+		ASSERT_TRUE(SavePackage(Second->GetPackage()));
+		auto* Entry = NewObject<DLevelStreaming>(World, "Room");
+		ASSERT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(First)));
+		ASSERT_TRUE(World->AddStreamingLevel(Entry));
+
+		auto* History = Host->GetTransactor();
+		ASSERT_GE(History->Begin("test", "Replace source"), 0);
+		EXPECT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Second)));
+		History->End();
+		std::string Error;
+		ASSERT_TRUE(Host->MakeLevelCurrent(Entry, Error)) << Error;
+		EXPECT_FALSE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(First)));
+		ASSERT_TRUE(History->Undo());
+		EXPECT_FALSE(Entry->IsLevelLoaded());
+		EXPECT_EQ(World->GetCurrentLevel(), World->GetPersistentLevel());
+		EXPECT_EQ(Second->GetPersistentLevel()->GetWorld(), nullptr);
+		ASSERT_TRUE(Host->MakeLevelCurrent(Entry, Error)) << Error;
+		EXPECT_EQ(World->GetCurrentLevel()->GetPackage()->GetPackagePathIdentity(), FirstPath);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, ChildContentAndPlacementSaveToTheirOwningMaps)
 	{
 		FPackagePath ChildPath;
@@ -458,12 +488,16 @@ namespace
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Source));
 		ASSERT_TRUE(SavePackage(Source->GetPackage()));
 		auto* Entry = NewObject<DLevelStreaming>(World, "Room");
-		Entry->WorldAsset = Source;
-		Entry->LevelTransform.Translation.x = 10;
+		EXPECT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Source)));
+		FTransform EntryTransform;
+		EntryTransform.Translation.x = 10;
+		EXPECT_TRUE(Entry->SetLevelTransform(EntryTransform));
 		ASSERT_TRUE(World->AddStreamingLevel(Entry));
 		auto* Second = NewObject<DLevelStreaming>(World, "SecondRoom");
-		Second->WorldAsset = Source;
-		Second->LevelTransform.Translation.x = 40;
+		EXPECT_TRUE(Second->SetWorldAsset(TSoftObjectPtr<DWorld>(Source)));
+		FTransform SecondTransform;
+		SecondTransform.Translation.x = 40;
+		EXPECT_TRUE(Second->SetLevelTransform(SecondTransform));
 		ASSERT_TRUE(World->AddStreamingLevel(Second));
 		ASSERT_TRUE(SavePackage(World->GetPackage()));
 
@@ -497,9 +531,16 @@ namespace
 		ASSERT_TRUE(Toolkit->SaveCurrent());
 		EXPECT_FALSE(Source->GetPackage()->IsDirty());
 
-		auto Moved = Entry->LevelTransform;
+		auto Moved = Entry->GetLevelTransform();
 		Moved.Translation.x = 20;
-		Entry->SetLevelTransform(Moved);
+		auto* History = Host->GetTransactor();
+		ASSERT_GE(History->Begin("test", "Move placement"), 0);
+		EXPECT_TRUE(Entry->SetLevelTransform(Moved));
+		History->End();
+		EXPECT_EQ(Placed->GetActorTransform().Translation.x, 22.);
+		ASSERT_TRUE(History->Undo());
+		EXPECT_EQ(Placed->GetActorTransform().Translation.x, 12.);
+		ASSERT_TRUE(History->Redo());
 		EXPECT_EQ(Placed->GetActorTransform().Translation.x, 22.);
 		EXPECT_TRUE(World->GetPackage()->IsDirty());
 		EXPECT_FALSE(Source->GetPackage()->IsDirty());
@@ -516,7 +557,7 @@ namespace
 		auto* Reloaded = Host->GetEditorWorld();
 		ASSERT_EQ(Reloaded->GetStreamingLevels().size(), 2u);
 		auto* Placement = Reloaded->GetStreamingLevels().front().Get();
-		EXPECT_EQ(Placement->LevelTransform.Translation.x, 20.);
+		EXPECT_EQ(Placement->GetLevelTransform().Translation.x, 20.);
 		ASSERT_TRUE(Host->MakeLevelCurrent(Placement, Error)) << Error;
 		auto* Child = Reloaded->GetCurrentLevel();
 		EXPECT_EQ(Child->GetPackage()->GetPackagePathIdentity(), ChildPath);
@@ -565,18 +606,20 @@ namespace
 		auto* Second = NewObject<DLevelStreaming>(World, "Second");
 		for (auto* Entry : {First, Second})
 		{
-			Entry->WorldAsset = Child;
+			EXPECT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Child)));
 			ASSERT_TRUE(World->AddStreamingLevel(Entry));
 		}
-		Second->LevelTransform.Translation.x = 40;
-		Second->InitialTarget = ELevelPlacementTarget::Visible;
+		FTransform SecondTransform;
+		SecondTransform.Translation.x = 40;
+		EXPECT_TRUE(Second->SetLevelTransform(SecondTransform));
+		EXPECT_TRUE(Second->SetInitialTarget(ELevelPlacementTarget::Visible));
 		FPackagePath OtherPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/PlayNeighbor", OtherPath));
 		DWorld* Neighbor = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, Neighbor));
 		ASSERT_TRUE(SavePackage(Neighbor->GetPackage()));
 		auto* Other = NewObject<DLevelStreaming>(World, "Neighbor");
-		Other->WorldAsset = Neighbor;
+		EXPECT_TRUE(Other->SetWorldAsset(TSoftObjectPtr<DWorld>(Neighbor)));
 		ASSERT_TRUE(World->AddStreamingLevel(Other));
 		ASSERT_TRUE(SavePackage(World->GetPackage()));
 		std::string Error;
@@ -645,7 +688,7 @@ namespace
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Child));
 		ASSERT_TRUE(SavePackage(Child->GetPackage()));
 		auto* Entry = NewObject<DLevelStreaming>(World, "Room");
-		Entry->WorldAsset = Child;
+		EXPECT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Child)));
 		ASSERT_TRUE(World->AddStreamingLevel(Entry));
 		ASSERT_TRUE(SavePackage(World->GetPackage()));
 		std::string Error;

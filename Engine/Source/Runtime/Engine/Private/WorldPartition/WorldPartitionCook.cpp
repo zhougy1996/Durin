@@ -193,14 +193,14 @@ namespace Durin
 			return Index;
 		}
 
-		void DescribeCell(DWorldPartitionCell& Entry, const std::string& Name, const std::vector<FContribution>& Items)
+		FGuid DescribeCell(DWorldPartitionCell& Entry, const std::string& Name, const std::vector<FContribution>& Items)
 		{
 			FSoftObjectPath Asset;
-			if (!FSoftObjectPath::TryCreate(Name + "." + Entry.GetFName().ToString(), Asset))
+			if (!FSoftObjectPath::TryCreate(Name + "." + Entry.GetFName().ToString(), Asset)
+				|| !Entry.SetWorldAsset(TSoftObjectPtr<DWorld>(Asset)))
 				throw std::runtime_error("Invalid generated cell path: " + Name);
-			Entry.WorldAsset = Asset;
 			const auto Identity = FXxHash128::HashBuffer(Name);
-			Entry.InstanceId = FGuid(uint32(Identity.HashHigh >> 32), uint32(Identity.HashHigh),
+			const FGuid Id(uint32(Identity.HashHigh >> 32), uint32(Identity.HashHigh),
 				uint32(Identity.HashLow >> 32), uint32(Identity.HashLow));
 			Entry.BoundsMin = Items.front().Bounds.Min;
 			Entry.BoundsMax = Items.front().Bounds.Max;
@@ -210,6 +210,7 @@ namespace Durin
 				Entry.BoundsMax = glm::max(Entry.BoundsMax, Item.Bounds.Max);
 				Entry.ActorIds.push_back(Item.Id);
 			}
+			return Id;
 		}
 
 		auto PopulateCell(DLevel& Destination, const std::vector<FContribution>& Items, const std::vector<DObject*>& Roots, EDuplicateMode Mode) -> size_t
@@ -244,7 +245,7 @@ namespace Durin
 			const auto Leaf = std::format("Cell_{}_{}", Coord.first, Coord.second);
 			auto* Entry = NewObject<DWorldPartitionCell>(&Play, FName(Leaf));
 			Entry->PlayGridCoordinate = Coord;
-			DescribeCell(*Entry, Prefix + "_Cells/" + Leaf, Items);
+			Entry->InstanceId = DescribeCell(*Entry, Prefix + "_Cells/" + Leaf, Items);
 			if (!Play.AddStreamingLevel(Entry)) throw std::runtime_error("Invalid PIE cell placement: " + Leaf);
 			Entry->PlayCellSource = NewObject<DWorld>(Entry, "CellWorld");
 			std::vector<DObject*> Roots;
@@ -306,9 +307,9 @@ namespace Durin
 			if (!FPackagePath::TryCreate(Name, Path))
 				throw std::runtime_error("Invalid generated cell path: " + Name);
 			auto* Entry = NewObject<DWorldPartitionCell>(&World, FName(Leaf));
+			Entry->InstanceId = DescribeCell(*Entry, Name, Items);
 			World.StreamingLevels.emplace_back(Entry);
-			DescribeCell(*Entry, Name, Items);
-			Context.GeneratedExports.emplace(Path, std::pair{Entry->WorldAsset.ToSoftObjectPath(), DWorld::StaticClass()});
+			Context.GeneratedExports.emplace(Path, std::pair{Entry->GetWorldAsset().ToSoftObjectPath(), DWorld::StaticClass()});
 			FBinaryWriter Key;
 			Key.WriteString("world-partition-cell/1");
 			Key.WriteString(Name);

@@ -544,7 +544,7 @@ namespace Durin::LevelEditor
 			for (const auto& Entry : World->GetStreamingLevels())
 			{
 				if (!Entry || Cast<DWorldPartitionCell>(Entry.Get())) continue;
-				const auto Label = std::format("{} ({})", Entry->GetName(), Entry->WorldAsset.ToSoftObjectPath().ToString());
+				const auto Label = std::format("{} ({})", Entry->GetName(), Entry->GetWorldAsset().ToSoftObjectPath().ToString());
 				if (ImGui::MenuItem(Label.c_str(), nullptr, Entry->GetLoadedLevel() == World->GetCurrentLevel())) Select(Entry.Get());
 			}
 			ImGui::EndMenu();

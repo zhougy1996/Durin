@@ -22,10 +22,24 @@ entries can reference the same map. `GetLevels()` reads live scene membership.
 Attaching the persistent level adds it once. Loading the map asset alone leaves
 membership empty. Maps with no authored entries have an empty streaming list.
 
+Use `GetInstanceId()` for identity. A host rejects duplicate IDs, foreign
+Outers, self references and invalid initial targets. Use `SetWorldAsset` with
+a top-level World path before loading or after unloading. A different valid
+path also clears a failed request and its diagnostic. A path can still fail
+to resolve during loading. Generated partition cells keep their original
+source because it determines their ID and PIE content. Set the authored
+default with `SetInitialTarget` while unloaded.
+
 In Game and PIE worlds, `SetShouldBeLoaded` and `SetShouldBeVisible` set independent
-game-thread targets. World Tick advances them at its next structural boundary.
+game-thread targets. `DetermineTargetState()` gives load withdrawal priority
+and preserves visibility intent for a later load. Explicit requests override
+the corresponding authored defaults until retirement. World Tick advances
+the entries at its next structural boundary.
 `UpdateLevelStreaming()` can advance pending work explicitly while the host is idle.
-Each entry holds its own async request and a transient duplicate of the source World.
+The World schedules entries and controls scene membership. Each entry advances
+its own state, polls only its current request and retains the transient duplicate
+of the source World. Canceling an unfinished request cannot publish an instance
+or emit a loaded event. `GetLoadedLevel()` reads the retained World's root.
 A hidden instance has a `GetLoadedLevel()` but no active host. Showing it attaches
 its level, registers components and routes BeginPlay when the host is playing.
 The level transform is the parent frame of unattached scene components, including
@@ -126,7 +140,11 @@ authored direct placement. Selecting a placement mounts its source map's
 persistent level in the editor World. One source can be edited through one
 placement at a time. Actor placement and component edits therefore dirty the
 source package. The placement transform belongs to the parent map and supplies
-a transient parent frame for the child. Saving preserves child-local transforms.
+a transient parent frame for the child. `SetLevelTransform` supports unmounted
+placements and visible editor mounts. Runtime instances reject changes while
+loading or resident. Editor undo and redo reapply the transform to mounted
+content. Restoring a different source detaches the previous mount before the
+next selection. Saving preserves child-local transforms.
 Save writes dirty source maps even after switching the edit target back to the
 root. Closing or switching maps lists dirty packages for Save, Discard or Cancel.
 Game and PIE streaming continue to create independent instances.

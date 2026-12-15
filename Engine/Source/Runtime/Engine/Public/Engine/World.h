@@ -216,12 +216,10 @@ namespace Durin
 			const FCollisionResponseParams& ResponseParams = {}) const -> bool;
 
 	private:
-		auto AdvanceStreamingLevel(DLevelStreaming& Entry) -> void;
+		friend class DLevelStreaming;
 		friend class DEditorEngine;
 		ENGINE_API auto MountEditorLevel(DLevelStreaming& Entry, DWorld& Source) -> bool;
-		auto ShowStreamingLevel(DLevelStreaming& Entry) -> void;
-		auto HideStreamingLevel(DLevelStreaming& Entry) -> void;
-		auto UnloadStreamingLevel(DLevelStreaming& Entry) -> void;
+		auto AddStreamingLevelToWorld(DLevelStreaming& Entry) -> bool;
 		auto RetireStreamingLevels() -> void;
 		uint64 StreamingActivationOrder = 0;
 		DPROPERTY()

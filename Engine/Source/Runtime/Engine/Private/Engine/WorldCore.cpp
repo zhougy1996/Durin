@@ -43,26 +43,21 @@ namespace Durin
 		return PersistentLevel.Get();
 	}
 
-	DLevelStreaming::DLevelStreaming(const FObjectInitializer& Initializer)
-		: Super(Initializer), InstanceId(Initializer.Purpose == EObjectConstructionPurpose::RuntimeObject ? FGuid::NewGuid() : FGuid{})
-	{
-	}
-
 	namespace
 	{
 		auto IsValidPlacement(const DWorld& Host, const DLevelStreaming* Entry) -> bool
 		{
-			if (!IsValid(Entry) || Entry->GetOuter() != &Host || !Entry->InstanceId.IsValid()) return false;
-			const auto& Path = Entry->WorldAsset.ToSoftObjectPath();
+			if (!IsValid(Entry) || Entry->GetOuter() != &Host || !Entry->GetInstanceId().IsValid()) return false;
+			const auto& Path = Entry->GetWorldAsset().ToSoftObjectPath();
 			return Path.IsTopLevelAsset() && Path.ToString() != Host.GetObjectPath()
-				&& Entry->InitialTarget <= ELevelPlacementTarget::Visible;
+				&& Entry->GetInitialTarget() <= ELevelPlacementTarget::Visible;
 		}
 	}
 
 	auto DWorld::AddStreamingLevel(DLevelStreaming* StreamingLevel) -> bool
 	{
 		if (!IsValidPlacement(*this, StreamingLevel) || std::ranges::any_of(StreamingLevels,
-			[&](const auto& Existing) { return Existing && Existing->InstanceId == StreamingLevel->InstanceId; })) return false;
+			[&](const auto& Existing) { return Existing && Existing->GetInstanceId() == StreamingLevel->GetInstanceId(); })) return false;
 		Modify();
 		StreamingLevels.emplace_back(StreamingLevel);
 		MarkPackageDirty();
@@ -76,7 +71,7 @@ namespace Durin
 		std::unordered_set<FGuid> InstanceIds;
 		for (const auto& Placement : StreamingLevels)
 		{
-			if (!IsValidPlacement(*this, Placement.Get()) || !InstanceIds.insert(Placement->InstanceId).second)
+			if (!IsValidPlacement(*this, Placement.Get()) || !InstanceIds.insert(Placement->GetInstanceId()).second)
 				return RejectLoadedObjectGraph(Placement ? Placement->GetObjectPath() : GetObjectPath(),
 					"Streaming level requires a unique instance ID, host Outer, external map path and valid initial target.");
 		}
@@ -363,7 +358,7 @@ namespace Durin
 		const auto Binding = Level->WorldBindingSerial;
 		auto CanContinue = [&] {
 			return CanDispatchSubsystems() && IsValid(Level) && Level->WorldBindingSerial == Binding
-				&& (!Placement || WorldType == EWorldType::Editor || (Placement->ShouldBeLoaded() && Placement->ShouldBeVisible()));
+				&& (!Placement || WorldType == EWorldType::Editor || Placement->DetermineTargetState() == ELevelPlacementTarget::Visible);
 		};
 		Subsystems.LevelChanged(*Level, true);
 		if (!CanContinue()) return false;

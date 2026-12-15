@@ -118,7 +118,7 @@ namespace Durin::RoadNet
 		if (!Await(EState::Unloaded)) return Fail("eviction");
 		if (IsGarbageCollectionRequested()) CollectGarbage(EObjectFlags::NoFlags);
 		if (!CheckRoads({Sibling}) || !World.ContainsActor(Sibling) || OldRoad.IsValid() || OldCamera.IsValid()
-			|| OldGuest.IsValid() || FindResidentPackage(Middle->WorldAsset.ToSoftObjectPath().GetPackagePath())
+			|| OldGuest.IsValid() || FindResidentPackage(Middle->GetWorldAsset().ToSoftObjectPath().GetPackagePath())
 			|| World.GetLocalPlayerController() != Controller || World.GetDefaultPawn() != Default
 			|| Controller->GetPawn() != Default || Default->GetController() != Controller
 			|| Controller->GetViewTarget() != Default || GEngine->GetActiveCameraComponent() != BaseCamera) return Fail("post-GC membership or player fallback");

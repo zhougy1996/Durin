@@ -33,7 +33,7 @@ namespace Durin::RoadNet
 			Probe->AddInstanceComponent(DWorldPartitionStreamingSourceComponent::StaticClass(), "RoadProbe"));
 		if (!Source) return false;
 		auto* Cell = World.GetStreamingLevels()[1].Get();
-		const auto Path = Cell->WorldAsset.ToSoftObjectPath().GetPackagePath();
+		const auto Path = Cell->GetWorldAsset().ToSoftObjectPath().GetPackagePath();
 		using EState = DLevelStreaming::ECurrentState;
 		bool HaveInstance = false;
 		TWeakObjectPtr<DLevel> OriginalLevel;
@@ -137,7 +137,7 @@ namespace Durin::RoadNet
 			for (size_t i = 0; i < 3; ++i)
 			{
 				auto* Entry = World->GetStreamingLevels()[i].Get();
-				const auto& Path = Entry->WorldAsset.ToSoftObjectPath().GetPackagePath();
+				const auto& Path = Entry->GetWorldAsset().ToSoftObjectPath().GetPackagePath();
 				if ((Mask & (1u << i)) == 0)
 				{
 					PreviousRoads[i] = nullptr;
@@ -177,7 +177,7 @@ namespace Durin::RoadNet
 			}
 			for (size_t i = 0; i < 3; ++i)
 			{
-				const auto& Path = World->GetStreamingLevels()[i]->WorldAsset.ToSoftObjectPath().GetPackagePath();
+				const auto& Path = World->GetStreamingLevels()[i]->GetWorldAsset().ToSoftObjectPath().GetPackagePath();
 				if ((FindResidentPackage(Path) != nullptr) != ((Mask & (1u << i)) != 0))
 				{
 					DURIN_ERROR("Unexpected residency for {} at x={}", Path.ToString(), X);

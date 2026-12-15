@@ -1754,12 +1754,17 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	Host->SetRenderScene(&Scene);
 	auto AddEntry = [&](FName Name, double X) {
 		auto* Entry = NewObject<DLevelStreaming>(Host.Get(), Name);
-		Entry->WorldAsset = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-		Entry->InitialTarget = ELevelPlacementTarget::LoadedHidden;
-		Entry->LevelTransform.Translation = {X, 0, 0};
+		EXPECT_TRUE(Entry->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path))));
+		EXPECT_TRUE(Entry->SetInitialTarget(ELevelPlacementTarget::LoadedHidden));
+		FTransform EntryTransform;
+		EntryTransform.Translation.x = X;
+		EXPECT_TRUE(Entry->SetLevelTransform(EntryTransform));
 		EXPECT_TRUE(Host->AddStreamingLevel(Entry));
 		return Entry;
 	};
+	FPackagePath Missing;
+	ASSERT_TRUE(FPackagePath::TryCreate("/StreamedInstances/Missing", Missing));
+	const TSoftObjectPtr<DWorld> MissingAsset(Testing::MakePackageLeafAssetObjectPathForTests(Missing));
 	auto* East = AddEntry("East", 10);
 	auto* West = AddEntry("West", 100);
 	auto Await = [&](DLevelStreaming& Entry, EState State) {
@@ -1787,10 +1792,35 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	};
 	East->OnLevelShown.AddLambda([&] { ++Shown; CheckBoundary(true); });
 	const auto HiddenHandle = East->OnLevelHidden.AddLambda([&] { ++Hidden; CheckBoundary(false); });
+	std::vector<EState> Boundaries;
+	East->OnLevelLoaded.AddLambda([&] { Boundaries.push_back(East->GetCurrentState()); });
+	East->OnLevelShown.AddLambda([&] { Boundaries.push_back(East->GetCurrentState()); });
+	East->OnLevelHidden.AddLambda([&] { Boundaries.push_back(East->GetCurrentState()); });
+	East->OnLevelUnloaded.AddLambda([&] { Boundaries.push_back(East->GetCurrentState()); });
 	West->SetShouldBeVisible(true);
 	Host->UpdateLevelStreaming();
 	EXPECT_EQ(East->GetCurrentState(), EState::Loading);
+	EXPECT_FALSE(East->SetWorldAsset(MissingAsset));
+	East->SetShouldBeVisible(true);
+	East->SetShouldBeLoaded(false);
+	EXPECT_EQ(East->DetermineTargetState(), ELevelPlacementTarget::Unloaded);
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(East->GetCurrentState(), EState::Unloaded);
+	EXPECT_TRUE(East->ShouldBeVisible());
+	ASSERT_TRUE(East->SetWorldAsset(MissingAsset));
+	East->SetShouldBeLoaded(true);
+	ASSERT_TRUE(Await(*East, EState::FailedToLoad));
+	EXPECT_FALSE(East->IsLevelLoaded());
+	ASSERT_TRUE(East->SetWorldAsset(West->GetWorldAsset()));
+	EXPECT_EQ(East->GetCurrentState(), EState::Unloaded);
+	EXPECT_TRUE(East->GetLastError().empty());
+	East->SetShouldBeLoaded(false);
 	ASSERT_TRUE(Await(*West, EState::LoadedVisible)) << West->GetLastError();
+	EXPECT_TRUE(Boundaries.empty());
+	EXPECT_FALSE(West->SetWorldAsset(MissingAsset));
+	EXPECT_FALSE(West->SetLevelTransform(FTransform{}));
+	East->SetShouldBeLoaded(true);
+	East->SetShouldBeVisible(false);
 	ASSERT_TRUE(Await(*East, EState::LoadedNotVisible)) << East->GetLastError();
 	EXPECT_EQ(Host->GetLevels().size(), 2u);
 	EXPECT_EQ(East->GetLoadedLevel()->GetWorld(), nullptr);
@@ -1809,7 +1839,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_EQ(Placed->GetActorTransform().Translation.x, 100);
 	ASSERT_TRUE(Placed->SetActorLocation({120, 0, 0}));
 	EXPECT_EQ(Placed->GetRootComponent()->GetRelativeTransform().Translation.x, 20);
-	auto* Source = East->WorldAsset.Get();
+	auto* Source = East->GetWorldAsset().Get();
 	ASSERT_NE(Source, nullptr);
 	EXPECT_EQ(Source->GetPersistentLevel()->FindActorByName("Marker")->GetActorTransform().Translation.x, 2);
 	EXPECT_EQ(Scene.Lights.size(), 2u);
@@ -1864,6 +1894,8 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	Host->UpdateLevelStreaming();
 	EXPECT_FALSE(East->IsLevelLoaded());
 	EXPECT_EQ(Hidden, 2);
+	EXPECT_EQ(Boundaries, (std::vector{EState::LoadedNotVisible, EState::LoadedVisible,
+		EState::LoadedNotVisible, EState::LoadedVisible, EState::LoadedNotVisible, EState::Unloaded}));
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_FALSE(OldA.IsValid());
 	EXPECT_EQ(B, West->GetLoadedLevel()->FindActorByName("Marker"));
@@ -1922,14 +1954,12 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_EQ(Scene.Lights.size(), 1u);
 	EXPECT_TRUE(B->HasBegunPlay());
 
-	FPackagePath Missing;
-	ASSERT_TRUE(FPackagePath::TryCreate("/StreamedInstances/Missing", Missing));
 	auto* MissingEntry = AddEntry("Missing", 0);
-	MissingEntry->WorldAsset = Testing::MakePackageLeafAssetObjectPathForTests(Missing);
+	EXPECT_TRUE(MissingEntry->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Missing))));
 	ASSERT_TRUE(Await(*MissingEntry, EState::FailedToLoad));
 	EXPECT_FALSE(MissingEntry->GetLastError().empty());
-	MissingEntry->WorldAsset = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	MissingEntry->SetShouldBeLoaded(true);
+	EXPECT_TRUE(MissingEntry->SetWorldAsset(TSoftObjectPtr<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path))));
+	EXPECT_TRUE(MissingEntry->GetLastError().empty());
 	Host->UpdateLevelStreaming();
 	EXPECT_EQ(MissingEntry->GetCurrentState(), EState::Loading);
 	Host->EndPlay();

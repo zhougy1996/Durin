@@ -11,8 +11,10 @@ Completed:
 
 P0 passed in [Level Lifecycle and Ownership](../Plans/LevelLifecycleAndOwnership.md).
 [P1](../Plans/PersistentLevelWorldActivation.md) completed with four independently
-reproduced baseline failures recorded in its validation evidence. P2 is ready
-for planning. P3 through P5 remain gated by their dependencies.
+reproduced baseline failures recorded in its validation evidence.
+[P2](../Plans/LevelStreamingStateAndPlacement.md) completed with one streaming
+state machine and checked placement edits. P3 is ready for planning.
+P4 and P5 remain gated by their dependencies.
 P6 and P7 require evidence.
 
 ## Outcome
@@ -63,7 +65,7 @@ Do not import networking, replication or UE editor infrastructure solely for par
   GC and shutdown coverage to real lifecycle boundaries. Exit when preview,
   empty editor, PIE restore, travel, Sandbox and RoadWeaver fixtures work
   without substituting a foreign root or retaining a compatibility queue.
-- [ ] P2: **Level Streaming State and Placement**. Requires P1. Move request,
+- [x] P2: **Level Streaming State and Placement**. Requires P1. Move request,
   failure, retry and target transitions to DLevelStreaming. Keep DWorld as
   scheduler. Reject source changes while resident or loading, reset failures
   on valid replacement and validate editor replay. Exit when target reversal,
