@@ -84,9 +84,9 @@ namespace Durin::RHICommandListTest
 			TextureSource);
 
 		const auto Accepted = Executor.Submit(ERHISubmitFlags::None);
-		ASSERT_TRUE(bool(Accepted));
-		EXPECT_EQ(Accepted, 1u);
+		ASSERT_TRUE(Accepted.IsValid());
 		Executor.CreateFence().Wait();
+		EXPECT_TRUE(Accepted.IsCompleted());
 		const auto Stats = Executor.GetStats();
 		EXPECT_EQ(Stats.RecordedCommandCount, 2u);
 		EXPECT_GE(Stats.PeakQueuePayloadBytes, BufferSource.size() + TextureSource.size());

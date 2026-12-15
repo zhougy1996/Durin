@@ -31,18 +31,19 @@ namespace Durin::VulkanRHI
 		std::vector<FPage> Pages;
 	};
 
-	// Native pages live exclusively on the RHI lane, separately from admission.
+	// Recording threads and ordered updates share mapped pages. Shutdown drains producers first.
 	class FVulkanUniformBufferPool
 	{
 	public:
 		VULKANRHI_API explicit FVulkanUniformBufferPool(FVulkanDevice& InDevice);
 		VULKANRHI_API ~FVulkanUniformBufferPool();
 		auto Reserve(uint64 Size) -> std::shared_ptr<FVulkanUniformBufferAdmission::FReservation> { return Admission->Reserve(Size); }
-		auto Resolve(const std::shared_ptr<FVulkanUniformBufferAdmission::FReservation>& Reservation)
-			-> std::pair<TRefCountPtr<FVulkanBuffer>, uint64>;
+		auto Upload(const FVulkanUniformBufferAdmission::FReservation& Reservation, FByteView Data)
+			-> TRefCountPtr<FVulkanBuffer>;
 	private:
 		FVulkanDevice& Device;
 		std::shared_ptr<FVulkanUniformBufferAdmission> Admission;
+		std::mutex PageMutex;
 		std::map<uint32, TRefCountPtr<FVulkanBuffer>> Buffers;
 	};
 

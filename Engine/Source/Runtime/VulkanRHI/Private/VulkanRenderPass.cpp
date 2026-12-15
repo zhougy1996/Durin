@@ -31,24 +31,6 @@ namespace Durin::VulkanRHI
 			return Action == ERHIRenderTargetStoreAction::Store ? vk::AttachmentStoreOp::eStore : vk::AttachmentStoreOp::eDontCare;
 		}
 
-		auto ToVulkanLayout(ERHITextureLayout Layout) -> vk::ImageLayout
-		{
-			switch (Layout)
-			{
-			case ERHITextureLayout::Undefined: return vk::ImageLayout::eUndefined;
-			case ERHITextureLayout::ColorAttachment: return vk::ImageLayout::eColorAttachmentOptimal;
-			case ERHITextureLayout::DepthStencilReadOnly: return vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-			case ERHITextureLayout::DepthStencilAttachment: return vk::ImageLayout::eDepthStencilAttachmentOptimal;
-			case ERHITextureLayout::ShaderReadOnly: return vk::ImageLayout::eShaderReadOnlyOptimal;
-			case ERHITextureLayout::TransferSource: return vk::ImageLayout::eTransferSrcOptimal;
-			case ERHITextureLayout::TransferDestination: return vk::ImageLayout::eTransferDstOptimal;
-			case ERHITextureLayout::General: return vk::ImageLayout::eGeneral;
-			case ERHITextureLayout::Present: return vk::ImageLayout::ePresentSrcKHR;
-			}
-			check(false);
-			return vk::ImageLayout::eUndefined;
-		}
-
 		auto ToVulkanSampleCount(uint8 NumSamples) -> vk::SampleCountFlagBits
 		{
 			switch (NumSamples)
@@ -62,11 +44,8 @@ namespace Durin::VulkanRHI
 			}
 		}
 
-		auto MakeAttachment(const FRHIAttachmentLayout& Layout, bool bFallback = false, bool bDepth = false) -> vk::AttachmentDescription
+		auto MakeAttachment(const FRHIAttachmentLayout& Layout, vk::ImageLayout ImageLayout) -> vk::AttachmentDescription
 		{
-			auto ImageLayout = [bFallback, bDepth](ERHITextureLayout Value) {
-				return bFallback && Value == ERHITextureLayout::Present ? vk::ImageLayout::eGeneral : ResolveDepthImageLayout(ToVulkanLayout(Value), bDepth);
-			};
 			return vk::AttachmentDescription()
 				.setFormat(ToVulkan_PixelFormat(Layout.Format))
 				.setSamples(ToVulkanSampleCount(Layout.NumSamples))
@@ -74,14 +53,13 @@ namespace Durin::VulkanRHI
 				.setStoreOp(ToVulkanStoreAction(Layout.StoreAction))
 				.setStencilLoadOp(ToVulkanLoadAction(Layout.StencilLoadAction))
 				.setStencilStoreOp(ToVulkanStoreAction(Layout.StencilStoreAction))
-				.setInitialLayout(ImageLayout(Layout.InitialLayout))
-				.setFinalLayout(ImageLayout(Layout.FinalLayout));
+				.setInitialLayout(ImageLayout)
+				.setFinalLayout(ImageLayout);
 		}
 
 	}
 
-	FVulkanRenderPassKey::FVulkanRenderPassKey(const FRHIRenderTargetLayout& InLayout, uint32 InFallbackAttachments)
-		: FallbackAttachments(InFallbackAttachments)
+	FVulkanRenderPassKey::FVulkanRenderPassKey(const FRHIRenderTargetLayout& InLayout)
 	{
 		Layout.NumColorRenderTargets = InLayout.NumColorRenderTargets;
 		Layout.bHasDepthStencil = InLayout.bHasDepthStencil;
@@ -92,12 +70,13 @@ namespace Durin::VulkanRHI
 		if (Layout.bHasDepthStencil)
 		{
 			Layout.DepthStencilAttachment = InLayout.DepthStencilAttachment;
+			Layout.DepthStencilAccess = InLayout.DepthStencilAccess;
 		}
 	}
 
 	auto FVulkanRenderPassKeyHasher::operator()(const FVulkanRenderPassKey& Key) const -> size_t
 	{
-		return FRHIRenderTargetLayoutHasher{}(Key.Layout) ^ std::hash<uint32>{}(Key.FallbackAttachments);
+		return FRHIRenderTargetLayoutHasher{}(Key.Layout);
 	}
 
 	FVulkanRenderPass::FVulkanRenderPass(FVulkanDevice& InDevice, const FVulkanRenderPassKey& InKey)
@@ -111,21 +90,16 @@ namespace Durin::VulkanRHI
 		ColorReferences.reserve(Key.Layout.NumColorRenderTargets);
 		ResolveReferences.reserve(Key.Layout.NumColorRenderTargets);
 
-		vk::PipelineStageFlags SubpassStages{};
-		vk::AccessFlags SubpassAccess{};
-
 		for (uint32 Index = 0; Index < Key.Layout.NumColorRenderTargets; ++Index)
 		{
 			const auto& Color = Key.Layout.ColorAttachments[Index];
 			ColorReferences.emplace_back(static_cast<uint32>(Attachments.size()), vk::ImageLayout::eColorAttachmentOptimal);
-			Attachments.push_back(MakeAttachment(Color.RenderTarget, (Key.FallbackAttachments & (1u << (2 * Index))) != 0));
-			SubpassStages |= vk::PipelineStageFlagBits::eColorAttachmentOutput;
-			SubpassAccess |= vk::AccessFlagBits::eColorAttachmentRead | vk::AccessFlagBits::eColorAttachmentWrite;
+			Attachments.push_back(MakeAttachment(Color.RenderTarget, vk::ImageLayout::eColorAttachmentOptimal));
 
 			if (Color.bHasResolveTarget)
 			{
 				ResolveReferences.emplace_back(static_cast<uint32>(Attachments.size()), vk::ImageLayout::eColorAttachmentOptimal);
-				Attachments.push_back(MakeAttachment(Color.ResolveTarget, (Key.FallbackAttachments & (2u << (2 * Index))) != 0));
+				Attachments.push_back(MakeAttachment(Color.ResolveTarget, vk::ImageLayout::eColorAttachmentOptimal));
 			}
 			else
 			{
@@ -136,18 +110,10 @@ namespace Durin::VulkanRHI
 		vk::AttachmentReference DepthReference;
 		if (Key.Layout.bHasDepthStencil)
 		{
-			const bool bReadOnly = IsReadOnlyDepthAccess(Key.Layout.DepthStencilAttachment.InitialAccess);
+			const bool bReadOnly = IsReadOnlyDepthAccess(Key.Layout.DepthStencilAccess);
 			DepthReference = vk::AttachmentReference(static_cast<uint32>(Attachments.size()), bReadOnly
 				? vk::ImageLayout::eDepthStencilReadOnlyOptimal : vk::ImageLayout::eDepthStencilAttachmentOptimal);
-			Attachments.push_back(MakeAttachment(Key.Layout.DepthStencilAttachment, false, true));
-			SubpassStages |= vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests;
-			SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentRead;
-			if (!bReadOnly) SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentWrite;
-			if (Key.Layout.DepthStencilAttachment.InitialAccess == SampledDepthRead)
-			{
-				SubpassStages |= vk::PipelineStageFlagBits::eFragmentShader;
-				SubpassAccess |= vk::AccessFlagBits::eShaderRead;
-			}
+			Attachments.push_back(MakeAttachment(Key.Layout.DepthStencilAttachment, DepthReference.layout));
 		}
 
 		AttachmentCount = static_cast<uint32>(Attachments.size());
@@ -162,22 +128,9 @@ namespace Durin::VulkanRHI
 			Subpass.setPDepthStencilAttachment(&DepthReference);
 		}
 
-		// Dependencies participate in Vulkan render-pass compatibility. A PSO is reused across
-		// load/store and layout variants, including passes whose external producer or consumer differs.
-		const auto ExternalStages = vk::PipelineStageFlagBits::eAllCommands;
-		const auto ExternalAccess = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite;
-		std::array<vk::SubpassDependency, 2> Dependencies;
-		Dependencies[0].setSrcSubpass(VK_SUBPASS_EXTERNAL).setDstSubpass(0)
-			.setSrcStageMask(ExternalStages).setDstStageMask(SubpassStages)
-			.setSrcAccessMask(ExternalAccess).setDstAccessMask(SubpassAccess)
-			.setDependencyFlags(vk::DependencyFlagBits::eByRegion);
-		Dependencies[1].setSrcSubpass(0).setDstSubpass(VK_SUBPASS_EXTERNAL)
-			.setSrcStageMask(SubpassStages).setDstStageMask(ExternalStages)
-			.setSrcAccessMask(SubpassAccess).setDstAccessMask(ExternalAccess)
-			.setDependencyFlags(vk::DependencyFlagBits::eByRegion);
-
+		// This pass has one subpass. Explicit barriers order external producers and consumers.
 		vk::RenderPassCreateInfo CreateInfo;
-		CreateInfo.setAttachments(Attachments).setSubpasses(Subpass).setDependencies(Dependencies);
+		CreateInfo.setAttachments(Attachments).setSubpasses(Subpass);
 		const auto Result = Device.GetHandle().createRenderPass(&CreateInfo, nullptr, &RenderPass);
 		if (Result != vk::Result::eSuccess)
 			TerminateVulkanFailure(Result, "Vulkan render pass creation");
@@ -212,10 +165,10 @@ namespace Durin::VulkanRHI
 		Framebuffers.clear();
 	}
 
-	auto FVulkanRenderPassManager::GetOrCreateRenderPass(const FRHIRenderTargetLayout& InLayout, uint32 FallbackAttachments) -> FVulkanRenderPass*
+	auto FVulkanRenderPassManager::GetOrCreateRenderPass(const FRHIRenderTargetLayout& InLayout) -> FVulkanRenderPass*
 	{
 		checkf(InLayout.IsValid(), "Cannot create a Vulkan render pass from an invalid render target layout.");
-		const FVulkanRenderPassKey Key(InLayout, FallbackAttachments);
+		const FVulkanRenderPassKey Key(InLayout);
 		{
 			std::shared_lock Lock(RenderPassMutex);
 			if (const auto It = RenderPasses.find(Key); It != RenderPasses.end())

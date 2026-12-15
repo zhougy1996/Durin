@@ -102,8 +102,6 @@ namespace Durin::VulkanRHI
 		Color.Format = EPixelFormat::RGBA8_UNORM;
 		Color.LoadAction = ERHIRenderTargetLoadAction::Clear;
 		Color.StoreAction = ERHIRenderTargetStoreAction::Store;
-		Color.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-		Color.FinalAccess = ERHIAccess::GraphicsShaderRead;
 		FComputePipelineStateInitializer ComputeInit;
 		ComputeInit.ComputeShader = Shaders[0];
 		ASSERT_TRUE(BuildPipelineLayoutFromReflection(std::array{Compiled.CompiledShaders[0].Reflection}, ComputeInit.PipelineLayout));
@@ -168,6 +166,8 @@ namespace Durin::VulkanRHI
 						FRHIRenderPassInfo Pass;
 						Pass.RenderTargetLayout = TargetLayout;
 						Pass.ColorRenderTargets[0] = Output;
+						Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+							ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 						Commands.BeginRenderPass(Pass, "BindingTiming");
 						Commands.SetViewport(0, 0, 0, DrawCount, 1, 1);
 					}

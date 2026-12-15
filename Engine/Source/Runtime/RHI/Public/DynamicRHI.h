@@ -229,7 +229,7 @@ namespace Durin
 		RHI_API virtual auto RHIWaitForCompletion(const FRHIGPUSyncPointRef& SyncPoint,
 			uint64 TimeoutNanoseconds) -> ERHIGPUWaitResult;
 		RHI_API auto RHIGetCapabilities() const -> const FRHICapabilities*;
-		// Creates a parameter resource without native allocation on the recording lane.
+		// Native backends publish initialized constants before returning to the recording thread.
 		RHI_API virtual auto RHICreateUniformBuffer(const FRHIUniformBufferLayout& Layout,
 			ERHIBufferLifetimeUsage Usage, FByteView InitialData,
 			std::span<FRHIResource* const> References) -> TRefCountPtr<FRHIUniformBuffer>;
@@ -298,8 +298,9 @@ namespace Durin
 			return {};
 		}
 
+		virtual auto RHISupportsParallelTranslate() const -> bool { return false; }
+		virtual auto RHISupportsParallelRenderPasses() const -> bool { return false; }
 		// Recording-thread query. Only inspect immutable resource identity here.
-		virtual auto RHIPrepareParallelUniforms(std::span<const FRHIShaderParameterResource>) -> void {}
 		virtual auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource>) const -> bool { return true; }
 		// The job acquires its child context on first replay and finalizes it once.
 		// The parent keeps the parallel pass alive until all children have joined.

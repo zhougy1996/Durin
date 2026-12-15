@@ -3,7 +3,10 @@
 
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
+#include "RHICommandList.h"
+#include "RHITaskPipe.h"
 #include "RHIThread.h"
+#include "Tasks/Task.h"
 #include "Threading/Runnable.h"
 #include "Threading/ThreadEvent.h"
 #include "Threading/RunnableThread.h"
@@ -181,6 +184,48 @@ namespace Durin
 		EXPECT_TRUE(bObservedGlobalOwner);
 	}
 
+	TEST_F(FRHIThreadTests, TaskPipeAppendsReadyWorkAndExtendsCompletionAcrossClose)
+	{
+		using RHIPrivate::FTaskPipe;
+		FRHIThread Thread;
+		ASSERT_TRUE(Thread.Start());
+		Tasks::FTaskEvent Start("Test.StartPipe"), Resume("Test.ResumePipe");
+		FThreadEvent Marker;
+		std::vector<int> Order;
+		FTaskPipe Pipe(FTaskPipe::ETarget::RHIThread);
+		Pipe.Enqueue("Test.First", Start, [&](FTaskPipe::FTask&) {
+			Order.push_back(1);
+			// A separately scheduled second task would run after this marker.
+			Tasks::Launch("Test.Marker", [&] {
+				Order.push_back(3);
+				Marker.Trigger();
+			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
+		});
+		Pipe.Enqueue("Test.Extend", {}, [&, First = true](FTaskPipe::FTask& Task) mutable {
+			if (std::exchange(First, false))
+			{
+				Order.push_back(2);
+				Task.ExtendTask(Resume);
+				return;
+			}
+			Order.push_back(4);
+		});
+		Pipe.Enqueue("Test.Suffix", {}, [&](FTaskPipe::FTask&) { Order.push_back(5); });
+		const auto Closed = Pipe.Close();
+		Pipe.Enqueue("Test.Next", {}, [&](FTaskPipe::FTask&) {
+			EXPECT_TRUE(Closed.IsCompleted());
+			Order.push_back(6);
+		});
+		const auto Done = Pipe.Close();
+		Start.Trigger();
+		EXPECT_TRUE(Marker.WaitFor(5));
+		EXPECT_FALSE(Closed.IsCompleted());
+		EXPECT_FALSE(Done.IsCompleted());
+		Resume.Trigger();
+		ASSERT_TRUE(Done.Wait(5));
+		EXPECT_EQ(Order, (std::vector<int>{1, 2, 3, 4, 5, 6}));
+	}
+
 	TEST_F(FRHIThreadTests, DispatchReturnsBeforeFIFOReplayAndExactSerialCompletes)
 	{
 		FRHIThread Thread;
@@ -201,17 +246,25 @@ namespace Durin
 		ASSERT_TRUE(bool(FirstSubmission));
 		ASSERT_TRUE(FirstStarted.WaitFor(1.0));
 
-		FRHIThreadWork Second;
-		Second.Execute = [&]() {
+		FRHICommandListExecutor Executor;
+		Executor.SetThreadedMode(Thread);
+		Executor.GetImmediateCommandList().EnqueueLambda([&] {
+			EXPECT_TRUE(IsInRHIThread());
+			EXPECT_EQ(Thread.GetStats().CompletedSerial, FirstSubmission);
 			std::lock_guard Lock(OrderMutex);
 			Order.push_back(2);
-		};
-		const uint64 SecondSubmission = Thread.Enqueue(std::move(Second));
-		ASSERT_TRUE(bool(SecondSubmission));
+		});
+		const auto Completion = Executor.Submit(ERHISubmitFlags::None);
+		EXPECT_EQ(Thread.CaptureLastSubmittedSerial(), FirstSubmission);
+		auto Fence = Executor.CreateFence();
+		const uint64 SecondSubmission = Thread.CaptureLastSubmittedSerial();
+		EXPECT_EQ(SecondSubmission, FirstSubmission + 1);
 		EXPECT_FALSE(Thread.GetStats().CompletedSerial >= SecondSubmission);
 
 		ReleaseFirst.Trigger();
-		Thread.WaitForSerial(SecondSubmission);
+		Fence.Wait();
+		EXPECT_TRUE(Completion.IsCompleted());
+		Executor.SetInlineMode();
 		std::lock_guard Lock(OrderMutex);
 		EXPECT_EQ((std::vector<int>{1, 2}), Order);
 	}

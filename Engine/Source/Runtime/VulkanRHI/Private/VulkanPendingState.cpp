@@ -189,27 +189,23 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanPendingComputeState::SetShaderParameters(FRHIShader* InShader,
-		std::span<const FRHIShaderParameterResource> InResourceParameters, bool bResolvingUniforms) -> void
+		std::span<const FRHIShaderParameterResource> InResourceParameters) -> void
 	{
-		check(CurrentPipelineState && (InShader || bResolvingUniforms));
-		if (!bResolvingUniforms)
-		{
-			const FComputePipelineStateKey& Key = CurrentPipelineState->GetKey();
-			requiref(MatchesPipelineShaderIdentity(*InShader, Key),
-				"Shader parameter update does not belong to the active compute pipeline.");
+		check(CurrentPipelineState && InShader);
+		const FComputePipelineStateKey& Key = CurrentPipelineState->GetKey();
+		requiref(MatchesPipelineShaderIdentity(*InShader, Key),
+			"Shader parameter update does not belong to the active compute pipeline.");
 #if DO_CHECK
-			const auto ValidationResult = ValidateShaderParameterUpdate(*Key.PipelineLayout,
-				EShaderStageFlags::Compute, InResourceParameters);
-			checkf(ValidationResult,
-				"Invalid compute shader parameter update: {}", ToString(ValidationResult.error()));
+		const auto ValidationResult = ValidateShaderParameterUpdate(*Key.PipelineLayout,
+			EShaderStageFlags::Compute, InResourceParameters);
+		checkf(ValidationResult,
+			"Invalid compute shader parameter update: {}", ToString(ValidationResult.error()));
 #endif
-			UniformBindings.Update(InResourceParameters);
-		}
 		std::vector<FTextureViewRHIRef> ResolvedViews;
 		for (auto Parameter : InResourceParameters)
 		{
 			ResolveBackBufferBinding(Parameter, ResolvedViews);
-			if (!bResolvingUniforms && IsUniformBufferResource(Parameter.Resource)) continue;
+			UniformBindings.Resolve(Parameter);
 			const auto It = std::ranges::find_if(PendingResources,
 				[&](const FRHIShaderParameterResource& Existing) {
 					return Existing.SetIndex == Parameter.SetIndex
@@ -279,17 +275,11 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanPendingComputeState::ResolveUniformBuffers() -> void
-	{
-		const auto Resolved = UniformBindings.Resolve();
-		if (!Resolved.empty()) SetShaderParameters(nullptr, Resolved, true);
-	}
-
 	auto FVulkanPendingComputeState::PrepareDescriptors(
 		FVulkanCommandListContext& InContext) -> void
 	{
 		check(CurrentPipelineState);
-		UniformBindings.PrepareForUse(InContext, ERHIAccess::ComputeUniformRead);
+		UniformBindings.RetainAllocations(InContext);
 		const uint64 Generation = Device.GetGlobalDescriptorPool().GetGeneration();
 		if (DescriptorPoolGeneration != Generation)
 		{
@@ -473,18 +463,18 @@ namespace Durin::VulkanRHI
 		checkf(ValidationResult,
 			"Invalid shader parameter update: {}", ToString(ValidationResult.error()));
 #endif
-		CurrentDescriptorState->SetShaderParameters(InShader, InResourceParameters);
+		CurrentDescriptorState->SetShaderParameters(InResourceParameters);
 	}
 
-	auto FVulkanGraphicsPipelineDescriptorState::SetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters, bool bResolvingUniforms) -> void
+	auto FVulkanGraphicsPipelineDescriptorState::SetShaderParameters(
+		std::span<const FRHIShaderParameterResource> InResourceParameters) -> void
 	{
-		if (!bResolvingUniforms) UniformBindings.Update(InResourceParameters);
 		std::vector<FTextureViewRHIRef> ResolvedViews;
 		for (auto ResourceParameter : InResourceParameters)
 		{
 			ResolveBackBufferBinding(ResourceParameter, ResolvedViews);
 			// Resolve logical updates before deciding whether native descriptor contents changed.
-			if (!bResolvingUniforms && IsUniformBufferResource(ResourceParameter.Resource)) continue;
+			UniformBindings.Resolve(ResourceParameter);
 			if (PendingSets.size() <= ResourceParameter.SetIndex)
 				PendingSets.resize(static_cast<size_t>(ResourceParameter.SetIndex) + 1);
 			auto& Set = PendingSets[ResourceParameter.SetIndex];
@@ -526,24 +516,11 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanGraphicsPipelineDescriptorState::ResolveUniformBuffers(
-		bool bPrepared) -> void
-	{
-		const auto Resolved = UniformBindings.Resolve(bPrepared);
-		if (!Resolved.empty()) SetShaderParameters(nullptr, Resolved, true);
-	}
-
-	auto FVulkanPendingGraphicsState::ResolveUniformBuffers() -> void
-	{
-		check(CurrentDescriptorState);
-		CurrentDescriptorState->ResolveUniformBuffers(bIndependent);
-	}
-
 	auto FVulkanPendingGraphicsState::PrepareForDraw(FVulkanCommandListContext& InContext) -> void
 	{
 		check(CurrentPipelineState);
 		check(CurrentDescriptorState);
-		CurrentDescriptorState->UniformBindings.PrepareForUse(InContext, ERHIAccess::GraphicsUniformRead, bIndependent);
+		CurrentDescriptorState->UniformBindings.RetainAllocations(InContext);
 		const uint64 Generation = bIndependent ? 0 : Device.GetGlobalDescriptorPool().GetGeneration();
 		if (DescriptorPoolGeneration != Generation)
 		{

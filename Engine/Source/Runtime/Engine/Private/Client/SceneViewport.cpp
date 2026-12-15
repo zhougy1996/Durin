@@ -29,12 +29,14 @@ namespace Durin
 				Clear.RenderTargetLayout.NumColorRenderTargets = 1;
 				auto& Attachment = Clear.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 				Attachment.Format = Target->GetFormat();
-				Attachment.FinalLayout = ERHITextureLayout::Present;
-				Attachment.FinalAccess = ERHIAccess::Present;
 				Clear.ColorRenderTargets[0] = Target;
 				Clear.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Target,
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Clear, "PendingSceneWindow");
 				Commands.EndRenderPass();
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Target,
+					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
 				Commands.EndDrawingViewport(WindowTarget, true, false);
 				return;
 			}

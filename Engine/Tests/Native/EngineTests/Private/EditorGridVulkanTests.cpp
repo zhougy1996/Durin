@@ -461,6 +461,8 @@ namespace Durin
                     Bind(1, "FontSampler", Sampler.GetReference())};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "AuthoredImGui");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 4, 4, 1);
@@ -532,6 +534,8 @@ namespace Durin
 				HDRPass.ColorRenderTargets[0] = HDRTarget;
 				HDRPass.ColorClearValues[0] =
 					FClearValueBinding(4.0f, 2.0f, 0.5f, 0.5f);
+				CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(HDRPass.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				CommandList.BeginRenderPass(HDRPass, "HDRPreservationValidationPass");
 				CommandList.EndRenderPass();
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(

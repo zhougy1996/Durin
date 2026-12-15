@@ -213,7 +213,7 @@ namespace Durin::PostProcess
 			Fragment = GetGlobalShaderMap().GetShader<FSceneRectClearShader>();
 			if (!Vertex.GetRHIShader(false) || !Fragment.GetRHIShader(false)) return false;
 			Pipeline = RendererPrivate::CreateScreenPassPipeline(Vertex.GetRHIShader(false), Fragment.GetRHIShader(false),
-				FullscreenGeometry.GetVertexDeclaration_RenderThread(), Fragment.GetPipelineLayout(), RenderTargetLayouts::MakeGraphSceneTargets());
+				FullscreenGeometry.GetVertexDeclaration_RenderThread(), Fragment.GetPipelineLayout(), RenderTargetLayouts::MakeSceneTargets());
 			Pipeline.DepthStencilState = RHICreateDepthStencilState({.bEnableTest = true, .bEnableWrite = true,
 				.CompareOp = ERHIDepthCompareOp::Always});
 		}

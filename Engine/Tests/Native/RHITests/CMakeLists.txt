@@ -24,6 +24,7 @@ durin_add_native_test(RHIThreadTests
 	DOMAINS renderer
 	MODULES rhi
 	SOURCES Private/RHIThreadTests.cpp
+	INCLUDE_DIRECTORIES ${DURIN_PROJECT_SOURCE_DIR}/Runtime/RHI/Private
 	LIBRARIES Core RHI
 )
 

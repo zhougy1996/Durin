@@ -230,10 +230,14 @@ namespace Durin
 					RenderTargetLayouts::MakeDirectionalShadowDepth();
 				DepthPass.DepthStencilRenderTarget = Depth;
 				DepthPass.DepthStencilClearValue = FClearValueBinding(0.5f, 0u);
+				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+					Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
 				CommandList.BeginRenderPass(
 					DepthPass, "VolumetricCloudDepthClear"
 				);
 				CommandList.EndRenderPass();
+				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+					Durin::ERHIAccess::DepthStencilReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
 
 				FSceneView View;
 				View.ViewLocation = {0.0, 0.0, 1000.0};
@@ -395,10 +399,14 @@ namespace Durin
 				SceneClear.ColorRenderTargets[0] = SceneColor;
 				SceneClear.ColorClearValues[0] =
 					FClearValueBinding(0.25f, 0.5f, 0.75f, 1.0f);
+				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(SceneClear.ColorRenderTargets[0],
+					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 				CommandList.BeginRenderPass(
 					SceneClear, "VolumetricCloudCompositeSceneClear"
 				);
 				CommandList.EndRenderPass();
+				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(SceneClear.ColorRenderTargets[0],
+					Durin::ERHIAccess::ColorAttachmentReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
 				auto CompositeTargets =
 					Tests::FRendererFeatureTargetFixture::CreateCloudComposite(64, 32);
 				if (!CompositeTargets)

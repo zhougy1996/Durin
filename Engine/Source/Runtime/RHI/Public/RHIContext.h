@@ -106,9 +106,6 @@ namespace Durin
 	class IRHICommandContext : public IRHIComputeContext
 	{
 	public:
-		// Called on the owner before any worker starts. Null Pass denotes buffer copies.
-		// Isolated contexts must never borrow mutable parent state or submit work.
-		virtual auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool { return false; }
 		virtual auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch>) -> void { require(false); }
 		// Resolve a physical queue for an explicit submission. Single-context
 		// backends validate the requested queue in RHIBeginGPUSubmission.
@@ -117,12 +114,16 @@ namespace Durin
 		// Finalization and submission run on the replay owner. A null batch represents an empty prefix.
 		virtual auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> = 0;
 		virtual auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void = 0;
-		auto RHISubmitCommands() -> void { RHISubmitCommandLists(RHIFinalizePendingCommands()); }
+		auto RHISubmitCommands() -> void
+		{
+			if (auto Batch = RHIFinalizePendingCommands()) RHISubmitCommandLists(std::move(Batch));
+		}
 		// Return the native prefix that must be submitted before the corresponding backend operation.
 		// An empty result requires no submission at that boundary.
 		virtual auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }
 		virtual auto RHIFinalizeForPresent(FRHIViewport*) -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }
-		virtual auto RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }
+		// EndFrame is a submission boundary. Backends may attach their frame retirement signal here.
+		virtual auto RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch> { return RHIFinalizePendingCommands(); }
 		virtual auto RHIEndFrame() -> void = 0;
 		virtual auto RHIBeginRenderPass(const FRHIRenderPassInfo& InInfo, FName InName) -> void = 0;
 		virtual auto RHIEndRenderPass() -> void = 0;
@@ -141,7 +142,7 @@ namespace Durin
 		{ checkf(false, "This RHI context does not support indirect draw."); }
 		virtual auto RHIDrawIndexedIndirect(FRHIBuffer*, uint64) -> void
 		{ checkf(false, "This RHI context does not support indexed indirect draw."); }
-		// A null result leaves the parent untouched so the executor can begin a serial pass.
+		// Backends advertising RHISupportsParallelRenderPasses must return the native state for dispatched children.
 		virtual auto RHIBeginParallelRenderPass(const FRHIRenderPassInfo&, FName)
 			-> std::unique_ptr<FRHIParallelRenderPassState> { return {}; }
 		virtual auto RHIEndParallelRenderPass(FRHIParallelRenderPassState&,

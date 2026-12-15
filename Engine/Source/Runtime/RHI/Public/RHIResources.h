@@ -647,6 +647,7 @@ namespace Durin
 		auto GetFlags() const -> ETextureCreateFlags { return Flags; }
 		// Backend allocation including alignment when the implementation exposes it.
 		virtual auto GetBackendAllocationBytes() const -> uint64 { return 0; }
+		virtual auto HasExternalBacking() const -> bool { return false; }
 
 	protected:
 		explicit FRHITexture(ERHIResourceType InResourceType)
@@ -707,7 +708,7 @@ namespace Durin
 		DontCare,
 	};
 
-	// Describes one render-pass attachment's format and load/store transitions.
+	// Describes one render-pass attachment's format and load/store actions. Transitions are explicit.
 	struct FRHIAttachmentLayout
 	{
 		EPixelFormat Format = EPixelFormat::Unknown;
@@ -716,10 +717,6 @@ namespace Durin
 		ERHIRenderTargetStoreAction StoreAction = ERHIRenderTargetStoreAction::Store;
 		ERHIRenderTargetLoadAction StencilLoadAction = ERHIRenderTargetLoadAction::DontCare;
 		ERHIRenderTargetStoreAction StencilStoreAction = ERHIRenderTargetStoreAction::DontCare;
-		ERHITextureLayout InitialLayout = ERHITextureLayout::Undefined;
-		ERHITextureLayout FinalLayout = ERHITextureLayout::ColorAttachment;
-		ERHIAccess InitialAccess = ERHIAccess::None;
-		ERHIAccess FinalAccess = ERHIAccess::ColorAttachmentReadWrite;
 
 		auto operator==(const FRHIAttachmentLayout&) const -> bool = default;
 	};
@@ -739,6 +736,7 @@ namespace Durin
 	{
 		std::array<FRHIColorAttachmentLayout, MaxSimultaneousRenderTargets> ColorAttachments{};
 		FRHIAttachmentLayout DepthStencilAttachment{};
+		ERHIAccess DepthStencilAccess = ERHIAccess::DepthStencilReadWrite;
 		uint8 NumColorRenderTargets = 0;
 		bool bHasDepthStencil = false;
 
@@ -753,26 +751,7 @@ namespace Durin
 			auto IsValidAttachment = [](const FRHIAttachmentLayout& Attachment) {
 				const bool bValidSamples = Attachment.NumSamples == 1 || Attachment.NumSamples == 2 || Attachment.NumSamples == 4
 					|| Attachment.NumSamples == 8 || Attachment.NumSamples == 16;
-				auto AccessMatchesLayout = [](ERHIAccess Access, ERHITextureLayout Layout) {
-					switch (Layout)
-					{
-					case ERHITextureLayout::Undefined: return Access == ERHIAccess::None;
-					case ERHITextureLayout::ColorAttachment: return Access == ERHIAccess::ColorAttachmentReadWrite;
-					case ERHITextureLayout::DepthStencilReadOnly: return IsReadOnlyDepthAccess(Access);
-					case ERHITextureLayout::DepthStencilAttachment: return Access == ERHIAccess::DepthStencilReadWrite;
-					case ERHITextureLayout::ShaderReadOnly: return Access == ERHIAccess::GraphicsShaderRead;
-					case ERHITextureLayout::TransferSource: return Access == ERHIAccess::TransferRead;
-					case ERHITextureLayout::TransferDestination: return Access == ERHIAccess::TransferWrite;
-					case ERHITextureLayout::General: return Access == ERHIAccess::GraphicsShaderReadWrite;
-					case ERHITextureLayout::Present: return Access == ERHIAccess::Present;
-					}
-					return false;
-				};
-				return Attachment.Format != EPixelFormat::Unknown && bValidSamples
-					&& (Attachment.LoadAction != ERHIRenderTargetLoadAction::Load || Attachment.InitialLayout != ERHITextureLayout::Undefined)
-					&& (Attachment.StencilLoadAction != ERHIRenderTargetLoadAction::Load || Attachment.InitialLayout != ERHITextureLayout::Undefined)
-					&& AccessMatchesLayout(Attachment.InitialAccess, Attachment.InitialLayout)
-					&& AccessMatchesLayout(Attachment.FinalAccess, Attachment.FinalLayout);
+				return Attachment.Format != EPixelFormat::Unknown && bValidSamples;
 			};
 
 			uint8 RasterSamples = 0;
@@ -791,8 +770,9 @@ namespace Durin
 			}
 			if (bHasDepthStencil)
 			{
-				if (!IsValidAttachment(DepthStencilAttachment)) return false;
-				if (IsReadOnlyDepthAccess(DepthStencilAttachment.InitialAccess)
+				if (!IsValidAttachment(DepthStencilAttachment)
+					|| (DepthStencilAccess != ERHIAccess::DepthStencilReadWrite && !IsReadOnlyDepthAccess(DepthStencilAccess))) return false;
+				if (IsReadOnlyDepthAccess(DepthStencilAccess)
 					&& (DepthStencilAttachment.LoadAction != ERHIRenderTargetLoadAction::Load
 						|| DepthStencilAttachment.StoreAction != ERHIRenderTargetStoreAction::Store
 						|| DepthStencilAttachment.StencilLoadAction == ERHIRenderTargetLoadAction::Clear)) return false;
@@ -817,11 +797,7 @@ namespace Durin
 				Seed = Combine(Seed, static_cast<size_t>(Attachment.LoadAction));
 				Seed = Combine(Seed, static_cast<size_t>(Attachment.StoreAction));
 				Seed = Combine(Seed, static_cast<size_t>(Attachment.StencilLoadAction));
-				Seed = Combine(Seed, static_cast<size_t>(Attachment.StencilStoreAction));
-				Seed = Combine(Seed, static_cast<size_t>(Attachment.InitialLayout));
-				Seed = Combine(Seed, static_cast<size_t>(Attachment.FinalLayout));
-				Seed = Combine(Seed, static_cast<size_t>(Attachment.InitialAccess));
-				return Combine(Seed, static_cast<size_t>(Attachment.FinalAccess));
+				return Combine(Seed, static_cast<size_t>(Attachment.StencilStoreAction));
 			};
 
 			size_t Hash = Combine(0, Layout.NumColorRenderTargets);
@@ -833,7 +809,7 @@ namespace Durin
 				if (Color.bHasResolveTarget) Hash = HashAttachment(Hash, Color.ResolveTarget);
 			}
 			Hash = Combine(Hash, Layout.bHasDepthStencil);
-			return Layout.bHasDepthStencil ? HashAttachment(Hash, Layout.DepthStencilAttachment) : Hash;
+			return Layout.bHasDepthStencil ? HashAttachment(Combine(Hash, static_cast<size_t>(Layout.DepthStencilAccess)), Layout.DepthStencilAttachment) : Hash;
 		}
 	};
 
@@ -1439,7 +1415,7 @@ namespace Durin
 			if (Layout.bHasDepthStencil)
 			{
 				DepthStencilFormat = Layout.DepthStencilAttachment.Format;
-				bReadOnlyDepth = IsReadOnlyDepthAccess(Layout.DepthStencilAttachment.InitialAccess);
+				bReadOnlyDepth = IsReadOnlyDepthAccess(Layout.DepthStencilAccess);
 			}
 		}
 		auto operator==(const FGraphicsPipelineRenderTargets&) const -> bool = default;
@@ -1739,7 +1715,9 @@ namespace Durin
 		auto GetPendingData() const -> const std::shared_ptr<const FRHIBufferUploadData>& { return PendingData; }
 		auto GetPendingReferences() const -> std::span<const TRefCountPtr<FRHIResource>> { return PendingReferences; }
 	protected:
-		auto ReleasePendingData() -> void { PendingData.reset(); PendingReferences.clear(); }
+		// Native backends initialize their own storage directly from the caller's bytes.
+		RHI_API FRHIUniformBuffer(const FRHIUniformBufferLayout& InLayout,
+			ERHIBufferLifetimeUsage Usage, std::span<FRHIResource* const> References);
 	private:
 		friend class FRHICommandListBase;
 		// Recording-thread values; accepted commands retain their own references.

@@ -129,7 +129,7 @@ namespace Durin
 
 		auto MakeHitProxyLayout() -> FRHIRenderTargetLayout
 		{
-			auto Layout = RenderTargetLayouts::MakeGraphSceneTargets();
+			auto Layout = RenderTargetLayouts::MakeSceneTargets();
 			Layout.ColorAttachments[0].RenderTarget.Format = FHitProxyPixel::Format;
 			return Layout;
 		}

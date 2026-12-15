@@ -530,27 +530,20 @@ namespace Durin
 			ERHIRenderTargetStoreAction::Store, true, ResultAccess);
 	}
 
-	// A non-None exit access delegates attachment transitions to the render pass.
+	// Attachment actions govern content preservation. RDG owns the access transitions.
 	template<typename ParameterStruct, typename MemberType>
 	constexpr auto MakeRDGAttachmentMetadata(const char* Name, uint32 Offset,
-		ERHIRenderTargetLoadAction LoadAction, ERHIRenderTargetStoreAction StoreAction,
-		ERHIAccess ResultAccess = ERHIAccess::None) -> FRDGParameterMemberMetadata
+		ERHIRenderTargetLoadAction LoadAction, ERHIRenderTargetStoreAction StoreAction) -> FRDGParameterMemberMetadata
 	{
 		using FWrapper = typename TRDGParameterMemberTraits<MemberType>::ValueType;
 		constexpr bool bDepth = std::same_as<FWrapper, FRDGDepthStencilAttachmentParameter>;
 		static_assert(bDepth || std::same_as<FWrapper, FRDGColorAttachmentParameter>);
-		const bool bManaged = ResultAccess != ERHIAccess::None;
 		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType, FWrapper>(
-			Name, Offset, bDepth
-				? (bManaged ? ERDGParameterMemberKind::ManagedDepthStencilAttachment
-					: ERDGParameterMemberKind::DepthStencilAttachment)
-				: (bManaged ? ERDGParameterMemberKind::ManagedColorAttachment
-					: ERDGParameterMemberKind::ColorAttachment),
+			Name, Offset, bDepth ? ERDGParameterMemberKind::DepthStencilAttachment : ERDGParameterMemberKind::ColorAttachment,
 			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
 			ERDGUse::ReadWrite, bDepth ? ERHIAccess::DepthStencilReadWrite
 				: ERHIAccess::ColorAttachmentReadWrite,
-			LoadAction != ERHIRenderTargetLoadAction::Load, LoadAction, StoreAction,
-			bManaged, ResultAccess);
+			LoadAction != ERHIRenderTargetLoadAction::Load, LoadAction, StoreAction);
 	}
 
 	// Shader annotations decorate an existing semantic declaration without changing its use.
@@ -742,10 +735,7 @@ namespace Durin
 			ERHIRenderTargetLoadAction::Load;
 		ERHIRenderTargetStoreAction StoreAction =
 			ERHIRenderTargetStoreAction::Store;
-		bool bPassManagedTransition = false;
-		ERHIAccess ResultAccess = ERHIAccess::None;
 		ERHIAccess Access = ERHIAccess::None;
-		bool bGraphBoundary = false;
 		FRHITextureViewCache* ViewCache = nullptr;
 
 		explicit operator bool() const { return Texture != nullptr; }
@@ -756,6 +746,7 @@ namespace Durin
 	{
 		FTextureViewRHIRef View;
 		FRHIAttachmentLayout Layout;
+		ERHIAccess Access;
 		RENDERCORE_API auto BindColor(FRHIRenderPassInfo& Pass, uint32 Index) const -> void;
 		RENDERCORE_API auto BindDepthStencil(FRHIRenderPassInfo& Pass) const -> void;
 	};

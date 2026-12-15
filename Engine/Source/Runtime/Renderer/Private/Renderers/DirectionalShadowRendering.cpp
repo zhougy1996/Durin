@@ -114,7 +114,7 @@ namespace Durin::RendererPrivate
 				FMaterialShaderBlendModeKey, bool) const -> FMeshPipelineDescription override
 			{
 				const auto Shadow = MakeShadowMeshPipelineState(State);
-				return {.RenderTargets = RenderTargetLayouts::MakeGraphDirectionalShadowDepth(), .Topology = Topology,
+				return {.RenderTargets = RenderTargetLayouts::MakeDirectionalShadowDepth(), .Topology = Topology,
 					.Rasterizer = Shadow.Rasterizer, .Depth = Shadow.Depth};
 			}
 		};

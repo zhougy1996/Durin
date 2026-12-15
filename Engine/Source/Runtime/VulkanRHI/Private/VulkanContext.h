@@ -40,7 +40,6 @@ namespace Durin::VulkanRHI
 		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue);
 
 		~FVulkanCommandListContext() override;
-		auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool override;
 		auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override;
 		auto RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext* override;
 		auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override;
@@ -233,14 +232,6 @@ namespace Durin::VulkanRHI
 		// manager; the caller may release its query after recording ends.
 		std::vector<TRefCountPtr<FVulkanGPUTimingQuery>> PendingTimingQueries;
 
-		struct FPendingAttachmentState
-		{
-			FVulkanTexture* Texture = nullptr;
-			FRHITextureSubresourceRange Range{};
-			ERHIAccess FinalAccess = ERHIAccess::None;
-		};
-
-		std::vector<FPendingAttachmentState> PendingAttachmentStates;
 		struct FPendingReadback
 		{
 			FVulkanTransferRange Range;

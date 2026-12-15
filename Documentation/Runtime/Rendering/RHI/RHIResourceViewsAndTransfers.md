@@ -62,11 +62,12 @@ root frees memory, after all aliases retire.
 
 `FRHIUniformBuffer` derives directly from `FRHIResource`, independently of
 `FRHIBuffer`. It owns an immutable constant-size layout and a lifetime usage
-hint. Vulkan and Metal subclasses own the current native allocation. Initial
-bytes and native-resource references are copied into pending initialization
-storage; the creator list may be discarded before another list consumes the
-resource. First replay binding materializes the initial allocation and releases
-the pending CPU bytes. Uniform layout size is a nonzero multiple of 16.
+hint. Vulkan and Metal create the initial native allocation on the calling
+thread for layouts with constants. Constant sizes must be multiples of 16.
+Resource-only layouts retain their table without a constant allocation.
+The creator list may be discarded before another list consumes the resource.
+Ordered update replay replaces the current allocation, preserving any versions
+already captured by bindings.
 
 Structured and byte-address shader data use ordinary `FRHIBuffer` resources
 created through `RHICreateBuffer` with
@@ -146,7 +147,7 @@ and size. A logical uniform selects its physical allocation during bind replay.
 Vulkan uniform allocation ownership follows
 [the memory contract](VulkanMemoryAndGPUCompletion.md#logical-uniform-allocations).
 
-RDG sources, native buffer upload payloads, pending uniform data, and packed
+RDG sources, native buffer upload payloads, recorded uniform updates, and packed
 texture command arrays allocate CPU storage on demand. Diagnostics track live
 and peak owned bytes, aligned uniform backing ranges, and retained page
 capacity. Copying a span owns its exact bytes; taking a vector tracks its
@@ -157,8 +158,7 @@ last owner releases it. Ordinary buffers retain no permanent CPU upload copy.
 and `WriteBuffer` return void. Invalid ranges, resource types,
 or cyclic Uniform resource ownership violate enforced preconditions. Native creation
 uses the [required-success contract](RHICommandExecution.md#required-success-resource-creation).
-Native allocation failures and OOM terminate, including deferred allocations
-during consuming replay. Queue diagnostics count the owned upload bytes through replay
+Native allocation failures are terminal at creation and during update replay. Queue diagnostics count the owned upload bytes through replay
 and capture retirement.
 
 ## Binding and Attachment Ownership

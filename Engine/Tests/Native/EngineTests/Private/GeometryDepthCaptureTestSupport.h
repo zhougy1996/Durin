@@ -78,6 +78,8 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 			FRHIRenderPassInfo Pass;
 			Pass.RenderTargetLayout = Initializer.RenderTargetLayout;
 			Pass.ColorRenderTargets[0] = FloatTexture;
+			CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 			CommandList.BeginRenderPass(Pass, "GeometryDepthCapture");
 			CommandList.SetGraphicsPipelineState(*Pipeline);
 			CommandList.SetViewport(0, 0, 0, Source->GetSizeX(), Source->GetSizeY(), 1);

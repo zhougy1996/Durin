@@ -31,7 +31,10 @@ namespace Durin
 		bool bStoppedPermanently = false;
 		ERHIThreadAdmissionState AdmissionState = ERHIThreadAdmissionState::Stopped;
 		std::shared_ptr<Private::FNamedTaskThread> Queue;
-		Tasks::FTask DispatchTail;
+		// Native commands need FIFO publication. Translation additionally
+		// needs the previous submission to have finished executing.
+		Tasks::FTask PublicationTail;
+		Tasks::FTask LastClose;
 		uint64 LastSubmittedSerial = 0;
 		uint64 CompletedSerial = 0;
 		uint64 OutstandingEntryCount = 0;
@@ -45,45 +48,19 @@ namespace Durin
 		mutable std::mutex Mutex;
 		mutable std::condition_variable CompletionCV;
 
-		// Ordered work cannot pass a suspended translation. Unrelated named
-		// tasks can still run while its prerequisite is outstanding.
-		auto Dispatch(const Tasks::FTask& Gate, TMoveOnlyFunction<void()> Command) -> Tasks::FTask
+		// Final submission is a queue command. It runs after the named task
+		// has completed, so the last serial can safely close task admission.
+		auto AdmitLocked(const FRHIThreadWork& Work) -> uint64;
+		auto AccountLocked(uint32 Count, uint64 Bytes) -> void
 		{
-			if (Gate.IsCompleted())
-			{
-				Queue->EnqueueCommand(std::move(Command));
-				return {};
-			}
-			return Tasks::Launch("RHI.DispatchPublishedLists",
-				[Queue = Queue, Command = std::move(Command)]() mutable {
-					Queue->EnqueueCommand(std::move(Command));
-				}, Tasks::Prerequisites(Gate), Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
+			require(Bytes <= std::numeric_limits<uint64>::max() - OutstandingPayloadBytes);
+			require(Count <= std::numeric_limits<uint64>::max() - OutstandingBatchCount);
+			OutstandingBatchCount += Count;
+			OutstandingPayloadBytes += Bytes;
+			PeakOutstandingBatchCount = std::max(PeakOutstandingBatchCount, OutstandingBatchCount);
+			PeakOutstandingPayloadBytes = std::max(PeakOutstandingPayloadBytes, OutstandingPayloadBytes);
 		}
 
-		struct FTranslation
-		{
-			FState& Owner;
-			std::function<Tasks::FTask()> Advance;
-			TMoveOnlyFunction<void()> Submit;
-			Tasks::FTaskEvent Ready;
-
-			auto operator()() -> void
-			{
-				auto Gate = Advance();
-				if (Gate.IsValid())
-				{
-					// Resume as an ordered command. A named task would still be
-					// unpublished when the last submission closes queue admission.
-					Owner.Dispatch(Gate, std::move(*this));
-					return;
-				}
-				// This entry owns the FIFO until it returns. Release its captures
-				// and allow subsequent entries to queue behind the final submit.
-				Advance = {};
-				Ready.Trigger();
-				Submit();
-			}
-		};
 
 		auto BeginDrain() -> void
 		{
@@ -214,7 +191,7 @@ namespace Durin
 		RunnableOwner.reset();
 	}
 
-	auto FRHIThread::Enqueue(FRHIThreadWork&& Work) -> uint64
+	auto FRHIThread::FState::AdmitLocked(const FRHIThreadWork& Work) -> uint64
 	{
 		if (IsInRHIThread())
 		{
@@ -225,32 +202,42 @@ namespace Durin
 			RHITerminateOnFailure("RHI queue", "InvalidWork");
 		}
 
-		std::lock_guard Lock(State->Mutex);
-		if (State->AdmissionState != ERHIThreadAdmissionState::Running)
+		if (AdmissionState != ERHIThreadAdmissionState::Running)
 		{
 			RHITerminateOnFailure("RHI queue", "RHI thread is closed");
 		}
-		if (State->LastSubmittedSerial == std::numeric_limits<uint64>::max())
+		if (LastSubmittedSerial == std::numeric_limits<uint64>::max())
 		{
 			RHITerminateOnFailure("RHI queue", "SerialExhausted");
 		}
 
 		DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Enqueue.Admit");
-		require(Work.PayloadBytes <= std::numeric_limits<uint64>::max() - State->OutstandingPayloadBytes);
-		require(Work.BatchCount <= std::numeric_limits<uint64>::max() - State->OutstandingBatchCount);
-		const uint64 Serial = ++State->LastSubmittedSerial;
-		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} outstandingEntries={} batches={} payloadBytes={}", Serial, State->OutstandingEntryCount, Work.BatchCount, Work.PayloadBytes));
-		++State->OutstandingEntryCount;
-		State->OutstandingBatchCount += Work.BatchCount;
-		State->OutstandingPayloadBytes += Work.PayloadBytes;
-		State->PeakOutstandingEntryCount = std::max(
-			State->PeakOutstandingEntryCount, State->OutstandingEntryCount);
-		State->PeakOutstandingBatchCount = std::max(
-			State->PeakOutstandingBatchCount, State->OutstandingBatchCount);
-		State->PeakOutstandingPayloadBytes = std::max(
-			State->PeakOutstandingPayloadBytes, State->OutstandingPayloadBytes);
-		auto Translate = std::move(Work.Translate);
-		auto Command = [Owner = State.get(), Serial, Entry = std::move(Work)]() mutable {
+		AccountLocked(Work.BatchCount, Work.PayloadBytes);
+		const uint64 Serial = ++LastSubmittedSerial;
+		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} outstandingEntries={} batches={} payloadBytes={}", Serial, OutstandingEntryCount, Work.BatchCount, Work.PayloadBytes));
+		++OutstandingEntryCount;
+		PeakOutstandingEntryCount = std::max(
+			PeakOutstandingEntryCount, OutstandingEntryCount);
+		return Serial;
+	}
+
+	auto FRHIThread::CaptureLastClose() const -> Tasks::FTask
+	{
+		std::lock_guard Lock(State->Mutex);
+		return State->LastClose;
+	}
+
+	auto FRHIThread::Enqueue(FRHIThreadWork&& Work) -> uint64
+	{
+		return EnqueueAfter(std::move(Work), {}, Tasks::FTaskEvent("RHI.QueueClosed"));
+	}
+
+	auto FRHIThread::EnqueueAfter(FRHIThreadWork&& Work, const Tasks::FTask& Ready, Tasks::FTaskEvent Closed) -> uint64
+	{
+		std::lock_guard Lock(State->Mutex);
+		const auto Serial = State->AdmitLocked(Work);
+		State->LastClose = Closed;
+		auto Command = [Owner = State.get(), Serial, Closed = std::move(Closed), Entry = std::move(Work)]() mutable {
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.Execute");
 				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} batches={} payloadBytes={}", Serial, Entry.BatchCount, Entry.PayloadBytes));
@@ -272,18 +259,22 @@ namespace Durin
 				if (!Owner->OutstandingEntryCount && Owner->AdmissionState == ERHIThreadAdmissionState::Draining)
 					Owner->Queue->CloseAdmission();
 			}
+			Closed.Trigger();
 			Owner->CompletionCV.notify_all();
 		};
-		if (Translate)
+		if (Ready.IsCompleted() && State->PublicationTail.IsCompleted())
 		{
-			Tasks::FTaskEvent Ready("RHI.TranslationComplete");
-			State->Dispatch(State->DispatchTail, FState::FTranslation{*State, std::move(Translate), std::move(Command), Ready});
-			State->DispatchTail = Ready;
+			State->Queue->EnqueueCommand(std::move(Command));
+			State->PublicationTail = {};
 		}
-		else State->DispatchTail = State->Dispatch(State->DispatchTail, std::move(Command));
-		// std::function's moved-from state is valid but otherwise unspecified.
-		// Make accepted submission ownership explicit on every standard library.
-		Work = {};
+		else
+		{
+			State->PublicationTail = Tasks::Launch("RHI.QueueSubmit",
+				[Queue = State->Queue, Command = std::move(Command)]() mutable {
+					Queue->EnqueueCommand(std::move(Command));
+				}, Tasks::Prerequisites(State->PublicationTail, Ready), Tasks::ETaskPriority::Default,
+				Tasks::EExtendedTaskPriority::Inline);
+		}
 		return Serial;
 	}
 

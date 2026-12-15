@@ -223,13 +223,13 @@ namespace Durin::RendererPrivate
 				FMeshPipelineDescription Result{.Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = State.Depth};
 				if constexpr (Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::HybridSky)
 				{
-					Result.RenderTargets = Pass == EMeshPipelinePass::Sky ? RenderTargetLayouts::MakeGraphSceneTargets() : RenderTargetLayouts::MakeGraphHybridSceneBootstrap();
+					Result.RenderTargets = Pass == EMeshPipelinePass::Sky ? RenderTargetLayouts::MakeSceneTargets() : RenderTargetLayouts::MakeGraphHybridSceneBootstrap();
 					Result.Depth.bEnableWrite = false;
 					Result.Depth.bEnableTest = Pass == EMeshPipelinePass::HybridSky;
 					Result.Depth.CompareOp = ERHIDepthCompareOp::Equal;
 					return Result;
 				}
-				if constexpr (Pass == EMeshPipelinePass::Forward) Result.RenderTargets = RenderTargetLayouts::MakeGraphSceneTargets();
+				if constexpr (Pass == EMeshPipelinePass::Forward) Result.RenderTargets = RenderTargetLayouts::MakeSceneTargets();
 				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWater)
 				{
 					Result.RenderTargets = RenderTargetLayouts::MakeGraphSingleLayerWater();

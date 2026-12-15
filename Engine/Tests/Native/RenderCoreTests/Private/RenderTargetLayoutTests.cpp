@@ -11,8 +11,6 @@ namespace Durin
 			FRHIAttachmentLayout Attachment;
 			Attachment.Format = Format;
 			Attachment.NumSamples = NumSamples;
-			Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-			Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 			return Attachment;
 		}
 
@@ -26,8 +24,6 @@ namespace Durin
 			Layout.ColorAttachments[1].RenderTarget = MakeAttachment(EPixelFormat::RGBA16_FLOAT, 4);
 			Layout.bHasDepthStencil = true;
 			Layout.DepthStencilAttachment = MakeAttachment(EPixelFormat::D32, 4);
-			Layout.DepthStencilAttachment.FinalLayout = ERHITextureLayout::DepthStencilAttachment;
-			Layout.DepthStencilAttachment.FinalAccess = ERHIAccess::DepthStencilReadWrite;
 			return Layout;
 		}
 	}
@@ -62,10 +58,8 @@ namespace Durin
 		Candidate.ColorAttachments[0].RenderTarget.StoreAction = ERHIRenderTargetStoreAction::DontCare;
 		ExpectDifferent(Candidate);
 		Candidate = Baseline;
-		Candidate.ColorAttachments[0].RenderTarget.FinalLayout = ERHITextureLayout::Present;
-		ExpectDifferent(Candidate);
-		Candidate = Baseline;
-		Candidate.ColorAttachments[0].RenderTarget.FinalAccess = ERHIAccess::Present;
+		Candidate.DepthStencilAttachment.LoadAction = ERHIRenderTargetLoadAction::Load;
+		Candidate.DepthStencilAccess = ERHIAccess::DepthStencilRead;
 		ExpectDifferent(Candidate);
 		Candidate = Baseline;
 		Candidate.NumColorRenderTargets = 1;
@@ -96,11 +90,13 @@ namespace Durin
 		EXPECT_FALSE(Layout.IsValid());
 		Layout = MakeLayout();
 		Layout.ColorAttachments[0].RenderTarget.LoadAction = ERHIRenderTargetLoadAction::Load;
-		EXPECT_FALSE(Layout.IsValid());
-		Layout = MakeLayout();
-		Layout.ColorAttachments[1].RenderTarget.FinalLayout = ERHITextureLayout::General;
-		Layout.ColorAttachments[1].RenderTarget.FinalAccess = ERHIAccess::GraphicsShaderReadWrite;
 		EXPECT_TRUE(Layout.IsValid());
+		Layout.DepthStencilAccess = ERHIAccess::DepthStencilRead;
+		EXPECT_FALSE(Layout.IsValid());
+		Layout.DepthStencilAttachment.LoadAction = ERHIRenderTargetLoadAction::Load;
+		EXPECT_TRUE(Layout.IsValid());
+		Layout.DepthStencilAccess = ERHIAccess::Present;
+		EXPECT_FALSE(Layout.IsValid());
 		Layout = {};
 		EXPECT_FALSE(Layout.IsValid());
 	}

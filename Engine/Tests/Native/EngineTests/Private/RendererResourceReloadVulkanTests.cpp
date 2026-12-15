@@ -1,3 +1,4 @@
+#include "RHITransition.h"
 #include "NativeRHITestTiming.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "Tasks/TaskScheduler.h"
@@ -109,10 +110,6 @@ float4 FragmentMain() : SV_Target
 			Color.Format = EPixelFormat::SRGBA8_UNORM;
 			Color.LoadAction = ERHIRenderTargetLoadAction::Clear;
 			Color.StoreAction = ERHIRenderTargetStoreAction::Store;
-			Color.InitialLayout = ERHITextureLayout::Undefined;
-			Color.InitialAccess = ERHIAccess::None;
-			Color.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-			Color.FinalAccess = ERHIAccess::GraphicsShaderRead;
 			return Layout;
 		}
 
@@ -509,6 +506,8 @@ float4 FragmentMain() : SV_Target
 						PassInfo.ColorRenderTargets[0] = Color;
 						PassInfo.ColorClearValues[0] =
 							FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
+						CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(PassInfo.ColorRenderTargets[0],
+							ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 						CommandList.BeginRenderPass(
 							PassInfo,
 							"RendererReloadValidationPass");

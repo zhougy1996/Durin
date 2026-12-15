@@ -55,8 +55,10 @@ namespace Durin
 		auto operator=(const FRHIParallelRenderPassInfo&) -> FRHIParallelRenderPassInfo& = delete;
 		const FRHIRenderPassInfo Info;
 		const FName Name;
+		auto HasExternalTargets() const -> bool { return bExternalTargets; }
 
 	private:
+		bool bExternalTargets = false;
 		std::array<FTextureRHIRef, MaxSimultaneousRenderTargets> ColorRenderTargets, ColorResolveTargets;
 		std::array<FTextureViewRHIRef, MaxSimultaneousRenderTargets> ColorRenderTargetViews, ColorResolveTargetViews;
 		FTextureRHIRef DepthStencilRenderTarget;
@@ -97,6 +99,10 @@ namespace Durin
 		FRHICommandListBase(const FRHICommandListBase&) = delete;
 		auto operator=(const FRHICommandListBase&) -> FRHICommandListBase& = delete;
 
+		// Enable when replay changes resource state visible to later translations.
+		// Owner affinity alone does not require a mutation fence.
+		enum class EThreadFence : uint8 { Disabled, Enabled };
+
 		// Stores an owned callable in the command arena. Captures must own every
 		// value they need when the callable eventually replays. Native work must
 		// retain its own GPU dependencies beyond that CPU batch. Callers must report
@@ -114,6 +120,12 @@ namespace Durin
 			CallableType&& Callable,
 			size_t OwnedPayloadBytes) -> void
 		{
+			EnqueueLambda(EThreadFence::Disabled, std::forward<CallableType>(Callable), OwnedPayloadBytes);
+		}
+
+		template<typename CallableType>
+		auto EnqueueLambda(EThreadFence ThreadFence, CallableType&& Callable, size_t OwnedPayloadBytes) -> void
+		{
 			using FStoredCallable = std::remove_cvref_t<CallableType>;
 			static_assert(std::is_invocable_r_v<void, FStoredCallable&>);
 			struct FLambdaCommand
@@ -123,6 +135,7 @@ namespace Durin
 			};
 			auto* Node = ConstructCommand<FLambdaCommand>(ECommandAccess::Serial, std::forward<CallableType>(Callable));
 			CommitCommand(*Node, sizeof(FStoredCallable), OwnedPayloadBytes);
+			if (ThreadFence == EThreadFence::Enabled) MarkMutationFence();
 		}
 
 		RHI_API auto IsRecording() const -> bool;
@@ -236,6 +249,14 @@ namespace Durin
 			CommitCommand(*Node, sizeof(CommandType), OwnedPayloadBytes);
 			return &Node->Payload;
 		}
+		RHI_API auto MarkMutationFence() -> void;
+		template<typename CommandType, typename... ArgumentTypes>
+		auto RecordMutation(ArgumentTypes&&... Arguments) -> void
+		{
+			RecordCommand<CommandType>(std::forward<ArgumentTypes>(Arguments)...);
+			MarkMutationFence();
+		}
+
 		// Only for commands whose replay reads immutable inputs and writes to its assigned context.
 		template<typename CommandType, typename... ArgumentTypes>
 		auto RecordIndependentGraphicsCommand(ArgumentTypes&&... Arguments) -> void
@@ -500,10 +521,9 @@ namespace Durin
 		// independent list. The executor is the exclusive consumer of the task's result.
 		RHI_API auto QueueAsyncCommandList(Tasks::TTask<FRHICommandList>&& Recording) -> void;
 		auto GetExecutor() const -> FRHICommandListExecutor& { return *Executor; }
-		// Preserve a closed submission boundary for dependency-gated replay.
-		// Hands recorded work to the RHI executor without a completion wait or GPU flush.
-		// This dispatch consumes zero frame slots. Inline mode replays locally.
-		RHI_API auto DispatchToRHIThread() -> uint64;
+		// Dispatch now and return the open submission's event. Close before waiting.
+		// This consumes zero frame slots. Inline mode replays locally.
+		RHI_API auto DispatchToRHIThread() -> Tasks::FTask;
 		RHI_API auto IsRHIThreadEnabled() const -> bool;
 		// False while a render pass, diagnostic/timing scope, buffer lock, or GPU submission is open.
 		RHI_API auto CanDispatchToRHIThread() const -> bool;
@@ -534,22 +554,17 @@ namespace Durin
 		friend class FRHIGPUBufferReadback;
 	};
 
-	// CPU progress within one RHI lifecycle. The executor must outlive the fence.
+	// CPU completion of a closed submission. The event outlives its executor.
 	class FRHICommandListFence
 	{
 	public:
 		FRHICommandListFence() = default;
-
-		RHI_API auto IsComplete() const -> bool;
+		auto IsComplete() const -> bool { return Completion.IsCompleted(); }
 		RHI_API auto Wait() const -> void;
-		FORCEINLINE auto GetTargetSerial() const -> uint64 { return TargetSerial; }
 
 	private:
-		FRHICommandListFence(FRHICommandListExecutor& InExecutor, uint64 InTargetSerial);
-
-		FRHICommandListExecutor* Executor = nullptr;
-		uint64 TargetSerial = 0;
-
+		explicit FRHICommandListFence(Tasks::FTask Event) : Completion(std::move(Event)) {}
+		Tasks::FTask Completion;
 		friend class FRHICommandListExecutor;
 	};
 
@@ -570,18 +585,18 @@ namespace Durin
 		auto operator=(const FRHICommandListExecutor&) -> FRHICommandListExecutor& = delete;
 
 		RHI_API auto GetImmediateCommandList() -> FRHICommandListImmediate&;
-		RHI_API auto Submit(ERHISubmitFlags SubmitFlags) -> uint64;
+		// None dispatches now. Its event completes when the shared submission closes.
+		RHI_API auto Submit(ERHISubmitFlags SubmitFlags) -> Tasks::FTask;
 		RHI_API auto SubmitBeginFrame() -> void;
 		RHI_API auto SubmitEndFrame() -> void;
 		// Seal the immediate prefix and return the CPU fence for that exact submission.
 		RHI_API auto SubmitFence(ERHISubmitFlags SubmitFlags) -> FRHICommandListFence;
+		// Close only previously dispatched work, leaving the current recorder untouched.
 		RHI_API auto CreateFence() -> FRHICommandListFence;
 		RHI_API auto GetLastSubmittedSerial() const -> uint64;
 		RHI_API auto GetCompletedSerial() const -> uint64;
 		RHI_API auto GetFrameNumber() const -> uint64;
 		RHI_API auto GetStats() const -> FRHICommandListExecutorStats;
-		// TargetSerial must have been submitted in this RHI lifecycle.
-		RHI_API auto CreateFence(uint64 TargetSerial) -> FRHICommandListFence;
 		RHI_API auto SetThreadedMode(FRHIThread& InRHIThread) -> void;
 		RHI_API auto SetInlineMode() -> void;
 		// Runs one ordered operation on the active replay owner. Threaded callers
@@ -596,14 +611,13 @@ namespace Durin
 	private:
 		class FState;
 
-		auto Dispatch(ERHISubmitFlags SubmitFlags) -> uint64;
+		auto Dispatch(ERHISubmitFlags SubmitFlags) -> Tasks::FTask;
 		auto PrepareSynchronousOperation(bool bFlushRecordedCommands) -> void;
 		auto SubmitContextOperation(std::function<void(IRHICommandContext&)> Operation,
 			size_t OwnedPayloadBytes = 0) -> FRHICommandListFence;
 		auto QueueCommandList(FRHICommandList&& CommandList) -> void;
 		auto SealImmediateSegment() -> void;
-		RHI_API auto IsSerialComplete(uint64 Serial) const -> bool;
-		RHI_API auto WaitForSerial(uint64 Serial) const -> void;
+		auto WaitForCompletion(const Tasks::FTask& Completion) const -> void;
 		auto ExecuteSynchronousContextOperation(
 			bool bFlushRecordedCommands,
 			std::function<void(IRHICommandContext&)> Operation,
@@ -611,7 +625,6 @@ namespace Durin
 		std::unique_ptr<FState> State;
 		FRHICommandListImmediate CommandListImmediate;
 
-		friend class FRHICommandListFence;
 		friend class FRHICommandListBase;
 		friend class FRHICommandListImmediate;
 		friend class FRHIGPUBufferReadback;

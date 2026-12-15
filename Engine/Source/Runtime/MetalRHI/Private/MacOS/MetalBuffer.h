@@ -26,11 +26,11 @@ namespace Durin
 	{
 	public:
 		FMetalUniformBuffer(MTL::Device* InDevice, const FRHIUniformBufferLayout& Layout,
-			ERHIBufferLifetimeUsage Usage, FByteView Data, std::span<FRHIResource* const> References)
-			: FRHIUniformBuffer(Layout, Usage, Data, References), Device(NS::RetainPtr(InDevice)) {}
+			ERHIBufferLifetimeUsage Usage, FByteView Data, std::span<FRHIResource* const> References);
 		auto UpdateContents(FByteView Data, std::span<FRHIResource* const> References) -> void override;
-		auto GetAllocation() -> const std::shared_ptr<FMetalUniformAllocation>&;
+		auto GetAllocation() const -> const std::shared_ptr<FMetalUniformAllocation>& { return Allocation; }
 	private:
+		auto Allocate(FByteView Data, std::span<FRHIResource* const> References) -> void;
 		NS::SharedPtr<MTL::Device> Device;
 		std::shared_ptr<FMetalUniformAllocation> Allocation;
 	};

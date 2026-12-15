@@ -39,8 +39,7 @@ namespace Durin::VulkanRHI
 		auto SetComputePipelineState(FVulkanComputePipelineState& InPipelineState,
 			FVulkanCommandBuffer& InCmdBuffer) -> void;
 		auto SetShaderParameters(FRHIShader* InShader,
-			std::span<const FRHIShaderParameterResource> InResourceParameters, bool bResolvingUniforms = false) -> void;
-		auto ResolveUniformBuffers() -> void;
+			std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
 		auto PushConstants(FVulkanCommandListContext& InContext,
 			EShaderStageFlags StageFlags, uint32 Offset, uint32 Size,
 			const void* Data) -> void;
@@ -85,8 +84,7 @@ namespace Durin::VulkanRHI
 
 		~FVulkanGraphicsPipelineDescriptorState() { Reset(); }
 
-		auto SetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters, bool bResolvingUniforms = false) -> void;
-		auto ResolveUniformBuffers(bool bPrepared) -> void;
+		auto SetShaderParameters(std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
 
 		auto GetOrCreateDescriptorSetsForDraw(FVulkanDevice& Device, FVulkanGraphicsPipelineState& PipelineState) -> FDescriptorSetsForDraw;
 
@@ -136,7 +134,6 @@ namespace Durin::VulkanRHI
 
 		// Switches the active PSO and descriptor state, then binds the Vulkan pipeline.
 		auto SetGraphicsPipelineState(FVulkanGraphicsPipelineState& InPipelineState, FVulkanCommandBuffer& InCmdBuffer) -> void;
-		auto ResolveUniformBuffers() -> void;
 
 		auto SetViewport(float MinX, float MinY, float MinZ, float MaxX, float MaxY, float MaxZ) -> void;
 

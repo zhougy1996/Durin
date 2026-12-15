@@ -82,17 +82,6 @@ namespace Durin::RDGTest
 	END_RDG_PARAMETERS();
 	DEFINE_RDG_PARAMETERS(FManagedRead)
 
-	BEGIN_RDG_PARAMETERS(FManagedClear)
-		RDG_PARAMETER_FIELD(Color, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::ColorAttachmentReadWrite)
-	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FManagedClear)
-
-	BEGIN_RDG_PARAMETERS(FManagedLoad)
-		RDG_PARAMETER_FIELD(Color, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store, ERHIAccess::ColorAttachmentReadWrite)
-	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FManagedLoad)
 
 	BEGIN_RDG_PARAMETERS(FWritePair)
 		RDG_PARAMETER_FIELD(Output1, (FRDGBufferParameter), WordBufferMetadata, ERDGUse::Write)
@@ -142,12 +131,6 @@ namespace Durin::RDGTest
 	END_RDG_PARAMETERS();
 	DEFINE_RDG_PARAMETERS(FLoadColor)
 
-	BEGIN_RDG_PARAMETERS(FPublishColor)
-		RDG_PARAMETER_FIELD(Color, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
-	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FPublishColor)
-
 	BEGIN_RDG_PARAMETERS(FTextureAndTarget)
 		RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
 		RDG_PARAMETER_FIELD(Color, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
@@ -173,9 +156,9 @@ namespace Durin::RDGTest
 
 	BEGIN_RDG_PARAMETERS(FGBuffer)
 		RDG_PARAMETER_FIELD(Colors, (std::array<FRDGColorAttachmentParameter, 4>), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
+			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store)
 		RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
+			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store)
 	END_RDG_PARAMETERS();
 	DEFINE_RDG_PARAMETERS(FGBuffer)
 
@@ -706,14 +689,13 @@ namespace Durin
 					FGraphParameterLayoutFixture, decltype(Color),
 					FRDGColorAttachmentParameter>("Color",
 						offsetof(FGraphParameterLayoutFixture, Color),
-						ERDGParameterMemberKind::ManagedColorAttachment,
+						ERDGParameterMemberKind::ColorAttachment,
 						ERDGResourceKind::Texture,
 						ERDGParameterRangeKind::TextureSubresource,
 						ERDGUse::ReadWrite,
 						ERHIAccess::ColorAttachmentReadWrite, true,
 						ERHIRenderTargetLoadAction::Clear,
-						ERHIRenderTargetStoreAction::Store, true,
-						ERHIAccess::GraphicsShaderRead),
+						ERHIRenderTargetStoreAction::Store),
 				MakeRDGNestedFieldMetadata<FGraphParameterLayoutFixture, decltype(RenderTargets)>(
 					"RenderTargets", offsetof(FGraphParameterLayoutFixture, RenderTargets)),
 				MakeRDGResourceParameterMemberMetadata<
@@ -919,8 +901,8 @@ namespace Durin
 			std::array<FRDGTextureParameter, 2> Inputs;
 			FRDGBufferParameter Buffer;
 			FRenderTargetBindingSlots RenderTargets;
-			FRDGColorAttachmentParameter ManagedColor;
-			FRDGDepthStencilAttachmentParameter ManagedDepth;
+			FRDGColorAttachmentParameter ColorTarget;
+			FRDGDepthStencilAttachmentParameter DepthTarget;
 			FRDGManagedTextureParameter ManagedTexture;
 			FNestedGraphParameters Nested;
 
@@ -952,29 +934,27 @@ namespace Durin
 				MakeRDGNestedFieldMetadata<FAllGraphUseParameters, decltype(RenderTargets)>(
 					"RenderTargets", offsetof(FAllGraphUseParameters, RenderTargets)),
 				MakeRDGResourceParameterMemberMetadata<
-					FAllGraphUseParameters, decltype(ManagedColor),
-					FRDGColorAttachmentParameter>("ManagedColor",
-						offsetof(FAllGraphUseParameters, ManagedColor),
-						ERDGParameterMemberKind::ManagedColorAttachment,
+					FAllGraphUseParameters, decltype(ColorTarget),
+					FRDGColorAttachmentParameter>("ColorTarget",
+						offsetof(FAllGraphUseParameters, ColorTarget),
+						ERDGParameterMemberKind::ColorAttachment,
 						ERDGResourceKind::Texture,
 						ERDGParameterRangeKind::TextureSubresource,
 						ERDGUse::ReadWrite,
 						ERHIAccess::ColorAttachmentReadWrite, false,
 						ERHIRenderTargetLoadAction::Clear,
-						ERHIRenderTargetStoreAction::Store, true,
-						ERHIAccess::GraphicsShaderRead),
+						ERHIRenderTargetStoreAction::Store),
 				MakeRDGResourceParameterMemberMetadata<
-					FAllGraphUseParameters, decltype(ManagedDepth),
-					FRDGDepthStencilAttachmentParameter>("ManagedDepth",
-						offsetof(FAllGraphUseParameters, ManagedDepth),
-						ERDGParameterMemberKind::ManagedDepthStencilAttachment,
+					FAllGraphUseParameters, decltype(DepthTarget),
+					FRDGDepthStencilAttachmentParameter>("DepthTarget",
+						offsetof(FAllGraphUseParameters, DepthTarget),
+						ERDGParameterMemberKind::DepthStencilAttachment,
 						ERDGResourceKind::Texture,
 						ERDGParameterRangeKind::TextureSubresource,
 						ERDGUse::ReadWrite,
 						ERHIAccess::DepthStencilReadWrite, false,
 						ERHIRenderTargetLoadAction::Clear,
-						ERHIRenderTargetStoreAction::Store, true,
-						ERHIAccess::GraphicsShaderRead),
+						ERHIRenderTargetStoreAction::Store),
 				MakeRDGResourceParameterMemberMetadata<
 					FAllGraphUseParameters, decltype(ManagedTexture),
 					FRDGManagedTextureParameter>("ManagedTexture",
@@ -1564,7 +1544,7 @@ namespace Durin
 				if (Info.RenderTargetLayout.bHasDepthStencil)
 				{
 					ASSERT_TRUE(Info.DepthStencilRenderTargetView);
-					DepthAccesses.push_back(Info.RenderTargetLayout.DepthStencilAttachment.InitialAccess);
+					DepthAccesses.push_back(Info.RenderTargetLayout.DepthStencilAccess);
 				}
 			}
 			auto RHIEndRenderPass() -> void override { ++Ends; }
@@ -1650,8 +1630,7 @@ namespace Durin
 					EXPECT_EQ(Info.ColorRenderTargetViews[Slot]->GetDesc().Range.FirstArrayLayer, MaxSimultaneousRenderTargets - 1u - Slot);
 				}
 				ASSERT_TRUE(Info.DepthStencilRenderTargetView);
-				EXPECT_EQ(Layout.DepthStencilAttachment.InitialAccess, ERHIAccess::DepthStencilRead);
-				EXPECT_EQ(Layout.DepthStencilAttachment.FinalLayout, ERHITextureLayout::DepthStencilReadOnly);
+				EXPECT_EQ(Layout.DepthStencilAccess, ERHIAccess::DepthStencilRead);
 				EXPECT_EQ(Layout.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
 			}
 			auto RHIEndRenderPass() -> void override {}
@@ -1988,8 +1967,6 @@ namespace Durin
 				EXPECT_EQ(Attachment.LoadAction, ERHIRenderTargetLoadAction::Clear);
 				EXPECT_EQ(Attachment.Range.FirstMip, 1u);
 				EXPECT_EQ(Attachment.Range.FirstArrayLayer, 1u);
-				EXPECT_FALSE(Attachment.bPassManagedTransition);
-				EXPECT_TRUE(Attachment.bGraphBoundary);
 				EXPECT_FALSE(Values.DepthStencil.GetAttachmentView());
 				const auto Native = MakeRDGNativeAttachmentBinding(Attachment);
 				EXPECT_EQ(Native.View->GetDesc().Range.FirstMip, 1u);
@@ -1999,8 +1976,7 @@ namespace Durin
 				Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget = Native.Layout;
 				Native.BindColor(Pass, 0);
 				EXPECT_EQ(Pass.ColorRenderTargetViews[0], Native.View.GetReference());
-				EXPECT_EQ(Native.Layout.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
-				EXPECT_EQ(Native.Layout.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
+				EXPECT_EQ(Native.Access, ERHIAccess::ColorAttachmentReadWrite);
 				EXPECT_DEATH({ Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction = ERHIRenderTargetLoadAction::Load;
 					Native.BindColor(Pass, 0); }, "does not match");
 				++Calls;
@@ -3268,9 +3244,8 @@ namespace Durin
 			sizeof(FRDGBufferParameter));
 		EXPECT_EQ(Metadata->Members[2].LoadAction,
 			ERHIRenderTargetLoadAction::Clear);
-		EXPECT_TRUE(Metadata->Members[2].bPassManagedTransition);
-		EXPECT_EQ(Metadata->Members[2].ResultAccess,
-			ERHIAccess::GraphicsShaderRead);
+		EXPECT_FALSE(Metadata->Members[2].bPassManagedTransition);
+		EXPECT_EQ(Metadata->Members[2].ResultAccess, ERHIAccess::None);
 		EXPECT_EQ(Metadata->Members[5].Kind,
 			ERDGParameterMemberKind::Nested);
 		ASSERT_NE(Metadata->Members[5].NestedParameters, nullptr);
@@ -3810,7 +3785,8 @@ namespace Durin
 		{
 		public:
 			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
-			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) -> void override {}
+			FThreadEvent Began;
+			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) -> void override { Began.Trigger(); }
 			auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) -> void override {}
 		} Backend;
 		FRHIThread Thread;
@@ -3835,11 +3811,9 @@ namespace Durin
 		}
 		std::thread Observer([&] {
 			EXPECT_TRUE(LaterStarted.WaitFor(5.0));
-			// Dispatch must admit the wave while both command lists are still recording.
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-			while (!Executor.GetLastSubmittedSerial() && std::chrono::steady_clock::now() < Deadline)
-				std::this_thread::yield();
-			EXPECT_NE(Executor.GetLastSubmittedSerial(), 0u);
+			// The owner starts the prefix while both recorders are blocked.
+			EXPECT_TRUE(Backend.Began.WaitFor(5.0));
+			EXPECT_EQ(Executor.GetLastSubmittedSerial(), 0u);
 			ReleaseFirst.Trigger();
 			EXPECT_TRUE(PrefixReplayed.WaitFor(5.0));
 			ReleaseLater.Trigger();
@@ -4335,9 +4309,9 @@ namespace Durin
 							 "Depth", 64, 64, EPixelFormat::D32
 		)
 							 .SetFlags(ETextureCreateFlags::DepthStencilTargetable));
-		auto ManagedColorTexture = MakeGraphTexture("ManagedColor");
-		auto ManagedDepthTexture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
-							 "ManagedDepth", 64, 64, EPixelFormat::D32
+		auto ColorTargetTexture = MakeGraphTexture("ColorTarget");
+		auto DepthTargetTexture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
+							 "DepthTarget", 64, 64, EPixelFormat::D32
 		)
 							 .SetFlags(ETextureCreateFlags::DepthStencilTargetable));
 		auto ManagedTexture = MakeGraphTexture("ManagedTexture");
@@ -4348,8 +4322,8 @@ namespace Durin
 		const auto BufferHandle = Builder.RegisterExternalBuffer(Buffer, "Buffer", ERHIAccess::GraphicsShaderReadWrite, ERHIAccess::GraphicsShaderReadWrite);
 		const auto Color = CreateTestTexture(Builder, "Color", ColorTexture);
 		const auto Depth = CreateTestTexture(Builder, "Depth", DepthTexture);
-		const auto ManagedColor = CreateTestTexture(Builder, "ManagedColor", ManagedColorTexture, ERHIAccess::GraphicsShaderRead);
-		const auto ManagedDepth = CreateTestTexture(Builder, "ManagedDepth", ManagedDepthTexture, ERHIAccess::GraphicsShaderRead);
+		const auto ColorTarget = CreateTestTexture(Builder, "ColorTarget", ColorTargetTexture, ERHIAccess::GraphicsShaderRead);
+		const auto DepthTarget = CreateTestTexture(Builder, "DepthTarget", DepthTargetTexture, ERHIAccess::GraphicsShaderRead);
 		const auto Managed = CreateTestTexture(Builder, "ManagedTexture", ManagedTexture, ERHIAccess::GraphicsShaderRead);
 		const auto Completion = CreateTestWordBuffer(Builder, "Completion");
 
@@ -4361,9 +4335,9 @@ namespace Durin
 		Parameters->RenderTargets[0] = {Color, WholeColor(), ERHIRenderTargetLoadAction::Clear};
 		Parameters->RenderTargets.DepthStencil = {Depth,
 			{ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-		Parameters->ManagedColor = {ManagedColor, WholeColor()};
-		Parameters->ManagedDepth =
-			FRDGDepthStencilAttachmentParameter{ManagedDepth,
+		Parameters->ColorTarget = {ColorTarget, WholeColor()};
+		Parameters->DepthTarget =
+			FRDGDepthStencilAttachmentParameter{DepthTarget,
 				{ERHITextureAspect::Depth, 0, 1, 0, 1}};
 		Parameters->ManagedTexture = {Managed, WholeColor()};
 		Parameters->Nested.Completion = {Completion, 0, 4};
@@ -4396,8 +4370,8 @@ namespace Durin
 			"FAllGraphUseParameters.Buffer",
 			"FAllGraphUseParameters.RenderTargets.Output[0]",
 			"FAllGraphUseParameters.RenderTargets.DepthStencil",
-			"FAllGraphUseParameters.ManagedColor",
-			"FAllGraphUseParameters.ManagedDepth",
+			"FAllGraphUseParameters.ColorTarget",
+			"FAllGraphUseParameters.DepthTarget",
 			"FAllGraphUseParameters.ManagedTexture",
 			"FAllGraphUseParameters.Nested.Completion",
 		};
@@ -5392,14 +5366,14 @@ namespace Durin
 		EXPECT_EQ(Builder.Capture().Transitions.size(), Capture.Transitions.size());
 	}
 
-	TEST_F(FRDGTests, ManagedAttachmentLoadSynchronizesSameStateWrites)
+	TEST_F(FRDGTests, AttachmentLoadSynchronizesSameStateWrites)
 	{
 		FRDGBuilder Builder;
 		const auto Texture = CreateTestTexture(Builder, "Color", MakeGraphTexture("Color"));
 		RDGTest::AddPass(Builder, "Clear", ERDGPassType::Graphics,
-			RDGTest::FManagedClear{{Texture, WholeColor()}});
+			RDGTest::FClearColor{{Texture, WholeColor()}});
 		RDGTest::AddPass(Builder, "Load", ERDGPassType::Graphics,
-			RDGTest::FManagedLoad{{Texture, WholeColor()}});
+			RDGTest::FLoadColor{{Texture, WholeColor()}});
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
 		ASSERT_EQ(Builder.GetPasses()[0].Barriers.GetTextureTransitions().size(), 1u);
@@ -6741,14 +6715,14 @@ namespace Durin
 			"undeclared texture");
 	}
 
-	TEST_F(FRDGTests, ManagedAttachmentExitStateDrivesFollowingTransition)
+	TEST_F(FRDGTests, AttachmentWriteDrivesFollowingTransition)
 	{
-		auto Texture = MakeGraphTexture("Managed");
+		auto Texture = MakeGraphTexture("Color");
 		FRDGBuilder Builder;
 		Builder.BeginCapture();
-		const auto Target = CreateTestTexture(Builder, "Managed", Texture);
+		const auto Target = CreateTestTexture(Builder, "Color", Texture);
 		RDGTest::AddPass(Builder, "Render", ERDGPassType::Graphics,
-			RDGTest::FPublishColor{{Target, WholeColor()}});
+			RDGTest::FClearColor{{Target, WholeColor()}});
 		RDGTest::AddPass(Builder, "Consume", ERDGPassType::Compute,
 			RDGTest::FTexture{{Target, WholeColor(), ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
@@ -6758,7 +6732,7 @@ namespace Durin
 		EXPECT_TRUE(Builder.GetPasses()[0].Barriers.GetTextureTransitions()[0].bDiscardContents);
 		ASSERT_EQ(Builder.GetPasses()[1].Barriers.GetTextureTransitions().size(), 1u);
 		EXPECT_EQ(Builder.GetPasses()[1].Barriers.GetTextureTransitions()[0].ExpectedBefore,
-			ERHIAccess::GraphicsShaderRead);
+			ERHIAccess::ColorAttachmentReadWrite);
 		EXPECT_EQ(Builder.Capture().Transitions.size(), 2u);
 	}
 
@@ -7634,7 +7608,7 @@ namespace Durin
 		EXPECT_EQ(Capture.Statistics.DeclaredPasses, 1u);
 		EXPECT_EQ(Capture.Statistics.ScheduledPasses, 1u);
 		EXPECT_EQ(Capture.Statistics.Dependencies, 0u);
-		EXPECT_EQ(Capture.Statistics.TextureTransitions, 5u);
+		EXPECT_EQ(Capture.Statistics.TextureTransitions, 10u);
 		const auto Fields = PresentFields(Capture);
 		ASSERT_EQ(Fields.size(), 5u);
 		for (uint32 Index = 0; Index < Colors.size(); ++Index)
@@ -7650,7 +7624,7 @@ namespace Durin
 		EXPECT_EQ(Fields[4].Access, ERHIAccess::DepthStencilReadWrite);
 		EXPECT_EQ(Fields[4].TextureRange.Aspects,
 			ERHITextureAspect::Depth);
-		ASSERT_EQ(Capture.Transitions.size(), 5u);
+		ASSERT_EQ(Capture.Transitions.size(), 10u);
 		for (uint32 Index = 0; Index < 5; ++Index)
 		{
 			const auto& Entry = Capture.Transitions[Index];
@@ -7662,6 +7636,11 @@ namespace Durin
 			EXPECT_EQ(Entry.Before, ERHIAccess::Discard);
 			EXPECT_EQ(Entry.After, AttachmentAccess);
 			EXPECT_FALSE(Entry.bFinal);
+			const auto& Exit = Capture.Transitions[5 + Index];
+			EXPECT_TRUE(Exit.bFinal);
+			EXPECT_EQ(Exit.ResourceId, Index);
+			EXPECT_EQ(Exit.Before, AttachmentAccess);
+			EXPECT_EQ(Exit.After, ERHIAccess::GraphicsShaderRead);
 		}
 		ASSERT_EQ(Capture.ResourceLifetimes.size(), 5u);
 		for (const auto& Lifetime : Capture.ResourceLifetimes)
@@ -7686,7 +7665,7 @@ namespace Durin
 			"Scene.GBuffer.Material",
 			ERHIAccess::GraphicsShaderRead);
 		RDGTest::AddPass(Builder, "Scene.GBuffer", ERDGPassType::Graphics,
-			RDGTest::FPublishColor{{Material, WholeColor()}},
+			RDGTest::FClearColor{{Material, WholeColor()}},
 			[&](FRHICommandListImmediate&) { throw std::runtime_error("unexpected recording"); });
 
 		FTestRDGAllocator Allocator;

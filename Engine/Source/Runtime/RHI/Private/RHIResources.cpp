@@ -546,7 +546,7 @@ namespace Durin
 			return std::unexpected(ERHIGraphicsPipelineError::MissingDepthAttachment);
 		const auto& DepthState = Initializer.DepthStencilState->GetInitializer();
 		if (Initializer.RenderTargetLayout.bHasDepthStencil
-			&& IsReadOnlyDepthAccess(Initializer.RenderTargetLayout.DepthStencilAttachment.InitialAccess)
+			&& IsReadOnlyDepthAccess(Initializer.RenderTargetLayout.DepthStencilAccess)
 			&& (DepthState.bEnableWrite || (DepthState.bEnableStencil && DepthState.StencilWriteMask != 0)))
 			return std::unexpected(ERHIGraphicsPipelineError::InvalidFixedState);
 		if (Initializer.DepthStencilState->GetInitializer().bEnableStencil

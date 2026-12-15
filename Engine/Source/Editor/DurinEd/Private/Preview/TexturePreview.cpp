@@ -143,10 +143,6 @@ namespace Durin
 			ColorAttachment.Format = Format;
 			ColorAttachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 			ColorAttachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-			ColorAttachment.InitialLayout = ERHITextureLayout::Undefined;
-			ColorAttachment.InitialAccess = ERHIAccess::None;
-			ColorAttachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-			ColorAttachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 			return Layout;
 		}
 
@@ -318,6 +314,8 @@ namespace Durin
 			PassInfo.ColorRenderTargets[0] = OutputTexture;
 			PassInfo.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f);
 
+			CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(OutputTexture.GetReference(),
+				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 			CommandList.BeginRenderPass(PassInfo, Name);
 			SetGraphicsPipelineState(CommandList, State.PipelineInitializer);
 			CommandList.SetViewport(X, Y, 0.0f, X + DrawWidth, Y + DrawHeight, 1.0f);
@@ -330,6 +328,8 @@ namespace Durin
 			SetShaderParameters(CommandList, State.FragmentShader, Parameters);
 			CommandList.DrawIndexed(3, 0, 0);
 			CommandList.EndRenderPass();
+			CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(OutputTexture.GetReference(),
+				ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::GraphicsShaderRead)});
 			return OutputTexture;
 		}
 	}

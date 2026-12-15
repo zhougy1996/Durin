@@ -53,9 +53,9 @@ timeline lowering. Same-queue scopes retain the coalescing path on single-queue
 devices. Diagnostic and timing intervals must close before changing physical
 queues, including the return from a compute scope to the default graphics context.
 
-CPU executor serial completion and Vulkan queue completion are different
-proofs. An executor serial proves replay and release of executor storage ownership;
-it never proves that the GPU has stopped referencing native resources.
+The executor completion event signals after CPU replay and release of executor
+storage ownership. Native resources remain in use until their Vulkan queue
+completion requirements are satisfied.
 
 The default Vulkan topology has one ordered graphics/present queue; diagnostic
 provisioning can add an independent compute queue. Recording leaves the physical
@@ -107,13 +107,13 @@ whole-device idle wait is not an ordinary recycling mechanism.
 
 ## Logical Uniform Allocations
 
-`FVulkanUniformBuffer` directly owns its current `FVulkanUniformAllocation`:
-a mapped page buffer, offset, padded size, typed interval reservation, and
-native-resource references. Initialization is lazy on first binding; subsequent updates replace
-the allocation during ordered RHI replay and release the command's CPU bytes.
-An allocation is immutable after publication. Uniform pages use concurrent
-sharing across provisioned queue families, so every consuming queue reads the
-same allocation without per-queue copies or ownership transfers.
+`FVulkanUniformBuffer` owns its current `FVulkanUniformAllocation`, including
+the mapped page buffer, offset, padded size and interval reservation. Creation
+uploads initial constants before publication. Ordered RHI replay uploads updates
+into new allocations. Each published allocation is immutable. Pages support
+concurrent sharing across provisioned queue families and start in combined
+graphics and compute uniform-read state. Binding requires no range transition
+or shared state tracker mutation.
 
 Uniform pools use 4 MiB normal pages, grow on demand, and use dedicated larger
 pages when needed. Offsets and padded sizes respect binding and noncoherent
@@ -123,9 +123,10 @@ teardown. Ordinary structured and byte-address buffers use native allocations
 and ordered uploads; there is no separate Storage binding pool or CPU shadow.
 
 `FVulkanUniformBufferAdmission` owns thread-safe interval reservations; each
-reservation contains one slot. `FVulkanUniformBufferPool` materializes native
-pages on the RHI lane. `FVulkanUniformBufferBindings` resolves captured allocations
-into descriptors. Reservation probes are private Vulkan test helpers and are
+reservation contains one slot. `FVulkanUniformBufferPool` synchronizes page
+creation, mapped writes and flushes for concurrent creators and ordered updates.
+`FVulkanUniformBufferBindings` resolves each binding to a page and absolute
+offset while retaining its allocation. Reservation probes are private Vulkan test helpers and are
 not part of the portable RHI interface.
 
 Uniform shader-parameter binding captures the selected physical allocation and view.
@@ -145,7 +146,7 @@ never expose native page placement. Dynamic descriptors name the page at offset
 zero and select the allocation through their dynamic offset.
 
 `DynamicUpload` arena gauges include materialized binding pages and allocation
-ranges. Pending uniform uploads, graph sources, native buffer
+ranges. Recorded uniform updates, graph sources, native buffer
 writes/uploads, and packed texture command arrays share observational CPU byte
 accounting described in
 [resource views](RHIResourceViewsAndTransfers.md#uniform-and-storage-buffers).

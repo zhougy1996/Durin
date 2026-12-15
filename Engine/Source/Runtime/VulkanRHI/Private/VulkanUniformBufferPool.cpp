@@ -72,12 +72,14 @@ namespace Durin::VulkanRHI
 			if (Buffer) GVulkanMemoryBaselineTracker.RecordArenaPageFreed(EVulkanAllocationClassCandidate::DynamicUpload, Buffer->GetSize());
 	}
 
-	auto FVulkanUniformBufferPool::Resolve(const std::shared_ptr<FVulkanUniformBufferAdmission::FReservation>& Reservation)
-		-> std::pair<TRefCountPtr<FVulkanBuffer>, uint64>
+	auto FVulkanUniformBufferPool::Upload(const FVulkanUniformBufferAdmission::FReservation& Reservation,
+		FByteView Data) -> TRefCountPtr<FVulkanBuffer>
 	{
-		CheckRHIExecutionThread();
-		require(Reservation && Reservation->Owner == Admission && Reservation->Slot.Size);
-		const auto& Slot = Reservation->Slot;
+		const auto& Slot = Reservation.Slot;
+		require(Reservation.Owner == Admission && !Data.empty() && Data.size() <= Slot.Size);
+		// Serialize page creation and mapped flushes on the same VMA allocation.
+		// Published slots remain immutable and readers never take this lock.
+		std::lock_guard Lock(PageMutex);
 		auto& Buffer = Buffers[Slot.Page];
 		if (!Buffer)
 		{
@@ -86,7 +88,11 @@ namespace Durin::VulkanRHI
 				static_cast<uint32>(Slot.PageSize), 0, Usage), true);
 			GVulkanMemoryBaselineTracker.RecordArenaPageAllocated(EVulkanAllocationClassCandidate::DynamicUpload, Slot.PageSize);
 		}
-		return {Buffer, Slot.Offset};
+		auto* Mapped = static_cast<std::byte*>(Buffer->GetMappedPointer());
+		require(Mapped && Slot.Offset <= Buffer->GetSize() && Slot.Size <= Buffer->GetSize() - Slot.Offset);
+		std::memcpy(Mapped + Slot.Offset, Data.data(), Data.size());
+		Buffer->FlushMappedMemory(static_cast<uint32>(Slot.Offset), static_cast<uint32>(Data.size()));
+		return Buffer;
 	}
 
 }

@@ -15,9 +15,9 @@ namespace Durin
 {
 	using namespace RenderTargetLayouts;
 
-	TEST(FRendererRenderTargetLayoutTests, GraphRasterLayoutsKeepDeclaredAttachmentBoundaries)
+	TEST(FRendererRenderTargetLayoutTests, RasterLayoutsPreserveStoredAttachments)
 	{
-		for (const auto& Layout : {MakeGraphSceneTargets(), MakeGraphGBufferTargets(),
+		for (const auto& Layout : {MakeSceneTargets(), MakeGBufferTargets(),
 			MakeGraphHybridSceneBootstrap(), MakeGraphHybridDeferredOutput(),
 			MakeGraphSceneColorDepthLoad()})
 		{
@@ -25,32 +25,16 @@ namespace Durin
 			for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
 			{
 				const auto& Color = Layout.ColorAttachments[Index].RenderTarget;
-				EXPECT_EQ(Color.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
-				EXPECT_EQ(Color.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
-				EXPECT_EQ(Color.InitialLayout, ERHITextureLayout::ColorAttachment);
-				EXPECT_EQ(Color.FinalLayout, ERHITextureLayout::ColorAttachment);
 				EXPECT_EQ(Color.StoreAction, ERHIRenderTargetStoreAction::Store);
 			}
 			if (Layout.bHasDepthStencil)
 			{
 				const auto& Depth = Layout.DepthStencilAttachment;
-				EXPECT_EQ(Depth.InitialAccess, ERHIAccess::DepthStencilReadWrite);
-				EXPECT_EQ(Depth.FinalAccess, ERHIAccess::DepthStencilReadWrite);
-				EXPECT_EQ(Depth.InitialLayout, ERHITextureLayout::DepthStencilAttachment);
-				EXPECT_EQ(Depth.FinalLayout, ERHITextureLayout::DepthStencilAttachment);
+				EXPECT_EQ(Layout.DepthStencilAccess, ERHIAccess::DepthStencilReadWrite);
 				EXPECT_EQ(Depth.StoreAction, ERHIRenderTargetStoreAction::Store);
 			}
 		}
-		const auto Graph = MakeGraphSceneTargets();
-		const auto Legacy = MakeSceneTargets();
-		EXPECT_NE(Graph, Legacy);
-		EXPECT_NE(FRHIRenderTargetLayoutHasher{}(Graph), FRHIRenderTargetLayoutHasher{}(Legacy));
-		FGraphicsPipelineStateKey GraphPipeline, LegacyPipeline;
-		GraphPipeline.RenderTargets = FGraphicsPipelineRenderTargets(Graph);
-		LegacyPipeline.RenderTargets = FGraphicsPipelineRenderTargets(Legacy);
-		EXPECT_EQ(GraphPipeline, LegacyPipeline);
-		EXPECT_EQ(FGraphicsPipelineStateKeyHasher{}(GraphPipeline), FGraphicsPipelineStateKeyHasher{}(LegacyPipeline));
-		EXPECT_EQ(Legacy.ColorAttachments[0].RenderTarget.FinalAccess, ERHIAccess::GraphicsShaderRead);
+		EXPECT_EQ(MakeGraphHybridDeferredOutput(true).DepthStencilAccess, SampledDepthRead);
 		EXPECT_EQ(MakeGraphHybridSceneBootstrap().DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
 	}
 
@@ -65,8 +49,7 @@ namespace Durin
 		EXPECT_EQ(Layout.DepthStencilAttachment.Format, EPixelFormat::D32);
 		EXPECT_EQ(Layout.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Clear);
 		EXPECT_EQ(Layout.DepthStencilAttachment.StoreAction, ERHIRenderTargetStoreAction::Store);
-		EXPECT_EQ(Layout.DepthStencilAttachment.FinalLayout, ERHITextureLayout::DepthStencilAttachment);
-		EXPECT_EQ(Layout.DepthStencilAttachment.FinalAccess, ERHIAccess::DepthStencilReadWrite);
+		EXPECT_EQ(Layout.DepthStencilAccess, ERHIAccess::DepthStencilReadWrite);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, ContactVisibilityFreezesSingleChannelContract)
@@ -75,14 +58,6 @@ namespace Durin
 		ASSERT_TRUE(Layout.IsValid());
 		ASSERT_EQ(Layout.NumColorRenderTargets, 1u);
 		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.Format, EPixelFormat::R8_UNORM);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.InitialLayout,
-			ERHITextureLayout::ColorAttachment);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.InitialAccess,
-			ERHIAccess::ColorAttachmentReadWrite);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.FinalLayout,
-			ERHITextureLayout::ColorAttachment);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.FinalAccess,
-			ERHIAccess::ColorAttachmentReadWrite);
 		EXPECT_EQ(ContactShadow::CalculateTargetBytes(1920, 1080), 2'073'600u);
 	}
 
@@ -213,10 +188,7 @@ namespace Durin
 		EXPECT_EQ(Output.NumColorRenderTargets, 1u);
 		EXPECT_EQ(Output.ColorAttachments[0].RenderTarget.Format, EPixelFormat::RGBA16_FLOAT);
 		EXPECT_EQ(Output.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
-		EXPECT_EQ(Output.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ShaderReadOnly);
 		EXPECT_EQ(Composite.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
-		EXPECT_EQ(Composite.ColorAttachments[0].RenderTarget.InitialLayout, ERHITextureLayout::Undefined);
-		EXPECT_EQ(Composite.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ShaderReadOnly);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudQualityPolicyFreezesAComparableTierMatrix)
@@ -449,15 +421,11 @@ namespace Durin
 			EXPECT_EQ(Layout.ColorAttachments[Index].RenderTarget.Format, EPixelFormat::RGBA8_UNORM);
 			EXPECT_EQ(Layout.ColorAttachments[Index].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
 			EXPECT_EQ(Layout.ColorAttachments[Index].RenderTarget.StoreAction, ERHIRenderTargetStoreAction::Store);
-			EXPECT_EQ(Layout.ColorAttachments[Index].RenderTarget.FinalLayout, ERHITextureLayout::ShaderReadOnly);
-			EXPECT_EQ(Layout.ColorAttachments[Index].RenderTarget.FinalAccess, ERHIAccess::GraphicsShaderRead);
 		}
 		EXPECT_EQ(Layout.ColorAttachments[3].RenderTarget.Format, EPixelFormat::RGBA16_FLOAT);
 		ASSERT_TRUE(Layout.bHasDepthStencil);
 		EXPECT_EQ(Layout.DepthStencilAttachment.Format, EPixelFormat::D32);
 		EXPECT_EQ(Layout.DepthStencilAttachment.StoreAction, ERHIRenderTargetStoreAction::Store);
-		EXPECT_EQ(Layout.DepthStencilAttachment.FinalLayout, ERHITextureLayout::ShaderReadOnly);
-		EXPECT_EQ(Layout.DepthStencilAttachment.FinalAccess, ERHIAccess::GraphicsShaderRead);
 
 		EXPECT_EQ(GBufferContract::BytesPerPixel, 12u);
 		EXPECT_EQ(GBufferContract::CalculateTargetBytes(1920, 1080), 24'883'200u);
@@ -506,10 +474,6 @@ namespace Durin
 		EXPECT_EQ(Color.Format, EPixelFormat::RGBA16_FLOAT);
 		EXPECT_EQ(Color.LoadAction, ERHIRenderTargetLoadAction::Clear);
 		EXPECT_EQ(Color.StoreAction, ERHIRenderTargetStoreAction::Store);
-		EXPECT_EQ(Color.InitialLayout, ERHITextureLayout::ColorAttachment);
-		EXPECT_EQ(Color.FinalLayout, ERHITextureLayout::ColorAttachment);
-		EXPECT_EQ(Color.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
-		EXPECT_EQ(Color.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
 		EXPECT_EQ(sizeof(DeferredLighting::FDeferredLightingUniform), 16u);
 		EXPECT_EQ(sizeof(DeferredLighting::FDirectionalLightUniform), 96u);
 		EXPECT_EQ(DeferredLighting::BytesPerPixel, 8u);
@@ -529,15 +493,12 @@ namespace Durin
 		EXPECT_EQ(Bootstrap.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
 		EXPECT_TRUE(Bootstrap.bHasDepthStencil);
 		EXPECT_EQ(Bootstrap.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
-		EXPECT_EQ(Bootstrap.DepthStencilAttachment.FinalLayout, ERHITextureLayout::DepthStencilAttachment);
 		EXPECT_EQ(Deferred.NumColorRenderTargets, 1u);
 		EXPECT_FALSE(Deferred.bHasDepthStencil);
 		EXPECT_EQ(Deferred.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Load);
 		EXPECT_TRUE(Translucency.bHasDepthStencil);
 		EXPECT_EQ(Translucency.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
-		EXPECT_EQ(Translucency.DepthStencilAttachment.FinalLayout, ERHITextureLayout::DepthStencilAttachment);
-		EXPECT_EQ(Translucency.DepthStencilAttachment.FinalAccess, ERHIAccess::DepthStencilReadWrite);
-		EXPECT_EQ(Translucency.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ColorAttachment);
+		EXPECT_EQ(Translucency.DepthStencilAccess, ERHIAccess::DepthStencilReadWrite);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, ScenePostProcessLeavesColorReadyForEditorAssistance)
@@ -547,11 +508,9 @@ namespace Durin
 		ASSERT_TRUE(Layout.IsValid());
 		ASSERT_EQ(Layout.NumColorRenderTargets, 1);
 		EXPECT_FALSE(Layout.bHasDepthStencil);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ColorAttachment);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, DirectionalShadowDepthPublishesStoredD32ForFragmentSampling)
+	TEST(FRendererRenderTargetLayoutTests, DirectionalShadowDepthStoresD32)
 	{
 		const FRHIRenderTargetLayout Layout = MakeDirectionalShadowDepth();
 		EXPECT_EQ(Layout.NumColorRenderTargets, 0u);
@@ -560,10 +519,6 @@ namespace Durin
 		EXPECT_EQ(Depth.Format, EPixelFormat::D32);
 		EXPECT_EQ(Depth.LoadAction, ERHIRenderTargetLoadAction::Clear);
 		EXPECT_EQ(Depth.StoreAction, ERHIRenderTargetStoreAction::Store);
-		EXPECT_EQ(Depth.InitialLayout, ERHITextureLayout::Undefined);
-		EXPECT_EQ(Depth.InitialAccess, ERHIAccess::None);
-		EXPECT_EQ(Depth.FinalLayout, ERHITextureLayout::ShaderReadOnly);
-		EXPECT_EQ(Depth.FinalAccess, ERHIAccess::GraphicsShaderRead);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, PostProcessLoadsPreviouslyRenderedViews)
@@ -571,8 +526,6 @@ namespace Durin
 		const auto Layout = MakeScenePostProcessOutput(EPixelFormat::SRGBA8_UNORM, ERHIRenderTargetLoadAction::Load);
 		const auto& Attachment = Layout.ColorAttachments[0].RenderTarget;
 		EXPECT_EQ(Attachment.LoadAction, ERHIRenderTargetLoadAction::Load);
-		EXPECT_EQ(Attachment.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
-		EXPECT_EQ(Attachment.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, ViewportOutputLayoutsUseTheActualBackBufferFormat)
@@ -596,16 +549,11 @@ namespace Durin
 		ASSERT_EQ(Layout.NumColorRenderTargets, 1);
 		ASSERT_TRUE(Layout.bHasDepthStencil);
 		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Load);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.InitialLayout, ERHITextureLayout::ColorAttachment);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
 		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.StoreAction, ERHIRenderTargetStoreAction::Store);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.FinalLayout, ERHITextureLayout::ColorAttachment);
-		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
 		EXPECT_EQ(Layout.DepthStencilAttachment.Format, EPixelFormat::D32);
 		EXPECT_EQ(Layout.DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
 		EXPECT_EQ(Layout.DepthStencilAttachment.StoreAction, ERHIRenderTargetStoreAction::Store);
-		EXPECT_EQ(Layout.DepthStencilAttachment.InitialLayout, ERHITextureLayout::DepthStencilReadOnly);
-		EXPECT_EQ(Layout.DepthStencilAttachment.InitialAccess, ERHIAccess::DepthStencilRead);
+		EXPECT_EQ(Layout.DepthStencilAccess, ERHIAccess::DepthStencilRead);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionLayoutAndActiveBytes)
@@ -620,8 +568,6 @@ namespace Durin
 		EXPECT_EQ(Color.Format, EPixelFormat::R8_UNORM);
 		EXPECT_EQ(Color.LoadAction, ERHIRenderTargetLoadAction::Clear);
 		EXPECT_EQ(Color.StoreAction, ERHIRenderTargetStoreAction::Store);
-		EXPECT_EQ(Color.FinalLayout, ERHITextureLayout::ShaderReadOnly);
-		EXPECT_EQ(Color.FinalAccess, ERHIAccess::GraphicsShaderRead);
 		EXPECT_EQ(GTAO::BytesPerPixel, 1u);
 		EXPECT_EQ(
 			GTAO::CalculateRawTargetBytes(1920, 1080),

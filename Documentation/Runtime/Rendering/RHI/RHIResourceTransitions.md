@@ -55,13 +55,12 @@ commands on regular or immediate command lists. A command owns its descriptor
 payload and retains every referenced resource until replay completes. Empty
 batches are no-ops. Nonempty batches, split transitions and aliasing barriers
 require an active Graphics or AsyncCompute pipeline outside a render pass.
-The pass owns attachment dependencies.
+RDG or the direct caller records attachment transitions outside the pass.
 
 Replay uses `GetComputeContext()` to call `RHITransitionBuffers` and
 `RHITransitionTextures`. Command ordering, retained lifetime, and observed
-state are identical in inline and dedicated-thread execution; threaded callers
-use the existing submission serial and fence contract when they need CPU
-completion.
+state are identical in inline and dedicated-thread execution. Callers can wait
+on the closed submission’s completion event or CPU fence.
 
 ## Split Transition Contract
 
@@ -126,15 +125,15 @@ transition fallback uses the same checked ordinary transition path.
 
 Buffer initialization and convenience writes publish canonical usage access;
 raw uploads publish `TransferWrite`. Texture uploads publish the canonical shader
-read or storage access for their selected subresource. Render passes check their
-attachment initial accesses and publish final accesses when the pass ends. Native
+read or storage access for their selected subresource. Render passes validate
+attachment access without changing it. Native
 hazard tracking does not replace these portable state preconditions.
 
 ## Vulkan State Authority
 
 Each Vulkan buffer owns an interval state tracker, and each Vulkan texture owns
 state per aspect, mip, and array layer. Explicit transitions, buffer writes,
-texture initialization and upload, readback, render-pass entry and exit, and
+texture initialization and upload, readback, render-pass entry, and
 swapchain acquire and presentation all validate or update these same trackers.
 There is no parallel layout-only authority.
 
@@ -166,10 +165,18 @@ ranges reach the same state. Texture state changes only for the selected
 planes and subresources. Tracker state commits after barrier recording returns,
 so a rejected batch cannot partially advance the authority.
 
-Legacy render passes retain ownership of their native attachment dependencies.
-Pass entry checks each attachment's declared initial access against the common
-tracker; successful pass completion commits declared final access for color,
-resolve, depth, and stencil subresources. Upload and readback temporarily enter
+Color and resolve targets require `ColorAttachmentReadWrite`. The pass declares
+`DepthStencilAccess` for depth/stencil targets, including read-only and sampled
+depth. Begin validates the selected view ranges. End leaves these states intact.
+Load and store actions control preservation of contents. Clearing or discarding
+does not replace the entry barrier or remove synchronization with prior writes.
+
+RDG generates the barriers from resource uses. A direct caller transitions
+the exact range before the pass and records a transition to the next use,
+including `Present` for a back buffer. Vulkan uses the same native attachment
+layout at both ends of a pass. Its single subpass adds no external dependencies.
+Consecutive writes to the same attachment require a barrier even when the
+access remains unchanged. Upload and readback temporarily enter
 transfer states through the same mapping and restore the exact prior tracked
 state. Swapchain state is retained per native image across wrapper rebinding;
 acquire and present do not imply queue-family ownership transfer.

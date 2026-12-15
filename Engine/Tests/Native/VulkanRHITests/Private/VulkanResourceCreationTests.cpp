@@ -71,13 +71,15 @@ namespace Durin::VulkanRHI
 				Pass.RenderTargetLayout.NumColorRenderTargets = 1;
 				auto& Attachment = Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 				Attachment.Format = BackBuffer->GetFormat();
-				Attachment.FinalLayout = ERHITextureLayout::Present;
-				Attachment.FinalAccess = ERHIAccess::Present;
 				Pass.ColorRenderTargets[0] = BackBuffer;
 				Pass.ColorRenderTargetViews[0] = View;
 				Pass.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(BackBuffer.GetReference(),
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "UnavailableBackBuffer");
 				Commands.EndRenderPass();
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(BackBuffer.GetReference(),
+					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				auto* Dummy = FVulkanBackBuffer::GetBoundRenderingBackBuffer(*static_cast<FVulkanTexture*>(BackBuffer.GetReference()));
 				ASSERT_NE(Dummy, nullptr);
@@ -491,10 +493,6 @@ namespace Durin::VulkanRHI
 		ColorAttachment.Format = EPixelFormat::RGBA8_UNORM;
 		ColorAttachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 		ColorAttachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-		ColorAttachment.InitialLayout = ERHITextureLayout::Undefined;
-		ColorAttachment.InitialAccess = ERHIAccess::None;
-		ColorAttachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-		ColorAttachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 		FGraphicsPipelineStateInitializer Initializer;
 		Initializer.RenderTargetLayout = RenderTargetLayout;
 		Initializer.BoundShaders.VertexShader = VertexShader;
@@ -601,10 +599,6 @@ namespace Durin::VulkanRHI
 		auto& DepthAttachment =
 			DepthInitializer.RenderTargetLayout.DepthStencilAttachment;
 		DepthAttachment.Format = EPixelFormat::D32;
-		DepthAttachment.InitialLayout = ERHITextureLayout::Undefined;
-		DepthAttachment.InitialAccess = ERHIAccess::None;
-		DepthAttachment.FinalLayout = ERHITextureLayout::DepthStencilAttachment;
-		DepthAttachment.FinalAccess = ERHIAccess::DepthStencilReadWrite;
 		{
 			auto StateDesc = DepthInitializer.DepthStencilState->GetInitializer();
 			StateDesc.bEnableTest = true;
@@ -635,10 +629,6 @@ namespace Durin::VulkanRHI
 		MrtDepthAttachment.StoreAction = ERHIRenderTargetStoreAction::Store;
 		MrtDepthAttachment.StencilLoadAction = ERHIRenderTargetLoadAction::Clear;
 		MrtDepthAttachment.StencilStoreAction = ERHIRenderTargetStoreAction::Store;
-		MrtDepthAttachment.InitialLayout = ERHITextureLayout::Undefined;
-		MrtDepthAttachment.InitialAccess = ERHIAccess::None;
-		MrtDepthAttachment.FinalLayout = ERHITextureLayout::DepthStencilAttachment;
-		MrtDepthAttachment.FinalAccess = ERHIAccess::DepthStencilReadWrite;
 		{
 			auto StateDesc = MrtStencilInitializer.DepthStencilState->GetInitializer();
 			StateDesc.bEnableTest = true;
@@ -700,12 +690,16 @@ namespace Durin::VulkanRHI
 		PassInfo.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 			auto* Context = GDynamicRHI->RHIGetDefaultContext();
+			Context->RHITransitionTextures(std::array{FRHITextureTransition::Whole(RenderTarget.GetReference(),
+				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 			Context->RHIBeginRenderPass(PassInfo, "RecoveredFramebuffer");
 			Context->RHIEndRenderPass();
 		});
 		auto DrawDescriptorArray = [&](bool& bFailed) {
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 				auto* Context = GDynamicRHI->RHIGetDefaultContext();
+				Context->RHITransitionTextures(std::array{FRHITextureTransition::Whole(RenderTarget.GetReference(),
+					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite)});
 				Context->RHIBeginRenderPass(PassInfo, "DescriptorArrayDraw");
 				Context->RHISetGraphicsPipelineState(*Pipeline);
 				Context->RHISetViewport(0.0f, 0.0f, 0.0f, 8.0f, 8.0f, 1.0f);
@@ -775,6 +769,10 @@ namespace Durin::VulkanRHI
 		Durin::FByteBuffer MrtPixels;
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
 			auto* Context = GDynamicRHI->RHIGetDefaultContext();
+			Context->RHITransitionTextures(std::array{
+				FRHITextureTransition::Whole(MrtColor0.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite),
+				FRHITextureTransition::Whole(MrtColor1.GetReference(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite),
+				FRHITextureTransition::Whole(MrtDepth.GetReference(), ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite)});
 			Context->RHIBeginRenderPass(MrtPassInfo, "MrtStencilDraw");
 			Context->RHISetViewport(0.0f, 0.0f, 0.0f, 8.0f, 8.0f, 1.0f);
 			Context->RHISetGraphicsPipelineState(*MrtStencilPipeline);

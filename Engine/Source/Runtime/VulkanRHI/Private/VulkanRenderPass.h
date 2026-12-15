@@ -17,12 +17,11 @@ namespace Durin::VulkanRHI
 	// Identifies a cached Vulkan render pass by backend-neutral attachment layout.
 	struct FVulkanRenderPassKey
 	{
-		explicit FVulkanRenderPassKey(const FRHIRenderTargetLayout& InLayout = {}, uint32 InFallbackAttachments = 0);
+		explicit FVulkanRenderPassKey(const FRHIRenderTargetLayout& InLayout = {});
 
 		auto operator==(const FVulkanRenderPassKey&) const -> bool = default;
 
 		FRHIRenderTargetLayout Layout{};
-		uint32 FallbackAttachments = 0;
 	};
 
 	// Hashes render-pass compatibility fields for cache lookup.
@@ -62,7 +61,7 @@ namespace Durin::VulkanRHI
 
 		~FVulkanRenderPassManager();
 
-		auto GetOrCreateRenderPass(const FRHIRenderTargetLayout& InLayout, uint32 FallbackAttachments = 0) -> FVulkanRenderPass*;
+		auto GetOrCreateRenderPass(const FRHIRenderTargetLayout& InLayout) -> FVulkanRenderPass*;
 
 		auto GetOrCreateFramebuffer(const FRHIRenderPassInfo& RPInfo, const FVulkanRenderPass& RenderPass) -> FVulkanFramebuffer*;
 

@@ -12,18 +12,14 @@ namespace Durin::VulkanRHI
 	class FVulkanUniformBufferBindings
 	{
 	public:
-		auto Update(std::span<const FRHIShaderParameterResource> Parameters) -> void;
-		auto Resolve(bool bPrepared = false)
-			-> std::vector<FRHIShaderParameterResource>;
-		auto PrepareForUse(FVulkanCommandListContext& Context, ERHIAccess Access, bool bPrepared = false) -> void;
+		auto Resolve(FRHIShaderParameterResource& Parameter) -> void;
+		auto RetainAllocations(FVulkanCommandListContext& Context) const -> void;
 		auto Clear() -> void { Bindings.clear(); }
 	private:
 		struct FBinding
 		{
-			FRHIShaderParameterResource Parameter;
-			TRefCountPtr<FRHIUniformBuffer> Uniform;
+			uint32 SetIndex, BindingIndex, ArrayElement;
 			std::shared_ptr<FVulkanUniformAllocation> Allocation;
-			bool bDirty = true;
 		};
 		std::vector<FBinding> Bindings;
 	};

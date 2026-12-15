@@ -121,10 +121,12 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			const float Device = Clear ? (Reversed ? 0.f : 1.f) : (Reversed ? .25f : .75f);
 			FRHIRenderPassInfo DepthPass; DepthPass.RenderTargetLayout.bHasDepthStencil = true;
 			DepthPass.RenderTargetLayout.DepthStencilAttachment.Format = EPixelFormat::D32;
-			DepthPass.RenderTargetLayout.DepthStencilAttachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-			DepthPass.RenderTargetLayout.DepthStencilAttachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 			DepthPass.DepthStencilRenderTarget = DepthTexture; DepthPass.DepthStencilClearValue = FClearValueBinding(Device,0u);
+			Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+				ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite)});
 			Commands.BeginRenderPass(DepthPass,"MaterialDepthClear"); Commands.EndRenderPass();
+			Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+				ERHIAccess::DepthStencilReadWrite, ERHIAccess::GraphicsShaderRead)});
 			FRDGBuilder Graph;
 			Graph.BeginCapture();
 			const auto ColorHandle = Graph.RegisterExternalTexture(Input0,"Scene.Input0",ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);

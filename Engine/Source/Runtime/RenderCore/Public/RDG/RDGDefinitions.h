@@ -58,8 +58,6 @@ namespace Durin
 		DepthStencilAttachmentBinding,
 		ColorAttachment,
 		DepthStencilAttachment,
-		ManagedColorAttachment,
-		ManagedDepthStencilAttachment,
 		ManagedTexture,
 		Nested,
 		// CPU-only storage that owns no graph use; declared so that a parameter

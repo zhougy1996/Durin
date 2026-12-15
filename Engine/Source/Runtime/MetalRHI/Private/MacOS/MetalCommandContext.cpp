@@ -238,27 +238,18 @@ namespace Durin
 					&& bool(Info.DepthStencilRenderTarget)
 						== Info.RenderTargetLayout.bHasDepthStencil,
 					"Metal baseline supports up to four color attachments with optional depth.");
-				std::vector<FRHITextureTransition> AttachmentStates;
-				const auto QueueAttachment = [&](FRHITexture* Target, FRHITextureView* View,
-					const FRHIAttachmentLayout& Layout, ERHITextureViewUsage Usage) {
+				const auto ValidateAttachment = [](FRHITexture* Target, FRHITextureView* View,
+					ERHITextureViewUsage Usage, ERHIAccess Expected) {
 					auto* Texture = dynamic_cast<FMetalTexture*>(Target);
 					require(Texture && (!View || View->GetTexture() == Target));
 					const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Target, Usage);
 					require(Desc.Usage == Usage && IsTextureViewDescValid(Target, Desc));
-					const auto Expected = Layout.InitialLayout == ERHITextureLayout::Undefined
-						? ERHIAccess::Discard : Layout.InitialAccess;
 					ERHIAccess Tracked = ERHIAccess::None;
 					requiref(Texture->ValidateAccess(Desc.Range, Expected, Tracked),
-						"Metal render-pass attachment state mismatch: resource={}, expected={}, tracked={}, requested={}.",
-						static_cast<const void*>(Texture), static_cast<uint32>(Expected), static_cast<uint32>(Tracked), static_cast<uint32>(Layout.FinalAccess));
-					AttachmentStates.push_back({Texture, Desc.Range, ERHIAccess::Discard, Layout.FinalAccess});
+						"Metal render-pass attachment state mismatch: resource={}, expected={}, tracked={}.",
+						static_cast<const void*>(Texture), static_cast<uint32>(Expected), static_cast<uint32>(Tracked));
+					return Desc.Range;
 				};
-				for (uint32 Index = 0; Index < Info.RenderTargetLayout.NumColorRenderTargets; ++Index)
-					QueueAttachment(Info.ColorRenderTargets[Index], Info.ColorRenderTargetViews[Index],
-						Info.RenderTargetLayout.ColorAttachments[Index].RenderTarget, ERHITextureViewUsage::ColorAttachment);
-				if (Info.RenderTargetLayout.bHasDepthStencil)
-					QueueAttachment(Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView,
-						Info.RenderTargetLayout.DepthStencilAttachment, ERHITextureViewUsage::DepthStencilAttachment);
 				const auto Extent = [](FRHITexture* Texture, FRHITextureView* View) {
 					return View ? View->GetExtent() : FIntPoint(Texture->GetSizeX(), Texture->GetSizeY());
 				};
@@ -289,8 +280,10 @@ namespace Durin
 					auto* Texture = static_cast<FMetalTexture*>(Target)->GetHandle();
 					auto* Attachment = Desc->colorAttachments()->object(Index);
 					Attachment->setTexture(Texture);
-					Attachment->setLevel(AttachmentStates[Index].Range.FirstMip);
-					Attachment->setSlice(AttachmentStates[Index].Range.FirstArrayLayer);
+					const auto Range = ValidateAttachment(Info.ColorRenderTargets[Index], Info.ColorRenderTargetViews[Index],
+						ERHITextureViewUsage::ColorAttachment, ERHIAccess::ColorAttachmentReadWrite);
+					Attachment->setLevel(Range.FirstMip);
+					Attachment->setSlice(Range.FirstArrayLayer);
 					switch (Layout.LoadAction)
 					{
 					case ERHIRenderTargetLoadAction::Clear:
@@ -331,8 +324,10 @@ namespace Durin
 						"Metal depth attachment does not match its render pass layout.");
 					DepthTexture = static_cast<FMetalTexture*>(Depth)->GetHandle();
 					Desc->depthAttachment()->setTexture(DepthTexture);
-					Desc->depthAttachment()->setLevel(AttachmentStates.back().Range.FirstMip);
-					Desc->depthAttachment()->setSlice(AttachmentStates.back().Range.FirstArrayLayer);
+					const auto Range = ValidateAttachment(Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView,
+						ERHITextureViewUsage::DepthStencilAttachment, Info.RenderTargetLayout.DepthStencilAccess);
+					Desc->depthAttachment()->setLevel(Range.FirstMip);
+					Desc->depthAttachment()->setSlice(Range.FirstArrayLayer);
 					switch (DepthLayout.LoadAction)
 					{
 					case ERHIRenderTargetLoadAction::Clear:
@@ -350,7 +345,6 @@ namespace Durin
 				RenderEncoder = NS::RetainPtr(Active->Command->renderCommandEncoder(Desc.get()));
 				requiref(static_cast<bool>(RenderEncoder), "Metal render encoder creation failed.");
 				CurrentRenderTargetLayout = Info.RenderTargetLayout;
-				PendingAttachmentStates = std::move(AttachmentStates);
 				RenderWidth = RenderExtent.x;
 				RenderHeight = RenderExtent.y;
 				if (DepthTexture) Active->NativeResources.push_back(NS::RetainPtr(DepthTexture));
@@ -362,9 +356,6 @@ namespace Durin
 				requiref(static_cast<bool>(RenderEncoder), "Metal render pass is not active.");
 				RenderEncoder->endEncoding();
 				RenderEncoder.reset();
-				for (const auto& Attachment : PendingAttachmentStates)
-					static_cast<FMetalTexture*>(Attachment.Texture)->ApplyAccess(Attachment.Range, Attachment.RequiredAfter);
-				PendingAttachmentStates.clear();
 				GraphicsPipeline = nullptr;
 				BoundVertexStreams = 0;
 				IndexBuffer = nullptr;
@@ -1458,7 +1449,6 @@ namespace Durin
 			auto CancelPending() -> void override
 			{
 				CheckRHIExecutionThread();
-				PendingAttachmentStates.clear();
 				const FMetalAutoreleasePool Pool;
 				if (!State) return;
 				CancelSubmissions(*State, Pending);
@@ -1498,7 +1488,6 @@ namespace Durin
 			bool bFrameOpen = false;
 			NS::SharedPtr<MTL::RenderCommandEncoder> RenderEncoder;
 			FRHIRenderTargetLayout CurrentRenderTargetLayout;
-			std::vector<FRHITextureTransition> PendingAttachmentStates;
 			uint32 RenderWidth = 0;
 			uint32 RenderHeight = 0;
 			TRefCountPtr<FMetalGraphicsPipelineState> GraphicsPipeline;

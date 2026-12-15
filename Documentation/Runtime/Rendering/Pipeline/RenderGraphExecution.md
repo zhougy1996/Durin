@@ -301,16 +301,14 @@ if retained usage exceeds the target. Each acquisition validates the backing bef
 the consuming work. A later allocation failure terminates execution even if earlier
 passes have recorded. Culled resources have no allocation events.
 
-Render-pass bodies that already own validated attachment initial/final layouts
-use the managed-attachment declaration. The graph records the attachment
-intent and exit access, emits an entry handoff for prior accesses even when
-the attachment is cleared or discarded, and continues state tracking from the
-render pass's declared final access. The render pass still owns its internal
-attachment transitions.
+The graph emits an attachment entry barrier for prior accesses even when
+the attachment is cleared or discarded. Color and depth attachment declarations
+have no separate result access. The next use or graph epilogue transitions
+from attachment access to the required consumer state.
 
 Compilation traverses resource states once to plan barriers. Explicit snapshots
 read final executable transitions from the compiled pass and epilogue batches.
-Declared managed transitions remain visible through each parameter's entry
+Managed texture callbacks report explicit transitions through their entry
 and result access. Queue handoffs identify the consumer and transition index.
 
 ## Execution Plan and Queue Policy

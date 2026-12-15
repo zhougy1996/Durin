@@ -226,6 +226,8 @@ static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTar
                     Bind(1, "FontSampler", Sampler.GetReference())};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "AuthoredImGui");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 4, 4, 1);
@@ -453,6 +455,8 @@ TEST(FMetalRHIHeadlessTests, AuthoredHitProxyIdsMatchVulkanThroughProductionRHI)
                     .Type = Durin::ERHIBindingType::UniformBuffer}};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "AuthoredHitProxy");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 4, 4, 1);
@@ -798,6 +802,8 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 			const auto Signal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+			Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 			Commands.BeginRenderPass(Pass, "MetalTriangle");
 			Commands.BindVertexBuffer(0, VertexBuffer.GetReference(), 0);
 			Commands.SetGraphicsPipelineState(*Pipeline);
@@ -1222,6 +1228,11 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 			ASSERT_TRUE(MrtPipeline);
 			const auto MrtSignal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+			Commands.TransitionTextures(std::array{
+				Durin::FRHITextureTransition::Whole(MrtPass.ColorRenderTargets[1], Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite),
+				Durin::FRHITextureTransition::Whole(MrtPass.ColorRenderTargets[2], Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite),
+				Durin::FRHITextureTransition::Whole(MrtPass.ColorRenderTargets[3], Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite),
+				Durin::FRHITextureTransition::Whole(MrtPass.DepthStencilRenderTarget, Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
 			Commands.BeginRenderPass(MrtPass, "MetalFourColorTargets");
 			Commands.SetGraphicsPipelineState(*MrtPipeline);
 			Commands.BindVertexBuffer(0, VertexBuffer.GetReference(), 0);
@@ -1303,6 +1314,8 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 				ASSERT_TRUE(FormatPipeline);
 				const auto FormatSignal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(FormatPass.ColorRenderTargets[0],
+					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(FormatPass, "MetalColorFormat");
 				Commands.SetGraphicsPipelineState(*FormatPipeline);
 				Commands.BindVertexBuffer(0, VertexBuffer.GetReference(), 0);
@@ -1441,6 +1454,8 @@ TEST(FMetalRHIHeadlessTests, SparseDynamicArraysFanOutAcrossGraphicsStages)
 			const auto Signal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+			Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 			Commands.BeginRenderPass(Pass, "SparseStageFanout");
 			Commands.SetGraphicsPipelineState(*Pipeline);
 			// A single vertex-stage update must reach both stages at their different native slots.
@@ -1534,10 +1549,6 @@ TEST(FMetalRHIHeadlessTests, D32DepthRejectsFarDrawInBothExecutionModes)
 			Pass.RenderTargetLayout.bHasDepthStencil = true;
 			Pass.RenderTargetLayout.DepthStencilAttachment.Format =
 				Durin::EPixelFormat::D32;
-			Pass.RenderTargetLayout.DepthStencilAttachment.FinalLayout =
-				Durin::ERHITextureLayout::DepthStencilAttachment;
-			Pass.RenderTargetLayout.DepthStencilAttachment.FinalAccess =
-				Durin::ERHIAccess::DepthStencilReadWrite;
 			Pass.ColorRenderTargets[0] = Color.GetReference();
 			Pass.DepthStencilRenderTarget = Depth.GetReference();
 			Pass.ColorClearValues[0] = Durin::FClearValueBinding(0, 0, 0, 1);
@@ -1565,6 +1576,10 @@ TEST(FMetalRHIHeadlessTests, D32DepthRejectsFarDrawInBothExecutionModes)
 			const auto Signal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+			Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
+			Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.DepthStencilRenderTarget,
+				Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
 			Commands.BeginRenderPass(Pass, "MetalD32Occlusion");
 			Commands.SetGraphicsPipelineState(*NearPipeline);
 			Commands.Draw({.VertexCount = 3});

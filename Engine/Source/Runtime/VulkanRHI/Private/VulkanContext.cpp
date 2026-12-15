@@ -19,7 +19,6 @@
 #include "VulkanQueue.h"
 #include "VulkanSubmission.h"
 #include "VulkanBuffer.h"
-#include "VulkanUniformBuffer.h"
 #include "VulkanTexture.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanResourceState.h"
@@ -97,14 +96,23 @@ namespace Durin::VulkanRHI
 			return View ? View->GetExtent() : FIntPoint(Texture->GetSizeX(), Texture->GetSizeY());
 		}
 
-		auto ValidateAttachment(const FRHIAttachmentLayout& Layout, const FRHITexture* Texture, const FRHITextureView* View, FIntPoint Extent, const char* Label) -> void
+		auto ValidateAttachment(const FRHIAttachmentLayout& Layout, const FRHITexture* Texture, const FRHITextureView* View, FIntPoint Extent, const char* Label,
+			ERHIAccess Expected = ERHIAccess::ColorAttachmentReadWrite) -> void
 		{
 			checkf(Texture != nullptr, "{} attachment texture is null.", Label);
 			checkf(Texture->GetFormat() == Layout.Format, "{} attachment format does not match the render target layout.", Label);
 			checkf(Texture->GetNumSamples() == Layout.NumSamples, "{} attachment sample count does not match the render target layout.", Label);
 			checkf(GetAttachmentExtent(Texture, View) == Extent, "{} attachment extent does not match the render pass extent.", Label);
-			checkf(Layout.LoadAction != ERHIRenderTargetLoadAction::Load || Layout.InitialLayout != ERHITextureLayout::Undefined,
-				"{} attachment cannot load from an undefined initial layout.", Label);
+			const auto Usage = Expected == ERHIAccess::ColorAttachmentReadWrite
+				? ERHITextureViewUsage::ColorAttachment : ERHITextureViewUsage::DepthStencilAttachment;
+			check(!View || View->GetTexture() == Texture);
+			const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
+			check(Desc.Usage == Usage && IsTextureViewDescValid(Texture, Desc));
+			const auto Check = Expected == ERHIAccess::DepthStencilRead ? EVulkanAccessCheck::Binding : EVulkanAccessCheck::Exact;
+			ERHIAccess Tracked = ERHIAccess::None;
+			checkf(static_cast<const FVulkanTexture*>(Texture)->GetStateTracker().Validate(Desc.Range, Expected, Tracked, Check),
+				"Vulkan render-pass attachment state mismatch: resource={}, expected={}, tracked={}.",
+				static_cast<const void*>(Texture), static_cast<uint32>(Expected), static_cast<uint32>(Tracked));
 		}
 
 		auto ValidateRenderPassInfo(const FRHIRenderPassInfo& Info) -> void
@@ -137,7 +145,7 @@ namespace Durin::VulkanRHI
 			}
 			if (Layout.bHasDepthStencil)
 			{
-				ValidateAttachment(Layout.DepthStencilAttachment, Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView, Extent, "Depth/stencil");
+				ValidateAttachment(Layout.DepthStencilAttachment, Info.DepthStencilRenderTarget, Info.DepthStencilRenderTargetView, Extent, "Depth/stencil", Layout.DepthStencilAccess);
 				RasterSamples = RasterSamples == 0 ? Layout.DepthStencilAttachment.NumSamples : RasterSamples;
 				checkf(RasterSamples == Layout.DepthStencilAttachment.NumSamples, "Depth and color attachments must use the same sample count.");
 			}
@@ -166,15 +174,6 @@ namespace Durin::VulkanRHI
 			if (Commands) Commands->Retire();
 		}
 	};
-
-	auto FVulkanDynamicRHI::RHIPrepareParallelUniforms(std::span<const FRHIShaderParameterResource> Uniforms) -> void
-	{
-		for (const auto& Parameter : Uniforms)
-		{
-			const auto& Allocation = static_cast<FVulkanUniformBuffer*>(Parameter.Resource)->GetAllocation();
-			Allocation->PrepareRange(Parameter.Offset, Parameter.Size, ERHIAccess::GraphicsUniformRead);
-		}
-	}
 
 	auto FVulkanDynamicRHI::RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) const -> bool
 	{
@@ -276,42 +275,6 @@ namespace Durin::VulkanRHI
 			this, *Device, Queue, vk::CommandBufferLevel::ePrimary, true));
 	}
 
-	auto FVulkanCommandListContext::RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool
-	{
-		CheckRHIExecutionThread();
-		// The owner enqueues the wait prefix first and attaches the signal
-		// after ordered enqueue. Only stable passes on this graphics FIFO qualify.
-		if (Inheritance || bIndependentPrimary
-			|| (bInsideGPUSubmission && (!Pass || Queue != Device.GetGraphicsQueue()))
-			|| !DiagnosticRegions.empty() || !ActiveTimingQueries.empty() || Queue->GetCompletionTracker().HasFailed()) return false;
-		if (!Pass) return true;
-
-		// Workers may validate bindings concurrently. A pass must leave the
-		// tracked state unchanged for every subresource, including resolves.
-		auto Stable = [](FRHITexture* Target, FRHITextureView* View, const FRHIAttachmentLayout& Layout,
-			ERHITextureViewUsage Usage) {
-			auto* Texture = static_cast<FVulkanTexture*>(Target);
-			if (!Texture || Texture->HasExternalBacking() || (View && View->GetTexture() != Target)) return false;
-			const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
-			ERHIAccess Tracked = ERHIAccess::None;
-			return IsTextureViewDescValid(Texture, Desc) && Layout.FinalAccess != ERHIAccess::Discard
-				&& Layout.FinalAccess != ERHIAccess::Tracked
-				&& Texture->GetStateTracker().Validate(Desc.Range, Layout.FinalAccess, Tracked, EVulkanAccessCheck::Exact);
-		};
-		const auto& Layout = Pass->RenderTargetLayout;
-		if (Layout.NumColorRenderTargets > MaxSimultaneousRenderTargets) return false;
-		for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
-		{
-			const auto& Color = Layout.ColorAttachments[Index];
-			if (!Stable(Pass->ColorRenderTargets[Index], Pass->ColorRenderTargetViews[Index],
-				Color.RenderTarget, ERHITextureViewUsage::ColorAttachment)) return false;
-			if (Color.bHasResolveTarget && !Stable(Pass->ColorResolveTargets[Index], Pass->ColorResolveTargetViews[Index],
-				Color.ResolveTarget, ERHITextureViewUsage::ColorAttachment)) return false;
-		}
-		return !Layout.bHasDepthStencil || Stable(Pass->DepthStencilRenderTarget, Pass->DepthStencilRenderTargetView,
-			Layout.DepthStencilAttachment, ERHITextureViewUsage::DepthStencilAttachment);
-	}
-
 	auto FVulkanDynamicRHI::RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult
 	{
 		FRHIFinalizeContextsResult Result;
@@ -353,7 +316,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		auto& Coordinator = Device.GetSubmissionCoordinator();
-		// Joined results follow the owner's open prefix, including any submission waits.
+		// Seal the owner's prefix before the first ready batch, including any submission waits.
 		if (HasPendingCommands()) Coordinator.EnqueueContext(*this);
 		Coordinator.EnqueueTranslation(static_cast<FVulkanPlatformCommandBatch&>(*Batch));
 	}
@@ -434,7 +397,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::ReleaseQueueOwnership(const std::shared_ptr<FVulkanQueueTransfer>& Transfer) -> void
 	{
 		CheckRHIExecutionThread();
-		require(Transfer && PendingAttachmentStates.empty());
+		require(Transfer && !GetCommandBuffer()->IsInsideRenderPass());
 		auto& Payload = GetPayload();
 		Payload.RetainedTransitions.push_back(Transfer);
 		Transfer->RecordRelease(*Queue, GetCommandBuffer()->GetHandle(), Payload.GetSyncPoint());
@@ -443,7 +406,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::AcquireQueueOwnership(const std::shared_ptr<FVulkanQueueTransfer>& Transfer) -> void
 	{
 		CheckRHIExecutionThread();
-		require(Transfer && PendingAttachmentStates.empty());
+		require(Transfer && !GetCommandBuffer()->IsInsideRenderPass());
 		auto& Payload = GetPayload();
 		Payload.RetainedTransitions.push_back(Transfer);
 		Payload.AddCompletionWait(Transfer->GetReleaseSyncPoint());
@@ -559,55 +522,10 @@ namespace Durin::VulkanRHI
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.RenderPass.Begin");
 		CheckRecordingThread();
-		uint32 FallbackAttachments = 0;
 		ValidateRenderPassInfo(RenderPassInfo);
-		check(PendingAttachmentStates.empty());
-		std::vector<FPendingAttachmentState> CandidateStates;
-		auto ValidateAndQueue = [&](FRHITexture* Target, FRHITextureView* View,
-			const FRHIAttachmentLayout& Attachment, ERHITextureViewUsage Usage, uint32 AttachmentBit) {
-			auto* Texture = static_cast<FVulkanTexture*>(Target);
-			check(Texture && (!View || View->GetTexture() == Texture));
-			const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Texture, Usage);
-			check(Desc.Usage == Usage && IsTextureViewDescValid(Texture, Desc));
-			const auto& Range = Desc.Range;
-			if (FVulkanBackBuffer::GetBoundRenderingBackBuffer(*Texture))
-				FallbackAttachments |= AttachmentBit;
-			const ERHIAccess Expected = Attachment.InitialLayout == ERHITextureLayout::Undefined
-				? ERHIAccess::Discard : Attachment.InitialAccess;
-			ERHIAccess Tracked = ERHIAccess::None;
-			const bool PreserveDepthReads = Expected == ERHIAccess::DepthStencilRead && Attachment.FinalAccess == Expected;
-			const auto Check = PreserveDepthReads ? EVulkanAccessCheck::Binding : EVulkanAccessCheck::Exact;
-			checkf(Texture->GetStateTracker().Validate(Range, Expected, Tracked, Check),
-				"Vulkan render-pass attachment state mismatch: resource={}, expected={}, tracked={}, requested={}.",
-				static_cast<const void*>(Texture), static_cast<uint32>(Expected),
-				static_cast<uint32>(Tracked), static_cast<uint32>(Attachment.FinalAccess));
-			const auto Final = PreserveDepthReads
-				? Texture->GetStateTracker().Get(ERHITextureAspect::Depth, Range.FirstMip, Range.FirstArrayLayer)
-				: Attachment.FinalAccess;
-			// Independent passes were admitted only for stable attachments. Workers
-			// validate the initial access but never publish shared tracker mutations.
-			if (!bIndependentPrimary) CandidateStates.push_back({Texture, Range, Final});
-		};
-		for (uint32 Index = 0; Index < RenderPassInfo.RenderTargetLayout.NumColorRenderTargets; ++Index)
-		{
-			const FRHIColorAttachmentLayout& Attachment =
-				RenderPassInfo.RenderTargetLayout.ColorAttachments[Index];
-			ValidateAndQueue(RenderPassInfo.ColorRenderTargets[Index], RenderPassInfo.ColorRenderTargetViews[Index],
-				Attachment.RenderTarget, ERHITextureViewUsage::ColorAttachment, 1u << (2 * Index));
-			if (Attachment.bHasResolveTarget)
-			{
-				ValidateAndQueue(RenderPassInfo.ColorResolveTargets[Index], RenderPassInfo.ColorResolveTargetViews[Index],
-					Attachment.ResolveTarget, ERHITextureViewUsage::ColorAttachment, 2u << (2 * Index));
-			}
-		}
-		if (RenderPassInfo.RenderTargetLayout.bHasDepthStencil)
-		{
-			ValidateAndQueue(RenderPassInfo.DepthStencilRenderTarget, RenderPassInfo.DepthStencilRenderTargetView,
-				RenderPassInfo.RenderTargetLayout.DepthStencilAttachment, ERHITextureViewUsage::DepthStencilAttachment, 0);
-		}
 		// Pass names are deliberately excluded from render-pass identity and only annotate GPU work.
 		FVulkanRenderPassManager& RenderPassManager = Device.GetRenderPassManager();
-		FVulkanRenderPass* RenderPass = RenderPassManager.GetOrCreateRenderPass(RenderPassInfo.RenderTargetLayout, FallbackAttachments);
+		FVulkanRenderPass* RenderPass = RenderPassManager.GetOrCreateRenderPass(RenderPassInfo.RenderTargetLayout);
 		FVulkanFramebuffer* Framebuffer = RenderPassManager.GetOrCreateFramebuffer(RenderPassInfo, *RenderPass);
 		if (Parallel)
 		{
@@ -617,7 +535,6 @@ namespace Durin::VulkanRHI
 		}
 		RenderPassManager.BeginRenderPass(*this, RenderPassInfo, RenderPass, Framebuffer, DebugName,
 			Parallel ? vk::SubpassContents::eSecondaryCommandBuffers : vk::SubpassContents::eInline);
-		PendingAttachmentStates = std::move(CandidateStates);
 	}
 
 	auto FVulkanCommandListContext::RHIEndParallelRenderPass(FRHIParallelRenderPassState&,
@@ -657,12 +574,6 @@ namespace Durin::VulkanRHI
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.RenderPass.End");
 		CheckRecordingThread();
 		Device.GetRenderPassManager().EndRenderPass(*this);
-		for (const FPendingAttachmentState& State : PendingAttachmentStates)
-		{
-			State.Texture->GetStateTracker().Apply(State.Range, State.FinalAccess);
-			if (FVulkanBackBuffer::GetBoundRenderingBackBuffer(*State.Texture)) Device.NotifyDeleted_Image(State.Texture->Image);
-		}
-		PendingAttachmentStates.clear();
 	}
 
 	auto FVulkanCommandListContext::RHICopyBuffer(FRHIBuffer* SourceRHI, FRHIBuffer* DestinationRHI,
@@ -1366,15 +1277,9 @@ namespace Durin::VulkanRHI
 	{
 		CheckRecordingThread();
 		if (InShader && InShader->GetFrequency() == EShaderFrequency::Compute)
-		{
 			PendingComputeState->SetShaderParameters(InShader, InResourceParameters);
-			PendingComputeState->ResolveUniformBuffers();
-		}
 		else
-		{
 			PendingGfxState->SetShaderParameters(InShader, InResourceParameters);
-			PendingGfxState->ResolveUniformBuffers();
-		}
 	}
 
 	auto FVulkanCommandListContext::RHIDispatch(uint32 GroupCountX,

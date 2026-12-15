@@ -120,7 +120,7 @@ namespace Durin::VulkanRHI
 						Finite.FinishRecording();
 						Commands.QueueCommandList(std::move(Finite));
 					}
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::None);
+					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 					EXPECT_EQ(Release.GetState(), ERHIGPUSubmissionState::Pending);
 					EXPECT_EQ(Compute.GetState(), ERHIGPUSubmissionState::Pending);
 					EXPECT_EQ(Join.GetState(), ERHIGPUSubmissionState::Pending);
@@ -156,7 +156,7 @@ namespace Durin::VulkanRHI
 					}
 					Graph.Execute(Commands);
 
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::None);
+					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 					ASSERT_EQ(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).size(), 4u);
 					for (uint32 Index = 0; Index < 4; ++Index)
 					{
@@ -797,7 +797,7 @@ namespace Durin::VulkanRHI
 			Commands.QueueAsyncCommandList(Tasks::MakeCompletedTask(Record()));
 			Commands.EndGPUSubmission();
 			Commands.EnqueueLambda([&] { EXPECT_EQ(GDynamicRHI->RHIGetDefaultContext(), ImmediateContext); });
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 			EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Pending);
 			Commands.BlockUntilGPUIdle();
 			EXPECT_TRUE(Signal.IsComplete());
@@ -955,12 +955,12 @@ namespace Durin::VulkanRHI
 			const auto Observer = First;
 			EXPECT_EQ(WaitForRHIGPUSyncPoint(First, 1'000'000'000), ERHIGPUWaitResult::Pending);
 			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(First, 0), ERHIGPUWaitResult::Pending);
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			Commands.DispatchToRHIThread();
 			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(First).Value, 0u);
 			Commands.EndGPUSubmission();
 			const auto Second = Commands.BeginGPUSubmission({.Queue = Queue, .Waits = {First}});
 			Commands.EndGPUSubmission();
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			Commands.DispatchToRHIThread();
 			ASSERT_EQ(First.GetState(), ERHIGPUSubmissionState::Pending);
 			EXPECT_EQ(First, Observer);
 			EXPECT_NE(First, Second);
@@ -992,7 +992,7 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(Buffer);
 			const std::array<uint8, 16> Bytes{};
 			Commands.WriteBuffer(Buffer.GetReference(), Bytes.data(), Bytes.size(), 0);
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			Commands.DispatchToRHIThread();
 			const auto Pending = GetLastVulkanSyncPointForTesting();
 			EXPECT_EQ(Pending.GetState(), ERHIGPUSubmissionState::Pending);
 			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Pending, 0), ERHIGPUWaitResult::Pending);
@@ -1020,8 +1020,7 @@ namespace Durin::VulkanRHI
 			EXPECT_GT(Buffer->GetRefCount(), 1u);
 
 			Buffer = nullptr;
-			Commands.ImmediateFlush(
-				EImmediateFlushType::FlushRHIThreadFlushResources);
+			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::DeleteResources).Wait();
 			EXPECT_FALSE(SyncPoint.IsRetirementEligible());
 
 			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(SyncPoint, 1'000'000'000), ERHIGPUWaitResult::Complete);

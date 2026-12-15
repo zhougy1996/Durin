@@ -162,7 +162,10 @@ namespace Durin::RHICommandListTest
 			Operations.emplace_back("BeginFrame");
 			ObservedBeginFrameNumber = Args.FrameNumber;
 		}
-		auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
+		auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override
+		{
+			return std::make_unique<IRHIPlatformCommandBatch>();
+		}
 		auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
 		{
 			Operations.emplace_back("SubmitToGPU");

@@ -96,9 +96,8 @@ Retained synchronous entries have explicit reasons: external/swapchain texture
 views follow mutable replay-owned backing; viewport creation/resize follows
 game-thread presentation ownership and replay ordering; GPU timing queries use
 owner-managed pools; completed-resource collection polls retirement on its owner;
-frame preparation and dynamic uniform/storage overflow reserve producer pages
-through the owner; native command-buffer integration, reads and idle waits need
-ordered context access. These entries are not arbitrary-thread factories. The
+frame preparation follows owner ordering. Native command-buffer integration,
+reads and idle waits need ordered context access. These entries are not arbitrary-thread factories. The
 universal create-and-wait wrapper remains removed.
 
 ## Internal Pipeline Compilation

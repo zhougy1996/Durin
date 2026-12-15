@@ -35,7 +35,7 @@ namespace Durin::VulkanRHI
 		// Nullable factories check OutResult before publication. Required internal
 		// allocations omit it and propagate native failures.
 		VULKANRHI_API FVulkanBuffer(FVulkanDevice& InDevice, const FRHIBufferCreateDesc& InCreateDesc,
-			bool bConcurrentReadOnly = false, vk::Result* OutResult = nullptr, FVulkanBuffer* AliasSource = nullptr);
+			bool bUniformPage = false, vk::Result* OutResult = nullptr, FVulkanBuffer* AliasSource = nullptr);
 
 		VULKANRHI_API ~FVulkanBuffer() override;
 		// CPU-only logical slice; no native allocation or mapping calls.
@@ -75,7 +75,6 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto InvalidateMappedMemory(uint32 Offset = 0, uint32 Size = 0) -> void;
 
 		auto Write(FVulkanCommandListContext& Context, uint32 Offset, FByteView Data) -> void;
-		auto InitializeUniformRange(FByteView Data, uint32 Offset = 0) -> void;
 
 		auto GetStateTracker() -> FVulkanBufferStateTracker& { return GetBackingBuffer()->StateTracker; }
 		auto GetStateTracker() const -> const FVulkanBufferStateTracker& { return GetBackingBuffer()->StateTracker; }
@@ -91,7 +90,7 @@ namespace Durin::VulkanRHI
 
 		FVulkanBufferStateTracker StateTracker;
 		std::string DebugName;
-		bool bUniformBacking = false;
+		const bool bUniformBacking = false;
 		bool bSupportsMappedWrites = false;
 		TRefCountPtr<FVulkanBuffer> PageBuffer;
 		uint32 PageOffset = 0;

@@ -340,7 +340,7 @@ namespace Durin
 			const auto Binding = MakeRDGNativeAttachmentBinding({
 				.Texture = Backing.Texture.GetReference(), .Range = Attachment.TextureRange,
 				.LoadAction = Attachment.LoadAction, .StoreAction = Attachment.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare,
-				.Access = Attachment.Access, .bGraphBoundary = true, .ViewCache = Backing.TextureViews.get()});
+				.Access = Attachment.Access, .ViewCache = Backing.TextureViews.get()});
 			if (Attachment.Access == ERHIAccess::ColorAttachmentReadWrite)
 			{
 				Layout.NumColorRenderTargets = Attachment.ColorSlot + 1;
@@ -351,6 +351,7 @@ namespace Durin
 			{
 				Layout.bHasDepthStencil = true;
 				Layout.DepthStencilAttachment = Binding.Layout;
+				Layout.DepthStencilAccess = Binding.Access;
 				Binding.BindDepthStencil(Info);
 			}
 		}
@@ -865,7 +866,7 @@ namespace Durin
 		const auto& Backing = Graph.State->Execution.Backings[Texture->Index];
 		require(Backing.Texture);
 		return {Backing.Texture.GetReference(), Range, Load, Store,
-			false, ERHIAccess::None, Access, true, Backing.TextureViews.get()};
+			Access, Backing.TextureViews.get()};
 	}
 
 	auto FRDGPassResources::GetTextureViewCache(FRDGTextureRef Handle) const -> FRHITextureViewCache&

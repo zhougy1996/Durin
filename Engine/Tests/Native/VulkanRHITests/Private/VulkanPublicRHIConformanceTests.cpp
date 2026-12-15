@@ -63,10 +63,6 @@ namespace Durin::VulkanRHI
 				Attachment.Format = EPixelFormat::RGBA8_UNORM;
 				Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 				Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-				Attachment.InitialLayout = ERHITextureLayout::Undefined;
-				Attachment.InitialAccess = ERHIAccess::None;
-				Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-				Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 				FGraphicsPipelineStateInitializer Initializer;
 				Initializer.RenderTargetLayout = Layout;
 				Initializer.BoundShaders.VertexShader = Vertex;
@@ -135,6 +131,8 @@ namespace Durin::VulkanRHI
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout = Layout;
 				Pass.ColorRenderTargets[0] = Target;
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "DynamicOffsetArrays");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 4, 8, 1);
@@ -225,10 +223,6 @@ namespace Durin::VulkanRHI
 					Attachment.Format = EPixelFormat::RGBA8_UNORM;
 					Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 					Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-					Attachment.InitialLayout = ERHITextureLayout::Undefined;
-					Attachment.InitialAccess = ERHIAccess::None;
-					Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-					Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 					FGraphicsPipelineStateInitializer Initializer;
 					Initializer.RenderTargetLayout = Layout;
 					Initializer.BoundShaders.VertexShader = Vertex;
@@ -280,6 +274,8 @@ namespace Durin::VulkanRHI
 					FRHIRenderPassInfo Pass;
 					Pass.RenderTargetLayout = Layout;
 					Pass.ColorRenderTargets[0] = Target;
+					Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Target.GetReference(),
+						ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 					Commands.BeginRenderPass(Pass, "DynamicOffsetArrays");
 					Commands.SetGraphicsPipelineState(*Pipeline);
 					Commands.SetViewport(0, 0, 0, 2, 8, 1);
@@ -361,6 +357,28 @@ namespace Durin::VulkanRHI
 						EXPECT_EQ(Translated.load(), Index == 0 ? 0u : 1u);
 						EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations, 5u + Index * 3u);
 					}
+					// Independent recorders publish constants without submitting the creating lists.
+					auto CreateMaterial = [&](uint32 Index) {
+						FRHICommandList Recorder;
+						return Recorder.CreateUniformBuffer({16}, ERHIBufferLifetimeUsage::MultiFrame,
+							std::as_bytes(std::span{Colors[Index]}));
+					};
+					auto First = std::async(std::launch::async, CreateMaterial, 1);
+					auto Second = std::async(std::launch::async, CreateMaterial, 2);
+					auto RedUniform = First.get();
+					auto GreenUniform = Second.get();
+					ASSERT_TRUE(RedUniform && GreenUniform);
+					EXPECT_FALSE(RedUniform->GetPendingData());
+					EXPECT_FALSE(GreenUniform->GetPendingData());
+					auto MaterialBatch = [&](FRHIUniformBuffer* Uniform) {
+						const FRHIShaderParameterResource Resource{.Resource = Uniform,
+							.SetIndex = 2, .BindingIndex = 7, .Type = ERHIBindingType::UniformBuffer, .Size = 16};
+						return FRHIShaderParameterBatch::Create(Fragment, std::span{&Resource, 1});
+					};
+					Red = MaterialBatch(RedUniform);
+					Green = MaterialBatch(GreenUniform);
+					ASSERT_TRUE(Red && Green);
+
 					// Child A covers the whole target, B only the right half. Reverse their
 					// input order on the last pass so both geometry and overlap are observable.
 					const FRHIRenderPassTranslationProbe SplitEveryList{.MaxCommandsPerTranslate = -1};
@@ -386,7 +404,7 @@ namespace Durin::VulkanRHI
 						}
 						if (Reverse) std::ranges::reverse(Children);
 						Commands.InsertIndependentRenderPass(std::move(Info), std::move(Children));
-						Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+						Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 						const auto BuffersAfter = GetVulkanMemoryBaselineStatistics();
 						GCommandListExecutor.ExecuteSynchronousOperation(false, [&] { Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot(); });
 						// Three independently allocated descriptor sets on each secondary. Serial fallback shares them.
@@ -420,8 +438,8 @@ namespace Durin::VulkanRHI
 						List.FinishRecording();
 						Commands.QueueCommandList(std::move(List));
 					};
-					// Transition without opening a pass. Both workers must resolve the
-					// same previously uncached framebuffer during replay.
+					// Independent workers write distinct targets. The second framebuffer
+					// is first resolved during worker replay.
 					auto Other = GDynamicRHI->RHICreateTexture(Commands,
 						FRHITextureCreateDesc::Create2D("GroupedPixels", 8, 8, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
@@ -433,7 +451,7 @@ namespace Durin::VulkanRHI
 					ASSERT_TRUE(OtherView);
 					OtherPass.ColorRenderTargetViews[0] = OtherView;
 					Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Other.GetReference(),
-						ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead)});
+						ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					FThreadEvent Entered[2];
 					std::thread::id Threads[2];
@@ -452,7 +470,7 @@ namespace Durin::VulkanRHI
 						EXPECT_TRUE(Entered[1 - Index].WaitFor(5));
 					};
 					SetRenderPassTranslationProbe(&PrimaryProbe);
-					QueueDraw(OtherPass, Red);
+					QueueDraw(Pass, Red);
 					QueueDraw(OtherPass, Green);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					SetRenderPassTranslationProbe(nullptr);
@@ -464,11 +482,16 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});
 
 					// One job resolves both framebuffers and retains both sets of resources.
+					Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Target.GetReference(),
+						ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite)});
 					for (const auto* Info : {&Pass, &OtherPass})
 					{
 						Commands.BeginRenderPass(*Info, "GroupedPrefix");
 						Commands.EndRenderPass();
 					}
+					Commands.TransitionTextures(std::array{
+						FRHITextureTransition::Whole(Target.GetReference(), ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite),
+						FRHITextureTransition::Whole(Other.GetReference(), ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite)});
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					FRHIRenderPassTranslationProbe Grouped;
 					Grouped.OnPrimary = [&](size_t Index) {
@@ -492,6 +515,19 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4], std::byte{0});
 					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});
 
+					// The same prepared batch binds on either side of an ordered replacement.
+					QueueDraw(Pass, Red);
+					Commands.UpdateUniformBuffer(RedUniform, std::as_bytes(std::span{Colors[2]}));
+					QueueDraw(OtherPass, Red);
+					constexpr size_t Center = (4 * 8 + 4) * 4;
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+					ASSERT_EQ(Pixels.size(), 256u);
+					EXPECT_EQ(Pixels[Center], std::byte{255});
+					EXPECT_EQ(Pixels[Center + 1], std::byte{0});
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Other, 0, 0, Pixels));
+					ASSERT_EQ(Pixels.size(), 256u);
+					EXPECT_EQ(Pixels[Center], std::byte{0});
+					EXPECT_EQ(Pixels[Center + 1], std::byte{255});
 				}
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 			});
@@ -573,10 +609,6 @@ namespace Durin::VulkanRHI
 				Attachment.Format = EPixelFormat::RGBA8_UNORM;
 				Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 				Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-				Attachment.InitialLayout = ERHITextureLayout::Undefined;
-				Attachment.InitialAccess = ERHIAccess::None;
-				Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-				Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 				FGraphicsPipelineStateInitializer Initializer;
 				Initializer.RenderTargetLayout = Layout;
 				Initializer.BoundShaders.VertexShader = VertexShader;
@@ -614,6 +646,8 @@ namespace Durin::VulkanRHI
 				Commands.BeginDiagnosticRegion("PublicRHI.Conformance.Draw");
 				Commands.BeginGPUTimingQuery(Timing);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "PublicRHIConformancePass");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 8, 8, 1);

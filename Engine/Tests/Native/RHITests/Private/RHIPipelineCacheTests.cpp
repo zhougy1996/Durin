@@ -289,7 +289,7 @@ namespace Durin::RHICommandListTest
 					}
 					if (!Threaded) Release.Trigger();
 					const auto Submission = Executor->Submit(ERHISubmitFlags::None);
-					EXPECT_TRUE(bool(Submission));
+					EXPECT_TRUE(Submission.IsValid());
 					auto Fence = Executor->CreateFence();
 					if (Threaded && Pending) EXPECT_FALSE(Fence.IsComplete());
 					Release.Trigger();
@@ -339,8 +339,8 @@ namespace Durin::RHICommandListTest
 			Commands.SetComputePipelineState(Required);
 			Commands.Dispatch(1, 1, 1);
 			Commands.EndGPUSubmission();
-			const auto Serial = Executor.Submit(bOrderedEvent ? ERHISubmitFlags::SubmitToGPU : ERHISubmitFlags::None);
-			auto Fence = Executor.CreateFence(Serial);
+			const auto Completion = Executor.Submit(bOrderedEvent ? ERHISubmitFlags::SubmitToGPU : ERHISubmitFlags::None);
+			auto Fence = Executor.CreateFence();
 			Commands.EnqueueLambda([&] { Order.push_back(3); LaterReplayed.Trigger(); });
 			Executor.Submit(ERHISubmitFlags::None);
 			auto Last = Executor.CreateFence();
@@ -354,7 +354,7 @@ namespace Durin::RHICommandListTest
 			EXPECT_FALSE(Fence.IsComplete());
 			EXPECT_FALSE(LaterReplayed.IsTriggered());
 			EXPECT_TRUE(Lifetime.expired());
-			EXPECT_LT(Executor.GetCompletedSerial(), Serial);
+			EXPECT_FALSE(Completion.IsCompleted());
 			Release.Trigger();
 			Last.Wait();
 			EXPECT_TRUE(Fence.IsComplete());
@@ -433,7 +433,7 @@ namespace Durin::RHICommandListTest
 		struct FOwner final : FRecordingCommandContext, FPipelineCacheTestRHI
 		{
 			FThreadEvent Closing, Release;
-			auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool override { return Pass != nullptr; }
+			auto RHISupportsParallelTranslate() const -> bool override { return true; }
 			auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext> override
 			{
 				EXPECT_TRUE(IsInWorkerThread());
@@ -544,7 +544,7 @@ namespace Durin::RHICommandListTest
 			Commands.Draw(FRHIDrawArguments{.VertexCount = 3});
 			Commands.EndRenderPass();
 		}
-		auto Fence = GCommandListExecutor.CreateFence(GCommandListExecutor.Submit(ERHISubmitFlags::None));
+		auto Fence = GCommandListExecutor.SubmitFence(ERHISubmitFlags::None);
 		EXPECT_TRUE(Entered.WaitFor(5.0));
 		EXPECT_FALSE(Fence.IsComplete());
 		auto Handle = GetRHIReleaseResourcesDelegate().AddLambda([&] { Release.Trigger(); });
@@ -648,10 +648,6 @@ namespace Durin::RHICommandListTest
 		auto& Attachment = Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 		Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 		Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-		Attachment.InitialLayout = ERHITextureLayout::Undefined;
-		Attachment.InitialAccess = ERHIAccess::None;
-		Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-		Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 		ASSERT_TRUE(Initializer.IsValid());
 
 		{
@@ -741,17 +737,10 @@ namespace Durin::RHICommandListTest
 	{
 		FTestGraphicsPipeline Pipeline(11, 12);
 		auto& First = Pipeline.Initializer;
-		auto& Attachment = First.RenderTargetLayout.ColorAttachments[0].RenderTarget;
-		Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-		Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 		FGraphicsPipelineStateInitializer Second = First;
 		auto& OtherAttachment = Second.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 		OtherAttachment.LoadAction = ERHIRenderTargetLoadAction::Load;
-		OtherAttachment.InitialLayout = ERHITextureLayout::ColorAttachment;
-		OtherAttachment.InitialAccess = ERHIAccess::ColorAttachmentReadWrite;
 		OtherAttachment.StoreAction = ERHIRenderTargetStoreAction::DontCare;
-		OtherAttachment.FinalLayout = ERHITextureLayout::ColorAttachment;
-		OtherAttachment.FinalAccess = ERHIAccess::ColorAttachmentReadWrite;
 		{
 			auto StateDesc = Second.RasterizerState->GetInitializer();
 			StateDesc.DepthBiasConstantFactor = 9.0f;
@@ -874,8 +863,6 @@ namespace Durin::RHICommandListTest
 		FTestGraphicsPipeline Pipeline(13, 14);
 		auto& Positive = Pipeline.Initializer;
 		auto& Attachment = Positive.RenderTargetLayout.ColorAttachments[0].RenderTarget;
-		Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-		Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 		{
 			auto StateDesc = Positive.RasterizerState->GetInitializer();
 			StateDesc.bEnableDepthBias = true;
@@ -930,8 +917,6 @@ namespace Durin::RHICommandListTest
 		Initializer.RenderTargetLayout.NumColorRenderTargets = 1;
 		auto& Attachment = Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 		Attachment.Format = EPixelFormat::RGBA8_UNORM;
-		Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-		Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 		std::expected<FGraphicsPipelineStateKey, ERHIGraphicsPipelineError> Key;
 		ASSERT_FALSE((Key = BuildGraphicsPipelineStateKey(Initializer, nullptr)));
 		EXPECT_FALSE(Initializer.IsValid());

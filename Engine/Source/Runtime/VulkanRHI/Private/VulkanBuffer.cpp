@@ -35,21 +35,25 @@ namespace Durin::VulkanRHI
 	}
 
 	FVulkanBuffer::FVulkanBuffer(FVulkanDevice& InDevice, const FRHIBufferCreateDesc& InCreateDesc,
-		bool bConcurrentReadOnly, vk::Result* OutResult, FVulkanBuffer* AliasSource)
+		bool bUniformPage, vk::Result* OutResult, FVulkanBuffer* AliasSource)
 		: FRHIBuffer(InCreateDesc)
 		, Device(InDevice)
 		, StateTracker(InCreateDesc.Size)
 		, DebugName(Device.GetRHI().GetDebugUtils().CanNameObjects()
 			? (InCreateDesc.DebugName ? std::string(InCreateDesc.DebugName)
 				: Device.GetRHI().GetDebugUtils().MakeInternalName("Buffer")) : std::string{})
+		, bUniformBacking(bUniformPage)
 	{
 		vk::BufferCreateInfo BufferInfo;
 		BufferInfo.setSize(InCreateDesc.Size);
 		BufferInfo.setUsage(ToVulkan_BufferUsageFlags(InCreateDesc.Usage));
 		BufferInfo.setSharingMode(vk::SharingMode::eExclusive);
 		std::vector<uint32> QueueFamilies;
-		if (bConcurrentReadOnly)
+		if (bUniformPage)
 		{
+			// Flushed writes to fresh slots become visible on queue submission.
+			// Both pipelines only read published slots, including on separate queues.
+			StateTracker.Apply(0, InCreateDesc.Size, ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead);
 			for (const auto& Queue : Device.GetQueueCapabilities().Queues)
 				if (std::ranges::find(QueueFamilies, Queue.OwnershipDomain) == QueueFamilies.end())
 					QueueFamilies.push_back(Queue.OwnershipDomain);
@@ -81,7 +85,7 @@ namespace Durin::VulkanRHI
 		vk::Result Result;
 		if (AliasSource)
 		{
-			require(AliasSource->bAllowAliasing && !bConcurrentReadOnly
+			require(AliasSource->bAllowAliasing && !bUniformPage
 				&& AllocationCandidate == EVulkanAllocationClassCandidate::DeviceLocal && &AliasSource->Device == &Device);
 			AliasOwner = AliasSource->AliasOwner ? AliasSource->AliasOwner.GetReference() : AliasSource;
 			Allocation = AliasSource->Allocation;
@@ -191,17 +195,6 @@ namespace Durin::VulkanRHI
 		const std::array Transition{FRHIBufferTransition{
 			this, Offset, Size, ERHIAccess::HostWrite, ERHIAccess::TransferWrite}};
 		Context.RHITransitionBuffers(Transition);
-	}
-
-	auto FVulkanBuffer::InitializeUniformRange(FByteView Data, uint32 Offset) -> void
-	{
-		CheckRHIExecutionThread();
-		require(Offset <= GetSize() && Data.size() <= GetSize() - Offset && GetMappedPointer());
-		std::memcpy(static_cast<std::byte*>(GetMappedPointer()) + Offset, Data.data(), Data.size());
-		FlushMappedMemory(Offset, static_cast<uint32>(Data.size()));
-		// A new immutable allocation is first read after submission; flushed host writes
-		// are made available by queue submission, including when recorded in a render pass.
-		bUniformBacking = true;
 	}
 
 	FVulkanBuffer::~FVulkanBuffer()

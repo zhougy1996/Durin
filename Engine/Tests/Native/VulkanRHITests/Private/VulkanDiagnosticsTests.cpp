@@ -265,13 +265,11 @@ namespace Durin::VulkanRHI
 				Attachment.Format = EPixelFormat::RGBA8_UNORM;
 				Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 				Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-				Attachment.InitialLayout = ERHITextureLayout::Undefined;
-				Attachment.InitialAccess = ERHIAccess::None;
-				Attachment.FinalLayout = ERHITextureLayout::ColorAttachment;
-				Attachment.FinalAccess = ERHIAccess::ColorAttachmentReadWrite;
 				PassInfo.ColorRenderTargets[0] = RenderTarget;
 				Immediate.SwitchPipeline(ERHIPipeline::Graphics);
 				Immediate.BeginDiagnosticRegion("Stage2OutsidePass");
+				Immediate.TransitionTextures(std::array{FRHITextureTransition::Whole(PassInfo.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Immediate.BeginRenderPass(PassInfo, "Stage2RenderPass_42");
 				Immediate.EndDiagnosticRegion();
 				Immediate.BeginDiagnosticRegion("Stage2InsidePass");
@@ -390,13 +388,11 @@ namespace Durin::VulkanRHI
 				Attachment.Format = EPixelFormat::RGBA8_UNORM;
 				Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 				Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-				Attachment.InitialLayout = ERHITextureLayout::Undefined;
-				Attachment.InitialAccess = ERHIAccess::None;
-				Attachment.FinalLayout = ERHITextureLayout::ColorAttachment;
-				Attachment.FinalAccess = ERHIAccess::ColorAttachmentReadWrite;
 				PassInfo.ColorRenderTargets[0] = RenderTarget;
 				Immediate.SwitchPipeline(ERHIPipeline::Graphics);
 				Immediate.BeginGPUTimingQuery(Query);
+				Immediate.TransitionTextures(std::array{FRHITextureTransition::Whole(PassInfo.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Immediate.BeginRenderPass(PassInfo, "Stage3TimedGraphicsPass");
 				Immediate.EndRenderPass();
 				Immediate.EndGPUTimingQuery(Query);

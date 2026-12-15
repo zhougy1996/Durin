@@ -150,12 +150,19 @@ namespace Durin
 	}
 
 	FRHIUniformBuffer::FRHIUniformBuffer(const FRHIUniformBufferLayout& InLayout,
-		ERHIBufferLifetimeUsage Usage, FByteView InitialData, std::span<FRHIResource* const> References)
-		: FRHIResource(ERHIResourceType::UniformBuffer), Layout(InLayout), StaticLayoutId(Layout.ComputeStaticLayoutId()), LifetimeUsage(Usage),
-		PendingData(InitialData.empty() ? nullptr : FRHIBufferUploadData::Copy(InitialData))
+		ERHIBufferLifetimeUsage Usage, std::span<FRHIResource* const> References)
+		: FRHIResource(ERHIResourceType::UniformBuffer), Layout(InLayout),
+		StaticLayoutId(Layout.ComputeStaticLayoutId()), LifetimeUsage(Usage)
 	{
 		SetResourceTable(References);
-		for (auto* Reference : References) PendingReferences.emplace_back(Reference);
+	}
+
+	FRHIUniformBuffer::FRHIUniformBuffer(const FRHIUniformBufferLayout& InLayout,
+		ERHIBufferLifetimeUsage Usage, FByteView InitialData, std::span<FRHIResource* const> References)
+		: FRHIUniformBuffer(InLayout, Usage, References)
+	{
+		if (!InitialData.empty()) PendingData = FRHIBufferUploadData::Copy(InitialData);
+		PendingReferences = ResourceTable;
 	}
 
 	auto FRHIUniformBuffer::SetResourceTable(std::span<FRHIResource* const> References) -> void
@@ -191,7 +198,7 @@ namespace Durin
 		std::vector<TRefCountPtr<FRHIResource>> Owners;
 		for (auto* Reference : References) Owners.emplace_back(Reference);
 		const auto Bytes = Data.size() + Owners.size() * sizeof(TRefCountPtr<FRHIResource>);
-		EnqueueLambda([Buffer = TRefCountPtr<FRHIUniformBuffer>(Buffer),
+		EnqueueLambda(EThreadFence::Enabled, [Buffer = TRefCountPtr<FRHIUniformBuffer>(Buffer),
 			Upload = std::move(Upload), Owners = std::move(Owners)]() mutable {
 			std::vector<FRHIResource*> References;
 			for (const auto& Owner : Owners) References.push_back(Owner.GetReference());

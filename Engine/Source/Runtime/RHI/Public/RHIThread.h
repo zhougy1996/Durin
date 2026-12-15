@@ -34,9 +34,6 @@ namespace Durin
 		auto operator=(const FRHIThreadWork&) -> FRHIThreadWork& = delete;
 
 		// Exceptions escaping work are fatal; the queue does not translate them.
-		// Translate returns the prerequisite for its next step, or an empty task
-		// when Execute can run. All steps share one admission and completion serial.
-		std::function<Tasks::FTask()> Translate;
 		std::function<void()> Execute;
 		uint32 BatchCount = 0;
 		uint64 PayloadBytes = 0;
@@ -86,6 +83,10 @@ namespace Durin
 		RHI_API auto GetStats() const -> FRHIThreadStats;
 
 	private:
+		friend class FRHICommandListExecutor;
+		auto CaptureLastClose() const -> Tasks::FTask;
+		auto EnqueueAfter(FRHIThreadWork&& Work, const Tasks::FTask& Ready, Tasks::FTaskEvent Closed) -> uint64;
+
 		class FState;
 		class FRunnableOwner;
 

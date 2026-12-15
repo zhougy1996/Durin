@@ -1,3 +1,4 @@
+#include "RHIBufferUploadData.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
@@ -532,7 +533,7 @@ namespace Durin
 #endif
 	}
 
-	TEST(FVulkanTextureSamplingTests, ThreadedResourceCreationAndUniformOverflowStayRHIThreadOwned)
+	TEST(FVulkanTextureSamplingTests, ThreadedUniformOverflowAllocatesWithoutSynchronousReplay)
 	{
 		VulkanRHI::FScopedVulkanTestDevice Scope;
 		ASSERT_TRUE(Scope.Initialize("threaded"));
@@ -613,6 +614,7 @@ namespace Durin
 
 		const uint64 SynchronousOperationsBeforeUniforms =
 			GCommandListExecutor.GetStats().SynchronousOperationCount;
+		const auto BeforeUniforms = GetBufferUploadStats().BackingLiveBytes;
 		const std::array<uint8, 256> SmallUniformData{};
 		const FRHIUniformBufferRange SmallUniformRange =
 			RHICmdList.CreateUniformBufferRange(
@@ -632,6 +634,8 @@ namespace Durin
 		EXPECT_NE(UniformRange.Buffer, nullptr);
 		EXPECT_EQ(UniformRange.Offset, 0u);
 		EXPECT_EQ(UniformRange.Size, OversizedUniformData.size());
+		EXPECT_GE(GetBufferUploadStats().BackingLiveBytes,
+			BeforeUniforms + SmallUniformData.size() + OversizedUniformData.size());
 		EXPECT_EQ(GCommandListExecutor.GetStats().SynchronousOperationCount,
 			SynchronousOperationsBeforeUniforms);
 
@@ -969,8 +973,6 @@ namespace Durin
 			Color.Format = EPixelFormat::RGBA8_UNORM;
 			Color.LoadAction = ERHIRenderTargetLoadAction::Clear;
 			Color.StoreAction = ERHIRenderTargetStoreAction::Store;
-			Color.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-			Color.FinalAccess = ERHIAccess::GraphicsShaderRead;
 			FComputePipelineStateRHIRef Compute;
 			FGraphicsPipelineStateRHIRef Graphics;
 			FVertexDeclarationRHIRef Declaration;
@@ -1037,6 +1039,8 @@ namespace Durin
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout = TargetLayout;
 				Pass.ColorRenderTargets[0] = Output;
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, FName("DeferredVersions"));
 				Commands.SetGraphicsPipelineState(*Graphics);
 				Commands.SetViewport(0, 0, 0, 4, 1, 1);
@@ -1496,10 +1500,6 @@ namespace Durin
 				Color.Format = EPixelFormat::RGBA8_UNORM;
 				Color.LoadAction = ERHIRenderTargetLoadAction::Clear;
 				Color.StoreAction = ERHIRenderTargetStoreAction::Store;
-				Color.InitialLayout = ERHITextureLayout::Undefined;
-				Color.InitialAccess = ERHIAccess::None;
-				Color.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-				Color.FinalAccess = ERHIAccess::GraphicsShaderRead;
 				FGraphicsPipelineStateInitializer GraphicsInitializer;
 				GraphicsInitializer.BoundShaders = {InteropVertex, InteropFragment};
 				GraphicsInitializer.VertexDeclaration = VertexDeclaration;
@@ -1641,6 +1641,8 @@ namespace Durin
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout = RenderTargetLayout;
 				Pass.ColorRenderTargets[0] = GraphicsReadback;
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "ComputeGraphicsInteropPass");
 				Commands.SetGraphicsPipelineState(*GraphicsPipeline);
 				Commands.SetViewport(0, 0, 0, 4, 1, 1);
@@ -2074,10 +2076,6 @@ namespace Durin
 				Attachment.Format = EPixelFormat::RGBA8_UNORM;
 				Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
 				Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-				Attachment.InitialLayout = ERHITextureLayout::Undefined;
-				Attachment.InitialAccess = ERHIAccess::None;
-				Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-				Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 				auto MakePipeline = [&](FRHIShader* Fragment, ERHIBindingType Type,
 					const char* Name, ERHIColorWriteMask Mask = ERHIColorWriteMask::All) {
 					FGraphicsPipelineStateInitializer Initializer;
@@ -2148,6 +2146,8 @@ namespace Durin
 					FRHIRenderPassInfo Pass;
 					Pass.RenderTargetLayout = Layout;
 					Pass.ColorRenderTargets[0] = Target;
+					Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+						ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 					Commands.BeginRenderPass(Pass, "DualUseDescriptorPass");
 					RecordDraw(Pipeline, Shader, View, Type, 0);
 					Commands.EndRenderPass();
@@ -2183,6 +2183,8 @@ namespace Durin
 				// Red in the left half proves the first draw survived the second pass load.
 				Attachment = MakeRDGAttachmentLayout(EPixelFormat::RGBA8_UNORM,
 					ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
+				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(StorageTarget0.GetReference(),
+					ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::GraphicsShaderRead)});
 				const auto SeedView = GDynamicRHI->RHICreateTextureView(StorageTarget0,
 					MakeDefaultTextureViewDesc(*StorageTarget0, ERHITextureViewUsage::Sampled));
 				const auto FirstSample = MakePipeline(SampleFragment, ERHIBindingType::Texture, "FirstSample", ERHIColorWriteMask::Red);

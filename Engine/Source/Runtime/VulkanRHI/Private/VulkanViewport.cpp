@@ -77,7 +77,11 @@ namespace Durin::VulkanRHI
 			return false;
 		}
 		if (GetBoundRenderingBackBuffer(*this))
+		{
+			// A cached framebuffer may reference the fallback image through this wrapper.
+			Device.NotifyDeleted_Image(Image);
 			std::swap(StateTracker, RenderingBackBuffer->GetStateTracker());
+		}
 		SetExternalImage(AcquiredView->Image);
 		const auto Found = std::ranges::find(ImageStates, Image, &std::pair<vk::Image, ERHIAccess>::first);
 		const ERHIAccess Access = Found == ImageStates.end() ? ERHIAccess::None : Found->second;
@@ -322,7 +326,7 @@ namespace Durin::VulkanRHI
 		}
 		if (BackBuffer)
 		{
-			InRHICmdList.EnqueueLambda([Viewport = TRefCountPtr<FVulkanViewport>(this), BackBuffer] {
+			InRHICmdList.EnqueueLambda(FRHICommandListBase::EThreadFence::Enabled, [Viewport = TRefCountPtr<FVulkanViewport>(this), BackBuffer] {
 				BackBuffer->OnGetBackBufferImage(*Viewport->Device.GetImmediateContext());
 			}, 0);
 		}

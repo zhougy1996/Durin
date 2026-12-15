@@ -12,14 +12,12 @@ namespace Durin::RenderTargetLayouts
 	// Four stored color attachments plus D32 depth for the qualified opaque and
 	// masked geometry transport.
 	RENDERER_API auto MakeGBufferTargets(bool bModelData = false) -> FRHIRenderTargetLayout;
-	// One D32 depth attachment that is cleared for shadow rendering and
-	// published for fragment-shader comparison sampling when the pass ends.
 	RENDERER_API auto MakeDirectionalShadowDepth() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeScenePostProcessOutput(
 		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM,
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Clear)
 		-> FRHIRenderTargetLayout;
-	// One cleared R8_UNORM contact-visibility target published for sampling.
+	// One cleared R8_UNORM contact-visibility target.
 	RENDERER_API auto MakeContactVisibilityOutput() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeVolumetricCloudShadowOutput() -> FRHIRenderTargetLayout;
 	// Cloud radiance/transmittance target and linear ping-pong scene composite.
@@ -27,18 +25,10 @@ namespace Durin::RenderTargetLayouts
 	RENDERER_API auto MakeVolumetricCloudComposite() -> FRHIRenderTargetLayout;
 	// One on-demand RGBA16_FLOAT target used only by GBuffer diagnostics.
 	RENDERER_API auto MakeGBufferDebugOutput() -> FRHIRenderTargetLayout;
-	// Isolated M3 RGBA16_FLOAT qualification output, cleared per view and left
-	// shader-readable for capture/A-B without becoming the presented Scene Color.
 	RENDERER_API auto MakeDeferredDirectionalOutput() -> FRHIRenderTargetLayout;
-	// One cleared R8_UNORM raw visibility target published for sampling/capture.
+	// One cleared R8_UNORM raw visibility target.
 	RENDERER_API auto MakeGroundTruthAmbientOcclusionOutput()
 		-> FRHIRenderTargetLayout;
-	// Graph-owned raster boundaries. Entry and exit remain in attachment access;
-	// RDG supplies inter-pass transitions. The legacy scene/GBuffer and feature
-	// helpers above retain their explicitly managed publication contracts.
-	RENDERER_API auto MakeGraphDirectionalShadowDepth() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeGraphSceneTargets() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeGraphGBufferTargets() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphHybridSceneBootstrap() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphHybridDeferredOutput(bool bSampleDepthAttachment = false) -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphSceneColorDepthLoad() -> FRHIRenderTargetLayout;

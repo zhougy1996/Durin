@@ -144,11 +144,9 @@ namespace Durin::RDGPrivate
 					ExpectedElementSize = sizeof(FRDGBufferParameter);
 					break;
 				case ERDGParameterMemberKind::ColorAttachment:
-				case ERDGParameterMemberKind::ManagedColorAttachment:
 					ExpectedElementSize = sizeof(FRDGColorAttachmentParameter);
 					break;
 				case ERDGParameterMemberKind::DepthStencilAttachment:
-				case ERDGParameterMemberKind::ManagedDepthStencilAttachment:
 					ExpectedElementSize = sizeof(FRDGDepthStencilAttachmentParameter);
 					break;
 				case ERDGParameterMemberKind::ManagedTexture:
@@ -231,22 +229,6 @@ namespace Durin::RDGPrivate
 						&& Member.Access == ERHIAccess::DepthStencilReadWrite
 						&& !Member.bPassManagedTransition
 						&& Member.ResultAccess == ERHIAccess::None;
-					break;
-				case ERDGParameterMemberKind::ManagedColorAttachment:
-					bShapeValid = bTextureKind
-						&& Member.RangeKind == ERDGParameterRangeKind::TextureSubresource
-						&& Member.Use == ERDGUse::ReadWrite
-						&& Member.Access == ERHIAccess::ColorAttachmentReadWrite
-						&& Member.bPassManagedTransition
-						&& Member.ResultAccess != ERHIAccess::None;
-					break;
-				case ERDGParameterMemberKind::ManagedDepthStencilAttachment:
-					bShapeValid = bTextureKind
-						&& Member.RangeKind == ERDGParameterRangeKind::TextureSubresource
-						&& Member.Use == ERDGUse::ReadWrite
-						&& Member.Access == ERHIAccess::DepthStencilReadWrite
-						&& Member.bPassManagedTransition
-						&& Member.ResultAccess != ERHIAccess::None;
 					break;
 				case ERDGParameterMemberKind::ManagedTexture:
 					bShapeValid = bTextureKind
@@ -358,9 +340,7 @@ namespace Durin::RDGPrivate
 		Use.ResultAccess = Member.ResultAccess;
 		Use.Element = &Element;
 		if (Member.Kind == ERDGParameterMemberKind::ColorAttachment
-			|| Member.Kind == ERDGParameterMemberKind::ManagedColorAttachment
-			|| Member.Kind == ERDGParameterMemberKind::DepthStencilAttachment
-			|| Member.Kind == ERDGParameterMemberKind::ManagedDepthStencilAttachment)
+			|| Member.Kind == ERDGParameterMemberKind::DepthStencilAttachment)
 		{
 			Use.bDiscard = Member.LoadAction != ERHIRenderTargetLoadAction::Load;
 			Use.bStore = Member.StoreAction == ERHIRenderTargetStoreAction::Store;
@@ -490,14 +470,12 @@ namespace Durin
 					Use.BufferSize = Value.Size;
 				});
 		case ERDGParameterMemberKind::ColorAttachment:
-		case ERDGParameterMemberKind::ManagedColorAttachment:
 			return Visit.template operator()<
 				FRDGColorAttachmentParameter>([&](const auto& Value) {
 					Use.ResourceIndex = GetResourceIndex(Value.Texture);
 					Use.TextureRange = Value.Range;
 				});
 		case ERDGParameterMemberKind::DepthStencilAttachment:
-		case ERDGParameterMemberKind::ManagedDepthStencilAttachment:
 			return Visit.template operator()<
 				FRDGDepthStencilAttachmentParameter>([&](const auto& Value) {
 					Use.ResourceIndex = GetResourceIndex(Value.Texture);
@@ -539,16 +517,12 @@ namespace Durin
 	{
 		const auto Policy = NormalizeRDGAttachment(Access, Load, Store);
 		requiref(Policy.has_value(), "Invalid graph attachment policy.");
-		ERHITextureLayout Layout;
-		require(GetTextureLayoutForAccess(Policy->Access, Layout));
-		return {.Format = Format, .NumSamples = NumSamples, .LoadAction = Load,
-			.StoreAction = Store, .InitialLayout = Layout, .FinalLayout = Layout,
-			.InitialAccess = Policy->Access, .FinalAccess = Policy->Access};
+		return {.Format = Format, .NumSamples = NumSamples, .LoadAction = Load, .StoreAction = Store};
 	}
 
 	auto MakeRDGNativeAttachmentBinding(const FRDGAttachmentView& Attachment) -> FRDGNativeAttachmentBinding
 	{
-		requiref(Attachment && Attachment.bGraphBoundary && !Attachment.bPassManagedTransition,
+		requiref(Attachment,
 			"Native graph binding requires a declared graph attachment boundary.");
 		auto Desc = MakeDefaultTextureViewDesc(*Attachment.Texture,
 			Attachment.Access == ERHIAccess::ColorAttachmentReadWrite
@@ -562,7 +536,7 @@ namespace Durin
 			: FTextureViewRHIRef(new FRHITextureView(Attachment.Texture, Desc));
 		requiref(View, "Graph attachment could not create its exact native view.");
 		return {std::move(View), MakeRDGAttachmentLayout(Attachment.Texture->GetFormat(),
-			Attachment.Access, Attachment.LoadAction, Attachment.StoreAction, Attachment.Texture->GetNumSamples())};
+			Attachment.Access, Attachment.LoadAction, Attachment.StoreAction, Attachment.Texture->GetNumSamples()), Attachment.Access};
 	}
 
 	auto FRDGNativeAttachmentBinding::BindColor(FRHIRenderPassInfo& Pass, uint32 Index) const -> void
@@ -580,7 +554,8 @@ namespace Durin
 	{
 		requiref(View && Pass.RenderTargetLayout.bHasDepthStencil
 			&& View->GetDesc().Usage == ERHITextureViewUsage::DepthStencilAttachment
-			&& Pass.RenderTargetLayout.DepthStencilAttachment == Layout,
+			&& Pass.RenderTargetLayout.DepthStencilAttachment == Layout
+			&& Pass.RenderTargetLayout.DepthStencilAccess == Access,
 			"Native depth attachment does not match its declared graph layout.");
 		Pass.DepthStencilRenderTarget = View->GetTexture();
 		Pass.DepthStencilRenderTargetView = View.GetReference();
@@ -679,8 +654,6 @@ namespace Durin
 					case ERDGParameterMemberKind::ColorAttachmentBinding:
 					case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
 					case ERDGParameterMemberKind::DepthStencilAttachment:
-					case ERDGParameterMemberKind::ManagedColorAttachment:
-					case ERDGParameterMemberKind::ManagedDepthStencilAttachment:
 						AddCategory(Layout->AttachmentElements); break;
 					case ERDGParameterMemberKind::Nested: break;
 					}

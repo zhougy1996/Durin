@@ -27,8 +27,6 @@ namespace Durin::MonaImGui
 		FRHIRenderTargetLayout Layout;
 		Layout.NumColorRenderTargets = 1;
 		Layout.ColorAttachments[0].RenderTarget.Format = TargetFormat;
-		Layout.ColorAttachments[0].RenderTarget.FinalLayout = ERHITextureLayout::Present;
-		Layout.ColorAttachments[0].RenderTarget.FinalAccess = ERHIAccess::Present;
 		return Layout;
 	}
 
@@ -848,6 +846,8 @@ namespace Durin::MonaImGui
 			const FGraphicsPipelineStateRHIRef PipelineState =
 				ImGuiRHIImplRT_GetPipeline(BackBuffer->GetFormat());
 			FConsumedOutputs Consumed;
+			CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(BackBuffer.GetReference(),
+				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 			if (DrawData != nullptr
 				&& DrawData->TotalVtxCount > 0
 				&& DrawData->TotalIdxCount > 0
@@ -863,6 +863,8 @@ namespace Durin::MonaImGui
 			{
 				ImGuiRHIImplRT_ClearViewport(CommandList, BackBuffer, ClearValue);
 			}
+			CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(BackBuffer.GetReference(),
+				ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
 
 #if DURIN_WITH_TRACY
 			if (TracyIsConnected)

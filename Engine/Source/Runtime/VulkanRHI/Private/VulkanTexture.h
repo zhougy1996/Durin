@@ -45,7 +45,7 @@ namespace Durin::VulkanRHI
 		auto GetStateTracker() -> FVulkanTextureStateTracker& { return StateTracker; }
 		auto GetStateTracker() const -> const FVulkanTextureStateTracker& { return StateTracker; }
 		auto GetDebugName() const -> std::string_view { return DebugName; }
-		auto HasExternalBacking() const -> bool { return OwnerType == EImageOwnerType::ExternalOwner; }
+		auto HasExternalBacking() const -> bool override { return OwnerType == EImageOwnerType::ExternalOwner; }
 		auto IsAliasable() const -> bool { return bAllowAliasing; }
 		auto SharesBackingAllocationWith(const FVulkanTexture& Other) const -> bool
 		{ return Allocation.IsValid() && Allocation.Handle == Other.Allocation.Handle; }

@@ -394,16 +394,12 @@ the same parameter block. `MakeRDGNativeAttachmentBinding` owns
 the exact native texture view until `BeginRenderPass` records its own references.
 Binding it verifies the complete declared layout against the supplied native
 pass, including load/store, format, samples, and access. Unsupported view ranges
-and mismatched layouts fail explicitly. `MakeRDGAttachmentLayout` leaves both
-entry and exit in the declared attachment access; RDG supplies transitions for
-subsequent sampling. RHI replay still validates and commits physical states.
-Framebuffer extent follows the selected view mip. Metal native attachments
-select both the declared mip level and array slice.
-
-Renderer `MakeGraph*` layout helpers use this policy. Legacy layout helpers keep
-their managed publication contracts. Pipeline and recording callers must select
-the same helper; full layout equality and pipeline cache keys include actions
-and entry/exit state, so the two policies are distinct cache entries.
+and mismatched layouts fail explicitly. The render-target layout describes
+formats, sample counts, actions, resolves and depth/stencil access. Direct and
+graph recording share the same layout factories. Render passes preserve
+attachment access. RDG emits transitions for subsequent sampling, copies
+and presentation. Framebuffer extent follows the selected view mip. Metal
+selects the declared mip level and array slice.
 
 `AddRasterPass` owns native Begin/End boundaries around the recording callback. Raster parameters use
 `FRenderTargetBindingSlots` directly or as a nested `RenderTargets` member. Shader parameter structs declare it with
@@ -436,10 +432,9 @@ The forward and deferred paths validate required base-scene inputs while buildin
 each view. Sorted translucency loads the scene attachments and continues after a
 rejected draw. Post-process materials, Bloom and display consume the resulting
 textures directly.
-Sampled depth is a separate declared read in the production lighting callback;
-no attachment access is selected from a predecessor's runtime route. AO/cloud multi-operation callbacks and hit-proxy layouts retain their
-explicit managed contracts. Their declared result access remains an input to
-the compiler's subsequent ordinary attachment/sample transitions.
+Sampled depth is a separate declared read in the production lighting callback.
+The compiler derives subsequent attachment and sample transitions from
+declared uses, independently of the predecessor's runtime route.
 
 ### Reflected Shader Composition
 
