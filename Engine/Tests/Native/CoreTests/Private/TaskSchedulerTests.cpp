@@ -10,6 +10,7 @@
 #include "Threading/Private/QueuedWorkNode.h"
 #include "Tasks/Private/LowLevelTask.h"
 #include "Tasks/Private/NamedTaskThread.h"
+#include "Tasks/NamedTaskThreadInternal.h"
 #include "Tasks/TaskScheduler.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
@@ -640,12 +641,60 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskTests, GameAdmissionRequiresAnInstalledNamedOwner)
+	TEST(FTaskTests, NamedScheduleEncodingKeepsTargetAndPriorityIndependent)
+	{
+		using enum Tasks::ETaskThread;
+		using enum Tasks::EExtendedTaskPriority;
+		constexpr auto Matches = [](Tasks::ETaskThread Target, Tasks::ETaskThread Main, bool Local,
+			Tasks::EExtendedTaskPriority Normal, Tasks::EExtendedTaskPriority High) {
+			return GetNamedThreadMain(Target) == Main && IsLocalQueue(Target) == Local
+				&& static_cast<uint8>(Normal) == static_cast<uint8>(Target)
+				&& static_cast<uint8>(High) == (static_cast<uint8>(Target) | Tasks::Detail::HighPriorityBit);
+		};
+		static_assert(Matches(GameThread, GameThread, false, GameThreadNormalPri, GameThreadHiPri));
+		static_assert(Matches(RenderThread, RenderThread, false, RenderThreadNormalPri, RenderThreadHiPri));
+		static_assert(Matches(RHIThread, RHIThread, false, RHIThreadNormalPri, RHIThreadHiPri));
+		static_assert(Matches(GameThread_Local, GameThread, true, GameThreadNormalPriLocalQueue, GameThreadHiPriLocalQueue));
+		static_assert(Matches(RenderThread_Local, RenderThread, true, RenderThreadNormalPriLocalQueue, RenderThreadHiPriLocalQueue));
+		static_assert(Matches(RHIThread_Local, RHIThread, true, RHIThreadNormalPriLocalQueue, RHIThreadHiPriLocalQueue));
+
+		for (int Value = 0; Value <= 255; ++Value)
+		{
+			const auto Target = static_cast<Tasks::ETaskThread>(Value);
+			const bool Named = Target == GameThread || Target == RenderThread || Target == RHIThread
+				|| Target == GameThread_Local || Target == RenderThread_Local || Target == RHIThread_Local;
+			EXPECT_EQ(Named, IsOwnedQueueTarget(Target)) << Value;
+		}
+	}
+
+	TEST(FTaskTests, ReservedScheduleBitsCannotAliasNamedQueues)
 	{
 		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		EXPECT_DEATH(Tasks::Launch("No Game owner", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri),
-			"requires an initialized game-thread executor");
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+		using E = Tasks::EExtendedTaskPriority;
+		for (auto Schedule : {E::TaskEvent, E::Count, static_cast<E>(0x04), static_cast<E>(0x08),
+			static_cast<E>(0x0c), static_cast<E>(0x11), static_cast<E>(0x81)})
+		{
+			EXPECT_DEATH(Tasks::Launch("Invalid schedule", [] {}, Tasks::ETaskPriority::Default, Schedule),
+				"Unsupported task schedule");
+		}
+		EXPECT_DEATH((void)GetTrackedTaskCount(static_cast<Tasks::ETaskThread>(0x04)), "IsOwnedQueueTarget");
+	}
+
+	TEST(FTaskTests, MainAndLocalQueuesRequireTheirOwnNamedThread)
+	{
+		using enum Tasks::EExtendedTaskPriority;
+		FTaskSchedulerTestScope Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		for (auto Schedule : {GameThreadNormalPri, GameThreadHiPriLocalQueue})
+			EXPECT_DEATH(Tasks::Launch("Missing Game", [] {}, Tasks::ETaskPriority::Default, Schedule),
+				"Missing Game.*requires an installed named thread owner");
+
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+		for (auto Schedule : {RenderThreadNormalPri, RenderThreadNormalPriLocalQueue, RHIThreadHiPri, RHIThreadHiPriLocalQueue})
+			EXPECT_DEATH(Tasks::Launch("Missing owner", [] {}, Tasks::ETaskPriority::Default, Schedule),
+				"Missing owner.*requires an installed named thread owner");
 	}
 
 	TEST(FTaskTests, IsAwaitableFollowsTheCallingThreadsExecutionStack)
@@ -736,6 +785,51 @@ namespace Durin
 			Bound.Trigger();
 			EXPECT_TRUE(Outer.Wait(5.0));
 		}, "Task wait would create a dependency cycle");
+	}
+
+	TEST(FTaskTests, NestedQueueWaitRestoresOuterSignalAcrossConcurrentEnqueue)
+	{
+		FTaskSchedulerTestScope Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		auto Owner = Private::FNamedTaskThread::Open(Tasks::ETaskThread::GameThread);
+		Owner->AttachToCurrentThread();
+		const FNamedThreadWaitTarget Target{Owner.get(), Tasks::ETaskThread::GameThread};
+		Private::FEventCount Outer;
+		FNamedThreadWait OuterWait(Target, Outer);
+		constexpr int Rounds = 64;
+		std::barrier Sync(2);
+		auto Enqueue = [] {
+			Tasks::Launch("Wake named waiter", [] {}, Tasks::ETaskPriority::Default,
+				Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+		};
+		std::jthread Producer([&] {
+			for (int Index = 0; Index < Rounds; ++Index)
+			{
+				Sync.arrive_and_wait();
+				Enqueue();
+				Sync.arrive_and_wait();
+			}
+		});
+		for (int Index = 0; Index < Rounds; ++Index)
+		{
+			const auto Before = Outer.PrepareWait();
+			{
+				Private::FEventCount Inner;
+				FNamedThreadWait InnerWait(Target, Inner);
+				const auto Token = Inner.PrepareWait();
+				Enqueue();
+				EXPECT_TRUE(Inner.WaitFor(Token, 0));
+				EXPECT_FALSE(Outer.WaitFor(Before, 0));
+				// Race a producer with unsubscribing and destroying the stack signal.
+				Inner.PrepareWait();
+				Sync.arrive_and_wait();
+			}
+			Sync.arrive_and_wait();
+			const auto Restored = Outer.PrepareWait();
+			Enqueue();
+			EXPECT_TRUE(Outer.WaitFor(Restored, 0));
+			EXPECT_EQ(3u, ProcessThreadUntilIdle());
+		}
 	}
 
 	TEST(FTaskTests, NamedWaitDetachesBeforeLatePublicationAndWakesOnConcurrentCompletion)

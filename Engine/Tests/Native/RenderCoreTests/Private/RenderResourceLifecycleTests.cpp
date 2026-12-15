@@ -141,7 +141,7 @@ namespace Durin
 		EXPECT_EQ(Thread.GetStats().CompletedSerial, Serial);
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, DrainingRHIRejectsNewTasksBeforeFallback)
+	TEST_F(FRenderResourceLifecycleTests, DrainingRHIRejectsNewTasks)
 	{
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
@@ -175,7 +175,7 @@ namespace Durin
 		EXPECT_TRUE(Replayed.load());
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, RHIAdmissionPinsDedicatedRenderAndGameAcrossGenerations)
+	TEST_F(FRenderResourceLifecycleTests, RHIMainRequiresDedicatedOwnerAcrossRestarts)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FRHIThread First;
@@ -190,7 +190,10 @@ namespace Durin
 		EXPECT_TRUE(Dedicated.GetResult());
 
 		Tasks::FTaskEvent Gate("Restart RHI");
-		auto OnRender = Tasks::Launch("Collapsed to Render", [] { return IsInRenderingThread(); }, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri);
+		EXPECT_DEATH(Tasks::Launch("RHI without owner", [] {}, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri),
+			"requires an installed named thread owner");
+		auto OnRender = Tasks::Launch("Explicit Render", [] { return IsInRenderingThread(); }, Gate,
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
 		FRHIThread Next;
 		ASSERT_TRUE(Next.Start());
 		Gate.Trigger();
@@ -199,11 +202,6 @@ namespace Durin
 		auto Reopened = Tasks::Launch("Reopened RHI", [] { return IsInRHIThread(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
 		EXPECT_TRUE(Reopened.GetResult());
 		Next.Stop();
-		ShutdownRenderingThread();
-		auto OnGame = Tasks::Launch("Collapsed to Game", [] { return IsInGameThread(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri);
-
-		EXPECT_TRUE(OnGame.GetResult());
-		InitRenderingThread();
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, RenderMainOrdersReadyTasksWithCommandsAndFences)
@@ -325,15 +323,16 @@ namespace Durin
 	{
 		FThreadEvent InsideWait;
 		Tasks::FTaskEvent Done("Late main task");
-		std::atomic<bool> CommandRan = false;
+		std::atomic<int> CommandsRun = 0;
 		EnqueueRenderCommand("Wait for main arrival", [&](FRHICommandListImmediate&) {
-			EnqueueRenderCommandDeferred("Pending command", [&](FRHICommandListImmediate&) { CommandRan = true; });
+			EnqueueRenderCommandDeferred("First pending command", [&](FRHICommandListImmediate&) { EXPECT_EQ(0, CommandsRun++); });
+			EnqueueRenderCommandDeferred("Second pending command", [&](FRHICommandListImmediate&) { EXPECT_EQ(1, CommandsRun++); });
 			auto Local = Tasks::Launch("Pending local", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			auto Marker = Tasks::Launch("Entered main wait", [&] { InsideWait.Trigger(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 			auto Target = Tasks::Launch("Render task behind event", [] {}, Done, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 			EXPECT_TRUE(Target.Wait());
 			EXPECT_TRUE(Marker.IsCompleted());
-			EXPECT_FALSE(CommandRan.load());
+			EXPECT_EQ(0, CommandsRun.load());
 			EXPECT_FALSE(Local.IsCompleted());
 		});
 		if (!InsideWait.WaitFor(5))
@@ -346,7 +345,7 @@ namespace Durin
 		auto Late = Tasks::Launch("Wake main waiter", [&] { Done.Trigger(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
 		FlushRenderingCommands();
 		EXPECT_TRUE(Late.IsCompleted());
-		EXPECT_TRUE(CommandRan.load());
+		EXPECT_EQ(2, CommandsRun.load());
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, RenderMainPipeWaitsForGameNestedCompletion)
@@ -378,12 +377,14 @@ namespace Durin
 		EXPECT_TRUE(Old.IsCompleted());
 		EXPECT_TRUE(Old.GetResult());
 		Tasks::FTaskEvent Reopen("Open next generation");
-		auto Collapsed = Tasks::Launch("Collapsed render", [] { return IsInGameThread(); },
-			Reopen, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
+		EXPECT_DEATH(Tasks::Launch("Render without owner", [] {}, Reopen, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri),
+			"requires an installed named thread owner");
+		auto OnGame = Tasks::Launch("Explicit Game", [] { return IsInGameThread(); },
+			Reopen, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadHiPri);
 		InitRenderingThread();
 		Reopen.Trigger();
 
-		EXPECT_TRUE(Collapsed.GetResult());
+		EXPECT_TRUE(OnGame.GetResult());
 		auto New = Tasks::Launch("New render generation", [] { return IsInRenderingThread(); },
 			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 		ASSERT_TRUE(New.Wait(5));

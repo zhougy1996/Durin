@@ -2022,9 +2022,20 @@ namespace Durin
 			Intermediate.Trigger();
 		}
 		Join.Trigger();
-		EXPECT_FALSE(Join.IsCompleted());
+		// Retraction drops Join's reference to Intermediate, leaving only its trigger reference.
+		EXPECT_FALSE(Join.TryRetractAndExecute());
 		Gate.Trigger();
 		EXPECT_TRUE(Join.Wait());
+	}
+
+	TEST(FTaskCompositionTests, CompletedTaskPropagatesResultConstructionFailure)
+	{
+		struct FResult
+		{
+			FResult() = default;
+			FResult(FResult&&) { throw std::runtime_error("result construction failed"); }
+		};
+		EXPECT_THROW((void)Tasks::MakeCompletedTask(FResult{}), std::runtime_error);
 	}
 
 	TEST(FTaskCompositionTests, EventWaitRetractsPrerequisitesOnTheOnlyWorker)

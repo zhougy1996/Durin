@@ -137,7 +137,7 @@ namespace Durin
 	auto FTaskScheduler::GetTrackedTaskCount(Tasks::ETaskThread Target) const -> uint64
 	{
 		const auto Index = static_cast<size_t>(Target);
-		require(Index < ExecutorTaskCounts.size());
+		require(Target == Tasks::ETaskThread::Worker || IsOwnedQueueTarget(Target));
 		return ExecutorTaskCounts[Index].load();
 	}
 

@@ -117,7 +117,7 @@ namespace Durin
 	};
 
 	// An outstanding unlock keeps its task from closing. Internal references keep accepted tasks alive;
-	// events need a caller before Trigger and hold CompletionLifetime while waiting after it.
+	// events acquire their internal reference on the first Trigger.
 	// Inline publishers have no independent owner.
 	using FSubsequentRef = std::variant<FTaskBase*, std::shared_ptr<FTaskSubsequent>>;
 
@@ -140,14 +140,13 @@ namespace Durin
 
 		CORE_API auto InitEvent(const char* Name) -> Tasks::FTask;
 		CORE_API FTaskBase();
-		CORE_API FTaskBase(const char* Name, Tasks::ETaskPriority Priority, Tasks::EExtendedTaskPriority ExtendedPriority);
+		CORE_API FTaskBase(const char* Name, Tasks::ETaskPriority Priority, Tasks::EExtendedTaskPriority InExtendedPriority);
 		auto Wait() -> void;
 		auto TryRetractAndExecute(const FTaskWaitDeadline& Deadline, uint32 Depth = 0) -> void;
 		auto WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadWaitTarget Queue) -> bool;
 		CORE_API ~FTaskBase() override;
 
-		auto IsTaskEvent() const -> bool;
-		auto NotifyStateChanged() -> void;
+		auto IsTaskEvent() const -> bool { return ExtendedPriority == Tasks::EExtendedTaskPriority::TaskEvent; }
 
 		auto AddSubsequent(FSubsequentRef Dependent) -> bool;
 
@@ -172,7 +171,11 @@ namespace Durin
 		auto GetTarget() const -> Tasks::ETaskThread;
 		// Publication follows queue insertion and accounting, before a waiter may claim the body.
 		auto PublishNamedQueueEntry() -> void { bNamedQueuePublished.store(true, std::memory_order_release); }
-		auto GetNamedPriority() const -> ENamedTaskPriority { return NamedPriority; }
+		auto GetNamedPriority() const -> ENamedTaskPriority
+		{
+			return (static_cast<uint8>(ExtendedPriority) & Tasks::Detail::HighPriorityBit)
+				? ENamedTaskPriority::High : ENamedTaskPriority::Normal;
+		}
 
 	private:
 		auto TryMarkRunning() -> bool;
@@ -183,7 +186,7 @@ namespace Durin
 		auto AddPrerequisites(const R& Inputs, size_t Count) noexcept -> void
 		{
 			if (Count == 0) return;
-			requiref(!Event || !Event->Triggered.load(std::memory_order_relaxed), "Task event prerequisites must be added before Trigger.");
+			requiref(!TaskTriggered.load(std::memory_order_relaxed), "Task event prerequisites must be added before Trigger.");
 			require(Count < ExecutionFlag);
 			const uint32 Previous = NumLocks.fetch_add(static_cast<uint32>(Count), std::memory_order_relaxed);
 			require(Previous < ExecutionFlag - Count);
@@ -222,16 +225,7 @@ namespace Durin
 		uint64 TaskId = 0;
 		std::string DebugName;
 		Private::FEventCount StateChangeEvent;
-		// A named queue can also wake this event. Only task progress warrants retraction.
-		std::atomic<uint64> TaskProgress = 0;
 		Tasks::FPipe* Pipe = nullptr;
-		struct FEventData
-		{
-			std::atomic<bool> Triggered = false;
-			// Triggered events retain pending completion independently of a scheduler.
-			TRefCountPtr<FTaskBase> CompletionLifetime;
-		};
-		std::unique_ptr<FEventData> Event;
 		FPrerequisites Prerequisites;
 		class FSubsequents
 		{
@@ -246,10 +240,9 @@ namespace Durin
 			std::atomic<bool> bClosed = false;
 		};
 		FSubsequents Subsequents;
-		bool bInline = false;
+		const Tasks::EExtendedTaskPriority ExtendedPriority;
+		std::atomic<bool> TaskTriggered{false};
 		std::atomic<bool> bNamedQueuePublished{false};
-		ENamedTaskPriority NamedPriority = ENamedTaskPriority::Normal;
-		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
 		std::weak_ptr<Private::FNamedTaskThread> OwnerQueue;
 	};
 

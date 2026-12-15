@@ -26,21 +26,15 @@ namespace Durin
 	auto FTaskExecutionScope::CurrentPipe() -> Tasks::FPipe*
 	{ return GExecution.Pipe; }
 
-	FTaskBase::FTaskBase() = default;
+	FTaskBase::FTaskBase()
+		: ExtendedPriority(Tasks::EExtendedTaskPriority::TaskEvent)
+	{}
 
 	FTaskBase::~FTaskBase()
 	{
-		requiref(!Event || Subsequents.IsClosed(),
+		// A completed result can throw during construction before InitEvent assigns an ID.
+		requiref(!IsTaskEvent() || TaskId == 0 || Subsequents.IsClosed(),
 			"Task event nodes must be completed before their final reference is released.");
-	}
-
-	auto FTaskBase::IsTaskEvent() const -> bool
-	{ return Event != nullptr; }
-
-	auto FTaskBase::NotifyStateChanged() -> void
-	{
-		TaskProgress.fetch_add(1, std::memory_order_relaxed);
-		StateChangeEvent.Notify();
 	}
 
 	auto FTaskBase::FSubsequents::PushIfNotClosed(FSubsequentRef Dependent) -> bool
@@ -67,13 +61,13 @@ namespace Durin
 
 	auto FTaskBase::AccountSatisfiedPrerequisites(uint32 Satisfied) -> void
 	{
-		requiref(!Event || !Event->Triggered.load(std::memory_order_relaxed), "Task event prerequisite registration must finish before Trigger.");
+		requiref(!TaskTriggered.load(std::memory_order_relaxed), "Task event prerequisite registration must finish before Trigger.");
 		if (Satisfied)
 		{
 			const uint32 Previous = NumLocks.fetch_sub(Satisfied, std::memory_order_release);
 			check(Previous > Satisfied);
 		}
-		if (Event) NotifyStateChanged();
+		if (IsTaskEvent()) StateChangeEvent.Notify();
 	}
 
 	auto FTaskBase::TryAddPrerequisite(const TRefCountPtr<FTaskBase>& Prerequisite,
@@ -97,7 +91,7 @@ namespace Durin
 		uint32 Expected = 0;
 		if (!NumLocks.compare_exchange_strong(Expected, ExecutionFlag + 1,
 			std::memory_order_acq_rel, std::memory_order_relaxed)) return false;
-		if (Target == Tasks::ETaskThread::Worker && !bInline)
+		if (ExtendedPriority == Tasks::EExtendedTaskPriority::None)
 			AddRef(); // Close may follow the last nested task, after the low-level scheduler retires the delivery.
 		ActiveThreadId.store(FPlatformLTS::GetCurrentThreadId(), std::memory_order_relaxed);
 		Prerequisites.PopAll();
@@ -119,7 +113,7 @@ namespace Durin
 		if (Depth == MaxRetractionDepth) return;
 
 		std::shared_ptr<Private::FNamedTaskThread> Owner;
-		if (IsOwnedQueueTarget(Target))
+		if (GetTarget() != Tasks::ETaskThread::Worker)
 		{
 			Owner = PinOwnerQueue();
 			if (!Owner || Owner.get() != GetCurrentNamedThread()) return;
@@ -140,7 +134,7 @@ namespace Durin
 		}));
 
 		// Unlock owns event completion and inline execution.
-		if (IsTaskEvent() || bInline || Deadline.IsExpired()) return;
+		if (IsTaskEvent() || ExtendedPriority == Tasks::EExtendedTaskPriority::Inline || Deadline.IsExpired()) return;
 		const bool bExecuted = Owner
 			? bNamedQueuePublished.load(std::memory_order_acquire) && Owner->TryExecuteTask(*this)
 			: TryExecuteTask();
@@ -164,13 +158,18 @@ namespace Durin
 	{ return TaskId; }
 
 	auto FTaskBase::GetTarget() const -> Tasks::ETaskThread
-	{ return Target; }
+	{
+		if (ExtendedPriority == Tasks::EExtendedTaskPriority::Inline || IsTaskEvent())
+			return Tasks::ETaskThread::Worker;
+		// Strip only priority so unsupported mode bits cannot alias a named queue.
+		return static_cast<Tasks::ETaskThread>(static_cast<uint8>(ExtendedPriority) & ~Tasks::Detail::HighPriorityBit);
+	}
 
 	auto FTaskBase::Schedule(bool& bWakeWorker) -> void
 	{
-		if (Target == Tasks::ETaskThread::Worker)
+		if (ExtendedPriority == Tasks::EExtendedTaskPriority::None)
 		{
-			NotifyStateChanged();
+			StateChangeEvent.Notify();
 			const bool Launched = LowLevelTasks::TryLaunch(LowLevelTask, bWakeWorker);
 			require(Launched);
 			bWakeWorker = true;
@@ -181,7 +180,7 @@ namespace Durin
 		auto Queue = PinOwnerQueue();
 		require(Queue);
 		Queue->Enqueue(KeepAlive);
-		NotifyStateChanged();
+		StateChangeEvent.Notify();
 	}
 
 	auto FTaskBase::TryExecuteTask() -> bool
@@ -227,7 +226,6 @@ namespace Durin
 		const uint32 Previous = NumLocks.fetch_sub(1, std::memory_order_acq_rel);
 		check(Previous > ExecutionFlag);
 		if (Previous == ExecutionFlag + 1) Close();
-		else NotifyStateChanged();
 	}
 
 	auto FTaskBase::Close() noexcept -> void
@@ -235,10 +233,10 @@ namespace Durin
 		check(NumLocks.load(std::memory_order_relaxed) == ExecutionFlag);
 		auto& Work = GTaskCloseWork;
 		++Work.Depth;
-		TRefCountPtr<FTaskBase> Lifetime = Event ? std::move(Event->CompletionLifetime)
-			: TRefCountPtr<FTaskBase>(this, /*bAddRef=*/false);
+		TRefCountPtr<FTaskBase> Lifetime(this, /*bAddRef=*/false);
+		const auto Target = GetTarget();
 		auto SubsequentNodes = [&] {
-			if (!IsOwnedQueueTarget(Target)) return Subsequents.Close();
+			if (Target == Tasks::ETaskThread::Worker) return Subsequents.Close();
 			auto Owner = PinOwnerQueue();
 			require(Owner);
 			// A waiter can see Close immediately. Serialize the count change with owner shutdown.
@@ -256,7 +254,7 @@ namespace Durin
 		}
 		if (Pipe) Pipe->ClearTask(*this);
 		Prerequisites.PopAll();
-		NotifyStateChanged();
+		StateChangeEvent.Notify();
 		if (!IsTaskEvent()) FTaskScheduler::Get().OnTaskTerminal(Target);
 		if (--Work.Depth == 0 && !Work.Pending.empty())
 		{
@@ -303,13 +301,13 @@ namespace Durin
 			if (Predecessor)
 			{
 				Prerequisites.Push(std::move(Predecessor));
-				NotifyStateChanged();
+				StateChangeEvent.Notify();
 				return;
 			}
 			check(NumLocks.load(std::memory_order_relaxed) == 1);
 			NumLocks.store(0, std::memory_order_release);
 		}
-		if (bInline)
+		if (ExtendedPriority == Tasks::EExtendedTaskPriority::Inline)
 			TryExecuteTask();
 		else Schedule(bWakeWorker);
 	}
@@ -367,36 +365,25 @@ namespace Durin
 			FPrerequisites::FWriteBatch Batch(Parent->Prerequisites);
 			Registered = Parent->TryAddPrerequisite(Child, Batch);
 		}
-		if (Registered) Parent->NotifyStateChanged();
-		else Parent->Unlock();
+		if (!Registered) Parent->Unlock();
 	}
 
-	FTaskBase::FTaskBase(const char* Name, Tasks::ETaskPriority Priority, Tasks::EExtendedTaskPriority ExtendedPriority)
+	FTaskBase::FTaskBase(const char* Name, Tasks::ETaskPriority Priority, Tasks::EExtendedTaskPriority InExtendedPriority)
 		: FTaskRefCount(/*initial handle and internal reference=*/2)
 		, TaskId(GNextTaskId.fetch_add(1, std::memory_order_relaxed))
 		, DebugName(Name ? Name : "Task")
-		, bInline(ExtendedPriority == Tasks::EExtendedTaskPriority::Inline)
+		, ExtendedPriority(InExtendedPriority)
 	{
-		using enum Tasks::EExtendedTaskPriority;
 		requiref(Priority <= Tasks::ETaskPriority::Inherit, "Unsupported task priority {}.", static_cast<uint32>(Priority));
-		switch (ExtendedPriority)
+		if (ExtendedPriority == Tasks::EExtendedTaskPriority::None)
 		{
-		case None: LowLevelTask.Init<&FTaskBase::TryExecuteTask>(*this, Priority); break;
-		case Inline: break;
-		case GameThreadNormalPri: Target = Tasks::ETaskThread::GameThread; break;
-		case GameThreadHiPri: Target = Tasks::ETaskThread::GameThread; NamedPriority = ENamedTaskPriority::High; break;
-		case GameThreadNormalPriLocalQueue: Target = Tasks::ETaskThread::GameThread_Local; break;
-		case GameThreadHiPriLocalQueue: Target = Tasks::ETaskThread::GameThread_Local; NamedPriority = ENamedTaskPriority::High; break;
-		case RenderThreadNormalPri: Target = Tasks::ETaskThread::RenderThread; break;
-		case RenderThreadHiPri: Target = Tasks::ETaskThread::RenderThread; NamedPriority = ENamedTaskPriority::High; break;
-		case RenderThreadNormalPriLocalQueue: Target = Tasks::ETaskThread::RenderThread_Local; break;
-		case RenderThreadHiPriLocalQueue: Target = Tasks::ETaskThread::RenderThread_Local; NamedPriority = ENamedTaskPriority::High; break;
-		case RHIThreadNormalPri: Target = Tasks::ETaskThread::RHIThread; break;
-		case RHIThreadHiPri: Target = Tasks::ETaskThread::RHIThread; NamedPriority = ENamedTaskPriority::High; break;
-		case RHIThreadNormalPriLocalQueue: Target = Tasks::ETaskThread::RHIThread_Local; break;
-		case RHIThreadHiPriLocalQueue: Target = Tasks::ETaskThread::RHIThread_Local; NamedPriority = ENamedTaskPriority::High; break;
-		default: requiref(false, "Unsupported task schedule {}.", static_cast<uint32>(ExtendedPriority));
+			LowLevelTask.Init<&FTaskBase::TryExecuteTask>(*this, Priority);
+			return;
 		}
+		if (ExtendedPriority == Tasks::EExtendedTaskPriority::Inline) return;
+
+		const auto Target = GetTarget();
+		requiref(IsOwnedQueueTarget(Target), "Unsupported task schedule {}.", static_cast<uint32>(ExtendedPriority));
 		OwnerQueue = ResolveOwnerQueue(Target, Name);
 	}
 
@@ -405,11 +392,10 @@ namespace Durin
 		auto& Host = FTaskScheduler::GetForAdmission(GetDebugName());
 		std::shared_ptr<Private::FNamedTaskThread> Owner;
 		std::unique_lock<std::mutex> OwnerLock;
-		if (Target == Tasks::ETaskThread::Worker)
-		{
-			if (!bInline) LowLevelTasks::FScheduler::Get().CheckWorkerPriority(LowLevelTask.GetPriority());
-		}
-		else
+		const auto Target = GetTarget();
+		if (ExtendedPriority == Tasks::EExtendedTaskPriority::None)
+			LowLevelTasks::FScheduler::Get().CheckWorkerPriority(LowLevelTask.GetPriority());
+		else if (Target != Tasks::ETaskThread::Worker)
 		{
 			Owner = PinOwnerQueue();
 			requiref(Owner, "Named queue disappeared before admitting task {}.", GetTaskId());
@@ -420,9 +406,8 @@ namespace Durin
 
 	auto FTaskBase::InitEvent(const char* Name) -> Tasks::FTask
 	{
-		TaskId = GNextTaskId.fetch_add(1, std::memory_order_relaxed);
 		DebugName = Name ? Name : "Task";
-		Event = std::make_unique<FEventData>();
+		TaskId = GNextTaskId.fetch_add(1, std::memory_order_relaxed);
 		return Tasks::FTask(this);
 	}
 
@@ -437,10 +422,10 @@ namespace Durin
 		{
 			auto State = Task.State;
 			if (!State) return; // Empty/moved handles are already completed, as in UE.
-			require(State->Event);
-			if (State->Event->Triggered.exchange(true, std::memory_order_relaxed)) return;
-			// The trigger lock publishes this pin to the last prerequisite that closes the event.
-			State->Event->CompletionLifetime = State;
+			require(State->IsTaskEvent());
+			if (State->TaskTriggered.exchange(true, std::memory_order_relaxed)) return;
+			// Close consumes this reference, possibly on the last prerequisite's thread.
+			State->AddRef();
 			State->Unlock();
 		}
 
@@ -482,20 +467,12 @@ namespace Durin
 		const TRefCountPtr<FTaskBase> KeepAlive(this);
 		DURIN_PROFILE_CPU_ZONE_NAMED("Task.Wait");
 		FNamedThreadWait Wait(std::move(Queue), StateChangeEvent);
-		std::optional<uint64> LastTaskProgress;
 		for (;;)
 		{
 			// Prepare before inspecting/retracting so a concurrent enqueue, binding
 			// or publication between inspection and sleep cannot be lost.
 			const uint64 Observed = StateChangeEvent.PrepareWait();
-			const uint64 Progress = TaskProgress.load(std::memory_order_relaxed);
-			// Queue-only arrivals can be serviced until the target completes.
-			// Retry targeted execution when the target itself changes.
-			if (LastTaskProgress != Progress)
-			{
-				LastTaskProgress = Progress;
-				TryRetractAndExecute(Deadline);
-			}
+			TryRetractAndExecute(Deadline);
 			if (IsCompleted()) return true;
 			if (Deadline.IsExpired()) return false;
 			Wait.WaitForProgress(Observed, Deadline);

@@ -26,19 +26,27 @@ then cancel/wait the accepted work before releasing captures or resource state.
 There is no general task-group or group-join facade.
 Ordinary, member and pipe launches take `ETaskPriority` followed by `EExtendedTaskPriority` after the callable or prerequisites. The extended priority defaults to `None`. Worker lanes in priority order are `High`, `Normal` (the default),
 `BackgroundHigh`, `BackgroundNormal` and `BackgroundLow`. `Inherit` resolves at
-construction from the active low-level task, falling back to `Normal` outside one. `GameThreadNormalPri` and `GameThreadHiPri` select
-the installed Game main queue. `RenderThreadNormalPri` and `RenderThreadHiPri` select
-Render main. If no render owner is installed, task construction selects Game
-main at the same priority and requires an installed Game executor. The task stays bound to that queue across a subsequent render-thread restart.
-`RHIThreadNormalPri` and `RHIThreadHiPri` bind to dedicated RHI main, then
-Render main or Game main when the respective owner is absent. A draining
-owner rejects new tasks until it is unpublished. CPU tasks share the physical
+construction from the active low-level task, falling back to `Normal` outside one.
+
+Game, Render and RHI tasks require the specified owner for both main and local
+queues. A missing owner fails the task construction check even when prerequisites
+are pending. Callers supporting several execution modes must select the target
+explicitly before launch. Admission rechecks that the same owner is installed
+and accepting tasks. A draining owner rejects new tasks. CPU tasks share the physical
 owner with ordered commands. Only RHI submissions advance the submission serial.
 `Inline` executes on the thread releasing the
 final prerequisite, or during launch when already ready. All schedules preserve
 typed results and nested completion. Core resolves the schedule once at launch.
 Concurrency limiters use the Worker task priorities. The file I/O pool and generic thread pool
 use `EQueuedWorkPriority` from `Threading/QueuedWorkPriority.h`.
+
+`ETaskThread` identifies an execution target. Its low two bits identify Worker,
+Game, Render or RHI. Bit `0x04` selects a named thread's local queue. Worker
+has no local queue. Named `EExtendedTaskPriority` values use the same target
+bits and add `0x08` for high priority. Use the named enumerators in launch
+calls. `None` and `Inline` are separate modes. `TaskEvent` and `Count` are
+invalid launch arguments. The encoding has gaps, so iterating up to `Count`
+does not enumerate valid schedules.
 
 Use the [asynchronous file interface](FileIO.md#async-file-reads) for file range reads. File I/O callers can trigger a task event on completion to release dependent tasks. Use `GameThreadNormalPri`
 for main-thread publication, including AssetRegistry query events and the
@@ -554,8 +562,9 @@ Pins are detached under the collection lock and destroyed outside it, so result
 destructors may reenter scheduler diagnostics without taking a held node lock.
 Retraction consumes each batch of owning prerequisite links once.
 
-Each blocking wait registers a weak observer on its target. Ready insertion and
-new dependency registration on that target wake the waiter to retry. On close,
+The target signals its state change event when it becomes ready, registers
+new event prerequisites, links a pipe predecessor or closes. Adding nested work
+and finishing the body with children still pending do not wake waiters. On close,
 completion becomes visible first. The task unlocks its successors (or defers
 their unlocks at the recursion limit), clears its pipe entry if present,
 releases its remaining dependency references, then notifies waiters.
@@ -616,10 +625,10 @@ wait can claim a named task by identity or service eligible main tasks, includin
 when an ordered command is pending. Render local waits service local tasks.
 An ordered render fence covers normal work enqueued before its command. A task
 still waiting on prerequisites enters the FIFO only when ready.
-While a named wait services its queue, eligible arrivals wake its private wait
-signal. A queue arrival alone allows another dequeue. Changes to the observed task
-graph retry targeted execution, and terminal publication ends the wait. Returning
-or timing out detaches the queue subscription before the signal is released.
+During a queue-aware `WaitImpl` call, eligible arrivals signal the target's
+state change event. The wait retries targeted execution after waking or
+servicing a queue entry. It restores the previous queue subscription before
+returning, including on timeout.
 The render main loop has its own wake signal for main commands and local arrivals.
 Before stopping Render or beginning RHI drain, producers stop submitting work,
 release external prerequisites and wait for their named main/local tasks. Closing
@@ -664,10 +673,10 @@ returns true. It uses the same eligible Worker execution path as ordinary waits,
 without waiting for progress. The same thread and dependency restrictions apply. Callables may run arbitrarily long, and unrelated queued tasks
 are not executed. A false return does not cancel or fail the target.
 
-Waiting prepares its signal serial before inspection, rechecks
-terminal state and deadline after retraction, then sleeps only while that serial
-is unchanged. Ready insertion and newly registered dependencies wake the waiter
-as well as terminal publication. The target observer registers before inspection to avoid missing a target transition. Events use the same node notifications and keep no waiting-scheduler list.
+Each wait iteration reads the state change event's generation before trying
+to execute the target. It rechecks completion and the deadline, then sleeps
+only if the generation is unchanged and there is no eligible queue entry.
+Task events use the same signal and keep no waiting-scheduler list.
 Waiting uses no worker polling slice. During shutdown both Game queues signal
 the same event as the executor and limiter counters. After the one-time long-wait
 warning, shutdown waits for that event without a polling timeout.

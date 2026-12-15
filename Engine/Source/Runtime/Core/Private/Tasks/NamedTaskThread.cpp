@@ -16,37 +16,20 @@ namespace Durin
 		thread_local bool GExecutingGameTask = false;
 	} // namespace
 
-	// Only the queue owner installs waiters. Nested synchronous waits restore
-	// the suspended owner's subscription before it can resume queue processing.
-	class FNamedQueueNotifications
-	{
-	public:
-		auto ExchangeWaiter(Private::FEventCount* Next) -> Private::FEventCount*
-		{
-			std::lock_guard Lock(Mutex);
-			return std::exchange(Waiter, Next);
-		}
-
-		auto NotifyArrival() -> void
-		{
-			std::lock_guard Lock(Mutex);
-			if (Waiter) Waiter->Notify();
-		}
-
-	private:
-		std::mutex Mutex;
-		Private::FEventCount* Waiter = nullptr;
-	};
-
 	namespace Private
 	{
 		static TAtomicSharedPtr<FNamedTaskThread> GGameQueue, GRenderQueue;
 		static TAtomicSharedPtr<FNamedTaskThread> GRHIQueue;
 		static auto PublishedQueue(Tasks::ETaskThread Target) -> TAtomicSharedPtr<FNamedTaskThread>&
 		{
-			check(IsOwnedQueueTarget(Target));
-			if (IsGameAffinityTarget(Target)) return GGameQueue;
-			return IsRHIAffinityTarget(Target) ? GRHIQueue : GRenderQueue;
+			using enum Tasks::ETaskThread;
+			switch (GetNamedThreadMain(Target))
+			{
+			case GameThread: return GGameQueue;
+			case RenderThread: return GRenderQueue;
+			case RHIThread: return GRHIQueue;
+			default: requiref(false, "No named queue for target {}.", static_cast<uint32>(Target));
+			}
 		}
 		static thread_local FNamedTaskThread* GCurrentNamedThread = nullptr;
 
@@ -62,14 +45,17 @@ namespace Durin
 
 		struct FNamedTaskThread::FState
 		{
-			using FEntry = std::variant<TRefCountPtr<FTaskBase>, TMoveOnlyFunction<void()>, FReturnTask>;
+			struct FReturnEntry {};
+			using FEntry = std::variant<TRefCountPtr<FTaskBase>, TMoveOnlyFunction<void()>, FReturnEntry>;
 
 			// The caller holds the host queue lock while inspecting or modifying priority lanes.
 			struct FThreadTaskQueue
 			{
 				using FPriorityQueues = std::array<std::deque<FEntry>, 2>;
 				FPriorityQueues Priorities;
-				FNamedQueueNotifications Waiters;
+				// State->Mutex protects the borrowed signal through Notify(). Restoring
+				// the previous subscription must finish before the signal can be destroyed.
+				FEventCount* Waiter = nullptr;
 				// Both flags belong to the attached queue consumer.
 				bool bProcessing = false;
 				bool bReturnRequested = false;
@@ -81,15 +67,18 @@ namespace Durin
 					return Total;
 				}
 
-				template<typename Predicate>
-				auto PopFirst(Predicate&& CanExecute) -> FEntry
+				auto Pop(bool bServiceCommands) -> FEntry
 				{
 					for (auto& Lane : Priorities)
 					{
-						auto It = std::ranges::find_if(Lane, CanExecute);
+						auto It = Lane.begin();
+						// Task waits leave ordered commands in place for the host loop.
+						if (!bServiceCommands)
+							while (It != Lane.end() && std::holds_alternative<TMoveOnlyFunction<void()>>(*It)) ++It;
 						if (It == Lane.end()) continue;
 						auto Entry = std::move(*It);
-						Lane.erase(It);
+						if (It == Lane.begin()) Lane.pop_front();
+						else Lane.erase(It);
 						return Entry;
 					}
 					return {};
@@ -105,18 +94,16 @@ namespace Durin
 			auto QueueFor(Tasks::ETaskThread Target) -> FThreadTaskQueue&
 			{
 				check(IsOwnedQueueTarget(Target));
-				return Target == Tasks::ETaskThread::GameThread || Target == Tasks::ETaskThread::RenderThread || Target == Tasks::ETaskThread::RHIThread ? Main : Local;
+				return IsLocalQueue(Target) ? Local : Main;
 			}
 		};
 
 		auto FNamedTaskThread::FReturnTask::Unlock() -> void
 		{
 			auto& Destination = Owner->State->QueueFor(Queue);
-			{
-				std::lock_guard Lock(Owner->State->Mutex);
-				Destination.Priorities[static_cast<size_t>(ENamedTaskPriority::Normal)].emplace_back(*this);
-			}
-			Destination.Waiters.NotifyArrival();
+			std::lock_guard Lock(Owner->State->Mutex);
+			Destination.Priorities[static_cast<size_t>(ENamedTaskPriority::Normal)].emplace_back(FState::FReturnEntry{});
+			if (Destination.Waiter) Destination.Waiter->Notify();
 		}
 
 		FNamedTaskThread::FNamedTaskThread(Tasks::ETaskThread Main) : MainThread(Main), State(std::make_unique<FState>()) {}
@@ -124,7 +111,7 @@ namespace Durin
 
 		auto FNamedTaskThread::Open(Tasks::ETaskThread Main) -> std::shared_ptr<FNamedTaskThread>
 		{
-			check(Main == Tasks::ETaskThread::RenderThread || Main == Tasks::ETaskThread::RHIThread || Main == Tasks::ETaskThread::GameThread);
+			check(IsOwnedQueueTarget(Main) && !IsLocalQueue(Main));
 			auto Queue = std::shared_ptr<FNamedTaskThread>(new FNamedTaskThread(Main));
 			require(!PublishedQueue(Main).Exchange(Queue));
 			return Queue;
@@ -133,7 +120,8 @@ namespace Durin
 		auto FNamedTaskThread::AttachToCurrentThread() -> void
 		{
 			check(!GCurrentNamedThread);
-			check(IsGameAffinityTarget(MainThread) ? IsInGameThread() : (IsRHIAffinityTarget(MainThread) ? IsInRHIThread() : IsInRenderingThread()));
+			check(MainThread == Tasks::ETaskThread::GameThread ? IsInGameThread() :
+				MainThread == Tasks::ETaskThread::RHIThread ? IsInRHIThread() : IsInRenderingThread());
 			GCurrentNamedThread = this;
 		}
 
@@ -151,7 +139,7 @@ namespace Durin
 
 		auto FNamedTaskThread::Owns(Tasks::ETaskThread Target) const -> bool
 		{
-			return IsOwnedQueueTarget(Target) && &PublishedQueue(Target) == &PublishedQueue(MainThread);
+			return GetNamedThreadMain(Target) == MainThread;
 		}
 
 		auto FNamedTaskThread::Enqueue(const TRefCountPtr<FTaskBase>& Task) -> void
@@ -161,11 +149,11 @@ namespace Durin
 			{
 				std::lock_guard Lock(State->Mutex);
 				Queue.Priorities[Priority].emplace_back(Task);
-				if (IsGameAffinityTarget(MainThread)) ++State->QueueDepth;
+				if (MainThread == Tasks::ETaskThread::GameThread) ++State->QueueDepth;
 				Task->PublishNamedQueueEntry();
+				if (Queue.Waiter) Queue.Waiter->Notify();
 			}
-			Queue.Waiters.NotifyArrival();
-			if (!IsGameAffinityTarget(MainThread)) Notify();
+			if (MainThread != Tasks::ETaskThread::GameThread) Notify();
 		}
 
 		auto FNamedTaskThread::EnqueueCommand(TMoveOnlyFunction<void()>&& Command) -> void
@@ -195,18 +183,16 @@ namespace Durin
 			FTaskBase* Task = nullptr;
 			{
 				std::lock_guard Lock(State->Mutex);
-				Entry = Selected.PopFirst([&](const auto& Candidate) {
-					return bServiceCommands || !std::holds_alternative<TMoveOnlyFunction<void()>>(Candidate);
-				});
+				Entry = Selected.Pop(bServiceCommands);
 				if (const auto* Node = std::get_if<TRefCountPtr<FTaskBase>>(&Entry))
 				{
 					Task = Node->GetReference();
 					if (!Task) return false;
-					if (IsGameAffinityTarget(MainThread)) --State->QueueDepth;
+					if (MainThread == Tasks::ETaskThread::GameThread) --State->QueueDepth;
 				}
 			}
 			if (Task) TryExecuteTask(*Task);
-			else if (std::holds_alternative<FReturnTask>(Entry)) RequestReturn(Queue);
+			else if (std::holds_alternative<FState::FReturnEntry>(Entry)) RequestReturn(Queue);
 			else
 			{
 				// Host commands may pump tasks on Main. Only the host loop consumes commands.
@@ -229,8 +215,9 @@ namespace Durin
 
 		auto FNamedTaskThread::ExchangeWaiter(Tasks::ETaskThread Queue, FEventCount* Next) -> FEventCount*
 		{
-			check(GCurrentNamedThread == this);
-			return State->QueueFor(Queue).Waiters.ExchangeWaiter(Next);
+			check(GCurrentNamedThread == this && Owns(Queue));
+			std::lock_guard Lock(State->Mutex);
+			return std::exchange(State->QueueFor(Queue).Waiter, Next);
 		}
 		auto FNamedTaskThread::PrepareWait() const -> uint64 { return State->MainLoop.PrepareWait(); }
 		auto FNamedTaskThread::Wait(uint64 Observed) const -> void
@@ -244,28 +231,12 @@ namespace Durin
 	auto GetGameQueue() -> std::shared_ptr<Private::FNamedTaskThread>
 	{ return Private::GGameQueue.Load(); }
 
-	auto ResolveOwnerQueue(Tasks::ETaskThread& Target, const char* Name) -> std::shared_ptr<Private::FNamedTaskThread>
+	auto ResolveOwnerQueue(Tasks::ETaskThread Target, const char* Name) -> std::shared_ptr<Private::FNamedTaskThread>
 	{
-		using enum Tasks::ETaskThread;
-		if (IsRHIAffinityTarget(Target))
-		{
-			if (auto Queue = Private::GRHIQueue.Load()) return Queue;
-			requiref(Target == RHIThread, "RHI local task requires an active RHI owner.");
-			Target = RenderThread;
-		}
-		if (IsRenderAffinityTarget(Target))
-		{
-			if (auto Queue = Private::GRenderQueue.Load()) return Queue;
-			requiref(Target == RenderThread, "Task {} requires an active render queue.", Name ? Name : "Task");
-			Target = GameThread;
-		}
-		if (IsGameAffinityTarget(Target))
-		{
-			auto Queue = Private::GGameQueue.Load();
-			requiref(Queue, "Task requires an initialized game-thread executor.");
-			return Queue;
-		}
-		return {};
+		auto Queue = Private::PublishedQueue(Target).Load();
+		requiref(Queue, "Task '{}' requires an installed named thread owner (target {}).",
+			Name ? Name : "Task", static_cast<uint32>(Target));
+		return Queue;
 	}
 
 	auto Private::FNamedTaskThread::LockForAdmission(const FTaskBase& Task) -> std::unique_lock<std::mutex>
@@ -288,7 +259,7 @@ namespace Durin
 	auto Private::FNamedTaskThread::TryExecuteTask(FTaskBase& Task) -> bool
 	{
 		check(GCurrentNamedThread == this && Owns(Task.GetTarget()));
-		TGuardValue ExecutingGameTask(GExecutingGameTask, IsGameAffinityTarget(MainThread));
+		TGuardValue ExecutingGameTask(GExecutingGameTask, MainThread == Tasks::ETaskThread::GameThread);
 		return Task.TryExecuteTask();
 	}
 

@@ -7,28 +7,25 @@
 
 namespace Durin
 {
-	constexpr auto IsGameAffinityTarget(Tasks::ETaskThread Target) -> bool
+	// Map both lanes to their named thread. Worker denotes no named owner.
+	constexpr auto GetNamedThreadMain(Tasks::ETaskThread Target) -> Tasks::ETaskThread
 	{
-		return Target == Tasks::ETaskThread::GameThread || Target == Tasks::ETaskThread::GameThread_Local;
+		const auto Main = static_cast<uint8>(Target) & ~Tasks::Detail::LocalQueueBit;
+		return Main <= static_cast<uint8>(Tasks::ETaskThread::RHIThread)
+			? static_cast<Tasks::ETaskThread>(Main) : Tasks::ETaskThread::Worker;
 	}
 
-	constexpr auto IsRenderAffinityTarget(Tasks::ETaskThread Target) -> bool
+	constexpr auto IsLocalQueue(Tasks::ETaskThread Target) -> bool
 	{
-		return Target == Tasks::ETaskThread::RenderThread || Target == Tasks::ETaskThread::RenderThread_Local;
-	}
-
-	constexpr auto IsRHIAffinityTarget(Tasks::ETaskThread Target) -> bool
-	{
-		using enum Tasks::ETaskThread;
-		return Target == RHIThread || Target == RHIThread_Local;
+		return (static_cast<uint8>(Target) & Tasks::Detail::LocalQueueBit) != 0;
 	}
 
 	constexpr auto IsOwnedQueueTarget(Tasks::ETaskThread Target) -> bool
 	{
-		return IsGameAffinityTarget(Target) || IsRenderAffinityTarget(Target) || IsRHIAffinityTarget(Target);
+		return GetNamedThreadMain(Target) != Tasks::ETaskThread::Worker;
 	}
 
-	auto ResolveOwnerQueue(Tasks::ETaskThread& Target, const char* Name) -> std::shared_ptr<Private::FNamedTaskThread>;
+	auto ResolveOwnerQueue(Tasks::ETaskThread Target, const char* Name) -> std::shared_ptr<Private::FNamedTaskThread>;
 	auto GetGameQueue() -> std::shared_ptr<Private::FNamedTaskThread>;
 	auto IsProcessingGameThreadTasks() -> bool;
 	auto GetCurrentNamedThread() -> Private::FNamedTaskThread*;

@@ -57,7 +57,7 @@ namespace Durin::Tasks
 			const size_t Count = std::ranges::size(Inputs);
 			if (Count == 0) return;
 			const auto Node = State;
-			require(Node && Node->Event);
+			require(Node && Node->IsTaskEvent());
 			Node->AddPrerequisites(Inputs, Count);
 		}
 		CORE_API auto Trigger() -> void;
