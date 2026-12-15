@@ -12,6 +12,7 @@
 namespace Durin
 {
 	class FStaticMeshSectionResourceContext;
+	class FGPUSceneDynamicContext;
 	class FInstanceCullingContext;
 	class FScene;
 	class FRendererResourceCoordinator;
@@ -46,7 +47,7 @@ namespace Durin
 		~FStaticMeshRenderer();
 		// Pure recording over prepared immutable resources; counters belong to the caller.
 		static auto RecordShadow(FRHICommandList& CommandList, FResolvedStaticMeshView& ResolvedView,
-			const FInstanceCullingDrawParams* PassParameters) -> void;
+			const FInstanceCullingDrawParams& PassParameters) -> void;
 
 		FStaticMeshRenderer(const FStaticMeshRenderer&) = delete;
 		auto operator=(const FStaticMeshRenderer&)
@@ -83,7 +84,7 @@ namespace Durin
 			auto IsComplete() const -> bool { return Uniforms == EUniformPreparation::Complete && bBindingsReady; }
 		};
 		auto BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
-			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved)
+			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FGPUSceneDynamicContext& ExpectedContext)
 			-> FCommandPreparationResult;
 
 	private:

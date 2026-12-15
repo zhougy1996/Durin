@@ -174,7 +174,7 @@ namespace Durin
 		size_t GPUCullingGroups = 0;
 		size_t GPUCullingCommands = 0;
 		size_t GPUCullingIndirectDraws = 0;
-		// Local direct submissions in requested-culling views, including normal policy routing.
+		// Local direct submissions, including normal policy routing.
 		size_t GPUCullingDirectDraws = 0;
 		std::shared_ptr<const FGPUCullingVisibilityQuery> GPUCullingVisibility;
 		size_t GPUCullingOverflowCandidates = 0;
@@ -273,6 +273,7 @@ namespace Durin
 		FStaticMeshRenderTelemetry StaticMesh;
 		FSplineMeshRenderTelemetry SplineMesh;
 		FDirectionalShadowRenderTelemetry DirectionalShadow;
+		FInstanceCullingTelemetry ShadowDepth;
 		FContactShadowRenderTelemetry ContactShadow;
 		FGBufferRenderTelemetry GBuffer;
 		FDeferredRenderTelemetry Deferred;

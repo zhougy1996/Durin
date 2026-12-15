@@ -186,7 +186,6 @@ namespace Durin
 	// Stores one batch binding/transform shared by its prepared elements.
 	struct FPreparedStaticMeshPrimitive
 	{
-		std::shared_ptr<const FGPUSceneDynamicPrimitiveData> DynamicPrimitiveData;
 		FPrimitiveCustomData CustomPrimitiveData;
 		FPrimitiveCustomData CustomInstanceData;
 		FPrimitiveComponentId PrimitiveId = InvalidPrimitiveComponentId;
@@ -412,8 +411,7 @@ namespace Durin
 	struct FSkyLightingGeneration;
 	struct FResolvedStaticMeshView
 	{
-		FBufferRHIRef DirectInstanceIds;
-		std::shared_ptr<const FGPUSceneBufferSet> GPUSceneBuffers;
+		FRDGBufferRef DirectInstanceIds = nullptr;
 		std::array<size_t, 2> GBufferSkippedSources{};
 		std::vector<uint8> GBufferSourceFamilies;
 		RendererPrivate::FMeshDrawCommandPassStats* GBufferPassStats = nullptr;
@@ -421,8 +419,7 @@ namespace Durin
 			TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer,
 			FInstanceCullingDrawParams Parameters = {}) const -> FInstanceCullingDrawParams;
 		FGPUScene* GPUScene = nullptr;
-		std::shared_ptr<FGPUSceneDynamicContext> GPUSceneDynamicContext;
-		std::vector<FGPUScenePrimitiveData> GPUScenePrimitives;
+		FGPUScenePrimitiveCollection GPUScenePrimitives;
 		std::shared_ptr<const FSkyLightingGeneration> Environment;
 		struct FMaterialUniform
 		{
@@ -463,9 +460,9 @@ namespace Durin
 	};
 
 	// Finalize one collection's draw lists in place, preserving stable resolved indices.
-	RENDERER_API auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, const std::shared_ptr<FGPUSceneDynamicContext>& Context,
-		bool bNativeDraw = false)
-		-> std::vector<FGPUScenePrimitiveData>;
+	RENDERER_API auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& Context,
+		std::vector<uint32>* DirectIds = nullptr)
+		-> FGPUScenePrimitiveCollection;
 	RENDERER_API auto AdmitStaticMeshDraws(FPreparedStaticMeshView& View, const FResolvedStaticMeshView& Resources) -> size_t;
 
 	// Owns collected geometry/material values after all scene/proxy reads finish.
@@ -485,7 +482,6 @@ namespace Durin
 				if (auto* Dynamic = std::get_if<FMeshBatch>(&Source)) return *Dynamic;
 				return std::get<FStaticMeshPreparationCache::FAdmittedBatch>(Source).Snapshot->Batch;
 			}
-			std::shared_ptr<const FGPUSceneDynamicPrimitiveData> DynamicPrimitiveData;
 			std::shared_ptr<const FVertexFactoryInputBinding> InputBinding;
 			bool bFactoryCompatible = false;
 			bool bReverseSplineWinding = false;

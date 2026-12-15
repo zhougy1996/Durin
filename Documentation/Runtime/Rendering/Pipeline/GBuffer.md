@@ -64,11 +64,13 @@ normal/roughness attachment. Later passes consume the scene attachments directly
 ## Compatible Instance Culling
 
 The GBuffer pass uses the existing `FInstanceCullingManager` for both
-instance-processing modes when GPU culling is enabled. Standalone Local
+instance-processing modes regardless of the visibility switch. Standalone Local
 meshes have already passed primitive visibility. `UnCulled` writes their
-IDs in order and preserves direct draw counts. Eligible indexed ISM draws
-use `Generic` for per-instance visibility and indirect drawing at any group
-size. Both modes use the same graphics shaders and material bindings.
+IDs in order and preserves direct draw counts. Eligible indexed ISM ranges
+use `Generic` and indirect drawing. Individual ISM inputs use `Generic` when
+visibility tests are enabled and `UnCulled` otherwise. With tests disabled,
+setup supplies the final indirect counts and all lanes write ordered IDs
+without reading bounds, incrementing counters or requesting visibility readback. Both modes use the same graphics shaders and material bindings.
 
 Admission accepts whole groups within 65,536 candidates and 4 MiB of transient
 storage. The budget counts compressed runs, workgroups, visible IDs and indexed
@@ -93,7 +95,7 @@ argument. `FirstIndex` and signed `VertexOffset` preserve direct geometry;
 `FirstInstance` selects the group's interval. Fixed and generated geometry stages
 add `SV_StartInstanceLocation` to relative `SV_InstanceID`. The 144-byte compute
 uniform contains six translated planes, view origin high/low, relative tolerance,
-work and plane counts, view offsets and the first unculled slot. Graphics reuses the ordinary
+work and plane counts, view offsets and the number of visibility-tested lanes. Graphics reuses the ordinary
 command and pass bindings, overriding only the selected ID buffer and indirect
 argument range. See [GPUScene submission](../Scene/GPUScene.md#instance-culling-contexts).
 
@@ -198,7 +200,7 @@ existing reversed-Z clear/write contract and is shader-readable after the
 pass. Static and spline pipelines differ only in vertex
 transport; fragment material evaluation and record encoding are shared.
 
-The optional instance-culling route follows the admission and storage contract
+The instance-processing route follows the admission and storage contract
 above. RDG declares scene reads, immutable ID uploads, compute output writes,
 graphics visibility reads and indirect-argument reads explicitly. It never maps
 those buffers or waits for a CPU visibility result to render. A failed graph or

@@ -1,4 +1,5 @@
 #include "Renderers/InstanceCulling.h"
+#include "Renderers/MeshRenderPreparationCommon.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ComputePass.h"
 #include "Math/Operations.h"
@@ -90,16 +91,6 @@ namespace Durin
 			return std::make_shared<const FInstanceCullingView>(Uniform);
 		}
 
-		auto RegisterInstanceSceneData(FRDGBuilder& Graph, const FBufferRHIRef& Resource) -> FRDGBufferSRVRef
-		{
-			auto Handle = Graph.FindExternalBuffer(Resource);
-			if (!Handle)
-				Handle = Graph.RegisterExternalBuffer(Resource,
-					std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Resource.GetReference())),
-					ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-			return Graph.CreateSRV(Handle, 0, Resource->GetSize());
-		}
-
 	} // namespace
 	struct FInstanceCullingResources::FState
 	{
@@ -124,8 +115,9 @@ namespace Durin
 		return true;
 	}
 
-	FInstanceCullingManager::FInstanceCullingManager(FSceneUniformBuffer& InSceneUniforms, const FInstanceCullingResources& InResources)
+	FInstanceCullingManager::FInstanceCullingManager(FRDGBuilder& InGraph, FSceneUniformBuffer& InSceneUniforms, const FInstanceCullingResources& InResources)
 		: SceneUniforms(InSceneUniforms)
+		, Graph(InGraph)
 		, Resources(InResources)
 	{
 	}
@@ -141,24 +133,31 @@ namespace Durin
 		Views.push_back(MakeInstanceCullingView(View.ViewLocation, Frustum));
 		return static_cast<uint32>(Views.size() - 1);
 	}
-	auto FInstanceCullingManager::CreateContext(uint32 ViewId, RendererPrivate::EMeshPipelinePass Pass) -> std::shared_ptr<FInstanceCullingContext>
+	auto FInstanceCullingManager::CreateContext(uint32 ViewId, RendererPrivate::EMeshPipelinePass Pass, bool bCullInstances) -> std::shared_ptr<FInstanceCullingContext>
 	{
 		require(ViewId < Views.size());
 		auto Context = std::make_shared<FInstanceCullingContext>(Views[ViewId], Pass, *this);
+		Context->bCullInstances = bCullInstances;
 		return Context;
 	}
 	auto FInstanceCullingContext::SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands,
 		std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> Sources,
-		FInstanceCullingAdmissionDiagnostics* OutDiagnostics, bool bMerge, size_t MaximumGeneratedBytes) -> bool
+		const FGPUSceneDynamicContext* Submission, FInstanceCullingAdmissionDiagnostics* OutDiagnostics, bool bMerge, size_t MaximumGeneratedBytes) -> bool
 	{
 		require(!bBuilt);
-		Runs.clear(); NumOutputInstances = 0; Arguments.clear(); InstanceSceneData = {}; DynamicContexts.clear();
+		Runs.clear(); NumOutputInstances = 0; Arguments.clear();
+		const auto Scene = Manager.SceneUniforms.GetBuffer(Manager.Graph);
+		const auto* Instances = Scene.operator->() ? Scene->GPUSceneInstanceSceneData : nullptr;
+		const uint32 InstanceCount = Instances ? std::min<uint32>(Scene->GPUSceneNumAllocatedInstances,
+			static_cast<uint32>(Instances->Size / sizeof(FInstanceSceneShaderData))) : 0;
 		std::vector<RendererPrivate::FMeshDrawCommandRun> DrawRuns;
-		RendererPrivate::GroupMeshDrawCommands(VisibleMeshDrawCommands, Sources, Pass, bMerge, &DrawRuns);
+		RendererPrivate::GroupMeshDrawCommands(VisibleMeshDrawCommands, Sources, Pass, bMerge, &DrawRuns, InstanceCount);
 		ArgumentIndices.assign(VisibleMeshDrawCommands.size(), InvalidArgument);
 		bDispatched = false;
 		SceneCapacityBytes = StandaloneSceneCapacityBytes = 0;
 		FInstanceCullingAdmissionDiagnostics Diagnostics;
+		const bool bMatchesScene = Submission && Manager.SceneUniforms.IsFor(Submission->GetGPUScene());
+		bool bHasAdmittedDraws = false;
 
 		const auto GetInstanceCount = [](std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> DrawSources) {
 			size_t Count = 0;
@@ -182,34 +181,24 @@ namespace Durin
 						|| (Pass == RendererPrivate::EMeshPipelinePass::GBuffer && (!Source.Draw || !Source.Draw->Command->bSupportsGBuffer));
 				}))
 			{ Diagnostics.IncompatibleCandidates += NumSourceInstances; continue; }
-			if (!View || !Command->CachedPipelineId || !Command->FragmentBindings
-				|| std::ranges::any_of(DrawSources, [](const auto& Payload) {
-					if (!Payload.SceneData) return true;
-					const auto& Source = *Payload.SceneData;
-					const auto Buffer = Source.Buffers ? Source.Buffers->SceneData[1] : FBufferRHIRef{};
-					if (!Buffer) return true;
-					const uint64 Capacity = Buffer->GetSize() / sizeof(FInstanceSceneShaderData);
-					if (Source.InstanceId >= Capacity) return true;
-					return std::ranges::any_of(Source.InstanceRanges, [Capacity](const auto& Range) {
-						return uint64(Range.FirstInstance) + Range.NumInstances > Capacity;
-					});
+			// Opaque shadow depth has no fragment material layout.
+			const bool bOpaqueShadow = Pass == RendererPrivate::EMeshPipelinePass::ShadowDepth && Visible.BasePass == EMeshBasePass::Opaque;
+			if (!Submission || !Instances || !View || !Command->CachedPipelineId || (!bOpaqueShadow && !Command->FragmentBindings)
+				|| std::ranges::any_of(DrawSources, [InstanceCount](const auto& Payload) {
+					return !Payload.SceneData
+						|| !Payload.SceneData->FitsInstanceCount(InstanceCount);
 				}))
 			{ Diagnostics.PreparationUnavailableCandidates += NumSourceInstances; continue; }
-			const auto& Source = *DrawSources.front().SceneData;
-			const auto Buffer = Source.Buffers->SceneData[1];
-			if ((InstanceSceneData && InstanceSceneData != Buffer)
-				|| std::ranges::any_of(DrawSources, [&](const auto& Payload) { return Payload.SceneData->Buffers->SceneData[1] != Buffer; }))
+			if (!bMatchesScene)
 			{ Diagnostics.IncompatibleCandidates += NumSourceInstances; continue; }
-			if (!InstanceSceneData)
-			{
-				InstanceSceneData = Buffer;
-				auto& Capacity = Source.Buffers->bStandaloneScene ? StandaloneSceneCapacityBytes : SceneCapacityBytes;
-				for (const auto& Resource : Source.Buffers->SceneData) if (Resource) Capacity += Resource->GetSize();
-			}
-			for (const auto& Payload : DrawSources)
-				if (const auto& Owner = Payload.SceneData->Buffers->DynamicContext; Owner
-					&& std::ranges::find(DynamicContexts, Owner) == DynamicContexts.end()) DynamicContexts.push_back(Owner);
+			bHasAdmittedDraws = true;
 			Admitted[Index] = true;
+		}
+		if (bHasAdmittedDraws)
+		{
+			auto& Bytes = Submission->IsUsingPersistentGPUScene() ? SceneCapacityBytes : StandaloneSceneCapacityBytes;
+			for (const auto* SRV : {Scene->GPUScenePrimitiveSceneData, Instances, Scene->GPUSceneInstancePayloadData})
+				if (SRV) Bytes += SRV->Size;
 		}
 		const auto Budget = std::min(MaximumGeneratedBytes, FInstanceCullingContext::MaximumGeneratedBytes);
 		const auto AppendRange = [&](uint32 FirstInstance, uint32 NumInstances, uint32 ArgumentIndex) {
@@ -258,12 +247,13 @@ namespace Durin
 			VisibleMeshDrawCommands[Run.FirstCommand].InstanceIdStream = FInstanceCullingDrawParams::Visible;
 			VisibleMeshDrawCommands[Run.FirstCommand].NumInstances = static_cast<uint32>(NumInstances);
 			const auto Direct = std::get<FRHIDrawIndexedArguments>(VisibleMeshDrawCommands[Group.front()].Command->DrawParameters);
-			Arguments.push_back({.IndexCount = Direct.IndexCount, .InstanceCount = 0, .FirstIndex = Direct.FirstIndex,
+			Arguments.push_back({.IndexCount = Direct.IndexCount, .InstanceCount = bCullInstances ? 0u : static_cast<uint32>(NumInstances), .FirstIndex = Direct.FirstIndex,
 				.VertexOffset = Direct.VertexOffset, .FirstInstance = FirstCandidate});
 		}
 		// Keep indirect argument ranges contiguous for visibility readback. Direct
 		// commands write ordered IDs into the tail of the same per-view output.
-		CandidateCount = NumOutputInstances;
+		// Without visibility tests, every lane writes in order and indirect counts are already final.
+		CandidateCount = bCullInstances ? NumOutputInstances : 0;
 		size_t Output = 0, RunIndex = 0;
 		for (uint32 First = 0; First < VisibleMeshDrawCommands.size();)
 		{
@@ -370,7 +360,7 @@ namespace Durin
 		DeferredBatches.push_back({&Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility});
 	}
 
-	auto FInstanceCullingManager::EndDeferredCulling(FRDGBuilder& Graph) -> void
+	auto FInstanceCullingManager::EndDeferredCulling() -> void
 	{
 		auto Batches = std::span(DeferredBatches);
 		while (!Batches.empty())
@@ -385,7 +375,6 @@ namespace Durin
 					const auto& Next = Batches[Count];
 					const auto NextCount = Next.Context->NumOutputInstances;
 					if (!NextCount
-						|| Next.Context->InstanceSceneData != First.Context->InstanceSceneData
 						|| Next.bAsyncCompute != First.bAsyncCompute
 						|| NextCount > FInstanceCullingContext::MaximumCandidates - NumOutputInstances)
 						break;
@@ -394,16 +383,16 @@ namespace Durin
 			}
 
 			if (NumOutputInstances)
-				BuildDeferredBatch(Graph, Batches.first(Count));
+				BuildDeferredBatch(Batches.first(Count));
 			else
 				*First.Output = First.Context->BuildRenderingCommands(
-					Graph, *First.Telemetry, First.bAsyncCompute, First.bObserveVisibility);
+					*First.Telemetry, First.bAsyncCompute, First.bObserveVisibility);
 			Batches = Batches.subspan(Count);
 		}
 		DeferredBatches.clear();
 	}
 
-	auto FInstanceCullingManager::BuildDeferredBatch(FRDGBuilder& Graph, std::span<const FDeferredBatch> Batches) -> void
+	auto FInstanceCullingManager::BuildDeferredBatch(std::span<const FDeferredBatch> Batches) -> void
 	{
 		const auto* ShaderState = Resources.State.get();
 		const bool bShared = Batches.size() > 1;
@@ -480,7 +469,7 @@ namespace Durin
 			static_cast<uint32>(ERDGAllocationObservation::GPUCullingCandidates));
 		Parameters->VisibleInstances = Graph.CreateUAV(Visible, 0, VisibleBytes);
 		Parameters->IndirectArguments = Graph.CreateUAV(Indirect, 0, ArgumentBytes);
-		Parameters->InstanceSceneData = RegisterInstanceSceneData(Graph, Batches.front().Context->InstanceSceneData);
+		Parameters->InstanceSceneData = SceneUniforms.GetBuffer(Graph)->GPUSceneInstanceSceneData;
 		Parameters->CullingViews = Upload(ViewParameters, "Scene.InstanceCulling.Views");
 		Parameters->CullingGroups = Upload(Groups, "Scene.InstanceCulling.Groups");
 
@@ -535,7 +524,7 @@ namespace Durin
 		}
 	}
 
-	auto FInstanceCullingContext::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingTelemetry& Telemetry,
+	auto FInstanceCullingContext::BuildRenderingCommands(FInstanceCullingTelemetry& Telemetry,
 		bool bAsyncCompute, bool bObserveVisibility) -> FInstanceCullingDrawParams
 	{
 		FInstanceCullingDrawParams Output;
@@ -544,7 +533,7 @@ namespace Durin
 		else
 		{
 			const FInstanceCullingManager::FDeferredBatch Batch{this, &Telemetry, &Output, bAsyncCompute, bObserveVisibility};
-			Manager.BuildDeferredBatch(Graph, std::span(&Batch, 1));
+			Manager.BuildDeferredBatch(std::span(&Batch, 1));
 		}
 		return Output;
 	}

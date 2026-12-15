@@ -3960,12 +3960,17 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
                             EXPECT_EQ(FamilyPixels, ExpandedPixels);
                             Family.Options.bEnableDynamicInstancing = true;
                             Family.Options.bEnableGPUCulling = false;
+                            Family.bCaptureGraph = true;
                             SeenViews = 0;
                             const auto Direct = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
                             ASSERT_EQ(Direct.Result, ERenderViewResult::Success);
                             EXPECT_EQ(SeenViews, 2u);
-                            EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{0, 0}));
-                            EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{ExpectedSources, ExpectedSources}));
+                            EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{1, 1}));
+                            EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{1, 1}));
+                            EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, 0u);
+                            ASSERT_TRUE(Direct.GraphCapture);
+                            EXPECT_EQ(Direct.InstanceCulling.IndirectDraws, 1u);
+                            EXPECT_FALSE(Direct.InstanceCulling.PollVisibility);
                             FByteBuffer DirectPixels;
                             ReadGeometryTexture(Commands, Target, DirectPixels);
                             EXPECT_EQ(FamilyPixels, DirectPixels);
@@ -4057,7 +4062,10 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
                     FByteBuffer GroupedPixels;
                     ReadGeometryTexture(Commands, Target, GroupedPixels);
                     Family.Options.bEnableGPUCulling = false;
+                    Observed = {};
                     ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
+                    EXPECT_EQ(Observed, (std::array<size_t, 4>{3, 0, 1, 1}));
+                    EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, Before);
                     FByteBuffer DirectPixels;
                     ReadGeometryTexture(Commands, Target, DirectPixels);
                     EXPECT_EQ(GroupedPixels, DirectPixels);
@@ -5398,6 +5406,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 				LastMap = Renderer.RenderHitProxies(Commands, &Scene, Request);
 				if (bSubmitDuplicate)
 				{
+					if (LastMap)
+					{
+						auto Invalid = Request;
+						Invalid.Overlays.emplace_back().Id = FHitProxyId{};
+						const auto Published = Request.Cache->GetStatistics().RenderCount;
+						EXPECT_FALSE(Renderer.RenderHitProxies(Commands, &Scene, Invalid));
+						EXPECT_EQ(Request.Cache->GetStatistics().RenderCount, Published);
+					}
 					DuplicateMap = Renderer.RenderHitProxies(Commands, &Scene, Request);
 					auto Uncached = Request;
 					Uncached.Cache.reset();
@@ -6162,13 +6178,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 						PrimitiveUniform};
 					FRendererResourceCoordinator UploadCoordinator;
                     FRendererRDGAllocator UploadAllocator(UploadCoordinator);
-                    const auto SceneContext = std::make_shared<FGPUSceneDynamicContext>();
-                    const auto SceneData = CollectGPUScenePrimitives(Prepared, SceneContext, true);
-                    ASSERT_TRUE(SceneContext->UploadImmediate(Commands, UploadAllocator));
-					ASSERT_EQ(SceneData.size(), Prepared.Primitives.size());
-					ASSERT_TRUE(SceneData[BindingDraw.PrimitiveIndex].Buffers);
-					Input.NativeScene = SceneData[BindingDraw.PrimitiveIndex].Buffers.get();
-					Input.InstanceIdOffset = SceneData[BindingDraw.PrimitiveIndex].InstanceIdOffset;
+                    FGPUSceneDynamicContext SceneContext;
+                    std::vector<uint32> DirectIds;
+                    const auto SceneData = CollectGPUScenePrimitives(Prepared, SceneContext, &DirectIds);
+					ASSERT_EQ(SceneData.Records.size(), Prepared.Primitives.size());
+					ASSERT_TRUE(SceneData.Context);
+					Input.InstanceIdOffset = SceneData.Records[BindingDraw.PrimitiveIndex].InstanceIdOffset;
 					const FMeshDrawCommand* Cached = nullptr;
 					const auto Source = Primitive->SceneInfo.Resolve(); ASSERT_TRUE(Source);
 					auto& SourceUniform = Source->GetPrimitiveUniformBuffer(Primitive->BatchId);
@@ -6252,7 +6267,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
                     EXPECT_EQ(DynamicContextB.Finalized, 2u);
                     EXPECT_EQ(PassB.GetMeshDrawCommands().back().SourceDrawIndex, 123u);
                     EXPECT_NE(PassB.GetMeshDrawCommands().back().Command, Original);
-                    EXPECT_EQ(PassB.GetMeshDrawCommands().back().NativeScene, VisibleB.NativeScene);
+                    EXPECT_EQ(PassB.GetMeshDrawCommands().back().PrimitiveIdBufferOffset, VisibleB.PrimitiveIdBufferOffset);
                     EXPECT_EQ(Original->DepthBias, *BindingDraw.RasterBias);
                     BindingDraw.ResolvedIndex = OriginalSourceIndex;
 					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), Draws);
@@ -6278,10 +6293,17 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 						.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource));
 					ASSERT_TRUE(DepthTarget);
 					FRDGBuilder Graph;
+					ASSERT_TRUE(SceneContext.Upload(Graph));
+					FResolvedStaticMeshView Meshes;
+					Meshes.GPUScenePrimitives.Context = SceneData.Context;
+					Meshes.DirectInstanceIds = SceneContext.UploadInstanceIds(Graph, DirectIds);
+					FSceneUniformBuffer Uniforms;
+					Uniforms.Set(SceneContext.GetGPUScene());
 					const auto Depth = Graph.RegisterExternalTexture(DepthTarget, "MeshCommandSubmission",
 						ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
 					auto Parameters = Graph.AllocParameters<FDirectionalShadowPassResources>();
 					Parameters->View = Graph.CreateUniformBuffer(ViewParameters);
+					Parameters->InstanceCulling = Meshes.GetInstanceCullingDrawParams(Graph, Uniforms.GetBuffer(Graph));
 					Parameters->RenderTargets.DepthStencil = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 					Graph.AddRasterPass(RDG_EVENT_NAME("MeshCommandSubmission"), Parameters,
 						[&](FRHICommandListImmediate& Cmd, const FDirectionalShadowPassResources& Params) {
@@ -6291,9 +6313,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 						Cmd.SetViewport(0, 0, 0, 8, 8, 1);
 						FMeshDrawCommandStateCache SubmitCache;
 						VisibleB.Command = &Detached;
-						EXPECT_TRUE(VisibleB.SubmitDraw(Cmd, &SubmitCache));
-						EXPECT_TRUE(NonIndexedPass.GetMeshDrawCommands().front().SubmitDraw(Cmd, &SubmitCache));
-						EXPECT_TRUE(VisibleA[0].SubmitDraw(Cmd, &SubmitCache));
+						EXPECT_TRUE(VisibleB.SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
+						EXPECT_TRUE(NonIndexedPass.GetMeshDrawCommands().front().SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
+						EXPECT_TRUE(VisibleA[0].SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
 						const auto BeforeRepeat = Cmd.GetNumRecordedCommands();
 						const FMeshPassShaderBindings Equivalent(Pipeline.GetPass(), *DynamicA->CachedPipelineId, ShadowShaders);
 						ASSERT_EQ(Equivalent.GetPipelineId(), DynamicA->CachedPipelineId);
@@ -6301,7 +6323,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 						EquivalentDraw.CachedPipelineId = Equivalent.GetPipelineId();
 						auto EquivalentVisible = VisibleA[0];
 						EquivalentVisible.Command = &EquivalentDraw;
-						EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, &SubmitCache));
+						EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
 						// Reusing the PSO still records a static-slot parameter batch for each consuming shader.
 						const auto& Identity = Equivalent.GetState();
 						const auto StaticSlotBatches = std::ranges::count_if(
@@ -6312,7 +6334,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 						EXPECT_EQ(SubmitCache.PipelineId, DynamicA->CachedPipelineId);
 						EXPECT_EQ(Cmd.GetStaticUniformBuffer(ERHIUniformBufferStaticSlot::View).Uniform.GetReference(), ViewBuffer);
 					});
-					Graph.Execute(Commands);
+					Graph.Execute(Commands, &UploadAllocator);
+					ASSERT_TRUE(SceneContext.RegisterGraphUse(Graph));
 					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), Draws + 4);
 #if PSO_PRECACHING_VALIDATE
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Hit, 1u); // Four draws, one full PSO identity.
@@ -8084,8 +8107,8 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 				ReadGeometryTexture(Commands, Target, Pixels);
 			}, {.Options = Options, .CullingCapture = &Capture});
 		ASSERT_EQ(Result, ERenderViewResult::Success);
-		EXPECT_EQ(Capture.LocalDirectDraws, GPU ? 0u : 1u);
-		EXPECT_EQ(Capture.IndirectDraws, GPU ? 1u : 0u);
+		EXPECT_EQ(Capture.LocalDirectDraws, 0u);
+		EXPECT_EQ(Capture.IndirectDraws, 1u);
 		ASSERT_EQ(Pixels.size(), 320u * 180u * 4u);
 		if (!GPU)
 		{

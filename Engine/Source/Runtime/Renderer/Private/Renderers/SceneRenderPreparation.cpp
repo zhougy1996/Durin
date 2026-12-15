@@ -73,7 +73,7 @@ namespace Durin
 			ViewInfo.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
 		FStaticMeshPreparationCache MeshPreparationCache;
 		MeshPreparationCache.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor()
-			&& Options.bEnableGPUCulling && Options.bEnableDynamicInstancing;
+			&& Options.bEnableDynamicInstancing;
 		auto* DrawLists = Scene->FindCachedMeshDrawCommands();
 		if (!DrawLists) return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 		auto& Cache = DrawLists->MeshPreparation;
@@ -337,10 +337,8 @@ namespace Durin
 	{
 		auto& PreparedView = *ViewInfo.Logical.PreparedView;
 		FResolvedSceneResources& ResolvedSceneResources = ViewInfo.Resolved.Scene;
-		auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(Scene ? Scene->GPUScene : nullptr);
-		ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives = CollectGPUScenePrimitives(PreparedView.Receiver.StaticMeshes, Dynamic);
-		if (ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives.size() != PreparedView.Receiver.StaticMeshes.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
-		ResolvedSceneResources.Receiver.StaticMeshes.GPUSceneDynamicContext = Dynamic;
+		ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives = CollectGPUScenePrimitives(PreparedView.Receiver.StaticMeshes, GPUSceneDynamicContext);
+		if (ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives.Records.size() != PreparedView.Receiver.StaticMeshes.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
 		ResolvedSceneResources.DirectionalShadows.resize(PreparedView.DirectionalShadows.size());
 		size_t WorkIndex = 0;
 		for (size_t I = 0; I < PreparedView.DirectionalShadows.size(); ++I)
@@ -351,13 +349,11 @@ namespace Durin
 				FinishShadowCascade(ViewInfo, Shadow, Cascade, WorkIndex++);
 				const auto& Prepared = Shadow.StaticMeshes[Cascade];
 				auto& Resolved = ResolvedSceneResources.DirectionalShadows[I].StaticMeshes[Cascade];
-				Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, Dynamic);
-				if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
-				Resolved.GPUSceneDynamicContext = Dynamic;
+				Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, GPUSceneDynamicContext);
+				if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
 			}
 		}
 		check(WorkIndex == ViewInfo.Logical.PendingShadowCascades.size());
-		ViewInfo.Resolved.GPUSceneDynamicContext = std::move(Dynamic);
 
 		return ERenderViewResult::Success;
 	}
@@ -411,7 +407,7 @@ namespace Durin
 			const auto& Shadow = PreparedView.DirectionalShadows[I];
 			SharedResources.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, Scene,
 				SharedResources.StaticMeshRenderer, I, Shadow, ResolvedSceneResources.DirectionalShadows[I],
-				Telemetry.View, SectionResources);
+				Telemetry.View, SectionResources, GPUSceneDynamicContext);
 		}
 
 		Timings.Next("LocalLightResources");

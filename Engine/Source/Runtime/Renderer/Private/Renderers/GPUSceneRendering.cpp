@@ -8,26 +8,14 @@
 
 namespace Durin
 {
-	auto FGPUSceneDynamicContext::UploadInstanceIds(FRHICommandListImmediate& Commands, std::span<const uint32> Ids, FRDGBuilder* Graph) -> FBufferRHIRef
+	auto FGPUSceneDynamicContext::UploadInstanceIds(FRDGBuilder& Graph, std::span<const uint32> Ids) -> FRDGBufferRef
 	{
-		const auto Upload = GPUScene->UploadInstanceIds(Commands, Ids, Graph);
-		if (!Upload) return {};
-		if (std::ranges::find(InstanceIdUploads, Upload) == InstanceIdUploads.end()) InstanceIdUploads.push_back(Upload);
-		return Upload->Buffer;
-	}
-
-	auto FGPUSceneDynamicContext::GetInstanceIdsParameter(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) const -> FRDGBufferParameter
-	{
-		for (const auto& Upload : InstanceIdUploads)
-			if (Upload->Buffer == Buffer && FGPUScene::HasPendingInstanceIdUpload(Graph, *Upload))
-				return FRDGBufferParameter{Graph.FindExternalBuffer(Buffer), 0, static_cast<uint32>(Upload->Ids.size() * sizeof(uint32))};
-		return RegisterGPUSceneBuffer(Graph, Buffer);
-	}
-
-	auto FGPUSceneBufferSet::GetShaderParameters() const -> FGPUSceneShaderParameters
-	{
-		auto Range = [](const FBufferRHIRef& Buffer) -> FRHIStorageBufferRange { return {Buffer, 0, Buffer ? Buffer->GetSize() : 0}; };
-		return {Range(SceneData[0]), Range(SceneData[1]), Range(SceneData[2]), Range(InstanceIds)};
+		if (Ids.empty() || Ids.size() > UINT32_MAX / sizeof(uint32)) return nullptr;
+		const auto Bytes = static_cast<uint32>(Ids.size_bytes());
+		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, sizeof(uint32),
+			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy)}, "GPUScene.InstanceIds");
+		InstanceIdUploads.emplace_back(Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(Ids)), Bytes);
+		return Buffer;
 	}
 
 	FGPUSceneDynamicContext::FGPUSceneDynamicContext(std::shared_ptr<FGPUScene> InGPUScene) : GPUScene(InGPUScene ? InGPUScene : CreateRenderResource<FGPUScene>()), bStandaloneScene(!InGPUScene) {}
@@ -42,101 +30,51 @@ namespace Durin
 	auto FGPUSceneDynamicContext::RegisterGraphUse(const FRDGBuilder& Graph) -> bool
 	{
 		bool bCommitted = true;
-		if (PendingUpdate)
+		if (PendingUpdate.IsValid())
 		{
-			bCommitted = GPUScene->CompleteUpdate(Graph, *PendingUpdate);
-			PendingUpdate.reset();
+			bCommitted = GPUScene->CompleteUpdate(Graph, PendingUpdate);
+			PendingUpdate = {};
 		}
-		else GPUScene->RegisterGraphUse(Graph);
-		for (const auto& Upload : InstanceIdUploads)
-		{
-			GPUScene->FinishInstanceIdUpload(Graph, Upload);
-			if (Graph.GetGPUCompletion()) Upload->LastUse = Graph.GetGPUCompletion();
-		}
+		// Count recorded writes only. RDG may cull an unused direct stream.
+		for (const auto& [Pass, Bytes] : InstanceIdUploads)
+			if (Graph.GetPassQueueInfo(Pass)) GPUScene->RecordInstanceIdUpload(Bytes);
+		InstanceIdUploads.clear();
 		return bCommitted;
 	}
-	auto FGPUScenePrimitiveCollector::Commit(FGPUSceneDynamicContext& Context, std::span<FGPUScenePrimitiveData> Results) const -> bool
-	{
-		if (Primitives.empty()) return true;
-		decltype(Context.DynamicInstances) NewRecords;
-		for (const auto& [Index, Record] : Primitives)
-			if (!Context.DynamicInstances.contains(Record))
-				NewRecords.try_emplace(Record, static_cast<uint32>(NewRecords.size()));
-
-		if (!NewRecords.empty())
-		{
-			const auto Allocation = Context.GPUScene->AllocateDynamicPrimitiveRange(static_cast<uint32>(NewRecords.size()));
-			if (Allocation.Count != NewRecords.size()) return false;
-			Context.Allocations.push_back(Allocation);
-			for (auto& [Record, Offset] : NewRecords)
-			{
-				if (!Context.GPUScene->WriteDynamicPrimitive(Allocation, Offset, Record->LocalToWorld, Record->WorldBounds,
-					Record->CustomPrimitiveData, Record->CustomInstanceData)) return false;
-				Offset += Allocation.InstanceOffset;
-			}
-			Context.DynamicInstances.merge(NewRecords);
-		}
-		for (const auto& [Index, Record] : Primitives)
-			Results[Index].InstanceId = Context.DynamicInstances.at(Record);
-		return true;
-	}
-
-	auto FGPUSceneDynamicContext::CommitPrimitives(std::span<FGPUScenePrimitiveData> Results, std::span<const uint32> Counts,
-		const FGPUScenePrimitiveCollector& Dynamic, bool bNativeDraw) -> bool
+	auto FGPUSceneDynamicContext::CommitPrimitives(FGPUScenePrimitiveCollection& Results, std::span<const uint32> Counts,
+		const FGPUScenePrimitiveCollector& Dynamic, std::vector<uint32>* DirectIds) -> bool
 	{
 		CheckRenderingThread();
-		check(Results.size() == Counts.size());
+		check(Results.Records.size() == Counts.size());
+		if (CollectionState == ECollectionState::Frozen) return false;
 		if (std::ranges::none_of(Counts, [](uint32 Count) { return Count != 0; })) return true;
-		// Native hit proxies submit directly without mesh pass grouping.
-		uint64 NumIds = InstanceIds.size();
-		if (bNativeDraw) for (uint32 Count : Counts) NumIds += Count;
-		if (NumIds > UINT32_MAX / sizeof(uint32) || !Dynamic.Commit(*this, Results)) return false;
+		// Ungrouped draws use one contiguous ID range per primitive.
+		uint64 NumIds = DirectIds ? DirectIds->size() : 0;
+		if (DirectIds) for (uint32 Count : Counts) NumIds += Count;
+		if (NumIds > UINT32_MAX / sizeof(uint32) || !Dynamic.Commit(*this, Results.Records)) return false;
 
-		auto Buffers = std::make_shared<FGPUSceneBufferSet>();
-		Buffers->DynamicContext = shared_from_this();
-		Buffers->bStandaloneScene = bStandaloneScene;
-		InstanceIds.reserve(static_cast<size_t>(NumIds));
-		for (size_t Index = 0; Index < Results.size(); ++Index)
+		CollectionState = ECollectionState::Collecting;
+		Results.Context = this;
+		if (!DirectIds) return true;
+		DirectIds->reserve(static_cast<size_t>(NumIds));
+		for (size_t Index = 0; Index < Results.Records.size(); ++Index)
 		{
 			if (!Counts[Index]) continue;
-			auto& Result = Results[Index];
-			Result.Buffers = Buffers;
-			if (!bNativeDraw) continue;
-			Result.InstanceIdOffset = static_cast<uint32>(InstanceIds.size());
-			InstanceIds.insert(InstanceIds.end(), Counts[Index], Result.InstanceId);
+			auto& Result = Results.Records[Index];
+			Result.InstanceIdOffset = static_cast<uint32>(DirectIds->size());
+			DirectIds->insert(DirectIds->end(), Counts[Index], Result.InstanceId);
 		}
-		PendingBufferSets.push_back(Buffers);
 		return true;
 	}
-	auto FGPUSceneDynamicContext::UploadImmediate(FRHICommandListImmediate& Commands, FRDGResourceAllocator& Allocator) -> bool
-	{
-		if (PendingBufferSets.empty()) return true;
-		FRDGBuilder Graph;
-		if (!Upload(Graph))
-		{
-			RegisterGraphUse(Graph);
-			return false;
-		}
-		Graph.Execute(Commands, &Allocator);
-		return RegisterGraphUse(Graph);
-	}
-
 	auto FGPUSceneDynamicContext::Upload(FRDGBuilder& Graph) -> bool
 	{
 		CheckRenderingThread();
-		if (PendingBufferSets.empty()) return true;
-		std::array<FBufferRHIRef, 3> SceneData;
-		if (!GPUScene->PrepareDrawBuffers(Graph, SceneData, PendingUpdate)) return false;
-		const auto UploadedIds = InstanceIds.empty() ? FBufferRHIRef{} : UploadInstanceIds(FRHICommandListImmediate::Get(), InstanceIds, &Graph);
-		if (!InstanceIds.empty() && !UploadedIds) return false;
-		for (const auto& Weak : PendingBufferSets) if (const auto Buffers = Weak.lock())
-		{
-			Buffers->SceneData = SceneData;
-			Buffers->InstanceIds = UploadedIds;
-		}
-		PendingBufferSets.clear();
-		InstanceIds.clear();
-		return true;
+		if (CollectionState == ECollectionState::Frozen) return false;
+		const bool bHasPrimitives = CollectionState == ECollectionState::Collecting;
+		CollectionState = ECollectionState::Frozen;
+		if (!bHasPrimitives || !GPUScene->IsDirty()) return true;
+		PendingUpdate = GPUScene->Update(Graph);
+		return PendingUpdate.IsValid();
 	}
 	auto FGPUSceneResourceParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 	{
@@ -181,7 +119,8 @@ namespace Durin
 	auto FSceneUniformBuffer::GetBuffer(FRDGBuilder& GraphBuilder)
 		-> TRDGUniformBufferRef<FGPUSceneResourceParameters>
 	{
-		if (!Buffer.operator->() && GPUScene) Buffer = GraphBuilder.CreateUniformBuffer(*GPUScene);
+		if (Buffer.operator->()) require(GraphBuilder.ContainsUniformBuffer(Buffer.operator->()));
+		else if (GPUScene) Buffer = GraphBuilder.CreateUniformBuffer(GPUScene->GetShaderParameters(GraphBuilder));
 		return Buffer;
 	}
 }

@@ -23,7 +23,6 @@
 
 namespace Durin
 {
-	class FGPUSceneDynamicContext;
 	class FRHIDrawCounter;
 	// Owns all submission-local state and keeps policy, resources, transaction,
 	// and observation lifetimes distinct.
@@ -41,7 +40,6 @@ namespace Durin
 		struct FResolved final
 		{
 			FResolvedSceneResources Scene;
-			std::shared_ptr<FGPUSceneDynamicContext> GPUSceneDynamicContext;
 		};
 
 		struct FTransaction final

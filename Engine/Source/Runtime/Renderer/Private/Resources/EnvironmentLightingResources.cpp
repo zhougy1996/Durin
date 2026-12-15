@@ -79,6 +79,10 @@ namespace Durin
             std::array<uint32,4> Dispatch{};
             FVector4f Filter{0};
         };
+        BEGIN_RDG_PARAMETERS(FSkyCaptureTimingParameters)
+        END_RDG_PARAMETERS();
+        DEFINE_RDG_PARAMETERS(FSkyCaptureTimingParameters)
+
         BEGIN_RDG_PARAMETERS(FSkyMeshCaptureParameters)
             RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
             RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
@@ -102,7 +106,7 @@ namespace Durin
                 ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead, Views);
             const auto DepthTarget = Graph.RegisterExternalTexture(Depth, "Sky.CaptureDepth",
                 ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
-            const auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(Scene.GPUScene);
+            FGPUSceneDynamicContext Dynamic(Scene.GPUScene);
             struct FCaptureFace
             {
                 FSceneView View;
@@ -136,26 +140,34 @@ namespace Durin
                 Prepared = PrepareStaticMeshView_RenderThread(Commands, Visible.SceneInfos, View,
                     ERasterMode::Solid, ERenderPreparationMode::SkyCapture);
                 if (Prepared.bPreparationFailed) return {};
-                Resolved.GPUSceneDynamicContext = Dynamic;
                 Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, Dynamic);
-                if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()) return {};
+                if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()) return {};
             }
 
-            if (!Dynamic->UploadImmediate(Commands, Allocator)) return {};
+            if (!Dynamic.Upload(Graph)) return {};
             FSceneUniformBuffer SceneUniforms;
-            SceneUniforms.Set(Scene.GPUScene->GetShaderParameters(Graph));
+            SceneUniforms.Set(*Scene.GPUScene);
             const auto SceneUniformBuffer = SceneUniforms.GetBuffer(Graph);
+            // Queue every face's upload before opening the immediate timing interval.
+            for (auto& [View, Prepared, Resolved] : Faces)
+            {
+                if (!Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved)) return {};
+                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved, Dynamic);
+                if (!DrawCommands.IsComplete()) return {};
+                AdmitStaticMeshDraws(Prepared, Resolved);
+                if (!RendererPrivate::SetupMeshDrawCommands(Graph, Prepared, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
+            }
+            if (Query)
+                Graph.AddPass(RDG_EVENT_NAME("Sky.MeshCapture.BeginTiming"), ERDGPassType::Graphics,
+                    Graph.AllocParameters<FSkyCaptureTimingParameters>(),
+                    [Query](FRHICommandListImmediate& Cmd) { Cmd.BeginGPUTimingQuery(Query); });
+
             FRDGRasterPassOptions Raster;
             Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
             for (uint32 Face = 0; Face < Faces.size(); ++Face)
             {
-                auto& [View, Prepared, Resolved] = Faces[Face];
-                if (!Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved)) return {};
-                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved);
-                if (!DrawCommands.IsComplete()) return {};
-                AdmitStaticMeshDraws(Prepared, Resolved);
-                if (!RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, &Graph)) return {};
-
+                auto& View = Faces[Face].View;
+                auto& Resolved = Faces[Face].Resolved;
                 auto Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
                 Parameters->View = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit, WaterData);
                 if (!Parameters->View.operator->()) return {};
@@ -173,10 +185,8 @@ namespace Durin
                             EMeshBasePass::Opaque, View, &Params->InstanceCulling);
                     }, Raster);
             }
-            // Uploads can queue an owned command list. Time the six raster passes and the following filters together.
-            if (Query) Commands.BeginGPUTimingQuery(Query);
             Graph.Execute(Commands, &Allocator);
-            if (!Dynamic->RegisterGraphUse(Graph) || !std::ranges::all_of(Faces, [](const FCaptureFace& Face) {
+            if (!Dynamic.RegisterGraphUse(Graph) || !std::ranges::all_of(Faces, [](const FCaptureFace& Face) {
                 return Face.Resolved.Observations.SuccessfulDraws == Face.Prepared.Opaque.size();
             }))
             {

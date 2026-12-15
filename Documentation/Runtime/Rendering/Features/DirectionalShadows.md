@@ -91,8 +91,11 @@ to its rectangle. Use filled rasterization and `Less` even in wireframe views.
 
 Built-in vertices read shared GPUScene records updated at the scene boundary.
 Each pass declares its view, raster bias and `FInstanceCullingDrawParams`
-with the selected instance ID ranges. Compatible local commands use pass-local
-CPU ID runs. Spline and capability fallbacks submit independently.
+with the selected instance ID ranges. Each populated cascade registers its
+caster view with the family [instance culling manager](../Scene/GPUScene.md#instance-culling-contexts).
+Compatible Local commands use ordered GPU IDs and direct draws. The receiver
+culling option never enables shadow visibility tests or shadow readback.
+Spline, unsupported and over-budget inputs retain the CPU path.
 Cached commands reuse stable bindings. Every view regenerates shadow depths.
 
 The renderer validates the layout before allocating the target. An invalid

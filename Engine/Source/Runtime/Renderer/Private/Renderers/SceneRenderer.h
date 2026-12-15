@@ -64,7 +64,7 @@ namespace Durin
 		static auto FinishShadowCascade(FViewInfo& View, FPreparedDirectionalShadow& Shadow, uint32 Index, size_t WorkIndex) -> void;
 		auto FinishViewCollection(FViewInfo& View) -> ERenderViewResult;
 		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View) -> ERenderViewResult;
-		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
+		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo,
 			FInstanceCullingResources& CullingResources, FInstanceCullingManager& Manager) -> ERenderViewResult;
 		auto FinishViews(FSceneViewFamilyResult& Result) -> void;
 		auto BeginViewSubmission_RenderThread(FViewInfo& ViewInfo) -> void;
@@ -91,6 +91,7 @@ namespace Durin
 		FRHITexture& Output;
 		FScene* const Scene;
 		const FFamilyPipelineState FamilyPipelineState;
+		FGPUSceneDynamicContext GPUSceneDynamicContext;
 		FSceneUniformBuffer SceneUniforms;
 		// Sized before preparation. Pass callbacks retain references to these records.
 		std::vector<FViewInfo> Views;

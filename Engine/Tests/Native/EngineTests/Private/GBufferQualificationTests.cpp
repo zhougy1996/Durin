@@ -2102,7 +2102,9 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingIndirectDraws, 0u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingDirectDraws, 1u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GBufferSuccessfulDraws, 64u);
-	EXPECT_EQ(GPUCullingQueries.size(), 1u);
+	EXPECT_EQ(DirectGPUCullingTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
+	EXPECT_EQ(DirectGPUCullingTelemetry.GBuffer.GPUCullingDirectDraws, 1u);
+	EXPECT_EQ(GPUCullingQueries.size(), 2u);
 	GPUCullingQueries.clear();
 	for (uint32 Index = 0; Index < 64; ++Index)
 		Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(GPUCullingScene,

@@ -1710,6 +1710,9 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         ReadFilterOutputs(false);
         Light->SetSource(ESkyLightSourceMode::CapturedSky, nullptr);
         Sky.SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
+        // A slow completion tick can publish a manual capture and immediately try
+        // another automatic refresh. Isolate the request that hits backpressure.
+        Light->SetRefreshPolicy(false,0.25f);
         ASSERT_TRUE(WaitForSelectedSkyCapture());
         // Retain old generations deliberately until allocation admission fails.
         // Failure must leave the last complete active set available, then recover
@@ -1744,7 +1747,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         EXPECT_EQ(Light->GetUpdateStatus()->State.load(),ESkyLightUpdateState::Ready);
         // Manual refresh is independent of the automatic policy. Continuous
         // animation must not cancel a generation already admitted to the GPU.
-        Light->SetRefreshPolicy(false,0.25f);
         SetRHIGPUTimingSamplingEnabled(false);
         const uint64 StableRevision=Revision;
         Sky.SetColor("ToSun", {1,0,0});

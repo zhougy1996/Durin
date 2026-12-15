@@ -57,7 +57,8 @@ namespace Durin
 
 	FSceneRenderer::FSceneRenderer(FRendererResources& SharedResources, const FSceneViewFamily& InFamily, FRHITexture& InOutput)
 		: SharedResources(SharedResources), Family(InFamily), Output(InOutput), Scene(dynamic_cast<FScene*>(InFamily.Scene)),
-		FamilyPipelineState(BuildFamilyPipelineState(InFamily, InOutput)), Views(InFamily.GetViews().size())
+		FamilyPipelineState(BuildFamilyPipelineState(InFamily, InOutput)),
+		GPUSceneDynamicContext(Scene ? Scene->GPUScene : nullptr), Views(InFamily.GetViews().size())
 	{
 		check(!Views.empty());
 		for (size_t Index = 0; Index < Views.size(); ++Index)
@@ -71,9 +72,7 @@ namespace Durin
 
 	auto FSceneRenderer::ConfigureGraph(FRDGBuilder& Graph) const -> void
 	{
-		uint64 AttributeRanges = 0;
-		for (const auto& View : Views)
-			if (const auto& Context = View.Resolved.GPUSceneDynamicContext) AttributeRanges += Context->GetAttributeUploadRanges();
+		const uint64 AttributeRanges = GPUSceneDynamicContext.GetAttributeUploadRanges();
 		const auto ViewCount = Views.size();
 		const auto Limit = [ViewCount](uint32 PerView) -> uint32 {
 			constexpr auto Max = std::numeric_limits<uint32>::max();
@@ -104,7 +103,6 @@ namespace Durin
 		const auto AuthoringSink = RendererSamples::SceneGraphAuthoring.Get();
 		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
 		check(!OutputTexture);
-		if (Scene) SceneUniforms.Set(Scene->GPUScene->GetShaderParameters(Graph));
 		const auto SceneUniformBuffer = InstanceCullingManager.SceneUniforms.GetBuffer(Graph);
 		ConfigureGraph(Graph);
 		SceneTextures = CreateSceneTextures(Graph, {Output.GetSizeX(), Output.GetSizeY()});
@@ -135,7 +133,7 @@ namespace Durin
 			SceneTextures.GBuffer = CreateGBufferTextures(Graph, SceneTextures.Extent, *Layout);
 		}
 
-		InstanceCullingManager.EndDeferredCulling(Graph);
+		InstanceCullingManager.EndDeferredCulling();
 
 		const auto SetViewScope = [&](size_t Index) {
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));

@@ -20,6 +20,8 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Scene.h"
 #include "Renderers/RendererRDGAllocator.h"
+#include "Renderers/GPUSceneRendering.h"
+#include "Renderers/InstanceCullingDrawParams.h"
 #include "CoreGlobals.h"
 
 namespace Durin
@@ -125,6 +127,7 @@ namespace Durin
 		BEGIN_RDG_PARAMETERS(FHitProxyPassParameters)
 			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
 			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+			RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
 			RDG_PARAMETER_FIELD(OverlayVertices, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FHitProxyPassParameters)
@@ -207,11 +210,12 @@ namespace Durin
 		{
 			if (!Entry.Id || !Entry.PrimitiveId || !Ids.emplace(Entry.PrimitiveId, Entry.Id.Value).second) { return {}; }
 		}
+		FGPUSceneDynamicContext DynamicContext;
 		FResolvedStaticMeshView SceneData;
-		FRendererRDGAllocator UploadAllocator(Coordinator);
-		auto DynamicContext = std::make_shared<FGPUSceneDynamicContext>();
-		SceneData.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, DynamicContext, true);
-		if (SceneData.GPUScenePrimitives.size() != Prepared.Primitives.size() || !DynamicContext->UploadImmediate(Commands, UploadAllocator)) return {};
+		std::vector<uint32> DirectIds;
+		SceneData.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, DynamicContext, &DirectIds);
+		if (SceneData.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()
+			|| !SceneData.GPUScenePrimitives.MatchesSubmission(DynamicContext)) return {};
 		std::vector<FHitProxyDraw> Draws;
 		bool bReady = true;
 		bool bFrameDependent = false;
@@ -269,9 +273,12 @@ namespace Durin
 				const FResolvedStaticMeshView::FMaterialUniform Material{Item.Material.Surface, Item.Material.Uniform, Collections};
 				FMeshDrawCommandBuildInput Input{Commands, *Item.Primitive, Draw, Item.ShaderBindings, Material,
 					Item.Transform, Item.Id};
-                const auto& GPU = SceneData.GPUScenePrimitives[Draw.PrimitiveIndex];
-                if (Factory->SupportsGPUScene() && GPU.Buffers)
-                { Input.NativeScene = GPU.Buffers.get(); Input.InstanceIdOffset = GPU.InstanceIdOffset; }
+				if (Factory->SupportsGPUScene())
+				{
+					const auto& GPU = SceneData.GPUScenePrimitives.Records[Draw.PrimitiveIndex];
+					if (!GPU.HasInstanceId()) { bReady = false; break; }
+					Input.InstanceIdOffset = GPU.InstanceIdOffset;
+				}
 				if (!LocalProcessor->BuildMeshDrawCommands(Batch, Input)) { bReady = false; break; }
 				Draws.push_back(std::move(Item));
 			}
@@ -279,7 +286,7 @@ namespace Durin
 		if (!bReady) { return {}; }
 		if (Request.Overlays.size() > 65536) { return {}; }
 		TShaderMapRef<FHitProxyOverlayFragmentShader> OverlayFragment;
-		FBufferRHIRef OverlayBuffer;
+		std::vector<FHitProxyOverlayVertex> Vertices;
 		FVertexDeclarationRHIRef OverlayDeclaration;
 		std::array<std::optional<FGraphicsPipelineStateInitializer>, 2> OverlayPipelines;
 		std::vector<FRHIUniformBufferRange> OverlayIds;
@@ -310,7 +317,6 @@ namespace Durin
 				OverlayPipelines[Foreground] = Pipeline;
 
 			}
-			std::vector<FHitProxyOverlayVertex> Vertices;
 			Vertices.reserve(Request.Overlays.size() * 6);
 			for (const auto& Overlay : Request.Overlays)
 			{
@@ -325,12 +331,6 @@ namespace Durin
 			std::stable_sort(OverlayOrder.begin(), OverlayOrder.end(), [&](uint32 A, uint32 B) {
 				return Request.Overlays[A].Priority < Request.Overlays[B].Priority;
 			});
-			const uint32 Bytes = uint32(Vertices.size() * sizeof(FHitProxyOverlayVertex));
-			auto BufferDesc = FRHIBufferCreateDesc::CreateVertex("HitProxyOverlays", Bytes);
-			BufferDesc.Usage |= EBufferUsageFlags::DestinationCopy;
-			OverlayBuffer = GDynamicRHI->RHICreateBuffer(Commands, BufferDesc);
-			if (!OverlayBuffer) { return {}; }
-			Commands.WriteBuffer(OverlayBuffer, Vertices.data(), Bytes, 0);
 		}
 		const auto Color = RHICreateTexture(FRHITextureCreateDesc::Create2D("HitProxyIds", uint32(Width), uint32(Height), FHitProxyPixel::Format)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback));
@@ -345,11 +345,25 @@ namespace Durin
 			{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 		Pass->RenderTargets.DepthStencil = {Graph.RegisterExternalTexture(Depth, "HitProxyDepth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite),
 			{ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-		if (OverlayBuffer)
+		if (!Vertices.empty())
 		{
-			Pass->OverlayVertices = {Graph.RegisterExternalBuffer(OverlayBuffer, "HitProxyOverlays",
-				ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead), 0, OverlayBuffer->GetSize(),
-				ERDGUse::Read, ERHIAccess::VertexBufferRead};
+			const auto Bytes = static_cast<uint32>(Vertices.size() * sizeof(FHitProxyOverlayVertex));
+			const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, 0,
+				EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy)}, "HitProxyOverlays");
+			Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(std::span(Vertices)));
+			Pass->OverlayVertices = {Buffer, 0, Bytes, ERDGUse::Read, ERHIAccess::VertexBufferRead};
+		}
+		if (SceneData.GPUScenePrimitives.Context)
+		{
+			SceneData.DirectInstanceIds = DynamicContext.UploadInstanceIds(Graph, DirectIds);
+			if (!SceneData.DirectInstanceIds || !DynamicContext.Upload(Graph))
+			{
+				DynamicContext.RegisterGraphUse(Graph);
+				return {};
+			}
+			FSceneUniformBuffer SceneUniforms;
+			SceneUniforms.Set(DynamicContext.GetGPUScene());
+			Pass->InstanceCulling = SceneData.GetInstanceCullingDrawParams(Graph, SceneUniforms.GetBuffer(Graph));
 		}
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
@@ -360,7 +374,7 @@ namespace Durin
 				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);
 				for (const auto& Visible : CommandPass.GetMeshDrawCommands())
 				{
-					if (!Visible.SubmitDraw(Cmd)) { bReady = false; return; }
+					if (!Visible.SubmitDraw(Cmd, nullptr, {.PassParameters = &Params->InstanceCulling})) { bReady = false; return; }
 				}
 				if (Params->OverlayVertices.Buffer)
 				{
@@ -379,8 +393,9 @@ namespace Durin
 					}
 				}
 			}, Raster);
-		Graph.Execute(Commands);
-		if (!bReady) { return {}; }
+		FRendererRDGAllocator Allocator(Coordinator);
+		Graph.Execute(Commands, &Allocator);
+		if (!DynamicContext.RegisterGraphUse(Graph) || Graph.GetState() != ERDGBuilderState::Recorded || !bReady) return {};
 		FByteBuffer Pixels;
 		if (!Commands.ReadTexture2D(Color, 0, 0, Pixels)) return {};
 		const auto Map = FHitProxyMap::Create(uint32(Width), uint32(Height), std::move(Pixels));

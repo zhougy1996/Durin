@@ -1039,6 +1039,12 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				Durin::FSceneViewFamily Family(&Scene, View);
 				Capture.AttachTo(Family);
 				if (!RenderReadyView(std::move(Family), Target, InspectGraph ? &GraphCapture : nullptr)) return;
+				if (std::string_view(Fixture.RecordingPolicy) != "auto")
+				{
+					const auto Stats = Scene.GPUScene->GetStatistics();
+					EXPECT_EQ(Stats.InstanceIdBufferCreates, 0u);
+					EXPECT_EQ(Stats.InstanceIdUploadBytes, 0u);
+				}
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					CommandList, Target, 0, 0, *Pixels
 				));
@@ -1105,6 +1111,22 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			EXPECT_EQ(DepthPasses, CascadeCount);
 			if (std::string_view(Fixture.RecordingPolicy) != "auto")
 			{
+				const auto& ShadowIDs = GLastTelemetry.ShadowDepth;
+				EXPECT_EQ(ShadowIDs.GPUCullingDispatchedViews, CascadeCount);
+				EXPECT_EQ(ShadowIDs.GPUCullingCandidates, 0u);
+				EXPECT_EQ(ShadowIDs.GPUCullingCommands, 0u);
+				EXPECT_FALSE(ShadowIDs.GPUCullingVisibility);
+				EXPECT_EQ(std::ranges::count(Capture.Passes, "Scene.InstanceCulling.Deferred", &Durin::FRDGPassCapture::Name), 1);
+				const auto IDs = std::ranges::find(Capture.Resources, "Scene.InstanceCulling.VisibleInstances", &Durin::FRDGResourceCapture::Name);
+				ASSERT_NE(IDs, Capture.Resources.end());
+				for (const auto& Pass : Capture.Passes)
+				{
+					if (!Pass.Name.starts_with("Scene.DirectionalShadow.Cascade") && Pass.Name != "Scene.GBuffer") continue;
+					EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
+						return Use.PassDeclarationIndex == Pass.DeclarationIndex && Use.ResourceId == IDs->ResourceId
+							&& Use.Access == Durin::ERHIAccess::GraphicsShaderRead;
+					})) << Pass.Name;
+				}
 				uint32 AtlasReadbacks = 0;
 				for (const auto& Pass : Capture.Passes)
 				{
@@ -1919,7 +1941,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				Options.bEnableOcclusionHistory = false;
 				const auto All = Frame();
 				auto ExpectedIds = MainPrimitiveIds;
-				const bool bUsesInstanceRanges = CPUInstancing && GPUCulling;
+				const bool bUsesInstanceRanges = CPUInstancing;
 				EXPECT_EQ(std::erase(ExpectedIds, 2u), bUsesInstanceRanges ? 1u : 2u);
 				Options.bEnableOcclusionHistory = true;
 				ASSERT_TRUE(RequireReadyHistory());
@@ -1927,9 +1949,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				EXPECT_EQ(MainPrimitiveIds, ExpectedIds);
 				EXPECT_TRUE(CasterPresent);
 				const auto& Stats = GLastTelemetry.GBuffer;
-				EXPECT_EQ(Stats.GPUCullingIndirectDraws > 0, GPUCulling);
-				if (!GPUCulling)
-					EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions < ExpectedIds.size(), CPUInstancing);
+				EXPECT_EQ(Stats.GPUCullingIndirectDraws > 0, GPUCulling || bUsesInstanceRanges);
+				EXPECT_GT(GLastTelemetry.ShadowDepth.GPUCullingDispatchedViews, 0u);
+				EXPECT_EQ(GLastTelemetry.ShadowDepth.GPUCullingCandidates, 0u);
+				if (!GPUCulling) EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions, ExpectedIds.size());
 			}
 		Options.bEnableGPUCulling = false;
 		CheckChange("one exposed instance keeps the primitive", [&] {
@@ -1940,7 +1963,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			FlushRenderingCommands();
 		});
 		CheckVisiblePlateau();
-		EXPECT_EQ(std::ranges::count(MainPrimitiveIds, 2u), 2);
+		EXPECT_EQ(std::ranges::count(MainPrimitiveIds, 2u), 1); // Both instances share one winding range.
 		PlaceInstances(2, 2, {0, 0.45, 0.35}, 0.04);
 		FlushRenderingCommands();
 		CheckChange("scene switch with reused component IDs", [&] {

@@ -92,7 +92,8 @@ when their full material group, shader and primitive-dependency key agrees.
 [GBuffer GPU grouping](../Pipeline/GBuffer.md#pass-and-resource-lifecycle)
 requires compatible Local indexed draws. Explicit runs and individually emitted
 ISM instances can share an indirect draw despite different numeric values.
-Standalone meshes use ordered GPU IDs when enabled. Forward and shadow passes use CPU IDs.
+Eligible standalone GBuffer and ShadowDepth meshes use ordered GPU IDs.
+Forward draws and unsupported inputs use CPU IDs.
 Different material bindings or geometry still prevent merging. The 4 MiB transient limit
 charges eight bytes per run, 16 per workgroup, four per visible ID slot and
 20 per indexed argument. Scene-buffer capacity is separate; no transform

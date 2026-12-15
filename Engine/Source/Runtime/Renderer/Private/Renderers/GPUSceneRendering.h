@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "RendererAPI.h"
-#include "GPUSceneParameters.h"
 #include "GPUScene.h"
 #include "PrimitiveSceneShaderData.h"
 #include "InstanceUniformShaderParameters.h"
@@ -15,25 +14,19 @@ namespace Durin
 	class FSceneUniformBuffer
 	{
 	public:
-		auto Set(const FGPUSceneResourceParameters& Parameters) -> void
+		auto Set(const FGPUScene& Scene) -> void
 		{
 			require(!GPUScene);
-			GPUScene = Parameters;
+			GPUScene = &Scene;
 		}
+		auto IsFor(const FGPUScene& Scene) const -> bool { return GPUScene == &Scene; }
 		RENDERER_API auto GetBuffer(FRDGBuilder& GraphBuilder) -> TRDGUniformBufferRef<FGPUSceneResourceParameters>;
 	private:
-		std::optional<FGPUSceneResourceParameters> GPUScene;
+		friend struct FSceneUniformBufferTestAccess;
+		const FGPUScene* GPUScene = nullptr;
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> Buffer;
 	};
 
-	struct FGPUSceneBufferSet
-	{
-		std::array<FBufferRHIRef, 3> SceneData;
-		FBufferRHIRef InstanceIds;
-		std::shared_ptr<FGPUSceneDynamicContext> DynamicContext;
-		bool bStandaloneScene = false;
-		RENDERER_API auto GetShaderParameters() const -> FGPUSceneShaderParameters;
-	};
 	struct FGPUSceneInstanceRange
 	{
 		uint32 FirstInstance;
@@ -41,34 +34,44 @@ namespace Durin
 	};
 	struct FGPUScenePrimitiveData
 	{
-		std::shared_ptr<const FGPUSceneBufferSet> Buffers;
 		uint32 InstanceId = INDEX_NONE_U32;
 		uint32 InstanceIdOffset = INDEX_NONE_U32;
 		std::vector<FGPUSceneInstanceRange> InstanceRanges;
 		uint32 RangeInstanceCount = 0;
+		auto HasInstanceId() const -> bool { return InstanceId != INDEX_NONE_U32; }
+		auto FitsInstanceCount(uint32 Count) const -> bool
+		{
+			return InstanceId < Count && std::ranges::all_of(InstanceRanges, [Count](const auto& Range) {
+				return uint64(Range.FirstInstance) + Range.NumInstances <= Count;
+			});
+		}
 	};
-	// Immutable logical record identity. Sharing this record explicitly reuses its allocation.
-	struct FGPUSceneDynamicPrimitiveData
+	// Borrowed for the owning renderer or standalone submission only.
+	struct FGPUScenePrimitiveCollection
 	{
-		FMatrix LocalToWorld{1.0};
-		FBox WorldBounds;
-		FPrimitiveCustomData CustomPrimitiveData, CustomInstanceData;
+		FGPUSceneDynamicContext* Context = nullptr;
+		std::vector<FGPUScenePrimitiveData> Records;
+
+		auto MatchesSubmission(const FGPUSceneDynamicContext& Expected) const -> bool
+		{
+			if (Context) return Context == &Expected;
+			return std::ranges::none_of(Records, &FGPUScenePrimitiveData::HasInstanceId);
+		}
 	};
-	// Only dynamic records need allocation. Indices address the final draw data directly.
+	struct FPreparedStaticMeshView;
 	class FGPUScenePrimitiveCollector
 	{
 	public:
-		auto Add(uint32 Index, std::shared_ptr<const FGPUSceneDynamicPrimitiveData> Record) -> void
-		{
-			Primitives.emplace_back(Index, std::move(Record));
-		}
+		explicit FGPUScenePrimitiveCollector(const FPreparedStaticMeshView& View) : Prepared(View) {}
+		auto Add(uint32 Index) -> void { Indices.push_back(Index); }
 		auto Commit(FGPUSceneDynamicContext& Context, std::span<FGPUScenePrimitiveData> Results) const -> bool;
 	private:
-		std::vector<std::pair<uint32, std::shared_ptr<const FGPUSceneDynamicPrimitiveData>>> Primitives;
+		const FPreparedStaticMeshView& Prepared;
+		std::vector<uint32> Indices;
 	};
 	// A submission-scoped upload owner for dynamic/unpublished mesh facts. Scene
 	// members reuse persistent attributes; ID lists belong to this submission.
-	class FGPUSceneDynamicContext : public std::enable_shared_from_this<FGPUSceneDynamicContext>
+	class FGPUSceneDynamicContext
 	{
 	public:
 		RENDERER_API explicit FGPUSceneDynamicContext(std::shared_ptr<FGPUScene> InGPUScene = {});
@@ -76,26 +79,23 @@ namespace Durin
 		FGPUSceneDynamicContext(const FGPUSceneDynamicContext&) = delete;
 		auto operator=(const FGPUSceneDynamicContext&) -> FGPUSceneDynamicContext& = delete;
 		RENDERER_API auto RegisterGraphUse(const FRDGBuilder& Graph) -> bool;
-		RENDERER_API auto UploadInstanceIds(FRHICommandListImmediate& Commands, std::span<const uint32> Ids, FRDGBuilder* Graph = nullptr) -> FBufferRHIRef;
-		auto GetInstanceIdsParameter(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) const -> FRDGBufferParameter;
-		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate ? PendingUpdate->UploadRanges : 0; }
+		RENDERER_API auto UploadInstanceIds(FRDGBuilder& Graph, std::span<const uint32> Ids) -> FRDGBufferRef;
+		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate.UploadRanges; }
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
 		auto IsUsingPersistentGPUScene() const -> bool { return !bStandaloneScene; }
-		auto CommitPrimitives(std::span<FGPUScenePrimitiveData> Results, std::span<const uint32> Counts,
-			const FGPUScenePrimitiveCollector& Dynamic, bool bNativeDraw) -> bool;
+		auto CommitPrimitives(FGPUScenePrimitiveCollection& Results, std::span<const uint32> Counts,
+			const FGPUScenePrimitiveCollector& Dynamic, std::vector<uint32>* DirectIds) -> bool;
 		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
-		RENDERER_API auto UploadImmediate(FRHICommandListImmediate& Commands, FRDGResourceAllocator& Allocator) -> bool;
 
 	private:
 		friend class FGPUScenePrimitiveCollector;
 		std::shared_ptr<FGPUScene> GPUScene;
 		std::vector<FGPUSceneDynamicAllocation> Allocations;
 		bool bStandaloneScene = false;
-		std::map<std::shared_ptr<const FGPUSceneDynamicPrimitiveData>, uint32, std::owner_less<std::shared_ptr<const FGPUSceneDynamicPrimitiveData>>> DynamicInstances;
-		std::vector<std::weak_ptr<FGPUSceneBufferSet>> PendingBufferSets;
-		std::vector<uint32> InstanceIds;
-		std::optional<FGPUSceneUpdateResult> PendingUpdate;
-		std::vector<std::shared_ptr<FGPUSceneInstanceIdBuffer>> InstanceIdUploads;
+		enum class ECollectionState : uint8 { Empty, Collecting, Frozen };
+		ECollectionState CollectionState = ECollectionState::Empty;
+		FGPUSceneUpdateResult PendingUpdate;
+		std::vector<std::pair<FRDGPassHandle, uint32>> InstanceIdUploads;
 	};
 
 }

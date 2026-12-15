@@ -23,18 +23,13 @@
 
 namespace Durin::RendererPrivate
 {
-	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State, const FMeshDrawCommandSceneArgs* Scene) const -> bool
+	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> bool
 	{
 		if (!Shader) return false;
 		if (State.Shader != Shader) { State.Shader = Shader; State.Parameters.clear(); }
 		State.Changed.clear();
 		for (const auto& Binding : StaticBindings)
 		{
-			if (Binding.Slot == ERHIUniformBufferStaticSlot::Scene && Scene && Scene->NativeScene)
-			{
-				if (!Scene->NativeScene->SceneData[Binding.ResourceIndex]) return false;
-				continue;
-			}
 			const auto& Uniform = Commands.GetStaticUniformBuffer(Binding.Slot).Uniform;
 			if (!Uniform) return false;
 			if ((Binding.Slot == ERHIUniformBufferStaticSlot::Scene || Binding.Slot == ERHIUniformBufferStaticSlot::SingleLayerWater)
@@ -54,12 +49,6 @@ namespace Durin::RendererPrivate
 		for (const auto& Parameter : Parameters) Bind(Parameter);
 		for (const auto& Binding : StaticBindings)
 		{
-			if (Binding.Slot == ERHIUniformBufferStaticSlot::Scene && Scene && Scene->NativeScene)
-			{
-				auto* Buffer = Scene->NativeScene->SceneData[Binding.ResourceIndex].GetReference();
-				Bind({Buffer, Binding.SetIndex, Binding.BindingIndex, 0, Binding.Type, 0, Buffer->GetSize()});
-				continue;
-			}
 			auto* Uniform = Commands.GetStaticUniformBuffer(Binding.Slot).Uniform.GetReference();
 			Bind({Uniform, Binding.SetIndex, Binding.BindingIndex, 0, Binding.Type, 0,
 				Binding.ResourceIndex == INDEX_NONE_U32 ? Uniform->GetSize() : 0, Binding.ResourceIndex});
@@ -338,11 +327,11 @@ namespace Durin::RendererPrivate
 		});
 	}
 	auto FParallelMeshDrawCommandPass::AddCachedMeshDrawCommand(const FMeshDrawCommand& Command,
-		std::optional<std::array<float, 3>> Bias, uint32 InstanceIdOffset, uint32 SourceDrawIndex, const FGPUSceneBufferSet* NativeScene) -> void
+		std::optional<std::array<float, 3>> Bias, uint32 InstanceIdOffset, uint32 SourceDrawIndex) -> void
 	{
 		require(Command.bCached && Command.bFinalized && !bFinalized);
 		auto& List = VisibleMeshDrawCommands;
-		List.push_back({.Command = &Command, .NativeScene = NativeScene, .DepthBias = Bias.value_or(Command.DepthBias),
+		List.push_back({.Command = &Command, .DepthBias = Bias.value_or(Command.DepthBias),
 			.PrimitiveIdBufferOffset = InstanceIdOffset,
 			.SourceDrawIndex = SourceDrawIndex == INDEX_NONE_U32 ? static_cast<uint32>(List.size()) : SourceDrawIndex});
 	}
@@ -373,7 +362,7 @@ namespace Durin::RendererPrivate
 		require(!Command.bFinalized && !Command.bCached && Command.CachedPipelineId && Input.ShaderBindings.GetPass() == Pass.GetPass());
 		Command.bFinalized = true;
 		require(!Pass.bFinalized);
-		Pass.VisibleMeshDrawCommands.push_back({.Command = &Command, .NativeScene = Input.NativeScene, .DepthBias = Command.DepthBias,
+		Pass.VisibleMeshDrawCommands.push_back({.Command = &Command, .DepthBias = Command.DepthBias,
 			.PrimitiveIdBufferOffset = Input.InstanceIdOffset, .SourceDrawIndex = Input.Draw.ResolvedIndex});
 	}
 
@@ -435,9 +424,9 @@ namespace Durin::RendererPrivate
 		if (!SceneArgs.VertexPushConstants.empty())
 			Commands.PushConstants(EShaderStageFlags::Vertex, 0, static_cast<uint32>(SceneArgs.VertexPushConstants.size()), SceneArgs.VertexPushConstants.data());
 		constexpr auto Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
-		if (SceneArgs.InstanceIdUniform.operator->() && Commands.UsesGraphicsStaticSlot(Slot))
+		if (Commands.UsesGraphicsStaticSlot(Slot))
 		{
-			if (!Cache.SelectInstanceIdUniform(Commands, SceneArgs.InstanceIdUniform)) return false;
+			if (!SceneArgs.InstanceIdUniform.operator->() || !Cache.SelectInstanceIdUniform(Commands, SceneArgs.InstanceIdUniform)) return false;
 			const auto* View = SceneArgs.InstanceIdUniform->GPUSceneInstanceIds;
 			const auto Count = SceneArgs.NumInstances ? SceneArgs.NumInstances
 				: std::visit([](const auto& Draw) { return Draw.InstanceCount; }, DrawParameters);
@@ -445,15 +434,8 @@ namespace Durin::RendererPrivate
 				|| uint64(Count) * sizeof(uint32) > View->Size - SceneArgs.InstanceIdByteOffset) return false;
 			Commands.SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot::InstanceCulling, SceneArgs.InstanceIdByteOffset);
 		}
-		else if (Commands.UsesGraphicsStaticSlot(Slot))
-		{
-			auto Range = SceneArgs.InstanceIds;
-			if (!Range.Buffer && SceneArgs.NativeScene) Range = SceneArgs.NativeScene->GetShaderParameters().GPUSceneInstanceIds;
-			if (!Range.Buffer) return false;
-			if (!Commands.SetStaticUniformBufferNativeView(Slot, Range)) return false;
-		}
-		if (!VertexBindings.SetOnCommandList(Commands, Cache.Vertex, &SceneArgs)) return false;
-		if (FragmentBindings && !FragmentBindings.SetOnCommandList(Commands, Cache.Fragment, &SceneArgs)) return false;
+		if (!VertexBindings.SetOnCommandList(Commands, Cache.Vertex)) return false;
+		if (FragmentBindings && !FragmentBindings.SetOnCommandList(Commands, Cache.Fragment)) return false;
 		for (const auto& Stream : VertexStreams)
 		{
 			const auto Found = std::ranges::find(Cache.VertexStreams, Stream.StreamIndex, &FMeshDrawVertexStream::StreamIndex);

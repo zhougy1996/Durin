@@ -15,7 +15,6 @@
 namespace Durin
 {
 	struct FShaderBindingState;
-	struct FGPUSceneBufferSet;
 	class FDefaultTextureResources;
 
 	namespace RendererPrivate
@@ -191,7 +190,6 @@ namespace Durin
 
 		enum class ESurfaceBindingMode : uint8 { Direct, MeshDrawCommand };
 
-		struct FMeshDrawCommandSceneArgs;
 		// Non-owning shader bindings. Sources outlive recording; RHI commands copy their payload.
 		struct FMeshDrawShaderBindings
 		{
@@ -209,7 +207,7 @@ namespace Durin
 			FMeshDrawShaderBindings() = default;
 			auto GetShader() const -> FRHIShader* { return Shader; }
 			auto GetResources() const -> std::span<const FRHIShaderParameterResource> { return Parameters; }
-			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State, const FMeshDrawCommandSceneArgs* Scene = nullptr) const -> bool;
+			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> bool;
 			RENDERER_API auto operator==(const FMeshDrawShaderBindings& Other) const -> bool;
 			explicit operator bool() const { return Shader != nullptr; }
 		};

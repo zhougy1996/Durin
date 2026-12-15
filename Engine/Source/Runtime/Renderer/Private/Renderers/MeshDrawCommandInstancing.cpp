@@ -271,17 +271,11 @@ namespace Durin::RendererPrivate
 			|| Command->IndirectArgs || Other.Command->IndirectArgs) return false;
 		const bool SameCommand = Command == Other.Command;
 		return (SameCommand || Command->MatchesForDynamicInstancing(*Other.Command))
-			&& DepthBias == Other.DepthBias && NativeScene == Other.NativeScene;
+			&& DepthBias == Other.DepthBias;
 	}
 
-	namespace
-	{
-		auto SameSceneDomain(const FGPUScenePrimitiveData& A, const FGPUScenePrimitiveData& B) -> bool
-		{ return A.Buffers && B.Buffers && (A.Buffers == B.Buffers || A.Buffers->SceneData == B.Buffers->SceneData); }
-
-	}
 	auto BuildMeshDrawCommandCullingPayloads(const FPreparedStaticMeshView& Prepared,
-		const FResolvedStaticMeshView& Resolved) -> std::vector<FMeshDrawCommandCullingPayload>
+		const FResolvedStaticMeshView& Resolved, bool bCullInstances) -> std::vector<FMeshDrawCommandCullingPayload>
 	{
 		std::vector<FMeshDrawCommandCullingPayload> Sources(Resolved.Draws.size());
 		for (uint32 Index = 0; Index < Prepared.GetNumSections(); ++Index)
@@ -293,14 +287,16 @@ namespace Durin::RendererPrivate
 			Source.Draw = &Draw;
 			Source.BasePass = Index < Prepared.Opaque.size() ? EMeshBasePass::Opaque
 				: Index < Prepared.Opaque.size() + Prepared.Masked.size() ? EMeshBasePass::Masked : EMeshBasePass::Translucent;
-			if (Draw.PrimitiveIndex >= Resolved.GPUScenePrimitives.size()) continue;
-			Source.SceneData = &Resolved.GPUScenePrimitives[Draw.PrimitiveIndex];
+			if (Draw.PrimitiveIndex >= Resolved.GPUScenePrimitives.Records.size()) continue;
+			const auto& Data = Resolved.GPUScenePrimitives.Records[Draw.PrimitiveIndex];
+			if (!Data.HasInstanceId()) continue;
+			Source.SceneData = &Data;
 			const bool bCanUseInstanceIds = Index < Prepared.Opaque.size() + Prepared.Masked.size()
 				&& Primitive->VertexDomain == EVertexDeformationDomain::Local && Draw.Command->Geometry.InstanceCount == 1
 				&& Primitive->CollectedBinding && std::ranges::none_of(Primitive->CollectedBinding->DeclarationElements,
 					[](const auto& Element) { return Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance; });
 			Source.bSupportsDynamicInstancing = bCanUseInstanceIds && Source.SceneData->RangeInstanceCount == 0;
-			Source.bSupportsInstanceCulling = Primitive->NeedsInstanceCulling()
+			Source.bSupportsInstanceCulling = (Primitive->InstanceRuns || (bCullInstances && Primitive->NeedsInstanceCulling()))
 				&& bCanUseInstanceIds && Draw.Command->Geometry.bIndexed
 				&& Primitive->WorldBounds.bIsValid
 				&& Math::IsFinite(Primitive->WorldBounds.Min) && Math::IsFinite(Primitive->WorldBounds.Max);
@@ -308,15 +304,13 @@ namespace Durin::RendererPrivate
 		return Sources;
 	}
 	auto GroupMeshDrawCommands(FMeshCommandOneFrameArray& Visible, std::span<const FMeshDrawCommandCullingPayload> Sources,
-		EMeshPipelinePass Pass, bool bMerge, std::vector<FMeshDrawCommandRun>* DrawRuns) -> void
+		EMeshPipelinePass Pass, bool bMerge, std::vector<FMeshDrawCommandRun>* DrawRuns, uint32 InstanceCount) -> void
 	{
 		const bool bWater = Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth;
 		const auto CanGroup = [&](const FVisibleMeshDrawCommand& Item) {
 			if (!Item.Command || Item.SourceDrawIndex >= Sources.size()) return false;
 			const auto& Source = Sources[Item.SourceDrawIndex];
-			if (!Source.SceneData || !Source.SceneData->Buffers) return false;
-			const auto& Instances = Source.SceneData->Buffers->SceneData[1];
-			if (Instances && Source.SceneData->InstanceId >= Instances->GetSize() / sizeof(FInstanceSceneShaderData)) return false;
+			if (!Source.SceneData || !Source.SceneData->FitsInstanceCount(InstanceCount)) return false;
 			return Source.bSupportsDynamicInstancing || (DrawRuns && Source.bSupportsInstanceCulling);
 		};
 		uint32 Output = 0;
@@ -335,7 +329,6 @@ namespace Durin::RendererPrivate
 				if (uint64(A.SourceDrawIndex) + A.NumSourceDraws != B.SourceDrawIndex || A.BasePass != B.BasePass
 					|| (bWater && A.bSourceReady != B.bSourceReady)
 					|| (DrawRuns && Sources[A.SourceDrawIndex].bSupportsInstanceCulling != Sources[B.SourceDrawIndex].bSupportsInstanceCulling)
-					|| !SameSceneDomain(*Sources[A.SourceDrawIndex].SceneData, *Sources[B.SourceDrawIndex].SceneData)
 					|| !A.MatchesForDynamicInstancing(B)) break;
 			}
 
@@ -390,20 +383,16 @@ namespace Durin::RendererPrivate
 		return Result;
 	}
 
-	auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands,
-		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph,
-		std::shared_ptr<FInstanceCullingContext> GBufferCulling, FInstanceCullingAdmissionDiagnostics* Admission) -> bool
+	auto SetupMeshDrawCommands(FRDGBuilder& Graph,
+		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
+		const FGPUSceneDynamicContext& ExpectedContext, bool bAllowDynamicInstancing, uint32 InstanceCount,
+		std::shared_ptr<FInstanceCullingContext> Culling, FInstanceCullingAdmissionDiagnostics* Admission) -> bool
 	{
+		auto* Context = Resolved.GPUScenePrimitives.Context;
+		if (!Resolved.GPUScenePrimitives.MatchesSubmission(ExpectedContext)) return false;
 		std::vector<uint32> DirectIds;
-		const auto Sources = BuildMeshDrawCommandCullingPayloads(Prepared, Resolved);
-		if (GBufferCulling) Resolved.GetMeshDrawCommandPass(EMeshPipelinePass::GBuffer).InstanceCullingContext = std::move(GBufferCulling);
-		Resolved.GPUSceneBuffers.reset();
-		for (const auto& Primitive : Resolved.GPUScenePrimitives) if (Primitive.Buffers)
-		{
-			if (!Resolved.GPUSceneBuffers) Resolved.GPUSceneBuffers = Primitive.Buffers;
-			else if (Resolved.GPUSceneBuffers->SceneData != Primitive.Buffers->SceneData
-				|| Resolved.GPUSceneBuffers->InstanceIds != Primitive.Buffers->InstanceIds) return false;
-		}
+		const auto Sources = BuildMeshDrawCommandCullingPayloads(Prepared, Resolved, Culling && Culling->IsCullingEnabled());
+		if (Culling) Resolved.GetMeshDrawCommandPass(Culling->GetPass()).InstanceCullingContext = std::move(Culling);
 		for (const auto& Entry : Resolved.MeshDrawCommandPasses)
 		{
 			if (!Entry || Entry->VisibleMeshDrawCommands.empty()) continue;
@@ -426,16 +415,13 @@ namespace Durin::RendererPrivate
 					&& Primitive->CollectedBinding->Declaration && Draw.Command->Geometry.ElementCount != 0
 					&& std::isfinite(Draw.TranslucentSortDepth) && Draw.Command->PipelineKey.Material == Draw.Command->Material.PlanningPassIdentity
 					&& Draw.Command->SortKey.Pipeline[0] == static_cast<uint32>(Item.BasePass) && Draw.Command->Pass == Item.BasePass);
-				if (!Source.SceneData) continue;
-				Item.NumInstances = Source.SceneData->RangeInstanceCount;
-				if (const auto& Owner = Source.SceneData->Buffers; Owner
-					&& std::ranges::find(Target.SceneDataOwners, Owner) == Target.SceneDataOwners.end()) Target.SceneDataOwners.push_back(Owner);
+				if (Source.SceneData) Item.NumInstances = Source.SceneData->RangeInstanceCount;
 			}
 			std::erase_if(Visible, [](const auto& Item) { return !Item.Command; });
 			if (Target.InstanceCullingContext)
-				Target.InstanceCullingContext->SetupDrawCommands(Visible, Sources, Admission, bAllowDynamicInstancing);
-			else if (bAllowDynamicInstancing)
-				GroupMeshDrawCommands(Visible, Sources, Pass, true, nullptr);
+				Target.InstanceCullingContext->SetupDrawCommands(Visible, Sources, Context, Admission, bAllowDynamicInstancing);
+			else if (bAllowDynamicInstancing && Context)
+				GroupMeshDrawCommands(Visible, Sources, Pass, true, nullptr, InstanceCount);
 			for (uint32 Index = 0; Index < Visible.size(); ++Index)
 			{
 				auto& Item = Visible[Index];
@@ -443,8 +429,8 @@ namespace Durin::RendererPrivate
 				if (Item.InstanceIdStream == FInstanceCullingDrawParams::Visible) continue;
 				const auto Group = std::span(Sources).subspan(Item.SourceDrawIndex, Item.NumSourceDraws);
 				const auto& Source = Group.front();
-				if (!Source.SceneData || !Source.SceneData->Buffers) continue;
-				auto& Data = Resolved.GPUScenePrimitives[Source.Draw->PrimitiveIndex];
+				if (!Source.SceneData) continue;
+				auto& Data = Resolved.GPUScenePrimitives.Records[Source.Draw->PrimitiveIndex];
 				const bool bSharedOffset = Item.NumSourceDraws == 1 && Source.Draw->Command->Geometry.InstanceCount <= 1;
 				if (bSharedOffset && Data.InstanceIdOffset != INDEX_NONE_U32)
 				{
@@ -476,19 +462,8 @@ namespace Durin::RendererPrivate
 			Target.bFinalized = true;
 		}
 		if (DirectIds.empty()) return true;
-		if (DirectIds.size() > UINT32_MAX / sizeof(uint32) || !Resolved.GPUSceneDynamicContext) return false;
-		Resolved.DirectInstanceIds = Resolved.GPUSceneDynamicContext->UploadInstanceIds(Commands, DirectIds, Graph);
-		if (!Resolved.DirectInstanceIds) return false;
-		for (const auto& Target : Resolved.MeshDrawCommandPasses)
-		{
-			if (!Target) continue;
-			for (auto& Item : Target->VisibleMeshDrawCommands)
-				if (Item.InstanceIdStream == FInstanceCullingDrawParams::Direct)
-				{
-					Target->InstanceIdBuffer = Resolved.DirectInstanceIds;
-					Item.InstanceBuffer = Target->InstanceIdBuffer;
-				}
-		}
-		return true;
+		if (DirectIds.size() > UINT32_MAX / sizeof(uint32) || !Context) return false;
+		Resolved.DirectInstanceIds = Context->UploadInstanceIds(Graph, DirectIds);
+		return Resolved.DirectInstanceIds != nullptr;
 	}
 }

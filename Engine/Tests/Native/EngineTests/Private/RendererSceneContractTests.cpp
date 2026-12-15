@@ -3760,7 +3760,7 @@ namespace Durin
 			FRDGBuilder Graph;
 			Graph.BeginCapture();
 			auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
-			auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Submission.GetSceneUniforms(), CullingResources);
+			auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, Submission.GetSceneUniforms(), CullingResources);
 			ASSERT_TRUE(Submission.Render(Graph, Commands, InstanceCullingManager));
 			ASSERT_EQ(Prepared.SceneResult, ERenderViewResult::Success);
 			EXPECT_FALSE(Graph.HasCompiledPlan());

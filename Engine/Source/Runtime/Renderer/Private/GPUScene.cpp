@@ -1,5 +1,4 @@
 #include "GPUScene.h"
-#include "RHITransition.h"
 #include "Rendering/InstancedStaticMeshRenderData.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "SceneInfo.h"
@@ -32,16 +31,6 @@ namespace Durin
 			}
 		};
 	}
-
-	struct FGPUSceneInstanceIdBuffer::FUploadLifetime
-	{
-		std::shared_ptr<FGPUSceneInstanceIdBuffer> Upload;
-		const FRDGBuilder& Graph;
-		~FUploadLifetime()
-		{
-			if (Upload->UploadGraph == &Graph) Upload->UploadGraph = nullptr;
-		}
-	};
 
 	struct FGPUScene::FState
 	{
@@ -81,10 +70,9 @@ namespace Durin
 			uint8 DirtyState = 0;
 			std::vector<uint32> InstanceIds;
 		};
-		struct FRetiredRange
+		struct FFreeRange
 		{
 			uint32 Offset = 0, Count = 0;
-			FRHIGPUSyncPointRef Completion;
 		};
 		std::vector<FEntry> Entries;
 		std::vector<FPrimitiveSceneShaderData> Primitives;
@@ -92,15 +80,12 @@ namespace Durin
 		std::vector<FPrimitiveCustomData> Payload;
 		FDirtyRecords PrimitiveDirty, InstanceDirty, PayloadDirty;
 		std::vector<FGPUScenePrimitiveHandle> PrimitivesToUpdate;
-		std::vector<FRetiredRange> FreePrimitives, FreeInstances;
+		std::vector<FFreeRange> FreePrimitives, FreeInstances;
 		FBufferRHIRef PrimitiveBuffer, InstanceBuffer, PayloadBuffer;
 		uint32 CommittedNumPrimitives = 0, CommittedNumInstances = 0;
-		FRHIGPUSyncPointRef LastUse;
 		std::weak_ptr<FGPUSceneUpdate> Pending;
 		uint64 Revision = 0, ResourceGeneration = 1;
 		std::unordered_map<uint64, FGPUSceneDynamicAllocation> DynamicAllocations;
-		std::vector<FGPUSceneDynamicAllocation> PendingDynamicReleases;
-		std::vector<std::shared_ptr<FGPUSceneInstanceIdBuffer>> InstanceIdBuffers;
         FGPUSceneStatistics Statistics;
 
 		auto RequireNoPendingUpdate() const -> void
@@ -108,21 +93,19 @@ namespace Durin
 			const auto Active = Pending.lock();
 			requiref(!Active || Active->bCompleted, "GPUScene mutation must follow graph completion or abandonment.");
 		}
-		static auto TakeRange(std::vector<FRetiredRange>& Free, uint32 Count) -> std::optional<uint32>
+		static auto TakeRange(std::vector<FFreeRange>& Free, uint32 Count) -> std::optional<uint32>
 		{
-			// Only completed ranges can coalesce; never lose an in-flight prerequisite.
-			for (auto& Range : Free) if (Range.Completion.IsComplete()) Range.Completion = {};
-			std::ranges::sort(Free, {}, &FRetiredRange::Offset);
+			std::ranges::sort(Free, {}, &FFreeRange::Offset);
 			for (size_t Index = 1; Index < Free.size();)
 			{
 				auto& Previous = Free[Index - 1];
 				const auto& Current = Free[Index];
-				if (!Previous.Completion && !Current.Completion && Previous.Offset + Previous.Count == Current.Offset)
+				if (Previous.Offset + Previous.Count == Current.Offset)
 				{ Previous.Count += Current.Count; Free.erase(Free.begin() + Index); }
 				else ++Index;
 			}
 			for (auto It = Free.begin(); It != Free.end(); ++It)
-				if (It->Count >= Count && (!It->Completion || It->Completion.IsComplete()))
+				if (It->Count >= Count)
 				{
 					const uint32 Result = It->Offset;
 					It->Offset += Count; It->Count -= Count;
@@ -136,23 +119,18 @@ namespace Durin
 			if (std::ranges::equal(std::as_bytes(std::span(&Values[Index], 1)), std::as_bytes(std::span(&Value, 1)))) return;
 			Values[Index] = Value; Dirty.Mark(Index);
 		}
-		auto RetireDynamic(const FGPUSceneDynamicAllocation& Allocation) -> void
+		auto FreeDynamic(const FGPUSceneDynamicAllocation& Allocation) -> void
 		{
 			const auto Found = DynamicAllocations.find(Allocation.Id); require(Found != DynamicAllocations.end());
 			const auto Range = Found->second;
-			FreePrimitives.push_back({Range.PrimitiveOffset, Range.Count, LastUse});
-			FreeInstances.push_back({Range.InstanceOffset, Range.Count, LastUse});
+			FreePrimitives.push_back({Range.PrimitiveOffset, Range.Count});
+			FreeInstances.push_back({Range.InstanceOffset, Range.Count});
 			DynamicAllocations.erase(Found);
 		}
-		auto DrainDynamicReleases() -> void
-		{
-			for (const auto& Range : PendingDynamicReleases) RetireDynamic(Range);
-			PendingDynamicReleases.clear();
-		}
-		auto RetireInstances(FPrimitiveSceneInfo& Info) -> void
+		auto FreeInstanceRange(FPrimitiveSceneInfo& Info) -> void
 		{
 			if (Info.NumInstanceSceneDataEntries == 0) return;
-			FreeInstances.push_back({Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries, LastUse});
+			FreeInstances.push_back({Info.InstanceSceneDataOffset, Info.NumInstanceSceneDataEntries});
 			for (uint32 Index = Info.InstanceSceneDataOffset; Index < Info.InstanceSceneDataOffset + Info.NumInstanceSceneDataEntries; ++Index)
 			{
 				Store(Instances, InstanceDirty, Index, FInstanceSceneShaderData{});
@@ -185,7 +163,7 @@ namespace Durin
 			for (const auto& Item : Sorted) SourceIds.push_back(Item.Id.Id);
 			if (Count != Info.NumInstanceSceneDataEntries)
 			{
-				RetireInstances(Info);
+				FreeInstanceRange(Info);
 				if (Count != 0)
 				{
 					const uint32 Offset = TakeRange(FreeInstances, Count).value_or(static_cast<uint32>(Instances.size()));
@@ -225,7 +203,7 @@ namespace Durin
 
 	auto FGPUScene::AllocateDynamicPrimitiveRange(uint32 Count) -> FGPUSceneDynamicAllocation
 	{
-		CheckRenderingThread(); State->RequireNoPendingUpdate(); State->DrainDynamicReleases();
+		CheckRenderingThread(); State->RequireNoPendingUpdate();
 		if (Count == 0) return {};
 		FGPUSceneDynamicAllocation Result;
 		static std::atomic<uint64> NextAllocation{1};
@@ -270,11 +248,9 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		if (Allocation.Id == 0) return;
-		const auto Pending = State->Pending.lock();
-		if (Pending && !Pending->bCompleted) State->PendingDynamicReleases.push_back(Allocation);
-		else { State->DrainDynamicReleases(); State->RetireDynamic(Allocation); }
-		// A release never mutates packed data captured by an in-flight upload.
-		// Completion/abandonment resolves its retirement prerequisite before reuse.
+		// Only the allocator changes here. Pending uploads own their bytes, and
+		// RequireNoPendingUpdate gates every allocation that could reuse them.
+		State->FreeDynamic(Allocation);
 	}
 
 	auto FPrimitiveSceneInfoRef::Resolve() const -> FPrimitiveSceneInfo*
@@ -335,9 +311,9 @@ namespace Durin
 		if (!Handle.PersistentPrimitiveIndex.IsValid()) return;
 		auto& Entry = State->Entries[Handle.PersistentPrimitiveIndex.Index];
 		require(Entry.Info == &Info && Entry.Generation == Handle.Generation);
-		State->RetireInstances(Info);
+		State->FreeInstanceRange(Info);
 		FState::Store(State->Primitives, State->PrimitiveDirty, Handle.PersistentPrimitiveIndex.Index, FPrimitiveSceneShaderData{});
-		State->FreePrimitives.push_back({Handle.PersistentPrimitiveIndex.Index, 1, State->LastUse});
+		State->FreePrimitives.push_back({Handle.PersistentPrimitiveIndex.Index, 1});
 		Entry.Info = nullptr; Entry.DirtyState = 0;
 		Entry.InstanceIds.clear();
 		Info.GPUSceneHandle = {};
@@ -348,7 +324,7 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		if (State->PrimitivesToUpdate.empty()) return;
-		State->RequireNoPendingUpdate(); State->DrainDynamicReleases();
+		State->RequireNoPendingUpdate();
 		for (size_t Index = 0; Index < State->PrimitivesToUpdate.size(); ++Index)
 		{
 			const auto Handle = State->PrimitivesToUpdate[Index];
@@ -362,29 +338,6 @@ namespace Durin
 	}
 	auto FGPUScene::Update(FRDGBuilder& Graph) -> FGPUSceneUpdateResult
 	{
-		return RecordUpdate(Graph, false);
-	}
-
-	auto FGPUScene::PrepareDrawBuffers(FRDGBuilder& Graph, std::array<FBufferRHIRef, 3>& Buffers,
-		std::optional<FGPUSceneUpdateResult>& OwnedUpdate) -> bool
-	{
-		if (const auto Pending = State->Pending.lock(); Pending && !Pending->bCompleted)
-		{
-			require(Pending->Graph == &Graph && Pending->ResourceGeneration == State->ResourceGeneration);
-			Buffers = {Pending->Primitive, Pending->Instance, Pending->Payload};
-		}
-		else if (IsDirty())
-		{
-			OwnedUpdate = RecordUpdate(Graph, true);
-			const auto& Update = *OwnedUpdate->Update;
-			Buffers = {Update.Primitive, Update.Instance, Update.Payload};
-		}
-		else Buffers = GetResourceBuffers();
-		return Buffers[0] && Buffers[1] && Buffers[2];
-	}
-
-	auto FGPUScene::RecordUpdate(FRDGBuilder& Graph, bool bForDraw) -> FGPUSceneUpdateResult
-	{
 		State->RequireNoPendingUpdate();
 		if (const auto Previous = State->Pending.lock())
 			requiref(Previous->Graph != &Graph, "GPUScene update requires a fresh graph");
@@ -392,35 +345,43 @@ namespace Durin
 		if (!IsInitialized()) InitResource(FRHICommandListImmediate::Get());
 
 		auto Transaction = std::make_shared<FGPUSceneUpdate>();
+		// Resolve the entire candidate set before recording writes to any reused buffer.
+		constexpr auto PrimitiveName = "GPUScene.PrimitiveSceneData";
+		constexpr auto InstanceName = "GPUScene.InstanceSceneData";
+		constexpr auto PayloadName = "GPUScene.InstancePayloadData";
+		auto Prepare = []<typename T>(const std::vector<T>& Values, const FBufferRHIRef& Existing, const char* Name) -> FBufferRHIRef
+		{
+			const auto RequiredCount = std::max<size_t>(1, Values.size());
+			if (Existing && Existing->GetSize() / sizeof(T) >= RequiredCount) return Existing;
+			uint64 Capacity = 1;
+			while (Capacity < RequiredCount) Capacity *= 2;
+			require(Capacity * sizeof(T) <= UINT32_MAX);
+			const auto Flags = EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy;
+			return GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(),
+				FRHIBufferCreateDesc::Create(Name, static_cast<uint32>(Capacity * sizeof(T)), 16, Flags));
+		};
+		Transaction->Primitive = Prepare(State->Primitives, State->PrimitiveBuffer, PrimitiveName);
+		if (!Transaction->Primitive) return {};
+		Transaction->Instance = Prepare(State->Instances, State->InstanceBuffer, InstanceName);
+		if (!Transaction->Instance) return {};
+		Transaction->Payload = Prepare(State->Payload, State->PayloadBuffer, PayloadName);
+		if (!Transaction->Payload) return {};
+
 		Transaction->Graph = &Graph;
 		Transaction->ResourceGeneration = State->ResourceGeneration;
 		Graph.AllocObject<FGPUSceneUpdateLifetime>(Transaction);
 		State->Pending = Transaction;
 		FGPUSceneUpdateResult Result;
 		Result.Update = Transaction; Result.Revision = State->Revision;
-		constexpr auto ReadAccess = ERHIAccess::GraphicsShaderRead;
 		auto Upload = [&]<typename T>(const std::vector<T>& Values, FState::FDirtyRecords& Dirty,
-			const FBufferRHIRef& Existing, FBufferRHIRef& Destination, const char* Name) -> FRDGBufferSRVRef
+			const FBufferRHIRef& Existing, const FBufferRHIRef& Destination, const char* Name) -> FRDGBufferSRVRef
 		{
-			const uint32 RequiredCount = std::max(1u, static_cast<uint32>(Values.size()));
-			const bool Rebuild = !Existing || Existing->GetSize() / sizeof(T) < RequiredCount;
-			FRDGBufferRef Buffer = nullptr;
-			uint32 Bytes;
+			constexpr auto ReadAccess = ERHIAccess::GraphicsShaderRead;
+			const bool Rebuild = Destination != Existing;
+			const auto Buffer = Graph.RegisterExternalBuffer(Destination, Name, Rebuild ? ERHIAccess::None : ReadAccess, ReadAccess);
+			const uint32 Bytes = Destination->GetSize();
 			if (Rebuild)
 			{
-				uint64 Capacity = 1;
-				while (Capacity < RequiredCount) Capacity *= 2;
-				require(Capacity * sizeof(T) <= UINT32_MAX);
-				Bytes = static_cast<uint32>(Capacity * sizeof(T));
-				const auto Flags = EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy;
-				if (bForDraw)
-				{
-					// Mesh commands need a native range during setup. Only this graph may use the candidate before completion.
-					Destination = GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(), FRHIBufferCreateDesc::Create(Name, Bytes, 16, Flags));
-					if (!Destination) return {};
-					Buffer = Graph.RegisterExternalBuffer(Destination, Name, ERHIAccess::None, ReadAccess);
-				}
-				else Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, 16, Flags)}, Name, ReadAccess);
 				FByteBuffer Initial(Bytes);
 				const auto Source = std::as_bytes(std::span(Values));
 				std::ranges::copy(Source, Initial.begin());
@@ -429,9 +390,6 @@ namespace Durin
 			}
 			else
 			{
-				if (bForDraw) Destination = Existing;
-				Bytes = Existing->GetSize();
-				Buffer = Graph.RegisterExternalBuffer(Existing, Name, ReadAccess, ReadAccess);
 				std::ranges::sort(Dirty.Indices);
 				for (size_t Cursor = 0; Cursor < Dirty.Indices.size();)
 				{
@@ -443,12 +401,11 @@ namespace Durin
 					Result.UploadBytes += Data.size(); ++Result.UploadRanges;
 				}
 			}
-			if (!bForDraw) Graph.QueueBufferExtraction(Buffer, &Destination, ReadAccess);
 			return Graph.CreateSRV(Buffer, 0, Bytes);
 		};
-		Result.Parameters.GPUScenePrimitiveSceneData = Upload(State->Primitives, State->PrimitiveDirty, State->PrimitiveBuffer, Transaction->Primitive, "GPUScene.PrimitiveSceneData");
-		Result.Parameters.GPUSceneInstanceSceneData = Upload(State->Instances, State->InstanceDirty, State->InstanceBuffer, Transaction->Instance, "GPUScene.InstanceSceneData");
-		Result.Parameters.GPUSceneInstancePayloadData = Upload(State->Payload, State->PayloadDirty, State->PayloadBuffer, Transaction->Payload, "GPUScene.InstancePayloadData");
+		Result.Parameters.GPUScenePrimitiveSceneData = Upload(State->Primitives, State->PrimitiveDirty, State->PrimitiveBuffer, Transaction->Primitive, PrimitiveName);
+		Result.Parameters.GPUSceneInstanceSceneData = Upload(State->Instances, State->InstanceDirty, State->InstanceBuffer, Transaction->Instance, InstanceName);
+		Result.Parameters.GPUSceneInstancePayloadData = Upload(State->Payload, State->PayloadDirty, State->PayloadBuffer, Transaction->Payload, PayloadName);
 		Result.Parameters.GPUSceneNumAllocatedPrimitives = static_cast<uint32>(State->Primitives.size());
 		Result.Parameters.GPUSceneNumAllocatedInstances = static_cast<uint32>(State->Instances.size());
 		Transaction->bRebuilt = Result.BufferRebuilds != 0;
@@ -475,7 +432,8 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		const auto& Pending = Result.Update;
-		require(Pending && State->Pending.lock() == Pending && !Pending->bCompleted && Pending->Graph == &Graph);
+		if (!Pending) return false;
+		require(State->Pending.lock() == Pending && !Pending->bCompleted && Pending->Graph == &Graph);
 		Pending->bCompleted = true;
 		if (Graph.GetState() != ERDGBuilderState::Recorded || Pending->ResourceGeneration != State->ResourceGeneration)
 		{
@@ -492,7 +450,6 @@ namespace Durin
         State->Statistics.UploadBytes += Result.UploadBytes;
         State->Statistics.UploadRanges += Result.UploadRanges;
         State->Statistics.BufferRebuilds += Result.BufferRebuilds;
-		State->LastUse = Graph.GetGPUCompletion();
 		return true;
 	}
 
@@ -503,113 +460,27 @@ namespace Durin
         Result.MirrorCapacityBytes = State->Primitives.capacity() * sizeof(FPrimitiveSceneShaderData)
             + State->Instances.capacity() * sizeof(FInstanceSceneShaderData) + State->Payload.capacity() * sizeof(FPrimitiveCustomData);
         for (const auto& Buffer : GetResourceBuffers()) if (Buffer) Result.CapacityBytes += Buffer->GetSize();
-        for (const auto& Entry : State->InstanceIdBuffers) Result.InstanceIdCapacityBytes += Entry->Buffer->GetSize();
 		Result.UpdateQueueCapacityBytes = State->PrimitivesToUpdate.capacity() * sizeof(FGPUScenePrimitiveHandle);
 		for (const auto* Dirty : {&State->PrimitiveDirty, &State->InstanceDirty, &State->PayloadDirty})
 			Result.UpdateQueueCapacityBytes += Dirty->Indices.capacity() * sizeof(uint32) + (Dirty->Membership.capacity() + 7) / 8;
         return Result;
     }
 
-	auto FGPUScene::UploadInstanceIds(FRHICommandListImmediate& Commands, std::span<const uint32> Ids, FRDGBuilder* Graph)
-		-> std::shared_ptr<FGPUSceneInstanceIdBuffer>
+	auto FGPUScene::RecordInstanceIdUpload(uint32 Bytes) -> void
 	{
-		CheckRenderingThread();
-		if (Ids.empty() || Ids.size() > UINT32_MAX / sizeof(uint32)) return {};
-		if (!IsInitialized()) InitResource(Commands);
-		std::erase_if(State->InstanceIdBuffers, [](const auto& Entry) { return Entry->bPendingUpload && Entry.use_count() == 1; });
-		const auto Hash = FXxHash64::HashBuffer(std::as_bytes(Ids));
-		for (const auto& Entry : State->InstanceIdBuffers)
-			if ((!Entry->bPendingUpload || (Graph && HasPendingInstanceIdUpload(*Graph, *Entry))) && Entry->Hash == Hash && std::ranges::equal(Entry->Ids, Ids))
-			{ ++State->Statistics.InstanceIdBufferReuses; return Entry; }
-
-		const uint64 RequiredBytes = Ids.size_bytes();
-		std::shared_ptr<FGPUSceneInstanceIdBuffer> Allocation;
-		for (const auto& Entry : State->InstanceIdBuffers)
-			if (Entry.use_count() == 1 && Entry->LastUse.IsComplete() && Entry->Buffer->GetSize() >= RequiredBytes
-				&& (!Allocation || Entry->Buffer->GetSize() < Allocation->Buffer->GetSize())) Allocation = Entry;
-		const bool bReusedStorage = bool(Allocation);
-		if (!Allocation)
-		{
-			uint64 Capacity = 256;
-			while (Capacity < RequiredBytes) Capacity *= 2;
-			if (Capacity > UINT32_MAX) Capacity = RequiredBytes;
-			Allocation = std::make_shared<FGPUSceneInstanceIdBuffer>();
-			Allocation->Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("GPUScene.InstanceIds",
-				static_cast<uint32>(Capacity), sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy));
-			if (!Allocation->Buffer) return {};
-			++State->Statistics.InstanceIdBufferCreates;
-			// Bound scene-owned native capacity. Outstanding/failed leases are never
-			// overwritten or evicted to make room for an unrelated upload.
-			constexpr uint64 MaximumRetainedBytes = 4ull * 1024 * 1024;
-			uint64 RetainedBytes = 0;
-			size_t RetainedCount = State->InstanceIdBuffers.size();
-			for (const auto& Entry : State->InstanceIdBuffers) RetainedBytes += Entry->Buffer->GetSize();
-			std::erase_if(State->InstanceIdBuffers, [&](const auto& Entry) {
-				if (RetainedCount < 32 && RetainedBytes + Capacity <= MaximumRetainedBytes) return false;
-				if (Entry.use_count() != 1 || !Entry->LastUse.IsComplete()) return false;
-				RetainedBytes -= Entry->Buffer->GetSize();
-				--RetainedCount;
-				return true;
-			});
-			if (State->InstanceIdBuffers.size() < 32 && RetainedBytes + Capacity <= MaximumRetainedBytes)
-				State->InstanceIdBuffers.push_back(Allocation);
-		}
-		else ++State->Statistics.InstanceIdBufferReuses;
-		Allocation->LastUse = {};
-		Allocation->Hash = Hash;
-		Allocation->Ids.assign(Ids.begin(), Ids.end());
-		const auto Buffer = Allocation->Buffer;
-		if (Graph)
-		{
-			Graph->AllocObject<FGPUSceneInstanceIdBuffer::FUploadLifetime>(Allocation, *Graph);
-			Allocation->bPendingUpload = true;
-			Allocation->UploadGraph = Graph;
-			const auto Handle = Graph->RegisterExternalBuffer(Buffer, std::format("GPUScene.InstanceIds.{}", reinterpret_cast<uintptr_t>(Buffer.GetReference())),
-				bReusedStorage ? ERHIAccess::GraphicsShaderRead : ERHIAccess::None, ERHIAccess::GraphicsShaderRead);
-			Graph->QueueBufferUpload(Handle, 0, std::as_bytes(Ids));
-			return Allocation;
-		}
-		const std::array Before{FRHIBufferTransition::Whole(Buffer,
-			bReusedStorage ? ERHIAccess::GraphicsShaderRead : ERHIAccess::None, ERHIAccess::TransferWrite)};
-		Commands.TransitionBuffers(Before);
-		Commands.WriteBuffer(Buffer, 0, std::as_bytes(Ids));
-		const std::array After{FRHIBufferTransition::Whole(Buffer, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)};
-		Commands.TransitionBuffers(After);
-		State->Statistics.InstanceIdUploadBytes += RequiredBytes;
-		return Allocation;
-	}
-
-	auto FGPUScene::HasPendingInstanceIdUpload(const FRDGBuilder& Graph, const FGPUSceneInstanceIdBuffer& Upload) -> bool
-	{
-		return Upload.UploadGraph == &Graph;
-	}
-
-	auto FGPUScene::FinishInstanceIdUpload(const FRDGBuilder& Graph, const std::shared_ptr<FGPUSceneInstanceIdBuffer>& Upload) -> void
-	{
-		if (HasPendingInstanceIdUpload(Graph, *Upload))
-		{
-			Upload->UploadGraph = nullptr;
-			if (Graph.GetState() == ERDGBuilderState::Recorded)
-			{
-				State->Statistics.InstanceIdUploadBytes += Upload->Ids.size() * sizeof(uint32);
-				Upload->bPendingUpload = false;
-			}
-			else std::erase(State->InstanceIdBuffers, Upload);
-		}
+		++State->Statistics.InstanceIdBufferCreates;
+		State->Statistics.InstanceIdUploadBytes += Bytes;
 	}
 
 	auto FGPUScene::ReleaseRHI() -> void
 	{
 		CheckRenderingThread();
-		State->InstanceIdBuffers.clear();
 		State->PrimitiveBuffer = {}; State->InstanceBuffer = {}; State->PayloadBuffer = {};
 		State->CommittedNumPrimitives = 0; State->CommittedNumInstances = 0;
-		State->LastUse = {}; ++State->ResourceGeneration;
+		++State->ResourceGeneration;
 		State->PrimitiveDirty.MarkAll();
 		State->InstanceDirty.MarkAll();
 		State->PayloadDirty.MarkAll();
-		for (auto& Range : State->FreePrimitives) Range.Completion = {};
-		for (auto& Range : State->FreeInstances) Range.Completion = {};
 	}
 	auto FGPUScene::GetPrimitiveSceneData() const -> std::span<const FPrimitiveSceneShaderData> { return State->Primitives; }
 	auto FGPUScene::GetInstanceSceneData() const -> std::span<const FInstanceSceneShaderData> { return State->Instances; }
@@ -620,11 +491,6 @@ namespace Durin
 	{
 		return !State->PrimitiveBuffer || !State->PrimitivesToUpdate.empty()
 			|| State->PrimitiveDirty.IsDirty() || State->InstanceDirty.IsDirty() || State->PayloadDirty.IsDirty();
-	}
-	auto FGPUScene::RegisterGraphUse(const FRDGBuilder& Graph) -> void
-	{
-		CheckRenderingThread();
-		if (Graph.GetGPUCompletion()) State->LastUse = Graph.GetGPUCompletion();
 	}
 	auto FGPUScene::FindInstanceId(FPersistentPrimitiveIndex Primitive, FPrimitiveInstanceId StableInstanceId) const -> std::optional<uint32>
 	{

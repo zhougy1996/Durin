@@ -60,28 +60,10 @@ namespace Durin
         uint64 CapacityBytes = 0;
         uint64 MirrorCapacityBytes = 0;
         uint64 InstanceIdBufferCreates = 0;
-        uint64 InstanceIdBufferReuses = 0;
         uint64 InstanceIdUploadBytes = 0;
-        uint64 InstanceIdCapacityBytes = 0;
         uint64 CPUPrimitiveUpdateVisits = 0;
         uint64 UpdateQueueCapacityBytes = 0;
     };
-
-	// A counted immutable upload lease. Matching contents may be shared while GPU
-	// reads are pending; overwriting storage requires released leases and completion.
-	struct FGPUSceneInstanceIdBuffer
-	{
-		FBufferRHIRef Buffer;
-	private:
-		friend class FGPUScene;
-		friend class FGPUSceneDynamicContext;
-		struct FUploadLifetime;
-		std::vector<uint32> Ids;
-		FXxHash64 Hash;
-		bool bPendingUpload = false;
-		const FRDGBuilder* UploadGraph = nullptr;
-		FRHIGPUSyncPointRef LastUse;
-	};
 
 	struct FGPUSceneDynamicAllocation
 	{
@@ -97,6 +79,7 @@ namespace Durin
 		uint64 UploadBytes = 0;
 		uint32 UploadRanges = 0;
 		uint32 BufferRebuilds = 0;
+		auto IsValid() const -> bool { return Update != nullptr; }
 	private:
 		friend class FGPUScene;
 		std::shared_ptr<FGPUSceneUpdate> Update;
@@ -118,9 +101,8 @@ namespace Durin
 		RENDERER_API auto RemovePrimitive(FPrimitiveSceneInfo& Info) -> void;
 		RENDERER_API auto AddPrimitiveToUpdate(FPersistentPrimitiveIndex PrimitiveIndex, EGPUSceneDirtyState Dirty = EGPUSceneDirtyState::All) -> bool;
 		auto UpdateCPUData() -> void;
+		// Allocation failure returns an empty result without scheduling any writes.
 		RENDERER_API auto Update(FRDGBuilder& GraphBuilder) -> FGPUSceneUpdateResult;
-		auto PrepareDrawBuffers(FRDGBuilder& Graph, std::array<FBufferRHIRef, 3>& Buffers,
-			std::optional<FGPUSceneUpdateResult>& OwnedUpdate) -> bool;
 		RENDERER_API auto GetShaderParameters(FRDGBuilder& GraphBuilder) const -> FGPUSceneResourceParameters;
 		// Must be called after this exact graph executes; failed/unexecuted graphs
 		// never acknowledge dirty data. Dropping a result also leaves it pending.
@@ -135,13 +117,9 @@ namespace Durin
 		RENDERER_API auto GetResourceBuffers() const -> std::array<FBufferRHIRef, 3>;
 		RENDERER_API auto FindInstanceId(FPersistentPrimitiveIndex Primitive, FPrimitiveInstanceId StableInstanceId) const -> std::optional<uint32>;
 		RENDERER_API auto IsDirty() const -> bool;
-		RENDERER_API auto RegisterGraphUse(const FRDGBuilder& Graph) -> void;
-		RENDERER_API auto UploadInstanceIds(FRHICommandListImmediate& Commands, std::span<const uint32> Ids, FRDGBuilder* Graph = nullptr)
-			-> std::shared_ptr<FGPUSceneInstanceIdBuffer>;
-		auto FinishInstanceIdUpload(const FRDGBuilder& Graph, const std::shared_ptr<FGPUSceneInstanceIdBuffer>& Upload) -> void;
-		static auto HasPendingInstanceIdUpload(const FRDGBuilder& Graph, const FGPUSceneInstanceIdBuffer& Upload) -> bool;
 	private:
-		auto RecordUpdate(FRDGBuilder& Graph, bool bForDraw) -> FGPUSceneUpdateResult;
+		friend class FGPUSceneDynamicContext;
+		auto RecordInstanceIdUpload(uint32 Bytes) -> void;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

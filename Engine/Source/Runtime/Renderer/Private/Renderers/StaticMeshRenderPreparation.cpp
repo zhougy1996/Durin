@@ -450,9 +450,6 @@ namespace Durin
 			for (auto& Captured : Primitive.Batches)
 			{
 				const auto& Batch = Captured.GetBatch();
-				if (Batch.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData)
-					Captured.DynamicPrimitiveData = std::make_shared<FGPUSceneDynamicPrimitiveData>(FGPUSceneDynamicPrimitiveData{
-						Batch.LocalToWorld, Batch.WorldBounds, Batch.CustomPrimitiveData, Batch.CustomInstanceData});
 				if (Batch.StaticInputs && SharedCache && SharedCache->Commands)
 					Captured.StaticFacts = SharedCache->Commands->CaptureStaticFacts(
 						Batch.StaticInputs, Mode == ERenderPreparationMode::ShadowDepth);
@@ -842,7 +839,7 @@ namespace Durin
 				const uint32 PrimitiveIndex = static_cast<uint32>(Result.Primitives.size() - (bReusePrimitive ? 1 : 0));
 				if (!bReusePrimitive)
 				{
-					Result.Primitives.push_back({.DynamicPrimitiveData = Captured.DynamicPrimitiveData, .CustomPrimitiveData = Batch.CustomPrimitiveData,
+					Result.Primitives.push_back({.CustomPrimitiveData = Batch.CustomPrimitiveData,
 						.CustomInstanceData = Batch.CustomInstanceData,
 						.PrimitiveId = Primitive.Id,
 						.BatchId = Batch.BatchId,
@@ -980,16 +977,11 @@ namespace Durin
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer,
 		FInstanceCullingDrawParams Parameters) const -> FInstanceCullingDrawParams
 	{
-		if (!GPUSceneBuffers) return Parameters;
+		if (!GPUScenePrimitives.Context) return Parameters;
 		require(SceneUniformBuffer.operator->());
 		Parameters.Scene = SceneUniformBuffer;
-		if (const auto& Buffer = DirectInstanceIds ? DirectInstanceIds : GPUSceneBuffers->InstanceIds)
-		{
-			const auto Range = GPUSceneBuffers->DynamicContext ? GPUSceneBuffers->DynamicContext->GetInstanceIdsParameter(Graph, Buffer)
-				: RegisterGPUSceneBuffer(Graph, Buffer);
-			if (Range.Buffer)
-				Parameters.InstanceIds[Parameters.Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Range.Buffer, Range.Offset, Range.Size)});
-		}
+		if (const auto Buffer = DirectInstanceIds)
+			Parameters.InstanceIds[Parameters.Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Buffer, 0, Buffer->Desc.Size)});
 		return Parameters;
 	}
 	static auto ResolvePersistentInstances(FGPUScene& Scene, const FPreparedStaticMeshPrimitive& Primitive,
@@ -1023,9 +1015,30 @@ namespace Durin
 		return true;
 	}
 
-	auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, const std::shared_ptr<FGPUSceneDynamicContext>& Context,
-		bool bNativeDraw)
-		-> std::vector<FGPUScenePrimitiveData>
+	auto FGPUScenePrimitiveCollector::Commit(FGPUSceneDynamicContext& Context, std::span<FGPUScenePrimitiveData> Results) const -> bool
+	{
+		if (Indices.empty()) return true;
+		auto& Scene = Context.GetGPUScene();
+		const auto Range = Scene.AllocateDynamicPrimitiveRange(static_cast<uint32>(Indices.size()));
+		for (uint32 Offset = 0; Offset < Range.Count; ++Offset)
+		{
+			const auto Index = Indices[Offset];
+			const auto& Primitive = Prepared.Primitives[Index];
+			if (!Scene.WriteDynamicPrimitive(Range, Offset, Primitive.LocalToWorld, Primitive.WorldBounds,
+				Primitive.CustomPrimitiveData, Primitive.CustomInstanceData))
+			{
+				Scene.ReleaseDynamicPrimitiveRange(Range);
+				return false;
+			}
+			Results[Index].InstanceId = Range.InstanceOffset + Offset;
+		}
+		Context.Allocations.push_back(Range);
+		return true;
+	}
+
+	auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& Context,
+		std::vector<uint32>* DirectIds)
+		-> FGPUScenePrimitiveCollection
 	{
 		std::vector<uint32> Counts(Prepared.Primitives.size());
 		for (uint32 Index = 0; Index < Prepared.GetNumSections(); ++Index)
@@ -1037,25 +1050,23 @@ namespace Durin
 				Counts[Draw.PrimitiveIndex] = std::max({Counts[Draw.PrimitiveIndex], 1u, Draw.Command->Geometry.InstanceCount});
 		}
 
-		std::vector<FGPUScenePrimitiveData> Results(Prepared.Primitives.size());
-		FGPUScenePrimitiveCollector Dynamic;
+		FGPUScenePrimitiveCollection Results;
+		Results.Records.resize(Prepared.Primitives.size());
+		FGPUScenePrimitiveCollector Dynamic(Prepared);
 		for (uint32 Index = 0; Index < Prepared.Primitives.size(); ++Index)
 		{
 			if (!Counts[Index]) continue;
 			const auto& Primitive = Prepared.Primitives[Index];
-			if (Context->IsUsingPersistentGPUScene() && Primitive.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo)
+			if (Context.IsUsingPersistentGPUScene() && Primitive.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo)
 			{
-				if (!ResolvePersistentInstances(Context->GetGPUScene(), Primitive, Results[Index])) return {};
+				if (!ResolvePersistentInstances(Context.GetGPUScene(), Primitive, Results.Records[Index])) return {};
 			}
 			else
 			{
-				auto Record = Primitive.DynamicPrimitiveData;
-				if (!Record) Record = std::make_shared<FGPUSceneDynamicPrimitiveData>(FGPUSceneDynamicPrimitiveData{
-					Primitive.LocalToWorld, Primitive.WorldBounds, Primitive.CustomPrimitiveData, Primitive.CustomInstanceData});
-				Dynamic.Add(Index, std::move(Record));
+				Dynamic.Add(Index);
 			}
 		}
-		if (!Context->CommitPrimitives(Results, Counts, Dynamic, bNativeDraw)) return {};
+		if (!Context.CommitPrimitives(Results, Counts, Dynamic, DirectIds)) return {};
 		return Results;
 	}
 

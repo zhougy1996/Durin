@@ -6,6 +6,7 @@
 #include "RHIResources.h"
 
 #include "Renderers/DirectionalShadowView.h"
+#include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/ShadowMapLayout.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewPreparationMath.h"
@@ -55,6 +56,7 @@ namespace Durin
 	struct FResolvedDirectionalShadow
 	{
 		FDirectionalShadowTarget Target;
+		std::array<FInstanceCullingDrawParams, DirectionalShadowCascadeCount> InstanceCulling;
 		auto IsEnabled() const -> bool { return Target.Depth != nullptr; }
 		std::array<FResolvedStaticMeshView,
 			DirectionalShadowCascadeCount> StaticMeshes;

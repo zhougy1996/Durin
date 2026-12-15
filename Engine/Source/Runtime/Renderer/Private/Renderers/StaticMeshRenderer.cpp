@@ -350,14 +350,14 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::RecordShadow(FRHICommandList& CommandList,
-		FResolvedStaticMeshView& ResolvedView, const FInstanceCullingDrawParams* PassParameters) -> void
+		FResolvedStaticMeshView& ResolvedView, const FInstanceCullingDrawParams& PassParameters) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RecordShadow");
 		check(CommandList.IsInsideRenderPass());
 		FMeshDrawCommandStateCache BindingGroup;
 		auto& Observations = ResolvedView.Observations;
 		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass(EMeshPipelinePass::ShadowDepth);
-		const auto Result = Pass.Draw(CommandList, {.PassParameters = PassParameters}, &BindingGroup);
+		const auto Result = Pass.Draw(CommandList, GetMeshDrawCommandOverrideArgs(PassParameters), &BindingGroup);
 		Observations.AttemptedDraws += Result.Attempted;
 		Observations.SuccessfulDraws += Result.Successful;
 		Observations.RejectedDraws += Result.Rejected;
@@ -631,8 +631,11 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
-		const FSceneView& View, const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved) -> FCommandPreparationResult
+		const FSceneView& View, const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
+		const FGPUSceneDynamicContext& ExpectedContext) -> FCommandPreparationResult
 	{
+		if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()
+			|| !Resolved.GPUScenePrimitives.MatchesSubmission(ExpectedContext)) return {EUniformPreparation::Failed, false};
 		TraceMeshView(&Resolved, "bind");
 		const auto Uniforms = PrepareUniforms_RenderThread(Commands, Scene, View, Prepared, Resolved);
 		return {Uniforms, Uniforms != EUniformPreparation::Failed
@@ -805,16 +808,12 @@ namespace Durin
 		const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool
 	{
 		check(IsInRenderingThread());
-		if (!ResolvedView.GPUSceneDynamicContext || ResolvedView.GPUScenePrimitives.size() != PreparedView.Primitives.size()) return false;
-		for (const auto& Primitive : ResolvedView.GPUScenePrimitives)
-			if (const auto& Buffers = Primitive.Buffers; Buffers
-				&& Buffers->DynamicContext != ResolvedView.GPUSceneDynamicContext) return false;
 		ResolvedView.MeshDrawCommandPasses = {};
 		if (ResolvedView.SelectedShadowCommands)
 			ResolvedView.GetMeshDrawCommandPass(EMeshPipelinePass::ShadowDepth)
 				.ReserveCachedCommands(ResolvedView.SelectedShadowCommands);
 
-		ResolvedView.DirectInstanceIds = {};
+		ResolvedView.DirectInstanceIds = nullptr;
 		struct FDynamicPass
 		{
 			explicit FDynamicPass(FParallelMeshDrawCommandPass& Pass)
@@ -837,7 +836,7 @@ namespace Durin
 				return Dynamic->Processor->BuildMeshDrawCommands(MakeMeshPassProcessorBatch(Input, Factory), Input);
 			}
 			MeshPass.AddCachedMeshDrawCommand(*Cached,
-				PassType == EMeshPipelinePass::ShadowDepth ? Draw.RasterBias : std::nullopt, INDEX_NONE_U32, Draw.ResolvedIndex, Input.NativeScene);
+				PassType == EMeshPipelinePass::ShadowDepth ? Draw.RasterBias : std::nullopt, INDEX_NONE_U32, Draw.ResolvedIndex);
 			return {};
 		};
 

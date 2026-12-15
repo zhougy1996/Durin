@@ -142,7 +142,8 @@ namespace Durin
 					Math::TranslationMatrix(FVector3(1e12 + Id, 0.0, 0.0)), false);
 			};
 			std::array<FRHIGPUBufferReadback, 3> BufferReadbacks;
-			auto Run = [&](bool ExpectUpload, bool Recover = false, bool Reject = false, bool CancelReadbacks = false) {
+			auto Run = [&](bool ExpectUpload, bool Recover = false, bool Reject = false, bool CancelReadbacks = false,
+				FGPUSceneDynamicAllocation* Recycle = nullptr) {
 				EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate& Commands) {
 					FRendererResourceCoordinator Coordinator;
 					FRendererRDGAllocator Allocator(Coordinator);
@@ -191,10 +192,36 @@ namespace Durin
                         Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
                         for (auto& Readback : BufferReadbacks) Readback.Cancel();
                     }
-					const std::array Expected{
+					auto& GPU = *Scene->GPUScene;
+					std::array Expected{
 						std::as_bytes(Scene->GPUScene->GetPrimitiveSceneData()),
 						std::as_bytes(Scene->GPUScene->GetInstanceSceneData()),
 						std::as_bytes(Scene->GPUScene->GetInstancePayloadData())};
+					// Queue a second graph over the same storage before waiting for the first readback.
+					std::array<FByteBuffer, 3> Snapshot;
+					if (Recycle)
+					{
+						for (size_t Index = 0; Index < Expected.size(); ++Index)
+						{
+							Snapshot[Index].assign(Expected[Index].begin(), Expected[Index].end());
+							Expected[Index] = Snapshot[Index];
+						}
+						const auto Previous = *Recycle;
+						const auto Storage = GPU.GetResourceBuffers();
+						GPU.ReleaseDynamicPrimitiveRange(Previous);
+						*Recycle = GPU.AllocateDynamicPrimitiveRange(Previous.Count);
+						ASSERT_EQ(Recycle->PrimitiveOffset, Previous.PrimitiveOffset);
+						ASSERT_EQ(Recycle->InstanceOffset, Previous.InstanceOffset);
+						ASSERT_TRUE(GPU.WriteDynamicPrimitive(*Recycle, 0, Math::TranslationMatrix(FVector3(79.0, 0.0, 0.0)),
+							RenderData.LocalBounds, {}, {}));
+						FRDGBuilder Overwrite;
+						auto Patch = GPU.Update(Overwrite);
+						ASSERT_GT(Patch.UploadBytes, 0u);
+						ASSERT_EQ(Patch.BufferRebuilds, 0u);
+						Overwrite.Execute(Commands, &Allocator);
+						ASSERT_TRUE(GPU.CompleteUpdate(Overwrite, Patch));
+						EXPECT_EQ(GPU.GetResourceBuffers(), Storage);
+					}
 					std::array<FByteBuffer, 3> Pixels;
 					for (uint32 Index = 0; Index < Readback.size(); ++Index)
 					{
@@ -243,7 +270,7 @@ namespace Durin
                         Math::TranslationMatrix(FVector3(1e12 + 13.0 + Index, 0.0, 0.0)), RenderData.LocalBounds, PrimitiveData, InstanceData));
                 }
             });
-            FlushRenderingCommands(); Run(true); Run(false);
+            FlushRenderingCommands(); Run(true, false, false, false, &Dynamic); Run(false);
             EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate&) { Scene->GPUScene->ReleaseDynamicPrimitiveRange(Dynamic); });
             FlushRenderingCommands(); Run(false);
             Add(4); Run(true); Run(false);

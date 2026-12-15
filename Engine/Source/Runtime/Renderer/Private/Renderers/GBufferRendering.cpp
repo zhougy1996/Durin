@@ -28,7 +28,6 @@ namespace Durin
 			FSceneRenderTelemetry& Telemetry,
 			FStaticMeshRenderer& StaticMeshRenderer,
 			bool bHasModelData,
-			const FSceneViewRenderOptions& Options,
 			uint32 Width,
 			uint32 Height,
 			FRHIParallelRenderPassRef CompletePass,
@@ -113,7 +112,7 @@ namespace Durin
 		auto Record = [&StaticMeshes = Inputs.StaticMeshes,
 				&Resolved = Inputs.Resolved,
 				&Telemetry = Inputs.Telemetry,
-				&View = Inputs.View, &Options,
+				&View = Inputs.View,
 				Width, Height](
 				FRHICommandListImmediate& Commands,
 				const FGBufferPassParameters& PassParameters, FRHIParallelRenderPassRef CompletePass) {
@@ -121,7 +120,7 @@ namespace Durin
 				RecordGBuffer_RenderThread(
 					Commands, View, Resolved, Telemetry,
 					StaticMeshes, PassParameters.RenderTargets[4].Texture != nullptr,
-					Options, Width, Height, std::move(CompletePass), OverrideArgs);
+					Width, Height, std::move(CompletePass), OverrideArgs);
 			};
 		const bool bSplit = RendererPrivate::FMeshDrawRecordingPolicy{}.GetTaskCount(
 			static_cast<uint32>(MeshPass.GetMeshDrawCommands().size())) >= 2;
@@ -156,7 +155,6 @@ namespace Durin
 			FSceneRenderTelemetry& Telemetry,
 			FStaticMeshRenderer& StaticMeshRenderer,
 			bool bHasModelData,
-			const FSceneViewRenderOptions& Options,
 			uint32 Width,
 			uint32 Height,
 			FRHIParallelRenderPassRef CompletePass,
@@ -174,12 +172,9 @@ namespace Durin
 				RenderView, std::move(CompletePass),
 				OverrideArgs
 			);
-			if (Options.bEnableGPUCulling)
-			{
-				const auto& Submissions = ResolvedSceneResources.Receiver.StaticMeshes.Observations;
-				Telemetry.View.GBuffer.GPUCullingIndirectDraws += Submissions.GBufferIndirectSubmissions;
-				Telemetry.View.GBuffer.GPUCullingDirectDraws += Submissions.GBufferLocalDirectSubmissions;
-			}
+			const auto& Submissions = ResolvedSceneResources.Receiver.StaticMeshes.Observations;
+			Telemetry.View.GBuffer.GPUCullingIndirectDraws += Submissions.GBufferIndirectSubmissions;
+			Telemetry.View.GBuffer.GPUCullingDirectDraws += Submissions.GBufferLocalDirectSubmissions;
 			GBufferTiming.Commit();
 			++Telemetry.View.GBuffer.GBufferEnabledViews;
 			Telemetry.View.GBuffer.GBufferAttachmentBytes =
