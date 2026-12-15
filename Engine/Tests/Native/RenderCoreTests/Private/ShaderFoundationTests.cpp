@@ -1331,7 +1331,7 @@ namespace Durin
 				EXPECT_EQ(Parameter.Size, 16u);
 			}
 		}
-		EXPECT_EQ(Commands.GetNumRecordedCommands(), 0u);
+		EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), 0u);
 		EXPECT_FALSE(PrepareShaderParametersImpl(Shader, ParametersMetadata, Bindings, &Parameters));
 	}
 

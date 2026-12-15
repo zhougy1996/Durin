@@ -16,6 +16,7 @@
 #include "RDG/RDGDiagnostics.h"
 #include "RHI.h"
 #include "RHIContext.h"
+#include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "IRendererModule.h"
 #include "Rendering/MonaRHIRenderer.h"
@@ -48,7 +49,7 @@ namespace Durin
 			uint32 PolicyRequests = 0;
 		};
 
-		class FViewportTestRHI final : public FDynamicRHI, public IRHICommandContext
+		class FViewportTestRHI final : public FDynamicRHI, public IRHICommandContext, public IRHICommandSubmission
 		{
 		public:
 			auto Init(const FRHIInitializationContext&) -> void override {}
@@ -56,7 +57,8 @@ namespace Durin
 			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
 			auto RHIEndFrame() -> void override {}
 			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
-			auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {}
+			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
+			auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {}
 			auto RHIGetDefaultContext() -> IRHICommandContext* override { return this; }
 			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override { return {}; }
 			auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override
@@ -146,6 +148,7 @@ namespace Durin
 				}
 				GDynamicRHI = &RHI;
 				if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
+				FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::Graphics);
 				InitRenderingThread();
 				bRenderingStarted = true;
 			}
@@ -154,6 +157,9 @@ namespace Durin
 				if (!bRenderingStarted) return;
 				FlushRenderingCommands();
 				ShutdownRenderingThread();
+				auto& Commands = FRHICommandListImmediate::Get();
+				Commands.SwitchPipeline(ERHIPipeline::None);
+				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 				GDynamicRHI = nullptr;
 			}
 			FViewportTestRHI RHI;

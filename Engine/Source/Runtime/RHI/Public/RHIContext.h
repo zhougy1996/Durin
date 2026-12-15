@@ -30,6 +30,15 @@ namespace Durin
 		virtual ~IRHIPlatformCommandBatch() = default;
 	};
 
+	// Device-owned ordered consumer. Submit takes only the detached prefix it receives.
+	struct IRHICommandSubmission
+	{
+		virtual ~IRHICommandSubmission() = default;
+		// Deferred handoff preserves queue order without submitting to the GPU.
+		virtual auto Enqueue(std::unique_ptr<IRHIPlatformCommandBatch>) -> void { require(false); }
+		virtual auto Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void = 0;
+	};
+
 	// Commands shared by graphics and compute execution.
 	class IRHIComputeContext
 	{
@@ -106,18 +115,20 @@ namespace Durin
 	class IRHICommandContext : public IRHIComputeContext
 	{
 	public:
-		virtual auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch>) -> void { require(false); }
 		// Resolve a physical queue for an explicit submission. Single-context
 		// backends validate the requested queue in RHIBeginGPUSubmission.
 		virtual auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* { return this; }
 		virtual auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void = 0;
-		// Finalization and submission run on the replay owner. A null batch represents an empty prefix.
+		// Seal only this encoder, preserving the logical submission and other queue tails.
+		virtual auto RHIFinalizeLocalCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }
+		// Seal the complete pending prefix on the replay owner. A null batch represents no work.
 		virtual auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> = 0;
-		virtual auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void = 0;
-		auto RHISubmitCommands() -> void
+		virtual auto RHIGetCommandSubmission() -> IRHICommandSubmission& = 0;
+		auto RHISubmitCommands(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
 		{
-			if (auto Batch = RHIFinalizePendingCommands()) RHISubmitCommandLists(std::move(Batch));
+			if (Batch) RHIGetCommandSubmission().Submit(std::move(Batch));
 		}
+		auto RHISubmitCommands() -> void { RHISubmitCommands(RHIFinalizePendingCommands()); }
 		// Return the native prefix that must be submitted before the corresponding backend operation.
 		// An empty result requires no submission at that boundary.
 		virtual auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }

@@ -315,7 +315,7 @@ namespace Durin
 		}
 
 		// Captures backend payloads after RDG scratch storage and graph storage expire.
-		class FBarrierRecordingContext : public IRHICommandContext
+		class FBarrierRecordingContext : public IRHICommandContext, public IRHICommandSubmission
 		{
 		public:
 			std::vector<std::string> BarrierOperations;
@@ -328,7 +328,8 @@ namespace Durin
 			auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginFrame"; }
 			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
-			auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
+			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
+			auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHISubmitCommands"; }
 			auto RHIEndFrame() -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndFrame"; }
@@ -2454,7 +2455,7 @@ namespace Durin
 						.Type = ERHIBindingType::StorageBuffer, .bGraphResource = true}};
 				SetRDGShaderParametersImpl(Commands, Shader.GetReference(), "FInstanceFixture",
 					EShaderFrequency::Fragment, MakeTestShaderBindings(Bindings), Values.GetRDGParametersMetadata(), nullptr, &Values);
-				EXPECT_GT(Commands.GetNumRecordedCommands(), 0u);
+				EXPECT_GT(Commands.WaitAndGetNumRecordedCommands(), 0u);
 				++Calls;
 			});
 		Builder.Execute(GetCommandList());
@@ -3111,9 +3112,9 @@ namespace Durin
 			++AllocatorCalls;
 			EXPECT_EQ(Builder.GetState(), ERDGBuilderState::Recording);
 			const auto Before = Builder.Capture();
-			const auto CommandCount = GetCommandList().GetNumRecordedCommands();
+			const auto CommandCount = GetCommandList().WaitAndGetNumRecordedCommands();
 			EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "Building state");
-			EXPECT_EQ(GetCommandList().GetNumRecordedCommands(), CommandCount);
+			EXPECT_EQ(GetCommandList().WaitAndGetNumRecordedCommands(), CommandCount);
 			EXPECT_FALSE(Extraction);
 			EXPECT_EQ(Calls, 0);
 		};
@@ -3210,9 +3211,9 @@ namespace Durin
 		ASSERT_EQ(First.GetPasses()[0].Barriers.GetTextureTransitions().size(), 1u);
 		EXPECT_EQ(First.GetPasses()[0].Barriers.GetTextureTransitions()[0].ExpectedBefore, ERHIAccess::GraphicsShaderRead);
 		const auto Before = First.Capture();
-		const auto CommandCount = GetCommandList().GetNumRecordedCommands();
+		const auto CommandCount = GetCommandList().WaitAndGetNumRecordedCommands();
 		EXPECT_DEATH(First.Execute(GetCommandList()), "Building state");
-		EXPECT_EQ(GetCommandList().GetNumRecordedCommands(), CommandCount);
+		EXPECT_EQ(GetCommandList().WaitAndGetNumRecordedCommands(), CommandCount);
 		FRDGBuilder Second;
 		const auto SecondTexture = Second.RegisterExternalTexture(Texture, "External",
 			ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead);
@@ -6566,7 +6567,7 @@ namespace Durin
 			ERHIAccess::ComputeShaderRead);
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result) << Result.error();
-		EXPECT_EQ(Commands.GetNumRecordedCommands(), 0u);
+		EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), 0u);
 	}
 
 	TEST_F(FRDGTests, CanonicalizesEquivalentExternalIdentity)

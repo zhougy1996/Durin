@@ -2202,15 +2202,15 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		const auto Initial = RetainedInfo.GetPrimitiveUniformBuffer();
 		ASSERT_TRUE(Initial.Buffer);
 		EXPECT_EQ(static_cast<FRHIUniformBuffer*>(Initial.Buffer)->GetLifetimeUsage(), ERHIBufferLifetimeUsage::MultiFrame);
-		const auto BeforeMove = CommandList.GetNumRecordedCommands();
+		const auto BeforeMove = CommandList.WaitAndGetNumRecordedCommands();
 		FMatrix Moved(1.0);
 		Moved[3].x = 0.25;
 		RetainedInfo.SetTransform(Moved);
-		EXPECT_GT(CommandList.GetNumRecordedCommands(), BeforeMove);
-		const auto AfterMove = CommandList.GetNumRecordedCommands();
+		EXPECT_GT(CommandList.WaitAndGetNumRecordedCommands(), BeforeMove);
+		const auto AfterMove = CommandList.WaitAndGetNumRecordedCommands();
 		RetainedInfo.SetTransform(Moved);
 		EXPECT_EQ(RetainedInfo.GetPrimitiveUniformBuffer().Buffer, Initial.Buffer);
-		EXPECT_EQ(CommandList.GetNumRecordedCommands(), AfterMove);
+		EXPECT_EQ(CommandList.WaitAndGetNumRecordedCommands(), AfterMove);
 		FPrimitiveSceneInfo PublishedInfo(FPrimitiveComponentId(101), PublishedProxy, FMatrix(1.0));
 		const std::array<const FPrimitiveSceneInfo*, 1> PublishedInfos{&PublishedInfo};
 		const auto CapturedPublished = CollectStaticMeshView_RenderThread(CommandList, PublishedInfos, View, ERasterMode::Solid);
@@ -6566,7 +6566,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 			if (!DirectCollector) {
 				DirectCollector = RendererPrivate::FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, RendererPrivate::EMeshPipelinePass::Forward);
 			}
-			const auto Draws = Commands.GetNumRecordedDrawCommands();
+			const auto Draws = Commands.WaitAndGetNumRecordedDrawCommands();
 			const auto Result = DirectCollector->PreparePSOResources(DirectParams, Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation);
 			ASSERT_TRUE(Result.has_value());
 			ASSERT_NE(Result->Status, EPSOCollectorPreparation::Canceled);
@@ -6621,7 +6621,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
                 EXPECT_EQ(RejectedPipeline.Status, EShaderBuildStatus::Error);
                 EXPECT_EQ(Command.GetDrawKey(), PublishedPipeline.GetDrawKey()); // Failed preparation never replaces an immutable publication.
 				EXPECT_EQ(Rejected.BoundShaders.VertexShader, nullptr);
-				EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), Draws);
+				EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), Draws);
 				if (CommandReady && !BindingContextsValidated) {
 #if PSO_PRECACHING_VALIDATE
 					PSOPrecacheValidation::SetEnabled(true);
@@ -6792,7 +6792,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
                     EXPECT_EQ(PassB.GetMeshDrawCommands().back().PrimitiveIdBufferOffset, VisibleB.PrimitiveIdBufferOffset);
                     EXPECT_EQ(Original->DepthBias, *BindingDraw.RasterBias);
                     BindingDraw.ResolvedIndex = OriginalSourceIndex;
-					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), Draws);
+					EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), Draws);
 					// Submission consumes captured geometry, not the source view or description.
 					auto Detached = *DynamicB;
 					auto NonIndexedDescription = std::make_shared<FMeshDrawDescription>(*BindingDraw.Command);
@@ -6838,7 +6838,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 						EXPECT_TRUE(VisibleB.SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
 						EXPECT_TRUE(NonIndexedPass.GetMeshDrawCommands().front().SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
 						EXPECT_TRUE(VisibleA[0].SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
-						const auto BeforeRepeat = Cmd.GetNumRecordedCommands();
+						const auto BeforeRepeat = Cmd.WaitAndGetNumRecordedCommands();
 						const FMeshPassShaderBindings Equivalent(Pipeline.GetPass(), *DynamicA->CachedPipelineId, ShadowShaders);
 						ASSERT_EQ(Equivalent.GetPipelineId(), DynamicA->CachedPipelineId);
 						auto EquivalentDraw = *DynamicA;
@@ -6852,13 +6852,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 							std::array{Identity.VertexShader.GetReference(), Identity.FragmentShader.GetReference()}, [](const FRHIShader* Shader) {
 								return Shader && Shader->GetStaticSlotLayout().Slot != ERHIUniformBufferStaticSlot::Count;
 							});
-						EXPECT_EQ(Cmd.GetNumRecordedCommands(), BeforeRepeat + StaticSlotBatches + 1);
+						EXPECT_EQ(Cmd.WaitAndGetNumRecordedCommands(), BeforeRepeat + StaticSlotBatches + 1);
 						EXPECT_EQ(SubmitCache.PipelineId, DynamicA->CachedPipelineId);
 						EXPECT_EQ(Cmd.GetStaticUniformBuffer(ERHIUniformBufferStaticSlot::View).Uniform.GetReference(), ViewBuffer);
 					});
 					Graph.Execute(Commands, &UploadAllocator);
 					ASSERT_TRUE(SceneContext.RegisterGraphUse(Graph));
-					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), Draws + 4);
+					EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), Draws + 4);
 #if PSO_PRECACHING_VALIDATE
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Hit, 1u); // Four draws, one full PSO identity.
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Missed, 0u);

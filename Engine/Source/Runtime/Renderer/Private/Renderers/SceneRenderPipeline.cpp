@@ -265,7 +265,7 @@ namespace Durin
 		if (Family.StatisticsScope == EViewStatisticsScope::AllViews) Result.PerViewStatistics.resize(Views.size());
 		else if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.resize(1);
 		const bool bCountInvocation = Views.size() == 1 && !Result.PerViewStatistics.empty();
-		const uint64 DrawsBefore = bCountInvocation ? Commands.GetNumRecordedDrawCommands() : 0;
+		const uint64 DrawsBefore = bCountInvocation ? Commands.WaitAndGetNumRecordedDrawCommands() : 0;
 		struct FViewSubmissions
 		{
 			std::span<FViewInfo> ActiveViews;
@@ -312,7 +312,7 @@ namespace Durin
 		}
 		FinishViews(Result);
 		if (bCountInvocation && !Result.PerViewStatistics.empty())
-			Result.PerViewStatistics.front().Summary.DrawCalls = Commands.GetNumRecordedDrawCommands() - DrawsBefore;
+			Result.PerViewStatistics.front().Summary.DrawCalls = Commands.WaitAndGetNumRecordedDrawCommands() - DrawsBefore;
 		return Result;
 	}
 

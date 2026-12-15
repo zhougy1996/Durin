@@ -84,11 +84,10 @@ types always use the same typed command representation:
 
 - `FRHICommandListImmediate` is the executor-owned primary timeline. It adds
   flush, frame, synchronous-result, and regular-list insertion operations.
-- `FRHICommandList` is a movable finite recorder. `FinishRecording()` validates
-  and changes it from recording to finished without executing or submitting
-  anything. A finished list can be admitted exactly once. A caller may also
-  reserve its position with `QueueAsyncCommandList` and transfer the task
-  that publishes the finished list. The executor exclusively consumes that result.
+- `FRHICommandList` records a finite stream. A finished value can move into
+  the queue. For concurrent recording, `CreateRecording()` returns a stable
+  list owner and one move-only writer. Move the writer into the producer
+  and use `Writer.Get()` to record. Transfer the owner before or after finish.
 - `FRHISubCommandList` records graphics inside one specific parent render-pass
   invocation. It inherits pass placement, but no pipeline/binding state. It
   cannot begin or end a render pass, change pipeline domain, or be submitted as
@@ -121,8 +120,8 @@ Each child starts with zero draw offsets. A child of a native parent records out
 RDG even if created inside a graph callback. The rendering thread can service
 render-local tasks while joining recorders. For a complete mesh pass the set inserts the children in visible-range order,
 then joins recording and merges observations in that same order. Prepared
-scene data may be borrowed until the call returns. RHI inspects all published
-children before choosing native parallel translation. Actual recorded commands,
+scene data may be borrowed until the call returns. RHI uses the group recording result to decide
+whether the pass can translate in parallel. Actual recorded commands,
 including canonical shader bindings and cold pipeline validation, determine whether
 the whole pass qualifies. Serial replay and native child submission both consume
 the original child order. Inside an already open pass, the set joins all children
@@ -135,11 +134,29 @@ policy before tasks launch. Auto uses up to eight recorders, bounded by the
 scheduler's worker count, with UE's 64-command default target grain; parallel
 permits smaller ranges, while a singleton remains serial.
 
-`QueueCommandList` transfers a finished list to the executor and seals any
-earlier immediate segment first. `QueueAsyncCommandList` reserves the same
-position with a recording task. Each `FBatch` owns the whole list or the task
-that publishes it. The executor consumes the result after publication.
-`Submit` takes flags and dispatches the queued lists in order.
+For a pending child, call `AcquireWriter()` before launching the producer
+and transferring the child to the parent. The writer preserves the child's
+static interface. For either role, `FinishRecording()` validates scopes
+and publishes once as the producer's final access. Inline continuations
+can destroy the list immediately. Dropping an unfinished writer cancels
+recording. A required canceled stream fails before replay. An abandoned
+queued owner defers release through outstanding writers, including children
+attached after queueing. A standalone parent still drains its children.
+
+`QueueCommandList` seals the earlier immediate segment and transfers a
+finished value or a stable owner. Each `FBatch` owns its list at registration.
+`Submit` dispatches in queue order. Dispatch snapshots whether local counts
+are ready. Unpublished local commands and bytes are charged at retirement
+along with late child groups. Polling never reads a live writer's storage.
+An asynchronous child publishes counts, independent translation eligibility
+and a PSO gate before signaling its recording event. A late group reduces
+these results even if an earlier child has already been destroyed. The
+parent continuation waits for final counts. Restricted children still
+translate against their individual recording events.
+A stable root publishes its own recording, dispatch dependencies and
+producer completion separately. Ordered dispatch includes required PSOs.
+Producer waits also include late restricted children without delaying early
+translation of their ready siblings.
 
 Sealing moves the immediate recorder's command list into the batch. The next
 recording segment continues the logical state, including open scopes,
@@ -151,9 +168,11 @@ the other thread's mutable recorder.
 pending ordered prefix and returns the shared CPU completion event. It requests neither a
 completion wait nor native GPU submission. This dispatch consumes zero frame slots. Inline executors replay on the caller. `IsRHIThreadEnabled()`
 queries the owning executor mode without collecting statistics.
-`CanDispatchToRHIThread()` checks for open render passes, diagnostic/timing
-scopes, buffer locks, and GPU submissions before an opportunistic dispatch. Queueing a
-regular list alone does not dispatch it.
+`CanDispatchToRHIThread()` checks for open render passes, GPU timing
+queries, buffer locks and GPU submissions before an opportunistic dispatch.
+Diagnostic regions can span dispatch. Their nesting survives segmentation
+and enclosed ordinary lists stay serial. Queueing a regular list alone does
+not dispatch it.
 
 There is no bypass path. Normal rendering, immediate lists, and regular lists
 all record before executor replay.
@@ -166,11 +185,19 @@ command storage. Replay saves the next link before calling `ExecuteAndDestruct`.
 Each typed record destroys its payload before the next command executes.
 If execution throws, storage still owns the failing record and the unexecuted
 suffix. Discard destroys all remaining records without executing them.
-After each batch translates and publishes late counts, the executor releases
-its recording handle and linear blocks. This can happen before the next
-segment is ready. A lambda capture guarantees CPU replay lifetime only.
-A lambda that emits native work
-must arrange backend retention for every dependency of that work.
+
+Ordered dispatch moves each attached prefix, child and root into its own
+entry. Each translation consumes one owner. After exporting the encoder and
+native contexts, it destroys that list and its linear blocks before the next
+list or chain close. This includes sealed immediate segments. The reusable
+immediate recorder keeps its logical recording state. A detached child with
+an outstanding writer defers destruction through its recording event.
+
+On inline failure, unwinding destroys the current list. Unconsumed entries
+remain owned through cancellation and outstanding borrowers. A lambda
+capture guarantees CPU replay lifetime only. Native work must retain its
+own GPU dependencies. Queue byte charges track admission and late publication
+through ordered retirement independently of live block capacity.
 
 Before replay, `RHISetReplayStorageOwner` gives GPU contexts an opaque lease
 on a resource set. The translator populates it before each native use.
@@ -183,6 +210,14 @@ contributes one begin command and one end command in addition to the child
 commands. Inserting children inside an already open pass adds no pass commands.
 Each segment contributes its own command count to the chain budget. Submission
 statistics include attached segments and count late publications once.
+
+Only the recorder owner reads list counts. `TryGetNumRecordedCommands`
+covers the current storage and attached segments. `TryGetNumRecordedDrawCommands`
+counts non-empty graphics draws across immediate seals. Both return an empty
+optional while a contributing group is unpublished. The last recorder publishes
+counts before PSO readiness or replay is required. Exact scope deltas use
+`WaitAndGetNumRecordedCommands` or `WaitAndGetNumRecordedDrawCommands` only
+where recording can finish independently. Disabled draw counters skip both reads.
 
 Every touched backend payload retains its lease, including intermediate
 upload/readback submissions and work recorded without `SubmitToGPU`.
@@ -223,10 +258,10 @@ Timing result reads are nonblocking observations, not
 synchronous-result operations. See
 [RHI Diagnostics and Conformance](RHIDiagnosticsAndConformance.md).
 
-Regular recorder states are `Recording -> Finished -> Admitted`. Recording
-after finish, admission before finish, double admission, an unbalanced render
-pass, or an open buffer lock fails at the closest CPU boundary. Moving a list
-transfers its exact state and storage and leaves the source inert.
+Regular recorders follow `Recording -> Finished -> Admitted` or
+`Recording -> Canceled`. Queue ownership can transfer during recording.
+Admission for execution requires successful publication. Only value lists
+can move their storage. Published identities stay at a stable address.
 
 ## Submission And Completion
 
@@ -252,12 +287,23 @@ can outlive the executor. Close dispatched work through the executor before
 mixing in direct native work or draining the RHI thread. A raw queue flush
 covers only work already enqueued.
 
-A parent moves its recorded prefix into `AttachedCmdLists`, followed by the
-children in insertion order. Its continuation owns the flat sequence, including
-earlier segments from previous insertions. For a complete pass, the prefix ends
-with the begin command and the continuation starts with the end command.
-An existing pass keeps its caller's begin and end commands. The continuation
-resumes the prefix's graphics encoder and GPU submission scope.
+Each insertion appends the parent prefix and children to the root's flat
+`AttachedCmdLists` sequence in recording order. The following segment owns
+one `FRHIAttachedPass` through `Resume`. The prefix borrows that record through
+`Suspend`. A segment can resume one split and suspend another, even when both
+use the same immutable pass description.
+
+After successful replay the prefix saves its submission, pipeline constraint,
+active pipeline and borrowed interface in the split record. Serial children
+use that graphics interface as their override. The continuation restores
+the encoder and reattaches its replay lease without selecting a queue again.
+Only an immediate segment that leaves no split open exports its state back
+to the executor. Independent native contexts belong to the translation chain.
+
+For a complete pass the prefix ends with begin. The continuation starts
+with end and consumes the ordered native results once. Inside an already
+open pass the caller retains begin and end. Neither path reads a translated
+prefix to resume. The prefix can be destroyed before the first child runs.
 
 Closing a threaded submission reserves its FIFO position alongside native queue work.
 The executor enqueues ranges on a submission-local `DispatchPipe` outside the
@@ -300,9 +346,21 @@ remaining owner-only commands. This orders worker access independently of
 GPU completion and the submission's CPU fence. Parent begin has a separate
 dependency scoped to the children of that pass.
 
-Dispatch uses the recorded pipeline
-scope and `RHISupportsParallelRenderPasses` for child eligibility. It never
-reads an active encoder, live attachment state or the outcome of earlier replay.
+Recording classifies each stream as empty, buffer copies, a single raster
+pass, a render-pass child or serial work. Serial is final for that stream.
+Direct and prepared bindings use the same compatibility check while their
+parameters are available. Immediate segments and split parents stay serial.
+
+Ordered dispatch resolves parallel translation once per ordinary list or
+child group. Both paths require a backend, at least two scheduler workers
+and no forced serial override. A complete pass needs at least two eligible
+children and `RHISupportsParallelRenderPasses`. Restricted groups guarantee
+eligibility during recording. Other groups wait for published results.
+Children inserted into an open pass replay serially. The parent's submission
+scope restricts ordinary primaries only. Jobs group adjacent entries by
+child role and the resolved parallel flag. Translation consumes this flag
+without consulting backend capabilities or inspecting a live recorder.
+
 The parent begins the native pass before child translation. The continuation
 that ends the pass depends on all child close tasks. A pending child recording
 leaves the current chain open and gates translation of its siblings. Both main and local
@@ -316,8 +374,8 @@ Serial and independent chains share `FTranslateState::TranslateSlice` and
 `CloseChain`. Each independent chain owns a worker `TranslatePipe`. Serial
 slices use `SingleTranslatePipe` on the RHI thread when parallel translation
 is enabled and `SubmitPipe` otherwise. Closing a serial run preserves nested
-dependencies before the next handoff. The default encoder observes earlier
-primary handoffs before resuming serial replay. Serial children borrow the
+dependencies before the next handoff. Serial replay resumes only
+after earlier primary handoffs. Serial children borrow the
 parent encoder. Independent chains detach their resource lease once at
 close, before native finalization.
 
@@ -326,7 +384,7 @@ primary and extends the current work item at the first incomplete translation
 with `ExtendTask`. The cursor resumes at that chain. Child collection waits
 for the last child publication and uses the same cursor to collect all
 results before the parent continuation. Ordered retirement accounts for
-late recordings and releases the lists.
+late recordings from saved totals and releases range metadata.
 GPU submission remains a separate operation controlled by the submission flags.
 
 A worker translates a contiguous slice of ready lists and closes the chain
@@ -351,11 +409,12 @@ replay. Publication and required validation still precede use.
 In threaded mode the RHI thread can service independent named work while the
 next chain is pending. A later chain may finish early but cannot overtake it.
 The next serial range and final submit wait for the full ordered handoff.
-The executor retains the admitted lists and worker storage through ordered retirement
-under one completion event. Inline execution follows the same order and waits
+The completion event covers ordered retirement. An open chain can reuse its
+context after all lists translated so far have been destroyed.
+Inline execution follows the same order and waits
 on the calling thread. A worker dispatch alone does not imply overlapping replay.
 
-The immediate recorder captures open diagnostic and submission scopes when
+The immediate recorder captures diagnostic, timing and submission scopes when
 queueing a finite list, including asynchronous recordings. Dispatch queries
 `FDynamicRHI::RHISupportsParallelTranslate` as a backend capability. The recorder
 identifies mutable external targets while retaining the pass resources. Dispatch
@@ -397,7 +456,7 @@ The translation probe can force serial execution or observe entry to each
 ordinary list by its index in the wave. Install and clear the probe only with replay drained.
 
 Each command list executes its own nodes through `FRHICommandListBase::Execute`.
-Worker jobs reference the admitted list until the join. Serial and parallel
+Each job releases the list after translating it. Serial and parallel
 render-pass children execute on their own lists with inherited pass placement.
 Each ordinary finite list starts with no active pipeline. A translation chain moves
 its cached contexts into the list and takes them back after replay. Activation
@@ -419,9 +478,18 @@ device contexts keep their descriptor caches and pending readbacks across
 list boundaries. Serial list completion does not finalize either context.
 A chain with acquired contexts calls `RHIFinalizeContexts` once. It returns
 one batch per nonempty pipeline, or a render-pass child for a parallel pass.
-The owner enqueues primary results in job order through
-`RHIEnqueuePrimaryTranslation`. Queue handoffs can seal earlier prefixes
-during replay. Enqueue adds work to the coordinator without GPU submission.
+The replay owner resolves `IRHICommandSubmission` from the bound submission
+context once at the first nonempty primary result of a run. It calls
+`RHIFinalizeLocalCommands` to seal only that encoder's preceding work,
+including waits. This leaves the logical submission open. `Enqueue` transfers
+the local batch followed by each job's Graphics and AsyncCompute batches.
+The same submission owner survives gaps in the ready prefix. Empty runs
+leave the encoder untouched. Children join the parent pass separately.
+
+`RHIFinalizePendingCommands` seals a complete pending prefix. Viewport and
+frame boundaries can prepare specialized prefixes. `Submit` takes exclusive
+ownership of the detached batch and cannot drain later work. Empty batches
+skip submission. Context overrides provide their own backend owner.
 The immediate stream retains its pipeline selection. The executor schedules
 ordinary lists and handles explicit submits. During replay Vulkan may also
 submit pending native work to make a readback available or reclaim upload
@@ -551,8 +619,11 @@ completion tokens rather than deriving safety from that frame number.
 
 Immediate flush behavior is explicit:
 
-- `WaitForOutstandingTasksOnly` waits for dispatched recording prerequisites
-  without sealing the current recorder or closing the submission.
+- `WaitForOutstandingTasksOnly` waits for dispatched recorders, including
+  attached children of late lists, and their dispatch prerequisites such as
+  required PSOs. Restricted siblings can still translate individually.
+  The wait excludes queued but undispatched lists, leaves the current
+  recorder and submission open, and does not require replay or GPU completion.
 - `ImmediateFlush(DispatchToRHIThread)` includes `SubmitToGPU` and closes
   the submission without a caller wait. Direct `DispatchToRHIThread()` keeps
   it open.
@@ -723,8 +794,8 @@ Ordinary end-of-frame dispatch is not a GPU-idle boundary. `SubmitToGPU`,
 relative to recorded commands without adding a device-wide wait.
 
 Vulkan assigns a queue token when building the ordered native submit info
-and publishes Submitted only after successful submission. CPU replay completion can release command-list storage,
-but backend resource leases, submitted payloads, command buffers, fences, native dependencies, transfer
+and publishes Submitted only after successful submission. Backend resource
+leases, submitted payloads, command buffers, fences, native dependencies, transfer
 ranges, uniform pages, and descriptor pools remain retained until their exact
 token completes. See [Vulkan memory and GPU completion](VulkanMemoryAndGPUCompletion.md).
 

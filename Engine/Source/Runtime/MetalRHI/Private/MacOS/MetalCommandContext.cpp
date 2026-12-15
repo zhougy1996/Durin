@@ -143,45 +143,7 @@ namespace Durin
 				if (Pending.empty()) return {};
 				return std::make_unique<FMetalPlatformCommandBatch>(State, std::move(Pending));
 			}
-			auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override
-			{
-				CheckRHIExecutionThread();
-				DURIN_PROFILE_CPU_ZONE_NAMED("Metal.SubmitCommands");
-				if (!Batch) return;
-				const FMetalAutoreleasePool Pool;
-				auto& Sealed = static_cast<FMetalPlatformCommandBatch&>(*Batch);
-				require(Sealed.State == State);
-				std::vector<FRHIGPUSyncPointRef> Signals;
-				Signals.reserve(Sealed.Submissions.size());
-				for (const auto& Submission : Sealed.Submissions)
-					Signals.push_back(Submission.Producer);
-				{
-					std::lock_guard Lock(State->Mutex);
-					for (const auto& Signal : Signals)
-						require(State->Timeline->AssignTimelineValue(Signal));
-					requiref(State->Timeline->CanSubmitBatch(Signals),
-						"Metal queue submissions must form an ordered pending prefix.");
-					for (auto& Submission : Sealed.Submissions)
-					{
-						auto SharedState = State;
-						auto Producer = Submission.Producer;
-						auto Owners = std::make_shared<FMetalSubmissionOwners>(
-							std::move(static_cast<FMetalSubmissionOwners&>(Submission)));
-						Submission.Command->addCompletedHandler(MTL::HandlerFunction(
-							[SharedState, Producer, Owners](MTL::CommandBuffer* Completed) {
-							CompleteMetalSubmission(*SharedState, Producer, *Owners, Completed->status());
-						}));
-						++State->PendingCallbacks;
-						{
-							DURIN_PROFILE_CPU_ZONE_NAMED("Metal.CommandBuffer.Commit");
-							Submission.Command->commit();
-						}
-						requiref(State->Timeline->MarkSubmitted(Producer),
-							"Metal queue lost an accepted GPU reservation.");
-					}
-				}
-				Sealed.Submissions.clear();
-			}
+			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *State; }
 			auto RHIFinalizeForPresent(FRHIViewport*) -> std::unique_ptr<IRHIPlatformCommandBatch> override
 			{ return RHIFinalizePendingCommands(); }
 			auto RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch> override
@@ -1505,6 +1467,46 @@ namespace Durin
 			std::vector<TRefCountPtr<FMetalGPUTimingQuery>> OpenTimingQueries;
 		};
 
+	}
+
+	auto FMetalSubmissionState::Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
+	{
+		CheckRHIExecutionThread();
+		DURIN_PROFILE_CPU_ZONE_NAMED("Metal.SubmitCommands");
+		if (!Batch) return;
+		const FMetalAutoreleasePool Pool;
+		auto& Sealed = static_cast<FMetalPlatformCommandBatch&>(*Batch);
+		require(Sealed.State.get() == this);
+		std::vector<FRHIGPUSyncPointRef> Signals;
+		Signals.reserve(Sealed.Submissions.size());
+		for (const auto& Submission : Sealed.Submissions)
+			Signals.push_back(Submission.Producer);
+		{
+			std::lock_guard Lock(Mutex);
+			for (const auto& Signal : Signals)
+				require(Timeline->AssignTimelineValue(Signal));
+			requiref(Timeline->CanSubmitBatch(Signals),
+				"Metal queue submissions must form an ordered pending prefix.");
+			for (auto& Submission : Sealed.Submissions)
+			{
+				auto SharedState = Sealed.State;
+				auto Producer = Submission.Producer;
+				auto Owners = std::make_shared<FMetalSubmissionOwners>(
+					std::move(static_cast<FMetalSubmissionOwners&>(Submission)));
+				Submission.Command->addCompletedHandler(MTL::HandlerFunction(
+					[SharedState, Producer, Owners](MTL::CommandBuffer* Completed) {
+					CompleteMetalSubmission(*SharedState, Producer, *Owners, Completed->status());
+				}));
+				++PendingCallbacks;
+				{
+					DURIN_PROFILE_CPU_ZONE_NAMED("Metal.CommandBuffer.Commit");
+					Submission.Command->commit();
+				}
+				requiref(Timeline->MarkSubmitted(Producer),
+					"Metal queue lost an accepted GPU reservation.");
+			}
+		}
+		Sealed.Submissions.clear();
 	}
 
 	auto CreateMetalCommandContext() -> std::unique_ptr<FMetalCommandContext>

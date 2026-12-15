@@ -56,7 +56,7 @@ namespace
         explicit FSceneBuffer(const FRHIBufferCreateDesc& Desc) : FRHIBuffer(Desc), Bytes(Desc.Size) {}
         FByteBuffer Bytes;
     };
-		class FGPUSceneRecordingContext : public IRHICommandContext
+		class FGPUSceneRecordingContext : public IRHICommandContext, public IRHICommandSubmission
 		{
 		public:
             std::vector<std::string> RasterOperations;
@@ -77,7 +77,8 @@ namespace
 			auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginFrame"; }
 			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
-			auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
+			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
+			auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
 			{} // The inline executor flushes the default context at submission boundaries.
 			auto RHIEndFrame() -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndFrame"; }
@@ -1170,7 +1171,7 @@ namespace
                 }
                 EXPECT_EQ(Result.Attempted, Attempted); EXPECT_EQ(Result.Successful, Successful);
                 EXPECT_EQ(Result.Rejected, Attempted - Successful); EXPECT_EQ(Result.NativeSubmissions, Native);
-                EXPECT_EQ(Parent.GetNumRecordedDrawCommands(), Native);
+                EXPECT_EQ(Parent.WaitAndGetNumRecordedDrawCommands(), Native);
                 EXPECT_EQ(Parent.IsInsideRenderPass(), !CompletePass);
                 if (!CompletePass) Parent.EndRenderPass();
                 Parent.FinishRecording();
@@ -1216,7 +1217,7 @@ namespace
         using namespace RendererPrivate;
         EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
             FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics); Parent.BeginRenderPass({}, "Prerequisites");
-            const auto Before = Parent.GetNumRecordedCommands();
+            const auto Before = Parent.WaitAndGetNumRecordedCommands();
             FParallelCommandListSet Set(FSceneView{}, Parent);
             bool bPrerequisiteRan = false, bVisited = false;
             Set.Prerequisites.push_back(Tasks::Launch("Test.DrawPrerequisite", [&] { bPrerequisiteRan = true; }));
@@ -1224,7 +1225,7 @@ namespace
                 EXPECT_TRUE(bPrerequisiteRan); bVisited = true; Child.FinishRecording();
             });
             EXPECT_TRUE(Set.Dispatch()); EXPECT_TRUE(bVisited);
-            EXPECT_GT(Parent.GetNumRecordedCommands(), Before);
+            EXPECT_GT(Parent.WaitAndGetNumRecordedCommands(), Before);
             Parent.EndRenderPass(); Parent.FinishRecording();
         });
         FlushRenderingCommands();
@@ -1235,13 +1236,13 @@ namespace
         using namespace RendererPrivate;
         EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
             FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics); Parent.BeginRenderPass({}, "FailedGroup");
-            const auto Before = Parent.GetNumRecordedCommands();
+            const auto Before = Parent.WaitAndGetNumRecordedCommands();
             FParallelCommandListSet Set(FSceneView{}, Parent);
             Set.NewParallelCommandList("Test.IncompleteRecording", [](FRHISubCommandList&) {});
             auto Sibling = Set.NewParallelCommandList("Test.DrawSuccess", [](FRHISubCommandList& Child) { Child.FinishRecording(); });
             EXPECT_FALSE(Set.Dispatch());
             EXPECT_TRUE(Sibling.IsCompleted());
-            EXPECT_EQ(Parent.GetNumRecordedCommands(), Before);
+            EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), Before);
             Parent.EndRenderPass(); Parent.FinishRecording();
         });
         FlushRenderingCommands();
@@ -1254,7 +1255,7 @@ namespace
             FRHICommandList Parent;
             Parent.SwitchPipeline(ERHIPipeline::Graphics);
             Parent.BeginRenderPass({}, "AbandonedGroup");
-            const auto Before = Parent.GetNumRecordedCommands();
+            const auto Before = Parent.WaitAndGetNumRecordedCommands();
             Tasks::FTask Recording;
             const auto Prepare = [&] {
                 FParallelCommandListSet Set(FSceneView{}, Parent);
@@ -1264,7 +1265,7 @@ namespace
             };
             EXPECT_THROW(Prepare(), std::runtime_error);
             EXPECT_TRUE(Recording.IsCompleted());
-            EXPECT_EQ(Parent.GetNumRecordedCommands(), Before);
+            EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), Before);
             Parent.EndRenderPass();
             Parent.FinishRecording();
         });

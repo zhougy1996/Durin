@@ -353,7 +353,7 @@ namespace Durin::VulkanRHI
 			const auto Producer = Submit(Compute, {}, TestPools.GetAllocationOwner(), Timing.GetReference());
 			// A graphics frame can pace independently while compute still owns resources.
 			auto& FrameContext = *static_cast<IRHICommandContext*>(Device.GetImmediateContext());
-			FrameContext.RHISubmitCommandLists(FrameContext.RHIFinalizeForEndFrame());
+			FrameContext.RHISubmitCommands(FrameContext.RHIFinalizeForEndFrame());
 			FrameContext.RHIEndFrame();
 			Device.GetCurrentFrame().Prepare();
 			Result.bFramePacingIndependent = Producer.GetState() == ERHIGPUSubmissionState::Submitted;

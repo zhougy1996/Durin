@@ -1217,7 +1217,16 @@ namespace Durin
 				std::atomic<uint32> Primaries = 0;
 				FRHIRenderPassTranslationProbe Probe;
 				Probe.OnPrimary = [&](size_t) { ++Primaries; };
-				RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				Probe.MaxCommandsPerTranslate = -1;
+				auto Snapshot = [&] {
+					VulkanRHI::FVulkanCompletionTestStats Stats;
+					RHICmdList.GetExecutor().ExecuteSynchronousOperation(false, [&] {
+						Stats = VulkanRHI::GetVulkanCompletionTestStats();
+					});
+					return Stats;
+				};
+				RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+				const auto Before = Snapshot();
 				SetRenderPassTranslationProbe(&Probe);
 				for (uint64 Offset : {32u, 48u})
 				{
@@ -1229,8 +1238,15 @@ namespace Durin
 				}
 				RHICmdList.TransitionBuffers(std::array{FRHIBufferTransition{
 					SecondBuffer, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
-				RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 				SetRenderPassTranslationProbe(nullptr);
+				const auto Deferred = Snapshot();
+				EXPECT_EQ(Deferred.LastSubmittedToken, Before.LastSubmittedToken);
+				RHICmdList.GetExecutor().SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
+				const auto Submitted = Snapshot();
+				// Serial prefix, two worker payloads and serial tail share one native fence.
+				EXPECT_EQ(Submitted.LastSubmittedToken, Deferred.LastSubmittedToken + 4);
+				EXPECT_EQ(Submitted.PendingSubmissionCount, Deferred.PendingSubmissionCount + 1);
 				EXPECT_EQ(Primaries.load(), 2u);
 				RHICmdList.TransitionTextures(std::array{FRHITextureTransition{
 					FinalTexture, WholeColor, ERHIAccess::Discard, ERHIAccess::TransferWrite}});

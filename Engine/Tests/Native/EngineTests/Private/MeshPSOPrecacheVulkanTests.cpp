@@ -321,7 +321,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
         do {
             EnqueueRenderCommand("CollectMeshPSOContract", [&](FRHICommandListImmediate& Commands) {
                 ++GRenderFrameCounterRenderThread; Renderer.BeginFrame_RenderThread(Commands);
-                const auto DrawCount = Commands.GetNumRecordedDrawCommands();
+                const auto DrawCount = Commands.WaitAndGetNumRecordedDrawCommands();
                 Complete = true;
                 for (auto& Case : Cases) {
                     if (Case.Ready) continue;
@@ -397,7 +397,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
                 if (Aggregate.Ready)
                     EXPECT_EQ(std::ranges::count_if(Aggregate.PSOInitializers, [](const auto& Data) { return Data.bRequired; }),
                         Blend == EMaterialBlendMode::Translucent ? 5 : 7);
-                EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawCount);
+                EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), DrawCount);
             });
             FlushRenderingCommands();
             if (!Error.empty() || Complete) break;

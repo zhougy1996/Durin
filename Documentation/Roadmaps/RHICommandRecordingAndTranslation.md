@@ -2,12 +2,34 @@
 
 Summary: Reduce command recording overhead, retire CPU commands independently of GPU work, and share ordered translation scheduling across ordinary lists and render-pass children.
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-16
 
-Status: Completed
-Completed: 2026-12-15
+Status: Active
+Completed:
 
 ## Current Status
+
+Reopened after P8 for the UE 5.8 comparison. P0 through P8 retain their
+completion evidence. [RHI Recording and Dispatch Contracts](../Plans/RHIRecordingAndDispatchContracts.md)
+(P9) is complete. Producer waits cover dispatched children without holding
+back early translation. Exact command and draw reads now distinguish polling
+from waiting. [RHI Command List Publication](../Plans/RHICommandListPublication.md)
+(P10) is complete. The executor owns stable lists while producers finish or
+cancel through one writer contract. [RHI Parallel Pass Continuation](../Plans/RHIParallelPassContinuation.md)
+(P11) is complete. Continuations own their encoder handoff and pass results.
+Tests release prefixes before serial and independent children run.
+[RHI Command List Retirement](../Plans/RHIListRetirement.md) (P12) is complete.
+Translation releases each list and its blocks before chain close. The
+paced Debug fixture reduced peak live block bytes by 87.6%. Recording
+everything before dispatch left the peak unchanged. [RHI Translation Eligibility](../Plans/RHITranslationEligibility.md)
+(P13) is complete. Ordered dispatch resolves translation once per list or
+child group. [RHI Platform Command Submission](../Plans/RHIPlatformCommandSubmission.md)
+(P14) is complete. The replay owner hands serial and independent batches
+to the same backend submission owner. The matched Vulkan copy workload
+retained four payloads in one native submission group.
+[RHI Recording Overlap Tuning](../Plans/RHIRecordingOverlapTuning.md)
+(P15) is active for measurement. Runtime changes depend on fresh evidence
+of exposed cost and reproducible whole-call benefit.
 
 [RHI Command Storage](../Plans/RHICommandStorage.md) (P0) is complete.
 The Win64 small-command sample used two linear blocks instead of four.
@@ -60,8 +82,8 @@ RHI thread runtime are outside this program.
 
 ## Milestones
 
-Each identifier below names a proposed child plan. P0 through P5 are required.
-P6 depends on measurements. P1 and P2 can proceed independently after P0.
+P0 through P5 and P7 through P14 are required. P6 and P15 are conditional.
+P1 and P2 can proceed independently after P0.
 
 - [x] P0: `RHICommandStorage` — Start from the current serial and child replay
   paths. Co-locate command headers and objects in linear storage and aggregate
@@ -108,6 +130,45 @@ P6 depends on measurements. P1 and P2 can proceed independently after P0.
 - [x] P8: `RDGIndependentRasterRecording` — Give self-contained graphics passes
   owned lists, preserve ordered hazards and remeasure ordinary replay overlap.
 
+### Recording and replay contracts
+
+- [x] P9: [RHIRecordingAndDispatchContracts](../Plans/RHIRecordingAndDispatchContracts.md) —
+  After P8, specify diagnostic dispatch, outstanding producer waits and
+  exact statistics. Exit when pending children are observable without gating
+  early translation, and callers can distinguish polling from waiting.
+- [x] P10: [RHICommandListPublication](../Plans/RHICommandListPublication.md) —
+  After P9, give ordinary lists and
+  children one recording completion contract. Exit when the executor can
+  own either before recording finishes, publication or cancellation resolves
+  exactly once, and dispatch no longer needs separate task-result and
+  list ownership paths. Preserve P9 waits and the ready-list fast path.
+- [x] P11: [RHIParallelPassContinuation](../Plans/RHIParallelPassContinuation.md) — After P10, transfer live encoder
+  and pass state to the translation chain or pass. Exit when a continuation
+  can resume after its prefix list is destroyed, with ordered child results,
+  intact scopes and tested serial fallback.
+- [x] P12: [RHIListRetirement](../Plans/RHIListRetirement.md) — After P11,
+  release each consumed list and its linear blocks at translation completion.
+  Exit when an open submission with
+  a blocked tail releases prefix storage, exact accounting survives discard
+  and failure, and delayed GPU completion still protects backend resources.
+  Measure peak retained CPU bytes against the same workload before P12.
+- [x] P13: [RHITranslationEligibility](../Plans/RHITranslationEligibility.md) — After P12, centralize translation
+  decisions over list role, recorded restrictions and backend capabilities.
+  Exit with equivalent primary, child and serial decisions across supported
+  and unsupported work, including mutations, external targets and bindings.
+  Require separate safety evidence for any expansion of eligibility.
+- [x] P14: [RHIPlatformCommandSubmission](../Plans/RHIPlatformCommandSubmission.md) — After P13, give serial and
+  independent primary contexts a common ordered handoff of finalized work.
+  Exit when the default encoder no longer coordinates independent results
+  and mixed queues, pending prefixes, waits, signals, present and end-frame
+  ordering pass backend conformance checks.
+- [ ] P15: [RHIRecordingOverlapTuning](../Plans/RHIRecordingOverlapTuning.md) (conditional) — After P14, repeat the
+  P8 workload and attribute renderer join time, context and descriptor-pool
+  creation, and resource retention. Defer joins or reuse allocations only
+  where measurements identify a material cost. Keep reproducible end-to-end
+  gains without ordering, memory or submission regressions, or document
+  why each candidate was deferred.
+
 ## Cross-plan constraints
 
 - Preserve the distinction between recording completion, CPU replay completion
@@ -120,6 +181,9 @@ P6 depends on measurements. P1 and P2 can proceed independently after P0.
 - Keep the restricted independent child recording API. Share scheduling while
   retaining backend-specific parent and child dependencies. Statistics must
   account for late publication without extending command storage lifetime.
+- Keep required PSO publication ahead of dependent replay. Preserve immediate
+  prefix progress and independent RHI tasks while publication is pending.
+  Remove scheduling layers as their ownership responsibilities disappear.
 
 ## Evidence and completion
 
@@ -132,7 +196,8 @@ counts. Compare frame times separately from structural improvements.
 
 Child plans own test selection, thresholds and evidence under the repository
 [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows.
-Close after P0–P5 pass, P6 has a recorded disposition, P7 and P8 are measured and the
+Close after all required milestones pass, P6 and P15 have recorded dispositions,
+P7 and P8 retain their measurement receipts, and the
 [command execution](../Runtime/Rendering/RHI/RHICommandExecution.md) and
 [Vulkan completion](../Runtime/Rendering/RHI/VulkanMemoryAndGPUCompletion.md)
 contracts reflect the resulting ownership and ordering rules.

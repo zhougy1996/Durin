@@ -164,7 +164,7 @@ namespace Durin
 					Result = ERenderViewResult::RendererResourcesUnavailable;
 					return true;
 				}
-				const uint64 Before = Commands.GetNumRecordedDrawCommands();
+				const uint64 Before = Commands.WaitAndGetNumRecordedDrawCommands();
 				Family.bCaptureGraph = ExpectedPass != nullptr;
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 				Result = Outcome.Result;
@@ -173,7 +173,7 @@ namespace Durin
 					EXPECT_TRUE(Outcome.GraphCapture);
 					if (Outcome.GraphCapture) Tests::ExpectLivePass(*Outcome.GraphCapture, ExpectedPass);
 				}
-				if (RecordedDraws) *RecordedDraws = Commands.GetNumRecordedDrawCommands() - Before;
+				if (RecordedDraws) *RecordedDraws = Commands.WaitAndGetNumRecordedDrawCommands() - Before;
 				if (Result == ERenderViewResult::Success) AfterDraw(Commands);
 				return true;
 			});
@@ -1224,9 +1224,9 @@ namespace Durin
 				{
 					FSceneViewFamily Family(Scene.get(), View, Options, true);
 					Family.bCaptureGraph = true;
-					const auto Before = Commands.GetNumRecordedDrawCommands();
+					const auto Before = Commands.WaitAndGetNumRecordedDrawCommands();
 					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, BackBuffer);
-					RecordedDraws = Commands.GetNumRecordedDrawCommands() - Before;
+					RecordedDraws = Commands.WaitAndGetNumRecordedDrawCommands() - Before;
 					Result = Outcome.Result;
 					EXPECT_TRUE(Outcome.GraphCapture);
 					if (Outcome.GraphCapture)

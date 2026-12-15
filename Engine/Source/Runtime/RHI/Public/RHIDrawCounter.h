@@ -15,13 +15,13 @@ namespace Durin
 		{
 		public:
 			FScope(FRHIDrawCounter* InCounter, const FRHICommandListBase& InCommands)
-				: Counter(InCounter), Commands(InCommands), Before(Counter ? Commands.GetNumRecordedDrawCommands() : 0) {}
+				: Counter(InCounter), Commands(InCommands), Before(Counter ? Commands.WaitAndGetNumRecordedDrawCommands() : 0) {}
 			FScope(const FScope&) = delete;
 			auto operator=(const FScope&) -> FScope& = delete;
 			~FScope()
 			{
 				if (!Counter) return;
-				const auto Count = Commands.GetNumRecordedDrawCommands() - Before;
+				const auto Count = Commands.WaitAndGetNumRecordedDrawCommands() - Before;
 				if (Count) Counter->Draws.fetch_add(Count, std::memory_order_relaxed);
 			}
 

@@ -5,6 +5,7 @@
 #include "MetalGPUTiming.h"
 #include "Backend/RHICompletionBackend.h"
 #include "RHIResources.h"
+#include "RHIContext.h"
 #include "RHIGPUReadback.h"
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
@@ -12,8 +13,9 @@
 namespace Durin
 {
 	class FDynamicRHI;
-	struct FMetalSubmissionState
+	struct FMetalSubmissionState final : IRHICommandSubmission
 	{
+		auto Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override;
 		NS::SharedPtr<MTL::CommandQueue> Queue;
 		~FMetalSubmissionState()
 		{

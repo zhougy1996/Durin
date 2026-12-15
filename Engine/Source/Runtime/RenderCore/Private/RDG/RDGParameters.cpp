@@ -724,17 +724,18 @@ namespace Durin
 		auto Task = Tasks::Launch(Name, [Graph = Pass ? &Pass->Resources.Graph : nullptr,
 			Index = Pass ? Pass->Resources.PassIndex : 0u, Parameters = Pass ? &Pass->Parameters : nullptr,
 			PassName = Pass ? Pass->PassName : std::string_view{}, Type = Pass ? Pass->PassType : ERDGPassType::Graphics,
-			&Child, Record = std::move(Record)]() mutable {
+			Writer = Child.AcquireWriter(), Record = std::move(Record)]() mutable {
+			auto& Recorder = Writer.Get();
 			if (Graph)
 			{
 				const FRDGPassResources Resources(*Graph, Index);
-				FRDGRecordingScope Scope(Child, Resources, *Parameters, PassName, Type);
-				Record(Child);
+				FRDGRecordingScope Scope(Recorder, Resources, *Parameters, PassName, Type);
+				Record(Recorder);
 			}
 			else
 			{
 				TGuardValue<const FRDGRecordingScope*> Scope(GExecutingPass, nullptr);
-				Record(Child);
+				Record(Recorder);
 			}
 		}, Prerequisites);
 		if (IsInRenderingThread() && !Task.IsCompleted())

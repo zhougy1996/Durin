@@ -716,8 +716,8 @@ namespace Durin::VulkanRHI
 				ASSERT_EQ(Next.GetPasses()[0].Barriers.GetBufferTransitions().size(), 1u);
 				EXPECT_EQ(Next.GetPasses()[0].Barriers.GetBufferTransitions()[0].ExpectedBefore,
 					ERHIAccess::VertexBufferRead);
-				const auto CommandCount = Commands.GetNumRecordedCommands();
-				EXPECT_EQ(Commands.GetNumRecordedCommands(), CommandCount);
+				const auto CommandCount = Commands.WaitAndGetNumRecordedCommands();
+				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), CommandCount);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);
 				EXPECT_EQ(VulkanBuffer->GetStateTracker().GetIntervals(),

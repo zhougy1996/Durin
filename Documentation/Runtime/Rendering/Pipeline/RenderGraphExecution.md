@@ -217,9 +217,12 @@ bytes share the existing upload byte accounting from declaration until the final
 graph or command owner releases them.
 An `AddPass` callback can take the command list alone or also receive the frozen typed parameters.
 To use parameters from a command-list-only callback, capture a const pointer to the submitted allocation by value.
-An `FRHICommandList&` callback receives an owned list. An immediate-only callback records on the immediate list. Resource references resolve through `GetRHI()` in the current pass recording scope. Its callback must close every render pass,
-diagnostic region and timing query; the recorder seals the list after the callback returns successfully. The list owns captured command resources after
-builder destruction. An exception during recording is fatal.
+An `FRHICommandList&` callback borrows the pass list. An immediate-only
+callback records on the immediate list. Resource references resolve through
+`GetRHI()` in the current pass recording scope. The callback closes every
+render pass, diagnostic region and timing query. The recorder leaves the
+scope before calling `FinishRecording()` as its last list access. The list
+owns captured resources after builder destruction. Recording failure is fatal.
 Each owned-list callback must support concurrent CPU recording. It may read frozen parameters and resources, but cannot mutate renderer caches, global telemetry
 or graph metadata, launch child tasks, or depend on RHI/owner-thread progress.
 Eligible consecutive callbacks form waves of at most eight. Callbacks record independently within each wave. Graph dependencies determine retention and GPU execution order. Earlier waves finish recording before the next wave starts.
@@ -227,9 +230,11 @@ Immediate callbacks and buffer upload batches also cut waves. Single-pass waves 
 schedulers run inline. The render thread prepares and launches each wave before
 assembling its pass commands. `RDG.DispatchRecordingWave` covers resource
 preparation and task launch. Workers can record while the render thread emits
-batch commands and pass barriers. RDG registers each recording task with the RHI
-executor in compiled pass order. Dispatch can admit a wave before its first list
-finishes, and the executor can translate a ready prefix while later workers record.
+batch commands and pass barriers. Each worker receives a move-only writer.
+The wave transfers stable list owners to `QueueCommandList` in compiled order
+at their prologues. The executor can translate a ready prefix while later
+workers record. The wave retains unqueued owners and joins producer tasks
+to protect graph resources, including during unwinding.
 At the wave boundary, `RDG.WaitForRecordingWave` measures the wait for its
 recorders. The render thread then releases last-use
 resources in compiled order before the next wave, immediate callback, or extraction.
@@ -248,7 +253,7 @@ An `AddDispatchHint(Pass)` declaration closes the batch after a retained pass
 and requests dispatch at the next safe boundary. The hint follows normal pass
 culling and FIFO queue admission.
 Dispatch occurs after the batch GPU submission, transitions, and ownership
-releases close. An open outer timing/diagnostic scope or buffer lock defers it
+releases close. An open outer GPU timing query or buffer lock defers it
 to a later safe boundary. Whole-view GPU timing therefore delays dispatch until
 the renderer closes that query after graph recording. `RDG.DispatchRecordedBatches` reports each dispatch boundary.
 This hands commands to the RHI thread without forcing native GPU submission or
@@ -257,10 +262,9 @@ waiting for replay completion. Intra-frame dispatch consumes zero frame slots. I
 Immediate-only `AddPass` callbacks remain supported. Barriers,
 queue ownership and submission assembly remain on the immediate timeline; an
 owned recording callback cannot use immediate allocation, readback or flush APIs.
-Assembly follows `QueueCommandList` admission rules: the immediate list must not
-be inside a render pass, diagnostic region or timing query when the owned list
-is inserted. Migrating a caller with surrounding scopes requires moving those
-scopes to a supported recording boundary first.
+Close any immediate render pass and GPU timing query before inserting an
+owned list. Diagnostic regions may span insertion and CPU dispatch.
+Enclosed ordinary lists stay serial and the region retains its nesting.
 All builds reject foreign, incorrectly typed and unavailable handles. Debug and
 Release also check pass membership when resolving a handle. Graphics, compute, and copy passes
 accept only their corresponding graphics/attachment, compute, and transfer

@@ -1,4 +1,5 @@
 #include "NativeRHITestTiming.h"
+#include "Editor/EditorEnvironmentTestSupport.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "RHITextureReference.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -816,14 +817,16 @@ namespace
 	}
 }
 
-TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcrossAllFamiliesWithoutHandoffs)
+static void CheckOrderedTextureUpdates(bool bThreaded)
 {
+	Durin::Testing::FScopedEditorEnvironment Mode("DURIN_RHI_EXECUTION", bThreaded ? "threaded" : "inline");
 	InitializeDObjectSystem();
 	ASSERT_TRUE(Durin::InitializeTaskScheduler());
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
+	EXPECT_EQ(Durin::FRHICommandListImmediate::Get().IsRHIThreadEnabled(), bThreaded);
 	Durin::InitRenderingThread();
 	Durin::EnqueueRenderCommand("BeginOwnedTextureFrame", [](Durin::FRHICommandListImmediate& Commands) {
 		Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
@@ -855,49 +858,53 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	EXPECT_TRUE(bClosedWithoutRenderProgress);
 	Durin::FlushRenderingCommands();
 	Durin::ProcessThreadUntilIdle();
-	// GPU updates and retirement remain operational after task admission closes.
-	auto* Draining = Durin::NewObject<Durin::DTexture2D>();
-	Durin::AddToRoot(Draining);
-	InstallUpdateInput(*Draining, std::byte{0x55});
-	Draining->UpdateResource();
-	Draining->UpdateResource();
-	Durin::FlushRenderingCommands();
-	Durin::ShutdownTaskSystem();
-	EXPECT_FALSE(Draining->HasPendingRenderResourceInitialization());
-	ASSERT_NE(Draining->GetResource(), nullptr);
-	ASSERT_TRUE(Draining->GetResource()->GetTextureRHI_GameThread());
+	// Only inline replay can outlive the scheduler that owns the named RHI thread.
+	if (!bThreaded)
 	{
-		const auto BeforeOfflineUpdate = Draining->GetResource()->GetTextureRHI_GameThread();
-		InstallUpdateInput(*Draining, std::byte{0x56});
+		// GPU updates and retirement remain operational after task admission closes.
+		auto* Draining = Durin::NewObject<Durin::DTexture2D>();
+		Durin::AddToRoot(Draining);
+		InstallUpdateInput(*Draining, std::byte{0x55});
+		Draining->UpdateResource();
 		Draining->UpdateResource();
 		Durin::FlushRenderingCommands();
-		EXPECT_NE(Draining->GetResource(), nullptr);
-		EXPECT_NE(Draining->GetResource()->GetTextureRHI_GameThread(), BeforeOfflineUpdate);
-	}
-	Durin::RemoveFromRoot(Draining);
-	Durin::MarkAsGarbage(Draining);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::FlushRenderingCommands();
+		Durin::ShutdownTaskSystem();
+		EXPECT_FALSE(Draining->HasPendingRenderResourceInitialization());
+		ASSERT_NE(Draining->GetResource(), nullptr);
+		ASSERT_TRUE(Draining->GetResource()->GetTextureRHI_GameThread());
+		{
+			const auto BeforeOfflineUpdate = Draining->GetResource()->GetTextureRHI_GameThread();
+			InstallUpdateInput(*Draining, std::byte{0x56});
+			Draining->UpdateResource();
+			Durin::FlushRenderingCommands();
+			EXPECT_NE(Draining->GetResource(), nullptr);
+			EXPECT_NE(Draining->GetResource()->GetTextureRHI_GameThread(), BeforeOfflineUpdate);
+		}
+		Durin::RemoveFromRoot(Draining);
+		Durin::MarkAsGarbage(Draining);
+		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+		Durin::FlushRenderingCommands();
 
-	ASSERT_TRUE(Durin::InitializeTaskScheduler());
-	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	auto* Canceled = Durin::NewObject<Durin::DTexture2D>();
-	Durin::AddToRoot(Canceled);
-	InstallUpdateInput(*Canceled, std::byte{0x66});
-	Canceled->UpdateResource();
-	Durin::ShutdownTaskSystem();
-	Durin::FlushRenderingCommands();
-	ASSERT_NE(Canceled->GetResource(), nullptr);
-	ASSERT_TRUE(Canceled->GetResource()->GetTextureRHI_GameThread());
-	Canceled->UpdateResource();
-	Durin::FlushRenderingCommands();
-	EXPECT_NE(Canceled->GetResource(), nullptr);
-	Durin::RemoveFromRoot(Canceled);
-	Durin::MarkAsGarbage(Canceled);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::FlushRenderingCommands();
-	ASSERT_TRUE(Durin::InitializeTaskScheduler());
-	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
+		ASSERT_TRUE(Durin::InitializeTaskScheduler());
+		ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
+		auto* Canceled = Durin::NewObject<Durin::DTexture2D>();
+		Durin::AddToRoot(Canceled);
+		InstallUpdateInput(*Canceled, std::byte{0x66});
+		Canceled->UpdateResource();
+		Durin::ShutdownTaskSystem();
+		Durin::FlushRenderingCommands();
+		ASSERT_NE(Canceled->GetResource(), nullptr);
+		ASSERT_TRUE(Canceled->GetResource()->GetTextureRHI_GameThread());
+		Canceled->UpdateResource();
+		Durin::FlushRenderingCommands();
+		EXPECT_NE(Canceled->GetResource(), nullptr);
+		Durin::RemoveFromRoot(Canceled);
+		Durin::MarkAsGarbage(Canceled);
+		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+		Durin::FlushRenderingCommands();
+		ASSERT_TRUE(Durin::InitializeTaskScheduler());
+		ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
+	}
 	Durin::EnqueueRenderCommand("EndOwnedTextureFrame", [](Durin::FRHICommandListImmediate& Commands) {
 		Commands.GetExecutor().SubmitEndFrame();
 	});
@@ -914,4 +921,14 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
 	Durin::Testing::ExitTestRHI();
 	Durin::ShutdownTaskSystem();
+}
+
+TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcrossAllFamiliesWithoutHandoffs)
+{
+	CheckOrderedTextureUpdates(true);
+}
+
+TEST(FTextureResourceLifetimeIntegrationTests, InlineUpdatesSurviveTaskSchedulerShutdown)
+{
+	CheckOrderedTextureUpdates(false);
 }

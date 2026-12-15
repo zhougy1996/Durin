@@ -116,7 +116,7 @@ namespace Durin::RHICommandListTest
 		FDynamicRHI* Previous = nullptr;
 	};
 
-	class FRecordingCommandContext : public IRHICommandContext
+	class FRecordingCommandContext : public IRHICommandContext, public IRHICommandSubmission
 	{
 	public:
 		bool bCaptureTextureReadbacks = false;
@@ -166,7 +166,8 @@ namespace Durin::RHICommandListTest
 		{
 			return std::make_unique<IRHIPlatformCommandBatch>();
 		}
-		auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
+		auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
+		auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
 		{
 			Operations.emplace_back("SubmitToGPU");
 			if (ResourceDestroyed)

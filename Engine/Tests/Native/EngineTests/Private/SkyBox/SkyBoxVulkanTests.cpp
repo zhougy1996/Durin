@@ -915,11 +915,11 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 				MixedFamily.GetViews()[1].Settings.Mode.RenderMode = ERenderMode::Lit;
 				EnqueueRenderCommand("RejectMixedSceneColorRoutes", [&](FRHICommandListImmediate& Commands) {
 					FSkyValidationFrame Frame(Commands);
-					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
+					const auto DrawsBefore = Commands.WaitAndGetNumRecordedDrawCommands();
 					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, MixedFamily, SplitTarget);
 					EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
 					EXPECT_FALSE(Outcome.GraphCapture);
-					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
+					EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), DrawsBefore);
 				});
 				FlushRenderingCommands();
 			}

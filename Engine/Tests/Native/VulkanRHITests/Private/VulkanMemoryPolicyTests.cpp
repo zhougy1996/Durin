@@ -276,7 +276,7 @@ namespace Durin::VulkanRHI
 			const std::array<std::byte, 16> Bytes{};
 			auto Buffer = Commands.CreateUniformBuffer({16}, ERHIBufferLifetimeUsage::SingleDraw, Bytes);
 			ASSERT_TRUE(Buffer);
-			EXPECT_EQ(Commands.GetNumRecordedCommands(), 0u);
+			EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), 0u);
 			Reservations.clear();
 		});
 	}
@@ -794,7 +794,7 @@ namespace Durin::VulkanRHI
 				return List;
 			};
 			Commands.QueueCommandList(Record());
-			Commands.QueueAsyncCommandList(Tasks::MakeCompletedTask(Record()));
+			Commands.QueueCommandList(Record());
 			Commands.EndGPUSubmission();
 			Commands.EnqueueLambda([&] { EXPECT_EQ(GDynamicRHI->RHIGetDefaultContext(), ImmediateContext); });
 			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
@@ -828,7 +828,7 @@ namespace Durin::VulkanRHI
 			EXPECT_EQ(First.GetState(), ERHIGPUSubmissionState::Pending);
 			EXPECT_EQ(Second.GetState(), ERHIGPUSubmissionState::Pending);
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				GDynamicRHI->RHIGetDefaultContext()->RHISubmitCommandLists(std::move(FirstBatch));
+				GDynamicRHI->RHIGetDefaultContext()->RHISubmitCommands(std::move(FirstBatch));
 				EXPECT_EQ(Second.GetState(), ERHIGPUSubmissionState::Pending);
 				SecondBatch.reset();
 			});

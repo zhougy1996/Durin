@@ -126,7 +126,7 @@ namespace Durin::RHICommandListTest
 		auto Buffer = MakeRefCount<FTestBuffer>(FRHIBufferDesc{16, 4,
 			EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy});
 		Immediate.WriteBuffer(Buffer, 4, MakeByteVector({1, 2, 3, 4}));
-		EXPECT_EQ(Immediate.GetNumRecordedCommands(), 1u);
+		EXPECT_EQ(Immediate.WaitAndGetNumRecordedCommands(), 1u);
 		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_TRUE(Context.ObservedBufferTransitions.empty());
 
@@ -283,7 +283,7 @@ namespace Durin::RHICommandListTest
 			Canceled.WriteBuffer(Buffer, 0, FByteBuffer(Size, std::byte{7}));
 			Second.WriteBuffer(Buffer, 0, MakeByteVector({1}));
 			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + Size + 1);
-			EXPECT_EQ(Second.GetNumRecordedCommands(), 1u);
+			EXPECT_EQ(Second.WaitAndGetNumRecordedCommands(), 1u);
 			EXPECT_EQ(Buffer->Contents, FByteBuffer(Size));
 		}
 		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + 1);
@@ -364,8 +364,8 @@ namespace Durin::RHICommandListTest
 			First.WriteBuffer(Native, 0, Bytes);
 			Second.WriteBuffer(Native, 0, Bytes);
 			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + 2ull * Size);
-			EXPECT_EQ(First.GetNumRecordedCommands(), 1u);
-			EXPECT_EQ(Second.GetNumRecordedCommands(), 1u);
+			EXPECT_EQ(First.WaitAndGetNumRecordedCommands(), 1u);
+			EXPECT_EQ(Second.WaitAndGetNumRecordedCommands(), 1u);
 		}
 		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
 	}
@@ -409,7 +409,7 @@ namespace Durin::RHICommandListTest
 			FRHICommandList Commands;
 			Commands.WriteBuffer(Buffer, 0, Bytes);
 			Commands.UpdateTexture2D(Texture, 0, 0, {0, 0, 0, 0, 2, 2}, 8, Bytes);
-			EXPECT_EQ(Commands.GetNumRecordedCommands(), 2u);
+			EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), 2u);
 			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before + 2 * Bytes.size());
 		}
 		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);

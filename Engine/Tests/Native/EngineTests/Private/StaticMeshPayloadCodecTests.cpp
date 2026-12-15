@@ -1647,7 +1647,10 @@ namespace
 	auto RunPositionBufferCommand(std::function<void(FRHICommandListImmediate&)> Operation) -> void
 	{
 		EnqueueRenderCommand("PositionBufferLifetimeCommand", std::move(Operation));
-		FlushRenderingCommands();
+		// This CPU backend snapshots creation bytes and has no GPU submission context.
+		FRenderCommandFence Fence;
+		Fence.BeginFence(ERenderCommandFenceMode::RHIThread);
+		Fence.Wait();
 	}
 
 	class FPositionBufferTestDeclaration final : public FRHIVertexDeclaration

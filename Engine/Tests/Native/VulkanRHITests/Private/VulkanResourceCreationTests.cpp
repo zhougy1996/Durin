@@ -58,15 +58,15 @@ namespace Durin::VulkanRHI
 				Commands.EnqueueLambda([Viewport] {
 					static_cast<FVulkanViewport*>(Viewport.GetReference())->RecreateSwapchain();
 				}, 0);
-				const auto Recorded = Commands.GetNumRecordedCommands();
+				const auto Recorded = Commands.WaitAndGetNumRecordedCommands();
 				auto BackBuffer = Viewport->GetBackBuffer(Commands);
 				ASSERT_TRUE(BackBuffer);
-				EXPECT_EQ(Commands.GetNumRecordedCommands(), Recorded + 1);
+				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), Recorded + 1);
 				EXPECT_EQ(Viewport->GetBackBuffer(Commands), BackBuffer);
 				const auto Desc = MakeDefaultTextureViewDesc(*BackBuffer, ERHITextureViewUsage::ColorAttachment);
 				auto View = GDynamicRHI->RHICreateTextureView(BackBuffer, Desc);
 				EXPECT_TRUE(View);
-				EXPECT_EQ(Commands.GetNumRecordedCommands(), Recorded + 2);
+				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), Recorded + 2);
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout.NumColorRenderTargets = 1;
 				auto& Attachment = Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget;

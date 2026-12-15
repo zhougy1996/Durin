@@ -144,6 +144,8 @@ namespace Durin
                 if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()) return {};
             }
 
+            // Sky capture can collect material proxies before any view family runs.
+            Resources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
             if (!Dynamic.Upload(Graph)) return {};
             FSceneUniformBuffer SceneUniforms;
             SceneUniforms.Set(*Scene.GPUScene);

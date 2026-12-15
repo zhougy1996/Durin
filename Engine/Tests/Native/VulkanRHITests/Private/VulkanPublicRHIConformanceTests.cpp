@@ -381,7 +381,12 @@ namespace Durin::VulkanRHI
 
 					// Child A covers the whole target, B only the right half. Reverse their
 					// input order on the last pass so both geometry and overlap are observable.
-					const FRHIRenderPassTranslationProbe SplitEveryList{.MaxCommandsPerTranslate = -1};
+					std::atomic<int> ReleasedPrefixes = 0;
+					const FRHIRenderPassTranslationProbe SplitEveryList{
+						.MaxCommandsPerTranslate = -1,
+						.OnListRetired = [&](FRHIRenderPassTranslationProbe::ERetiredList Role) {
+							if (Role == FRHIRenderPassTranslationProbe::ERetiredList::Prefix) ++ReleasedPrefixes;
+						}};
 					SetRenderPassTranslationProbe(&SplitEveryList);
 					struct FResetProbe { ~FResetProbe() { SetRenderPassTranslationProbe(nullptr); } } Reset;
 					for (int Round = 0; Round < 3; ++Round)
@@ -405,6 +410,7 @@ namespace Durin::VulkanRHI
 						if (Reverse) std::ranges::reverse(Children);
 						Commands.InsertIndependentRenderPass(std::move(Info), std::move(Children));
 						Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+						EXPECT_EQ(ReleasedPrefixes.load(), Round + 1);
 						const auto BuffersAfter = GetVulkanMemoryBaselineStatistics();
 						GCommandListExecutor.ExecuteSynchronousOperation(false, [&] { Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot(); });
 						// Three independently allocated descriptor sets on each secondary. Serial fallback shares them.

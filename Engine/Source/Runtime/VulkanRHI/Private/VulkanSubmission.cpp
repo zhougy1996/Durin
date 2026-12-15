@@ -52,7 +52,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanSubmissionCoordinator::SubmitBatch(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> void
 	{
 		CheckRHIExecutionThread();
-		SubmitFinalizedBatch(CollectPending(std::move(Payloads)));
+		Submit(CollectPending(std::move(Payloads)));
 	}
 
 	auto FVulkanSubmissionCoordinator::CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads)
@@ -62,7 +62,7 @@ namespace Durin::VulkanRHI
 		if (!PendingPayloads.empty())
 		{
 			PendingPayloads.reserve(PendingPayloads.size() + Payloads.size());
-			for (auto& Tail : Payloads) PendingPayloads.push_back(std::move(Tail));
+			for (auto& Tail : Payloads) Append(std::move(Tail));
 			Payloads.clear();
 			Payloads.swap(PendingPayloads);
 		}
@@ -70,11 +70,11 @@ namespace Durin::VulkanRHI
 		return std::make_unique<FVulkanPlatformCommandBatch>(std::move(Payloads));
 	}
 
-	auto FVulkanSubmissionCoordinator::SubmitFinalizedBatch(std::unique_ptr<FVulkanPlatformCommandBatch> Batch) -> void
+	auto FVulkanSubmissionCoordinator::Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
 	{
 		CheckRHIExecutionThread();
 		if (!Batch) return;
-		auto& Payloads = Batch->Payloads;
+		auto& Payloads = static_cast<FVulkanPlatformCommandBatch&>(*Batch).Payloads;
 		std::vector<FVulkanPayload*> Views;
 		for (const auto& Payload : Payloads) Views.push_back(Payload.get());
 		const auto Order = BuildSubmissionOrder(Views);
@@ -243,16 +243,21 @@ namespace Durin::VulkanRHI
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.EnqueueContext");
 		CheckRHIExecutionThread();
-		auto Payload = Context.Finalize();
-		const auto SyncPoint = Payload->GetSyncPoint();
-		PendingPayloads.push_back(std::move(Payload));
-		return SyncPoint;
+		Append(Context.Finalize());
+		return PendingPayloads.back()->GetSyncPoint();
 	}
 
-	auto FVulkanSubmissionCoordinator::EnqueueTranslation(FVulkanPlatformCommandBatch& Batch) -> void
+	auto FVulkanSubmissionCoordinator::Append(std::unique_ptr<FVulkanPayload> Payload) -> void
+	{
+		require(Payload && &Payload->Queue.GetDevice() == &Device);
+		PendingPayloads.push_back(std::move(Payload));
+	}
+
+	auto FVulkanSubmissionCoordinator::Enqueue(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
 	{
 		CheckRHIExecutionThread();
-		for (auto& Payload : Batch.Payloads) PendingPayloads.push_back(std::move(Payload));
+		auto& Payloads = static_cast<FVulkanPlatformCommandBatch&>(*Batch).Payloads;
+		for (auto& Payload : Payloads) Append(std::move(Payload));
 	}
 
 	auto FVulkanSubmissionCoordinator::DiscardPending() -> void
@@ -263,7 +268,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanSubmissionCoordinator::SubmitPendingContexts(FVulkanCommandListContext* CallingContext) -> void
 	{
-		SubmitFinalizedBatch(FinalizePendingContexts(CallingContext));
+		Submit(FinalizePendingContexts(CallingContext));
 	}
 
 	auto FVulkanSubmissionCoordinator::FinalizePendingContexts(FVulkanCommandListContext* CallingContext)

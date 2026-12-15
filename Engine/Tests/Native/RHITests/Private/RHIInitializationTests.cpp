@@ -34,12 +34,13 @@ namespace Durin
 			}
 		};
 
-		class FInitializationCommandContext final : public IRHICommandContext
+		class FInitializationCommandContext final : public IRHICommandContext, public IRHICommandSubmission
 		{
 		public:
 			auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override {}
 			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
-			auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {}
+			auto RHIGetCommandSubmission() -> IRHICommandSubmission& override { return *this; }
+			auto Submit(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {}
 			auto RHIEndFrame() -> void override {}
 			auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override {}
 			auto RHIEndDiagnosticRegion() -> void override {}

@@ -31,6 +31,7 @@ namespace Durin
 	struct FRHIReplayResources;
 	namespace RHIPrivate { class FTranslationExecutor; }
 	struct FRHIChildRecordingCounts;
+	struct FRHIChildPublication;
 
 	inline constexpr int32 DefaultMaxCommandsPerTranslate = 256;
 
@@ -43,6 +44,14 @@ namespace Durin
 		int32 MaxCommandsPerTranslate = DefaultMaxCommandsPerTranslate;
 		// Optional concurrency probe, called inside each isolated primary translation.
 		std::function<void(size_t)> OnPrimary = {};
+		// Called on the producer just before waiting for unfinished recording work.
+		std::function<void()> OnRecordingWait = {};
+		// Observation after normal list destruction and before chain close.
+		enum class ERetiredList { Root, Prefix, Child };
+		std::function<void(ERetiredList)> OnListRetired = {};
+		// Positive deltas on allocation, negative on release. Arm for the full fixture lifetime.
+		std::function<void(int)> OnStorage = {};
+		std::function<void(int64)> OnBlockBytes = {};
 	};
 	RHI_API auto SetRenderPassTranslationProbe(const FRHIRenderPassTranslationProbe* Probe) -> void;
 
@@ -139,9 +148,13 @@ namespace Durin
 		}
 
 		RHI_API auto IsRecording() const -> bool;
-		RHI_API auto GetNumRecordedCommands() const -> size_t;
-		// Returns the monotonic number of non-empty graphics draws recorded by this list.
-		RHI_API auto GetNumRecordedDrawCommands() const -> uint64;
+		// Recorder owner only. Commands cover the current segment, draws accumulate across seals.
+		// Polling returns no value until every contributing child has published its counts.
+		RHI_API auto TryGetNumRecordedCommands() const -> std::optional<size_t>;
+		RHI_API auto TryGetNumRecordedDrawCommands() const -> std::optional<uint64>;
+		// Producers must be able to finish independently. Neither read waits for PSOs or replay.
+		RHI_API auto WaitAndGetNumRecordedCommands() const -> size_t;
+		RHI_API auto WaitAndGetNumRecordedDrawCommands() const -> uint64;
 		auto IsInsideRenderPass() const -> bool { return bool(ActiveRenderPass); }
 		auto GetDiagnosticRegionDepth() const -> uint32 { return DiagnosticRegionDepth; }
 		RHI_API static auto GetInvalidDiagnosticRegionCount() -> uint64;
@@ -196,6 +209,7 @@ namespace Durin
 		{
 			Recording,
 			Finished,
+			Canceled,
 			Admitted,
 			MovedFrom
 		};
@@ -327,7 +341,6 @@ namespace Durin
 		mutable uint64 NumRecordedDrawCommands = 0;
 		mutable std::vector<std::shared_ptr<FRHIChildRecordingCounts>> PendingDrawCounts;
 
-		friend struct FRHIChildRecordingCounts;
 		friend class FRHIComputeCommandList;
 		friend class FRHICommandList;
 		friend class FRHISubCommandList;
@@ -415,6 +428,35 @@ namespace Durin
 			float SlopeFactor) -> void;
 		RHI_API auto UsesGraphicsStaticSlot(ERHIUniformBufferStaticSlot Slot) const -> bool;
 
+		// A pending owner may be queued or dropped while the producer is still recording.
+		struct FRelease
+		{
+			RHI_API auto operator()(FRHICommandList* List) const noexcept -> void;
+		};
+		using FOwner = std::unique_ptr<FRHICommandList, FRelease>;
+
+		// Capture by move in the producing task. FinishRecording is the final list access.
+		template<class T>
+		class TWriter
+		{
+		public:
+			TWriter(TWriter&& Other) noexcept : List(std::exchange(Other.List, nullptr)), Done(std::move(Other.Done)) {}
+			~TWriter() { if (List && !Done.IsCompleted()) List->CancelRecording(); }
+			auto Get() const -> T& { require(List && !Done.IsCompleted()); return *List; }
+		private:
+			friend class FRHICommandList;
+			friend class FRHISubCommandList;
+			friend class FRHIIndependentSubCommandList;
+			explicit TWriter(T& InList) : List(&InList), Done(InList.DispatchEvent)
+			{
+				require(!InList.bWriterIssued && !Done.IsCompleted());
+				if constexpr (!std::is_same_v<T, FRHICommandList>) InList.PreparePublication();
+				InList.bWriterIssued = true;
+			}
+			T* List;
+			Tasks::FTask Done;
+		};
+		RHI_API static auto CreateRecording() -> std::pair<FOwner, TWriter<FRHICommandList>>;
 		RHI_API auto FinishRecording() -> void;
 		RHI_API auto IsFinished() const -> bool;
 		using FChildren = std::vector<std::unique_ptr<FRHISubCommandList>>;
@@ -436,7 +478,16 @@ namespace Durin
 		auto CountRecordedDrawCommand() -> void;
 
 		friend class FRHISubCommandList;
+		friend class FRHICommandListExecutor;
+		friend class FRHICommandListImmediate;
+		struct FRootPublication;
+		auto GatherPendingRecordings(std::vector<Tasks::FTask>& Out) const -> void;
+		std::unique_ptr<FRootPublication> Root;
+		bool bWriterIssued = false;
 		Tasks::FTask DispatchEvent;
+		RHI_API auto CancelRecording() -> void;
+		auto PublishRecording() -> void;
+		explicit FRHICommandList(FRHIComputeCommandList&& Prefix) noexcept;
 		friend class RHIPrivate::FTranslationExecutor;
 		friend class FRHICommandStorage;
 		auto RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass) -> void;
@@ -448,12 +499,17 @@ namespace Durin
 	{
 	public:
 		RHI_API explicit FRHISubCommandList(FRHIParallelRenderPassRef Pass);
+		auto AcquireWriter() -> TWriter<FRHISubCommandList> { return TWriter<FRHISubCommandList>(*this); }
 		// Inspect only on the recording owner or after publication.
 		RHI_API auto AllowsIndependentTranslation() const -> bool;
 		FRHISubCommandList(const FRHISubCommandList&) = delete;
 		auto operator=(const FRHISubCommandList&) -> FRHISubCommandList& = delete;
 	private:
 		friend class FRHIIndependentSubCommandList;
+		friend class FRHICommandList;
+		template<class> friend class FRHICommandList::TWriter;
+		RHI_API auto PreparePublication() -> void;
+		std::shared_ptr<FRHIChildPublication> Publication;
 		RHI_API FRHISubCommandList(FRHIParallelRenderPassRef Pass, bool bRequireIndependent);
 	};
 
@@ -473,11 +529,13 @@ namespace Durin
 		using FRHISubCommandList::DrawIndirect;
 		using FRHISubCommandList::DrawIndexedIndirect;
 		using FRHISubCommandList::FinishRecording;
+		auto AcquireWriter() -> TWriter<FRHIIndependentSubCommandList> { return TWriter<FRHIIndependentSubCommandList>(*this); }
 		auto SetGraphicsPipelineState(FRHIGraphicsPipelineState& State) -> void
 		{ FRHISubCommandList::SetGraphicsPipelineState(State); }
 		RHI_API auto SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void;
 	private:
 		friend class FRHICommandList;
+		friend class FRHICommandList::TWriter<FRHIIndependentSubCommandList>;
 	};
 
 	// Selects how far an immediate command-list flush advances queued RHI work.
@@ -517,15 +575,14 @@ namespace Durin
 		RHI_API ~FRHICommandListImmediate() override;
 		RHI_API auto EndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void;
 		RHI_API auto QueueCommandList(FRHICommandList&& CommandList) -> void;
-		// Register the stream position before recording completes. The task publishes a finished
-		// independent list. The executor is the exclusive consumer of the task's result.
-		RHI_API auto QueueAsyncCommandList(Tasks::TTask<FRHICommandList>&& Recording) -> void;
+		// Reserve the ordered position of a CreateRecording owner, even before finish.
+		RHI_API auto QueueCommandList(FOwner CommandList) -> void;
 		auto GetExecutor() const -> FRHICommandListExecutor& { return *Executor; }
 		// Dispatch now and return the open submission's event. Close before waiting.
 		// This consumes zero frame slots. Inline mode replays locally.
 		RHI_API auto DispatchToRHIThread() -> Tasks::FTask;
 		RHI_API auto IsRHIThreadEnabled() const -> bool;
-		// False while a render pass, diagnostic/timing scope, buffer lock, or GPU submission is open.
+		// Diagnostic regions may span dispatch. Render passes, timing queries, buffer locks and GPU submissions block it.
 		RHI_API auto CanDispatchToRHIThread() const -> bool;
 		RHI_API auto ImmediateFlush(
 			EImmediateFlushType FlushType,
@@ -615,7 +672,7 @@ namespace Durin
 		auto PrepareSynchronousOperation(bool bFlushRecordedCommands) -> void;
 		auto SubmitContextOperation(std::function<void(IRHICommandContext&)> Operation,
 			size_t OwnedPayloadBytes = 0) -> FRHICommandListFence;
-		auto QueueCommandList(FRHICommandList&& CommandList) -> void;
+		auto QueueCommandList(FRHICommandList::FOwner CommandList) -> void;
 		auto SealImmediateSegment() -> void;
 		auto WaitForCompletion(const Tasks::FTask& Completion) const -> void;
 		auto ExecuteSynchronousContextOperation(

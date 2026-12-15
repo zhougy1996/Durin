@@ -75,23 +75,24 @@ namespace Durin::VulkanRHI
 	};
 
 	// Runs on the RHI thread and owns the native submission boundary.
-	class FVulkanSubmissionCoordinator
+	class FVulkanSubmissionCoordinator final : public IRHICommandSubmission
 	{
 	public:
 		explicit FVulkanSubmissionCoordinator(FVulkanDevice& InDevice) : Device(InDevice) {}
 		VULKANRHI_API auto EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef;
-		auto EnqueueTranslation(FVulkanPlatformCommandBatch& Batch) -> void;
+		auto Enqueue(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override;
 		VULKANRHI_API auto DiscardPending() -> void;
 		VULKANRHI_API auto Submit(std::unique_ptr<FVulkanPayload> Payload) -> FRHIGPUSyncPointRef;
 		VULKANRHI_API auto SubmitBatch(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> void;
 		auto FinalizePendingContexts(FVulkanCommandListContext* CallingContext) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
-		auto SubmitFinalizedBatch(std::unique_ptr<FVulkanPlatformCommandBatch> Batch) -> void;
+		auto Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override;
 		VULKANRHI_API auto SubmitPendingContexts(FVulkanCommandListContext* CallingContext = nullptr) -> void;
 		VULKANRHI_API auto GetAllocationUses(const std::shared_ptr<void>& Owner) const -> FRHIRetirementPrerequisites;
 		VULKANRHI_API auto WaitForAllocation(const std::weak_ptr<void>& Owner) -> void;
 		// Only sealed work is eligible; failure leaves recordings and pending ownership intact.
 		VULKANRHI_API auto TrySubmitPendingAllocation(const std::weak_ptr<void>& Owner, const FRHIGPUSyncPointRef& LatestUse) -> bool;
 	private:
+		auto Append(std::unique_ptr<FVulkanPayload> Payload) -> void;
 		auto CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
 		auto BuildSubmissionOrder(const std::vector<FVulkanPayload*>& Payloads) -> std::vector<size_t>;
 		auto SubmitNative(std::span<std::unique_ptr<FVulkanPayload>> Ordered) -> void;

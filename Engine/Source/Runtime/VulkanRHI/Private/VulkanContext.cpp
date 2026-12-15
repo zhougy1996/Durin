@@ -302,23 +302,20 @@ namespace Durin::VulkanRHI
 			require(Context.bIndependentPrimary);
 			if (auto Pools = Context.PendingGfxState->TakeDescriptorPools())
 				Context.GetPayload().RetainAllocation(Pools);
-			if (!Context.HasPendingCommands()) return {};
-			std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
-			Payloads.push_back(Context.Finalize());
-			return std::make_unique<FVulkanPlatformCommandBatch>(std::move(Payloads));
+			return Context.RHIFinalizeLocalCommands();
 		};
 		Result.Graphics = Finalize(std::move(Args.Graphics));
 		Result.AsyncCompute = Finalize(std::move(Args.AsyncCompute));
 		return Result;
 	}
 
-	auto FVulkanCommandListContext::RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
+	auto FVulkanCommandListContext::RHIFinalizeLocalCommands() -> std::unique_ptr<IRHIPlatformCommandBatch>
 	{
-		CheckRHIExecutionThread();
-		auto& Coordinator = Device.GetSubmissionCoordinator();
-		// Seal the owner's prefix before the first ready batch, including any submission waits.
-		if (HasPendingCommands()) Coordinator.EnqueueContext(*this);
-		Coordinator.EnqueueTranslation(static_cast<FVulkanPlatformCommandBatch&>(*Batch));
+		CheckRecordingThread();
+		if (!HasPendingCommands()) return {};
+		std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
+		Payloads.push_back(Finalize());
+		return std::make_unique<FVulkanPlatformCommandBatch>(std::move(Payloads));
 	}
 
 	auto FVulkanCommandListContext::RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext*
@@ -448,10 +445,9 @@ namespace Durin::VulkanRHI
 		return Device.GetSubmissionCoordinator().FinalizePendingContexts(this);
 	}
 
-	auto FVulkanCommandListContext::RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
+	auto FVulkanCommandListContext::RHIGetCommandSubmission() -> IRHICommandSubmission&
 	{
-		Device.GetSubmissionCoordinator().SubmitFinalizedBatch(
-			std::unique_ptr<FVulkanPlatformCommandBatch>(static_cast<FVulkanPlatformCommandBatch*>(Batch.release())));
+		return Device.GetSubmissionCoordinator();
 	}
 
 	auto FVulkanCommandListContext::RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch>

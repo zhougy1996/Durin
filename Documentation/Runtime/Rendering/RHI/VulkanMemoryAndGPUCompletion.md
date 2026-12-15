@@ -25,9 +25,13 @@ Discarding an unsubmitted payload cancels its sync point and returns its command
 submission failure transfers ownership to quarantine instead of this path.
 
 The coordinator owns sealed, pending payloads between submission scopes.
-Enqueueing a context seals its current recording without submitting native work.
-Explicit submission, presentation, and readback drain these
-payloads together with participating contexts. Cancellation and device shutdown
+All queue contexts expose the device coordinator as their submission owner.
+Local serial seals and independent primary batches append payloads to the
+same sequence without assigning timeline values. Queue changes may also
+seal the outgoing encoder. A local seal leaves every other queue untouched.
+Explicit submission, presentation and readback collect pending payloads
+and participating tails into a detached batch. Submitting that batch consumes
+only its contents. Dropping it cancels its unsubmitted reservations. Cancellation and device shutdown
 discard queued recordings while their context command pools still exist.
 These submission paths seal all participating contexts before submitting a batch.
 The coordinator validates dependency authority and success state. It links

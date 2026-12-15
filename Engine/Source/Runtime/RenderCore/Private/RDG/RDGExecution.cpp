@@ -497,8 +497,7 @@ namespace Durin
 			return bAsync && Compiled->ScheduledQueues[Pass.DeclarationIndex] == ERDGQueueAssignment::AsyncCompute
 				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
 		};
-		auto RecordOwnedPassCommands = [this, ComputePipeline](uint32 PassIndex) {
-			FRHICommandList PassCommands;
+		auto RecordOwnedPassCommands = [this, ComputePipeline](uint32 PassIndex, FRHICommandList& PassCommands) {
 			const auto& Pass = Compiled->Passes[PassIndex];
 			const auto& Body = Compiled->RuntimePasses[PassIndex].Declaration;
 			const FRDGPassResources Resources(*this, PassIndex);
@@ -508,12 +507,11 @@ namespace Durin
 			if (Pass.bRaster) BeginRasterPass(PassCommands, PassIndex);
 			Body.Execute(PassCommands);
 			if (Pass.bRaster) PassCommands.EndRenderPass();
-			PassCommands.FinishRecording();
-			return PassCommands;
 		};
 		struct FRecordingWave
 		{
-			std::array<Tasks::TTask<FRHICommandList>, FCompiledState::MaxParallelRecordingPasses> Recordings;
+			std::array<FRHICommandList::FOwner, FCompiledState::MaxParallelRecordingPasses> Owners;
+			std::array<Tasks::FTask, FCompiledState::MaxParallelRecordingPasses> Recordings;
 			uint32 First = 0;
 			uint32 End = 0;
 			void Wait() const
@@ -552,11 +550,15 @@ namespace Durin
 			for (uint32 Index = First; Index < End; ++Index)
 			{
 				const uint32 Offset = Index - First;
+				auto [Owner, Writer] = FRHICommandList::CreateRecording();
+				Wave.Owners[Offset] = std::move(Owner);
 				Wave.Recordings[Offset] = Tasks::Launch("RDG.RecordPass",
-					[this, RecordOwnedPassCommands, Index]() noexcept -> FRHICommandList {
+					[this, RecordOwnedPassCommands, Index, Writer = std::move(Writer)]() noexcept {
 						try
 						{
-							return RecordOwnedPassCommands(Index);
+							auto& List = Writer.Get();
+							RecordOwnedPassCommands(Index, List);
+							List.FinishRecording();
 						}
 						catch (const std::exception& Error)
 						{
@@ -686,18 +688,18 @@ namespace Durin
 							RecordBarriers(CommandList, End);
 							++End;
 						}
-						// Keep a handle for retirement while the executor owns the command list result.
+						// The wave joins producer tasks for graph lifetime only.
 						for (uint32 List = Index; List < End; ++List)
-						{
-							auto Recording = Wave.Recordings[List - Wave.First];
-							CommandList.QueueAsyncCommandList(std::move(Recording));
-						}
+							CommandList.QueueCommandList(std::move(Wave.Owners[List - Wave.First]));
 						Index = End - 1;
 						continue;
 					}
 					if (Declaration.RecordsOwnedList())
 					{
-						CommandList.QueueCommandList(RecordOwnedPassCommands(Index));
+						FRHICommandList List;
+						RecordOwnedPassCommands(Index, List);
+						List.FinishRecording();
+						CommandList.QueueCommandList(std::move(List));
 						FinishPass(Index);
 						continue;
 					}
