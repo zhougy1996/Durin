@@ -63,10 +63,10 @@ completion only and does not forward cancellation. There is no context or
 child-launch facade.
 
 A valid submission while its scheduler admission is open is accepted.
-Busy executors queue work. Ordinary roots, dependent tasks and children do not
-return admission errors or failed surrogate tasks
-when scheduler thresholds are exceeded. They do not retry, wait for capacity,
-or run a callable inline. Acceptance does not promise execution success.
+Busy executors queue work. The number of tracked nodes does not limit admission
+of ordinary roots, dependent tasks or children. Callers do not need to retry or
+wait for capacity. Queue pressure never forces inline execution. Acceptance does
+not promise execution success.
 
 Ordinary callers do not declare scheduler capture/result byte budgets. Actual domain payload limits
 and producer throttling belong to resource owners; see
@@ -96,7 +96,7 @@ Pending storage can grow with accepted work; this is not an unlimited-memory
 guarantee. The scheduler does not inspect allocations behind containers or
 pointers captured by a callable.
 
-`TaskWarningThreshold` defaults to 16,384. Crossing it records diagnostics while admission continues. CPU tasks use the low-level Worker scheduler. Explicit limits on a
+CPU tasks use the low-level Worker scheduler. Explicit limits on a
 selected set of Worker tasks belong to `FTaskConcurrencyLimiter` below.
 
 Core does not merge or replace queued tasks by key. Request freshness and request
@@ -104,22 +104,21 @@ coalescing belong to the domain owner: use serial checks in publication bodies,
 or retain the latest payload behind one owner-managed publication task when
 queue reduction is needed. Domains may skip obsolete work or report business
 cancellation; Core has no supersession terminal reason. Core provides no task generation source/token or
-automatic generation-expiry outcome. The Game queue warns when its depth rises above
-`QueuedEntriesWarningThreshold` (default 1,024) and continues accepting entries.
+automatic generation-expiry outcome. Game queue depth does not limit admission.
 Domain payload budgets remain with their resource owners. Game shutdown and
 selected module drain see the entire accepted queue.
 
-`GetTaskExecutorDiagnostics(Target)` samples the current node count and
-node-threshold crossings for one executor. `GetWorkerQueueDepth()` counts
+`GetTrackedTaskCount(Target)` samples the current node count for one executor.
+`GetWorkerQueueDepth()` counts
 physical worker deliveries, including entries already claimed by waiters.
 The counters are sampled independently. Nodes count from admission through terminal
 accounting, including time spent waiting for prerequisites or dispatch. Events alone
-do not register scheduler work. Threshold transitions emit power-of-two rate-limited
-warnings outside internal locks.
-Game queue diagnostics report installation and admission state, the combined
-depth of the main and local queues, and entry-threshold crossings. Internal
-return requests do not contribute to depth. Warnings are logged on crossings
-1, 2, 4, 8 and subsequent powers of two. If a waiter already claimed a task,
+do not register scheduler work.
+
+Game queue diagnostics report installation and admission state and the combined
+number of physical task entries in the main and local queues. Tasks waiting for
+prerequisites and internal return requests do not contribute to depth. A task
+claimed by a waiter still contributes until the pump removes its entry. In that case,
 the pump counts its skipped entry even when nested completion is pending.
 Requesting cancellation keeps a pending callback in its original position so
 it can observe the request. Use the Tracy zone `Task.ProcessThreadUntilIdle`
@@ -669,7 +668,9 @@ Waiting prepares its signal serial before inspection, rechecks
 terminal state and deadline after retraction, then sleeps only while that serial
 is unchanged. Ready insertion and newly registered dependencies wake the waiter
 as well as terminal publication. The target observer registers before inspection to avoid missing a target transition. Events use the same node notifications and keep no waiting-scheduler list.
-Waiting uses no worker polling slice. Shutdown uses a separate quiescence notification.
+Waiting uses no worker polling slice. During shutdown both Game queues signal
+the same event as the executor and limiter counters. After the one-time long-wait
+warning, shutdown waits for that event without a polling timeout.
 
 Construction initializes the executable node’s name, identity, target and priority.
 Launch binds its optional pipe before admission. Admission verifies the selected named owner, if any, commits the node to the running scheduler
@@ -772,8 +773,10 @@ external callers that submit tasks, trigger dependencies or help execute work.
 Their calls must have returned, including any delivery following early execution.
 
 Graph tasks and limiter items carry no scheduler ownership. Closing admission
-still permits dispatch of accepted work. Terminal accounting drops the executor
-node count and then the tracked count before waking shutdown waiters.
+still permits dispatch of accepted work. Each executor's node count and the
+limiter item count notify shutdown waiters independently when they reach zero.
+After admission closes, dispatch uses the existing counts, so once a counter
+reaches zero it stays there through shutdown.
 Task events remain independent of admission and terminal accounting. Each start resets the counters.
 
 `ShutdownTaskScheduler()` forwards to `ShutdownTaskSystem()`. Shutdown closes
@@ -789,12 +792,14 @@ default values while uninstalled. Reinstalling starts fresh counters and reopens
 Recursive shutdown and shutdown from a Game callback are rejected. Queue depth and
 tracked task counts are zero at successful shutdown.
 
-`GetTrackedTaskCount()` counts graph tasks awaiting deregistration. Shutdown
-also checks limiter work awaiting capture retirement. Each named-thread owner counts accepted tasks across its main and local
+`GetTrackedTaskCount()` sums the executor node counts on demand, excluding
+limiter items. Concurrent admissions and completions can change the counts
+between reads, so the total is a diagnostic estimate while submissions are open.
+Shutdown also checks limiter work awaiting capture retirement. Each named-thread owner counts accepted tasks across its main and local
 lanes until completion publication. Publication and admission closure synchronize on the owner mutex, so a successful
 wait on the last owner task permits immediate closure even while the task is still retiring its subsequents.
 `GetTaskSchedulerConfig()` returns the effective worker counts, oversubscription
-ratio and warning threshold while running or draining. It returns an empty
+ratio while running or draining. It returns an empty
 optional after shutdown, when the live counters also read zero.
 A task remains counted until its terminal accounting runs after completion publication.
 If global shutdown waits at least 100 ms with work outstanding, it logs one snapshot of
@@ -805,7 +810,7 @@ until the final reference is released.
 Routine task acceptance and queued-work start/finish do not emit text logs.
 Use scheduler counters and Tracy execution zones to inspect
 normal activity. Text logs retain executor lifecycle summaries, rejected/invalid
-operations, exceptions and overload transitions. Tracy zones `Task.Wait` and
+operations and exceptions. Tracy zones `Task.Wait` and
 `Task.WaitWithNamedThreadSupport` cover the wait, including any work the waiter
 executes to help the target complete. Completed tasks and immediate polls skip these zones.
 

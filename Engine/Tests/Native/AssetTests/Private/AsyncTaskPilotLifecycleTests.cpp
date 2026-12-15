@@ -364,15 +364,14 @@ namespace
 		~FPilotLifecycle() { ShutdownAssetCompilingManager(); ShutdownTaskSystem(); }
 	};
 
-	TEST(FAsyncTaskPilotLifecycleTests, LargeCommitAndCancellationAboveTaskWarningThresholdPreserveCompletion)
+	TEST(FAsyncTaskPilotLifecycleTests, LargeCommitAndCancellationWithDeferredWorkPreserveCompletion)
 	{
 		Testing::InitializeAssetSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		ASSERT_TRUE(Mounts.IsValid());
 		FPilotLifecycle Lifetime;
-		constexpr uint32 WarningThreshold = 8;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .TaskWarningThreshold = WarningThreshold}));
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor({.QueuedEntriesWarningThreshold = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1}));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		auto Root = Durin::Tasks::FTask(Tasks::Launch("TextureSaturationRoot", [] {}));
@@ -551,12 +550,13 @@ namespace
 		EXPECT_EQ(1u, ShutdownCache->Reads.load());
 
 		Testing::RegisterMountPointForTests("/AsyncPilot/", (Testing::GetTestWorkDirectory() / "ShutdownContent").generic_string() + "/");
-		// Keep tasks tracked above the warning threshold without occupying either worker.
+		// Keep tasks pending during cancellation without occupying either worker.
+		constexpr uint32 DeferredCount = 9;
 		Tasks::FTaskEvent ReleasePressure("Release shutdown pressure");
 		struct FRelease { Tasks::FTaskEvent& Gate; ~FRelease() { Gate.Trigger(); } } Cleanup{ReleasePressure};
-		for (uint32 Index = 0; Index <= WarningThreshold; ++Index)
+		for (uint32 Index = 0; Index < DeferredCount; ++Index)
 			ASSERT_TRUE(Tasks::Launch("Pending during cancellation", [] {}, ReleasePressure).IsValid());
-		EXPECT_GT(GetTaskExecutorDiagnostics(Tasks::ETaskThread::Worker).OverloadCrossings, 0u);
+		EXPECT_GE(GetTrackedTaskCount(Tasks::ETaskThread::Worker), DeferredCount);
 		auto ImageResult2 = Image::FImage::TryCreate({.Width = 1, .Height = 1,
 			.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4));
 		ASSERT_TRUE(ImageResult2);

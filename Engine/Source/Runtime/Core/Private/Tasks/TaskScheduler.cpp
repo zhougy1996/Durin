@@ -45,13 +45,7 @@ namespace Durin
 
 		std::lock_guard Lock(GTaskConfigMutex);
 		OversubscriptionRatio = std::max(1.0f, Config.OversubscriptionRatio);
-		TaskWarningThreshold = Config.TaskWarningThreshold;
 		check(GetActiveTaskCount() == 0);
-		for (auto& Storage : ExecutorStorage)
-		{
-			check(Storage.CurrentNodes == 0);
-			Storage.OverloadCrossings = 0;
-		}
 		return true;
 	}
 
@@ -65,22 +59,24 @@ namespace Durin
 	{
 		GTaskSchedulerLifetime = ETaskSchedulerLifetime::ShuttingDown;
 		auto Queue = GetGameQueue();
-		const FTaskWaitDeadline Warning(LongWaitThresholdSeconds);
-		bool bReported = false;
-		while (GetActiveTaskCount() != 0)
+		if (GetActiveTaskCount() != 0)
 		{
-			const auto Token = Quiescence.PrepareWait();
-			if (GetActiveTaskCount() == 0) break;
-			if (!Queue || !Queue->PumpGameQueuesForShutdown())
+			// A worker can wait for either Game lane without retiring its own task.
+			FNamedThreadWait Main({Queue.get(), Tasks::ETaskThread::GameThread}, Quiescence);
+			FNamedThreadWait Local({Queue.get(), Tasks::ETaskThread::GameThread_Local}, Quiescence);
+			const FTaskWaitDeadline Warning(LongWaitThresholdSeconds);
+			bool bReported = false;
+			for (;;)
 			{
-				// Game queue arrivals do not signal graph quiescence. Keep servicing both lanes.
-				const double Timeout = Queue ? 0.001 : (bReported ? std::numeric_limits<double>::infinity() : Warning.Remaining());
-				Quiescence.WaitFor(Token, Timeout);
-			}
-			if (!bReported && Warning.IsExpired())
-			{
-				ReportShutdownLongWait();
-				bReported = true;
+				const auto Token = Quiescence.PrepareWait();
+				if (GetActiveTaskCount() == 0) break;
+				if (!Queue || !Queue->PumpGameQueuesForShutdown())
+					Quiescence.WaitFor(Token, bReported ? std::numeric_limits<double>::infinity() : Warning.Remaining());
+				if (!bReported && Warning.IsExpired())
+				{
+					ReportShutdownLongWait();
+					bReported = true;
+				}
 			}
 		}
 
@@ -102,56 +98,52 @@ namespace Durin
 
 	auto FTaskScheduler::OnTaskTerminal(Tasks::ETaskThread Target) -> void
 	{
-		auto& Storage = ExecutorStorage[static_cast<size_t>(Target)];
-		require(Storage.CurrentNodes > 0);
-		--Storage.CurrentNodes;
-		check(CurrentTrackedTaskCount > 0);
-		--CurrentTrackedTaskCount;
-		Quiescence.Notify();
+		auto& Count = ExecutorTaskCounts[static_cast<size_t>(Target)];
+		require(Count > 0);
+		if (--Count == 0) Quiescence.Notify();
+	}
+
+	auto FTaskScheduler::GetTrackedTaskCount() const -> uint64
+	{
+		uint64 Count = 0;
+		for (const auto& Nodes : ExecutorTaskCounts)
+			Count += Nodes.load();
+		return Count;
 	}
 
 	auto FTaskScheduler::GetActiveTaskCount() const -> uint64
 	{
-		return CurrentTrackedTaskCount.load() + LimiterItems.load();
+		// Once admission closes, dispatch of accepted work can only leave these counts unchanged or lower them.
+		return GetTrackedTaskCount() + LimiterItems.load();
 	}
 
 	auto FTaskScheduler::ReportShutdownLongWait() -> void
 	{
 		if (GetActiveTaskCount() == 0) return;
 		const auto Limited = LimiterItems.load();
-		auto Count = [this](Tasks::ETaskThread Target) { return ExecutorStorage[static_cast<size_t>(Target)].CurrentNodes.load(); };
 		using enum Tasks::ETaskThread;
 		DURIN_WARN("Task scheduler shutdown is waiting for accepted tasks. Remaining by executor: "
 			"Worker={}, limiter items={}, GameThread={}, GameThread_Local={}, RenderThread={}, RenderThread_Local={}, RHIThread={}, RHIThread_Local={}.",
-			Count(Worker), Limited, Count(GameThread), Count(GameThread_Local),
-			Count(RenderThread), Count(RenderThread_Local), Count(RHIThread), Count(RHIThread_Local));
+			GetTrackedTaskCount(Worker), Limited, GetTrackedTaskCount(GameThread), GetTrackedTaskCount(GameThread_Local),
+			GetTrackedTaskCount(RenderThread), GetTrackedTaskCount(RenderThread_Local), GetTrackedTaskCount(RHIThread), GetTrackedTaskCount(RHIThread_Local));
 	}
 
 	auto FTaskScheduler::GetConfig() const -> FTaskSchedulerConfig
 	{
 		const auto& Workers = LowLevelTasks::FScheduler::Get();
-		return {Workers.GetNumForegroundWorkers(), Workers.GetNumBackgroundWorkers(), OversubscriptionRatio, TaskWarningThreshold};
+		return {Workers.GetNumForegroundWorkers(), Workers.GetNumBackgroundWorkers(), OversubscriptionRatio};
 	}
 
-	auto FTaskScheduler::GetExecutorDiagnostics(Tasks::ETaskThread Target) const -> FTaskExecutorDiagnostics
+	auto FTaskScheduler::GetTrackedTaskCount(Tasks::ETaskThread Target) const -> uint64
 	{
 		const auto Index = static_cast<size_t>(Target);
-		require(Index < ExecutorStorage.size());
-		const auto& Storage = ExecutorStorage[Index];
-		return {Storage.CurrentNodes.load(), Storage.OverloadCrossings.load()};
+		require(Index < ExecutorTaskCounts.size());
+		return ExecutorTaskCounts[Index].load();
 	}
 
-	auto FTaskScheduler::RecordAdmission(Tasks::ETaskThread Target) -> bool
+	auto FTaskScheduler::RecordAdmission(Tasks::ETaskThread Target) -> void
 	{
-		++CurrentTrackedTaskCount;
-		auto& Storage = ExecutorStorage[static_cast<size_t>(Target)];
-		const auto CurrentNodes = ++Storage.CurrentNodes;
-		if (CurrentNodes == TaskWarningThreshold + 1)
-		{
-			const uint64 Crossings = ++Storage.OverloadCrossings;
-			return (Crossings & (Crossings - 1)) == 0;
-		}
-		return false;
+		++ExecutorTaskCounts[static_cast<size_t>(Target)];
 	}
 
 	auto FTaskScheduler::AdmitLimiterItem(Tasks::ETaskPriority Priority) -> void
@@ -164,8 +156,7 @@ namespace Durin
 	auto FTaskScheduler::RetireLimiterItem() -> void
 	{
 		check(LimiterItems > 0);
-		--LimiterItems;
-		Quiescence.Notify();
+		if (--LimiterItems == 0) Quiescence.Notify();
 	}
 
 	auto InitializeTaskScheduler(uint32 InNumThreads) -> bool
@@ -187,11 +178,6 @@ namespace Durin
 			DURIN_ERROR("Task scheduler initialization rejected while shutdown is in progress.");
 			return false;
 		}
-		if (Config.TaskWarningThreshold == 0)
-		{
-			DURIN_ERROR("Task scheduler initialization rejected because the task warning threshold must be positive.");
-			return false;
-		}
 
 		auto& Scheduler = FTaskScheduler::Get();
 		if (!Scheduler.Start(Config))
@@ -201,20 +187,16 @@ namespace Durin
 		}
 
 		GTaskSchedulerLifetime = ETaskSchedulerLifetime::Running;
-		DURIN_DEBUG(
-			"Task scheduler initialized: workers={} | warning threshold={}",
-			LowLevelTasks::FScheduler::Get().GetNumWorkers(),
-			Config.TaskWarningThreshold);
+		DURIN_DEBUG("Task scheduler initialized: workers={}", LowLevelTasks::FScheduler::Get().GetNumWorkers());
 		return true;
 	}
 
-	auto InitializeGameThreadTaskExecutor(const FGameThreadTaskQueueConfig& Config) -> bool
+	auto InitializeGameThreadTaskExecutor() -> bool
 	{
 		RequireSchedulerGameThread();
-		if (Config.QueuedEntriesWarningThreshold == 0) return false;
 		if (!IsTaskSchedulerRunning()) return false;
 		if (GetGameQueue()) return true;
-		Private::FNamedTaskThread::Open(Tasks::ETaskThread::GameThread, &Config)->AttachToCurrentThread();
+		Private::FNamedTaskThread::Open(Tasks::ETaskThread::GameThread)->AttachToCurrentThread();
 		return true;
 	}
 
@@ -263,14 +245,13 @@ namespace Durin
 		return FTaskScheduler::Get().GetTrackedTaskCount();
 	}
 
+	auto GetTrackedTaskCount(Tasks::ETaskThread Target) -> uint64
+	{
+		return FTaskScheduler::Get().GetTrackedTaskCount(Target);
+	}
+
 	auto GetWorkerQueueDepth() -> uint32
 	{
 		return LowLevelTasks::FScheduler::Get().GetNumQueuedTasks();
-	}
-
-	auto GetTaskExecutorDiagnostics(Tasks::ETaskThread Target) -> FTaskExecutorDiagnostics
-	{
-		if (GTaskSchedulerLifetime == ETaskSchedulerLifetime::Stopped) return {};
-		return FTaskScheduler::Get().GetExecutorDiagnostics(Target);
 	}
 } // namespace Durin

@@ -101,7 +101,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FTaskSchedulerQualificationGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .TaskWarningThreshold = 64}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 
 		constexpr uint32 RoundCount = 32;
 		constexpr uint32 SucceededPerRound = 32;
@@ -315,7 +315,7 @@ namespace Durin
 		ShutdownTaskScheduler();
 		FTaskSchedulerQualificationGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor({.QueuedEntriesWarningThreshold = 256}));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		Tasks::FTaskEvent Root("DeferredMeasurementRoot");
 		Root.Trigger();
 

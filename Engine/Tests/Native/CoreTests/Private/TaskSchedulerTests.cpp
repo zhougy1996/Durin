@@ -1094,6 +1094,34 @@ namespace Durin
 		}
 	}
 
+	TEST(FTaskDiagnosticsTests, TrackedCountIncludesDeferredWorkerAndBothGameQueues)
+	{
+		FTaskSchedulerTestScope Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+		Tasks::FTaskEvent Gate("Deferred worker");
+		auto Worker = Tasks::Launch("Worker", [] {}, Gate);
+		auto Main = Tasks::Launch("Main", [] {}, Tasks::ETaskPriority::Default,
+			Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+		auto Local = Tasks::Launch("Local", [] {}, Tasks::ETaskPriority::Default,
+			Tasks::EExtendedTaskPriority::GameThreadNormalPriLocalQueue);
+		EXPECT_EQ(3u, GetTrackedTaskCount());
+		EXPECT_EQ(1u, GetTrackedTaskCount(Tasks::ETaskThread::Worker));
+		EXPECT_EQ(1u, GetTrackedTaskCount(Tasks::ETaskThread::GameThread));
+		EXPECT_EQ(1u, GetTrackedTaskCount(Tasks::ETaskThread::GameThread_Local));
+		ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
+		EXPECT_EQ(0u, GetTrackedTaskCount(Tasks::ETaskThread::GameThread));
+		EXPECT_TRUE(Main.IsCompleted());
+		EXPECT_EQ(2u, GetTrackedTaskCount());
+		ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread_Local);
+		EXPECT_TRUE(Local.IsCompleted());
+		EXPECT_EQ(1u, GetTrackedTaskCount());
+		Gate.Trigger();
+		ShutdownTaskSystem();
+		EXPECT_TRUE(Worker.IsCompleted());
+		EXPECT_EQ(0u, GetTrackedTaskCount());
+	}
+
 	TEST(FTaskDiagnosticsTests, ReportsLiveCountersAcrossShutdownAndRestart)
 	{
 		FTaskSchedulerTestScope Guard;
@@ -1138,8 +1166,7 @@ namespace Durin
 	{
 		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		const FGameThreadTaskQueueConfig Config{};
-		auto Owner = Private::FNamedTaskThread::Open(Tasks::ETaskThread::GameThread, &Config);
+		auto Owner = Private::FNamedTaskThread::Open(Tasks::ETaskThread::GameThread);
 		Owner->AttachToCurrentThread();
 		Tasks::FTaskEvent Child("Last nested task");
 		auto Parent = Tasks::Launch("Local parent", [&] { Tasks::AddNested(Child); },
@@ -1165,7 +1192,6 @@ namespace Durin
 	TEST(FTaskCapacityTests, ValidatesConfigurationBeforeStartupAndIgnoresRepeatedInitialization)
 	{
 		FTaskSchedulerTestScope Guard;
-		EXPECT_FALSE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .TaskWarningThreshold = 0}));
 		EXPECT_FALSE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 2,
 			.OversubscriptionRatio = std::numeric_limits<float>::max()}));
 		EXPECT_FALSE(InitializeTaskScheduler({.NumForegroundWorkers = 2, .NumBackgroundWorkers = std::numeric_limits<uint32>::max() - 1,
@@ -1174,12 +1200,11 @@ namespace Durin
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		const auto Initial = GetTaskSchedulerConfig();
 		ASSERT_TRUE(Initial);
-		EXPECT_EQ(16'384u, Initial->TaskWarningThreshold);
-		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 2, .NumBackgroundWorkers = 5, .TaskWarningThreshold = 8}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 2, .NumBackgroundWorkers = 5, .OversubscriptionRatio = 1.0f}));
 		const auto Unchanged = GetTaskSchedulerConfig();
 		ASSERT_TRUE(Unchanged);
 		EXPECT_EQ(1u, GetTaskSchedulerWorkerCount());
-		EXPECT_EQ(Initial->TaskWarningThreshold, Unchanged->TaskWarningThreshold);
+		EXPECT_EQ(Initial->OversubscriptionRatio, Unchanged->OversubscriptionRatio);
 		EXPECT_TRUE(Tasks::Launch("Idempotent initialization", [] {}).Wait());
 	}
 
@@ -1217,10 +1242,10 @@ namespace Durin
 		EXPECT_TRUE(Next.Wait(2));
 	}
 
-	TEST(FTaskCapacityTests, ConcurrentSubmissionsCrossWarningThresholdOnce)
+	TEST(FTaskCapacityTests, ConcurrentSubmissionsTrackAllDeferredWorkers)
 	{
 		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .TaskWarningThreshold = 8}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		Tasks::FTaskEvent Gate("Release concurrent submissions");
 		std::array<Tasks::FTask, 32> Accepted;
 		std::vector<std::jthread> Producers;
@@ -1228,7 +1253,7 @@ namespace Durin
 			Producers.emplace_back([&Task, &Gate] { Task = Tasks::Launch("Concurrent producer", [] {}, Gate); });
 		Producers.clear();
 		EXPECT_EQ(Accepted.size(), GetTrackedTaskCount());
-		EXPECT_EQ(1u, GetTaskExecutorDiagnostics(Tasks::ETaskThread::Worker).OverloadCrossings);
+		EXPECT_EQ(Accepted.size(), GetTrackedTaskCount(Tasks::ETaskThread::Worker));
 
 		Gate.Trigger();
 		EXPECT_TRUE(Tasks::Wait(Accepted));
@@ -1710,31 +1735,26 @@ namespace Durin
 		}
 	}
 
-	TEST(FGameThreadTaskQueueTests, EntryThresholdReportsEachCrossingAndAcceptsWork)
+	TEST(FGameThreadTaskQueueTests, DepthCountsOnlyReadyEntriesAcrossRepeatedBatches)
 	{
 		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor({.QueuedEntriesWarningThreshold = 2}));
-		Tasks::FTask Root = Tasks::Launch("DeferredLimitRoot", []() {});
-		ASSERT_TRUE(Root.Wait());
-
-		auto Enqueue = [&]() {
-			return Tasks::Launch("DeferredLimitEntry", []() {}, Root, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		};
-		for (int Index = 0; Index < 6; ++Index)
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+		for (uint32 BatchSize : {6u, 3u})
 		{
-			const auto Task = Enqueue();
-			EXPECT_TRUE(Task.IsValid());
-			EXPECT_FALSE(Task.IsCompleted());
-			EXPECT_EQ(GetGameThreadTaskQueueDiagnostics().OverloadCrossings, Index < 2 ? 0u : 1u);
+			Tasks::FTaskEvent Gate("Release Game callbacks");
+			uint32 Runs = 0;
+			for (uint32 Index = 0; Index < BatchSize; ++Index)
+				Tasks::Launch("Deferred Game callback", [&] { ++Runs; }, Gate,
+					Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+			EXPECT_EQ(BatchSize, GetTrackedTaskCount(Tasks::ETaskThread::GameThread));
+			EXPECT_EQ(0u, GetGameThreadTaskQueueDiagnostics().QueueDepth);
+			Gate.Trigger();
+			EXPECT_EQ(BatchSize, GetGameThreadTaskQueueDiagnostics().QueueDepth);
+			EXPECT_EQ(BatchSize, ProcessThreadUntilIdle());
+			EXPECT_EQ(BatchSize, Runs);
+			EXPECT_EQ(0u, GetGameThreadTaskQueueDiagnostics().QueueDepth);
 		}
-		EXPECT_EQ(GetGameThreadTaskQueueDiagnostics().QueueDepth, 6u);
-		EXPECT_EQ(ProcessThreadUntilIdle(), 6u);
-		EXPECT_EQ(GetGameThreadTaskQueueDiagnostics().QueueDepth, 0u);
-
-		for (int Index = 0; Index < 3; ++Index) EXPECT_TRUE(Enqueue().IsValid());
-		EXPECT_EQ(GetGameThreadTaskQueueDiagnostics().OverloadCrossings, 2u);
-		EXPECT_EQ(ProcessThreadUntilIdle(), 3u);
 	}
 
 	TEST(FGameThreadTaskQueueTests, UntilIdleProcessesWorkEnqueuedByACallback)
@@ -1826,9 +1846,7 @@ namespace Durin
 	{
 		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		FGameThreadTaskQueueConfig Config;
-		Config.QueuedEntriesWarningThreshold = 256;
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor(Config));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		Tasks::FTask Root = Tasks::Launch("DeferredAccountingRoot", []() {});
 		ASSERT_TRUE(Root.Wait());
 

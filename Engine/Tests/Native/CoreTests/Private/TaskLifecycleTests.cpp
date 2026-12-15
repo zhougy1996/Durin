@@ -1,4 +1,5 @@
 #include "Tasks/Task.h"
+#include "Tasks/TaskConcurrencyLimiter.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Pipe.h"
 #include "TaskLifecycleTestSupport.h"
@@ -378,6 +379,34 @@ namespace Durin
 		ShutdownTaskSystem();
 		EXPECT_TRUE(Producer.IsCompleted());
 		EXPECT_TRUE(GameTask.IsCompleted());
+	}
+
+	TEST_F(FTaskCloseTests, LateArrivalsOnBothGameQueuesWakeShutdown)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+		Tasks::FTaskEvent MainGate("MainGate"), LocalGate("LocalGate");
+		FThreadEvent MainRan, LocalRan;
+		auto Main = Tasks::Launch("Late main", [&] { MainRan.Trigger(); }, MainGate,
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+		auto Local = Tasks::Launch("Late local", [&] { LocalRan.Trigger(); }, LocalGate,
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPriLocalQueue);
+
+		// Limiter retirement wakes shutdown even if an arrival is missed and the wait times out.
+		Tasks::FTaskConcurrencyLimiter Limiter(1);
+		Limiter.Push("Release both Game lanes", [&](uint32) {
+			while (IsTaskSchedulerRunning()) std::this_thread::yield();
+			// Let the one-shot shutdown warning expire before the first arrival.
+			std::this_thread::sleep_for(std::chrono::milliseconds(150));
+			MainGate.Trigger();
+			EXPECT_TRUE(MainRan.WaitFor(2));
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			LocalGate.Trigger();
+			EXPECT_TRUE(LocalRan.WaitFor(2));
+		});
+		ShutdownTaskSystem();
+		EXPECT_TRUE(Main.IsCompleted());
+		EXPECT_TRUE(Local.IsCompleted());
 	}
 
 	TEST_F(FTaskCloseTests, ClosedAdmissionDispatchesEventPublicationAndJoinsDroppedProducerCaptures)
@@ -887,7 +916,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, PreparedDependenciesDrainAfterProducersStop)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .TaskWarningThreshold = 32}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1}));
 		Tasks::FTaskEvent Gate("PreparationCloseGate");
 		FThreadEvent Start;
 		std::atomic<uint32> Ready = 0, Accepted = 0, Runs = 0;

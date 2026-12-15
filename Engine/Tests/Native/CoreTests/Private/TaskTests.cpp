@@ -473,10 +473,10 @@ namespace Durin
 		First.Trigger();
 	}
 
-	TEST(FTaskCompositionTests, ThrowingInputAtStorageThresholdUsesRegistrationDiagnostic)
+	TEST(FTaskCompositionTests, ThrowingInputUsesRegistrationDiagnosticWithPendingWork)
 	{
 		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .TaskWarningThreshold = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
 		Tasks::FTaskEvent Gate("Hold first accepted task");
 		std::atomic<int> Runs = 0;
 		auto First = Tasks::Launch("First accepted task", [&] { ++Runs; }, Gate);
@@ -484,11 +484,11 @@ namespace Durin
 			if (Index == 1) throw std::bad_alloc();
 			return Gate;
 		});
-		EXPECT_DEATH(Tasks::Launch("Throwing input at threshold", [] {}, Inputs),
-			"Enumerating prerequisites for task Throwing input at threshold threw an exception");
+		EXPECT_DEATH(Tasks::Launch("Throwing input with pending work", [] {}, Inputs),
+			"Enumerating prerequisites for task Throwing input with pending work threw an exception");
 
-		auto Second = Tasks::Launch("Valid input at threshold", [&] { ++Runs; }, First);
-		EXPECT_EQ(GetTaskExecutorDiagnostics(Tasks::ETaskThread::Worker).OverloadCrossings, 1u);
+		auto Second = Tasks::Launch("Valid dependent task", [&] { ++Runs; }, First);
+		EXPECT_EQ(2u, GetTrackedTaskCount(Tasks::ETaskThread::Worker));
 		EXPECT_FALSE(Second.IsCompleted());
 		Gate.Trigger();
 		EXPECT_TRUE(Second.Wait(2));
@@ -2377,7 +2377,7 @@ namespace Durin
 		auto Inspect = [Input] { return &Input.GetResult(); };
 		auto Observer = Tasks::Launch(DURIN_SOURCE_LOCATION, Inspect,
 			Tasks::Prerequisites(Input, Input), Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		EXPECT_EQ(1u, GetTaskExecutorDiagnostics(Tasks::ETaskThread::GameThread).CurrentNodes);
+		EXPECT_EQ(1u, GetTrackedTaskCount(Tasks::ETaskThread::GameThread));
 		Ready.Trigger();
 		ASSERT_TRUE(Input.Wait());
 		// Public completion can precede dependent dispatch by the producer's worker.
@@ -2387,7 +2387,7 @@ namespace Durin
 		ProcessThreadUntilIdle();
 		ASSERT_TRUE(Observer.IsCompleted());
 		EXPECT_EQ(&Input.GetResult(), Observer.GetResult());
-		EXPECT_EQ(0u, GetTaskExecutorDiagnostics(Tasks::ETaskThread::GameThread).CurrentNodes);
+		EXPECT_EQ(0u, GetTrackedTaskCount(Tasks::ETaskThread::GameThread));
 	}
 
 	TEST(FTaskAcceptanceTests, QueuesAboveFormerDefaultsAndDrainsWithExecutorAffinity)
@@ -2410,7 +2410,6 @@ namespace Durin
 			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri));
 		EXPECT_GT(GetTrackedTaskCount(), 16384u);
 		EXPECT_EQ(1100u, GetGameThreadTaskQueueDiagnostics().QueueDepth);
-		EXPECT_GT(GetGameThreadTaskQueueDiagnostics().OverloadCrossings, 0u);
 #ifdef _WIN32
 		PROCESS_MEMORY_COUNTERS Memory{};
 		Memory.cb = sizeof(Memory);
@@ -2427,17 +2426,17 @@ namespace Durin
 		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
-	TEST(FTaskAcceptanceTests, SmallThresholdIncludesDependentTasksAndNestedChildren)
+	TEST(FTaskAcceptanceTests, AcceptsDependentTasksAndNestedChildren)
 	{
 		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .TaskWarningThreshold = 1}));
-		Tasks::FTaskEvent Gate("ThresholdReady");
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
+		Tasks::FTaskEvent Gate("InputsReady");
 		auto Shared = LaunchOutcome(Gate, 10);
 		std::vector<Tasks::TTask<int>> Inputs;
 		for (int Index = 0; Index < 32; ++Index)
 			Inputs.push_back(Tasks::Launch(DURIN_SOURCE_LOCATION, [Index, Shared]() {
 			auto Value = Shared.GetResult(); return Value + Index; }, Shared));
-		auto All = Tasks::Launch("GatherThresholdResults", [Inputs] {
+		auto All = Tasks::Launch("GatherInputResults", [Inputs] {
 			std::vector<int> Values;
 			for (const auto& Input : Inputs) Values.push_back(Input.GetResult());
 			return Values;
@@ -2457,7 +2456,7 @@ namespace Durin
 	TEST(FTaskAcceptanceTests, ExplicitCancellationBeforeShutdownExecutesQueuedBodiesAndRetiresCapturesOnce)
 	{
 		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .TaskWarningThreshold = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		Tasks::FCancellationToken GroupCancellation;
 		FThreadEvent Started, Release;
 		auto Blocker = Tasks::Launch(DURIN_SOURCE_LOCATION, [&] { Started.Trigger(); (void)Release.WaitFor(5.0); });
@@ -2530,10 +2529,10 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskAcceptanceTests, ParallelForFinishesAllIterationsWithLowWarningThreshold)
+	TEST(FTaskAcceptanceTests, ParallelForFinishesAllIterationsWithTwoWorkers)
 	{
 		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .TaskWarningThreshold = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1}));
 		std::atomic<int> Visits = 0, Destroyed = 0;
 		struct FCapture { std::atomic<int>& Count; ~FCapture() { ++Count; } };
 		Tasks::ParallelFor("UnboundedChunks", 3, 1,

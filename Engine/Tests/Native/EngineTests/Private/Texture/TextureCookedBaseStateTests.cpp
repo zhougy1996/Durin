@@ -248,7 +248,7 @@ TEST(FTextureCookedBaseStateTests, AssetShutdownRetiresDecodesAndPublicationsWit
 	EXPECT_FALSE(Unrelated.IsCompleted());
 	EXPECT_TRUE(Offline->IsAsyncCacheComplete());
 	EXPECT_TRUE(Automatic->IsAsyncCacheComplete());
-	EXPECT_EQ(1u, GetTaskExecutorDiagnostics(Tasks::ETaskThread::GameThread).CurrentNodes);
+	EXPECT_EQ(1u, GetTrackedTaskCount(Tasks::ETaskThread::GameThread));
 	ProcessThreadUntilIdle();
 	EXPECT_TRUE(Unrelated.IsCompleted());
 	EXPECT_FALSE(Automatic->HasPlatformData());

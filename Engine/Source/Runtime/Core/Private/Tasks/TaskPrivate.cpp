@@ -1,7 +1,6 @@
 #include "Tasks/Task.h"
 
 #include "HAL/PlatformLTS.h"
-#include "Logging/LogMacros.h"
 #include "LowLevelScheduler.h"
 #include "Misc/AssertionMacros.h"
 #include "NamedTaskThreadInternal.h"
@@ -404,24 +403,19 @@ namespace Durin
 	auto FTaskBase::Admit() noexcept -> void
 	{
 		auto& Host = FTaskScheduler::GetForAdmission(GetDebugName());
-		bool bWarn;
+		std::shared_ptr<Private::FNamedTaskThread> Owner;
+		std::unique_lock<std::mutex> OwnerLock;
+		if (Target == Tasks::ETaskThread::Worker)
 		{
-			std::shared_ptr<Private::FNamedTaskThread> Owner;
-			std::unique_lock<std::mutex> OwnerLock;
-			if (Target == Tasks::ETaskThread::Worker)
-			{
-				if (!bInline) LowLevelTasks::FScheduler::Get().CheckWorkerPriority(LowLevelTask.GetPriority());
-			}
-			else
-			{
-				Owner = PinOwnerQueue();
-				requiref(Owner, "Named queue disappeared before admitting task {}.", GetTaskId());
-				OwnerLock = Owner->LockForAdmission(*this);
-			}
-			bWarn = Host.RecordAdmission(Target);
+			if (!bInline) LowLevelTasks::FScheduler::Get().CheckWorkerPriority(LowLevelTask.GetPriority());
 		}
-		if (bWarn)
-			DURIN_WARN("Task executor {} crossed its storage threshold; valid work remains queued.", static_cast<uint32>(Target));
+		else
+		{
+			Owner = PinOwnerQueue();
+			requiref(Owner, "Named queue disappeared before admitting task {}.", GetTaskId());
+			OwnerLock = Owner->LockForAdmission(*this);
+		}
+		Host.RecordAdmission(Target);
 	}
 
 	auto FTaskBase::InitEvent(const char* Name) -> Tasks::FTask

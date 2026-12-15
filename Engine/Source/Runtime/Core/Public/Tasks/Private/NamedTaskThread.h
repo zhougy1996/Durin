@@ -9,7 +9,6 @@ namespace Durin::Tasks { enum class ETaskThread : uint8; }
 namespace Durin
 {
 	class FTaskBase;
-	struct FGameThreadTaskQueueConfig;
 	struct FGameThreadTaskQueueDiagnostics;
 }
 
@@ -26,7 +25,7 @@ namespace Durin::Private
 		auto Unpublish() -> void;
 		auto Owns(Tasks::ETaskThread Target) const -> bool;
 		auto GetMainThread() const -> Tasks::ETaskThread { return MainThread; }
-		static auto Open(Tasks::ETaskThread Main, const FGameThreadTaskQueueConfig* Config = nullptr) -> std::shared_ptr<FNamedTaskThread>;
+		static auto Open(Tasks::ETaskThread Main) -> std::shared_ptr<FNamedTaskThread>;
 		auto AttachToCurrentThread() -> void;
 		auto DetachFromCurrentThread() -> void;
 		auto TryExecuteTask(FTaskBase& Task) -> bool;

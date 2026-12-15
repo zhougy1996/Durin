@@ -1,6 +1,5 @@
 #include "Tasks/Private/NamedTaskThread.h"
 
-#include "Logging/LogMacros.h"
 #include "Misc/AssertionMacros.h"
 #include "NamedTaskThreadInternal.h"
 #include "Profiling/Profiling.h"
@@ -97,9 +96,7 @@ namespace Durin
 				}
 			};
 
-			FGameThreadTaskQueueConfig Config;
 			uint32 QueueDepth = 0;
-			uint64 OverloadCrossings = 0;
 			FThreadTaskQueue Main, Local;
 			std::mutex Mutex;
 			uint64 UnpublishedTaskCount = 0;
@@ -125,11 +122,10 @@ namespace Durin
 		FNamedTaskThread::FNamedTaskThread(Tasks::ETaskThread Main) : MainThread(Main), State(std::make_unique<FState>()) {}
 		FNamedTaskThread::~FNamedTaskThread() = default;
 
-		auto FNamedTaskThread::Open(Tasks::ETaskThread Main, const FGameThreadTaskQueueConfig* Config) -> std::shared_ptr<FNamedTaskThread>
+		auto FNamedTaskThread::Open(Tasks::ETaskThread Main) -> std::shared_ptr<FNamedTaskThread>
 		{
-			check(Main == Tasks::ETaskThread::RenderThread || Main == Tasks::ETaskThread::RHIThread || (Main == Tasks::ETaskThread::GameThread && Config));
+			check(Main == Tasks::ETaskThread::RenderThread || Main == Tasks::ETaskThread::RHIThread || Main == Tasks::ETaskThread::GameThread);
 			auto Queue = std::shared_ptr<FNamedTaskThread>(new FNamedTaskThread(Main));
-			if (Config) Queue->State->Config = *Config;
 			require(!PublishedQueue(Main).Exchange(Queue));
 			return Queue;
 		}
@@ -162,23 +158,14 @@ namespace Durin
 		{
 			auto& Queue = State->QueueFor(Task->GetTarget());
 			const auto Priority = static_cast<size_t>(Task->GetNamedPriority());
-			bool bReport = false;
 			{
 				std::lock_guard Lock(State->Mutex);
 				Queue.Priorities[Priority].emplace_back(Task);
-				if (IsGameAffinityTarget(MainThread))
-				{
-					if (State->QueueDepth++ == State->Config.QueuedEntriesWarningThreshold)
-					{
-						const auto Crossings = ++State->OverloadCrossings;
-						bReport = (Crossings & (Crossings - 1)) == 0;
-					}
-				}
+				if (IsGameAffinityTarget(MainThread)) ++State->QueueDepth;
 				Task->PublishNamedQueueEntry();
 			}
 			Queue.Waiters.NotifyArrival();
 			if (!IsGameAffinityTarget(MainThread)) Notify();
-			if (bReport) DURIN_WARN("Game thread task queue depth exceeded the configured entry threshold.");
 		}
 
 		auto FNamedTaskThread::EnqueueCommand(TMoveOnlyFunction<void()>&& Command) -> void
@@ -319,7 +306,6 @@ namespace Durin
 		std::lock_guard Lock(State->Mutex);
 		return {
 			.QueueDepth = State->QueueDepth,
-			.OverloadCrossings = State->OverloadCrossings,
 			.bInstalled = true,
 			.bAccepting = IsAcceptingTasks(),
 		};
