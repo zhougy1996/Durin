@@ -644,8 +644,7 @@ namespace Durin
 			const auto& Windows = Mona::FMonaApplication::Get().GetWindows();
 			if (!std::ranges::contains(Windows, PlayWindow))
 			{
-				ReleasePlayMouseCapture();
-				StopPlaySession();
+				RequestStopPlaySession();
 			}
 		}
 		bool bAWorldTicked = false;
@@ -663,6 +662,8 @@ namespace Durin
 				TickType = LEVELTICK_All;
 		}
 		DEngine::Tick(DeltaSeconds, bIdleMode);
+		if (bPlayStopRequested && !bShutdownRequested && AreHostConsumersIdle())
+			TeardownPlaySession();
 		if (bShutdownRequested) return;
 		if (bAWorldTicked) FTickableGameObject::TickObjects(nullptr, TickType, false, DeltaSeconds);
 		if (bShutdownRequested) return;
@@ -826,6 +827,7 @@ namespace Durin
 			if (OutError) *OutError = ToString(Copy.error());
 			MarkObjectHierarchyAsGarbage(PlayPackage);
 			EditorToPlayObjects.clear();
+			bPlayStopRequested = false;
 			PlayState = EPlayState::Stopped;
 			return false;
 		}
@@ -840,8 +842,14 @@ namespace Durin
 			~FInitializationCleanup()
 			{
 				if (!World) return;
+				if (Editor.PlayWorld.Get() == World)
+				{
+					Editor.TeardownPlaySession();
+					return;
+				}
 				World->CleanupWorld();
 				Editor.EditorToPlayObjects.clear();
+				Editor.bPlayStopRequested = false;
 				Editor.PlayState = EPlayState::Stopped;
 				Editor.RetiredPlayWorlds.emplace_back(World);
 				Editor.RetiredPlayFences.emplace_back();
@@ -882,7 +890,7 @@ namespace Durin
 				return false;
 			}
 			const auto Prepared = NewPlayWorld->PrepareStartupLevels();
-			if (!Prepared || !*Prepared || bShutdownRequested || PlayState != EPlayState::Starting)
+			if (!Prepared || !*Prepared || bShutdownRequested)
 			{
 				if (OutError) *OutError = Prepared ? "PIE preparation interrupted." : Prepared.error();
 				return false;
@@ -912,7 +920,6 @@ namespace Durin
 			return false;
 		}
 		SetWorld(NewPlayWorld);
-		InitializationCleanup.World = nullptr;
 		NewPlayWorld->SetPhysicsSimulationEnabled(Request.bSimulatePhysics);
 		AActor* ViewTargetOverride = nullptr;
 		if (Request.StartLocation == EPlayStartLocation::EditorCamera)
@@ -920,7 +927,6 @@ namespace Durin
 			ACameraActor* Camera = PlayLevel->SpawnActor<ACameraActor>("PIE_EditorCamera");
 			if (!Camera || !Camera->GetCameraComponent())
 			{
-				StopPlaySession();
 				if (OutError) *OutError = "Could not create the Play From Camera viewpoint.";
 				return false;
 			}
@@ -948,7 +954,6 @@ namespace Durin
 		if (!Trans->CanTransact() || Trans->IsActive())
 		{
 			if (OutError) *OutError = "Transaction history became unavailable while starting Play.";
-			StopPlaySession();
 			return false;
 		}
 		Trans->SetUndoBarrier();
@@ -958,30 +963,18 @@ namespace Durin
 			.ViewTargetOverride = ViewTargetOverride});
 		if (!Started)
 		{
-			StopPlaySession();
 			if (OutError) *OutError = "PIE BeginPlay failed: " + Started.error();
 			return false;
 		}
+		InitializationCleanup.World = nullptr;
 		PlayState = EPlayState::Playing;
 		return true;
 	}
 
-	auto DEditorEngine::StopPlaySession() -> void
+	auto DEditorEngine::RequestStopPlaySession() -> void
 	{
-		if (bApplyingPlayChanges)
-		{
-			bStopAfterApply = true;
-			return;
-		}
-		if (PlayState == EPlayState::Stopped || PlayState == EPlayState::Stopping) return;
-		if (PlayState == EPlayState::Starting && PlayWorld && !PlayWorld->IsReadyForFinishDestroy())
-		{
-			// BeginPlay handles the deferred stop before returning to StartPlaySession.
-			PlayWorld->EndPlay(EEndPlayReason::EndPlayInEditor);
-			return;
-		}
-		TeardownPlaySession();
-		RestoreEditorLevelsAfterPlay();
+		CheckGameThread();
+		if (IsPlaying() && PlayState != EPlayState::Stopping) bPlayStopRequested = true;
 	}
 
 	auto DEditorEngine::RestoreEditorLevelsAfterPlay() -> void
@@ -1015,6 +1008,7 @@ namespace Durin
 	auto DEditorEngine::TeardownPlaySession() -> void
 	{
 		if (PlayState == EPlayState::Stopped) return;
+		bPlayStopRequested = false;
 		PlayState = EPlayState::Stopping;
 		ReleasePlayMouseCapture();
 		ClearGameInputWindow();
@@ -1055,9 +1049,10 @@ namespace Durin
 			RetiredPlayFences.emplace_back(std::move(RetirementFence));
 		}
 		bPlayHistoryCleanupPending = true;
-		PlayState = EPlayState::Stopped;
 		PlayDestination = EPlayDestination::EmbeddedViewport;
 		ReleaseRetiredPlaySessions();
+		if (!bShutdownRequested) RestoreEditorLevelsAfterPlay();
+		PlayState = EPlayState::Stopped;
 	}
 
 	auto DEditorEngine::ReleaseRetiredPlaySessions(bool bReleaseAll) -> void
@@ -1191,7 +1186,7 @@ namespace Durin
 
 	auto DEditorEngine::WithPlaySessionObjects(const std::function<void(const FPlayToEditorObjectMap&)>& Visit) -> bool
 	{
-		if (bApplyingPlayChanges || (PlayState != EPlayState::Playing && PlayState != EPlayState::Paused)) return false;
+		if (bPlayStopRequested || bApplyingPlayChanges || (PlayState != EPlayState::Playing && PlayState != EPlayState::Paused)) return false;
 		bApplyingPlayChanges = true;
 		struct FApplyScope
 		{
@@ -1199,7 +1194,6 @@ namespace Durin
 			~FApplyScope()
 			{
 				Engine.bApplyingPlayChanges = false;
-				if (std::exchange(Engine.bStopAfterApply, false)) Engine.StopPlaySession();
 			}
 		} Scope{*this};
 		FPlayToEditorObjectMap Counterparts;

@@ -4,7 +4,7 @@ Summary: Define Console discovery, typed Toolset invocation, explicit PIE contro
 
 Modules: MainFrame, LevelEditor, DurinEd, Core
 
-Last reviewed: 2026-11-03
+Last reviewed: 2026-12-16
 
 ## Ownership and Routing
 
@@ -131,8 +131,11 @@ All successful results contain `message` and a `state` field of `stopped`,
 | --- | --- |
 | `editor.pie/status` | Reports state; read-only and idempotent |
 | `editor.pie/play` | Starts from the owning editor's current level |
-| `editor.pie/stop` | Stops an active session; stopped state is a failure |
+| `editor.pie/stop` | Requests a stop. An inactive session returns a domain failure |
 | `editor.pie/pause --paused true\|false` | Sets explicit pause state; idempotent while playing |
+
+Stop success acknowledges the request. Its state can still be `playing` or
+`paused`. Query `editor.pie/status` after the editor ticks to confirm completion.
 
 These four tools declare external exposure for future adapters; that flag is not
 an authorization grant. Pause always requires an explicit boolean, including for

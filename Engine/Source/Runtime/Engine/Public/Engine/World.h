@@ -135,6 +135,7 @@ namespace Durin
 		auto GetSubsystem(DClass* Type) const -> DWorldSubsystem* { return static_cast<DWorldSubsystem*>(Subsystems.Find(Type)); }
 		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		ENGINE_API auto BeginDestroy() -> void override;
+		auto IsOperationIdle() const -> bool { return Operation == EOperation::Idle; }
 		ENGINE_API auto IsReadyForFinishDestroy() -> bool override;
 		ENGINE_API auto SpawnActor(DClass* ActorClass, FName InName = FName(), ESpawnActorNameMode NameMode = ESpawnActorNameMode::Requested) -> AActor*;
 

@@ -49,15 +49,28 @@ standalone startup, loads the optional native module, and resolves only the
 configured fully qualified `AGameMode`. It then starts the duplicate with an
 explicit World play request. A configured resolution or bootstrap failure
 retires the duplicate and restores the editor world, viewport, input, and
-source/runtime object maps without publishing Playing. Stopping reverses a
-successful transition after draining
-scene-removal render commands, then marks the complete transient PIE world
-hierarchy as garbage through the Outer index. Objects intended to survive the
+source/runtime object maps without publishing Playing. The editor can restore editing while a render fence
+protects the retiring graph. Once history cleanup and scene removal finish,
+the editor marks the transient PIE hierarchy as garbage through the Outer index.
+Objects intended to survive the
 session must be explicitly reparented before retirement.
 
 ## Session State
 
-Native and Console automation uses DurinEd's `editor.pie` Toolset through the
+All ordinary stop sources use `DEditorEngine::RequestStopPlaySession()`.
+Repeated requests set one flag. The current World update continues, including
+remaining callbacks. A request during successful startup survives publication.
+The editor consumes the flag after `DEngine::Tick` when host consumers are idle.
+A request arriving later waits for the next editor Tick. Hosts without a loop
+must advance the editor to observe completion.
+
+The editor retains the selected play World through `EndPlayInEditor` and
+blocks new sessions through restoration. Startup failure rolls back immediately.
+During shutdown `PreExit()` owns teardown and skips editor level restoration.
+A request during simulation writeback leaves the active visit intact and
+prevents another visit until the session ends.
+
+Native and Console automation uses LevelEditor's `editor.pie` Toolset through the
 per-editor invocation service. See [Console Toolset integration](../Tools/ConsoleTools.md)
 for canonical calls, explicit pause state, and queued invocation.
 

@@ -1356,7 +1356,8 @@ TEST_F(FWorldSubsystemTests, PlayInitializationExceptionCleansUnpublishedWorldAn
 	EXPECT_EQ(Host->GetWorldContexts().size(), 1u);
 	FSubsystemProbeA::Callback = {};
 	ASSERT_TRUE(Host->StartPlay(World->GetCurrentLevel()));
-	Host->StopPlaySession();
+	Host->RequestStopPlaySession();
+	Host->Tick(0.0f, false);
 	Host->PreExit();
 }
 
@@ -1395,7 +1396,8 @@ TEST_F(FWorldSubsystemTests, OneEditorKeepsServicesAcrossEditorPlayAndPreviewWor
 		ASSERT_NE(First->GetPIEWorldContext(), nullptr);
 		EXPECT_EQ(First->GetPIEWorldContext()->World(), First->GetPlayWorld());
 		EXPECT_EQ(First->GetWorldContexts().size(), 3u);
-		First->StopPlaySession();
+		First->RequestStopPlaySession();
+		First->Tick(0.0f, false);
 		EXPECT_EQ(First->GetPIEWorldContext(), nullptr);
 		EXPECT_EQ(First->GetWorld(), EditorWorld);
 		EXPECT_EQ(First->GetSubsystem<FEngineSubsystemProbe>(), EngineService);
@@ -1776,7 +1778,8 @@ TEST_F(FWorldSubsystemTests, ActorEditingAdmitsOnlyItsLiveHostAndEditableStopped
 	EXPECT_EQ(First->GetTransactor()->GetUndoContext().TransactionId, BeforeNoOp);
 	ASSERT_TRUE(First->StartPlay(Level));
 	EXPECT_FALSE(Service->RenameActor(*Level, Added, "Playing", Context));
-	First->StopPlaySession();
+	First->RequestStopPlaySession();
+	First->Tick(0.0f, false);
 	First->PreExit();
 	EXPECT_FALSE(Service->SpawnActor(*Level, AActor::StaticClass(), "Retired", {}, Context));
 }

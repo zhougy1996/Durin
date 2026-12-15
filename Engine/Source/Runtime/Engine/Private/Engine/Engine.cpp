@@ -384,8 +384,8 @@ namespace Durin
 	{
 		if (MapChange && MapChange->bAdvancing) return false;
 		for (const auto& Context : WorldContexts)
-			if (auto* World = Context.World(); World && !World->IsReadyForFinishDestroy()) return false;
-		return !MainWorld || MainWorld->IsReadyForFinishDestroy();
+			if (auto* World = Context.World(); World && !World->IsOperationIdle()) return false;
+		return !MainWorld || MainWorld->IsOperationIdle();
 	}
 
 	auto DEngine::RequestSubsystemDeinitialization() -> void

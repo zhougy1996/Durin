@@ -70,8 +70,10 @@ and drains those entries before suspending the editor World. Missing sources,
 withdrawn visibility and activation failures reject preparation. Successful
 readiness includes scene membership and component registration.
 
-PIE publishes the play World before gameplay. A stop during startup callbacks
-is deferred to the World operation boundary. A failed start tears down the
+PIE publishes the play World before gameplay. The editor processes ordinary
+[stop requests](../../Editor/Architecture/LevelEditing/PlayInEditorArchitecture.md#session-state)
+after World updates, including requests made during startup.
+A failed start tears down the
 session and restores the editor root and saved mounts. Game travel retires
 the previous World before requesting the map. The destination is current
 while its required levels prepare. Failure after retirement leaves no Game World. See

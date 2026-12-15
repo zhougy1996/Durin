@@ -424,7 +424,8 @@ TEST(FEditorMouseCaptureTests, EscapeAndFocusLossRestoreWithoutAutomaticRecaptur
 	EXPECT_EQ(Engine->GetMouseCaptureState(), Durin::EMouseCaptureState::Released);
 	EXPECT_FALSE(Engine->GetGameInputState().IsEnabled());
 
-	Engine->StopPlaySession();
+	Engine->RequestStopPlaySession();
+	Engine->Tick(0.0f, false);
 	Durin::MarkObjectHierarchyAsGarbage(Engine);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -620,7 +621,8 @@ TEST(FEditorMouseCaptureTests, NewWindowClickPauseCloseAndRepeatedReleaseAreIdem
 	Engine->ReleasePlayMouseCapture();
 	EXPECT_EQ(Engine->GetMouseCaptureState(), Durin::EMouseCaptureState::Released);
 
-	Engine->StopPlaySession();
+	Engine->RequestStopPlaySession();
+	Engine->Tick(0.0f, false);
 	Durin::MarkObjectHierarchyAsGarbage(Engine);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -1172,6 +1174,76 @@ TEST(FEditorPlayViewportTests, SeedsAndIsolatesNewWindowRenderSettingsPerSession
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+TEST(FNativeGameplayPIETests, TimerStopPreservesTheOwnerBoundary)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DEditorEngine> Host(NewObject<DEditorEngine>());
+	auto* Editor = CreateWorld(Host.Get(), EWorldType::Editor);
+	FEditorEngineTestAccess::SetEditorWorld(*Host, Editor);
+	auto* Root = Editor->GetPersistentLevel();
+	ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Root, .GameMode = nullptr}));
+	auto* Play = Host->GetPlayWorld();
+	ASSERT_NE(Play, nullptr);
+	auto* Observer = Play->SpawnActor<FEndPlayTestActor>();
+	ASSERT_NE(Observer, nullptr);
+	auto History = Observer->History;
+	Observer->AfterEndPlay = [&] {
+		EXPECT_EQ(Host->GetWorld(), Play);
+		EXPECT_FALSE(Editor->IsPersistentLevelActive());
+		Host->RequestStopPlaySession();
+	};
+	int Stops = 0;
+	Play->GetTimerManager().SetTimerForNextTick([&] {
+		++Stops;
+		Host->RequestStopPlaySession();
+		Host->RequestStopPlaySession();
+		EXPECT_TRUE(Host->IsPlaying());
+		EXPECT_EQ(Host->GetWorld(), Play);
+		EXPECT_EQ(Host->GetPlayWorld(), Play);
+		EXPECT_NE(Host->GetPIEWorldContext(), nullptr);
+		EXPECT_TRUE(Play->AreSubsystemsInitialized());
+		EXPECT_FALSE(Editor->IsPersistentLevelActive());
+	});
+	bool bSecondTimerRan = false;
+	Play->GetTimerManager().SetTimerForNextTick([&] {
+		bSecondTimerRan = true;
+		EXPECT_EQ(Host->GetWorld(), Play);
+	});
+	Host->Tick(0.01f, false);
+	EXPECT_TRUE(bSecondTimerRan);
+	EXPECT_EQ(Stops, 1);
+	EXPECT_EQ(History->Actor, std::vector{EEndPlayReason::EndPlayInEditor});
+	EXPECT_EQ(History->Component, History->Actor);
+	EXPECT_EQ(Host->GetWorld(), Editor);
+	EXPECT_EQ(Host->GetPlayWorld(), nullptr);
+	EXPECT_EQ(Host->GetPIEWorldContext(), nullptr);
+	EXPECT_EQ(Editor->GetCurrentLevel(), Root);
+	Host->PreExit();
+}
+
+TEST(FNativeGameplayPIETests, ShutdownConsumesQueuedStopWithoutRestoringEditor)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DEditorEngine> Host(NewObject<DEditorEngine>());
+	auto* Editor = CreateWorld(Host.Get(), EWorldType::Editor);
+	FEditorEngineTestAccess::SetEditorWorld(*Host, Editor);
+	ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Editor->GetPersistentLevel(), .GameMode = nullptr}));
+	auto* Observer = Host->GetPlayWorld()->SpawnActor<FEndPlayTestActor>();
+	ASSERT_NE(Observer, nullptr);
+	const auto History = Observer->History;
+	Host->RequestStopPlaySession();
+	EXPECT_TRUE(History->Actor.empty());
+	Host->PreExit();
+	Host->PreExit();
+	EXPECT_EQ(History->Actor, std::vector{EEndPlayReason::EndPlayInEditor});
+	EXPECT_EQ(History->Component, History->Actor);
+	EXPECT_FALSE(Host->IsPlaying());
+	EXPECT_EQ(Host->GetWorld(), nullptr);
+	EXPECT_FALSE(Editor->IsPersistentLevelActive());
+}
+
 TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenceIsRetained)
 {
 	using namespace Durin;
@@ -1217,7 +1289,8 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 			EXPECT_EQ(History->GetCurrentUndoBarrier(), 1);
 			EXPECT_FALSE(History->Undo());
 			EXPECT_FALSE(History->Redo());
-			Engine->StopPlaySession();
+			Engine->RequestStopPlaySession();
+			Engine->Tick(0.0f, false);
 		}
 		EXPECT_EQ(History->GetCurrentUndoBarrier(), 0);
 		ASSERT_EQ(History->GetUndoContext().TransactionId, First);
@@ -1238,7 +1311,8 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	{
 		TStrongObjectPtr<DTransBuffer> Foreign(NewObject<DTransBuffer>());
 		Tests::FBufferRecording Busy(Foreign.Get(), {.Description = "Unrelated recording"});
-		Engine->StopPlaySession();
+		Engine->RequestStopPlaySession();
+		Engine->Tick(0.0f, false);
 		EXPECT_EQ(Engine->GetPlayState(), EPlayState::Stopped);
 		EXPECT_EQ(History->GetQueueLength(), 2u);
 		EXPECT_TRUE(IsValid(PlayPackage));
@@ -1291,7 +1365,6 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 		EXPECT_FALSE(Durin::FEditorEngineTestAccess::StartPlaySession(*Engine, Request, Durin::AGameMode::StaticClass(), &Error));
 		EXPECT_FALSE(Error.empty()); EXPECT_EQ(Engine->GetPlayWorld(), nullptr);
 		EXPECT_EQ(Engine->GetPlayState(), Durin::EPlayState::Stopped);
-		if (Engine->IsPlaying()) Engine->StopPlaySession();
 	}
 	ASSERT_TRUE(Durin::FEditorEngineTestAccess::StartPlaySession(
 		*Engine, Request, Durin::AGameMode::StaticClass(), &Error)) << Error;
@@ -1340,12 +1413,14 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	const auto DirtyHandle = Durin::OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (std::exchange(bRequestedStop, true)) return;
 		EXPECT_FALSE(KeepSimulationChanges(*Engine, EKeepSimulationScope::SelectedActors, Selection));
-		Engine->StopPlaySession();
+		Engine->RequestStopPlaySession();
 		EXPECT_TRUE(Engine->IsPlaying());
 	});
 	EXPECT_EQ(KeepSimulationChanges(*Engine, EKeepSimulationScope::AllActors), 2u);
 	Durin::OnAssetPackagesChanged().Remove(DirtyHandle);
 	EXPECT_TRUE(bRequestedStop);
+	EXPECT_TRUE(Engine->IsPlaying());
+	Engine->Tick(0.0f, false);
 	ASSERT_EQ(History->GetQueueLength(), 3u);
 	auto CheckCameras = [&](double First, double Second) {
 		EXPECT_DOUBLE_EQ(AuthoredCamera->GetActorTransform().Translation.z, First);
@@ -1385,7 +1460,8 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	auto* Observer = Engine->GetPlayWorld()->SpawnActor<Durin::FEndPlayTestActor>();
 	ASSERT_NE(Observer, nullptr);
 	const auto EndHistory = Observer->History;
-	Engine->StopPlaySession();
+	Engine->RequestStopPlaySession();
+	Engine->Tick(0.0f, false);
 	EXPECT_EQ(EndHistory->Actor, std::vector{Durin::EEndPlayReason::EndPlayInEditor});
 	EXPECT_EQ(EndHistory->Component, EndHistory->Actor);
 	EXPECT_EQ(Engine->GetWorld(), EditorWorld);

@@ -141,7 +141,8 @@ namespace Durin
 		DURINED_API auto GetNotificationManager() -> FNotificationManager&;
 		DURINED_API auto StartPlaySession(DLevel* SourceLevel, std::string* OutError = nullptr) -> bool;
 		DURINED_API auto StartPlaySession(const FPlayRequest& Request, std::string* OutError = nullptr) -> bool;
-		DURINED_API auto StopPlaySession() -> void;
+		// Queues a stop. The session remains active until the editor finishes ticking Worlds.
+		DURINED_API auto RequestStopPlaySession() -> void;
 		DURINED_API auto SetPlaySessionPaused(bool bPaused) -> void;
 		DURINED_API auto StepPlaySession() -> void;
 		DURINED_API auto UpdateEmbeddedPlayMouseTarget(
@@ -186,7 +187,11 @@ namespace Durin
 		DURINED_API auto HandleGameInputMouseDown(const std::shared_ptr<FGenericWindow>& Window, EMouseButton Button) -> bool override;
 
 	private:
-		auto AreHostConsumersIdle() -> bool override { return !bLoadingEditorMap && !bApplyingPlayChanges && Super::AreHostConsumersIdle(); }
+		auto AreHostConsumersIdle() -> bool override
+		{
+			return PlayState != EPlayState::Starting && PlayState != EPlayState::Stopping
+				&& !bLoadingEditorMap && !bApplyingPlayChanges && Super::AreHostConsumersIdle();
+		}
 		auto EditorDestroyWorld() -> void;
 		auto PrepareEditorWorldTeardown(std::string& Error) -> bool;
 		auto BroadcastMapChange(DWorld* World, EMapChangeType Type) -> void;
@@ -253,7 +258,7 @@ namespace Durin
 		bool bPlayUndoBarrier = false;
 		bool bPlayHistoryCleanupPending = false;
 		bool bApplyingPlayChanges = false;
-		bool bStopAfterApply = false;
+		bool bPlayStopRequested = false;
 		EPlayState PlayState = EPlayState::Stopped;
 		EPlayDestination PlayDestination = EPlayDestination::EmbeddedViewport;
 		std::unordered_map<DObject*, DObject*> EditorToPlayObjects;

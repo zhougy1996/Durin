@@ -26,7 +26,7 @@ namespace Durin
 			Descriptor.Name = Name;
 			Descriptor.Description = Name == std::string_view("status") ? "Shows the current Play state."
 				: Name == std::string_view("play") ? "Starts Play from the level start."
-				: Name == std::string_view("stop") ? "Stops the active Play session." : "Sets whether Play is paused.";
+				: Name == std::string_view("stop") ? "Requests a stop after World updates. Status reflects the current session." : "Sets whether Play is paused.";
 			Descriptor.bExposeExternally = true;
 			Descriptor.Effects = Descriptor.Name == "status" ? EToolEffect::ReadOnly : EToolEffect::MutatesMemory;
 			Descriptor.RetryPolicy = Descriptor.Name == "status" || Descriptor.Name == "pause" ? EToolRetryPolicy::Idempotent : EToolRetryPolicy::Unsafe;
@@ -60,7 +60,7 @@ namespace Durin
 				if (Request.Address.Tool == "stop")
 				{
 					Levels->EditorRequestEndPlay();
-					return !Levels->IsInPlayInEditor() ? Success(*Levels, "Play session stopped.") : Failure("Could not stop the Play session.");
+					return Success(*Levels, "Play session stop requested.");
 				}
 				const bool Paused = std::get<bool>(std::get<FToolValue::FObject>(Request.Arguments.Data).at("paused").Data);
 				return Levels->SetPlaySessionPaused(Paused) ? Success(*Levels, Paused ? "Play paused." : "Play resumed.")

@@ -50,7 +50,7 @@ namespace Durin
 
 	auto DLevelEditorSubsystem::EditorRequestEndPlay() -> void
 	{
-		if (auto* Editor = GetActiveEditor()) Editor->StopPlaySession();
+		if (auto* Editor = GetActiveEditor()) Editor->RequestStopPlaySession();
 	}
 
 	auto DLevelEditorSubsystem::SetPlaySessionPaused(bool bPaused) -> bool

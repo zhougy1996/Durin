@@ -10,8 +10,9 @@ Completed:
 ## Current Status
 
 [R0](../Plans/WorldExitAndDeferredCleanup.md) completed with explicit
-cleanup and gameplay rollback. R1 and R2 are ready for independent planning.
-Prioritize R1 to coordinate editor session teardown with World operations.
+cleanup and gameplay rollback. [R1](../Plans/PIEStopRequests.md) completed with queued stops
+and editor-owned teardown.
+R2 is ready for independent planning.
 This follows
 [Level System UE Alignment](LevelSystemUEAlignment.md). The earlier
 conditional package instancing and nested placement gates still apply.
@@ -33,7 +34,7 @@ pass. Each plan records its regression cases and updates its owning contracts.
 - [x] R0: **World Exit and Deferred Cleanup**. No prerequisite. Separate
   teardown from cleanup. Exit when repeated retirement, deferred requests
   and throwing callbacks finish without skipped work or leaked startup actors.
-- [ ] R1: **PIE Stop Requests**. Requires R0. Queue stop at the editor owner
+- [x] R1: **PIE Stop Requests**. Requires R0. Queue stop at the editor owner
   boundary. Remove startup and apply-specific stop paths and GC readiness
   checks from business logic. Verify startup, Tick, streaming, apply, window
   close and shutdown restore or retire exactly once.

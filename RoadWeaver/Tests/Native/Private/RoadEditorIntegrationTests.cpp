@@ -245,7 +245,8 @@ namespace
 		const auto& Section = Fragment->GetRoadNet()->GetRoads().front().LaneSections.front();
 		EXPECT_DOUBLE_EQ(Section.EndDistanceMeters, 40.);
 		EXPECT_DOUBLE_EQ(Section.Lanes.front().SpeedLimitMetersPerSecond, Speed);
-		Editor->StopPlaySession();
+		Editor->RequestStopPlaySession();
+		Editor->Tick(0.0f, false);
 		const auto AfterPlay = FFileHelper::LoadFileToArray(MapFile);
 		ASSERT_TRUE(AfterPlay);
 		EXPECT_EQ(*Saved, *AfterPlay);
@@ -443,7 +444,8 @@ namespace
 		ASSERT_TRUE(ReturnedEdge);
 		EXPECT_EQ(ReturnedEdge->Color, VisibleEdge->Color);
 		EXPECT_EQ(ReturnedEdge->Style.Pattern, ESimpleElementLinePattern::Solid);
-		Editor->StopPlaySession();
+		Editor->RequestStopPlaySession();
+		Editor->Tick(0.0f, false);
 		Editor->PreExit();
 		MarkObjectHierarchyAsGarbage(Editor.Get());
 		Editor.Reset();

@@ -4,7 +4,7 @@ Summary: Define per-editor native services, reflected PIE controls, Actor/Compon
 
 Modules: ContentBrowserData, ContentBrowserAssetDataSource, ContentBrowserFileDataSource, DurinEd, LevelEditor, MainFrame, DurinPython, DurinMCP, Engine
 
-Last reviewed: 2026-11-22
+Last reviewed: 2026-12-16
 
 ## Host Contract
 
@@ -124,9 +124,10 @@ Admission requires GameThread and a live service registered with its own active
 host, with no pending shutdown. Rejected commands do nothing and queries return
 false. A retained service cannot redirect calls to a later editor. The private
 admission helper returns the active editor pointer rather than a PIE result DTO.
-Actual creation, teardown and pause state remain in `DEditorEngine`; these requests
-execute synchronously in the current implementation and add no queue or completion
-history. Begin failures are logged at the request boundary. The methods are not
+The editor starts and pauses play synchronously. End requests call
+`DEditorEngine::RequestStopPlaySession()`. Queries keep reporting the active
+session until the [editor processes the request](../LevelEditing/PlayInEditorArchitecture.md#session-state).
+Begin failures are logged at the request boundary. The methods are not
 `CallInEditor` actions and create no Undo transactions or implicit external exposure.
 
 The `editor.pie` Toolset owns transport-facing success/failure policy, messages and

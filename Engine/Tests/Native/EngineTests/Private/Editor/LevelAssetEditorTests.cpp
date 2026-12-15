@@ -70,6 +70,8 @@ namespace Durin
 		explicit FMapLifecycleSubsystem(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		inline static int Deinitializations = 0;
 		inline static std::function<void(DWorld*)> OnBegin;
+		inline static std::function<void(DWorld*)> OnAttach;
+		auto OnLevelAttached(DLevel&) noexcept -> void override { if (OnAttach) OnAttach(GetWorld()); }
 		auto OnWorldBeginPlay() noexcept -> void override { if (OnBegin) OnBegin(GetWorld()); }
 		auto Deinitialize() noexcept -> void override { ++Deinitializations; Super::Deinitialize(); }
 	};
@@ -452,6 +454,32 @@ namespace
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
 	}
 
+	TEST_F(FLevelMapLifecycleTests, StopBeforePublicationBelongsOnlyToTheStartingSession)
+	{
+		const FPlayRequest Request{.SourceLevel = Level, .GameMode = nullptr};
+		int Requests = 0;
+		FMapLifecycleSubsystem::OnAttach = [&](DWorld* Starting) {
+			if (Starting->GetWorldType() != EWorldType::PIE) return;
+			EXPECT_EQ(Host->GetWorld(), World);
+			EXPECT_EQ(Host->GetPlayWorld(), nullptr);
+			Host->RequestStopPlaySession();
+			EXPECT_EQ(Host->GetPlayState(), EPlayState::Starting);
+			++Requests;
+		};
+		const bool Started = Host->StartPlaySession(Request);
+		FMapLifecycleSubsystem::OnAttach = {};
+		ASSERT_TRUE(Started);
+		EXPECT_EQ(Requests, 1);
+		EXPECT_TRUE(Host->IsPlaying());
+		Host->Tick(0.0f, false);
+		EXPECT_EQ(Host->GetWorld(), World);
+		ASSERT_TRUE(Host->StartPlaySession(Request));
+		Host->Tick(0.0f, false);
+		EXPECT_TRUE(Host->IsPlaying());
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, RequiredPIELevelSuppliesPlayerStartBeforeGameplay)
 	{
 		FPackagePath Missing, RoomPath;
@@ -483,20 +511,31 @@ namespace
 			EXPECT_EQ(Host->GetPlayWorld(), Started);
 			EXPECT_EQ(Host->GetPIEWorldContext(), Host->GetWorldContextFromWorld(Started));
 			EXPECT_TRUE(Started->GetStreamingLevels().front()->IsLevelVisible());
-			Host->StopPlaySession();
+			Host->RequestStopPlaySession();
 		};
-		EXPECT_FALSE(Host->StartPlaySession(Request, &Error));
+		EXPECT_TRUE(Host->StartPlaySession(Request, &Error)) << Error;
 		FMapLifecycleSubsystem::OnBegin = {};
 		EXPECT_TRUE(Observed);
-		EXPECT_NE(Error.find("BeginPlay"), std::string::npos) << Error;
+		EXPECT_TRUE(Host->IsPlaying());
+		Host->Tick(0.0f, false);
 		EXPECT_EQ(Host->GetWorld(), World);
 		EXPECT_EQ(Host->GetPIEWorldContext(), nullptr);
 		ASSERT_TRUE(Host->StartPlaySession(Request, &Error)) << Error;
 		auto* Play = Host->GetPlayWorld();
 		ASSERT_EQ(Host->GetWorld(), Play);
 		ASSERT_NE(Play->GetGameMode(), nullptr);
-		ASSERT_TRUE(Play->GetStreamingLevels().front()->IsLevelVisible());
-		Host->StopPlaySession();
+		auto* Placement = Play->GetStreamingLevels().front().Get();
+		ASSERT_TRUE(Placement->IsLevelVisible());
+		int Hidden = 0;
+		Placement->OnLevelHidden.AddLambda([&] {
+			++Hidden;
+			Host->RequestStopPlaySession();
+			EXPECT_EQ(Host->GetWorld(), Play);
+			EXPECT_FALSE(World->IsPersistentLevelActive());
+		});
+		Placement->SetShouldBeVisible(false);
+		Host->Tick(0.01f, false);
+		EXPECT_EQ(Hidden, 1);
 		EXPECT_EQ(Host->GetWorld(), World);
 		EXPECT_EQ(World->GetCurrentLevel(), Level);
 	}
@@ -724,7 +763,8 @@ namespace
 		EXPECT_NE(PlayCamera, Authored);
 		ASSERT_TRUE(PlayCamera->SetActorLabel("PIE only"));
 		ASSERT_NE(Instance->SpawnActor<AActor>("PlayOnly"), nullptr);
-		Host->StopPlaySession();
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
 		ExpectRestored();
 		EXPECT_EQ(EditingLevel->FindActorByName("PlayOnly"), nullptr);
 		ASSERT_TRUE(Toolkit->SaveCurrent());
@@ -802,10 +842,12 @@ namespace
 		ASSERT_TRUE(Host->StartPlaySession(Root, &Error)) << Error;
 		ASSERT_NE(Host->GetPlayWorld()->GetGameMode(), nullptr);
 		EXPECT_EQ(Host->GetPlayWorld()->GetGameMode()->GetClass(), AGameMode::StaticClass());
-		Host->StopPlaySession();
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
 		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Root, .GameMode = nullptr}, &Error)) << Error;
 		EXPECT_EQ(Host->GetPlayWorld()->GetGameMode(), nullptr);
-		Host->StopPlaySession();
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(OtherMap)) << Diagnostic;
 		Root = Host->GetEditorWorld()->GetPersistentLevel();
 		ASSERT_FALSE(Host->StartPlaySession(Root, &Error));
@@ -814,7 +856,8 @@ namespace
 		ASSERT_TRUE(Host->StartPlaySession(Root, &Error)) << Error;
 		ASSERT_NE(Host->GetPlayWorld()->GetGameMode(), nullptr);
 		EXPECT_EQ(Host->GetPlayWorld()->GetGameMode()->GetClass(), AGameMode::StaticClass());
-		Host->StopPlaySession();
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
 	}
 
 	TEST_F(FLevelMapLifecycleTests, SwitchingMapsSavesOrDiscardsAfterConfirmation)

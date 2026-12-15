@@ -36,7 +36,7 @@ namespace Durin
 
 	auto FPlayWorldCommands::Stop() -> void
 	{
-		if (Editor.GetCapabilities().bRunTools && Editor.IsPlaying()) Editor.StopPlaySession();
+		if (Editor.GetCapabilities().bRunTools && Editor.IsPlaying()) Editor.RequestStopPlaySession();
 	}
 
 	auto FPlayWorldCommands::TogglePause() -> void

@@ -160,7 +160,7 @@ namespace Durin
 
 	auto DWorld::IsReadyForFinishDestroy() -> bool
 	{
-		return Operation == EOperation::Idle;
+		return IsOperationIdle();
 	}
 
 	auto DWorld::BeginDestroy() -> void

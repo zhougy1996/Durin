@@ -390,7 +390,12 @@ namespace Durin::MainFrame
 		EXPECT_FALSE(Adapter->Execute("editor.pie/play").bSuccess);
 		EXPECT_TRUE(Adapter->Execute("editor.pie/pause --paused true").bSuccess); EXPECT_TRUE(Host->GetPlayWorld()->IsPaused());
 		EXPECT_EQ("paused", ResultField(Adapter->Execute("editor.pie/status"), "state"));
-		EXPECT_TRUE(Adapter->Execute("editor.pie/stop").bSuccess); EXPECT_FALSE(Host->IsPlaying());
+		const auto Stop = Adapter->Execute("editor.pie/stop");
+		EXPECT_TRUE(Stop.bSuccess);
+		EXPECT_EQ("paused", ResultField(Stop, "state"));
+		EXPECT_TRUE(Host->IsPlaying());
+		Host->Tick(0.0f, false);
+		EXPECT_FALSE(Host->IsPlaying());
 		FEditorEngineTestAccess::SetEditorWorld(*Host, nullptr);
 	}
 	TEST_F(FConsoleToolTests, ReflectedPIERequestsAndQueriesShareEngineStateWithoutResultWrappers)
@@ -438,6 +443,8 @@ namespace Durin::MainFrame
 		EXPECT_TRUE(Adapter->Execute("editor.pie/pause --paused false").bSuccess);
 		EXPECT_FALSE(InvokeBool("IsPlaySessionPaused"));
 		InvokeRequest("EditorRequestEndPlay");
+		EXPECT_TRUE(InvokeBool("IsInPlayInEditor"));
+		Host->Tick(0.0f, false);
 		EXPECT_FALSE(InvokeBool("IsInPlayInEditor"));
 		EXPECT_EQ("stopped", ResultField(Adapter->Execute("editor.pie/status"), "state"));
 		InvokeRequest("EditorRequestEndPlay"); // Repeated end requests are harmless.

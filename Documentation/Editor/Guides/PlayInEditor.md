@@ -54,13 +54,16 @@ to components on different actors. Earlier edits remain in history.
 
 ## Console commands
 
-- `pie.play`
-- `pie.stop`
-- `pie.pause [on|off|toggle]`
+- `editor.pie/play`
+- `editor.pie/stop`
+- `editor.pie/pause --paused true|false`
 - `pie.step`
 - `pie.physics <on|off>`
 - `pie.apply all` applies changes from all editor-backed actors.
-- `pie.status`
+- `editor.pie/status`
+
+The stop command requests an exit. Check `editor.pie/status` after the editor
+ticks and wait for `stopped` before starting another session.
 
 The reflected `Physics Component` supplies the current built-in physics baseline:
 linear velocity, gravity, restitution, and collision with a configurable horizontal

@@ -240,7 +240,8 @@ TEST(FLevelEditorContextTests, PlaySwitchesDisplayedWorldAndClearsSelectionInBot
 	ASSERT_NE(PlayActor, nullptr);
 	Context.GetMutableSelectionSet().SelectActor(PlayActor);
 	ASSERT_EQ(Context.GetPrimarySelectedActor(), PlayActor);
-	Context.EditorHost->StopPlaySession();
+	Context.EditorHost->RequestStopPlaySession();
+	Context.EditorHost->Tick(0.0f, false);
 	Context.SynchronizeActiveWorld();
 	EXPECT_EQ(Context.GetWorld(), Editor.GetWorld());
 	EXPECT_EQ(Context.GetLevel(), Level);
@@ -308,6 +309,8 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	EXPECT_EQ(LastRequest.Destination, EPlayDestination::EmbeddedViewport);
 	EXPECT_FALSE(Commands.IsRuntimePhysicsEnabled());
 	Commands.Stop();
+	EXPECT_TRUE(EditorHost.IsPlaying());
+	EditorHost.Tick(0.0f, false);
 	ASSERT_FALSE(EditorHost.IsPlaying());
 
 	Press(ImGuiKey_F5);
@@ -335,5 +338,7 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	Press(ImGuiKey_F6);
 	EXPECT_FALSE(EditorHost.IsPlaySessionPaused());
 	Press(ImGuiKey_F5);
+	EXPECT_TRUE(EditorHost.IsPlaying());
+	EditorHost.Tick(0.0f, false);
 	EXPECT_FALSE(EditorHost.IsPlaying());
 }
