@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "Engine/MapChange.h"
 #include "DObject/StrongObjectPtr.h"
-#include "SceneOwnership.h"
 
 namespace Durin
 {
@@ -22,12 +21,12 @@ namespace Durin
 		auto Cancel() -> void;
 		auto Tick() -> void;
 		auto Advance() -> void;
-		auto Commit() -> void;
+		auto Preflight() -> std::expected<void, std::string>;
+		auto PublishWorld() -> void;
 		auto CapturePackagedWorld(FStreamableHandle& Handle) -> void;
 		auto GetMapAsset() const -> DWorld*;
 		auto GetProgress() const -> FMapChangeProgress;
 		auto SetPhase(EMapChangePhase Next) -> void;
-		auto RetireCandidate() -> void;
 		auto Fail(std::string Cause) -> void;
 		// Only called from an active exception handler, at owner boundaries.
 		static auto DescribeException() -> std::string;
@@ -35,15 +34,13 @@ namespace Durin
 		DEngine& Host;
 		FSoftObjectPath Path;
 		uint64 Id = 0;
-		EMapChangePhase Phase = EMapChangePhase::LoadingAssets;
+		EMapChangePhase Phase = EMapChangePhase::Preflight;
 		std::chrono::steady_clock::time_point Started = std::chrono::steady_clock::now(), PhaseStarted = Started;
 		std::string Error;
 		std::shared_ptr<FStreamableHandle> Assets, Preload;
 		TStrongObjectPtr<DWorld> PackagedWorld;
 		std::string PackageWorldError;
-		TStrongObjectPtr<DWorld> World;
-		FScenePtr Scene;
-		bool bAdvancing = false, bCancelRequested = false;
+		bool bAdvancing = false;
 		std::optional<DClass*> GameMode;
 		// Start with the map or project default when GameMode is unspecified.
 		bool bStartPlay = false;

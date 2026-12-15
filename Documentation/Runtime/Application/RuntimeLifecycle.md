@@ -255,18 +255,43 @@ reconciles subsystems before creating workspace consumers. Project Browser skips
 project and workspace loading. Once Ready, Editor submits the ordinary optional
 default-map load synchronously. Presentation does not gate service initialization.
 
-Runtime `OpenLevel(FMapChangeRequest)` admits one asynchronous map change; the
-owner frame prepares and publishes it after successful registration. Runtime
-callers observe `GetMapChangeProgress` and cancel through `CancelPendingMapChange`.
-Closed admission or an already pending change rejects the request without changing
-existing progress. Editor hosts reject runtime travel, including calls through a
-base Engine pointer; editor loading uses synchronous `FEditorFileUtils::LoadMap`.
+Runtime `OpenLevel(FMapChangeRequest)` admits one asynchronous map change.
+Closed admission or an existing request rejects a new one without changing
+progress. Editor hosts reject runtime travel even through an Engine pointer.
+Editor loading uses synchronous `FEditorFileUtils::LoadMap`.
 
-For runtime hosts, the private `FMapChangeHandler` accepts a package path or an
-exact World object path. Game startup submits the configured default-level
-package. The map change selects and retains the source World when package loading
-completes, validates its persistent level, and starts primary-asset preload for
-the selected World when available. It then initializes an isolated World/Scene.
+The ordinary Engine frame advances `FMapChangeHandler` after completions.
+UI and modal callbacks never drive travel. Game startup requests the default
+level package. Runtime callers can also request a top-level World object path.
+
+1. During `Preflight`, the previous World can still tick. The handler waits
+   for any caller preload and checks the renderer, path, explicit GameMode
+   and available metadata. A resident World also allows root and default
+   mode checks. Only this phase accepts `CancelPendingMapChange`. Cancellation
+   releases the handler's preload reference and leaves the caller's handle
+   usable. Preflight failure or cancellation preserves the previous session.
+2. Entering `LoadingAssets` closes cancellation. Engine requests deferred GC
+   for the departing World. EndPlay observes the old World through both Actor
+   and Engine. Cleanup, deselection and scene release precede the asynchronous
+   map request. `GetWorld()` can return null across frames. Package completion
+   retains the selected World across redirects and collection. The handler
+   checks the loaded root, requests primary preload when applicable and
+   resolves any outstanding default mode selection.
+3. During `RegisteringWorld`, Engine adopts the isolated runtime copy and
+   scene generation before subsystem initialization and root activation.
+   Registration callbacks see the destination through `GetWorld()`.
+4. During `PreparingLevels`, the stopped World prepares direct placements
+   marked `VisibleAtStartup` across frames. See
+   [Level System](../World/LevelSystem.md#startup-levels). Ordinary World
+   ticks and main scene submission wait for travel to finish. Viewports
+   with their own scenes can continue rendering.
+5. When requested, `StartingPlay` runs BeginPlay on the selected World.
+   `Committed` reports success after required levels and requested play.
+   After preflight, failure releases any destination and reports `Failed`
+   with the path, phase and cause. No Game World is restored or created as
+   a fallback. The caller can submit a new request with explicit play intent.
+   Default map failure fails Game startup.
+
 Resources own preparation, publication and
 diagnostics. Cooked materials cache programs through their compilation owner and
 existing retry queue; textures begin asynchronous platform-data caching in PostLoad
@@ -274,30 +299,12 @@ and publish through `UpdateResource`. Mesh components request residency on regis
 MapChange does not traverse products, retain program requests, impose resource
 budgets or wait for resource/PSO readiness. Components own delayed proxy creation.
 
-The ordinary Engine frame advances preparation after completions; UI/modal
-callbacks never drive stages. Object loading and World registration authorize
-commit without a candidate offscreen render, render receipt or retries.
+Travel completion requires no offscreen render, render receipt or retries.
 Components with pending required PSOs appear after their normal owner notification
 creates the proxy. Failed required requests keep that component withheld and
-diagnosable without failing or rolling back the map change.
-View-dependent renderer preparation runs through the committed viewport, and
-Game startup and editor automation still wait for its actual presentation receipt.
-Game travel validates the selected mode and mounts the direct placements
-marked `VisibleAtStartup` during reversible preparation. See
-[Level System](../World/LevelSystem.md#startup-levels). A registered candidate
-has a World context, while `Engine->GetWorld()` still selects the departing
-World. Loading failure or cancellation through `Ready` releases the candidate
-and keeps the previous World playable. The handler rechecks startup demand
-before closing cancellation.
-
-`Publishing` begins the irreversible handoff. Departing EndPlay observes the
-old World through both the Actor and Engine. Cleanup retires that context.
-Engine then adopts the new scene and selects its World before GameMode
-bootstrap, subsystem and Actor BeginPlay. Cancellation inside either gameplay
-callback cannot reverse the handoff. A rejected or throwing BeginPlay closes
-the new session and releases its scene. The completion reports `Failed` with
-the map and startup diagnostic. No previous World is restored in Game.
-Successful completion reports `Committed` after requested play has started.
+diagnosable without failing travel. View-dependent renderer preparation runs
+through the committed viewport. Game startup and editor automation still
+wait for its actual presentation receipt.
 
 Editor map opening has a separate editor-owned destructive lifecycle, matching
 UE's `Map_Load`: an admitted owner call validates the map, resets transactions,
@@ -312,8 +319,7 @@ replacement begins attempts to recover with a blank map. An admitted load cannot
 canceled midway through teardown and accepts no runtime preload or BeginPlay options.
 
 Runtime `FMapChangeRequest` carries only loading inputs and an `OnComplete` result
-notification, not caller-supplied preparation or commit callbacks. Runtime
-loading retains its asynchronous candidate handler. The editor engine owns
+notification. The editor engine owns
 `EditorDestroyWorld`, `Map_Load` and `NewMap`; `MapChanged` notifications allow
 editor views to release references and observe replacement, without delegating
 the lifecycle itself to them. Once a World is published, notification exceptions
@@ -332,22 +338,15 @@ notifications before retiring their owners. Editor map notifications directly
 release old document roots and associate the published World. Blank-map recovery
 clears the document's saved resource identity.
 
-Expected runtime loading failures remain explicit results and phases; internal steps do
-not throw to signal Pending, cancellation or a veto. Unexpected preparation
-exceptions become one failed progress diagnostic at their owner boundary. Actual
-World publication remains outside the recoverable preparation catch: a publication
-fault cannot promise rollback. Completion
-notification exceptions are logged after releasing the Handler and never
-rewrite the result or redeliver the callback, including when it started another
-change before throwing. All failed/canceled results carry a diagnostic, so
-callers do not need exception handling or duplicate fallback messages. A callback
-that cancels and then reports an error still completes as Canceled, without a
-second failure notification.
+The handler converts unexpected travel exceptions into one failure diagnostic.
+Completion exceptions are logged after releasing the handler and never
+rewrite the result or redeliver the callback, even if it started a new
+request. Failed and canceled results include a diagnostic.
 
-Runtime `GetMapChangeProgress` returns a value snapshot of current preparation or the
-last terminal result, with frozen terminal timing. On successful commit,
-asset residency transfers to the active World and is released when its Level is
-replaced or detached. No completed loading Handler is retained by callers.
+`GetMapChangeProgress` returns a snapshot of the current request or last
+terminal result with frozen terminal timing. At publication, map residency
+transfers to the destination World. `CleanupWorld` releases it on failure
+or retirement.
 Native World initialization/registration callbacks
 and package object application remain atomic owner-thread work. Game BeginPlay
 runs once on the published World. Spawned resources use the same owner preparation paths.

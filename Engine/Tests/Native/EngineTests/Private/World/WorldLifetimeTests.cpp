@@ -50,6 +50,12 @@ namespace Durin
 		auto Initialize(FSubsystemCollection&) -> void override
 		{
 			LastWorld = GetWorld();
+			if (auto* Engine = Cast<DEngine>(GetWorld()->GetOuter()); Engine && Engine->IsPreparingMapChange())
+			{
+				EXPECT_EQ(Engine->GetWorld(), GetWorld());
+				EXPECT_NE(Engine->GetWorldContextFromWorld(GetWorld()), nullptr);
+				EXPECT_FALSE(GetWorld()->IsPersistentLevelActive());
+			}
 			throw std::runtime_error("World callback exception");
 		}
 		auto Deinitialize() noexcept -> void override { ++Cleanups; }
@@ -723,9 +729,13 @@ namespace
 	public:
 		int RenderCalls = 0;
 		int DestroyedScenes = 0;
+		std::function<void()> BeforeCreateScene, OnRegisterLight;
 		auto CreateScene() -> Durin::FScenePtr override
 		{
-			return {new FWorldSceneLifecycleTestScene(&DestroyedScenes), Durin::FSceneDeleter([](Durin::FSceneInterface* Scene) { delete Scene; })};
+			if (BeforeCreateScene) BeforeCreateScene();
+			auto* NewScene = new FWorldSceneLifecycleTestScene(&DestroyedScenes);
+			NewScene->AfterAddLight = OnRegisterLight;
+			return {NewScene, Durin::FSceneDeleter([](Durin::FSceneInterface* Scene) { delete Scene; })};
 		}
 		auto CreateViewState() -> Durin::FSceneViewStateOwner override { return {}; }
 		auto InvalidateViewState(Durin::FSceneViewStateId) -> void override {}
@@ -914,7 +924,7 @@ TEST(FWorldTests, CanceledMapChangePreservesTheActiveWorldAndCompletesAtTheFrame
 	EXPECT_FALSE(Host->OpenLevel({.Path = Path}));
 	EXPECT_FALSE(Host->OpenLevel(Path));
 	EXPECT_TRUE(Host->IsPreparingMapChange());
-	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets);
+	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
 	EXPECT_EQ(Host->GetWorld(), Previous);
 	Host->CancelPendingMapChange();
 	Host->CancelPendingMapChange();
@@ -965,7 +975,7 @@ TEST(FWorldTests, MapChangeCompletionCanStartAnotherChangeWithoutOverwritingItsP
 	FMapChangeTestAccess::Tick(*Host);
 	EXPECT_EQ(Completions, 1);
 	EXPECT_TRUE(Host->IsPreparingMapChange());
-	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets);
+	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
 	Host->CancelPendingMapChange();
 	FMapChangeTestAccess::Tick(*Host);
 	EXPECT_EQ(Completions, 1);
@@ -1205,10 +1215,22 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	EXPECT_EQ(Host->GetWorld(), Active);
 	EXPECT_TRUE(Active->HasBegunPlay());
 
+	const int Released = Renderer.DestroyedScenes;
+	int Created = 0;
+	Renderer.BeforeCreateScene = [&] {
+		++Created;
+		EXPECT_EQ(Host->GetWorld(), nullptr);
+		EXPECT_EQ(Host->GetMainScene(), nullptr);
+		EXPECT_TRUE(Host->GetWorldContexts().empty());
+		EXPECT_EQ(Renderer.DestroyedScenes, Released + 1);
+	};
 	ASSERT_TRUE(Host->OpenLevel({.Path = Path, .GameMode = nullptr}));
 	Progress = FinishTravel();
 	ASSERT_TRUE(Progress);
 	ASSERT_EQ(Progress->Phase, EMapChangePhase::Committed) << Progress->Diagnostic;
+	EXPECT_EQ(Created, 1);
+	EXPECT_EQ(Renderer.DestroyedScenes, Released + 1);
+	Renderer.BeforeCreateScene = {};
 	EXPECT_TRUE(Host->GetWorld()->HasBegunPlay());
 	EXPECT_EQ(Host->GetWorld()->GetGameMode(), nullptr);
 	Host->PreExit();
@@ -1218,7 +1240,7 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 	EXPECT_TRUE(Unloaded) << Unloaded.error();
 }
 
-TEST(FWorldTests, TravelWaitsOnlyForRequiredPlacementsAndPreservesTheOldWorldUntilReady)
+TEST(FWorldTests, TravelPreparesOnlyRequiredPlacementsOnThePublishedWorld)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -1250,7 +1272,7 @@ TEST(FWorldTests, TravelWaitsOnlyForRequiredPlacementsAndPreservesTheOldWorldUnt
 	auto* Previous = CreateWorld(Host.Get());
 	Host->SetWorld(Previous);
 	ASSERT_TRUE(Previous->BeginPlay());
-	auto Travel = [&](bool bCancel, bool bWithdraw = false) {
+	auto Travel = [&](bool bWithdraw) {
 		EXPECT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(Map), .GameMode = AGameMode::StaticClass()}));
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
@@ -1259,15 +1281,17 @@ TEST(FWorldTests, TravelWaitsOnlyForRequiredPlacementsAndPreservesTheOldWorldUnt
 			FMapChangeTestAccess::Tick(*Host);
 			if (Host->GetMapChangeProgress()->Phase == EMapChangePhase::PreparingLevels)
 			{
-				EXPECT_EQ(Host->GetWorld(), Previous);
-				EXPECT_TRUE(Previous->HasBegunPlay());
-				for (const auto& Context : Host->GetWorldContexts())
-					if (Context.World() != Previous) Context.World()->MaxLevelStreamingWorkPerUpdate = 0;
-				if (bCancel) Host->CancelPendingMapChange();
+				auto* Current = Host->GetWorld();
+				EXPECT_NE(Current, nullptr);
+				EXPECT_NE(Current, Previous);
+				EXPECT_FALSE(Current->HasBegunPlay());
+				EXPECT_EQ(Host->GetWorldContexts().size(), 1u);
+				Host->CancelPendingMapChange();
+				Host->Tick(0.01f, false);
+				EXPECT_EQ(Current->GetStreamingLevels()[1]->GetCurrentState(), DLevelStreaming::ECurrentState::Unloaded);
+				Current->MaxLevelStreamingWorkPerUpdate = 0;
+				if (bWithdraw) Current->GetStreamingLevels().front()->SetShouldBeVisible(false);
 			}
-			if (bWithdraw && Host->GetMapChangeProgress()->Phase == EMapChangePhase::Ready)
-				for (const auto& Context : Host->GetWorldContexts())
-					if (Context.World() != Previous) Context.World()->GetStreamingLevels().front()->SetShouldBeVisible(false);
 			std::this_thread::yield();
 		}
 		return *Host->GetMapChangeProgress();
@@ -1275,17 +1299,13 @@ TEST(FWorldTests, TravelWaitsOnlyForRequiredPlacementsAndPreservesTheOldWorldUnt
 	const auto Failed = Travel(false);
 	ASSERT_EQ(Failed.Phase, EMapChangePhase::Failed);
 	EXPECT_NE(Failed.Diagnostic.find("/StartupTravel/Missing"), std::string::npos) << Failed.Diagnostic;
-	ASSERT_EQ(Host->GetWorld(), Previous);
-	EXPECT_TRUE(Previous->HasBegunPlay());
-	EXPECT_EQ(Host->GetWorldContexts().size(), 1u);
+	EXPECT_EQ(Host->GetWorld(), nullptr);
+	EXPECT_EQ(Host->GetMainScene(), nullptr);
+	EXPECT_TRUE(Host->GetWorldContexts().empty());
 	ASSERT_TRUE(Required->SetWorldAsset(TSoftObjectPtr<DWorld>(Room)));
-	ASSERT_EQ(Travel(true).Phase, EMapChangePhase::Canceled);
-	ASSERT_EQ(Host->GetWorld(), Previous);
-	EXPECT_TRUE(Previous->HasBegunPlay());
-	EXPECT_EQ(Host->GetWorldContexts().size(), 1u);
-	ASSERT_EQ(Travel(false, true).Phase, EMapChangePhase::Failed);
-	ASSERT_EQ(Host->GetWorld(), Previous);
-	EXPECT_TRUE(Previous->HasBegunPlay());
+	ASSERT_EQ(Travel(true).Phase, EMapChangePhase::Failed);
+	EXPECT_EQ(Host->GetWorld(), nullptr);
+	EXPECT_TRUE(Host->GetWorldContexts().empty());
 	const auto Started = Travel(false);
 	ASSERT_EQ(Started.Phase, EMapChangePhase::Committed) << Started.Diagnostic;
 	auto* Play = Host->GetWorld();
@@ -1322,6 +1342,7 @@ TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 	DWorld* Source = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
 	ASSERT_NE(Source->GetPersistentLevel()->SpawnActor<FMapChangeQueryActor>("Observer"), nullptr);
+	ASSERT_NE(Source->GetPersistentLevel()->SpawnActor<APointLightActor>("RegistrationProbe"), nullptr);
 	FPreviewLifecycleRenderer Renderer;
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
@@ -1340,7 +1361,17 @@ TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 	{
 		TWeakObjectPtr<AActor> Observer;
 		TWeakObjectPtr<DWorld> Candidate;
-		int Begins = 0, Departures = 0, Completions = 0;
+		int Begins = 0, Departures = 0, Registrations = 0, Completions = 0;
+		Renderer.OnRegisterLight = [&] {
+			++Registrations;
+			EXPECT_EQ(Departures, 1);
+			ASSERT_NE(Host->GetWorld(), nullptr);
+			EXPECT_FALSE(Host->GetWorld()->HasBegunPlay());
+			EXPECT_NE(Host->GetWorld()->FindActorByName("RegistrationProbe"), nullptr);
+			EXPECT_NE(Host->GetWorldContextFromWorld(Host->GetWorld()), nullptr);
+			EXPECT_EQ(Host->GetWorldContextFromWorld(Previous), nullptr);
+			Host->CancelPendingMapChange();
+		};
 		FMapChangeQueryActor::OnEnd = [&](AActor& Actor) {
 			if (&Actor != Departing) return;
 			++Departures;
@@ -1387,21 +1418,23 @@ TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 					EXPECT_TRUE(Host->GetWorld()->HasBegunPlay());
 				}
 			}}));
+		if (bCancel)
+		{
+			EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
+			EXPECT_EQ(Host->GetWorld(), Previous);
+			Host->CancelPendingMapChange();
+		}
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
 		{
 			ProcessAsyncLoading();
 			FMapChangeTestAccess::Tick(*Host);
-			if (bCancel && Host->GetMapChangeProgress()->Phase == EMapChangePhase::Ready)
-			{
-				EXPECT_EQ(Host->GetWorld(), Previous);
-				EXPECT_EQ(Host->GetWorldContexts().size(), 2u);
-				Host->CancelPendingMapChange();
-			}
 			std::this_thread::yield();
 		}
 		ASSERT_EQ(Completions, 1);
 		EXPECT_EQ(Departures, bCancel ? 0 : 1);
+		EXPECT_EQ(Registrations, bCancel ? 0 : 1);
+		Renderer.OnRegisterLight = {};
 		FMapChangeQueryActor::OnBegin = {};
 		FMapChangeQueryActor::OnEnd = {};
 	}
@@ -1464,12 +1497,11 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 			++Completions;
 			EXPECT_EQ(Progress.Phase, EMapChangePhase::Committed) << Progress.Diagnostic;
 		}}));
-	for (int Frame = 0; Frame < 12 && Host->GetMapChangeProgress()->Phase != EMapChangePhase::RegisteringWorld; ++Frame)
-	{
-		FMapChangeTestAccess::Tick(*Host);
-		ProcessAsyncLoading();
-	}
-	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::RegisteringWorld);
+	FMapChangeTestAccess::Tick(*Host);
+	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets);
+	EXPECT_EQ(Host->GetWorld(), nullptr);
+	EXPECT_TRUE(Host->GetWorldContexts().empty());
+	Host->CancelPendingMapChange();
 	for (int Frame = 0; Frame < 12 && Completions == 0; ++Frame)
 	{
 		FMapChangeTestAccess::Tick(*Host);
@@ -1532,7 +1564,12 @@ TEST(FWorldTests, PackageMapChangeFollowsRedirectAndKeepsSourceWorldAcrossCollec
 	FMapChangeTestAccess::SetAssetManager(*Host, Manager.Get());
 	Host->SetWorld(CreateWorld(Host.Get(), EWorldType::Editor));
 	ASSERT_TRUE(Host->OpenLevel(FSoftObjectPath(AliasPath)));
+	EXPECT_EQ(FindResidentPackage(MapPath), nullptr);
 	FMapChangeTestAccess::Tick(*Host);
+	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets) << Host->GetMapChangeProgress()->Diagnostic;
+	EXPECT_EQ(Host->GetWorld(), nullptr);
+	EXPECT_EQ(Host->GetMainScene(), nullptr);
+	EXPECT_TRUE(Host->GetWorldContexts().empty());
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!FindResidentPackage(AliasPath) && std::chrono::steady_clock::now() < Deadline)
 	{
@@ -1643,6 +1680,15 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	auto* PreviousEngine = std::exchange(GEngine, Host.Get());
 	struct FRestore { DEngine* Previous; ~FRestore() { GEngine = Previous; } } Restore{PreviousEngine};
 	Host->SetWorld(CreateWorld(Host.Get(), EWorldType::Editor));
+	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath), .Preload = Preload}));
+	FMapChangeTestAccess::Tick(*Host);
+	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
+	Host->CancelPendingMapChange();
+	FMapChangeTestAccess::Tick(*Host);
+	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Canceled);
+	EXPECT_FALSE(Preload->WasCanceled());
+	EXPECT_NE(Host->GetWorld(), nullptr);
+
 	int Completions = 0;
 	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath), .Preload = Preload,
 		.OnComplete = [&](const FMapChangeProgress& Progress) {
@@ -1652,7 +1698,8 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 		}}));
 	Preload.reset();
 	FMapChangeTestAccess::Tick(*Host);
-	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets);
+	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
+	EXPECT_NE(Host->GetWorld(), nullptr);
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (Completions == 0 && std::chrono::steady_clock::now() < Deadline)
 	{
@@ -1695,7 +1742,59 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	if (FindResidentPackage(PackagePath)) EXPECT_TRUE(UnloadPackage(PackagePath));
 }
 
-TEST(FWorldTests, MapChangeInitializationFailurePreservesTheCurrentWorld)
+TEST(FWorldTests, TravelValidatesBeforeRetirementAndShutdownReleasesPendingLoad)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	const std::array Definitions{FMountPoint{.VirtualRoot = "/ShutdownTravel/", .Owner = EMountOwner::Test,
+		.Root = Testing::CreateTestFixtureDirectory("ShutdownTravel"), .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Mounts(Definitions);
+	ASSERT_TRUE(Mounts.IsValid());
+	FPackagePath Map, Missing;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ShutdownTravel/Map", Map));
+	ASSERT_TRUE(FPackagePath::TryCreate("/ShutdownTravel/Missing", Missing));
+	DWorld* Source = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Map, Source));
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Map));
+	FPreviewLifecycleRenderer Renderer;
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
+	auto* Previous = CreateWorld(Host.Get());
+	Host->SetWorld(Previous);
+	ASSERT_TRUE(Previous->BeginPlay());
+	for (const auto& Request : {FMapChangeRequest{.Path = FSoftObjectPath(Missing)},
+		FMapChangeRequest{.Path = FSoftObjectPath(Map), .GameMode = AActor::StaticClass()}})
+	{
+		ASSERT_TRUE(Host->OpenLevel(Request));
+		FMapChangeTestAccess::Tick(*Host);
+		EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Failed);
+		EXPECT_EQ(Host->GetWorld(), Previous);
+		EXPECT_TRUE(Previous->HasBegunPlay());
+		EXPECT_EQ(FindResidentPackage(Map), nullptr);
+	}
+
+	TWeakObjectPtr<DWorld> Departing(Previous);
+	int Completions = 0;
+	ASSERT_TRUE(Host->OpenLevel({.Path = FSoftObjectPath(Map),
+		.OnComplete = [&](const FMapChangeProgress&) { ++Completions; }}));
+	FMapChangeTestAccess::Tick(*Host);
+	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets) << Host->GetMapChangeProgress()->Diagnostic;
+	EXPECT_EQ(Host->GetWorld(), nullptr);
+	EXPECT_TRUE(IsGarbageCollectionRequested());
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(Departing.IsValid());
+	Host->PreExit();
+	EXPECT_FALSE(Host->IsPreparingMapChange());
+	ProcessAsyncLoading();
+	FMapChangeTestAccess::Tick(*Host);
+	EXPECT_EQ(Completions, 0);
+	EXPECT_TRUE(Host->GetWorldContexts().empty());
+	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FWorldTests, MapChangeInitializationFailureClosesThePublishedWorld)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -1740,8 +1839,11 @@ TEST(FWorldTests, MapChangeInitializationFailurePreservesTheCurrentWorld)
 		ASSERT_TRUE(Progress);
 		EXPECT_EQ(Progress->Phase, EMapChangePhase::Failed);
 		EXPECT_NE(Progress->Diagnostic.find("World callback exception"), std::string::npos) << Progress->Diagnostic;
-		EXPECT_EQ(Host->GetWorld(), Previous);
-		EXPECT_FALSE(Previous->IsShutdownRequested());
+		EXPECT_EQ(Host->GetWorld(), nullptr);
+		EXPECT_EQ(Host->GetMainScene(), nullptr);
+		EXPECT_TRUE(Host->GetWorldContexts().empty());
+		EXPECT_TRUE(Previous->IsShutdownRequested());
+		EXPECT_EQ(Renderer.DestroyedScenes, 1);
 		EXPECT_EQ(Level->GetWorld(), nullptr);
 		Host->PreExit();
 		auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);

@@ -17,7 +17,9 @@ state machine and checked placement edits.
 [P3](../Plans/WorldPublicationAndStartupLevels.md) completed with publication
 before gameplay and explicit startup readiness in Game and PIE.
 [P4](../Plans/IncrementalLevelActivation.md) completed with shared incremental
-work and checked actor membership. P5 is ready for planning.
+work and checked actor membership.
+[P3.1](../Plans/OrdinaryMapTravel.md) completed with teardown before map
+loading and selection before World initialization. P5 is ready for planning.
 P6 and P7 require evidence.
 
 ## Outcome
@@ -87,7 +89,11 @@ Do not import networking, replication or UE editor infrastructure solely for par
   Exit when a large single cell spans ticks under a fixed work limit,
   cancellation at every phase unwinds cleanly and startup can drain required
   work. Record membership probe counts and isolate duplication time.
-- [ ] P5: **World Partition Demand and Scheduling**. Requires P4. Move spatial
+- [x] P3.1: **Ordinary Map Travel**. Requires P3 and P4. Supersede P3's
+  reversible candidate preparation for Game. Retire the old session before
+  loading, publish before initialization and close failed travel without
+  rolling back gameplay. Preserve PIE restoration and required startup.
+- [ ] P5: **World Partition Demand and Scheduling**. Requires P4 and P3.1. Move spatial
   decisions out of DWorld, query candidates in the existing grid and prioritize
   pending work by source relevance with stable ties. Exit when results match
   a full-scan oracle for movement, overlapping sources and withdrawal, nearby

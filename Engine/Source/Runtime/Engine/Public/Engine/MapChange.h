@@ -10,8 +10,8 @@ namespace Durin
 	class DClass;
 	enum class EMapChangePhase : uint8
 	{
-		LoadingAssets, RegisteringWorld, PreparingLevels,
-		Ready, Publishing, Committed, Failed, Canceled
+		Preflight, LoadingAssets, RegisteringWorld, PreparingLevels,
+		StartingPlay, Committed, Failed, Canceled
 	};
 	constexpr auto IsMapChangeComplete(EMapChangePhase Phase) -> bool
 	{
@@ -21,11 +21,11 @@ namespace Durin
 	{
 		switch (Phase)
 		{
+		case EMapChangePhase::Preflight: return "Validating travel";
 		case EMapChangePhase::LoadingAssets: return "Loading assets";
 		case EMapChangePhase::RegisteringWorld: return "Registering scene";
 		case EMapChangePhase::PreparingLevels: return "Preparing startup levels";
-		case EMapChangePhase::Ready: return "Ready to commit";
-		case EMapChangePhase::Publishing: return "Publishing World";
+		case EMapChangePhase::StartingPlay: return "BeginPlay";
 		case EMapChangePhase::Committed: return "Committed";
 		case EMapChangePhase::Failed: return "Failed";
 		case EMapChangePhase::Canceled: return "Canceled";
@@ -35,7 +35,7 @@ namespace Durin
 	struct FMapChangeProgress
 	{
 		uint64 Id = 0;
-		EMapChangePhase Phase = EMapChangePhase::LoadingAssets;
+		EMapChangePhase Phase = EMapChangePhase::Preflight;
 		double ElapsedSeconds = 0;
 		double PhaseSeconds = 0;
 		std::string Diagnostic;

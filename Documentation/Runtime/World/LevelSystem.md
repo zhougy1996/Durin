@@ -73,7 +73,8 @@ readiness includes scene membership and component registration.
 PIE publishes the play World before gameplay. A stop during startup callbacks
 is deferred to the World operation boundary. A failed start tears down the
 session and restores the editor root and saved mounts. Game travel retires
-the previous World before starting the published one. See
+the previous World before requesting the map. The destination is current
+while its required levels prepare. Failure after retirement leaves no Game World. See
 [Runtime Lifecycle](../Application/RuntimeLifecycle.md) for cancellation and
 post-publication failures.
 
@@ -141,8 +142,8 @@ The editor owns attachment snapshots, registration-state restoration, collector
 retention and persistence admission; see
 [Actor structure commands](../../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands).
 
-The editor activates the authored World. Game travel prepares an independent
-copy before committing it. Each World has at most one persistent level.
+The editor activates the authored World. Game travel selects an independent
+runtime copy before activating its root. Each World has at most one persistent level.
 `InitializePersistentLevel()` creates that owned object if absent. Loading
 assets and creating the object leave scene membership unchanged.
 `ActivatePersistentLevel()` initializes it if necessary and attaches it after
@@ -333,10 +334,11 @@ and preview Worlds are separate contexts, not separate editor engines.
 `DEngine::GetWorldContexts()` and `GetWorldContextFromWorld()` expose borrowed
 role/World views. Contexts contain weak identities; existing engine fields or
 preview owners retain World lifetime. Do not retain a context address across
-registration/removal. SetWorld registers an active World, and World shutdown
-removes its context. Successful World subsystem initialization automatically
-registers an engine-owned World; failed or retiring initialization does not
-publish one. Context mutation is private to Engine and World. Preview owners
+registration/removal. SetWorld registers the selected World. Ordinary travel
+does this before subsystem initialization. Failed travel removes the
+destination context during cleanup. For engine-owned Worlds initialized
+before selection, successful subsystem initialization registers the context.
+World shutdown removes it. Context mutation is private to Engine and World. Preview owners
 and tools never maintain the registry manually.
 
 `DEditorEngine::GetEditorWorldContext()` requires an initialized editor World;

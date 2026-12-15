@@ -484,7 +484,7 @@ TEST_F(FGameStartupTests, DefaultMapPackageIsAdmittedBeforeAssetLoading)
 
 	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending) << Engine->GetStartupError();
 	ASSERT_TRUE(Engine->IsPreparingMapChange());
-	EXPECT_EQ(Engine->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets);
+	EXPECT_EQ(Engine->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
 	Engine->CancelPendingMapChange();
 }
 

@@ -154,6 +154,7 @@ namespace Durin
 		friend class FEngineLoop;
 		friend struct FMapChangeTestAccess;
 		friend class FMapChangeHandler;
+		auto ReleaseSceneWorld() -> void;
 		ENGINE_API auto TickMapChange() -> void;
 		// Tracks unpublished Worlds so host retirement can close their admission during boot.
 		class FWorldInitializationScope

@@ -308,7 +308,6 @@ namespace Durin
 	{
 		PreExit();
 		ClearGameInputWindow();
-		MapChange.reset();
 		if (MainWorld) MainWorld->CleanupWorld();
 		AuxiliarySceneViewports.clear();
 		MainSceneViewport.reset();
@@ -364,7 +363,9 @@ namespace Durin
 				if (auto* Controller = MainWorld->GetLocalPlayerController())
 					Controller->GetInputActions().SetDeviceBlocked(Capture.bKeyboard, Capture.bMouse);
 		}
-		if (MainWorld) MainWorld->Tick({.DeltaSeconds = DeltaSeconds, .GameInput = &GameInputState});
+		// The destination is already current while its required levels are being prepared.
+		if (MainWorld && (!MapChange || MapChange->Phase == EMapChangePhase::Preflight))
+			MainWorld->Tick({.DeltaSeconds = DeltaSeconds, .GameInput = &GameInputState});
 		GameInputState.FinishGameTick();
 
 	}
@@ -381,6 +382,7 @@ namespace Durin
 
 	auto DEngine::AreHostConsumersIdle() -> bool
 	{
+		if (MapChange && MapChange->bAdvancing) return false;
 		for (const auto& Context : WorldContexts)
 			if (auto* World = Context.World(); World && !World->IsReadyForFinishDestroy()) return false;
 		return !MainWorld || MainWorld->IsReadyForFinishDestroy();
@@ -411,6 +413,7 @@ namespace Durin
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		// Close external admission once; later calls only finish deferred teardown.
 		RequestShutdown();
+		MapChange.reset();
 		ShutdownHostConsumers();
 		const auto Contexts = WorldContexts;
 		for (const auto& Context : Contexts) if (auto* World = Context.World()) World->CleanupWorld();
@@ -426,6 +429,8 @@ namespace Durin
 		if (bShutdownRequested || (GetStartupState() != EHostStartupState::Ready && !ShouldDrawStartupScene())) return;
 		auto SubmitViewport = [this](const std::shared_ptr<FSceneViewport>& Viewport, bool bMain) {
 			if (!Viewport || !RendererModule) return;
+			// A Game viewport has no scene while loading, or after a failed handoff.
+			if (!Viewport->GetRenderScene() && (!MainScene || (MapChange && MapChange->Phase != EMapChangePhase::Preflight))) return;
 			const bool Window = Viewport->IsWindowBacked();
 			if (Window && !bMain) return;
 			if (!Window && !Viewport->ConsumeDisplayRequest()) return;
@@ -502,7 +507,7 @@ namespace Durin
 	// Only the ordinary frame advances and completes changes; UI callbacks request work.
 	auto DEngine::TickMapChange() -> void
 	{
-		if (bShutdownRequested || !MapChange) return;
+		if (bShutdownRequested || !MapChange || MapChange->bAdvancing) return;
 
 		MapChange->Tick();
 		const auto Progress = MapChange->GetProgress();
@@ -516,19 +521,25 @@ namespace Durin
 			catch (...) { DURIN_ERROR("Map change {} completion notification failed: {}", Progress.Id, FMapChangeHandler::DescribeException()); }
 		}
 	}
-	auto DEngine::AdoptSceneWorld(DWorld* World, FScenePtr Scene, uint64 Generation) -> void
+	auto DEngine::ReleaseSceneWorld() -> void
 	{
-		CheckGameThread();
-		check(World && Scene && !bShutdownRequested);
-
 		TStrongObjectPtr<DWorld> Previous(MainWorld.Get());
-		if (Previous && Previous.Get() != World)
+		if (Previous)
 		{
 			Previous->BeginTearingDown();
 			Previous->EndPlay(EEndPlayReason::LevelTransition);
 			Previous->CleanupWorld();
+			SetWorld(nullptr);
 		}
 		if (MainScene) { MainScene->Release(); MainScene.reset(); }
+	}
+
+	auto DEngine::AdoptSceneWorld(DWorld* World, FScenePtr Scene, uint64 Generation) -> void
+	{
+		CheckGameThread();
+		check(World && Scene && !bShutdownRequested);
+		if (MainWorld.Get() != World) ReleaseSceneWorld();
+		else if (MainScene) MainScene->Release();
 		MainScene = std::move(Scene);
 		SceneGeneration = Generation;
 		if (MainSceneViewport)

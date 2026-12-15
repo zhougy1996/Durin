@@ -7,6 +7,11 @@
 #include "Engine/StreamableManager.h"
 #include "Engine/Level.h"
 #include "Asset/Redirector.h"
+#include "Asset/Load.h"
+#include "Asset/RegistryOperations.h"
+#include "Actors/GameMode.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/SoftObjectPtr.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Archive.h"
@@ -66,31 +71,13 @@ namespace Durin
 				std::chrono::duration<double, std::milli>(Now - PhaseStarted).count());
 		Phase = Next; PhaseStarted = Now;
 	}
-	auto FMapChangeHandler::RetireCandidate() -> void
-	{
-		if (World)
-		{
-			auto* Retired = World.Get();
-			Retired->BeginTearingDown();
-			Retired->EndPlay(EEndPlayReason::LevelTransition);
-			Retired->CleanupWorld();
-			World.Reset();
-			MarkObjectHierarchyAsGarbage(Retired);
-		}
-		if (Scene) { Scene->Release(); Scene.reset(); }
-		if (Assets) Assets->CancelHandle();
-		Assets.reset();
-		Preload.reset();
-		PackagedWorld.Reset();
-	}
 	auto FMapChangeHandler::Fail(std::string Cause) -> void
 	{
-		// A callback may cancel and then return/throw an error while unwinding.
-		// The Tick guard will finish that cancellation exactly once.
-		if (bCancelRequested || IsMapChangeComplete(Phase)) return;
-		Error = std::format("Map change {} / {}: {}", Id, GetMapChangePhaseLabel(Phase), Cause);
+		if (IsMapChangeComplete(Phase)) return;
+		Error = std::format("Map change {} / {} / {}: {}", Id, Path.ToString(), GetMapChangePhaseLabel(Phase), Cause);
+		const bool bTravelStarted = Phase != EMapChangePhase::Preflight;
 		SetPhase(EMapChangePhase::Failed);
-		RetireCandidate();
+		if (bTravelStarted) Host.ReleaseSceneWorld();
 	}
 	FMapChangeHandler::FMapChangeHandler(DEngine& InHost, FMapChangeRequest Request)
 		: Host(InHost), Path(std::move(Request.Path)), GameMode(Request.GameMode), bStartPlay(Request.bStartPlay),
@@ -103,7 +90,11 @@ namespace Durin
 		if (Profiling::AreStartupDiagnosticsEnabled())
 			DURIN_DEBUG("Map change {}: Loading {}", Id, Path.ToString());
 	}
-	FMapChangeHandler::~FMapChangeHandler() { Cancel(); }
+	FMapChangeHandler::~FMapChangeHandler()
+	{
+		// Shutdown may destroy the owner in the middle of package loading.
+		if (Assets && !Assets->IsComplete()) Assets->CancelHandle();
+	}
 	auto FMapChangeHandler::GetProgress() const -> FMapChangeProgress
 	{
 		CheckGameThread();
@@ -134,25 +125,13 @@ namespace Durin
 	auto FMapChangeHandler::Cancel() -> void
 	{
 		CheckGameThread();
-		if (Phase == EMapChangePhase::Publishing || IsMapChangeComplete(Phase)) return;
-		if (bAdvancing)
-		{
-			bCancelRequested = true;
-			if (World)
-			{
-				World->BeginTearingDown();
-				World->EndPlay(EEndPlayReason::LevelTransition);
-			}
-			return;
-		}
+		if (Phase != EMapChangePhase::Preflight) return;
 		Error = "Map change canceled.";
 		SetPhase(EMapChangePhase::Canceled);
-		RetireCandidate();
 	}
 	auto FMapChangeHandler::Tick() -> void
 	{
 		CheckGameThread();
-		if (bAdvancing) return;
 		bAdvancing = true;
 		struct FTickScope
 		{
@@ -165,34 +144,85 @@ namespace Durin
 				const double Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Started).count();
 				if (Milliseconds >= 16.0)
 					DURIN_DEBUG("Map change {}: {} | tick {:.2f} ms | thread=GameThread", Loading.Id, GetMapChangePhaseLabel(Phase), Milliseconds);
-				if (Loading.bCancelRequested) Loading.Cancel();
 			}
 		} Scope{*this};
-		const bool bWasReady = Phase == EMapChangePhase::Ready;
 		try { Advance(); }
 		catch (...) { Fail(DescribeException()); }
-		// Recheck demand after the last cancellable frame, outside gameplay.
-		if (bWasReady && Phase == EMapChangePhase::Ready && !bCancelRequested) Commit();
+	}
+
+	auto FMapChangeHandler::Preflight() -> std::expected<void, std::string>
+	{
+		if (!Host.GetRendererModule()) return std::unexpected("Renderer services are unavailable.");
+		if (!Path.IsPackage() && !Path.IsTopLevelAsset()) return std::unexpected("Travel requires a package or top-level World.");
+		if (GameMode && *GameMode && !CanConstructObjectOfClass(*GameMode, AGameMode::StaticClass()))
+			return std::unexpected("GameMode override must be a constructible AGameMode.");
+
+		// Consult the registry or an already resident source. Never load the map here.
+		DWorld* Resident = nullptr;
+		if (Path.IsPackage())
+		{
+			if (auto* Package = FindResidentPackage(Path.GetPackagePath()); Package && Package->IsFullyLoaded())
+			{
+				auto Found = FindPackagedWorld(*Package);
+				if (!Found) return std::unexpected(std::string(Found.error()));
+				Resident = *Found;
+			}
+			else
+			{
+				FSoftObjectPath Resolved;
+				if (auto Result = ResolveLevelPackage(Path.GetPackagePath(), Resolved); !Result)
+					return std::unexpected(Result.error().ToString());
+				Resident = TSoftObjectPtr<DWorld>(Resolved).Get();
+			}
+		}
+		else
+		{
+			Resident = TSoftObjectPtr<DWorld>(Path).Get();
+			if (!Resident && !ResolveAssetObjectPathForOperation(Path, {.ExpectedClass = DWorld::StaticClass()}))
+				return std::unexpected("Cannot resolve the requested World asset.");
+		}
+		if (Resident)
+		{
+			if (!Resident->GetPersistentLevel()) return std::unexpected("Map World or PersistentLevel is missing.");
+			if (bStartPlay && !GameMode)
+			{
+				const auto Mode = ResolveWorldGameMode(*Resident);
+				if (!Mode) return std::unexpected(Mode.Result.Message);
+				GameMode = Mode.GameModeClass;
+			}
+		}
+		return {};
 	}
 
 	auto FMapChangeHandler::Advance() -> void
 	{
 		switch (Phase)
 		{
-		case EMapChangePhase::LoadingAssets:
-			if (!Assets)
+		case EMapChangePhase::Preflight:
+			if (Preload)
 			{
-				Assets = GetStreamableManager().RequestAsyncLoad(Path, {}, Path.IsPackage() ? nullptr : DWorld::StaticClass());
-				if (Path.IsPackage())
-					Assets->SetLoadCompletedCallback([this](FStreamableHandle& Handle) { CapturePackagedWorld(Handle); });
+				if (!Preload->IsComplete()) return;
+				if (const auto& Failure = Preload->GetError()) return Fail(Failure->ToString());
+				if (Preload->WasCanceled()) return Cancel();
 			}
+			if (auto Result = Preflight(); !Result) return Fail(Result.error());
+			if (Phase != EMapChangePhase::Preflight) return;
+			SetPhase(EMapChangePhase::LoadingAssets);
+			if (Host.GetWorld()) Host.ForceGarbageCollection();
+			Host.ReleaseSceneWorld();
+			if (Host.IsShutdownRequested()) return;
+			Assets = GetStreamableManager().RequestAsyncLoad(Path, {}, Path.IsPackage() ? nullptr : DWorld::StaticClass());
+			if (Path.IsPackage())
+				Assets->SetLoadCompletedCallback([this](FStreamableHandle& Handle) { CapturePackagedWorld(Handle); });
+			return;
+		case EMapChangePhase::LoadingAssets:
 			if (!Assets->IsComplete() || (Preload && !Preload->IsComplete())) return;
 			if (Preload)
 			{
 				if (const auto& Failure = Preload->GetError()) return Fail(Failure->ToString());
 			}
 			if (const auto& Failure = Assets->GetError()) return Fail(Failure->ToString());
-			if (Assets->WasCanceled() || (Preload && Preload->WasCanceled())) return Cancel();
+			if (Assets->WasCanceled() || (Preload && Preload->WasCanceled())) return Fail("Destination loading was canceled.");
 			if (!PackageWorldError.empty()) return Fail(std::move(PackageWorldError));
 			if (!GetMapAsset() || !GetMapAsset()->GetPersistentLevel()) return Fail("Map World or PersistentLevel is missing.");
 			if (auto* Manager = Path.IsPackage() && !Preload ? Host.GetAssetManager() : nullptr)
@@ -205,66 +235,55 @@ namespace Durin
 				}
 				if (Preload) return;
 			}
-			SetPhase(EMapChangePhase::RegisteringWorld);
-			return;
-		case EMapChangePhase::RegisteringWorld:
-			if (!Host.GetRendererModule()) return Fail("renderer services are unavailable.");
-			Scene = Host.GetRendererModule()->CreateScene();
-			if (!Scene) return Fail("candidate scene creation failed.");
-			if (bCancelRequested) return;
+			if (bStartPlay && !GameMode)
 			{
-				const auto Instance = DuplicateObject(GetMapAsset(), &Host, FName(std::format("SceneCandidate{}", Id)));
-				if (!Instance) return Fail(ToString(Instance.error()));
-				World = *Instance;
-			}
-			World->SetWorldType(Host.GetInitialWorldType());
-			World->SetRenderScene(Scene.get());
-			World->InitializeSubsystems(&Host);
-			if (bCancelRequested) return;
-			if (World->IsShutdownRequested()) return Fail("Candidate World retired during initialization.");
-			if (!World->ActivatePersistentLevel()) return Fail("Level registration was rejected; the previous document remains active.");
-			if (bCancelRequested) return;
-			if (bStartPlay || GameMode.has_value())
-			{
-				const auto Mode = ResolveWorldGameMode(*World, GameMode);
+				const auto Mode = ResolveWorldGameMode(*GetMapAsset());
 				if (!Mode) return Fail(Mode.Result.Message);
 				GameMode = Mode.GameModeClass;
 			}
+			SetPhase(EMapChangePhase::RegisteringWorld);
+			PublishWorld();
+			if (Phase != EMapChangePhase::PreparingLevels) return;
 			[[fallthrough]];
-		case EMapChangePhase::Ready:
 		case EMapChangePhase::PreparingLevels:
 		{
+			auto* World = Host.GetWorld();
+			if (!World) return Fail("The destination World was removed.");
 			const auto Prepared = World->PrepareStartupLevels();
 			if (!Prepared) return Fail(Prepared.error());
-			SetPhase(*Prepared ? EMapChangePhase::Ready : EMapChangePhase::PreparingLevels);
+			if (!*Prepared) return;
+			if (GameMode)
+			{
+				SetPhase(EMapChangePhase::StartingPlay);
+				if (auto Result = World->BeginPlay({.GameModeClass = *GameMode}); !Result) return Fail(Result.error());
+			}
+			SetPhase(EMapChangePhase::Committed);
 			return;
 		}
 		default: return;
 		}
 	}
-	auto FMapChangeHandler::Commit() -> void
+
+	auto FMapChangeHandler::PublishWorld() -> void
 	{
+		const auto Instance = DuplicateObject(GetMapAsset(), &Host, FName(std::format("TravelWorld{}", Id)));
+		if (!Instance) return Fail(ToString(Instance.error()));
+		TStrongObjectPtr<DWorld> World(*Instance);
+		auto Scene = Host.GetRendererModule()->CreateScene();
+		if (!Scene) return Fail("Destination scene creation failed.");
+		if (Host.IsShutdownRequested())
+		{
+			Scene->Release();
+			return Fail("Engine retired during travel.");
+		}
+		World->SetWorldType(Host.GetInitialWorldType());
 		World->LevelResidency = std::move(Assets);
 		World->PackageWorldResidency = std::move(PackagedWorld);
 		Preload.reset();
-		// EndPlay and BeginPlay callbacks can no longer cancel this change.
-		SetPhase(EMapChangePhase::Publishing);
 		Host.AdoptSceneWorld(World.Get(), std::move(Scene), Id);
-		auto* Published = World.Get();
-		World.Reset();
-		if (GameMode)
-		{
-			if (auto Result = Published->BeginPlay({.GameModeClass = *GameMode}); !Result)
-			{
-				Published->CleanupWorld();
-				Host.SetWorld(nullptr);
-				Host.MainScene->Release();
-				Host.MainScene.reset();
-				Error = std::format("Map change {} / BeginPlay after publication of {}: {}", Id, Path.ToString(), Result.error());
-				SetPhase(EMapChangePhase::Failed);
-				return;
-			}
-		}
-		SetPhase(EMapChangePhase::Committed);
+		World->InitializeSubsystems(&Host);
+		if (World->IsShutdownRequested()) return Fail("World retired during initialization.");
+		if (!World->ActivatePersistentLevel()) return Fail("Persistent level registration failed.");
+		SetPhase(EMapChangePhase::PreparingLevels);
 	}
 }
