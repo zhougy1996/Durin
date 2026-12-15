@@ -767,6 +767,8 @@ function(durin_exclude_native_test_sources)
 				"Native-test source ${_durin_test_source_absolute} is already owned by "
 				"${_durin_existing_owner}.")
 		endif()
+		file(RELATIVE_PATH _excluded_relative "${CMAKE_SOURCE_DIR}" "${_durin_test_source_absolute}")
+		set_property(GLOBAL APPEND PROPERTY DURIN_EXCLUDED_NATIVE_TEST_SOURCES "${_excluded_relative}")
 		set_property(GLOBAL APPEND PROPERTY DURIN_OWNED_NATIVE_TEST_SOURCES
 			"${_durin_test_source_absolute}")
 		set_property(GLOBAL
@@ -1142,10 +1144,14 @@ function(durin_generate_native_test_registry output_path)
 	if(NOT _projects)
 		set(_projects "[]")
 	endif()
+	get_property(_excluded GLOBAL PROPERTY DURIN_EXCLUDED_NATIVE_TEST_SOURCES)
+	list(SORT _excluded)
+	durin_json_string_array(_excluded_json ${_excluded})
 	get_property(_fingerprint GLOBAL PROPERTY DURIN_TEST_GRAPH_FINGERPRINT)
 	string(CONCAT _durin_registry
 		"{\n"
-		"  \"schemaVersion\": 5,\n"
+		"  \"schemaVersion\": 6,\n"
+		"  \"excludedSources\": ${_excluded_json},\n"
 		"  \"identity\": {\"sourceDir\":\"${_durin_source_dir_json}\","
 		"\"binaryDir\":\"${_durin_binary_dir_json}\",\"preset\":\"${_durin_preset_json}\","
 		"\"configuration\":\"${_durin_configuration_json}\"},\n"

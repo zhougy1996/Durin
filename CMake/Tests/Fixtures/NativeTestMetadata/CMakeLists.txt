@@ -12,6 +12,7 @@ if(DURIN_METADATA_PROBE STREQUAL "unavailable")
 	return()
 endif()
 
+durin_exclude_native_test_sources(RATIONALE "Probe configuration" SOURCES Empty.cpp)
 add_custom_target(ProbeTests SOURCES Empty.cpp)
 set_property(TARGET ProbeTests PROPERTY DURIN_TEST_SOURCES
 	"Tests/Z.cpp;Tests/A.cpp;Tests/A.cpp")

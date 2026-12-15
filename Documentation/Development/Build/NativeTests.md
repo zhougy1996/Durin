@@ -55,21 +55,31 @@ build target even when `BUILD_TESTING` is enabled.
 
 Without `--base`, `affected` unions staged, unstaged, and untracked paths.
 With `--base`, it includes tracked changes relative to that Git ref plus untracked
-paths. Production module paths map to registry `MODULES`. Declared test `.cpp`
-files map directly to their owning targets through the registry `sources` field;
-selection does not guess target names or domains from filenames. Characterization
+paths. Renames contribute both paths. Production module paths map to registry
+`MODULES`. Declared test `.cpp` and `.mm` files map directly to their owning
+targets through the registry `sources` field. Characterization
 and qualification targets remain excluded, including when their sources change.
 Documentation-only or unrelated tooling changes may select no native tests.
 Execution uses one build and one parallel whole-target CTest selection.
-`--explain` prints input paths and decisions without building or running.
+`--explain` prints each path's rules, direct or transitive owners, matched
+ordinary target count and additional count in input order without building or running.
 
-Project test roots declared in `.dproject` carry explicit ownership. Test headers,
-data, CMake changes, and unrecognized/new/deleted test sources select the project's
-ordinary targets. Unknown test paths without a project owner select `all`, even
-when other changed paths have bounded coverage. A production-private `.cpp`
-compiled directly into tests selects those exact consumers and still contributes
-its production module coverage. Generated harness and environment sources are
-not recorded, and this map is not a production header dependency graph.
+Project test roots declared in `.dproject` carry explicit ownership. Existing
+sources in `excludedSources` can be skipped for this configuration unless a
+configured test includes them. Fixture headers with known readers select those
+readers. Unresolved fixtures, data, CMake changes and unknown or deleted test
+sources retain project coverage. Unknown native-test ownership or a failed
+dependency read expands to `all`.
+
+DevTool follows literal includes and imports backwards from changed headers
+through workspace project Source headers, test headers and registered test
+translation units. It reads current files, including inactive conditional
+branches, and retains all matches for ambiguous basenames. Production
+consumers supplement module and production-private source coverage. This is
+a conservative source scan, with no preprocessing or function-level analysis.
+Generated harnesses, external headers, hidden directories and production
+ThirdParty subtrees are outside the header walk. Computed includes in test
+sources and fixtures conservatively match all queried inputs.
 
 Before execution, DevTool compares declarations, CMake contents, and test-file
 membership with the configured registry fingerprint, reconfiguring and resolving

@@ -47,8 +47,8 @@ does not authorize GPU or application-hosted coverage.
 `test affected` defaults to staged, unstaged, and untracked changes. Use `--base`
 for changes relative to a Git ref. When runtime tests are needed, first inspect
 `affected --explain`; execute it when the resolved coverage fits the task.
-Selection uses module labels and declared test sources, not a production header
-or function dependency graph. Test headers, data, and new or unknown test sources
+Selection combines module labels, configured source ownership and live literal
+include dependencies. Unresolved test headers, data and unknown test sources
 can select a whole project's tests; shared infrastructure and unbounded build
 changes can select all ordinary tests. Inspect these expansion reasons before
 execution. Use a named target or registry set instead only when its coverage of

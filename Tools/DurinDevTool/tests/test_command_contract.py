@@ -49,6 +49,10 @@ COMMAND_CASES = (
     (("asset", "material-functions"), "asset material-functions --project Sandbox/Sandbox.dproject"),
     (("asset", "material-template"), "asset material-template /Game/Materials/PBRSurfaceMaterial_MR --project Sandbox/Sandbox.dproject"),
     (("asset", "resave"), "asset resave /Game/Characters"),
+    (("asset", "material-rust"), "asset material-rust --project Sandbox/Sandbox.dproject"),
+    (("asset", "material-foundation"), "asset material-foundation --project Sandbox/Sandbox.dproject"),
+    (("stage",), "stage --project Sandbox/Sandbox.dproject --cook-dir Build/Cook --output-dir Build/Stage --preview"),
+    (("export",), "export --project Sandbox/Sandbox.dproject --output-dir Build/Export --preview"),
     (
         ("create", "module"),
         "create module Sample --project Sandbox/Sandbox.dproject",
@@ -106,6 +110,10 @@ EXPECTED_COMMAND_PATHS = {
     ("asset", "material-functions"),
     ("asset", "material-template"),
     ("asset", "resave"),
+    ("asset", "material-rust"),
+    ("asset", "material-foundation"),
+    ("stage",),
+    ("export",),
     ("create",),
     ("create", "module"),
     ("create", "project"),
@@ -292,6 +300,7 @@ class TestCommandGrammarContract:
                     registry.parse([*split_shell_command(command), '--apply'])
         assert previewable == {
             ('asset', 'resave'), ('asset', 'material-functions'), ('asset', 'material-template'),
+            ('asset', 'material-rust'), ('asset', 'material-foundation'),
             ('create', 'module'), ('create', 'project'), ('cook',),
             ('doc', 'move'), ('doc', 'task', 'remove'), ('doc', 'plan', 'archive'), ('doc', 'roadmap', 'archive'),
             ('worktree', 'open'), ('worktree', 'prepare'), ('worktree', 'remove'),

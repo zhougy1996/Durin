@@ -14,7 +14,7 @@ from .selection import preset_build_directory
 from .settings import default_build_paths
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 REGISTRY_FILE_NAME = "DurinNativeTestRegistry.json"
 SELECTOR_DIMENSIONS = {
     "kind": "kind",
@@ -67,6 +67,8 @@ class NativeTestRegistry:
     targets: tuple[NativeTestTarget, ...]
     projects: tuple[NativeTestProject, ...] = ()
     test_graph_fingerprint: str = ""
+    excluded_sources: tuple[str, ...] = ()
+    root: Path | None = None
 
     def target(self, name: str) -> NativeTestTarget | None:
         return next((target for target in self.targets if target.name == name), None)
@@ -96,6 +98,20 @@ def _string_list(record: dict[str, object], key: str, *, target: str) -> tuple[s
             f'Native-test registry target "{target}" field "{key}" must be a string array.'
         )
     return tuple(value)
+
+
+def _source_paths(record: dict[str, object], key: str, name: str) -> tuple[str, ...]:
+    sources = _string_list(record, key, target=name)
+    if list(sources) != sorted(set(sources)) or any(
+        not source or "\\" in source or ":" in source
+        or PurePosixPath(source).is_absolute()
+        or ".." in PurePosixPath(source).parts
+        or str(PurePosixPath(source)) != source
+        or not source.endswith((".cpp", ".mm"))
+        for source in sources
+    ):
+        raise BuildToolError(f'Native-test registry target "{name}" has invalid source paths.')
+    return sources
 
 
 def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
@@ -140,16 +156,7 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
         if not isinstance(record, dict) or not isinstance(record.get("name"), str):
             raise BuildToolError(f'Configured native-test registry "{path}" has an invalid target record.')
         name = str(record["name"])
-        sources = _string_list(record, "sources", target=name)
-        if list(sources) != sorted(set(sources)) or any(
-            not source or "\\" in source or ":" in source
-            or PurePosixPath(source).is_absolute()
-            or ".." in PurePosixPath(source).parts
-            or str(PurePosixPath(source)) != source
-            or not source.endswith((".cpp", ".mm"))
-            for source in sources
-        ):
-            raise BuildToolError(f'Native-test registry target "{name}" has invalid source paths.')
+        sources = _source_paths(record, "sources", name)
         execution_host = record.get("executionHost")
         resolved_execution_host = record.get("resolvedExecutionHost")
         if execution_host not in {"direct", "application"}:
@@ -192,8 +199,12 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
             if value and (Path(value).is_absolute() or ".." in Path(value).parts):
                 raise BuildToolError(f'Invalid native-test project path in "{path}": {value}')
         projects.append(NativeTestProject(record["name"], record["descriptor"], record["testRoot"]))
+    excluded = _source_paths(document, "excludedSources", "configuration")
+    owned = {source.casefold() for target in targets for source in target.sources}
+    if any(source.casefold() in owned for source in excluded):
+        raise BuildToolError("Configured native-test source also listed as excluded.")
     return NativeTestRegistry(path, context.preset.name, tuple(targets), tuple(projects),
-                              str(document.get("testGraphFingerprint", "")))
+                              str(document.get("testGraphFingerprint", "")), excluded, root)
 
 
 def _parse_selector(expression: str) -> dict[str, set[str]]:

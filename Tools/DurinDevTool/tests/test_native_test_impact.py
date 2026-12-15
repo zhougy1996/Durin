@@ -171,6 +171,93 @@ def test_shared_test_infrastructure_change_escalates_to_all(tmp_path: Path) -> N
     assert "shared native-test" in affected.reasons[0]
 
 
+def write_file(root, name, content=""):
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def test_header_closure_supplements_modules_across_projects_and_tracks_edits(tmp_path):
+    header = "Engine/Source/Runtime/RenderCore/Public/Command.h"
+    wrapper = "Engine/Source/Runtime/Other/Public/Wrapper.h"
+    fixture = "Engine/Tests/Native/Private/Fixture.h"
+    source = "Other/Tests/Native/Private/Feature.mm"
+    original = registry(tmp_path)
+    configured = replace(original, root=tmp_path, targets=original.targets + (
+        target("OtherTests", project="Other", sources=(source,)),
+        target("OptIn", kind="qualification", sources=(source,)),
+    ), projects=original.projects + (NativeTestProject("Other", "Other/Other.dproject", "Other/Tests/Native"),))
+    write_file(tmp_path, original.targets[0].sources[0], '#include "Command.h"')
+    write_file(tmp_path, header)
+    write_file(tmp_path, wrapper, '#include "Command.h"')
+    write_file(tmp_path, fixture, '#include "Wrapper.h"\n#include "Fixture.h"')
+    write_file(tmp_path, source, '# import <Private/Fixture.h>')
+    result = analyze_affected_tests(configured, (header, fixture))
+    assert result.names == ("CoreTests", "RenderContractTests", "RendererIntegrationTests", "OtherTests")
+    assert "4 matched, +4" in result.decisions[0]
+    assert "1 matched, +0" in result.decisions[1]
+    assert analyze_affected_tests(configured, (fixture,)).names == ("OtherTests",)
+    write_file(tmp_path, source)
+    assert analyze_affected_tests(configured, (fixture,)).projects == ("Engine",)
+    assert analyze_affected_tests(configured, (header,)).names == result.names[:-1]
+
+
+def test_configuration_exclusion_is_exact_and_does_not_cancel_other_paths(tmp_path):
+    source = "Engine/Tests/Native/Misc/Private/Unavailable.mm"
+    configured = replace(registry(tmp_path), root=tmp_path, excluded_sources=(source,))
+    write_file(tmp_path, source)
+    write_file(tmp_path, configured.targets[0].sources[0])
+    result = analyze_affected_tests(configured, (source, configured.targets[0].sources[0]))
+    assert result.names == ("CoreTests",)
+    assert "excluded by configuration" in result.decisions[0]
+    assert not analyze_affected_tests(configured, (source,)).names
+    assert analyze_affected_tests(configured, (source + ".cpp",)).projects == ("Engine",)
+    available = replace(configured, excluded_sources=(), targets=(target("AppleTests", sources=(source,)),))
+    assert analyze_affected_tests(available, (source,)).names == ("AppleTests",)
+    write_file(tmp_path, configured.targets[0].sources[0], '#include "Unavailable.mm"')
+    assert analyze_affected_tests(configured, (source,)).names == ("CoreTests",)
+    write_file(tmp_path, configured.targets[0].sources[0])
+    (tmp_path / source).unlink()
+    assert analyze_affected_tests(configured, (source,)).projects == ("Engine",)
+
+
+def test_fixture_ambiguity_retains_all_readers_and_deleted_header_falls_back(tmp_path):
+    a = "Engine/Tests/Native/A/Shared.h"
+    b = "Engine/Tests/Native/B/Shared.h"
+    original = registry(tmp_path)
+    second = "Engine/Tests/Native/B/Second.cpp"
+    configured = replace(original, root=tmp_path, targets=original.targets + (
+        target("SecondTests", sources=(second,)),
+    ))
+    write_file(tmp_path, a)
+    write_file(tmp_path, b)
+    write_file(tmp_path, original.targets[0].sources[0], '#include "A/Shared.h"')
+    write_file(tmp_path, second, '#include "B/Shared.h"')
+    assert analyze_affected_tests(configured, (a,)).names == ("CoreTests", "SecondTests")
+    (tmp_path / a).unlink()
+    assert analyze_affected_tests(configured, (a,)).projects == ("Engine",)
+
+
+def test_included_translation_unit_keeps_both_consumers(tmp_path):
+    original = registry(tmp_path)
+    source = original.targets[0].sources[0]
+    wrapper = "Engine/Tests/Native/Misc/Private/Wrapper.cpp"
+    configured = replace(original, root=tmp_path, targets=original.targets + (
+        target("WrapperTests", sources=(wrapper,)),
+    ))
+    write_file(tmp_path, source, '#include "Forward.h"')
+    write_file(tmp_path, wrapper, '#include "CoreTests.cpp"')
+    for path in (source, "Engine/Source/Runtime/Core/Public/Forward.h"):
+        assert analyze_affected_tests(configured, (path,)).names == ("CoreTests", "WrapperTests")
+
+
+def test_incomplete_index_cannot_drop_coverage(tmp_path):
+    configured = replace(registry(tmp_path), root=tmp_path)
+    result = analyze_affected_tests(configured, ("Engine/Source/Runtime/Core/Public/Name.h",))
+    assert result.run_all
+    assert "cannot read" in result.decisions[0]
+
+
 def test_changed_path_discovery_combines_worktree_sets(monkeypatch, tmp_path: Path) -> None:
     outputs = iter(("tracked.cpp\0", "staged.cpp\0", "untracked.cpp\0"))
     monkeypatch.setattr(
@@ -195,5 +282,6 @@ def test_changed_path_discovery_uses_requested_base(monkeypatch, tmp_path: Path)
     monkeypatch.setattr("durin_dev_tool.build.native_test_impact._run_git", run_git)
 
     assert discover_changed_paths(tmp_path, "origin/main") == ("base.cpp",)
+    assert "--no-renames" in calls[0]
     assert calls[0][-2:] == ["origin/main", "--"]
     assert len(calls) == 2

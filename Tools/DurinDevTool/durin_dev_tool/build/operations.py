@@ -453,8 +453,8 @@ def dispatch_request(
         )
         output.info(f"Reason: {'; '.join(affected.reasons)}")
         if request.test_explain:
-            for path in changed_paths:
-                output.raw_line(path)
+            for decision in affected.decisions:
+                output.raw_line(decision)
         if affected.run_all:
             output.info("Resolved selection: all")
             if request.test_explain:

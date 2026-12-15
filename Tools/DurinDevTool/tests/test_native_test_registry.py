@@ -201,7 +201,7 @@ def test_private_source_report_selects_owned_seams(
 
 def test_registry_loader_rejects_wrong_preset_identity(tmp_path: Path) -> None:
     document = {
-        "schemaVersion": 5,
+        "schemaVersion": 6,
         "identity": {
             "sourceDir": str(REPOSITORY_ROOT),
             "binaryDir": str(tmp_path),
@@ -238,11 +238,19 @@ def test_registry_loader_preserves_sorted_relative_source_paths(tmp_path):
     assert load_source_registry(tmp_path, sources).targets[0].sources == tuple(sources)
 
 
-def load_source_registry(tmp_path, sources):
+def test_registry_loader_validates_configuration_exclusions(tmp_path):
+    assert load_source_registry(tmp_path, [], ["A.mm"]).excluded_sources == ("A.mm",)
+    with pytest.raises(BuildToolError, match="source"):
+        load_source_registry(tmp_path, [], ["../A.cpp"])
+    with pytest.raises(BuildToolError, match="also listed"):
+        load_source_registry(tmp_path, ["A.cpp"], ["A.cpp"])
+
+
+def load_source_registry(tmp_path, sources, excluded=()):
     record = dict(name="ProbeTests", kind="feature", domains=["probe"], modules=[],
                   backends=[], stacks=[], resourceLocks=[], executionHost="direct",
                   resolvedExecutionHost="direct", sources=sources)
-    document = dict(schemaVersion=5, identity=dict(sourceDir=str(tmp_path),
+    document = dict(schemaVersion=6, excludedSources=excluded, identity=dict(sourceDir=str(tmp_path),
                     binaryDir=str(tmp_path), preset="debug"), targets=[record])
     (tmp_path / "DurinNativeTestRegistry.json").write_text(json.dumps(document))
     context = SimpleNamespace(preset=SimpleNamespace(name="debug"),

@@ -20,7 +20,7 @@ class TestCore:
         request = NativeTestRequest(target="affected", test_operation="affected", test_explain=True)
         context = SimpleNamespace(request=request)
         affected = SimpleNamespace(run_all=selection == "all", targets=() if selection == "empty" else (object(),),
-                                   names=("CoreTests",), reasons=("test impact",))
+                                   names=("CoreTests",), reasons=("test impact",), decisions=("changed.cpp: registered source",))
         stream = io.StringIO()
         with mock.patch.object(operations, "discover_changed_paths", return_value=("changed.cpp",)), \
              mock.patch.object(operations, "load_affected_registry"), \
@@ -30,7 +30,7 @@ class TestCore:
                                         BuildOutput(color="never", stdout=stream), repository=SimpleNamespace(root=tmp_path))
         execute.assert_not_called()
         assert context.request is request
-        assert "changed.cpp" in stream.getvalue()
+        assert "changed.cpp: registered source" in stream.getvalue()
 
     @pytest.mark.parametrize("selection", ["bounded", "all", "empty"])
     @pytest.mark.parametrize("custom_report", [False, True])
@@ -43,7 +43,7 @@ class TestCore:
         context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(),
             {'debug': preset}, preset, 'windows', cmake='cmake', jobs=8, environment={})
         affected = SimpleNamespace(run_all=selection == "all", targets=() if selection == "empty" else (object(),),
-            names=("CoreTests",), reasons=("test impact",))
+            names=("CoreTests",), reasons=("test impact",), decisions=("changed.cpp: registered source",))
         output_stream = io.StringIO()
         output = BuildOutput(color="never", stdout=output_stream)
         acquired = SimpleNamespace(request=request, context=context)
