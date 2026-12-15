@@ -13,11 +13,11 @@ Stages 0 through 2 are complete for P1 of the [UE 5.8 Renderer Architecture road
 The single producer builds private ranges synchronously and publishes in capture
 order. [Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.md)
 moved pass selection into the range and shared pipeline identity into publication.
-[ShaderMap Resource Publication](ShaderMapResourcePublication.md) owns the
-next work. Complete maps currently need a second update on a cold lookup.
-Remove that dependency before Stage 3 schedules ranges through RDG.
-P1 will test overlapping invalidation during a real readiness transition.
-See Stage 2 evidence for validation and the hidden LOD test correction.
+[ShaderMap Resource Publication](ShaderMapResourcePublication.md) established
+first-update publication for complete maps. A visible miss builds only the
+affected frame pass and leaves the scene dirty queue alone. Stage 3 can now
+schedule the existing ranges with RDG. Delay a range across fixed shader
+completion to test the material owner's invalidation against stale results.
 Device changes and competing CPU work make elapsed time advisory for P1.
 Use ordered work counts, correctness and controlled overlap as acceptance
 criteria. No performance threshold was qualified.
@@ -100,8 +100,8 @@ only after validation, installation and retry bookkeeping.
 
 #### First conflicts and lifetime
 
-1. The producer itself probes `FindCachedCommand` before building. Complete
-   an earlier conflicting publication before the next scene mutation or probe.
+1. Ordered publication probes `FindCachedCommand` after private construction.
+   Complete an earlier conflicting publication before the next scene mutation.
    The no-resource calls in `RendererModule.cpp` and `HitProxyRenderer.cpp`
    can still detach or replace owners. They must respect this boundary.
 2. [PrepareView_RenderThread](../../Engine/Source/Runtime/Renderer/Private/Renderers/SceneRenderPreparation.cpp)
@@ -115,8 +115,9 @@ only after validation, installation and retry bookkeeping.
    `ResolveViewForSubmission` as a conservative common boundary. With
    `DURIN_MESH_DRAW_CACHE=early`, section or GBuffer preparation can read
    `FindStaticCommandInfo` and `GetRetainedBindings` in `SelectStaticPipeline`.
-   Default binding checks storage generation in `BindDrawCommands_RenderThread`
-   then calls `FindCachedCommand` and `GetCommand` during group selection.
+   Both modes check storage generation in `PrepareUniforms_RenderThread`
+   and call `FindStaticCommand` and `GetCommand` during group selection.
+   `FindCachedCommand` checks for duplicates during ordered publication.
    Waiting until draw recording misses both consumers. Guard earlier nested
    captures or invalidation at their actual entry if they occur.
 4. On removal, material refresh, list replacement, generation reset, RHI

@@ -83,7 +83,7 @@ namespace Durin
 			bool bBindingsReady;
 			auto IsComplete() const -> bool { return Uniforms == EUniformPreparation::Complete && bBindingsReady; }
 		};
-		auto BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
+		auto BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
 			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FGPUSceneDynamicContext& ExpectedContext)
 			-> FCommandPreparationResult;
 
@@ -91,7 +91,7 @@ namespace Durin
 		auto BindDrawPasses_RenderThread(
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
 		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
-			FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
+			FScene* Scene, const FPreparedStaticMeshView& PreparedView,
 			FResolvedStaticMeshView& ResolvedView) -> EUniformPreparation;
 
 		friend class FPrimitiveSceneInfo;

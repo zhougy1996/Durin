@@ -6180,8 +6180,24 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 	};
 	// A complete generated map publishes all hidden LODs in the first update.
 	const size_t PerLOD = GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5 ? 7u : 5u;
-	const auto TwoLODs = RenderHidden(2 * PerLOD);
-	ASSERT_EQ(TwoLODs, 2 * PerLOD);
+	const size_t TwoLODs = 2 * PerLOD;
+	// Inspect one family before the normal helper can retry pending view resources.
+	EnqueueRenderCommand("InspectColdHiddenLODs", [&](FRHICommandListImmediate& Commands) {
+		FGeometryQualificationFrame Frame(Commands);
+		auto Output = GDynamicRHI->RHICreateTexture(Commands, Target);
+		ASSERT_TRUE(Output);
+		FSceneViewFamily Family(&*Scene, View);
+		const auto Result = Tests::WarmupView(Renderer, Commands, Family, Output);
+		ASSERT_TRUE(Result == ERenderViewResult::Success || Result == ERenderViewResult::RendererResourcesPending);
+		ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
+		EXPECT_FALSE(Scene->GetPrimitiveSceneInfos().front()->IsVisible());
+		EXPECT_EQ(ObservedProxy->Submissions, 1u);
+		const auto* Storage = Scene->FindCachedMeshDrawCommands();
+		ASSERT_TRUE(Storage);
+		EXPECT_EQ(Storage->Num(), TwoLODs);
+		EXPECT_TRUE(Scene->UpdateStaticMeshes().empty());
+	});
+	FlushRenderingCommands();
 	EXPECT_EQ(RenderHidden(TwoLODs), TwoLODs);
 	SetLastLODReady(true);
 	const auto ThreeLODs = RenderHidden(3 * PerLOD);
@@ -7054,7 +7070,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 		TRefCountPtr<FRHIUniformBuffer> Held;
 		int32 Slot = INDEX_NONE;
 		uint64 Revision = 0;
-		const auto Capture = [&](const std::array<uint8,3>& Expected, DMaterialInterface* PreviewInstance = nullptr) {
+		const auto Capture = [&](const std::array<uint8,3>& Expected, DMaterialInterface* PreviewInstance = nullptr,
+			bool bExpectCached = true) {
 			FlushRenderingCommands();
 			const auto ProxyRef = PreviewInstance
 				? PreviewInstance->GetRenderProxy(Scene->GetFeatureLevel(), EMaterialQualityLevel::High)
@@ -7092,10 +7109,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 			if (PreviewInstance) return;
 
 			Pixels.clear();
-			static uint64 Hits;
-			Hits = 0;
+			static uint64 Hits, Misses;
+			Hits = Misses = 0;
 			const auto Result = RenderPreparedGeometryView(Renderer, *Persistent, View, TargetDesc, [] {
-				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Hits = Value.StaticMesh.PersistentCommandHits; });
+				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) {
+					Hits = Value.StaticMesh.PersistentCommandHits;
+					Misses = Value.StaticMesh.PersistentCommandMisses;
+				});
 			}, Read);
 			EnqueueRenderCommand("InspectCubeMaterialCommand", [&](FRHICommandListImmediate&) {
 				SetViewRenderTelemetrySink(nullptr);
@@ -7106,6 +7126,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 				ASSERT_TRUE(Owner->GetStaticMeshes());
 				const auto Info = Storage->FindStaticCommandInfo(*Owner, *Owner->GetStaticMeshes(), 0,
 					{EMeshPipelinePass::Forward, ERHIDepthCompareOp::Less, 1});
+				if (!bExpectCached)
+				{
+					EXPECT_EQ(Info.CommandIndex, INDEX_NONE);
+					EXPECT_EQ(Storage->Num(), 0u);
+					return;
+				}
 				const auto* Draw = Storage->GetCommand(Info);
 				ASSERT_TRUE(Draw);
 				const auto& Data = InstanceProxy->GetMaterialWithFallback();
@@ -7127,7 +7153,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 			});
 			FlushRenderingCommands();
 			ASSERT_EQ(Result, ERenderViewResult::Success);
-			EXPECT_GT(Hits, 0u);
+			if (bExpectCached) { EXPECT_GT(Hits, 0u); }
+			else
+			{
+				EXPECT_EQ(Hits, 0u);
+				EXPECT_GT(Misses, 0u);
+			}
 			CheckPixel(48);
 		};
 		TStrongObjectPtr<DMaterialInstanceConstant> PreviewInstance(NewObject<DMaterialInstanceConstant>());
@@ -7173,6 +7204,21 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 		ASSERT_FALSE(Instance->SetTextureParameterValue("Cube", NewObject<DTexture2D>()));
 		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube", nullptr));
 		Capture({255,255,255});
+
+		// Evict after readback without invalidating the primitive. A view miss must
+		// draw this frame and leave the next scene update idle.
+		EnqueueRenderCommand("EvictVisibleStaticCommands", [&](FRHICommandListImmediate&) {
+			Persistent->GetPrimitiveSceneInfos().front()->RemoveCachedMeshDrawCommands();
+		});
+		ASSERT_NO_FATAL_FAILURE(Capture({255,255,255}, nullptr, false));
+		ASSERT_NO_FATAL_FAILURE(Capture({255,255,255}, nullptr, false));
+		EnqueueRenderCommand("InvalidateVisibleStaticCommands", [&](FRHICommandListImmediate&) {
+			EXPECT_TRUE(Persistent->UpdateStaticMeshes().empty());
+			Persistent->GetPrimitiveSceneInfos().front()->BeginDeferredUpdateStaticMeshes();
+		});
+		Held = nullptr;
+		ASSERT_NO_FATAL_FAILURE(Capture({255,255,255}));
+
 		FResolvedMaterialParameter Resolved; ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = Sample->Metadata.Name}, Resolved));
 		Resolved.Value.GetTexture().TextureFallback = EMaterialTextureFallback::Black;
 		ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = Sample->Metadata.Name},Resolved.Value));

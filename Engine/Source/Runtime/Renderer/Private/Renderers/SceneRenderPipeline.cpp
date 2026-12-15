@@ -455,7 +455,7 @@ namespace Durin
 			}
 			const auto& Receiver = PreparedView.Receiver.StaticMeshes;
 			auto& ResolvedReceiver = ResolvedSceneResources.Receiver.StaticMeshes;
-			const auto MeshCommands = StaticMeshRenderer.BindDrawCommands_RenderThread(CommandList, Scene, ViewInfo, Receiver,
+			const auto MeshCommands = StaticMeshRenderer.BindDrawCommands_RenderThread(CommandList, Scene, Receiver,
 				ResolvedReceiver, GPUSceneDynamicContext);
 			if (MeshCommands.Uniforms == FStaticMeshRenderer::EUniformPreparation::Failed)
 				return ERenderViewResult::RendererResourcesUnavailable;

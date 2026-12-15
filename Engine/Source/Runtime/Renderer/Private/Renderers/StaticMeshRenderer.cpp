@@ -152,15 +152,13 @@ namespace Durin
 		{
 			FResolvedStaticMeshView& Resolved;
 			const FCachedMeshDrawCommandStorage* DrawLists;
-			bool bSolid;
-			bool bDirectStaticLookup;
 
 			auto AddCommandsForMesh(const FPreparedStaticMeshDraw& Draw,
 				const FPreparedStaticMeshPrimitive* Primitive) -> void
 			{
 				auto& Record = Resolved.Draws[Draw.ResolvedIndex];
 				Record.bReusedAllCommands = false;
-				const auto Owner = Primitive ? Primitive->SceneInfo.Resolve() : nullptr;
+				const auto* Owner = Primitive ? Primitive->SceneInfo.Resolve() : nullptr;
 				if (!Resolved.IsReady(Draw) || !DrawLists || !Owner || !Primitive->StaticMeshes || !Primitive->GeometryRecord
 					|| Primitive->VertexDomain != EVertexDeformationDomain::Local)
 				{
@@ -180,15 +178,12 @@ namespace Durin
 				{
 					const auto& Pipeline = Entry.ShaderBindings;
 					const auto PassType = Pipeline.GetPass();
-					const auto Existing = bDirectStaticLookup
-						? DrawLists->FindStaticCommand(*Owner, *Primitive, Draw, Pipeline, Uniform.Buffer)
-						: DrawLists->FindCachedCommand(FCachedMeshDrawCommandStorage::MakeKey(Draw, *Primitive, Pipeline, Uniform.Buffer),
-							*Owner, Primitive->CollectedBinding.get());
-					TraceMeshSelection(&Resolved, PassType, bDirectStaticLookup ? "static_direct" : "static_key");
+					const auto Existing = DrawLists->FindStaticCommand(*Owner, *Primitive, Draw, Pipeline, Uniform.Buffer);
+					TraceMeshSelection(&Resolved, PassType, "static_direct");
 					if (!Existing)
 					{
 						TraceMeshSelection(&Resolved, PassType, "static_miss");
-						if (bSolid && Uniform.Buffer) Owner->RequestStaticMeshUpdate();
+						// Leave this pass for the frame draw list. Only scene changes schedule a rebuild.
 						AllHit = false;
 						continue;
 					}
@@ -651,19 +646,19 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
-		const FSceneView& View, const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
+		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
 		const FGPUSceneDynamicContext& ExpectedContext) -> FCommandPreparationResult
 	{
 		if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()
 			|| !Resolved.GPUScenePrimitives.MatchesSubmission(ExpectedContext)) return {EUniformPreparation::Failed, false};
 		TraceMeshView(&Resolved, "bind");
-		const auto Uniforms = PrepareUniforms_RenderThread(Commands, Scene, View, Prepared, Resolved);
+		const auto Uniforms = PrepareUniforms_RenderThread(Commands, Scene, Prepared, Resolved);
 		return {Uniforms, Uniforms != EUniformPreparation::Failed
 			&& BindDrawPasses_RenderThread(Prepared, Resolved)};
 	}
 
 	auto FStaticMeshRenderer::PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
-		FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
+		FScene* Scene, const FPreparedStaticMeshView& PreparedView,
 		FResolvedStaticMeshView& ResolvedView) -> EUniformPreparation
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareMeshUniformGroups");
@@ -715,9 +710,7 @@ namespace Durin
 			}
 			ResolvedView.MaterialUniforms[Group].Uniform = Cache->GetRetainedUniformRange();
 		}
-		FState::FDrawCommandRelevancePacket Packet{ResolvedView, State->bPersistentDraws ? CachedDrawLists : nullptr,
-			View.Settings.Mode.RasterMode == ERasterMode::Solid,
-			State->bUseRetainedPipelines};
+		FState::FDrawCommandRelevancePacket Packet{ResolvedView, State->bPersistentDraws ? CachedDrawLists : nullptr};
 		for (uint32 Index = 0; Index < PreparedView.GetNumSections(); ++Index)
 		{
 			const auto& Draw = PreparedView.GetDraw(Index);

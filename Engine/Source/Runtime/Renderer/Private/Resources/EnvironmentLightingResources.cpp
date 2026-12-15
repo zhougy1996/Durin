@@ -152,7 +152,7 @@ namespace Durin
             for (auto& [View, Prepared, Resolved] : Faces)
             {
                 if (!Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved)) return {};
-                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved, Dynamic);
+                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, Prepared, Resolved, Dynamic);
                 if (!DrawCommands.IsComplete()) return {};
                 AdmitStaticMeshDraws(Prepared, Resolved);
                 if (!RendererPrivate::SetupMeshDrawCommands(Graph, Prepared, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};

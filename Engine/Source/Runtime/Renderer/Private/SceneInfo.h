@@ -67,7 +67,6 @@ namespace Durin
 		RENDERER_API ~FPrimitiveSceneInfo();
 		RENDERER_API auto AddStaticMeshes() -> void;
 		RENDERER_API auto BeginDeferredUpdateStaticMeshes() -> void;
-		auto RequestStaticMeshUpdate() -> void;
 		auto GetScene() const -> FScene* { return Scene; }
 		auto GetId() const -> FPrimitiveComponentId { return Id; }
 		auto GetIndex() const -> int32 { return PackedIndex; }
@@ -107,6 +106,7 @@ namespace Durin
 	private:
 		friend class FScene;
 		friend class RendererPrivate::FCachedMeshDrawCommandStorage;
+		auto RequestStaticMeshUpdate() -> void;
 		RENDERER_API auto DetachFromScene() -> void;
 		RendererPrivate::FCachedMeshDrawCommandStorage* DrawLists = nullptr;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;

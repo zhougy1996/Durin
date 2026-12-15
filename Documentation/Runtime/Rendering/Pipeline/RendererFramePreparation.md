@@ -175,10 +175,16 @@ continues to report logical chunks. Join time measures the completion wait.
   Changing forward or hybrid route support marks initialized scene draw lists
   for a full static mesh update. A hit-proxy-only settings change leaves the
   ordinary mesh commands valid.
-- A view selects those scene commands after deciding its LOD and pass. An
-  uncached ordinary variant uses frame storage for that draw. View uniforms,
-  lighting, instance IDs and cascade bias remain submission inputs. Providers
-  that supply batches only during view collection build frame-local commands.
+- A view selects scene commands after deciding its LOD and pass.
+  `FindStaticCommand` checks the primitive's slot, input binding, material
+  bindings and pipeline. A miss builds just that pass in frame storage.
+  Selection never queues a static update. Registration, changes to batches
+  or material resources, and renderer invalidation drive persistent updates.
+  A view can request a variant the scene will never publish. Retrying the
+  same primitive on every such draw would repeat work indefinitely.
+  View uniforms, lighting, instance IDs and cascade bias remain submission
+  inputs. Providers that supply batches only during view collection build
+  frame-local commands.
   View preparation never inserts those batches into the scene draw cache.
 - The scene drains deferred material updates before adding static meshes.
   View collection can discover new proxies. A second drain publishes them

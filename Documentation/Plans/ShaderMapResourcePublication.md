@@ -4,8 +4,8 @@ Summary: Publish usable material shaders with their map and remove scene-owned s
 
 Last reviewed: 2026-12-15
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-15
 
 ## Current Status
 
@@ -15,9 +15,9 @@ Stage 1 is complete. [Validation](#stage-1-validation) covers generated
 content, selection and lifecycle. Stage 2 is complete.
 [Validation](#stage-2-validation) covers concurrent RHI publication and
 release within one session. Stage 3 is complete. [Validation](#stage-3-validation) covers fixed
-stage completion, direct pass selection and cooked replay. Stage 4 owns
-the remaining visible cache miss audit and the P1 handoff.
-This plan precedes [P1 Stage 3](SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-at-first-use)
+stage completion, direct pass selection and cooked replay.
+[Stage 4](#stage-4-findings) verified first-update publication and removed
+visible-miss retries. The synchronous producer is ready for [P1 Stage 3](SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-at-first-use)
 in the [UE 5.8 roadmap](../Roadmaps/UE58RendererArchitecture.md).
 
 ## Goal
@@ -283,16 +283,45 @@ was advisory. Metal execution was unavailable.
 
 ### Stage 4: Remove scene shader requests and return scheduling to P1
 
-- [ ] Remove remaining query slots, weak program sweeps, published shader
+- [x] Remove remaining query slots, weak program sweeps, published shader
   list copies, missing lists, request merging and shader-driven primitive
   retries. Audit visible cache misses independently. Keep ordinary dirty
   updates for registration, material changes and renderer invalidation.
-- [ ] Prove a complete cold map builds all eligible hidden LODs in one
+- [x] Prove a complete cold map builds all eligible hidden LODs in one
   scene update without precache or a visible draw. Check no extra dirty
   work on the next update, reverse completion and stale result rejection.
-- [ ] Repeat P1 scene, static and shadow coverage, material updates, cooked
+- [x] Repeat P1 scene, static and shadow coverage, material updates, cooked
   Game replay and renderer resource invalidation. Update durable rendering contracts and
   return the producer to P1 without changing its scheduling here.
+
+#### Stage 4 findings
+
+The Stage 3 producer already had no scene shader requests or pending
+primitive retries. The remaining write was a solid view miss queuing its
+owner even when an unchanged scene would publish the same variants again.
+UE 5.8 `SceneVisibility.cpp`, `FDrawCommandRelevancePacket::AddCommandsForMesh`,
+never queues scene work here. UE skips an absent cached slot and requests
+dynamic builds for uncached meshes. Durin can select view-specific variants
+outside its persistent set. It uses the existing frame draw list for each
+unselected pass. Both lookup modes now validate the same static slot.
+Only scene and primitive code can request a static update.
+
+On `2d61d2248` plus this change, the [cold hidden case](../../Engine/Tests/Native/EngineTests/Private/StaticMeshRenderPreparationVulkanTests.cpp#L6091)
+inspected a single family before any warmup retry. With component precache
+disabled, two hidden LODs supplied 14 commands in one submission and left
+the dirty queue empty. Reverse completion and rejection after generation,
+revision and detach changes still passed. The [visible case](../../Engine/Tests/Native/EngineTests/Private/StaticMeshRenderPreparationVulkanTests.cpp#L6980)
+evicted commands without invalidation. Two successive frames produced the
+expected pixels with misses, zero hits, empty storage and no queued update.
+Explicit invalidation restored hits.
+
+Win64 Debug passed 184 scene contracts, 18 threaded and 13 inline Vulkan
+cases including material updates, two resource reloads, GBuffer invalidation,
+two PSO cases and two directional shadow qualifications. Threaded
+`DURIN_MESH_DRAW_CACHE=early` also passed the hidden, visible and feature
+level cases. Game passed eight cooked draws using a hash-verified copy of
+the Stage 3 corpus at `Build/ShaderMapStage4Replay`. The GTX 1060 6GB ran
+Vulkan 1.4.312. Timing was advisory. Metal was unavailable.
 
 ## Validation
 

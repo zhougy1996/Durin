@@ -13,8 +13,8 @@ P1 is active in [Scene Static Mesh Command Publication](../Plans/SceneStaticMesh
 [Mesh Draw Command Resource Ownership](../Plans/MeshDrawCommandResourceOwnership.md)
 moved pass selection and command construction into private primitive ranges.
 [ShaderMap Resource Publication](../Plans/ShaderMapResourcePublication.md)
-now owns shader readiness and removal of scene shader requests. P1 Stage 3
-then owns RDG scheduling and the first consumer wait.
+removed scene shader requests and visible-miss retries. P1 Stage 3 now
+owns RDG scheduling and the first consumer wait.
 Durin already publishes static batches and builds persistent commands for dirty
 primitives. The build runs synchronously during scene update. View preparation
 still resolves resources before many command lookups, and parallel draw recording
@@ -60,10 +60,9 @@ and migrate callers together when existing APIs force earlier waits.
 ## Milestones
 
 - [ ] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
-  Start from the dirty queue and existing storage. Complete
-  [resource ownership](../Plans/MeshDrawCommandResourceOwnership.md) and
-  [shader publication](../Plans/ShaderMapResourcePublication.md) before
-  scheduling dirty builds. Exit when an RDG setup task
+  [Resource ownership](../Plans/MeshDrawCommandResourceOwnership.md) and
+  [shader publication](../Plans/ShaderMapResourcePublication.md) are complete.
+  Schedule the existing dirty ranges. Exit when an RDG setup task
   can build eligible commands with private worker outputs, publish once before
   the first reader and reject stale work without a duplicate producer.
 - [ ] P2: RDG Dispatch Pass and Recording Lifetime. Extend P1 task ownership to

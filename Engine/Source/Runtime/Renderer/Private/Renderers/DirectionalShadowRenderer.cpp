@@ -139,8 +139,7 @@ namespace Durin
 			if (!bCanRender) continue;
 
 			Timings.Next("CascadeCommands");
-			const auto& CasterView = Shadow.View.Cascades[Cascade].CasterView;
-			const auto Result = StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView,
+			const auto Result = StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene,
 				PreparedMeshes, ResolvedMeshes, ExpectedContext);
 			bCanRender = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed;
 		}
