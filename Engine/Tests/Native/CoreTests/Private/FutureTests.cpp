@@ -473,11 +473,10 @@ namespace Durin
 		for (int Cycle = 0; Cycle < 2; ++Cycle)
 		{
 			ASSERT_TRUE(InitializeTaskScheduler(1));
-			const auto BeforeCounts = GetTaskSchedulerDiagnostics();
+			const auto Before = GetTrackedTaskCount();
 			TPromise<void> During;
 			auto Future = During.GetFuture();
-			const auto AfterCounts = GetTaskSchedulerDiagnostics();
-			EXPECT_EQ(BeforeCounts.CurrentTrackedTaskCount, AfterCounts.CurrentTrackedTaskCount);
+			EXPECT_EQ(Before, GetTrackedTaskCount());
 			// An unresolved future must not obstruct drain.
 			ShutdownTaskScheduler();
 			During.SetValue(); Future.Get();

@@ -32,8 +32,6 @@ namespace Durin
 	}
 	class FTaskBase;
 
-	enum class ETaskDiagnosticState : uint8;
-
 	namespace Tasks::Detail
 	{
 		template<typename T> concept CTaskDependency = std::convertible_to<const std::remove_cvref_t<T>&, FTask>;
@@ -167,7 +165,6 @@ namespace Durin
 
 		auto IsCompleted() const -> bool;
 		auto IsAwaitable() const -> bool;
-		auto GetDiagnosticState() const -> ETaskDiagnosticState;
 
 
 		auto GetDebugName() const -> const char*;

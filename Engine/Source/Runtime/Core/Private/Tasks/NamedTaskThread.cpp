@@ -3,6 +3,7 @@
 #include "Logging/LogMacros.h"
 #include "Misc/AssertionMacros.h"
 #include "NamedTaskThreadInternal.h"
+#include "Profiling/Profiling.h"
 #include "Tasks/TaskPrivate.h"
 #include "Tasks/TaskScheduler.h"
 #include "Templates/AtomicSharedPtr.h"
@@ -14,13 +15,6 @@ namespace Durin
 	namespace
 	{
 		thread_local bool GExecutingGameTask = false;
-
-		auto MonotonicNanoseconds() -> uint64
-		{
-			return static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-				std::chrono::steady_clock::now().time_since_epoch()
-			).count());
-		}
 	} // namespace
 
 	// Only the queue owner installs waiters. Nested synchronous waits restore
@@ -89,11 +83,10 @@ namespace Durin
 				}
 
 				template<typename Predicate>
-				auto PopFirst(Predicate&& CanExecute, size_t& LaneIndex) -> FEntry
+				auto PopFirst(Predicate&& CanExecute) -> FEntry
 				{
-					for (LaneIndex = 0; LaneIndex < Priorities.size(); ++LaneIndex)
+					for (auto& Lane : Priorities)
 					{
-						auto& Lane = Priorities[LaneIndex];
 						auto It = std::ranges::find_if(Lane, CanExecute);
 						if (It == Lane.end()) continue;
 						auto Entry = std::move(*It);
@@ -105,7 +98,8 @@ namespace Durin
 			};
 
 			FGameThreadTaskQueueConfig Config;
-			FGameThreadTaskQueueDiagnostics Diagnostics;
+			uint32 QueueDepth = 0;
+			uint64 OverloadCrossings = 0;
 			FThreadTaskQueue Main, Local;
 			std::mutex Mutex;
 			uint64 UnpublishedTaskCount = 0;
@@ -174,16 +168,9 @@ namespace Durin
 				Queue.Priorities[Priority].emplace_back(Task);
 				if (IsGameAffinityTarget(MainThread))
 				{
-					auto& Diagnostics = State->Diagnostics;
-					const auto& Config = State->Config;
-					const bool bCrossedThreshold = Diagnostics.QueueDepth == Config.QueuedEntriesWarningThreshold;
-					++Diagnostics.QueueDepth;
-					++Diagnostics.PriorityDepths[Priority];
-					++Diagnostics.AcceptedCount;
-					Diagnostics.PeakQueueDepth = std::max(Diagnostics.PeakQueueDepth, Diagnostics.QueueDepth);
-					if (bCrossedThreshold)
+					if (State->QueueDepth++ == State->Config.QueuedEntriesWarningThreshold)
 					{
-						const auto Crossings = ++Diagnostics.OverloadCrossings;
+						const auto Crossings = ++State->OverloadCrossings;
 						bReport = (Crossings & (Crossings - 1)) == 0;
 					}
 				}
@@ -211,7 +198,7 @@ namespace Durin
 			return State->Main.Count();
 		}
 
-		auto FNamedTaskThread::ProcessEntry(Tasks::ETaskThread Queue, bool bServiceCommands, uint64* ExecutedCallbacks) -> bool
+		auto FNamedTaskThread::ProcessEntry(Tasks::ETaskThread Queue, bool bServiceCommands) -> bool
 		{
 			check(GCurrentNamedThread == this && Owns(Queue));
 			auto& Selected = State->QueueFor(Queue);
@@ -221,27 +208,17 @@ namespace Durin
 			FTaskBase* Task = nullptr;
 			{
 				std::lock_guard Lock(State->Mutex);
-				size_t LaneIndex;
 				Entry = Selected.PopFirst([&](const auto& Candidate) {
 					return bServiceCommands || !std::holds_alternative<TMoveOnlyFunction<void()>>(Candidate);
-				}, LaneIndex);
+				});
 				if (const auto* Node = std::get_if<TRefCountPtr<FTaskBase>>(&Entry))
 				{
 					Task = Node->GetReference();
 					if (!Task) return false;
-				}
-				if (Task && IsGameAffinityTarget(MainThread))
-				{
-					auto& Diagnostics = State->Diagnostics;
-					--Diagnostics.QueueDepth;
-					--Diagnostics.PriorityDepths[LaneIndex];
+					if (IsGameAffinityTarget(MainThread)) --State->QueueDepth;
 				}
 			}
-			if (Task)
-			{
-				const bool bExecuted = TryExecuteTask(*Task);
-				if (bExecuted && ExecutedCallbacks) ++*ExecutedCallbacks;
-			}
+			if (Task) TryExecuteTask(*Task);
 			else if (std::holds_alternative<FReturnTask>(Entry)) RequestReturn(Queue);
 			else
 			{
@@ -324,50 +301,28 @@ namespace Durin
 	auto Private::FNamedTaskThread::TryExecuteTask(FTaskBase& Task) -> bool
 	{
 		check(GCurrentNamedThread == this && Owns(Task.GetTarget()));
-		const bool bGame = IsGameAffinityTarget(MainThread);
-		TGuardValue ExecutingGameTask(GExecutingGameTask, bGame);
-		const bool bCollectTiming = bGame && State->Config.bCollectQueueTimings;
-		const auto Start = bCollectTiming ? MonotonicNanoseconds() : 0;
-		if (!Task.TryExecuteTask()) return false;
-		if (bCollectTiming)
-		{
-			const auto Elapsed = MonotonicNanoseconds() - Start;
-			if (Elapsed >= static_cast<uint64>(State->Config.LongCallbackSeconds * 1e9))
-			{
-				std::lock_guard Lock(State->Mutex);
-				++State->Diagnostics.LongCallbackCount;
-			}
-		}
-		return true;
+		TGuardValue ExecutingGameTask(GExecutingGameTask, IsGameAffinityTarget(MainThread));
+		return Task.TryExecuteTask();
 	}
 
 	auto Private::FNamedTaskThread::ProcessThreadUntilIdle(Tasks::ETaskThread Queue) -> uint64
 	{
 		require(GCurrentNamedThread == this && Owns(Queue));
-		const bool bGame = IsGameAffinityTarget(MainThread);
-		const bool bCollectTiming = bGame && State->Config.bCollectQueueTimings;
-		const uint64 Start = bCollectTiming ? MonotonicNanoseconds() : 0;
+		DURIN_PROFILE_CPU_ZONE_NAMED("Task.ProcessThreadUntilIdle");
 		uint64 ProcessedEntries = 0;
-		uint64 ExecutedCallbacks = 0;
-		while (ProcessEntry(Queue, false, bGame ? &ExecutedCallbacks : nullptr)) ++ProcessedEntries;
-		if (bGame)
-		{
-			const uint64 Elapsed = bCollectTiming ? MonotonicNanoseconds() - Start : 0;
-			std::lock_guard Lock(State->Mutex);
-			++State->Diagnostics.PumpCount;
-			State->Diagnostics.PumpedCallbackCount += ExecutedCallbacks;
-			if (bCollectTiming) State->Diagnostics.PumpTimeNanoseconds += Elapsed;
-		}
+		while (ProcessOne(Queue)) ++ProcessedEntries;
 		return ProcessedEntries;
 	}
 
 	auto Private::FNamedTaskThread::GetDiagnostics() const -> FGameThreadTaskQueueDiagnostics
 	{
 		std::lock_guard Lock(State->Mutex);
-		auto Result = State->Diagnostics;
-		Result.bInstalled = true;
-		Result.bAccepting = IsAcceptingTasks();
-		return Result;
+		return {
+			.QueueDepth = State->QueueDepth,
+			.OverloadCrossings = State->OverloadCrossings,
+			.bInstalled = true,
+			.bAccepting = IsAcceptingTasks(),
+		};
 	}
 
 	auto Private::FNamedTaskThread::WaitForTask(const std::shared_ptr<FNamedTaskThread>& Owner, FTaskBase& Task) -> void

@@ -303,13 +303,15 @@ TEST_F(FAssetCompatibilityAuditTests, ShutdownCompletesTerminalPublicationWithou
 		&& std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
 	ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
 	const uint64 Serial = Model.GetRequestSerial();
-	auto Unrelated = Durin::Tasks::Launch("Unrelated Game task", [] {}, Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+	uint32 UnrelatedRuns = 0;
+	auto Unrelated = Durin::Tasks::Launch("Unrelated Game task", [&] { ++UnrelatedRuns; },
+		Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 	Model.Shutdown();
+	EXPECT_EQ(0u, UnrelatedRuns);
 	EXPECT_FALSE(Unrelated.IsCompleted());
-	ASSERT_EQ(Durin::EAssetCompatibilityAuditState::Cancelled, Model.GetState());
-	const auto Before = Durin::GetGameThreadTaskQueueDiagnostics();
+	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Cancelled, Model.GetState());
 	Durin::ProcessThreadUntilIdle();
-	EXPECT_EQ(Durin::GetGameThreadTaskQueueDiagnostics().PumpedCallbackCount - Before.PumpedCallbackCount, 1u);
+	EXPECT_EQ(1u, UnrelatedRuns);
 	EXPECT_TRUE(Unrelated.IsCompleted());
 	EXPECT_EQ(Serial, Model.GetRequestSerial());
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Cancelled, Model.GetState());

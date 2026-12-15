@@ -86,13 +86,7 @@ namespace
 					.bAutoScan = true}};
 			Mounts = std::make_unique<Durin::Testing::FScopedMountRegistryFixture>(Definitions);
 			ASSERT_TRUE(Mounts->IsValid()) << Mounts->GetError();
-			const Durin::FTaskSchedulerDiagnostics Diagnostics =
-				Durin::GetTaskSchedulerDiagnostics();
-			bRestoreScheduler = Diagnostics.bRunning;
-			PreviousConfig.NumForegroundWorkers = Diagnostics.ForegroundWorkerCount;
-			PreviousConfig.NumBackgroundWorkers = Diagnostics.BackgroundWorkerCount;
-			PreviousConfig.OversubscriptionRatio = Diagnostics.OversubscriptionRatio;
-			PreviousConfig.TaskWarningThreshold = Diagnostics.TaskWarningThreshold;
+			PreviousConfig = Durin::GetTaskSchedulerConfig();
 			bRestoreGameTaskExecutor =
 				Durin::IsGameThreadAcceptingTasks();
 			Durin::ShutdownTaskScheduler();
@@ -103,7 +97,7 @@ namespace
 		void TearDown() override
 		{
 			Durin::ShutdownTaskScheduler();
-			if (bRestoreScheduler && !Durin::InitializeTaskScheduler(PreviousConfig))
+			if (PreviousConfig && !Durin::InitializeTaskScheduler(*PreviousConfig))
 			{
 				ADD_FAILURE() << "Failed to restore the native-test task scheduler.";
 			}
@@ -116,8 +110,7 @@ namespace
 
 		std::filesystem::path Root;
 		std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture> Mounts;
-		Durin::FTaskSchedulerConfig PreviousConfig;
-		bool bRestoreScheduler = false;
+		std::optional<Durin::FTaskSchedulerConfig> PreviousConfig;
 		bool bRestoreGameTaskExecutor = false;
 	};
 }

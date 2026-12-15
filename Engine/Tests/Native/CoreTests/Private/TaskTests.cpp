@@ -488,7 +488,7 @@ namespace Durin
 			"Enumerating prerequisites for task Throwing input at threshold threw an exception");
 
 		auto Second = Tasks::Launch("Valid input at threshold", [&] { ++Runs; }, First);
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().ExecutorStorage[static_cast<size_t>(Tasks::ETaskThread::Worker)].OverloadCrossings, 1u);
+		EXPECT_EQ(GetTaskExecutorDiagnostics(Tasks::ETaskThread::Worker).OverloadCrossings, 1u);
 		EXPECT_FALSE(Second.IsCompleted());
 		Gate.Trigger();
 		EXPECT_TRUE(Second.Wait(2));
@@ -994,7 +994,7 @@ namespace Durin
 			auto operator=(FValue&&) -> FValue& = delete;
 			~FValue()
 			{
-				if (Payload) { (void)GetTaskSchedulerDiagnostics(); ++*Destroyed; }
+				if (Payload) { (void)GetTaskSchedulerConfig(); ++*Destroyed; }
 			}
 		};
 		auto Task = Tasks::Launch("InlineAlignedResult", [&] { return FValue(Destroyed); });
@@ -1025,7 +1025,7 @@ namespace Durin
 			std::weak_ptr<int> Weak;
 			Tasks::TTask<void> Dependent;
 			{
-				auto Value = std::shared_ptr<int>(new int(42), [](int* P) { (void)GetTaskSchedulerDiagnostics(); delete P; });
+				auto Value = std::shared_ptr<int>(new int(42), [](int* P) { (void)GetTaskSchedulerConfig(); delete P; });
 				Weak = Value;
 				auto Input = LaunchOutcome(Ready, std::move(Value));
 				if (AlreadyCompleted) { Ready.Trigger(); EXPECT_TRUE(Input.TryRetractAndExecute()); }
@@ -1055,7 +1055,7 @@ namespace Durin
 			auto Value = std::shared_ptr<int>(new int(42), [&Parent](int* P) {
 				EXPECT_TRUE(Parent.IsCompleted());
 				EXPECT_TRUE(Parent.Wait(0));
-				(void)GetTaskSchedulerDiagnostics(); delete P;
+				(void)GetTaskSchedulerConfig(); delete P;
 			});
 			Weak = Value;
 			auto Child = LaunchOutcome(Ready, std::move(Value));
@@ -1990,7 +1990,7 @@ namespace Durin
 		const auto Id = Event.GetTaskId();
 		EXPECT_FALSE(Event.Wait(0));
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
+		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 		ShutdownTaskSystem(); // An untriggered event alone cannot hold Drain.
 		EXPECT_FALSE(Event.IsCompleted());
 		ASSERT_TRUE(InitializeTaskScheduler(1));
@@ -2139,7 +2139,7 @@ namespace Durin
 		EXPECT_TRUE(Handoff.IsCompleted());
 		EXPECT_EQ(GetGameThreadTaskQueueDiagnostics().QueueDepth, 0u);
 		EXPECT_FALSE(GetGameThreadTaskQueueDiagnostics().bInstalled);
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
+		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 	}
 
 	TEST(FTaskCompositionTests, ResultAccessWaitsAndExplicitMovesPreserveHandles)
@@ -2362,8 +2362,7 @@ namespace Durin
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		struct alignas(64) FLarge { std::byte Bytes[1024]; };
 		auto Large = Tasks::MakeCompletedTask(FLarge{});
-		const auto Snapshot = GetTaskSchedulerDiagnostics();
-		for (const auto& Storage : Snapshot.ExecutorStorage) EXPECT_EQ(0u, Storage.CurrentNodes);
+		EXPECT_EQ(0u, GetTrackedTaskCount());
 		EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(std::addressof(Large.GetResult())) % alignof(FLarge));
 	}
 
@@ -2378,9 +2377,7 @@ namespace Durin
 		auto Inspect = [Input] { return &Input.GetResult(); };
 		auto Observer = Tasks::Launch(DURIN_SOURCE_LOCATION, Inspect,
 			Tasks::Prerequisites(Input, Input), Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		const auto Game = static_cast<size_t>(Tasks::ETaskThread::GameThread);
-		const auto Storage = GetTaskSchedulerDiagnostics().ExecutorStorage[Game];
-		EXPECT_EQ(1u, Storage.CurrentNodes);
+		EXPECT_EQ(1u, GetTaskExecutorDiagnostics(Tasks::ETaskThread::GameThread).CurrentNodes);
 		Ready.Trigger();
 		ASSERT_TRUE(Input.Wait());
 		// Public completion can precede dependent dispatch by the producer's worker.
@@ -2390,7 +2387,7 @@ namespace Durin
 		ProcessThreadUntilIdle();
 		ASSERT_TRUE(Observer.IsCompleted());
 		EXPECT_EQ(&Input.GetResult(), Observer.GetResult());
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().ExecutorStorage[Game].CurrentNodes);
+		EXPECT_EQ(0u, GetTaskExecutorDiagnostics(Tasks::ETaskThread::GameThread).CurrentNodes);
 	}
 
 	TEST(FTaskAcceptanceTests, QueuesAboveFormerDefaultsAndDrainsWithExecutorAffinity)
@@ -2411,8 +2408,7 @@ namespace Durin
 			Deferred.push_back(Tasks::Launch(DURIN_SOURCE_LOCATION, [&] {
 				EXPECT_TRUE(IsInGameThread()); ++DeferredCalls;
 			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri));
-		const auto Peak = GetTaskSchedulerDiagnostics();
-		EXPECT_GT(Peak.CurrentTrackedTaskCount, 16384u);
+		EXPECT_GT(GetTrackedTaskCount(), 16384u);
 		EXPECT_EQ(1100u, GetGameThreadTaskQueueDiagnostics().QueueDepth);
 		EXPECT_GT(GetGameThreadTaskQueueDiagnostics().OverloadCrossings, 0u);
 #ifdef _WIN32
@@ -2427,10 +2423,8 @@ namespace Durin
 		EXPECT_EQ(1100u, DeferredCalls.load());
 		for (auto& Task : Workers) EXPECT_TRUE(Task.IsCompleted());
 		for (auto& Task : Deferred) EXPECT_TRUE(Task.IsCompleted());
-		const auto Stopped = GetTaskSchedulerDiagnostics();
-		EXPECT_FALSE(Stopped.bRunning);
-		EXPECT_EQ(0u, Stopped.PeakTrackedTaskCount);
-		EXPECT_EQ(0u, Stopped.CompletedTaskCount);
+		EXPECT_FALSE(IsTaskSchedulerRunning());
+		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
 	TEST(FTaskAcceptanceTests, SmallThresholdIncludesDependentTasksAndNestedChildren)
@@ -2482,7 +2476,7 @@ namespace Durin
 		EXPECT_EQ(64, Called.load());
 		EXPECT_EQ(64, Destroyed.load());
 		for (auto& Task : Queued) EXPECT_TRUE(Task.IsCompleted());
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
+		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
 	TEST(FTaskCompositionTests, DroppedAndObservedSharedResultsReleaseExactlyOnce)

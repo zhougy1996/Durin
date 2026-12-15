@@ -309,7 +309,8 @@ CPU recording work, not GPU execution time.
 
 A task opens the `Task.Execute` CPU zone after it claims execution and releases
 the scheduler and queue locks. Use these zones to inspect overlapping task execution.
-Scheduler diagnostics report worker queue depth, completed tasks, and each
+Use `GetWorkerQueueDepth()` for queued deliveries and `GetTrackedTaskCount()`
+for registered graph tasks. `GetTaskExecutorDiagnostics(Target)` reports one
 executor's current node count and overload threshold crossings.
 
 ## Runtime Ownership

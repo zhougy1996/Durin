@@ -45,7 +45,7 @@ for main-thread publication, including AssetRegistry query events and the
 MainFrame audit's worker-dependent terminal update. These callbacks may run
 during a Game main wait or a frame pump. Game, Render and RHI each attach one
 Core `FNamedTaskThread` with independent main/local queues and wait subscriptions.
-Each main and local queue supports High and Normal. On Game, Render and RHI, `ProcessThreadUntilIdle` services the selected attached owner's main or local task queue, taking High before Normal and preserving FIFO order within a lane. The returned `uint64` counts entries removed from the selected queue, including tasks previously claimed by a waiter. Game queue diagnostics count executed callbacks on every pump. Ordered Render and RHI commands remain under host-loop control. Main and local have independent processing guards. Explicitly pumping a queue already on the current processing stack is a contract violation. The host installs the Game owner with `InitializeGameThreadTaskExecutor`. Each frame calls `ProcessThreadUntilIdle(GameThread)` (the default queue). It processes ready entries, including work enqueued during callbacks, until a dequeue finds the queue empty. Work that becomes ready later waits for another pump. Select `GameThread_Local` explicitly to service local work. Producers can sample admission with `IsGameThreadAcceptingTasks`. The scheduler rechecks admission when accepting the task.
+Each main and local queue supports High and Normal. On Game, Render and RHI, `ProcessThreadUntilIdle` services the selected attached owner's main or local task queue, taking High before Normal and preserving FIFO order within a lane. The returned `uint64` counts entries removed from the selected queue, including tasks previously claimed by a waiter. Ordered Render and RHI commands remain under host-loop control. Main and local have independent processing guards. Explicitly pumping a queue already on the current processing stack is a contract violation. The host installs the Game owner with `InitializeGameThreadTaskExecutor`. Each frame calls `ProcessThreadUntilIdle(GameThread)` (the default queue). It processes ready entries, including work enqueued during callbacks, until a dequeue finds the queue empty. Work that becomes ready later waits for another pump. Select `GameThread_Local` explicitly to service local work. Producers can sample admission with `IsGameThreadAcceptingTasks`. The scheduler rechecks admission when accepting the task.
 Ordinary and pipe launches select local queues with `GameThreadNormalPriLocalQueue`,
 `GameThreadHiPriLocalQueue`, `RenderThreadNormalPriLocalQueue`, `RenderThreadHiPriLocalQueue`,
 `RHIThreadNormalPriLocalQueue` or `RHIThreadHiPriLocalQueue`. Each requires its
@@ -85,7 +85,6 @@ exception message when available. Operations return recoverable errors in their 
 Cancellation-only users can include `Tasks/CancellationToken.h`.
 
 A node completes when its close phase reaches Closed.
-The scheduler derives execution progress for aggregate accounting and long-wait reports.
 
 ## Storage And Execution Limits
 
@@ -110,18 +109,21 @@ automatic generation-expiry outcome. The Game queue warns when its depth rises a
 Domain payload budgets remain with their resource owners. Game shutdown and
 selected module drain see the entire accepted queue.
 
-`FTaskSchedulerDiagnostics::ExecutorStorage` is indexed by `Tasks::ETaskThread`.
-Each executor reports its current node count and node-threshold crossings.
+`GetTaskExecutorDiagnostics(Target)` samples the current node count and
+node-threshold crossings for one executor. `GetWorkerQueueDepth()` counts
+physical worker deliveries, including entries already claimed by waiters.
 The counters are sampled independently. Nodes count from admission through terminal
 accounting, including time spent waiting for prerequisites or dispatch. Events alone
 do not register scheduler work. Threshold transitions emit power-of-two rate-limited
 warnings outside internal locks.
-Game queue diagnostics track current and peak depth across main and local queues,
-current depth per priority, and entry-threshold crossings. Warnings are logged on
-crossings 1, 2, 4, 8 and subsequent powers of two. If a waiter already claimed its body, the pump counts the skipped entry even when nested completion is pending. Requesting cancellation keeps a pending callback in its original
-position so it can observe the request. Set `FGameThreadTaskQueueConfig::bCollectQueueTimings` when installing the Game executor
-to record elapsed pump time and count callbacks reaching `LongCallbackSeconds`.
-By default both timing diagnostics read zero. Queue depth, overload warnings and pump counts remain active. Internal return requests are excluded from queue depth.
+Game queue diagnostics report installation and admission state, the combined
+depth of the main and local queues, and entry-threshold crossings. Internal
+return requests do not contribute to depth. Warnings are logged on crossings
+1, 2, 4, 8 and subsequent powers of two. If a waiter already claimed a task,
+the pump counts its skipped entry even when nested completion is pending.
+Requesting cancellation keeps a pending callback in its original position so
+it can observe the request. Use the Tracy zone `Task.ProcessThreadUntilIdle`
+to measure a pump and nested `Task.Execute` zones to inspect individual callbacks.
 Terminal publication removes scheduler tracking exactly once; retained
 terminal handles/results have separate lifetimes.
 
@@ -667,8 +669,7 @@ Waiting prepares its signal serial before inspection, rechecks
 terminal state and deadline after retraction, then sleeps only while that serial
 is unchanged. Ready insertion and newly registered dependencies wake the waiter
 as well as terminal publication. The target observer registers before inspection to avoid missing a target transition. Events use the same node notifications and keep no waiting-scheduler list.
-Waiting uses no worker polling slice; the long-wait diagnostic has one deadline
-of its own. Scheduler quiescence notification remains separate for shutdown.
+Waiting uses no worker polling slice. Shutdown uses a separate quiescence notification.
 
 Construction initializes the executable node’s name, identity, target and priority.
 Launch binds its optional pipe before admission. Admission verifies the selected named owner, if any, commits the node to the running scheduler
@@ -771,11 +772,9 @@ external callers that submit tasks, trigger dependencies or help execute work.
 Their calls must have returned, including any delivery following early execution.
 
 Graph tasks and limiter items carry no scheduler ownership. Closing admission
-still permits dispatch of accepted work. Terminal accounting updates completion
-statistics before dropping the tracked count and waking shutdown waiters.
-Task events remain independent of admission and terminal accounting. Each
-start clears diagnostic history. Waits that started before the current run
-are excluded from its long-wait statistics.
+still permits dispatch of accepted work. Terminal accounting drops the executor
+node count and then the tracked count before waking shutdown waiters.
+Task events remain independent of admission and terminal accounting. Each start resets the counters.
 
 `ShutdownTaskScheduler()` forwards to `ShutdownTaskSystem()`. Shutdown closes
 submission and retains internal dispatch. It drains the graph and limiter items,
@@ -790,24 +789,25 @@ default values while uninstalled. Reinstalling starts fresh counters and reopens
 Recursive shutdown and shutdown from a Game callback are rejected. Queue depth and
 tracked task counts are zero at successful shutdown.
 
-Snapshots count graph tasks awaiting deregistration. Shutdown
+`GetTrackedTaskCount()` counts graph tasks awaiting deregistration. Shutdown
 also checks limiter work awaiting capture retirement. Each named-thread owner counts accepted tasks across its main and local
 lanes until completion publication. Publication and admission closure synchronize on the owner mutex, so a successful
 wait on the last owner task permits immediate closure even while the task is still retiring its subsequents.
-After shutdown, scheduler counters return to their defaults.
+`GetTaskSchedulerConfig()` returns the effective worker counts, oversubscription
+ratio and warning threshold while running or draining. It returns an empty
+optional after shutdown, when the live counters also read zero.
 A task remains counted until its terminal accounting runs after completion publication.
 If global shutdown waits at least 100 ms with work outstanding, it logs one snapshot of
 remaining graph tasks by executor and outstanding limiter items.
-Scheduler counters retain no
-completed-task history. Completed handles keep their nodes and results alive across scheduler shutdown
+Completed handles keep their nodes and results alive across scheduler shutdown
 until the final reference is released.
 
 Routine task acceptance and queued-work start/finish do not emit text logs.
 Use scheduler counters and Tracy execution zones to inspect
 normal activity. Text logs retain executor lifecycle summaries, rejected/invalid
-operations, exceptions and overload transitions. Ordinary task waits lasting at
-least 100 ms update the long-wait diagnostics when the wait returns, including
-on timeout. The snapshot records the elapsed wait and observed target state.
+operations, exceptions and overload transitions. Tracy zones `Task.Wait` and
+`Task.WaitWithNamedThreadSupport` cover the wait, including any work the waiter
+executes to help the target complete. Completed tasks and immediate polls skip these zones.
 
 See [CPU Profiling](../../Development/Build/Profiling.md).
 

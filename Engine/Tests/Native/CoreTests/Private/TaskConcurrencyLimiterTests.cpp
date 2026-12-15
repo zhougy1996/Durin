@@ -22,36 +22,29 @@ namespace Durin
 		EXPECT_TRUE(Started.WaitFor(2));
 		Limiter.Push("Permit waiter", [](uint32) {});
 		auto Tail = Pipe.Launch("Pipe tail", [] {}, Ready);
-		auto CheckCounts = [&](uint64 Tracked, uint64 Completed) {
-			const auto Snapshot = GetTaskSchedulerDiagnostics();
-			EXPECT_EQ(Tracked, Snapshot.CurrentTrackedTaskCount);
-			EXPECT_EQ(Completed, Snapshot.CompletedTaskCount);
-		};
-
 		EXPECT_FALSE(Head.IsCompleted());
 		EXPECT_FALSE(Tail.IsCompleted());
-		CheckCounts(2, 0);
-		const auto Snapshot = GetTaskSchedulerDiagnostics();
-		EXPECT_EQ(0u, Snapshot.QueueDepth);
+		EXPECT_EQ(2u, GetTrackedTaskCount());
+		EXPECT_EQ(0u, GetWorkerQueueDepth());
 
 		Ready.Trigger();
 		EXPECT_FALSE(Tail.IsCompleted());
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().QueueDepth);
-		CheckCounts(2, 0);
+		EXPECT_EQ(0u, GetWorkerQueueDepth());
+		EXPECT_EQ(2u, GetTrackedTaskCount());
 		Nested.Trigger();
 		EXPECT_TRUE(Head.IsCompleted());
 		EXPECT_FALSE(Tail.IsCompleted());
-		EXPECT_EQ(1u, GetTaskSchedulerDiagnostics().QueueDepth);
-		CheckCounts(1, 1);
+		EXPECT_EQ(1u, GetWorkerQueueDepth());
+		EXPECT_EQ(1u, GetTrackedTaskCount());
 		Release.Trigger();
 		EXPECT_TRUE(Tail.Wait());
 		EXPECT_TRUE(Limiter.Wait(5));
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-		while (GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount != 0 && std::chrono::steady_clock::now() < Deadline)
+		while (GetTrackedTaskCount() != 0 && std::chrono::steady_clock::now() < Deadline)
 		{
 			std::this_thread::yield();
 		}
-		CheckCounts(0, 2);
+		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
 	TEST(FTaskConcurrencyLimiterTests, DetachedTaskSurvivesPendingPermit)
@@ -399,7 +392,7 @@ namespace Durin
 		EXPECT_TRUE(BothHelping.WaitFor(2));
 		// Both waiters hold permits. Only their two deliveries may be in the
 		// occupied worker's queue until a body gives its slot back.
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().QueueDepth, 2u);
+		EXPECT_EQ(GetWorkerQueueDepth(), 2u);
 		for (size_t Index = 2; Index < Runs.size(); ++Index) EXPECT_EQ(Runs[Index].load(), 0);
 		ReleasePermits.Trigger();
 		Waiter.join();
@@ -407,7 +400,7 @@ namespace Durin
 		for (const auto& Run : Runs) EXPECT_EQ(1, Run.load());
 		// The initial pair stays queued. A waiter may execute a later handoff
 		// before submission, in which case it never occupies a queue entry.
-		const auto Depth = GetTaskSchedulerDiagnostics().QueueDepth;
+		const auto Depth = GetWorkerQueueDepth();
 		EXPECT_GE(Depth, 2u);
 		EXPECT_LE(Depth, Runs.size());
 		ReleaseWorker.Trigger();

@@ -9,7 +9,6 @@
 #include "TaskRuntime.h"
 #include "TaskSchedulerInternal.h"
 #include "Tasks/Pipe.h"
-#include "Tasks/TaskScheduler.h"
 #include "Templates/GuardValue.h"
 #include "Threading/ThreadEvent.h"
 
@@ -157,16 +156,6 @@ namespace Durin
 	auto FTaskBase::IsAwaitable() const -> bool
 	{
 		return ActiveThreadId.load(std::memory_order_relaxed) != FPlatformLTS::GetCurrentThreadId();
-	}
-
-	auto FTaskBase::GetDiagnosticState() const -> ETaskDiagnosticState
-	{
-		if (Subsequents.IsClosed()) return ETaskDiagnosticState::Completed;
-		const uint32 Locks = NumLocks.load(std::memory_order_relaxed);
-		if (IsTaskEvent() || Locks >= ExecutionFlag) return ETaskDiagnosticState::Running;
-		// Report a task waiting only on its pipe as queued.
-		if (Locks > (Pipe ? 1u : 0u)) return ETaskDiagnosticState::Waiting;
-		return ETaskDiagnosticState::Queued;
 	}
 
 	auto FTaskBase::GetDebugName() const -> const char*
@@ -479,15 +468,14 @@ namespace Durin
 			WaitImpl(Never, {});
 			return;
 		}
-		const TRefCountPtr<FTaskBase> Target(this);
-		const auto Start = std::chrono::steady_clock::now();
+		const TRefCountPtr<FTaskBase> KeepAlive(this);
+		DURIN_PROFILE_CPU_ZONE_NAMED("Task.WaitWithNamedThreadSupport");
 		TryRetractAndExecute(Never);
 		if (!IsCompleted())
 		{
 			Private::FNamedTaskThread::WaitForTask(Owner, *this);
 			check(IsCompleted());
 		}
-		FTaskScheduler::RecordWaitDuration(Target, GExecution.Task, Start);
 	}
 
 	auto FTaskBase::WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadWaitTarget Queue) -> bool
@@ -497,11 +485,10 @@ namespace Durin
 		if (Deadline.IsExpired()) return false;
 
 		// Helping may replace the caller's handle before terminal publication.
-		const TRefCountPtr<FTaskBase> TaskState(this);
+		const TRefCountPtr<FTaskBase> KeepAlive(this);
+		DURIN_PROFILE_CPU_ZONE_NAMED("Task.Wait");
 		FNamedThreadWait Wait(std::move(Queue), StateChangeEvent);
-		const auto WaitStartTime = std::chrono::steady_clock::now();
 		std::optional<uint64> LastTaskProgress;
-		bool bCompleted;
 		for (;;)
 		{
 			// Prepare before inspecting/retracting so a concurrent enqueue, binding
@@ -515,13 +502,10 @@ namespace Durin
 				LastTaskProgress = Progress;
 				TryRetractAndExecute(Deadline);
 			}
-			bCompleted = IsCompleted();
-			if (bCompleted || Deadline.IsExpired()) break;
+			if (IsCompleted()) return true;
+			if (Deadline.IsExpired()) return false;
 			Wait.WaitForProgress(Observed, Deadline);
 		}
-
-		FTaskScheduler::RecordWaitDuration(TaskState, GExecution.Task, WaitStartTime);
-		return bCompleted;
 	}
 
 	auto Tasks::Private::FTaskHandle::TryRetractAndExecute() const -> bool

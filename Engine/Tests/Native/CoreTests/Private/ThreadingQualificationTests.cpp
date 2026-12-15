@@ -97,35 +97,6 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskDiagnosticsQualificationTests, FirstSnapshotAfterObservationFreeLifetimeIsNotHistoryLinear)
-	{
-		FTaskSchedulerQualificationGuard Guard;
-		auto RunCohort = [](uint32 TaskCount) -> uint64 {
-			ShutdownTaskScheduler();
-			EXPECT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 2, .NumBackgroundWorkers = 2, .TaskWarningThreshold = 100'000}));
-			std::vector<Tasks::FTask> Handles;
-			Handles.reserve(TaskCount);
-			for (uint32 Index = 0; Index < TaskCount; ++Index)
-			{
-				Handles.emplace_back(Durin::Tasks::FTask(Tasks::Launch("SnapshotHistorySoak", []() {})));
-			}
-			EXPECT_TRUE(Tasks::Wait(Handles));
-
-			const auto SnapshotStart = std::chrono::steady_clock::now();
-			const FTaskSchedulerDiagnostics FirstSnapshot = GetTaskSchedulerDiagnostics();
-			const uint64 SnapshotNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-				std::chrono::steady_clock::now() - SnapshotStart).count());
-			// Completion accounting can advance between the two snapshot reads.
-			EXPECT_GE(FirstSnapshot.CurrentTrackedTaskCount + FirstSnapshot.CompletedTaskCount, TaskCount);
-			ShutdownTaskScheduler();
-			return SnapshotNanoseconds;
-		};
-
-		const uint64 SmallLifetimeSnapshotNanoseconds = RunCohort(1'000);
-		const uint64 LargeLifetimeSnapshotNanoseconds = RunCohort(50'000);
-		EXPECT_LE(LargeLifetimeSnapshotNanoseconds, SmallLifetimeSnapshotNanoseconds * 10 + 1'000'000);
-	}
-
 	TEST(FTaskCapacityQualificationTests, ObservationFreeSaturationSoakReconcilesFinalAccounting)
 	{
 		ShutdownTaskScheduler();
@@ -137,11 +108,13 @@ namespace Durin
 		constexpr uint32 FailedPerRound = 8;
 		constexpr uint32 CanceledPerRound = 24;
 		constexpr uint32 OverloadedPerRound = 16;
+		std::atomic<uint32> Executed = 0;
 		for (uint32 Round = 0; Round < RoundCount; ++Round)
 		{
 			FThreadEvent BlockerStarted;
 			FThreadEvent ReleaseBlocker;
 			Tasks::FTask Blocker = Durin::Tasks::FTask(Tasks::Launch("CapacitySoakBlocker", [&]() {
+				++Executed;
 				BlockerStarted.Trigger();
 				ReleaseBlocker.Wait();
 			}));
@@ -155,12 +128,13 @@ namespace Durin
 			Canceled.reserve(CanceledPerRound);
 			for (uint32 Index = 1; Index < SucceededPerRound; ++Index)
 			{
-				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakSucceeded", []() {}, Blocker)));
+				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakSucceeded", [&] { ++Executed; }, Blocker)));
 				ASSERT_TRUE(Succeeded.back().IsValid());
 			}
 			for (uint32 Index = 0; Index < FailedPerRound; ++Index)
 			{
-				Failed.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakFailed", []() {
+				Failed.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakFailed", [&] {
+					++Executed;
 					return false;
 				}, Blocker)));
 				ASSERT_TRUE(Failed.back().IsValid());
@@ -168,14 +142,15 @@ namespace Durin
 			Tasks::FCancellationToken Cancellation;
 			for (uint32 Index = 0; Index < CanceledPerRound; ++Index)
 			{
-				Canceled.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakCanceled", [&Cancellation]() {
+				Canceled.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakCanceled", [&] {
+					++Executed;
 					EXPECT_TRUE(Cancellation.IsCanceled());
 				}, Blocker)));
 				ASSERT_TRUE(Canceled.back().IsValid());
 			}
 			for (uint32 Index = 0; Index < OverloadedPerRound; ++Index)
 			{
-				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakOverload", []() {})));
+				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakOverload", [&] { ++Executed; })));
 			}
 
 			Cancellation.Cancel();
@@ -186,11 +161,11 @@ namespace Durin
 			for (const Tasks::FTask& Task : Canceled) EXPECT_TRUE(Task.Wait());
 		}
 
-		const FTaskSchedulerDiagnostics Final = GetTaskSchedulerDiagnostics();
+		ShutdownTaskScheduler();
 		const uint64 ExpectedAccepted = static_cast<uint64>(RoundCount)
 			* (SucceededPerRound + OverloadedPerRound + FailedPerRound + CanceledPerRound);
-		EXPECT_EQ(ExpectedAccepted, Final.CompletedTaskCount);
-		EXPECT_EQ(0u, Final.CurrentTrackedTaskCount);
+		EXPECT_EQ(ExpectedAccepted, Executed.load());
+		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
 	TEST(FTaskOwnershipQualificationTests, MeasuresCopyableMoveOnlyCallablesAndSharedResultFanout)
@@ -340,10 +315,7 @@ namespace Durin
 		ShutdownTaskScheduler();
 		FTaskSchedulerQualificationGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
-		FGameThreadTaskQueueConfig Config;
-		Config.bCollectQueueTimings = true;
-		Config.QueuedEntriesWarningThreshold = 256;
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor(Config));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor({.QueuedEntriesWarningThreshold = 256}));
 		Tasks::FTaskEvent Root("DeferredMeasurementRoot");
 		Root.Trigger();
 
@@ -362,14 +334,15 @@ namespace Durin
 		const uint64 AdmissionNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now() - AdmissionStart).count());
 
-		const FGameThreadTaskQueueDiagnostics BeforePump = GetGameThreadTaskQueueDiagnostics();
-		ASSERT_EQ(CallbackCount, BeforePump.QueueDepth);
+		ASSERT_EQ(CallbackCount, GetGameThreadTaskQueueDiagnostics().QueueDepth);
+		const auto PumpStart = std::chrono::steady_clock::now();
 		const uint64 Pump = ProcessThreadUntilIdle();
+		const uint64 PumpNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now() - PumpStart).count());
 		ASSERT_EQ(CallbackCount, Pump);
 		EXPECT_EQ(CallbackCount, ExecutedCount.load(std::memory_order::acquire));
 
 		for (const auto& Handle : Handles) EXPECT_TRUE(Handle.IsCompleted());
-		const uint64 PumpNanoseconds = GetGameThreadTaskQueueDiagnostics().PumpTimeNanoseconds - BeforePump.PumpTimeNanoseconds;
 		EXPECT_LT(PumpNanoseconds, 1'000'000'000u);
 		std::cout << "[ QUALIFICATION ] game_thread_deferred callbacks=" << CallbackCount
 			<< " admission_ns=" << AdmissionNanoseconds

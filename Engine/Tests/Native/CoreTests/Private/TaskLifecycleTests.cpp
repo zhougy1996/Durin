@@ -138,7 +138,7 @@ namespace Durin
 			Publisher.join();
 		}
 		EXPECT_EQ(Runs.load(), Iterations);
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().QueueDepth, Iterations);
+		EXPECT_EQ(GetWorkerQueueDepth(), Iterations);
 		Resume.Trigger();
 		ShutdownTaskScheduler();
 		EXPECT_EQ(Runs.load(), Iterations);
@@ -220,7 +220,7 @@ namespace Durin
 		std::array<uint32, Count> Runs{};
 		for (uint32 Index = 0; Index < Count; ++Index)
 			Tasks::Launch("Queued delivery", [&, Index] { ++Runs[Index]; });
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().QueueDepth, Count);
+		EXPECT_EQ(GetWorkerQueueDepth(), Count);
 		ReleaseWorker.Trigger();
 		ShutdownTaskScheduler();
 		EXPECT_TRUE(std::ranges::all_of(Runs, [](auto N) { return N == 1; }));
@@ -249,7 +249,7 @@ namespace Durin
 		EXPECT_TRUE(Task.Wait(1));
 		Task = {};
 		EXPECT_FALSE(Retired.IsTriggered());
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().QueueDepth, 1u);
+		EXPECT_EQ(GetWorkerQueueDepth(), 1u);
 		Resume.Trigger();
 		ShutdownTaskScheduler();
 		EXPECT_TRUE(Retired.IsTriggered());
@@ -349,7 +349,7 @@ namespace Durin
 		EXPECT_FALSE(Result.expired());
 		Child.Trigger();
 		EXPECT_TRUE(Result.expired());
-		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
+		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
 	TEST_F(FTaskCloseTests, VoidTaskCompletesAfterItsPrerequisite)
@@ -405,9 +405,8 @@ namespace Durin
 		ShutdownTaskSystem();
 		EXPECT_TRUE(Retired.load());
 		EXPECT_TRUE(Publication.IsCompleted());
-		const auto Diagnostics = GetTaskSchedulerDiagnostics();
-		EXPECT_EQ(0u, Diagnostics.CurrentTrackedTaskCount);
-		EXPECT_EQ(0u, Diagnostics.QueueDepth);
+		EXPECT_EQ(0u, GetTrackedTaskCount());
+		EXPECT_EQ(0u, GetWorkerQueueDepth());
 		EXPECT_EQ(0u, GetGameThreadTaskQueueDiagnostics().QueueDepth);
 	}
 
@@ -910,7 +909,7 @@ namespace Durin
 		for (auto& Producer : Producers) Producer.join();
 		ShutdownTaskScheduler();
 		EXPECT_EQ(Runs.load(), Accepted.load());
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
+		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 		// A closed event also satisfies a new scheduler lifetime immediately.
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		EXPECT_TRUE(Tasks::Launch("AfterPreparedClose", [] {}, Gate).Wait());
@@ -1019,7 +1018,7 @@ namespace Durin
 		EXPECT_EQ(Runs, 2u);
 		for (Tasks::FTask Task : {Tasks::FTask(Running), Tasks::FTask(Deferred), Tasks::FTask(Dependent)})
 			EXPECT_TRUE(Task.IsCompleted());
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
+		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 	}
 
 	TEST_F(FTaskCloseTests, NestedRetractionReleasesResultPinsAndNotifiesExecutionWaiters)
@@ -1252,7 +1251,7 @@ namespace Durin
 		auto Dependent = Tasks::Launch("Observe published parent", [Parent, BodyThread] {
 			EXPECT_NE(BodyThread, FPlatformLTS::GetCurrentThreadId());
 			EXPECT_TRUE(Parent.IsCompleted());
-			EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 2u);
+			EXPECT_EQ(GetTrackedTaskCount(), 2u);
 			return Parent.GetResult();
 		}, Parent, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 
@@ -1266,7 +1265,7 @@ namespace Durin
 		EXPECT_TRUE(Parent.Wait(0));
 		EXPECT_TRUE(Dependent.IsCompleted());
 		EXPECT_EQ(Dependent.GetResult(), 42);
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
+		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 	}
 
 	TEST_F(FTaskCloseTests, DeepNestedClosePropagationUsesBoundedStack)

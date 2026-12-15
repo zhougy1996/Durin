@@ -3912,14 +3912,11 @@ TEST_F(FAsyncAssetLoadTests, AsyncFailureWithoutSchedulerIdentifiesRequestedObje
 	const auto Path = SaveAsset("AsyncWithoutScheduler");
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	const auto Diagnostics = GetTaskSchedulerDiagnostics();
 	struct FRestoreScheduler
 	{
-		FTaskSchedulerConfig Config;
-		~FRestoreScheduler() { EXPECT_TRUE(InitializeTaskScheduler(Config)); }
-	} RestoreScheduler{{.NumForegroundWorkers = Diagnostics.ForegroundWorkerCount,
-		.NumBackgroundWorkers = Diagnostics.BackgroundWorkerCount, .OversubscriptionRatio = Diagnostics.OversubscriptionRatio,
-		.TaskWarningThreshold = Diagnostics.TaskWarningThreshold}};
+		std::optional<FTaskSchedulerConfig> Config = GetTaskSchedulerConfig();
+		~FRestoreScheduler() { if (Config) EXPECT_TRUE(InitializeTaskScheduler(*Config)); }
+	} RestoreScheduler;
 	ShutdownTaskScheduler();
 	ASSERT_FALSE(IsTaskSchedulerRunning());
 

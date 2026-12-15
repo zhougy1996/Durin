@@ -57,7 +57,7 @@ namespace Durin::Private
 		auto RequestReturn(Tasks::ETaskThread Queue) -> void;
 		explicit FNamedTaskThread(Tasks::ETaskThread Main);
 		const Tasks::ETaskThread MainThread;
-		auto ProcessEntry(Tasks::ETaskThread Queue, bool bServiceCommands, uint64* ExecutedCallbacks = nullptr) -> bool;
+		auto ProcessEntry(Tasks::ETaskThread Queue, bool bServiceCommands) -> bool;
 		struct FState;
 		const std::unique_ptr<FState> State;
 		std::atomic<bool> bAcceptingTasks{true};

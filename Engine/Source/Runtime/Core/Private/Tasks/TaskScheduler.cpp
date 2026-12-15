@@ -7,7 +7,6 @@
 #include "NamedTaskThreadInternal.h"
 #include "TaskRuntime.h"
 #include "TaskSchedulerInternal.h"
-#include "Tasks/TaskPrivate.h"
 #include "Threading/QueuedThreadPool.h"
 #include "Threading/RunnableThread.h"
 
@@ -22,10 +21,9 @@ namespace Durin
 			ShuttingDown,
 		};
 
-		// Only the GameThread changes lifecycle state. Readers also snapshot non-atomic diagnostics.
-		std::mutex GTaskDiagnosticsMutex;
+		// Serialize configuration reads with the GameThread replacing worker groups across runs.
+		std::mutex GTaskConfigMutex;
 		std::atomic<ETaskSchedulerLifetime> GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
-		std::chrono::steady_clock::time_point GTaskSchedulerStarted;
 		constexpr double LongWaitThresholdSeconds = 0.1;
 
 		auto RequireSchedulerGameThread() -> void
@@ -45,20 +43,10 @@ namespace Durin
 		}
 		if (!LowLevelTasks::FScheduler::Get().StartWorkers(Foreground, Background, Config.OversubscriptionRatio)) return false;
 
-		std::lock_guard Lock(GTaskDiagnosticsMutex);
-		GTaskSchedulerStarted = std::chrono::steady_clock::now();
+		std::lock_guard Lock(GTaskConfigMutex);
 		OversubscriptionRatio = std::max(1.0f, Config.OversubscriptionRatio);
 		TaskWarningThreshold = Config.TaskWarningThreshold;
-		// Live counts drain to zero. Only history needs resetting between runs.
 		check(GetActiveTaskCount() == 0);
-		CompletedTaskCount = 0;
-		PeakTrackedTaskCount = 0;
-		LongWaitCount = 0;
-		LastLongWaiterName.clear();
-		LastLongWaitTargetName.clear();
-		LastLongWaitTargetTaskId = 0;
-		LastLongWaitElapsedNanoseconds = 0;
-		LastLongWaitTargetState = ETaskDiagnosticState::Invalid;
 		for (auto& Storage : ExecutorStorage)
 		{
 			check(Storage.CurrentNodes == 0);
@@ -106,10 +94,10 @@ namespace Durin
 		}
 		{
 			// Finish any snapshot reading the group configuration before a restart can replace it.
-			std::lock_guard Lock(GTaskDiagnosticsMutex);
+			std::lock_guard Lock(GTaskConfigMutex);
 			GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
 		}
-		DURIN_DEBUG("Task scheduler shut down. (completed: {})", CompletedTaskCount.load(std::memory_order_acquire));
+		DURIN_DEBUG("Task scheduler shut down.");
 	}
 
 	auto FTaskScheduler::OnTaskTerminal(Tasks::ETaskThread Target) -> void
@@ -118,7 +106,6 @@ namespace Durin
 		require(Storage.CurrentNodes > 0);
 		--Storage.CurrentNodes;
 		check(CurrentTrackedTaskCount > 0);
-		CompletedTaskCount.fetch_add(1, std::memory_order::acq_rel);
 		--CurrentTrackedTaskCount;
 		Quiescence.Notify();
 	}
@@ -132,9 +119,7 @@ namespace Durin
 	{
 		if (GetActiveTaskCount() == 0) return;
 		const auto Limited = LimiterItems.load();
-		const auto Snapshot = SnapshotExecutorStorage();
-		LongWaitCount.fetch_add(1, std::memory_order_acq_rel);
-		auto Count = [&](Tasks::ETaskThread Target) { return Snapshot[static_cast<size_t>(Target)].CurrentNodes; };
+		auto Count = [this](Tasks::ETaskThread Target) { return ExecutorStorage[static_cast<size_t>(Target)].CurrentNodes.load(); };
 		using enum Tasks::ETaskThread;
 		DURIN_WARN("Task scheduler shutdown is waiting for accepted tasks. Remaining by executor: "
 			"Worker={}, limiter items={}, GameThread={}, GameThread_Local={}, RenderThread={}, RenderThread_Local={}, RHIThread={}, RHIThread_Local={}.",
@@ -142,44 +127,23 @@ namespace Durin
 			Count(RenderThread), Count(RenderThread_Local), Count(RHIThread), Count(RHIThread_Local));
 	}
 
-	auto FTaskScheduler::GetDiagnostics(bool bInRunning) -> FTaskSchedulerDiagnostics
+	auto FTaskScheduler::GetConfig() const -> FTaskSchedulerConfig
 	{
 		const auto& Workers = LowLevelTasks::FScheduler::Get();
-		FTaskSchedulerDiagnostics Snapshot;
-		Snapshot.ForegroundWorkerCount = Workers.GetNumForegroundWorkers();
-		Snapshot.BackgroundWorkerCount = Workers.GetNumBackgroundWorkers();
-		Snapshot.WorkerCount = Snapshot.ForegroundWorkerCount + Snapshot.BackgroundWorkerCount;
-		Snapshot.OversubscriptionRatio = OversubscriptionRatio;
-		Snapshot.ExecutorStorage = SnapshotExecutorStorage();
-		Snapshot.CurrentTrackedTaskCount = CurrentTrackedTaskCount;
-		Snapshot.PeakTrackedTaskCount = PeakTrackedTaskCount;
-		Snapshot.LastLongWaiterName = LastLongWaiterName;
-		Snapshot.LastLongWaitTargetName = LastLongWaitTargetName;
-		Snapshot.LastLongWaitTargetTaskId = LastLongWaitTargetTaskId;
-		Snapshot.LastLongWaitTargetState = LastLongWaitTargetState;
-		Snapshot.LastLongWaitElapsedNanoseconds = LastLongWaitElapsedNanoseconds;
-		Snapshot.TaskWarningThreshold = TaskWarningThreshold;
-		Snapshot.QueueDepth = Workers.GetNumQueuedTasks();
-		Snapshot.CompletedTaskCount = CompletedTaskCount.load(std::memory_order::acquire);
-		Snapshot.LongWaitCount = LongWaitCount.load(std::memory_order::acquire);
-		Snapshot.bRunning = bInRunning;
-
-		return Snapshot;
+		return {Workers.GetNumForegroundWorkers(), Workers.GetNumBackgroundWorkers(), OversubscriptionRatio, TaskWarningThreshold};
 	}
 
-	auto FTaskScheduler::RecordLongWait(const char* WaiterName, const FTaskBase& Target, ETaskDiagnosticState State, uint64 ElapsedNanoseconds) -> void
+	auto FTaskScheduler::GetExecutorDiagnostics(Tasks::ETaskThread Target) const -> FTaskExecutorDiagnostics
 	{
-		LastLongWaiterName = WaiterName ? WaiterName : "Unknown";
-		LastLongWaitTargetName = Target.GetDebugName();
-		LastLongWaitTargetTaskId = Target.GetTaskId();
-		LastLongWaitTargetState = State;
-		LastLongWaitElapsedNanoseconds = ElapsedNanoseconds;
-		LongWaitCount.fetch_add(1, std::memory_order::acq_rel);
+		const auto Index = static_cast<size_t>(Target);
+		require(Index < ExecutorStorage.size());
+		const auto& Storage = ExecutorStorage[Index];
+		return {Storage.CurrentNodes.load(), Storage.OverloadCrossings.load()};
 	}
 
 	auto FTaskScheduler::RecordAdmission(Tasks::ETaskThread Target) -> bool
 	{
-		UpdatePeak(PeakTrackedTaskCount, ++CurrentTrackedTaskCount);
+		++CurrentTrackedTaskCount;
 		auto& Storage = ExecutorStorage[static_cast<size_t>(Target)];
 		const auto CurrentNodes = ++Storage.CurrentNodes;
 		if (CurrentNodes == TaskWarningThreshold + 1)
@@ -188,31 +152,6 @@ namespace Durin
 			return (Crossings & (Crossings - 1)) == 0;
 		}
 		return false;
-	}
-
-	auto FTaskScheduler::SnapshotExecutorStorage() const -> decltype(FTaskSchedulerDiagnostics::ExecutorStorage)
-	{
-		decltype(FTaskSchedulerDiagnostics::ExecutorStorage) Result;
-		for (size_t Index = 0; Index < Result.size(); ++Index)
-		{
-			const auto& S = ExecutorStorage[Index];
-			Result[Index] = {S.CurrentNodes.load(), S.OverloadCrossings.load()};
-		}
-		return Result;
-	}
-
-	auto FTaskScheduler::RecordWaitDuration(const TRefCountPtr<FTaskBase>& TaskState, const FTaskBase* Waiter,
-		std::chrono::steady_clock::time_point Start) -> void
-	{
-		const auto Elapsed = std::chrono::steady_clock::now() - Start;
-		if (Elapsed < std::chrono::duration<double>(LongWaitThresholdSeconds)) return;
-		const char* WaiterName = Waiter ? Waiter->GetDebugName()
-			: (GetCurrentThread() ? GetCurrentThread()->GetThreadName() : "ExternalThread");
-		std::lock_guard Lock(GTaskDiagnosticsMutex);
-		// A delayed waiter from an earlier run must not populate a fresh snapshot.
-		if (GTaskSchedulerLifetime == ETaskSchedulerLifetime::Stopped || Start < GTaskSchedulerStarted) return;
-		Get().RecordLongWait(WaiterName, *TaskState, TaskState->GetDiagnosticState(),
-			std::chrono::duration_cast<std::chrono::nanoseconds>(Elapsed).count());
 	}
 
 	auto FTaskScheduler::AdmitLimiterItem(Tasks::ETaskPriority Priority) -> void
@@ -272,10 +211,7 @@ namespace Durin
 	auto InitializeGameThreadTaskExecutor(const FGameThreadTaskQueueConfig& Config) -> bool
 	{
 		RequireSchedulerGameThread();
-		if (Config.QueuedEntriesWarningThreshold == 0 || Config.LongCallbackSeconds <= 0.0)
-		{
-			return false;
-		}
+		if (Config.QueuedEntriesWarningThreshold == 0) return false;
 		if (!IsTaskSchedulerRunning()) return false;
 		if (GetGameQueue()) return true;
 		Private::FNamedTaskThread::Open(Tasks::ETaskThread::GameThread, &Config)->AttachToCurrentThread();
@@ -315,11 +251,26 @@ namespace Durin
 		return IsTaskSchedulerRunning() ? LowLevelTasks::FScheduler::Get().GetNumWorkers() : 0;
 	}
 
-	auto GetTaskSchedulerDiagnostics() -> FTaskSchedulerDiagnostics
+	auto GetTaskSchedulerConfig() -> std::optional<FTaskSchedulerConfig>
 	{
-		std::lock_guard Lock(GTaskDiagnosticsMutex);
-		const auto State = GTaskSchedulerLifetime.load(std::memory_order_acquire);
-		if (State == ETaskSchedulerLifetime::Stopped) return {};
-		return FTaskScheduler::Get().GetDiagnostics(State == ETaskSchedulerLifetime::Running);
+		std::lock_guard Lock(GTaskConfigMutex);
+		if (GTaskSchedulerLifetime == ETaskSchedulerLifetime::Stopped) return std::nullopt;
+		return FTaskScheduler::Get().GetConfig();
+	}
+
+	auto GetTrackedTaskCount() -> uint64
+	{
+		return FTaskScheduler::Get().GetTrackedTaskCount();
+	}
+
+	auto GetWorkerQueueDepth() -> uint32
+	{
+		return LowLevelTasks::FScheduler::Get().GetNumQueuedTasks();
+	}
+
+	auto GetTaskExecutorDiagnostics(Tasks::ETaskThread Target) -> FTaskExecutorDiagnostics
+	{
+		if (GTaskSchedulerLifetime == ETaskSchedulerLifetime::Stopped) return {};
+		return FTaskScheduler::Get().GetExecutorDiagnostics(Target);
 	}
 } // namespace Durin

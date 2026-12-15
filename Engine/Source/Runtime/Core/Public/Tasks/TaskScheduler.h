@@ -8,57 +8,22 @@
 
 namespace Durin
 {
-	enum class ETaskDiagnosticState : uint8 { Invalid, Waiting, Queued, Running, Completed };
-
 	// Scheduler-owned tasks by executor.
-	struct FTaskExecutorStorageDiagnostics
+	struct FTaskExecutorDiagnostics
 	{
 		uint64 CurrentNodes = 0;
 		uint64 OverloadCrossings = 0;
 	};
 
-	// Aggregate counters for one run of the process scheduler.
-	struct FTaskSchedulerDiagnostics
-	{
-		uint32 WorkerCount = 0;
-		uint32 ForegroundWorkerCount = 0;
-		uint32 BackgroundWorkerCount = 0;
-		float OversubscriptionRatio = 0;
-		std::array<FTaskExecutorStorageDiagnostics, static_cast<size_t>(Tasks::ETaskThread::RHIThread_Local) + 1> ExecutorStorage;
-		uint64 TaskWarningThreshold = 0;
-		// Registered tasks, including completed nodes still releasing their successors.
-		uint64 CurrentTrackedTaskCount = 0;
-		uint64 PeakTrackedTaskCount = 0;
-		uint32 QueueDepth = 0;
-		uint64 CompletedTaskCount = 0;
-
-		uint64 LongWaitCount = 0;
-		uint64 LastLongWaitTargetTaskId = 0;
-		uint64 LastLongWaitElapsedNanoseconds = 0;
-		std::string LastLongWaiterName;
-		std::string LastLongWaitTargetName;
-		ETaskDiagnosticState LastLongWaitTargetState = ETaskDiagnosticState::Invalid;
-		bool bRunning = false;
-	};
-
 	struct FGameThreadTaskQueueConfig
 	{
 		uint32 QueuedEntriesWarningThreshold = 1'024;
-		double LongCallbackSeconds = 0.002;
-		bool bCollectQueueTimings = false;
 	};
 
 	struct FGameThreadTaskQueueDiagnostics
 	{
 		uint32 QueueDepth = 0;
-		uint32 PeakQueueDepth = 0;
-		std::array<uint32, 2> PriorityDepths{}; // High, Normal
-		uint64 AcceptedCount = 0;
 		uint64 OverloadCrossings = 0;
-		uint64 PumpCount = 0;
-		uint64 PumpedCallbackCount = 0;
-		uint64 PumpTimeNanoseconds = 0;
-		uint64 LongCallbackCount = 0;
 		bool bInstalled = false;
 		bool bAccepting = false;
 	};
@@ -89,7 +54,11 @@ namespace Durin
 	CORE_API auto IsTaskSchedulerRunning() -> bool;
 	// Lightweight execution capacity query; zero when the scheduler is closed.
 	CORE_API auto GetTaskSchedulerWorkerCount() -> uint32;
-	// Returns the live lifetime snapshot, or the final snapshot after shutdown.
-	CORE_API auto GetTaskSchedulerDiagnostics() -> FTaskSchedulerDiagnostics;
-
+	// Effective worker configuration during execution and drain. Empty when stopped.
+	CORE_API auto GetTaskSchedulerConfig() -> std::optional<FTaskSchedulerConfig>;
+	// Graph tasks from admission through terminal accounting, excluding limiter items.
+	CORE_API auto GetTrackedTaskCount() -> uint64;
+	// Physical worker queue entries, including deliveries already claimed by waiters.
+	CORE_API auto GetWorkerQueueDepth() -> uint32;
+	CORE_API auto GetTaskExecutorDiagnostics(Tasks::ETaskThread Target) -> FTaskExecutorDiagnostics;
 } // namespace Durin

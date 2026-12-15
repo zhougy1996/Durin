@@ -870,10 +870,8 @@ namespace Durin
 		ShutdownRenderingThread();
 		EXPECT_FALSE(IsRenderingThreadRunning());
 		ShutdownTaskScheduler();
-		const FTaskSchedulerDiagnostics SchedulerDiagnostics =
-			GetTaskSchedulerDiagnostics();
-		EXPECT_FALSE(SchedulerDiagnostics.bRunning);
-		EXPECT_EQ(0u, SchedulerDiagnostics.CurrentTrackedTaskCount);
+		EXPECT_FALSE(IsTaskSchedulerRunning());
+		EXPECT_EQ(0u, GetTrackedTaskCount());
 
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		InitRenderingThread();
@@ -1043,7 +1041,7 @@ namespace Durin
 		FRenderCommandFence Fence;
 		Fence.BeginFence();
 		EXPECT_FALSE(Fence.IsFenceComplete());
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
+		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 		ShutdownTaskScheduler();
 		EXPECT_FALSE(Fence.IsFenceComplete());
 		FRenderCommandFence AfterShutdown;
@@ -1051,7 +1049,7 @@ namespace Durin
 		ReleaseCommand.Trigger();
 		ShutdownRenderingThread();
 		EXPECT_FALSE(IsTaskSchedulerRunning());
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
+		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 		EXPECT_TRUE(Fence.IsFenceComplete());
 		Fence.Wait();
 		AfterShutdown.Wait();
