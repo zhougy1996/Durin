@@ -26,7 +26,6 @@
 #include "VulkanRHIPrivate.h"
 #include "VulkanTexture.h"
 #include "VulkanTransferArena.h"
-#include "InlineRHITestScope.h"
 #include "VulkanRHITestEnvironment.h"
 
 namespace Durin::VulkanRHI
@@ -50,9 +49,8 @@ namespace Durin::VulkanRHI
 			const bool bStartScheduler = bRHITransfer && !IsTaskSchedulerRunning();
 			if (bStartScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
 			struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{bStartScheduler};
-			FInlineRHITestScope Scope;
-			if (bThreaded) _putenv_s("DURIN_RHI_EXECUTION", "threaded");
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice Scope;
+			ASSERT_TRUE(Scope.Initialize(bThreaded ? "threaded" : "inline"));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 				if (Queues.Compute == Queues.Graphics) GTEST_SKIP() << "Requested independent compute topology unavailable: " << Policy;
@@ -245,8 +243,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, SealingOwnsRecordingWithoutSubmittingAndDiscardCancels)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			const auto Result = TestVulkanSubmissionBoundary();
 			EXPECT_TRUE(Result.bPayloadUsesExplicitSyncPoint);
@@ -266,8 +264,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, UniformReservationsGrowAndReuseReleasedIntervals)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			EXPECT_TRUE(TestVulkanUniformBufferAdmission());
 			std::vector<std::shared_ptr<void>> Reservations;
@@ -286,8 +284,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, SealedPressureSubmitsOnlyEligibleAllocationDependencies)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			const auto Result = TestVulkanSealedPressure();
 			EXPECT_TRUE(Result.bMissingReservationPreserved);
@@ -299,8 +297,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, RetainedLogicalObserversReleaseReservationStorage)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			EXPECT_TRUE(TestVulkanSyncPointStorage());
 		});
@@ -308,9 +306,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, RDGDefersDispatchUntilOuterTimingQueryCloses)
 	{
-		FInlineRHITestScope Scope;
-		_putenv_s("DURIN_RHI_EXECUTION", "threaded");
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto Timing = GDynamicRHI->RHICreateGPUTimingQuery();
 			ASSERT_TRUE(Timing);
@@ -330,9 +327,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, RDGDispatchesBeforeLaterPassRecordingCompletes)
 	{
-		FInlineRHITestScope Scope;
-		_putenv_s("DURIN_RHI_EXECUTION", "threaded");
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			std::atomic<bool> bReplayed = false;
 			bool bOverlapped = false;
@@ -498,9 +494,9 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanAllocationClassIntegrationTests,
 		SelectsExplicitPropertiesAndPreservesLiveStatisticsAcrossReset)
 	{
-		FInlineRHITestScope Scope;
+		FScopedVulkanTestDevice Scope;
 
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			GDynamicRHI->RHIResetMemoryStatistics();
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
@@ -570,11 +566,28 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanTransferArenaIntegrationTests, BindingPagesBoundCapacityAndRetainExactLeases)
+	// The cases own their individual arenas and leases. Only the inline device
+	// survives a case, with all submitted work drained before the next one.
+	class FVulkanTransferArenaIntegrationTests : public testing::Test
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+	protected:
+		static void SetUpTestSuite()
+		{
+			ASSERT_TRUE(DeviceScope.emplace().Initialize("inline"));
+		}
+
+		static void TearDownTestSuite()
+		{
+			DeviceScope.reset();
+			EXPECT_EQ(GDynamicRHI, nullptr);
+		}
+
+		inline static std::optional<FScopedVulkanTestDevice> DeviceScope;
+	};
+
+	TEST_F(FVulkanTransferArenaIntegrationTests, BindingPagesBoundCapacityAndRetainExactLeases)
+	{
+		DeviceScope->RunVariant([&] {
 			auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
@@ -619,12 +632,10 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanTransferArenaIntegrationTests,
+	TEST_F(FVulkanTransferArenaIntegrationTests,
 		ReusesBoundedPagesHandlesFragmentationOversizeAndExactWaits)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		DeviceScope->RunVariant([&] {
 			auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			ASSERT_NE(Device, nullptr);
 
@@ -763,9 +774,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, FiniteListsOwnPrimaryContextsInsideAQueueSubmission)
 	{
-		FInlineRHITestScope Scope;
-		_putenv_s("DURIN_RHI_EXECUTION", "threaded");
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			IRHICommandContext* ImmediateContext = nullptr;
@@ -797,8 +807,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, FinalizedBatchesOwnOnlyTheirSealedQueuePrefix)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics;
@@ -831,8 +841,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, SynchronousReadbackCompletesWhileOtherRequestsHoldEveryArenaPage)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			auto Texture = GDynamicRHI->RHICreateTexture(Commands,
@@ -864,9 +874,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, AsyncTextureReadbackPreservesPixelsAndCancelsWithoutGPUWait)
 	{
-		FInlineRHITestScope Scope;
-		_putenv_s("DURIN_RHI_EXECUTION", "threaded");
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			auto Texture = GDynamicRHI->RHICreateTexture(Commands,
@@ -917,8 +926,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, EarlyNativeRetirementDoesNotCancelAnOpenLogicalBatch)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto Signal = Commands.BeginGPUSubmission(
@@ -938,8 +947,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanCompletionIntegrationTests, LogicalBatchesCoalesceAcrossCPUReplaySegments)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics;
@@ -969,9 +978,9 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests,
 		SubmissionPublishesTokenAndRetirementWaitsForItsFence)
 	{
-		FInlineRHITestScope Scope;
+		FScopedVulkanTestDevice Scope;
 
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			ResetVulkanMemoryBaselineStatistics();
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
@@ -1027,9 +1036,9 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests,
 		EmptyFramesAdvanceSubmissionCompletion)
 	{
-		FInlineRHITestScope Scope;
+		FScopedVulkanTestDevice Scope;
 
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			uint64 PreviousSubmittedToken = 0;

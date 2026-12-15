@@ -1,3 +1,4 @@
+#include "NativeRHITestTiming.h"
 #include "../../MaterialTestCompilation.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
@@ -144,7 +145,7 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 	using namespace Durin::Tests;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -262,7 +263,7 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("Water"));
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -519,7 +520,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	using P = EMaterialProperty;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -814,7 +815,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	using P = EMaterialProperty;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;

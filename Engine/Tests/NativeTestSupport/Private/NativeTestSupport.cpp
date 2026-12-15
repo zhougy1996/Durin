@@ -1,4 +1,5 @@
 #include "NativeTestSupport.h"
+#include "NativeTestTiming.h"
 #include "Tasks/TaskScheduler.h"
 #include "NativeTestSupportInternal.h"
 
@@ -26,6 +27,12 @@
 
 namespace Durin::Testing
 {
+	struct FTestPhaseSample
+	{
+		std::chrono::steady_clock::duration Total{};
+		uint32 Calls = 0;
+	};
+
 	namespace
 	{
 		struct FNativeTestProcessState
@@ -181,6 +188,71 @@ namespace Durin::Testing
 			return Found;
 		}
 
+		using FPhaseSamples = std::map<std::string, FTestPhaseSample>;
+		thread_local FPhaseSamples* ActiveSamples = nullptr;
+		thread_local FScopedTestPhase* ActivePhase = nullptr;
+
+		class FNativeTestTimingListener final : public ::testing::EmptyTestEventListener
+		{
+		public:
+			FNativeTestTimingListener(const std::filesystem::path& Directory, const std::string& Target)
+				: Stream(Directory / (MakeNonce() + ".tsv"))
+			{
+				Stream << Target << '\n';
+				if (!Stream) throw std::runtime_error("Cannot open native test timing report.");
+			}
+
+			auto OnTestSuiteStart(const ::testing::TestSuite&) -> void override
+			{
+				SuiteSamples.clear();
+				ActiveSamples = &SuiteSamples;
+			}
+
+			auto OnTestSuiteEnd(const ::testing::TestSuite& Suite) -> void override
+			{
+				ActiveSamples = nullptr;
+				if (SuiteSamples.empty()) return;
+				Stream << "suite\t" << Suite.name();
+				WriteSamples(SuiteSamples);
+			}
+
+			auto OnTestStart(const ::testing::TestInfo& Info) -> void override
+			{
+				// Preserve the active case even if a driver crash bypasses OnTestEnd.
+				Stream << "start\t" << Info.test_suite_name() << '.' << Info.name() << std::endl;
+				Samples.clear();
+				ActiveSamples = &Samples;
+				Start = std::chrono::steady_clock::now();
+			}
+
+			auto OnTestEnd(const ::testing::TestInfo& Info) -> void override
+			{
+				const auto Total = std::chrono::steady_clock::now() - Start;
+				ActiveSamples = &SuiteSamples;
+				const auto& Result = *Info.result();
+				const char* Status = Result.Failed() ? "failed" : Result.Skipped() ? "skipped" : "passed";
+				Stream << Status << '\t' << std::chrono::duration_cast<std::chrono::microseconds>(Total).count();
+				WriteSamples(Samples);
+			}
+
+		private:
+			auto WriteSamples(const FPhaseSamples& Phases) -> void
+			{
+				for (const auto& [Name, Sample] : Phases)
+				{
+					if (!Sample.Calls) continue;
+					Stream << '\t' << Name << '\t' << Sample.Calls << '\t'
+						<< std::chrono::duration_cast<std::chrono::microseconds>(Sample.Total).count();
+				}
+				Stream << std::endl;
+			}
+
+			std::ofstream Stream;
+			FPhaseSamples Samples;
+			FPhaseSamples SuiteSamples;
+			std::chrono::steady_clock::time_point Start;
+		};
+
 		class FNativeTestSandboxListener final : public ::testing::EmptyTestEventListener
 		{
 		public:
@@ -212,6 +284,31 @@ namespace Durin::Testing
 			bool KeepWork;
 			bool* ProgramEnded;
 		};
+	}
+
+	FScopedTestPhase::FScopedTestPhase(std::string_view Name)
+	{
+		if (!ActiveSamples) return;
+		SetName(Name);
+		Start = std::chrono::steady_clock::now();
+		Parent = ActivePhase;
+		if (Parent) Parent->Elapsed += Start - Parent->Start;
+		ActivePhase = this;
+	}
+
+	auto FScopedTestPhase::SetName(std::string_view Name) -> void
+	{
+		if (ActiveSamples) Sample = &(*ActiveSamples)[std::string(Name)];
+	}
+
+	FScopedTestPhase::~FScopedTestPhase()
+	{
+		if (!Sample) return;
+		const auto End = std::chrono::steady_clock::now();
+		Sample->Total += Elapsed + (End - Start);
+		++Sample->Calls;
+		ActivePhase = Parent;
+		if (Parent) Parent->Start = End;
 	}
 
 	auto Private::CreateUniqueRunDirectory(
@@ -463,6 +560,19 @@ namespace Durin::Testing
 				WorkDirectory,
 				KeepWork,
 				ProgramListenerRan));
+		if (!DeathTestChild && !GTEST_FLAG_GET(list_tests))
+		{
+#if defined(_WIN32)
+			const auto* TimingDirectory = _wgetenv(L"DURIN_TEST_TIMING_DIRECTORY");
+#else
+			const auto* TimingDirectory = std::getenv("DURIN_TEST_TIMING_DIRECTORY");
+#endif
+			if (TimingDirectory && *TimingDirectory)
+			{
+				::testing::UnitTest::GetInstance()->listeners().Append(
+					new FNativeTestTimingListener(TimingDirectory, WorkRoot.parent_path().filename().string()));
+			}
+		}
 		const int Result = RUN_ALL_TESTS();
 		if (bStartDerivedDataCache && FModuleManager::Get().IsModuleLoaded("DerivedDataCache"))
 			FModuleManager::Get().ShutdownModule("DerivedDataCache");

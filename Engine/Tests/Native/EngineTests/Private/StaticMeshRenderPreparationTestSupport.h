@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "NativeTestTiming.h"
 #include "DObject/Package.h"
 #include <gtest/gtest.h>
 #include "Asset/AssetCompilingManager.h"
@@ -15,6 +16,7 @@ namespace Durin::Tests::Preparation
 	inline auto MakeMaterial(Durin::EMaterialBlendMode BlendMode, bool bTwoSided = false, Durin::EMaterialDepthWritePolicy DepthWrite = Durin::EMaterialDepthWritePolicy::Automatic)
 		-> Durin::FMaterialRenderProxyRef
 	{
+		Durin::Testing::FScopedTestPhase Phase("MaterialPreparation");
 		const char* Name = BlendMode == Durin::EMaterialBlendMode::Masked
 			? "PreparationMaskedMaterial"
 			: (BlendMode == Durin::EMaterialBlendMode::Translucent
@@ -48,6 +50,7 @@ namespace Durin::Tests::Preparation
 
 	inline auto MakeRenderData() -> std::unique_ptr<Durin::FStaticMeshRenderData>
 	{
+		Durin::Testing::FScopedTestPhase Phase("MeshPreparation");
 		auto Result = std::make_unique<Durin::FStaticMeshRenderData>();
 		Result->MaterialSlots.resize(4);
 		for (uint32 Index = 0; Index < 4; ++Index)

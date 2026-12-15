@@ -1,3 +1,4 @@
+#include "NativeRHITestTiming.h"
 #include "../../MaterialTestCompilation.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "RHITransition.h"
@@ -33,6 +34,7 @@
 #include "StaticMeshTestAccess.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheComponent.h"
+#include "RenderPipelineCreation.h"
 #include "RenderResourceCreation.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPassProcessor.h"
@@ -132,6 +134,18 @@ namespace
 {
 	using namespace Durin::Tests::Preparation;
 
+	auto FinishTestAssetCompilation(auto& Asset) -> void
+	{
+		Durin::Testing::FScopedTestPhase Phase("AssetCompilationWait");
+		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(Asset);
+	}
+
+	auto RefreshTestAssetRegistry()
+	{
+		Durin::Testing::FScopedTestPhase Phase("AssetRegistryRefresh");
+		return Durin::RefreshAssetRegistry();
+	}
+
 	struct FScopedMeshDrawRecordingPolicy
 	{
 		std::string Previous;
@@ -155,6 +169,7 @@ namespace
 	auto MakeMultiLODRenderData()
 		-> std::unique_ptr<Durin::FStaticMeshRenderData>
 	{
+		Durin::Testing::FScopedTestPhase Phase("MeshPreparation");
 		auto Result = std::make_unique<Durin::FStaticMeshRenderData>();
 		Result->MaterialSlots.resize(1);
 		Result->LODResources.resize(3);
@@ -290,7 +305,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 	ASSERT_TRUE(Durin::PublishStaticMeshRenderData(*StaticMesh, MakeRenderData()));
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 	auto CheckCpuOnlyAndGpuInitialization = [](auto* Mesh) {
@@ -337,7 +352,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::FlushRenderingCommands();
 	Durin::ShutdownRenderingThread();
-	Durin::RHIExit();
+	Durin::Testing::ExitTestRHI();
 }
 
 TEST(FStaticMeshRenderPreparationVulkanTests,
@@ -422,7 +437,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 	for (bool bUseManager : {true, false})
@@ -531,7 +546,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 	SceneOwner.Reset();
 	Durin::FlushRenderingCommands();
 	Durin::ShutdownRenderingThread();
-	Durin::RHIExit();
+	Durin::Testing::ExitTestRHI();
 	Durin::ShutdownAssetRuntime();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::Testing::RemoveTestWorkDirectory(Root);
@@ -559,7 +574,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 
@@ -1597,7 +1612,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	SceneOwner.Reset();
 	Durin::FlushRenderingCommands();
 	Durin::ShutdownRenderingThread();
-	Durin::RHIExit();
+	Durin::Testing::ExitTestRHI();
 }
 
 TEST(FStaticMeshRenderPreparationVulkanTests,
@@ -1611,7 +1626,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 	InitializeDObjectSystem();
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 
@@ -1678,7 +1693,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 		[&](Durin::FRHICommandListImmediate&) { RenderData->ReleaseResources(); });
 	Durin::FlushRenderingCommands();
 	Durin::ShutdownRenderingThread();
-	Durin::RHIExit();
+	Durin::Testing::ExitTestRHI();
 }
 
 namespace Durin::Tests
@@ -1783,11 +1798,12 @@ namespace
 		explicit FGeometryRendererCleanup(Durin::FModuleTestHarness& InLifecycle) : Lifecycle(InLifecycle) {}
 		~FGeometryRendererCleanup()
 		{
+			Durin::Testing::FScopedTestPhase Phase("RendererCleanup");
 			Durin::FlushRenderingCommands();
 			Lifecycle.Shutdown();
 			Durin::FlushRenderingCommands();
 			Durin::ShutdownRenderingThread();
-			Durin::RHIExit();
+			Durin::Testing::ExitTestRHI();
 		}
 	private:
 		Durin::FModuleTestHarness& Lifecycle;
@@ -1819,6 +1835,8 @@ namespace
 		const Durin::Tests::FPassCapture* Readbacks = nullptr;
 		Durin::FInstanceCullingCapture* CullingCapture = nullptr;
 		Durin::FRDGCapture* OutGraph = nullptr;
+		// Stateless pixel checks can observe the first ready draw. Timed and history-sensitive views warm up separately.
+		bool bCaptureFirstReadyFrame = false;
 	};
 
 	auto RenderPreparedGeometryView(Durin::FRendererModule& Renderer, Durin::FSceneInterface& Scene,
@@ -1835,24 +1853,35 @@ namespace
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		do
 		{
+			Durin::Testing::FScopedTestPhase Attempt("GeometryView");
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				auto Target = std::move(PendingTarget);
 				FGeometryQualificationFrame Frame(Commands);
 				if (!Target) Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 				if (!Target) { Result = ERenderViewResult::RendererResourcesUnavailable; return; }
-                const auto WarmupStart = std::chrono::steady_clock::now();
 				FSceneViewFamily Family(&Scene, View, Capture.Options);
 				Family.StatisticsScope = Capture.Statistics ? EViewStatisticsScope::PrimaryView : EViewStatisticsScope::None;
-				const auto State = Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
-                if (Capture.WarmupNanoseconds) *Capture.WarmupNanoseconds += static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now() - WarmupStart).count());
-				if (State == ERenderViewResult::RendererResourcesPending)
+				FRenderResourceAttemptState Preparation;
+				std::optional<FRenderPipelinePreparationScope> Resources;
+				if (Capture.bCaptureFirstReadyFrame)
 				{
-					PendingTarget = std::move(Target);
-					return;
+					ASSERT_FALSE(View.ViewState.IsValid());
+					Resources.emplace(Preparation, FRenderResourceGeneration{});
 				}
-				if (State != ERenderViewResult::Success)
-				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
+				else
+				{
+					const auto Start = std::chrono::steady_clock::now();
+					const auto State = Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
+					if (Capture.WarmupNanoseconds) *Capture.WarmupNanoseconds += static_cast<uint64>(
+						std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count());
+					if (State == ERenderViewResult::RendererResourcesPending)
+					{
+						PendingTarget = std::move(Target);
+						return;
+					}
+					if (State != ERenderViewResult::Success)
+					{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
+				}
 				if (BeforeDraw) BeforeDraw();
 				if (Capture.Readbacks) Capture.Readbacks->AttachTo(Family);
 				if (testing::Test::HasFatalFailure())
@@ -1861,6 +1890,12 @@ namespace
 				const auto RecordingStart = std::chrono::steady_clock::now();
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 				Result = Outcome.Result;
+				if (Resources && Resources->HasPending() && Result != ERenderViewResult::InvalidOutput)
+				{
+					Result = ERenderViewResult::RendererResourcesPending;
+					PendingTarget = std::move(Target);
+					return;
+				}
 				if (Capture.OutGraph && Result == ERenderViewResult::Success)
 				{
 					ASSERT_TRUE(Outcome.GraphCapture);
@@ -1878,6 +1913,7 @@ namespace
 			});
 			FlushRenderingCommands();
 			if (Result != ERenderViewResult::RendererResourcesPending || testing::Test::HasFatalFailure()) break;
+			Attempt.SetName("RendererResourcesPending");
 			// Only the host yields between frames; the render thread never joins Shader work.
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (std::chrono::steady_clock::now() < Deadline);
@@ -1948,10 +1984,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
 
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -1966,7 +2002,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 			Lifecycle.Shutdown();
 			ShutdownRenderingThread();
 			FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-			RHIExit();
+			Durin::Testing::ExitTestRHI();
 		}
 	} Cleanup{RendererLifecycle};
 	FSceneTestOwner Owner;
@@ -2669,9 +2705,9 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 		InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -2698,7 +2734,7 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Product.Get()};
 		const std::array<DMaterialExpression*, 3> Expressions{Sample.Get(), Brightness.Get(), Product.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		FinishTestAssetCompilation(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		FSceneTestOwner Owner;
 		FProceduralGeometry Geometry;
@@ -2877,9 +2913,9 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 		InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -2894,7 +2930,7 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Time.Get()};
 		const std::array<DMaterialExpression*, 1> Expressions{Time.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		FinishTestAssetCompilation(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		FSceneTestOwner Owner;
 		auto Proxy = std::make_unique<FProceduralProxy>();
@@ -2971,9 +3007,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLights
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -3118,9 +3154,9 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -3176,8 +3212,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		const std::array<DMaterialExpression*, 8> ReferenceExpressions{Tint.Get(), ColorChannels.Get(), DynamicOffset.Get(), OffsetChannels.Get(), ObjectPosition.Get(), CameraPosition.Get(), ObjectDistance.Get(), ReferencePixelColor.Get()};
 		ASSERT_TRUE(Reference->SetStaticProperties(Properties));
 		ASSERT_TRUE(Reference->SetMaterialExpressions(ReferenceExpressions, ReferenceOutputs));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Custom);
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Reference);
+		FinishTestAssetCompilation(*Custom);
+		FinishTestAssetCompilation(*Reference);
 		if (Custom->GetMaterialCompileStatus().State != EMaterialCompileState::Ready)
 			for (const auto& Diagnostic : Custom->GetMaterialCompileDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
 		ASSERT_EQ(Custom->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
@@ -3243,7 +3279,11 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		bool bObserveDrawStats = true;
 		FSceneViewStatistics* RequestedStatistics = nullptr;
         auto ShadowCandidate = EDirectionalShadowCandidate::SingleMap;
-		auto Render = [&](FScene* Scene, bool GPU, ERenderMode Mode, FObservation& Result, bool bReadShadow = true,
+		const bool bProfile = std::getenv("DURIN_PROFILE_MAIN_VIEW_CULLING") != nullptr;
+		const bool bSampling = Profile || bProfile || std::getenv("DURIN_GPUSCENE_FAMILY_SAMPLE_FILE")
+			|| std::getenv("DURIN_GPUSCENE_SAMPLE_FILE");
+		enum class EReadback { All, NoShadow, ColorOnly };
+		auto Render = [&](FScene* Scene, bool GPU, ERenderMode Mode, FObservation& Result, EReadback Readback = EReadback::All,
 			FInstanceCullingCapture* OutCulling = nullptr) {
 			static FObservation* Sink = nullptr;
 			FSceneViewInitOptions View; View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 192;
@@ -3269,6 +3309,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			View.Settings.Mode.RenderMode = Mode;
 			View.Settings.Mode.VisibilityMode = VisibilityMode;
 			View.Settings.DirectionalShadow.Candidate = ShadowCandidate;
+			// Compare coverage on the 192 px fixture. Keep production resolution for profiling runs.
+			if (!bSampling) View.Settings.DirectionalShadow.Resolution = FSceneViewDirectionalShadowSettings::MinimumResolution;
 			FSceneViewRenderOptions Options; Options.bEnableGPUCulling = GPU; Options.bEnableDynamicInstancing = bDynamicInstancing; Options.bEnableAsyncCompute = bAsyncCompute;
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				Scene->UpdateAllPrimitiveSceneInfos();
@@ -3277,11 +3319,11 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			});
 			FlushRenderingCommands();
 			Durin::Tests::FPassCapture Reads;
-			if (bCaptureOutputs && bReadShadow)
+			if (bCaptureOutputs && Readback == EReadback::All)
 			{
 				CaptureFirstShadowCascade(Reads, Result.Shadow);
 			}
-			if (bCaptureOutputs)
+			if (bCaptureOutputs && Readback != EReadback::ColorOnly)
 			{
 				Reads.PostRenderBasePass = [&Result](FRDGBuilder& Graph, const FGBufferGraphOutput& Output) {
 					auto& Pixels = Result.GBuffer;
@@ -3303,7 +3345,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 				[&](FRHICommandListImmediate& Commands, FRHITexture* Target) { if (bCaptureOutputs) ReadGeometryTexture(Commands, Target, Result.Pixels); },
 				{.Options = Options,
 				.WarmupNanoseconds = &Result.WarmupNanoseconds, .RecordingNanoseconds = &Result.RecordingNanoseconds,
-				.Statistics = RequestedStatistics, .Readbacks = &Reads, .CullingCapture = OutCulling});
+				.Statistics = RequestedStatistics, .Readbacks = &Reads, .CullingCapture = OutCulling,
+				.bCaptureFirstReadyFrame = !bSampling});
 			Sink = nullptr;
 			EXPECT_EQ(Outcome, ERenderViewResult::Success);
 		};
@@ -3406,7 +3449,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						{
 							SetRenderPassTranslationProbe(&Probe);
 							struct FResetProbe { ~FResetProbe() { SetRenderPassTranslationProbe(nullptr); } } Reset;
-							Render(Instanced.Get(), false, Mode, Frame, /*bReadShadow=*/false);
+							Render(Instanced.Get(), false, Mode, Frame, EReadback::NoShadow);
 						}
 						ASSERT_TRUE(Sample);
 						ASSERT_EQ(Sample->Draws, 64u);
@@ -3613,7 +3656,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			EXPECT_EQ(CPU.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
 			if (Count == 3)
 			{
-				Render(Instanced.Get(), true, ERenderMode::Lit, Policy);
+				Render(Instanced.Get(), true, ERenderMode::Lit, Policy, EReadback::ColorOnly);
 				EXPECT_EQ(Policy.Pixels, D.Pixels); EXPECT_EQ(Policy.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
 				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingCandidates, Count);
@@ -3700,7 +3743,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			EXPECT_EQ(CompactGPU.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
 			bDynamicInstancing = true;
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Instanced, FPrimitiveComponentId(1001));
-			FObservation Removed; Render(Instanced.Get(), true, ERenderMode::Lit, Removed);
+			FObservation Removed; Render(Instanced.Get(), true, ERenderMode::Lit, Removed, EReadback::NoShadow);
 			EXPECT_EQ(Removed.Pixels, Grouped.Pixels); EXPECT_EQ(Removed.GBuffer, Grouped.GBuffer);
 			EXPECT_EQ(Removed.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
             auto DynamicInstances = Instances;
@@ -3713,7 +3756,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
             FObservation DualDirect, DualGPU;
             bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, DualDirect);
             FInstanceCullingCapture Capture;
-            bDynamicInstancing = true; bAsyncCompute = true; Render(Instanced.Get(), true, ERenderMode::Lit, DualGPU, true, &Capture);
+            bDynamicInstancing = true; bAsyncCompute = true; Render(Instanced.Get(), true, ERenderMode::Lit, DualGPU, EReadback::All, &Capture);
             EXPECT_EQ(DualGPU.Pixels, DualDirect.Pixels); EXPECT_EQ(DualGPU.GBuffer, DualDirect.GBuffer); EXPECT_EQ(DualGPU.Shadow, DualDirect.Shadow);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingDispatchedViews, 1u);
@@ -3743,7 +3786,6 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		}
 		// Keep a single aggregate primitive intersecting the frustum so the CPU broad
 		// phase cannot remove its off-screen instances before indirect submission.
-		const bool bProfile = std::getenv("DURIN_PROFILE_MAIN_VIEW_CULLING") != nullptr;
 		for (const uint32 Outside : {0u, 32u})
 		{
 			auto Layout = Instances;
@@ -3760,7 +3802,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 					FObservation D, G;
 					FInstanceCullingCapture Culling;
 					for (bool Indirect : {Pair % 2 == 0, Pair % 2 != 0})
-						Render(Instanced.Get(), Indirect, ERenderMode::Lit, Indirect ? G : D, true, Indirect ? &Culling : nullptr);
+						Render(Instanced.Get(), Indirect, ERenderMode::Lit, Indirect ? G : D, EReadback::NoShadow, Indirect ? &Culling : nullptr);
 					EXPECT_EQ(D.Pixels, G.Pixels);
 					EXPECT_EQ(D.GBuffer, G.GBuffer);
 					EXPECT_EQ(D.Telemetry.GBuffer.GBufferSuccessfulDraws, 64u);
@@ -3818,9 +3860,9 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*Zero, FPrimitiveComponentId(5000), std::move(Proxy), FMatrix(1.0));
             VisibilityMode = EViewVisibilityMode::Normal;
             FObservation D, G;
-            bDynamicInstancing = false; Render(Zero.Get(), false, ERenderMode::Lit, D);
+            bDynamicInstancing = false; Render(Zero.Get(), false, ERenderMode::Lit, D, EReadback::NoShadow);
             FInstanceCullingCapture Capture;
-            bDynamicInstancing = true; Render(Zero.Get(), true, ERenderMode::Lit, G, true, &Capture);
+            bDynamicInstancing = true; Render(Zero.Get(), true, ERenderMode::Lit, G, EReadback::NoShadow, &Capture);
             EXPECT_EQ(G.Pixels, D.Pixels); EXPECT_EQ(G.GBuffer, D.GBuffer);
             EXPECT_EQ(G.Telemetry.GBuffer.GPUCullingCandidates, 64u);
             const auto Counts = ReadVisibilityCounts(Capture); ASSERT_TRUE(Counts);
@@ -3841,9 +3883,9 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
             {
                 bAsyncCompute = Async;
                 FObservation D, G;
-                bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, D);
+                bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, D, EReadback::NoShadow);
                 FInstanceCullingCapture Capture;
-                bDynamicInstancing = true; Render(Instanced.Get(), true, ERenderMode::Lit, G, true, &Capture);
+                bDynamicInstancing = true; Render(Instanced.Get(), true, ERenderMode::Lit, G, EReadback::NoShadow, &Capture);
                 EXPECT_EQ(G.Pixels, D.Pixels); EXPECT_EQ(G.GBuffer, D.GBuffer);
                 const auto Counts = ReadVisibilityCounts(Capture); ASSERT_TRUE(Counts);
                 EXPECT_EQ(Counts->Visible, 32u); EXPECT_EQ(Counts->Culled, 32u);
@@ -3867,7 +3909,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
             OpaqueProperties.BlendMode = EMaterialBlendMode::Opaque;
             ASSERT_TRUE(Opaque->SetStaticProperties(OpaqueProperties));
             ASSERT_TRUE(Opaque->SetMaterialExpressions(Expressions, Outputs));
-            FAssetCompilingManager::Get().FinishCompilationForObject(*Opaque);
+            FinishTestAssetCompilation(*Opaque);
             ASSERT_EQ(Opaque->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
             FSceneTestOwner OpaqueISM;
             auto Layout = Instances;
@@ -4223,26 +4265,26 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		EXPECT_EQ(Custom->GetGameThreadShaderMap(), Program);
 		Properties.GeometryUsage = 1;
 		ASSERT_TRUE(Custom->SetStaticProperties(Properties));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Custom);
+		FinishTestAssetCompilation(*Custom);
 		ASSERT_EQ(Custom->GetGameThreadShaderMap()->CompiledShaders.size(), 4u);
-		FObservation LocalOnly; Render(Instanced.Get(), true, ERenderMode::Lit, LocalOnly);
+		FObservation LocalOnly; Render(Instanced.Get(), true, ERenderMode::Lit, LocalOnly, EReadback::ColorOnly);
 		EXPECT_EQ(LocalOnly.Pixels, Grouped.Pixels);
 		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GBufferSuccessfulDraws, 64u);
 		ExpectMissingStage("SplineVertexFactory", RendererPrivate::EMeshPipelinePass::Forward);
 		Properties.PassUsage = 1;
 		ASSERT_TRUE(Custom->SetStaticProperties(Properties));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Custom);
+		FinishTestAssetCompilation(*Custom);
 		ASSERT_EQ(Custom->GetGameThreadShaderMap()->CompiledShaders.size(), 2u);
 		ExpectMissingStage("LocalVertexFactory", RendererPrivate::EMeshPipelinePass::ShadowDepth);
 		Properties.GeometryUsage = 5; Properties.PassUsage = 7;
 		ASSERT_TRUE(Custom->SetStaticProperties(Properties));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Custom);
+		FinishTestAssetCompilation(*Custom);
 		const auto RestoredProgram = Custom->GetGameThreadShaderMap();
 		ASSERT_TRUE(RestoredProgram);
 		std::reverse(Instances.begin(), Instances.end());
 		Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
-		FObservation Reordered; Render(Instanced.Get(), true, ERenderMode::Lit, Reordered);
+		FObservation Reordered; Render(Instanced.Get(), true, ERenderMode::Lit, Reordered, EReadback::ColorOnly);
 		EXPECT_EQ(Reordered.Pixels, Grouped.Pixels);
 		ASSERT_TRUE(PrimitiveData.Set(29, std::array{.04f, 0.f, .02f}));
 		Instanced->UpdatePrimitiveCustomData(FPrimitiveComponentId(1000), PrimitiveData);
@@ -4258,8 +4300,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		Instances.pop_back();
 		Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
 		FObservation Changed, Repeated;
-		Render(Instanced.Get(), false, ERenderMode::Lit, Changed);
-		Render(Instanced.Get(), false, ERenderMode::Lit, Repeated);
+		Render(Instanced.Get(), false, ERenderMode::Lit, Changed, EReadback::ColorOnly);
+		Render(Instanced.Get(), false, ERenderMode::Lit, Repeated, EReadback::ColorOnly);
 		EXPECT_NE(Changed.Pixels, Grouped.Pixels); EXPECT_EQ(Changed.Pixels, Repeated.Pixels);
 		EXPECT_EQ(Changed.Telemetry.GBuffer.GBufferSuccessfulDraws, 63u);
 		EXPECT_EQ(Custom->GetGameThreadShaderMap(), RestoredProgram);
@@ -4284,9 +4326,9 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -4329,7 +4371,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		Properties.bTwoSided = true;
 		ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		FinishTestAssetCompilation(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State,
 			EMaterialCompileState::Ready);
 
@@ -4604,7 +4646,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		Color->Collection = OtherCollection.Get(); Mask->Collection = OtherCollection.Get();
 		ASSERT_TRUE(OtherMaterial->SetStaticProperties(Properties));
 		ASSERT_TRUE(OtherMaterial->SetMaterialExpressions(Expressions, Outputs));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*OtherMaterial);
+		FinishTestAssetCompilation(*OtherMaterial);
 		ASSERT_TRUE(OtherMaterial->GetGameThreadShaderMap());
 		const auto OtherProxy = OtherMaterial->GetRenderProxy();
 		FSceneTestOwner MixedWorld;
@@ -4710,7 +4752,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ReplacementRetiresOldResourcesAndI
 		{.Name = FName("Section3"), .SourceMaterialIndex = 3}});
 	ASSERT_TRUE(PublishStaticMeshRenderData(*Mesh, MakeRenderData()));
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	Mesh->InitResources();
@@ -4767,7 +4809,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ReplacementRetiresOldResourcesAndI
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	FlushRenderingCommands();
 	ShutdownRenderingThread();
-	RHIExit();
+	Durin::Testing::ExitTestRHI();
 }
 
 TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransformsInPixelsAndNormalMapping)
@@ -4781,9 +4823,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 		InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -4807,7 +4849,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 			Normal->bTangentSpaceNormal = true;
 			Outputs.Get(EMaterialProperty::MP_Normal).Connection = {Normal.Get()};
 			ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Normal.Get()}, Outputs));
-			FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+			FinishTestAssetCompilation(*Material);
 			ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		}
 		auto Data = MakeRenderData();
@@ -4844,7 +4886,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
 				{}, [&](FRHICommandListImmediate& Commands, FRHITexture* Target) {
 					ReadGeometryTexture(Commands, Target, Observation.Pixels);
-				}, {.Readbacks = &Reads});
+				}, {.Readbacks = &Reads, .bCaptureFirstReadyFrame = true});
 			EXPECT_EQ(Result, ERenderViewResult::Success);
 		};
 		for (const bool bTwoSided : {false, true})
@@ -4993,7 +5035,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 	}
 	Lifecycle.Shutdown();
 	ShutdownRenderingThread();
-	RHIExit();
+	Durin::Testing::ExitTestRHI();
 }
 
 TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRetiresChangedOwnersAndComponents)
@@ -5006,9 +5048,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -5025,7 +5067,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 		FMaterialRootInputs Outputs; Outputs.Get(EMaterialProperty::MP_Roughness) = {Parameter.Get()};
 		const std::array<DMaterialExpression*, 1> Expressions{Parameter.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		FinishTestAssetCompilation(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_NE(Instance.Get(), nullptr);
@@ -5082,7 +5124,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 		Properties.bTwoSided = true; ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		EXPECT_EQ(Root[0].GetProgress().State, EMaterialPSOPrecacheState::Stale);
 		EXPECT_EQ(Dynamic[0].GetProgress().State, EMaterialPSOPrecacheState::Stale);
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		FinishTestAssetCompilation(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		ASSERT_TRUE(Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, SurvivingRequests));
 		EXPECT_NE(SurvivingRequests[0].GetValue(), Root[0].GetValue());
@@ -5090,7 +5132,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 	}
 	Lifecycle.Shutdown();
 	for (const auto& Request : SurvivingRequests) EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-	ShutdownRenderingThread(); RHIExit();
+	ShutdownRenderingThread(); Durin::Testing::ExitTestRHI();
 }
 
 TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAndGateCurrentProxyBatch)
@@ -5100,14 +5142,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
 	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
 	FRendererModule Renderer; FModuleTestHarness Lifecycle("ComponentPSOPrecacheIntegration"); Lifecycle.Start(Renderer);
 	struct FRendererCleanup
 	{
 		FModuleTestHarness& Lifecycle;
-		~FRendererCleanup() { Lifecycle.Shutdown(); ShutdownRenderingThread(); RHIExit(); }
+		~FRendererCleanup() { Lifecycle.Shutdown(); ShutdownRenderingThread(); Durin::Testing::ExitTestRHI(); }
 	} RendererCleanup{Lifecycle};
 	ASSERT_TRUE(InitializeDefaultMaterialService());
 	struct FDefaultMaterialCleanup
@@ -5124,7 +5166,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		FMaterialRootInputs Outputs; Outputs.Get(EMaterialProperty::MP_Roughness) = {Parameter.Get()};
 		const std::array<DMaterialExpression*, 1> Expressions{Parameter.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		FinishTestAssetCompilation(*Material);
 		ASSERT_TRUE(Material->GetGameThreadShaderMap());
 		auto* Mesh = NewObject<DStaticMesh>();
 		struct FMeshCleanup
@@ -5264,7 +5306,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		EXPECT_EQ(Count(), 0u); // Material invalidation retires the old proxy before another draw.
 		DPrimitiveComponent::ProcessPSOPrecacheRequests(World.Get());
 		EXPECT_EQ(OldRequests[0].GetProgress().State, EMaterialPSOPrecacheState::Stale);
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		FinishTestAssetCompilation(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		Pump(1);
 		TStrongObjectPtr<DMaterial> AddedMaterial(NewObject<DMaterial>());
@@ -5287,7 +5329,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		EXPECT_EQ(Count(), 0u);
 		ASSERT_TRUE(AddedMaterial->SetStaticProperties(Properties));
 		ASSERT_TRUE(AddedMaterial->SetMaterialExpressions(Expressions, Outputs));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*AddedMaterial);
+		FinishTestAssetCompilation(*AddedMaterial);
 		Pump(1);
 		auto* Spline = Cast<DSplineMeshComponent>(Actor->AddInstanceComponent(DSplineMeshComponent::StaticClass()));
 		ASSERT_NE(Spline, nullptr); Spline->SetStaticMesh(Mesh);
@@ -5361,7 +5403,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 	InitializeDObjectSystem();
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -5572,7 +5614,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 	Properties.BlendMode = EMaterialBlendMode::Masked;
 	Properties.bTwoSided = true;
 	EXPECT_TRUE(Masked->SetStaticProperties(Properties));
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Masked);
+	FinishTestAssetCompilation(*Masked);
 	FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(501),
 		std::make_unique<FStaticMeshSceneProxy>(Data.get(), std::vector<FMaterialRenderProxyRef>{Masked->GetRenderProxy()}), FMatrix(1.0));
 	EXPECT_EQ(CaptureCenter(), 17u); // Masked-out fragments reveal the far surface.
@@ -5611,7 +5653,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 	FlushRenderingCommands();
 	ShutdownRenderingThread();
 	FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-	RHIExit();
+	Durin::Testing::ExitTestRHI();
 }
 
 TEST(FStaticMeshRenderPreparationVulkanTests, MaterialCacheRejectsUnselectedPublication)
@@ -5689,7 +5731,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, RepeatedVulkanInitializationPreser
 	{
 		SCOPED_TRACE(Cycle);
 		ASSERT_EQ(GDynamicRHI, nullptr);
-		RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+		Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		bool Active = false;
 		GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
@@ -5697,7 +5739,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, RepeatedVulkanInitializationPreser
 		});
 		if (ValidationActive) EXPECT_EQ(Active, *ValidationActive);
 		else ValidationActive = Active;
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 		EXPECT_EQ(GDynamicRHI, nullptr);
 	}
 }
@@ -5724,7 +5766,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, AuthoredLODsInitializeAllResources
 	ASSERT_TRUE(Built) << Built.error();
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	Mesh->InitResources();
@@ -5751,7 +5793,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, AuthoredLODsInitializeAllResources
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	FlushRenderingCommands();
 	ShutdownRenderingThread();
-	RHIExit();
+	Durin::Testing::ExitTestRHI();
 }
 
 namespace
@@ -5780,7 +5822,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -5889,13 +5931,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
 	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
 	FRendererModule Renderer; FModuleTestHarness Lifecycle("SceneFeatureLevelIntegration"); Lifecycle.Start(Renderer);
 	struct FRendererCleanup {
 		FModuleTestHarness& Lifecycle;
-		~FRendererCleanup() { Lifecycle.Shutdown(); ShutdownRenderingThread(); RHIExit(); }
+		~FRendererCleanup() { Lifecycle.Shutdown(); ShutdownRenderingThread(); Durin::Testing::ExitTestRHI(); }
 	} RendererCleanup{Lifecycle};
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialExpressionScalarParameter> Low(NewObject<DMaterialExpressionScalarParameter>());
@@ -5907,7 +5949,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	FMaterialRootInputs Outputs; Outputs.Get(EMaterialProperty::MP_Roughness) = {Select.Get()};
 	const std::array<DMaterialExpression*, 3> Expressions{Low.Get(), High.Get(), Select.Get()};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+	FinishTestAssetCompilation(*Material);
 	const auto DefaultProgram = Material->GetGameThreadShaderMap(); ASSERT_TRUE(DefaultProgram);
 	auto HighScene = Renderer.CreateScene();
 	auto LowScene = Renderer.CreateScene(ERHIFeatureLevel::ES3_1);
@@ -6463,9 +6505,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -6521,7 +6563,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 		ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*,4>{Sample.Get(),Direction.Get(),XYZ.Get(),Mip.Get()}, Outputs));
 		ASSERT_TRUE(RequestMaterialRecompile(*Material));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		FinishTestAssetCompilation(*Material);
 		ASSERT_TRUE(Material->GetGameThreadShaderMap());
 		const auto Program = Material->GetGameThreadShaderMap();
 		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
@@ -6628,8 +6670,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ExplicitTextureLODVertexDisplaceme
 	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -6696,7 +6738,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ExplicitTextureLODVertexDisplaceme
 			ASSERT_TRUE(Material->SetStaticProperties(Properties));
 			ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*,5>{Sample,Mip.Get(),Time.Get(),Animated.Get(),Offset.Get()}, Outputs));
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
-			FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+			FinishTestAssetCompilation(*Material);
 			for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
 			ASSERT_TRUE(Material->GetGameThreadShaderMap());
 			const auto Program = Material->GetGameThreadShaderMap();
@@ -6763,8 +6805,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
     using namespace Durin::Tests;
     GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
     InitializeDObjectSystem();
-    ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshAssetRegistry());
-    RHIInit(GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI,nullptr); InitRenderingThread();
+    ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshTestAssetRegistry());
+    Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI,nullptr); InitRenderingThread();
     FRendererModule Renderer; FModuleTestHarness Lifecycle("DefaultLitSpecular"); Lifecycle.Start(Renderer);
     FGeometryRendererCleanup Cleanup(Lifecycle);
     {
@@ -6789,7 +6831,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
                 Expressions={Specular.Get(),Metallic.Get()};
             }
             ASSERT_TRUE(Material->SetMaterialExpressions(Expressions,Root)); ASSERT_TRUE(RequestMaterialRecompile(*Material));
-            FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+            FinishTestAssetCompilation(*Material);
             for (const auto& Diagnostic:Material->GetMaterialCompileDiagnostics()) ADD_FAILURE()<<Diagnostic.Message;
             ASSERT_TRUE(Material->GetGameThreadShaderMap());
             EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material->GetGameThreadShaderMap()).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1")!=std::string::npos,Variant!=2);
@@ -6847,7 +6889,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
                 [&] {
                     Sink=&Observation;
                     SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry=T; });
-                }, {}, {.Readbacks = &Reads});
+                }, {}, {.Readbacks = &Reads, .bCaptureFirstReadyFrame = true});
             Sink=nullptr; EXPECT_EQ(Result,ERenderViewResult::Success);
             ASSERT_EQ(Observation.HDR.size(),96u*96u*8u);
         };
@@ -6947,8 +6989,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, EmissiveSeedsSceneColorOnceAcrossL
 	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -6988,7 +7030,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, EmissiveSeedsSceneColorOnceAcrossL
 			if (V == 3) Root.Get(EMaterialProperty::MP_Opacity).SetConstant({.25f});
 			ASSERT_TRUE(M.SetMaterialExpressions(std::array<DMaterialExpression*, 3>{Emission.Get(), ColorChannels.Get(), Mask.Get()}, Root));
 			ASSERT_TRUE(RequestMaterialRecompile(M));
-			FAssetCompilingManager::Get().FinishCompilationForObject(M);
+			FinishTestAssetCompilation(M);
 			ASSERT_TRUE(M.GetGameThreadShaderMap());
 			Instances[V] = TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(&M));
 			ASSERT_TRUE(Instances[V]);
@@ -7175,8 +7217,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -7219,7 +7261,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 			}
 			ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Root));
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
-			FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+			FinishTestAssetCompilation(*Material);
 			for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics())
 				ADD_FAILURE() << Diagnostic.Message;
 			ASSERT_TRUE(Material->GetGameThreadShaderMap());
@@ -7330,7 +7372,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 				Sink = &Observation;
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry = T; });
 			}, {},
-				{.Options = Options, .Readbacks = &Reads, .OutGraph = bModelDataOnly ? &Observation.ModelDataOnlyGraph.emplace() : nullptr});
+				{.Options = Options, .Readbacks = &Reads, .OutGraph = bModelDataOnly ? &Observation.ModelDataOnlyGraph.emplace() : nullptr, .bCaptureFirstReadyFrame = true});
 			Sink = nullptr;
 			EXPECT_EQ(Result, ERenderViewResult::Success);
 			ASSERT_EQ(Observation.HDR.size(), 96u * 96u * 8u);
@@ -7741,8 +7783,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 	using namespace Durin::Tests;
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
 	InitializeDObjectSystem();
-	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshAssetRegistry());
-	RHIInit(GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshTestAssetRegistry());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
 	FRendererModule Renderer; FModuleTestHarness Lifecycle("PostProcessMaterials"); Lifecycle.Start(Renderer);
 	FGeometryRendererCleanup Cleanup(Lifecycle);
 	{
@@ -7781,14 +7823,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		FMaterialRootInputs Root; Root.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({.25f,.5f,1.f});
 		ASSERT_TRUE(Material->SetMaterialExpressions({},Root)); ASSERT_TRUE(RequestMaterialRecompile(*Material));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material); ASSERT_TRUE(Material->GetGameThreadShaderMap());
+		FinishTestAssetCompilation(*Material); ASSERT_TRUE(Material->GetGameThreadShaderMap());
 		TStrongObjectPtr<DMaterial> Translucent(NewObject<DMaterial>());
 		Translucent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		Properties.BlendMode=EMaterialBlendMode::Translucent; ASSERT_TRUE(Translucent->SetStaticProperties(Properties));
 		Root.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({.8f,.2f,.1f});
 		Root.Get(EMaterialProperty::MP_Opacity).SetConstant({.25f});
 		ASSERT_TRUE(Translucent->SetMaterialExpressions({},Root)); ASSERT_TRUE(RequestMaterialRecompile(*Translucent));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Translucent);
+		FinishTestAssetCompilation(*Translucent);
 		FSceneTestOwner Scene; FProceduralGeometry Geometry;
 		const auto Surface=Material->GetRenderProxy();
 		const auto Overlay=Translucent->GetRenderProxy();
@@ -7809,7 +7851,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 			Slot->SetShaderMap_GameThread(std::move(Program)); Slot->SetCompiling_GameThread(Pending); FlushRenderingCommands();
 		};
 		struct FCapture { FByteBuffer HDR,Input,Final; FRDGCapture Graph; };
-		const auto Render=[&](uint32 Extent,float EV,bool FXAA,bool Reverse,FCapture& Out, bool bCaptureGraph,
+		enum class EReadback { All, FinalOnly, GraphOnly };
+		const auto Render=[&](uint32 Extent,float EV,bool FXAA,bool Reverse,FCapture& Out, EReadback Readback,
 			bool Debug=false, bool Bloom=false) {
 			FSceneViewInitOptions View; View.UnconstrainedViewRect.Width=Extent; View.UnconstrainedViewRect.Height=Extent; View.AspectRatioConstraint=2;
 			View.ClearColor={.07f,.11f,.13f,.3f}; View.Settings.AmbientOcclusion.bEnabled=false;
@@ -7820,14 +7863,19 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 			if (Reverse) { View.ProjectionMatrix[2][2]=-1; View.ProjectionMatrix[3][2]=1;  }
 			FSceneViewRenderOptions Options; if (Debug) Options.GBufferDebugMode=EGBufferDebugMode::Emissive;
 			Durin::Tests::FPassCapture Reads;
-			Reads.PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
-				return AddPreDisplayReadbackPass(Graph, Inputs, &Out.HDR, &Out.Input);
-			};
+			if (Readback == EReadback::All)
+			{
+				Reads.PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
+					return AddPreDisplayReadbackPass(Graph, Inputs, &Out.HDR, &Out.Input);
+				};
+			}
 			const auto Result=RenderPreparedGeometryView(Renderer,*Scene,View,
 				FRHITextureCreateDesc::Create2D("PostProcessMaterialTest",Extent,Extent,EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::SourceCopy), {},
-				[&](FRHICommandListImmediate& C,FRHITexture* Target) { ReadGeometryTexture(C,Target,Out.Final); },
-				{.Options = Options, .Readbacks = &Reads, .OutGraph = bCaptureGraph ? &Out.Graph : nullptr});
+				[&](FRHICommandListImmediate& C, FRHITexture* Target) {
+					if (Readback != EReadback::GraphOnly) ReadGeometryTexture(C, Target, Out.Final);
+				},
+				{.Options = Options, .Readbacks = &Reads, .OutGraph = &Out.Graph, .bCaptureFirstReadyFrame = true});
 			EXPECT_EQ(Result,ERenderViewResult::Success);
 		};
 		const auto Half=[](const FByteBuffer& B,size_t I) { uint16 H; std::memcpy(&H,B.data()+I*2,2); return glm::unpackHalf2x16(H).x; };
@@ -7841,12 +7889,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		for (const bool FXAA : {false,true}) for (const bool Reverse : {false,true})
 		{
 			SCOPED_TRACE(std::format("extent {} EV {} FXAA {} reverse {}",Extent,EV,FXAA,Reverse));
-			Slot.reset(); FCapture Baseline; Render(Extent,EV,FXAA,Reverse,Baseline, true);
+			Slot.reset(); FCapture Baseline; Render(Extent, EV, FXAA, Reverse, Baseline, EReadback::All);
 			ASSERT_EQ(Baseline.HDR.size(),Extent*Extent*8u); ASSERT_EQ(Baseline.Final.size(),Extent*Extent*4u); EXPECT_FALSE(EffectPass(Baseline));
 			EXPECT_EQ(std::ranges::count(Baseline.Graph.Resources,"Material.PostProcessOutput",&FRDGResourceCapture::Name),0);
-			for (uint32 Mode=0;Mode<3;++Mode)
+			// Leave the accepted tint installed for the pending/recovery checks.
+			FByteBuffer AcceptedPixels;
+			for (uint32 Mode : {0u, 2u, 1u})
 			{
-				Publish(Programs[Mode]); FCapture Out; Render(Extent,EV,FXAA,Reverse,Out, true); EXPECT_TRUE(EffectPass(Out));
+				Publish(Programs[Mode]); FCapture Out; Render(Extent, EV, FXAA, Reverse, Out, EReadback::All); EXPECT_TRUE(EffectPass(Out));
 				const auto Effect=std::ranges::find(Out.Graph.Passes,"Scene.PostProcessMaterial",&FRDGPassCapture::Name);
 				const auto Display=std::ranges::find(Out.Graph.Passes,"Scene.PostProcess",&FRDGPassCapture::Name);
 				EXPECT_LT(Effect,Display);
@@ -7874,14 +7924,30 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 					const auto Name=std::format("{}-ev{}-fxaa{}-reverse{}-mode{}",Extent,EV,FXAA,Reverse,Mode);
 					ASSERT_TRUE(FFileHelper::SaveArrayToFile(Out.Input,std::filesystem::path(Directory)/(Name+".rgba16f")));
 					ASSERT_TRUE(FFileHelper::SaveArrayToFile(Out.Final,std::filesystem::path(Directory)/(Name+".rgba8"))); }
+				if (Mode == 1) AcceptedPixels = std::move(Out.Final);
 			}
-			Publish(Programs[1]); FCapture Accepted; Render(Extent,EV,FXAA,Reverse,Accepted, false);
-			Slot->SetCompiling_GameThread(true); FlushRenderingCommands(); FCapture Pending; Render(Extent,EV,FXAA,Reverse,Pending, true); EXPECT_TRUE(EffectPass(Pending)); EXPECT_EQ(Pending.Final,Accepted.Final);
-			Publish(nullptr); FCapture Failed; Render(Extent,EV,FXAA,Reverse,Failed, true); EXPECT_FALSE(EffectPass(Failed)); EXPECT_EQ(Failed.Final,Baseline.Final);
-			Publish(Programs[1]); FCapture Recovered; Render(Extent,EV,FXAA,Reverse,Recovered, true); EXPECT_TRUE(EffectPass(Recovered));
-			FCapture Debug; Render(Extent,EV,FXAA,Reverse,Debug, true, true); EXPECT_FALSE(EffectPass(Debug));
+			Slot->SetCompiling_GameThread(true);
+			FlushRenderingCommands();
+			FCapture Pending;
+			Render(Extent, EV, FXAA, Reverse, Pending, EReadback::FinalOnly);
+			EXPECT_TRUE(EffectPass(Pending));
+			EXPECT_EQ(Pending.Final, AcceptedPixels);
+
+			Publish(nullptr);
+			FCapture Failed;
+			Render(Extent, EV, FXAA, Reverse, Failed, EReadback::All);
+			EXPECT_FALSE(EffectPass(Failed));
+			EXPECT_EQ(Failed.Final, Baseline.Final);
 			EXPECT_EQ(Failed.Input, Baseline.HDR);
-			EXPECT_EQ(Recovered.Final, Accepted.Final);
+
+			Publish(Programs[1]);
+			FCapture Recovered;
+			Render(Extent, EV, FXAA, Reverse, Recovered, EReadback::FinalOnly);
+			EXPECT_TRUE(EffectPass(Recovered));
+			EXPECT_EQ(Recovered.Final, AcceptedPixels);
+			FCapture Debug;
+			Render(Extent, EV, FXAA, Reverse, Debug, EReadback::GraphOnly, true);
+			EXPECT_FALSE(EffectPass(Debug));
 		}
 		Publish(Programs[1]);
 		EnqueueRenderCommand("CheckSplitPostProcessMaterialOutputs", [&](FRHICommandListImmediate& Commands) {
@@ -7940,8 +8006,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		});
 		FlushRenderingCommands();
 		FCapture WithoutBloom, WithBloom, DebugWithoutBloom, DebugWithBloom;
-		Render(64, 2, false, false, WithoutBloom, true);
-		Render(64, 2, false, false, WithBloom, true, false, true);
+		Render(64, 2, false, false, WithoutBloom, EReadback::All);
+		Render(64, 2, false, false, WithBloom, EReadback::All, false, true);
 		const auto& Passes = WithBloom.Graph.Passes;
 		const auto MaterialPass = std::ranges::find(Passes, "Scene.PostProcessMaterial", &FRDGPassCapture::Name);
 		const auto ExtractPass = std::ranges::find(Passes, "Scene.Bloom.Extract", &FRDGPassCapture::Name);
@@ -7971,14 +8037,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		ASSERT_EQ(WithoutBloom.Final.size(), WithBloom.Final.size());
 		EXPECT_NE(WithBloom.Final, WithoutBloom.Final);
 		EXPECT_TRUE(std::equal(WithBloom.Final.begin(), WithBloom.Final.begin() + 64 * 4, WithoutBloom.Final.begin()));
-		Render(64, 2, false, false, DebugWithoutBloom, false, true);
-		Render(64, 2, false, false, DebugWithBloom, true, true, true);
+		Render(64, 2, false, false, DebugWithoutBloom, EReadback::FinalOnly, true);
+		Render(64, 2, false, false, DebugWithBloom, EReadback::FinalOnly, true, true);
 		EXPECT_EQ(DebugWithBloom.Final, DebugWithoutBloom.Final);
 		EXPECT_EQ(std::ranges::find(DebugWithBloom.Graph.Passes, "Scene.Bloom.Extract", &FRDGPassCapture::Name),
 			DebugWithBloom.Graph.Passes.end());
 		FCapture BaselineBloom;
 		Slot.reset();
-		Render(64, 2, false, false, BaselineBloom, true, false, true);
+		Render(64, 2, false, false, BaselineBloom, EReadback::GraphOnly, false, true);
 		const auto CopyCount = [](const FCapture& Capture) {
 			return std::ranges::count(Capture.Graph.Passes, "Scene.PostProcessMaterial.CopyInput", &FRDGPassCapture::Name);
 		};
@@ -8012,12 +8078,12 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	Testing::FScopedMountRegistryFixture Sandbox(Mounts);
 	ASSERT_TRUE(Sandbox.IsValid()) << Sandbox.GetError();
 	ASSERT_TRUE(InitializeAssetRuntime());
-	ASSERT_TRUE(RefreshAssetRegistry());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -8041,7 +8107,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	auto* Mesh = ISM->GetStaticMesh();
 	ASSERT_TRUE(Mesh);
 	Mesh->RequestRenderDataAndResources();
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
+	FinishTestAssetCompilation(*Mesh);
 	Mesh->RequestRenderDataAndResources();
 	FlushRenderingCommands();
 	struct FMeshCleanup { DStaticMesh* Mesh; ~FMeshCleanup() { Mesh->ReleaseResources(); FlushRenderingCommands(); } } MeshCleanup{Mesh};

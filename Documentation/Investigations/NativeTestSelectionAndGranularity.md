@@ -11,7 +11,9 @@ Precise ownership could avoid substantial compilation. Shorter warm runs depend
 primarily on the GPU targets that survive even a much narrower selection.
 The [affected selector](../../Tools/DurinDevTool/durin_dev_tool/build/native_test_impact.py)
 now combines module coverage, configuration exclusions and live include
-consumers. GPU execution costs and case attribution remain open.
+consumers. Case and phase timings now identify the cost of each group.
+The remaining question is which setup or rendering work can be shared
+without weakening isolation or assertion coverage.
 
 ## Selection Follow-up
 
@@ -28,6 +30,79 @@ identified 86, 86 and 80 readers of the changed header basenames for 2.1,
 that includes another test translation unit. This check covers existing
 local build records only. Apple configuration and elapsed time with the new
 sets remain unmeasured.
+
+## Timing Follow-up
+
+Use the [case timing report](../Development/Build/NativeTests.md#case-timings)
+from the ordinary Vulkan integration selection. The
+[GoogleTest listener](../../Engine/Tests/NativeTestSupport/Private/NativeTestSupport.cpp)
+records host wall time and the [DevTool collector](../../Tools/DurinDevTool/durin_dev_tool/build/native_test_timing.py)
+retains each case and separate suite samples. The same-process runs below
+used Win64 Debug DurinEditor with the existing resource locks.
+
+Two runs of `@backend=vulkan,kind=integration` passed the same 200 cases
+in 14 targets. CTest wall times were 158.18 s and 152.52 s, excluding builds.
+The second run added suite-level and finer import and rendering samples.
+These observations do not establish a speedup.
+
+The final report recorded 199 RHI initializations (20.74 s) and 199 exits
+(16.26 s), including one shared pair for SkyBox. Of 143.93 s between case
+callbacks, 64.09 s remained outside named phases. Keep that time separate
+from suite and process costs. Times below are rounded host seconds.
+
+| Target | Cases | Summed case time | RHI pairs | Init + exit | Other measured costs |
+| --- | ---: | ---: | ---: | ---: | --- |
+| VulkanRHIIntegrationTests | 117 | 27.70 | 111 | 20.48 | Dynamic offsets alone used 2.24 s in 12 pairs out of 2.55 s |
+| StaticMeshRenderPreparationVulkanTests | 32 | 32.88 | 36 | 5.88 | 721 geometry view attempts took 15.02 s, 35 asset compilation waits took 2.86 s |
+| ThumbnailVulkanTests | 25 | 20.64 | 25 | 4.09 | Fixture setup and teardown excluding RHI took 1.55 s and 1.29 s |
+| VolumetricCloudSceneVulkanTests | 2 | 15.90 | 2 | 0.51 | 204 cloud view attempts took 13.73 s |
+| SceneImportVulkanTests | 2 | 9.89 | 2 | 0.63 | Initial import took 1.77 s and the PBR baseline block took 3.13 s |
+
+The six explicitly timed pending retries took 0.14 s across the measured
+view loops. Completed attempts also include warmup, rendering and readbacks.
+The static mesh custom data case spent 4.99 s of 6.05 s in 53 geometry
+view attempts. The world snapshots case spent 1.86 s of 2.47 s in just
+two asset compilation waits. The latter is a focused candidate for comparing
+shader and asset reuse without changing any image comparisons.
+
+### Interpretation
+
+- [Public RHI conformance](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanPublicRHIConformanceTests.cpp)
+  checks two descriptor validation policies, three resource variants and two
+  execution modes. All twelve combinations must retain coverage. Only the
+  resource variant varies independently of the two process settings.
+  The fixture now checks the descriptor creation delta per variant and
+  keeps each policy and execution mode on its own device.
+- [Static mesh preparation](../../Engine/Tests/Native/EngineTests/Private/StaticMeshRenderPreparationVulkanTests.cpp)
+  deliberately cycles the device eight times in
+  `RepeatedVulkanInitializationPreservesDiagnostics`. Its contract requires
+  those repetitions. Separate this coverage from rendering and pixel checks
+  when evaluating test granularity.
+- [Thumbnail setup](../../Engine/Tests/Native/EngineTests/Private/ThumbnailVulkanTests.cpp)
+  creates a fresh mount registry and renderer per case. Its cleanup collects
+  garbage and unloads preview assets. A shared device would need evidence
+  that stale resources cannot escape between cases.
+
+### T3 Vulkan fixture measurements
+
+Two direct Win64 Debug runs of `VulkanRHIIntegrationTests` on the same host
+gave the following results. Wall time excludes the build. Single runs
+include driver and scheduling variation.
+
+| Run | Passed cases | RHI pairs | Init + exit | Wall time |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 117 | 111 | 20.49 s | 28.28 s |
+| After | 116 | 94 | 16.76 s | 24.37 s |
+
+- Dynamic offsets use four devices for twelve combinations. Uniform bindings
+  use two devices for eight combinations. Each resource variant runs in its
+  own frame and drains GPU work and pending releases before the next one.
+- The two transfer arena cases share one suite device and own separate arenas.
+- `DisabledValidationPreservesCapabilitiesAndOptionalRegionsAcrossModes`
+  replaces `DiagnosticSnapshotPublishesModeIndependentCapabilities` and
+  `RegionsRemainOptionalAcrossSubmissions`. Both execution modes capture a
+  snapshot before exercising malformed and nested labels across submissions.
+  The two old filters no longer select individual cases.
 
 ## Verified Findings Before The Selection Change
 
@@ -107,10 +182,10 @@ The scan cannot detect all semantic duplication or macro-generated cases.
 
 - Compare configuration-specific selections against Apple compiler dependency
   records, especially Metal-only sources and shared fixture readers.
-- Record per-case timing and the active case on failure in whole-target runs.
-  Measure static mesh device setup, asset preparation and teardown separately.
-  Investigate reuse of immutable inputs first. Preserve lifecycle resets,
-  resource locks and same-process checks for leaked state.
+- Evaluate sharing immutable prepared input data within an identical backend
+  configuration. Preserve lifecycle resets, resource locks and same-process
+  checks for leaked state. Compare case inventories and outputs before using
+  any time difference to justify a change.
 - For quick iteration, existing DevTool filters such as
   `./DevTool.bat test RHICommandListTests '*PipelineActivation*:*AsyncCompute*'`
   can give early feedback before full affected validation. Evaluate independent

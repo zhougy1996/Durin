@@ -17,6 +17,7 @@ from .models import BuildProfile, ConfigurePreset, TestMode
 from .selection import preset_build_directory, preset_cache_string
 from .settings import BuildPaths, default_build_paths
 from .locations import resolve_location
+from .native_test_timing import native_test_report
 from .native_test_registry import load_native_test_registry, resolve_selection
 from .output import BuildOutput
 from .process import run_command
@@ -93,10 +94,12 @@ def run_native_test(context: BuildContext, output: BuildOutput) -> None:
     report_path = _selected_report_path(context)
     if report_path is not None:
         command.append(f"--gtest_output=xml:{report_path}")
-    with output.stage("Test"):
+    with output.stage("Test"), native_test_report(
+        report_path, context.environment or os.environ, output
+    ) as environment:
         run_command(
             command,
-            environment=context.environment or os.environ,
+            environment=environment,
             output=output,
             recovery_required_on_interrupt=False,
             interruption_message="Native test run was interrupted.",
@@ -250,10 +253,12 @@ def _run_all_native_test_phase(
         schedule_random=stress,
         shuffle_google_test=stress,
     )
-    with output.stage(stage_name):
+    with output.stage(stage_name), native_test_report(
+        junit_path, invocation.environment, output
+    ) as environment:
         run_command(
             invocation.command,
-            environment=invocation.environment,
+            environment=environment,
             output=output,
             recovery_required_on_interrupt=False,
             interruption_message="Native test run was interrupted.",
@@ -348,10 +353,12 @@ def run_selected_native_tests(context: BuildContext, output: BuildOutput) -> Non
         shuffle_google_test=stress,
         gtest_filter=request.test_filter,
     )
-    with output.stage(f"Test {request.test_mode.value} selection"):
+    with output.stage(f"Test {request.test_mode.value} selection"), native_test_report(
+        junit_path, invocation.environment, output
+    ) as environment:
         run_command(
             invocation.command,
-            environment=invocation.environment,
+            environment=environment,
             output=output,
             recovery_required_on_interrupt=False,
             interruption_message="Native test run was interrupted.",

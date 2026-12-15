@@ -1,3 +1,4 @@
+#include "NativeRHITestTiming.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
@@ -167,7 +168,7 @@ float4 FragmentMain() : SV_Target
 				~FScope()
 				{
 					if (bRendering) ShutdownRenderingThread();
-					if (GDynamicRHI) RHIExit();
+					if (GDynamicRHI) Durin::Testing::ExitTestRHI();
 					_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Previous.c_str());
 					_putenv_s("DURIN_RHI_EXECUTION", PreviousExecution.c_str());
 				}
@@ -175,7 +176,7 @@ float4 FragmentMain() : SV_Target
 			_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
 			_putenv_s("DURIN_RHI_EXECUTION", Execution);
 			FModuleManager::Get().LoadModule("RenderCore");
-			ASSERT_TRUE(RHIInit(Tests::GetVulkanEngineTestInitializationContext()));
+			ASSERT_TRUE(Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext()));
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute);
 			InitRenderingThread();
 			Scope.bRendering = true;
@@ -256,7 +257,7 @@ float4 FragmentMain() : SV_Target
 
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 
@@ -675,7 +676,7 @@ float4 FragmentMain() : SV_Target
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(
 			ERHIPipeline::None);
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 		FModuleManager::Get().ShutdownModule("ShaderBuild");
 	}
 } // namespace Durin

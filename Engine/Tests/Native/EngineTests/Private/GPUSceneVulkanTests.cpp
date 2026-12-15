@@ -1,3 +1,4 @@
+#include "NativeRHITestTiming.h"
 #include "GPUScene.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "RDG/RDGParameterStruct.h"
@@ -118,7 +119,7 @@ namespace Durin
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_EQ(GDynamicRHI, nullptr);
-		RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+		Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		{
@@ -278,6 +279,6 @@ namespace Durin
 			FlushRenderingCommands();
 		}
 		ShutdownRenderingThread();
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 	}
 }

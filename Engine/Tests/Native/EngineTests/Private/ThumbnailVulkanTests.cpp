@@ -1,3 +1,4 @@
+#include "NativeRHITestTiming.h"
 #include "AssetRegistry/Publication.h"
 #include "Texture/TextureCube.h"
 #include "Texture/Texture2D.h"
@@ -201,6 +202,7 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
+			Durin::Testing::FScopedTestPhase Phase("FixtureSetup");
 			Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 			Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 			InitializeDObjectSystem();
@@ -220,7 +222,7 @@ namespace
 			Durin::FlushRenderingCommands();
 			Durin::ShutdownRenderingThread();
 			Durin::FModuleManager::Get().LoadModule("RenderCore");
-			Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+			Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 			ASSERT_NE(Durin::GDynamicRHI, nullptr);
 			Durin::InitRenderingThread();
 			bStarted = true;
@@ -238,6 +240,7 @@ namespace
 
 		auto TearDown() -> void override
 		{
+			Durin::Testing::FScopedTestPhase Phase("FixtureTeardown");
 			if (!bStarted) return;
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 			// Collect retired thumbnail renderers before unloading their preview assets.
@@ -270,7 +273,7 @@ namespace
 			Durin::FlushRenderingCommands();
 			Durin::ShutdownRenderingThread();
 			Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
-			Durin::RHIExit();
+			Durin::Testing::ExitTestRHI();
 		}
 
 		auto Package(const char* Name) -> Durin::FPackagePath
@@ -282,6 +285,7 @@ namespace
 		}
 		auto ImportTexture() -> Durin::DTexture2D*
 		{
+			Durin::Testing::FScopedTestPhase Phase("TextureImport");
 			const auto Source = Durin::Testing::GetTestWorkDirectory() / "Preview.png";
 			WriteMaterialTextureFixture(Source);
 			const auto Result = Durin::AssetForge::Builtins::ImportTexture2DForTest(
@@ -292,6 +296,7 @@ namespace
 		}
 		auto ImportCube() -> Durin::DTextureCube*
 		{
+			Durin::Testing::FScopedTestPhase Phase("TextureImport");
 			const auto Result = Durin::AssetForge::Builtins::ImportTextureCubeFacesForTest(
 				Durin::Tests::GetThumbnailDirectionalCubeFaces(), Package("TC_Preview").ToString()
 			);

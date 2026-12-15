@@ -1,6 +1,11 @@
 #include "VulkanRHITestEnvironment.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
+#include "DynamicRHI.h"
+#include "NativeRHIExecutionTestSupport.h"
+#include "NativeRHITestTiming.h"
+#include "RHICommandList.h"
+#include <gtest/gtest.h>
 
 #include "Application/GenericApplication.h"
 #include "ApplicationCoreGlobals.h"
@@ -90,6 +95,55 @@ namespace Durin::VulkanRHI
 			std::shared_ptr<FGenericWindow> Window;
 			std::shared_ptr<FVulkanTestApplication> Application;
 		};
+	}
+
+	auto FScopedVulkanTestDevice::Initialize(const char* ExecutionMode,
+		FRHIInitializationContext Context) -> bool
+	{
+		if (PreviousMode || GDynamicRHI) return false;
+		const char* Previous = std::getenv("DURIN_RHI_EXECUTION");
+		PreviousMode = Previous ? Previous : "";
+		if (_putenv_s("DURIN_RHI_EXECUTION", ExecutionMode) != 0) return false;
+		if (!Testing::InitializeTestRHI(std::move(Context))) return false;
+		Device = GDynamicRHI;
+		return Device && (GRHIThread != nullptr) == (std::string_view(ExecutionMode) == "threaded");
+	}
+
+	FScopedVulkanTestDevice::~FScopedVulkanTestDevice()
+	{
+		Shutdown();
+	}
+
+	auto FScopedVulkanTestDevice::Shutdown() -> void
+	{
+		if (Device)
+		{
+			EXPECT_EQ(GDynamicRHI, Device);
+			if (GDynamicRHI == Device) Testing::ExitTestRHI();
+			Device = nullptr;
+		}
+		if (PreviousMode)
+		{
+			EXPECT_EQ(_putenv_s("DURIN_RHI_EXECUTION", PreviousMode->c_str()), 0);
+			PreviousMode.reset();
+		}
+	}
+
+	auto FScopedVulkanTestDevice::RunVariant(const std::function<void()>& Body) const -> void
+	{
+		ASSERT_NE(Device, nullptr);
+		ASSERT_EQ(GDynamicRHI, Device);
+		Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			// A real frame boundary retires cached descriptors from the previous variant.
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.GetExecutor().SubmitBeginFrame();
+			Body();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.GetExecutor().SubmitEndFrame();
+			Commands.BlockUntilGPUIdle();
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
+		});
 	}
 
 	auto GetVulkanTestInitializationContext() -> FRHIInitializationContext

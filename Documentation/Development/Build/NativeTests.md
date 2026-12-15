@@ -176,6 +176,38 @@ CTest runs produce JUnit XML. Reporting does not change execution granularity.
 If no tests are selected, no report is written and any previous file is unchanged;
 the command log explicitly reports this. Do not interpret an older XML as this run.
 
+### Case Timings
+
+The same `--report` run writes `<xml-path>.timings.json` and prints the five
+longest completed cases and phase totals. For example, run
+`./DevTool.bat test "@backend=vulkan,kind=integration" --report` on Windows
+to measure the ordinary Vulkan integration set with its existing locks.
+There is no second run or per-case process requirement.
+
+The native harness records the target and GoogleTest name at case start.
+The `cases` array retains repeated executions and reports `passed`, `failed`,
+`skipped` or `incomplete`. An unfinished case has no duration. A process
+failure before the first case or after the last one may leave no active case.
+Use the command result and XML for pass/fail decisions. Discovery and GoogleTest
+death-test children do not publish independent case events.
+
+`us` measures wall time in microseconds between case callbacks, including
+fixture setup and teardown. `phases` contains call counts and exclusive times
+for instrumented scopes. `other_us` is the remaining case time. The `suites`
+array separately records instrumented phases in shared suite setup and
+teardown. Global environments, process startup and scheduling are outside
+these callbacks. Top-level phase totals sum both arrays and can overlap
+across processes.
+These are host measurements and do not measure GPU execution time.
+
+Use `Durin::Testing::FScopedTestPhase` from `NativeTestTiming.h` on the test
+thread for bounded operations. Nested scopes pause the parent. Use stable
+phase names without tabs or newlines. The test RHI helpers in
+`NativeRHITestTiming.h` measure the existing `RHIInit` and `RHIExit` calls
+without changing their lifetime. `RendererResourcesPending` measures a
+retry attempt including the existing yield. Successful view attempts can
+include resource preparation, drawing, readback and synchronization.
+
 Scheduled/nightly validation owns the ordinary aggregate. Release qualification
 adds explicit qualification and its required platform/backend matrix. Local
 handoffs follow the risk and result-reuse rules in

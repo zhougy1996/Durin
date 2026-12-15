@@ -122,7 +122,7 @@ COMMAND_SPECS = (
             argument("--isolate", action="store_true", help="run each case in a separate process (named target or @set; routine mode only)"),
             argument("--test-jobs", type=int, choices=range(1, 257), default=None, metavar="N", help="CTest scheduling slots; does not change isolation or build jobs (default: configured concurrency)"),
             argument("--mode", choices=("stress", "characterization", "qualification"), default="routine", help="opt into a special execution scenario"),
-            argument("--report", nargs="?", const=True, type=Path, default=None, metavar="PATH", help="save GoogleTest XML for direct runs or CTest JUnit XML, including affected (default: preset result directory)"),
+            argument("--report", nargs="?", const=True, type=Path, default=None, metavar="PATH", help="save GoogleTest or CTest JUnit XML and per-case timings in PATH.timings.json (default: preset result directory)"),
             argument("--timeout", type=int, choices=range(0, 86401), default=None, metavar="0..86400", help="direct-process limit or CTest default in seconds (default: 300); 0 omits the limit; CTest TIMEOUT properties take precedence"),
             argument("--base", default="", metavar="REF", help="Git base for test affected (default: current staged, unstaged, and untracked changes)"),
             argument("--explain", action="store_true", help="explain any test selection without building or running"),

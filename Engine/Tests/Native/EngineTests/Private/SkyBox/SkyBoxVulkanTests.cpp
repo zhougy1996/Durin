@@ -1,3 +1,4 @@
+#include "NativeRHITestTiming.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "Texture/TextureCube.h"
 #include "Tasks/TaskScheduler.h"
@@ -110,6 +111,7 @@ namespace
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		do
 		{
+			Durin::Testing::FScopedTestPhase Attempt("SkyView");
 			ProcessThreadUntilIdle();
 			EnqueueRenderCommand("PrepareSkyValidationView", [&](FRHICommandListImmediate& Commands) {
 				FSkyValidationFrame Frame(Commands);
@@ -128,6 +130,7 @@ namespace
 			});
 			FlushRenderingCommands();
 			if (Result != ERenderViewResult::RendererResourcesPending || testing::Test::HasFatalFailure()) break;
+			Attempt.SetName("RendererResourcesPending");
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (std::chrono::steady_clock::now() < Deadline);
 		return Result;
@@ -160,6 +163,7 @@ namespace
 		std::string& OutError
 	) -> bool
 	{
+		Durin::Testing::FScopedTestPhase Phase("PanoramaPreparation");
 		auto EncodedBytes = Durin::FFileHelper::LoadFileToArray(Path);
 		if (!EncodedBytes)
 		{
@@ -198,7 +202,7 @@ protected:
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("RenderCore");
-		ASSERT_TRUE(RHIInit(Tests::GetVulkanEngineTestInitializationContext()));
+		ASSERT_TRUE(Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext()));
 		InitRenderingThread();
 	}
 
@@ -207,7 +211,7 @@ protected:
 		using namespace Durin;
 		ShutdownAssetCompilingManager();
 		ShutdownRenderingThread();
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 		ShutdownTaskSystem();
 	}
 };

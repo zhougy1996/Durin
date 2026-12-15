@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeRHITestTiming.h"
 #include "CoreMinimal.h"
 #include "RHITransition.h"
 #include "CoreGlobals.h"
@@ -59,7 +60,7 @@ namespace Durin::Tests::Water
 			Lifecycle.Shutdown();
 			Durin::FlushRenderingCommands();
 			Durin::ShutdownRenderingThread();
-			Durin::RHIExit();
+			Durin::Testing::ExitTestRHI();
 		}
 	private:
 		Durin::FModuleTestHarness& Lifecycle;

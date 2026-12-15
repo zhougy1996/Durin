@@ -15,7 +15,6 @@
 #include "RHIGlobals.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
-#include "InlineRHITestScope.h"
 #include "VulkanBuffer.h"
 #include "VulkanTexture.h"
 #include "VulkanRHIPrivate.h"
@@ -363,12 +362,8 @@ namespace Durin::VulkanRHI
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			struct FRHIScope
-			{
-				explicit FRHIScope(const char* InMode) { _putenv_s("DURIN_RHI_EXECUTION", InMode); }
-				~FRHIScope() { if (GDynamicRHI) RHIExit(); _putenv_s("DURIN_RHI_EXECUTION", ""); }
-			} Scope(Mode);
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext())) << Mode;
+			FScopedVulkanTestDevice Scope;
+			ASSERT_TRUE(Scope.Initialize(Mode)) << Mode;
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				FTextureRHIRef Color = RHICreateTexture(FRHITextureCreateDesc::Create2D(
@@ -436,9 +431,9 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanResourceTransitionTests, HardwareRecordsBufferAndDisjointTextureTransitions)
 	{
-		FInlineRHITestScope Scope;
+		FScopedVulkanTestDevice Scope;
 
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			FBufferRHIRef Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create(
@@ -515,7 +510,6 @@ namespace Durin::VulkanRHI
 			Texture = nullptr;
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 		});
-		RHIExit();
 	}
 
 
@@ -524,12 +518,8 @@ namespace Durin::VulkanRHI
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			struct FRHIScope
-			{
-				explicit FRHIScope(const char* Value) { _putenv_s("DURIN_RHI_EXECUTION", Value); }
-				~FRHIScope() { if (GDynamicRHI) RHIExit(); _putenv_s("DURIN_RHI_EXECUTION", ""); }
-			} Scope(Mode);
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice Scope;
+			ASSERT_TRUE(Scope.Initialize(Mode)) << Mode;
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -594,12 +584,8 @@ namespace Durin::VulkanRHI
 		};
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			struct FRHIScope
-			{
-				explicit FRHIScope(const char* Value) { _putenv_s("DURIN_RHI_EXECUTION", Value); }
-				~FRHIScope() { if (GDynamicRHI) RHIExit(); _putenv_s("DURIN_RHI_EXECUTION", ""); }
-			} Scope(Mode);
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice Scope;
+			ASSERT_TRUE(Scope.Initialize(Mode)) << Mode;
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				FAllocator Allocator;
@@ -651,8 +637,8 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanResourceTransitionTests, RenderGraphTransitionsReplayThroughVulkanStateTracking)
 	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			FBufferRHIRef Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create(
@@ -742,6 +728,5 @@ namespace Durin::VulkanRHI
 			Texture = nullptr;
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 		});
-		RHIExit();
 	}
 } // namespace Durin::VulkanRHI

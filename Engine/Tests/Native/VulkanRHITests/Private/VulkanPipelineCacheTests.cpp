@@ -32,7 +32,8 @@ namespace Durin::VulkanRHI
 			/ "CreationQualification.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 1u);
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice TestDevice;
+		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			const auto& Input = Compiled.CompiledShaders.front();
 			auto Desc = FRHIShaderCreateDesc::Create(Input.DebugName.c_str(), Input.Frequency, Input.Code, Input.CodeHash);
@@ -69,7 +70,7 @@ namespace Durin::VulkanRHI
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FCoreGuard { ~FCoreGuard() { if (GDynamicRHI) RHIExit(); ShutdownTaskScheduler(); } } CoreGuard;
+		struct FCoreGuard { ~FCoreGuard() { ShutdownTaskScheduler(); } } CoreGuard;
 		FShaderCompileOptions Options;
 		Options.EntryPoints = {"VertexMain", "FragmentMain", "ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
@@ -80,8 +81,8 @@ namespace Durin::VulkanRHI
 		for (const char* Mode : {"threaded", "inline"})
 		{
 			SCOPED_TRACE(Mode);
-			_putenv_s("DURIN_RHI_EXECUTION", Mode);
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice TestDevice;
+			ASSERT_TRUE(TestDevice.Initialize(Mode));
 			FRHIPipelineStateObservation Outcome;
 			std::shared_ptr<const FPipelineLayoutDesc> SurvivingLayout;
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -157,7 +158,7 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(LastPipeline.GetState(), ERHIPipelineState::Ready);
 				Outcome = LastPipeline.Pipeline->GetStateObservation();
 			});
-			RHIExit();
+			TestDevice.Shutdown();
 			EXPECT_EQ(SurvivingLayout->PushConstantRanges.size(), 1u);
 			EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
 		}
@@ -174,7 +175,8 @@ namespace Durin::VulkanRHI
 			/ "CreationQualification.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 3u);
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice TestDevice;
+		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			ASSERT_NE(GRHIThread, nullptr);
 			std::array<FShaderRHIRef, 3> Shaders;
@@ -271,7 +273,6 @@ namespace Durin::VulkanRHI
 		{
 			~FCoreGuard()
 			{
-				if (GDynamicRHI) RHIExit();
 				ShutdownTaskScheduler();
 			}
 		} CoreGuard;
@@ -281,7 +282,8 @@ namespace Durin::VulkanRHI
 		FSlangShaderCompiler Compiler;
 		const auto Compiled = Compiler.Compile((std::filesystem::path(DURIN_TEST_DATA_DIR) / "CreationQualification.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice TestDevice;
+		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			const auto& Input = Compiled.CompiledShaders.front();
 			auto Desc = FRHIShaderCreateDesc::Create(Input.DebugName.c_str(), Input.Frequency, Input.Code, Input.CodeHash);

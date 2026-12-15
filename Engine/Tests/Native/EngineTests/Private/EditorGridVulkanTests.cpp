@@ -1,3 +1,4 @@
+#include "NativeRHITestTiming.h"
 #include "../../SceneViewWarmup.h"
 #include "RenderGraphAssertionTestSupport.h"
 #include "RHITransition.h"
@@ -349,10 +350,10 @@ namespace Durin
         FShaderCompilerOutput Compiled{.Status = EShaderBuildStatus::Ok};
         for (uint32 Index = 0; Index < Map.GetCode()->GetNumShaders(); ++Index)
             Compiled.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(Index));
-        ASSERT_TRUE(RHIInit(Tests::GetVulkanEngineTestInitializationContext()));
+        ASSERT_TRUE(Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext()));
         InitRenderingThread();
         struct FCleanup {
-            ~FCleanup() { ShutdownRenderingThread(); FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None); RHIExit(); }
+            ~FCleanup() { ShutdownRenderingThread(); FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None); Durin::Testing::ExitTestRHI(); }
         } Cleanup;
         EnqueueRenderCommand("ImGuiAllocationReadback", [&](FRHICommandListImmediate& Commands) {
             Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -498,7 +499,7 @@ namespace Durin
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		FRendererModule Renderer;
@@ -721,14 +722,14 @@ namespace Durin
 		RendererLifecycle.Shutdown();
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 	}
 
 	TEST_F(FEditorGridVulkanTests, RDGAllocatorDetachesExportsAndReusesTransientDescriptors)
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 
@@ -830,14 +831,14 @@ namespace Durin
 
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 	}
 
 	TEST_F(FEditorGridVulkanTests, GBufferPipelinesResolveAcrossInvalidation)
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 
@@ -951,14 +952,14 @@ namespace Durin
 		FlushRenderingCommands();
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 	}
 
 	TEST_F(FEditorGridVulkanTests, GroundTruthAmbientOcclusionBuildsFullAndHalfResolutionPasses)
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		CompileGlobalShaderMap();
@@ -1079,14 +1080,14 @@ namespace Durin
 
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 	}
 
 	TEST_F(FEditorGridVulkanTests, DeferredLightingReusesAndRecreatesVolumeResources)
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		CompileGlobalShaderMap();
@@ -1122,7 +1123,7 @@ namespace Durin
 		Release();
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 	}
 
 	TEST_F(FEditorGridVulkanTests, WindowBackedPresentPreservesDisplaySettingsAcrossResizeAndToggles)
@@ -1161,7 +1162,7 @@ namespace Durin
 
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(FRHIInitializationContext::Presentation({
+		Durin::Testing::InitializeTestRHI(FRHIInitializationContext::Presentation({
 			.PlatformTarget = Window->GetPresentationTarget()}));
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
@@ -1288,7 +1289,7 @@ namespace Durin
 		FlushRenderingCommands();
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		RHIExit();
+		Durin::Testing::ExitTestRHI();
 		GApp = nullptr;
 		Window.reset();
 		ShutdownApplicationCore();

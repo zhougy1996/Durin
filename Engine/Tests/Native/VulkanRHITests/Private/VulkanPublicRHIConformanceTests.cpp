@@ -39,144 +39,152 @@ namespace Durin::VulkanRHI
 		const auto Compiled = Compiler.Compile(ShaderPath.string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_TRUE(ValidationConfig.Set("on"));
+		auto CheckVariant = [&](uint32 Variant) {
+			const bool Deferred = Variant != 0;
+			auto& Commands = FRHICommandListImmediate::Get();
+			uint64 CreationsBefore = 0;
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+				CreationsBefore = GDynamicRHI->RHIGetDiagnosticSnapshot().PipelineCache.DescriptorSnapshots.NativeCreations;
+			});
+			{
+				auto CreateShader = [&](uint32 Index) {
+					const auto& Shader = Compiled.CompiledShaders[Index];
+					auto Desc = FRHIShaderCreateDesc::Create(Shader.DebugName.c_str(), Shader.Frequency, Shader.Code, Shader.CodeHash);
+					Desc.SetEntryPoint(Shader.BinaryEntryPoint.c_str());
+					return GDynamicRHI->RHICreateShader(Desc);
+				};
+				auto Vertex = CreateShader(0);
+				auto Fragment = CreateShader(1);
+				auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
+				ASSERT_TRUE(Vertex && Fragment && Declaration);
+				FRHIRenderTargetLayout Layout;
+				Layout.NumColorRenderTargets = 1;
+				auto& Attachment = Layout.ColorAttachments[0].RenderTarget;
+				Attachment.Format = EPixelFormat::RGBA8_UNORM;
+				Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
+				Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
+				Attachment.InitialLayout = ERHITextureLayout::Undefined;
+				Attachment.InitialAccess = ERHIAccess::None;
+				Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
+				Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
+				FGraphicsPipelineStateInitializer Initializer;
+				Initializer.RenderTargetLayout = Layout;
+				Initializer.BoundShaders.VertexShader = Vertex;
+				Initializer.BoundShaders.FragmentShader = Fragment;
+				Initializer.VertexDeclaration = Declaration;
+				Initializer.PipelineLayout.BindingLayouts.resize(3);
+				Initializer.PipelineLayout.BindingLayouts[2].BindingLayouts.emplace_back(
+					EShaderStageFlags::Fragment, 5, ERHIBindingType::UniformBufferDynamic, 2);
+				auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState("SparseDynamicOffsets", Initializer);
+				ASSERT_TRUE(Pipeline);
+				auto Target = GDynamicRHI->RHICreateTexture(Commands,
+					FRHITextureCreateDesc::Create2D("DynamicOffsetPixels", 8, 8, EPixelFormat::RGBA8_UNORM)
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+				ASSERT_TRUE(Target);
+				const std::array Colors{std::array<float, 4>{1, 0, 0, 1}, std::array<float, 4>{0, 1, 0, 1}, std::array<float, 4>{0, 0, 1, 1}};
+				const uint32 Alignment = static_cast<uint32>(GetVulkanDeviceForTest(*static_cast<FVulkanDynamicRHI*>(GDynamicRHI))->GetGpuProperties().limits.minUniformBufferOffsetAlignment);
+				const uint32 Stride = std::max(Alignment, 16u);
+				auto Buffer = Deferred ? TRefCountPtr<FRHIBuffer>{} : GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
+					"DynamicOffsetColors", Stride * 3, 16, EBufferUsageFlags::UniformBuffer | EBufferUsageFlags::Static));
+				auto* Bytes = Deferred ? nullptr : static_cast<std::byte*>(GDynamicRHI->RHILockBuffer(Commands, Buffer, 0, Stride * 3, EResourceLockMode::WriteOnly));
+				ASSERT_TRUE(Deferred || Bytes);
+				std::array<FRHIUniformBufferRange, 3> Uniforms;
+				for (uint32 Index = 0; Index < Colors.size(); ++Index)
+				{
+					if (Variant == 2)
+					{
+						FByteBuffer Data(Stride * 3);
+						std::memcpy(Data.data() + Stride * 2, Colors[Index].data(), sizeof(Colors[Index]));
+						auto Logical = Commands.CreateUniformBuffer({Stride * 3}, ERHIBufferLifetimeUsage::SingleFrame, Data);
+						ASSERT_TRUE(Logical);
+						Uniforms[Index] = {Logical.GetReference(), Stride * 2, 16, Logical.GetReference()};
+					}
+					else if (Deferred) Uniforms[Index] = Commands.CreateUniformBufferRange(Colors[Index].data(), sizeof(Colors[Index]));
+					else
+					{
+						std::memcpy(Bytes + Stride * Index, Colors[Index].data(), sizeof(Colors[Index]));
+						Uniforms[Index] = {Buffer.GetReference(), Stride * Index, sizeof(Colors[Index])};
+					}
+				}
+				if (!Deferred)
+				{
+					GDynamicRHI->RHIUnlockBuffer(Commands, Buffer);
+					ASSERT_EQ(Uniforms[0].Buffer, Uniforms[2].Buffer);
+					ASSERT_NE(Uniforms[0].Offset, Uniforms[2].Offset);
+				}
+				std::array<FRHIShaderParameterResource, 2> Parameters;
+				for (uint32 Index = 0; Index < Parameters.size(); ++Index)
+					Parameters[1 - Index] = {.Resource = Uniforms[Index].Buffer, .SetIndex = 2, .BindingIndex = 5,
+						.ArrayElement = Index, .Type = ERHIBindingType::UniformBufferDynamic,
+						.Offset = Uniforms[Index].Offset, .Size = Uniforms[Index].Size};
+				auto First = FRHIShaderParameterBatch::Create(Fragment, Parameters);
+				Parameters[1].Resource = Uniforms[2].Buffer;
+				Parameters[1].Offset = Uniforms[2].Offset;
+				auto Second = FRHIShaderParameterBatch::Create(Fragment, Parameters);
+				ASSERT_TRUE(First && Second);
+				if (!Deferred)
+				{
+					const auto& A = First->GetParameters()[1];
+					const auto& B = Second->GetParameters()[1];
+					ASSERT_EQ(A.Resource, Uniforms[0].Buffer);
+					ASSERT_EQ(A.Resource, B.Resource);
+					ASSERT_EQ(A.Size, B.Size);
+					ASSERT_NE(A.Offset, B.Offset);
+				}
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				FRHIRenderPassInfo Pass;
+				Pass.RenderTargetLayout = Layout;
+				Pass.ColorRenderTargets[0] = Target;
+				Commands.BeginRenderPass(Pass, "DynamicOffsetArrays");
+				Commands.SetGraphicsPipelineState(*Pipeline);
+				Commands.SetViewport(0, 0, 0, 4, 8, 1);
+				Commands.SetPreparedShaderParameters(First);
+				Commands.Draw({.VertexCount = 3});
+				Commands.SetViewport(4, 0, 0, 8, 8, 1);
+				Commands.SetPreparedShaderParameters(Second);
+				Commands.Draw({.VertexCount = 3});
+				Commands.SetPreparedShaderParameters(Second);
+				Commands.Draw({.VertexCount = 3});
+				Commands.EndRenderPass();
+				// Submitted commands must retain the captured allocations after producer owners release them.
+				First.reset();
+				Second.reset();
+				Uniforms = {};
+				FByteBuffer Pixels;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+				ASSERT_EQ(Pixels.size(), 256u);
+				const size_t Left = (4 * 8 + 1) * 4;
+				const size_t Right = (4 * 8 + 6) * 4;
+				EXPECT_NEAR(std::to_integer<uint8>(Pixels[Left]), 128, 1);
+				EXPECT_NEAR(std::to_integer<uint8>(Pixels[Left + 1]), 128, 1);
+				EXPECT_EQ(Pixels[Left + 2], std::byte{0});
+				EXPECT_EQ(Pixels[Right], std::byte{0});
+				EXPECT_NEAR(std::to_integer<uint8>(Pixels[Right + 1]), 128, 1);
+				EXPECT_NEAR(std::to_integer<uint8>(Pixels[Right + 2]), 128, 1);
+				FRHIDiagnosticSnapshot Snapshot;
+				GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
+					Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
+				});
+				// The two sparse empty sets share one descriptor; both color bindings share another.
+				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations - CreationsBefore, 2u);
+			}
+		};
 		for (const bool FullValidation : {false, true})
-		for (const uint32 Variant : {0u, 1u, 2u})
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
 			SCOPED_TRACE(FullValidation);
-			SCOPED_TRACE(Variant);
-			const bool Deferred = Variant != 0;
 			_putenv_s("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION", FullValidation ? "on" : "off");
-			_putenv_s("DURIN_RHI_EXECUTION", Mode);
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				auto& Commands = FRHICommandListImmediate::Get();
+			{
+				FScopedVulkanTestDevice Scope;
+				ASSERT_TRUE(Scope.Initialize(Mode));
+				for (const uint32 Variant : {0u, 1u, 2u})
 				{
-					auto CreateShader = [&](uint32 Index) {
-						const auto& Shader = Compiled.CompiledShaders[Index];
-						auto Desc = FRHIShaderCreateDesc::Create(Shader.DebugName.c_str(), Shader.Frequency, Shader.Code, Shader.CodeHash);
-						Desc.SetEntryPoint(Shader.BinaryEntryPoint.c_str());
-						return GDynamicRHI->RHICreateShader(Desc);
-					};
-					auto Vertex = CreateShader(0);
-					auto Fragment = CreateShader(1);
-					auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
-					ASSERT_TRUE(Vertex && Fragment && Declaration);
-					FRHIRenderTargetLayout Layout;
-					Layout.NumColorRenderTargets = 1;
-					auto& Attachment = Layout.ColorAttachments[0].RenderTarget;
-					Attachment.Format = EPixelFormat::RGBA8_UNORM;
-					Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
-					Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
-					Attachment.InitialLayout = ERHITextureLayout::Undefined;
-					Attachment.InitialAccess = ERHIAccess::None;
-					Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
-					Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
-					FGraphicsPipelineStateInitializer Initializer;
-					Initializer.RenderTargetLayout = Layout;
-					Initializer.BoundShaders.VertexShader = Vertex;
-					Initializer.BoundShaders.FragmentShader = Fragment;
-					Initializer.VertexDeclaration = Declaration;
-					Initializer.PipelineLayout.BindingLayouts.resize(3);
-					Initializer.PipelineLayout.BindingLayouts[2].BindingLayouts.emplace_back(
-						EShaderStageFlags::Fragment, 5, ERHIBindingType::UniformBufferDynamic, 2);
-					auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState("SparseDynamicOffsets", Initializer);
-					ASSERT_TRUE(Pipeline);
-					auto Target = GDynamicRHI->RHICreateTexture(Commands,
-						FRHITextureCreateDesc::Create2D("DynamicOffsetPixels", 8, 8, EPixelFormat::RGBA8_UNORM)
-							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
-					ASSERT_TRUE(Target);
-					const std::array Colors{std::array<float, 4>{1, 0, 0, 1}, std::array<float, 4>{0, 1, 0, 1}, std::array<float, 4>{0, 0, 1, 1}};
-					const uint32 Alignment = static_cast<uint32>(GetVulkanDeviceForTest(*static_cast<FVulkanDynamicRHI*>(GDynamicRHI))->GetGpuProperties().limits.minUniformBufferOffsetAlignment);
-					const uint32 Stride = std::max(Alignment, 16u);
-					auto Buffer = Deferred ? TRefCountPtr<FRHIBuffer>{} : GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
-						"DynamicOffsetColors", Stride * 3, 16, EBufferUsageFlags::UniformBuffer | EBufferUsageFlags::Static));
-					auto* Bytes = Deferred ? nullptr : static_cast<std::byte*>(GDynamicRHI->RHILockBuffer(Commands, Buffer, 0, Stride * 3, EResourceLockMode::WriteOnly));
-					ASSERT_TRUE(Deferred || Bytes);
-					std::array<FRHIUniformBufferRange, 3> Uniforms;
-					for (uint32 Index = 0; Index < Colors.size(); ++Index)
-					{
-						if (Variant == 2)
-						{
-							FByteBuffer Data(Stride * 3);
-							std::memcpy(Data.data() + Stride * 2, Colors[Index].data(), sizeof(Colors[Index]));
-							auto Logical = Commands.CreateUniformBuffer({Stride * 3}, ERHIBufferLifetimeUsage::SingleFrame, Data);
-							ASSERT_TRUE(Logical);
-							Uniforms[Index] = {Logical.GetReference(), Stride * 2, 16, Logical.GetReference()};
-						}
-						else if (Deferred) Uniforms[Index] = Commands.CreateUniformBufferRange(Colors[Index].data(), sizeof(Colors[Index]));
-						else
-						{
-							std::memcpy(Bytes + Stride * Index, Colors[Index].data(), sizeof(Colors[Index]));
-							Uniforms[Index] = {Buffer.GetReference(), Stride * Index, sizeof(Colors[Index])};
-						}
-					}
-					if (!Deferred)
-					{
-						GDynamicRHI->RHIUnlockBuffer(Commands, Buffer);
-						ASSERT_EQ(Uniforms[0].Buffer, Uniforms[2].Buffer);
-						ASSERT_NE(Uniforms[0].Offset, Uniforms[2].Offset);
-					}
-					std::array<FRHIShaderParameterResource, 2> Parameters;
-					for (uint32 Index = 0; Index < Parameters.size(); ++Index)
-						Parameters[1 - Index] = {.Resource = Uniforms[Index].Buffer, .SetIndex = 2, .BindingIndex = 5,
-							.ArrayElement = Index, .Type = ERHIBindingType::UniformBufferDynamic,
-							.Offset = Uniforms[Index].Offset, .Size = Uniforms[Index].Size};
-					auto First = FRHIShaderParameterBatch::Create(Fragment, Parameters);
-					Parameters[1].Resource = Uniforms[2].Buffer;
-					Parameters[1].Offset = Uniforms[2].Offset;
-					auto Second = FRHIShaderParameterBatch::Create(Fragment, Parameters);
-					ASSERT_TRUE(First && Second);
-					if (!Deferred)
-					{
-						const auto& A = First->GetParameters()[1];
-						const auto& B = Second->GetParameters()[1];
-						ASSERT_EQ(A.Resource, Uniforms[0].Buffer);
-						ASSERT_EQ(A.Resource, B.Resource);
-						ASSERT_EQ(A.Size, B.Size);
-						ASSERT_NE(A.Offset, B.Offset);
-					}
-					Commands.SwitchPipeline(ERHIPipeline::Graphics);
-					FRHIRenderPassInfo Pass;
-					Pass.RenderTargetLayout = Layout;
-					Pass.ColorRenderTargets[0] = Target;
-					Commands.BeginRenderPass(Pass, "DynamicOffsetArrays");
-					Commands.SetGraphicsPipelineState(*Pipeline);
-					Commands.SetViewport(0, 0, 0, 4, 8, 1);
-					Commands.SetPreparedShaderParameters(First);
-					Commands.Draw({.VertexCount = 3});
-					Commands.SetViewport(4, 0, 0, 8, 8, 1);
-					Commands.SetPreparedShaderParameters(Second);
-					Commands.Draw({.VertexCount = 3});
-					Commands.SetPreparedShaderParameters(Second);
-					Commands.Draw({.VertexCount = 3});
-					Commands.EndRenderPass();
-					// Submitted commands must retain the captured allocations after producer owners release them.
-					First.reset();
-					Second.reset();
-					Uniforms = {};
-					FByteBuffer Pixels;
-					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
-					ASSERT_EQ(Pixels.size(), 256u);
-					const size_t Left = (4 * 8 + 1) * 4;
-					const size_t Right = (4 * 8 + 6) * 4;
-					EXPECT_NEAR(std::to_integer<uint8>(Pixels[Left]), 128, 1);
-					EXPECT_NEAR(std::to_integer<uint8>(Pixels[Left + 1]), 128, 1);
-					EXPECT_EQ(Pixels[Left + 2], std::byte{0});
-					EXPECT_EQ(Pixels[Right], std::byte{0});
-					EXPECT_NEAR(std::to_integer<uint8>(Pixels[Right + 1]), 128, 1);
-					EXPECT_NEAR(std::to_integer<uint8>(Pixels[Right + 2]), 128, 1);
-					FRHIDiagnosticSnapshot Snapshot;
-					GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-						Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
-					});
-					// The two sparse empty sets share one descriptor; both color bindings share another.
-					EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations, 2u);
+					SCOPED_TRACE(Variant);
+					Scope.RunVariant([&] { CheckVariant(Variant); });
+					ASSERT_FALSE(HasFatalFailure());
 				}
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			});
-			RHIExit();
+			}
 			ExpectVulkanModuleUnloaded();
 		}
 	}
@@ -198,8 +206,8 @@ namespace Durin::VulkanRHI
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
-			_putenv_s("DURIN_RHI_EXECUTION", Mode);
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice TestDevice;
+			ASSERT_TRUE(TestDevice.Initialize(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				{
@@ -478,7 +486,7 @@ namespace Durin::VulkanRHI
 				}
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 			});
-			RHIExit();
+			TestDevice.Shutdown();
 			ExpectVulkanModuleUnloaded();
 		}
 	}
@@ -506,8 +514,8 @@ namespace Durin::VulkanRHI
 		for (size_t ModeIndex = 0; ModeIndex < Modes.size(); ++ModeIndex)
 		{
 			SCOPED_TRACE(Modes[ModeIndex]);
-			_putenv_s("DURIN_RHI_EXECUTION", Modes[ModeIndex]);
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice TestDevice;
+			ASSERT_TRUE(TestDevice.Initialize(Modes[ModeIndex]));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 
@@ -682,7 +690,7 @@ namespace Durin::VulkanRHI
 				Commands.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
 			});
-			RHIExit();
+			TestDevice.Shutdown();
 			ExpectVulkanModuleUnloaded();
 		}
 

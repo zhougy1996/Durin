@@ -189,7 +189,8 @@ namespace Durin::VulkanRHI
 		{
 			SCOPED_TRACE(Policy);
 			ASSERT_TRUE(ValidationConfig.Set(Policy));
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice TestDevice;
+			ASSERT_TRUE(TestDevice.Initialize("threaded"));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				const auto& Availability = static_cast<FVulkanDynamicRHI*>(GDynamicRHI)->GetDiagnosticAvailability();
 				const bool Requested = Policy == "on" && !DURIN_BUILD_SHIPPING;
@@ -197,7 +198,7 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Availability.bDebugUtilsActive, Requested && Availability.bDebugUtilsSupported);
 				EXPECT_EQ(Availability.bMessengerActive, Availability.bDebugUtilsActive);
 			});
-			RHIExit();
+			TestDevice.Shutdown();
 			ExpectVulkanModuleUnloaded();
 		}
 	}
@@ -207,9 +208,9 @@ namespace Durin::VulkanRHI
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			_putenv_s("DURIN_RHI_EXECUTION", Mode);
 			ASSERT_TRUE(ValidationConfig.Set("on"));
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice TestDevice;
+			ASSERT_TRUE(TestDevice.Initialize(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				static_cast<FVulkanDynamicRHI*>(GDynamicRHI)->GetDebugUtils().ResetStatistics();
 
@@ -289,32 +290,6 @@ namespace Durin::VulkanRHI
 				Immediate.ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
 			});
-			RHIExit();
-		}
-	}
-
-	TEST_F(FVulkanDiagnosticsIntegrationTests, RegionsRemainOptionalAcrossSubmissions)
-	{
-		for (const char* Mode : {"inline", "threaded"})
-		{
-			_putenv_s("DURIN_RHI_EXECUTION", Mode);
-			ASSERT_TRUE(ValidationConfig.Set("off"));
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				auto& Immediate = FRHICommandListImmediate::Get();
-				Immediate.EndDiagnosticRegion(); // Malformed metadata cannot poison dispatch.
-				Immediate.BeginDiagnosticRegion({});
-				Immediate.BeginDiagnosticRegion(std::string(254, 'x') + "\xc3\xa9");
-				for (uint32 Index = 0; Index < 80; ++Index) Immediate.BeginDiagnosticRegion("Deep");
-				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				for (uint32 Index = 0; Index < 82; ++Index) Immediate.EndDiagnosticRegion();
-				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				const auto Stats = static_cast<FVulkanDynamicRHI*>(GDynamicRHI)->GetDebugUtils().Snapshot();
-				EXPECT_EQ(Stats.LabelBeginCount, 0u);
-				EXPECT_EQ(Stats.LabelEndCount, 0u);
-				EXPECT_EQ(Stats.ActiveLabelDepth, 0u);
-			});
-			RHIExit();
 		}
 	}
 
@@ -327,7 +302,8 @@ namespace Durin::VulkanRHI
 			~FRestoreQueuePolicy() { _putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Previous.c_str()); }
 		} RestoreQueuePolicy;
 		_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", "same-family");
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice TestDevice;
+		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 		if (Queues.Compute == Queues.Graphics) GTEST_SKIP() << "Independent physical compute queue unavailable.";
 		EXPECT_DEATH(GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
@@ -349,8 +325,8 @@ namespace Durin::VulkanRHI
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
-			_putenv_s("DURIN_RHI_EXECUTION", Mode);
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice TestDevice;
+			ASSERT_TRUE(TestDevice.Initialize(Mode));
 			EXPECT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps);
 			EXPECT_FALSE(ShouldSampleRHIGPUTiming());
 			SetRHIGPUTimingSamplingEnabled(true);
@@ -476,15 +452,15 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(GetVulkanGPUTimingStatisticsForTest(
 					*static_cast<FVulkanDynamicRHI*>(GDynamicRHI)).LiveIntervals, 0u);
 			});
-			RHIExit();
+			TestDevice.Shutdown();
 			ExpectVulkanModuleUnloaded();
 		}
 	}
 
 	TEST_F(FVulkanDiagnosticsIntegrationTests, TimingQueryPoolGrowsBeyondFormerCapacityAndReusesSlots)
 	{
-		_putenv_s("DURIN_RHI_EXECUTION", "threaded");
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice TestDevice;
+		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto* VulkanRHI = static_cast<FVulkanDynamicRHI*>(GDynamicRHI);
 			std::vector<FGPUTimingQueryRHIRef> Queries;
@@ -523,7 +499,8 @@ namespace Durin::VulkanRHI
 		DiagnosticSnapshotComposesAuthoritiesAndResetPreservesLiveState)
 	{
 		ASSERT_TRUE(ValidationConfig.Set("on"));
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+		FScopedVulkanTestDevice TestDevice;
+		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			FGPUTimingQueryRHIRef Query = GDynamicRHI->RHICreateGPUTimingQuery();
 			ASSERT_TRUE(Query);
@@ -600,7 +577,7 @@ namespace Durin::VulkanRHI
 	}
 
 	TEST_F(FVulkanDiagnosticsIntegrationTests,
-		DiagnosticSnapshotPublishesModeIndependentCapabilities)
+		DisabledValidationPreservesCapabilitiesAndOptionalRegionsAcrossModes)
 	{
 		std::array<FRHIDiagnosticSnapshot, 2> Snapshots;
 		const std::array Modes{"inline", "threaded"};
@@ -608,8 +585,8 @@ namespace Durin::VulkanRHI
 		for (size_t Index = 0; Index < Modes.size(); ++Index)
 		{
 			SCOPED_TRACE(Modes[Index]);
-			_putenv_s("DURIN_RHI_EXECUTION", Modes[Index]);
-			ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
+			FScopedVulkanTestDevice TestDevice;
+			ASSERT_TRUE(TestDevice.Initialize(Modes[Index]));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FGPUTimingQueryRHIRef Query = GDynamicRHI->RHICreateGPUTimingQuery();
 				ASSERT_TRUE(Query);
@@ -622,8 +599,21 @@ namespace Durin::VulkanRHI
 				Query = nullptr;
 				FRHICommandListImmediate::Get().ImmediateFlush(
 					EImmediateFlushType::FlushRHIThreadFlushResources);
+
+				auto& Immediate = FRHICommandListImmediate::Get();
+				Immediate.EndDiagnosticRegion(); // Malformed metadata cannot poison dispatch.
+				Immediate.BeginDiagnosticRegion({});
+				Immediate.BeginDiagnosticRegion(std::string(254, 'x') + "\xc3\xa9");
+				for (uint32 Index = 0; Index < 80; ++Index) Immediate.BeginDiagnosticRegion("Deep");
+				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+				for (uint32 Index = 0; Index < 82; ++Index) Immediate.EndDiagnosticRegion();
+				Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+				const auto Stats = static_cast<FVulkanDynamicRHI*>(GDynamicRHI)->GetDebugUtils().Snapshot();
+				EXPECT_EQ(Stats.LabelBeginCount, 0u);
+				EXPECT_EQ(Stats.LabelEndCount, 0u);
+				EXPECT_EQ(Stats.ActiveLabelDepth, 0u);
 			});
-			RHIExit();
+			TestDevice.Shutdown();
 			ExpectVulkanModuleUnloaded();
 		}
 
