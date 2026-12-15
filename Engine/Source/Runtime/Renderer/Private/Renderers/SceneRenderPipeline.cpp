@@ -427,10 +427,6 @@ namespace Durin
 				return ERenderViewResult::RendererResourcesUnavailable;
 			const bool bWantsProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
 			const bool bWantsIsolatedDeferred = ViewInfo.Logical.Requirements.bIsolatedDeferred;
-			if (bWantsProductionDeferred && !PrepareSingleLayerWaterResources(CommandList, SharedResources.FullscreenGeometry,
-				PreparedView.Receiver.StaticMeshes, ResolvedSceneResources,
-				Family.Options.bEnableWaterReflections))
-				return ERenderViewResult::RendererResourcesUnavailable;
 			const FSceneTextureExtent OutputExtent{Output.GetSizeX(), Output.GetSizeY()};
 			ResolvedSceneResources.ContactShadow = PrepareContactShadow_RenderThread(CommandList,
 				SharedResources.FullscreenGeometry, ViewInfo, OutputExtent, FeaturePlan.ContactShadowRequest);
@@ -449,15 +445,17 @@ namespace Durin
 				if (PreparedView.Receiver.StaticMeshes.GBufferLayout == EGBufferLayout::WithModelData
 					&& (!Capabilities || Capabilities->MaxColorAttachments < 5))
 					return ERenderViewResult::RendererResourcesUnavailable;
-				(void)StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
-					PreparedView.Receiver.StaticMeshes,
-					ResolvedSceneResources.Receiver.StaticMeshes);
 			}
 			const auto& Receiver = PreparedView.Receiver.StaticMeshes;
 			auto& ResolvedReceiver = ResolvedSceneResources.Receiver.StaticMeshes;
-			const auto MeshCommands = StaticMeshRenderer.BindDrawCommands_RenderThread(CommandList, Scene, Receiver,
-				ResolvedReceiver, GPUSceneDynamicContext);
+			const auto MeshCommands = StaticMeshRenderer.PrepareDrawCommands_RenderThread(CommandList, Scene, Receiver,
+				ResolvedReceiver, GPUSceneDynamicContext, FeaturePlan.bNeedsGBuffer
+					? FStaticMeshRenderer::EViewPasses::ReceiverWithGBuffer : FStaticMeshRenderer::EViewPasses::Receiver);
 			if (MeshCommands.Uniforms == FStaticMeshRenderer::EUniformPreparation::Failed)
+				return ERenderViewResult::RendererResourcesUnavailable;
+			if (bWantsProductionDeferred && !PrepareSingleLayerWaterResources(CommandList, SharedResources.FullscreenGeometry,
+				PreparedView.Receiver.StaticMeshes, ResolvedSceneResources,
+				Family.Options.bEnableWaterReflections))
 				return ERenderViewResult::RendererResourcesUnavailable;
 			if (bWantsProductionDeferred || bWantsIsolatedDeferred)
 			{

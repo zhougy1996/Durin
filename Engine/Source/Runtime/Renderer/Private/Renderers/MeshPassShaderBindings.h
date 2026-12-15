@@ -29,12 +29,7 @@ namespace Durin::RendererPrivate
 	{
 		FXxHash64 FactoryKey, LayoutKey;
 		uint32 VertexFactoryPass = 0;
-		EMeshPipelinePass Pass = EMeshPipelinePass::Forward;
-		uint8 NumColorRenderTargets = 0;
-		auto GetStaticVariant(const FGraphicsMinimalPipelineStateInitializer& State) const -> FStaticMeshCommandVariant
-		{
-			return {Pass, State.DepthStencilState->GetInitializer().CompareOp, NumColorRenderTargets};
-		}
+		FStaticMeshCommandVariant Variant;
 		auto operator==(const FMeshDrawSelection&) const -> bool = default;
 	};
 	struct FMeshDrawPipelineKey
@@ -51,24 +46,14 @@ namespace Durin::RendererPrivate
 		FMeshPassShaderBindings() = default;
 		FMeshPassShaderBindings(const FMeshMaterialShaderBindings& Material, FMeshDrawPipelineKey InKey)
 			: FMeshMaterialShaderBindings(Material), Key(std::move(InKey)) {}
-		RENDERER_API explicit FMeshPassShaderBindings(EMeshPipelinePass Pass,
-			FGraphicsMinimalPipelineStateInitializer State = {}, const FMeshPassShaders& InShaders = {},
-			uint8 NumColorRenderTargets = 0);
+		RENDERER_API explicit FMeshPassShaderBindings(FStaticMeshCommandVariant Variant,
+			FGraphicsMinimalPipelineStateInitializer State = {}, const FMeshPassShaders& InShaders = {});
 		auto GetState() const -> const FGraphicsMinimalPipelineStateInitializer& { return *Key.PipelineId; }
 		explicit operator bool() const { return bool(Key.PipelineId); }
-		auto GetPass() const -> EMeshPipelinePass { return Key.Selection.Pass; }
-		auto GetStaticVariant() const -> FStaticMeshCommandVariant
-		{
-			return Key.Selection.GetStaticVariant(GetState());
-		}
+		auto GetPass() const -> EMeshPipelinePass { return Key.Selection.Variant.Pass; }
+
 		auto GetPipelineId() const -> const FGraphicsMinimalPipelineStateId& { return Key.PipelineId; }
 		auto GetDrawKey() const -> const FMeshDrawPipelineKey& { return Key; }
-		// Different mesh tiles can publish distinct declarations with the same layout.
-		auto MatchesVertexDeclaration(FRHIVertexDeclaration* Declaration) const -> bool
-		{
-			const auto& Cached = GetState().VertexDeclaration;
-			return Declaration && Cached && (Cached == Declaration || Cached->GetElements() == Declaration->GetElements());
-		}
 	private:
 		FMeshDrawPipelineKey Key;
 	};

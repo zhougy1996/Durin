@@ -67,13 +67,30 @@ namespace Durin::RendererPrivate
 	};
 	inline constexpr size_t MeshPassSlotCount = static_cast<size_t>(EMeshPipelinePass::Num);
 
-	// Variants of a pass that may be published simultaneously for one static mesh.
+	// Only view choices that can coexist on the same published mesh need distinct slots.
 	struct FStaticMeshCommandVariant
 	{
-		EMeshPipelinePass Pass;
-		ERHIDepthCompareOp DepthCompare;
-		uint8 NumColorRenderTargets;
+		constexpr FStaticMeshCommandVariant(EMeshPipelinePass InPass = EMeshPipelinePass::Forward,
+			bool bInReversedZ = false, bool bInModelData = false)
+			: Pass(InPass)
+			, bReversedZ(bInReversedZ && UsesViewDepth(InPass))
+			, bGBufferModelData(bInModelData && InPass == EMeshPipelinePass::GBuffer) {}
+
+		static constexpr auto UsesViewDepth(EMeshPipelinePass Pass) -> bool
+		{
+			return Pass != EMeshPipelinePass::ShadowDepth && Pass != EMeshPipelinePass::Sky
+				&& Pass != EMeshPipelinePass::HybridSky && Pass != EMeshPipelinePass::SingleLayerWater;
+		}
+		constexpr auto Mask() const -> uint64
+		{
+			static_assert(MeshPassSlotCount * 4 <= 64);
+			return uint64{1} << (static_cast<uint32>(Pass) * 4 + bReversedZ + 2 * bGBufferModelData);
+		}
 		auto operator==(const FStaticMeshCommandVariant&) const -> bool = default;
+
+		EMeshPipelinePass Pass;
+		bool bReversedZ;
+		bool bGBufferModelData;
 	};
 
 	// Value-only pass description: no scene, visibility, shader map, native shader,

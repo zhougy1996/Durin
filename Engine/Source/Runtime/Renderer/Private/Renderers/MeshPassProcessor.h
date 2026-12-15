@@ -221,8 +221,6 @@ namespace Durin::RendererPrivate
 		FRHIUniformBufferRange HitProxy;
 		uint32 InstanceIdOffset = INDEX_NONE_U32;
 	};
-	auto MakeMeshPassProcessorBatch(const FMeshDrawCommandBuildInput& Input,
-		const FMeshVertexFactoryImplementation& Factory) -> FMeshPassProcessorBatch;
 	// One view-preparation scope reuses validated binding values.
 	// Cache metadata belongs to storage, never to the RHI draw description.
 	class FCachedMeshDrawCommandStorage final : public FRenderResource
@@ -232,7 +230,6 @@ namespace Durin::RendererPrivate
 		{
 			std::shared_ptr<const FStaticMeshBatchList> List;
 			uint32 MeshIndex;
-			FStaticMeshCommandVariant Variant;
 		};
 		struct FKey
 		{
@@ -251,21 +248,22 @@ namespace Durin::RendererPrivate
 		FCachedMeshDrawCommandStorage(const FCachedMeshDrawCommandStorage&) = delete;
 		auto operator=(const FCachedMeshDrawCommandStorage&) -> FCachedMeshDrawCommandStorage& = delete;
 		RENDERER_API auto Attach(FPrimitiveSceneInfo& Owner) -> void;
-		RENDERER_API auto FindStaticCommandInfo(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
+		// Borrowed only during the scene read phase, through completion of parallel recording.
+		struct FSelectedCommand
+		{
+			FCachedMeshDrawCommandInfo Source;
+			const FMeshDrawCommand* Command = nullptr;
+			const std::array<uint64, 2>* Bindings = nullptr;
+			RENDERER_API auto MatchesMaterial(const FMaterialRenderData& Material, const FRHIResource* Uniform) const -> bool;
+		};
+		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
 			uint32 MeshIndex, FStaticMeshCommandVariant Variant, const FVertexFactoryInputBinding* Input = nullptr) const
-			-> FCachedMeshDrawCommandInfo;
+			-> FSelectedCommand;
 		RENDERER_API auto GetCommand(const FCachedMeshDrawCommandInfo& Source) const -> const FMeshDrawCommand*;
-		RENDERER_API auto GetRetainedBindings(const FCachedMeshDrawCommandInfo& Source) const
-			-> FMeshPassShaderBindings;
-		RENDERER_API auto GetValidatedCommand(const FCachedMeshDrawCommandInfo& Source,
-			const FPrimitiveSceneInfo& Owner, const FPreparedStaticMeshPrimitive& Primitive,
-			const FPreparedStaticMeshDraw& Draw, const FMeshPassShaderBindings& Pipeline, const FRHIResource* MaterialUniform) const
-			-> const FMeshDrawCommand*;
 		RENDERER_API auto FindCachedCommand(const FKey& Key, const FPrimitiveSceneInfo& Owner,
 			const FVertexFactoryInputBinding* Input = nullptr) const
 			-> FCachedMeshDrawCommandInfo;
 		RENDERER_API auto Publish(const FKey& Key, FMeshDrawCommand Command, FPrimitiveSceneInfo& Owner,
-			const FMeshPassShaderBindings& Shaders,
 			const FVertexFactoryInputBinding* Input = nullptr, FResolvedStaticMeshView::FMaterialUniform Material = {}) -> FCachedMeshDrawCommandInfo;
 		RENDERER_API auto RemovePrimitive(FPrimitiveSceneInfo& Owner) -> void;
 		RENDERER_API auto Detach(FPrimitiveSceneInfo& Owner) -> void;
@@ -277,7 +275,6 @@ namespace Durin::RendererPrivate
 		struct FStoredDraw
 		{
 			FMeshDrawCommand Command;
-			FMeshMaterialShaderBindings MaterialBindings;
 			FMeshDrawSelection Selection;
 		};
 		struct FStateBucket
@@ -288,8 +285,6 @@ namespace Durin::RendererPrivate
 		};
 		struct FEntry
 		{
-			const FPrimitiveSceneInfo* Owner = nullptr;
-			uint32 MeshIndex = INDEX_NONE_U32;
 			std::unique_ptr<FStoredDraw> DirectDraw;
 			FCachedMeshDrawCommandInfo Info;
 			std::array<uint64, 2> Bindings;
@@ -299,7 +294,7 @@ namespace Durin::RendererPrivate
 		auto GetDraw(const FEntry& Entry) const -> const FStoredDraw&;
 		auto Validate(const FEntry& Entry, const FVertexFactoryInputBinding* Binding,
 			const std::array<uint64, 2>& ExpectedBindings, const FMeshDrawPipelineKey& ExpectedPipeline) const -> FCachedMeshDrawCommandInfo;
-		auto FindOrAddStateBucket(FMeshDrawCommand&& Command, const FMeshPassShaderBindings& Shaders) -> int32;
+		auto FindOrAddStateBucket(FMeshDrawCommand&& Command, const FMeshDrawSelection& Selection) -> int32;
 		auto ReleaseStateBucket(int32 Id) -> void;
 		auto GetRetainedEntry(const FCachedMeshDrawCommandInfo& Source) const -> const FEntry*;
 		auto FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,

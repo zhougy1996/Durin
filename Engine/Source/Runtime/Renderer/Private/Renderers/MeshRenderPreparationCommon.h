@@ -1,9 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Containers/InlineAllocator.h"
-#include "RDG/RDGParameters.h"
 #include "Renderers/MeshPassShaderBindings.h"
+#include "RDG/RDGParameters.h"
 
 #include "Materials/MaterialRenderProxy.h"
 #include "RHIResources.h"
@@ -13,25 +12,6 @@
 
 namespace Durin
 {
-	enum class EGeometryResolutionStatus : uint8
-	{
-		Complete,
-		Partial
-	};
-
-	struct FGeometryResolutionResult
-	{
-		EGeometryResolutionStatus Status = EGeometryResolutionStatus::Complete;
-		size_t AttemptedDraws = 0;
-		size_t ResolvedDraws = 0;
-		size_t RejectedDraws = 0;
-
-		operator bool() const
-		{
-			return Status == EGeometryResolutionStatus::Complete;
-		}
-	};
-
 	enum class EMeshBasePass : uint8
 	{
 		Opaque,
@@ -186,25 +166,11 @@ namespace Durin
 
 	struct FResolvedMeshDrawRecord
 	{
-		struct FPass
-		{
-			RendererPrivate::FMeshPassShaderBindings ShaderBindings;
-			RendererPrivate::FCachedMeshDrawCommandInfo Source;
-			auto GetPass() const -> RendererPrivate::EMeshPipelinePass { return ShaderBindings.GetPass(); }
-		};
-		// Most draws have one pass. Water and isolated GBuffer capture can add a second.
-		TInlineArray<FPass, 1> Passes;
-		auto HasPass(RendererPrivate::EMeshPipelinePass Pass) const -> bool
-		{
-			return std::ranges::contains(Passes.View(), Pass, &FPass::GetPass);
-		}
-		auto AddPass(RendererPrivate::FMeshPassShaderBindings Bindings, RendererPrivate::FCachedMeshDrawCommandInfo Source = {}) -> void
-		{
-			check(Bindings && !HasPass(Bindings.GetPass()) && (!Source || Source.MeshPass == Bindings.GetPass()));
-			Passes.Push({std::move(Bindings), Source});
-			if (Passes.View().size() > 1)
-				std::ranges::sort(Passes.View(), {}, &FPass::GetPass);
-		}
+		using EPass = RendererPrivate::EMeshPipelinePass;
+		static_assert(RendererPrivate::MeshPassSlotCount <= 16);
+		uint16 PassMask = 0;
+		auto HasPass(EPass Pass) const -> bool { return (PassMask & (1u << static_cast<uint32>(Pass))) != 0; }
+		auto AddPass(EPass Pass) -> void { PassMask |= 1u << static_cast<uint32>(Pass); }
 		bool bReady = false;
 	};
 

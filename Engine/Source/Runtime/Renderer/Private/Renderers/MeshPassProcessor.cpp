@@ -95,11 +95,11 @@ namespace Durin::RendererPrivate
 		Entries.emplace(Hash, Identity);
 		return Identity;
 	}
-	FMeshPassShaderBindings::FMeshPassShaderBindings(EMeshPipelinePass Pass, FGraphicsMinimalPipelineStateInitializer State,
-		const FMeshPassShaders& InShaders, uint8 NumColorRenderTargets)
+	FMeshPassShaderBindings::FMeshPassShaderBindings(FStaticMeshCommandVariant Variant, FGraphicsMinimalPipelineStateInitializer State,
+		const FMeshPassShaders& InShaders)
 		: FMeshMaterialShaderBindings(InShaders)
 		, Key{GetPipelineStateId(std::move(State)), {InShaders.FactoryKey, InShaders.LayoutKey,
-			InShaders.VertexFactoryPass, Pass, NumColorRenderTargets}}
+			InShaders.VertexFactoryPass, Variant}}
 	{}
 	static auto GetMaterialBindings(const FMaterialRenderData& Material, const FRHIResource* Uniform) -> std::array<uint64, 2>
 	{
@@ -110,9 +110,8 @@ namespace Durin::RendererPrivate
 		const FMeshPassShaderBindings& Pipeline, const FRHIResource* MaterialUniform) -> FKey
 	{
 		const auto& Description = *Draw.Command;
-		const auto Variant = Pipeline.GetStaticVariant();
 		FKey Key;
-		Key.Mesh = {Primitive.StaticMeshes, Draw.StaticMeshIndex, Variant};
+		Key.Mesh = {Primitive.StaticMeshes, Draw.StaticMeshIndex};
 		Key.Bindings = GetMaterialBindings(Description.Material, MaterialUniform);
 		Key.Pipeline = Pipeline.GetDrawKey();
 		return Key;
@@ -141,10 +140,9 @@ namespace Durin::RendererPrivate
 		Slots.emplace_back();
 		return static_cast<int32>(Slots.size() - 1);
 	}
-	auto FCachedMeshDrawCommandStorage::FindOrAddStateBucket(FMeshDrawCommand&& Command, const FMeshPassShaderBindings& Shaders) -> int32
+	auto FCachedMeshDrawCommandStorage::FindOrAddStateBucket(FMeshDrawCommand&& Command, const FMeshDrawSelection& Selection) -> int32
 	{
 		const auto Hash = Command.GetDynamicInstancingHash();
-		const auto& Selection = Shaders.GetDrawKey().Selection;
 		const auto [First, Last] = StateBucketLookup.equal_range(Hash);
 		for (auto It = First; It != Last; ++It)
 		{
@@ -157,7 +155,7 @@ namespace Durin::RendererPrivate
 		}
 
 		const int32 Id = AllocateCacheSlot(StateBuckets, FreeStateBucketIds);
-		StateBuckets[Id] = std::make_unique<FStateBucket>(FStoredDraw{std::move(Command), Shaders, Selection}, Hash, 1u);
+		StateBuckets[Id] = std::make_unique<FStateBucket>(FStoredDraw{std::move(Command), Selection}, Hash, 1u);
 		StateBucketLookup.emplace(Hash, Id);
 		return Id;
 	}
@@ -189,8 +187,9 @@ namespace Durin::RendererPrivate
 		};
 		for (auto& Relevance : Owner.StaticMeshRelevances)
 		{
-			for (const auto& Slot : Relevance.CommandInfos) ReleaseIndex(Slot.CommandIndex);
-			Relevance.CommandInfos.clear();
+			for (const int32 Index : Relevance.CommandIndices) ReleaseIndex(Index);
+			Relevance.CommandIndices.clear();
+			Relevance.CommandInfosMask = 0;
 		}
 	}
 	auto FCachedMeshDrawCommandStorage::Detach(FPrimitiveSceneInfo& Owner) -> void
@@ -203,12 +202,18 @@ namespace Durin::RendererPrivate
 		Entries.clear(); FreeIndices.clear();
 		StateBuckets.clear(); FreeStateBucketIds.clear();
 	}
-	auto FCachedMeshDrawCommandStorage::FindStaticCommandInfo(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
+	auto FCachedMeshDrawCommandStorage::SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
 		uint32 MeshIndex, FStaticMeshCommandVariant Variant, const FVertexFactoryInputBinding* Input) const
-		-> FCachedMeshDrawCommandInfo
+		-> FSelectedCommand
 	{
 		const auto* Entry = FindStaticEntry(Owner, &List, MeshIndex, Variant);
-		return Entry && (!Input || Entry->Input == Input) ? Entry->Info : FCachedMeshDrawCommandInfo{};
+		if (!Entry || (Input && Entry->Input != Input)) return {};
+		return {Entry->Info, &GetDraw(*Entry).Command, &Entry->Bindings};
+	}
+	auto FCachedMeshDrawCommandStorage::FSelectedCommand::MatchesMaterial(const FMaterialRenderData& Material,
+		const FRHIResource* Uniform) const -> bool
+	{
+		return Bindings && *Bindings == GetMaterialBindings(Material, Uniform);
 	}
 	auto FCachedMeshDrawCommandStorage::GetDraw(const FEntry& Entry) const -> const FStoredDraw&
 	{
@@ -218,13 +223,6 @@ namespace Durin::RendererPrivate
 	{
 		const auto* Entry = GetRetainedEntry(Source);
 		return Entry ? &GetDraw(*Entry).Command : nullptr;
-	}
-	auto FCachedMeshDrawCommandStorage::GetRetainedBindings(const FCachedMeshDrawCommandInfo& Source) const -> FMeshPassShaderBindings
-	{
-		const auto* Entry = GetRetainedEntry(Source);
-		if (!Entry) return {};
-		const auto& Draw = GetDraw(*Entry);
-		return {Draw.MaterialBindings, {Draw.Command.CachedPipelineId, Draw.Selection}};
 	}
 	auto FCachedMeshDrawCommandStorage::GetRetainedEntry(const FCachedMeshDrawCommandInfo& Source) const -> const FEntry*
 	{
@@ -253,49 +251,31 @@ namespace Durin::RendererPrivate
 			|| Draw.Command.CachedPipelineId != ExpectedPipeline.PipelineId || Draw.Selection != ExpectedPipeline.Selection) return {};
 		return Entry.Info;
 	}
-	auto FCachedMeshDrawCommandStorage::GetValidatedCommand(const FCachedMeshDrawCommandInfo& Source,
-		const FPrimitiveSceneInfo& Owner,
-		const FPreparedStaticMeshPrimitive& Primitive, const FPreparedStaticMeshDraw& Draw, const FMeshPassShaderBindings& Pipeline,
-		const FRHIResource* MaterialUniform) const -> const FMeshDrawCommand*
-	{
-		// Slots can be recycled. Validate the current owner and submission without another variant search.
-		const auto* Entry = GetRetainedEntry(Source);
-		if (!Entry || Entry->Owner != &Owner || Entry->MeshIndex != Draw.StaticMeshIndex || Owner.DrawLists != this
-			|| !Primitive.CollectedBinding || !Primitive.StaticMeshes || Owner.StaticMeshes != Primitive.StaticMeshes
-			|| !Validate(*Entry, Primitive.CollectedBinding.get(), GetMaterialBindings(Draw.Command->Material, MaterialUniform),
-				Pipeline.GetDrawKey())) return nullptr;
-		return &GetDraw(*Entry).Command;
-	}
 	auto FCachedMeshDrawCommandStorage::FindCachedCommand(const FKey& Key, const FPrimitiveSceneInfo& Owner,
 		const FVertexFactoryInputBinding* Input) const -> FCachedMeshDrawCommandInfo
 	{
-		const auto* Entry = FindStaticEntry(Owner, Key.Mesh.List.get(), Key.Mesh.MeshIndex, Key.Mesh.Variant);
+		const auto* Entry = FindStaticEntry(Owner, Key.Mesh.List.get(), Key.Mesh.MeshIndex, Key.Pipeline.Selection.Variant);
 		if (!Entry || !Key.Pipeline.PipelineId) return {};
 		return Validate(*Entry, Input, Key.Bindings, Key.Pipeline);
 	}
 	auto FCachedMeshDrawCommandStorage::Publish(const FKey& Key, FMeshDrawCommand Command, FPrimitiveSceneInfo& Owner,
-		const FMeshPassShaderBindings& Shaders,
 		const FVertexFactoryInputBinding* Input, FResolvedStaticMeshView::FMaterialUniform Material) -> FCachedMeshDrawCommandInfo
 	{
-		require(Command.bFinalized && Command.bCached && Shaders
-			&& Command.CachedPipelineId == Key.Pipeline.PipelineId && Shaders.GetDrawKey() == Key.Pipeline);
+		require(Command.bFinalized && Command.bCached && Command.CachedPipelineId
+			&& Command.CachedPipelineId == Key.Pipeline.PipelineId);
 		const auto& Mesh = Key.Mesh;
 		if (!Mesh.List || Mesh.List != Owner.StaticMeshes || Mesh.MeshIndex >= Owner.StaticMeshRelevances.size()) return {};
 		Attach(Owner);
 		if (IsInRenderingThread() && !IsInitialized()) InitResource(FRHICommandListImmediate::Get());
 		auto& Relevance = Owner.StaticMeshRelevances[Mesh.MeshIndex];
-		auto& Slots = Relevance.CommandInfos;
-		const auto Slot = std::ranges::find(Slots, Mesh.Variant, &FStaticMeshBatchRelevance::FCommandSlot::Variant);
-		auto& Index = Slot == Slots.end() ? Slots.emplace_back(Mesh.Variant, INDEX_NONE).CommandIndex : Slot->CommandIndex;
+		auto& Index = Relevance.FindOrAddCommandIndex(Key.Pipeline.Selection.Variant);
 		if (Index == INDEX_NONE)
 			Index = AllocateCacheSlot(Entries, FreeIndices);
 		else
 			RemoveEntry(Index);
 		auto Entry = std::make_unique<FEntry>();
-		Entry->Owner = &Owner;
-		Entry->MeshIndex = Mesh.MeshIndex;
 		Entry->Info.CommandIndex = Index;
-		Entry->Info.MeshPass = Shaders.GetPass();
+		Entry->Info.MeshPass = Key.Pipeline.Selection.Variant.Pass;
 		TraceMeshSelection(nullptr, Entry->Info.MeshPass, "static_publish");
 		const auto Factory = FindMeshVertexFactory(Key.Pipeline.Selection.FactoryKey);
 		const bool bShare = Factory && Factory->SupportsGPUScene()
@@ -303,9 +283,9 @@ namespace Durin::RendererPrivate
 			&& std::ranges::none_of(Command.CachedPipelineId->VertexDeclaration->GetElements(),
 				[](const auto& Element) { return Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance; });
 		if (bShare)
-			Entry->Info.StateBucketId = FindOrAddStateBucket(std::move(Command), Shaders);
+			Entry->Info.StateBucketId = FindOrAddStateBucket(std::move(Command), Key.Pipeline.Selection);
 		else
-			Entry->DirectDraw = std::make_unique<FStoredDraw>(std::move(Command), Shaders, Key.Pipeline.Selection);
+			Entry->DirectDraw = std::make_unique<FStoredDraw>(std::move(Command), Key.Pipeline.Selection);
 		Entry->Bindings = Key.Bindings; Entry->Input = Input; Entry->Material = std::move(Material);
 		Entries[Index] = std::move(Entry);
 		return Entries[Index]->Info;
@@ -537,16 +517,6 @@ namespace Durin::RendererPrivate
 			&& Key.Topology == Batch.Topology && Key.Rasterizer == Batch.PipelineState.Rasterizer
 			&& Key.Depth == Batch.PipelineState.Depth && Key.ColorBlend == Batch.PipelineState.ColorBlend;
 	}
-	auto MakeMeshPassProcessorBatch(const FMeshDrawCommandBuildInput& Input,
-		const FMeshVertexFactoryImplementation& Factory) -> FMeshPassProcessorBatch
-	{
-		const auto& Draw = *Input.Draw.Command;
-		const auto& Key = Draw.PipelineKey;
-		const auto& Pipeline = Input.ShaderBindings.GetDrawKey().Selection;
-		const bool bModelData = Pipeline.Pass == EMeshPipelinePass::GBuffer && Pipeline.NumColorRenderTargets == 5;
-		return {Draw.Material.PlanningPassIdentity, Factory, {Key.Rasterizer, Key.Depth, Key.ColorBlend, bModelData},
-			Key.Topology, {}, Draw.bSupportsGBuffer, Key.Depth.CompareOp == ERHIDepthCompareOp::GreaterOrEqual};
-	}
 	auto FMeshPassProcessor::BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input) const -> FShaderCompletion
 	{
 		if (!ShouldDrawBatch(Batch)) return {};
@@ -705,7 +675,8 @@ namespace Durin::RendererPrivate
 			? std::make_shared<const FGraphicsMinimalPipelineStateInitializer>(std::move(State))
 			: GetPipelineStateId(std::move(State));
 		Out = FMeshPassShaderBindings(Shaders, {std::move(Id), {Shaders.FactoryKey, Shaders.LayoutKey,
-			Shaders.VertexFactoryPass, GetPass(), Selection.Description.RenderTargets.NumColorRenderTargets}});
+			Shaders.VertexFactoryPass, {GetPass(), Batch.PipelineState.Depth.CompareOp == ERHIDepthCompareOp::GreaterOrEqual,
+				Batch.PipelineState.bGBufferModelData}}});
 		return FShaderCompletion{};
 	}
 

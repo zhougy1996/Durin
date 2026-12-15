@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-16
 
 ## Scope and Ownership
 
@@ -308,11 +308,12 @@ Recording and submission can outlive the preparation object. Cached draws
 retain matching material preparation data for subsequent frames.
 Dynamic commands are built through a draw-list context.
 
-Mesh preparation produces `FMeshPassShaderBindings` by value. A retained
-lookup combines the stored draw's material bindings and selection with the
-canonical command's pipeline ID. The ID identifies native shaders, vertex
-declaration, pipeline layout and fixed graphics state. Static buckets also
-distinguish pass, factory, layout, vertex factory pass and color output count.
+`FMeshPassShaderBindings` belongs to command construction. The scene keeps
+the finalized command, its non-owning selection key and the source resource
+owners. The pipeline ID owns native shaders, vertex declaration, pipeline
+layout and fixed graphics state. Static buckets distinguish the pass variant,
+factory, layout and vertex factory pass. A cache hit borrows the canonical
+command directly without taking another pipeline or shader reference.
 Dynamic instancing compares the pipeline ID and effective draw state within
 the pass. Commands carry no material selection key.
 
@@ -331,7 +332,7 @@ with `StateBucketId == INDEX_NONE`. Both paths keep `CommandIndex` as the
 source slot for validation and invalidation.
 
 `FindCachedCommand` validates the owner, keys and optional input before returning
-the source metadata. A failed lookup leaves the material output untouched.
+the source metadata during publication.
 Only batches published through `DrawStaticElements` can own scene command slots.
 Batches from `CollectMeshBatches` use frame-local commands even when they reference
 persistent GPUScene instance data. They remain eligible for instancing and culling.
@@ -344,8 +345,8 @@ primitive, static batch list and pass variant before using any index.
 The scene publishes dirty static commands once before view-family collection.
 Final selection resolves each cache hit to a borrowed command pointer. The pass
 stores it directly in `FVisibleMeshDrawCommand` for compaction and recording.
-Selection can queue a static mesh update for a later family. Resource
-preparation and nested sky capture also borrow published commands. The render
+A miss builds a frame command. Only scene changes request republication.
+Resource preparation and nested sky capture also borrow published commands. The render
 thread joins parallel recording before processing the next scene update or
 releasing the cache.
 
@@ -383,10 +384,17 @@ prepares geometry and AddCommand starts an unfinished build. Only the same
 context may finalize it, once. Published commands are immutable. Failed builds
 publish nothing. Unfinished dynamic entries expire with frame storage.
 
-During preparation, each `FResolvedMeshDrawRecord` stores its first set of
-shader bindings inline. Additional passes share a contiguous array in
-`EMeshPipelinePass` order. The renderer completes this array before selecting
-commands. Single-layer water prepares depth first but visits shading first.
+The first draw traversal writes readiness and the requested pass mask to
+`FResolvedMeshDrawRecord`. A ready draw with a nonempty mask marks its
+material group requested. The render thread resolves each requested group
+once in representative order. It marks failures in the same view-local
+scratch array. The binding traversal rejects every member of a failed
+group and counts successful draws directly. A ready draw with no requested
+pass needs no material update and contributes no command hit or miss.
+Selection visits set bits in `EMeshPipelinePass`
+order and leaves the mask of admitted passes. Water depth and shading
+remain independent. Neither a command pointer nor a shader binding owner
+crosses the uniform update in this record.
 
 `FResolvedStaticMeshView` exclusively owns one optional pass per
 `EMeshPipelinePass` slot. Mutable lookup creates the pass on first use.

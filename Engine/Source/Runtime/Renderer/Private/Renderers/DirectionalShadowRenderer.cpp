@@ -133,14 +133,12 @@ namespace Durin
 		{
 			const auto& PreparedMeshes = Shadow.StaticMeshes[Cascade];
 			auto& ResolvedMeshes = ResolvedShadow.StaticMeshes[Cascade];
-			Timings.Next("CascadeGeometry");
-			(void)StaticMeshes.PrepareShadowResources_RenderThread(CommandList, PreparedMeshes, ResolvedMeshes);
 			if (PreparedMeshes.bPreparationFailed) bCanRender = false;
 			if (!bCanRender) continue;
 
 			Timings.Next("CascadeCommands");
-			const auto Result = StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene,
-				PreparedMeshes, ResolvedMeshes, ExpectedContext);
+			const auto Result = StaticMeshes.PrepareDrawCommands_RenderThread(CommandList, Scene,
+				PreparedMeshes, ResolvedMeshes, ExpectedContext, FStaticMeshRenderer::EViewPasses::Shadow);
 			bCanRender = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed;
 		}
 		if (!bCanRender) ++Telemetry.DirectionalShadow.ShadowPreparationFailures;

@@ -14,7 +14,6 @@ namespace Durin
 	class FGPUSceneDynamicContext;
 	class FInstanceCullingContext;
 	class FScene;
-	class FRendererResourceCoordinator;
 	namespace RendererPrivate { class FSurfaceMaterialResources; }
 	class FRHICommandListImmediate;
 	class FRHICommandList;
@@ -36,12 +35,8 @@ namespace Durin
 	class FStaticMeshRenderer final
 	{
 	public:
-		auto PrepareGBufferPipelines_RenderThread(const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView) -> bool;
-		FStaticMeshRenderer(
-			FRendererResourceCoordinator& InCoordinator,
-			RendererPrivate::FSurfaceMaterialResources& InSurfaceMaterials
-		);
+		explicit FStaticMeshRenderer(RendererPrivate::FSurfaceMaterialResources& InSurfaceMaterials)
+			: SurfaceMaterials(InSurfaceMaterials) {}
 		// Pure recording over prepared immutable resources; counters belong to the caller.
 		static auto RecordShadow(FRHICommandList& CommandList, FResolvedStaticMeshView& ResolvedView,
 			const FInstanceCullingDrawParams& PassParameters) -> void;
@@ -50,11 +45,6 @@ namespace Durin
 		auto operator=(const FStaticMeshRenderer&)
 			-> FStaticMeshRenderer& = delete;
 
-		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList,
-			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView)
-			-> FGeometryResolutionResult;
-		auto PrepareShadowResources_RenderThread(FRHICommandListImmediate& CommandList,
-			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> FGeometryResolutionResult;
 		auto ExecutePass_RenderThread(FRHICommandListImmediate& CommandList, FResolvedStaticMeshView& ResolvedView,
 			RendererPrivate::EMeshPipelinePass Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> void;
 		auto ExecutePreparedDraw_RenderThread(
@@ -77,22 +67,18 @@ namespace Durin
 			bool bBindingsReady;
 			auto IsComplete() const -> bool { return Uniforms == EUniformPreparation::Complete && bBindingsReady; }
 		};
-		auto BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
-			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FGPUSceneDynamicContext& ExpectedContext)
+		enum class EViewPasses : uint8 { Receiver, ReceiverWithGBuffer, Shadow };
+		auto PrepareDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
+			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FGPUSceneDynamicContext& ExpectedContext, EViewPasses Passes)
 			-> FCommandPreparationResult;
 
 	private:
-		auto BindDrawPasses_RenderThread(FScene* Scene,
-			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
-		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
-			FScene* Scene, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView) -> EUniformPreparation;
+		enum class EMaterialGroup : uint8 { Unused, Requested, Failed };
+		auto PrepareUniforms_RenderThread(FScene* Scene, const FPreparedStaticMeshView& PreparedView,
+			FResolvedStaticMeshView& ResolvedView, std::span<EMaterialGroup> Groups) -> EUniformPreparation;
+		auto BindDrawPasses_RenderThread(FScene* Scene, const FPreparedStaticMeshView& PreparedView,
+			FResolvedStaticMeshView& ResolvedView, std::span<const EMaterialGroup> Groups) -> bool;
 
-		auto PrepareSectionResources_RenderThread(const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
-			const FPreparedStaticMeshDraw& Draw,
-			RendererPrivate::EMeshPipelinePass Pass) -> bool;
-
-		FRendererResourceCoordinator& Coordinator;
 		RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials;
 	};
 } // namespace Durin

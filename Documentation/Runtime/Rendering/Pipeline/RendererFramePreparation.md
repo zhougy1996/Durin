@@ -176,11 +176,11 @@ continues to report logical chunks. Join time measures the completion wait.
   for a full static mesh update. A hit-proxy-only settings change leaves the
   ordinary mesh commands valid.
 - A view selects scene commands after deciding its LOD and pass.
-  `TrySelectStaticCommand` reads the source slot by mesh and pass variant.
-  A match supplies retained bindings without a shader or layout query.
-  After uniform updates, `GetValidatedCommand` checks the live source,
-  input binding, material buffer and pipeline by index. A miss builds just
-  that pass in frame storage.
+  `PrepareDrawCommands_RenderThread` stages a pass mask and resolves the
+  material uniform groups. `SelectStaticCommand` reads the current source
+  by variant and input. A material match borrows the scene command directly
+  for the visible pass. Only misses resolve pipelines and build commands in
+  frame storage. Water snapshot preparation follows final mesh admission.
   Selection never queues a static update. Registration, changes to batches
   or material resources, and renderer invalidation drive persistent updates.
   A view can request a variant the scene will never publish. Retrying the

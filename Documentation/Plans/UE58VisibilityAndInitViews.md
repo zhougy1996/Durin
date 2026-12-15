@@ -22,7 +22,9 @@ The [pipeline layout follow-up](#stage-0-pipeline-layout-follow-up-2026-12-16)
 verified that the separate shader contract change removed warm merges.
 The [static command follow-up](#stage-0-static-command-follow-up-2026-12-16)
 removed all 512 warm GBuffer shader queries and layout requests in the
-frozen fixture. P4 scheduling is unchanged.
+frozen fixture. The [material group follow-up](#stage-0-material-group-follow-up-2026-12-16)
+remeasured InitViews after indexed selection, direct borrowing and combined
+request collection. P4 scheduling is unchanged.
 The host was busy. No performance gate or speedup is claimed. P4 in the
 [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md) permits baseline
 work now. Production changes start after P1 command publication, P2 recording
@@ -671,6 +673,48 @@ Local evidence in `Build/StaticVerify/` includes `final1–3` and `mix1` CSV,
 CTest and XML files. `report.py` summarizes per-family counts and timings.
 The final CSV columns count layout requests and shader queries respectively.
 Instrumentation was removed before stock validation.
+
+#### Stage 0 material group follow-up, 2026-12-16
+
+Compared `d9e71be74` with combined group collection using identical timers
+around BeginInitViews through EndInitViews and each receiver and cascade
+call to `PrepareDrawCommands_RenderThread`. The latter includes pass
+relevance, uniform resolution and command binding. Sum calls per family
+before computing combined statistics. File output follows the timers.
+
+Win64 Release Editor, Vulkan, RTX 3090, 512 static meshes, frozen high
+overlap. Three runs before, then three after. Each configuration discarded
+the first family and 30 warmups and measured 120 families per run. Report
+the median of run medians and the median of nearest-rank p95 values in ms.
+Every three-cascade run reported 1,536 shadow hits, zero misses, 512 unique
+casters and 1,536 memberships.
+
+| Cascades | Group collection | InitViews | Receiver | Shadow sum | Combined commands |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Separate | 1.524 / 1.836 | 0.067 / 0.081 | 0.074 / 0.091 | 0.1414 / 0.1716 |
+| 1 | Combined | 1.464 / 1.958 | 0.065 / 0.080 | 0.070 / 0.104 | 0.1350 / 0.1823 |
+| 3 | Separate | 2.154 / 5.357 | 0.074 / 0.137 | 0.159 / 0.328 | 0.2354 / 0.4712 |
+| 3 | Combined | 2.086 / 3.232 | 0.073 / 0.119 | 0.155 / 0.285 | 0.2272 / 0.4016 |
+
+Combined command medians fell by 6.45 and 8.20 microseconds. The change
+removes the separate request walk and readiness count plus a draw scan per
+failed group. The warm fixture exercises the first two savings only.
+InitViews medians moved by 60 and 68 microseconds. Most of that difference
+lies outside the command timers. One-cascade p95 increased. Three-cascade
+baseline p95 ranged from 2.819 to 9.908 ms. Host load and run order limit
+attribution. Keep the quiet-lane acceptance check open.
+
+Historical InitViews medians for one / three cascades were 7.242 / 8.194 ms
+before the shader options change, 4.425 / 5.244 after it, 1.715 / 6.186
+after layout reuse and 1.674 / 2.435 after initial static selection.
+Earlier probes measured different substeps and ran under different load.
+Index selection and direct borrowing are included together in the new
+baseline. Their earlier probes measured counts only.
+
+Local evidence in `Build/GroupStage0/` includes `before1–3` and `after1–3`
+CSV (InitViews, receiver, shadow sum in ns), CTest and XML, adapter samples,
+`summary.py`, `probe.py`, `test.patch` and `run.ps1`. Removed the instrumentation
+before stock validation.
 
 ### Stage 1: Make visibility and relevance view-owned
 

@@ -427,7 +427,6 @@ namespace Durin
 			std::vector<FRHIUniformBufferRange> CollectionUniforms;
 		};
 		std::vector<FResolvedMeshDrawRecord> Draws;
-		size_t SelectedShadowCommands = 0;
 		// Typed surface resources can be shared by compatible mesh passes.
 		std::vector<FMaterialUniform> MaterialUniforms;
 		struct FMeshPassDeleter

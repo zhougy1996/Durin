@@ -92,6 +92,8 @@ namespace Durin
 
         auto CaptureSkyMeshes(FRHICommandListImmediate& Commands, FScene& Scene, FRendererResources& Resources, const FVector3& Origin, const FGPUTimingQueryRHIRef& Query) -> FTextureRHIRef
         {
+            // Capture can precede the main view's scene update after resource invalidation.
+            Scene.GetCachedMeshDrawCommands(Commands, Resources.Coordinator.GetGeneration_RenderThread());
             auto& Meshes = Resources.StaticMeshRenderer;
             auto& Allocator = Resources.RDGAllocator;
             constexpr uint32 Size = 128;
@@ -153,8 +155,8 @@ namespace Durin
             // Queue every face's upload before opening the immediate timing interval.
             for (auto& [View, Prepared, Resolved] : Faces)
             {
-                if (!Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved)) return {};
-                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, Prepared, Resolved, Dynamic);
+                const auto DrawCommands = Meshes.PrepareDrawCommands_RenderThread(Commands, &Scene, Prepared, Resolved,
+                    Dynamic, FStaticMeshRenderer::EViewPasses::Receiver);
                 if (!DrawCommands.IsComplete()) return {};
                 AdmitStaticMeshDraws(Prepared, Resolved);
                 if (!RendererPrivate::SetupMeshDrawCommands(Graph, Prepared, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};

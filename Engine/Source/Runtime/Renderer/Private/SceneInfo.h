@@ -34,17 +34,25 @@ namespace Durin
 
 	struct FStaticMeshBatchRelevance
 	{
-		struct FCommandSlot
-		{
-			RendererPrivate::FStaticMeshCommandVariant Variant;
-			int32 CommandIndex;
-		};
-		std::vector<FCommandSlot> CommandInfos;
+		// Indices remain in bit order even when publication arrives out of order.
+		uint64 CommandInfosMask = 0;
+		std::vector<int32> CommandIndices;
 
 		auto GetStaticMeshCommandInfoIndex(RendererPrivate::FStaticMeshCommandVariant Variant) const -> int32
 		{
-			const auto Slot = std::ranges::find(CommandInfos, Variant, &FCommandSlot::Variant);
-			return Slot == CommandInfos.end() ? INDEX_NONE : Slot->CommandIndex;
+			const auto Bit = Variant.Mask();
+			return (CommandInfosMask & Bit) ? CommandIndices[std::popcount(CommandInfosMask & (Bit - 1))] : INDEX_NONE;
+		}
+		auto FindOrAddCommandIndex(RendererPrivate::FStaticMeshCommandVariant Variant) -> int32&
+		{
+			const auto Bit = Variant.Mask();
+			const auto Offset = std::popcount(CommandInfosMask & (Bit - 1));
+			if (!(CommandInfosMask & Bit))
+			{
+				CommandIndices.insert(CommandIndices.begin() + Offset, INDEX_NONE);
+				CommandInfosMask |= Bit;
+			}
+			return CommandIndices[Offset];
 		}
 	};
 
@@ -82,7 +90,6 @@ namespace Durin
 		RENDERER_API auto GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange;
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
 		auto GetStaticMeshes() const -> const std::shared_ptr<const FStaticMeshBatchList>& { return StaticMeshes; }
-		auto GetCachedMeshDrawCommandStorage() const -> const RendererPrivate::FCachedMeshDrawCommandStorage* { return DrawLists; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind { return Kind; }
 		auto GetLocalBounds() const -> const FBox& { return LocalBounds; }
 		auto GetWorldBounds() const -> const FBox& { return WorldBounds; }

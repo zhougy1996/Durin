@@ -1854,33 +1854,35 @@ namespace
 			// Dynamic instancing sees the same native declaration and bindings.
 			// Static reuse must still return the layout selected for each source.
 			EXPECT_TRUE(MakeCommand(A).MatchesForDynamicInstancing(MakeCommand(OtherLayout)));
-			const auto First = Cache.Publish(KeyA, MakeCommand(A), *SourceA, A, nullptr, {});
+			const auto First = Cache.Publish(KeyA, MakeCommand(A), *SourceA);
 			EXPECT_FALSE(Cache.FindCachedCommand(Cache.MakeKey(Draw, PrimitiveA, OtherLayout), *SourceA));
 			{
 				auto SourceC = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(3),
 					std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene->Get());
 				SourceC->AddStaticMeshes();
 				const auto OtherKey = Cache.MakeKey(Draw, {.StaticMeshes = SourceC->GetStaticMeshes()}, OtherLayout);
-				const auto Other = Cache.Publish(OtherKey, MakeCommand(OtherLayout), *SourceC, OtherLayout);
+				const auto Other = Cache.Publish(OtherKey, MakeCommand(OtherLayout), *SourceC);
 				ASSERT_TRUE(Other);
 				ASSERT_NE(First.StateBucketId, INDEX_NONE);
 				EXPECT_NE(First.StateBucketId, Other.StateBucketId);
 				EXPECT_NE(Cache.GetCommand(First), Cache.GetCommand(Other));
-				EXPECT_EQ(Cache.GetRetainedBindings(Other).GetDrawKey(), OtherKey.Pipeline);
+				EXPECT_EQ(Cache.SelectStaticCommand(*SourceC, *OtherKey.Mesh.List, Draw.StaticMeshIndex,
+					OtherKey.Pipeline.Selection.Variant).Command, Cache.GetCommand(Other));
 				SourceC->RemoveCachedMeshDrawCommands();
 				auto Multi = MakeCommand(OtherLayout);
 				std::get<FRHIDrawIndexedArguments>(Multi.DrawParameters).InstanceCount = 2;
-				const auto Direct = Cache.Publish(OtherKey, std::move(Multi), *SourceC, OtherLayout);
+				const auto Direct = Cache.Publish(OtherKey, std::move(Multi), *SourceC);
 				ASSERT_TRUE(Direct);
 				EXPECT_EQ(Direct.StateBucketId, INDEX_NONE);
 				ASSERT_TRUE(Cache.GetCommand(Direct));
-				EXPECT_EQ(Cache.GetRetainedBindings(Direct).GetDrawKey(), OtherKey.Pipeline);
-				const auto Reused = Cache.Publish(OtherKey, MakeCommand(OtherLayout), *SourceC, OtherLayout);
+				EXPECT_EQ(Cache.SelectStaticCommand(*SourceC, *OtherKey.Mesh.List, Draw.StaticMeshIndex,
+					OtherKey.Pipeline.Selection.Variant).Command, Cache.GetCommand(Direct));
+				const auto Reused = Cache.Publish(OtherKey, MakeCommand(OtherLayout), *SourceC);
 				EXPECT_EQ(Reused.StateBucketId, Other.StateBucketId);
 				EXPECT_EQ(Cache.FindCachedCommand(OtherKey, *SourceC), Reused);
 				SourceC->RemoveCachedMeshDrawCommands();
 			}
-			const auto Second = Cache.Publish(KeyB, MakeCommand(B), *SourceB, B, nullptr, {});
+			const auto Second = Cache.Publish(KeyB, MakeCommand(B), *SourceB);
 			const auto InfoA = Cache.FindCachedCommand(KeyA, *SourceA), InfoB = Cache.FindCachedCommand(KeyB, *SourceB);
 			ASSERT_EQ(First, InfoA); ASSERT_EQ(Second, InfoB);
 			ASSERT_NE(InfoA, InfoB); ASSERT_EQ(Cache.GetCommand(InfoA), Cache.GetCommand(InfoB));
@@ -1902,7 +1904,7 @@ namespace
 					auto DifferentGeometry = MakeCommand(A);
 					std::get<FRHIDrawIndexedArguments>(DifferentGeometry.DrawParameters).IndexCount = 6;
 					const auto SceneKey = OtherScene.MakeKey(Draw, {.StaticMeshes = OtherSource->GetStaticMeshes()}, A);
-					const auto OtherCommand = OtherScene.Publish(SceneKey, std::move(DifferentGeometry), *OtherSource, A, nullptr, {});
+					const auto OtherCommand = OtherScene.Publish(SceneKey, std::move(DifferentGeometry), *OtherSource);
 					const auto OtherInfo = OtherScene.FindCachedCommand(SceneKey, *OtherSource);
 					ASSERT_EQ(OtherCommand, OtherInfo);
 					EXPECT_EQ(OtherInfo.StateBucketId, InfoA.StateBucketId);
@@ -1919,12 +1921,10 @@ namespace
 			ASSERT_TRUE(Cache.GetCommand(Second));
 			EXPECT_EQ(Cache.GetCommand(Second)->CachedPipelineId, KeyB.Pipeline.PipelineId);
 			// A new publication may reuse both indices. Resolve through the current binding key.
-			auto ReplacementPipeline = Cache.GetRetainedBindings(InfoB);
-			ASSERT_TRUE(ReplacementPipeline);
-			EXPECT_EQ(ReplacementPipeline.GetDrawKey(), KeyB.Pipeline);
-			auto Replacement = MakeCommand(ReplacementPipeline); Replacement.DepthBias[0] = 1.f;
+			auto Replacement = *Cache.GetCommand(Second);
+			Replacement.DepthBias[0] = 1.f;
 			auto ReplacementKey = KeyB; ++ReplacementKey.Bindings[1];
-			const auto Rebuilt = Cache.Publish(ReplacementKey, Replacement, *SourceB, ReplacementPipeline, nullptr, {});
+			const auto Rebuilt = Cache.Publish(ReplacementKey, Replacement, *SourceB);
 			ASSERT_TRUE(Rebuilt);
 			EXPECT_EQ(Rebuilt.StateBucketId, Second.StateBucketId);
 			ASSERT_TRUE(Cache.GetCommand(Rebuilt));

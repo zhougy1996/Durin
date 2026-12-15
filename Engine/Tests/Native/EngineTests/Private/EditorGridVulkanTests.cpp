@@ -926,8 +926,8 @@ namespace Durin
 				if (Extended)
 				{
 					EXPECT_EQ(Extended.GetPipelineId(), Retained.GetPipelineId());
-					EXPECT_EQ(Retained.GetStaticVariant().NumColorRenderTargets, 4u);
-					EXPECT_EQ(Extended.GetStaticVariant().NumColorRenderTargets, 5u);
+					EXPECT_FALSE(Retained.GetDrawKey().Selection.Variant.bGBufferModelData);
+					EXPECT_TRUE(Extended.GetDrawKey().Selection.Variant.bGBufferModelData);
 				}
 			}
 			Retained = {};

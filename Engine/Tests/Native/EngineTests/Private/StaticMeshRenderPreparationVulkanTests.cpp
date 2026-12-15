@@ -769,23 +769,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			Initializer.VertexDeclaration = Input->Declaration;
 			ASSERT_TRUE(Initializer.VertexDeclaration);
 			const auto Forward = FMeshPassShaderBindings(EMeshPipelinePass::Forward, Initializer);
-			auto Elements = Input->Declaration->GetElements();
-			const auto Equivalent = GDynamicRHI->RHICreateVertexDeclaration(Elements);
-			ASSERT_TRUE(Equivalent);
-			EXPECT_TRUE(Forward.MatchesVertexDeclaration(Equivalent));
-			for (auto& Element : Elements)
-				if (Element.Type != EVertexElementType::None && Element.StreamIndex == 0) Element.Stride += 4;
-			const auto Different = GDynamicRHI->RHICreateVertexDeclaration(Elements);
-			ASSERT_TRUE(Different);
-			EXPECT_FALSE(Forward.MatchesVertexDeclaration(Different));
-			EXPECT_FALSE(Forward.MatchesVertexDeclaration(nullptr));
-			Initializer.DepthStencilState = RHICreateDepthStencilState({.CompareOp = ERHIDepthCompareOp::Greater});
-			const auto Reversed = FMeshPassShaderBindings(EMeshPipelinePass::Forward, Initializer);
+			Initializer.DepthStencilState = RHICreateDepthStencilState({.CompareOp = ERHIDepthCompareOp::GreaterOrEqual});
+			const auto Reversed = FMeshPassShaderBindings({EMeshPipelinePass::Forward, true}, Initializer);
 			auto Publish = [&](const auto& Key, const auto& Pipeline) {
 				FMeshDrawCommand Command;
 				Command.bFinalized = Command.bCached = true;
 				Command.CachedPipelineId = Pipeline.GetPipelineId();
-				return Cache.Publish(Key, std::move(Command), Owner, Pipeline, Input);
+				return Cache.Publish(Key, std::move(Command), Owner, Input);
 			};
 			const auto& First = Receiver.GetDraw(0);
 			const auto& Second = Receiver.GetDraw(1);
@@ -803,42 +793,43 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_EQ(Cache.FindCachedCommand(ReversedKey, Owner), ReversedCommand);
 			const auto Candidate = [&](const FCachedMeshDrawCommandStorage::FKey& Key) {
 				const auto& Location = Key.Mesh;
-				return Cache.FindStaticCommandInfo(Owner, *Location.List, Location.MeshIndex, Location.Variant);
+				return Cache.SelectStaticCommand(Owner, *Location.List, Location.MeshIndex, Key.Pipeline.Selection.Variant).Source;
 			};
 			EXPECT_EQ(Candidate(FirstKey), FirstCommand);
-			EXPECT_EQ(Cache.GetRetainedBindings(FirstCommand).GetDrawKey(), Forward.GetDrawKey());
 			EXPECT_EQ(Candidate(SecondKey), SecondCommand);
 			EXPECT_EQ(Candidate(ReversedKey), ReversedCommand);
+			const auto Variant = FirstKey.Pipeline.Selection.Variant;
 			const auto SelectFirst = [&]() {
-				return Cache.GetValidatedCommand(FirstCommand, Owner, *Receiver.GetPrimitive(First), First, Forward, nullptr);
+				return Cache.SelectStaticCommand(Owner, *FirstKey.Mesh.List, First.StaticMeshIndex, Variant, Input).Command;
 			};
-			EXPECT_EQ(SelectFirst(), Cache.GetCommand(FirstCommand));
-			EXPECT_FALSE(Cache.GetValidatedCommand(SecondCommand, Owner, *Receiver.GetPrimitive(First), First, Forward, nullptr));
-			EXPECT_FALSE(Cache.GetValidatedCommand(FirstCommand, Owner, *Receiver.GetPrimitive(First), First, Reversed, nullptr));
-			const auto& Location = FirstKey.Mesh;
-			EXPECT_FALSE(Cache.FindStaticCommandInfo(Owner, *List, INDEX_NONE_U32, Location.Variant));
+			const auto Owners = Forward.GetPipelineId().use_count();
+			const auto Borrowed = Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant, Input);
+			EXPECT_EQ(Forward.GetPipelineId().use_count(), Owners);
+			EXPECT_EQ(Borrowed.Command, Cache.GetCommand(FirstCommand));
+			EXPECT_EQ(Borrowed.Source, FirstCommand);
+			EXPECT_EQ(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex,
+				ReversedKey.Pipeline.Selection.Variant, Input).Command, Cache.GetCommand(ReversedCommand));
+			EXPECT_FALSE(Cache.SelectStaticCommand(Owner, *List, INDEX_NONE_U32, Variant).Source);
 			FStaticMeshBatchBinding OtherInput;
-			EXPECT_EQ(Cache.FindStaticCommandInfo(Owner, *List, First.StaticMeshIndex, Location.Variant, Input), FirstCommand);
-			EXPECT_FALSE(Cache.FindStaticCommandInfo(Owner, *List, First.StaticMeshIndex, Location.Variant, &OtherInput));
+			EXPECT_EQ(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant, Input).Source, FirstCommand);
+			EXPECT_FALSE(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant, &OtherInput).Source);
 			EXPECT_FALSE(Cache.FindCachedCommand(FirstKey, Owner, &OtherInput));
 			FCachedMeshDrawCommandStorage OtherCache;
-			EXPECT_FALSE(OtherCache.GetRetainedBindings(FirstCommand));
-			EXPECT_FALSE(OtherCache.GetValidatedCommand(FirstCommand, Owner, *Receiver.GetPrimitive(First), First, Forward, nullptr));
-			EXPECT_FALSE(OtherCache.FindStaticCommandInfo(Owner, *List, First.StaticMeshIndex, Location.Variant));
+			EXPECT_FALSE(OtherCache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant).Command);
+			EXPECT_FALSE(OtherCache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant).Source);
 
-			const auto Base = FMeshPassShaderBindings(EMeshPipelinePass::GBuffer, Initializer, FMeshPassShaders{}, 4);
+			const auto Base = FMeshPassShaderBindings({EMeshPipelinePass::GBuffer, true}, Initializer);
 			const auto BaseKey = Cache.MakeKey(First, *Receiver.GetPrimitive(First), Base);
 			const auto BaseCommand = Publish(BaseKey, Base);
-			const auto Extended = FMeshPassShaderBindings(EMeshPipelinePass::GBuffer, Initializer, FMeshPassShaders{}, 5);
+			const auto Extended = FMeshPassShaderBindings({EMeshPipelinePass::GBuffer, true, true}, Initializer);
 			const auto ExtendedKey = Cache.MakeKey(First, *Receiver.GetPrimitive(First), Extended);
 			EXPECT_FALSE(Candidate(ExtendedKey));
 			const auto ExtendedCommand = Publish(ExtendedKey, Extended);
 			ASSERT_TRUE(BaseCommand && ExtendedCommand);
 			EXPECT_EQ(Candidate(BaseKey), BaseCommand);
 			EXPECT_EQ(Candidate(ExtendedKey), ExtendedCommand);
-			EXPECT_EQ(Cache.GetValidatedCommand(BaseCommand, Owner, *Receiver.GetPrimitive(First), First, Base, nullptr), Cache.GetCommand(BaseCommand));
-			EXPECT_EQ(Cache.GetValidatedCommand(ExtendedCommand, Owner, *Receiver.GetPrimitive(First), First, Extended, nullptr), Cache.GetCommand(ExtendedCommand));
-			EXPECT_FALSE(OtherCache.GetValidatedCommand(BaseCommand, Owner, *Receiver.GetPrimitive(First), First, Base, nullptr));
+			EXPECT_EQ(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, BaseKey.Pipeline.Selection.Variant, Input).Command, Cache.GetCommand(BaseCommand));
+			EXPECT_EQ(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, ExtendedKey.Pipeline.Selection.Variant, Input).Command, Cache.GetCommand(ExtendedCommand));
 			EXPECT_NE(BaseCommand, ExtendedCommand);
 
 			// Compatible scalar updates reuse the current material buffer.
@@ -877,7 +868,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Data.Representation.GetUniformPayload()));
 			const auto Retained = Expressions.GetRetainedUniformRange();
 			EXPECT_EQ(Retained.Buffer, OldRange.Buffer);
-			EXPECT_EQ(Cache.GetValidatedCommand(Before, Owner, *Receiver.GetPrimitive(First), MaterialDraw, Forward, Retained.Buffer), Cache.GetCommand(Before));
+			EXPECT_TRUE(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant, Input).MatchesMaterial(MaterialDraw.Command->Material, Retained.Buffer));
 			EXPECT_EQ(Cache.FindCachedCommand(Cache.MakeKey(MaterialDraw, *Receiver.GetPrimitive(First), Forward, Retained.Buffer), Owner), Before);
 
 			// Explicit teardown recreates even an unchanged representation.
@@ -889,7 +880,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			ASSERT_NE(NewRange.Buffer, OldRange.Buffer);
 			const auto Changed = Cache.MakeKey(MaterialDraw, *Receiver.GetPrimitive(First), Forward, NewRange.Buffer);
 			const auto Direct = [&](const FRHIUniformBufferRange& Range) {
-				return Cache.GetValidatedCommand(Candidate(Changed), Owner, *Receiver.GetPrimitive(First), MaterialDraw, Forward, Range.Buffer);
+				const auto Selected = Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant, Input);
+				return Selected.MatchesMaterial(MaterialDraw.Command->Material, Range.Buffer) ? Selected.Command : nullptr;
 			};
 			EXPECT_EQ(Candidate(Changed), Before);
 			EXPECT_EQ(Direct(OldRange), Cache.GetCommand(Before));
@@ -900,7 +892,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			ASSERT_TRUE(Replacement);
 			EXPECT_FALSE(Direct(OldRange));
 			EXPECT_EQ(Direct(NewRange), Cache.GetCommand(Replacement));
-			EXPECT_EQ(Cache.GetRetainedBindings(Replacement).GetDrawKey(), Forward.GetDrawKey());
+			EXPECT_EQ(SelectFirst(), Cache.GetCommand(Replacement));
 			EXPECT_FALSE(Cache.FindCachedCommand(OldKey, Owner));
 			EXPECT_EQ(Replacement.CommandIndex, PreviousIndex);
 			EXPECT_EQ(Candidate(FirstKey), Replacement);
@@ -965,6 +957,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			ASSERT_TRUE(Publish(RestoredKey, Forward));
 			EXPECT_FALSE(Candidate(FirstKey));
 			EXPECT_FALSE(SelectFirst());
+			EXPECT_TRUE(Cache.SelectStaticCommand(Owner, *RestoredKey.Mesh.List, First.StaticMeshIndex, Variant).Command);
 			EXPECT_EQ(Candidate(RestoredKey), Cache.FindCachedCommand(RestoredKey, Owner));
 			EXPECT_FALSE(Cache.FindCachedCommand(FirstKey, Owner));
 			EXPECT_FALSE(Publish(FirstKey, Forward));
@@ -974,7 +967,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			FRenderResourceGeneration ChangedGeneration;
 			++ChangedGeneration.Manual;
 			SplineScene.GetCachedMeshDrawCommands(CommandList, ChangedGeneration);
-			EXPECT_FALSE(Cache.GetRetainedBindings(Source));
+			EXPECT_FALSE(Cache.SelectStaticCommand(Owner, *RestoredKey.Mesh.List, RestoredKey.Mesh.MeshIndex, Variant).Command);
 			EXPECT_FALSE(Cache.GetCommand(Source));
 			EXPECT_FALSE(Candidate(RestoredKey));
 			EXPECT_FALSE(Cache.FindCachedCommand(RestoredKey, Owner));
@@ -4660,8 +4653,8 @@ TEST(FMaterialParameterCollectionVulkanTests,
 					ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
 					const auto* Owner = Scene->GetPrimitiveSceneInfos().front();
 					ASSERT_TRUE(Owner->GetStaticMeshes());
-					const auto Info = Storage->FindStaticCommandInfo(*Owner, *Owner->GetStaticMeshes(), 0,
-						{EMeshPipelinePass::Forward, ERHIDepthCompareOp::Less, 1});
+					const auto Info = Storage->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
+						EMeshPipelinePass::Forward).Source;
 					const auto& MaterialData = MaterialProxy->GetMaterialWithFallback();
 					ASSERT_TRUE(MaterialData.UniformExpressionCache->UniformBuffer);
 					auto* Uniform = MaterialData.UniformExpressionCache->UniformBuffer->GetRHI();
@@ -4958,6 +4951,9 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		MixedWorld->UpdateMaterialParameterCollection(Broken);
 		const auto Partial = MeasureCollection(MixedWorld.Get(), Repeated);
 		EXPECT_EQ(Partial.StaticMeshSuccessfulDraws, 1u);
+		EXPECT_EQ(Partial.StaticMeshResourceAttemptedDraws, 2u);
+		EXPECT_EQ(Partial.StaticMeshResourceSuccessfulDraws, 1u);
+		EXPECT_EQ(Partial.StaticMeshResourceRejectedDraws, 1u);
 		EXPECT_EQ(CountDominant(Repeated, 0), 0u);
 		EXPECT_GT(CountDominant(Repeated, 2), 100u);
 		FSceneTestOwner PartialWorld;
@@ -4976,6 +4972,9 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		PartialWorld->UpdateMaterialParameterCollection(Broken);
 		const auto OtherComponent = MeasureCollection(PartialWorld.Get(), Repeated);
 		EXPECT_EQ(OtherComponent.StaticMeshSuccessfulDraws, 2u);
+		EXPECT_EQ(OtherComponent.StaticMeshResourceAttemptedDraws, 4u);
+		EXPECT_EQ(OtherComponent.StaticMeshResourceSuccessfulDraws, 2u);
+		EXPECT_EQ(OtherComponent.StaticMeshResourceRejectedDraws, 2u);
 		MixedWorld->RemoveMaterialParameterCollection(Layout->CollectionId);
 		RenderCollection(MixedWorld.Get(), Repeated);
 		EXPECT_EQ(MeasureCollection(MixedWorld.Get(), Repeated).StaticMeshSuccessfulDraws, 2u);
@@ -6240,7 +6239,11 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 			for (uint32 Mesh = 0; Mesh < 3; ++Mesh)
 			{
 				const auto Check = [&](EMeshPipelinePass Pass, ERHIDepthCompareOp Depth, uint8 Targets) {
-					const auto Info = Storage.FindStaticCommandInfo(*Owner, List, Mesh, {Pass, Depth, Targets});
+					const FStaticMeshCommandVariant Variant{Pass, Depth == ERHIDepthCompareOp::GreaterOrEqual, Targets == 5};
+					const auto Selected = Storage.SelectStaticCommand(*Owner, List, Mesh, Variant);
+					ASSERT_TRUE(Selected.Command);
+					EXPECT_EQ(Selected.Source.MeshPass, Pass);
+					const auto Info = Selected.Source;
 					const auto* Command = Storage.GetCommand(Info);
 					ASSERT_TRUE(Command && Command->bFinalized && Command->bCached);
 					EXPECT_EQ(Command->CachedPipelineId->DepthStencilState->GetInitializer().CompareOp, Depth);
@@ -6294,8 +6297,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 		{
 			const bool ShadowOnly = Owner->GetId().Value == 831;
 			const auto Pass = ShadowOnly ? EMeshPipelinePass::ShadowDepth : EMeshPipelinePass::Forward;
-			const auto Slot = Published.FindStaticCommandInfo(*Owner, *Owner->GetStaticMeshes(), 0,
-				{Pass, ERHIDepthCompareOp::Less, static_cast<uint8>(ShadowOnly ? 0 : 1)});
+			const auto Slot = Published.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
+				Pass).Source;
 			EXPECT_EQ(Slot.CommandIndex, First);
 			First += ShadowOnly ? 3 : 3 * static_cast<int32>(PerLOD);
 		}
@@ -6706,19 +6709,16 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					FDeferred::DeferredFinalizeMeshDrawCommands(Deferred, Persistent);
 					if (!Persistent.Num()) { CommandReady = false; return; }
 					ASSERT_EQ(Persistent.Num(), 1u);
-					const auto Info = Persistent.FindStaticCommandInfo(*Source, *Primitive->StaticMeshes, BindingDraw.StaticMeshIndex,
-						Pipeline.GetStaticVariant(), Primitive->CollectedBinding.get());
+					const auto Selection = Persistent.SelectStaticCommand(*Source, *Primitive->StaticMeshes, BindingDraw.StaticMeshIndex,
+						Pipeline.GetDrawKey().Selection.Variant, Primitive->CollectedBinding.get());
+					const auto Info = Selection.Source;
 					ASSERT_TRUE(Info);
-					const auto Retained = Persistent.GetRetainedBindings(Info);
-					ASSERT_TRUE(Retained);
-					EXPECT_EQ(Retained.GetState().DepthStencilState, Pipeline.GetState().DepthStencilState);
-					EXPECT_EQ(Retained.GetState().RasterizerState, Pipeline.GetState().RasterizerState);
-					Pipeline = Retained;
-					const auto* Published = Persistent.GetValidatedCommand(Info, *Source, *Primitive, BindingDraw, Pipeline, Input.Material.Uniform.Buffer);
-					ASSERT_TRUE(Published);
-					const auto Selected = Persistent.FindCachedCommand(FCachedMeshDrawCommandStorage::MakeKey(BindingDraw, *Primitive, Pipeline, Input.Material.Uniform.Buffer), *Source);
-					EXPECT_EQ(Published, Persistent.GetCommand(Selected));
-					Cached = Published;
+					ASSERT_TRUE(Selection.MatchesMaterial(BindingDraw.Command->Material, Input.Material.Uniform.Buffer));
+					Cached = Selection.Command;
+					ASSERT_EQ(Cached, Persistent.GetCommand(Info));
+					ASSERT_TRUE(Cached);
+					EXPECT_EQ(Cached->CachedPipelineId->DepthStencilState, Pipeline.GetState().DepthStencilState);
+					EXPECT_EQ(Cached->CachedPipelineId->RasterizerState, Pipeline.GetState().RasterizerState);
 					ASSERT_TRUE(Cached && Cached->bCached); EXPECT_EQ(Info.MeshPass, EMeshPipelinePass::ShadowDepth);
 #if MESH_DRAW_COMMAND_DEBUG_DATA
 					EXPECT_EQ(Cached->DebugData.VertexFactoryType, &Factory->GetType());
@@ -7122,8 +7122,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 				ASSERT_EQ(Persistent->GetPrimitiveSceneInfos().size(), 1u);
 				const auto* Owner = Persistent->GetPrimitiveSceneInfos().front();
 				ASSERT_TRUE(Owner->GetStaticMeshes());
-				const auto Info = Storage->FindStaticCommandInfo(*Owner, *Owner->GetStaticMeshes(), 0,
-					{EMeshPipelinePass::Forward, ERHIDepthCompareOp::Less, 1});
+				const auto Info = Storage->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
+					EMeshPipelinePass::Forward).Source;
 				if (!bExpectCached)
 				{
 					EXPECT_EQ(Info.CommandIndex, INDEX_NONE);

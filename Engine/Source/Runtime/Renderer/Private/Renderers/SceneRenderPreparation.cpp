@@ -397,8 +397,6 @@ namespace Durin
 		const auto& ReceiverMeshes = PreparedView.Receiver.StaticMeshes;
 		if (ReceiverMeshes.bPreparationFailed) return ERenderViewResult::RendererResourcesUnavailable;
 		ResolvedSceneResources.Receiver.StaticMeshes.Environment = SharedResources.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
-		(void)SharedResources.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, ReceiverMeshes,
-			ResolvedSceneResources.Receiver.StaticMeshes);
 		Timings.Next("DirectionalShadowResources");
 		for (size_t I = 0; I < PreparedView.DirectionalShadows.size(); ++I)
 		{

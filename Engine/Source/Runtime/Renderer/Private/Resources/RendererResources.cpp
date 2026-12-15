@@ -20,7 +20,7 @@ namespace Durin
 		, EnvironmentLighting(Retirement)
 		, SurfaceMaterials(DefaultTextures)
 		, DirectionalShadowRenderer(Coordinator)
-		, StaticMeshRenderer(Coordinator, SurfaceMaterials)
+		, StaticMeshRenderer(SurfaceMaterials)
 		, VolumetricCloudRenderer(FullscreenGeometry)
 		, VolumetricCloudShadowRenderer(FullscreenGeometry)
 		, EditorAssistanceRenderer(FullscreenGeometry)

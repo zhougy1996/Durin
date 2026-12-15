@@ -22,9 +22,10 @@ Each receiver or shadow view selects the entries for its LOD. Proxies that submi
 A prepared static draw carries its index in the submitted list. The primitive
 retains that list while the view uses it. At command selection, the scene info
 checks that the list is still current, then indexes `StaticMeshRelevances` by
-that mesh index. Each batch records the command slots actually published for
-its pass, depth comparison and color attachment count. Hits still validate the
-pipeline, material bindings and vertex input. Resubmission retires the slots
+that mesh index. A bit in `CommandInfosMask` identifies each published
+variant. Counting lower set bits gives its position in `CommandIndices`.
+Publication inserts indices in bit order, including out-of-order updates.
+Resubmission retires the slots
 before installing the replacement list, including when the count stays the same.
 
 For a shadow-casting LOD with multiple contiguous section index ranges, the proxy
@@ -141,17 +142,28 @@ published geometry record and binding. Derived bindings and view-only
 providers keep frame-local preparation. Water depth and shading select
 independently. GBuffer waits for the view's final attachment count.
 
-A resolved pass retains shader bindings and source indices. Selection
-checks the requested draw state, factory layout, material identity and
-vertex declaration. A missing or incompatible variant resolves normally.
+The renderer resolves material uniform groups before borrowing commands.
+A single slot read identifies a direct command or its shared state bucket.
+Pass, view depth direction and GBuffer model data determine the
+slot. Shadow depth, sky and water shading have fixed depth behavior. Water
+depth keeps separate directions. Wireframe receivers take the frame path.
+Publication validates the pipeline, factory and declaration. Selection
+checks the live list and input without reconstructing the pass description.
+Missing variants resolve normally.
 Overlapping cascades share the scene command without a second per-view
 resource cache. Each keeps its own visibility, instance mapping and bias.
 
-After ordered material updates, submission checks the live source, owner,
-list, mesh index, vertex input, pipeline and exact uniform buffer. An index
-alone cannot authorize a recycled slot. A binding miss builds that pass in
-frame storage. Scene changes drive republication. Scene update resets the
+The render thread checks the live owner, list, mesh index, vertex input,
+expression cache and exact submission buffer. It immediately adds the
+borrowed command to the visible pass. The scene keeps commands immutable
+through culling and parallel recording. Recording finishes before removal,
+slot reuse or release. A binding miss builds that pass in frame storage.
+Scene changes drive republication. Scene update resets the
 storage when renderer resources change and RHI release clears its entries.
+Sky capture can precede the main view after invalidation. It acquires the
+current scene storage once before preparing all six faces. Empty slots use
+frame builds until scene update republishes the commands. Draw binding
+does not reject a whole view because the previous storage was stale.
 A prepared draw cannot survive device teardown.
 
 ## Primitive transforms and command-local instance validation

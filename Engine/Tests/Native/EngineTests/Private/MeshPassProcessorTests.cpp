@@ -657,20 +657,44 @@ namespace
         }
     };
 }
+TEST(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedVariants)
+{
+    using namespace Durin; using namespace RendererPrivate;
+    using EPass = EMeshPipelinePass;
+    FStaticMeshBatchRelevance Relevance;
+    const FStaticMeshCommandVariant Extended{EPass::GBuffer, true, true};
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(Extended), INDEX_NONE);
+    Relevance.FindOrAddCommandIndex(Extended) = 7;
+    Relevance.FindOrAddCommandIndex(EPass::Forward) = 11;
+    Relevance.FindOrAddCommandIndex({EPass::GBuffer, false, true}) = 12;
+    Relevance.FindOrAddCommandIndex({EPass::GBuffer, true}) = 13;
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::GBuffer), INDEX_NONE);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::Forward, true}), INDEX_NONE);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(Extended), 7);
+    Relevance.FindOrAddCommandIndex(EPass::Forward) = 14;
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::Forward), 14);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::GBuffer, true}), 13);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::GBuffer, false, true}), 12);
+    EXPECT_EQ(Relevance.CommandIndices.size(), 4u);
+    for (auto Pass : {EPass::ShadowDepth, EPass::Sky, EPass::HybridSky, EPass::SingleLayerWater})
+    {
+        Relevance.FindOrAddCommandIndex(Pass) = 15;
+        EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({Pass, true, true}), 15);
+    }
+    Relevance.FindOrAddCommandIndex(EPass::SingleLayerWaterDepth) = 16;
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::SingleLayerWaterDepth, true}), INDEX_NONE);
+}
+
 TEST(FRendererSceneContractTests, WaterPassesKeepEnumOrderWhenDepthIsPreparedFirst)
 {
     using namespace Durin; using namespace RendererPrivate;
     FResolvedMeshDrawRecord Record;
-    const FCachedMeshDrawCommandInfo Depth{7, INDEX_NONE, EMeshPipelinePass::SingleLayerWaterDepth};
-    Record.AddPass(FMeshPassShaderBindings(EMeshPipelinePass::SingleLayerWaterDepth), Depth);
+    Record.AddPass(EMeshPipelinePass::SingleLayerWaterDepth);
     EXPECT_FALSE(Record.HasPass(EMeshPipelinePass::SingleLayerWater));
-    Record.AddPass(FMeshPassShaderBindings(EMeshPipelinePass::SingleLayerWater));
-    const auto Passes = Record.Passes.View();
-    ASSERT_EQ(Passes.size(), 2u);
-    EXPECT_EQ(Passes[0].GetPass(), EMeshPipelinePass::SingleLayerWater);
-    EXPECT_EQ(Passes[1].GetPass(), EMeshPipelinePass::SingleLayerWaterDepth);
-    EXPECT_FALSE(Passes[0].Source);
-    EXPECT_EQ(Passes[1].Source, Depth);
+    Record.AddPass(EMeshPipelinePass::SingleLayerWater);
+    EXPECT_EQ(std::popcount(Record.PassMask), 2);
+    EXPECT_EQ(static_cast<EMeshPipelinePass>(std::countr_zero(Record.PassMask)), EMeshPipelinePass::SingleLayerWater);
+    EXPECT_TRUE(Record.HasPass(EMeshPipelinePass::SingleLayerWaterDepth));
     EXPECT_FALSE(Record.HasPass(EMeshPipelinePass::GBuffer));
 }
 
@@ -726,7 +750,7 @@ TEST(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingE
         Source.AddStaticMeshes();
         const auto Key = DrawSource.Key(Source);
         FCachedMeshDrawCommandStorage Cache;
-        const auto Published = Cache.Publish(Key, DrawSource.MakeCommand(), Source, DrawSource.Pipeline);
+        const auto Published = Cache.Publish(Key, DrawSource.MakeCommand(), Source);
         ASSERT_TRUE(Published);
         {
             FParallelMeshDrawCommandPass First(Pass);
@@ -743,7 +767,7 @@ TEST(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingE
         }
         Cache.Reset();
         EXPECT_FALSE(Cache.FindCachedCommand(Key, Source));
-        const auto Replacement = Cache.Publish(Key, DrawSource.MakeCommand(), Source, DrawSource.Pipeline);
+        const auto Replacement = Cache.Publish(Key, DrawSource.MakeCommand(), Source);
         EXPECT_EQ(Cache.FindCachedCommand(Key, Source), Replacement);
     });
     FlushRenderingCommands();
@@ -768,7 +792,7 @@ TEST(FRendererSceneContractTests, RepublishingStaticMeshesInvalidatesBorrowedBin
         Draw.VertexBindings.Parameters.push_back({Uniform.GetRange().Buffer});
         const auto Key = DrawSource.Key(*Source);
         FCachedMeshDrawCommandStorage Cache;
-        const auto Cached = Cache.Publish(Key, std::move(Draw), *Source, DrawSource.Pipeline);
+        const auto Cached = Cache.Publish(Key, std::move(Draw), *Source);
         ASSERT_TRUE(Cache.FindCachedCommand(Key, *Source));
         EXPECT_EQ(ObservedBuffer->GetRefCount(), InitialReferences);
         Source->AddStaticMeshes();
@@ -882,8 +906,8 @@ TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPr
         FStoredCommandSource DrawSource(EMeshPipelinePass::Forward);
         auto Key = DrawSource.Key(*Primitives[0]);
         const auto OtherKey = DrawSource.Key(*Primitives[1]);
-        const auto FirstInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0], DrawSource.Pipeline);
-        const auto OtherInfo = DrawLists.Publish(OtherKey, DrawSource.MakeCommand(), *Primitives[1], DrawSource.Pipeline);
+        const auto FirstInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
+        const auto OtherInfo = DrawLists.Publish(OtherKey, DrawSource.MakeCommand(), *Primitives[1]);
         ASSERT_TRUE(FirstInfo && OtherInfo);
         const FMeshDrawDescriptionCache::FKey PreparationKey{1};
         auto Description = std::make_shared<FMeshDrawDescription>();
@@ -899,7 +923,7 @@ TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPr
         EXPECT_FALSE(DrawLists.MeshPreparation.Find(PreparationKey, Description->Material));
         Scene->UpdateStaticMeshes();
         Key = DrawSource.Key(*Primitives[0]);
-        const auto RebuiltInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0], DrawSource.Pipeline);
+        const auto RebuiltInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
         ASSERT_TRUE(RebuiltInfo);
         Durin::Testing::FMaterialTestParameter Scalar; Scalar.Id = FGuid::NewGuid(); Scalar.Value = 0.5f;
         Publication.Parameters.push_back(Scalar);
@@ -913,7 +937,7 @@ TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPr
         EXPECT_EQ(DrawLists.FindCachedCommand(OtherKey, *Primitives[1]), OtherInfo);
         Scene->UpdateStaticMeshes();
         Key = DrawSource.Key(*Primitives[0]);
-        const auto AfterRecreation = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0], DrawSource.Pipeline);
+        const auto AfterRecreation = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
         ASSERT_TRUE(AfterRecreation);
         A->ReleaseRHI();
         EXPECT_FALSE(DrawLists.GetCommand(AfterRecreation)); EXPECT_TRUE(DrawLists.GetCommand(OtherInfo));

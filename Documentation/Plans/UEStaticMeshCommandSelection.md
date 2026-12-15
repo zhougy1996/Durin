@@ -14,10 +14,14 @@ owns the transition from retained buffer address checks to stable compatible
 bindings. Follow its [test decisions](MeshDrawCommandResourceOwnership.md#which-old-tests-define-the-new-contract)
 for ordered material updates and stale binding rejection.
 
-The direct migration supersedes the original consumer switch gate. Stage 2 now selects retained bindings by default. Stage 3 uses the
+The direct migration supersedes the original consumer switch gate. Stage 2
+now borrows finalized scene commands after uniform preparation. Stage 3 uses the
 same path for directional cascades. The former comparison modes and
-command-local section cache have been removed. Earlier switches and
-packet descriptions below document historical experiments only.
+command-local section cache have been removed. The Stage 2 follow-up uses
+a variant mask and ranked indices to skip pipeline description construction
+on hits. Receivers and cascades now collect material requests while
+computing relevance. Earlier switches and packet descriptions document historical
+experiments only.
 
 Stage 0's quiet GPU baseline and remaining parity, failure recovery
 and image checks stay open. The original water demo Debug editor capture
@@ -55,8 +59,8 @@ Keep Durin's existing scene storage, processor registrations and pass owners.
 | `SingleLayerWaterRendering.cpp` | Select eligible depth and shading commands independently. Supply current scene textures through pass parameters and resolve binding locations before recording. |
 
 The logical plan carries only frame-local source and selection facts. Use the
-current submitted list identity, mesh index and variant (pass, depth comparison
-and color attachment count). Defer GBuffer selection until the view layout is
+current submitted list identity, mesh index and variant (pass, view depth direction
+and GBuffer model data). Defer GBuffer selection until the view layout is
 known. Resolve the selection against the owning primitive before borrowing a
 command. Keep independent source metadata even when state buckets are shared.
 Preserve the [cache read phase](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
@@ -68,7 +72,7 @@ in scene commands.
 
 ### Identity and invalidation
 
-Reuse `FStaticMeshBatchRelevance::CommandInfos` on the submitted mesh.
+Use `FStaticMeshBatchRelevance::CommandInfosMask` and its packed command indices.
 Select by source handle, current list identity, submitted mesh index and
 `FStaticMeshCommandVariant`. Carry the candidate's existing source info
 identity in frame-local resolution storage. A numeric slot alone is unsafe.
@@ -78,7 +82,7 @@ Keep the logical plan free of resource owners. No second index table is needed.
 | --- | --- | --- |
 | Owner, list, LOD, input | `FPrimitiveSceneInfo::AddStaticMeshes` retires old commands before replacing the list. Geometry notifications and instance replacement rebuild it. Detach drops the owner's entries. | Resolve the live scene handle and compare the current list, selected index, geometry owner and input. Keep provider-only batches on their existing path. |
 | Entry and bucket | `FCachedMeshDrawCommandStorage::Publish` replaces source info even at the same slot. `RemoveEntry` invalidates the old info before index reuse. Buckets can outlive individual sources. | Match the current info and storage, reject retired indices and enter `BeginRecording` after publication. A shared canonical command cannot establish source validity. |
-| Pipeline and route | `SetTransform` invalidates validity and winding changes. `SetPreparationSettings_GameThread` flags a full update for Forward or Hybrid changes. `GetCachedMeshDrawCommands` resets changed generations. | Apply these updates before selection. Require solid eligibility, current factory and pass, depth comparison and final attachment count. Retain the full pipeline comparison for unproven variants. |
+| Pipeline and route | `SetTransform` invalidates validity and winding changes. `SetPreparationSettings_GameThread` flags a full update for Forward or Hybrid changes. `GetCachedMeshDrawCommands` resets changed generations. | Apply these updates before selection. Use the published input and pass variant. Route receiver wireframe and missing variants to frame construction. |
 | Material and shaders | `UpdateMaterialBinding`, proxy shader map, properties, compiling state, stable-depth changes and RHI release invalidate affected sources through deferred updates or scene references. | Keep current program readiness and ordered material updates. Recheck source identity after a resubmission. |
 | Uniform and collection resources | Compatible material edits preserve the logical uniform buffer. Layout changes or explicit teardown can replace it. Collections bind separately. | Validate the current binding before recording. Preserve same-buffer updates, collection ranges and current texture targets. |
 | Per-view data | GPUScene, view and pass preparation supply instance IDs, lighting, texture views and cascade bias. | Validate current scene membership and ranges. Rebind per submission and preserve the non-GPUScene primitive uniform path. |
@@ -484,17 +488,17 @@ or lifecycle test. The cause remains unconfirmed.
 The direct migration covers ordinary solid local static meshes. Track
 remaining Stage 1 parity checks separately.
 
-On 2026-12-16, `TrySelectStaticCommand` began reading the submitted slot
-before pipeline resolution. The pass retains the existing bindings and
-source indices. After uniform updates, `GetValidatedCommand` validates the
-live owner, mesh, input, pipeline and buffer in the binding loop. Only
-misses construct frame build inputs. Generation checks stay at scene
-publication and submission boundaries. Teardown releases the scene cache.
+The initial 2026-12-16 migration selected retained bindings before
+pipeline resolution and validated source indices after uniform updates.
+The direct borrowing follow-up below supersedes that two-step contract.
+Scene cache acquisition checks the
+resource generation before selection. Teardown releases the scene cache.
 No per-section epoch or cross-device survival contract is required.
 
 The [InitViews receipt](UE58VisibilityAndInitViews.md#stage-0-static-command-follow-up-2026-12-16)
-covers all 720 static samples and a mixed control. The final uninstrumented
-Win64 Release Editor build passed 234 cases across renderer scene contracts,
+covers all 720 static samples and a mixed control. The initial migration at
+`5b5dd3ec9` passed 234 cases. Its uninstrumented
+Win64 Release Editor build covered renderer scene contracts,
 static mesh preparation, renderer resource reload, water surface and zone,
 editor grid, and three directional shadow cases (high overlap, five boxes
 and ready main-view occlusion). The source validation tests cover a wrong
@@ -503,6 +507,73 @@ The water pass ordering test checks that only the depth pass keeps its
 selected source when the shading pass requires a frame build. Metal and
 full image qualification remain unverified.
 
+The 2026-12-16 index follow-up on `36107152b` uses UE 5.8
+`StaticMeshBatch.cpp` and `SceneVisibility.cpp` as references. Durin ranks
+published variants by counting lower set bits. The slot identity comes
+from the pass, depth direction and GBuffer model-data flag. The shading
+pass for water, sky and shadow depth each publish once per mesh. Water
+depth keeps both directions. Pipeline descriptions remain part of command
+construction. Only misses need processor batch construction during selection.
+
+Three instrumented Win64 Release Editor Vulkan runs used 512 static meshes.
+The render thread counted `DescribeMeshDraw` calls in the base, GBuffer
+and directional shadow processors inside InitViews, plus admitted receiver
+and shadow hits. Each run recorded 120 measured families per configuration
+after the first family and 30 warmups. All 720 measured families had zero
+description calls, 512 receiver hits and either 512 or 1,536 shadow hits.
+The first family exercised all three counters. These are work counts only.
+Local evidence under `Build/IndexVerify/` includes `sample1–3` CSV, CTest,
+XML, `run.ps1`, `probe.py`, `test.patch` and `verify.py`.
+
+The subsequent sky capture check exposed a stale generation rejection
+after device-resource invalidation. A capture may precede main scene
+update. It now acquires scene storage once before preparing its six faces.
+Removing the whole-view rejection also removes the coordinator dependency
+from `FStaticMeshRenderer`. Both unmodified sky integration cases passed.
+The count sample predates this lifecycle fix. Its main-view selection and
+publication paths are unchanged and the fixture never invalidates resources.
+
+The final uninstrumented Win64 Release Editor run passed 237 cases across
+renderer scene contracts, static mesh preparation, sky, resource reload,
+water surface and zone, editor grid, and the same three shadow cases.
+`StaticCommandMaskRanksOnlyPublishedVariants` covers out-of-order publication,
+missing slots, replacement, fixed-depth passes and independent water depth.
+
+The 2026-12-16 borrowing follow-up on `ed75a1056` follows UE 5.8
+`SceneVisibility.cpp` for direct and state-bucket commands. Finish uniform
+updates before looking up the published variant. Check the submitted input
+and material buffer there, then pass the immutable command pointer directly
+to the visible pass. Only a miss constructs shader bindings. The scene
+keeps command storage stable through the last parallel recording join.
+No per-view owner or second source lookup is needed.
+
+The same 237 Win64 Release Editor cases passed without instrumentation.
+Coverage includes borrowed pointer identity, pipeline ownership counts,
+list replacement with index reuse and material buffer replacement.
+Three Vulkan runs repeated the 512-mesh count experiment above. All 720
+measured families had zero description calls, 512 receiver hits and 512
+or 1,536 shadow hits. A temporary assertion checked the cached pipeline's
+owner count immediately before and after each visible command insertion.
+It stayed unchanged. Local evidence is in `Build/BorrowVerify/`. This
+measures work and retained ownership, not elapsed time.
+
+The [group request measurements](UE58VisibilityAndInitViews.md#stage-0-material-group-follow-up-2026-12-16)
+compare the combined traversal against `d9e71be74`. Like UE 5.8
+`FRelevancePacket::ComputeRelevance`, the renderer produces dependent work
+while deciding passes. Durin still resolves requested uniform groups in
+order before borrowing scene commands. A bad collection rejects all draws
+in that group during binding. Other groups remain eligible. All 239 stock
+Win64 Release Editor cases passed, including the previous 237 and two
+scene import tests. Collection tests check attempted, successful and
+rejected counts for one and two draws sharing a failed group.
+
+- [x] Mark material groups while computing pass masks. Account for successes
+  during binding and remove per-failure scans of the draw list.
+- [x] Borrow finalized scene commands for receivers and directional cascades
+  without copying `FMeshPassShaderBindings` or retaining a pipeline per hit.
+- [x] Rank the submitted mesh's published variants with a mask and population
+  count. Return the source and borrowed command together. Keep draw state
+  validation in command construction and live slot checks at submission.
 - [x] Split retained selections from dynamic build requests after relevance.
   Resolve current ownership and frame bindings without reconstructing
   `Record.Pipelines` and `SelectedCachedCommands` for validated hits. Preserve
