@@ -48,7 +48,8 @@ current selection. Both inline and threaded replay use these rules.
 
 - `Graphics` exposes the same context for graphics and compute commands.
 - `AsyncCompute` exposes only compute operations. It uses the independent
-  compute queue when available and shares the graphics queue otherwise.
+  compute queue and requires one to be available. On a single queue,
+  dispatch compute work through `Graphics`.
 - `None` clears both active interfaces. `All` is a mask and cannot be selected.
 
 Explicit submissions pin the physical queue. On a device with independent

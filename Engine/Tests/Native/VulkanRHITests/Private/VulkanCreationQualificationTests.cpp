@@ -553,7 +553,7 @@ namespace Durin::VulkanRHI
 			std::promise<uint64> Marker;
 			auto MarkerFuture = Marker.get_future();
 			FRHICommandListImmediate::Get().EnqueueLambda([&] { Marker.set_value(VulkanCreationTimestamp()); });
-			GCommandListExecutor.Submit({}, ERHISubmitFlags::None);
+			GCommandListExecutor.Submit(ERHISubmitFlags::None);
 			const auto WaitBegin = VulkanCreationTimestamp();
 			for (auto& Record : Records)
 			{

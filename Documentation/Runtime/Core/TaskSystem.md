@@ -780,6 +780,9 @@ including an on-demand standby, is fatal. Shutdown drains accepted work and
 joins the workers before another run can start. Before shutdown the host stops and joins
 external callers that submit tasks, trigger dependencies or help execute work.
 Their calls must have returned, including any delivery following early execution.
+A dedicated RHI owner requires a running scheduler through its final join.
+`ShutdownTaskSystem()` rejects shutdown while `GRHIThread` is installed,
+including during drain, because accepted translations can schedule more tasks.
 
 Graph tasks and limiter items carry no scheduler ownership. Closing admission
 still permits dispatch of accepted work. Each executor's node count and the

@@ -1,9 +1,9 @@
 #include "VulkanRenderPass.h"
-#include "VulkanTexture.h"
 
 #include "Backend/RHICreation.h"
 
 #include "VulkanCommandBuffer.h"
+#include "VulkanContext.h"
 #include "VulkanDevice.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanFramebuffer.h"
@@ -208,14 +208,20 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanRenderPassManager::ReleaseFramebuffers() -> void
 	{
-		FrameBuffers.clear();
+		std::unique_lock Lock(FramebufferMutex);
+		Framebuffers.clear();
 	}
 
 	auto FVulkanRenderPassManager::GetOrCreateRenderPass(const FRHIRenderTargetLayout& InLayout, uint32 FallbackAttachments) -> FVulkanRenderPass*
 	{
-		std::lock_guard Lock(RenderPassMutex);
 		checkf(InLayout.IsValid(), "Cannot create a Vulkan render pass from an invalid render target layout.");
 		const FVulkanRenderPassKey Key(InLayout, FallbackAttachments);
+		{
+			std::shared_lock Lock(RenderPassMutex);
+			if (const auto It = RenderPasses.find(Key); It != RenderPasses.end())
+				return It->second.get();
+		}
+		std::unique_lock Lock(RenderPassMutex);
 		if (const auto It = RenderPasses.find(Key); It != RenderPasses.end())
 		{
 			return It->second.get();
@@ -230,21 +236,27 @@ namespace Durin::VulkanRHI
 		return It->second.get();
 	}
 
-	auto FVulkanRenderPassManager::GetOrCreateFrameBuffer(const FRHIRenderPassInfo& RPInfo, const FVulkanRenderPass& RenderPass) -> FVulkanFramebuffer*
+	auto FVulkanRenderPassManager::GetOrCreateFramebuffer(const FRHIRenderPassInfo& RPInfo, const FVulkanRenderPass& RenderPass) -> FVulkanFramebuffer*
 	{
-		for (auto& Framebuffer : FrameBuffers)
+		// Replay retains the attachments until all recording jobs have joined.
+		// Invalidation uses the same lock as publication, never the recording path.
+		auto Find = [&]() -> FVulkanFramebuffer* {
+			for (const auto& Framebuffer : Framebuffers)
+				if (Framebuffer->IsCompatibleWith(RenderPass, RPInfo)) return Framebuffer.get();
+			return nullptr;
+		};
 		{
-			if (Framebuffer->IsCompatibleWith(RenderPass, RPInfo))
-			{
-				return Framebuffer.get();
-			}
+			std::shared_lock Lock(FramebufferMutex);
+			if (auto* Existing = Find()) return Existing;
 		}
+		std::unique_lock Lock(FramebufferMutex);
+		if (auto* Existing = Find()) return Existing;
 		auto Candidate = std::make_unique<FVulkanFramebuffer>(Device, RPInfo, RenderPass);
-		FrameBuffers.push_back(std::move(Candidate));
-		return FrameBuffers.back().get();
+		Framebuffers.push_back(std::move(Candidate));
+		return Framebuffers.back().get();
 	}
 
-	auto FVulkanRenderPassManager::BeginRenderPass(FVulkanCommandListContext&, FVulkanDevice&, FVulkanCommandBuffer* CmdBuffer,
+	auto FVulkanRenderPassManager::BeginRenderPass(FVulkanCommandListContext& Context,
 		const FRHIRenderPassInfo& RPInfo, FVulkanRenderPass* RenderPass, FVulkanFramebuffer* Framebuffer, FName DebugName, vk::SubpassContents Contents) -> void
 	{
 		std::vector<vk::ClearValue> ClearValues(RenderPass->GetAttachmentCount());
@@ -265,25 +277,23 @@ namespace Durin::VulkanRHI
 			check(Clear.Binding == EClearBinding::DepthStencil);
 			ClearValues[AttachmentIndex].setDepthStencil({Clear.ClearValue.DSValue.Depth, Clear.ClearValue.DSValue.Stencil});
 		}
-		CmdBuffer->BeginRenderPass(RenderPass, Framebuffer, ClearValues, DebugName, Contents);
+		Context.GetCommandBuffer()->BeginRenderPass(RenderPass, Framebuffer, ClearValues, DebugName, Contents);
 	}
 
-	auto FVulkanRenderPassManager::EndRenderPass(FVulkanCommandBuffer* InCmdBuffer) -> void
+	auto FVulkanRenderPassManager::EndRenderPass(FVulkanCommandListContext& Context) -> void
 	{
-		InCmdBuffer->EndRenderPass();
+		Context.GetCommandBuffer()->EndRenderPass();
 	}
 
 	auto FVulkanRenderPassManager::NotifyDeletedImageView(vk::ImageView View) -> void
 	{
-		std::erase_if(FrameBuffers, [View](const auto& Framebuffer) { return Framebuffer->ContainsView(View); });
+		std::unique_lock Lock(FramebufferMutex);
+		std::erase_if(Framebuffers, [View](const auto& Framebuffer) { return Framebuffer->ContainsView(View); });
 	}
 
 	auto FVulkanRenderPassManager::NotifyDeleted_Image(vk::Image Image) -> void
 	{
-		const size_t PreviousSize = FrameBuffers.size();
-		auto ToErase = std::ranges::remove_if(FrameBuffers, [Image](const std::unique_ptr<FVulkanFramebuffer>& Framebuffer) {
-			return Framebuffer->ContainsRenderTarget(Image);
-		});
-		FrameBuffers.erase(ToErase.begin(), ToErase.end());
+		std::unique_lock Lock(FramebufferMutex);
+		std::erase_if(Framebuffers, [Image](const auto& Framebuffer) { return Framebuffer->ContainsRenderTarget(Image); });
 	}
 } // namespace Durin::VulkanRHI

@@ -25,7 +25,7 @@ namespace Durin::VulkanRHI
 		if (SyncPoint.GetState() == ERHIGPUSubmissionState::Pending)
 		{
 			Queue.GetCompletionTracker().CancelUnsubmitted(SyncPoint);
-			for (auto* CommandBuffer : CommandBuffers) CommandBuffer->Reset();
+			for (auto* CommandBuffer : CommandBuffers) CommandBuffer->Retire();
 		}
 	}
 

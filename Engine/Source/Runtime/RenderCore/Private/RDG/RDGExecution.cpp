@@ -502,6 +502,7 @@ namespace Durin
 			const FRDGPassResources Resources(*this, PassIndex);
 			const FRDGRecordingScope Scope(PassCommands, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
 			if (Pass.Type == ERDGPassType::Compute) PassCommands.SwitchPipeline(ComputePipeline(Pass));
+			else if (Pass.Type == ERDGPassType::Copy) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
 			if (Pass.bRaster) BeginRasterPass(PassCommands, PassIndex);
 			Body.Execute(PassCommands);
 			if (Pass.bRaster) PassCommands.EndRenderPass();
@@ -621,6 +622,9 @@ namespace Durin
 				}
 				~FCloseSubmission() { Close(); }
 			} CloseSubmission{CommandList, Context.bExplicitSubmissions};
+			// Prologue barriers execute before any pass callback or owned list.
+			CommandList.SwitchPipeline(Context.bAsync && Batch.Queue == ERDGQueueAssignment::AsyncCompute
+				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics);
 			FCloseRaster Raster{CommandList};
 			for (const auto& Transfer : Context.Acquires[Batch.Id.Index]) CommandList.AcquireQueueOwnership(Transfer);
 			for (const auto& Transition : Context.TransitionEnds[Batch.Id.Index]) CommandList.EndTransition(Transition);
@@ -634,6 +638,7 @@ namespace Durin
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.RecordUploadBatch");
 				FRHICommandList Uploads;
+				Uploads.SwitchPipeline(ERHIPipeline::Graphics);
 				const uint32 End = Batch.FirstPass + Batch.NumPasses;
 				for (uint32 UploadIndex = Batch.FirstPass; UploadIndex < End; ++UploadIndex)
 				{
@@ -713,7 +718,6 @@ namespace Durin
 						continue;
 					}
 					require(Body.Mode == FRDGPass::EMode::Immediate);
-					if (Pass.Type == ERDGPassType::Compute) CommandList.SwitchPipeline(ComputePipeline(Pass));
 					if (Pass.bRasterBegin)
 					{
 						BeginRasterPass(CommandList, Index);

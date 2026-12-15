@@ -1,3 +1,4 @@
+#include "NativeTaskScheduler.h"
 #include <gtest/gtest.h>
 #include "RHITransition.h"
 
@@ -18,16 +19,8 @@ namespace Durin
 
 	namespace
 	{
-		class FRHILifecycleTestEnvironment final : public testing::Environment
-		{
-			auto SetUp() -> void override
-			{
-				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-				GIsGameThreadIdInitialized = true;
-			}
-		};
 		[[maybe_unused]] auto* LifecycleTestEnvironment =
-			testing::AddGlobalTestEnvironment(new FRHILifecycleTestEnvironment);
+			testing::AddGlobalTestEnvironment(new Durin::Testing::FTaskSchedulerEnvironment);
 
 		class FBlockedRenderer final : public FRunnable
 		{

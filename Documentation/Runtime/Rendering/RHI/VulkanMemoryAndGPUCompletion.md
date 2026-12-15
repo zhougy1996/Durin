@@ -21,7 +21,7 @@ never submit one another directly. Each payload owns a logical producer, recorde
 storage and timing-query references. Logical signals bind to that producer
 even when several contexts interleave on one queue. Payloads retain every coalesced logical object;
 callers keep their original references without resolving another handle.
-Discarding an unsubmitted payload cancels its sync point and resets its command buffers; ambiguous native
+Discarding an unsubmitted payload cancels its sync point and returns its command buffers for reuse; ambiguous native
 submission failure transfers ownership to quarantine instead of this path.
 
 The coordinator owns sealed, pending payloads between submission scopes.
@@ -308,9 +308,25 @@ or retain the next batch's unrelated allocation lease. Device teardown destroys
 both the pool and its context caches.
 Command-context descriptor snapshots remain bounded
 and frame-local as binding caches, but clearing a snapshot never authorizes an
-in-flight native pool reset. Command buffers and submission fences return to
-their pools directly from completion-tracker retirement, not from a frame-age
-path.
+in-flight native pool reset.
+
+Render passes and framebuffers use separate device-wide caches. Concurrent
+recorders share read access. On a miss the recorder takes the exclusive lock
+and checks again before creating a native object. Image and view invalidation
+and teardown take the framebuffer write lock. Recording releases cache locks
+before encoding commands. The recording context routes both pass boundaries
+through `FVulkanRenderPassManager`. Its `BeginRenderPass` and `EndRenderPass`
+use the command buffer of that context. Replay leases retain the attachments across the
+worker join, and native deletion follows the queue retirement prerequisites.
+
+Each physical queue owns command pools segregated by command-buffer level.
+A recording context borrows a pool exclusively on first use and returns the
+lease when the context closes. The pool can serve a new context while older
+buffers remain in flight. Completion or discard publishes retired buffers
+to a synchronized free list without calling Vulkan on that pool. The next
+borrower resets a retired buffer before beginning a new recording. A
+secondary remains retained by its parent payload until completion or
+discard. Submission fences return to their pool at completion.
 
 Live descriptor snapshot and retained-value occupancy belong to the command
 context and change in the same operation that commits insertion, eviction,

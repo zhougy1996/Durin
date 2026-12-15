@@ -266,17 +266,10 @@ namespace Durin
 		// Pipeline compilation may return null; OOM, device faults and unexpected exceptions are terminal.
 		RHI_API virtual auto RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>;
 		virtual auto RHIGetDefaultContext() -> IRHICommandContext* = 0;
-		struct FRHIGetCommandContextArgs
+		// Independent translation owns its encoders. Serial replay uses the device contexts.
+		virtual auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> std::unique_ptr<IRHICommandContext>
 		{
-			ERHIPipeline Pipeline;
-			bool bIndependent = false;
-			// Independent copies have no passes. Consume on the replay owner before dispatch.
-			std::span<const FRHIRenderPassInfo* const> Passes{};
-		};
-		// A single-encoder backend can decline a serial job and replay on the owner.
-		virtual auto RHIGetCommandContext(FRHIGetCommandContextArgs Args) noexcept -> std::unique_ptr<IRHICommandContext>
-		{
-			require(!Args.bIndependent);
+			require(false);
 			return {};
 		}
 
@@ -308,7 +301,8 @@ namespace Durin
 		// Recording-thread query. Only inspect immutable resource identity here.
 		virtual auto RHIPrepareParallelUniforms(std::span<const FRHIShaderParameterResource>) -> void {}
 		virtual auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource>) const -> bool { return true; }
-		// Acquire on the parent thread. Finalize on the job, transferring native work to the ordered result.
+		// The job acquires its child context on first replay and finalizes it once.
+		// The parent keeps the parallel pass alive until all children have joined.
 		virtual auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) noexcept
 			-> std::unique_ptr<IRHICommandContext> { return {}; }
 		virtual auto RHIGetViewportBackBuffer(FRHIViewport* InViewportRHI) -> TRefCountPtr<FRHITexture> = 0;

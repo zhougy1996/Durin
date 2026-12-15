@@ -25,13 +25,7 @@ namespace Durin
 		Draining,
 	};
 
-	struct FRHIThreadCommand
-	{
-		Tasks::FTask Recording;
-		std::function<void()> Execute;
-	};
-
-	struct FRHIThreadWork : FRHIThreadCommand
+	struct FRHIThreadWork
 	{
 		FRHIThreadWork() = default;
 		FRHIThreadWork(FRHIThreadWork&&) noexcept = default;
@@ -40,8 +34,10 @@ namespace Durin
 		auto operator=(const FRHIThreadWork&) -> FRHIThreadWork& = delete;
 
 		// Exceptions escaping work are fatal; the queue does not translate them.
-		// Prefix commands and the final Execute share one admission and completion serial.
-		std::vector<FRHIThreadCommand> Prefixes;
+		// Translate returns the prerequisite for its next step, or an empty task
+		// when Execute can run. All steps share one admission and completion serial.
+		std::function<Tasks::FTask()> Translate;
+		std::function<void()> Execute;
 		uint32 BatchCount = 0;
 		uint64 PayloadBytes = 0;
 	};
@@ -69,6 +65,7 @@ namespace Durin
 		FRHIThread(const FRHIThread&) = delete;
 		auto operator=(const FRHIThread&) -> FRHIThread& = delete;
 
+		// The Core task scheduler must run from Start through Stop.
 		RHI_API auto Start() -> bool;
 		// Finish named RHI tasks before closing admission. Accepted replay entries retire on the RHI thread.
 		RHI_API auto BeginDrain() -> void;

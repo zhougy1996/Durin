@@ -39,9 +39,7 @@ namespace Durin::VulkanRHI
 
 		auto End() -> void;
 
-		auto Reset() -> void;
-
-		auto RetireSecondary() -> void;
+		auto Retire() -> void;
 		auto SetSubmitted() -> void;
 
 		auto BeginRenderPass(FVulkanRenderPass* InRenderPass, FVulkanFramebuffer* InFramebuffer, std::span<const vk::ClearValue> InClearValues, FName DebugName, vk::SubpassContents Contents) -> void;
@@ -70,6 +68,7 @@ namespace Durin::VulkanRHI
 
 	private:
 		auto CheckRecordingThread() const -> void;
+		auto Reset() -> void;
 		auto AllocMemory() -> void;
 
 		auto FreeMemory() -> void;
@@ -77,6 +76,7 @@ namespace Durin::VulkanRHI
 		FVulkanDevice& Device;
 
 		FVulkanCommandBufferPool* Pool;
+		FVulkanCommandBuffer* NextFree = nullptr;
 
 		EState State = EState::NotAllocated;
 		bool bIndependentPrimary = false;
@@ -117,25 +117,19 @@ namespace Durin::VulkanRHI
 
 		auto Create() -> FVulkanCommandBuffer*;
 
-		auto FreeUnusedCommandBuffers() -> void;
-
-		// Only the queue owner acquires pools. A translating worker may release one.
-		auto Release() -> void
-		{
-			const bool bWasLeased = Leased.exchange(false, std::memory_order_release);
-			require(bWasLeased);
-		}
-
 	private:
 		friend class FVulkanQueue;
-		std::atomic<bool> Leased{false};
+		friend class FVulkanCommandBuffer;
+		FVulkanCommandBufferPool* NextFreePool = nullptr;
+		bool bLeased = false;
 		vk::CommandBufferLevel Level;
 		vk::CommandPool Handle;
 
 		FVulkanDevice& Device;
 
-		std::vector<FVulkanCommandBuffer*> CmdBuffers;
-
-		std::vector<FVulkanCommandBuffer*> FreeCmdBuffers;
+		std::vector<std::unique_ptr<FVulkanCommandBuffer>> CmdBuffers;
+		// Completion may return a buffer while a new context records on this pool.
+		std::mutex FreeMutex;
+		FVulkanCommandBuffer* FreeHead = nullptr;
 	};
 }

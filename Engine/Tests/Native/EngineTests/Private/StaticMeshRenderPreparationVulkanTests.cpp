@@ -1,3 +1,4 @@
+#include "NativeTaskScheduler.h"
 #include "NativeRHITestTiming.h"
 #include "../../MaterialTestCompilation.h"
 #include "PreDisplayReadbackTestSupport.h"
@@ -5726,6 +5727,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, RepeatedVulkanInitializationPreser
 {
 	using namespace Durin;
 	FModuleManager::Get().LoadModule("RenderCore");
+	Durin::Testing::FScopedTestTaskScheduler Scheduler;
 	std::optional<bool> ValidationActive;
 	for (uint32 Cycle = 0; Cycle < 8; ++Cycle)
 	{

@@ -434,7 +434,7 @@ TEST(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRa
 		});
 	Graph.MarkPassRoot(Consumer);
 	Graph.Execute(Executor.GetImmediateCommandList());
-	Executor.Submit({}, ERHISubmitFlags::None);
+	Executor.Submit(ERHISubmitFlags::None);
 	ASSERT_EQ(Context.ShaderResources.size(), 1u);
 	const auto& Bound = Context.ShaderResources.front();
 	EXPECT_EQ(Bound.BindingIndex, 19u);
@@ -492,7 +492,7 @@ TEST(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV)
 		});
 	Graph.MarkPassRoot(Consumer);
 	Graph.Execute(Executor.GetImmediateCommandList());
-	Executor.Submit({}, ERHISubmitFlags::None);
+	Executor.Submit(ERHISubmitFlags::None);
 	ASSERT_EQ(Context.ShaderResources.size(), 1u);
 	const auto& Bound = Context.ShaderResources.front();
 	EXPECT_EQ(Bound.BindingIndex, 19u);

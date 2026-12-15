@@ -1,6 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
-#include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
 #include <gtest/gtest.h>
 #include "VulkanTestSupport.h"
@@ -46,9 +45,6 @@ namespace Durin::VulkanRHI
 				~FPolicyScope() { _putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Previous.c_str()); }
 			} PolicyScope;
 			_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
-			const bool bStartScheduler = bRHITransfer && !IsTaskSchedulerRunning();
-			if (bStartScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-			struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{bStartScheduler};
 			FScopedVulkanTestDevice Scope;
 			ASSERT_TRUE(Scope.Initialize(bThreaded ? "threaded" : "inline"));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -775,7 +771,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanCompletionIntegrationTests, FiniteListsOwnPrimaryContextsInsideAQueueSubmission)
+	TEST(FVulkanCompletionIntegrationTests, SerialListsKeepDefaultContextInsideAQueueSubmission)
 	{
 		FScopedVulkanTestDevice Scope;
 		ASSERT_TRUE(Scope.Initialize("threaded"));
@@ -791,7 +787,7 @@ namespace Durin::VulkanRHI
 				List.SwitchPipeline(ERHIPipeline::Graphics);
 				List.BeginDiagnosticRegion("FinitePrimary");
 				List.EnqueueLambda([&] {
-					EXPECT_NE(GDynamicRHI->RHIGetDefaultContext(), ImmediateContext);
+					EXPECT_EQ(GDynamicRHI->RHIGetDefaultContext(), ImmediateContext);
 				});
 				List.EndDiagnosticRegion();
 				List.FinishRecording();

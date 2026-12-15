@@ -1,5 +1,4 @@
 #include "NativeRHIExecutionTestSupport.h"
-#include "Tasks/TaskScheduler.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanPipelinePrecacheTestSupport.h"
 #include "VulkanTestSupport.h"
@@ -69,8 +68,6 @@ namespace Durin::VulkanRHI
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FCoreGuard { ~FCoreGuard() { ShutdownTaskScheduler(); } } CoreGuard;
 		FShaderCompileOptions Options;
 		Options.EntryPoints = {"VertexMain", "FragmentMain", "ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute};
@@ -268,14 +265,6 @@ namespace Durin::VulkanRHI
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FCoreGuard
-		{
-			~FCoreGuard()
-			{
-				ShutdownTaskScheduler();
-			}
-		} CoreGuard;
 		FShaderCompileOptions Options;
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};

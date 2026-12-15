@@ -81,7 +81,7 @@ namespace Durin::Testing
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Visibility", 4, 4, EBufferUsageFlags::SourceCopy));
 		FGPUCullingVisibilityQueryTestAccess::Enqueue(Query, Executor.GetImmediateCommandList(), Buffer);
 		if (bCancel) FGPUCullingVisibilityQueryTestAccess::Cancel(Query);
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		require(Context.Pending);
 		if (bFail) Context.Pending->Fail(); else Context.Pending->Complete(std::move(Payload));
 	}

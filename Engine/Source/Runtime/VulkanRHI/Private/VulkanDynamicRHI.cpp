@@ -284,8 +284,8 @@ namespace Durin::VulkanRHI
 			Device->GetGlobalDescriptorPool().PrepareForUse();
 		}
 		Device->GetImmediateContext()->RHIBeginFrame(Args);
-		if (auto* Compute = Device->GetQueueContext(Device->GetComputeQueue()->GetId()); Compute && Compute != Device->GetImmediateContext())
-			Compute->RHIBeginFrame(Args);
+		if (auto* Compute = Device->GetComputeQueue())
+			Device->GetQueueContext(Compute->GetId())->RHIBeginFrame(Args);
 	}
 
 	auto FVulkanDynamicRHI::RHICreateGPUTimingQuery() noexcept -> TRefCountPtr<FRHIGPUTimingQuery>

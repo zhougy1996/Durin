@@ -144,6 +144,7 @@ namespace Durin::VulkanRHI
 		auto& Device = *GetTestDevice(RHI);
 		auto& Graphics = *Device.GetImmediateContext();
 		auto& SourceQueue = *Device.GetGraphicsQueue();
+		require(Device.GetComputeQueue());
 		auto& DestinationQueue = *Device.GetComputeQueue();
 		require(&SourceQueue != &DestinationQueue);
 		TRefCountPtr<FVulkanBuffer> Shared = new FVulkanBuffer(Device,
@@ -213,6 +214,7 @@ namespace Durin::VulkanRHI
 		const std::function<void(const std::function<void()>&)>& Test) -> void
 	{
 		auto& Device = *GetTestDevice();
+		require(Device.GetComputeQueue());
 		auto& Compute = *Device.GetComputeQueue();
 		require(&Compute != Device.GetGraphicsQueue() && Device.SupportsTimelineSemaphores());
 		vk::Semaphore Gate;
@@ -266,6 +268,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		auto& Device = *GetTestDevice();
+		require(Device.GetComputeQueue());
 		auto& Compute = *Device.GetComputeQueue();
 		auto& Graphics = *Device.GetGraphicsQueue();
 		require(&Compute != &Graphics && Device.SupportsTimelineSemaphores());
@@ -666,7 +669,7 @@ namespace Durin::VulkanRHI
 		auto& RHI = FVulkanDynamicRHI::Get();
 		auto& Device = *GetTestDevice(RHI);
 		auto& Coordinator = Device.GetSubmissionCoordinator();
-		require(Device.GetGraphicsQueue() != Device.GetComputeQueue());
+		require(Device.GetComputeQueue());
 		auto& Producer = *Device.GetQueueContext(Device.GetComputeQueue()->GetId());
 		auto& Consumer = *Device.GetImmediateContext();
 		const auto Dependency = GetRecordingSyncPoint(Producer);

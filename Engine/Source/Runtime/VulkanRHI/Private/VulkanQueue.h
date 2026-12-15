@@ -26,6 +26,7 @@ namespace Durin::VulkanRHI
 		~FVulkanQueue();
 
 		auto AcquireCommandBufferPool(vk::CommandBufferLevel Level) -> FVulkanCommandBufferPool&;
+		auto ReleaseCommandBufferPool(FVulkanCommandBufferPool& Pool) -> void;
 
 		auto SubmitPayloads(std::vector<FVulkanPayload*>& Payloads)
 			-> FVulkanCompletionToken;
@@ -41,6 +42,14 @@ namespace Durin::VulkanRHI
 		auto GetTimelineSemaphore() const -> vk::Semaphore { return TimelineSemaphore; }
 
 	private:
+		auto FreePools(vk::CommandBufferLevel Level) -> FVulkanCommandBufferPool*&
+		{
+			return Level == vk::CommandBufferLevel::ePrimary ? FreePrimary : FreeSecondary;
+		}
+
+		std::mutex CommandPoolMutex;
+		FVulkanCommandBufferPool* FreePrimary = nullptr;
+		FVulkanCommandBufferPool* FreeSecondary = nullptr;
 		std::vector<std::unique_ptr<FVulkanCommandBufferPool>> CommandPools;
 		vk::Queue Queue;
 

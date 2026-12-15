@@ -49,6 +49,9 @@ namespace Durin
 		{
 			requiref(Pipeline == ERHIPipeline::None || Required == ERHIPipeline::None || Required == Pipeline,
 				"Pipeline must match the active GPU submission queue.");
+			requiref(Pipeline != ERHIPipeline::AsyncCompute ||
+				(GDynamicRHI && GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue()),
+				"AsyncCompute requires an independent compute queue.");
 		}
 
 		[[noreturn]] auto FatalPayloadSizeOverflow() -> void
@@ -197,192 +200,150 @@ namespace Durin
 	{
 		std::vector<TRefCountPtr<FRHIResource>> Resources;
 		std::vector<std::shared_ptr<const void>> Owners;
+		std::vector<IRHIComputeContext*> Attached;
+
+		auto Detach() -> void
+		{
+			for (auto* Context : Attached) Context->RHISetReplayStorageOwner({});
+			Attached.clear();
+		}
 	};
 
-	class FRHICommandReplayContext
+	template<typename T>
+	auto FRHICommandListBase::Retain(TRefCountPtr<T>& Reference) -> T*
 	{
-	public:
-		explicit FRHICommandReplayContext(IRHICommandContext* InGraphicsContext = nullptr,
-			ERHIPipeline InRequiredPipeline = ERHIPipeline::None, FDynamicRHI::FRHIFinalizeContextsArgs* InPipelineStates = nullptr)
-			: GraphicsContextOverride(InGraphicsContext), RequiredPipeline(InRequiredPipeline), PipelineStates(InPipelineStates)
+		auto* Resource = Reference.GetReference();
+		if (Resource && StorageOwner) StorageOwner->Resources.emplace_back(std::move(Reference));
+		return Resource;
+	}
+
+	template<typename T>
+	auto FRHICommandListBase::Retain(const std::shared_ptr<T>& Owner) -> void
+	{
+		if (Owner && StorageOwner) StorageOwner->Owners.emplace_back(Owner);
+	}
+
+	auto FRHICommandListBase::RetainBindings(FRHIShader* Shader, std::span<const FRHIShaderParameterResource> Parameters) -> void
+	{
+		if (!StorageOwner) return;
+		if (Shader) StorageOwner->Resources.emplace_back(Shader);
+		for (const auto& Parameter : Parameters)
+			if (Parameter.Resource) StorageOwner->Resources.emplace_back(Parameter.Resource);
+	}
+
+	auto FRHICommandListBase::SelectQueue(FRHIQueueId Queue) -> IRHICommandContext&
+	{
+		require(!bParallelTranslate);
+		auto* Target = GetQueueContext().RHIGetQueueContext(Queue);
+		require(Target);
+		AttachStorage(*Target);
+		return *Target;
+	}
+
+	auto FRHICommandListBase::ExecuteBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc, ERHIPipeline Pipeline, ERHIPipeline Required) -> void
+	{
+		require(!SubmissionContext && RequiredPipeline == ERHIPipeline::None);
+		RequiredPipeline = Required;
+		SubmissionContext = &SelectQueue(Desc.Queue);
+		SubmissionContext->RHIBeginGPUSubmission(Desc);
+		ActivatePipelines(Pipeline);
+	}
+
+	auto FRHICommandListBase::ExecuteEndGPUSubmission(const FRHIGPUSyncPointRef& Signal, ERHIPipeline Pipeline) -> void
+	{
+		require(SubmissionContext);
+		SubmissionContext->RHIEndGPUSubmission(Signal);
+		SubmissionContext = nullptr;
+		RequiredPipeline = ERHIPipeline::None;
+		ActivatePipelines(Pipeline);
+	}
+
+	auto FRHICommandListBase::ActivatePipelines(ERHIPipeline Pipeline) -> void
+	{
+		// A separately recorded list only learns its parent submission at replay.
+		ValidatePipeline(Pipeline, RequiredPipeline);
+		ActivePipeline = Pipeline;
+		GraphicsContext = nullptr;
+		ComputeContext = nullptr;
+		if (AsyncContext && !SubmissionContext && RequiredPipeline == ERHIPipeline::None && Pipeline != ERHIPipeline::AsyncCompute)
+			AsyncContext->RHIGetQueueContext(GDynamicRHI->RHIGetQueueCapabilities().Graphics);
+		AsyncContext = nullptr;
+		if (Pipeline == ERHIPipeline::None) return;
+
+		auto* Context = SubmissionContext;
+		if (!Context && bParallelTranslate) Context = &AcquireContext(Pipeline);
+		if (Pipeline == ERHIPipeline::Graphics)
 		{
+			if (!Context) Context = &GetSubmissionContext();
+			GraphicsContext = Context;
 		}
-
-		template<typename T>
-		auto Retain(TRefCountPtr<T>& Reference) -> T*
+		else
 		{
-			auto* Resource = Reference.GetReference();
-			if (Resource && StorageOwner) StorageOwner->Resources.emplace_back(std::move(Reference));
-			return Resource;
+			if (!Context) Context = &SelectQueue(GDynamicRHI->RHIGetQueueCapabilities().Compute);
+			AsyncContext = Context;
 		}
+		AttachStorage(*Context);
+		ComputeContext = Context;
+	}
 
-		template<typename T>
-		auto Retain(const std::shared_ptr<T>& Owner) -> void
+	auto FRHICommandListBase::GetContext() const -> IRHICommandContext&
+	{
+		checkf(GraphicsContext, "No active graphics context. Check SwitchPipeline().");
+		return *GraphicsContext;
+	}
+
+	auto FRHICommandListBase::GetComputeContext() const -> IRHIComputeContext&
+	{
+		checkf(ComputeContext, "No active compute context. Check SwitchPipeline().");
+		return *ComputeContext;
+	}
+
+	// Queue-scoped operations can run outside pipeline activation.
+	auto FRHICommandListBase::GetQueueContext() -> IRHICommandContext&
+	{
+		if (AsyncContext) return *AsyncContext;
+		if (GraphicsContext) return *GraphicsContext;
+		return GetSubmissionContext();
+	}
+
+	auto FRHICommandListBase::GetSubmissionContext() -> IRHICommandContext&
+	{
+		if (SubmissionContext) return *SubmissionContext;
+		if (bParallelTranslate)
+			return AcquireContext(RequiredPipeline == ERHIPipeline::None ? ERHIPipeline::Graphics : RequiredPipeline);
+		check(GraphicsContextOverride || GDynamicRHI);
+		auto* Context = GraphicsContextOverride ? GraphicsContextOverride : GDynamicRHI->RHIGetDefaultContext();
+		check(Context);
+		AttachStorage(*Context);
+		return *Context;
+	}
+
+	auto FRHICommandListBase::AcquireContext(ERHIPipeline Pipeline) -> IRHICommandContext&
+	{
+		auto& Slot = Contexts.Get(Pipeline);
+		if (!Slot)
 		{
-			if (Owner && StorageOwner) StorageOwner->Owners.emplace_back(Owner);
+			Slot = ChildPass ? GDynamicRHI->RHIGetParallelCommandContext(*ChildPass)
+				: GDynamicRHI->RHIGetCommandContext(Pipeline);
+			require(Slot);
 		}
+		AttachStorage(*Slot);
+		return *Slot;
+	}
 
-		auto RetainBindings(FRHIShader* Shader, std::span<const FRHIShaderParameterResource> Parameters) -> void
+	auto FRHICommandListBase::AttachStorage(IRHIComputeContext& Context) -> void
+	{
+		if (StorageOwner && !std::ranges::contains(StorageOwner->Attached, &Context))
 		{
-			if (!StorageOwner) return;
-			if (Shader) StorageOwner->Resources.emplace_back(Shader);
-			for (const auto& Parameter : Parameters)
-				if (Parameter.Resource) StorageOwner->Resources.emplace_back(Parameter.Resource);
+			StorageOwner->Attached.push_back(&Context);
+			Context.RHISetReplayStorageOwner(StorageOwner);
 		}
-
-		auto SetStorageOwner(std::shared_ptr<FRHIReplayResources> Owner) -> void
-		{
-			for (auto* Context : StorageContexts) Context->RHISetReplayStorageOwner({});
-			StorageContexts.clear();
-			StorageOwner = std::move(Owner);
-			if (!StorageOwner) return;
-			// A range can resume on another queue and return to the default
-			// context without activating a pipeline (for example via None).
-			AttachStorage(GetDefaultContext("Replay storage"));
-			if (SubmissionContext) AttachStorage(*SubmissionContext);
-			if (AsyncContext) AttachStorage(*AsyncContext);
-		}
-
-		auto SelectQueue(FRHIQueueId Queue) -> IRHICommandContext&
-		{
-			// Even a cached encoder must observe the backend's ordered queue handoff.
-			auto* Target = GetOperationContext("SelectQueue").RHIGetQueueContext(Queue);
-			require(Target);
-			if (PipelineStates && GDynamicRHI)
-			{
-				const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
-				if (Queues.HasIndependentComputeQueue())
-				{
-					require(Queue == Queues.Graphics || Queue == Queues.Compute);
-					const auto Pipeline = Queue == Queues.Compute ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
-					auto& Context = PipelineStates->Get(Pipeline);
-					if (!Context) Context = GDynamicRHI->RHIGetCommandContext({Pipeline});
-					require(Context);
-					Target = Context.get();
-				}
-			}
-			AttachStorage(*Target);
-			return *Target;
-		}
-
-		auto GetRequiredPipeline() const -> ERHIPipeline { return RequiredPipeline; }
-
-		auto BeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc, ERHIPipeline Pipeline, ERHIPipeline Required) -> void
-		{
-			require(!SubmissionContext && RequiredPipeline == ERHIPipeline::None);
-			RequiredPipeline = Required;
-			SubmissionContext = &SelectQueue(Desc.Queue);
-			SubmissionContext->RHIBeginGPUSubmission(Desc);
-			SwitchPipeline(Pipeline);
-		}
-
-		auto EndGPUSubmission(const FRHIGPUSyncPointRef& Signal, ERHIPipeline Pipeline) -> void
-		{
-			require(SubmissionContext);
-			SubmissionContext->RHIEndGPUSubmission(Signal);
-			SubmissionContext = nullptr;
-			RequiredPipeline = ERHIPipeline::None;
-			SwitchPipeline(Pipeline);
-		}
-
-		auto SwitchPipeline(ERHIPipeline Pipeline) -> void
-		{
-			// A separately recorded list only learns its parent submission at replay.
-			ValidatePipeline(Pipeline, RequiredPipeline);
-			GraphicsContext = nullptr;
-			ComputeContext = nullptr;
-			if (AsyncContext)
-			{
-				// Leave a standalone compute queue through the backend's ordered handoff.
-				if (!SubmissionContext && Pipeline != ERHIPipeline::AsyncCompute)
-					SelectQueue(GDynamicRHI->RHIGetQueueCapabilities().Graphics);
-				AsyncContext = nullptr;
-			}
-			if (Pipeline == ERHIPipeline::None) return;
-
-			auto* Context = &GetOwnerContext("SwitchPipeline");
-			if (Pipeline == ERHIPipeline::Graphics)
-			{
-				GraphicsContext = Context;
-			}
-			else if (!SubmissionContext && RequiredPipeline == ERHIPipeline::None && GDynamicRHI)
-			{
-				const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
-				if (Queues.HasIndependentComputeQueue())
-				{
-					AsyncContext = &SelectQueue(Queues.Compute);
-					Context = AsyncContext;
-				}
-			}
-			AttachStorage(*Context);
-			ComputeContext = Context;
-		}
-
-		auto GetGraphicsContext(const char* CommandName) const -> IRHICommandContext&
-		{
-			checkf(GraphicsContext, "%s replay requires an active graphics pipeline.", CommandName);
-			return *GraphicsContext;
-		}
-
-		auto GetComputeContext(const char* CommandName) const -> IRHIComputeContext&
-		{
-			checkf(ComputeContext, "%s replay requires an active pipeline.", CommandName);
-			return *ComputeContext;
-		}
-
-		auto GetOperationContext(const char* OperationName) const -> IRHICommandContext&
-		{
-			return AsyncContext ? *AsyncContext : GetOwnerContext(OperationName);
-		}
-
-		auto GetOwnerContext(const char* OperationName) const -> IRHICommandContext&
-		{
-			return SubmissionContext ? *SubmissionContext : GetDefaultContext(OperationName);
-		}
-
-		auto GetDefaultContext(const char* OperationName) const -> IRHICommandContext&
-		{
-			IRHICommandContext* Context = GraphicsContextOverride;
-			if (!Context)
-			{
-				checkf(GDynamicRHI,
-					"%s requires an initialized dynamic RHI.", OperationName);
-				Context = GDynamicRHI->RHIGetDefaultContext();
-			}
-			checkf(Context, "%s could not resolve an RHI context.", OperationName);
-			return *Context;
-		}
-
-
-		auto HasGraphicsContextOverride() const -> bool
-		{
-			return GraphicsContextOverride != nullptr;
-		}
-
-	private:
-		auto AttachStorage(IRHIComputeContext& Context) -> void
-		{
-			if (StorageOwner && !std::ranges::contains(StorageContexts, &Context))
-			{
-				StorageContexts.push_back(&Context);
-				Context.RHISetReplayStorageOwner(StorageOwner);
-			}
-		}
-		std::shared_ptr<FRHIReplayResources> StorageOwner;
-		std::vector<IRHIComputeContext*> StorageContexts;
-		IRHICommandContext* SubmissionContext = nullptr;
-		IRHICommandContext* GraphicsContextOverride = nullptr;
-		ERHIPipeline RequiredPipeline;
-		FDynamicRHI::FRHIFinalizeContextsArgs* PipelineStates;
-		IRHICommandContext* AsyncContext = nullptr;
-		IRHICommandContext* GraphicsContext = nullptr;
-		IRHIComputeContext* ComputeContext = nullptr;
-	};
+	}
 
 	struct FReplayStorageScope
 	{
-		FRHICommandReplayContext* Context = nullptr;
-		~FReplayStorageScope() { if (Context) Context->SetStorageOwner({}); }
+		std::shared_ptr<FRHIReplayResources> Resources;
+		~FReplayStorageScope() { if (Resources) Resources->Detach(); }
 	};
 
 	struct FRHIChildRecordingCounts
@@ -391,8 +352,24 @@ namespace Durin
 		std::once_flag PublishOnce;
 		std::atomic<bool> Published = false;
 		FCounts Counts;
-		FRHICommandList::FParallelPassTranslation* Translation = nullptr;
+		std::vector<FRHISubCommandList*> Children;
+		std::vector<Tasks::FTask> Recordings;
+		Tasks::FTask Gate;
+		bool bIndependent = true;
 		auto Get() -> const FCounts&;
+	};
+
+	// The prefix owns the pass until the continuation consumes its ordered results.
+	struct FRHIAttachedPass
+	{
+		FRHIParallelRenderPassRef Info;
+		std::unique_ptr<FRHIParallelRenderPassState> Native;
+		std::vector<std::unique_ptr<IRHIPlatformRenderPassChild>> Results;
+		std::shared_ptr<FRHIChildRecordingCounts> Late;
+		size_t ChildCount = 0;
+		uint64 Draws = 0;
+		bool bIndependent = false;
+		std::chrono::steady_clock::time_point Start;
 	};
 
 	class FRHICommandStorage
@@ -453,12 +430,20 @@ namespace Durin
 			return Total;
 		}
 		FRHICommandStorage() = default;
-		auto CountChildCommands(size_t Count) -> void { CommandCount = CheckedAddPayloadBytes(CommandCount, Count); }
+		// Only the last segment owns the flat sequence. Chain budgets use local counts.
+		std::vector<std::unique_ptr<FRHICommandList>> AttachedCmdLists;
+		FRHICommandList* Previous = nullptr;
+		std::unique_ptr<FRHIAttachedPass> ParallelPassBegin;
+		size_t AttachedCommands = 0;
+		size_t AttachedBytes = 0;
+		auto GetTotalCommands() const -> size_t { return CheckedAddPayloadBytes(AttachedCommands, CommandCount); }
 		FRHICommandStorage(const FRHICommandStorage&) = delete;
 		auto operator=(const FRHICommandStorage&) -> FRHICommandStorage& = delete;
 
 		~FRHICommandStorage()
 		{
+			// A discarded parent still owns recorders until they publish.
+			for (const auto& Entry : LateCounts) Entry->Get();
 			// Only discarded lists and interrupted replays still have live commands.
 			while (Head)
 			{
@@ -498,17 +483,7 @@ namespace Durin
 			PayloadBytes = CheckedAddPayloadBytes(PayloadBytes, CheckedAddPayloadBytes(PayloadSize, OwnedPayloadBytes));
 		}
 
-		auto Replay(FRHICommandReplayContext& ReplayContext) -> void
-		{
-			// If execution throws, Head still owns the failed command and the unexecuted suffix.
-			while (Head)
-			{
-				auto* Next = Head->Next;
-				Head->ExecuteAndDestruct(ReplayContext);
-				Head = Next;
-			}
-			Tail = nullptr;
-		}
+		friend class FRHICommandListBase;
 
 		auto GetCommandCount() const -> size_t
 		{
@@ -517,7 +492,7 @@ namespace Durin
 
 		auto GetPayloadBytes() const -> size_t
 		{
-			return CheckedAddPayloadBytes(CheckedAddPayloadBytes(PayloadBytes,
+			return CheckedAddPayloadBytes(CheckedAddPayloadBytes(CheckedAddPayloadBytes(AttachedBytes, PayloadBytes),
 				LogicalUniforms.capacity() * sizeof(FRHIShaderParameterResource)),
 				DispatchPrerequisites.capacity() * sizeof(Tasks::FTask));
 		}
@@ -619,7 +594,19 @@ namespace Durin
 		size_t PayloadBytes = 0;
 	};
 
-	namespace
+	auto FRHICommandListBase::Execute() -> void
+	{
+		// Keep the failed node and the unexecuted suffix owned if execution throws.
+		while (Storage->Head)
+		{
+			auto* Next = Storage->Head->Next;
+			Storage->Head->ExecuteAndDestruct(*this);
+			Storage->Head = Next;
+		}
+		Storage->Tail = nullptr;
+	}
+
+	struct FRHICommandListBase::FCommands
 	{
 		// Begin/end command nodes and the recorder share this lease. An early
 		// payload retirement cannot cancel an end marker still waiting for replay.
@@ -637,8 +624,8 @@ namespace Durin
 			FRHIGPUSubmissionDesc Desc;
 			ERHIPipeline Pipeline;
 			std::shared_ptr<FGPUSubmissionRecordingLease> Lease;
-			auto Execute(FRHICommandReplayContext& Context) -> void
-			{ Context.BeginGPUSubmission(Desc, Pipeline, Lease->RequiredPipeline); }
+			auto Execute(FRHICommandListBase& Context) -> void
+			{ Context.ExecuteBeginGPUSubmission(Desc, Pipeline, Lease->RequiredPipeline); }
 			auto GetOwnedPayloadBytes() const -> size_t
 			{ return Desc.Waits.capacity() * sizeof(FRHIGPUSyncPointRef); }
 		};
@@ -646,20 +633,20 @@ namespace Durin
 		{
 			ERHIPipeline Pipeline;
 			std::shared_ptr<FGPUSubmissionRecordingLease> Lease;
-			auto Execute(FRHICommandReplayContext& Context) -> void
-			{ Context.EndGPUSubmission(Lease->Signal, Pipeline); }
+			auto Execute(FRHICommandListBase& Context) -> void
+			{ Context.ExecuteEndGPUSubmission(Lease->Signal, Pipeline); }
 		};
 
 		struct FQueueOwnershipCommand
 		{
 			std::shared_ptr<FRHIQueueTransfer> Transfer;
 			bool bRelease;
-			auto Execute(FRHICommandReplayContext& Context) -> void
+			auto Execute(FRHICommandListBase& Context) -> void
 			{
 				Context.Retain(Transfer);
 				auto& RHIContext = GDynamicRHI && GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue()
 					? Context.SelectQueue(bRelease ? Transfer->GetSourceQueue() : Transfer->GetDestinationQueue())
-					: Context.GetOperationContext("QueueOwnership");
+					: Context.GetQueueContext();
 				if (bRelease) RHIContext.RHIReleaseQueueOwnership(Transfer);
 				else RHIContext.RHIAcquireQueueOwnership(Transfer);
 			}
@@ -672,9 +659,9 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.SwitchPipeline(Pipeline);
+				ExecutingList.ActivatePipelines(Pipeline);
 			}
 
 			ERHIPipeline Pipeline;
@@ -683,12 +670,21 @@ namespace Durin
 		struct FBeginRenderPassCommand
 		{
 			FRHIParallelRenderPassRef Pass;
-			auto Execute(FRHICommandReplayContext& Context) -> void
+			auto Execute(FRHICommandListBase& Context) -> void
 			{
 				Context.Retain(Pass);
-				Context.GetGraphicsContext("BeginRenderPass").RHIBeginRenderPass(Pass->Info, Pass->Name);
+				Context.GetContext().RHIBeginRenderPass(Pass->Info, Pass->Name);
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return sizeof(FRHIParallelRenderPassInfo); }
+		};
+		struct FBeginParallelRenderPassCommand
+		{
+			auto Execute(FRHICommandListBase& List) -> void;
+			auto GetOwnedPayloadBytes() const -> size_t { return sizeof(FRHIAttachedPass) + sizeof(FRHIParallelRenderPassInfo); }
+		};
+		struct FEndParallelRenderPassCommand
+		{
+			auto Execute(FRHICommandListBase& List) -> void;
 		};
 		struct FBeginDiagnosticRegionCommand
 		{
@@ -697,10 +693,10 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetOperationContext("BeginDiagnosticRegion")
+				ExecutingList
+					.GetQueueContext()
 					.RHIBeginDiagnosticRegion(Name);
 			}
 
@@ -711,10 +707,10 @@ namespace Durin
 
 		struct FEndDiagnosticRegionCommand
 		{
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetOperationContext("EndDiagnosticRegion")
+				ExecutingList
+					.GetQueueContext()
 					.RHIEndDiagnosticRegion();
 			}
 		};
@@ -735,11 +731,11 @@ namespace Durin
 			explicit FBeginGPUTimingQueryCommand(
 				std::shared_ptr<FGPUTimingRecordingReservation> InReservation)
 				: Reservation(std::move(InReservation)) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.Retain(Reservation);
-				ReplayContext
-					.GetOperationContext("BeginGPUTimingQuery")
+				ExecutingList.Retain(Reservation);
+				ExecutingList
+					.GetQueueContext()
 					.RHIBeginGPUTimingQuery(Reservation->Query.GetReference());
 			}
 			std::shared_ptr<FGPUTimingRecordingReservation> Reservation;
@@ -750,11 +746,11 @@ namespace Durin
 			explicit FEndGPUTimingQueryCommand(
 				std::shared_ptr<FGPUTimingRecordingReservation> InReservation)
 				: Reservation(std::move(InReservation)) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.Retain(Reservation);
-				ReplayContext
-					.GetOperationContext("EndGPUTimingQuery")
+				ExecutingList.Retain(Reservation);
+				ExecutingList
+					.GetQueueContext()
 					.RHIEndGPUTimingQuery(Reservation->Query.GetReference());
 			}
 			std::shared_ptr<FGPUTimingRecordingReservation> Reservation;
@@ -762,10 +758,10 @@ namespace Durin
 
 		struct FEndRenderPassCommand
 		{
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetGraphicsContext("EndRenderPass")
+				ExecutingList
+					.GetContext()
 					.RHIEndRenderPass();
 			}
 		};
@@ -780,12 +776,12 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				auto& Context = ReplayContext.GetGraphicsContext("BeginDrawingViewport");
+				auto& Context = ExecutingList.GetContext();
 				if (auto Batch = Context.RHIFinalizeBeforeBeginDrawingViewport())
 					Context.RHISubmitCommandLists(std::move(Batch));
-				Context.RHIBeginDrawingViewport(ReplayContext.Retain(Viewport), ReplayContext.Retain(RenderTargetTexture));
+				Context.RHIBeginDrawingViewport(ExecutingList.Retain(Viewport), ExecutingList.Retain(RenderTargetTexture));
 			}
 
 			TRefCountPtr<FRHIViewport> Viewport;
@@ -804,10 +800,10 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				auto& Context = ReplayContext.GetGraphicsContext("EndDrawingViewport");
-				auto* Target = ReplayContext.Retain(Viewport);
+				auto& Context = ExecutingList.GetContext();
+				auto* Target = ExecutingList.Retain(Viewport);
 				if (bPresent)
 				{
 					if (auto Batch = Context.RHIFinalizeForPresent(Target))
@@ -829,11 +825,11 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetGraphicsContext("SetGraphicsPipelineState")
-					.RHISetGraphicsPipelineState(*ReplayContext.Retain(State));
+				ExecutingList
+					.GetContext()
+					.RHISetGraphicsPipelineState(*ExecutingList.Retain(State));
 			}
 
 			TRefCountPtr<FRHIGraphicsPipelineState> State;
@@ -847,11 +843,11 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetComputeContext("SetComputePipelineState")
-					.RHISetComputePipelineState(*ReplayContext.Retain(State));
+				ExecutingList
+					.GetComputeContext()
+					.RHISetComputePipelineState(*ExecutingList.Retain(State));
 			}
 
 			TRefCountPtr<FRHIComputePipelineState> State;
@@ -859,7 +855,7 @@ namespace Durin
 		struct FValidatePipelineCommand
 		{
 			FPipelineCompilation Request;
-			auto Execute(FRHICommandReplayContext&) -> void
+			auto Execute(FRHICommandListBase&) -> void
 			{
 				if (Request.GetState() != ERHIPipelineState::Ready)
 					RHITerminateOnFailure("PSO", "Required pipeline compilation failed");
@@ -870,19 +866,19 @@ namespace Durin
 		{
 			explicit FSetCachedPipelineStateCommand(FPipelineCompilation InRequest, std::shared_ptr<FPipelineState> InPipeline)
 				: Request(std::move(InRequest)), Pipeline(std::move(InPipeline)) {}
-			auto Execute(FRHICommandReplayContext& Context) -> void
+			auto Execute(FRHICommandListBase& Context) -> void
 			{
 				if (Request.IsCompute())
 				{
 					auto Native = FRHIPipelineStateCacheBackend::GetComputePipeline(Request);
 					if (!Native) RHITerminateOnFailure("Compute PSO", "Required pipeline is not ready for replay");
-					Context.GetComputeContext("SetComputePipelineState").RHISetComputePipelineState(*Context.Retain(Native));
+					Context.GetComputeContext().RHISetComputePipelineState(*Context.Retain(Native));
 				}
 				else
 				{
 					auto Native = FRHIPipelineStateCacheBackend::GetGraphicsPipeline(Request);
 					if (!Native) RHITerminateOnFailure("Graphics PSO", "Required pipeline is not ready for replay");
-					Context.GetGraphicsContext("SetGraphicsPipelineState").RHISetGraphicsPipelineState(*Context.Retain(Native));
+					Context.GetContext().RHISetGraphicsPipelineState(*Context.Retain(Native));
 				}
 			}
 			FPipelineCompilation Request;
@@ -899,11 +895,11 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetGraphicsContext("BindVertexBuffer")
-					.RHIBindVertexBuffer(StreamIndex, ReplayContext.Retain(Buffer), Offset);
+				ExecutingList
+					.GetContext()
+					.RHIBindVertexBuffer(StreamIndex, ExecutingList.Retain(Buffer), Offset);
 			}
 
 			uint32 StreamIndex;
@@ -918,11 +914,11 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetGraphicsContext("BindIndexBuffer")
-					.RHIBindIndexBuffer(ReplayContext.Retain(Buffer), Offset);
+				ExecutingList
+					.GetContext()
+					.RHIBindIndexBuffer(ExecutingList.Retain(Buffer), Offset);
 			}
 
 			TRefCountPtr<FRHIBuffer> Buffer;
@@ -942,11 +938,11 @@ namespace Durin
 				}
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				for (auto& Resource : Resources) ReplayContext.Retain(Resource);
-				ReplayContext
-					.GetOperationContext("TransitionBuffers")
+				for (auto& Resource : Resources) ExecutingList.Retain(Resource);
+				ExecutingList
+					.GetComputeContext()
 					.RHITransitionBuffers(Transitions);
 			}
 
@@ -974,11 +970,11 @@ namespace Durin
 				}
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				for (auto& Resource : Resources) ReplayContext.Retain(Resource);
-				ReplayContext
-					.GetOperationContext("TransitionTextures")
+				for (auto& Resource : Resources) ExecutingList.Retain(Resource);
+				ExecutingList
+					.GetComputeContext()
 					.RHITransitionTextures(Transitions);
 			}
 
@@ -997,10 +993,10 @@ namespace Durin
 		{
 			explicit FBeginTransitionCommand(std::shared_ptr<FRHITransition> InTransition)
 				: Transition(std::move(InTransition)) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.Retain(Transition);
-				ReplayContext.GetOperationContext("BeginTransition")
+				ExecutingList.Retain(Transition);
+				ExecutingList.GetComputeContext()
 					.RHIBeginTransition(Transition);
 			}
 			std::shared_ptr<FRHITransition> Transition;
@@ -1010,10 +1006,10 @@ namespace Durin
 		{
 			FAliasingBarrierCommand(FRHIResource* InBefore, FRHIResource* InAfter)
 				: Before(InBefore), After(InAfter) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetOperationContext("AliasingBarrier")
-					.RHIAliasingBarrier({ReplayContext.Retain(Before), ReplayContext.Retain(After)});
+				ExecutingList.GetComputeContext()
+					.RHIAliasingBarrier({ExecutingList.Retain(Before), ExecutingList.Retain(After)});
 			}
 			TRefCountPtr<FRHIResource> Before, After;
 		};
@@ -1022,17 +1018,17 @@ namespace Durin
 		{
 			explicit FEndTransitionCommand(std::shared_ptr<FRHITransition> InTransition)
 				: Transition(std::move(InTransition)) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.Retain(Transition);
-				ReplayContext.GetOperationContext("EndTransition")
+				ExecutingList.Retain(Transition);
+				ExecutingList.GetComputeContext()
 					.RHIEndTransition(Transition);
 			}
 			std::shared_ptr<FRHITransition> Transition;
 		};
 
 		template<typename RegionType>
-		auto GetRegionPayloadBytes(const std::vector<RegionType>& Regions) -> size_t
+		static auto GetRegionPayloadBytes(const std::vector<RegionType>& Regions) -> size_t
 		{
 			return Regions.capacity() * sizeof(Regions.front());
 		}
@@ -1042,10 +1038,10 @@ namespace Durin
 			FCopyBufferCommand(FRHIBuffer* InSource, FRHIBuffer* InDestination,
 				std::span<const FRHIBufferCopyRegion> InRegions)
 				: Source(InSource), Destination(InDestination), Regions(InRegions.begin(), InRegions.end()) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetOperationContext("CopyBuffer")
-					.RHICopyBuffer(ReplayContext.Retain(Source), ReplayContext.Retain(Destination), Regions);
+				ExecutingList.GetContext()
+					.RHICopyBuffer(ExecutingList.Retain(Source), ExecutingList.Retain(Destination), Regions);
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return GetRegionPayloadBytes(Regions); }
 			TRefCountPtr<FRHIBuffer> Source;
@@ -1058,10 +1054,10 @@ namespace Durin
 			FCopyBufferToTextureCommand(FRHIBuffer* InSource, FRHITexture* InDestination,
 				std::span<const FRHIBufferTextureCopyRegion> InRegions)
 				: Source(InSource), Destination(InDestination), Regions(InRegions.begin(), InRegions.end()) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetOperationContext("CopyBufferToTexture")
-					.RHICopyBufferToTexture(ReplayContext.Retain(Source), ReplayContext.Retain(Destination), Regions);
+				ExecutingList.GetContext()
+					.RHICopyBufferToTexture(ExecutingList.Retain(Source), ExecutingList.Retain(Destination), Regions);
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return GetRegionPayloadBytes(Regions); }
 			TRefCountPtr<FRHIBuffer> Source;
@@ -1074,10 +1070,10 @@ namespace Durin
 			FCopyTextureToBufferCommand(FRHITexture* InSource, FRHIBuffer* InDestination,
 				std::span<const FRHIBufferTextureCopyRegion> InRegions)
 				: Source(InSource), Destination(InDestination), Regions(InRegions.begin(), InRegions.end()) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetOperationContext("CopyTextureToBuffer")
-					.RHICopyTextureToBuffer(ReplayContext.Retain(Source), ReplayContext.Retain(Destination), Regions);
+				ExecutingList.GetContext()
+					.RHICopyTextureToBuffer(ExecutingList.Retain(Source), ExecutingList.Retain(Destination), Regions);
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return GetRegionPayloadBytes(Regions); }
 			TRefCountPtr<FRHITexture> Source;
@@ -1090,10 +1086,10 @@ namespace Durin
 			FCopyTextureCommand(FRHITexture* InSource, FRHITexture* InDestination,
 				std::span<const FRHITextureCopyRegion> InRegions)
 				: Source(InSource), Destination(InDestination), Regions(InRegions.begin(), InRegions.end()) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetOperationContext("CopyTexture")
-					.RHICopyTexture(ReplayContext.Retain(Source), ReplayContext.Retain(Destination), Regions);
+				ExecutingList.GetContext()
+					.RHICopyTexture(ExecutingList.Retain(Source), ExecutingList.Retain(Destination), Regions);
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return GetRegionPayloadBytes(Regions); }
 			TRefCountPtr<FRHITexture> Source;
@@ -1106,10 +1102,10 @@ namespace Durin
 			explicit FDrawCommand(FRHIDrawArguments InArguments)
 				: Arguments(InArguments) {}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetGraphicsContext("Draw")
+				ExecutingList
+					.GetContext()
 					.RHIDraw(Arguments);
 			}
 
@@ -1121,10 +1117,10 @@ namespace Durin
 			explicit FDrawIndexedCommand(FRHIDrawIndexedArguments InArguments)
 				: Arguments(InArguments) {}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetGraphicsContext("DrawIndexed")
+				ExecutingList
+					.GetContext()
 					.RHIDrawIndexed(Arguments);
 			}
 
@@ -1135,10 +1131,10 @@ namespace Durin
 		{
 			FDrawIndirectCommand(FRHIBuffer* InBuffer, uint64 InOffset)
 				: Buffer(InBuffer), Offset(InOffset) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetGraphicsContext("DrawIndirect")
-					.RHIDrawIndirect(ReplayContext.Retain(Buffer), Offset);
+				ExecutingList.GetContext()
+					.RHIDrawIndirect(ExecutingList.Retain(Buffer), Offset);
 			}
 			TRefCountPtr<FRHIBuffer> Buffer;
 			uint64 Offset = 0;
@@ -1148,10 +1144,10 @@ namespace Durin
 		{
 			FDrawIndexedIndirectCommand(FRHIBuffer* InBuffer, uint64 InOffset)
 				: Buffer(InBuffer), Offset(InOffset) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetGraphicsContext("DrawIndexedIndirect")
-					.RHIDrawIndexedIndirect(ReplayContext.Retain(Buffer), Offset);
+				ExecutingList.GetContext()
+					.RHIDrawIndexedIndirect(ExecutingList.Retain(Buffer), Offset);
 			}
 			TRefCountPtr<FRHIBuffer> Buffer;
 			uint64 Offset = 0;
@@ -1162,9 +1158,9 @@ namespace Durin
 			FDispatchCommand(uint32 InX, uint32 InY, uint32 InZ)
 				: X(InX), Y(InY), Z(InZ) {}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetComputeContext("Dispatch")
+				ExecutingList.GetComputeContext()
 					.RHIDispatch(X, Y, Z);
 			}
 
@@ -1177,10 +1173,10 @@ namespace Durin
 		{
 			FDispatchIndirectCommand(FRHIBuffer* InBuffer, uint64 InOffset)
 				: Buffer(InBuffer), Offset(InOffset) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetComputeContext("DispatchIndirect")
-					.RHIDispatchIndirect(ReplayContext.Retain(Buffer), Offset);
+				ExecutingList.GetComputeContext()
+					.RHIDispatchIndirect(ExecutingList.Retain(Buffer), Offset);
 			}
 			TRefCountPtr<FRHIBuffer> Buffer;
 			uint64 Offset = 0;
@@ -1193,10 +1189,10 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetGraphicsContext("SetViewport")
+				ExecutingList
+					.GetContext()
 					.RHISetViewport(MinX, MinY, MinZ, MaxX, MaxY, MaxZ);
 			}
 
@@ -1210,10 +1206,10 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetGraphicsContext("SetScissor")
+				ExecutingList
+					.GetContext()
 					.RHISetScissor(MinX, MinY, Width, Height);
 			}
 
@@ -1229,10 +1225,10 @@ namespace Durin
 			{
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetGraphicsContext("SetDepthBias")
+				ExecutingList
+					.GetContext()
 					.RHISetDepthBias(ConstantFactor, Clamp, SlopeFactor);
 			}
 
@@ -1241,10 +1237,10 @@ namespace Durin
 
 		struct FPushConstantsCommand
 		{
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetComputeContext("PushConstants")
+				ExecutingList
+					.GetComputeContext()
 					.RHIPushConstants(
 						StageFlags, Offset, static_cast<uint32>(Data.size()), Data.data());
 			}
@@ -1265,11 +1261,11 @@ namespace Durin
 			uint32 Offset;
 			std::shared_ptr<const FRHIBufferUploadData> Data;
 			bool bDiscard = false;
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				auto& Context = ReplayContext.GetOperationContext("WriteBuffer");
+				auto& Context = ExecutingList.GetQueueContext();
 				if (bDiscard) Buffer->PrepareDiscardWrite(Context);
-				Context.RHIWriteBuffer(ReplayContext.Retain(Buffer), Offset, Data->GetData());
+				Context.RHIWriteBuffer(ExecutingList.Retain(Buffer), Offset, Data->GetData());
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return Data->GetOwnedPayloadBytes(); }
 		};
@@ -1280,10 +1276,10 @@ namespace Durin
 			uint32 Offset;
 			uint32 Size;
 			std::shared_ptr<FRHIBufferMappedWrite> Write;
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				Write->Commit(ReplayContext.GetOperationContext("MappedWriteBuffer"),
-					ReplayContext.Retain(Buffer), Offset, Size);
+				Write->Commit(ExecutingList.GetQueueContext(),
+					ExecutingList.Retain(Buffer), Offset, Size);
 			}
 		};
 
@@ -1295,10 +1291,10 @@ namespace Durin
 			std::shared_ptr<RHIPrivate::FReadbackState> Request;
 			bool bReplayed = false;
 			~FTextureReadbackCommand() { if (!bReplayed) Request->Abandon(); }
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetOperationContext("TextureReadback")
-					.RHIEnqueueTextureReadback(ReplayContext.Retain(Texture), MipIndex, ArraySlice, Request);
+				ExecutingList.GetQueueContext()
+					.RHIEnqueueTextureReadback(ExecutingList.Retain(Texture), MipIndex, ArraySlice, Request);
 				bReplayed = true;
 			}
 		};
@@ -1309,18 +1305,18 @@ namespace Durin
 			std::shared_ptr<RHIPrivate::FReadbackState> Request;
 			bool bReplayed = false;
 			~FBufferReadbackCommand() { if (!bReplayed) Request->Abandon(); }
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetOperationContext("BufferReadback").RHIEnqueueBufferReadback(
-					ReplayContext.Retain(Source), Offset, NumBytes, Request);
+				ExecutingList.GetQueueContext().RHIEnqueueBufferReadback(
+					ExecutingList.Retain(Source), Offset, NumBytes, Request);
 				bReplayed = true;
 			}
 		};
 		struct FPollReadbacksCommand
 		{
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.GetOperationContext("PollReadbacks")
+				ExecutingList.GetQueueContext()
 					.RHIPollReadbacks();
 			}
 		};
@@ -1333,11 +1329,11 @@ namespace Durin
 				check(Texture);
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext
-					.GetOperationContext("InitializeTexture")
-					.RHIInitializeTexture(ReplayContext.Retain(Texture));
+				ExecutingList
+					.GetQueueContext()
+					.RHIInitializeTexture(ExecutingList.Retain(Texture));
 			}
 
 			TRefCountPtr<FRHITexture> Texture;
@@ -1348,11 +1344,10 @@ namespace Durin
 		{
 			TRefCountPtr<FRHITexture> Texture;
 			std::shared_ptr<const FRHITextureUploadData> Data;
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				auto& Context = ReplayContext.GetOperationContext(
-					Data->IsVolume() ? "UpdateTexture3D" : "UpdateTexture2D");
-				auto* Target = ReplayContext.Retain(Texture);
+				auto& Context = ExecutingList.GetQueueContext();
+				auto* Target = ExecutingList.Retain(Texture);
 				if (Data->IsVolume())
 					Context.RHIUpdateTexture3D(Target, Data->GetMip(), Data->GetRegion3D(),
 						Data->GetLayout().RowPitch, Data->GetLayout().DepthPitch, Data->GetData());
@@ -1367,10 +1362,10 @@ namespace Durin
 		{
 			explicit FSetPreparedShaderParametersCommand(std::shared_ptr<const FRHIShaderParameterBatch> InBatch)
 				: Batch(std::move(InBatch)) {}
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.RetainBindings(Batch->GetShader(), Batch->GetParameters());
-				ReplayContext.GetComputeContext("SetPreparedShaderParameters")
+				ExecutingList.RetainBindings(Batch->GetShader(), Batch->GetParameters());
+				ExecutingList.GetComputeContext()
 					.RHISetShaderParameters(Batch->GetShader(), Batch->GetParameters());
 			}
 			auto GetOwnedPayloadBytes() const -> size_t
@@ -1402,11 +1397,11 @@ namespace Durin
 					if (Parameter.Resource) Parameter.Resource->Release();
 			}
 
-			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
+			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ReplayContext.RetainBindings(Shader.GetReference(), Parameters);
-				ReplayContext
-					.GetComputeContext("SetShaderParameters")
+				ExecutingList.RetainBindings(Shader.GetReference(), Parameters);
+				ExecutingList
+					.GetComputeContext()
 					.RHISetShaderParameters(Shader.GetReference(), Parameters);
 			}
 
@@ -1418,7 +1413,10 @@ namespace Durin
 			TRefCountPtr<FRHIShader> Shader;
 			std::span<const FRHIShaderParameterResource> Parameters;
 		};
+	};
 
+	namespace
+	{
 		auto DeleteDeferredResources() -> void
 		{
 			std::vector<FRHIResource*> ResourcesToDelete;
@@ -1443,191 +1441,173 @@ namespace Durin
 	namespace
 	{
 		std::atomic<const FRHIRenderPassTranslationProbe*> GTranslationProbe = nullptr;
+	}
 
-		// One ordered dispatch stream per submission or nested render pass.
+	auto FRHICommandListBase::FCommands::FBeginParallelRenderPassCommand::Execute(FRHICommandListBase& List) -> void
+	{
+		auto& Pass = *List.Storage->ParallelPassBegin;
+		List.Retain(Pass.Info);
+		auto& Context = List.GetContext();
+		const auto* Probe = GTranslationProbe.load();
+		if (Probe && Probe->Report) Pass.Start = std::chrono::steady_clock::now();
+		if (Pass.ChildCount >= 2 && GetTaskSchedulerWorkerCount() >= 2 && !(Probe && Probe->bForceSerial)
+			&& (Pass.bIndependent || (Pass.Late && Pass.Late->bIndependent)))
+			Pass.Native = Context.RHIBeginParallelRenderPass(Pass.Info->Info, Pass.Info->Name);
+		if (!Pass.Native) Context.RHIBeginRenderPass(Pass.Info->Info, Pass.Info->Name);
+	}
+
+	auto FRHICommandListBase::FCommands::FEndParallelRenderPassCommand::Execute(FRHICommandListBase& List) -> void
+	{
+		auto& Pass = *List.Storage->Previous->Storage->ParallelPassBegin;
+		auto& Context = List.GetContext();
+		if (Pass.Native) Context.RHIEndParallelRenderPass(*Pass.Native, Pass.Results);
+		else Context.RHIEndRenderPass();
+		if (const auto* Probe = GTranslationProbe.load(); Probe && Probe->Report)
+		{
+			const auto Elapsed = std::chrono::steady_clock::now() - Pass.Start;
+			const auto Draws = Pass.Late ? Pass.Late->Get().Draws : Pass.Draws;
+			Probe->Report(Pass.Info->Name, Pass.ChildCount, Pass.Results.size(), Draws,
+				std::chrono::duration<double, std::micro>(Elapsed).count());
+		}
+		Pass.Results.clear();
+		Pass.Native.reset();
+	}
+
+	namespace RHIPrivate
+	{
+		// Only the submission and active interfaces survive an immediate segment.
+		// The command stream and its resources retire with the submitted list.
+		struct FImmediateState
+		{
+			IRHICommandContext* Override = nullptr;
+			IRHICommandContext* Submission = nullptr;
+			IRHICommandContext* Active = nullptr;
+			ERHIPipeline Pipeline = ERHIPipeline::None;
+			ERHIPipeline Required = ERHIPipeline::None;
+
+			auto GetSubmissionContext() const -> IRHICommandContext&
+			{
+				if (Submission) return *Submission;
+				if (Override) return *Override;
+				check(GDynamicRHI);
+				auto* Context = GDynamicRHI->RHIGetDefaultContext();
+				check(Context);
+				return *Context;
+			}
+
+			auto GetQueueContext() const -> IRHICommandContext&
+			{
+				return Active ? *Active : GetSubmissionContext();
+			}
+		};
+
+		// One ordered dispatch stream per submission, including attached lists.
 		class FTranslationExecutor
 		{
 		public:
-			explicit FTranslationExecutor(FRHICommandReplayContext& InParent,
-				FRHIParallelRenderPassState* InPass = nullptr)
-				: Parent(InParent), Pass(InPass)
-			{
-				if (const auto* Probe = GTranslationProbe.load()) Budget = Probe->MaxCommandsPerTranslate;
-			}
+			explicit FTranslationExecutor(FImmediateState& State) : FTranslationExecutor() { Immediate = &State; }
 
-			// A pending publication gates its own list and the following ready range.
-			// Emit the final range even for submissions containing only ordered events.
-			template<typename Prerequisite, typename EmitRange>
-			static auto DispatchRanges(size_t Count, Prerequisite&& GetGate, EmitRange&& Emit) -> void
+			// A publishing child leaves the current pipe open. A closed pipe instead
+			// gates ordered result consumption and the next serial or parent list.
+			auto Dispatch(std::span<FRHICommandList*>& Lists,
+				const std::shared_ptr<FRHIReplayResources>& Resources) -> Tasks::FTask
 			{
-				size_t Begin = 0;
-				Tasks::FTask Gate;
-				for (size_t Index = 0; Index < Count; ++Index)
+				if (bAwaitingSubmit) Submit();
+				while (!Lists.empty())
 				{
-					auto Next = GetGate(Index);
-					if (Next.IsCompleted()) continue;
-					if (Index > Begin) Emit(std::move(Gate), Begin, Index);
-					Begin = Index;
-					Gate = std::move(Next);
-				}
-				Emit(std::move(Gate), Begin, Count);
-			}
-
-			static auto AwaitDispatch(const Tasks::FTask& Gate) -> void
-			{
-				if (Gate.IsCompleted()) return;
-				if (IsInRHIThread())
-				{
-					// Nested dispatch may service local work, never later submissions.
-					TGuardValue Executing(GExecutingRHICommands, false);
-					require(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Gate,
-						std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RHIThread_Local));
-					return;
-				}
-				if (IsInWorkerThread()) RHITerminateOnFailure("RHI dispatch", "DependencyWaitUnsupported");
-				require(Gate.Wait());
-			}
-
-			// Children can start before later jobs are grouped. Keep published job addresses stable.
-			auto ReserveChildJobs(size_t Count) -> void
-			{
-				if (!Pass) return;
-				Jobs.reserve(Count);
-				// At most one replay and one finalize per child, stable through the join.
-				Work = std::make_unique<FWork[]>(2 * Count);
-			}
-
-			auto DispatchReadyChildren() -> void
-			{
-				if (!Jobs.empty()) Jobs.back().Dispatch();
-			}
-
-			auto ProcessCommandList(FRHICommandStorage& Storage, bool bFinite = false,
-				const std::shared_ptr<FRHIReplayResources>& Resources = {}) -> bool
-			{
-				if (Pass)
-				{
-					const size_t Count = Storage.GetCommandCount();
-					if (StartsJob(Count))
+					auto& List = *Lists.front();
+					const bool Child = List.bRenderPassChild;
+					if (!Chains.empty() && Child != Chains.back().bChild)
 					{
-						if (!Jobs.empty()) CloseChildren();
-						Jobs.emplace_back(*Pass);
+						if (auto Closed = CloseChains(); Closed.IsValid()) return Closed;
+						continue;
 					}
-					GDynamicRHI->RHIPrepareParallelUniforms(Storage.LogicalUniforms);
-					auto& Job = Jobs.back();
-					Job.Commands = CheckedAddPayloadBytes(Job.Commands, Count);
-					Job.Pipe.Append(Work[Used++], &Storage, false);
-					return false;
-				}
-
-				// A serial primary may borrow state from the parent until it closes.
-				if (bFinite && Storage.GetCommandCount() && GDynamicRHI)
-				{
-					FTranslateState Job(Parent.GetOwnerContext("AcquirePrimaryContext"), Parent.GetRequiredPipeline());
-					if (Job.InitialContext())
+					if (Child && !List.DispatchEvent.IsCompleted())
 					{
-						Job.Translate(Storage, Resources);
-						Job.Close();
-						return true;
+						if (!Chains.empty() && Chains.back().bParallel) Chains.back().Dispatch();
+						return List.DispatchEvent;
 					}
-				}
-				Storage.Replay(Parent);
-				return false;
-			}
 
-			template<typename GetStorage>
-			auto TranslatePrimaries(size_t Available, GetStorage&& Get) -> size_t
-			{
-				if (!Get(0) || !GDynamicRHI) return 0;
-				const auto Workers = GetTaskSchedulerWorkerCount();
-				const auto* Probe = GTranslationProbe.load();
-				if (Workers < 2 || (Probe && Probe->bForceSerial)) return 0;
-
-				auto& Owner = Parent.GetOwnerContext("ParallelPrimary");
-				size_t Count = 0;
-				while (Count < Available)
-				{
-					auto* Storage = Get(Count);
-					if (!Storage || !Owner.RHICanTranslatePrimary(Storage->PrimaryPass)) break;
-					const auto Next = Storage->GetCommandCount();
-					if (StartsJob(Next))
+					const auto& Storage = *List.Storage;
+					const auto& State = !Chains.empty() && !Chains.back().bParallel ? Chains.back().State : *Immediate;
+					const bool Parallel = Child ? Pass && Pass->Native
+						: AllowParallel && !Storage.ImmediateOwner && Storage.CanTranslatePrimary()
+							&& State.GetSubmissionContext().RHICanTranslatePrimary(Storage.PrimaryPass);
+					if (!Chains.empty() && Parallel != Chains.back().bParallel)
 					{
-						if (Jobs.size() == Workers) break;
-						Jobs.emplace_back();
+						if (auto Closed = CloseChains(); Closed.IsValid()) return Closed;
+						continue;
 					}
-					auto& Job = Jobs.back();
-					Job.Commands = CheckedAddPayloadBytes(Job.Commands, Next);
-					Job.End = ++Count;
-				}
-				if (!Count) return 0;
-
-				// Reserve queue points and resolve shared caches in input order. No
-				// owner mutation is allowed between the first launch and the join.
-				// Grouping is complete, so Jobs cannot relocate during translation.
-				Work = std::make_unique<FWork[]>(Count);
-				std::vector<const FRHIRenderPassInfo*> Passes;
-				size_t First = 0;
-				for (auto& Job : Jobs)
-				{
-					Passes.clear();
-					for (size_t Index = First; Index < Job.End; ++Index)
+					if (Parallel && Chains.empty())
 					{
-						auto& Storage = *Get(Index);
-						if (!Storage.LogicalUniforms.empty()) GDynamicRHI->RHIPrepareParallelUniforms(Storage.LogicalUniforms);
-						if (Storage.PrimaryPass) Passes.push_back(Storage.PrimaryPass);
+						if (Lists.size() > Capacity)
+						{
+							Work = std::make_unique<FWork[]>(2 * Lists.size());
+							Capacity = Lists.size();
+						}
+						// Child pipes can start while later recorders are still publishing.
+						if (Child) Chains.reserve(Pass->ChildCount);
 					}
-					Job.RequiredPipeline = Parent.GetRequiredPipeline();
-					Job.InitialContext() = GDynamicRHI->RHIGetCommandContext({Job.InitialPipeline(), true, Passes});
-					require(Job.InitialContext());
-					Job.PrimaryIndex = First;
-					for (size_t Index = First; Index < Job.End; ++Index)
-						Job.Pipe.Append(Work[Index], Get(Index), Index + 1 == Job.End);
-					First = Job.End;
+					ProcessCommandList(List, Parallel, Resources);
+					if (!Child && !Parallel)
+					{
+						Parent = &List;
+						Pass = Storage.ParallelPassBegin.get();
+					}
+					Lists = Lists.subspan(1);
 				}
-				for (auto& Job : Jobs) Job.Dispatch();
-				return Count;
-			}
-
-			auto AddClosePrerequisites(Tasks::FTaskEvent& Completion) const -> void
-			{
-				for (const auto& Job : Jobs)
-					if (Job.Pipe.Tail.IsValid()) Completion.AddPrerequisites(Job.Pipe.Tail);
-			}
-
-			auto FinishPrimaries() -> size_t
-			{
-				if (Jobs.empty()) return 0;
-				// The continuation retires source lists, even when a job produced one batch.
-				const auto Count = Jobs.back().End;
-				Join();
-				auto& Owner = Parent.GetOwnerContext("EnqueuePrimary");
-				for (auto& Job : Jobs)
-					Job.Enqueue(Owner);
-				Jobs.clear();
-				return Count;
-			}
-
-			auto FinishChildren() -> std::vector<std::unique_ptr<IRHIPlatformRenderPassChild>>
-			{
-				if (!Jobs.empty()) CloseChildren();
-				Join();
-				std::vector<std::unique_ptr<IRHIPlatformRenderPassChild>> Results;
-				Results.reserve(Jobs.size());
-				for (auto& Job : Jobs) Results.push_back(std::move(Job.Finalized.RenderPassChild));
-				return Results;
-			}
-
-			auto Join() const -> void
-			{
-				for (const auto& Job : Jobs)
-					if (Job.Pipe.Tail.IsValid()) require(Job.Pipe.Tail.Wait());
+				return CloseChains();
 			}
 
 		private:
+			auto CloseChains() -> Tasks::FTask
+			{
+				CloseCurrentChain();
+				if (Chains.empty()) return {};
+
+				// Launch all prepared primaries before publishing the dependency.
+				// The scheduler controls concurrency independently of chain count.
+				for (auto& Chain : Chains) Chain.Dispatch();
+				bAwaitingSubmit = true;
+				if (Chains.size() == 1) return Chains.front().Pipe.Tail;
+				Tasks::FTaskEvent Closed("RHI.TranslateClosed");
+				for (const auto& Chain : Chains) Closed.AddPrerequisites(Chain.Pipe.Tail);
+				Closed.Trigger();
+				return Closed;
+			}
+
+			auto Submit() -> void
+			{
+				if (Chains.front().bChild)
+				{
+					Pass->Results.reserve(Chains.size());
+					for (auto& Chain : Chains) Pass->Results.push_back(std::move(Chain.Finalized.RenderPassChild));
+				}
+				else
+				{
+					auto& Owner = Immediate->GetSubmissionContext();
+					for (auto& Chain : Chains) Chain.Enqueue(Owner);
+				}
+				Chains.clear();
+				Used = 0;
+				PendingLists = 0;
+				bAwaitingSubmit = false;
+			}
+
+			// With parallel translation disabled there is no benefit to budget splits.
+			FTranslationExecutor()
+			{
+				const auto* Probe = GTranslationProbe.load();
+				if (!GDynamicRHI || (Probe && Probe->bForceSerial)) return;
+				const auto Count = GetTaskSchedulerWorkerCount();
+				if (Count < 2) return;
+				AllowParallel = true;
+				Budget = Probe ? Probe->MaxCommandsPerTranslate : DefaultMaxCommandsPerTranslate;
+			}
+
 			struct FWork
 			{
-				FRHICommandStorage* Storage;
-				bool bFinalize;
+				FRHICommandListBase* List;
 				std::atomic<FWork*> Next = nullptr;
 			};
 
@@ -1640,10 +1620,10 @@ namespace Durin
 				FWork* Published = nullptr;
 				Tasks::FTask Tail;
 
-				auto Append(FWork& Item, FRHICommandStorage* Storage, bool bFinalize) -> void
+				auto Append(FWork& Item, FRHICommandListBase* List) -> void
 				{
-					Item.Storage = Storage;
-					Item.bFinalize = bFinalize;
+					Item.List = List;
+					Item.Next.store(nullptr, std::memory_order_relaxed);
 					if (First) Last->Next.store(&Item, std::memory_order_relaxed);
 					else First = &Item;
 					Last = &Item;
@@ -1664,7 +1644,8 @@ namespace Durin
 			{
 				FTaskPipe Pipe;
 				size_t Commands = 0;
-				size_t End = 0;
+				bool bParallel = false;
+				bool bChild = false;
 
 				auto Dispatch() noexcept -> void
 				{
@@ -1674,8 +1655,8 @@ namespace Durin
 						TGuardValue Executing(GExecutingRHICommands, true);
 						for (auto* Item = Start; Item;)
 						{
-							if (Item->Storage) Translate(*Item->Storage, {});
-							if (Item->bFinalize) Close();
+							if (Item->List) Translate(*Item->List);
+							else CloseChain();
 							// Self marks a drained tail. A later append then starts a new
 							// task ordered after this one. Nodes live until the owner joins.
 							Item = Item->Next.exchange(Item);
@@ -1683,61 +1664,77 @@ namespace Durin
 					}, Tasks::Prerequisites(Pipe.Tail));
 				}
 
-				FTranslateState() = default;
-
-				FTranslateState(IRHICommandContext& InOwner, ERHIPipeline Required)
-					: Owner(&InOwner), RequiredPipeline(Required)
-				{
-					InitialContext() = GDynamicRHI->RHIGetCommandContext({InitialPipeline()});
-				}
-
-				explicit FTranslateState(FRHIParallelRenderPassState& Pass)
-				{
-					PipelineStates.bRenderPassChild = true;
-					PipelineStates.Graphics = GDynamicRHI->RHIGetParallelCommandContext(Pass);
-					require(PipelineStates.Graphics);
-				}
-
-				auto InitialPipeline() const -> ERHIPipeline
-				{
-					return RequiredPipeline == ERHIPipeline::None ? ERHIPipeline::Graphics : RequiredPipeline;
-				}
-
-				auto InitialContext() -> std::unique_ptr<IRHICommandContext>&
-				{
-					return PipelineStates.Get(InitialPipeline());
-				}
-
+				// The parent continuation releases the native pass after the child chains join.
+				const FRHIParallelRenderPassState* ChildPass = nullptr;
 				FDynamicRHI::FRHIFinalizeContextsArgs PipelineStates;
 				FDynamicRHI::FRHIFinalizeContextsResult Finalized;
-				IRHICommandContext* Owner = nullptr;
-				ERHIPipeline RequiredPipeline = ERHIPipeline::None;
+				FImmediateState State;
 				size_t PrimaryIndex = 0;
-				std::shared_ptr<FRHIReplayResources> JobResources;
+				std::shared_ptr<FRHIReplayResources> Resources;
 
-				auto Translate(FRHICommandStorage& Storage, const std::shared_ptr<FRHIReplayResources>& Resources) -> void
+				auto Translate(FRHICommandListBase& List) -> void
 				{
-					FRHICommandReplayContext Replay(InitialContext().get(), RequiredPipeline, Owner ? &PipelineStates : nullptr);
-					if (PipelineStates.bRenderPassChild) Replay.SwitchPipeline(ERHIPipeline::Graphics);
-					FReplayStorageScope Lease{&Replay};
-					if (!Owner && !JobResources) JobResources = std::make_shared<FRHIReplayResources>();
-					Replay.SetStorageOwner(Owner ? Resources : JobResources);
-					if (!Owner && !PipelineStates.bRenderPassChild)
+					DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Batch.Replay");
+					if (!Resources && bParallel) Resources = std::make_shared<FRHIReplayResources>();
+					List.StorageOwner = Resources;
+					List.bParallelTranslate = bParallel;
+					List.ChildPass = ChildPass;
+					List.GraphicsContextOverride = State.Override;
+					List.RequiredPipeline = State.Required;
+					List.SubmissionContext = State.Submission;
+					List.ActivePipeline = ERHIPipeline::None;
+					List.Contexts = std::move(PipelineStates);
+					List.Contexts.bRenderPassChild = ChildPass != nullptr;
+
+					if (auto* Previous = List.Storage->Previous)
+					{
+						// The prefix and its continuation share the exact encoder and GPU scope.
+						List.SubmissionContext = Previous->SubmissionContext;
+						List.RequiredPipeline = Previous->RequiredPipeline;
+						List.ActivePipeline = Previous->ActivePipeline;
+						List.GraphicsContext = Previous->GraphicsContext;
+						if (List.GraphicsContext) List.AttachStorage(*List.GraphicsContext);
+						List.ComputeContext = Previous->ComputeContext;
+					}
+					else if (List.Storage->ImmediateOwner)
+					{
+						List.ActivePipeline = State.Pipeline;
+						List.ComputeContext = State.Active;
+						if (State.Pipeline == ERHIPipeline::Graphics) List.GraphicsContext = State.Active;
+						if (State.Pipeline == ERHIPipeline::AsyncCompute) List.AsyncContext = State.Active;
+						if (State.Active) List.AttachStorage(*State.Active);
+					}
+					if (State.Submission) List.AttachStorage(*State.Submission);
+					if (List.bRenderPassChild) List.ActivatePipelines(ERHIPipeline::Graphics);
+					else if (bParallel)
 					{
 						if (const auto* Probe = GTranslationProbe.load(); Probe && Probe->OnPrimary)
 							Probe->OnPrimary(PrimaryIndex);
 						++PrimaryIndex;
 					}
-					Storage.Replay(Replay);
+
+					List.Execute();
+					if (List.Storage->ImmediateOwner)
+					{
+						State.Submission = List.SubmissionContext;
+						State.Required = List.RequiredPipeline;
+						State.Pipeline = List.ActivePipeline;
+						State.Active = List.AsyncContext ? List.AsyncContext : List.GraphicsContext;
+					}
+					else if (!bParallel && List.AsyncContext && State.Required == ERHIPipeline::None)
+						List.ActivatePipelines(ERHIPipeline::None);
+					PipelineStates = std::move(List.Contexts);
 				}
 
-				auto Close() -> void
+				auto CloseChain() -> void
 				{
+					// Only independent chains own the lease and native contexts.
+					if (bParallel) Resources->Detach();
+					if (!PipelineStates.Graphics && !PipelineStates.AsyncCompute) return;
 					const bool bChild = PipelineStates.bRenderPassChild;
 					Finalized = GDynamicRHI->RHIFinalizeContexts(std::move(PipelineStates));
 					require(!PipelineStates.Graphics && !PipelineStates.AsyncCompute);
 					require(bool(Finalized.RenderPassChild) == bChild);
-					if (Owner) Enqueue(*Owner);
 				}
 
 				auto Enqueue(IRHICommandContext& Target) -> void
@@ -1747,28 +1744,80 @@ namespace Durin
 				}
 			};
 
-			auto CloseChildren() -> void
+			auto ProcessCommandList(FRHICommandListBase& List, bool Parallel,
+				const std::shared_ptr<FRHIReplayResources>& Resources) -> void
 			{
-				auto& Job = Jobs.back();
-				Job.Pipe.Append(Work[Used++], nullptr, true);
-				Job.Dispatch();
+				auto& Storage = *List.Storage;
+				const size_t Count = Storage.GetCommandCount();
+				if (StartsChain(Count))
+				{
+					CloseCurrentChain();
+					auto& Chain = Chains.emplace_back();
+					Chain.bParallel = Parallel;
+					Chain.bChild = List.bRenderPassChild;
+					Chain.ChildPass = Chain.bChild && Pass ? Pass->Native.get() : nullptr;
+					Chain.PrimaryIndex = PendingLists;
+					if (Parallel)
+					{
+						if (!Chain.bChild) Chain.State.Required = Immediate->Required;
+					}
+					else
+					{
+						Chain.Resources = Resources;
+						if (Chain.bChild) Chain.State.Override = &Parent->GetContext();
+						else Chain.State = *Immediate;
+					}
+				}
+				auto& Chain = Chains.back();
+				Chain.Commands = CheckedAddPayloadBytes(Chain.Commands, Count);
+				if (Parallel)
+				{
+					if (!Storage.LogicalUniforms.empty()) GDynamicRHI->RHIPrepareParallelUniforms(Storage.LogicalUniforms);
+					Chain.Pipe.Append(Work[Used++], &List);
+					++PendingLists;
+				}
+				else Chain.Translate(List);
 			}
 
-			auto StartsJob(size_t Next) const -> bool
+			auto CloseCurrentChain() -> void
 			{
-				if (Jobs.empty()) return true;
-				const size_t Current = Jobs.back().Commands;
+				if (Chains.empty()) return;
+				auto& Chain = Chains.back();
+				if (Chain.bParallel)
+				{
+					Chain.Pipe.Append(Work[Used++], nullptr);
+					if (Chain.bChild) Chain.Dispatch();
+				}
+				else
+				{
+					Chain.CloseChain();
+					if (!Chain.bChild) *Immediate = Chain.State;
+					Chains.pop_back();
+				}
+			}
+
+			auto StartsChain(size_t Next) const -> bool
+			{
+				if (Chains.empty()) return true;
+				const size_t Current = Chains.back().Commands;
 				return Budget < 0 || (Budget > 0 && (Current > size_t(Budget) || Next > size_t(Budget) - Current));
 			}
 
-			FRHICommandReplayContext& Parent;
-			FRHIParallelRenderPassState* Pass;
-			int32 Budget = DefaultMaxCommandsPerTranslate;
+			FImmediateState* Immediate = nullptr;
+			FRHICommandListBase* Parent = nullptr;
+			FRHIAttachedPass* Pass = nullptr;
+			bool AllowParallel = false;
+			bool bAwaitingSubmit = false;
+			int32 Budget = 0;
 			std::unique_ptr<FWork[]> Work;
 			size_t Used = 0;
-			std::vector<FTranslateState> Jobs;
+			size_t Capacity = 0;
+			size_t PendingLists = 0;
+			std::vector<FTranslateState> Chains;
 		};
 	}
+
+	using RHIPrivate::FTranslationExecutor;
 
 	class FRHICommandListExecutor::FState
 	{
@@ -1776,18 +1825,14 @@ namespace Durin
 		class FBatch
 		{
 		public:
-			explicit FBatch(std::unique_ptr<FRHICommandStorage>&& InStorage)
-				: Storage(std::move(InStorage)), bFiniteList(false)
+			explicit FBatch(std::unique_ptr<FRHICommandList> InList)
+				: List(std::move(InList))
 			{
-				check(Storage);
+				List->MarkAdmitted();
 			}
 
-			FBatch(FRHICommandList& List, ERHIPipeline InParentPipeline)
-				: Storage(List.DetachStorage()), ParentPipeline(InParentPipeline),
-				  bRestorePipeline(List.ActivePipeline != ParentPipeline) {}
-
-			FBatch(Tasks::TTask<FRHICommandList>&& InRecording, ERHIPipeline InParentPipeline)
-				: Recording(std::move(InRecording)), ParentPipeline(InParentPipeline) {}
+			explicit FBatch(Tasks::TTask<FRHICommandList>&& InRecording)
+				: Recording(std::move(InRecording)) {}
 
 			FBatch(FBatch&&) noexcept = default;
 			auto operator=(FBatch&&) noexcept -> FBatch& = default;
@@ -1796,7 +1841,7 @@ namespace Durin
 
 			auto GetDispatchPrerequisite() const -> Tasks::FTask
 			{
-				if (Storage) return Storage->GetDispatchPrerequisite();
+				if (List) return List->Storage->GetDispatchPrerequisite();
 				if (Recording.IsCompleted()) return Recording.GetResult().Storage->GetDispatchPrerequisite();
 				// A late task owns the list until publication. Extend dispatch, never the recorder.
 				return Tasks::Launch("RHI.ResolveRecordedPrerequisites", [Task = Recording] {
@@ -1807,71 +1852,54 @@ namespace Durin
 
 			auto GetLateCounts() const -> FRHIChildRecordingCounts::FCounts
 			{
+				auto& Storage = List->Storage;
 				auto Counts = Storage->GetLateCounts();
 				if (Recording.IsValid())
 				{
-					Counts.Commands = CheckedAddPayloadBytes(Counts.Commands, Storage->GetCommandCount());
+					Counts.Commands = CheckedAddPayloadBytes(Counts.Commands, Storage->GetTotalCommands());
 					Counts.Bytes = CheckedAddPayloadBytes(Counts.Bytes, Storage->GetPayloadBytes());
 				}
 				return Counts;
 			}
 
-			// An unpublished list is classified after its recording gate opens.
-			auto MayTranslatePrimary() const -> bool { return bFiniteList && (!Storage || Storage->CanTranslatePrimary()); }
+			Tasks::FTask Publication;
 
-			auto Resolve() -> FRHICommandStorage*
+			auto Resolve() -> FRHICommandList&
 			{
-				check(Storage || Recording.IsValid());
-				if (!Storage)
+				if (!List)
 				{
 					require(Recording.IsCompleted());
-					auto& List = Recording.GetResult();
-					requiref(List.IsFinished() && !List.bRenderPassChild,
+					auto& Published = Recording.GetResult();
+					requiref(Published.IsFinished() && !Published.bRenderPassChild,
 						"Async command-list task must publish one finished independent list.");
-					Storage = List.DetachStorage();
-					List.MarkAdmitted();
-					bRestorePipeline = Storage->GetCommandCount() && List.ActivePipeline != ParentPipeline;
+					List = std::make_unique<FRHICommandList>(std::move(Published));
+					List->MarkAdmitted();
 				}
-
-				return bFiniteList && Storage->CanTranslatePrimary() ? Storage.get() : nullptr;
-			}
-
-			auto Translate(FTranslationExecutor& Executor, FRHICommandReplayContext& ReplayContext,
-				const std::shared_ptr<FRHIReplayResources>& Owner) -> void
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Batch.Replay");
-				Resolve();
-				// Only fallback replay can change the parent pipeline. Recording a
-				// restore command here would split adjacent independent lists.
-				const bool bUsedPrimary = Executor.ProcessCommandList(*Storage, bFiniteList, Owner);
-				if (!bUsedPrimary && bRestorePipeline) ReplayContext.SwitchPipeline(ParentPipeline);
+				return *List;
 			}
 
 			auto GetCommandCount() const -> size_t
 			{
-				return Storage ? Storage->GetCommandCount() : 0;
+				return List ? List->Storage->GetTotalCommands() : 0;
 			}
 
 			auto GetPayloadBytes() const -> size_t
 			{
-				return Storage ? Storage->GetPayloadBytes() : 0;
+				return List ? List->Storage->GetPayloadBytes() : 0;
 			}
 
 		private:
-			std::unique_ptr<FRHICommandStorage> Storage;
+			std::unique_ptr<FRHICommandList> List;
 			Tasks::TTask<FRHICommandList> Recording;
-			ERHIPipeline ParentPipeline = ERHIPipeline::None;
-			bool bFiniteList = true;
-			bool bRestorePipeline = false;
 		};
 
 		class FSubmissionGroup
 		{
 		public:
 			FSubmissionGroup(
-				FRHICommandReplayContext& Replay, ERHISubmitFlags InFlags,
+				RHIPrivate::FImmediateState& Immediate, ERHISubmitFlags InFlags,
 				std::vector<FBatch>&& InBatches)
-				: Executor(Replay)
+				: Executor(Immediate)
 				, Flags(InFlags)
 				, Batches(std::move(InBatches))
 				, Resources(Batches.empty() ? nullptr : std::make_shared<FRHIReplayResources>())
@@ -1879,6 +1907,7 @@ namespace Durin
 				BatchCount = Batches.size();
 				for (FBatch& Batch : Batches)
 				{
+					Batch.Publication = Batch.GetDispatchPrerequisite();
 					CommandCount = CheckedAddPayloadBytes(
 						CommandCount, Batch.GetCommandCount());
 					PayloadBytes = CheckedAddPayloadBytes(
@@ -1890,41 +1919,38 @@ namespace Durin
 			auto operator=(const FSubmissionGroup&)
 				-> FSubmissionGroup& = delete;
 
-			auto GetDispatchPrerequisite(size_t Index) const -> Tasks::FTask { return Batches[Index].GetDispatchPrerequisite(); }
+			auto BeginReplay() -> bool { return !std::exchange(bStarted, true); }
 
-			auto MayTranslatePrimary(size_t Index) const -> bool { return Batches[Index].MayTranslatePrimary(); }
-
-			auto Translate(FRHICommandReplayContext& ReplayContext, size_t Begin, size_t End, Tasks::FTaskEvent* Completion)
-				-> FRHIChildRecordingCounts::FCounts
+			auto Translate(FRHIChildRecordingCounts::FCounts& Total) -> Tasks::FTask
 			{
-				FRHIChildRecordingCounts::FCounts Total;
-				auto Retire = [&](size_t Index, size_t Next) {
-					while (Index < Next)
+				for (;;)
+				{
+					if (Lists.empty())
 					{
-						auto Batch = std::move(Batches[Index++]);
+						while (NextBatch < BatchCount && Batches[NextBatch].Publication.IsCompleted())
+						{
+							auto& List = Batches[NextBatch++].Resolve();
+							for (auto& Attached : List.Storage->AttachedCmdLists) Lists.push_back(Attached.get());
+							Lists.push_back(&List);
+						}
+						if (Lists.empty()) return NextBatch == BatchCount ? Tasks::FTask{} : Batches[NextBatch].Publication;
+						Remaining = Lists;
+					}
+					auto Gate = Executor.Dispatch(Remaining, Resources);
+					if (Gate.IsValid())
+					{
+						if (!Gate.IsCompleted()) return Gate;
+						continue;
+					}
+					Lists.clear();
+					while (FirstBatch < NextBatch)
+					{
+						auto Batch = std::move(Batches[FirstBatch++]);
 						const auto Counts = Batch.GetLateCounts();
 						Total.Commands += Counts.Commands;
 						Total.Bytes += Counts.Bytes;
 					}
-				};
-				// A continuation owns the prior chain until ordered enqueue and retirement.
-				Retire(Begin - Executor.FinishPrimaries(), Begin);
-				for (size_t Index = Begin; Index < End;)
-				{
-					const size_t Parallel = Executor.TranslatePrimaries(End - Index,
-						[&](size_t Offset) { return Batches[Index + Offset].Resolve(); });
-					const size_t Next = Index + (Parallel ? Parallel : 1);
-					if (!Parallel) Batches[Index].Translate(Executor, ReplayContext, Resources);
-					else if (Completion && Next == End)
-					{
-						Executor.AddClosePrerequisites(*Completion);
-						break;
-					}
-					else Executor.FinishPrimaries();
-					Retire(Index, Next);
-					Index = Next;
 				}
-				return Total;
 			}
 
 			auto ReleaseBatches() -> void
@@ -1941,6 +1967,11 @@ namespace Durin
 
 		private:
 			FTranslationExecutor Executor;
+			bool bStarted = false;
+			size_t FirstBatch = 0;
+			size_t NextBatch = 0;
+			std::vector<FRHICommandList*> Lists;
+			std::span<FRHICommandList*> Remaining;
 			const ERHISubmitFlags Flags;
 			std::vector<FBatch> Batches;
 			std::shared_ptr<FRHIReplayResources> Resources;
@@ -1952,13 +1983,13 @@ namespace Durin
 		explicit FState(
 			IRHICommandContext* GraphicsContext = nullptr,
 			FRHIThread* InRHIThread = nullptr)
-			: ReplayContext(GraphicsContext)
+			: Immediate{GraphicsContext}
 			, RHIThread(InRHIThread)
 		{
 		}
 
 		std::vector<FBatch> PendingBatches;
-		FRHICommandReplayContext ReplayContext;
+		RHIPrivate::FImmediateState Immediate;
 		FRHIThread* RHIThread = nullptr;
 		std::atomic<uint64> LastSubmittedSerial = 0;
 		std::atomic<uint64> CompletedSerial = 0;
@@ -2002,26 +2033,43 @@ namespace Durin
 
 	FRHICommandListBase::FRHICommandListBase(FRHICommandListBase&& Other) noexcept
 		: Storage(std::move(Other.Storage))
-		, GraphicsShaders(std::move(Other.GraphicsShaders))
-		, StaticUniformBuffers(std::move(Other.StaticUniformBuffers))
-		, RecordingState(Other.RecordingState)
-		, ActivePipeline(Other.ActivePipeline)
-		, bHasActiveGraphicsPipelineState(Other.bHasActiveGraphicsPipelineState)
-		, ActiveComputePipelineState(Other.ActiveComputePipelineState)
-		, ActiveGraphicsPipeline(std::move(Other.ActiveGraphicsPipeline))
-		, ActiveComputePipeline(std::move(Other.ActiveComputePipeline))
-		, ActiveRenderPass(std::move(Other.ActiveRenderPass))
-		, bRenderPassChild(Other.bRenderPassChild)
-		, ActiveGPUSubmissionLease(std::move(Other.ActiveGPUSubmissionLease))
-		, DiagnosticRegionDepth(Other.DiagnosticRegionDepth)
-		, ActiveGPUTimingQueries(std::move(Other.ActiveGPUTimingQueries))
-		, ActiveGPUTimingReservations(
-			std::move(Other.ActiveGPUTimingReservations))
-		, ActiveTransitions(std::move(Other.ActiveTransitions))
-		, NumRecordedDrawCommands(Other.NumRecordedDrawCommands)
-		, PendingDrawCounts(std::move(Other.PendingDrawCounts))
+		, RecordingState(std::exchange(Other.RecordingState, ERecordingState::MovedFrom))
 	{
-		Other.RecordingState = ERecordingState::MovedFrom;
+		MoveRecordingState(Other);
+	}
+
+	auto FRHICommandListBase::operator=(FRHICommandListBase&& Other) noexcept -> FRHICommandListBase&
+	{
+		if (this != &Other)
+		{
+			check(RecordingState == ERecordingState::MovedFrom
+				|| (RecordingState == ERecordingState::Recording && Storage && Storage->GetTotalCommands() == 0));
+			Storage = std::move(Other.Storage);
+			RecordingState = std::exchange(Other.RecordingState, ERecordingState::MovedFrom);
+			MoveRecordingState(Other);
+		}
+		return *this;
+	}
+
+	auto FRHICommandListBase::MoveRecordingState(FRHICommandListBase& Other) noexcept -> void
+	{
+		GraphicsShaders = std::move(Other.GraphicsShaders);
+		StaticUniformBuffers = std::move(Other.StaticUniformBuffers);
+		ActivePipeline = Other.ActivePipeline;
+		bHasActiveGraphicsPipelineState = Other.bHasActiveGraphicsPipelineState;
+		ActiveComputePipelineState = Other.ActiveComputePipelineState;
+		ActiveGraphicsPipeline = std::move(Other.ActiveGraphicsPipeline);
+		ActiveComputePipeline = std::move(Other.ActiveComputePipeline);
+		ActiveRenderPass = std::move(Other.ActiveRenderPass);
+		bRenderPassChild = Other.bRenderPassChild;
+		ActiveGPUSubmissionLease = std::move(Other.ActiveGPUSubmissionLease);
+		DiagnosticRegionDepth = Other.DiagnosticRegionDepth;
+		ActiveGPUTimingQueries = std::move(Other.ActiveGPUTimingQueries);
+		ActiveGPUTimingReservations =
+			std::move(Other.ActiveGPUTimingReservations);
+		ActiveTransitions = std::move(Other.ActiveTransitions);
+		NumRecordedDrawCommands = Other.NumRecordedDrawCommands;
+		PendingDrawCounts = std::move(Other.PendingDrawCounts);
 		Other.ActivePipeline = ERHIPipeline::None;
 		Other.bHasActiveGraphicsPipelineState = false;
 		Other.ActiveComputePipelineState = nullptr;
@@ -2030,46 +2078,6 @@ namespace Durin
 		Other.ActiveGPUTimingReservations.clear();
 		Other.ActiveTransitions.clear();
 		Other.NumRecordedDrawCommands = 0;
-	}
-
-	auto FRHICommandListBase::operator=(FRHICommandListBase&& Other) noexcept
-		-> FRHICommandListBase&
-	{
-		if (this != &Other)
-		{
-			check(RecordingState == ERecordingState::MovedFrom
-				|| (RecordingState == ERecordingState::Recording
-					&& Storage && Storage->GetCommandCount() == 0));
-			Storage = std::move(Other.Storage);
-			GraphicsShaders = std::move(Other.GraphicsShaders);
-			StaticUniformBuffers = std::move(Other.StaticUniformBuffers);
-			RecordingState = Other.RecordingState;
-			ActivePipeline = Other.ActivePipeline;
-			bHasActiveGraphicsPipelineState = Other.bHasActiveGraphicsPipelineState;
-			ActiveComputePipelineState = Other.ActiveComputePipelineState;
-			ActiveGraphicsPipeline = std::move(Other.ActiveGraphicsPipeline);
-			ActiveComputePipeline = std::move(Other.ActiveComputePipeline);
-			ActiveRenderPass = std::move(Other.ActiveRenderPass);
-			bRenderPassChild = Other.bRenderPassChild;
-			ActiveGPUSubmissionLease = std::move(Other.ActiveGPUSubmissionLease);
-			DiagnosticRegionDepth = Other.DiagnosticRegionDepth;
-			ActiveGPUTimingQueries = std::move(Other.ActiveGPUTimingQueries);
-			ActiveGPUTimingReservations =
-				std::move(Other.ActiveGPUTimingReservations);
-			ActiveTransitions = std::move(Other.ActiveTransitions);
-			NumRecordedDrawCommands = Other.NumRecordedDrawCommands;
-			PendingDrawCounts = std::move(Other.PendingDrawCounts);
-			Other.RecordingState = ERecordingState::MovedFrom;
-			Other.ActivePipeline = ERHIPipeline::None;
-			Other.bHasActiveGraphicsPipelineState = false;
-			Other.ActiveComputePipelineState = nullptr;
-			Other.DiagnosticRegionDepth = 0;
-			Other.ActiveGPUTimingQueries.clear();
-			Other.ActiveGPUTimingReservations.clear();
-			Other.ActiveTransitions.clear();
-			Other.NumRecordedDrawCommands = 0;
-		}
-		return *this;
 	}
 
 	auto FRHICommandListBase::AllocateCommand(size_t Size, size_t Alignment, ECommandAccess Access) -> void*
@@ -2086,15 +2094,6 @@ namespace Durin
 		Storage->Commit(Command, PayloadSize, OwnedPayloadBytes);
 	}
 
-
-	auto FRHICommandListBase::DetachStorage()
-		-> std::unique_ptr<FRHICommandStorage>
-	{
-		check(Storage);
-		auto Next = std::make_unique<FRHICommandStorage>();
-		Next->ImmediateOwner = Storage->ImmediateOwner;
-		return std::exchange(Storage, std::move(Next));
-	}
 
 	auto FRHICommandListBase::IsFinished() const -> bool
 	{
@@ -2116,7 +2115,7 @@ namespace Durin
 
 	auto FRHICommandListBase::GetNumRecordedCommands() const -> size_t
 	{
-		return Storage ? CheckedAddPayloadBytes(Storage->GetCommandCount(), Storage->GetLateCounts().Commands) : 0;
+		return Storage ? CheckedAddPayloadBytes(Storage->GetTotalCommands(), Storage->GetLateCounts().Commands) : 0;
 	}
 
 	auto FRHICommandListBase::GetNumRecordedDrawCommands() const -> uint64
@@ -2236,99 +2235,26 @@ namespace Durin
 		GTranslationProbe.store(Probe);
 	}
 
-	struct FRHICommandList::FRenderPassChildrenCommand
-	{
-		FChildren Children;
-		size_t OwnedBytes;
-
-		auto GetOwnedPayloadBytes() const -> size_t { return OwnedBytes; }
-		auto Execute(FRHICommandReplayContext& Context) -> void
-		{
-			FTranslationExecutor Executor(Context);
-			for (auto& Child : Children) Executor.ProcessCommandList(*Child->Storage);
-		}
-	};
-
-	struct FRHICommandList::FParallelPassTranslation
-	{
-		FRHIParallelRenderPassRef Info;
-		std::shared_ptr<FChildren> ChildStorage;
-		FChildren& Children;
-		size_t OwnedBytes;
-		std::vector<Tasks::FTask> Recordings;
-		std::shared_ptr<FRHIChildRecordingCounts> Counts;
-		FParallelPassTranslation(FRHIParallelRenderPassRef Pass, std::shared_ptr<FChildren> Inputs, size_t Bytes, std::vector<Tasks::FTask>&& Completions)
-			: Info(std::move(Pass)), ChildStorage(std::move(Inputs)),
-			  Children(*ChildStorage), OwnedBytes(Bytes), Recordings(std::move(Completions)) {}
-		auto GetOwnedPayloadBytes() const -> size_t { return OwnedBytes; }
-
-		auto ReadCounts() const -> FRHIChildRecordingCounts::FCounts
-		{
-			require(Tasks::Wait(Recordings));
-			FRHIChildRecordingCounts::FCounts Result;
-			for (const auto& Child : Children)
-			{
-				require(Child->IsFinished());
-				Result.Commands = CheckedAddPayloadBytes(Result.Commands, Child->GetNumRecordedCommands());
-				Result.Draws = CheckedAddPayloadBytes(Result.Draws, Child->GetNumRecordedDrawCommands());
-				Result.Bytes = CheckedAddPayloadBytes(Result.Bytes, Child->Storage->GetPayloadBytes());
-			}
-			return Result;
-		}
-
-		~FParallelPassTranslation()
-		{
-			if (Counts) Counts->Get();
-			else require(Tasks::Wait(Recordings));
-		}
-
-		auto Execute(FRHICommandReplayContext& Replay) -> void
-		{
-			Replay.Retain(Info);
-			auto& Parent = Replay.GetGraphicsContext("BeginParallelPass");
-			const auto* Probe = GTranslationProbe.load();
-			std::chrono::steady_clock::time_point Start;
-			if (Probe && Probe->Report) Start = std::chrono::steady_clock::now();
-			bool Eligible = Children.size() >= 2 && GetTaskSchedulerWorkerCount() >= 2 && !(Probe && Probe->bForceSerial);
-			if (Eligible && !std::ranges::all_of(Children, [](const auto& Child) { return Child->Storage->bRequireIndependentGraphics; }))
-			{
-				require(Tasks::Wait(Recordings));
-				Eligible = std::ranges::all_of(Children, [](const auto& Child) { return Child->AllowsIndependentTranslation(); });
-			}
-			auto Native = Eligible ? Parent.RHIBeginParallelRenderPass(Info->Info, Info->Name) : nullptr;
-			if (!Native) Parent.RHIBeginRenderPass(Info->Info, Info->Name);
-			FTranslationExecutor Executor(Replay, Native.get());
-			Executor.ReserveChildJobs(Children.size());
-			Executor.DispatchRanges(Children.size(), [&](size_t Index) { return Children[Index]->DispatchEvent; },
-				[&](const Tasks::FTask& Gate, size_t Begin, size_t End) {
-					Executor.DispatchReadyChildren();
-					Executor.AwaitDispatch(Gate);
-					for (size_t Index = Begin; Index < End; ++Index)
-					{
-						auto& Child = *Children[Index];
-						require(Child.IsFinished() && (!Native || Child.AllowsIndependentTranslation()));
-						Executor.ProcessCommandList(*Child.Storage);
-					}
-				});
-			auto Results = Executor.FinishChildren();
-			if (Native) Parent.RHIEndParallelRenderPass(*Native, Results);
-			else Parent.RHIEndRenderPass();
-			if (Probe && Probe->Report)
-			{
-				const auto Elapsed = std::chrono::steady_clock::now() - Start;
-				uint64 Draws = 0;
-				for (const auto& Child : Children) Draws += Child->GetNumRecordedDrawCommands();
-				Probe->Report(Info->Name, Children.size(), Results.size(), Draws,
-					std::chrono::duration<double, std::micro>(Elapsed).count());
-			}
-		}
-	};
-
 	auto FRHIChildRecordingCounts::Get() -> const FCounts&
 	{
+		// Finishing a recorder can synchronously publish its prerequisites. Never
+		// hold the publication lock while waiting for that completion callback.
+		if (!Published.load(std::memory_order_acquire)) require(Tasks::Wait(Recordings));
 		std::call_once(PublishOnce, [this] {
-			Counts = Translation->ReadCounts();
-			Translation = nullptr;
+			Tasks::FTaskEvent Ready("RHI.ChildPrerequisites");
+			for (const auto* Child : Children)
+			{
+				require(Child->IsFinished());
+				Counts.Commands = CheckedAddPayloadBytes(Counts.Commands, Child->GetNumRecordedCommands());
+				Counts.Draws = CheckedAddPayloadBytes(Counts.Draws, Child->GetNumRecordedDrawCommands());
+				Counts.Bytes = CheckedAddPayloadBytes(Counts.Bytes, Child->Storage->GetPayloadBytes());
+				bIndependent &= Child->AllowsIndependentTranslation();
+				const auto Task = Child->Storage->GetDispatchPrerequisite();
+				if (!Task.IsCompleted()) Ready.AddPrerequisites(Task);
+			}
+			Ready.Trigger();
+			Gate = Ready;
+			Children.clear();
 			Published.store(true, std::memory_order_release);
 		});
 		return Counts;
@@ -2368,58 +2294,81 @@ namespace Durin
 				Recordings.push_back(Child->DispatchEvent);
 			}
 		}
-		size_t OwnedBytes = Children.capacity() * sizeof(FChildren::value_type);
-		OwnedBytes = CheckedAddPayloadBytes(OwnedBytes, Recordings.capacity() * sizeof(Tasks::FTask));
-		if (bCompletePass) OwnedBytes = CheckedAddPayloadBytes(OwnedBytes, sizeof(FRHIParallelRenderPassInfo));
-		size_t ChildCommands = 0;
 		std::erase_if(PendingDrawCounts, [&](const auto& Entry) {
 			if (!Entry->Published.load(std::memory_order_acquire)) return false;
 			NumRecordedDrawCommands = CheckedAddPayloadBytes(NumRecordedDrawCommands, Entry->Counts.Draws);
 			return true;
 		});
-		auto DrawCount = NumRecordedDrawCommands;
-		for (const auto& Child : Children)
-		{
-			requiref(Child && (!Recordings.empty() || Child->IsFinished()) && Child->ActiveRenderPass == Pass,
-				"Child must be finished and belong to the inserted render pass.");
-			OwnedBytes = CheckedAddPayloadBytes(OwnedBytes, sizeof(FRHISubCommandList) + sizeof(FRHICommandStorage));
-			if (!Recordings.empty()) continue;
-			ChildCommands = CheckedAddPayloadBytes(ChildCommands, Child->GetNumRecordedCommands());
-			DrawCount = CheckedAddPayloadBytes(DrawCount, Child->GetNumRecordedDrawCommands());
-			OwnedBytes = CheckedAddPayloadBytes(OwnedBytes, Child->Storage->GetPayloadBytes());
-		}
-		// Ordinary late children can still acquire PSOs. Independent children cannot,
-		// so leave their early translation and per-child publication intact.
+		const bool Restricted = std::ranges::all_of(Children, [](const auto& Child) {
+			return Child->Storage->bRequireIndependentGraphics;
+		});
+		size_t Commands = 0, Bytes = 0;
+		uint64 Draws = 0;
+		std::shared_ptr<FRHIChildRecordingCounts> Late;
 		if (Recordings.empty())
-			for (const auto& Child : Children) AddDispatchPrerequisite(Child->Storage->GetDispatchPrerequisite());
+		{
+			for (const auto& Child : Children)
+			{
+				require(Child->IsFinished());
+				AddDispatchPrerequisite(Child->Storage->GetDispatchPrerequisite());
+				Commands = CheckedAddPayloadBytes(Commands, Child->GetNumRecordedCommands());
+				Bytes = CheckedAddPayloadBytes(Bytes, Child->Storage->GetPayloadBytes());
+				Draws = CheckedAddPayloadBytes(Draws, Child->GetNumRecordedDrawCommands());
+			}
+			NumRecordedDrawCommands = CheckedAddPayloadBytes(NumRecordedDrawCommands, Draws);
+		}
+		else
+		{
+			Late = std::make_shared<FRHIChildRecordingCounts>();
+			Late->Recordings = std::move(Recordings);
+			for (auto& Child : Children) Late->Children.push_back(Child.get());
+			Bytes = sizeof(FRHIChildRecordingCounts) + Late->Recordings.capacity() * sizeof(Tasks::FTask)
+				+ Late->Children.capacity() * sizeof(FRHISubCommandList*);
+			// Only restricted children can publish individually without a late PSO gate.
+			if (!Restricted)
+				AddDispatchPrerequisite(Tasks::Launch("RHI.ResolveChildPrerequisites", [Late] {
+					Late->Get();
+					if (!Late->Gate.IsCompleted()) Tasks::AddNested(Late->Gate);
+				}, Late->Recordings, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline));
+			Storage->LateCounts.push_back(Late);
+			PendingDrawCounts.push_back(Late);
+		}
+
 		if (bCompletePass)
 		{
-			auto Owned = std::make_shared<FChildren>(std::move(Children));
-			if (!Recordings.empty() && std::ranges::any_of(*Owned, [](const auto& Child) {
-				return !Child->Storage->bRequireIndependentGraphics;
-			}))
-			{
-				AddDispatchPrerequisite(Tasks::Launch("RHI.ResolveChildPrerequisites", [Owned] {
-					for (const auto& Child : *Owned)
-					{
-						const auto Gate = Child->Storage->GetDispatchPrerequisite();
-						if (!Gate.IsCompleted()) Tasks::AddNested(Gate);
-					}
-				}, Recordings, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline));
-			}
-			auto* Translation = RecordCommand<FParallelPassTranslation>(Pass, std::move(Owned), OwnedBytes, std::move(Recordings));
-			if (!Translation->Recordings.empty())
-			{
-				auto Counts = std::make_shared<FRHIChildRecordingCounts>();
-				Counts->Translation = Translation;
-				Translation->Counts = Counts;
-				Storage->LateCounts.push_back(Counts);
-				PendingDrawCounts.push_back(std::move(Counts));
-			}
+			Storage->ParallelPassBegin = std::make_unique<FRHIAttachedPass>();
+			auto& Begin = *Storage->ParallelPassBegin;
+			Begin.Info = Pass;
+			Begin.ChildCount = Children.size();
+			Begin.Draws = Draws;
+			Begin.Late = Late;
+			Begin.bIndependent = Restricted || (!Late && std::ranges::all_of(Children,
+				[](const auto& Child) { return Child->AllowsIndependentTranslation(); }));
+			RecordCommand<FCommands::FBeginParallelRenderPassCommand>();
 		}
-		else RecordCommand<FRenderPassChildrenCommand>(std::move(Children), OwnedBytes);
-		Storage->CountChildCommands(ChildCommands);
-		NumRecordedDrawCommands = DrawCount;
+
+		// Split the complete recorder, carrying logical recording state across the pass.
+		// Open GPU scopes and diagnostics belong to the continuing parent.
+		auto Next = std::make_unique<FRHICommandStorage>();
+		Next->ImmediateOwner = Storage->ImmediateOwner;
+		Next->AttachedCmdLists = std::move(Storage->AttachedCmdLists);
+		Next->DispatchPrerequisites = std::move(Storage->DispatchPrerequisites);
+		Next->LateCounts = std::move(Storage->LateCounts);
+		Next->AttachedCommands = CheckedAddPayloadBytes(Storage->GetTotalCommands(), Commands);
+		Next->AttachedBytes = CheckedAddPayloadBytes(Storage->GetPayloadBytes(), Bytes);
+		Next->AttachedBytes = CheckedAddPayloadBytes(Next->AttachedBytes, sizeof(FRHICommandList)
+			+ sizeof(FRHICommandStorage) + Children.size() * (sizeof(FRHISubCommandList) + sizeof(FRHICommandStorage)));
+		Storage->bIndependentPrimary = Next->bIndependentPrimary = false;
+		auto Prefix = std::make_unique<FRHICommandList>(std::move(*this));
+		Storage = std::move(Next);
+		MoveRecordingState(*Prefix);
+		RecordingState = ERecordingState::Recording;
+		Prefix->RecordingState = ERecordingState::Finished;
+		Prefix->MarkAdmitted();
+		Storage->Previous = Prefix.get();
+		Storage->AttachedCmdLists.push_back(std::move(Prefix));
+		for (auto& Child : Children) Storage->AttachedCmdLists.push_back(std::move(Child));
+		if (bCompletePass) RecordCommand<FCommands::FEndParallelRenderPassCommand>();
 		bHasActiveGraphicsPipelineState = false;
 		ActiveGraphicsPipeline = {};
 	}
@@ -2436,7 +2385,7 @@ namespace Durin
 			if (!std::ranges::contains(Recorded.Waits, Wait))
 				Recorded.Waits.push_back(Wait);
 		}
-		auto Lease = std::make_shared<FGPUSubmissionRecordingLease>();
+		auto Lease = std::make_shared<FCommands::FGPUSubmissionRecordingLease>();
 		Lease->Queue = Desc.Queue;
 		// An explicit submission pins its physical queue. Scope any necessary
 		// pipeline change to the submission, including the replayed begin/end.
@@ -2453,7 +2402,7 @@ namespace Durin
 				}
 			}
 		}
-		RecordCommand<FBeginGPUSubmissionCommand>(std::move(Recorded), ActivePipeline, Lease);
+		RecordCommand<FCommands::FBeginGPUSubmissionCommand>(std::move(Recorded), ActivePipeline, Lease);
 		ActiveGPUSubmissionLease = Lease;
 		return Lease->Signal;
 	}
@@ -2461,9 +2410,9 @@ namespace Durin
 	auto FRHICommandListBase::EndGPUSubmission() -> void
 	{
 		requiref(!ActiveRenderPass && ActiveGPUSubmissionLease, "GPU submission end requires a matching begin outside a render pass.");
-		auto Lease = std::static_pointer_cast<FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease);
+		auto Lease = std::static_pointer_cast<FCommands::FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease);
 		if (Lease->PreviousPipeline) SetActivePipeline(*Lease->PreviousPipeline);
-		RecordCommand<FEndGPUSubmissionCommand>(ActivePipeline, Lease);
+		RecordCommand<FCommands::FEndGPUSubmissionCommand>(ActivePipeline, Lease);
 		ActiveGPUSubmissionLease.reset();
 	}
 
@@ -2471,18 +2420,18 @@ namespace Durin
 	{
 		requiref(Transfer && !ActiveRenderPass, "Queue release requires a transfer outside a render pass.");
 		if (ActiveGPUSubmissionLease)
-			requiref(std::static_pointer_cast<FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease)->Queue == Transfer->GetSourceQueue(),
+			requiref(std::static_pointer_cast<FCommands::FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease)->Queue == Transfer->GetSourceQueue(),
 				"Queue release must belong to the active GPU submission queue.");
-		RecordCommand<FQueueOwnershipCommand>(std::move(Transfer), true);
+		RecordCommand<FCommands::FQueueOwnershipCommand>(std::move(Transfer), true);
 	}
 
 	auto FRHICommandListBase::AcquireQueueOwnership(std::shared_ptr<FRHIQueueTransfer> Transfer) -> void
 	{
 		requiref(Transfer && !ActiveRenderPass, "Queue acquire requires a transfer outside a render pass.");
 		if (ActiveGPUSubmissionLease)
-			requiref(std::static_pointer_cast<FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease)->Queue == Transfer->GetDestinationQueue(),
+			requiref(std::static_pointer_cast<FCommands::FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease)->Queue == Transfer->GetDestinationQueue(),
 				"Queue acquire must belong to the active GPU submission queue.");
-		RecordCommand<FQueueOwnershipCommand>(std::move(Transfer), false);
+		RecordCommand<FCommands::FQueueOwnershipCommand>(std::move(Transfer), false);
 	}
 
 	auto FRHICommandListBase::SwitchPipeline(ERHIPipeline Pipeline) -> ERHIPipeline
@@ -2495,16 +2444,18 @@ namespace Durin
 			GraphicsShaders = {};
 			StaticUniformBuffers = {};
 		}
-		else if (ActiveGPUSubmissionLease)
+		else
 		{
-			const auto Required = std::static_pointer_cast<FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease)->RequiredPipeline;
+			const auto Required = ActiveGPUSubmissionLease
+				? std::static_pointer_cast<FCommands::FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease)->RequiredPipeline
+				: ERHIPipeline::None;
 			ValidatePipeline(Pipeline, Required);
 		}
 		const auto Previous = ActivePipeline;
 		if (Previous != Pipeline)
 		{
 			Storage->bIndependentPrimary &= !Storage->PrimaryPass && Pipeline == ERHIPipeline::Graphics;
-			RecordCommand<FSwitchPipelineCommand, ECommandAccess::Primary>(Pipeline);
+			RecordCommand<FCommands::FSwitchPipelineCommand, ECommandAccess::Primary>(Pipeline);
 			SetActivePipeline(Pipeline);
 		}
 		return Previous;
@@ -2522,7 +2473,7 @@ namespace Durin
 
 	auto FRHICommandListBase::BeginDiagnosticRegion(std::string_view Name) -> void
 	{
-		RecordCommand<FBeginDiagnosticRegionCommand>(Name.empty() ? std::string_view("Unnamed") : Name);
+		RecordCommand<FCommands::FBeginDiagnosticRegionCommand>(Name.empty() ? std::string_view("Unnamed") : Name);
 		++DiagnosticRegionDepth;
 	}
 
@@ -2533,7 +2484,7 @@ namespace Durin
 			RecordInvalidDiagnosticRegion();
 			return;
 		}
-		RecordCommand<FEndDiagnosticRegionCommand>();
+		RecordCommand<FCommands::FEndDiagnosticRegionCommand>();
 		--DiagnosticRegionDepth;
 	}
 
@@ -2543,8 +2494,8 @@ namespace Durin
 		requiref(Query, "BeginGPUTimingQuery requires a query.");
 		requiref(Query->TryReserveRecording(),
 			"GPU timing query is already recording or pending.");
-		auto Reservation = std::make_shared<FGPUTimingRecordingReservation>(Query);
-		RecordCommand<FBeginGPUTimingQueryCommand>(Reservation);
+		auto Reservation = std::make_shared<FCommands::FGPUTimingRecordingReservation>(Query);
+		RecordCommand<FCommands::FBeginGPUTimingQueryCommand>(Reservation);
 		ActiveGPUTimingQueries.push_back(Query);
 		ActiveGPUTimingReservations.push_back(std::move(Reservation));
 	}
@@ -2558,9 +2509,9 @@ namespace Durin
 		checkf(Query && !ActiveGPUTimingQueries.empty()
 			&& ActiveGPUTimingQueries.back() == Query,
 			"EndGPUTimingQuery requires the innermost active query on this command list.");
-		auto Reservation = std::static_pointer_cast<FGPUTimingRecordingReservation>(
+		auto Reservation = std::static_pointer_cast<FCommands::FGPUTimingRecordingReservation>(
 			ActiveGPUTimingReservations.back());
-		RecordCommand<FEndGPUTimingQueryCommand>(std::move(Reservation));
+		RecordCommand<FCommands::FEndGPUTimingQueryCommand>(std::move(Reservation));
 		ActiveGPUTimingQueries.pop_back();
 		ActiveGPUTimingReservations.pop_back();
 	}
@@ -2574,7 +2525,7 @@ namespace Durin
 		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(Info, Name);
 		Storage->bIndependentPrimary &= !Storage->PrimaryPass && !Storage->ImmediateOwner;
 		Storage->PrimaryPass = &Pass->Info;
-		RecordCommand<FBeginRenderPassCommand, ECommandAccess::Primary>(Pass);
+		RecordCommand<FCommands::FBeginRenderPassCommand, ECommandAccess::Primary>(Pass);
 		ActiveRenderPass = std::move(Pass);
 	}
 
@@ -2583,7 +2534,7 @@ namespace Durin
 		requiref(!bRenderPassChild, "A subcommand list cannot end its parent's render pass.");
 		checkf(ActiveRenderPass,
 			"EndRenderPass requires a matching BeginRenderPass while recording.");
-		RecordCommand<FEndRenderPassCommand, ECommandAccess::Primary>();
+		RecordCommand<FCommands::FEndRenderPassCommand, ECommandAccess::Primary>();
 		ActiveRenderPass.reset();
 	}
 
@@ -2591,14 +2542,14 @@ namespace Durin
 	{
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"BeginDrawingViewport requires an active graphics pipeline while recording.");
-		RecordCommand<FBeginDrawingViewportCommand>(Viewport, RenderTargetTexture);
+		RecordCommand<FCommands::FBeginDrawingViewportCommand>(Viewport, RenderTargetTexture);
 	}
 
 	auto FRHICommandListImmediate::EndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void
 	{
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"EndDrawingViewport requires an active graphics pipeline while recording.");
-		RecordCommand<FEndDrawingViewportCommand>(Viewport, bPresent, bLockToVsync);
+		RecordCommand<FCommands::FEndDrawingViewportCommand>(Viewport, bPresent, bLockToVsync);
 	}
 
 	auto FRHICommandList::SetGraphicsPipelineState(FRHIGraphicsPipelineState& State) -> void
@@ -2606,7 +2557,7 @@ namespace Durin
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"SetGraphicsPipelineState requires an active graphics pipeline while recording.");
 		GraphicsShaders = State.GetShaders();
-		RecordIndependentGraphicsCommand<FSetGraphicsPipelineStateCommand>(State);
+		RecordIndependentGraphicsCommand<FCommands::FSetGraphicsPipelineStateCommand>(State);
 		bHasActiveGraphicsPipelineState = true;
 		ActiveGraphicsPipeline = {};
 	}
@@ -2618,7 +2569,7 @@ namespace Durin
 			"SetComputePipelineState requires an active pipeline while recording.");
 		checkf(!ActiveRenderPass,
 			"SetComputePipelineState cannot be recorded inside a render pass.");
-		RecordCommand<FSetComputePipelineStateCommand>(State);
+		RecordCommand<FCommands::FSetComputePipelineStateCommand>(State);
 		ActiveComputePipelineState = &State;
 		ActiveComputePipeline = {};
 	}
@@ -2645,8 +2596,8 @@ namespace Durin
 			AddDispatchPrerequisite(std::move(Gate));
 		}
 		if (!Request.IsCompute() && ActiveRenderPass && !bRenderPassChild)
-			RecordIndependentGraphicsCommand<FValidatePipelineCommand>(Request);
-		else RecordCommand<FValidatePipelineCommand>(Request);
+			RecordIndependentGraphicsCommand<FCommands::FValidatePipelineCommand>(Request);
+		else RecordCommand<FCommands::FValidatePipelineCommand>(Request);
 	}
 	auto FRHICommandList::SetGraphicsPipelineState(const FGraphicsPipelineStateRef& Pipeline) -> void
 	{
@@ -2654,7 +2605,7 @@ namespace Durin
 		const auto& Request = *Pipeline->Compilation;
 		check(ActivePipeline == ERHIPipeline::Graphics && Request.IsValid() && !Request.IsCompute());
 		RequirePipeline(Pipeline);
-		RecordIndependentGraphicsCommand<FSetCachedPipelineStateCommand>(Request, Pipeline);
+		RecordIndependentGraphicsCommand<FCommands::FSetCachedPipelineStateCommand>(Request, Pipeline);
 		bHasActiveGraphicsPipelineState = true;
 		ActiveGraphicsPipeline = Pipeline;
 		GraphicsShaders = Pipeline->GetShaders();
@@ -2666,7 +2617,7 @@ namespace Durin
 		check(IsSingleRHIPipeline(ActivePipeline) && !ActiveRenderPass && Request.IsCompute());
 		check(Request.GetPipelineLayout());
 		RequirePipeline(Pipeline);
-		RecordCommand<FSetCachedPipelineStateCommand>(Request, Pipeline);
+		RecordCommand<FCommands::FSetCachedPipelineStateCommand>(Request, Pipeline);
 		ActiveComputePipelineState = nullptr;
 		ActiveComputePipeline = Pipeline;
 	}
@@ -2675,14 +2626,14 @@ namespace Durin
 	{
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"BindVertexBuffer requires an active graphics pipeline while recording.");
-		RecordIndependentGraphicsCommand<FBindVertexBufferCommand>(StreamIndex, VertexBuffer, Offset);
+		RecordIndependentGraphicsCommand<FCommands::FBindVertexBufferCommand>(StreamIndex, VertexBuffer, Offset);
 	}
 
 	auto FRHICommandList::BindIndexBuffer(FRHIBuffer* Buffer, uint32 Offset) -> void
 	{
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"BindIndexBuffer requires an active graphics pipeline while recording.");
-		RecordIndependentGraphicsCommand<FBindIndexBufferCommand>(Buffer, Offset);
+		RecordIndependentGraphicsCommand<FCommands::FBindIndexBufferCommand>(Buffer, Offset);
 	}
 
 	auto FRHIComputeCommandList::TransitionBuffers(
@@ -2696,6 +2647,7 @@ namespace Durin
 						"A resource range cannot be transitioned while its split transition is open.");
 		}
 		if (Transitions.empty()) return;
+		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		checkf(!ActiveRenderPass,
 			"Buffer transitions cannot be recorded inside a render pass.");
 #if DO_CHECK
@@ -2703,13 +2655,14 @@ namespace Durin
 		checkf(ValidationResult,
 			"Invalid RHI buffer transition batch: {}", ToString(ValidationResult.error()));
 #endif
-		RecordCommand<FBufferTransitionCommand>(Transitions);
+		RecordCommand<FCommands::FBufferTransitionCommand>(Transitions);
 	}
 
 	auto FRHIComputeCommandList::TransitionTextures(
 		std::span<const FRHITextureTransition> Transitions) -> void
 	{
 		if (Transitions.empty()) return;
+		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		for (const auto& Transition : Transitions)
 			for (const auto& Active : ActiveTransitions)
 				for (const auto& Pending : Active->GetTextureTransitions())
@@ -2722,15 +2675,16 @@ namespace Durin
 		checkf(ValidationResult,
 			"Invalid RHI texture transition batch: {}", ToString(ValidationResult.error()));
 #endif
-		RecordCommand<FTextureTransitionCommand>(Transitions);
+		RecordCommand<FCommands::FTextureTransitionCommand>(Transitions);
 	}
 
 	auto FRHIComputeCommandList::AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void
 	{
+		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		const auto [Before, After] = Barrier;
 		requiref(After && Before != After && !ActiveRenderPass,
 			"Aliasing requires distinct resources outside render passes.");
-		RecordCommand<FAliasingBarrierCommand>(Before, After);
+		RecordCommand<FCommands::FAliasingBarrierCommand>(Before, After);
 	}
 
 	auto FRHIComputeCommandList::BeginTransition(
@@ -2751,8 +2705,9 @@ namespace Durin
 					requiref(!TextureTransitionsOverlap(A, B),
 						"Open split transitions cannot overlap one texture range.");
 		}
+		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		ActiveTransitions.push_back(Transition);
-		RecordCommand<FBeginTransitionCommand>(std::move(Transition));
+		RecordCommand<FCommands::FBeginTransitionCommand>(std::move(Transition));
 	}
 
 	auto FRHIComputeCommandList::EndTransition(
@@ -2763,8 +2718,9 @@ namespace Durin
 		const auto It = std::ranges::find(ActiveTransitions, Transition);
 		requiref(It != ActiveTransitions.end(),
 			"Split transition end requires a matching begin on this command list.");
+		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		ActiveTransitions.erase(It);
-		RecordCommand<FEndTransitionCommand>(std::move(Transition));
+		RecordCommand<FCommands::FEndTransitionCommand>(std::move(Transition));
 	}
 
 	auto FRHICommandList::CopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
@@ -2772,52 +2728,56 @@ namespace Durin
 	{
 
 		if (Regions.empty()) return;
+		checkf(ActivePipeline == ERHIPipeline::Graphics, "Copies require an active graphics pipeline.");
 		checkf(!ActiveRenderPass, "Buffer copies cannot be recorded inside a render pass.");
 #if DO_CHECK
 		const auto ValidationResult = ValidateBufferCopies(Source, Destination, Regions);
 		checkf(ValidationResult,
 			"Invalid RHI buffer copy batch: {}", ToString(ValidationResult.error()));
 #endif
-		RecordCommand<FCopyBufferCommand, ECommandAccess::Copy>(Source, Destination, Regions);
+		RecordCommand<FCommands::FCopyBufferCommand, ECommandAccess::Copy>(Source, Destination, Regions);
 	}
 
 	auto FRHICommandList::CopyBufferToTexture(FRHIBuffer* Source, FRHITexture* Destination,
 		std::span<const FRHIBufferTextureCopyRegion> Regions) -> void
 	{
 		if (Regions.empty()) return;
+		checkf(ActivePipeline == ERHIPipeline::Graphics, "Copies require an active graphics pipeline.");
 		checkf(!ActiveRenderPass, "Buffer-to-texture copies cannot be recorded inside a render pass.");
 #if DO_CHECK
 		const auto ValidationResult = ValidateBufferToTextureCopies(Source, Destination, Regions);
 		checkf(ValidationResult,
 			"Invalid RHI buffer-to-texture copy batch: {}", ToString(ValidationResult.error()));
 #endif
-		RecordCommand<FCopyBufferToTextureCommand>(Source, Destination, Regions);
+		RecordCommand<FCommands::FCopyBufferToTextureCommand>(Source, Destination, Regions);
 	}
 
 	auto FRHICommandList::CopyTextureToBuffer(FRHITexture* Source, FRHIBuffer* Destination,
 		std::span<const FRHIBufferTextureCopyRegion> Regions) -> void
 	{
 		if (Regions.empty()) return;
+		checkf(ActivePipeline == ERHIPipeline::Graphics, "Copies require an active graphics pipeline.");
 		checkf(!ActiveRenderPass, "Texture-to-buffer copies cannot be recorded inside a render pass.");
 #if DO_CHECK
 		const auto ValidationResult = ValidateTextureToBufferCopies(Source, Destination, Regions);
 		checkf(ValidationResult,
 			"Invalid RHI texture-to-buffer copy batch: {}", ToString(ValidationResult.error()));
 #endif
-		RecordCommand<FCopyTextureToBufferCommand>(Source, Destination, Regions);
+		RecordCommand<FCommands::FCopyTextureToBufferCommand>(Source, Destination, Regions);
 	}
 
 	auto FRHICommandList::CopyTexture(FRHITexture* Source, FRHITexture* Destination,
 		std::span<const FRHITextureCopyRegion> Regions) -> void
 	{
 		if (Regions.empty()) return;
+		checkf(ActivePipeline == ERHIPipeline::Graphics, "Copies require an active graphics pipeline.");
 		checkf(!ActiveRenderPass, "Texture copies cannot be recorded inside a render pass.");
 #if DO_CHECK
 		const auto ValidationResult = ValidateTextureCopies(Source, Destination, Regions);
 		checkf(ValidationResult,
 			"Invalid RHI texture copy batch: {}", ToString(ValidationResult.error()));
 #endif
-		RecordCommand<FCopyTextureCommand>(Source, Destination, Regions);
+		RecordCommand<FCommands::FCopyTextureCommand>(Source, Destination, Regions);
 	}
 
 	auto FRHICommandList::Draw(const FRHIDrawArguments& Arguments) -> void
@@ -2826,7 +2786,7 @@ namespace Durin
 			"Draw requires an active graphics pipeline while recording.");
 		if (Arguments.VertexCount == 0 || Arguments.InstanceCount == 0) return;
 		ApplyGraphicsStaticSlots();
-		RecordIndependentGraphicsCommand<FDrawCommand>(Arguments);
+		RecordIndependentGraphicsCommand<FCommands::FDrawCommand>(Arguments);
 		CountRecordedDrawCommand();
 	}
 
@@ -2837,7 +2797,7 @@ namespace Durin
 			"DrawIndexed requires an active graphics pipeline while recording.");
 		if (Arguments.IndexCount == 0 || Arguments.InstanceCount == 0) return;
 		ApplyGraphicsStaticSlots();
-		RecordIndependentGraphicsCommand<FDrawIndexedCommand>(Arguments);
+		RecordIndependentGraphicsCommand<FCommands::FDrawIndexedCommand>(Arguments);
 		CountRecordedDrawCommand();
 	}
 
@@ -2866,7 +2826,7 @@ namespace Durin
 	{
 		ValidateIndirectDrawRecording("DrawIndirect", ArgumentBuffer, Offset, sizeof(FRHIDrawIndirectArguments));
 		ApplyGraphicsStaticSlots();
-		RecordIndependentGraphicsCommand<FDrawIndirectCommand>(ArgumentBuffer, Offset);
+		RecordIndependentGraphicsCommand<FCommands::FDrawIndirectCommand>(ArgumentBuffer, Offset);
 		CountRecordedDrawCommand();
 	}
 
@@ -2875,7 +2835,7 @@ namespace Durin
 	{
 		ValidateIndirectDrawRecording("DrawIndexedIndirect", ArgumentBuffer, Offset, sizeof(FRHIDrawIndexedIndirectArguments));
 		ApplyGraphicsStaticSlots();
-		RecordIndependentGraphicsCommand<FDrawIndexedIndirectCommand>(ArgumentBuffer, Offset);
+		RecordIndependentGraphicsCommand<FCommands::FDrawIndexedIndirectCommand>(ArgumentBuffer, Offset);
 		CountRecordedDrawCommand();
 	}
 
@@ -2906,7 +2866,7 @@ namespace Durin
 				|| Counts[Axis] <= Capabilities->MaxComputeWorkGroupCount[Axis],
 				"Dispatch group count exceeds the published device limit.");
 		}
-		RecordCommand<FDispatchCommand>(GroupCountX, GroupCountY, GroupCountZ);
+		RecordCommand<FCommands::FDispatchCommand>(GroupCountX, GroupCountY, GroupCountZ);
 	}
 
 	auto FRHIComputeCommandList::DispatchIndirect(FRHIBuffer* ArgumentBuffer,
@@ -2922,21 +2882,21 @@ namespace Durin
 			sizeof(FRHIDispatchIndirectArguments), Capabilities
 				&& Capabilities->bSupportsIndirectDispatch);
 		requiref(Validation.has_value(), "Invalid indirect arguments: {}", ToString(Validation.error()));
-		RecordCommand<FDispatchIndirectCommand>(ArgumentBuffer, Offset);
+		RecordCommand<FCommands::FDispatchIndirectCommand>(ArgumentBuffer, Offset);
 	}
 
 	auto FRHICommandList::SetViewport(float MinX, float MinY, float MinZ, float MaxX, float MaxY, float MaxZ) -> void
 	{
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"SetViewport requires an active graphics pipeline while recording.");
-		RecordIndependentGraphicsCommand<FSetViewportCommand>(MinX, MinY, MinZ, MaxX, MaxY, MaxZ);
+		RecordIndependentGraphicsCommand<FCommands::FSetViewportCommand>(MinX, MinY, MinZ, MaxX, MaxY, MaxZ);
 	}
 
 	auto FRHICommandList::SetScissor(float MinX, float MinY, float Width, float Height) -> void
 	{
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"SetScissor requires an active graphics pipeline while recording.");
-		RecordIndependentGraphicsCommand<FSetScissorCommand>(MinX, MinY, Width, Height);
+		RecordIndependentGraphicsCommand<FCommands::FSetScissorCommand>(MinX, MinY, Width, Height);
 	}
 
 	auto FRHICommandList::SetDepthBias(float ConstantFactor, float Clamp,
@@ -2947,7 +2907,7 @@ namespace Durin
 		checkf(std::isfinite(ConstantFactor) && std::isfinite(Clamp)
 			&& std::isfinite(SlopeFactor),
 			"SetDepthBias requires finite values.");
-		RecordIndependentGraphicsCommand<FSetDepthBiasCommand>(ConstantFactor, Clamp, SlopeFactor);
+		RecordIndependentGraphicsCommand<FCommands::FSetDepthBiasCommand>(ConstantFactor, Clamp, SlopeFactor);
 	}
 
 	auto FRHICommandListBase::WriteBuffer(FRHIBuffer* Buffer, const void* Data,
@@ -2969,12 +2929,12 @@ namespace Durin
 		require(Buffer && Data);
 		const auto Bytes = Data->GetData();
 		require(!Bytes.empty() && Offset <= Buffer->GetSize() && Bytes.size() <= Buffer->GetSize() - Offset);
-		RecordCommand<FBufferWriteCommand>(TRefCountPtr<FRHIBuffer>(Buffer), Offset, std::move(Data));
+		RecordCommand<FCommands::FBufferWriteCommand>(TRefCountPtr<FRHIBuffer>(Buffer), Offset, std::move(Data));
 	}
 
 	auto FRHICommandListBase::InitializeTexture(FRHITexture* Texture) -> void
 	{
-		RecordCommand<FInitializeTextureCommand>(Texture);
+		RecordCommand<FCommands::FInitializeTextureCommand>(Texture);
 	}
 
 	auto FRHICommandListBase::UpdateTexture2D(FRHITexture* Texture, uint32 MipIndex,
@@ -3003,7 +2963,7 @@ namespace Durin
 		require(Texture && Data && !Data->IsVolume() && Texture->GetFormat() == Data->GetFormat());
 		require(ValidateTexture2DUpdate(GetTextureUploadDesc(*Texture), Data->GetMip(),
 			Data->GetLayer(), Data->GetRegion2D(), Data->GetLayout().RowPitch).has_value());
-		RecordCommand<FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data));
+		RecordCommand<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data));
 	}
 
 	auto FRHICommandListBase::UpdateTexture3D(FRHITexture* Texture,
@@ -3012,7 +2972,7 @@ namespace Durin
 		require(Texture && Data && Data->IsVolume() && Texture->GetFormat() == Data->GetFormat());
 		require(ValidateTexture3DUpdate(GetTextureUploadDesc(*Texture), Data->GetMip(),
 			Data->GetRegion3D(), Data->GetLayout().RowPitch, Data->GetLayout().DepthPitch).has_value());
-		RecordCommand<FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data));
+		RecordCommand<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data));
 	}
 
 	auto FRHIComputeCommandList::PushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void
@@ -3025,7 +2985,7 @@ namespace Durin
 			"Compute push constants require compute-only stage visibility.");
 		check(Size == 0 || Data);
 		const auto Bytes = std::span(static_cast<const std::byte*>(Data), Size);
-		RecordIndependentGraphicsCommand<FPushConstantsCommand>(StageFlags, Offset, Storage->CopyArray(Bytes));
+		RecordIndependentGraphicsCommand<FCommands::FPushConstantsCommand>(StageFlags, Offset, Storage->CopyArray(Bytes));
 	}
 
 	auto FRHIComputeCommandList::SetShaderParameters(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InResourceParameters) -> void
@@ -3040,7 +3000,7 @@ namespace Durin
 		if (!CanonicalizeShaderParameters(CanonicalParameters)) return;
 		if (bRenderPassChild || (ActiveRenderPass && Storage->bIndependentPrimary)) Storage->TrackBindings(CanonicalParameters);
 		else Storage->bIndependentPrimary = false;
-		RecordIndependentGraphicsCommand<FSetShaderParametersCommand>(InShader, CanonicalParameters);
+		RecordIndependentGraphicsCommand<FCommands::FSetShaderParametersCommand>(InShader, CanonicalParameters);
 	}
 
 	auto FRHIStaticUniformBufferBinding::ResolveStorageView(uint32 MemberIndex, uint32 ElementSize,
@@ -3143,7 +3103,7 @@ namespace Durin
 			"Compute shader parameters require a compute shader.");
 		if (bRenderPassChild || (ActiveRenderPass && Storage->bIndependentPrimary)) Storage->TrackBindings(Batch->GetParameters());
 		else Storage->bIndependentPrimary = false;
-		RecordIndependentGraphicsCommand<FSetPreparedShaderParametersCommand>(std::move(Batch));
+		RecordIndependentGraphicsCommand<FCommands::FSetPreparedShaderParametersCommand>(std::move(Batch));
 	}
 
 	FRHICommandListImmediate::FRHICommandListImmediate(
@@ -3162,19 +3122,19 @@ namespace Durin
 	}
 
 	auto FRHICommandListImmediate::QueueCommandList(FRHICommandList&& CommandList) -> void
-	{ Executor->QueueCommandList(CommandList); }
+	{ Executor->QueueCommandList(std::move(CommandList)); }
 
 	auto FRHICommandListImmediate::QueueAsyncCommandList(Tasks::TTask<FRHICommandList>&& Recording) -> void
 	{
 		require(Recording.IsValid() && !ActiveRenderPass && ActiveGPUTimingQueries.empty());
 		Executor->SealImmediateSegment();
-		Executor->State->PendingBatches.emplace_back(std::move(Recording), ActivePipeline);
+		Executor->State->PendingBatches.emplace_back(std::move(Recording));
 	}
 
 	auto FRHICommandListImmediate::DispatchToRHIThread() -> uint64
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RHI.DispatchToRHIThread");
-		return Executor->Submit({}, ERHISubmitFlags::None);
+		return Executor->Submit(ERHISubmitFlags::None);
 	}
 
 	auto FRHICommandListImmediate::IsRHIThreadEnabled() const -> bool
@@ -3205,7 +3165,7 @@ namespace Durin
 		{
 			EnumAddFlags(SubmitFlags, ERHISubmitFlags::FlushRHIThread);
 		}
-		Executor->Submit({}, SubmitFlags);
+		Executor->Submit(SubmitFlags);
 	}
 
 	auto FRHICommandListImmediate::LockBuffer(FRHIBuffer* Buffer, uint32 Offset, uint32 Size, EResourceLockMode LockMode) -> void*
@@ -3245,11 +3205,11 @@ namespace Durin
 		LockState->PendingLocks.erase(It);
 		if (Pending->MappedWrite)
 		{
-			RecordCommand<FBufferMappedWriteCommand>(std::move(Pending->Buffer),
+			RecordCommand<FCommands::FBufferMappedWriteCommand>(std::move(Pending->Buffer),
 				Pending->Offset, Pending->Size, std::move(Pending->MappedWrite));
 			return;
 		}
-		RecordCommand<FBufferWriteCommand>(std::move(Pending->Buffer), Pending->Offset,
+		RecordCommand<FCommands::FBufferWriteCommand>(std::move(Pending->Buffer), Pending->Offset,
 			FRHIBufferUploadData::Take(std::move(Pending->Data)), Pending->bDiscard);
 	}
 
@@ -3273,19 +3233,19 @@ namespace Durin
 		uint32 MipIndex, uint32 ArraySlice, std::shared_ptr<FRHITextureReadback> Request) -> std::shared_ptr<FRHITextureReadback>
 	{
 		if (!Request) Request = std::make_shared<FRHITextureReadback>();
-		RecordCommand<FTextureReadbackCommand>(TRefCountPtr<FRHITexture>(Texture), MipIndex, ArraySlice, Request->BeginCopy());
+		RecordCommand<FCommands::FTextureReadbackCommand>(TRefCountPtr<FRHITexture>(Texture), MipIndex, ArraySlice, Request->BeginCopy());
 		return Request;
 	}
 
 	auto FRHICommandListBase::PollTextureReadbacks() -> void { PollReadbacks(); }
-	auto FRHICommandListBase::PollReadbacks() -> void { RecordCommand<FPollReadbacksCommand>(); }
+	auto FRHICommandListBase::PollReadbacks() -> void { RecordCommand<FCommands::FPollReadbacksCommand>(); }
 	auto FRHICommandListBase::EnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void
 	{
 		require(Request);
 		if (!Source || Offset >= Source->GetSize() || !EnumHasAnyFlags(Source->GetUsage(), EBufferUsageFlags::SourceCopy)) { Request->Fail(); return; }
 		if (!NumBytes) NumBytes = Source->GetSize() - Offset;
 		if (!NumBytes || NumBytes > Source->GetSize() - Offset || Offset % 4 || NumBytes % 4) { Request->Fail(); return; }
-		RecordCommand<FBufferReadbackCommand>(TRefCountPtr<FRHIBuffer>(Source), Offset, NumBytes, std::move(Request));
+		RecordCommand<FCommands::FBufferReadbackCommand>(TRefCountPtr<FRHIBuffer>(Source), Offset, NumBytes, std::move(Request));
 	}
 	auto FRHIGPUBufferReadback::EnqueueCopy(FRHICommandListBase& Commands, FRHIBuffer* Source, uint32 NumBytes, uint32 Offset) -> void
 	{ Commands.EnqueueBufferReadback(Source, Offset, NumBytes, BeginCopy()); }
@@ -3393,8 +3353,7 @@ namespace Durin
 		return CommandListImmediate;
 	}
 
-	auto FRHICommandListExecutor::QueueCommandList(
-		FRHICommandList& CommandList) -> void
+	auto FRHICommandListExecutor::QueueCommandList(FRHICommandList&& CommandList) -> void
 	{
 		checkf(!CommandListImmediate.ActiveRenderPass,
 			"QueueCommandList cannot split an active immediate render pass.");
@@ -3404,31 +3363,37 @@ namespace Durin
 		{
 			RHITerminateOnFailure("QueueCommandList", "Command list is not finished or is a render-pass child");
 		}
-		if (CommandList.Storage->GetCommandCount() == 0)
+		if (CommandList.Storage->GetTotalCommands() == 0)
 		{
 			CommandList.MarkAdmitted();
 			return;
 		}
 		SealImmediateSegment();
-		State->PendingBatches.emplace_back(CommandList, CommandListImmediate.ActivePipeline);
-		CommandList.MarkAdmitted();
+		State->PendingBatches.emplace_back(std::make_unique<FRHICommandList>(std::move(CommandList)));
 	}
 
 	auto FRHICommandListExecutor::SealImmediateSegment() -> void
 	{
-		if (CommandListImmediate.Storage->GetCommandCount() == 0)
+		if (CommandListImmediate.Storage->GetTotalCommands() == 0)
 		{
 			return;
 		}
-		State->PendingBatches.emplace_back(CommandListImmediate.DetachStorage());
+		// Move the entire recorded stream. Only the producer's logical state
+		// continues across a segment boundary, including open passes and late draw counts.
+		auto Next = std::make_unique<FRHICommandStorage>();
+		Next->ImmediateOwner = this;
+		auto Segment = std::make_unique<FRHICommandList>(std::move(static_cast<FRHICommandList&>(CommandListImmediate)));
+		CommandListImmediate.Storage = std::move(Next);
+		CommandListImmediate.MoveRecordingState(*Segment);
+		CommandListImmediate.RecordingState = FRHICommandListBase::ERecordingState::Recording;
+		Segment->RecordingState = FRHICommandListBase::ERecordingState::Finished;
+		State->PendingBatches.emplace_back(std::move(Segment));
 	}
 
-	auto FRHICommandListExecutor::Submit(
-		const std::vector<FRHICommandList*>& AdditionalCmdLists,
-		ERHISubmitFlags SubmitFlags)
+	auto FRHICommandListExecutor::Submit(ERHISubmitFlags SubmitFlags)
 		-> uint64
 	{
-		const uint64 Serial = Dispatch(AdditionalCmdLists, SubmitFlags);
+		const uint64 Serial = Dispatch(SubmitFlags);
 		if (EnumHasAnyFlags(SubmitFlags, ERHISubmitFlags::FlushRHIThread)) WaitForSerial(Serial);
 		return Serial;
 	}
@@ -3436,20 +3401,20 @@ namespace Durin
 	auto FRHICommandListExecutor::SubmitBeginFrame() -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RHI.BeginFrame.Dispatch");
-		Submit({}, ERHISubmitFlags::BeginFrame);
+		Submit(ERHISubmitFlags::BeginFrame);
 	}
 
 	auto FRHICommandListExecutor::SubmitEndFrame() -> void
 	{
-		Submit({}, ERHISubmitFlags::EndFrame | ERHISubmitFlags::DeleteResources);
+		Submit(ERHISubmitFlags::EndFrame | ERHISubmitFlags::DeleteResources);
 	}
 
 	auto FRHICommandListExecutor::SubmitFence(ERHISubmitFlags SubmitFlags) -> FRHICommandListFence
 	{
-		return FRHICommandListFence(*this, Submit({}, SubmitFlags));
+		return FRHICommandListFence(*this, Submit(SubmitFlags));
 	}
 
-	auto FRHICommandListExecutor::Dispatch(const std::vector<FRHICommandList*>& AdditionalCmdLists, ERHISubmitFlags SubmitFlags) -> uint64
+	auto FRHICommandListExecutor::Dispatch(ERHISubmitFlags SubmitFlags) -> uint64
 	{
 		if (CommandListImmediate.HasOpenBufferLocks()
 			|| CommandListImmediate.ActiveRenderPass
@@ -3457,26 +3422,7 @@ namespace Durin
 		{
 			RHITerminateOnFailure("RHI submission", "InvalidCommandList");
 		}
-		std::unordered_set<FRHICommandList*> UniqueLists;
-		for (FRHICommandList* CommandList : AdditionalCmdLists)
-		{
-			if (!CommandList || !CommandList->IsFinished() || CommandList->bRenderPassChild)
-			{
-				RHITerminateOnFailure("RHI submission", "InvalidCommandList");
-			}
-			if (!UniqueLists.emplace(CommandList).second)
-			{
-				RHITerminateOnFailure("RHI submission", "InvalidCommandList");
-			}
-		}
-
 		SealImmediateSegment();
-		for (FRHICommandList* CommandList : AdditionalCmdLists)
-		{
-			if (CommandList->Storage->GetCommandCount() != 0)
-				State->PendingBatches.emplace_back(*CommandList, CommandListImmediate.ActivePipeline);
-			CommandList->MarkAdmitted();
-		}
 
 		const bool bHasOrderedEvent = EnumHasAnyFlags(
 			SubmitFlags,
@@ -3487,7 +3433,7 @@ namespace Durin
 		if (State->PendingBatches.empty() && !bHasOrderedEvent) return GetLastSubmittedSerial();
 
 		auto SubmissionGroup = std::make_shared<FState::FSubmissionGroup>(
-			State->ReplayContext, SubmitFlags, std::move(State->PendingBatches));
+			State->Immediate, SubmitFlags, std::move(State->PendingBatches));
 		State->PendingBatches.clear();
 		const size_t GroupCommandCount = SubmissionGroup->GetCommandCount();
 		const size_t GroupPayloadBytes = SubmissionGroup->GetPayloadBytes();
@@ -3502,7 +3448,7 @@ namespace Durin
 				GroupBatchCount, std::memory_order_relaxed);
 			State->SubmissionGroupCount.fetch_add(1, std::memory_order_relaxed);
 		};
-		auto Translate = [this, SubmissionGroup](size_t Begin, size_t End, Tasks::FTaskEvent* Completion = nullptr) {
+		auto Translate = [this, SubmissionGroup]() -> Tasks::FTask {
 			auto& Group = *SubmissionGroup;
 			TGuardValue Executing(GExecutingRHICommands, true);
 			if (State->RHIThread)
@@ -3510,16 +3456,15 @@ namespace Durin
 				CheckRHIThread();
 			}
 			const auto ReplayStart = std::chrono::steady_clock::now();
-			if (Begin == 0 && EnumHasAnyFlags(Group.GetFlags(), ERHISubmitFlags::BeginFrame))
+			if (Group.BeginReplay() && EnumHasAnyFlags(Group.GetFlags(), ERHISubmitFlags::BeginFrame))
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.BeginFrame.Replay");
 				const FRHIBeginFrameArgs BeginFrameArgs{
 					.FrameNumber = State->FrameNumber.load(std::memory_order_acquire)
 				};
-				if (State->ReplayContext.HasGraphicsContextOverride())
+				if (State->Immediate.Override != nullptr)
 				{
-					IRHICommandContext& Context =
-						State->ReplayContext.GetOwnerContext("BeginFrame");
+					auto& Context = State->Immediate.GetSubmissionContext();
 					Context.RHIBeginFrame(BeginFrameArgs);
 				}
 				else
@@ -3530,17 +3475,13 @@ namespace Durin
 			}
 			// Uploads/readbacks may submit midway through replay. Unwinding detaches
 			// this active owner while preserving every backend payload lease.
-			FReplayStorageScope StorageOwnerScope;
-			if (Group.GetBatchCount() != 0
-				&& (GDynamicRHI || State->ReplayContext.HasGraphicsContextOverride()))
-			{
-				StorageOwnerScope.Context = &State->ReplayContext;
-				StorageOwnerScope.Context->SetStorageOwner(Group.GetStorageOwner());
-			}
+			FReplayStorageScope StorageOwnerScope{Group.GetStorageOwner()};
+			Tasks::FTask Gate;
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Commands.Replay");
 				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("commands={}", Group.GetCommandCount()));
-				const auto Late = Group.Translate(State->ReplayContext, Begin, End, Completion);
+				FRHIChildRecordingCounts::FCounts Late;
+				Gate = Group.Translate(Late);
 				State->RecordedCommandCount.fetch_add(Late.Commands, std::memory_order_relaxed);
 				State->RecordedPayloadBytes.fetch_add(Late.Bytes, std::memory_order_relaxed);
 				if (Late.Bytes && State->RHIThread) State->RHIThread->AccountPublishedPayload(Late.Bytes);
@@ -3551,20 +3492,29 @@ namespace Durin
 					ReplayEnd - ReplayStart).count()),
 				std::memory_order_relaxed);
 
-			if (Completion || End != Group.GetBatchCount()) return;
+			// Only a yielded RHI thread can run unrelated work on these encoders.
+			// Inline waits keep the lease attached through ordered submission.
+			if (!State->RHIThread || !Gate.IsValid()) StorageOwnerScope.Resources.reset();
+			return Gate;
+		};
+
+		auto Submit = [this, SubmissionGroup] {
+			TGuardValue Executing(GExecutingRHICommands, true);
+			auto& Group = *SubmissionGroup;
+			FReplayStorageScope StorageOwnerScope{Group.GetStorageOwner()};
 
 			if (EnumHasAnyFlags(Group.GetFlags(), ERHISubmitFlags::SubmitToGPU))
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.SubmitCommands");
-				auto& Context = State->ReplayContext.GetOwnerContext("SubmitToGPU");
+				auto& Context = State->Immediate.GetSubmissionContext();
 				Context.RHISubmitCommands();
 			}
 			if (EnumHasAnyFlags(Group.GetFlags(), ERHISubmitFlags::EndFrame))
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.EndFrame.Replay");
-				const bool HasOverride = State->ReplayContext.HasGraphicsContextOverride();
+				const bool HasOverride = State->Immediate.Override != nullptr;
 				check(HasOverride || GDynamicRHI);
-				auto* FrameContext = HasOverride ? &State->ReplayContext.GetOwnerContext("EndFrame")
+				auto* FrameContext = HasOverride ? &State->Immediate.GetSubmissionContext()
 					: GDynamicRHI->RHIGetDefaultContext();
 				if (FrameContext)
 				{
@@ -3580,10 +3530,10 @@ namespace Durin
 				State->FrameNumber.store(
 					FrameNumber + 1, std::memory_order_release);
 			}
-			if (StorageOwnerScope.Context)
+			if (StorageOwnerScope.Resources)
 			{
-				StorageOwnerScope.Context->SetStorageOwner({});
-				StorageOwnerScope.Context = nullptr;
+				StorageOwnerScope.Resources->Detach();
+				StorageOwnerScope.Resources.reset();
 			}
 			Group.ReleaseBatches();
 			if (EnumHasAnyFlags(Group.GetFlags(), ERHISubmitFlags::DeleteResources))
@@ -3593,36 +3543,11 @@ namespace Durin
 			}
 		};
 
-		// Unpublished lists and pending pipelines split a ready prefix. All ranges and
-		// trailing frame/submit events share the same serial and resource owner.
-		FRHIThreadWork Work;
-		FTranslationExecutor::DispatchRanges(GroupBatchCount,
-			[&](size_t Index) { return SubmissionGroup->GetDispatchPrerequisite(Index); },
-			[&](Tasks::FTask Gate, size_t Begin, size_t End) {
-				// Publish the next serial range (or final submit) only after the
-				// translate chain closes. Waiting here would retract the worker task.
-				if (State->RHIThread && GetTaskSchedulerWorkerCount() >= 2)
-				{
-					for (size_t Index = Begin; Index < End; ++Index)
-					{
-						if (!SubmissionGroup->MayTranslatePrimary(Index)
-							|| (Index + 1 < End && SubmissionGroup->MayTranslatePrimary(Index + 1))) continue;
-						Tasks::FTaskEvent Closed("RHI.TranslateClosed");
-						Work.Prefixes.push_back({std::move(Gate), [Translate, Begin, Next = Index + 1, Closed]() mutable {
-							Translate(Begin, Next, &Closed);
-							Closed.Trigger();
-						}});
-						Gate = Closed;
-						Begin = Index + 1;
-					}
-				}
-				FRHIThreadCommand Range{std::move(Gate), [Translate, Begin, End] { Translate(Begin, End); }};
-				if (End == GroupBatchCount) static_cast<FRHIThreadCommand&>(Work) = std::move(Range);
-				else Work.Prefixes.push_back(std::move(Range));
-			});
-
 		if (State->RHIThread)
 		{
+			FRHIThreadWork Work;
+			Work.Translate = std::move(Translate);
+			Work.Execute = std::move(Submit);
 			static_assert(sizeof(size_t) <= sizeof(uint64));
 			if (GroupBatchCount > std::numeric_limits<uint32>::max())
 			{
@@ -3645,13 +3570,17 @@ namespace Durin
 		const uint64 Serial = PreviousSerial + 1;
 		RecordAcceptedSubmission();
 		State->LastSubmittedSerial.store(Serial, std::memory_order_release);
-		for (auto& Prefix : Work.Prefixes)
+		// Inline mode has no named owner to resume. Pump the same dependencies
+		// synchronously at the caller boundary, outside command execution.
+		for (;;)
 		{
-			FTranslationExecutor::AwaitDispatch(Prefix.Recording);
-			Prefix.Execute();
+			auto Gate = Translate();
+			if (!Gate.IsValid()) break;
+			if (Gate.IsCompleted()) continue;
+			if (IsInWorkerThread()) RHITerminateOnFailure("RHI dispatch", "DependencyWaitUnsupported");
+			require(Gate.Wait());
 		}
-		FTranslationExecutor::AwaitDispatch(Work.Recording);
-		Work.Execute();
+		Submit();
 		SubmissionGroup.reset();
 		{
 			std::lock_guard Lock(State->CompletionMutex);
@@ -3689,7 +3618,7 @@ namespace Durin
 		checkf(!CommandListImmediate.HasOpenBufferLocks(),
 			"A synchronous RHI operation requires every buffer lock to be unlocked.");
 		State->SynchronousOperationCount.fetch_add(1, std::memory_order_relaxed);
-		if (bFlushRecordedCommands) Submit({}, ERHISubmitFlags::None);
+		if (bFlushRecordedCommands) Submit(ERHISubmitFlags::None);
 	}
 
 	auto FRHICommandListExecutor::SubmitContextOperation(std::function<void(IRHICommandContext&)> Operation,
@@ -3698,8 +3627,7 @@ namespace Durin
 		check(Operation);
 		if (!State->RHIThread)
 		{
-			Operation(State->ReplayContext.GetOperationContext(
-				"Synchronous RHI operation"));
+			Operation(State->Immediate.GetQueueContext());
 			return {}; // Inline execution has already completed on the caller.
 		}
 
@@ -3707,8 +3635,7 @@ namespace Durin
 		Work.PayloadBytes = static_cast<uint64>(OwnedPayloadBytes);
 		Work.Execute = [this, Operation = std::move(Operation)]() mutable {
 			CheckRHIThread();
-			Operation(State->ReplayContext.GetOperationContext(
-				"Synchronous RHI operation"));
+			Operation(State->Immediate.GetQueueContext());
 		};
 		return FRHICommandListFence(*this, State->RHIThread->Enqueue(std::move(Work)));
 	}

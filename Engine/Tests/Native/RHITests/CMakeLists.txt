@@ -11,7 +11,11 @@ durin_add_native_test(RHICommandListTests
 	KIND contract
 	DOMAINS renderer
 	MODULES rhi
-	SOURCES Private/RHICommandListTests.cpp Private/RHICompletionTests.cpp
+	SOURCES
+		Private/RHICommandListTests.cpp
+		Private/RHIPipelineCacheTests.cpp
+		Private/RHIResourceUploadTests.cpp
+		Private/RHICompletionTests.cpp
 	LIBRARIES Core RHI
 )
 

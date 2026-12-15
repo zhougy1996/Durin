@@ -215,6 +215,7 @@ namespace Durin
 			return;
 		}
 
+		requiref(!GRHIThread, "Stop the RHI thread before shutting down the task scheduler.");
 		FTaskScheduler::Get().Shutdown();
 	}
 

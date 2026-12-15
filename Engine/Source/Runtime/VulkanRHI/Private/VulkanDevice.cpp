@@ -346,7 +346,7 @@ namespace Durin::VulkanRHI
 			.bGraphics = true,
 			.bCompute = bool(GraphicsProperties.queueFlags & vk::QueueFlagBits::eCompute),
 			.bCopy = true, .bTimestamps = GraphicsProperties.timestampValidBits != 0});
-		if (ComputeQueue != GraphicsQueue)
+		if (ComputeQueue)
 		{
 			const auto& Properties = QueueFamilyProps[ComputeQueueFamilyIndex];
 			QueueCapabilities.Compute = ComputeQueue->GetId();
@@ -372,7 +372,7 @@ namespace Durin::VulkanRHI
 		DynamicBufferPool = new FVulkanDynamicBufferPool(*this);
 		ImmediateContext = new FVulkanCommandListContext(RHI, *this, GraphicsQueue);
 		SubmissionCoordinator = std::make_unique<FVulkanSubmissionCoordinator>(*this);
-		if (ComputeQueue != GraphicsQueue)
+		if (ComputeQueue)
 			ComputeContext = new FVulkanCommandListContext(RHI, *this, ComputeQueue);
 
 		RenderPassManager = new FVulkanRenderPassManager(*this);
@@ -488,7 +488,6 @@ namespace Durin::VulkanRHI
 		PhysicalQueues.push_back(GraphicsQueue);
 		RHI->GetDebugUtils().NameObject(
 			GraphicsQueue->GetHandle(), "Durin.Queue.GraphicsPresent");
-		ComputeQueue = GraphicsQueue;
 		if (ComputeQueueFamilyIndex != GraphicsQueueFamilyIndex || ComputeQueueIndex != 0)
 		{
 			ComputeQueue = new FVulkanQueue(this, ComputeQueueFamilyIndex, ComputeQueueIndex, {1});
@@ -582,32 +581,15 @@ namespace Durin::VulkanRHI
 			ComputeContext->NotifyDeleted_ComputePipeline(PipelineState);
 	}
 
-	// Only native operations performed by the translation owner see its temporary route.
-	// Device queries on other threads keep the normal queue contexts.
-	static thread_local FVulkanCommandListContext* GGraphicsTranslation = nullptr;
-	static thread_local FVulkanCommandListContext* GComputeTranslation = nullptr;
-
 	auto FVulkanDevice::GetImmediateContext() const -> FVulkanCommandListContext*
 	{
-		return GGraphicsTranslation && GGraphicsTranslation->GetQueue() == GraphicsQueue
-			? GGraphicsTranslation : ImmediateContext;
-	}
-
-	auto FVulkanDevice::SetPrimaryTranslationContext(FVulkanCommandListContext& Parent, FVulkanCommandListContext* Context) -> void
-	{
-		CheckRHIExecutionThread();
-		require(&Parent == ImmediateContext || &Parent == ComputeContext);
-		auto& Active = &Parent == ImmediateContext ? GGraphicsTranslation : GComputeTranslation;
-		require(Context ? !Active : bool(Active));
-		Active = Context;
+		return ImmediateContext;
 	}
 
 	auto FVulkanDevice::GetQueueContext(FRHIQueueId Id) const -> FVulkanCommandListContext*
 	{
-		if (GraphicsQueue && GraphicsQueue->GetId() == Id) return GetImmediateContext();
-		if (ComputeQueue && ComputeQueue->GetId() == Id)
-			return GComputeTranslation && GComputeTranslation->GetQueue() == ComputeQueue
-				? GComputeTranslation : ComputeContext;
+		if (GraphicsQueue && GraphicsQueue->GetId() == Id) return ImmediateContext;
+		if (ComputeQueue && ComputeQueue->GetId() == Id) return ComputeContext;
 		return nullptr;
 	}
 

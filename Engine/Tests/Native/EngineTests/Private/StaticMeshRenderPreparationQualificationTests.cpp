@@ -1,3 +1,4 @@
+#include "NativeTaskScheduler.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "StaticMeshRenderPreparationTestSupport.h"
@@ -32,6 +33,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests,
 		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
 		Durin::GIsGameThreadIdInitialized = true;
 	}
+	Durin::Testing::FScopedTestTaskScheduler Scheduler;
 	Durin::Testing::InitializeAssetSystemForTests();
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");

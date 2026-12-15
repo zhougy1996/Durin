@@ -32,8 +32,6 @@ namespace Durin::VulkanRHI
 	class FVulkanTexture;
 	class FVulkanGPUTimingQuery;
 	class FVulkanQueueTransfer;
-	class FVulkanRenderPass;
-	class FVulkanFramebuffer;
 
 	// Translates backend-neutral command-list operations into Vulkan command recording.
 	class FVulkanCommandListContext : public IRHICommandContext
@@ -182,6 +180,7 @@ namespace Durin::VulkanRHI
 		auto BeginRenderPass(const FRHIRenderPassInfo& Info, FName Name, FVulkanParallelRenderPassState* Parallel) -> void;
 		auto RestoreCommandBufferState(FVulkanCommandBuffer& Commands, FVulkanPayload& Payload) -> void;
 		auto CheckRecordingThread() const -> void;
+		std::optional<vk::CommandBufferInheritanceInfo> Inheritance;
 		FVulkanCommandBuffer* Secondary = nullptr;
 		FRHIGPUSyncPointRef ParentSignal;
 		FRHIGPUSyncPointRef FrameEndSignal;
@@ -198,19 +197,8 @@ namespace Durin::VulkanRHI
 
 		FVulkanQueue* Queue = nullptr;
 
-		// Borrowed only to restore the queue owner's readbacks and descriptor cache.
-		FVulkanCommandListContext* PrimaryParent = nullptr;
-
-		FVulkanCommandBufferPool* Pool; // Exclusively borrowed from Queue.
+		FVulkanCommandBufferPool* Pool = nullptr; // Exclusively borrowed from Queue.
 		bool bIndependentPrimary = false;
-		struct FPreparedPass
-		{
-			const FRHIRenderPassInfo* Info;
-			FVulkanRenderPass* RenderPass;
-			FVulkanFramebuffer* Framebuffer;
-		};
-		std::vector<FPreparedPass> PreparedPasses;
-		size_t NextPreparedPass = 0;
 
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;

@@ -1,3 +1,4 @@
+#include "NativeTaskScheduler.h"
 #include "RDGParameterTestSupport.h"
 #include "RHIResources.h"
 #include "RHITransition.h"
@@ -2568,7 +2569,7 @@ namespace Durin
 			EXPECT_TRUE(Fields[0].bDiscard);
 		}
 		EXPECT_EQ(GetBufferUploadStats().LiveBytes, BeforeBytes + 4);
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.Uploads.size(), 1u);
 		EXPECT_EQ(Context.Uploads[0].Mip, 1u);
 		EXPECT_EQ(Context.Uploads[0].Layer, 2u);
@@ -2602,7 +2603,7 @@ namespace Durin
 		Builder.MarkPassRoot(Patch);
 		Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
 
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.Uploads.size(), 2u);
 		EXPECT_EQ(Context.Uploads[0].Data, FByteBuffer(8, std::byte{7}));
 		EXPECT_EQ(Context.Uploads[1].Data, FByteBuffer{std::byte{9}});
@@ -2633,7 +2634,7 @@ namespace Durin
 		std::fill(Source.begin(), Source.end(), std::byte{0});
 		Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
 
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.Uploads.size(), 1u);
 		EXPECT_EQ(Context.Uploads[0].Data, Expected);
 	}
@@ -2684,7 +2685,7 @@ namespace Durin
 
 		Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
 
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.Uploads.size(), 2u);
 		EXPECT_EQ(Context.Uploads[0].Offset, 0u);
 		EXPECT_EQ(Context.Uploads[0].Data,
@@ -2729,7 +2730,7 @@ namespace Durin
 			EXPECT_EQ(GetBufferUploadStats().LiveBytes, Size + 4u);
 		}
 		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Size + 4u);
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		Executor.CreateFence().Wait();
 		EXPECT_EQ(GetBufferUploadStats().LiveBytes, 0u);
 		std::vector<FRHIResource*> Pending;
@@ -2740,6 +2741,7 @@ namespace Durin
 
 	TEST_F(FRDGTests, QueuedUploadsBatchWithinBoundsAndOwnReplayData)
 	{
+		Testing::FScopedTestTaskScheduler Scheduler;
 		const std::array<std::vector<uint32>, 3> Cases{
 			std::vector<uint32>{16, 16, 16}, std::vector<uint32>(65, 16),
 			std::vector<uint32>{9 * 1024 * 1024, 8 * 1024 * 1024}};
@@ -2782,7 +2784,7 @@ namespace Durin
 				EXPECT_TRUE(Context.Uploads.empty());
 			}
 			// Graph source owners are gone before replay, including overlapping updates.
-			Executor->Submit({}, ERHISubmitFlags::None);
+			Executor->Submit(ERHISubmitFlags::None);
 			Executor->CreateFence().Wait();
 			ASSERT_EQ(Context.Uploads.size(), Cases[Case].size());
 			for (size_t Index = 0; Index < Context.Uploads.size(); ++Index)
@@ -2823,7 +2825,7 @@ namespace Durin
 		Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
 
 		EXPECT_EQ(Builder.GetStatistics().CulledPasses, 1u);
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(ObservedUploads, 1u);
 		ASSERT_EQ(Context.Uploads.size(), 3u);
 		for (size_t Index = 0; Index < 3; ++Index)
@@ -2851,7 +2853,7 @@ namespace Durin
 		Builder.QueueBufferUploadOwned(Buffer, 0, FByteBuffer(16));
 		AddObserver();
 		Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(Replay, (std::vector<size_t>{0, 1}));
 		ASSERT_EQ(Context.Uploads.size(), 1u);
 	}
@@ -2946,7 +2948,7 @@ namespace Durin
 		std::fill(Source.begin(), Source.end(), std::byte{0});
 		Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
 
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Context.Uploads.size(), 1u);
 		EXPECT_EQ(Context.Uploads[0].Data,
 			(FByteBuffer{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4},
@@ -4835,7 +4837,7 @@ namespace Durin
 		Graph.Execute(Executor.GetImmediateCommandList());
 		EXPECT_EQ(Left.GetDrawCount(), 3u);
 		EXPECT_EQ(Right.GetDrawCount(), 1u);
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		EXPECT_EQ(std::ranges::count(Backend.Operations, "Draw"), 5);
 	}
 
@@ -4937,7 +4939,7 @@ namespace Durin
 		EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "allocated");
 		EXPECT_NE(Capture.Resources.front().PhysicalAllocationId, 0u);
 		EXPECT_EQ(DrawCounter.GetDrawCount(), 1u);
-		Executor.Submit({}, ERHISubmitFlags::None);
+		Executor.Submit(ERHISubmitFlags::None);
 		ASSERT_EQ(Backend.IndirectOperations.size(), 2u);
 		EXPECT_EQ(Backend.IndirectOperations[0].second, 16u);
 		EXPECT_EQ(Backend.IndirectOperations[1].second, 4u);

@@ -1,3 +1,4 @@
+#include "NativeTaskScheduler.h"
 #include "VulkanRHITestEnvironment.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
@@ -16,6 +17,9 @@ namespace Durin::VulkanRHI
 {
 	namespace
 	{
+		[[maybe_unused]] auto* SchedulerEnvironment =
+			testing::AddGlobalTestEnvironment(new Testing::FTaskSchedulerEnvironment);
+
 		// Publishes the fixture window through the production surface lookup boundary.
 		class FVulkanTestApplication final : public FGenericApplication
 		{

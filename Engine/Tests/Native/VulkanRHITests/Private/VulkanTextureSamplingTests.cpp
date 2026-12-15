@@ -543,7 +543,6 @@ namespace Durin
 			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 			GIsGameThreadIdInitialized = true;
 		}
-		if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
 		struct FRenderingThreadScope
 		{
 			FRenderingThreadScope() { InitRenderingThread(); }
@@ -1143,9 +1142,6 @@ namespace Durin
 
 	TEST(FVulkanTextureSamplingTests, PublicCopyMatrixPreservesExactBytesInlineAndThreaded)
 	{
-		const bool bStartScheduler = !IsTaskSchedulerRunning();
-		if (bStartScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{bStartScheduler};
 		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
 		for (const char* Mode : {"inline", "threaded"})
 		{
@@ -1222,6 +1218,7 @@ namespace Durin
 				for (uint64 Offset : {32u, 48u})
 				{
 					FRHICommandList Copy;
+					Copy.SwitchPipeline(ERHIPipeline::Graphics);
 					Copy.CopyBuffer(FirstBuffer, SecondBuffer, std::array{FRHIBufferCopyRegion{Offset, Offset, 16}});
 					Copy.FinishRecording();
 					RHICmdList.QueueCommandList(std::move(Copy));
@@ -1599,7 +1596,6 @@ namespace Durin
 					// A native boundary must preserve pipeline, descriptors and constants.
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					Commands.Dispatch(4, 1, 1);
-					Commands.SwitchPipeline(ERHIPipeline::None);
 					Commands.TransitionBuffers(std::array{FRHIBufferTransition{
 						OutputBuffer, 0, 16, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::ComputeShaderReadWrite}});
@@ -1614,7 +1610,6 @@ namespace Durin
 					Commands.SetShaderParameters(SecondShader, Parameters);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					Commands.Dispatch(4, 1, 1);
-					Commands.SwitchPipeline(ERHIPipeline::None);
 					Commands.TransitionBuffers(std::array{FRHIBufferTransition{
 						OutputBuffer, 0, 16, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::ComputeShaderReadWrite}});
@@ -1634,7 +1629,6 @@ namespace Durin
 						VulkanRHI::WaitForAllVulkanSubmissionsForTesting();
 					});
 					Commands.Dispatch(4, 1, 1);
-					Commands.SwitchPipeline(ERHIPipeline::None);
 					Commands.TransitionTextures(std::array{FRHITextureTransition{
 						OutputImage, WholeColor, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::GraphicsShaderRead}});
@@ -1656,7 +1650,6 @@ namespace Durin
 				Commands.SetShaderParameters(InteropFragment, SampleParameter);
 				Commands.Draw({.VertexCount = 3});
 				Commands.EndRenderPass();
-				Commands.SwitchPipeline(ERHIPipeline::None);
 				Commands.TransitionBuffers(std::array{FRHIBufferTransition{
 					OutputBuffer, 0, 16, ERHIAccess::ComputeShaderReadWrite,
 					ERHIAccess::TransferRead}});
@@ -1800,7 +1793,6 @@ namespace Durin
 						.SetIndex = 0, .BindingIndex = 3, .Type = ERHIBindingType::StorageImage}};
 				Commands.SetShaderParameters(Shader, Parameters);
 				Commands.Dispatch(2, 1, 1);
-				Commands.SwitchPipeline(ERHIPipeline::None);
 				Commands.TransitionTextures(std::array{
 					FRHITextureTransition{Output, Whole, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::GraphicsShaderRead},
@@ -1990,7 +1982,6 @@ namespace Durin
 						.Type = ERHIBindingType::StorageImage}};
 				Commands.SetShaderParameters(Shader, Parameters);
 				Commands.Dispatch(2, 1, 1);
-				Commands.SwitchPipeline(ERHIPipeline::None);
 				Commands.TransitionTextures(std::array{
 					FRHITextureTransition{Base, Whole,
 						ERHIAccess::ComputeShaderRead,

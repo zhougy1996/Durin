@@ -191,9 +191,6 @@ namespace Durin::VulkanRHI
 
 	TEST_F(FVulkanPublicRHIConformanceTests, DescriptorSetsReuseCommonStateAcrossMaterialAndCompatiblePipelineChanges)
 	{
-		const bool bStartScheduler = !IsTaskSchedulerRunning();
-		if (bStartScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{bStartScheduler};
 		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
 		const auto ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "RecoverableResourceFactories.slang";
 		FShaderCompileOptions Options;
@@ -423,38 +420,50 @@ namespace Durin::VulkanRHI
 						List.FinishRecording();
 						Commands.QueueCommandList(std::move(List));
 					};
-					// Re-establish the final attachment state on the owner after readback.
-					Commands.BeginRenderPass(Pass, "PrimaryPrefix");
-					Commands.EndRenderPass();
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-					FThreadEvent Entered[2];
-					std::thread::id Threads[2];
-					FRHIRenderPassTranslationProbe PrimaryProbe{.MaxCommandsPerTranslate = -1};
-					PrimaryProbe.OnPrimary = [&](size_t Index) {
-						ASSERT_LT(Index, 2u);
-						Threads[Index] = std::this_thread::get_id();
-						Entered[Index].Trigger();
-						EXPECT_TRUE(Entered[1 - Index].WaitFor(5));
-					};
-					SetRenderPassTranslationProbe(&PrimaryProbe);
-					QueueDraw(Pass, Red);
-					QueueDraw(Pass, Green);
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-					SetRenderPassTranslationProbe(nullptr);
-					EXPECT_NE(Threads[0], Threads[1]);
-					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
-					ASSERT_EQ(Pixels.size(), 256u);
-					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4], std::byte{0});
-					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});
-
-					// A single job must consume each prepared framebuffer in order and
-					// retain both sets of shader resources until the shared payload retires.
+					// Transition without opening a pass. Both workers must resolve the
+					// same previously uncached framebuffer during replay.
 					auto Other = GDynamicRHI->RHICreateTexture(Commands,
 						FRHITextureCreateDesc::Create2D("GroupedPixels", 8, 8, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 					ASSERT_TRUE(Other);
 					auto OtherPass = Pass;
 					OtherPass.ColorRenderTargets[0] = Other;
+					auto OtherView = GDynamicRHI->RHICreateTextureView(Other,
+						MakeDefaultTextureViewDesc(*Other, ERHITextureViewUsage::ColorAttachment));
+					ASSERT_TRUE(OtherView);
+					OtherPass.ColorRenderTargetViews[0] = OtherView;
+					Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Other.GetReference(),
+						ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead)});
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+					FThreadEvent Entered[2];
+					std::thread::id Threads[2];
+					auto BufferAcquisitions = [] {
+						const auto Stats = GetVulkanMemoryBaselineStatistics();
+						return Stats.CommandBufferAllocationCount + Stats.CommandBufferReuseCount;
+					};
+					const auto BeforeWorkers = BufferAcquisitions();
+					FRHIRenderPassTranslationProbe PrimaryProbe{.MaxCommandsPerTranslate = -1};
+					PrimaryProbe.OnPrimary = [&](size_t Index) {
+						ASSERT_LT(Index, 2u);
+						Threads[Index] = std::this_thread::get_id();
+						// Both jobs reach replay before either can start recording.
+						EXPECT_EQ(BufferAcquisitions(), BeforeWorkers);
+						Entered[Index].Trigger();
+						EXPECT_TRUE(Entered[1 - Index].WaitFor(5));
+					};
+					SetRenderPassTranslationProbe(&PrimaryProbe);
+					QueueDraw(OtherPass, Red);
+					QueueDraw(OtherPass, Green);
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+					SetRenderPassTranslationProbe(nullptr);
+					EXPECT_NE(Threads[0], Threads[1]);
+					EXPECT_EQ(BufferAcquisitions(), BeforeWorkers + 2);
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Other, 0, 0, Pixels));
+					ASSERT_EQ(Pixels.size(), 256u);
+					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4], std::byte{0});
+					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});
+
+					// One job resolves both framebuffers and retains both sets of resources.
 					for (const auto* Info : {&Pass, &OtherPass})
 					{
 						Commands.BeginRenderPass(*Info, "GroupedPrefix");

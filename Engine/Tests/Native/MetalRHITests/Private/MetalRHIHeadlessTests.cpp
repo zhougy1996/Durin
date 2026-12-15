@@ -1,3 +1,4 @@
+#include "NativeTaskScheduler.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "ShaderFormat.h"
 #include "RHITransition.h"
@@ -21,16 +22,8 @@
 
 namespace
 {
-	class FMetalRHIThreadEnvironment final : public testing::Environment
-	{
-		auto SetUp() -> void override
-		{
-			Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-			Durin::GIsGameThreadIdInitialized = true;
-		}
-	};
 	[[maybe_unused]] auto* MetalRHIThreadEnvironment =
-		testing::AddGlobalTestEnvironment(new FMetalRHIThreadEnvironment);
+		testing::AddGlobalTestEnvironment(new Durin::Testing::FTaskSchedulerEnvironment);
 
 	class FScopedEnvironmentVariable
 	{

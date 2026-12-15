@@ -12,7 +12,6 @@ namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
 	class FVulkanFramebuffer;
-	class FVulkanCommandBuffer;
 	class FVulkanCommandListContext;
 
 	// Identifies a cached Vulkan render pass by backend-neutral attachment layout.
@@ -65,11 +64,12 @@ namespace Durin::VulkanRHI
 
 		auto GetOrCreateRenderPass(const FRHIRenderTargetLayout& InLayout, uint32 FallbackAttachments = 0) -> FVulkanRenderPass*;
 
-		auto GetOrCreateFrameBuffer(const FRHIRenderPassInfo& RPInfo, const FVulkanRenderPass& RenderPass) -> FVulkanFramebuffer*;
+		auto GetOrCreateFramebuffer(const FRHIRenderPassInfo& RPInfo, const FVulkanRenderPass& RenderPass) -> FVulkanFramebuffer*;
 
-		auto BeginRenderPass(FVulkanCommandListContext& Context, FVulkanDevice& Device, FVulkanCommandBuffer* CmdBuffer, const FRHIRenderPassInfo& RPInfo, FVulkanRenderPass* RenderPass, FVulkanFramebuffer* Framebuffer, FName DebugName, vk::SubpassContents Contents = vk::SubpassContents::eInline) -> void;
-
-		auto EndRenderPass(FVulkanCommandBuffer* InCmdBuffer) -> void;
+		auto BeginRenderPass(FVulkanCommandListContext& Context, const FRHIRenderPassInfo& RPInfo,
+			FVulkanRenderPass* RenderPass, FVulkanFramebuffer* Framebuffer, FName DebugName,
+			vk::SubpassContents Contents = vk::SubpassContents::eInline) -> void;
+		auto EndRenderPass(FVulkanCommandListContext& Context) -> void;
 
 		auto NotifyDeletedImageView(vk::ImageView View) -> void;
 		auto NotifyDeleted_Image(vk::Image Image) -> void;
@@ -80,8 +80,9 @@ namespace Durin::VulkanRHI
 		FVulkanDevice& Device;
 
 		std::unordered_map<FVulkanRenderPassKey, std::unique_ptr<FVulkanRenderPass>, FVulkanRenderPassKeyHasher> RenderPasses;
-		std::mutex RenderPassMutex;
+		std::shared_mutex RenderPassMutex;
 
-		std::vector<std::unique_ptr<FVulkanFramebuffer>> FrameBuffers;
+		std::vector<std::unique_ptr<FVulkanFramebuffer>> Framebuffers;
+		std::shared_mutex FramebufferMutex;
 	};
 }

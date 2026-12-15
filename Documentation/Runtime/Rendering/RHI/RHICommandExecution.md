@@ -21,7 +21,11 @@ execution permission. Unknown, worker, and IO threads remain rejected.
 
 `RHIInit`, `RHIInitWithBackendForTests`, and `RHIExit` require the registered game
 thread and no live rendering thread. Initialization precedes rendering-thread
-launch; shutdown follows rendering-thread stop and join. These entry preconditions
+launch and shutdown follows rendering-thread stop and join. Threaded RHI
+requires a running Core task scheduler. The host starts the scheduler before
+`FRHIThread::Start()` and stops it only after `FRHIThread::Stop()` joins the
+owner. Starting without a scheduler returns false before creating the thread.
+Inline execution does not install a dedicated RHI owner. These entry preconditions
 are checked in every build configuration. Actual ordering comes from the managed
 thread lifecycle, command queues, fences, and joins. Affinity checks do not acquire
 locks or temporary execution permissions; there is no rendering-loop ownership
@@ -131,12 +135,17 @@ policy before tasks launch. Auto uses up to eight recorders, bounded by the
 scheduler's worker count, with UE's 64-command default target grain; parallel
 permits smaller ranges, while a singleton remains serial.
 
-`FBatch` holds a sealed command stream or the task that publishes it.
-Renderer-facing code never receives or submits one directly. Queueing a
-finished regular list seals any earlier immediate segment, inserts the regular
-batch at that point, and lets later immediate recording continue in a new
-segment. Lists supplied to the compatibility additional-list submit boundary
-follow the current immediate segment in argument order.
+`QueueCommandList` transfers a finished list to the executor and seals any
+earlier immediate segment first. `QueueAsyncCommandList` reserves the same
+position with a recording task. Each `FBatch` owns the whole list or the task
+that publishes it. The executor consumes the result after publication.
+`Submit` takes flags and dispatches the queued lists in order.
+
+Sealing moves the immediate recorder's command list into the batch. The next
+recording segment continues the logical state, including open scopes,
+bindings and pending draw counts. The execution thread carries only the active
+interfaces and submission state across segments. Neither thread accesses
+the other thread's mutable recorder.
 
 `FRHICommandListImmediate::DispatchToRHIThread()` explicitly dispatches the
 pending ordered prefix and returns its executor serial. It requests neither a
@@ -169,8 +178,11 @@ It holds references to buffers, textures, views, shaders, native pipeline
 wrappers, attachment owners, transitions, transfers, viewports and timing
 reservations. Command nodes, parameter arrays, compile requests, lambdas and
 recording tasks stay outside this set. Each parallel translation job has
-one writer and one lease shared by its lists. The complete pass uses one command to begin,
-join and finish translation. It counts once in addition to child commands.
+one writer and one lease shared by its lists. A complete parallel pass
+contributes one begin command and one end command in addition to the child
+commands. Inserting children inside an already open pass adds no pass commands.
+Each segment contributes its own command count to the chain budget. Submission
+statistics include attached segments and count late publications once.
 
 Every touched backend payload retains its lease, including intermediate
 upload/readback submissions and work recorded without `SubmitToGPU`.
@@ -226,32 +238,55 @@ same serial and completion behavior locally. Empty work without an ordered
 event does not manufacture a serial or backend submission.
 
 An unfinished finite recording gates dispatch of its translation and the ordered
-suffix. A ready prefix can execute under the same serial. Threaded dispatch
-chains FIFO insertion to publication and the preceding insertion, leaving the
-RHI owner available for independent named tasks. Inline execution waits for each
-publication at the corresponding dispatch boundary. The fence covers the whole
-group, including its trailing frame and submission events.
+suffix. A ready prefix can execute under the same serial. The RHI queue runs
+`FRHIThreadWork::Translate` until it returns a dependency or completes. A
+dependency schedules the next step on the named RHI thread. Independent
+named tasks can run in the meantime. Subsequent submissions remain ordered
+behind the current entry. Once ready, the owner invokes `Execute` to submit
+and retire the entry. Inline mode waits at the caller boundary for the same
+dependencies. The fence covers the whole group, including its trailing frame and submission events.
 
-Ordinary lists and render-pass children use `FTranslationExecutor`. It splits
-input at unresolved publication gates and processes the resulting ranges in
-order. A nested pass waits on the RHI local queue only, so a ready child may
-start before a later recorder finishes without admitting a later submission.
-Serial children replay on the parent. Independent children in one job share
-a context. Both children and independent primaries start a new job when
-the next list would exceed the 256-command budget. An oversized list stays
-intact. Zero combines compatible lists and a negative budget splits every list.
+A parent moves its recorded prefix into `AttachedCmdLists`, followed by the
+children in insertion order. Its continuation owns the flat sequence, including
+earlier segments from previous insertions. For a complete pass, the prefix ends
+with the begin command and the continuation starts with the end command.
+An existing pass keeps its caller's begin and end commands. The continuation
+resumes the prefix's graphics encoder and GPU submission scope.
 
-Each job has an ordered task pipe. A worker drains ready replay and finalize
-operations together. Before waiting on a child recording gate, the owner
-dispatches the ready prefix. Later work can append to a running pipe or
-resume after its last task if the worker has drained it. The parent joins all
-jobs before consuming results in input order. Context acquisition, worker
-translation and finalization are non-throwing boundaries. An escaping exception
+`FTranslationExecutor::Dispatch` consumes the attached lists before their root.
+Changing execution mode or crossing a parent/child boundary closes the chain.
+The parent begins the native pass before child translation. The continuation
+that ends the pass depends on all child close tasks. A pending child recording
+leaves the current pipe open and gates further dispatch. Both main and local
+RHI tasks can run before that recording publishes.
+Disabling parallel translation removes
+the budget limit. Otherwise the next list starts a new chain if it would
+exceed the 256-command budget. An oversized list stays intact. Zero combines
+compatible lists and a negative budget splits every list.
+
+Serial and independent chains use the same `FTranslateState::Translate` and
+`CloseChain`. Serial translation runs inline on the replay owner. Closing a
+serial chain publishes the immediate pipeline and submission state to the
+next chain. Serial children borrow the parent encoder. Independent chains
+run through an ordered task pipe and detach their resource lease once at
+close, before native finalization. After the close dependencies complete,
+`FTranslationExecutor::Submit` consumes the results in input order. GPU submission
+remains a separate operation controlled by the submission flags.
+
+A worker drains ready replay and finalize operations together. Before yielding
+to a child recording gate, the owner dispatches the ready prefix. Later work
+can append to a running pipe or resume after its last task if the worker has
+drained it. The task that replays the first list in a job acquires its context.
+Later lists reuse that context across recording gates, even when the pipe
+resumes on another worker. A render-pass child
+calls `RHIGetParallelCommandContext` with the native pass retained by the
+parent through the join. Context acquisition, worker translation and
+finalization are non-throwing boundaries. An escaping exception
 is terminal.
 
 A ready finite list can dispatch on its own when the scheduler has at least
-two workers and the backend accepts it. A wave runs up to one job per
-available worker. Each independent primary job acquires one native context
+two workers and the backend accepts it. All compatible ready primary jobs
+are scheduled together. The scheduler controls concurrency. Each independent primary job acquires one native context
 and finalizes one result after the last list. Retirement still counts every
 source list. Recording gates and serial work bound primary jobs. Cached graphics pipeline
 bindings retain the compilation request and resolve the native object during
@@ -271,41 +306,60 @@ GPU submission only a stable graphics pass on the graphics queue qualifies.
 Waits stay on the owner's earlier payload and the signal follows the ordered
 primary on that same queue. External attachments, queue operations, explicit
 barriers, diagnostic and timing scopes, readbacks, lambdas and unsupported
-bindings stay serial. Unsupported backends retain owner replay.
-The parent pipeline is restored only when fallback replay changes it.
-An isolated list leaves no synthetic restore command in the next segment.
+bindings stay serial. Serial Graphics lists record directly into the default
+context. A finite list has its own active pipeline, while native binding state
+belongs to the shared encoder. Each list must establish the bindings it needs.
 [RDG](../Pipeline/RenderGraph.md) can queue adjacent owned raster lists
 after a common prologue. Barriers stay on the owner and translation still
 joins before the next serial segment. Worker participation alone does not
 prove overlapping replay.
 
-The owner seals earlier queue work and prepares logical sync points, command pools,
-render passes, framebuffers and uniform ranges before launching workers.
-The owner calls `RHIGetCommandContext` with the pipeline, independent
-recording flag and ordered graphics passes.
-Copies consume no framebuffer entries. Vulkan prepares each render pass and
-framebuffer on the owner, then checks their replay order and complete consumption
-on the worker. Lists share the primary command buffer, descriptor pools and
+The owner checks attachment stability and prepares shared uniform ranges.
+The worker calls `RHIGetCommandContext(Pipeline)` for independent translation.
+Vulkan selects the physical queue without reading or modifying the parent
+encoder. When the results join,
+the owner seals any open prefix before appending the first translated batch.
+Each independent primary creates its logical producer on first payload use. At `RHIBeginRenderPass`,
+the recording worker validates initial access and resolves the render pass
+and framebuffer through the same caches as serial replay. Stable passes
+leave the shared texture tracker unchanged. Secondary jobs inherit the
+native pass from the enclosing primary. Queue order follows ordered enqueue
+after the jobs join.
+
+Lists share the primary command buffer, descriptor pools and
 resource lease within the job. Full compatible private descriptor pools grow from 32 to 64
 and then 128 sets. Successful results retain native descriptor pools
 through GPU completion. All jobs join before ordered enqueue or following serial work.
 The translation probe can force serial execution or observe entry to each
 ordinary list by its index in the wave. Install and clear the probe only with replay drained.
 
-Each translation job owns its Graphics and AsyncCompute contexts and results.
-Serial translation acquires the initial primary from the parent submission's
-queue, or Graphics outside a submission. On an independent compute queue the
-job acquires the other primary on first use and reuses it across switches.
-Shared queues use one encoder. Replay routes ownership releases to the source
-queue and acquires to the destination. Each finite list establishes its bindings.
+Each command list executes its own nodes through `FRHICommandListBase::Execute`.
+Worker jobs reference the admitted list until the join. Serial and parallel
+render-pass children execute on their own lists with inherited pass placement.
+Each ordinary finite list starts with no active pipeline. A translation chain moves
+its cached contexts into the list and takes them back after replay. Activation
+acquires a missing context for that pipeline. Render-pass children
+start with inherited Graphics activation. Selecting `None` clears the active
+interfaces and leaves both cache entries available for later activation.
+An async-only list creates no graphics encoder. CPU callbacks alone neither
+acquire nor finalize encoders.
 
-Serial Vulkan primaries borrow their queue's descriptor cache and readbacks.
-Each job calls `RHIFinalizeContexts` once. It consumes all encoders and returns
+Nonempty buffer and texture copies require Graphics. RDG activates Graphics
+for copy passes. Barriers require an active compute interface on either pipeline.
+Queue operations, uploads and diagnostics can still request
+an encoder directly for their physical queue. Replay routes ownership releases
+to the source queue and acquires to the destination.
+
+Vulkan's `RHIGetDefaultContext()` always returns the device immediate context.
+Serial AsyncCompute uses the device's separate compute queue context. Both
+device contexts keep their descriptor caches and pending readbacks across
+list boundaries. Serial list completion does not finalize either context.
+A chain with acquired contexts calls `RHIFinalizeContexts` once. It returns
 one batch per nonempty pipeline, or a render-pass child for a parallel pass.
 The owner enqueues primary results in job order through
 `RHIEnqueuePrimaryTranslation`. Queue handoffs can seal earlier prefixes
 during replay. Enqueue adds work to the coordinator without GPU submission.
-The immediate stream resumes with its own binding state. The executor schedules
+The immediate stream retains its pipeline selection. The executor schedules
 ordinary lists and handles explicit submits. During replay Vulkan may also
 submit pending native work to make a readback available or reclaim upload
 space. These backend submissions run on the replay owner within the current
@@ -317,7 +371,7 @@ High-priority tasks may run ahead of queued submissions. A serial covers
 accepted submissions through that serial. A CPU task waiting on an external
 prerequisite can become ready after a later submission completes. Named waits
 on the owner can claim CPU tasks. Only the outer consumer loop advances
-ordered replay. Independent workers operate on assigned contexts.
+ordered replay. Independent jobs acquire and close their own contexts.
 
 RHI queue admission is independent of frame pacing. Entry count, batch count
 and owned payload bytes are tracked for peak diagnostics. Producers outside
@@ -326,13 +380,14 @@ Vulkan's two-slot GPU pacing operates independently. Admission is explicit
 `Stopped -> Running -> Draining -> Stopped`. Once stopped, a thread object
 cannot start again. A new RHI lifecycle creates a fresh thread and serial space.
 Submitting after admission closes reports a fatal lifecycle error. The RHI
-thread owns immediate replay, Vulkan command-pool assignment, graphics and
-present queue submission, frame state and ordered backend deletion. Workers
-seal their exclusively assigned command buffers and release the contexts
-during finalization. A primary returns its pool lease then. Only resettable
-buffers can be reused. A secondary transfers the buffer, pool lease and
-descriptor pools to the child result retained by the parent payload until
-retirement.
+thread owns immediate replay, graphics and present queue submission, frame
+state and ordered backend deletion. Each Vulkan recording context borrows
+an exclusive pool from its physical queue on first command-buffer use.
+Independent primary and secondary jobs allocate or reuse buffers and begin
+recording on the worker. Secondary contexts inherit the parent's render
+pass, framebuffer and logical signal. Both kinds of job return the pool
+lease during finalization. The parent payload retains secondary command
+buffers and descriptor pools until retirement.
 
 Required graphics and compute acquisition and direct cached binds promote
 pending compilation to Highest priority. Consumers share a lazy publication

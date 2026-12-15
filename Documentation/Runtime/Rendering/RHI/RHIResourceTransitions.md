@@ -50,15 +50,14 @@ and texture aspects, mips, or layers remain independently tracked.
 
 ## Recording and Replay
 
-`FRHICommandListBase::TransitionBuffers` and `TransitionTextures` record typed
+`FRHIComputeCommandList::TransitionBuffers` and `TransitionTextures` record typed
 commands on regular or immediate command lists. A command owns its descriptor
 payload and retains every referenced resource until replay completes. Empty
-batches are no-ops; invalid batches fail while recording. Transitions are legal
-outside a render pass with no active pipeline or any admitted pipeline, and are
-rejected inside a legacy render pass because the pass owns attachment
-dependencies.
+batches are no-ops. Nonempty batches, split transitions and aliasing barriers
+require an active Graphics or AsyncCompute pipeline outside a render pass.
+The pass owns attachment dependencies.
 
-Replay routes through the operation context's `RHITransitionBuffers` and
+Replay uses `GetComputeContext()` to call `RHITransitionBuffers` and
 `RHITransitionTextures`. Command ordering, retained lifetime, and observed
 state are identical in inline and dedicated-thread execution; threaded callers
 use the existing submission serial and fence contract when they need CPU

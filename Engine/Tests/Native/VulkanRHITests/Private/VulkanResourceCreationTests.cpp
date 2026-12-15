@@ -1,7 +1,6 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
 #include "ShaderCore.h"
-#include "Tasks/TaskScheduler.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanPipelinePrecacheTestSupport.h"
 #include "VulkanTestSupport.h"
@@ -33,7 +32,6 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(Context.GetPresentationTarget());
 		FScopedVulkanTestDevice TestDevice;
 		ASSERT_TRUE(TestDevice.Initialize("inline", Context));
-		if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
 		std::atomic<bool> PrefixReplayed = false;
 		struct FRenderingScope
 		{
@@ -202,7 +200,7 @@ namespace Durin::VulkanRHI
 				if (GRHIThread)
 				{
 					Commands.EnqueueLambda([&] { Entered.set_value(); Released.wait(); }, 0);
-					GCommandListExecutor.Submit({}, ERHISubmitFlags::None);
+					GCommandListExecutor.Submit(ERHISubmitFlags::None);
 					EXPECT_EQ(EnteredFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 				}
 				const auto Before = GCommandListExecutor.GetStats();
@@ -254,7 +252,7 @@ namespace Durin::VulkanRHI
 						Started->set_value();
 						Released.wait();
 					}, 0);
-					GCommandListExecutor.Submit({}, ERHISubmitFlags::None);
+					GCommandListExecutor.Submit(ERHISubmitFlags::None);
 					HeldFence = GCommandListExecutor.CreateFence();
 					EXPECT_EQ(StartedFuture.wait_for(std::chrono::seconds(5)), std::future_status::ready);
 				}
@@ -393,7 +391,6 @@ namespace Durin::VulkanRHI
 		FScopedVulkanTestDevice TestDevice;
 		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		ResetVulkanMemoryBaselineStatistics();
-		if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
 		ASSERT_NE(GRHIThread, nullptr);
 		if (!GIsGameThreadIdInitialized)
 		{

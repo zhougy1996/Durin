@@ -278,7 +278,7 @@ namespace Durin::VulkanRHI
 			{
 				for (FVulkanCommandBuffer* CommandBuffer : Payload->CommandBuffers)
 				{
-					CommandBuffer->Reset();
+					CommandBuffer->Retire();
 				}
 				delete Payload;
 			}

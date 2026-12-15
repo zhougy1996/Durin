@@ -1,4 +1,5 @@
 #include "VulkanQueue.h"
+#include "RHICommandList.h"
 
 #include "Backend/RHICompletionBackend.h"
 
@@ -39,21 +40,33 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanQueue::AcquireCommandBufferPool(vk::CommandBufferLevel Level) -> FVulkanCommandBufferPool&
 	{
-		CheckRHIExecutionThread();
-		for (auto& Pool : CommandPools)
+		require(IsInRHIExecutionThread() || IsExecutingRHICommands());
 		{
-			if (Pool->GetLevel() == Level && !Pool->Leased.load(std::memory_order_acquire))
+			std::lock_guard Lock(CommandPoolMutex);
+			auto& Head = FreePools(Level);
+			if (Head)
 			{
-				Pool->FreeUnusedCommandBuffers();
-				Pool->Leased.store(true, std::memory_order_relaxed);
+				auto* Pool = Head;
+				Head = std::exchange(Pool->NextFreePool, nullptr);
+				Pool->bLeased = true;
 				return *Pool;
 			}
 		}
 
+		// Native allocation on one worker must not block other pool borrowers.
 		auto Pool = std::make_unique<FVulkanCommandBufferPool>(*Device, Level);
 		Pool->CreatePool(FamilyIndex);
-		Pool->Leased.store(true, std::memory_order_relaxed);
+		Pool->bLeased = true;
+		std::lock_guard Lock(CommandPoolMutex);
 		return *CommandPools.emplace_back(std::move(Pool));
+	}
+
+	auto FVulkanQueue::ReleaseCommandBufferPool(FVulkanCommandBufferPool& Pool) -> void
+	{
+		std::lock_guard Lock(CommandPoolMutex);
+		require(Pool.bLeased);
+		Pool.bLeased = false;
+		Pool.NextFreePool = std::exchange(FreePools(Pool.GetLevel()), &Pool);
 	}
 
 	struct FVulkanSubmitInfoStorage

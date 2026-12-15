@@ -28,7 +28,8 @@ namespace Durin
 	class FRHIGraphicsPipelineState;
 	class FRHIComputePipelineState;
 	class FRHICommandStorage;
-	class FRHICommandReplayContext;
+	struct FRHIReplayResources;
+	namespace RHIPrivate { class FTranslationExecutor; }
 	struct FRHIChildRecordingCounts;
 
 	inline constexpr int32 DefaultMaxCommandsPerTranslate = 256;
@@ -80,6 +81,7 @@ namespace Durin
 	{
 	public:
 		RHI_API virtual ~FRHICommandListBase();
+
 		// Records a signal and owned waits without dispatching or reserving native work.
 		RHI_API auto BeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> FRHIGPUSyncPointRef;
 		RHI_API auto EndGPUSubmission() -> void;
@@ -117,7 +119,7 @@ namespace Durin
 			struct FLambdaCommand
 			{
 				FStoredCallable Function;
-				auto Execute(FRHICommandReplayContext&) -> void { std::invoke(Function); }
+				auto Execute(FRHICommandListBase&) -> void { std::invoke(Function); }
 			};
 			auto* Node = ConstructCommand<FLambdaCommand>(ECommandAccess::Serial, std::forward<CallableType>(Callable));
 			CommitCommand(*Node, sizeof(FStoredCallable), OwnedPayloadBytes);
@@ -190,7 +192,7 @@ namespace Durin
 		struct FRHICommandBase
 		{
 			FRHICommandBase* Next = nullptr;
-			virtual auto ExecuteAndDestruct(FRHICommandReplayContext& Context) -> void = 0;
+			virtual auto ExecuteAndDestruct(FRHICommandListBase& Context) -> void = 0;
 			virtual ~FRHICommandBase() = default;
 		};
 		static_assert(sizeof(FRHICommandBase) == 2 * sizeof(void*));
@@ -202,7 +204,7 @@ namespace Durin
 			explicit TRHICommand(ArgumentTypes&&... Arguments)
 				: Payload(std::forward<ArgumentTypes>(Arguments)...) {}
 
-			auto ExecuteAndDestruct(FRHICommandReplayContext& Context) -> void override
+			auto ExecuteAndDestruct(FRHICommandListBase& Context) -> void override
 			{
 				Payload.Execute(Context);
 				std::destroy_at(this);
@@ -248,9 +250,42 @@ namespace Durin
 		auto SetActivePipeline(ERHIPipeline Pipeline) -> void;
 		auto RequirePipeline(const std::shared_ptr<FPipelineState>& Pipeline) -> void;
 		auto AddDispatchPrerequisite(Tasks::FTask Task) -> void;
-		auto DetachStorage() -> std::unique_ptr<FRHICommandStorage>;
+		auto MoveRecordingState(FRHICommandListBase& Other) noexcept -> void;
+		auto Execute() -> void;
 		auto IsFinished() const -> bool;
 		auto MarkAdmitted() -> void;
+
+		struct FCommands;
+		friend class RHIPrivate::FTranslationExecutor;
+		// Execution-side access for recorded commands. Recording never resolves native contexts.
+		template<typename T>
+		auto Retain(TRefCountPtr<T>& Reference) -> T*;
+		template<typename T>
+		auto Retain(const std::shared_ptr<T>& Owner) -> void;
+		auto RetainBindings(FRHIShader* Shader, std::span<const FRHIShaderParameterResource> Parameters) -> void;
+		auto SelectQueue(FRHIQueueId Queue) -> IRHICommandContext&;
+		auto ExecuteBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc, ERHIPipeline Pipeline, ERHIPipeline Required) -> void;
+		auto ExecuteEndGPUSubmission(const FRHIGPUSyncPointRef& Signal, ERHIPipeline Pipeline) -> void;
+		auto ActivatePipelines(ERHIPipeline Pipeline) -> void;
+		auto GetContext() const -> IRHICommandContext&;
+		auto GetComputeContext() const -> IRHIComputeContext&;
+		auto GetQueueContext() -> IRHICommandContext&;
+		auto GetSubmissionContext() -> IRHICommandContext&;
+
+
+		auto AcquireContext(ERHIPipeline Pipeline) -> IRHICommandContext&;
+		auto AttachStorage(IRHIComputeContext& Context) -> void;
+
+		std::shared_ptr<FRHIReplayResources> StorageOwner;
+		IRHICommandContext* SubmissionContext = nullptr;
+		IRHICommandContext* GraphicsContextOverride = nullptr;
+		ERHIPipeline RequiredPipeline = ERHIPipeline::None;
+		FDynamicRHI::FRHIFinalizeContextsArgs Contexts;
+		const FRHIParallelRenderPassState* ChildPass = nullptr;
+		bool bParallelTranslate = false;
+		IRHICommandContext* AsyncContext = nullptr;
+		IRHICommandContext* GraphicsContext = nullptr;
+		IRHIComputeContext* ComputeContext = nullptr;
 
 		std::unique_ptr<FRHICommandStorage> Storage;
 		std::array<FShaderRHIRef, 2> GraphicsShaders;
@@ -271,10 +306,10 @@ namespace Durin
 		mutable uint64 NumRecordedDrawCommands = 0;
 		mutable std::vector<std::shared_ptr<FRHIChildRecordingCounts>> PendingDrawCounts;
 
+		friend struct FRHIChildRecordingCounts;
 		friend class FRHIComputeCommandList;
 		friend class FRHICommandList;
 		friend class FRHISubCommandList;
-		friend class FRHICommandReplayContext;
 		friend class FRHICommandListImmediate;
 		friend class FRHICommandListExecutor;
 	};
@@ -381,10 +416,8 @@ namespace Durin
 
 		friend class FRHISubCommandList;
 		Tasks::FTask DispatchEvent;
-		struct FRenderPassChildrenCommand;
+		friend class RHIPrivate::FTranslationExecutor;
 		friend class FRHICommandStorage;
-		friend struct FRHIChildRecordingCounts;
-		struct FParallelPassTranslation;
 		auto RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass) -> void;
 	};
 
@@ -537,9 +570,7 @@ namespace Durin
 		auto operator=(const FRHICommandListExecutor&) -> FRHICommandListExecutor& = delete;
 
 		RHI_API auto GetImmediateCommandList() -> FRHICommandListImmediate&;
-		RHI_API auto Submit(
-			const std::vector<FRHICommandList*>& AdditionalCmdLists,
-			ERHISubmitFlags SubmitFlags) -> uint64;
+		RHI_API auto Submit(ERHISubmitFlags SubmitFlags) -> uint64;
 		RHI_API auto SubmitBeginFrame() -> void;
 		RHI_API auto SubmitEndFrame() -> void;
 		// Seal the immediate prefix and return the CPU fence for that exact submission.
@@ -565,11 +596,11 @@ namespace Durin
 	private:
 		class FState;
 
-		auto Dispatch(const std::vector<FRHICommandList*>& AdditionalCmdLists, ERHISubmitFlags SubmitFlags) -> uint64;
+		auto Dispatch(ERHISubmitFlags SubmitFlags) -> uint64;
 		auto PrepareSynchronousOperation(bool bFlushRecordedCommands) -> void;
 		auto SubmitContextOperation(std::function<void(IRHICommandContext&)> Operation,
 			size_t OwnedPayloadBytes = 0) -> FRHICommandListFence;
-		auto QueueCommandList(FRHICommandList& CommandList) -> void;
+		auto QueueCommandList(FRHICommandList&& CommandList) -> void;
 		auto SealImmediateSegment() -> void;
 		RHI_API auto IsSerialComplete(uint64 Serial) const -> bool;
 		RHI_API auto WaitForSerial(uint64 Serial) const -> void;

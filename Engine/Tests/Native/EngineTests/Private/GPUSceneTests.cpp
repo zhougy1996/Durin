@@ -1184,7 +1184,8 @@ namespace
                 if (!CompletePass) Parent.EndRenderPass();
                 Parent.FinishRecording();
                 Replay.FirstVertices.clear();
-                DrawExecutor.Submit({&Parent}, ERHISubmitFlags::None);
+                DrawExecutor.GetImmediateCommandList().QueueCommandList(std::move(Parent));
+                DrawExecutor.Submit(ERHISubmitFlags::None);
                 EXPECT_EQ(Replay.FirstVertices, ExpectedFirstVertices);
             }
         });

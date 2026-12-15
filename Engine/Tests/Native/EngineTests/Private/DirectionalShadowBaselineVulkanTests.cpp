@@ -1417,7 +1417,7 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 		};
 		auto Hold = [&](const auto& Slot) {
 			Slot->Readback.EnqueueCopy(Executor.GetImmediateCommandList(), Buffer, Bytes);
-			Executor.Submit({}, ERHISubmitFlags::None);
+			Executor.Submit(ERHISubmitFlags::None);
 			return Backend.Pending;
 		};
 		for (size_t Index = 0; Index < Pending.size(); ++Index)

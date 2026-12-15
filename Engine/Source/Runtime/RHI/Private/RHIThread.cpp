@@ -5,6 +5,7 @@
 #include "Profiling/Profiling.h"
 #include "Tasks/Private/NamedTaskThread.h"
 #include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 
@@ -44,25 +45,45 @@ namespace Durin
 		mutable std::mutex Mutex;
 		mutable std::condition_variable CompletionCV;
 
-		// Called under the serial admission lock. Chain insertion into the native FIFO
-		// so that independent named RHI tasks can run while a recording is unpublished.
-		auto Dispatch(Tasks::FTask Recording, TMoveOnlyFunction<void()> Command) -> void
+		// Ordered work cannot pass a suspended translation. Unrelated named
+		// tasks can still run while its prerequisite is outstanding.
+		auto Dispatch(const Tasks::FTask& Gate, TMoveOnlyFunction<void()> Command) -> Tasks::FTask
 		{
-			std::array<Tasks::FTask, 2> Prerequisites;
-			size_t Count = 0;
-			if (DispatchTail.IsValid() && !DispatchTail.IsCompleted()) Prerequisites[Count++] = DispatchTail;
-			if (Recording.IsValid() && !Recording.IsCompleted()) Prerequisites[Count++] = std::move(Recording);
-			if (!Count)
+			if (Gate.IsCompleted())
 			{
-				DispatchTail = {};
 				Queue->EnqueueCommand(std::move(Command));
-				return;
+				return {};
 			}
-			DispatchTail = Tasks::Launch("RHI.DispatchPublishedLists",
+			return Tasks::Launch("RHI.DispatchPublishedLists",
 				[Queue = Queue, Command = std::move(Command)]() mutable {
 					Queue->EnqueueCommand(std::move(Command));
-				}, std::span(Prerequisites).first(Count), Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
+				}, Tasks::Prerequisites(Gate), Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 		}
+
+		struct FTranslation
+		{
+			FState& Owner;
+			std::function<Tasks::FTask()> Advance;
+			TMoveOnlyFunction<void()> Submit;
+			Tasks::FTaskEvent Ready;
+
+			auto operator()() -> void
+			{
+				auto Gate = Advance();
+				if (Gate.IsValid())
+				{
+					// Resume as an ordered command. A named task would still be
+					// unpublished when the last submission closes queue admission.
+					Owner.Dispatch(Gate, std::move(*this));
+					return;
+				}
+				// This entry owns the FIFO until it returns. Release its captures
+				// and allow subsequent entries to queue behind the final submit.
+				Advance = {};
+				Ready.Trigger();
+				Submit();
+			}
+		};
 
 		auto BeginDrain() -> void
 		{
@@ -70,7 +91,7 @@ namespace Durin
 			if (AdmissionState == ERHIThreadAdmissionState::Running)
 			{
 				AdmissionState = ERHIThreadAdmissionState::Draining;
-				// Accepted submissions can still launch local dispatch continuations.
+				// Accepted submissions may still need to resume on this queue.
 				if (!OutstandingEntryCount) Queue->CloseAdmission();
 				Queue->Notify();
 			}
@@ -142,7 +163,7 @@ namespace Durin
 	auto FRHIThread::Start() -> bool
 	{
 		std::unique_lock Lock(State->Mutex);
-		if (State->AdmissionState != ERHIThreadAdmissionState::Stopped
+		if (!IsTaskSchedulerRunning() || State->AdmissionState != ERHIThreadAdmissionState::Stopped
 			|| State->bStoppedPermanently || Thread || GRHIThread)
 		{
 			return false;
@@ -228,10 +249,7 @@ namespace Durin
 			State->PeakOutstandingBatchCount, State->OutstandingBatchCount);
 		State->PeakOutstandingPayloadBytes = std::max(
 			State->PeakOutstandingPayloadBytes, State->OutstandingPayloadBytes);
-		for (auto& Prefix : Work.Prefixes)
-			State->Dispatch(std::move(Prefix.Recording), std::move(Prefix.Execute));
-		Work.Prefixes.clear();
-		auto FinalRecording = std::move(Work.Recording);
+		auto Translate = std::move(Work.Translate);
 		auto Command = [Owner = State.get(), Serial, Entry = std::move(Work)]() mutable {
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.Execute");
@@ -256,7 +274,13 @@ namespace Durin
 			}
 			Owner->CompletionCV.notify_all();
 		};
-		State->Dispatch(std::move(FinalRecording), std::move(Command));
+		if (Translate)
+		{
+			Tasks::FTaskEvent Ready("RHI.TranslationComplete");
+			State->Dispatch(State->DispatchTail, FState::FTranslation{*State, std::move(Translate), std::move(Command), Ready});
+			State->DispatchTail = Ready;
+		}
+		else State->DispatchTail = State->Dispatch(State->DispatchTail, std::move(Command));
 		// std::function's moved-from state is valid but otherwise unspecified.
 		// Make accepted submission ownership explicit on every standard library.
 		Work = {};

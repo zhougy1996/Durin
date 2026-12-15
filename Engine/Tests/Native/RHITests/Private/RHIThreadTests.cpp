@@ -1,3 +1,4 @@
+#include "NativeTaskScheduler.h"
 #include <gtest/gtest.h>
 
 #include "CoreGlobals.h"
@@ -11,23 +12,6 @@ namespace Durin
 {
 	namespace
 	{
-		class FRHIThreadTestGuard
-		{
-		public:
-			explicit FRHIThreadTestGuard(FRHIThread& InThread)
-				: Thread(InThread)
-			{
-			}
-
-			~FRHIThreadTestGuard()
-			{
-				Thread.Stop();
-			}
-
-		private:
-			FRHIThread& Thread;
-		};
-
 		class FGameThreadRegistrationGuard
 		{
 		public:
@@ -65,7 +49,9 @@ namespace Durin
 		};
 	}
 
-	TEST(FRHIThreadTests, InlineExecutionUsesRenderingThreadOrStoppedRenderingGameThread)
+	using FRHIThreadTests = Testing::TTaskSchedulerTest<2>;
+
+	TEST(FRHIThreadLifecycleTests, InlineExecutionUsesRenderingThreadOrStoppedRenderingGameThread)
 	{
 		ASSERT_EQ(GRHIThread, nullptr);
 		FGameThreadRegistrationGuard Registration;
@@ -98,11 +84,33 @@ namespace Durin
 		}
 	}
 
-	TEST(FRHIThreadTests, DedicatedExecutionRequiresExactOwnerAndRestoresGameFallbackAfterStop)
+	TEST(FRHIThreadLifecycleTests, SchedulerMustOutliveDedicatedThread)
+	{
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		FRHIThread Thread;
+		EXPECT_FALSE(Thread.Start());
+		EXPECT_EQ(GRHIThread, nullptr);
+		EXPECT_EQ(Thread.GetStats().AdmissionState, ERHIThreadAdmissionState::Stopped);
+		Testing::FScopedTestTaskScheduler Scheduler;
+		ASSERT_TRUE(Thread.Start());
+		Thread.Stop();
+	}
+
+	TEST(FRHIThreadDeathTest, SchedulerShutdownRejectsActiveRHIThread)
+	{
+		EXPECT_DEATH(([] {
+			Testing::FScopedTestTaskScheduler Scheduler;
+			FRHIThread Thread;
+			require(Thread.Start());
+			Thread.BeginDrain();
+			ShutdownTaskSystem();
+		}()), "Stop the RHI thread");
+	}
+
+	TEST_F(FRHIThreadTests, DedicatedExecutionRequiresExactOwnerAndRestoresGameFallbackAfterStop)
 	{
 		FGameThreadRegistrationGuard Registration;
 		FRHIThread Thread;
-		FRHIThreadTestGuard Guard(Thread);
 		ASSERT_TRUE(Thread.Start());
 		EXPECT_FALSE(IsInRHIExecutionThread());
 		bool bOwnerAllowed = false;
@@ -133,6 +141,7 @@ namespace Durin
 		for (const bool bUnknown : {false, true})
 		{
 			EXPECT_DEATH(([] (bool bUnknown) {
+				Testing::FScopedTestTaskScheduler Scheduler;
 				FRHIThread Thread;
 				if (!Thread.Start()) std::exit(0);
 				FRHIThreadWork Work;
@@ -145,10 +154,9 @@ namespace Durin
 		}
 	}
 
-	TEST(FRHIThreadTests, StartsNamedRoleAndPublishesSynchronousResult)
+	TEST_F(FRHIThreadTests, StartsNamedRoleAndPublishesSynchronousResult)
 	{
 		FRHIThread Thread;
-		FRHIThreadTestGuard Guard(Thread);
 		ASSERT_TRUE(Thread.Start());
 
 		std::string ObservedName;
@@ -173,10 +181,9 @@ namespace Durin
 		EXPECT_TRUE(bObservedGlobalOwner);
 	}
 
-	TEST(FRHIThreadTests, DispatchReturnsBeforeFIFOReplayAndExactSerialCompletes)
+	TEST_F(FRHIThreadTests, DispatchReturnsBeforeFIFOReplayAndExactSerialCompletes)
 	{
 		FRHIThread Thread;
-		FRHIThreadTestGuard Guard(Thread);
 		ASSERT_TRUE(Thread.Start());
 		FThreadEvent FirstStarted;
 		FThreadEvent ReleaseFirst;
@@ -209,10 +216,9 @@ namespace Durin
 		EXPECT_EQ((std::vector<int>{1, 2}), Order);
 	}
 
-	TEST(FRHIThreadTests, QueuePeaksIncludeRunningAndQueuedWork)
+	TEST_F(FRHIThreadTests, QueuePeaksIncludeRunningAndQueuedWork)
 	{
 		FRHIThread Thread;
-		FRHIThreadTestGuard Guard(Thread);
 		ASSERT_TRUE(Thread.Start());
 		FThreadEvent Started, Release;
 		struct FReleaseOnExit { FThreadEvent& Event; ~FReleaseOnExit() { Event.Trigger(); } } ReleaseGuard{Release};
@@ -238,21 +244,9 @@ namespace Durin
 		EXPECT_EQ(Thread.GetStats().OutstandingEntryCount, 0u);
 	}
 
-	TEST(FRHIThreadTests, SubmissionAfterDrainIsFatal)
+	TEST_F(FRHIThreadTests, SynchronousSubmissionRetiresCaptureExactlyOnce)
 	{
 		FRHIThread Thread;
-		FRHIThreadTestGuard Guard(Thread);
-		ASSERT_TRUE(Thread.Start());
-		Thread.BeginDrain();
-		FRHIThreadWork Late;
-		Late.Execute = []() {};
-		EXPECT_DEATH(Thread.Enqueue(std::move(Late)), "RHI thread is closed");
-	}
-
-	TEST(FRHIThreadTests, SynchronousSubmissionRetiresCaptureExactlyOnce)
-	{
-		FRHIThread Thread;
-		FRHIThreadTestGuard Guard(Thread);
 		ASSERT_TRUE(Thread.Start());
 		std::atomic<uint32> AcceptedDestroyedCount = 0;
 
@@ -274,7 +268,7 @@ namespace Durin
 		EXPECT_EQ(1u, AcceptedDestroyedCount.load(std::memory_order::acquire));
 	}
 
-	TEST(FRHIThreadTests, RunningWorkRetainsSerialCapacityAndOwnershipThroughDrain)
+	TEST_F(FRHIThreadTests, RunningWorkRetainsSerialCapacityAndOwnershipThroughDrain)
 	{
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
@@ -307,7 +301,7 @@ namespace Durin
 		EXPECT_EQ(Thread.GetStats().OutstandingBatchCount, 0u);
 	}
 
-	TEST(FRHIThreadTests, RHIThreadSelfWaitIsFatal)
+	TEST_F(FRHIThreadTests, RHIThreadSelfWaitIsFatal)
 	{
 		EXPECT_DEATH(([] {
 			FRHIThread Thread;
@@ -318,7 +312,7 @@ namespace Durin
 		}()), "SelfWait");
 	}
 
-	TEST(FRHIThreadTests, RHIThreadSelfEnqueueIsFatal)
+	TEST_F(FRHIThreadTests, RHIThreadSelfEnqueueIsFatal)
 	{
 		EXPECT_DEATH(([] {
 			FRHIThread Thread;
@@ -329,7 +323,7 @@ namespace Durin
 		}()), "SelfEnqueue");
 	}
 
-	TEST(FRHIThreadTests, StoppedThreadCannotRestart)
+	TEST_F(FRHIThreadTests, DrainAndStopPermanentlyCloseSubmission)
 	{
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
@@ -337,21 +331,16 @@ namespace Durin
 		Work.Execute = [] {};
 		const uint64 Serial = Thread.Enqueue(std::move(Work));
 		ASSERT_NE(Serial, 0u);
+		Thread.BeginDrain();
+		FRHIThreadWork Late;
+		Late.Execute = [] {};
+		EXPECT_DEATH(Thread.Enqueue(std::move(Late)), "RHI thread is closed");
 		Thread.Stop();
 		EXPECT_FALSE(Thread.Start());
 		EXPECT_EQ(Thread.GetStats().CompletedSerial, Serial);
 		Thread.WaitForSerial(Serial);
-	}
-
-	TEST(FRHIThreadTests, StoppedQueueRejectsSynchronousSubmissionAndUnsubmittedSerial)
-	{
-		FRHIThread Thread;
-		ASSERT_TRUE(Thread.Start());
-		Thread.Stop();
-		FRHIThreadWork Work;
-		Work.Execute = [] {};
-		EXPECT_DEATH(Thread.EnqueueSynchronous(std::move(Work)), "RHI thread is closed");
-		EXPECT_DEATH(Thread.WaitForSerial(1), "Wait for unsubmitted serial");
 		Thread.WaitForSerial(0);
+		EXPECT_DEATH(Thread.EnqueueSynchronous(std::move(Late)), "RHI thread is closed");
+		EXPECT_DEATH(Thread.WaitForSerial(Serial + 1), "Wait for unsubmitted serial");
 	}
 } // namespace Durin

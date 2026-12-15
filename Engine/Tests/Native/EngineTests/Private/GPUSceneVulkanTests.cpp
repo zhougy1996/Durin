@@ -1,3 +1,4 @@
+#include "NativeTaskScheduler.h"
 #include "NativeRHITestTiming.h"
 #include "GPUScene.h"
 #include "RDG/RDGBufferTransfer.h"
@@ -119,6 +120,7 @@ namespace Durin
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_EQ(GDynamicRHI, nullptr);
+		Durin::Testing::FScopedTestTaskScheduler Scheduler;
 		Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();

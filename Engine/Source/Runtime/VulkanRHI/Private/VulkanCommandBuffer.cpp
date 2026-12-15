@@ -1,5 +1,5 @@
 #include "VulkanCommandBuffer.h"
-
+#include "RHICommandList.h"
 
 #include "VulkanDevice.h"
 #include "VulkanDynamicRHI.h"
@@ -15,7 +15,6 @@ namespace Durin::VulkanRHI
 		: Device(InDevice)
 		, Pool(InPool)
 	{
-		CheckRHIExecutionThread();
 		AllocMemory();
 	}
 
@@ -36,8 +35,8 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::Begin(const vk::CommandBufferInheritanceInfo* Inheritance, bool bIndependent) -> void
 	{
-		CheckRHIExecutionThread();
 		bIndependentPrimary = bIndependent;
+		CheckRecordingThread();
 		check(State == EState::ReadyForBegin);
 		vk::CommandBufferBeginInfo BeginInfo;
 		if (Inheritance)
@@ -158,7 +157,6 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::AllocMemory() -> void
 	{
-		CheckRHIExecutionThread();
 		check(State == EState::NotAllocated);
 
 		vk::CommandBufferAllocateInfo AllocInfo;
@@ -185,12 +183,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::Reset() -> void
 	{
-		CheckRHIExecutionThread();
-		check(State != EState::NotAllocated);
-		if (State == EState::ReadyForBegin)
-		{
-			return;
-		}
+		check(State == EState::NeedReset);
 		check(Handle != nullptr);
 		vk::CommandBufferResetFlags ResetFlags = vk::CommandBufferResetFlagBits::eReleaseResources;
 		Handle.reset(ResetFlags);
@@ -198,11 +191,14 @@ namespace Durin::VulkanRHI
 		State = EState::ReadyForBegin;
 	}
 
-	auto FVulkanCommandBuffer::RetireSecondary() -> void
+	auto FVulkanCommandBuffer::Retire() -> void
 	{
 		CheckRHIExecutionThread();
-		require(Pool->GetLevel() == vk::CommandBufferLevel::eSecondary);
+		// Only publish the buffer here. vkResetCommandBuffer needs exclusive pool access.
+		std::lock_guard Lock(Pool->FreeMutex);
+		require(State != EState::NeedReset && State != EState::NotAllocated);
 		State = EState::NeedReset;
+		NextFree = std::exchange(Pool->FreeHead, this);
 	}
 
 	auto FVulkanCommandBuffer::SetSubmitted() -> void
@@ -267,23 +263,14 @@ namespace Durin::VulkanRHI
 
 	FVulkanCommandBufferPool::~FVulkanCommandBufferPool()
 	{
-		CheckRHIExecutionThread();
-		for (FVulkanCommandBuffer* CmdBuffer : CmdBuffers)
-		{
-			delete CmdBuffer;
-		}
-
-		for (FVulkanCommandBuffer* CmdBuffer : FreeCmdBuffers)
-		{
-			delete CmdBuffer;
-		}
-
+		require(IsInRHIExecutionThread() || (IsExecutingRHICommands() && CmdBuffers.empty()));
+		CmdBuffers.clear();
 		Device.GetHandle().destroyCommandPool(Handle);
 	}
 
 	auto FVulkanCommandBufferPool::CreatePool(uint32 QueueFamilyIndex) -> void
 	{
-		CheckRHIExecutionThread();
+		require(IsInRHIExecutionThread() || IsExecutingRHICommands());
 		vk::CommandPoolCreateInfo CmdPoolInfo;
 		CmdPoolInfo
 			.setQueueFamilyIndex(QueueFamilyIndex)
@@ -296,39 +283,23 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBufferPool::Create() -> FVulkanCommandBuffer*
 	{
-		CheckRHIExecutionThread();
-		FVulkanCommandBuffer* CmdBuffer = nullptr;
-
-		if (!FreeCmdBuffers.empty())
+		require(IsInRHIExecutionThread() || IsExecutingRHICommands());
+		require(bLeased);
+		FVulkanCommandBuffer* Buffer;
 		{
-			CmdBuffer = FreeCmdBuffers.back();
-			FreeCmdBuffers.pop_back();
-			CmdBuffers.push_back(CmdBuffer);
+			std::lock_guard Lock(FreeMutex);
+			Buffer = FreeHead;
+			if (Buffer) FreeHead = std::exchange(Buffer->NextFree, nullptr);
+		}
+		if (Buffer)
+		{
+			Buffer->Reset();
 			GVulkanMemoryBaselineTracker.RecordCommandBufferReuse();
-
-			return CmdBuffer;
+			return Buffer;
 		}
 
-		CmdBuffer = new FVulkanCommandBuffer(Device, this);
-		CmdBuffers.push_back(CmdBuffer);
+		auto& NewBuffer = CmdBuffers.emplace_back(std::make_unique<FVulkanCommandBuffer>(Device, this));
 		GVulkanMemoryBaselineTracker.RecordCommandBufferAllocation();
-		return CmdBuffer;
-	}
-
-	auto FVulkanCommandBufferPool::FreeUnusedCommandBuffers() -> void
-	{
-		CheckRHIExecutionThread();
-		auto RangeToFree = std::ranges::partition(CmdBuffers, [](FVulkanCommandBuffer* CmdBuffer) {
-			if (CmdBuffer->State == FVulkanCommandBuffer::EState::ReadyForBegin || CmdBuffer->State == FVulkanCommandBuffer::EState::NeedReset)
-			{
-				CmdBuffer->Reset();
-				check(CmdBuffer->IsReadyForBegin());
-				return false;
-			}
-			return true;
-		});
-
-		FreeCmdBuffers.insert(FreeCmdBuffers.end(), RangeToFree.begin(), RangeToFree.end());
-		CmdBuffers.erase(RangeToFree.begin(), RangeToFree.end());
+		return NewBuffer.get();
 	}
 }
