@@ -297,9 +297,7 @@ namespace Durin
 		GEngine = &Engine;
 		auto* World = NewObject<DWorld>(&Engine, "VolumetricCloudSceneWorld");
 		EXPECT_NO_THROW(World->InitializeSubsystems());
-		ASSERT_TRUE(World->SetRootLevel(
-			NewObject<DLevel>(World, "VolumetricCloudSceneLevel")
-		));
+		ASSERT_TRUE(World->ActivatePersistentLevel());
 		Engine.SetWorld(World);
 		auto* Sun = World->SpawnActor<ADirectionalLightActor>("SceneSun");
 		ASSERT_NE(Sun, nullptr);

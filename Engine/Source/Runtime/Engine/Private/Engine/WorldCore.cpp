@@ -113,18 +113,12 @@ namespace Durin
 	{
 		Super::AddReferencedObjects(Collector);
 		Subsystems.AddReferencedObjects(Collector);
-		for (auto* Transition : {&PendingLevelTransition, &ActiveLevelTransition})
-		{
-			if (!*Transition) continue;
-			DObject* Level = (*Transition)->Level.Get();
-			Collector.AddReferencedObject(Level);
-		}
 	}
 
 	auto DWorld::CanDispatchSubsystems() const -> bool
 	{
 		return !IsPendingKill() && Subsystems.IsInitialized() && !bShutdownRequested
-			&& !PendingEndPlayReason && !PendingLevelTransition;
+			&& !PendingEndPlayReason;
 	}
 
 	auto DWorld::FlushLifecycleRequests() -> void
@@ -148,8 +142,9 @@ namespace Durin
 		FOperationScope OperationScope(*this, EOperation::ShuttingDown);
 		EndPlayInternal(EEndPlayReason::Quit);
 		Timers.Reset();
-		PendingLevelTransition.reset();
-		SetRootLevelInternal(nullptr, true);
+		DeactivatePersistentLevelInternal();
+		LevelResidency.reset();
+		PackageWorldResidency.Reset();
 		Subsystems.Deinitialize();
 		RenderScene = nullptr;
 		if (auto* Engine = HostEngine.Get()) Engine->DestroyWorldContext(this);
@@ -242,15 +237,36 @@ namespace Durin
 		if (WorldType != EWorldType::Editor || Operation != EOperation::Idle || bShutdownRequested
 			|| !IsValid(Level) || Level->GetWorld() != this || Level == GetCurrentLevel()) return false;
 		if (std::ranges::find(Levels, Level, &TObjectPtr<DLevel>::Get) == Levels.end()) return false;
-		EditingLevel = Level == GetRootLevel() ? nullptr : Level;
+		EditingLevel = Level == GetPersistentLevel() ? nullptr : Level;
 		return true;
 	}
 
-	auto DWorld::SetRootLevel(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool
+	auto DWorld::ActivatePersistentLevel() -> bool
 	{
-		if (Operation != EOperation::Idle) return false;
-		FOperationScope OperationScope(*this, EOperation::ChangingLevel);
-		return SetRootLevelInternal(Level, bDestroyPreviousOwnedLevel);
+		if (Operation != EOperation::Idle || PlayState != EWorldPlayState::Stopped || !CanDispatchSubsystems()) return false;
+		FOperationScope Scope(*this, EOperation::ChangingLevel);
+		if (IsPersistentLevelActive()) return true;
+		auto* Level = InitializePersistentLevel();
+		if (!IsValid(Level) || Level->GetOuter() != this || Level->GetWorld()) return false;
+		try
+		{
+			if (AddToWorld(Level)) return true;
+		}
+		catch (...)
+		{
+			DeactivatePersistentLevelInternal();
+			throw;
+		}
+		DeactivatePersistentLevelInternal();
+		return false;
+	}
+
+	auto DWorld::DeactivatePersistentLevel() -> bool
+	{
+		if (Operation != EOperation::Idle || PlayState != EWorldPlayState::Stopped || !CanDispatchSubsystems()) return false;
+		FOperationScope Scope(*this, EOperation::ChangingLevel);
+		DeactivatePersistentLevelInternal();
+		return !bShutdownRequested;
 	}
 
 	auto DWorld::AddLevelMembership(DLevel* Level, DLevel* Before) -> void
@@ -258,7 +274,7 @@ namespace Durin
 		require(Level && !Level->GetWorld());
 		auto Position = Before ? std::ranges::find(Levels, Before, &TObjectPtr<DLevel>::Get) : Levels.end();
 		Levels.emplace(Position, Level);
-		Level->bStreamingInstance = Level != RootLevel.Get();
+		Level->bStreamingInstance = Level != GetPersistentLevel();
 		Level->SetOwningWorld(this);
 	}
 
@@ -273,53 +289,15 @@ namespace Durin
 		std::erase_if(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; });
 	}
 
-	auto DWorld::SetRootLevelInternal(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool
+	auto DWorld::DeactivatePersistentLevelInternal() -> void
 	{
-		require(!GIsGameThreadIdInitialized || IsInGameThread());
-		if (Level && !Subsystems.IsInitialized()) return false;
-		if (Level && bShutdownRequested) return false;
-		if (Level == RootLevel.Get()) return true;
-		if (PlayState != EWorldPlayState::Stopped) return false;
-		if (Level && Level->IsPendingKill()) return false;
-		if (Level && Level->GetWorld() && Level->GetWorld() != this) return false;
-		if (Level && Cast<DWorld>(Level->GetOuter()) && Level->GetOuter() != this) return false;
+		if (!IsPersistentLevelActive()) return;
 		Timers.Reset();
-		TStrongObjectPtr<DLevel> AttachmentGuard(Level);
-		DLevel* Previous = RootLevel.Get();
-		TStrongObjectPtr<DLevel> PreviousGuard(Previous);
-		auto DetachRoot = [this](DLevel* Root) {
-			try { RemoveFromWorld(Root); }
-			catch (const std::exception& Error) { DURIN_ERROR("Root level teardown failed for {}: {}", Root->GetObjectPath(), Error.what()); }
-			catch (...) { DURIN_ERROR("Root level teardown failed for {}", Root->GetObjectPath()); }
-		};
-		if (Previous)
-		{
-			RetireStreamingLevels();
-			DetachRoot(Previous);
-		}
-		RootLevel = Level;
-		LevelResidency.reset();
-		PackageWorldResidency.Reset();
-		auto ReleasePrevious = [&] {
-			if (bDestroyPreviousOwnedLevel && Previous && Previous != PersistentLevel.Get() && Previous->GetOuter() == this)
-				MarkObjectHierarchyAsGarbage(Previous);
-		};
-		if (Level)
-		{
-			try
-			{
-				AddToWorld(Level);
-			}
-			catch (...)
-			{
-				if (Level->GetWorld() == this) DetachRoot(Level);
-				RootLevel = nullptr;
-				ReleasePrevious();
-				throw;
-			}
-		}
-		ReleasePrevious();
-		return !bShutdownRequested;
+		RetireStreamingLevels();
+		auto* Level = GetPersistentLevel();
+		try { RemoveFromWorld(Level); }
+		catch (const std::exception& Error) { DURIN_ERROR("Persistent level teardown failed for {}: {}", Level->GetObjectPath(), Error.what()); }
+		catch (...) { DURIN_ERROR("Persistent level teardown failed for {}", Level->GetObjectPath()); }
 	}
 
 	auto DWorld::RemoveFromWorld(DLevel* Level) -> void
@@ -330,7 +308,7 @@ namespace Durin
 			catch (...) { if (!FirstError) FirstError = std::current_exception(); }
 		};
 		RemoveLevelMembership(Level);
-		if (Level != RootLevel.Get())
+		if (Level != GetPersistentLevel())
 		{
 			// Repair surviving controllers before the departing actors receive EndPlay.
 			for (const auto& Candidate : GetActors())
@@ -416,24 +394,6 @@ namespace Durin
 			}
 		}
 		return CanContinue();
-	}
-
-	auto DWorld::RequestLevelTransition(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool
-	{
-		require(!GIsGameThreadIdInitialized || IsInGameThread());
-		if (bShutdownRequested || !Subsystems.IsInitialized()) return false;
-		if (Operation == EOperation::ChangingLevel && Level == RootLevel.Get()
-			&& (!ActiveLevelTransition || ActiveLevelTransition->Level.Get() == Level)) return true;
-		if (Level && Level->IsPendingKill()) return false;
-		if (Level && Level->GetWorld() && Level->GetWorld() != this) return false;
-		if (Level && Cast<DWorld>(Level->GetOuter()) && Level->GetOuter() != this) return false;
-		PendingLevelTransition = FPendingLevelTransition{
-			.Level = Level,
-			.GameModeClass = GameplaySession && GameplaySession->GameMode
-				? GameplaySession->GameMode->GetClass() : nullptr,
-			.bDestroyPreviousOwnedLevel = bDestroyPreviousOwnedLevel,
-			.bResumePlay = PlayState == EWorldPlayState::BeginningPlay || PlayState == EWorldPlayState::Playing};
-		return true;
 	}
 
 	auto DWorld::SetRenderScene(FSceneInterface* InRenderScene) -> void

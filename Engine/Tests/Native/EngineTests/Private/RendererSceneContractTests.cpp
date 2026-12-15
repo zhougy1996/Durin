@@ -2307,8 +2307,8 @@ TEST(FRendererSceneContractTests, ComponentPublicationRequiresCommandAdmission)
 		auto Scene = Durin::FSceneInterfaceTestAccess::CreateScene();
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_NO_THROW(World->InitializeSubsystems());
-		auto* Level = Durin::NewObject<Durin::DLevel>(World, "RejectedScenePublicationLevel");
-		World->SetRootLevel(Level);
+		auto* Level = World->InitializePersistentLevel();
+		World->ActivatePersistentLevel();
 		World->SetRenderScene(Scene.get());
 		Level->SpawnActor<Durin::ADirectionalLightActor>("RejectedScenePublicationLight"); }, "");
 }

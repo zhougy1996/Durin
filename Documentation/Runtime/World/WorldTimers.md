@@ -4,7 +4,7 @@ Summary: Define play-scoped World timers, gameplay time, object bindings, and ca
 
 Modules: Engine
 
-Last reviewed: 2026-09-16
+Last reviewed: 2026-12-16
 
 ## Ownership And Time
 
@@ -16,19 +16,19 @@ Playing while World work admission is open. Failed registration returns a
 handle with zero generation.
 
 Timers belong to one play lifetime. EndPlay clears timers and resets accumulated
-game time; Level replacement and World shutdown also clear all state. Handles
+game time. Persistent level suspension and World shutdown also clear all state. Handles
 from a previous play lifetime or another World cannot operate on fresh timers.
-The manager survives Level replacement, but its callbacks do not. Editor and
+The manager survives suspension, but its callbacks do not. Editor and
 Preview Worlds can use gameplay timers during explicit play; stopped host ticks
 do not advance them. There are no background or wall-clock timers.
 
 `DWorld::SetTimeScale` accepts finite nonnegative values, defaults to one, and
 leaves the old value unchanged on rejection. World Tick captures the multiplier
-at entry, before transitions, input, or user callbacks. The same scaled float
+at entry, before streaming, input, or user callbacks. The same scaled float
 delta feeds gameplay subsystems, Actor/Component Tick, and the manager's double
 accumulator. Non-gameplay Editor/Preview subsystem ticks retain the host delta.
 Negative/nonfinite input deltas or a scaled delta outside float range reject
-the entire Tick without consuming a single-step request or a pending transition.
+the entire Tick without consuming a single-step request.
 
 World pause suppresses gameplay frame admission and time advancement. A single
 step admits one frame with that call's scaled delta. Scale zero is distinct:
@@ -93,7 +93,7 @@ Pause/resume revisions invalidate stale queue entries. User exceptions cancel
 the offending timer and propagate; World operation/registry cleanup still runs,
 and untouched due entries can run on a later admitted frame.
 
-EndPlay, shutdown, and deferred Level transition requests stop further timer
+EndPlay and shutdown requests stop further timer
 dispatch after the current callback returns. Recursive World Tick remains
 rejected. Cleanup runs at the existing World operation boundary. Timer callbacks
 request GC; physical collection runs only at a later owner-established safe point.

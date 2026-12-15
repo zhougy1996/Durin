@@ -10,7 +10,9 @@ Completed:
 ## Current Status
 
 P0 passed in [Level Lifecycle and Ownership](../Plans/LevelLifecycleAndOwnership.md).
-P1 is ready for planning. P2 through P5 remain gated by their dependencies.
+[P1](../Plans/PersistentLevelWorldActivation.md) completed with four independently
+reproduced baseline failures recorded in its validation evidence. P2 is ready
+for planning. P3 through P5 remain gated by their dependencies.
 P6 and P7 require evidence.
 
 ## Outcome
@@ -54,7 +56,7 @@ Do not import networking, replication or UE editor infrastructure solely for par
   editor placement and runtime streaming use the same membership operations,
   owner lifetime and notification order pass regression tests, and failed
   activation leaves no partial registrations.
-- [ ] P1: **Persistent Level and World Activation**. Requires P0. Retire
+- [x] P1: **Persistent Level and World Activation**. Requires P0. Retire
   `RootLevel`, `SetRootLevel`, `bDestroyPreviousOwnedLevel` and the
   `RequestLevelTransition` queue after migrating consumers. The initial search
   found queue callers in tests only. Recheck all projects. Transfer mutation,

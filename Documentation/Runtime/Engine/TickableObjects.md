@@ -2,7 +2,7 @@
 
 Summary: Define non-owning Tickable registration, World and Engine dispatch, and callback lifetime.
 Modules: Engine
-Last reviewed: 2026-11-11
+Last reviewed: 2026-12-16
 
 ## Registration And Ownership
 
@@ -76,7 +76,7 @@ code lifetime. TickObjects checks process exit once before preparing a batch,
 matching UE 5.8. It has no Engine pointer, GEngine lookup, World subsystem query,
 or per-object host retirement check. An admitted batch completes for objects
 that remain registered and eligible, even if a callback requests process exit,
-Engine shutdown, EndPlay, or a Level transition. Explicit unregister/disable
+Engine shutdown or EndPlay. Explicit unregister/disable
 still suppresses a later object immediately.
 
 World and Engine own phase admission: requests before the Tickable phase prevent

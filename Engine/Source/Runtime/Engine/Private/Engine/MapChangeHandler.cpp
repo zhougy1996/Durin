@@ -229,7 +229,7 @@ namespace Durin
 			World->InitializeSubsystems(&Host);
 			if (bCancelRequested) return;
 			if (World->IsShutdownRequested()) return Fail("Candidate World retired during initialization.");
-			if (!World->SetRootLevel(World->GetPersistentLevel())) return Fail("Level registration was rejected; the previous document remains active.");
+			if (!World->ActivatePersistentLevel()) return Fail("Level registration was rejected; the previous document remains active.");
 			if (bCancelRequested) return;
 			if (bStartPlay || GameMode.has_value())
 			{

@@ -12,7 +12,7 @@ TEST(FActorIteratorTests, EmptyWorldAndLevelProduceEmptyRanges)
 	EXPECT_EQ(WithoutLevel.begin(), WithoutLevel.end());
 	EXPECT_EQ(WithoutLevel.GetInitialCandidateCount(), 0u);
 
-	ASSERT_TRUE(World->SetRootLevel(Durin::NewObject<Durin::DLevel>(World, "Level")));
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Durin::FActorRange EmptyLevel(World);
 	EXPECT_EQ(EmptyLevel.begin(), EmptyLevel.end());
 	EXPECT_EQ(EmptyLevel.GetInitialCandidateCount(), 0u);
@@ -94,15 +94,14 @@ TEST(FActorIteratorTests, DestroyedCurrentAndNextCandidatesAreNotRepublished)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FActorIteratorTests, LevelReplacementInvalidatesCapturedCandidates)
+TEST(FActorIteratorTests, LevelDeactivationInvalidatesCapturedCandidates)
 {
 	Durin::DWorld* World = CreateWorld();
 	ASSERT_NE(World->SpawnActor(Durin::AActor::StaticClass(), "Actor"), nullptr);
 	Durin::FActorRange Actors(World);
 	auto It = Actors.begin();
 	ASSERT_NE(It, Actors.end());
-	Durin::DLevel* Replacement = Durin::NewObject<Durin::DLevel>(World, "Replacement");
-	ASSERT_TRUE(World->SetRootLevel(Replacement));
+	ASSERT_TRUE(World->DeactivatePersistentLevel());
 
 	EXPECT_EQ(It, Actors.end());
 	Durin::MarkObjectHierarchyAsGarbage(World);

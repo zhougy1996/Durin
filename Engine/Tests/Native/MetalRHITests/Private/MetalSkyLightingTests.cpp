@@ -73,7 +73,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         AddToRoot(World);
         ASSERT_NO_THROW(World->InitializeSubsystems());
         World->SetRenderScene(&Scene);
-        ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "SkyLevel")));
+        ASSERT_TRUE(World->ActivatePersistentLevel());
         Durin::Testing::FSkyMeshFixture Sky;
         ASSERT_TRUE(Sky.Initialize(*World));
         auto* Light = World->SpawnActor<ASkyLightActor>("Light")->GetSkyLightComponent();
@@ -237,7 +237,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
             EXPECT_FALSE(Scene.SkyLighting->Job);
         });
         FlushRenderingCommands();
-        EXPECT_TRUE(World->SetRootLevel(nullptr));
+        EXPECT_TRUE(World->DeactivatePersistentLevel());
         World->SetRenderScene(nullptr);
         World->CleanupWorld();
         RemoveFromRoot(World);

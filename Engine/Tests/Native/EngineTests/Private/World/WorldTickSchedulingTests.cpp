@@ -349,21 +349,19 @@ TEST(FWorldTickSchedulingTests, OwnerDestructionStopsRemainingComponentTicks)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldTickSchedulingTests, PendingLevelTransitionStopsTheActiveGroup)
+TEST(FWorldTickSchedulingTests, EndPlayRequestStopsTheActiveGroup)
 {
 	FTickSchedulingCallbackScope CallbackScope;
 	Durin::DWorld* World = CreateWorld();
 	Durin::AActor* Actor = World->SpawnActor(Durin::AActor::StaticClass(), "Actor");
 	FTickSchedulingTestComponent* Requester = AddTickComponent(Actor, "Requester");
 	FTickSchedulingTestComponent* Target = AddTickComponent(Actor, "Target");
-	Durin::DLevel* Replacement = Durin::NewObject<Durin::DLevel>(World, "Replacement");
 	ASSERT_NE(Requester, nullptr);
 	ASSERT_NE(Target, nullptr);
-	ASSERT_NE(Replacement, nullptr);
 	uint32 TargetTicks = 0;
 	FTickSchedulingTestComponent::Callback = [&](FTickSchedulingTestComponent& Candidate)
 	{
-		if (&Candidate == Requester) EXPECT_TRUE(World->RequestLevelTransition(Replacement));
+		if (&Candidate == Requester) World->EndPlay();
 		if (&Candidate == Target) ++TargetTicks;
 	};
 	World->BeginPlay({});
@@ -372,9 +370,7 @@ TEST(FWorldTickSchedulingTests, PendingLevelTransitionStopsTheActiveGroup)
 	World->Tick({});
 
 	EXPECT_EQ(TargetTicks, 0u);
-	EXPECT_NE(World->GetCurrentLevel(), Replacement);
-	World->Tick({});
-	EXPECT_EQ(World->GetCurrentLevel(), Replacement);
+	EXPECT_FALSE(World->HasBegunPlay());
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

@@ -34,7 +34,7 @@ namespace Durin
 		for (uint32 Suffix = 2; !GDObjectArray.IsObjectNameAvailable(GEngine, WorldName); ++Suffix)
 			WorldName = FName(std::format("{}_{}", WorldBase, Suffix));
 		World = NewObject<DWorld>(GEngine, WorldName);
-		Level = NewObject<DLevel>(World.Get(), std::format("{}Level", BaseName));
+		Level = World ? World->InitializePersistentLevel() : nullptr;
 		if (World == nullptr || Level == nullptr)
 		{
 			Error = "The preview world could not be created.";
@@ -47,7 +47,7 @@ namespace Durin
 		try { World->InitializeSubsystems(); }
 		catch (...) { ReleaseResources(); throw; }
 		if (World->IsShutdownRequested()) Error = "Preview World retired during initialization.";
-		if (Error.empty() && !World->SetRootLevel(Level.Get(), false))
+		if (Error.empty() && !World->ActivatePersistentLevel())
 			Error = "The preview level could not be attached to its world.";
 		if (!Error.empty()) World->CleanupWorld();
 	}

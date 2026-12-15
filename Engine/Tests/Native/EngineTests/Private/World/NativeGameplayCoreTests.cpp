@@ -207,7 +207,7 @@ namespace
 		auto SetNextIntent(Durin::FPawnControlIntent Intent) -> void { NextIntent = std::move(Intent); }
 		auto SetUseRawMapping(bool bEnabled) -> void { bUseRawMapping = bEnabled; }
 		auto SetBuildCallback(std::function<void()> InCallback) -> void { BuildCallback = std::move(InCallback); }
-		auto SetWorldToClearDuringBuild(Durin::DWorld* World) -> void { WorldToClearDuringBuild = World; }
+		auto SetWorldToStopDuringBuild(Durin::DWorld* World) -> void { WorldToStopDuringBuild = World; }
 		auto GetBuildCount() const -> uint32 { return BuildCount; }
 		auto SubmitDirect(const Durin::FPawnControlIntent& Intent) -> bool { return SubmitControlIntent(Intent); }
 
@@ -216,9 +216,9 @@ namespace
 		{
 			++BuildCount;
 			if (BuildCallback) BuildCallback();
-			if (Durin::DWorld* World = std::exchange(WorldToClearDuringBuild, nullptr))
+			if (Durin::DWorld* World = std::exchange(WorldToStopDuringBuild, nullptr))
 			{
-				World->RequestLevelTransition(nullptr);
+				World->EndPlay();
 				return {};
 			}
 			if (bUseRawMapping)
@@ -237,7 +237,7 @@ namespace
 		Durin::FPawnControlIntent NextIntent;
 		std::function<void()> BuildCallback;
 		mutable uint32 BuildCount = 0;
-		mutable Durin::DWorld* WorldToClearDuringBuild = nullptr;
+		mutable Durin::DWorld* WorldToStopDuringBuild = nullptr;
 		bool bUseRawMapping = false;
 	};
 
@@ -667,7 +667,7 @@ TEST(FNativeGameplayPossessionTests, RejectsCrossWorldWithoutMutatingExistingPai
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FNativeGameplayPossessionTests, ClearsPairsOnDestructionEndPlayAndLevelReplacement)
+TEST(FNativeGameplayPossessionTests, ClearsPairsOnDestructionEndPlayAndLevelDeactivation)
 {
 	Durin::DWorld* World = CreateWorld();
 	auto* Controller = World->SpawnActor<Durin::AController>("Controller");
@@ -686,8 +686,7 @@ TEST(FNativeGameplayPossessionTests, ClearsPairsOnDestructionEndPlayAndLevelRepl
 	EXPECT_EQ(Pawn->GetController(), nullptr);
 	Controller->Possess(Pawn);
 	ASSERT_EQ(Controller->GetPawn(), Pawn);
-	Durin::DLevel* ReplacementLevel = Durin::NewObject<Durin::DLevel>(World, "ReplacementLevel");
-	ASSERT_TRUE(World->SetRootLevel(ReplacementLevel));
+	ASSERT_TRUE(World->DeactivatePersistentLevel());
 	EXPECT_EQ(Controller->GetPawn(), nullptr);
 	EXPECT_EQ(Pawn->GetController(), nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
@@ -807,36 +806,7 @@ TEST(FNativeGameplayBootstrapTests, RestartsPawnAndLeavesControllerUnpossessedOn
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FNativeGameplayBootstrapTests, RestartDefersLevelReplacementRequestedByPawnBeginPlay)
-{
-	FIntentPawnCallbackScope CallbackScope;
-	Durin::DWorld* World = CreateWorld();
-	SpawnPlayerStart(*World, "Start", {0.0, 0.0, 0.0});
-	World->BeginPlay({.GameModeClass = IntentGameModeClass()});
-	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
-	Durin::DLevel* OriginalLevel = World->GetCurrentLevel();
-	Durin::DLevel* Replacement = Durin::NewObject<Durin::DLevel>(World, "ReplacementLevel");
-	ASSERT_NE(Replacement, nullptr);
-	ASSERT_NE(Replacement->SpawnActor<Durin::APlayerStart>("ReplacementStart"), nullptr);
-	FIntentPawn::BeginPlayCallback = [World, Replacement](FIntentPawn&)
-	{
-		EXPECT_TRUE(World->RequestLevelTransition(Replacement));
-	};
-
-	const Durin::FPlayerRestartResult Restart = World->RestartPlayer();
-
-	EXPECT_EQ(Restart.Error, Durin::EPlayerRestartError::RestartAborted);
-	EXPECT_EQ(World->GetCurrentLevel(), OriginalLevel);
-	FIntentPawn::BeginPlayCallback = {};
-	World->Tick({});
-	EXPECT_EQ(World->GetCurrentLevel(), Replacement);
-	EXPECT_TRUE(World->HasBegunPlay());
-	EXPECT_NE(World->GetDefaultPawn(), nullptr);
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FNativeGameplayBootstrapTests, RestartDefersLevelClearRequestedByPawnBeginPlay)
+TEST(FNativeGameplayBootstrapTests, RestartAbortsWhenPawnBeginPlayRequestsEndPlay)
 {
 	FIntentPawnCallbackScope CallbackScope;
 	Durin::DWorld* World = CreateWorld();
@@ -846,7 +816,7 @@ TEST(FNativeGameplayBootstrapTests, RestartDefersLevelClearRequestedByPawnBeginP
 	Durin::DLevel* OriginalLevel = World->GetCurrentLevel();
 	FIntentPawn::BeginPlayCallback = [World](FIntentPawn&)
 	{
-		EXPECT_TRUE(World->RequestLevelTransition(nullptr));
+		World->EndPlay();
 	};
 
 	const Durin::FPlayerRestartResult Restart = World->RestartPlayer();
@@ -855,7 +825,7 @@ TEST(FNativeGameplayBootstrapTests, RestartDefersLevelClearRequestedByPawnBeginP
 	EXPECT_EQ(World->GetCurrentLevel(), OriginalLevel);
 	FIntentPawn::BeginPlayCallback = {};
 	World->Tick({});
-	EXPECT_EQ(World->GetCurrentLevel(), nullptr);
+	EXPECT_EQ(World->GetCurrentLevel(), OriginalLevel);
 	EXPECT_FALSE(World->HasBegunPlay());
 	EXPECT_EQ(World->GetDefaultPawn(), nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
@@ -873,7 +843,7 @@ TEST(FNativeGameplayBootstrapTests, RestartRejectsSynchronousLevelClearFromPawnB
 	bool bClearRejected = false;
 	FIntentPawn::BeginPlayCallback = [World, &bClearRejected](FIntentPawn&)
 	{
-		bClearRejected = !World->SetRootLevel(nullptr);
+		bClearRejected = !World->DeactivatePersistentLevel();
 	};
 
 	const Durin::FPlayerRestartResult Restart = World->RestartPlayer();
@@ -1052,7 +1022,7 @@ TEST(FNativeGameplayControlTests, ActionsCancelOnPauseStepRestartAndStop)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FNativeGameplayControlTests, DefersLevelReplacementRequestedByInputMapping)
+TEST(FNativeGameplayControlTests, InputMappingCanStopPlayAfterItsCallback)
 {
 	Durin::DWorld* World = CreateWorld();
 	SpawnPlayerStart(*World, "Start", {0.0, 0.0, 0.0});
@@ -1060,13 +1030,10 @@ TEST(FNativeGameplayControlTests, DefersLevelReplacementRequestedByInputMapping)
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	auto* Controller = static_cast<FIntentPlayerController*>(World->GetLocalPlayerController());
 	ASSERT_NE(Controller, nullptr);
-	Controller->SetWorldToClearDuringBuild(World);
+	Controller->SetWorldToStopDuringBuild(World);
 	Durin::FGameInputState Input;
 	World->Tick({.DeltaSeconds = 1.0f / 60.0f, .GameInput = &Input});
 	EXPECT_NE(World->GetCurrentLevel(), nullptr);
-	EXPECT_TRUE(World->HasBegunPlay());
-	World->Tick({.DeltaSeconds = 1.0f / 60.0f, .GameInput = &Input});
-	EXPECT_EQ(World->GetCurrentLevel(), nullptr);
 	EXPECT_FALSE(World->HasBegunPlay());
 	EXPECT_EQ(World->GetLocalPlayerController(), nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
@@ -1169,7 +1136,7 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	World->SetWorldType(EWorldType::Editor);
 	World->InitializeSubsystems();
 	auto* Level = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->SetRootLevel(Level));
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	ASSERT_NE(Level->SpawnActor<APlayerStart>("Start"), nullptr);
 	FEditorEngineTestAccess::SetEditorWorld(*Engine, World);
 	const FPlayRequest Request{.SourceLevel = Level};
@@ -1241,7 +1208,7 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	EditorWorld->SetWorldType(Durin::EWorldType::Editor);
 	EXPECT_NO_THROW(EditorWorld->InitializeSubsystems());
 	auto* EditorLevel = EditorWorld->InitializePersistentLevel();
-	ASSERT_TRUE(EditorWorld->SetRootLevel(EditorLevel));
+	ASSERT_TRUE(EditorWorld->ActivatePersistentLevel());
 	ASSERT_NE(EditorLevel->SpawnActor<Durin::APlayerStart>("Start"), nullptr);
 	auto* AuthoredCamera = EditorLevel->SpawnActor<Durin::ACameraActor>("AuthoredCamera");
 	ASSERT_NE(AuthoredCamera, nullptr);
@@ -1397,7 +1364,7 @@ TEST(FNativeGameplayControlTests, InputStopRequestsWaitForWorldOperationCompleti
 			else World->EndPlay();
 			EXPECT_TRUE(World->HasBegunPlay());
 			EXPECT_EQ(World->GetCurrentLevel(), Level);
-			EXPECT_FALSE(World->SetRootLevel(nullptr));
+			EXPECT_FALSE(World->DeactivatePersistentLevel());
 			World->BeginPlay({});
 			Durin::RequestGarbageCollection();
 			EXPECT_TRUE(Durin::IsGarbageCollectionRequested());

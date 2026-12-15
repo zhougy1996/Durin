@@ -540,7 +540,7 @@ namespace Durin::LevelEditor
 				if (Editor->MakeLevelCurrent(Placement, Error)) ActivateCurrentLevel();
 				else SetError(std::move(Error));
 			};
-			if (ImGui::MenuItem("Persistent Level", nullptr, World->GetCurrentLevel() == World->GetRootLevel())) Select(nullptr);
+			if (ImGui::MenuItem("Persistent Level", nullptr, World->GetCurrentLevel() == World->GetPersistentLevel())) Select(nullptr);
 			for (const auto& Entry : World->GetStreamingLevels())
 			{
 				if (!Entry || Cast<DWorldPartitionCell>(Entry.Get())) continue;

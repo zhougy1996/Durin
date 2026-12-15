@@ -380,7 +380,7 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	RegisterWorldServicesForTests();
 	auto* World = NewObject<DWorld>();
 	World->InitializeSubsystems();
-	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "CollisionEditLevel")));
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = World->SpawnActor<ACameraActor>("Owner");
 	ASSERT_NE(Actor, nullptr);
 	auto* Component = Cast<DBoxComponent>(Actor->AddInstanceComponent(DBoxComponent::StaticClass(), "Box"));

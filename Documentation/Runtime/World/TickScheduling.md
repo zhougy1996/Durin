@@ -116,10 +116,9 @@ part of Tick scheduling identity.
 
 ## World Admission And Lifetime
 
-`DWorld` captures its current Level, starts the registry frame, runs each group,
-and ends the registry frame. Losing World play state, changing the current
-Level, or accepting a pending Level transition stops the active group and all
-remaining groups after the current callback unwinds.
+The World starts and ends registry frames for its active levels. A stop or
+shutdown request ends forward dispatch after the current callback unwinds.
+Changing the editor placement target leaves registry membership unchanged.
 
 Pause suppresses the complete registry frame. A requested single step admits
 exactly one normal registry frame. Input preparation remains before

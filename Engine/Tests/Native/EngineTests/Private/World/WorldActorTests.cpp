@@ -13,24 +13,7 @@
 #include "Actors/SplineMeshActor.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/DObjectGlobals.h"
-
-namespace Durin
-{
-	// Stage 1 tests membership independently of streaming IO and component activation.
-	struct FWorldLevelTestAccess
-	{
-		static void Attach(DWorld& World, DLevel* Level) { World.AddLevelMembership(Level); }
-		static void Detach(DWorld& World, DLevel* Level)
-		{
-			World.RemoveLevelMembership(Level);
-			Level->SetOwningWorld(nullptr);
-		}
-		static AActor* SpawnDeferred(DWorld& World, DClass* Type, const FActorSpawnParameters& Params)
-		{
-			return World.SpawnActorInternal(Type, Params, false);
-		}
-	};
-}
+#include "WorldLevelTestAccess.h"
 
 namespace
 {
@@ -158,7 +141,7 @@ TEST(FWorldActorTests, StreamedPlayerStartPlacesBootstrapAndRestartInPersistentL
 	using namespace Durin;
 	auto* World = CreateEmptyWorld();
 	auto* Root = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->SetRootLevel(Root));
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Child = NewObject<DLevel>(World, "StartInstance");
 	FWorldLevelTestAccess::Attach(*World, Child);
 	auto* Start = Child->SpawnActor<APlayerStart>("OnlyStart");
@@ -190,7 +173,7 @@ TEST(FWorldTests, EditorSelectionPreservesActiveLevelsAndChangesDefaultSpawnTarg
 	using namespace Durin;
 	auto* World = CreateEmptyWorld(nullptr, EWorldType::Editor);
 	auto* Root = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->SetRootLevel(Root));
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Camera = World->SpawnActor<ACameraActor>();
 	ASSERT_NE(Camera, nullptr);
 	auto* Child = NewObject<DLevel>(World, "EditingChild");
@@ -203,7 +186,7 @@ TEST(FWorldTests, EditorSelectionPreservesActiveLevelsAndChangesDefaultSpawnTarg
 	EXPECT_FALSE(World->SetCurrentLevel(Child));
 	EXPECT_FALSE(World->SetCurrentLevel(nullptr));
 	EXPECT_EQ(World->GetCurrentLevel(), Child);
-	EXPECT_EQ(World->GetRootLevel(), Root);
+	EXPECT_EQ(World->GetPersistentLevel(), Root);
 	EXPECT_EQ(World->GetLevels().size(), 2u);
 	EXPECT_TRUE(Camera->GetCameraComponent()->IsRegistered());
 	EXPECT_TRUE(World->GetTimerManager().IsTimerActive(Timer));
@@ -222,7 +205,7 @@ TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 	using namespace Durin;
 	auto* Host = CreateEmptyWorld();
 	auto* Root = Host->InitializePersistentLevel();
-	ASSERT_TRUE(Host->SetRootLevel(Root));
+	ASSERT_TRUE(Host->ActivatePersistentLevel());
 	auto* Child = NewObject<DLevel>(Host, "RoomInstance");
 	FWorldLevelTestAccess::Attach(*Host, Child);
 	ASSERT_EQ(Host->GetLevels().size(), 2u);
@@ -283,7 +266,7 @@ TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 	EXPECT_EQ(Child->SpawnActor<AActor>("Retired"), nullptr);
 	EXPECT_EQ(Root->GetActors().size(), 3u);
 	EXPECT_EQ(Child->GetActors().size(), 1u);
-	EXPECT_TRUE(Host->SetRootLevel(nullptr, false));
+	EXPECT_TRUE(Host->DeactivatePersistentLevel());
 	EXPECT_TRUE(Host->GetLevels().empty());
 	MarkObjectHierarchyAsGarbage(Host);
 	MarkObjectHierarchyAsGarbage(Foreign);
@@ -811,8 +794,9 @@ TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents
 
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/LevelTests/TransformRoundTrip", Path));
-	Durin::DLevel* Level = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Level));
+	Durin::DWorld* Map = nullptr;
+	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Map));
+	auto* Level = Map->GetPersistentLevel();
 	Durin::ACameraActor* ParentActor = Level->SpawnActor<Durin::ACameraActor>("ParentCamera");
 	Durin::ACameraActor* ChildActor = Level->SpawnActor<Durin::ACameraActor>("ChildCamera");
 	Durin::DActorComponent* ExtraComponent = ChildActor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "ExtraScene");
@@ -842,12 +826,9 @@ TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents
 	ASSERT_FALSE(Level->GetPackage()->IsDirty());
 	ASSERT_TRUE(Durin::UnloadPackage(Path));
 
-	Durin::DLevel* Loaded = nullptr;
-	{
-		auto LoadedValue = Durin::LoadObject<Durin::DLevel>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
-		Loaded = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
+	auto* World = Durin::LoadObject<Durin::DWorld>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
+	ASSERT_NE(World, nullptr);
+	auto* Loaded = World->GetPersistentLevel();
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_EQ(Loaded->GetActors().size(), 2u);
 	auto* LoadedParent = dynamic_cast<Durin::ACameraActor*>(Loaded->FindActorByName("ParentCamera"));
@@ -878,15 +859,12 @@ TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents
 	EXPECT_EQ(LoadedParent->GetCameraComponent()->GetAspectRatioMode(), Durin::ECameraAspectRatioMode::Custom);
 	EXPECT_NEAR(LoadedParent->GetCameraComponent()->GetCustomAspectRatio(), 2.39f, 1.e-6f);
 
-	Durin::TStrongObjectPtr<Durin::DLevel> LoadedOwner(Loaded);
-	Durin::DWorld* World = CreateWorld();
-	ASSERT_TRUE(World->SetRootLevel(Loaded));
+	World->InitializeSubsystems();
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	EXPECT_EQ(World->GetActors().size(), 2u);
 	EXPECT_EQ(Loaded->GetWorld(), World);
-	Durin::MarkObjectHierarchyAsGarbage(World);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	World->CleanupWorld();
 	EXPECT_EQ(Loaded->GetWorld(), nullptr);
-	LoadedOwner.Reset();
 	EXPECT_TRUE(Durin::UnloadPackage(Path));
 }
 

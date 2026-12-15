@@ -352,7 +352,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	auto* World = NewObject<DWorld>(Editor, "StartupWorld");
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "StartupLevel")));
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
 	const auto Receipt = SceneViewport->GetOutputReceipt();
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 17);

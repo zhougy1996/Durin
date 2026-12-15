@@ -32,11 +32,12 @@ TEST(FWorldTests, DuplicatesLevelForPlayWithoutDuplicatingExternalAssets)
 	SourceTransform.Translation = {1.0, 2.0, 3.0};
 	SourceActor->SetActorTransform(SourceTransform);
 
-	Durin::DWorld* PlayWorld = CreateEmptyWorld();
-	auto* PlayLevel = Durin::DuplicateObject(
-		EditorWorld->GetCurrentLevel(), PlayWorld, "PlayLevel").value();
+	auto* PlayWorld = Durin::DuplicateObject(EditorWorld, Durin::GetTransientPackage(), "PlayWorld").value();
+	ASSERT_TRUE(PlayWorld->SetWorldType(Durin::EWorldType::PIE));
+	PlayWorld->InitializeSubsystems();
+	auto* PlayLevel = PlayWorld->GetPersistentLevel();
 	ASSERT_NE(PlayLevel, nullptr);
-	ASSERT_TRUE(PlayWorld->SetRootLevel(PlayLevel));
+	ASSERT_TRUE(PlayWorld->ActivatePersistentLevel());
 	auto* PlayActor = Durin::Cast<Durin::AStaticMeshActor>(PlayLevel->FindActorByName("Mesh"));
 	ASSERT_NE(PlayActor, nullptr);
 	Durin::DStaticMeshComponent* PlayComponent = PlayActor->GetStaticMeshComponent();
@@ -77,12 +78,13 @@ TEST(FNativeConstructionPIETests, SplineMeshActorRegeneratesTransientSegmentsAnd
 	const auto SourceSegments = SourceActor->FindComponentsByClass<Durin::DSplineMeshComponent>();
 	ASSERT_EQ(SourceSegments.size(), 2u);
 
-	Durin::DWorld* PlayWorld = CreateEmptyWorld(nullptr, Durin::EWorldType::PIE);
 	std::unordered_map<Durin::DObject*, Durin::DObject*> EditorToPlay;
-	auto* PlayLevel = Durin::DuplicateObject(
-		EditorWorld->GetCurrentLevel(), PlayWorld, "PlayLevel", &EditorToPlay).value();
+	auto* PlayWorld = Durin::DuplicateObject(EditorWorld, Durin::GetTransientPackage(), "PlayWorld", &EditorToPlay).value();
+	ASSERT_TRUE(PlayWorld->SetWorldType(Durin::EWorldType::PIE));
+	PlayWorld->InitializeSubsystems();
+	auto* PlayLevel = PlayWorld->GetPersistentLevel();
 	ASSERT_NE(PlayLevel, nullptr);
-	ASSERT_TRUE(PlayWorld->SetRootLevel(PlayLevel));
+	ASSERT_TRUE(PlayWorld->ActivatePersistentLevel());
 	auto* PlayActor = Durin::Cast<Durin::ASplineMeshActor>(PlayLevel->FindActorByName("SplinePath"));
 	ASSERT_NE(PlayActor, nullptr);
 	const auto PlaySegments = PlayActor->FindComponentsByClass<Durin::DSplineMeshComponent>();
@@ -108,7 +110,7 @@ TEST(FNativeConstructionPIETests, SplineMeshActorRegeneratesTransientSegmentsAnd
 		EXPECT_EQ(std::ranges::find(MutatedSegments, Segment), MutatedSegments.end());
 	PlayWorld->EndPlay();
 	for (Durin::DActorComponent* PlaySegment : PlaySegments) EXPECT_FALSE(PlaySegment->HasBegunPlay());
-	ASSERT_TRUE(PlayWorld->SetRootLevel(nullptr, false));
+	ASSERT_TRUE(PlayWorld->DeactivatePersistentLevel());
 	EXPECT_EQ(PlayWorld->GetPhysicsScene().GetBodyCount(), 0u);
 	Durin::MarkObjectHierarchyAsGarbage(PlayWorld);
 	Durin::MarkObjectHierarchyAsGarbage(EditorWorld);
@@ -123,12 +125,13 @@ TEST(FWorldTests, AppliesOnlyEditableRuntimePropertiesBackToTheirEditorObjects)
 	ASSERT_NE(EditorActor, nullptr);
 	Durin::DActorComponent* OriginalOwnedComponent = EditorActor->GetComponents().front().Get();
 
-	Durin::DWorld* PlayWorld = CreateEmptyWorld();
 	std::unordered_map<Durin::DObject*, Durin::DObject*> EditorToPlay;
-	auto* PlayLevel = Durin::DuplicateObject(
-		EditorWorld->GetCurrentLevel(), PlayWorld, "PlayLevel", &EditorToPlay).value();
+	auto* PlayWorld = Durin::DuplicateObject(EditorWorld, Durin::GetTransientPackage(), "PlayWorld", &EditorToPlay).value();
+	ASSERT_TRUE(PlayWorld->SetWorldType(Durin::EWorldType::PIE));
+	PlayWorld->InitializeSubsystems();
+	auto* PlayLevel = PlayWorld->GetPersistentLevel();
 	ASSERT_NE(PlayLevel, nullptr);
-	ASSERT_TRUE(PlayWorld->SetRootLevel(PlayLevel));
+	ASSERT_TRUE(PlayWorld->ActivatePersistentLevel());
 	auto* PlayActor = Durin::Cast<Durin::ACameraActor>(EditorToPlay.at(EditorActor));
 	auto* PlayCamera = Durin::Cast<Durin::DCameraComponent>(EditorToPlay.at(EditorActor->GetCameraComponent()));
 	ASSERT_NE(PlayActor, nullptr);
@@ -151,22 +154,19 @@ TEST(FWorldTests, AppliesOnlyEditableRuntimePropertiesBackToTheirEditorObjects)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldTests, TransientLevelMustBeReparentedBeforeCrossingWorldLifetime)
+TEST(FWorldTests, SuspendedLevelRemainsOwnedByItsOriginalWorld)
 {
-	Durin::DWorld* FirstWorld = CreateEmptyWorld();
-	Durin::DWorld* SecondWorld = CreateEmptyWorld();
-	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(FirstWorld, "TransferredLevel");
-	ASSERT_TRUE(FirstWorld->SetRootLevel(Level, false));
-	ASSERT_TRUE(FirstWorld->SetRootLevel(nullptr, false));
-
-	EXPECT_FALSE(SecondWorld->SetRootLevel(Level, false));
-	Level->SetOuterPrivate(SecondWorld);
-	EXPECT_TRUE(SecondWorld->SetRootLevel(Level, false));
-
-	Durin::MarkObjectHierarchyAsGarbage(FirstWorld);
-	EXPECT_TRUE(Durin::IsValid(Level));
-	Durin::MarkObjectHierarchyAsGarbage(SecondWorld);
+	auto* First = CreateWorld();
+	auto* Second = CreateWorld();
+	auto* Level = First->GetPersistentLevel();
+	ASSERT_TRUE(First->DeactivatePersistentLevel());
+	EXPECT_EQ(Level->GetOuter(), First);
+	EXPECT_NE(Second->GetPersistentLevel(), Level);
+	EXPECT_FALSE(Second->SetCurrentLevel(Level));
+	Durin::MarkObjectHierarchyAsGarbage(First);
 	EXPECT_FALSE(Durin::IsValid(Level));
+	EXPECT_TRUE(Durin::IsValid(Second->GetPersistentLevel()));
+	Durin::MarkObjectHierarchyAsGarbage(Second);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -309,8 +309,8 @@ TEST(FCameraComponentTests, ProjectionEditsDirtyThePackageAndLookAtOnlyChangesTh
 	auto* World = Durin::NewObject<Durin::DWorld>(Package, "World");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	ASSERT_EQ(Package->FindTopLevelAsset(World->GetFName()), World);
-	auto* Level = Durin::NewObject<Durin::DLevel>(World, "Level");
-	ASSERT_TRUE(World->SetRootLevel(Level));
+	auto* Level = World->InitializePersistentLevel();
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* CameraActor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(CameraActor, nullptr);
 	Durin::DCameraComponent* Camera = CameraActor->GetCameraComponent();

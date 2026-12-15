@@ -146,8 +146,8 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		World->CleanupWorld(); World->SetRenderScene(nullptr); Scene.Reset(); FlushRenderingCommands();
 	});
 	World->InitializeSubsystems();
-	auto* Level = NewObject<DLevel>(World.Get());
-	ASSERT_TRUE(World->SetRootLevel(Level));
+	auto* Level = World->InitializePersistentLevel();
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	World->SetRenderScene(Scene.Get());
 	const auto* Water = World->GetSubsystem<DWaterSubsystem>();
 	ASSERT_NE(Water, nullptr);

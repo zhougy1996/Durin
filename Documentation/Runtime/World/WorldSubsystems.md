@@ -118,20 +118,19 @@ receives one reverse `OnWorldEndPlay`, after Actor EndPlay and removal
 of native session Actors. The same service can observe multiple play lifetimes.
 
 Begin/End and Attach/Detach notifications are complete batches over fixed
-membership. A callback may request EndPlay, retirement or a Level transition,
+membership. A callback may request EndPlay or retirement,
 but cannot interrupt the current batch or destroy its resources. The World
 checks admission after the batch, before starting Actor BeginPlay or component
 registration. An aborted BeginPlay returns `PlayAborted` and pairs the entire
 Begin batch through reverse End notification. Bootstrap failure before entering
 the Begin batch produces no End notification. World play state and the attached
 Level guarantee pairing; the collection keeps no per-service playing/attached flags.
-A queued Level transition remains for the next World Tick, including its
-captured resume-play request. An admitted generic Tickable batch also completes
+An admitted generic Tickable batch also completes
 before owner cleanup; explicitly disabling or unregistering a later Tickable still prevents its callback.
 
 World operations, rather than individual subsystem callbacks, define the
-non-reentrant execution boundary. `SetRootLevel` rejects operation reentry;
-use `RequestLevelTransition`. EndPlay and retirement requests close new work
+non-reentrant execution boundary. Persistent level activation and suspension
+reject operation reentry. EndPlay and retirement requests close new work
 admission immediately but execute only after the complete operation, including
 Tick registry cleanup, exits. Input, Actor, Component, and Subsystem extensions
 inside that operation obey the same rules. Nested synchronous BeginPlay and
@@ -142,8 +141,8 @@ Attachment sets the Level's World endpoint and notifies services before
 registering existing components. Detachment unregisters components first,
 notifies all services in reverse order while the old Level is
 still identifiable, then removes its World endpoint. Services release
-Level-derived references on detach and survive Level replacement. Both pending and executing
-transition Levels are explicitly reported to GC. Callbacks request collection
+Level-derived references on detach and survive World suspension. The World
+retains its persistent level through GC. Callbacks request collection
 for a later safe point; synchronous collection inside the complete World operation
 is diagnosed and Try refuses. This also applies to standalone Worlds without
 EngineLoop: their owner may collect after initialization, Tick or cleanup unwinds.
@@ -186,11 +185,10 @@ the validated World delta multiplied by TimeScale. Ticking while paused uses
 that delta only for opted-in services. The editor host also ticks its suspended
 EditorWorld while PIE is active. No background timer is created.
 
-Pending EndPlay, Level transition, World teardown, or host retirement prevents
+Pending EndPlay, World teardown, or host retirement prevents
 entry into a new Tickable phase. A request inside an admitted Tickable batch
 does not interrupt its remaining eligible objects. The World operation retains
-resources through the batch and applies cleanup on exit; a Level transition is
-processed on the next World frame. Subsequent admitted frames can tick retained
+resources through the batch and applies cleanup on exit. Subsequent admitted frames can tick retained
 services after EndPlay. Complete lifecycle notification batches retain
 their existing pairing contract. Actor/Component scheduling remains governed by
 [Tick Scheduling](TickScheduling.md).

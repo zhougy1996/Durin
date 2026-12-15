@@ -434,7 +434,7 @@ The same function owns the CPU-profiler frame mark and stable top-level zones.
 Core forwards engine-owned thread names and queued-task execution through the
 profiler-neutral surface in `Profiling/Profiling.h`.
 
-World play states, native gameplay roles, level transitions, Actor and
+World play states, native gameplay roles, level activation, Actor and
 Component dispatch, and lifecycle mutation are defined by
 [Level System](../World/LevelSystem.md). Tick groups, same-frame mutation,
 cancellation, ordering, and World admission are defined by

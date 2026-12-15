@@ -113,8 +113,8 @@ namespace
 		EXPECT_NE(Durin::FModuleManager::Get().LoadModule("Engine"), nullptr);
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_NO_THROW(World->InitializeSubsystems());
-		auto* Level = Durin::NewObject<Durin::DLevel>(World, "SandboxGameplayLevel");
-		EXPECT_TRUE(World->SetRootLevel(Level));
+		auto* Level = World->InitializePersistentLevel();
+		EXPECT_TRUE(World->ActivatePersistentLevel());
 		auto* Start = Level->SpawnActor<Durin::APlayerStart>("PlayerStart");
 		EXPECT_NE(Start, nullptr);
 		if (bAddFloor) AddCollisionBox(*World, "Floor", {0.0, 0.0, -0.5}, {100.0, 100.0, 0.5});

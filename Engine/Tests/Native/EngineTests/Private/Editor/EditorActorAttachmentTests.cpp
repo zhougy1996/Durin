@@ -247,9 +247,10 @@ TEST(FEditorActorFolderTests, SavesAndReloadsFoldersAndTheirMembers)
 	Testing::RegisterMountPointForTests("/ActorFolders/", Root.generic_string() + "/");
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ActorFolders/FolderRoundTrip", Path));
-	DLevel* Level = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Level));
-	ASSERT_TRUE(Fixture.Editor.GetWorld()->SetRootLevel(Level, false));
+	DWorld* Map = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Map));
+	ASSERT_TRUE(Fixture.Editor.OpenMap(Map));
+	auto* Level = Map->GetPersistentLevel();
 	auto* Actor = Level->SpawnActor<ACameraActor>("FolderMember");
 	ASSERT_NE(Actor, nullptr);
 	auto* Editor = Fixture.Editor.GetActorEditor();
@@ -260,10 +261,12 @@ TEST(FEditorActorFolderTests, SavesAndReloadsFoldersAndTheirMembers)
 	ASSERT_TRUE(Editor->RenameActorFolder(*Level, Folder, "Lighting", {false}));
 	ASSERT_TRUE(SavePackage(Level->GetPackage()));
 	Fixture.Editor.GetTransactions()->Reset();
-	ASSERT_TRUE(Fixture.Editor.GetWorld()->SetRootLevel(Fixture.Level, false));
+	Fixture.Editor.CloseMap();
 	ASSERT_TRUE(UnloadPackage(Path));
 
-	DLevel* Loaded = LoadObject<DLevel>(Testing::MakePackageLeafAssetObjectPathForTests(Path), EObjectLoadFlags::NoWarn);
+	auto* LoadedMap = LoadObject<DWorld>(Testing::MakePackageLeafAssetObjectPathForTests(Path), EObjectLoadFlags::NoWarn);
+	ASSERT_NE(LoadedMap, nullptr);
+	auto* Loaded = LoadedMap->GetPersistentLevel();
 	ASSERT_NE(Loaded, nullptr);
 	const auto Folders = Loaded->GetActorFolders();
 	ASSERT_EQ(Folders.size(), 2u);
@@ -286,8 +289,8 @@ TEST(FEditorActorAttachmentTests, CanceledBatchStillChangesAndDirtiesEachChildWi
 	ASSERT_TRUE(FPackagePath::TryCreate("/AttachmentBatch/Level", Path));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 	ASSERT_TRUE(Package);
-	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
-	ASSERT_TRUE(Fixture.GetWorld()->SetRootLevel(Level));
+	ASSERT_TRUE(Fixture.OpenMap(NewObject<DWorld>(Package.Get(), "Level")));
+	auto* Level = Fixture.GetWorld()->GetPersistentLevel();
 	auto* Parent = Level->SpawnActor<ACameraActor>("Parent");
 	std::array<AActor*, 2> Children{Level->SpawnActor<ACameraActor>("First"), Level->SpawnActor<ACameraActor>("Second")};
 	ASSERT_TRUE(Parent && Children[0] && Children[1]);

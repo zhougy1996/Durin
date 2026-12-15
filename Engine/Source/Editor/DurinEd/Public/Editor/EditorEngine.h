@@ -197,7 +197,7 @@ namespace Durin
 		using DEngine::IsPreparingMapChange;
 		bool bLoadingEditorMap = false;
 		auto TeardownPlaySession() -> void;
-		auto RestoreEditorLevelsAfterPlay(DLevel* Root) -> void;
+		auto RestoreEditorLevelsAfterPlay() -> void;
 		auto ReleaseRetiredPlaySessions(bool bReleaseAll = false) -> void;
 		auto SuspendPlayMouseCapture() -> void;
 		DURINED_API auto InitializePlayWindowViewportClient(
@@ -238,9 +238,6 @@ namespace Durin
 		DPROPERTY(Transient)
 		TObjectPtr<DWorld> PlayWorld;
 
-		// Level currently loaded in the authoritative editor world.
-		DPROPERTY(Transient)
-		TObjectPtr<DLevel> EditorLevel;
 		struct FEditorPlacementBeforePlay
 		{
 			TWeakObjectPtr<DLevelStreaming> Placement;
@@ -252,10 +249,6 @@ namespace Durin
 		// scene-removal commands. This keeps Stop responsive without weakening proxy lifetime.
 		DPROPERTY(Transient)
 		std::vector<TObjectPtr<DWorld>> RetiredPlayWorlds;
-
-		// Levels are paired with retired worlds until the same render fences complete.
-		DPROPERTY(Transient)
-		std::vector<TObjectPtr<DLevel>> RetiredPlayLevels;
 
 		bool bPlayUndoBarrier = false;
 		bool bPlayHistoryCleanupPending = false;

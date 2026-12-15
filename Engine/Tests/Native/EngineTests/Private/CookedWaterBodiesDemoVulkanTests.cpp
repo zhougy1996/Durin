@@ -74,7 +74,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	World->SetWorldType(EWorldType::Game);
 	World->InitializeSubsystems();
 	auto* Level = World->GetPersistentLevel();
-	ASSERT_TRUE(Level && World->SetRootLevel(Level));
+	ASSERT_TRUE(Level && World->ActivatePersistentLevel());
 	World->SetRenderScene(Scene.Get());
 	auto* Ocean = Cast<AOceanActor>(Level->FindActorByName("Ocean"));
 	auto* Lake = Cast<ALakeActor>(Level->FindActorByName("Lake"));

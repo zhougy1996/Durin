@@ -104,8 +104,18 @@ retention and persistence admission; see
 [Actor structure commands](../../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands).
 
 The editor activates the authored World. Game travel prepares an independent
-copy before committing it. Hosts attach and detach the runtime root through `SetRootLevel`.
-`GetRootLevel` identifies that attachment, including preview and replacement roots.
+copy before committing it. Each World has at most one persistent level.
+`InitializePersistentLevel()` creates that owned object if absent. Loading
+assets and creating the object leave scene membership unchanged.
+`ActivatePersistentLevel()` initializes it if necessary and attaches it after
+World subsystems are ready. Preview Worlds follow the same path.
+`DeactivatePersistentLevel()` withdraws streamed levels first, then the
+persistent level. The World retains the persistent object, subsystems and
+adopted map residency during suspension. Cleanup retires the host.
+
+`GetPersistentLevel()` reports structural identity, including during suspension.
+`IsPersistentLevelActive()` checks the first scene member. `GetCurrentLevel()`
+returns null without active membership.
 In an editor World, `SetCurrentLevel` selects an existing scene member for
 placement and current-level iteration. It returns true only for a change.
 Selection preserves scene membership, component registration, and timers.
@@ -134,7 +144,7 @@ membership order and World binding before subsystem callbacks. Registration
 precedes play dispatch for the surviving actors. The streaming entry broadcasts
 shown only after activation succeeds. A root registration exception unwinds
 the failed attachment, leaves the root empty and propagates to the caller.
-The previous root stays alive through replacement callbacks but is not remounted.
+The same persistent level can be activated again after registration fails.
 
 Removal first withdraws membership and restores the default editing target.
 Surviving controllers can release departing pawns before streaming EndPlay.
@@ -281,7 +291,7 @@ Actor and component `EndPlay(EEndPlayReason)` callbacks receive the cause
 of the current play interval ending. Overrides forward the reason to their
 base implementation. Explicit destruction sends `Destroyed`. Hiding a
 streamed level sends `RemovedFromWorld`. Showing it again starts another
-play interval on the same objects. Map replacement and root transitions send
+play interval on the same objects. Map replacement sends
 `LevelTransition`, stopping PIE sends `EndPlayInEditor`, and host shutdown
 sends `Quit`. A plain `World->EndPlay()` also defaults to `Quit`. Deferred
 EndPlay requests preserve the first requested reason through callback unwind.
@@ -307,7 +317,7 @@ by [Runtime Lifecycle](../Application/RuntimeLifecycle.md).
 World initialization, BeginPlay, Tick, EndPlay, Level changes, player restart,
 render-scene changes, and shutdown execute on the Game Thread in explicit
 non-reentrant phases. Public entry points reject incompatible synchronous
-operations. Private implementations compose the steps of transition and
+operations. Private implementations compose the steps of suspension and
 shutdown without reopening public admission. Play state describes gameplay;
 the operation phase describes the active execution stack.
 
@@ -328,14 +338,12 @@ are followed by admission checks before StartFrame; every started registry frame
 ends before stop requests execute. Recursive World Tick and BeginPlay are
 rejected, including calls from input and Actor extensions.
 
-Level transition requests execute at the next Tick entry, at most one per
-entry. World transfers the pending request to active storage before EndPlay;
-both storage locations enumerate their target references to GC. Callbacks may
-publish a new pending request without overwriting the active target. A new
-request interrupts forward admission and remains for the following Tick.
-Shutdown prevents target publication. Garbage or foreign targets are rejected.
-Services receive a complete attachment batch even if a newer request arrives;
-the World checks the pending request before proceeding with component registration.
+Persistent activation and deactivation require an idle, stopped World with
+initialized subsystems. Repeating the same command succeeds without replaying
+notifications. Reentrant calls fail. A callback can request EndPlay or teardown
+and let the host act after the operation unwinds. Map changes replace the
+World through the host. A Level from a different World can only join via
+the placement lifecycle.
 
 World callbacks request GC without executing it. The host collects only after
 complete operations and their lifecycle-request flush have returned; leaving an
@@ -365,7 +373,7 @@ controller alive and unpossessed.
 `AController` exclusively owns `Possess` and `UnPossess`. Controller and pawn
 hold reciprocal transient pointers, validate live membership in the same World before
 mutation, detach prior pairs before attaching a transfer, and clear the pair on
-EndPlay, destruction, World stop, and Level replacement. `DLevel::DestroyActor`
+EndPlay, destruction, World stop, and Level removal. `DLevel::DestroyActor`
 invokes protected `AActor::OnActorDestroyed()` exactly once after accepting
 destruction and before EndPlay, component teardown, or membership removal, so
 never-begun Actors use the same cleanup path.
@@ -403,20 +411,9 @@ single-step state, the local player controller translates the optional raw
 snapshot. A paused tick that does not advance produces no intent, and pending
 semantic state is cleared at pause and possession boundaries.
 
-Level switching ends the active World play lifetime before detaching the old
-Level. A callback-driven clear or replacement stops the captured lifecycle
-batch after the Level identity changes. During World EndPlay, Spawn is rejected
-before object allocation.
-
-`SetRootLevel` is an immediate stopped-World operation.
-`RequestLevelTransition` retains the requested Level and, when applicable, the
-active native game-mode class. The next World tick ends the old play session,
-activates the requested Level, and resumes play. Only one pending transition is
-applied per tick, so a transition requested by EndPlay or BeginPlay remains
-deferred to a later safe point. A pending transition suppresses the remainder
-of the current gameplay tick. It also interrupts subsequent World BeginPlay
-callbacks: BeginPlay reports `PlayAborted`, pairs entered callbacks through
-EndPlay, and leaves the pending transition for the next tick.
+During World EndPlay, Spawn is rejected before object allocation. An EndPlay
+request during BeginPlay stops further admission and pairs entered callbacks
+on unwind. A stopped World can start another play interval on the same map.
 
 ### Actor And Component Dispatch
 

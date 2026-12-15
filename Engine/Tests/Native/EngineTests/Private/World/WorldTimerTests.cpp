@@ -271,18 +271,10 @@ TEST_F(FWorldTimerTests, EndPlayCallbackStopsBatchAndNewPlayInvalidatesOldHandle
 	EXPECT_FALSE(Timers.IsTimerActive(Fresh));
 }
 
-TEST_F(FWorldTimerTests, TransitionAndShutdownFromCallbacksStopForwardDispatch)
+TEST_F(FWorldTimerTests, ShutdownFromCallbackStopsForwardDispatch)
 {
 	auto& Timers = World->GetTimerManager();
-	auto* Next = Durin::NewObject<Durin::DLevel>(World, "TimerNextLevel");
 	int Calls = 0;
-	Timers.SetTimerForNextTick([&] { EXPECT_TRUE(World->RequestLevelTransition(Next)); });
-	Timers.SetTimerForNextTick([&] { ++Calls; });
-	Tick();
-	EXPECT_EQ(Calls, 0);
-	Tick();
-	EXPECT_EQ(World->GetCurrentLevel(), Next);
-	EXPECT_EQ(Calls, 0);
 	Timers.SetTimerForNextTick([&] { World->BeginTearingDown(); });
 	Timers.SetTimerForNextTick([&] { ++Calls; });
 	Tick();

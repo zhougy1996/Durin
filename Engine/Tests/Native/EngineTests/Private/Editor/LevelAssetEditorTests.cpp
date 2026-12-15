@@ -332,7 +332,7 @@ namespace
 
 			World->SetWorldType(EWorldType::Editor);
 			World->InitializeSubsystems(Host.Get());
-			ASSERT_TRUE(World->SetRootLevel(Level));
+			ASSERT_TRUE(World->ActivatePersistentLevel());
 			ASSERT_TRUE(Component->IsRegistered());
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 			OriginalWorld = World;
@@ -473,7 +473,7 @@ namespace
 			Shown = true;
 			EXPECT_EQ(Entry->GetLoadedLevel(), Source->GetPersistentLevel());
 			EXPECT_EQ(Entry->GetLoadedLevel()->GetWorld(), World);
-			EXPECT_EQ(World->GetCurrentLevel(), World->GetRootLevel());
+			EXPECT_EQ(World->GetCurrentLevel(), World->GetPersistentLevel());
 			EXPECT_FALSE(World->HasBegunPlay());
 		});
 		ASSERT_TRUE(Host->MakeLevelCurrent(Entry, Error)) << Error;
@@ -525,13 +525,13 @@ namespace
 		EXPECT_EQ(Saved->GetRootComponent()->GetRelativeTransform().Translation.x, 2.);
 		EXPECT_EQ(Saved->GetActorTransform().Translation.x, 22.);
 		EXPECT_EQ(Child->FindActorByName("DiscardMe"), nullptr);
-		EXPECT_EQ(Reloaded->GetRootLevel()->FindActorByName("Placed"), nullptr);
+		EXPECT_EQ(Reloaded->GetPersistentLevel()->FindActorByName("Placed"), nullptr);
 
 		ASSERT_TRUE(Saved->SetActorLabel("Saved on close"));
 		bool Hidden = false;
 		const auto HiddenHandle = Placement->OnLevelHidden.AddLambda([&] {
 			Hidden = true;
-			EXPECT_EQ(Reloaded->GetCurrentLevel(), Reloaded->GetRootLevel());
+			EXPECT_EQ(Reloaded->GetCurrentLevel(), Reloaded->GetPersistentLevel());
 			EXPECT_EQ(Child->GetWorld(), nullptr);
 			EXPECT_FALSE(Reloaded->ContainsActor(Saved));
 			EXPECT_FALSE(Saved->GetRootComponent()->IsRegistered());
@@ -698,7 +698,7 @@ namespace
 		std::string Error;
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(OtherMap)) << Diagnostic;
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
-		auto* Root = Host->GetEditorWorld()->GetRootLevel();
+		auto* Root = Host->GetEditorWorld()->GetPersistentLevel();
 		ASSERT_TRUE(Host->StartPlaySession(Root, &Error)) << Error;
 		ASSERT_NE(Host->GetPlayWorld()->GetGameMode(), nullptr);
 		EXPECT_EQ(Host->GetPlayWorld()->GetGameMode()->GetClass(), AGameMode::StaticClass());
@@ -707,7 +707,7 @@ namespace
 		EXPECT_EQ(Host->GetPlayWorld()->GetGameMode(), nullptr);
 		Host->StopPlaySession();
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(OtherMap)) << Diagnostic;
-		Root = Host->GetEditorWorld()->GetRootLevel();
+		Root = Host->GetEditorWorld()->GetPersistentLevel();
 		ASSERT_FALSE(Host->StartPlaySession(Root, &Error));
 		EXPECT_NE(Error.find("Missing::ProjectMode"), std::string::npos) << Error;
 		ASSERT_TRUE(SetProjectMode("Durin::AGameMode"));
@@ -1552,7 +1552,7 @@ namespace
 			auto* World = NewObject<DWorld>(Host, "LevelEditorWorld");
 			World->SetWorldType(EWorldType::Editor);
 			ASSERT_NO_THROW(World->InitializeSubsystems());
-			ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Scene")));
+			ASSERT_TRUE(World->ActivatePersistentLevel());
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 			auto* AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 			ASSERT_TRUE(Module.InitializeLevelEditor(*AssetEditorSubsystem, {}, [] {}));

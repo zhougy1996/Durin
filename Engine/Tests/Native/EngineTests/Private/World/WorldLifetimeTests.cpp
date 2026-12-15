@@ -176,7 +176,7 @@ TEST(FWorldTests, DestroyAllActorsInvalidatesObjectPointers)
 	Durin::TObjectPtr<Durin::DActorComponent> CameraComponent = Camera->FindComponentByClass<Durin::DCameraComponent>();
 	Durin::TObjectPtr<Durin::DActorComponent> MeshComponent = Mesh->FindComponentByClass<Durin::DStaticMeshComponent>();
 
-	World->GetRootLevel()->DestroyAllActors();
+	World->GetPersistentLevel()->DestroyAllActors();
 
 	EXPECT_TRUE(World->GetActors().empty());
 	EXPECT_FALSE(Camera.IsValid());
@@ -233,24 +233,59 @@ TEST(FWorldTests, DetachingRenderSceneUnregistersPendingKillComponents)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+TEST(FWorldTests, PersistentLevelSurvivesSuspensionWithoutSceneMembership)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DWorld> World(CreateEmptyWorld());
+	auto* Level = World->InitializePersistentLevel();
+	ASSERT_NE(Level, nullptr);
+	auto* Camera = Level->SpawnActor<ACameraActor>();
+	ASSERT_NE(Camera, nullptr);
+	EXPECT_EQ(Level->GetOuter(), World.Get());
+	EXPECT_FALSE(World->IsPersistentLevelActive());
+	EXPECT_EQ(World->GetCurrentLevel(), nullptr);
+	EXPECT_TRUE(World->GetLevels().empty());
+	ASSERT_TRUE(World->ActivatePersistentLevel());
+	EXPECT_TRUE(Camera->GetRootComponent()->IsRegistered());
+	ASSERT_TRUE(World->ActivatePersistentLevel());
+	EXPECT_EQ(World->GetLevels().size(), 1u);
+	ASSERT_TRUE(World->DeactivatePersistentLevel());
+	ASSERT_TRUE(World->DeactivatePersistentLevel());
+	EXPECT_EQ(World->SpawnActor<AActor>(), nullptr);
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(World->GetPersistentLevel(), Level);
+	EXPECT_EQ(World->GetCurrentLevel(), nullptr);
+	EXPECT_FALSE(World->ContainsActor(Camera));
+	EXPECT_FALSE(Camera->GetRootComponent()->IsRegistered());
+	EXPECT_TRUE(World->AreSubsystemsInitialized());
+	ASSERT_TRUE(World->ActivatePersistentLevel());
+	EXPECT_EQ(World->GetCurrentLevel(), Level);
+	EXPECT_TRUE(World->ContainsActor(Camera));
+	EXPECT_TRUE(Camera->GetRootComponent()->IsRegistered());
+	World->CleanupWorld();
+	EXPECT_FALSE(World->ActivatePersistentLevel());
+	EXPECT_FALSE(World->IsPersistentLevelActive());
+}
+
 TEST(FWorldTests, FailedRootRegistrationReleasesMembershipAndAllowsRetry)
 {
 	using namespace Durin;
 	FWorldSceneLifecycleTestScene Scene;
 	TStrongObjectPtr<DWorld> World(CreateEmptyWorld());
 	World->SetRenderScene(&Scene);
-	auto* Level = NewObject<DLevel>(World.Get(), "Root");
+	auto* Level = World->InitializePersistentLevel();
 	auto* Light = Level->SpawnActor<APointLightActor>("Light");
 	ASSERT_NE(Light, nullptr);
 	Scene.AfterAddLight = [] { throw std::runtime_error("Root registration injection"); };
-	EXPECT_THROW(World->SetRootLevel(Level), std::runtime_error);
-	EXPECT_EQ(World->GetRootLevel(), nullptr);
+	EXPECT_THROW(World->ActivatePersistentLevel(), std::runtime_error);
+	EXPECT_FALSE(World->IsPersistentLevelActive());
+	EXPECT_EQ(World->GetPersistentLevel(), Level);
 	EXPECT_TRUE(World->GetLevels().empty());
 	EXPECT_EQ(Level->GetWorld(), nullptr);
 	EXPECT_FALSE(Light->GetLightComponent()->IsRegistered());
 	EXPECT_TRUE(Scene.Lights.empty());
 	Scene.AfterAddLight = {};
-	ASSERT_TRUE(World->SetRootLevel(Level));
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	EXPECT_EQ(Scene.Lights.size(), 1u);
 	World->CleanupWorld();
 	EXPECT_TRUE(Scene.Lights.empty());
@@ -269,7 +304,7 @@ TEST(FWorldTests, DetachingPendingKillLevelUnregistersComponents)
 	Scene.RemovePrimitiveCount = 0;
 
 	Durin::MarkObjectHierarchyAsGarbage(World->GetCurrentLevel());
-	ASSERT_TRUE(World->SetRootLevel(nullptr, false));
+	ASSERT_TRUE(World->DeactivatePersistentLevel());
 
 	EXPECT_FALSE(Component->IsRegistered());
 	EXPECT_EQ(Scene.RemovePrimitiveCount, 1u);
@@ -977,8 +1012,8 @@ TEST(FWaterBodyWorldTests, QueriesOceanLakeAndRiverWithoutRendering)
 	World->InitializeSubsystems();
 	auto* Water = World->GetSubsystem<DWaterSubsystem>();
 	ASSERT_NE(Water, nullptr);
-	auto* Level = NewObject<DLevel>(World.Get());
-	ASSERT_TRUE(World->SetRootLevel(Level));
+	auto* Level = World->InitializePersistentLevel();
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	ASSERT_FALSE(World->GetRenderScene());
 
 	auto* Ocean = Level->SpawnActor<AOceanActor>();
@@ -1744,7 +1779,7 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 		ASSERT_NE(Level, nullptr);
 		auto* Actor = Level->FindActorByName("Marker");
 		ASSERT_NE(Actor, nullptr);
-		EXPECT_EQ(Host->GetCurrentLevel(), Host->GetRootLevel());
+		EXPECT_EQ(Host->GetCurrentLevel(), Host->GetPersistentLevel());
 		EXPECT_EQ(Level->GetWorld(), Visible ? Host.Get() : nullptr);
 		EXPECT_EQ(Host->ContainsActor(Actor), Visible);
 		EXPECT_EQ(Actor->GetRootComponent()->IsRegistered(), Visible);
@@ -1897,7 +1932,8 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	MissingEntry->SetShouldBeLoaded(true);
 	Host->UpdateLevelStreaming();
 	EXPECT_EQ(MissingEntry->GetCurrentState(), EState::Loading);
-	ASSERT_TRUE(Host->RequestLevelTransition(nullptr, false));
+	Host->EndPlay();
+	ASSERT_TRUE(Host->DeactivatePersistentLevel());
 	Host->Tick({.DeltaSeconds = 0});
 	ProcessAsyncLoading();
 	Host->UpdateLevelStreaming();

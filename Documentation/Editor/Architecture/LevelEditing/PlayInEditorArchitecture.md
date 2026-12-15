@@ -29,7 +29,11 @@ fragments. The play PersistentLevel retains the non-spatial actors. Streaming
 sources activate and evict cell instances through the usual World lifecycle.
 Generated fragments have no editor actor mapping for Keep Simulation Changes.
 
-The editor root and visible sublevel placements detach from the active scene.
+The editor suspends its World through `DeactivatePersistentLevel()`, detaching
+visible placements and then the persistent level. The editor World keeps its
+own persistent level throughout play. Restoration calls `ActivatePersistentLevel()`
+before remounting placements. A retired play World retains its level until
+the render fence permits release.
 When a selected placement hides, the current Level falls back to the editor
 root before the hidden notification. Restoration mounts the source and
 registers its components before selecting it again. Code observing the shown

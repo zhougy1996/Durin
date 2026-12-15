@@ -86,9 +86,8 @@ namespace Durin
 
 	auto DWorld::UpdateLevelStreaming() -> void
 	{
-		if (StreamingLevels.empty() || !RootLevel || !CanDispatchSubsystems() || Operation != EOperation::Idle) return;
+		if (StreamingLevels.empty() || !IsPersistentLevelActive() || !CanDispatchSubsystems() || Operation != EOperation::Idle) return;
 		if (WorldType != EWorldType::Game && WorldType != EWorldType::PIE) return;
-		if (PersistentLevel && RootLevel != PersistentLevel) return;
 		FOperationScope Scope(*this, EOperation::Streaming);
 		const auto Entries = StreamingLevels;
 		std::vector<FWorldPartitionStreamingSource> Sources;
@@ -173,7 +172,7 @@ namespace Durin
 	{
 		auto* Level = Source.GetPersistentLevel();
 		if (WorldType != EWorldType::Editor || Operation != EOperation::Idle || !CanDispatchSubsystems()
-			|| !RootLevel || PlayState != EWorldPlayState::Stopped || !Level || &Source == this
+			|| !IsPersistentLevelActive() || PlayState != EWorldPlayState::Stopped || !Level || &Source == this
 			|| !Source.GetStreamingLevels().empty() || Entry.WorldAsset.Get() != &Source
 			|| !std::ranges::contains(StreamingLevels, &Entry, &TObjectPtr<DLevelStreaming>::Get)) return false;
 		if (Entry.IsLevelVisible()) return Entry.GetLoadedLevel() == Level;
@@ -278,8 +277,7 @@ namespace Durin
 			if (Entry)
 			{
 				UnloadStreamingLevel(*Entry);
-				if (PersistentLevel) Entry->LoadRequested.reset();
-				else Entry->LoadRequested = false;
+				Entry->LoadRequested.reset();
 				Entry->VisibilityRequested.reset();
 				Entry->LastError.clear();
 			}

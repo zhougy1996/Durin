@@ -29,7 +29,7 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	Durin::GEngine = &Engine;
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "PendingCubeWorld");
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetRootLevel(Durin::NewObject<Durin::DLevel>(World, "PendingCubeLevel")));
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	auto* Actor = World->SpawnActor<Durin::ASkyLightActor>("PendingCubeSkyLight");
 	auto* Cube = Durin::NewObject<Durin::DTextureCube>();
@@ -45,7 +45,7 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	{
 		EXPECT_FALSE(Record.Message.contains("platform data has not been built")) << Record.Message;
 	}
-	ASSERT_TRUE(World->SetRootLevel(nullptr));
+	ASSERT_TRUE(World->DeactivatePersistentLevel());
 	Engine.SetWorld(nullptr);
 	Engine.ResetTestScene();
 	Durin::FlushRenderingCommands();
@@ -91,7 +91,7 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	Durin::GEngine = &Engine;
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "SkyLightWorld");
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetRootLevel(Durin::NewObject<Durin::DLevel>(World, "SkyLightLevel")));
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	auto* First = World->SpawnActor<Durin::ASkyLightActor>("First");
 	auto* Second = World->SpawnActor<Durin::ASkyLightActor>("Second");
@@ -135,8 +135,8 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	Selected = Observe();
 	const uint64 BeforeFinalCapture = Selected->RequestSerial;
 	auto* Level = World->GetCurrentLevel();
-	ASSERT_TRUE(World->SetRootLevel(nullptr, false));
-	ASSERT_TRUE(World->SetRootLevel(Level));
+	ASSERT_TRUE(World->DeactivatePersistentLevel());
+	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Selected = Observe();
 	ASSERT_TRUE(Selected);
 	EXPECT_GT(Selected->RequestSerial, BeforeFinalCapture)
@@ -144,7 +144,7 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	A->SetEnabled(false);
 	EXPECT_FALSE(Observe());
 	EXPECT_TRUE(Frozen->bEligible);
-	ASSERT_TRUE(World->SetRootLevel(nullptr));
+	ASSERT_TRUE(World->DeactivatePersistentLevel());
 	EXPECT_FALSE(Observe());
 	Engine.SetWorld(nullptr);
 	Engine.ResetTestScene();

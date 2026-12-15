@@ -3628,7 +3628,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::AddToRoot(SkyWorld);
 	ASSERT_NO_THROW(SkyWorld->InitializeSubsystems());
 	SkyWorld->SetRenderScene(&Scene);
-	ASSERT_TRUE(SkyWorld->SetRootLevel(Durin::NewObject<Durin::DLevel>(SkyWorld,"ParityLevel")));
+	ASSERT_TRUE(SkyWorld->ActivatePersistentLevel());
 	Durin::Testing::FSkyMeshFixture Sky;
 	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	ASSERT_TRUE(Sky.Initialize(*SkyWorld));
@@ -3654,7 +3654,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	CaptureSkyParity();
 	EXPECT_NE(SkyOutput,LitSkyOutput);
 	auto* SkyMesh = Sky.Actor->GetStaticMeshComponent()->GetStaticMesh();
-	EXPECT_TRUE(SkyWorld->SetRootLevel(nullptr));
+	EXPECT_TRUE(SkyWorld->DeactivatePersistentLevel());
 	SkyMesh->ReleaseResources();
 	SkyWorld->SetRenderScene(nullptr);
 	SkyWorld->CleanupWorld(); Durin::RemoveFromRoot(SkyWorld);

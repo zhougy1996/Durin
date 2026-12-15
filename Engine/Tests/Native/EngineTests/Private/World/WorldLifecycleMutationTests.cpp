@@ -265,7 +265,7 @@ TEST(FWorldLifecycleMutationTests, DeferredWorldStopPreservesFirstReasonThroughB
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FWorldLifecycleMutationTests, RootTransitionAndShutdownRouteTheWorldReason)
+TEST(FWorldLifecycleMutationTests, MapTravelAndShutdownRouteTheWorldReason)
 {
 	using namespace Durin;
 	auto* World = CreateWorld();
@@ -273,11 +273,10 @@ TEST(FWorldLifecycleMutationTests, RootTransitionAndShutdownRouteTheWorldReason)
 	ASSERT_NE(Actor, nullptr);
 	auto First = Actor->History;
 	World->BeginPlay();
-	auto* Level = NewObject<DLevel>(World, "Next");
-	ASSERT_TRUE(World->RequestLevelTransition(Level));
-	World->Tick({.DeltaSeconds = 0.01f});
+	World->EndPlay(EEndPlayReason::LevelTransition);
 	EXPECT_EQ(First->Actor, std::vector{EEndPlayReason::LevelTransition});
 	EXPECT_EQ(First->Component, First->Actor);
+	World->BeginPlay();
 	auto* Next = World->SpawnActor<FEndPlayTestActor>();
 	ASSERT_NE(Next, nullptr);
 	auto Second = Next->History;
@@ -460,16 +459,14 @@ TEST(FWorldLifecycleMutationTests, RepeatedWorldLifecycleCallsAreIdempotent)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldLifecycleMutationTests, EndPlayQueuesLevelReplacementUntilTheNextTick)
+TEST(FWorldLifecycleMutationTests, EndPlayRejectsDetachAndCompletesBatch)
 {
 	FMutationCallbackScope CallbackScope;
 	Durin::DWorld* World = CreateWorld();
 	FActorLifecycleMutationTestActor* Stale = SpawnMutationActor(World, "Stale");
 	FActorLifecycleMutationTestActor* Switcher = SpawnMutationActor(World, "Switcher");
-	Durin::DLevel* Replacement = Durin::NewObject<Durin::DLevel>(World, "Replacement");
 	ASSERT_NE(Stale, nullptr);
 	ASSERT_NE(Switcher, nullptr);
-	ASSERT_NE(Replacement, nullptr);
 	World->BeginPlay({});
 	std::vector<std::string> Events;
 	FActorLifecycleMutationTestActor::Callback =
@@ -478,15 +475,12 @@ TEST(FWorldLifecycleMutationTests, EndPlayQueuesLevelReplacementUntilTheNextTick
 			Events.push_back(EventName(Actor, Event));
 			if (&Actor == Switcher && Event == ETestLifecycleEvent::EndMutation)
 			{
-				EXPECT_TRUE(World->RequestLevelTransition(Replacement));
+				EXPECT_FALSE(World->DeactivatePersistentLevel());
 			}
 		};
 
 	World->EndPlay();
-	EXPECT_NE(World->GetCurrentLevel(), Replacement);
-	World->Tick({});
-
-	EXPECT_EQ(World->GetCurrentLevel(), Replacement);
+	EXPECT_TRUE(World->ContainsActor(Stale));
 	EXPECT_EQ(std::ranges::count(Events, "Stale.EndEnter"), 1);
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -521,16 +515,14 @@ TEST(FWorldLifecycleMutationTests, DestroyActorIsIdempotentBeforeAndAfterPlay)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldLifecycleMutationTests, BeginPlayQueuesLevelReplacementUntilTheNextTick)
+TEST(FWorldLifecycleMutationTests, BeginPlayStopRequestPreventsLaterActorAdmission)
 {
 	FMutationCallbackScope CallbackScope;
 	Durin::DWorld* World = CreateWorld();
 	FActorLifecycleMutationTestActor* Switcher = SpawnMutationActor(World, "Switcher");
 	FActorLifecycleMutationTestActor* Stale = SpawnMutationActor(World, "Stale");
-	Durin::DLevel* Replacement = Durin::NewObject<Durin::DLevel>(World, "Replacement");
 	ASSERT_NE(Switcher, nullptr);
 	ASSERT_NE(Stale, nullptr);
-	ASSERT_NE(Replacement, nullptr);
 	std::vector<std::string> Events;
 	FActorLifecycleMutationTestActor::Callback =
 		[&](FActorLifecycleMutationTestActor& Actor, ETestLifecycleEvent Event)
@@ -538,16 +530,13 @@ TEST(FWorldLifecycleMutationTests, BeginPlayQueuesLevelReplacementUntilTheNextTi
 			Events.push_back(EventName(Actor, Event));
 			if (&Actor == Switcher && Event == ETestLifecycleEvent::BeginMutation)
 			{
-				EXPECT_TRUE(World->RequestLevelTransition(Replacement));
+				World->EndPlay();
 			}
 		};
 
 	World->BeginPlay({});
 	EXPECT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Stopped);
-	EXPECT_NE(World->GetCurrentLevel(), Replacement);
-	World->Tick({});
-
-	EXPECT_EQ(World->GetCurrentLevel(), Replacement);
+	EXPECT_TRUE(World->ContainsActor(Stale));
 	EXPECT_EQ(std::ranges::count(Events, "Stale.BeginEnter"), 0);
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -577,16 +566,14 @@ TEST(FWorldLifecycleMutationTests, BeginPlayStopsWhenACallbackEndsTheWorld)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FWorldLifecycleMutationTests, DirectLevelReplacementIsRejectedWhilePlaying)
+TEST(FWorldLifecycleMutationTests, DirectLevelDeactivationIsRejectedWhilePlaying)
 {
 	Durin::DWorld* World = CreateWorld();
 	Durin::DLevel* Original = World->GetCurrentLevel();
-	Durin::DLevel* Replacement = Durin::NewObject<Durin::DLevel>(World, "Replacement");
-	ASSERT_NE(Replacement, nullptr);
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 
-	EXPECT_FALSE(World->SetRootLevel(Replacement));
+	EXPECT_FALSE(World->DeactivatePersistentLevel());
 	EXPECT_EQ(World->GetCurrentLevel(), Original);
 	EXPECT_TRUE(World->HasBegunPlay());
 	World->EndPlay();

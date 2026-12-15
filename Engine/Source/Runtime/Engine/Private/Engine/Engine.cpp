@@ -604,7 +604,7 @@ namespace Durin
 
 	static auto GetWorldCamera(const DWorld* World) -> DCameraComponent*
 	{
-		if (World && World->GetRootLevel())
+		if (World && World->IsPersistentLevelActive())
 		{
 			if (APlayerController* Controller = World->GetLocalPlayerController(); Controller
 																					   && World->ContainsActor(Controller))

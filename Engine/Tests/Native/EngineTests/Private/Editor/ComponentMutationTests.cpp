@@ -1,3 +1,4 @@
+#include "World/WorldLevelTestAccess.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Transactions/Transactor.h"
@@ -133,6 +134,15 @@ namespace
 			World->SetRenderScene(&Scene);
 			Actor = World->SpawnActor<AStaticMeshActor>("Owner");
 		}
+		auto OpenMap(DPackage* Package) -> DLevel*
+		{
+			auto* Map = NewObject<DWorld>(Package, Package->GetPackagePathIdentity().GetPackageName(), EObjectFlags::Public);
+			if (!Editor.OpenMap(Map)) return nullptr;
+			World->SetRenderScene(nullptr);
+			World = Map;
+			World->SetRenderScene(&Scene);
+			return Map->GetPersistentLevel();
+		}
 		~FComponentFixture()
 		{
 			World->SetRenderScene(nullptr);
@@ -154,8 +164,8 @@ TEST(FComponentMutationTests, MembershipEditsCompleteAfterOwnerRecordingIsCancel
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/CancelComponentMembership/Level", Path));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
-	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
-	ASSERT_TRUE(F.World->SetRootLevel(Level));
+	auto* Level = F.OpenMap(Package.Get());
+	ASSERT_NE(Level, nullptr);
 	auto* Actor = Level->SpawnActor<AActor>("Owner");
 	ASSERT_TRUE(Actor);
 	auto* Root = Cast<FStructuralTestLight>(Actor->AddInstanceComponent(FStructuralTestLight::StaticClass(), "Root"));
@@ -205,7 +215,12 @@ TEST(FActorMutationTests, CancellationAfterLevelCaptureStillPublishesSpawnedActo
 	ASSERT_TRUE(FPackagePath::TryCreate("/CancelDuringSpawn/Level", Path));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 	auto* Level = NewObject<FSpawnTestLevel>(Package.Get(), "Level");
-	ASSERT_TRUE(F.World->SetRootLevel(Level));
+	FWorldLevelTestAccess::Attach(*F.World, Level);
+	const std::shared_ptr<void> Detach(nullptr, [&](void*) {
+		Level->DestroyAllActors();
+		FWorldLevelTestAccess::Detach(*F.World, Level);
+	});
+	ASSERT_TRUE(F.World->SetCurrentLevel(Level));
 	Package->ClearDirty();
 	ASSERT_FALSE(Package->IsDirty());
 
@@ -458,8 +473,8 @@ TEST(FActorMutationTests, CancellationDuringFirstCopyPublicationStillPublishesAn
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/CancelDuringDuplication/Level", Path));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
-	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
-	ASSERT_TRUE(F.World->SetRootLevel(Level));
+	auto* Level = F.OpenMap(Package.Get());
+	ASSERT_NE(Level, nullptr);
 	auto* Parent = Level->SpawnActor<AStaticMeshActor>("Parent");
 	auto* Child = Level->SpawnActor<AStaticMeshActor>("Child");
 	ASSERT_TRUE(Parent && Child);
@@ -544,8 +559,8 @@ TEST(FActorMutationTests, CancellationDuringFirstDetachStillDetachesBothChildren
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/CancelDuringActorRemoval/Level", Path));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
-	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
-	ASSERT_TRUE(F.World->SetRootLevel(Level));
+	auto* Level = F.OpenMap(Package.Get());
+	ASSERT_NE(Level, nullptr);
 	AActor* Target = Level->SpawnActor<AStaticMeshActor>("Target");
 	auto* First = Level->SpawnActor<AStaticMeshActor>("FirstChild");
 	auto* Second = Level->SpawnActor<AStaticMeshActor>("SecondChild");
@@ -720,8 +735,8 @@ TEST(FActorMutationTests, JoinedActorSpawnsRestoreCleanPackageOnUndo)
 	ASSERT_TRUE(FPackagePath::TryCreate("/GroupedActorMutation/Level", Path));
 	auto* Package = CreatePackage(Path);
 	TStrongObjectPtr<DPackage> PackageRoot(Package);
-	auto* Level = NewObject<DLevel>(Package, "Level");
-	ASSERT_TRUE(F.World->SetRootLevel(Level));
+	auto* Level = F.OpenMap(Package);
+	ASSERT_NE(Level, nullptr);
 	Package->ClearDirty();
 	auto* Editor = F.Editor.GetActorEditor();
 	const auto Outer = F.Transactions->Begin("test", "Populate level");
@@ -1186,8 +1201,8 @@ TEST(FActorMutationTests, NameAndLabelEditsMarkDirtyBeforeTransactionCommit)
 	ASSERT_TRUE(FPackagePath::TryCreate("/NameEditDirty/Level", Path));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 	ASSERT_TRUE(Package);
-	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
-	ASSERT_TRUE(F.World->SetRootLevel(Level));
+	auto* Level = F.OpenMap(Package.Get());
+	ASSERT_NE(Level, nullptr);
 	auto* Actor = Level->SpawnActor<AActor>("Original");
 	ASSERT_TRUE(Actor);
 	auto* Child = Actor->AddInstanceComponent(DActorComponent::StaticClass(), "Child");
@@ -1216,8 +1231,8 @@ TEST(FComponentMutationTests, DirtyNotificationCancellationAllowsLabelRenameAndR
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/CancelOnDirty/Level", Path));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
-	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
-	ASSERT_TRUE(F.World->SetRootLevel(Level));
+	auto* Level = F.OpenMap(Package.Get());
+	ASSERT_NE(Level, nullptr);
 	auto* Actor = Level->SpawnActor<AStaticMeshActor>("Original");
 	ASSERT_TRUE(Actor);
 	auto* Child = static_cast<DSceneComponent*>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Child"));
@@ -1300,8 +1315,8 @@ TEST(FComponentMutationTests, StructuralEditsRestorePackageContentsAndDirtyState
 	ASSERT_TRUE(FPackagePath::TryCreate(std::format("/ComponentMutation/Level_{}", NextPackage++), Path));
 	auto* Package = CreatePackage(Path);
 	TStrongObjectPtr<DPackage> PackageRoot(Package);
-	auto* Level = NewObject<DLevel>(Package, Path.GetPackageName());
-	ASSERT_TRUE(F.World->SetRootLevel(Level));
+	auto* Level = F.OpenMap(Package);
+	ASSERT_NE(Level, nullptr);
 	auto* Owner = Level->SpawnActor<AActor>("Owner");
 	Package->ClearDirty();
 	ObjectPackage::FLinkerTables Baseline, Active, Absent;
@@ -1424,11 +1439,10 @@ TEST(FActorMutationTests, RenameUsesEntryPermissionWhenTransactionStartedChanges
 	EXPECT_FALSE(Editor->RenameActor(*Level, F.Actor, "ReadOnly", Context));
 }
 
-TEST(FActorMutationTests, SpawnRejectsReplacedTargetLevelAfterConfiguration)
+TEST(FActorMutationTests, SpawnRejectsSuspendedTargetLevelAfterConfiguration)
 {
 	FComponentFixture F;
 	TStrongObjectPtr<DLevel> Original(F.World->GetCurrentLevel());
-	auto* Replacement = NewObject<DLevel>(F.World, "Replacement");
 	AActor* Prepared = nullptr;
 	bool bObservedRetirement = false;
 	FObjectReferencePurgeRegistration Observer([&](DObject& Object) {
@@ -1442,7 +1456,7 @@ TEST(FActorMutationTests, SpawnRejectsReplacedTargetLevelAfterConfiguration)
 	auto* Spawned = F.Editor.GetActorEditor()->SpawnActor(*Original, AActor::StaticClass(), "Unpublished", {}, {false},
 		[&](AActor& Actor) {
 			Prepared = &Actor;
-			ASSERT_TRUE(F.World->SetRootLevel(Replacement, false));
+			ASSERT_TRUE(F.World->DeactivatePersistentLevel());
 		}, ESpawnActorNameMode::Requested, {}, &Reason);
 	ASSERT_NE(Prepared, nullptr);
 	EXPECT_FALSE(IsValid(Prepared));
@@ -1451,7 +1465,6 @@ TEST(FActorMutationTests, SpawnRejectsReplacedTargetLevelAfterConfiguration)
 	EXPECT_EQ(Prepared->GetOuter(), GetTransientPackage());
 	EXPECT_EQ(Reason, "The target is not the current editor level.");
 	EXPECT_EQ(Original->FindActorByName("Unpublished"), nullptr);
-	EXPECT_EQ(Replacement->FindActorByName("Unpublished"), nullptr);
 	EXPECT_EQ(F.Transactions->GetQueueLength(), 0u);
 }
 

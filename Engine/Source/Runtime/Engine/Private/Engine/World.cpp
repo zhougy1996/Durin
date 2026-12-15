@@ -41,7 +41,7 @@ namespace Durin
 	{
 		if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::Stopped)
 			return PlayFailure("The World must be stopped before play begins.");
-		if (!RootLevel)
+		if (!IsPersistentLevelActive())
 			return PlayFailure("The World has no active level.");
 
 		AGameMode* ExpectedGameMode = nullptr;
@@ -52,7 +52,7 @@ namespace Durin
 			if (!CanConstructObjectOfClass(Request.GameModeClass, AGameMode::StaticClass()))
 				return PlayFailure("The requested game-mode class is not a constructible AGameMode.");
 
-			DLevel* Level = RootLevel.Get();
+			DLevel* Level = GetPersistentLevel();
 			std::vector<TObjectPtr<AActor>> CreatedActors;
 			auto Rollback = [&] {
 				for (auto It = CreatedActors.rbegin(); It != CreatedActors.rend(); ++It)
@@ -137,10 +137,10 @@ namespace Durin
 		}
 
 		auto AbortBeginPlay = [this](std::string_view Message) {
-			EndPlayInternal(PendingLevelTransition && !bShutdownRequested ? EEndPlayReason::LevelTransition : EEndPlayReason::Quit);
+			EndPlayInternal(EEndPlayReason::Quit);
 			PlayFailure(Message);
 		};
-		DLevel* CapturedLevel = RootLevel.Get();
+		DLevel* CapturedLevel = GetPersistentLevel();
 		PlayState = EWorldPlayState::BeginningPlay;
 		bBeginningSubsystemPlay = true;
 		Subsystems.BeginPlay();
@@ -153,7 +153,7 @@ namespace Durin
 		for (const auto& Level : Levels) Actors.append_range(Level->GetActors());
 		for (const TObjectPtr<AActor>& Actor : Actors)
 		{
-			if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::BeginningPlay || RootLevel.Get() != CapturedLevel) break;
+			if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::BeginningPlay) break;
 			if (Actor
 				&& !Actor->IsPendingKill()
 				&& ContainsActor(Actor.Get())
@@ -163,7 +163,7 @@ namespace Durin
 				Actor->DispatchBeginPlay();
 			}
 		}
-		if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::BeginningPlay || RootLevel.Get() != CapturedLevel)
+		if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::BeginningPlay)
 		{
 			return AbortBeginPlay("Play was interrupted by a gameplay callback.");
 		}
@@ -200,12 +200,11 @@ namespace Durin
 		if (!std::isfinite(Context.DeltaSeconds) || Context.DeltaSeconds < 0.0f
 			|| ScaledDelta > std::numeric_limits<float>::max()) return;
 		const float GameplayDelta = static_cast<float>(ScaledDelta);
-		ProcessPendingLevelTransition();
 		if (WorldPartition) WorldPartition->CellActivationsThisFrame = 0;
 		UpdateLevelStreaming();
 		if (!CanDispatchSubsystems()) return;
 		FOperationScope OperationScope(*this, EOperation::Ticking);
-		DLevel* CapturedLevel = RootLevel.Get();
+		DLevel* CapturedLevel = GetPersistentLevel();
 		bool bGameplay = HasBegunPlay() && CapturedLevel;
 		const bool bPausedThisFrame = bPaused && !(bGameplay && std::exchange(bSingleStepRequested, false));
 		if (bGameplay && bPausedThisFrame)
@@ -278,7 +277,7 @@ namespace Durin
 		Reason = PendingEndPlayReason.value_or(Reason);
 		PendingEndPlayReason.reset();
 		if (PlayState == EWorldPlayState::Stopped || PlayState == EWorldPlayState::EndingPlay) return;
-		DLevel* CapturedLevel = RootLevel.Get();
+		DLevel* CapturedLevel = GetPersistentLevel();
 		std::vector<TObjectPtr<AActor>> Actors;
 		for (const auto& Level : Levels) Actors.append_range(Level->GetActors());
 		PlayState = EWorldPlayState::EndingPlay;
@@ -288,7 +287,7 @@ namespace Durin
 		ClearPendingGameplayIntent();
 		for (auto It = Actors.rbegin(); It != Actors.rend(); ++It)
 		{
-			if (PlayState != EWorldPlayState::EndingPlay || RootLevel.Get() != CapturedLevel) break;
+			if (PlayState != EWorldPlayState::EndingPlay) break;
 			if (*It
 				&& !(*It)->IsPendingKill()
 				&& ContainsActor(It->Get())
@@ -313,10 +312,10 @@ namespace Durin
 
 	auto DWorld::RestartPlayer(const FPlayerRestartRequest& Request) -> FPlayerRestartResult
 	{
-		if (Operation != EOperation::Idle || !GameplaySession || PlayState != EWorldPlayState::Playing || !RootLevel)
+		if (Operation != EOperation::Idle || !GameplaySession || PlayState != EWorldPlayState::Playing || !IsPersistentLevelActive())
 			return RestartFailure(EPlayerRestartError::NoGameplaySession, "The World has no active native gameplay session.");
 		FOperationScope OperationScope(*this, EOperation::RestartingPlayer);
-		DLevel* Level = RootLevel.Get();
+		DLevel* Level = GetPersistentLevel();
 		APlayerController* Controller = GameplaySession->LocalPlayerController.Get();
 		AGameMode* GameMode = GameplaySession->GameMode.Get();
 		if (!Controller || !Level->ContainsActor(Controller))
@@ -325,8 +324,8 @@ namespace Durin
 			return RestartFailure(EPlayerRestartError::GameModeUnavailable, "The active game mode is unavailable.");
 
 		Controller->UnPossess();
-		if (APawn* PreviousPawn = GameplaySession->DefaultPawn.Get(); PreviousPawn && RootLevel->ContainsActor(PreviousPawn))
-			RootLevel->DestroyActor(PreviousPawn);
+		if (APawn* PreviousPawn = GameplaySession->DefaultPawn.Get(); PreviousPawn && PersistentLevel->ContainsActor(PreviousPawn))
+			PersistentLevel->DestroyActor(PreviousPawn);
 		GameplaySession->DefaultPawn = nullptr;
 
 		DClass* PawnClass = GameMode->GetDefaultPawnClass();
@@ -340,13 +339,13 @@ namespace Durin
 		GameplaySession->RuntimeActors.emplace_back(Pawn);
 		if (!Pawn->SetActorTransform(PlayerStart->GetActorTransform()))
 		{
-			RootLevel->DestroyActor(Pawn);
+			PersistentLevel->DestroyActor(Pawn);
 			return RestartFailure(EPlayerRestartError::PawnPlacementFailed, "Could not place the replacement pawn.");
 		}
 		Controller->Possess(Pawn);
 		if (Controller->GetPawn() != Pawn || Pawn->GetController() != Controller)
 		{
-			RootLevel->DestroyActor(Pawn);
+			PersistentLevel->DestroyActor(Pawn);
 			return RestartFailure(EPlayerRestartError::PossessionFailed, "Could not possess the replacement pawn.");
 		}
 		if (Request.ViewTargetOverride)
@@ -355,18 +354,16 @@ namespace Durin
 			if (Controller->GetViewTarget() != Request.ViewTargetOverride)
 			{
 				Controller->UnPossess();
-				RootLevel->DestroyActor(Pawn);
+				PersistentLevel->DestroyActor(Pawn);
 				return RestartFailure(EPlayerRestartError::ViewTargetRejected, "Could not apply the replacement view target.");
 			}
 		}
 		GameplaySession->DefaultPawn = Pawn;
 		Pawn->DispatchBeginPlay();
 		if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::Playing
-			|| RootLevel.Get() != Level
 			|| !GameplaySession
 			|| GameplaySession->GameMode.Get() != GameMode
-			|| GameplaySession->LocalPlayerController.Get() != Controller
-			|| PendingLevelTransition)
+			|| GameplaySession->LocalPlayerController.Get() != Controller)
 		{
 			return RestartFailure(EPlayerRestartError::RestartAborted, "Player restart was superseded by a gameplay lifecycle transition.");
 		}
@@ -375,22 +372,6 @@ namespace Durin
 		if (!Pawn->HasBegunPlay() || Controller->GetPawn() != Pawn || Pawn->GetController() != Controller)
 			return RestartFailure(EPlayerRestartError::RestartAborted, "Player restart relationships were invalidated during BeginPlay.");
 		return {EPlayerRestartError::None, {}, Pawn};
-	}
-
-	auto DWorld::ProcessPendingLevelTransition() -> void
-	{
-		if (!PendingLevelTransition || Operation != EOperation::Idle) return;
-		FOperationScope OperationScope(*this, EOperation::ChangingLevel);
-		ActiveLevelTransition = std::move(PendingLevelTransition);
-		PendingLevelTransition.reset();
-		// Active ownership remains visible to GC across every transition callback.
-		const FPendingLevelTransition Transition = *ActiveLevelTransition;
-		EndPlayInternal(EEndPlayReason::LevelTransition);
-		if (!bShutdownRequested && !IsPendingKill()
-			&& SetRootLevelInternal(Transition.Level.Get(), Transition.bDestroyPreviousOwnedLevel)
-			&& Transition.Level && Transition.bResumePlay && CanDispatchSubsystems())
-			(void)BeginPlayInternal({.GameModeClass = Transition.GameModeClass});
-		ActiveLevelTransition.reset();
 	}
 
 	auto DWorld::SetPaused(bool bInPaused) -> void

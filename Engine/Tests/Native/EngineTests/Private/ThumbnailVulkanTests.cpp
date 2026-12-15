@@ -763,7 +763,7 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 
 	// Removing any one studio light must change the deferred material sphere.
 	std::vector<DDirectionalLightComponent*> Lights;
-	for (const auto& Actor : Renderer->GetPreviewScene().GetWorld()->GetRootLevel()->GetActors())
+	for (const auto& Actor : Renderer->GetPreviewScene().GetWorld()->GetPersistentLevel()->GetActors())
 		if (auto* Light = Actor->FindComponentByExactClass<DDirectionalLightComponent>())
 			Lights.push_back(Light);
 	ASSERT_EQ(Lights.size(), 3u);

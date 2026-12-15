@@ -151,10 +151,9 @@ namespace Durin
 		ENGINE_API auto ContainsActor(const AActor* Actor) const -> bool;
 		ENGINE_API auto FindActorByName(FName Name) const -> AActor*;
 		ENGINE_API auto GetActors() const -> std::vector<TObjectPtr<AActor>>;
-		// Immediately changes the active Level while stopped. Gameplay code must request a deferred transition instead.
-		ENGINE_API auto SetRootLevel(DLevel* Level, bool bDestroyPreviousOwnedLevel = true) -> bool;
-		// Queues one Level change for the next World tick so callbacks cannot invalidate their active lifecycle stack.
-		ENGINE_API auto RequestLevelTransition(DLevel* Level, bool bDestroyPreviousOwnedLevel = true) -> bool;
+		// Stopped hosts attach or suspend their own persistent level without replacing it.
+		ENGINE_API auto ActivatePersistentLevel() -> bool;
+		ENGINE_API auto DeactivatePersistentLevel() -> bool;
 		// Synchronous lifecycle command. Check GetPlayState() after callbacks for completed startup.
 		ENGINE_API auto BeginPlay(const FWorldPlayRequest& Request = {}) -> void;
 		ENGINE_API auto Tick(const FWorldTickContext& Context) -> void;
@@ -181,8 +180,8 @@ namespace Durin
 		ENGINE_API auto SetWorldType(EWorldType InType) -> bool;
 		auto GetRenderScene() const -> FSceneInterface* { return RenderScene; }
 		// A world is valid without an active level. Editor and runtime callers must handle nullptr.
-		auto GetRootLevel() const -> DLevel* { return RootLevel.Get(); }
-		auto GetCurrentLevel() const -> DLevel* { return EditingLevel ? EditingLevel.Get() : GetRootLevel(); }
+		auto IsPersistentLevelActive() const -> bool { return !Levels.empty() && Levels.front().Get() == PersistentLevel.Get(); }
+		auto GetCurrentLevel() const -> DLevel* { return EditingLevel ? EditingLevel.Get() : (IsPersistentLevelActive() ? GetPersistentLevel() : nullptr); }
 		// Select an attached level in an editor world. Returns true when the selection changes.
 		ENGINE_API auto SetCurrentLevel(DLevel* Level) -> bool;
 		ENGINE_API auto GetGameMode() const -> AGameMode*;
@@ -246,17 +245,8 @@ namespace Durin
 			std::vector<TObjectPtr<AActor>> RuntimeActors;
 		};
 
-		struct FPendingLevelTransition
-		{
-			TObjectPtr<DLevel> Level;
-			DClass* GameModeClass = nullptr;
-			bool bDestroyPreviousOwnedLevel = true;
-			bool bResumePlay = false;
-		};
-
 		auto OnActorDestroyed(AActor* Actor) -> void;
 		auto ClearPendingGameplayIntent() -> void;
-		auto ProcessPendingLevelTransition() -> void;
 		auto CanContinueTicking(const DLevel* Level) const -> bool;
 
 		// A world may intentionally have no active level during project transitions.
@@ -267,10 +257,8 @@ namespace Durin
 		friend class FWorldPartitionCook;
 
 		DPROPERTY(Transient)
-		TObjectPtr<DLevel> RootLevel;
-		DPROPERTY(Transient)
 		TObjectPtr<DLevel> EditingLevel;
-		// Residency follows the active Level, not its completed loading handler.
+		// The adopted World keeps the map resident through temporary suspension.
 		std::shared_ptr<FStreamableHandle> LevelResidency;
 		TStrongObjectPtr<DWorld> PackageWorldResidency;
 		friend class FMapChangeHandler;
@@ -285,8 +273,6 @@ namespace Durin
 		bool bSingleStepRequested = false;
 		bool bPhysicsSimulationEnabled = true;
 		std::optional<FNativeGameplaySession> GameplaySession;
-		std::optional<FPendingLevelTransition> PendingLevelTransition;
-		std::optional<FPendingLevelTransition> ActiveLevelTransition;
 		struct FComponentOverlapNotification
 		{
 			TObjectKey<DPrimitiveComponent> First;
@@ -314,7 +300,7 @@ namespace Durin
 		auto FlushLifecycleRequests() -> void;
 		auto BeginPlayInternal(const FWorldPlayRequest& Request) -> void;
 		auto EndPlayInternal(EEndPlayReason Reason) -> void;
-		auto SetRootLevelInternal(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool;
+		auto DeactivatePersistentLevelInternal() -> void;
 		friend class FWorldSubsystemCollection;
 		friend class FTimerManager;
 

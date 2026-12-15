@@ -139,7 +139,7 @@ namespace Durin::Tests::ObjectState
 			World = Durin::TStrongObjectPtr<Durin::DWorld>(Durin::NewObject<Durin::DWorld>());
 			World->SetWorldType(Type);
 			EXPECT_NO_THROW(World->InitializeSubsystems());
-			EXPECT_TRUE(World->SetRootLevel(Durin::NewObject<Durin::DLevel>(World.Get(), "Level")));
+			EXPECT_TRUE(World->ActivatePersistentLevel());
 		}
 		Durin::TStrongObjectPtr<Durin::DWorld> World;
 	};
