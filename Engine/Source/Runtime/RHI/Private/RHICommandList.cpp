@@ -1527,20 +1527,23 @@ namespace Durin
 
 				// Reserve queue points and resolve shared caches in input order. No
 				// owner mutation is allowed between the first launch and the join.
-				Chains.reserve(Count);
+				Chains.reserve(Jobs.size());
 				Work = std::make_unique<FWork[]>(Count);
-				size_t Index = 0;
+				std::vector<const FRHIRenderPassInfo*> Passes;
+				size_t First = 0;
 				for (auto& Job : Jobs)
 				{
-					// A job shares a worker and completion, but Vulkan reserves a
-					// distinct native context and ordered result slot for each pass.
-					for (; Index < Job.End; ++Index)
+					Passes.clear();
+					for (size_t Index = First; Index < Job.End; ++Index)
 					{
 						auto& Storage = *Get(Index);
 						if (!Storage.LogicalUniforms.empty()) GDynamicRHI->RHIPrepareParallelUniforms(Storage.LogicalUniforms);
-						auto& Chain = Chains.emplace_back(Owner.RHIAcquireIndependentPrimary(Storage.PrimaryPass), Index);
-						Job.Pipe.Append(Work[Index], Chain, &Storage, true);
+						if (Storage.PrimaryPass) Passes.push_back(Storage.PrimaryPass);
 					}
+					auto& Chain = Chains.emplace_back(Owner.RHIAcquireIndependentPrimary(Passes), First);
+					for (size_t Index = First; Index < Job.End; ++Index)
+						Job.Pipe.Append(Work[Index], Chain, Get(Index), Index + 1 == Job.End);
+					First = Job.End;
 				}
 				try
 				{
@@ -1558,8 +1561,9 @@ namespace Durin
 
 			auto FinishPrimaries() -> size_t
 			{
-				const auto Count = Chains.size();
-				if (!Count) return 0;
+				if (Jobs.empty()) return 0;
+				// The continuation retires source lists, even when a job produced one batch.
+				const auto Count = Jobs.back().End;
 				JoinAndCheck();
 				auto& Owner = Parent.GetOperationContext("EnqueuePrimary");
 				for (auto& Chain : Chains)
@@ -1684,6 +1688,7 @@ namespace Durin
 				std::exception_ptr Failure;
 
 				size_t PrimaryIndex = 0;
+				std::shared_ptr<FRHIReplayResources> JobResources;
 				std::unique_ptr<IRHIPlatformCommandBatch> PrimaryResult;
 				std::unique_ptr<IRHIPlatformRenderPassChild>* ChildResult = nullptr;
 
@@ -1692,10 +1697,14 @@ namespace Durin
 					FRHICommandReplayContext Replay(Context.get());
 					if (ChildResult) Replay.SwitchPipeline(ERHIPipeline::Graphics);
 					FReplayStorageScope Lease{&Replay};
-					Replay.SetStorageOwner(Owner ? Resources : std::make_shared<FRHIReplayResources>());
+					if (!Owner && !JobResources) JobResources = std::make_shared<FRHIReplayResources>();
+					Replay.SetStorageOwner(Owner ? Resources : JobResources);
 					if (!Owner && !ChildResult)
+					{
 						if (const auto* Probe = GTranslationProbe.load(); Probe && Probe->OnPrimary)
 							Probe->OnPrimary(PrimaryIndex);
+						++PrimaryIndex;
+					}
 					Storage.Replay(Replay);
 				}
 

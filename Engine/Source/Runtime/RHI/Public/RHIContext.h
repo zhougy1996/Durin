@@ -42,7 +42,9 @@ namespace Durin
 		// Called on the owner before any worker starts. Null Pass denotes buffer copies.
 		// Isolated contexts must never borrow mutable parent state or submit work.
 		virtual auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool { return false; }
-		virtual auto RHIAcquireIndependentPrimary(const FRHIRenderPassInfo* Pass) -> std::unique_ptr<IRHICommandContext>
+		// Acquire once per compatible job. Passes contains only the graphics passes
+		// in replay order. Consume the span here, before worker replay begins.
+		virtual auto RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes) -> std::unique_ptr<IRHICommandContext>
 		{
 			require(false);
 			return {};

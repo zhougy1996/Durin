@@ -168,8 +168,8 @@ on a resource set. The translator populates it before each native use.
 It holds references to buffers, textures, views, shaders, native pipeline
 wrappers, attachment owners, transitions, transfers, viewports and timing
 reservations. Command nodes, parameter arrays, compile requests, lambdas and
-recording tasks stay outside this set. Each parallel child translation has
-a separate writer and lease. The complete pass uses one command to begin,
+recording tasks stay outside this set. Each parallel translation job has
+one writer and one lease shared by its lists. The complete pass uses one command to begin,
 join and finish translation. It counts once in addition to child commands.
 
 Every touched backend payload retains its lease, including intermediate
@@ -249,8 +249,9 @@ joins outstanding tasks and closes the pass without executing any results.
 
 A ready finite list can dispatch on its own when the scheduler has at least
 two workers and the backend accepts it. A wave runs up to one job per
-available worker. Primaries in a job retain individual native contexts and
-result slots. Recording gates and serial work bound primary jobs. Cached graphics pipeline
+available worker. Each independent primary job acquires one native context
+and finalizes one result after the last list. Retirement still counts every
+source list. Recording gates and serial work bound primary jobs. Cached graphics pipeline
 bindings retain the compilation request and resolve the native object during
 replay. Publication and required validation still precede use.
 
@@ -278,13 +279,16 @@ prove overlapping replay.
 
 The owner seals earlier queue work and reserves sync points, command pools,
 render passes, framebuffers and uniform ranges before launching workers.
-Each primary has its own bindings, descriptor pools and
-resource lease. Full compatible private descriptor pools grow from 32 to 64
+The owner passes the job's ordered graphics passes to `RHIAcquireIndependentPrimary`.
+Copies consume no framebuffer entries. Vulkan prepares each render pass and
+framebuffer on the owner, then checks their replay order and complete consumption
+on the worker. Lists share the primary command buffer, descriptor pools and
+resource lease within the job. Full compatible private descriptor pools grow from 32 to 64
 and then 128 sets. Successful results retain native descriptor pools
 through GPU completion. All chains join before ordered enqueue or following serial
 work. A translation failure discards the group's results on the owner.
 The translation probe can force serial execution or observe entry to each
-ordinary chain. Install and clear the probe only with replay drained.
+ordinary list by its index in the wave. Install and clear the probe only with replay drained.
 
 Serial Vulkan primaries reuse the queue's graphics descriptor snapshots,
 preserve outstanding readbacks and acquire another primary only for work

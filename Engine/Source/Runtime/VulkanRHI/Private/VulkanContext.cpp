@@ -336,7 +336,7 @@ namespace Durin::VulkanRHI
 			Layout.DepthStencilAttachment, ERHITextureViewUsage::DepthStencilAttachment);
 	}
 
-	auto FVulkanCommandListContext::RHIAcquireIndependentPrimary(const FRHIRenderPassInfo* Pass)
+	auto FVulkanCommandListContext::RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes)
 		-> std::unique_ptr<IRHICommandContext>
 	{
 		CheckRHIExecutionThread();
@@ -346,7 +346,8 @@ namespace Durin::VulkanRHI
 		std::unique_ptr<FVulkanCommandListContext> Primary(new FVulkanCommandListContext(
 			RHI, Device, Queue, vk::CommandBufferLevel::ePrimary, true));
 		Primary->GetCommandBuffer();
-		if (Pass) Primary->BeginRenderPass(*Pass, {}, nullptr);
+		Primary->PreparedPasses.reserve(Passes.size());
+		for (const auto* Pass : Passes) Primary->BeginRenderPass(*Pass, {}, nullptr);
 		return Primary;
 	}
 
@@ -368,7 +369,8 @@ namespace Durin::VulkanRHI
 		CheckRecordingThread();
 		require(bIndependentPrimary || TranslationRoot == this);
 		// Descriptor pools created by this chain must survive context release.
-		if (PreparedPass)
+		require(NextPreparedPass == PreparedPasses.size());
+		if (!PreparedPasses.empty())
 			if (auto Pools = PendingGfxState->TakeDescriptorPools()) GetPayload().RetainAllocation(Pools);
 		const bool bOther = OtherPrimary && OtherPrimary->HasPendingCommands();
 		const bool bCurrent = HasPendingCommands();
@@ -575,9 +577,11 @@ namespace Durin::VulkanRHI
 	{
 		if (bIndependentPrimary)
 		{
-			require(PreparedPass && PreparedFramebuffer);
+			require(NextPreparedPass < PreparedPasses.size());
+			const auto& Prepared = PreparedPasses[NextPreparedPass++];
+			require(Prepared.Info == &RenderPassInfo);
 			Device.GetRenderPassManager().BeginRenderPass(*this, Device, GetCommandBuffer(), RenderPassInfo,
-				PreparedPass, PreparedFramebuffer, DebugName, vk::SubpassContents::eInline);
+				Prepared.RenderPass, Prepared.Framebuffer, DebugName, vk::SubpassContents::eInline);
 			return;
 		}
 		BeginRenderPass(RenderPassInfo, DebugName, nullptr);
@@ -646,8 +650,7 @@ namespace Durin::VulkanRHI
 		FVulkanFramebuffer* Framebuffer = RenderPassManager.GetOrCreateFrameBuffer(RenderPassInfo, *RenderPass);
 		if (bIndependentPrimary)
 		{
-			PreparedPass = RenderPass;
-			PreparedFramebuffer = Framebuffer;
+			PreparedPasses.push_back({&RenderPassInfo, RenderPass, Framebuffer});
 			return;
 		}
 		if (Parallel)

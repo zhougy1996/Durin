@@ -2981,8 +2981,9 @@ namespace Durin
 				}
 			};
 			auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool override { return Pass != nullptr; }
-			auto RHIAcquireIndependentPrimary(const FRHIRenderPassInfo*) -> std::unique_ptr<IRHICommandContext> override
+			auto RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes) -> std::unique_ptr<IRHICommandContext> override
 			{
+				EXPECT_EQ(Passes.size(), 1u);
 				return std::make_unique<FPrimary>(*this);
 			}
 			auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
@@ -4044,8 +4045,7 @@ namespace Durin
 	{
 		struct FResult final : IRHIPlatformCommandBatch
 		{
-			explicit FResult(uint64 Offset) : DestinationOffset(Offset) {}
-			uint64 DestinationOffset;
+			std::vector<uint64> Offsets;
 		};
 		struct FOwner final : FRecordingCommandContext
 		{
@@ -4053,19 +4053,25 @@ namespace Durin
 			{
 				explicit FPrimary(FOwner& InOwner) : Owner(InOwner) {}
 				FOwner& Owner;
+				std::unique_ptr<FResult> Result = std::make_unique<FResult>();
+				auto RHICopyBuffer(FRHIBuffer*, FRHIBuffer*, std::span<const FRHIBufferCopyRegion> Regions) -> void override
+				{
+					Result->Offsets.push_back(Regions.front().DestinationOffset);
+				}
 				auto RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch> override
 				{
 					EXPECT_FALSE(bStorageAttached);
-					const auto Offset = ObservedBufferCopyRegions.at(0).DestinationOffset;
+					const auto Offset = Result->Offsets.front();
 					if (!Offset)
 					{
 						if (Owner.bExpectOverlap) EXPECT_TRUE(Owner.SecondFinished.WaitFor(5));
 						if (Owner.bFailFirst) throw std::runtime_error("failed primary");
 					}
 					else Owner.SecondFinished.Trigger();
-					return std::make_unique<FResult>(Offset);
+					return std::move(Result);
 				}
 			};
+			uint32 Acquired = 0;
 			FThreadEvent SecondFinished;
 			bool bExpectOverlap = false;
 			bool bFailFirst = false;
@@ -4074,13 +4080,17 @@ namespace Durin
 			{
 				return bSupported && !Pass;
 			}
-			auto RHIAcquireIndependentPrimary(const FRHIRenderPassInfo*) -> std::unique_ptr<IRHICommandContext> override
+			auto RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes) -> std::unique_ptr<IRHICommandContext> override
 			{
+				EXPECT_TRUE(Passes.empty());
+				++Acquired;
 				return std::make_unique<FPrimary>(*this);
 			}
 			auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override
 			{
-				Operations.push_back(std::to_string(static_cast<FResult&>(*Batch).DestinationOffset));
+				const auto& Offsets = static_cast<FResult&>(*Batch).Offsets;
+				EXPECT_EQ(Offsets.size(), bExpectOverlap ? 1u : 2u);
+				for (auto Offset : Offsets) Operations.push_back(std::to_string(Offset));
 			}
 		};
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -4130,7 +4140,7 @@ namespace Durin
 				EXPECT_THROW(Executor.Submit({}, ERHISubmitFlags::SubmitToGPU), std::runtime_error);
 				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"BeginSubmission", "EndSubmission"}));
 				EXPECT_TRUE(Compute.Operations.empty());
-				if (!Owner.bExpectOverlap) EXPECT_EQ(Threads[1], std::thread::id{});
+				if (!Owner.bExpectOverlap) EXPECT_EQ(Threads[0], Threads[1]);
 			}
 			else
 			{
@@ -4147,6 +4157,7 @@ namespace Durin
 				ASSERT_EQ(Compute.SubmissionWaits.size(), 1u);
 				EXPECT_EQ(Compute.SubmissionWaits.front(), Signal);
 			}
+			EXPECT_EQ(Owner.Acquired, !Owner.bSupported ? 0u : Owner.bExpectOverlap ? 2u : 1u);
 		}
 	}
 

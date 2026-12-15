@@ -401,6 +401,20 @@ namespace Durin::VulkanRHI
 						EXPECT_EQ(Pixels[Right + 1], Reverse ? std::byte{0} : std::byte{255});
 					}
 
+					auto QueueDraw = [&](const FRHIRenderPassInfo& Info, const auto& Material)
+					{
+						FRHICommandList List;
+						List.SwitchPipeline(ERHIPipeline::Graphics);
+						List.BeginRenderPass(Info, "IndependentPrimary");
+						List.SetGraphicsPipelineState(*Pipeline);
+						List.SetViewport(0, 0, 0, 8, 8, 1);
+						List.SetPreparedShaderParameters(Common);
+						List.SetPreparedShaderParameters(Material);
+						List.Draw({.VertexCount = 3});
+						List.EndRenderPass();
+						List.FinishRecording();
+						Commands.QueueCommandList(std::move(List));
+					};
 					// Re-establish the final attachment state on the owner after readback.
 					Commands.BeginRenderPass(Pass, "PrimaryPrefix");
 					Commands.EndRenderPass();
@@ -415,24 +429,48 @@ namespace Durin::VulkanRHI
 						EXPECT_TRUE(Entered[1 - Index].WaitFor(5));
 					};
 					SetRenderPassTranslationProbe(&PrimaryProbe);
-					for (auto& Material : {Red, Green})
-					{
-						FRHICommandList List;
-						List.SwitchPipeline(ERHIPipeline::Graphics);
-						List.BeginRenderPass(Pass, "IndependentPrimary");
-						List.SetGraphicsPipelineState(*Pipeline);
-						List.SetViewport(0, 0, 0, 8, 8, 1);
-						List.SetPreparedShaderParameters(Common);
-						List.SetPreparedShaderParameters(Material);
-						List.Draw({.VertexCount = 3});
-						List.EndRenderPass();
-						List.FinishRecording();
-						Commands.QueueCommandList(std::move(List));
-					}
+					QueueDraw(Pass, Red);
+					QueueDraw(Pass, Green);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					SetRenderPassTranslationProbe(nullptr);
 					EXPECT_NE(Threads[0], Threads[1]);
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+					ASSERT_EQ(Pixels.size(), 256u);
+					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4], std::byte{0});
+					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});
+
+					// A single job must consume each prepared framebuffer in order and
+					// retain both sets of shader resources until the shared payload retires.
+					auto Other = GDynamicRHI->RHICreateTexture(Commands,
+						FRHITextureCreateDesc::Create2D("GroupedPixels", 8, 8, EPixelFormat::RGBA8_UNORM)
+							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+					ASSERT_TRUE(Other);
+					auto OtherPass = Pass;
+					OtherPass.ColorRenderTargets[0] = Other;
+					for (const auto* Info : {&Pass, &OtherPass})
+					{
+						Commands.BeginRenderPass(*Info, "GroupedPrefix");
+						Commands.EndRenderPass();
+					}
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+					FRHIRenderPassTranslationProbe Grouped;
+					Grouped.OnPrimary = [&](size_t Index) {
+						ASSERT_LT(Index, 2u);
+						Threads[Index] = std::this_thread::get_id();
+					};
+					Threads[0] = Threads[1] = {};
+					SetRenderPassTranslationProbe(&Grouped);
+					QueueDraw(Pass, Red);
+					QueueDraw(OtherPass, Green);
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+					SetRenderPassTranslationProbe(nullptr);
+					EXPECT_NE(Threads[0], std::thread::id{});
+					EXPECT_EQ(Threads[0], Threads[1]);
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+					ASSERT_EQ(Pixels.size(), 256u);
+					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4], std::byte{255});
+					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{0});
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Other, 0, 0, Pixels));
 					ASSERT_EQ(Pixels.size(), 256u);
 					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4], std::byte{0});
 					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});

@@ -44,7 +44,7 @@ namespace Durin::VulkanRHI
 		~FVulkanCommandListContext() override;
 		auto RHIAcquirePrimaryContext() -> std::unique_ptr<IRHICommandContext> override;
 		auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool override;
-		auto RHIAcquireIndependentPrimary(const FRHIRenderPassInfo* Pass) -> std::unique_ptr<IRHICommandContext> override;
+		auto RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes) -> std::unique_ptr<IRHICommandContext> override;
 		auto RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
 		auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override;
 		auto RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext* override;
@@ -208,8 +208,14 @@ namespace Durin::VulkanRHI
 
 		FVulkanCommandBufferPool* Pool; // Exclusively borrowed from Queue.
 		bool bIndependentPrimary = false;
-		FVulkanRenderPass* PreparedPass = nullptr;
-		FVulkanFramebuffer* PreparedFramebuffer = nullptr;
+		struct FPreparedPass
+		{
+			const FRHIRenderPassInfo* Info;
+			FVulkanRenderPass* RenderPass;
+			FVulkanFramebuffer* Framebuffer;
+		};
+		std::vector<FPreparedPass> PreparedPasses;
+		size_t NextPreparedPass = 0;
 
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;
