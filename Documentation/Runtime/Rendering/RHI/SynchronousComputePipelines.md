@@ -4,12 +4,10 @@ Summary: Define portable compute PSO identity, recorded dispatch, reflected bind
 
 Modules: RHI, RenderCore, ShaderFormat, MetalRHI, VulkanRHI
 
-Last reviewed: 2026-10-15
+Last reviewed: 2026-12-15
 
-Durin exposes direct compute dispatch through the same recorded command-list
-timeline and Vulkan immediate queue used by graphics. Compute pipeline selection
-does not create an asynchronous queue, overlap work, or introduce queue-family
-ownership transfers.
+Ordinary compute dispatch runs on the graphics pipeline. Selecting a compute
+PSO does not request another queue or introduce a synchronization dependency.
 
 ## Pipeline Creation
 
@@ -29,9 +27,11 @@ structural-layout statistics remain shared.
 
 ## Recording and Dispatch
 
-A command list records the following sequence outside a render pass:
+A graphics command list inherits the dispatch, shader binding and transition
+operations of `FRHIComputeCommandList`. Outside a render pass, record ordinary
+compute work using the following sequence.
 
-1. `SwitchPipeline(ERHIPipeline::Compute)`
+1. `SwitchPipeline(ERHIPipeline::Graphics)` if graphics is not already active
 2. `SetComputePipelineState(...)`
 3. compute-stage `SetShaderParameters(...)` and optional compute push constants
 4. `Dispatch(GroupCountX, GroupCountY, GroupCountZ)` or one validated
@@ -41,12 +41,22 @@ Direct group counts must be nonzero and no greater than the corresponding
 `FRHICapabilities::MaxComputeWorkGroupCount` value. The recorder retains the
 PSO, shader, views, their parent resources, and push bytes until replay
 completes. Indirect dispatch retains its exact `DrawIndirect` buffer range and
-Vulkan consumes the three 32-bit group counts without CPU readback. Draw commands remain graphics-only and dispatch remains
-compute-only.
+Vulkan consumes the three 32-bit group counts without CPU readback.
 
-Inline and dedicated-thread execution replay the same typed commands. Both
-graphics and compute resolve to the admitted shared immediate context; `None`
-removes the active replay context.
+`SwitchPipeline` returns the previous pipeline. `GetPipeline` reports the
+current selection. Both inline and threaded replay use these rules.
+
+- `Graphics` exposes the same context for graphics and compute commands.
+- `AsyncCompute` exposes only compute operations. It uses the independent
+  compute queue when available and shares the graphics queue otherwise.
+- `None` clears both active interfaces. `All` is a mask and cannot be selected.
+
+Explicit submissions pin the physical queue. On a device with independent
+compute, entering the compute queue scopes compute-only activation to that
+submission. RDG selects the execution pipeline for immediate and owned compute
+passes, including fallback to graphics when the allocator requires it.
+Pass callbacks inherit that selection. Cross-queue work still requires
+explicit waits and resource handoffs.
 
 ## Binding and State
 

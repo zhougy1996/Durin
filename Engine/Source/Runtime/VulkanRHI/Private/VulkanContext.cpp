@@ -1826,15 +1826,4 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		return Device->GetImmediateContext();
 	}
-
-	auto FVulkanDynamicRHI::RHIGetCommandContext(ERHIPipeline Pipeline) const -> IRHICommandContext*
-	{
-		CheckRHIExecutionThread();
-		if (Pipeline != ERHIPipeline::Graphics)
-		{
-			return nullptr;
-		}
-
-		return Device->GetImmediateContext();
-	}
 } // namespace Durin::VulkanRHI

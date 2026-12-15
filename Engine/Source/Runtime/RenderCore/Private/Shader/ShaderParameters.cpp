@@ -272,7 +272,7 @@ namespace Durin
 		return FRHIShaderParameterBatch::Create(Shader, ResolveShaderParameterResources(Metadata, Bindings, Data));
 	}
 
-	auto SetShaderParametersImpl(FRHICommandListBase& Commands, FRHIShader* Shader,
+	auto SetShaderParametersImpl(FRHIComputeCommandList& Commands, FRHIShader* Shader,
 		const FShaderParametersMetadata& Metadata,
 		std::span<const FShaderParameterBinding> Bindings, const void* Data) -> void
 	{
@@ -321,7 +321,7 @@ namespace Durin
 	}
 
 	auto SetRDGShaderParametersImpl(
-		FRHICommandListBase& RHICmdList,
+		FRHIComputeCommandList& RHICmdList,
 		FRHIShader* RHIShader,
 		std::string_view ShaderName,
 		EShaderFrequency ShaderFrequency,

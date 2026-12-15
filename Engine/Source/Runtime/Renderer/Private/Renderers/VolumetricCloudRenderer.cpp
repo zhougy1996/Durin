@@ -389,7 +389,6 @@ namespace Durin
 	static void DispatchSpatial(FRHICommandListImmediate& CommandList, const auto& Payload, const std::array<uint32, 3>& GroupCount,
 		const auto& Bind)
 	{
-		CommandList.SwitchPipeline(ERHIPipeline::Compute);
 		SetComputePipelineState(CommandList, Payload.PipelineInitializer);
 		FCloudComputeShader::FParameters Params;
 		Bind(CommandList, Payload.ComputeShader, Params);
@@ -643,7 +642,6 @@ namespace Durin
 			(void)Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), ERDGPassType::Compute, Parameters,
 				WithTimingAndStats([Payload = *State->ComputeResources, GroupCount, Bind](FRHICommandListImmediate& Cmd) {
 					DispatchSpatial(Cmd, Payload, GroupCount, Bind);
-					Cmd.SwitchPipeline(ERHIPipeline::Graphics);
 				}));
 		}
 		else

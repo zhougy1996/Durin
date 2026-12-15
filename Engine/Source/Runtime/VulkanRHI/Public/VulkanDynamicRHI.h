@@ -87,7 +87,6 @@ namespace Durin::VulkanRHI
 		auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) -> std::unique_ptr<IRHICommandContext> override;
 		auto RHIFinalizeRenderPassChild(std::unique_ptr<IRHICommandContext>& Child) -> std::unique_ptr<IRHIPlatformRenderPassChild> override;
 		auto RHIGetDefaultContext() -> IRHICommandContext* override;
-		auto RHIGetCommandContext(ERHIPipeline Pipeline) const -> IRHICommandContext*;
 		auto RHIGetViewportBackBuffer(FRHIViewport* ViewportRHI) -> FTextureRHIRef override;
 
 		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> override;

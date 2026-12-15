@@ -7,6 +7,8 @@
 namespace Durin
 {
 	class FRHICommandListBase;
+	class FRHIComputeCommandList;
+	class FRHICommandList;
 	class FRHIPipelineStateCache;
 	class FPipelineCompilation;
 
@@ -30,6 +32,8 @@ namespace Durin
 		std::unique_ptr<FPipelineCompilation> Compilation;
 		std::shared_ptr<void> Metadata;
 		friend class FRHICommandListBase;
+		friend class FRHIComputeCommandList;
+		friend class FRHICommandList;
 		friend class FRHIPipelineStateCacheBackend;
 	};
 
@@ -75,14 +79,14 @@ namespace Durin
 		std::unique_ptr<FState> State;
 	};
 
-	RHI_API auto SetGraphicsPipelineState(FRHICommandListBase& CommandList, const FGraphicsPipelineStateInitializer& Initializer, FName Name = {}) -> void;
-	RHI_API auto SetComputePipelineState(FRHICommandListBase& CommandList, const FComputePipelineStateInitializer& Initializer, FName Name = {}) -> void;
+	RHI_API auto SetGraphicsPipelineState(FRHICommandList& CommandList, const FGraphicsPipelineStateInitializer& Initializer, FName Name = {}) -> void;
+	RHI_API auto SetComputePipelineState(FRHIComputeCommandList& CommandList, const FComputePipelineStateInitializer& Initializer, FName Name = {}) -> void;
 
 	namespace PipelineStateCache
 	{
-		RHI_API auto GetAndOrCreateGraphicsPipelineState(FRHICommandListBase& CommandList, const FGraphicsPipelineStateInitializer& Initializer,
+		RHI_API auto GetAndOrCreateGraphicsPipelineState(FRHICommandList& CommandList, const FGraphicsPipelineStateInitializer& Initializer,
 			FName Name = {}) -> FGraphicsPipelineStateRef;
-		RHI_API auto GetAndOrCreateComputePipelineState(FRHICommandListBase& CommandList, const FComputePipelineStateInitializer& Initializer,
+		RHI_API auto GetAndOrCreateComputePipelineState(FRHIComputeCommandList& CommandList, const FComputePipelineStateInitializer& Initializer,
 			FName Name = {}) -> FComputePipelineStateRef;
 		// Draw acquisition must succeed; replay joins pending compilation at the acquisition command.
 		// Precache may return empty and its shared compilation may fail.

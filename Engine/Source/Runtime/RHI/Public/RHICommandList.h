@@ -127,63 +127,19 @@ namespace Durin
 		RHI_API auto GetNumRecordedCommands() const -> size_t;
 		// Returns the monotonic number of non-empty graphics draws recorded by this list.
 		RHI_API auto GetNumRecordedDrawCommands() const -> uint64;
-		auto GetActiveRenderTargetLayout() const -> const FRHIRenderTargetLayout* { return ActiveRenderPass ? &ActiveRenderPass->Info.RenderTargetLayout : nullptr; }
-		auto ApplyCachedRenderTargets(FGraphicsPipelineStateInitializer& Initializer) const -> void
-		{
-			require(ActiveRenderPass);
-			Initializer.SetRenderTargets(ActiveRenderPass->Info.RenderTargetLayout);
-		}
 		auto IsInsideRenderPass() const -> bool { return bool(ActiveRenderPass); }
 		auto GetDiagnosticRegionDepth() const -> uint32 { return DiagnosticRegionDepth; }
 		RHI_API static auto GetInvalidDiagnosticRegionCount() -> uint64;
 		RHI_API static auto ResetInvalidDiagnosticRegionCount() -> void;
 
-		// Call this function to switch between graphics and compute pipelines.
-		RHI_API auto SwitchPipeline(ERHIPipeline Pipeline) -> void;
+		// Select one execution pipeline (or None) and return the previous selection.
+		RHI_API auto SwitchPipeline(ERHIPipeline Pipeline) -> ERHIPipeline;
+		auto GetPipeline() const -> ERHIPipeline { return ActivePipeline; }
 		RHI_API auto BeginDiagnosticRegion(std::string_view Name) -> void;
 		RHI_API auto EndDiagnosticRegion() -> void;
 		RHI_API auto BeginGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void;
 		RHI_API auto EndGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void;
 
-		RHI_API auto BeginRenderPass(const FRHIRenderPassInfo& Info, FName Name) -> void;
-		RHI_API auto EndRenderPass() -> void;
-		// Orders all previous backing accesses before a distinct aliased resource's first use.
-		RHI_API auto AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void;
-		RHI_API auto BeginDrawingViewport(FRHIViewport* Viewport, FRHITexture* RenderTargetTexture) -> void;
-		RHI_API auto SetGraphicsPipelineState(FRHIGraphicsPipelineState& State) -> void;
-		RHI_API auto SetComputePipelineState(FRHIComputePipelineState& State) -> void;
-		RHI_API auto SetGraphicsPipelineState(const FGraphicsPipelineStateRef& Pipeline) -> void;
-		RHI_API auto SetComputePipelineState(const FComputePipelineStateRef& Pipeline) -> void;
-		RHI_API auto BindVertexBuffer(uint32 StreamIndex, FRHIBuffer* VertexBuffer, uint32 Offset) -> void;
-		RHI_API auto BindIndexBuffer(FRHIBuffer* Buffer, uint32 Offset) -> void;
-		RHI_API auto TransitionBuffers(std::span<const FRHIBufferTransition> Transitions) -> void;
-		RHI_API auto TransitionTextures(std::span<const FRHITextureTransition> Transitions) -> void;
-		RHI_API auto BeginTransition(std::shared_ptr<FRHITransition> Transition) -> void;
-		RHI_API auto EndTransition(std::shared_ptr<FRHITransition> Transition) -> void;
-		RHI_API auto CopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
-			std::span<const FRHIBufferCopyRegion> Regions) -> void;
-		RHI_API auto CopyBufferToTexture(FRHIBuffer* Source, FRHITexture* Destination,
-			std::span<const FRHIBufferTextureCopyRegion> Regions) -> void;
-		RHI_API auto CopyTextureToBuffer(FRHITexture* Source, FRHIBuffer* Destination,
-			std::span<const FRHIBufferTextureCopyRegion> Regions) -> void;
-		RHI_API auto CopyTexture(FRHITexture* Source, FRHITexture* Destination,
-			std::span<const FRHITextureCopyRegion> Regions) -> void;
-		RHI_API auto Draw(const FRHIDrawArguments& Arguments) -> void;
-		RHI_API auto DrawIndexed(const FRHIDrawIndexedArguments& Arguments) -> void;
-		RHI_API auto DrawIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset)
-			-> void;
-		RHI_API auto DrawIndexedIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset)
-			-> void;
-		RHI_API auto Dispatch(uint32 GroupCountX, uint32 GroupCountY,
-			uint32 GroupCountZ) -> void;
-		RHI_API auto DispatchIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset)
-			-> void;
-		RHI_API auto DrawIndexed(uint32 IndexCount, uint32 StartIndexLocation,
-			int32 VertexOffset) -> void;
-		RHI_API auto SetViewport(float MinX, float MinY, float MinZ, float MaxX, float MaxY, float MaxZ) -> void;
-		RHI_API auto SetScissor(float MinX, float MinY, float Width, float Height) -> void;
-		RHI_API auto SetDepthBias(float ConstantFactor, float Clamp,
-			float SlopeFactor) -> void;
 		// Owns the source through replay; leaves the written range in TransferWrite.
 		RHI_API auto WriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void;
 		RHI_API auto WriteBuffer(FRHIBuffer* Buffer, const void* Data, uint32 Size, uint32 OffsetBytes) -> void;
@@ -211,14 +167,6 @@ namespace Durin
 			std::shared_ptr<const FRHITextureUploadData> Data) -> void;
 		RHI_API auto UpdateTexture3D(FRHITexture* Texture,
 			std::shared_ptr<const FRHITextureUploadData> Data) -> void;
-		RHI_API auto PushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void;
-		RHI_API auto SetShaderParameters(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
-		RHI_API auto UsesGraphicsStaticSlot(ERHIUniformBufferStaticSlot Slot) const -> bool;
-		RHI_API auto SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIStorageBufferRange View) -> bool;
-		RHI_API auto SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void;
-		RHI_API auto SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot Slot, uint64 ByteOffset) -> void;
-		RHI_API auto GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> const FRHIStaticUniformBufferBinding&;
-		RHI_API auto SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void;
 
 	protected:
 		RHI_API FRHICommandListBase();
@@ -228,11 +176,6 @@ namespace Durin
 	private:
 		friend class FRHIGPUBufferReadback;
 		RHI_API auto EnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void;
-
-		auto ValidateIndirectDrawRecording(const char* OperationName, FRHIBuffer* ArgumentBuffer,
-			uint64 Offset, size_t ArgumentSize) -> void;
-		auto ApplyGraphicsStaticSlots() -> void;
-		auto CountRecordedDrawCommand() -> void;
 
 		enum class ERecordingState : uint8
 		{
@@ -298,10 +241,11 @@ namespace Durin
 			RecordCommand<CommandType, ECommandAccess::Graphics>(std::forward<ArgumentTypes>(Arguments)...);
 		}
 		static auto RecordInvalidDiagnosticRegion() -> void;
-		friend auto PipelineStateCache::GetAndOrCreateGraphicsPipelineState(FRHICommandListBase&,
+		friend auto PipelineStateCache::GetAndOrCreateGraphicsPipelineState(FRHICommandList&,
 			const FGraphicsPipelineStateInitializer&, FName) -> FGraphicsPipelineStateRef;
-		friend auto PipelineStateCache::GetAndOrCreateComputePipelineState(FRHICommandListBase&,
+		friend auto PipelineStateCache::GetAndOrCreateComputePipelineState(FRHIComputeCommandList&,
 			const FComputePipelineStateInitializer&, FName) -> FComputePipelineStateRef;
+		auto SetActivePipeline(ERHIPipeline Pipeline) -> void;
 		auto RequirePipeline(const std::shared_ptr<FPipelineState>& Pipeline) -> void;
 		auto AddDispatchPrerequisite(Tasks::FTask Task) -> void;
 		auto DetachStorage() -> std::unique_ptr<FRHICommandStorage>;
@@ -327,6 +271,7 @@ namespace Durin
 		mutable uint64 NumRecordedDrawCommands = 0;
 		mutable std::vector<std::shared_ptr<FRHIChildRecordingCounts>> PendingDrawCounts;
 
+		friend class FRHIComputeCommandList;
 		friend class FRHICommandList;
 		friend class FRHISubCommandList;
 		friend class FRHICommandReplayContext;
@@ -334,10 +279,41 @@ namespace Durin
 		friend class FRHICommandListExecutor;
 	};
 
-	// A finite movable recorder. FinishRecording seals it without submitting it.
+	// Compute commands are also available on every graphics command list.
+	class FRHIComputeCommandList : public FRHICommandListBase
+	{
+	protected:
+		FRHIComputeCommandList() = default;
+		FRHIComputeCommandList(FRHIComputeCommandList&&) noexcept = default;
+		auto operator=(FRHIComputeCommandList&&) noexcept -> FRHIComputeCommandList& = default;
+
+	public:
+		RHI_API auto SetComputePipelineState(FRHIComputePipelineState& State) -> void;
+		RHI_API auto SetComputePipelineState(const FComputePipelineStateRef& Pipeline) -> void;
+		RHI_API auto Dispatch(uint32 GroupCountX, uint32 GroupCountY,
+			uint32 GroupCountZ) -> void;
+		RHI_API auto DispatchIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset)
+			-> void;
+		RHI_API auto PushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void;
+		RHI_API auto SetShaderParameters(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
+		RHI_API auto SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIStorageBufferRange View) -> bool;
+		RHI_API auto SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void;
+		RHI_API auto SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot Slot, uint64 ByteOffset) -> void;
+		RHI_API auto GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> const FRHIStaticUniformBufferBinding&;
+		RHI_API auto SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void;
+		// Orders all previous backing accesses before a distinct aliased resource's first use.
+		RHI_API auto AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void;
+		RHI_API auto TransitionBuffers(std::span<const FRHIBufferTransition> Transitions) -> void;
+		RHI_API auto TransitionTextures(std::span<const FRHITextureTransition> Transitions) -> void;
+		RHI_API auto BeginTransition(std::shared_ptr<FRHITransition> Transition) -> void;
+		RHI_API auto EndTransition(std::shared_ptr<FRHITransition> Transition) -> void;
+	};
+
 	class FRHISubCommandList;
 	class FRHIIndependentSubCommandList;
-	class FRHICommandList : public FRHICommandListBase
+
+	// A finite movable recorder. FinishRecording seals it without submitting it.
+	class FRHICommandList : public FRHIComputeCommandList
 	{
 	public:
 		RHI_API FRHICommandList();
@@ -347,6 +323,41 @@ namespace Durin
 
 		FRHICommandList(const FRHICommandList&) = delete;
 		auto operator=(const FRHICommandList&) -> FRHICommandList& = delete;
+
+		auto GetActiveRenderTargetLayout() const -> const FRHIRenderTargetLayout* { return ActiveRenderPass ? &ActiveRenderPass->Info.RenderTargetLayout : nullptr; }
+		auto ApplyCachedRenderTargets(FGraphicsPipelineStateInitializer& Initializer) const -> void
+		{
+			require(ActiveRenderPass);
+			Initializer.SetRenderTargets(ActiveRenderPass->Info.RenderTargetLayout);
+		}
+		RHI_API auto BeginRenderPass(const FRHIRenderPassInfo& Info, FName Name) -> void;
+		RHI_API auto EndRenderPass() -> void;
+		RHI_API auto BeginDrawingViewport(FRHIViewport* Viewport, FRHITexture* RenderTargetTexture) -> void;
+		RHI_API auto SetGraphicsPipelineState(FRHIGraphicsPipelineState& State) -> void;
+		RHI_API auto SetGraphicsPipelineState(const FGraphicsPipelineStateRef& Pipeline) -> void;
+		RHI_API auto BindVertexBuffer(uint32 StreamIndex, FRHIBuffer* VertexBuffer, uint32 Offset) -> void;
+		RHI_API auto BindIndexBuffer(FRHIBuffer* Buffer, uint32 Offset) -> void;
+		RHI_API auto CopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
+			std::span<const FRHIBufferCopyRegion> Regions) -> void;
+		RHI_API auto CopyBufferToTexture(FRHIBuffer* Source, FRHITexture* Destination,
+			std::span<const FRHIBufferTextureCopyRegion> Regions) -> void;
+		RHI_API auto CopyTextureToBuffer(FRHITexture* Source, FRHIBuffer* Destination,
+			std::span<const FRHIBufferTextureCopyRegion> Regions) -> void;
+		RHI_API auto CopyTexture(FRHITexture* Source, FRHITexture* Destination,
+			std::span<const FRHITextureCopyRegion> Regions) -> void;
+		RHI_API auto Draw(const FRHIDrawArguments& Arguments) -> void;
+		RHI_API auto DrawIndexed(const FRHIDrawIndexedArguments& Arguments) -> void;
+		RHI_API auto DrawIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset)
+			-> void;
+		RHI_API auto DrawIndexedIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset)
+			-> void;
+		RHI_API auto DrawIndexed(uint32 IndexCount, uint32 StartIndexLocation,
+			int32 VertexOffset) -> void;
+		RHI_API auto SetViewport(float MinX, float MinY, float MinZ, float MaxX, float MaxY, float MaxZ) -> void;
+		RHI_API auto SetScissor(float MinX, float MinY, float Width, float Height) -> void;
+		RHI_API auto SetDepthBias(float ConstantFactor, float Clamp,
+			float SlopeFactor) -> void;
+		RHI_API auto UsesGraphicsStaticSlot(ERHIUniformBufferStaticSlot Slot) const -> bool;
 
 		RHI_API auto FinishRecording() -> void;
 		RHI_API auto IsFinished() const -> bool;
@@ -363,6 +374,11 @@ namespace Durin
 		auto GetActiveRenderPass() const -> FRHIParallelRenderPassRef { return ActiveRenderPass; }
 
 	private:
+		auto ValidateIndirectDrawRecording(const char* OperationName, FRHIBuffer* ArgumentBuffer,
+			uint64 Offset, size_t ArgumentSize) -> void;
+		auto ApplyGraphicsStaticSlots() -> void;
+		auto CountRecordedDrawCommand() -> void;
+
 		friend class FRHISubCommandList;
 		Tasks::FTask DispatchEvent;
 		struct FRenderPassChildrenCommand;

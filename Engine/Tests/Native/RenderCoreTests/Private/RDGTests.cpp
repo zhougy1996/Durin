@@ -3188,7 +3188,7 @@ namespace Durin
 			Graph.AddPass("CheckShaderBinding", ERDGPassType::Graphics, Parameters,
 				[bUseOtherList, Declared](FRHICommandListImmediate& Commands) {
 					FRHICommandList Other;
-					FRHICommandListBase& List = bUseOtherList ? static_cast<FRHICommandListBase&>(Other) : Commands;
+					FRHIComputeCommandList& List = bUseOtherList ? Other : Commands;
 					const auto Copy = *Declared;
 					auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
 					const std::array Bindings{FShaderParameterBinding{
@@ -4873,7 +4873,6 @@ namespace Durin
 		(void)Builder.AddPass("WriteDrawArguments", ERDGPassType::Compute,
 			DrawWrite, [ComputePipeline](FRHICommandList& Commands,
 				const FComputeBufferWriteParameters&) {
-				Commands.SwitchPipeline(ERHIPipeline::Compute);
 				Commands.SetComputePipelineState(*ComputePipeline);
 				Commands.Dispatch(1, 1, 1);
 			});
@@ -4898,7 +4897,6 @@ namespace Durin
 		(void)Builder.AddPass("WriteDispatchArguments", ERDGPassType::Compute,
 			DispatchWrite, [ComputePipeline](FRHICommandListImmediate& Commands,
 				const FComputeBufferWriteParameters&) {
-				Commands.SwitchPipeline(ERHIPipeline::Compute);
 				Commands.SetComputePipelineState(*ComputePipeline);
 				Commands.Dispatch(1, 1, 1);
 			});
@@ -4909,7 +4907,6 @@ namespace Durin
 			ERDGPassType::Compute, Dispatch,
 			[ComputePipeline](FRHICommandListImmediate& Commands,
 				const FIndirectArgumentParameters& Parameters) {
-				Commands.SwitchPipeline(ERHIPipeline::Compute);
 				Commands.SetComputePipelineState(*ComputePipeline);
 				Commands.DispatchIndirect(
 					Parameters.Arguments.Buffer->GetRHI(),
@@ -5984,7 +5981,11 @@ namespace Durin
 				GraphicsInputs.Buffer = {Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
 			}
 			const auto Graphics = RDGTest::AddPass(Graph, "Same", ERDGPassType::Compute, GraphicsInputs);
-			const auto Compute = RDGTest::AddPass(Graph, "Same", ERDGPassType::Compute, RDGTest::FEmpty{});
+			auto Params = Graph.AllocParameters<RDGTest::FEmpty>();
+			const auto Compute = Graph.AddPass("Same", ERDGPassType::Compute, Params,
+				[bNeedsSerialAllocator](FRHICommandListImmediate& Commands) {
+					EXPECT_EQ(Commands.GetPipeline(), bNeedsSerialAllocator ? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute);
+				});
 			Graph.MarkPassRoot(Graphics);
 			Graph.MarkPassRoot(Compute);
 			Graph.SetPassAsyncComputeEligible(Compute);

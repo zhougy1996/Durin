@@ -50,15 +50,14 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanUniformBufferBindings::PrepareForUse(
-		FVulkanCommandListContext& Context, ERHIPipeline Pipeline, bool bPrepared) -> void
+		FVulkanCommandListContext& Context, ERHIAccess Access, bool bPrepared) -> void
 	{
 		for (const auto& Binding : Bindings)
 		{
 			const auto& Allocation = Binding.Allocation;
 			check(Allocation && !Binding.bDirty);
 			if (!bPrepared)
-				Allocation->PrepareRange(Binding.Parameter.Offset, Binding.Parameter.Size, Pipeline == ERHIPipeline::Compute
-					? ERHIAccess::ComputeUniformRead : ERHIAccess::GraphicsUniformRead);
+				Allocation->PrepareRange(Binding.Parameter.Offset, Binding.Parameter.Size, Access);
 			Context.RetainAllocation(Allocation);
 		}
 	}

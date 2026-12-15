@@ -330,7 +330,7 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
             const FRHIShaderParameterResource Parameter{.Resource = View.GetReference(), .SetIndex = Binding.SetIndex,
                 .BindingIndex = Binding.BindingIndex, .Type = Binding.Type};
 			const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-			Commands.SwitchPipeline(ERHIPipeline::Compute);
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			Commands.SetComputePipelineState(*Pipeline);
 			Commands.SetShaderParameters(Shader.GetReference(), std::span(&Parameter, 1));
 			Commands.Dispatch(1, 1, 1);
@@ -1027,7 +1027,7 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 				.BindingIndex = 0, .Type = Durin::ERHIBindingType::StorageBuffer};
 			const auto GpuIndirectSignal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-			Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 			Commands.SetComputePipelineState(*ArgsPipeline);
 			Commands.SetShaderParameters(ArgsShader.GetReference(),
 				std::span(&GpuArgsParameter, 1));

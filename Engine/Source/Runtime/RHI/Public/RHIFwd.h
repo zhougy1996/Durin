@@ -19,9 +19,11 @@ namespace Durin
 	class FRHIComputePipelineState;
 	class FGraphicsPipelineStateInitializer;
 	class FComputePipelineStateInitializer;
+	class IRHIComputeContext;
 	class IRHICommandContext;
 	class FRHIViewport;
 	class FRHICommandListBase;
+	class FRHIComputeCommandList;
 	class FRHICommandList;
 	class FRHICommandListImmediate;
 	class FRHICommandListFence;

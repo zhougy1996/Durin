@@ -317,7 +317,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 						.BindingIndex = 1, .Type = Durin::ERHIBindingType::StorageBuffer}}};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Compute});
-				Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
 				Commands.SetShaderParameters(Shader.GetReference(), Parameters);
 				Commands.Dispatch(1, 1, 1);
@@ -490,7 +490,7 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 					.BindingIndex = 0, .Type = Durin::ERHIBindingType::StorageBuffer};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
 				Commands.SetShaderParameters(Shader.GetReference(),
 					std::span(&Parameter, 1));
@@ -521,7 +521,7 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 				auto ArgsBuffer = std::move(ArgsResult);
 				const auto IndirectSignal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Compute});
-				Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
 				Commands.SetShaderParameters(Shader.GetReference(),
 					std::span(&Parameter, 1));
@@ -633,7 +633,7 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 				ASSERT_TRUE(Arguments);
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Compute});
-				Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*FirstPipeline);
 				Commands.SetShaderParameters(First.GetReference(), Parameters);
 				uint32_t Index = 0;
@@ -796,7 +796,7 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 						.Type = Durin::ERHIBindingType::StorageBuffer}};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*WritePipeline);
 				Commands.SetShaderParameters(WriteShader.GetReference(),
 					std::span(&WriteParameter, 1));
@@ -1575,7 +1575,7 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 					.BindingIndex = 1, .Type = Durin::ERHIBindingType::StorageBuffer}}};
 			const auto Signal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Compute});
-			Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 			Commands.SetComputePipelineState(*Pipeline);
 			Commands.SetShaderParameters(Shader.GetReference(), Parameters);
 			Commands.Dispatch(1, 1, 1);
@@ -1641,7 +1641,7 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 				.BindingIndex = 0, .Type = Durin::ERHIBindingType::StorageImage};
 			const auto WriteSignal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Compute});
-			Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 			Commands.SetComputePipelineState(*WritePipeline);
 			Commands.SetShaderParameters(WriteShader.GetReference(),
 				std::span(&FaceParameter, 1));
@@ -1791,7 +1791,7 @@ TEST(FMetalRHITextureTests, BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail)
 						.BindingIndex = 1, .Type = Durin::ERHIBindingType::StorageBuffer}}};
 				const auto SampleSignal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Compute});
-				Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
 				Commands.SetShaderParameters(Shader.GetReference(), Parameters);
 				Commands.Dispatch(1, 1, 1);
@@ -2640,7 +2640,7 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				Commands.CopyTexture(First.GetReference(), Second.GetReference(), {&Copy, 1});
 				Commands.CopyTextureToBuffer(Second.GetReference(), Destination.GetReference(),
 					{&Region, 1});
-				Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
 				Commands.SetShaderParameters(Shader.GetReference(), Parameters);
 				Commands.Dispatch(1, 1, 1);
@@ -2933,7 +2933,7 @@ TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrai
 				WaitCommand->commit();
 				Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Compute});
-				Commands.SwitchPipeline(Durin::ERHIPipeline::Compute);
+				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
 				Commands.SetShaderParameters(Shader.GetReference(), {&Parameter, 1});
 				Commands.Dispatch(1, 1, 1);

@@ -231,13 +231,13 @@ namespace Durin
 				RHITerminateOnFailure(Kind, "Required pipeline compilation failed");
 			return Pipeline;
 		}
-		auto GetAndOrCreateGraphicsPipelineState(FRHICommandListBase& CommandList, const FGraphicsPipelineStateInitializer& Initializer, FName Name) -> FGraphicsPipelineStateRef
+		auto GetAndOrCreateGraphicsPipelineState(FRHICommandList& CommandList, const FGraphicsPipelineStateInitializer& Initializer, FName Name) -> FGraphicsPipelineStateRef
 		{
 			auto Pipeline = AcquireRequired(Initializer, Name);
 			CommandList.RequirePipeline(Pipeline);
 			return Pipeline;
 		}
-		auto GetAndOrCreateComputePipelineState(FRHICommandListBase& CommandList, const FComputePipelineStateInitializer& Initializer, FName Name) -> FComputePipelineStateRef
+		auto GetAndOrCreateComputePipelineState(FRHIComputeCommandList& CommandList, const FComputePipelineStateInitializer& Initializer, FName Name) -> FComputePipelineStateRef
 		{
 			auto Pipeline = AcquireRequired(Initializer, Name);
 			CommandList.RequirePipeline(Pipeline);
@@ -245,7 +245,7 @@ namespace Durin
 		}
 	}
 
-	auto SetGraphicsPipelineState(FRHICommandListBase& CommandList, const FGraphicsPipelineStateInitializer& Initializer, FName Name) -> void
+	auto SetGraphicsPipelineState(FRHICommandList& CommandList, const FGraphicsPipelineStateInitializer& Initializer, FName Name) -> void
 	{
 		const auto* Active = CommandList.GetActiveRenderTargetLayout();
 		const auto& Layout = Initializer.RenderTargetLayout;
@@ -266,7 +266,7 @@ namespace Durin
 				== IsReadOnlyDepthAccess(Active->DepthStencilAttachment.InitialAccess)), "Graphics PSO depth/stencil attachment mismatch.");
 		CommandList.SetGraphicsPipelineState(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(CommandList, Initializer, Name));
 	}
-	auto SetComputePipelineState(FRHICommandListBase& CommandList, const FComputePipelineStateInitializer& Initializer, FName Name) -> void
+	auto SetComputePipelineState(FRHIComputeCommandList& CommandList, const FComputePipelineStateInitializer& Initializer, FName Name) -> void
 	{
 		CommandList.SetComputePipelineState(PipelineStateCache::GetAndOrCreateComputePipelineState(CommandList, Initializer, Name));
 	}

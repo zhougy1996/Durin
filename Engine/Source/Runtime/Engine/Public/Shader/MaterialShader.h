@@ -429,7 +429,7 @@ namespace Durin
 
 	template<typename ShaderType>
 	auto SetShaderParameters(
-		FRHICommandListBase& RHICmdList,
+		FRHIComputeCommandList& RHICmdList,
 		const TMaterialShaderRef<ShaderType>& Shader,
 		const typename ShaderType::FParameters& Parameters) -> void
 	{

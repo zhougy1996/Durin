@@ -724,7 +724,7 @@ namespace Durin
 	}
 
 	FRDGRecordingScope::FRDGRecordingScope(
-		FRHICommandListBase& InCommands, const FRDGPassResources& InResources,
+		FRHIComputeCommandList& InCommands, const FRDGPassResources& InResources,
 		const FRDGParameterStruct& InParameters, std::string_view InPassName,
 		ERDGPassType InPassType)
 		: Previous(GExecutingPass), Commands(InCommands), Resources(InResources), Parameters(InParameters),

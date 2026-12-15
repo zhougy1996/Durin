@@ -1057,7 +1057,7 @@ namespace Durin
 				EXPECT_EQ(GCommandListExecutor.GetStats().SynchronousOperationCount, Before);
 				if (bCompute)
 				{
-					Commands.SwitchPipeline(ERHIPipeline::Compute);
+					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					Commands.SetComputePipelineState(*Compute);
 					Commands.TransitionTextures(std::array{FRHITextureTransition{Output,
 						{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite}});
@@ -1588,7 +1588,6 @@ namespace Durin
 						const auto Pass = Graph.AddPass("Dispatch" + std::to_string(Index),
 							ERDGPassType::Compute, Params, [Pipeline, SecondPipeline, Shader, SecondShader, Index](FRHICommandListImmediate& List,
 								const auto& P) {
-								List.SwitchPipeline(ERHIPipeline::Compute);
 								List.SetComputePipelineState(Index == 0 ? *Pipeline : *SecondPipeline);
 								const uint32 Increment = Index == 0 ? 0 : 1;
 								List.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Increment), &Increment);
@@ -1600,7 +1599,6 @@ namespace Durin
 										.SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::StorageImage}};
 								List.SetShaderParameters(Index == 0 ? Shader : SecondShader, Parameters);
 								List.Dispatch(4, 1, 1);
-								List.SwitchPipeline(ERHIPipeline::None);
 							});
 						Graph.SetPassAsyncComputeEligible(Pass);
 					};
@@ -1631,7 +1629,7 @@ namespace Durin
 					Commands.TransitionTextures(std::array{FRHITextureTransition{
 						OutputImage, WholeColor, ERHIAccess::Discard,
 						ERHIAccess::ComputeShaderReadWrite}});
-					Commands.SwitchPipeline(ERHIPipeline::Compute);
+					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					Commands.SetComputePipelineState(*Pipeline);
 					const uint32 NoIncrement = 0;
 					Commands.PushConstants(EShaderStageFlags::Compute, 0,
@@ -1654,7 +1652,7 @@ namespace Durin
 					Commands.TransitionTextures(std::array{FRHITextureTransition{
 						OutputImage, WholeColor, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::ComputeShaderReadWrite}});
-					Commands.SwitchPipeline(ERHIPipeline::Compute);
+					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					Commands.SetComputePipelineState(*SecondPipeline);
 					const uint32 Increment = 1;
 					Commands.PushConstants(EShaderStageFlags::Compute, 0,
@@ -1669,7 +1667,7 @@ namespace Durin
 					Commands.TransitionTextures(std::array{FRHITextureTransition{
 						OutputImage, WholeColor, ERHIAccess::ComputeShaderReadWrite,
 						ERHIAccess::ComputeShaderReadWrite}});
-					Commands.SwitchPipeline(ERHIPipeline::Compute);
+					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					Commands.SetComputePipelineState(*SecondPipeline);
 					Commands.PushConstants(EShaderStageFlags::Compute, 0,
 						sizeof(Increment), &Increment);
@@ -1843,7 +1841,7 @@ namespace Durin
 						ERHIAccess::ComputeShaderReadWrite},
 					FRHITextureTransition{Output, Whole, ERHIAccess::Discard,
 						ERHIAccess::ComputeShaderReadWrite}});
-				Commands.SwitchPipeline(ERHIPipeline::Compute);
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
 				std::array Parameters{
 					FRHIShaderParameterResource{.Resource = InputView.GetReference(),
@@ -2037,7 +2035,7 @@ namespace Durin
 						ERHIAccess::ComputeShaderRead},
 					FRHITextureTransition{Output, Whole, ERHIAccess::Discard,
 						ERHIAccess::ComputeShaderReadWrite}});
-				Commands.SwitchPipeline(ERHIPipeline::Compute);
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
 				std::array Parameters{
 					FRHIShaderParameterResource{.Resource = BaseView.GetReference(),

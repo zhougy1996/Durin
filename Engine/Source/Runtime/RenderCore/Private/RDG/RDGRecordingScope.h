@@ -4,6 +4,8 @@
 
 namespace Durin
 {
+	class FRHIComputeCommandList;
+
 	// Validates native access against the declarations of one executing pass.
 	class FRDGPassResources final
 	{
@@ -35,7 +37,7 @@ namespace Durin
 		auto GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIBufferView*;
 		auto GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHITextureView*;
 		auto DeclaresTextureView(const FRDGTextureView* View) const -> bool;
-		auto ApplyStaticUniformBuffers(FRHICommandListBase& Target) const -> void;
+		auto ApplyStaticUniformBuffers(FRHIComputeCommandList& Target) const -> void;
 		auto GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*;
 		auto GetDeclaredAttachment(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
 			ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) const -> FRDGAttachmentView;
@@ -76,7 +78,7 @@ namespace Durin
 		friend class FRDGTextureView;
 		friend auto RDGPrivate::GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*;
 		explicit FRDGRecordingScope(
-			FRHICommandListBase& InCommands, const FRDGPassResources& InResources,
+			FRHIComputeCommandList& InCommands, const FRDGPassResources& InResources,
 			const FRDGParameterStruct& InParameters, std::string_view InPassName,
 			ERDGPassType InPassType);
 

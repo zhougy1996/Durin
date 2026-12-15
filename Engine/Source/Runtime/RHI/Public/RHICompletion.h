@@ -32,6 +32,11 @@ namespace Durin
 		FRHIQueueId Compute;
 		bool bIndependentCompute = false;
 		bool bSplitBarriers = false;
+
+		auto HasIndependentComputeQueue() const -> bool
+		{
+			return bIndependentCompute && Compute != Graphics;
+		}
 	};
 
 	// Pending work is never implicitly submitted by an exact completion wait.

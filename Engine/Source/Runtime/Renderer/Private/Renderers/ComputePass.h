@@ -12,25 +12,23 @@
 namespace Durin::RendererPrivate
 {
 	template<typename ShaderType, typename BindPipeline>
-	void DispatchComputeShaderWithPipeline(FRHICommandListImmediate& Commands,
+	void DispatchComputeShaderWithPipeline(FRHIComputeCommandList& Commands,
 		const TShaderRef<ShaderType>& Shader, const typename ShaderType::FParameters& Parameters,
 		std::array<uint32, 3> GroupCount, BindPipeline&& Bind)
 	{
 		check(!Commands.IsInsideRenderPass());
-		Commands.SwitchPipeline(ERHIPipeline::Compute);
 		Bind(Commands);
 		SetShaderParameters(Commands, Shader, Parameters);
 		Commands.Dispatch(GroupCount[0], GroupCount[1], GroupCount[2]);
-		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 	}
 
 	template<typename ShaderType>
-	void DispatchComputeShader(FRHICommandListImmediate& Commands, const FComputePipelineStateInitializer& Pipeline,
+	void DispatchComputeShader(FRHIComputeCommandList& Commands, const FComputePipelineStateInitializer& Pipeline,
 		const TShaderRef<ShaderType>& Shader, const typename ShaderType::FParameters& Parameters,
 		std::array<uint32, 3> GroupCount, FName PipelineName = {})
 	{
 		DispatchComputeShaderWithPipeline(Commands, Shader, Parameters, GroupCount,
-			[&](FRHICommandListImmediate& Cmd) { SetComputePipelineState(Cmd, Pipeline, PipelineName); });
+			[&](FRHIComputeCommandList& Cmd) { SetComputePipelineState(Cmd, Pipeline, PipelineName); });
 	}
 
 	template<typename ShaderType>
@@ -73,7 +71,7 @@ namespace Durin::RendererPrivate
 			[Shader, Pipeline, GroupCount](FRHICommandListImmediate& Commands,
 				const typename ShaderType::FParameters& P) {
 				DispatchComputeShaderWithPipeline(Commands, Shader, P, GroupCount,
-					[&](FRHICommandListImmediate& Cmd) { Cmd.SetComputePipelineState(Pipeline); });
+					[&](FRHIComputeCommandList& Cmd) { Cmd.SetComputePipelineState(Pipeline); });
 			});
 	}
 }

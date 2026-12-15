@@ -251,7 +251,7 @@ namespace Durin
 		Context.Queues = GDynamicRHI ? &GDynamicRHI->RHIGetQueueCapabilities() : nullptr;
 		Context.bExplicitSubmissions = Context.Queues && !Context.Queues->Queues.empty();
 		Context.bAsync = State->Options.bEnableAsyncCompute && Context.bExplicitSubmissions
-			&& Context.Queues->bIndependentCompute && Context.Queues->Compute != Context.Queues->Graphics
+			&& Context.Queues->HasIndependentComputeQueue()
 			&& (Compiled->AllocationRequests.empty() || (Allocator && Allocator->SupportsAsyncCompute()));
 		if (Context.bExplicitSubmissions) State->Execution.GraphicsQueue = Context.PhysicalQueue(ERDGQueueAssignment::Graphics);
 		if (Context.bAsync) State->Execution.IndependentComputeQueue = Context.PhysicalQueue(ERDGQueueAssignment::AsyncCompute);
@@ -438,7 +438,7 @@ namespace Durin
 		auto ReleasePass = [&](uint32 Index) {
 			for (uint32 Id : Compiled->ExecutionPlan.PassResourceEvents[Index].Release) ReleaseResource(Context, Id);
 		};
-		auto RecordBarriers = [&](FRHICommandListBase& Commands, uint32 Index) {
+		auto RecordBarriers = [&](FRHIComputeCommandList& Commands, uint32 Index) {
 			const bool Epilogue = Index == Compiled->Passes.size();
 			const auto& Logical = Epilogue ? Compiled->FinalBarriers : Compiled->Passes[Index].Barriers;
 			const auto& Mask = Context.Lowered[Index];
@@ -454,7 +454,7 @@ namespace Durin
 			Emit(Logical.GetTextureTransitions(), Mask.Textures, Context.TextureScratch,
 				[&](auto& Entries) { Commands.TransitionTextures(Entries); });
 		};
-		auto RecordAliases = [&](FRHICommandListBase& Commands, uint32 Index) {
+		auto RecordAliases = [&](FRHIComputeCommandList& Commands, uint32 Index) {
 			auto Physical = [](const FRDGResourceBacking& Resource) -> FRHIResource* {
 				if (Resource.Texture) return Resource.Texture.GetReference();
 				return Resource.Buffer.GetReference();
@@ -490,12 +490,18 @@ namespace Durin
 			}
 			return true;
 		};
-		auto RecordOwnedPassCommands = [this](uint32 PassIndex) {
+		// The compiled schedule may fall back to graphics for this execution.
+		auto ComputePipeline = [this, bAsync = Context.bAsync](const FRDGCompiledPass& Pass) {
+			return bAsync && Compiled->ScheduledQueues[Pass.DeclarationIndex] == ERDGQueueAssignment::AsyncCompute
+				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
+		};
+		auto RecordOwnedPassCommands = [this, ComputePipeline](uint32 PassIndex) {
 			FRHICommandList PassCommands;
 			const auto& Pass = Compiled->Passes[PassIndex];
 			const auto& Body = Compiled->RuntimePasses[PassIndex].Declaration;
 			const FRDGPassResources Resources(*this, PassIndex);
 			const FRDGRecordingScope Scope(PassCommands, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
+			if (Pass.Type == ERDGPassType::Compute) PassCommands.SwitchPipeline(ComputePipeline(Pass));
 			if (Pass.bRaster) BeginRasterPass(PassCommands, PassIndex);
 			Body.Execute(PassCommands);
 			if (Pass.bRaster) PassCommands.EndRenderPass();
@@ -707,6 +713,7 @@ namespace Durin
 						continue;
 					}
 					require(Body.Mode == FRDGPass::EMode::Immediate);
+					if (Pass.Type == ERDGPassType::Compute) CommandList.SwitchPipeline(ComputePipeline(Pass));
 					if (Pass.bRasterBegin)
 					{
 						BeginRasterPass(CommandList, Index);
@@ -766,7 +773,7 @@ namespace Durin
 		}
 	}
 
-	auto FRDGPassResources::ApplyStaticUniformBuffers(FRHICommandListBase& Target) const -> void
+	auto FRDGPassResources::ApplyStaticUniformBuffers(FRHIComputeCommandList& Target) const -> void
 	{
 		const auto& Defaults = Graph.Compiled->RuntimePasses[PassIndex].Declaration.StaticUniformBuffers;
 		for (size_t Slot = 0; Slot < Defaults.size(); ++Slot)

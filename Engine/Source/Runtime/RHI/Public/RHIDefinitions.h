@@ -82,16 +82,21 @@ namespace Durin
 			&& uint64(Size[0]) * Size[1] * Size[2] <= 1024;
 	}
 
-	// Selects the graphics or compute command context used for recording.
+	// Graphics supports both draw and dispatch. AsyncCompute is compute-only.
 	enum class ERHIPipeline : uint8
 	{
 		Graphics = 1 << 0,
-		Compute = 1 << 1,
+		AsyncCompute = 1 << 1,
 
 		None = 0,
-		All = Graphics | Compute,
+		All = Graphics | AsyncCompute,
 		Num = 2
 	};
+
+	constexpr auto IsSingleRHIPipeline(ERHIPipeline Pipeline) -> bool
+	{
+		return Pipeline == ERHIPipeline::Graphics || Pipeline == ERHIPipeline::AsyncCompute;
+	}
 
 	// Normalizes PCI vendor identifiers used for backend capability workarounds.
 	enum class EGpuVendorId

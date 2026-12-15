@@ -143,7 +143,7 @@ namespace Durin::VulkanRHI
 						.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback
 							| (bCompute ? ETextureCreateFlags::Storage : ETextureCreateFlags::RenderTargetable)));
 				ASSERT_TRUE(Output);
-				Commands.SwitchPipeline(bCompute ? ERHIPipeline::Compute : ERHIPipeline::Graphics);
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				if (bCompute) Commands.TransitionTextures(std::array{FRHITextureTransition{Output,
 					{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite}});
 				const auto Bind = [&] {

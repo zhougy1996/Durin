@@ -15,7 +15,7 @@
 
 namespace Durin
 {
-	class FRHICommandListBase;
+	class FRHIComputeCommandList;
 	class FShaderType;
 	struct FShaderParameterSchema;
 	class FShader;
@@ -316,7 +316,7 @@ namespace Durin
 		-> std::shared_ptr<const FRHIShaderParameterBatch>;
 
 	RENDERCORE_API auto SetShaderParametersImpl(
-		FRHICommandListBase& RHICmdList,
+		FRHIComputeCommandList& RHICmdList,
 		FRHIShader* RHIShader,
 		const FShaderParametersMetadata& ParametersMetadata,
 		std::span<const FShaderParameterBinding> ParameterBindings,
@@ -703,7 +703,7 @@ namespace Durin
 
 	template<typename ShaderType>
 		requires (!CRDGParameters<typename ShaderType::FParameters>)
-	auto SetShaderParameters(FRHICommandListBase& RHICmdList, const TShaderRef<ShaderType>& Shader, const typename ShaderType::FParameters& Parameters) -> void
+	auto SetShaderParameters(FRHIComputeCommandList& RHICmdList, const TShaderRef<ShaderType>& Shader, const typename ShaderType::FParameters& Parameters) -> void
 	{
 		const ShaderType* ShaderContent = Shader.GetShader();
 		check(ShaderContent);

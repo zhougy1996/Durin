@@ -158,7 +158,7 @@ namespace Durin::VulkanRHI
 				Commands.TransitionBuffers(std::array{FRHIBufferTransition{Buffer, 256, 256, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite}});
 				Commands.TransitionTextures(std::array{FRHITextureTransition{Image, Whole, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite},
 					FRHITextureTransition{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
-				Commands.SwitchPipeline(ERHIPipeline::Compute);
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
                 const auto& Bindings = Code.CompiledShaders[0].Reflection.ResourceBindings;
                 const auto Bind = [&](std::string_view Name, FRHIResource* Resource) {

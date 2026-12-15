@@ -289,7 +289,7 @@ namespace Durin::VulkanRHI
 		FVulkanCommandListContext& InContext) -> void
 	{
 		check(CurrentPipelineState);
-		UniformBindings.PrepareForUse(InContext, ERHIPipeline::Compute);
+		UniformBindings.PrepareForUse(InContext, ERHIAccess::ComputeUniformRead);
 		const uint64 Generation = Device.GetGlobalDescriptorPool().GetGeneration();
 		if (DescriptorPoolGeneration != Generation)
 		{
@@ -543,7 +543,7 @@ namespace Durin::VulkanRHI
 	{
 		check(CurrentPipelineState);
 		check(CurrentDescriptorState);
-		CurrentDescriptorState->UniformBindings.PrepareForUse(InContext, ERHIPipeline::Graphics, bIndependent);
+		CurrentDescriptorState->UniformBindings.PrepareForUse(InContext, ERHIAccess::GraphicsUniformRead, bIndependent);
 		const uint64 Generation = bIndependent ? 0 : Device.GetGlobalDescriptorPool().GetGeneration();
 		if (DescriptorPoolGeneration != Generation)
 		{

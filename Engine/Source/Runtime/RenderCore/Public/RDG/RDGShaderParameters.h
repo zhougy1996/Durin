@@ -9,7 +9,7 @@
 namespace Durin
 {
 	RENDERCORE_API auto SetRDGShaderParametersImpl(
-		FRHICommandListBase& RHICmdList,
+		FRHIComputeCommandList& RHICmdList,
 		FRHIShader* RHIShader,
 		std::string_view ShaderName,
 		EShaderFrequency ShaderFrequency,
@@ -53,7 +53,7 @@ namespace Durin
 
 	template<typename ShaderType>
 		requires CRDGParameters<typename ShaderType::FParameters>
-	auto SetShaderParameters(FRHICommandListBase& Commands, const TShaderRef<ShaderType>& Shader,
+	auto SetShaderParameters(FRHIComputeCommandList& Commands, const TShaderRef<ShaderType>& Shader,
 		const typename ShaderType::FParameters& Parameters) -> void
 	{
 		const auto* Content = Shader.GetShader();
@@ -66,7 +66,7 @@ namespace Durin
 	// Bind graph resources from the executing pass and ordinary parameters from the draw payload.
 	template<typename ShaderType, CRDGParameters PassType>
 		requires (!CRDGParameters<typename ShaderType::FParameters>)
-	auto SetShaderParameters(FRHICommandListBase& Commands, const TShaderRef<ShaderType>& Shader,
+	auto SetShaderParameters(FRHIComputeCommandList& Commands, const TShaderRef<ShaderType>& Shader,
 		const PassType& Pass, const typename ShaderType::FParameters& DrawParameters) -> void
 	{
 		const auto* Content = Shader.GetShader();

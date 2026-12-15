@@ -23,6 +23,28 @@ namespace Durin
 {
 	namespace
 	{
+		template<class T>
+		concept CDrawContext = requires(T& Context, const FRHIDrawArguments& Args) { Context.RHIDraw(Args); };
+
+		static_assert(std::derived_from<IRHICommandContext, IRHIComputeContext>);
+		static_assert(requires(IRHIComputeContext& Context) { Context.RHIDispatch(1, 1, 1); });
+		static_assert(CDrawContext<IRHICommandContext> && !CDrawContext<IRHIComputeContext>);
+
+		template<class T>
+		concept CDispatchList = requires(T& List) { List.Dispatch(1, 1, 1); };
+
+		template<class T>
+		concept CDrawList = requires(T& List, const FRHIDrawArguments& Args) { List.Draw(Args); };
+
+		template<class T>
+		concept CRenderPassList = requires(T& List, const FRHIRenderPassInfo& Pass) { List.BeginRenderPass(Pass, FName{}); };
+
+		static_assert(std::derived_from<FRHIComputeCommandList, FRHICommandListBase>);
+		static_assert(std::derived_from<FRHICommandList, FRHIComputeCommandList>);
+		static_assert(!CDispatchList<FRHICommandListBase> && CDispatchList<FRHIComputeCommandList>);
+		static_assert(!CDrawList<FRHIComputeCommandList> && CDrawList<FRHICommandList>);
+		static_assert(!CRenderPassList<FRHIComputeCommandList> && CRenderPassList<FRHICommandList>);
+
 		auto MakeByteVector(std::initializer_list<uint8> Values) -> Durin::FByteBuffer
 		{
 			Durin::FByteBuffer Result;
@@ -1057,7 +1079,7 @@ namespace Durin
 	template<typename T>
 	constexpr bool ExposesParentRecording =
 		requires(T& List) { List.EnqueueLambda([] {}); } ||
-		requires(T& List) { List.SwitchPipeline(ERHIPipeline::Compute); } ||
+		requires(T& List) { List.SwitchPipeline(ERHIPipeline::AsyncCompute); } ||
 		requires(T& List) { List.EndRenderPass(); } ||
 		requires(T& List, FGraphicsPipelineStateRef PSO) { List.SetGraphicsPipelineState(PSO); } ||
 		requires(T& List) { List.SetShaderParameters(nullptr, {}); };
@@ -2635,7 +2657,7 @@ namespace Durin
 		auto Hit = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, Graphics, "different name");
 		EXPECT_TRUE(Hit);
 		if (Hit) EXPECT_EQ(Hit, Identity.lock());
-		Commands.SwitchPipeline(ERHIPipeline::Compute);
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		SetComputePipelineState(Commands, Compute, "cold dispatch");
 		Commands.Dispatch(1, 1, 1);
 		EXPECT_TRUE(Context.Operations.empty());
@@ -2679,7 +2701,7 @@ namespace Durin
 		auto Graphics = GDynamicRHI->RHICreateGraphicsPipelineState("startup graphics", {});
 		ASSERT_TRUE(Graphics);
 		Commands.SetGraphicsPipelineState(*Graphics);
-		Commands.SwitchPipeline(ERHIPipeline::Compute);
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		EXPECT_DEATH(PipelineStateCache::GetAndOrCreateComputePipelineState(Commands, {}, "unsupported"), "Required pipeline could not be acquired");
 		EXPECT_EQ(RHI.ComputeCreations, 0u);
 		auto Compute = GDynamicRHI->RHICreateComputePipelineState("startup compute", {});
@@ -2778,7 +2800,7 @@ namespace Durin
 					for (uint32 ListIndex = 0; ListIndex < ListCount; ++ListIndex)
 					{
 						FRHICommandList List;
-						List.SwitchPipeline(ERHIPipeline::Compute);
+						List.SwitchPipeline(ERHIPipeline::Graphics);
 						for (uint32 Index = 0; Index < 320 / ListCount; ++Index)
 						{
 							auto Shader = MakeRefCount<FTestShader>(EShaderFrequency::Compute, 1 + ListIndex * 320 + Index);
@@ -2849,7 +2871,7 @@ namespace Durin
 				PrefixReplayed.Trigger();
 			}, sizeof(int));
 			Owner.reset();
-			Commands.SwitchPipeline(ERHIPipeline::Compute);
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			auto Required = PipelineStateCache::GetAndOrCreateComputePipelineState(Commands, Initializer);
 			EXPECT_EQ(Cached->GetPriority(), EPSOPrecachePriority::Highest);
 			Commands.EnqueueLambda([&] {
@@ -3057,7 +3079,7 @@ namespace Durin
 		FRecordingCommandContext Context;
 		FRHICommandListExecutor Executor(Context);
 		auto& Commands = Executor.GetImmediateCommandList();
-		Commands.SwitchPipeline(ERHIPipeline::Compute);
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		SetComputePipelineState(Commands, Initializer);
 		Commands.Dispatch(1, 1, 1);
 		Ready.reset();
@@ -3587,6 +3609,81 @@ namespace Durin
 		EXPECT_EQ(PipelineState->GetRefCount(), 1u);
 	}
 
+	TEST(FRHICommandListTests, PipelineActivationRoutesDispatchAndRestoresGraphics)
+	{
+		class FQueueRHI final : public FIndirectTestRHI
+		{
+		public:
+			FRHIQueueCapabilities Queues;
+			auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override { return Queues; }
+		} RHI;
+		FScopedDynamicRHI Scope(RHI);
+		RHI.Queues.Compute = {1};
+		RHI.Queues.bIndependentCompute = true;
+		FRecordingCommandContext Graphics, Async;
+		Graphics.SecondaryQueue = &Async;
+		Graphics.bRetainGPUStorage = Async.bRetainGPUStorage = true;
+		FRHICommandListExecutor Executor(Graphics);
+		auto& Commands = Executor.GetImmediateCommandList();
+		auto Pipeline = MakeRefCount<FRHIComputePipelineState>();
+		auto Dispatch = [&](FRHIComputeCommandList& List) {
+			List.SetComputePipelineState(*Pipeline);
+			List.Dispatch(1, 1, 1);
+		};
+
+		EXPECT_EQ(Commands.SwitchPipeline(ERHIPipeline::Graphics), ERHIPipeline::None);
+		Dispatch(Commands);
+		EXPECT_EQ(Commands.SwitchPipeline(ERHIPipeline::AsyncCompute), ERHIPipeline::Graphics);
+		Dispatch(Commands);
+		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		Commands.Dispatch(2, 1, 1);
+		EXPECT_EQ(Commands.SwitchPipeline(ERHIPipeline::None), ERHIPipeline::AsyncCompute);
+		Commands.PollReadbacks();
+		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		ASSERT_EQ(Graphics.GPUStorage.size(), 2u);
+		EXPECT_EQ(Graphics.GPUStorage, Async.GPUStorage);
+		Commands.SwitchPipeline(ERHIPipeline::Graphics);
+		Commands.BeginGPUSubmission({.Queue = RHI.Queues.Compute});
+		EXPECT_EQ(Commands.GetPipeline(), ERHIPipeline::AsyncCompute);
+		EXPECT_DEATH(Commands.SwitchPipeline(ERHIPipeline::Graphics), "submission queue");
+		EXPECT_DEATH({
+			FRHICommandList WrongQueue;
+			WrongQueue.SwitchPipeline(ERHIPipeline::Graphics);
+			WrongQueue.SetViewport(1, 0, 0, 16, 16, 1);
+			WrongQueue.SwitchPipeline(ERHIPipeline::AsyncCompute);
+			WrongQueue.FinishRecording();
+			Commands.QueueCommandList(std::move(WrongQueue));
+			Commands.EndGPUSubmission();
+			Executor.Submit({}, ERHISubmitFlags::None);
+		}, "submission queue");
+		Dispatch(Commands);
+		Commands.EndGPUSubmission();
+		EXPECT_EQ(Commands.GetPipeline(), ERHIPipeline::Graphics);
+		Commands.SetViewport(3, 0, 0, 16, 16, 1);
+		Executor.Submit({}, ERHISubmitFlags::None);
+		EXPECT_EQ(Graphics.Operations, (std::vector<std::string>{"ComputePipelineState", "Dispatch", "Viewport3"}));
+		EXPECT_EQ(Async.Operations, (std::vector<std::string>{"ComputePipelineState", "Dispatch", "Dispatch",
+			"BeginSubmission", "ComputePipelineState", "Dispatch", "EndSubmission"}));
+		EXPECT_FALSE(Async.bStorageAttached);
+	}
+
+	TEST(FRHICommandListTests, AsyncComputeOnSharedQueueKeepsComputeOnlyCapabilities)
+	{
+		FIndirectTestRHI RHI;
+		FScopedDynamicRHI Scope(RHI);
+		FRecordingCommandContext Context;
+		FRHICommandListExecutor Executor(Context);
+		auto& Commands = Executor.GetImmediateCommandList();
+		Commands.SwitchPipeline(ERHIPipeline::AsyncCompute);
+		auto Pipeline = MakeRefCount<FRHIComputePipelineState>();
+		Commands.SetComputePipelineState(*Pipeline);
+		Commands.Dispatch(1, 1, 1);
+		EXPECT_EQ(Commands.SwitchPipeline(ERHIPipeline::None), ERHIPipeline::AsyncCompute);
+		EXPECT_EQ(Commands.GetPipeline(), ERHIPipeline::None);
+		Executor.Submit({}, ERHISubmitFlags::None);
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"ComputePipelineState", "Dispatch"}));
+	}
+
 	TEST(FRHICommandListTests, ComputePayloadsReplayInOrderAndRetainOwners)
 	{
 		FRecordingCommandContext Context;
@@ -3605,7 +3702,7 @@ namespace Durin
 			.Resource = Buffer.GetReference(), .SetIndex = 0, .BindingIndex = 0,
 			.Type = ERHIBindingType::StorageBuffer, .Size = 64}};
 
-		Immediate.SwitchPipeline(ERHIPipeline::Compute);
+		Immediate.SwitchPipeline(ERHIPipeline::Graphics);
 		Immediate.SetComputePipelineState(*Pipeline);
 		Immediate.SetShaderParameters(Shader.GetReference(), Parameters);
 		Immediate.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Push), Push.data());
@@ -3682,12 +3779,19 @@ namespace Durin
 			MakeRefCount<FRHIComputePipelineState>();
 		EXPECT_DEATH(FRHICommandList().SetComputePipelineState(*Pipeline), "");
 		FRHICommandList Compute;
-		Compute.SwitchPipeline(ERHIPipeline::Compute);
+		Compute.SwitchPipeline(ERHIPipeline::AsyncCompute);
 		EXPECT_DEATH(Compute.Draw({.VertexCount = 1}), "");
 		EXPECT_DEATH(Compute.Dispatch(0, 1, 1), "");
 		FRHICommandList Graphics;
 		Graphics.SwitchPipeline(ERHIPipeline::Graphics);
-		EXPECT_DEATH(Graphics.SetComputePipelineState(*Pipeline), "");
+		Graphics.SetComputePipelineState(*Pipeline);
+		Graphics.Dispatch(1, 1, 1);
+		Graphics.BeginRenderPass({}, "ComputePlacement");
+		EXPECT_DEATH(Graphics.Dispatch(1, 1, 1), "inside a render pass");
+		EXPECT_DEATH(Graphics.SetComputePipelineState(*Pipeline), "inside a render pass");
+		Graphics.EndRenderPass();
+		EXPECT_DEATH(Graphics.SwitchPipeline(ERHIPipeline::All), "Only one pipeline");
+		EXPECT_DEATH(Compute.BeginRenderPass({}, "Async"), "graphics pipeline");
 #endif
 	}
 
@@ -4031,7 +4135,7 @@ namespace Durin
 		auto& Parent = Executor.GetImmediateCommandList();
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
 		FRHICommandList Compute;
-		Compute.SwitchPipeline(ERHIPipeline::Compute);
+		Compute.SwitchPipeline(ERHIPipeline::AsyncCompute);
 		Compute.FinishRecording();
 		Parent.QueueCommandList(std::move(Compute));
 		EXPECT_EQ(Parent.GetNumRecordedCommands(), 0u);
@@ -5597,7 +5701,7 @@ namespace Durin
 		EXPECT_DEATH(Commands.DrawIndexedIndirect(&Arguments, 0), "active pipeline state");
 		EXPECT_DEATH(Commands.DrawIndirect(&Arguments, 0), "active pipeline state");
 		Commands.EndRenderPass();
-		Commands.SwitchPipeline(ERHIPipeline::Compute);
+		Commands.SwitchPipeline(ERHIPipeline::AsyncCompute);
 		EXPECT_DEATH(Commands.DrawIndirect(&Arguments, 0), "pipeline domain");
 		EXPECT_DEATH(Commands.DispatchIndirect(&Arguments, 0), "active pipeline state");
 
@@ -5626,7 +5730,6 @@ namespace Durin
 		Commands.DrawIndirect(Arguments, 4);
 		Commands.DrawIndexedIndirect(Arguments, 24);
 		Commands.EndRenderPass();
-		Commands.SwitchPipeline(ERHIPipeline::Compute);
 		Commands.SetComputePipelineState(*ComputePipeline);
 		Commands.DispatchIndirect(Arguments, 8);
 		EXPECT_GT(Arguments->GetRefCount(), 1u);
