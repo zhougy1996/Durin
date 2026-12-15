@@ -4059,7 +4059,7 @@ namespace Durin
 					const auto Offset = ObservedBufferCopyRegions.at(0).DestinationOffset;
 					if (!Offset)
 					{
-						EXPECT_TRUE(Owner.SecondFinished.WaitFor(5));
+						if (Owner.bExpectOverlap) EXPECT_TRUE(Owner.SecondFinished.WaitFor(5));
 						if (Owner.bFailFirst) throw std::runtime_error("failed primary");
 					}
 					else Owner.SecondFinished.Trigger();
@@ -4067,6 +4067,7 @@ namespace Durin
 				}
 			};
 			FThreadEvent SecondFinished;
+			bool bExpectOverlap = false;
 			bool bFailFirst = false;
 			bool bSupported = true;
 			auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool override
@@ -4088,12 +4089,21 @@ namespace Durin
 			"Source", 64, 4, EBufferUsageFlags::SourceCopy));
 		FBufferRHIRef Destination = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"Destination", 64, 4, EBufferUsageFlags::DestinationCopy));
-		enum class EPath { Parallel, Unsupported, Fail };
-		for (auto Path : {EPath::Parallel, EPath::Unsupported, EPath::Fail})
+		struct FCase { int32 Budget; bool bSupported = true; bool bFail = false; };
+		for (const auto& Case : {FCase{-1}, FCase{1}, FCase{2}, FCase{0}, FCase{DefaultMaxCommandsPerTranslate},
+			FCase{-1, false}, FCase{-1, true, true}, FCase{2, true, true}})
 		{
+			SCOPED_TRACE(Case.Budget);
 			FOwner Owner;
-			Owner.bSupported = Path != EPath::Unsupported;
-			Owner.bFailFirst = Path == EPath::Fail;
+			Owner.bExpectOverlap = Case.Budget == -1 || Case.Budget == 1;
+			FScopedTranslateBudget Budget(Case.Budget);
+			std::thread::id Threads[2];
+			Budget.Probe.OnPrimary = [&](size_t Index) {
+				ASSERT_LT(Index, 2u);
+				Threads[Index] = std::this_thread::get_id();
+			};
+			Owner.bSupported = Case.bSupported;
+			Owner.bFailFirst = Case.bFail;
 			FRecordingCommandContext Compute;
 			Owner.SecondaryQueue = &Compute;
 			FRHICommandListExecutor Executor(Owner);
@@ -4102,6 +4112,7 @@ namespace Durin
 				FRHICommandList List;
 				List.CopyBuffer(Source, Destination, std::array{FRHIBufferCopyRegion{0, Offset, 16}});
 				List.FinishRecording();
+				EXPECT_EQ(List.GetNumRecordedCommands(), 1u);
 				return List;
 			};
 			const auto Signal = Parent.BeginGPUSubmission({});
@@ -4119,10 +4130,16 @@ namespace Durin
 				EXPECT_THROW(Executor.Submit({}, ERHISubmitFlags::SubmitToGPU), std::runtime_error);
 				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"BeginSubmission", "EndSubmission"}));
 				EXPECT_TRUE(Compute.Operations.empty());
+				if (!Owner.bExpectOverlap) EXPECT_EQ(Threads[1], std::thread::id{});
 			}
 			else
 			{
 				Executor.Submit({}, ERHISubmitFlags::SubmitToGPU);
+				if (Owner.bSupported && !Owner.bExpectOverlap)
+				{
+					EXPECT_NE(Threads[0], std::thread::id{});
+					EXPECT_EQ(Threads[0], Threads[1]);
+				}
 				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{
 					"BeginSubmission", "EndSubmission",
 					Owner.bSupported ? "0" : "CopyBuffer", Owner.bSupported ? "16" : "CopyBuffer", "Serial", "SubmitToGPU"}));

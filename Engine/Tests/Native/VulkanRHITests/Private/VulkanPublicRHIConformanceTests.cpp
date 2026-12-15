@@ -407,7 +407,7 @@ namespace Durin::VulkanRHI
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					FThreadEvent Entered[2];
 					std::thread::id Threads[2];
-					FRHIRenderPassTranslationProbe PrimaryProbe;
+					FRHIRenderPassTranslationProbe PrimaryProbe{.MaxCommandsPerTranslate = -1};
 					PrimaryProbe.OnPrimary = [&](size_t Index) {
 						ASSERT_LT(Index, 2u);
 						Threads[Index] = std::this_thread::get_id();

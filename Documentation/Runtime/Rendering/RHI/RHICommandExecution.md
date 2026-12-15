@@ -235,21 +235,27 @@ Ordinary lists and render-pass children use `FTranslationExecutor`. It splits
 input at unresolved publication gates and processes the resulting ranges in
 order. A nested pass waits on the RHI local queue only, so a ready child may
 start before a later recorder finishes without admitting a later submission.
-Serial children replay on the parent. Independent children share a context
-until the next list would exceed the command budget. Zero combines all
-children and a negative budget starts one chain per child. Chain tasks run
-in order and finalize into slots assigned at dispatch. The parent joins all
+Serial children replay on the parent. Independent children in one job share
+a context. Both children and independent primaries start a new job when
+the next list would exceed the 256-command budget. An oversized list stays
+intact. Zero combines compatible lists and a negative budget splits every list.
+
+Each job has an ordered task pipe. A worker drains ready replay and finalize
+operations together. Before waiting on a child recording gate, the owner
+dispatches the ready prefix. Later work can append to a running pipe or
+resume after its last task if the worker has drained it. The parent joins all
 chains before consuming slots in input order. Dispatch or translation failure
 joins outstanding tasks and closes the pass without executing any results.
 
 A ready finite list can dispatch on its own when the scheduler has at least
-two workers and the backend accepts it. Adjacent independent lists can run
-concurrently, up to one list per available worker. Cached graphics pipeline
+two workers and the backend accepts it. A wave runs up to one job per
+available worker. Primaries in a job retain individual native contexts and
+result slots. Recording gates and serial work bound primary jobs. Cached graphics pipeline
 bindings retain the compilation request and resolve the native object during
 replay. Publication and required validation still precede use.
 
 Threaded dispatch gates the following serial range or final submit on the
-close tasks of the preceding translation wave. The RHI thread can service
+pipe completions of the preceding translation wave. The RHI thread can service
 independent named work during this gap. The continuation enqueues results
 in order and retires the corresponding CPU storage before immediate replay.
 It shares the original admission, resource leases and completion serial.
@@ -272,7 +278,7 @@ prove overlapping replay.
 
 The owner seals earlier queue work and reserves sync points, command pools,
 render passes, framebuffers and uniform ranges before launching workers.
-Each worker records one primary with its own bindings, descriptor pools and
+Each primary has its own bindings, descriptor pools and
 resource lease. Full compatible private descriptor pools grow from 32 to 64
 and then 128 sets. Successful results retain native descriptor pools
 through GPU completion. All chains join before ordered enqueue or following serial

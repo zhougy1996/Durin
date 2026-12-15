@@ -1411,8 +1411,11 @@ namespace Durin
 		{
 		public:
 			explicit FTranslationExecutor(FRHICommandReplayContext& InParent,
-				FRHIParallelRenderPassState* InPass = nullptr, int32 InBudget = DefaultMaxCommandsPerTranslate)
-				: Parent(InParent), Pass(InPass), Budget(InBudget) {}
+				FRHIParallelRenderPassState* InPass = nullptr)
+				: Parent(InParent), Pass(InPass)
+			{
+				if (const auto* Probe = GTranslationProbe.load()) Budget = Probe->MaxCommandsPerTranslate;
+			}
 
 			// A pending publication gates its own list and the following ready range.
 			// Emit the final range even for submissions containing only ordered events.
@@ -1453,6 +1456,13 @@ namespace Durin
 				if (!Pass) return;
 				Chains.reserve(Count);
 				Results.resize(Count);
+				// At most one replay and one finalize per child, stable through the join.
+				Work = std::make_unique<FWork[]>(2 * Count);
+			}
+
+			auto DispatchReadyChildren() -> void
+			{
+				if (!Jobs.empty()) Jobs.back().Pipe.Dispatch();
 			}
 
 			auto ProcessCommandList(FRHICommandStorage& Storage, bool bFinite = false,
@@ -1461,15 +1471,16 @@ namespace Durin
 				if (Pass)
 				{
 					const size_t Count = Storage.GetCommandCount();
-					if (Chains.empty() || ShouldSplit(Chains.back().Commands, Count))
+					if (StartsJob(Count))
 					{
-						if (!Chains.empty()) Chains.back().Close();
+						if (!Chains.empty()) CloseChildren();
 						Chains.emplace_back(*Pass, Results[Chains.size()]);
+						Jobs.emplace_back();
 					}
 					GDynamicRHI->RHIPrepareParallelUniforms(Storage.LogicalUniforms);
-					auto& Chain = Chains.back();
-					Chain.Commands = CheckedAddPayloadBytes(Chain.Commands, Count);
-					Chain.Translate(Storage, {});
+					auto& Job = Jobs.back();
+					Job.Commands = CheckedAddPayloadBytes(Job.Commands, Count);
+					Job.Pipe.Append(Work[Used++], Chains.back(), &Storage, false);
 					return false;
 				}
 
@@ -1495,33 +1506,45 @@ namespace Durin
 				const auto Workers = GetTaskSchedulerWorkerCount();
 				const auto* Probe = GTranslationProbe.load();
 				if (Workers < 2 || (Probe && Probe->bForceSerial)) return 0;
-				const auto Limit = std::min<size_t>(Available, Workers);
+
 				auto& Owner = Parent.GetOperationContext("ParallelPrimary");
 				size_t Count = 0;
-				while (Count < Limit)
+				while (Count < Available)
 				{
 					auto* Storage = Get(Count);
 					if (!Storage || !Owner.RHICanTranslatePrimary(Storage->PrimaryPass)) break;
-					++Count;
+					const auto Next = Storage->GetCommandCount();
+					if (StartsJob(Next))
+					{
+						if (Jobs.size() == Workers) break;
+						Jobs.emplace_back();
+					}
+					auto& Job = Jobs.back();
+					Job.Commands = CheckedAddPayloadBytes(Job.Commands, Next);
+					Job.End = ++Count;
 				}
 				if (!Count) return 0;
 
 				// Reserve queue points and resolve shared caches in input order. No
 				// owner mutation is allowed between the first launch and the join.
 				Chains.reserve(Count);
-				for (size_t Index = 0; Index < Count; ++Index)
+				Work = std::make_unique<FWork[]>(Count);
+				size_t Index = 0;
+				for (auto& Job : Jobs)
 				{
-					auto& Storage = *Get(Index);
-					if (!Storage.LogicalUniforms.empty()) GDynamicRHI->RHIPrepareParallelUniforms(Storage.LogicalUniforms);
-					Chains.emplace_back(Owner.RHIAcquireIndependentPrimary(Storage.PrimaryPass), Index);
+					// A job shares a worker and completion, but Vulkan reserves a
+					// distinct native context and ordered result slot for each pass.
+					for (; Index < Job.End; ++Index)
+					{
+						auto& Storage = *Get(Index);
+						if (!Storage.LogicalUniforms.empty()) GDynamicRHI->RHIPrepareParallelUniforms(Storage.LogicalUniforms);
+						auto& Chain = Chains.emplace_back(Owner.RHIAcquireIndependentPrimary(Storage.PrimaryPass), Index);
+						Job.Pipe.Append(Work[Index], Chain, &Storage, true);
+					}
 				}
 				try
 				{
-					for (size_t Index = 0; Index < Count; ++Index)
-					{
-						Chains[Index].Translate(*Get(Index), {});
-						Chains[Index].Close();
-					}
+					for (auto& Job : Jobs) Job.Pipe.Dispatch();
 				}
 				catch (...) { Join(); throw; }
 				return Count;
@@ -1529,7 +1552,8 @@ namespace Durin
 
 			auto AddClosePrerequisites(Tasks::FTaskEvent& Completion) const -> void
 			{
-				for (const auto& Chain : Chains) Completion.AddPrerequisites(Chain.Tail);
+				for (const auto& Job : Jobs)
+					if (Job.Pipe.Tail.IsValid()) Completion.AddPrerequisites(Job.Pipe.Tail);
 			}
 
 			auto FinishPrimaries() -> size_t
@@ -1540,13 +1564,14 @@ namespace Durin
 				auto& Owner = Parent.GetOperationContext("EnqueuePrimary");
 				for (auto& Chain : Chains)
 					if (Chain.PrimaryResult) Owner.RHIEnqueuePrimaryTranslation(std::move(Chain.PrimaryResult));
+				Jobs.clear();
 				Chains.clear();
 				return Count;
 			}
 
 			auto Finish() -> std::span<std::unique_ptr<IRHIPlatformRenderPassChild>>
 			{
-				if (!Chains.empty()) Chains.back().Close();
+				if (!Chains.empty()) CloseChildren();
 				JoinAndCheck();
 				return std::span(Results).first(Chains.size());
 			}
@@ -1560,11 +1585,86 @@ namespace Durin
 
 			auto Join() const -> void
 			{
-				for (const auto& Chain : Chains)
-					if (Chain.Tail.IsValid()) require(Chain.Tail.Wait());
+				for (const auto& Job : Jobs)
+					if (Job.Pipe.Tail.IsValid()) require(Job.Pipe.Tail.Wait());
 			}
 
 		private:
+			struct FTranslateState;
+			struct FWork
+			{
+				FTranslateState* State;
+				FRHICommandStorage* Storage;
+				bool bFinalize;
+				std::atomic<FWork*> Next = nullptr;
+			};
+
+			// One dispatcher owns the pending range. A worker can consume a newly
+			// published range without a scheduler round trip, even across recording gates.
+			struct FTaskPipe
+			{
+				FWork* First = nullptr;
+				FWork* Last = nullptr;
+				FWork* Published = nullptr;
+				Tasks::FTask Tail;
+
+				auto Append(FWork& Item, FTranslateState& State, FRHICommandStorage* Storage, bool bFinalize) -> void
+				{
+					Item.State = &State;
+					Item.Storage = Storage;
+					Item.bFinalize = bFinalize;
+					if (First) Last->Next.store(&Item, std::memory_order_relaxed);
+					else First = &Item;
+					Last = &Item;
+				}
+
+				auto Dispatch() -> void
+				{
+					if (!First) return;
+					auto* Start = std::exchange(First, nullptr);
+					auto* Previous = std::exchange(Published, Last);
+					FWork* Empty = nullptr;
+					if (Previous && Previous->Next.compare_exchange_strong(Empty, Start)) return;
+
+					Tail = Tasks::Launch("RHI.TranslateJob", [Start] {
+						TGuardValue Executing(GExecutingRHICommands, true);
+						for (auto* Item = Start; Item;)
+						{
+							auto& State = *Item->State;
+							try
+							{
+								if (Item->Storage) State.Translate(*Item->Storage, {});
+								if (Item->bFinalize) State.Close();
+							}
+							catch (...)
+							{
+								// Leave the tail unsealed so later appends cannot restart
+								// a failed job. The owner observes the error after joining.
+								State.Failure = std::current_exception();
+								return;
+							}
+							// Self marks a drained tail. A later append then starts a new
+							// task ordered after this one. Nodes live until the owner joins.
+							Item = Item->Next.exchange(Item);
+						}
+					}, Tasks::Prerequisites(Tail));
+				}
+			};
+
+			struct FTranslateJob
+			{
+				FTaskPipe Pipe;
+				size_t Commands = 0;
+				size_t End = 0;
+			};
+
+			auto CloseChildren() -> void
+			{
+				auto& Pipe = Jobs.back().Pipe;
+				Pipe.Append(Work[Used++], Chains.back(), nullptr, true);
+				Pipe.Dispatch();
+			}
+
 			struct FTranslateState
 			{
 				explicit FTranslateState(IRHICommandContext& InOwner)
@@ -1582,8 +1682,6 @@ namespace Durin
 				std::unique_ptr<IRHICommandContext> Context;
 				IRHICommandContext* Owner = nullptr;
 				std::exception_ptr Failure;
-				Tasks::FTask Tail;
-				size_t Commands = 0;
 
 				size_t PrimaryIndex = 0;
 				std::unique_ptr<IRHIPlatformCommandBatch> PrimaryResult;
@@ -1591,55 +1689,44 @@ namespace Durin
 
 				auto Translate(FRHICommandStorage& Storage, const std::shared_ptr<FRHIReplayResources>& Resources) -> void
 				{
-					Enqueue("RHI.TranslateCommandList", [this, &Storage, Resources] {
-						FRHICommandReplayContext Replay(Context.get());
-						if (ChildResult) Replay.SwitchPipeline(ERHIPipeline::Graphics);
-						FReplayStorageScope Lease{&Replay};
-						Replay.SetStorageOwner(Owner ? Resources : std::make_shared<FRHIReplayResources>());
-						if (!Owner && !ChildResult)
-							if (const auto* Probe = GTranslationProbe.load(); Probe && Probe->OnPrimary)
-								Probe->OnPrimary(PrimaryIndex);
-						Storage.Replay(Replay);
-					});
+					FRHICommandReplayContext Replay(Context.get());
+					if (ChildResult) Replay.SwitchPipeline(ERHIPipeline::Graphics);
+					FReplayStorageScope Lease{&Replay};
+					Replay.SetStorageOwner(Owner ? Resources : std::make_shared<FRHIReplayResources>());
+					if (!Owner && !ChildResult)
+						if (const auto* Probe = GTranslationProbe.load(); Probe && Probe->OnPrimary)
+							Probe->OnPrimary(PrimaryIndex);
+					Storage.Replay(Replay);
 				}
 
 				auto Close() -> void
 				{
-					Enqueue("RHI.CloseTranslateChain", [this] {
-						if (ChildResult)
-						{
-							*ChildResult = GDynamicRHI->RHIFinalizeRenderPassChild(Context);
-							require(*ChildResult);
-						}
-						else
-						{
-							PrimaryResult = Context->RHIFinalizePrimaryTranslation();
-							if (Owner && PrimaryResult) Owner->RHIEnqueuePrimaryTranslation(std::move(PrimaryResult));
-						}
-					});
-				}
-
-				template<typename Function>
-				auto Enqueue(const char* Name, Function Work) -> void
-				{
-					if (Owner) return Work();
-					Tail = Tasks::Launch(Name, [this, Work = std::move(Work)] {
-						if (Failure) return;
-						TGuardValue Executing(GExecutingRHICommands, true);
-						try { Work(); }
-						catch (...) { Failure = std::current_exception(); }
-					}, Tasks::Prerequisites(Tail));
+					if (ChildResult)
+					{
+						*ChildResult = GDynamicRHI->RHIFinalizeRenderPassChild(Context);
+						require(*ChildResult);
+					}
+					else
+					{
+						PrimaryResult = Context->RHIFinalizePrimaryTranslation();
+						if (Owner && PrimaryResult) Owner->RHIEnqueuePrimaryTranslation(std::move(PrimaryResult));
+					}
 				}
 			};
 
-			auto ShouldSplit(size_t Current, size_t Next) const -> bool
+			auto StartsJob(size_t Next) const -> bool
 			{
+				if (Jobs.empty()) return true;
+				const size_t Current = Jobs.back().Commands;
 				return Budget < 0 || (Budget > 0 && (Current > size_t(Budget) || Next > size_t(Budget) - Current));
 			}
 
 			FRHICommandReplayContext& Parent;
 			FRHIParallelRenderPassState* Pass;
-			int32 Budget;
+			int32 Budget = DefaultMaxCommandsPerTranslate;
+			std::unique_ptr<FWork[]> Work;
+			size_t Used = 0;
+			std::vector<FTranslateJob> Jobs;
 			std::vector<FTranslateState> Chains;
 			std::vector<std::unique_ptr<IRHIPlatformRenderPassChild>> Results;
 		};
@@ -2172,13 +2259,14 @@ namespace Durin
 			}
 			auto Native = Eligible ? Parent.RHIBeginParallelRenderPass(Info->Info, Info->Name) : nullptr;
 			if (!Native) Parent.RHIBeginRenderPass(Info->Info, Info->Name);
-			FTranslationExecutor Executor(Replay, Native.get(), Probe ? Probe->MaxCommandsPerTranslate : DefaultMaxCommandsPerTranslate);
+			FTranslationExecutor Executor(Replay, Native.get());
 			std::span<std::unique_ptr<IRHIPlatformRenderPassChild>> Results;
 			try
 			{
 				Executor.ReserveChains(Children.size());
 				Executor.DispatchRanges(Children.size(), [&](size_t Index) { return Children[Index]->DispatchEvent; },
 					[&](const Tasks::FTask& Gate, size_t Begin, size_t End) {
+						Executor.DispatchReadyChildren();
 						Executor.AwaitDispatch(Gate);
 						for (size_t Index = Begin; Index < End; ++Index)
 						{
