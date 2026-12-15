@@ -864,7 +864,7 @@ TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents
 	EXPECT_EQ(LoadedParent->GetCameraComponent()->GetAspectRatioMode(), Durin::ECameraAspectRatioMode::Custom);
 	EXPECT_NEAR(LoadedParent->GetCameraComponent()->GetCustomAspectRatio(), 2.39f, 1.e-6f);
 
-	World->InitializeSubsystems();
+	World->InitWorld();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	EXPECT_EQ(World->GetActors().size(), 2u);
 	EXPECT_EQ(Loaded->GetWorld(), World);

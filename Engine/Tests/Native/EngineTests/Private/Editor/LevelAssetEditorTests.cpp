@@ -334,8 +334,7 @@ namespace
 			ASSERT_TRUE(Actor->SetActorLabel("On disk"));
 			ASSERT_TRUE(SavePackage(Level->GetPackage()));
 
-			World->SetWorldType(EWorldType::Editor);
-			World->InitializeSubsystems(Host.Get());
+			World->InitWorld({.Type = EWorldType::Editor, .Host = Host.Get()});
 			ASSERT_TRUE(World->ActivatePersistentLevel());
 			ASSERT_TRUE(Component->IsRegistered());
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
@@ -1693,8 +1692,7 @@ namespace
 			Hosts.emplace_back(Host);
 			ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
 			auto* World = NewObject<DWorld>(Host, "LevelEditorWorld");
-			World->SetWorldType(EWorldType::Editor);
-			ASSERT_NO_THROW(World->InitializeSubsystems());
+			ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 			ASSERT_TRUE(World->ActivatePersistentLevel());
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 			auto* AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();

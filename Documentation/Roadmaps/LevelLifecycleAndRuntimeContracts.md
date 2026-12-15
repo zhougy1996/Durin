@@ -12,7 +12,9 @@ Completed:
 [R0](../Plans/WorldExitAndDeferredCleanup.md) completed with explicit
 cleanup and gameplay rollback. [R1](../Plans/PIEStopRequests.md) completed with queued stops
 and editor-owned teardown.
-R2 is ready for independent planning.
+[R2](../Plans/WorldInitializationAndHostOwnership.md) completed with a single
+World initialization entry point and host binding before service callbacks.
+R3 and R4 are ready for independent planning.
 This follows
 [Level System UE Alignment](LevelSystemUEAlignment.md). The earlier
 conditional package instancing and nested placement gates still apply.
@@ -38,7 +40,7 @@ pass. Each plan records its regression cases and updates its owning contracts.
   boundary. Remove startup and apply-specific stop paths and GC readiness
   checks from business logic. Verify startup, Tick, streaming, apply, window
   close and shutdown restore or retire exactly once.
-- [ ] R2: **World Initialization and Host Ownership**. Requires R0. Centralize
+- [x] R2: **World Initialization and Host Ownership**. Requires R0. Centralize
   context binding and World initialization. Reject foreign and retired Worlds.
   Cover Game, PIE, editor, preview and unpublished initialization failure.
 - [ ] R3: **Gameplay Bootstrap and Travel Intent**. Requires R2. Give play

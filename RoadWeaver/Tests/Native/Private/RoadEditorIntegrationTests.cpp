@@ -205,8 +205,7 @@ namespace
 		ASSERT_NE(World, nullptr) << (LoadError ? LoadError->ToString() : "");
 		TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>());
 		ASSERT_TRUE(Editor->ActivateEditor());
-		World->SetWorldType(EWorldType::Editor);
-		World->InitializeSubsystems(Editor.Get());
+		World->InitWorld({.Type = EWorldType::Editor, .Host = Editor.Get()});
 		auto* Level = World->GetPersistentLevel();
 		ASSERT_TRUE(World->ActivatePersistentLevel());
 		FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
@@ -268,8 +267,7 @@ namespace
 		ASSERT_TRUE(World);
 		TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>());
 		ASSERT_TRUE(Editor->ActivateEditor());
-		World->SetWorldType(EWorldType::Editor);
-		World->InitializeSubsystems(Editor.Get());
+		World->InitWorld({.Type = EWorldType::Editor, .Host = Editor.Get()});
 		auto* Level = World->GetPersistentLevel();
 		ASSERT_TRUE(World->ActivatePersistentLevel());
 		FEditorEngineTestAccess::SetEditorWorld(*Editor, World);

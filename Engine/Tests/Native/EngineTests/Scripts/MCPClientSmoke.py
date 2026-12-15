@@ -10,6 +10,7 @@ from importlib import metadata
 import os
 import json
 from pathlib import Path
+import site
 import socket
 import subprocess
 import sys
@@ -35,7 +36,8 @@ def load_sdk():
             f"SDK acceptance requires mcp=={SDK_VERSION} in {sdk_site}. "
             f"Install with: {python} -m pip install --upgrade --target Build/MCP/site 'mcp=={SDK_VERSION}'"
         )
-    sys.path.insert(0, str(sdk_site))
+    # Process pywin32.pth in the isolated Windows SDK installation.
+    site.addsitedir(str(sdk_site))
     try:
         import httpx2
         from mcp.client import Client
@@ -117,7 +119,8 @@ async def exercise(port: int, control: Path, process: subprocess.Popen) -> None:
             print("Official SDK protocol negotiation and discovery passed", flush=True)
             for name, arguments, expected in [
                 ("status", {}, "stopped"), ("play", {}, "playing"),
-                ("pause", {"paused": True}, "paused"), ("stop", {}, "stopped"),
+                ("pause", {"paused": True}, "paused"), ("stop", {}, "paused"),
+                ("status", {}, "stopped"),
             ]:
                 result = await client.call_tool(f"editor.pie.{name}", arguments)
                 assert not result.is_error, result

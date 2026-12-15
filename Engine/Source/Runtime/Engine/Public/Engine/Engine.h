@@ -101,7 +101,7 @@ namespace Durin
 		ENGINE_API virtual auto SetMainSceneViewport(std::shared_ptr<FSceneViewport> InSceneViewport) -> void;
 		ENGINE_API auto RegisterAuxiliarySceneViewport(const std::shared_ptr<FSceneViewport>& InSceneViewport) -> void;
 		ENGINE_API auto UnregisterAuxiliarySceneViewport(const FSceneViewport* InSceneViewport) -> void;
-		ENGINE_API virtual auto SetWorld(DWorld* InWorld) -> void;
+		ENGINE_API auto SetWorld(DWorld* InWorld) -> bool;
 		ENGINE_API auto CancelPendingMapChange() -> void;
 		// Runtime-only map change; the owner frame prepares and commits it automatically.
 		// A second pending change or closed host admission is rejected.
@@ -156,23 +156,11 @@ namespace Durin
 		friend class FMapChangeHandler;
 		auto ReleaseSceneWorld() -> void;
 		ENGINE_API auto TickMapChange() -> void;
-		// Tracks unpublished Worlds so host retirement can close their admission during boot.
-		class FWorldInitializationScope
-		{
-		public:
-			ENGINE_API FWorldInitializationScope(DEngine& InHost, DWorld& InWorld);
-			ENGINE_API ~FWorldInitializationScope();
-		private:
-			DEngine& Host;
-			DWorld& World;
-		};
-		std::vector<DWorld*> InitializingWorlds;
 		std::vector<FWorldContext> WorldContexts;
 		std::unique_ptr<FMapChangeHandler> MapChange;
 		std::optional<FMapChangeProgress> LastMapChangeProgress;
 		uint64 SceneGeneration = 0;
-		// World lifecycle and SetWorld are the only writers of the context registry.
-		ENGINE_API auto RegisterWorldContext(DWorld& World) -> void;
+		auto BindWorld(DWorld& World, EWorldType Type) -> bool;
 		ENGINE_API auto DestroyWorldContext(DWorld* World) -> void;
 		friend class DWorld;
 		auto InitInternal(const FEngineInitContext& Context) -> bool;

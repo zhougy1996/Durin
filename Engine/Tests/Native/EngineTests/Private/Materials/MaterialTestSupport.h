@@ -395,7 +395,7 @@ namespace
 			Scene = Engine.CreateTestScene();
 			Durin::GEngine = &Engine;
 			World = Durin::NewObject<Durin::DWorld>(&Engine, "MaterialTestWorld");
-			EXPECT_NO_THROW(World->InitializeSubsystems());
+			EXPECT_TRUE(World->InitWorld());
 			Durin::AddToRoot(World.Get());
 			World->ActivatePersistentLevel();
 			Engine.SetWorld(World.Get());

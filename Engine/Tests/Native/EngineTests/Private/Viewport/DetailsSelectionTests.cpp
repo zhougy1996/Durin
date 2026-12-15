@@ -73,7 +73,7 @@ TEST(FLevelEditorContextSelectionTests, ActorSelectionDefaultsToActorAndClearsEx
 {
 	InitializeDObjectSystem();
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "SharedSelectionWorld");
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = Level->SpawnActor<Durin::AActor>("SelectedActor");
@@ -110,7 +110,7 @@ TEST(FLevelEditorContextSelectionTests, SharesComponentAndRepairsTypedSubElement
 {
 	InitializeDObjectSystem();
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "SharedSelectionWorld");
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = Level->SpawnActor<Durin::AActor>("SelectedActor");
@@ -135,7 +135,7 @@ TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDesele
 {
 	InitializeDObjectSystem();
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "RangeSelectionWorld");
-	World->InitializeSubsystems();
+	World->InitWorld();
 	auto* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* A = Level->SpawnActor<Durin::AActor>("A");

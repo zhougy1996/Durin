@@ -53,8 +53,7 @@ namespace
 	{
 		InitializeDObjectSystem();
 		auto* World = Outer ? Durin::NewObject<Durin::DWorld>(Outer, "TestWorld") : Durin::NewObject<Durin::DWorld>();
-		World->SetWorldType(Type);
-		EXPECT_NO_THROW(World->InitializeSubsystems());
+		EXPECT_TRUE(World->InitWorld({.Type = Type}));
 		return World;
 	}
 

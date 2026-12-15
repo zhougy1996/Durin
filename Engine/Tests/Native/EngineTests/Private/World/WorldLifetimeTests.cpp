@@ -679,7 +679,7 @@ TEST(FEngineObjectTests, EngineAndWorldHaveReflectedOwnership)
 	InitializeDObjectSystem();
 	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(Engine, "MainWorld");
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::TObjectPtr<Durin::DEngine> EnginePtr = Engine;
 	Durin::TObjectPtr<Durin::DWorld> WorldPtr = World;
 
@@ -785,7 +785,7 @@ TEST(FWorldTests, PreviewHostInitializesAndRetiresServicesWithoutAPlayLifetime)
 	Durin::GEngine = PreviousEngine;
 }
 
-TEST(FWorldTests, WorldShutdownCompletesAfterSubsystemInitializationAlreadyCleanedTheCollection)
+TEST(FWorldTests, FailedWorldInitializationClearsSceneAndContextBeforeRethrow)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -798,10 +798,9 @@ TEST(FWorldTests, WorldShutdownCompletesAfterSubsystemInitializationAlreadyClean
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Host.Get(), "PartialWorldShutdown"));
 	World->SetRenderScene(&Scene);
-	EXPECT_THROW(World->InitializeSubsystems(), std::runtime_error);
+	EXPECT_THROW(World->InitWorld(), std::runtime_error);
 	EXPECT_FALSE(World->AreSubsystemsInitialized());
-	EXPECT_EQ(World->GetRenderScene(), &Scene);
-	World->CleanupWorld();
+	EXPECT_TRUE(World->IsShutdownRequested());
 	EXPECT_EQ(World->GetRenderScene(), nullptr);
 	EXPECT_TRUE(Host->GetWorldContexts().empty());
 	World->CleanupWorld();
@@ -1022,7 +1021,7 @@ TEST(FWaterBodyWorldTests, QueriesOceanLakeAndRiverWithoutRendering)
 	FModuleManager::Get().LoadModuleChecked("Water");
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	const std::shared_ptr<void> Cleanup(nullptr, [&](void*) { World->CleanupWorld(); });
-	World->InitializeSubsystems();
+	World->InitWorld();
 	auto* Water = World->GetSubsystem<DWaterSubsystem>();
 	ASSERT_NE(Water, nullptr);
 	auto* Level = World->InitializePersistentLevel();

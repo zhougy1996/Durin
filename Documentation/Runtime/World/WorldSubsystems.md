@@ -56,31 +56,33 @@ Typed World lookup rejects Engine and Editor subsystem classes.
 
 ## Initialization And Shutdown
 
-Hosts select World type and set required host endpoints, then call
-`InitializeSubsystems()` before Level attachment or publication. World type is
-immutable after initialization starts. Empty Worlds and absent render scenes
-are supported. Changing the render scene does not recreate the collection.
+Call `DWorld::InitWorld()` once before Level activation. Its
+`FWorldInitializationValues` supplies the role (Game by default), optional
+host and initial scene. A preselected travel World keeps its existing scene.
+Changing the render scene later does not recreate the collection.
 
-Package-owned editor Play worlds pass their Engine explicitly to
-`InitializeSubsystems(Host)`. The World keeps a weak host association for the
-initialization scope, world-context registration and shutdown removal. Ordinary
-Engine-owned Worlds infer the host from Outer; preview Worlds can remain hostless.
-An initialized host association cannot be replaced by another Engine.
+Package-owned Worlds pass the host explicitly. Otherwise initialization uses
+the existing association or the direct Engine Outer. Hostless Worlds are valid.
+The engine binds a weak context before service callbacks. The role is fixed
+at binding or independent initialization. Context visibility does not imply
+selection or service readiness.
 
-`AreSubsystemsInitialized()` reports collection initialization; it does not
-replace World operation and shutdown admission checks.
-Initialization returns void; invalid configuration and lifecycle entry assert.
-It checks creation eligibility per class before constructing it.
+A false result signals rejected binding or retirement. Never activate a Level
+after failure. Exceptions clean the World and propagate. Duplicate initialization
+and reentrant entry violate the one-shot contract. `AreSubsystemsInitialized()`
+reports collection state. World operation and shutdown gates still apply.
+
+The collection checks creation eligibility per class before construction.
 Dependencies initialize recursively when requested by Initialize; recursive
 cycles assert, while unavailable dependencies return null for the consumer to check. Repeated
 registration of an existing class reuses its instance.
 Initialization dependencies do not create arbitrary Actor Tick prerequisites.
 
-Only completed initialization becomes lookup-visible. Initialization exceptions
+Only fully initialized services become visible to subsystem lookup. Initialization exceptions
 propagate after cleanup. On failure, the failed object receives `Deinitialize` too,
 then predecessors unwind in reverse order. Collection references
-are released for ordinary GC, and `AreSubsystemsInitialized()` becomes false. A host must
-not publish it. Cleanup and other lifecycle callbacks are `noexcept`.
+are released for ordinary GC, and `AreSubsystemsInitialized()` becomes false. A travel host
+releases any selected failed destination. Cleanup and other lifecycle callbacks are `noexcept`.
 
 `BeginTearingDown()` closes admission. Only an explicit `CleanupWorld()`
 requests resource release. It executes immediately at idle or at the end

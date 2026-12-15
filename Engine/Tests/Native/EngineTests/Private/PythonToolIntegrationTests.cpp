@@ -234,8 +234,8 @@ print(' imported')
     }
     TEST_F(FPythonToolIntegrationTests, DiscoversAndCallsRealPIEThroughGameThread)
     {
-        auto* World = NewObject<DWorld>(Host.Get(), "PythonEditorWorld"); World->SetWorldType(EWorldType::Editor);
-        ASSERT_NO_THROW(World->InitializeSubsystems());
+        auto* World = NewObject<DWorld>(Host.Get(), "PythonEditorWorld");
+        ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
         auto* Level = World->InitializePersistentLevel();
         ASSERT_NE(nullptr, Level);
         ASSERT_TRUE(World->ActivatePersistentLevel());
@@ -248,11 +248,14 @@ assert durin.tools.describe('editor.pie', 'pause')['version'] == 1
 assert durin.tools.call('editor.pie', 'status', {})['state'] == 'stopped'
 assert durin.tools.call('editor.pie', 'play', {})['state'] == 'playing'
 assert durin.tools.call('editor.pie', 'pause', {'paused': True})['state'] == 'paused'
-assert durin.tools.call('editor.pie', 'stop', {})['state'] == 'stopped'
-print('PIE complete')
+assert durin.tools.call('editor.pie', 'stop', {})['state'] == 'paused'
+print('PIE stop requested')
 )PY"));
         EXPECT_EQ(EPythonJobState::Succeeded, Result.State) << Result.Error;
-        EXPECT_EQ("PIE complete\n", Result.Output);
+        EXPECT_EQ("PIE stop requested\n", Result.Output);
+        EXPECT_TRUE(Host->IsPlaySessionPaused());
+        Host->Tick(0.0f, false);
+        EXPECT_FALSE(Host->IsPlaying());
     }
     TEST_F(FPythonToolIntegrationTests, PreservesDomainAndArgumentDiagnosticsWithoutRetry)
     {

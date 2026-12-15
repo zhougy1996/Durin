@@ -683,8 +683,7 @@ namespace
 		std::string Error;
 		EXPECT_EQ(EHostStartupState::Failed, Host->GetStartupCompletion(Error));
 		EXPECT_FALSE(Error.empty());
-		World->SetWorldType(EWorldType::Editor);
-		World->InitializeSubsystems(Host.Get());
+		World->InitWorld({.Type = EWorldType::Editor, .Host = Host.Get()});
 		ASSERT_TRUE(World->ActivatePersistentLevel());
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		// Loading succeeded; first-frame presentation remains a separate startup gate.

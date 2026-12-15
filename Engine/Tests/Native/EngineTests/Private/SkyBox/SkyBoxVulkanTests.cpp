@@ -1450,7 +1450,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     auto& Scene=static_cast<FScene&>(*SceneOwner);
     auto* World=NewObject<DWorld>();
     AddToRoot(World);
-    EXPECT_NO_THROW(World->InitializeSubsystems());
+    EXPECT_TRUE(World->InitWorld());
     World->SetRenderScene(&Scene);
     EXPECT_TRUE(World->ActivatePersistentLevel());
     Durin::Testing::FSkyMeshFixture Sky;
@@ -1459,7 +1459,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     auto OtherSceneOwner=Renderer.CreateScene();
     auto& OtherScene=static_cast<FScene&>(*OtherSceneOwner);
     auto* OtherWorld=NewObject<DWorld>();
-    AddToRoot(OtherWorld); EXPECT_NO_THROW(OtherWorld->InitializeSubsystems());
+    AddToRoot(OtherWorld); EXPECT_TRUE(OtherWorld->InitWorld());
     OtherWorld->SetRenderScene(&OtherScene);
     EXPECT_TRUE(OtherWorld->ActivatePersistentLevel());
     Testing::FSkyMeshFixture OtherSky;

@@ -63,7 +63,8 @@ async def exercise(port: int, token: str, ready: Path, process: subprocess.Popen
 assert durin.mcp_ui_marker == 'shared interpreter'
 for tool, args, expected in [
     ('status', {}, 'stopped'), ('play', {}, 'playing'),
-    ('pause', {'paused': True}, 'paused'), ('stop', {}, 'stopped')]:
+    ('pause', {'paused': True}, 'paused'), ('stop', {}, 'paused'),
+    ('status', {}, 'stopped')]:
     assert durin.tools.call('editor.pie', tool, args)['state'] == expected
 print('SDK_PYTHON_JOBS_OK')
 """

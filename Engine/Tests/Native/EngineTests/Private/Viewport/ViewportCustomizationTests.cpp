@@ -510,7 +510,7 @@ TEST(FEditorVisualizationCollectorTests, UsesTheSameLinesForRenderingAndPicking)
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
@@ -564,7 +564,7 @@ TEST(FEditorVisualizationCollectorTests, UsesTheSameIconsForRenderingAndDepthInd
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
@@ -594,7 +594,7 @@ TEST(FEditorVisualizationCollectorTests, UsesScreenSizedBoxesForRenderingAndPick
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
@@ -629,7 +629,7 @@ TEST(FEditorVisualizationCollectorTests, AppliesOptionalHoverColorWithoutRegener
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
@@ -668,7 +668,7 @@ TEST(FEditorVisualizationCollectorTests, PreservesExactComponentAndSubElementHit
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
@@ -715,7 +715,7 @@ TEST(FLevelEditorViewportClientTests, PicksAndHighlightsTheVisualizersSubmittedV
 	FCustomizationGuard Guard{FLevelEditorCustomizationRegistry::Get().RegisterComponentVisualizer(DCameraComponent::StaticClass(), Visualizer)};
 	ASSERT_TRUE(Guard.Handle);
 	auto* World = NewObject<DWorld>();
-	World->InitializeSubsystems();
+	World->InitWorld();
 	auto* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = Level->SpawnActor<ACameraActor>("Camera");
@@ -768,7 +768,7 @@ TEST(FCameraComponentVisualizerTests, DrawsOnlyAnIconUntilSelected)
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
@@ -810,7 +810,7 @@ TEST(FCameraComponentVisualizerTests, UsesTheActualFarPlaneAtExtremeFieldOfView)
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
@@ -841,7 +841,7 @@ TEST(FDirectionalLightComponentVisualizerTests, DrawsSelectableIconAndSelectedDi
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = Level->SpawnActor<Durin::ADirectionalLightActor>("DirectionalLight");
@@ -881,7 +881,7 @@ TEST(FPlayerStartActorVisualizerTests, DrawsSelectableSpawnShapeAndFacingCue)
 {
 	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* PlayerStart = Level->SpawnActor<Durin::APlayerStart>("PlayerStart");

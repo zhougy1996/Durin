@@ -64,7 +64,7 @@ namespace
 		Durin::Testing::InitializeAssetSystemForTests();
 		RegisterWorldServicesForTests();
 		auto* World = Durin::NewObject<Durin::DWorld>();
-		EXPECT_NO_THROW(World->InitializeSubsystems());
+		EXPECT_TRUE(World->InitWorld());
 		EXPECT_TRUE(World->ActivatePersistentLevel());
 		return World;
 	}

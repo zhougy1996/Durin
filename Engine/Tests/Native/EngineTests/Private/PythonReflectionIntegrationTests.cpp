@@ -90,8 +90,8 @@ namespace
             FPackagePath Path;
             ASSERT_TRUE(FPackagePath::TryCreate(std::format("/PythonReflectionTests/Scene_{}", NextId++), Path));
             ScenePackage = CreatePackage(Path);
-            auto* World = NewObject<DWorld>(ScenePackage.Get(), "PropertyWorld"); World->SetWorldType(EWorldType::Editor);
-            ASSERT_NO_THROW(World->InitializeSubsystems());
+            auto* World = NewObject<DWorld>(ScenePackage.Get(), "PropertyWorld");
+            ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
             EditLevel = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
             FEditorEngineTestAccess::SetEditorWorld(*Host, World);
             if (WithActor) { EditActor = EditLevel->SpawnActor<AReflectionActor>("Editable"); ASSERT_NE(EditActor, nullptr); }
@@ -1262,8 +1262,8 @@ cleanup = Cleanup()
     }
     TEST_F(PythonReflectionTests, NativeCallContextsRestoreAndRegisteredPolicyWinsOverWritableFallback)
     {
-        auto* World = NewObject<DWorld>(Host.Get(), "ScriptWorld"); World->SetWorldType(EWorldType::Editor);
-        ASSERT_NO_THROW(World->InitializeSubsystems());
+        auto* World = NewObject<DWorld>(Host.Get(), "ScriptWorld");
+        ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
         auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
         FEditorEngineTestAccess::SetEditorWorld(*Host, World);
         FScopedEditorScriptCall Outer({Host.Get(), Tools->GetService()->GetSessionId()});

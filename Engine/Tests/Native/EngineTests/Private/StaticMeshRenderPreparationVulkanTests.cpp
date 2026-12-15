@@ -5458,7 +5458,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 			DWorld* World; FScenePtr& Scene;
 			~FCleanup() { World->CleanupWorld(); World->SetRenderScene(nullptr); Scene->Release(); Scene.reset(); FlushRenderingCommands(); }
 		} Cleanup{World.Get(), SceneOwner};
-		ASSERT_NO_THROW(World->InitializeSubsystems());
+		ASSERT_TRUE(World->InitWorld());
 		auto* Level = World->InitializePersistentLevel();
 		ASSERT_TRUE(World->ActivatePersistentLevel()); World->SetRenderScene(&Scene);
 		auto* Actor = Level->SpawnActor<AActor>(); ASSERT_NE(Actor, nullptr);
@@ -6447,7 +6447,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	FStaticMeshTestAccess::SetMaterialSlots(Mesh, std::move(Slots));
 	ASSERT_TRUE(PublishStaticMeshRenderData(*Mesh, std::move(RenderData)));
 	auto AddComponent = [&](DWorld& World, FSceneInterface& Scene) -> DStaticMeshComponent* {
-		World.InitializeSubsystems();
+		World.InitWorld();
 		auto* Level = World.InitializePersistentLevel();
 		if (!World.ActivatePersistentLevel()) return nullptr;
 		World.SetRenderScene(&Scene);
@@ -7409,7 +7409,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
             TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[1].Get()))};
         FSceneTestOwner Scene;
         TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(),"SpecularWorld"));
-        World->InitializeSubsystems(); World->SetRenderScene(&*Scene);
+        World->InitWorld(); World->SetRenderScene(&*Scene);
         struct FWorldCleanup { DWorld* World; ~FWorldCleanup() { World->DeactivatePersistentLevel(); World->SetRenderScene(nullptr); World->CleanupWorld(); } } WorldCleanup{World.Get()};
         ASSERT_TRUE(World->ActivatePersistentLevel());
         auto* SkyLight=World->SpawnActor<ASkyLightActor>("SpecularSky")->GetSkyLightComponent();
@@ -7841,7 +7841,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 		};
 		FSceneTestOwner Scene;
 		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(), "SpecularWorld"));
-		World->InitializeSubsystems();
+		World->InitWorld();
 		World->SetRenderScene(&*Scene);
 		struct FWorldCleanup
 		{
@@ -8702,7 +8702,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	EXPECT_EQ(Proxy->GetLocalBounds().Min, ExpectedBounds.Min);
 	EXPECT_EQ(Proxy->GetLocalBounds().Max, ExpectedBounds.Max);
 	FSceneTestOwner Scene;
-	World->InitializeSubsystems();
+	World->InitWorld();
 	World->SetRenderScene(&*Scene);
 	struct FWorldCleanup
 	{

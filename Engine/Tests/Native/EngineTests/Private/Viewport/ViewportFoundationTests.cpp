@@ -899,7 +899,7 @@ TEST(FLevelDocumentResidencyTests, CloseReleasesWorldAndLoadHandleOwnership)
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Package, Path.GetPackageName(), EObjectFlags::Public));
 	auto LoadHandle = GetStreamableManager().RequestSyncLoad(FSoftObjectPath(Path));
 	ASSERT_TRUE(LoadHandle->IsActive());
-	ASSERT_NO_THROW(World->InitializeSubsystems());
+	ASSERT_TRUE(World->InitWorld());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	TWeakObjectPtr<DPackage> WeakPackage(Package);
 	{
@@ -928,7 +928,7 @@ TEST(FLevelDocumentResidencyTests, ReactivatedLevelRemainsAliveThroughWorldOwner
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Package, Path.GetPackageName(), EObjectFlags::Public));
 	auto LoadHandle = GetStreamableManager().RequestSyncLoad(FSoftObjectPath(Path));
 	ASSERT_TRUE(LoadHandle->IsActive());
-	ASSERT_NO_THROW(World->InitializeSubsystems());
+	ASSERT_TRUE(World->InitWorld());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	TWeakObjectPtr<DPackage> WeakPackage(Package);
 	LoadHandle->ReleaseHandle();

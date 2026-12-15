@@ -2306,7 +2306,7 @@ TEST(FRendererSceneContractTests, ComponentPublicationRequiresCommandAdmission)
 	EXPECT_DEATH_IF_SUPPORTED({
 		auto Scene = Durin::FSceneInterfaceTestAccess::CreateScene();
 		auto* World = Durin::NewObject<Durin::DWorld>();
-		EXPECT_NO_THROW(World->InitializeSubsystems());
+		EXPECT_TRUE(World->InitWorld());
 		auto* Level = World->InitializePersistentLevel();
 		World->ActivatePersistentLevel();
 		World->SetRenderScene(Scene.get());

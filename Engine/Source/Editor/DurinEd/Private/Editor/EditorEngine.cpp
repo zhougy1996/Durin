@@ -469,10 +469,8 @@ namespace Durin
 		auto Scene = RendererModule->CreateScene();
 		if (!Scene) { Error = "Map scene creation failed."; return false; }
 		FUnpublishedEditorWorld Unpublished{World.Get()};
-		World->SetWorldType(EWorldType::Editor);
-		World->SetRenderScene(Scene.get());
-		World->InitializeSubsystems(this);
-		if (bShutdownRequested || World->IsShutdownRequested() || !World->ActivatePersistentLevel())
+		if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Scene = Scene.get()})
+			|| !World->ActivatePersistentLevel())
 		{ Error = "Map world initialization failed."; return false; }
 		AdoptSceneWorld(World.Get(), std::move(Scene), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
@@ -503,10 +501,8 @@ namespace Durin
 		if (!Scene) return nullptr;
 		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(this, {}));
 		FUnpublishedEditorWorld Unpublished{World.Get()};
-		World->SetWorldType(EWorldType::Editor);
-		World->SetRenderScene(Scene.get());
-		World->InitializeSubsystems(this);
-		if (bShutdownRequested || World->IsShutdownRequested() || !World->ActivatePersistentLevel()) return nullptr;
+		if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Scene = Scene.get()})
+			|| !World->ActivatePersistentLevel()) return nullptr;
 		AdoptSceneWorld(World.Get(), std::move(Scene), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
 		BroadcastMapChange(World.Get(), EMapChangeType::NewMap);
@@ -599,10 +595,8 @@ namespace Durin
 		auto Scene = RendererModule->CreateScene();
 		if (!Scene) { Error = "The map was saved but scene creation failed."; return false; }
 		FUnpublishedEditorWorld Unpublished{Saved.Get()};
-		Saved->SetWorldType(EWorldType::Editor);
-		Saved->SetRenderScene(Scene.get());
-		Saved->InitializeSubsystems(this);
-		if (!Saved->ActivatePersistentLevel())
+		if (!Saved->InitWorld({.Type = EWorldType::Editor, .Host = this, .Scene = Scene.get()})
+			|| !Saved->ActivatePersistentLevel())
 		{ Error = "The saved map could not be activated."; return false; }
 		if (!PrepareEditorWorldTeardown(Error)) return false;
 		BroadcastMapChange(World, EMapChangeType::TearDownWorld);
@@ -833,8 +827,6 @@ namespace Durin
 		}
 		DWorld* NewPlayWorld = static_cast<DWorld*>(*Copy);
 		TStrongObjectPtr<DWorld> ConstructionGuard(NewPlayWorld);
-		NewPlayWorld->SetWorldType(EWorldType::PIE);
-		NewPlayWorld->SetRenderScene(GetMainScene());
 		struct FInitializationCleanup
 		{
 			DEditorEngine& Editor;
@@ -863,8 +855,7 @@ namespace Durin
 			if (OutError) *OutError = Error.what();
 			return false;
 		}
-		NewPlayWorld->InitializeSubsystems(this);
-		if (bShutdownRequested || NewPlayWorld->IsShutdownRequested())
+		if (!NewPlayWorld->InitWorld({.Type = EWorldType::PIE, .Host = this, .Scene = GetMainScene()}))
 		{
 			if (OutError) *OutError = "Play World retired during initialization.";
 			return false;

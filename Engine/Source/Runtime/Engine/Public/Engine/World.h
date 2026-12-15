@@ -45,6 +45,13 @@ namespace Durin
 		Game
 	};
 
+	struct FWorldInitializationValues
+	{
+		EWorldType Type = EWorldType::Game;
+		DEngine* Host = nullptr;
+		FSceneInterface* Scene = nullptr;
+	};
+
 	enum class EWorldPlayState : uint8
 	{
 		Stopped,
@@ -122,9 +129,8 @@ namespace Durin
 		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto InitializePersistentLevel() -> DLevel*;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
-		// Call after host context/type selection and before attaching a Level. Never creates on lookup.
-		// Explicit host supports package-owned PIE worlds; ordinary worlds infer it from Outer.
-		ENGINE_API auto InitializeSubsystems(DEngine* Host = nullptr) -> void;
+		// Bind the host, role and initial scene before services run. Level activation stays explicit.
+		ENGINE_API auto InitWorld(const FWorldInitializationValues& Values = {}) -> bool;
 		// Closes admission. The owner still chooses when to end play and release resources.
 		ENGINE_API auto BeginTearingDown() -> void;
 		// Idempotent. During a World operation cleanup waits for its outer boundary.
@@ -182,7 +188,6 @@ namespace Durin
 		auto IsPhysicsSimulationEnabled() const -> bool { return bPhysicsSimulationEnabled; }
 		auto SetPhysicsSimulationEnabled(bool bEnabled) -> void { bPhysicsSimulationEnabled = bEnabled; }
 		auto GetWorldType() const -> EWorldType { return WorldType; }
-		ENGINE_API auto SetWorldType(EWorldType InType) -> bool;
 		auto GetRenderScene() const -> FSceneInterface* { return RenderScene; }
 		// A world is valid without an active level. Editor and runtime callers must handle nullptr.
 		auto IsPersistentLevelActive() const -> bool { return !Levels.empty() && Levels.front().Get() == PersistentLevel.Get(); }
@@ -221,6 +226,7 @@ namespace Durin
 			const FCollisionResponseParams& ResponseParams = {}) const -> bool;
 
 	private:
+		friend class DEngine;
 		friend class DLevelStreaming;
 		friend class DWorldPartition;
 		friend class DEditorEngine;

@@ -82,31 +82,32 @@ namespace Durin
 		return {};
 	}
 
-	auto DWorld::SetWorldType(EWorldType InType) -> bool
+	auto DWorld::InitWorld(const FWorldInitializationValues& Values) -> bool
 	{
 		require(!GIsGameThreadIdInitialized || IsInGameThread());
-		if (IsShutdownRequested() || Subsystems.IsInitialized()) return false;
-		WorldType = InType;
-		return true;
-	}
-
-	auto DWorld::InitializeSubsystems(DEngine* Host) -> void
-	{
-		requiref(Teardown != ETeardown::Cleaned, "World subsystem initialization is one-shot.");
+		requiref(Teardown != ETeardown::Cleaned && !Subsystems.IsInitialized(), "World initialization is one-shot.");
 		requiref(Operation == EOperation::Idle, "World operation is in progress.");
-		requiref(!Host || !HostEngine.IsValid() || HostEngine.Get() == Host, "World already belongs to another host.");
-		if (!HostEngine.IsValid()) HostEngine = Host ? Host : Cast<DEngine>(GetOuter());
+		if (IsShutdownRequested() || IsPendingKill()) return false;
+
 		TStrongObjectPtr<DWorld> InitializationGuard(this);
-		std::optional<DEngine::FWorldInitializationScope> HostScope;
-		if (auto* Owner = HostEngine.Get()) HostScope.emplace(*Owner, *this);
-		FOperationScope OperationScope(*this, EOperation::Initializing);
-		if (!IsShutdownRequested()) Subsystems.Initialize();
-		if (auto* Owner = HostEngine.Get())
+		auto* Host = Values.Host ? Values.Host : HostEngine.Get();
+		if (!Host) Host = Cast<DEngine>(GetOuter());
+		if (Host)
 		{
-			// Unpublished Worlds will not be visited by the host's PreExit pass.
-			if (Owner->IsShutdownRequested()) CleanupWorld();
-			else if (!IsShutdownRequested()) Owner->RegisterWorldContext(*this);
+			if (!Host->BindWorld(*this, Values.Type)) return false;
 		}
+		else WorldType = Values.Type;
+
+		FOperationScope OperationScope(*this, EOperation::Initializing);
+		if (Values.Scene) RenderScene = Values.Scene;
+		try { Subsystems.Initialize(); }
+		catch (...) { CleanupWorld(); throw; }
+		if (IsShutdownRequested() || (Host && Host->IsShutdownRequested()))
+		{
+			CleanupWorld();
+			return false;
+		}
+		return true;
 	}
 
 	auto DWorld::AddReferencedObjects(FReferenceCollector& Collector) -> void

@@ -401,7 +401,7 @@ TEST_F(FCookedMeshLoadManagerTests, PublicationRefreshesConsumersOnceAfterRender
 			MarkObjectHierarchyAsGarbage(Retired);
 		}
 	} Cleanup{World};
-	World->InitializeSubsystems();
+	World->InitWorld();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	World->SetRenderScene(&Scene);
 	const std::vector<FVector3> Positions{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};

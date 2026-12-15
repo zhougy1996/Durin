@@ -42,11 +42,12 @@ namespace Durin
 		}
 
 		AddToRoot(World.Get());
-		World->SetWorldType(EWorldType::EditorPreview);
-		World->SetRenderScene(RenderScene.get());
-		try { World->InitializeSubsystems(); }
+		try
+		{
+			if (!World->InitWorld({.Type = EWorldType::EditorPreview, .Scene = RenderScene.get()}))
+				Error = "Preview World retired during initialization.";
+		}
 		catch (...) { ReleaseResources(); throw; }
-		if (World->IsShutdownRequested()) Error = "Preview World retired during initialization.";
 		if (Error.empty() && !World->ActivatePersistentLevel())
 			Error = "The preview level could not be attached to its world.";
 		if (!Error.empty()) World->CleanupWorld();

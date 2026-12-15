@@ -71,7 +71,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         auto& Scene = static_cast<FScene&>(*SceneOwner);
         auto* World = NewObject<DWorld>();
         AddToRoot(World);
-        ASSERT_NO_THROW(World->InitializeSubsystems());
+        ASSERT_TRUE(World->InitWorld());
         World->SetRenderScene(&Scene);
         ASSERT_TRUE(World->ActivatePersistentLevel());
         Durin::Testing::FSkyMeshFixture Sky;

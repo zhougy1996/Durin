@@ -80,7 +80,7 @@ namespace
 		{
 			auto* World = NewObject<DWorld>(Durin::GetTransientPackage(), FName(Name));
 			Worlds.emplace_back(World);
-			EXPECT_NO_THROW(World->InitializeSubsystems());
+			EXPECT_TRUE(World->InitWorld());
 			return World;
 		}
 

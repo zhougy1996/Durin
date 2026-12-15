@@ -87,7 +87,7 @@ namespace
 			GEngine = Engine.get();
 			World = NewObject<DWorld>();
 			AddToRoot(World);
-			ASSERT_NO_THROW(World->InitializeSubsystems());
+			ASSERT_TRUE(World->InitWorld());
 			Level = World->InitializePersistentLevel();
 			ASSERT_TRUE(World->ActivatePersistentLevel());
 			Engine->SetWorld(World);

@@ -3626,7 +3626,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	SetFixtureMaterial(Opaque);
 	auto* SkyWorld = Durin::NewObject<Durin::DWorld>();
 	Durin::AddToRoot(SkyWorld);
-	ASSERT_NO_THROW(SkyWorld->InitializeSubsystems());
+	ASSERT_TRUE(SkyWorld->InitWorld());
 	SkyWorld->SetRenderScene(&Scene);
 	ASSERT_TRUE(SkyWorld->ActivatePersistentLevel());
 	Durin::Testing::FSkyMeshFixture Sky;

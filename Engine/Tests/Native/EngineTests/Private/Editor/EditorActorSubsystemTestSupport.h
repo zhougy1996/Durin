@@ -21,8 +21,7 @@ namespace Durin::Tests
 			Editor = NewObject<DEditorEngine>();
 			auto* WorldPackage = NewObject<DPackage>(nullptr, MakeUniqueObjectName(nullptr, DPackage::StaticClass(), "/Temp/ActorTestWorld"));
 			World = NewObject<DWorld>(WorldPackage, "ActorTestWorld");
-			if (!World->SetWorldType(EWorldType::Editor)) throw std::runtime_error("Actor fixture world type is immutable.");
-			World->InitializeSubsystems();
+			if (!World->InitWorld({.Type = EWorldType::Editor, .Host = Editor.Get()})) throw std::runtime_error("Actor fixture World initialization failed.");
 			if (!World->ActivatePersistentLevel())
 				throw std::runtime_error("Actor editor fixture world initialization failed.");
 			FEditorEngineTestAccess::SetEditorWorld(*Editor, World.Get());
@@ -39,8 +38,7 @@ namespace Durin::Tests
 		}
 		auto OpenMap(DWorld* Map) -> bool
 		{
-			if (!Map->SetWorldType(EWorldType::Editor)) return false;
-			Map->InitializeSubsystems();
+			if (!Map->InitWorld({.Type = EWorldType::Editor, .Host = Editor.Get()})) return false;
 			if (!Map->ActivatePersistentLevel()) return false;
 			FEditorEngineTestAccess::SetEditorWorld(*Editor, Map);
 			return true;

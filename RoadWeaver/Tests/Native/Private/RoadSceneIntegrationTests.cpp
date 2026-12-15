@@ -446,8 +446,7 @@ TEST(RoadSceneIntegration, HardReferencesBundleAcrossCellsAndSurviveStreaming)
 	const auto Copy = DuplicateObject(Source, GetTransientPackage(), "PartitionRuntime");
 	ASSERT_TRUE(Copy) << ToString(Copy.error());
 	TStrongObjectPtr<DWorld> Host(*Copy);
-	Host->SetWorldType(EWorldType::Game);
-	Host->InitializeSubsystems();
+	Host->InitWorld({.Type = EWorldType::Game});
 	ASSERT_TRUE(Host->ActivatePersistentLevel());
 	Host->BeginPlay({.GameModeClass = AGameMode::StaticClass()});
 	ASSERT_TRUE(Host->GetDefaultPawn());

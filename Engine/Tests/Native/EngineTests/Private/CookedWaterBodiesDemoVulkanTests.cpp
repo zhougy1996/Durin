@@ -71,8 +71,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	const std::shared_ptr<void> WorldCleanup(nullptr, [&](void*) {
 		World->CleanupWorld(); World->SetRenderScene(nullptr); Scene.Reset(); FlushRenderingCommands();
 	});
-	World->SetWorldType(EWorldType::Game);
-	World->InitializeSubsystems();
+	World->InitWorld({.Type = EWorldType::Game});
 	auto* Level = World->GetPersistentLevel();
 	ASSERT_TRUE(Level && World->ActivatePersistentLevel());
 	World->SetRenderScene(Scene.Get());

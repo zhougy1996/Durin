@@ -2350,7 +2350,7 @@ TEST_F(FContentBrowserModelTests, DeletionRejectsOpenLevelAndAllowsDeletionAfter
 	auto* Level = World->GetPersistentLevel();
 	ASSERT_TRUE(SavePackage(Level->GetPackage()));
 	const std::filesystem::path File = TestPhysicalPath(*(FindPackageExact(Path)));
-	ASSERT_NO_THROW(World->InitializeSubsystems());
+	ASSERT_TRUE(World->InitWorld());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
 	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
@@ -2386,7 +2386,7 @@ TEST_F(FContentBrowserModelTests, DeletionRechecksLevelOpenedAfterConfirmationAn
 	ASSERT_TRUE(SavePackage(Level->GetPackage()));
 	DPackage* Package = Level->GetPackage();
 	const std::filesystem::path File = TestPhysicalPath(*(FindPackageExact(Path)));
-	ASSERT_NO_THROW(World->InitializeSubsystems());
+	ASSERT_TRUE(World->InitWorld());
 	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
 	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
 	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));

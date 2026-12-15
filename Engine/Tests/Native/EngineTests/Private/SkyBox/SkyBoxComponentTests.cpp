@@ -28,7 +28,7 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	Engine.CreateTestScene();
 	Durin::GEngine = &Engine;
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "PendingCubeWorld");
-	ASSERT_NO_THROW(World->InitializeSubsystems());
+	ASSERT_TRUE(World->InitWorld());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	auto* Actor = World->SpawnActor<Durin::ASkyLightActor>("PendingCubeSkyLight");
@@ -90,7 +90,7 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	auto* Scene = Engine.CreateTestScene();
 	Durin::GEngine = &Engine;
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "SkyLightWorld");
-	ASSERT_NO_THROW(World->InitializeSubsystems());
+	ASSERT_TRUE(World->InitWorld());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	Engine.SetWorld(World);
 	auto* First = World->SpawnActor<Durin::ASkyLightActor>("First");

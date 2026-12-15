@@ -33,8 +33,7 @@ TEST(FWorldTests, DuplicatesLevelForPlayWithoutDuplicatingExternalAssets)
 	SourceActor->SetActorTransform(SourceTransform);
 
 	auto* PlayWorld = Durin::DuplicateObject(EditorWorld, Durin::GetTransientPackage(), "PlayWorld").value();
-	ASSERT_TRUE(PlayWorld->SetWorldType(Durin::EWorldType::PIE));
-	PlayWorld->InitializeSubsystems();
+	ASSERT_TRUE(PlayWorld->InitWorld({.Type = Durin::EWorldType::PIE}));
 	auto* PlayLevel = PlayWorld->GetPersistentLevel();
 	ASSERT_NE(PlayLevel, nullptr);
 	ASSERT_TRUE(PlayWorld->ActivatePersistentLevel());
@@ -80,8 +79,7 @@ TEST(FNativeConstructionPIETests, SplineMeshActorRegeneratesTransientSegmentsAnd
 
 	std::unordered_map<Durin::DObject*, Durin::DObject*> EditorToPlay;
 	auto* PlayWorld = Durin::DuplicateObject(EditorWorld, Durin::GetTransientPackage(), "PlayWorld", &EditorToPlay).value();
-	ASSERT_TRUE(PlayWorld->SetWorldType(Durin::EWorldType::PIE));
-	PlayWorld->InitializeSubsystems();
+	ASSERT_TRUE(PlayWorld->InitWorld({.Type = Durin::EWorldType::PIE}));
 	auto* PlayLevel = PlayWorld->GetPersistentLevel();
 	ASSERT_NE(PlayLevel, nullptr);
 	ASSERT_TRUE(PlayWorld->ActivatePersistentLevel());
@@ -127,8 +125,7 @@ TEST(FWorldTests, AppliesOnlyEditableRuntimePropertiesBackToTheirEditorObjects)
 
 	std::unordered_map<Durin::DObject*, Durin::DObject*> EditorToPlay;
 	auto* PlayWorld = Durin::DuplicateObject(EditorWorld, Durin::GetTransientPackage(), "PlayWorld", &EditorToPlay).value();
-	ASSERT_TRUE(PlayWorld->SetWorldType(Durin::EWorldType::PIE));
-	PlayWorld->InitializeSubsystems();
+	ASSERT_TRUE(PlayWorld->InitWorld({.Type = Durin::EWorldType::PIE}));
 	auto* PlayLevel = PlayWorld->GetPersistentLevel();
 	ASSERT_NE(PlayLevel, nullptr);
 	ASSERT_TRUE(PlayWorld->ActivatePersistentLevel());
@@ -307,7 +304,7 @@ TEST(FCameraComponentTests, ProjectionEditsDirtyThePackageAndLookAtOnlyChangesTh
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/CameraComponentTests/AtomicUpdates", Path));
 	auto* Package = Durin::CreatePackage(Path);
 	auto* World = Durin::NewObject<Durin::DWorld>(Package, "World");
-	EXPECT_NO_THROW(World->InitializeSubsystems());
+	EXPECT_TRUE(World->InitWorld());
 	ASSERT_EQ(Package->FindTopLevelAsset(World->GetFName()), World);
 	auto* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());

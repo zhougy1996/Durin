@@ -379,8 +379,8 @@ namespace Durin::MainFrame
 
 	TEST_F(FConsoleToolTests, PIEStartPauseStopShareNativeDomainServicesWithoutRendering)
 	{
-		auto* World = NewObject<DWorld>(Host, "ConsoleEditorWorld"); World->SetWorldType(EWorldType::Editor);
-		ASSERT_NO_THROW(World->InitializeSubsystems());
+		auto* World = NewObject<DWorld>(Host, "ConsoleEditorWorld");
+		ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 		auto* Level = World->InitializePersistentLevel();
 		ASSERT_NE(Level, nullptr);
 		ASSERT_TRUE(World->ActivatePersistentLevel());
@@ -424,8 +424,8 @@ namespace Durin::MainFrame
 		InvokeRequest("EditorRequestEndPlay");
 		EXPECT_FALSE(InvokeBool("IsInPlayInEditor"));
 
-		auto* World = NewObject<DWorld>(Host, "ReflectedEditorWorld"); World->SetWorldType(EWorldType::Editor);
-		ASSERT_NO_THROW(World->InitializeSubsystems());
+		auto* World = NewObject<DWorld>(Host, "ReflectedEditorWorld");
+		ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 		auto* Level = World->InitializePersistentLevel();
 		ASSERT_NE(Level, nullptr);
 		ASSERT_TRUE(World->ActivatePersistentLevel());

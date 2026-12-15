@@ -379,7 +379,7 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	Testing::InitializeAssetSystemForTests();
 	RegisterWorldServicesForTests();
 	auto* World = NewObject<DWorld>();
-	World->InitializeSubsystems();
+	World->InitWorld();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = World->SpawnActor<ACameraActor>("Owner");
 	ASSERT_NE(Actor, nullptr);

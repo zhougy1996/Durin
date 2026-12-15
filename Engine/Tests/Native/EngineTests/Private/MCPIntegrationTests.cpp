@@ -386,8 +386,8 @@ namespace
 		Server.Stop();
 		auto Started = Server.Start(*Host, {.Port = FixedPort, .BearerToken = std::string(Token)}); ASSERT_TRUE(Started);
 		Port = FixedPort; Connect();
-		auto* World = NewObject<DWorld>(Host, "MCPEditorWorld"); World->SetWorldType(EWorldType::Editor);
-		ASSERT_NO_THROW(World->InitializeSubsystems());
+		auto* World = NewObject<DWorld>(Host, "MCPEditorWorld");
+		ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 		ASSERT_TRUE(World->ActivatePersistentLevel());
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		const auto Done = std::filesystem::path(Control) / "done";
@@ -433,7 +433,7 @@ namespace
 					(void)Tools->ListToolsets(); Paused = false; std::ofstream(Fixture / "resumed").put('1');
 				}
 			}
-			if (!Paused) Tools->TickTools();
+			if (!Paused) Host->Tick(0.0f, false);
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		EXPECT_TRUE(std::filesystem::exists(Done)) << "SDK harness did not finish within the deadline.";

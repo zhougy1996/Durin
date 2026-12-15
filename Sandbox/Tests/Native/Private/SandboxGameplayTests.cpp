@@ -112,7 +112,7 @@ namespace
 		ResolveSandboxGameMode();
 		EXPECT_NE(Durin::FModuleManager::Get().LoadModule("Engine"), nullptr);
 		auto* World = Durin::NewObject<Durin::DWorld>();
-		EXPECT_NO_THROW(World->InitializeSubsystems());
+		EXPECT_TRUE(World->InitWorld());
 		auto* Level = World->InitializePersistentLevel();
 		EXPECT_TRUE(World->ActivatePersistentLevel());
 		auto* Start = Level->SpawnActor<Durin::APlayerStart>("PlayerStart");

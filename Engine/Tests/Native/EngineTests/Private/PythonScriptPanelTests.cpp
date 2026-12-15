@@ -197,8 +197,8 @@ namespace
 
     TEST_F(PythonScriptPanelTests, ExampleBuildsAnEmptySceneAndSupportsUndoRedo)
     {
-        auto* World = NewObject<DWorld>(Host.Get(), "ScriptWorld"); World->SetWorldType(EWorldType::Editor);
-        ASSERT_NO_THROW(World->InitializeSubsystems());
+        auto* World = NewObject<DWorld>(Host.Get(), "ScriptWorld");
+        ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
         auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
         FEditorEngineTestAccess::SetEditorWorld(*Host, World);
         FEditorScriptTargetPolicyRegistration Policy(*Host, *Level, [] { return EEditorScriptTargetAccess::Writable; });

@@ -145,7 +145,7 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	const std::shared_ptr<void> WorldCleanup(nullptr, [&](void*) {
 		World->CleanupWorld(); World->SetRenderScene(nullptr); Scene.Reset(); FlushRenderingCommands();
 	});
-	World->InitializeSubsystems();
+	World->InitWorld();
 	auto* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	World->SetRenderScene(Scene.Get());

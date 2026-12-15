@@ -276,13 +276,11 @@ namespace Durin
 			Scene->Release();
 			return Fail("Engine retired during travel.");
 		}
-		World->SetWorldType(Host.GetInitialWorldType());
 		World->LevelResidency = std::move(Assets);
 		World->PackageWorldResidency = std::move(PackagedWorld);
 		Preload.reset();
 		Host.AdoptSceneWorld(World.Get(), std::move(Scene), Id);
-		World->InitializeSubsystems(&Host);
-		if (World->IsShutdownRequested()) return Fail("World retired during initialization.");
+		if (!World->InitWorld()) return Fail("World retired during initialization.");
 		if (!World->ActivatePersistentLevel()) return Fail("Persistent level registration failed.");
 		SetPhase(EMapChangePhase::PreparingLevels);
 	}

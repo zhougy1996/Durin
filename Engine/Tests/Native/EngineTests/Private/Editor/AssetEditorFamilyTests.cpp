@@ -446,7 +446,7 @@ namespace
 		ASSERT_TRUE(SavePackage(Collection->GetPackage()));
 		CollectionSubsystemRegistration = std::make_unique<FWorldSubsystemRegistration>(FSubsystemDescriptor{.Type = DMaterialParameterCollectionSubsystem::StaticClass()});
 		CollectionWorld = NewObject<DWorld>();
-		ASSERT_NO_THROW(CollectionWorld->InitializeSubsystems());
+		ASSERT_TRUE(CollectionWorld->InitWorld());
 		auto* WorldState = CollectionWorld->GetSubsystem<DMaterialParameterCollectionSubsystem>();
 		ASSERT_NE(nullptr, WorldState);
 		ASSERT_TRUE(WorldState->SetValue(*Collection, Declaration.Name, FVector4(7)));

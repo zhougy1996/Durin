@@ -1262,8 +1262,7 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	int Value = 0;
 	TStrongObjectPtr<DEditorEngine> Engine(NewObject<DEditorEngine>());
 	auto* World = NewObject<DWorld>();
-	World->SetWorldType(EWorldType::Editor);
-	World->InitializeSubsystems();
+	World->InitWorld({.Type = EWorldType::Editor});
 	auto* Level = World->InitializePersistentLevel();
 	ASSERT_TRUE(World->ActivatePersistentLevel());
 	ASSERT_NE(Level->SpawnActor<APlayerStart>("Start"), nullptr);
@@ -1336,8 +1335,7 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/PlayApply/EditorWorld", Path));
 	auto* Package = Durin::CreatePackage(Path);
 	auto* EditorWorld = Durin::NewObject<Durin::DWorld>(Package, "EditorWorld");
-	EditorWorld->SetWorldType(Durin::EWorldType::Editor);
-	EXPECT_NO_THROW(EditorWorld->InitializeSubsystems());
+	EXPECT_TRUE(EditorWorld->InitWorld({.Type = Durin::EWorldType::Editor}));
 	auto* EditorLevel = EditorWorld->InitializePersistentLevel();
 	ASSERT_TRUE(EditorWorld->ActivatePersistentLevel());
 	ASSERT_NE(EditorLevel->SpawnActor<Durin::APlayerStart>("Start"), nullptr);

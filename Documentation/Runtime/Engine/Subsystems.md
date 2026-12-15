@@ -210,10 +210,11 @@ Project admission then loads its providers, requires a successful catalog,
 initializes default materials and the complete Engine subsystem set, and only
 then constructs and publishes the initial World with its frozen provider set.
 The Editor performs this admission after shell presentation; Project Browser has
-no initial project World or project-scoped Engine services. Worlds
-whose Outer is an Engine register a scoped initialization reference with that
-host, so retirement also closes unpublished World admission; the reference is
-removed after the World operation unwinds. Returned host initialization failures
+no initial project World or project-scoped Engine services. A strong local guard retains the World
+during initialization. The [World context](../World/LevelSystem.md)
+already exists for hosted Worlds when service callbacks run. Shutdown
+closes admission through this registry even before selection.
+Returned host initialization failures
 request ordinary shutdown. Unexpected subsystem callback exceptions clean partial
 collection and unpublished World state before propagating to the outer execution boundary.
 

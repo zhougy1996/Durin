@@ -175,18 +175,6 @@ namespace Durin
 	auto DEngine::EndTransaction() -> int32 { return 0; }
 	auto DEngine::CancelTransaction(int32) -> void {}
 
-	DEngine::FWorldInitializationScope::FWorldInitializationScope(DEngine& InHost, DWorld& InWorld)
-		: Host(InHost), World(InWorld)
-	{
-		Host.InitializingWorlds.push_back(&World);
-		if (Host.bShutdownRequested) World.BeginTearingDown();
-	}
-
-	DEngine::FWorldInitializationScope::~FWorldInitializationScope()
-	{
-		std::erase(Host.InitializingWorlds, &World);
-	}
-
 	auto DEngine::InitializeEngineSubsystems() -> void
 	{
 		requiref(!bShutdownComplete, "Engine subsystem initialization is one-shot.");
@@ -200,11 +188,6 @@ namespace Durin
 		EngineSubsystems.AddReferencedObjects(Collector);
 		DObject* Manager = AssetManager.Get();
 		Collector.AddReferencedObject(Manager);
-		for (DWorld* World : InitializingWorlds)
-		{
-			DObject* Object = World;
-			Collector.AddReferencedObject(Object);
-		}
 	}
 
 	auto DEngine::Init(const FEngineInitContext& Context) -> bool
@@ -295,11 +278,8 @@ namespace Durin
 			DWorld* World;
 			~FUnpublishedWorld() { if (World) { World->CleanupWorld(); MarkObjectHierarchyAsGarbage(World); } }
 		} Unpublished{World};
-		World->SetWorldType(GetInitialWorldType());
-		World->SetRenderScene(MainScene.get());
-		World->InitializeSubsystems();
-		if (bShutdownRequested || World->IsShutdownRequested()) return std::unexpected("World retired during initialization.");
-		SetWorld(World);
+		if (!World->InitWorld({.Type = GetInitialWorldType(), .Scene = MainScene.get()}) || !SetWorld(World))
+			return std::unexpected("World retired during initialization.");
 		Unpublished.World = nullptr;
 		return {};
 	}
@@ -395,7 +375,6 @@ namespace Durin
 		if (MapChange) MapChange->OnComplete = {};
 		const auto Contexts = WorldContexts;
 		for (const auto& Context : Contexts) if (auto* World = Context.World()) World->BeginTearingDown();
-		for (DWorld* World : InitializingWorlds) World->BeginTearingDown();
 	}
 
 	auto DEngine::RequestShutdown() -> void
@@ -538,6 +517,7 @@ namespace Durin
 	{
 		CheckGameThread();
 		check(World && Scene && !bShutdownRequested);
+		requiref(BindWorld(*World, World->GetWorldType()), "Cannot adopt a foreign or retired World.");
 		if (MainWorld.Get() != World) ReleaseSceneWorld();
 		else if (MainScene) MainScene->Release();
 		MainScene = std::move(Scene);
@@ -549,10 +529,10 @@ namespace Durin
 		for (const auto& Viewport : AuxiliarySceneViewports) if (Viewport) Viewport->SetSceneGeneration(Generation);
 		SetWorld(World);
 	}
-	auto DEngine::SetWorld(DWorld* InWorld) -> void
+	auto DEngine::SetWorld(DWorld* InWorld) -> bool
 	{
-		if (InWorld) RegisterWorldContext(*InWorld);
-		if (MainWorld.Get() == InWorld) return;
+		if (InWorld && !BindWorld(*InWorld, InWorld->GetWorldType())) return false;
+		if (MainWorld.Get() == InWorld) return true;
 		LastCameraViewSource = nullptr;
 		bHasCameraViewSource = false;
 		if (MainSceneViewport)
@@ -563,16 +543,25 @@ namespace Durin
 		if (MainWorld) MainWorld->SetRenderScene(nullptr);
 		MainWorld = InWorld;
 		if (MainWorld) MainWorld->SetRenderScene(MainScene.get());
+		return true;
 	}
-	auto DEngine::RegisterWorldContext(DWorld& World) -> void
+
+	auto DEngine::BindWorld(DWorld& World, EWorldType Type) -> bool
 	{
 		CheckGameThread();
-		for (auto& Context : WorldContexts)
-			if (Context.World() == &World) { Context.WorldType = World.GetWorldType(); return; }
-		FWorldContext Context;
-		Context.WorldType = World.GetWorldType(); Context.CurrentWorld = &World;
-		WorldContexts.push_back(std::move(Context));
+		if (bShutdownRequested || World.IsShutdownRequested() || World.IsPendingKill()) return false;
+		if (auto* OuterHost = Cast<DEngine>(World.GetOuter()); OuterHost && OuterHost != this) return false;
+		if (auto* Owner = World.HostEngine.Get(); Owner && Owner != this) return false;
+		if (GetWorldContextFromWorld(&World)) return World.GetWorldType() == Type;
+
+		auto& Context = WorldContexts.emplace_back();
+		World.WorldType = Type;
+		Context.WorldType = Type;
+		Context.CurrentWorld = &World;
+		World.HostEngine = this;
+		return true;
 	}
+
 	auto DEngine::DestroyWorldContext(DWorld* World) -> void
 	{
 		CheckGameThread();

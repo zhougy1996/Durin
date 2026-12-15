@@ -360,17 +360,26 @@ separate work allowance.
 
 ## Engine World Contexts
 
-One active editor engine owns the editor session and its services. Editor, PIE
-and preview Worlds are separate contexts, not separate editor engines.
-`DEngine::GetWorldContexts()` and `GetWorldContextFromWorld()` expose borrowed
-role/World views. Contexts contain weak identities; existing engine fields or
-preview owners retain World lifetime. Do not retain a context address across
-registration/removal. SetWorld registers the selected World. Ordinary travel
-does this before subsystem initialization. Failed travel removes the
-destination context during cleanup. For engine-owned Worlds initialized
-before selection, successful subsystem initialization registers the context.
-World shutdown removes it. Context mutation is private to Engine and World. Preview owners
-and tools never maintain the registry manually.
+One active editor engine owns the editor session and its services.
+The engine tracks hosted editor, PIE, preview and game Worlds in weak
+contexts. `GetWorldContexts()` and `GetWorldContextFromWorld()` return
+borrowed views. Reacquire them after registration or removal. Each host
+retains the active World and separate owners retain inactive Worlds.
+
+`InitWorld()` binds the role and host before subsystem callbacks. A callback
+can find the context while another World is still current. `SetWorld()`
+selects the current World and binds it first if necessary. Ordinary Game
+travel selects its destination before initialization. Editor map preparation
+and PIE initialization can run before selection. An independent World can
+initialize without a host. See [World subsystems](WorldSubsystems.md#initialization-and-shutdown).
+
+A foreign engine Outer, another live host, a closing World or a closing
+host prevents selection. Rejection leaves the current World and scene
+unchanged. Selecting null clears the current selection even at shutdown.
+Switching away preserves the context until World cleanup, including while
+the editor World is suspended for play. Cleanup removes the context after
+service deinitialization. A failed initialization unwinds before propagating
+an exception. The owner releases scene resources and any failed selection.
 
 `DEditorEngine::GetEditorWorldContext()` requires an initialized editor World;
 `GetPIEWorldContext()` returns null outside PIE. Context roles do not change the
