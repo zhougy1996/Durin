@@ -371,8 +371,7 @@ namespace Durin
 		if (!Pipeline)
 		{
 			Timings.Next("PreparePipeline");
-			Pipeline = Processor.ResolvePipeline(Batch, Material.ShaderMap,
-				Coordinator.GetGeneration_RenderThread(), VertexFactory.Declaration);
+			Pipeline = Processor.ResolvePipeline(Batch, Material.ShaderMap, VertexFactory.Declaration);
 			if (!Pipeline) return false;
 		}
 
@@ -387,7 +386,6 @@ namespace Durin
 		struct FStaticMeshCommandBuildContext
 		{
 			using FUniforms = FResolvedStaticMeshView::FMaterialUniform;
-			using FProgram = std::shared_ptr<const FMaterialShaderMap>;
 			struct FInputs
 			{
 				FSceneRenderPreparationConfig Config;
@@ -396,7 +394,6 @@ namespace Durin
 				const FMaterialRenderProxy* DefaultProxy = nullptr;
 				std::optional<FMaterialRenderData> Default;
 				std::unordered_map<const FUniformExpressionCache*, FUniforms> Uniforms;
-				std::unordered_map<FProgram, std::vector<std::pair<FMaterialShaderQuery, FMaterialShaders>>> Programs;
 			};
 			struct FPrimitive
 			{
@@ -408,7 +405,6 @@ namespace Durin
 				FPrimitiveRenderParticipation Participation;
 				FRHIUniformBufferRange Uniform;
 				std::vector<FMeshBatch> Meshes;
-				std::vector<std::pair<FProgram, FMaterialShaderQuery>> Missing;
 
 				auto GetLiveOwner() const -> FPrimitiveSceneInfo*
 				{
@@ -432,16 +428,6 @@ namespace Durin
 			std::vector<FEntry> Entries;
 			bool bBuilt = false;
 
-			auto FindShaders(const FProgram& Program, const FMaterialShaderQuery& Query) -> const FMaterialShaders*
-			{
-				const auto& Ready = Inputs->Programs.at(Program);
-				for (const auto& [Key, Shaders] : Ready)
-					if (Key == Query) return &Shaders;
-				auto& Missing = Current->Missing;
-				if (std::ranges::none_of(Missing, [&](const auto& Pair) { return Pair.first == Program && Pair.second == Query; }))
-					Missing.emplace_back(Program, Query);
-				return nullptr;
-			}
 		};
 
 		FCachedPassMeshDrawListContextDeferred::FCachedPassMeshDrawListContextDeferred()
@@ -465,8 +451,6 @@ namespace Durin
 				Uniforms.Uniform = Cache->GetRetainedUniformRange();
 				if (!FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(&Scene, Material, Uniforms.CollectionUniforms)) return;
 				Inputs->Uniforms.emplace(Cache.get(), std::move(Uniforms));
-				if (!Inputs->Programs.contains(Material.ShaderMap))
-					Inputs->Programs.emplace(Material.ShaderMap, FMaterialShaderMap::GetPublishedShaders(Material.ShaderMap, Generation));
 			};
 			if (auto* Default = GetFallbackMaterialRenderProxy_RenderThread(nullptr))
 			{
@@ -537,32 +521,11 @@ namespace Durin
 		{
 			CheckRenderingThread();
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PublishStaticMeshCommands");
-			FRenderResourceAttemptState Attempt;
-			FRenderPipelinePreparationScope SceneBatch(Attempt, {});
-			std::unordered_map<const FMaterialShaderMap*, std::vector<std::pair<FMaterialShaderQuery, bool>>> Requests;
 			for (auto& Range : Contexts)
 			{
 				auto& Work = *Range.Context;
 				require(Work.bBuilt);
 				if (Storage.Generation != Work.Inputs->Generation) continue;
-				for (const auto& Source : Work.Primitives)
-				{
-					if (Source.Missing.empty()) continue;
-					auto* Owner = Source.GetLiveOwner();
-					if (!Owner) continue;
-					for (const auto& [Program, Query] : Source.Missing)
-					{
-						auto& Queries = Requests[Program.get()];
-						auto It = std::ranges::find_if(Queries, [&](const auto& Pair) { return Pair.first == Query; });
-						if (It == Queries.end())
-						{
-							FMaterialShaders Shaders;
-							const auto Result = FMaterialShaderMap::RequestShaders(Program, Query, Storage.Generation, Shaders);
-							It = Queries.emplace(Queries.end(), Query, Result || Result.Status == ERenderResourceAvailability::Pending);
-						}
-						if (It->second) Owner->RequestStaticMeshUpdate();
-					}
-				}
 				for (auto& Entry : Work.Entries)
 				{
 					const auto& Source = *Entry.Primitive;
@@ -660,14 +623,8 @@ namespace Durin
 		// Shader types depend on the material, factory and pass, not depth or MRT count.
 		FMeshPassProcessorBatch PassBatch{Material.PlanningPassIdentity, *Factory, {},
 			Element.Draw.Topology, Source.Participation, bSupportsGBuffer};
-		FSelection Selection;
-		std::string Error;
-		if (!SelectMeshPass(PassBatch, Selection, Error)) return;
-		const auto* Published = Context.FindShaders(Material.ShaderMap, Selection.GetShaderQuery(PassBatch, Material.ShaderMap.get()));
-		if (!Published || !*Published) return;
 		FMeshPassShaders Shaders;
-		Shaders.MaterialShaders = *Published;
-		if (!BindShaders(*Factory, Selection, Shaders)) return;
+		if (!PrepareShaders(PassBatch, Material.ShaderMap, {}, Shaders, Batch.MaterialRenderProxy.GetReference())) return;
 		for (const bool bReversedZ : {false, true})
 		{
 			if (bShadow && bReversedZ) break;
@@ -963,7 +920,7 @@ namespace Durin
 				else
 				{
 					TraceMeshSelection(&ResolvedView, EMeshPipelinePass::GBuffer, "gbuffer_resolve");
-					Pipeline = ResolveGBufferPipeline(*Item.Command, ResolveMeshVertexDeclaration(*Primitive, Item), bModelData, Generation);
+					Pipeline = ResolveGBufferPipeline(*Item.Command, ResolveMeshVertexDeclaration(*Primitive, Item), bModelData);
 				}
 				ResolvedView.Draws[Item.ResolvedIndex].bReady = ResolvedView.IsReady(Item) && bool(Pipeline);
 				Ready = Pipeline && Ready;

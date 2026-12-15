@@ -155,7 +155,6 @@ namespace Durin
 			return Revision;
 		}
 		ENGINE_API auto ProcessCompilationResults_RenderThread() -> bool;
-		ENGINE_API auto ReleaseDeviceResources_RenderThread() -> void;
 		ENGINE_API auto Shutdown_RenderThread() -> void;
 
 	private:

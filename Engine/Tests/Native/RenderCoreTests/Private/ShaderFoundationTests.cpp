@@ -1,6 +1,11 @@
 #include "Materials/MaterialShaderMap.h"
 #include <gtest/gtest.h>
 #include "NativeRHIBackendTestSupport.h"
+#include "NativeTaskScheduler.h"
+#include "RenderingThread.h"
+#include "Rendering/SceneInterface.h"
+#include "Rendering/SplineMeshSceneProxy.h"
+#include "Materials/MaterialRenderProxy.h"
 
 #include "CoreGlobals.h"
 #include "Misc/Paths.h"
@@ -610,40 +615,55 @@ namespace Durin
 		Accepted->CompiledShaders[0].Variant.PermutationId = 3;
 		Accepted->CompilationOutput.Entries[1].Shader.PermutationId = 7;
 		Accepted->CompiledShaders[1].Variant.PermutationId = 7;
-		FMeshMaterialShaderMapCompileInput Input{.Identity = Identity, .Target = Accepted->Target,
-			.VertexFactoryType = &VertexFactoryType, .MeshPassKey = 1,
-			.AcceptedMap = Accepted, .bCreateRHIShaders = false};
-		Input.ShaderTypes.AddShaderType<FMaterialFixtureVertexShader>(3);
-		Input.ShaderTypes.AddShaderType<FMaterialFixtureFragmentShader>(7);
-		FMeshMaterialShaderMap MapA, MapB;
-		FShaderCompletion Error;
-		ASSERT_TRUE((Error = FMeshMaterialShaderMap::TryCompileSync(Input, MapA))) << Error.Error;
+		// Publish both permutations together. Their reflection distinguishes the selected code.
+		auto Alternate = Accepted->CompilationOutput.Entries[1];
+		Alternate.Shader.PermutationId = 8;
+		Accepted->CompilationOutput.Entries.push_back(Alternate);
+		auto Code = MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "AlternateFragment", 53);
+		Code.Reflection.PushConstantRanges.push_back({EShaderStageFlags::Fragment, 0, 4});
+		Accepted->CompiledShaders.push_back({std::move(Code), std::string(FragmentType.GetName())});
+		Accepted->CompiledShaders.back().Variant.PermutationId = 8;
+		ASSERT_TRUE(Accepted->FinalizeContent());
+		FMaterialShaderQuery Input{.Identity = Identity, .VertexFactoryType = &VertexFactoryType};
+		Input.Types.AddShaderType<FMaterialFixtureVertexShader>(3);
+		Input.Types.AddShaderType<FMaterialFixtureFragmentShader>(7);
+		FMaterialShaders MapA, MapB;
+		FShaderMapQueryResult Error;
+		ASSERT_TRUE((Error = FMaterialShaderMap::TryGetShaders(Accepted, Input, MapA))) << Error.Error;
 		FMaterialShaderTypes Reversed;
 		Reversed.AddShaderType(&FragmentType, 7);
 		Reversed.AddShaderType(&VertexType, 3);
-		EXPECT_EQ(Input.ShaderTypes, Reversed);
-		Input.ShaderTypes = Reversed;
-		ASSERT_TRUE((Error = FMeshMaterialShaderMap::TryCompileSync(Input, MapB))) << Error.Error;
-		EXPECT_EQ(MapA.GetCompatibilityHash(), MapB.GetCompatibilityHash());
-		EXPECT_EQ(MapA.GetCompatibilityText(), MapB.GetCompatibilityText());
+		EXPECT_EQ(Input.Types, Reversed);
+		Input.Types = Reversed;
+		ASSERT_TRUE((Error = FMaterialShaderMap::TryGetShaders(Accepted, Input, MapB))) << Error.Error;
+		EXPECT_TRUE(MapA.MatchesShaderTypes(Reversed));
+		const TMaterialShaderRef<FMaterialFixtureVertexShader> Vertex(MapA);
+		ASSERT_TRUE(Vertex);
+		EXPECT_EQ(Vertex.GetShader(), TMaterialShaderRef<FMaterialFixtureVertexShader>(MapB).GetShader());
 
-		Input.ShaderTypes = {};
-		Input.ShaderTypes.AddShaderType(&VertexType, 3);
-		Input.ShaderTypes.AddShaderType(&FragmentType, 8);
-		EXPECT_NE(Input.ShaderTypes, Reversed);
-		EXPECT_FALSE(FMeshMaterialShaderMap::TryCompileSync(Input, MapB));
-		Accepted->CompilationOutput.Entries[1].Shader.PermutationId = 8;
-		Accepted->CompiledShaders[1].Variant.PermutationId = 8;
-		ASSERT_TRUE((Error = FMeshMaterialShaderMap::TryCompileSync(Input, MapB))) << Error.Error;
-		EXPECT_NE(MapA.GetCompatibilityHash(), MapB.GetCompatibilityHash());
-
+		Input.Types = {};
+		Input.Types.AddShaderType(&VertexType, 3);
+		Input.Types.AddShaderType(&FragmentType, 9);
+		EXPECT_NE(Input.Types, Reversed);
+		EXPECT_FALSE(FMaterialShaderMap::TryGetShaders(Accepted, Input, MapB));
+		Input.Types = {};
+		Input.Types.AddShaderType(&VertexType, 3);
+		Input.Types.AddShaderType(&FragmentType, 8);
+		ASSERT_TRUE((Error = FMaterialShaderMap::TryGetShaders(Accepted, Input, MapB))) << Error.Error;
+		EXPECT_FALSE(MapB.MatchesShaderTypes(Reversed));
 		TMaterialShaderRef<FMaterialFixtureFragmentShader> Fragment(MapA);
-		ASSERT_TRUE(Fragment);
-		EXPECT_EQ(Fragment.GetIdentity(), Identity);
-		// Metadata-only maps must never enter RHI creation on lookup.
-		EXPECT_EQ(Fragment.GetRHIShader(false), nullptr);
+		TMaterialShaderRef<FMaterialFixtureFragmentShader> Other(MapB);
+		EXPECT_EQ(Vertex.GetShader(), TMaterialShaderRef<FMaterialFixtureVertexShader>(MapB).GetShader());
+		EXPECT_NE(Fragment.GetShader(), Other.GetShader());
 		MapA = {};
-		EXPECT_TRUE(Fragment);
+		MapB = {};
+		Accepted.reset();
+		ASSERT_TRUE(Fragment);
+		ASSERT_TRUE(Other);
+		EXPECT_EQ(Fragment.GetIdentity(), Identity);
+		EXPECT_TRUE(Fragment.GetReflection().PushConstantRanges.empty());
+		ASSERT_EQ(Other.GetReflection().PushConstantRanges.size(), 1u);
+		EXPECT_EQ(Other.GetReflection().PushConstantRanges.front().Size, 4u);
 		EXPECT_EQ(Fragment.GetShader()->GetType(), &FragmentType);
 	}
 
@@ -659,14 +679,19 @@ namespace Durin
 		Accepted->CompilationOutput.Entries.push_back({.Shader = {.Material = Identity, .ShaderType = std::string(FragmentType.GetName()),
 			.EntryPoint = "fragmentMain", .Target = Accepted->Target, .Frequency = EShaderFrequency::Fragment}});
 		Accepted->CompiledShaders = {{MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 61), std::string(FragmentType.GetName())}};
-		FMeshMaterialShaderMapCompileInput Input{.Identity = Identity, .Target = Accepted->Target,
-			.ShaderTypes = Types, .AcceptedMap = Accepted, .bCreateRHIShaders = false};
-		FMeshMaterialShaderMap Map;
+		FMaterialShaderQuery Input{.Types = Types, .Identity = Identity};
+		FMaterialShaders Map;
+		EXPECT_FALSE(FMaterialShaderMap::Register(Accepted));
+		ASSERT_TRUE(Accepted->FinalizeContent());
+		ASSERT_EQ(FMaterialShaderMap::Register(Accepted, true), Accepted);
 		Input.Identity.ProgramIdentity.Digest.HashLow ^= 1;
-		EXPECT_FALSE(FMeshMaterialShaderMap::TryCompileSync(Input, Map));
-		Input.Identity = Identity;
-		Accepted->CompiledShaders.front().SourceEntryPoint = "missingMain";
-		EXPECT_FALSE(FMeshMaterialShaderMap::TryCompileSync(Input, Map));
+		EXPECT_FALSE(FMaterialShaderMap::TryGetShaders(Accepted, Input, Map));
+		auto Broken = std::make_shared<FMaterialShaderMap>(*Accepted);
+		Broken->CompiledShaders.front().SourceEntryPoint = "missingMain";
+		EXPECT_FALSE(Broken->FinalizeContent());
+		EXPECT_FALSE(FMaterialShaderMap::Register(Broken, true));
+		EXPECT_EQ(FMaterialShaderMap::FindId(Accepted->ShaderMapId), Accepted);
+		FMaterialShaderMap::ClearCache();
 	}
 
 	TEST_F(FShaderFoundationTests, ShaderMapLookupByTypeIsStable)
@@ -800,7 +825,7 @@ namespace Durin
 
 	TEST_F(FShaderFoundationTests, ShaderMapResourceCacheReleasesExpiredEntries)
 	{
-		ClearShaderMapResourceCache();
+		const auto Baseline = GetShaderMapResourceCacheStats().LiveEntryCount;
 		FShaderType ShaderType("ReclaimableShader", "/Unit/ReclaimableShader", EShaderFrequency::Vertex, "vertexMain");
 		const std::array<const FShaderType*, 1> ShaderTypes = {&ShaderType};
 		FShaderCompilerOutput Output;
@@ -816,13 +841,13 @@ namespace Durin
 			FShaderOperationResult ErrorMessage;
 			ASSERT_TRUE((ErrorMessage = ShaderMap.Initialize(ShaderTypes, Output, Options))) << std::string(ErrorMessage.error());
 			const FShaderMapResourceCacheStats Stats = GetShaderMapResourceCacheStats();
-			EXPECT_EQ(Stats.EntryCount, 1u);
-			EXPECT_EQ(Stats.LiveEntryCount, 1u);
+			EXPECT_EQ(Stats.EntryCount, Baseline + 1);
+			EXPECT_EQ(Stats.LiveEntryCount, Baseline + 1);
 		}
 
 		const FShaderMapResourceCacheStats ReleasedStats = GetShaderMapResourceCacheStats();
-		EXPECT_EQ(ReleasedStats.EntryCount, 0u);
-		EXPECT_EQ(ReleasedStats.LiveEntryCount, 0u);
+		EXPECT_EQ(ReleasedStats.EntryCount, Baseline);
+		EXPECT_EQ(ReleasedStats.LiveEntryCount, Baseline);
 	}
 
 	TEST_F(FShaderFoundationTests, ShaderMapInitializeSeparatesCachedResourcesForMacroOrBytecodeChanges)
@@ -1693,6 +1718,111 @@ namespace Durin
 		}
 	};
 
+	TEST_F(FShaderFoundationTests, FixedMaterialStagePublishesOnceAcrossConsumersAndRejectsRetiredWork)
+	{
+		ASSERT_TRUE(InitializeGlobalShaderFixture());
+		FScopedShaderCompletionStub Backend;
+		struct FDependentScene final : FSceneInterface
+		{
+			uint32 Updates = 0;
+			void UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Proxies) override
+			{
+				EXPECT_TRUE(IsInRenderingThread());
+				EXPECT_EQ(Proxies.size(), 1u);
+				++Updates;
+			}
+			void AddPrimitive(DPrimitiveComponent*) override {}
+			void RemovePrimitive(DPrimitiveComponent*) override {}
+			void AddLight(DLightComponent*) override {}
+			void RemoveLight(DLightComponent*) override {}
+			void AddSkyLight(DSkyLightComponent*) override {}
+			void RemoveSkyLight(DSkyLightComponent*) override {}
+			void AddVolumetricCloud(DVolumetricCloudComponent*) override {}
+			void RemoveVolumetricCloud(DVolumetricCloudComponent*) override {}
+			void UpdateSkyLighting() override {}
+			void Release() override {}
+			void UpdatePrimitiveTransform(FPrimitiveComponentId, const FMatrix&) override {}
+			void UpdatePrimitiveVisibility(FPrimitiveComponentId, bool) override {}
+			void UpdatePrimitiveMaterialBinding(FPrimitiveComponentId, const FMaterialRenderProxyBindingUpdate&) override {}
+			void UpdateMaterialParameterCollection(std::shared_ptr<const FMaterialParameterCollectionSnapshot>) override {}
+			void UpdatePrimitiveCustomData(FPrimitiveComponentId, FPrimitiveCustomData) override {}
+			void UpdateInstancedStaticMeshInstances(FPrimitiveComponentId, FStaticMeshRenderInstances) override {}
+			void RemoveMaterialParameterCollection(FGuid) override {}
+			void UpdateSplineMeshDynamicData(FPrimitiveComponentId, FSplineMeshRenderDynamicData) override {}
+		} Scene;
+		Testing::FScopedTestTaskScheduler Scheduler;
+		InitRenderingThread();
+		const auto Proxy = MakeRefCount<FMaterialRenderProxy>();
+		EnqueueRenderCommand("SubscribeFixedMaterial", [&](FRHICommandListImmediate&) { Proxy->AddSceneReference(Scene); });
+		FlushRenderingCommands();
+		struct FCleanup
+		{
+			FMaterialRenderProxy& Proxy;
+			FSceneInterface& Scene;
+			~FCleanup()
+			{
+				EnqueueRenderCommand("ReleaseFixedMaterial", [this](FRHICommandListImmediate&) {
+					Proxy.RemoveSceneReference(Scene);
+					FMaterialShaderMap::ReleaseFixedShaders();
+				});
+				ShutdownRenderingThread();
+			}
+		} Cleanup{*Proxy, Scene};
+		static const FVertexFactoryType Factory("FixedPublicationFixture");
+		FMaterialShaderQuery Query{.VertexFactoryType = &Factory};
+		Query.Types.AddShaderType<FMaterialFixtureVertexShader>();
+		Backend.Stub->DeferMounted = true;
+		Backend.Stub->Completion.CompiledShaders.front() = MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "FixedVertex", 51);
+		FMaterialShaders First, Second;
+		auto Select = [&](FMaterialShaders& Out) { return FMaterialShaderMap::TryGetShaders({}, Query, Out, Proxy.GetReference()); };
+		EXPECT_EQ(Select(First).Status, ERenderResourceAvailability::Pending);
+		EXPECT_EQ(Select(Second).Status, ERenderResourceAvailability::Pending);
+		EXPECT_FALSE(First);
+		ASSERT_EQ(Backend.Stub->Pending.size(), 1u);
+		auto Complete = [&](size_t Index) { auto Deliver = std::move(Backend.Stub->Pending.at(Index)); Deliver(); };
+		FlushRenderingCommands();
+		EXPECT_EQ(Scene.Updates, 0u);
+		Complete(0);
+		FlushRenderingCommands();
+		EXPECT_EQ(Scene.Updates, 1u);
+		ASSERT_TRUE(Select(First));
+		ASSERT_TRUE(Select(Second));
+		const auto* Vertex = First.GetShader(EShaderFrequency::Vertex);
+		ASSERT_NE(Vertex, nullptr);
+		EXPECT_EQ(Vertex, Second.GetShader(EShaderFrequency::Vertex));
+		EXPECT_EQ(Backend.Stub->Compiles, 1u);
+
+		InvalidateShaderMapPreparations();
+		EXPECT_EQ(Select(Second).Status, ERenderResourceAvailability::Pending);
+		InvalidateShaderMapPreparations();
+		EXPECT_EQ(Select(Second).Status, ERenderResourceAvailability::Pending);
+		ASSERT_EQ(Backend.Stub->Pending.size(), 3u);
+		Complete(1);
+		EXPECT_EQ(Select(Second).Status, ERenderResourceAvailability::Pending);
+		Complete(2);
+		FlushRenderingCommands();
+		EXPECT_EQ(Scene.Updates, 2u);
+		ASSERT_TRUE(Select(Second));
+		EXPECT_NE(Vertex, Second.GetShader(EShaderFrequency::Vertex));
+		EXPECT_EQ(Vertex, First.GetShader(EShaderFrequency::Vertex));
+		EXPECT_EQ(Backend.Stub->Waits, 0u);
+
+		Backend.Stub->DeferMounted = false;
+		InvalidateShaderMapPreparations();
+		Backend.Stub->Completion = FShaderCompilerOutput::Failure("fixed stage failure");
+		const auto Failure = Select(Second);
+		EXPECT_EQ(Failure.Status, ERenderResourceAvailability::Failed);
+		EXPECT_NE(Failure.Error.find("fixed stage failure"), std::string::npos);
+		EXPECT_FALSE(Second);
+		EXPECT_EQ(Select(Second).Error, Failure.Error);
+		EXPECT_EQ(Backend.Stub->Compiles, 4u);
+		InvalidateShaderMapPreparations();
+		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
+		EXPECT_EQ(Select(Second).Status, ERenderResourceAvailability::Canceled);
+		FlushRenderingCommands();
+		EXPECT_EQ(Scene.Updates, 2u);
+	}
+
 	TEST_F(FShaderFoundationTests, CallbackWaitsAreScopedToTheirOwnRequest)
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture()); FScopedShaderCompletionStub Backend;
@@ -1757,8 +1887,6 @@ namespace Durin
 			EXPECT_EQ(Manager.CompileMountedSync("/Engine/Gizmo", {}).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(Manager.CompileGeneratedSync({}).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(InitializeShaderMapFromTypesSync(Map, Types, {}).Status, EShaderBuildStatus::Error);
-			FMeshMaterialShaderMap MaterialMap;
-			EXPECT_EQ(FMeshMaterialShaderMap::TryCompileSync({}, MaterialMap).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(Unsubmitted.Wait(), EShaderBuildWaitResult::WouldBlock);
 			EXPECT_EQ(Manager.FinishCompilation(Unsubmitted), EShaderBuildWaitResult::WouldBlock);
 			uint32 Delivered = 0;

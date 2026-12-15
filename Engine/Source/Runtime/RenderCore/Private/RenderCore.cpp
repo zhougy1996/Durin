@@ -11,7 +11,7 @@ namespace Durin
 		auto SupportsDynamicReloading() const -> bool override { return false; }
 		auto ShutdownModule() -> void override
 		{
-			ClearShaderMapResourceCache();
+			ReleaseShaderMapDeviceResources();
 			ShutdownShaderData();
 		}
 	};

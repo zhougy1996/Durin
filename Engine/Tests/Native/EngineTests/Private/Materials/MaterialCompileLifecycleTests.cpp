@@ -532,9 +532,8 @@ TEST_F(FMaterialAsyncCompileTests, InstalledShaderMapSurvivesResidentCacheEvicti
 	struct FClearCache { ~FClearCache() { FMaterialShaderMap::ClearCache(); } } Cleanup;
 	for (uint64 Index = 1; Index <= 128; ++Index)
 	{
-		auto Entry = std::make_shared<FMaterialShaderMap>();
+		auto Entry = std::make_shared<FMaterialShaderMap>(*Program);
 		Entry->ShaderMapId.Digest.HashLow = Index;
-		Entry->CompiledShaders.emplace_back();
 		ASSERT_EQ(FMaterialShaderMap::Register(Entry), Entry);
 	}
 	EXPECT_EQ(FMaterialShaderMap::FindId(Id), nullptr);

@@ -20,7 +20,6 @@ namespace Durin::RendererPrivate
 	};
 	struct FMeshPassShaders : FMeshMaterialShaderBindings
 	{
-		FShaderRHIRef FragmentShader;
 		uint32 VertexFactoryPass = 0;
 		FXxHash64 FactoryKey;
 		FXxHash64 LayoutKey;

@@ -1,5 +1,6 @@
 #include "RendererModule.h"
 #include "Shader/MaterialShader.h"
+#include "Shader/ShaderCookedLibrary.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MaterialShaderInputs.h"
@@ -47,14 +48,8 @@ namespace Durin
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "HitProxyFragmentMain");
 		};
 		DURIN_IMPLEMENT_MATERIAL_SHADER(FHitProxyFragmentShader);
-		const auto GHitProxyShaderRequest = [] {
-			const FShaderType* Type = &FHitProxyFragmentShader::StaticType();
-			FShaderRequestRegistration Registration;
-			(void)RegisterShaderRuntimeRequest({.Category = EShaderRuntimeRequestCategory::FeatureProgram,
-				.Owner = "HitProxy", .Name = "Surface.HitProxy"},
-				EShaderRequestEligibility::EditorOnly, Registration, std::span(&Type, 1));
-			return Registration;
-		}();
+		const FShaderProgramRegistration GHitProxyShaderRequest("HitProxy", "Surface.HitProxy",
+			EShaderRequestEligibility::EditorOnly, {&FHitProxyFragmentShader::StaticType()});
 
 		class FHitProxyOverlayVertexShader final : public FGlobalShader
 		{
@@ -408,7 +403,7 @@ namespace Durin::RendererPrivate
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassForward; }
 			auto GetFragmentShader(FMaterialShaderBlendModeKey) const -> FMeshPassFragmentShader override
 			{
-				return {&FHitProxyFragmentShader::StaticType(), "HitProxy", "Surface.HitProxy"};
+				return {&FHitProxyFragmentShader::StaticType(), "Surface.HitProxy"};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 4, false, true); }

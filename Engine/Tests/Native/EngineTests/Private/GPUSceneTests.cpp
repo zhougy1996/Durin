@@ -10,7 +10,6 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Misc/MountPaths.h"
 #include "Renderers/MeshRendererShared.h"
-#include "Renderers/RendererResourceDiagnostics.h"
 #include "../../RDGTestAccess.h"
 #include "../../RDGTestParameters.h"
 #include "SceneInfo.h"
@@ -196,12 +195,12 @@ namespace
 			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc&) noexcept -> FTextureRHIRef override
 			{ return {}; }
 			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> TRefCountPtr<FRHISampler> override { return {}; }
-			bool bAllowShaderCreation = false;
+			uint32 ShaderCreationCount = 0;
 		uint32 FailBufferCreationAt = 0;
 			auto RHICreateShader(const FRHIShaderCreateDesc& Desc) noexcept -> FShaderRHIRef override
 			{
-				if (bAllowShaderCreation) return MakeRefCount<FRHIShader>(Desc);
-				return {};
+				++ShaderCreationCount;
+				return MakeRefCount<FRHIShader>(Desc);
 			}
 			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
 			{
@@ -330,7 +329,7 @@ namespace
 		}
 	};
 
-	TEST_F(FGPUSceneTests, MeshPassShaderFailureRetriesOnlyForDeviceDependentErrors)
+	TEST_F(FGPUSceneTests, MeshPassDefersDeviceShadersUntilPipelineConstruction)
 	{
 		using namespace RendererPrivate;
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
@@ -341,43 +340,35 @@ namespace
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget));
 		const auto Compiled = Testing::CompileMaterial(Input);
 		ASSERT_TRUE(Compiled);
-		EnqueueRenderCommand("MeshPassShaderFailureRetry", [&](FRHICommandListImmediate&) {
+		class FDeclaration final : public FRHIVertexDeclaration
+		{
+		public:
+			FVertexDeclarationElementList Elements{};
+			const FVertexDeclarationElementList& GetElements() const override { return Elements; }
+		};
+		EnqueueRenderCommand("MeshPassLazyDeviceShaders", [&](FRHICommandListImmediate&) {
 			const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 			ASSERT_TRUE(Factory);
 			const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
 			FMaterialPlanningPassIdentity Material;
 			Material.ShaderMap = Compiled->CompilationOutput.Entries.front().Shader.Material;
 			const FMeshPassProcessorBatch Batch{Material, *Factory, {}, EGeometryTopology::TriangleList, {}};
-			for (const bool InvalidConfiguration : {false, true})
-			{
-				if (InvalidConfiguration) Material.ShaderMap.OpacityMaskThreshold = std::numeric_limits<float>::quiet_NaN();
-				FRenderResourceGeneration Generation;
-				TRenderResourceCreationSlot<FMeshPassShaders> Slot{ERenderResourceGenerationDependency::Shader};
-				int Attempts = 0;
-				auto Resolve = [&] {
-					return Slot.Resolve(Generation, [&] {
-						++Attempts;
-						using FResult = TRenderResourceCreateResult<FMeshPassShaders>;
-						FMeshPassShaders Shaders;
-						const auto Result = Processor.PrepareShaders(Batch, Compiled, {}, Shaders);
-						if (Result) return FResult::Success(std::move(Shaders));
-						EXPECT_EQ(Result.Status, ERenderResourceAvailability::Failed);
-						return FResult::Failure(MakeRendererResourceCreateError(Result, "MeshPass", "Forward"));
-					}, [](const FRenderResourceCreateDiagnostic&) {});
-				};
-				EXPECT_EQ(Resolve(), nullptr);
-				ASSERT_TRUE(Slot.GetFailure());
-				EXPECT_EQ(Slot.GetFailure()->Category, InvalidConfiguration ? ERenderResourceCreateErrorCategory::InvalidConfiguration
-					: ERenderResourceCreateErrorCategory::RHIResource);
-				EXPECT_EQ(Slot.GetFailure()->Cause, InvalidConfiguration ? "Invalid material opacity mask threshold."
-					: std::format("RHI shader creation returned null for Material type '{}'.", Factory->GetShaderType(Processor.GetVertexFactoryPass())->GetName()));
-				RHI.bAllowShaderCreation = true;
-				EXPECT_EQ(Resolve(), nullptr);
-				EXPECT_EQ(Attempts, 1);
-				Generation.Advance(ERenderResourceGenerationDependency::Device);
-				EXPECT_EQ(Resolve() != nullptr, !InvalidConfiguration);
-				EXPECT_EQ(Attempts, InvalidConfiguration ? 1 : 2);
-			}
+			FMeshPassShaders Shaders;
+			ASSERT_TRUE(Processor.PrepareShaders(Batch, Compiled, {}, Shaders));
+			EXPECT_EQ(RHI.ShaderCreationCount, 0u);
+			const auto Declaration = MakeRefCount<FDeclaration>();
+			FMeshPassShaderBindings Pipeline;
+			ASSERT_TRUE(Processor.PreparePipeline(Batch, Shaders, Declaration, Pipeline));
+			EXPECT_EQ(RHI.ShaderCreationCount, 2u);
+			ASSERT_TRUE(Processor.PreparePipeline(Batch, Shaders, Declaration, Pipeline));
+			EXPECT_EQ(RHI.ShaderCreationCount, 2u);
+
+			Material.ShaderMap.OpacityMaskThreshold = std::numeric_limits<float>::quiet_NaN();
+			const auto Invalid = Processor.PrepareShaders(Batch, Compiled, {}, Shaders);
+			EXPECT_EQ(Invalid.Status, ERenderResourceAvailability::Failed);
+			EXPECT_EQ(Invalid.FailureCategory, ERenderResourceCreateErrorCategory::InvalidConfiguration);
+			EXPECT_EQ(Invalid.Error, "Invalid material opacity mask threshold.");
+			EXPECT_EQ(RHI.ShaderCreationCount, 2u);
 		});
 		FlushRenderingCommands();
 	}

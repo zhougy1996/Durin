@@ -22,14 +22,10 @@ namespace Durin::RendererPrivate
 	DURIN_IMPLEMENT_MATERIAL_SHADER(FSingleLayerWaterDepthFragmentShader);
 	DURIN_IMPLEMENT_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader);
 	DURIN_IMPLEMENT_MATERIAL_SHADER(FSurfaceOpaqueShadowFragmentShader);
-	const auto GOpaqueShadowRequest = [] {
-		const FShaderType* Type = &FSurfaceOpaqueShadowFragmentShader::StaticType();
-		FShaderRequestRegistration Registration;
-		(void)RegisterShaderRuntimeRequest({.Category = EShaderRuntimeRequestCategory::FeatureProgram,
-			.Owner = "SurfaceMaterial", .Name = "Surface.OpaqueShadow"},
-			EShaderRequestEligibility::GameAndEditor, Registration, std::span(&Type, 1));
-		return Registration;
-	}();
+	const FShaderProgramRegistration GForwardRequest("SurfaceMaterial", "Surface.Forward",
+		EShaderRequestEligibility::GameAndEditor, {&FSurfaceFragmentShader::StaticType()});
+	const FShaderProgramRegistration GOpaqueShadowRequest("SurfaceMaterial", "Surface.OpaqueShadow",
+		EShaderRequestEligibility::GameAndEditor, {&FSurfaceOpaqueShadowFragmentShader::StaticType()});
 
 	struct FSurfaceMaterialResources::FState
 	{

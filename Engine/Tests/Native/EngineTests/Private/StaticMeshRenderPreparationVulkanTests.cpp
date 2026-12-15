@@ -124,6 +124,7 @@
 #include "StaticMesh/StaticMeshBuild.h"
 #include "StaticMesh/StaticMeshResources.h"
 
+#include <barrier>
 #include <gtest/gtest.h>
 #include <vulkan/vulkan.hpp>
 #include "VulkanRHIPrivate.h"
@@ -6090,6 +6091,7 @@ namespace
 TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODsBeforeVisibility)
 {
 	using namespace Durin;
+	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Disabled);
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
@@ -6100,10 +6102,22 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 	FModuleTestHarness Lifecycle("HiddenStaticMeshCommands");
 	Lifecycle.Start(Renderer);
 	FGeometryRendererCleanup RendererCleanup(Lifecycle);
+	TStrongObjectPtr<DMaterial> Single(NewObject<DMaterial>()), Double(NewObject<DMaterial>());
+	for (auto* Source : {Single.Get(), Double.Get()})
+	{
+		FMaterialStaticProperties Properties;
+		Properties.bTwoSided = Source == Double.Get();
+		ASSERT_TRUE(Source->SetStaticProperties(Properties));
+		FMaterialRootInputs Outputs;
+		Outputs.Get(EMaterialProperty::MP_BaseColor).SetConstant({0.7f, 0.4f, 0.2f});
+		ASSERT_TRUE(Source->SetMaterialExpressions({}, Outputs));
+		FinishTestAssetCompilation(*Source);
+		ASSERT_EQ(Source->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+	}
 	auto Data = MakeMultiLODRenderData();
 	FReleaseMesh ReleaseMesh{*Data};
 	FSceneTestOwner Scene;
-	const auto Material = MakeMaterial(EMaterialBlendMode::Opaque);
+	const FMaterialRenderProxyRef Material = Single->GetRenderProxy();
 	EnqueueRenderCommand("InitializePreparedStaticMeshResources", [&](FRHICommandListImmediate& Commands) {
 		ASSERT_TRUE(Data->InitResources(Commands));
 		Data->SetLODReady_RenderThread(2, false);
@@ -6142,20 +6156,17 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 	View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 	const auto Target = FRHITextureCreateDesc::Create2D("HiddenStaticMesh", 32, 32, EPixelFormat::SRGBA8_UNORM)
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
-	const auto RenderHidden = [&](size_t MinimumCommands) -> size_t {
+	const auto RenderHidden = [&](size_t ExpectedCommands) -> size_t {
 		size_t Count = 0;
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-		do
-		{
-			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
-				[&](FRHICommandListImmediate& Commands, FRHITexture*) {
-					EXPECT_FALSE(Scene->GetPrimitiveSceneInfos().front()->IsVisible());
-					EXPECT_EQ(ObservedProxy->Submissions, ExpectedSubmissions);
-					Count = Scene->GetCachedMeshDrawCommands(Commands, Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation).Num();
-				});
-			EXPECT_EQ(Result, ERenderViewResult::Success);
-			if (Result != ERenderViewResult::Success) break;
-		} while (Count < MinimumCommands && std::chrono::steady_clock::now() < Deadline);
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
+			[&](FRHICommandListImmediate& Commands, FRHITexture*) {
+				EXPECT_FALSE(Scene->GetPrimitiveSceneInfos().front()->IsVisible());
+				EXPECT_EQ(ObservedProxy->Submissions, ExpectedSubmissions);
+				Count = Scene->GetCachedMeshDrawCommands(Commands, Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation).Num();
+				EXPECT_EQ(Count, ExpectedCommands);
+				EXPECT_TRUE(Scene->UpdateStaticMeshes().empty());
+			});
+		EXPECT_EQ(Result, ERenderViewResult::Success);
 		return Count;
 	};
 	const auto SetLastLODReady = [&](bool bReady, bool bShadowOnly = false) {
@@ -6167,10 +6178,11 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 		});
 		FlushRenderingCommands();
 	};
-	// Wait through pending shader results. Forward and shadow can publish before GBuffer.
+	// A complete generated map publishes all hidden LODs in the first update.
 	const size_t PerLOD = GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5 ? 7u : 5u;
 	const auto TwoLODs = RenderHidden(2 * PerLOD);
 	ASSERT_EQ(TwoLODs, 2 * PerLOD);
+	EXPECT_EQ(RenderHidden(TwoLODs), TwoLODs);
 	SetLastLODReady(true);
 	const auto ThreeLODs = RenderHidden(3 * PerLOD);
 	ASSERT_EQ(ThreeLODs, 3 * PerLOD);
@@ -6191,7 +6203,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 
 	// Reproduce the Stage 0 bulk update across range boundaries with two materials
 	// and both transform signs. Each source retains both depth variants.
-	const auto TwoSided = MakeMaterial(EMaterialBlendMode::Opaque, true);
+	const FMaterialRenderProxyRef TwoSided = Double->GetRenderProxy();
 	for (uint32 Index = 0; Index < 8; ++Index)
 	{
 		FMatrix Transform(1.0);
@@ -6298,6 +6310,70 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 		EXPECT_EQ(Detached.Num(), 0u);
 	});
 	FlushRenderingCommands();
+}
+
+TEST(FStaticMeshRenderPreparationVulkanTests, ColdShaderPublicationSurvivesMapReplacementAndRecording)
+{
+	using namespace Durin;
+	using namespace Durin::Tests;
+	Durin::Testing::FScopedTestTaskScheduler Scheduler;
+	FModuleManager::Get().LoadModule("RenderCore");
+	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
+	ASSERT_NE(GDynamicRHI, nullptr);
+	InitRenderingThread();
+	struct FCleanup {
+		~FCleanup() { ShutdownRenderingThread(); Durin::Testing::ExitTestRHI(); }
+	} Cleanup;
+
+	const std::array<const FShaderType*, 2> Types{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
+	auto Map = std::make_shared<FShaderMapBase>();
+	ASSERT_TRUE(Map->Initialize(Types, GeometryDepthCaptureOutput));
+	auto Replacement = std::make_shared<FShaderMapBase>();
+	ASSERT_TRUE(Replacement->Initialize(Types, GeometryDepthCaptureOutput));
+	ASSERT_EQ(Map->GetResource(), Replacement->GetResource());
+	std::weak_ptr<FShaderMapBase> Previous = Map;
+	constexpr size_t Count = 8;
+	std::barrier Start(Count + 1);
+	std::array<std::optional<FRHICommandList>, Count> Lists;
+	std::array<FShaderRHIRef, Count> Results;
+	std::atomic<size_t> Executed{0};
+	std::array<std::jthread, Count> Workers;
+	for (size_t Index = 0; Index < Count; ++Index)
+	{
+		Workers[Index] = std::jthread([&, Index, Owner = Map] {
+			Start.arrive_and_wait();
+			auto* Vertex = Owner->GetShader(Types[0]);
+			Results[Index] = Vertex->GetOrCreateRHIShader();
+			EXPECT_EQ(Vertex->GetOrCreateRHIShader(), Results[Index].GetReference());
+			auto& List = Lists[Index].emplace();
+			List.EnqueueLambda([Shader = Results[Index], &Executed] {
+				EXPECT_NE(Shader.GetReference(), nullptr);
+				++Executed;
+			}, 0);
+			List.FinishRecording();
+		});
+	}
+	Map = std::move(Replacement);
+	Start.arrive_and_wait();
+	for (auto& Worker : Workers) Worker.join();
+	EXPECT_TRUE(Previous.expired());
+	ASSERT_NE(Results.front().GetReference(), nullptr);
+	for (const auto& Result : Results) EXPECT_EQ(Result.GetReference(), Results.front().GetReference());
+	for (size_t Index = 1; Index < Count; ++Index) Results[Index] = nullptr;
+	EXPECT_EQ(Map->GetShader(Types[0])->GetOrCreateRHIShader(), Results.front().GetReference());
+	EXPECT_EQ(Results.front()->GetRefCount(), Count + 2);
+	EnqueueRenderCommand("ReplayDelayedShaderReferences", [&](FRHICommandListImmediate& Cmd) {
+		for (auto& List : Lists) Cmd.QueueCommandList(std::move(*List));
+		Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+	});
+	FlushRenderingCommands();
+	EXPECT_EQ(Executed.load(), Count);
+	EXPECT_EQ(Results.front()->GetRefCount(), 2u);
+	EnqueueRenderCommand("ReleaseLiveShaderMap", [](FRHICommandListImmediate&) {
+		ReleaseShaderMapDeviceResources();
+	});
+	FlushRenderingCommands();
+	EXPECT_EQ(Results.front()->GetRefCount(), 1u);
 }
 
 TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentMaterialAndPSOSelection)
@@ -6515,7 +6591,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					DrawInitializer.SetRenderTargets(Initializer.RenderTargetLayout);
 					EXPECT_EQ(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(
 						Commands, DrawInitializer), ExpectedCommandPipeline);
-					EXPECT_EQ(Command.VertexShader->GetRHIShader(false), Initializer.BoundShaders.VertexShader);
+					EXPECT_EQ(Command.GetState().VertexShader, Initializer.BoundShaders.VertexShader);
 					EXPECT_EQ(Command.GetState().FragmentShader, Initializer.BoundShaders.FragmentShader);
 					EXPECT_EQ(Command.GetState().VertexDeclaration, Initializer.VertexDeclaration);
 				}
@@ -6552,8 +6628,6 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					const auto& ShadowStages = ShadowShaders.MaterialShaders;
 					ASSERT_NE(ShadowStages.GetShader(EShaderFrequency::Vertex), nullptr);
 					ASSERT_NE(ShadowStages.GetShader(EShaderFrequency::Fragment), nullptr);
-					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader(false), ShadowShaders.VertexShader->GetRHIShader(false));
-					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader(false), ShadowShaders.FragmentShader.GetReference());
 					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Compute), nullptr);
 					FMaterialShaderTypes WrongPermutation;
 					WrongPermutation.AddShaderType(ShadowStages.GetShader(EShaderFrequency::Vertex)->GetType(),
@@ -6565,6 +6639,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					const auto PipelineContext = PassProcessor.PreparePipeline(ShadowBatch, ShadowShaders, Primitive->CollectedBinding->Declaration, Pipeline);
 					if (!PipelineContext && Requests.HasPending()) { CommandReady = false; return; }
 					ASSERT_TRUE(PipelineContext) << PipelineContext.Error;
+					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader(), Pipeline.GetState().VertexShader.GetReference());
+					EXPECT_EQ(ShadowStages.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader(), Pipeline.GetState().FragmentShader.GetReference());
 #if PSO_PRECACHING_VALIDATE
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().Missed, 0u);
 					EXPECT_EQ(PSOPrecacheValidation::GetStatistics().TooLate, 0u);
@@ -6687,14 +6763,15 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
                     BindingDraw.Command = OriginalDescription;
                     const auto OriginalSourceIndex = BindingDraw.ResolvedIndex;
                     BindingDraw.ResolvedIndex = 123;
-                    // Resolving the same shader again must reuse the view bindings despite a new wrapper.
+                    // Repeated lookup must preserve shader identity and reusable vertex bindings.
                     Pipeline.VertexShader = Factory->Resolve(ShadowStages, ShadowShaders.VertexFactoryPass);
                     ASSERT_TRUE(Pipeline.VertexShader);
-                    ASSERT_NE(Pipeline.VertexShader, ShadowShaders.VertexShader);
+                    EXPECT_EQ(Pipeline.VertexShader->GetReflection(), ShadowShaders.VertexShader->GetReflection());
                     ASSERT_TRUE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input));
                     ASSERT_EQ(PassB.GetMeshDrawCommands().size(), 2u);
                     EXPECT_EQ(DynamicContextB.Finalized, 2u);
                     EXPECT_EQ(PassB.GetMeshDrawCommands().back().SourceDrawIndex, 123u);
+                    EXPECT_EQ(PassB.GetMeshDrawCommands().back().Command->VertexBindings, Original->VertexBindings);
                     EXPECT_NE(PassB.GetMeshDrawCommands().back().Command, Original);
                     EXPECT_EQ(PassB.GetMeshDrawCommands().back().PrimitiveIdBufferOffset, VisibleB.PrimitiveIdBufferOffset);
                     EXPECT_EQ(Original->DepthBias, *BindingDraw.RasterBias);

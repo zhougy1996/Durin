@@ -117,7 +117,7 @@ Final display performs exposure, tone mapping and optional FXAA once. GBuffer,
 AO, isolated-light, shadow/contact and cloud diagnostic routes bypass the effect.
 
 An admitted slot adds one full-resolution target (8 bytes/pixel).
-The pass requests the material fragment shader through `FMaterialShaderMap::RequestShaders`
+The pass selects the material fragment shader through `FMaterialShaderMap::TryGetShaders`
 with no vertex factory. It pairs that shader with the global full-screen vertex
 shader and uses the RHI pipeline cache for both the effect and its copy fallback.
 Pending compilation uses an intact accepted generation when available.

@@ -148,7 +148,8 @@ namespace Durin
 
 	auto FShader::GetOrCreateRHIShader(bool bRequired) -> FRHIShader*
 	{
-		return (ShaderMap && Type) ? ShaderMap->GetOrCreateShaderRHI(Type, bRequired) : nullptr;
+		return ShaderMap && ResourceIndex != INDEX_NONE_U32
+			? ShaderMap->GetResource()->GetShader(ResourceIndex, bRequired) : nullptr;
 	}
 
 	auto FShader::InitializeParameterBindings() -> FShaderOperationResult

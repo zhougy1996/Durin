@@ -16,7 +16,7 @@
 namespace Durin
 {
 	class FMaterialShaderMap;
-	class FMeshMaterialShaderMapPayload;
+	struct FMaterialShaderSelection;
 	struct FMaterialShaderEntryRequest;
 
 	// Classification only. Persisted requests use Shader type/entry identities.
@@ -61,6 +61,9 @@ namespace Durin
 		ENGINE_API auto InitializeParameterBindings() -> FShaderOperationResult override;
 		using FShader::FShader;
 		auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> { return AcceptedBindings; }
+	private:
+		friend class FMaterialShaderMap;
+		friend struct FFixedMaterialShader;
 		auto SetAcceptedParameterBindings(std::span<const FMaterialShaderBinding> Bindings) -> void
 		{ AcceptedBindings.assign(Bindings.begin(), Bindings.end()); OnAcceptedParameterBindings(); }
 	protected:
@@ -278,80 +281,46 @@ namespace Durin
 		auto operator==(const FMaterialShaderTypes&) const -> bool = default;
 
 	private:
-		friend class FMeshMaterialShaderMap;
 		friend class FMaterialShaderMap;
 		static constexpr size_t NumFrequencies = static_cast<size_t>(EShaderFrequency::Count);
 		std::array<const FShaderType*, NumFrequencies> ShaderType{};
 		std::array<uint32, NumFrequencies> PermutationId{};
 	};
 
-	// Cache entries are grouped by program and keyed by the complete query.
+	// A pass describes its selection independently of the current render resource generation.
 	struct FMaterialShaderQuery
 	{
 		FMaterialShaderTypes Types;
 		FMeshMaterialShaderMapIdentity Identity;
 		const FVertexFactoryType* VertexFactoryType = nullptr;
-		uint32 MeshPassKey = 0;
 		// An empty request selects the vertex stage from the accepted material program.
 		std::string FixedVertexRuntimeRequest;
 		std::string FixedFragmentRuntimeRequest;
-		auto operator==(const FMaterialShaderQuery&) const -> bool = default;
 	};
 
-	struct FMeshMaterialShaderMapCompileInput
+	template<typename ShaderType> class TMaterialShaderRef;
+
+	// Each typed reference keeps the selected stages and their validated layout alive.
+	struct FMaterialShaders
 	{
-		FMeshMaterialShaderMapIdentity Identity;
-		FShaderTargetIdentity Target;
-		const FVertexFactoryType* VertexFactoryType = nullptr;
-		uint32 MeshPassKey = 0;
-		uint32 MeshPermutationId = 0;
-		FMaterialShaderTypes ShaderTypes;
-		FShaderCompileOptions CompileOptions;
-		std::string FixedShaderRuntimeRequest;
-		std::string FixedFragmentRuntimeRequest;
-		// The pass selects ShaderTypes; generated code and bindings share one accepted map.
-		std::shared_ptr<const FMaterialShaderMap> AcceptedMap;
-		bool bUseFixedVertexStage = false;
-		bool bCreateRHIShaders = true;
-	};
+		explicit operator bool() const { return bool(Owner); }
+		ENGINE_API auto GetIdentity() const -> const FMeshMaterialShaderMapIdentity&;
+		ENGINE_API auto GetPipelineLayout() const -> const FPipelineLayoutDesc&;
+		ENGINE_API auto GetShader(EShaderFrequency Frequency) const -> FShader*;
+		ENGINE_API auto MatchesShaderTypes(const FMaterialShaderTypes& Types) const -> bool;
+		ENGINE_API auto UsesMaterialView() const -> bool;
 
-	struct FMaterialShaders;
-
-	class FMeshMaterialShaderMap
-	{
-	public:
-		FMeshMaterialShaderMap() = default;
-		explicit operator bool() const { return Payload != nullptr; }
-
-		// Native admission can yield Pending; OutShaders is published only on success.
-		ENGINE_API static auto TryCompile(const std::shared_ptr<const FMaterialShaderMap>& Program,
-			const FMaterialShaderQuery& Query, const FShaderCompileOptions& Options, FMaterialShaders& OutShaders) -> FShaderMapQueryResult;
-		// Startup/tool assembly with explicit synchronous fixed-stage compilation.
-		ENGINE_API static auto TryCompileSync(FMeshMaterialShaderMapCompileInput Input, FMeshMaterialShaderMap& OutMap) -> FShaderCompletion;
-
-		ENGINE_API auto GetIdentity() const
-			-> const FMeshMaterialShaderMapIdentity&;
-		ENGINE_API auto GetCompatibilityHash() const -> FXxHash128;
-		ENGINE_API auto GetCompatibilityText() const -> std::string_view;
-		ENGINE_API auto GetPipelineLayout() const
-			-> const FPipelineLayoutDesc&;
+		template<typename ShaderType>
+		auto TryGetShader(EShaderFrequency Frequency, TMaterialShaderRef<ShaderType>& OutShader) const -> bool
+		{
+			if (Frequency != ShaderType::StaticType().GetFrequency()) return false;
+			OutShader = TMaterialShaderRef<ShaderType>(*this);
+			return bool(OutShader);
+		}
 
 	private:
-		static auto Compile(FMeshMaterialShaderMapCompileInput Input, FMeshMaterialShaderMap& OutMap,
-			bool bSynchronous) -> FShaderMapQueryResult;
-		static auto Assemble(const FMeshMaterialShaderMapCompileInput& Input, std::span<const FShaderType* const> Stages,
-			const FShaderCompilerOutput& CompilerOutput,
-			std::span<const FMaterialShaderEntryRequest* const> Entries, FMeshMaterialShaderMap& OutMap) -> FShaderMapQueryResult;
-
-		explicit FMeshMaterialShaderMap(
-			std::shared_ptr<FMeshMaterialShaderMapPayload> InPayload)
-			: Payload(std::move(InPayload)) {}
-
-		ENGINE_API auto GetShader(EShaderFrequency Frequency) const -> FShader*;
-		ENGINE_API auto GetRHIShader(EShaderFrequency Frequency) const -> FRHIShader*;
-		std::shared_ptr<FMeshMaterialShaderMapPayload> Payload;
-		friend struct FMaterialShaders;
-		template<typename ShaderType> friend class TMaterialShaderRef;
+		friend class FMaterialShaderMap;
+		std::shared_ptr<const FMaterialShaderSelection> Owner;
 	};
 
 	template<typename ShaderType>
@@ -359,7 +328,7 @@ namespace Durin
 	{
 	public:
 		TMaterialShaderRef() = default;
-		explicit TMaterialShaderRef(const FMeshMaterialShaderMap& Map)
+		explicit TMaterialShaderRef(const FMaterialShaders& Map)
 			: Owner(Map)
 		{
 			static_assert(std::derived_from<ShaderType, FMaterialShader>);
@@ -371,9 +340,7 @@ namespace Durin
 		auto GetShader() const -> ShaderType* { return Shader; }
 		auto GetRHIShader(bool bRequired = true) const -> FRHIShader*
 		{
-			auto* Published = Shader ? Owner.GetRHIShader(Shader->GetType()->GetFrequency()) : nullptr;
-			check(!bRequired || Published);
-			return Published;
+			return Shader ? Shader->GetOrCreateRHIShader(bRequired) : nullptr;
 		}
 		auto GetIdentity() const -> const FMeshMaterialShaderMapIdentity&
 		{
@@ -387,37 +354,8 @@ namespace Durin
 		explicit operator bool() const { return Shader != nullptr; }
 
 	private:
-		FMeshMaterialShaderMap Owner;
+		FMaterialShaders Owner;
 		ShaderType* Shader = nullptr;
-		friend struct FMaterialShaders;
-	};
-
-	// Keep the selected stages alive even after the runtime cache changes generation.
-	struct FMaterialShaders
-	{
-		explicit operator bool() const { return bool(Owner); }
-		auto GetIdentity() const -> const FMeshMaterialShaderMapIdentity& { return Owner.GetIdentity(); }
-		auto GetPipelineLayout() const -> const FPipelineLayoutDesc& { return Owner.GetPipelineLayout(); }
-
-		auto GetShader(EShaderFrequency Frequency) const -> FShader* { return Owner.GetShader(Frequency); }
-		auto GetRHIShader(EShaderFrequency Frequency) const -> FRHIShader* { return Owner.GetRHIShader(Frequency); }
-		ENGINE_API auto MatchesShaderTypes(const FMaterialShaderTypes& Types) const -> bool;
-		ENGINE_API auto UsesMaterialView() const -> bool;
-
-		template<typename ShaderType>
-		auto TryGetShader(EShaderFrequency Frequency, TMaterialShaderRef<ShaderType>& OutShader) const -> bool
-		{
-			static_assert(std::derived_from<ShaderType, FMaterialShader>);
-			auto* Shader = dynamic_cast<ShaderType*>(GetShader(Frequency));
-			if (!Shader) return false;
-			OutShader.Owner = Owner;
-			OutShader.Shader = Shader;
-			return true;
-		}
-
-	private:
-		friend class FMeshMaterialShaderMap;
-		FMeshMaterialShaderMap Owner;
 	};
 
 	template<typename ShaderType>

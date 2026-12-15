@@ -106,7 +106,7 @@ namespace Durin::RendererPrivate
 			auto GetFragmentShader(FMaterialShaderBlendModeKey Blend) const -> FMeshPassFragmentShader override
 			{
 				if (Blend == EMaterialBlendMode::Masked) return {&FSurfaceMaskedShadowFragmentShader::StaticType()};
-				return {&FSurfaceOpaqueShadowFragmentShader::StaticType(), "SurfaceMaterial", "Surface.OpaqueShadow"};
+				return {&FSurfaceOpaqueShadowFragmentShader::StaticType(), "Surface.OpaqueShadow"};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 2, true); }

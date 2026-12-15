@@ -254,6 +254,11 @@ namespace Durin
 		SourceMap = std::move(Translation.SourceMap);
 		CompiledShaders = std::move(Stages);
 		CompileTime = Translation.CompileTime;
+		if (auto Result = FinalizeContent(); !Result)
+		{
+			Diagnostics.push_back({.Message = std::move(Result.error())});
+			return EMaterialProgramStatus::Error;
+		}
 		return EMaterialProgramStatus::Ok;
 	}
 #endif

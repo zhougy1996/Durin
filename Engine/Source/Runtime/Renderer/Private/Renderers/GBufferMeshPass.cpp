@@ -12,6 +12,7 @@
 #include "RHI.h"
 #include "Shader/MaterialShader.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "Shader/ShaderCookedLibrary.h"
 #include "SceneView.h"
 
 namespace Durin
@@ -39,6 +40,8 @@ namespace Durin
 		};
 
 		DURIN_IMPLEMENT_MATERIAL_SHADER(FGBufferFragmentShader);
+		const FShaderProgramRegistration GGBufferRequest("SurfaceMaterial", "Surface.GBuffer",
+			EShaderRequestEligibility::GameAndEditor, {&FGBufferFragmentShader::StaticType()});
 
 	} // namespace
 
@@ -54,7 +57,7 @@ namespace Durin::RendererPrivate
 	}
 
 	auto ResolveGBufferPipeline(const FMeshDrawDescription& Draw, FRHIVertexDeclaration* Declaration,
-		bool bModelData, const FRenderResourceGeneration& Generation) -> FMeshPassShaderBindings
+		bool bModelData) -> FMeshPassShaderBindings
 	{
 		const auto& Key = Draw.PipelineKey;
 		if (!Declaration || !IsGBufferLayoutSupported(Key.Material, bModelData)) return {};
@@ -64,7 +67,7 @@ namespace Durin::RendererPrivate
 		const FMeshPassProcessorBatch Batch{Key.Material, *Factory, {Key.Rasterizer, Key.Depth, {}, bModelData},
 			Key.Topology, {}, Draw.bSupportsGBuffer};
 		if (!Processor.ShouldDrawBatch(Batch)) return {};
-		return Processor.ResolvePipeline(Batch, Draw.Material.ShaderMap, Generation, Declaration);
+		return Processor.ResolvePipeline(Batch, Draw.Material.ShaderMap, Declaration);
 	}
 
 	namespace
@@ -84,7 +87,7 @@ namespace Durin::RendererPrivate
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override { return Config.Settings.bHybrid; }
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassGBuffer; }
 			auto GetFragmentShader(FMaterialShaderBlendModeKey) const -> FMeshPassFragmentShader override {
-				return {&FGBufferFragmentShader::StaticType()};
+				return {&FGBufferFragmentShader::StaticType(), "Surface.GBuffer"};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{

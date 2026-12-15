@@ -4,7 +4,7 @@ Summary: Define registration, atomic map publication, typed lookup, reload recov
 
 Modules: Engine, RenderCore, Renderer, ShaderFormat
 
-Last reviewed: 2026-11-20
+Last reviewed: 2026-12-15
 
 ## Category and Ownership
 
@@ -119,19 +119,21 @@ in-flight and completed CPU outputs per target, type set, macros, and accepted
 Shader generation. Reload/manual generations retire earlier preparation; forced
 reload forces replacement compilation. Failed requests remain terminal until
 invalidation. Preparation does not construct typed maps or RHI objects on workers.
-`FPreparedShaderMapScope` forbids synchronous compilation during thumbnail capture;
-material maps consume the prepared output in their requested stage order.
+`FPreparedShaderMapScope` forbids synchronous compilation during thumbnail capture.
 Thumbnail passes read their global shaders directly from the published map.
 Unavailable prepared outputs defer the resource attempt as `Pending`, without
 publishing a failure or suppressing a same-generation retry. Pending observations
 are local to the current capture; each slot defers only when its own factory
 encounters an unavailable output. Scene capture returns `RendererResourcesPending`
 before graph execution so the thumbnail owner can retry. Fixed material stages
-use material-independent requests: material permutation macros belong to the
-accepted generated program, not to the fixed opaque-shadow preparation.
+have their own [publication lifecycle](../Materials/MaterialShaderStages.md#atomic-admission).
+PSO collection and draw preparation share each pending job.
 
-Normal lookup and lifecycle operations occur on the rendering thread after
-Engine initialization. Renderer owns command admission but passes values
+Global map lookup and publication occur on the rendering thread after
+Engine initialization. A retained section allows workers to resolve its
+RHI shaders concurrently. Shutdown drains those users before releasing
+the resource slots. One process owns one RHI lifetime.
+Renderer owns command admission but passes values
 and callbacks explicitly; RenderCore has no dependency on Renderer and no
 pointer to `FRendererResourceCoordinator`.
 

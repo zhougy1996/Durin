@@ -13,7 +13,6 @@
 namespace Durin
 {
 	class FFullscreenGeometryResources;
-	struct FRenderResourceGeneration;
 	namespace RendererPrivate { class FSurfaceMaterialResources; }
 	class FRHICommandListImmediate;
 	class FScene;
@@ -88,7 +87,7 @@ namespace Durin
 			std::span<const FViewInfo> Views, FRDGTextureRef Color, FRDGTextureRef Depth) -> bool;
 		auto Prepare(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			FPostProcessResources& Resources, RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials,
-			const FRenderResourceGeneration& Generation, const FViewInfo& View, const FScene* Scene,
+			const FViewInfo& View, const FScene* Scene,
 			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
 		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,

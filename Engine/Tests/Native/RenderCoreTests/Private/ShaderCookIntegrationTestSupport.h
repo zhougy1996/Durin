@@ -121,16 +121,13 @@ namespace Durin
 					return Request.Name.starts_with(std::format("MeshVertex.{}.", Type->GetName()));
 				});
 				ASSERT_NE(Factory, Factories.end());
-				FMeshMaterialShaderMap Map;
+				FMaterialShaders Map;
+				FShaderMapQueryResult Selection;
 				FMaterialShaderTypes VertexStages;
 				for (const auto* Type : RuntimeTypes) VertexStages.AddShaderType(Type);
-				ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
-					.Identity = {.ProgramIdentity = {.Digest = {.HashLow = 17, .HashHigh = 23}}},
-					.Target = (Metal ? MetalLibraryShaderTarget : VulkanShaderTarget),
-					.VertexFactoryType = *Factory,
-					.ShaderTypes = VertexStages,
-					.FixedShaderRuntimeRequest = Request.Name,
-					.bCreateRHIShaders = false}, Map))) << Request.Name << ": " << ShaderResult.Error;
+				ASSERT_TRUE((Selection = FMaterialShaderMap::TryGetShaders({}, {
+					.Types = VertexStages, .Identity = {.ProgramIdentity = {.Digest = {.HashLow = 17, .HashHigh = 23}}},
+					.VertexFactoryType = *Factory, .FixedVertexRuntimeRequest = Request.Name}, Map))) << Request.Name << ": " << Selection.Error;
 				EXPECT_TRUE(Map);
 				const size_t Pass = static_cast<size_t>(Request.Name.back() - '0');
 				ASSERT_LT(Pass, 4u);
@@ -171,23 +168,21 @@ namespace Durin
 				Accepted->CompilationOutput.Entries = std::move(Entries);
 				for (size_t Index = 0; Index < ComposedStages.size(); ++Index)
 					Accepted->CompiledShaders.push_back({std::move(ComposedStages[Index]), Accepted->CompilationOutput.Entries[Index].GetVariant()});
+				const auto Finalized = Accepted->FinalizeContent();
+				ASSERT_TRUE(Finalized) << Finalized.error();
 				auto ComposedShaderTypes = VertexStages;
 				ComposedShaderTypes.AddShaderType(ComposedTypes[1]);
-				ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
-					.Identity = {.ProgramIdentity = Program}, .Target = (Metal ? MetalLibraryShaderTarget : VulkanShaderTarget),
-					.VertexFactoryType = *Factory, .MeshPassKey = static_cast<uint32>(Pass),
-					.ShaderTypes = ComposedShaderTypes, .FixedShaderRuntimeRequest = Request.Name,
-					.AcceptedMap = Accepted, .bUseFixedVertexStage = Pass == 2, .bCreateRHIShaders = false}, Map))) << Request.Name << ": " << ShaderResult.Error;
-				if (Pass == 2)
+				ASSERT_TRUE((Selection = FMaterialShaderMap::TryGetShaders(Accepted, {
+					.Types = ComposedShaderTypes, .Identity = {.ProgramIdentity = Program}, .VertexFactoryType = *Factory,
+					.FixedVertexRuntimeRequest = Pass == 2 ? Request.Name : ""}, Map))) << Request.Name << ": " << Selection.Error;
+				if (Pass <= 2)
 				{
-					auto OpaqueTypes = VertexStages;
-					OpaqueTypes.AddShaderType(FragmentTypes[3]);
-					ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
-						.Identity = {.ProgramIdentity = Program}, .Target = (Metal ? MetalLibraryShaderTarget : VulkanShaderTarget),
-						.VertexFactoryType = *Factory, .MeshPassKey = 2,
-						.ShaderTypes = OpaqueTypes, .FixedShaderRuntimeRequest = Request.Name,
-						.FixedFragmentRuntimeRequest = "Surface.OpaqueShadow",
-						.bCreateRHIShaders = false}, Map))) << ShaderResult.Error;
+					constexpr std::array Names{"Surface.Forward", "Surface.GBuffer", "Surface.OpaqueShadow"};
+					auto Builtin = VertexStages;
+					Builtin.AddShaderType(FragmentTypes[Pass == 2 ? 3 : Pass]);
+					ASSERT_TRUE((Selection = FMaterialShaderMap::TryGetShaders({}, {
+						.Types = Builtin, .Identity = {.ProgramIdentity = Program}, .VertexFactoryType = *Factory,
+						.FixedVertexRuntimeRequest = Request.Name, .FixedFragmentRuntimeRequest = Names[Pass]}, Map))) << Selection.Error;
 				}
 			}
 		}

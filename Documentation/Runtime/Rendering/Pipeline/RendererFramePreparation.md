@@ -154,22 +154,24 @@ continues to report logical chunks. Join time measures the completion wait.
   The shading path and mesh pass identify the registration, including its factory,
   flags and PSO collector index. Desktop Forward and Hybrid use the Deferred
   shading path at all supported feature levels.
-  RenderThread freezes batches, material data, uniforms and published shader
+  RenderThread freezes batches, material data, uniforms and material map
   references once per update. Each range (one primitive in Editor, up to 12 in
   Game) runs enabled pass processors and builds private commands. Receiver depth
   conventions and GBuffer attachment counts occupy distinct cache slots.
   RenderThread merges in range order, checking generation, owner, list,
   revision and binding before sharing pipeline identities and publishing.
   Geometry release and LOD readiness changes retire the affected slots.
-  For missing shader stages the merge requests each program and query once.
-  A ready or pending response marks only affected live primitives for the
-  next update, including hidden ones. This preserves existing slots and
-  does not resubmit geometry. Terminal failures do not schedule retries.
-  Each completed material shader map publishes its RHI pointers alongside
-  its shader metadata.
-  Typed lookup reads those pointers, including a null result for a metadata-only
-  map. The command builder packs factory parameters from retained inputs without
-  a command list. Static, dynamic and hit-proxy draws use the same binding call.
+  Each range selects stages directly from the accepted material and fixed
+  shader resources. The merge has no shader request queue. A pending fixed
+  stage retains each dependent material proxy once. Successful completion
+  invalidates the proxy's static draw lists through the normal material
+  update path, including hidden primitives. Idle frames leave them alone.
+  The [material map](../Materials/MaterialShaderStages.md#logical-bindings-and-runtime-projection)
+  already owns generated shader objects. Pass selection retains the typed
+  shaders. Pipeline construction obtains RHI references lazily from each
+  shader's map resource. The command builder packs factory
+  parameters from retained inputs without a command list. Static, dynamic
+  and hit-proxy draws use the same binding call.
   Changing forward or hybrid route support marks initialized scene draw lists
   for a full static mesh update. A hit-proxy-only settings change leaves the
   ordinary mesh commands valid.

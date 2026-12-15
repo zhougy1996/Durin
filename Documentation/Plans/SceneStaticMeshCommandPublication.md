@@ -13,9 +13,10 @@ Stages 0 through 2 are complete for P1 of the [UE 5.8 Renderer Architecture road
 The single producer builds private ranges synchronously and publishes in capture
 order. [Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.md)
 moved pass selection into the range and shared pipeline identity into publication.
-Stage 3 will schedule
-primitive ranges through RDG and gate consumers on publication. Forced
-retry and delayed invalidation coverage remain open.
+[ShaderMap Resource Publication](ShaderMapResourcePublication.md) owns the
+next work. Complete maps currently need a second update on a cold lookup.
+Remove that dependency before Stage 3 schedules ranges through RDG.
+P1 will test overlapping invalidation during a real readiness transition.
 See Stage 2 evidence for validation and the hidden LOD test correction.
 Device changes and competing CPU work make elapsed time advisory for P1.
 Use ordered work counts, correctness and controlled overlap as acceptance
@@ -192,8 +193,8 @@ casters, ten memberships, ten shadow hits and zero misses.
 
 All sampled post-call dirty queue depths were zero. The second five-box
 update had five dirty entries, but the samples do not establish its cause.
-No positive pending-shader retry was observed. Force pending then ready in
-Stage 3 to verify retry independently of machine cache state.
+No positive pending-shader retry was observed. Stage 3 must force a
+readiness transition independently of machine cache state.
 
 Local evidence under `Build/P1Stage0/` includes `probe.patch` (removed from
 source after sampling), `mesh.log`, `mesh2.log`, `mesh3.log`, `shadow.log`,
@@ -310,23 +311,26 @@ writes shared buckets. No second producer remains.
 
 ### Stage 3: Schedule dirty builds and publish at first use
 
-Depends on Stage 2 and [resource ownership Stage 5](MeshDrawCommandResourceOwnership.md#stage-5-build-directly-from-dirty-primitive-ranges).
+Depends on Stage 2, [resource ownership Stage 5](MeshDrawCommandResourceOwnership.md#stage-5-build-directly-from-dirty-primitive-ranges)
+and [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
 
 - [ ] Carry material and scene resource readiness through static mesh addition
   to the cache task. Dispatch dirty primitive ranges before pass selection.
-  Verify that scheduling introduces no per-variant capture or resource writes.
+  Verify that scheduling introduces no per-variant capture, scene shader
+  requests or writes to shared draw lists during construction.
 
-- [ ] Force a pending shader followed by readiness. Verify one deduplicated
-  retry per dirty owner, no stale publication and no further dirty work
-  after successful recovery.
+- [ ] Force a pending shader to become ready during a delayed build.
+  Verify one coalesced update from the publishing owner, no stale
+  installation and no further dirty work after recovery. A complete map
+  must work on its first cold lookup without a scene retry.
 - [ ] Launch from scene update after batch refresh. Return immediately on an
   empty dirty set. Run independent family work before consuming the result.
   Keep exactly one outstanding publication per scene revision and order
   overlapping families before conflicting updates.
 - [ ] Validate revision and resource ownership before installing results.
   Reject stale output after detach, slot reuse, material replacement or device
-  invalidation. Preserve newer dirty requests and the existing pending shader
-  retry semantics. Fail closed on invalid input without exposing partial writes.
+  invalidation. Preserve newer dirty requests and resource completion
+  notifications. Fail closed on invalid input without exposing partial writes.
 - [ ] Connect all audited readers and writers to publication readiness.
   Exercise prepare-only, interactive, hit proxy, multiple views, family abort,
   resource recreation and shutdown while work is delayed.
@@ -336,14 +340,14 @@ Depends on Stage 2 and [resource ownership Stage 5](MeshDrawCommandResourceOwner
 
 Exit when a delayed build demonstrably overlaps independent work, a dependent
 reader cannot observe incomplete data, and stale work cannot repopulate a
-removed command or drop a retry.
+removed command or drop a newer update.
 
 ### Stage 4: Qualify the producer and hand off to relevance
 
 Depends on Stage 3.
 
 - [ ] Verify zero command builds for unchanged eligible primitives after warmup,
-  bounded rebuilds for isolated changes, explicit full invalidation, retry
+  bounded rebuilds for isolated changes, explicit full invalidation, resource
   recovery and identical command membership for inline and threaded runs.
 - [ ] Compare receiver and directional shadow output, readiness, fallback and
   draw counts against Stage 0. Check immediate and threaded RHI operation.

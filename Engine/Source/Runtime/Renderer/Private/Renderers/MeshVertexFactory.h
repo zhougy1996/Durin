@@ -17,7 +17,6 @@ namespace Durin::RendererPrivate
 	{
 	public:
 		virtual ~FMeshVertexShaderBinding() = default;
-		virtual auto GetRHIShader(bool bRequired = true) const -> FRHIShader* = 0;
 		virtual auto GetReflection() const -> const FShaderReflectionData* = 0;
 		virtual auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> { return {}; }
 		// Runs before recording. Prepare primitive/factory data and return borrowed

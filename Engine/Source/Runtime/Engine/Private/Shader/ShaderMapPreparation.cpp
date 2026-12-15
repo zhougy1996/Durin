@@ -1,4 +1,5 @@
 #include "Shader/ShaderMapPreparation.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/Shader.h"
@@ -191,6 +192,7 @@ namespace Durin
 	auto InvalidateShaderMapPreparations() -> void
 	{
 		++PreparationEpoch;
+		FMaterialShaderMap::ReleaseFixedShaders();
 	}
 
 	auto InitializeShaderMapFromTypes(FShaderMapBase& Map,

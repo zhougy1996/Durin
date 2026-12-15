@@ -15,10 +15,6 @@ namespace Durin::RendererPrivate
 			auto GetReflection() const -> const FShaderReflectionData* override { return Shader ? &Shader.GetShader()->GetReflection() : nullptr; }
 			auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> override
 			{ return Shader ? Shader.GetShader()->GetAcceptedParameterBindings() : std::span<const FMaterialShaderBinding>{}; }
-			auto GetRHIShader(bool bRequired) const -> FRHIShader* override
-			{
-				return Shader.GetRHIShader(bRequired);
-			}
 			auto Prepare(const FRHIUniformBufferRange& Transform,
 				const FVertexFactoryBinding& Binding) const -> FMeshDrawShaderBindings override
 			{

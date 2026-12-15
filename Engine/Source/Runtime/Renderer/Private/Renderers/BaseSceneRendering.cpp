@@ -213,7 +213,7 @@ namespace Durin::RendererPrivate
 			{
 				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater) return {&FSingleLayerWaterFragmentShader::StaticType()};
 				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWaterDepth) return {&FSingleLayerWaterDepthFragmentShader::StaticType()};
-				else return {&FSurfaceFragmentShader::StaticType()};
+				else return {&FSurfaceFragmentShader::StaticType(), "Surface.Forward"};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 8); }

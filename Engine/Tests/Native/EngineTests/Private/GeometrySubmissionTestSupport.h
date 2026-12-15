@@ -220,7 +220,7 @@ namespace Durin::Tests
 		}
 		auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> override { return Bindings; }
 		auto GetReflection() const -> const FShaderReflectionData* override { return Shader ? &Shader.GetShader()->GetReflection() : nullptr; }
-		auto GetRHIShader(bool bRequired) const -> FRHIShader* override { return Shader.GetRHIShader(bRequired); }
+
 		auto Prepare(const FRHIUniformBufferRange& Transform,
 			const FVertexFactoryBinding& Binding) const -> RendererPrivate::FMeshDrawShaderBindings override
 		{

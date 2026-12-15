@@ -145,22 +145,24 @@ namespace Durin
 		return {};
 	}
 
-	auto GetOrCreateStageRHIShader(std::shared_ptr<const FShaderCode> Code) -> FShaderRHIRef
+	auto FShaderMapResource::CreateRHIShader(uint32 Index) const -> FShaderRHIRef
 	{
-		if (!Code) return {};
-		const auto Desc = MakeShaderCreateDesc(std::move(Code));
+		const auto Desc = MakeShaderCreateDesc(Code.GetSharedShaderCode(Index));
 		auto& State = ShaderDataState();
-		std::unique_lock Lock(State.Mutex);
-		if (!State.Configuration || State.Configuration->Domain != EShaderDataDomain::Cooked)
+		bool bCooked;
 		{
-			Lock.unlock();
-			return GDynamicRHI->RHICreateShader(Desc);
+			std::lock_guard Lock(State.Mutex);
+			bCooked = State.Configuration && State.Configuration->Domain == EShaderDataDomain::Cooked;
+			if (bCooked)
+				if (auto Found = State.StageShaders.find(Desc.ShaderIdentity); Found != State.StageShaders.end())
+					return Found->second;
 		}
-		const auto Found = State.StageShaders.find(Desc.ShaderIdentity);
-		if (Found != State.StageShaders.end()) return Found->second;
+
 		auto Shader = GDynamicRHI->RHICreateShader(Desc);
-		if (Shader) State.StageShaders.emplace(Desc.ShaderIdentity, Shader);
-		return Shader;
+		if (!bCooked || !Shader) return Shader;
+		// Cooked maps share a device shader by its complete published stage identity.
+		std::lock_guard Lock(State.Mutex);
+		return State.StageShaders.try_emplace(Desc.ShaderIdentity, Shader).first->second;
 	}
 
 	auto LoadCookedMaterialShaderCode(FXxHash128 Hash, std::string& OutError) -> FSharedByteBuffer

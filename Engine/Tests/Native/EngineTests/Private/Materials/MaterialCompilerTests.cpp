@@ -188,14 +188,13 @@ TEST(FMaterialShaderStageTests, SameTypePermutationsCompileReuseAndResolveIndepe
 	for (const size_t Slot : {*First, *Second})
 	{
 		const auto& Contract = Map.CompilationOutput.Entries[Slot];
-		FMeshMaterialShaderMapCompileInput Request{
-			.Identity = Contract.Shader.Material, .Target = Map.Target,
-			.VertexFactoryType = Factory,
-			.AcceptedMap = Compiled, .bCreateRHIShaders = false};
-		Request.ShaderTypes.AddShaderType(ShaderType, Contract.Shader.PermutationId);
-		Request.CompileOptions.Target = VulkanShaderTarget;
-		FMeshMaterialShaderMap Runtime;
-		const auto Admitted = FMeshMaterialShaderMap::TryCompileSync(Request, Runtime);
+		FMaterialShaderQuery Request{
+			.Identity = Contract.Shader.Material,
+			.VertexFactoryType = Factory};
+		Request.Types.AddShaderType(ShaderType, Contract.Shader.PermutationId);
+
+		FMaterialShaders Runtime;
+		const auto Admitted = FMaterialShaderMap::TryGetShaders(Compiled, Request, Runtime);
 		ASSERT_TRUE(Admitted) << Admitted.Error;
 	}
 
@@ -251,14 +250,13 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	ASSERT_TRUE(Entry->Mesh);
 	EXPECT_EQ(Entry->Mesh->VertexFactoryType, "M15TestVertexFactory");
 	const FShaderType* Type = &FM15TestVertexShader::StaticType();
-	FMeshMaterialShaderMapCompileInput Admission{
-		.Identity = Entry->Shader.Material, .Target = Map.Target,
-		.VertexFactoryType = GetM15TestFactory(),
-		.AcceptedMap = Compiled, .bCreateRHIShaders = false};
-	Admission.ShaderTypes.AddShaderType(Type, 37);
-	Admission.CompileOptions.Target = VulkanShaderTarget;
-	FMeshMaterialShaderMap Accepted;
-	const auto Admitted = FMeshMaterialShaderMap::TryCompileSync(Admission, Accepted);
+	FMaterialShaderQuery Admission{
+		.Identity = Entry->Shader.Material,
+		.VertexFactoryType = GetM15TestFactory()};
+	Admission.Types.AddShaderType(Type, 37);
+
+	FMaterialShaders Accepted;
+	const auto Admitted = FMaterialShaderMap::TryGetShaders(Compiled, Admission, Accepted);
 	ASSERT_TRUE(Admitted) << Admitted.Error;
     ASSERT_TRUE(Accepted);
     const auto* Runtime = TMaterialShaderRef<FM15TestVertexShader>(Accepted).GetShader();
@@ -274,14 +272,14 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
     EXPECT_EQ(Submitted[0].Resource, Buffer.GetReference());
     EXPECT_EQ(Submitted[0].SetIndex, Offset->SetIndex); EXPECT_EQ(Submitted[0].BindingIndex, Offset->BindingIndex);
     EXPECT_EQ(Submitted[0].Offset, 16u);
-	Admission.ShaderTypes = {};
-	Admission.ShaderTypes.AddShaderType(Type, 38);
-	EXPECT_FALSE(FMeshMaterialShaderMap::TryCompileSync(Admission, Accepted));
+	Admission.Types = {};
+	Admission.Types.AddShaderType(Type, 38);
+	EXPECT_FALSE(FMaterialShaderMap::TryGetShaders(Compiled, Admission, Accepted));
 	EXPECT_FALSE(Accepted);
-	Admission.ShaderTypes = {};
-	Admission.ShaderTypes.AddShaderType(Type, 37);
+	Admission.Types = {};
+	Admission.Types.AddShaderType(Type, 37);
 	Admission.VertexFactoryType = nullptr;
-	EXPECT_FALSE(FMeshMaterialShaderMap::TryCompileSync(Admission, Accepted));
+	EXPECT_FALSE(FMaterialShaderMap::TryGetShaders(Compiled, Admission, Accepted));
 	Admission.VertexFactoryType = GetM15TestFactory();
 	// Local and extension factories both use VertexMain. The local pass type was excluded above.
 	const auto& Types = FShaderType::GetTypeList();
@@ -293,9 +291,9 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	const auto* Local = FindMaterialShaderEntry((*LocalType)->GetName());
 	ASSERT_TRUE(Local && Local->VertexFactory);
 	EXPECT_FALSE(Map.FindShaderIndex(**LocalType, Local->VertexFactory(), Local->PermutationId));
-	EXPECT_FALSE(Map.FindShaderIndex(*Type, Local->VertexFactory(), Admission.ShaderTypes.GetPermutationId(EShaderFrequency::Vertex)));
+	EXPECT_FALSE(Map.FindShaderIndex(*Type, Local->VertexFactory(), Admission.Types.GetPermutationId(EShaderFrequency::Vertex)));
 	Admission.Identity.ProgramIdentity.Digest.HashLow ^= 1;
-	EXPECT_FALSE(FMeshMaterialShaderMap::TryCompileSync(Admission, Accepted));
+	EXPECT_FALSE(FMaterialShaderMap::TryGetShaders(Compiled, Admission, Accepted));
 	Input.Environment.Quality = EMaterialQualityLevel::High;
 	EXPECT_FALSE(std::ranges::contains(SelectMaterialShaderEntries(Input.StaticProperties, true, Input.IR.Domain, &Input.Environment), std::string("FM15TestVertexShader"), &FMaterialShaderVariant::ShaderType));
 	Input.Environment.Quality = EMaterialQualityLevel::Low;
@@ -305,8 +303,7 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	EXPECT_EQ(std::ranges::count(SameEntry->CompiledShaders, std::string("VertexMain"), &FShaderCode::SourceEntryPoint), 2);
 	const auto& Both = *SameEntry;
 	Admission.Identity = std::ranges::find_if(Both.CompilationOutput.Entries, [](const auto& E) { return E.Shader.ShaderType == "FM15TestVertexShader"; })->Shader.Material;
-	Admission.AcceptedMap = SameEntry;
-	EXPECT_TRUE(FMeshMaterialShaderMap::TryCompileSync(Admission, Accepted));
+	EXPECT_TRUE(FMaterialShaderMap::TryGetShaders(SameEntry, Admission, Accepted));
 	auto Swapped = Both.CompiledShaders;
 	std::swap(Swapped[0], Swapped[2]);
 	EXPECT_FALSE(ValidateMaterialCompilationOutput(Both.GetCompilationOutput(), Both.ShaderMapId, Both.Target, Swapped));
@@ -3576,17 +3573,16 @@ TEST(FMaterialBindingContractTests, AdmissionRejectsInvalidReflectionAndBindingM
     const FShaderType* RuntimeType = *Type;
     const auto* Descriptor = FindMaterialShaderEntry(Entry->Shader.ShaderType);
     ASSERT_NE(Descriptor, nullptr);
-    FMeshMaterialShaderMapCompileInput Admission{
-        .Identity = Entry->Shader.Material, .Target = Map.Target,
-        .VertexFactoryType = Descriptor->VertexFactory ? Descriptor->VertexFactory() : nullptr,
-        .AcceptedMap = Compiled, .bCreateRHIShaders = false};
-    Admission.ShaderTypes.AddShaderType(RuntimeType, Entry->Shader.PermutationId);
-    Admission.CompileOptions.Target = VulkanShaderTarget;
-    FMeshMaterialShaderMap RuntimeMap;
-    const auto Admitted = FMeshMaterialShaderMap::TryCompileSync(Admission, RuntimeMap);
+    FMaterialShaderQuery Admission{
+        .Identity = Entry->Shader.Material,
+        .VertexFactoryType = Descriptor->VertexFactory ? Descriptor->VertexFactory() : nullptr};
+    Admission.Types.AddShaderType(RuntimeType, Entry->Shader.PermutationId);
+
+    FMaterialShaders RuntimeMap;
+    const auto Admitted = FMaterialShaderMap::TryGetShaders(Compiled, Admission, RuntimeMap);
     ASSERT_TRUE(Admitted) << Admitted.Error;
     Admission.Identity.RenderLayout.Id = FGuid{};
-    EXPECT_FALSE(FMeshMaterialShaderMap::TryCompileSync(Admission, RuntimeMap));
+    EXPECT_FALSE(FMaterialShaderMap::TryGetShaders(Compiled, Admission, RuntimeMap));
     EXPECT_FALSE(RuntimeMap);
     for (uint32 Mutation = 0; Mutation < 17; ++Mutation)
     {

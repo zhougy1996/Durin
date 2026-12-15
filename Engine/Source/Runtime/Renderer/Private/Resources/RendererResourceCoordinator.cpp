@@ -166,7 +166,7 @@ namespace Durin
 			{
 				Targets.ReleaseDeviceResources();
 			}
-			GetGlobalShaderMap().ReleaseDeviceResources_RenderThread();
+			// Renderer invalidation leaves the active RHI and its shader modules intact.
 			Generation = NextGeneration;
 			if (Targets.RecreateStartupResources)
 			{

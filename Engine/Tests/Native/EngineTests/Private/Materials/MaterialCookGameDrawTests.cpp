@@ -231,15 +231,15 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 				const auto Prepared = Processor->PrepareShaders(Batch, Material.ShaderMap, {}, Shaders[Slot]);
 				ASSERT_TRUE(Prepared) << Prepared.Error;
 			}
-			auto* ParentVS = Shaders[Parent].VertexShader->GetRHIShader();
-			auto* MiddleVS = Shaders[Middle].VertexShader->GetRHIShader();
-			const auto& ParentPS = Shaders[Parent].FragmentShader;
-			const auto& MiddlePS = Shaders[Middle].FragmentShader;
+			auto* ParentVS = Shaders[Parent].MaterialShaders.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
+			auto* MiddleVS = Shaders[Middle].MaterialShaders.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
+			auto* ParentPS = Shaders[Parent].MaterialShaders.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
+			auto* MiddlePS = Shaders[Middle].MaterialShaders.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader();
 			ASSERT_TRUE(ParentVS && MiddleVS && ParentPS && MiddlePS);
 			EXPECT_EQ(ParentVS->GetHash(), MiddleVS->GetHash());
 			EXPECT_EQ(ParentVS, MiddleVS);
 			EXPECT_NE(ParentPS->GetHash(), MiddlePS->GetHash());
-			EXPECT_NE(ParentPS.GetReference(), MiddlePS.GetReference());
+			EXPECT_NE(ParentPS, MiddlePS);
 		});
 		FlushRenderingCommands();
 	}

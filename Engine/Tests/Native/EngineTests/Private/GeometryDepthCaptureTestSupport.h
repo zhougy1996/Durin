@@ -68,8 +68,8 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 			FGraphicsPipelineStateInitializer Initializer;
 			Initializer.RenderTargetLayout = RenderTargetLayouts::MakeGBufferDebugOutput();
 			Initializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::R32_FLOAT;
-			Initializer.BoundShaders.VertexShader = Map.GetOrCreateShaderRHI(Types[0]);
-			Initializer.BoundShaders.FragmentShader = Map.GetOrCreateShaderRHI(Types[1]);
+			Initializer.BoundShaders.VertexShader = Map.GetShader(Types[0])->GetOrCreateRHIShader();
+			Initializer.BoundShaders.FragmentShader = Map.GetShader(Types[1])->GetOrCreateRHIShader();
 			const auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 			Initializer.VertexDeclaration = Declaration;
 			Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});

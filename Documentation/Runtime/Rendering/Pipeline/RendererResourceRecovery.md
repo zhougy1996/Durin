@@ -4,7 +4,7 @@ Summary: Define asynchronous Renderer readiness, asset/shader preparation errors
 
 Modules: RenderCore, Renderer, RHI, VulkanRHI, TextureEditor
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-15
 
 ## Required-Success Native Construction
 
@@ -256,8 +256,7 @@ accounting includes the retained compilation handles. Each PSO publishes its
 native result before storing the terminal outcome and notifying waiters. An
 atomic wait that starts after publication returns immediately.
 
-Mesh material shader maps, shared fullscreen geometry, and
-Texture Editor previews use
+Shared fullscreen geometry and Texture Editor previews use
 `TRenderResourceCreationSlot`. A slot constructs a complete candidate in local
 ownership and publishes only after every binding, RHI resource, and pipeline
 succeeds. Callers observe a complete payload only in Ready; Pending and Failed return null.
@@ -272,8 +271,9 @@ pipeline creation and parameter binding. Graphics and compute initializers ident
 PSOs through the RHI cache. StaticMesh, Shadow and GBuffer use the same mesh
 pass initializer for drawing and precaching. Prepared draws retain their material
 shader map and bindings while compatible draws share the native PSO. Material and vertex-factory/mesh combinations use
-`TMaterialShaderRef` over an exact `FMaterialShaderMap`; consumers likewise do
-not initialize an ordinary map, perform a raw lookup, or cast a shader.
+`TMaterialShaderRef` over the selected stages. Shader lookup uses the
+published content directly. Generation checks still protect cached command
+publication and renderer-owned pipeline resources.
 
 `FSimpleElementRenderer` follows the same contract. Its line and sprite Global
 Shader references come from the same publication. An unavailable class skips only
@@ -316,15 +316,13 @@ transaction, such as the texture update protocol above. The generic slot supplie
 no installed-version fallback. Device-generation changes always discard dependent
 RHI payloads. This seam does not recover a lost Vulkan device or a failed RHI executor.
 
-Engine render data retains the accepted `FMaterialShaderMap`. Each material
-resource owns its collection bindings. The Renderer adapter verifies the map's identity, target, pass
-contract, and generated entry point before combining accepted fragments with
-fixed mesh stages in one exact typed candidate. RenderCore validates reflection,
-bindings, set identity, and merged layout. Shader reload may refresh a fixed
-mesh stage; device invalidation discards combined RHI shaders and PSOs. Both
-reconstruct lazily without rereading graph state or recompiling generated
-Material IR. Failed candidates expose no map or pipeline for the requested
-generation; previously recorded consumers retain their own resource references.
+Engine render data retains the [finalized material map](../Materials/MaterialShaderStages.md#atomic-admission).
+Each material resource owns its collection bindings. Passes reuse generated
+shaders and combine the selected stages with any fixed stages. Shader reload
+can replace fixed stages. Renderer invalidation drops pass bindings and PSOs
+while the active RHI retains its shader modules. Rebuilding the pass does not
+require reading the material graph or recompiling generated code. Recorded
+consumers retain their resource references.
 
 Frame-transient targets use the Renderer-private RDG allocator described by
 [Renderer Frame Preparation and Render Graph Execution](RendererFramePreparation.md).
@@ -382,9 +380,9 @@ unregisters development commands, enqueues release, and flushes rendering work.
 Texture Editor retains module ownership of its preview slot and releases it
 through its own ordered shutdown.
 
-Global-map device invalidation is ordered after Renderer consumers release
-their pipelines and typed refs and before the new device generation is
-published. Shutdown follows the same consumer-before-map order.
+The renderer device generation tracks invalidation within one RHI session.
+Shutdown drains consumers before releasing shader modules and emptying the
+resource cache. Installed maps have no reuse guarantee across RHI exit.
 
 ## Creation Measurement Boundaries
 

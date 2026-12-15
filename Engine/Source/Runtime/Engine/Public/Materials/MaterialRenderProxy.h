@@ -125,6 +125,7 @@ namespace Durin
 		bool bGameThreadCompiling = false;
 		bool bCompilingInitialized = false;
 		auto RecordUpdate_RenderThread() -> void;
+		friend struct FFixedMaterialShader;
 		auto InvalidateStaticDrawLists_RenderThread() -> void;
 		auto InvalidateOcclusionHistory_RenderThread() -> void;
 		auto CanPreserveOcclusionForParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) const -> bool;

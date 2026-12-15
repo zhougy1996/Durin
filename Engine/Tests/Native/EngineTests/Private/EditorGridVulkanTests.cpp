@@ -870,7 +870,7 @@ namespace Durin
 		FlushRenderingCommands();
 		auto Resolve = [&](const FMeshDrawDescription& Draw, bool bModelData = false) {
 			return RendererPrivate::ResolveGBufferPipeline(Draw, Draw.PipelineKey.VertexDeclaration,
-				bModelData, Coordinator.GetSnapshot_RenderThread().Generation);
+				bModelData);
 		};
 		auto PreparePipeline = [&](size_t Index, std::optional<ERendererResourceInvalidationCause> Cause = {}) {
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
@@ -940,14 +940,8 @@ namespace Durin
 		PreparePipeline(1);
 		PreparePipeline(0, ERendererResourceInvalidationCause::ShaderChanged);
 		PreparePipeline(0, ERendererResourceInvalidationCause::Device);
-		EnqueueRenderCommand("ReleaseGBufferShaders", [](FRHICommandListImmediate&) {
-			FMaterialShaderMap::ReleaseRHIForAllResources();
-		});
-		FlushRenderingCommands();
-		PreparePipeline(0);
 		EnqueueRenderCommand("ReleaseGBufferDraws", [&Draws](FRHICommandListImmediate&) {
 			Draws = {};
-			FMaterialShaderMap::ReleaseRHIForAllResources();
 		});
 		FlushRenderingCommands();
 		ShutdownRenderingThread();

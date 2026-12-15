@@ -64,7 +64,7 @@ namespace
         Durin::TMaterialShaderRef<TLimitedVertexShader<Missing>> Shader;
     public:
         explicit TLimitedVertexBinding(const Durin::FMaterialShaders& Map) { Map.TryGetShader(Durin::EShaderFrequency::Vertex, Shader); }
-        auto GetRHIShader(bool Required) const -> Durin::FRHIShader* override { return Shader.GetRHIShader(Required); }
+
         auto GetReflection() const -> const Durin::FShaderReflectionData* override { return Shader ? &Shader.GetReflection() : nullptr; }
         // This fixture collects real PSO initializers but never records geometry draws.
         auto Prepare(const Durin::FRHIUniformBufferRange&,

@@ -355,6 +355,7 @@ namespace Durin
 					|| !std::ranges::all_of(Map->CompiledShaders, [&](const auto& Shader) { return Shader.Target == Target; })
 					|| !ValidateMaterialShaderMap(*Map))
 					return Fail("Invalid cooked material shader map or binding contract.");
+				if (auto Result = Map->FinalizeContent(); !Result) return Fail(std::move(Result.error()));
 				DecodedMap = std::move(Map);
 			}
 		if (!RequireArchiveEnd(Ar) || !DecodedMap) return Fail("Missing cooked material configuration.");

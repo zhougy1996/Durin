@@ -265,7 +265,6 @@ namespace Durin::PostProcess
 
 	static auto PrepareMaterial(FRHICommandListImmediate& Commands, const FPreparedPostProcess& Draw,
 		FPostProcessResources& Resources, RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials,
-		const FRenderResourceGeneration& Generation,
 		const FViewInfo& View, const FScene* Scene)
 		-> std::shared_ptr<const FPreparedPostProcessMaterial>
 	{
@@ -290,7 +289,7 @@ namespace Durin::PostProcess
 		FMaterialShaders Shaders;
 		FMaterialShaderQuery Query{.Identity = Data->PlanningPassIdentity.ShaderMap};
 		Query.Types.AddShaderType<FPostProcessMaterialShader>();
-		if (!FMaterialShaderMap::RequestShaders(Program, Query, Generation, Shaders)) return {};
+		if (!FMaterialShaderMap::TryGetShaders(Program, Query, Shaders)) return {};
 		TMaterialShaderRef<FPostProcessMaterialShader> Pixel;
 		if (!Shaders.TryGetShader(EShaderFrequency::Fragment, Pixel)) return {};
 		auto MaterialDraw = std::make_shared<FPreparedPostProcessMaterial>();
@@ -333,7 +332,7 @@ namespace Durin::PostProcess
 
 	auto Prepare(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
 		FPostProcessResources& Resources, RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials,
-		const FRenderResourceGeneration& Generation, const FViewInfo& View, const FScene* Scene,
+		const FViewInfo& View, const FScene* Scene,
 		const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad,
 		FPreparedPostProcess& OutDraw) -> bool
 	{
@@ -363,7 +362,7 @@ namespace Durin::PostProcess
 		if (!HasPostProcessDiagnostic(View, Options))
 		{
 			PrepareBloom(View, Draw);
-			Draw.Material = PrepareMaterial(CommandList, Draw, Resources, SurfaceMaterials, Generation, View, Scene);
+			Draw.Material = PrepareMaterial(CommandList, Draw, Resources, SurfaceMaterials, View, Scene);
 		}
 		OutDraw = std::move(Draw);
 		return true;

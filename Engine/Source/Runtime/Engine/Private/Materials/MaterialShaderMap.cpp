@@ -55,14 +55,13 @@ namespace Durin
 	auto FMaterialShaderMap::FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 		uint32 PermutationId) const -> std::optional<size_t>
 	{
-		const auto Entry = std::ranges::find_if(CompilationOutput.Entries, [&](const FMaterialShaderEntryRequest& Candidate) {
-			return Candidate.Shader.ShaderType == Type.GetName() && Candidate.Shader.PermutationId == PermutationId
-				&& Candidate.Shader.Frequency == Type.GetFrequency() && Candidate.Shader.EntryPoint == Type.GetEntryPoint()
-				&& (!Candidate.Mesh || (Factory && Candidate.Mesh->VertexFactoryType == Factory->GetName()));
-		});
-		if (Entry == CompilationOutput.Entries.end()) return {};
-		const size_t Index = Entry - CompilationOutput.Entries.begin();
-		if (Index >= CompiledShaders.size() || !Entry->MatchesVariant(CompiledShaders[Index].Variant) || CompiledShaders[Index].Frequency != Type.GetFrequency()
+		if (!ShaderContent) return {};
+		const auto* Slot = Factory ? ShaderContent->FindShaderIndex(&Type, PermutationId, Factory) : nullptr;
+		if (!Slot) Slot = ShaderContent->FindShaderIndex(&Type, PermutationId);
+		if (!Slot || *Slot >= CompilationOutput.Entries.size() || *Slot >= CompiledShaders.size()) return {};
+		const size_t Index = *Slot;
+		const auto& Entry = CompilationOutput.Entries[Index];
+		if (!Entry.MatchesVariant(CompiledShaders[Index].Variant) || CompiledShaders[Index].Frequency != Type.GetFrequency()
 			|| CompiledShaders[Index].SourceEntryPoint != Type.GetEntryPoint()) return {};
 		return Index;
 	}
@@ -181,7 +180,7 @@ namespace Durin
 	auto FMaterialShaderMap::Register(std::shared_ptr<const FMaterialShaderMap> ShaderMap, bool Replace)
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
-		if (!ShaderMap || !ShaderMap->ShaderMapId.IsValid()) return {};
+		if (!ShaderMap || !ShaderMap->ShaderMapId.IsValid() || !ShaderMap->ShaderContent) return {};
 		if (ShaderMap->CompiledShaders.empty()) return ShaderMap;
 		const auto Size = ShaderMap->GetRetainedBytes(); if (Size > MaxMapBytes) return ShaderMap;
 		std::lock_guard Lock(CacheMutex);

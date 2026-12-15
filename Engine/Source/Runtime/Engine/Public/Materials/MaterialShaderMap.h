@@ -9,15 +9,18 @@
 #include "Materials/MaterialTypes.h"
 #include "RHIFeatureLevel.h"
 #include "ShaderCore.h"
+#include "Shader/ShaderDiagnostics.h"
 #include "Shader/MaterialShaderIdentity.h"
 
 namespace Durin
 {
 	class DMaterialInterface;
 	class FShaderType;
+	class FMaterialRenderProxy;
+	struct FShaderCompileOptions;
+	class FShaderMapBase;
 	struct FMaterialShaders;
 	struct FMaterialShaderQuery;
-	struct FRenderResourceGeneration;
 	struct FShaderMapQueryResult;
 	class FVertexFactoryType;
 	class FShaderCompilingManager;
@@ -158,6 +161,9 @@ namespace Durin
 		FXxHash128 MaterialIdentity{};
 		// Elapsed seconds for this map's shader-job stage; retained hits reuse this value.
 		float CompileTime = 0;
+	private:
+		friend class FMaterialShaderMap;
+		std::shared_ptr<const FShaderMapBase> ShaderContent;
 	};
 
 	class FMaterialShaderMap final : public FMaterialShaderMapContent
@@ -177,13 +183,11 @@ namespace Durin
 			const auto It = std::ranges::find(CompiledShaders, Variant, &FMaterialCompiledShader::Variant);
 			return It == CompiledShaders.end() ? nullptr : &*It;
 		}
-		// Freeze ready stages once per program. Readers never traverse mutable creation slots.
-		ENGINE_API static auto GetPublishedShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
-			const FRenderResourceGeneration& Generation) -> std::vector<std::pair<FMaterialShaderQuery, FMaterialShaders>>;
-		// Render-thread request. Only selected stages are created and published to Out.
-		ENGINE_API static auto RequestShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
-			const FMaterialShaderQuery& Query, const FRenderResourceGeneration& Generation, FMaterialShaders& Out) -> FShaderMapQueryResult;
-		ENGINE_API static auto ReleaseRHIForAllResources() -> void;
+		// Reads published stages. Only a fixed stage still compiling needs a completion notification.
+		ENGINE_API static auto TryGetShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
+			const FMaterialShaderQuery& Query, FMaterialShaders& Out, FMaterialRenderProxy* Dependent = nullptr,
+			const FShaderCompileOptions* Options = nullptr) -> FShaderMapQueryResult;
+		ENGINE_API static auto ReleaseFixedShaders() -> void;
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;
 		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return CompilationOutput.UniformExpressionSet; }
@@ -200,6 +204,8 @@ namespace Durin
 		ENGINE_API static auto ClearCache() -> void;
 		ENGINE_API static auto GetCacheStats() -> std::pair<uint32, uint64>;
 		ENGINE_API auto GetRetainedBytes() const -> uint64;
+		// Finalize generated stages on an unpublished map, without touching the device.
+		ENGINE_API auto FinalizeContent() -> FShaderOperationResult;
 		// Called on an unpublished map during assembly.
 		ENGINE_API auto SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void;
 #if DURIN_WITH_EDITOR

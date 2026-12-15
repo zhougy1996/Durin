@@ -422,7 +422,7 @@ namespace Durin
 			const auto OutputLoad = &ViewInfo != &Views.front() ? EPostProcessOutputLoad::Load
 				: FamilyPipelineState.bFamilyOutput ? EPostProcessOutputLoad::ClearFamily : EPostProcessOutputLoad::ClearView;
 			if (!PostProcess::Prepare(CommandList, SharedResources.FullscreenGeometry, SharedResources.PostProcess,
-				SharedResources.SurfaceMaterials, SharedResources.Coordinator.GetGeneration_RenderThread(), ViewInfo, Scene, Family.Options,
+				SharedResources.SurfaceMaterials, ViewInfo, Scene, Family.Options,
 				Output.GetFormat(), OutputLoad, ResolvedSceneResources.PostProcess))
 				return ERenderViewResult::RendererResourcesUnavailable;
 			const bool bWantsProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();

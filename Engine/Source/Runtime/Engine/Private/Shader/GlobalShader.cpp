@@ -1,4 +1,5 @@
 #include "Shader/GlobalShader.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "Shader/ShaderData.h"
 #include "Shader/ShaderCompilingManager.h"
@@ -175,17 +176,13 @@ namespace Durin
 		return Found != PublishedShaders.end() ? Found->second : nullptr;
 	}
 
-	auto FGlobalShaderMap::ReleaseDeviceResources_RenderThread() -> void
-	{
-		ClearShaderMapResourceCache();
-	}
-
 	auto FGlobalShaderMap::Shutdown_RenderThread() -> void
 	{
 		PublicationRevision += PendingCompilation ? 1 : 2;
 		PendingCompilation.reset();
 		PublishedShaders.clear();
-		ClearShaderMapResourceCache();
+		FMaterialShaderMap::ReleaseFixedShaders();
+		ReleaseShaderMapDeviceResources();
 	}
 
 	auto GetGlobalShaderMap() -> FGlobalShaderMap&

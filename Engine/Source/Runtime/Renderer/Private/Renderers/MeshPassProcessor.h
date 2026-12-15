@@ -38,7 +38,6 @@ namespace Durin::RendererPrivate
 	struct FMeshPassFragmentShader
 	{
 		FShaderType* Type = nullptr;
-		const char* FixedModule = nullptr;
 		const char* FixedRequest = nullptr;
 		uint32 PermutationId = 0;
 	};
@@ -377,9 +376,8 @@ namespace Durin::RendererPrivate
 			return ShouldDrawBatch(Batch.Material, Batch.Factory, Batch.Participation, Batch.bSupportsGBuffer);
 		}
 		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,
-			const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out) const -> FShaderMapQueryResult;
+			const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out, FMaterialRenderProxy* Dependent = nullptr) const -> FShaderMapQueryResult;
 		auto ResolvePipeline(const FMeshPassProcessorBatch& Batch, const std::shared_ptr<const FMaterialShaderMap>& Program,
-			const FRenderResourceGeneration& Generation,
 			FRHIVertexDeclaration* Declaration) const -> FMeshPassShaderBindings;
 		RENDERER_API auto PreparePipeline(const FMeshPassProcessorBatch& Batch,
 			const FMeshPassShaders& Shaders, FRHIVertexDeclaration* Declaration, FMeshPassShaderBindings& Out) const -> FShaderCompletion;
@@ -428,8 +426,8 @@ namespace Durin::RendererPrivate
 		static auto BindShaders(const FMeshVertexFactoryImplementation& Factory, const FSelection& Selection,
 			FMeshPassShaders& Candidate) -> FShaderMapQueryResult;
 		auto SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out, std::string& Error) const -> bool;
-		auto ValidatePipeline(const FMeshPassProcessorBatch& Batch, const FMeshPassShaders& Shaders,
-			FRHIVertexDeclaration* Declaration, FSelection& Selection) const -> FShaderCompletion;
+		auto ResolvePipelineShaders(const FMeshPassProcessorBatch& Batch, const FMeshPassShaders& Shaders,
+			FRHIVertexDeclaration* Declaration, FSelection& Selection, FBoundShaders& Bound) const -> FShaderCompletion;
 		auto MatchesBatch(const FMeshPassProcessorBatch& Batch, const FMeshDrawDescription& Draw,
 			const FVertexFactoryInputBinding& Input) const -> bool;
 

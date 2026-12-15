@@ -2,7 +2,6 @@
 
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "RenderResourcePreparation.h"
@@ -91,7 +90,6 @@ namespace Durin
 		FMaterialRenderProxy::ReleaseRHIForAllResources();
 		FUniformBuffer::ReleaseRHIForAllResources();
 		DirectionalShadowRenderer.ReleaseResources_RenderThread();
-		FMaterialShaderMap::ReleaseRHIForAllResources();
 		DeferredLighting = {};
 		EditorAssistanceRenderer.ReleaseResources_RenderThread();
 		PostProcess = {};

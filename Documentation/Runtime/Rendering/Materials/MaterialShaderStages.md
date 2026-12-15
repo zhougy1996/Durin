@@ -3,7 +3,7 @@
 Summary: Material geometry and Pass usages select an atomic required stage set whose compatible binaries share independently through ShaderBuild.
 Modules: Engine, RenderCore, Renderer, ShaderBuild
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-15
 
 ## Declared usages
 
@@ -217,10 +217,25 @@ schemas so metadata edits invalidate translated products. Generated stage reques
 also include their exact composed schema identity. Parameter metadata does not
 introduce separate per-type backend macro variants.
 
-Typed runtime maps verify accepted references against their code's reflection
-before creating resources. Renderer uses the accepted physical locations;
-Surface providers resolve compiled C++ member offsets using generic typed binding;
-uniform-kind policy comes from owner metadata.
+Compilation and cooked loading call `FMaterialShaderMap::FinalizeContent`
+before publication. Each admitted stage owns a typed shader with accepted
+bindings. A lookup uses the registered type, permutation and applicable
+vertex factory. The selected shader indexes its own resource code directly.
+Multiple passes can share one vertex shader. Resident hits reuse the same
+content. Finalization works without a device.
+
+Pass selection retains the typed shaders and their owning maps. The first
+RHI lookup uses the shader's resource index. Concurrent readers can create
+candidates independently. The resource publishes one pointer per index
+and releases unused candidates through RHI deferred deletion. Cooked maps
+also share a stage by shader identity across materials. Pipeline state holds
+its own shader references through command recording and submission.
+
+A pass retains the selected content and merges the reflected layout of
+only its selected stages, including any fixed stages. Other permutations
+do not contribute bindings. Renderer uses the accepted physical locations.
+Surface providers resolve compiled C++ member offsets using generic typed binding.
+Uniform-kind policy comes from owner metadata.
 PostProcess consumes the accepted description directly for material and scene
 bindings. Mesh pass/material lifetime filtering follows provider semantics rather
 than descriptor set numbers; instance-selection replacement retains its accepted
@@ -240,10 +255,22 @@ the closed pass allowlist and requires material resource/collection bindings to
 belong to that entry's analyzed closure. Optimization may remove conservative
 requirements; it may not introduce unrelated bindings. No partial set publishes.
 
-Renderer Shader Map admission verifies required generated geometry and fragment
-entries before fixed-source fallback. This includes the registered opaque
-shadow type, whose declared material pass remains Shadow. Excluded uses
-fail admission without compiler work.
+Mesh draw commands, PSO collection, hit proxies and post processing use
+`FMaterialShaderMap::TryGetShaders`. The selection retains the contributing
+maps and the merged layout. A missing generated permutation fails lookup.
+The accepted program supplies the opaque or masked shadow fragment selected
+by the pass. Independent factories can select a fixed vertex stage.
+Built-in draws without an accepted program use fixed stages for both
+frequencies. The Game library must include `Surface.Forward`,
+`Surface.GBuffer` and `Surface.OpaqueShadow`. Rebuild older libraries
+when the registered request inventory changes.
+
+Each fixed resource owns its shader job and publishes the typed shader
+after binding validation. Cooked requests use the same publication step
+with library bytecode. Shader reload or explicit retry retires these
+resources and cancels outstanding jobs. Existing selections keep their
+maps through use. Failure diagnostics persist until invalidation. Global
+shader shutdown retires fixed material stages before module unload.
 
 Compatible dynamic instances share the accepted shader map and allocation
 records; numeric updates replace parameter payloads without compiling another
