@@ -3,6 +3,7 @@
 #include "DObject/Package.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "WorldTestSupport.h"
+#include "WorldPartition/WorldPartitionSubsystem.h"
 #include "WorldLevelTestAccess.h"
 #include "Logging/LogMacros.h"
 #include "Components/ShapeComponent.h"
@@ -1944,6 +1945,154 @@ TEST(FWorldTests, DisabledComponentPSOPolicyReleasesFailedObserversWithoutCancel
 	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
 	EXPECT_EQ(Request.GetDiagnostic(), "Required pipeline failed");
 	auto* Retired = Component.Get(); Component.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
+{
+	using namespace Durin;
+	using ETarget = EStreamingSourceTargetState;
+	InitializeDObjectSystem();
+	FModuleManager::Get().LoadModuleChecked("Engine");
+	const std::array Definitions{FMountPoint{.VirtualRoot = "/Demand/", .Owner = EMountOwner::Test,
+		.Root = Testing::CreateTestFixtureDirectory("Demand")}};
+	Testing::FScopedMountRegistryFixture Mounts(Definitions);
+	ASSERT_TRUE(Mounts.IsValid());
+	struct FProvider : IWorldPartitionStreamingSourceProvider
+	{
+		std::vector<FWorldPartitionStreamingSource> Sources;
+		bool GetStreamingSources(std::vector<FWorldPartitionStreamingSource>& Out) const override
+		{
+			Out.insert(Out.end(), Sources.begin(), Sources.end());
+			return true;
+		}
+	} Provider;
+	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, EWorldType::PIE));
+	auto* Partition = Host->CreateWorldPartition();
+	auto* Subsystem = Host->GetSubsystem<DWorldPartitionSubsystem>();
+	ASSERT_TRUE(Subsystem && Subsystem->RegisterStreamingSourceProvider(&Provider));
+	auto Add = [&](double Min, double Max) {
+		const auto Name = std::format("Cell{}", Host->GetStreamingLevels().size());
+		auto* Cell = NewObject<DWorldPartitionCell>(Host.Get(), FName(Name));
+		FSoftObjectPath Path;
+		EXPECT_TRUE(FSoftObjectPath::TryCreate(std::format("/Demand/{}.{}", Name, Name), Path));
+		EXPECT_TRUE(Cell->SetWorldAsset(TSoftObjectPtr<DWorld>(Path)));
+		Cell->BoundsMin = {Min, -1.};
+		Cell->BoundsMax = {Max, 1.};
+		Cell->PlayCellSource = NewObject<DWorld>(Cell, "Source");
+		Cell->PlayCellSource->InitializePersistentLevel();
+		EXPECT_TRUE(Host->AddStreamingLevel(Cell));
+		return Cell;
+	};
+	auto* Far = Add(-80., -40.);
+	auto* Near = Add(1., 95.);
+	std::vector<DLevelStreaming*> LoadedOrder;
+	Far->OnLevelLoaded.AddLambda([&] { LoadedOrder.push_back(Far); });
+	Near->OnLevelLoaded.AddLambda([&] { LoadedOrder.push_back(Near); });
+	Provider.Sources = {{"Preload", {-40., 0., 0.}, 41., ETarget::Loaded}, {"Show", {0., 0., 0.}, 40.}};
+	Host->UpdateLevelStreaming();
+	Host->UpdateLevelStreaming();
+	ASSERT_TRUE(Far->IsLevelLoaded() && Near->IsLevelLoaded());
+	EXPECT_EQ(LoadedOrder, (std::vector<DLevelStreaming*>{Near, Far}));
+	Partition->MaxCellActivationsPerFrame = 0;
+	Host->Tick({});
+	EXPECT_FALSE(Near->IsLevelVisible());
+	Partition->MaxCellActivationsPerFrame = 1;
+	Host->Tick({});
+	EXPECT_TRUE(Near->IsLevelVisible());
+	EXPECT_FALSE(Far->IsLevelVisible());
+	Host->UpdateLevelStreaming();
+	EXPECT_FALSE(Far->IsLevelVisible());
+	Host->Tick({});
+	EXPECT_TRUE(Far->IsLevelVisible());
+	ASSERT_EQ(Host->GetLevels().size(), 3u);
+	EXPECT_EQ(Host->GetLevels()[1].Get(), Far->GetLoadedLevel());
+	EXPECT_EQ(Host->GetLevels()[2].Get(), Near->GetLoadedLevel());
+	Provider.Sources.pop_back();
+	Host->Tick({});
+	EXPECT_FALSE(Far->IsLevelVisible());
+	EXPECT_TRUE(Far->IsLevelLoaded());
+	Provider.Sources = {{"Moved", {95., 0., 0.}, 0.}};
+	Host->Tick({});
+	EXPECT_FALSE(Far->IsLevelLoaded());
+	EXPECT_TRUE(Near->IsLevelVisible());
+	Provider.Sources.clear();
+	Host->Tick({});
+	EXPECT_FALSE(Near->IsLevelLoaded());
+	// Both bounds are 20.5 units away. The earlier placement wins the tie.
+	Provider.Sources = {{"Tie", {-19.5, 0., 0.}, 20.5}};
+	for (int Frame = 0; Frame < 3; ++Frame) Host->Tick({});
+	EXPECT_TRUE(Far->IsLevelVisible());
+	EXPECT_FALSE(Near->IsLevelVisible());
+	Provider.Sources.clear();
+	Host->Tick({});
+	// Compare the indexed policy to an independent scan as sources cross seams.
+	for (int X = -32; X <= 32; ++X) Add(X * 40., X * 40. + 2.);
+	Add(-100000., 100000.);
+#if DURIN_WITH_EDITOR && DO_CHECK
+	Provider.Sources = {{"Sparse", {800., 0., 0.}, 0., ETarget::Loaded}};
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(FWorldLevelTestAccess::BoundsChecks(*Partition), 2u);
+	EXPECT_EQ(FWorldLevelTestAccess::CellAdvances(*Partition), 2u);
+	Host->UpdateLevelStreaming();
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(FWorldLevelTestAccess::CellAdvances(*Partition), 0u);
+	Provider.Sources.clear();
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(FWorldLevelTestAccess::CellAdvances(*Partition), 2u);
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(FWorldLevelTestAccess::BoundsChecks(*Partition), 0u);
+	EXPECT_EQ(FWorldLevelTestAccess::CellAdvances(*Partition), 0u);
+#endif
+	auto Compare = [&] {
+		Host->UpdateLevelStreaming();
+		for (const auto& Entry : Host->GetStreamingLevels())
+		{
+			auto* Cell = Cast<DWorldPartitionCell>(Entry.Get());
+			if (!Cell) continue;
+			bool Loaded = false, Visible = false;
+			for (const auto& Source : Provider.Sources)
+			{
+				if (!std::isfinite(Source.Location.x) || !std::isfinite(Source.Location.y)
+					|| !std::isfinite(Source.Radius) || Source.Radius < 0.) continue;
+				const double X = Source.Location.x, Y = Source.Location.y;
+				const double DX = std::max({0., Cell->BoundsMin.x - X, X - Cell->BoundsMax.x});
+				const double DY = std::max({0., Cell->BoundsMin.y - Y, Y - Cell->BoundsMax.y});
+				if (DX * DX + DY * DY <= Source.Radius * Source.Radius)
+				{
+					Loaded = true;
+					Visible |= Source.TargetState == ETarget::Activated;
+				}
+			}
+			EXPECT_EQ(Cell->ShouldBeLoaded(), Loaded) << Cell->BoundsMin.x;
+			EXPECT_EQ(Cell->ShouldBeVisible(), Visible) << Cell->BoundsMin.x;
+		}
+	};
+	for (int X = -240; X <= 240; X += 12)
+	{
+		Provider.Sources = {{"Move", {double(X), 4., 0.}, 5.}, {"Wide", {-double(X), 0., 0.}, 81., ETarget::Loaded}};
+		Compare();
+	}
+	Partition->GridOrigin = {-3., 6.};
+	Partition->CellSize = 7.;
+	Provider.Sources = {{"Large", {0., 0., 0.}, 1.e20}};
+	Compare();
+	Provider.Sources = {{"Invalid", {std::numeric_limits<double>::quiet_NaN(), 0., 0.}, 1.},
+		{"Negative", {}, -1.}, {"Infinite", {}, std::numeric_limits<double>::infinity()}};
+	Compare();
+	// A direct placement appended after indexing retains its own independent request.
+	Provider.Sources.clear();
+	auto* Direct = NewObject<DLevelStreaming>(Host.Get(), "Direct");
+	ASSERT_TRUE(Direct->SetWorldAsset(Far->GetWorldAsset()));
+	ASSERT_TRUE(Host->AddStreamingLevel(Direct));
+	Direct->SetShouldBeLoaded(true);
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(Direct->GetCurrentState(), DLevelStreaming::ECurrentState::Loading);
+	EXPECT_FALSE(Far->ShouldBeLoaded());
+	Direct->SetShouldBeLoaded(false);
+	Host->UpdateLevelStreaming();
+	EXPECT_EQ(Direct->GetCurrentState(), DLevelStreaming::ECurrentState::Unloaded);
+	EXPECT_TRUE(Subsystem->UnregisterStreamingSourceProvider(&Provider));
+	Host->CleanupWorld();
 }
 
 TEST(FWorldStreamingTests, SingleCellActivationWork)

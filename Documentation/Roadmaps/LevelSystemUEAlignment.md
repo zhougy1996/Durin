@@ -4,8 +4,8 @@ Summary: Align World ownership, level activation, map startup and streaming with
 
 Last reviewed: 2026-12-16
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-16
 
 ## Current Status
 
@@ -19,8 +19,10 @@ before gameplay and explicit startup readiness in Game and PIE.
 [P4](../Plans/IncrementalLevelActivation.md) completed with shared incremental
 work and checked actor membership.
 [P3.1](../Plans/OrdinaryMapTravel.md) completed with teardown before map
-loading and selection before World initialization. P5 is ready for planning.
-P6 and P7 require evidence.
+loading and selection before World initialization.
+[P5](../Plans/WorldPartitionDemandAndScheduling.md) completed with indexed
+demand, distance-based scheduling and stable level iteration. All required
+milestones passed. P6 and P7 were evaluated and deferred.
 
 ## Outcome
 
@@ -48,11 +50,11 @@ that binding on game-world removal. Hidden state alone cannot establish membersh
 | Separate root and streaming registration and cleanup loops | Share lifecycle operations. Keep resource ownership and gameplay recovery outside them. | P0 |
 | Independently replaceable RootLevel, destruction flag and deferred replacement queue | Use PersistentLevel and explicit World activation. Replace actual map travel through the World context. | P1 |
 | Writable placement identity and source during an outstanding request | Stabilize identity and mediate source changes. Derive one target from independent load and visibility intent. | P2 |
-| Candidate BeginPlay before publication and implicit first-tick startup | Separate reversible preparation from gameplay. Declare required startup levels explicitly. | P3 |
+| Candidate BeginPlay before publication and implicit first-tick startup | Publish before initialization. Only preflight can preserve the old Game session. Declare required startup levels explicitly. | P3, P3.1 |
 | Whole-level activation and per-component linear membership checks | Use resumable work and cheap membership validation. | P4 |
 | Authored order determines both iteration and streaming urgency | Keep deterministic iteration independent of spatial priority. | P5 |
 
-Retain source asset isolation, local placement transforms, precommit recovery,
+Retain source asset isolation, local placement transforms, PIE recovery,
 editor source editing and per-instance residency. Keep the existing serialized
 map shape unless a child plan supplies migration and round-trip coverage.
 Do not import networking, replication or UE editor infrastructure solely for parity.
@@ -93,19 +95,21 @@ Do not import networking, replication or UE editor infrastructure solely for par
   reversible candidate preparation for Game. Retire the old session before
   loading, publish before initialization and close failed travel without
   rolling back gameplay. Preserve PIE restoration and required startup.
-- [ ] P5: **World Partition Demand and Scheduling**. Requires P4 and P3.1. Move spatial
+- [x] P5: **World Partition Demand and Scheduling**. Requires P4 and P3.1. Move spatial
   decisions out of DWorld, query candidates in the existing grid and prioritize
   pending work by source relevance with stable ties. Exit when results match
   a full-scan oracle for movement, overlapping sources and withdrawal, nearby
   cells win under load and unrelated idle cells avoid per-frame advancement.
-- [ ] P6 (conditional): **Map Package Instancing**. After P4, proceed only if
-  measured source retention or duplication exceeds a recorded project budget.
-  Exit with object remapping, cross-instance isolation, GC, PIE and cooked
-  parity plus before/after measurements, or record why duplication remains.
-- [ ] P7 (conditional): **Nested Level Instances**. After P5, require a concrete
-  nested authoring use case. Exit with ancestry, cycle rejection, composed
-  identity and transforms, editor save and cooked lifetime tests, or retain
-  the direct-placement restriction with rationale.
+- [x] P6 (conditional): **Map Package Instancing**. Deferred after P4.
+  P4 measured a Debug fixture. No recorded project budget establishes a
+  duplication or source retention overrun. Keep isolated copies. Reopen
+  with representative measurements against an agreed budget and require
+  object remapping, isolation, GC, PIE and cooked parity.
+- [x] P7 (conditional): **Nested Level Instances**. Deferred after P5.
+  No current project requires nested placement. Keep direct placements to
+  avoid introducing ancestry, cycle checks and composed instance identity
+  without an authoring use case. Reopen with a concrete workflow and verify
+  transform composition, editor persistence and cooked lifetime.
 
 ## Completion
 

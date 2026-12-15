@@ -221,6 +221,7 @@ namespace Durin
 
 	private:
 		friend class DLevelStreaming;
+		friend class DWorldPartition;
 		friend class DEditorEngine;
 		ENGINE_API auto MountEditorLevel(DLevelStreaming& Entry, DWorld& Source) -> bool;
 		auto AddStreamingLevelToWorld(DLevelStreaming& Entry, uint32& Remaining) -> bool;

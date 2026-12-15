@@ -6,7 +6,6 @@
 
 namespace Durin
 {
-	struct FWorldPartitionStreamingSource;
 	class AActor;
 	class DWorld;
 
@@ -30,6 +29,8 @@ namespace Durin
 	{
 		GENERATED_BODY()
 	public:
+		ENGINE_API explicit DWorldPartition(const FObjectInitializer& Initializer);
+		ENGINE_API ~DWorldPartition() override;
 		DPROPERTY(Edit)
 		double CellSize = 40.;
 		DPROPERTY(Edit)
@@ -44,6 +45,14 @@ namespace Durin
 		std::vector<FWorldPartitionActorDesc> ActorDescs;
 	private:
 		friend class DWorld;
+#if DURIN_WITH_EDITOR
+		friend struct FWorldLevelTestAccess;
+		size_t LastBoundsChecks = 0;
+		size_t LastCellAdvances = 0;
+#endif
+		struct FStreamingState;
+		std::unique_ptr<FStreamingState> Streaming;
+		auto UpdateStreamingState(DWorld& Host, uint32& Remaining) -> void;
 		uint32 CellActivationsThisFrame = 0;
 	};
 
@@ -64,6 +73,5 @@ namespace Durin
 #endif
 		DPROPERTY(Transient)
 		TObjectPtr<DWorld> PlayCellSource;
-		ENGINE_API auto UpdateDemand(std::span<const FWorldPartitionStreamingSource> Sources) -> void;
 	};
 }

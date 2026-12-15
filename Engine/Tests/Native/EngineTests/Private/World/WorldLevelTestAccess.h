@@ -10,6 +10,8 @@ namespace Durin
 	struct FWorldLevelTestAccess
 	{
 #if DURIN_WITH_EDITOR && DO_CHECK
+		static size_t BoundsChecks(const DWorldPartition& Grid) { return Grid.LastBoundsChecks; }
+		static size_t CellAdvances(const DWorldPartition& Grid) { return Grid.LastCellAdvances; }
 		static uint64 TakeMembershipProbes(DLevel& Level) { return std::exchange(Level.MembershipProbes, 0); }
 #endif
 		static void Attach(DWorld& World, DLevel* Level) { World.AddLevelMembership(Level); }

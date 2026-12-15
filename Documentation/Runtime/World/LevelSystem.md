@@ -200,8 +200,9 @@ after detachment. Root teardown logs it so shutdown can continue.
 
 #### Incremental streaming work
 
-`DWorld::MaxLevelStreamingWorkPerUpdate` defaults to 256 slots shared in
-placement order across one ordinary `UpdateLevelStreaming()` call. Zero
+`DWorld::MaxLevelStreamingWorkPerUpdate` defaults to 256 slots shared across
+one ordinary `UpdateLevelStreaming()` call. Direct placements run in placement
+order before [partition work](#world-partition-streaming-sources). Zero
 pauses registration, gameplay admission and reverse work. Loading and
 instancing can continue. A fresh call gets a fresh work allowance. Partition
 cell admission has a separate per-tick limit.
@@ -292,7 +293,7 @@ eviction can use a weak pointer to detect retirement.
 
 ## World Partition streaming sources
 
-The World collects a game-thread snapshot of streaming sources once per streaming
+World Partition collects one game-thread source snapshot per streaming
 update. The local player controller supplies the possessed pawn's position,
 falling back to its view target. Gameplay code can override
 `IsStreamingSourceEnabled` or turn off `bEnableStreamingSource`.
@@ -306,7 +307,21 @@ providers implement `GetStreamingSource` for one source or append multiple
 sources in `GetStreamingSources`. Pair `RegisterStreamingSourceProvider` with
 `UnregisterStreamingSourceProvider` before destroying a native provider.
 
+PIE and cooked Worlds build a transient index from the generated cells'
+content bounds using `GridOrigin` and `CellSize`. Each entry covers all
+buckets touched by its bounds, including the far edge of a cross-cell actor
+group. Runtime placement additions and grid changes rebuild the index on
+the next update. Generated bounds stay fixed during play. No change to the
+cooked format is required.
+
 A source covers a cell when its XY disk touches the cell's content bounds.
+The index deduplicates candidates per source before exact distance checks.
+Nonfinite XY coordinates, nonfinite radii and negative radii are ignored.
+An entry spanning more than 256 buckets is tested separately. A source
+spanning more than 256 buckets scans the cells. Unrepresentable grid ranges
+use the same fallbacks. These limits bound grid traversal, without clipping
+the source radius or excluding large groups.
+
 One activated source makes the cell visible. If only preload sources remain,
 the same Level stays resident and becomes hidden. With no sources in range,
 the World withdraws the load request and retires the instance through normal
@@ -322,8 +337,22 @@ when the World had not yet created a Level instance.
 `DWorldPartition::MaxCellActivationsPerFrame` limits how many ready cells
 can start their hidden-to-visible transition per World tick. The default is
 one. Zero prevents new starts. Already admitted cells can continue to
-register, hide and unload. Ready cells advance in streaming-entry order.
-Repeated streaming updates within a tick share the cell admission limit.
+register, hide and unload. Repeated updates within a tick share this limit.
+
+After direct placements, the scheduler handles removals, ongoing activation,
+new visibility demand and hidden preload in that order. Within a group,
+the shortest XY distance from a source requesting the winning target to
+the content bounds wins. Placement order breaks ties. A nearby preload
+cannot raise the priority of a more distant activation. This order controls
+request submission and ready work. Asynchronous loads can finish in any
+order. The World still enumerates active levels in placement order.
+
+The scheduler tracks demanded cells and unfinished withdrawal. Stable
+targets skip state advancement. A withdrawn cell continues through the
+same incremental removal path until unloaded. Unrelated unloaded cells
+stay outside the work set. Level membership insertion and the PIE bounds
+overlay can still inspect the placement list.
+
 See [Incremental streaming work](#incremental-streaming-work) for the
 separate work allowance.
 

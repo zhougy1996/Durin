@@ -1,7 +1,5 @@
 #include "Engine/World.h"
 #include "WorldPartition/WorldPartition.h"
-#include "WorldPartition/WorldPartitionSubsystem.h"
-#include "Actors/PlayerController.h"
 #include "WorldOperation.h"
 
 #include "DObject/Archive.h"
@@ -131,22 +129,6 @@ namespace Durin
 		return WorldPartition.Get();
 	}
 
-	auto DWorldPartitionCell::UpdateDemand(std::span<const FWorldPartitionStreamingSource> Sources) -> void
-	{
-		bool Loaded = false, Visible = false;
-		for (const auto& Source : Sources)
-		{
-			const FVector2 Position(Source.Location);
-			if (!std::isfinite(Position.x) || !std::isfinite(Position.y) || !std::isfinite(Source.Radius) || Source.Radius < 0.) continue;
-			const auto Delta = Position - glm::clamp(Position, BoundsMin, BoundsMax);
-			if (std::hypot(Delta.x, Delta.y) > Source.Radius) continue;
-			Loaded = true;
-			if (Source.TargetState == EStreamingSourceTargetState::Activated) { Visible = true; break; }
-		}
-		if (Loaded != ShouldBeLoaded()) SetShouldBeLoaded(Loaded);
-		if (Visible != ShouldBeVisible()) SetShouldBeVisible(Visible);
-	}
-
 	auto DWorld::PrepareStartupLevels() -> std::expected<bool, std::string>
 	{
 		CheckGameThread();
@@ -193,29 +175,11 @@ namespace Durin
 		if (StreamingLevels.empty() || !IsPersistentLevelActive() || !CanDispatchSubsystems() || Operation != EOperation::Idle) return;
 		if (WorldType != EWorldType::Game && WorldType != EWorldType::PIE) return;
 		FOperationScope Scope(*this, EOperation::Streaming);
-		const auto Entries = StreamingLevels;
 		uint32 Remaining = MaxLevelStreamingWorkPerUpdate;
-		std::vector<FWorldPartitionStreamingSource> Sources;
-		if (WorldPartition)
-		{
-			if (const auto* Subsystem = GetSubsystem<DWorldPartitionSubsystem>()) Subsystem->GetStreamingSources(Sources);
-			else if (const auto* Controller = GetLocalPlayerController()) Controller->GetStreamingSources(Sources);
-		}
-		for (const auto& Entry : Entries)
-		{
-			if (!CanDispatchSubsystems()) break;
-			if (auto* Cell = Cast<DWorldPartitionCell>(Entry.Get()))
-			{
-				Cell->UpdateDemand(Sources);
-				if (WorldPartition && Cell->GetCurrentState() == EState::LoadedNotVisible
-					&& Cell->DetermineTargetState() == ELevelPlacementTarget::Visible)
-				{
-					if (!Remaining || WorldPartition->CellActivationsThisFrame >= WorldPartition->MaxCellActivationsPerFrame) continue;
-					++WorldPartition->CellActivationsThisFrame;
-				}
-			}
-			if (Entry) Entry->UpdateStreamingState(*this, Remaining);
-		}
+		if (WorldPartition) return WorldPartition->UpdateStreamingState(*this, Remaining);
+		const auto Count = StreamingLevels.size();
+		for (size_t Index = 0; Index < Count && CanDispatchSubsystems(); ++Index)
+			if (auto* Entry = StreamingLevels[Index].Get()) Entry->UpdateStreamingState(*this, Remaining);
 	}
 
 	auto DLevelStreaming::UpdateStreamingState(DWorld& Host, uint32& Remaining, bool bBlock) -> void
