@@ -16,7 +16,8 @@ reproduced baseline failures recorded in its validation evidence.
 state machine and checked placement edits.
 [P3](../Plans/WorldPublicationAndStartupLevels.md) completed with publication
 before gameplay and explicit startup readiness in Game and PIE.
-P4 is ready for planning. P5 depends on P4.
+[P4](../Plans/IncrementalLevelActivation.md) completed with shared incremental
+work and checked actor membership. P5 is ready for planning.
 P6 and P7 require evidence.
 
 ## Outcome
@@ -80,7 +81,7 @@ Do not import networking, replication or UE editor infrastructure solely for par
   the old World playable before commit, callbacks observe the correct context,
   required-load failure prevents commit and postcommit startup failure closes
   the failed session with a diagnostic. Cover standalone and PIE.
-- [ ] P4: **Incremental Level Activation**. Requires P2 and P3. Budget component
+- [x] P4: **Incremental Level Activation**. Requires P2 and P3. Budget component
   registration, actor initialization and reverse work across ticks. Define
   query, render, collision and tick visibility for partially mounted levels.
   Exit when a large single cell spans ticks under a fixed work limit,

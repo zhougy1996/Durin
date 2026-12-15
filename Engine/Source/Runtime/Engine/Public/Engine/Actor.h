@@ -203,6 +203,8 @@ namespace Durin
 		}
 
 	private:
+		// Unserialized hint only. The owning Level verifies the slot after edits or duplication.
+		size_t LevelActorIndex = 0;
 		TWeakObjectPtr<AActor> GameplayOwner;
 		struct FGeneratedComponentRecord
 		{

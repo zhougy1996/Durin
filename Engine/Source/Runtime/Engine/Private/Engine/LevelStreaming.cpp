@@ -156,6 +156,7 @@ namespace Durin
 
 		FOperationScope Scope(*this, EOperation::Streaming);
 		const bool bBlock = WorldType == EWorldType::PIE;
+		uint32 Remaining = UINT32_MAX;
 		auto Required = [](const auto& Entry) {
 			return Entry && Entry->IsRequiredAtStartup() && !Cast<DWorldPartitionCell>(Entry.Get());
 		};
@@ -166,7 +167,7 @@ namespace Durin
 			while (!Entry->IsLevelVisible())
 			{
 				const auto Before = Entry->GetCurrentState();
-				Entry->UpdateStreamingState(*this, bBlock);
+				Entry->UpdateStreamingState(*this, Remaining, bBlock);
 				if (Entry->GetCurrentState() == EState::FailedToLoad) return std::unexpected(Entry->GetLastError());
 				if (!CanDispatchSubsystems() || Entry->DetermineTargetState() != ELevelPlacementTarget::Visible
 					|| Entry->GetCurrentState() == EState::Unloaded
@@ -193,6 +194,7 @@ namespace Durin
 		if (WorldType != EWorldType::Game && WorldType != EWorldType::PIE) return;
 		FOperationScope Scope(*this, EOperation::Streaming);
 		const auto Entries = StreamingLevels;
+		uint32 Remaining = MaxLevelStreamingWorkPerUpdate;
 		std::vector<FWorldPartitionStreamingSource> Sources;
 		if (WorldPartition)
 		{
@@ -208,41 +210,34 @@ namespace Durin
 				if (WorldPartition && Cell->GetCurrentState() == EState::LoadedNotVisible
 					&& Cell->DetermineTargetState() == ELevelPlacementTarget::Visible)
 				{
-					if (WorldPartition->CellActivationsThisFrame >= WorldPartition->MaxCellActivationsPerFrame) continue;
+					if (!Remaining || WorldPartition->CellActivationsThisFrame >= WorldPartition->MaxCellActivationsPerFrame) continue;
 					++WorldPartition->CellActivationsThisFrame;
 				}
 			}
-			if (Entry) Entry->UpdateStreamingState(*this);
+			if (Entry) Entry->UpdateStreamingState(*this, Remaining);
 		}
 	}
 
-	auto DLevelStreaming::UpdateStreamingState(DWorld& Host, bool bBlock) -> void
+	auto DLevelStreaming::UpdateStreamingState(DWorld& Host, uint32& Remaining, bool bBlock) -> void
 	{
-		const auto Target = DetermineTargetState();
+		const auto Target = Host.IsEndingPlay() ? ELevelPlacementTarget::LoadedHidden : DetermineTargetState();
 		try
 		{
+			if (State == EState::MakingInvisible || ((State == EState::MakingVisible || IsLevelVisible())
+				&& Target != ELevelPlacementTarget::Visible))
+			{
+				if (Remaining && Hide(Host, Remaining) && !ShouldBeLoaded()) Unload(Host);
+				return;
+			}
 			if (Target == ELevelPlacementTarget::Unloaded)
 			{
 				if (State != EState::Unloaded) Unload(Host);
 				return;
 			}
-			switch (State)
-			{
-			case EState::Unloaded:
-			case EState::Loading:
-				RequestLevel(Host, bBlock);
-				break;
-			case EState::LoadedNotVisible:
-				if (Target == ELevelPlacementTarget::Visible) Show(Host);
-				break;
-			case EState::LoadedVisible:
-				if (Target == ELevelPlacementTarget::LoadedHidden) Hide(Host);
-				break;
-			case EState::FailedToLoad:
-			case EState::MakingVisible:
-			case EState::MakingInvisible:
-				break;
-			}
+			if (State == EState::Unloaded || State == EState::Loading) RequestLevel(Host, bBlock);
+			else if (Remaining && Target == ELevelPlacementTarget::Visible
+				&& (State == EState::LoadedNotVisible || State == EState::MakingVisible))
+				Show(Host, Remaining);
 		}
 		catch (...)
 		{
@@ -321,7 +316,8 @@ namespace Durin
 		try
 		{
 			Entry.SetLoadedWorld(Source);
-			if (CanDispatchSubsystems()) Entry.Show(*this);
+			uint32 Remaining = UINT32_MAX;
+			if (CanDispatchSubsystems()) Entry.Show(*this, Remaining);
 			if (Entry.IsLevelVisible() && CanDispatchSubsystems()) return true;
 		}
 		catch (...)
@@ -333,52 +329,57 @@ namespace Durin
 		return false;
 	}
 
-	auto DWorld::AddStreamingLevelToWorld(DLevelStreaming& Entry) -> bool
+	auto DWorld::AddStreamingLevelToWorld(DLevelStreaming& Entry, uint32& Remaining) -> bool
 	{
+		auto* Level = Entry.GetLoadedLevel();
+		if (Level->GetWorld()) return AddToWorld(Level, Remaining, &Entry);
 		Entry.ActivationOrder = ++StreamingActivationOrder;
 		DLevel* Before = nullptr;
-		// Insert in authored order even when loads complete out of order.
 		const auto Placement = std::ranges::find(StreamingLevels, &Entry, &TObjectPtr<DLevelStreaming>::Get);
 		for (auto Next = std::next(Placement); Next != StreamingLevels.end(); ++Next)
-			if (*Next && (*Next)->IsLevelVisible())
+			if (*Next && ((*Next)->IsLevelVisible() || (*Next)->State == EState::MakingVisible))
 			{
 				Before = (*Next)->GetLoadedLevel();
 				break;
 			}
-		return AddToWorld(Entry.GetLoadedLevel(), &Entry, Before);
+		return AddToWorld(Level, Remaining, &Entry, Before);
 	}
 
-	auto DLevelStreaming::Show(DWorld& Host) -> void
+	auto DLevelStreaming::Show(DWorld& Host, uint32& Remaining) -> void
 	{
 		State = EState::MakingVisible;
-		if (!Host.AddStreamingLevelToWorld(*this))
+		if (!Host.AddStreamingLevelToWorld(*this, Remaining))
 		{
-			Hide(Host);
-			if (!ShouldBeLoaded()) Unload(Host);
+			if (!Remaining && Host.CanDispatchSubsystems() && DetermineTargetState() == ELevelPlacementTarget::Visible) return;
+			if (Hide(Host, Remaining) && !ShouldBeLoaded()) Unload(Host);
 			return;
 		}
 		State = EState::LoadedVisible;
 		Notify(OnLevelShown);
 	}
 
-	auto DLevelStreaming::Hide(DWorld& Host) -> void
+	auto DLevelStreaming::Hide(DWorld& Host, uint32& Remaining) -> bool
 	{
-		auto* Level = GetLoadedLevel();
-		const bool bWasVisible = IsLevelVisible();
-		State = EState::MakingInvisible;
+		if (State != EState::MakingInvisible)
+		{
+			bNotifyHidden = IsLevelVisible();
+			State = EState::MakingInvisible;
+		}
 		std::exception_ptr FirstError;
-		try { Host.RemoveFromWorld(Level); }
+		try { if (!Host.RemoveFromWorld(GetLoadedLevel(), Remaining)) return false; }
 		catch (...) { FirstError = std::current_exception(); }
 		State = EState::LoadedNotVisible;
-		if (bWasVisible) Notify(OnLevelHidden);
+		if (std::exchange(bNotifyHidden, false)) Notify(OnLevelHidden);
 		if (FirstError) std::rethrow_exception(FirstError);
+		return true;
 	}
 
 	auto DLevelStreaming::Unload(DWorld& Host) -> void
 	{
-		if (State == EState::MakingVisible || IsLevelVisible())
+		if (State == EState::MakingVisible || State == EState::MakingInvisible || IsLevelVisible())
 		{
-			try { Hide(Host); }
+			uint32 Remaining = UINT32_MAX;
+			try { Hide(Host, Remaining); }
 			catch (...) { DURIN_ERROR("Streaming level teardown failed for {}: {}", GetObjectPath(), DescribeFailure()); }
 		}
 		const bool bWasLoaded = IsLevelLoaded();
@@ -404,6 +405,17 @@ namespace Durin
 		LoadRequested.reset();
 		VisibilityRequested.reset();
 		LastError.clear();
+	}
+
+	auto DWorld::FinishPendingLevelRemovals() -> void
+	{
+		// Detached levels are absent from Levels but can still own scene resources.
+		const auto Entries = StreamingLevels;
+		uint32 Remaining = UINT32_MAX;
+		for (const auto& Entry : Entries)
+			if (Entry && (Entry->State == EState::MakingInvisible
+				|| (IsEndingPlay() && Entry->State == EState::MakingVisible)))
+				Entry->UpdateStreamingState(*this, Remaining);
 	}
 
 	auto DWorld::RetireStreamingLevels() -> void

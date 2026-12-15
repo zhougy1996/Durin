@@ -18,6 +18,8 @@
 namespace Durin
 {
 	class AActor;
+	class DActorComponent;
+	struct FLevelActivation;
 	class ACameraActor;
 	class DEditorActorSubsystem;
 	class DWorld;
@@ -98,6 +100,8 @@ namespace Durin
 		auto SetInstanceTransform(std::optional<FTransform> Transform) -> void;
 		auto RefreshInstanceTransform(AActor& Actor) -> void;
 		auto ActivateActor(AActor* Actor) -> void;
+		static auto RegisterActorComponent(AActor* Actor, DActorComponent* Component) -> void;
+		std::unique_ptr<FLevelActivation> Activation;
 		auto CanEditActorMembership(const AActor* Actor) const -> bool;
 		auto SetOwningWorld(DWorld* World) -> void { OwningWorld = World; ++WorldBindingSerial; }
 #if DURIN_WITH_EDITORONLY_DATA
@@ -117,6 +121,9 @@ namespace Durin
 
 		DWorld* OwningWorld = nullptr;
 		uint64 WorldBindingSerial = 0;
+#if DURIN_WITH_EDITOR
+		mutable uint64 MembershipProbes = 0;
+#endif
 		std::optional<FTransform> InstanceTransform;
 		bool bPendingPIEPostLoad = false;
 		bool bStreamingInstance = false;

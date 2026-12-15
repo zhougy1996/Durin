@@ -197,9 +197,45 @@ and clears the binding. A previously shown entry then broadcasts hidden.
 Cleanup continues after callback exceptions. The first error is reported
 after detachment. Root teardown logs it so shutdown can continue.
 
+#### Incremental streaming work
+
+`DWorld::MaxLevelStreamingWorkPerUpdate` defaults to 256 slots shared in
+placement order across one ordinary `UpdateLevelStreaming()` call. Zero
+pauses registration, gameplay admission and reverse work. Loading and
+instancing can continue. A fresh call gets a fresh work allowance. Partition
+cell admission has a separate per-tick limit.
+
+Registration visits one actor slot for its tick registration, then one slot
+per captured component. Once registration finishes, a playing World visits
+one more slot per actor for BeginPlay. Removal visits actors in reverse order
+and charges one slot per actor and one per component for cleanup. The Level
+stores process-local object keys between calls. Removed entries still consume
+a slot. Actor membership checks verify an index against the ordered array and
+fall back to searching it after edits. Teardown can still resolve matching
+pending-kill objects to release their registrations.
+
+| Phase | World queries and gameplay | Render and collision |
+| --- | --- | --- |
+| MakingVisible | All attached actors can be found. Each actor becomes tick eligible after its own BeginPlay. | Components publish as they register. |
+| LoadedVisible | The shown event follows completed registration and any required play dispatch. | Registered components participate normally. |
+| MakingInvisible | Withdrawal immediately excludes the Level from iteration, tick scheduling and bound timer dispatch. EndPlay can span updates. | Resources may remain until each component unregisters. |
+| LoadedNotVisible | The instance retains identity without participating in the host. | Streaming registrations have been released. |
+
+Demand reversal during registration or gameplay routing starts cleanup
+without publishing shown or hidden. Renewed demand during removal finishes
+the reverse pass before a new attachment. Pending removals complete before
+scene replacement. EndPlay also unwinds partial additions. Required startup,
+root and editor operations, fault cleanup and mandatory teardown can drain
+work without the ordinary limit.
+
+The slot count bounds framework visits. Snapshot construction, relationship
+repair, instance duplication, transform setup and individual callbacks remain
+atomic. Actor callbacks can dispatch component gameplay and trigger further
+mutations. The allowance does not guarantee a wall-clock frame time.
+
 Each World also owns one synchronous `FPhysicsScene`. Primitive components
-publish and retire their query bodies with the same registration lifecycle as
-their World membership, independently from render-scene presence. Gameplay
+publish and retire query bodies on registration and unregistration, even
+when there is no render scene. Gameplay
 uses the World trace, sweep, and overlap facade rather than enumerating
 components or borrowing scene storage. See [Runtime Collision](../Physics/Collision.md).
 
@@ -284,10 +320,11 @@ when the World had not yet created a Level instance.
 
 `DWorldPartition::MaxCellActivationsPerFrame` limits how many ready cells
 can start their hidden-to-visible transition per World tick. The default is
-one. Zero pauses activation while allowing asynchronous loads, hides and
-unloads to continue. Ready cells advance in streaming-entry order. Repeated
-streaming updates within a tick share its budget. Each activation mounts a
-whole Level, so its cost depends on the actors in the cell.
+one. Zero prevents new starts. Already admitted cells can continue to
+register, hide and unload. Ready cells advance in streaming-entry order.
+Repeated streaming updates within a tick share the cell admission limit.
+See [Incremental streaming work](#incremental-streaming-work) for the
+separate work allowance.
 
 ## Engine World Contexts
 
@@ -484,7 +521,9 @@ instance membership exactly once.
 ## Actor Iteration
 
 `DWorld::GetActors()` returns a snapshot of live actors in participating Levels.
-The root comes first, followed by visible streaming Levels in placement order.
+The root comes first, followed by attached streaming Levels in placement
+order, including those still making visible. Check `IsLevelVisible()` on
+the entry when the caller requires completed activation.
 Each Level retains its actor order. `DWorld::FindActorByName` returns the first
 live match in that order. For names repeated across instances,
 `DLevel::FindActorByName` resolves the name within a particular Level.

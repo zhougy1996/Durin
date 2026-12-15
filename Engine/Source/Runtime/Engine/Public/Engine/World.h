@@ -111,6 +111,8 @@ namespace Durin
 		ENGINE_API auto CreateWorldPartition() -> DWorldPartition*;
 		auto GetWorldPartition() const -> DWorldPartition* { return WorldPartition.Get(); }
 		auto GetPersistentLevel() const -> DLevel* { return PersistentLevel.Get(); }
+		// Shared by all placements per ordinary update. Startup and mandatory teardown drain synchronously.
+		uint32 MaxLevelStreamingWorkPerUpdate = 256;
 		ENGINE_API auto UpdateLevelStreaming() -> void;
 		// Returns false while Game travel is pending. PIE resolves synchronously.
 		ENGINE_API auto PrepareStartupLevels() -> std::expected<bool, std::string>;
@@ -221,7 +223,8 @@ namespace Durin
 		friend class DLevelStreaming;
 		friend class DEditorEngine;
 		ENGINE_API auto MountEditorLevel(DLevelStreaming& Entry, DWorld& Source) -> bool;
-		auto AddStreamingLevelToWorld(DLevelStreaming& Entry) -> bool;
+		auto AddStreamingLevelToWorld(DLevelStreaming& Entry, uint32& Remaining) -> bool;
+		auto FinishPendingLevelRemovals() -> void;
 		auto RetireStreamingLevels() -> void;
 		uint64 StreamingActivationOrder = 0;
 		DPROPERTY()
@@ -229,8 +232,8 @@ namespace Durin
 
 		DPROPERTY(Transient)
 		std::vector<TObjectPtr<DLevel>> Levels;
-		auto AddToWorld(DLevel* Level, DLevelStreaming* Placement = nullptr, DLevel* Before = nullptr) -> bool;
-		auto RemoveFromWorld(DLevel* Level) -> void;
+		auto AddToWorld(DLevel* Level, uint32& Remaining, DLevelStreaming* Placement = nullptr, DLevel* Before = nullptr) -> bool;
+		auto RemoveFromWorld(DLevel* Level, uint32& Remaining) -> bool;
 		ENGINE_API auto AddLevelMembership(DLevel* Level, DLevel* Before = nullptr) -> void;
 		ENGINE_API auto RemoveLevelMembership(DLevel* Level) -> void;
 		friend struct FWorldLevelTestAccess;

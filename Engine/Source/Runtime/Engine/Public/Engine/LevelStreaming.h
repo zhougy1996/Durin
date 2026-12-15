@@ -68,11 +68,12 @@ namespace Durin
 		ELevelPlacementTarget InitialTarget = ELevelPlacementTarget::Unloaded;
 
 		auto BeginPlacementEdit() -> bool;
-		auto UpdateStreamingState(DWorld& Host, bool bBlock = false) -> void;
+		auto UpdateStreamingState(DWorld& Host, uint32& Remaining, bool bBlock = false) -> void;
 		auto RequestLevel(DWorld& Host, bool bBlock) -> void;
 		auto SetLoadedWorld(DWorld& World) -> void;
-		auto Show(DWorld& Host) -> void;
-		auto Hide(DWorld& Host) -> void;
+		auto Show(DWorld& Host, uint32& Remaining) -> void;
+		auto Hide(DWorld& Host, uint32& Remaining) -> bool;
+		bool bNotifyHidden = false;
 		auto Unload(DWorld& Host) -> void;
 		auto Retire(DWorld& Host) -> void;
 		std::optional<bool> LoadRequested, VisibilityRequested;

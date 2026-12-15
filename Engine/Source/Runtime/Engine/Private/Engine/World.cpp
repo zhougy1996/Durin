@@ -165,7 +165,8 @@ namespace Durin
 			return AbortBeginPlay("Subsystem BeginPlay interrupted play.");
 		}
 		std::vector<TObjectPtr<AActor>> Actors;
-		for (const auto& Level : Levels) Actors.append_range(Level->GetActors());
+		for (const auto& Level : Levels)
+			if (!Level->Activation) Actors.append_range(Level->GetActors());
 		for (const TObjectPtr<AActor>& Actor : Actors)
 		{
 			if (!CanDispatchSubsystems() || PlayState != EWorldPlayState::BeginningPlay) break;
@@ -294,8 +295,9 @@ namespace Durin
 		if (PlayState == EWorldPlayState::Stopped || PlayState == EWorldPlayState::EndingPlay) return;
 		DLevel* CapturedLevel = GetPersistentLevel();
 		std::vector<TObjectPtr<AActor>> Actors;
-		for (const auto& Level : Levels) Actors.append_range(Level->GetActors());
 		PlayState = EWorldPlayState::EndingPlay;
+		FinishPendingLevelRemovals();
+		for (const auto& Level : Levels) Actors.append_range(Level->GetActors());
 		PendingOverlapNotifications.clear();
 		Timers.Reset();
 		bSingleStepRequested = false;

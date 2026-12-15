@@ -3,6 +3,8 @@
 #include "DObject/Package.h"
 #include "Editor/ActorHierarchyChangeTestSupport.h"
 #include "WorldTestSupport.h"
+#include "WorldLevelTestAccess.h"
+#include "Logging/LogMacros.h"
 #include "Components/ShapeComponent.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "ComponentPSOPrecacheTestSupport.h"
@@ -1259,6 +1261,8 @@ TEST(FWorldTests, TravelWaitsOnlyForRequiredPlacementsAndPreservesTheOldWorldUnt
 			{
 				EXPECT_EQ(Host->GetWorld(), Previous);
 				EXPECT_TRUE(Previous->HasBegunPlay());
+				for (const auto& Context : Host->GetWorldContexts())
+					if (Context.World() != Previous) Context.World()->MaxLevelStreamingWorkPerUpdate = 0;
 				if (bCancel) Host->CancelPendingMapChange();
 			}
 			if (bWithdraw && Host->GetMapChangeProgress()->Phase == EMapChangePhase::Ready)
@@ -1291,7 +1295,11 @@ TEST(FWorldTests, TravelWaitsOnlyForRequiredPlacementsAndPreservesTheOldWorldUnt
 	ASSERT_EQ(Entries.size(), 2u);
 	EXPECT_TRUE(Entries[0]->IsLevelVisible());
 	EXPECT_EQ(Entries[1]->GetCurrentState(), DLevelStreaming::ECurrentState::Unloaded);
+	ASSERT_EQ(Play->MaxLevelStreamingWorkPerUpdate, 0u);
 	Entries[0]->SetShouldBeLoaded(false);
+	Play->UpdateLevelStreaming();
+	EXPECT_TRUE(Entries[0]->IsLevelVisible());
+	Play->MaxLevelStreamingWorkPerUpdate = 8;
 	Play->UpdateLevelStreaming();
 	EXPECT_FALSE(Entries[0]->IsLevelLoaded());
 	Host->PreExit();
@@ -1834,6 +1842,138 @@ TEST(FWorldTests, DisabledComponentPSOPolicyReleasesFailedObserversWithoutCancel
 	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
 	EXPECT_EQ(Request.GetDiagnostic(), "Required pipeline failed");
 	auto* Retired = Component.Get(); Component.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FWorldStreamingTests, SingleCellActivationWork)
+{
+	using namespace Durin;
+	using EState = DLevelStreaming::ECurrentState;
+	InitializeDObjectSystem();
+	const std::array Definitions{FMountPoint{.VirtualRoot = "/CellWork/", .Owner = EMountOwner::Test,
+		.Root = Testing::CreateTestFixtureDirectory("CellWork")}};
+	Testing::FScopedMountRegistryFixture Mounts(Definitions);
+	ASSERT_TRUE(Mounts.IsValid());
+	FWorldSceneLifecycleTestScene Scene;
+	TStrongObjectPtr<DWorld> Host(CreateWorld(nullptr, EWorldType::PIE));
+	Host->SetRenderScene(&Scene);
+	Host->CreateWorldPartition();
+	Host->MaxLevelStreamingWorkPerUpdate = 8;
+	ASSERT_NE(Host->SpawnActor<APlayerStart>(), nullptr);
+	ASSERT_TRUE(Host->BeginPlay({.GameModeClass = AGameMode::StaticClass()}));
+	auto* Cell = NewObject<DWorldPartitionCell>(Host.Get(), "WorkCell");
+	FSoftObjectPath Path;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/CellWork/WorkCell.WorkCell", Path));
+	ASSERT_TRUE(Cell->SetWorldAsset(TSoftObjectPtr<DWorld>(Path)));
+	ASSERT_TRUE(Host->AddStreamingLevel(Cell));
+	Cell->PlayCellSource = NewObject<DWorld>(Cell, "CellWorld");
+	auto* Source = Cell->PlayCellSource->InitializePersistentLevel();
+	constexpr int Count = 64;
+	for (int Index = 0; Index < Count; ++Index)
+	{
+		auto* Actor = Source->SpawnActor<APointLightActor>(FName(std::format("Light{}", Index)));
+		ASSERT_NE(Actor, nullptr);
+		auto* Box = Cast<DBoxComponent>(Actor->AddInstanceComponent(DBoxComponent::StaticClass(), "Box"));
+		ASSERT_NE(Box, nullptr);
+		Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	}
+	Host->UpdateLevelStreaming();
+	ASSERT_EQ(Cell->GetCurrentState(), EState::Loading);
+	const auto Start = std::chrono::steady_clock::now();
+	Host->UpdateLevelStreaming();
+	[[maybe_unused]] const auto InstanceTime = std::chrono::steady_clock::now() - Start;
+	ASSERT_EQ(Cell->GetCurrentState(), EState::LoadedNotVisible) << Cell->GetLastError();
+	auto* Level = Cell->GetLoadedLevel();
+	ASSERT_EQ(Level->GetActors().size(), Count);
+#if DURIN_WITH_EDITOR && DO_CHECK
+	FWorldLevelTestAccess::TakeMembershipProbes(*Level);
+#endif
+	const auto BaselineBodies = Host->GetPhysicsScene().GetBodyCount();
+	auto* Controller = Host->GetLocalPlayerController();
+	int Shown = 0, Hidden = 0;
+	Cell->OnLevelShown.AddLambda([&] { ++Shown; });
+	Cell->OnLevelHidden.AddLambda([&] { ++Hidden; });
+	auto Step = [&] { Host->Tick({.DeltaSeconds = 0.01f}); };
+	auto Begun = [&] {
+		return std::ranges::count_if(Level->GetActors(), [](const auto& Actor) { return Actor->HasBegunPlay(); });
+	};
+	// Each actor needs a tick registration, two components, then one gameplay admission.
+	for (int Frame = 1; Frame <= 32; ++Frame)
+	{
+		Step();
+		ASSERT_EQ(Cell->GetCurrentState(), Frame == 32 ? EState::LoadedVisible : EState::MakingVisible)
+			<< Frame << " " << Cell->GetLastError();
+		EXPECT_EQ(Shown, Frame == 32 ? 1 : 0);
+		EXPECT_EQ(Begun(), std::max(0, Frame * 8 - Count * 3));
+		if (Frame == 1)
+		{
+			EXPECT_TRUE(Host->ContainsActor(Level->GetActors().back().Get()));
+			EXPECT_EQ(Scene.Lights.size(), 3u);
+			EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies + 2);
+			CollectGarbage(EObjectFlags::Standalone);
+		}
+	}
+#if DURIN_WITH_EDITOR && DO_CHECK
+	const auto Probes = FWorldLevelTestAccess::TakeMembershipProbes(*Level);
+	DURIN_INFO("Cell activation: {} actors, {} actor membership probes, instance update {} us",
+		Count, Probes, std::chrono::duration_cast<std::chrono::microseconds>(InstanceTime).count());
+	EXPECT_LE(Probes, Count * 5);
+#endif
+	EXPECT_EQ(Scene.Lights.size(), Count);
+	Controller->bEnableStreamingSource = false;
+	Step();
+	ASSERT_EQ(Cell->GetCurrentState(), EState::MakingInvisible);
+	EXPECT_FALSE(Host->ContainsActor(Level->GetActors().front().Get()));
+	EXPECT_EQ(Hidden, 0);
+	EXPECT_EQ(Begun(), Count - 3);
+	EXPECT_EQ(Scene.Lights.size(), Count - 3);
+	// Renewed demand finishes the old reverse pass before reusing the instance.
+	Controller->bEnableStreamingSource = true;
+	for (int Frame = 1; Frame < 24; ++Frame) Step();
+	ASSERT_EQ(Cell->GetCurrentState(), EState::LoadedNotVisible);
+	EXPECT_EQ(Hidden, 1);
+	EXPECT_EQ(Cell->GetLoadedLevel(), Level);
+	EXPECT_TRUE(Scene.Lights.empty());
+	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies);
+	// Interrupt registration, then interrupt gameplay routing. Neither may emit visibility events.
+	for (int Frames : {1, 25})
+	{
+		for (int Frame = 0; Frame < Frames; ++Frame) Step();
+		ASSERT_EQ(Cell->GetCurrentState(), EState::MakingVisible);
+		EXPECT_EQ(Begun(), Frames == 1 ? 0 : 8);
+		Controller->bEnableStreamingSource = false;
+		Step();
+		ASSERT_EQ(Cell->GetCurrentState(), EState::MakingInvisible);
+		Controller->bEnableStreamingSource = true;
+		for (int Frame = 1; Frame < 24; ++Frame) Step();
+		ASSERT_EQ(Cell->GetCurrentState(), EState::LoadedNotVisible);
+		EXPECT_EQ(Begun(), 0);
+		EXPECT_TRUE(Scene.Lights.empty());
+		EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), BaselineBodies);
+		EXPECT_EQ(Shown, 1);
+		EXPECT_EQ(Hidden, 1);
+	}
+	// A scene swap must finish unregistration even though the level left the query list.
+	Step();
+	Controller->bEnableStreamingSource = false;
+	Step();
+	ASSERT_EQ(Cell->GetCurrentState(), EState::MakingInvisible);
+	Host->SetRenderScene(nullptr);
+	EXPECT_TRUE(Scene.Lights.empty());
+	EXPECT_EQ(Cell->GetCurrentState(), EState::Unloaded);
+	Host->SetRenderScene(&Scene);
+	Controller->bEnableStreamingSource = true;
+	for (int Frame = 0; Frame < 27; ++Frame) Step();
+	ASSERT_EQ(Cell->GetCurrentState(), EState::MakingVisible);
+	Level = Cell->GetLoadedLevel();
+	ASSERT_EQ(Begun(), 8);
+	Host->EndPlay();
+	EXPECT_EQ(Begun(), 0);
+	EXPECT_EQ(Cell->GetCurrentState(), EState::LoadedNotVisible);
+	EXPECT_TRUE(Scene.Lights.empty());
+	Host->CleanupWorld();
+	EXPECT_EQ(Cell->GetCurrentState(), EState::Unloaded);
+	EXPECT_TRUE(Scene.Lights.empty());
+	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 0u);
 }
 
 TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGameplay)

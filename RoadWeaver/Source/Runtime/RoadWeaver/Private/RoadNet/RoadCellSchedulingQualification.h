@@ -88,12 +88,17 @@ namespace Durin::RoadNet
 			FCorridorSource& Source;
 			DWorldPartition& Partition;
 			uint32 PreviousLimit;
+			DWorld& World;
+			uint32 PreviousWork;
 			~FRestore()
 			{
 				Partition.MaxCellActivationsPerFrame = PreviousLimit;
+				World.MaxLevelStreamingWorkPerUpdate = PreviousWork;
 				Subsystem.UnregisterStreamingSourceProvider(&Source);
 			}
-		} Restore{*Subsystem, Source, *Partition, Partition->MaxCellActivationsPerFrame};
+		} Restore{*Subsystem, Source, *Partition, Partition->MaxCellActivationsPerFrame, World, World.MaxLevelStreamingWorkPerUpdate};
+		// Isolate per-frame admission from the independent registration work limit.
+		World.MaxLevelStreamingWorkPerUpdate = UINT32_MAX;
 		auto Inspect = [&](unsigned& VisibleMask) {
 			VisibleMask = 0;
 			const auto& Entries = World.GetStreamingLevels();

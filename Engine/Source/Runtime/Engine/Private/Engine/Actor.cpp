@@ -401,7 +401,7 @@ namespace Durin
 			if (Component
 				&& !Component->IsPendingKill()
 				&& Component->GetOwner() == this
-				&& OwnsComponent(Component.Get()))
+				&& Component->IsOwnedByActor())
 			{
 				Component->OnOwnerVisibilityChanged();
 			}
@@ -506,7 +506,7 @@ namespace Durin
 			if (Component
 				&& !Component->IsPendingKill()
 				&& Component->GetOwner() == this
-				&& OwnsComponent(Component.Get())
+				&& Component->IsOwnedByActor()
 				&& Component->IsRegistered()
 				&& !Component->IsBeingDestroyed()
 				&& !Component->HasBegunPlay())
@@ -529,7 +529,7 @@ namespace Durin
 			if (*It
 				&& !(*It)->IsPendingKill()
 				&& (*It)->GetOwner() == this
-				&& OwnsComponent(It->Get())
+				&& (*It)->IsOwnedByActor()
 				&& !(*It)->IsBeingDestroyed()
 				&& (*It)->HasBegunPlay())
 			{

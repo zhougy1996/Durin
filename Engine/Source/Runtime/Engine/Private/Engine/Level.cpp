@@ -5,6 +5,7 @@
 #include "Asset/LoadErrors.h"
 #include "Logging/LogMacros.h"
 #include "Engine/Level.h"
+#include "LevelActivation.h"
 #include "Misc/ITransaction.h"
 
 #include "Actors/CameraActor.h"
@@ -120,6 +121,7 @@ namespace Durin
 		Actor->GameplayOwner = Owner;
 		if (InstanceTransform) RefreshInstanceTransform(*Actor);
 		Actor->SetInitialActorLabel(MakeUniqueActorLabel(RequestedName.ToString()));
+		Actor->LevelActorIndex = Actors.size();
 		Actors.emplace_back(Actor);
 		if (!Actor->RerunConstructionScripts()
 			|| (SpawnWorld && (SpawnBinding != WorldBindingSerial || SpawnWorld->ResolveSpawnLevel({.OverrideLevel = this, .Owner = Owner}) != this)))
@@ -166,7 +168,11 @@ namespace Durin
 			Component->DestroyComponent();
 		}
 		const auto RemovalIt = std::find_if(Actors.begin(), Actors.end(), [Actor](const TObjectPtr<AActor>& Entry) { return Entry.Get() == Actor; });
-		if (RemovalIt != Actors.end()) Actors.erase(RemovalIt);
+		if (RemovalIt != Actors.end())
+		{
+			for (auto It = Actors.erase(RemovalIt); It != Actors.end(); ++It)
+				if (*It) (*It)->LevelActorIndex = static_cast<size_t>(It - Actors.begin());
+		}
 #if DURIN_WITH_EDITOR
 		FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(*this);
 #endif
@@ -268,7 +274,24 @@ namespace Durin
 
 	auto DLevel::ContainsActor(const AActor* Actor) const -> bool
 	{
-		return Actor && std::ranges::any_of(Actors, [Actor](const TObjectPtr<AActor>& Entry) { return Entry.Get() == Actor; });
+		if (!Actor || !GDObjectArray.Contains(Actor)) return false;
+		const auto Index = Actor->LevelActorIndex;
+		if (Index < Actors.size())
+		{
+#if DURIN_WITH_EDITOR && DO_CHECK
+			++MembershipProbes;
+#endif
+			if (Actors[Index].Get() == Actor) return true;
+		}
+		// Undo, cook and detached object graphs can replace the ordered array.
+		for (const auto& Entry : Actors)
+		{
+#if DURIN_WITH_EDITOR && DO_CHECK
+			++MembershipProbes;
+#endif
+			if (Entry.Get() == Actor) return true;
+		}
+		return false;
 	}
 
 	auto DLevel::FindActorByName(FName Name) const -> AActor*
@@ -385,16 +408,15 @@ namespace Durin
 		for (const TObjectPtr<DActorComponent>& Component : Components)
 		{
 			if (!IsValid(Actor) || !OwningWorld || OwningWorld->IsShutdownRequested() || !ContainsActor(Actor)) return;
-			if (Component
-				&& !Component->IsPendingKill()
-				&& Component->GetOwner() == Actor
-				&& Actor->OwnsComponent(Component.Get())
-				&& !Component->IsBeingDestroyed()
-				&& !Component->IsRegistered())
-			{
-				Component->RegisterComponent();
-			}
+			RegisterActorComponent(Actor, Component.Get());
 		}
+	}
+
+	auto DLevel::RegisterActorComponent(AActor* Actor, DActorComponent* Component) -> void
+	{
+		if (IsValid(Component) && Component->GetOwner() == Actor && Component->IsOwnedByActor()
+			&& !Component->IsBeingDestroyed() && !Component->IsRegistered())
+			Component->RegisterComponent();
 	}
 
 	auto DLevel::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>

@@ -22,13 +22,13 @@ namespace Durin
 				{
 					if (!Component->IsRegistered() || !Component->HasBegunPlay()
 						|| Component->IsEndingPlay() || Component->IsBeingDestroyed()
-						|| !Component->GetOwner() || !Component->GetOwner()->OwnsComponent(Component)) return false;
+						|| !Component->GetOwner() || !Component->IsOwnedByActor()) return false;
 				}
 				if (auto* Actor = Cast<AActor>(Current))
-					if (!World.ContainsActor(Actor) || !Actor->HasBegunPlay()
-						|| Actor->IsEndingPlay() || Actor->IsBeingDestroyed()) return false;
+					return World.ContainsActor(Actor) && Actor->HasBegunPlay()
+						&& !Actor->IsEndingPlay() && !Actor->IsBeingDestroyed();
 				if (auto* Level = Cast<DLevel>(Current))
-					return Level->GetWorld() == &World;
+					return Level->GetWorld() == &World && std::ranges::contains(World.GetLevels(), Level, &TObjectPtr<DLevel>::Get);
 			}
 			return false;
 		}
