@@ -41,6 +41,12 @@ namespace Durin
 		RHI_API ~FRHIGPUQueueTimeline();
 		FRHIGPUQueueTimeline(const FRHIGPUQueueTimeline&) = delete;
 		auto operator=(const FRHIGPUQueueTimeline&) -> FRHIGPUQueueTimeline& = delete;
+		// Recording allocates identity and queue authority only. One submission owner
+		// assigns physical values in validated queue order before native submission.
+		RHI_API auto CreateSyncPoint() -> FRHIGPUSyncPointRef;
+		RHI_API auto AssignTimelineValue(const FRHIGPUSyncPointRef& Signal) -> bool;
+		RHI_API auto AppendUnassignedUses(FRHIRetirementPrerequisites& Uses) const -> void;
+		// Convenience for callers that already own an ordered submission position.
 		RHI_API auto Reserve() -> FRHIGPUSyncPointRef;
 		RHI_API auto CanSubmit(const FRHIGPUSyncPointRef& SyncPoint) const -> bool;
 		// Read-only preflight of an ordered prefix of outstanding reservations.
@@ -53,12 +59,18 @@ namespace Durin
 		// granting normal retirement. Native owners require backend teardown.
 		RHI_API auto Fail(bool bDeviceLost = false) -> void;
 		RHI_API auto Owns(const FRHIGPUSyncPointRef& SyncPoint) const -> bool;
-		auto GetPendingCount() const -> size_t { return Pending.size(); }
+		auto GetPendingCount() const -> size_t
+		{
+			std::lock_guard Lock(RecordingMutex);
+			return Pending.size() + Unassigned.size();
+		}
 
 	private:
 		auto AdvanceRetirement() -> void;
 		std::shared_ptr<FRHIGPUTimelineState> State;
 		std::deque<std::shared_ptr<FRHIGPUReservationState>> Pending;
+		mutable std::mutex RecordingMutex;
+		std::unordered_map<FRHIGPUReservationState*, FRHIGPUSyncPointRef> Unassigned;
 		uint64 NextValue = 1;
 		bool bClosed = false;
 	};

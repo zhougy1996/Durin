@@ -8,6 +8,7 @@
 #include "Experimental/RHITransition.h"
 #include "RHIFwd.h"
 #include "RHIContext.h"
+#include "RHIDefinitions.h"
 #include "RHIInitialization.h"
 #include "RHIPresentation.h"
 #include "PixelFormat.h"
@@ -265,14 +266,51 @@ namespace Durin
 		// Pipeline compilation may return null; OOM, device faults and unexpected exceptions are terminal.
 		RHI_API virtual auto RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>;
 		virtual auto RHIGetDefaultContext() -> IRHICommandContext* = 0;
+		struct FRHIGetCommandContextArgs
+		{
+			ERHIPipeline Pipeline;
+			bool bIndependent = false;
+			// Independent copies have no passes. Consume on the replay owner before dispatch.
+			std::span<const FRHIRenderPassInfo* const> Passes{};
+		};
+		// A single-encoder backend can decline a serial job and replay on the owner.
+		virtual auto RHIGetCommandContext(FRHIGetCommandContextArgs Args) noexcept -> std::unique_ptr<IRHICommandContext>
+		{
+			require(!Args.bIndependent);
+			return {};
+		}
+
+		struct FRHIFinalizeContextsArgs
+		{
+			std::unique_ptr<IRHICommandContext> Graphics;
+			std::unique_ptr<IRHICommandContext> AsyncCompute;
+			bool bRenderPassChild = false;
+
+			auto Get(ERHIPipeline Pipeline) -> std::unique_ptr<IRHICommandContext>&
+			{
+				require(IsSingleRHIPipeline(Pipeline));
+				return Pipeline == ERHIPipeline::AsyncCompute ? AsyncCompute : Graphics;
+			}
+		};
+		struct FRHIFinalizeContextsResult
+		{
+			std::unique_ptr<IRHIPlatformCommandBatch> Graphics;
+			std::unique_ptr<IRHIPlatformCommandBatch> AsyncCompute;
+			std::unique_ptr<IRHIPlatformRenderPassChild> RenderPassChild;
+		};
+		// Consume every active context once on the translating thread. Results outlive the encoders.
+		virtual auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&&) noexcept -> FRHIFinalizeContextsResult
+		{
+			require(false);
+			return {};
+		}
+
 		// Recording-thread query. Only inspect immutable resource identity here.
 		virtual auto RHIPrepareParallelUniforms(std::span<const FRHIShaderParameterResource>) -> void {}
 		virtual auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource>) const -> bool { return true; }
 		// Acquire on the parent thread. Finalize on the job, transferring native work to the ordered result.
-		virtual auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&)
+		virtual auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) noexcept
 			-> std::unique_ptr<IRHICommandContext> { return {}; }
-		virtual auto RHIFinalizeRenderPassChild(std::unique_ptr<IRHICommandContext>&)
-			-> std::unique_ptr<IRHIPlatformRenderPassChild> { return {}; }
 		virtual auto RHIGetViewportBackBuffer(FRHIViewport* InViewportRHI) -> TRefCountPtr<FRHITexture> = 0;
 
 		virtual auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> = 0;

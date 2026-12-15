@@ -154,23 +154,19 @@ namespace Durin::VulkanRHI
 		FRHIGPUSyncPointRef Signal;
 	};
 
-	class FVulkanSecondaryContext final : public FVulkanCommandListContext, public IRHIPlatformRenderPassChild
+	// The parent payload retains only the recorded secondary and its GPU dependencies.
+	struct FVulkanRenderPassChild final : IRHIPlatformRenderPassChild
 	{
-	public:
-		FVulkanSecondaryContext(FVulkanDynamicRHI* RHI, FVulkanDevice& Device, const FVulkanParallelRenderPassState& Pass)
-			: FVulkanCommandListContext(RHI, Device, Pass.Queue, vk::CommandBufferLevel::eSecondary)
-		{
-			ParentSignal = Pass.Signal;
-			Secondary = Pool->Create();
-			Secondary->Begin(&Pass.Inheritance);
-		}
+		FVulkanCommandBuffer* Commands = nullptr;
+		FVulkanCommandBufferPool* Pool = nullptr;
+		std::unordered_set<std::shared_ptr<void>> Allocations;
+		std::shared_ptr<void> DescriptorPools;
 
-		auto TransferAllocations(FVulkanPayload& Parent) -> void
+		~FVulkanRenderPassChild() override
 		{
-			for (const auto& Owner : SecondaryAllocations) Parent.RetainAllocation(Owner);
+			if (Commands) Commands->RetireSecondary();
+			if (Pool) Pool->Release();
 		}
-		auto GetHandle() const -> vk::CommandBuffer { return Secondary->GetHandle(); }
-		auto Seal() -> void { Secondary->End(); }
 	};
 
 	auto FVulkanDynamicRHI::RHIPrepareParallelUniforms(std::span<const FRHIShaderParameterResource> Uniforms) -> void
@@ -198,17 +194,15 @@ namespace Durin::VulkanRHI
 		return true;
 	}
 
-	auto FVulkanDynamicRHI::RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) -> std::unique_ptr<IRHICommandContext>
+	auto FVulkanDynamicRHI::RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) noexcept -> std::unique_ptr<IRHICommandContext>
 	{
-		return std::make_unique<FVulkanSecondaryContext>(this, *Device, static_cast<const FVulkanParallelRenderPassState&>(Pass));
-	}
-
-	auto FVulkanDynamicRHI::RHIFinalizeRenderPassChild(std::unique_ptr<IRHICommandContext>& Context) -> std::unique_ptr<IRHIPlatformRenderPassChild>
-	{
-		auto* Child = static_cast<FVulkanSecondaryContext*>(Context.get());
-		Child->Seal();
-		Context.release();
-		return std::unique_ptr<IRHIPlatformRenderPassChild>(Child);
+		const auto& Native = static_cast<const FVulkanParallelRenderPassState&>(Pass);
+		std::unique_ptr<FVulkanCommandListContext> Context(new FVulkanCommandListContext(
+			this, *Device, Native.Queue, vk::CommandBufferLevel::eSecondary));
+		Context->ParentSignal = Native.Signal;
+		Context->Secondary = Context->Pool->Create();
+		Context->Secondary->Begin(&Native.Inheritance);
+		return Context;
 	}
 
 	FVulkanCommandListContext::FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue)
@@ -231,6 +225,13 @@ namespace Durin::VulkanRHI
 
 	FVulkanCommandListContext::~FVulkanCommandListContext()
 	{
+		// Closed worker encoders no longer own queue operations or pending submissions.
+		if (!Pool || (bIndependentPrimary && Payloads.empty()))
+		{
+			require(!PrimaryParent && !Secondary && PendingReadbacks.empty() && PendingTimingQueries.empty());
+			if (Pool) Pool->Release();
+			return;
+		}
 		CheckRHIExecutionThread();
 		if (PrimaryParent)
 		{
@@ -252,10 +253,8 @@ namespace Durin::VulkanRHI
 		if (!PendingTimingQueries.empty()) Device.GetGPUTimingManager().Discard(PendingTimingQueries);
 		PendingGfxState.reset();
 		PendingComputeState.reset();
-		// Executed secondaries are retained by the primary payload through retirement.
-		// Discarded secondaries were never submitted. Both can be reset on the next lease.
 		if (Secondary) Secondary->RetireSecondary();
-		Queue->ReleaseCommandBufferPool(*Pool);
+		Pool->Release();
 	}
 
 	auto FVulkanCommandListContext::CheckRecordingThread() const -> void
@@ -278,26 +277,35 @@ namespace Durin::VulkanRHI
 		if (ReplayStorageOwner && HasPendingCommands() && (bIndependentPrimary || !Queue->GetCompletionTracker().HasFailed())) GetPayload();
 	}
 
-	auto FVulkanCommandListContext::AcquirePrimary(FVulkanCommandListContext* Root) -> std::unique_ptr<FVulkanCommandListContext>
+	auto FVulkanDynamicRHI::RHIGetCommandContext(FRHIGetCommandContextArgs Args) noexcept -> std::unique_ptr<IRHICommandContext>
 	{
 		CheckRHIExecutionThread();
-		require(!Secondary && !TranslationRoot);
-		auto Primary = std::make_unique<FVulkanCommandListContext>(RHI, Device, Queue);
-		Primary->DiagnosticRegions = DiagnosticRegions;
-		// Hand off the ordered queue prefix before reserving work on the new primary.
-		if (HasPendingCommands()) Device.GetSubmissionCoordinator().EnqueueContext(*this);
-		Primary->bInsideGPUSubmission = bInsideGPUSubmission;
-		Primary->PendingReadbacks.swap(PendingReadbacks);
-		Primary->PendingGfxState->ExchangeDescriptorCache(*PendingGfxState);
-		Primary->PrimaryParent = this;
-		Primary->TranslationRoot = Root ? Root : Primary.get();
-		Device.SetPrimaryTranslationContext(*this, Primary.get());
-		return Primary;
-	}
-
-	auto FVulkanCommandListContext::RHIAcquirePrimaryContext() -> std::unique_ptr<IRHICommandContext>
-	{
-		return AcquirePrimary(nullptr);
+		require(IsSingleRHIPipeline(Args.Pipeline));
+		const auto& Queues = Device->GetQueueCapabilities();
+		const auto Id = Args.Pipeline == ERHIPipeline::AsyncCompute ? Queues.Compute : Queues.Graphics;
+		auto* Parent = Device->GetQueueContext(Id);
+		require(Parent && !Parent->PrimaryParent && !Parent->Secondary && !Parent->bIndependentPrimary);
+		if (Parent->HasPendingCommands()) Device->GetSubmissionCoordinator().EnqueueContext(*Parent);
+		std::unique_ptr<FVulkanCommandListContext> Context(new FVulkanCommandListContext(
+			this, *Device, Parent->Queue, vk::CommandBufferLevel::ePrimary, Args.bIndependent));
+		if (Args.bIndependent)
+		{
+			// Reserve in queue order before workers start. Copies have no framebuffer entries.
+			Context->GetCommandBuffer();
+			Context->PreparedPasses.reserve(Args.Passes.size());
+			for (const auto* Pass : Args.Passes) Context->BeginRenderPass(*Pass, {}, nullptr);
+		}
+		else
+		{
+			require(Args.Passes.empty());
+			Context->DiagnosticRegions = Parent->DiagnosticRegions;
+			Context->bInsideGPUSubmission = Parent->bInsideGPUSubmission;
+			Context->PendingReadbacks.swap(Parent->PendingReadbacks);
+			Context->PendingGfxState->ExchangeDescriptorCache(*Parent->PendingGfxState);
+			Context->PrimaryParent = Parent;
+			Device->SetPrimaryTranslationContext(*Parent, Context.get());
+		}
+		return Context;
 	}
 
 	auto FVulkanCommandListContext::RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool
@@ -305,7 +313,7 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		// The owner enqueues the wait prefix first and attaches the signal
 		// after ordered enqueue. Only stable passes on this graphics FIFO qualify.
-		if (Secondary || TranslationRoot || bIndependentPrimary
+		if (Secondary || PrimaryParent || bIndependentPrimary
 			|| (bInsideGPUSubmission && (!Pass || Queue != Device.GetGraphicsQueue()))
 			|| !DiagnosticRegions.empty() || !ActiveTimingQueries.empty() || Queue->GetCompletionTracker().HasFailed()) return false;
 		if (!Pass) return true;
@@ -336,50 +344,42 @@ namespace Durin::VulkanRHI
 			Layout.DepthStencilAttachment, ERHITextureViewUsage::DepthStencilAttachment);
 	}
 
-	auto FVulkanCommandListContext::RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes)
-		-> std::unique_ptr<IRHICommandContext>
+	auto FVulkanDynamicRHI::RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult
 	{
-		CheckRHIExecutionThread();
-		if (HasPendingCommands()) Device.GetSubmissionCoordinator().EnqueueContext(*this);
-		// Reserve and begin in queue order. No device context registration,
-		// parent descriptor exchange or readback ownership transfer.
-		std::unique_ptr<FVulkanCommandListContext> Primary(new FVulkanCommandListContext(
-			RHI, Device, Queue, vk::CommandBufferLevel::ePrimary, true));
-		Primary->GetCommandBuffer();
-		Primary->PreparedPasses.reserve(Passes.size());
-		for (const auto* Pass : Passes) Primary->BeginRenderPass(*Pass, {}, nullptr);
-		return Primary;
-	}
-
-	auto FVulkanCommandListContext::ResolveTranslationQueue(FRHIQueueId Id) -> FVulkanCommandListContext*
-	{
-		auto* Target = Device.GetQueueContext(Id);
-		require(Target);
-		if (TranslationRoot && !Target->TranslationRoot)
+		FRHIFinalizeContextsResult Result;
+		if (Args.bRenderPassChild)
 		{
-			require(!TranslationRoot->OtherPrimary);
-			TranslationRoot->OtherPrimary = Target->AcquirePrimary(TranslationRoot);
-			return TranslationRoot->OtherPrimary.get();
+			require(Args.Graphics && !Args.AsyncCompute);
+			auto& Context = static_cast<FVulkanCommandListContext&>(*Args.Graphics);
+			Context.CheckRecordingThread();
+			Context.Secondary->End();
+			auto Child = std::make_unique<FVulkanRenderPassChild>();
+			Child->DescriptorPools = Context.PendingGfxState->TakeDescriptorPools();
+			Child->Allocations = std::move(Context.SecondaryAllocations);
+			Child->Commands = std::exchange(Context.Secondary, nullptr);
+			Child->Pool = std::exchange(Context.Pool, nullptr);
+			Result.RenderPassChild = std::move(Child);
+			Args.Graphics.reset();
+			return Result;
 		}
-		return Target;
-	}
 
-	auto FVulkanCommandListContext::RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch>
-	{
-		CheckRecordingThread();
-		require(bIndependentPrimary || TranslationRoot == this);
-		// Descriptor pools created by this chain must survive context release.
-		require(NextPreparedPass == PreparedPasses.size());
-		if (!PreparedPasses.empty())
-			if (auto Pools = PendingGfxState->TakeDescriptorPools()) GetPayload().RetainAllocation(Pools);
-		const bool bOther = OtherPrimary && OtherPrimary->HasPendingCommands();
-		const bool bCurrent = HasPendingCommands();
-		if (!bOther && !bCurrent) return {};
-		std::vector<std::unique_ptr<FVulkanPayload>> PayloadsToEnqueue;
-		PayloadsToEnqueue.reserve(size_t(bOther) + size_t(bCurrent));
-		if (bOther) PayloadsToEnqueue.push_back(OtherPrimary->Finalize());
-		if (bCurrent) PayloadsToEnqueue.push_back(Finalize());
-		return std::make_unique<FVulkanPlatformCommandBatch>(std::move(PayloadsToEnqueue));
+		auto Finalize = [](std::unique_ptr<IRHICommandContext> Encoder) -> std::unique_ptr<IRHIPlatformCommandBatch>
+		{
+			if (!Encoder) return {};
+			auto& Context = static_cast<FVulkanCommandListContext&>(*Encoder);
+			Context.CheckRecordingThread();
+			require(Context.bIndependentPrimary || Context.PrimaryParent);
+			require(Context.NextPreparedPass == Context.PreparedPasses.size());
+			if (auto Pools = Context.PendingGfxState->TakeDescriptorPools())
+				Context.GetPayload().RetainAllocation(Pools);
+			if (!Context.HasPendingCommands()) return {};
+			std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
+			Payloads.push_back(Context.Finalize());
+			return std::make_unique<FVulkanPlatformCommandBatch>(std::move(Payloads));
+		};
+		Result.Graphics = Finalize(std::move(Args.Graphics));
+		Result.AsyncCompute = Finalize(std::move(Args.AsyncCompute));
+		return Result;
 	}
 
 	auto FVulkanCommandListContext::RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
@@ -390,7 +390,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext*
 	{
 		CheckRHIExecutionThread();
-		auto* Target = ResolveTranslationQueue(Id);
+		auto* Target = Device.GetQueueContext(Id);
 		require(Target);
 		if (Target != this)
 		{
@@ -418,9 +418,11 @@ namespace Durin::VulkanRHI
 					|| State == ERHIGPUSubmissionState::Submitted
 					|| State == ERHIGPUSubmissionState::Complete),
 				"GPU dependency must resolve to live work owned by this device.");
-			if (Producer != Queue) Payload.AddCompletionWait(SyncPoint);
-			else requiref(FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value <= FRHIGPUSyncPointBackend::GetPoint(Payload.GetSyncPoint()).Value,
-				"Same-queue dependencies must precede their consumer recording.");
+			// A coalesced signal already belongs to this payload. All other pending
+			// edges must be validated against submission order, even on one queue.
+			if (FRHIGPUSyncPointBackend::GetReservation(SyncPoint) != FRHIGPUSyncPointBackend::GetReservation(Payload.GetSyncPoint())
+				&& (Producer != Queue || State == ERHIGPUSubmissionState::Pending))
+				Payload.AddCompletionWait(SyncPoint);
 		}
 		// Same-queue dependencies use FIFO execution and the recorded resource barriers.
 		// Logical batches can share one native payload without extra CPU or GPU waits.
@@ -447,19 +449,15 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void
 	{
 		auto Native = std::dynamic_pointer_cast<FVulkanQueueTransfer>(Transfer);
-		require(Native);
-		auto* Context = ResolveTranslationQueue(Native->GetSourceQueue());
-		require(Context);
-		Context->ReleaseQueueOwnership(Native);
+		require(Native && Native->GetSourceQueue() == Queue->GetId());
+		ReleaseQueueOwnership(Native);
 	}
 
 	auto FVulkanCommandListContext::RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void
 	{
 		auto Native = std::dynamic_pointer_cast<FVulkanQueueTransfer>(Transfer);
-		require(Native);
-		auto* Context = ResolveTranslationQueue(Native->GetDestinationQueue());
-		require(Context);
-		Context->AcquireQueueOwnership(Native);
+		require(Native && Native->GetDestinationQueue() == Queue->GetId());
+		AcquireQueueOwnership(Native);
 	}
 
 	auto FVulkanCommandListContext::ReleaseQueueOwnership(const std::shared_ptr<FVulkanQueueTransfer>& Transfer) -> void
@@ -675,9 +673,9 @@ namespace Durin::VulkanRHI
 			Handles.reserve(Children.size());
 			for (auto& Result : Children)
 			{
-				auto& Child = static_cast<FVulkanSecondaryContext&>(*Result);
-				Handles.push_back(Child.GetHandle());
-				Child.TransferAllocations(Payload);
+				auto& Child = static_cast<FVulkanRenderPassChild&>(*Result);
+				Handles.push_back(Child.Commands->GetHandle());
+				for (const auto& Allocation : Child.Allocations) Payload.RetainAllocation(Allocation);
 				Payload.RetainAllocation(std::shared_ptr<IRHIPlatformRenderPassChild>(std::move(Result)));
 			}
 		}
@@ -1802,6 +1800,12 @@ namespace Durin::VulkanRHI
 		}
 	}
 
+	auto FVulkanCommandListContext::GetRecordingSyncPoint() const -> FRHIGPUSyncPointRef
+	{
+		CheckRecordingThread();
+		return HasPendingCommands() ? Payloads.back()->GetSyncPoint() : FRHIGPUSyncPointRef{};
+	}
+
 	auto FVulkanCommandListContext::GetPayload() -> FVulkanPayload&
 	{
 		CheckRecordingThread();
@@ -1811,7 +1815,7 @@ namespace Durin::VulkanRHI
 			CheckRHIExecutionThread();
 			Payloads.reserve(1);
 			auto Payload = std::make_unique<FVulkanPayload>(
-				*Queue, Queue->GetCompletionTracker().ReserveSyncPoint());
+				*Queue, Queue->GetCompletionTracker().CreateSyncPoint());
 			Payloads.push_back(Payload.release());
 		}
 		auto& Payload = *Payloads.back();

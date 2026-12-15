@@ -219,9 +219,8 @@ namespace Durin::VulkanRHI
 
 	auto FDeferredDeletionQueue::EnqueueGenericResource(EType Type, uint64 Handle) -> void
 	{
-		const auto SyncPoint = Device->GetCompletionTracker().GetLastReservedSyncPoint();
-		FEntry Entry{.Type = Type, .CompletionToken = FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value, .Handle = Handle};
-		Entry.Prerequisites = Device->GetLastReservedUses();
+		FEntry Entry{.Type = Type, .CompletionToken = Device->GetCompletionTracker().GetLastSubmittedToken(), .Handle = Handle};
+		Entry.Prerequisites = Device->GetOutstandingUses();
 		std::lock_guard<std::mutex> Lock(Mutex);
 		Entries.push_back(std::move(Entry));
 		GVulkanMemoryBaselineTracker.RecordDeferredDeleteEnqueued();
@@ -229,10 +228,9 @@ namespace Durin::VulkanRHI
 
 	auto FDeferredDeletionQueue::EnqueueAllocatedResource(EType Type, uint64 Handle, const FVulkanAllocation& Allocation) -> void
 	{
-		const auto SyncPoint = Device->GetCompletionTracker().GetLastReservedSyncPoint();
-		FEntry Entry{.Type = Type, .CompletionToken = FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value,
+		FEntry Entry{.Type = Type, .CompletionToken = Device->GetCompletionTracker().GetLastSubmittedToken(),
 			.Handle = Handle, .Allocation = Allocation};
-		Entry.Prerequisites = Device->GetLastReservedUses();
+		Entry.Prerequisites = Device->GetOutstandingUses();
 		std::lock_guard<std::mutex> Lock(Mutex);
 		Entries.push_back(std::move(Entry));
 		GVulkanMemoryBaselineTracker.RecordDeferredDeleteEnqueued();
@@ -625,15 +623,11 @@ namespace Durin::VulkanRHI
 		for (auto* Queue : PhysicalQueues) Queue->GetCompletionTracker().Poll();
 	}
 
-	auto FVulkanDevice::GetLastReservedUses() const -> FRHIRetirementPrerequisites
+	auto FVulkanDevice::GetOutstandingUses() const -> FRHIRetirementPrerequisites
 	{
 		FRHIRetirementPrerequisites Result;
 		for (auto* Queue : PhysicalQueues)
-		{
-			const auto SyncPoint = Queue->GetCompletionTracker().GetLastReservedSyncPoint();
-			if (SyncPoint.GetState() != ERHIGPUSubmissionState::Invalid)
-				require(Result.Add(SyncPoint));
-		}
+			Queue->GetCompletionTracker().AppendOutstandingUses(Result);
 		return Result;
 	}
 

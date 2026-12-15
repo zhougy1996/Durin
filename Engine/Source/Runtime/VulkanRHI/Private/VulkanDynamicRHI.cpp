@@ -238,7 +238,7 @@ namespace Durin::VulkanRHI
 		uint64 TimeoutNanoseconds) -> ERHIGPUWaitResult
 	{
 		// Do not queue an operation behind the replay that would associate this signal.
-		if (FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value == 0)
+		if (!FRHIGPUSyncPointBackend::GetReservation(SyncPoint))
 			return SyncPoint.GetState() == ERHIGPUSubmissionState::Pending ? ERHIGPUWaitResult::Pending
 				: SyncPoint.GetState() == ERHIGPUSubmissionState::Canceled ? ERHIGPUWaitResult::Canceled
 				: ERHIGPUWaitResult::Invalid;

@@ -129,13 +129,16 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Compute.GetState(), ERHIGPUSubmissionState::Pending);
 					EXPECT_EQ(Join.GetState(), ERHIGPUSubmissionState::Pending);
 					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Compute).Queue, Queues.Compute);
-					EXPECT_GT(FRHIGPUSyncPointBackend::GetPoint(Join).Value, FRHIGPUSyncPointBackend::GetPoint(Release).Value);
+					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Join).Value, 0u);
+					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Release).Value, 0u);
+					EXPECT_NE(FRHIGPUSyncPointBackend::GetReservation(Join), FRHIGPUSyncPointBackend::GetReservation(Release));
 					ToCompute.reset(); ToGraphics.reset();
 					FByteBuffer Actual;
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
 					const auto Bytes = std::as_bytes(std::span{Expected});
 					EXPECT_EQ(Actual, (FByteBuffer(Bytes.begin(), Bytes.end())));
 					EXPECT_EQ(Join.GetState(), ERHIGPUSubmissionState::Complete);
+					EXPECT_GT(FRHIGPUSyncPointBackend::GetPoint(Join).Value, FRHIGPUSyncPointBackend::GetPoint(Release).Value);
 					FRDGBuilder Graph;
 					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto Imported = Graph.RegisterExternalTexture(Texture, "Imported",
@@ -226,7 +229,7 @@ namespace Durin::VulkanRHI
 				EXPECT_TRUE(Result.bBatchOrdered);
 				EXPECT_TRUE(Result.bBatchCycleRejected);
 				EXPECT_TRUE(Result.bBatchMissingProducerRejected);
-				EXPECT_TRUE(Result.bBatchMissingReservationRejected);
+				EXPECT_TRUE(Result.bBatchIgnoresUnassignedRecording);
 				EXPECT_TRUE(Result.bUniformReuseBlocked);
 				EXPECT_TRUE(Result.bUniformReusedAfterCompletion);
 				if (Result.bTimingSupported)
@@ -288,7 +291,7 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			const auto Result = TestVulkanSealedPressure();
-			EXPECT_TRUE(Result.bMissingReservationPreserved);
+			EXPECT_TRUE(Result.bUnqueuedRecordingPreserved);
 			EXPECT_TRUE(Result.bOnlyRequiredPrefixSubmitted);
 			EXPECT_TRUE(Result.bLeaseReleasedAfterWait);
 			EXPECT_TRUE(Result.bActiveUsePreserved);
@@ -965,9 +968,12 @@ namespace Durin::VulkanRHI
 			ASSERT_EQ(First.GetState(), ERHIGPUSubmissionState::Pending);
 			EXPECT_EQ(First, Observer);
 			EXPECT_NE(First, Second);
-			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Second), FRHIGPUSyncPointBackend::GetPoint(First));
+			EXPECT_EQ(FRHIGPUSyncPointBackend::GetReservation(Second), FRHIGPUSyncPointBackend::GetReservation(First));
+			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Second).Value, 0u);
 			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Second, 0), ERHIGPUWaitResult::Pending);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Second), FRHIGPUSyncPointBackend::GetPoint(First));
+			EXPECT_GT(FRHIGPUSyncPointBackend::GetPoint(Second).Value, 0u);
 			EXPECT_EQ(Second.GetState(), ERHIGPUSubmissionState::Submitted);
 			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Second, 1'000'000'000), ERHIGPUWaitResult::Complete);
 			EXPECT_EQ(First.GetState(), ERHIGPUSubmissionState::Complete);
@@ -1000,7 +1006,7 @@ namespace Durin::VulkanRHI
 			const FVulkanCompletionTestStats Submitted =
 				GetVulkanCompletionTestStats();
 			EXPECT_GT(Submitted.LastSubmittedToken, 0u);
-			EXPECT_EQ(Submitted.LastReservedToken, Submitted.LastSubmittedToken);
+			EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Pending).Value, Submitted.LastSubmittedToken);
 			EXPECT_GT(Submitted.PendingSubmissionCount, 0u);
 			const auto SyncPoint = GetLastVulkanSyncPointForTesting();
 			EXPECT_EQ(SyncPoint.GetState(), ERHIGPUSubmissionState::Submitted);

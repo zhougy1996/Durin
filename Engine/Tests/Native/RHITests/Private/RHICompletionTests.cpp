@@ -289,6 +289,41 @@ namespace Durin
 		EXPECT_EQ(Snapshot.FreeBytes, 16u);
 	}
 
+	TEST(FRHICompletionTests, UnorderedRecordingsAcquireValuesOnlyAtSubmission)
+	{
+		const auto Generation = AllocateRHIDeviceGeneration();
+		FRHIGPUQueueTimeline Queue(Generation, {0}), Foreign(Generation, {1});
+		const auto Last = Queue.CreateSyncPoint(), Discarded = Queue.CreateSyncPoint();
+		const auto First = Queue.CreateSyncPoint(), Observer = FRHIGPUSyncPoint::Create();
+		ASSERT_TRUE(FRHIGPUSyncPointBackend::Attach(Observer, First));
+		EXPECT_TRUE(Queue.Owns(Observer));
+		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Observer).Value, 0u);
+		EXPECT_FALSE(Queue.CanSubmit(First));
+		EXPECT_FALSE(Foreign.AssignTimelineValue(First));
+		FRHIRetirementPrerequisites Uses;
+		Queue.AppendUnassignedUses(Uses);
+		ASSERT_TRUE(Queue.Cancel(Discarded));
+		EXPECT_FALSE(Queue.AssignTimelineValue(Discarded));
+		ASSERT_TRUE(Queue.AssignTimelineValue(First));
+		EXPECT_FALSE(Queue.AssignTimelineValue(Observer));
+		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Observer).Value, 1u);
+		ASSERT_TRUE(Queue.MarkSubmitted(First));
+		ASSERT_TRUE(Queue.ObserveCompleted(First));
+		EXPECT_TRUE(Observer.IsComplete());
+		EXPECT_FALSE(Uses.IsRetirementEligible());
+		ASSERT_TRUE(Queue.AssignTimelineValue(Last));
+		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Last).Value, 2u);
+		ASSERT_TRUE(Queue.MarkSubmitted(Last));
+		ASSERT_TRUE(Queue.ObserveCompleted(Last));
+		EXPECT_TRUE(Uses.IsRetirementEligible());
+		EXPECT_EQ(Queue.GetPendingCount(), 0u);
+		const auto Abandoned = Queue.CreateSyncPoint();
+		Queue.Fail(true);
+		EXPECT_EQ(Abandoned.GetState(), ERHIGPUSubmissionState::DeviceLost);
+		EXPECT_FALSE(Abandoned.IsRetirementEligible());
+		EXPECT_FALSE(Queue.AssignTimelineValue(Abandoned));
+	}
+
 	TEST(FRHICompletionTests, LogicalIdentitySurvivesCoalescingAndObserverRelease)
 	{
 		FRHIGPUQueueTimeline Queue(AllocateRHIDeviceGeneration(), {0});

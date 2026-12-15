@@ -203,8 +203,8 @@ namespace Durin
 	{
 	public:
 		explicit FRHICommandReplayContext(IRHICommandContext* InGraphicsContext = nullptr,
-			ERHIPipeline InRequiredPipeline = ERHIPipeline::None)
-			: GraphicsContextOverride(InGraphicsContext), RequiredPipeline(InRequiredPipeline)
+			ERHIPipeline InRequiredPipeline = ERHIPipeline::None, FDynamicRHI::FRHIFinalizeContextsArgs* InPipelineStates = nullptr)
+			: GraphicsContextOverride(InGraphicsContext), RequiredPipeline(InRequiredPipeline), PipelineStates(InPipelineStates)
 		{
 		}
 
@@ -243,15 +243,35 @@ namespace Durin
 			if (AsyncContext) AttachStorage(*AsyncContext);
 		}
 
+		auto SelectQueue(FRHIQueueId Queue) -> IRHICommandContext&
+		{
+			// Even a cached encoder must observe the backend's ordered queue handoff.
+			auto* Target = GetOperationContext("SelectQueue").RHIGetQueueContext(Queue);
+			require(Target);
+			if (PipelineStates && GDynamicRHI)
+			{
+				const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
+				if (Queues.HasIndependentComputeQueue())
+				{
+					require(Queue == Queues.Graphics || Queue == Queues.Compute);
+					const auto Pipeline = Queue == Queues.Compute ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
+					auto& Context = PipelineStates->Get(Pipeline);
+					if (!Context) Context = GDynamicRHI->RHIGetCommandContext({Pipeline});
+					require(Context);
+					Target = Context.get();
+				}
+			}
+			AttachStorage(*Target);
+			return *Target;
+		}
+
 		auto GetRequiredPipeline() const -> ERHIPipeline { return RequiredPipeline; }
 
 		auto BeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc, ERHIPipeline Pipeline, ERHIPipeline Required) -> void
 		{
 			require(!SubmissionContext && RequiredPipeline == ERHIPipeline::None);
 			RequiredPipeline = Required;
-			SubmissionContext = GetOperationContext("BeginGPUSubmission").RHIGetQueueContext(Desc.Queue);
-			require(SubmissionContext);
-			AttachStorage(*SubmissionContext);
+			SubmissionContext = &SelectQueue(Desc.Queue);
 			SubmissionContext->RHIBeginGPUSubmission(Desc);
 			SwitchPipeline(Pipeline);
 		}
@@ -275,7 +295,7 @@ namespace Durin
 			{
 				// Leave a standalone compute queue through the backend's ordered handoff.
 				if (!SubmissionContext && Pipeline != ERHIPipeline::AsyncCompute)
-					AsyncContext->RHIGetQueueContext(GDynamicRHI->RHIGetQueueCapabilities().Graphics);
+					SelectQueue(GDynamicRHI->RHIGetQueueCapabilities().Graphics);
 				AsyncContext = nullptr;
 			}
 			if (Pipeline == ERHIPipeline::None) return;
@@ -290,8 +310,7 @@ namespace Durin
 				const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 				if (Queues.HasIndependentComputeQueue())
 				{
-					AsyncContext = Context->RHIGetQueueContext(Queues.Compute);
-					require(AsyncContext);
+					AsyncContext = &SelectQueue(Queues.Compute);
 					Context = AsyncContext;
 				}
 			}
@@ -354,6 +373,7 @@ namespace Durin
 		IRHICommandContext* SubmissionContext = nullptr;
 		IRHICommandContext* GraphicsContextOverride = nullptr;
 		ERHIPipeline RequiredPipeline;
+		FDynamicRHI::FRHIFinalizeContextsArgs* PipelineStates;
 		IRHICommandContext* AsyncContext = nullptr;
 		IRHICommandContext* GraphicsContext = nullptr;
 		IRHIComputeContext* ComputeContext = nullptr;
@@ -637,7 +657,9 @@ namespace Durin
 			auto Execute(FRHICommandReplayContext& Context) -> void
 			{
 				Context.Retain(Transfer);
-				auto& RHIContext = Context.GetOperationContext("QueueOwnership");
+				auto& RHIContext = GDynamicRHI && GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue()
+					? Context.SelectQueue(bRelease ? Transfer->GetSourceQueue() : Transfer->GetDestinationQueue())
+					: Context.GetOperationContext("QueueOwnership");
 				if (bRelease) RHIContext.RHIReleaseQueueOwnership(Transfer);
 				else RHIContext.RHIAcquireQueueOwnership(Transfer);
 			}
@@ -1499,11 +1521,10 @@ namespace Durin
 				}
 
 				// A serial primary may borrow state from the parent until it closes.
-				if (bFinite && Storage.GetCommandCount() && (GDynamicRHI || Parent.HasGraphicsContextOverride()))
+				if (bFinite && Storage.GetCommandCount() && GDynamicRHI)
 				{
-					FTranslateState Job(Parent.GetOwnerContext("AcquirePrimaryContext"));
-					Job.RequiredPipeline = Parent.GetRequiredPipeline();
-					if (Job.Context)
+					FTranslateState Job(Parent.GetOwnerContext("AcquirePrimaryContext"), Parent.GetRequiredPipeline());
+					if (Job.InitialContext())
 					{
 						Job.Translate(Storage, Resources);
 						Job.Close();
@@ -1517,7 +1538,7 @@ namespace Durin
 			template<typename GetStorage>
 			auto TranslatePrimaries(size_t Available, GetStorage&& Get) -> size_t
 			{
-				if (!Get(0) || !(GDynamicRHI || Parent.HasGraphicsContextOverride())) return 0;
+				if (!Get(0) || !GDynamicRHI) return 0;
 				const auto Workers = GetTaskSchedulerWorkerCount();
 				const auto* Probe = GTranslationProbe.load();
 				if (Workers < 2 || (Probe && Probe->bForceSerial)) return 0;
@@ -1555,19 +1576,15 @@ namespace Durin
 						if (!Storage.LogicalUniforms.empty()) GDynamicRHI->RHIPrepareParallelUniforms(Storage.LogicalUniforms);
 						if (Storage.PrimaryPass) Passes.push_back(Storage.PrimaryPass);
 					}
-					Job.Context = Owner.RHIAcquireIndependentPrimary(Passes);
-					require(Job.Context);
-					Job.PrimaryIndex = First;
 					Job.RequiredPipeline = Parent.GetRequiredPipeline();
+					Job.InitialContext() = GDynamicRHI->RHIGetCommandContext({Job.InitialPipeline(), true, Passes});
+					require(Job.InitialContext());
+					Job.PrimaryIndex = First;
 					for (size_t Index = First; Index < Job.End; ++Index)
 						Job.Pipe.Append(Work[Index], Get(Index), Index + 1 == Job.End);
 					First = Job.End;
 				}
-				try
-				{
-					for (auto& Job : Jobs) Job.Dispatch();
-				}
-				catch (...) { Join(); throw; }
+				for (auto& Job : Jobs) Job.Dispatch();
 				return Count;
 			}
 
@@ -1582,10 +1599,10 @@ namespace Durin
 				if (Jobs.empty()) return 0;
 				// The continuation retires source lists, even when a job produced one batch.
 				const auto Count = Jobs.back().End;
-				JoinAndCheck();
+				Join();
 				auto& Owner = Parent.GetOwnerContext("EnqueuePrimary");
 				for (auto& Job : Jobs)
-					if (Job.PrimaryResult) Owner.RHIEnqueuePrimaryTranslation(std::move(Job.PrimaryResult));
+					Job.Enqueue(Owner);
 				Jobs.clear();
 				return Count;
 			}
@@ -1593,18 +1610,11 @@ namespace Durin
 			auto FinishChildren() -> std::vector<std::unique_ptr<IRHIPlatformRenderPassChild>>
 			{
 				if (!Jobs.empty()) CloseChildren();
-				JoinAndCheck();
+				Join();
 				std::vector<std::unique_ptr<IRHIPlatformRenderPassChild>> Results;
 				Results.reserve(Jobs.size());
-				for (auto& Job : Jobs) Results.push_back(std::move(Job.ChildResult));
+				for (auto& Job : Jobs) Results.push_back(std::move(Job.Finalized.RenderPassChild));
 				return Results;
-			}
-
-			auto JoinAndCheck() const -> void
-			{
-				Join();
-				for (const auto& Job : Jobs)
-					if (Job.Failure) std::rethrow_exception(Job.Failure);
 			}
 
 			auto Join() const -> void
@@ -1656,26 +1666,16 @@ namespace Durin
 				size_t Commands = 0;
 				size_t End = 0;
 
-				auto Dispatch() -> void
+				auto Dispatch() noexcept -> void
 				{
 					auto* Start = Pipe.Publish();
 					if (!Start) return;
-					Pipe.Tail = Tasks::Launch("RHI.TranslateJob", [this, Start] {
+					Pipe.Tail = Tasks::Launch("RHI.TranslateJob", [this, Start]() noexcept {
 						TGuardValue Executing(GExecutingRHICommands, true);
 						for (auto* Item = Start; Item;)
 						{
-							try
-							{
-								if (Item->Storage) Translate(*Item->Storage, {});
-								if (Item->bFinalize) Close();
-							}
-							catch (...)
-							{
-								// Leave the tail unsealed so later appends cannot restart
-								// a failed job. The owner observes the error after joining.
-								Failure = std::current_exception();
-								return;
-							}
+							if (Item->Storage) Translate(*Item->Storage, {});
+							if (Item->bFinalize) Close();
 							// Self marks a drained tail. A later append then starts a new
 							// task ordered after this one. Nodes live until the owner joins.
 							Item = Item->Next.exchange(Item);
@@ -1685,34 +1685,44 @@ namespace Durin
 
 				FTranslateState() = default;
 
-				explicit FTranslateState(IRHICommandContext& InOwner)
-					: Context(InOwner.RHIAcquirePrimaryContext()), Owner(&InOwner) {}
-
-				explicit FTranslateState(FRHIParallelRenderPassState& Pass)
-					: Context(GDynamicRHI->RHIGetParallelCommandContext(Pass)), bChild(true)
+				FTranslateState(IRHICommandContext& InOwner, ERHIPipeline Required)
+					: Owner(&InOwner), RequiredPipeline(Required)
 				{
-					require(Context);
+					InitialContext() = GDynamicRHI->RHIGetCommandContext({InitialPipeline()});
 				}
 
-				std::unique_ptr<IRHICommandContext> Context;
-				IRHICommandContext* Owner = nullptr;
-				std::exception_ptr Failure;
+				explicit FTranslateState(FRHIParallelRenderPassState& Pass)
+				{
+					PipelineStates.bRenderPassChild = true;
+					PipelineStates.Graphics = GDynamicRHI->RHIGetParallelCommandContext(Pass);
+					require(PipelineStates.Graphics);
+				}
 
+				auto InitialPipeline() const -> ERHIPipeline
+				{
+					return RequiredPipeline == ERHIPipeline::None ? ERHIPipeline::Graphics : RequiredPipeline;
+				}
+
+				auto InitialContext() -> std::unique_ptr<IRHICommandContext>&
+				{
+					return PipelineStates.Get(InitialPipeline());
+				}
+
+				FDynamicRHI::FRHIFinalizeContextsArgs PipelineStates;
+				FDynamicRHI::FRHIFinalizeContextsResult Finalized;
+				IRHICommandContext* Owner = nullptr;
 				ERHIPipeline RequiredPipeline = ERHIPipeline::None;
 				size_t PrimaryIndex = 0;
 				std::shared_ptr<FRHIReplayResources> JobResources;
-				std::unique_ptr<IRHIPlatformCommandBatch> PrimaryResult;
-				bool bChild = false;
-				std::unique_ptr<IRHIPlatformRenderPassChild> ChildResult;
 
 				auto Translate(FRHICommandStorage& Storage, const std::shared_ptr<FRHIReplayResources>& Resources) -> void
 				{
-					FRHICommandReplayContext Replay(Context.get(), RequiredPipeline);
-					if (bChild) Replay.SwitchPipeline(ERHIPipeline::Graphics);
+					FRHICommandReplayContext Replay(InitialContext().get(), RequiredPipeline, Owner ? &PipelineStates : nullptr);
+					if (PipelineStates.bRenderPassChild) Replay.SwitchPipeline(ERHIPipeline::Graphics);
 					FReplayStorageScope Lease{&Replay};
 					if (!Owner && !JobResources) JobResources = std::make_shared<FRHIReplayResources>();
 					Replay.SetStorageOwner(Owner ? Resources : JobResources);
-					if (!Owner && !bChild)
+					if (!Owner && !PipelineStates.bRenderPassChild)
 					{
 						if (const auto* Probe = GTranslationProbe.load(); Probe && Probe->OnPrimary)
 							Probe->OnPrimary(PrimaryIndex);
@@ -1723,16 +1733,17 @@ namespace Durin
 
 				auto Close() -> void
 				{
-					if (bChild)
-					{
-						ChildResult = GDynamicRHI->RHIFinalizeRenderPassChild(Context);
-						require(ChildResult);
-					}
-					else
-					{
-						PrimaryResult = Context->RHIFinalizePrimaryTranslation();
-						if (Owner && PrimaryResult) Owner->RHIEnqueuePrimaryTranslation(std::move(PrimaryResult));
-					}
+					const bool bChild = PipelineStates.bRenderPassChild;
+					Finalized = GDynamicRHI->RHIFinalizeContexts(std::move(PipelineStates));
+					require(!PipelineStates.Graphics && !PipelineStates.AsyncCompute);
+					require(bool(Finalized.RenderPassChild) == bChild);
+					if (Owner) Enqueue(*Owner);
+				}
+
+				auto Enqueue(IRHICommandContext& Target) -> void
+				{
+					if (Finalized.Graphics) Target.RHIEnqueuePrimaryTranslation(std::move(Finalized.Graphics));
+					if (Finalized.AsyncCompute) Target.RHIEnqueuePrimaryTranslation(std::move(Finalized.AsyncCompute));
 				}
 			};
 
@@ -2287,30 +2298,19 @@ namespace Durin
 			auto Native = Eligible ? Parent.RHIBeginParallelRenderPass(Info->Info, Info->Name) : nullptr;
 			if (!Native) Parent.RHIBeginRenderPass(Info->Info, Info->Name);
 			FTranslationExecutor Executor(Replay, Native.get());
-			std::vector<std::unique_ptr<IRHIPlatformRenderPassChild>> Results;
-			try
-			{
-				Executor.ReserveChildJobs(Children.size());
-				Executor.DispatchRanges(Children.size(), [&](size_t Index) { return Children[Index]->DispatchEvent; },
-					[&](const Tasks::FTask& Gate, size_t Begin, size_t End) {
-						Executor.DispatchReadyChildren();
-						Executor.AwaitDispatch(Gate);
-						for (size_t Index = Begin; Index < End; ++Index)
-						{
-							auto& Child = *Children[Index];
-							require(Child.IsFinished() && (!Native || Child.AllowsIndependentTranslation()));
-							Executor.ProcessCommandList(*Child.Storage);
-						}
-					});
-				Results = Executor.FinishChildren();
-			}
-			catch (...)
-			{
-				Executor.Join();
-				if (Native) Parent.RHIEndParallelRenderPass(*Native, {});
-				else Parent.RHIEndRenderPass();
-				throw;
-			}
+			Executor.ReserveChildJobs(Children.size());
+			Executor.DispatchRanges(Children.size(), [&](size_t Index) { return Children[Index]->DispatchEvent; },
+				[&](const Tasks::FTask& Gate, size_t Begin, size_t End) {
+					Executor.DispatchReadyChildren();
+					Executor.AwaitDispatch(Gate);
+					for (size_t Index = Begin; Index < End; ++Index)
+					{
+						auto& Child = *Children[Index];
+						require(Child.IsFinished() && (!Native || Child.AllowsIndependentTranslation()));
+						Executor.ProcessCommandList(*Child.Storage);
+					}
+				});
+			auto Results = Executor.FinishChildren();
 			if (Native) Parent.RHIEndParallelRenderPass(*Native, Results);
 			else Parent.RHIEndRenderPass();
 			if (Probe && Probe->Report)

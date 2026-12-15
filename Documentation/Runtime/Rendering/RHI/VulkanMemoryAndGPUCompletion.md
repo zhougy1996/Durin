@@ -17,11 +17,9 @@ Context `Finalize()` seals recording and returns a uniquely owned payload; it
 does not submit native work. `FVulkanSubmissionCoordinator` is the single
 native submission entry on the existing RHI thread. Explicit flush, frame end,
 presentation, readback and bounded allocator pressure use that entry. Contexts
-never submit one another directly. Payloads carry their own reserved sync point,
-recorded storage and timing-query references, so a later reservation cannot
-change an earlier payload's completion identity. Logical submission sync points
-bind once to the recording payload's private reservation, never the queue's latest reservation, including when multiple
-contexts interleave on one queue. Payloads retain every coalesced logical object;
+never submit one another directly. Each payload owns a logical producer, recorded
+storage and timing-query references. Logical signals bind to that producer
+even when several contexts interleave on one queue. Payloads retain every coalesced logical object;
 callers keep their original references without resolving another handle.
 Discarding an unsubmitted payload cancels its sync point and resets its command buffers; ambiguous native
 submission failure transfers ownership to quarantine instead of this path.
@@ -32,15 +30,14 @@ Explicit submission, presentation, and readback drain these
 payloads together with participating contexts. Cancellation and device shutdown
 discard queued recordings while their context command pools still exist.
 These submission paths seal all participating contexts before submitting a batch.
-It validates dependency authority and success state, includes implicit queue-local
-reservation order, and constructs a deterministic topological order before native
-submission. Each physical timeline also preflights its ordered pending prefix;
-an earlier pending reservation outside the batch rejects the entire batch before
-any queue submits, including independent work on other queues. Submitted and
-canceled reservations do not create missing-work failures. RHI
-`CanSubmitBatch` only observes admission; it never marks sync points submitted.
-Pending producers must belong to the same batch; missing producers
-and dependency cycles reject the batch and discard its unsubmitted payloads.
+The coordinator validates dependency authority and success state. It links
+each payload to its preceding payload on the same physical queue in enqueue
+order, placing sealed work before the new tail. Pending waits resolve by
+producer identity, including aliases. A missing producer or dependency cycle
+rejects the entire batch before any physical values are assigned. Unrelated
+open recordings impose no ordering. Allocation pressure follows the same
+dependency and FIFO edges and leaves unrelated suffixes pending.
+
 Native submission still requires accepted producers. If a native call fails after
 earlier payloads were accepted, earlier submissions on other queues retain their normal completion ownership.
 The failed queue closes admission and quarantines both its accepted prefix and
@@ -61,11 +58,12 @@ proofs. An executor serial proves replay and release of executor storage ownersh
 it never proves that the GPU has stopped referencing native resources.
 
 The default Vulkan topology has one ordered graphics/present queue; diagnostic
-provisioning can add an independent compute queue. Backend payload creation
-reserves a monotonically increasing completion token; logical signal creation
-during command recording reserves none. Successful `vkQueueSubmit` associates
+provisioning can add an independent compute queue. Recording leaves the physical
+value at zero. After topological ordering, the queue assigns increasing
+tokens as it constructs native submit infos. Successful `vkQueueSubmit` associates
 a consecutive group on one physical queue with one pooled fence. A new
-semaphore or completion wait starts another group. Each payload keeps its
+native semaphore or cross-queue wait starts another group. Same-queue
+dependencies are satisfied by the validated FIFO order without splitting the group. Each payload keeps its
 own submit info, timeline signal and reservation. All reservations in the
 group become Submitted on acceptance and share quarantine on ambiguous
 failure. Waiting for an interior token uses the first fence whose final
@@ -93,8 +91,9 @@ owned by the completion tracker until their sync point retires. Native buffers,
 images, views, samplers,
 pipelines, layouts, framebuffers, descriptor objects, and other deferred
 handles retain queue-qualified retirement prerequisites. Native deletion
-conservatively captures the last reserved sync point from every physical queue;
-the default topology contains one queue. The numeric graphics token is
+captures each queue's last outstanding assigned signal and every unassigned
+producer in one snapshot per queue. The assigned signal covers its FIFO prefix.
+Creation order provides no such guarantee for unassigned producers. The numeric graphics token is
 retained for graphics-only transfer/timing policy and diagnostic lag, not as a cross-queue
 comparison. Frame number, CPU serial, cache age, and object age are
 not GPU-lifetime evidence. Present fences and semaphores remain owned by each

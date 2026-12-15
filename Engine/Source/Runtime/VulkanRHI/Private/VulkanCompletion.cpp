@@ -20,17 +20,28 @@ namespace Durin::VulkanRHI
 	{
 	}
 
-	auto FVulkanCompletionTracker::ReserveSyncPoint() -> FRHIGPUSyncPointRef
+	auto FVulkanCompletionTracker::CreateSyncPoint() -> FRHIGPUSyncPointRef
+	{
+		auto Signal = Timeline.CreateSyncPoint();
+		require(Signal);
+		return Signal;
+	}
+
+	auto FVulkanCompletionTracker::AssignTimelineValue(const FRHIGPUSyncPointRef& Signal) -> void
 	{
 		CheckRHIExecutionThread();
-		const auto SyncPoint = Timeline.Reserve();
-		require(SyncPoint.GetState() == ERHIGPUSubmissionState::Pending);
-		LastReservedToken = FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Value;
-		{
-			std::lock_guard Lock(SyncPointMutex);
-			LastReservedSyncPoint = SyncPoint;
-		}
-		return SyncPoint;
+		std::lock_guard Lock(SyncPointMutex);
+		require(Timeline.AssignTimelineValue(Signal));
+		LastAssignedSyncPoint = Signal;
+	}
+
+	auto FVulkanCompletionTracker::AppendOutstandingUses(FRHIRetirementPrerequisites& Uses) const -> void
+	{
+		// Assignment moves a recording into the ordered prefix atomically with this snapshot.
+		std::lock_guard Lock(SyncPointMutex);
+		if (LastAssignedSyncPoint && !LastAssignedSyncPoint.IsRetirementEligible())
+			require(Uses.Add(LastAssignedSyncPoint));
+		Timeline.AppendUnassignedUses(Uses);
 	}
 
 	auto FVulkanCompletionTracker::CancelUnsubmitted(const FRHIGPUSyncPointRef& SyncPoint) -> void
@@ -39,10 +50,10 @@ namespace Durin::VulkanRHI
 		require(Timeline.Cancel(SyncPoint));
 	}
 
-	auto FVulkanCompletionTracker::GetLastReservedSyncPoint() const -> FRHIGPUSyncPointRef
+	auto FVulkanCompletionTracker::GetLastAssignedSyncPoint() const -> FRHIGPUSyncPointRef
 	{
 		std::lock_guard Lock(SyncPointMutex);
-		return LastReservedSyncPoint;
+		return LastAssignedSyncPoint;
 	}
 
 	auto FVulkanCompletionTracker::PrepareSubmission(
@@ -55,7 +66,7 @@ namespace Durin::VulkanRHI
 		FSubmission Submission;
 		Submission.Fence = Fence;
 		Submission.Payloads.assign(Payloads.begin(), Payloads.end());
-		// BuildSubmissionOrder validated the full queue prefix before the first native call.
+		// The native group shares one fence, including its final timeline value.
 		Submission.SyncPoint = Payloads.back()->GetSyncPoint();
 		Submission.Token = FRHIGPUSyncPointBackend::GetPoint(Submission.SyncPoint).Value;
 		require(Timeline.CanSubmit(Payloads.front()->GetSyncPoint()));
@@ -196,12 +207,6 @@ namespace Durin::VulkanRHI
 		-> FVulkanCompletionToken
 	{
 		return LastSubmittedToken.load();
-	}
-
-	auto FVulkanCompletionTracker::GetLastReservedToken() const
-		-> FVulkanCompletionToken
-	{
-		return LastReservedToken.load();
 	}
 
 	auto FVulkanCompletionTracker::GetCompletedToken() const

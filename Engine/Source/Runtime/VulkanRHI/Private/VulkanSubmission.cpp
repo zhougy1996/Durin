@@ -58,9 +58,14 @@ namespace Durin::VulkanRHI
 	auto FVulkanSubmissionCoordinator::CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads)
 		-> std::unique_ptr<FVulkanPlatformCommandBatch>
 	{
-		Payloads.reserve(Payloads.size() + PendingPayloads.size());
-		for (auto& Pending : PendingPayloads) Payloads.push_back(std::move(Pending));
-		PendingPayloads.clear();
+		// Previously enqueued work precedes the freshly sealed tail on each queue.
+		if (!PendingPayloads.empty())
+		{
+			PendingPayloads.reserve(PendingPayloads.size() + Payloads.size());
+			for (auto& Tail : Payloads) PendingPayloads.push_back(std::move(Tail));
+			Payloads.clear();
+			Payloads.swap(PendingPayloads);
+		}
 		if (Payloads.empty()) return {};
 		return std::make_unique<FVulkanPlatformCommandBatch>(std::move(Payloads));
 	}
@@ -84,18 +89,27 @@ namespace Durin::VulkanRHI
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.BuildOrder");
 		// Build the entire dependency order before accepting any native work.
-		// Queue-local reservations also impose edges, even without explicit waits.
+		// Enqueue order supplies FIFO edges. Logical signals may alias the same
+		// producer and have no numeric timeline coordinate at this point.
+		std::unordered_map<const FRHIGPUReservationState*, size_t> Producers;
+		std::unordered_map<FVulkanQueue*, size_t> Tails;
 		std::vector<std::vector<size_t>> Dependencies(Payloads.size());
 		for (size_t Index = 0; Index < Payloads.size(); ++Index)
 		{
-			const auto& Payload = Payloads[Index];
-			require(Payload && Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(Payload->SyncPoint).Queue) == &Payload->Queue
-				&& Payload->Queue.GetCompletionTracker().Owns(Payload->SyncPoint)
-				&& Payload->SyncPoint.GetState() == ERHIGPUSubmissionState::Pending);
-			for (size_t Earlier = 0; Earlier < Payloads.size(); ++Earlier)
-				if (Payloads[Earlier] && &Payloads[Earlier]->Queue == &Payload->Queue
-					&& FRHIGPUSyncPointBackend::GetPoint(Payloads[Earlier]->SyncPoint).Value < FRHIGPUSyncPointBackend::GetPoint(Payload->SyncPoint).Value)
-					Dependencies[Index].push_back(Earlier);
+			auto* Payload = Payloads[Index];
+			require(Payload && Device.FindQueue(Payload->Queue.GetId()) == &Payload->Queue);
+			const auto& Signal = Payload->SyncPoint;
+			if (!Payload->Queue.GetCompletionTracker().Owns(Signal)
+				|| Signal.GetState() != ERHIGPUSubmissionState::Pending
+				|| FRHIGPUSyncPointBackend::GetPoint(Signal).Value != 0
+				|| !Producers.emplace(FRHIGPUSyncPointBackend::GetReservation(Signal).get(), Index).second)
+				throw std::runtime_error("Vulkan submission requires distinct unassigned queue producers.");
+			auto [It, First] = Tails.try_emplace(&Payload->Queue, Index);
+			if (!First) Dependencies[Index].push_back(std::exchange(It->second, Index));
+		}
+		for (size_t Index = 0; Index < Payloads.size(); ++Index)
+		{
+			const auto* Payload = Payloads[Index];
 			for (const auto& Wait : Payload->CompletionWaits)
 			{
 				auto* Producer = Device.FindQueue(FRHIGPUSyncPointBackend::GetPoint(Wait).Queue);
@@ -105,12 +119,10 @@ namespace Durin::VulkanRHI
 				if (State == ERHIGPUSubmissionState::Submitted || State == ERHIGPUSubmissionState::Complete) continue;
 				if (State != ERHIGPUSubmissionState::Pending)
 					throw std::runtime_error("Vulkan batch dependency cannot complete successfully.");
-				const auto It = std::ranges::find_if(Payloads, [&](const auto& Candidate) {
-					return Candidate && FRHIGPUSyncPointBackend::GetPoint(Candidate->SyncPoint) == FRHIGPUSyncPointBackend::GetPoint(Wait);
-				});
-				if (It == Payloads.end())
+				const auto It = Producers.find(FRHIGPUSyncPointBackend::GetReservation(Wait).get());
+				if (It == Producers.end())
 					throw std::runtime_error("Vulkan batch is missing an unsubmitted producer.");
-				Dependencies[Index].push_back(static_cast<size_t>(It - Payloads.begin()));
+				Dependencies[Index].push_back(It->second);
 			}
 		}
 		std::vector<size_t> Order;
@@ -129,17 +141,6 @@ namespace Durin::VulkanRHI
 			if (Order.size() == Before)
 				throw std::runtime_error("Vulkan submission batch contains a dependency cycle.");
 		}
-		// Topological edges alone cannot detect a reservation owned outside this batch.
-		// Validate every queue's complete pending prefix before the first native call.
-		for (const auto& QueueInfo : Device.GetQueueCapabilities().Queues)
-		{
-			std::vector<FRHIGPUSyncPointRef> SyncPoints;
-			for (size_t Index : Order)
-				if (FRHIGPUSyncPointBackend::GetPoint(Payloads[Index]->SyncPoint).Queue == QueueInfo.Id)
-					SyncPoints.push_back(Payloads[Index]->SyncPoint);
-			if (!SyncPoints.empty() && !Device.FindQueue(QueueInfo.Id)->GetCompletionTracker().CanSubmitBatch(SyncPoints))
-				throw std::runtime_error("Vulkan batch is missing an earlier queue reservation.");
-		}
 		return Order;
 	}
 
@@ -149,29 +150,39 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		const auto Retained = Owner.lock();
 		if (!Retained || LatestUse.GetState() != ERHIGPUSubmissionState::Pending) return false;
-		std::vector<FVulkanPayload*> Selected;
+		std::unordered_set<FVulkanPayload*> Required;
+		const auto Latest = FRHIGPUSyncPointBackend::GetReservation(LatestUse);
+		bool bIncludesLatest = false;
 		for (const auto& Payload : PendingPayloads)
 			if (Payload->AllocationOwners.contains(Retained))
-				Selected.push_back(Payload.get());
-		// A lease reused by the current recording must not be submitted mid-draw.
-		if (std::ranges::none_of(Selected, [&](const auto* Payload) {
-			return FRHIGPUSyncPointBackend::GetPoint(Payload->SyncPoint) == FRHIGPUSyncPointBackend::GetPoint(LatestUse);
-		})) return false;
-		for (size_t Index = 0; Index < Selected.size(); ++Index)
+			{
+				Required.insert(Payload.get());
+				bIncludesLatest |= FRHIGPUSyncPointBackend::GetReservation(Payload->SyncPoint) == Latest;
+			}
+		// Never submit a lease still used by an open recording.
+		if (!bIncludesLatest) return false;
+
+		// Close over wait producers and their queue prefixes without reordering them.
+		std::vector<FVulkanPayload*> Work(Required.begin(), Required.end());
+		for (size_t Index = 0; Index < Work.size(); ++Index)
 		{
-			const auto* Payload = Selected[Index];
+			const auto* Payload = Work[Index];
+			bool bBefore = true;
 			for (const auto& Candidate : PendingPayloads)
 			{
-				const auto Point = FRHIGPUSyncPointBackend::GetPoint(Candidate->SyncPoint);
-				const bool bEarlier = &Candidate->Queue == &Payload->Queue
-					&& Point.Value < FRHIGPUSyncPointBackend::GetPoint(Payload->SyncPoint).Value;
+				if (Candidate.get() == Payload) bBefore = false;
+				const bool bEarlier = bBefore && &Candidate->Queue == &Payload->Queue;
 				const bool bProducer = std::ranges::any_of(Payload->CompletionWaits, [&](const auto& Wait) {
-					return FRHIGPUSyncPointBackend::GetPoint(Wait) == Point;
+					return FRHIGPUSyncPointBackend::GetReservation(Wait)
+						== FRHIGPUSyncPointBackend::GetReservation(Candidate->SyncPoint);
 				});
-				if ((bEarlier || bProducer) && std::ranges::find(Selected, Candidate.get()) == Selected.end())
-					Selected.push_back(Candidate.get());
+				if ((bEarlier || bProducer) && Required.insert(Candidate.get()).second)
+					Work.push_back(Candidate.get());
 			}
 		}
+		std::vector<FVulkanPayload*> Selected;
+		for (const auto& Payload : PendingPayloads)
+			if (Required.contains(Payload.get())) Selected.push_back(Payload.get());
 		std::vector<size_t> Order;
 		try { Order = BuildSubmissionOrder(Selected); }
 		catch (const std::runtime_error&) { return false; }
@@ -197,6 +208,12 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		std::vector<FVulkanPayload*> Native;
 		Native.reserve(Ordered.size());
+		// Preflight proved same-queue waits are satisfied by FIFO. Only native
+		// waits need a new fence group or an already submitted producer.
+		for (const auto& Payload : Ordered)
+			std::erase_if(Payload->CompletionWaits, [&](const auto& Wait) {
+				return FRHIGPUSyncPointBackend::GetPoint(Wait).Queue == Payload->Queue.GetId();
+			});
 		while (!Ordered.empty())
 		{
 			auto& Queue = Ordered.front()->Queue;

@@ -42,10 +42,7 @@ namespace Durin::VulkanRHI
 		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue);
 
 		~FVulkanCommandListContext() override;
-		auto RHIAcquirePrimaryContext() -> std::unique_ptr<IRHICommandContext> override;
 		auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool override;
-		auto RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes) -> std::unique_ptr<IRHICommandContext> override;
-		auto RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
 		auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override;
 		auto RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext* override;
 		auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override;
@@ -171,6 +168,7 @@ namespace Durin::VulkanRHI
 		// Seals and transfers ownership; native submission is coordinator-owned.
 		VULKANRHI_API auto Finalize() -> std::unique_ptr<FVulkanPayload>;
 		auto HasPendingCommands() const -> bool { return !Payloads.empty(); }
+		VULKANRHI_API auto GetRecordingSyncPoint() const -> FRHIGPUSyncPointRef;
 		VULKANRHI_API auto RetainAllocation(const std::shared_ptr<void>& Owner) -> void;
 		auto RetainWriteRange(const std::shared_ptr<FRHIDynamicBufferWriteRange>& Range) -> void;
 		auto RefreshBufferBindings(FRHIBuffer* LogicalBuffer) -> void;
@@ -178,6 +176,7 @@ namespace Durin::VulkanRHI
 		auto AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
 	protected:
+		friend class FVulkanDynamicRHI;
 		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue,
 			vk::CommandBufferLevel Level, bool bIndependent = false);
 		auto BeginRenderPass(const FRHIRenderPassInfo& Info, FName Name, FVulkanParallelRenderPassState* Parallel) -> void;
@@ -199,12 +198,8 @@ namespace Durin::VulkanRHI
 
 		FVulkanQueue* Queue = nullptr;
 
-		// A finite list owns one encoder for each physical queue it actually touches.
+		// Borrowed only to restore the queue owner's readbacks and descriptor cache.
 		FVulkanCommandListContext* PrimaryParent = nullptr;
-		FVulkanCommandListContext* TranslationRoot = nullptr;
-		std::unique_ptr<FVulkanCommandListContext> OtherPrimary;
-		auto AcquirePrimary(FVulkanCommandListContext* Root) -> std::unique_ptr<FVulkanCommandListContext>;
-		auto ResolveTranslationQueue(FRHIQueueId Id) -> FVulkanCommandListContext*;
 
 		FVulkanCommandBufferPool* Pool; // Exclusively borrowed from Queue.
 		bool bIndependentPrimary = false;

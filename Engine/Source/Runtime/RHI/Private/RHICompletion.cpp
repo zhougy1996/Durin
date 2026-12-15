@@ -14,7 +14,7 @@ namespace Durin
 	struct FRHIGPUReservationState final
 	{
 		std::shared_ptr<FRHIGPUTimelineState> Timeline;
-		uint64 Value;
+		std::atomic<uint64> Value = 0;
 		std::atomic<ERHIGPUSubmissionState> Status = ERHIGPUSubmissionState::Pending;
 		bool bObserved = false;
 	};
@@ -44,17 +44,41 @@ namespace Durin
 		Fail();
 	}
 
-	auto FRHIGPUQueueTimeline::Reserve() -> FRHIGPUSyncPointRef
+	auto FRHIGPUQueueTimeline::CreateSyncPoint() -> FRHIGPUSyncPointRef
 	{
-		if (bClosed) return {};
-		require(NextValue != UINT64_MAX);
 		auto Signal = FRHIGPUSyncPoint::Create();
 		auto Reservation = std::make_shared<FRHIGPUReservationState>();
 		Reservation->Timeline = State;
-		Reservation->Value = NextValue;
 		Signal->Reservation = Reservation;
-		Pending.push_back(std::move(Reservation));
-		++NextValue;
+		std::lock_guard Lock(RecordingMutex);
+		if (bClosed) return {};
+		Unassigned.emplace(Reservation.get(), Signal);
+		return Signal;
+	}
+
+	auto FRHIGPUQueueTimeline::AssignTimelineValue(const FRHIGPUSyncPointRef& Signal) -> bool
+	{
+		const auto Reservation = FRHIGPUSyncPointBackend::GetReservation(Signal);
+		std::lock_guard Lock(RecordingMutex);
+		const auto It = Unassigned.find(Reservation.get());
+		if (bClosed || It == Unassigned.end()) return false;
+		require(NextValue != UINT64_MAX);
+		Pending.push_back(Reservation);
+		Reservation->Value.store(NextValue++, std::memory_order_release);
+		Unassigned.erase(It);
+		return true;
+	}
+
+	auto FRHIGPUQueueTimeline::AppendUnassignedUses(FRHIRetirementPrerequisites& Uses) const -> void
+	{
+		std::lock_guard Lock(RecordingMutex);
+		for (const auto& Entry : Unassigned) require(Uses.Add(Entry.second));
+	}
+
+	auto FRHIGPUQueueTimeline::Reserve() -> FRHIGPUSyncPointRef
+	{
+		auto Signal = CreateSyncPoint();
+		if (Signal && !AssignTimelineValue(Signal)) return {};
 		return Signal;
 	}
 
@@ -104,8 +128,14 @@ namespace Durin
 	{
 		if (bClosed || !Owns(SyncPoint) || SyncPoint.GetState() != ERHIGPUSubmissionState::Pending)
 			return false;
-		FRHIGPUSyncPointBackend::GetReservation(SyncPoint)->Status.store(ERHIGPUSubmissionState::Canceled, std::memory_order_release);
-		AdvanceRetirement();
+		const auto Reservation = FRHIGPUSyncPointBackend::GetReservation(SyncPoint);
+		Reservation->Status.store(ERHIGPUSubmissionState::Canceled, std::memory_order_release);
+		if (!Reservation->Value.load())
+		{
+			std::lock_guard Lock(RecordingMutex);
+			Unassigned.erase(Reservation.get());
+		}
+		else AdvanceRetirement();
 		return true;
 	}
 
@@ -125,7 +155,12 @@ namespace Durin
 
 	auto FRHIGPUQueueTimeline::Fail(bool bDeviceLost) -> void
 	{
+		std::lock_guard Lock(RecordingMutex);
 		bClosed = true;
+		for (const auto& Entry : Unassigned)
+			Entry.first->Status.store(bDeviceLost ? ERHIGPUSubmissionState::DeviceLost
+				: ERHIGPUSubmissionState::Failed, std::memory_order_release);
+		Unassigned.clear();
 		for (auto& SyncPoint : Pending)
 			if (SyncPoint->Status.load() != ERHIGPUSubmissionState::Canceled)
 				SyncPoint->Status.store(bDeviceLost ? ERHIGPUSubmissionState::DeviceLost
@@ -173,7 +208,7 @@ namespace Durin
 	{
 		const auto State = GetReservation(Signal);
 		return State ? FRHIGPUCompletionPoint{State->Timeline->DeviceGeneration,
-			State->Timeline->Queue, State->Value} : FRHIGPUCompletionPoint{};
+			State->Timeline->Queue, State->Value.load(std::memory_order_acquire)} : FRHIGPUCompletionPoint{};
 	}
 
 	auto FRHIGPUSyncPointBackend::Attach(const FRHIGPUSyncPointRef& Signal,

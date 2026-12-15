@@ -118,7 +118,7 @@ namespace Durin
 					"Metal GPU submission end requires an active recording and signal.");
 				{
 					std::lock_guard Lock(State->Mutex);
-					Active->Producer = State->Timeline->Reserve();
+					Active->Producer = State->Timeline->CreateSyncPoint();
 					requiref(Active->Producer
 						&& FRHIGPUSyncPointBackend::Attach(Signal, Active->Producer),
 						"Metal GPU signal could not attach to its queue reservation.");
@@ -157,6 +157,8 @@ namespace Durin
 					Signals.push_back(Submission.Producer);
 				{
 					std::lock_guard Lock(State->Mutex);
+					for (const auto& Signal : Signals)
+						require(State->Timeline->AssignTimelineValue(Signal));
 					requiref(State->Timeline->CanSubmitBatch(Signals),
 						"Metal queue submissions must form an ordered pending prefix.");
 					for (auto& Submission : Sealed.Submissions)
@@ -372,7 +374,7 @@ namespace Durin
 				if (bImplicitRenderSubmission)
 				{
 					std::lock_guard Lock(State->Mutex);
-					Active->Producer = State->Timeline->Reserve();
+					Active->Producer = State->Timeline->CreateSyncPoint();
 					requiref(Active->Producer,
 						"Metal implicit render submission could not reserve its queue.");
 					Pending.push_back(std::move(*Active));
@@ -738,7 +740,7 @@ namespace Durin
 				if (bImplicitUpload)
 				{
 					std::lock_guard Lock(State->Mutex);
-					Active->Producer = State->Timeline->Reserve();
+					Active->Producer = State->Timeline->CreateSyncPoint();
 					requiref(Active->Producer,
 						"Metal implicit buffer upload could not reserve its queue.");
 					Pending.push_back(std::move(*Active));
@@ -1341,7 +1343,7 @@ namespace Durin
 				if (bStandalone)
 				{
 					std::lock_guard Lock(State->Mutex);
-					Active->Producer = State->Timeline->Reserve();
+					Active->Producer = State->Timeline->CreateSyncPoint();
 					require(Active->Producer);
 					Pending.push_back(std::move(*Active));
 					Active.reset();

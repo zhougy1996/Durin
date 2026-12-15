@@ -187,8 +187,9 @@ releasing the old snapshot; an unchanged explicit view may have no other owner.
 Descriptor cache or in-flight submission ownership must not be required to keep
 an undispatched pending binding alive.
 
-Explicit GPU submission replay resolves `RHIGetQueueContext` from the default
-context. Pipeline and non-pipeline commands use that selected context until
+Explicit GPU submission replay uses `RHIGetQueueContext` on the active
+operation context for the ordered queue handoff. Pipeline and non-pipeline
+commands use the selected context until
 the matching end restores the default context. Pipeline switches change the
 command domain without changing the selected physical queue. Each newly
 selected context receives the group's resource lease before its first command;
@@ -244,8 +245,9 @@ Each job has an ordered task pipe. A worker drains ready replay and finalize
 operations together. Before waiting on a child recording gate, the owner
 dispatches the ready prefix. Later work can append to a running pipe or
 resume after its last task if the worker has drained it. The parent joins all
-chains before consuming slots in input order. Dispatch or translation failure
-joins outstanding tasks and closes the pass without executing any results.
+jobs before consuming results in input order. Context acquisition, worker
+translation and finalization are non-throwing boundaries. An escaping exception
+is terminal.
 
 A ready finite list can dispatch on its own when the scheduler has at least
 two workers and the backend accepts it. A wave runs up to one job per
@@ -277,26 +279,32 @@ after a common prologue. Barriers stay on the owner and translation still
 joins before the next serial segment. Worker participation alone does not
 prove overlapping replay.
 
-The owner seals earlier queue work and reserves sync points, command pools,
+The owner seals earlier queue work and prepares logical sync points, command pools,
 render passes, framebuffers and uniform ranges before launching workers.
-The owner passes the job's ordered graphics passes to `RHIAcquireIndependentPrimary`.
+The owner calls `RHIGetCommandContext` with the pipeline, independent
+recording flag and ordered graphics passes.
 Copies consume no framebuffer entries. Vulkan prepares each render pass and
 framebuffer on the owner, then checks their replay order and complete consumption
 on the worker. Lists share the primary command buffer, descriptor pools and
 resource lease within the job. Full compatible private descriptor pools grow from 32 to 64
 and then 128 sets. Successful results retain native descriptor pools
-through GPU completion. All chains join before ordered enqueue or following serial
-work. A translation failure discards the group's results on the owner.
+through GPU completion. All jobs join before ordered enqueue or following serial work.
 The translation probe can force serial execution or observe entry to each
 ordinary list by its index in the wave. Install and clear the probe only with replay drained.
 
-Serial Vulkan primaries reuse the queue's graphics descriptor snapshots,
-preserve outstanding readbacks and acquire another primary only for work
-that touches another physical queue. Each finite list establishes its bindings.
-`RHIFinalizePrimaryTranslation` returns a sealed `IRHIPlatformCommandBatch`
-or null for empty work. The owner calls `RHIEnqueuePrimaryTranslation` in
-input order before returning the context lease. Enqueue adds pending work to
-the coordinator without submitting it to the GPU.
+Each translation job owns its Graphics and AsyncCompute contexts and results.
+Serial translation acquires the initial primary from the parent submission's
+queue, or Graphics outside a submission. On an independent compute queue the
+job acquires the other primary on first use and reuses it across switches.
+Shared queues use one encoder. Replay routes ownership releases to the source
+queue and acquires to the destination. Each finite list establishes its bindings.
+
+Serial Vulkan primaries borrow their queue's descriptor cache and readbacks.
+Each job calls `RHIFinalizeContexts` once. It consumes all encoders and returns
+one batch per nonempty pipeline, or a render-pass child for a parallel pass.
+The owner enqueues primary results in job order through
+`RHIEnqueuePrimaryTranslation`. Queue handoffs can seal earlier prefixes
+during replay. Enqueue adds work to the coordinator without GPU submission.
 The immediate stream resumes with its own binding state. The executor schedules
 ordinary lists and handles explicit submits. During replay Vulkan may also
 submit pending native work to make a readback available or reclaim upload
@@ -320,8 +328,11 @@ cannot start again. A new RHI lifecycle creates a fresh thread and serial space.
 Submitting after admission closes reports a fatal lifecycle error. The RHI
 thread owns immediate replay, Vulkan command-pool assignment, graphics and
 present queue submission, frame state and ordered backend deletion. Workers
-record and seal exclusively assigned command buffers before the owner
-reclaims their contexts.
+seal their exclusively assigned command buffers and release the contexts
+during finalization. A primary returns its pool lease then. Only resettable
+buffers can be reused. A secondary transfers the buffer, pool lease and
+descriptor pools to the child result retained by the parent payload until
+retirement.
 
 Required graphics and compute acquisition and direct cached binds promote
 pending compilation to Highest priority. Consumers share a lazy publication
@@ -367,25 +378,23 @@ result processing. `GetState()` distinguishes Pending, Submitted, Complete,
 Canceled, Failed and DeviceLost; an empty reference reports Invalid. Observers
 survive backend teardown without holding a native fence or backend pointer.
 
-Physical queue coordinates, reservation mutation and single-assignment binding
-are confined to `Backend/RHICompletionBackend.h`. A recording creates no native
-reservation. Replay associates the same logical object with its producing
-payload; multiple logical objects can share one authoritative reservation.
-Queue capabilities still publish physical identity separately from command
-roles; roles may share one queue. Foreign/replacement-device backend queries
-return Invalid even when the old object's retained metadata says Complete.
+Backend replay attaches each logical signal once to its payload's producer.
+Multiple signals may share that producer. A producer identifies its device
+generation and physical queue immediately. Its value stays zero until ordered
+submission, so pending dependencies use producer identity, never coordinate
+equality. Queue roles can share one physical queue. Foreign or replacement
+devices reject queries even if retained metadata reports completion.
 
-`FRHIGPUQueueTimeline::CanSubmitBatch` preflights an ordered pending prefix
-without changing signal states. Every earlier pending reservation must appear
-in that prefix; submitted and canceled positions may be omitted. Duplicate,
-foreign, terminal, and out-of-order signals reject admission. Native acceptance
-still precedes each `MarkSubmitted` call.
+Only the submission owner calls `AssignTimelineValue` in physical queue order.
+`FRHIGPUQueueTimeline::CanSubmitBatch` checks the resulting assigned prefix
+without mutating it. Unassigned recordings occupy no position in that prefix.
+Native acceptance precedes each `MarkSubmitted` call.
 
 `FRHIRetirementPrerequisites` retains exact deduplicated logical uses, including
 unassociated recordings. Adding a use may prune already retireable entries.
-Cancellation remains distinct from successful content production. An associated
-canceled signal becomes retireable only after its earlier queue prefix retires;
-an unassociated canceled recording is retireable after executable owners detach.
+Cancellation remains distinct from successful content production. An assigned
+canceled signal waits for its earlier queue prefix to retire. A recording
+canceled before assignment has no earlier physical prefix to wait for.
 Failure and device loss never authorize ordinary retirement. Success dependencies
 retain every producer and never replace failed/canceled output with a later value.
 
@@ -592,8 +601,8 @@ Ordinary end-of-frame dispatch is not a GPU-idle boundary. `SubmitToGPU`,
 `EndFrame`, present-related context work, and `DeleteResources` remain ordered
 relative to recorded commands without adding a device-wide wait.
 
-Vulkan reserves a queue token while recording and publishes it only after
-successful submission. CPU replay completion can release command-list storage,
+Vulkan assigns a queue token when building the ordered native submit info
+and publishes Submitted only after successful submission. CPU replay completion can release command-list storage,
 but backend resource leases, submitted payloads, command buffers, fences, native dependencies, transfer
 ranges, uniform pages, and descriptor pools remain retained until their exact
 token completes. See [Vulkan memory and GPU completion](VulkanMemoryAndGPUCompletion.md).

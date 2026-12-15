@@ -40,27 +40,20 @@ namespace Durin::VulkanRHI
 	auto FVulkanQueue::AcquireCommandBufferPool(vk::CommandBufferLevel Level) -> FVulkanCommandBufferPool&
 	{
 		CheckRHIExecutionThread();
-		for (auto& Entry : CommandPools)
+		for (auto& Pool : CommandPools)
 		{
-			if (!Entry.InUse && Entry.Pool->GetLevel() == Level)
+			if (Pool->GetLevel() == Level && !Pool->Leased.load(std::memory_order_acquire))
 			{
-				Entry.Pool->FreeUnusedCommandBuffers();
-				Entry.InUse = true;
-				return *Entry.Pool;
+				Pool->FreeUnusedCommandBuffers();
+				Pool->Leased.store(true, std::memory_order_relaxed);
+				return *Pool;
 			}
 		}
 
 		auto Pool = std::make_unique<FVulkanCommandBufferPool>(*Device, Level);
 		Pool->CreatePool(FamilyIndex);
-		return *CommandPools.emplace_back(std::move(Pool), true).Pool;
-	}
-
-	auto FVulkanQueue::ReleaseCommandBufferPool(FVulkanCommandBufferPool& Pool) -> void
-	{
-		CheckRHIExecutionThread();
-		auto Entry = std::ranges::find_if(CommandPools, [&](const auto& Item) { return Item.Pool.get() == &Pool; });
-		require(Entry != CommandPools.end() && Entry->InUse);
-		Entry->InUse = false;
+		Pool->Leased.store(true, std::memory_order_relaxed);
+		return *CommandPools.emplace_back(std::move(Pool));
 	}
 
 	struct FVulkanSubmitInfoStorage
@@ -89,6 +82,7 @@ namespace Durin::VulkanRHI
 		for (FVulkanPayload* Payload : Payloads)
 		{
 			requiref(&Payload->Queue == this, "A Vulkan payload must submit on its owning physical queue.");
+			GetCompletionTracker().AssignTimelineValue(Payload->GetSyncPoint());
 			auto& Storage = SubmitInfoStorages.emplace_back();
 			vk::SubmitInfo SubmitInfo;
 

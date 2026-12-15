@@ -119,7 +119,16 @@ namespace Durin::VulkanRHI
 
 		auto FreeUnusedCommandBuffers() -> void;
 
+		// Only the queue owner acquires pools. A translating worker may release one.
+		auto Release() -> void
+		{
+			const bool bWasLeased = Leased.exchange(false, std::memory_order_release);
+			require(bWasLeased);
+		}
+
 	private:
+		friend class FVulkanQueue;
+		std::atomic<bool> Leased{false};
 		vk::CommandBufferLevel Level;
 		vk::CommandPool Handle;
 

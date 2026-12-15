@@ -106,21 +106,9 @@ namespace Durin
 	class IRHICommandContext : public IRHIComputeContext
 	{
 	public:
-		// Acquire on the replay owner. A backend with a single encoder may return null to
-		// continue serial translation on this context. Finalize seals only this chain.
-		// The owner enqueues nonempty results in input order without submitting to the GPU.
-		virtual auto RHIAcquirePrimaryContext() -> std::unique_ptr<IRHICommandContext> { return {}; }
 		// Called on the owner before any worker starts. Null Pass denotes buffer copies.
 		// Isolated contexts must never borrow mutable parent state or submit work.
 		virtual auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool { return false; }
-		// Acquire once per compatible job. Passes contains only the graphics passes
-		// in replay order. Consume the span here, before worker replay begins.
-		virtual auto RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes) -> std::unique_ptr<IRHICommandContext>
-		{
-			require(false);
-			return {};
-		}
-		virtual auto RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch> { require(false); return {}; }
 		virtual auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch>) -> void { require(false); }
 		// Resolve a physical queue for an explicit submission. Single-context
 		// backends validate the requested queue in RHIBeginGPUSubmission.

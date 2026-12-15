@@ -15,7 +15,6 @@ namespace Durin::VulkanRHI
 	auto GetVulkanDeviceLuidForTiming() -> std::optional<std::array<std::byte, 8>>;
 	struct FVulkanCompletionTestStats
 	{
-		uint64 LastReservedToken = 0;
 		uint64 LastSubmittedToken = 0;
 		uint64 CompletedToken = 0;
 		uint64 PendingSubmissionCount = 0;
@@ -41,7 +40,7 @@ namespace Durin::VulkanRHI
 	auto TestVulkanSubmissionBoundary() -> FVulkanSubmissionBoundaryTestResult;
 	struct FVulkanSealedPressureTestResult
 	{
-		bool bMissingReservationPreserved = false;
+		bool bUnqueuedRecordingPreserved = false;
 		bool bOnlyRequiredPrefixSubmitted = false;
 		bool bLeaseReleasedAfterWait = false;
 		bool bActiveUsePreserved = false;
@@ -65,7 +64,7 @@ namespace Durin::VulkanRHI
 		bool bBatchOrdered = false;
 		bool bBatchCycleRejected = false;
 		bool bBatchMissingProducerRejected = false;
-		bool bBatchMissingReservationRejected = false;
+		bool bBatchIgnoresUnassignedRecording = false;
 		bool bCompleted = false;
 		FRHIGPUCompletionPoint Producer;
 		FRHIGPUCompletionPoint Consumer;

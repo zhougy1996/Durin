@@ -227,7 +227,7 @@ namespace Durin::VulkanRHI
 		auto WaitForUses(const FRHIRetirementPrerequisites& Uses) const -> void;
 		auto GetSubmissionCoordinator() const -> FVulkanSubmissionCoordinator& { return *SubmissionCoordinator; }
 		// Conservative native-deletion floor; payload ownership retains exact users.
-		VULKANRHI_API auto GetLastReservedUses() const -> FRHIRetirementPrerequisites;
+		VULKANRHI_API auto GetOutstandingUses() const -> FRHIRetirementPrerequisites;
 
 		auto GetMemoryManager() -> FVulkanMemoryManager& { return MemoryManager; }
 

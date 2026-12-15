@@ -875,11 +875,16 @@ namespace Durin
 			std::thread::id ParentThread;
 			std::vector<uint32> Finalized;
 			std::mutex FinalizeMutex;
-			bool bFailFirst = false;
 			bool bExpectSecondFinalize = true;
 			uint32 ParallelBegins = 0;
 
-			class FChild final : public FRecordingCommandContext, public IRHIPlatformRenderPassChild
+			struct FChildResult final : IRHIPlatformRenderPassChild
+			{
+				std::vector<std::string> Operations;
+				std::vector<std::shared_ptr<void>> GPUStorage;
+			};
+
+			class FChild final : public FRecordingCommandContext
 			{
 			public:
 				explicit FChild(FParallelTestContext& InParent) : Parent(InParent)
@@ -905,18 +910,23 @@ namespace Durin
 				FParallelTestContext& Parent;
 			};
 
-			auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) -> std::unique_ptr<IRHICommandContext> override
+			auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) noexcept -> std::unique_ptr<IRHICommandContext> override
 			{ return std::make_unique<FChild>(*this); }
-			auto RHIFinalizeRenderPassChild(std::unique_ptr<IRHICommandContext>& Context) -> std::unique_ptr<IRHIPlatformRenderPassChild> override
+			auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
 			{
+				require(Args.bRenderPassChild && Args.Graphics && !Args.AsyncCompute);
+				auto Context = std::move(Args.Graphics);
 				auto& Child = static_cast<FChild&>(*Context);
 				require(Child.ObservedDrawArguments);
 				const uint32 Id = Child.ObservedDrawArguments->VertexCount;
 				std::lock_guard Lock(FinalizeMutex);
 				Finalized.push_back(Id);
 				if (Id == 2) SecondFinalized.Trigger();
-				if (Id == 1 && bFailFirst) throw std::runtime_error("failed translation");
-				return std::unique_ptr<IRHIPlatformRenderPassChild>(static_cast<FChild*>(Context.release()));
+				EXPECT_FALSE(Child.bStorageAttached);
+				auto Result = std::make_unique<FChildResult>();
+				Result->Operations = std::move(Child.Operations);
+				Result->GPUStorage = std::move(Child.GPUStorage);
+				return {.RenderPassChild = std::move(Result)};
 			}
 			auto RHIEndParallelRenderPass(FRHIParallelRenderPassState&,
 				std::span<std::unique_ptr<IRHIPlatformRenderPassChild>> Children) -> void override
@@ -924,8 +934,7 @@ namespace Durin
 				EXPECT_EQ(std::this_thread::get_id(), ParentThread);
 				for (auto& Result : Children)
 				{
-					auto& Child = static_cast<FChild&>(*Result);
-					EXPECT_FALSE(Child.bStorageAttached);
+					auto& Child = static_cast<FChildResult&>(*Result);
 					GPUStorage.append_range(Child.GPUStorage);
 					Operations.append_range(Child.Operations);
 				}
@@ -1206,22 +1215,22 @@ namespace Durin
 	TEST(FRHICommandListTests, PrimaryResultsAndReversedChildChainsShareOneOrderedSubmission)
 	{
 		struct FResult final : IRHIPlatformCommandBatch {};
-		struct FPrimary final : FRecordingCommandContext
-		{
-			explicit FPrimary(std::vector<std::string>& InLog) : Log(InLog) {}
-			auto RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch> override
-			{
-				Log.emplace_back("Finalize");
-				return std::make_unique<FResult>();
-			}
-			std::vector<std::string>& Log;
-		};
 		struct FContext final : FParallelTestContext
 		{
-			auto RHIAcquirePrimaryContext() -> std::unique_ptr<IRHICommandContext> override
+			auto RHIGetCommandContext(FRHIGetCommandContextArgs Args) noexcept -> std::unique_ptr<IRHICommandContext> override
 			{
+				EXPECT_EQ(Args.Pipeline, ERHIPipeline::Graphics);
+				EXPECT_FALSE(Args.bIndependent);
 				Operations.emplace_back("Acquire");
-				return std::make_unique<FPrimary>(Operations);
+				return std::make_unique<FRecordingCommandContext>();
+			}
+			auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
+			{
+				if (Args.bRenderPassChild) return FParallelTestContext::RHIFinalizeContexts(std::move(Args));
+				require(Args.Graphics && !Args.AsyncCompute);
+				Args.Graphics.reset();
+				Operations.emplace_back("Finalize");
+				return {.Graphics = std::make_unique<FResult>()};
 			}
 			auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Result) -> void override
 			{
@@ -1261,47 +1270,6 @@ namespace Durin
 				"Acquire", "Primary", "Finalize", "Enqueue", "BeginRenderPass", "Draw1", "Draw2", "EndRenderPass",
 				"Acquire", "Primary", "Finalize", "Enqueue", "Suffix", "SubmitToGPU"}));
 		}
-	}
-
-	TEST(FRHICommandListTests, ContextAcquisitionFailureJoinsAndDiscardsEarlierChains)
-	{
-		struct FContext final : FParallelTestContext
-		{
-			uint32 Acquired = 0;
-			auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass)
-				-> std::unique_ptr<IRHICommandContext> override
-			{
-				if (++Acquired == 2) throw std::runtime_error("second context unavailable");
-				return FParallelTestContext::RHIGetParallelCommandContext(Pass);
-			}
-		};
-		FScopedTranslateBudget Budget(-1);
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
-		FContext Context;
-		Context.bExpectSecondFinalize = false;
-		FScopedDynamicRHI ScopedRHI(Context);
-		FRHICommandListExecutor Executor(Context);
-		RecordTwoChildDraws(Executor.GetImmediateCommandList());
-		Executor.GetImmediateCommandList().EnqueueLambda([] { ADD_FAILURE(); });
-		EXPECT_THROW(Executor.Submit({}, ERHISubmitFlags::None), std::runtime_error);
-		EXPECT_EQ(Context.Finalized, (std::vector<uint32>{1}));
-		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "EndRenderPass"}));
-	}
-
-	TEST(FRHICommandListTests, ParallelTranslationFailureDiscardsFinalizedSiblings)
-	{
-		FScopedTranslateBudget Budget(-1);
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
-		FParallelTestContext Context;
-		FScopedDynamicRHI ScopedRHI(Context);
-		Context.bFailFirst = true;
-		FRHICommandListExecutor Executor(Context);
-		RecordTwoChildDraws(Executor.GetImmediateCommandList());
-		EXPECT_THROW(Executor.Submit({}, ERHISubmitFlags::None), std::runtime_error);
-		EXPECT_EQ(Context.Finalized, (std::vector<uint32>{2, 1}));
-		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "EndRenderPass"}));
 	}
 
 	TEST(FRHICommandListTests, UnsupportedContextReplaysEligibleChildrenOnParent)
@@ -2985,28 +2953,27 @@ namespace Durin
 	TEST(FRHICommandListTests, SingleCachedGraphicsListClosesBeforeImmediateReplayWithoutBlockingTheRHIThread)
 	{
 		struct FResult final : IRHIPlatformCommandBatch {};
-		struct FOwner final : FRecordingCommandContext
+		struct FOwner final : FRecordingCommandContext, FPipelineCacheTestRHI
 		{
 			FThreadEvent Closing, Release;
-			struct FPrimary final : FRecordingCommandContext
-			{
-				explicit FPrimary(FOwner& InOwner) : Owner(InOwner) {}
-				FOwner& Owner;
-				auto RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch> override
-				{
-					EXPECT_TRUE(IsInWorkerThread());
-					EXPECT_FALSE(bStorageAttached);
-					EXPECT_EQ(Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "EndRenderPass"}));
-					Owner.Closing.Trigger();
-					EXPECT_TRUE(Owner.Release.WaitFor(5));
-					return std::make_unique<FResult>();
-				}
-			};
 			auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool override { return Pass != nullptr; }
-			auto RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes) -> std::unique_ptr<IRHICommandContext> override
+			auto RHIGetCommandContext(FRHIGetCommandContextArgs Args) noexcept -> std::unique_ptr<IRHICommandContext> override
 			{
-				EXPECT_EQ(Passes.size(), 1u);
-				return std::make_unique<FPrimary>(*this);
+				EXPECT_TRUE(Args.bIndependent);
+				EXPECT_EQ(Args.Pipeline, ERHIPipeline::Graphics);
+				EXPECT_EQ(Args.Passes.size(), 1u);
+				return std::make_unique<FRecordingCommandContext>();
+			}
+			auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
+			{
+				EXPECT_TRUE(IsInWorkerThread());
+				auto& Primary = static_cast<FRecordingCommandContext&>(*Args.Graphics);
+				EXPECT_FALSE(Primary.bStorageAttached);
+				EXPECT_EQ(Primary.Operations, (std::vector<std::string>{"BeginRenderPass", "PipelineState", "EndRenderPass"}));
+				Args.Graphics.reset();
+				Closing.Trigger();
+				EXPECT_TRUE(Release.WaitFor(5));
+				return {.Graphics = std::make_unique<FResult>()};
 			}
 			auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
 			{
@@ -3018,8 +2985,8 @@ namespace Durin
 		GIsGameThreadIdInitialized = true;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		struct FCoreGuard { ~FCoreGuard() { ShutdownTaskScheduler(); RHIFlushDeferredResources(); } } CoreGuard;
-		FPipelineCacheTestRHI RHI;
-		FScopedDynamicRHI Active(RHI);
+		FOwner Owner;
+		FScopedDynamicRHI Active(Owner);
 		FGraphicsPipelineStateInitializer Graphics;
 		auto Vertex = MakeRefCount<FTestShader>(EShaderFrequency::Vertex, 1);
 		auto Fragment = MakeRefCount<FTestShader>(EShaderFrequency::Fragment, 2);
@@ -3031,7 +2998,6 @@ namespace Durin
 		auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Graphics);
 		ASSERT_TRUE(Pipeline);
 		ASSERT_EQ(Pipeline->Wait(), ERHIPipelineState::Ready);
-		FOwner Owner;
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
 		FRHICommandListExecutor Executor(Owner, Thread);
@@ -3609,6 +3575,81 @@ namespace Durin
 		EXPECT_EQ(PipelineState->GetRefCount(), 1u);
 	}
 
+	TEST(FRHICommandListTests, FiniteTranslationOwnsOneEncoderPerActiveQueueAndClosesBeforeEnqueue)
+	{
+		struct FBatch final : IRHIPlatformCommandBatch {};
+		struct FOwner final : FRecordingCommandContext, FIndirectTestRHI
+		{
+			FRHIQueueCapabilities Queues;
+			std::vector<std::string> Log;
+			auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override { return Queues; }
+			auto RHIGetCommandContext(FRHIGetCommandContextArgs Args) noexcept -> std::unique_ptr<IRHICommandContext> override
+			{
+				Log.emplace_back(Args.Pipeline == ERHIPipeline::Graphics ? "graphics" : "async");
+				auto Encoder = std::make_unique<FRecordingCommandContext>();
+				Encoder->SecondaryQueue = SecondaryQueue;
+				return Encoder;
+			}
+			auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
+			{
+				Log.emplace_back("close");
+				auto Close = [](std::unique_ptr<IRHICommandContext> Encoder, FRecordingCommandContext& Target) {
+					auto& Context = static_cast<FRecordingCommandContext&>(*Encoder);
+					EXPECT_FALSE(Context.bStorageAttached);
+					Target.Operations = std::move(Context.Operations);
+					return std::make_unique<FBatch>();
+				};
+				FRHIFinalizeContextsResult Result;
+				Result.Graphics = Close(std::move(Args.Graphics), *this);
+				if (Args.AsyncCompute)
+					Result.AsyncCompute = Close(std::move(Args.AsyncCompute), static_cast<FRecordingCommandContext&>(*SecondaryQueue));
+				return Result;
+			}
+			auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override
+			{
+				EXPECT_TRUE(Batch);
+				Log.emplace_back("enqueue");
+			}
+		};
+
+		for (bool bIndependent : {false, true})
+		{
+			SCOPED_TRACE(bIndependent);
+			FOwner Graphics;
+			FScopedDynamicRHI Scope(Graphics);
+			Graphics.Queues.Compute = {bIndependent ? 1u : 0u};
+			Graphics.Queues.bIndependentCompute = bIndependent;
+			FRecordingCommandContext Compute;
+			Graphics.SecondaryQueue = &Compute;
+			FRHICommandListExecutor Executor(Graphics);
+			FRHICommandList List;
+			auto Pipeline = MakeRefCount<FRHIComputePipelineState>();
+			for (uint32 Index = 0; Index < 2; ++Index)
+			{
+				List.SwitchPipeline(ERHIPipeline::Graphics);
+				List.SetViewport(Index, 0, 0, 16, 16, 1);
+				List.SwitchPipeline(ERHIPipeline::AsyncCompute);
+				List.SetComputePipelineState(*Pipeline);
+				List.Dispatch(1, 1, 1);
+			}
+			List.FinishRecording();
+			Executor.GetImmediateCommandList().QueueCommandList(std::move(List));
+			Executor.Submit({}, ERHISubmitFlags::None);
+			if (bIndependent)
+			{
+				EXPECT_EQ(Graphics.Log, (std::vector<std::string>{"graphics", "async", "close", "enqueue", "enqueue"}));
+				EXPECT_EQ(Graphics.Operations, (std::vector<std::string>{"Viewport0", "Viewport1"}));
+				EXPECT_EQ(std::ranges::count(Compute.Operations, "Dispatch"), 2);
+			}
+			else
+			{
+				EXPECT_EQ(Graphics.Log, (std::vector<std::string>{"graphics", "close", "enqueue"}));
+				EXPECT_EQ(std::ranges::count(Graphics.Operations, "Dispatch"), 2);
+				EXPECT_TRUE(Compute.Operations.empty());
+			}
+		}
+	}
+
 	TEST(FRHICommandListTests, PipelineActivationRoutesDispatchAndRestoresGraphics)
 	{
 		class FQueueRHI final : public FIndirectTestRHI
@@ -4145,50 +4186,46 @@ namespace Durin
 		EXPECT_EQ(Executor.GetStats().RecordedCommandCount, 3u);
 	}
 
-	TEST(FRHICommandListTests, OrdinaryPrimaryChainsJoinBeforeSerialBoundariesAndDiscardOnFailure)
+	TEST(FRHICommandListTests, OrdinaryPrimaryJobsCloseBeforeSerialBoundaries)
 	{
 		struct FResult final : IRHIPlatformCommandBatch
 		{
 			std::vector<uint64> Offsets;
 		};
-		struct FOwner final : FRecordingCommandContext
+		struct FOwner final : FRecordingCommandContext, FIndirectTestRHI
 		{
 			struct FPrimary final : FRecordingCommandContext
 			{
-				explicit FPrimary(FOwner& InOwner) : Owner(InOwner) {}
-				FOwner& Owner;
 				std::unique_ptr<FResult> Result = std::make_unique<FResult>();
 				auto RHICopyBuffer(FRHIBuffer*, FRHIBuffer*, std::span<const FRHIBufferCopyRegion> Regions) -> void override
 				{
 					Result->Offsets.push_back(Regions.front().DestinationOffset);
 				}
-				auto RHIFinalizePrimaryTranslation() -> std::unique_ptr<IRHIPlatformCommandBatch> override
-				{
-					EXPECT_FALSE(bStorageAttached);
-					const auto Offset = Result->Offsets.front();
-					if (!Offset)
-					{
-						if (Owner.bExpectOverlap) EXPECT_TRUE(Owner.SecondFinished.WaitFor(5));
-						if (Owner.bFailFirst) throw std::runtime_error("failed primary");
-					}
-					else Owner.SecondFinished.Trigger();
-					return std::move(Result);
-				}
 			};
 			uint32 Acquired = 0;
 			FThreadEvent SecondFinished;
 			bool bExpectOverlap = false;
-			bool bFailFirst = false;
 			bool bSupported = true;
 			auto RHICanTranslatePrimary(const FRHIRenderPassInfo* Pass) const -> bool override
 			{
 				return bSupported && !Pass;
 			}
-			auto RHIAcquireIndependentPrimary(std::span<const FRHIRenderPassInfo* const> Passes) -> std::unique_ptr<IRHICommandContext> override
+			auto RHIGetCommandContext(FRHIGetCommandContextArgs Args) noexcept -> std::unique_ptr<IRHICommandContext> override
 			{
-				EXPECT_TRUE(Passes.empty());
+				if (!Args.bIndependent) return {};
+				EXPECT_TRUE(Args.Passes.empty());
 				++Acquired;
-				return std::make_unique<FPrimary>(*this);
+				return std::make_unique<FPrimary>();
+			}
+			auto RHIFinalizeContexts(FRHIFinalizeContextsArgs&& Args) noexcept -> FRHIFinalizeContextsResult override
+			{
+				auto& Primary = static_cast<FPrimary&>(*Args.Graphics);
+				EXPECT_FALSE(Primary.bStorageAttached);
+				auto Result = std::move(Primary.Result);
+				Args.Graphics.reset();
+				if (Result->Offsets.front()) SecondFinished.Trigger();
+				else if (bExpectOverlap) EXPECT_TRUE(SecondFinished.WaitFor(5));
+				return {.Graphics = std::move(Result)};
 			}
 			auto RHIEnqueuePrimaryTranslation(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override
 			{
@@ -4203,9 +4240,9 @@ namespace Durin
 			"Source", 64, 4, EBufferUsageFlags::SourceCopy));
 		FBufferRHIRef Destination = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"Destination", 64, 4, EBufferUsageFlags::DestinationCopy));
-		struct FCase { int32 Budget; bool bSupported = true; bool bFail = false; };
+		struct FCase { int32 Budget; bool bSupported = true; };
 		for (const auto& Case : {FCase{-1}, FCase{1}, FCase{2}, FCase{0}, FCase{DefaultMaxCommandsPerTranslate},
-			FCase{-1, false}, FCase{-1, true, true}, FCase{2, true, true}})
+			FCase{-1, false}})
 		{
 			SCOPED_TRACE(Case.Budget);
 			FOwner Owner;
@@ -4217,7 +4254,7 @@ namespace Durin
 				Threads[Index] = std::this_thread::get_id();
 			};
 			Owner.bSupported = Case.bSupported;
-			Owner.bFailFirst = Case.bFail;
+			FScopedDynamicRHI Active(Owner);
 			FRecordingCommandContext Compute;
 			Owner.SecondaryQueue = &Compute;
 			FRHICommandListExecutor Executor(Owner);
@@ -4239,28 +4276,18 @@ namespace Durin
 			Serial.EndGPUSubmission();
 			Serial.FinishRecording();
 			Parent.QueueCommandList(std::move(Serial));
-			if (Owner.bFailFirst)
+			Executor.Submit({}, ERHISubmitFlags::SubmitToGPU);
+			if (Owner.bSupported && !Owner.bExpectOverlap)
 			{
-				EXPECT_THROW(Executor.Submit({}, ERHISubmitFlags::SubmitToGPU), std::runtime_error);
-				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"BeginSubmission", "EndSubmission"}));
-				EXPECT_TRUE(Compute.Operations.empty());
-				if (!Owner.bExpectOverlap) EXPECT_EQ(Threads[0], Threads[1]);
+				EXPECT_NE(Threads[0], std::thread::id{});
+				EXPECT_EQ(Threads[0], Threads[1]);
 			}
-			else
-			{
-				Executor.Submit({}, ERHISubmitFlags::SubmitToGPU);
-				if (Owner.bSupported && !Owner.bExpectOverlap)
-				{
-					EXPECT_NE(Threads[0], std::thread::id{});
-					EXPECT_EQ(Threads[0], Threads[1]);
-				}
-				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{
-					"BeginSubmission", "EndSubmission",
-					Owner.bSupported ? "0" : "CopyBuffer", Owner.bSupported ? "16" : "CopyBuffer", "Serial", "SubmitToGPU"}));
-				EXPECT_EQ(Compute.Operations, (std::vector<std::string>{"BeginSubmission", "EndSubmission"}));
-				ASSERT_EQ(Compute.SubmissionWaits.size(), 1u);
-				EXPECT_EQ(Compute.SubmissionWaits.front(), Signal);
-			}
+			EXPECT_EQ(Owner.Operations, (std::vector<std::string>{
+				"BeginSubmission", "EndSubmission",
+				Owner.bSupported ? "0" : "CopyBuffer", Owner.bSupported ? "16" : "CopyBuffer", "Serial", "SubmitToGPU"}));
+			EXPECT_EQ(Compute.Operations, (std::vector<std::string>{"BeginSubmission", "EndSubmission"}));
+			ASSERT_EQ(Compute.SubmissionWaits.size(), 1u);
+			EXPECT_EQ(Compute.SubmissionWaits.front(), Signal);
 			EXPECT_EQ(Owner.Acquired, !Owner.bSupported ? 0u : Owner.bExpectOverlap ? 2u : 1u);
 		}
 	}

@@ -22,7 +22,9 @@ namespace Durin::VulkanRHI
 	public:
 		FVulkanCompletionTracker(FVulkanDevice& InDevice, uint64 InDeviceGeneration, FRHIQueueId InQueue);
 
-		VULKANRHI_API auto ReserveSyncPoint() -> FRHIGPUSyncPointRef;
+		VULKANRHI_API auto CreateSyncPoint() -> FRHIGPUSyncPointRef;
+		auto AssignTimelineValue(const FRHIGPUSyncPointRef& Signal) -> void;
+		auto AppendOutstandingUses(FRHIRetirementPrerequisites& Uses) const -> void;
 		auto CancelUnsubmitted(const FRHIGPUSyncPointRef& SyncPoint) -> void;
 		// Allocate ownership storage before vkQueueSubmit; commit never allocates.
 		auto PrepareSubmission(FVulkanFence* Fence,
@@ -31,20 +33,18 @@ namespace Durin::VulkanRHI
 		// Quarantine ambiguous native failure until device teardown, without recycling.
 		auto FailSubmission(bool bDeviceLost = false) -> void;
 		auto ReleaseAfterDeviceStopped() -> void;
-		VULKANRHI_API auto GetLastReservedSyncPoint() const -> FRHIGPUSyncPointRef;
+		VULKANRHI_API auto GetLastAssignedSyncPoint() const -> FRHIGPUSyncPointRef;
 		VULKANRHI_API auto WaitForSyncPoint(const FRHIGPUSyncPointRef& SyncPoint, uint64 TimeoutNanoseconds)
 			-> ERHIGPUWaitResult;
 		auto GetDeviceGeneration() const -> uint64 { return DeviceGeneration; }
 		auto HasFailed() const -> bool { return bFailed; }
 		auto Owns(const FRHIGPUSyncPointRef& SyncPoint) const -> bool { return Timeline.Owns(SyncPoint); }
-		auto CanSubmitBatch(std::span<const FRHIGPUSyncPointRef> SyncPoints) const -> bool { return Timeline.CanSubmitBatch(SyncPoints); }
 		auto Poll() -> void;
 		auto WaitForToken(FVulkanCompletionToken Token) -> void;
 		VULKANRHI_API auto WaitForAll() -> void;
 		auto AppendAllocationUses(const std::shared_ptr<void>& Owner, FRHIRetirementPrerequisites& Uses) const -> void;
 
 		VULKANRHI_API auto GetLastSubmittedToken() const -> FVulkanCompletionToken;
-		VULKANRHI_API auto GetLastReservedToken() const -> FVulkanCompletionToken;
 		VULKANRHI_API auto GetCompletedToken() const -> FVulkanCompletionToken;
 		VULKANRHI_API auto GetPendingSubmissionCount() const -> uint64;
 
@@ -68,10 +68,9 @@ namespace Durin::VulkanRHI
 		const uint64 DeviceGeneration;
 		FRHIGPUQueueTimeline Timeline;
 		mutable std::mutex SyncPointMutex;
-		FRHIGPUSyncPointRef LastReservedSyncPoint;
+		FRHIGPUSyncPointRef LastAssignedSyncPoint;
 		bool bFailed = false;
 		std::deque<FSubmission> Submissions;
 		std::atomic<FVulkanCompletionToken> LastSubmittedToken = 0;
-		std::atomic<FVulkanCompletionToken> LastReservedToken = 0;
 	};
 } // namespace Durin::VulkanRHI
