@@ -308,7 +308,7 @@ def audit_states(root):
             batches[cmd].append((graph, index, count))
     with (root / "conflicts.csv").open("w", newline="") as output:
         writer = csv.writer(output)
-        writer.writerow("task ready source_list chain pass consumer batch last resource name before after discard overlaps effect".split())
+        writer.writerow("task ready source_list chain pass consumer batch last resource name before after discard overlaps effect consumer_list".split())
         checked = set()
         for values in detail:
             row = dict(zip(CHAIN_FIELDS, (call, *values), strict=True))
@@ -316,13 +316,14 @@ def audit_states(root):
                 continue
             chain, graph, index, name = row["chain"], row["graph"], row["pass"], row["name"]
             task, ready, cmd = row["task"], row["ready"], row["source_list"]
-            # Without a texture fence the batch still belongs to the RDG pass.
-            # Keep the actual chain prerequisite separate from barrier placement.
+            # Barrier placement and the chain prerequisite are independent.
+            # Earlier captures used the immediate prologue instead of the consumer list.
+            source = sources.get((graph, index))
             if row["effect"] == "Boundary":
                 require(task == previous[row["submission"]], "unresolved submission boundary")
-                cmd = sources.get((graph, index))
-            else:
-                require(row["effect"] == "Texture", "unexpected gate in texture audit")
+            elif source != row["list"]:
+                require(row["effect"] == "Texture" and source == cmd, "unexpected gate in texture audit")
+            cmd = source
             checked.add(row["list"])
             uses = data["use", index]
             require(batches[cmd] and uses, f"missing state evidence for {name}")
@@ -335,7 +336,7 @@ def audit_states(root):
                         require(entry["after"] & use["before"] == use["before"], "consumer access mismatch")
                     writer.writerow((task, ready, cmd, chain, index, name, batch, int(i + 1 == len(batches[cmd])),
                                      entry["resource"], entry["name"], entry["before"], entry["after"],
-                                     entry["discard"], int(bool(hits)), row["effect"]))
+                                     entry["discard"], int(bool(hits)), row["effect"], row["list"]))
         require(len(checked) == counts["Primary"], "incomplete primary coverage")
 
 

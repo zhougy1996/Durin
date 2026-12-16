@@ -94,13 +94,13 @@ distinguish worker participation from overlap and whole-call gain.
   through the common executor. Exit when reversed completion preserves
   ordered validation, submission and cancellation, and publication and
   other CPU mutations still synchronize.
-- [ ] P18: RDG parallel pass sets. After P17, record eligible prologues,
-  pass bodies and epilogues on the owning list using P17's existing RHI
-  path. Exit with safe grouping
+- [ ] P18: [RDG parallel pass sets](../Plans/RDGParallelPassSets.md).
+  Start raster placement after P17 Win64 measurements while P17 device
+  qualification remains open. Exit with safe grouping
   across compatible passes, verified alias, split and queue boundaries,
   and a repeat of the P15 workload using P15.5 to report recording and
   translation overlap.
-  Retire superseded prologue movement and shared recording scratch.
+  Stage 1 removes speculative prologue movement and shared scratch.
 
 ### Conditional follow-up
 

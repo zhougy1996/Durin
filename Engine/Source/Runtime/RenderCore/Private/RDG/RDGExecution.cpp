@@ -1,5 +1,6 @@
 #include "RenderTracing.h"
 #include "RDGBuilderInternal.h"
+#include "Containers/InlineAllocator.h"
 #include "RHITransition.h"
 #include "RHITextureReference.h"
 #include "RDGTextureView.h"
@@ -124,8 +125,6 @@ namespace Durin
 			std::vector<bool> Buffers, Textures;
 		};
 		std::vector<FBarrierMask> Lowered;
-		std::vector<FRHITransitionInfo> BufferScratch;
-		std::vector<FRHITransitionInfo> TextureScratch;
 		const FRHIQueueCapabilities* Queues = nullptr;
 		bool bExplicitSubmissions = false;
 		bool bAsync = false;
@@ -139,6 +138,12 @@ namespace Durin
 		{
 			return bAsync && Queue == ERDGQueueAssignment::AsyncCompute
 				? Queues->Compute : Queues->Graphics;
+		}
+
+		auto UsesSplit(const FRDGExecutionPlan& Plan, const FRDGSplitBarrierBatch& Split) const -> bool
+		{
+			return Queues && Queues->bSplitBarriers &&
+				PhysicalQueue(Plan.Batches[Split.Producer.Index].Queue) == PhysicalQueue(Plan.Batches[Split.Consumer.Index].Queue);
 		}
 	};
 
@@ -271,7 +276,24 @@ namespace Durin
 				Backings[Index].TextureViews = Cache ? Cache : std::make_shared<FRHITextureViewCache>();
 			}
 		}
+		// A recording wave can span submissions. Freeze barrier ownership before launching
+		// workers, but create native handoffs only when their producer resources are live.
+		const auto& Plan = Compiled->ExecutionPlan;
 		Context.Lowered.resize(Compiled->Passes.size() + 1);
+		auto Lower = [&](const FRDGResourceHandoff& Handoff) {
+			const bool bEpilogue = Plan.Batches[Handoff.Consumer.Index].Type == ERDGSubmissionBatchType::Epilogue;
+			const auto& Barriers = bEpilogue ? Compiled->FinalBarriers : Compiled->Passes[Handoff.ConsumerPass].Barriers;
+			auto& Mask = Context.Lowered[bEpilogue ? Compiled->Passes.size() : Handoff.ConsumerPass];
+			auto& Bits = Handoff.bTexture ? Mask.Textures : Mask.Buffers;
+			if (Bits.empty()) Bits.resize(Handoff.bTexture ? Barriers.GetTextureTransitions().size() : Barriers.GetBufferTransitions().size());
+			Bits[Handoff.TransitionIndex] = true;
+		};
+		if (Context.bAsync)
+			for (const auto& Handoff : Plan.Handoffs)
+				if (Handoff.SourceQueue != Plan.Batches[Handoff.Consumer.Index].Queue) Lower(Handoff);
+		for (const auto& Split : Plan.SplitBarriers)
+			if (Context.UsesSplit(Plan, Split))
+				for (uint32 Index : Split.HandoffIndices) Lower(Plan.Handoffs[Index]);
 		Context.Acquires.resize(Compiled->ExecutionPlan.Batches.size());
 		Context.Releases.resize(Context.Acquires.size());
 		Context.TransitionBegins.resize(Context.Acquires.size());
@@ -288,14 +310,8 @@ namespace Durin
 			const auto& Resource = State->Execution.Backings[Handoff.ResourceId];
 			const bool bEpilogue = Plan.Batches[Handoff.Consumer.Index].Type == ERDGSubmissionBatchType::Epilogue;
 			const auto& Barriers = bEpilogue ? Compiled->FinalBarriers : Compiled->Passes[Handoff.ConsumerPass].Barriers;
-			auto& Mask = Context.Lowered[bEpilogue ? Compiled->Passes.size() : Handoff.ConsumerPass];
-			auto Add = [&](auto Entries, auto& Lowered) {
-				Destination.push_back(ResolveTransition(Entries[Handoff.TransitionIndex], Resource));
-				if (Lowered.empty()) Lowered.resize(Entries.size());
-				Lowered[Handoff.TransitionIndex] = true;
-			};
-			if (Handoff.bTexture) Add(Barriers.GetTextureTransitions(), Mask.Textures);
-			else Add(Barriers.GetBufferTransitions(), Mask.Buffers);
+			if (Handoff.bTexture) Destination.push_back(ResolveTransition(Barriers.GetTextureTransitions()[Handoff.TransitionIndex], Resource));
+			else Destination.push_back(ResolveTransition(Barriers.GetBufferTransitions()[Handoff.TransitionIndex], Resource));
 		};
 		if (Context.bAsync)
 		{
@@ -314,11 +330,11 @@ namespace Durin
 				Releases.push_back(std::move(Transfer));
 			}
 		}
-		if (!Producer || !Context.Queues || !Context.Queues->bSplitBarriers) return;
+		if (!Producer) return;
 		for (uint32 Index : Producer->SplitBarrierIndices)
 		{
 			const auto& Split = Plan.SplitBarriers[Index];
-			if (Context.PhysicalQueue(Producer->Queue) != Context.PhysicalQueue(Plan.Batches[Split.Consumer.Index].Queue)) continue;
+			if (!Context.UsesSplit(Plan, Split)) continue;
 			FRHITransitionDesc Desc;
 			for (uint32 Handoff : Split.HandoffIndices) Resolve(Plan.Handoffs[Handoff], Desc.Infos);
 			auto Transition = GDynamicRHI->RHICreateTransition(std::move(Desc));
@@ -361,7 +377,6 @@ namespace Durin
 
 	auto FRDGBuilder::BeginRasterPass(FRHICommandList& Commands, uint32 Index) -> void
 	{
-		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		Commands.BeginRenderPass(ResolveRasterPassInfo(Index), FName(Compiled->Passes[Index].Name));
 	}
 
@@ -433,22 +448,19 @@ namespace Durin
 			const bool Epilogue = Index == Compiled->Passes.size();
 			const auto& Logical = Epilogue ? Compiled->FinalBarriers : Compiled->Passes[Index].Barriers;
 			const auto& Mask = Context.Lowered[Index];
-			auto Emit = [&](auto Entries, const auto& Lowered, auto& Scratch, auto Record) {
-				Scratch.clear();
+			auto Emit = [&](auto Entries, const auto& Lowered) {
+				TInlineArray<FRHITransitionInfo, 4> Scratch;
 				for (size_t I = 0; I < Entries.size(); ++I)
 					if (Lowered.empty() || !Lowered[I])
-						Scratch.push_back(ResolveTransition(Entries[I], State->Execution.Backings[Entries[I].ResourceId]));
-				if (!Scratch.empty()) Record(Scratch);
+						Scratch.Push(ResolveTransition(Entries[I], State->Execution.Backings[Entries[I].ResourceId]));
+				const auto Batch = Scratch.View();
+				if (Batch.empty()) return;
+				Commands.TransitionInternal(Batch);
+				DURIN_RENDER_TRACE(RDGPasses, if (Batch.front().Texture && IsCaptureEnabled())
+					RenderTracing::TextureBatch(Graph, Index, Commands, Batch.size()));
 			};
-			Emit(Logical.GetBufferTransitions(), Mask.Buffers, Context.BufferScratch,
-				[&](auto& Entries) { Commands.TransitionInternal(Entries); });
-			Emit(Logical.GetTextureTransitions(), Mask.Textures, Context.TextureScratch,
-				[&](auto& Entries) {
-					Commands.TransitionInternal(Entries);
-					// Join an optional RDG snapshot to the actual prologue list, after handoff filtering.
-					DURIN_RENDER_TRACE(RDGPasses, if (IsCaptureEnabled())
-						RenderTracing::TextureBatch(Graph, Index, Commands, Entries.size()));
-				});
+			Emit(Logical.GetBufferTransitions(), Mask.Buffers);
+			Emit(Logical.GetTextureTransitions(), Mask.Textures);
 		};
 		auto RecordAliases = [&](FRHIComputeCommandList& Commands, uint32 Index) {
 			auto Physical = [](const FRDGResourceBacking& Resource) -> FRHIResource* {
@@ -463,35 +475,12 @@ namespace Durin
 					Commands.AliasingBarrier({Physical(State->Execution.Backings[After.AliasSourceId]), Physical(After)});
 			}
 		};
-		// Only move a raster prologue within a prepared wave and a single submission.
-		// Producer edges alone miss layout changes between two readers of the same resource.
-		auto CanSharePrologue = [&](uint32 First, uint32 Next) {
-			const auto& Candidate = Compiled->RuntimePasses[Next];
-			if (!Compiled->Passes[Next].bRaster || !Compiled->Passes[First].bRaster) return false;
-			for (const auto& Edge : Candidate.Declaration.Producers)
-				if (Edge.PassIndex >= Compiled->Passes[First].DeclarationIndex) return false;
-			for (uint32 Id : Candidate.AliasBarrierResources)
-				if (State->Execution.Backings[Id].AliasSourceId != UINT32_MAX) return false;
-
-			const auto& Barriers = Compiled->Passes[Next].Barriers;
-			for (uint32 Prior = First; Prior < Next; ++Prior)
-			{
-				bool bConflict = false;
-				Compiled->RuntimePasses[Prior].Declaration.EnumerateResources([&](uint32 Id, auto, uint32) {
-					auto Matches = [Id](const auto& Transition) { return Transition.ResourceId == Id; };
-					bConflict |= std::ranges::any_of(Barriers.GetTextureTransitions(), Matches)
-						|| std::ranges::any_of(Barriers.GetBufferTransitions(), Matches);
-				});
-				if (bConflict) return false;
-			}
-			return true;
-		};
 		// The compiled schedule may fall back to graphics for this execution.
 		auto ComputePipeline = [this, bAsync = Context.bAsync](const FRDGCompiledPass& Pass) {
 			return bAsync && Compiled->ScheduledQueues[Pass.DeclarationIndex] == ERDGQueueAssignment::AsyncCompute
 				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
 		};
-		auto RecordOwnedPassCommands = [this, ComputePipeline
+		auto RecordOwnedPassCommands = [this, ComputePipeline, RecordBarriers
 #if !DURIN_BUILD_SHIPPING
 			, Graph
 #endif
@@ -503,7 +492,12 @@ namespace Durin
 			const FRDGRecordingScope Scope(PassCommands, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
 			if (Pass.Type == ERDGPassType::Compute) PassCommands.SwitchPipeline(ComputePipeline(Pass));
 			else if (Pass.Type == ERDGPassType::Copy) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
-			if (Pass.bRaster) BeginRasterPass(PassCommands, PassIndex);
+			if (Pass.bRaster)
+			{
+				PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
+				RecordBarriers(PassCommands, PassIndex);
+				BeginRasterPass(PassCommands, PassIndex);
+			}
 			Body.Execute(PassCommands);
 			if (Pass.bRaster) PassCommands.EndRenderPass();
 			DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, PassIndex));
@@ -635,7 +629,7 @@ namespace Durin
 				}
 				~FCloseSubmission() { Close(); }
 			} CloseSubmission{CommandList, Context.bExplicitSubmissions};
-			// Prologue barriers execute before any pass callback or owned list.
+			// Ownership and split ends stay ahead of ordinary pass prologues.
 			CommandList.SwitchPipeline(Context.bAsync && Batch.Queue == ERDGQueueAssignment::AsyncCompute
 				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics);
 			FCloseRaster Raster{CommandList};
@@ -689,21 +683,11 @@ namespace Durin
 					DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
 					const auto& Declaration = Compiled->RuntimePasses[Index].Declaration;
 					RecordAliases(CommandList, Index);
-					RecordBarriers(CommandList, Index);
+					if (!Pass.bRaster || !Declaration.RecordsOwnedList()) RecordBarriers(CommandList, Index);
 					if (Index < Wave.End)
 					{
-						uint32 End = Index + 1;
-						while (End < Wave.End && End < Batch.FirstPass + Batch.NumPasses && CanSharePrologue(Index, End))
-						{
-							RecordAliases(CommandList, End);
-							RecordBarriers(CommandList, End);
-							++End;
-						}
-						// The wave joins producer tasks for graph lifetime only.
-						for (uint32 List = Index; List < End; ++List)
-							CommandList.QueueCommandList(std::move(Wave.Owners[List - Wave.First]));
+						CommandList.QueueCommandList(std::move(Wave.Owners[Index - Wave.First]));
 						bQueuedLists = true;
-						Index = End - 1;
 						continue;
 					}
 					if (Declaration.RecordsOwnedList())

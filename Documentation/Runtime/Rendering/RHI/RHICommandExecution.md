@@ -352,10 +352,10 @@ remaining owner-only commands. This orders worker access independently of
 GPU completion and the submission's CPU fence. Parent begin has a separate
 dependency scoped to the children of that pass.
 
-Exact internal graphics barriers can precede or follow buffer copies or
-a single raster pass. The first copy or pass determines the primary category.
+Internal graphics barriers can surround buffer copies or separate complete
+raster passes. The first copy or pass determines the primary category.
 At recording close, barrier-only lists follow the copy rules. Mixing copies
-and raster work or recording a second pass makes the stream serial.
+and raster work makes the stream serial.
 Serial is final for that stream. Render-pass children qualify separately.
 Direct and prepared bindings use the same compatibility check while their
 parameters are available. Immediate segments and split parents stay serial.
@@ -428,13 +428,14 @@ queueing a finite list, including asynchronous recordings. Dispatch queries
 `FDynamicRHI::RHISupportsParallelTranslate` as a backend capability. The recorder
 identifies mutable external targets while retaining the pass resources. Dispatch
 does not inspect attachments or the live texture tracker.
-Vulkan accepts single graphics passes with independently replayable bindings.
-Outside an open GPU submission it also accepts buffer copies and barrier-only
-lists on the graphics queue. Exact transitions in either category require
-stable buffers without CPU write discard, local images, explicit access pairs
-and preserved contents.
-A tracked, unknown, discard or present scope keeps the entire list ordered.
-Within an open GPU submission only a graphics pass on the graphics queue qualifies.
+Vulkan accepts sequences of complete graphics passes with independently
+replayable bindings. Outside an open GPU submission it also accepts buffer
+copies and barrier-only lists on the graphics queue. Buffer transitions
+require stable backing and preserved contents. Local images may discard
+contents using the explicit producer scope or a conservative scope for a
+discard source. Tracked, unknown or present access keeps the entire list
+ordered. Within an open GPU submission only raster lists on the graphics
+queue qualify.
 Waits stay on the owner's earlier payload and the signal follows the ordered
 primary on that same queue. External attachments, queue operations, manual
 transitions, split and alias barriers, diagnostic and timing scopes, readbacks, lambdas and unsupported

@@ -464,12 +464,13 @@ references on the render thread and records with `FRHICommandList&`. A callback
 requiring live render-thread state, a timing interval spanning passes or final
 GTAO allocator telemetry uses `FRHICommandListImmediate&`.
 
-Within one prepared recording wave and submission, RDG can emit consecutive
-owned raster prologues before queuing their lists in declaration order. A
-producer in the group, an alias handoff or a transition touching any earlier
-declared resource ends the group. This conservative check includes read-only
-layout changes. Each list owns its static bindings and raster boundaries.
-Immediate work, GPU queue handoffs and releases retain their order.
+RDG determines which transitions use queue transfers or split barriers
+before launching a recording wave. Each owned raster list records the
+remaining transitions before its render pass, together with its static
+bindings and raster boundaries. The parent queues lists in pass order and
+retains aliasing, queue handoffs, split operations and final publication.
+Native handoffs are created when their producer resources are live, so a
+wave can start recording across submission boundaries.
 
 With explicit GPU submissions and an RHI thread, RDG dispatches queued owned
 lists and parallel raster work at the next safe closed batch boundary before

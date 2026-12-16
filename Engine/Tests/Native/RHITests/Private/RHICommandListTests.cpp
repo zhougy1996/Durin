@@ -746,7 +746,7 @@ namespace Durin::RHICommandListTest
 			Check("copy with barriers", true, [&](auto& List) { Barrier(List); Copy(List); Barrier(List); });
 			Check("barrier cannot hide a copy", false, [&](auto& List) { Copy(List); Wrapped(List); });
 			Check("copy after raster", false, [&](auto& List) { Wrapped(List); Copy(List); });
-			Check("barrier cannot hide a second pass", false, [&](auto& List) { Wrapped(List); Raster(List); });
+			Check("multiple passes with barriers", true, [&](auto& List) { Wrapped(List); Raster(List); });
 			Check("ordered prologue", false, [&](auto& List) {
 				List.TransitionInternal(std::array{FRHITransitionInfo::Whole(Dest,
 					ERHIAccess::Discard, ERHIAccess::TransferWrite)});
@@ -757,13 +757,14 @@ namespace Durin::RHICommandListTest
 				List.SetTrackedAccess(std::array{FRHITrackedAccessInfo{Dest, ERHIAccess::TransferWrite, ERHIPipeline::Graphics}});
 			});
 			Check("mixed", false, [&](auto& List) { Copy(List); Raster(List); });
-			Check("two passes", false, [&](auto& List) { Raster(List); Raster(List); });
+			Check("two passes", true, [&](auto& List) { Raster(List); Raster(List); });
 			Check("pre-pass state", false, [&](auto& List) { List.SetViewport(0, 0, 0, 1, 1, 1); Raster(List); });
 			Check("mutation", false, [&](auto& List) {
 				List.EnqueueLambda(FRHICommandListBase::EThreadFence::Enabled, [] {}, 0);
 				Copy(List);
 			});
-			Check("external", false, [&](auto& List) {
+			Check("external second pass", false, [&](auto& List) {
+				Raster(List);
 				FRHIRenderPassInfo Info;
 				Info.ColorRenderTargets[0] = External.GetReference();
 				List.BeginRenderPass(Info, "External");
@@ -783,6 +784,7 @@ namespace Durin::RHICommandListTest
 			Check("scoped graphics", true, Raster);
 			Check("scoped barriers only", false, Barrier);
 			Check("scoped graphics with barriers", true, Wrapped);
+			Check("scoped multiple passes", true, [&](auto& List) { Wrapped(List); Wrapped(List); });
 			Parent.EndGPUSubmission();
 			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 			Context.Operations.clear();
@@ -882,7 +884,11 @@ namespace Durin::RHICommandListTest
 		EXPECT_EXIT(([=] {
 			FOwner Owner;
 			FScopedDynamicRHI Active(Owner);
-			FRHICommandListExecutor Executor(Owner);
+			// An inline submit can retract the translation onto the waiting caller.
+			// Use the named submission thread so the failure originates on a worker.
+			FRHIThread Thread;
+			require(Thread.Start());
+			FRHICommandListExecutor Executor(Owner, Thread);
 			FScopedTranslateBudget Budget(-1);
 			Budget.Probe.OnPrimary = [=](size_t) {
 				if (!IsInWorkerThread()) std::_Exit(1);

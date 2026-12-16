@@ -3048,7 +3048,7 @@ namespace Durin
 		checkf(!ActiveRenderPass,
 			"BeginRenderPass cannot be nested while recording.");
 		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(Info, Name);
-		if (Storage->CanStartPrimary() && !Pass->HasExternalTargets())
+		if ((Storage->CanStartPrimary() || Storage->Work == ERecordedWork::Raster) && !Pass->HasExternalTargets())
 			Storage->Work = ERecordedWork::Raster;
 		else
 		{
@@ -3187,11 +3187,14 @@ namespace Durin
 		requiref(Valid, "Invalid RHI transition: {}", Valid.error());
 		// Only explicit inputs can be encoded without consulting the ordered owner.
 		const bool Independent = ActivePipeline == ERHIPipeline::Graphics && std::ranges::all_of(Infos, [](const auto& Info) {
-			constexpr auto Ordered = ERHIAccess::Tracked | ERHIAccess::Discard | ERHIAccess::Present;
-			return Info.ExpectedBefore != ERHIAccess::None && !Info.bDiscardContents
-				&& !EnumHasAnyFlags(Info.ExpectedBefore | Info.RequiredAfter, Ordered)
-				&& (Info.Buffer ? !EnumHasAnyFlags(Info.Buffer->GetUsage(), EBufferUsageFlags::CPUWriteDiscard)
-					: !Info.Texture->HasExternalBacking());
+			if (Info.ExpectedBefore == ERHIAccess::None
+				|| EnumHasAnyFlags(Info.ExpectedBefore | Info.RequiredAfter, ERHIAccess::Tracked | ERHIAccess::Present))
+				return false;
+			// Local image discard changes the old layout, not the backing. Discard
+			// without a known producer already encodes a conservative source scope.
+			if (Info.Texture) return !Info.Texture->HasExternalBacking();
+			return Info.ExpectedBefore != ERHIAccess::Discard && !Info.bDiscardContents
+				&& !EnumHasAnyFlags(Info.Buffer->GetUsage(), EBufferUsageFlags::CPUWriteDiscard);
 		});
 		if (Independent)
 		{

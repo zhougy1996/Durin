@@ -1381,7 +1381,7 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, OwnedRasterProloguesStayBehindExplicitDependencies)
+	TEST_F(FRDGTests, OwnedRasterProloguesStayWithTheirPassRegardlessOfDependencies)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -1420,7 +1420,7 @@ namespace Durin
 			if (bDependency) Builder.AddPassDependency(First, Second);
 			Builder.Execute(Executor.GetImmediateCommandList());
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			EXPECT_EQ(Backend.AtBegin, (std::vector<uint32>{bDependency ? 1u : 2u, 2u}));
+			EXPECT_EQ(Backend.AtBegin, (std::vector<uint32>{1u, 2u}));
 		}
 	}
 
