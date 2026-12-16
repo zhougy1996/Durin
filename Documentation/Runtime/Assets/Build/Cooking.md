@@ -2,7 +2,7 @@
 
 Summary: Define offline Cook inputs, dependency reuse, typed failures, and transactional output publication.
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-16
 
 ## Coordinator and input ownership
 
@@ -188,7 +188,11 @@ fingerprints together before reflected default construction. Missing or corrupt
 index data fails bootstrap before publication. The loader checks package bytes
 against the committed digest when loading from storage. External bulk retains
 its generation check at resource registration. Legacy v1 manifests use loose
-package headers. Cook reads and writes DAST v12.
+package headers. Cook emits DAST V16 packages. Cook capture skips generic Registry tags.
+Byte inputs with such tags or an older layout require re-encoding, even
+without redirects or relocation. Opaque plans require current tag-free main
+images. Reuse requires the current summary version and matching digests.
+Primary IDs, bundles and dependencies remain available at runtime.
 See [runtime bootstrap](../Packages/AssetPackages.md#runtime-bootstrap).
 
 The Win64 Release Game measurement below times catalog initialization after
@@ -361,6 +365,15 @@ content hashes and small declared values. It does not own an isolated object gra
 or retain whole-run package/bulk copies. Ordinary loading provides recursion,
 aliases, cycles, residency and file-backed lazy bulk. Existing residents in this
 process are valid; ordinary non-Cook load/mutation admission remains unchanged.
+
+Discovery decodes each input once and filters removed tags before inspection.
+A hard dependency disappears only if removed tags were its sole users. The
+surviving inspection supplies reflected reference routes and class identities.
+Output canonicalization reads a separate snapshot. It resolves references
+directly from tagged values, applies relocation and redirects to the same
+Linker tables, and writes once if either changes the package. Unchanged
+outputs keep their original bytes. The output store validates new bytes
+independently.
 
 Object overrides prepare derived state without saving authored files. The common
 publisher captures each retained package once. `FScopedOfflinePreparation` selects

@@ -3455,23 +3455,19 @@ TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPacka
 		SCOPED_TRACE(Name);
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate(std::string("/") + Name, Path));
-		const auto PackageBytes = [&] {
-			auto File = Scratch / Name;
-			const auto Main = std::filesystem::file_size(File.replace_extension(".dasset"));
-			File.replace_extension(".dbulk");
-			return Main + (std::filesystem::exists(File) ? std::filesystem::file_size(File) : 0);
-		};
-		const auto Before = PackageBytes();
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 		std::optional<UnifiedError::FError> Error;
 		auto* Package = LoadPackage(Path, nullptr, &Error);
 		ASSERT_TRUE(Package) << (Error ? Error->ToString() : Name);
 		ASSERT_EQ(Package->GetTopLevelAssets().size(), 1u);
 		auto* Asset = Package->GetTopLevelAssets().front();
+		// Registry tags change header size independently of source compression.
+		uint64 Before = 0;
 		FSharedByteBuffer Canonical;
 		FXxHash128 Identity;
 		if (auto* Texture = Cast<DTexture>(Asset))
 		{
+			Before = Texture->GetSource().GetBulkData().GetPayloadSize();
 			auto Source = Texture->GetSource().CopyTornOff();
 			Canonical = Source.GetMipData().GetData();
 			Identity = Source.GetIdentity();
@@ -3483,6 +3479,7 @@ TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPacka
 			auto* Mesh = Cast<DStaticMesh>(Asset);
 			ASSERT_NE(Mesh, nullptr);
 			auto& Source = const_cast<FStaticMeshSource&>(Mesh->GetSource());
+			Before = Source.GetGeometryBulk().GetPayloadSize();
 			const auto Original = Source.ReadCanonicalGeometry();
 			ASSERT_TRUE(Original);
 			Canonical = *Original;
@@ -3500,9 +3497,11 @@ TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPacka
 		ASSERT_TRUE(Package) << (Error ? Error->ToString() : Name);
 		Asset = Package->GetTopLevelAssets().front();
 		FSharedByteBuffer Reloaded;
+		uint64 After = 0;
 		if (auto* Texture = Cast<DTexture>(Asset))
 		{
 			EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
+			After = Texture->GetSource().GetBulkData().GetPayloadSize();
 			Reloaded = Texture->GetSource().GetMipData().GetData();
 		}
 		else
@@ -3511,12 +3510,13 @@ TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPacka
 			EXPECT_EQ(Source.GetIdentity(), Identity);
 			const auto Bytes = Source.ReadCanonicalGeometry();
 			ASSERT_TRUE(Bytes);
+			After = Source.GetGeometryBulk().GetPayloadSize();
 			Reloaded = *Bytes;
 		}
 		ASSERT_TRUE(std::ranges::equal(Canonical.GetBytes(), Reloaded.GetBytes()));
-		EXPECT_LE(PackageBytes(), Before);
+		EXPECT_LE(After, Before);
 		std::cout << "source_roundtrip " << Name << " canonical=" << Canonical.GetSize()
-			<< " before=" << Before << " after=" << PackageBytes() << std::endl;
+			<< " before=" << Before << " after=" << After << std::endl;
 		ASSERT_TRUE(UnloadPackage(Path));
 	}
 }

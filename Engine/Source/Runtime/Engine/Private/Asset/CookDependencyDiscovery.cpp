@@ -1,3 +1,5 @@
+#include "AssetPackageTaggedCodec.h"
+#include "DObject/PackageLinker.h"
 #include "HAL/PlatformFile.h"
 #include "Misc/PackageWriter.h"
 #include "PackageLoadTransaction.h"
@@ -86,10 +88,10 @@ namespace Durin::AssetPrivate
 	{
 		constexpr uint64 MaximumDiscoveryBytes = 1024ull * 1024 * 1024;
 		constexpr uint64 MaximumDiscoveryFileBytes = 256ull * 1024 * 1024;
-		auto DigestValue(FByteView Bytes) -> FByteBuffer
+		auto DigestValue(FXxHash128 Digest) -> FByteBuffer
 		{
 			FBinaryWriter Writer;
-			Writer.WriteHash128(FXxHash128::HashBuffer(Bytes));
+			Writer.WriteHash128(Digest);
 			return Writer.TakeBytes();
 		}
 	}
@@ -220,7 +222,7 @@ namespace Durin::AssetPrivate
 			if (auto Result = EncodeCookBuildDependencies(Identity, Encoded); !Result)
 				return Fail(FCookInputFailure{.Error = Result.Error == ECookDependencyCodecError::Duplicate ? ECookInputError::DuplicateDeclaration : ECookInputError::ValueDeclaration,
 					.Package = Path, .Kind = Result.Kind, .Name = Result.LogicalName, .Actual = Result.Actual, .Maximum = Result.Maximum});
-			SchemaNode.Inputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "native-schema/" + Name, DigestValue(Encoded)});
+			SchemaNode.Inputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "native-schema/" + Name, DigestValue(FXxHash128::HashBuffer(Encoded))});
 		}
 		// A class hook may register a lazily constructed class after this run's
 		// initial catalog snapshot. Refresh only when its immutable schema is absent.
@@ -414,43 +416,48 @@ namespace Durin::AssetPrivate
 		Input.Projection.VirtualPackagePath = Path.ToString();
 		Input.Projection.SourceFingerprint = FXxHash128::HashBuffer(PackageBytes);
 		Input.Projection.BulkFingerprint = FXxHash128::HashBuffer(BulkBytes);
-		Input.PackageIdentity = DigestValue(PackageBytes);
-		Input.BulkIdentity = DigestValue(BulkBytes);
-		const FAssetPackageCodec* Codec = nullptr;
-		if (auto Result = ResolveAssetPackageReader(PackageBytes, Codec); !Result) return Fail(Result);
-		FAssetPackageReadContext Context{.PackageBytes = PackageBytes, .PackagePath = Path,
-			.PhysicalBulkBytes = BulkBytes.size(), .bResourceBackedBulk = true};
-		if (auto Result = Codec->Inspect(Context, Input.Inspection); !Result) return Fail(Result);
-		// Apply the same removed-field rule as ordinary authored loading. This is
-		// schema-based, never a list of historical asset or property names.
-		std::set<std::tuple<uint64, std::string, std::string>> RemovedFields;
-		for (auto& Object : Input.Inspection.Objects)
+		Input.PackageIdentity = DigestValue(Input.Projection.SourceFingerprint);
+		Input.BulkIdentity = DigestValue(Input.Projection.BulkFingerprint);
+		ObjectPackage::FLinkerTables Linker;
+		if (auto Result = TaggedPackage::ReadLinker({.PackageBytes = PackageBytes, .PackagePath = Path,
+			.PhysicalBulkBytes = BulkBytes.size(), .bResourceBackedBulk = true}, Linker); !Result) return Fail(Result);
+
+		// Drop removed tags before projecting field payloads. Keep header-only dependencies
+		// and imports still used by a surviving tag, including nested container values.
+		std::unordered_set<FPackagePath> RemovedTargets;
+		auto VisitImports = [&](auto&& Self, const ObjectPackage::FSerializedValue& Value, bool bRemoved) -> void {
+			if (Value.Reference.IsImport())
+			{
+				const auto& Target = Linker.Imports[Value.Reference.GetTableIndex()].ObjectPath.GetPackagePath();
+				if (bRemoved) RemovedTargets.insert(Target);
+				else RemovedTargets.erase(Target);
+			}
+			for (const auto& Tag : Value.Properties) Self(Self, Tag.Value, bRemoved);
+			for (const auto& Element : Value.Elements) Self(Self, Element, bRemoved);
+		};
+		for (auto& Export : Linker.Exports)
 		{
-			const auto* ObjectClass = FindClassByQualifiedName(FName(Object.ClassName));
-			std::erase_if(Object.Fields, [&](const auto& Field) {
-				auto* Owner = FindClassByQualifiedName(FName(Field.DeclaringClass));
+			const auto* ObjectClass = FindClassByQualifiedName(FName(Export.ClassName));
+			std::erase_if(Export.Properties, [&](const auto& Tag) {
+				auto* Owner = FindClassByQualifiedName(FName(Tag.DeclaringType));
 				if (!ObjectClass || !Owner || !ObjectClass->IsChildOf(Owner)
-					|| LinkerSchema::ResolvePropertyForLoad(Owner, Field.Name, Field.Kind, Field.TypeSignature).Route != LinkerSchema::EPropertyLoadRoute::Removed) return false;
-				RemovedFields.emplace(Object.Id, Field.DeclaringClass, Field.Name);
+					|| LinkerSchema::ResolvePropertyForLoad(Owner, Tag.FieldName, LinkerSchema::TypeKind(Tag.Type),
+						LinkerSchema::TypeSignature(Tag.Type)).Route != LinkerSchema::EPropertyLoadRoute::Removed) return false;
+				VisitImports(VisitImports, Tag.Value, true);
 				return true;
 			});
 		}
-		if (auto Result = ExtractAssetReferences(Path, Input.Inspection, Input.References, true); !Result) return Fail(Result);
-		if (!RemovedFields.empty())
+		if (!RemovedTargets.empty())
 		{
-			std::vector<FAssetReferenceEdge> StoredReferences;
-			if (auto Result = Codec->ExtractReferences(Context, StoredReferences); !Result) return Fail(Result);
-			std::unordered_set<FPackagePath> RemovedTargets, RetainedTargets;
-			for (const auto& Reference : StoredReferences)
-				if (Reference.Kind == EAssetReferenceKind::HardObject)
-					(RemovedFields.contains({Reference.SourceObjectId, Reference.DeclaringType, Reference.FieldName})
-						? RemovedTargets : RetainedTargets).insert(Reference.TargetPath.GetPackagePath());
-			// Keep header-only dependencies and targets referenced by a surviving
-			// field. Only removed-only edges disappear.
-			std::erase_if(Input.Inspection.Header.Dependencies, [&](const auto& Dependency) {
-				return RemovedTargets.contains(Dependency) && !RetainedTargets.contains(Dependency);
+			for (const auto& Export : Linker.Exports)
+				for (const auto& Tag : Export.Properties) VisitImports(VisitImports, Tag.Value, false);
+			std::erase_if(Linker.Metadata.HardPackageDependencies, [&](const auto& Dependency) {
+				return RemovedTargets.contains(Dependency);
 			});
 		}
+		if (auto Result = TaggedPackage::Inspect(std::move(Linker), Input.Projection.SourceFingerprint,
+			Input.Inspection); !Result) return Fail(Result);
+		if (auto Result = ExtractAssetReferences(Path, Input.Inspection, Input.References, true); !Result) return Fail(Result);
 		// Schema discovery needs class identities, not retained serialized field payloads.
 		for (auto& Object : Input.Inspection.Objects)
 		{
@@ -458,10 +465,10 @@ namespace Durin::AssetPrivate
 		}
 		const auto& Header = Input.Inspection.Header;
 		if (Header.BulkSegmentExtent != BulkBytes.size()
-			|| (!BulkBytes.empty() && Header.BulkSegmentDigest != FXxHash128::HashBuffer(BulkBytes)))
+			|| (!BulkBytes.empty() && Header.BulkSegmentDigest != Input.Projection.BulkFingerprint))
 			return Fail(FCookInputFailure{.Error = ECookInputError::BulkIdentity, .Package = Path,
 				.Actual = BulkBytes.size(), .Expected = Header.BulkSegmentExtent,
-				.ExpectedDigest = Header.BulkSegmentDigest, .ActualDigest = FXxHash128::HashBuffer(BulkBytes)});
+				.ExpectedDigest = Header.BulkSegmentDigest, .ActualDigest = Input.Projection.BulkFingerprint});
 		Inputs.emplace(Path, std::move(Input));
 		return CaptureProjection(Path, Inputs.at(Path));
 	}
@@ -831,7 +838,7 @@ namespace Durin::AssetPrivate
 							{
 								if (!Declaration.Value.empty() || Declaration.FilePath.empty()) return Fail(Reject(ECookInputError::ExternalDeclaration));
 								if (auto Result = ReadFile(Declaration.FilePath, Value); !Result) return Result;
-								Node.Inputs.push_back({Declaration.Kind, Declaration.LogicalName, DigestValue(Value)});
+								Node.Inputs.push_back({Declaration.Kind, Declaration.LogicalName, DigestValue(FXxHash128::HashBuffer(Value))});
 								Input.DeclaredFiles.emplace(Declaration.LogicalName, Declaration.FilePath);
 								continue;
 							}

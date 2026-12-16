@@ -46,7 +46,7 @@ namespace
 		Value.AddToCook(Context, std::string_view{}, Error);
 	};
 
-	auto MakePackageBytes() -> Durin::FByteBuffer
+	auto MakePackageBytes(std::string_view OutputPath = {}) -> Durin::FByteBuffer
 	{
 		static const bool bInitialized = [] {
 			Testing::InitializeAssetSystemForTests();
@@ -57,15 +57,19 @@ namespace
 			const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory()
 											   / "CookPackageFixtureMount";
 			std::filesystem::create_directories(Root);
-			Testing::RegisterMountPointForTests(
-				"/TestCook/", Root.generic_string() + "/"
-			);
+			Testing::RegisterMountPointForTests("/TestCook/", Root.generic_string() + "/");
+			const auto GameRoot = Testing::GetTestWorkDirectory() / "CookGameFixtureMount";
+			std::filesystem::create_directories(GameRoot);
+			Testing::RegisterMountPointForTests("/Game/", GameRoot.generic_string() + "/");
 			return true;
 		}();
 		(void)bMounted;
 		static uint64 NextPackage = 1;
 		FPackagePath Path;
-		EXPECT_TRUE(FPackagePath::TryCreate(std::format("/TestCook/Fixture{}", NextPackage++), Path));
+		if (OutputPath.empty())
+			EXPECT_TRUE(FPackagePath::TryCreate(std::format("/TestCook/Fixture{}", NextPackage++), Path));
+		else
+			EXPECT_TRUE(FPackagePath::TryCreate(OutputPath, Path));
 		DPackage* Package = CreatePackage(Path);
 		EXPECT_NE(Package, nullptr);
 		DObject* Asset = NewObject<DObject>(Package, "Root");
@@ -567,10 +571,9 @@ TEST(FCookedCatalogTests, ManifestHeadersAllowAbsentPrimaryIdentityAndPublishAto
 		FTopLevelAssetPath Path; ASSERT_TRUE(FTopLevelAssetPath::TryCreate(std::format("/TestCook/{}.{}", Name, Name), Path));
 		(bSecondary ? Secondary : Modern) = Path.GetPackagePath();
 		ObjectPackage::FLinkerTables Linker;
-		Linker.FormatVersion = ObjectPackage::DastV12FormatVersion;
-		Linker.Summary.PackagePath = Path.GetPackagePath();
+		Linker.Metadata.PackagePath = Path.GetPackagePath();
 		ObjectPackage::FPackageIndex Export; ASSERT_TRUE(ObjectPackage::FPackageIndex::TryExport(0, Export));
-		Linker.Summary.TopLevelAssets.push_back({Export, Path, "Durin::DObject", {}, bSecondary ? FPrimaryAssetId{} : Primary});
+		Linker.Metadata.TopLevelAssets.push_back({Export, Path, "Durin::DObject", {}, bSecondary ? FPrimaryAssetId{} : Primary});
 		Linker.Exports.push_back({.ObjectName = Name, .ClassName = "Durin::DObject"});
 		FByteBuffer Bytes, Bulk; ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Bytes, Bulk));
 		const auto Relative = std::format("TestCook/{}.dasset", Name);
@@ -686,7 +689,7 @@ TEST(FCookSavePlanTests, CapturesWithoutAnOutputRootAndIsDeterministic)
 	std::string Error;
 	FCookContext First(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	FCookContext Second(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	const Durin::FByteBuffer PackageBytes = MakePackageBytes();
+	const Durin::FByteBuffer PackageBytes = MakePackageBytes("/Game/Detached");
 	ASSERT_TRUE(First.AddRawPackage("/Game/Detached", PackageBytes, {std::byte{1}, std::byte{2}, std::byte{3}})) << Error;
 	ASSERT_TRUE(Second.AddRawPackage("/Game/Detached", PackageBytes, {std::byte{1}, std::byte{2}, std::byte{3}})) << Error;
 	std::vector<FCookSavePlan> FirstPlans, SecondPlans;
@@ -716,7 +719,7 @@ TEST(FCookSavePlanTests, TransfersBuffersAndConsumesPendingPackages)
 {
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	std::string Error;
-	ASSERT_TRUE(Context.AddRawPackage("/Game/Transfer", MakePackageBytes(),
+	ASSERT_TRUE(Context.AddRawPackage("/Game/Transfer", MakePackageBytes("/Game/Transfer"),
 		FByteBuffer(1024, std::byte{7}))) << Error;
 	const auto* PackageData = Context.GetSavePlans()[0].PackageBytes.data();
 	const auto* BulkData = Context.GetSavePlans()[0].BulkBytes.data();
@@ -783,7 +786,7 @@ TEST(FCookSavePlanTests, RawAdmissionRetainsTypedRejectionWithoutPublishing)
 TEST(FCookSavePlanTests, PublicationRetainsFinalizationAndStoreCauses)
 {
 	FCookContext Invalid(ECookTargetPlatform::Invalid, ECookTargetProfile::Game);
-	ASSERT_TRUE(Invalid.AddRawPackage("/Game/Good", MakePackageBytes(), {std::byte{7}}));
+	ASSERT_TRUE(Invalid.AddRawPackage("/Game/Good", MakePackageBytes("/Game/Good"), {std::byte{7}}));
 	const auto Finalization = PublishCookContext(Invalid, "relative-output");
 	EXPECT_FALSE(Finalization);
 	EXPECT_EQ(Finalization.Error, ECookContextPublishError::Finalization);
@@ -805,7 +808,7 @@ TEST(FCookSavePlanTests, PublicationRetainsFinalizationAndStoreCauses)
 TEST(FCookSavePlanTests, InvalidTargetConsumesPlansAndRetainsTarget)
 {
 	FCookContext Context(ECookTargetPlatform::Invalid, ECookTargetProfile::Game);
-	ASSERT_TRUE(Context.AddRawPackage("/Game/Good", MakePackageBytes(), {std::byte{7}}));
+	ASSERT_TRUE(Context.AddRawPackage("/Game/Good", MakePackageBytes("/Game/Good"), {std::byte{7}}));
 	std::vector<FCookSavePlan> Plans(1);
 	const auto Result = Context.TakeSavePlans(Plans);
 	EXPECT_FALSE(Result);
@@ -820,7 +823,7 @@ TEST(FCookSavePlanTests, FailedFinalizationReturnsNoPartialPlans)
 {
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	std::string Error;
-	ASSERT_TRUE(Context.AddRawPackage("/Game/Good", MakePackageBytes(), {std::byte{7}}));
+	ASSERT_TRUE(Context.AddRawPackage("/Game/Good", MakePackageBytes("/Game/Good"), {std::byte{7}}));
 	ASSERT_TRUE(Context.AddPackage("/Game/Corrupt", {std::byte{0}}));
 	std::vector<FCookSavePlan> Plans(1);
 	const auto Result = Context.TakeSavePlans(Plans);
@@ -918,7 +921,7 @@ TEST(FCookOutputStoreTests, RestoresEveryPriorFileAfterMidCommitFailure)
 	std::string Error;
 	auto Capture = [&](std::initializer_list<std::byte> Segment) {
 		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-		EXPECT_TRUE(Context.AddRawPackage("/Game/Transactional", MakePackageBytes(), Durin::FByteBuffer(Segment))) << Error;
+		EXPECT_TRUE(Context.AddRawPackage("/Game/Transactional", MakePackageBytes("/Game/Transactional"), Durin::FByteBuffer(Segment))) << Error;
 		std::vector<FCookSavePlan> Plans;
 		EXPECT_TRUE(Context.TakeSavePlans(Plans)) << Error;
 		Plans[0].Serializer = "opaque-test";
@@ -1050,7 +1053,7 @@ TEST(FCookOutputStoreTests, RepairsCorruptReusedOutputAndRejectsCompetingWriter)
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	std::string Error;
-	ASSERT_TRUE(Context.AddRawPackage("/Game/Repair", MakePackageBytes(), FByteBuffer(2 * 1024 * 1024 + 17, std::byte{4}))) << Error;
+	ASSERT_TRUE(Context.AddRawPackage("/Game/Repair", MakePackageBytes("/Game/Repair"), FByteBuffer(2 * 1024 * 1024 + 17, std::byte{4}))) << Error;
 	std::vector<FCookSavePlan> Plans;
 	ASSERT_TRUE(Context.TakeSavePlans(Plans)) << Error;
 	Plans[0].Serializer = "repair-test";
@@ -1127,7 +1130,7 @@ TEST(FCookOutputStoreTests, CleansOnlyPreviousManifestOwnedStaleFiles)
 	auto Capture = [](std::string Path, std::byte Value) {
 		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 		std::string Error;
-		EXPECT_TRUE(Context.AddRawPackage(std::move(Path), MakePackageBytes(), {Value})) << Error;
+		EXPECT_TRUE(Context.AddRawPackage(Path, MakePackageBytes(Path), {Value})) << Error;
 		std::vector<FCookSavePlan> Plans;
 		EXPECT_TRUE(Context.TakeSavePlans(Plans)) << Error;
 		Plans[0].Serializer = "stale-test";

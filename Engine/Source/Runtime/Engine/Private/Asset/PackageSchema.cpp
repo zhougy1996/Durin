@@ -1,7 +1,7 @@
 #include "Asset/PackageSchema.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
-#include "AssetPackageCodec.h"
+#include "AssetPackageTaggedCodec.h"
 #include "AssetPackageByteSource.h"
 
 #include "DObject/Class.h"
@@ -204,17 +204,8 @@ namespace Durin
 		FPackageSchemaReadStats& Stats = OutStats ? *OutStats : LocalStats;
 		AssetPrivate::FBorrowedFileAssetPackageByteSource FileSource(Handle);
 		AssetPrivate::FCountingAssetPackageByteSource Source(FileSource, Stats);
-		const AssetPrivate::FAssetPackageCodec* Codec = nullptr;
-		uint32 FormatVersion = 0;
-		bool bUnsupportedFormat = false;
 		OutInspection = {};
-		auto Result = AssetPrivate::ResolveAssetPackageReader(Source, Codec,
-			&FormatVersion, IsCancellationRequested, &bUnsupportedFormat);
-		if (bUnsupportedFormat) OutInspection.Status = EPackageSchemaStatus::Unsupported;
-		if (!Result) return Result;
-		Result = Codec->InspectSchema(Source, PackagePath, Catalog, OutInspection,
+		return AssetPrivate::TaggedPackage::InspectSchema(Source, PackagePath, Catalog, OutInspection,
 			&Stats, bIncludeNestedMigrationEvidence, IsCancellationRequested);
-		if (Result) OutInspection.FormatVersion = FormatVersion;
-		return Result;
 	}
 }

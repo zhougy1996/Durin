@@ -65,6 +65,7 @@ namespace Durin
 		ENGINE_API auto BeginDestroy() -> void override;
 
 #if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void override;
 		auto GetSource() const -> const FTextureSource& { return Source; }
 		// GameThread only. Adopts prepared source compatible with this texture family,
 		// binds ownership and invalidates authored builds, CPU data and GPU publication; does not read payloads.

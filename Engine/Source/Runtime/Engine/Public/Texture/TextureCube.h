@@ -27,6 +27,7 @@ namespace Durin
 	public:
 		using DTexture::CachePlatformData;
 #if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void override;
 		ENGINE_API auto CachePlatformData(const FTextureCubeBuildRequest& Request,
 			const FTextureBuildApplicationContext& Context = {}) -> std::expected<void, FTextureBuildOperationError>;
 #endif

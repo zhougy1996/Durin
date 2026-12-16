@@ -57,7 +57,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Authored sources, derived data, cooking, bulk payloads, or runtime data domains | [Asset data lifecycle](Runtime/Assets/Packages/AssetDataLifecycle.md) |
 | Build definitions, captured input identity, typed recipe adapters, or shared DDC execution | [Derived data build protocol](Runtime/Assets/Build/DerivedDataBuild.md) |
 | Persistent DDC manifests, value attachments, identity versions, selective queries, codec budgets, diagnostics, or offline cache maintenance | [Derived data cache storage](Runtime/Assets/Build/DerivedDataCacheStorage.md) |
-| Field-level BulkData, package-resource ranges, DAST Bulk Directory, or raw `.dbulk` | [Package bulk data](Runtime/ObjectSystem/BulkData.md) |
+| Field-level BulkData, package-resource ranges, DAST BulkData descriptors, or raw `.dbulk` | [Package bulk data](Runtime/ObjectSystem/BulkData.md) |
 | Engine release, Archive/custom versions, or package compatibility policy | [Versioning](Runtime/ObjectSystem/Versioning.md) |
 | Async asset compilation domains, aggregate progress, selected finish/cancel, or provider registration | [Asset compilation](Runtime/Assets/Build/AssetCompilation.md) |
 | Sky Light sources, procedural capture, Studio migration, or GPU environment filtering | [Sky lighting](Runtime/Rendering/Features/SkyLighting.md) |

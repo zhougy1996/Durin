@@ -599,9 +599,9 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 		for (auto& Property : Export.Properties)
 			if (Property.FieldName == "ExpressionCollection")
 			{
-				const auto Field = std::ranges::find(Property.Value.FieldNames, "Expressions");
-				ASSERT_NE(Field, Property.Value.FieldNames.end());
-				Property.Value.Elements[Field - Property.Value.FieldNames.begin()].Elements.clear();
+				const auto Field = std::ranges::find(Property.Value.Properties, "Expressions", &ObjectPackage::FPropertyTag::FieldName);
+				ASSERT_NE(Field, Property.Value.Properties.end());
+				Field->Value.Elements.clear();
 				bRemovedExpressions = true;
 			}
 	ASSERT_TRUE(bRemovedExpressions);
@@ -794,18 +794,12 @@ TEST(FMaterialPackageTests, StandaloneMakeRequiresOutputVersionBeforeBindingItsF
 	ASSERT_EQ(std::erase_if(Tables.CustomVersions, [](const auto& V) { return V.Guid == FMaterialOutputVersion::Guid; }), 1u);
 	// Give Roughness a wire type that cannot bind to an expression connection.
 	const auto ClassName = Make->GetClass()->GetQualifiedName().ToString();
-	auto Schema = std::ranges::find(Tables.Schemas, ClassName, &ObjectPackage::FSerializedSchema::QualifiedName);
-	ASSERT_NE(Schema, Tables.Schemas.end());
-	auto Field = std::ranges::find(Schema->Fields, "Roughness", &ObjectPackage::FSerializedField::Name);
-	ASSERT_NE(Field, Schema->Fields.end());
-	Field->Type = {.Kind = ObjectPackage::EValueKind::Bool};
 	auto Export = std::ranges::find(Tables.Exports, ClassName, &ObjectPackage::FPackageExport::ClassName);
 	ASSERT_NE(Export, Tables.Exports.end());
 	auto Tag = std::ranges::find(Export->Properties, "Roughness", &ObjectPackage::FPropertyTag::FieldName);
 	ASSERT_NE(Tag, Export->Properties.end());
-	Tag->Type = Field->Type;
+	Tag->Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool);
 	Tag->Value = {};
-	Tag->Payload.clear();
 	FByteBuffer Bytes, Bulk;
 	ASSERT_TRUE(ObjectPackage::WritePackage(Tables, Bytes, Bulk));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));

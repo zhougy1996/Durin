@@ -1,10 +1,10 @@
 # Package Bulk Data
 
-Summary: Define reflected BulkData values, canonical DAST v12 placement, package-resource range access, and raw package segments.
+Summary: Define reflected BulkData values, canonical DAST placement, package-resource range access, and raw package segments.
 
 Modules: Engine, CoreDObject, AssetRegistry
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-16
 
 BulkData is a reflected field contract. The field owns bounded logical storage
 facts and optional memory; the package owns physical placement and integrity;
@@ -15,7 +15,7 @@ policy.
 For texture source data, the bulk content digest and logical size describe the
 stored bytes (possibly Zstd-compressed), while `FTextureSource`'s canonical hash
 and decoded size describe exact pixels. BulkData remains opaque; source codecs
-do not add a package compression layer or change DAST v12. See
+do not add a package compression layer or change DAST. See
 [texture source storage](../Assets/Packages/AssetDataLifecycle.md#texture-source-storage-compression).
 
 ## Runtime Field State
@@ -96,7 +96,7 @@ as little-endian `HashLow` then `HashHigh`. Empty bytes use the ordinary empty
 span digest; there is no sentinel. Content equality uses content ID plus size
 without loading. Instance identity is registration identity only and does not
 enter equality or build keys. Updating an existing value retains its instance
-GUID while replacing content identity. DAST v12 does not persist that registration
+GUID while replacing content identity. DAST does not persist that registration
 GUID: its runtime adapter reconstructs it from the stored content hash on load.
 Thus in-memory storage recompression retains the instance GUID, but a subsequent
 load may have a different registration GUID without changing source identity.
@@ -132,10 +132,10 @@ target, asset path, or physical path.
 
 Only the loose backend stores the mounted `.dasset` path and derives the stable
 `.dbulk` sibling. At package admission it validates the complete external
-segment against the v12 Registry extent and XXH3-128 digest, every external
+segment against the summary extent and XXH3-128 digest, every external
 field digest, and zero alignment padding in one sequential pass using 64 KiB
 scratch and the 1 GiB package limit. It then exposes immutable ranges from the
-already validated Bulk Directory. Backup recovery uses a bounded-memory atomic
+validated value descriptors. Backup recovery uses a bounded-memory atomic
 file copy. Metadata-only Registry inspection reads no segment bytes and does
 not create a live resource.
 
@@ -153,7 +153,7 @@ shutdown; completed buffers retain their bytes independently of retirement.
 This entry point supports detached input capture but is not yet wired into the
 Cook package loader, whose current loose resources still read live files.
 
-The package read context now carries an explicit bulk resource through the v12
+The package read context now carries an explicit bulk resource through the
 codec, linker, and authored load archive. External field decoding uses that
 retained handle, never a fresh global resource lookup. Ordinary loose loading
 passes the handle returned by registration; a caller loading captured metadata
@@ -235,57 +235,40 @@ success does not imply reload admission or graph/runtime readiness. The retained
 budget counts main and bulk bytes only; parser scratch, decoded object values,
 reference plans, and runtime products require separate coordinator accounting.
 
-## DAST v12 Authored Placement
+## DAST Authored Placement
 
 CoreDObject receives BulkData as detached linker values. Each value includes
 logical bytes, element size, power-of-two alignment, and explicit Inline or
-External placement. The v12 writer owns placement; it never writes offsets,
+External placement. The writer owns placement; it never writes offsets,
 handles, residency, or resource state back into the live field.
 
-The package contains two physical payload domains:
+The Values section stores each BulkData descriptor directly after its value tag.
+In order, it carries storage (u8), size (u64), element size (u32), alignment
+(u32) and an XXH3-128 digest. Inline bytes immediately follow the descriptor.
+External values instead carry a u64 offset into the headerless raw `.dbulk`
+sibling. The same layout applies to authored and cooked packages.
 
-- Inline Bulk is the ninth `.dasset` section and holds canonical aligned inline
-  payload ranges.
-- External bulk is one headerless raw `.dbulk` sibling containing aligned
-  payload ranges and zero padding only.
+External ranges follow actual value serialization order. Offsets are relative
+to the start of the external segment and include only required zero alignment
+padding. The ranges must consume the entire segment. A package without external
+bytes has no sibling and uses zero extent and a zero segment digest in the summary.
 
-Bulk Directory version 1 has one canonical record for every BulkData value and
-binds its export/property identity, storage kind, offset, extent, element size,
-alignment, and XXH3-128 content digest. Records use frozen linker order. Inline
-and external offsets are relative to their respective segment starts. Empty
-values have zero extent; a package with no external bytes has no `.dbulk`
-sibling and Registry declares zero extent and a zero whole-segment digest.
-
-Validation requires each record to resolve to one `BulkData` property tag and
-requires its tag placement facts and byte content to match. Ranges are ordered,
-nonoverlapping, correctly aligned, digest-verified, and separated only by zero
-padding. Every byte in Inline Bulk and the external segment is consumed by one
-range or required alignment padding; leading/trailing undeclared bytes and a
-missing or extra stable companion are invalid. The raw companion has no DURF
-envelope, nested metadata header, generation id, target, schema, or trailer.
-
-The Registry section binds the external segment by exact extent and whole-file
-XXH3-128. Header validation checks declared extent against physical extent;
-complete package validation checks the whole digest and every directory range
-before linker publication or object construction.
-
-Runtime loose loading uses the resource-backed v12 reader. External linker
-values carry only directory offset, extent, alignment, element size, and
-content digest; they do not own payload bytes. Canonical main-package
-validation reconstructs `.dasset` from those descriptors without emitting a
-canonical `.dbulk` buffer. Full closure validation and mutation tools retain
-the owning-byte reader when byte-for-byte external reconstruction is required.
+The full reader verifies payload hashes, external padding and the summary
+segment digest. The metadata reader verifies inline data and external ranges
+without reading external bytes. It retains each external offset, size, element
+size, alignment and content digest for resource-backed loading. Writing requires
+available payloads. Runtime admission verifies the external bytes before access.
 
 ## Cooked Projection
 
 A cooked Archive dispatches `DObject::SerializeCooked`, supplies exact
 platform/profile facts, filters editor-only state, and captures runtime
-`FBulkData` into the same v12 linker value and placement contract. Detached live
+`FBulkData` into the same linker value and placement contract. Detached live
 fields remain detached while capture copies immutable bytes. The writer assigns
 physical offsets only inside detached output.
 
 `FCookContext::AddPackage(VirtualPath, Package)` carries canonical identity and
-exact v12 main/bulk bytes through reachability, pruning, output planning, and
+exact main/bulk bytes through reachability, pruning, output planning, and
 CMNF publication. Cooked load validates the closure first, then attaches
 external fields to the package resource. Metadata load issues no range request;
 first access requests exactly the declared range. There is no Cook-only package
@@ -298,7 +281,7 @@ replacement resource. The in-place family Archive contract does not change
 BulkData's atomic load, residency or publication guarantees.
 
 Opaque non-package Cook segments remain a separate explicit plan kind. They
-are validated by their own extent/digest and are never passed to the v12 package
+are validated by their own extent/digest and are never passed to the package
 reader or misidentified as a `.dbulk` closure.
 
 ## Publication And Companion Ownership
@@ -312,8 +295,8 @@ only after the new main package is committed. Cook publication and rollback
 follow [Asset Cooking and Publication](../Assets/Build/Cooking.md).
 
 Move, duplicate, inventory, orphan detection, source-control closure,
-and canonical resave derive companion ownership from validated v12 Registry and
-Bulk Directory facts. A suffix scan is never authority. Atomic writes use unique `.tmp` siblings.
+and canonical resave derive companion ownership from validated summary and
+BulkData descriptors. A suffix scan is never authority. Atomic writes use unique `.tmp` siblings.
 Package transactions use unique
 `.stage.tmp` and `.backup.tmp` siblings for new bytes and rollback state respectively.
 They are not authored companions. Success removes owned transaction files;

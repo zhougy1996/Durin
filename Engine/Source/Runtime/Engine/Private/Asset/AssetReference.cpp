@@ -1,10 +1,10 @@
-#include "AssetMutationReferenceInternal.h"
+#include "Asset/PackageEditing.h"
+#include "Asset/References.h"
+#include "AssetRegistry/Catalog.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
-#include "AssetPackageCodec.h"
 #include "AssetPackageArchive.h"
 #include "DObject/PackageValueCodec.h"
-#include "Asset/PackageVersionPolicy.h"
 
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -22,15 +22,6 @@ namespace Durin
 		{
 			return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)});
 		}
-
-		struct FPackageFile
-		{
-			uint32 FormatVersion = 0;
-			std::vector<FAssetData> TopLevelAssets;
-			std::vector<FPackagePath> Dependencies;
-			std::vector<FPackagePath> SoftDependencies;
-			std::vector<FPackagePath> BuildDependencies;
-		};
 
 		auto GatherObjects(
 			DObject* Object,
@@ -362,7 +353,7 @@ namespace Durin
 					0,
 					Reader,
 					{},
-					ObjectPackage::DastV12FormatVersion);
+					ObjectPackage::DastFormatVersion);
 				if (!KeyResult)
 				{
 					KeyResult.error().PushContext("operation", std::format("SoftReferenceMapKey[{}]", Index));
@@ -565,7 +556,9 @@ namespace Durin
 		}
 	}
 
-	auto CollectLoadedPackageSoftReferences(
+	}
+
+	auto CollectLoadedAssetPackageSoftReferences(
 		DPackage* Package,
 		const FPackagePath& TargetPath,
 		std::vector<FSoftObjectPtr*>& OutValues) -> std::expected<void, Durin::UnifiedError::FError>
@@ -595,320 +588,6 @@ namespace Durin
 			if (!Result) return Result;
 		}
 		return {};
-	}
-
-	auto FindFixupDestination(
-		const FPackagePath& Source,
-		std::span<const FAssetPackageReferenceMapping> Mappings) -> const FPackagePath*
-	{
-		const auto It = std::ranges::find(Mappings, Source,
-			&FAssetPackageReferenceMapping::SourcePath);
-		return It == Mappings.end() ? nullptr : &It->DestinationPath;
-	}
-
-	auto RewriteSerializedReferenceValue(
-		FProperty* Property,
-		Durin::PackagePrivate::FByteReader& Reader,
-		Durin::PackagePrivate::FByteWriter& Writer,
-		std::span<const FAssetPackageReferenceMapping> Mappings,
-		uint64& RewriteCount,
-		uint32 ContainerDepth) -> std::expected<void, Durin::UnifiedError::FError>;
-
-	auto RewriteSerializedReferenceProperty(
-		FProperty* Property,
-		FByteView Payload,
-		std::span<const FAssetPackageReferenceMapping> Mappings,
-		FByteBuffer& OutPayload,
-		uint64& RewriteCount,
-		uint32 ContainerDepth = 0) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		Durin::PackagePrivate::FByteReader Reader{Payload};
-		Durin::PackagePrivate::FByteWriter Writer;
-		for (uint32 ArrayIndex = 0; ArrayIndex < Property->GetArrayDim(); ++ArrayIndex)
-		{
-			auto Result = RewriteSerializedReferenceValue(
-				Property, Reader, Writer, Mappings, RewriteCount,
-				ContainerDepth + (Property->GetArrayDim() > 1 ? 1 : 0));
-			if (!Result) return Result;
-		}
-		if (Reader.Offset != Payload.size())
-			return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceFixupTrailingBytes: field payload has trailing bytes.");
-		OutPayload = std::move(Writer.Bytes);
-		return {};
-	}
-
-	auto RewriteSerializedReferenceValue(
-		FProperty* Property,
-		Durin::PackagePrivate::FByteReader& Reader,
-		Durin::PackagePrivate::FByteWriter& Writer,
-		std::span<const FAssetPackageReferenceMapping> Mappings,
-		uint64& RewriteCount,
-		uint32 ContainerDepth) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		if (!Property || ContainerDepth > MaximumReferenceContainerDepth)
-			return Error(Durin::AssetLoadErrors::TypeMismatch, "AssetReferenceFixupSchemaMismatch: serialized container metadata is invalid.");
-		switch (Property->GetKind())
-		{
-		case DurinCodeGen::EPropertyGenFlags::Object:
-		{
-			uint8 Kind = 0;
-			if (!Reader.Read(Kind))
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceFixupTruncated: missing object reference tag.");
-			Writer.Write(Kind);
-			if (Kind == 0) return {};
-			if (Kind == 1)
-			{
-				uint64 ObjectId = 0;
-				if (!Reader.Read(ObjectId) || ObjectId == 0)
-					return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "AssetReferenceFixupInternalObject: invalid object id.");
-				Writer.Write(ObjectId);
-				return {};
-			}
-			if (Kind != 2)
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceFixupTag: unknown object reference tag.");
-			std::string PathString;
-			FPackagePath Path;
-			if (!Reader.ReadString(PathString, Durin::PackagePrivate::MaximumPackageStringBytes)
-				|| !FPackagePath::TryCreate(PathString, Path))
-				return Error(Durin::AssetLoadErrors::InvalidPath, "AssetReferenceFixupPath: invalid external object path.");
-			if (const FPackagePath* Destination = FindFixupDestination(Path, Mappings))
-			{
-				Writer.WriteString(Destination->GetView());
-				++RewriteCount;
-			}
-			else Writer.WriteString(PathString);
-			return {};
-		}
-		case DurinCodeGen::EPropertyGenFlags::SoftObject:
-		{
-			uint8 Kind = 0;
-			if (!Reader.Read(Kind))
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceFixupTruncated: missing soft reference tag.");
-			Writer.Write(Kind);
-			if (Kind == 0) return {};
-			if (Kind != 1)
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceFixupTag: unknown soft reference tag.");
-			std::string PathString;
-			FSoftObjectPath Path;
-			std::string PathError;
-			if (!Reader.ReadString(PathString, Durin::PackagePrivate::MaximumPackageStringBytes)
-				|| PathString.empty())
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceFixupPath: soft path is truncated or overlong.");
-			if (const auto PathValidation = FSoftObjectPath::TryCreateWithDiagnostic(PathString, Path); !PathValidation)
-			{
-				PathError = Durin::ToString(PathValidation.error());
-				return Error(AssetLoadErrors::InvalidPath, std::move(PathError));
-			}
-			if (const FPackagePath* Destination = FindFixupDestination(
-				Path.GetPackagePath(), Mappings))
-			{
-				Writer.WriteString(Destination->GetView());
-				++RewriteCount;
-			}
-			else Writer.WriteString(PathString);
-			return {};
-		}
-		case DurinCodeGen::EPropertyGenFlags::Array:
-		{
-			auto* Array = static_cast<FArrayProperty*>(Property);
-			uint64 Count = 0;
-			if (!Array->GetInner() || !Reader.Read(Count) || Count > 10000000)
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceFixupArrayPayload: invalid count.");
-			Writer.Write(Count);
-			for (uint64 Index = 0; Index < Count; ++Index)
-			{
-				auto Result = RewriteSerializedReferenceValue(
-					Array->GetInner(), Reader, Writer, Mappings,
-					RewriteCount, ContainerDepth + 1);
-				if (!Result) return Result;
-			}
-			return {};
-		}
-		case DurinCodeGen::EPropertyGenFlags::Map:
-		{
-			auto* Map = static_cast<FMapProperty*>(Property);
-			uint64 Count = 0;
-			if (!Map->GetKeyProp() || !Map->GetValueProp()
-				|| !Reader.Read(Count) || Count > 10000000
-				|| ContainsAssetReferenceProperty(Map->GetKeyProp()))
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceFixupMapPayload: invalid map schema or count.");
-			Writer.Write(Count);
-			for (uint64 Index = 0; Index < Count; ++Index)
-			{
-				const size_t KeyOffset = Reader.Offset;
-				FReflectedValueStorage KeyStorage;
-				if (const auto Result = KeyStorage.DefaultConstruct(Map->GetKeyProp(), 0); !Result)
-					return Error(Durin::AssetLoadErrors::UnsupportedProperty, ToString(Result.error()));
-				auto Result = DecodeReferenceByteToolValue(
-					Map->GetKeyProp(),
-					KeyStorage.GetContainer(),
-					0,
-					Reader,
-					{},
-					ObjectPackage::DastV12FormatVersion);
-				if (!Result) return Result;
-				Writer.WriteBytes(Reader.Bytes.subspan(KeyOffset, Reader.Offset - KeyOffset));
-				Result = RewriteSerializedReferenceValue(
-					Map->GetValueProp(), Reader, Writer, Mappings,
-					RewriteCount, ContainerDepth + 1);
-				if (!Result) return Result;
-			}
-			return {};
-		}
-		case DurinCodeGen::EPropertyGenFlags::Struct:
-		{
-			auto* StructProperty = static_cast<FStructProperty*>(Property);
-			DStruct* Struct = StructProperty->GetStruct();
-			std::string StructName;
-			uint64 FieldCount = 0;
-			if (!Struct || !Reader.ReadString(StructName, Durin::PackagePrivate::MaximumPackageStringBytes)
-				|| StructName != Struct->GetQualifiedName().ToString()
-				|| !Reader.Read(FieldCount) || FieldCount > 100000)
-				return Error(Durin::AssetLoadErrors::TypeMismatch, "AssetReferenceFixupStructPayload: incompatible header.");
-			Writer.WriteString(StructName);
-			Writer.Write(FieldCount);
-			for (uint64 Index = 0; Index < FieldCount; ++Index)
-			{
-				std::string DeclaringStruct;
-				std::string FieldName;
-				std::string Signature;
-				uint8 Kind = 0;
-				uint64 PayloadSize = 0;
-				FByteView FieldPayload;
-				if (!Reader.ReadString(DeclaringStruct, Durin::PackagePrivate::MaximumPackageStringBytes)
-					|| !Reader.ReadString(FieldName, Durin::PackagePrivate::MaximumPackageStringBytes)
-					|| !Reader.Read(Kind)
-					|| !Reader.ReadString(Signature, Durin::PackagePrivate::MaximumPackageStringBytes)
-					|| !Reader.Read(PayloadSize) || PayloadSize > Reader.Bytes.size()
-					|| !Reader.ReadSpan(static_cast<size_t>(PayloadSize), FieldPayload))
-					return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceFixupStructPayload: malformed field.");
-				Writer.WriteString(DeclaringStruct);
-				Writer.WriteString(FieldName);
-				Writer.Write(Kind);
-				Writer.WriteString(Signature);
-				FProperty* Field = DeclaringStruct == StructName
-					? Struct->FindPropertyBySerializedName(FName(FieldName), EPropertyScope::DeclaredOnly) : nullptr;
-				if (!Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient)
-					|| !ContainsAssetReferenceProperty(Field))
-				{
-					Writer.Write(PayloadSize);
-					Writer.WriteBytes(FieldPayload.data(), FieldPayload.size());
-					continue;
-				}
-				if (static_cast<uint8>(Field->GetKind()) != Kind
-					|| !Durin::PackagePrivate::IsSerializedTypeSignatureCompatible(Field, Signature))
-					return Error(Durin::AssetLoadErrors::TypeMismatch, "AssetReferenceFixupSchemaMismatch: struct field signature changed.");
-				FByteBuffer RewrittenPayload;
-				auto Result = RewriteSerializedReferenceProperty(
-					Field, FieldPayload, Mappings, RewrittenPayload,
-					RewriteCount, ContainerDepth);
-				if (!Result) return Result;
-				Writer.Write(uint64(RewrittenPayload.size()));
-				Writer.WriteBytes(RewrittenPayload.data(), RewrittenPayload.size());
-			}
-			return {};
-		}
-		default:
-			return Error(Durin::AssetLoadErrors::TypeMismatch, "AssetReferenceFixupSchemaMismatch: unsupported serialized reference container.");
-		}
-	}
-
-	auto RewritePackageReferences(
-		FByteView Bytes,
-		FByteView BulkBytes,
-		const FPackagePath& PackagePath,
-		std::span<const FAssetPackageReferenceMapping> Mappings,
-		uint64 ExpectedRewriteCount,
-		FByteBuffer& OutBytes) -> std::expected<void, UnifiedError::FError>
-	{
-		const AssetPrivate::FAssetPackageCodec* Codec = nullptr;
-		if (auto Result = AssetPrivate::ResolveAssetPackageReader(Bytes, Codec); !Result)
-			return Result;
-		if (!Codec->bCanMutate)
-			return Error(PackageReadErrors::UnsupportedVersion,
-				"Reference rewrite requires package mutation capability.");
-		AssetPrivate::FAssetPackageEncodedClosure Closure;
-		auto Result = Codec->RewriteReferences(
-			{.PackageBytes = Bytes, .BulkBytes = BulkBytes,
-				.PackagePath = PackagePath, .PhysicalPackageBytes = Bytes.size()},
-			Mappings, ExpectedRewriteCount, Closure);
-		if (!Result) return std::unexpected(ObjectPackage::ToError(Result));
-		if (!std::ranges::equal(Closure.BulkBytes, BulkBytes))
-			return Error(PackageReadErrors::CorruptFile,
-				"Reference rewrite unexpectedly changed the package bulk closure.");
-		OutBytes = std::move(Closure.PackageBytes);
-		return {};
-	}
-
-	auto ReadPackageMetadata(
-		FByteView Bytes,
-		FByteView BulkBytes,
-		const FPackagePath& PackagePath,
-		FPackageFile& OutFile) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		const AssetPrivate::FAssetPackageCodec* Codec = nullptr;
-		if (auto Result = AssetPrivate::ResolveAssetPackageReader(Bytes, Codec); !Result)
-			return Result;
-		FAssetPackageHeader Header;
-		if (auto Result = Codec->ReadHeader(
-			{.PackageBytes = Bytes, .BulkBytes = BulkBytes,
-				.PackagePath = PackagePath, .PhysicalPackageBytes = Bytes.size()}, Header); !Result)
-			return Result;
-		FPackageFile File{
-			.FormatVersion = Header.FormatVersion,
-			.TopLevelAssets = Header.TopLevelAssets};
-		File.Dependencies = std::move(Header.Dependencies);
-		File.SoftDependencies = std::move(Header.SoftDependencies);
-		File.BuildDependencies = std::move(Header.BuildDependencies);
-		OutFile = std::move(File);
-		return {};
-	}
-
-	}
-
-	namespace AssetPrivate
-	{
-		auto RewritePackageReferencesForMutation(
-			FByteView Bytes,
-			FByteView BulkBytes,
-			const FPackagePath& PackagePath,
-			std::span<const FAssetPackageReferenceMapping> Mappings,
-			uint64 ExpectedRewriteCount,
-			FByteBuffer& OutBytes) -> std::expected<void, UnifiedError::FError>
-		{
-			return RewritePackageReferences(
-				Bytes, BulkBytes, PackagePath, Mappings,
-				ExpectedRewriteCount, OutBytes);
-		}
-
-		auto ReadMutationPackageMetadata(
-			FByteView Bytes,
-			FByteView BulkBytes,
-			const FPackagePath& PackagePath,
-			FMutationPackageMetadata& OutMetadata) -> std::expected<void, Durin::UnifiedError::FError>
-		{
-			FPackageFile File;
-			auto Result = ReadPackageMetadata(
-				Bytes, BulkBytes, PackagePath, File);
-			if (!Result) return Result;
-			OutMetadata = {
-				.FormatVersion = File.FormatVersion,
-				.TopLevelAssets = std::move(File.TopLevelAssets),
-				.Dependencies = std::move(File.Dependencies),
-				.SoftDependencies = std::move(File.SoftDependencies),
-				.BuildDependencies = std::move(File.BuildDependencies)};
-			return {};
-		}
-
-		auto CollectLoadedPackageSoftReferencesForMutation(
-			DPackage* Package,
-			const FPackagePath& TargetPath,
-			std::vector<FSoftObjectPtr*>& OutValues) -> std::expected<void, Durin::UnifiedError::FError>
-		{
-			return CollectLoadedPackageSoftReferences(
-				Package, TargetPath, OutValues);
-		}
-
 	}
 
 	auto AssetReferenceLess(const FAssetReferenceEdge& Left, const FAssetReferenceEdge& Right) -> bool

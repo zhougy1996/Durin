@@ -187,9 +187,9 @@ TEST_F(FPackagePersistenceTests, AuthoredDependencyEventsPersistBuildEdgesSepara
 	ASSERT_TRUE(Package->Save(Options));
 	EXPECT_EQ(Calls, 1u);
 	const auto Linker = Read();
-	EXPECT_EQ(Linker.Summary.BuildPackageDependencies, std::vector<FPackagePath>{BuildInput});
-	EXPECT_TRUE(Linker.Summary.HardPackageDependencies.empty());
-	EXPECT_TRUE(Linker.Summary.SoftPackageDependencies.empty());
+	EXPECT_EQ(Linker.Metadata.BuildPackageDependencies, std::vector<FPackagePath>{BuildInput});
+	EXPECT_TRUE(Linker.Metadata.HardPackageDependencies.empty());
+	EXPECT_TRUE(Linker.Metadata.SoftPackageDependencies.empty());
 	EXPECT_TRUE(Linker.Imports.empty());
 }
 
@@ -261,7 +261,7 @@ TEST_F(FPackagePersistenceTests, NamedThumbnailReadsOnlyItsOwnImage)
 	EXPECT_TRUE(Found.contains("Asset"));
 }
 
-TEST_F(FPackagePersistenceTests, LegacyAndFilteredPackagesHaveNoThumbnailSections)
+TEST_F(FPackagePersistenceTests, CookedAndFilteredPackagesHaveNoThumbnailSections)
 {
 	ASSERT_FALSE(Package->HasThumbnailMap());
 	ASSERT_TRUE(Package->Save(Options));
@@ -269,10 +269,10 @@ TEST_F(FPackagePersistenceTests, LegacyAndFilteredPackagesHaveNoThumbnailSection
 	FThumbnailMap Found;
 	ASSERT_TRUE(ObjectPackage::LoadThumbnailsFromPackage(Options.Destination, Names, Found));
 	EXPECT_TRUE(Found.empty());
-	const auto Legacy = Root / "Legacy.dasset";
+	const auto Cooked = Root / "Cooked.dasset";
 	std::filesystem::copy_file(std::filesystem::path(FPaths::EngineDir())
-		/ "Tests/Native/EngineTests/Data/TextureCookedBaseState/CookedPackages/Game/Texture2D.dasset", Legacy);
-	ASSERT_TRUE(ObjectPackage::LoadThumbnailsFromPackage(Legacy, Names, Found));
+		/ "Tests/Native/EngineTests/Data/TextureCookedBaseState/CookedPackages/Game/Texture2D.dasset", Cooked);
+	ASSERT_TRUE(ObjectPackage::LoadThumbnailsFromPackage(Cooked, Names, Found));
 	EXPECT_TRUE(Found.empty());
 	auto Map = std::make_unique<FThumbnailMap>();
 	Map->emplace("Asset", FObjectThumbnail{1, 1, {std::byte{77}}});
@@ -941,6 +941,36 @@ TEST_F(FPackagePersistenceTests, CaptureRejectionTaskRetainsArchiveContext)
 		return Entry.Key == "object" && Entry.Value == Asset->GetObjectPath();
 	}));
 	EXPECT_EQ(Admission.State, EPackageWriteState::NotCommitted);
+}
+
+TEST_F(FPackagePersistenceTests, TaggedCapturePreservesEnumSignAndNativeVersion)
+{
+	using namespace ObjectPackage;
+	Options.Mode = EPackageSaveMode::Complete;
+	Asset->Payload = FSharedByteBuffer::Take(FByteBuffer(300 * 1024, std::byte{0x5a}));
+	Asset->CaptureHook = [](FArchive& Ar) {
+		auto* Archive = RequireObjectArchive(Ar);
+		ASSERT_NE(Archive, nullptr);
+		auto Struct = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Data"),
+			.LogicalType = FArchiveLogicalTypeDescriptor::Struct(FName("NativeData"), 7)});
+		auto Field = Archive->EnterField({.DeclaringType = FName("NativeData"), .Name = FName("Mode"),
+			.LogicalType = FArchiveLogicalTypeDescriptor::Enum(FName("NativeMode"), true, 16)});
+		int16 Mode = -42;
+		Ar << Mode;
+	};
+	FLinkerTables Captured, Loaded;
+	ASSERT_TRUE(FSavePackageContext{Options}.Capture(Package, Captured));
+	FByteBuffer Main, Bulk;
+	ASSERT_TRUE(WritePackage(Captured, Main, Bulk));
+	ASSERT_TRUE(ReadPackage(Main, Bulk, Path, Loaded));
+	const auto& Tags = Loaded.Exports.front().Properties;
+	const auto Data = std::ranges::find(Tags, "Data", &FPropertyTag::FieldName);
+	ASSERT_NE(Data, Tags.end());
+	ASSERT_EQ(Data->Value.Properties.size(), 1u);
+	const auto& Mode = Data->Value.Properties.front();
+	EXPECT_EQ(Data->Type.GetNumericParameter(), 7u);
+	EXPECT_EQ(Mode.Type.GetNumericParameter(), uint64(EValueKind::I16));
+	EXPECT_EQ(Mode.Value.Signed, -42);
 }
 
 TEST_F(FPackagePersistenceTests, CaptureRejectsPropertyFailure)

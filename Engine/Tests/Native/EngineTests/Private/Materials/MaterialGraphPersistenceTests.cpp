@@ -735,25 +735,11 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 			const auto Version = std::ranges::find(Tables.CustomVersions, FMaterialGraphVersion::Guid, &FCustomVersion::Guid);
 			ASSERT_NE(Version, Tables.CustomVersions.end());
 			EXPECT_EQ(Version->Version, FMaterialGraphVersion::CurrentVersion);
-			const auto InputSchema = std::ranges::find_if(Tables.Schemas, [](const auto& Schema) {
-				return Schema.QualifiedName.ends_with("FMaterialExpressionInput");
-			});
-			ASSERT_NE(InputSchema, Tables.Schemas.end());
-			ASSERT_EQ(InputSchema->Fields.size(), 2u);
-			const auto Index = std::ranges::find(InputSchema->Fields, "OutputIndex", &ObjectPackage::FSerializedField::Name);
-			ASSERT_NE(Index, InputSchema->Fields.end());
-			EXPECT_EQ(Index->Type.Kind, ObjectPackage::EValueKind::I32);
-			const auto Expression = std::ranges::find(InputSchema->Fields, "Expression", &ObjectPackage::FSerializedField::Name);
-			ASSERT_NE(Expression, InputSchema->Fields.end());
-			EXPECT_EQ(Expression->Type.Kind, ObjectPackage::EValueKind::HardReference);
 			const auto Name = std::is_same_v<T, DMaterial> ? "GraphPresentation" : "Presentation";
 			const auto Owner = std::is_same_v<T, DMaterial> ? "Durin::DMaterial" : "Durin::DMaterialFunction";
 			const auto AssetExport = std::ranges::find(Tables.Exports, Owner, &ObjectPackage::FPackageExport::ClassName);
 			ASSERT_NE(AssetExport, Tables.Exports.end());
 			EXPECT_FALSE(std::ranges::any_of(AssetExport->Properties, [&](const auto& Field) { return Field.FieldName == Name; }));
-			for (const auto& Schema : Tables.Schemas)
-				if (Schema.QualifiedName == Owner)
-					EXPECT_FALSE(std::ranges::contains(Schema.Fields, Name, &ObjectPackage::FSerializedField::Name));
 		};
 		CheckVersion(SourcePath);
 		if (std::string_view(Name) == "MetalCopy")

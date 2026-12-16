@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
-#include "Asset/PackageInspection.h"
+#include "Hash/XxHash.h"
 #include "DObject/Object.h"
 
 #include "AssetImportData.gen.h"
@@ -27,7 +27,7 @@ namespace Durin
 	{
 		None, UnsupportedSchema, InvalidRole, InvalidLabel, InvalidHint, IncompleteHash,
 		EmptyPayload, TooManySources, EmptySource, NonCanonicalRoles,
-		MissingImportReference, MissingSourceData, ModuleRejected,
+		ModuleRejected,
 	};
 	struct FAssetImportDataError
 	{
@@ -35,7 +35,6 @@ namespace Durin
 		uint64 Index = 0;
 		uint64 Actual = 0;
 		uint64 Expected = 0;
-		uint64 ObjectId = 0;
 		std::string Role;
 		std::string PreviousRole;
 		std::string Hint;
@@ -91,6 +90,7 @@ namespace Durin
 		DPROPERTY()
 		std::vector<FSourceFile> Sources;
 
+		ENGINE_API auto AddSourceFileTag(FAssetRegistryTagsContext Context) const -> void;
 		ENGINE_API auto Normalize() -> void;
 		[[nodiscard]] ENGINE_API auto Validate() const -> FAssetImportDataResult;
 		ENGINE_API auto FindByRole(FName Role) const
@@ -137,8 +137,5 @@ namespace Durin
 		DPROPERTY()
 		FAssetImportInfo SourceData;
 	};
-
-	[[nodiscard]] ENGINE_API auto InspectAssetImportInfo(
-		const FAssetPackageInspection& Inspection) -> std::expected<FAssetImportInfo, FAssetImportDataError>;
 #endif
 }

@@ -4,7 +4,7 @@
 #include "Misc/PackageWriter.h"
 #include "Asset/PackageResource.h"
 
-#include "AssetPackageCodec.h"
+#include "AssetPackageTaggedCodec.h"
 #include "Asset/EditorBulkDataStorage.h"
 #include "Asset/PackageInspection.h"
 #include "Misc/FileHelper.h"
@@ -364,20 +364,12 @@ namespace Durin
 			if (BulkSize > MaximumRetainedBytes - MainSize)
 				return PreparationFailed(EPreparedStatus::BudgetExceeded,
 					std::format("Package closure exceeds the retained byte budget. Path: {}. MainBytes: {}. BulkBytes: {}. MaximumBytes: {}.", PackagePath.generic_string(), MainSize, BulkSize, MaximumRetainedBytes));
-			const AssetPrivate::FAssetPackageCodec* Codec = nullptr;
-			if (auto Result = AssetPrivate::ResolveAssetPackageReader(Main, Codec); !Result)
-				return PreparationFailed(EPreparedStatus::InvalidClosure,
-					std::format("{} Path: {}.", Result.error(), PackagePath.generic_string()));
 			const AssetPrivate::FAssetPackageReadContext Context{
 				.PackageBytes = Main, .PackagePath = LogicalPath,
-				.PhysicalPackageBytes = MainSize, .PhysicalBulkBytes = BulkSize,
+				.PhysicalBulkBytes = BulkSize,
 				.bResourceBackedBulk = true};
-			FAssetPackageHeader Header;
-			if (auto Result = Codec->ReadHeader(Context, Header); !Result)
-				return PreparationFailed(EPreparedStatus::InvalidClosure,
-					std::format("{} Path: {}.", Result.error(), PackagePath.generic_string()));
 			FAssetPackageInspection Inspection;
-			if (auto Result = Codec->Inspect(Context, Inspection); !Result)
+			if (auto Result = AssetPrivate::TaggedPackage::Inspect(Context, Inspection); !Result)
 				return PreparationFailed(EPreparedStatus::InvalidClosure,
 					std::format("{} Path: {}.", Result.error(), PackagePath.generic_string()));
 			std::vector<FPackageBulkStorageDescriptor> Descriptors;
@@ -397,7 +389,8 @@ namespace Durin
 					.Alignment = Descriptor.Alignment,
 					.ContentId = Descriptor.ContentHash});
 			return Prepare(PackagePath, FSharedByteBuffer::Take(std::move(Main)),
-				{Header.BulkSegmentExtent, Header.BulkSegmentDigest}, Entries,
+				Inspection.Fingerprint.ContentHash,
+				{Inspection.Header.BulkSegmentExtent, Inspection.Header.BulkSegmentDigest}, Entries,
 				MaximumRetainedBytes, IsCancelled);
 		}
 		catch (const std::bad_alloc&)
@@ -409,6 +402,7 @@ namespace Durin
 
 	auto FPreparedPackageResource::Prepare(
 		const std::filesystem::path& PackagePath, FSharedByteBuffer ValidatedMain,
+		FXxHash128 MainDigest,
 		const FPackageBulkSegmentSummary& Summary,
 		std::span<const FPackageBulkDataEntry> Entries, uint64 MaximumRetainedBytes, const std::function<bool()>& IsCancelled)
 		-> std::expected<FPreparedPackageResource, FPreparedPackageResourceError>
@@ -434,7 +428,7 @@ namespace Durin
 		{
 			FPreparedPackageResource Candidate;
 			Candidate.MainPath = PackagePath;
-			Candidate.MainDigest = FXxHash128::HashBuffer(ValidatedMain);
+			Candidate.MainDigest = MainDigest;
 			Candidate.MainBytes = std::move(ValidatedMain);
 			Candidate.BulkExtent = Summary.Extent;
 			Candidate.BulkDigest = Summary.Digest;

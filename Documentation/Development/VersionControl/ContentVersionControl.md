@@ -162,7 +162,7 @@ transaction state and must never be submitted. Revisit
 `.dasset` LFS only if a separately qualified route begins embedding large
 render data.
 
-Validated [Registry and Bulk Directory facts](../../Runtime/ObjectSystem/BulkData.md#publication-and-companion-ownership)
+Validated [Registry and BulkData descriptors](../../Runtime/ObjectSystem/BulkData.md#publication-and-companion-ownership)
 select the canonical closure. Review migration or resave reports and submit the `.dasset`
 and its LFS-backed `.dbulk` together whenever either changes. Never submit only
 one side of a closure that still references the other.

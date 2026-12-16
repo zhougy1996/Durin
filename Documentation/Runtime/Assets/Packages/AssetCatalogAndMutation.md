@@ -167,7 +167,7 @@ Typed domain errors are the authoritative values used by program logic.
 AssetRegistry exports `EAssetRegistryError` and `FAssetRegistryResult` for
 discovery, bounded header projection, snapshot, and publication failures. Results
 contain `FAssetRegistryErrorContext` rather than prose: precise reason, owned path,
-actual/expected bounds or revisions, filesystem code, envelope code and complete
+actual/expected bounds or revisions, filesystem code and complete
 package Reader cause. `FormatAssetRegistryError` is the presentation boundary.
 Nonfatal cache-warning contracts remain separate.
 Engine status-only reads return `std::expected<void, UnifiedError::FError>`;
@@ -368,7 +368,7 @@ Loaded material functions notify callers through their existing compile policy
 after identity publication; manual callers retain their accepted generation.
 
 Owned authored payload closure is metadata-derived. DAST companions follow the
-validated Bulk Directory and writer closure; temporary and backup files are not
+validated BulkData descriptors and writer closure; temporary and backup files are not
 authored payloads. See [bulk publication ownership](../../ObjectSystem/BulkData.md#publication-and-companion-ownership).
 
 Private file staging retains exact participant fingerprints, pre/post images and

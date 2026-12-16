@@ -4,7 +4,7 @@ Summary: Define canonical byte archives, object-aware logical serialization, dup
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-11-22
+Last reviewed: 2026-12-16
 
 ## Archive And Object Serialization
 
@@ -50,40 +50,9 @@ before publishing output. DAST, Cook state, and package BulkData reuse this byte
 cursor but continue to own their schemas, semantic validation, diagnostics, and
 publication policy.
 
-### Binary envelopes
-
-`Serialization/BinaryEnvelope.h` owns the format-neutral `DURF` header-version-1
-contract. The fixed 64-byte little-endian preamble encodes `DURF`, header and
-preamble versions, a nonzero GUID `FormatId`, format version, required-feature
-mask, exact front-header and physical-file extents, and an XXH3-128 header hash.
-GUID words encode `A`, `B`, `C`, then `D`; the hash encodes low then high 64-bit
-words. The hash covers the complete contiguous front header with its stored
-16-byte hash field treated as zero and is an integrity check, not authenticity.
-
-Prefix parsing consumes only the common preamble plus an independently known
-physical file size and caller limits. It publishes the exact required front
-header size only after validating magic, versions, identity, extents, limits,
-and physical size. Complete validation receives that bounded front span and an
-explicit immutable descriptor registry, then rejects unknown identities,
-unsupported format versions or required features, descriptor-specific limits,
-and hash mismatches before returning non-owning common and format-header views.
-Registry construction copies descriptors, rejects invalid or duplicate IDs and
-debug names independent of input order, and has no global registration or
-constructor-order authority. Encoding, finalization, parsing, registry creation,
-and validation return `expected<void, EBinaryEnvelopeError>` and replace caller
-outputs or destination bytes only on success. There is no separate diagnostic
-output parameter; `ToString` is implemented locally in `BinaryEnvelope.cpp`.
-Payload test adapters retain `FArchiveFailure` directly instead of collapsing
-archive errors into the removed `FDecodeResult`/`EDecodeError` categories.
-Core never interprets format-owned sections, asset paths, schemas, codecs, or
-publication policy.
-
-Engine consumes this envelope through canonical DAST object packages. An
-authored or cooked `.dbulk` is deliberately not a DURF envelope: it is the raw
-external BulkData segment bound by its owning package's Registry and Bulk
-Directory. Embedded family payloads and raw DDC `.bin` values likewise do not
-nest another DURF envelope; their owning asset slot supplies the codec and
-schema.
+DAST uses its own [package file summary](../Assets/Packages/AssetPackages.md#file-summary-and-tables).
+The raw companion segment is bound by the package summary and BulkData
+descriptors. Embedded family payloads and raw DDC values use their owning codecs.
 
 ### Compact Binary
 
@@ -128,7 +97,7 @@ The caller must retain the backing buffer or lease through interpretation.
 Payloads retain owned decoded containers, not borrowed input views. A live
 replacement operation owns its detached candidate and publishes it only after
 complete decode and validation; serialization does not add another candidate.
-These rules do not relax transactional Blob, bounded-sequence, BinaryEnvelope,
+These rules do not relax transactional Blob, bounded-sequence,
 BulkData, reflected-Struct, or package-loading contracts.
 
 Stored extents and decoded allocation counts are independently bounded before
@@ -329,7 +298,7 @@ Planning compares logical size and verified content identity, never domain
 schema, physical placement, or authority state. Multi-megabyte values still
 contribute one node in enabled and no-delta plans.
 
-DAST v12 does not introduce a second logical Archive dialect. Engine captures
+DAST v16 does not introduce a second logical Archive dialect. Engine captures
 the ordinary object-aware Archive graph into detached `FLinkerTables`, and
 CoreDObject emits the canonical tagged-value sections from that model. Each
 logical BulkData field becomes one linker value with explicit inline/external
@@ -360,28 +329,27 @@ It does not allocate an authored-override ledger. Required descendants also
 keep their enclosing values present. Signed enum capture retains the underlying
 signedness, so negative and positive enum changes participate in delta comparison.
 
-DAST v12 carries an export baseline byte and a baseline byte before each Struct
+DAST v16 carries an export baseline byte and a baseline byte before each Struct
 value. Mode 0 is complete and uses constructor-initialized temporary storage;
 mode 1 patches the initialized parent value; mode 2 copies the registered Struct
 type default into managed temporary storage before applying present fields.
-Complete values require all fields in their saved schema and never query the
-registered type default. Type defaults can be nonzero and differ from the paired
-parent value. Missing eligible defaults fail rather than silently changing modes.
-Each present field
-retains its own name, type, provenance, and value, independently of the shared
-complete type descriptor. The reader validates field identities/types and
-canonical form before constructing objects. The reader and writer support only
-the current v12 contract; retired wire versions fail before graph construction.
+Complete saving emits all selected fields and skips the registered type default.
+Type defaults can be nonzero and differ from the paired parent value.
+Missing eligible defaults fail. Each present field retains its own name,
+type, provenance and value. The reader validates tag identity, shape and
+canonical order before object construction.
 
 An omitted type-relative field follows later changes to the registered default.
 Complete saving or a whole-container Forced replacement pins
 all saved fields. Per-element override editing and stable element identity remain
 deferred; ordinary omission creates no ledger marks. Hard-reference-bearing
 fields of a type-relative Struct remain complete, including their descendants,
-so dependency discovery and reference binding stay explicit. The codec rejects
-sparse type-relative values that omit these fields.
+so dependency discovery and reference binding stay explicit. During binding the load archive
+rejects an omitted direct hard reference under a Struct type default, including
+through a chain of parent baselines. The detached v16 reader has no declaration
+for an absent field.
 
-v12 authored loading copies reflected defaults for delta exports from the paired
+Authored loading copies reflected defaults for delta exports from the paired
 CDO/default subobject with references remapped to loaded skeletons, then applies
 saved fields. Native object fields are emitted completely because they lack a
 reflected default-copy contract. Failure discards the unpublished graph. Cooked packages keep
@@ -389,7 +357,7 @@ complete values and do not require CDO initialization. This initialization
 copies values only, never authored override state or PostLoad notifications.
 A Struct with derived caches must invalidate them in PostDeserialize when
 reflected fields change; FTextureSource detaches its decoded mip cache there.
-Ordinary saving selects v12 delta mode; explicit complete exports skip default
+Ordinary saving selects v16 delta mode; explicit complete exports skip default
 initialization. Missing constructor-created default children reject delta saving.
 Planning is transactional: missing defaults, unavailable identity, graph or
 Archive failure, manifest drift, duplicate fields, and depth/count/path bounds

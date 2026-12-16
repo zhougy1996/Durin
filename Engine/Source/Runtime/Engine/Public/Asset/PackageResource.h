@@ -122,6 +122,7 @@ namespace Durin
 		[[nodiscard]] ENGINE_API static auto Prepare(
 			const std::filesystem::path& PackagePath,
 			FSharedByteBuffer ValidatedMain,
+			FXxHash128 MainDigest,
 			const FPackageBulkSegmentSummary& Summary,
 			std::span<const FPackageBulkDataEntry> Entries,
 			uint64 MaximumRetainedBytes,

@@ -1,5 +1,6 @@
 #include "Asset/AssetImportData.h"
 #include "Asset/SourceHint.h"
+#include "Json/Json.h"
 #include "StaticMesh/StaticMeshCompilation.h"
 
 #include "DObject/AssetPath.h"
@@ -80,10 +81,6 @@ namespace Durin
 		case EAssetImportDataError::NonCanonicalRoles:
 			return "Asset import source roles are duplicated or not in canonical order.";
 		case EAssetImportDataError::EmptySource: return "Asset import source entry is empty.";
-		case EAssetImportDataError::MissingImportReference:
-			return "The package main object has no valid internal AssetImportData reference.";
-		case EAssetImportDataError::MissingSourceData:
-			return "AssetImportData has no valid common SourceData value.";
 		default: return "Source role, hint, complete hash, size, or label is invalid.";
 		}
 	}
@@ -124,6 +121,16 @@ namespace Durin
 			return Reject(EAssetImportDataError::IncompleteHash);
 		if (ByteCount == 0) return Reject(EAssetImportDataError::EmptyPayload, ByteCount, 1);
 		return {};
+	}
+
+	auto FAssetImportInfo::AddSourceFileTag(FAssetRegistryTagsContext Context) const -> void
+	{
+		if (Sources.empty()) return;
+		FJsonDocument Document;
+		auto Files = Document.GetMutableRoot();
+		for (const auto& Source : Sources)
+			Files.SetChildValue(GetCanonicalRole(Source.Role), Source.Hint);
+		Context.AddTag("AssetImportData", Document.ToString(EJsonFormat::Compact));
 	}
 
 	auto FAssetImportInfo::Normalize() -> void
@@ -352,35 +359,6 @@ namespace Durin
 		if (auto* Mesh = Cast<DStaticMesh>(GetOuter()); Mesh && Mesh->GetAssetImportData() == this)
 			NotifyStaticMeshCompilationMutation(*Mesh);
 #endif
-	}
-
-	auto InspectAssetImportInfo(
-		const FAssetPackageInspection& Inspection) -> std::expected<FAssetImportInfo, FAssetImportDataError>
-	{
-		const FAssetPackageField* ImportDataField =
-			Inspection.FindField("AssetImportData");
-		FAssetPackageObjectReference Reference;
-		if (!ImportDataField || !ImportDataField->TryReadObjectReference(Reference)
-			|| Reference.Kind != EAssetPackageObjectReferenceKind::Internal)
-		{
-			return std::unexpected(FAssetImportDataError{.Code = EAssetImportDataError::MissingImportReference});
-		}
-		const FAssetPackageObjectInspection* ImportDataObject =
-			Inspection.FindObject(Reference.ObjectId);
-		const FAssetPackageField* SourceDataField = ImportDataObject
-			? ImportDataObject->FindField("SourceData") : nullptr;
-		FAssetImportInfo Info;
-		if (!SourceDataField
-			|| !SourceDataField->TryReadStruct(FAssetImportInfo::StaticStruct(), &Info))
-		{
-			return std::unexpected(FAssetImportDataError{.Code = EAssetImportDataError::MissingSourceData, .ObjectId = Reference.ObjectId});
-		}
-		if (auto Validation = Info.Validate(); !Validation)
-		{
-			Validation.error().ObjectId = Reference.ObjectId;
-			return std::unexpected(std::move(Validation.error()));
-		}
-		return Info;
 	}
 #endif
 

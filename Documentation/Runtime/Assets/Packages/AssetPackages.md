@@ -4,7 +4,7 @@ Summary: Define asset identity, canonical DAST packages, runtime residency, load
 
 Modules: Core, AssetRegistry, Engine, CoreDObject, AssetMaintenance, AssetTools
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-16
 
 Durin object assets are stored as versioned `.dasset` packages. A package is a
 residency and persistence container with zero or more independently addressable
@@ -74,7 +74,7 @@ removal; selection and confirmation belong to `ObjectTools.h` and
 Ownership is deliberately one-way:
 
 - `CoreDObject` owns format-neutral linker tables, canonical tagged values,
-  production DAST v12 reads and writes, generic live graph capture, package persistence,
+  DAST v16 reads and writes, generic live graph capture, package persistence,
   and bounded validation. See [Package Persistence](../../ObjectSystem/PackagePersistence.md).
 - `AssetRegistry` owns canonical mounted-file discovery, bounded front-matter
   reads, and immutable package metadata/dependency snapshots.
@@ -160,6 +160,13 @@ inspection, mutation, relocation, Cook, and admission call supplies the exact
 identity expected for the physical file. Moving a package therefore requires a
 canonical rewrite preserving the source version; a caller cannot validate the same bytes under an
 arbitrary path.
+
+A full read supplies both the Linker tables and Registry metadata. Catalog
+admission derives its header from the validated package under the same read
+access. Inspection projects the tables once and reference indexing consumes
+that inspection. An editor rewrite decodes its own source snapshot and checks
+the rewritten bulk against the original. Disk revalidation and inspection
+of rewritten bytes use fresh reads.
 
 ## Runtime Lifetime
 
@@ -325,62 +332,78 @@ corpus-transition policy are defined by
 [Versioning](../../ObjectSystem/Versioning.md#authored-package-policy).
 
 `CoreDObject`'s `DObject/PackageFormat.h` is the sole code authority for the
-DAST magic, identity, format and object-stream versions, supported-reader set,
-and persisted-projection reader-policy fingerprint. AssetRegistry and Engine
-consume those constants directly and publish no independent package-format
-copy.
+DAST magic, identity, format and object-stream versions. The Registry cache
+header pairs its own schema version with `DastFormatVersion`.
 
-### Envelope And Sections
+### Tagged Package Codec
 
-DAST v12 main images contain the 64-byte DURF v1 preamble, a 32-byte DAST format
-header, and a directory of 48-byte entries. The required contiguous
-sections, in order, are:
+CoreDObject checks the DAST tag and `DastFormatVersion` before reading the
+remaining summary. File fingerprints verify the header without decoding
+objects. Schema inspection reads the main image once through its byte source.
+Ordinary saves, Cook, reference rewriting and relocation emit the same format.
+Values starts with the custom version count and records. Each export then
+records its index, baseline, property count and property tags.
 
-1. Registry
-2. Names
-3. Imports
-4. Exports
-5. Types
-6. Schemas
-7. Values
-8. Bulk Directory
-9. Inline Bulk
+Each property at any level writes the declaring owner and field as nonzero
+package name indices, then the type description, provenance byte and value.
+Tags sort by exact owner and field bytes. A nested owner must match the
+enclosing Struct. A type is a preorder sequence of nodes. The low six bits
+encode one plus the value kind and the high two bits encode the number of
+ordered child nodes. A Struct, Enum or reference carries a name index.
+Structs carry a native version (zero if unspecified), enums their backing
+kind, fixed arrays their dimension and intrinsics their layout code.
+Name indices and numeric parameters use unsigned varints. Arrays and maps
+supply child types even when empty. Values omit the redundant kind byte.
+Struct map keys use canonical member order for their field ordinals.
 
-Each directory entry declares one section kind, version, absolute offset,
-extent, and XXH3-128 digest. Sections are contiguous, nonoverlapping, and
-completely consume the declared file. Duplicate, missing, reordered, gapped,
-overlapping, overflowing, trailing, or hash-mismatched sections are invalid.
-With the base nine entries the first section begins at byte 528. Packages
-containing editor thumbnails set required feature bit 8 and append the Thumbnail
-Directory and Thumbnail Images entries. Their first section begins at byte 624.
+Struct types have no member parameters. Each recorded member carries its
+own tag, including in sparse deltas. The codec validates recorded shapes,
+bounds, ordering and uniqueness. Checking absent required fields needs the
+matching live layout.
+
+### File Summary And Tables
+
+The 108-byte little-endian `FPackageFileSummary` begins with eleven uint32
+fields in order. These hold the DAST tag, version 16, main file size, offsets
+of Registry, Imports, Exports, Values, thumbnail table and thumbnail images,
+external bulk size and export count. Names starts at byte 108. Each range
+ends at the next absolute offset or EOF. Zero thumbnail offsets indicate
+absence. Names and Imports carry their own counts. Registry, Exports and
+Values share the summary export count.
+
+Four XXH3-128 digests follow, low word first. The external bulk digest covers
+the raw companion. The payload digest covers Imports through Values. The
+thumbnail table has its own digest. Missing bulk and thumbnail table use
+zero digests. The header digest covers bytes [0, 92) followed by Names and
+Registry, excluding the digest itself. Full reads check the payload, table
+and individual images. File fingerprints still cover the exact file bytes.
+
 The thumbnail directory stores the count and sorted package-relative export
 paths, image dimensions, relative byte offsets, lengths and XXH3-128 digests.
 An empty image has zero dimensions and length. Image ranges cover the payload
 contiguously. An editor can read the front matter, directory and selected image
 ranges through `ObjectPackage::LoadThumbnailsFromPackage` without loading a
 package object. Missing names are omitted from a successful result. Capture omits discarded exports and
-omits both sections when cooking with editor-only data filtered. Packages
-without thumbnails retain the original nine-entry encoding.
+omits the table and images when cooking with editor-only data filtered.
 
-In export table version 2, each record ends
-with a little-endian 32-bit object flag mask after its Outer index.
-[Asset Residency](AssetResidency.md) defines the loadable flags.
+Each export record ends with a little-endian 32-bit object flag mask after
+its Outer index. [Asset Residency](AssetResidency.md) defines loadable flags.
 
-The declared discovery header ends after Imports. Registry, Names, and Imports
-are therefore wholly front-matter resident; ordinary discovery never reads
-Exports, Types, Schemas, Values, or payload bytes. Default bounds are 16 MiB
+Discovery stops at `ImportOffset`. Only the summary, Names and Registry
+are needed for catalog queries. Default bounds are 16 MiB
 for front matter, 1 GiB each for the main and external bulk images, 1,048,575
 table entries or container elements, 1 MiB strings, and value depth 64.
 
 Registry records the package identity and a canonical list of top-level asset
 records. Each record binds an export id to `FTopLevelAssetPath`, class, and an
 optional exact `FSoftObjectPath` redirect destination. Shared sorted
-hard/soft/searchable package facts, export count, and exact external-bulk extent
-and digest remain package-level. Registry section version 4 includes a separate sorted
-build-package dependency list from authored save events; it creates no runtime
-imports, plus versioned optional primary ID and bundle data in each top-level
-record. DAST v12 uses registry-v4. The rebuildable
-AssetRegistry cache schema is 7. See [Primary Asset Management](PrimaryAssetManagement.md). No package class, redirect, or
+hard/soft/searchable lists and a separate sorted build dependency list follow.
+Build dependencies create no runtime imports. Each top-level record carries
+optional primary ID and bundle data followed by a uint32 tag count and
+length-prefixed key/value strings in strictly increasing UTF-8 key order.
+The header digest covers these tags. Readers reject duplicate names,
+empty values and invalid keys within the existing header and string bounds. The rebuildable AssetRegistry
+cache schema is 9. See [Primary Asset Management](PrimaryAssetManagement.md). No package class, redirect, or
 main-export id exists at package level.
 
 The writer orders top-level paths by serialized bytes and uses the final export
@@ -390,9 +413,36 @@ the external bulk size and digest. Primary asset IDs use a single colon as the
 separator. Both writer and reader allow up to 65,536 bundles per asset and
 65,536 paths per bundle.
 
+### Asset Registry Tags
+
+Top-level objects supply descriptive metadata through
+`DObject::GetAssetRegistryTags`. Ordinary capture, live queries and rename
+events collect fresh maps. The context ignores None, replaces duplicate
+names and removes a name when given an empty value. Use the complete name
+including its numeric suffix for storage. Providers should use existing
+object state without loading assets or triggering builds.
+
+The captured map accompanies the save snapshot through encoding and
+publication. A later live edit does not change the on-disk tags of an
+in-flight save. Bounded scans and the Registry cache restore the same
+`FAssetData::TagsAndValues`. `FindTag` borrows a value from that asset
+record. Tags do not declare references. Cook strips generic tags.
+
+Textures, static meshes and material interfaces publish `AssetImportData` as a
+compact JSON object mapping canonical roles to retained hints. The map
+omits hashes, labels and byte counts. The existing 1 MiB string and 16 MiB
+header limits apply. An oversized tag fails package writing instead of
+publishing a partial source list.
+
+Texture `Dimensions`, `SourceFormat` and `SourceMips` describe authored
+source data. Cube details query the selected on-disk asset by full path,
+using its source layout, original size, output setting and panorama options.
+No derived data build or package read is required. Physical storage remains
+a separate query.
+
 ### Defaults And Version Policy
 
-Ordinary `SavePackage(Package)` writes v12 deltas against paired class/default
+Ordinary `SavePackage(Package)` writes v16 deltas against paired class/default
 subobject values. `SavePackage(Package, {.Mode = EPackageSaveMode::Complete})` and
 `FAssetPackageSerializationOptions::Mode` explicitly select complete snapshots.
 Bundle saving propagates the same selection; cooked saves always emit complete
@@ -416,7 +466,7 @@ rewrites use the same validated current-format closure.
 ### Linker Tables And Canonical Values
 
 `DObject/PackageLinker.h` is the format-neutral contract. `FLinkerTables` owns
-the package summary, canonical names, recursive serialized types, schemas,
+the package summary, canonical names, interned tag types,
 custom versions, imports, exports, property tags, provenance, values, and BulkData
 placement facts. `FPackageIndex` represents null/import/export identity without
 exposing wire arithmetic.
@@ -432,25 +482,39 @@ neither migrated API accepts an error output parameter.
 
 The closed value domain covers scalar integers and floats, Bool, String, Name,
 Guid, Enum, intrinsic math values, Struct, fixed and dynamic arrays, Map, hard
-and soft references, bytes, and BulkData. Every property tag carries declaring
-type, field name, recursive structural type, implicit/explicit/forced
-provenance, and a detached value. Map entries are ordered by CoreDObject's
+and soft references, bytes, and BulkData. Exports and nested Struct values use
+the same `Properties` sequence of `FPropertyTag`. Each tag carries declaring
+type, field name, an [interned property type](../../ObjectSystem/PackagePersistence.md#property-type-identity),
+implicit/explicit/forced provenance and a detached value. Only containers use
+`Elements`. A sparse Struct can omit earlier fields without shifting the type
+or provenance of any remaining field.
+
+Map entries are ordered by CoreDObject's
 canonical logical key token; insertion order and hash-table history cannot
 change package bytes. Floating NaNs use canonical bit patterns while signed
 zero and infinities retain their exact bits.
 
-The writer freezes all names, types, schemas, versions, package indices, Outer
-topology, field identities, reference closure, and bulk placements before
-emission, assigning stable one-based ids. Late discovery, duplicate identity, invalid topology, unsupported
+The writer collects names and custom versions and remaps package
+indices before encoding. It orders properties, struct fields and Map keys
+while writing Values. This traversal also assigns external BulkData offsets.
+The writer then emits Registry with the final external extent and digest.
+Late discovery, duplicate identity, invalid topology, unsupported
 value kinds, malformed UTF-8, noncanonical order, arithmetic overflow, or a
 limit failure aborts without replacing either output. Identical logical input
 and identity produce byte-identical main/bulk output.
 
 `ReadPackageRegistry(...)` validates only the declared front matter and
 physical main/bulk extents before publishing package-level metadata.
+`ReadPackage(...)` and `ReadPackageMetadata(...)` populate `FLinkerTables::Metadata`
+directly. The same `FPackageMetadata` type serves standalone scans and
+normalized save results. The summary supplies the discovery extent, export
+count, bulk extent and bulk digest.
+Inspection and ordinary loading consume these facts without rereading
+the header. Each reference edge
+shares the source image fingerprint computed once for the traversal.
 `ReadPackage(...)` validates the complete main image and exact external
 segment into a detached linker model. It checks tables, indices, topology,
-types, values, section and payload digests, range placement, complete
+types, values, header and payload digests, range placement, complete
 consumption, canonical table/field/key order, numeric ranges and NaN representations,
 Struct baseline context and reference closure before replacing its output. These
 constraints are checked directly while decoding; reading never invokes the writer.
@@ -463,9 +527,9 @@ Registry reads additionally validate the caller's mounted package identity. Both
 readers publish owned results without retaining input spans. Neither constructs a
 `DObject`, resolves dependencies, invokes callbacks, or writes files.
 
-All six public freeze/write/read entry points return `FPackageWriterResult` or
+The public package writer and readers return `FPackageWriterResult` or
 `FPackageReaderResult`, with success derived from the typed failure category.
-Each failure retains a specific reason and an owned logical path or subject. Nested envelope, Linker, canonical Map-key and
+Each failure retains a specific reason and an owned logical path or subject. Summary, Linker, canonical Map-key and
 writer failures are formatted where they are produced, preserving their details
 without retaining another operation result. A recorded inner value failure survives the outer
 property decoder. `FormatPackageError` owns codec prose; Engine and Registry
@@ -473,10 +537,11 @@ adapters format explicitly while their outer result contracts remain separate.
 
 ### BulkData Closure
 
-Bulk Directory binds each `BulkData` value to an Inline Bulk or external raw
-`.dbulk` range; Registry binds the complete external segment. Placement,
+Each `BulkData` value carries its own descriptor and either inline bytes or
+a range in the raw `.dbulk` sibling. Registry binds the complete external
+segment. Placement,
 alignment, padding, and digest rules are defined by
-[Package Bulk Data](../../ObjectSystem/BulkData.md#dast-v12-authored-placement).
+[Package Bulk Data](../../ObjectSystem/BulkData.md#dast-authored-placement).
 Payload bytes remain opaque to the package format; asset families own their
 schemas, interpretation, and [data lifecycle](AssetDataLifecycle.md).
 
@@ -513,13 +578,13 @@ which packages the editor chooses to submit, not save admission.
 
 Synchronous, asynchronous, and batch saves share destination admission,
 destination stamp capture, closure encoding and physical commit verification.
-The codec validates the newly encoded header before staging. Save admission
+CoreDObject emits Registry metadata during encoding. Save admission
 never infers the on-disk format from a Registry record.
 Asynchronous asset saves delegate staging,
 commit and finalization to CoreDObject and publish Registry metadata in the
 tracked completion. Batches stop at the first failure and never roll
 back earlier successful packages. Saving validates the complete new
-v12 closure, publishes owned payloads before the main image that binds them,
+v16 closure, publishes owned payloads before the main image that binds them,
 verifies the stable closure, broadcasts the saved package, and publishes
 the captured package metadata through `AssetsSaved`. Asynchronous saves clear Dirty once the serialized
 bytes are accepted for writing. Publication preserves edits made after submission.
@@ -545,20 +610,15 @@ and graph lifetime ownership. Both live loading and private graph preparation us
 the same reflection identity preparation before those phases; schema helpers do
 not construct objects, publish packages or own load rollback.
 
-The loader follows the Linker/tagged-property boundary: its decoded linker tables
-are the sole package schema owner. `FixupSerializedNames` resolves aliases once
-before construction, including nested field names and sparse struct value types,
-and records original identities as evidence. `FindSchema` and `FindPropertyByName`
-query those normalized tables directly; no separate schema index, type cache or
-borrowed binding plan is retained. `ResolvePropertyForLoad` is the one reflected
-property matching rule shared by linker admission and the load Archive.
+`FixupSerializedNames` resolves aliases before construction, including
+the owners, names and types of nested tags. It records original identities
+and rejects collisions within a tag sequence. Redirects replace handles along
+changed type paths while other linkers retain their original types. Inspection
+and loading share the stored type signature formatter. `ResolveTag` uses current
+reflection and the stored property tag for admission, application, dependency
+filtering and override restoration. A failed name fixup requires discarding
+the partially normalized linker candidate.
 
-Matching results are local to the current field or object's value
-and authored-ledger work; none escapes into prepared graphs or resident packages.
-Tables stay unchanged
-during application. Wire validation and load admission require each value's field
-type to match its schema declaration. A failed name fixup leaves evidence output
-intact and requires discarding the partially normalized linker candidate.
 Current compatible fields take priority over a unique compatible historical route.
 Only a missing current field with no historical identity is removable; a known
 incompatible identity remains an error. Cooked native fields still require exact
@@ -638,7 +698,7 @@ ordinary save publishes them. There is no public prepared-save protocol or
 import-specific Registry rollback policy. Optional persistence uses `SavePackage`
 or `DPackage::SaveAsync`; a save failure retains the imported live graph for retry.
 
-Load resolves the source-version policy, validates the main/bulk closure and
+Load checks the DAST summary, validates the main/bulk closure and
 obtains detached linker tables. It constructs package/export skeletons, follows
 hard dependencies, applies values through Archive and restores authored ledgers.
 A single in-flight record owns each candidate and its resource registration;
@@ -881,12 +941,12 @@ fingerprints. It constructs no `DObject`, loads no dependency, invokes no
 callback, and writes no authored file. The Editor compatibility window and
 `DevTool asset check` consume the same deterministic records.
 
-Canonical resave writes v12 through ordinary saving and accepts supported-format
+Canonical resave writes v16 through ordinary saving and accepts supported-format
 inputs. Planning captures exact package identity, main/bulk fingerprint,
 format, entry kind, residency, Dirty conflicts, compatibility, and evidence.
-Apply revalidates the fingerprint, loads through the ordinary version-dispatched reader when
+Apply revalidates the fingerprint, loads through the ordinary package reader when
 required, waits for family-owned save-readiness recovery, and publishes through
-`SavePackages`. Verification rereads the exact v12 closure and
+`SavePackages`. Verification rereads the exact v16 closure and
 requires compatible current-format output with no remaining selected evidence;
 failure restores the prior closure and Registry state. Project batches stop at
 cancellation but do not claim project-wide atomicity.

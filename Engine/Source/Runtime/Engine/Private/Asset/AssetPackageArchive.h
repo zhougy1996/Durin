@@ -14,7 +14,6 @@
 
 namespace Durin::AssetPrivate
 {
-	namespace LinkerSchema { class FLoadSchemaBindings; }
 	struct FAuthoredPackageSummary
 	{
 		std::vector<FPackagePath> Dependencies;
@@ -27,7 +26,6 @@ namespace Durin::AssetPrivate
 	{
 		FPackageResourceHandle BulkResource;
 		std::function<std::expected<void, Durin::UnifiedError::FError>(const FSoftObjectPath&, DObject*&)> ResolveExternalObject;
-		LinkerSchema::FLoadSchemaBindings* SchemaBindings = nullptr;
 	};
 	class FPackageLoadContext;
 	using FPackageOverrideRestore = std::function<void(FPackageLoadContext&, std::unique_ptr<FOverriddenPropertyRestoreContext>)>;

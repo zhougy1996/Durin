@@ -42,7 +42,7 @@ namespace
 		EXPECT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Asset", AssetPath));
 		return {.PackagePath = Path,
 			.TopLevelAssets = {{AssetPath, "Example::MetadataAsset", {}}},
-			.FormatVersion = Durin::ObjectPackage::DastV12FormatVersion,
+			.FormatVersion = Durin::ObjectPackage::DastFormatVersion,
 			.Dependencies = std::move(Hard),
 			.SoftDependencies = std::move(Soft),
 			.ObjectCount = 1,
@@ -99,14 +99,14 @@ namespace
 				.PhysicalPath = "Content/Textures/Brick.dasset",
 				.TopLevelAssets = {{TexturePath, "Durin::DTexture2D", {}},
 					{MaterialPath, "Durin::DMaterial", {}}},
-				.FormatVersion = Durin::ObjectPackage::DastV12FormatVersion}}}};
+				.FormatVersion = Durin::ObjectPackage::DastFormatVersion}}}};
 
 		const FPackageData* Data = Snapshot.FindExact(Path);
 		ASSERT_NE(Data, nullptr);
 		EXPECT_EQ(Snapshot.Revision, 17u);
 		EXPECT_EQ(Data->PackagePath, Path);
 		EXPECT_EQ(Data->TopLevelAssets.front().AssetClassName, "Durin::DTexture2D");
-		EXPECT_EQ(Data->FormatVersion, Durin::ObjectPackage::DastV12FormatVersion);
+		EXPECT_EQ(Data->FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 		const FAssetData* Texture = Snapshot.FindAssetExact(TexturePath);
 		const FAssetData* Material = Snapshot.FindAssetExact(MaterialPath);
 		ASSERT_NE(Texture, nullptr);

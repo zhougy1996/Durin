@@ -10,8 +10,8 @@
 #include "Asset/MutationExtensions.h"
 #include "Asset/PackageInspection.h"
 #include "Asset/PackageSchema.h"
+#include "Asset/References.h"
 #include "AssetRegistry/References.h"
-#include "AssetPackageCodec.h"
 #include "Asset/Load.h"
 #include "Misc/MountPaths.h"
 

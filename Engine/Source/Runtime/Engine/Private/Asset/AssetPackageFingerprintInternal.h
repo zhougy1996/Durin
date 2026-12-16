@@ -2,11 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
-#include "Asset/LoadErrors.h"
-#include "Asset/PackageInspection.h"
 
 namespace Durin::AssetPrivate
 {
-	auto MakePackageFingerprint(std::string_view PhysicalPath, FByteView Bytes,
-		FAssetPackageFingerprint& OutFingerprint) -> std::expected<void, Durin::UnifiedError::FError>;
+	auto ReadPackageTimestamp(const std::filesystem::path& Path) -> std::expected<int64, UnifiedError::FError>;
 }

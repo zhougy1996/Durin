@@ -2,12 +2,10 @@
 #include "AssetRuntimeStateInternal.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
-#include "AssetPackageCodec.h"
+#include "AssetPackageTaggedCodec.h"
+#include "DObject/PackageLinker.h"
 #include "AssetPackageFingerprintInternal.h"
-#include "AssetPackageArchive.h"
 #include "Asset/PackageResource.h"
-#include "DObject/Class.h"
-#include "DObject/DurinPropertyTypes.h"
 #include "DObject/PackageValueCodec.h"
 #include "DObject/PackagePersistence.h"
 #include "Misc/FileHelper.h"
@@ -15,7 +13,6 @@
 
 namespace Durin
 {
-	using AssetPrivate::MakePackageFingerprint;
 	using AssetPrivate::LoadPackageBulkBytes;
 	namespace
 	{
@@ -46,7 +43,7 @@ namespace Durin
 					return Error(Durin::PackageReadErrors::IoError, "Failed to inspect the package bulk companion.");
 				return {};
 			}
-			auto Loaded = FFileHelper::LoadFileToArray(BulkPath);
+			auto Loaded = FFileHelper::LoadFileToArray(BulkPath, {.MaximumBytes = ObjectPackage::DastMaximumBulkBytes});
 			if (!Loaded) return Error(Durin::PackageReadErrors::IoError, Loaded.error().GetMessage());
 			OutBytes = std::move(*Loaded);
 			return {};
@@ -57,11 +54,8 @@ namespace Durin
 		const FPackagePath& PackagePath, FByteView BulkBytes)
 		-> std::expected<void, Durin::UnifiedError::FError>
 	{
-		const AssetPrivate::FAssetPackageCodec* Codec = nullptr;
-		if (auto Result = AssetPrivate::ResolveAssetPackageReader(Bytes, Codec); !Result)
-			return Result;
-		return Codec->Validate({.PackageBytes = Bytes, .BulkBytes = BulkBytes,
-			.PackagePath = PackagePath, .PhysicalPackageBytes = Bytes.size()});
+		ObjectPackage::FLinkerTables Linker;
+		return AssetPrivate::TaggedPackage::ReadLinker({Bytes, BulkBytes, PackagePath}, Linker);
 	}
 
 
@@ -120,7 +114,7 @@ namespace Durin
 	{
 		OutValue = {};
 		if (Kind != DurinCodeGen::EPropertyGenFlags::BulkData
-			|| !ObjectPackage::IsSupportedPackageReaderVersion(SourceFormatVersion)) return false;
+			|| SourceFormatVersion != ObjectPackage::DastFormatVersion) return false;
 		Durin::PackagePrivate::FByteReader Reader{Payload};
 		uint32 Version = 0;
 		uint8 Placement = 0;
@@ -227,26 +221,6 @@ namespace Durin
 		return true;
 	}
 
-	auto FAssetPackageField::TryReadStruct(DStruct* Struct, void* OutValue) const -> bool
-	{
-		if (!Struct || !OutValue
-			|| Struct->GetStructureSize() == 0
-			|| Struct->GetStructureSize() > std::numeric_limits<uint16>::max()
-			|| Struct->GetMinAlignment() == 0
-			|| (Struct->GetMinAlignment() & (Struct->GetMinAlignment() - 1)) != 0
-			|| TypeSignature != std::format("Struct<{}>", Struct->GetQualifiedName()))
-			return false;
-
-		FStructProperty RootProperty(
-			FFieldVariant(), FName("InspectedStructValue"), EObjectFlags::NoFlags,
-			EPropertyFlags::None, 1, 0, Struct);
-		Durin::PackagePrivate::FByteReader Reader{Payload};
-		return AssetPrivate::DecodeReferenceByteToolValue(
-			&RootProperty, OutValue, 0, Reader, {},
-			SourceFormatVersion == 0 ? ObjectPackage::DastV12FormatVersion : SourceFormatVersion)
-			&& Reader.Offset == Payload.size();
-	}
-
 	namespace
 	{
 		auto InspectAssetPackageBytes(
@@ -256,26 +230,22 @@ namespace Durin
 			FAssetPackageInspection& OutInspection) -> std::expected<void, Durin::UnifiedError::FError>
 		{
 			OutInspection = {};
-			auto Result = MakePackageFingerprint(PhysicalPath, Bytes, OutInspection.Fingerprint);
-			if (!Result) return Result;
-			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(PackagePath, OutInspection.Fingerprint.ContentHash); !Valid) return Valid;
-			const AssetPrivate::FAssetPackageCodec* Codec = nullptr;
-			if (Result = AssetPrivate::ResolveAssetPackageReader(Bytes, Codec); !Result)
-				return Result;
+			auto Timestamp = AssetPrivate::ReadPackageTimestamp(std::filesystem::path(PhysicalPath));
+			if (!Timestamp) return std::unexpected(Timestamp.error());
+			const auto MainDigest = FXxHash128::HashBuffer(Bytes);
+			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(PackagePath, MainDigest); !Valid) return Valid;
 			if (!PackagePath.IsValid())
 				return Error(Durin::AssetLoadErrors::InvalidPath, "DAST inspection requires a mounted package identity.");
 			FByteBuffer BulkBytes;
-			if (Result = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Result)
+			if (auto Result = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Result)
 				return Result;
 			const AssetPrivate::FAssetPackageReadContext Context{
 				.PackageBytes = Bytes, .BulkBytes = BulkBytes,
-				.PackagePath = PackagePath, .PhysicalPackageBytes = Bytes.size()};
-			FAssetPackageInspection Inspection;
-			Result = Codec->Inspect(Context, Inspection);
+				.PackagePath = PackagePath, .MainDigest = MainDigest};
+			auto Result = AssetPrivate::TaggedPackage::Inspect(Context, OutInspection);
 			if (!Result) return Result;
-			Inspection.PhysicalPath = PhysicalPath;
-			Inspection.Fingerprint = OutInspection.Fingerprint;
-			OutInspection = std::move(Inspection);
+			OutInspection.PhysicalPath = PhysicalPath;
+			OutInspection.Fingerprint.LastWriteTimeTicks = *Timestamp;
 			return {};
 		}
 	}
@@ -295,7 +265,7 @@ namespace Durin
 		OutInspection = {};
 		auto ReadAccess = FPackageFileAccess::TryReadPackage(std::filesystem::path(PhysicalPath));
 		if (!ReadAccess) return Error(Durin::AssetLoadErrors::InUse, "Package output is being written.");
-		auto Bytes = FFileHelper::LoadFileToArray(PhysicalPath);
+		auto Bytes = FFileHelper::LoadFileToArray(PhysicalPath, {.MaximumBytes = ObjectPackage::DastMaximumPackageBytes});
 		if (!Bytes) return Error(Durin::PackageReadErrors::IoError, Bytes.error().GetMessage());
 		return InspectAssetPackageBytes(PhysicalPath, *Bytes, PackagePath, OutInspection);
 	}

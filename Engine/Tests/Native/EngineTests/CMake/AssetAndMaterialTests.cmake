@@ -124,7 +124,7 @@ durin_add_native_test(EditorAssetWorkflowTests
 	STACKS editor
 	PRIVATE_SOURCE_OWNER TextureEditor
 	PRIVATE_SOURCE_RATIONALE
-		"TextureEditor-owned browser detail cache remains private while its behavior is white-box tested."
+		"Exercise the private TextureEditor details provider through Content Browser selection."
 	SOURCES
 		Private/Editor/AssetMaintenanceContractTests.cpp
 		Private/Editor/AssetCompatibilityAuditTests.cpp
@@ -302,6 +302,7 @@ durin_add_native_test(LevelMutationTests
 	DOMAINS world
 	MODULES durin-ed
 	STACKS editor
+	ENVIRONMENTS authored-shaders
 	SOURCES Private/Editor/EditorActorAttachmentTests.cpp
 		Private/Editor/ComponentMutationTests.cpp
 	LIBRARIES Core CoreDObject Engine DurinEd

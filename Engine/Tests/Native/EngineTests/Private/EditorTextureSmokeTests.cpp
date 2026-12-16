@@ -19,7 +19,7 @@
 
 #include "Asset/AssetCompilingManager.h"
 #include "Actors/StaticMeshActor.h"
-#include "Asset/PackageVersionPolicy.h"
+#include "DObject/PackageFormat.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
@@ -136,7 +136,7 @@ namespace Durin
 				FindPackageExact(Path);
 			ASSERT_NE(Data, nullptr);
 			EXPECT_EQ(Data->FormatVersion,
-				OrdinaryAssetPackageWriterVersion);
+				ObjectPackage::DastFormatVersion);
 		}
 
 			auto LoadRenderableGraph = [&]() {
@@ -238,7 +238,7 @@ namespace Durin
 		AfterSave = std::move(*AfterSaveRead);
 		EXPECT_EQ(AfterSave, BeforeSave);
 		EXPECT_EQ(FindPackageExact(MaterialPath)
-			->FormatVersion, OrdinaryAssetPackageWriterVersion);
+			->FormatVersion, ObjectPackage::DastFormatVersion);
 
 		TestHost.Shutdown();
 		MaterialWorkspace.reset();

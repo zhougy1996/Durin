@@ -9,10 +9,9 @@
 #include "AssetRegistry/RegistryResult.h"
 #include "AssetRegistry/Publication.h"
 #include "Asset/PackageSerialization.h"
-#include "AssetPackageCodec.h"
+#include "AssetPackageTaggedCodec.h"
 #include "AssetPackageLinker.h"
 #include "AssetPackageSaveInternal.h"
-#include "Asset/PackageVersionPolicy.h"
 #include "Asset/PackageResource.h"
 #include "DObject/DefaultDeltaPlan.h"
 
@@ -59,13 +58,8 @@ namespace Durin
 		FAssetPackageEncodedClosure& OutClosure,
 		const FAssetPackageCaptureOptions& Options) -> ObjectPackage::FPackageWriterResult
 	{
-		const auto* Codec = FindAssetPackageWriter(OrdinaryAssetPackageWriterVersion);
-		if (!Codec)
-			return {.Failure = ObjectPackage::EPackageWriterFailure::InvalidInput,
-				.Reason = ObjectPackage::EPackageWriterReason::UnsupportedVersion,
-				.Message = "The ordinary asset package writer is unavailable."};
 		ObjectPackage::FLinkerTables Linker;
-		if (auto Capture = CaptureLivePackageLinker(Package, Options, Linker, Codec->FormatVersion); !Capture)
+		if (auto Capture = CaptureLivePackageLinker(Package, Options, Linker); !Capture)
 		{
 			const auto& Error = Capture.error();
 			return {.Failure = ObjectPackage::EPackageWriterFailure::InvalidInput,
@@ -73,7 +67,7 @@ namespace Durin
 					? ObjectPackage::EPackageWriterReason::UnsupportedVersion : ObjectPackage::EPackageWriterReason::None,
 				.Cause = ToError(Error)};
 		}
-		return Codec->Write(Linker, OutClosure);
+		return TaggedPackage::EncodeLinker(Linker, OutClosure);
 	}
 
 	auto SerializeAssetPackageBytes(
@@ -105,7 +99,7 @@ namespace Durin
 	{
 		struct FAssetSave final : FPackageSaveOperation
 		{
-			ObjectPackage::FPackageRegistryData Registry;
+			ObjectPackage::FPackageMetadata Registry;
 
 			auto Begin(DPackage* InPackage, const FAssetPackageSaveArgs& Args) -> FSavePackageResult
 			{
@@ -122,7 +116,7 @@ namespace Durin
 				if (auto Result = AssetPrivate::CaptureRedirectDestinations(InPackage, SaveContext.Options.Capture); !Result)
 					return {.Error = ToError(Result.error())};
 				if (auto Result = Prepare(InPackage, std::move(SaveContext), &Registry); !Result) return Result;
-				if (!ArePackageAssetsValid(Registry.TopLevelAssets, Registry.PackagePath, Registry.ExportCount, Registry.HardPackageReferences))
+				if (!ArePackageAssetsValid(Registry.TopLevelAssets, Registry.PackagePath, Registry.Summary.ExportCount, Registry.HardPackageDependencies))
 					return WriteFailure(AssetWriteErrors::InvalidData, "Invalid saved package asset metadata.");
 				return {};
 			}
@@ -142,7 +136,7 @@ namespace Durin
 				auto Result = FPackageSaveOperation::Complete(&Stamp);
 				if (Stamp.Exists)
 				{
-					auto Header = FAssetPackageHeader::FromRegistry(std::move(Registry), OrdinaryAssetPackageWriterVersion);
+					auto Header = FAssetPackageHeader::FromMetadata(std::move(Registry));
 					AssetPrivate::PublishSavedPackage(Package.Get(), Header, Destination, Stamp);
 				}
 				return Result;
@@ -236,20 +230,18 @@ namespace Durin
 		if (PhysicalPath.empty())
 			return Error(AssetWriteErrors::InvalidPath,
 				"The asset admission path is outside mounted package content.");
-		FAssetPackageHeader Header;
-		if (FAssetRegistryResult Result = ReadAssetPackageHeader(
-			PhysicalPath, Path, Header); !Result)
-			return std::unexpected(Durin::ToError(Result));
 		auto ReadAccess = FPackageFileAccess::TryReadPackage(std::filesystem::path(PhysicalPath));
 		if (!ReadAccess) return Error(AssetWriteErrors::InUse, "Package output is being written.");
-		auto Loaded = FFileHelper::LoadFileToArray(PhysicalPath);
+		auto Loaded = FFileHelper::LoadFileToArray(PhysicalPath, {.MaximumBytes = ObjectPackage::DastMaximumPackageBytes});
 		if (!Loaded) return std::unexpected(ToError(Loaded.error()));
 		FByteBuffer Bytes = std::move(*Loaded);
 		FByteBuffer BulkBytes;
 		if (auto Result = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Result)
 			return std::unexpected(Result.error());
-		if (auto Result = ValidateAssetPackageBytes(Bytes, Path, BulkBytes); !Result)
-			return std::unexpected(Result.error());
+		ObjectPackage::FLinkerTables Linker;
+		if (auto Result = AssetPrivate::TaggedPackage::ReadLinker({Bytes, BulkBytes, Path}, Linker); !Result)
+			return Result;
+		auto Header = FAssetPackageHeader::FromMetadata(std::move(Linker.Metadata));
 		std::error_code ErrorCode;
 		const auto LastWriteTime = std::filesystem::last_write_time(
 			PhysicalPath, ErrorCode);

@@ -85,7 +85,7 @@ namespace Durin::ObjectPackage
 
 	// Builds one detached canonical token and replaces output only after complete success.
 	COREDOBJECT_API auto BuildCanonicalMapKeyToken(
-		const FSerializedType& Type,
+		FPropertyTypeName Type,
 		const FSerializedValue& Value,
 		FByteBuffer& OutToken) -> std::expected<void, FCanonicalMapKeyError>;
 }

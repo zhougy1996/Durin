@@ -46,7 +46,6 @@ namespace Durin
 		uint32 SourceFormatVersion = 0;
 
 		ENGINE_API auto TryReadString(std::string& OutValue) const -> bool;
-		ENGINE_API auto TryReadStruct(DStruct* Struct, void* OutValue) const -> bool;
 		ENGINE_API auto TryReadObjectReference(
 			FAssetPackageObjectReference& OutValue
 		) const -> bool;

@@ -3,13 +3,8 @@
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 
-#include "Asset/Asset.h"
-#include "Asset/AssetImportData.h"
-#include "Asset/PackageInspection.h"
-#include "StaticMesh/StaticMesh.h"
-#include "Texture/Texture2D.h"
-#include "Texture/TextureCube.h"
-#include "Texture/VolumeTexture.h"
+#include "AssetRegistry/Catalog.h"
+#include "Json/Json.h"
 
 namespace Durin
 {
@@ -17,11 +12,9 @@ namespace Durin
 	{
 		struct FSourceReferenceSnapshot
 		{
-			std::unordered_map<std::string, std::vector<FSourceReference>> References;
+			std::unordered_map<std::string, std::vector<FTopLevelAssetPath>> References;
 			uint64 RegistryRevision = 0;
 			uint64 Generation = 0;
-			size_t MaximumPackageInspections = 0;
-			size_t InspectedPackageCount = 0;
 			std::string Warning;
 		};
 	}
@@ -42,69 +35,39 @@ namespace Durin
 			return Service;
 		}
 
-		auto AddReference(
-			std::unordered_map<std::string, std::vector<FSourceReference>>& References,
-			const FPackagePath& PackagePath,
-			std::string_view AssetClassName,
-			std::string_view SourcePath) -> void
-		{
-			if (SourcePath.empty()) return;
-			References[std::string(SourcePath)].push_back({
-				.AssetPath = PackagePath,
-				.AssetClassName = std::string(AssetClassName)});
-		}
-
-		auto InspectSourceFields(
-			const FPackageData& Data,
-			std::unordered_map<std::string, std::vector<FSourceReference>>& References)
-			-> bool
-		{
-			FAssetPackageInspection Inspection;
-			if (!InspectAssetPackage(Data.PhysicalPath, Inspection)) return false;
-			if (auto ImportInfo = InspectAssetImportInfo(Inspection); ImportInfo)
-			{
-				if (Inspection.Objects.empty()) return false;
-				for (const FSourceFile& Source : ImportInfo->Sources)
-					AddReference(References, Data.PackagePath,
-						Inspection.Objects.front().ClassName, Source.Hint);
-				return true;
-			}
-
-			return true;
-		}
-
-		auto BuildSnapshot(
-			uint64 Generation,
-			size_t MaximumPackageInspections)
-			-> SourceReferencePrivate::FSourceReferenceSnapshot
+		auto BuildSnapshot(uint64 Generation) -> SourceReferencePrivate::FSourceReferenceSnapshot
 		{
 			SourceReferencePrivate::FSourceReferenceSnapshot Snapshot;
 			Snapshot.Generation = Generation;
-			Snapshot.MaximumPackageInspections = MaximumPackageInspections;
-			const FAssetCatalogSnapshot Catalog =
-				CaptureAssetCatalogSnapshot();
+			const auto Catalog = CaptureAssetCatalogSnapshot();
 			Snapshot.RegistryRevision = Catalog.Revision;
-			for (const auto& [Path, Asset] : Catalog.Assets)
+			for (const auto& [Path, Package] : Catalog.Assets)
 			{
-				if (Snapshot.InspectedPackageCount >= MaximumPackageInspections)
+				for (const auto& Asset : Package.TopLevelAssets)
 				{
-					Snapshot.Warning = std::format(
-						"Source reference inspection stopped after {} packages; impact results are incomplete.",
-						MaximumPackageInspections);
-					break;
-				}
-				++Snapshot.InspectedPackageCount;
-				if (!InspectSourceFields(Asset, Snapshot.References)
-					&& Snapshot.Warning.empty())
-				{
-					Snapshot.Warning =
-						"One or more source-bearing packages could not be inspected; impact results may be incomplete.";
+					const auto* Tag = Asset.FindTag("AssetImportData");
+					if (!Tag) continue;
+					constexpr auto InvalidTag = "Invalid AssetImportData tag. Source references may be incomplete.";
+					FJsonDocument Files;
+					if (!Files.Parse(*Tag) || !Files.GetRootView().IsObject())
+					{
+						Snapshot.Warning = InvalidTag;
+						continue;
+					}
+					Files.GetRootView().ForEachObjectMember([&](std::string_view, FJsonNodeView Value) {
+						if (!Value.IsString())
+							Snapshot.Warning = InvalidTag;
+						else if (auto Hint = Value.GetString(); !Hint.empty())
+						{
+							auto& Assets = Snapshot.References[std::move(Hint)];
+							if (Assets.empty() || Assets.back() != Asset.AssetPath)
+								Assets.push_back(Asset.AssetPath);
+						}
+					});
 				}
 			}
-			for (auto& [SourcePath, Assets] : Snapshot.References)
-				std::ranges::sort(Assets, {}, [](const FSourceReference& Reference) {
-					return Reference.AssetPath.ToString();
-				});
+			for (auto& [Hint, Assets] : Snapshot.References)
+				std::ranges::sort(Assets);
 			return Snapshot;
 		}
 
@@ -131,7 +94,7 @@ namespace Durin
 		if (Pending.IsValid()) Pending.Wait();
 	}
 
-	auto FSourceReferenceIndex::RequestRefresh(size_t MaximumPackageInspections) -> void
+	auto FSourceReferenceIndex::RequestRefresh() -> void
 	{
 		CheckGameThread();
 		if (IsEngineExitRequested()) return;
@@ -139,12 +102,10 @@ namespace Durin
 		std::lock_guard Lock(Service.Mutex);
 		PublishCompletedBuild(Service);
 		RequestedGeneration = Service.Generation;
-		RequestedMaximumPackageInspections = MaximumPackageInspections;
 		const uint64 CatalogRevision = GetAssetCatalogRevision();
 		if (Service.Published
 			&& Service.Published->Generation == Service.Generation
-			&& Service.Published->RegistryRevision == CatalogRevision
-			&& Service.Published->MaximumPackageInspections == MaximumPackageInspections)
+			&& Service.Published->RegistryRevision == CatalogRevision)
 		{
 			Snapshot = Service.Published;
 			return;
@@ -153,16 +114,15 @@ namespace Durin
 		{
 			Service.BuildTask = Tasks::Launch(
 				"BuildSourceReferenceIndex",
-				[Generation = Service.Generation, MaximumPackageInspections] {
+				[Generation = Service.Generation] {
 					return std::make_shared<const SourceReferencePrivate::FSourceReferenceSnapshot>(
-						BuildSnapshot(Generation, MaximumPackageInspections));
+						BuildSnapshot(Generation));
 				});
-
 		}
 		Snapshot = Service.Published;
 	}
 
-	auto FSourceReferenceIndex::Refresh(size_t MaximumPackageInspections) -> void
+	auto FSourceReferenceIndex::Refresh() -> void
 	{
 		CheckGameThread();
 		if (IsEngineExitRequested()) return;
@@ -173,19 +133,17 @@ namespace Durin
 			PublishCompletedBuild(Service);
 			Generation = Service.Generation;
 			RequestedGeneration = Generation;
-			RequestedMaximumPackageInspections = MaximumPackageInspections;
 			const uint64 CatalogRevision = GetAssetCatalogRevision();
 			if (Service.Published
 				&& Service.Published->Generation == Generation
-				&& Service.Published->RegistryRevision == CatalogRevision
-				&& Service.Published->MaximumPackageInspections == MaximumPackageInspections)
+				&& Service.Published->RegistryRevision == CatalogRevision)
 			{
 				Snapshot = Service.Published;
 				return;
 			}
 		}
 		auto Built = std::make_shared<const SourceReferencePrivate::FSourceReferenceSnapshot>(
-			BuildSnapshot(Generation, MaximumPackageInspections));
+			BuildSnapshot(Generation));
 		{
 			std::lock_guard Lock(Service.Mutex);
 			if (Generation == Service.Generation) Service.Published = Built;
@@ -202,13 +160,13 @@ namespace Durin
 	}
 
 	auto FSourceReferenceIndex::FindReferences(std::string_view SourceVirtualPath) const
-		-> std::span<const FSourceReference>
+		-> std::span<const FTopLevelAssetPath>
 	{
 		if (!Snapshot) return {};
 		const auto It = Snapshot->References.find(std::string(SourceVirtualPath));
 		return It == Snapshot->References.end()
-			? std::span<const FSourceReference>{}
-			: std::span<const FSourceReference>(It->second);
+			? std::span<const FTopLevelAssetPath>{}
+			: std::span<const FTopLevelAssetPath>(It->second);
 	}
 
 	auto FSourceReferenceIndex::IsBuilding() const -> bool
@@ -222,18 +180,12 @@ namespace Durin
 	{
 		return !IsEngineExitRequested() && Snapshot
 			&& Snapshot->Generation == RequestedGeneration
-			&& Snapshot->MaximumPackageInspections == RequestedMaximumPackageInspections
 			&& Snapshot->RegistryRevision == GetAssetCatalogRevision();
 	}
 
 	auto FSourceReferenceIndex::GetRegistryRevision() const -> uint64
 	{
 		return Snapshot ? Snapshot->RegistryRevision : 0;
-	}
-
-	auto FSourceReferenceIndex::GetInspectedPackageCount() const -> size_t
-	{
-		return Snapshot ? Snapshot->InspectedPackageCount : 0;
 	}
 
 	auto FSourceReferenceIndex::GetWarning() const -> const std::string&

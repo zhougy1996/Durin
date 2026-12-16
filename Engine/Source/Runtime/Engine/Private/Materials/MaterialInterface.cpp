@@ -354,6 +354,15 @@ namespace Durin
 		return Result;
 	}
 
+#if DURIN_WITH_EDITORONLY_DATA
+	auto DMaterialInterface::GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void
+	{
+		Super::GetAssetRegistryTags(Context);
+		if (const auto* Import = GetAssetImportData())
+			Import->GetSourceData().AddSourceFileTag(Context);
+	}
+#endif
+
 	DMaterialInterface::DMaterialInterface(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 		, MaterialRenderProxy(IsTemplateConstructionPurpose(ObjectInitializer.Purpose)

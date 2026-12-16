@@ -23,8 +23,7 @@ namespace Durin::AssetPrivate
  }
 
  auto CaptureLivePackageLinker(DPackage* Package,
-  const FAssetPackageCaptureOptions& Options, ObjectPackage::FLinkerTables& OutLinker,
-  uint32 FormatVersion) -> std::expected<void, FPackageCaptureError>
+  const FAssetPackageCaptureOptions& Options, ObjectPackage::FLinkerTables& OutLinker) -> std::expected<void, FPackageCaptureError>
  {
   FSavePackageContext SaveContext;
   SaveContext.Options.Mode = Options.Serialization.Mode;
@@ -36,6 +35,6 @@ namespace Durin::AssetPrivate
   Capture.SaveOverrides = Options.Serialization.SaveOverrides;
   Capture.PropertyFilter = Options.Serialization.PropertyFilter;
   if (auto Result = CaptureRedirectDestinations(Package, Capture); !Result) return Result;
-  return SaveContext.Capture(Package, OutLinker, FormatVersion);
+  return SaveContext.Capture(Package, OutLinker);
  }
 }

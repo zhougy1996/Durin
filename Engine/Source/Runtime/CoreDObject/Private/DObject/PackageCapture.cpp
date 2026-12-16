@@ -142,10 +142,9 @@ namespace Durin::PackagePrivate
 				const std::unordered_map<DObject*, uint64>& InObjectIds,
 				const FPackageCaptureOptions& InOptions,
 				bool bInCapturePayload,
-				uint32 TargetFormatVersion,
 				FXxHash128 InContainerHash)
 				: FObjectArchive(MakeArchiveState(InOptions, bInCapturePayload), FArchiveVersionContext{
-						std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), TargetFormatVersion}}, {}})
+						std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}}, {}})
 				, ObjectIds(InObjectIds), Options(InOptions), bCapturePayload(bInCapturePayload)
 				, ContainerHash(InContainerHash)
 			{
@@ -194,14 +193,6 @@ namespace Durin::PackagePrivate
 				const FArchiveBulkDataParameters& Parameters) -> void override
 			{
 				if (IsError() || SuppressedDepth != 0) return;
-				const FArchiveFormatVersion* DastVersion =
-					GetVersionContext().FindFormat(FName("DAST"));
-				if (!DastVersion || !ObjectPackage::IsSupportedPackageReaderVersion(DastVersion->Version))
-				{
-					CaptureFailure.Actual = DastVersion ? DastVersion->Version : 0;
-					FailCapture(EPackageCaptureReason::BulkVersion, EArchiveFailureCode::InvalidData);
-					return;
-				}
 				const bool bCooked = IsCooking();
 				uint64 FieldIndex = Package.BulkPayloads.size() + 1;
 				if (bCooked && !Value.PayloadId.IsValid())
@@ -650,12 +641,11 @@ namespace Durin::PackagePrivate
 			const std::unordered_map<DObject*, uint64>& ObjectIds,
 			const FPackageCaptureOptions& Options,
 			bool bCapturePayload,
-			uint32 TargetFormatVersion,
 			FXxHash128 ContainerHash,
 			FCapturedPackage& OutPackage) -> std::expected<void, FPackageCaptureError>
 		{
 			FAuthoredCaptureArchive Archive(
-				ObjectIds, Options, bCapturePayload, TargetFormatVersion, ContainerHash);
+				ObjectIds, Options, bCapturePayload, ContainerHash);
 			for (DObject* Object : Objects)
 			{
 				Archive.SetCurrentObject(Object);
@@ -702,191 +692,74 @@ namespace Durin::PackagePrivate
 			return Writer.IsError() ? FXxHash128{} : FXxHash128::HashBuffer(Bytes);
 		}
 
-		auto FindLinkerSchema(std::span<const ObjectPackage::FSerializedSchema> Schemas,
-			std::string_view Name) -> const ObjectPackage::FSerializedSchema*
-		{
-			const auto It = std::ranges::find(Schemas, Name,
-				&ObjectPackage::FSerializedSchema::QualifiedName);
-			return It == Schemas.end() ? nullptr : &*It;
-		}
-
 		auto AdaptLinkerType(const FArchiveLogicalTypeDescriptor& Input,
-			ObjectPackage::FSerializedType& OutType, FPackageCaptureError& OutError) -> bool
+			ObjectPackage::FPropertyTypeName& OutType, FPackageCaptureError& OutError) -> bool
 		{
 			using K = FArchiveLogicalTypeDescriptor::EKind;
 			using O = ObjectPackage::EValueKind;
-			ObjectPackage::FSerializedType Type;
+			O Kind{};
+			std::string Name;
+			uint64 Parameter = 0;
+			std::array<ObjectPackage::FPropertyTypeName, 2> Children;
+			size_t Count = 0;
 			switch (Input.Kind)
 			{
 			case K::Scalar:
-				if (Input.bFloating) Type.Kind = Input.BitWidth == 32 ? O::F32 : O::F64;
-				else if (Input.bSigned) Type.Kind = Input.BitWidth == 8 ? O::I8
+				if (Input.bFloating) Kind = Input.BitWidth == 32 ? O::F32 : O::F64;
+				else if (Input.bSigned) Kind = Input.BitWidth == 8 ? O::I8
 					: Input.BitWidth == 16 ? O::I16 : Input.BitWidth == 32 ? O::I32 : O::I64;
-				else Type.Kind = Input.BitWidth == 8 ? O::U8
+				else Kind = Input.BitWidth == 8 ? O::U8
 					: Input.BitWidth == 16 ? O::U16 : Input.BitWidth == 32 ? O::U32 : O::U64;
 				break;
 			case K::Enum:
-				Type.Kind = O::Enum;
-				Type.QualifiedName = Input.QualifiedType.ToString();
-				Type.Parameter = static_cast<uint64>(Input.BitWidth == 8 ? O::U8
+				Kind = O::Enum;
+				Name = Input.QualifiedType.ToString();
+				Parameter = Input.bSigned
+					? static_cast<uint64>(Input.BitWidth == 8 ? O::I8
+						: Input.BitWidth == 16 ? O::I16 : Input.BitWidth == 32 ? O::I32 : O::I64)
+					: static_cast<uint64>(Input.BitWidth == 8 ? O::U8
 					: Input.BitWidth == 16 ? O::U16 : Input.BitWidth == 32 ? O::U32 : O::U64);
 				break;
-			case K::String: Type.Kind = O::String; break;
-			case K::Name: Type.Kind = O::Name; break;
-			case K::Guid: Type.Kind = O::Guid; break;
-			case K::Bytes: Type.Kind = O::Bytes; break;
-			case K::BulkData: Type.Kind = O::BulkData; break;
+			case K::String: Kind = O::String; break;
+			case K::Name: Kind = O::Name; break;
+			case K::Guid: Kind = O::Guid; break;
+			case K::Bytes: Kind = O::Bytes; break;
+			case K::BulkData: Kind = O::BulkData; break;
 			case K::Object:
-				Type.Kind = O::HardReference; Type.QualifiedName = Input.QualifiedType.ToString(); break;
+				Kind = O::HardReference; Name = Input.QualifiedType.ToString(); break;
 			case K::SoftObject:
-				Type.Kind = O::SoftReference; Type.QualifiedName = Input.QualifiedType.ToString(); break;
+				Kind = O::SoftReference; Name = Input.QualifiedType.ToString(); break;
 			case K::WeakObject:
 				OutError = {.Reason = EPackageCaptureReason::WeakObject};
 				return false;
 			case K::Struct:
-				Type.Kind = O::Struct;
-				Type.QualifiedName = Input.QualifiedType.ToString();
+				Kind = O::Struct;
+				Parameter = Input.NativeFieldVersion;
+				Name = Input.QualifiedType.ToString();
 				break;
 			case K::Array: case K::FixedArray:
 			{
-				ObjectPackage::FSerializedType Element;
 				if (!Input.ElementType) { OutError = {.Reason = EPackageCaptureReason::MissingChildType}; return false; }
-				if (!AdaptLinkerType(*Input.ElementType, Element, OutError)) return false;
-				Type.Kind = Input.Kind == K::Array ? O::Array : O::FixedArray;
-				Type.Parameter = Input.Kind == K::FixedArray ? Input.FixedArrayDimension : 0;
-				Type.Children.push_back(std::move(Element));
-				OutType = std::move(Type);
-				return true;
+				if (!AdaptLinkerType(*Input.ElementType, Children[0], OutError)) return false;
+				Kind = Input.Kind == K::Array ? O::Array : O::FixedArray;
+				Parameter = Input.Kind == K::FixedArray ? Input.FixedArrayDimension : 0;
+				Count = 1;
+				break;
 			}
 			case K::Map:
 			{
-				ObjectPackage::FSerializedType Key, Value;
 				if (!Input.KeyType || !Input.ValueType) { OutError = {.Reason = EPackageCaptureReason::MissingChildType}; return false; }
-				if (!AdaptLinkerType(*Input.KeyType, Key, OutError)
-					|| !AdaptLinkerType(*Input.ValueType, Value, OutError)) return false;
-				Type.Kind = O::Map;
-				Type.Children = {std::move(Key), std::move(Value)};
-				OutType = std::move(Type);
-				return true;
+				if (!AdaptLinkerType(*Input.KeyType, Children[0], OutError)
+					|| !AdaptLinkerType(*Input.ValueType, Children[1], OutError)) return false;
+				Kind = O::Map;
+				Count = 2;
+				break;
 			}
 			}
-			OutType = std::move(Type);
-			return true;
-		}
-
-		auto DiscoverLinkerField(const FCapturedNode& Node,
-			ObjectPackage::FLinkerTables& Linker, FPackageCaptureError& OutError) -> bool
-		{
-			if (Node.Kind != ENodeKind::Field)
-			{
-				OutError = {.Reason = EPackageCaptureReason::FieldEventKind};
-				return false;
-			}
-			std::function<bool(const FCapturedNode&)> DiscoverChildren = [&](const FCapturedNode& Child) {
-				if (Child.Kind == ENodeKind::Field) return DiscoverLinkerField(Child, Linker, OutError);
-				for (const FCapturedNode& Nested : Child.Children)
-					if (!DiscoverChildren(Nested)) return false;
-				return true;
-			};
-			for (const FCapturedNode& Child : Node.Children)
-				if (!DiscoverChildren(Child)) return false;
-
-			ObjectPackage::FSerializedType Type;
-			if (!AdaptLinkerType(Node.Field.LogicalType, Type, OutError))
-			{
-				OutError.SchemaName = Node.Field.DeclaringType.ToString();
-				OutError.FieldName = Node.Field.Name.ToString();
-				return false;
-			}
-			if (Node.ReflectedProperty
-				&& Node.ReflectedProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
-				Type = {.Kind = ObjectPackage::EValueKind::Bool};
-			const std::string SchemaName = Node.Field.DeclaringType.ToString();
-			const std::string FieldName = Node.Field.Name.ToString();
-			auto Schema = std::ranges::find(Linker.Schemas, SchemaName,
-				&ObjectPackage::FSerializedSchema::QualifiedName);
-			if (Schema == Linker.Schemas.end())
-			{
-				Linker.Schemas.push_back({SchemaName, {}});
-				Schema = std::prev(Linker.Schemas.end());
-			}
-			auto Existing = std::ranges::find(Schema->Fields, FieldName,
-				&ObjectPackage::FSerializedField::Name);
-			if (Existing == Schema->Fields.end()) Schema->Fields.push_back({FieldName, Type, 0});
-			else if (Existing->Type != Type)
-			{
-				OutError = {.Reason = EPackageCaptureReason::FieldTypeChanged, .SchemaName = SchemaName, .FieldName = FieldName};
-				return false;
-			}
-			Linker.Types.push_back(std::move(Type));
-			return true;
-		}
-
-		auto ExpandLinkerType(const ObjectPackage::FSerializedType& Input,
-			std::span<const ObjectPackage::FSerializedSchema> Schemas,
-			ObjectPackage::FSerializedType& OutType, FPackageCaptureError& OutError,
-			uint32 Depth = 0) -> bool
-		{
-			if (Depth > ObjectPackage::DastMaximumValueDepth)
-			{
-				OutError = {.Reason = EPackageCaptureReason::TypeDepth, .SchemaName = Input.QualifiedName, .Actual = Depth, .Expected = ObjectPackage::DastMaximumValueDepth};
-				return false;
-			}
-			ObjectPackage::FSerializedType Type{
-				.Kind = Input.Kind,
-				.QualifiedName = Input.QualifiedName,
-				.Parameter = Input.Parameter};
-			if (Input.Kind == ObjectPackage::EValueKind::Struct)
-			{
-				if (const auto* Schema = FindLinkerSchema(Schemas, Input.QualifiedName))
-					for (const auto& Field : Schema->Fields)
-					{
-						ObjectPackage::FSerializedType Child;
-						if (!ExpandLinkerType(Field.Type, Schemas, Child, OutError, Depth + 1))
-							return false;
-						Type.Children.push_back(std::move(Child));
-					}
-			}
-			else for (const auto& InputChild : Input.Children)
-			{
-				ObjectPackage::FSerializedType Child;
-				if (!ExpandLinkerType(InputChild, Schemas, Child, OutError, Depth + 1))
-					return false;
-				Type.Children.push_back(std::move(Child));
-			}
-			OutType = std::move(Type);
-			return true;
-		}
-
-		auto FinalizeLinkerTypes(ObjectPackage::FLinkerTables& Linker,
-			FPackageCaptureError& OutError) -> bool
-		{
-			const std::vector<ObjectPackage::FSerializedSchema> ShallowSchemas = Linker.Schemas;
-			std::vector<ObjectPackage::FSerializedSchema> Schemas;
-			Schemas.reserve(ShallowSchemas.size());
-			for (const auto& InputSchema : ShallowSchemas)
-			{
-				ObjectPackage::FSerializedSchema Schema{.QualifiedName = InputSchema.QualifiedName};
-				Schema.Fields.reserve(InputSchema.Fields.size());
-				for (const auto& InputField : InputSchema.Fields)
-				{
-					ObjectPackage::FSerializedType Type;
-					if (!ExpandLinkerType(InputField.Type, ShallowSchemas, Type, OutError)) return false;
-					Schema.Fields.push_back({InputField.Name, std::move(Type), InputField.AuthoredFlags});
-				}
-				Schemas.push_back(std::move(Schema));
-			}
-			std::vector<ObjectPackage::FSerializedType> Types;
-			Types.reserve(Linker.Types.size());
-			for (const auto& InputType : Linker.Types)
-			{
-				ObjectPackage::FSerializedType Type;
-				if (!ExpandLinkerType(InputType, ShallowSchemas, Type, OutError)) return false;
-				Types.push_back(std::move(Type));
-			}
-			Linker.Schemas = std::move(Schemas);
-			Linker.Types = std::move(Types);
-			return true;
+			OutType = ObjectPackage::FPropertyTypeName::TryIntern(Kind, Name, Parameter, std::span(Children).first(Count));
+			if (!OutType.IsEmpty()) return true;
+			OutError = {.Reason = EPackageCaptureReason::InvalidFieldType};
+			return false;
 		}
 
 		template<typename T>
@@ -913,6 +786,11 @@ namespace Durin::PackagePrivate
 			});
 			return It == Fields->end() ? nullptr : &*It;
 		}
+
+		auto MaterializeProperty(const FCapturedNode& Field, const FDefaultDeltaFieldPlan* Delta,
+			const FCapturedPackage& Package, std::span<const uint64> InternalReferenceIds,
+			ObjectPackage::FLinkerTables& Linker, std::vector<ObjectPackage::FPropertyTag>& Properties,
+			FPackageCaptureError& OutError) -> bool;
 
 		auto MaterializeLinkerValue(const FCapturedNode& Node, const FArchiveLogicalTypeDescriptor& Type,
 			const FCapturedPackage& Package, std::span<const uint64> InternalReferenceIds,
@@ -953,7 +831,6 @@ namespace Durin::PackagePrivate
 			if (Type.Kind == K::Struct)
 			{
 				if (!Node.Raw.empty()) return Invalid();
-				Out.FieldTypes.emplace();
 				Out.Baseline = !DeltaNode || DeltaNode->Baseline == EDefaultDeltaBaselineKind::None
 					? EArchiveStructBaseline::Complete
 					: DeltaNode->Baseline == EDefaultDeltaBaselineKind::StructTypeDefault
@@ -962,24 +839,8 @@ namespace Durin::PackagePrivate
 				{
 					const FDefaultDeltaFieldPlan* DeltaField = FindDeltaField(DeltaNode ? &DeltaNode->Fields : nullptr, ChildNode.Field);
 					if (DeltaNode && !DeltaField) return Invalid();
-					if (DeltaField && DeltaField->Disposition == EDefaultDeltaDisposition::Omitted) continue;
-					const auto Schema = std::ranges::find(Linker.Schemas, Type.QualifiedType.ToString(), &ObjectPackage::FSerializedSchema::QualifiedName);
-					if (Schema == Linker.Schemas.end()) return Invalid();
-					const auto Field = std::ranges::find(Schema->Fields, ChildNode.Field.Name.ToString(), &ObjectPackage::FSerializedField::Name);
-					if (Field == Schema->Fields.end()) return Invalid();
-					Out.FieldTypes->push_back(Field->Type);
-					ObjectPackage::FSerializedValue Child;
-					if (!MaterializeLinkerValue(ChildNode, ChildNode.Field.LogicalType, Package, InternalReferenceIds,
-						Linker, Child, OutError,
-						DeltaField && DeltaField->Value ? DeltaField->Value.get() : nullptr))
-					{
-						OutError.Route.insert(OutError.Route.begin(), ChildNode.Field.Name.ToString()); return false;
-					}
-					Out.FieldNames.push_back(ChildNode.Field.Name.ToString());
-					Out.Provenances.push_back(DeltaField && DeltaField->Provenance == EDefaultDeltaProvenance::Forced
-						? ObjectPackage::EPropertyProvenance::Forced
-						: ObjectPackage::EPropertyProvenance::Explicit);
-					Out.Elements.push_back(std::move(Child));
+					if (!MaterializeProperty(ChildNode, DeltaField, Package, InternalReferenceIds,
+						Linker, Out.Properties, OutError)) return false;
 				}
 				return true;
 			}
@@ -987,8 +848,10 @@ namespace Durin::PackagePrivate
 			size_t Offset = 0;
 			switch (Type.Kind)
 			{
+			case K::Enum:
 			case K::Scalar:
-				if (Node.Kind == ENodeKind::Field && Node.ReflectedProperty
+			{
+				if (Type.Kind == K::Scalar && Node.Kind == ENodeKind::Field && Node.ReflectedProperty
 					&& Node.ReflectedProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
 				{
 					uint8 Encoded = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Encoded) || Encoded > 1) return Invalid();
@@ -1004,15 +867,9 @@ namespace Durin::PackagePrivate
 				else if (Type.BitWidth == 32) { uint32 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); if (Type.bSigned) Out.Signed = int32(Bits); else Out.Unsigned = Bits; }
 				else { uint64 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); if (Type.bSigned) Out.Signed = int64(Bits); else Out.Unsigned = Bits; }
 				break;
-			case K::Enum:
-				if (Type.BitWidth == 8) { uint8 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); Out.Unsigned = Bits; }
-				else if (Type.BitWidth == 16) { uint16 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); Out.Unsigned = Bits; }
-				else if (Type.BitWidth == 32) { uint32 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); Out.Unsigned = Bits; }
-				else { uint64 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); Out.Unsigned = Bits; }
-				break;
+			}
 			case K::String: case K::Name:
 				if (!ReadCapturedString(Node.Raw, Offset, Out.Text)) return Invalid();
-				if (Type.Kind == K::Name && !Out.Text.empty()) Linker.Names.push_back(Out.Text);
 				break;
 			case K::Guid:
 				if (!ReadCaptured(std::span(Node.Raw), Offset, Out.Guid.A) || !ReadCaptured(std::span(Node.Raw), Offset, Out.Guid.B)
@@ -1066,8 +923,7 @@ namespace Durin::PackagePrivate
 					{
 						Invalid(); OutError.Cause = PathResult.error(); return false;
 					}
-					Linker.Names.push_back(Out.Text);
-					Linker.Summary.SoftPackageDependencies.push_back(Path.GetPackagePath());
+					Linker.Metadata.SoftPackageDependencies.push_back(Path.GetPackagePath());
 				}
 				break;
 			}
@@ -1076,17 +932,44 @@ namespace Durin::PackagePrivate
 			return Offset == Node.Raw.size() || Invalid();
 		}
 
+		auto MaterializeProperty(const FCapturedNode& Field, const FDefaultDeltaFieldPlan* Delta,
+			const FCapturedPackage& Package, std::span<const uint64> InternalReferenceIds,
+			ObjectPackage::FLinkerTables& Linker, std::vector<ObjectPackage::FPropertyTag>& Properties,
+			FPackageCaptureError& OutError) -> bool
+		{
+			if (Delta && Delta->Disposition == EDefaultDeltaDisposition::Omitted) return true;
+			ObjectPackage::FPropertyTag Tag{.DeclaringType = Field.Field.DeclaringType.ToString(),
+				.FieldName = Field.Field.Name.ToString(),
+				.Provenance = Delta && Delta->Provenance == EDefaultDeltaProvenance::Forced
+					? ObjectPackage::EPropertyProvenance::Forced : ObjectPackage::EPropertyProvenance::Explicit};
+			if (Field.ReflectedProperty && Field.ReflectedProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
+				Tag.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool);
+			else if (!AdaptLinkerType(Field.Field.LogicalType, Tag.Type, OutError))
+			{
+				OutError.SchemaName = Tag.DeclaringType;
+				OutError.FieldName = Tag.FieldName;
+				return false;
+			}
+			if (!MaterializeLinkerValue(Field, Field.Field.LogicalType, Package, InternalReferenceIds,
+				Linker, Tag.Value, OutError, Delta ? Delta->Value.get() : nullptr))
+			{
+				OutError.Route.insert(OutError.Route.begin(), Tag.FieldName);
+				return false;
+			}
+			Properties.push_back(std::move(Tag));
+			return true;
+		}
+
 		auto BuildLinkerTables(const FCapturedPackage& Captured, const FPackageCaptureOptions& Options,
 			const FPackagePath& PackagePath,
 			std::span<DObject* const> Objects, const FDefaultDeltaPlan& DeltaPlan,
 			std::span<const ObjectPackage::FCustomVersion> CustomVersions,
 			std::span<DObject* const> TopLevelAssets,
-			ObjectPackage::FLinkerTables& Out, FPackageCaptureError& OutError, uint32 FormatVersion) -> bool
+			ObjectPackage::FLinkerTables& Out, FPackageCaptureError& OutError) -> bool
 		{
 			ObjectPackage::FLinkerTables Linker;
-			Linker.FormatVersion = FormatVersion;
-			Linker.Summary.PackagePath = PackagePath;
-			Linker.Summary.HardPackageDependencies = Captured.Dependencies;
+			Linker.Metadata.PackagePath = PackagePath;
+			Linker.Metadata.HardPackageDependencies = Captured.Dependencies;
 			for (const FSoftObjectPath& Target : Captured.HardReferenceTargets)
 				Linker.Imports.push_back({.ObjectPath = Target});
 			Linker.CustomVersions.assign(CustomVersions.begin(), CustomVersions.end());
@@ -1100,10 +983,7 @@ namespace Durin::PackagePrivate
 				const std::string OuterPath = Object.OuterId == 0 ? std::string{} : Paths[Object.OuterId - 1];
 				const std::string Path = OuterPath.empty() ? Object.ObjectName : OuterPath + "/" + Object.ObjectName;
 				Paths[Object.Id - 1] = Path;
-				for (const auto& Field : Object.Fields)
-					if (!DiscoverLinkerField(Field, Linker, OutError)) return false;
 			}
-			if (!FinalizeLinkerTypes(Linker, OutError)) return false;
 			if (Objects.size() != Captured.Objects.size() || DeltaPlan.Objects.size() != Captured.Objects.size())
 			{
 				OutError = {.Reason = EPackageCaptureReason::DeltaGraph, .Actual = DeltaPlan.Objects.size(), .Expected = Captured.Objects.size()}; return false;
@@ -1167,14 +1047,16 @@ namespace Durin::PackagePrivate
 				}
 				if (const auto It = Options.RedirectDestinations.find(Asset);
 					It != Options.RedirectDestinations.end()) RedirectDestination = It->second;
-				Linker.Summary.TopLevelAssets.push_back({.Export = Export,
+				Linker.Metadata.TopLevelAssets.push_back({.Export = Export,
 					.AssetPath = std::move(AssetPath),
-					.ClassName = Asset->GetClass()->GetQualifiedName().ToString(),
+					.AssetClassName = Asset->GetClass()->GetQualifiedName().ToString(),
 					.RedirectDestination = std::move(RedirectDestination),
 					.PrimaryAssetId = Asset->GetPrimaryAssetId(),
 					.AssetBundleData = Asset->GetAssetBundleData()});
+				if (!Options.bCooking)
+					Asset->GetAssetRegistryTags(FAssetRegistryTagsContext(Linker.Metadata.TopLevelAssets.back().TagsAndValues));
 			}
-			std::ranges::sort(Linker.Summary.TopLevelAssets,
+			std::ranges::sort(Linker.Metadata.TopLevelAssets,
 				[](const auto& Left, const auto& Right) { return Left.AssetPath < Right.AssetPath; });
 
 			for (size_t CanonicalIndex = 0; CanonicalIndex < CanonicalOrder.size(); ++CanonicalIndex)
@@ -1193,40 +1075,18 @@ namespace Durin::PackagePrivate
 				{
 					const FDefaultDeltaFieldPlan* DeltaField = FindDeltaField(&DeltaObject.Fields, Field.Field);
 					if (!DeltaField) { OutError = {.Reason = EPackageCaptureReason::MissingDeltaField, .ObjectPath = Paths[Object.Id - 1], .SchemaName = Field.Field.DeclaringType.ToString(), .FieldName = Field.Field.Name.ToString()}; return false; }
-					if (DeltaField->Disposition == EDefaultDeltaDisposition::Omitted) continue;
-					const std::string SchemaName = Field.Field.DeclaringType.ToString();
-					const std::string FieldName = Field.Field.Name.ToString();
-					const auto* Schema = FindLinkerSchema(Linker.Schemas, SchemaName);
-					const auto SchemaField = Schema ? std::ranges::find(
-						Schema->Fields, FieldName, &ObjectPackage::FSerializedField::Name)
-						: std::vector<ObjectPackage::FSerializedField>::const_iterator{};
-					if (!Schema || SchemaField == Schema->Fields.end())
-					{
-						OutError = {.Reason = EPackageCaptureReason::MissingSchemaField, .ObjectPath = Paths[Object.Id - 1], .SchemaName = SchemaName, .FieldName = FieldName}; return false;
-					}
-					ObjectPackage::FSerializedValue Value;
-					if (!MaterializeLinkerValue(Field, Field.Field.LogicalType, Captured, InternalReferenceIds,
-						Linker, Value, OutError,
-						DeltaField->Value ? DeltaField->Value.get() : nullptr))
+					if (!MaterializeProperty(Field, DeltaField, Captured, InternalReferenceIds,
+						Linker, Linker.Exports[CanonicalIndex].Properties, OutError))
 					{
 						OutError.ObjectPath = Paths[Object.Id - 1];
-						OutError.Route.insert(OutError.Route.begin(), FieldName);
 						return false;
 					}
-					Linker.Exports[CanonicalIndex].Properties.push_back({
-						.DeclaringType = SchemaName,
-						.FieldName = FieldName,
-						.Type = SchemaField->Type,
-						.Provenance = DeltaField->Provenance == EDefaultDeltaProvenance::Forced
-							? ObjectPackage::EPropertyProvenance::Forced
-							: ObjectPackage::EPropertyProvenance::Explicit,
-						.Value = std::move(Value)});
 				}
 			}
-			std::ranges::sort(Linker.Summary.SoftPackageDependencies);
-			Linker.Summary.SoftPackageDependencies.erase(std::ranges::unique(
-				Linker.Summary.SoftPackageDependencies).begin(),
-				Linker.Summary.SoftPackageDependencies.end());
+			std::ranges::sort(Linker.Metadata.SoftPackageDependencies);
+			Linker.Metadata.SoftPackageDependencies.erase(std::ranges::unique(
+				Linker.Metadata.SoftPackageDependencies).begin(),
+				Linker.Metadata.SoftPackageDependencies.end());
 			Out = std::move(Linker); return true;
 		}
 
@@ -1295,7 +1155,6 @@ namespace Durin
 		{
 		case EPackageCaptureReason::None: return {};
 		case EPackageCaptureReason::RawOutsideField: return "Authored raw bytes require an active named field.";
-		case EPackageCaptureReason::BulkVersion: return "Package bulk fields require a supported DAST package version.";
 		case EPackageCaptureReason::BulkMetadata: return "Package bulk capture requires valid metadata and verified resident bytes.";
 		case EPackageCaptureReason::BulkAlignment: return "Package bulk field alignment is invalid.";
 		case EPackageCaptureReason::BulkLimit: return "Package bulk segment exceeds the 1 GiB limit.";
@@ -1308,8 +1167,6 @@ namespace Durin
 		case EPackageCaptureReason::FieldOutsideObject: return "An authored field was entered outside an object scope.";
 		case EPackageCaptureReason::ValueOutsideField: return "Authored values require an active named field.";
 		case EPackageCaptureReason::WeakObject: return "Archive weak-object values cannot be represented by the package linker.";
-		case EPackageCaptureReason::FieldEventKind: return "A discovered field node has the wrong event kind.";
-		case EPackageCaptureReason::TypeDepth: return "Live reflected type exceeds the package nesting limit.";
 		case EPackageCaptureReason::ValueManifest: return "Captured Archive events do not match their frozen logical type.";
 		case EPackageCaptureReason::ObjectTopology: return "Captured object ids are not topological.";
 		case EPackageCaptureReason::DeltaGraph: return "Delta plan object graph differs from Archive discovery.";
@@ -1317,7 +1174,6 @@ namespace Durin
 		case EPackageCaptureReason::OuterTopology: return "Captured object has invalid Outer topology.";
 		case EPackageCaptureReason::AssetIdentity: return "A top-level asset has invalid linker identity.";
 		case EPackageCaptureReason::MissingDeltaField: return "Delta plan is missing an Archive field.";
-		case EPackageCaptureReason::MissingSchemaField: return "A captured field is absent from its linker schema.";
 		case EPackageCaptureReason::PackageType: return "Only asset packages can be serialized.";
 		case EPackageCaptureReason::MissingAssets: return "Package has no top-level assets.";
 		case EPackageCaptureReason::CookTarget: return "Cooked package serialization requires an explicit target platform and profile.";
@@ -1329,9 +1185,9 @@ namespace Durin
 		case EPackageCaptureReason::CookGraph: return "Cooked object reachability discovery produced an invalid graph.";
 		case EPackageCaptureReason::BulkIdentity: return "Authored bulk container identity could not be computed.";
 		case EPackageCaptureReason::EmissionMutation: return "Archive emission changed the frozen object, field, type, dependency, or version manifest.";
-		case EPackageCaptureReason::FieldTypeChanged: return std::format("Repeated field discovery changed the logical type of {}::{}.", Error.SchemaName, Error.FieldName);
 		case EPackageCaptureReason::MissingAsset: return std::format("A top-level asset is absent from the captured export topology: {}.", Error.ObjectPath);
 		case EPackageCaptureReason::MissingDeltaObject: return std::format("Delta plan object graph differs at {}.", Error.ObjectPath);
+		case EPackageCaptureReason::InvalidFieldType: return "A captured field has an invalid or oversized type.";
 		case EPackageCaptureReason::MissingChildType: return "An Archive container type has no child descriptor.";
 		case EPackageCaptureReason::ReplacementValue:
 			return "The save override replacement could not be materialized.";
@@ -1370,7 +1226,7 @@ namespace Durin
 
 	auto CapturePackageLinker(DPackage* Package, EDefaultDeltaMode DeltaMode,
 		const FPackageCaptureOptions& InputOptions,
-		ObjectPackage::FLinkerTables& OutLinker, uint32 FormatVersion, std::vector<FObjectKey>* OutExports) -> std::expected<void, FPackageCaptureError>
+		ObjectPackage::FLinkerTables& OutLinker, std::vector<FObjectKey>* OutExports) -> std::expected<void, FPackageCaptureError>
 	{
 		check(IsInGameThread());
 		const auto& Options = InputOptions;
@@ -1471,7 +1327,7 @@ namespace Durin
 		PackagePrivate::FCapturedPackage Discovery;
 		std::expected<void, FPackageCaptureError> Result = PackagePrivate::CapturePackage(
 			Objects, ObjectIds, Options, false,
-			FormatVersion, {}, Discovery);
+			{}, Discovery);
 		if (!Result)
 		{
 			return Result;
@@ -1492,7 +1348,7 @@ namespace Durin
 				ObjectIds.emplace(Objects[Index], Index + 1);
 			Result = PackagePrivate::CapturePackage(
 				Objects, ObjectIds, Options, false,
-				FormatVersion, {}, Discovery);
+				{}, Discovery);
 			if (!Result)
 			{
 				return Result;
@@ -1509,7 +1365,7 @@ namespace Durin
 		PackagePrivate::FCapturedPackage Captured;
 		Result = PackagePrivate::CapturePackage(
 			Objects, ObjectIds, Options, true,
-			FormatVersion, ContainerHash, Captured);
+			ContainerHash, Captured);
 		if (!Result)
 		{
 			return Result;
@@ -1563,7 +1419,7 @@ namespace Durin
 			if (std::ranges::contains(Objects, Asset)) SelectedAssets.push_back(Asset);
 		FPackageCaptureError LinkerError;
 		if (!PackagePrivate::BuildLinkerTables(Captured, Options, PackagePath, Objects,
-				DeltaPlan, CustomVersions, SelectedAssets, OutLinker, LinkerError, FormatVersion))
+				DeltaPlan, CustomVersions, SelectedAssets, OutLinker, LinkerError))
 		{
 			return std::unexpected(std::move(LinkerError));
 		}
@@ -1582,7 +1438,7 @@ namespace Durin
 #endif
 		std::ranges::sort(BuildDependencies);
 		BuildDependencies.erase(std::unique(BuildDependencies.begin(), BuildDependencies.end()), BuildDependencies.end());
-		OutLinker.Summary.BuildPackageDependencies = std::move(BuildDependencies);
+		OutLinker.Metadata.BuildPackageDependencies = std::move(BuildDependencies);
 		if (OutExports) *OutExports = std::vector<FObjectKey>(Objects.begin(), Objects.end());
 		return {};
 	}

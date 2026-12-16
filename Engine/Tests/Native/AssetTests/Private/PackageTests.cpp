@@ -46,7 +46,6 @@
 #include "Asset/AssetPackageTaggedCodec.h"
 #include "Asset/AssetPackageByteSource.h"
 #include "Asset/AssetPropertyKindTraits.h"
-#include "Asset/PackageVersionPolicy.h"
 #include "Asset/BulkData.h"
 #include "Asset/PackageResource.h"
 #include "Asset/EditorBulkData.h"
@@ -78,7 +77,7 @@
 #include "NativeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetTestSupport.h"
-#include "Serialization/BinaryEnvelope.h"
+#include "DObject/PackageFileSummary.h"
 #include "Serialization/BinaryFormat.h"
 #include "Threading/RunnableThread.h"
 #include "DObject/PackageValueCodec.h"
@@ -235,19 +234,6 @@ namespace
 		return Durin::FSoftObjectPath(AssetPath);
 	}
 
-	static_assert(Durin::OrdinaryAssetPackageWriterVersion ==
-		Durin::ObjectPackage::DastV12FormatVersion);
-	static_assert(Durin::ObjectPackage::SupportedPackageReaderVersions ==
-		decltype(Durin::ObjectPackage::SupportedPackageReaderVersions){
-			Durin::ObjectPackage::DastV12FormatVersion});
-	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(10u));
-	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(
-		4));
-	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(
-		5u));
-	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(11u));
-	static_assert(!Durin::ObjectPackage::IsSupportedPackageReaderVersion(
-		7u));
 
 	auto MakeFormerMainObjectPath(const Durin::FPackagePath& PackagePath)
 		-> Durin::FSoftObjectPath
@@ -628,7 +614,12 @@ namespace
 	public:
         static inline std::function<void(Durin::FObjectCookContext&)> CookSchemaHook, CookInstanceHook;
         static inline std::function<Durin::FObjectCookResult(Durin::DObject&, std::string_view, Durin::FCookedPlatformData&)> CookPrepareHook;
-        static inline uint32 CookVersion = 1;
+		auto GetAssetRegistryTags(Durin::FAssetRegistryTagsContext Context) const -> void override
+		{
+			if (!DisplayName.IsNone()) Context.AddTag("TestDisplayName", DisplayName.ToString());
+		}
+
+		static inline uint32 CookVersion = 1;
         static auto AppendToClassSchema(Durin::FObjectCookContext& Context) -> void {
             Durin::FBinaryWriter Writer; Writer.WriteU32(CookVersion);
             Context.Dependencies.push_back({Durin::ECookBuildDependencyKind::SchemaProducerVersion,"class/package-fixture",{},Writer.TakeBytes()});
@@ -1804,31 +1795,19 @@ namespace
 		std::string_view Owner, std::string_view OldName, std::string_view NewName) -> void
 	{
 		using namespace Durin::ObjectPackage;
-		for (auto& Schema : Linker.Schemas)
-			if (Schema.QualifiedName == Owner)
-				for (auto& Field : Schema.Fields)
-					if (Field.Name == OldName) Field.Name = NewName;
-		const auto RenameValue = [&](auto&& Self, const FSerializedType& Type, FSerializedValue& Value) -> void {
-			if (Type.Kind == EValueKind::Struct)
+		const auto RenameValue = [&](auto&& Self, FSerializedValue& Value) -> void {
+			for (auto& Tag : Value.Properties)
 			{
-				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-				{
-					if (Type.QualifiedName == Owner && Value.FieldNames[Index] == OldName)
-						Value.FieldNames[Index] = NewName;
-					Self(Self, Type.Children[Index], Value.Elements[Index]);
-				}
+				if (Tag.DeclaringType == Owner && Tag.FieldName == OldName) Tag.FieldName = NewName;
+				Self(Self, Tag.Value);
 			}
-			else if (Type.Kind == EValueKind::Array || Type.Kind == EValueKind::FixedArray)
-				for (auto& Element : Value.Elements) Self(Self, Type.Children[0], Element);
-			else if (Type.Kind == EValueKind::Map)
-				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-					Self(Self, Type.Children[Index % 2], Value.Elements[Index]);
+			for (auto& Element : Value.Elements) Self(Self, Element);
 		};
 		for (auto& Export : Linker.Exports)
 			for (auto& Property : Export.Properties)
 			{
 				if (Property.DeclaringType == Owner && Property.FieldName == OldName) Property.FieldName = NewName;
-				RenameValue(RenameValue, Property.Type, Property.Value);
+				RenameValue(RenameValue, Property.Value);
 			}
 	}
 } // namespace
@@ -4177,9 +4156,8 @@ TEST(FPackageAssetTests, PackageLoadContextRetainsFirstFailureAndStopsLaterExpor
 	InitializeAssetTests();
 	TStrongObjectPtr<DImportMetadataForTest> Asset(NewObject<DImportMetadataForTest>());
 	ObjectPackage::FPropertyTag Field{.DeclaringType = Asset->GetClass()->GetQualifiedName().ToString(),
-		.FieldName = "SchemaVersion", .Type = {.Kind = ObjectPackage::EValueKind::U32}, .Value = {.Unsigned = 7}};
+		.FieldName = "SchemaVersion", .Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::U32), .Value = {.Unsigned = 7}};
 	ObjectPackage::FLinkerTables Linker;
-	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
 	DObject* Objects[] = {Asset.Get()};
 	uint32 CallbackCount = 0;
 	const FPackageOverrideRestore Reject = [&](FPackageLoadContext& Load, std::unique_ptr<FOverriddenPropertyRestoreContext>) {
@@ -4221,10 +4199,9 @@ TEST(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFaile
 	ASSERT_TRUE(FOverridableManager::OverrideProperty(*Fast, OldPath));
 	const auto Prior = FOverridableManager::GetOverriddenProperties(*Fast);
 	ObjectPackage::FPropertyTag Field{.DeclaringType = Owner.ToString(), .FieldName = "SchemaVersion",
-		.Type = {.Kind = ObjectPackage::EValueKind::U32}, .Provenance = ObjectPackage::EPropertyProvenance::Forced,
+		.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::U32), .Provenance = ObjectPackage::EPropertyProvenance::Forced,
 		.Value = {.Unsigned = 1}};
 	ObjectPackage::FLinkerTables Linker;
-	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
 	DObject* Objects[] = {Fast.Get()};
 	FAuthoredOverrideDiagnostic Diagnostic;
 	bool bObserved = false;
@@ -4276,7 +4253,7 @@ TEST(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFaile
 	EXPECT_FALSE(Escaped->IsEligible());
 	EXPECT_FALSE(FOverridableManager::RestoreOverriddenPropertyOperation(std::move(Escaped), &Diagnostic));
 	EXPECT_EQ(FOverridableManager::GetOverriddenProperties(*Fast), Published);
-	Field.FieldName = "Missing";
+	Field.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::String);
 	bObserved = false;
 	EXPECT_FALSE(ReadPackageExportForTest(*Fast, std::span{&Field, 1}, Linker, Objects, {}, {}, Publish));
 	EXPECT_FALSE(bObserved);
@@ -4320,13 +4297,13 @@ TEST(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormaliza
 		if (Field.FieldName == "Vector") continue;
 		Field.Provenance = ObjectPackage::EPropertyProvenance::Explicit;
 		const bool bMap = Field.FieldName == "Map";
-		Field.Type.Children[bMap ? 1 : 0] = Vector.Type;
+		Field.Type = bMap
+			? ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Map, {}, 0,
+				std::array{Field.Type.GetParameter(0), Vector.Type})
+			: ObjectPackage::FPropertyTypeName::TryIntern(Field.Type.GetKind(), {}, Field.Type.GetNumericParameter(),
+				std::array{Vector.Type});
 		if (bMap) Field.Value.Elements[1] = Vector.Value;
 		else for (auto& Value : Field.Value.Elements) Value = Vector.Value;
-		for (auto& Schema : Linker.Schemas)
-			if (Schema.QualifiedName == Field.DeclaringType)
-				for (auto& Descriptor : Schema.Fields)
-					if (Descriptor.Name == Field.FieldName) Descriptor.Type = Field.Type;
 		const size_t Count = bMap ? 1 : Field.Value.Elements.size();
 		for (size_t Index = 0; Index < Count; ++Index)
 		{
@@ -4334,7 +4311,7 @@ TEST(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormaliza
 			if (bMap)
 			{
 				FByteBuffer Token;
-				ASSERT_TRUE(ObjectPackage::BuildCanonicalMapKeyToken(Field.Type.Children[0], Field.Value.Elements[0], Token));
+				ASSERT_TRUE(ObjectPackage::BuildCanonicalMapKeyToken(Field.Type.GetParameters()[0], Field.Value.Elements[0], Token));
 				Path.push_back(FAuthoredOverridePathToken::MapValue(std::move(Token)));
 			}
 			else Path.push_back(Field.FieldName == "Fixed" ? FAuthoredOverridePathToken::FixedArrayElement(Index)
@@ -4371,33 +4348,28 @@ TEST(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormaliza
 	EXPECT_EQ(Fast->Fixed[1], Strict->Fixed[1]);
 }
 
-TEST(FPackageAssetTests, LoadSchemaBindingsReuseOnlyTheirNormalizedSchemaSnapshot)
+TEST(FPackageAssetTests, RedirectingSharedTypesPreservesOtherLinkerSignatures)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate::LinkerSchema;
+	using K = ObjectPackage::EValueKind;
+	using T = ObjectPackage::FPropertyTypeName;
 	Testing::InitializeDObjectSystemForTests();
-	ObjectPackage::FLinkerTables Linker;
-	Linker.Schemas.push_back({"Tests::NativeProjection", {{"Count", {.Kind = ObjectPackage::EValueKind::I32}}}});
-	FLoadSchemaBindings Bindings(Linker, true);
-	const auto& Schema = Linker.Schemas.front();
-	const auto* First = Bindings.FindProperty(Schema, "Count");
-	ASSERT_NE(First, nullptr);
-	EXPECT_EQ(First->Match.Route, EPropertyLoadRoute::Incompatible);
-	EXPECT_EQ(Bindings.FindProperty(Schema, "Count"), First);
-	EXPECT_EQ(Bindings.GetBuildCount(), 1u);
-	EXPECT_EQ(Bindings.GetReuseCount(), 1u);
-	EXPECT_EQ(Bindings.FindProperty(Schema, "Missing"), nullptr);
-	const auto Foreign = Schema;
-	EXPECT_EQ(Bindings.FindProperty(Foreign, "Count"), nullptr);
-	FLoadSchemaBindings ReloadBindings(Linker, true);
-	EXPECT_NE(ReloadBindings.FindProperty(Schema, "Count"), First);
-	EXPECT_EQ(ReloadBindings.GetBuildCount(), 1u);
-	EXPECT_EQ(ReloadBindings.GetReuseCount(), 0u);
-	FLoadSchemaBindings Unmeasured(Linker);
-	ASSERT_NE(Unmeasured.FindProperty(Schema, "Count"), nullptr);
-	ASSERT_NE(Unmeasured.FindProperty(Schema, "Count"), nullptr);
-	EXPECT_EQ(Unmeasured.GetBuildCount(), 0u);
-	EXPECT_EQ(Unmeasured.GetReuseCount(), 0u);
+	const auto Key = T::TryIntern(K::Name);
+	const auto Old = T::TryIntern(K::Struct, "Tests::OldValue");
+	const auto Map = T::TryIntern(K::Map, {}, 0, std::array{Key, Old});
+	ObjectPackage::FPropertyTag Original{.DeclaringType = "Tests::NativeProjection", .FieldName = "Values", .Type = Map};
+	auto Redirected = Original;
+	auto& Type = Redirected.Type;
+	Type = RemapType(Type, [](K Kind, std::string& Name)
+	{
+		if (Kind == K::Struct && Name == "Tests::OldValue") Name = "Tests::NewValue";
+	});
+	ASSERT_FALSE(Type.IsEmpty());
+	EXPECT_EQ(Type.GetParameter(0), Key);
+	EXPECT_EQ(Type.GetParameter(1).GetQualifiedName(), "Tests::NewValue");
+	EXPECT_EQ(Original.Type, Map);
+	EXPECT_EQ(Map.GetParameter(1).GetQualifiedName(), "Tests::OldValue");
 }
 
 TEST(FPackageAssetTests, SchemaInspectionRetainsFailedReadEvidence)
@@ -4415,7 +4387,7 @@ TEST(FPackageAssetTests, SchemaInspectionRetainsFailedReadEvidence)
 	ASSERT_FALSE(Result);
 	EXPECT_TRUE(Result.error().Is(PackageReadErrors::IoError));
 	EXPECT_NE(Result.error().GetMessage().find("offset 0"), std::string::npos);
-	EXPECT_NE(Result.error().GetMessage().find(std::format("size {}", BinaryEnvelopePreambleBytes)), std::string::npos);
+	EXPECT_NE(Result.error().GetMessage().find(std::format("size {}", Handle.Size())), std::string::npos);
 	const auto Cook = ToCookInputResult(Result);
 	EXPECT_EQ(Cook.Status, ECookInputStatus::IoError);
 	ASSERT_NE(Cook.GetError(), nullptr);
@@ -4571,7 +4543,7 @@ TEST(FPackageAssetTests, RemovedAuthoredFieldsDoNotLoadDependenciesOrRewriteSour
 	EXPECT_EQ(Before, After);
 	FPackageSchemaInspection Inspection;
 	AssetPrivate::FMemoryAssetPackageByteSource ByteSource(Before);
-	ASSERT_TRUE(AssetPrivate::TaggedPackage::GetCodec().InspectSchema(ByteSource, Path,
+	ASSERT_TRUE(AssetPrivate::TaggedPackage::InspectSchema(ByteSource, Path,
 		FReflectionSchemaCatalog::Capture(), Inspection, nullptr, false, {}));
 	EXPECT_EQ(Inspection.Status, EPackageSchemaStatus::Compatible);
 	EXPECT_EQ(std::ranges::count(Inspection.Issues, EPackageSchemaIssueCode::UnknownField,
@@ -4643,15 +4615,11 @@ TEST(FPackageAssetTests, CurrentFieldTypeMismatchIsNotDiscarded)
 	Source->Value = 13;
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](auto& Linker) {
-		for (auto& Schema : Linker.Schemas)
-			if (Schema.QualifiedName == "Tests::DPackageAssetForTest")
-				for (auto& Field : Schema.Fields)
-					if (Field.Name == "Value") Field.Type = {.Kind = ObjectPackage::EValueKind::F32};
 		for (auto& Export : Linker.Exports)
 			for (auto& Property : Export.Properties)
 				if (Property.FieldName == "Value")
 				{
-					Property.Type = {.Kind = ObjectPackage::EValueKind::F32};
+					Property.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::F32);
 					Property.Value = {.FloatingBits = std::bit_cast<uint32>(13.0f)};
 				}
 	}));
@@ -4683,14 +4651,11 @@ TEST(FPackageAssetTests, HistoricalRoutesStillConvertAndRejectIncompatibleStored
 		Source->Anchor = 19;
 		ASSERT_TRUE(SavePackage(Source->GetPackage()));
 		ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [&](auto& Linker) {
-			const ObjectPackage::FSerializedType Type{.Kind = bWrongType
-				? ObjectPackage::EValueKind::String : ObjectPackage::EValueKind::I32};
+			const ObjectPackage::FPropertyTypeName Type = ObjectPackage::FPropertyTypeName::TryIntern(bWrongType
+				? ObjectPackage::EValueKind::String : ObjectPackage::EValueKind::I32);
 			ObjectPackage::FSerializedValue Value;
 			if (bWrongType) Value.Text = "invalid";
 			else Value.Signed = 7;
-			for (auto& Schema : Linker.Schemas)
-				if (Schema.QualifiedName == "Tests::DSchemaMigrationAssetForTest")
-					Schema.Fields.push_back({"Left", Type, 0});
 			Linker.Exports.front().Properties.push_back({
 				.DeclaringType = "Tests::DSchemaMigrationAssetForTest", .FieldName = "Left",
 				.Type = Type, .Value = Value});
@@ -4732,12 +4697,7 @@ TEST(FPackageAssetTests, LegacyFieldNormalizationPreservesCallbackMutationsAndSo
 	Source->Value = 173;
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](auto& Linker) {
-		for (auto& Schema : Linker.Schemas)
-			if (Schema.QualifiedName == "Tests::DPackageAssetForTest")
-				for (auto& Field : Schema.Fields) if (Field.Name == "Value") Field.Name = "LegacyValue";
-		for (auto& Export : Linker.Exports)
-			for (auto& Property : Export.Properties)
-				if (Property.FieldName == "Value") Property.FieldName = "LegacyValue";
+		RenameSchemaTestField(Linker, "Tests::DPackageAssetForTest", "Value", "LegacyValue");
 	}));
 	const auto File = Testing::GetTestWorkDirectory() / "Assets" / "LegacyFieldIdentity.dasset";
 	const auto Before = FFileHelper::LoadFileToArray(File);
@@ -4789,15 +4749,15 @@ TEST(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 		Source->Values = {{11.0f, 0}, {22.0f, 0}};
 		ASSERT_TRUE(SavePackage(Source->GetPackage(), {.Mode = Mode}));
 		ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](auto& Linker) {
-			for (auto& Schema : Linker.Schemas)
-				if (Schema.QualifiedName == "Tests::FMigratingValue")
-					for (auto& Field : Schema.Fields) if (Field.Name == "Value") Field.Name = "LegacyNestedValue";
-			for (auto& Export : Linker.Exports)
-				for (auto& Property : Export.Properties)
-					if (Property.FieldName == "Values")
-						for (auto& Element : Property.Value.Elements)
-							for (auto& Name : Element.FieldNames) if (Name == "Value") Name = "LegacyNestedValue";
+			RenameSchemaTestField(Linker, "Tests::FMigratingValue", "Value", "LegacyNestedValue");
 		}));
+		const auto Bytes = FFileHelper::LoadFileToArray(Testing::GetTestWorkDirectory() / "Assets" / "NestedLegacyField.dasset");
+		ASSERT_TRUE(Bytes);
+		AssetPrivate::FMemoryAssetPackageByteSource ByteSource(*Bytes);
+		FPackageSchemaInspection Inspection;
+		ASSERT_TRUE(AssetPrivate::TaggedPackage::InspectSchema(ByteSource, Path,
+			FReflectionSchemaCatalog::Capture(), Inspection, nullptr, true, {}));
+		EXPECT_EQ(Inspection.CanonicalizationEvidence.size(), Source->Values.size());
 		RestartAssetRuntimeForTests();
 		FAssetLoadReport Report;
 		FAssetLoadAudit Audit;
@@ -4811,8 +4771,10 @@ TEST(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 		EXPECT_FLOAT_EQ(Asset->Values[1].Value, 22.0f);
 		EXPECT_EQ(Report.DiscardedFieldCount, 0u);
 		EXPECT_TRUE(Audit.DeprecatedRouteEvidence.empty());
-		ASSERT_EQ(Audit.CanonicalizationEvidence.size(), 1u);
-		EXPECT_EQ(Audit.CanonicalizationEvidence.front().StoredIdentity, "LegacyNestedValue");
+		ASSERT_EQ(Audit.CanonicalizationEvidence.size(), Asset->Values.size());
+		for (const auto& Entry : Audit.CanonicalizationEvidence)
+			EXPECT_EQ(Entry.StoredIdentity, "LegacyNestedValue");
+		EXPECT_NE(Audit.CanonicalizationEvidence.front().LogicalPath, Audit.CanonicalizationEvidence.back().LogicalPath);
 	}
 }
 
@@ -4828,15 +4790,12 @@ TEST(FPackageAssetTests, CanonicalFieldIdentityCollisionsRejectBeforeSkeletonCon
 	Source->Value = 7;
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](auto& Linker) {
-		for (auto& Schema : Linker.Schemas)
-			if (Schema.QualifiedName == "Tests::DPackageAssetForTest")
-			{
-				const auto Field = std::ranges::find(Schema.Fields, "Value", &ObjectPackage::FSerializedField::Name);
-				ASSERT_NE(Field, Schema.Fields.end());
-				auto Alias = *Field;
-				Alias.Name = "LegacyValue";
-				Schema.Fields.push_back(std::move(Alias));
-			}
+		auto& Tags = Linker.Exports.front().Properties;
+		const auto Field = std::ranges::find(Tags, "Value", &ObjectPackage::FPropertyTag::FieldName);
+		ASSERT_NE(Field, Tags.end());
+		auto Alias = *Field;
+		Alias.FieldName = "LegacyValue";
+		Tags.push_back(std::move(Alias));
 	}));
 	RestartAssetRuntimeForTests();
 	const uint32 Before = GPackageAssetPostLoadCount;
@@ -4905,26 +4864,16 @@ TEST(FPackageAssetTests, CurrentNestedFieldTypeMismatchIsNotDiscarded)
 	Source->Values = {{11.0f, 0}, {22.0f, 0}};
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](auto& Linker) {
-		const ObjectPackage::FSerializedType Type{.Kind = ObjectPackage::EValueKind::String};
-		for (auto& Schema : Linker.Schemas)
-			if (Schema.QualifiedName == "Tests::FMigratingValue")
-				for (auto& Field : Schema.Fields)
-					if (Field.Name == "Value") Field.Type = Type;
+		const ObjectPackage::FPropertyTypeName Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::String);
 		for (auto& Property : Linker.Exports.front().Properties)
 			if (Property.FieldName == "Values")
 			{
-				ASSERT_EQ(Property.Type.Children.size(), 1u);
-				ASSERT_EQ(Property.Type.Children[0].Children.size(), 1u);
-				Property.Type.Children[0].Children[0] = Type;
 				for (auto& Element : Property.Value.Elements)
 				{
-					Element.Elements[0] = {.Text = "invalid"};
-					if (Element.FieldTypes) (*Element.FieldTypes)[0] = Type;
+					ASSERT_EQ(Element.Properties.size(), 1u);
+					Element.Properties[0].Type = Type;
+					Element.Properties[0].Value = {.Text = "invalid"};
 				}
-				for (auto& Schema : Linker.Schemas)
-					if (Schema.QualifiedName == Property.DeclaringType)
-						for (auto& Field : Schema.Fields)
-							if (Field.Name == Property.FieldName) Field.Type = Property.Type;
 			}
 	}));
 	RestartAssetRuntimeForTests();
@@ -4958,14 +4907,13 @@ TEST(FPackageAssetTests, RemovedFieldsDoNotRelaxWireOrCookedConsumptionValidatio
 	ASSERT_TRUE(BytesRead) << BytesRead.error().GetMessage();
 	Bytes = std::move(*BytesRead);
 	RestartAssetRuntimeForTests();
-	const auto& Codec = AssetPrivate::TaggedPackage::GetCodec();
 	DPackage* Loaded = nullptr;
 	const AssetPrivate::FAssetPackageReadContext Cooked{.PackageBytes = Bytes,
-		.PackagePath = Path, .PhysicalPackageBytes = Bytes.size(), .bCooked = true};
-	EXPECT_FALSE(Codec.Load(Cooked, Loaded, nullptr, {}, {}));
+		.PackagePath = Path, .bCooked = true};
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Cooked, Loaded, nullptr, {}, {}));
 	EXPECT_EQ(Loaded, nullptr);
 	Bytes.back() ^= std::byte{1};
-	const auto Result = Codec.Load({Bytes, {}, Path, Bytes.size()}, Loaded, nullptr, {}, {});
+	const auto Result = Durin::AssetPrivate::TaggedPackage::Load({Bytes, {}, Path}, Loaded, nullptr, {}, {});
 	EXPECT_FALSE(Result);
 	EXPECT_EQ(Loaded, nullptr);
 }
@@ -5500,17 +5448,16 @@ TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAndFailedRepairRolls
 	ASSERT_NE(Field, Linker.Exports.front().Properties.end());
 	auto& Value = Field->Value.Elements[0];
 	EXPECT_EQ(Value.Baseline, EArchiveStructBaseline::TypeDefault);
-	EXPECT_EQ(Value.FieldNames, (std::vector<std::string>{"Reference", "Required"}));
-	EXPECT_EQ(Value.Elements[1].Baseline, EArchiveStructBaseline::Complete);
-	EXPECT_EQ(Value.Elements[1].FieldNames.size(), 3u);
+	ASSERT_EQ(Value.Properties.size(), 2u);
+	EXPECT_EQ(Value.Properties[0].FieldName, "Reference");
+	EXPECT_EQ(Value.Properties[1].FieldName, "Required");
+	EXPECT_EQ(Value.Properties[1].Value.Baseline, EArchiveStructBaseline::Complete);
+	EXPECT_EQ(Value.Properties[1].Value.Properties.size(), 3u);
 	ASSERT_EQ(Linker.Imports.size(), 1u);
-	// Neither detached mutation nor construct-free validation may hide reference closure.
-	Value.FieldNames.erase(Value.FieldNames.begin());
-	Value.Elements.erase(Value.Elements.begin());
-	Value.FieldTypes->erase(Value.FieldTypes->begin());
-	Value.Provenances.erase(Value.Provenances.begin());
-	FByteBuffer Invalid, Bulk;
-	EXPECT_FALSE(ObjectPackage::WritePackage(Linker, Invalid, Bulk));
+	// Only the live serializer knows which fields a sparse Struct omitted.
+	Value.Properties.erase(Value.Properties.begin());
+	const std::array<DObject*, 1> Objects{Asset};
+	EXPECT_FALSE(ReadPackageExportForTest(*Asset, Linker.Exports.front().Properties, Linker, Objects, {}));
 	Default->Reference = nullptr;
 	Default->Value = 13;
 	Default->Nested = FVector3(4.0, 5.0, 6.0);
@@ -5588,20 +5535,23 @@ TEST(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainComp
 	auto Vectors = std::ranges::find(Properties, "Vectors", &ObjectPackage::FPropertyTag::FieldName);
 	ASSERT_NE(Vectors, Properties.end());
 	ASSERT_EQ(Vectors->Value.Elements.size(), 3u);
-	EXPECT_TRUE(Vectors->Value.Elements[0].FieldNames.empty());
-	EXPECT_EQ(Vectors->Value.Elements[1].FieldNames, std::vector<std::string>{"x"});
-	EXPECT_TRUE(Vectors->Value.Elements[2].FieldNames.empty());
+	EXPECT_TRUE(Vectors->Value.Elements[0].Properties.empty());
+	ASSERT_EQ(Vectors->Value.Elements[1].Properties.size(), 1u);
+	EXPECT_EQ(Vectors->Value.Elements[1].Properties.front().FieldName, "x");
+	EXPECT_TRUE(Vectors->Value.Elements[2].Properties.empty());
 	for (const auto& Value : Vectors->Value.Elements) EXPECT_EQ(Value.Baseline, EArchiveStructBaseline::TypeDefault);
 	auto Transforms = std::ranges::find(Properties, "Transforms", &ObjectPackage::FPropertyTag::FieldName);
 	ASSERT_NE(Transforms, Properties.end());
-	ASSERT_EQ(Transforms->Value.Elements[0].Elements.size(), 1u);
-	EXPECT_EQ(Transforms->Value.Elements[0].Elements[0].Baseline, EArchiveStructBaseline::Parent);
-	EXPECT_EQ(Transforms->Value.Elements[0].Elements[0].FieldNames, std::vector<std::string>{"x"});
+	ASSERT_EQ(Transforms->Value.Elements[0].Properties.size(), 1u);
+	const auto& Nested = Transforms->Value.Elements[0].Properties.front().Value;
+	EXPECT_EQ(Nested.Baseline, EArchiveStructBaseline::Parent);
+	ASSERT_EQ(Nested.Properties.size(), 1u);
+	EXPECT_EQ(Nested.Properties.front().FieldName, "x");
 	FByteBuffer Canonical, Bulk;
 	ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Canonical, Bulk));
 	EXPECT_EQ(Canonical, Sparse.PackageBytes);
 	const auto Valid = Vectors->Value;
-	for (const auto Invalid : {EArchiveStructBaseline::Complete, EArchiveStructBaseline::Parent, static_cast<EArchiveStructBaseline>(3)})
+	for (const auto Invalid : {EArchiveStructBaseline::Parent, static_cast<EArchiveStructBaseline>(3)})
 	{
 		Vectors->Value.Elements[0].Baseline = Invalid;
 		EXPECT_FALSE(ObjectPackage::WritePackage(Linker, Canonical, Bulk));
@@ -5826,20 +5776,21 @@ TEST(FPackageAssetTests, CustomBodyResponsesRoundTripAsNamedDifferences)
 	ASSERT_NE(Export, Resaved.Exports.end());
 	const auto SavedBody = std::ranges::find(Export->Properties, "BodyInstance", &FPropertyTag::FieldName);
 	ASSERT_NE(SavedBody, Export->Properties.end());
-	EXPECT_FALSE(std::ranges::contains(SavedBody->Value.FieldNames, "Responses"));
-	const auto Response = std::ranges::find(SavedBody->Value.FieldNames, "CollisionResponses");
-	ASSERT_NE(Response, SavedBody->Value.FieldNames.end());
-	const auto& Sparse = SavedBody->Value.Elements[Response - SavedBody->Value.FieldNames.begin()];
-	ASSERT_EQ(Sparse.FieldNames, std::vector<std::string>{"ResponseArray"});
-	ASSERT_EQ(Sparse.Elements.front().Elements.size(), 2u);
+	EXPECT_FALSE(std::ranges::contains(SavedBody->Value.Properties, "Responses", &FPropertyTag::FieldName));
+	const auto Response = std::ranges::find(SavedBody->Value.Properties, "CollisionResponses", &FPropertyTag::FieldName);
+	ASSERT_NE(Response, SavedBody->Value.Properties.end());
+	const auto& Sparse = Response->Value.Properties;
+	ASSERT_EQ(Sparse.size(), 1u);
+	ASSERT_EQ(Sparse.front().FieldName, "ResponseArray");
+	ASSERT_EQ(Sparse.front().Value.Elements.size(), 2u);
 
 	// A removed channel drops out; repeated recognized channels apply in stored order.
 	auto EditedBody = *SavedBody;
-	auto& Entries = EditedBody.Value.Elements[Response - SavedBody->Value.FieldNames.begin()].Elements.front().Elements;
+	auto& Entries = EditedBody.Value.Properties[Response - SavedBody->Value.Properties.begin()].Value.Properties.front().Value.Elements;
 	auto RenameChannel = [](FSerializedValue& Entry, std::string Name) {
-		const auto Field = std::ranges::find(Entry.FieldNames, "Channel");
-		ASSERT_NE(Field, Entry.FieldNames.end());
-		Entry.Elements[Field - Entry.FieldNames.begin()].Text = std::move(Name);
+		const auto Field = std::ranges::find(Entry.Properties, "Channel", &FPropertyTag::FieldName);
+		ASSERT_NE(Field, Entry.Properties.end());
+		Field->Value.Text = std::move(Name);
 	};
 	auto RemovedChannel = Entries.front();
 	RenameChannel(RemovedChannel, "RemovedChannel");
@@ -5909,9 +5860,9 @@ TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParent
 				if (Property.FieldName == "Vector")
 				{
 					// Old complete writers tagged both the parent and every saved child Forced.
-					EXPECT_EQ(Property.Value.Provenances.size(), 3u);
-					for (auto& Provenance : Property.Value.Provenances)
-						Provenance = ObjectPackage::EPropertyProvenance::Forced;
+					EXPECT_EQ(Property.Value.Properties.size(), 3u);
+					for (auto& Tag : Property.Value.Properties)
+						Tag.Provenance = ObjectPackage::EPropertyProvenance::Forced;
 				}
 	}));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
@@ -6388,9 +6339,8 @@ TEST(FPackageAssetTests, PackageLoadBindingsResolvePrivateObjectsWithoutLiveFall
 	ObjectPackage::FLinkerTables Linker;
 	Linker.Imports.push_back({.ObjectPath = PathToResolve});
 	ObjectPackage::FPropertyTag Field{.DeclaringType = "Tests::DPackageAssetForTest", .FieldName = "ExternalReference",
-		.Type = {.Kind = ObjectPackage::EValueKind::HardReference, .QualifiedName = DObject::StaticClass()->GetQualifiedName().ToString()}};
+		.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::HardReference, DObject::StaticClass()->GetQualifiedName().ToString())};
 	ASSERT_TRUE(ObjectPackage::FPackageIndex::TryImport(0, Field.Value.Reference));
-	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
 	DObject* Objects[] = {Candidate};
 	const auto Count = GDObjectArray.GetNum();
 	FPackageLoadBindings Bindings;
@@ -6459,10 +6409,9 @@ TEST(FPackageAssetTests, StructuredLoadRejectsMalformedContainerConsumption)
 		~FCleanup() { GCookedLoadProbe = {}; MarkObjectHierarchyAsGarbage(Package); CollectGarbage(Durin::EObjectFlags::Standalone); }
 	} Cleanup{Asset->GetPackage()};
 	ObjectPackage::FPropertyTag Field{.DeclaringType = "Tests::DAuthoredArchiveAssetForTest", .FieldName = "Probe",
-		.Type = {.Kind = ObjectPackage::EValueKind::Array, .Children = {{.Kind = ObjectPackage::EValueKind::I32}}}};
+		.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Array, {}, 0, std::array{ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::I32)})};
 	Field.Value.Elements = {{.Signed = 17}, {.Signed = 29}};
 	ObjectPackage::FLinkerTables Linker;
-	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
 	FArchiveState Context;
 	Context.bCooking = Context.bFilterEditorOnly = true;
 	Context.Target.Platform = "Win64";
@@ -6523,16 +6472,18 @@ TEST(FPackageAssetTests, StructuredScopeUnwindPreservesFailuresAndRejectsAbandon
 		const auto Type = bScalar ? IntType : bMap
 			? FArchiveLogicalTypeDescriptor::Map(IntType, IntType) : FArchiveLogicalTypeDescriptor::Array(IntType);
 		ObjectPackage::FPropertyTag Field{.DeclaringType = "Tests::DAuthoredArchiveAssetForTest", .FieldName = "Probe",
-			.Type = {.Kind = bScalar ? ObjectPackage::EValueKind::I32 : bMap ? ObjectPackage::EValueKind::Map : ObjectPackage::EValueKind::Array},
+			.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::I32),
 			.Value = {.Signed = 17}};
 		if (!bScalar)
 		{
-			Field.Type.Children = {{.Kind = ObjectPackage::EValueKind::I32}};
+			const auto Number = Field.Type;
+			Field.Type = bMap
+				? ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Map, {}, 0, std::array{Number, Number})
+				: ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Array, {}, 0, std::array{Number});
 			Field.Value.Elements = {{.Signed = 17}};
-			if (bMap) { Field.Type.Children.push_back(Field.Type.Children[0]); Field.Value.Elements.push_back({.Signed = 29}); }
+			if (bMap) Field.Value.Elements.push_back({.Signed = 29});
 		}
 		ObjectPackage::FLinkerTables Linker;
-		Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
 		uint32 Restorations = 0;
 		const FPackageOverrideRestore Restore = [&](FPackageLoadContext&, std::unique_ptr<FOverriddenPropertyRestoreContext>) { ++Restorations; };
 		auto Read = [&] { return ReadPackageExportForTest(*Asset, std::span{&Field, 1}, Linker, Objects, {}, Context, Restore); };
@@ -6683,15 +6634,13 @@ TEST(FPackageAssetTests, StructuredLoadKeepsDeprecatedEvidenceInItsOwningScope)
 		~FCleanup() { GCookedLoadProbe = {}; MarkObjectHierarchyAsGarbage(Package); CollectGarbage(Durin::EObjectFlags::Standalone); }
 	} Cleanup{Asset->GetPackage()};
 	const std::string Owner = "Tests::FMigratingValue";
-	const ObjectPackage::FSerializedType StructType{.Kind = ObjectPackage::EValueKind::Struct, .QualifiedName = Owner};
-	const ObjectPackage::FSerializedType IntType{.Kind = ObjectPackage::EValueKind::I32};
+	const ObjectPackage::FPropertyTypeName StructType = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Struct, Owner);
+	const ObjectPackage::FPropertyTypeName IntType = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::I32);
 	ObjectPackage::FPropertyTag Field{.DeclaringType = "Tests::DAuthoredArchiveAssetForTest", .FieldName = "Probe", .Type = StructType};
-	Field.Value.FieldNames = {"Value", "Nested"};
-	Field.Value.FieldTypes = std::vector{IntType, StructType};
-	Field.Value.Elements = {{.Signed = 17}, {}};
+	Field.Value.Properties = {
+		{.DeclaringType = Owner, .FieldName = "Value", .Type = IntType, .Value = {.Signed = 17}},
+		{.DeclaringType = Owner, .FieldName = "Nested", .Type = StructType}};
 	ObjectPackage::FLinkerTables Linker;
-	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
-	Linker.Schemas.push_back({Owner, {{"Value", IntType}, {"Nested", StructType}}});
 	FArchiveState Context;
 	Context.bCooking = Context.bFilterEditorOnly = true;
 	Context.Target.Platform = "Win64";
@@ -6733,9 +6682,8 @@ TEST(FPackageAssetTests, StructuredLoadHonorsTextBoundsAndRejectsRawLogicalReads
 		~FCleanup() { GCookedLoadProbe = {}; MarkObjectHierarchyAsGarbage(Package); CollectGarbage(Durin::EObjectFlags::Standalone); }
 	} Cleanup{Asset->GetPackage()};
 	ObjectPackage::FPropertyTag Field{.DeclaringType = "Tests::DAuthoredArchiveAssetForTest", .FieldName = "Probe",
-		.Type = {.Kind = ObjectPackage::EValueKind::String}, .Value = {.Text = "structured"}};
+		.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::String), .Value = {.Text = "structured"}};
 	ObjectPackage::FLinkerTables Linker;
-	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
 	FArchiveState Context;
 	Context.bCooking = Context.bFilterEditorOnly = true;
 	Context.Target.Platform = "Win64";
@@ -6761,7 +6709,7 @@ TEST(FPackageAssetTests, StructuredLoadHonorsTextBoundsAndRejectsRawLogicalReads
 	EXPECT_EQ(Field.Value.Text, "structured");
 }
 
-TEST(FPackageAssetTests, StructuredLoadPreservesEnumBitsAndValidatesNativeBooleans)
+TEST(FPackageAssetTests, StructuredLoadChecksEnumStorageAndNativeBooleans)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -6784,33 +6732,33 @@ TEST(FPackageAssetTests, StructuredLoadPreservesEnumBitsAndValidatesNativeBoolea
 	Context.Target.Profile = "Game";
 	DObject* Objects[] = {Asset};
 	auto Read = [&] {
-		Linker.Schemas = {{Field.DeclaringType, {{Field.FieldName, Field.Type}}}};
 		return ReadPackageExportForTest(*Asset, std::span{&Field, 1}, Linker, Objects, {}, Context);
 	};
 	auto CheckEnum = [&]<typename T>(K Storage) {
-		Field.Type = {.Kind = K::Enum, .QualifiedName = "Tests::ELogicalEnum", .Parameter = static_cast<uint64>(Storage)};
-		Field.Value = {.Unsigned = std::numeric_limits<std::make_unsigned_t<T>>::max()};
+		Field.Type = ObjectPackage::FPropertyTypeName::TryIntern(K::Enum, "Tests::ELogicalEnum", static_cast<uint64>(Storage));
+		if constexpr (std::is_signed_v<T>) Field.Value = {.Signed = -1};
+		else Field.Value = {.Unsigned = std::numeric_limits<T>::max()};
 		T Value = 0;
 		GCookedLoadProbe = [&](FArchive& Ar) {
 			auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), FName(Field.FieldName),
-				FArchiveLogicalTypeDescriptor::Enum(FName(Field.Type.QualifiedName), std::is_signed_v<T>, sizeof(T) * 8)});
+				FArchiveLogicalTypeDescriptor::Enum(FName(Field.Type.GetQualifiedName()), std::is_signed_v<T>, sizeof(T) * 8)});
 			Ar << Value;
 		};
 		EXPECT_TRUE(Read());
-		EXPECT_EQ(Value, std::bit_cast<T>(std::numeric_limits<std::make_unsigned_t<T>>::max()));
+		EXPECT_EQ(Value, static_cast<T>(-1));
 		if constexpr (sizeof(T) != 8)
 		{
-			Field.Type.Parameter = static_cast<uint64>(K::U64);
+			Field.Type = ObjectPackage::FPropertyTypeName::TryIntern(K::Enum, Field.Type.GetQualifiedName(), static_cast<uint64>(K::U64));
 			Value = 0;
 			EXPECT_FALSE(Read());
 			EXPECT_EQ(Value, 0);
 		}
 	};
-	CheckEnum.operator()<int8>(K::U8); CheckEnum.operator()<uint8>(K::U8);
-	CheckEnum.operator()<int16>(K::U16); CheckEnum.operator()<uint16>(K::U16);
-	CheckEnum.operator()<int32>(K::U32); CheckEnum.operator()<uint32>(K::U32);
-	CheckEnum.operator()<int64>(K::U64); CheckEnum.operator()<uint64>(K::U64);
-	Field.Type = {.Kind = K::U8};
+	CheckEnum.operator()<int8>(K::I8); CheckEnum.operator()<uint8>(K::U8);
+	CheckEnum.operator()<int16>(K::I16); CheckEnum.operator()<uint16>(K::U16);
+	CheckEnum.operator()<int32>(K::I32); CheckEnum.operator()<uint32>(K::U32);
+	CheckEnum.operator()<int64>(K::I64); CheckEnum.operator()<uint64>(K::U64);
+	Field.Type = ObjectPackage::FPropertyTypeName::TryIntern(K::U8);
 	bool Value = false;
 	GCookedLoadProbe = [&](FArchive& Ar) {
 		auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), FName(Field.FieldName),
@@ -7121,7 +7069,7 @@ TEST(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkRe
 	ASSERT_TRUE(StoredField->TryReadEditorBulkDataStorageDescriptor(Storage));
 	ObjectPackage::FLinkerTables Linker;
 	ObjectPackage::FPropertyTag Field{.DeclaringType = StoredField->DeclaringClass, .FieldName = StoredField->Name,
-		.Type = {.Kind = ObjectPackage::EValueKind::BulkData}};
+		.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::BulkData)};
 	Field.Value.BulkElementSize = 1;
 	Field.Value.BulkAlignment = Storage.Alignment;
 	Field.Value.BulkOffset = Storage.SegmentOffset;
@@ -7129,7 +7077,6 @@ TEST(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkRe
 	Field.Value.BulkContentHash = Storage.ContentHash;
 	Field.Value.BulkStorage = ObjectPackage::EBulkStorageKind::External;
 	Field.Value.bBulkPayloadAvailable = false;
-	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
 	DPackage* Private = CreatePreparedPackage(Path);
 	ASSERT_TRUE(Private);
 	auto* Candidate = NewObject<DBulkPackageAssetForTest>(Private, Live->GetFName());
@@ -7325,6 +7272,45 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	EXPECT_TRUE(std::ranges::equal(SavedPayload->GetBytes(), Payload));
 }
 
+TEST(FPackageAssetTests, AsyncSaveCapturesNestedTagsBeforeContainerEdits)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	const bool bOwnScheduler = !IsTaskSchedulerRunning();
+	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
+	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+	PackageSavePrivate::SetAsyncSaveAdmission(true);
+	struct FSchedulerScope
+	{
+		bool bOwn;
+		~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); }
+	} Scheduler{bOwnScheduler};
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncNestedTags", Path));
+	DMathStructAssetForTest* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	Asset->Vectors = {FVector3(8.0, 4.0, 5.0)};
+	Asset->Transforms.resize(1);
+	Asset->Transforms[0].Translation.x = 12.0;
+	auto* Package = Asset->GetPackage();
+	Package->MarkDirty();
+	AssetPrivate::FAssetPackageEncodedClosure Expected;
+	ASSERT_TRUE(EncodeTestPackage(Package, Expected));
+	auto Save = SavePackageAsync(Package);
+	ASSERT_TRUE(Save.IsValid());
+	Asset->Transforms.clear();
+	Asset->Vectors[0].x = 77.0;
+	Package->MarkDirty();
+	ASSERT_TRUE(DPackage::DrainAsyncSaves());
+	ASSERT_TRUE(Save.GetResult());
+	const auto Saved = FFileHelper::LoadFileToArray(Testing::GetTestWorkDirectory() / "Assets" / "AsyncNestedTags.dasset");
+	ASSERT_TRUE(Saved);
+	EXPECT_TRUE(std::ranges::equal(*Saved, Expected.PackageBytes));
+	EXPECT_TRUE(Package->IsDirty());
+	Package->ClearDirty();
+	ASSERT_TRUE(UnloadPackage(Path));
+}
+
 TEST(FPackageAssetTests, AsyncSaveClearsDirtyOnSubmissionUnlessKeepDirtyIsRequested)
 {
 	using namespace Durin;
@@ -7343,12 +7329,12 @@ TEST(FPackageAssetTests, AsyncSaveClearsDirtyOnSubmissionUnlessKeepDirtyIsReques
 	DPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 	auto* Package = Asset->GetPackage();
-	Asset->Label = "Captured";
+	Asset->DisplayName = FName("Captured");
 	Package->MarkDirty();
 	auto Save = SavePackageAsync(Package, {.bKeepDirty = true});
 	ASSERT_TRUE(Save.IsValid());
 	EXPECT_TRUE(Package->IsDirty());
-	Asset->Label = "Edited";
+	Asset->DisplayName = FName("Edited");
 	Package->MarkDirty();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	ASSERT_TRUE(Save.GetResult());
@@ -7356,16 +7342,26 @@ TEST(FPackageAssetTests, AsyncSaveClearsDirtyOnSubmissionUnlessKeepDirtyIsReques
 	Save = SavePackageAsync(Package);
 	ASSERT_TRUE(Save.IsValid());
 	EXPECT_FALSE(Package->IsDirty());
-	Asset->Label = "Later edit";
+	Asset->DisplayName = FName("Later edit");
 	Package->MarkDirty();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	ASSERT_TRUE(Save.GetResult());
 	EXPECT_TRUE(Package->IsDirty());
+	const auto Disk = FindPackageExact(Path);
+	ASSERT_TRUE(Disk);
+	ASSERT_EQ(Disk->TopLevelAssets.size(), 1u);
+	const auto& Saved = Disk->TopLevelAssets.front();
+	ASSERT_NE(Saved.FindTag("TestDisplayName"), nullptr);
+	EXPECT_EQ(*Saved.FindTag("TestDisplayName"), "Edited");
+	const auto Live = FindAssetExact(Saved.AssetPath, EAssetQuerySource::InMemory);
+	ASSERT_TRUE(Live);
+	ASSERT_NE(Live->FindTag("TestDisplayName"), nullptr);
+	EXPECT_EQ(*Live->FindTag("TestDisplayName"), "Later edit");
 	Package->ClearDirty(); // Discard the later edit to inspect the saved snapshot.
 	ASSERT_TRUE(UnloadPackage(Path));
 	Asset = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	ASSERT_NE(Asset, nullptr);
-	EXPECT_EQ(Asset->Label, "Edited");
+	EXPECT_EQ(Asset->DisplayName, FName("Edited"));
 }
 
 TEST(FPackageAssetTests, AsyncSavePublishesCapturedReferencesAfterCatalogRemoval)
@@ -7620,11 +7616,11 @@ TEST(FPackageAssetTests, OrdinaryV8PublishesAndLoadsExternalClosure)
 	const Durin::FPackageCatalogEntry V6Data =
 		Durin::FindPackageExact(Path);
 	ASSERT_TRUE(V6Data);
-	EXPECT_EQ(V6Data->FormatVersion, Durin::OrdinaryAssetPackageWriterVersion);
+	EXPECT_EQ(V6Data->FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	Durin::FAssetPackageInspection Inspection;
 	ASSERT_TRUE(Durin::InspectAssetPackage(V6Data->PhysicalPath, Inspection));
 	EXPECT_EQ(Inspection.Header.FormatVersion,
-		Durin::OrdinaryAssetPackageWriterVersion);
+		Durin::ObjectPackage::DastFormatVersion);
 	std::vector<Durin::FPackageBulkStorageDescriptor> Descriptors;
 	std::string Error;
 	{
@@ -7704,7 +7700,7 @@ TEST(FPackageAssetTests, OrdinaryV8PublishesAndLoadsExternalClosure)
 		Durin::FindPackageExact(LivePath);
 	ASSERT_TRUE(LiveData);
 	EXPECT_EQ(Durin::FindPackageExact(LivePath)->FormatVersion,
-		Durin::OrdinaryAssetPackageWriterVersion);
+		Durin::ObjectPackage::DastFormatVersion);
 }
 
 TEST(FPackageAssetTests, InlineSaveRemovesObsoleteCompanion)
@@ -7836,7 +7832,7 @@ TEST(FPackageAssetTests, BundleAndRenamePreserveCurrentFormat)
 	Durin::DPackage* Packages[] = {Asset->GetPackage()};
 	ASSERT_TRUE(Durin::SavePackages(Packages, {}).Result);
 	ASSERT_EQ(Durin::FindPackageExact(SourcePath)->FormatVersion,
-		Durin::OrdinaryAssetPackageWriterVersion);
+		Durin::ObjectPackage::DastFormatVersion);
 
 	ASSERT_TRUE(RenameAssetForTest(SourcePath, DestinationPath));
 	const Durin::FPackageCatalogEntry Redirector =
@@ -7846,8 +7842,8 @@ TEST(FPackageAssetTests, BundleAndRenamePreserveCurrentFormat)
 	ASSERT_TRUE(Redirector);
 	ASSERT_TRUE(Moved);
 	EXPECT_EQ(Redirector->FormatVersion,
-		Durin::OrdinaryAssetPackageWriterVersion);
-	EXPECT_EQ(Moved->FormatVersion, Durin::OrdinaryAssetPackageWriterVersion);
+		Durin::ObjectPackage::DastFormatVersion);
+	EXPECT_EQ(Moved->FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	EXPECT_TRUE(Redirector->TopLevelAssets.front().IsRedirector());
 	DPackageAssetForTest* Resolved = nullptr;
 	{
@@ -8025,7 +8021,7 @@ TEST(FPackageAssetTests, HeaderReaderStopsBeforeLargeObjectPayload)
 	Durin::FAssetPackageHeader Header;
 	ASSERT_TRUE(Durin::ReadAssetPackageHeader(File.generic_string(), Path, Header));
 	EXPECT_EQ(Header.TopLevelAssets.front().AssetClassName, "Tests::DPackageAssetForTest");
-	EXPECT_EQ(Header.FormatVersion, Durin::OrdinaryAssetPackageWriterVersion);
+	EXPECT_EQ(Header.FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	EXPECT_FALSE(Header.TopLevelAssets.front().IsRedirector());
 	EXPECT_FALSE(Header.TopLevelAssets.front().IsRedirector());
 	EXPECT_EQ(Header.ObjectCount, 2u);
@@ -8034,146 +8030,70 @@ TEST(FPackageAssetTests, HeaderReaderStopsBeforeLargeObjectPayload)
 	EXPECT_LT(Header.FileBytesRead, std::filesystem::file_size(File));
 }
 
-TEST(FPackageAssetTests, OrdinaryWriterEmitsDurfV1Prefix)
+TEST(FPackageAssetTests, OrdinaryWriterEmitsPackageSummary)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/DurfV1Prefix", Path));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/PackageSummary", Path));
 	DPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Asset));
 	ASSERT_TRUE(Durin::SavePackage(Asset->GetPackage()));
 
 	const auto File =
-		Durin::Testing::GetTestWorkDirectory() / "Assets" / "DurfV1Prefix.dasset";
+		Durin::Testing::GetTestWorkDirectory() / "Assets" / "PackageSummary.dasset";
 	Durin::FByteBuffer Bytes;
 	auto BytesRead = Durin::FFileHelper::LoadFileToArray(File);
 	ASSERT_TRUE(BytesRead) << BytesRead.error().GetMessage();
 	Bytes = std::move(*BytesRead);
-	constexpr std::array<std::byte, 8> ExpectedPrefix = {
-		std::byte{0x44}, std::byte{0x55}, std::byte{0x52}, std::byte{0x46},
-		std::byte{0x01}, std::byte{0x00}, std::byte{0x40}, std::byte{0x00}
-	};
-	ASSERT_GE(Bytes.size(), ExpectedPrefix.size());
-	EXPECT_TRUE(std::ranges::equal(
-		ExpectedPrefix,
-		Durin::FByteView(Bytes).first(ExpectedPrefix.size())
-	));
+	Durin::ObjectPackage::FPackageFileSummary Summary;
+	ASSERT_TRUE(Summary.Read(Bytes, Bytes.size()));
+	EXPECT_TRUE(Summary.VerifyHeader(Durin::FByteView(Bytes).first(Summary.ImportOffset)));
+	EXPECT_TRUE(Summary.VerifyPayload(Bytes));
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(FPackageAssetTests, PackageCodecPolicyIsCompleteUniqueAndIndependentOfWireVersion)
+TEST(FPackageAssetTests, SchemaInspectionDistinguishesUnsupportedPackagesFromCorruption)
 {
+	using namespace Durin;
 	InitializeAssetTests();
-	std::string Error;
-	EXPECT_TRUE(Durin::ValidateAssetPackageVersionPolicy(Error)) << Error;
-	EXPECT_NE(Durin::ObjectPackage::PackageReaderPolicyFingerprint,
-		7u);
-	EXPECT_TRUE(Durin::ObjectPackage::DastFormatId.IsValid());
-	EXPECT_EQ(Durin::ObjectPackage::DastFormatId,
-		(Durin::FGuid{0x3c59d1a9, 0x6ceb4e4c, 0xb059452d, 0xb0a5af56}));
-	EXPECT_EQ(Durin::ObjectPackage::DastFormatName, "Durin.BinaryFormat.DAST");
-
-	const auto& Codec = Durin::AssetPrivate::TaggedPackage::GetCodec();
-	std::array DuplicateKeys{Codec, Codec};
-	DuplicateKeys[1].CodecId = "dast-duplicate-alias";
-	EXPECT_FALSE(Durin::AssetPrivate::ValidateAssetPackageCodecTable(DuplicateKeys, Error));
-	std::ranges::reverse(DuplicateKeys);
-	EXPECT_FALSE(Durin::AssetPrivate::ValidateAssetPackageCodecTable(DuplicateKeys, Error));
-
-	std::array DuplicateNames{Codec, Codec};
-	DuplicateNames[1].FormatVersion = Durin::ObjectPackage::DastV12FormatVersion + 1;
-	EXPECT_FALSE(Durin::AssetPrivate::ValidateAssetPackageCodecTable(DuplicateNames, Error));
-	std::ranges::reverse(DuplicateNames);
-	EXPECT_FALSE(Durin::AssetPrivate::ValidateAssetPackageCodecTable(DuplicateNames, Error));
-
-	std::array Incomplete{Codec};
-	Incomplete[0].Validate = nullptr;
-	EXPECT_FALSE(Durin::AssetPrivate::ValidateAssetPackageCodecTable(Incomplete, Error));
-	std::array InvalidVersion{Codec};
-	InvalidVersion[0].FormatVersion = 0;
-	EXPECT_FALSE(Durin::AssetPrivate::ValidateAssetPackageCodecTable(InvalidVersion, Error));
+	const auto File = Testing::GetTestWorkDirectory() / "unsupported-envelope-probe.dasset";
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/UnsupportedEnvelopeProbe", Path));
+	const auto Catalog = FReflectionSchemaCatalog::Capture();
+	auto Check = [&](uint32 Version, bool Corrupt = false) {
+		FByteBuffer Bytes(ObjectPackage::FPackageFileSummary::SerializedSize);
+		Bytes[0] = std::byte{'D'};
+		Bytes[1] = std::byte{'A'};
+		Bytes[2] = std::byte{'S'};
+		Bytes[3] = std::byte{'T'};
+		Bytes[4] = static_cast<std::byte>(Version);
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));
+		auto Handle = IPlatformFile::GetPlatformPhysical().OpenRead(File,
+			IPlatformFile::EOpenReadFlags::AllowWrite | IPlatformFile::EOpenReadFlags::AllowDelete);
+		ASSERT_TRUE(Handle);
+		FPackageSchemaInspection Inspection;
+		const auto Result = InspectAssetPackageSchema(**Handle, Path, Catalog, Inspection);
+		ASSERT_FALSE(Result);
+		EXPECT_TRUE(Result.error().Is(Corrupt ? PackageReadErrors::CorruptFile : PackageReadErrors::UnsupportedVersion));
+		EXPECT_EQ(Inspection.Status == EPackageSchemaStatus::Unsupported, !Corrupt);
+	};
+	Check(ObjectPackage::DastFormatVersion + 1);
+	Check(ObjectPackage::DastFormatVersion, true);
 }
 
-TEST(FPackageAssetTests, EnvelopeDispatchUsesPermanentIdentityAndFailsBeforeCodec)
-{
-	using namespace Durin;
-	using namespace Durin;
-	using namespace Durin::AssetPrivate;
-	constexpr FBinaryEnvelopeLimits Limits{16ull * 1024ull * 1024ull,
-		1024ull * 1024ull * 1024ull};
-
-	std::array<std::byte, BinaryEnvelopePreambleBytes> UnsupportedV11{};
-	const FBinaryEnvelopePreamble V11Preamble{
-		.FormatId = ObjectPackage::DastFormatId,
-		.FormatVersion = 11,
-		.HeaderBytes = UnsupportedV11.size(),
-		.FileBytes = UnsupportedV11.size()};
-	ASSERT_TRUE(EncodeBinaryEnvelopePreamble(V11Preamble, UnsupportedV11));
-	ASSERT_TRUE(FinalizeBinaryEnvelopeHeader(
-		UnsupportedV11, UnsupportedV11.size(), Limits));
-
-	const FAssetPackageCodec* Codec = reinterpret_cast<const FAssetPackageCodec*>(1);
-	uint32 FormatVersion = 0;
-	const auto Resolved = ResolveAssetPackageReader(
-		UnsupportedV11, Codec, &FormatVersion);
-	EXPECT_FALSE(Resolved);
-	EXPECT_EQ(Codec, nullptr);
-	EXPECT_EQ(FormatVersion, 0u);
-
-	InitializeAssetTests();
-	const auto ProbeFile = Testing::GetTestWorkDirectory() / "unsupported-envelope-probe.dasset";
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(UnsupportedV11, ProbeFile));
-	auto ProbeHandle = IPlatformFile::GetPlatformPhysical().OpenRead(ProbeFile, IPlatformFile::EOpenReadFlags::AllowWrite | IPlatformFile::EOpenReadFlags::AllowDelete);
-	ASSERT_TRUE(ProbeHandle);
-	FPackagePath ProbePath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/UnsupportedEnvelopeProbe", ProbePath));
-	FPackageSchemaInspection Inspection;
-	EXPECT_FALSE(InspectAssetPackageSchema(**ProbeHandle, ProbePath,
-		FReflectionSchemaCatalog::Capture(), Inspection));
-	EXPECT_EQ(Inspection.Status, EPackageSchemaStatus::Unsupported);
-
-	std::array<std::byte, 8> Legacy{
-		std::byte{0x44}, std::byte{0x41}, std::byte{0x53}, std::byte{0x54},
-		std::byte{0x05}, std::byte{}, std::byte{}, std::byte{}};
-	EXPECT_FALSE(ResolveAssetPackageReader(Legacy, Codec));
-
-	std::array<std::byte, BinaryEnvelopePreambleBytes> Unknown{};
-	const FBinaryEnvelopePreamble UnknownPreamble{
-		.FormatId = {1, 2, 3, 4},
-		.FormatVersion = 7,
-		.HeaderBytes = Unknown.size(),
-		.FileBytes = Unknown.size()};
-	ASSERT_TRUE(EncodeBinaryEnvelopePreamble(UnknownPreamble, Unknown));
-	ASSERT_TRUE(FinalizeBinaryEnvelopeHeader(Unknown, Unknown.size(), Limits));
-	EXPECT_FALSE(ResolveAssetPackageReader(Unknown, Codec));
-
-	std::array<std::byte, BinaryEnvelopePreambleBytes> Supported{};
-	const FBinaryEnvelopePreamble SupportedPreamble{
-		.FormatId = ObjectPackage::DastFormatId,
-		.FormatVersion = ObjectPackage::DastV12FormatVersion,
-		.HeaderBytes = Supported.size(),
-		.FileBytes = Supported.size()};
-	ASSERT_TRUE(EncodeBinaryEnvelopePreamble(SupportedPreamble, Supported));
-	ASSERT_TRUE(FinalizeBinaryEnvelopeHeader(Supported, Supported.size(), Limits));
-	EXPECT_TRUE(ResolveAssetPackageReader(Supported, Codec));
-	Supported[48] ^= std::byte{1};
-	EXPECT_FALSE(ResolveAssetPackageReader(Supported, Codec));
-}
-
-TEST(FPackageAssetTests, CodecMatchesLiveWriteInspectReferenceAndLoadSemantics)
+TEST(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossRelocationAndLoad)
 {
 	InitializeAssetTests();
-	using namespace Durin;
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
 	FPackagePath TargetPath;
 	FPackagePath ReplacementPath;
 	FPackagePath SourcePath;
 	FPackagePath RelocatedPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/V6Target", TargetPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/V6Replacement", ReplacementPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/V6Source", SourcePath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/V6Relocated", RelocatedPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedTarget", TargetPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedReplacement", ReplacementPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedSource", SourcePath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedRelocated", RelocatedPath));
 	DPackageAssetForTest* Target = nullptr;
 	DPackageAssetForTest* Source = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(TargetPath, Target));
@@ -8182,15 +8102,16 @@ TEST(FPackageAssetTests, CodecMatchesLiveWriteInspectReferenceAndLoadSemantics)
 	ASSERT_TRUE(TargetSave) << (TargetSave.Error ? TargetSave.Error->ToString() : std::string{});
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Source));
 	Source->Value = 417;
+	Source->DisplayName = FName("Editor metadata");
 	Source->ExternalReference = Target;
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 
 	const FPackageCatalogEntry SourceData = FindPackageExact(SourcePath);
 	ASSERT_TRUE(SourceData);
-	Durin::FByteBuffer V8;
-	auto V8Read = FFileHelper::LoadFileToArray(SourceData->PhysicalPath);
-	ASSERT_TRUE(V8Read) << V8Read.error().GetMessage();
-	V8 = std::move(*V8Read);
+	Durin::FByteBuffer Main;
+	auto SourceRead = FFileHelper::LoadFileToArray(SourceData->PhysicalPath);
+	ASSERT_TRUE(SourceRead) << SourceRead.error().GetMessage();
+	Main = std::move(*SourceRead);
 	Durin::FByteBuffer Bulk;
 	std::filesystem::path BulkPath(SourceData->PhysicalPath);
 	BulkPath.replace_extension(".dbulk");
@@ -8200,70 +8121,77 @@ TEST(FPackageAssetTests, CodecMatchesLiveWriteInspectReferenceAndLoadSemantics)
 		ASSERT_TRUE(BulkRead) << BulkRead.error().GetMessage();
 		Bulk = std::move(*BulkRead);
 	}
-	const FAssetPackageCodec& Codec = TaggedPackage::GetCodec();
-	const FAssetPackageReadContext Context{V8, Bulk, SourcePath, V8.size()};
-	ASSERT_TRUE(Codec.Validate(Context));
-	FAssetPackageHeader Header;
-	uint64 HeaderByteCount = 0;
-	ASSERT_TRUE(Durin::ReadLittleEndianAt(V8, 32, HeaderByteCount));
-	ASSERT_TRUE(Codec.ReadHeader(Context, Header));
-	EXPECT_EQ(Header.FormatVersion, OrdinaryAssetPackageWriterVersion);
-	EXPECT_EQ(Header.ObjectCount, 2);
-	EXPECT_EQ(Header.Dependencies, std::vector{TargetPath});
+	const FAssetPackageReadContext Context{Main, Bulk, SourcePath};
 	FAssetPackageInspection Inspection;
-	ASSERT_TRUE(Codec.Inspect(Context, Inspection));
-	EXPECT_EQ(Inspection.Header.FormatVersion, OrdinaryAssetPackageWriterVersion);
-	EXPECT_EQ(Inspection.Fingerprint.ReaderVersion, OrdinaryAssetPackageWriterVersion);
+	ASSERT_TRUE(TaggedPackage::Inspect(Context, Inspection));
+	EXPECT_EQ(Inspection.Header.FormatVersion, ObjectPackage::DastFormatVersion);
+	EXPECT_EQ(Inspection.Header.ObjectCount, 2);
+	EXPECT_EQ(Inspection.Header.Dependencies, std::vector{TargetPath});
+	EXPECT_EQ(Inspection.Fingerprint.ReaderVersion, ObjectPackage::DastFormatVersion);
 
 	std::vector<FAssetReferenceEdge> References;
-	ASSERT_TRUE(Codec.ExtractReferences(Context, References));
+	ASSERT_TRUE(ExtractAssetReferences(SourcePath, Inspection, References));
 	ASSERT_EQ(References.size(), 1);
+	EXPECT_EQ(References.front().SourceFingerprint.ContentHash, Inspection.Fingerprint.ContentHash);
+	EXPECT_GT(Inspection.Header.BytesRead, 0u);
 	EXPECT_EQ(std::ranges::count(References, MakeFormerMainObjectPath(TargetPath),
 		&FAssetReferenceEdge::TargetPath), 1);
 	const FReflectionSchemaCatalog Catalog = FReflectionSchemaCatalog::Capture();
 	FPackageSchemaInspection SchemaInspection;
-	FMemoryAssetPackageByteSource SchemaSource(V8);
-	ASSERT_TRUE(Codec.InspectSchema(
+	FMemoryAssetPackageByteSource SchemaSource(Main);
+	ASSERT_TRUE(TaggedPackage::InspectSchema(
 		SchemaSource, SourcePath, Catalog, SchemaInspection, nullptr, false, {}));
-	EXPECT_EQ(SchemaInspection.FormatVersion, OrdinaryAssetPackageWriterVersion);
-	EXPECT_FALSE(Codec.InspectSchema(SchemaSource, SourcePath, Catalog, SchemaInspection,
+	EXPECT_EQ(SchemaInspection.FormatVersion, ObjectPackage::DastFormatVersion);
+	EXPECT_FALSE(TaggedPackage::InspectSchema(SchemaSource, SourcePath, Catalog, SchemaInspection,
 		nullptr, false, [] { return true; }));
 
 	FAssetPackageEncodedClosure DirectWrite;
 	ASSERT_TRUE(EncodeTestPackage(Source->GetPackage(), DirectWrite));
-	EXPECT_EQ(DirectWrite.PackageBytes, V8);
+	EXPECT_EQ(DirectWrite.PackageBytes, Main);
 	EXPECT_EQ(DirectWrite.BulkBytes, Bulk);
-	EXPECT_TRUE(Codec.bCanMutate);
+	ASSERT_EQ(Inspection.Header.TopLevelAssets.size(), 1u);
+	ASSERT_NE(Inspection.Header.TopLevelAssets.front().FindTag("TestDisplayName"), nullptr);
+	FCookContext Opaque(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	ASSERT_TRUE(Opaque.AddRawPackage(SourcePath.ToString(), Main, {std::byte{1}}));
+	std::vector<FCookSavePlan> Plans;
+	const auto Rejected = Opaque.TakeSavePlans(Plans);
+	EXPECT_EQ(Rejected.Error.Code, ECookPlanError::Canonicalization);
+	EXPECT_TRUE(Plans.empty());
+	FByteBuffer Cooked, CookedBulk;
+	ASSERT_TRUE(CanonicalizeAssetPackageForCook(Main, Bulk, SourcePath, Cooked, CookedBulk));
+	FAssetPackageInspection CookedInspection;
+	ASSERT_TRUE(TaggedPackage::Inspect({Cooked, CookedBulk, SourcePath}, CookedInspection));
+	ASSERT_EQ(CookedInspection.Header.TopLevelAssets.size(), 1u);
+	EXPECT_TRUE(CookedInspection.Header.TopLevelAssets.front().TagsAndValues.empty());
 	FAssetPackageEncodedClosure Relocated;
-	ASSERT_TRUE(Codec.Relocate(Context, RelocatedPath, Relocated));
-	const FAssetPackageReadContext RelocatedContext{Relocated.PackageBytes, Relocated.BulkBytes,
-		RelocatedPath, Relocated.PackageBytes.size()};
-	ASSERT_TRUE(Codec.Validate(RelocatedContext));
-	FAssetPackageHeader RelocatedHeader;
-	ASSERT_TRUE(Codec.ReadHeader(RelocatedContext, RelocatedHeader));
+	ASSERT_TRUE(CanonicalizeAssetPackageForCook(Main, Bulk, SourcePath, RelocatedPath,
+		Relocated.PackageBytes, Relocated.BulkBytes));
+	FAssetPackageInspection RelocatedInspection;
+	ASSERT_TRUE(TaggedPackage::Inspect({Relocated.PackageBytes, Relocated.BulkBytes, RelocatedPath}, RelocatedInspection));
+	const auto& RelocatedHeader = RelocatedInspection.Header;
 	EXPECT_EQ(RelocatedHeader.PackagePath, RelocatedPath);
 	ASSERT_EQ(RelocatedHeader.TopLevelAssets.size(), 1);
 	EXPECT_EQ(RelocatedHeader.TopLevelAssets.front().AssetPath.GetPackagePath(), RelocatedPath);
 	EXPECT_EQ(RelocatedHeader.TopLevelAssets.front().AssetPath.GetAssetName(), SourcePath.GetPackageName());
 	const auto SourceBytesAfterRelocation = FFileHelper::LoadFileToArray(SourceData->PhysicalPath);
 	ASSERT_TRUE(SourceBytesAfterRelocation) << SourceBytesAfterRelocation.error().GetMessage();
-	EXPECT_EQ(*SourceBytesAfterRelocation, V8);
+	EXPECT_EQ(*SourceBytesAfterRelocation, Main);
 	EXPECT_EQ(Source->GetPackage()->GetPackagePathIdentity(), SourcePath);
 	EXPECT_EQ(FindPackageExact(RelocatedPath), nullptr);
 	const FAssetPackageReferenceMapping Mapping{TargetPath, ReplacementPath};
-	FAssetPackageEncodedClosure Rewritten;
-	ASSERT_TRUE(Codec.RewriteReferences(
-		Context, std::span(&Mapping, 1), 1, Rewritten));
+	FByteBuffer Rewritten;
+	ASSERT_TRUE(RewriteAssetPackageReferences(Main, Bulk, SourcePath, std::span(&Mapping, 1), 1, Rewritten));
 	References.clear();
-	ASSERT_TRUE(Codec.ExtractReferences({Rewritten.PackageBytes, Rewritten.BulkBytes,
-		SourcePath, Rewritten.PackageBytes.size()}, References));
+	FAssetPackageInspection RewrittenInspection;
+	ASSERT_TRUE(TaggedPackage::Inspect({Rewritten, Bulk, SourcePath}, RewrittenInspection));
+	ASSERT_TRUE(ExtractAssetReferences(SourcePath, RewrittenInspection, References));
 	EXPECT_EQ(std::ranges::count(References, MakeTopLevelObjectPath(
 		ReplacementPath, TargetPath.GetPackageName()),
 		&FAssetReferenceEdge::TargetPath), 1);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	DPackage* Loaded = nullptr;
 	FAssetLoadReport Report;
-	ASSERT_TRUE(Codec.Load(Context, Loaded, &Report, {}, {}));
+	ASSERT_TRUE(TaggedPackage::Load(Context, Loaded, &Report, {}, {}));
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_FALSE(Loaded->HasAnyObjectFlags(EObjectFlags::Standalone));
 	EXPECT_FALSE(Loaded->HasAnyInternalFlags(EObjectInternalFlags::RootSet));
@@ -8297,12 +8225,10 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 	ASSERT_TRUE(SavePackage(Target->GetPackage()));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Source));
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
-	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Closure;
 	ASSERT_TRUE(EncodeTestPackage(Source->GetPackage(), Closure, EPackageSaveMode::Complete));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
-	FAssetPackageReadContext Context{Closure.PackageBytes, Closure.BulkBytes, SourcePath,
-		Closure.PackageBytes.size()};
+	FAssetPackageReadContext Context{Closure.PackageBytes, Closure.BulkBytes, SourcePath};
 	uint32 Rollbacks = 0;
 	Context.DependencyLoadPolicy = FAssetPackageDependencyLoadPolicy{
 		.ResolvePackage = [](const FPackagePath&, DPackage*&) -> std::expected<void, Durin::UnifiedError::FError> {
@@ -8356,7 +8282,7 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 			if (Phase == 0) GPackageConstructorLoadProbe = Probe;
 			else GPackagePostLoadProbe = Probe;
 			DPackage* Loaded = nullptr;
-			const auto Result = Codec.Load(Context, Loaded, nullptr, {}, {});
+			const auto Result = Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {});
 			GPackageConstructorLoadProbe = {};
 			GPackagePostLoadProbe = {};
 			EXPECT_FALSE(Result) << (Result ? std::string{} : Result.error().ToString());
@@ -8371,7 +8297,7 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 		}
 	}
 	DPackage* Loaded = nullptr;
-	ASSERT_TRUE(Codec.Load(Context, Loaded, nullptr, {}, {}));
+	ASSERT_TRUE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
 	ASSERT_NE(Loaded, nullptr);
 	MarkObjectHierarchyAsGarbage(Loaded);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -8397,14 +8323,12 @@ TEST(FPackageAssetTests, DirectLinkerFailurePreservesCompletedDependenciesAndCal
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Source));
 	Source->ExternalReference = Target;
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
-	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Closure;
 	ASSERT_TRUE(EncodeTestPackage(Source->GetPackage(), Closure, EPackageSaveMode::Complete));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(TargetPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OtherPath));
-	FAssetPackageReadContext Context{Closure.PackageBytes, Closure.BulkBytes, SourcePath,
-		Closure.PackageBytes.size()};
+	FAssetPackageReadContext Context{Closure.PackageBytes, Closure.BulkBytes, SourcePath};
 	struct FResetProbe { ~FResetProbe() { GPackagePostLoadProbe = {}; } } Reset;
 	TStrongObjectPtr<DPackage> OtherOwner;
 	bool bRejected = false;
@@ -8422,7 +8346,7 @@ TEST(FPackageAssetTests, DirectLinkerFailurePreservesCompletedDependenciesAndCal
 		throw std::runtime_error("Reject direct root after dependencies loaded");
 	};
 	DPackage* Loaded = nullptr;
-	EXPECT_THROW(Codec.Load(Context, Loaded, nullptr, {}, {}), std::runtime_error);
+	EXPECT_THROW(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}), std::runtime_error);
 	EXPECT_TRUE(bRejected);
 	GPackagePostLoadProbe = {};
 	EXPECT_EQ(Loaded, nullptr);
@@ -8455,12 +8379,10 @@ TEST(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Source));
 	Source->ExternalReference = Target;
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
-	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Closure;
 	ASSERT_TRUE(EncodeTestPackage(Source->GetPackage(), Closure, EPackageSaveMode::Complete));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
-	FAssetPackageReadContext Context{Closure.PackageBytes, Closure.BulkBytes, SourcePath,
-		Closure.PackageBytes.size()};
+	FAssetPackageReadContext Context{Closure.PackageBytes, Closure.BulkBytes, SourcePath};
 	uint32 PackageCalls = 0, ObjectCalls = 0, Rollbacks = 0, SkeletonCalls = 0;
 	bool bRejectPackage = true, bRejectObject = false;
 	Context.DependencyLoadPolicy = FAssetPackageDependencyLoadPolicy{
@@ -8482,13 +8404,13 @@ TEST(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 	DPackage* Loaded = nullptr;
 	const auto SavedRollback = Context.DependencyLoadPolicy->Rollback;
 	Context.DependencyLoadPolicy->Rollback = {};
-	EXPECT_FALSE(Codec.Load(Context, Loaded, nullptr,
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr,
 		[&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> { ++SkeletonCalls; return {}; }, {}));
 	EXPECT_EQ(SkeletonCalls, 0u);
 	EXPECT_EQ(PackageCalls, 0u);
 	Context.DependencyLoadPolicy->Rollback = SavedRollback;
 	DPackage* UnrelatedLoaded = nullptr;
-	EXPECT_FALSE(Codec.Load(Context, Loaded, nullptr,
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr,
 		[&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> {
 			std::optional<Durin::UnifiedError::FError> LoadedError;
 			auto Loaded = LoadPackage(UnrelatedPath, nullptr, &LoadedError);
@@ -8503,12 +8425,12 @@ TEST(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 	EXPECT_EQ(FindPackage(UnrelatedPath.GetView()), UnrelatedLoaded);
 	bRejectPackage = false;
 	bRejectObject = true;
-	EXPECT_FALSE(Codec.Load(Context, Loaded, nullptr, {}, {}));
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
 	EXPECT_EQ(Loaded, nullptr);
 	EXPECT_EQ(ObjectCalls, 1u);
 	EXPECT_EQ(Rollbacks, 2u);
 	bRejectObject = false;
-	const auto Result = Codec.Load(Context, Loaded, nullptr,
+	const auto Result = Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr,
 		[&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> { Context.DependencyLoadPolicy.reset(); return {}; }, {});
 	ASSERT_TRUE(Result) << (Result ? std::string{} : Result.error().ToString());
 	ASSERT_NE(Loaded, nullptr);
@@ -8537,13 +8459,12 @@ TEST(FPackageAssetTests, PrivateLoadFailureRollsBackConstructorChildrenAndPostLo
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/PrivateTypeFailure", Path));
 	DPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Bytes;
 	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Bytes, EPackageSaveMode::Complete));
 	MarkObjectHierarchyAsGarbage(Asset->GetPackage());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	const auto Before = GDObjectArray.GetNum();
-	FAssetPackageReadContext Context{Bytes.PackageBytes, Bytes.BulkBytes, Path, Bytes.PackageBytes.size()};
+	FAssetPackageReadContext Context{Bytes.PackageBytes, Bytes.BulkBytes, Path};
 	uint32 Rollbacks = 0;
 	Context.DependencyLoadPolicy = FAssetPackageDependencyLoadPolicy{
 		.ResolvePackage = [](const FPackagePath&, DPackage*&) -> std::expected<void, Durin::UnifiedError::FError> { return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "unexpected"}); },
@@ -8555,7 +8476,7 @@ TEST(FPackageAssetTests, PrivateLoadFailureRollsBackConstructorChildrenAndPostLo
 		auto& Probe = Phase == 0 ? GPackageConstructorLoadProbe : GPackagePostLoadProbe;
 		Probe = [] { throw std::runtime_error("Injected private load failure"); };
 		DPackage* Loaded = nullptr;
-		EXPECT_THROW(Codec.Load(Context, Loaded, nullptr, {}, {}), std::runtime_error);
+		EXPECT_THROW(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}), std::runtime_error);
 		EXPECT_EQ(Loaded, nullptr);
 		EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
 		CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -8579,7 +8500,6 @@ TEST(FPackageAssetTests, PrivateDependencyCycleUsesOnlyCapturedSkeletons)
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BPath, B));
 	A->ExternalReference = B;
 	B->ExternalReference = A;
-	const auto& Codec = TaggedPackage::GetCodec();
 	std::unordered_map<FPackagePath, FAssetPackageEncodedClosure> Inputs;
 	ASSERT_TRUE(EncodeTestPackage(A->GetPackage(), Inputs[APath], EPackageSaveMode::Complete));
 	ASSERT_TRUE(EncodeTestPackage(B->GetPackage(), Inputs[BPath], EPackageSaveMode::Complete));
@@ -8604,10 +8524,10 @@ TEST(FPackageAssetTests, PrivateDependencyCycleUsesOnlyCapturedSkeletons)
 		const auto Input = Inputs.find(Path);
 		if (Input == Inputs.end()) return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "Undeclared captured package."});
 		const auto& Bytes = Input->second;
-		FAssetPackageReadContext Context{Bytes.PackageBytes, Bytes.BulkBytes, Path, Bytes.PackageBytes.size()};
+		FAssetPackageReadContext Context{Bytes.PackageBytes, Bytes.BulkBytes, Path};
 		Context.DependencyLoadPolicy = Policy;
 		Context.bPrivateGraph = true;
-		return Codec.Load(Context, Out, nullptr, [&](DPackage* Skeleton) -> std::expected<void, Durin::UnifiedError::FError> {
+		return Durin::AssetPrivate::TaggedPackage::Load(Context, Out, nullptr, [&](DPackage* Skeleton) -> std::expected<void, Durin::UnifiedError::FError> {
 			EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
 			Loaded.emplace(Path, Skeleton);
 			return {};
@@ -8641,7 +8561,6 @@ TEST(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 	FByteBuffer Payload(static_cast<size_t>(EditorBulkDataExternalThreshold + 17), std::byte{0x6b});
 	ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
 	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Closure;
 	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Closure, EPackageSaveMode::Complete));
 	FPackageBulkDataEntry Entry{
@@ -8659,12 +8578,11 @@ TEST(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 	ASSERT_FALSE(GetPackageResourceManager().FindPackage(Path.ToString()));
 	FAssetPackageReadContext Context{
 		.PackageBytes = Closure.PackageBytes, .PackagePath = Path,
-		.PhysicalPackageBytes = Closure.PackageBytes.size(),
 		.PhysicalBulkBytes = Closure.BulkBytes.size(), .bResourceBackedBulk = true};
 	Closure.BulkBytes.clear();
 	Closure.BulkBytes.shrink_to_fit();
 	DPackage* Loaded = nullptr;
-	EXPECT_FALSE(Codec.Load(Context, Loaded, nullptr, {}, {}));
+	EXPECT_FALSE(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
 	EXPECT_EQ(Loaded, nullptr);
 	Context.BulkResource = Resource;
 	Context.bPrivateGraph = true;
@@ -8674,7 +8592,7 @@ TEST(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 		.ResolveObject = [](const FSoftObjectPath&, DObject*&) -> std::expected<void, Durin::UnifiedError::FError> {
 			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "Unexpected private object."}); },
 		.Rollback = [] {}, .bRejectImplicitLiveLoads = true};
-	const auto Result = Codec.Load(Context, Loaded, nullptr,
+	const auto Result = Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr,
 		[&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> {
 			Context.BulkResource.reset();
 			Resource.reset();
@@ -8779,15 +8697,18 @@ TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 		FAssetPackageReadContext Context{.PackageBytes = Encoded.PackageBytes, .PackagePath = Path,
 			.PhysicalBulkBytes = Encoded.BulkBytes.size(), .bResourceBackedBulk = true};
 		FAssetPackageInspection Inspection;
-		ASSERT_TRUE(TaggedPackage::GetCodec().Inspect(Context, Inspection));
+		ASSERT_TRUE(TaggedPackage::Inspect(Context, Inspection));
 		const auto Descriptors = InspectEditorBulkDataStorageDescriptors(Inspection);
 		ASSERT_TRUE(Descriptors);
 		ASSERT_EQ(Descriptors->size(), 1u);
 		const auto& Expected = Descriptors->front();
 		uint32 Bindings = 0;
-		Context.BindBulkResource = [&](std::span<const FPackageBulkDataEntry> Entries,
+		Context.BindBulkResource = [&](const FPackageBulkSegmentSummary& Summary,
+			std::span<const FPackageBulkDataEntry> Entries,
 			FPackageResourceHandle&) -> std::expected<void, Durin::UnifiedError::FError> {
 			++Bindings;
+			EXPECT_EQ(Summary.Extent, Inspection.Header.BulkSegmentExtent);
+			EXPECT_EQ(Summary.Digest, Inspection.Header.BulkSegmentDigest);
 			EXPECT_EQ(Entries.size(), 1u);
 			if (Entries.size() != 1) return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Missing bulk entry."});
 			const auto& Entry = Entries.front();
@@ -8804,7 +8725,7 @@ TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 		uint32 Skeletons = 0;
 		auto OnSkeleton = [&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> { ++Skeletons; return {}; };
 		DPackage* Loaded = nullptr;
-		const auto Result = TaggedPackage::GetCodec().Load(Context, Loaded, nullptr, OnSkeleton, {});
+		const auto Result = TaggedPackage::Load(Context, Loaded, nullptr, OnSkeleton, {});
 		ASSERT_FALSE(Result);
 		EXPECT_TRUE(Result.error().Is(AssetLoadErrors::StaleData));
 		EXPECT_EQ(Bindings, 1u);
@@ -8812,7 +8733,7 @@ TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 		EXPECT_EQ(Loaded, nullptr);
 		// Corrupt package bytes must fail before exposing any entries to the binder.
 		Encoded.PackageBytes.back() ^= std::byte{1};
-		EXPECT_FALSE(TaggedPackage::GetCodec().Load(Context, Loaded, nullptr, OnSkeleton, {}));
+		EXPECT_FALSE(TaggedPackage::Load(Context, Loaded, nullptr, OnSkeleton, {}));
 		EXPECT_EQ(Bindings, 1u);
 		EXPECT_EQ(Skeletons, 0u);
 	}
@@ -8861,7 +8782,7 @@ TEST(FPackageAssetTests, HeaderReaderRejectsMalformedAndUnboundedDeclarations)
 		EXPECT_EQ(
 			Durin::ReadAssetPackageHeader(
 				UnsupportedFile.generic_string(), Path, Header).Error,
-			Durin::EAssetRegistryError::CorruptFile);
+			Durin::EAssetRegistryError::UnsupportedVersion);
 		EXPECT_FALSE(Durin::ValidateAssetPackageBytes(Unsupported, Path));
 	}
 
@@ -8905,7 +8826,7 @@ TEST(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 	ASSERT_TRUE(Durin::ReadAssetPackageHeader(
 		AliasFile.generic_string(), AliasPath, Header
 	));
-	EXPECT_EQ(Header.FormatVersion, Durin::OrdinaryAssetPackageWriterVersion);
+	EXPECT_EQ(Header.FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	EXPECT_EQ(Header.TopLevelAssets.front().AssetClassName, "Durin::DAssetRedirector");
 	EXPECT_TRUE(Header.TopLevelAssets.front().IsRedirector());
 	EXPECT_EQ(Header.TopLevelAssets.front().RedirectDestination.GetPackagePath(), TargetPath);
@@ -9064,7 +8985,7 @@ TEST(FPackageAssetTests, AuthoredArchiveFreezesNativeFieldsReferencesAndFailures
 	EXPECT_EQ(std::ranges::count(GAuthoredArchivePurposes, Durin::EArchivePurpose::Discovery), 6);
 	EXPECT_EQ(std::ranges::count(GAuthoredArchivePurposes, Durin::EArchivePurpose::AuthoredPackage), 6);
 	EXPECT_TRUE(std::ranges::all_of(GAuthoredArchiveFormatVersions, [](uint32 Version) {
-		return Version == Durin::OrdinaryAssetPackageWriterVersion;
+		return Version == Durin::ObjectPackage::DastFormatVersion;
 	}));
 
 	const auto File = Durin::Testing::GetTestWorkDirectory()
@@ -9215,7 +9136,7 @@ TEST(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	Segment = std::move(*SegmentRead);
 	EXPECT_EQ(Segment, BulkBytes);
 	ASSERT_GE(Segment.size(), 4u);
-	EXPECT_NE(std::string_view(reinterpret_cast<const char*>(Segment.data()), 4), "DURF");
+	EXPECT_NE(std::string_view(reinterpret_cast<const char*>(Segment.data()), 4), "DAST");
 
 	Durin::FByteBuffer ManifestBytes;
 	auto ManifestBytesRead = Durin::FFileHelper::LoadFileToArray(CookRoot / "CookManifest.bin");
@@ -10778,6 +10699,18 @@ TEST(FPackageAssetTests, CookCanonicalizesRedirectedRootsReferencesAndPublishedB
 		);
 	ASSERT_TRUE(CanonicalResult) << CanonicalResult.error();
 	EXPECT_NE(CanonicalBytes, AuthoredBytes);
+
+	// A single pass must preserve the same identities as resolving redirects before relocation.
+	Durin::FPackagePath RelocatedPath;
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/CookRelocatedOwner", RelocatedPath));
+	Durin::FByteBuffer Combined, CombinedBulk, Relocated, RelocatedBulk;
+	ASSERT_TRUE(Durin::CanonicalizeAssetPackageForCook(
+		AuthoredBytes, {}, OwnerPath, RelocatedPath, Combined, CombinedBulk));
+	ASSERT_TRUE(Durin::CanonicalizeAssetPackageForCook(
+		CanonicalBytes, CanonicalBulkBytes, OwnerPath, RelocatedPath, Relocated, RelocatedBulk));
+	EXPECT_EQ(Combined, Relocated);
+	EXPECT_EQ(CombinedBulk, RelocatedBulk);
+
 	const std::filesystem::path CanonicalFile = OwnerPhysicalPath;
 	WriteTestBytes(CanonicalFile, CanonicalBytes);
 	Durin::FAssetPackageInspection CanonicalInspection;
@@ -12000,7 +11933,7 @@ TEST(FPackageAssetTests, OrdinaryV8SavesAreDeterministic)
 	ASSERT_TRUE(InitialSave) << (InitialSave.Error ? InitialSave.Error->ToString() : std::string{});
 
 	const Durin::FPackageData Current = *Durin::FindPackageExact(Path);
-	ASSERT_EQ(Current.FormatVersion, Durin::OrdinaryAssetPackageWriterVersion);
+	ASSERT_EQ(Current.FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	Durin::FByteBuffer FirstBytes;
 	auto FirstBytesRead = Durin::FFileHelper::LoadFileToArray(Current.PhysicalPath);
 	ASSERT_TRUE(FirstBytesRead) << FirstBytesRead.error().GetMessage();
@@ -13427,7 +13360,6 @@ TEST(FPackageAssetTests, CustomVersionsPersistAndValidateBeforeConstruction)
 	ASSERT_EQ(Original.CustomVersions.size(), 1u);
 	EXPECT_EQ(Original.CustomVersions.front(), (FCustomVersion{ArchiveCustomVersionGuid, 3}));
 	RestartAssetRuntimeForTests();
-	const auto& Codec = AssetPrivate::TaggedPackage::GetCodec();
 	for (int32 Mode = 0; Mode < 4; ++Mode)
 	{
 		auto Linker = Original;
@@ -13439,14 +13371,14 @@ TEST(FPackageAssetTests, CustomVersionsPersistAndValidateBeforeConstruction)
 		ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Main, Bulk));
 		const auto Before = GAuthoredConstructCount;
 		DPackage* Loaded = nullptr;
-		const auto Result = Codec.Load({Main, {}, Path, Main.size()}, Loaded, nullptr, {}, {});
+		const auto Result = Durin::AssetPrivate::TaggedPackage::Load({Main, {}, Path}, Loaded, nullptr, {}, {});
 		EXPECT_FALSE(Result) << (Result ? std::string{} : Result.error().ToString());
 		EXPECT_EQ(Loaded, nullptr);
 		EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
 		if (Mode < 2) EXPECT_EQ(GAuthoredConstructCount, Before);
 	}
 	DPackage* Loaded = nullptr;
-	const auto Result = Codec.Load({Bytes, {}, Path, Bytes.size()}, Loaded, nullptr, {}, {});
+	const auto Result = Durin::AssetPrivate::TaggedPackage::Load({Bytes, {}, Path}, Loaded, nullptr, {}, {});
 	ASSERT_TRUE(Result) << (Result ? std::string{} : Result.error().ToString());
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_EQ(GPostLoadCustomVersion, 3);

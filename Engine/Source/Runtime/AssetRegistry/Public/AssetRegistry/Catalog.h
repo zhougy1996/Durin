@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DObject/AssetBundleData.h"
+#include "DObject/AssetRegistryTags.h"
 
 #include "AssetRegistryAPI.h"
 #include "AssetRegistry/ContentChanges.h"
@@ -18,6 +19,13 @@ namespace Durin
 		FSoftObjectPath RedirectDestination;
 		FPrimaryAssetId PrimaryAssetId;
 		FAssetBundleData AssetBundleData;
+		FAssetDataTagMap TagsAndValues;
+
+		auto FindTag(FName Name) const -> const std::string*
+		{
+			const auto It = TagsAndValues.find(Name);
+			return It == TagsAndValues.end() ? nullptr : &It->second;
+		}
 
 		auto IsRedirector() const -> bool { return AssetClassName == "Durin::DAssetRedirector"; }
 		auto operator==(const FAssetData&) const -> bool = default;

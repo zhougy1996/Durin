@@ -62,17 +62,16 @@ namespace
 			ShutdownAssetRuntime(); CollectGarbage(Durin::EObjectFlags::Standalone);
 			if (bOwnScheduler) ShutdownTaskSystem();
 		}
-		auto Write(std::string_view Name, FPrimaryAssetId Primary = {}, FAssetBundleData Bundles = {}, uint32 Version = ObjectPackage::DastV12FormatVersion,
+		auto Write(std::string_view Name, FPrimaryAssetId Primary = {}, FAssetBundleData Bundles = {},
 			std::vector<FPackagePath> Dependencies = {}) -> void
 		{
 			ObjectPackage::FLinkerTables Linker;
-			Linker.FormatVersion = Version;
 			const auto Asset = Path(Name);
-			Linker.Summary.PackagePath = Asset.GetPackagePath();
-			Linker.Summary.HardPackageDependencies = std::move(Dependencies);
+			Linker.Metadata.PackagePath = Asset.GetPackagePath();
+			Linker.Metadata.HardPackageDependencies = std::move(Dependencies);
 			ObjectPackage::FPackageIndex Export;
 			ASSERT_TRUE(ObjectPackage::FPackageIndex::TryExport(0, Export));
-			Linker.Summary.TopLevelAssets.push_back({Export, Asset, "Durin::DObject", {}, Primary, Bundles});
+			Linker.Metadata.TopLevelAssets.push_back({Export, Asset, "Durin::DObject", {}, Primary, Bundles});
 			Linker.Exports.push_back({.ObjectName = std::string(Name), .ClassName = "Durin::DObject"});
 			FByteBuffer Main, Bulk;
 			const auto Result = ObjectPackage::WritePackage(Linker, Main, Bulk);
@@ -648,7 +647,7 @@ TEST_F(FPrimaryAssetTests, CookBundleReferencesFollowCatalogUpdatesAndRelocation
 TEST_F(FPrimaryAssetTests, CookRecursiveManagementIncludesHardClosureAndTerminatesCycles)
 {
 	Write("Leaf");
-	Write("Secondary", {}, {}, ObjectPackage::DastV12FormatVersion, {Path("Leaf").GetPackagePath()});
+	Write("Secondary", {}, {}, {Path("Leaf").GetPackagePath()});
 	FAssetBundleData Bundles; ASSERT_TRUE(Bundles.AddBundleAsset(FName("Game"), Path("Secondary")));
 	ASSERT_TRUE(Bundles.AddBundleAsset(FName("Cycle"), Path("Root")));
 	Write("Root", Id("Scenario:Root"), Bundles);

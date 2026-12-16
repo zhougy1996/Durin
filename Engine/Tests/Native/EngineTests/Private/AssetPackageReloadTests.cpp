@@ -1162,7 +1162,6 @@ TEST(FObjectLoadTimingTests, DisabledSessionDoesNotReadClockOrRetainStatistics)
 		{
 			FScopedObjectLoadPhase Phase(UnusedPath, EObjectLoadPhase::ObjectApplication, 1, 2);
 			FObjectLoadTimingSession::RecordPackage(UnusedPath, 1, 2);
-			FObjectLoadTimingSession::RecordBindingWork(UnusedPath, 3, 4);
 			FObjectLoadTimingSession::RecordOverrideRestoration(UnusedPath, false,
 				EOverrideRestoreFallbackReason::CustomObjectSerializer, {});
 		}

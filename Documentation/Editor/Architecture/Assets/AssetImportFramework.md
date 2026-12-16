@@ -92,8 +92,11 @@ interaction and portability rules.
 `MakeSourceHint` returns expected `FSourceHint` containing the inseparable base
 and hint; `ResolveSourceHint` returns expected `FFilePath`. Both retain
 `FSourceHintError`, including owned diagnostic paths. Import-data validators
-return expected void with `FAssetImportDataError`; `InspectAssetImportInfo`
-returns an expected owned `FAssetImportInfo`. Optional source hints remain
+return expected void with `FAssetImportDataError`. The source reference
+index reads the saved `AssetImportData` tag for each top-level asset in the
+Registry snapshot. It groups exact, nonempty hints by full asset path and
+counts an asset only once when roles share a hint. It reports incomplete
+coverage for malformed tags. Optional source hints remain
 optional inputs. Expected success never inspects a sentinel error code, and
 callers access `error()` only after failure. Buffers and prepared values move
 into their owners; expected itself adds no ownership or rollback policy.

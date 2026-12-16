@@ -1,5 +1,5 @@
 #include "CookedPreparation.h"
-#include "AssetPackageCodec.h"
+#include "AssetPackageTaggedCodec.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "DObject/Class.h"

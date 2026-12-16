@@ -1,3 +1,4 @@
+#include "DObject/PackageFormat.h"
 #include "AssetPackageArchive.h"
 #include <exception>
 #include "Misc/UnifiedError.h"
@@ -35,7 +36,7 @@ namespace Durin::AssetPrivate
 				const ObjectPackage::FLinkerTables& InLinker,
 				std::span<DObject* const> InObjects,
 				const FPackageLoadBindings& InBindings,
-				const FArchiveState& Context, LinkerSchema::FLoadSchemaBindings& InSchemaBindings, bool bCollectRestoration,
+				const FArchiveState& Context, bool bCollectRestoration,
 				FPackageLoadContext& InLoadContext)
 				: FObjectArchive({EArchiveDirection::Load,
 					Context.bCooking ? EArchivePurpose::CookedPackage : EArchivePurpose::AuthoredPackage,
@@ -46,10 +47,10 @@ namespace Durin::AssetPrivate
 					true, Context.bCooking, Context.bFilterEditorOnly,
 					EArchiveBulkDataPolicy::External, Context.Target},
 					FArchiveVersionContext{
-						std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), InLinker.FormatVersion}},
+						std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}},
 						InLinker.CustomVersions})
 				, Object(InObject), Fields(InFields), Linker(InLinker), Objects(InObjects), Bindings(InBindings),
-				  Consumed(InFields.size(), 0), SchemaBindings(InSchemaBindings), LoadContext(InLoadContext)
+				  Consumed(InFields.size(), 0), LoadContext(InLoadContext)
 			{
 				if (bCollectRestoration) PrepareOverriddenPropertyRestoration(Object);
 			}
@@ -113,11 +114,9 @@ namespace Durin::AssetPrivate
 				{
 					if (Consumed[Index]) continue;
 					const auto& Tag = Fields[Index];
-					const auto* Schema = LinkerSchema::FindSchema(Linker, Tag.DeclaringType);
-					const auto Field = Schema ? SchemaBindings.FindProperty(*Schema, Tag.FieldName) : nullptr;
-					if (!IsCooking() && Field && Field->Match.Route == LinkerSchema::EPropertyLoadRoute::Removed) continue;
+					if (!IsCooking() && LinkerSchema::ResolveTag(Tag).Route == LinkerSchema::EPropertyLoadRoute::Removed) continue;
 					return LoadContext.Fail(Durin::UnifiedError::FError{Durin::AssetLoadErrors::UnsupportedProperty, std::format("Object '{}' has an unconsumed field '{}::{}' of kind '{}'.",
-							Object.GetObjectPath(), Tag.DeclaringType, Tag.FieldName, static_cast<uint32>(Tag.Type.Kind))});
+							Object.GetObjectPath(), Tag.DeclaringType, Tag.FieldName, static_cast<uint32>(Tag.Type.GetKind()))});
 				}
 				return;
 			}
@@ -127,7 +126,7 @@ namespace Durin::AssetPrivate
 			{
 				if (!IsCurrentFieldAvailable()) return {};
 				const auto& Scope = Scopes.back();
-				return Scope.Type->Kind == K::Struct && Scope.Type->QualifiedName == DeclaringType.ToString()
+				return Scope.Type.GetKind() == K::Struct && Scope.Type.GetQualifiedName() == DeclaringType.ToString()
 					? std::span<const FName>(Scope.DeprecatedProperties) : std::span<const FName>{};
 			}
 
@@ -135,13 +134,13 @@ namespace Durin::AssetPrivate
 			{
 				if (IsError() || !IsCurrentFieldAvailable()) return;
 				auto& Scope = Scopes.back();
-				if (Scope.Type->Kind == K::Byte)
+				if (Scope.Type.GetKind() == K::Byte)
 				{
 					if (Bytes.size() != 1 || !TakeAtomic(Scope)) { Invalid("Byte fields require one byte transfer."); return; }
 					Bytes[0] = static_cast<std::byte>(Scope.Value->Unsigned);
 					return;
 				}
-				if (Scope.Type->Kind != K::Bytes)
+				if (Scope.Type.GetKind() != K::Bytes)
 				{ Invalid("Raw byte reads require an opaque Bytes field."); return; }
 				if (Bytes.size() > Scope.Value->Bytes.size() - Scope.Cursor)
 				{
@@ -156,11 +155,11 @@ namespace Durin::AssetPrivate
 			{
 				if (IsError() || !IsCurrentFieldAvailable()) return;
 				auto& Scope = Scopes.back();
-				if (Scope.Type->Kind != K::BulkData || !TakeAtomic(Scope)) { Invalid("Expected one BulkData value."); return; }
+				if (Scope.Type.GetKind() != K::BulkData || !TakeAtomic(Scope)) { Invalid("Expected one BulkData value."); return; }
 				const auto& Source = *Scope.Value;
 				const bool bExternal = Source.BulkStorage == ObjectPackage::EBulkStorageKind::External;
 				const uint64 Size = Source.bBulkPayloadAvailable ? Source.Bytes.size() : Source.BulkStoredSize;
-				const auto Hash = Source.bBulkPayloadAvailable ? FXxHash128::HashBuffer(Source.Bytes) : Source.BulkContentHash;
+				const auto Hash = Source.BulkContentHash;
 				if (Parameters.ElementSize == 0 || Source.BulkElementSize != Parameters.ElementSize
 					|| Size % Parameters.ElementSize != 0 || Size > MaximumAuthoredBulkBytes || Hash.IsZero()
 					|| (Source.BulkStorage != ObjectPackage::EBulkStorageKind::Inline && !bExternal)
@@ -185,10 +184,10 @@ namespace Durin::AssetPrivate
 
 			auto SerializeObjectReference(DObject*& Value) -> void override
 			{
-				FScopedObjectLoadPhase Timing(Linker.Summary.PackagePath, EObjectLoadPhase::ResolveReferences, 0, 1);
+				FScopedObjectLoadPhase Timing(Linker.Metadata.PackagePath, EObjectLoadPhase::ResolveReferences, 0, 1);
 				if (IsError() || !IsCurrentFieldAvailable()) return;
 				auto& Scope = Scopes.back();
-				if (Scope.Type->Kind != K::HardReference || !TakeAtomic(Scope)) { Invalid("Expected one hard reference."); return; }
+				if (Scope.Type.GetKind() != K::HardReference || !TakeAtomic(Scope)) { Invalid("Expected one hard reference."); return; }
 				const auto Reference = Scope.Value->Reference;
 				DObject* Loaded = nullptr;
 				if (Reference.IsExport())
@@ -212,9 +211,9 @@ namespace Durin::AssetPrivate
 						return;
 					}
 				}
-				if (Loaded && !Scope.Type->QualifiedName.empty())
+				if (Loaded && !Scope.Type.GetQualifiedName().empty())
 				{
-					DClass* Expected = FindClassByQualifiedName(FName(Scope.Type->QualifiedName));
+					DClass* Expected = FindClassByQualifiedName(FName(Scope.Type.GetQualifiedName()));
 					if (Expected && !Loaded->IsA(Expected))
 					{ FailLoad(EArchiveFailureCode::InvalidData, Durin::UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, "Resolved object has an incompatible class."}); return; }
 				}
@@ -225,7 +224,7 @@ namespace Durin::AssetPrivate
 			{
 				if (IsError() || !IsCurrentFieldAvailable()) return;
 				auto& Scope = Scopes.back();
-				if (Scope.Type->Kind != K::SoftReference || !TakeAtomic(Scope)) { Invalid("Expected one soft reference."); return; }
+				if (Scope.Type.GetKind() != K::SoftReference || !TakeAtomic(Scope)) { Invalid("Expected one soft reference."); return; }
 				if (Scope.Value->Text.empty()) { Value = {}; return; }
 				FSoftObjectPath Loaded;
 				if (auto Result = FSoftObjectPath::TryCreateWithDiagnostic(Scope.Value->Text, Loaded); !Result)
@@ -235,7 +234,7 @@ namespace Durin::AssetPrivate
 
 			auto GetRemainingPayloadBytes() const -> uint64 override
 			{
-				if (IsCurrentFieldAvailable() && Scopes.back().Type->Kind == K::Bytes)
+				if (IsCurrentFieldAvailable() && Scopes.back().Type.GetKind() == K::Bytes)
 					return Scopes.back().Value->Bytes.size() - Scopes.back().Cursor;
 				return std::numeric_limits<uint64>::max();
 			}
@@ -248,9 +247,9 @@ namespace Durin::AssetPrivate
 			{
 				if (IsError() || !IsCurrentFieldAvailable()) return true;
 				auto& Scope = Scopes.back();
-				if (Scope.Type->Kind == K::Bytes) return false; // Opaque native data retains its authored byte representation.
+				if (Scope.Type.GetKind() == K::Bytes) return false; // Opaque native data retains its authored byte representation.
 				using P = EArchiveLogicalPrimitiveKind;
-				K StoredKind = Scope.Type->Kind;
+				K StoredKind = Scope.Type.GetKind();
 				if (StoredKind == K::Array || StoredKind == K::Map)
 				{
 					if (Kind != P::UInt64 || Scope.Cursor != 0) { Invalid("Containers require one unsigned 64-bit count read."); return true; }
@@ -258,21 +257,10 @@ namespace Durin::AssetPrivate
 					++Scope.Cursor;
 					return true;
 				}
-				if (StoredKind == K::Enum) StoredKind = static_cast<K>(Scope.Type->Parameter);
-				if (Scope.IsIntrinsicComponent()) StoredKind = Scope.Type->Parameter == 6 ? K::F32 : K::F64;
+				if (StoredKind == K::Enum) StoredKind = static_cast<K>(Scope.Type.GetNumericParameter());
+				if (Scope.IsIntrinsicComponent()) StoredKind = Scope.Type.GetNumericParameter() == 6 ? K::F32 : K::F64;
 				if (StoredKind == K::Byte) StoredKind = K::U8;
 				const auto& V = *Scope.Value;
-				// Canonical enum storage preserves its unsigned bit pattern even when
-				// the reflected C++ underlying type is signed. Only equal widths match.
-				const bool bUnsignedEnum = Scope.Type->Kind == K::Enum
-					&& StoredKind >= K::U8 && StoredKind <= K::U64;
-				if (bUnsignedEnum)
-				{
-					if (Kind == P::Int8 && StoredKind == K::U8) StoredKind = K::I8;
-					if (Kind == P::Int16 && StoredKind == K::U16) StoredKind = K::I16;
-					if (Kind == P::Int32 && StoredKind == K::U32) StoredKind = K::I32;
-					if (Kind == P::Int64 && StoredKind == K::U64) StoredKind = K::I64;
-				}
 				// Native boolean fields use the scalar U8 descriptor. Reflected
 				// booleans instead have their own Bool kind; both encode only 0 or 1.
 				if (Kind == P::Bool && StoredKind == K::U8)
@@ -284,13 +272,8 @@ namespace Durin::AssetPrivate
 				auto Load = [&]<typename T>(K Expected, T Value) {
 					if (StoredKind != Expected || !TakeAtomic(Scope))
 						Invalid(std::format("Primitive read does not match the stored logical value (stored kind={}, requested kind={}).",
-							static_cast<uint32>(Scope.Type->Kind), static_cast<uint32>(Expected)));
-					else
-					{
-						if constexpr (std::is_integral_v<T> && std::is_signed_v<T>)
-							if (bUnsignedEnum) Value = std::bit_cast<T>(static_cast<std::make_unsigned_t<T>>(V.Unsigned));
-						*static_cast<T*>(Out) = Value;
-					}
+							static_cast<uint32>(Scope.Type.GetKind()), static_cast<uint32>(Expected)));
+					else *static_cast<T*>(Out) = Value;
 				};
 				const uint64 Bits = Scope.IsIntrinsicComponent() ? V.ComponentBits[Scope.ComponentOffset] : V.FloatingBits;
 				switch (Kind)
@@ -315,9 +298,9 @@ namespace Durin::AssetPrivate
 			{
 				if (IsError() || !IsCurrentFieldAvailable()) return true;
 				auto& Scope = Scopes.back();
-				if (Scope.Type->Kind == K::Bytes) return false;
+				if (Scope.Type.GetKind() == K::Bytes) return false;
 				const auto Expected = Kind == EArchiveLogicalTextKind::Name ? K::Name : K::String;
-				if (Scope.Type->Kind != Expected || !TakeAtomic(Scope)) { Invalid("Text read does not match the stored logical value."); return true; }
+				if (Scope.Type.GetKind() != Expected || !TakeAtomic(Scope)) { Invalid("Text read does not match the stored logical value."); return true; }
 				if (Scope.Value->Text.size() > MaximumBytes)
 				{ FailLoad(EArchiveFailureCode::LimitExceeded, Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "String exceeds its serialization limit."}); return true; }
 				Out = Scope.Value->Text;
@@ -337,7 +320,7 @@ namespace Durin::AssetPrivate
 				{ EnterIntrinsicField(Descriptor); return; }
 				const bool bTopLevel = Scopes.empty();
 				FLoadScope* Parent = bTopLevel ? nullptr : &Scopes.back();
-				if (Parent && Parent->Type->Kind != K::Struct) { Invalid("Nested fields require a struct value."); Scopes.emplace_back(); return; }
+				if (Parent && Parent->Type.GetKind() != K::Struct) { Invalid("Nested fields require a struct value."); Scopes.emplace_back(); return; }
 				DStructBase* DeclaringStruct = FindClassByQualifiedName(Descriptor.DeclaringType);
 				if (!DeclaringStruct) DeclaringStruct = FindStructByQualifiedName(Descriptor.DeclaringType);
 				FProperty* Property = DeclaringStruct ? DeclaringStruct->FindPropertyByName(Descriptor.Name, EPropertyScope::DeclaredOnly) : nullptr;
@@ -347,33 +330,40 @@ namespace Durin::AssetPrivate
 				const auto* Deprecation = Property ? Property->GetDeprecation() : nullptr;
 				const std::string Name = Deprecation ? Deprecation->HistoricalName.ToString() : Descriptor.Name.ToString();
 				const std::string Owner = Descriptor.DeclaringType.ToString();
-				const auto* Schema = LinkerSchema::FindSchema(Linker, Owner);
-				if (Parent && (Parent->Type->QualifiedName != Owner || Parent->Value->FieldNames.size() != Parent->Value->Elements.size()
-					|| ObjectPackage::StructFieldTypes(*Parent->Type, *Parent->Value).size() != Parent->Value->Elements.size()))
-				{ Invalid("Struct value does not match its field descriptors."); Scopes.emplace_back(); return; }
+				const auto Tags = bTopLevel ? Fields : std::span<const ObjectPackage::FPropertyTag>(Parent->Value->Properties);
 				auto& Used = bTopLevel ? Consumed : Parent->Consumed;
-				const size_t Count = bTopLevel ? Fields.size() : Parent->Value->Elements.size();
-				if (Used.empty()) Used.resize(Count, 0);
-				for (size_t Index = 0; Index < Count; ++Index)
+				if (Used.empty()) Used.resize(Tags.size(), 0);
+				for (size_t Index = 0; Index < Tags.size(); ++Index)
 				{
-					const std::string& StoredName = bTopLevel ? Fields[Index].FieldName : Parent->Value->FieldNames[Index];
-					if (Used[Index] || StoredName != Name || (bTopLevel && Fields[Index].DeclaringType != Owner)) continue;
-					const auto Field = Schema ? SchemaBindings.FindProperty(*Schema, StoredName) : nullptr;
-					if (!Field) { Invalid("Stored field is missing from its schema."); break; }
-					const auto& Type = bTopLevel ? Fields[Index].Type : ObjectPackage::StructFieldTypes(*Parent->Type, *Parent->Value)[Index];
-					if (Type != Field->Descriptor->Type) { Invalid("Stored field type differs from its schema."); break; }
-					if (!IsCooking() && Field->Match.Route == LinkerSchema::EPropertyLoadRoute::Removed) continue;
-					if (!Deprecation && Field->Match.Route == LinkerSchema::EPropertyLoadRoute::Deprecated) continue;
-					if (Field->Kind != ExpectedKind || Field->Signature != ExpectedSignature) continue;
+					const auto& Tag = Tags[Index];
+					if (Used[Index] || Tag.FieldName != Name || Tag.DeclaringType != Owner) continue;
+					if (LinkerSchema::TypeKind(Tag.Type) != ExpectedKind || LinkerSchema::TypeSignature(Tag.Type) != ExpectedSignature) continue;
+					const auto Route = LinkerSchema::ResolvePropertyForLoad(DeclaringStruct, Name, ExpectedKind, ExpectedSignature).Route;
+					if (!IsCooking() && Route == LinkerSchema::EPropertyLoadRoute::Removed) continue;
+					if (!Deprecation && Route == LinkerSchema::EPropertyLoadRoute::Deprecated) continue;
+					if (Tag.Type.GetKind() == K::Struct && Tag.Type.GetNumericParameter()
+						&& Tag.Type.GetNumericParameter() != Descriptor.LogicalType.NativeFieldVersion)
+					{
+						Scopes.emplace_back();
+						Invalid("Native struct version requires conversion.");
+						return;
+					}
 					Used[Index] = 1;
 					if (Deprecation && Parent) Parent->DeprecatedProperties.push_back(Property->NamePrivate);
-					const bool bForced = bTopLevel
-						? Fields[Index].Provenance == ObjectPackage::EPropertyProvenance::Forced
-						: Index < Parent->Value->Provenances.size()
-							&& Parent->Value->Provenances[Index] == ObjectPackage::EPropertyProvenance::Forced;
-					PushValue(Type, bTopLevel ? Fields[Index].Value : Parent->Value->Elements[Index]);
-					if (bForced && Field->Match.Route == LinkerSchema::EPropertyLoadRoute::Current) ObserveOverriddenProperty();
+					const bool bForced = Tag.Provenance == ObjectPackage::EPropertyProvenance::Forced;
+					PushValue(Tag.Type, Tag.Value);
+					if (bForced && Route == LinkerSchema::EPropertyLoadRoute::Current) ObserveOverriddenProperty();
 					return;
+				}
+				if (Parent && !Deprecation && Descriptor.LogicalType.Kind == FArchiveLogicalTypeDescriptor::EKind::Object)
+				{
+					for (auto It = Scopes.rbegin(); It != Scopes.rend(); ++It)
+					{
+						if (It->Value->Baseline == EArchiveStructBaseline::Parent) continue;
+						if (It->Value->Baseline == EArchiveStructBaseline::TypeDefault)
+							Invalid("Type-default struct omitted a hard reference.");
+						break;
+					}
 				}
 				Scopes.emplace_back();
 			}
@@ -386,12 +376,12 @@ namespace Durin::AssetPrivate
 				if (!IsError() && IsCurrentFieldAvailable())
 				{
 					const auto& Parent = Scopes.back();
-					if (Parent.Type->Kind == K::Map && Parent.Type->Children.size() == 2
+					if (Parent.Type.GetKind() == K::Map
 						&& Index < Parent.Value->Elements.size() / 2)
 					{
 						FByteBuffer Token;
 						if (const auto Result = ObjectPackage::BuildCanonicalMapKeyToken(
-							Parent.Type->Children[0], Parent.Value->Elements[static_cast<size_t>(Index) * 2], Token); !Result)
+							Parent.Type.GetParameter(0), Parent.Value->Elements[static_cast<size_t>(Index) * 2], Token); !Result)
 							Invalid(ObjectPackage::ToString(Result.error()));
 						else NotifyCanonicalMapKey(Index, Token);
 					}
@@ -403,10 +393,10 @@ namespace Durin::AssetPrivate
 
 		private:
 			using K = ObjectPackage::EValueKind;
-			// Only traversal state is owned here. Types, values and component storage belong to Linker.
+			// Only traversal state is owned here. Values and component storage belong to Linker.
 			struct FLoadScope
 			{
-				const ObjectPackage::FSerializedType* Type = nullptr;
+				ObjectPackage::FPropertyTypeName Type;
 				const ObjectPackage::FSerializedValue* Value = nullptr;
 				size_t Cursor = 0;
 				std::vector<uint8> Consumed;
@@ -415,7 +405,7 @@ namespace Durin::AssetPrivate
 				std::vector<FName> DeprecatedProperties;
 
 				auto IsIntrinsicComponent() const -> bool
-				{ return Type && Type->Kind == K::Intrinsic && Layout == 0; }
+				{ return !Type.IsEmpty() && Type.GetKind() == K::Intrinsic && Layout == 0; }
 			};
 
 			auto FailLoad(EArchiveFailureCode Code, UnifiedError::FError Error) -> void
@@ -424,10 +414,10 @@ namespace Durin::AssetPrivate
 			{ FailLoad(EArchiveFailureCode::InvalidData, Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, Message}); }
 			auto TakeAtomic(FLoadScope& Scope) -> bool
 			{ if (Scope.Cursor != 0) return false; ++Scope.Cursor; return true; }
-			auto PushValue(const ObjectPackage::FSerializedType& Type, const ObjectPackage::FSerializedValue& Value) -> void
+			auto PushValue(ObjectPackage::FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value) -> void
 			{
-				FLoadScope Scope{.Type = &Type, .Value = &Value};
-				if (Type.Kind == K::Intrinsic) Scope.Layout = Type.Parameter;
+				FLoadScope Scope{.Type = Type, .Value = &Value};
+				if (Type.GetKind() == K::Intrinsic) Scope.Layout = Type.GetNumericParameter();
 				Scopes.push_back(std::move(Scope));
 			}
 
@@ -436,14 +426,14 @@ namespace Durin::AssetPrivate
 				if (IsError() || !IsCurrentFieldAvailable()) { Scopes.emplace_back(); return; }
 				auto& Parent = Scopes.back();
 				const size_t Arity = Kind == K::Map ? 2 : 1;
-				if (Parent.Type->Kind != Kind || Parent.Type->Children.size() != Arity
+				if (Parent.Type.GetKind() != Kind || Parent.Type.GetParameters().size() != Arity
 					|| Index >= Parent.Value->Elements.size() / Arity || (Kind != K::FixedArray && Parent.Cursor != 1))
 				{ Invalid("Invalid container element scope or missing count read."); Scopes.emplace_back(); return; }
 				if (Parent.Consumed.empty()) Parent.Consumed.resize(Parent.Value->Elements.size(), 0);
 				const size_t Position = static_cast<size_t>(Index) * Arity + Side;
 				if (Parent.Consumed[Position]) { Invalid("Container element was consumed twice."); Scopes.emplace_back(); return; }
 				Parent.Consumed[Position] = 1;
-				PushValue(Parent.Type->Children[Side], Parent.Value->Elements[Position]);
+				PushValue(Parent.Type.GetParameters()[Side], Parent.Value->Elements[Position]);
 			}
 
 			auto EnterIntrinsicField(const FArchiveFieldDescriptor& Descriptor) -> void
@@ -487,7 +477,7 @@ namespace Durin::AssetPrivate
 				if (Scope.Value && std::uncaught_exceptions() > InitialExceptionDepth) bValueScopeUnwound = true;
 				else if (!IsError() && Scope.Value)
 				{
-					const auto Kind = Scope.Type->Kind;
+					const auto Kind = Scope.Type.GetKind();
 					if (Scope.IsIntrinsicComponent() || (Kind != K::Struct && Kind != K::Intrinsic && Kind != K::FixedArray
 						&& Kind != K::Array && Kind != K::Map && Kind != K::Bytes))
 					{
@@ -500,17 +490,14 @@ namespace Durin::AssetPrivate
 					else
 					{
 						const size_t Count = Scope.Layout != 0 ? (Scope.Layout == 5 ? 3 : Scope.Layout == 1 ? 2 : Scope.Layout == 2 ? 3 : 4)
-							: Scope.Value->Elements.size();
+							: Kind == K::Struct ? Scope.Value->Properties.size() : Scope.Value->Elements.size();
 						if ((Kind == K::Array || Kind == K::Map) && Scope.Cursor != 1) Invalid("Container count was not consumed.");
 						for (size_t Index = 0; Index < Count && !IsError(); ++Index)
 						{
 							if (Index < Scope.Consumed.size() && Scope.Consumed[Index]) continue;
 							if (Kind == K::Struct && !IsCooking())
 							{
-								const auto* Schema = LinkerSchema::FindSchema(Linker, Scope.Type->QualifiedName);
-								const auto Field = Schema && Index < Scope.Value->FieldNames.size()
-									? SchemaBindings.FindProperty(*Schema, Scope.Value->FieldNames[Index]) : nullptr;
-								if (Field && Field->Match.Route == LinkerSchema::EPropertyLoadRoute::Removed) continue;
+								if (LinkerSchema::ResolveTag(Scope.Value->Properties[Index]).Route == LinkerSchema::EPropertyLoadRoute::Removed) continue;
 							}
 							FailLoad(EArchiveFailureCode::MalformedSerializer, Durin::UnifiedError::FError{Durin::AssetLoadErrors::UnsupportedProperty, "Stored field or container element was not consumed."});
 						}
@@ -529,7 +516,6 @@ namespace Durin::AssetPrivate
 			std::span<DObject* const> Objects;
 			const FPackageLoadBindings& Bindings;
 			std::vector<uint8> Consumed;
-			LinkerSchema::FLoadSchemaBindings& SchemaBindings;
 			std::vector<FLoadScope> Scopes;
 		};
 
@@ -559,12 +545,9 @@ namespace Durin::AssetPrivate
 			DObject* Previous;
 			~FScopedObject() { Current = Previous; }
 		} ObjectScope{CurrentObject, std::exchange(CurrentObject, &Object)};
-		FScopedObjectLoadPhase Timing(Linker.Summary.PackagePath, EObjectLoadPhase::SerializeExports, 1, Fields.size());
-		std::optional<LinkerSchema::FLoadSchemaBindings> LocalBindings;
-		if (!Bindings.SchemaBindings) LocalBindings.emplace(Linker);
-		auto& SchemaBindings = Bindings.SchemaBindings ? *Bindings.SchemaBindings : *LocalBindings;
+		FScopedObjectLoadPhase Timing(Linker.Metadata.PackagePath, EObjectLoadPhase::SerializeExports, 1, Fields.size());
 		FPackageLoadArchive Archive(
-			Object, Fields, Linker, Objects, Bindings, Context, SchemaBindings, bool(OnValidatedValues), *this);
+			Object, Fields, Linker, Objects, Bindings, Context, bool(OnValidatedValues), *this);
 		// The serializer/restoration callback boundary owns exception translation.
 		// Once recorded, failures travel through normal void returns and cleanup.
 		// Keep the object scope alive while translating callback exceptions, so

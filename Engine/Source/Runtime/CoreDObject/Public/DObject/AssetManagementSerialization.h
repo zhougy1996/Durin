@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "CoreDObjectAPI.h"
+#include "DObject/AssetRegistryTags.h"
 
 namespace Durin
 {
@@ -10,7 +11,10 @@ namespace Durin
 	struct FPrimaryAssetId;
 	struct FAssetBundleData;
 
-	// Versioned package/cache projection; the value types have no wire dependency.
+	// Package and Registry cache share the same per-asset records.
+	COREDOBJECT_API auto WriteAssetRegistryTags(FBinaryWriter& Writer, const FAssetDataTagMap& Tags) -> bool;
+	COREDOBJECT_API auto ReadAssetRegistryTags(FBinaryReader& Reader, FAssetDataTagMap& Tags) -> bool;
+
 	COREDOBJECT_API auto WriteAssetManagementMetadata(FBinaryWriter& Writer,
 		const FPrimaryAssetId& Id, const FAssetBundleData& Data) -> bool;
 	COREDOBJECT_API auto ReadAssetManagementMetadata(FBinaryReader& Reader,

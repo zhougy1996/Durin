@@ -518,12 +518,6 @@ TEST_F(FCookFunctionalTests, RemovedReferenceFieldsDoNotBlockCookOrDropSurviving
 		Field.FieldName = "RetiredReference";
 		if (!KeepReference) std::erase_if(Properties, [](const auto& Value) { return Value.FieldName == "RuntimeReference"; });
 		Properties.push_back(Field);
-		for (auto& Schema : Linker.Schemas)
-			if (Schema.QualifiedName == Field.DeclaringType)
-			{
-				auto Descriptor = *std::ranges::find(Schema.Fields, "RuntimeReference", &ObjectPackage::FSerializedField::Name);
-				Descriptor.Name = Field.FieldName; Schema.Fields.push_back(std::move(Descriptor));
-			}
 		FByteBuffer Main, Bulk; ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Main, Bulk));
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Main, File));
 		if (!KeepReference) ASSERT_TRUE(std::filesystem::remove(Fixture / "Content/Target.dasset"));
@@ -544,10 +538,7 @@ TEST_F(FCookFunctionalTests, RemovedReferenceFieldsDoNotBlockCookOrDropSurviving
 		{
 			// A known field with a different type is incompatible, never "removed".
 			auto& Current = *std::ranges::find(Properties, "RuntimeReference", &ObjectPackage::FPropertyTag::FieldName);
-			Current.Type = {.Kind = ObjectPackage::EValueKind::Bool}; Current.Value = {.Bool = true};
-			for (auto& Schema : Linker.Schemas)
-				if (Schema.QualifiedName == Current.DeclaringType)
-					std::ranges::find(Schema.Fields, Current.FieldName, &ObjectPackage::FSerializedField::Name)->Type = Current.Type;
+			Current.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool); Current.Value = {.Bool = true};
 			ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Main, Bulk));
 			ASSERT_TRUE(FFileHelper::SaveArrayToFile(Main, File));
 			ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));

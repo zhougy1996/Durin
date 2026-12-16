@@ -58,7 +58,10 @@ TEST(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
 
 	Durin::FSourceReferenceIndex Index;
 	Index.Refresh();
-	EXPECT_EQ(Index.FindReferences(SourceVirtualPath).size(), 2u);
+	const auto Found = Index.FindReferences(SourceVirtualPath);
+	ASSERT_EQ(Found.size(), 2u);
+	EXPECT_EQ(Found.front().ToString(), "/TextureImportTests/SourceIndex/First.First");
+	EXPECT_EQ(Found.back().ToString(), "/TextureImportTests/SourceIndex/Second.Second");
 	const uint64 FirstRevision = Index.GetRegistryRevision();
 
 	const Durin::Testing::TFactoryImportResult<Durin::DTexture2D> Third = Durin::AssetForge::Builtins::ImportTexture2DForTest(
@@ -70,25 +73,6 @@ TEST(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
 	Index.Refresh();
 	EXPECT_GT(Index.GetRegistryRevision(), FirstRevision);
 	EXPECT_EQ(Index.FindReferences(SourceVirtualPath).size(), 3u);
-}
-
-TEST(FSourceReferenceIndexTests, BoundsPackageInspectionWork)
-{
-	InitializeDObjectSystem();
-	Durin::FSourceReferenceIndex Index;
-	Index.Refresh(1);
-	EXPECT_LE(Index.GetInspectedPackageCount(), 1u);
-	const size_t SourceBearingAssets = std::ranges::count_if(
-		Durin::CaptureAssetCatalogSnapshot().Assets,
-		[](const auto& Entry) {
-			return std::ranges::any_of(Entry.second.TopLevelAssets, [](const Durin::FAssetData& Asset) {
-				return Asset.AssetClassName.find("Texture2D") != std::string::npos
-					|| Asset.AssetClassName.find("TextureCube") != std::string::npos
-					|| Asset.AssetClassName.find("StaticMesh") != std::string::npos;
-			});
-		});
-	if (SourceBearingAssets > 1)
-		EXPECT_FALSE(Index.GetWarning().empty());
 }
 
 TEST(FSourceReferenceIndexTests, PublishesOneSharedAsynchronousSnapshot)
@@ -111,7 +95,6 @@ TEST(FSourceReferenceIndexTests, PublishesOneSharedAsynchronousSnapshot)
 	Second.RequestRefresh();
 	EXPECT_TRUE(Second.IsCurrent());
 	EXPECT_EQ(Second.GetRegistryRevision(), First.GetRegistryRevision());
-	EXPECT_EQ(Second.GetInspectedPackageCount(), First.GetInspectedPackageCount());
 }
 
 TEST(FSourceReferenceIndexTests, ExitDrainsSharedBuildAndRejectsFurtherRefreshes)

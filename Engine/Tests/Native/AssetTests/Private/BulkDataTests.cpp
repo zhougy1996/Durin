@@ -425,7 +425,7 @@ namespace
 		auto Prepare(uint64 Budget = 1024 * 1024,
 			const std::function<bool()>& IsCancelled = {}) -> std::expected<FPreparedPackageResource, FPreparedPackageResourceError>
 		{
-			return FPreparedPackageResource::Prepare(MainPath, FSharedByteBuffer::Copy(Main),
+			return FPreparedPackageResource::Prepare(MainPath, FSharedByteBuffer::Copy(Main), FXxHash128::HashBuffer(Main),
 				Summary, std::span{&Entry, 1}, Budget, IsCancelled);
 		}
 		std::filesystem::path MainPath, BulkPath;
@@ -563,11 +563,11 @@ TEST_F(FPreparedPackageResourceTests, ValidatesNoBulkClosureAndRejectsUnexpected
 {
 	FPreparedPackageResource Prepared;
 	const auto MainBytes = FSharedByteBuffer::Copy(Main);
-	EXPECT_EQ(FPreparedPackageResource::Prepare(MainPath, MainBytes, {}, {}, 4).error().Code,
+	EXPECT_EQ(FPreparedPackageResource::Prepare(MainPath, MainBytes, FXxHash128::HashBuffer(MainBytes), {}, {}, 4).error().Code,
 		EPreparedPackageResourceError::InvalidClosure);
 	std::filesystem::remove(BulkPath);
 	{
-		auto ValueResult = FPreparedPackageResource::Prepare(MainPath, MainBytes, {}, {}, 4);
+		auto ValueResult = FPreparedPackageResource::Prepare(MainPath, MainBytes, FXxHash128::HashBuffer(MainBytes), {}, {}, 4);
 		ASSERT_TRUE(ValueResult);
 		Prepared = std::move(*ValueResult);
 	}
@@ -1173,7 +1173,7 @@ TEST(FEditorBulkStorageTests, NestedFailureOwnsObjectAndFieldRoute)
 	FAssetPackageInspection Inspection;
 	Inspection.Objects.push_back({.Id = 17, .ObjectPath = "/Tests/Container.Root",
 		.Fields = {{.Name = "Source", .Kind = DurinCodeGen::EPropertyGenFlags::Struct,
-			.Payload = Payload, .SourceFormatVersion = ObjectPackage::DastV12FormatVersion}}});
+			.Payload = Payload, .SourceFormatVersion = ObjectPackage::DastFormatVersion}}});
 	auto Result = InspectEditorBulkDataStorageDescriptors(Inspection);
 	ASSERT_FALSE(Result);
 	Inspection = {};

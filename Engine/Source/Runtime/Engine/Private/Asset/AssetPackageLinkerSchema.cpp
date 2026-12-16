@@ -1,97 +1,47 @@
 #include "AssetPackageLinkerSchema.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
-#include "AssetObjectLoadTiming.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/PackageValueCodec.h"
 
 namespace Durin::AssetPrivate::LinkerSchema
 {
-	FLoadSchemaBindings::FLoadSchemaBindings(const ObjectPackage::FLinkerTables& InLinker, bool bInCollectStatistics)
-		: Linker(InLinker), bCollectStatistics(bInCollectStatistics || FObjectLoadTimingSession::IsActive()) {}
-
-	FLoadSchemaBindings::~FLoadSchemaBindings()
+	auto TypeKind(ObjectPackage::FPropertyTypeName Type)
+		-> DurinCodeGen::EPropertyGenFlags
 	{
-		if (bCollectStatistics) FObjectLoadTimingSession::RecordBindingWork(Linker.Summary.PackagePath, Builds, Reuses);
-	}
-
-	auto FLoadSchemaBindings::FindProperty(const ObjectPackage::FSerializedSchema& Schema, std::string_view Name)
-		-> const FPropertyLoadInfo*
-	{
-		// Reject a foreign schema rather than caching an unowned descriptor pointer.
-		if (FindSchema(Linker, Schema.QualifiedName) != &Schema) return nullptr;
-		const auto Field = std::ranges::find(Schema.Fields, Name, &ObjectPackage::FSerializedField::Name);
-		if (Field == Schema.Fields.end()) return nullptr;
-		DStructBase* Owner = FindClassByQualifiedName(FName(Schema.QualifiedName));
-		if (!Owner) Owner = FindStructByQualifiedName(FName(Schema.QualifiedName));
-		const auto Existing = Entries.find(&*Field);
-		if (Existing != Entries.end())
+		using K = DurinCodeGen::EPropertyGenFlags;
+		while (Type.GetKind() == ObjectPackage::EValueKind::FixedArray)
+			Type = Type.GetParameter(0);
+		switch (Type.GetKind())
 		{
-			auto& Entry = Existing->second;
-			if (Owner != Entry.OwnerPointer) return nullptr;
-			// Hand-built metadata can be registered by name without managed identity.
-			// Re-resolve that unproven lifetime rather than treating a null key as live.
-			if (Owner && Entry.Owner.IsNull())
-			{
-				auto Info = FindPropertyByName(Schema, Name);
-				if (!Info) return nullptr;
-				if (bCollectStatistics) ++Builds;
-				Entry.Info = std::move(*Info);
-			}
-			else
-			{
-				if (Owner && ResolveObjectKey(Entry.Owner) != Owner) return nullptr;
-				if (bCollectStatistics) ++Reuses;
-			}
-			return &Entry.Info;
+		case ObjectPackage::EValueKind::Bool: return K::Bool;
+		case ObjectPackage::EValueKind::I8: return K::Int8;
+		case ObjectPackage::EValueKind::I16: return K::Int16;
+		case ObjectPackage::EValueKind::I32: return K::Int32;
+		case ObjectPackage::EValueKind::I64: return K::Int64;
+		case ObjectPackage::EValueKind::U8: return K::UInt8;
+		case ObjectPackage::EValueKind::U16: return K::UInt16;
+		case ObjectPackage::EValueKind::U32: return K::UInt32;
+		case ObjectPackage::EValueKind::U64: return K::UInt64;
+		case ObjectPackage::EValueKind::F32: return K::Float;
+		case ObjectPackage::EValueKind::F64: return K::Double;
+		case ObjectPackage::EValueKind::String: return K::String;
+		case ObjectPackage::EValueKind::Name: return K::Name;
+		case ObjectPackage::EValueKind::Guid: return K::Guid;
+		case ObjectPackage::EValueKind::Enum: return K::Enum;
+		case ObjectPackage::EValueKind::Intrinsic:
+		case ObjectPackage::EValueKind::Struct: return K::Struct;
+		case ObjectPackage::EValueKind::Array: return K::Array;
+		case ObjectPackage::EValueKind::Map: return K::Map;
+		case ObjectPackage::EValueKind::HardReference: return K::Object;
+		case ObjectPackage::EValueKind::SoftReference: return K::SoftObject;
+		case ObjectPackage::EValueKind::Byte:
+		case ObjectPackage::EValueKind::Bytes: return K::Blob;
+		case ObjectPackage::EValueKind::BulkData: return K::BulkData;
+		case ObjectPackage::EValueKind::FixedArray: break;
 		}
-		auto Info = FindPropertyByName(Schema, Name);
-		if (!Info) return nullptr;
-		if (bCollectStatistics) ++Builds;
-		return &Entries.emplace(&*Field, FEntry{std::move(*Info), FObjectKey(Owner), Owner}).first->second.Info;
-	}
-
-	namespace
-	{
-		auto TypeKind(const ObjectPackage::FSerializedType& Input)
-			-> DurinCodeGen::EPropertyGenFlags
-		{
-			using K = DurinCodeGen::EPropertyGenFlags;
-			const ObjectPackage::FSerializedType* Type = &Input;
-			if (Type->Kind == ObjectPackage::EValueKind::FixedArray && Type->Children.size() == 1)
-				Type = &Type->Children[0];
-			switch (Type->Kind)
-			{
-			case ObjectPackage::EValueKind::Bool: return K::Bool;
-			case ObjectPackage::EValueKind::I8: return K::Int8;
-			case ObjectPackage::EValueKind::I16: return K::Int16;
-			case ObjectPackage::EValueKind::I32: return K::Int32;
-			case ObjectPackage::EValueKind::I64: return K::Int64;
-			case ObjectPackage::EValueKind::U8: return K::UInt8;
-			case ObjectPackage::EValueKind::U16: return K::UInt16;
-			case ObjectPackage::EValueKind::U32: return K::UInt32;
-			case ObjectPackage::EValueKind::U64: return K::UInt64;
-			case ObjectPackage::EValueKind::F32: return K::Float;
-			case ObjectPackage::EValueKind::F64: return K::Double;
-			case ObjectPackage::EValueKind::String: return K::String;
-			case ObjectPackage::EValueKind::Name: return K::Name;
-			case ObjectPackage::EValueKind::Guid: return K::Guid;
-			case ObjectPackage::EValueKind::Enum: return K::Enum;
-			case ObjectPackage::EValueKind::Intrinsic:
-			case ObjectPackage::EValueKind::Struct: return K::Struct;
-			case ObjectPackage::EValueKind::Array: return K::Array;
-			case ObjectPackage::EValueKind::Map: return K::Map;
-			case ObjectPackage::EValueKind::HardReference: return K::Object;
-			case ObjectPackage::EValueKind::SoftReference: return K::SoftObject;
-			case ObjectPackage::EValueKind::Byte:
-			case ObjectPackage::EValueKind::Bytes: return K::Blob;
-			case ObjectPackage::EValueKind::BulkData: return K::BulkData;
-			case ObjectPackage::EValueKind::FixedArray: break;
-			}
-			return K::None;
-		}
-
+		return K::None;
 	}
 
 	auto TypeWidth(ObjectPackage::EValueKind Kind) -> uint64
@@ -124,44 +74,35 @@ namespace Durin::AssetPrivate::LinkerSchema
 		}
 	}
 
-	namespace
+	auto TypeSignature(ObjectPackage::FPropertyTypeName Type) -> std::string
 	{
-		auto TypeSignature(const ObjectPackage::FSerializedType& Input) -> std::string
+		while (Type.GetKind() == ObjectPackage::EValueKind::FixedArray)
+			Type = Type.GetParameter(0);
+		using K = DurinCodeGen::EPropertyGenFlags;
+		switch (Type.GetKind())
 		{
-			const ObjectPackage::FSerializedType* Type = &Input;
-			if (Type->Kind == ObjectPackage::EValueKind::FixedArray && Type->Children.size() == 1)
-				Type = &Type->Children[0];
-			using K = DurinCodeGen::EPropertyGenFlags;
-			switch (Type->Kind)
-			{
-			case ObjectPackage::EValueKind::Array:
-				return std::format("Array<{}>", Type->Children.size() == 1
-					? TypeSignature(Type->Children[0]) : "Invalid");
-			case ObjectPackage::EValueKind::Map:
-				return std::format("Map<{},{}>", Type->Children.size() == 2
-					? TypeSignature(Type->Children[0]) : "Invalid", Type->Children.size() == 2
-					? TypeSignature(Type->Children[1]) : "Invalid");
-			case ObjectPackage::EValueKind::HardReference:
-				return std::format("Object:{}:true", Type->QualifiedName.empty() ? "DObject" : Type->QualifiedName);
-			case ObjectPackage::EValueKind::SoftReference:
-				return std::format("SoftObject:{}:v1", Type->QualifiedName.empty() ? "DObject" : Type->QualifiedName);
-			case ObjectPackage::EValueKind::Enum:
-				return std::format("Enum:{}:{}", Type->QualifiedName,
-					TypeWidth(static_cast<ObjectPackage::EValueKind>(Type->Parameter)));
-			case ObjectPackage::EValueKind::Struct: return std::format("Struct<{}>", Type->QualifiedName);
-			case ObjectPackage::EValueKind::Intrinsic: return std::format("Struct<{}>", IntrinsicName(Type->Parameter));
-			case ObjectPackage::EValueKind::String: return std::format("{}:v1", uint32(K::String));
-			case ObjectPackage::EValueKind::Name: return std::format("{}:v1", uint32(K::Name));
-			case ObjectPackage::EValueKind::Guid: return std::format("{}:v1", uint32(K::Guid));
-			case ObjectPackage::EValueKind::Byte:
-			case ObjectPackage::EValueKind::Bytes: return std::format("{}:v1", uint32(K::Blob));
-			case ObjectPackage::EValueKind::BulkData: return std::format("{}:v1", uint32(K::BulkData));
-			default: return std::format("{}:{}", uint32(TypeKind(*Type)), TypeWidth(Type->Kind));
-			}
+		case ObjectPackage::EValueKind::Array:
+			return std::format("Array<{}>", TypeSignature(Type.GetParameter(0)));
+		case ObjectPackage::EValueKind::Map:
+			return std::format("Map<{},{}>", TypeSignature(Type.GetParameter(0)), TypeSignature(Type.GetParameter(1)));
+		case ObjectPackage::EValueKind::HardReference:
+			return std::format("Object:{}:true", Type.GetQualifiedName().empty() ? "DObject" : Type.GetQualifiedName());
+		case ObjectPackage::EValueKind::SoftReference:
+			return std::format("SoftObject:{}:v1", Type.GetQualifiedName().empty() ? "DObject" : Type.GetQualifiedName());
+		case ObjectPackage::EValueKind::Enum:
+			return std::format("Enum:{}:{}", Type.GetQualifiedName(),
+				TypeWidth(static_cast<ObjectPackage::EValueKind>(Type.GetNumericParameter())));
+		case ObjectPackage::EValueKind::Struct: return std::format("Struct<{}>", Type.GetQualifiedName());
+		case ObjectPackage::EValueKind::Intrinsic: return std::format("Struct<{}>", IntrinsicName(Type.GetNumericParameter()));
+		case ObjectPackage::EValueKind::String: return std::format("{}:v1", uint32(K::String));
+		case ObjectPackage::EValueKind::Name: return std::format("{}:v1", uint32(K::Name));
+		case ObjectPackage::EValueKind::Guid: return std::format("{}:v1", uint32(K::Guid));
+		case ObjectPackage::EValueKind::Byte:
+		case ObjectPackage::EValueKind::Bytes: return std::format("{}:v1", uint32(K::Blob));
+		case ObjectPackage::EValueKind::BulkData: return std::format("{}:v1", uint32(K::BulkData));
+		default: return std::format("{}:{}", uint32(TypeKind(Type)), TypeWidth(Type.GetKind()));
 		}
-
 	}
-
 	auto ResolvePropertyForLoad(DStructBase* Owner, std::string_view StoredName,
 		DurinCodeGen::EPropertyGenFlags Kind, std::string_view Signature) -> FPropertyLoadBinding
 	{
@@ -187,24 +128,11 @@ namespace Durin::AssetPrivate::LinkerSchema
 		return {EPropertyLoadRoute::Incompatible, nullptr, Current != nullptr};
 	}
 
-	auto FindSchema(const ObjectPackage::FLinkerTables& Linker, std::string_view Name)
-		-> const ObjectPackage::FSerializedSchema*
+	auto ResolveTag(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding
 	{
-		const auto It = std::ranges::find(Linker.Schemas, Name, &ObjectPackage::FSerializedSchema::QualifiedName);
-		return It == Linker.Schemas.end() ? nullptr : &*It;
-	}
-
-	auto FindPropertyByName(const ObjectPackage::FSerializedSchema& Schema, std::string_view Name)
-		-> std::optional<FPropertyLoadInfo>
-	{
-		const auto It = std::ranges::find(Schema.Fields, Name, &ObjectPackage::FSerializedField::Name);
-		if (It == Schema.Fields.end()) return std::nullopt;
-		DStructBase* Owner = FindClassByQualifiedName(FName(Schema.QualifiedName));
-		if (!Owner) Owner = FindStructByQualifiedName(FName(Schema.QualifiedName));
-		const auto Kind = TypeKind(It->Type);
-		auto Signature = TypeSignature(It->Type);
-		auto Match = ResolvePropertyForLoad(Owner, It->Name, Kind, Signature);
-		return FPropertyLoadInfo{&*It, Match, Kind, std::move(Signature)};
+		DStructBase* Owner = FindClassByQualifiedName(FName(Tag.DeclaringType));
+		if (!Owner) Owner = FindStructByQualifiedName(FName(Tag.DeclaringType));
+		return ResolvePropertyForLoad(Owner, Tag.FieldName, TypeKind(Tag.Type), TypeSignature(Tag.Type));
 	}
 
 	namespace
@@ -234,11 +162,6 @@ namespace Durin::AssetPrivate::LinkerSchema
 				if (Added) It->second = FindEnumBySerializedName(FName(Name));
 				if (It->second) Name = It->second->GetQualifiedName().ToString();
 			}
-			auto Owner(std::string& Name) -> DStructBase*
-			{
-				if (auto* Resolved = Class(Name)) return Resolved;
-				return Struct(Name);
-			}
 			auto Field(DStructBase* Owner, std::string& Name) -> void
 			{
 				if (!Owner) return;
@@ -246,52 +169,6 @@ namespace Durin::AssetPrivate::LinkerSchema
 				const auto [It, Added] = Names.try_emplace(Name);
 				if (Added) It->second = Owner->FindPropertyBySerializedName(FName(Name), EPropertyScope::DeclaredOnly);
 				if (It->second) Name = It->second->NamePrivate.ToString();
-			}
-			auto Type(ObjectPackage::FSerializedType& Type) -> void
-			{
-				for (auto& Child : Type.Children) this->Type(Child);
-				if (Type.QualifiedName.empty()) return;
-				using K = ObjectPackage::EValueKind;
-				switch (Type.Kind)
-				{
-				case K::Enum: Enum(Type.QualifiedName); break;
-				case K::Struct: Struct(Type.QualifiedName); break;
-				case K::HardReference: case K::SoftReference: Class(Type.QualifiedName); break;
-				default: break;
-				}
-			}
-			auto Value(const ObjectPackage::FSerializedType& Type, ObjectPackage::FSerializedValue& Value)
-				-> std::expected<void, Durin::UnifiedError::FError>
-			{
-				using K = ObjectPackage::EValueKind;
-				if (Type.Kind == K::Struct)
-				{
-					std::string Name = Type.QualifiedName;
-					DStructBase* Owner = Struct(Name);
-					if (Value.FieldTypes) for (auto& FieldType : *Value.FieldTypes) this->Type(FieldType);
-					const auto& Types = ObjectPackage::StructFieldTypes(Type, Value);
-					if (Value.FieldNames.size() != Value.Elements.size() || Types.size() != Value.Elements.size())
-						return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Struct identity projection is invalid."});
-					std::unordered_set<std::string_view> Names;
-					for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-					{
-						Field(Owner, Value.FieldNames[Index]);
-						if (!Names.emplace(Value.FieldNames[Index]).second)
-							return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Struct fields canonicalize to a duplicate name."});
-						if (auto Result = this->Value(Types[Index], Value.Elements[Index]); !Result) return Result;
-					}
-				}
-				else if ((Type.Kind == K::Array || Type.Kind == K::FixedArray) && Type.Children.size() == 1)
-				{
-					for (auto& Element : Value.Elements)
-						if (auto Result = this->Value(Type.Children[0], Element); !Result) return Result;
-				}
-				else if (Type.Kind == K::Map && Type.Children.size() == 2)
-				{
-					for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-						if (auto Result = this->Value(Type.Children[Index % 2], Value.Elements[Index]); !Result) return Result;
-				}
-				return {};
 			}
 		private:
 			std::unordered_map<std::string, DClass*> Classes;
@@ -304,76 +181,63 @@ namespace Durin::AssetPrivate::LinkerSchema
 	auto FixupSerializedNames(ObjectPackage::FLinkerTables& Linker,
 		uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence) -> std::expected<void, Durin::UnifiedError::FError>
 	{
-		const auto& PackagePath = Linker.Summary.PackagePath;
+		const auto& PackagePath = Linker.Metadata.PackagePath;
 		FIdentityNormalizer Normalize;
 		std::vector<FAssetCanonicalizationEvidence> Evidence;
 		uint64 Count = 0;
-		auto Record = [&](std::string Stored, const std::string& Current, EAssetReflectedIdentityKind Kind,
-			EAssetSerializedIdentityLocation Location, size_t Index, std::optional<size_t> FieldIndex = {}) {
+		using K = ObjectPackage::EValueKind;
+		using Identity = EAssetReflectedIdentityKind;
+		using Location = EAssetSerializedIdentityLocation;
+		auto Record = [&](std::string Stored, const std::string& Current, Identity Kind,
+			Location Where, const std::string& Path) {
 			if (Stored == Current) return;
 			++Count;
-			if (!OutEvidence) return;
-			const std::string Path = FieldIndex ? std::format("schemas[{}].fields[{}].name", Index, *FieldIndex)
-				: Location == EAssetSerializedIdentityLocation::ObjectRecord ? std::format("objects[{}].class", Index)
-				: Location == EAssetSerializedIdentityLocation::Schema ? std::format("schemas[{}].identity", Index)
-				: std::format("types[{}].identity", Index);
-			Evidence.push_back({PackagePath, std::move(Stored), Current, Kind, Location, Path});
+			if (OutEvidence) Evidence.push_back({PackagePath, std::move(Stored), Current, Kind, Where, Path});
+		};
+		auto Visit = [&](auto& Self, auto& Value, const std::string& Path) -> bool {
+			std::set<std::pair<std::string_view, std::string_view>> Seen;
+			for (size_t Index = 0; Index < Value.Properties.size(); ++Index)
+			{
+				auto& Tag = Value.Properties[Index];
+				const auto FieldPath = OutEvidence ? std::format("{}.properties[{}]", Path, Index) : std::string{};
+				auto Stored = Tag.DeclaringType;
+				auto* Class = Normalize.Class(Tag.DeclaringType);
+				DStructBase* Owner = Class ? static_cast<DStructBase*>(Class) : Normalize.Struct(Tag.DeclaringType);
+				Record(std::move(Stored), Tag.DeclaringType,
+					Class ? Identity::Class : Identity::Struct, Location::Schema, FieldPath);
+				Stored = Tag.FieldName;
+				Normalize.Field(Owner, Tag.FieldName);
+				Record(std::move(Stored), Tag.FieldName, Identity::Property, Location::Schema, FieldPath);
+				if (!Seen.emplace(Tag.DeclaringType, Tag.FieldName).second) return false;
+				Tag.Type = RemapType(Tag.Type, [&](K Kind, std::string& Name) {
+					const auto Original = Name;
+					if (Kind == K::Enum) Normalize.Enum(Name);
+					else if (Kind == K::Struct) Normalize.Struct(Name);
+					else Normalize.Class(Name);
+					Record(Original, Name, Kind == K::Enum ? Identity::Enum : Kind == K::Struct
+						? Identity::Struct : Identity::Class, Location::TypeDescriptor, FieldPath);
+				});
+				if (Tag.Type.IsEmpty() || !Self(Self, Tag.Value, FieldPath)) return false;
+			}
+			if constexpr (requires { Value.Elements; })
+				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
+					if (!Self(Self, Value.Elements[Index], OutEvidence ? std::format("{}[{}]", Path, Index) : std::string{}))
+						return false;
+			return true;
 		};
 		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
 		{
-			auto& Name = Linker.Exports[Index].ClassName;
-			std::string Stored = Name;
-			Normalize.Class(Name);
-			Record(std::move(Stored), Name, EAssetReflectedIdentityKind::Class,
-				EAssetSerializedIdentityLocation::ObjectRecord, Index);
+			auto& Export = Linker.Exports[Index];
+			auto Stored = Export.ClassName;
+			Normalize.Class(Export.ClassName);
+			const std::string Path = std::format("objects[{}]", Index);
+			Record(std::move(Stored), Export.ClassName, Identity::Class, Location::ObjectRecord, Path + ".class");
+			if (!Visit(Visit, Export, Path))
+				return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
+					"Property tags have invalid types or duplicate identities after name resolution."});
 		}
-		for (auto& Asset : Linker.Summary.TopLevelAssets) Normalize.Class(Asset.ClassName);
+		for (auto& Asset : Linker.Metadata.TopLevelAssets) Normalize.Class(Asset.AssetClassName);
 		for (auto& Import : Linker.Imports) Normalize.Class(Import.ClassName);
-		std::unordered_set<std::string_view> SchemaNames;
-		for (size_t Index = 0; Index < Linker.Schemas.size(); ++Index)
-		{
-			auto& Schema = Linker.Schemas[Index];
-			std::string Stored = Schema.QualifiedName;
-			DClass* Class = Normalize.Class(Schema.QualifiedName);
-			DStructBase* Owner = Class ? static_cast<DStructBase*>(Class) : Normalize.Struct(Schema.QualifiedName);
-			if (!SchemaNames.emplace(Schema.QualifiedName).second)
-				return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, std::format("Serialized schemas canonicalize to duplicate identity {}.", Schema.QualifiedName)});
-			Record(std::move(Stored), Schema.QualifiedName,
-				Class ? EAssetReflectedIdentityKind::Class : EAssetReflectedIdentityKind::Struct,
-				EAssetSerializedIdentityLocation::Schema, Index);
-			std::unordered_set<std::string_view> Names;
-			for (size_t FieldIndex = 0; FieldIndex < Schema.Fields.size(); ++FieldIndex)
-			{
-				auto& Field = Schema.Fields[FieldIndex];
-				Stored = Field.Name;
-				Normalize.Field(Owner, Field.Name);
-				Record(std::move(Stored), Field.Name, EAssetReflectedIdentityKind::Property,
-					EAssetSerializedIdentityLocation::Schema, Index, FieldIndex);
-				Normalize.Type(Field.Type);
-				if (!Names.emplace(Field.Name).second)
-					return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, std::format(
-						"Serialized schema {} contains fields that canonicalize to duplicate name {}.", Schema.QualifiedName, Field.Name)});
-			}
-		}
-		for (size_t Index = 0; Index < Linker.Types.size(); ++Index)
-		{
-			auto& Type = Linker.Types[Index];
-			std::string Stored = Type.QualifiedName;
-			Normalize.Type(Type);
-			using K = ObjectPackage::EValueKind;
-			const auto Kind = Type.Kind == K::Enum ? EAssetReflectedIdentityKind::Enum
-				: Type.Kind == K::Struct ? EAssetReflectedIdentityKind::Struct : EAssetReflectedIdentityKind::Class;
-			Record(std::move(Stored), Type.QualifiedName, Kind,
-				EAssetSerializedIdentityLocation::TypeDescriptor, Index);
-		}
-		for (auto& Export : Linker.Exports)
-			for (auto& Property : Export.Properties)
-			{
-				DStructBase* Owner = Normalize.Owner(Property.DeclaringType);
-				Normalize.Field(Owner, Property.FieldName);
-				Normalize.Type(Property.Type);
-				if (auto Result = Normalize.Value(Property.Type, Property.Value); !Result) return Result;
-			}
 		std::ranges::sort(Evidence, [](const auto& Left, const auto& Right) {
 			return std::tie(Left.Location, Left.LogicalPath, Left.Kind, Left.StoredIdentity, Left.CurrentIdentity)
 				< std::tie(Right.Location, Right.LogicalPath, Right.Kind, Right.StoredIdentity, Right.CurrentIdentity);

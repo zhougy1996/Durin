@@ -23,7 +23,7 @@ namespace Durin
 
 	enum class EAssetRegistryFailure : uint8
 	{
-		None, MissingRoot, MissingDependency, IncompleteProjection, InconsistentMetadata, InvalidPublicationAssets, FingerprintMismatch, EdgeMismatch, InvalidAdd, InvalidReplace, InvalidRemove, InvalidInvalidation, InvalidRedirector, TruncatedFrontMatter, InvalidPackageIdentity, InvalidHeaderAssets, WriteInProgress, FileTooLarge, TruncatedLegacyHeader, InvalidFrontMatterExtent, BulkTooLarge, Envelope, Reader, UnsupportedVersion, LegacyVersion, OpenFailed, SizeFailed, ReadFailed, MapPathFailed, FingerprintFailed, DuplicatePath, EnumerationFailed, PublicationRevision, DeltaRevision
+		None, MissingRoot, MissingDependency, IncompleteProjection, InconsistentMetadata, InvalidPublicationAssets, FingerprintMismatch, EdgeMismatch, InvalidAdd, InvalidReplace, InvalidRemove, InvalidInvalidation, InvalidRedirector, TruncatedFrontMatter, InvalidPackageIdentity, InvalidHeaderAssets, WriteInProgress, FileTooLarge, InvalidFrontMatterExtent, BulkTooLarge, Reader, UnsupportedVersion, OpenFailed, SizeFailed, ReadFailed, MapPathFailed, FingerprintFailed, DuplicatePath, EnumerationFailed, PublicationRevision, DeltaRevision
 	};
 	struct FAssetRegistryErrorContext
 	{
@@ -32,7 +32,6 @@ namespace Durin
 		uint64 Actual = 0;
 		uint64 Expected = 0;
 		std::error_code SystemError;
-		EBinaryEnvelopeError EnvelopeCause = EBinaryEnvelopeError::None;
 		std::optional<ObjectPackage::FPackageReaderResult> ReaderCause;
 	};
 

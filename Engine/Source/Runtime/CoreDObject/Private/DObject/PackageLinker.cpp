@@ -2,22 +2,6 @@
 
 namespace Durin::ObjectPackage
 {
-	namespace
-	{
-		auto CompareBytes(std::string_view Left, std::string_view Right) -> std::strong_ordering
-		{
-			const size_t Common = std::min(Left.size(), Right.size());
-			for (size_t Index = 0; Index < Common; ++Index)
-			{
-				const uint8 A = static_cast<uint8>(Left[Index]);
-				const uint8 B = static_cast<uint8>(Right[Index]);
-				if (A < B) return std::strong_ordering::less;
-				if (A > B) return std::strong_ordering::greater;
-			}
-			return Left.size() <=> Right.size();
-		}
-	}
-
 	auto FPackageIndex::TryFromRaw(int64 Raw, FPackageIndex& Out) -> bool
 	{
 		FPackageIndex Result;
@@ -64,41 +48,10 @@ namespace Durin::ObjectPackage
 		return Kind == EKind::Import ? -OneBased : OneBased;
 	}
 
-	auto FSerializedType::operator==(const FSerializedType& Other) const -> bool
-	{
-		return Kind == Other.Kind && QualifiedName == Other.QualifiedName
-			&& Parameter == Other.Parameter && Children == Other.Children;
-	}
-
-	auto FSerializedType::operator<=>(const FSerializedType& Other) const -> std::strong_ordering
-	{
-		if (const auto Result = Kind <=> Other.Kind; Result != 0) return Result;
-		if (const auto Result = CompareBytes(QualifiedName, Other.QualifiedName); Result != 0) return Result;
-		if (const auto Result = Parameter <=> Other.Parameter; Result != 0) return Result;
-		const size_t Common = std::min(Children.size(), Other.Children.size());
-		for (size_t Index = 0; Index < Common; ++Index)
-			if (const auto Result = Children[Index] <=> Other.Children[Index]; Result != 0) return Result;
-		return Children.size() <=> Other.Children.size();
-	}
-
 	auto FLinkerTables::TryGetName(uint64 OneBasedIndex, std::string_view& Out) const -> bool
 	{
 		if (OneBasedIndex == 0 || OneBasedIndex > Names.size()) return false;
 		Out = Names[static_cast<size_t>(OneBasedIndex - 1)];
-		return true;
-	}
-
-	auto FLinkerTables::TryGetType(uint64 OneBasedIndex, const FSerializedType*& Out) const -> bool
-	{
-		if (OneBasedIndex == 0 || OneBasedIndex > Types.size()) return false;
-		Out = &Types[static_cast<size_t>(OneBasedIndex - 1)];
-		return true;
-	}
-
-	auto FLinkerTables::TryGetSchema(uint64 OneBasedIndex, const FSerializedSchema*& Out) const -> bool
-	{
-		if (OneBasedIndex == 0 || OneBasedIndex > Schemas.size()) return false;
-		Out = &Schemas[static_cast<size_t>(OneBasedIndex - 1)];
 		return true;
 	}
 

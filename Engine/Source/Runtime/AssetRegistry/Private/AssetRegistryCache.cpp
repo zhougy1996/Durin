@@ -91,7 +91,7 @@ namespace Durin::AssetPrivate
 		}
 		FBinaryReader Reader(*Bytes);
 		uint32 MountCount = 0;
-		if (!Reader.ReadAndValidateHeader(AssetRegistryMagic, AssetRegistrySchemaVersion, ObjectPackage::PackageReaderPolicyFingerprint)
+		if (!Reader.ReadAndValidateHeader(AssetRegistryMagic, AssetRegistrySchemaVersion, ObjectPackage::DastFormatVersion)
 			|| !Reader.ReadU32(MountCount) || MountCount > MaximumRegistryEntries)
 		{
 			OutWarning = "Ignoring incompatible or corrupt asset registry cache header.";
@@ -137,6 +137,7 @@ namespace Durin::AssetPrivate
 					|| !Reader.ReadString(Asset.AssetClassName)
 					|| !Reader.ReadString(RedirectPathString)
 					|| !ReadAssetManagementMetadata(Reader, Asset.PrimaryAssetId, Asset.AssetBundleData)
+					|| !ReadAssetRegistryTags(Reader, Asset.TagsAndValues)
 					|| !FTopLevelAssetPath::TryCreate(AssetPathString, Asset.AssetPath)
 					|| (!RedirectPathString.empty()
 						&& (!FSoftObjectPath::TryCreateSerializedReference(RedirectPathString, Asset.RedirectDestination)
@@ -229,7 +230,7 @@ namespace Durin::AssetPrivate
 				|| !Reader.ReadHash128(Entry.BulkSegmentDigest)
 				|| ((Entry.BulkSegmentExtent == 0) != Entry.BulkSegmentDigest.IsZero())
 				|| !Reader.ReadU64(Entry.FileSize) || !Reader.ReadI64(Entry.LastWriteTimeTicks)
-				|| !ObjectPackage::IsSupportedPackageReaderVersion(Entry.FormatVersion)
+				|| Entry.FormatVersion != ObjectPackage::DastFormatVersion
 				|| !std::ranges::binary_search(ExpectedMounts, Entry.MountRoot)
 				|| std::filesystem::path(Entry.RelativePath).is_absolute()
 				|| std::filesystem::path(Entry.RelativePath).extension() != ".dasset"
@@ -269,7 +270,7 @@ namespace Durin::AssetPrivate
 			return std::tie(A.MountRoot, A.RelativePath) < std::tie(B.MountRoot, B.RelativePath);
 		});
 		FBinaryWriter Writer;
-		Writer.WriteHeader({AssetRegistryMagic, AssetRegistrySchemaVersion, ObjectPackage::PackageReaderPolicyFingerprint});
+		Writer.WriteHeader({AssetRegistryMagic, AssetRegistrySchemaVersion, ObjectPackage::DastFormatVersion});
 		Writer.WriteU32(static_cast<uint32>(Mounts.size()));
 		for (const std::string& Mount : Mounts) Writer.WriteString(Mount);
 		Writer.WriteU64(Entries.size());
@@ -283,7 +284,8 @@ namespace Durin::AssetPrivate
 				Writer.WriteString(Asset.AssetPath.ToString());
 				Writer.WriteString(Asset.AssetClassName);
 				Writer.WriteString(Asset.RedirectDestination.ToString());
-				if (!WriteAssetManagementMetadata(Writer, Asset.PrimaryAssetId, Asset.AssetBundleData))
+				if (!WriteAssetManagementMetadata(Writer, Asset.PrimaryAssetId, Asset.AssetBundleData)
+					|| !WriteAssetRegistryTags(Writer, Asset.TagsAndValues))
 				{
 					OutWarning = "Cannot encode asset management metadata for " + Asset.AssetPath.ToString();
 					return false;

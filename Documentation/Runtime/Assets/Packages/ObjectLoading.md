@@ -1,26 +1,20 @@
 # Object Package Loading
 
-Summary: Define object preload ownership and bindings, load-local schema bindings, override restoration ordering, and diagnostics.
+Summary: Define object preload ownership and bindings, tag-based property resolution, override restoration ordering, and diagnostics.
 Modules: Engine, CoreDObject
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-16
 
 ## Binding ownership
 
-Engine normalizes serialized names before creating one `FLoadSchemaBindings` for
-the normalized linker. Schema validation, property application, compatibility
-evidence and replacement candidate construction reuse the same field binding.
-Bindings include descriptor identity, logical kind/signature, current/deprecated/
-removed/incompatible route and optional reflected property. Object consumed bits,
-container positions and values remain local to each archive traversal.
-
-The context borrows immutable linker tables and owner-thread reflection metadata.
-It is destroyed with the load application and never becomes a global property
-cache. Reuse requires the same schema descriptor and current named metadata owner
-with matching managed identity. Replaced metadata rejects the binding. Hand-built
-metadata lacking managed identity is re-resolved instead of borrowing that proof.
-Separate standalone reads and reloads create separate contexts. Cooking/filtering
-policy remains with the consuming traversal rather than cached object facts.
+Engine normalizes serialized property tags before construction. Admission,
+property application, compatibility evidence and override restoration resolve
+a tag against current owner-thread reflection. Resolution uses the declaring
+owner, field name, kind and type signature to select a current, deprecated,
+removed or incompatible route. The load archive tracks consumed fields,
+container positions and values locally. No descriptor cache or binding
+lifetime crosses an archive traversal. Cooking and filtering policy stays
+with each consumer.
 
 Ordinary loose-package loading decodes and validates detached tables once. When
 external bulk storage is present, the codec collects resource entries directly
@@ -174,7 +168,7 @@ children too and is the only additive measure. Per-phase `object_visits`/
 `property_visits` count attributed work, not unique objects or fields. Deferred
 graph validation and PostLoad retain their package identity.
 
-`ObjectLoadBindings` reports binding builds/reuses. `ObjectLoadOverrideRestore`
+`ObjectLoadOverrideRestore`
 reports fast/fallback objects, full captures actually attempted by strict
 restoration and path-token visits. Fast restoration performs no such captures.
 `ObjectLoadOverrideFallback` reports counts by `EOverrideRestoreFallbackReason`;

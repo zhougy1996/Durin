@@ -9,6 +9,7 @@
 #include "DObject/ObjectValidation.h"
 #include "DObject/CookLifecycle.h"
 #include "DObject/AssetBundleData.h"
+#include "DObject/AssetRegistryTags.h"
 #include "DObjectGlobals.h"
 #include "Misc/Guid.h"
 
@@ -84,6 +85,7 @@ namespace Durin
 		virtual ~DObject() = default;
 		virtual auto GetPrimaryAssetId() const -> FPrimaryAssetId { return {}; }
 		virtual auto GetAssetBundleData() const -> FAssetBundleData { return {}; }
+		virtual auto GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void {}
 
 		COREDOBJECT_API auto Rename(FName Name, DObject* NewOuter = nullptr, ERenameFlags Flags = ERenameFlags::None) -> bool;
 		// Internal identity update. Caller owns collision resolution and lifecycle checks.

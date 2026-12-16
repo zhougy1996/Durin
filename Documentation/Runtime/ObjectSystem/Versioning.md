@@ -4,7 +4,7 @@ Summary: Define engine release, Archive, authored package, custom-version, and c
 
 Modules: Core, CoreDObject, Engine, AssetRegistry, AssetMaintenance
 
-Last reviewed: 2026-11-22
+Last reviewed: 2026-12-16
 
 Durin's engine release version is defined once in `Engine/Build/Build.version`.
 CMake validates that file, exposes the numeric core as the workspace project
@@ -141,27 +141,31 @@ versions have no legacy load fallback.
 
 ## Authored Package Policy
 
-DAST has one permanent nonzero format GUID. Readers accept v12, and ordinary
-saves, redirectors, relocation and reference fix-up write v12. It uses
-registry-v4 and export table version 2 with persistent object flags. Earlier
-versions fail explicitly. See [Asset Residency](../Assets/Packages/AssetResidency.md)
-for the load mask.
+CoreDObject owns the DAST tag and a single `DastFormatVersion` for
+[authored and cooked packages](../Assets/Packages/AssetPackages.md#tagged-package-codec)
+and the Archive format context. The reader and writer support V16
+only. The summary rejects other versions before reading any tables.
+Each asset stores its tags after its primary ID and bundles. Exports
+carry persistent flags and the Linker stores custom versions.
+The Registry cache checks its schema version and
+`DastFormatVersion` on open, so a format change discards stale projections.
+See [Asset Residency](../Assets/Packages/AssetResidency.md) for the load mask.
 
 Every production entry requires exact package identity and, when present, the
-complete main/raw-bulk closure. Unknown format identities, unsupported DAST versions,
-required features, legacy prefixes, noncanonical bytes, or invalid closure
-facts fail before object construction, mutation, catalog publication, or Dirty
-state changes. Read-only entry points never select a writer.
+complete main/raw-bulk closure. A recognized DAST tag with an unknown
+version produces an unsupported-version diagnostic. Invalid tags, malformed
+extents and header digest failures report corruption. Validation precedes
+object construction, mutation, catalog publication and dirty state changes.
 
 Package format version is independent of reflected field evolution. Tagged
-field addition/removal and compatible default changes normally use schemas and
+field addition/removal and compatible default changes normally use tags and
 custom versions without changing DAST version. A wire-layout or canonical-value
 change requires a new DAST version and a separately planned corpus transition.
 The Registry cache fingerprints exact source bytes/format and is invalidated by
 any relevant main/bulk change.
 
-Raw `.dbulk` has no independent DURF version; its format is owned by the
-[package BulkData contract](BulkData.md#dast-v12-authored-placement).
+Raw `.dbulk` has no independent package version; its format is owned by the
+[package BulkData contract](BulkData.md#dast-authored-placement).
 Asset-family payload schemas and DDC/Cook keys version independently. A
 builder-version change invalidates production identity without necessarily
 changing readable family bytes; a family schema change requires a supported

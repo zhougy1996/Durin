@@ -7,8 +7,8 @@
 #include "AssetRegistry/Catalog.h"
 #include "AssetLiveLoadGuard.h"
 #include "AssetRuntimeStateInternal.h"
-#include "AssetMutationReferenceInternal.h"
-#include "AssetPackageFingerprintInternal.h"
+#include "AssetPackageTaggedCodec.h"
+#include "DObject/PackageLinker.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
@@ -20,6 +20,7 @@ namespace Durin
 		Data.AssetClassName = Asset.GetClass()->GetQualifiedName().ToString();
 		Data.PrimaryAssetId = Asset.GetPrimaryAssetId();
 		Data.AssetBundleData = Asset.GetAssetBundleData();
+		Asset.GetAssetRegistryTags(FAssetRegistryTagsContext(Data.TagsAndValues));
 		OnAssetRenamed().Broadcast(Data, OldPath);
 		if (auto* Function = Cast<DMaterialFunctionInterface>(&Asset)) NotifyMaterialFunctionChanged(*Function);
 	}
@@ -29,20 +30,6 @@ namespace Durin
 		auto Error(UnifiedError::FErrorId Code, std::string Message) -> std::expected<void, UnifiedError::FError>
 		{
 			return std::unexpected(UnifiedError::FError{Code, std::move(Message)});
-		}
-	}
-
-	namespace AssetPrivate
-	{
-		auto ValidateMutationPackageMetadata(const FMutationPackageMetadata& Metadata,
-			uint64 ObjectCount, const FPackagePath* SourcePath) -> std::expected<void, Durin::UnifiedError::FError>
-		{
-			const FPackagePath Path = SourcePath ? *SourcePath
-				: (Metadata.TopLevelAssets.empty() ? FPackagePath{}
-					: Metadata.TopLevelAssets.front().AssetPath.GetPackagePath());
-			if (!ArePackageAssetsValid(Metadata.TopLevelAssets, Path, ObjectCount, Metadata.Dependencies))
-				return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "CorruptRedirector: the package contains invalid exact asset metadata."});
-			return {};
 		}
 	}
 
@@ -63,19 +50,19 @@ namespace Durin
 		const FPackagePath& PackagePath, std::span<const FAssetPackageReferenceMapping> Mappings,
 		uint64 ExpectedRewriteCount, FByteBuffer& OutBytes) -> std::expected<void, UnifiedError::FError>
 	{
-		return AssetPrivate::RewritePackageReferencesForMutation(
-			Bytes, BulkBytes, PackagePath, Mappings, ExpectedRewriteCount, OutBytes);
+		ObjectPackage::FLinkerTables Linker;
+		if (auto Read = AssetPrivate::TaggedPackage::ReadLinker({Bytes, BulkBytes, PackagePath}, Linker); !Read)
+			return Read;
+		if (auto Result = AssetPrivate::TaggedPackage::RewriteReferences(Linker, Mappings, ExpectedRewriteCount); !Result)
+			return Result;
+		FByteBuffer Main, Bulk;
+		if (auto Result = ObjectPackage::WritePackage(Linker, Main, Bulk); !Result)
+			return std::unexpected(ObjectPackage::ToError(Result));
+		if (!std::ranges::equal(Bulk, BulkBytes))
+			return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
+				"Reference rewrite unexpectedly changed the package bulk closure."});
+		OutBytes = std::move(Main);
+		return {};
 	}
 
-	auto CollectLoadedAssetPackageSoftReferences(DPackage* Package,
-		const FPackagePath& TargetPath, std::vector<FSoftObjectPtr*>& OutValues) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		return AssetPrivate::CollectLoadedPackageSoftReferencesForMutation(Package, TargetPath, OutValues);
-	}
-
-	auto FingerprintAssetPackageBytes(std::string_view PhysicalPath, FByteView Bytes,
-		FAssetPackageFingerprint& OutFingerprint) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		return AssetPrivate::MakePackageFingerprint(PhysicalPath, Bytes, OutFingerprint);
-	}
 }

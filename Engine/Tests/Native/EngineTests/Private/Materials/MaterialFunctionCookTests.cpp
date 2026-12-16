@@ -294,7 +294,7 @@ TEST_F(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 			for (const auto& Field : Export.Properties)
 			{
 				if (Field.FieldName != "A" && Field.FieldName != "B") continue;
-				EXPECT_EQ(Field.Type.QualifiedName, "Durin::FMaterialExpressionInput");
+				EXPECT_EQ(Field.Type.GetQualifiedName(), "Durin::FMaterialExpressionInput");
 				if (Export.ClassName == "Durin::DMaterialExpressionMultiply") ++ProductLinks;
 				else ++Connections;
 			}
@@ -412,17 +412,6 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	ASSERT_TRUE(CurrentBytes);
 	ObjectPackage::FLinkerTables WrongOwner;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(*CurrentBytes, {}, FunctionPath, WrongOwner));
-	auto OldSchema = std::ranges::find(WrongOwner.Schemas, "Durin::DMaterialFunction", &ObjectPackage::FSerializedSchema::QualifiedName);
-	if (OldSchema == WrongOwner.Schemas.end())
-	{
-		WrongOwner.Schemas.push_back({.QualifiedName = "Durin::DMaterialFunction"});
-		OldSchema = std::prev(WrongOwner.Schemas.end());
-	}
-	const auto CurrentSchema = std::ranges::find(WrongOwner.Schemas, "Durin::DMaterialFunctionInterface", &ObjectPackage::FSerializedSchema::QualifiedName);
-	ASSERT_NE(CurrentSchema, WrongOwner.Schemas.end());
-	const auto RefField = std::ranges::find(CurrentSchema->Fields, "EditorOnlyData", &ObjectPackage::FSerializedField::Name);
-	ASSERT_NE(RefField, CurrentSchema->Fields.end());
-	OldSchema->Fields.push_back(*RefField);
 	for (auto& Export : WrongOwner.Exports)
 		for (auto& Field : Export.Properties)
 			if (Field.FieldName == "EditorOnlyData" && Export.ClassName == "Durin::DMaterialFunction")

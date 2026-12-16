@@ -98,6 +98,7 @@ namespace Durin
 		ENGINE_API explicit DStaticMesh(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API ~DStaticMesh() override;
 #if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void override;
 		// Rebuild the current accepted Source. Both modes capture owner-thread snapshots.
 		// Synchronous mode returns the build result; asynchronous mode reports admission.
 		// Query object diagnostics or the compiling manager for asynchronous completion.

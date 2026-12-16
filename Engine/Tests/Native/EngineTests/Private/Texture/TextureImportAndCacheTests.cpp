@@ -1,4 +1,5 @@
 #include "Asset/PackageInspection.h"
+#include "Json/Json.h"
 #include "Texture/Texture2D.h"
 #include "RHITextureReference.h"
 #include "Asset/Load.h"
@@ -124,9 +125,11 @@ TEST(FTexture2DTests, ImportsSourceAndBuildsIndependentPlatformData)
 	Durin::FAssetPackageInspection PackageInspection;
 	ASSERT_TRUE(Durin::InspectAssetPackage(
 		AssetData->PhysicalPath, PackageInspection));
-	const auto ImportInfo = Durin::InspectAssetImportInfo(PackageInspection);
-	ASSERT_TRUE(ImportInfo);
-	EXPECT_NE(ImportInfo->FindByRole("source"), nullptr);
+	ASSERT_EQ(AssetData->TopLevelAssets.size(), 1u);
+	const auto& Saved = AssetData->TopLevelAssets.front();
+	ASSERT_NE(Saved.FindTag("AssetImportData"), nullptr);
+	EXPECT_NE(Saved.FindTag("Dimensions"), nullptr);
+	EXPECT_NE(Saved.FindTag("SourceFormat"), nullptr);
 	EXPECT_EQ(PackageInspection.FindField("PlatformData"), nullptr);
 
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
@@ -233,18 +236,12 @@ TEST(FTexture2DTests, RetainsSourceHintWithoutCopying)
 	const Durin::FPackageCatalogEntry DefaultAssetData =
 		Durin::FindPackageExact(DefaultAssetPath);
 	ASSERT_NE(DefaultAssetData, nullptr);
-	Durin::FAssetPackageInspection Inspection;
-	ASSERT_TRUE(Durin::InspectAssetPackage(
-		DefaultAssetData->PhysicalPath, Inspection));
-	Durin::FAssetImportInfo InspectedImportInfo;
-	{
-		auto ValueResult = Durin::InspectAssetImportInfo(Inspection);
-		ASSERT_TRUE(ValueResult);
-		InspectedImportInfo = std::move(*ValueResult);
-	}
-	ASSERT_NE(InspectedImportInfo.FindByRole("source"), nullptr);
-	EXPECT_EQ(InspectedImportInfo.FindByRole("source")->Hint,
-		DefaultSource->Hint);
+	ASSERT_EQ(DefaultAssetData->TopLevelAssets.size(), 1u);
+	const auto* Tag = DefaultAssetData->TopLevelAssets.front().FindTag("AssetImportData");
+	ASSERT_NE(Tag, nullptr);
+	Durin::FJsonDocument Files;
+	ASSERT_TRUE(Files.Parse(*Tag));
+	EXPECT_EQ(Files.GetRootView().GetView("source").GetString(), DefaultSource->Hint);
 
 	const std::filesystem::path CustomInput =
 		Durin::Testing::GetTestWorkDirectory() / "CustomInput.png";

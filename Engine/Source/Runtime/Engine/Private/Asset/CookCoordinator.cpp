@@ -3,7 +3,7 @@
 #include "PackageLoadTransaction.h"
 #include "CookOutputInternal.h"
 #include "BulkContainerInfrastructure.h"
-#include "Serialization/BinaryEnvelope.h"
+#include "DObject/PackageFormat.h"
 #include "CookDependencyDiscovery.h"
 #include "Asset/OfflinePreparation.h"
 #include "Asset/AssetCompilingManager.h"
@@ -83,12 +83,12 @@ namespace Durin
 					ECookManifestEntryKind::PackageBulk, CookManifestEntryPresent, Entry.SegmentSize, Entry.SegmentDigest)))
 				return false;
 			// Retain only the header from the same stream whose digest establishes the hit.
-			FBinaryEnvelopePreamble Preamble;
+			ObjectPackage::FPackageFileSummary Summary;
 			auto CollectHeader = [&](uint64 Offset, FByteView Chunk) {
-				if (!Offset && !ParseBinaryEnvelopePrefix(Chunk, Entry.PackageSize, {16ull << 20, 1ull << 30}, Preamble)) return false;
-				if (Offset < Preamble.HeaderBytes)
+				if (!Offset && !Summary.Read(Chunk, Entry.PackageSize)) return false;
+				if (Offset < Summary.ImportOffset)
 				{
-					const auto Part = Chunk.first(static_cast<size_t>(std::min<uint64>(Chunk.size(), Preamble.HeaderBytes - Offset)));
+					const auto Part = Chunk.first(static_cast<size_t>(std::min<uint64>(Chunk.size(), Summary.ImportOffset - Offset)));
 					FrontMatter.insert(FrontMatter.end(), Part.begin(), Part.end());
 				}
 				return true;
@@ -821,14 +821,14 @@ namespace Durin
 				if (auto Check = CheckInputs(); !Check) return InputFailure(Check);
 				const FByteView Bytes = Plan->bReuseExistingOutput
 					? FByteView(ReusedHeaders.at(Plan->VirtualPath)) : FByteView(Plan->PackageBytes);
-				FBinaryEnvelopePreamble Preamble;
-				if (!ParseBinaryEnvelopePrefix(Bytes, Plan->PackageFileSize, {16ull << 20, 1ull << 30}, Preamble)
-					|| Preamble.HeaderBytes > Bytes.size())
+				ObjectPackage::FPackageFileSummary Summary;
+				if (!Summary.Read(Bytes, Plan->PackageFileSize)
+					|| Summary.ImportOffset > Bytes.size())
 					return PolicyFailure("Invalid Cook registry front matter in " + Relative);
 				Index.Write(Plan->PackageDigest.HashLow);
 				Index.Write(Plan->PackageDigest.HashHigh);
-				Index.Write(Preamble.HeaderBytes);
-				if (!Index.Write(Bytes.first(static_cast<size_t>(Preamble.HeaderBytes))))
+				Index.Write(static_cast<uint64>(Summary.ImportOffset));
+				if (!Index.Write(Bytes.first(static_cast<size_t>(Summary.ImportOffset))))
 					return PolicyFailure("Cooked registry index exceeds its size limit.");
 				ReusedHeaders.erase(Plan->VirtualPath);
 			}

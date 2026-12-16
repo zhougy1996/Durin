@@ -1569,6 +1569,7 @@ int main(int ArgC, char** ArgV)
 	}
 	if (Options.Operation == EOperation::Resave && (Options.bApply || Options.bRecompressTextures))
 	{
+		Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		const Durin::FAssetCatalogRefreshResult Refresh =
 			Durin::RefreshAssetRegistry(
 				Durin::EAssetRegistryScanMode::FullValidation

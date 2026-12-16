@@ -3,15 +3,20 @@
 #include "DObject/AssetPath.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/PackageLinker.h"
+#include "DObject/PackageFormat.h"
+#include "DObject/PropertyTypeName.h"
 #include "DObject/SoftObjectPtr.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 
+#include <barrier>
 #include <gtest/gtest.h>
 
 namespace
 {
 	namespace Package = Durin::ObjectPackage;
+	using Package::FPropertyTypeName;
+	using Package::EValueKind;
 
 	auto Bytes(std::initializer_list<uint8> Values) -> Durin::FByteBuffer
 	{
@@ -24,7 +29,7 @@ namespace
 		-> Durin::FByteBuffer
 	{
 		Durin::FByteBuffer Result;
-		const auto Status = Package::BuildCanonicalMapKeyToken({.Kind = Kind}, Value, Result);
+		const auto Status = Package::BuildCanonicalMapKeyToken(FPropertyTypeName::TryIntern(Kind), Value, Result);
 		EXPECT_TRUE(Status) << Package::ToString(Status.error());
 		return Result;
 	}
@@ -40,6 +45,94 @@ namespace
 		};
 		return Durin::Testing::FScopedMountRegistryFixture(Definitions);
 	}
+}
+
+TEST(FPropertyTypeNameTests, InternsExactTypeIdentityAndOrderedParameters)
+{
+	using T = Package::FPropertyTypeName;
+	using K = Package::EValueKind;
+	const auto Key = T::TryIntern(K::Enum, "Example::Key", uint64(K::I16));
+	const auto Value = T::TryIntern(K::Struct, "Example::Data", 2);
+	const auto Map = T::TryIntern(K::Map, {}, 0, std::array{Key, Value});
+	ASSERT_FALSE(Map.IsEmpty());
+	EXPECT_EQ(Map.GetKind(), K::Map);
+	EXPECT_EQ(Map.GetParameterCount(), 2);
+	EXPECT_EQ(Map.GetParameter(0), Key);
+	EXPECT_EQ(Map.GetParameter(1), Value);
+	EXPECT_TRUE(Map.GetParameter(-1).IsEmpty());
+	EXPECT_TRUE(Map.GetParameter(2).IsEmpty());
+	EXPECT_EQ(Value.GetNumericParameter(), 2u);
+	EXPECT_EQ(Value.GetQualifiedName(), "Example::Data");
+	EXPECT_EQ(Value, T::TryIntern(K::Struct, std::string("Example::Data"), 2));
+	EXPECT_NE(Value, T::TryIntern(K::Struct, "Example::data", 2));
+	EXPECT_NE(Value, T::TryIntern(K::Struct, "Example::Data", 1));
+	EXPECT_NE(Map, T::TryIntern(K::Map, {}, 0, std::array{Value, Key}));
+	EXPECT_NE(Key, T::TryIntern(K::Enum, "Example::Key", uint64(K::U16)));
+	EXPECT_NE(T::TryIntern(K::U16), T::TryIntern(K::U32));
+	EXPECT_NE(T::TryIntern(K::U16), T::TryIntern(K::I16));
+	EXPECT_NE(T::TryIntern(K::HardReference, "A"), T::TryIntern(K::SoftReference, "A"));
+	EXPECT_NE(T::TryIntern(K::HardReference, "A"), T::TryIntern(K::HardReference, "B"));
+	EXPECT_NE(T::TryIntern(K::FixedArray, {}, 3, std::array{Key}),
+		T::TryIntern(K::FixedArray, {}, 4, std::array{Key}));
+}
+
+TEST(FPropertyTypeNameTests, BoundsExternalDescriptionsBeforeInsertion)
+{
+	using T = Package::FPropertyTypeName;
+	using K = Package::EValueKind;
+	const auto Leaf = T::TryIntern(K::F32);
+	EXPECT_TRUE(T{}.IsEmpty());
+	EXPECT_TRUE(T{}.GetParameter(0).IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Array).IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Array, {}, 0, std::array{T{}}).IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Map, {}, 0, std::array{Leaf}).IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Struct, "S", 0, std::array{Leaf}).IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Enum, "E", uint64(K::F32)).IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::FixedArray, {}, 0, std::array{Leaf}).IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Struct, "").IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Struct, "\xff").IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Struct, std::string_view("A\0B", 3)).IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Struct, std::string(Package::DastMaximumStringBytes + 1, 'X')).IsEmpty());
+
+	auto Deep = Leaf;
+	for (uint32 Depth = 0; Depth < Package::DastMaximumValueDepth; ++Depth)
+		Deep = T::TryIntern(K::Array, {}, 0, std::array{Deep});
+	ASSERT_FALSE(Deep.IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Array, {}, 0, std::array{Deep}).IsEmpty());
+	auto Wide = Leaf;
+	for (uint64 Count = 1; Count * 2 + 1 <= Package::DastMaximumTableEntries; Count = Count * 2 + 1)
+		Wide = T::TryIntern(K::Map, {}, 0, std::array{Wide, Wide});
+	ASSERT_FALSE(Wide.IsEmpty());
+	EXPECT_TRUE(T::TryIntern(K::Map, {}, 0, std::array{Wide, Wide}).IsEmpty());
+}
+
+TEST(FPropertyTypeNameTests, ConcurrentFirstInsertionAndGrowthPreserveIdentityAndViews)
+{
+	using T = Package::FPropertyTypeName;
+	using K = Package::EValueKind;
+	const auto Original = T::TryIntern(K::Struct, "Durin::StablePropertyTypeName");
+	ASSERT_FALSE(Original.IsEmpty());
+	const std::string_view Name = Original.GetQualifiedName();
+	std::array<T, 8> Results{};
+	std::barrier Start(static_cast<std::ptrdiff_t>(Results.size()));
+	std::vector<std::jthread> Workers;
+	for (size_t Index = 0; Index < Results.size(); ++Index)
+		Workers.emplace_back([&, Index]
+		{
+			Start.arrive_and_wait();
+			const auto Shared = T::TryIntern(K::Array, {}, 0, std::array{Original});
+			for (uint32 I = 0; I < 1100; ++I)
+			{
+				const auto Unique = T::TryIntern(K::Struct, "Durin::Growing", Index * 1100 + I);
+				if (Unique.IsEmpty() || Shared.GetParameter(0) != Original
+					|| Original.GetQualifiedName() != Name || Name != "Durin::StablePropertyTypeName") return;
+			}
+			Results[Index] = Shared;
+		});
+	Workers.clear();
+	ASSERT_FALSE(Results.front().IsEmpty());
+	for (const auto Result : Results) EXPECT_EQ(Result, Results.front());
+	EXPECT_EQ(Original.GetQualifiedName().data(), Name.data());
 }
 
 TEST(FPathIdentityContractTests, DistinctStructuralKindsRoundTripCanonically)
@@ -220,10 +313,10 @@ TEST(FPackageLinkerContractTests, PackageIndicesValidateBoundariesAndRoundTrip)
 
 TEST(FPackageLinkerContractTests, StructuralTypesCompareDeterministically)
 {
-	const Package::FSerializedType I32{.Kind = Package::EValueKind::I32};
-	const Package::FSerializedType String{.Kind = Package::EValueKind::String};
-	const Package::FSerializedType Array{.Kind = Package::EValueKind::Array, .Children = {I32}};
-	const Package::FSerializedType Map{.Kind = Package::EValueKind::Map, .Children = {String, Array}};
+	const auto I32 = FPropertyTypeName::TryIntern(EValueKind::I32);
+	const auto String = FPropertyTypeName::TryIntern(EValueKind::String);
+	const auto Array = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{I32});
+	const auto Map = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0, std::array{String, Array});
 	EXPECT_EQ(Map, Map);
 	EXPECT_NE(Map, Array);
 	std::vector Values{Map, I32, String, Array};
@@ -270,66 +363,57 @@ TEST(FPackageLinkerContractTests, CheckedTablesResolvePathsAndRejectInvalidTopol
 
 TEST(FPackageLinkerContractTests, CanonicalScalarTokensFreezeOrderingAndFloatNormalization)
 {
-	EXPECT_EQ(Token(Package::EValueKind::I8, {.Signed = -128}), Bytes({2, 0x00}));
-	EXPECT_EQ(Token(Package::EValueKind::I8, {.Signed = 127}), Bytes({2, 0xff}));
-	EXPECT_EQ(Token(Package::EValueKind::I16, {.Signed = -32768}), Bytes({3, 0x00, 0x00}));
-	EXPECT_EQ(Token(Package::EValueKind::I16, {.Signed = 32767}), Bytes({3, 0xff, 0xff}));
-	EXPECT_EQ(Token(Package::EValueKind::I32, {.Signed = std::numeric_limits<int32>::min()}),
+	EXPECT_EQ(Token(EValueKind::I8, {.Signed = -128}), Bytes({2, 0x00}));
+	EXPECT_EQ(Token(EValueKind::I8, {.Signed = 127}), Bytes({2, 0xff}));
+	EXPECT_EQ(Token(EValueKind::I16, {.Signed = -32768}), Bytes({3, 0x00, 0x00}));
+	EXPECT_EQ(Token(EValueKind::I16, {.Signed = 32767}), Bytes({3, 0xff, 0xff}));
+	EXPECT_EQ(Token(EValueKind::I32, {.Signed = std::numeric_limits<int32>::min()}),
 		Bytes({4, 0x00, 0x00, 0x00, 0x00}));
-	EXPECT_EQ(Token(Package::EValueKind::I32, {.Signed = std::numeric_limits<int32>::max()}),
+	EXPECT_EQ(Token(EValueKind::I32, {.Signed = std::numeric_limits<int32>::max()}),
 		Bytes({4, 0xff, 0xff, 0xff, 0xff}));
-	EXPECT_EQ(Token(Package::EValueKind::I64, {.Signed = std::numeric_limits<int64>::min()}),
+	EXPECT_EQ(Token(EValueKind::I64, {.Signed = std::numeric_limits<int64>::min()}),
 		Bytes({5, 0, 0, 0, 0, 0, 0, 0, 0}));
-	EXPECT_EQ(Token(Package::EValueKind::I64, {.Signed = std::numeric_limits<int64>::max()}),
+	EXPECT_EQ(Token(EValueKind::I64, {.Signed = std::numeric_limits<int64>::max()}),
 		Bytes({5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}));
-	EXPECT_EQ(Token(Package::EValueKind::U16, {.Unsigned = 0x1234}), Bytes({7, 0x12, 0x34}));
-	EXPECT_EQ(Token(Package::EValueKind::F32, {.FloatingBits = 0x00000000}),
+	EXPECT_EQ(Token(EValueKind::U16, {.Unsigned = 0x1234}), Bytes({7, 0x12, 0x34}));
+	EXPECT_EQ(Token(EValueKind::F32, {.FloatingBits = 0x00000000}),
 		Bytes({10, 0x80, 0x00, 0x00, 0x00}));
-	EXPECT_EQ(Token(Package::EValueKind::F32, {.FloatingBits = 0x80000000}),
+	EXPECT_EQ(Token(EValueKind::F32, {.FloatingBits = 0x80000000}),
 		Bytes({10, 0x80, 0x00, 0x00, 0x00}));
-	EXPECT_EQ(Token(Package::EValueKind::F32, {.FloatingBits = 0x7fc01234}),
+	EXPECT_EQ(Token(EValueKind::F32, {.FloatingBits = 0x7fc01234}),
 		Bytes({10, 0xff, 0xc0, 0x12, 0x34}));
-	EXPECT_EQ(Token(Package::EValueKind::F32, {.FloatingBits = 0xffc01234}),
+	EXPECT_EQ(Token(EValueKind::F32, {.FloatingBits = 0xffc01234}),
 		Bytes({10, 0x00, 0x3f, 0xed, 0xcb}));
-	EXPECT_EQ(Token(Package::EValueKind::F64, {.FloatingBits = 0x8000000000000000ull}),
+	EXPECT_EQ(Token(EValueKind::F64, {.FloatingBits = 0x8000000000000000ull}),
 		Bytes({11, 0x80, 0, 0, 0, 0, 0, 0, 0}));
 }
 
 TEST(FPackageLinkerContractTests, CanonicalNamesGuidsEnumsAndStructsHaveExactFraming)
 {
-	EXPECT_EQ(Token(Package::EValueKind::Name, {.Text = "A", .NameNumber = 2}),
+	EXPECT_EQ(Token(EValueKind::Name, {.Text = "A", .NameNumber = 2}),
 		Bytes({18, 0, 0, 0, 0, 0, 0, 0, 1, 'A', 0, 0, 0, 2}));
-	EXPECT_EQ(Token(Package::EValueKind::Guid, {.Guid = {1, 2, 3, 4}}),
+	EXPECT_EQ(Token(EValueKind::Guid, {.Guid = {1, 2, 3, 4}}),
 		Bytes({19, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4}));
 
-	Package::FSerializedType Enum{
-		.Kind = Package::EValueKind::Enum,
-		.QualifiedName = "Example::Mode",
-		.Parameter = static_cast<uint64>(Package::EValueKind::I16),
-	};
+	const auto Enum = FPropertyTypeName::TryIntern(EValueKind::Enum, "Example::Mode", static_cast<uint64>(EValueKind::I16));
 	Durin::FByteBuffer EnumToken;
 	ASSERT_TRUE(Package::BuildCanonicalMapKeyToken(Enum, {.Signed = -1}, EnumToken));
 	EXPECT_EQ(EnumToken, Bytes({13, 0x7f, 0xff}));
 
-	Package::FSerializedType Struct{
-		.Kind = Package::EValueKind::Struct,
-		.QualifiedName = "Example::Key",
-		.Children = {{.Kind = Package::EValueKind::I8}, {.Kind = Package::EValueKind::Bool}},
-	};
+	const auto Struct = FPropertyTypeName::TryIntern(EValueKind::Struct, "Example::Key");
 	Package::FSerializedValue StructValue;
-	StructValue.Elements = {{.Signed = 0}, {.Bool = true}};
+	StructValue.Properties = {
+		{.DeclaringType = "Example::Key", .FieldName = "Number", .Type = FPropertyTypeName::TryIntern(EValueKind::I8), .Value = {.Signed = 0}},
+		{.DeclaringType = "Example::Key", .FieldName = "Enabled", .Type = FPropertyTypeName::TryIntern(EValueKind::Bool), .Value = {.Bool = true}}};
 	Durin::FByteBuffer StructToken;
 	ASSERT_TRUE(Package::BuildCanonicalMapKeyToken(Struct, StructValue, StructToken));
 	EXPECT_EQ(StructToken, Bytes({
 		17,
-		0, 0, 0, 0, 0, 0, 0, 0, 2, 0x80,
-		0, 0, 0, 1, 0, 0, 0, 0, 1, 1,
+		0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+		0, 0, 0, 1, 0, 0, 0, 0, 2, 0x80,
 	}));
 
-	Package::FSerializedType Intrinsic{
-		.Kind = Package::EValueKind::Intrinsic,
-		.Parameter = 1,
-	};
+	const auto Intrinsic = FPropertyTypeName::TryIntern(EValueKind::Intrinsic, {}, 1);
 	Package::FSerializedValue IntrinsicValue;
 	IntrinsicValue.ComponentBits = {std::bit_cast<uint64>(1.0), std::bit_cast<uint64>(-0.0)};
 	Durin::FByteBuffer IntrinsicToken;
@@ -351,7 +435,7 @@ TEST(FPackageLinkerContractTests, CanonicalEnumStorageWidthsRemainExact)
 		std::tuple{EKind::I64, int64(-1), Bytes({13, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})},
 	})
 	{
-		Package::FSerializedType Type{.Kind = EKind::Enum, .Parameter = static_cast<uint64>(Storage)};
+		const auto Type = FPropertyTypeName::TryIntern(EKind::Enum, "Example::Key", static_cast<uint64>(Storage));
 		Durin::FByteBuffer Actual;
 		ASSERT_TRUE(Package::BuildCanonicalMapKeyToken(Type, {.Signed = Value}, Actual));
 		EXPECT_EQ(Actual, Expected);
@@ -363,7 +447,7 @@ TEST(FPackageLinkerContractTests, CanonicalEnumStorageWidthsRemainExact)
 		std::tuple{EKind::U64, std::numeric_limits<uint64>::max(), Bytes({13, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})},
 	})
 	{
-		Package::FSerializedType Type{.Kind = EKind::Enum, .Parameter = static_cast<uint64>(Storage)};
+		const auto Type = FPropertyTypeName::TryIntern(EKind::Enum, "Example::Key", static_cast<uint64>(Storage));
 		Durin::FByteBuffer Actual;
 		ASSERT_TRUE(Package::BuildCanonicalMapKeyToken(Type, {.Unsigned = Value}, Actual));
 		EXPECT_EQ(Actual, Expected);
@@ -374,10 +458,10 @@ TEST(FPackageLinkerContractTests, CanonicalTokenFailureIsAtomic)
 {
 	Durin::FByteBuffer TokenBytes = Bytes({0xaa});
 	const auto Result = Package::BuildCanonicalMapKeyToken(
-		{.Kind = Package::EValueKind::Map}, {}, TokenBytes);
+		FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{FPropertyTypeName::TryIntern(EValueKind::U8)}), {}, TokenBytes);
 	EXPECT_FALSE(Result);
 	EXPECT_EQ(Result.error().Code, Package::ECanonicalMapKeyError::UnsupportedType);
-	EXPECT_EQ(Result.error().Kind, Package::EValueKind::Map);
+	EXPECT_EQ(Result.error().Kind, EValueKind::Array);
 	EXPECT_EQ(TokenBytes, Bytes({0xaa}));
 	EXPECT_TRUE(Result.error().ValueRoute.empty());
 }
@@ -422,11 +506,13 @@ TEST(FPackageLinkerContractTests, CanonicalErrorsRetainNestedRouteAndValue)
 {
 	using K = Package::EValueKind;
 	using E = Package::ECanonicalMapKeyError;
-	Package::FSerializedType Type{.Kind = K::Struct, .Children = {
-		{.Kind = K::Bool},
-		{.Kind = K::FixedArray, .Parameter = 2, .Children = {{.Kind = K::I8}}}}};
+	const auto Type = FPropertyTypeName::TryIntern(K::Struct, "Example::Key");
 	Package::FSerializedValue Value;
-	Value.Elements = {{.Bool = true}, {.Elements = {{.Signed = 0}, {.Signed = 128}}}};
+	Value.Properties = {
+		{.DeclaringType = "Example::Key", .FieldName = "Enabled", .Type = FPropertyTypeName::TryIntern(K::Bool), .Value = {.Bool = true}},
+		{.DeclaringType = "Example::Key", .FieldName = "Numbers",
+			.Type = FPropertyTypeName::TryIntern(K::FixedArray, {}, 2, std::array{FPropertyTypeName::TryIntern(K::I8)}),
+			.Value = {.Elements = {{.Signed = 0}, {.Signed = 128}}}}};
 	Durin::FByteBuffer Output = Bytes({0xaa});
 	const auto Result = Package::BuildCanonicalMapKeyToken(Type, Value, Output);
 	ASSERT_FALSE(Result);
@@ -436,7 +522,7 @@ TEST(FPackageLinkerContractTests, CanonicalErrorsRetainNestedRouteAndValue)
 	EXPECT_EQ(Result.error().ValueRoute, (std::vector<size_t>{1, 1}));
 	EXPECT_EQ(Output, Bytes({0xaa}));
 
-	Value.Elements[1].Elements.pop_back();
+	Value.Properties[1].Value.Elements.pop_back();
 	const auto Shape = Package::BuildCanonicalMapKeyToken(Type, Value, Output);
 	ASSERT_FALSE(Shape);
 	EXPECT_EQ(Shape.error().Code, E::FixedArrayShape);
@@ -451,16 +537,14 @@ TEST(FPackageLinkerContractTests, CanonicalErrorsClassifyScalarAndLayoutFailures
 {
 	using K = Package::EValueKind;
 	using E = Package::ECanonicalMapKeyError;
-	struct FCase { Package::FSerializedType Type; Package::FSerializedValue Value; E Code; };
+	struct FCase { Package::FPropertyTypeName Type; Package::FSerializedValue Value; E Code; };
 	const std::array Cases{
-		FCase{{.Kind = K::U8}, {.Unsigned = 256}, E::UnsignedOutOfRange},
-		FCase{{.Kind = K::Byte}, {.Unsigned = 256}, E::ByteOutOfRange},
-		FCase{{.Kind = K::Enum, .Parameter = uint64(K::Bool)}, {}, E::InvalidEnumStorage},
-		FCase{{.Kind = K::Enum, .Parameter = uint64(K::I8)}, {.Signed = -129}, E::EnumOutOfRange},
-		FCase{{.Kind = K::Enum, .Parameter = uint64(K::U8)}, {.Unsigned = 256}, E::EnumOutOfRange},
-		FCase{{.Kind = K::Intrinsic, .Parameter = 5}, {}, E::TransformComponentCount},
-		FCase{{.Kind = K::Intrinsic, .Parameter = 2}, {}, E::IntrinsicLayout},
-		FCase{{.Kind = K::Struct, .Children = {{.Kind = K::Bool}}}, {}, E::StructFieldCount},
+		FCase{FPropertyTypeName::TryIntern(K::U8), {.Unsigned = 256}, E::UnsignedOutOfRange},
+		FCase{FPropertyTypeName::TryIntern(K::Byte), {.Unsigned = 256}, E::ByteOutOfRange},
+		FCase{FPropertyTypeName::TryIntern(K::Enum, "Example::Key", uint64(K::I8)), {.Signed = -129}, E::EnumOutOfRange},
+		FCase{FPropertyTypeName::TryIntern(K::Enum, "Example::Key", uint64(K::U8)), {.Unsigned = 256}, E::EnumOutOfRange},
+		FCase{FPropertyTypeName::TryIntern(K::Intrinsic, {}, 5), {}, E::TransformComponentCount},
+		FCase{FPropertyTypeName::TryIntern(K::Intrinsic, {}, 2), {}, E::IntrinsicLayout},
 	};
 	for (const auto& Case : Cases)
 	{
@@ -468,14 +552,14 @@ TEST(FPackageLinkerContractTests, CanonicalErrorsClassifyScalarAndLayoutFailures
 		const auto Result = Package::BuildCanonicalMapKeyToken(Case.Type, Case.Value, Output);
 		ASSERT_FALSE(Result);
 		EXPECT_EQ(Result.error().Code, Case.Code);
-		EXPECT_EQ(Result.error().Kind, Case.Type.Kind);
-		EXPECT_EQ(Result.error().TypeParameter, Case.Type.Parameter);
+		EXPECT_EQ(Result.error().Kind, Case.Type.GetKind());
+		EXPECT_EQ(Result.error().TypeParameter, Case.Type.GetNumericParameter());
 		EXPECT_EQ(Result.error().SignedValue, Case.Value.Signed);
 		EXPECT_EQ(Result.error().UnsignedValue, Case.Value.Unsigned);
 		EXPECT_EQ(Output, Bytes({0xaa}));
 	}
 	Durin::FByteBuffer Output;
-	const auto Success = Package::BuildCanonicalMapKeyToken({.Kind = K::Bool}, {}, Output);
+	const auto Success = Package::BuildCanonicalMapKeyToken(FPropertyTypeName::TryIntern(K::Bool), {}, Output);
 	EXPECT_TRUE(Success.has_value());
 }
 
@@ -502,7 +586,7 @@ TEST(FPackageLinkerContractTests, LiveReflectedAndDetachedValuesShareCanonicalBy
 	ASSERT_TRUE(Durin::BuildCanonicalMapKeyToken(
 		&IntegerProperty, &Integer, 0, Live));
 	ASSERT_TRUE(Package::BuildCanonicalMapKeyToken(
-		{.Kind = Package::EValueKind::I32}, {.Signed = Integer}, Detached));
+		FPropertyTypeName::TryIntern(EValueKind::I32), {.Signed = Integer}, Detached));
 	EXPECT_EQ(Live, Detached);
 
 	std::string Text = "shared";
@@ -513,7 +597,7 @@ TEST(FPackageLinkerContractTests, LiveReflectedAndDetachedValuesShareCanonicalBy
 	ASSERT_TRUE(Durin::BuildCanonicalMapKeyToken(
 		&StringProperty, &Text, 0, Live));
 	ASSERT_TRUE(Package::BuildCanonicalMapKeyToken(
-		{.Kind = Package::EValueKind::String}, {.Text = Text}, Detached));
+		FPropertyTypeName::TryIntern(EValueKind::String), {.Text = Text}, Detached));
 	EXPECT_EQ(Live, Detached);
 }
 

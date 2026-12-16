@@ -12,6 +12,35 @@ namespace Durin::ObjectPackage::Private
 			[](char A, char B) { return static_cast<uint8>(A) < static_cast<uint8>(B); });
 	}
 
+	// The high two bits encode the parameter count.
+	inline constexpr uint8 TypeKindMask = 0x3f;
+	static_assert(static_cast<uint8>(EValueKind::BulkData) < TypeKindMask);
+
+	inline auto HasTypeName(EValueKind Kind) -> bool
+	{
+		return Kind == EValueKind::Struct || Kind == EValueKind::Enum
+			|| Kind == EValueKind::HardReference || Kind == EValueKind::SoftReference;
+	}
+
+	inline auto HasTypeNumber(EValueKind Kind) -> bool
+	{
+		return Kind == EValueKind::Struct || Kind == EValueKind::Enum
+			|| Kind == EValueKind::Intrinsic || Kind == EValueKind::FixedArray;
+	}
+
+	inline auto SortedProperties(std::span<const FPropertyTag> Tags) -> std::vector<const FPropertyTag*>
+	{
+		std::vector<const FPropertyTag*> Result;
+		Result.reserve(Tags.size());
+		for (const auto& Tag : Tags) Result.push_back(&Tag);
+		std::ranges::sort(Result, [](const FPropertyTag* A, const FPropertyTag* B)
+		{
+			if (A->DeclaringType != B->DeclaringType) return BytewiseLess(A->DeclaringType, B->DeclaringType);
+			return BytewiseLess(A->FieldName, B->FieldName);
+		});
+		return Result;
+	}
+
 	inline auto SignedFits(EValueKind Kind, int64 Value) -> bool
 	{
 		switch (Kind)
@@ -62,12 +91,6 @@ namespace Durin::ObjectPackage::Private
 		return true;
 	}
 
-	inline auto ContainsHardReferenceType(const FSerializedType& Type) -> bool
-	{
-		return Type.Kind == EValueKind::HardReference
-			|| std::ranges::any_of(Type.Children, ContainsHardReferenceType);
-	}
-
 	inline auto CanonicalFloat32(uint32 Bits) -> uint32
 	{
 		return (Bits & 0x7f800000u) == 0x7f800000u && (Bits & 0x007fffffu) != 0
@@ -78,20 +101,5 @@ namespace Durin::ObjectPackage::Private
 	{
 		return (Bits & 0x7ff0000000000000ull) == 0x7ff0000000000000ull
 			&& (Bits & 0x000fffffffffffffull) != 0 ? 0x7ff8000000000000ull : Bits;
-	}
-
-	inline auto IsValidTypeShape(EValueKind Kind, std::string_view Name, uint64 Parameter, size_t Children) -> bool
-	{
-		if (Kind > EValueKind::BulkData || Children > DastMaximumTableEntries) return false;
-		switch (Kind)
-		{
-		case EValueKind::Enum: return !Name.empty() && Children == 0 && Parameter >= uint64(EValueKind::I8) && Parameter <= uint64(EValueKind::U64);
-		case EValueKind::Intrinsic: return Children == 0 && Parameter >= 1 && Parameter <= 6;
-		case EValueKind::Struct: return !Name.empty();
-		case EValueKind::FixedArray: return Children == 1 && Parameter <= DastMaximumContainerElements;
-		case EValueKind::Array: return Children == 1;
-		case EValueKind::Map: return Children == 2;
-		default: return Children == 0;
-		}
 	}
 }

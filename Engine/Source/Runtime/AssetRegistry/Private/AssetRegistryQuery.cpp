@@ -27,6 +27,7 @@ namespace Durin
 			Data.AssetClassName = Asset.GetClass()->GetQualifiedName().ToString();
 			Data.PrimaryAssetId = Asset.GetPrimaryAssetId();
 			Data.AssetBundleData = Asset.GetAssetBundleData();
+			Asset.GetAssetRegistryTags(FAssetRegistryTagsContext(Data.TagsAndValues));
 			if (Data.AssetClassName == "Durin::DAssetRedirector")
 			{
 				const auto* Property = static_cast<FObjectProperty*>(Asset.GetClass()->FindPropertyByName("DestinationObject"));

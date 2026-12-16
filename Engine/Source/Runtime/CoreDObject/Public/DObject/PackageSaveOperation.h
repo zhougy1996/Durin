@@ -13,7 +13,7 @@ namespace Durin
 	public:
 		COREDOBJECT_API ~FPackageSaveOperation();
 		COREDOBJECT_API auto Prepare(DPackage* InPackage, FSavePackageContext InContext,
-			ObjectPackage::FPackageRegistryData* Registry = nullptr) -> FSavePackageResult;
+			ObjectPackage::FPackageMetadata* Registry = nullptr) -> FSavePackageResult;
 		COREDOBJECT_API auto Stage() -> void;
 		COREDOBJECT_API auto Complete(FFilePublicationStamp* Stamp = nullptr) -> FSavePackageResult;
 		// The same tracked GameThread task runs the entire completion, including

@@ -11,7 +11,7 @@ namespace Durin::AssetPrivate
 	// UE-style loading landmarks, without changing loading ownership or scheduling.
 	enum class EObjectLoadPhase : uint8
 	{
-		ObjectApplication, LoadPackage, ReadPackage, ReadHeader, InspectBulk,
+		ObjectApplication, LoadPackage, ReadPackage, InspectBulk,
 		DecodePackage, LinkerLoad, ValidateSchema, CreateExports, ResolveImports,
 		Preload, InitDefaults, CreateClassDefaults, MatchDefaultSubobjects,
 		CopyDefaultProperties, SerializeExports, RestoreEditorState,
@@ -27,7 +27,6 @@ namespace Durin::AssetPrivate
 	{
 		FPackagePath Path;
 		uint64 Objects = 0, Properties = 0;
-		uint64 BindingBuilds = 0, BindingReuses = 0;
 		uint64 RestoreFastObjects = 0, RestoreFallbackObjects = 0, RestoreCaptures = 0, RestorePathVisits = 0;
 		std::array<uint64, static_cast<size_t>(EOverrideRestoreFallbackReason::Count)> RestoreFallbackReasons{};
 		std::array<FObjectLoadPhaseTiming, static_cast<size_t>(EObjectLoadPhase::Count)> Phases{};
@@ -57,7 +56,7 @@ namespace Durin::AssetPrivate
 			check(Top == nullptr);
 			if (!bLog || Elapsed < 16'000'000) return;
 			constexpr std::array<std::string_view, static_cast<size_t>(EObjectLoadPhase::Count)> Names{
-				"ObjectApplication", "LoadPackage", "ReadPackage", "ReadHeader", "InspectBulk",
+				"ObjectApplication", "LoadPackage", "ReadPackage", "InspectBulk",
 				"DecodePackage", "LinkerLoad", "ValidateSchema", "CreateExports", "ResolveImports",
 				"Preload", "InitDefaults", "CreateClassDefaults", "MatchDefaultSubobjects",
 				"CopyDefaultProperties", "SerializeExports", "RestoreEditorState",
@@ -71,8 +70,6 @@ namespace Durin::AssetPrivate
 				for (const auto& Phase : Package.Phases) Own += Phase.Inclusive - Phase.Children;
 				DURIN_DEBUG_CATEGORY("AssetLoad", "ObjectLoadPackage root={} package={} own_ms={:.3f} objects={} properties={}",
 					Root.ToString(), Package.Path.ToString(), Milliseconds(Own), Package.Objects, Package.Properties);
-				DURIN_DEBUG_CATEGORY("AssetLoad", "ObjectLoadBindings root={} package={} builds={} reuses={}",
-					Root.ToString(), Package.Path.ToString(), Package.BindingBuilds, Package.BindingReuses);
 				DURIN_DEBUG_CATEGORY("AssetLoad", "ObjectLoadOverrideRestore root={} package={} fast_objects={} fallback_objects={} full_captures={} path_visits={}",
 					Root.ToString(), Package.Path.ToString(), Package.RestoreFastObjects, Package.RestoreFallbackObjects,
 					Package.RestoreCaptures, Package.RestorePathVisits);
@@ -101,13 +98,6 @@ namespace Durin::AssetPrivate
 			auto& Package = Current->Packages[Current->FindPackage(Path)];
 			Package.Objects = Objects;
 			Package.Properties = Properties;
-		}
-		static auto RecordBindingWork(const FPackagePath& Path, uint64 Builds, uint64 Reuses) -> void
-		{
-			if (!Current) return;
-			auto& Package = Current->Packages[Current->FindPackage(Path)];
-			Package.BindingBuilds += Builds;
-			Package.BindingReuses += Reuses;
 		}
 		static auto RecordOverrideRestoration(const FPackagePath& Path, bool bFast, EOverrideRestoreFallbackReason Reason,
 			const FAuthoredOverrideValidationWork& Work) -> void

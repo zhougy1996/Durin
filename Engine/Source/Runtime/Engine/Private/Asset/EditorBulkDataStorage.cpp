@@ -29,9 +29,9 @@ namespace Durin
 			if (Depth > 64) return Reject(EEditorBulkDataStorageError::DepthLimit, Depth, 64);
 			if (Kind == DurinCodeGen::EPropertyGenFlags::BulkData)
 			{
-				if (!ObjectPackage::IsSupportedPackageReaderVersion(SourceFormatVersion))
+				if (SourceFormatVersion != ObjectPackage::DastFormatVersion)
 					return Reject(EEditorBulkDataStorageError::UnsupportedVersion, SourceFormatVersion,
-						ObjectPackage::DastV12FormatVersion);
+						ObjectPackage::DastFormatVersion);
 				FAssetPackageField Field{.Kind = Kind,
 					.Payload = FByteBuffer(Payload.begin(), Payload.end()),
 					.SourceFormatVersion = SourceFormatVersion};

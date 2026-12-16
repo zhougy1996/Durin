@@ -100,6 +100,15 @@ namespace Durin
 	}
 
 
+#if DURIN_WITH_EDITORONLY_DATA
+	auto DStaticMesh::GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void
+	{
+		Super::GetAssetRegistryTags(Context);
+		if (const auto* Import = GetAssetImportData())
+			Import->GetSourceData().AddSourceFileTag(Context);
+	}
+#endif
+
 	DStaticMesh::DStaticMesh(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{}

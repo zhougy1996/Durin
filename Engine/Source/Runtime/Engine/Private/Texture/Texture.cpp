@@ -1,4 +1,5 @@
 #include "Texture/Texture.h"
+#include "DObject/Class.h"
 #include "Asset/Cook.h"
 #include "RHITextureReference.h"
 #include "Tasks/TaskScheduler.h"
@@ -71,6 +72,24 @@ namespace Durin
 			BeginCleanupRenderResource(FDeferredRenderResourceCleanup(std::move(Resource)));
 		}
 	}
+
+#if DURIN_WITH_EDITORONLY_DATA
+	auto DTexture::GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void
+	{
+		Super::GetAssetRegistryTags(Context);
+		if (const auto* Import = GetAssetImportData())
+			Import->GetSourceData().AddSourceFileTag(Context);
+		if (!Source.GetWidth() || !Source.GetHeight() || Source.GetLayers().empty()) return;
+		std::string Dimensions = std::format("{}x{}", Source.GetWidth(), Source.GetHeight());
+		const uint32 Depth = std::max(Source.GetDepth(), Source.GetNumSlices());
+		if (Depth > 1) Dimensions += std::format("x{}", Depth);
+		Context.AddTag("Dimensions", std::move(Dimensions));
+		Context.AddTag("SourceMips", std::to_string(Source.GetLayers().front().NumMips));
+		if (const auto* Formats = FindEnumByQualifiedName("Durin::ETextureSourceFormat"))
+			if (const auto* Format = Formats->FindValueRecordByValue(static_cast<uint64>(Source.GetFormat())))
+				Context.AddTag("SourceFormat", Format->Name.ToString());
+	}
+#endif
 
 	DTexture::DTexture(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)

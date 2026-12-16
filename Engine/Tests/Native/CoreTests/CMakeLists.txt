@@ -71,7 +71,6 @@ durin_add_native_test(CoreUtilityTests
 	SOURCES
 		Private/ArchiveTests.cpp
 		Private/AssertionTests.cpp
-		Private/BinaryEnvelopeTests.cpp
 		Private/CheckedArithmeticTests.cpp
 		Private/ColorTests.cpp
 		Private/CompactBinaryTests.cpp
@@ -245,11 +244,3 @@ else()
 			Private/DynamicDllUnloadFailureQualificationTests.cpp
 	)
 endif()
-
-durin_add_native_test(BinaryEnvelopeQualificationTests
-	KIND qualification
-	DOMAINS core
-	MODULES core
-	SOURCES Private/BinaryEnvelopeQualificationTests.cpp
-	LIBRARIES Core
-)

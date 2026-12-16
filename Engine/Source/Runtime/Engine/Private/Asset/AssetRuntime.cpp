@@ -16,12 +16,9 @@
 #include "AssetRegistry/Scan.h"
 #include "AssetMutationRegistryInternal.h"
 #include "AssetRegistry/Publication.h"
-#include "AssetPackageFingerprintInternal.h"
-#include "AssetMutationReferenceInternal.h"
 #include "Asset/PackageResource.h"
-#include "AssetPackageCodec.h"
+#include "AssetPackageTaggedCodec.h"
 #include "AssetPackageFileRead.h"
-#include "Asset/PackageVersionPolicy.h"
 #include "CookedAssetRegistry.h"
 #include "Asset/Redirector.h"
 #include "AssetPackageArchive.h"
@@ -81,7 +78,6 @@ namespace Durin
 {
 	using AssetPrivate::FAssetReferenceStoreRegistry;
 	using AssetPrivate::GetAssetReferenceStoreRegistry;
-	using AssetPrivate::MakePackageFingerprint;
 
 	namespace
 	{
@@ -96,10 +92,6 @@ namespace Durin
 		}
 
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError>;
-		auto InspectAssetPackageBytes(
-			std::string_view PhysicalPath,
-			FByteView Bytes,
-			FAssetPackageInspection& OutInspection) -> std::expected<void, Durin::UnifiedError::FError>;
 
 		auto ProjectionPendingError(const FPackagePath& Path) -> std::expected<void, Durin::UnifiedError::FError>
 		{
@@ -630,7 +622,7 @@ namespace Durin
 			return {};
 		}
 		FAssetLoadReport LocalReport{.PackagePath = Path};
-		FAssetLoadReport* CodecReport = OutReport ? OutReport : &LocalReport;
+		FAssetLoadReport* LoadReport = OutReport ? OutReport : &LocalReport;
 		FByteBuffer FileBytes;
 		FByteView Bytes;
 		auto& Record = *PendingLoads.at(Path);
@@ -659,14 +651,15 @@ namespace Durin
 			if (!BulkSize) return std::unexpected(std::move(BulkSize.error()));
 			PhysicalBulkBytes = *BulkSize;
 		}
+		const auto MainDigest = FXxHash128::HashBuffer(Bytes);
 		if (RuntimeConfiguration.IsCooked())
 		{
-			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(Path, FXxHash128::HashBuffer(Bytes)); !Valid) return Valid;
+			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(Path, MainDigest); !Valid) return Valid;
 		}
 		if (Record.bRestoring)
 		{
 			const auto Expected = Record.Package->GetDiskImageDigest();
-			if (FXxHash128::HashBuffer(Bytes) != Expected)
+			if (MainDigest != Expected)
 				return Error(Durin::AssetLoadErrors::StaleData, "Package image changed. Reload the full package.");
 			if (AsyncInputs)
 			{
@@ -676,58 +669,33 @@ namespace Durin
 			}
 		}
 		++GActivePackageFileReadCount;
-		const AssetPrivate::FAssetPackageReadContext HeaderContext{
+		AssetPrivate::FAssetPackageReadContext ReadContext{
 			.PackageBytes = Bytes, .PackagePath = Path,
-			.PhysicalPackageBytes = Bytes.size(),
 			.PhysicalBulkBytes = PhysicalBulkBytes,
 			.bResourceBackedBulk = true,
-			.bCooked = RuntimeConfiguration.IsCooked()};
-		const AssetPrivate::FAssetPackageCodec* Codec = nullptr;
-		if (auto Result = AssetPrivate::ResolveAssetPackageReader(
-				Bytes, Codec); !Result)
-			return Result;
+			.bCooked = RuntimeConfiguration.IsCooked(),
+			.MainDigest = MainDigest};
 		{
-			FAssetPackageHeader Header;
-			auto Result = [&] {
-				AssetPrivate::FScopedObjectLoadPhase Phase(Path, AssetPrivate::EObjectLoadPhase::ReadHeader);
-				return Codec->ReadHeader(HeaderContext, Header);
-			}();
-			if (!Result && Record.bRestoring)
-				return Error(Durin::AssetLoadErrors::StaleData, "Package closure changed. Reload the full package.");
-			if (!Result) return Result;
-			AssetPrivate::FAssetPackageReadContext ReadContext{
-				.PackageBytes = Bytes, .PackagePath = Path,
-				.PhysicalPackageBytes = Bytes.size(),
-				.PhysicalBulkBytes = PhysicalBulkBytes,
-				.bResourceBackedBulk = true,
-				.bCooked = RuntimeConfiguration.IsCooked()};
-			const AssetPrivate::FMutationPackageMetadata HeaderMetadata{
-				.FormatVersion = Header.FormatVersion,
-				.TopLevelAssets = Header.TopLevelAssets,
-				.Dependencies = Header.Dependencies};
-			Result = AssetPrivate::ValidateMutationPackageMetadata(
-				HeaderMetadata, Header.ObjectCount, &Path);
-			if (!Result) return Result;
-
 			ReadContext.ExistingPackage = Record.bRestoring ? Record.Package.Get() : nullptr;
 			ReadContext.ExistingObjects = Record.bRestoring ? &Record.ExistingObjects : nullptr;
-			if (Header.BulkSegmentExtent != 0)
+			if (PhysicalBulkBytes != 0)
 			{
-				ReadContext.BindBulkResource = [&](std::span<const FPackageBulkDataEntry> Entries,
+				ReadContext.BindBulkResource = [&](const FPackageBulkSegmentSummary& Summary,
+					std::span<const FPackageBulkDataEntry> Entries,
 					FPackageResourceHandle& OutResource) -> std::expected<void, Durin::UnifiedError::FError> {
 					if (Record.bRestoring)
 					{
 						auto BulkPath = std::filesystem::path(PhysicalPath).replace_extension(".dbulk");
 						auto BulkBytes = FFileHelper::LoadFileToArray(BulkPath);
 						if (!BulkBytes) return Error(Durin::AssetLoadErrors::StaleData, "Bulk companion is unavailable. Reload the full package.");
-						auto Resource = CreateOwnedPackageResource({Header.BulkSegmentExtent, Header.BulkSegmentDigest}, Entries, *BulkBytes);
+						auto Resource = CreateOwnedPackageResource(Summary, Entries, *BulkBytes);
 						if (!Resource) return Error(Durin::AssetLoadErrors::StaleData, "Bulk companion changed. Reload the full package.");
 						OutResource = std::move(*Resource);
 						return {};
 					}
 					auto Registration = GetPackageResourceManager().RegisterLoosePackage(
 						Path.ToString(), std::filesystem::path(PhysicalPath),
-						{Header.BulkSegmentExtent, Header.BulkSegmentDigest}, Entries);
+						Summary, Entries);
 					if (!Registration)
 					{
 						return std::unexpected(Durin::UnifiedError::FError{Registration.error().Code == EPackageResourceRegistrationError::ShuttingDown ? AssetLoadErrors::ShuttingDown : PackageReadErrors::CorruptFile, FormatPackageResourceRegistrationError(Registration.error())});
@@ -751,8 +719,8 @@ namespace Durin
 				Record.Phase = ELoadPhase::ValuesRestored;
 			};
 			DPackage* Package = nullptr;
-			Result = Codec->Load(
-				ReadContext, Package, CodecReport,
+			auto Result = AssetPrivate::TaggedPackage::Load(
+				ReadContext, Package, LoadReport,
 				[&](DPackage* LoadedPackage) -> std::expected<void, Durin::UnifiedError::FError> {
 					if (!LoadedPackage || FindPackage(Path.GetView()) != LoadedPackage || (Record.Package && Record.Package.Get() != LoadedPackage))
 						return Error(Durin::AssetLoadErrors::AlreadyExists, "The package skeleton is already resident.");
@@ -761,7 +729,7 @@ namespace Durin
 					return {};
 				},
 				{});
-			CodecReport->PackageFileReadCount = GActivePackageFileReadCount;
+			LoadReport->PackageFileReadCount = GActivePackageFileReadCount;
 			if (!Result) return Result;
 			OutPackage = Package;
 			return {};

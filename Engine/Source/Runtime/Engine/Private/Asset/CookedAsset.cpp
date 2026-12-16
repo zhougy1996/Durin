@@ -12,6 +12,7 @@
 #include "AssetRegistry/PackageHeader.h"
 #include "AssetRegistry/Publication.h"
 #include "Asset/PackageSerialization.h"
+#include "DObject/PackageLinker.h"
 
 #include "AssetRegistryOperationsInternal.h"
 #include "BulkContainerInfrastructure.h"
@@ -746,15 +747,24 @@ namespace Durin
 			return {.Error = {.Code = ECookPlanError::Target, .TargetPlatform = TargetPlatform, .TargetProfile = TargetProfile}};
 		for (FCookSavePlan& Plan : Plans)
 		{
-			if (!Plan.bOpaqueRawSegment)
+			FPackagePath PackagePath;
+			if (!FPackagePath::TryCreate(Plan.VirtualPath, PackagePath)
+				&& !FPackagePath::TryCreateProjectContent(Plan.VirtualPath, PackagePath))
+				return {.Error = {.Code = ECookPlanError::SourceIdentity, .VirtualPath = Plan.VirtualPath}};
+			if (Plan.bOpaqueRawSegment)
+			{
+				// The opaque companion is independent of the DAST bulk binding. Its main
+				// image must already be cooked, since this path cannot rewrite it.
+				ObjectPackage::FPackageMetadata Metadata;
+				if (!ObjectPackage::ReadPackageRegistry(Plan.PackageBytes, Plan.PackageBytes.size(), 0, PackagePath, Metadata)
+					|| std::ranges::any_of(Metadata.TopLevelAssets, [](const auto& Asset) { return !Asset.TagsAndValues.empty(); }))
+					return {.Error = {.Code = ECookPlanError::Canonicalization, .VirtualPath = Plan.VirtualPath,
+						.CanonicalizationDiagnostic = "Opaque Cook input requires a current package without editor tags."}};
+			}
+			else
 			{
 				FByteBuffer CanonicalBytes;
 				FByteBuffer CanonicalBulkBytes;
-				FPackagePath PackagePath;
-				if (!FPackagePath::TryCreate(Plan.VirtualPath, PackagePath)
-					&& !FPackagePath::TryCreateProjectContent(
-						Plan.VirtualPath, PackagePath))
-					return {.Error = {.Code = ECookPlanError::SourceIdentity, .VirtualPath = Plan.VirtualPath}};
 				const auto CanonicalResult = AssetPrivate::CanonicalizeCookOutput(
 					Plan.PackageBytes, Plan.BulkBytes,
 					Plan.SourcePackagePath.IsValid()

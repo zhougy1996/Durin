@@ -3,7 +3,7 @@
 Summary: Runtime object ownership, editor Standalone flags and checked package unloading.
 Modules: CoreDObject, Engine, Launch, AssetTools, AssetForgeBuiltins
 
-Last reviewed: 2026-11-16
+Last reviewed: 2026-12-16
 
 ## Runtime ownership
 
@@ -29,7 +29,7 @@ object across collection must own it, including while editing unsaved data.
 Editor factory defaults include Standalone. Each DAST export records its object's
 Public, Standalone, Transactional, ClassDefaultObject and DefaultSubobject flags.
 The loader applies those flags to the corresponding export during construction.
-DAST v12 uses export table version 2. Partial loads
+Partial loads
 preserve the flags of surviving live objects. Editor GC supplies Standalone as
 a keep flag. Game GC uses NoFlags. Private prepared graphs are pinned by their
 owning operation.

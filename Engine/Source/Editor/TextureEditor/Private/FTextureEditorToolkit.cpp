@@ -685,9 +685,10 @@ namespace Durin::TextureEditor
 		{
 			if (SourceReferenceIndex.IsCurrent())
 			{
-				const std::span<const FSourceReference> References =
-					SourceReferenceIndex.FindReferences(SourceHint);
+				const auto References = SourceReferenceIndex.FindReferences(SourceHint);
 				DrawInfoRow("Shared References", std::format("{} asset(s)", References.size()));
+				if (!SourceReferenceIndex.GetWarning().empty())
+					DrawInfoRow("Source Index", SourceReferenceIndex.GetWarning());
 			}
 			else
 			{

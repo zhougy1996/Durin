@@ -20,7 +20,6 @@ namespace Durin
 	{
 		None,
 		RawOutsideField,
-		BulkVersion,
 		BulkMetadata,
 		BulkAlignment,
 		BulkLimit,
@@ -33,8 +32,6 @@ namespace Durin
 		FieldOutsideObject,
 		ValueOutsideField,
 		WeakObject,
-		FieldEventKind,
-		TypeDepth,
 		ValueManifest,
 		ObjectTopology,
 		DeltaGraph,
@@ -42,7 +39,6 @@ namespace Durin
 		OuterTopology,
 		AssetIdentity,
 		MissingDeltaField,
-		MissingSchemaField,
 		PackageType,
 		MissingAssets,
 		CookTarget,
@@ -54,10 +50,10 @@ namespace Durin
 		CookGraph,
 		BulkIdentity,
 		EmissionMutation,
-		FieldTypeChanged,
 		MissingAsset,
 		MissingDeltaObject,
 		MissingChildType,
+		InvalidFieldType,
 		ReplacementValue,
 		ArchiveFailure,
 		DefaultDelta,
@@ -93,5 +89,5 @@ namespace Durin
 	// GameThread capture. Does not validate catalog dependencies or publish assets.
 	COREDOBJECT_API auto CapturePackageLinker(DPackage* Package, EDefaultDeltaMode DeltaMode,
 		const FPackageCaptureOptions& Options, ObjectPackage::FLinkerTables& OutLinker,
-		uint32 FormatVersion = ObjectPackage::DastV12FormatVersion, std::vector<FObjectKey>* OutExports = nullptr) -> std::expected<void, FPackageCaptureError>;
+		std::vector<FObjectKey>* OutExports = nullptr) -> std::expected<void, FPackageCaptureError>;
 }

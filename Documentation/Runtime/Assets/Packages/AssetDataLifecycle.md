@@ -31,8 +31,9 @@ shader reflection remain available independently of source art.
 Importers normalize detached `FAssetImportDataState::SourceData` and call the
 state's `Validate` before publication. Common source, source-list and base-state
 validation return expected void with `FAssetImportDataError`, owning source index,
-role, hint, hash, bounds and schema context. `InspectAssetImportInfo` returns an
-expected owned `FAssetImportInfo` only after validation. Object and family-specific validation
+role, hint, hash, bounds and schema context. The saved `AssetImportData` tag exposes role-to-hint
+lookup without decoding the import subobject. Reimport and validation use
+the full source records on the asset. Object and family-specific validation
 return the same contract. StaticMesh and VolumeTexture validate the base schema
 first, then format axis, source-role or atlas details into the owned diagnostic
 text; no polymorphic cause object is retained. Axis validation returns
@@ -196,7 +197,7 @@ do not change scheduling or readiness ownership.
 | --- | --- | --- | --- | --- |
 | Physical source input | User-selected physical file closure | Source-specific | Explicit Import, Reimport, or Reimport From File only | Yes, after a successful authored save if reimport is not needed |
 | Object package | Mounted content directory | `.dasset` | Asset identity, editable object state, and inline canonical imported data | No |
-| Authored bulk segment | Beside its object package | `.dbulk` | External canonical imported fields selected by DAST Bulk Directory metadata | No |
+| Authored bulk segment | Beside its object package | `.dbulk` | External canonical imported fields selected by DAST BulkData descriptors | No |
 | Derived data | `DerivedDataCache/` | `.bin` | Nothing; it accelerates editor and cook work | Yes |
 | Cooked package | `Cooked/<Platform>/...` | `.dasset` | Runtime object metadata for that cook | No |
 | Cooked bulk data | Beside its cooked package initially | `.dbulk` | Runtime payload bytes for that cook | No |

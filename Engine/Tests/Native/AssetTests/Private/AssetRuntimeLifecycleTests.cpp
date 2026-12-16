@@ -124,10 +124,10 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	// Encode an empty static asset without registering any reflected type first.
 	// With no fields its complete Authored and Cooked representations are identical.
 	ObjectPackage::FLinkerTables Linker;
-	Linker.Summary.PackagePath = DefaultAssetPath.GetPackagePath();
+	Linker.Metadata.PackagePath = DefaultAssetPath.GetPackagePath();
 	ObjectPackage::FPackageIndex Export;
 	ASSERT_TRUE(ObjectPackage::FPackageIndex::TryExport(0, Export));
-	Linker.Summary.TopLevelAssets.push_back({Export, DefaultAssetPath.GetAssetPath(), "Durin::DObject"});
+	Linker.Metadata.TopLevelAssets.push_back({Export, DefaultAssetPath.GetAssetPath(), "Durin::DObject"});
 	Linker.Exports.push_back({.ObjectName = "Default", .ClassName = "Durin::DObject"});
 	FByteBuffer Bytes, Bulk;
 	const auto Encoded = ObjectPackage::WritePackage(Linker, Bytes, Bulk);

@@ -287,6 +287,7 @@ namespace Durin
 		ENGINE_API auto PostInitProperties() -> void override;
 		virtual auto IsDynamicInstance() const -> bool { return false; }
 #if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void override;
 		virtual auto GetEditorOnlyData() -> DMaterialInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
 		virtual auto GetEditorOnlyData() const -> const DMaterialInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
 		auto GetAssetImportData() const -> DAssetImportData* { return AssetImportData.Get(); }

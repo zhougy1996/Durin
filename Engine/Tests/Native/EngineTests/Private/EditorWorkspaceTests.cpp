@@ -413,9 +413,9 @@ TEST(FAssetPickerTests, OpeningMaterialCandidatesCompletesPopupLayout)
 	Publication.Assets.emplace(PackagePath, FPackageData{
 		.PackagePath = PackagePath,
 		.TopLevelAssets = {{.AssetPath = AssetPath, .AssetClassName = "Durin::DMaterial"}},
-		.FormatVersion = ObjectPackage::DastV12FormatVersion, .ObjectCount = 1});
+		.FormatVersion = ObjectPackage::DastFormatVersion, .ObjectCount = 1});
 	Publication.ReferenceFingerprints.emplace(PackagePath,
-		FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastV12FormatVersion});
+		FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastFormatVersion});
 	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
 	auto& ThumbnailManager = GetDefaultThumbnailManager();
 	auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(ThumbnailManager,
@@ -529,7 +529,7 @@ TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAsset
 	// A resident package shadows all on-disk exports. Unloading reveals them again.
 	auto Original = CaptureAssetRegistryPublication();
 	auto Publication = Original;
-	FPackageData DiskPackage{.PackagePath = Path, .FormatVersion = ObjectPackage::DastV12FormatVersion, .ObjectCount = 2};
+	FPackageData DiskPackage{.PackagePath = Path, .FormatVersion = ObjectPackage::DastFormatVersion, .ObjectCount = 2};
 	for (const char* Name : {"DiskNeedleOne", "DiskNeedleTwo"})
 	{
 		FTopLevelAssetPath AssetPath;
@@ -537,7 +537,7 @@ TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAsset
 		DiskPackage.TopLevelAssets.push_back({.AssetPath = AssetPath, .AssetClassName = "Durin::DMaterial"});
 	}
 	Publication.Assets.emplace(Path, std::move(DiskPackage));
-	Publication.ReferenceFingerprints.emplace(Path, FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastV12FormatVersion});
+	Publication.ReferenceFingerprints.emplace(Path, FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastFormatVersion});
 	ImGui::NewFrame();
 	DrawResults(false);
 	ImGui::NewFrame();

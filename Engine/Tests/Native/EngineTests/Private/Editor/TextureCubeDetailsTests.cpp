@@ -5,7 +5,8 @@
 #include "Editor/EditorEngineTestSupport.h"
 #include "DObject/StrongObjectPtr.h"
 
-#include "Asset/PackageSerialization.h"
+#include "AssetRegistry/Publication.h"
+#include "Source/SourceReferenceIndex.h"
 #include "Asset/Load.h"
 #include "Asset/Mutation.h"
 #include "EngineTestSupport.h"
@@ -22,7 +23,7 @@
 
 namespace Durin::TextureEditor
 {
-	TEST(FTextureCubeDetailsTests, InspectsTextureCubeDetailsWithoutLoadingPackage)
+	TEST(FTextureCubeDetailsTests, ReadsTextureCubeDetailsFromRegistryWithoutPackage)
 	{
 		InitializeDObjectSystem();
 		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
@@ -66,17 +67,21 @@ namespace Durin::TextureEditor
 		ASSERT_TRUE(UnloadPackage(CubePath));
 		ASSERT_EQ(FindResidentPackage(CubePath), nullptr);
 
-		TextureEditor::FTextureCubeDetailsCache Cache;
-		const TextureEditor::FTextureCubeDetailsSnapshot& Details =
-			Cache.Get(PackagePath.generic_string(),
-				GetAssetCatalogRevision());
-		EXPECT_TRUE(Details.bAvailable);
-		EXPECT_EQ(Details.SourceLayout, "Six Faces");
-		EXPECT_EQ(Details.Source, "6 of 6 face sources");
-		EXPECT_NE(Details.SourceSize, "-");
-		EXPECT_EQ(Details.Dimensions, "-");
-		EXPECT_FALSE(Details.BuildDiagnostic.empty());
-		EXPECT_EQ(FindResidentPackage(CubePath), nullptr);
+		const auto Saved = FindPackageExact(CubePath);
+		ASSERT_TRUE(Saved);
+		auto Package = *Saved;
+		ASSERT_EQ(Package.TopLevelAssets.size(), 1u);
+		auto Other = Package.TopLevelAssets.front();
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(CubePath, "Other", Other.AssetPath));
+		Other.TagsAndValues["SourceLayout"] = "EquirectangularPanorama";
+		Other.TagsAndValues["AssetImportData"] = R"({"panorama":"Sky.hdr"})";
+		Other.TagsAndValues["PanoramaFaceDimension"] = "0";
+		Other.TagsAndValues["PanoramaExposureEV"] = "1.5";
+		Package.TopLevelAssets.insert(Package.TopLevelAssets.begin(), Other);
+		AssetsSaved({Package});
+
+		// Registry-only details must still work while the file is absent.
+		ASSERT_TRUE(std::filesystem::remove(PackagePath));
 		std::string PresentationError;
 		auto Presentation = ContentBrowser::RegisterAssetTypeExtras({
 			.AssetClassName = DTextureCube::StaticClass()->GetQualifiedName().ToString(),
@@ -92,73 +97,38 @@ namespace Durin::TextureEditor
 				Context.Selection.push_back(std::move(Item));
 				return true;
 			});
-		ASSERT_EQ(1u, Context.Selection.size());
+		ASSERT_EQ(2u, Context.Selection.size());
+		if (Context.Selection.front().GetItemName() == "Other")
+			std::swap(Context.Selection.front(), Context.Selection.back());
+		auto Panorama = std::move(Context.Selection.back());
+		Context.Selection.pop_back();
 		const auto Rows = ContentBrowser::CaptureSelectionDetails(Context);
 		const auto Source = std::ranges::find(Rows, "Source", &ContentBrowser::FDetailRow::Label);
 		ASSERT_NE(Source, Rows.end());
 		EXPECT_EQ(Source->Value, "6 of 6 face sources");
 		EXPECT_EQ(FindResidentPackage(CubePath), nullptr);
-		Cache.Get(PackagePath.generic_string(),
-			GetAssetCatalogRevision());
-		EXPECT_EQ(FindResidentPackage(CubePath), nullptr);
-	}
-
-	TEST(FTextureCubeDetailsTests, InvalidatesTextureCubeDetailsCache)
-	{
-		const std::filesystem::path Root =
-			Testing::GetTestWorkDirectory() / "ContentBrowserTextureCubeCache";
-		std::error_code Error;
-		Testing::RemoveTestWorkDirectory(Root, Error);
-		std::filesystem::create_directories(Root);
-		const std::filesystem::path PackagePath = Root / "Sky.dasset";
+		for (const auto* Label : {"Source Size", "Dimensions", "Source Format", "Source Mips", "Output"})
 		{
-			std::ofstream File(PackagePath);
-			File << "a";
+			const auto Row = std::ranges::find(Rows, Label, &ContentBrowser::FDetailRow::Label);
+			ASSERT_NE(Row, Rows.end()) << Label;
+			EXPECT_FALSE(Row->Value.empty());
 		}
-		size_t BuildCount = 0;
-		TextureEditor::FTextureCubeDetailsCache Cache(
-			[&](std::string_view) {
-				TextureEditor::FTextureCubeDetailsSnapshot Snapshot;
-				Snapshot.BuildDiagnostic = std::format("build {}", ++BuildCount);
-				return Snapshot;
-			});
-		EXPECT_EQ(Cache.Get(PackagePath.generic_string(), 10).BuildDiagnostic, "build 1");
-		EXPECT_EQ(Cache.Get(PackagePath.generic_string(), 10).BuildDiagnostic, "build 1");
-		EXPECT_EQ(BuildCount, 1);
+		Context.Selection.front() = std::move(Panorama);
+		const auto PanoramaRows = ContentBrowser::CaptureSelectionDetails(Context);
+		for (const auto& [Label, Value] : {std::pair{"Source", "Sky.hdr"}, {"Input Range", "Radiance HDR"},
+			{"Face Override", "Auto"}, {"Exposure", "+1.5 EV"}})
 		{
-			std::ofstream File(PackagePath, std::ios::trunc);
-			File << "larger package";
+			const auto Row = std::ranges::find(PanoramaRows, Label, &ContentBrowser::FDetailRow::Label);
+			ASSERT_NE(Row, PanoramaRows.end()) << Label;
+			EXPECT_EQ(Row->Value, Value);
 		}
-		EXPECT_EQ(Cache.Get(PackagePath.generic_string(), 10).BuildDiagnostic, "build 2");
-		EXPECT_EQ(Cache.Get(PackagePath.generic_string(), 11).BuildDiagnostic, "build 3");
-		Cache.Invalidate();
-		EXPECT_EQ(Cache.Get(PackagePath.generic_string(), 11).BuildDiagnostic, "build 4");
+		Package.TopLevelAssets.back().TagsAndValues["AssetImportData"] = R"({"left":"Sky.hdr","right":"Sky.hdr"})";
+		AssetsSaved({Package});
+		FSourceReferenceIndex Index;
+		Index.Refresh();
+		const auto References = Index.FindReferences("Sky.hdr");
+		ASSERT_EQ(References.size(), 2u);
+		EXPECT_EQ(References.front(), Other.AssetPath);
+		EXPECT_EQ(References.back(), Saved->TopLevelAssets.front().AssetPath);
 	}
-
-	TEST(FTextureCubeDetailsTests, ReportsUnavailableAndCorruptTextureCubeMetadata)
-	{
-		const std::filesystem::path Root =
-			Testing::GetTestWorkDirectory() / "ContentBrowserTextureCubeInvalid";
-		std::error_code Error;
-		Testing::RemoveTestWorkDirectory(Root, Error);
-		std::filesystem::create_directories(Root);
-		const std::filesystem::path Missing = Root / "Missing.dasset";
-		const TextureEditor::FTextureCubeDetailsSnapshot Unavailable =
-			TextureEditor::BuildTextureCubeDetailsSnapshot(
-				Missing.generic_string());
-		EXPECT_FALSE(Unavailable.bAvailable);
-		EXPECT_FALSE(Unavailable.BuildDiagnostic.empty());
-
-		const std::filesystem::path Corrupt = Root / "Corrupt.dasset";
-		{
-			std::ofstream File(Corrupt, std::ios::binary);
-			File << "not a package";
-		}
-		const TextureEditor::FTextureCubeDetailsSnapshot Invalid =
-			TextureEditor::BuildTextureCubeDetailsSnapshot(
-				Corrupt.generic_string());
-		EXPECT_FALSE(Invalid.bAvailable);
-		EXPECT_FALSE(Invalid.BuildDiagnostic.empty());
-	}
-
 }

@@ -1,0 +1,154 @@
+# Asset Registry Tags and Package Inspection Plan
+
+Summary: Publish per-asset tags through DAST V16 and replace inspection payloads with Registry queries and direct Property Tag traversal.
+
+Last reviewed: 2026-12-16
+
+Status: Active
+Completed:
+
+## Current Status
+
+Stages 13C-1 and 13C-2 established collection and V16 persistence on
+1787b7e9d. Stage 13C-3 adds providers and Registry consumers on dffb0aeb9.
+Stage 13C-4 migrates the workspace on cc58a178d. The single V16 reader
+now handles authored and cooked packages. Next, traverse Property Tags for
+references in Stage 13A.
+
+The baseline under Build/Stage13C4/Original contains all 39 packages and
+eight bulk companions. Explicit canonical resave scopes covered Engine
+(12), Sandbox (14), Water (7) and RoadWeaver (3). The three cooked texture
+fixtures were converted in place by replacing the management version marker
+with the empty tag count and updating the version and header digest.
+Independent checks compared identities, primary IDs, bundles, dependencies,
+names, imports, exports, values, thumbnail data and bulk bytes against the
+baseline. All matched. Fifteen assets have tags, including eleven textures
+and eleven assets with import roles. The three Engine primitive meshes
+retain empty hints, which do not contribute source references.
+
+Stage 13C-4 passed the Windows MSVC Debug editor all build, both Game
+receipts and 938 tests across PackageWriterContractTests,
+PackageRegistryContractTests, AssetCookTests, AssetPackageTests,
+AssetMetadataQueryTests, PrimaryAssetTests, CookFunctionalTests,
+TextureTests, PackagePersistenceTests, EditorAssetWorkflowTests,
+StaticMeshTests, MaterialPackageTests and TextureImportWorkflowTests.
+The V16-only audits accepted Sandbox (33) and RoadWeaver (15) with no
+resaves recommended. Clean and incremental Cooks passed with 10/10 and
+31/32 hits. Manifest digests and Registry headers verified independently.
+All 42 cooked packages and bulk companions matched 13C-3 byte for byte.
+
+Stage 13C-3 validation on Windows MSVC Debug passed the editor all build,
+both Game receipts and 720 tests across AssetImportDataTests,
+EditorAssetWorkflowTests, TextureTests, AssetPackageTests, StaticMeshTests,
+MaterialPackageTests and TextureImportWorkflowTests. Coverage includes 8192
+source roles, shared hints and two exports in one package with the file
+removed. The shipped source round trip compares stored source bytes apart
+from Registry growth and verifies decoded content and identity. Audits
+accepted all 48 packages. Clean and incremental Cooks passed with 10/10
+and 31/32 hits. Manifest digests and Registry headers verified independently.
+All 42 cooked packages and their bulk companions matched 13C-2 byte for byte.
+
+Validation for 13C-1 and 13C-2 on Windows MSVC Debug included the editor all build and
+703 passing tests across PackageWriterContractTests, PackageRegistryContractTests,
+AssetCookTests, AssetPackageTests, AssetMetadataQueryTests, PrimaryAssetTests,
+CookFunctionalTests, TextureTests, PackagePersistenceTests and
+EditorAssetWorkflowTests. Compatibility audits accepted all 33 Sandbox and
+15 RoadWeaver packages. Both Game receipts and clean and incremental Cooks
+passed. Incremental hits matched Stage 12F at 10/10 and 31/32 respectively.
+The RoadWeaver partition-world package /Game/Levels/L_RoadWalk was captured
+again. Independent checks verified manifest digests, Registry headers and
+all 42 V16 packages against Stage 12F. Only the version, header digest and
+replacement of the management marker with the empty tag count differed.
+Bulk companions matched byte for byte.
+
+## Goal
+
+Follow UE 5.8's per-object GetAssetRegistryTags and ordinary save semantics.
+Keep one collection per captured asset and publish the same values through
+the [package](../Runtime/Assets/Packages/AssetPackages.md) Registry and
+saved metadata. Keep PrimaryAssetId and bundles typed. Do not introduce a
+provider registry, a tag schema, a global cache or another property encoding.
+
+## UE 5.8 Reference
+
+CoreUObject's Private/UObject/SavePackage/SavePackageUtilities.cpp calls
+GetAssetRegistryTags for each asset, sorts the keys, writes string pairs
+and fills the saved FAssetData from that collection. Durin collects during
+capture so asynchronous encoding needs no live object access. It filters
+empty values before both outputs and sorts full UTF-8 keys for DAST.
+
+Keep the context limited to AddTag. Defer UE's display metadata, caller
+flags, shared tag storage and selective cooked tags until a consumer needs
+them. Omit generic tags from Cook output and keep typed management data.
+
+UE 5.8 CoreUObject's Obj.cpp defines SourceFileTagName as AssetImportData.
+Like UTexture and UStaticMesh, the asset supplies this tag from its import
+data. Durin stores only canonical roles and hints in compact JSON, leaving
+hashes, labels and sizes on the import object. SourceFormat and SourceMips
+describe authored data without synchronizing platform builds. The cube
+details provider reads settings and source dimensions from the selected
+asset. It no longer inspects cooked storage or caches file fingerprints.
+
+## Implementation Stages
+
+### Stage 13C-1: Collect per-asset Registry tags
+
+- [x] Add a minimal AddTag context on DObject and FName-to-string
+  TagsAndValues on top-level metadata and FAssetData. Ignore None, replace
+  duplicate keys, and remove empty values. Test replacement and removal.
+- [x] Collect a fresh map on the object thread for live queries, rename events
+  and ordinary capture. Keep worker encoding independent of live objects.
+  Do not collect generic tags during Cook.
+
+### Stage 13C-2: Persist tags in DAST V16 and filter Cook output
+
+- [x] Keep the 108-byte summary. Write sorted full key strings and values in
+  each Registry entry. Share bounded serialization with the disposable
+  Registry cache. Drop the redundant management version from V16. Temporarily
+  accept V15's management marker and empty tag map until 13C-4 so tracked
+  assets remain usable. All new saves write V16.
+- [x] Verify deterministic bytes, malformed inputs, multi-asset isolation,
+  bounded reads, saved metadata and cache round trips. Strip generic tags
+  from Cook including byte inputs. Cover opaque and reused output paths.
+- [x] Follow the [build](../Agents/BuildAndRun.md) and
+  [test](../Agents/Testing.md) workflows. Build editor all and both Game
+  receipts for the DObject vtable and shared data layout changes. Exercise
+  save, Registry, metadata, Cook and both projects before handoff.
+
+### Stage 13C-3: Supply and consume editor tags
+
+- [x] After 13C-2, expose texture dimensions, format, layout and useful
+  details from existing state. Collect AssetImportData for imported assets.
+  Bound multi-source data without silently truncating the source index.
+- [x] Move SourceReferenceIndex and TextureCubeDetails to per-asset Registry
+  queries. Preserve multi-export identity, disk versus live semantics and
+  lossless source lookup. Remove inspection-only budgets once unused.
+  Keep physical storage queries separate.
+
+### Stage 13C-4: Migrate the corpus and retire V15
+
+- [x] After providers land, preserve a baseline, load and resave authored
+  assets with tags, regenerate cooked fixtures, and verify identities,
+  references, import information, thumbnails, values and bulk bytes.
+- [x] Remove the temporary V15 reader and migration-only code. Verify scans,
+  cache hits, saves and clean and incremental Cooks for both projects.
+
+### Stage 13A: Traverse Property Tags for references
+
+- [ ] After 13C, use the existing Linker tables directly for precise
+  references and Cook. Preserve import and export semantics, redirectors,
+  editor-only propagation, schema compatibility and canonical map tokens.
+  Test nested routes and removed fields without hand-built field bytes.
+
+### Stage 13B: Migrate remaining inspection consumers
+
+- [ ] Reuse 13A traversal for deletion and offline tools. Read bulk placement
+  and content identity from validated values. Verify inline, external and
+  resource-backed reads. Avoid retaining complete property trees across Cook.
+
+### Stage 13D: Remove the inspection payload format
+
+- [ ] Delete obsolete field and object projections, payload codecs and their
+  synthetic tests once all consumers are migrated. Retain only required
+  inspection APIs. Validate affected editor and game consumers, audit both
+  projects and document the resulting contracts.

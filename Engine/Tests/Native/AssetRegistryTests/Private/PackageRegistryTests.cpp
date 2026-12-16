@@ -5,7 +5,6 @@
 #include "DObject/PackageFormat.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "Serialization/BinaryEnvelope.h"
 #include "Serialization/BinaryFormat.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
@@ -25,29 +24,29 @@ namespace
 		-> Package::FLinkerTables
 	{
 		Package::FLinkerTables Linker;
-		EXPECT_TRUE(Durin::FPackagePath::TryCreate(PackageName, Linker.Summary.PackagePath));
-		Linker.Summary.SearchableNames = {"Tag.Z", "Tag.A"};
+		EXPECT_TRUE(Durin::FPackagePath::TryCreate(PackageName, Linker.Metadata.PackagePath));
+		Linker.Metadata.SearchableNames = {"Tag.Z", "Tag.A"};
 		Package::FPackageIndex MainExport;
 		Package::FPackageIndex::TryExport(0, MainExport);
 		Linker.Exports = {{.ObjectName = "RegistryFixture", .ClassName = "Example::RegistryAsset"}};
 		Durin::FTopLevelAssetPath AssetPath;
 		EXPECT_TRUE(Durin::FTopLevelAssetPath::TryCreate(
-			Linker.Summary.PackagePath, "RegistryFixture", AssetPath));
-		Linker.Summary.TopLevelAssets.push_back({
+			Linker.Metadata.PackagePath, "RegistryFixture", AssetPath));
+		Linker.Metadata.TopLevelAssets.push_back({
 			.Export = MainExport,
 			.AssetPath = AssetPath,
-			.ClassName = "Example::RegistryAsset"});
+			.AssetClassName = "Example::RegistryAsset"});
 		for (std::string_view Value : Hard)
 		{
 			Durin::FPackagePath Dependency;
 			EXPECT_TRUE(Durin::FPackagePath::TryCreate(Value, Dependency));
-			Linker.Summary.HardPackageDependencies.push_back(std::move(Dependency));
+			Linker.Metadata.HardPackageDependencies.push_back(std::move(Dependency));
 		}
 		for (std::string_view Value : Soft)
 		{
 			Durin::FPackagePath Dependency;
 			EXPECT_TRUE(Durin::FPackagePath::TryCreate(Value, Dependency));
-			Linker.Summary.SoftPackageDependencies.push_back(std::move(Dependency));
+			Linker.Metadata.SoftPackageDependencies.push_back(std::move(Dependency));
 		}
 		return Linker;
 	}
@@ -68,8 +67,9 @@ TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMe
 	Durin::FByteBuffer Main;
 	Durin::FByteBuffer Bulk;
 	ASSERT_TRUE(Package::WritePackage(MakeRegistryFixture(), Main, Bulk));
-	uint64 HeaderBytes = 0;
-	ASSERT_TRUE(Durin::ReadLittleEndianAt<uint64>(Main, 32, HeaderBytes));
+	Package::FPackageFileSummary Summary;
+	ASSERT_TRUE(Summary.Read(Main, Main.size()));
+	const uint64 HeaderBytes = Summary.ImportOffset;
 	Durin::FPackagePath PackagePath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Game/RegistryFixture", PackagePath));
 	FAssetPackageHeader Header;
@@ -77,7 +77,7 @@ TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMe
 		std::span(Main).first(static_cast<size_t>(HeaderBytes)), Main.size(), Bulk.size(),
 		PackagePath, Header);
 	ASSERT_TRUE(Result) << FormatAssetRegistryError(Result);
-	EXPECT_EQ(Header.FormatVersion, Durin::ObjectPackage::DastV12FormatVersion);
+	EXPECT_EQ(Header.FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	ASSERT_EQ(Header.TopLevelAssets.size(), 1u);
 	EXPECT_EQ(Header.TopLevelAssets.front().AssetPath.ToString(),
 		"/Game/RegistryFixture.RegistryFixture");
@@ -104,8 +104,9 @@ TEST(FPackageRegistryContractTests, ProjectionRequiresIdentityAndExactBulkExtent
 	Durin::FByteBuffer Main;
 	Durin::FByteBuffer Bulk;
 	ASSERT_TRUE(Package::WritePackage(MakeRegistryFixture(), Main, Bulk));
-	uint64 HeaderBytes = 0;
-	ASSERT_TRUE(Durin::ReadLittleEndianAt<uint64>(Main, 32, HeaderBytes));
+	Package::FPackageFileSummary Summary;
+	ASSERT_TRUE(Summary.Read(Main, Main.size()));
+	const uint64 HeaderBytes = Summary.ImportOffset;
 	Durin::FPackagePath Correct;
 	Durin::FPackagePath Wrong;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Game/RegistryFixture", Correct));
@@ -117,11 +118,10 @@ TEST(FPackageRegistryContractTests, ProjectionRequiresIdentityAndExactBulkExtent
 	EXPECT_EQ(BulkFailure.Context.Reason, EAssetRegistryFailure::Reader);
 	ASSERT_TRUE(BulkFailure.Context.ReaderCause);
 	EXPECT_EQ(BulkFailure.Context.ReaderCause->Reason, Package::EPackageReaderReason::RegistryBulk);
-	EXPECT_EQ(BulkFailure.Context.ReaderCause->LogicalPath, "Registry.Bulk");
-	const auto EnvelopeFailure = ReadAssetPackageHeaderBytes({}, 0, 0, Correct, Header);
-	EXPECT_FALSE(EnvelopeFailure);
-	EXPECT_EQ(EnvelopeFailure.Context.Reason, EAssetRegistryFailure::Envelope);
-	EXPECT_EQ(EnvelopeFailure.Context.EnvelopeCause, Durin::EBinaryEnvelopeError::Truncated);
+	EXPECT_EQ(BulkFailure.Context.ReaderCause->LogicalPath, "Summary.Bulk");
+	const auto Truncated = ReadAssetPackageHeaderBytes({}, 0, 0, Correct, Header);
+	ASSERT_TRUE(Truncated.Context.ReaderCause);
+	EXPECT_EQ(Truncated.Context.ReaderCause->Reason, Package::EPackageReaderReason::InputExtent);
 	EXPECT_FALSE(ReadAssetPackageHeaderBytes(
 		std::span(Main).first(static_cast<size_t>(HeaderBytes)), Main.size(), 0, Wrong, Header));
 }
@@ -131,15 +131,9 @@ TEST(FPackageRegistryContractTests, ProductionProjectionRejectsRetiredV7)
 	Durin::Testing::InitializeDObjectSystemForTests();
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Game/", ".");
-	std::array<std::byte, Durin::BinaryEnvelopePreambleBytes> Retired{};
-	const Durin::FBinaryEnvelopePreamble Preamble{
-		.FormatId = Durin::ObjectPackage::DastFormatId,
-		.FormatVersion = 7,
-		.HeaderBytes = Retired.size(),
-		.FileBytes = Retired.size()};
-	ASSERT_TRUE(Durin::EncodeBinaryEnvelopePreamble(Preamble, Retired));
-	ASSERT_TRUE(Durin::FinalizeBinaryEnvelopeHeader(Retired, Retired.size(),
-		{16ull * 1024ull * 1024ull, 1024ull * 1024ull * 1024ull}));
+	Durin::FByteBuffer Retired, Bulk;
+	ASSERT_TRUE(Package::WritePackage(MakeRegistryFixture(), Retired, Bulk));
+	Retired[4] = std::byte{7};
 	FAssetPackageHeader Header;
 	const FAssetRegistryResult Result = ReadAssetPackageHeaderBytes(
 		Retired, Retired.size(), 0, Path("/Game/Retired"), Header);
@@ -169,18 +163,20 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 	ASSERT_TRUE(Package::FPackageIndex::TryExport(1, SecondaryExport));
 	Durin::FTopLevelAssetPath SecondaryPath;
 	ASSERT_TRUE(Durin::FTopLevelAssetPath::TryCreate(
-		Linker.Summary.PackagePath, "Secondary", SecondaryPath));
+		Linker.Metadata.PackagePath, "Secondary", SecondaryPath));
 	Linker.Exports.push_back({
 		.ObjectName = "Secondary", .ClassName = "Example::SecondaryAsset"});
-	Linker.Summary.TopLevelAssets.push_back({
+	Linker.Metadata.TopLevelAssets.push_back({
 		.Export = SecondaryExport,
 		.AssetPath = SecondaryPath,
-		.ClassName = "Example::SecondaryAsset"});
+		.AssetClassName = "Example::SecondaryAsset",
+		.TagsAndValues = {{"Dimensions", "512x256"}}});
 	Durin::FByteBuffer Main;
 	Durin::FByteBuffer Bulk;
 	ASSERT_TRUE(Package::WritePackage(Linker, Main, Bulk));
-	uint64 HeaderBytes = 0;
-	ASSERT_TRUE(Durin::ReadLittleEndianAt<uint64>(Main, 32, HeaderBytes));
+	Package::FPackageFileSummary Summary;
+	ASSERT_TRUE(Summary.Read(Main, Main.size()));
+	const uint64 HeaderBytes = Summary.ImportOffset;
 	ASSERT_LT(HeaderBytes, Main.size());
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
 		Main, ContentRoot / "Owner.dasset"));
@@ -218,6 +214,9 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 		FindAssetExact(SecondaryPath, EAssetQuerySource::OnDisk);
 	ASSERT_TRUE(Secondary);
 	EXPECT_EQ(Secondary->AssetClassName, "Example::SecondaryAsset");
+	ASSERT_NE(Secondary->FindTag("Dimensions"), nullptr);
+	EXPECT_EQ(*Secondary->FindTag("Dimensions"), "512x256");
+	EXPECT_EQ(Data->TopLevelAssets.front().FindTag("Dimensions"), nullptr);
 	ASSERT_TRUE(Secondary.Package.has_value());
 	EXPECT_EQ(Secondary.Package->PackagePath, Owner);
 	EXPECT_EQ(Data->Dependencies, (std::vector<Durin::FPackagePath>{
@@ -242,6 +241,9 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 	EXPECT_EQ(Warm.CatalogStats.Reused, 1u);
 	EXPECT_EQ(Warm.CatalogStats.Reparsed, 0u);
 	EXPECT_EQ(Warm.CatalogStats.HeaderReadAttempts, 0u);
+	const auto Cached = FindAssetExact(SecondaryPath, EAssetQuerySource::OnDisk);
+	ASSERT_TRUE(Cached);
+	EXPECT_EQ(Cached->TagsAndValues, Secondary->TagsAndValues);
 	const FAssetReferenceIndex WarmIndex = CaptureAssetReferenceIndex();
 	const auto WarmEdges = WarmIndex.GetEdges();
 	EXPECT_EQ((std::vector<FAssetPackageReferenceEdge>(
@@ -303,7 +305,7 @@ TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPub
 	{
 		auto Linker = MakeRegistryFixture("/Multi/" + Name, {}, {});
 		Linker.Exports.front().ClassName = "Durin::DObject";
-		Linker.Summary.TopLevelAssets.front().ClassName = "Durin::DObject";
+		Linker.Metadata.TopLevelAssets.front().AssetClassName = "Durin::DObject";
 		Save(Linker, Name);
 	}
 	for (const std::string Name : {"Aliases", "MixedFirst", "MixedLast"})
@@ -311,19 +313,19 @@ TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPub
 		auto Linker = MakeRegistryFixture("/Multi/" + Name,
 			{"/Multi/TargetA", "/Multi/TargetB"}, {});
 		Linker.Exports.clear();
-		Linker.Summary.TopLevelAssets.clear();
+		Linker.Metadata.TopLevelAssets.clear();
 		auto Add = [&](std::string_view AssetName, std::string_view Destination) {
 			Package::FPackageIndex Export;
 			EXPECT_TRUE(Package::FPackageIndex::TryExport(
 				static_cast<uint32>(Linker.Exports.size()), Export));
 			FTopLevelAssetPath AssetPath;
-			EXPECT_TRUE(FTopLevelAssetPath::TryCreate(Linker.Summary.PackagePath,
+			EXPECT_TRUE(FTopLevelAssetPath::TryCreate(Linker.Metadata.PackagePath,
 				AssetName, AssetPath));
 			const std::string ClassName = Destination.empty()
 				? "Durin::DObject" : "Durin::DAssetRedirector";
 			Linker.Exports.push_back({.ObjectName = std::string(AssetName), .ClassName = ClassName});
-			Linker.Summary.TopLevelAssets.push_back({.Export = Export,
-				.AssetPath = AssetPath, .ClassName = ClassName,
+			Linker.Metadata.TopLevelAssets.push_back({.Export = Export,
+				.AssetPath = AssetPath, .AssetClassName = ClassName,
 				.RedirectDestination = Destination.empty() ? FSoftObjectPath{} : ObjectPath(Destination)});
 		};
 		Add("MAlias", "/Multi/TargetA.RegistryFixture");
@@ -448,11 +450,11 @@ TEST(FPackageRegistryContractTests, ProjectionFenceBlocksEveryRedirectHop)
 		const bool bRedirect = Index < 2;
 		const std::string ClassName = bRedirect ? "Durin::DAssetRedirector" : "Durin::DObject";
 		Linker.Exports.front().ClassName = ClassName;
-		Linker.Summary.TopLevelAssets.front().ClassName = ClassName;
+		Linker.Metadata.TopLevelAssets.front().AssetClassName = ClassName;
 		if (bRedirect)
 		{
-			Linker.Summary.HardPackageDependencies.push_back(Path(Names[Index + 1]));
-			Linker.Summary.TopLevelAssets.front().RedirectDestination = ObjectPath(Names[Index + 1]);
+			Linker.Metadata.HardPackageDependencies.push_back(Path(Names[Index + 1]));
+			Linker.Metadata.TopLevelAssets.front().RedirectDestination = ObjectPath(Names[Index + 1]);
 		}
 		FByteBuffer Main, Bulk;
 		ASSERT_TRUE(Package::WritePackage(Linker, Main, Bulk));

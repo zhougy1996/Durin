@@ -92,13 +92,15 @@ namespace
 	auto ContainsSerializedField(const Durin::ObjectPackage::FLinkerTables& Linker,
 		std::string_view Name) -> bool
 	{
-		for (const auto& Schema : Linker.Schemas)
-		{
-			if (std::ranges::any_of(
-				Schema.Fields,
-				[Name](const auto& Field) { return Field.Name == Name; })) return true;
-		}
-		return false;
+		auto Contains = [&](auto& Self, const auto& Value) -> bool {
+			for (const auto& Tag : Value.Properties)
+				if (Tag.FieldName == Name || Self(Self, Tag.Value)) return true;
+			if constexpr (requires { Value.Elements; })
+				for (const auto& Element : Value.Elements)
+					if (Self(Self, Element)) return true;
+			return false;
+		};
+		return std::ranges::any_of(Linker.Exports, [&](const auto& Export) { return Contains(Contains, Export); });
 	}
 
 	auto ContainsSerializedField(Durin::FByteView Bytes,

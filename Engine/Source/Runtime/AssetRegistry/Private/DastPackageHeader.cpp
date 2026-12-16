@@ -2,49 +2,51 @@
 #include "AssetRegistry/PackageHeader.h"
 
 #include "DObject/PackageFormat.h"
-#include "Serialization/BinaryEnvelope.h"
 #include "Serialization/BinaryFormat.h"
 
 namespace Durin
 {
 	namespace
 	{
-		constexpr uint64 MaximumHeaderBytes = 16ull * 1024ull * 1024ull;
-		constexpr uint64 MaximumFileBytes = 1024ull * 1024ull * 1024ull;
-		constexpr FBinaryEnvelopeLimits EnvelopeLimits{
-			MaximumHeaderBytes, MaximumFileBytes};
-
 		auto Error(EAssetRegistryError Code, FAssetRegistryErrorContext Context) -> FAssetRegistryResult
 		{
 			return {Code, std::move(Context)};
 		}
 
-		auto ReaderError(const ObjectPackage::FPackageReaderResult& Diagnostic)
-			-> FAssetRegistryResult
+		auto ReaderError(FByteView Bytes, const ObjectPackage::FPackageReaderResult& Diagnostic) -> FAssetRegistryResult
 		{
+			if (Diagnostic.Reason == ObjectPackage::EPackageReaderReason::UnsupportedVersion)
+			{
+				uint32 Version = 0;
+				ReadLittleEndianAt(Bytes, 4, Version);
+				return Error(EAssetRegistryError::UnsupportedVersion,
+					{.Reason = EAssetRegistryFailure::UnsupportedVersion, .Actual = Version, .ReaderCause = Diagnostic});
+			}
 			return Error(EAssetRegistryError::CorruptFile,
 				{.Reason = EAssetRegistryFailure::Reader, .ReaderCause = Diagnostic});
 		}
 	}
 
-	auto FAssetPackageHeader::FromRegistry(ObjectPackage::FPackageRegistryData Registry,
-		uint32 FormatVersion) -> FAssetPackageHeader
+	auto FAssetPackageHeader::FromMetadata(ObjectPackage::FPackageMetadata Registry) -> FAssetPackageHeader
 	{
 		FAssetPackageHeader Header{
 			.PackagePath = Registry.PackagePath,
-			.FormatVersion = FormatVersion,
-			.ObjectCount = Registry.ExportCount,
-			.BulkSegmentExtent = Registry.ExternalBulkBytes,
-			.BulkSegmentDigest = Registry.ExternalBulkHash};
+			.FormatVersion = ObjectPackage::DastFormatVersion,
+			.ObjectCount = Registry.Summary.ExportCount,
+			.BulkSegmentExtent = Registry.Summary.BulkDataSize,
+			.BulkSegmentDigest = Registry.Summary.BulkDataHash,
+			.BytesRead = Registry.Summary.ImportOffset};
+		Header.TopLevelAssets.reserve(Registry.TopLevelAssets.size());
 		for (auto& Asset : Registry.TopLevelAssets)
 			Header.TopLevelAssets.push_back({.AssetPath = std::move(Asset.AssetPath),
 				.AssetClassName = std::move(Asset.AssetClassName),
 				.RedirectDestination = std::move(Asset.RedirectDestination),
 				.PrimaryAssetId = Asset.PrimaryAssetId,
-				.AssetBundleData = std::move(Asset.AssetBundleData)});
-		Header.Dependencies = std::move(Registry.HardPackageReferences);
-		Header.SoftDependencies = std::move(Registry.SoftPackageReferences);
-		Header.BuildDependencies = std::move(Registry.BuildPackageReferences);
+				.AssetBundleData = std::move(Asset.AssetBundleData),
+				.TagsAndValues = std::move(Asset.TagsAndValues)});
+		Header.Dependencies = std::move(Registry.HardPackageDependencies);
+		Header.SoftDependencies = std::move(Registry.SoftPackageDependencies);
+		Header.BuildDependencies = std::move(Registry.BuildPackageDependencies);
 		Header.SearchableNames = std::move(Registry.SearchableNames);
 		return Header;
 	}
@@ -55,33 +57,16 @@ namespace Durin
 		-> FAssetRegistryResult
 	{
 		OutHeader = {};
-		FBinaryEnvelopePreamble Preamble;
-		std::expected<void, EBinaryEnvelopeError> EnvelopeDiagnostic;
-		if (!(EnvelopeDiagnostic = ParseBinaryEnvelopePrefix(FrontMatter, PhysicalFileBytes, EnvelopeLimits, Preamble)))
-			return Error(EAssetRegistryError::CorruptFile,
-				{.Reason = EAssetRegistryFailure::Envelope, .Actual = FrontMatter.size(),
-					.Expected = PhysicalFileBytes, .EnvelopeCause = EnvelopeDiagnostic.error()});
-		if (Preamble.FormatId != ObjectPackage::DastFormatId
-			|| !ObjectPackage::IsSupportedPackageReaderVersion(Preamble.FormatVersion))
-			return Error(EAssetRegistryError::UnsupportedVersion,
-				{.Reason = EAssetRegistryFailure::UnsupportedVersion, .Actual = Preamble.FormatVersion});
-		if (Preamble.HeaderBytes > FrontMatter.size())
-			return Error(EAssetRegistryError::CorruptFile,
-				{.Reason = EAssetRegistryFailure::TruncatedFrontMatter, .Actual = FrontMatter.size(), .Expected = Preamble.HeaderBytes});
 		if (!PackagePath.IsValid())
 			return Error(EAssetRegistryError::InvalidPath,
 				{.Reason = EAssetRegistryFailure::InvalidPackageIdentity});
 
-		ObjectPackage::FPackageRegistryData Registry;
-		ObjectPackage::FPackageReaderResult ReaderDiagnostic;
-		if (!(ReaderDiagnostic = ObjectPackage::ReadPackageRegistry(
-			FrontMatter.first(static_cast<size_t>(Preamble.HeaderBytes)),
-			PhysicalFileBytes, PhysicalBulkBytes, PackagePath,
-			Registry)))
-			return ReaderError(ReaderDiagnostic);
+		ObjectPackage::FPackageMetadata Registry;
+		if (auto Result = ObjectPackage::ReadPackageRegistry(FrontMatter, PhysicalFileBytes,
+			PhysicalBulkBytes, PackagePath, Registry); !Result)
+			return ReaderError(FrontMatter, Result);
 
-		auto Header = FAssetPackageHeader::FromRegistry(std::move(Registry), Preamble.FormatVersion);
-		Header.BytesRead = Preamble.HeaderBytes;
+		auto Header = FAssetPackageHeader::FromMetadata(std::move(Registry));
 		if (!ArePackageAssetsValid(Header.TopLevelAssets, PackagePath,
 			Header.ObjectCount, Header.Dependencies))
 			return Error(EAssetRegistryError::CorruptFile,
@@ -107,12 +92,12 @@ namespace Durin
 			return Error(EAssetRegistryError::IoError,
 				{.Reason = EAssetRegistryFailure::SizeFailed, .Path = std::string(PhysicalPath)});
 		const uint64 FileSize = static_cast<uint64>(End);
-		if (FileSize > MaximumFileBytes)
+		if (FileSize > ObjectPackage::DastMaximumPackageBytes)
 			return Error(EAssetRegistryError::CorruptFile,
-				{.Reason = EAssetRegistryFailure::FileTooLarge, .Actual = FileSize, .Expected = MaximumFileBytes});
+				{.Reason = EAssetRegistryFailure::FileTooLarge, .Actual = FileSize, .Expected = ObjectPackage::DastMaximumPackageBytes});
 		Stream.seekg(0);
 		const uint64 InitialSize = std::min<uint64>(
-			FileSize, BinaryEnvelopePreambleBytes);
+			FileSize, ObjectPackage::FPackageFileSummary::SerializedSize);
 		FByteBuffer Bytes(static_cast<size_t>(InitialSize));
 		if (InitialSize != 0)
 		{
@@ -122,40 +107,19 @@ namespace Durin
 				return Error(EAssetRegistryError::IoError,
 					{.Reason = EAssetRegistryFailure::ReadFailed, .Path = std::string(PhysicalPath)});
 		}
-		uint32 Magic = 0;
-		if (Bytes.size() >= sizeof(Magic))
-			std::memcpy(&Magic, Bytes.data(), sizeof(Magic));
-		if (Magic == ObjectPackage::DastPackageMagic)
+		ObjectPackage::FPackageFileSummary Summary;
+		if (auto Result = Summary.Read(Bytes, FileSize); !Result)
+			return ReaderError(Bytes, Result);
+		const uint64 HeaderBytes = Summary.ImportOffset;
+		if (HeaderBytes > Bytes.size())
 		{
-			if (Bytes.size() < sizeof(uint32) * 2)
-				return Error(EAssetRegistryError::CorruptFile, {.Reason = EAssetRegistryFailure::TruncatedLegacyHeader});
-			uint32 LegacyVersion = 0;
-			std::memcpy(&LegacyVersion,
-				Bytes.data() + sizeof(Magic), sizeof(LegacyVersion));
-			return Error(EAssetRegistryError::UnsupportedVersion,
-				{.Reason = EAssetRegistryFailure::LegacyVersion, .Actual = LegacyVersion});
-		}
-
-		uint64 HeaderBytes = InitialSize;
-		if (Bytes.size() >= BinaryEnvelopePreambleBytes)
-		{
-			uint64 Declared = 0;
-			if (!ReadLittleEndianAt(Bytes, 32, Declared)
-				|| Declared < BinaryEnvelopePreambleBytes
-				|| Declared > MaximumHeaderBytes || Declared > FileSize)
-				return Error(EAssetRegistryError::CorruptFile,
-					{.Reason = EAssetRegistryFailure::InvalidFrontMatterExtent, .Actual = Declared, .Expected = FileSize});
-			HeaderBytes = Declared;
-			if (Declared > Bytes.size())
-			{
-				const size_t Previous = Bytes.size();
-				Bytes.resize(static_cast<size_t>(Declared));
-				Stream.read(reinterpret_cast<char*>(Bytes.data() + Previous),
-					static_cast<std::streamsize>(Declared - Previous));
-				if (!Stream)
-					return Error(EAssetRegistryError::IoError,
-						{.Reason = EAssetRegistryFailure::ReadFailed, .Path = std::string(PhysicalPath)});
-			}
+			const size_t Previous = Bytes.size();
+			Bytes.resize(static_cast<size_t>(HeaderBytes));
+			Stream.read(reinterpret_cast<char*>(Bytes.data() + Previous),
+				static_cast<std::streamsize>(HeaderBytes - Previous));
+			if (!Stream)
+				return Error(EAssetRegistryError::IoError,
+					{.Reason = EAssetRegistryFailure::ReadFailed, .Path = std::string(PhysicalPath)});
 		}
 
 		uint64 BulkBytes = 0;

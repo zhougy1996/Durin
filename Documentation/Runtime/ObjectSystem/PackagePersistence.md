@@ -4,7 +4,7 @@ Summary: Define Engine-free reflected package capture, synchronous and asynchron
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-16
 
 ## Ownership and Entry Points
 
@@ -34,8 +34,11 @@ and are not admitted by these ordinary save members.
 `IPackageWriter`. Both save paths prepare one operation that captures the package,
 stages the main and bulk files, commits them and notifies listeners. The synchronous
 path runs these steps inline without a scheduler. For verified saves,
-`ObjectPackage::WritePackage` produces `FPackageRegistryData` while encoding the
-Registry section. Preparation passes the metadata to the asset layer on success.
+`ObjectPackage::WritePackage` produces `FPackageMetadata` while encoding the
+Registry section. The optional save result uses the serialized export indices,
+asset order and deduplicated dependencies. Preparation passes it to the asset
+layer on success. A captured Linker owns its logical metadata. Encoding
+recomputes file facts after export remapping and bulk placement.
 A verified commit returns a file stamp
 even if backup cleanup fails.
 `Capture` applies the save mode and archive target. `BeginWrite` transfers detached
@@ -67,6 +70,20 @@ value. Object identities, reference ordering, format version, bulk placement and
 hashing are unchanged. `ObjectPackage::ReadPackage` provides detached read-back;
 this API does not add a general object loader.
 
+## Property type identity
+
+CoreDObject interns immutable property types. Each `FPropertyTypeName` is a
+four-byte process-local handle. Zero denotes an empty handle. Capture maps
+archive descriptors directly to tag types, preserving declared enum signedness,
+native Struct versions and the reflected Bool correction. Struct types identify
+their owner without repeating the members. The pool owns exact UTF-8 qualifiers,
+scalar metadata and ordered child handles. Published entries stay stable.
+
+The [v16 tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
+writes descriptions inline, with no process-local indices. Both export and
+Struct fields use `FPropertyTag`. Each tag carries its own type, so the reader
+can decode sparse fields directly without a separate schema table.
+
 ## Operation Lifetime and Completion
 
 `FSavePackageContext::SaveAsync(Package)` returns
@@ -85,9 +102,9 @@ object with authored/cooked target context. Typed failure aborts capture, and
 persistent graph growth is rejected. Hooks must preserve authoring semantics.
 Authored capture also invokes `OnCookEvent(PlatformCookDependencies)` with
 `bCooking == false`. Valid package declarations populate the separate
-`FPackageSummary::BuildPackageDependencies` list; non-package Cook values are
+`FPackageMetadata::BuildPackageDependencies` list; non-package Cook values are
 ignored during authored saving. These edges create no runtime imports or hard/soft
-references. Registry v4 persists them beside primary/bundle metadata; earlier
+references. The Registry persists them beside primary/bundle metadata; earlier
 registry versions have no reader. Engine Cook reevaluates current object declarations rather
 than treating saved metadata as complete cache evidence.
 

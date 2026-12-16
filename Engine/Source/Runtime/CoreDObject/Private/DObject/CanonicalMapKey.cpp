@@ -1,4 +1,5 @@
 #include "DObject/CanonicalMapKey.h"
+#include "PackageFormatInternal.h"
 
 namespace Durin::ObjectPackage
 {
@@ -29,11 +30,11 @@ namespace Durin::ObjectPackage
 			AppendBigEndian(Out, Bits);
 		}
 
-		auto Fail(ECanonicalMapKeyError Code, const FSerializedType& Type,
+		auto Fail(ECanonicalMapKeyError Code, FPropertyTypeName Type,
 			const FSerializedValue& Value, size_t ActualCount = 0, size_t ExpectedCount = 0)
 			-> std::expected<void, FCanonicalMapKeyError>
 		{
-			return std::unexpected(FCanonicalMapKeyError{Code, Type.Kind, Type.Parameter, Value.Signed, Value.Unsigned, ActualCount, ExpectedCount});
+			return std::unexpected(FCanonicalMapKeyError{Code, Type.GetKind(), Type.GetNumericParameter(), Value.Signed, Value.Unsigned, ActualCount, ExpectedCount});
 		}
 
 		auto At(std::expected<void, FCanonicalMapKeyError> Result, size_t Index) -> std::expected<void, FCanonicalMapKeyError>
@@ -103,14 +104,15 @@ namespace Durin::ObjectPackage
 			}
 		}
 
-		auto AppendValue(const FSerializedType& Type, const FSerializedValue& Value,
+		auto AppendValue(FPropertyTypeName Type, const FSerializedValue& Value,
 			FCanonicalMapKeyWriter& Writer) -> std::expected<void, FCanonicalMapKeyError>;
 
-		auto AppendIntrinsic(const FSerializedType& Type, const FSerializedValue& Value,
+		auto AppendIntrinsic(FPropertyTypeName Type, const FSerializedValue& Value,
 			FCanonicalMapKeyWriter& Writer) -> std::expected<void, FCanonicalMapKeyError>
 		{
 			Writer.WriteType(ECanonicalMapKeyKind::Struct);
-			if (Type.Parameter == 5)
+			const auto Code = Type.GetNumericParameter();
+			if (Code == 5)
 			{
 				if (Value.ComponentBits.size() != 10)
 					return Fail(ECanonicalMapKeyError::TransformComponentCount, Type, Value, Value.ComponentBits.size(), 10);
@@ -120,7 +122,7 @@ namespace Durin::ObjectPackage
 					std::tuple<uint32, uint64, size_t, size_t>{2, 2, 7, 3}})
 				{
 					Writer.WriteStructField(Ordinal, 0);
-					FSerializedType Child{.Kind = EValueKind::Intrinsic, .Parameter = Layout};
+					const auto Child = FPropertyTypeName::TryIntern(EValueKind::Intrinsic, {}, Layout);
 					FSerializedValue ChildValue;
 					ChildValue.ComponentBits.assign(
 						Value.ComponentBits.begin() + static_cast<ptrdiff_t>(Offset),
@@ -130,14 +132,14 @@ namespace Durin::ObjectPackage
 				return {};
 			}
 
-			const uint64 Count = Type.Parameter == 1 ? 2 :
-				(Type.Parameter == 2 ? 3 : (Type.Parameter == 3 || Type.Parameter == 4 || Type.Parameter == 6 ? 4 : 0));
+			const uint64 Count = Code == 1 ? 2 :
+				(Code == 2 ? 3 : (Code == 3 || Code == 4 || Code == 6 ? 4 : 0));
 			if (Count == 0 || Value.ComponentBits.size() != Count)
 				return Fail(ECanonicalMapKeyError::IntrinsicLayout, Type, Value, Value.ComponentBits.size(), Count);
 			for (uint32 Index = 0; Index < Count; ++Index)
 			{
 				Writer.WriteStructField(Index, 0);
-				if (Type.Parameter == 6)
+				if (Code == 6)
 				{
 					Writer.WriteType(ECanonicalMapKeyKind::F32);
 					Writer.WriteFloat32Bits(static_cast<uint32>(Value.ComponentBits[Index]));
@@ -151,24 +153,28 @@ namespace Durin::ObjectPackage
 			return {};
 		}
 
-		auto AppendStruct(const FSerializedType& Type, const FSerializedValue& Value,
+		auto AppendStruct(FPropertyTypeName Type, const FSerializedValue& Value,
 			FCanonicalMapKeyWriter& Writer) -> std::expected<void, FCanonicalMapKeyError>
 		{
-			if (Type.Children.size() != Value.Elements.size())
-				return Fail(ECanonicalMapKeyError::StructFieldCount, Type, Value, Value.Elements.size(), Type.Children.size());
+			if (Value.Baseline != EArchiveStructBaseline::Complete || !Value.Elements.empty())
+				return Fail(ECanonicalMapKeyError::StructFieldCount, Type, Value);
 			Writer.WriteType(ECanonicalMapKeyKind::Struct);
-			for (size_t Ordinal = 0; Ordinal < Type.Children.size(); ++Ordinal)
+			// Tagged keys must use the same ordinals before and after canonical field ordering.
+			const auto Sorted = Private::SortedProperties(Value.Properties);
+			for (size_t Ordinal = 0; Ordinal < Value.Properties.size(); ++Ordinal)
 			{
-				const FSerializedType& Child = Type.Children[Ordinal];
-				const FSerializedValue& ChildValue = Value.Elements[Ordinal];
-				if (Child.Kind == EValueKind::FixedArray)
+				const auto& Tag = *Sorted[Ordinal];
+				const auto Child = Tag.Type;
+				const auto& ChildValue = Tag.Value;
+				if (Child.IsEmpty()) return At(Fail(ECanonicalMapKeyError::UnsupportedType, Type, Value), Ordinal);
+				if (Child.GetKind() == EValueKind::FixedArray)
 				{
-					if (Child.Children.size() != 1 || Child.Parameter != ChildValue.Elements.size())
-						return At(Fail(ECanonicalMapKeyError::FixedArrayShape, Child, ChildValue, ChildValue.Elements.size(), Child.Parameter), Ordinal);
+					if (Child.GetNumericParameter() != ChildValue.Elements.size())
+						return At(Fail(ECanonicalMapKeyError::FixedArrayShape, Child, ChildValue, ChildValue.Elements.size(), Child.GetNumericParameter()), Ordinal);
 					for (size_t Index = 0; Index < ChildValue.Elements.size(); ++Index)
 					{
 						Writer.WriteStructField(static_cast<uint32>(Ordinal), static_cast<uint32>(Index));
-						if (auto Result = AppendValue(Child.Children.front(), ChildValue.Elements[Index], Writer); !Result)
+						if (auto Result = AppendValue(Child.GetParameter(0), ChildValue.Elements[Index], Writer); !Result)
 							return At(At(std::move(Result), Index), Ordinal);
 					}
 				}
@@ -181,25 +187,25 @@ namespace Durin::ObjectPackage
 			return {};
 		}
 
-		auto AppendValue(const FSerializedType& Type, const FSerializedValue& Value,
+		auto AppendValue(FPropertyTypeName Type, const FSerializedValue& Value,
 			FCanonicalMapKeyWriter& Writer) -> std::expected<void, FCanonicalMapKeyError>
 		{
-			if (Type.Kind == EValueKind::Intrinsic) return AppendIntrinsic(Type, Value, Writer);
-			if (Type.Kind == EValueKind::Struct) return AppendStruct(Type, Value, Writer);
-			const auto Tag = CanonicalKind(Type.Kind);
+			if (Type.GetKind() == EValueKind::Intrinsic) return AppendIntrinsic(Type, Value, Writer);
+			if (Type.GetKind() == EValueKind::Struct) return AppendStruct(Type, Value, Writer);
+			const auto Tag = CanonicalKind(Type.GetKind());
 			if (!Tag) return Fail(ECanonicalMapKeyError::UnsupportedType, Type, Value);
 			Writer.WriteType(*Tag);
-			switch (Type.Kind)
+			switch (Type.GetKind())
 			{
 			case EValueKind::Bool: Writer.WriteBool(Value.Bool); return {};
 			case EValueKind::I8: case EValueKind::I16: case EValueKind::I32: case EValueKind::I64:
-				if (!SignedFits(Type.Kind, Value.Signed))
+				if (!SignedFits(Type.GetKind(), Value.Signed))
 					return Fail(ECanonicalMapKeyError::SignedOutOfRange, Type, Value);
-				Writer.WriteSigned(Value.Signed, *IntegerWidth(Type.Kind)); return {};
+				Writer.WriteSigned(Value.Signed, *IntegerWidth(Type.GetKind())); return {};
 			case EValueKind::U8: case EValueKind::U16: case EValueKind::U32: case EValueKind::U64:
-				if (!UnsignedFits(Type.Kind, Value.Unsigned))
+				if (!UnsignedFits(Type.GetKind(), Value.Unsigned))
 					return Fail(ECanonicalMapKeyError::UnsignedOutOfRange, Type, Value);
-				Writer.WriteUnsigned(Value.Unsigned, *IntegerWidth(Type.Kind)); return {};
+				Writer.WriteUnsigned(Value.Unsigned, *IntegerWidth(Type.GetKind())); return {};
 			case EValueKind::F32: Writer.WriteFloat32Bits(static_cast<uint32>(Value.FloatingBits)); return {};
 			case EValueKind::F64: Writer.WriteFloat64Bits(Value.FloatingBits); return {};
 			case EValueKind::String: Writer.WriteString(Value.Text); return {};
@@ -211,7 +217,7 @@ namespace Durin::ObjectPackage
 				Writer.WriteUnsigned(Value.Unsigned, ECanonicalIntegerWidth::One); return {};
 			case EValueKind::Enum:
 			{
-				const EValueKind Storage = static_cast<EValueKind>(Type.Parameter);
+				const EValueKind Storage = static_cast<EValueKind>(Type.GetNumericParameter());
 				const auto Width = IntegerWidth(Storage);
 				if (!Width) return Fail(ECanonicalMapKeyError::InvalidEnumStorage, Type, Value);
 				if (Storage >= EValueKind::I8 && Storage <= EValueKind::I64)
@@ -302,9 +308,10 @@ namespace Durin::ObjectPackage
 		AppendBigEndian(Bytes, ArrayIndex);
 	}
 
-	auto BuildCanonicalMapKeyToken(const FSerializedType& Type, const FSerializedValue& Value,
+	auto BuildCanonicalMapKeyToken(FPropertyTypeName Type, const FSerializedValue& Value,
 		FByteBuffer& OutToken) -> std::expected<void, FCanonicalMapKeyError>
 	{
+		if (Type.IsEmpty()) return std::unexpected(FCanonicalMapKeyError{ECanonicalMapKeyError::UnsupportedType});
 		FCanonicalMapKeyWriter Writer;
 		if (auto Result = AppendValue(Type, Value, Writer); !Result) return Result;
 		OutToken = Writer.TakeBytes();

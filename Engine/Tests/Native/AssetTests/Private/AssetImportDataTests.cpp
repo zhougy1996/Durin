@@ -3,6 +3,7 @@
 #include "Asset/AssetImportData.h"
 #include "Asset/SourceHint.h"
 #include "Hash/XxHash.h"
+#include "Json/Json.h"
 #include "Misc/Paths.h"
 #include "NativeDObjectTestSupport.h"
 
@@ -206,7 +207,7 @@ TEST_F(FAssetImportDataTests, ValidatesDetachedStateBeforePublication)
 	EXPECT_EQ(Data->GetCompilationIdentity(), Identity);
 }
 
-TEST_F(FAssetImportDataTests, ValidationRetainsOwnedContextAndInspectionPreservesOutput)
+TEST_F(FAssetImportDataTests, ValidationRetainsOwnedContext)
 {
 	using namespace Durin;
 	FAssetImportInfo Info;
@@ -245,15 +246,6 @@ TEST_F(FAssetImportDataTests, ValidationRetainsOwnedContextAndInspectionPreserve
 	EXPECT_EQ(Schema.error().Code, EAssetImportDataError::UnsupportedSchema);
 	EXPECT_EQ(Schema.error().Actual, AssetImportDataSchemaVersion + 1);
 	EXPECT_EQ(Schema.error().Expected, AssetImportDataSchemaVersion);
-
-	FAssetImportInfo Output;
-	Output.Sources = {MakeSource("preserved", "TestSources/old.png", "old")};
-	const auto Before = Output;
-	auto Inspected = InspectAssetImportInfo(FAssetPackageInspection{});
-	if (Inspected) { Output = std::move(*Inspected); }
-	ASSERT_FALSE(Inspected);
-	EXPECT_EQ(Inspected.error().Code, EAssetImportDataError::MissingImportReference);
-	EXPECT_EQ(Output, Before);
 }
 
 TEST_F(FAssetImportDataTests, SourceHintFailuresOwnPathsWithoutAValue)
@@ -300,4 +292,23 @@ TEST_F(FAssetImportDataTests, SourceHintFailuresOwnPathsWithoutAValue)
 	EXPECT_EQ(Outside.error().Code, ESourceHintError::OutsideProject);
 	EXPECT_EQ(Outside.error().Input, "/DurinExternalSource.png");
 	EXPECT_EQ(Outside.error().ProjectPath, FPaths::ProjectDir());
+}
+
+TEST_F(FAssetImportDataTests, RegistryTagRetainsEveryRoleAndEscapesSourceHints)
+{
+	using namespace Durin;
+	FAssetImportInfo Info;
+	for (uint32 Index = 0; Index < MaximumAssetImportSources; ++Index)
+		Info.Sources.push_back(MakeSource(FName(std::format("Layer{}", Index)), std::format("Sources/{}.png", Index), "x"));
+	Info.Sources.back().Hint = "Sources/a\"b.png";
+	Info.Normalize();
+	FAssetDataTagMap Tags;
+	Info.AddSourceFileTag(FAssetRegistryTagsContext(Tags));
+	ASSERT_EQ(Tags.size(), 1u);
+	FJsonDocument Files;
+	ASSERT_TRUE(Files.Parse(Tags.at("AssetImportData")));
+	const auto Root = Files.GetRootView();
+	EXPECT_EQ(Root.Num(), MaximumAssetImportSources);
+	EXPECT_EQ(Root.GetView("layer0").GetString(), "Sources/0.png");
+	EXPECT_EQ(Root.GetView(std::format("layer{}", MaximumAssetImportSources - 1)).GetString(), "Sources/a\"b.png");
 }

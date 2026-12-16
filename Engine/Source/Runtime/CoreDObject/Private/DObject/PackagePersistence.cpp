@@ -218,7 +218,7 @@ namespace Durin
 	}
 
 	auto FPackageSaveOperation::Prepare(DPackage* InPackage, FSavePackageContext InContext,
-		ObjectPackage::FPackageRegistryData* Registry) -> FSavePackageResult
+		ObjectPackage::FPackageMetadata* Registry) -> FSavePackageResult
 	{
 		check(IsInGameThread());
 		if (!InPackage || !InPackage->IsAssetPackage() || InPackage->IsGraphPrivate())
@@ -256,7 +256,7 @@ namespace Durin
 			|| !FFilePublicationStamp::Inspect(BulkFile.Destination, BulkStamp, &InspectionError))
 			return {.Error = ToError(*InspectionError)};
 		ObjectPackage::FLinkerTables Linker;
-		if (auto Capture = Context.Capture(InPackage, Linker, ObjectPackage::DastV12FormatVersion, &DiskExports); !Capture)
+		if (auto Capture = Context.Capture(InPackage, Linker, &DiskExports); !Capture)
 			return {.Error = ToError(Capture.error())};
 		// The writer rebuilds the canonical name table from the captured values.
 		Linker.Names.clear();

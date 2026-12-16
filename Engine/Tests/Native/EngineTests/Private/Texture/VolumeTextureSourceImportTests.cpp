@@ -417,10 +417,10 @@ TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSo
 	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/ImportedVolume", BaseAssetPath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/ImportedDetailVolume", DetailAssetPath));
 	ASSERT_EQ(FindPackageExact(BaseAssetPath)->FormatVersion,
-		ObjectPackage::DastV12FormatVersion);
+		ObjectPackage::DastFormatVersion);
 	const FPackageCatalogEntry InlineEntry = FindPackageExact(DetailAssetPath);
 	ASSERT_TRUE(InlineEntry);
-	ASSERT_EQ(InlineEntry->FormatVersion, ObjectPackage::DastV12FormatVersion);
+	ASSERT_EQ(InlineEntry->FormatVersion, ObjectPackage::DastFormatVersion);
 	FAssetPackageInspection InlineInspection;
 	ASSERT_TRUE(InspectAssetPackage(InlineEntry->PhysicalPath, InlineInspection));
 	std::vector<FPackageBulkStorageDescriptor> InlineDescriptors;
@@ -511,7 +511,7 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/ProductionVolume", AssetPath));
 	const FPackageCatalogEntry PackageEntry = FindPackageExact(AssetPath);
 	ASSERT_TRUE(PackageEntry);
-	ASSERT_EQ(PackageEntry->FormatVersion, ObjectPackage::DastV12FormatVersion);
+	ASSERT_EQ(PackageEntry->FormatVersion, ObjectPackage::DastFormatVersion);
 	FAssetPackageInspection V6Inspection;
 	ASSERT_TRUE(InspectAssetPackage(PackageEntry->PhysicalPath, V6Inspection));
 	std::vector<FPackageBulkStorageDescriptor> V6Descriptors;
@@ -583,7 +583,7 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 	EXPECT_EQ(Reloaded->GetSource().GetBulkData().GetPayloadId(), SourceContentId);
 	ASSERT_TRUE(SavePackage(Reloaded->GetPackage()));
 	ASSERT_EQ(FindPackageExact(AssetPath)->FormatVersion,
-		ObjectPackage::DastV12FormatVersion);
+		ObjectPackage::DastFormatVersion);
 	EXPECT_TRUE(std::filesystem::is_regular_file(SourceStoragePath));
 
 	const std::filesystem::path RollbackCookRoot = std::filesystem::absolute(

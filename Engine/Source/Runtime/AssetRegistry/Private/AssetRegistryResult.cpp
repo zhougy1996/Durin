@@ -28,13 +28,10 @@ namespace Durin
 		case EAssetRegistryFailure::InvalidHeaderAssets: return "DAST Registry contains invalid exact asset metadata.";
 		case EAssetRegistryFailure::WriteInProgress: return "Package output is being written.";
 		case EAssetRegistryFailure::FileTooLarge: return "Asset package exceeds the supported byte bound.";
-		case EAssetRegistryFailure::TruncatedLegacyHeader: return "Truncated asset header.";
 		case EAssetRegistryFailure::InvalidFrontMatterExtent: return "Asset package declares an invalid front-matter extent.";
 		case EAssetRegistryFailure::BulkTooLarge: return "Asset package bulk segment exceeds the supported byte bound.";
-		case EAssetRegistryFailure::Envelope: return std::format("Binary envelope parsing failed (code {}).", static_cast<uint8>(Context.EnvelopeCause));
 		case EAssetRegistryFailure::Reader: return "DAST Registry projection failed.";
 		case EAssetRegistryFailure::UnsupportedVersion: return std::format("Unsupported DAST package format version {}.", Context.Actual);
-		case EAssetRegistryFailure::LegacyVersion: return std::format("Unsupported legacy DAST prefix version {}.", Context.Actual);
 		case EAssetRegistryFailure::OpenFailed: return std::format("Failed to open asset package {}.", Context.Path);
 		case EAssetRegistryFailure::SizeFailed: return std::format("Failed to size asset package {}.", Context.Path);
 		case EAssetRegistryFailure::ReadFailed: return std::format("Failed to read asset package {}.", Context.Path);
@@ -70,8 +67,6 @@ namespace Durin
 		if (Result.Context.Actual || Result.Context.Expected)
 			Error.PushContext("actual", std::to_string(Result.Context.Actual))
 				.PushContext("expected", std::to_string(Result.Context.Expected));
-		if (Result.Context.Reason == EAssetRegistryFailure::Envelope)
-			Error.PushContext("envelope code", std::to_string(static_cast<uint32>(Result.Context.EnvelopeCause)));
 		if (Result.Context.ReaderCause)
 		{
 			const auto& Reader = *Result.Context.ReaderCause;

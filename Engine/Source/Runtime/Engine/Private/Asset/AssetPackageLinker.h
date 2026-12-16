@@ -34,7 +34,7 @@ namespace Durin::AssetPrivate
 		std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)> OnSkeletonReady;
 		std::function<void(DPackage*)> OnSkeletonRollback;
 		FXxHash128 MainDigest{};
-		uint32 SourceFormatVersion = ObjectPackage::DastV12FormatVersion;
+		uint32 SourceFormatVersion = ObjectPackage::DastFormatVersion;
 		bool bCooked = false;
 		FArchiveTarget Target;
 		FPackageResourceHandle BulkResource;
@@ -121,8 +121,7 @@ namespace Durin::AssetPrivate
 	auto CaptureLivePackageLinker(
 		DPackage* Package,
 		const FAssetPackageCaptureOptions& Options,
-		ObjectPackage::FLinkerTables& OutLinker,
-		uint32 FormatVersion = ObjectPackage::DastV12FormatVersion) -> std::expected<void, FPackageCaptureError>;
+		ObjectPackage::FLinkerTables& OutLinker) -> std::expected<void, FPackageCaptureError>;
 
 	auto ApplyLivePackageLinker(
 		ObjectPackage::FLinkerTables Linker,

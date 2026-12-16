@@ -4,7 +4,7 @@ Summary: Define metadata-only primary discovery, logical identity redirects, man
 
 Modules: CoreDObject, AssetRegistry, Engine, Launch
 
-Last reviewed: 2026-11-29
+Last reviewed: 2026-12-16
 
 ## Identity And Discovery
 
@@ -22,10 +22,10 @@ top-level asset paths grouped by bundle name. Bundle names and paths are sorted
 and deduplicated; malformed, duplicate, or noncanonical wire entries fail reads.
 
 Discovery reads the persistent `FAssetData` projection, never constructs assets,
-and never scans live objects to infer missing IDs. DAST v12 registry-v4 records
-contain version-1 optional management metadata. Empty IDs and bundles are valid.
-Registry cache schema 7
-rebuilds older derived caches. Management data is separate from serialized
+and never scans live objects to infer missing IDs. DAST V16 Registry records
+carry optional IDs and bundles directly alongside the generic asset tags.
+Empty IDs and bundles are valid. A package version change invalidates the
+Registry cache. Management data is separate from serialized
 hard/soft dependency edges.
 The package/cache codec is declared in `DObject/AssetManagementSerialization.h`
 and implemented in CoreDObject. Primary/bundle value headers carry no binary

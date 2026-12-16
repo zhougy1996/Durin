@@ -121,6 +121,23 @@ namespace Durin
 		return true;
 	}
 
+#if DURIN_WITH_EDITORONLY_DATA
+	auto DTextureCube::GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void
+	{
+		Super::GetAssetRegistryTags(Context);
+		const bool bPanorama = SourceLayout == ETextureCubeSourceLayout::EquirectangularPanorama;
+		Context.AddTag("SourceLayout", bPanorama ? "EquirectangularPanorama" : "SixFaces");
+		if (OriginalSourceWidth && OriginalSourceHeight)
+			Context.AddTag("SourceSize", std::format("{}x{}", OriginalSourceWidth, OriginalSourceHeight));
+		Context.AddTag("Output", Output == ETextureCubeOutput::HDR ? "HDR" : "LDR");
+		if (bPanorama)
+		{
+			Context.AddTag("PanoramaFaceDimension", std::to_string(PanoramaFaceDimension));
+			Context.AddTag("PanoramaExposureEV", std::format("{}", PanoramaExposureEV));
+		}
+	}
+#endif
+
 	DTextureCube::DTextureCube(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{}

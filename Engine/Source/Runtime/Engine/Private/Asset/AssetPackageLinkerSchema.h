@@ -7,7 +7,6 @@
 #include "Asset/LoadAudit.h"
 #include "DObject/PackageFormat.h"
 #include "DObject/DurinPropertyTypes.h"
-#include "DObject/ObjectKey.h"
 
 namespace Durin { class DStructBase; class DClass; }
 
@@ -27,50 +26,37 @@ namespace Durin::AssetPrivate::LinkerSchema
 	auto ResolvePropertyForLoad(DStructBase* Owner, std::string_view StoredName,
 		DurinCodeGen::EPropertyGenFlags Kind, std::string_view Signature) -> FPropertyLoadBinding;
 
-	struct FPropertyLoadInfo
-	{
-		const ObjectPackage::FSerializedField* Descriptor = nullptr;
-		FPropertyLoadBinding Match;
-		DurinCodeGen::EPropertyGenFlags Kind = DurinCodeGen::EPropertyGenFlags::None;
-		std::string Signature;
-	};
-
-	// Direct lookups into the Linker-owned, normalized tables. Results are used
-	// while processing the current property; no schema/type registry is retained.
-	auto FindSchema(const ObjectPackage::FLinkerTables& Linker, std::string_view Name)
-		-> const ObjectPackage::FSerializedSchema*;
-	auto FindPropertyByName(const ObjectPackage::FSerializedSchema& Schema, std::string_view Name)
-		-> std::optional<FPropertyLoadInfo>;
-
-	// One normalized linker and owner-thread reflection snapshot; never retained globally.
-	// Traversal consumed bits and object values are deliberately outside this cache.
-	class ENGINE_API FLoadSchemaBindings final
-	{
-	public:
-		explicit FLoadSchemaBindings(const ObjectPackage::FLinkerTables& InLinker, bool bCollectStatistics = false);
-		~FLoadSchemaBindings();
-		FLoadSchemaBindings(const FLoadSchemaBindings&) = delete;
-		auto operator=(const FLoadSchemaBindings&) -> FLoadSchemaBindings& = delete;
-		auto FindProperty(const ObjectPackage::FSerializedSchema& Schema, std::string_view Name) -> const FPropertyLoadInfo*;
-		auto GetBuildCount() const -> uint64 { return Builds; }
-		auto GetReuseCount() const -> uint64 { return Reuses; }
-	private:
-		struct FEntry
-		{
-			FPropertyLoadInfo Info;
-			FObjectKey Owner;
-			DStructBase* OwnerPointer = nullptr;
-		};
-		const ObjectPackage::FLinkerTables& Linker;
-		std::unordered_map<const ObjectPackage::FSerializedField*, FEntry> Entries;
-		uint64 Builds = 0, Reuses = 0;
-		bool bCollectStatistics;
-	};
+	auto TypeKind(ObjectPackage::FPropertyTypeName Type) -> DurinCodeGen::EPropertyGenFlags;
+	auto ResolveTag(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
 
 	// Fixups precede object construction and preserve original identities as
 	// evidence. A failed candidate is discarded; evidence is replaced on success.
 	auto FixupSerializedNames(ObjectPackage::FLinkerTables& Linker,
 		uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
+
+	auto TypeSignature(ObjectPackage::FPropertyTypeName Type) -> std::string;
+
+	// Re-intern only changed paths. Views into the original type remain valid.
+	template<typename F>
+	auto RemapType(ObjectPackage::FPropertyTypeName Type, const F& Rename) -> ObjectPackage::FPropertyTypeName
+	{
+		if (Type.IsEmpty()) return {};
+		const auto Parameters = Type.GetParameters();
+		std::vector<ObjectPackage::FPropertyTypeName> Changed;
+		for (size_t Index = 0; Index < Parameters.size(); ++Index)
+		{
+			const auto Child = RemapType(Parameters[Index], Rename);
+			if (Child.IsEmpty()) return {};
+			if (Child == Parameters[Index]) continue;
+			if (Changed.empty()) Changed.assign(Parameters.begin(), Parameters.end());
+			Changed[Index] = Child;
+		}
+		std::string Name = Type.GetQualifiedName();
+		if (!Name.empty()) Rename(Type.GetKind(), Name);
+		if (Changed.empty() && Name == Type.GetQualifiedName()) return Type;
+		return ObjectPackage::FPropertyTypeName::TryIntern(Type.GetKind(), Name,
+			Type.GetNumericParameter(), Changed.empty() ? Parameters : std::span<const ObjectPackage::FPropertyTypeName>(Changed));
+	}
 
 	auto TypeWidth(ObjectPackage::EValueKind Kind) -> uint64;
 	auto IntrinsicName(uint64 Layout) -> std::string_view;

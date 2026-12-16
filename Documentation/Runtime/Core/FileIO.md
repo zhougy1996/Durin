@@ -241,14 +241,10 @@ Publication has these invariants:
 
 This API publishes one file. Multi-file transactions, asset move/delete
 rollback, and cook ordering retain their owning subsystem's coordination rules.
-DURF/DAST v9 publication uses the same primitive for each complete file;
-sections and their front directory are never updated in place. A package
-transaction first validates detached main/bulk output, stages the optional
-headerless raw `.dbulk`, preserves the prior stable closure, publishes the
-segment before the referencing `.dasset`, and publishes catalog state last.
-Failure restores the prior complete closure or removes a first uncommitted
-closure. The backup is removed only after the new Registry extent/digest and
-Bulk Directory ranges verify. Cook uses the same segment-before-package rule,
+DAST v16 publishes complete files. The summary and tables are written
+together. A [package save](../Assets/Packages/AssetPackages.md) publishes
+the optional raw `.dbulk` before the `.dasset` that binds it and verifies the
+stable pair before updating the Registry. Cook uses the same segment-before-package rule,
 then publishes incremental state and its CMNF manifest last. Backups and hidden
 atomic temporaries are recovery state, not submitted content.
 
