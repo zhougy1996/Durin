@@ -4,7 +4,6 @@
 #include "EngineAPI.h"
 #include "Materials/MaterialTypes.h"
 #include "PSOPrecache.h"
-#include "PSOPrecacheMaterialOwner.h"
 #include "RHIFeatureLevel.h"
 #include "SceneRenderPreparationConfig.h"
 
@@ -62,7 +61,6 @@ namespace Durin
 	private:
 		std::shared_ptr<FMaterialPSOPrecacheObserver> Observer;
 		friend class FMaterialPSORequestManager;
-		friend class FMaterialPSOPrecacheOwner;
 	};
 
 	struct FMaterialPSOCollectionResources;
@@ -83,7 +81,7 @@ namespace Durin
 		ENGINE_API ~FMaterialPSORequestManager();
 		FMaterialPSORequestManager(const FMaterialPSORequestManager&) = delete;
 		auto operator=(const FMaterialPSORequestManager&) -> FMaterialPSORequestManager& = delete;
-		// Thread-safe admission. Resource collection and release are render-thread owned.
+		// Game-thread admission. Resource collection and release are render-thread owned.
 		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequestID;
 		ENGINE_API auto Pump(const FMaterialPSOCollector& CollectPSOPrecacheData) -> void;
 		ENGINE_API auto Invalidate() -> void;

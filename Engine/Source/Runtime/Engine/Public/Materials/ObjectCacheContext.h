@@ -55,7 +55,7 @@ namespace Durin
 		// Includes unregistered components. Render consumers filter registration separately.
 		ENGINE_API auto GetStaticMeshComponents(const DStaticMesh* Mesh)
 			-> TObjectCacheIterator<DStaticMeshComponent>;
-		// Scene proxies using the material or a descendant through any effective slot.
+		// Registered primitives with a proxy or a PSO request using the material or a descendant.
 		ENGINE_API auto GetPrimitivesAffectedByMaterial(const DMaterialInterface* Material)
 			-> TObjectCacheIterator<DPrimitiveComponent>;
 		ENGINE_API auto GetDirectMaterialChildren(const DMaterialInterface* Parent)

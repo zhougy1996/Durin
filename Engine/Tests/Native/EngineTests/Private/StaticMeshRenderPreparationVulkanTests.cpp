@@ -5688,6 +5688,23 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 				EXPECT_TRUE(Request.GetProgress().bRequiredReady) << Request.GetDiagnostic();
 		};
 		Pump(1);
+		// Rebinding one slot must leave requests for the other slots intact.
+		TStrongObjectPtr<DMaterialInstanceConstant> Child(NewObject<DMaterialInstanceConstant>());
+		ASSERT_TRUE(Child->SetParentEditorOnly(Material.Get()));
+		ASSERT_TRUE(Component->SetMaterial(0, Child.Get()));
+		Pump(1);
+		TStrongObjectPtr<DMaterial> OtherParent(NewObject<DMaterial>());
+		ASSERT_TRUE(OtherParent->SetStaticProperties(Properties));
+		ASSERT_TRUE(OtherParent->SetMaterialExpressions(Expressions, Outputs));
+		FinishTestAssetCompilation(*OtherParent);
+		ASSERT_TRUE(OtherParent->GetGameThreadShaderMap());
+		ASSERT_TRUE(Child->SetParentEditorOnly(OtherParent.Get()));
+		EXPECT_EQ(Count(), 0u);
+		EXPECT_TRUE(OldRequests.front().IsCurrent());
+		ASSERT_TRUE(Child->SetParentEditorOnly(Material.Get()));
+		Pump(1);
+		ASSERT_TRUE(Component->SetMaterial(0, Material.Get()));
+		Pump(1);
 		// An already published proxy can draw the default while its authored material compiles.
 		const auto MaterialProxy = Material->GetRenderProxy(Scene.GetFeatureLevel());
 		const auto Accepted = Durin::Testing::CaptureMaterialTestState(*Material);
@@ -5757,7 +5774,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		Component->SetRelativeScale3D(FVector3(-1, 1, 1));
 		EXPECT_EQ(Component->GetPSOPrecacheComponentData().GetLatestJobSet(), Job);
 		// Renderer invalidation must wake a dormant component even without a
-		// material revision or Shader reload-generation change.
+		// material change or Shader reload-generation change.
 		ASSERT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::ManualRetry).bSuccess);
 		FlushRenderingCommands();
 		EXPECT_EQ(OldRequests[0].GetProgress().State, EMaterialPSOPrecacheState::Stale);

@@ -15,7 +15,8 @@ content, per-element binding and whole-material fallback. Stage 6 removed
 the fixed owner and Cook requests. Stage 7 moved identity to the selected
 map and linked the uniform cache to that publication. [Material Resource Architecture Alignment](../Plans/MaterialResourceArchitectureAlignment.md)
 completed P0b. Draws and PSO collection use material resources, and proxies
-own uniform caches. P1 remains paused before Stage 3 until Shader Stage 8 passes.
+own uniform caches. P0c aligns PSO lifetime and collection before Shader Stage 8.
+P1 remains paused before Stage 3 until Shader Stage 8 passes.
 
 The reference checkout at `E:/Programs/Epic Games/UE_5.8` reports 5.8.0,
 CL 53629095. Record the version again when comparing another installation.
@@ -62,6 +63,9 @@ and migrate callers together when existing APIs force earlier waits.
 - [x] P0b: [Material Resource Architecture Alignment](../Plans/MaterialResourceArchitectureAlignment.md).
   Removed aggregate render data and verified delayed work across map
   replacement and teardown.
+- [ ] P0c: [PSO Precache Architecture Alignment](../Plans/PSOPrecacheArchitectureAlignment.md).
+  After P0b, qualify resource-owned requests and game-thread collection
+  without PSO revisions before Shader Stage 8.
 - [ ] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
   [Resource ownership](../Plans/MeshDrawCommandResourceOwnership.md) and
   [shader publication](../Plans/ShaderMapResourcePublication.md) are complete.

@@ -7,6 +7,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/ObjectCacheContext.h"
+#include "PSOPrecacheComponent.h"
 #include "RenderingThread.h"
 #include "Threading/RunnableThread.h"
 
@@ -81,7 +82,6 @@ namespace Durin
 					Owner->ScheduleMaterialEdit(&Objects);
 				}
 			}
-			Owner->PSOPrecacheOwner.Invalidate();
 			if (!++Owner->RenderChangeCount) ++Owner->RenderChangeCount;
 			Owner->bMaterialProxyPublicationDirty = true;
 			Owner->PublishCompilationResources(EMaterialRenderDirtyFlags::AllRenderState, {}, this);
@@ -90,6 +90,12 @@ namespace Durin
 		for (auto* Root : Roots) Publish(Publish, Root);
 		for (auto* Owner : Dependents) Publish(Publish, Owner);
 		Submit();
+		// A child may leave a shared parent resource whose requests remain valid.
+		if (ParentChanged && IsComponentPSOPrecachingEnabled())
+			for (auto* Root : Roots)
+				for (auto* Primitive : Objects.GetPrimitivesAffectedByMaterial(Root))
+					if (Primitive->GetPSOPrecacheComponentData().IsPSOPrecacheCalled())
+						Primitive->MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::MaterialBinding);
 		if (Notify)
 		{
 			Objects.EndDiscovery();

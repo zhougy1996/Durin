@@ -210,7 +210,8 @@ namespace Durin
 			std::vector<DMaterialInterface*> Materials;
 			for (auto* Component : State->Candidates<DPrimitiveComponent>())
 			{
-				if (!IsValid(Component) || !Component->IsRegistered() || !Component->HasSceneProxy()) continue;
+				if (!IsValid(Component) || !Component->IsRegistered()) continue;
+				if (!Component->HasSceneProxy() && !Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled()) continue;
 				Materials.clear();
 				Component->GetUsedMaterials(Materials);
 				for (auto* Used : Materials)

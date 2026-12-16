@@ -17,7 +17,6 @@
 #include "Materials/MaterialFunctionInterface.h"
 #include "Materials/MaterialFunctionTypes.h"
 #include "Delegates/Delegate.h"
-#include "PSOPrecacheMaterialOwner.h"
 #include "RHIFeatureLevel.h"
 #include "RHIGlobals.h"
 
@@ -34,6 +33,8 @@ namespace Durin
 	struct FShaderTargetIdentity;
 	struct FMaterialCachedExpressionData;
 	struct FMaterialGraphCapture;
+	class FMaterialPSOPrecacheRequestID;
+	struct FMaterialPSOPrecacheWork;
 	struct FPSOPrecacheParams;
 	struct FPSOPrecacheVertexFactoryData;
 	enum class EPSOPrecachePriority : uint8;
@@ -176,12 +177,13 @@ namespace Durin
 		std::optional<std::vector<MIR::FSource>> AcceptedExpressionSources{std::in_place};
 		auto ClearAcceptedProgram() -> void
 		{
-			if (ShaderMap) ++PSORevision;
+			const bool HadProgram = bool(ShaderMap);
 			ShaderMap.reset();
 			CollectionBindings.reset();
 			if (!HasPendingPreparation()) GraphCapture.reset();
 			AcceptedExpressionSources.emplace();
 			EffectiveProperties = {};
+			if (HadProgram) ReleasePSOPrecacheData();
 		}
 		friend struct FMaterialResource;
 		friend struct FMaterialProxyTestAccess;
@@ -189,7 +191,10 @@ namespace Durin
 		friend class FShaderCompilingManager;
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		std::shared_ptr<const FMaterialShaderMap> RenderingThreadShaderMap;
-		// Invalidate outstanding requests before a replacement reaches the render thread.
+		friend class FMaterialPSORequestManager;
+		mutable std::vector<std::weak_ptr<FMaterialPSOPrecacheWork>> PrecachedPSORequests;
+		ENGINE_API auto ReleasePSOPrecacheData() -> void;
+		// Only the render-thread collector needs to wait for installation.
 		std::atomic<uint64> PSORevision = 1;
 		std::atomic<uint64> RenderingThreadPSORevision = 0;
 		FMaterialStaticProperties RenderingThreadProperties;
@@ -200,7 +205,7 @@ namespace Durin
 		friend class DMaterialInterface;
 		friend class FMaterialUpdateContext;
 		FMaterialStaticProperties EffectiveProperties;
-		auto RefreshEffectiveProperties() -> void;
+		auto RefreshEffectiveProperties(bool MapChanged) -> void;
 		ENGINE_API auto BeginRequest(DMaterialInterface& Owner) -> void;
 		auto CacheAuthoredShaders(DMaterialInterface& Owner, FObjectCacheContext* Context) -> bool;
 		ENGINE_API auto BeginCompileShaderMap(std::shared_ptr<const FMaterialGraphCapture> Capture,
@@ -453,7 +458,6 @@ namespace Durin
 
 		FMaterialParameterChangedEvent ParameterChanges;
 		uint64 RenderChangeCount = 1;
-		FMaterialPSOPrecacheOwner PSOPrecacheOwner;
 		mutable std::shared_ptr<const FMaterialParameterReachability> ParameterReachability;
 		mutable uint64 ParameterReachabilityProgramRevision = 0;
 		mutable std::vector<FMaterialFunctionOwnerStamp> ParameterReachabilityFunctionOwners;

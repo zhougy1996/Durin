@@ -92,19 +92,22 @@ for the requested configuration. Rejection preserves the caller's output
 array. Include `PSOPrecache.h` for initializer and parameter values and
 `PSOPrecacheMaterial.h` for request IDs and collectors.
 
-`FMaterialPSORequestManager` shares work by resource identity and revision,
-feature level, Vertex Factory data, primitive participation, shader generation
-and Renderer configuration. Different resources can share a ShaderMap while
-requiring different depth state. Map replacement and pipeline policy changes
-invalidate the revision. Numeric parameter edits preserve it. Collection waits
-for the render thread to install that revision and reads the same resource
-properties and pass shader selection as drawing. Shadow shader substitution
-preserves the requested material's raster state. No Scene, live vertex buffer
-or draw submission is required.
+The game thread admits work through `FMaterialPSORequestManager` using the
+resolved material resource, feature level, Vertex Factory data, participation,
+shader generation and Renderer configuration. Each admission gets one
+independently cancelable observer. Copies alias it. The material tracks shared
+work weakly, once per request. A pending request retains the material until
+the resource thread releases it. Terminal observers retain progress.
 
-Each admission creates an independent observer. Copies alias it. Cancellation
-withdraws that observer only. Material or parent-chain changes and destruction
-invalidate matching observers. The next pump retires abandoned work.
+Clearing or replacing the accepted program, detaching its resource or changing
+effective depth or sky policy unlinks that resource's requests before notifying
+observers. Numeric edits and unchanged publication preserve them. Rebinding
+an instance refreshes affected component bindings, including withheld proxies.
+The previous parent's requests remain available to other users.
+
+Collection waits for the matching render-thread installation. It uses draw
+pass shader selection and preserves requested raster state during shadow
+substitution. No Scene, live vertex buffer or draw submission is required.
 Shader/device invalidation and Renderer shutdown retire matching work. Failed
 diagnostics remain available, but `IsCurrent` independently prevents reuse.
 

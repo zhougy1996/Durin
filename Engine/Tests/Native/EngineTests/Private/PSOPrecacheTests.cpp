@@ -297,16 +297,16 @@ TEST(FPSOPrecacheTests, MaterialPSONotificationsAreOwnerDirectedAndReentrant)
 {
     using namespace Durin;
     FMaterialPSORequestManager Manager;
-    auto Shared = Manager.PrecachePSOs(MaterialPSOTestParams());
-    FMaterialPSOPrecacheOwner FirstOwner, SecondOwner;
-    auto First = FirstOwner.Observe(Shared), Second = SecondOwner.Observe(Shared);
+    auto First = Manager.PrecachePSOs(MaterialPSOTestParams());
+    auto Second = Manager.PrecachePSOs(MaterialPSOTestParams());
+    ASSERT_EQ(First.GetValue(), Second.GetValue());
     uint32 FirstChanges = 0, SecondChanges = 0;
     auto A = First.Subscribe([&] { ++FirstChanges; (void)Manager.GetPendingRequestCount(); });
     auto B = Second.Subscribe([&] { ++SecondChanges; (void)Manager.GetPendingRequestCount(); });
     EXPECT_EQ(FirstChanges, 1u); EXPECT_EQ(SecondChanges, 1u);
-    FirstOwner.Invalidate();
+    First.Cancel();
     EXPECT_EQ(FirstChanges, 2u); EXPECT_EQ(SecondChanges, 1u);
-    EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+    EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Canceled);
     EXPECT_EQ(Second.GetProgress().State, EMaterialPSOPrecacheState::Pending);
     First.Cancel();
     EXPECT_EQ(SecondChanges, 1u);
@@ -345,7 +345,7 @@ TEST(FPSOPrecacheTests, ComponentPSONotificationsIgnoreReplacedAndDestroyedJobSe
     EXPECT_EQ(NewChanges, 2u);
 }
 
-TEST(FPSOPrecacheTests, MaterialPSORequestsShareWorkWithoutSharingCancellationOrOwnerStaleness)
+TEST(FPSOPrecacheTests, MaterialPSORequestsShareWorkWithoutSharingCancellation)
 {
 	using namespace Durin;
 	FMaterialPSOTestPipelines Pipelines;
@@ -358,8 +358,6 @@ TEST(FPSOPrecacheTests, MaterialPSORequestsShareWorkWithoutSharingCancellationOr
 	auto Peer = Manager.PrecachePSOs(Params);
 	ASSERT_NE(First.GetValue(), 0u);
 	EXPECT_EQ(First.GetValue(), Peer.GetValue());
-	FMaterialPSOPrecacheOwner OwnerScope;
-	auto Owner = OwnerScope.Observe(Peer);
 	First.Cancel();
 	EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Canceled);
 	uint32 Collections = 0;
@@ -369,10 +367,6 @@ TEST(FPSOPrecacheTests, MaterialPSORequestsShareWorkWithoutSharingCancellationOr
 		return {EPSOCollectorPreparation::Ready};
 	});
 	EXPECT_EQ(Collections, 1u);
-	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Ready);
-	OwnerScope.Invalidate();
-	EXPECT_EQ(Owner.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-	EXPECT_FALSE(Owner.GetProgress().bRequiredReady);
 	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Ready);
 	Manager.Invalidate();
 	EXPECT_EQ(Peer.GetProgress().State, EMaterialPSOPrecacheState::Stale);
@@ -597,15 +591,40 @@ TEST(FPSOPrecacheTests, MaterialPSOAcceptsWorkBeyondFormerNativeQueueCapacity)
 
 }
 
-TEST(FPSOPrecacheTests, MaterialPSOFailureSurvivesObserverCancellationAndOwnerInvalidation)
+TEST(FPSOPrecacheTests, MaterialPSOFailureSurvivesObserverCancellation)
 {
     using namespace Durin;
-    FMaterialPSOPrecacheOwner OwnerScope;
-    const auto Request = OwnerScope.Observe(FMaterialPSOPrecacheRequestID::Rejected("failed collection"));
+    const auto Request = FMaterialPSOPrecacheRequestID::Rejected("failed collection");
     Request.Cancel();
-    OwnerScope.Invalidate();
     EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Failed);
     EXPECT_EQ(Request.GetDiagnostic(), "failed collection");
+}
+
+TEST(FPSOPrecacheTests, ClearingAcceptedProgramReleasesAllSharedRequestsBeforeNotification)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	auto Params = MaterialPSOTestParams();
+	auto Resource = FMaterialProxyTestAccess::MakePSOResource(Params.FeatureLevel, std::make_shared<FMaterialShaderMap>());
+	Params.Material = Resource;
+	auto First = Manager.PrecachePSOs(Params);
+	auto Peer = Manager.PrecachePSOs(Params);
+	Params.PrecachePSOParams.bReversedZ = !Params.PrecachePSOParams.bReversedZ;
+	auto Other = Manager.PrecachePSOs(Params);
+	ASSERT_NE(Other.GetValue(), First.GetValue());
+	Manager.Pump([](const auto&, auto&, auto&) -> FPSOCollectorResult { return {EPSOCollectorPreparation::Ready}; });
+	ASSERT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Ready);
+	uint32 Releases = 0;
+	auto Subscription = Peer.Subscribe([&] {
+		if (Peer.IsCurrent()) return;
+		++Releases;
+		EXPECT_FALSE(First.IsCurrent());
+		EXPECT_FALSE(Other.IsCurrent());
+		EXPECT_FALSE(Manager.PrecachePSOs(Params).IsValid());
+	});
+	FMaterialProxyTestAccess::ClearProgram(*Resource);
+	EXPECT_EQ(Releases, 1u);
+	EXPECT_EQ(Other.GetProgress().State, EMaterialPSOPrecacheState::Stale);
 }
 
 TEST(FPSOPrecacheTests, DelayedCollectionRetainsOnlyCurrentMaterialResources)

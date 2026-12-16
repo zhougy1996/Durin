@@ -669,7 +669,6 @@ namespace Durin
 
 	auto DMaterialInterface::BeginDestroy() -> void
 	{
-		PSOPrecacheOwner.Invalidate();
 		ReleaseCompilationResources();
 		for (auto& [Key, Entry] : ConfiguredRenderProxies)
 			ReleaseMaterialRenderProxy_GameThread(std::move(Entry.Proxy));

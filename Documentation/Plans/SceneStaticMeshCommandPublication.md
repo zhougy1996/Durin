@@ -17,7 +17,8 @@ moved pass selection into the range and shared pipeline identity into publicatio
 first-update publication for complete maps. A visible miss builds only the
 affected frame pass and leaves the scene dirty queue alone. Stage 3 requires
 [Shader Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
-and [material resource alignment](MaterialResourceArchitectureAlignment.md).
+after [material resource alignment](MaterialResourceArchitectureAlignment.md)
+and [PSO alignment](PSOPrecacheArchitectureAlignment.md).
 Delay a build across material map publication to test
 invalidation and stale result rejection.
 Device changes and competing CPU work make elapsed time advisory for P1.

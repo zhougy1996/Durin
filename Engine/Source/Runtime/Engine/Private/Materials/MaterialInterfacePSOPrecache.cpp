@@ -37,7 +37,7 @@ namespace Durin
 			Params->VertexFactoryData = Factory;
 			auto Request = Renderer.PrecacheMaterialPSOs(*Params);
 			if (!Request.GetValue()) return std::unexpected(Request.GetDiagnostic());
-			Requests.push_back(PSOPrecacheOwner.Observe(Request));
+			Requests.push_back(std::move(Request));
 		}
 		OutMaterialPSORequestIDs = std::move(Requests);
 		return {};

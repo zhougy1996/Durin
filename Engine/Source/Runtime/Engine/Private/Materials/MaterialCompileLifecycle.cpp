@@ -87,9 +87,9 @@ namespace Durin
 			RetireProgram(Context);
 			return false;
 		}
-		if (this->ShaderMap != ShaderMap)
+		const bool MapChanged = this->ShaderMap != ShaderMap;
+		if (MapChanged)
 		{
-			++PSORevision;
 			EffectiveProperties = ShaderMap->GetCompilationOutput().StaticProperties;
 			this->ShaderMap = std::move(ShaderMap);
 		}
@@ -99,7 +99,7 @@ namespace Durin
 		if (bForCooking) return true;
 
 		// Batched proxy publication may run after callers observe the new map.
-		RefreshEffectiveProperties();
+		RefreshEffectiveProperties(MapChanged);
 		MaterialReload::Track(shared_from_this());
 		AcceptedExpressionSources.reset();
 #if DURIN_WITH_EDITORONLY_DATA

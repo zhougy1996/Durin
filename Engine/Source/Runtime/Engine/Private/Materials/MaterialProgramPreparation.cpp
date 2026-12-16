@@ -366,19 +366,23 @@ namespace Durin
 			delete Material;
 	}
 
-	auto FMaterial::RefreshEffectiveProperties() -> void
+	auto FMaterial::RefreshEffectiveProperties(bool MapChanged) -> void
 	{
 		const auto* Owner = GetMaterialInterface();
-		if (!Owner) return;
-		const auto& Authored = Owner->GetStaticProperties();
-		const auto Compiled = CanonicalizeMaterialShaderProperties(Authored);
-		// Edits for another permutation must not change an installed map's state.
-		if (ShaderMap && ShaderMap->GetCompilationOutput().StaticProperties != Compiled) return;
-		if (EffectiveProperties.bIsSky != Authored.bIsSky || EffectiveProperties.DepthWritePolicy != Authored.DepthWritePolicy)
-			++PSORevision;
-		if (!ShaderMap) EffectiveProperties = Compiled;
-		EffectiveProperties.bIsSky = Authored.bIsSky;
-		EffectiveProperties.DepthWritePolicy = Authored.DepthWritePolicy;
+		if (Owner)
+		{
+			const auto& Authored = Owner->GetStaticProperties();
+			const auto Compiled = CanonicalizeMaterialShaderProperties(Authored);
+			// Edits for another permutation must not change an installed map's state.
+			if (!ShaderMap || ShaderMap->GetCompilationOutput().StaticProperties == Compiled)
+			{
+				MapChanged |= EffectiveProperties.bIsSky != Authored.bIsSky || EffectiveProperties.DepthWritePolicy != Authored.DepthWritePolicy;
+				if (!ShaderMap) EffectiveProperties = Compiled;
+				EffectiveProperties.bIsSky = Authored.bIsSky;
+				EffectiveProperties.DepthWritePolicy = Authored.DepthWritePolicy;
+			}
+		}
+		if (MapChanged) ReleasePSOPrecacheData();
 	}
 
 	auto DMaterialInterface::PublishCompilationResources(EMaterialRenderDirtyFlags Flags,
@@ -395,6 +399,7 @@ namespace Durin
 		}
 		for (const auto& Resource : CompilationState.Resources)
 		{
+			bool MapChanged = false;
 			if (Source && Source != this)
 			{
 				const auto Program = Source->GetCompilationResource(Resource->Configuration, false);
@@ -406,7 +411,7 @@ namespace Durin
 				{
 					if (Resource->ShaderMap != Program->ShaderMap)
 					{
-						++Resource->PSORevision;
+						MapChanged = true;
 						Resource->EffectiveProperties = Program->ShaderMap->GetCompilationOutput().StaticProperties;
 					}
 					Resource->ShaderMap = Program->ShaderMap;
@@ -422,7 +427,7 @@ namespace Durin
 				Resource->ClearAcceptedProgram();
 				Resource->Diagnostics.push_back({.Message = "Material parameters no longer match the compiled shader map."});
 			}
-			if (Structural) Resource->RefreshEffectiveProperties();
+			if (Structural) Resource->RefreshEffectiveProperties(MapChanged);
 			if ((Structural || Incompatible) && IsRenderingThreadRunning())
 			{
 				if (Updates) Updates->AddResource(Resource);

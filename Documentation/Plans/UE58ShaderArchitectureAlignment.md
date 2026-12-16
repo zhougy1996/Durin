@@ -10,7 +10,8 @@ Completed:
 ## Current Status
 
 Stages 0 through 7 are complete. All material stages come from one
-publication. Stage 8 qualifies the final inventory and release gates.
+publication. Stage 8 follows [PSO alignment](PSOPrecacheArchitectureAlignment.md)
+and qualifies the final inventory and release gates.
 This plan owns P0 of the [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md).
 P1 requires Stage 8 and [material resource alignment](MaterialResourceArchitectureAlignment.md).
 Preserve the earlier publication evidence in [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
@@ -396,7 +397,7 @@ comparison against Stage 3.
 
 ### Stage 8: Qualify shader ownership
 
-- [ ] After Stage 7 audit all workspace projects for surviving fixed material
+- [ ] After Stage 7 and P0c audit all workspace projects for surviving fixed material
   paths and post-construction mutation. Compare final permutation inventory,
   memory, compilation and Cook footprint to the Stage 3 control. Explain growth.
 - [ ] Repeat applicable Stage 0 selections on final inputs. Include cooked Game,
