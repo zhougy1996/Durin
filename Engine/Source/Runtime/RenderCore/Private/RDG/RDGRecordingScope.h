@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RDG/RDGParameters.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
@@ -80,6 +81,8 @@ namespace Durin
 			const FRDGParameterStruct& InParameters, std::string_view InPassName,
 			ERDGPassType InPassType);
 
+		// Only the immediate parallel raster callback can transfer child lifetimes.
+		std::vector<Tasks::FTask>* DispatchTasks = nullptr;
 		const FRDGRecordingScope* Previous;
 		const FRHICommandListBase& Commands;
 		const FRDGPassResources& Resources;

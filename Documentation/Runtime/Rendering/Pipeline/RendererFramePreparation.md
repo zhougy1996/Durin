@@ -235,10 +235,13 @@ when accepting new parameters. Scene device recovery restores both persistent
 buffer types before drawing. The spline shader still uses the buffer on desktop.
 
 GBuffer and opaque/masked forward recording partition the finalized visible list
-through `FParallelMeshDrawCommandPass::DispatchDraw`. Each worker records a
-subcommand list inside the same parent render pass, with independent state and
-statistics; joining and ordered insertion preserve scene-data lifetime and the
-single clear/load/store boundary. Small ranges and sorted translucency remain
+into ordered subcommand lists with independent state and statistics. A split
+GBuffer uses `FParallelMeshDrawCommandPass::Dispatch` and borrows the resolved
+view through [RDG recording](RenderGraph.md#dispatched-raster-recording).
+The execution thread reduces results in range order. `CanPublishGBufferFeedback`
+waits before evaluating success for occlusion and indirect argument readbacks.
+Without a feedback reader, graph completion publishes telemetry. Forward
+`DispatchDraw` joins inside its open pass. Small ranges and sorted translucency remain
 serial. The list ownership, prerequisite and comparison-policy contract lives in
 [RHI command execution](../RHI/RHICommandExecution.md#command-list-roles).
 

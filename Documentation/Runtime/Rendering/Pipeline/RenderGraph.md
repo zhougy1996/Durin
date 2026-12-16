@@ -484,15 +484,29 @@ retire shares the final dispatch. First, final, hinted and batch-limit
 dispatches still apply. Dispatch allows translation to start while the CPU
 submission stays open.
 
-`FRDGBuilder::LaunchParallelRecording` captures the graph and pass index
-and constructs a recording scope on the worker. The worker can outlive
-the dispatch function. The graph must still own its parameters and resources
-until recording completes. Render-thread material and collection mutations
-use `WaitForAsyncExecuteTask` to finish outstanding recording readers before
-replacing shared state. This wait covers CPU recording only. The mesh pass
-still joins workers for its synchronous result and statistics.
+### Dispatched raster recording
 
-These Renderer helpers use their selected shaders to clear unused graph bindings
+`AddParallelRasterPass` gives the immediate callback one complete, unmerged
+pass. `FRDGBuilder::LaunchParallelRecording` installs the parent declarations
+and static uniform buffers on each child. Only children of this callback's
+immediate list transfer their task handles to the graph. Insert the children
+in draw order before returning. Each writer must finish recording as its last
+list operation. Its prerequisites must be independent of RHI replay.
+
+Use `AddDispatchCompletion` inside this callback for CPU observations. Capture
+values or borrow graph-lifetime inputs. The execution thread calls
+`WaitForDispatchPasses` before reading observations and automatically at the
+epilogue. It joins the graph's outstanding recorders and publishes callbacks
+once in registration order. This is a graph-wide CPU boundary. Command list
+readiness and GPU retirement remain RHI responsibilities.
+
+Render-thread material and collection mutations use `WaitForAsyncExecuteTask`
+to finish outstanding CPU readers before replacing shared state. This global
+mutation guard does not publish graph observations.
+
+### Shader binding and resource trimming
+
+The compute and fullscreen helpers use their selected shaders to clear unused graph bindings
 before registering the pass. The fullscreen helper uses graph-owned raster
 boundaries. For custom recording, use `AddRasterPass` for graph-owned boundaries
 or `AddPass` when the callback owns the native render pass and attachment

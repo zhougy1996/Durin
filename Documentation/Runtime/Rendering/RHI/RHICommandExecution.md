@@ -105,8 +105,7 @@ types always use the same typed command representation:
   make `FinishRecording()` its last access. The parent executes native results
   in insertion order even when later children publish first.
 
-Renderer mesh passes use `FParallelMeshDrawCommandPass::DispatchDraw` with an
-optional `FParallelCommandListSet`. A null set, unavailable scheduler or small
+Renderer mesh passes partition work through `FParallelCommandListSet` when eligible. A null set, unavailable scheduler or small
 draw range uses `Draw`. Larger ranges are partitioned in final visible-command
 order, after dynamic instancing and instance-culling compaction. Each recorder
 sets its viewport/scissor and owns a fresh draw-state cache and optional local
@@ -118,9 +117,10 @@ buffers on each recording list. Mesh draws preserve the pass's `View` binding.
 The mesh shader bindings map these slots to stage-specific descriptors.
 Each child starts with zero draw offsets. A child of a native parent records outside
 RDG even if created inside a graph callback. The rendering thread can service
-render-local tasks while joining recorders. For a complete mesh pass the set inserts the children in visible-range order,
-then joins recording and merges observations in that same order. Prepared
-scene data may be borrowed until the call returns. RHI uses the group recording result to decide
+render-local tasks while joining recorders. For a complete GBuffer pass,
+`Dispatch` inserts pending children in visible-range order. RDG owns the
+[recording borrow and observation boundary](../Pipeline/RenderGraph.md#dispatched-raster-recording).
+The synchronous `DispatchDraw` path returns merged results to its caller. RHI uses the group recording result to decide
 whether the pass can translate in parallel. Actual recorded commands,
 including canonical shader bindings and cold pipeline validation, determine whether
 the whole pass qualifies. Serial replay and native child submission both consume

@@ -51,14 +51,6 @@ namespace Durin
 		) -> void;
 		auto FinalizeExecution_RenderThread(FResolvedStaticMeshView& ResolvedView)
 			-> void;
-		auto ExecuteGBuffer_RenderThread(
-			FRHICommandListImmediate& CommandList,
-			FResolvedStaticMeshView& ResolvedView,
-			const FSceneView& View,
-			FRHIParallelRenderPassRef CompletePass,
-			const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs = {}
-		) -> void;
-
 		enum class EUniformPreparation : uint8 { Complete, Partial, Failed };
 		struct FCommandPreparationResult
 		{

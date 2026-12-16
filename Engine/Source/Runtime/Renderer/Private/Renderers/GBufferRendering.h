@@ -15,7 +15,6 @@ namespace Durin
 	struct FViewInfo;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
-	class FStaticMeshRenderer;
 	struct FPreparedReceiverGeometry;
 	struct FSceneRenderTelemetry;
 
@@ -74,7 +73,6 @@ namespace Durin
 		const FPreparedReceiverGeometry& Receiver;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		FStaticMeshRenderer& StaticMeshes;
 		RendererPrivate::FMeshDrawCommandStatsManager& MeshDrawCommandStats;
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;

@@ -174,8 +174,23 @@ namespace Durin
 		FExecutionContext Context;
 		PrepareExecution(Context, Allocator);
 		State->Lifecycle = ERDGBuilderState::Recording;
-		RecordPasses(CommandList, Context);
-		PublishExtractions(Context);
+		try
+		{
+			RecordPasses(CommandList, Context);
+			PublishExtractions(Context);
+		}
+		catch (...)
+		{
+			// Discard unpublished observations. Return outstanding allocator borrows only after readers exit.
+			State->Execution.DrainDispatchTasks();
+			State->Execution.DispatchCompletions.clear();
+			for (const auto& Request : Compiled->AllocationRequests)
+			{
+				const auto& Backing = State->Execution.Backings[Request.ResourceId];
+				if (Backing.Texture || Backing.Buffer) ReleaseResource(Context, Request.ResourceId);
+			}
+			throw;
+		}
 	}
 
 	auto FRDGBuilder::AcquireResource(FExecutionContext& Context, uint32 Id) -> void
@@ -239,14 +254,11 @@ namespace Durin
 
 	auto FRDGBuilder::ReleaseResource(FExecutionContext& Context, uint32 Id) -> void
 	{
-		auto& Backing = State->Execution.Backings[Id];
+		// Detach before calling the allocator so an exception cannot return the same borrow twice.
+		auto Backing = std::exchange(State->Execution.Backings[Id], {});
 		if (auto& Texture = State->Resources[Id].GraphTexture) Texture->Native = nullptr;
 		if (auto& Buffer = State->Resources[Id].GraphBuffer) Buffer->Native = nullptr;
 		Context.Allocator->Release(Compiled->AllocationRequests[Compiled->AllocationRequestIndices[Id]], Backing);
-		Backing.Texture = nullptr;
-		Backing.Buffer = nullptr;
-		Backing.TextureViews.reset();
-		Backing.BufferViews.clear();
 	}
 
 	auto FRDGBuilder::PrepareExecution(FExecutionContext& Context, Durin::FRDGResourceAllocator* Allocator) -> void
@@ -709,11 +721,12 @@ namespace Durin
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, Index, CommandList, Pass.Name));
 					const auto& Body = Declaration;
 					const FRDGPassResources Resources(*this, Index);
-					const FRDGRecordingScope Scope(CommandList, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
+					FRDGRecordingScope Scope(CommandList, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
 					if (Body.Mode == FRDGPass::EMode::ParallelRaster)
 					{
 						require(Pass.bRasterBegin && Pass.bRasterEnd && !Raster.bOpen);
 						CommandList.SwitchPipeline(ERHIPipeline::Graphics);
+						Scope.DispatchTasks = &State->Execution.DispatchTasks;
 						Body.Execute(CommandList,
 							std::make_shared<FRHIParallelRenderPassInfo>(ResolveRasterPassInfo(Index), FName(Pass.Name)));
 						bQueuedLists = true;
@@ -744,6 +757,7 @@ namespace Durin
 			DispatchCompletedBatch(Batch);
 		}
 		RetireWave();
+		WaitForDispatchPasses();
 		// The recorded command takes references before the allocator can drop them.
 		std::vector<FRHITrackedAccessInfo> FinalAccess;
 		for (uint32 Id = 0; Id < Compiled->Resources.size(); ++Id)

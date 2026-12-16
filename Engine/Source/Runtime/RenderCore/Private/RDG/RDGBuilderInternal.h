@@ -22,6 +22,9 @@ namespace Durin
 		struct FExecutionState final
 		{
 			std::vector<FRDGResourceBacking> Backings;
+			std::vector<Tasks::FTask> DispatchTasks;
+			std::vector<TMoveOnlyFunction<void()>> DispatchCompletions;
+			void DrainDispatchTasks();
 			FRDGAllocationStatistics AllocationStatistics;
 			std::optional<FRHIQueueId> GraphicsQueue;
 			std::optional<FRHIQueueId> IndependentComputeQueue;

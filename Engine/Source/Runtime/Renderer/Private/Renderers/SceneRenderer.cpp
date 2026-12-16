@@ -195,7 +195,6 @@ namespace Durin
 		View.GBufferOutput = AddGBufferPasses(Graph, Commands, { .View = View,
 			.Receiver = PreparedView.Receiver,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-			.StaticMeshes = SharedResources.StaticMeshRenderer,
 			.MeshDrawCommandStats = View.Observation.MeshDrawCommandStats,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.GBuffer = Bindings, .FullscreenGeometry = SharedResources.FullscreenGeometry, .Options = Options,

@@ -440,7 +440,7 @@ namespace Durin
 		RENDERER_API auto GetVisibleMeshDrawCommand(const FPreparedStaticMeshDraw& Draw, RendererPrivate::EMeshPipelinePass Pass) const
 			-> const RendererPrivate::FVisibleMeshDrawCommand*;
 		FStaticMeshRenderObservations Observations;
-		auto CanPublishGBufferFeedback() const -> bool;
+		auto CanPublishGBufferFeedback(FRDGBuilder& Graph) const -> bool;
 
 		auto IsReady(const FPreparedStaticMeshDraw& Draw) const -> bool
 		{

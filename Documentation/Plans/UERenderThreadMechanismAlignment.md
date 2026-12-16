@@ -2,7 +2,7 @@
 
 Summary: Qualify rendering CPU critical-path improvements and separate asynchronous draw recording, native translation, and ordered submission.
 
-Last reviewed: 2026-12-12
+Last reviewed: 2026-12-17
 Status: Active
 Completed:
 
@@ -11,7 +11,10 @@ Completed:
 Stage 0 needs an exclusive timing lane, windowed attribution, and frozen budgets.
 Stages 1–3 have functional delivery. The cache default, RT preparation cost, and
 occlusion overhead still need performance acceptance. Stage 4 is the remaining
-implementation stage. Stage 5 owns combined qualification and final acceptance.
+implementation stage. [P2](RDGDispatchPassAndRecordingLifetime.md) supplies the
+complete GBuffer handoff and deferred observation boundary for Stage 4.
+Native translation, submission and critical-path qualification remain open.
+Stage 5 owns combined qualification and final acceptance.
 
 The Stage 1 cache probe is frozen at `c162daf5f`. Its per-frame census scanned
 three tables and built temporary sets solely for the benchmark. The current

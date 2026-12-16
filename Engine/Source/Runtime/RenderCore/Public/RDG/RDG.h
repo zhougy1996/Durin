@@ -60,6 +60,10 @@ namespace Durin
 			std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask;
 		RENDERCORE_API static void WaitForAsyncExecuteTask();
 
+		// Complete raster passes can defer CPU observations until a reader or the graph epilogue.
+		RENDERCORE_API static void AddDispatchCompletion(FRHICommandListImmediate& Parent, TMoveOnlyFunction<void()> Publish);
+		RENDERCORE_API void WaitForDispatchPasses();
+
 		FRDGBuilder(const FRDGBuilder&) = delete;
 		auto operator=(const FRDGBuilder&)
 			-> FRDGBuilder& = delete;

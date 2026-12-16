@@ -46,20 +46,6 @@ namespace Durin
 				&& Binding->Declaration && !Binding->Streams.empty() && typeid(*Binding) == typeid(FStaticMeshBatchBinding);
 		}
 
-		auto ReduceGBufferMeshDrawCommandStats(const FMeshDrawCommandPassStats& Statistics,
-			FStaticMeshRenderObservations& Observations, std::span<const uint8> Families) -> void
-		{
-			for (const auto& Draw : Statistics.DrawData)
-			{
-				require(Draw.SourceDrawIndex < Families.size());
-				const bool bSpline = Families[Draw.SourceDrawIndex] != 0;
-				(bSpline ? Observations.GBufferSplineAttemptedDraws : Observations.GBufferLocalAttemptedDraws) += Draw.NumSourceDraws;
-				if (Draw.bSucceeded) (bSpline ? Observations.GBufferSplineSuccessfulDraws : Observations.GBufferLocalSuccessfulDraws) += Draw.NumSourceDraws;
-				else (bSpline ? Observations.GBufferSplineRejectedDraws : Observations.GBufferLocalRejectedDraws) += Draw.NumSourceDraws;
-				if (!bSpline && !Draw.bIndirect) Observations.GBufferLocalDirectSubmissions += Draw.NativeSubmissions;
-			}
-		}
-
 		auto FinalizeExecution(
 			FResolvedStaticMeshView& ResolvedView,
 			size_t ExpectedDraws,
@@ -607,29 +593,4 @@ namespace Durin
 		check(IsInRenderingThread());
 		FinalizeExecution(ResolvedView, ResolvedView.Observations.AttemptedDraws);
 	}
-
-	auto FStaticMeshRenderer::ExecuteGBuffer_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		FResolvedStaticMeshView& ResolvedView,
-		const FSceneView& View,
-		FRHIParallelRenderPassRef CompletePass,
-		const FMeshDrawCommandOverrideArgs& OverrideArgs
-	) -> void
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ExecuteGBuffer");
-		check(IsInRenderingThread()); check(CommandList.IsInsideRenderPass() != bool(CompletePass));
-		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass(EMeshPipelinePass::GBuffer);
-		auto& O = ResolvedView.Observations;
-		auto* Statistics = ResolvedView.GBufferPassStats;
-		if (Statistics) Statistics->DrawData.clear();
-		FParallelCommandListSet ParallelCommandLists(View, CommandList, std::move(CompletePass));
-		const auto Result = Pass.DispatchDraw(&ParallelCommandLists, CommandList, OverrideArgs, Statistics);
-		if (Statistics) ReduceGBufferMeshDrawCommandStats(*Statistics, O, ResolvedView.GBufferSourceFamilies);
-		O.GBufferAttemptedDraws += Result.Attempted; O.GBufferSuccessfulDraws += Result.Successful; O.GBufferRejectedDraws += Result.Rejected;
-		O.NativeDrawSubmissions += Result.NativeSubmissions; O.GBufferIndirectSubmissions += Result.IndirectSubmissions;
-		O.GBufferLocalSkippedDraws += ResolvedView.GBufferSkippedSources[0]; O.GBufferSplineSkippedDraws += ResolvedView.GBufferSkippedSources[1];
-		O.GBufferSkippedDraws += ResolvedView.GBufferSkippedSources[0] + ResolvedView.GBufferSkippedSources[1];
-		check(O.GBufferAttemptedDraws == O.GBufferSuccessfulDraws + O.GBufferRejectedDraws);
-	}
-
 } // namespace Durin

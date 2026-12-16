@@ -17,8 +17,7 @@ namespace Durin::RendererPrivate
 		uint32 MinDrawsPerCommandList = 64;
 	};
 
-	// UE-style per-pass recording group. Workers borrow the prepared pass until
-	// Dispatch joins them; the parent owns the inserted RHI payload afterwards.
+	// Open passes join locally. Complete RDG passes transfer recording to the graph.
 	class FParallelCommandListSet : public FMeshDrawRecordingPolicy
 	{
 	public:
@@ -30,14 +29,14 @@ namespace Durin::RendererPrivate
 		RENDERER_API auto NewParallelCommandList(const char* TaskName, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
 			TMoveOnlyFunction<void(FRHISubCommandList&)> Prepare = {}) -> Tasks::FTask;
 		RENDERER_API auto Dispatch() -> bool;
-		// Mesh recorders guarantee FinishRecording. Attach them before collecting their CPU statistics.
-		auto InsertRecordingPass() -> void;
 		auto GetParentCommandList() const -> FRHICommandList& { return Parent; }
 		auto SetViewportAndScissor(FRHICommandList& Commands) const -> void;
 		auto GetCompletePass() const -> const FRHIParallelRenderPassRef& { return CompletePass; }
 		float MinDepth = 0.0f, MaxDepth = 1.0f;
 		std::vector<Tasks::FTask> Prerequisites;
 	private:
+		friend struct FParallelMeshDrawCommandPass;
+		auto InsertRecordingPass() -> void;
 		struct FRecording
 		{
 			std::unique_ptr<FRHISubCommandList> Commands;

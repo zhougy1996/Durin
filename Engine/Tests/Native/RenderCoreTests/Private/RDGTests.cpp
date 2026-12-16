@@ -1352,6 +1352,121 @@ namespace Durin
 		EXPECT_TRUE(bRecorded);
 	}
 
+	TEST_F(FRDGSetupTests, DispatchedRasterRetainsTransientUntilReaderOrEpilogue)
+	{
+		class FContext final : public FBarrierRecordingContext
+		{
+		public:
+			uint32 Passes = 0;
+			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override { ++Passes; }
+			auto RHIEndRenderPass() -> void override {}
+		};
+		for (bool bReadEarly : {false, true})
+		{
+			FContext Backend;
+			FRHICommandListExecutor Executor(Backend);
+			FRDGBuilder Graph;
+			FTestRDGAllocator Allocator;
+			Tasks::FTaskEvent Gate("RDG.Test.DelayRaster");
+			Tasks::FTask Recording;
+			uint32 Publications = 0, Releases = 0;
+			auto Physical = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Delayed", 16, 16,
+				EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable));
+			// Consume one batch and start another of identical size inside the next callback.
+			if (bReadEarly)
+			{
+				auto Prior = Graph.AllocParameters<FRenderTargetBindingSlots>();
+				Prior->Output[0] = {Graph.RegisterExternalTexture(Physical, "Prior", ERHIAccess::Discard,
+					ERHIAccess::ColorAttachmentReadWrite), WholeColor(), ERHIRenderTargetLoadAction::Clear};
+				Graph.AddParallelRasterPass("Prior", Prior,
+					[](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots&, FRHIParallelRenderPassRef Info) {
+						FRHICommandList::FChildren Children;
+						auto& Child = Children.emplace_back(std::make_unique<FRHISubCommandList>(Info));
+						FRDGBuilder::LaunchParallelRecording("RDG.Test.Prior", Commands, *Child,
+							[](FRHISubCommandList& List) { List.FinishRecording(); }, {});
+						Commands.InsertParallelRenderPass(Info, std::move(Children));
+					}, {});
+			}
+			const auto Target = CreateTestTexture(Graph, "Delayed", Physical);
+			auto Params = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			Params->Output[0] = {Target, WholeColor(), ERHIRenderTargetLoadAction::Clear};
+			const auto Pass = Graph.AddParallelRasterPass("Delayed", Params,
+				[&](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots& Values, FRHIParallelRenderPassRef Info) {
+					if (bReadEarly) Graph.WaitForDispatchPasses();
+					FRHICommandList::FChildren Children;
+					auto& Child = Children.emplace_back(std::make_unique<FRHISubCommandList>(Info));
+					Recording = FRDGBuilder::LaunchParallelRecording("RDG.Test.Child", Commands, *Child,
+						[&](FRHISubCommandList& List) {
+							EXPECT_EQ(Values.Output[0].Texture->GetRHI(), Allocator.CreatedTextures.front().GetReference());
+							List.FinishRecording();
+						}, Tasks::Prerequisites(Gate));
+					Commands.InsertParallelRenderPass(Info, std::move(Children));
+					FRDGBuilder::AddDispatchCompletion(Commands, [&] {
+						EXPECT_TRUE(Recording.IsCompleted());
+						++Publications;
+					});
+				}, {});
+			Graph.MarkPassRoot(Pass, "Delayed raster");
+			if (bReadEarly)
+			{
+				auto More = Graph.AllocParameters<FRenderTargetBindingSlots>();
+				More->Output[0] = {Target, WholeColor(), ERHIRenderTargetLoadAction::Load};
+				auto Last = Graph.AddRasterPass("LaterUse", More, [](FRHICommandListImmediate&) {});
+				Graph.MarkPassRoot(Last, "Later logical last use");
+			}
+			Allocator.OnRelease = [&](uint32) {
+				EXPECT_TRUE(Recording.IsCompleted());
+				++Releases;
+			};
+			RDGTest::AddPass(Graph, "Next", ERDGPassType::Copy, RDGTest::FEmpty{}, [&](FRHICommandListImmediate&) {
+				EXPECT_TRUE(Recording.IsValid());
+				EXPECT_FALSE(Recording.IsCompleted());
+				EXPECT_EQ(Releases, 0u);
+				EXPECT_EQ(Publications, 0u);
+				Gate.Trigger();
+				if (bReadEarly)
+				{
+					Graph.WaitForDispatchPasses();
+					EXPECT_EQ(Publications, 1u);
+				}
+			});
+			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			EXPECT_EQ(Publications, 1u);
+			EXPECT_EQ(Releases, 1u);
+			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			EXPECT_EQ(Backend.Passes, bReadEarly ? 3u : 1u);
+		}
+	}
+
+	TEST_F(FRDGSetupTests, FailedDispatchDrainsReadersAndDiscardsUnpublishedObservations)
+	{
+		FRDGBuilder Graph;
+		FTestRDGAllocator Allocator;
+		Tasks::FTask Recording;
+		bool bPublished = false;
+		auto Params = Graph.AllocParameters<FRenderTargetBindingSlots>();
+		auto Target = CreateTestTexture(Graph, "Failed", MakeGraphTexture("Failed"));
+		Params->Output[0] = {Target, WholeColor(), ERHIRenderTargetLoadAction::Clear};
+		const auto Pass = Graph.AddParallelRasterPass("Failed", Params,
+			[&](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots&, FRHIParallelRenderPassRef Info) {
+				FRHICommandList::FChildren Children;
+				auto& Child = Children.emplace_back(std::make_unique<FRHISubCommandList>(Info));
+				Recording = FRDGBuilder::LaunchParallelRecording("RDG.Test.Failure", Commands, *Child,
+					[Target](FRHISubCommandList& List) {
+						require(Target->GetRHI());
+						List.FinishRecording();
+					}, {});
+				Commands.InsertParallelRenderPass(Info, std::move(Children));
+				FRDGBuilder::AddDispatchCompletion(Commands, [&] { bPublished = true; });
+				throw std::runtime_error("Injected dispatch failure");
+			}, {});
+		Graph.MarkPassRoot(Pass, "Fail after handoff");
+		Allocator.OnRelease = [&](uint32) {
+			if (Recording.IsCompleted() && !bPublished) std::fputs("drained before release\n", stderr);
+		};
+		EXPECT_DEATH(Graph.Execute(GetCommandList(), &Allocator), "drained before release");
+	}
+
 	TEST_F(FRDGSetupTests, AbandonAndFailedCompileDrainBeforeGraphStorage)
 	{
 		for (bool bFailCompile : {false, true})
@@ -7611,8 +7726,10 @@ namespace Durin
 		Graph.QueueTextureExtraction(T, &OutTexture, ERHIAccess::ComputeShaderRead);
 		Graph.QueueBufferExtraction(B, &OutBuffer, ERHIAccess::TransferRead);
 		FTestRDGAllocator Allocator;
+		bool bReleased = false;
 		Allocator.OnRelease = [&](uint32) {
 			if (OutTexture != PreviousTexture || OutBuffer != PreviousBuffer) throw std::runtime_error("early publication");
+			if (std::exchange(bReleased, true)) throw std::runtime_error("double release");
 			throw std::runtime_error("release failed before publication");
 		};
 		EXPECT_DEATH(Graph.Execute(GetCommandList(), &Allocator), "release failed before publication");

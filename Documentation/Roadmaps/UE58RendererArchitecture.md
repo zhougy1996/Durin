@@ -18,8 +18,9 @@ completed P0b. Draws and PSO collection use material resources, and proxies
 own uniform caches. P0c completed resource-owned PSO collection and
 source-free first-draw qualification. Shader Stage 8 passed with stable
 variant counts and smaller Cook outputs. P1 completed static command
-publication and relevance indices. P2 owns RDG dispatch pass recording
-lifetime. P4 must connect relevance readers to the cache task.
+publication and relevance indices. P2 moved complete GBuffer recording
+lifetime into RDG. P3 can feed setup prerequisites into the same child
+recorders. P4 must connect relevance readers to the cache task.
 
 The reference checkout at `E:/Programs/Epic Games/UE_5.8` reports 5.8.0,
 CL 53629095. Record the version again when comparing another installation.
@@ -76,11 +77,10 @@ and migrate callers together when existing APIs force earlier waits.
   [Stage 4](../Plans/SceneStaticMeshCommandPublication.md#stage-4-implementation-and-measurements)
   verified one producer, stable LOD ranges and pass decisions, compact
   command indices and matching inline and threaded membership.
-- [ ] P2: RDG Dispatch Pass and Recording Lifetime. Extend P1 task ownership to
-  dispatched command lists. Exit when a raster pass can return before recording
-  finishes, ordered submission honors prerequisites, and failed or abandoned
-  graphs retire all borrowed data. Coordinate the RHI handoff with render
-  thread alignment Stage 4.
+- [x] P2: [RDG Dispatch Pass and Recording Lifetime](../Plans/RDGDispatchPassAndRecordingLifetime.md).
+  Complete raster callbacks can return with pending child lists. RHI orders
+  their replay and RDG drains CPU borrows through success and unwind.
+  Render thread alignment Stage 4 retains native qualification.
 - [ ] P3: Parallel Mesh Draw Command Pass Setup. After P1 and P2, move dynamic
   command construction, sorting, instancing and CPU culling preparation into
   pass tasks. Accept visible command references and explicit build requests.

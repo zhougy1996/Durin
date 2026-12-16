@@ -304,8 +304,8 @@ namespace Durin
 		auto Copy = Graph.AllocParameters<P>();
 		Copy->Source = RDGCopySource({Results, 0, ResultBytes});
 		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.Occlusion.Readback"), ERDGPassType::Copy, Copy,
-			[Feedback, &Meshes](FRHICommandListImmediate& Commands, const P& Params) {
-				if (Meshes.CanPublishGBufferFeedback())
+			[Feedback, &Meshes, &Graph](FRHICommandListImmediate& Commands, const P& Params) {
+				if (Meshes.CanPublishGBufferFeedback(Graph))
 					EnqueueRDGBufferReadback(Commands, Params.Source, Feedback->Readback);
 			});
 		Graph.MarkPassRoot(Pass, "Persistent view occlusion feedback");

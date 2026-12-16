@@ -1,4 +1,5 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "RDG/RDG.h"
 #include "Tasks/TaskScheduler.h"
 #include "PSOPrecache.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
@@ -952,8 +953,9 @@ namespace Durin
 		return true;
 	}
 	// Readback observers need the whole submitted batch. Lighting needs only the attachments.
-	auto FResolvedStaticMeshView::CanPublishGBufferFeedback() const -> bool
+	auto FResolvedStaticMeshView::CanPublishGBufferFeedback(FRDGBuilder& Graph) const -> bool
 	{
+		Graph.WaitForDispatchPasses();
 		if (!Observations.GBufferSuccessfulDraws || Observations.GBufferRejectedDraws) return false;
 		size_t Expected = 0;
 		for (const auto& Draw : GetMeshDrawCommandPass(EMeshPipelinePass::GBuffer).GetMeshDrawCommands())

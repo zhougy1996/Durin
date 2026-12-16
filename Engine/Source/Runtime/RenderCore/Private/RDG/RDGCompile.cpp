@@ -1118,6 +1118,11 @@ namespace Durin
 		for (const auto& Alias : Plan.AliasingHandoffs) ReleasePass[Alias.BeforeResource] = Alias.ConsumerPass;
 		for (const auto& Barrier : FinalBarriers.GetBufferTransitions()) ReleasePass[Barrier.ResourceId] = Epilogue;
 		for (const auto& Barrier : FinalBarriers.GetTextureTransitions()) ReleasePass[Barrier.ResourceId] = Epilogue;
+		// A complete raster callback may return while its children still resolve declared resources.
+		// Extend the CPU borrow only. GPU aliasing and barriers still follow logical use.
+		for (const auto& Pass : RuntimePasses)
+			if (Pass.Declaration.Mode == FRDGPass::EMode::ParallelRaster)
+				Pass.Declaration.EnumerateResources([&](uint32 Id, auto, uint32) { ReleasePass[Id] = Epilogue; });
 
 		for (const auto& Request : AllocationRequests)
 		{

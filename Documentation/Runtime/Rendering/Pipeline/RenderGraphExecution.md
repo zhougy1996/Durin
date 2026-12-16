@@ -4,7 +4,7 @@ Summary: Define how one declared render graph becomes an ordered, bounded submis
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-17
 
 ## Compilation and Ordering
 
@@ -240,6 +240,8 @@ recorders. The render thread then releases last-use
 resources in compiled order before the next wave, immediate callback, or extraction.
 `SetDrawCounter` associates subsequent declarations with an optional
 `FRHIDrawCounter` until replaced or cleared. Only retained callbacks contribute.
+An explicit counter can force a synchronous draw-count observation at the
+callback boundary, including for complete raster passes.
 The counter must remain alive until recording completes. The caller can read
 the aggregate after execution without retaining per-pass statistics.
 
@@ -283,7 +285,17 @@ The compiled plan lists resource IDs to acquire and release at each pass. A merg
 raster group acquires its members’ backing at group entry and returns it after the
 native render pass ends. Aliasing barriers follow the original first-use pass. An alias
 predecessor stays live through its successor's first use. Resources needed by final
-barriers return after the epilogue, and extracted resources return after publication.
+barriers return after the epilogue. Extraction takes counted references before
+returning allocator borrows and publishes destinations after all releases succeed.
+
+[Dispatched raster children](RenderGraph.md#dispatched-raster-recording) can
+outlive the last logical use of any declared attachment, buffer or view.
+The compiler schedules those CPU releases in the existing epilogue, even
+if a later pass also uses the backing or a complete pass finishes inline.
+Logical GPU use and alias barriers retain their original positions.
+Ordinary passes keep their last-use return points. On recording unwind the graph drains readers,
+discards pending publications and returns outstanding borrows. Each backing
+is detached before calling the allocator, including when release throws.
 Ordinary allocations are borrowed across their recorded uses; preserving their
 contents across executions requires extraction, not merely a strong reference.
 

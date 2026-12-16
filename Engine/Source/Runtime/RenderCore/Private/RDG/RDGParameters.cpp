@@ -3,6 +3,7 @@
 #include "Templates/GuardValue.h"
 #include "DynamicRHI.h"
 #include "RenderingThread.h"
+#include "Profiling/Profiling.h"
 
 namespace Durin::RDGPrivate
 {
@@ -721,6 +722,9 @@ namespace Durin
 		std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask
 	{
 		const auto* Pass = GExecutingPass && &GExecutingPass->Commands == &Parent ? GExecutingPass : nullptr;
+		// Reserve the graph's handle before a worker can borrow its parameters.
+		auto* Pending = Pass ? Pass->DispatchTasks : nullptr;
+		if (Pending) Pending->emplace_back();
 		auto Task = Tasks::Launch(Name, [Graph = Pass ? &Pass->Resources.Graph : nullptr,
 			Index = Pass ? Pass->Resources.PassIndex : 0u, Parameters = Pass ? &Pass->Parameters : nullptr,
 			PassName = Pass ? Pass->PassName : std::string_view{}, Type = Pass ? Pass->PassType : ERDGPassType::Graphics,
@@ -738,6 +742,7 @@ namespace Durin
 				Record(Recorder);
 			}
 		}, Prerequisites);
+		if (Pending) Pending->back() = Task;
 		if (IsInRenderingThread() && !Task.IsCompleted())
 		{
 			if (AsyncExecuteTasks.size() == AsyncExecuteTasks.capacity())
@@ -745,6 +750,35 @@ namespace Durin
 			AsyncExecuteTasks.push_back(Task);
 		}
 		return Task;
+	}
+
+	void FRDGBuilder::AddDispatchCompletion(FRHICommandListImmediate& Parent, TMoveOnlyFunction<void()> Publish)
+	{
+		const auto& Scope = FRDGRecordingScope::ForCommandList(Parent);
+		require(Scope.DispatchTasks && Publish);
+		Scope.Resources.Graph.State->Execution.DispatchCompletions.push_back(std::move(Publish));
+	}
+
+	void FRDGBuilder::FState::FExecutionState::DrainDispatchTasks()
+	{
+		for (const auto& Task : DispatchTasks)
+		{
+			if (!Task.IsValid()) continue;
+			if (IsInRenderingThread())
+				require(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Task,
+					std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RenderThread_Local));
+			else require(Task.Wait());
+		}
+		DispatchTasks.clear();
+	}
+
+	void FRDGBuilder::WaitForDispatchPasses()
+	{
+		auto& Execution = State->Execution;
+		if (Execution.DispatchTasks.empty() && Execution.DispatchCompletions.empty()) return;
+		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForDispatchPasses");
+		Execution.DrainDispatchTasks();
+		for (auto& Publish : std::exchange(Execution.DispatchCompletions, {})) Publish();
 	}
 
 	void FRDGBuilder::WaitForAsyncExecuteTask()

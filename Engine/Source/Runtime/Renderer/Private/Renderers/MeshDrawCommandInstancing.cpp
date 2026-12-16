@@ -66,9 +66,8 @@ namespace Durin::RendererPrivate
 		Children.reserve(Recordings.size());
 		for (auto& Recording : Recordings) Children.push_back(std::move(Recording.Commands));
 		Parent.InsertParallelRenderPass(CompletePass, std::move(Children));
-		if (auto* Immediate = dynamic_cast<FRHICommandListImmediate*>(&Parent);
-			Immediate && Immediate->IsRHIThreadEnabled() && Immediate->CanDispatchToRHIThread())
-			Immediate->DispatchToRHIThread();
+		// LaunchParallelRecording registered these same handles with the executing RDG pass.
+		Recordings.clear();
 	}
 
 	auto FParallelCommandListSet::Dispatch() -> bool
@@ -105,10 +104,79 @@ namespace Durin::RendererPrivate
 		return AllRecorded;
 	}
 
-	auto FParallelMeshDrawCommandPass::DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
-		const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics) const -> FMeshDrawCommandPassResult
+	auto FParallelMeshDrawCommandPass::RecordRanges(FParallelCommandListSet& Set, uint32 StartIndex,
+		uint32 NumMeshDrawCommands, uint32 NumTasks, const FMeshDrawCommandOverrideArgs& OverrideArgs,
+		FMeshDrawCommandPassStats* Statistics) const
 	{
-		return DispatchDraw(ParallelCommandListSet, Commands, 0, static_cast<uint32>(VisibleMeshDrawCommands.size()), OverrideArgs, Statistics);
+		require(bFinalized);
+		const uint32 DrawsPerTask = 1u + (NumMeshDrawCommands - 1) / NumTasks;
+		struct FTaskOutput
+		{
+			FMeshDrawCommandPassResult Result;
+			FMeshDrawCommandPassStats Statistics;
+			std::vector<FGraphicsPipelineStateRef> RequiredPipelines;
+		};
+		// Keep partial launches safe even when preparing a later list throws.
+		auto Outputs = std::make_shared<std::vector<FTaskOutput>>(NumTasks);
+		for (uint32 TaskIndex = 0, First = 0; First < NumMeshDrawCommands; ++TaskIndex)
+		{
+			const uint32 Count = std::min(DrawsPerTask, NumMeshDrawCommands - First);
+			auto Prepare = [&](FRHISubCommandList& Child) {
+				const FGraphicsMinimalPipelineStateInitializer* PreviousPipelineId = nullptr;
+				for (const auto& Visible : std::span(VisibleMeshDrawCommands).subspan(StartIndex + First, Count))
+				{
+					if (!Visible.bSourceReady || !Visible.Command) continue;
+					const auto* State = Visible.Command->CachedPipelineId.get();
+					if (!State || State == PreviousPipelineId || !State->IsBound()) continue;
+					PreviousPipelineId = State;
+					auto Initializer = State->AsGraphicsPipelineStateInitializer();
+					Child.ApplyCachedRenderTargets(Initializer);
+					(*Outputs)[TaskIndex].RequiredPipelines.push_back(
+						PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Child, Initializer));
+				}
+			};
+			Set.NewParallelCommandList("Renderer.DrawVisibleMeshCommands",
+				[this, First = StartIndex + First, Count, OverrideArgs, Outputs, TaskIndex, bStats = Statistics != nullptr](FRHISubCommandList& Child) {
+					DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Record");
+					FMeshDrawCommandStateCache Cache;
+					auto& Output = (*Outputs)[TaskIndex];
+					Output.Result = Draw(Child, First, Count, OverrideArgs, &Cache, bStats ? &Output.Statistics : nullptr);
+					Child.FinishRecording();
+				}, Prepare);
+			First += Count;
+		}
+		return [Outputs = std::move(Outputs), Statistics] {
+			FMeshDrawCommandPassResult Result;
+			for (auto& Output : *Outputs)
+			{
+				const auto& Part = Output.Result;
+				Result.Attempted += Part.Attempted; Result.Successful += Part.Successful; Result.Rejected += Part.Rejected;
+				Result.NativeSubmissions += Part.NativeSubmissions; Result.IndirectSubmissions += Part.IndirectSubmissions;
+				Result.bComplete &= Part.bComplete; Result.bRenderedGeometry |= Part.bRenderedGeometry;
+				if (Statistics) Statistics->DrawData.insert(Statistics->DrawData.end(), Output.Statistics.DrawData.begin(), Output.Statistics.DrawData.end());
+			}
+			return Result;
+		};
+	}
+
+	auto FParallelMeshDrawCommandPass::Dispatch(FParallelCommandListSet& Set, FRHICommandListImmediate& Commands,
+		const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics,
+		TMoveOnlyFunction<void(FMeshDrawCommandPassResult)> Publish) const -> void
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Dispatch");
+		require(Set.GetCompletePass() && &Set.GetParentCommandList() == &Commands && Publish);
+		const auto Count = static_cast<uint32>(VisibleMeshDrawCommands.size());
+		const auto NumTasks = Set.GetTaskCount(Count);
+		if (NumTasks < 2)
+		{
+			Publish(DispatchDraw(&Set, Commands, 0, Count, OverrideArgs, Statistics));
+			return;
+		}
+		auto Reduce = RecordRanges(Set, 0, Count, NumTasks, OverrideArgs, Statistics);
+		FRDGBuilder::AddDispatchCompletion(Commands, [Reduce = std::move(Reduce), Publish = std::move(Publish)]() mutable {
+			Publish(Reduce());
+		});
+		Set.InsertRecordingPass();
 	}
 
 	auto FParallelMeshDrawCommandPass::DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
@@ -134,77 +202,11 @@ namespace Durin::RendererPrivate
 			return Draw(Commands, StartIndex, NumMeshDrawCommands, OverrideArgs, nullptr, Statistics);
 		}
 		require(&ParallelCommandListSet->GetParentCommandList() == &Commands);
-		require(bFinalized);
-		const uint32 DrawsPerTask = 1u + (NumMeshDrawCommands - 1) / NumTasks;
-		struct FTaskOutput
-		{
-			FMeshDrawCommandPassResult Result;
-			FMeshDrawCommandPassStats Statistics;
-			std::vector<FGraphicsPipelineStateRef> RequiredPipelines;
-		};
-		// Output and handle storage is fixed before any callback borrows it.
-		std::vector<FTaskOutput> Outputs(NumTasks);
-		struct FDrainBeforeOutputs
-		{
-			std::vector<Tasks::FTask> Tasks;
-			~FDrainBeforeOutputs() { for (auto& Task : Tasks) require(Task.Wait()); }
-		} Drain;
-		Drain.Tasks.reserve(NumTasks);
-		for (uint32 TaskIndex = 0, First = 0; First < NumMeshDrawCommands; ++TaskIndex)
-		{
-			const uint32 Count = std::min(DrawsPerTask, NumMeshDrawCommands - First);
-			auto Prepare = [&](FRHISubCommandList& Child) {
-				const FGraphicsMinimalPipelineStateInitializer* PreviousPipelineId = nullptr;
-				for (const auto& Visible : std::span(VisibleMeshDrawCommands).subspan(StartIndex + First, Count))
-				{
-					if (!Visible.bSourceReady || !Visible.Command) continue;
-					const auto* State = Visible.Command->CachedPipelineId.get();
-					if (!State || State == PreviousPipelineId || !State->IsBound()) continue;
-					PreviousPipelineId = State;
-					auto Initializer = State->AsGraphicsPipelineStateInitializer();
-					Child.ApplyCachedRenderTargets(Initializer);
-					Outputs[TaskIndex].RequiredPipelines.push_back(
-						PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Child, Initializer));
-				}
-			};
-			auto Task = ParallelCommandListSet->NewParallelCommandList("Renderer.DrawVisibleMeshCommands",
-				[this, First = StartIndex + First, Count, OverrideArgs, Output = &Outputs[TaskIndex], bStats = Statistics != nullptr](FRHISubCommandList& Child) {
-					DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Record");
-					FMeshDrawCommandStateCache Cache;
-					Output->Result = Draw(Child, First, Count, OverrideArgs, &Cache, bStats ? &Output->Statistics : nullptr);
-					Child.FinishRecording();
-				}, Prepare);
-			Drain.Tasks.push_back(std::move(Task));
-			First += Count;
-		}
+		auto Reduce = RecordRanges(*ParallelCommandListSet, StartIndex, NumMeshDrawCommands, NumTasks, OverrideArgs, Statistics);
+		if (ParallelCommandListSet->Dispatch()) return Reduce();
 		FMeshDrawCommandPassResult Result;
-		bool bSucceeded = true;
-		if (ParallelCommandListSet->GetCompletePass())
-		{
-			ParallelCommandListSet->InsertRecordingPass();
-			for (auto& Task : Drain.Tasks)
-			{
-				if (IsInRenderingThread())
-					require(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Task, std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RenderThread_Local));
-				else require(Task.Wait());
-			}
-		}
-		else bSucceeded = ParallelCommandListSet->Dispatch();
-		Drain.Tasks.clear(); // Dispatch joined every recorder, including failed ones.
-		if (!bSucceeded)
-		{
-			for (const auto& Visible : std::span(VisibleMeshDrawCommands).subspan(StartIndex, NumMeshDrawCommands))
-				Result.Record(Visible.NumSourceDraws, false, 0, false);
-			return Result;
-		}
-		for (auto& Output : Outputs)
-		{
-			const auto& Part = Output.Result;
-			Result.Attempted += Part.Attempted; Result.Successful += Part.Successful; Result.Rejected += Part.Rejected;
-			Result.NativeSubmissions += Part.NativeSubmissions; Result.IndirectSubmissions += Part.IndirectSubmissions;
-			Result.bComplete &= Part.bComplete; Result.bRenderedGeometry |= Part.bRenderedGeometry;
-			if (Statistics) Statistics->DrawData.insert(Statistics->DrawData.end(), Output.Statistics.DrawData.begin(), Output.Statistics.DrawData.end());
-		}
+		for (const auto& Visible : std::span(VisibleMeshDrawCommands).subspan(StartIndex, NumMeshDrawCommands))
+			Result.Record(Visible.NumSourceDraws, false, 0, false);
 		return Result;
 	}
 

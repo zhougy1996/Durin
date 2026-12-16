@@ -191,12 +191,16 @@ namespace Durin::RendererPrivate
 			const FMeshDrawCommandOverrideArgs& OverrideArgs = {}, FMeshDrawCommandStateCache* Cache = nullptr, FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
 		// Null selects the ordinary serial Draw path. Non-null partitions the final
 		// visible commands, including compacted instance-culling commands, in order.
-		RENDERER_API auto DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
-			const FMeshDrawCommandOverrideArgs& OverrideArgs = {}, FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
+		// A complete RDG raster pass publishes observations only after its recording tasks finish.
+		auto Dispatch(FParallelCommandListSet& Set, FRHICommandListImmediate& Commands,
+			const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics,
+			TMoveOnlyFunction<void(FMeshDrawCommandPassResult)> Publish) const -> void;
 		RENDERER_API auto DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
 			uint32 StartIndex, uint32 NumMeshDrawCommands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {},
 			FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
 	private:
+		auto RecordRanges(FParallelCommandListSet& Set, uint32 StartIndex, uint32 NumMeshDrawCommands, uint32 NumTasks,
+			const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics) const;
 		friend class FDynamicPassMeshDrawListContext;
 		friend struct FMeshDrawCommandPassTestAccess;
 		friend RENDERER_API auto SetupMeshDrawCommands(FRDGBuilder&, const FPreparedStaticMeshView&, FResolvedStaticMeshView&,
