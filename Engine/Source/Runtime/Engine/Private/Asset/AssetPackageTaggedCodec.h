@@ -67,8 +67,10 @@ namespace Durin::AssetPrivate
 		auto ReadLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out)
 			-> std::expected<void, UnifiedError::FError>;
 		// Requires validated tables. Internal edges and editor-only flags are opt-in for Cook.
+		// Removed imports may also appear in surviving edges to the same package.
 		ENGINE_API auto ExtractReferences(const ObjectPackage::FLinkerTables& Linker, const FAssetPackageFingerprint& Fingerprint,
-			std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal = false)
+			std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal = false,
+			std::unordered_set<FPackagePath>* OutRemovedImports = nullptr)
 			-> std::expected<void, UnifiedError::FError>;
 		ENGINE_API auto Inspect(const FAssetPackageReadContext& Context,
 			FAssetPackageInspection& OutInspection) -> std::expected<void, Durin::UnifiedError::FError>;

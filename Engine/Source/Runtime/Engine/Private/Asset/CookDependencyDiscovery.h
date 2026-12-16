@@ -1,14 +1,13 @@
 #pragma once
+#include "CoreMinimal.h"
 #include "PackageLoadTransaction.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 
-#include "CoreMinimal.h"
 #include "EngineAPI.h"
 
 #include "Asset/Cook.h"
 #include "Asset/MutationExtensions.h"
-#include "Asset/PackageInspection.h"
 #include "Asset/PackageSchema.h"
 #include "Asset/References.h"
 #include "AssetRegistry/References.h"
@@ -79,7 +78,15 @@ namespace Durin::AssetPrivate
 			FByteBuffer PackageIdentity;
 			FByteBuffer BulkIdentity;
 			std::map<std::string, std::filesystem::path> DeclaredFiles;
-			FAssetPackageInspection Inspection;
+			struct FExportIdentity
+			{
+				std::string Path;
+				bool bTopLevel;
+			};
+			// SourceObjectId is the one-based export index.
+			std::vector<FExportIdentity> Exports;
+			std::vector<FPackagePath> HardPackages;
+			std::vector<FPackagePath> BuildPackages;
 			std::vector<FAssetReferenceEdge> References;
 			std::vector<FCookBuildDependency> Dependencies;
 			std::map<std::pair<ECookBuildDependencyKind, std::string>, FByteBuffer> DeclaredValues;
@@ -91,8 +98,9 @@ namespace Durin::AssetPrivate
 			std::unordered_set<std::string> ExcludedObjects;
 			std::vector<std::vector<FCookDependencyDeclaration>> DeclarationGroups;
 		};
-		auto CaptureProjection(const FPackagePath& Path, FInput& Input) -> FCookInputResult;
+		auto CaptureProjection(const FPackagePath& Path, FInput& Input, std::set<FGuid> UsedVersions) -> FCookInputResult;
 		auto MakeContext(const FPackagePath& Path) -> FObjectCookContext;
+		auto ReadSource(const FPackagePath& Path, FInput& Input, std::set<FGuid>& UsedVersions) -> FCookInputResult;
 		auto AcquirePackage(const FPackagePath& Path) -> FCookInputResult;
 		auto ReadFile(const std::filesystem::path& File, FByteBuffer& Out) -> FCookInputResult;
 		auto Resolve(const FPackagePath& Requested, FPackagePath& Final) -> FCookInputResult;

@@ -5,7 +5,6 @@
 #include "PackageLoadTransaction.h"
 #include "CookDependencyDiscovery.h"
 #include "CookMemoryBudget.h"
-#include "AssetPackageLinkerSchema.h"
 #include "Engine/AssetManager.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
@@ -146,14 +145,11 @@ namespace Durin::AssetPrivate
 		return Context;
 	}
 
-	auto FCookDependencyDiscovery::CaptureProjection(const FPackagePath& Path, FInput& Input) -> FCookInputResult
+	auto FCookDependencyDiscovery::CaptureProjection(const FPackagePath& Path, FInput& Input, std::set<FGuid> UsedVersions) -> FCookInputResult
 	{
 		FCookPackageBuildInputs SchemaNode{.Package = Path};
-		for (const auto& Object : Input.Inspection.Objects) Input.SchemaClasses.insert(Object.ClassName);
 		std::vector<std::string> Classes(Input.SchemaClasses.begin(), Input.SchemaClasses.end());
 		bool PreciseVersions = true;
-		std::set<FGuid> UsedVersions;
-		for (const auto& Version : Input.Inspection.CustomVersions) UsedVersions.insert(Version.Guid);
 		for (size_t ClassIndex = 0; ClassIndex < Classes.size(); ++ClassIndex)
 		{
 			const auto Name = Classes[ClassIndex];
@@ -255,10 +251,10 @@ namespace Durin::AssetPrivate
 		if (bReuseProjection)
 		{
 			const auto& Records = Previous->second->Records;
-			bReuseProjection = std::ranges::count(Records, ECookBuildDependencyKind::SourcePackage, &FCookBuildDependency::Kind) == Input.Inspection.Objects.size();
-			for (const auto& Object : Input.Inspection.Objects)
+			bReuseProjection = std::ranges::count(Records, ECookBuildDependencyKind::SourcePackage, &FCookBuildDependency::Kind) == Input.Exports.size();
+			for (const auto& Export : Input.Exports)
 				bReuseProjection &= std::ranges::any_of(Records, [&](const auto& Record) {
-					return Record.Kind == ECookBuildDependencyKind::SourcePackage && Record.LogicalName == Object.ObjectPath && Record.Value.size() == 1;
+					return Record.Kind == ECookBuildDependencyKind::SourcePackage && Record.LogicalName == Export.Path && Record.Value.size() == 1;
 				});
 		}
 		std::vector<FCookDependencyDeclaration> InstanceDeclarations;
@@ -298,16 +294,17 @@ namespace Durin::AssetPrivate
 				Objects.emplace(RelativePath, Object);
 				for (auto* Child : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::LiveOnly)) Pending.emplace_back(RelativePath + "/" + Child->GetName(), Child);
 			}
-			for (const auto& Stored : Input.Inspection.Objects)
+			for (const auto& Export : Input.Exports)
 			{
 				if (auto Result = CheckCancellation(); !Result) return Result;
-				const auto Found = Objects.find(Stored.ObjectPath);
-				if (Found == Objects.end()) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaClass, .Package = Path, .Name = Stored.ObjectPath});
+				const auto& ObjectPath = Export.Path;
+				const auto Found = Objects.find(ObjectPath);
+				if (Found == Objects.end()) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaClass, .Package = Path, .Name = ObjectPath});
 				auto Context = MakeContext(Path);
 				auto* Object = Found->second;
 				const bool Included = IsObjectIncludedForCook(Object, Platform);
-				if (!Included) Input.ExcludedObjects.insert(Stored.ObjectPath);
-				Input.Projection.Records.push_back({ECookBuildDependencyKind::SourcePackage, Stored.ObjectPath, {Included ? std::byte{1} : std::byte{0}}});
+				if (!Included) Input.ExcludedObjects.insert(ObjectPath);
+				Input.Projection.Records.push_back({ECookBuildDependencyKind::SourcePackage, ObjectPath, {Included ? std::byte{1} : std::byte{0}}});
 				Object->OnCookEvent(ECookEvent::PlatformCookDependencies, Context);
 				Input.bDependenciesComplete &= Context.bDependenciesComplete;
 				Input.Projection.bCanReuseWithoutLoading &= Context.bDependenciesComplete;
@@ -403,9 +400,19 @@ namespace Durin::AssetPrivate
 			return Fail(FCookInputFailure{.Error = ECookInputError::PackageLimit, .Package = Path, .Actual = Inputs.size(), .Maximum = MaximumCookDependencyRecords});
 		if (Request.ReportProgress) Request.ReportProgress({ECookOperationStage::Discovery, Path, Inputs.size(), 0});
 		if (auto Result = CheckCancellation(); !Result) return Result;
+		FInput Input;
+		std::set<FGuid> UsedVersions;
+		if (auto Result = ReadSource(Path, Input, UsedVersions); !Result) return Result;
+		auto& Stored = Inputs.emplace(Path, std::move(Input)).first->second;
+		return CaptureProjection(Path, Stored, std::move(UsedVersions));
+	}
+
+	// Release the source bytes and decoded values before projection can load the package.
+	auto FCookDependencyDiscovery::ReadSource(const FPackagePath& Path, FInput& Input,
+		std::set<FGuid>& UsedVersions) -> FCookInputResult
+	{
 		const auto* Data = Registry.Catalog.FindExact(Path);
 		if (!Data) return Fail(FCookInputFailure{.Error = ECookInputError::UnknownPackage, .Package = Path});
-		FInput Input;
 		FByteBuffer PackageBytes, BulkBytes;
 		if (auto Result = ReadFile(Data->PhysicalPath, PackageBytes); !Result) return Result;
 		if (Data->BulkSegmentExtent)
@@ -422,55 +429,41 @@ namespace Durin::AssetPrivate
 		if (auto Result = TaggedPackage::ReadLinker({.PackageBytes = PackageBytes, .PackagePath = Path,
 			.PhysicalBulkBytes = BulkBytes.size(), .bResourceBackedBulk = true}, Linker); !Result) return Fail(Result);
 
-		// Drop removed tags before projecting field payloads. Keep header-only dependencies
-		// and imports still used by a surviving tag, including nested container values.
-		std::unordered_set<FPackagePath> RemovedTargets;
-		auto VisitImports = [&](auto&& Self, const ObjectPackage::FSerializedValue& Value, bool bRemoved) -> void {
-			if (Value.Reference.IsImport())
-			{
-				const auto& Target = Linker.Imports[Value.Reference.GetTableIndex()].ObjectPath.GetPackagePath();
-				if (bRemoved) RemovedTargets.insert(Target);
-				else RemovedTargets.erase(Target);
-			}
-			for (const auto& Tag : Value.Properties) Self(Self, Tag.Value, bRemoved);
-			for (const auto& Element : Value.Elements) Self(Self, Element, bRemoved);
-		};
-		for (auto& Export : Linker.Exports)
-		{
-			const auto* ObjectClass = FindClassByQualifiedName(FName(Export.ClassName));
-			std::erase_if(Export.Properties, [&](const auto& Tag) {
-				auto* Owner = FindClassByQualifiedName(FName(Tag.DeclaringType));
-				if (!ObjectClass || !Owner || !ObjectClass->IsChildOf(Owner)
-					|| LinkerSchema::ResolvePropertyForLoad(Owner, Tag.FieldName, LinkerSchema::TypeKind(Tag.Type),
-						LinkerSchema::TypeSignature(Tag.Type)).Route != LinkerSchema::EPropertyLoadRoute::Removed) return false;
-				VisitImports(VisitImports, Tag.Value, true);
-				return true;
-			});
-		}
-		if (!RemovedTargets.empty())
-		{
-			for (const auto& Export : Linker.Exports)
-				for (const auto& Tag : Export.Properties) VisitImports(VisitImports, Tag.Value, false);
-			std::erase_if(Linker.Metadata.HardPackageDependencies, [&](const auto& Dependency) {
-				return RemovedTargets.contains(Dependency);
-			});
-		}
-		if (auto Result = TaggedPackage::Inspect(std::move(Linker), Input.Projection.SourceFingerprint,
-			Input.Inspection); !Result) return Fail(Result);
-		if (auto Result = ExtractAssetReferences(Path, Input.Inspection, Input.References, true); !Result) return Fail(Result);
-		// Schema discovery needs class identities, not retained serialized field payloads.
-		for (auto& Object : Input.Inspection.Objects)
-		{
-			Object.Fields.clear(); Object.Fields.shrink_to_fit();
-		}
-		const auto& Header = Input.Inspection.Header;
-		if (Header.BulkSegmentExtent != BulkBytes.size()
-			|| (!BulkBytes.empty() && Header.BulkSegmentDigest != Input.Projection.BulkFingerprint))
+		const auto& Summary = Linker.Metadata.Summary;
+		if (Summary.BulkDataSize != BulkBytes.size()
+			|| (!BulkBytes.empty() && Summary.BulkDataHash != Input.Projection.BulkFingerprint))
 			return Fail(FCookInputFailure{.Error = ECookInputError::BulkIdentity, .Package = Path,
-				.Actual = BulkBytes.size(), .Expected = Header.BulkSegmentExtent,
-				.ExpectedDigest = Header.BulkSegmentDigest, .ActualDigest = Input.Projection.BulkFingerprint});
-		Inputs.emplace(Path, std::move(Input));
-		return CaptureProjection(Path, Inputs.at(Path));
+				.Actual = BulkBytes.size(), .Expected = Summary.BulkDataSize,
+				.ExpectedDigest = Summary.BulkDataHash, .ActualDigest = Input.Projection.BulkFingerprint});
+
+		const FAssetPackageFingerprint Fingerprint{.FileSize = Summary.FileSize,
+			.ContentHash = Input.Projection.SourceFingerprint, .ReaderVersion = ObjectPackage::DastFormatVersion};
+		std::unordered_set<FPackagePath> RemovedImports;
+		if (auto Result = TaggedPackage::ExtractReferences(Linker, Fingerprint, Input.References, true, &RemovedImports);
+			!Result) return Fail(Result);
+
+		Input.HardPackages = std::move(Linker.Metadata.HardPackageDependencies);
+		Input.BuildPackages = std::move(Linker.Metadata.BuildPackageDependencies);
+		if (!RemovedImports.empty())
+		{
+			// Only a surviving hard import can keep a removed hard dependency alive.
+			for (const auto& Edge : Input.References)
+				if (Edge.Kind != EAssetReferenceKind::SoftObject) RemovedImports.erase(Edge.TargetPath.GetPackagePath());
+			std::erase_if(Input.HardPackages, [&](const auto& Target) { return RemovedImports.contains(Target); });
+		}
+		for (const auto& Version : Linker.CustomVersions) UsedVersions.insert(Version.Guid);
+		Input.Exports.reserve(Linker.Exports.size());
+		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
+		{
+			ObjectPackage::FPackageIndex Export;
+			if (!ObjectPackage::FPackageIndex::TryExport(Index, Export)
+				|| !Linker.TryResolvePath(Export, Input.Exports.emplace_back().Path))
+				return Fail(FCookInputResult{ECookInputStatus::InvalidDependency,
+					std::format("Invalid export path in {} at index {}.", Path.ToString(), Index)});
+			Input.Exports.back().bTopLevel = Linker.Exports[Index].Outer.IsNull();
+			Input.SchemaClasses.insert(Linker.Exports[Index].ClassName);
+		}
+		return {};
 	}
 
 	auto FCookDependencyDiscovery::Resolve(const FPackagePath& Requested, FPackagePath& Final) -> FCookInputResult
@@ -625,15 +618,6 @@ namespace Durin::AssetPrivate
 						"external root " + Store.ProviderId + " " + Root.StableId);
 				}
 		std::unordered_set<FPackagePath> Runtime;
-		const auto IsEditorReference = [&](const FAssetReferenceEdge& Reference) {
-			const auto* Class = FindClassByQualifiedName(FName(Reference.SourceClass));
-			const auto* Property = Class ? Class->FindPropertyByName(FName(Reference.FieldName)) : nullptr;
-			return Reference.bEditorOnly || (Property && Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly));
-		};
-		const auto IsExcluded = [&](const FInput& Input, uint64 Id) {
-			const auto It = std::ranges::find(Input.Inspection.Objects, Id, &FAssetPackageObjectInspection::Id);
-			return It != Input.Inspection.Objects.end() && Input.ExcludedObjects.contains(It->ObjectPath);
-		};
 		std::unordered_set<FPackagePath> Explicit;
 		for (const auto& Root : Pending) {
 			FPackagePath Final;
@@ -659,8 +643,8 @@ namespace Durin::AssetPrivate
 			}
 			if (Runtime.contains(Path)) continue;
 			const auto& Input = Inputs.at(Path);
-			const bool HasRuntime = std::ranges::any_of(Input.Inspection.Objects, [&](const auto& Object) {
-				return Object.OuterId == 0 && !IsExcluded(Input, Object.Id);
+			const bool HasRuntime = std::ranges::any_of(Input.Exports, [&](const auto& Export) {
+				return Export.bTopLevel && !Input.ExcludedObjects.contains(Export.Path);
 			});
 			if (!Failure) return Failure;
 			if (!HasRuntime) {
@@ -672,12 +656,12 @@ namespace Durin::AssetPrivate
 			if (Trace && Path == Trace->Result.Package) Trace->Select(Path, "included");
 			std::vector<FPackagePath> BundlePackages;
 			AssetManager.ModifyCookReferences(Path, BundlePackages);
-			RuntimeEdges += Input.Inspection.Header.Dependencies.size() + Input.References.size() + BundlePackages.size();
+			RuntimeEdges += Input.HardPackages.size() + Input.References.size() + BundlePackages.size();
 			if (RuntimeEdges > MaximumCookDependencyRecords)
 				return Fail(FCookInputFailure{.Error = ECookInputError::RuntimeEdgeLimit, .Package = Path, .Actual = RuntimeEdges, .Maximum = MaximumCookDependencyRecords});
 			std::unordered_map<FPackagePath, std::string> BundleRoutes;
 			if (Trace && !BundlePackages.empty())
-				for (const auto& Asset : Input.Inspection.Header.TopLevelAssets)
+				for (const auto& Asset : Registry.Catalog.FindExact(Path)->TopLevelAssets)
 					for (const auto& Bundle : Asset.AssetBundleData.Bundles)
 						for (const auto& Object : Bundle.BundleAssets)
 							BundleRoutes.try_emplace(Object.GetPackagePath(), std::format("bundle {} on {} -> {}",
@@ -702,7 +686,7 @@ namespace Durin::AssetPrivate
 			std::unordered_set<FPackagePath> ReferencedPackages;
 			for (const auto& Reference : Input.References)
 				ReferencedPackages.insert(Reference.TargetPath.GetPackagePath());
-			for (const auto& Dependency : Input.Inspection.Header.Dependencies)
+			for (const auto& Dependency : Input.HardPackages)
 				if (!ReferencedPackages.contains(Dependency))
 				{
 					if (Trace) Trace->Parents.try_emplace(Dependency, Path, "hard package import");
@@ -734,11 +718,10 @@ namespace Durin::AssetPrivate
 				const auto& Target = Inputs.at(Resolution.FinalPath.GetPackagePath());
 				std::string RelativeTarget(Resolution.FinalPath.GetAssetPath().GetAssetName());
 				for (const auto Name : Resolution.FinalPath.GetSubobjectNames()) { RelativeTarget += '/'; RelativeTarget += Name; }
-				const auto TargetObject = std::ranges::find(Target.Inspection.Objects, RelativeTarget, &FAssetPackageObjectInspection::ObjectPath);
-				const bool ExcludedTarget = TargetObject != Target.Inspection.Objects.end() && IsExcluded(Target, TargetObject->Id);
-				const bool ExcludedSource = IsExcluded(Input, Reference.SourceObjectId);
+				const bool ExcludedTarget = Target.ExcludedObjects.contains(RelativeTarget);
+				const bool ExcludedSource = Input.ExcludedObjects.contains(Input.Exports.at(Reference.SourceObjectId - 1).Path);
 				if (!Failure) return Failure;
-				if (!ExcludedTarget && !ExcludedSource && (Request.bRetainEditorOnlyData || !IsEditorReference(Reference)))
+				if (!ExcludedTarget && !ExcludedSource && (Request.bRetainEditorOnlyData || !Reference.bEditorOnly))
 				{
 					if (Trace && !Trace->Parents.contains(Final)) Trace->Parents.try_emplace(Final, Path, DescribeReference());
 					Pending.push_back(Final);
@@ -770,7 +753,7 @@ namespace Durin::AssetPrivate
 				Node.Inputs.push_back({ECookBuildDependencyKind::SourcePackage, Path.ToString(), Input.PackageIdentity});
 				Node.Inputs.push_back({ECookBuildDependencyKind::OwnedBulk, Path.ToString(), Input.BulkIdentity});
 				std::unordered_set<FPackagePath> Automatic;
-				for (const auto& Dependency : Input.Inspection.Header.Dependencies)
+				for (const auto& Dependency : Input.HardPackages)
 				{
 					FPackagePath Final;
 					if (auto Result = Resolve(Dependency, Final); !Result) return Result;
@@ -863,7 +846,7 @@ namespace Durin::AssetPrivate
 					}
 				}
 
-				for (const auto& Dependency : Input.Inspection.Header.BuildDependencies)
+				for (const auto& Dependency : Input.BuildPackages)
 				{
 					// Authored metadata is a scheduling aid. A Cook declaration owns
 					// direct/transitive semantics; metadata alone observes source/bulk.

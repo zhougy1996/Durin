@@ -10321,14 +10321,18 @@ TEST(FPackageAssetTests, LinkerReferencesPreserveNestedRoutesAndRejectIncompatib
 	auto Field = std::ranges::find(Fields, "Reference", &ObjectPackage::FPropertyTag::FieldName);
 	ASSERT_NE(Field, Fields.end());
 	Field->FieldName = "RetiredReference";
-	ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, {}, Edges));
+	std::unordered_set<FPackagePath> RemovedImports;
+	ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, {}, Edges, true, &RemovedImports));
+	EXPECT_EQ(RemovedImports, std::unordered_set<FPackagePath>{Target});
 	ASSERT_EQ(Edges.size(), 1u);
 	EXPECT_EQ(Edges.front().DisplayRoute, "References[0].Reference");
 	Field->FieldName = "Value";
 	EXPECT_FALSE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, {}, Edges));
 	EXPECT_TRUE(Edges.empty());
 	Array->FieldName = "RetiredArray";
-	ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, {}, Edges));
+	RemovedImports.clear();
+	ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, {}, Edges, true, &RemovedImports));
+	EXPECT_EQ(RemovedImports, std::unordered_set<FPackagePath>{Target});
 	EXPECT_TRUE(Edges.empty());
 
 	DAssetRedirector* Alias = nullptr;

@@ -13,7 +13,20 @@ Stages 13C-1 and 13C-2 established collection and V16 persistence on
 1787b7e9d. Stage 13C-3 adds providers and Registry consumers on dffb0aeb9.
 Stage 13C-4 migrates the workspace on cc58a178d. The single V16 reader
 now handles authored and cooked packages. Stage 13A-1 adds direct Linker
-reference extraction. Next, migrate Cook dependency discovery in 13A-2.
+reference extraction. Stage 13A-2 moves Cook dependency discovery to that
+path. Next, migrate reachability, rename and redirector fix-up in 13A-3.
+
+Stage 13A-2 passed 397 tests across CookFunctionalTests, AssetCookTests,
+AssetPackageTests and PrimaryAssetTests on Windows MSVC Debug
+(67cc0f94b plus the changes in this commit). Coverage includes removed
+and shared imports, nested fields, platform exclusions and projection reuse.
+Both Debug Game receipts built. Default-root clean and incremental Cooks
+for Sandbox and RoadWeaver matched the pre-change V16 baseline under
+`Build/Stage13A2/Base`, with 10/10 and 31/32 incremental hits respectively.
+All 42 packages, five bulk companions, shader libraries, Registry indexes
+and Cook states matched byte for byte. Manifest differences were confined
+to the checksum and the two JSON digests for changed target receipt and
+Cook compatibility identities.
 
 Stage 13A-1 passed all 277 AssetPackageTests on Windows MSVC Debug
 (Win64-Debug-DurinEditor, d34a8fad2 plus the changes in this commit).
@@ -21,8 +34,7 @@ Saved-package comparisons cover import and export targets, redirectors,
 editor-only arrays, nested struct routes, fixed arrays and canonical map
 tokens. The caller supplies the full fingerprint so disk timestamps survive
 and byte-backed reads retain their original identity. Tests also exercise
-removed and incompatible fields by editing decoded tags. Production callers
-still use inspection pending 13A-2 and 13A-3.
+removed and incompatible fields by editing decoded tags.
 
 The baseline under Build/Stage13C4/Original contains all 39 packages and
 eight bulk companions. Explicit canonical resave scopes covered Engine
@@ -152,10 +164,10 @@ asset. It no longer inspects cooked storage or caches file fingerprints.
 
 ### Stage 13A-2: Migrate Cook dependency discovery
 
-- [ ] Use 13A-1 in Cook. Reconcile removed imports with surviving references
+- [x] Use 13A-1 in Cook. Reconcile removed imports with surviving references
   to the same package. Preserve object exclusions and editor-only filtering.
   Retain only required identities, versions, dependencies and bulk metadata.
-- [ ] Verify removed and shared targets, then compare clean and incremental
+- [x] Verify removed and shared targets, then compare clean and incremental
   Cooks for Sandbox and RoadWeaver against the V16 baseline.
 
 ### Stage 13A-3: Migrate precise reference consumers

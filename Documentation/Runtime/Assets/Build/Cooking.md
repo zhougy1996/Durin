@@ -366,9 +366,14 @@ or retain whole-run package/bulk copies. Ordinary loading provides recursion,
 aliases, cycles, residency and file-backed lazy bulk. Existing residents in this
 process are valid; ordinary non-Cook load/mutation admission remains unchanged.
 
-Discovery decodes each input once and filters removed tags before inspection.
-A hard dependency disappears only if removed tags were its sole users. The
-surviving inspection supplies reflected reference routes and class identities.
+Discovery reads validated Linker tables and extracts reference routes directly
+from Property Tags. It tracks imports in removed fields, including nested
+fields, and drops a hard dependency only when no surviving hard reference
+uses that package. Header-only dependencies remain. Export paths retain
+Linker order so each one-based source object ID identifies its platform
+exclusion record. Discovery releases decoded values and source buffers before
+evaluating the load-dependent projection. Bundle explanations use the same
+Registry snapshot as discovery.
 Output canonicalization reads a separate snapshot. It resolves references
 directly from tagged values, applies relocation and redirects to the same
 Linker tables, and writes once if either changes the package. Unchanged

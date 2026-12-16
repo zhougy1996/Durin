@@ -563,17 +563,40 @@ namespace Durin
 		{
 			const ObjectPackage::FLinkerTables& Linker;
 			bool bIncludeInternal;
+			std::unordered_set<FPackagePath>* RemovedImports;
 			std::vector<FAssetReferenceRouteSegment> Route;
+
+			auto CollectRemovedImports(const ObjectPackage::FSerializedValue& Value) const -> void
+			{
+				if (Value.Reference.IsImport())
+					RemovedImports->insert(Linker.Imports[Value.Reference.GetTableIndex()].ObjectPath.GetPackagePath());
+				for (const auto& Field : Value.Properties) CollectRemovedImports(Field.Value);
+				for (const auto& Element : Value.Elements) CollectRemovedImports(Element);
+			}
 
 			auto VisitTag(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag,
 				FReferenceExtractionContext Context, const std::string& Path, uint32 Depth) -> FReferenceResult
 			{
 				const auto Binding = ResolvePropertyForLoad(Owner, Tag.FieldName, TypeKind(Tag.Type), TypeSignature(Tag.Type));
-				if (Binding.Route == EPropertyLoadRoute::Removed) return {};
+				if (Binding.Route == EPropertyLoadRoute::Removed)
+				{
+					if (RemovedImports) CollectRemovedImports(Tag.Value);
+					return {};
+				}
 				auto* Property = Binding.Property;
 				if (!Property)
 					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: {}::{} has incompatible metadata.", Tag.DeclaringType, Path));
-				if (Property->HasAnyPropertyFlags(EPropertyFlags::Transient) || !ContainsAssetReferenceProperty(Property)) return {};
+				if (Property->HasAnyPropertyFlags(EPropertyFlags::Transient)) return {};
+				if (!ContainsAssetReferenceProperty(Property))
+				{
+					// A struct may have lost its last reference in the current schema.
+					if (!RemovedImports) return {};
+					using K = ObjectPackage::EValueKind;
+					auto Leaf = Tag.Type;
+					while (Leaf.GetKind() == K::Array || Leaf.GetKind() == K::FixedArray || Leaf.GetKind() == K::Map)
+						Leaf = Leaf.GetParameter(Leaf.GetKind() == K::Map ? 1 : 0);
+					if (Leaf.GetKind() != K::Struct) return {};
+				}
 				const auto Dim = Tag.Type.GetKind() == ObjectPackage::EValueKind::FixedArray ? Tag.Value.Elements.size() : 1;
 				if (Property->GetArrayDim() != Dim)
 					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: {} has incompatible array dimensions.", Path));
@@ -678,9 +701,11 @@ namespace Durin
 	}
 
 	auto AssetPrivate::TaggedPackage::ExtractReferences(const ObjectPackage::FLinkerTables& Linker,
-		const FAssetPackageFingerprint& Fingerprint, std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal)
+		const FAssetPackageFingerprint& Fingerprint, std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal,
+		std::unordered_set<FPackagePath>* OutRemovedImports)
 		-> std::expected<void, UnifiedError::FError>
 	{
+		if (OutRemovedImports) OutRemovedImports->clear();
 		OutReferences.clear();
 		const auto& Source = Linker.Metadata.PackagePath;
 		if (!Source.IsValid() || Linker.Exports.empty())
@@ -693,7 +718,8 @@ namespace Durin
 				return Error(AssetLoadErrors::TypeMismatch, "AssetReferenceIndexRuntimeTypeMismatch: asset and export differ.");
 		}
 		std::vector<FAssetReferenceEdge> References;
-		FLinkerReferenceReader Reader{Linker, bIncludeInternal};
+		std::unordered_set<FPackagePath> RemovedImports;
+		FLinkerReferenceReader Reader{Linker, bIncludeInternal, OutRemovedImports ? &RemovedImports : nullptr};
 		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
 		{
 			const auto& Export = Linker.Exports[Index];
@@ -714,6 +740,7 @@ namespace Durin
 			}
 		}
 		std::ranges::sort(References, &AssetReferenceLess);
+		if (OutRemovedImports) *OutRemovedImports = std::move(RemovedImports);
 		OutReferences = std::move(References);
 		return {};
 	}
