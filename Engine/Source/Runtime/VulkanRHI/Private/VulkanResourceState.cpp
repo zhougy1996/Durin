@@ -268,6 +268,57 @@ namespace Durin::VulkanRHI
 		return Result;
 	}
 
+	namespace
+	{
+		template<typename T>
+		auto BufferBarrier(const FVulkanBufferBarrier& Input) -> T
+		{
+			return T().setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+				.setBuffer(Input.Buffer).setOffset(Input.Offset).setSize(Input.Size);
+		}
+
+		template<typename T>
+		auto ImageBarrier(const FVulkanImageBarrier& Input) -> T
+		{
+			const auto& Range = Input.Range;
+			return T().setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+				.setImage(Input.Image).setSubresourceRange({ToVulkanAspectFlags(Range.Aspects),
+					Range.FirstMip, Range.NumMips, Range.FirstArrayLayer, Range.NumArrayLayers})
+				.setOldLayout(Input.bDiscardContents ? vk::ImageLayout::eUndefined : Input.Source.Layout)
+				.setNewLayout(Input.Destination.Layout);
+		}
+	}
+
+	auto FVulkanBufferBarrier::EncodeSync2() const -> vk::BufferMemoryBarrier2
+	{
+		return BufferBarrier<vk::BufferMemoryBarrier2>(*this)
+			.setSrcStageMask(Source.StageMask2).setSrcAccessMask(Source.AccessMask2)
+			.setDstStageMask(Destination.StageMask2).setDstAccessMask(Destination.AccessMask2);
+	}
+
+	auto FVulkanBufferBarrier::EncodeLegacy(FVulkanLegacyStages& Stages) const -> vk::BufferMemoryBarrier
+	{
+		Stages.Source |= Source.LegacyStageMask;
+		Stages.Destination |= Destination.LegacyStageMask;
+		return BufferBarrier<vk::BufferMemoryBarrier>(*this)
+			.setSrcAccessMask(Source.LegacyAccessMask).setDstAccessMask(Destination.LegacyAccessMask);
+	}
+
+	auto FVulkanImageBarrier::EncodeSync2() const -> vk::ImageMemoryBarrier2
+	{
+		return ImageBarrier<vk::ImageMemoryBarrier2>(*this)
+			.setSrcStageMask(Source.StageMask2).setSrcAccessMask(Source.AccessMask2)
+			.setDstStageMask(Destination.StageMask2).setDstAccessMask(Destination.AccessMask2);
+	}
+
+	auto FVulkanImageBarrier::EncodeLegacy(FVulkanLegacyStages& Stages) const -> vk::ImageMemoryBarrier
+	{
+		Stages.Source |= Source.LegacyStageMask;
+		Stages.Destination |= Destination.LegacyStageMask;
+		return ImageBarrier<vk::ImageMemoryBarrier>(*this)
+			.setSrcAccessMask(Source.LegacyAccessMask).setDstAccessMask(Destination.LegacyAccessMask);
+	}
+
 	auto ToVulkanAspectFlags(ERHITextureAspect Aspects) -> vk::ImageAspectFlags
 	{
 		vk::ImageAspectFlags Result;

@@ -12,9 +12,13 @@ Completed:
 P0–P14 are complete. [P15 attribution](../Plans/RHIRecordingOverlapTuning.md#stage-1-results)
 found both chain grouping and pending texture fences. Timing is diagnostic
 only. Tuning is on hold. [P15.5 RenderTracing](../Plans/RenderTracing.md)
-replaced the temporary sink and retained Tracy. Next, resume
-[P16 Stage 1](../Plans/RHIResourceStatePlanning.md#stage-1-prove-exact-inputs-at-the-producer-boundary)
-with the loss-free dependency capture as a reference.
+replaced the temporary sink and retained Tracy. P16 verified resolved
+transition inputs, correlated texture gates with declared ranges and
+isolated Vulkan barrier encoding. Serial replay now validates complete
+batches and publishes after recording.
+P16 is complete. Begin P17 with the [admission matrix](../Plans/RHIResourceStatePlanning.md#p17-admission-matrix).
+Prove exact barriers on stable same-queue resources first. Execution
+remains serial until that proof passes.
 
 ## Outcome
 
@@ -66,11 +70,9 @@ distinguish worker participation from overlap and whole-call gain.
 - [x] P15.5: [RenderTracing](../Plans/RenderTracing.md). Bounded RDG and
   RHI events reproduced the P15 grouping and texture gates with and without
   a Tracy connection. Shipping excludes the recorder. The P15 sink is gone.
-- [ ] P16: [Resource state planning](../Plans/RHIResourceStatePlanning.md).
-  The P14-based audit is complete. After P15.5, separate exact transition
-  inputs from ordered state updates.
-  Exit when eligible same-queue barriers can be encoded without shared state
-  reads and serial execution proves validation, ordering and lifetime.
+- [x] P16: [Resource state planning](../Plans/RHIResourceStatePlanning.md).
+  Value-only Vulkan encoding and ordered validation passed serial qualification.
+  Discard-capable split batches resolve the current backing at End.
 - [ ] P17: Independent transition translation. After P16, admit proven lists
   through the common executor. Exit when independent primaries can finish
   in reverse order without a global transition fence, dependent state is

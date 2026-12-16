@@ -443,7 +443,12 @@ namespace Durin
 			Emit(Logical.GetBufferTransitions(), Mask.Buffers, Context.BufferScratch,
 				[&](auto& Entries) { Commands.TransitionBuffers(Entries); });
 			Emit(Logical.GetTextureTransitions(), Mask.Textures, Context.TextureScratch,
-				[&](auto& Entries) { Commands.TransitionTextures(Entries); });
+				[&](auto& Entries) {
+					Commands.TransitionTextures(Entries);
+					// Join an optional RDG snapshot to the actual prologue list, after handoff filtering.
+					DURIN_RENDER_TRACE(RDGPasses, if (IsCaptureEnabled())
+						RenderTracing::TextureBatch(Graph, Index, Commands, Entries.size()));
+				});
 		};
 		auto RecordAliases = [&](FRHIComputeCommandList& Commands, uint32 Index) {
 			auto Physical = [](const FRDGResourceBacking& Resource) -> FRHIResource* {

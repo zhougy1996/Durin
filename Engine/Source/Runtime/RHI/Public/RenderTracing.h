@@ -53,6 +53,7 @@ namespace Durin::RenderTracing
 	RHI_API void BeginGraph(uint64 Graph);
 	RHI_API void BeginPass(uint64 Graph, uint32 Index, const FRHICommandListBase& List, std::string_view Name);
 	RHI_API void EndPass(uint64 Graph, uint32 Index);
+	RHI_API void TextureBatch(uint64 Graph, uint32 Index, const FRHICommandListBase& List, uint64 Count);
 	RHI_API void LinkChild(const FRHICommandListBase& Parent, const FRHICommandListBase& Child);
 	RHI_API void NativeSubmit(uint32 Payloads);
 }

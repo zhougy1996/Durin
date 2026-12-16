@@ -80,6 +80,14 @@ backend records Begin as a no-op and lowers End to the same complete buffer and
 texture barriers used by the ordinary API. This fallback preserves validation,
 state updates, resource retention, and results without claiming overlap.
 
+On event-capable Vulkan queues, Begin validates the whole batch and
+records the physical queue. If any buffer permits `CPUWriteDiscard`, the
+batch uses no event. Even a disjoint write can move the populated prefix
+to another allocation. End must run on the original queue, validate both
+resource groups and record full barriers against the current backing.
+This also applies before the first mapped write. Discarding the entire
+buffer while a range is in transition still violates the access rule.
+
 RDG compiles candidate begin/end relationships only when one exact producer
 batch precedes the consumer batch. It groups transitions with the same pair,
 resolves all physical backings centrally during execution preparation, and uses
@@ -144,15 +152,30 @@ requested read bits. A sampled image can combine graphics and compute
 shader reads. Write bindings still require an exact state, and released
 queue ownership prevents use even if the access mask matches.
 
-The backend maps portable access through one pure mapping to Vulkan stage,
-access, and image-layout values. If the immutable startup capability
-`bSupportsSynchronization2` is true, replay emits synchronization2 barriers;
-otherwise it lowers the same mapping to legacy pipeline barriers. Both paths
-share validation and state-commit behavior. Capability selection precedes
-lowering, so each input constructs exactly one native barrier for the active
-path and no record for the inactive representation. Barrier vectors are
-operation-local and reserve only the current batch size; their capacity cannot
-be retained by the command context after either ordinary or burst batches.
+RHI recording validates the transition descriptors. During ordered Vulkan
+replay, the context checks access and queue ownership for the entire
+same-queue batch, including in Shipping. A bad tail prevents any barrier
+or claim for that batch. The full-barrier fallback checks buffers and
+textures together. The context selects the backing before encoding.
+Exact sources use `MapVulkanResourceState(ExpectedBefore)` directly.
+Only `None`, compatibility `Discard` and texture `Tracked` consult source
+history for encoding. An exact discard retains the source scope and uses
+an undefined old layout. The context resolves depth and back-buffer layout
+rules before handing values to the encoder.
+
+`FVulkanBufferBarrier` and `FVulkanImageBarrier` take native handles,
+ranges and mapped scopes by value. Encoding has no access to the tracker
+or command context. The startup capability `bSupportsSynchronization2`
+selects one native representation. Synchronization2 carries stage masks
+per barrier. Legacy calls accumulate them across the operation. Vectors
+reserve only the current batch size and stay local to the operation.
+The same synchronization2 encoder supplies same-queue split events.
+Recording and tracker publication stay serial. Split Begin validates
+without publishing. End checks the logical inputs again before recording
+the wait or full barrier. Only a successful return from recording publishes ownership and
+access once per range. An interrupted recording leaves earlier completed
+batches intact. This guarantee does not roll back native commands or GPU
+failures. Cross-queue ownership transfers retain their separate ordered path.
 
 `IndirectArgumentRead` is a buffer-only, combinable read intent admitted only
 for `DrawIndirect` resources. Vulkan maps it to draw-indirect stage and

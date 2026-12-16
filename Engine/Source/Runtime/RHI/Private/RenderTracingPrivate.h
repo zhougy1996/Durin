@@ -10,7 +10,7 @@ namespace Durin::RenderTracing
 	// declared order, each encoded as an unsigned little-endian 64-bit value.
 	enum class EEvent : uint8
 	{
-		Graph = 1, Pass, PassEnd, Child,
+		Graph = 1, Pass, PassEnd, Child, TextureBatch,
 		Finish = 10, Cancel, Dispatch, Retire, Detach,
 		Run = 20, Chain, Slice, Job, JobEnd, Replay, ReplayEnd, Finalize, Bind, Signal, Parent, SerialSlice,
 		Submission = 40, Owner, Handoff, SubmitEnd, NativeSubmit

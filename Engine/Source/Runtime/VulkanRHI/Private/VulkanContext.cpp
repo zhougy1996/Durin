@@ -31,60 +31,53 @@ namespace Durin::VulkanRHI
 {
 	namespace
 	{
-		struct FVulkanSplitBarrierSet final
+		struct FVulkanBarrierSet final
 		{
 			std::vector<vk::BufferMemoryBarrier2> Buffers;
 			std::vector<vk::ImageMemoryBarrier2> Images;
 		};
 
-		auto BuildSplitBarrierSet(const FRHITransition& Transition,
-			std::span<const FRHIBufferTransition> BufferVersions, uint32 QueueFamily) -> FVulkanSplitBarrierSet
+		// Read mutable state only on the ordered replay path. The exact access
+		// mask is already the complete source, even when contents are discarded.
+		void PrepareBufferBarriers(std::span<const FRHIBufferTransition> Transitions, auto Emit)
 		{
-			FVulkanSplitBarrierSet Result;
-			Result.Buffers.reserve(BufferVersions.size());
-			for (const auto& Entry : BufferVersions)
+			for (const auto& Entry : Transitions)
 			{
 				auto* Buffer = FVulkanBuffer::Cast(Entry.Buffer);
-				requiref(Buffer->GetStateTracker().GetOwnership().CanUse(
-					Entry.Offset, Entry.Size, QueueFamily),
-					"Split buffer range is owned by another queue family or awaiting acquire.");
-				ERHIAccess Tracked = ERHIAccess::None;
-				checkf(Buffer->GetStateTracker().Validate(
-					Entry.Offset, Entry.Size, Entry.ExpectedBefore, Tracked),
-					"Vulkan split buffer transition state mismatch.");
-				const auto Source = Buffer->GetStateTracker().GetBarrierSource(Entry.Offset, Entry.Size);
-				const auto Destination = MapVulkanResourceState(Entry.RequiredAfter);
-				const uint64 NativeSize = Buffer->GetNativeRangeSize(Entry.Offset, Entry.Size);
-				if (!NativeSize) continue;
-				Result.Buffers.push_back(vk::BufferMemoryBarrier2()
-					.setSrcStageMask(Source.StageMask2).setSrcAccessMask(Source.AccessMask2)
-					.setDstStageMask(Destination.StageMask2).setDstAccessMask(Destination.AccessMask2)
-					.setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-					.setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-					.setBuffer(Buffer->GetHandle()).setOffset(uint64(Buffer->GetBackingOffset()) + Entry.Offset).setSize(NativeSize));
+				const uint64 Size = Buffer->GetNativeRangeSize(Entry.Offset, Entry.Size);
+				if (!Size) continue;
+				const auto Source = Entry.ExpectedBefore == ERHIAccess::Discard || Entry.ExpectedBefore == ERHIAccess::None
+					? Buffer->GetStateTracker().GetBarrierSource(Entry.Offset, Entry.Size) : MapVulkanResourceState(Entry.ExpectedBefore);
+				Emit(FVulkanBufferBarrier{Buffer->GetHandle(), uint64(Buffer->GetBackingOffset()) + Entry.Offset,
+					Size, Source, MapVulkanResourceState(Entry.RequiredAfter)});
 			}
-			Result.Images.reserve(Transition.GetTextureTransitions().size());
-			for (const auto& Entry : Transition.GetTextureTransitions())
+		}
+
+		void PrepareImageBarriers(std::span<const FRHITextureTransition> Transitions, auto Emit)
+		{
+			for (const auto& Entry : Transitions)
 			{
 				auto* Texture = static_cast<FVulkanTexture*>(Entry.Texture);
-				requiref(Texture->GetStateTracker().CanUseOwnership(Entry.Range, QueueFamily),
-					"Split texture range is owned by another queue family or awaiting acquire.");
-				ERHIAccess Tracked = ERHIAccess::None;
-				checkf(Texture->GetStateTracker().Validate(Entry.Range, Entry.ExpectedBefore, Tracked),
-					"Vulkan split texture transition state mismatch.");
-				const auto Source = Texture->GetStateTracker().GetBarrierSource(Entry.Range,
-					Entry.bDiscardContents || Entry.ExpectedBefore == ERHIAccess::Discard);
-				const auto Destination = MapVulkanResourceState(Entry.RequiredAfter);
-				Result.Images.push_back(vk::ImageMemoryBarrier2()
-					.setSrcStageMask(Source.StageMask2).setSrcAccessMask(Source.AccessMask2)
-					.setDstStageMask(Destination.StageMask2).setDstAccessMask(Destination.AccessMask2)
-					.setOldLayout(FVulkanBackBuffer::ResolveLayout(*Texture, Source.Layout)).setNewLayout(FVulkanBackBuffer::ResolveLayout(*Texture, Destination.Layout))
-					.setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-					.setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-					.setImage(Texture->Image).setSubresourceRange({ToVulkanAspectFlags(Entry.Range.Aspects),
-						Entry.Range.FirstMip, Entry.Range.NumMips,
-						Entry.Range.FirstArrayLayer, Entry.Range.NumArrayLayers}));
+				const bool Discard = Entry.bDiscardContents || Entry.ExpectedBefore == ERHIAccess::Discard;
+				const bool Resolve = Entry.ExpectedBefore == ERHIAccess::Tracked
+					|| Entry.ExpectedBefore == ERHIAccess::Discard || Entry.ExpectedBefore == ERHIAccess::None;
+				auto Source = Resolve ? Texture->GetStateTracker().GetBarrierSource(Entry.Range, Discard) : MapVulkanResourceState(Entry.ExpectedBefore);
+				auto Destination = MapVulkanResourceState(Entry.RequiredAfter);
+				Source.Layout = FVulkanBackBuffer::ResolveLayout(*Texture, Source.Layout);
+				Destination.Layout = FVulkanBackBuffer::ResolveLayout(*Texture, Destination.Layout);
+				Emit(FVulkanImageBarrier{Texture->Image, Entry.Range, Source, Destination, Discard});
 			}
+		}
+
+		auto BuildBarrierSet(const FVulkanTransitionBatch& Batch) -> FVulkanBarrierSet
+		{
+			FVulkanBarrierSet Result;
+			Result.Buffers.reserve(Batch.Buffers.size());
+			PrepareBufferBarriers(Batch.Buffers,
+				[&](const FVulkanBufferBarrier& Input) { Result.Buffers.push_back(Input.EncodeSync2()); });
+			Result.Images.reserve(Batch.Textures.size());
+			PrepareImageBarriers(Batch.Textures,
+				[&](const FVulkanImageBarrier& Input) { Result.Images.push_back(Input.EncodeSync2()); });
 			return Result;
 		}
 	}
@@ -834,86 +827,49 @@ namespace Durin::VulkanRHI
 			DeduceIndexType(IndexBuffer->GetStride()));
 	}
 
+	void FVulkanCommandListContext::RecordBarriers(const FVulkanTransitionBatch& Batch)
+	{
+		CheckRHIExecutionThread();
+		const auto Result = Batch.Record(Queue->GetFamilyIndex(), [&] {
+			for (const auto& Entry : Batch.Buffers)
+				RetainWriteRange(FVulkanBuffer::Cast(Entry.Buffer)->GetWriteRange());
+			auto Commands = GetCommandBuffer()->GetHandle();
+			const auto* Capabilities = RHI->RHIGetCapabilities();
+			check(Capabilities);
+			// A full split fallback keeps buffer then image order, but both
+			// batches must be valid before either can reach the command buffer.
+			if (Capabilities->bSupportsSynchronization2)
+			{
+				const auto Barriers = BuildBarrierSet(Batch);
+				if (!Barriers.Buffers.empty())
+					Commands.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(Barriers.Buffers));
+				if (!Barriers.Images.empty())
+					Commands.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(Barriers.Images));
+			}
+			else
+			{
+				FVulkanLegacyStages BufferStages, ImageStages;
+				std::vector<vk::BufferMemoryBarrier> Buffers;
+				std::vector<vk::ImageMemoryBarrier> Images;
+				Buffers.reserve(Batch.Buffers.size());
+				Images.reserve(Batch.Textures.size());
+				PrepareBufferBarriers(Batch.Buffers,
+					[&](const FVulkanBufferBarrier& Input) { Buffers.push_back(Input.EncodeLegacy(BufferStages)); });
+				PrepareImageBarriers(Batch.Textures,
+					[&](const FVulkanImageBarrier& Input) { Images.push_back(Input.EncodeLegacy(ImageStages)); });
+				if (!Buffers.empty())
+					Commands.pipelineBarrier(BufferStages.Source, BufferStages.Destination, {}, {}, Buffers, {});
+				if (!Images.empty())
+					Commands.pipelineBarrier(ImageStages.Source, ImageStages.Destination, {}, {}, {}, Images);
+			}
+		});
+		requiref(Result, "{}", Result.error());
+	}
+
 	auto FVulkanCommandListContext::RHITransitionBuffers(
 		std::span<const FRHIBufferTransition> Transitions) -> void
 	{
-		CheckRHIExecutionThread();
-		for (const auto& Transition : Transitions)
-		{
-			RetainWriteRange(FVulkanBuffer::Cast(Transition.Buffer)->GetWriteRange());
-			requiref(FVulkanBuffer::Cast(Transition.Buffer)->GetStateTracker().GetOwnership().CanUse(
-				Transition.Offset, Transition.Size, Queue->GetFamilyIndex()), "Buffer range is owned by another queue family or awaiting acquire.");
-		}
-		vk::CommandBuffer CommandBuffer = GetCommandBuffer()->GetHandle();
-		const FRHICapabilities* Capabilities = RHI->RHIGetCapabilities();
-		check(Capabilities);
-		const bool bUseSynchronization2 =
-			Capabilities->bSupportsSynchronization2;
-		if (bUseSynchronization2)
-		{
-			std::vector<vk::BufferMemoryBarrier2> Barriers;
-			Barriers.reserve(Transitions.size());
-			for (const FRHIBufferTransition& Transition : Transitions)
-			{
-				auto* Buffer = FVulkanBuffer::Cast(Transition.Buffer);
-				ERHIAccess Tracked = ERHIAccess::None;
-				checkf(Buffer->GetStateTracker().Validate(
-					Transition.Offset, Transition.Size, Transition.ExpectedBefore, Tracked),
-					"Vulkan buffer transition state mismatch: resource={}, offset={}, size={}, expected={}, tracked={}, requested={}.",
-					static_cast<const void*>(Buffer), Transition.Offset, Transition.Size,
-					static_cast<uint32>(Transition.ExpectedBefore), static_cast<uint32>(Tracked),
-					static_cast<uint32>(Transition.RequiredAfter));
-				const auto Source = Buffer->GetStateTracker().GetBarrierSource(
-					Transition.Offset, Transition.Size);
-				const FVulkanResourceStateMapping Destination = MapVulkanResourceState(Transition.RequiredAfter);
-				const uint64 NativeSize = Buffer->GetNativeRangeSize(Transition.Offset, Transition.Size);
-				if (!NativeSize) continue;
-				Barriers.push_back(vk::BufferMemoryBarrier2()
-					.setSrcStageMask(Source.StageMask2).setSrcAccessMask(Source.AccessMask2)
-					.setDstStageMask(Destination.StageMask2).setDstAccessMask(Destination.AccessMask2)
-					.setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-					.setBuffer(Buffer->GetHandle()).setOffset(uint64(Buffer->GetBackingOffset()) + Transition.Offset).setSize(NativeSize));
-			}
-			if (!Barriers.empty()) CommandBuffer.pipelineBarrier2(vk::DependencyInfo().setBufferMemoryBarriers(Barriers));
-		}
-		else
-		{
-			std::vector<vk::BufferMemoryBarrier> Barriers;
-			vk::PipelineStageFlags SourceStages;
-			vk::PipelineStageFlags DestinationStages;
-			Barriers.reserve(Transitions.size());
-			for (const FRHIBufferTransition& Transition : Transitions)
-			{
-				auto* Buffer = FVulkanBuffer::Cast(Transition.Buffer);
-				ERHIAccess Tracked = ERHIAccess::None;
-				checkf(Buffer->GetStateTracker().Validate(
-					Transition.Offset, Transition.Size, Transition.ExpectedBefore, Tracked),
-					"Vulkan buffer transition state mismatch: resource={}, offset={}, size={}, expected={}, tracked={}, requested={}.",
-					static_cast<const void*>(Buffer), Transition.Offset, Transition.Size,
-					static_cast<uint32>(Transition.ExpectedBefore), static_cast<uint32>(Tracked),
-					static_cast<uint32>(Transition.RequiredAfter));
-				const auto Source = Buffer->GetStateTracker().GetBarrierSource(
-					Transition.Offset, Transition.Size);
-				const FVulkanResourceStateMapping Destination = MapVulkanResourceState(Transition.RequiredAfter);
-				const uint64 NativeSize = Buffer->GetNativeRangeSize(Transition.Offset, Transition.Size);
-				if (!NativeSize) continue;
-				Barriers.push_back(vk::BufferMemoryBarrier()
-					.setSrcAccessMask(Source.LegacyAccessMask).setDstAccessMask(Destination.LegacyAccessMask)
-					.setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-					.setBuffer(Buffer->GetHandle()).setOffset(uint64(Buffer->GetBackingOffset()) + Transition.Offset).setSize(NativeSize));
-				SourceStages |= Source.LegacyStageMask;
-				DestinationStages |= Destination.LegacyStageMask;
-			}
-			if (!Barriers.empty()) CommandBuffer.pipelineBarrier(SourceStages, DestinationStages,
-				vk::DependencyFlags{}, {}, Barriers, {});
-		}
-		for (const FRHIBufferTransition& Transition : Transitions)
-		{
-			require(FVulkanBuffer::Cast(Transition.Buffer)->GetStateTracker().GetOwnership().Claim(
-				Transition.Offset, Transition.Size, Queue->GetFamilyIndex()));
-			FVulkanBuffer::Cast(Transition.Buffer)->GetStateTracker().Apply(
-				Transition.Offset, Transition.Size, Transition.RequiredAfter);
-		}
+		RecordBarriers({Transitions, {}});
 	}
 
 	auto FVulkanCommandListContext::RHIAliasingBarrier(const FRHITransientAliasingBarrier& Handoff) -> void
@@ -929,88 +885,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanCommandListContext::RHITransitionTextures(
 		std::span<const FRHITextureTransition> Transitions) -> void
 	{
-		CheckRHIExecutionThread();
-		for (const auto& Transition : Transitions)
-			requiref(static_cast<FVulkanTexture*>(Transition.Texture)->GetStateTracker().CanUseOwnership(
-				Transition.Range, Queue->GetFamilyIndex()), "Texture range is owned by another queue family or awaiting acquire.");
-		vk::CommandBuffer CommandBuffer = GetCommandBuffer()->GetHandle();
-		const FRHICapabilities* Capabilities = RHI->RHIGetCapabilities();
-		check(Capabilities);
-		const bool bUseSynchronization2 =
-			Capabilities->bSupportsSynchronization2;
-		if (bUseSynchronization2)
-		{
-			std::vector<vk::ImageMemoryBarrier2> Barriers;
-			Barriers.reserve(Transitions.size());
-			for (const FRHITextureTransition& Transition : Transitions)
-			{
-				auto* Texture = static_cast<FVulkanTexture*>(Transition.Texture);
-				ERHIAccess Tracked = ERHIAccess::None;
-				checkf(Texture->GetStateTracker().Validate(Transition.Range, Transition.ExpectedBefore, Tracked),
-					"Vulkan texture transition state mismatch: resource={}, aspects={}, mip={}+{}, layer={}+{}, expected={}, tracked={}, requested={}.",
-					static_cast<const void*>(Texture), static_cast<uint32>(Transition.Range.Aspects),
-					Transition.Range.FirstMip, Transition.Range.NumMips,
-					Transition.Range.FirstArrayLayer, Transition.Range.NumArrayLayers,
-					static_cast<uint32>(Transition.ExpectedBefore), static_cast<uint32>(Tracked),
-					static_cast<uint32>(Transition.RequiredAfter));
-				const auto Source = Texture->GetStateTracker().GetBarrierSource(
-					Transition.Range, Transition.bDiscardContents
-						|| Transition.ExpectedBefore == ERHIAccess::Discard);
-				const FVulkanResourceStateMapping Destination = MapVulkanResourceState(Transition.RequiredAfter);
-				const vk::ImageSubresourceRange Range(ToVulkanAspectFlags(Transition.Range.Aspects),
-					Transition.Range.FirstMip, Transition.Range.NumMips,
-					Transition.Range.FirstArrayLayer, Transition.Range.NumArrayLayers);
-				Barriers.push_back(vk::ImageMemoryBarrier2()
-					.setSrcStageMask(Source.StageMask2).setSrcAccessMask(Source.AccessMask2)
-					.setDstStageMask(Destination.StageMask2).setDstAccessMask(Destination.AccessMask2)
-					.setOldLayout(FVulkanBackBuffer::ResolveLayout(*Texture, Source.Layout)).setNewLayout(FVulkanBackBuffer::ResolveLayout(*Texture, Destination.Layout))
-					.setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-					.setImage(Texture->Image).setSubresourceRange(Range));
-			}
-			CommandBuffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(Barriers));
-		}
-		else
-		{
-			std::vector<vk::ImageMemoryBarrier> Barriers;
-			vk::PipelineStageFlags SourceStages;
-			vk::PipelineStageFlags DestinationStages;
-			Barriers.reserve(Transitions.size());
-			for (const FRHITextureTransition& Transition : Transitions)
-			{
-				auto* Texture = static_cast<FVulkanTexture*>(Transition.Texture);
-				ERHIAccess Tracked = ERHIAccess::None;
-				checkf(Texture->GetStateTracker().Validate(Transition.Range, Transition.ExpectedBefore, Tracked),
-					"Vulkan texture transition state mismatch: resource={}, aspects={}, mip={}+{}, layer={}+{}, expected={}, tracked={}, requested={}.",
-					static_cast<const void*>(Texture), static_cast<uint32>(Transition.Range.Aspects),
-					Transition.Range.FirstMip, Transition.Range.NumMips,
-					Transition.Range.FirstArrayLayer, Transition.Range.NumArrayLayers,
-					static_cast<uint32>(Transition.ExpectedBefore), static_cast<uint32>(Tracked),
-					static_cast<uint32>(Transition.RequiredAfter));
-				const auto Source = Texture->GetStateTracker().GetBarrierSource(
-					Transition.Range, Transition.bDiscardContents
-						|| Transition.ExpectedBefore == ERHIAccess::Discard);
-				const FVulkanResourceStateMapping Destination = MapVulkanResourceState(Transition.RequiredAfter);
-				const vk::ImageSubresourceRange Range(ToVulkanAspectFlags(Transition.Range.Aspects),
-					Transition.Range.FirstMip, Transition.Range.NumMips,
-					Transition.Range.FirstArrayLayer, Transition.Range.NumArrayLayers);
-				Barriers.push_back(vk::ImageMemoryBarrier()
-					.setSrcAccessMask(Source.LegacyAccessMask).setDstAccessMask(Destination.LegacyAccessMask)
-					.setOldLayout(FVulkanBackBuffer::ResolveLayout(*Texture, Source.Layout)).setNewLayout(FVulkanBackBuffer::ResolveLayout(*Texture, Destination.Layout))
-					.setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-					.setImage(Texture->Image).setSubresourceRange(Range));
-				SourceStages |= Source.LegacyStageMask;
-				DestinationStages |= Destination.LegacyStageMask;
-			}
-			CommandBuffer.pipelineBarrier(SourceStages, DestinationStages,
-				vk::DependencyFlags{}, {}, {}, Barriers);
-		}
-		for (const FRHITextureTransition& Transition : Transitions)
-		{
-			require(static_cast<FVulkanTexture*>(Transition.Texture)->GetStateTracker().ClaimOwnership(
-				Transition.Range, Queue->GetFamilyIndex()));
-			static_cast<FVulkanTexture*>(Transition.Texture)->GetStateTracker().Apply(
-				Transition.Range, Transition.RequiredAfter);
-		}
+		RecordBarriers({{}, Transitions});
 	}
 
 	auto FVulkanCommandListContext::RHIBeginTransition(
@@ -1022,9 +897,15 @@ namespace Durin::VulkanRHI
 		requiref(VulkanTransition, "Vulkan split transition has an incompatible backend object.");
 		requiref(VulkanTransition->BeginOn(Queue->GetId()),
 			"Vulkan split transition begin is not single-use.");
-		VulkanTransition->CaptureBufferVersions();
-		for (const auto& Range : VulkanTransition->GetWriteRanges()) RetainWriteRange(Range);
-		auto Barriers = BuildSplitBarrierSet(*Transition, VulkanTransition->GetBufferVersions(), Queue->GetFamilyIndex());
+		const FVulkanTransitionBatch Batch{Transition->GetBufferTransitions(), Transition->GetTextureTransitions()};
+		const auto Valid = Batch.Validate(Queue->GetFamilyIndex());
+		requiref(Valid, "{}", Valid.error());
+		// Even a disjoint patch can move a discard buffer's prefix. Resolve the
+		// whole batch at End so an event never spans two different backings.
+		if (std::ranges::any_of(Batch.Buffers, [](const auto& Entry) {
+			return EnumHasAnyFlags(Entry.Buffer->GetUsage(), EBufferUsageFlags::CPUWriteDiscard);
+		})) return;
+		auto Barriers = BuildBarrierSet(Batch);
 		const auto EmptyBarrier = vk::MemoryBarrier2().setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
 			.setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands);
 		const bool bEmpty = Barriers.Buffers.empty() && Barriers.Images.empty();
@@ -1042,38 +923,27 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		if (!RHI->RHIGetQueueCapabilities().bSplitBarriers)
 		{
-			IRHICommandContext::RHIEndTransition(Transition);
+			RecordBarriers({Transition->GetBufferTransitions(), Transition->GetTextureTransitions()});
 			return;
 		}
 		auto VulkanTransition = std::dynamic_pointer_cast<FVulkanTransition>(Transition);
-		requiref(VulkanTransition && VulkanTransition->GetEvent(),
-			"Vulkan split transition end requires its recorded begin.");
-		requiref(VulkanTransition->EndOn(Queue->GetId()),
+		requiref(VulkanTransition && VulkanTransition->EndOn(Queue->GetId()),
 			"Vulkan split transition must end on the physical queue where it began.");
-		for (const auto& Range : VulkanTransition->GetWriteRanges()) RetainWriteRange(Range);
-		auto Barriers = BuildSplitBarrierSet(*Transition, VulkanTransition->GetBufferVersions(), Queue->GetFamilyIndex());
-		const std::array Events{VulkanTransition->GetEvent()};
-		const auto EmptyBarrier = vk::MemoryBarrier2().setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
-			.setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands);
-		const bool bEmpty = Barriers.Buffers.empty() && Barriers.Images.empty();
-		const std::array Dependencies{vk::DependencyInfo()
-			.setMemoryBarrierCount(bEmpty ? 1u : 0u).setPMemoryBarriers(bEmpty ? &EmptyBarrier : nullptr)
-			.setBufferMemoryBarriers(Barriers.Buffers)
-			.setImageMemoryBarriers(Barriers.Images)};
-		GetCommandBuffer()->GetHandle().waitEvents2(Events, Dependencies);
-		for (const auto& Entry : VulkanTransition->GetBufferVersions())
-		{
-			auto* Buffer = FVulkanBuffer::Cast(Entry.Buffer);
-			require(Buffer->GetStateTracker().GetOwnership().Claim(
-				Entry.Offset, Entry.Size, Queue->GetFamilyIndex()));
-			Buffer->GetStateTracker().Apply(Entry.Offset, Entry.Size, Entry.RequiredAfter);
-		}
-		for (const auto& Entry : Transition->GetTextureTransitions())
-		{
-			auto* Texture = static_cast<FVulkanTexture*>(Entry.Texture);
-			require(Texture->GetStateTracker().ClaimOwnership(Entry.Range, Queue->GetFamilyIndex()));
-			Texture->GetStateTracker().Apply(Entry.Range, Entry.RequiredAfter);
-		}
+		const FVulkanTransitionBatch Batch{Transition->GetBufferTransitions(), Transition->GetTextureTransitions()};
+		if (!VulkanTransition->GetEvent()) return RecordBarriers(Batch);
+		const auto Result = Batch.Record(Queue->GetFamilyIndex(), [&] {
+			auto Barriers = BuildBarrierSet(Batch);
+			const std::array Events{VulkanTransition->GetEvent()};
+			const auto EmptyBarrier = vk::MemoryBarrier2().setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
+				.setDstStageMask(vk::PipelineStageFlagBits2::eAllCommands);
+			const bool bEmpty = Barriers.Buffers.empty() && Barriers.Images.empty();
+			const std::array Dependencies{vk::DependencyInfo()
+				.setMemoryBarrierCount(bEmpty ? 1u : 0u).setPMemoryBarriers(bEmpty ? &EmptyBarrier : nullptr)
+				.setBufferMemoryBarriers(Barriers.Buffers)
+				.setImageMemoryBarriers(Barriers.Images)};
+			GetCommandBuffer()->GetHandle().waitEvents2(Events, Dependencies);
+		});
+		requiref(Result, "{}", Result.error());
 	}
 
 	auto FVulkanCommandListContext::RHIWriteBuffer(

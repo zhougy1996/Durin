@@ -2,6 +2,8 @@
 #include "RDGParameterTestSupport.h"
 #include "RHIResources.h"
 #include "RHITransition.h"
+#include "RHIQueueTransfer.h"
+#include "Templates/GuardValue.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Pipe.h"
 #include "RDGCompileTestSupport.h"
@@ -5126,6 +5128,53 @@ namespace Durin
 		EXPECT_EQ(Layout.GetSubresource(17), FRDGTextureSubresource(2, 5, 0));
 	}
 
+	TEST_F(FRDGTests, TrackedLayersResolveSeparatelyThenMergeExactReadsAndExportOnCurrentBacking)
+	{
+		FBarrierRecordingContext Backend;
+		FRHICommandListExecutor Executor(Backend);
+		auto& Commands = Executor.GetImmediateCommandList();
+		constexpr auto Write = ERHIAccess::ComputeShaderReadWrite;
+		constexpr auto Graphics = ERHIAccess::GraphicsShaderRead;
+		constexpr auto Compute = ERHIAccess::ComputeShaderRead;
+		constexpr FRHITextureSubresourceRange Both{ERHITextureAspect::Color, 0, 1, 0, 2};
+		auto MakeBacking = [] {
+			return MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2DArray("Tracked")
+				.SetExtent(16, 16).SetArraySize(2).SetFormat(EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage | ETextureCreateFlags::SourceCopy));
+		};
+		const std::array Backings{MakeBacking(), MakeBacking()};
+		for (const auto& Physical : Backings)
+		{
+			FRDGBuilder Graph;
+			const auto Texture = Graph.RegisterExternalTexture(Physical, "Tracked", ERHIAccess::Tracked, ERHIAccess::TransferRead);
+			RDGTest::AddPass(Graph, "Initialize", ERDGPassType::Compute,
+				RDGTest::FTexture{{Texture, Both, ERDGUse::Write, Write, true}});
+			RDGTest::AddPass(Graph, "Rewrite", ERDGPassType::Compute,
+				RDGTest::FTexture{{Texture, Both, ERDGUse::ReadWrite, Write}});
+			RDGTest::AddPass(Graph, "Sample", ERDGPassType::Graphics,
+				RDGTest::FTexture{{Texture, Both, ERDGUse::Read, Graphics}});
+			RDGTest::AddPass(Graph, "Inspect", ERDGPassType::Compute,
+				RDGTest::FTexture{{Texture, Both, ERDGUse::Read, Compute}});
+			Graph.Execute(Commands);
+		}
+		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		ASSERT_EQ(Backend.TextureBatches.size(), 8u);
+		size_t Batch = 0;
+		for (const auto& Physical : Backings)
+		{
+			auto* Raw = Physical.GetReference();
+			const auto& Initial = Backend.TextureBatches[Batch++];
+			ASSERT_EQ(Initial.size(), 2u);
+			for (uint32 Layer = 0; Layer < 2; ++Layer)
+				EXPECT_EQ(Initial[Layer], (FRHITextureTransition{Raw, {ERHITextureAspect::Color, 0, 1, Layer, 1},
+					ERHIAccess::Tracked, Write, false}));
+			for (const auto& Expected : {FRHITextureTransition{Raw, Both, Write, Write},
+				FRHITextureTransition{Raw, Both, Write, Graphics | Compute},
+				FRHITextureTransition{Raw, Both, Graphics | Compute, ERHIAccess::TransferRead}})
+				EXPECT_EQ(Backend.TextureBatches[Batch++], (std::vector<FRHITextureTransition>{Expected}));
+		}
+	}
+
 	TEST_F(FRDGTests, MipContiguousStoragePreservesLayerFirstBarrierCompaction)
 	{
 		FRDGBuilder Graph;
@@ -5160,8 +5209,15 @@ namespace Durin
 		EXPECT_EQ(StorageOrder, (std::vector<uint32>{13, 14, 16, 17}));
 		RDGTest::AddPass(Graph, "ReadStencil", ERDGPassType::Graphics,
 			RDGTest::FTexture{{Handle, Range, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
-		const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
-		ASSERT_TRUE(Result) << Result.error();
+		FBarrierRecordingContext Backend;
+		FRHICommandListExecutor Executor(Backend);
+		Graph.Execute(Executor.GetImmediateCommandList());
+		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		ASSERT_EQ(Backend.TextureBatches.size(), 2u);
+		constexpr auto DepthWrite = ERHIAccess::DepthStencilReadWrite;
+		constexpr auto Sample = ERHIAccess::GraphicsShaderRead;
+		EXPECT_EQ(Backend.TextureBatches[0], (std::vector<FRHITextureTransition>{{Texture.GetReference(), Range, DepthWrite, Sample}}));
+		EXPECT_EQ(Backend.TextureBatches[1], (std::vector<FRHITextureTransition>{{Texture.GetReference(), Range, Sample, DepthWrite}}));
 		const auto Capture = Graph.Capture();
 		ASSERT_EQ(Capture.Parameters.size(), 1u);
 		EXPECT_EQ(Capture.Parameters[0].TextureRange, Range);
@@ -5386,14 +5442,20 @@ namespace Durin
 	{
 		FRDGBuilder Builder;
 		Builder.BeginCapture();
-		const auto Texture = Builder.RegisterExternalTexture(MakeGraphTexture("ManagedRead"),
+		const auto Physical = MakeGraphTexture("ManagedRead");
+		const auto Texture = Builder.RegisterExternalTexture(Physical,
 			"ManagedRead", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		RDGTest::AddPass(Builder, "ManagedRead", ERDGPassType::Graphics,
 			RDGTest::FManagedRead{{Texture, WholeColor()}});
 		// The internal transition must not consume the one-barrier budget needed at exit.
 		Builder.Configure({.Budget = {.MaxTextureTransitions = 1}});
-		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-		ASSERT_TRUE(Result.has_value()) << Result.error();
+		FBarrierRecordingContext Backend;
+		FRHICommandListExecutor Executor(Backend);
+		Builder.Execute(Executor.GetImmediateCommandList());
+		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		ASSERT_EQ(Backend.TextureBatches.size(), 1u);
+		EXPECT_EQ(Backend.TextureBatches.front(), (std::vector<FRHITextureTransition>{
+			{Physical.GetReference(), WholeColor(), ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead}}));
 		EXPECT_TRUE(Builder.IsCaptureEnabled());
 		EXPECT_TRUE(Builder.GetPasses()[0].Barriers.GetTextureTransitions().empty());
 		ASSERT_EQ(Builder.GetFinalBarriers().GetTextureTransitions().size(), 1u);
@@ -6198,6 +6260,80 @@ namespace Durin
 			return Edge.Before.Index == 2 && Edge.After.Index == 4 && Edge.Cause == ERDGSubmissionDependencyCause::ResourceHandoff;
 		}));
 		ExpectCapturedBarriersMatchPlan(Builder);
+	}
+
+	TEST_F(FRDGTests, PhysicalQueueSelectionLowersEachResolvedHandoffOnce)
+	{
+		struct FTransfer final : FRHIQueueTransfer
+		{
+			explicit FTransfer(const FRHIQueueTransferDesc& Desc) : FRHIQueueTransfer(Desc.Source, Desc.Destination) {}
+		};
+		struct FTestRHI final : FSplitBarrierTestRHI
+		{
+			using FSplitBarrierTestRHI::FSplitBarrierTestRHI;
+			std::vector<FRHIBufferTransition> Transfers;
+			auto RHICreateQueueTransfer(const FRHIQueueTransferDesc& Desc) -> std::shared_ptr<FRHIQueueTransfer> override
+			{
+				EXPECT_NE(Desc.Source, Desc.Destination);
+				EXPECT_TRUE(Desc.Textures.empty());
+				Transfers.insert(Transfers.end(), Desc.Buffers.begin(), Desc.Buffers.end());
+				return std::make_shared<FTransfer>(Desc);
+			}
+		};
+		struct FContext final : FBarrierRecordingContext
+		{
+			std::shared_ptr<FRHIQueueTransfer> Released;
+			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
+			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) -> void override {}
+			auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) -> void override {}
+			auto RHIReleaseQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override
+			{
+				EXPECT_FALSE(Released);
+				Released = Transfer;
+				BarrierOperations.emplace_back("Release");
+			}
+			auto RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void override
+			{
+				EXPECT_EQ(Released, Transfer);
+				Released.reset();
+				BarrierOperations.emplace_back("Acquire");
+			}
+		};
+		for (bool Independent : {false, true})
+		{
+			FTestRHI RHI(true, Independent);
+			TGuardValue Override(GDynamicRHI, static_cast<FDynamicRHI*>(&RHI));
+			FContext Backend;
+			FRHICommandListExecutor Executor(Backend);
+			FRDGBuilder Graph;
+			Graph.Configure({.bEnableAsyncCompute = true});
+			const auto Physical = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
+				"Transfer", 64, 4, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::ShaderResource));
+			constexpr auto Copy = ERHIAccess::TransferRead;
+			constexpr auto Read = ERHIAccess::ComputeShaderRead;
+			const auto Buffer = Graph.RegisterExternalBuffer(Physical, "Transfer", Copy, Copy);
+			const auto Pass = RDGTest::AddPass(Graph, "Read", ERDGPassType::Compute,
+				RDGTest::FBuffer{{Buffer, 16, 16, ERDGUse::Read, Read}});
+			Graph.SetPassAsyncComputeEligible(Pass);
+			Graph.Execute(Executor.GetImmediateCommandList());
+			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			ASSERT_TRUE(Graph.GetPassQueueInfo(Pass));
+			EXPECT_EQ(Graph.GetPassQueueInfo(Pass)->bUsesIndependentCompute, Independent);
+			const std::vector<FRHIBufferTransition> Expected{
+				{Physical.GetReference(), 0, 64, Copy, Read}, {Physical.GetReference(), 0, 64, Read, Copy}};
+			if (Independent)
+			{
+				EXPECT_EQ(RHI.Transfers, Expected);
+				EXPECT_TRUE(Backend.BufferBatches.empty());
+				EXPECT_EQ(Backend.BarrierOperations, (std::vector<std::string>{"Release", "Acquire", "Release", "Acquire"}));
+			}
+			else
+			{
+				EXPECT_TRUE(RHI.Transfers.empty());
+				EXPECT_EQ(Backend.BufferBatches, (std::vector<std::vector<FRHIBufferTransition>>{{Expected[0]}, {Expected[1]}}));
+				EXPECT_EQ(Backend.BarrierOperations, (std::vector<std::string>{"FullBuffer", "BeginSplit", "EndSplit", "FullBuffer"}));
+			}
+		}
 	}
 
 	TEST_F(FRDGTests, EqualAccessQueueHandoffsIncludeInitialAndFinalGraphicsOwnership)

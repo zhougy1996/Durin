@@ -703,6 +703,11 @@ namespace Durin
 		Emit(EEvent::Pass, {Graph, Index, FRHICommandStorage::IdOf(List)}, Name);
 	}
 
+	void RenderTracing::TextureBatch(uint64 Graph, uint32 Index, const FRHICommandListBase& List, uint64 Count)
+	{
+		Emit(EEvent::TextureBatch, {Graph, Index, FRHICommandStorage::IdOf(List), Count});
+	}
+
 	void RenderTracing::LinkChild(const FRHICommandListBase& Parent, const FRHICommandListBase& Child)
 	{
 		Emit(EEvent::Child, {FRHICommandStorage::IdOf(Parent), FRHICommandStorage::IdOf(Child)});
@@ -3174,11 +3179,9 @@ namespace Durin
 		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		checkf(!ActiveRenderPass,
 			"Buffer transitions cannot be recorded inside a render pass.");
-#if DO_CHECK
 		const auto ValidationResult = ValidateBufferTransitions(Transitions);
-		checkf(ValidationResult,
+		requiref(ValidationResult,
 			"Invalid RHI buffer transition batch: {}", ToString(ValidationResult.error()));
-#endif
 		RecordMutation<FCommands::FBufferTransitionCommand>(Transitions);
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Buffer);
 	}
@@ -3195,11 +3198,9 @@ namespace Durin
 						"A subresource range cannot be transitioned while its split transition is open.");
 		checkf(!ActiveRenderPass,
 			"Texture transitions cannot be recorded inside a render pass.");
-#if DO_CHECK
 		const auto ValidationResult = ValidateTextureTransitions(Transitions);
-		checkf(ValidationResult,
+		requiref(ValidationResult,
 			"Invalid RHI texture transition batch: {}", ToString(ValidationResult.error()));
-#endif
 		RecordMutation<FCommands::FTextureTransitionCommand>(Transitions);
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Texture);
 	}
@@ -3233,7 +3234,7 @@ namespace Durin
 		}
 		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		ActiveTransitions.push_back(Transition);
-		// Begin captures versions. End publishes the new tracked access.
+		// Begin does not publish tracked access. End owns the mutation.
 		RecordCommand<FCommands::FBeginTransitionCommand>(std::move(Transition));
 	}
 

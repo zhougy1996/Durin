@@ -265,9 +265,11 @@ GPU waits. Unlock retains the range in a recorded commit. RHI replay flushes
 the exact written bytes and records `HostWrite -> TransferWrite`; the caller's
 existing transitions select vertex/index read access. Each transition, bind
 and command-buffer binding restoration adds its payload's exact sync point
-and retains the physical range. Split barriers and cross-queue ownership
-transfers capture and retain the same physical version through their paired
-operations. Reuse requires both released CPU/recording/
+and retains the physical range. For discard-capable buffers the
+[split transition](RHIResourceTransitions.md#split-transition-contract)
+records a full barrier at End and retains the current range there.
+Cross-queue ownership transfers still capture and retain the same physical
+version through both operations. Reuse requires both released CPU/recording/
 active-binding ownership and retirement of every GPU use. Pool exhaustion
 uses the prior temporary-memory upload path and its existing synchronization.
 

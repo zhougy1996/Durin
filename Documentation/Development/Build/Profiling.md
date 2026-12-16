@@ -246,6 +246,23 @@ loss-free captures support dependency analysis. With the output directory
 set, `RHICommandListTests` also emits `channels.drt` and `held.drt` for
 the RDG-only and deliberately blocked buffer controls.
 
+The fixture also records one unmeasured first-ready render with an RDG
+snapshot. Keep `states.drt` and `states.csv` together in the fresh run
+directory. The former associates each ordinary texture batch with its
+actual source list after queue and split filtering. The latter stores
+scheduled pass indices, graph-local resource IDs, access masks and ranges.
+For a batch, before and after are the source and destination masks. For a
+use, they are the declared access and pass-managed result, if present.
+
+The reader joins this pair into `conflicts.csv`. For each primary consumer,
+`last` marks the final RDG texture batch on its gate's source list.
+`overlaps` requires matching resource ID and intersecting aspects, mips
+and array layers. Inspect earlier batches on that list too. A hit checks
+the requested access against the destination mask. This comparison covers
+graph declarations only. It cannot prove physical alias independence,
+GPU stalls or whether CPU serialization is necessary. A partial batch
+fails this audit because the snapshot alone cannot identify filtered entries.
+
 ## Instrumentation Surface
 
 Repository C++ call sites include `Profiling/Profiling.h`, not Tracy headers.

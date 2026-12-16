@@ -382,6 +382,16 @@ namespace Durin
 		EXPECT_EQ(First.Statistics.TextureTransitions, 20u);
 		EXPECT_EQ(First.Statistics.BufferTransitions, 4u);
 		EXPECT_TRUE(First.bCompiled);
+		const auto Color = std::ranges::find(First.Resources, "Scene.Color", &FRDGResourceCapture::Name);
+		ASSERT_NE(Color, First.Resources.end());
+		for (uint32 Mip : {0u, 1u})
+		{
+			EXPECT_EQ(std::ranges::count_if(First.Transitions, [&](const FRDGTransition& T) {
+				return T.ResourceId == Color->ResourceId && T.TextureRange == BaselineMipRange(Mip)
+					&& T.Before == ERHIAccess::ComputeShaderReadWrite && T.After == ERHIAccess::ComputeShaderRead
+					&& !T.bFinal && !T.bDiscardContents;
+			}), 1);
+		}
 
 		FRDGCapture Second;
 		CompileFixture(&Second);

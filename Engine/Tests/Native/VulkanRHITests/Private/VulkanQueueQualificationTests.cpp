@@ -117,6 +117,42 @@ namespace Durin::VulkanRHI
 		EXPECT_FALSE(EvaluateVulkanPhysicalDeviceCandidate(Input).IsSuitable());
 	}
 
+	TEST_P(FVulkanQueueQualificationTests, SplitEndPublishesToMaterializedDiscardPrefix)
+	{
+		Testing::RunOnRHIRenderingThreadForTests([&] {
+			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bSplitBarriers);
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Desc = FRHIBufferCreateDesc::CreateVertex("SplitDiscardPrefix", 256);
+			Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
+			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, Desc);
+			ASSERT_TRUE(Buffer);
+			std::memset(Commands.LockBuffer(Buffer, 0, 16, EResourceLockMode::WriteOnlyDiscard), 7, 16);
+			Commands.UnlockBuffer(Buffer);
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			const auto* Logical = FVulkanBuffer::Cast(Buffer.GetReference());
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+				EXPECT_EQ(Logical->GetMappedSize(), 16u);
+			});
+			FRHITransitionDesc Split;
+			Split.Buffers.push_back({Buffer, 0, 16, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
+			auto Transition = GDynamicRHI->RHICreateTransition(Split);
+			ASSERT_TRUE(Transition);
+			Commands.BeginTransition(Transition);
+			const std::array Patch{std::byte{9}};
+			Commands.WriteBuffer(Buffer, 32, Patch);
+			Commands.EndTransition(Transition);
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+				EXPECT_EQ(Logical->GetBackingBuffer(), Logical);
+				ERHIAccess Tracked = ERHIAccess::None;
+				EXPECT_TRUE(Logical->GetStateTracker().Validate(0, 16, ERHIAccess::VertexBufferRead, Tracked));
+				EXPECT_TRUE(Logical->GetStateTracker().Validate(32, 1, ERHIAccess::TransferWrite, Tracked));
+			});
+			EXPECT_FALSE(std::static_pointer_cast<FVulkanTransition>(Transition)->GetEvent());
+		});
+	}
+
 	TEST_P(FVulkanQueueQualificationTests, NativeSplitMatchesFullComputeBufferAndImage)
 	{
 		FShaderCompileOptions Options(VulkanShaderTarget);

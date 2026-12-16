@@ -30,6 +30,36 @@ namespace Durin::VulkanRHI
 	VULKANRHI_API auto GetVulkanDescriptorImageLayout(ERHIBindingType BindingType)
 		-> vk::ImageLayout;
 
+	// Legacy pipeline barriers share stage masks across the entire call.
+	struct FVulkanLegacyStages
+	{
+		vk::PipelineStageFlags Source{};
+		vk::PipelineStageFlags Destination{};
+	};
+
+	// Same-queue encoding takes values only. Backing selection, ownership and
+	// any unresolved source history belong to the ordered context.
+	struct FVulkanBufferBarrier
+	{
+		vk::Buffer Buffer;
+		uint64 Offset, Size;
+		FVulkanResourceStateMapping Source, Destination;
+
+		VULKANRHI_API auto EncodeSync2() const -> vk::BufferMemoryBarrier2;
+		VULKANRHI_API auto EncodeLegacy(FVulkanLegacyStages& Stages) const -> vk::BufferMemoryBarrier;
+	};
+
+	struct FVulkanImageBarrier
+	{
+		vk::Image Image;
+		FRHITextureSubresourceRange Range;
+		FVulkanResourceStateMapping Source, Destination;
+		bool bDiscardContents;
+
+		VULKANRHI_API auto EncodeSync2() const -> vk::ImageMemoryBarrier2;
+		VULKANRHI_API auto EncodeLegacy(FVulkanLegacyStages& Stages) const -> vk::ImageMemoryBarrier;
+	};
+
 	// One backend writer tracks exclusive ownership in byte/subresource units.
 	// A release removes access until the exact matching acquire is recorded.
 	class FVulkanQueueOwnershipTracker final

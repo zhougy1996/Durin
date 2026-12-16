@@ -13,6 +13,7 @@ HEADER = struct.Struct("<4sBQQI")
 RECORD = struct.Struct("<QBBB")
 EVENTS = {
     1: ("Graph", 1), 2: ("Pass", 3), 3: ("PassEnd", 2), 4: ("ChildLink", 2),
+    5: ("TextureBatch", 4),
     10: ("Finish", 3), 11: ("Cancel", 3), 12: ("Dispatch", 6),
     13: ("Retire", 1), 14: ("Detach", 2),
     20: ("Run", 4), 21: ("Chain", 3), 22: ("Slice", 4), 23: ("Job", 1),
@@ -265,15 +266,74 @@ def check_decoder():
         raise AssertionError("invalid input accepted")
 
 
+CHAIN_FIELDS = ("call submission run chain role split list commands graph pass name source effect task "
+                "ready enqueue_ns signal_ns job_ns replay_ns handoff_ns owner_task owner_ready "
+                "previous_collection graph_ordinal source_list source_restriction finish_ns dispatch_ns "
+                "slice slice_enqueue_ns slice_job_ns").split()
+
+
+def overlaps(a, b):
+    if a["resource"] != b["resource"] or not (a["aspects"] & b["aspects"]):
+        return False
+    return all(a[start] < b[start] + b[length] and b[start] < a[start] + a[length]
+               for start, length in (("mip", "mips"), ("layer", "layers")))
+
+
+def audit_states(root):
+    # One additional unmeasured graph. Reject partial batches rather than pairing
+    # a queue transfer or split transition with an ordinary mutation.
+    with (root / "states.drt").open("rb") as stream:
+        (call, mask, _, events), = captures(stream)
+    require(mask == 15, "incomplete state audit")
+    counts, detail = analyze(events)
+    require(counts["Graph"] == 1, "state audit requires one graph")
+    require(counts["Primary"] and counts["TextureBatch"], "missing texture-gated workload")
+    data = defaultdict(list)
+    with (root / "states.csv").open() as source:
+        for row in csv.DictReader(source):
+            entry = {k: v if k in ("kind", "name") else int(v) for k, v in row.items()}
+            require(entry["call"] == call, "snapshot call mismatch")
+            data[entry["kind"], entry["pass"]].append(entry)
+    batches = defaultdict(list)
+    for _, _, tag, fields, _ in events:
+        if tag == "TextureBatch":
+            graph, index, cmd, count = fields
+            batches[cmd].append((graph, index, count))
+    with (root / "conflicts.csv").open("w", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow("task ready source_list chain pass consumer batch last resource name before after discard overlaps".split())
+        checked = set()
+        for values in detail:
+            row = dict(zip(CHAIN_FIELDS, (call, *values), strict=True))
+            if row["role"] != "Primary":
+                continue
+            require(row["effect"] == "Texture", "unexpected gate in texture audit")
+            chain, graph, index, name = row["chain"], row["graph"], row["pass"], row["name"]
+            task, ready, cmd = row["task"], row["ready"], row["source_list"]
+            checked.add(row["list"])
+            uses = data["use", index]
+            require(batches[cmd] and uses, f"missing state evidence for {name}")
+            for i, (owner, batch, count) in enumerate(batches[cmd]):
+                entries = data["batch", batch]
+                require(owner == graph and len(entries) == count, "unresolved or partially lowered texture batch")
+                for entry in entries:
+                    hits = [use for use in uses if overlaps(entry, use)]
+                    for use in hits:
+                        require(entry["after"] & use["before"] == use["before"], "consumer access mismatch")
+                    writer.writerow((task, ready, cmd, chain, index, name, batch, int(i + 1 == len(batches[cmd])),
+                                     entry["resource"], entry["name"], entry["before"], entry["after"],
+                                     entry["discard"], int(bool(hits))))
+        require(len(checked) == counts["Primary"], "incomplete primary coverage")
+
+
 def summarize(root):
+    if (root / "states.drt").exists() or (root / "states.csv").exists():
+        audit_states(root)
     with (root / "calls.csv").open() as f:
         calls = {int(row["call"]): row for row in csv.DictReader(f)}
     with (root / "render.drt").open("rb") as stream, (root / "chains.csv").open("w", newline="") as output:
         writer = csv.writer(output)
-        writer.writerow("call submission run chain role split list commands graph pass name source effect task "
-                        "ready enqueue_ns signal_ns job_ns replay_ns handoff_ns owner_task owner_ready "
-                        "previous_collection graph_ordinal source_list source_restriction finish_ns dispatch_ns "
-                        "slice slice_enqueue_ns slice_job_ns".split())
+        writer.writerow(CHAIN_FIELDS)
         for call, mask, size, events in captures(stream):
             require(mask == 15, f"call {call}: incomplete channels {mask:#x}, dependency analysis requires all")
             row = calls[call]

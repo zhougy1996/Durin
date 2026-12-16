@@ -10,11 +10,32 @@
 #include "Experimental/RHITransition.h"
 #include "RHICompletion.h"
 #include "VulkanCommon.h"
-#include "Backend/RHIDynamicBufferWrite.h"
+#include "VulkanRHIAPI.h"
 
 namespace Durin::VulkanRHI
 {
 	class FVulkanDevice;
+
+	// Borrowed only for one ordered replay operation. A split begin validates
+	// the same inputs but leaves ownership and access unchanged until end.
+	struct FVulkanTransitionBatch
+	{
+		std::span<const FRHIBufferTransition> Buffers;
+		std::span<const FRHITextureTransition> Textures;
+
+		VULKANRHI_API auto Validate(uint32 Family) const -> std::expected<void, std::string>;
+
+		auto Record(uint32 Family, auto&& RecordCommands) const -> std::expected<void, std::string>
+		{
+			if (auto Result = Validate(Family); !Result) return Result;
+			RecordCommands();
+			Publish(Family);
+			return {};
+		}
+
+	private:
+		VULKANRHI_API void Publish(uint32 Family) const;
+	};
 
 	class FVulkanTransition final : public FRHITransition
 	{
@@ -25,17 +46,11 @@ namespace Durin::VulkanRHI
 		auto GetEvent() const -> vk::Event { return Event; }
 		auto BeginOn(FRHIQueueId Queue) -> bool;
 		auto EndOn(FRHIQueueId Queue) -> bool;
-		auto CaptureBufferVersions() -> void;
-		auto GetBufferVersions() const -> std::span<const FRHIBufferTransition>
-		{ return BufferVersions.empty() ? GetBufferTransitions() : std::span<const FRHIBufferTransition>(BufferVersions); }
-		auto GetWriteRanges() const -> std::span<const std::shared_ptr<FRHIDynamicBufferWriteRange>> { return WriteRanges; }
 	private:
 		FVulkanDevice& Device;
 		vk::Event Event;
 		FRHIQueueId Queue{};
 		bool bBegun = false;
 		bool bEnded = false;
-		std::vector<FRHIBufferTransition> BufferVersions;
-		std::vector<std::shared_ptr<FRHIDynamicBufferWriteRange>> WriteRanges;
 	};
 }

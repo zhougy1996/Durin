@@ -333,7 +333,9 @@ to wait.
 `RecordMutation` marks commands that change shared state during CPU replay.
 These include tracked access and ownership changes, uploads, mapped writes,
 readback transitions and presentation. Split transitions publish tracked access
-at end. GPU-only aliasing barriers and split begins remain ordered on the owner
+at End. Vulkan resolves [discard-capable split batches](RHIResourceTransitions.md#split-transition-contract)
+against the backing visible at End, after earlier writes replay.
+GPU-only aliasing barriers and split begins remain ordered on the owner
 without fencing later translation. Ordinary `EnqueueLambda`
 callbacks run on the owner and carry no mutation fence by default. Callers
 that change resources visible to workers must use `EThreadFence::Enabled`,

@@ -357,7 +357,9 @@ The compiler derives each batch’s sorted, unique predecessor list from these e
 Alias reachability and submission waits share that list. Queue-transfer and split
 barrier candidates are grouped by producer batch, with initial graphics releases
 in their own list. Execution selects candidates using the physical queue mapping
-and split-barrier capability.
+and split-barrier capability. A selected pair can still become a full
+barrier at End under the [Vulkan split contract](../RHI/RHIResourceTransitions.md#split-transition-contract).
+The graph keeps the same producer and consumer boundaries in either case.
 Resource handoffs identify exact transition indices in their
 consumer prologue or epilogue without retaining a physical resource pointer.
 `ConsumerPass` identifies the compiled pass owning a prologue transition even

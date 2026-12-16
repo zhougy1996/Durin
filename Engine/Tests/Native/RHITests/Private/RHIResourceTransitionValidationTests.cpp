@@ -99,6 +99,36 @@ namespace Durin
 		ASSERT_FALSE(BufferTransitionResult6);
 	}
 
+	TEST(FRHIResourceTransitionValidationTests, PreservesExactSourcesAndBoundsUnresolvedTextureInputs)
+	{
+		FRHITexture Texture(FRHITextureCreateDesc::Create2DArray("Sources")
+			.SetFormat(EPixelFormat::RGBA8_UNORM).SetExtent(16, 16).SetArraySize(2).SetNumMips(2)
+			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::RenderTargetable));
+		constexpr auto Read = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
+		FRHITextureTransition Entry{&Texture, {ERHITextureAspect::Color, 1, 1, 0, 1},
+			Read, ERHIAccess::ColorAttachmentReadWrite, true};
+		EXPECT_TRUE(ValidateTextureTransition(Entry));
+		EXPECT_EQ(Entry.ExpectedBefore, Read);
+		Entry.ExpectedBefore = ERHIAccess::Tracked;
+		EXPECT_FALSE(ValidateTextureTransition(Entry));
+		Entry.bDiscardContents = false;
+		for (auto Source : {ERHIAccess::None, ERHIAccess::Discard, ERHIAccess::Tracked})
+		{
+			Entry.ExpectedBefore = Source;
+			EXPECT_TRUE(ValidateTextureTransition(Entry));
+		}
+		Entry.Range.NumArrayLayers = 2;
+		EXPECT_FALSE(ValidateTextureTransition(Entry));
+		Entry.Range.NumArrayLayers = 1;
+		Entry.Range.FirstArrayLayer = UINT32_MAX;
+		EXPECT_FALSE(ValidateTextureTransition(Entry));
+		Entry.Range.FirstArrayLayer = 0;
+		Entry.Range.NumMips = UINT32_MAX;
+		EXPECT_FALSE(ValidateTextureTransition(Entry));
+		FRHIBuffer Buffer(FRHIBufferCreateDesc::CreateVertex("Overflow", 64));
+		EXPECT_FALSE(ValidateBufferTransition({&Buffer, 1, UINT64_MAX, ERHIAccess::None, ERHIAccess::VertexBufferRead}));
+	}
+
 	TEST(FRHIResourceTransitionValidationTests, RejectsBufferOverlapButAllowsAdjacency)
 	{
 		FRHIBuffer Buffer(FRHIBufferCreateDesc::CreateVertex("Ranges", 64));

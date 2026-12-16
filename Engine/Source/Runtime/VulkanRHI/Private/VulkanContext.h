@@ -32,6 +32,7 @@ namespace Durin::VulkanRHI
 	class FVulkanTexture;
 	class FVulkanGPUTimingQuery;
 	class FVulkanQueueTransfer;
+	struct FVulkanTransitionBatch;
 
 	// Translates backend-neutral command-list operations into Vulkan command recording.
 	class FVulkanCommandListContext : public IRHICommandContext
@@ -173,6 +174,7 @@ namespace Durin::VulkanRHI
 		auto AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
 	protected:
+		void RecordBarriers(const FVulkanTransitionBatch& Batch);
 		friend class FVulkanDynamicRHI;
 		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue,
 			vk::CommandBufferLevel Level, bool bIndependent = false);

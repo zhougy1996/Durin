@@ -1,4 +1,5 @@
 #include "RenderTracing.h"
+#include <iomanip>
 #include "NativeTaskScheduler.h"
 #include "NativeRHITestTiming.h"
 #include "../../MaterialTestCompilation.h"
@@ -3378,7 +3379,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			|| std::getenv("DURIN_GPUSCENE_SAMPLE_FILE");
 		enum class EReadback { All, NoShadow, ColorOnly };
 		auto Render = [&](FScene* Scene, bool GPU, ERenderMode Mode, FObservation& Result, EReadback Readback = EReadback::All,
-			FInstanceCullingCapture* OutCulling = nullptr) {
+			FInstanceCullingCapture* OutCulling = nullptr, FRDGCapture* OutGraph = nullptr) {
 			static FObservation* Sink = nullptr;
 			FSceneViewInitOptions View; View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 192;
 			View.ViewLocation = ViewOrigin; View.ViewMatrix = Math::TranslationMatrix(-ViewOrigin);
@@ -3441,7 +3442,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 				},
 				{.Options = Options,
 				.WarmupNanoseconds = &Result.WarmupNanoseconds, .RecordingNanoseconds = &Result.RecordingNanoseconds,
-				.Statistics = RequestedStatistics, .Readbacks = &Reads, .CullingCapture = OutCulling,
+				.Statistics = RequestedStatistics, .Readbacks = &Reads, .CullingCapture = OutCulling, .OutGraph = OutGraph,
 				.bCaptureFirstReadyFrame = !bSampling || bFirstReadyControl});
 			Sink = nullptr;
 			EXPECT_EQ(Outcome, ERenderViewResult::Success);
@@ -3637,7 +3638,43 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						if (Detail && Trial != "overhead") ASSERT_TRUE(Capture.Write(Trace));
 						++Call;
 					}
+					// Keep snapshot construction and export out of the measured calls.
+					bFirstReadyControl = true;
+					FRDGCapture Graph;
+					FObservation Audit;
+					ASSERT_TRUE(Capture.Start(Call));
+					Render(Instanced.Get(), false, Mode, Audit, EReadback::NoShadow, nullptr, &Graph);
+					Capture.Stop();
 					bFirstReadyControl = false;
+					ASSERT_EQ(Audit.GBuffer, SerialRecording.GBuffer);
+					ASSERT_EQ(Audit.Pixels, SerialRecording.Pixels);
+					ASSERT_TRUE(Graph.bCompiled);
+					ASSERT_EQ(Capture.Dropped(), 0u);
+					std::ofstream StateTrace(std::filesystem::path(Root) / "states.drt", std::ios::binary);
+					ASSERT_TRUE(Capture.Write(StateTrace));
+					std::ofstream States(std::filesystem::path(Root) / "states.csv");
+					States << "call,kind,pass,resource,name,aspects,mip,mips,layer,layers,before,after,discard\n";
+					auto Write = [&](const char* Kind, uint32 Pass, uint32 Id, const FRHITextureSubresourceRange& Range,
+						ERHIAccess Before, ERHIAccess After, bool Discard) {
+						const auto& Resource = Graph.Resources.at(Id);
+						EXPECT_EQ(Resource.ResourceId, Id);
+						States << Call << ',' << Kind << ',' << Pass << ',' << Id << ',' << std::quoted(Resource.Name)
+							<< ',' << static_cast<uint32>(Range.Aspects) << ',' << Range.FirstMip << ',' << Range.NumMips
+							<< ',' << Range.FirstArrayLayer << ',' << Range.NumArrayLayers << ','
+							<< static_cast<uint32>(Before) << ',' << static_cast<uint32>(After) << ',' << Discard << '\n';
+					};
+					for (const auto& Entry : Graph.Transitions)
+						if (!Entry.bFinal && Entry.TextureRange.Aspects != ERHITextureAspect::None)
+							Write("batch", Entry.PassIndex, Entry.ResourceId, Entry.TextureRange, Entry.Before, Entry.After, Entry.bDiscardContents);
+					std::vector<uint32> Scheduled(Graph.Statistics.DeclaredPasses, UINT32_MAX);
+					for (uint32 Index = 0; Index < Graph.Passes.size(); ++Index)
+						Scheduled.at(Graph.Passes[Index].DeclarationIndex) = Index;
+					for (const auto& Field : Graph.Parameters)
+						if (Field.bPresent && Field.ResourceKind == ERDGResourceKind::Texture &&
+							Scheduled.at(Field.PassDeclarationIndex) != UINT32_MAX)
+							Write("use", Scheduled[Field.PassDeclarationIndex], Field.ResourceId, Field.TextureRange,
+								Field.Access, Field.ResultAccess, Field.bDiscard);
+					ASSERT_TRUE(States.flush() && StateTrace.flush());
 					Calls.flush();
 					Trace.flush();
 					ASSERT_TRUE(Calls && Trace);
