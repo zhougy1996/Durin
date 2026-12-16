@@ -119,6 +119,7 @@ namespace Durin::RendererPrivate
 	}
 	FCachedMeshDrawCommandStorage::~FCachedMeshDrawCommandStorage()
 	{
+		WaitForCacheMeshDrawCommandsTask();
 		if (IsInitialized()) ReleaseResource();
 		Reset();
 		for (auto* Source : Sources) Source->DrawLists = nullptr;
@@ -181,22 +182,35 @@ namespace Durin::RendererPrivate
 	}
 	auto FCachedMeshDrawCommandStorage::RemovePrimitive(FPrimitiveSceneInfo& Owner) -> void
 	{
-		const auto ReleaseIndex = [&](int32 Index) {
-			require(Index >= 0 && static_cast<size_t>(Index) < Entries.size() && Entries[Index]);
+		for (const int32 Index : Owner.StaticMeshCommandInfos)
+		{
+			if (Index == INDEX_NONE) continue;
 			RemoveEntry(Index);
 			FreeIndices.push_back(Index);
-		};
-		for (auto& Relevance : Owner.StaticMeshRelevances)
-		{
-			for (const int32 Index : Relevance.CommandIndices) ReleaseIndex(Index);
-			Relevance.CommandIndices.clear();
-			Relevance.CommandInfosMask = 0;
 		}
+		Owner.StaticMeshCommandInfos.clear();
+		std::ranges::fill(Owner.StaticMeshRelevances, FStaticMeshBatchRelevance{});
+	}
+	auto FCachedMeshDrawCommandStorage::BeginPublication(FPrimitiveSceneInfo& Owner,
+		std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void
+	{
+		Attach(Owner);
+		if (!Owner.StaticMeshCommandInfos.empty()) RemovePrimitive(Owner);
+		size_t Count = 0;
+		for (auto& Mesh : Relevances)
+		{
+			Mesh.CommandInfosBase = static_cast<uint32>(Count);
+			Count += std::popcount(Mesh.CommandInfosMask);
+			require(Count <= INT32_MAX);
+		}
+		Owner.StaticMeshRelevances = std::move(Relevances);
+		Owner.StaticMeshCommandInfos.assign(Count, INDEX_NONE);
 	}
 	auto FCachedMeshDrawCommandStorage::Detach(FPrimitiveSceneInfo& Owner) -> void
 	{ RemovePrimitive(Owner); Sources.erase(&Owner); Owner.DrawLists = nullptr; }
 	auto FCachedMeshDrawCommandStorage::Reset() -> void
 	{
+		WaitForCacheMeshDrawCommandsTask();
 		MeshPreparation.Reset();
 		for (auto* Source : Sources) RemovePrimitive(*Source);
 		require(StateBucketLookup.empty() && FreeStateBucketIds.size() == StateBuckets.size());
@@ -208,7 +222,14 @@ namespace Durin::RendererPrivate
 		-> FSelectedCommand
 	{
 		const auto* Entry = FindStaticEntry(Owner, &List, MeshIndex, Variant);
-		if (!Entry || (Input && Entry->Input != Input)) return {};
+		if (!Entry)
+		{
+			const bool Excluded = Owner.DrawLists == this && Owner.StaticMeshes.get() == &List
+				&& MeshIndex < Owner.StaticMeshRelevances.size() && (!Input || List.Meshes[MeshIndex].Binding.get() == Input)
+				&& Owner.StaticMeshRelevances[MeshIndex].Excludes(Variant.Pass);
+			return {.bExcluded = Excluded};
+		}
+		if (Input && Entry->Input != Input) return {};
 		return {Entry->Info, &GetDraw(*Entry).Command, &Entry->Bindings};
 	}
 	auto FCachedMeshDrawCommandStorage::FSelectedCommand::MatchesMaterial(const FMaterialRenderProxy* Proxy,
@@ -237,7 +258,9 @@ namespace Durin::RendererPrivate
 	{
 		if (!List || Owner.DrawLists != this || Owner.StaticMeshes.get() != List || MeshIndex >= Owner.StaticMeshRelevances.size())
 			return nullptr;
-		const int32 Index = Owner.StaticMeshRelevances[MeshIndex].GetStaticMeshCommandInfoIndex(Variant);
+		const int32 Offset = Owner.StaticMeshRelevances[MeshIndex].GetStaticMeshCommandInfoIndex(Variant);
+		if (Offset == INDEX_NONE) return nullptr;
+		const int32 Index = Owner.StaticMeshCommandInfos[Offset];
 		if (Index < 0 || static_cast<size_t>(Index) >= Entries.size()) return nullptr;
 		const auto& Entry = Entries[Index];
 		if (!Entry || Entry->Info.CommandIndex != Index || Entry->Info.MeshPass != Variant.Pass)
@@ -269,7 +292,18 @@ namespace Durin::RendererPrivate
 		Attach(Owner);
 		if (IsInRenderingThread() && !IsInitialized()) InitResource(FRHICommandListImmediate::Get());
 		auto& Relevance = Owner.StaticMeshRelevances[Mesh.MeshIndex];
-		auto& Index = Relevance.FindOrAddCommandIndex(Key.Pipeline.Selection.Variant);
+		const auto Variant = Key.Pipeline.Selection.Variant;
+		auto Offset = Relevance.GetStaticMeshCommandInfoIndex(Variant);
+		if (Offset == INDEX_NONE)
+		{
+			// Single-command insertions outside a full range publication.
+			Relevance.CommandInfosMask |= Variant.Mask();
+			Offset = Relevance.GetStaticMeshCommandInfoIndex(Variant);
+			Owner.StaticMeshCommandInfos.insert(Owner.StaticMeshCommandInfos.begin() + Offset, INDEX_NONE);
+			for (size_t Next = Mesh.MeshIndex + 1; Next < Owner.StaticMeshRelevances.size(); ++Next)
+				++Owner.StaticMeshRelevances[Next].CommandInfosBase;
+		}
+		auto& Index = Owner.StaticMeshCommandInfos[Offset];
 		if (Index == INDEX_NONE)
 			Index = AllocateCacheSlot(Entries, FreeIndices);
 		else
@@ -305,6 +339,7 @@ namespace Durin::RendererPrivate
 		VisitInitializedRenderResources([bUpdateStaticMeshElements](FRenderResource& Resource) {
 			if (auto* Storage = dynamic_cast<FCachedMeshDrawCommandStorage*>(&Resource))
 			{
+				Storage->WaitForCacheMeshDrawCommandsTask();
 				Storage->MeshPreparation.Reset();
 				Storage->bNeedsStaticMeshElementUpdate |= bUpdateStaticMeshElements;
 			}
@@ -957,6 +992,7 @@ namespace Durin
 {
 	auto FPrimitiveSceneInfo::RemoveCachedMeshDrawCommands() -> void
 	{
+		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
 		++StaticMeshCommandRevision;
 		if (DrawLists) DrawLists->RemovePrimitive(*this);
 	}

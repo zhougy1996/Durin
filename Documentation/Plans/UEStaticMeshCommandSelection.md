@@ -2,7 +2,7 @@
 
 Summary: Select retained static mesh draw commands during pass relevance and bypass redundant resource preparation for receiver and directional shadow hits.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Status: Active
 Completed:
@@ -24,7 +24,8 @@ computing relevance. Earlier switches and packet descriptions document historica
 experiments only.
 
 The [P1 producer](SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
-owns stable admission facts. P3 supplies pass inputs, P4 selects by index,
+publishes LOD section ranges, GPUScene demand, explicit pass exclusions
+and a compact command array per primitive. P3 supplies pass inputs, P4 selects by index,
 and P5 and P6 retire redundant receiver and caster preparation respectively.
 The late lookup below describes the intermediate implementation.
 

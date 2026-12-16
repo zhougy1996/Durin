@@ -6,6 +6,8 @@
 #include "GPUScene.h"
 #include "SceneInfo.h"
 #include "Scene.h"
+#include "RDG/RDG.h"
+#include "Tasks/Task.h"
 #include "RenderPipelineCreation.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/MeshPassProcessor.h"
@@ -112,10 +114,14 @@ namespace Durin
 				FPrimitiveRenderParticipation Participation;
 				FRHIUniformBufferRange Uniform;
 				std::vector<FMeshBatch> Meshes;
+				std::vector<FStaticMeshBatchRelevance> Relevances;
+				FPrimitiveSceneInfo* Destination = nullptr;
 
 				auto GetLiveOwner() const -> FPrimitiveSceneInfo*
 				{
-					auto* Info = Owner.Resolve();
+					// Scene mutation joins this task before changing persistent slots.
+					const auto GPU = Owner.GPUScene.lock();
+					auto* Info = GPU ? GPU->FindPrimitiveByHandle(Owner.Handle) : nullptr;
 					return Info && Info->GetId() == Id && Info->GetStaticMeshes() == List
 						&& Info->GetStaticMeshCommandRevision() == Revision ? Info : nullptr;
 				}
@@ -194,6 +200,7 @@ namespace Durin
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.BuildStaticMeshCommandRange");
 			require(Context->Inputs && !Context->bBuilt);
+			for (auto& Primitive : Context->Primitives) Primitive.Relevances.resize(Primitive.Meshes.size());
 			for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
 			{
 				if (!EnumHasAnyFlags(FPassProcessorManager::GetPassFlags(EShadingPath::Deferred, Pass), EMeshPassFlags::CachedMeshCommands)) continue;
@@ -216,6 +223,7 @@ namespace Durin
 		{
 			require(Context->Current && !Command.bFinalized && Command.bCached && Command.CachedPipelineId);
 			Command.bFinalized = true;
+			Context->Current->Relevances[Input.Draw.StaticMeshIndex].CommandInfosMask |= Input.ShaderBindings.GetDrawKey().Selection.Variant.Mask();
 			Context->Entries.emplace_back(Context->Current, FCachedMeshDrawCommandStorage::MakeKey(
 				Input.Draw, Input.Primitive, Input.ShaderBindings, Input.Material.Uniform.Buffer),
 				&Input.Material, std::move(Command));
@@ -224,17 +232,21 @@ namespace Durin
 		void FCachedPassMeshDrawListContextDeferred::DeferredFinalizeMeshDrawCommands(FContexts& Contexts,
 			FCachedMeshDrawCommandStorage& Storage)
 		{
-			CheckRenderingThread();
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PublishStaticMeshCommands");
 			for (auto& Range : Contexts)
 			{
 				auto& Work = *Range.Context;
 				require(Work.bBuilt);
 				if (Storage.Generation != Work.Inputs->Generation) continue;
+				for (auto& Source : Work.Primitives)
+				{
+					Source.Destination = Source.GetLiveOwner();
+					if (Source.Destination) Storage.BeginPublication(*Source.Destination, std::move(Source.Relevances));
+				}
 				for (auto& Entry : Work.Entries)
 				{
 					const auto& Source = *Entry.Primitive;
-					auto* Owner = Source.GetLiveOwner();
+					auto* Owner = Source.Destination;
 					if (!Owner) continue;
 					auto& Key = Entry.Key;
 					const auto Index = Key.Mesh.MeshIndex;
@@ -252,16 +264,24 @@ namespace Durin
 		}
 	}
 
-	auto FPrimitiveSceneInfo::CacheMeshDrawCommands(FScene* Scene, std::vector<FPrimitiveSceneInfo*> SceneInfos,
-		const FSceneRenderPreparationConfig& Config) -> void
+	auto FCachedMeshDrawCommandStorage::CacheMeshDrawCommands(FRDGBuilder& Graph, FScene& Scene,
+		std::span<FPrimitiveSceneInfo* const> Dirty, const FSceneRenderPreparationConfig& Config,
+		std::span<const Tasks::FTask> Prerequisites) -> Tasks::FTask
 	{
-		if (SceneInfos.empty()) return;
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.CacheStaticMeshDrawCommands");
-		auto& Storage = *Scene->FindCachedMeshDrawCommands();
+		CheckRenderingThread();
+		WaitForCacheMeshDrawCommandsTask();
+		if (Dirty.empty()) return {};
 		using FDeferred = FCachedPassMeshDrawListContextDeferred;
-		auto Ranges = FDeferred::Capture(*Scene, SceneInfos, Config, Storage.Generation);
-		for (auto& Range : Ranges) Range.Build();
-		FDeferred::DeferredFinalizeMeshDrawCommands(Ranges, Storage);
+		auto Ranges = FDeferred::Capture(Scene, Dirty, Config, Generation);
+		if (Ranges.empty()) return {};
+		require(IsInitialized());
+		CacheTask = Graph.AddSetupTask([this, Ranges = std::move(Ranges)]() mutable {
+			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.CacheStaticMeshDrawCommands");
+			Tasks::ParallelFor("Renderer.BuildStaticMeshCommands", Ranges.size(),
+				[&Ranges](uint64 Index) { Ranges[Index].Build(); });
+			FDeferred::DeferredFinalizeMeshDrawCommands(Ranges, *this);
+		}, Prerequisites);
+		return CacheTask;
 	}
 
 	auto FMeshPassProcessor::AddMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
@@ -269,12 +289,14 @@ namespace Durin
 	{
 		if (MeshBatch.bUseForMaterial)
 			ProcessStaticMeshBatch(Context, MeshBatch, BatchElementMask, StaticMeshId, EMeshCollectionPurpose::Receiver);
+		else
+			Context.Current->Relevances[StaticMeshId].ExcludedPasses |= uint16(1u << static_cast<uint32>(GetPass()));
 	}
 
 	auto FMeshPassProcessor::ProcessStaticMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
 		uint64 BatchElementMask, int32 StaticMeshId, EMeshCollectionPurpose Purpose) const -> void
 	{
-		const auto& Source = *Context.Current;
+		auto& Source = *Context.Current;
 		const auto& Inputs = *Context.Inputs;
 		const auto& Batch = MeshBatch;
 		const bool bGBuffer = GetVertexFactoryPass() == MaterialMeshPassGBuffer;
@@ -289,6 +311,11 @@ namespace Durin
 		const bool bSupportsGBuffer = Factory->Supports(MaterialMeshPassGBuffer, Element.Draw) && Factory->GetShaderType(MaterialMeshPassGBuffer);
 		const auto& Requested = Batch.StaticInputs->Material;
 		if (!Requested) return;
+		if (!IsMeshRelevant(Requested->GetRenderingThreadProperties(), Source.Participation, bSupportsGBuffer))
+		{
+			Source.Relevances[StaticMeshId].ExcludedPasses |= uint16(1u << static_cast<uint32>(GetPass()));
+			return;
+		}
 		const auto* Proxy = Element.MaterialRenderProxy;
 		const auto* Selected = SelectMaterial(*Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy.GetReference(),
 			*Factory, Inputs.Config.FeatureLevel, bSupportsGBuffer);
@@ -485,6 +512,7 @@ namespace Durin
 				{
 					const auto Selected = DrawLists->SelectStaticCommand(*Owner, *Primitive->StaticMeshes, Draw.StaticMeshIndex,
 						{PassType, bReversedZ, bModelData}, Primitive->CollectedBinding.get());
+					if (Selected.bExcluded) continue;
 					if (Selected.MatchesMaterial(Draw.Command->MaterialRenderProxy.GetReference(), Material.Uniform.Buffer))
 					{
 						TraceMeshSelection(&ResolvedView, PassType, "static_hit");

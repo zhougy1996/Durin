@@ -73,9 +73,9 @@ namespace Durin
 		FStaticMeshPreparationCache MeshPreparationCache;
 		MeshPreparationCache.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor()
 			&& Options.bEnableDynamicInstancing;
-		auto* DrawLists = Scene->FindCachedMeshDrawCommands();
-		if (!DrawLists) return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
-		auto& Cache = DrawLists->MeshPreparation;
+		auto* Preparation = Scene->FindMeshPreparation();
+		if (!Preparation) return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
+		auto& Cache = *Preparation;
 		Cache.BeginSubmission();
 		struct FEndCommandSubmission
 		{

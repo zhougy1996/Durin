@@ -2,7 +2,7 @@
 
 Summary: Give each view indexed visibility and relevance, launch work from scene update, and connect range tasks to mesh pass setup without per-range RenderThread joins.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Status: Active
 Completed:
@@ -144,10 +144,14 @@ Drain owned tasks before freeing inputs, including failed graph authoring.
 A callback may change observation policy for the next view. Snapshot that
 policy at the existing boundary.
 
-The current `Scene.cpp` calls `CacheMeshDrawCommands` synchronously and
-`SetupMeshDrawCommands` returns immediate success or failure. Neither exposes
-the final P1/P3 producer event. Connect the P1 validated publication event to
-the first cache reader, including early collection lookups, and P3 setup to
+P1 publishes static commands, exclusion masks and ranked indices inside
+the scene cache setup task. Read immutable LOD ranges during collection.
+Use the task as a prerequisite for every relevance packet that reads the
+primitive command array or pass exclusions.
+The family currently joins after collection, before resolution or abort.
+When moving the dependency to relevance, keep dynamic GPUScene range
+allocation ordered after the finalizer's persistent slot lookup.
+`SetupMeshDrawCommands` still returns immediate success or failure. Connect P3 setup to
 finalized relevance, dynamic elements and required bindings. Use the existing
 RDG setup prerequisite mechanism. Prove the edges with delayed producers
 after P3. A worker must never call a getter that waits on RT publication.

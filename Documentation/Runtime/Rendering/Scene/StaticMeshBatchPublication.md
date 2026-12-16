@@ -3,7 +3,7 @@
 Summary: Ordinary StaticMesh retains geometry and material references and shares admitted batches across views of the same submission.
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 ## Publication boundary
 
@@ -11,20 +11,33 @@ On registration, `FPrimitiveSceneInfo` calls the proxy's `DrawStaticElements`
 on the render thread. The proxy submits one material batch per section of each ready LOD through
 `FStaticPrimitiveDrawInterface::DrawMesh`. The scene info owns their geometry,
 vertex bindings, material proxy, section index and LOD selection data for each batch. Command
-caching traverses this list before visibility. For each enabled pass registered with
+caching captures this list before visibility. The scene cache task may
+traverse it concurrently with read-only view collection. For each enabled pass registered with
 `CachedMeshCommands`, the scene calls the processor’s `AddMeshBatch` with the
 submitted batch, all local elements, the proxy and the batch’s list index. The
 processor checks batch usage, material and vertex factory support before building
 its pipeline variants. Several commands or no commands can result from one call.
-Each receiver or shadow view selects the entries for its LOD. Proxies that submit no static meshes use
+The batch list groups consecutive sections of each LOD into ranges.
+A view visits every matching range in submission order, including repeated
+runs of one LOD. Each section retains its geometry segment and factory
+binding. Its GPUScene demand is zero for a factory without GPUScene and
+otherwise at least one, derived from the segment draw. View collection
+still resolves the current persistent instance mapping. Proxies that submit no static meshes use
 `CollectMeshBatches`, including explicit render instances.
 
 A prepared static draw carries its index in the submitted list. The primitive
 retains that list while the view uses it. At command selection, the scene info
 checks that the list is still current, then indexes `StaticMeshRelevances` by
 that mesh index. A bit in `CommandInfosMask` identifies each published
-variant. Counting lower set bits gives its position in `CommandIndices`.
-Publication inserts indices in bit order, including out-of-order updates.
+variant. The mesh's `CommandInfosBase` plus the number of lower set bits
+addresses one slot in the primitive's contiguous `StaticMeshCommandInfos`.
+That slot indexes scene storage. The prefix layout is independent of
+pass traversal order. A single-command insertion shifts following bases.
+A missing bit or unfilled slot supplies no command.
+The cache task joins its private ranges and writes the shared indices in
+capture order. Its completion makes the indices ready for every view.
+[Frame preparation](../Pipeline/RendererFramePreparation.md#ownership-boundary)
+orders readers and abort cleanup after this task.
 Resubmission retires the slots
 before installing the replacement list, including when the count stays the same.
 
@@ -152,7 +165,12 @@ slot. Shadow depth, sky and water shading have fixed depth behavior. Water
 depth keeps separate directions. Wireframe receivers take the frame path.
 Publication validates the pipeline, factory and declaration. Selection
 checks the live list and input without reconstructing the pass description.
-Missing variants resolve normally.
+A matching publication can exclude a pass explicitly through `ExcludedPasses`
+when a batch has no material use or the installed material is irrelevant.
+A rejected pass contributes no command. An absent variant alone cannot
+prove exclusion. A missing or incompatible publication still permits a
+frame build after ordinary pass admission. Invalidation clears both
+the negative decisions and the command indices.
 Overlapping cascades share the scene command without a second per-view
 resource cache. Each keeps its own visibility, instance mapping and bias.
 

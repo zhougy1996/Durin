@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 ## Scope and Ownership
 
@@ -342,10 +342,15 @@ state bucket ID and mesh pass are local to one scene and one read phase.
 A later update can reuse all three values. New views look up the current
 primitive, static batch list and pass variant before using any index.
 
-The scene publishes dirty static commands once before view-family collection.
+Scene update dispatches dirty static commands before view-family collection.
+The cache task finishes publication before the family resolves commands.
 Final selection resolves each cache hit to a borrowed command pointer. The pass
 stores it directly in `FVisibleMeshDrawCommand` for compaction and recording.
-A miss builds a frame command. Only scene changes request republication.
+An explicit pass exclusion skips selection. Other misses can build a frame
+command. Only scene changes request republication. A retained section supplies
+its published GPUScene instance demand when its geometry and factory match.
+Dynamic sections still derive demand from the draw. Both paths reduce by
+maximum per prepared primitive and resolve current instance IDs per view.
 Resource preparation and nested sky capture also borrow published commands. The render
 thread joins parallel recording before processing the next scene update or
 releasing the cache.
@@ -369,14 +374,16 @@ synchronously. The graph receives only the completed culling batches.
 or SetDrawListContext. The caller keeps that context alive during processor use.
 Shared prototypes serve read-only selection and PSO preparation.
 
-For cached draws, AddMeshBatch selects eligible elements on the render thread.
-The owner prepares material, primitive and vertex factory resources, then captures
-a retained source shared by compatible variants. Each pass range has a private
-`FCachedPassMeshDrawListContextDeferred` and processor. AddCommand reuses the
-initializer. FinalizeCommand seals the result in that range. After all ranges
-finish, DeferredFinalizeMeshDrawCommands visits them in capture order on the
-render thread. It checks resource generation, owner identity, retained mesh list
-and revision before publishing to shared storage and updating state buckets.
+For cached draws the render thread prepares material, primitive and vertex
+factory resources and captures retained batches. Each dirty range has a private
+`FCachedPassMeshDrawListContextDeferred` and pass processors. AddMeshBatch
+selects eligible elements. AddCommand reuses the initializer and FinalizeCommand
+seals the result in that range. After the parallel loop, the same cache task
+runs DeferredFinalizeMeshDrawCommands in capture order. This single writer
+checks resource generation, persistent slot and generation, owner identity,
+retained mesh list, revision and factory binding before updating command
+slots and state buckets. Only this phase may read persistent membership
+off the render thread. Scene updates join before modifying the slot table.
 
 Dynamic contexts append a stable frame command and publish it during
 FinalizeCommand without moving it again. In either path, SetDrawParameters

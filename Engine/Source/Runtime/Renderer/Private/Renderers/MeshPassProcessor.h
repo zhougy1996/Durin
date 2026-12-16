@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/Task.h"
 #include "Renderers/MeshPassShaderBindings.h"
 #include "PipelineStateCache.h"
 #include "Misc/Build.h"
@@ -25,6 +26,7 @@
 namespace Durin
 {
 	class FPrimitiveSceneInfo;
+	struct FStaticMeshBatchRelevance;
 	class FInstanceCullingContext;
 	struct FInstanceCullingAdmissionDiagnostics;
 	class FShaderType;
@@ -237,6 +239,15 @@ namespace Durin::RendererPrivate
 		};
 		RENDERER_API static auto MakeKey(const FPreparedStaticMeshDraw& Draw, const FPreparedStaticMeshPrimitive& Primitive, const FMeshPassShaderBindings& Pipeline, const FRHIResource* MaterialUniform = nullptr) -> FKey;
 		FCachedMeshDrawCommandStorage() = default;
+		RENDERER_API auto CacheMeshDrawCommands(FRDGBuilder& Graph, FScene& Scene,
+			std::span<FPrimitiveSceneInfo* const> Dirty, const FSceneRenderPreparationConfig& Config,
+			std::span<const Tasks::FTask> Prerequisites = {}) -> Tasks::FTask;
+		auto WaitForCacheMeshDrawCommandsTask() -> void
+		{
+			if (!CacheTask.IsValid()) return;
+			require(CacheTask.Wait());
+			CacheTask = {};
+		}
 		RENDERER_API auto ReleaseRHI() -> void override;
 		RENDERER_API static auto ReleaseRHIForAllResources() -> void;
 		static auto InvalidateMeshPreparationForAllResources(bool bUpdateStaticMeshElements = false) -> void;
@@ -246,12 +257,14 @@ namespace Durin::RendererPrivate
 		FCachedMeshDrawCommandStorage(const FCachedMeshDrawCommandStorage&) = delete;
 		auto operator=(const FCachedMeshDrawCommandStorage&) -> FCachedMeshDrawCommandStorage& = delete;
 		RENDERER_API auto Attach(FPrimitiveSceneInfo& Owner) -> void;
+		auto BeginPublication(FPrimitiveSceneInfo& Owner, std::vector<FStaticMeshBatchRelevance>&& Relevances) -> void;
 		// Borrowed only during the scene read phase, through completion of parallel recording.
 		struct FSelectedCommand
 		{
 			FCachedMeshDrawCommandInfo Source;
 			const FMeshDrawCommand* Command = nullptr;
 			const std::array<uint64, 2>* Bindings = nullptr;
+			bool bExcluded = false;
 			RENDERER_API auto MatchesMaterial(const FMaterialRenderProxy* Proxy, const FRHIResource* Uniform) const -> bool;
 		};
 		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
@@ -270,6 +283,7 @@ namespace Durin::RendererPrivate
 		FRenderResourceGeneration Generation;
 		FMeshDrawDescriptionCache MeshPreparation;
 	private:
+		Tasks::FTask CacheTask;
 		struct FStoredDraw
 		{
 			FMeshDrawCommand Command;

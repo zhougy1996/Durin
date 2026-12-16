@@ -2,7 +2,7 @@
 
 Summary: Reduce repeated StaticMesh collection, resource resolution and command-hit work across directional shadow cascades while preserving dynamic validation and resource lifetime.
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-12-17
 
 Status: Active
 Completed:
@@ -27,8 +27,8 @@ without carrying per-source invalidation metadata. On the Windows Debug editor
 preset, the recording change based on `5364ee1f9` passed 179 scene contract
 cases and the Vulkan cases `CachedCommandsInvalidateResourceChangesAndReuseNumericUpdates`
 and `StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping`.
-Release timing for this change remains unmeasured. Scene primitives now publish
-ordinary static mesh commands before visibility. The scene update covers
+Release timing for this change remains unmeasured. Scene update schedules
+ordinary static mesh commands before visibility and joins before selection. The scene update covers
 each ready retained LOD, both receiver depth conventions, supported GBuffer
 layouts and shadow depth. Geometry notifications retire affected source slots
 and queue their replacement even when a primitive is hidden.

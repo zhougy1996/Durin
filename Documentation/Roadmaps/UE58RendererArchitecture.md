@@ -2,7 +2,7 @@
 
 Summary: Align scene publication, visibility, mesh pass setup and RDG recording with UE 5.8 through one production rendering path.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Status: Active
 Completed:
@@ -17,7 +17,9 @@ map and linked the uniform cache to that publication. [Material Resource Archite
 completed P0b. Draws and PSO collection use material resources, and proxies
 own uniform caches. P0c completed resource-owned PSO collection and
 source-free first-draw qualification. Shader Stage 8 passed with stable
-variant counts and smaller Cook outputs. P1 Stage 3 is ready.
+variant counts and smaller Cook outputs. P1 completed static command
+publication and relevance indices. P2 owns RDG dispatch pass recording
+lifetime. P4 must connect relevance readers to the cache task.
 
 The reference checkout at `E:/Programs/Epic Games/UE_5.8` reports 5.8.0,
 CL 53629095. Record the version again when comparing another installation.
@@ -68,13 +70,12 @@ and migrate callers together when existing APIs force earlier waits.
 - [x] P0c: [PSO Precache Architecture Alignment](../Plans/PSOPrecacheArchitectureAlignment.md).
   Qualified resource-owned requests and game-thread collection without
   PSO revisions, including cooked Game first use.
-- [ ] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
+- [x] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
   [Resource ownership](../Plans/Archive/2026-12/MeshDrawCommandResourceOwnership.md) and
   [shader publication](../Plans/Archive/2026-12/ShaderMapResourcePublication.md) are complete.
-  Resume Stage 3. Publish stable mesh relevance and pass indices alongside commands.
-  Exit when an RDG setup task
-  can build eligible commands with private worker outputs, publish once before
-  the first reader and reject stale work without a duplicate producer.
+  [Stage 4](../Plans/SceneStaticMeshCommandPublication.md#stage-4-implementation-and-measurements)
+  verified one producer, stable LOD ranges and pass decisions, compact
+  command indices and matching inline and threaded membership.
 - [ ] P2: RDG Dispatch Pass and Recording Lifetime. Extend P1 task ownership to
   dispatched command lists. Exit when a raster pass can return before recording
   finishes, ordered submission honors prerequisites, and failed or abandoned

@@ -9,6 +9,7 @@
 namespace Durin
 {
 	class FPrimitiveSceneInfo;
+	namespace RendererPrivate { struct FStaticMeshCommandBuildContext; }
 
 	enum class EGPUSceneDirtyState : uint8
 	{
@@ -119,6 +120,8 @@ namespace Durin
 		RENDERER_API auto IsDirty() const -> bool;
 	private:
 		friend class FGPUSceneDynamicContext;
+		friend struct RendererPrivate::FStaticMeshCommandBuildContext;
+		auto FindPrimitiveByHandle(FGPUScenePrimitiveHandle Handle) const -> FPrimitiveSceneInfo*;
 		auto RecordInstanceIdUpload(uint32 Bytes) -> void;
 		struct FState;
 		std::unique_ptr<FState> State;

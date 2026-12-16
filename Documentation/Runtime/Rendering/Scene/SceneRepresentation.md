@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-17
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -103,8 +103,14 @@ in the render command so asset release can proceed safely.
 removed slots, applies the last transform per live scene info and attaches new
 primitives in registration order. A primitive removed before publication never
 gets a packed or GPUScene slot. A replacement with the same ID has its own scene
-info and cannot inherit an old pending transform. Scene release discards remaining
-updates without creating draw commands.
+info and cannot inherit an old pending transform. Before changing membership,
+detaching an owner or clearing the scene, join any outstanding
+[static command publication](StaticMeshBatchPublication.md#publication-boundary).
+The task borrows the persistent slot table while that membership is stable.
+The scene info owns one compact array of command indices for all retained
+sections. Relevance masks and base offsets become readable together with
+the commands. Removal retires these indices before another owner can reuse
+the slot. Scene release discards remaining updates without creating draw commands.
 
 View families, sky capture and scene picking apply pending changes before
 collection. A render-command fence alone does not publish packed membership.

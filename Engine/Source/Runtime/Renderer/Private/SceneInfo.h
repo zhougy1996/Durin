@@ -19,7 +19,6 @@ namespace Durin
 	class FVertexFactoryInputBinding;
 	class FScene;
 	struct FViewInfo;
-	struct FSceneRenderPreparationConfig;
 	class FSplineMeshSceneProxy;
 	struct FSplineMeshRenderDynamicData;
 
@@ -27,6 +26,8 @@ namespace Durin
 	struct FStaticMeshBatch : FMeshBatch
 	{
 		explicit FStaticMeshBatch(const FMeshBatch& MeshBatch) : FMeshBatch(MeshBatch) {}
+		// Zero means this factory does not consume GPUScene instances.
+		uint32 GPUSceneInstanceCount = 0;
 		mutable std::shared_ptr<const FStaticMeshBatchInputs> MaterialInputs;
 		auto CaptureMeshBatch(const FPrimitiveSceneInfo& SceneInfo, FStaticMeshBatchCaptureContext& Capture) const -> FMeshBatch;
 		auto CaptureMaterialInputs(FStaticMeshBatchCaptureContext& Context) const -> std::shared_ptr<const FStaticMeshBatchInputs>;
@@ -34,30 +35,29 @@ namespace Durin
 
 	struct FStaticMeshBatchRelevance
 	{
-		// Indices remain in bit order even when publication arrives out of order.
 		uint64 CommandInfosMask = 0;
-		std::vector<int32> CommandIndices;
+		uint32 CommandInfosBase = 0;
+		// Only definitive pass exclusions are stable. Missing resources still allow a frame build.
+		uint16 ExcludedPasses = 0;
 
 		auto GetStaticMeshCommandInfoIndex(RendererPrivate::FStaticMeshCommandVariant Variant) const -> int32
 		{
 			const auto Bit = Variant.Mask();
-			return (CommandInfosMask & Bit) ? CommandIndices[std::popcount(CommandInfosMask & (Bit - 1))] : INDEX_NONE;
+			if (!(CommandInfosMask & Bit)) return INDEX_NONE;
+			return static_cast<int32>(CommandInfosBase + std::popcount(CommandInfosMask & (Bit - 1)));
 		}
-		auto FindOrAddCommandIndex(RendererPrivate::FStaticMeshCommandVariant Variant) -> int32&
+
+		auto Excludes(RendererPrivate::EMeshPipelinePass Pass) const -> bool
 		{
-			const auto Bit = Variant.Mask();
-			const auto Offset = std::popcount(CommandInfosMask & (Bit - 1));
-			if (!(CommandInfosMask & Bit))
-			{
-				CommandIndices.insert(CommandIndices.begin() + Offset, INDEX_NONE);
-				CommandInfosMask |= Bit;
-			}
-			return CommandIndices[Offset];
+			static_assert(RendererPrivate::MeshPassSlotCount <= 16);
+			return (ExcludedPasses & (1u << static_cast<uint32>(Pass))) != 0;
 		}
 	};
 
 	struct FStaticMeshBatchList
 	{
+		struct FSectionRange { uint32 LOD, First, Count; };
+		std::vector<FSectionRange> Sections;
 		FMeshLODSelectionSnapshot LODs;
 		std::vector<FStaticMeshBatch> Meshes;
 	};
@@ -83,8 +83,6 @@ namespace Durin
 		FGPUScenePrimitiveHandle GPUSceneHandle;
 		uint32 InstanceSceneDataOffset = INDEX_NONE_U32;
 		uint32 NumInstanceSceneDataEntries = 0;
-		static auto CacheMeshDrawCommands(FScene* Scene, std::vector<FPrimitiveSceneInfo*> SceneInfos,
-			const FSceneRenderPreparationConfig& Config) -> void;
 		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
 		RENDERER_API auto RemoveCachedMeshDrawCommands() -> void;
 		RENDERER_API auto GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange;
@@ -116,6 +114,7 @@ namespace Durin
 		RENDERER_API auto DetachFromScene() -> void;
 		RendererPrivate::FCachedMeshDrawCommandStorage* DrawLists = nullptr;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
+		std::vector<int32> StaticMeshCommandInfos;
 		void UpdateUniformBuffer(FRHICommandListBase& Commands);
 		std::shared_ptr<FUniformBuffer> PrimitiveUniformBuffer;
 		FScene* Scene = nullptr;

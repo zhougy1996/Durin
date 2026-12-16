@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -278,6 +278,11 @@ culling-disabled classification. Only typed visible family lists feed feature
 preparation. Invalid bounds or frustum inputs stay conservatively visible and
 increment their named fallback counters; finite fully outside bounds never
 reach StaticMesh preparation or a base-pass draw.
+
+The selected LOD addresses the [published section ranges](StaticMeshBatchPublication.md#publication-boundary).
+A section's geometry and factory, GPUScene demand and cached pass variants
+are stable until invalidation. View depth convention, GBuffer layout,
+shadow bias and current instance IDs remain view decisions.
 
 The visibility result is preparation-local and is destroyed before resource
 preparation and the first scene render pass. `FPreparedSceneView` retains only

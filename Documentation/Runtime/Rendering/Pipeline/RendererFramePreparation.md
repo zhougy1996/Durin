@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 ## Ownership Boundary
 
@@ -16,9 +16,24 @@ depth, GBuffer and output handles. Queued submissions acquire the output on the 
 `BeginInitViews` validates the layout and passes the existing family graph and
 shared resources to `FScene::UpdateAllPrimitiveSceneInfos` before visibility
 and shadow preparation. This overload requires a graph in Building state and
-builds dirty commands synchronously. Resource-free updates publish scene and
+captures dirty static batches after material, scene uniform and proxy updates.
+The scene cache schedules one [setup task](RenderGraph.md#cpu-setup-tasks)
+for nonempty work. The task builds private ranges in parallel and publishes
+them in capture order before it completes. The graph owns the task through
+abandonment. With scheduling disabled the same body runs inline.
+
+Family lights, visibility and view collection may overlap this task.
+Collection uses the separate mesh description cache and retained batches.
+After `BeginInitViews`, the family joins the cache task before entering
+`EndInitViews` or handling an early failure. Dynamic GPUScene range allocation
+in `FinishViewCollection` can resize the slot table checked by the finalizer.
+Readers never perform the merge. Visibility may read immutable LOD ranges
+during collection. Relevance readers need the completed task before using
+pass exclusions, command masks or offsets into primitive command storage.
+A later scene update, invalidation or release also orders conflicting access
+after the same task. Resource-free updates publish scene and
 GPUScene CPU changes while leaving dirty commands queued for a resource-bearing
-update. See [CPU setup tasks](RenderGraph.md#cpu-setup-tasks) for graph lifetime.
+update.
 `EndInitViews` finishes shadow collection and gathers GPUScene inputs for every
 view. It uploads the shared scene revision, resolves per-view resources,
 sets up mesh draw commands and begins temporal transactions. The renderer then builds one graph in stages

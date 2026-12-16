@@ -2,7 +2,7 @@
 
 Summary: Unify shader construction and material map ownership, remove fixed stages and consolidate material shader map identity before static command scheduling.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Status: Completed
 Completed: 2026-12-16
@@ -13,7 +13,7 @@ All stages passed. P0 of the [renderer roadmap](../Roadmaps/UE58RendererArchitec
 is complete. A single publication supplies the selected stages. With
 [material resources](Archive/2026-12/MaterialResourceArchitectureAlignment.md)
 and [PSO alignment](PSOPrecacheArchitectureAlignment.md) qualified,
-[P1 Stage 3](SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-at-first-use)
+[P1 Stage 3](SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-before-first-use)
 can proceed. See [Stage 8](#stage-8-qualify-shader-ownership) for footprint limits.
 Preserve the earlier publication evidence in [ShaderMap Resource Publication](Archive/2026-12/ShaderMapResourcePublication.md).
 

@@ -6310,9 +6310,14 @@ namespace
 TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODsBeforeVisibility)
 {
 	using namespace Durin;
+	Durin::Testing::FScopedTestTaskScheduler Scheduler;
 	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Disabled);
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
 	InitializeDObjectSystem();
+	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(InitializeAssetRuntime());
+	ASSERT_TRUE(RefreshTestAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
@@ -6321,6 +6326,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 	FModuleTestHarness Lifecycle("HiddenStaticMeshCommands");
 	Lifecycle.Start(Renderer);
 	FGeometryRendererCleanup RendererCleanup(Lifecycle);
+	ASSERT_TRUE(DMaterial::InitDefaultMaterials());
+	struct FDefaultCleanup { ~FDefaultCleanup() { DMaterial::ShutdownDefaultMaterials(); } } DefaultCleanup;
 	TStrongObjectPtr<DMaterial> Single(NewObject<DMaterial>()), Double(NewObject<DMaterial>());
 	for (auto* Source : {Single.Get(), Double.Get()})
 	{
@@ -6411,12 +6418,90 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 		ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
 		EXPECT_FALSE(Scene->GetPrimitiveSceneInfos().front()->IsVisible());
 		EXPECT_EQ(ObservedProxy->Submissions, 1u);
+		const auto& List = *Scene->GetPrimitiveSceneInfos().front()->GetStaticMeshes();
+		ASSERT_EQ(List.Sections.size(), 2u);
+		for (uint32 LOD = 0; LOD < 2; ++LOD)
+		{
+			EXPECT_EQ(List.Sections[LOD].LOD, LOD);
+			EXPECT_EQ(List.Sections[LOD].First, LOD);
+			EXPECT_EQ(List.Sections[LOD].Count, 1u);
+			EXPECT_EQ(List.Meshes[LOD].GPUSceneInstanceCount, 1u);
+		}
 		const auto* Storage = Scene->FindCachedMeshDrawCommands();
 		ASSERT_TRUE(Storage);
 		EXPECT_EQ(Storage->Num(), TwoLODs);
 		EXPECT_TRUE(Scene->UpdateStaticMeshes().empty());
 	});
 	FlushRenderingCommands();
+	EXPECT_EQ(RenderHidden(TwoLODs), TwoLODs);
+	const auto Config = Renderer.GetSceneRenderPreparationConfig(Scene->GetFeatureLevel());
+	const auto Ready = Durin::Testing::CaptureMaterialTestState(*Single);
+	ASSERT_TRUE(Ready.ShaderMap);
+	EnqueueRenderCommand("DelayStaticMeshPublication", [&](FRHICommandListImmediate&) {
+		auto& Storage = *Scene->FindCachedMeshDrawCommands();
+		auto* Owner = Scene->GetPrimitiveSceneInfos().front();
+		Owner->BeginDeferredUpdateStaticMeshes();
+		FRDGBuilder Graph;
+		Tasks::FTaskEvent Gate("StaticMesh.FirstReader");
+		const auto Task = Storage.CacheMeshDrawCommands(Graph, *Scene, Scene->UpdateStaticMeshes(), Config, Tasks::Prerequisites(Gate));
+		EXPECT_TRUE(Task.IsValid());
+		EXPECT_FALSE(Task.IsCompleted());
+		const auto Reader = Graph.AddSetupTask([&Storage, TwoLODs] {
+			EXPECT_EQ(Storage.Num(), TwoLODs);
+		}, Tasks::Prerequisites(Task));
+		EXPECT_FALSE(Reader.IsCompleted());
+		// Visibility and retained batch collection do not require command slots.
+		EXPECT_FALSE(Owner->IsVisible());
+		EXPECT_EQ(Owner->GetStaticMeshes()->Meshes.size(), 2u);
+		EXPECT_EQ(Storage.Num(), 0u);
+		const auto Missing = Storage.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0, RendererPrivate::EMeshPipelinePass::Forward);
+		EXPECT_FALSE(Missing.Command);
+		EXPECT_FALSE(Missing.bExcluded);
+		Gate.Trigger();
+		EXPECT_EQ(Scene->FindCachedMeshDrawCommands()->Num(), TwoLODs);
+		EXPECT_TRUE(Task.IsCompleted());
+		ASSERT_TRUE(Reader.Wait());
+		EXPECT_FALSE(Storage.CacheMeshDrawCommands(Graph, *Scene, Scene->UpdateStaticMeshes(), Config).IsValid());
+
+		Owner->BeginDeferredUpdateStaticMeshes();
+		Tasks::FTask Abandoned;
+		{
+			FRDGBuilder AbortedFamily;
+			Tasks::FTaskEvent AbortGate("StaticMesh.Abort");
+			Abandoned = Storage.CacheMeshDrawCommands(AbortedFamily, *Scene, Scene->UpdateStaticMeshes(), Config,
+				Tasks::Prerequisites(AbortGate));
+			EXPECT_FALSE(Abandoned.IsCompleted());
+			AbortGate.Trigger();
+		}
+		EXPECT_TRUE(Abandoned.IsCompleted());
+		EXPECT_EQ(Storage.Num(), TwoLODs);
+		Owner->BeginDeferredUpdateStaticMeshes();
+		Tasks::FTaskEvent ResetGate("StaticMesh.Reset");
+		const auto ResetTask = Storage.CacheMeshDrawCommands(Graph, *Scene, Scene->UpdateStaticMeshes(), Config,
+			Tasks::Prerequisites(ResetGate));
+		EXPECT_FALSE(ResetTask.IsCompleted());
+		ResetGate.Trigger();
+		Storage.Reset();
+		EXPECT_TRUE(ResetTask.IsCompleted());
+		EXPECT_EQ(Storage.Num(), 0u);
+
+		Durin::Testing::ApplyMaterialTestState(*Material, {.bIsCompiling = true});
+		const auto Pending = Scene->UpdateStaticMeshes();
+		ASSERT_EQ(Pending.size(), 1u);
+		ASSERT_EQ(Pending.front(), Owner);
+		Tasks::FTaskEvent PendingGate("StaticMesh.MaterialPublication");
+		const auto Previous = Storage.CacheMeshDrawCommands(Graph, *Scene, Pending, Config, Tasks::Prerequisites(PendingGate));
+		EXPECT_TRUE(Previous.IsValid());
+		EXPECT_FALSE(Previous.IsCompleted());
+		PendingGate.Trigger();
+		Durin::Testing::ApplyMaterialTestState(*Material, Ready);
+		EXPECT_TRUE(Previous.IsCompleted());
+		EXPECT_EQ(Storage.Num(), 0u);
+		// The next family must service exactly one newer request.
+	});
+	FlushRenderingCommands();
+	ExpectedSubmissions += 2;
+	EXPECT_EQ(RenderHidden(TwoLODs), TwoLODs);
 	EXPECT_EQ(RenderHidden(TwoLODs), TwoLODs);
 	SetLastLODReady(true);
 	const auto ThreeLODs = RenderHidden(3 * PerLOD);
@@ -6455,7 +6540,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 		const auto& Storage = *Scene->FindCachedMeshDrawCommands();
 		for (auto* Owner : Scene->GetPrimitiveSceneInfos())
 		{
-			if (Owner->GetId().Value == 831) continue;
+			if (Owner->GetId().Value == 831)
+			{
+				const auto Rejected = Storage.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0, EMeshPipelinePass::Forward);
+				EXPECT_FALSE(Rejected.Command);
+				EXPECT_TRUE(Rejected.bExcluded);
+				continue;
+			}
 			const auto& List = *Owner->GetStaticMeshes();
 			ASSERT_EQ(List.Meshes.size(), 3u);
 			for (uint32 Mesh = 0; Mesh < 3; ++Mesh)
@@ -6483,7 +6574,6 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 	FlushRenderingCommands();
 	using FDeferred = RendererPrivate::FCachedPassMeshDrawListContextDeferred;
 	FDeferred::FContexts Delayed;
-	const auto Config = Renderer.GetSceneRenderPreparationConfig(Scene->GetFeatureLevel());
 	FRenderResourceGeneration Generation;
 	EnqueueRenderCommand("ProbePrimitiveRanges", [&](FRHICommandListImmediate&) {
 		using namespace RendererPrivate;

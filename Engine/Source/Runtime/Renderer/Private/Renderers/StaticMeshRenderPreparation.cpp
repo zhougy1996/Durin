@@ -371,11 +371,10 @@ namespace Durin
 				const auto& LODs = Static->Publication->LODs;
 				const auto LOD = ViewFact ? *ViewFact->LOD : FPreparedMeshLODSelection{0, ResolveAvailableStaticMeshLOD(0, LODs)};
 				bool bFound = false;
-				for (size_t Index = 0; Index < Static->Publication->Meshes.size(); ++Index)
+				for (const auto& Range : Static->Publication->Sections)
 				{
-					const auto Selected = Static->Publication->Meshes[Index].SelectedLOD;
-					if (Selected != LOD.Selected) continue;
-					AddMesh(Index, LOD.Requested);
+					if (Range.LOD != LOD.Selected) continue;
+					for (uint32 Offset = 0; Offset < Range.Count; ++Offset) AddMesh(Range.First + Offset, LOD.Requested);
 					bFound = true;
 				}
 				if (!bFound) ++Primitive.Outcomes[static_cast<size_t>(EGeometrySubmissionOutcome::ResourceFailure)];
@@ -1025,6 +1024,16 @@ namespace Durin
 		{
 			const auto& Draw = Prepared.GetDraw(Index);
 			if (!Draw.Command) continue;
+			const auto& Primitive = Prepared.Primitives[Draw.PrimitiveIndex];
+			if (Primitive.StaticMeshes && Draw.StaticMeshIndex < Primitive.StaticMeshes->Meshes.size())
+			{
+				const auto& Mesh = Primitive.StaticMeshes->Meshes[Draw.StaticMeshIndex];
+				if (Mesh.GeometryRecord == Draw.Command->GeometryOwner && Mesh.FactoryKey == Draw.Command->PipelineKey.FactoryKey)
+				{
+					Counts[Draw.PrimitiveIndex] = std::max(Counts[Draw.PrimitiveIndex], Mesh.GPUSceneInstanceCount);
+					continue;
+				}
+			}
 			const auto Factory = FindMeshVertexFactory(Draw.Command->PipelineKey.FactoryKey);
 			if (Factory && Factory->SupportsGPUScene())
 				Counts[Draw.PrimitiveIndex] = std::max({Counts[Draw.PrimitiveIndex], 1u, Draw.Command->Geometry.InstanceCount});

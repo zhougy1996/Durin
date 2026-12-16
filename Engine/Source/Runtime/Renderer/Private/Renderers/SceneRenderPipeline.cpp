@@ -286,6 +286,8 @@ namespace Durin
 		const auto InitViewsTimingSink = RendererSamples::SceneInitViews.Get();
 		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 		auto Initialized = BeginInitViews(Graph, Commands, Result);
+		// Collection can overlap cache publication. Resolve and abort cleanup both need it complete.
+		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
 		if (Initialized == ERenderViewResult::Success)
 			Initialized = EndInitViews(Graph, Commands, Result, CullingResources, InstanceCullingManager);
 		if (InitViewsTimingSink)

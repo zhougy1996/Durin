@@ -728,24 +728,21 @@ TEST(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedVariants)
     FStaticMeshBatchRelevance Relevance;
     const FStaticMeshCommandVariant Extended{EPass::GBuffer, true, true};
     EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(Extended), INDEX_NONE);
-    Relevance.FindOrAddCommandIndex(Extended) = 7;
-    Relevance.FindOrAddCommandIndex(EPass::Forward) = 11;
-    Relevance.FindOrAddCommandIndex({EPass::GBuffer, false, true}) = 12;
-    Relevance.FindOrAddCommandIndex({EPass::GBuffer, true}) = 13;
+    Relevance.CommandInfosBase = 5;
+    Relevance.CommandInfosMask = Extended.Mask() | FStaticMeshCommandVariant(EPass::Forward).Mask()
+        | FStaticMeshCommandVariant(EPass::GBuffer, false, true).Mask() | FStaticMeshCommandVariant(EPass::GBuffer, true).Mask();
     EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::GBuffer), INDEX_NONE);
     EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::Forward, true}), INDEX_NONE);
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(Extended), 7);
-    Relevance.FindOrAddCommandIndex(EPass::Forward) = 14;
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::Forward), 14);
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::GBuffer, true}), 13);
-    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::GBuffer, false, true}), 12);
-    EXPECT_EQ(Relevance.CommandIndices.size(), 4u);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(EPass::Forward), 5);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::GBuffer, true}), 6);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::GBuffer, false, true}), 7);
+    EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex(Extended), 8);
     for (auto Pass : {EPass::ShadowDepth, EPass::Sky, EPass::HybridSky, EPass::SingleLayerWater})
     {
-        Relevance.FindOrAddCommandIndex(Pass) = 15;
-        EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({Pass, true, true}), 15);
+        Relevance.CommandInfosMask = FStaticMeshCommandVariant(Pass).Mask();
+        EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({Pass, true, true}), 5);
     }
-    Relevance.FindOrAddCommandIndex(EPass::SingleLayerWaterDepth) = 16;
+    Relevance.CommandInfosMask = FStaticMeshCommandVariant(EPass::SingleLayerWaterDepth).Mask();
     EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::SingleLayerWaterDepth, true}), INDEX_NONE);
 }
 

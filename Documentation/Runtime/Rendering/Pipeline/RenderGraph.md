@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-17
 
 ## Reading and Calling the Graph
 
@@ -133,6 +133,11 @@ The default `ERDGSetupTaskWaitPoint::Compile` joins before compilation reads
 inputs. Choose `Execute` only for outputs independent of compilation. Those
 tasks can overlap compilation and finish before execution preparation.
 Earlier CPU consumers must depend on or wait for the returned task themselves.
+For example, [frame preparation](RendererFramePreparation.md#ownership-boundary)
+waits on the scene cache task before command selection. This task includes
+ordered publication of command slots and their relevance indices. A
+relevance task that consumes either must depend on the same completion
+handle. Independent batch collection can use immutable section ranges.
 The graph retains scheduled tasks even when callers discard every handle.
 Destruction joins outstanding work before releasing the blackboard and arena,
 including on early return, failed compilation and compile-only inspection.

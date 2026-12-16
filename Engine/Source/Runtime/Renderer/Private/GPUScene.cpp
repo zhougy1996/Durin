@@ -268,6 +268,10 @@ namespace Durin
 	auto FGPUScene::ResolvePrimitive(FGPUScenePrimitiveHandle Handle) const -> FPrimitiveSceneInfo*
 	{
 		CheckRenderingThread();
+		return FindPrimitiveByHandle(Handle);
+	}
+	auto FGPUScene::FindPrimitiveByHandle(FGPUScenePrimitiveHandle Handle) const -> FPrimitiveSceneInfo*
+	{
 		const auto Index = Handle.PersistentPrimitiveIndex.Index;
 		return Index < State->Entries.size() && State->Entries[Index].Generation == Handle.Generation ? State->Entries[Index].Info : nullptr;
 	}

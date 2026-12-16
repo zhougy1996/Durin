@@ -429,18 +429,26 @@ namespace Durin
 		{
 			FStaticMeshBatchList List;
 			bool bNeedsUniform = false;
+			bool bGPUScene = false;
 			auto DrawMesh(const FMeshBatch& Mesh, float ScreenSize) -> void override
 			{
 				require(Mesh.GeometryRecord && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size() && Mesh.SelectedLOD < Mesh.LODCount);
-				if (!bNeedsUniform && (List.Meshes.empty() || List.Meshes.back().FactoryKey != Mesh.FactoryKey))
+				if (List.Meshes.empty() || List.Meshes.back().FactoryKey != Mesh.FactoryKey)
 				{
 					const auto Factory = RendererPrivate::FindMeshVertexFactory(Mesh.FactoryKey);
-					bNeedsUniform = Factory && !Factory->SupportsGPUScene();
+					bGPUScene = Factory && Factory->SupportsGPUScene();
+					bNeedsUniform |= Factory && !bGPUScene;
 				}
 				if (List.LODs.size() < Mesh.LODCount) List.LODs.resize(Mesh.LODCount);
 				List.LODs[Mesh.SelectedLOD].ScreenSize = ScreenSize;
 				List.LODs[Mesh.SelectedLOD].bReadyForRendering = true;
-				List.Meshes.emplace_back(Mesh);
+				require(List.Meshes.size() < INDEX_NONE_U32);
+				if (List.Sections.empty() || List.Sections.back().LOD != Mesh.SelectedLOD)
+					List.Sections.push_back({Mesh.SelectedLOD, static_cast<uint32>(List.Meshes.size()), 0});
+				++List.Sections.back().Count;
+				auto& Static = List.Meshes.emplace_back(Mesh);
+				if (bGPUScene)
+					Static.GPUSceneInstanceCount = std::max(1u, Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex].Draw.InstanceCount);
 			}
 		} PDI;
 		Proxy->DrawStaticElements(&PDI);
@@ -503,6 +511,7 @@ namespace Durin
 	{ return Scene ? FPrimitiveSceneInfoRef{Scene->GPUScene, GPUSceneHandle} : FPrimitiveSceneInfoRef{}; }
 	auto FPrimitiveSceneInfo::DetachFromScene() -> void
 	{
+		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
 		if (DrawLists) DrawLists->Detach(*this);
 		if (Scene)
 		{
@@ -590,6 +599,7 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		DURIN_PROFILE_CPU_ZONE_NAMED("Scene.UpdateAllPrimitiveSceneInfos");
+		WaitForCacheMeshDrawCommandsTask();
 		if (!RemovedPrimitives.empty())
 		{
 			InvalidateMeshPreparation();
@@ -623,17 +633,19 @@ namespace Durin
 	auto FScene::UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> void
 	{
 		require(Graph.GetState() == ERDGBuilderState::Building);
+		WaitForCacheMeshDrawCommandsTask();
 		Resources.SurfaceMaterials.UpdateDeferredMaterials(FRHICommandListImmediate::Get());
 		UpdateSceneUniformBuffers(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread().Device);
 		UpdateAllPrimitiveSceneInfos();
 		const auto Config = Resources.GetPreparationConfig_RenderThread(GetFeatureLevel());
 		if (!Config.Version) return;
-		GetCachedMeshDrawCommands(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread());
-		FPrimitiveSceneInfo::CacheMeshDrawCommands(this, UpdateStaticMeshes(), Config);
+		auto& Storage = GetCachedMeshDrawCommands(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread());
+		Storage.CacheMeshDrawCommands(Graph, *this, UpdateStaticMeshes(), Config);
 	}
 
 	auto FScene::UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>
 	{
+		WaitForCacheMeshDrawCommandsTask();
 		if (CachedDrawLists && CachedDrawLists->bNeedsStaticMeshElementUpdate)
 		{
 			CachedDrawLists->bNeedsStaticMeshElementUpdate = false;
@@ -755,12 +767,27 @@ namespace Durin
 		CheckPrimitiveArrays();
 	}
 
+	auto FScene::FindMeshPreparation() -> FMeshDrawDescriptionCache*
+	{
+		// View collection writes only the description cache, disjoint from command slots.
+		return CachedDrawLists ? &CachedDrawLists->MeshPreparation : nullptr;
+	}
+	auto FScene::WaitForCacheMeshDrawCommandsTask() -> void
+	{
+		if (CachedDrawLists) CachedDrawLists->WaitForCacheMeshDrawCommandsTask();
+	}
+	auto FScene::FindCachedMeshDrawCommands() -> RendererPrivate::FCachedMeshDrawCommandStorage*
+	{
+		WaitForCacheMeshDrawCommandsTask();
+		return CachedDrawLists.get();
+	}
 	auto FScene::GetCachedMeshDrawCommands(FRHICommandListBase& Commands, const FRenderResourceGeneration& Generation)
 		-> RendererPrivate::FCachedMeshDrawCommandStorage&
 	{
 		CheckRenderingThread();
 		if (!CachedDrawLists) CachedDrawLists = std::make_shared<RendererPrivate::FCachedMeshDrawCommandStorage>();
 		auto& Storage = *CachedDrawLists;
+		Storage.WaitForCacheMeshDrawCommandsTask();
 		if (Storage.Generation != Generation)
 		{
 			Storage.Reset();
@@ -965,6 +992,7 @@ namespace Durin
 	auto FScene::Clear_RenderThread() -> void
 	{
 		CheckRenderingThread();
+		WaitForCacheMeshDrawCommandsTask();
 		UpdatedTransforms.clear();
 		AddedPrimitives.clear();
 		for (auto* Primitive : Primitives)
