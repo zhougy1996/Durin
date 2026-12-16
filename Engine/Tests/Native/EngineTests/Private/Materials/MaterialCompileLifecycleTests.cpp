@@ -518,6 +518,50 @@ TEST_F(FMaterialAsyncCompileTests, ShaderPrecompileModesFinishAuthoredWorkAndReu
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, PendingGeneration);
 }
 
+TEST_F(FMaterialAsyncCompileTests, ResourcePropertiesFollowTheInstalledPermutation)
+{
+	using namespace Durin;
+	auto* Asset = MakeObject<DMaterial>("EffectiveProperties");
+	Asset->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	FMaterialStaticProperties Properties;
+	Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	Properties.bTwoSided = true;
+	ASSERT_TRUE(Asset->SetStaticProperties(Properties));
+	Asset->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
+	const FMaterial* Resource = Asset->GetMaterialResource();
+	ASSERT_TRUE(Resource);
+	const auto Original = Resource->GetGameThreadShaderMap();
+	ASSERT_TRUE(Original);
+	EXPECT_EQ(Resource->GetShadingModel(), EMaterialShadingModel::Unlit);
+	EXPECT_TRUE(Resource->IsTwoSided());
+	Properties.bIsSky = true;
+	Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
+	ASSERT_TRUE(Asset->SetStaticProperties(Properties));
+	EXPECT_EQ(Resource->GetGameThreadShaderMap(), Original);
+	EXPECT_TRUE(Resource->IsSky());
+	EXPECT_EQ(Resource->GetDepthWritePolicy(), EMaterialDepthWritePolicy::Disabled);
+
+	Properties.bIsSky = false;
+	Properties.BlendMode = EMaterialBlendMode::Masked;
+	Properties.OpacityMaskThreshold = 0.427f;
+	ASSERT_TRUE(Asset->SetStaticProperties(Properties));
+	Asset->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
+	Properties.bTwoSided = false;
+	ASSERT_TRUE(Asset->SetStaticProperties(Properties));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	EXPECT_FALSE(Resource->GetGameThreadShaderMap());
+	Asset->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
+	ASSERT_EQ(Resource, Asset->GetMaterialResource());
+	ASSERT_TRUE(Resource->GetGameThreadShaderMap());
+	EXPECT_NE(Resource->GetGameThreadShaderMap(), Original);
+	EXPECT_EQ(Resource->GetBlendMode(), EMaterialBlendMode::Masked);
+	EXPECT_FALSE(Resource->IsSky());
+	EXPECT_FALSE(Resource->IsTwoSided());
+	EXPECT_EQ(Resource->GetEffectiveProperties(), Properties);
+	EXPECT_EQ(CanonicalizeMaterialShaderProperties(Resource->GetEffectiveProperties()),
+		Resource->GetGameThreadShaderMap()->GetCompilationOutput().StaticProperties);
+}
+
 TEST_F(FMaterialAsyncCompileTests, InstalledShaderMapSurvivesResidentCacheEviction)
 {
 	using namespace Durin;
@@ -1085,8 +1129,8 @@ TEST_F(FMaterialAsyncCompileTests, FailedCompilationRetiresOutputAndCanRecover)
 	EXPECT_EQ(First->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Failed);
 	EXPECT_FALSE(First->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_FALSE(First->GetMaterialCompileDiagnostics().empty());
-	ExpectColorNear(GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*First)).BaseColor,
-		GetMaterialBinding(Durin::GetErrorMaterialRenderData()).BaseColor);
+	ExpectColorNear(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*First)).BaseColor,
+		GetMaterialBinding(Durin::FMaterialRenderRepresentation{}).BaseColor);
 
 	// Recovery replaces the error terminal, including after stale results were rejected.
 	ASSERT_TRUE(Durin::RequestMaterialRecompile(*First));
@@ -1126,8 +1170,8 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 		ASSERT_TRUE(Durin::Testing::FailMaterialCompilation(*Root));
 	}
 	EXPECT_FALSE(Root->GetGameThreadShaderMap());
-	ExpectColorNear(GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Root)).BaseColor,
-		GetMaterialBinding(Durin::GetErrorMaterialRenderData()).BaseColor);
+	ExpectColorNear(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Root)).BaseColor,
+		GetMaterialBinding(Durin::FMaterialRenderRepresentation{}).BaseColor);
 	// The child request succeeds while its render resource follows the failed root.
 	ASSERT_TRUE(WaitForMaterialCompile(*Instance));
 	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
@@ -1187,6 +1231,32 @@ auto QualifyInstanceCompilationStates() -> void
 	EXPECT_EQ(Grandchild->GetMaterialCompileDebugInfo().CompiledIdentity,
 		Root->GetMaterialCompileDebugInfo().CompiledIdentity);
 	EXPECT_TRUE(Grandchild->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
+	ASSERT_EQ(Child->GetMaterialResource(), Root->GetMaterialResource());
+	const auto BeforePipelineEdit = Durin::GetMaterialCompilationStatistics().AcceptedRequests;
+	Durin::FMaterialPropertyOverrides Depth;
+	Depth.bOverrideDepthWritePolicy = true;
+	Depth.Values.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Disabled;
+	ASSERT_TRUE(Child->SetPropertyOverrides(Depth));
+	ASSERT_EQ(Child->ResolveShaderResourceOwner(), Root);
+	const auto* Local = Child->GetMaterialResource();
+	ASSERT_NE(Local, nullptr);
+	EXPECT_NE(Local, Root->GetMaterialResource());
+	EXPECT_EQ(Local->GetMaterialInterface(), Child);
+	EXPECT_EQ(Grandchild->GetMaterialResource(), Local);
+	EXPECT_EQ(Local->GetGameThreadShaderMap(), Root->GetGameThreadShaderMap());
+	EXPECT_EQ(Local->GetDepthWritePolicy(), Depth.Values.DepthWritePolicy);
+	auto ParentState = Root->GetStaticProperties();
+	ParentState.DepthWritePolicy = Depth.Values.DepthWritePolicy;
+	ASSERT_TRUE(Root->SetStaticProperties(ParentState));
+	EXPECT_EQ(Grandchild->GetMaterialResource(), Root->GetMaterialResource());
+	ParentState.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Enabled;
+	ASSERT_TRUE(Root->SetStaticProperties(ParentState));
+	EXPECT_EQ(Grandchild->GetMaterialResource(), Local);
+	EXPECT_EQ(Grandchild->GetGameThreadShaderMap(), Root->GetGameThreadShaderMap());
+	Depth.Values.DepthWritePolicy = Root->GetStaticProperties().DepthWritePolicy;
+	ASSERT_TRUE(Child->SetPropertyOverrides(Depth));
+	EXPECT_EQ(Grandchild->GetMaterialResource(), Root->GetMaterialResource());
+	EXPECT_EQ(Durin::GetMaterialCompilationStatistics().AcceptedRequests, BeforePipelineEdit);
 	Durin::FMaterialPropertyOverrides Overrides;
 	Overrides.bOverrideBlendMode = true;
 	Overrides.Values.BlendMode = Durin::EMaterialBlendMode::Masked;
@@ -1699,9 +1769,8 @@ TEST_F(FMaterialAsyncCompileTests, DebugQueriesDoNotSubmitOrScheduleEdits)
 	ASSERT_NE(Resource, nullptr);
 	EXPECT_EQ(Material->GetMaterialResource(), Resource);
 	EXPECT_EQ(Material->GetMaterialResource(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low), nullptr);
-	(void)Material->GetMaterialResourceProperties();
+	(void)Resource->GetEffectiveProperties();
 	(void)Material->GetMaterialRenderParameters();
-	(void)Material->GetMaterialResourceProperties(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low);
 	EXPECT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low).GetParameterCount() == 0);
 	EXPECT_EQ(Material->GetMaterialResource(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low), nullptr);
 	const auto Status = Material->GetMaterialCompileStatus();

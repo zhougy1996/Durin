@@ -121,12 +121,11 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 		EnqueueRenderCommand("CaptureMaterialCollectionView",
 			[&](FRHICommandListImmediate& Commands) {
 				Geometry = FProceduralGeometry::Create(Commands, 901, false);
-				const auto Resolved = MaterialProxy->GetMaterialWithFallback();
 				for (FScene* Scene : {RedWorld.Get(), GreenWorld.Get()})
 				{
 					auto Proxy = std::make_unique<FProceduralProxy>();
 					Proxy->Geometry = Geometry;
-					Proxy->Materials = {Resolved, Resolved};
+					Proxy->Materials = {MaterialProxy, MaterialProxy};
 					ASSERT_TRUE(Proxy->PublishGeometry());
 					FMatrix Transform(1.0);
 					Transform[0][0] = Transform[1][1] = Transform[2][2] = 0.8;

@@ -1,7 +1,9 @@
 #include "Shader/ShaderCompilerCore.h"
+#include "PSOPrecacheMaterial.h"
 #include "Shader/ShaderData.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialUpdateContext.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialCompilationConfiguration.h"
@@ -61,7 +63,7 @@ namespace Durin
 		for (const auto& Resource : CompilationState.Resources)
 			if (Resource->Configuration == Key) return Resource;
 		if (!Create) return {};
-		auto Resource = std::make_shared<FMaterialResource>(Key, FObjectKey(this));
+		auto Resource = std::shared_ptr<FMaterialResource>(new FMaterialResource(Key, FObjectKey(this)), FMaterial::DeferredDelete);
 		CompilationState.Resources.push_back(Resource);
 		return Resource;
 	}
@@ -94,18 +96,7 @@ namespace Durin
 		if (!HasPendingPreparation()) return;
 		Outcome = EMaterialCompileState::Canceled;
 		FShaderCompilingManager::Get().RemoveCompilingDependency(shared_from_this(), true);
-		if (bForCooking) return;
-		auto* Owner = GetMaterialInterface();
-		if (!IsRenderingThreadRunning() || !IsValid(Owner) || Owner->ResolveShaderResourceOwner() != Owner) return;
-		FObjectCacheContext Context;
-		for (auto* Dependent : Context.GetMaterialsAffectedByMaterial(Owner))
-		{
-			if (!IsValid(Dependent) || Dependent->ResolveShaderResourceOwner() != Owner) continue;
-			if (auto It = Dependent->ConfiguredRenderProxies.find(Configuration); It != Dependent->ConfiguredRenderProxies.end())
-				It->second.Proxy->SetCompiling_GameThread(false);
-			if (Dependent->MaterialRenderProxy && Dependent->GetMaterialResource() == this)
-				Dependent->MaterialRenderProxy->SetCompiling_GameThread(false);
-		}
+		if (!bForCooking && IsRenderingThreadRunning()) PublishShaderMap();
 	}
 
 	auto DMaterialInterface::GetMaterialContentRevision() const -> uint64
@@ -222,7 +213,7 @@ namespace Durin
 			}
 			BeginRequest(*Owner);
 			return SetGameThreadShaderMap(Owner, FMaterialShaderMap::Register(DecodedMap), Map.Target, Map.RequiredEntries,
-				Collections, Resolved.Properties, false, Context);
+				Collections, false, Context);
 		}
 		MaterialReload::Discover();
 		for (;;)
@@ -243,14 +234,35 @@ namespace Durin
 
 	auto DMaterialInterface::GetMaterialResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> const FMaterialResource*
 	{
-		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return nullptr;
-		const auto* Owner = ResolveShaderResourceOwner();
-		return Owner ? Owner->GetCompilationResource(Level, Quality).get() : nullptr;
+		return FindMaterialResource({Level, Quality, GetMaterialShaderBackend()}).get();
 	}
-	auto DMaterialInterface::GetMaterialResourceProperties(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialStaticProperties
+
+	auto FMaterialPSOPrecacheParams::FromMaterial(const DMaterialInterface& Owner, ERHIFeatureLevel Level, EMaterialQualityLevel Quality)
+		-> std::optional<FMaterialPSOPrecacheParams>
 	{
-		const auto* Resource = GetMaterialResource(Level, Quality);
-		return Resource ? Resource->GetEffectiveProperties(*this) : FMaterialStaticProperties{};
+		CheckGameThread();
+		FMaterialPSOPrecacheParams Params;
+		auto Resource = Owner.FindMaterialResource({Level, Quality, GetMaterialShaderBackend()});
+		if (!Resource || !Resource->GetGameThreadShaderMap()) return {};
+		// An accepted resource can predate renderer startup and have no proxy yet.
+		if (IsRenderingThreadRunning() && !Resource->IsPSORevisionInstalled()) Resource->PublishShaderMap();
+		Params.Material = std::move(Resource);
+		Params.FeatureLevel = Level;
+		return Params;
+	}
+
+	auto DMaterialInterface::FindMaterialResource(const FMaterialCompilationConfiguration& Key) const
+		-> std::shared_ptr<FMaterialResource>
+	{
+		if (!IsSupportedMaterialFeatureLevel(Key.FeatureLevel) || !IsSupportedMaterialQualityLevel(Key.Quality)) return {};
+		const DMaterialInterface* DrawingOwner = nullptr;
+		const auto* Source = ResolveShaderResourceOwner(&DrawingOwner);
+		if (!Source) return nullptr;
+		const auto Program = Source->GetCompilationResource(Key, false);
+		// Pending work and failure diagnostics belong to the shader permutation.
+		if (Source == DrawingOwner || !Program || !Program->ShaderMap) return Program;
+		const auto Resource = DrawingOwner->GetCompilationResource(Key, false);
+		return Resource && Resource->ShaderMap == Program->ShaderMap ? Resource : nullptr;
 	}
 	auto DMaterialInterface::GetMaterialRenderParameters(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialInstanceParameterSet
 	{
@@ -291,43 +303,137 @@ namespace Durin
 		CheckGameThread();
 		if (IsTemplateObject() || !bAcceptingMaterialProxyPublications
 			|| !IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
-		auto& Entry = ConfiguredRenderProxies[{Level, Quality, GetMaterialShaderBackend()}];
+		const FMaterialCompilationConfiguration Key{Level, Quality, GetMaterialShaderBackend()};
+		auto& Entry = ConfiguredRenderProxies[Key];
 		if (!Entry.Proxy) Entry.Proxy = MakeRefCount<FMaterialRenderProxy>(Level);
 		if (IsRenderingThreadRunning())
 		{
-			const auto* Resource = GetMaterialResource(Level, Quality);
+			const auto Resource = FindMaterialResource(Key);
 			if (!Entry.bInitialized)
 			{
+				if (Resource) Resource->PublishShaderMap();
 				SubmitMaterialProxyUpdates(*Entry.Proxy, Resource, EMaterialRenderDirtyFlags::AllRenderState);
 				Entry.bInitialized = true;
 			}
-			Entry.Proxy->SetCompiling_GameThread(Resource && Resource->HasPendingPreparation());
 		}
 		return Entry.Proxy;
+	}
+
+	auto FMaterial::GetRenderingThreadShaderMap() const -> const std::shared_ptr<const FMaterialShaderMap>&
+	{
+		check(!IsInGameThread());
+		return RenderingThreadShaderMap;
+	}
+
+	auto FMaterial::IsRenderingThreadShaderMapComplete() const -> bool
+	{
+		check(!IsInGameThread());
+		return bRenderingThreadShaderMapIsComplete;
+	}
+
+	auto FMaterial::GetEffectiveProperties() const -> const FMaterialStaticProperties&
+	{
+		return IsInRenderingThread() ? RenderingThreadProperties : EffectiveProperties;
+	}
+
+	auto FMaterial::SetRenderingThreadShaderMap(std::shared_ptr<const FMaterialShaderMap> Map,
+		const FMaterialStaticProperties& Properties, bool Compiling, uint64 Revision) -> void
+	{
+		CheckRenderingThread();
+		RenderingThreadPSORevision = Revision;
+		RenderingThreadProperties = Properties;
+		bRenderingThreadCompiling = Compiling;
+		if (RenderingThreadShaderMap == Map) return;
+		RenderingThreadShaderMap = std::move(Map);
+		bRenderingThreadShaderMapIsComplete = RenderingThreadShaderMap
+			&& RenderingThreadShaderMap->IsComplete(RenderingThreadShaderMap->RequiredEntries);
+	}
+
+	auto FMaterial::PublishShaderMap() -> void
+	{
+		EnqueueRenderCommand("PublishMaterialShaderMap", [Material = shared_from_this(), Map = ShaderMap,
+			Properties = EffectiveProperties, Compiling = HasPendingPreparation(), Revision = GetPSORevision()](FRHICommandListImmediate&) mutable {
+			Material->SetRenderingThreadShaderMap(std::move(Map), Properties, Compiling, Revision);
+		});
+	}
+
+	auto FMaterial::DeferredDelete(FMaterial* Material) -> void
+	{
+		// The last reference can belong to a proxy, a queued update or a game-thread owner.
+		if (IsRenderingThreadRunning() && !IsInRenderingThread())
+			EnqueueRenderCommandDeferred("DeleteMaterial", [Owned = std::unique_ptr<FMaterial>(Material)](FRHICommandListImmediate&) mutable { Owned.reset(); });
+		else
+			delete Material;
+	}
+
+	auto FMaterial::RefreshEffectiveProperties() -> void
+	{
+		const auto* Owner = GetMaterialInterface();
+		if (!Owner) return;
+		const auto& Authored = Owner->GetStaticProperties();
+		const auto Compiled = CanonicalizeMaterialShaderProperties(Authored);
+		// Edits for another permutation must not change an installed map's state.
+		if (ShaderMap && ShaderMap->GetCompilationOutput().StaticProperties != Compiled) return;
+		if (EffectiveProperties.bIsSky != Authored.bIsSky || EffectiveProperties.DepthWritePolicy != Authored.DepthWritePolicy)
+			++PSORevision;
+		if (!ShaderMap) EffectiveProperties = Compiled;
+		EffectiveProperties.bIsSky = Authored.bIsSky;
+		EffectiveProperties.DepthWritePolicy = Authored.DepthWritePolicy;
 	}
 
 	auto DMaterialInterface::PublishCompilationResources(EMaterialRenderDirtyFlags Flags,
 		std::span<const FMaterialParameterInfo> ChangedParameters, FMaterialUpdateContext* Updates) const -> void
 	{
 		if (!bAcceptingMaterialProxyPublications) return;
+		const bool Structural = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
+			| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState);
+		const auto* Source = Structural && OverridesPipelineState() ? ResolveShaderResourceOwner() : nullptr;
+		if (Source && Source != this)
+		{
+			for (const auto& Program : Source->CompilationState.Resources)
+				if (Program->ShaderMap) GetCompilationResource(Program->Configuration, true);
+		}
 		for (const auto& Resource : CompilationState.Resources)
 		{
-			if (Resource->ShaderMap && EnumHasAnyFlags(Flags,
+			if (Source && Source != this)
+			{
+				const auto Program = Source->GetCompilationResource(Resource->Configuration, false);
+				if (!Program || !Program->ShaderMap)
+				{
+					Resource->ClearAcceptedProgram();
+				}
+				else
+				{
+					if (Resource->ShaderMap != Program->ShaderMap)
+					{
+						++Resource->PSORevision;
+						Resource->EffectiveProperties = Program->ShaderMap->GetCompilationOutput().StaticProperties;
+					}
+					Resource->ShaderMap = Program->ShaderMap;
+					Resource->CollectionBindings = Program->CollectionBindings;
+					Resource->Outcome = EMaterialCompileState::Ready;
+				}
+			}
+			const bool Incompatible = Resource->ShaderMap && EnumHasAnyFlags(Flags,
 				EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::DynamicParameters)
-				&& !Resource->ShaderMap->HasCompatibleParameters(*this))
+				&& !Resource->ShaderMap->HasCompatibleParameters(*this);
+			if (Incompatible)
 			{
 				Resource->ClearAcceptedProgram();
 				Resource->Diagnostics.push_back({.Message = "Material parameters no longer match the compiled shader map."});
 			}
-			if (Resource->ShaderMap && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
-				| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState))
-				Resource->AcceptedProperties = Resource->GetEffectiveProperties(*this);
+			if (Structural) Resource->RefreshEffectiveProperties();
+			if ((Structural || Incompatible) && IsRenderingThreadRunning())
+			{
+				if (Updates) Updates->AddResource(Resource);
+				else Resource->PublishShaderMap();
+			}
 		}
 		for (auto& [Key, Entry] : ConfiguredRenderProxies)
 		{
 			if (Key.Backend == GetMaterialShaderBackend() && IsRenderingThreadRunning())
 			{
-				SubmitMaterialProxyUpdates(*Entry.Proxy, GetMaterialResource(Key.FeatureLevel, Key.Quality),
+				SubmitMaterialProxyUpdates(*Entry.Proxy, FindMaterialResource(Key),
 					Entry.bInitialized ? Flags : EMaterialRenderDirtyFlags::AllRenderState, ChangedParameters, Updates);
 				Entry.bInitialized = true;
 			}
@@ -341,6 +447,8 @@ namespace Durin
 		{
 			MaterialReload::Forget(*Resource);
 			Resource->Material.Reset();
+			// A retained proxy still owns the render-thread installation after asset detachment.
+			Resource->ClearAcceptedProgram();
 		}
 		CompilationState.Resources.clear();
 	}

@@ -1,4 +1,5 @@
 #include "../../SceneViewWarmup.h"
+#include "Materials/MaterialInterface.h"
 #include "RenderGraphAssertionTestSupport.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "GBufferReadbackTestSupport.h"
@@ -33,6 +34,7 @@
 #include "Hash/XxHash.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialShaderMap.h"
+#include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Math/Operations.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
@@ -1677,7 +1679,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		const auto FindWallField = [&](FName Name) {
 			uint32 Index = std::numeric_limits<uint32>::max();
 			EnqueueRenderCommand("FindWallField", [&](FRHICommandListImmediate&) {
-				const auto Program = WallMaterial->GetMaterialWithFallback().ShaderMap;
+				const auto Program = WallMaterial->GetMaterialNoFallback(WallMaterial->GetFeatureLevel())->GetRenderingThreadShaderMap();
 				if (Program) Index = Program->FindParameterField({.Name = Name}).value_or(Index);
 			});
 			FlushRenderingCommands();
@@ -1756,16 +1758,15 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		};
 		std::shared_ptr<const FMaterialShaderMap> WallProgram, TranslucentProgram;
 		EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) {
-			WallProgram = WallMaterial->GetMaterialWithFallback().ShaderMap;
-			TranslucentProgram = Translucent->GetMaterialWithFallback().ShaderMap;
+			WallProgram = WallMaterial->GetMaterialNoFallback(WallMaterial->GetFeatureLevel())->GetRenderingThreadShaderMap();
+			TranslucentProgram = Translucent->GetMaterialNoFallback(Translucent->GetFeatureLevel())->GetRenderingThreadShaderMap();
 		});
 		FlushRenderingCommands();
 		auto PublishWallMaterial = [&](EMaterialBlendMode BlendMode, const auto& Program) {
 			FMaterialStaticProperties Properties;
 			Properties.BlendMode = BlendMode;
 			Properties.bTwoSided = true;
-			WallMaterial->SetProperties_GameThread(Properties);
-			WallMaterial->SetShaderMap_GameThread(Program);
+			Durin::Testing::QueueMaterialTestState(*WallMaterial, {.StaticProperties = Properties, .ShaderMap = Program});
 			FlushRenderingCommands();
 		};
 		CheckInPlaceChange("in-place material publication removes depth coverage", [&] {

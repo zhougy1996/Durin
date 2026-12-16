@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Materials/MaterialInterface.h"
 #include "RDG/RDGParameters.h"
 #include "GPUScene.h"
 #include "Renderers/MeshDrawCommandSubmission.h"
@@ -156,12 +157,10 @@ namespace Durin
 		};
 		std::unordered_map<const FStaticMeshPassSections*, FResolvedSections> ResolvedSections;
 		FMeshBatchValidationCache Admission;
-		std::unordered_multimap<uint64, uint32> MaterialIndices;
-		std::map<std::tuple<uint64, const FUniformExpressionCache*, const FMaterialShaderMap*>, uint32> MaterialRecordIndices;
-		std::vector<FMaterialRenderData> Materials;
+		std::unordered_map<const FMaterialRenderProxy*, uint32> MaterialIndices;
 		size_t MaterialBuilds = 0;
 
-		RENDERER_API auto ResolveMaterial(const FMaterialRenderData& Material) -> std::optional<uint32>;
+		RENDERER_API auto ResolveMaterial(const FMaterialRenderProxy* Proxy) -> std::optional<uint32>;
 	};
 
 	// Larger values draw first. View depth is signed along the engine's +X
@@ -223,7 +222,8 @@ namespace Durin
 		FGeometryBufferView Indices;
 		uint32 MaterialSlotIndex = 0;
 		bool bSupportsGBuffer = true;
-		FMaterialRenderData Material;
+		std::shared_ptr<const FMaterial> Material;
+		TRefCountPtr<const FMaterialRenderProxy> MaterialRenderProxy;
 		EMeshBasePass Pass = EMeshBasePass::Opaque;
 		RendererPrivate::EMeshPipelinePass PipelinePass = RendererPrivate::EMeshPipelinePass::Forward;
 		FEffectiveMeshPipelineKey PipelineKey;
@@ -241,7 +241,7 @@ namespace Durin
 		static constexpr uint64 MaxIdleFrames = 120;
 		RENDERER_API auto BeginSubmission(uint64 InFrame = GRenderFrameCounterRenderThread) -> void;
 		RENDERER_API auto EndSubmission() -> void;
-		RENDERER_API auto Find(const FKey& Key, const FMaterialRenderData& Material)
+		RENDERER_API auto Find(const FKey& Key, const FMaterial* Material, const FMaterialRenderProxy* Proxy)
 			-> std::shared_ptr<const FMeshDrawDescription>;
 		RENDERER_API auto Store(const FKey& Key, std::shared_ptr<const FMeshDrawDescription> Command) -> void;
 		RENDERER_API auto CaptureStaticFacts(const std::shared_ptr<const FStaticMeshBatchInputs>& Inputs, bool bShadow)
@@ -455,7 +455,7 @@ namespace Durin
 		-> FGPUScenePrimitiveCollection;
 	RENDERER_API auto AdmitStaticMeshDraws(FPreparedStaticMeshView& View, const FResolvedStaticMeshView& Resources) -> size_t;
 
-	// Owns collected geometry/material values after all scene/proxy reads finish.
+	// Retains geometry and proxies for material selection before worker dispatch.
 	// Dynamic provider bindings retain their existing resource-retirement contract.
 	struct FCollectedStaticMeshView
 	{

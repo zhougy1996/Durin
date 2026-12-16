@@ -14,14 +14,16 @@ namespace Durin
 	{
 		FMeshGeometryRecord::FRef Geometry;
 		uint32 SegmentIndex = 0;
-		FMaterialRenderData Material;
+		std::shared_ptr<const FMaterial> Material;
+		TRefCountPtr<const FMaterialRenderProxy> MaterialRenderProxy;
+		uint64 ParameterRecord = 0;
 	};
 
-	// Material values are frozen for one render command and shared across batches.
+	// Resolve each requested proxy once per capture, including default substitution.
 	class FStaticMeshBatchCaptureContext final
 	{
-		std::unordered_map<const FMaterialRenderProxy*, FMaterialRenderData> Materials;
+		std::unordered_map<const FMaterialRenderProxy*, TRefCountPtr<const FMaterialRenderProxy>> Materials;
 	public:
-		ENGINE_API auto ResolveMaterial(const FMaterialRenderProxyRef& Proxy) -> const FMaterialRenderData&;
+		ENGINE_API auto ResolveMaterial(const FMaterialRenderProxy* Proxy) -> const FMaterialRenderProxy*;
 	};
 }

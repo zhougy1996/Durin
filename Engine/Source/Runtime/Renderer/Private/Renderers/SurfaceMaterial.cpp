@@ -1,4 +1,6 @@
 #include "Renderers/SurfaceMaterial.h"
+#include "Materials/MaterialInterface.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Scene.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -59,9 +61,9 @@ namespace Durin::RendererPrivate
 
 	FSurfaceMaterialResources::~FSurfaceMaterialResources() = default;
 
-	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const FMaterialRenderData& Material) -> bool
+	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> bool
 	{
-		const auto& Representation = Material.Representation;
+		const auto& Representation = Cache.Representation;
 		std::vector<FRHIResource*> Resources;
 		std::vector<FRHIUniformBufferResource> Members;
 		const auto Textures = Representation.GetResources();
@@ -95,7 +97,7 @@ namespace Durin::RendererPrivate
 			Resources.insert(Resources.end(), {Texture, Sampler, FallbackTexture});
 			Members.insert(Members.end(), {{ERHIBindingType::Texture, FallbackIndex}, {ERHIBindingType::Sampler}, {ERHIBindingType::Texture}});
 		}
-		return Material.UniformExpressionCache->UpdateUniformBuffer(Commands, Material, Resources, Members);
+		return Cache.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap(), Resources, Members);
 	}
 
 	auto FSurfaceMaterialResources::GetFallbackSampler_RenderThread() -> FRHISampler*
@@ -237,10 +239,10 @@ namespace Durin::RendererPrivate
 	}
 
 	auto FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(const FScene* Scene,
-		const FMaterialRenderData& Material, std::vector<FRHIUniformBufferRange>& Ranges) -> bool
+		const FMaterialShaderMap& Map, std::vector<FRHIUniformBufferRange>& Ranges) -> bool
 	{
 		CheckRenderingThread();
-		for (const auto& Required : Material.GetActiveCollections())
+		for (const auto& Required : Map.GetUniformExpressionSet().CollectionLayouts)
 		{
 			auto Override = Scene ? Scene->GetParameterCollectionBuffer(Required) : std::nullopt;
 			auto Range = Override ? std::move(*Override) : DMaterialParameterCollection::FindDefaultResource(Required);
@@ -252,8 +254,8 @@ namespace Durin::RendererPrivate
 
 	void FSurfaceMaterialResources::UpdateDeferredMaterials(FRHICommandListImmediate& Commands)
 	{
-		FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterialRenderData& Material) {
-			return Publish(Commands, Material);
+		FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterial& Material, FUniformExpressionCache& Cache) {
+			return Publish(Commands, Material, Cache);
 		});
 	}
 

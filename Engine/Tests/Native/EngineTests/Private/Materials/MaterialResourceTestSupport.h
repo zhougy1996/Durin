@@ -10,7 +10,8 @@ namespace Durin::Testing
 {
 	// Inspect the actual published proxy, never a second GameThread representation
 	// builder. CPU-only tests own a temporary rendering thread when necessary.
-	inline auto CaptureMaterialRenderData(const DMaterialInterface& Material) -> FMaterialRenderData
+	template<class Read>
+	auto ReadMaterialProxy(const DMaterialInterface& Material, Read Inspect)
 	{
 		const bool OwnsThread = !IsRenderingThreadRunning();
 		if (OwnsThread)
@@ -24,11 +25,26 @@ namespace Durin::Testing
 			~FThreadScope() { if (Owns) ShutdownRenderingThread(); }
 		} ThreadScope{OwnsThread};
 		const auto Proxy = Material.GetRenderProxy();
-		FMaterialRenderData Result;
-		EnqueueRenderCommand("CapturePublishedMaterialResource", [Proxy, &Result](FRHICommandListImmediate&) {
-			Result = Proxy ? Proxy->GetMaterialWithFallback() : GetErrorMaterialRenderData();
+		decltype(Inspect(*Proxy)) Result{};
+		EnqueueRenderCommand("CapturePublishedMaterialResource", [Proxy, &Result, Inspect](FRHICommandListImmediate&) {
+			if (Proxy) Result = Inspect(*Proxy);
 		});
 		FlushRenderingCommands();
 		return Result;
+	}
+	inline auto CaptureMaterialRepresentation(const DMaterialInterface& Material) -> FMaterialRenderRepresentation
+	{
+		return ReadMaterialProxy(Material, [](const FMaterialRenderProxy& Proxy) {
+			return Proxy.EvaluateUniformExpressions_RenderThread()
+				? Proxy.GetUniformExpressionCache().Representation : FMaterialRenderRepresentation{};
+		});
+	}
+
+	inline auto CaptureMaterialShaderMap(const DMaterialInterface& Material) -> std::shared_ptr<const FMaterialShaderMap>
+	{
+		return ReadMaterialProxy(Material, [](const FMaterialRenderProxy& Proxy) {
+			const auto* Resource = Proxy.GetMaterialNoFallback(Proxy.GetFeatureLevel());
+			return Resource ? Resource->GetRenderingThreadShaderMap() : nullptr;
+		});
 	}
 }

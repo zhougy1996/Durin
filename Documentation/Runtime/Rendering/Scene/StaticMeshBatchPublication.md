@@ -1,6 +1,6 @@
 # Retained StaticMesh Batch Inputs
 
-Summary: Ordinary StaticMesh publishes immutable geometry and material inputs and shares admitted batches across views of the same submission.
+Summary: Ordinary StaticMesh retains geometry and material references and shares admitted batches across views of the same submission.
 Modules: Engine, Renderer
 
 Last reviewed: 2026-12-16
@@ -36,9 +36,12 @@ draws. The combined batch reuses the LOD index buffer and the first compatible
 section's material proxy. It sets `bUseForMaterial` to false. The section batches
 then set `CastShadow` to false.
 
-Each selected batch captures its current material values in a shared
-`FStaticMeshBatchInputs`. Earlier submissions retain their snapshots while
-later submissions can resolve newer values from the same material proxies.
+Each selected static batch retains the selected `FMaterial` and
+`FMaterialRenderProxy` in `FStaticMeshBatchInputs`. Dynamic providers submit
+proxies per section. The render thread resolves fallback and evaluates
+parameters before workers read the installed material state. A pass that
+substitutes shaders also selects the corresponding proxy. Shadow substitution
+preserves the requested material's raster state.
 Both static and dynamic batches use the collector admission and renderer
 capability checks.
 
@@ -50,7 +53,7 @@ them on visible commands; see [GPUScene submission](GPUScene.md).
 
 Transforms, world bounds, primitive/batch IDs, custom numeric data, selected
 LOD and view/pass state are collected separately. Updating these values does
-not rebuild stable material snapshots. See [material numeric data](../Materials/MaterialCustomData.md)
+not rebuild stable material inputs. See [material numeric data](../Materials/MaterialCustomData.md)
 for the independent instance-data contract. The renderer may additionally retain the view-independent Section preparation
 described below. Visibility results, final RHI bindings, PSOs and shadow-map
 contents are not part of these input publications.
@@ -75,11 +78,11 @@ bounds. Changes to those bounds follow the scene proxy publication path.
 
 | Change | Next capture behavior |
 | --- | --- |
-| No input change | Reuse the publication and per-batch material snapshots |
-| Material publication on the same proxy, including inherited changes | Resolve current representation record IDs and refresh the selected batch material snapshot |
+| No input change | Reuse the publication and per-batch material references |
+| Material publication on the same proxy, including inherited changes | Refresh the input owner when the resource, proxy or parameter record changes |
 | Material shader or compilation state changes | Resubmit static meshes before command caching to reevaluate unified shadows |
 | Material slot replacement | Resubmit the primitive’s static meshes with the new proxy |
-| Missing material or out-of-range slot | Retain the error-material snapshot and track its representation ID |
+| Missing material or out-of-range slot | Select the default proxy and its resource. Reject the section if the default is unavailable |
 | LOD screen size, readiness, count, layout or geometry record replacement | Resubmit affected primitives when the resource change is published |
 | Transform, bounds or custom numeric data | Capture fresh instance overlay; retain stable inputs |
 | Explicit render-instance array installed | Remove retained batches and use dynamic collection |
@@ -109,7 +112,7 @@ tables contain no requested/selected LOD indices or visibility decisions.
 
 | Dependency/change | Section preparation response |
 | --- | --- |
-| Material publication, slot replacement, error-material publication, geometry or LOD-policy/readiness replacement | New immutable input owner selects new tables; older captured tables remain immutable |
+| Material publication, slot replacement, fallback selection, geometry or LOD-policy/readiness replacement | New immutable input owner selects new tables; older captured tables remain immutable |
 | Raster mode, depth convention or determinant sign | Select a distinct policy table |
 | Transform within the same winding, bounds, custom data, view matrices or shadow bias | Reuse stable tables; rebuild current instance/view overlay |
 | Missing factory registration or unavailable binding | Do not retain a negative capability result; retry normal preparation |
@@ -202,10 +205,12 @@ or retain instance facts across commands or frames.
 
 ## Lifetime
 
-The asset and proxy retain their latest publications. Collection and worker
-snapshots hold shared immutable owners of geometry, material representations,
-bindings and their RHI inputs. Replacing slots, rebuilding geometry, releasing
-an asset or removing its scene proxy cannot mutate an older captured frame.
+Collection and worker inputs retain geometry, selected material resources,
+proxies, bindings and RHI inputs. Reference ownership guarantees lifetime.
+The render thread must finish workers before changing the installed map,
+properties or proxy bindings. A later submission resolves the current state.
+Frame-local uniform groups use proxy identity so that instances sharing a
+resource keep their own bindings.
 No asset or scene-proxy pointer is retained in a published batch. Persistent
 renderer tables also retain these owners until eviction or service reset. Each table cache trims unused entries above 512 while retaining the
 current submission working set. Owners retire after the last frame/cache

@@ -3,6 +3,7 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialShaderMap.h"
+#include "RenderingThread.h"
 namespace Durin::Testing
 {
 	struct FMaterialTestParameter
@@ -51,29 +52,35 @@ namespace Durin::Testing
 	};
 	inline auto CaptureMaterialTestState(const DMaterialInterface& Material) -> FMaterialTestState
 	{
-		if (!Material.GetMaterialResource()) return {};
-		return {MakeMaterialTestParameters(Material.GetMaterialRenderParameters(), Material.GetGameThreadShaderMap().get()), Material.GetMaterialResourceProperties(), Material.GetGameThreadShaderMap(),
+		const auto* Resource = Material.GetMaterialResource();
+		if (!Resource) return {};
+		const auto& Map = Resource->GetGameThreadShaderMap();
+		return {MakeMaterialTestParameters(Material.GetMaterialRenderParameters(), Map.get()), Resource->GetEffectiveProperties(), Map,
 			Material.GetMaterialCompileStatus().State == EMaterialCompileState::Running};
 	}
 	inline auto CaptureMaterialTestState(const DMaterialInterface& Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality = GetMaterialQualityLevel()) -> FMaterialTestState
 	{
-		if (!Material.GetMaterialResource(Level, Quality)) return {};
-		return {MakeMaterialTestParameters(Material.GetMaterialRenderParameters(Level, Quality), Material.GetGameThreadShaderMap(Level, Quality).get()), Material.GetMaterialResourceProperties(Level, Quality), Material.GetGameThreadShaderMap(Level, Quality),
+		const auto* Resource = Material.GetMaterialResource(Level, Quality);
+		if (!Resource) return {};
+		const auto& Map = Resource->GetGameThreadShaderMap();
+		return {MakeMaterialTestParameters(Material.GetMaterialRenderParameters(Level, Quality), Map.get()), Resource->GetEffectiveProperties(), Map,
 			Material.GetMaterialCompileStatus(Level, Quality).State == EMaterialCompileState::Running};
 	}
 
 	inline auto QueueMaterialTestState(FMaterialRenderProxy& Proxy, Durin::Testing::FMaterialTestState Values) -> void
 	{
-		Proxy.SetShaderMap_GameThread(Values.ShaderMap);
-		Proxy.SetProperties_GameThread(std::move(Values.StaticProperties));
+		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+		EnqueueRenderCommand("InstallTestMaterial", [Resource, Map = Values.ShaderMap, Properties = Values.GetStaticProperties(), Compiling = Values.bIsCompiling](FRHICommandListImmediate&) {
+			Resource->SetRenderingThreadShaderMap(Map, Properties, Compiling, Resource->GetPSORevision());
+		});
+		Proxy.SetMaterial_GameThread(std::move(Resource));
 		Proxy.InitParameters_GameThread(MakeMaterialParameterSet(Values.Parameters, Values.ShaderMap.get()));
-		Proxy.SetCompiling_GameThread(Values.bIsCompiling);
 	}
 	inline auto ApplyMaterialTestState(FMaterialRenderProxy& Proxy, Durin::Testing::FMaterialTestState Values) -> void
 	{
-		Proxy.SetShaderMap_RenderThread(Values.ShaderMap);
-		Proxy.SetProperties_RenderThread(std::move(Values.StaticProperties));
+		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+		Resource->SetRenderingThreadShaderMap(Values.ShaderMap, Values.GetStaticProperties(), Values.bIsCompiling, Resource->GetPSORevision());
+		Proxy.SetMaterial_RenderThread(std::move(Resource));
 		Proxy.InitParameters_RenderThread(MakeMaterialParameterSet(Values.Parameters, Values.ShaderMap.get()));
-		Proxy.SetCompiling_RenderThread(Values.bIsCompiling);
 	}
 }

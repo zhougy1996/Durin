@@ -1,4 +1,5 @@
 #include "NativeRHITestTiming.h"
+#include "Materials/MaterialInstance.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Shader/MaterialShader.h"
 #include "PSOPrecache.h"
@@ -95,7 +96,7 @@ namespace
         explicit FIndependentProbeCollector(bool InMobile)
             : IPSOCollector(Durin::FPSOCollectorCreateManager::GetIndex(InMobile ? Durin::EShadingPath::Mobile : Durin::EShadingPath::Deferred,
                 "IndependentCollectionProbe")), Mobile(InMobile) {}
-        auto CollectPSOInitializers(const Durin::FSceneRenderPreparationConfig&, const Durin::FMaterialShaderMap&, const Durin::FMaterialStaticProperties&,
+        auto CollectPSOInitializers(const Durin::FSceneRenderPreparationConfig&, const Durin::FMaterial&,
             const Durin::FPSOPrecacheVertexFactoryData&, const Durin::FPSOPrecacheParams&, Durin::FPSOPrecacheDataArray& Out) -> void override
         {
             ++(Mobile ? MobileProbeCalls : DeferredProbeCalls);
@@ -242,13 +243,20 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
         ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
         Material->CacheResourceShadersForRendering(InitialConfig.FeatureLevel);
         FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-        const auto Resource = Durin::Testing::CaptureMaterialTestState(*Material, InitialConfig.FeatureLevel);
-        ASSERT_TRUE(Resource.HasValidGameThreadShaderMap());
+        TStrongObjectPtr<DMaterialInstanceConstant> TwoSided(NewObject<DMaterialInstanceConstant>());
+        FMaterialPropertyOverrides Overrides;
+        Overrides.bOverrideTwoSided = true;
+        Overrides.Values.bTwoSided = true;
+        ASSERT_TRUE(TwoSided->SetParentAndPropertyOverrides(Material.Get(), Overrides));
+        TwoSided->CacheResourceShadersForRendering(InitialConfig.FeatureLevel);
+        FAssetCompilingManager::Get().FinishCompilationForObject(*TwoSided);
+        const auto DoubleSided = FMaterialPSOPrecacheParams::FromMaterial(*TwoSided, InitialConfig.FeatureLevel);
+        ASSERT_TRUE(DoubleSided);
+        ASSERT_TRUE(DoubleSided->Material->IsTwoSided());
         struct FCase {
             EMeshPipelinePass Pass;
             FSceneRenderPreparationConfig Config;
             FPSOPrecacheParams Params;
-            Durin::Testing::FMaterialTestState Material;
             std::shared_ptr<const FMeshVertexFactoryImplementation> Factory;
             uint8 Scenario;
             std::unique_ptr<FMeshPassProcessor> Processor;
@@ -265,6 +273,15 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
         FCollectedBatch Aggregate, IndependentAggregate;
         auto Captured = FMaterialPSOPrecacheParams::FromMaterial(*Material, InitialConfig.FeatureLevel);
         ASSERT_TRUE(Captured);
+        TStrongObjectPtr<DMaterialInstanceConstant> NoDepth(NewObject<DMaterialInstanceConstant>());
+        FMaterialPropertyOverrides Depth;
+        Depth.bOverrideDepthWritePolicy = true;
+        Depth.Values.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
+        ASSERT_TRUE(NoDepth->SetParentAndPropertyOverrides(Material.Get(), Depth));
+        const auto DepthOverride = FMaterialPSOPrecacheParams::FromMaterial(*NoDepth, InitialConfig.FeatureLevel);
+        ASSERT_TRUE(DepthOverride);
+        ASSERT_NE(DepthOverride->Material, Captured->Material);
+        ASSERT_EQ(DepthOverride->Material->GetGameThreadShaderMap(), Captured->Material->GetGameThreadShaderMap());
         auto& AggregateParams = *Captured;
         AggregateParams.VertexFactoryData = VertexFactory;
         AggregateParams.Priority = EPSOPrecachePriority::High; AggregateParams.FeatureLevel = InitialConfig.FeatureLevel;
@@ -284,12 +301,11 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             }
         } ReleaseCases{Cases, Aggregate, IndependentAggregate, ReusableCollector};
         // Full raster/topology matrix plus focused participation/configuration cases.
-        for (uint8 Scenario = 0; Scenario < 19; ++Scenario)
+        for (uint8 Scenario = 0; Scenario < 20; ++Scenario)
         for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
         {
             if (Scenario == 18 && Pass != EMeshPipelinePass::Forward) continue;
-            FCase Case{Pass, InitialConfig, {}, Resource, Scenario < 15 || Scenario == 18 ? Factory : LimitedFactories[Scenario - 15], Scenario};
-            auto P = Properties; P.bTwoSided = Scenario < 8 && (Scenario & 1); Case.Material.StaticProperties = P;
+            FCase Case{Pass, InitialConfig, {}, Scenario < 15 || Scenario >= 18 ? Factory : LimitedFactories[Scenario - 15], Scenario};
             Case.Params.bOrientationChanging = Scenario < 8 && (Scenario & 2);
             if (Scenario < 8 && (Scenario & 4)) Case.Params.Topology = EGeometryTopology::LineList;
             if (Scenario == 8) Case.Params.Participation.bCastShadow = false;
@@ -318,7 +334,8 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
                         Case.Processor = Case.Scenario == 18 && ReusableCollector ? std::move(ReusableCollector) : FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Case.Pass);
                         auto& Params = Case.RequestParams;
                         Params = AggregateParams;
-                        Params.Material.bTwoSided = Case.Material.GetStaticProperties().bTwoSided;
+                        if (Case.Scenario < 8 && (Case.Scenario & 1)) Params.Material = DoubleSided->Material;
+                        if (Case.Scenario == 19) Params.Material = DepthOverride->Material;
                         Params.PrecachePSOParams = Case.Params; Params.PreparationConfig = Case.Config;
                         Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(&Case.Factory->GetType());
                     }
@@ -336,20 +353,23 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
                     if (Ready->Status == EPSOCollectorPreparation::Ready) {
                         if (Case.Scenario == 18 && Case.Collected) {
                             FPSOPrecacheDataArray NewFactory;
-                            Case.Processor->CollectPSOInitializers(Case.Config, *Case.Material.ShaderMap, Case.Material.GetStaticProperties(), Params.VertexFactoryData, Case.Params, NewFactory);
+                            Case.Processor->CollectPSOInitializers(Case.Config, *Params.Material, Params.VertexFactoryData, Case.Params, NewFactory);
                             ASSERT_FALSE(NewFactory.empty());
                             for (const auto& Data : NewFactory) EXPECT_EQ(Data.VertexFactoryType, &LimitedFactories[0]->GetType());
                         } else {
-                            Case.Processor->CollectPSOInitializers(Case.Config, *Case.Material.ShaderMap, Case.Material.GetStaticProperties(), Params.VertexFactoryData, Case.Params, Case.Initializers);
+                            Case.Processor->CollectPSOInitializers(Case.Config, *Params.Material, Params.VertexFactoryData, Case.Params, Case.Initializers);
                             FPSOPrecacheDataArray Again(1);
-                            Case.Processor->CollectPSOInitializers(Case.Config, *Case.Material.ShaderMap, Case.Material.GetStaticProperties(), Params.VertexFactoryData, Case.Params, Again);
+                            Case.Processor->CollectPSOInitializers(Case.Config, *Params.Material, Params.VertexFactoryData, Case.Params, Again);
                             EXPECT_EQ(Again.size(), Case.Initializers.size());
                             if (Case.Scenario == 18) {
-                                auto Changed = Case.Material;
-                                auto Properties = Changed.GetStaticProperties(); Properties.bTwoSided = true; Changed.StaticProperties = Properties;
+                                auto Changed = Params;
+                                Changed.Material = DoubleSided->Material;
+                                const auto Prepared = Case.Processor->PreparePSOResources(Changed,
+                                    Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation);
+                                ASSERT_TRUE(Prepared && Prepared->Status == EPSOCollectorPreparation::Ready);
                                 auto ChangedParams = Case.Params; ChangedParams.bReversedZ = !ChangedParams.bReversedZ;
                                 FPSOPrecacheDataArray Current;
-                                Case.Processor->CollectPSOInitializers(Case.Config, *Changed.ShaderMap, Changed.GetStaticProperties(), Params.VertexFactoryData, ChangedParams, Current);
+                                Case.Processor->CollectPSOInitializers(Case.Config, *Changed.Material, Params.VertexFactoryData, ChangedParams, Current);
                                 ASSERT_EQ(Current.size() + 1, Case.Initializers.size());
                                 for (const auto& Data : Current) EXPECT_EQ(Data.GetGraphicsInitializer().RasterizerState->GetInitializer().CullMode, ERHICullMode::None);
                                 EXPECT_EQ(std::ranges::count_if(Current, [&](const auto& Data) {
@@ -398,7 +418,8 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
                 Case.Params.Participation.bRenderInMainPass, Case.Params.Participation.bCastShadow));
             SCOPED_TRACE(Case.Factory->GetType().GetName());
             FMaterialStaticProperties Identity; Identity.BlendMode = Blend; Identity.ShadingModel = Shading;
-            Identity.bTwoSided = Case.Material.GetStaticProperties().bTwoSided;
+            Identity.bTwoSided = Case.Scenario < 8 && (Case.Scenario & 1);
+            if (Case.Scenario == 19) Identity.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
             const bool Main = Case.Params.Participation.bRenderInMainPass && Case.Factory->GetShaderType(MaterialMeshPassForward);
             const bool HasGBuffer = Case.Factory->GetShaderType(MaterialMeshPassGBuffer) != nullptr;
             bool Applicable = false;

@@ -1,5 +1,7 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Rendering/StaticMeshBatchPublication.h"
+#include "Materials/MaterialInterface.h"
 #include "Tasks/TaskScheduler.h"
 #include "Renderers/RenderPreparationTasks.h"
 #include "Renderers/MeshPipelineDescription.h"
@@ -52,14 +54,6 @@ namespace Durin
 		Result.TaskCount = RunPreparationRanges("Renderer.PrepareViewLOD", Inputs.size(), 128,
 			bAllowTasks && Inputs.size() >= MinParallelViewLODPrimitives, BuildFact);
 		return Result;
-	}
-
-	namespace
-	{
-		auto MaterialFactHash(const FMaterialRenderRepresentation& Representation) -> uint64
-		{
-			return Representation.GetContentHash();
-		}
 	}
 
 	namespace
@@ -138,13 +132,12 @@ namespace Durin
 		LastPressureSweep.reset();
 	}
 
-	auto FMeshDrawDescriptionCache::Find(const FKey& Key, const FMaterialRenderData& Material)
+	auto FMeshDrawDescriptionCache::Find(const FKey& Key, const FMaterial* Material, const FMaterialRenderProxy* Proxy)
 		-> std::shared_ptr<const FMeshDrawDescription>
 	{
 		const auto It = Entries.find(Key);
-		if (It == Entries.end() || It->second.Value->Material.StaticProperties != Material.StaticProperties
-			|| It->second.Value->Material.ShaderMap != Material.ShaderMap
-			|| It->second.Value->Material.UniformExpressionCache != Material.UniformExpressionCache) return {};
+		if (It == Entries.end() || It->second.Value->Material.get() != Material
+			|| It->second.Value->MaterialRenderProxy.GetReference() != Proxy) return {};
 		It->second.LastAccessFrame = Frame;
 		return It->second.Value;
 	}
@@ -218,38 +211,13 @@ namespace Durin
 		StoreEntry(StaticSections, Key, std::move(Sections), Weight);
 	}
 
-	auto FStaticMeshPreparationCache::ResolveMaterial(const FMaterialRenderData& Material) -> std::optional<uint32>
+	auto FStaticMeshPreparationCache::ResolveMaterial(const FMaterialRenderProxy* Proxy) -> std::optional<uint32>
 	{
-		if (!Material.IsReadyForRendering()) return std::nullopt;
-		const auto& Representation = Material.Representation;
-		const auto RecordId = std::make_tuple(Representation.GetRecordId(), Material.UniformExpressionCache.get(), Material.ShaderMap.get());
-		if (const auto It = MaterialRecordIndices.find(RecordId); It != MaterialRecordIndices.end())
-			return It->second;
-		const uint64 Hash = MaterialFactHash(Representation);
-		const auto [Begin, End] = MaterialIndices.equal_range(Hash);
-		for (auto It = Begin; It != End; ++It)
-		{
-			const auto& Selection = Materials[It->second];
-			const auto& Cached = Selection.Representation;
-			// Hash collisions and equal uniforms with different textures/layouts are distinct.
-			if (Selection.ShaderMap == Material.ShaderMap && Selection.UniformExpressionCache == Material.UniformExpressionCache
-				&& Selection.IsError() == Material.IsError()
-				&& Cached.GetLayout() == Representation.GetLayout()
-				&& std::ranges::equal(Cached.GetUniformPayload(), Representation.GetUniformPayload())
-				&& std::ranges::equal(Cached.GetResources(), Representation.GetResources())
-				&& std::ranges::equal(Cached.GetSamplers(), Representation.GetSamplers())
-				&& std::ranges::equal(Cached.GetTextureFallbacks(), Representation.GetTextureFallbacks()))
-			{
-				MaterialRecordIndices.emplace(RecordId, It->second);
-				return It->second;
-			}
-		}
-		++MaterialBuilds;
-		const uint32 Index = static_cast<uint32>(Materials.size());
-		Materials.push_back(Material);
-		MaterialIndices.emplace(Hash, Index);
-		MaterialRecordIndices.emplace(RecordId, Index);
-		return Index;
+		if (!Proxy) return std::nullopt;
+		// Each selected proxy owns exactly one uniform cache for this submission.
+		const auto [It, Added] = MaterialIndices.try_emplace(Proxy, static_cast<uint32>(MaterialIndices.size()));
+		if (Added) ++MaterialBuilds;
+		return It->second;
 	}
 
 	static auto GetAdmittedStaticBatch(FStaticMeshPreparationCache::FStaticCollection& Collection,
@@ -541,7 +509,8 @@ namespace Durin
 		// Aliases refer to stable elements of this view's block, retained by every consuming view.
 		std::shared_ptr<std::deque<FResolvedStaticMeshBatch>> ShadowStorage;
 		FMaterialRenderProxy* Default = nullptr;
-		const FMaterialRenderData* Fallback = nullptr;
+		FStaticMeshBatchCaptureContext CapturedMaterials;
+		const FMaterial* Fallback = nullptr;
 		std::optional<ERHIFeatureLevel> DefaultLevel;
 		for (const auto& Primitive : Resolved->Collected->Primitives)
 		{
@@ -549,7 +518,7 @@ namespace Durin
 			{
 				DefaultLevel = Primitive.FeatureLevel;
 				Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(*DefaultLevel);
-				Fallback = Default ? Default->GetMaterialNoFallback() : nullptr;
+				Fallback = Default && CapturedMaterials.ResolveMaterial(Default) ? Default->GetMaterialNoFallback(*DefaultLevel) : nullptr;
 			}
 			auto& FrozenPrimitive = Resolved->Primitives.emplace_back();
 			FrozenPrimitive.bSourceAvailable = !Primitive.SceneInfo.IsSceneBound() || Primitive.SceneInfo.Resolve();
@@ -609,9 +578,7 @@ namespace Durin
 						{
 							const auto& Command = StableSections->Commands[Index];
 							if (!Command) continue;
-							const auto& Material = Command->Material;
-
-							const auto MaterialIndex = Cache.ResolveMaterial(Material);
+							const auto MaterialIndex = Cache.ResolveMaterial(Command->MaterialRenderProxy.GetReference());
 							if (!MaterialIndex)
 							{
 								(*Elements)[Index].bMaterialUnavailable = true;
@@ -664,9 +631,12 @@ namespace Durin
 					const auto SectionIndex = Element.ElementId;
 					auto& Item = FrozenBatch.Elements[ElementIndex];
 					auto Pass = EMeshPipelinePass::Forward;
-					const auto& Requested = !Batch.StaticInputs && Batch.MaterialRenderProxy
-						? FMaterialRenderProxy::ResolveMaterial(Batch.MaterialRenderProxy) : Element.Material;
-					const auto& Identity = Requested.StaticProperties;
+					const auto* RequestedProxy = Batch.StaticInputs ? Element.MaterialRenderProxy :
+						CapturedMaterials.ResolveMaterial(Batch.MaterialRenderProxy ? Batch.MaterialRenderProxy.GetReference() : Element.MaterialRenderProxy);
+					const auto* Requested = Batch.StaticInputs ? Batch.StaticInputs->Material.get() :
+						RequestedProxy ? RequestedProxy->GetMaterialNoFallback(Primitive.FeatureLevel) : nullptr;
+					if (!Requested) { Item.bMaterialUnavailable = true; bStableMaterials = false; continue; }
+					const auto& Identity = Requested->GetRenderingThreadProperties();
 					if (Mode == ERenderPreparationMode::HitProxy) Pass = EMeshPipelinePass::HitProxy;
 					else if (Mode == ERenderPreparationMode::ShadowDepth) Pass = EMeshPipelinePass::ShadowDepth;
 					else if (Mode == ERenderPreparationMode::SkyCapture) Pass = EMeshPipelinePass::Sky;
@@ -675,34 +645,26 @@ namespace Durin
 					else if (bDeferred && Identity.ShadingModel == EMaterialShadingModel::SingleLayerWater) Pass = EMeshPipelinePass::SingleLayerWater;
 					else if (bDeferred) Pass = EMeshPipelinePass::GBuffer;
 					const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
-					const auto* Selected = Processor.SelectMaterial(Requested, Batch.MaterialRenderProxy.GetReference() == Default ? nullptr : Fallback,
+					const auto* Proxy = RequestedProxy;
+					const auto* Selected = Processor.SelectMaterial(*Requested, Proxy, Fallback, Default,
 						*Factory, Primitive.FeatureLevel, Facts.bSupportsGBuffer);
 					if (!Selected) { bStableMaterials = false; continue; }
-					const auto& Material = *Selected;
-					const auto MaterialIndex = Cache.ResolveMaterial(Material);
-					if (!MaterialIndex)
-					{
-						Item.bMaterialUnavailable = true;
-						bStableMaterials = false;
-						continue;
-					}
-					Item.MaterialUniformIndex = *MaterialIndex;
-					bStableMaterials &=
-						Material.Representation.GetRecordId() == Element.Material.Representation.GetRecordId() &&
-						Material.ShaderMap == Element.Material.ShaderMap && Material.UniformExpressionCache == Element.Material.UniformExpressionCache;
+					Item.MaterialUniformIndex = *Cache.ResolveMaterial(Proxy);
+					bStableMaterials &= Proxy == Element.MaterialRenderProxy;
 
-					const auto& Raster = Mode == ERenderPreparationMode::ShadowDepth ? Requested.StaticProperties : Material.StaticProperties;
+					const auto& Raster = Mode == ERenderPreparationMode::ShadowDepth ? Identity : Selected->GetRenderingThreadProperties();
 					const uint64 DrawPolicy = Policy | (uint64(Raster.bTwoSided) << 28) | (uint64(Raster.DepthWritePolicy) << 29);
 					const FMeshDrawDescriptionCache::FKey Key{
 						Batch.GeometryRecord ? Batch.GeometryRecord->GetRecordId() : 0,
-						SectionIndex, Material.Representation.GetRecordId(), DrawPolicy, reinterpret_cast<uint64>(Material.UniformExpressionCache.get())};
+						SectionIndex, Proxy->GetUniformExpressionCache().Representation.GetRecordId(), DrawPolicy, reinterpret_cast<uint64>(Proxy)};
 					if (Batch.GeometryRecord && Cache.Commands)
-						Item.Command = Cache.Commands->Find(Key, Material);
+						Item.Command = Cache.Commands->Find(Key, Selected, Proxy);
 					if (Item.Command) Item.bTemplateReused = true;
 					else
 					{
 						auto Candidate = std::make_shared<FMeshDrawDescription>();
-						Candidate->Material = Material;
+						Candidate->Material = Selected->shared_from_this();
+						Candidate->MaterialRenderProxy = Proxy;
 						// Forward views draw translucent sections in Forward after selecting a translucent-compatible material.
 						Candidate->PipelinePass = !bDeferred && Pass == EMeshPipelinePass::SortedTranslucency
 							? EMeshPipelinePass::Forward : Pass;
@@ -726,8 +688,7 @@ namespace Durin
 						Candidate->PipelineKey.Rasterizer = PipelineState.Rasterizer;
 						Candidate->PipelineKey.Depth = PipelineState.Depth;
 						Candidate->PipelineKey.ColorBlend = PipelineState.ColorBlend;
-						const auto BlendMode =
-							Candidate->Material.StaticProperties.BlendMode;
+						const auto BlendMode = Selected->GetRenderingThreadProperties().BlendMode;
 						Candidate->Pass = BlendMode == EMaterialBlendMode::Masked ? EMeshBasePass::Masked : BlendMode == EMaterialBlendMode::Translucent ? EMeshBasePass::Translucent :
 																														   EMeshBasePass::Opaque;
 						FPreparedStaticMeshPrimitive StablePrimitive;
@@ -748,7 +709,7 @@ namespace Durin
 				}
 			}
 		}
-		Resolved->MaterialCount = Cache.Materials.size();
+		Resolved->MaterialCount = Cache.MaterialIndices.size();
 		return Resolved;
 	}
 
@@ -913,7 +874,7 @@ namespace Durin
 						}
 						continue;
 					}
-					if (Collected.Mode == ERenderPreparationMode::SkyCapture && !FrozenElement.Command->Material.StaticProperties.bIsSky) continue;
+					if (Collected.Mode == ERenderPreparationMode::SkyCapture && !FrozenElement.Command->Material->GetRenderingThreadProperties().bIsSky) continue;
 					Item.Command = FrozenElement.Command;
 					Item.StaticMeshIndex = Captured.StaticMeshIndex;
 					Item.MaterialUniformIndex = FrozenElement.MaterialUniformIndex;
@@ -1169,7 +1130,7 @@ namespace Durin
 				for (auto& Draw : *Bucket)
 				{
 					if (Result.GBufferLayout == EGBufferLayout::Default && Draw.Command->bSupportsGBuffer
-						&& Draw.Command->Material.StaticProperties.ShadingModel == EMaterialShadingModel::ClearCoat)
+						&& Draw.Command->Material->GetRenderingThreadProperties().ShadingModel == EMaterialShadingModel::ClearCoat)
 						Result.GBufferLayout = EGBufferLayout::WithModelData;
 					auto& Group = UniformGroups[Draw.MaterialUniformIndex];
 					if (Group == UINT32_MAX)

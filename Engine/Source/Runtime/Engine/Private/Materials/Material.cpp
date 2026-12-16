@@ -107,7 +107,7 @@ namespace Durin
 		FObjectCacheContext Context;
 		bool bAccepted = RequestMaterialRecompile(*this, &Context);
 		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
-			if (IsValid(Owner) && Owner != this && (Owner->OwnsCookedShaderResource() || Owner->GetMaterialCompileStatus().HasUnsubmittedEdits()))
+			if (IsValid(Owner) && Owner != this && (Owner->OwnsShaderPermutation() || Owner->GetMaterialCompileStatus().HasUnsubmittedEdits()))
 				bAccepted = RequestMaterialRecompile(*Owner, &Context) && bAccepted;
 		return bAccepted;
 	}

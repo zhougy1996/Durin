@@ -34,10 +34,11 @@ namespace Durin
 		FSamplerRHIRef Sampler;
 	};
 
+	class FMaterialShaderMap;
 	class FPostProcessMaterialFallbackShader;
 	struct FPreparedPostProcessMaterial
 	{
-		FMaterialRenderData Material;
+		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		TShaderMapRef<FPostProcessMaterialFallbackShader> FallbackShader;
 		FGraphicsPipelineStateInitializer FallbackPipeline;
 		FShaderRHIRef Fragment;

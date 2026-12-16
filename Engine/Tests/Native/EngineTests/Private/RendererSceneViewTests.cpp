@@ -1,4 +1,5 @@
 #include "SceneInfo.h"
+#include "Materials/MaterialInterface.h"
 #include <gtest/gtest.h>
 
 #include "GBufferContract.h"
@@ -521,7 +522,10 @@ namespace Durin
 		Prepared.VisibleCandidates = Prepared.PreparedLocalPrimitives = 1;
 		Prepared.SelectedSections = Prepared.TranslucentSections = 4;
 		FPreparedStaticMeshDraw StaticNear;
-		StaticNear.Command = std::make_shared<const FMeshDrawDescription>();
+		auto Description = std::make_shared<FMeshDrawDescription>();
+		Description->Material = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+		Description->MaterialRenderProxy = MakeRefCount<FMaterialRenderProxy>();
+		StaticNear.Command = std::move(Description);
 		StaticNear.MaterialUniformIndex = 0;
 		StaticNear.TranslucentSortDepth = 10.0;
 		StaticNear.SortKey.PrimitiveId = 20;

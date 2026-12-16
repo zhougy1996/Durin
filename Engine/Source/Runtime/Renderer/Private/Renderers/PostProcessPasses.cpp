@@ -1,4 +1,6 @@
 #include "Shader/MaterialShader.h"
+#include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialInterface.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/PostProcessRendering.h"
@@ -7,7 +9,6 @@
 
 #include "Renderers/DisplayMapping.h"
 #include "Renderers/SurfaceMaterial.h"
-#include "Renderers/MaterialBindingResolution.h"
 #include "Renderers/MaterialSceneTextures.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Materials/MaterialShaderMap.h"
@@ -271,22 +272,20 @@ namespace Durin::PostProcess
 		using namespace RendererPrivate;
 		const auto& Proxy = View.Settings.PostProcess.Material;
 		if (!Proxy) return {};
-		const auto* Data = &Proxy->QueryMaterial_RenderThread();
-		if (!Data->ShaderMap)
+		const auto* Material = Proxy->GetMaterialNoFallback(View.GetFeatureLevel());
+		if (!Material || !Material->IsRenderingThreadShaderMapComplete() || !Proxy->EvaluateUniformExpressions_RenderThread())
 		{
-			const std::string Diagnostic = Data->bPending
-				? "pending without an accepted program" : "missing or failed accepted program";
+			const std::string Diagnostic = "no complete material with valid uniform parameters";
 			if (Resources.MaterialDiagnostic != Diagnostic)
 				DURIN_WARN("PostProcess material bypassed: {}. Material compiler diagnostics remain on the material.", Diagnostic);
 			Resources.MaterialDiagnostic = Diagnostic;
 			return {};
 		}
 		Resources.MaterialDiagnostic.clear();
-		const auto& Program = Data->ShaderMap;
+		const auto& Program = Material->GetRenderingThreadShaderMap();
 		if (Program->GetCompilationOutput().FeatureLevel != View.GetFeatureLevel()
 			|| Program->GetCompilationOutput().Domain != EMaterialDomain::PostProcess
-			|| Program->GetCompilationOutput().Entries.size() != 1 || Program->CompiledShaders.size() != 1
-			|| !IsPreparedMaterialReady(*Data, "FPostProcessMaterialShader")) return {};
+			|| Program->GetCompilationOutput().Entries.size() != 1 || Program->CompiledShaders.size() != 1) return {};
 		FMaterialShaders Shaders;
 		FMaterialShaderTypes Types;
 		Types.AddShaderType<FPostProcessMaterialShader>();
@@ -297,6 +296,7 @@ namespace Durin::PostProcess
 		const auto PipelineLayout = Pixel.GetShader()->GetBindingLayout().GetGraphicsPipelineLayout(VertexLayout);
 		if (!PipelineLayout) return {};
 		auto MaterialDraw = std::make_shared<FPreparedPostProcessMaterial>();
+		MaterialDraw->ShaderMap = Program;
 		MaterialDraw->Vertex = Draw.VertexShader.GetRHIShader(false);
 		MaterialDraw->Fragment = Pixel.GetRHIShader(false);
 		if (!MaterialDraw->Vertex || !MaterialDraw->Fragment) return {};
@@ -315,9 +315,9 @@ namespace Durin::PostProcess
 		const auto FallbackLayout = MaterialDraw->FallbackShader.GetShader()->GetBindingLayout().GetGraphicsPipelineLayout(VertexLayout);
 		if (!FallbackLayout) return {};
 		MaterialDraw->FallbackPipeline.PipelineLayout = **FallbackLayout;
-		MaterialDraw->Material = *Data;
-		if (!Data->UniformExpressionCache->IsUpToDate(*Data)) return {};
-		const auto Uniform = Data->UniformExpressionCache->GetRetainedUniformRange();
+		const auto& Cache = Proxy->GetUniformExpressionCache();
+		if (!Cache.IsUpToDate(Program.get())) return {};
+		const auto Uniform = Cache.GetRetainedUniformRange();
 		const auto& Layout = Pixel.GetShader()->GetMaterialBindingLayout();
 		if (!Layout.IsValid()) return {};
 
@@ -325,7 +325,7 @@ namespace Durin::PostProcess
 		if (!ViewBuffer.Buffer) return {};
 		MaterialDraw->Resources.emplace_back(ViewBuffer.Buffer);
 		std::vector<FRHIUniformBufferRange> Collections;
-		if (!SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, *Data, Collections)) return {};
+		if (!SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, *Program, Collections)) return {};
 		FMeshDrawShaderBindings Bindings;
 		if (!PrepareCompiledSurfaceMaterial(MaterialDraw->Fragment, Layout, Uniform, {}, {}, ViewBuffer, {}, Collections, Bindings)) return {};
 		MaterialDraw->Bindings = std::move(Bindings.Parameters);

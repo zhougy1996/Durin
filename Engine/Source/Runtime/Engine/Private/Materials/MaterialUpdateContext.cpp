@@ -74,7 +74,7 @@ namespace Durin
 			{
 				if (Notify) Instance->RefreshParameterBindings(ParentChanged);
 				if (!(Options & EOptions::SkipRecacheStaticPermutations) && !Owner->IsDynamicInstance()
-					&& Owner->OwnsCookedShaderResource() && CanonicalizeMaterialShaderProperties(Owner->GetStaticProperties())
+					&& Owner->OwnsShaderPermutation() && CanonicalizeMaterialShaderProperties(Owner->GetStaticProperties())
 						!= Owner->CompilationState.LastObservedShaderProperties)
 				{
 					Owner->CompilationState.AdvanceAuthoredRevision();
@@ -97,18 +97,16 @@ namespace Durin
 		}
 	}
 
-	auto FMaterialUpdateContext::AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const FMaterialResource* Resource) -> void
+	auto FMaterialUpdateContext::AddResource(const std::shared_ptr<FMaterial>& Resource) -> void
 	{
-		auto& Item = Publications.emplace_back();
-		Item.Proxy = FMaterialRenderProxyRef(&Proxy);
-		if (Resource)
-		{
-			Item.ShaderMap = Resource->GetGameThreadShaderMap();
-			Item.Properties = Resource->GetEffectiveProperties(Owner);
-			Item.Parameters = Owner.BuildMaterialRenderParameters(*Resource);
-		}
-		Item.Compiling = Resource && Resource->HasPendingPreparation();
-		Proxy.bCompilingInitialized = true;
-		Proxy.bGameThreadCompiling = Item.Compiling;
+		Resources.try_emplace(Resource, Resource->GetGameThreadShaderMap(),
+			Resource->GetEffectiveProperties(), Resource->HasPendingPreparation(), Resource->GetPSORevision());
+	}
+
+	auto FMaterialUpdateContext::AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource) -> void
+	{
+		if (Resource) AddResource(Resource);
+		Proxies.emplace_back(FMaterialRenderProxyRef(&Proxy), Resource,
+			Resource ? Owner.BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{});
 	}
 }

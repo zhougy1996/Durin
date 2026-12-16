@@ -1,5 +1,6 @@
 #include "Profiling/Profiling.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialInterface.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "Renderers/SceneTextures.h"
 #include "GPUScene.h"
@@ -21,7 +22,6 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/SurfaceMaterial.h"
-#include "Renderers/MaterialBindingResolution.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialCompiledLayout.h"
 
@@ -98,8 +98,8 @@ namespace Durin
 				FSceneRenderPreparationConfig Config;
 				FRenderResourceGeneration Generation;
 				bool bSupportsModelData = false;
-				const FMaterialRenderProxy* DefaultProxy = nullptr;
-				std::optional<FMaterialRenderData> Default;
+				TRefCountPtr<const FMaterialRenderProxy> DefaultProxy;
+				std::shared_ptr<const FMaterial> Default;
 				std::unordered_map<const FUniformExpressionCache*, FUniforms> Uniforms;
 			};
 			struct FPrimitive
@@ -150,22 +150,22 @@ namespace Durin
 			Inputs->Generation = Generation;
 			const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 			Inputs->bSupportsModelData = Caps && Caps->MaxColorAttachments >= 5;
-			const auto CaptureMaterial = [&](const FMaterialRenderData& Material) {
-				const auto& Cache = Material.UniformExpressionCache;
-				if (!Cache || !Cache->IsUpToDate(Material) || Inputs->Uniforms.contains(Cache.get())) return;
+			const auto CaptureMaterial = [&](const FMaterial& Material, const FMaterialRenderProxy& Proxy) {
+				const auto& Cache = Proxy.GetUniformExpressionCache();
+				const auto& Map = Material.GetRenderingThreadShaderMap();
+				if (Inputs->Uniforms.contains(&Cache) || !Cache.IsUpToDate(Map.get())) return;
 				FResolvedStaticMeshView::FMaterialUniform Uniforms;
-				Uniforms.Uniform = Cache->GetRetainedUniformRange();
-				if (!FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(&Scene, Material, Uniforms.CollectionUniforms)) return;
-				Inputs->Uniforms.emplace(Cache.get(), std::move(Uniforms));
+				Uniforms.Uniform = Cache.GetRetainedUniformRange();
+				if (!FSurfaceMaterialResources::ResolveCollectionUniforms_RenderThread(&Scene, *Map, Uniforms.CollectionUniforms)) return;
+				Inputs->Uniforms.emplace(&Cache, std::move(Uniforms));
 			};
 			if (auto* Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Config.FeatureLevel))
 			{
-				Inputs->DefaultProxy = Default;
-				if (const auto* Ready = Default->GetMaterialNoFallback())
-				{
-					Inputs->Default = *Ready;
-					CaptureMaterial(*Ready);
-				}
+				const FMaterialRenderProxy* Proxy = nullptr;
+				const auto& Material = Default->GetMaterialWithFallback(Config.FeatureLevel, Proxy);
+				Inputs->DefaultProxy = Proxy;
+				Inputs->Default = Material.shared_from_this();
+				CaptureMaterial(Material, *Proxy);
 			}
 			constexpr size_t BatchSize = DURIN_WITH_EDITOR ? 1 : 12;
 			FStaticMeshBatchCaptureContext Materials;
@@ -184,7 +184,7 @@ namespace Durin
 				for (const auto& Mesh : List->Meshes)
 				{
 					const auto& Frozen = Source.Meshes.emplace_back(Mesh.CaptureMeshBatch(*Info, Materials));
-					CaptureMaterial(Frozen.StaticInputs->Material);
+					if (Frozen.StaticInputs->Material) CaptureMaterial(*Frozen.StaticInputs->Material, *Frozen.StaticInputs->MaterialRenderProxy);
 				}
 			}
 			return Ranges;
@@ -287,9 +287,12 @@ namespace Durin
 		if (!Binding || !Binding->Declaration || Binding->Streams.empty() || !Factory || Factory->GetLayoutKey() != Batch.LayoutKey
 			|| !SupportsVertexFactory(*Factory) || !Factory->Supports(GetVertexFactoryPass(), Element.Draw)) return;
 		const bool bSupportsGBuffer = Factory->Supports(MaterialMeshPassGBuffer, Element.Draw) && Factory->GetShaderType(MaterialMeshPassGBuffer);
-		const auto* Fallback = Inputs.Default && Batch.MaterialRenderProxy.GetReference() != Inputs.DefaultProxy ? &*Inputs.Default : nullptr;
-		const auto* Selected = SelectMaterial(Element.Material, Fallback, *Factory, Inputs.Config.FeatureLevel, bSupportsGBuffer);
-		if (!Selected || !IsMeshRelevant(Selected->StaticProperties, Source.Participation, bSupportsGBuffer)) return;
+		const auto& Requested = Batch.StaticInputs->Material;
+		if (!Requested) return;
+		const auto* Proxy = Element.MaterialRenderProxy;
+		const auto* Selected = SelectMaterial(*Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy.GetReference(),
+			*Factory, Inputs.Config.FeatureLevel, bSupportsGBuffer);
+		if (!Selected || !IsMeshRelevant(Selected->GetRenderingThreadProperties(), Source.Participation, bSupportsGBuffer)) return;
 		const auto& Material = *Selected;
 		FPreparedStaticMeshPrimitive Primitive{.CustomPrimitiveData = Batch.CustomPrimitiveData, .CustomInstanceData = Batch.CustomInstanceData,
 			.PrimitiveId = Batch.PrimitiveId, .BatchId = Batch.BatchId, .PrimitiveIdMode = Batch.PrimitiveIdMode,
@@ -299,7 +302,8 @@ namespace Durin
 			.NormalToWorld = Transform.NormalToWorld, .WorldToLocal = Transform.WorldToLocal, .BoundsCenter = Batch.WorldBounds.GetCenter(),
 			.StaticMeshes = Source.List, .SceneInfo = Source.Owner};
 		FMeshDrawDescription Description;
-		Description.Material = Material;
+		Description.Material = Proxy == Element.MaterialRenderProxy ? Requested : Inputs.Default;
+		Description.MaterialRenderProxy = Proxy;
 		Description.PipelinePass = GetPass();
 		Description.GeometryOwner = Batch.GeometryRecord;
 		Description.SectionIndex = Element.ElementId;
@@ -313,7 +317,7 @@ namespace Durin
 		PipelineKey.LayoutKey = Batch.LayoutKey;
 		PipelineKey.VertexDeclaration = Binding->Declaration;
 		PipelineKey.Topology = Element.Draw.Topology;
-		const auto Found = Inputs.Uniforms.find(Material.UniformExpressionCache.get());
+		const auto Found = Inputs.Uniforms.find(&Description.MaterialRenderProxy->GetUniformExpressionCache());
 		if (Found == Inputs.Uniforms.end()) return;
 		const auto& Uniforms = Found->second;
 		if (!Factory->SupportsGPUScene())
@@ -323,17 +327,17 @@ namespace Durin
 		}
 
 		// Shader types depend on the material, factory and pass, not depth or MRT count.
-		FMeshPassProcessorBatch PassBatch{Material.StaticProperties, *Factory, {},
+		FMeshPassProcessorBatch PassBatch{Material.GetRenderingThreadProperties(), *Factory, {},
 			Element.Draw.Topology, Source.Participation, bSupportsGBuffer};
 		FMeshPassShaders Shaders;
-		if (!PrepareShaders(PassBatch, Material.ShaderMap, Shaders)) return;
+		if (!PrepareShaders(PassBatch, Material.GetRenderingThreadShaderMap(), Shaders)) return;
 		for (const bool bReversedZ : {false, true})
 		{
 			if (bReversedZ && !FStaticMeshCommandVariant::UsesViewDepth(GetPass())) break;
 			PassBatch.bReversedZ = bReversedZ;
 			auto& State = PassBatch.PipelineState;
-			const auto& RasterMaterial = GetPass() == EMeshPipelinePass::ShadowDepth ? Element.Material : Material;
-			State = MakeMeshPipelineState(RasterMaterial.StaticProperties, {.bReverseCulling = Transform.Determinant < 0, .bReversedZ = bReversedZ});
+			const auto& RasterMaterial = GetPass() == EMeshPipelinePass::ShadowDepth ? *Requested : Material;
+			State = MakeMeshPipelineState(RasterMaterial.GetRenderingThreadProperties(), {.bReverseCulling = Transform.Determinant < 0, .bReversedZ = bReversedZ});
 			PipelineKey.Rasterizer = State.Rasterizer;
 			PipelineKey.Depth = State.Depth;
 			PipelineKey.ColorBlend = State.ColorBlend;
@@ -342,7 +346,7 @@ namespace Durin
 			for (const bool bModelData : {false, true})
 			{
 				if (bModelData && !(bGBuffer && Inputs.bSupportsModelData)) break;
-				if (bGBuffer && !bModelData && !IsGBufferLayoutSupported(Material.StaticProperties, false)) continue;
+				if (bGBuffer && !bModelData && !IsGBufferLayoutSupported(Material.GetRenderingThreadProperties(), false)) continue;
 				State.bGBufferModelData = bModelData;
 				FMeshPassShaderBindings Pipeline;
 				if (!PreparePipeline(PassBatch, Shaders, Binding->Declaration, Pipeline)) continue;
@@ -374,8 +378,7 @@ namespace Durin
 			const auto& Draw = Prepared.GetDraw(Index);
 			auto& Record = Resolved.Draws[Draw.ResolvedIndex];
 			const auto Pass = bShadow ? EMeshPipelinePass::ShadowDepth : Draw.Command->PipelinePass;
-			Record.bReady = IsPreparedMaterialReady(Draw.Command->Material,
-				bShadow ? "StaticMeshShadowMaterialBinding" : "StaticMeshMaterialBinding");
+			Record.bReady = Draw.Command->Material && Draw.Command->Material->IsRenderingThreadShaderMapComplete();
 			if (!Record.bReady) continue;
 			if (Pass != EMeshPipelinePass::GBuffer) Record.AddPass(Pass);
 			if (Pass == EMeshPipelinePass::SingleLayerWater) Record.AddPass(EMeshPipelinePass::SingleLayerWaterDepth);
@@ -405,16 +408,17 @@ namespace Durin
 		for (uint32 Group = 0; Group < Groups.size(); ++Group)
 		{
 			if (Groups[Group] != EMaterialGroup::Requested) continue;
-			const auto& Material = PreparedView.GetDraw(PreparedView.MaterialUniformGroups[Group].RepresentativeDraw).Command->Material;
-			const auto& Cache = Material.UniformExpressionCache;
-			if (!IsPreparedMaterialReady(Material, "StaticMeshUniform") || !Cache->IsUpToDate(Material)
-				|| !SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, Material, ResolvedView.MaterialUniforms[Group].CollectionUniforms))
+			const auto& Command = *PreparedView.GetDraw(PreparedView.MaterialUniformGroups[Group].RepresentativeDraw).Command;
+			const auto& Cache = Command.MaterialRenderProxy->GetUniformExpressionCache();
+			const auto& Map = Command.Material->GetRenderingThreadShaderMap();
+			if (!Cache.IsUpToDate(Map.get())
+				|| !SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, *Map, ResolvedView.MaterialUniforms[Group].CollectionUniforms))
 			{
 				Groups[Group] = EMaterialGroup::Failed;
 				Result = EUniformPreparation::Partial;
 				continue;
 			}
-			ResolvedView.MaterialUniforms[Group].Uniform = Cache->GetRetainedUniformRange();
+			ResolvedView.MaterialUniforms[Group].Uniform = Cache.GetRetainedUniformRange();
 		}
 		for (const auto& Primitive : PreparedView.Primitives)
 		{
@@ -481,7 +485,7 @@ namespace Durin
 				{
 					const auto Selected = DrawLists->SelectStaticCommand(*Owner, *Primitive->StaticMeshes, Draw.StaticMeshIndex,
 						{PassType, bReversedZ, bModelData}, Primitive->CollectedBinding.get());
-					if (Selected.MatchesMaterial(Draw.Command->Material, Material.Uniform.Buffer))
+					if (Selected.MatchesMaterial(Draw.Command->MaterialRenderProxy.GetReference(), Material.Uniform.Buffer))
 					{
 						TraceMeshSelection(&ResolvedView, PassType, "static_hit");
 						ResolvedView.GetMeshDrawCommandPass(PassType).AddCachedMeshDrawCommand(*Selected.Command,
@@ -494,7 +498,7 @@ namespace Durin
 				const auto Factory = FindMeshVertexFactory(Key.FactoryKey);
 				if (!Factory) { Record.bReady = false; AllHit = false; break; }
 				const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, PassType);
-				const FMeshPassProcessorBatch Batch{Draw.Command->Material.StaticProperties, *Factory,
+				const FMeshPassProcessorBatch Batch{Draw.Command->Material->GetRenderingThreadProperties(), *Factory,
 					{Key.Rasterizer, Key.Depth, Key.ColorBlend, bModelData}, Key.Topology, {}, Draw.Command->bSupportsGBuffer, bReversedZ};
 				if (!Processor.ShouldDrawBatch(Batch)) continue;
 				AllHit = false;
@@ -504,7 +508,7 @@ namespace Durin
 					const auto Declaration = ResolveMeshVertexDeclaration(*Primitive, Draw);
 					if (!Declaration) return false;
 					const auto Pipeline = bGBuffer ? ResolveGBufferPipeline(*Draw.Command, Declaration, bModelData)
-						: Processor.ResolvePipeline(Batch, Draw.Command->Material.ShaderMap, Declaration);
+						: Processor.ResolvePipeline(Batch, Draw.Command->Material->GetRenderingThreadShaderMap(), Declaration);
 					if (!Pipeline || !Pipeline.GetState().IsBound() || !Pipeline.MaterialShaders.GetMeshShader(EShaderFrequency::Vertex)) return false;
 					auto& Dynamic = DynamicPasses[static_cast<size_t>(PassType)];
 					if (!Dynamic) Dynamic.emplace(ResolvedView.GetMeshDrawCommandPass(PassType));

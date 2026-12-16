@@ -31,9 +31,11 @@ namespace Durin
 	}
 	FMaterialRenderRepresentation::FMaterialRenderRepresentation()
 	{
-		static const FMaterialRenderRepresentation Error(std::make_shared<const FMaterialRenderLayout>(MakeErrorMaterialRenderLayout()),
-			FByteBuffer(MaterialUniformHeaderBytes, std::byte{0}), {}, {}, {});
-		Storage = Error.Storage;
+		// Record zero denotes an unevaluated cache or failed validation, never a publication.
+		static const auto Empty = std::make_shared<const FStorage>(FStorage{
+			std::make_shared<const FMaterialRenderLayout>(MakeErrorMaterialRenderLayout()),
+			FByteBuffer(MaterialUniformHeaderBytes, std::byte{0})});
+		Storage = Empty;
 	}
 
 	FMaterialRenderRepresentation::FMaterialRenderRepresentation(

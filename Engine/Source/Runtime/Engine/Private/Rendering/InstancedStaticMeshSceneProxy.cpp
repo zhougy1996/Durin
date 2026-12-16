@@ -1,5 +1,6 @@
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialInterface.h"
 #include "InstanceUniformShaderParameters.h"
 #include "Rendering/PrimitiveSceneTransform.h"
 #include "Rendering/StaticMeshBatchCollection.h"
@@ -94,9 +95,12 @@ namespace Durin
 		{
 			const auto& Geometry = RenderData->LODResources[Context.PreparedLOD->Selected].GeometryRecord;
 			if (Geometry && std::ranges::all_of(Geometry->GetElements(), [&](const auto& Section) {
-				const auto Material = FMaterialRenderProxy::ResolveMaterial(GetMaterialRenderProxy(Section.MaterialSlotIndex));
-				return Material.StaticProperties.BlendMode == EMaterialBlendMode::Opaque
-					&& Material.StaticProperties.ShadingModel != EMaterialShadingModel::SingleLayerWater
+				const auto& Proxy = GetMaterialRenderProxy(Section.MaterialSlotIndex);
+				if (!Proxy) return false;
+				const FMaterialRenderProxy* Selected = nullptr;
+				const auto& Material = Proxy->GetMaterialWithFallback(GetFeatureLevel(), Selected);
+				return Material.GetBlendMode() == EMaterialBlendMode::Opaque
+					&& Material.GetShadingModel() != EMaterialShadingModel::SingleLayerWater
 					&& Section.Draw.bIndexed && Section.InstanceStreams.empty() && Section.Draw.InstanceCount == 1;
 			}))
 			{

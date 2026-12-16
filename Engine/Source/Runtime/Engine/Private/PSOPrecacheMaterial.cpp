@@ -1,4 +1,5 @@
 #include "PSOPrecacheMaterial.h"
+#include "Materials/MaterialInterface.h"
 #include "PSOPrecache.h"
 #include "PipelineStateCache.h"
 #include "RenderResourcePreparation.h"
@@ -9,7 +10,6 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "RHIDefinitions.h"
 #include "RHIResources.h"
-#include "Materials/MaterialShaderMap.h"
 
 namespace Durin
 {
@@ -52,7 +52,15 @@ namespace Durin
 	struct FMaterialPSOPrecacheWork
 	{
 		uint64 Id = 0, ShaderGeneration = 0;
-		FMaterialShaderMapId ShaderMapId;
+		// Only pending work holds a strong reference. A terminal observer can still
+		// identify the same live resource without keeping it or its shaders alive.
+		std::weak_ptr<const FMaterial> Material;
+		uint64 Revision = 0;
+		auto IsMaterialCurrent() const -> bool
+		{
+			const auto Resource = Material.lock();
+			return Resource && Resource->GetPSORevision() == Revision;
+		}
 		FMaterialPSOPrecacheParams Params;
 		std::shared_ptr<const std::atomic<uint64>> PreparationConfigVersion;
 		auto IsPreparationConfigCurrent() const -> bool
@@ -72,7 +80,7 @@ namespace Durin
 		{
 			const auto CurrentPhase = Phase.load();
 			if (Failure.Load()) return EMaterialPSOPrecacheState::Failed;
-			if (CurrentPhase == EPSOPhase::Retired || !IsPreparationConfigCurrent()) return EMaterialPSOPrecacheState::Stale;
+			if (CurrentPhase == EPSOPhase::Retired || !IsPreparationConfigCurrent() || (Id && !IsMaterialCurrent())) return EMaterialPSOPrecacheState::Stale;
 			if (CurrentPhase == EPSOPhase::Canceled) return EMaterialPSOPrecacheState::Canceled;
 			if (CurrentPhase == EPSOPhase::Completed) return EMaterialPSOPrecacheState::Ready;
 			return EMaterialPSOPrecacheState::Pending;
@@ -90,7 +98,7 @@ namespace Durin
 			Phase = EPSOPhase::Retired;
 			Resources.reset();
 			RequiredPipelines.clear();
-			Params.ShaderMap.reset();
+			Params.Material.reset();
 		}
 		auto Fail(std::string Error) -> void
 		{
@@ -186,6 +194,7 @@ namespace Durin
 			&& Observer->Work->Phase != EPSOPhase::Canceled
 			&& Observer->Work->Phase != EPSOPhase::Retired
 			&& Observer->Work->IsPreparationConfigCurrent()
+			&& (!Observer->Work->Id || Observer->Work->IsMaterialCurrent())
 			&& (!Observer->Work->Id || Observer->Work->ShaderGeneration == GetShaderReloadGeneration());
 	}
 	auto FMaterialPSOPrecacheRequestID::GetProgress() const -> FMaterialPSOPrecacheProgress
@@ -240,29 +249,25 @@ namespace Durin
 			|| (Params.PreparationConfig.Version && Params.PreparationConfig.FeatureLevel != Params.FeatureLevel)
 			|| Options.Topology >= FGraphicsPipelineStateInitializer::EPrimitiveTopology::Count)
 			return FMaterialPSOPrecacheRequestID::Rejected("Invalid material PSO precache parameters or unsupported Vertex Factory.");
-		if (Params.ShaderMap)
-		{
-			const auto& Output = Params.ShaderMap->GetCompilationOutput();
-			if (Output.FeatureLevel != Params.FeatureLevel || Output.StaticProperties.BlendMode != Params.Material.BlendMode
-				|| Output.StaticProperties.ShadingModel != Params.Material.ShadingModel)
-				return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request requires a matching accepted program.");
-		}
+		if (!Params.Material || Params.Material->Configuration.FeatureLevel != Params.FeatureLevel
+			|| !Params.Material->GetGameThreadShaderMap())
+			return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request requires a matching accepted resource.");
+		const auto Revision = Params.Material->GetPSORevision();
 		const auto Generation = GetShaderReloadGeneration();
 		std::lock_guard Lock(State->Mutex);
 		if (State->Closed) return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request manager is closed.");
 		FMaterialPSOPrecacheRequestID Result;
 		Result.Observer = std::make_shared<FMaterialPSOPrecacheObserver>();
 		std::erase_if(State->Entries, [](const auto& Entry) { return Entry.expired(); });
-		const auto ShaderMapId = Params.ShaderMap ? Params.ShaderMap->ShaderMapId : FMaterialShaderMapId{};
 		if (const auto Version = State->PreparationConfigVersion->load(); Version && Version != Params.PreparationConfig.Version)
 			return FMaterialPSOPrecacheRequestID::Rejected("Material PSO preparation configuration is stale.");
 		for (const auto& Weak : State->Entries)
 			if (const auto Entry = Weak.lock(); Entry && Entry->Phase != EPSOPhase::Canceled && Entry->Phase != EPSOPhase::Retired && Entry->ShaderGeneration == Generation
-				&& Entry->Params.Material == Params.Material && Entry->Params.FeatureLevel == Params.FeatureLevel
+				&& Entry->Material.lock() == Params.Material && Entry->Params.FeatureLevel == Params.FeatureLevel
 				&& Entry->Params.PreparationConfig == Params.PreparationConfig
 				&& Entry->Params.PrecachePSOParams == Options
 				&& Entry->Params.VertexFactoryData.VertexFactoryType == Params.VertexFactoryData.VertexFactoryType
-				&& Entry->ShaderMapId == ShaderMapId
+				&& Entry->Revision == Revision
 				&& Entry->Elements == *Elements)
 			{
 				AttachWork(Result.Observer, Entry);
@@ -272,7 +277,9 @@ namespace Durin
 		auto Work = std::make_shared<FMaterialPSOPrecacheWork>();
 		Work->Id = AllocateMaterialPSORequestId();
 		if (!Work->Id) return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request identity exhausted.");
-		Work->ShaderGeneration = Generation; Work->ShaderMapId = ShaderMapId;
+		Work->ShaderGeneration = Generation;
+		Work->Material = Params.Material;
+		Work->Revision = Revision;
 		Work->PreparationConfigVersion = State->PreparationConfigVersion;
 		Work->Priority = Params.Priority;
 		Work->Params = std::move(Params); Work->Elements = *Elements;
@@ -322,7 +329,14 @@ namespace Durin
 		std::vector<std::shared_ptr<FMaterialPSOPrecacheWork>> Entries;
 		{
 			std::lock_guard Lock(State->Mutex);
-			std::erase_if(State->Pending, [](const auto& Entry) { return Entry.use_count() == 1; });
+			std::erase_if(State->Pending, [](const auto& Entry) {
+				std::lock_guard ObserverLock(Entry->ObserversMutex);
+				for (const auto& Weak : Entry->Observers)
+					if (const auto Observer = Weak.lock(); Observer && Observer->Override == EMaterialPSOPrecacheState::Pending)
+						return false;
+				Entry->Retire();
+				return true;
+			});
 			Entries = State->Pending;
 		}
 		std::vector<FMaterialPSOPrecacheProgress> Before;
@@ -334,7 +348,7 @@ namespace Durin
 		});
 		for (const auto& Work : Entries) {
 			Before.push_back(Work->GetProgress());
-			if (Work->ShaderGeneration != GetShaderReloadGeneration() || !Work->IsPreparationConfigCurrent()) Work->Retire();
+			if (Work->ShaderGeneration != GetShaderReloadGeneration() || !Work->IsPreparationConfigCurrent() || !Work->IsMaterialCurrent()) Work->Retire();
 		}
 		size_t Active = std::ranges::count_if(Entries, [](const auto& Work) { return Work->Phase == EPSOPhase::Collecting; });
 		for (const auto& Work : Entries)
@@ -380,14 +394,14 @@ namespace Durin
 				else Work->Phase = EPSOPhase::Completed;
 			}
 		}
-		for (size_t Index = 0; Index < Entries.size(); ++Index) if (Before[Index] != Entries[Index]->GetProgress()) Entries[Index]->Notify();
+		for (size_t Index = 0; Index < Entries.size(); ++Index) if (Entries[Index]->Phase == EPSOPhase::Retired || Before[Index] != Entries[Index]->GetProgress()) Entries[Index]->Notify();
 
 		// Terminal observations retain only identity and progress, never native PSOs
 		// or shader preparation resources. Release on the resource-owning thread.
 		std::lock_guard Lock(State->Mutex);
 		std::erase_if(State->Pending, [](auto& Work) {
 			if (Work->GetState() == EMaterialPSOPrecacheState::Pending) return false;
-			Work->Resources.reset(); Work->RequiredPipelines.clear(); Work->Params.ShaderMap.reset();
+			Work->Resources.reset(); Work->RequiredPipelines.clear(); Work->Params.Material.reset();
 			return true;
 		});
 	}

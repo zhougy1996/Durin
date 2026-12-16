@@ -57,14 +57,14 @@ namespace Durin::RendererPrivate
 		bool bModelData) -> FMeshPassShaderBindings
 	{
 		const auto& Key = Draw.PipelineKey;
-		if (!Declaration || !IsGBufferLayoutSupported(Draw.Material.StaticProperties, bModelData)) return {};
+		if (!Declaration || !IsGBufferLayoutSupported(Draw.Material->GetRenderingThreadProperties(), bModelData)) return {};
 		const auto Factory = FindMeshVertexFactory(Key.FactoryKey);
 		if (!Factory || Factory->GetLayoutKey() != Key.LayoutKey) return {};
 		const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
-		const FMeshPassProcessorBatch Batch{Draw.Material.StaticProperties, *Factory, {Key.Rasterizer, Key.Depth, {}, bModelData},
+		const FMeshPassProcessorBatch Batch{Draw.Material->GetRenderingThreadProperties(), *Factory, {Key.Rasterizer, Key.Depth, {}, bModelData},
 			Key.Topology, {}, Draw.bSupportsGBuffer};
 		if (!Processor.ShouldDrawBatch(Batch)) return {};
-		return Processor.ResolvePipeline(Batch, Draw.Material.ShaderMap, Declaration);
+		return Processor.ResolvePipeline(Batch, Draw.Material->GetRenderingThreadShaderMap(), Declaration);
 	}
 
 	namespace

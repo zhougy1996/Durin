@@ -534,7 +534,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 				return;
 			}
 
-			EXPECT_NE(MaterialProxy->GetMaterialNoFallback(), nullptr);
+			EXPECT_NE(MaterialProxy->GetMaterialNoFallback(MaterialProxy->GetFeatureLevel()), nullptr);
 			if (*SampleProxy)
 			Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
 				Durin::FPrimitiveComponentId(1), std::move(*SampleProxy), Durin::FMatrix(1.0));

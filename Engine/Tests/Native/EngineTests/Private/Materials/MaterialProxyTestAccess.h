@@ -9,6 +9,16 @@ namespace Durin
 {
 	struct FMaterialProxyTestAccess
 	{
+		static auto MakePSOResource(ERHIFeatureLevel Level, std::shared_ptr<const FMaterialShaderMap> Map)
+			-> std::shared_ptr<FMaterialResource>
+		{
+			auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{Level});
+			Resource->ShaderMap = std::move(Map);
+			return Resource;
+		}
+
+		static void ClearProgram(FMaterial& Material) { Material.ClearAcceptedProgram(); }
+
 #if DURIN_WITH_EDITOR
 		static auto GraphCapture(const FMaterial& Resource) -> std::shared_ptr<const FMaterialGraphCapture>
 		{

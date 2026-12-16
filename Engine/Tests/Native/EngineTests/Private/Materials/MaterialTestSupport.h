@@ -243,19 +243,18 @@ namespace
 	};
 
 	auto GetMaterialBinding(
-		const Durin::FMaterialRenderData& RenderData)
+		const Durin::FMaterialRenderRepresentation& Representation)
 		-> FMaterialTestBinding
 	{
 		FMaterialTestBinding Binding;
-		Binding.Representation = RenderData.Representation;
-		EXPECT_TRUE(RenderData.IsReadyForRendering());
+		Binding.Representation = Representation;
 		if (Binding.Representation.GetLayout().Identity.Version
 			== Durin::CompiledMaterialRenderLayoutVersion)
 		{
-			const auto Payload = RenderData.Representation.GetUniformPayload();
-			const auto Resources = RenderData.Representation.GetResources();
+			const auto Payload = Representation.GetUniformPayload();
+			const auto Resources = Representation.GetResources();
 			auto Read = [&](const Durin::FMaterialFieldKey& Id, uint32 Component = 0) {
-				const auto& Fields = RenderData.Representation.GetLayout().Fields;
+				const auto& Fields = Representation.GetLayout().Fields;
 				const auto It = std::ranges::find(
 					Fields, Id, &Durin::FMaterialRenderField::ParameterId);
 				float Value = 0.0f;
@@ -277,7 +276,7 @@ namespace
 			const auto ValueId = [&](Role R) {
 				return FieldName(R, Kind::Value);
 			};
-			const auto& Fields = RenderData.Representation.GetLayout().Fields;
+			const auto& Fields = Representation.GetLayout().Fields;
 			const auto Has = [&](const Durin::FMaterialFieldKey& Id) {
 				return std::ranges::find(Fields, Id,
 					&Durin::FMaterialRenderField::ParameterId) != Fields.end();
@@ -316,7 +315,7 @@ namespace
 			}
 		}
 		// Error color is shader-owned; it has no declared uniform field.
-		if (RenderData.IsError())
+		if (Representation.GetRecordId() == 0u)
 			Binding.BaseColor = Durin::FVector4f(1.0f, 0.0f, 1.0f, 1.0f);
 		return Binding;
 	}
@@ -324,7 +323,9 @@ namespace
 	struct FSceneSnapshot
 	{
 		Durin::FStaticMeshSceneProxy* Proxy = nullptr;
-		Durin::FMaterialRenderData Material;
+		Durin::FMaterialRenderRepresentation Material;
+		std::shared_ptr<const Durin::FMaterialShaderMap> ShaderMap;
+		Durin::EMaterialBlendMode BlendMode{};
 		Durin::FMatrix Transform{1.0};
 
 		uint64 ProxyCount = 0;
@@ -334,7 +335,8 @@ namespace
 	{
 		Durin::FStaticMeshSceneProxy* Proxy = nullptr;
 		const Durin::FStaticMeshRenderData* RenderData = nullptr;
-		std::vector<Durin::FMaterialRenderData> Materials;
+		std::vector<Durin::FMaterialRenderRepresentation> Materials;
+		std::vector<Durin::FMaterialStaticProperties> Properties;
 		std::vector<const Durin::FMaterialRenderProxy*> MaterialProxies;
 
 	};
@@ -350,7 +352,13 @@ namespace
 			Snapshot.Proxy = dynamic_cast<Durin::FStaticMeshSceneProxy*>(&Info->GetProxy());
 			if (Snapshot.Proxy == nullptr) return;
 			const auto& Proxy = Snapshot.Proxy->GetMaterialRenderProxy(0);
-			Snapshot.Material = Proxy ? Proxy->QueryMaterial_RenderThread() : Durin::GetErrorMaterialRenderData();
+			if (Proxy && Proxy->EvaluateUniformExpressions_RenderThread())
+			{
+				const auto* Resource = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
+				Snapshot.Material = Proxy->GetUniformExpressionCache().Representation;
+				Snapshot.ShaderMap = Resource->GetRenderingThreadShaderMap();
+				Snapshot.BlendMode = Resource->GetBlendMode();
+			}
 			Snapshot.Transform = Info->GetProxy().GetLocalToWorld();
 		});
 		WaitForRenderingThread();
@@ -368,8 +376,10 @@ namespace
 			Snapshot.RenderData = Snapshot.Proxy->GetRenderData();
 			for (const auto& Proxy : Snapshot.Proxy->GetUsedMaterials())
 			{
-				Snapshot.Materials.push_back(
-					Proxy ? Proxy->QueryMaterial_RenderThread() : Durin::GetErrorMaterialRenderData());
+				const auto* Resource = Proxy ? Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()) : nullptr;
+				Snapshot.Properties.push_back(Resource ? Resource->GetRenderingThreadProperties() : Durin::FMaterialStaticProperties{});
+				Snapshot.Materials.push_back(Proxy && Proxy->EvaluateUniformExpressions_RenderThread()
+					? Proxy->GetUniformExpressionCache().Representation : Durin::FMaterialRenderRepresentation{});
 				Snapshot.MaterialProxies.push_back(Proxy.GetReference());
 			}
 		});

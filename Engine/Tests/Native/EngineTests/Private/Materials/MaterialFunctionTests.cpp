@@ -1681,7 +1681,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	struct FRenderScope { ~FRenderScope() { ShutdownRenderingThread(); } } RenderScope;
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Child);
 	ASSERT_TRUE(Dynamic);
-	EXPECT_FALSE(Testing::CaptureMaterialRenderData(*Dynamic).IsError());
+	EXPECT_NE(Testing::CaptureMaterialRepresentation(*Dynamic).GetRecordId(), 0u);
 	ASSERT_FALSE(First->GetAcceptedExpressionSources().empty());
 	ASSERT_FALSE(Second->GetAcceptedExpressionSources().empty());
 	EXPECT_EQ(First->GetAcceptedExpressionSources()[0].CallPath[0], FirstCall);
@@ -1700,7 +1700,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 
 	EXPECT_FALSE(Child->GetMaterialCompileStatus().HasUnsubmittedEdits());
 	EXPECT_FALSE(Child->GetGameThreadShaderMap());
-	EXPECT_TRUE(Testing::CaptureMaterialRenderData(*Dynamic).IsError());
+	EXPECT_EQ(Testing::CaptureMaterialRepresentation(*Dynamic).GetRecordId(), 0u);
 	ASSERT_TRUE(First->CompileEdits());
 	ASSERT_TRUE(Second->CompileEdits());
 	EXPECT_NE(First->GetGameThreadShaderMap()->ShaderMapId, Accepted->ShaderMapId);

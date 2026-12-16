@@ -11,6 +11,7 @@
 #include "DynamicRHI.h"
 #include "CoreGlobals.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialInterface.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshRenderingCommon.h"
 #include "Renderers/MeshRendererShared.h"
@@ -99,10 +100,10 @@ namespace Durin::RendererPrivate
 		, Key{GetPipelineStateId(std::move(State)), {InShaders.FactoryKey, InShaders.LayoutKey,
 			InShaders.VertexFactoryPass, Variant}}
 	{}
-	static auto GetMaterialBindings(const FMaterialRenderData& Material, const FRHIResource* Uniform) -> std::array<uint64, 2>
+	static auto GetMaterialBindings(const FMaterialRenderProxy* Proxy, const FRHIResource* Uniform) -> std::array<uint64, 2>
 	{
-		return {reinterpret_cast<uint64>(Material.UniformExpressionCache.get()),
-			Uniform ? reinterpret_cast<uint64>(Uniform) : Material.Representation.GetRecordId()};
+		return {reinterpret_cast<uint64>(Proxy),
+			Uniform ? reinterpret_cast<uint64>(Uniform) : Proxy ? Proxy->GetUniformExpressionCache().Representation.GetRecordId() : 0};
 	}
 	auto FCachedMeshDrawCommandStorage::MakeKey(const FPreparedStaticMeshDraw& Draw, const FPreparedStaticMeshPrimitive& Primitive,
 		const FMeshPassShaderBindings& Pipeline, const FRHIResource* MaterialUniform) -> FKey
@@ -110,7 +111,7 @@ namespace Durin::RendererPrivate
 		const auto& Description = *Draw.Command;
 		FKey Key;
 		Key.Mesh = {Primitive.StaticMeshes, Draw.StaticMeshIndex};
-		Key.Bindings = GetMaterialBindings(Description.Material, MaterialUniform);
+		Key.Bindings = GetMaterialBindings(Description.MaterialRenderProxy.GetReference(), MaterialUniform);
 		Key.Pipeline = Pipeline.GetDrawKey();
 		return Key;
 	}
@@ -208,10 +209,10 @@ namespace Durin::RendererPrivate
 		if (!Entry || (Input && Entry->Input != Input)) return {};
 		return {Entry->Info, &GetDraw(*Entry).Command, &Entry->Bindings};
 	}
-	auto FCachedMeshDrawCommandStorage::FSelectedCommand::MatchesMaterial(const FMaterialRenderData& Material,
+	auto FCachedMeshDrawCommandStorage::FSelectedCommand::MatchesMaterial(const FMaterialRenderProxy* Proxy,
 		const FRHIResource* Uniform) const -> bool
 	{
-		return Bindings && *Bindings == GetMaterialBindings(Material, Uniform);
+		return Bindings && *Bindings == GetMaterialBindings(Proxy, Uniform);
 	}
 	auto FCachedMeshDrawCommandStorage::GetDraw(const FEntry& Entry) const -> const FStoredDraw&
 	{
@@ -458,30 +459,40 @@ namespace Durin::RendererPrivate
 			&& !Map.MaterialModifiesMeshPosition();
 	}
 
-	auto FMeshPassProcessor::HasPassShaders(const FMaterialRenderData& Material, const FMeshVertexFactoryImplementation& Factory,
+	auto FMeshPassProcessor::HasPassShaders(const FMaterial& Material, const FMeshVertexFactoryImplementation& Factory,
 		ERHIFeatureLevel FeatureLevel) const -> bool
 	{
-		const auto& Program = Material.ShaderMap;
-		if (!Program || !Material.IsReadyForRendering() || Program->GetCompilationOutput().Domain != EMaterialDomain::Surface
+		const auto& Program = Material.GetRenderingThreadShaderMap();
+		if (!Program || !Material.IsRenderingThreadShaderMapComplete() || Program->GetCompilationOutput().Domain != EMaterialDomain::Surface
 			|| Program->GetCompilationOutput().FeatureLevel != FeatureLevel) return false;
 		const auto Pass = GetVertexFactoryPass();
 		const auto* Vertex = Factory.GetShaderType(Pass);
-		const auto Fragment = GetFragmentShader(Material.StaticProperties.BlendMode);
+		const auto Fragment = GetFragmentShader(Material.GetRenderingThreadProperties().BlendMode);
 		return Vertex && Fragment.Type && Program->FindShaderIndex(*Fragment.Type, &Factory.GetType(), Fragment.PermutationId)
 			&& Program->FindShaderIndex(*Vertex, &Factory.GetType(), Factory.GetShaderPermutationId(Pass));
 	}
 
-	auto FMeshPassProcessor::SelectMaterial(const FMaterialRenderData& Requested, const FMaterialRenderData* Fallback,
-		const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel, bool bSupportsGBuffer) const -> const FMaterialRenderData*
+	auto FMeshPassProcessor::SelectMaterial(const FMaterial& Requested, const FMaterialRenderProxy*& InOutProxy,
+			const FMaterial* Fallback, const FMaterialRenderProxy* FallbackProxy,
+		const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel, bool bSupportsGBuffer) const -> const FMaterial*
 	{
-		if (!IsMeshRelevant(Requested.StaticProperties, {}, bSupportsGBuffer)) return nullptr;
-		if (Requested.ShaderMap && CanUseDefaultForShadow(GetPass(), Requested.StaticProperties, *Requested.ShaderMap)
-			&& Fallback && HasPassShaders(*Fallback, Factory, FeatureLevel)) return Fallback;
+		const auto& Properties = Requested.GetRenderingThreadProperties();
+		if (!IsMeshRelevant(Properties, {}, bSupportsGBuffer)) return nullptr;
+		const auto& Map = Requested.GetRenderingThreadShaderMap();
+		const bool CanSubstitute = Fallback && FallbackProxy && FallbackProxy != InOutProxy;
+		if (CanSubstitute && Map && CanUseDefaultForShadow(GetPass(), Properties, *Map)
+			&& HasPassShaders(*Fallback, Factory, FeatureLevel))
+		{
+			InOutProxy = FallbackProxy;
+			return Fallback;
+		}
 		if (HasPassShaders(Requested, Factory, FeatureLevel)) return &Requested;
 		// Substitution must never turn a masked or displaced caster into a solid silhouette.
-		if (GetPass() == EMeshPipelinePass::ShadowDepth && Requested.ShaderMap) return nullptr;
-		return Fallback && IsMeshRelevant(Fallback->StaticProperties, {}, bSupportsGBuffer)
-			&& HasPassShaders(*Fallback, Factory, FeatureLevel) ? Fallback : nullptr;
+		if (!CanSubstitute || (GetPass() == EMeshPipelinePass::ShadowDepth && Map)
+			|| !IsMeshRelevant(Fallback->GetRenderingThreadProperties(), {}, bSupportsGBuffer)
+			|| !HasPassShaders(*Fallback, Factory, FeatureLevel)) return nullptr;
+		InOutProxy = FallbackProxy;
+		return Fallback;
 	}
 
 	auto FMeshPassProcessor::ShouldDrawBatch(const FMaterialStaticProperties& Material, const FMeshVertexFactoryImplementation& Factory,
@@ -516,7 +527,7 @@ namespace Durin::RendererPrivate
 		const FVertexFactoryInputBinding& Input) const -> bool
 	{
 		const auto& Key = Draw.PipelineKey;
-		return Draw.Material.StaticProperties == Batch.Material
+		return Draw.Material && Draw.Material->GetRenderingThreadProperties() == Batch.Material
 			&& Key.FactoryKey == Batch.Factory.GetType().GetStableKey() && Key.LayoutKey == Batch.Factory.GetLayoutKey()
 			&& Input.GetFactoryKey() == Key.FactoryKey && Input.GetLayoutKey() == Key.LayoutKey
 			&& Key.Topology == Batch.Topology && Key.Rasterizer == Batch.PipelineState.Rasterizer
@@ -541,7 +552,7 @@ namespace Durin::RendererPrivate
 		if (!MatchesBatch(Batch, *Draw.Command, *Primitive.CollectedBinding)
 			|| Pipeline.GetPass() != GetPass()
 			|| !Pipeline.GetState().Matches(Description)
-			|| !Draw.Command->Material.ShaderMap || !Draw.Command->Material.ShaderMap->OwnsShaders(Pipeline.MaterialShaders)
+			|| !Draw.Command->Material->GetRenderingThreadShaderMap() || !Draw.Command->Material->GetRenderingThreadShaderMap()->OwnsShaders(Pipeline.MaterialShaders)
 			|| Pipeline.GetDrawKey().Selection.VertexFactoryPass != MeshPass || !Pipeline.MaterialShaders.MatchesShaderTypes(Selection.Types)
 			|| Pipeline.GetDrawKey().Selection.FactoryKey != Key.FactoryKey || Pipeline.GetDrawKey().Selection.LayoutKey != Key.LayoutKey
 			|| (bCached && (!Primitive.StaticMeshes || Input.HitProxy.Buffer)))
@@ -809,7 +820,7 @@ namespace Durin::RendererPrivate
 
 	struct FMeshPassProcessor::FPSOResources
 	{
-		std::shared_ptr<const FMaterialShaderMap> Program;
+		std::shared_ptr<const FMaterial> Selected;
 		FPSOPrecacheVertexFactoryData VertexFactoryData;
 		FRenderResourceGeneration Generation;
 		FMeshPassShaders Shaders;
@@ -841,7 +852,7 @@ namespace Durin::RendererPrivate
 		const auto* Type = Params.VertexFactoryData.VertexFactoryType;
 		const auto Factory = Type ? FindMeshVertexFactory(Type->GetStableKey()) : nullptr;
 		if (!Factory || &Factory->GetType() != Type || !IsEnabled(Params.PreparationConfig)
-			|| !ShouldDrawBatch(Params.Material, *Factory, Params.PrecachePSOParams.Participation, true)
+			|| !ShouldDrawBatch(Params.Material->GetRenderingThreadProperties(), *Factory, Params.PrecachePSOParams.Participation, true)
 			|| GetPSOPrecacheVariants(Params.PreparationConfig, Params.PrecachePSOParams).empty()) return {};
 		return Factory;
 	}
@@ -849,33 +860,25 @@ namespace Durin::RendererPrivate
 		const FRenderResourceGeneration& Generation) -> std::optional<FPSOCollectorResult>
 	{
 		CheckRenderingThread();
+		if (!Params.Material || Params.Material->Configuration.FeatureLevel != Params.FeatureLevel
+			|| Params.PreparationConfig.FeatureLevel != Params.FeatureLevel)
+			return FPSOCollectorResult{EPSOCollectorPreparation::Failed, "Mesh PSO preparation requires a matching resource."};
+		if (!Params.Material->IsPSORevisionInstalled()) return FPSOCollectorResult{EPSOCollectorPreparation::Pending};
 		const auto Factory = GetPSOPrecacheFactory(Params);
 		if (!Factory) return std::nullopt;
-		auto Program = Params.GetGameThreadShaderMap();
-		if (!Program || Program->GetCompilationOutput().FeatureLevel != Params.FeatureLevel
-			|| Params.PreparationConfig.FeatureLevel != Params.FeatureLevel)
-			return FPSOCollectorResult{EPSOCollectorPreparation::Failed, "Mesh PSO preparation requires a matching accepted program."};
 
-		auto EffectiveProperties = Params.Material;
-		if (CanUseDefaultForShadow(GetPass(), EffectiveProperties, *Program))
-		{
-			auto* Proxy = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Params.FeatureLevel);
-			const auto* Default = Proxy ? Proxy->GetMaterialNoFallback() : nullptr;
-			if (Default && HasPassShaders(*Default, *Factory, Params.FeatureLevel))
-			{
-				EffectiveProperties.BlendMode = Default->StaticProperties.BlendMode;
-				EffectiveProperties.ShadingModel = Default->StaticProperties.ShadingModel;
-				Program = Default->ShaderMap;
-			}
-		}
-		if (!PSOResources || PSOResources->Program != Program
+		const auto* DefaultProxy = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Params.FeatureLevel);
+		const auto* Default = DefaultProxy ? DefaultProxy->GetMaterialNoFallback(Params.FeatureLevel) : nullptr;
+		const FMaterialRenderProxy* Proxy = nullptr;
+		const auto* Selected = SelectMaterial(*Params.Material, Proxy, Default, DefaultProxy, *Factory, Params.FeatureLevel, true);
+		if (!Selected) return std::nullopt;
+		const auto& Program = Selected->GetRenderingThreadShaderMap();
+		if (!PSOResources || PSOResources->Selected.get() != Selected
+			|| !Program->OwnsShaders(PSOResources->Shaders.MaterialShaders)
 			|| PSOResources->VertexFactoryData != Params.VertexFactoryData || PSOResources->Generation != Generation)
 		{
-			const auto Fragment = GetFragmentShader(EffectiveProperties.BlendMode);
-			if (!Fragment.Type)
-				return FPSOCollectorResult{EPSOCollectorPreparation::Failed, "Unsupported mesh pass fragment shader."};
 			auto Resources = std::make_unique<FPSOResources>();
-			Resources->Program = Program;
+			Resources->Selected = Selected->shared_from_this();
 			Resources->VertexFactoryData = Params.VertexFactoryData;
 			Resources->Generation = Generation;
 			PSOResources = std::move(Resources);
@@ -887,7 +890,7 @@ namespace Durin::RendererPrivate
 			return FPSOCollectorResult{EPSOCollectorPreparation::Failed, "Mesh PSO collection requires RHI and the task scheduler."};
 
 		const auto& P = Params.PrecachePSOParams;
-		const FMeshPassProcessorBatch Batch{EffectiveProperties, *Factory, {}, P.Topology, P.Participation};
+		const FMeshPassProcessorBatch Batch{Selected->GetRenderingThreadProperties(), *Factory, {}, P.Topology, P.Participation};
 		const auto Completion = PrepareShaders(Batch, Program, Resources.Shaders);
 		if (!Completion) return FPSOCollectorResult{EPSOCollectorPreparation::Failed, Completion.error()};
 		const auto Elements = Params.VertexFactoryData.GetVertexElements();
@@ -897,26 +900,24 @@ namespace Durin::RendererPrivate
 		return FPSOCollectorResult{EPSOCollectorPreparation::Ready};
 	}
 	auto FMeshPassProcessor::CollectPSOInitializers(const FSceneRenderPreparationConfig& Config,
-		const FMaterialShaderMap& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
+		const FMaterial& Material, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
 		const FPSOPrecacheParams& Params, FPSOPrecacheDataArray& Out) -> void
 	{
 		CheckRenderingThread();
 		require(PSOResources && PSOResources->Declaration);
-		auto EffectiveProperties = Properties;
-		const auto& Selected = PSOResources->Program->GetCompilationOutput().StaticProperties;
-		EffectiveProperties.BlendMode = Selected.BlendMode;
-		EffectiveProperties.ShadingModel = Selected.ShadingModel;
+		const auto& Properties = PSOResources->Selected->GetRenderingThreadProperties();
+		const auto& Raster = GetPass() == EMeshPipelinePass::ShadowDepth ? Material.GetRenderingThreadProperties() : Properties;
 		const auto* Type = VertexFactoryData.VertexFactoryType;
 		const auto Factory = Type ? FindMeshVertexFactory(Type->GetStableKey()) : nullptr;
 		if (!Factory || &Factory->GetType() != Type || !IsEnabled(Config)
-			|| !ShouldDrawBatch(EffectiveProperties, *Factory, Params.Participation, true)) return;
+			|| !ShouldDrawBatch(Properties, *Factory, Params.Participation, true)) return;
 		for (const auto& Variant : GetPSOPrecacheVariants(Config, Params))
 		{
-			auto PipelineState = MakeMeshPipelineState(EffectiveProperties, Variant.Raster);
+			auto PipelineState = MakeMeshPipelineState(Raster, Variant.Raster);
 			PipelineState.bGBufferModelData = GetPass() == EMeshPipelinePass::GBuffer
 											  && (Variant.bGBufferModelData || Properties.ShadingModel == EMaterialShadingModel::ClearCoat);
 			if (GetPass() == EMeshPipelinePass::GBuffer && Properties.ShadingModel == EMaterialShadingModel::ClearCoat && !Variant.bGBufferModelData) continue;
-			const FMeshPassProcessorBatch Batch{EffectiveProperties, *Factory, PipelineState, Params.Topology, Params.Participation, true, Variant.Raster.bReversedZ};
+			const FMeshPassProcessorBatch Batch{Properties, *Factory, PipelineState, Params.Topology, Params.Participation, true, Variant.Raster.bReversedZ};
 			FGraphicsPipelineStateInitializer Initializer;
 			if (!BuildPSOInitializer(Batch, PSOResources->Shaders, PSOResources->Declaration, Initializer))
 			{ requiref(false, "Prepared mesh resources do not match the append inputs."); }

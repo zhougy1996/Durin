@@ -24,7 +24,6 @@ namespace Durin
 	namespace RendererPrivate { struct FMeshPassShaderBindings; class FMeshPassProcessor; }
 	struct FPreparedStaticMeshDraw;
 	struct FPreparedStaticMeshPrimitive;
-	struct FMaterialRenderData;
 	enum class ERasterMode : uint8;
 	enum class ERenderMode : uint8;
 	struct FRHIUniformBufferRange;

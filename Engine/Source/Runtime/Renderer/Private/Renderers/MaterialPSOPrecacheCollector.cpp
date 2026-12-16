@@ -1,7 +1,7 @@
 #include "Renderers/MaterialPSOPrecacheCollector.h"
+#include "Materials/MaterialInterface.h"
 
 #include "Materials/MaterialTypes.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "RenderingThread.h"
 
@@ -21,9 +21,12 @@ namespace Durin::RendererPrivate
         FPSOPrecacheDataArray& Initializers) -> FPSOCollectorResult
     {
         CheckRenderingThread();
-        if (!Params.PreparationConfig.Version || Params.PreparationConfig.FeatureLevel != Params.FeatureLevel
-            || !Params.GetGameThreadShaderMap() || Params.GetGameThreadShaderMap()->GetCompilationOutput().FeatureLevel != Params.FeatureLevel)
-            return {EPSOCollectorPreparation::Failed, "Material PSO collection requires a matching Renderer snapshot and accepted program."};
+        if (!Params.Material || !Params.PreparationConfig.Version || Params.PreparationConfig.FeatureLevel != Params.FeatureLevel
+            || Params.Material->Configuration.FeatureLevel != Params.FeatureLevel)
+            return {EPSOCollectorPreparation::Failed, "Material PSO collection requires a matching resource and renderer configuration."};
+        if (!Params.Material->IsPSORevisionInstalled()) return {EPSOCollectorPreparation::Pending};
+        if (!Params.Material->IsRenderingThreadShaderMapComplete())
+            return {EPSOCollectorPreparation::Failed, "Material PSO collection requires a complete render-thread shader map."};
         if (!Resources || Resources->Generation != Generation) {
             Resources = std::make_shared<FMaterialPSOCollectionResources>();
             Resources->Generation = Generation;
@@ -43,10 +46,9 @@ namespace Durin::RendererPrivate
             }
         }
 
-        const auto& Properties = Params.Material;
         for (const auto& Collector : Resources->Collectors) {
             const auto Start = Initializers.size();
-            Collector->CollectPSOInitializers(Params.PreparationConfig, *Params.GetGameThreadShaderMap(), Properties,
+            Collector->CollectPSOInitializers(Params.PreparationConfig, *Params.Material,
                 Params.VertexFactoryData, Params.PrecachePSOParams, Initializers);
             for (auto& Data : std::span(Initializers).subspan(Start)) {
                 Data.PSOCollectorIndex = Collector->PSOCollectorIndex;

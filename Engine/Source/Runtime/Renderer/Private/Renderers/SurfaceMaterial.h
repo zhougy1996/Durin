@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Materials/MaterialShaderMap.h"
 #include "RDG/RDGParameters.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "GPUSceneParameters.h"
@@ -183,13 +184,13 @@ namespace Durin
 				-> FSurfaceMaterialResources& = delete;
 
 			void UpdateDeferredMaterials(FRHICommandListImmediate& Commands);
-			static auto ResolveCollectionUniforms_RenderThread(const FScene* Scene, const FMaterialRenderData& Material,
+			static auto ResolveCollectionUniforms_RenderThread(const FScene* Scene, const FMaterialShaderMap& Map,
 				std::vector<FRHIUniformBufferRange>& Ranges) -> bool;
 			auto ReleaseResources_RenderThread() -> void;
 			auto GetFallbackSampler_RenderThread() -> FRHISampler*;
 
 		private:
-			auto Publish(FRHICommandListImmediate& Commands, const FMaterialRenderData& Material) -> bool;
+			auto Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> bool;
 			struct FState;
 			FDefaultTextureResources& DefaultTextures;
 			std::unique_ptr<FState> State;

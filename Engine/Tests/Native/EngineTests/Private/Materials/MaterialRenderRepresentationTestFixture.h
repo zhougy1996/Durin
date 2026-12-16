@@ -48,15 +48,15 @@ namespace
 		return Value;
 	}
 
-	auto ReadParameterFloat(const Durin::FMaterialRenderData& Data,
+	auto ReadParameterFloat(const Durin::FMaterialRenderRepresentation& Data,
 		const Durin::FMaterialFieldKey& Id, uint32 Component = 0) -> float
 	{
-		const auto& Fields = Data.Representation.GetLayout().Fields;
+		const auto& Fields = Data.GetLayout().Fields;
 		const auto It = std::ranges::find(
 			Fields, Id, &Durin::FMaterialRenderField::ParameterId);
 		EXPECT_NE(It, Fields.end());
 		return It == Fields.end() ? 0.0f : ReadFloat(
-			Data.Representation.GetUniformPayload(),
+			Data.GetUniformPayload(),
 			It->Offset + Component * sizeof(float));
 	}
 

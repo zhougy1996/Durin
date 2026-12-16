@@ -166,7 +166,7 @@ namespace Durin
 		for (const auto Handle : Owners)
 			if (auto* Material = Cast<DMaterialInterface>(ResolveObjectKey(Handle)); IsValid(Material))
 			{
-				if (Material->OwnsCookedShaderResource())
+				if (Material->OwnsShaderPermutation())
 				{
 					Material->CompilationState.AdvanceAuthoredRevision();
 					Material->ScheduleMaterialEdit(&Context);
@@ -339,13 +339,13 @@ namespace Durin
 				&& (Status.State == EMaterialCompileState::Failed);
 			Result.PendingOwnerCount += bPending;
 			Result.FailedOwnerCount += bFailed;
-			const auto Program = Owner->GetGameThreadShaderMap();
-			if (!Program) continue;
+			const auto* Resource = Owner->GetMaterialResource();
+			if (!Resource || !Resource->GetGameThreadShaderMap()) continue;
+			const auto& Program = Resource->GetGameThreadShaderMap();
 			++Result.AcceptedOwnerCount;
 			if (!std::ranges::contains(Programs, Program->ShaderMapId))
 				Programs.push_back(Program->ShaderMapId);
-			const FMaterialStaticProperties Properties =
-				Owner->GetMaterialResourceProperties();
+			const auto& Properties = Resource->GetEffectiveProperties();
 			if (!std::ranges::contains(StaticConfigurations, Properties))
 				StaticConfigurations.push_back(Properties);
 		}
@@ -408,7 +408,7 @@ namespace Durin
 		{
 			CacheInfo = {.bRetainedHit = true};
 			GraphCapture = Snapshot && Snapshot->InputIdentity == Resident->TranslationData->InputIdentity ? Snapshot : nullptr;
-			return SetGameThreadShaderMap(&Owner, std::move(Resident), Environment.Target, Selection->GetVariants(), {}, Selection->ShaderProperties, true, Context);
+			return SetGameThreadShaderMap(&Owner, std::move(Resident), Environment.Target, Selection->GetVariants(), {}, true, Context);
 		}
 #endif
 		std::vector<FMaterialProgramDiagnostic> CaptureErrors;
@@ -529,7 +529,7 @@ namespace Durin
 		return nullptr;
 	}
 
-	auto DMaterialInterface::OwnsCookedShaderResource() const -> bool
+	auto DMaterialInterface::OwnsShaderPermutation() const -> bool
 	{
 		const auto* Instance = Cast<DMaterialInstance>(this);
 		if (!Instance) return true;
@@ -544,15 +544,31 @@ namespace Durin
 		return CanonicalizeMaterialShaderProperties(Effective) != CanonicalizeMaterialShaderProperties(ParentProperties);
 	}
 
-	auto DMaterialInterface::ResolveShaderResourceOwner() const -> const DMaterialInterface*
+	auto DMaterialInterface::OverridesPipelineState() const -> bool
+	{
+		const auto* Instance = Cast<DMaterialInstance>(this);
+		if (!Instance || Instance->IsDynamicInstance()) return false;
+		const auto& Overrides = Instance->GetPropertyOverrides();
+		const auto* Parent = Instance->GetParent();
+		return Overrides.bOverrideDepthWritePolicy && IsValid(Parent)
+			&& Overrides.Values.DepthWritePolicy != Parent->GetStaticProperties().DepthWritePolicy;
+	}
+
+	auto DMaterialInterface::ResolveShaderResourceOwner(const DMaterialInterface** DrawingOwner) const -> const DMaterialInterface*
 	{
 		const DMaterialInterface* Owner = this;
-		for (uint32 Depth = 0; Depth < MaterialMaximumParentDepth; ++Depth)
+		const DMaterialInterface* PipelineOwner = nullptr;
+		for (uint32 Depth = 0; Depth < MaterialMaximumParentDepth && IsValid(Owner); ++Depth)
 		{
-			if (Owner->OwnsCookedShaderResource()) return Owner;
+			if (Owner->OwnsShaderPermutation())
+			{
+				if (DrawingOwner) *DrawingOwner = PipelineOwner ? PipelineOwner : Owner;
+				return Owner;
+			}
+			if (DrawingOwner && !PipelineOwner && Owner->OverridesPipelineState()) PipelineOwner = Owner;
 			Owner = Owner->GetParent();
-			if (!IsValid(Owner)) break;
 		}
+		if (DrawingOwner) *DrawingOwner = nullptr;
 		return nullptr;
 	}
 
@@ -565,31 +581,6 @@ namespace Durin
 	{
 		return GDefaultMaterialStaticProperties;
 	}
-
-	auto DMaterialInterface::GetMaterialResourceProperties() const -> FMaterialStaticProperties
-	{
-		const auto* Resource = GetMaterialResource();
-		return Resource ? Resource->GetEffectiveProperties(*this) : FMaterialStaticProperties{};
-	}
-
-	auto FMaterialResource::GetEffectiveProperties(const DMaterialInterface& DrawingMaterial) const
-		-> FMaterialStaticProperties
-	{
-		// The map may be inherited while the drawing instance supplies its own pipeline state.
-		const auto& Authored = DrawingMaterial.GetStaticProperties();
-		FMaterialStaticProperties Result = ShaderMap
-			? AcceptedProperties.value_or(Authored) : Authored;
-		if (!ShaderMap || CanonicalizeMaterialShaderProperties(Authored)
-			== CanonicalizeMaterialShaderProperties(Result))
-		{
-			Result.bIsSky = Authored.bIsSky;
-			Result.DepthWritePolicy = Authored.DepthWritePolicy;
-		}
-		Result.OpacityMaskThreshold = CanonicalizeMaterialShaderProperties(Result).OpacityMaskThreshold;
-		return Result;
-	}
-
-
 
 	auto DMaterialInterface::GetGameThreadShaderMap() const
 		-> std::shared_ptr<const FMaterialShaderMap>
@@ -668,12 +659,10 @@ namespace Durin
 		if (IsTemplateObject() || !bAcceptingMaterialProxyPublications) return {};
 		if (bMaterialProxyPublicationDirty)
 		{
+			// A configuration may have compiled before render command admission opened.
+			if (IsRenderingThreadRunning())
+				if (auto Resource = FindMaterialResource(GetRenderingConfiguration())) Resource->PublishShaderMap();
 			SubmitMaterialRenderProxyState();
-		}
-		if (MaterialRenderProxy && IsRenderingThreadRunning())
-		{
-			const auto* Resource = GetMaterialResource();
-			MaterialRenderProxy->SetCompiling_GameThread(Resource && Resource->HasPendingPreparation());
 		}
 		return MaterialRenderProxy;
 	}
@@ -759,8 +748,8 @@ namespace Durin
 	auto DMaterialInterface::GetMaterialResource() const -> const FMaterialResource*
 	{
 		CheckMaterialQueryThread();
-		const auto* Owner = ResolveShaderResourceOwner();
-		return Owner ? Owner->GetDefaultCompilationResource().get() : nullptr;
+		const auto Config = GetRenderingConfiguration();
+		return GetMaterialResource(Config.FeatureLevel, Config.Quality);
 	}
 	auto DMaterialInterface::GetMaterialRenderParameters() const -> FMaterialInstanceParameterSet
 	{
@@ -804,13 +793,12 @@ namespace Durin
 		// A pre-start edit is rebuilt on the next proxy request after render admission opens.
 		if (!IsRenderingThreadRunning()) return;
 
-		const auto* Resource = GetMaterialResource();
-		SubmitMaterialProxyUpdates(*MaterialRenderProxy, Resource, Flags, ChangedParameters, Updates);
+		SubmitMaterialProxyUpdates(*MaterialRenderProxy, FindMaterialResource(GetRenderingConfiguration()), Flags, ChangedParameters, Updates);
 		bMaterialProxyPublicationDirty = false;
 	}
 
 	auto DMaterialInterface::SubmitMaterialProxyUpdates(FMaterialRenderProxy& Proxy,
-		const FMaterialResource* Resource, EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters,
+		const std::shared_ptr<FMaterialResource>& Resource, EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters,
 		FMaterialUpdateContext* Updates) const -> void
 	{
 		if (Updates)
@@ -819,14 +807,11 @@ namespace Durin
 			return;
 		}
 		const bool ProgramChanged = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain);
-		if (ProgramChanged || (ChangedParameters.empty() && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters)))
-			Proxy.SetShaderMap_GameThread(Resource ? Resource->ShaderMap : nullptr);
-		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::PipelineState))
-			Proxy.SetProperties_GameThread(Resource ? std::optional(Resource->GetEffectiveProperties(*this)) : std::nullopt);
+		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::PipelineState) || (ChangedParameters.empty() && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters)))
+			Proxy.SetMaterial_GameThread(Resource);
 		if (ProgramChanged || EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters))
 			Proxy.UpdateUniformExpressions_GameThread(*this, Resource ? Resource->ShaderMap.get() : nullptr,
 				ProgramChanged ? std::span<const FMaterialParameterInfo>{} : ChangedParameters);
-		if (ProgramChanged) Proxy.SetCompiling_GameThread(Resource && Resource->HasPendingPreparation());
 	}
 
 	auto DMaterialInterface::NotifyParameterChanges() -> void

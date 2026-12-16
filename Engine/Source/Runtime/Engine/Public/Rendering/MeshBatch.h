@@ -77,7 +77,7 @@ namespace Durin
 		FGeometryBufferView Vertices;
 		FGeometryBufferView Indices;
 		std::vector<FGeometryBufferView> InstanceStreams;
-		FMaterialRenderData Material;
+		FMaterialRenderProxyRef MaterialRenderProxy;
 		FBox LocalBounds;
 		uint32 MaterialSlotIndex = 0;
 	};
@@ -89,7 +89,7 @@ namespace Durin
 		const FGeometryBufferView& Vertices;
 		const FGeometryBufferView& Indices;
 		std::span<const FGeometryBufferView> InstanceStreams;
-		const FMaterialRenderData& Material;
+		const FMaterialRenderProxy* MaterialRenderProxy;
 		const FBox& LocalBounds;
 		uint32 MaterialSlotIndex;
 	};
@@ -116,7 +116,7 @@ namespace Durin
 		bool CastShadow = true;
 		std::vector<FMeshBatchElement> Elements;
 		// Exactly one material per published element. Dynamic batches use Elements.
-		std::vector<FMaterialRenderData> PublishedMaterials;
+		std::vector<FMaterialRenderProxyRef> PublishedMaterials;
 		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns;
 		// Retained static batches share one geometry segment and one captured material across views.
 		std::shared_ptr<const FStaticMeshBatchInputs> StaticInputs;
@@ -132,22 +132,17 @@ namespace Durin
 			if (!GeometryRecord) return Elements.size();
 			return SegmentIndex == INDEX_NONE_U32 ? GeometryRecord->GetElements().size() : 1;
 		}
-		auto GetPublishedMaterials() const -> std::span<const FMaterialRenderData>
-		{
-			return StaticInputs ? std::span<const FMaterialRenderData>(&StaticInputs->Material, 1)
-				: std::span<const FMaterialRenderData>(PublishedMaterials);
-		}
 		auto GetElement(size_t Index) const -> FMeshBatchElementView
 		{
 			if (GeometryRecord)
 			{
 				const auto& Element = GeometryRecord->GetElements()[SegmentIndex == INDEX_NONE_U32 ? Index : SegmentIndex];
 				return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-					Element.InstanceStreams, GetPublishedMaterials()[Index], Element.LocalBounds, Element.MaterialSlotIndex};
+					Element.InstanceStreams, StaticInputs ? StaticInputs->MaterialRenderProxy.GetReference() : PublishedMaterials[Index].GetReference(), Element.LocalBounds, Element.MaterialSlotIndex};
 			}
 			const auto& Element = Elements[Index];
 			return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-				Element.InstanceStreams, Element.Material, Element.LocalBounds, Element.MaterialSlotIndex};
+				Element.InstanceStreams, Element.MaterialRenderProxy.GetReference(), Element.LocalBounds, Element.MaterialSlotIndex};
 		}
 	};
 
@@ -200,7 +195,7 @@ namespace Durin
 					|| Batch.SegmentIndex == INDEX_NONE_U32 || Batch.StaticInputs->SegmentIndex != Batch.SegmentIndex
 					|| Batch.StaticInputs->Geometry != Batch.GeometryRecord))
 				|| (Batch.GeometryRecord && (!Batch.Elements.empty()
-				|| Batch.GetPublishedMaterials().size() != Batch.GetNumElements()
+				|| (!Batch.StaticInputs && Batch.PublishedMaterials.size() != Batch.GetNumElements())
 				|| Batch.Binding != Batch.GeometryRecord->GetBinding()))
 				|| (!Batch.GeometryRecord && !Batch.PublishedMaterials.empty()))
 				return EGeometrySubmissionOutcome::InvalidSubmission;

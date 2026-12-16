@@ -192,7 +192,8 @@ namespace Durin
 				[StaticMeshProxy, &BoundTexture](FRHICommandListImmediate&) {
 					const auto& SlotProxy = StaticMeshProxy->GetMaterialRenderProxy(0);
 					ASSERT_TRUE(SlotProxy);
-					const auto Binding = GetMaterialBinding(SlotProxy->QueryMaterial_RenderThread());
+					ASSERT_TRUE(SlotProxy->EvaluateUniformExpressions_RenderThread());
+			const auto Binding = GetMaterialBinding(SlotProxy->GetUniformExpressionCache().Representation);
 					BoundTexture = Binding.Textures[0];
 				});
 			FlushRenderingCommands();
@@ -309,7 +310,8 @@ namespace Durin
 				[StaticMeshProxy, &Result](FRHICommandListImmediate&) {
 					const auto& SlotProxy = StaticMeshProxy->GetMaterialRenderProxy(0);
 					ASSERT_TRUE(SlotProxy);
-					const auto Binding = GetMaterialBinding(SlotProxy->QueryMaterial_RenderThread());
+					ASSERT_TRUE(SlotProxy->EvaluateUniformExpressions_RenderThread());
+			const auto Binding = GetMaterialBinding(SlotProxy->GetUniformExpressionCache().Representation);
 					Result = Binding.Textures[0];
 				});
 			FlushRenderingCommands();

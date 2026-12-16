@@ -1,4 +1,5 @@
 #include "MeshDrawCommandTestSupport.h"
+#include "Materials/MaterialInterface.h"
 #include "Tasks/TaskScheduler.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Renderers/MeshPassProcessor.h"
@@ -235,7 +236,10 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
                 EXPECT_TRUE(Result.Error.empty());
                 if (GBuffer) {
                     FMaterialPSOPrecacheParams Params;
-                    Params.Material = Material;
+                    auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+                    Resource->SetRenderingThreadShaderMap(nullptr, Material, false, Resource->GetPSORevision());
+                    Params.Material = Resource;
+                    Params.PreparationConfig.FeatureLevel = Params.FeatureLevel;
                     Params.VertexFactoryData.VertexFactoryType = &Factory->GetType();
                     Params.PrecachePSOParams.Participation = Batch.Participation;
                     const auto Precache = Processor.PreparePSOResources(Params, {});
@@ -262,7 +266,7 @@ TEST(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPa
         auto Pipeline = FMeshPassShaderBindings(EMeshPipelinePass::GBuffer);
         FResolvedStaticMeshView::FMaterialUniform Material;
         FMeshDrawCommandBuildInput Input{Primitive, Draw, Pipeline, Material};
-        const FMeshPassProcessorBatch Batch{Description->Material.StaticProperties, *Factory,
+        const FMeshPassProcessorBatch Batch{FMaterialStaticProperties{}, *Factory,
             {Description->PipelineKey.Rasterizer, Description->PipelineKey.Depth, Description->PipelineKey.ColorBlend}, Description->PipelineKey.Topology, {}};
         auto ProcessorInstance = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward); auto& Processor = *ProcessorInstance;
         FCachedMeshDrawCommandStorage Persistent;
@@ -983,7 +987,7 @@ TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPr
         const FMeshDrawDescriptionCache::FKey PreparationKey{1};
         auto Description = std::make_shared<FMeshDrawDescription>();
         DrawLists.MeshPreparation.Store(PreparationKey, Description);
-        ASSERT_EQ(DrawLists.MeshPreparation.Find(PreparationKey, Description->Material), Description);
+        ASSERT_EQ(DrawLists.MeshPreparation.Find(PreparationKey, Description->Material.get(), Description->MaterialRenderProxy.GetReference()), Description);
         Durin::Testing::FMaterialTestState Publication;
         Publication.StaticProperties = FMaterialStaticProperties{};
         const auto Revision = Scene->GetHitProxyRevision_RenderThread();
@@ -991,7 +995,7 @@ TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPr
         EXPECT_GT(Scene->GetHitProxyRevision_RenderThread(), Revision);
         EXPECT_FALSE(DrawLists.GetCommand(FirstInfo)); EXPECT_TRUE(DrawLists.GetCommand(OtherInfo));
         EXPECT_EQ(DrawLists.Num(), 1u);
-        EXPECT_FALSE(DrawLists.MeshPreparation.Find(PreparationKey, Description->Material));
+        EXPECT_FALSE(DrawLists.MeshPreparation.Find(PreparationKey, Description->Material.get(), Description->MaterialRenderProxy.GetReference()));
         Scene->UpdateStaticMeshes();
         Key = DrawSource.Key(*Primitives[0]);
         const auto RebuiltInfo = DrawLists.Publish(Key, DrawSource.MakeCommand(), *Primitives[0]);
@@ -1038,12 +1042,12 @@ TEST(FRendererSceneContractTests, PreparationCacheFollowsSceneAndGenerationLifet
         auto Description = std::make_shared<FMeshDrawDescription>();
         Lifetime = Description;
         A.Store(Key, Description);
-        EXPECT_FALSE(B.Find(Key, Description->Material));
+        EXPECT_FALSE(B.Find(Key, Description->Material.get(), Description->MaterialRenderProxy.GetReference()));
         B.Store(Key, Description);
         FRenderResourceGeneration Changed;
         ++Changed.Manual;
         EXPECT_EQ(SceneB->GetCachedMeshDrawCommands(Commands, Changed).MeshPreparation.Num(), 0u);
-        EXPECT_EQ(A.Find(Key, Description->Material), Description);
+        EXPECT_EQ(A.Find(Key, Description->Material.get(), Description->MaterialRenderProxy.GetReference()), Description);
     });
     FlushRenderingCommands();
     ASSERT_FALSE(Lifetime.expired());

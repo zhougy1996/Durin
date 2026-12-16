@@ -12,6 +12,7 @@ namespace Durin
 	class DMaterialInstance;
 	class FComponentReregisterContext;
 	class FObjectCacheContext;
+	struct FMaterial;
 	struct FMaterialResource;
 
 	// Game thread only. Register edited interfaces explicitly and finish before GC.
@@ -46,20 +47,21 @@ namespace Durin
 	private:
 		friend class DMaterialInterface;
 		auto Update(FObjectCacheContext& Objects, DMaterialInterface* Notify, bool ParentChanged) -> void;
-		auto AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const FMaterialResource* Resource) -> void;
+		auto AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource) -> void;
 		auto Submit() -> void;
+		auto AddResource(const std::shared_ptr<FMaterial>& Resource) -> void;
 		struct FPublication
 		{
-			FMaterialRenderProxyRef Proxy;
 			std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-			std::optional<FMaterialStaticProperties> Properties;
-			FMaterialInstanceParameterSet Parameters;
+			FMaterialStaticProperties Properties;
 			bool Compiling;
+			uint64 Revision;
 		};
 		uint32 Options;
 		bool Active;
 		std::unordered_set<DMaterialInterface*> UpdatedMaterials;
-		std::vector<FPublication> Publications;
+		std::unordered_map<std::shared_ptr<FMaterial>, FPublication> Resources;
+		std::vector<std::tuple<FMaterialRenderProxyRef, std::shared_ptr<const FMaterial>, FMaterialInstanceParameterSet>> Proxies;
 		std::vector<FWeakObjectPtr> RenderStates;
 		std::vector<std::unique_ptr<FComponentReregisterContext>> Registrations;
 	};

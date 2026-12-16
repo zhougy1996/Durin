@@ -8,17 +8,6 @@ namespace Durin
 			static_cast<size_t>(EMaterialFallbackReason::Count)>
 			GMaterialFallbackCounts{};
 	}
-	auto GetErrorMaterialRenderData() -> const FMaterialRenderData&
-	{
-		static const FMaterialRenderData ErrorMaterial;
-		return ErrorMaterial;
-	}
-
-	auto FMaterialRenderData::IsError() const -> bool
-	{
-		return !bPending && Representation.GetRecordId() == GetErrorMaterialRenderData().Representation.GetRecordId();
-	}
-
 	auto RecordMaterialFallbackReason(EMaterialFallbackReason Reason) -> void
 	{
 		const size_t Index = static_cast<size_t>(Reason);

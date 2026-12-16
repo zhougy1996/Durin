@@ -26,7 +26,7 @@ namespace Durin
 		const auto* ShaderOwner = Asset.ResolveShaderResourceOwner();
 		const auto CompileStatus = ShaderOwner ? ShaderOwner->GetMaterialCompileStatus() : FMaterialCompileStatus{};
 		if (!CompileStatus.IsCurrent()
-			|| Asset.GetGameThreadShaderMap() == nullptr)
+			|| !Resource || !Resource->GetGameThreadShaderMap())
 		{
 			if (CompileStatus.State == EMaterialCompileState::Running || CompileStatus.HasScheduledEdits())
 				return std::nullopt;
@@ -35,7 +35,7 @@ namespace Durin
 				? Diagnostics.front().Message
 				: "The material has no current compiled program.");
 		}
-		FThumbnailMaterialSnapshot Snapshot{Asset.GetGameThreadShaderMap(), Asset.GetRenderChangeCount(), Asset.GetMaterialResourceProperties()};
+		FThumbnailMaterialSnapshot Snapshot{Resource->GetGameThreadShaderMap(), Asset.GetRenderChangeCount(), Resource->GetEffectiveProperties()};
 		for (const auto& Definition : Asset.GetParameterDefinitions())
 		{
 			if (Definition.Type != EMaterialParameterType::Texture) continue;

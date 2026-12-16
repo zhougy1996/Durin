@@ -1368,13 +1368,13 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 			if (Id == WeightId) { ASSERT_TRUE(Edit.Update(Value.GetScalar())); }
 			else { ASSERT_TRUE(Edit.Update(Value.GetVector4())); }
 			ASSERT_TRUE(Edit.Commit());
-			const auto Updated=Testing::CaptureMaterialRenderData(*Material); EXPECT_FALSE(Updated.IsError());
-			ASSERT_TRUE(Updated.ShaderMap); EXPECT_EQ(Updated.ShaderMap,Program);
-			const auto Field=std::ranges::find(Updated.Representation.GetLayout().Fields,Material->FindParameterDefinition(Id)->Name.ToString(),&FMaterialRenderField::ParameterId);
-			EXPECT_EQ(Field!=Updated.Representation.GetLayout().Fields.end(),Id==ColorId || Index<2);
-			if (Field!=Updated.Representation.GetLayout().Fields.end())
+			const auto Updated=Testing::CaptureMaterialRepresentation(*Material);
+			EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Material),Program);
+			const auto Field=std::ranges::find(Updated.GetLayout().Fields,Material->FindParameterDefinition(Id)->Name.ToString(),&FMaterialRenderField::ParameterId);
+			EXPECT_EQ(Field!=Updated.GetLayout().Fields.end(),Id==ColorId || Index<2);
+			if (Field!=Updated.GetLayout().Fields.end())
 			{
-				float Actual=0; std::memcpy(&Actual,Updated.Representation.GetUniformPayload().data()+Field->Offset,sizeof(float));
+				float Actual=0; std::memcpy(&Actual,Updated.GetUniformPayload().data()+Field->Offset,sizeof(float));
 				EXPECT_FLOAT_EQ(Actual,Id==WeightId ? Value.GetScalar() : float(Value.GetVector4().x));
 			}
 			ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(Material->FindParameterDefinition(Id)->Value,Original);
@@ -1387,19 +1387,19 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		{
 			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material)); ASSERT_TRUE(Instance);
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Instance);
-			const auto BeforeInstance=Testing::CaptureMaterialRenderData(*Instance); ASSERT_TRUE(BeforeInstance.ShaderMap); EXPECT_FALSE(BeforeInstance.IsError());
+			const auto BeforeInstance=Testing::CaptureMaterialShaderMap(*Instance); ASSERT_TRUE(BeforeInstance);
 			const auto InstanceRequests=GetMaterialCompilationStatistics().AcceptedRequests;
 			if (Index<2) ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = "LayerWeight"},FMaterialParameterValue::MakeScalar(.875f)));
 			else EXPECT_FALSE(Instance->SetParameterValueByInfo({.Name = "LayerWeight"},FMaterialParameterValue::MakeScalar(.875f)));
 			ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = "Emission"},FMaterialParameterValue::MakeVector4({.8,.2,.1,1})));
-			const auto Updated=Testing::CaptureMaterialRenderData(*Instance); EXPECT_FALSE(Updated.IsError()); ASSERT_TRUE(Updated.ShaderMap);
-			EXPECT_EQ(Updated.ShaderMap,BeforeInstance.ShaderMap);
-			for (const auto& Field:Updated.Representation.GetLayout().Fields)
-				if (Field.ParameterId == std::string("LayerWeight") || Field.ParameterId == std::string("Emission")) { float Value; std::memcpy(&Value,Updated.Representation.GetUniformPayload().data()+Field.Offset,sizeof(Value)); EXPECT_FLOAT_EQ(Value,Field.ParameterId == std::string("LayerWeight") ? .875f : .8f); }
+			const auto Updated=Testing::CaptureMaterialRepresentation(*Instance);
+			EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Instance),BeforeInstance);
+			for (const auto& Field:Updated.GetLayout().Fields)
+				if (Field.ParameterId == std::string("LayerWeight") || Field.ParameterId == std::string("Emission")) { float Value; std::memcpy(&Value,Updated.GetUniformPayload().data()+Field.Offset,sizeof(Value)); EXPECT_FLOAT_EQ(Value,Field.ParameterId == std::string("LayerWeight") ? .875f : .8f); }
 			if (Index<2) ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = "LayerWeight"}));
 			ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = "Emission"}));
-			const auto Cleared=Testing::CaptureMaterialRenderData(*Instance);
-			EXPECT_EQ(Cleared.Representation.GetContentHash(),Testing::CaptureMaterialRenderData(*Material).Representation.GetContentHash());
+			const auto Cleared=Testing::CaptureMaterialRepresentation(*Instance);
+			EXPECT_EQ(Cleared.GetContentHash(),Testing::CaptureMaterialRepresentation(*Material).GetContentHash());
 			EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests,InstanceRequests);
 			MarkAsGarbage(Instance.Get());
 		}

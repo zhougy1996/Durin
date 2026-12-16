@@ -5,6 +5,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Rendering/StaticMeshBatchPublication.h"
 #include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
@@ -41,6 +42,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	const bool bMasked = Variant == ECookedInstanceVariant::Masked;
 	const bool bDepthWriteOverride = Variant == ECookedInstanceVariant::NoDepthWrite;
 	const bool bMiddleOwnsProgram = bStaticOverride || bMasked || bSingleSided;
+	const bool bMiddleOwnsResource = bMiddleOwnsProgram || bDepthWriteOverride;
 	const bool bLeafOwnsProgram = bDepthWriteOverride || bSingleSided;
 	const auto* Directory = std::getenv("DURIN_MATERIAL_GAME_CORPUS_DIR");
 	ASSERT_NE(Directory, nullptr) << "Export the MaterialCookTests corpus first.";
@@ -104,16 +106,20 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	{
 		ASSERT_TRUE(DMaterial::InitDefaultMaterials());
 		EnqueueRenderCommand("CheckCookedDefaultMaterial", [](FRHICommandListImmediate&) {
-			const auto& Default = FMaterialRenderProxy::ResolveMaterial({});
-			ASSERT_TRUE(Default.ShaderMap);
-			EXPECT_TRUE(Default.ShaderMap->IsCompleteDefaultSurface());
-			EXPECT_FALSE(Default.ShaderMap->HasAuthoredTranslation());
+			FStaticMeshBatchCaptureContext Capture;
+			const auto* Proxy = Capture.ResolveMaterial(nullptr);
+			ASSERT_TRUE(Proxy);
+			const auto& Default = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel())->GetRenderingThreadShaderMap();
+			ASSERT_TRUE(Default);
+			EXPECT_TRUE(Default->IsCompleteDefaultSurface());
+			EXPECT_FALSE(Default->HasAuthoredTranslation());
 		});
 		FlushRenderingCommands();
 	}
 	const std::shared_ptr<void> DefaultScope(nullptr, [](void*) { DMaterial::ShutdownDefaultMaterials(); });
 	FSceneTestOwner Scene;
-	std::array<FMaterialRenderData, 4> Materials;
+	std::array<std::shared_ptr<const FMaterialShaderMap>, 4> Maps;
+	std::array<FMaterialRenderProxyRef, 4> Proxies;
 	constexpr size_t Parent = 0, Middle = 1, TextureOverride = 2, LowQuality = 3;
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/TextureInstance", Path));
@@ -138,13 +144,13 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	}
 
 	const auto CheckResourceOwnership = [&] {
-		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Static) > 0, bMiddleOwnsProgram);
+		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Static) > 0, bMiddleOwnsResource);
 		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Leaf) > 0, bLeafOwnsProgram);
 	};
 	CheckResourceOwnership();
 	ASSERT_EQ(Leaf->GetMaterialResource() != Static->GetMaterialResource(), bLeafOwnsProgram);
 	if (bSingleSided) ASSERT_NE(Leaf->GetMaterialResource(), Base->GetMaterialResource());
-	ASSERT_EQ(Static->GetMaterialResource() != Base->GetMaterialResource(), bMiddleOwnsProgram);
+	ASSERT_EQ(Static->GetMaterialResource() != Base->GetMaterialResource(), bMiddleOwnsResource);
 	// Low quality has no prepared resource yet. Its proxy must survive the owner's later publication.
 	constexpr auto Level = ERHIFeatureLevel::ES3_1;
 	constexpr auto Low = EMaterialQualityLevel::Low;
@@ -158,17 +164,22 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		LowProxy = Inheritor->GetRenderProxy(Level, Low);
 		ASSERT_TRUE(LowProxy);
 		ASSERT_FALSE(Inheritor->GetMaterialResource(Level, Low));
-		ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inheritor), 0u);
+		const auto BeforeLow = FMaterialProxyTestAccess::LocalResourceCount(*Inheritor);
+		EXPECT_EQ(BeforeLow > 0, bDepthWriteOverride);
 		Inheritor->CacheResourceShadersForRendering(Level, Low, EMaterialShaderPrecompileMode::Synchronous);
 		const auto SharedLowMap = ShaderOwner->GetGameThreadShaderMap(Level, Low);
 		ASSERT_TRUE(SharedLowMap);
-		ASSERT_EQ(Inheritor->GetMaterialResource(Level, Low), ShaderOwner->GetMaterialResource(Level, Low));
+		const auto* LowResource = Inheritor->GetMaterialResource(Level, Low);
+		ASSERT_TRUE(LowResource);
+		EXPECT_EQ(LowResource != ShaderOwner->GetMaterialResource(Level, Low), bDepthWriteOverride);
+		EXPECT_EQ(LowResource->GetGameThreadShaderMap(), SharedLowMap);
 		ASSERT_EQ(LowProxy, Inheritor->GetRenderProxy(Level, Low));
 		ASSERT_NE(LowProxy, ShaderOwner->GetRenderProxy(Level, Low));
-		ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inheritor), 0u);
+		ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inheritor), BeforeLow + size_t(bDepthWriteOverride));
 		EnqueueRenderCommand("CaptureInheritedLowMap", [&](FRHICommandListImmediate&) {
-			Materials[LowQuality] = LowProxy->GetMaterialWithFallback();
-			PublishedLowMap = Materials[LowQuality].ShaderMap;
+			Proxies[LowQuality] = LowProxy;
+			ASSERT_TRUE(LowProxy->EvaluateUniformExpressions_RenderThread());
+				PublishedLowMap = LowProxy->GetMaterialNoFallback(Level)->GetRenderingThreadShaderMap();
 		});
 		FlushRenderingCommands();
 		ASSERT_EQ(PublishedLowMap, SharedLowMap);
@@ -207,31 +218,36 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Material), BeforeProxy);
 		if (auto* ParentMaterial = Material->GetParent()) EXPECT_NE(Proxy, ParentMaterial->GetRenderProxy(Level));
 		EnqueueRenderCommand("CaptureConfiguredProxy", [&](FRHICommandListImmediate&) {
-			Materials[Index] = Proxy->GetMaterialWithFallback();
-			const auto Collections = Materials[Index].GetActiveCollections();
+			Proxies[Index] = Proxy;
+			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+				const auto* Installed = Proxy->GetMaterialNoFallback(Level);
+				ASSERT_TRUE(Installed);
+				Maps[Index] = Installed->GetRenderingThreadShaderMap();
+				EXPECT_EQ(Installed->IsTwoSided(), Index != Middle || !bSingleSided);
+				EXPECT_EQ(Installed->GetShadingModel(), Map->GetCompilationOutput().StaticProperties.ShadingModel);
+				if (bDepthWriteOverride)
+					EXPECT_EQ(Installed->GetDepthWritePolicy(), Index == Parent ? EMaterialDepthWritePolicy::Automatic : EMaterialDepthWritePolicy::Disabled);
+			const auto& Collections = Maps[Index]->GetUniformExpressionSet().CollectionLayouts;
 			ASSERT_EQ(Collections.size(), 1u);
 			const auto Default = DMaterialParameterCollection::FindDefaultResource(Collections.front());
 			EXPECT_TRUE(Default.Buffer);
 			EXPECT_TRUE(Default.ResourceOwner);
 		});
 		FlushRenderingCommands();
-		ASSERT_FALSE(Materials[Index].IsError());
-		ASSERT_EQ(Materials[Index].ShaderMap, Map);
-		EXPECT_EQ(Materials[Index].StaticProperties.bTwoSided, Index != Middle || !bSingleSided);
+		ASSERT_EQ(Maps[Index], Map);
 		auto ExpectedBlend = EMaterialBlendMode::Opaque;
 		if (Index != Parent && bMasked) ExpectedBlend = EMaterialBlendMode::Masked;
 		if (Index == TextureOverride && bDepthWriteOverride) ExpectedBlend = EMaterialBlendMode::Translucent;
-		EXPECT_EQ(Material->GetMaterialResourceProperties(ERHIFeatureLevel::ES3_1).BlendMode, ExpectedBlend);
-		if (bDepthWriteOverride)
-		{
-			EXPECT_EQ(Materials[Index].StaticProperties.DepthWritePolicy,
-				Index == Parent ? EMaterialDepthWritePolicy::Automatic : EMaterialDepthWritePolicy::Disabled);
-		}
+		const FMaterial* Resource = Material->GetMaterialResource(Level);
+		ASSERT_TRUE(Resource);
+		EXPECT_EQ(Resource->GetBlendMode(), ExpectedBlend);
+		EXPECT_EQ(Resource->IsTwoSided(), Index != Middle || !bSingleSided);
+			EXPECT_EQ(Resource->IsSky(), Material->GetStaticProperties().bIsSky);
 		++Index;
 	}
-	ASSERT_EQ(Materials[Parent].ShaderMap != Materials[Middle].ShaderMap, bMiddleOwnsProgram);
-	ASSERT_EQ(Materials[Parent].ShaderMap->ShaderMapId != Materials[Middle].ShaderMap->ShaderMapId, bMiddleOwnsProgram);
-	ASSERT_EQ(Materials[Middle].ShaderMap != Materials[TextureOverride].ShaderMap, bLeafOwnsProgram);
+	ASSERT_EQ(Maps[Parent] != Maps[Middle], bMiddleOwnsProgram);
+	ASSERT_EQ(Maps[Parent]->ShaderMapId != Maps[Middle]->ShaderMapId, bMiddleOwnsProgram);
+	ASSERT_EQ(Maps[Middle] != Maps[TextureOverride], bLeafOwnsProgram);
 	if (bStaticOverride)
 	{
 		EnqueueRenderCommand("CompareCookedMeshStages", [&](FRHICommandListImmediate&) {
@@ -242,11 +258,11 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			std::array<FMeshPassShaders, 2> Shaders;
 			for (const size_t Slot : {Parent, Middle})
 			{
-				const auto& Material = Materials[Slot];
-				const auto& Identity = Material.StaticProperties;
+				const auto* Material = Proxies[Slot]->GetMaterialNoFallback(Level);
+				const auto& Identity = Material->GetRenderingThreadProperties();
 				FMeshPassProcessorBatch Batch{Identity, *Factory, MakeMeshPipelineState(Identity, {}),
 					EGeometryTopology::TriangleList, {}};
-				const auto Prepared = Processor->PrepareShaders(Batch, Material.ShaderMap, Shaders[Slot]);
+				const auto Prepared = Processor->PrepareShaders(Batch, Maps[Slot], Shaders[Slot]);
 				ASSERT_TRUE(Prepared) << Prepared.error();
 			}
 			auto* ParentVS = Shaders[Parent].MaterialShaders.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
@@ -263,14 +279,14 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	}
 	if (bSingleSided)
 	{
-		EXPECT_EQ(Materials[TextureOverride].ShaderMap->ShaderMapId, Materials[Parent].ShaderMap->ShaderMapId);
-		EXPECT_EQ(Materials[TextureOverride].ShaderMap, Materials[Parent].ShaderMap);
+		EXPECT_EQ(Maps[TextureOverride]->ShaderMapId, Maps[Parent]->ShaderMapId);
+		EXPECT_EQ(Maps[TextureOverride], Maps[Parent]);
 	}
 	const auto DrawPair = [&](FScene& TargetScene, size_t Left, size_t Right, ETestTriangleLayout Layout, FByteBuffer& Pixels, ERenderMode Mode = ERenderMode::Unlit) {
 		EnqueueRenderCommand("CookedMaterialPair", [&](FRHICommandListImmediate& Commands) {
 			auto Primitive = std::make_unique<FProceduralProxy>();
 			Primitive->Geometry = FProceduralGeometry::Create(Commands, 1, false, Layout);
-			Primitive->Materials = {Materials[Left], Materials[Right]};
+			Primitive->Materials = {Proxies[Left], Proxies[Right]};
 			ASSERT_TRUE(Primitive->PublishGeometry());
 			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(TargetScene, FPrimitiveComponentId(1), std::move(Primitive), FMatrix(1.0)));
 		});
@@ -289,7 +305,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	};
 	if (Variant == ECookedInstanceVariant::Inherited)
 	{
-		ASSERT_NE(Materials[TextureOverride].ShaderMap, PublishedLowMap);
+		ASSERT_NE(Maps[TextureOverride], PublishedLowMap);
 		FSceneTestOwner PreviewScene;
 		PreviewScene->SetMaterialQualityOverride(Low);
 		EXPECT_EQ(Scene->GetMaterialQuality(), EMaterialQualityLevel::High);

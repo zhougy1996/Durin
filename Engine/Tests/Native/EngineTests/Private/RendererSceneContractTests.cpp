@@ -1,4 +1,5 @@
 #include "Backend/RHICreation.h"
+#include "Materials/MaterialInterface.h"
 #include "RHIResources.h"
 #include "Tasks/TaskScheduler.h"
 #include "../../RDGTestAccess.h"
@@ -720,14 +721,12 @@ TEST(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRead
 
 TEST(FRendererSceneContractTests, ErrorMaterialUsesCompiledBindingWithoutRoleResources)
 {
-	const auto& Error = Durin::GetErrorMaterialRenderData();
-	ASSERT_TRUE(Error.IsReadyForRendering());
-	EXPECT_TRUE(Error.IsError());
-	EXPECT_EQ(Error.Representation.GetLayout().Identity, Durin::MakeErrorMaterialRenderLayout().Identity);
-	EXPECT_EQ(Error.Representation.GetLayout().Identity.Version, Durin::CompiledMaterialRenderLayoutVersion);
-	EXPECT_TRUE(Error.Representation.GetResources().empty());
-	EXPECT_TRUE(Error.Representation.GetSamplers().empty());
-	EXPECT_EQ(Error.Representation.GetUniformPayload().size(), Durin::MaterialUniformHeaderBytes);
+	const Durin::FMaterialRenderRepresentation Error;
+	EXPECT_EQ(Error.GetLayout().Identity, Durin::MakeErrorMaterialRenderLayout().Identity);
+	EXPECT_EQ(Error.GetLayout().Identity.Version, Durin::CompiledMaterialRenderLayoutVersion);
+	EXPECT_TRUE(Error.GetResources().empty());
+	EXPECT_TRUE(Error.GetSamplers().empty());
+	EXPECT_EQ(Error.GetUniformPayload().size(), Durin::MaterialUniformHeaderBytes);
 }
 
 namespace
@@ -3525,20 +3524,22 @@ TEST(FRendererSceneContractTests, CommandDescriptionsInvalidatePolicyAndRetainUn
 	FMeshDrawDescriptionCache Cache;
 	Cache.BeginSubmission();
 	auto Command = std::make_shared<FMeshDrawDescription>();
-	Command->Material = GetErrorMaterialRenderData();
-	const FMeshDrawDescriptionCache::FKey Key{11, 2, Command->Material.Representation.GetRecordId(), 0};
+	Command->Material = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+	Command->MaterialRenderProxy = MakeRefCount<FMaterialRenderProxy>();
+	const FMeshDrawDescriptionCache::FKey Key{11, 2, 1, 0};
 	Cache.Store(Key, Command);
 	Cache.EndSubmission();
 	Cache.BeginSubmission();
-	EXPECT_EQ(Cache.Find(Key, Command->Material), Command);
-	auto ChangedMaterial = Command->Material;
-	ChangedMaterial.StaticProperties.bTwoSided = !ChangedMaterial.StaticProperties.bTwoSided;
-	EXPECT_FALSE(Cache.Find(Key, ChangedMaterial));
+	EXPECT_EQ(Cache.Find(Key, Command->Material.get(), Command->MaterialRenderProxy.GetReference()), Command);
+	const auto ChangedMaterial = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+	const auto ChangedProxy = MakeRefCount<FMaterialRenderProxy>();
+	EXPECT_FALSE(Cache.Find(Key, ChangedMaterial.get(), Command->MaterialRenderProxy.GetReference()));
+	EXPECT_FALSE(Cache.Find(Key, Command->Material.get(), ChangedProxy.GetReference()));
 	for (uint32 Index = 0; Index < Key.size(); ++Index)
 	{
 		auto ChangedKey = Key;
 		++ChangedKey[Index];
-		EXPECT_FALSE(Cache.Find(ChangedKey, Command->Material));
+		EXPECT_FALSE(Cache.Find(ChangedKey, Command->Material.get(), Command->MaterialRenderProxy.GetReference()));
 	}
 	Cache.EndSubmission();
 	EXPECT_EQ(Cache.Num(), 1u);
@@ -3547,7 +3548,7 @@ TEST(FRendererSceneContractTests, CommandDescriptionsInvalidatePolicyAndRetainUn
 	Cache.EndSubmission();
 	EXPECT_EQ(Cache.Num(), 1u);
 	Cache.BeginSubmission();
-	EXPECT_EQ(Cache.Find(Key, Command->Material), Command);
+	EXPECT_EQ(Cache.Find(Key, Command->Material.get(), Command->MaterialRenderProxy.GetReference()), Command);
 	Cache.EndSubmission();
 	Cache.Reset();
 	EXPECT_FALSE(Weak.expired());
@@ -3568,15 +3569,15 @@ TEST(FRendererSceneContractTests, PreparationCacheBoundsRetentionAndAgesIdleEntr
 	EXPECT_LE(Cache.Num(), FMeshDrawDescriptionCache::MaxEntries);
 	EXPECT_LE(Cache.GetBudgetedBytes(), FMeshDrawDescriptionCache::MaxBytes);
 	const FMeshDrawDescriptionCache::FKey Rejected{FMeshDrawDescriptionCache::MaxEntries + 1};
-	EXPECT_FALSE(Cache.Find(Rejected, Command->Material));
+	EXPECT_FALSE(Cache.Find(Rejected, Command->Material.get(), Command->MaterialRenderProxy.GetReference()));
 
 	Cache.BeginSubmission(2);
-	ASSERT_EQ(Cache.Find(First, Command->Material), Command);
+	ASSERT_EQ(Cache.Find(First, Command->Material.get(), Command->MaterialRenderProxy.GetReference()), Command);
 	Cache.BeginSubmission(3);
 	Cache.Store(Rejected, Command);
-	EXPECT_FALSE(Cache.Find({2}, Command->Material));
-	EXPECT_EQ(Cache.Find(First, Command->Material), Command);
-	EXPECT_EQ(Cache.Find(Rejected, Command->Material), Command);
+	EXPECT_FALSE(Cache.Find({2}, Command->Material.get(), Command->MaterialRenderProxy.GetReference()));
+	EXPECT_EQ(Cache.Find(First, Command->Material.get(), Command->MaterialRenderProxy.GetReference()), Command);
+	EXPECT_EQ(Cache.Find(Rejected, Command->Material.get(), Command->MaterialRenderProxy.GetReference()), Command);
 
 	Cache.BeginSubmission(3 + FMeshDrawDescriptionCache::MaxIdleFrames);
 	Cache.EndSubmission();

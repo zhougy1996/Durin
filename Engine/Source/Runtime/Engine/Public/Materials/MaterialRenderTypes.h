@@ -116,11 +116,11 @@ namespace Durin
 		FMaterialRenderValidationDiagnostic& OutDiagnostic
 	) -> bool;
 
-	struct FMaterialRenderData;
 	struct FUniformExpressionCache
 	{
+		FMaterialRenderRepresentation Representation;
 		std::shared_ptr<FUniformBuffer> UniformBuffer;
-		auto InvalidateUniformExpressionCache() -> void { CachedShaderMap.reset(); CachedRepresentation = 0; }
+		auto InvalidateUniformExpressionCache() -> void { CachedShaderMap.reset(); Representation = {}; }
 		auto ReleaseRHI() -> void
 		{
 			if (UniformBuffer) UniformBuffer->ReleaseRHI();
@@ -133,41 +133,17 @@ namespace Durin
 			Range.ResourceOwner = UniformBuffer->GetRHI();
 			return Range;
 		}
-		auto IsUpToDate(const FMaterialRenderData& Data) const -> bool;
-		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const FMaterialRenderData& Data,
+		auto IsUpToDate(const FMaterialShaderMap* Map) const -> bool;
+		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
 			std::span<FRHIResource* const> Resources = {}, std::span<const FRHIUniformBufferResource> Members = {}) -> bool;
 	private:
 		std::shared_ptr<const FMaterialShaderMap> CachedShaderMap;
-		uint64 CachedRepresentation = 0;
 	};
-	struct FMaterialRenderData
+	inline auto FUniformExpressionCache::IsUpToDate(const FMaterialShaderMap* Map) const -> bool
 	{
-		// A proxy publishes its stable cache here. Independent sources own a cache shared by their copies.
-		std::shared_ptr<FUniformExpressionCache> UniformExpressionCache = std::make_shared<FUniformExpressionCache>();
-		FMaterialRenderRepresentation Representation;
-		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-		ENGINE_API auto GetActiveCollections() const -> std::span<const FMaterialParameterCollectionLayout>;
-		bool bPending = false;
-		ENGINE_API auto IsError() const -> bool;
-		auto IsReadyForRendering() const -> bool
-		{ return !bPending && Representation.GetLayout().Identity.Version == CompiledMaterialRenderLayoutVersion; }
-
-		FMaterialStaticProperties StaticProperties{
-			.ShadingModel = EMaterialShadingModel::Unlit,
-			.bTwoSided = true,
-			.DepthWritePolicy = EMaterialDepthWritePolicy::Enabled,
-		};
-	};
-
-	inline auto FUniformExpressionCache::IsUpToDate(const FMaterialRenderData& Data) const -> bool
-	{
-		return CachedShaderMap && CachedShaderMap == Data.ShaderMap
-			&& CachedRepresentation == Data.Representation.GetRecordId() && UniformBuffer && UniformBuffer->GetRHI();
+		return CachedShaderMap && CachedShaderMap.get() == Map
+			&& UniformBuffer && UniformBuffer->GetRHI();
 	}
-
-	// Asset- and RHI-independent terminal for invalid whole-material state.
-	// The returned immutable data is safe to inspect from the render thread.
-	ENGINE_API auto GetErrorMaterialRenderData() -> const FMaterialRenderData&;
 
 	enum class EMaterialFallbackReason : uint8
 	{

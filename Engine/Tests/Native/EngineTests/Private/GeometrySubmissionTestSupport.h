@@ -114,7 +114,7 @@ namespace Durin::Tests
 	{
 	public:
 		FProceduralGeometry Geometry;
-		std::array<FMaterialRenderData, 2> Materials;
+		std::array<FMaterialRenderProxyRef, 2> Materials;
 		bool bReverse = false;
 		std::optional<EMeshCollectionPurpose> FailedPurpose;
 		std::array<FMeshGeometryRecord::FRef, 2> Publications;
@@ -188,7 +188,7 @@ namespace Durin::Tests
 				Element.Vertices = Geometry.Vertices;
 				Element.Indices = Geometry.Indices;
 				if (Geometry.Instances.Buffer) Element.InstanceStreams.push_back(Geometry.Instances);
-				Element.Material = Materials[Index];
+				Element.MaterialRenderProxy = Materials[Index];
 				Element.LocalBounds = GetLocalBounds();
 				Batch.Elements.push_back(std::move(Element));
 				Collector.Add(std::move(Batch));

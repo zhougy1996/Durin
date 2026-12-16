@@ -1,4 +1,6 @@
 #include "Scene.h"
+#include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
@@ -278,8 +280,10 @@ namespace Durin
 			const auto& List = Primitive->GetStaticMeshes();
 			if (!Primitive->GetScene() || !List) continue;
 			if (std::ranges::any_of(List->Meshes, [CollectionId](const FStaticMeshBatch& Mesh) {
-				if (!Mesh.MaterialInputs) return false;
-				const auto Required = Mesh.MaterialInputs->Material.GetActiveCollections();
+				if (!Mesh.MaterialInputs || !Mesh.MaterialInputs->Material) return false;
+				const auto& Map = Mesh.MaterialInputs->Material->GetRenderingThreadShaderMap();
+				if (!Map) return false;
+				const auto& Required = Map->GetUniformExpressionSet().CollectionLayouts;
 				return std::ranges::find(Required, CollectionId, &FMaterialParameterCollectionLayout::CollectionId) != Required.end();
 			}))
 				Primitive->BeginDeferredUpdateStaticMeshes();
@@ -409,11 +413,13 @@ namespace Durin
 		-> std::shared_ptr<const FStaticMeshBatchInputs>
 	{
 		CheckRenderingThread();
-		const auto& Material = Context.ResolveMaterial(MaterialRenderProxy);
-		if (!MaterialInputs || MaterialInputs->Material.ShaderMap != Material.ShaderMap
-			|| MaterialInputs->Material.UniformExpressionCache != Material.UniformExpressionCache
-			|| MaterialInputs->Material.Representation.GetRecordId() != Material.Representation.GetRecordId())
-			MaterialInputs = std::make_shared<const FStaticMeshBatchInputs>(GeometryRecord, SegmentIndex, Material);
+		const auto* Proxy = Context.ResolveMaterial(MaterialRenderProxy.GetReference());
+		const auto* Material = Proxy ? Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()) : nullptr;
+		const auto Record = Proxy ? Proxy->GetUniformExpressionCache().Representation.GetRecordId() : 0;
+		if (!MaterialInputs || MaterialInputs->Material.get() != Material
+			|| MaterialInputs->MaterialRenderProxy.GetReference() != Proxy || MaterialInputs->ParameterRecord != Record)
+			MaterialInputs = std::make_shared<const FStaticMeshBatchInputs>(GeometryRecord, SegmentIndex,
+				Material ? Material->shared_from_this() : nullptr, TRefCountPtr<const FMaterialRenderProxy>(Proxy), Record);
 		return MaterialInputs;
 	}
 

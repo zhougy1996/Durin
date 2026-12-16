@@ -252,7 +252,7 @@ namespace Durin::RendererPrivate
 			FCachedMeshDrawCommandInfo Source;
 			const FMeshDrawCommand* Command = nullptr;
 			const std::array<uint64, 2>* Bindings = nullptr;
-			RENDERER_API auto MatchesMaterial(const FMaterialRenderData& Material, const FRHIResource* Uniform) const -> bool;
+			RENDERER_API auto MatchesMaterial(const FMaterialRenderProxy* Proxy, const FRHIResource* Uniform) const -> bool;
 		};
 		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
 			uint32 MeshIndex, FStaticMeshCommandVariant Variant, const FVertexFactoryInputBinding* Input = nullptr) const
@@ -361,11 +361,12 @@ namespace Durin::RendererPrivate
 		RENDERER_API virtual auto AddMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
 			uint64 BatchElementMask, int32 StaticMeshId) -> void;
 		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input) const -> FShaderCompletion;
-		auto HasPassShaders(const FMaterialRenderData& Material, const FMeshVertexFactoryImplementation& Factory,
+		auto HasPassShaders(const FMaterial& Material, const FMeshVertexFactoryImplementation& Factory,
 			ERHIFeatureLevel FeatureLevel) const -> bool;
-		auto SelectMaterial(const FMaterialRenderData& Requested, const FMaterialRenderData* Fallback,
+		auto SelectMaterial(const FMaterial& Requested, const FMaterialRenderProxy*& InOutProxy,
+			const FMaterial* Fallback, const FMaterialRenderProxy* FallbackProxy,
 			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
-			bool bSupportsGBuffer) const -> const FMaterialRenderData*;
+			bool bSupportsGBuffer) const -> const FMaterial*;
 		// Filter prospective batches before requesting shader or pipeline resources.
 		RENDERER_API auto ShouldDrawBatch(const FMaterialStaticProperties& Material, const FMeshVertexFactoryImplementation& Factory,
 			const FPrimitiveRenderParticipation& Participation, bool bSupportsGBuffer) const -> bool;
@@ -398,7 +399,7 @@ namespace Durin::RendererPrivate
 		RENDERER_API auto PreparePSOResources(const FMaterialPSOPrecacheParams& Params,
 			const FRenderResourceGeneration& Generation) -> std::optional<FPSOCollectorResult>;
 		RENDERER_API auto CollectPSOInitializers(const FSceneRenderPreparationConfig& SceneConfig,
-			const FMaterialShaderMap& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
+			const FMaterial& Material, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
 			const FPSOPrecacheParams& PrecacheParams, FPSOPrecacheDataArray& PSOInitializers) -> void override;
 
 	protected:

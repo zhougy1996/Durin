@@ -14,7 +14,6 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/SurfaceMaterial.h"
-#include "Renderers/MaterialBindingResolution.h"
 #include "Shader/GlobalShader.h"
 #include "Logging/Logger.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -172,7 +171,7 @@ namespace Durin
 		ForEachBasePassBucket(Prepared, [&](const auto& Bucket, EMeshBasePass) {
 			for (const auto& Draw : Bucket)
 			{
-				const auto& Representation = Draw.Command->Material.Representation;
+				const auto& Representation = Draw.Command->MaterialRenderProxy->GetUniformExpressionCache().Representation;
 				MaterialHash.UpdateValue(Representation.GetRecordId());
 				for (const auto& Reference : Representation.GetResources())
 				{
@@ -214,29 +213,30 @@ namespace Durin
 
 				if (!Item.Primitive || !Factory) { bReady = false; break; }
 				const auto& Processor = *LocalProcessor;
-				const FMeshPassProcessorBatch Batch{Draw.Command->Material.StaticProperties, *Factory,
+				const FMeshPassProcessorBatch Batch{Draw.Command->Material->GetRenderingThreadProperties(), *Factory,
 					{Draw.Command->PipelineKey.Rasterizer, Draw.Command->PipelineKey.Depth, Draw.Command->PipelineKey.ColorBlend}, Draw.Command->PipelineKey.Topology, {}, Draw.Command->bSupportsGBuffer,
 					View.DepthConvention == ESceneDepthConvention::ReversedZ};
 				if (!Processor.ShouldDrawBatch(Batch)) continue;
-				if (!IsPreparedMaterialReady(Draw.Command->Material, "HitProxyMaterial")) { bReady = false; break; }
-				const auto& Program = Draw.Command->Material.ShaderMap;
+				if (!Draw.Command->Material->IsRenderingThreadShaderMapComplete()) { bReady = false; break; }
+				const auto& Program = Draw.Command->Material->GetRenderingThreadShaderMap();
 				if (!Program || Program->GetCompilationOutput().FeatureLevel != View.GetFeatureLevel()) { bReady = false; break; }
-				for (const auto& Texture : Draw.Command->Material.Representation.GetResources())
+				for (const auto& Texture : Draw.Command->MaterialRenderProxy->GetUniformExpressionCache().Representation.GetResources())
 					if (Texture && Texture->GetReferencedTexture_RenderThread())
 						bFrameDependent |= EnumHasAnyFlags(Texture->GetReferencedTexture_RenderThread()->GetFlags(), ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage);
 				FMeshPassShaders Shaders;
 				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program, Shaders);
 				if (!ShaderCompletion) { DURIN_ERROR("Hit proxy material shader failed: {}", ShaderCompletion.error()); bReady = false; break; }
 				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Shaders.MaterialShaders.UsesMaterialView();
-				const auto& Material = Draw.Command->Material;
-				if (!Material.UniformExpressionCache->IsUpToDate(Material)) { bReady = false; break; }
-				Item.Material.Uniform = Material.UniformExpressionCache->GetRetainedUniformRange();
+				const auto& Proxy = *Draw.Command->MaterialRenderProxy;
+				const auto& Cache = Proxy.GetUniformExpressionCache();
+				if (!Cache.IsUpToDate(Program.get())) { bReady = false; break; }
+				Item.Material.Uniform = Cache.GetRetainedUniformRange();
 				if (!Processor.PreparePipeline(Batch, Shaders, Item.Primitive->CollectedBinding->Declaration, Item.ShaderBindings)) { bReady = false; break; }
 				const auto It = Ids.find(Item.Primitive->PrimitiveId.Value);
 				struct FIdUniform { std::array<uint32, 4> Id; FVector4f ViewOrigin; };
 				const FIdUniform Id{{It == Ids.end() ? 0u : It->second, 0, 0, 0}, FVector4f(0.f)};
 				Item.Id = Commands.CreateUniformBufferRange(&Id, sizeof(Id));
-				if (!SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, Material, Item.Material.CollectionUniforms))
+				if (!SurfaceMaterials.ResolveCollectionUniforms_RenderThread(Scene, *Program, Item.Material.CollectionUniforms))
 				{
 					bReady = false;
 					break;

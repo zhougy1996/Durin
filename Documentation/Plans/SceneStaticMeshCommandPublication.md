@@ -15,9 +15,10 @@ order. [Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.m
 moved pass selection into the range and shared pipeline identity into publication.
 [ShaderMap Resource Publication](ShaderMapResourcePublication.md) established
 first-update publication for complete maps. A visible miss builds only the
-affected frame pass and leaves the scene dirty queue alone. Stage 3 is paused until
-[Shader Architecture Alignment](UE58ShaderArchitectureAlignment.md) completes
-Stage 8 qualification. Delay a build across material map publication to test
+affected frame pass and leaves the scene dirty queue alone. Stage 3 requires
+[Shader Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
+and [material resource alignment](MaterialResourceArchitectureAlignment.md).
+Delay a build across material map publication to test
 invalidation and stale result rejection.
 Device changes and competing CPU work make elapsed time advisory for P1.
 Use ordered work counts, correctness and controlled overlap as acceptance
@@ -312,7 +313,8 @@ writes shared buckets. No second producer remains.
 
 ### Stage 3: Schedule dirty builds and publish at first use
 
-Depends on [P0 Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership-and-release-p1),
+Depends on [P0 Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership),
+[P0b](MaterialResourceArchitectureAlignment.md),
 Stage 2, [resource ownership Stage 5](MeshDrawCommandResourceOwnership.md#stage-5-build-directly-from-dirty-primitive-ranges)
 and [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
 

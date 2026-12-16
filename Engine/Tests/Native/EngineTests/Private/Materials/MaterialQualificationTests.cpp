@@ -113,10 +113,10 @@ TEST_F(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 					for (auto& Proxy : Proxies)
 					{
 						Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
-						EXPECT_FALSE(Proxy->QueryMaterial_RenderThread().IsError());
+						EXPECT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 					}
 					const auto Resolved = std::chrono::steady_clock::now();
-					for (auto& Proxy : Proxies) (void)Proxy->QueryMaterial_RenderThread();
+					for (auto& Proxy : Proxies) (void)Proxy->EvaluateUniformExpressions_RenderThread();
 					const auto End = std::chrono::steady_clock::now();
 					if (Sample < 0) continue;
 					const auto Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Resolved - Begin).count();

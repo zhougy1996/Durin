@@ -1,5 +1,7 @@
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialInterface.h"
+#include "Rendering/SceneInterface.h"
 #include "Rendering/StaticMeshBatchCollection.h"
 #include "Materials/MaterialShaderMap.h"
 
@@ -46,12 +48,21 @@ namespace Durin
 		return Update.ApplyTo(Materials);
 	}
 
-	auto FStaticMeshBatchCaptureContext::ResolveMaterial(const FMaterialRenderProxyRef& Proxy) -> const FMaterialRenderData&
+	auto FStaticMeshBatchCaptureContext::ResolveMaterial(const FMaterialRenderProxy* Key) -> const FMaterialRenderProxy*
 	{
 		CheckRenderingThread();
-		const auto Key = Proxy.GetReference();
-		if (const auto Found = Materials.find(Key); Found != Materials.end()) return Found->second;
-		return Materials.emplace(Key, FMaterialRenderProxy::ResolveMaterial(Proxy)).first->second;
+		if (const auto Found = Materials.find(Key); Found != Materials.end()) return Found->second.GetReference();
+		const auto* Requested = Key;
+		if (!Requested)
+		{
+			RecordMaterialFallbackReason(EMaterialFallbackReason::MissingProxy);
+			Requested = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(FSceneInterface::GetDefaultFeatureLevel());
+			if (!Requested) return nullptr;
+		}
+		const FMaterialRenderProxy* Selected = nullptr;
+		Requested->GetMaterialWithFallback(Requested->GetFeatureLevel(), Selected);
+		Materials.emplace(Key, Selected);
+		return Selected;
 	}
 
 	auto FStaticMeshSceneProxy::CanBeOccluded() const -> bool
@@ -73,14 +84,15 @@ namespace Durin
 		auto SupportsUnifiedShadowMesh(const FMaterialRenderProxyRef& MaterialProxy, ERHIFeatureLevel FeatureLevel) -> bool
 		{
 			if (!MaterialProxy || !MaterialProxy->HasStableOpaqueDepth_RenderThread()) return false;
-			const auto& Material = *MaterialProxy->GetMaterialNoFallback();
-			const auto& ShaderMap = *Material.ShaderMap;
+			const auto* Material = MaterialProxy->GetMaterialNoFallback(FeatureLevel);
+			if (!Material) return false;
+			const auto& ShaderMap = *Material->GetRenderingThreadShaderMap();
 			constexpr uint8 LocalVertexFactoryUsage = 1;
 			constexpr uint8 ShadowPassUsage = 4;
-			return Material.ShaderMap->GetCompilationOutput().FeatureLevel == FeatureLevel
+			return ShaderMap.GetCompilationOutput().FeatureLevel == FeatureLevel
 				&& ShaderMap.GetCompilationOutput().Domain == EMaterialDomain::Surface
-				&& !Material.StaticProperties.bTwoSided
-				&& Material.StaticProperties.ShadingModel != EMaterialShadingModel::SingleLayerWater
+				&& !Material->IsTwoSided()
+				&& Material->GetShadingModel() != EMaterialShadingModel::SingleLayerWater
 				&& (ShaderMap.GetCompilationOutput().StaticProperties.GeometryUsage & LocalVertexFactoryUsage) != 0
 				&& (ShaderMap.GetCompilationOutput().StaticProperties.PassUsage & ShadowPassUsage) != 0;
 		}

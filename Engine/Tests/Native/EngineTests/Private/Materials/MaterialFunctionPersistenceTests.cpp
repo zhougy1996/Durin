@@ -255,7 +255,7 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 		EXPECT_EQ(Inherited->GetMaterialResource(PreviewLevel, EMaterialQualityLevel::Low),
 			Static->GetMaterialResource(PreviewLevel, EMaterialQualityLevel::Low));
 		EXPECT_EQ(Inherited->GetGameThreadShaderMap(), Map);
-		EXPECT_EQ(Testing::CaptureMaterialRenderData(*Inherited).ShaderMap, Map);
+		EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Inherited), Map);
 	};
 	CheckInheritedMap();
 	const auto ParentRequest = Static->GetMaterialCompileDebugInfo().RequestId;
@@ -330,7 +330,7 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 		EXPECT_NE(Replacement, Base->GetGameThreadShaderMap());
 		EXPECT_EQ(Inherited->GetGameThreadShaderMap(), Replacement);
 		EXPECT_EQ(Proxy, Inherited->GetRenderProxy());
-		EXPECT_EQ(Testing::CaptureMaterialRenderData(*Inherited).ShaderMap, Replacement);
+		EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Inherited), Replacement);
 		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inherited), 0u);
 	}
 	FMaterialPropertyOverrides Opaque;
@@ -343,7 +343,7 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 	ASSERT_TRUE(OwnMap);
 	EXPECT_NE(Inherited->GetMaterialResource(), Static->GetMaterialResource());
 	EXPECT_NE(OwnMap, Static->GetGameThreadShaderMap());
-	EXPECT_EQ(Testing::CaptureMaterialRenderData(*Inherited).ShaderMap, OwnMap);
+	EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Inherited), OwnMap);
 	ASSERT_TRUE(Inherited->SetPropertyOverrides({}));
 	CheckInheritedMap();
 }

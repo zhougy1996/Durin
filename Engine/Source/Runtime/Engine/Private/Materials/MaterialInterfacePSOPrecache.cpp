@@ -1,5 +1,4 @@
 #include "Materials/MaterialInterface.h"
-#include "Materials/MaterialShaderMap.h"
 
 #include "CoreGlobals.h"
 #include "Engine/Engine.h"
@@ -10,18 +9,6 @@
 
 namespace Durin
 {
-	auto FMaterialPSOPrecacheParams::FromMaterial(const DMaterialInterface& Owner, ERHIFeatureLevel Level, EMaterialQualityLevel Quality)
-		-> std::optional<FMaterialPSOPrecacheParams>
-	{
-		CheckGameThread();
-		FMaterialPSOPrecacheParams Params;
-		Params.ShaderMap = Owner.GetGameThreadShaderMap(Level, Quality);
-		if (!Params.ShaderMap) return {};
-		Params.FeatureLevel = Level;
-		Params.Material = Owner.GetMaterialResourceProperties(Level, Quality);
-		return Params;
-	}
-
 	auto DMaterialInterface::PrecachePSOs(ERHIFeatureLevel FeatureLevel,
 		std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
 		EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequestIDs) -> std::expected<void, std::string>

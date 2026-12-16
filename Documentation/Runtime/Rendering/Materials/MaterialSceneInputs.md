@@ -106,7 +106,7 @@ retirement, and [Material System](MaterialSystem.md) for material publication.
 `FViewportClient::SetPostProcessMaterial` retains the Engine material and selects
 its counted render proxy. Copied `FSceneViewPostProcessSettings::Material` owns
 only that proxy; RenderCore does not inspect assets or material graphs. Renderer
-uses `GetMaterialNoFallback`, accepts only the current PostProcess entry ABI,
+queries the requested proxy without surface fallback, accepts only the current PostProcess entry ABI,
 and captures material uniforms, textures, samplers and the resolved
 [collection buffers](MaterialSystem.md#world-scoped-parameter-collections).
 The snapshot has no primitive, Vertex Factory, lighting or environment binding.

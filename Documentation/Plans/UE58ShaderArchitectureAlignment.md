@@ -12,8 +12,8 @@ Completed:
 Stages 0 through 7 are complete. All material stages come from one
 publication. Stage 8 qualifies the final inventory and release gates.
 This plan owns P0 of the [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md).
-Resume P1 Stage 3 only after Stage 8. Preserve the earlier publication
-evidence in [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
+P1 requires Stage 8 and [material resource alignment](MaterialResourceArchitectureAlignment.md).
+Preserve the earlier publication evidence in [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
 
 ## Goal
 
@@ -394,7 +394,7 @@ bytes and Instance.dasset from 66,414 to 65,154 bytes against Stage 6.
 The shader library stayed at 980,027 bytes. Stage 8 owns the broader
 comparison against Stage 3.
 
-### Stage 8: Qualify shader ownership and release P1
+### Stage 8: Qualify shader ownership
 
 - [ ] After Stage 7 audit all workspace projects for surviving fixed material
   paths and post-construction mutation. Compare final permutation inventory,
@@ -402,5 +402,5 @@ comparison against Stage 3.
 - [ ] Repeat applicable Stage 0 selections on final inputs. Include cooked Game,
   Editor reload, fallback, PSO, device reset and retained draw coverage.
   Update runtime contracts and [P1](SceneStaticMeshCommandPublication.md).
-  Release P1 only when no pass or build product depends on the fixed owner
+  Close the shader gate only when no pass or build product depends on the fixed owner
   or the retired composite identity.

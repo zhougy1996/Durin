@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
-#include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialTypes.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheMaterialOwner.h"
@@ -12,12 +11,12 @@
 namespace Durin
 {
 	class DMaterialInterface;
-	class FMaterialShaderMap;
+	struct FMaterial;
 
-	// Immutable accepted material snapshot. No DObject or live proxy crosses threads.
+	// Keep the resource alive through collection without retaining the asset or proxy.
 	struct FMaterialPSOPrecacheParams
 	{
-		FMaterialStaticProperties Material;
+		std::shared_ptr<const FMaterial> Material;
 		FPSOPrecacheVertexFactoryData VertexFactoryData;
 		FPSOPrecacheParams PrecachePSOParams;
 		EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium;
@@ -26,11 +25,6 @@ namespace Durin
 		ENGINE_API static auto FromMaterial(const DMaterialInterface& Owner, ERHIFeatureLevel Level,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel())
 			-> std::optional<FMaterialPSOPrecacheParams>;
-		auto GetGameThreadShaderMap() const -> const std::shared_ptr<const FMaterialShaderMap>& { return ShaderMap; }
-	private:
-		friend struct FMaterialPSOPrecacheWork;
-		friend class FMaterialPSORequestManager;
-		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 	};
 
 	enum class EMaterialPSOPrecacheState : uint8 { Pending, Ready, Failed, Canceled, Stale };
@@ -115,7 +109,7 @@ namespace Durin
 		int32 PSOCollectorIndex;
 		// Append every applicable initializer; an inapplicable pass contributes no entries.
 		virtual auto CollectPSOInitializers(const FSceneRenderPreparationConfig& SceneConfig,
-			const FMaterialShaderMap& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
+			const FMaterial& Material, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
 			const FPSOPrecacheParams& PrecacheParams, FPSOPrecacheDataArray& PSOInitializers) -> void = 0;
 
 	};

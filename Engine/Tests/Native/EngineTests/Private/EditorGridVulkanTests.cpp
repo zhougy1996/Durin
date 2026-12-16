@@ -849,15 +849,18 @@ namespace Durin
 		auto* MaterialObject = NewObject<DMaterial>();
 		ASSERT_TRUE(RequestMaterialRecompile(*MaterialObject));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*MaterialObject);
-		const FMaterialRenderData MaterialData = Testing::CaptureMaterialRenderData(*MaterialObject);
-		ASSERT_TRUE(MaterialData.ShaderMap);
+		const auto Proxy = MaterialObject->GetRenderProxy();
+		ASSERT_TRUE(Proxy);
 		std::array<FMeshDrawDescription, 2> Draws;
-		EnqueueRenderCommand("PrepareGBufferDraws", [&Draws, MaterialData](FRHICommandListImmediate&) {
+		EnqueueRenderCommand("PrepareGBufferDraws", [&Draws, Proxy](FRHICommandListImmediate&) {
 			const std::array Domains{FStaticMeshBatchBinding{}.GetFactoryKey(), FSplineMeshBatchBinding{}.GetFactoryKey()};
 			for (size_t Index = 0; Index < Draws.size(); ++Index)
 			{
 				auto& Draw = Draws[Index];
-				Draw.Material = MaterialData;
+				const auto* Material = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
+				ASSERT_TRUE(Material);
+				Draw.Material = Material->shared_from_this();
+				Draw.MaterialRenderProxy = Proxy;
 				Draw.PipelinePass = RendererPrivate::EMeshPipelinePass::GBuffer;
 				auto& Key = Draw.PipelineKey;
 				Key.Depth.bEnableTest = true;
@@ -914,10 +917,14 @@ namespace Durin
 				EXPECT_EQ(SameLayout.MaterialShaders.GetShader(EShaderFrequency::Fragment),
 					Retained.MaterialShaders.GetShader(EShaderFrequency::Fragment));
 			auto ClearCoat = Equivalent;
-			ClearCoat.Material.StaticProperties.ShadingModel = EMaterialShadingModel::ClearCoat;
-			EXPECT_FALSE(RendererPrivate::IsGBufferLayoutSupported(ClearCoat.Material.StaticProperties, false));
+			auto Properties = Equivalent.Material->GetRenderingThreadProperties();
+			Properties.ShadingModel = EMaterialShadingModel::ClearCoat;
+			auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
+			Resource->SetRenderingThreadShaderMap(Equivalent.Material->GetRenderingThreadShaderMap(), Properties, false, Resource->GetPSORevision());
+			ClearCoat.Material = Resource;
+			EXPECT_FALSE(RendererPrivate::IsGBufferLayoutSupported(Properties, false));
 			EXPECT_FALSE(Resolve(ClearCoat));
-			EXPECT_EQ(RendererPrivate::IsGBufferLayoutSupported(ClearCoat.Material.StaticProperties, true),
+			EXPECT_EQ(RendererPrivate::IsGBufferLayoutSupported(Properties, true),
 				GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5);
 			if (GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5)
 			{

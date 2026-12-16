@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-16
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -357,30 +357,49 @@ shader-map, and proxy getters select prepared state. Preparation is a separate
 request.
 
 Material construction selects a default configuration without allocating a
-compilation resource. In cooked Game, an inheriting instance keeps its local
-resource list empty through loading, proxy publication, and drawing.
+compilation resource. Shader preparation and Cook follow the nearest static
+permutation owner. Drawing selects the nearest resource with a static
+permutation or a depth-write override that differs from its immediate parent.
+In cooked Game, a parameter-only instance inherits that resource and keeps
+its own proxy. An effective depth-only override gets a local resource on
+publication for each prepared configuration. It shares the permutation owner's
+map and collection bindings. A redundant override inherits the parent resource.
+Until a map is available, queries expose the permutation owner's pending work
+or failure diagnostics. Missing configurations stay unallocated on lookup.
 
 - `FMaterialShaderMap` owns accepted stages, compilation output, and the shared
   `FUniformExpressionSet`. It carries exact stage requirements and bindings.
   Identical stage code can share storage across maps.
-- `FMaterial` owns the installed map, its effective properties, resolved collection
-  bindings and pending shader layout. `GetShaderMapId` computes the
+- `FMaterial` owns the game-thread map, effective properties, resolved collection
+  bindings and pending shader layout. It installs the render-thread map and
+  computes completeness when that map changes. Use `GetRenderingThreadShaderMap`
+  and `IsRenderingThreadShaderMapComplete` only on the render thread. `GetShaderMapId` computes the
   authored identity or reads the installed cooked identity. `BeginCacheShaders`
   starts or joins preparation. `FinishCompilation` waits for existing work.
 - `FMaterialResource` derives from `FMaterial` and binds one weak asset owner.
   It resolves the base material through the current parent chain, identifies
-  an optional instance and captures the selected graph. Asset properties may
-  already describe a newer revision than the installed map. A drawing instance
-  can supply its own pipeline properties
-  while inheriting its parent's map.
+  an optional instance and captures the selected graph. Game-thread consumers
+  query `GetBlendMode`, `GetShadingModel`, `IsTwoSided`, `GetDepthWritePolicy`
+  and `IsSky` through `FMaterial`. `GetEffectiveProperties()` borrows the same
+  resource state until its next update. Queries never traverse the asset chain.
+  The map supplies compiled properties. Installation and structural updates
+  apply sky and depth policy only when the owner's shader inputs match that
+  map, even when proxy publication waits for a batch. An instance
+  can therefore share its parent's map with a distinct depth policy. Properties
+  alone do not indicate readiness. Check the map before admitting a draw.
 - Each material interface owns its render proxies. A configuration-specific proxy
-  can be acquired before shader preparation and receives the resolved owner's
-  map when published. Looking up a proxy allocates no compilation resource.
+  can be acquired before shader preparation and retains the selected resource
+  on the render thread. Looking up a proxy allocates no compilation resource.
+  Asset detachment cancels preparation and drops game-thread state. Pending
+  commands and retained proxies keep the resource and its last render-thread
+  map alive. Final destruction runs on the render thread while it is active.
 - `FMaterialRenderProxy` evaluates the drawing instance's parameters against the accepted
   layout on the game thread and publishes render-safe values. The snapshot
   retains counted texture references, sampler state, and fallback policy.
 - Renderer selects a pass and vertex factory, admits the required shader
-  set, prepares the pipeline, and binds the selected snapshot. Reflection
+  set, prepares the pipeline and binds the selected proxy's uniform cache.
+  [Mesh draw inputs](../Scene/StaticMeshBatchPublication.md) retain the resource
+  and proxy through parallel preparation. Reflection
   determines physical binding locations. Shader/vertex factory metadata
   determines the logical parameter policy. Renderer consumes compiled contracts
   without traversing authored graphs.
@@ -389,10 +408,13 @@ Register edited objects with `FMaterialUpdateContext::AddMaterial`,
 `AddMaterialInstance` or `AddMaterialInterface` on the game thread.
 `GetUpdatedMaterials` exposes the explicit roots. Finish the scope before GC.
 Each context is independent. A single loaded-object query expands the roots
-to affected instances. Parents publish before children. Proxies receive
-render-safe snapshots in one command. Each affected scene retires cached
-commands in one traversal before obsolete buffers are released. Standalone
-proxy setters retain their normal ordering even inside a context.
+to affected instances. Parents publish before children. One render command
+retires cached commands in each affected scene, installs each resource's map,
+effective properties and compilation state once, then updates proxy resource
+references and parameter bindings.
+Prepared configurations without proxies participate in map installation.
+Each proxy invalidates its own cached bindings against its previously resolved
+map. Standalone proxy setters retain command order even inside a context.
 
 The default scope detaches registered primitive render states, synchronizes
 with rendering and restores those states on exit. `ReregisterComponents`
@@ -454,20 +476,30 @@ the registered factory permutations at each supported feature level up to
 the device limit. Initialization fails if the
 asset or map is unavailable. Shutdown releases the proxy and root.
 
-`QueryMaterial_RenderThread` exposes the requested publication, including
-pending or invalid data. `GetMaterialNoFallback` requires a complete map and
-valid parameters. `GetMaterialWithFallback` selects the entire default
-publication for a pending, failed or incomplete request. Meshes with no
-proxy resolve the same default through `FMaterialRenderProxy::ResolveMaterial`.
-The uniform cache tracks the evaluated shader map and representation record.
-A matching layout permits buffer reuse. A new map still requires evaluation,
-even if it has the same ID. Invalidation clears the map reference. Binding
-requires current parameters and a valid buffer for the selected map.
-Procedural producers supply the same material data as static geometry.
+`GetMaterialNoFallback(Level)` returns the assigned `FMaterial` when a map
+exists for that configuration. Callers must check completeness before drawing.
+`GetMaterialWithFallback(Level, OutProxy)` returns a complete `FMaterial` and
+sets OutProxy to the proxy providing its parameters. An instance can use its
+parent's resource while retaining its own proxy. Invalid bindings, incomplete
+maps and absent maps select the feature-level default through `GetFallback`.
+An accepted map remains drawable during recompilation. The default must be
+ready before selection. Mesh capture routes missing proxies to that same
+default and records a diagnostic if it is unavailable.
 
-The error record returned without a usable default is diagnostic only.
-It owns no shaders and cannot produce a mesh command. Individual missing
-textures still use the material's declared white, black or flat-normal values.
+Each configured proxy owns one `FUniformExpressionCache`. Parameter writes
+invalidate its evaluated representation and published map. During selection
+or deferred uniform updates, `EvaluateUniformExpressions_RenderThread`
+validates indexed writes and packs the parameters against the installed map's
+layout. Failure prevents publication and selects fallback during mesh drawing.
+An absent map is separate from invalid parameter data. Missing textures use
+the declared white, black or flat-normal values.
+
+The cache reuses a compatible logical uniform buffer. It records the map only
+after the RHI update succeeds. A replacement map requires evaluation even if
+its layout identity matches. Draws retain the uniform range for ordered
+execution. Post-processing skips unavailable materials and keeps the selected
+map for deferred scene texture binding. Procedural producers supply proxies
+per section.
 
 ## Surface evaluation
 

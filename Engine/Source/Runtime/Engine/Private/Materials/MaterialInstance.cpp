@@ -839,7 +839,7 @@ namespace Durin
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = Validation.error()}});
 		if (Context.bCooked && !IsValid(Parent.Get()))
 			return RejectLoadedObjectGraph(GetObjectPath(), "Cooked material instance requires a parent.");
-		if (Context.bCooked && OwnsCookedShaderResource() && !CookedProgramData.HasData())
+		if (Context.bCooked && OwnsShaderPermutation() && !CookedProgramData.HasData())
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Material cooked program is unavailable."}});
 		return {};
 	}

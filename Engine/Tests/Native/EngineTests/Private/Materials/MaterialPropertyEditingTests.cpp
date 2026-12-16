@@ -170,7 +170,7 @@ TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanc
 	const Durin::FMaterialStaticProperties Defaults;
 	EXPECT_EQ(Base->GetStaticProperties(), Defaults);
 	EXPECT_EQ(Child->GetStaticProperties(), Defaults);
-	const Durin::FMaterialRenderData DefaultRenderData = Durin::Testing::CaptureMaterialRenderData(*Base);
+	const auto DefaultProperties = Base->GetStaticProperties();
 
 	Durin::FMaterialStaticProperties Properties;
 	Properties.BlendMode = Durin::EMaterialBlendMode::Masked;
@@ -183,18 +183,20 @@ TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanc
 	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
 	EXPECT_EQ(Parent->GetStaticProperties(), Properties);
 	EXPECT_EQ(Child->GetStaticProperties(), Properties);
-	const Durin::FMaterialRenderData BaseRenderData = Durin::Testing::CaptureMaterialRenderData(*Base);
-	const Durin::FMaterialRenderData ChildRenderData = Durin::Testing::CaptureMaterialRenderData(*Child);
-	EXPECT_NE(BaseRenderData.StaticProperties, DefaultRenderData.StaticProperties);
-	EXPECT_EQ(ChildRenderData.StaticProperties, BaseRenderData.StaticProperties);
-	EXPECT_EQ(BaseRenderData.StaticProperties.BlendMode, Properties.BlendMode);
-	EXPECT_EQ(BaseRenderData.StaticProperties.ShadingModel, Properties.ShadingModel);
+	ASSERT_TRUE(Base->GetMaterialResource());
+	ASSERT_TRUE(Child->GetMaterialResource());
+	const auto BaseProperties = Base->GetMaterialResource()->GetEffectiveProperties();
+	const auto ChildProperties = Child->GetMaterialResource()->GetEffectiveProperties();
+	EXPECT_NE(BaseProperties, DefaultProperties);
+	EXPECT_EQ(ChildProperties, BaseProperties);
+	EXPECT_EQ(BaseProperties.BlendMode, Properties.BlendMode);
+	EXPECT_EQ(BaseProperties.ShadingModel, Properties.ShadingModel);
 	EXPECT_FLOAT_EQ(
-		BaseRenderData.StaticProperties.OpacityMaskThreshold,
+		BaseProperties.OpacityMaskThreshold,
 		Properties.OpacityMaskThreshold);
-	EXPECT_EQ(BaseRenderData.StaticProperties.bTwoSided, Properties.bTwoSided);
+	EXPECT_EQ(BaseProperties.bTwoSided, Properties.bTwoSided);
 	EXPECT_EQ(
-		BaseRenderData.StaticProperties.DepthWritePolicy,
+		BaseProperties.DepthWritePolicy,
 		Properties.DepthWritePolicy);
 
 	Durin::FMaterialStaticProperties Invalid = Properties;

@@ -1,4 +1,5 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "Materials/MaterialProxyTestAccess.h"
 #include "Tasks/TaskScheduler.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheComponent.h"
@@ -161,7 +162,9 @@ namespace
 		using namespace Durin;
 		const auto Factory = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 		require(Factory != nullptr);
+		static const auto Resource = FMaterialProxyTestAccess::MakePSOResource(ERHIFeatureLevel::SM5, std::make_shared<FMaterialShaderMap>());
 		FMaterialPSOPrecacheParams Params;
+		Params.Material = Resource;
 		Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
 		return Params;
 	}
@@ -605,6 +608,54 @@ TEST(FPSOPrecacheTests, MaterialPSOFailureSurvivesObserverCancellationAndOwnerIn
     EXPECT_EQ(Request.GetDiagnostic(), "failed collection");
 }
 
+TEST(FPSOPrecacheTests, DelayedCollectionRetainsOnlyCurrentMaterialResources)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	auto Params = MaterialPSOTestParams();
+	auto Map = std::make_shared<FMaterialShaderMap>();
+	auto Resource = FMaterialProxyTestAccess::MakePSOResource(Params.FeatureLevel, Map);
+	Params.Material = Resource;
+	const auto First = Manager.PrecachePSOs(Params);
+	ASSERT_TRUE(First.IsValid());
+	EXPECT_EQ(Manager.PrecachePSOs(Params).GetValue(), First.GetValue());
+	Params.Material = FMaterialProxyTestAccess::MakePSOResource(Params.FeatureLevel, Map);
+	const auto Other = Manager.PrecachePSOs(Params);
+	ASSERT_NE(Other.GetValue(), First.GetValue());
+	std::weak_ptr<const FMaterial> Retained = Params.Material;
+	Params.Material.reset();
+	Manager.Pump([](const auto&, auto&, auto&) -> FPSOCollectorResult { return {EPSOCollectorPreparation::Pending}; });
+	EXPECT_FALSE(Retained.expired());
+	FMaterialProxyTestAccess::ClearProgram(*Resource);
+	EXPECT_FALSE(First.IsCurrent());
+	uint32 Calls = 0;
+	Manager.Pump([&](const auto& Input, auto&, auto&) -> FPSOCollectorResult {
+		EXPECT_EQ(Input.Material, Retained.lock());
+		++Calls;
+		return {EPSOCollectorPreparation::Ready};
+	});
+	EXPECT_EQ(Calls, 1u);
+	EXPECT_EQ(First.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+	EXPECT_TRUE(Retained.expired());
+	EXPECT_FALSE(Other.IsCurrent());
+	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
+}
+
+TEST(FPSOPrecacheTests, LastCanceledObserverReleasesQueuedMaterialWithoutCollection)
+{
+	using namespace Durin;
+	FMaterialPSORequestManager Manager;
+	auto Params = MaterialPSOTestParams();
+	Params.Material = FMaterialProxyTestAccess::MakePSOResource(Params.FeatureLevel, std::make_shared<FMaterialShaderMap>());
+	std::weak_ptr<const FMaterial> Retained = Params.Material;
+	auto Request = Manager.PrecachePSOs(std::move(Params));
+	ASSERT_TRUE(Request.IsValid());
+	Request.Cancel();
+	Manager.Pump(UnexpectedCollection);
+	EXPECT_TRUE(Retained.expired());
+	EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Canceled);
+}
+
 TEST(FPSOPrecacheTests, InvalidationDuringCollectionDiscardsTheBatch)
 {
 	using namespace Durin;
@@ -631,9 +682,9 @@ TEST(FPSOPrecacheTests, ShadowPSORequirementsUseTheNormalizedDrawingState)
         EXPECT_TRUE(Entry.bRequired);
         EXPECT_FALSE(Entry.Raster.bWireframe);
         EXPECT_FALSE(Entry.Raster.bReversedZ);
-        const auto State = MakeMeshPipelineState(Params.Material, Entry.Raster);
+        const auto State = MakeMeshPipelineState(Params.Material->GetEffectiveProperties(), Entry.Raster);
         const auto Draw = DescribeMeshPipeline(EMeshPipelinePass::ShadowDepth,
-            MakeMeshPipelineState(Params.Material, {true, Entry.Raster.bReverseCulling, false, true}),
+            MakeMeshPipelineState(Params.Material->GetEffectiveProperties(), {true, Entry.Raster.bReverseCulling, false, true}),
             Params.PrecachePSOParams.Topology);
         const auto Precache = DescribeMeshPipeline(EMeshPipelinePass::ShadowDepth, State, Params.PrecachePSOParams.Topology);
         EXPECT_EQ(Draw.Rasterizer, Precache.Rasterizer);
@@ -687,7 +738,6 @@ TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
         { return Pass == Unavailable ? nullptr : Base.GetShaderType(Pass); }
     };
     auto Params = MaterialPSOTestParams();
-    Params.Material.ShadingModel = EMaterialShadingModel::DefaultLit;
     const FLimitedFactory NoShadow(*Local, MaterialMeshPassShadow);
     EXPECT_FALSE(NoShadow.Supports(MaterialMeshPassShadow, {}));
     const auto& Shadow = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
@@ -702,7 +752,7 @@ TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
     const FLimitedFactory NoGBuffer(*Local, MaterialMeshPassGBuffer);
     EXPECT_FALSE(GBuffer.SupportsVertexFactory(NoGBuffer));
     EXPECT_TRUE(Forward.SupportsVertexFactory(NoGBuffer));
-    EXPECT_FALSE(GBuffer.IsMeshRelevant(Params.Material, Params.PrecachePSOParams.Participation, false));
+    EXPECT_FALSE(GBuffer.IsMeshRelevant(Params.Material->GetEffectiveProperties(), Params.PrecachePSOParams.Participation, false));
 }
 
 TEST(FPSOPrecacheTests, MaterialPSORequestsDoNotShareDifferentSceneFeatureLevels)
@@ -713,6 +763,7 @@ TEST(FPSOPrecacheTests, MaterialPSORequestsDoNotShareDifferentSceneFeatureLevels
     High.FeatureLevel = ERHIFeatureLevel::SM5;
     auto Low = High;
     Low.FeatureLevel = ERHIFeatureLevel::ES3_1;
+    Low.Material = FMaterialProxyTestAccess::MakePSOResource(Low.FeatureLevel, std::make_shared<FMaterialShaderMap>());
     auto HighRequest = Manager.PrecachePSOs(High);
     auto LowRequest = Manager.PrecachePSOs(Low);
     ASSERT_TRUE(HighRequest.IsValid());
@@ -817,7 +868,7 @@ namespace
     public:
         Durin::ERHIFeatureLevel FeatureLevel;
         FRegistryProbeCollector(int32 Index, Durin::ERHIFeatureLevel Level) : IPSOCollector(Index), FeatureLevel(Level) {}
-        auto CollectPSOInitializers(const Durin::FSceneRenderPreparationConfig&, const Durin::FMaterialShaderMap&, const Durin::FMaterialStaticProperties&,
+        auto CollectPSOInitializers(const Durin::FSceneRenderPreparationConfig&, const Durin::FMaterial&,
             const Durin::FPSOPrecacheVertexFactoryData&, const Durin::FPSOPrecacheParams&, Durin::FPSOPrecacheDataArray&) -> void override {}
     };
     auto CreateDeferredProbe(Durin::ERHIFeatureLevel Level) -> std::unique_ptr<Durin::IPSOCollector>

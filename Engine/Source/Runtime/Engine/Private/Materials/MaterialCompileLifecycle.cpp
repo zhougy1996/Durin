@@ -25,6 +25,7 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
+#include "RenderingThread.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
@@ -66,7 +67,7 @@ namespace Durin
 
 	auto FMaterial::SetGameThreadShaderMap(DMaterialInterface* Owner,
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap, const FShaderTargetIdentity& Target,
-		const FMaterialShaderEntrySet& RequiredEntries, std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialStaticProperties& StaticProperties,
+		const FMaterialShaderEntrySet& RequiredEntries, std::span<const FMaterialParameterCollectionLayout> Collections,
 		bool bFromMaterialGraph, FObjectCacheContext* Context) -> bool
 	{
 		std::vector<FMaterialParameterCollectionLayout> Bound;
@@ -86,19 +87,20 @@ namespace Durin
 			RetireProgram(Context);
 			return false;
 		}
-		this->ShaderMap = std::move(ShaderMap);
+		if (this->ShaderMap != ShaderMap)
+		{
+			++PSORevision;
+			EffectiveProperties = ShaderMap->GetCompilationOutput().StaticProperties;
+			this->ShaderMap = std::move(ShaderMap);
+		}
 		CollectionBindings = Bound.empty() ? nullptr : std::make_shared<const std::vector<FMaterialParameterCollectionLayout>>(std::move(Bound));
 		Outcome = EMaterialCompileState::Ready;
 		if (CacheInfo.bRetainedHit) FShaderCompilingManager::Get().RecordResidentHit();
 		if (bForCooking) return true;
 
-		const auto ShaderProperties = CanonicalizeMaterialShaderProperties(StaticProperties);
-		auto Properties = Owner->GetStaticProperties();
-		Properties.OpacityMaskThreshold = ShaderProperties.OpacityMaskThreshold;
-		Properties.RefractionMethod = ShaderProperties.RefractionMethod;
-		Properties.RefractionDepthBias = ShaderProperties.RefractionDepthBias;
+		// Batched proxy publication may run after callers observe the new map.
+		RefreshEffectiveProperties();
 		MaterialReload::Track(shared_from_this());
-		AcceptedProperties = std::move(Properties);
 		AcceptedExpressionSources.reset();
 #if DURIN_WITH_EDITORONLY_DATA
 		if (bFromMaterialGraph && GraphCapture)
@@ -230,7 +232,7 @@ namespace Durin
 			if (!bForCooking) GraphCapture = Capture;
 #endif
 			return SetGameThreadShaderMap(bForCooking ? nullptr : GetMaterialInterface(), std::move(Resident),
-				Layout->ManifestOptions.Target, Layout->GetVariants(), Input.Collections, Input.StaticProperties, true, Context);
+				Layout->ManifestOptions.Target, Layout->GetVariants(), Input.Collections, true, Context);
 		}
 		auto Map = FMaterialShaderMap::FindCompiling(Id);
 		const bool Joined = Map != nullptr;
@@ -259,6 +261,7 @@ namespace Durin
 				FMaterialShaderMap::Compile(Map, Environment, Selection, Previous.get());
 			});
 		}
+		if (!bForCooking && IsRenderingThreadRunning()) PublishShaderMap();
 		if (bForCooking || (Manager.IsAcceptingMaterialRequests() && !FScopedOfflinePreparation::IsActive())) return true;
 		Manager.FinishCompilation(GameThreadCompilingShaderMapId);
 		std::vector<FWeakObjectPtr> CompiledAssets;
@@ -284,6 +287,7 @@ namespace Durin
 			&& !Capture->MatchesExpressionData(*Material))
 		{
 			Outcome = EMaterialCompileState::Canceled;
+			if (!bForCooking && IsRenderingThreadRunning()) PublishShaderMap();
 			return false;
 		}
 #endif
@@ -291,6 +295,7 @@ namespace Durin
 		if (CompilingMap.bCanceled || (Material && Result && !MaterialReload::AreCurrent(Result->Target, Result->Dependencies)))
 		{
 			Outcome = EMaterialCompileState::Canceled;
+			if (!bForCooking && IsRenderingThreadRunning()) PublishShaderMap();
 			return false;
 		}
 		const auto& Input = Capture->Graph;
@@ -312,7 +317,7 @@ namespace Durin
 		if (!bForCooking) GraphCapture = Capture;
 #endif
 		return SetGameThreadShaderMap(Material, Result, Layout->ManifestOptions.Target,
-			Layout->GetVariants(), Input.Collections, Input.StaticProperties, true, Context);
+			Layout->GetVariants(), Input.Collections, true, Context);
 	}
 #endif
 

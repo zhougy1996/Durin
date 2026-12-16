@@ -215,8 +215,8 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	ASSERT_NE(MaterialProxy, nullptr);
 	ASSERT_NE(InstanceProxy, nullptr);
 
-	Durin::FMaterialRenderData MaterialData;
-	Durin::FMaterialRenderData InstanceData;
+	Durin::FMaterialRenderRepresentation MaterialData;
+	Durin::FMaterialRenderRepresentation InstanceData;
 	const auto CaptureBindings = [&] {
 		Durin::EnqueueRenderCommand("CaptureThumbnailMaterialProxies",
 			[MaterialProxy, InstanceProxy, &MaterialData, &InstanceData](
@@ -225,8 +225,10 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 				const auto& InstanceSlot = InstanceProxy->GetMaterialRenderProxy(0);
 				ASSERT_TRUE(MaterialSlot);
 				ASSERT_TRUE(InstanceSlot);
-				MaterialData = MaterialSlot->QueryMaterial_RenderThread();
-				InstanceData = InstanceSlot->QueryMaterial_RenderThread();
+				ASSERT_TRUE(MaterialSlot->EvaluateUniformExpressions_RenderThread());
+			MaterialData = MaterialSlot->GetUniformExpressionCache().Representation;
+				ASSERT_TRUE(InstanceSlot->EvaluateUniformExpressions_RenderThread());
+			InstanceData = InstanceSlot->GetUniformExpressionCache().Representation;
 			});
 		Durin::FlushRenderingCommands();
 	};

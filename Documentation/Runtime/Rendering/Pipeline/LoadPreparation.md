@@ -87,20 +87,24 @@ device cache across policy changes. HitProxy cache identity includes the version
 
 ### Material requests
 
-`DMaterialInterface::PrecachePSOs` snapshots the accepted program, effective
-properties, FeatureLevel, Vertex Factory data, primitive participation and
-Renderer configuration. Rejection preserves the caller's output array.
-`MaterialInterface.h` includes `PSOPrecacheMaterialOwner.h` to store the owner
-of the material's observations. Include `PSOPrecache.h` for initializer and
-parameter values and `PSOPrecacheMaterial.h` for request IDs and collectors.
-Renderer selects applicable passes,
-variants and required coverage using the same shader selection and initializer
-builders as drawing. No Scene, live vertex buffer or draw submission is required.
+`DMaterialInterface::PrecachePSOs` retains the accepted `FMaterial` resource
+for the requested configuration. Rejection preserves the caller's output
+array. Include `PSOPrecache.h` for initializer and parameter values and
+`PSOPrecacheMaterial.h` for request IDs and collectors.
 
-`FMaterialPSORequestManager` shares work by those immutable inputs. Each admission
-creates an independent observer; copies alias it. Cancellation withdraws that
-observer only. Material ShaderMap, pipeline, parent-chain changes or destruction
-invalidate matching material observers; numeric parameter changes preserve them.
+`FMaterialPSORequestManager` shares work by resource identity and revision,
+feature level, Vertex Factory data, primitive participation, shader generation
+and Renderer configuration. Different resources can share a ShaderMap while
+requiring different depth state. Map replacement and pipeline policy changes
+invalidate the revision. Numeric parameter edits preserve it. Collection waits
+for the render thread to install that revision and reads the same resource
+properties and pass shader selection as drawing. Shadow shader substitution
+preserves the requested material's raster state. No Scene, live vertex buffer
+or draw submission is required.
+
+Each admission creates an independent observer. Copies alias it. Cancellation
+withdraws that observer only. Material or parent-chain changes and destruction
+invalidate matching observers. The next pump retires abandoned work.
 Shader/device invalidation and Renderer shutdown retire matching work. Failed
 diagnostics remain available, but `IsCurrent` independently prevents reuse.
 
@@ -121,9 +125,9 @@ terminal admission/compilation errors do not retry each frame.
 
 Material/component observer counts and pipeline cache identities have no
 artificial admission quotas. The device queue retains ordinary backpressure
-and serialized native compilation. Completed collection
-releases program/initializer/native observations on the resource-owning thread;
-its weak sharing index does not keep abandoned work alive. A successful precache
+and serialized native compilation. Terminal work releases
+material, initializer and native references on the resource-owning thread.
+Only a weak material reference remains for identity checks. A successful precache
 records preparation, not permanent native residency. Drawing still uses the
 shared cache and recorded execution dependencies after native cache eviction.
 

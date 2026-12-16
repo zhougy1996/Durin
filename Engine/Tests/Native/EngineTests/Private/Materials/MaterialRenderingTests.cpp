@@ -281,8 +281,8 @@ TEST(FMaterialRenderingTests, StaticPropertyChangesUpdateStaticPropertiesWithout
 
 	EXPECT_EQ(Updated.MaterialProxies, Initial.MaterialProxies);
 	EXPECT_NE(
-		Updated.Materials[0].StaticProperties,
-		Initial.Materials[0].StaticProperties);
+		Updated.Properties[0],
+		Initial.Properties[0]);
 
 	Component->UnregisterComponent();
 	WaitForRenderingThread();
@@ -310,11 +310,11 @@ TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassigne
 	ASSERT_EQ(Snapshot.Materials.size(), 2u);
 	for (uint32 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
 	{
-		const Durin::FMaterialRenderData& Default = Snapshot.Materials[SlotIndex];
+		const auto& Default = Snapshot.Materials[SlotIndex];
 		const auto Binding = GetMaterialBinding(Default);
 		EXPECT_EQ(Binding.Textures[0], nullptr);
 		ExpectColorNear(Binding.BaseColor, Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
-		EXPECT_FALSE(Default.IsError());
+		EXPECT_NE(Default.GetRecordId(), 0u);
 		EXPECT_NE(Snapshot.MaterialProxies[SlotIndex], nullptr);
 	}
 	EXPECT_EQ(Snapshot.MaterialProxies[0], Snapshot.MaterialProxies[1]);
@@ -375,8 +375,8 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 		GetMaterialBinding(Updated.Materials[3]).BaseColor,
 		Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
 	EXPECT_EQ(
-		Updated.Materials[0].StaticProperties,
-		Initial.Materials[0].StaticProperties);
+		Updated.Properties[0],
+		Initial.Properties[0]);
 	EXPECT_EQ(Updated.MaterialProxies[0], Updated.MaterialProxies[2]);
 
 	auto* SmallerMesh = Durin::DStaticMesh::CreateDebugTriangle();
