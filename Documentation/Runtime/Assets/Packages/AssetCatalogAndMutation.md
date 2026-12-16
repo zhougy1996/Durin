@@ -176,13 +176,11 @@ Request cancellation belongs to the request. The Registry owns path fences.
 `FSavePackageResult::Error` is the sole optional failure channel. Read, encoding
 and Registry failures retain their original identities; they are not remapped
 through a write-error enumeration. Asset-write policy rejections use the
-`AssetWrite` domain. Only native write reports carry observed write effects. Private byte-transform
-preparation returns a nullable prepared object
-with optional diagnostics; object presence is their sole success signal.
-Revalidation, companion-ownership queries and file-validation callbacks return
-bool with optional diagnostics. Reference-store application also returns bool;
-the mutation owner tracks attempted/published effects. A callback rejection
-without a diagnostic still rejects the operation and cannot become success.
+`AssetWrite` domain. Only native write reports carry observed write effects. Redirector fix-up,
+deletion validation and companion-ownership queries return an optional error.
+An empty result indicates success. A failed ownership
+query cannot establish that a file is unclaimed. The mutation owner tracks
+attempted and published effects.
 Browser capability and execution queries return their operation-specific bools;
 there is no public Valid/Stale/Rejected deletion protocol. File staging tracks
 participant paths and backup roots. The package writer records physical save
@@ -272,10 +270,10 @@ analysis through FAssetDeleteModel; see the [deletion contract](../../../Editor/
 No common editor result envelope is introduced.
 
 Native `FSavePackageResult` and private byte-transform records retain disk effects
-and recovery paths at the owning I/O boundary. Private deletion attempts retain
-their affected paths after rejected repeat execution. Each attempt reports its own error. A false high-level return does not
-prove that no bytes changed: orchestration requiring partial-commit evidence
-observes the owning native persistence boundary. Browser commands return booleans and
+and recovery paths at the owning I/O boundary. Package deletion fences
+affected entries before reporting a partial failure. A failed operation may
+have already changed files. Callers that need evidence of partial commits
+observe the owning native persistence boundary. Browser commands return booleans and
 operation-specific item outputs. Their independent item-update notifier drives refresh from observed content changes;
 the Panel does not receive native write effects or an operation-result envelope.
 Folder validation returns bool with an optional diagnostic; automatic naming
@@ -390,12 +388,14 @@ previous committed work for a subsequent repair or manual recovery.
 ## Deletion And Fix-Up
 
 ObjectTools and FAssetDeleteModel own editor deletion analysis and confirmation.
-The private FAssetDeletionOperation retains whole-package execution facts,
-including entries, blockers, detailed warnings and the irreversible callback.
+The model uses the reference index during scanning and retains the catalog
+snapshot for revalidation. Confirmation warnings count distinct soft-referencing
+packages and individual external occurrences. The model appends warnings to the confirmation
+text in package order and sends each warning to the feedback context.
 AssetTools determines companion ownership using AssetRegistry's bounded reader
-for the current package header and the physical bulk extent. Ownership queries
-filter packages by whether their fixed `.dbulk` sibling intersects the selected
-physical roots or confirmed companion paths before opening the package. A
+for the current package header and the physical bulk extent. Package deletion
+checks potential owners of the selected companions. Folder deletion checks
+ownership of individual files while enumerating the folder. A
 candidate with a cached zero bulk extent still needs inspection because an
 external edit may add a segment. External reference-store registration stays
 in Engine for shared Cook/fix-up use. Rename and Fix Up use the same owner-thread registry
@@ -423,7 +423,8 @@ normal protection. See [Editor Asset Tools](../../../Editor/Architecture/Assets/
 for the editor-facing model and prompt contract.
 
 AssetTools' private native attempt retains the catalog revision, exact
-companion closure, external-store snapshots and confirmed file identities.
+companion closure and external-store snapshots. File hashes live only for the
+duration of the deletion attempt.
 File owns its private immutable ordinary-file/mixed-folder scope and physical
 effect records. Execution checks current files and policy without rebuilding an
 accepted scope. A stale pre-effect rejection may prepare a replacement that needs
@@ -433,7 +434,7 @@ copy, undo record, restore command or reverse callback is retained.
 `ValidatePackageRemovalReferences` observes current references without collecting
 or modifying graphs. The exact model-owned strong registrations are excluded;
 other strong/function owners and external live referencers remain blockers.
-`ReleasePackagesForRemoval` repeats native admission after host validation and
+`ReleasePackagesForRemoval` repeats native admission after file validation and
 checks the complete batch before retiring any resident graph. Selected Dirty
 loss is an explicit editor option; the default native primitive rejects Dirty
 packages. Garbage package registrations retire before deferred collection, and
@@ -445,15 +446,15 @@ and read-only inspectors. Closing a document releases its own registration;
 other consumers may continue to retain the same object. No type whitelist or
 asset-wide reference exemption bypasses this protection.
 
-The physical executor freshly hashes the confirmed selection, supplies complete
-participant identities to the private native attempt, and rechecks each physical
-effect. The native handoff rechecks callback-sensitive live identity and external
-store facts without reopening host-guarded package files or repeating companion
-analysis. Cached hashes and matching size/timestamps do not replace fresh byte
-validation. Physical failures retain every committed, failed and unattempted
-participant, native path/error identity and any uncertain recovery location.
-Verified earlier removals yield partial effects; unobservable post-removal state
-remains uncertain. The same destructive callback cannot run twice.
+AssetTools hashes each distinct package and companion file before releasing
+resident packages. It rechecks live objects, external reference stores and the
+catalog revision after hashing. Immediately before removing each file, the
+delete model checks its path and compares a fresh hash with the recorded one.
+Cached hashes and matching size/timestamps do not replace fresh byte
+validation. A successful removal and a file observed missing at the final
+check both count as evidence of a partial deletion. An inspection error
+cannot establish that a file is absent. Each prepared deletion can enter
+the destructive phase only once.
 
 Rename can update affected references; explicit Fix Up repairs remaining aliases. It rewrites
 tagged hard and soft package fields plus registered external stores, reopens

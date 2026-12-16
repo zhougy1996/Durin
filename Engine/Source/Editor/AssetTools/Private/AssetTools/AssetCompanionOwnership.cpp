@@ -8,20 +8,12 @@
 
 namespace Durin
 {
-	namespace
-	{
-		auto Reject(std::optional<UnifiedError::FError>* OutError, UnifiedError::FError Error) -> bool
-		{ if (OutError) *OutError = std::move(Error); return false; }
-	}
-
 	namespace AssetToolsPrivate
 	{
 		auto InspectAssetCompanionFiles(
 			const FPackageData& Data,
-			std::vector<std::filesystem::path>& OutFiles,
-			std::optional<UnifiedError::FError>* OutError) -> bool
+			std::vector<std::filesystem::path>& OutFiles) -> std::optional<UnifiedError::FError>
 		{
-			if (OutError) OutError->reset();
 			OutFiles.clear();
 			// Ownership is a package metadata fact, not a payload-integrity check.
 			// Read current bounded front matter so external edits cannot hide behind
@@ -29,10 +21,7 @@ namespace Durin
 			FAssetPackageHeader Header;
 			const FAssetRegistryResult HeaderResult = ReadAssetPackageHeader(
 				Data.PhysicalPath, Data.PackagePath, Header);
-			if (!HeaderResult)
-			{
-				return Reject(OutError, Durin::ToError(HeaderResult));
-			}
+			if (!HeaderResult) return Durin::ToError(HeaderResult);
 			if (Header.BulkSegmentExtent != 0)
 			{
 				std::filesystem::path BulkPath =
@@ -40,7 +29,7 @@ namespace Durin
 				BulkPath.replace_extension(".dbulk");
 				OutFiles.push_back(std::move(BulkPath));
 			}
-			return true;
+			return {};
 		}
 
 		auto MayOwnCompanionInRoots(const FPackageData& Data,
@@ -62,9 +51,8 @@ namespace Durin
 
 	auto QueryAssetCompanionOwnership(
 		const std::filesystem::path& PhysicalPath,
-		FAssetCompanionOwnership& OutOwnership, std::optional<UnifiedError::FError>* OutError) -> bool
+		FAssetCompanionOwnership& OutOwnership) -> std::optional<UnifiedError::FError>
 	{
-		if (OutError) OutError->reset();
 		OutOwnership = {};
 		const std::filesystem::path Candidate =
 			std::filesystem::absolute(PhysicalPath).lexically_normal();
@@ -82,14 +70,12 @@ namespace Durin
 					|| ExistenceError == std::errc::not_a_directory))
 				continue;
 			if (ExistenceError)
-				return Reject(OutError, ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(Data.PhysicalPath).generic_string()), ExistenceError}).PushContext("companion owner", Path.ToString()));
+				return ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(Data.PhysicalPath).generic_string()), ExistenceError}).PushContext("companion owner", Path.ToString());
 			std::vector<std::filesystem::path> CompanionFiles;
-			const bool Result = AssetToolsPrivate::InspectAssetCompanionFiles(
-				Data, CompanionFiles, OutError);
-			if (!Result)
+			if (auto Error = AssetToolsPrivate::InspectAssetCompanionFiles(Data, CompanionFiles))
 			{
-				if (OutError && *OutError) (*OutError)->PushContext("companion owner", Path.ToString());
-				return false;
+				Error->PushContext("companion owner", Path.ToString());
+				return Error;
 			}
 			if (std::ranges::contains(CompanionFiles, Candidate))
 				OutOwnership.Owners.push_back(Path);
@@ -104,6 +90,6 @@ namespace Durin
 			: OutOwnership.Owners.size() == 1
 			? EAssetCompanionOwnershipState::Owned
 			: EAssetCompanionOwnershipState::Ambiguous;
-		return true;
+		return {};
 	}
 }

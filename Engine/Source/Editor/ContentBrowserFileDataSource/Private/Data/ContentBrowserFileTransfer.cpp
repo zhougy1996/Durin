@@ -62,9 +62,8 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 						return true;
 					}
 					FAssetCompanionOwnership Ownership;
-					std::optional<UnifiedError::FError> OwnershipResultError;
-					const bool OwnershipResult = QueryAssetCompanionOwnership(Path, Ownership, &OwnershipResultError);
-					if (!OwnershipResult) { Error = (OwnershipResultError ? OwnershipResultError->ToString() : std::string{}); return false; }
+					if (auto Failure = QueryAssetCompanionOwnership(Path, Ownership))
+					{ Error = Failure->ToString(); return false; }
 					if (Ownership.State != EAssetCompanionOwnershipState::Unclaimed)
 					{
 						if (Independent || Ownership.State == EAssetCompanionOwnershipState::Ambiguous) { Error = "Transfer the owning package instead of a managed companion: " + (Ownership.Owners.empty() ? std::string{} : Ownership.Owners.front().ToString()); return false; }
@@ -83,8 +82,7 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 				if (!Directory)
 				{
 					FAssetCompanionOwnership TargetOwnership;
-					std::optional<UnifiedError::FError> InspectionError;
-					if (!QueryAssetCompanionOwnership(To, TargetOwnership, &InspectionError))
+					if (auto InspectionError = QueryAssetCompanionOwnership(To, TargetOwnership))
 					{ Error = InspectionError->ToString(); return false; }
 					if (TargetOwnership.State != EAssetCompanionOwnershipState::Unclaimed)
 					{ Error = "A package companion owns the destination path."; return false; }
@@ -132,9 +130,9 @@ namespace Durin::ContentBrowser::FileDataSource::Private
 				continue;
 			}
 			FAssetCompanionOwnership Ownership;
-			if (!QueryAssetCompanionOwnership(Entry.Source, Ownership) || Ownership.State != EAssetCompanionOwnershipState::Unclaimed)
+			if (QueryAssetCompanionOwnership(Entry.Source, Ownership) || Ownership.State != EAssetCompanionOwnershipState::Unclaimed)
 			{ ReportDiagnostic(Inputs, ELogLevel::Error, "File ownership changed before transfer."); Stopped = true; break; }
-			if (!QueryAssetCompanionOwnership(Entry.Target, Ownership) || Ownership.State != EAssetCompanionOwnershipState::Unclaimed)
+			if (QueryAssetCompanionOwnership(Entry.Target, Ownership) || Ownership.State != EAssetCompanionOwnershipState::Unclaimed)
 			{ ReportDiagnostic(Inputs, ELogLevel::Error, "Destination ownership changed before transfer."); Stopped = true; break; }
 			if (!Admitted(Inputs, &Error)) { ReportDiagnostic(Inputs, ELogLevel::Error, Error); Stopped = true; break; }
 			const auto Identity = FFileHelper::HashFileXx128(Entry.Source);

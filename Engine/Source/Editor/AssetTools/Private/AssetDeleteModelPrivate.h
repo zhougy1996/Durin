@@ -1,11 +1,12 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "AssetDeleteModel.h"
-#include "AssetTools/NativeAssetDeletion.h"
 #include "Asset/MutationExtensions.h"
+#include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/References.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/WeakObjectPtr.h"
+#include "Misc/FeedbackContext.h"
 
 namespace Durin
 {
@@ -22,6 +23,13 @@ namespace Durin
 			std::unordered_map<FPackagePath, std::optional<std::unordered_set<FTopLevelAssetPath>>> Targets;
 		};
 	}
+
+	// Owns the expected catalog metadata and companion closure of one selected package.
+	struct FAssetDeletionEntry
+	{
+		FPackageData RegistryEntry;
+		std::vector<std::filesystem::path> CompanionFiles;
+	};
 
 	struct FAssetDeleteModel::FImpl
 	{
@@ -41,37 +49,27 @@ namespace Durin
 		int32 Deleted = 0;
 		bool bAllowed = false, bAttempted = false, bDispatching = false;
 		std::string Diagnostic;
+		std::string ConfirmationWarnings;
 
-		ASSETTOOLS_API auto PreparePackages(const FAssetDeletionRequest&, FFeedbackContext* Warn = nullptr) -> bool;
-		ASSETTOOLS_API auto ValidatePackages(std::optional<UnifiedError::FError>* OutError = nullptr) const -> bool;
-		ASSETTOOLS_API auto DeletePackages(const FAssetDeletionCommit&) -> FAssetDeletionResult;
+		ASSETTOOLS_API auto PreparePackages(std::vector<FPackagePath> Paths, FFeedbackContext* Warn = nullptr) -> bool;
+		ASSETTOOLS_API auto DeletePackages() -> std::optional<UnifiedError::FError>;
 
-		auto ValidateFiles(const FAssetDeletionCommit& Commit, std::optional<UnifiedError::FError>* OutError) -> bool;
-		auto RecordRemovedFiles() -> void;
+		static auto SafeFile(const std::filesystem::path& Path) -> bool;
+		auto ValidatePackages(std::unordered_map<std::string, FXxHash128>& ConfirmedBytes) const
+			-> std::optional<UnifiedError::FError>;
 
-		auto ScanPackages(std::span<const FPackagePath> Paths,
-			std::span<const std::filesystem::path> Roots,
-			std::optional<UnifiedError::FError>* OutError) -> bool;
-		auto ValidateResidents(std::optional<UnifiedError::FError>* OutError) const -> bool;
+		auto ScanPackages(std::vector<FPackagePath> SortedPaths, FFeedbackContext& Feedback) -> bool;
 
-		std::vector<const FStrongObjectPtr*> RetainedOwners;
 		FAssetReferenceStoreCapture ReferenceStores;
 		std::vector<FAssetDeletionEntry> Entries;
-		std::vector<FAssetDeletionWarning> Warnings;
-		std::vector<FAssetDeletionBlocker> Blockers;
 		std::vector<std::filesystem::path> CompanionScope;
 		bool bPrepared = false;
 		bool bExecuted = false;
 		bool bBusy = false;
 		struct FResident { FWeakObjectPtr Package; bool bWasDirty; std::vector<FObjectKey> Exports; };
 		std::vector<FResident> Residents;
-		FAssetRegistrySnapshot PreparedSnapshot;
-		FAssetDeletionFileIdentities ConfirmedBytes;
-		std::unordered_set<std::string> RemovedFiles;
-		std::vector<std::filesystem::path> AffectedFiles;
+		FAssetCatalogSnapshot PreparedCatalog;
 		std::unordered_map<FPackagePath, std::vector<std::filesystem::path>> OutsideCompanions;
-
-
 	};
 }
 

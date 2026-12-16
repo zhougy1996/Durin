@@ -137,7 +137,7 @@ namespace Durin
 				if (!Directory)
 				{
 					FAssetCompanionOwnership Ownership;
-					if (!QueryAssetCompanionOwnership(Path, Ownership) || Ownership.State != EAssetCompanionOwnershipState::Unclaimed) return;
+					if (QueryAssetCompanionOwnership(Path, Ownership) || Ownership.State != EAssetCompanionOwnershipState::Unclaimed) return;
 				}
 				Batch.Changes.push_back({Kind, Kind == EContentChangeKind::Removed ? Path : std::string{}, Kind == EContentChangeKind::Removed ? std::string{} : Path, {}, {}, Directory});
 			};

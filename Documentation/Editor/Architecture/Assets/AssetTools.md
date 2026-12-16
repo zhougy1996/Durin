@@ -171,11 +171,12 @@ use `FAssetDeleteModel`; object counts describe retired selected objects, while
 folder counts describe removed selected folders, matching UE's parameter/result
 roles; recursive descendant effects remain private facts. `DoDelete` reports acceptance
 of an action, independently of persistence success and the deleted-object count.
-The public `FDeleteItemsResult` contains both counts. The private physical
-callback records paths it removed or could no longer verify after removal.
-The coordinator uses these paths on failure to fence stale catalog entries.
-It reports a pending Registry update when physical removal completed and catalog
-publication failed. A rejected repeat attempt preserves the affected paths.
+The public `FDeleteItemsResult` contains both counts. The model deletes each
+package file followed by its companions. If deletion fails after any removal
+or a confirmed file is missing, the model fences the selected packages.
+A catalog publication failure also fences the selection. When all files are
+confirmed absent and inspection succeeded, the diagnostic calls for Registry
+reconciliation. Retrying a completed attempt cannot repeat the deletion.
 
 `DeleteObjects` delegates to `DeleteItems`, matching UE's entrypoint roles.
 ObjectTools shares model scanning, confirmation and object execution with
@@ -199,9 +200,9 @@ private model-backed command and consumes its returned effects.
 Analysis and final native/file validation remain separate phases: analysis does
 not authorize later I/O without fresh scope, ownership and byte checks. Changed
 scope consumes the current model without destructive I/O; interactive retry
-constructs and confirms a fresh model. Partial commits and failures remain
-inspectable on the completed model. Feedback may create another model, but never
-restart the completed one or repeat its effects.
+constructs and confirms a fresh model. The model reports failures through
+feedback and preserves the deleted-object count. Feedback may create another
+model, but never restart the completed one or repeat its effects.
 
 All synchronous deletion paths share one model scan loop with scoped slow-task
 progress and the requested `AllowCancelDuringDelete` policy. Cancellation stops

@@ -119,9 +119,8 @@ namespace Durin
 			if (Extension == ".dasset" || Extension == ".dbulk")
 			{ if (Error) *Error = "Package and bulk files must be operated on through their owning package."; return false; }
 			FAssetCompanionOwnership Ownership;
-			std::optional<UnifiedError::FError> Failure;
-			if (!QueryAssetCompanionOwnership(Item.PhysicalPath, Ownership, &Failure))
-			{ if (Error) *Error = Failure ? Failure->ToString() : "Could not inspect file ownership."; return false; }
+			if (auto Failure = QueryAssetCompanionOwnership(Item.PhysicalPath, Ownership))
+			{ if (Error) *Error = Failure->ToString(); return false; }
 			if (Ownership.State != EAssetCompanionOwnershipState::Unclaimed)
 			{ if (Error) *Error = "This file belongs to an asset package. Select its owning asset."; return false; }
 			return true;

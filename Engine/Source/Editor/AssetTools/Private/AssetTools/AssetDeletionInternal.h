@@ -2,7 +2,8 @@
 
 #include "CoreMinimal.h"
 
-#include "AssetTools/NativeAssetDeletion.h"
+#include "AssetRegistry/Catalog.h"
+#include "Misc/UnifiedError.h"
 
 namespace Durin::AssetToolsPrivate
 {
@@ -10,5 +11,5 @@ namespace Durin::AssetToolsPrivate
 	auto MayOwnCompanionInRoots(const FPackageData& Data,
 		std::span<const std::filesystem::path> NormalizedRoots) -> bool;
 	auto InspectAssetCompanionFiles(const FPackageData& Data,
-		std::vector<std::filesystem::path>& OutFiles, std::optional<UnifiedError::FError>* OutError = nullptr) -> bool;
+		std::vector<std::filesystem::path>& OutFiles) -> std::optional<UnifiedError::FError>;
 }

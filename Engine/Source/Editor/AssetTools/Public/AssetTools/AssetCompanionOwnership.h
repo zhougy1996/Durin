@@ -24,10 +24,9 @@ namespace Durin
 		std::vector<FPackagePath> Owners;
 	};
 
-	// Failure is distinct from Unclaimed; ownership output is valid only on success.
-	ASSETTOOLS_API auto QueryAssetCompanionOwnership(
+	// An empty error means the ownership result is valid, including Unclaimed.
+	[[nodiscard]] ASSETTOOLS_API auto QueryAssetCompanionOwnership(
 		const std::filesystem::path& PhysicalPath,
-		FAssetCompanionOwnership& OutOwnership,
-		std::optional<UnifiedError::FError>* OutError = nullptr) -> bool;
+		FAssetCompanionOwnership& OutOwnership) -> std::optional<UnifiedError::FError>;
 
 } // namespace Durin

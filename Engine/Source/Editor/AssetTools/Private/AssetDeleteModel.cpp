@@ -1,6 +1,5 @@
 #include "AssetDeleteModel.h"
 #include "AssetTools/AssetCompanionOwnership.h"
-#include "AssetTools/NativeAssetDeletion.h"
 #include "AssetTools/AssetDeletionInternal.h"
 #include "AssetDeleteModelPrivate.h"
 #include "Asset/Load.h"
@@ -32,17 +31,18 @@ namespace Durin
 			}
 			return false;
 		}
-		auto SafeFile(const std::filesystem::path& Path) -> bool
-		{
-			const auto Mount = ContentStorage::FContentMountPaths::ResolveMountPath(Path.generic_string());
-			if (!Mount || !Mount.Mount->bContentWritable) return false;
-			std::error_code Error;
-			std::filesystem::path Reparse;
-			if (ContentStorage::FindReparsePointInPath(Mount.Mount->GetContentDir(), Path, Reparse, Error) || Error) return false;
-			const auto Status = std::filesystem::status(Path, Error);
-			return !Error && std::filesystem::is_regular_file(Status)
-				&& (Status.permissions() & std::filesystem::perms::owner_write) != std::filesystem::perms::none;
-		}
+	}
+
+	auto FAssetDeleteModel::FImpl::SafeFile(const std::filesystem::path& Path) -> bool
+	{
+		const auto Mount = ContentStorage::FContentMountPaths::ResolveMountPath(Path.generic_string());
+		if (!Mount || !Mount.Mount->bContentWritable) return false;
+		std::error_code Error;
+		std::filesystem::path Reparse;
+		if (ContentStorage::FindReparsePointInPath(Mount.Mount->GetContentDir(), Path, Reparse, Error) || Error) return false;
+		const auto Status = std::filesystem::status(Path, Error);
+		return !Error && std::filesystem::is_regular_file(Status)
+			&& (Status.permissions() & std::filesystem::perms::owner_write) != std::filesystem::perms::none;
 	}
 
 	AssetToolsPrivate::FDeleteReferenceScan::FDeleteReferenceScan(std::span<DObject* const> Roots)
@@ -140,6 +140,7 @@ namespace Durin
 		if (S.State == EState::StartScanning)
 		{
 			S.Roots.clear(); S.Owners.clear(); S.Partial.clear(); S.Shapes.clear(); S.Bytes.clear(); S.Diagnostic.clear();
+			S.ConfirmationWarnings.clear();
 			for (const auto& Pending : S.Pending) { S.Roots.push_back(Pending->GetObject()); S.Owners.push_back(&Pending->Object); }
 			for (auto* Object : S.Roots)
 			{
@@ -177,8 +178,7 @@ namespace Durin
 		}
 		if (S.State == EState::UpdateActions)
 		{
-			FAssetDeletionRequest Request;
-			Request.RetainedOwners = S.Owners;
+			std::vector<FPackagePath> AssetPaths;
 			std::unordered_set<DPackage*> Packages;
 			for (auto* Object : S.Roots) if (IsValid(Object)) Packages.insert(Object->GetPackage());
 			for (auto* Package : Packages)
@@ -186,7 +186,7 @@ namespace Durin
 				std::vector<DObject*> Selected;
 				for (auto* Object : S.Roots) if (Object->GetPackage() == Package) Selected.push_back(Object);
 				const auto Entry = FindPackageExact(Package->GetPackagePathIdentity());
-				if (Entry && Selected.size() == Package->GetTopLevelAssets().size()) Request.AssetPaths.push_back(Entry->PackagePath);
+				if (Entry && Selected.size() == Package->GetTopLevelAssets().size()) AssetPaths.push_back(Entry->PackagePath);
 				else
 				{
 					FImpl::FPartial Partial{FWeakObjectPtr(Package), {}, Package->IsDirty()};
@@ -195,27 +195,27 @@ namespace Durin
 					if (Entry)
 					{
 						std::vector<std::filesystem::path> Companions;
-						if (!AssetToolsPrivate::InspectAssetCompanionFiles(*Entry, Companions)) S.bAllowed = false;
+						if (AssetToolsPrivate::InspectAssetCompanionFiles(*Entry, Companions)) S.bAllowed = false;
 						for (const auto& File : Companions)
 						{
 							FAssetCompanionOwnership Ownership;
 							const auto Identity = FFileHelper::HashFileXx128(File);
-							if (!QueryAssetCompanionOwnership(File, Ownership) || Ownership.Owners.size() != 1
-								|| Ownership.Owners.front() != Entry->PackagePath || !SafeFile(File) || !Identity) S.bAllowed = false;
+							if (QueryAssetCompanionOwnership(File, Ownership) || Ownership.Owners.size() != 1
+								|| Ownership.Owners.front() != Entry->PackagePath || !FImpl::SafeFile(File) || !Identity) S.bAllowed = false;
 							else { S.Bytes.emplace(File.generic_string(), *Identity); S.Partial.back().Files.push_back(File); }
 						}
 						const auto Hash = FFileHelper::HashFileXx128(Entry->PhysicalPath);
-						if (!Hash || !SafeFile(Entry->PhysicalPath)) S.bAllowed = false;
+						if (!Hash || !FImpl::SafeFile(Entry->PhysicalPath)) S.bAllowed = false;
 						else { S.Bytes.emplace(Entry->PhysicalPath, *Hash); S.Partial.back().Files.emplace_back(Entry->PhysicalPath); }
 					}
 				}
 			}
 			FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) { if (Level >= ELogLevel::Error) S.Diagnostic += std::string(Message) + "\n"; });
-			S.bAllowed &= S.PreparePackages(Request, &Feedback);
+			S.bAllowed &= S.PreparePackages(std::move(AssetPaths), &Feedback);
 			for (const auto& Entry : S.Entries)
 			{
-				S.bAllowed &= SafeFile(Entry.RegistryEntry.PhysicalPath);
-				for (const auto& File : Entry.CompanionFiles) S.bAllowed &= SafeFile(File);
+				S.bAllowed &= FImpl::SafeFile(Entry.RegistryEntry.PhysicalPath);
+				for (const auto& File : Entry.CompanionFiles) S.bAllowed &= FImpl::SafeFile(File);
 			}
 			if (!S.bAllowed && S.Diagnostic.empty()) S.Diagnostic = "Deletion is blocked by a reference, active native owner, loading state or file protection.";
 			SetState(EState::Finished);
@@ -226,7 +226,7 @@ namespace Durin
 	auto FAssetDeleteModel::DoDelete() -> bool
 	{
 		CheckGameThread();
-		if (!CanDelete() || Impl->bDispatching) return false;
+		if (!CanDelete() || Impl->bDispatching || Impl->bExecuted) return false;
 		auto& S = *Impl;
 		// Freeze the attempt before invoking extensible admission callbacks.
 		S.bAttempted = true;
@@ -251,7 +251,7 @@ namespace Durin
 		for (const auto& [Path, Expected] : S.Bytes)
 		{
 			const auto Actual = FFileHelper::HashFileXx128(Path);
-			if (!SafeFile(Path) || !Actual || *Actual != Expected) return false;
+			if (!FImpl::SafeFile(Path) || !Actual || *Actual != Expected) return false;
 		}
 		for (const auto& Shape : S.Shapes)
 		{
@@ -262,32 +262,12 @@ namespace Durin
 		if (std::ranges::any_of(S.Roots, HasDeletionBlocker)) return false;
 		for (const auto& Entry : S.Entries)
 		{
-			if (!SafeFile(Entry.RegistryEntry.PhysicalPath)) return false;
-			for (const auto& Path : Entry.CompanionFiles) if (!SafeFile(Path)) return false;
+			if (!FImpl::SafeFile(Entry.RegistryEntry.PhysicalPath)) return false;
+			for (const auto& Path : Entry.CompanionFiles) if (!FImpl::SafeFile(Path)) return false;
 		}
-		bool Accepted = false;
-		const auto Deleted = S.DeletePackages({.Delete = [&](auto& Removed) -> std::expected<void, UnifiedError::FError> {
-			Accepted = true;
-			for (const auto& Entry : S.Entries)
-			{
-				std::vector<std::filesystem::path> Files{Entry.RegistryEntry.PhysicalPath};
-				Files.insert(Files.end(), Entry.CompanionFiles.begin(), Entry.CompanionFiles.end());
-				for (const auto& File : Files)
-				{
-					const auto Expected = S.ConfirmedBytes.find(std::filesystem::absolute(File).lexically_normal().generic_string());
-					const auto Actual = FFileHelper::HashFileXx128(File);
-					if (!SafeFile(File) || !Actual || Expected == S.ConfirmedBytes.end() || *Actual != Expected->second)
-						return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Deletion file changed immediately before destruction."});
-					std::error_code Error;
-					if (!std::filesystem::remove(File, Error) || Error)
-						return std::unexpected(UnifiedError::FError{AssetWriteErrors::IoError, "Could not remove " + File.generic_string()});
-					Removed.push_back(File);
-				}
-			}
-			return {};
-		}});
-		if (Deleted.Error) FFeedbackContext::Get().Error(Deleted.Error->ToString());
-		if (!Accepted) return false;
+		const auto DeleteError = S.DeletePackages();
+		if (DeleteError) FFeedbackContext::Get().Error(DeleteError->ToString());
+		if (!S.bExecuted) return false;
 		for (const auto& Partial : S.Partial)
 		{
 			auto* Package = Cast<DPackage>(Partial.Package.Get());
@@ -315,7 +295,7 @@ namespace Durin
 			{
 				const auto Identity = FFileHelper::HashFileXx128(File);
 				const auto Expected = S.Bytes.find(File.generic_string());
-				Safe &= SafeFile(File) && Identity && Expected != S.Bytes.end() && *Identity == Expected->second;
+				Safe &= FImpl::SafeFile(File) && Identity && Expected != S.Bytes.end() && *Identity == Expected->second;
 			}
 			if (!Safe) { FFeedbackContext::Get().Error("Remaining deletion participants changed after an earlier committed effect."); break; }
 			const FStrongObjectPtr PackageLifetime(Package);
@@ -336,7 +316,7 @@ namespace Durin
 
 		for (const auto& Pending : S.Pending) if (!Pending->Object.Get()) ++S.Deleted;
 		RequestGarbageCollection();
-		return Accepted;
+		return true;
 	}
 	auto FAssetDeleteModel::GetPendingDeletedAssets() const -> std::span<const std::unique_ptr<FPendingDelete>> { return Impl->Pending; }
 	auto FAssetDeleteModel::GetDeletedObjectCount() const -> int32
@@ -348,7 +328,7 @@ namespace Durin
 	auto FAssetDeleteModel::GetProgressText() const -> std::string
 	{
 		std::string Text = Impl->Diagnostic.empty() ? std::format("{} of {} objects analyzed. Selected unsaved changes will be discarded.", Impl->Scanned, Impl->Pending.size()) : Impl->Diagnostic;
-		for (const auto& Warning : Impl->Warnings) Text += "\n" + Warning.Details;
+		Text += Impl->ConfirmationWarnings;
 		return Text;
 	}
 	auto FAssetDeleteModel::GetState() const -> EState { return Impl->State; }

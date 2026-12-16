@@ -65,7 +65,7 @@ namespace Durin
 					else
 					{
 						FAssetCompanionOwnership Ownership;
-						if (!QueryAssetCompanionOwnership(Path, Ownership) ||
+						if (QueryAssetCompanionOwnership(Path, Ownership) ||
 							Ownership.State == EAssetCompanionOwnershipState::Ambiguous) return false;
 						Entry.AssetFile = Ownership.State == EAssetCompanionOwnershipState::Owned;
 					}
