@@ -14,7 +14,17 @@ Stages 13C-1 and 13C-2 established collection and V16 persistence on
 Stage 13C-4 migrates the workspace on cc58a178d. The single V16 reader
 now handles authored and cooked packages. Stage 13A-1 adds direct Linker
 reference extraction. Stage 13A-2 moves Cook dependency discovery to that
-path. Next, migrate reachability, rename and redirector fix-up in 13A-3.
+path. Stage 13A-3 moves reachability, rename and redirector fix-up to
+`ReadAssetPackageReferences`. Next, migrate deletion and offline inspection
+consumers in 13B.
+
+Stage 13A-3 passed 421 tests across AssetPackageTests, AssetReferenceStoreTests,
+EditorAssetWorkflowTests, MaterialFunctionTests and CookFunctionalTests on
+Windows MSVC Debug (a7db87a17 plus the changes in this commit). Coverage
+includes file admission, mounted identity, fingerprints for empty results,
+rewritten loaded and unloaded referencers, and a two-hop redirect chain
+with a preserved map key route. DurinAssetTool, Sandbox and RoadWeaver built
+for the editor and both Debug Game receipts passed.
 
 Stage 13A-2 passed 397 tests across CookFunctionalTests, AssetCookTests,
 AssetPackageTests and PrimaryAssetTests on Windows MSVC Debug
@@ -172,7 +182,7 @@ asset. It no longer inspects cooked storage or caches file fingerprints.
 
 ### Stage 13A-3: Migrate precise reference consumers
 
-- [ ] Expose package-based reference queries while keeping Linker traversal
+- [x] Expose package-based reference queries while keeping Linker traversal
   private. Migrate reachability, rename and redirector fix-up. Verify routes,
   redirect chains and rewritten references in editor workflow tests.
 

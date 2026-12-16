@@ -617,14 +617,9 @@ namespace Durin
 			if (!VerifiedPackages.insert(Package.SourcePath).second) continue;
 			const FAssetMutationStagingEntry& Entry =
 				State.Staging.Entries[Package.StagingEntry];
-			FAssetPackageInspection Inspection;
-			if (auto Prepared = InspectAssetPackage(
-				Entry.PhysicalPath.generic_string(), Package.SourcePath, Inspection); !Prepared)
-				return PublicationFailed(std::move(Prepared.error()));
 			std::vector<FAssetReferenceEdge> References;
-			if (auto Prepared = ExtractAssetReferences(
-				Package.SourcePath, Inspection, References); !Prepared)
-				return PublicationFailed(std::move(Prepared.error()));
+			if (auto Read = ReadAssetPackageReferences(Entry.PhysicalPath.generic_string(), Package.SourcePath, References); !Read)
+				return PublicationFailed(std::move(Read.error()));
 			VerifiedEdges.insert(VerifiedEdges.end(),
 				std::make_move_iterator(References.begin()),
 				std::make_move_iterator(References.end()));

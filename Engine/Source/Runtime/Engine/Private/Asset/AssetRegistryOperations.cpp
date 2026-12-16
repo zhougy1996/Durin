@@ -2,7 +2,6 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/References.h"
-#include "Asset/PackageInspection.h"
 #include "AssetRegistry/Scan.h"
 #include "AssetRegistryOperationsInternal.h"
 #include "AssetRegistry/RegistryResult.h"
@@ -242,14 +241,9 @@ namespace Durin
 					RegistrySnapshot, Resolution); !Validation) return Validation;
 				Pending.push_back({Dependency, {}, std::format("hard dependency of {}", Source.ToString())});
 			}
-			FAssetPackageInspection Inspection;
-			auto InspectionResult = InspectAssetPackage(
-				SourceData->PhysicalPath, Source, Inspection);
-			if (!InspectionResult) return InspectionResult;
 			std::vector<FAssetReferenceEdge> ExactReferences;
-			InspectionResult = ExtractAssetReferences(
-				Source, Inspection, ExactReferences);
-			if (!InspectionResult) return InspectionResult;
+			if (auto Read = ReadAssetPackageReferences(SourceData->PhysicalPath, Source, ExactReferences); !Read)
+				return std::unexpected(std::move(Read.error()));
 			for (const FAssetReferenceEdge& Reference : ExactReferences)
 			{
 				if (Reference.Kind == EAssetReferenceKind::Redirect) continue;

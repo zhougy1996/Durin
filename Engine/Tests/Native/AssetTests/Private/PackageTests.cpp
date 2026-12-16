@@ -34,6 +34,7 @@
 #include "Asset/Mutation.h"
 #include "Asset/PackageEditing.h"
 #include "Asset/AssetCook.h"
+#include "Asset/References.h"
 #if DURIN_WITH_EDITOR
 	#include "AssetTools/MutationTesting.h"
 	#include "NativeAssetRenameTestSupport.h"
@@ -10287,8 +10288,46 @@ namespace
 			ASSERT_TRUE(ExtractAssetReferences(Path, Inspection, Expected, Internal));
 			auto Result = AssetPrivate::TaggedPackage::ExtractReferences(Linker, Inspection.Fingerprint, Edges, Internal);
 			ASSERT_TRUE(Result) << Result.error().ToString();
+			if (!Internal)
+			{
+				std::vector<FAssetReferenceEdge> DiskEdges;
+				auto Fingerprint = ReadAssetPackageReferences(File->PhysicalPath, Path, DiskEdges);
+				ASSERT_TRUE(Fingerprint) << Fingerprint.error().ToString();
+				EXPECT_EQ(*Fingerprint, Inspection.Fingerprint);
+				EXPECT_EQ(DiskEdges, Expected);
+			}
 			EXPECT_EQ(Edges, Expected);
 		}
+	}
+}
+
+TEST(FPackageAssetTests, ExactReferenceReadsRequireMatchingIdentityAndBothFileLocks)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path, Other;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ExactRead", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/Other", Other));
+	DSoftPackageAssetForTest* Owner = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Owner));
+	Owner->Direct = MakeFormerMainObjectPath(Other);
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	const auto File = FindPackageExact(Path);
+	ASSERT_TRUE(File);
+	std::vector<FAssetReferenceEdge> Edges;
+	ASSERT_TRUE(ReadAssetPackageReferences(File->PhysicalPath, Path, Edges));
+	ASSERT_EQ(Edges.size(), 1u);
+	EXPECT_FALSE(ReadAssetPackageReferences(File->PhysicalPath, Other, Edges));
+	EXPECT_TRUE(Edges.empty());
+	for (const auto* Extension : {".dasset", ".dbulk"})
+	{
+		const std::array Files{std::filesystem::path(File->PhysicalPath).replace_extension(Extension)};
+		auto Write = FPackageFileAccess::TryAcquire(Files, true);
+		ASSERT_TRUE(Write);
+		auto Read = ReadAssetPackageReferences(File->PhysicalPath, Path, Edges);
+		ASSERT_FALSE(Read);
+		EXPECT_TRUE(Read.error().Is(AssetLoadErrors::InUse));
+		EXPECT_TRUE(Edges.empty());
 	}
 }
 
@@ -10934,6 +10973,57 @@ TEST(FPackageAssetTests, ReferenceIndexInvalidatesSourceSaveMoveAndDeleteMutatio
 #endif
 }
 
+#if DURIN_WITH_EDITOR
+TEST(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRoute)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath First, Second, Final, Source;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ChainFirst", First));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ChainSecond", Second));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ChainFinal", Final));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ChainSource", Source));
+	DPackageAssetForTest* Target = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Final, Target));
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	DAssetRedirector* Middle = nullptr;
+	DAssetRedirector* Start = nullptr;
+	ASSERT_TRUE(Testing::CreateAssetRedirectorForTests(Second, Final, Middle));
+	ASSERT_TRUE(SavePackage(Middle->GetPackage()));
+	ASSERT_TRUE(Testing::CreateAssetRedirectorForTests(First, Final, Start));
+	Start->SetDestinationObject(Middle);
+	ASSERT_TRUE(SavePackage(Start->GetPackage()));
+	DSoftPackageAssetForTest* Owner = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Owner));
+	Owner->Map.emplace("chain", DSoftPackageAssetForTest::FSoftReference(MakeFormerMainObjectPath(First)));
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	for (const auto& Path : {Source, First, Second}) ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	const auto File = FindPackageExact(Source);
+	ASSERT_TRUE(File);
+	const auto Constructions = GSoftPackageConstructionCount;
+	std::vector<FAssetReferenceEdge> Before, After;
+	ASSERT_TRUE(ReadAssetPackageReferences(File->PhysicalPath, Source, Before));
+	ASSERT_EQ(Before.size(), 1u);
+	ASSERT_EQ(Before.front().Route.size(), 1u);
+	EXPECT_FALSE(Before.front().Route.front().MapKeyToken.empty());
+	EXPECT_EQ(Before.front().TargetPath, MakeFormerMainObjectPath(First));
+	EXPECT_EQ(ResolvePackagePath(First).RedirectChain, (std::vector{First, Second}));
+	std::vector<FPackagePath> Reachable;
+	ASSERT_TRUE(BuildCookReachability(std::span{&Source, 1}, Reachable));
+	EXPECT_EQ(Reachable, (std::vector{Final, Source}));
+	auto Fixup = FixupPackageFilesForTesting(std::span{&Second, 1}, EPackageAliasFixupTestMode::RewriteAndDelete);
+	ASSERT_TRUE(Fixup.Result) << Fixup.Result.error().ToString();
+	EXPECT_FALSE(FindPackageExact(First));
+	EXPECT_FALSE(FindPackageExact(Second));
+	ASSERT_TRUE(ReadAssetPackageReferences(File->PhysicalPath, Source, After));
+	ASSERT_EQ(After.size(), 1u);
+	EXPECT_EQ(After.front().TargetPath, MakeFormerMainObjectPath(Final));
+	EXPECT_EQ(After.front().Route, Before.front().Route);
+	EXPECT_NE(After.front().SourceFingerprint.ContentHash, Before.front().SourceFingerprint.ContentHash);
+	EXPECT_EQ(GSoftPackageConstructionCount, Constructions);
+}
+#endif
+
 TEST(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
 {
 #if DURIN_WITH_EDITOR
@@ -10986,6 +11076,15 @@ TEST(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
 	auto UnloadedTargets = Durin::CaptureAssetReferenceIndex().FindTargets(UnloadedOwnerPath);
 	EXPECT_EQ(LoadedTargets, (std::vector<Durin::FPackagePath>{NewPath}));
 	EXPECT_EQ(UnloadedTargets, (std::vector<Durin::FPackagePath>{NewPath}));
+	for (const auto& Path : {LoadedOwnerPath, UnloadedOwnerPath})
+	{
+		const auto File = Durin::FindPackageExact(Path);
+		ASSERT_TRUE(File);
+		std::vector<Durin::FAssetReferenceEdge> Edges;
+		ASSERT_TRUE(Durin::ReadAssetPackageReferences(File->PhysicalPath, Path, Edges));
+		ASSERT_EQ(Edges.size(), 4u);
+		for (const auto& Edge : Edges) EXPECT_EQ(Edge.TargetPath.GetPackagePath(), NewPath);
+	}
 	RestartAssetRuntimeForTests();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(UnloadedOwnerPath), (std::vector<Durin::FPackagePath>{NewPath}));

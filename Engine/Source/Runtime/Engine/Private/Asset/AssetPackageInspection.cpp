@@ -6,9 +6,11 @@
 #include "DObject/PackageLinker.h"
 #include "AssetPackageFingerprintInternal.h"
 #include "Asset/PackageResource.h"
+#include "Asset/References.h"
 #include "DObject/PackageValueCodec.h"
 #include "DObject/PackagePersistence.h"
 #include "Misc/FileHelper.h"
+#include "Misc/PackageWriter.h"
 #include "Misc/MountPaths.h"
 
 namespace Durin
@@ -223,31 +225,41 @@ namespace Durin
 
 	namespace
 	{
-		auto InspectAssetPackageBytes(
-			std::string_view PhysicalPath,
-			FByteView Bytes,
-			const FPackagePath& PackagePath,
-			FAssetPackageInspection& OutInspection) -> std::expected<void, Durin::UnifiedError::FError>
+		auto ReadPackageTables(std::string_view PhysicalPath, const FPackagePath& PackagePath,
+			ObjectPackage::FLinkerTables& Linker) -> std::expected<FAssetPackageFingerprint, UnifiedError::FError>
 		{
-			OutInspection = {};
-			auto Timestamp = AssetPrivate::ReadPackageTimestamp(std::filesystem::path(PhysicalPath));
+			const std::filesystem::path File(PhysicalPath);
+			auto ReadAccess = FPackageFileAccess::TryReadPackage(File);
+			if (!ReadAccess)
+				return std::unexpected(UnifiedError::FError{AssetLoadErrors::InUse, "Package output is being written."});
+			auto Bytes = FFileHelper::LoadFileToArray(PhysicalPath, {.MaximumBytes = ObjectPackage::DastMaximumPackageBytes});
+			if (!Bytes)
+				return std::unexpected(UnifiedError::FError{PackageReadErrors::IoError, Bytes.error().GetMessage()});
+			auto Timestamp = AssetPrivate::ReadPackageTimestamp(File);
 			if (!Timestamp) return std::unexpected(Timestamp.error());
-			const auto MainDigest = FXxHash128::HashBuffer(Bytes);
-			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(PackagePath, MainDigest); !Valid) return Valid;
-			if (!PackagePath.IsValid())
-				return Error(Durin::AssetLoadErrors::InvalidPath, "DAST inspection requires a mounted package identity.");
+			const auto MainDigest = FXxHash128::HashBuffer(*Bytes);
+			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(PackagePath, MainDigest); !Valid)
+				return std::unexpected(std::move(Valid.error()));
 			FByteBuffer BulkBytes;
 			if (auto Result = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Result)
-				return Result;
-			const AssetPrivate::FAssetPackageReadContext Context{
-				.PackageBytes = Bytes, .BulkBytes = BulkBytes,
-				.PackagePath = PackagePath, .MainDigest = MainDigest};
-			auto Result = AssetPrivate::TaggedPackage::Inspect(Context, OutInspection);
-			if (!Result) return Result;
-			OutInspection.PhysicalPath = PhysicalPath;
-			OutInspection.Fingerprint.LastWriteTimeTicks = *Timestamp;
-			return {};
+				return std::unexpected(std::move(Result.error()));
+			if (auto Result = AssetPrivate::TaggedPackage::ReadLinker({*Bytes, BulkBytes, PackagePath}, Linker); !Result)
+				return std::unexpected(std::move(Result.error()));
+			return FAssetPackageFingerprint{.FileSize = Bytes->size(), .LastWriteTimeTicks = *Timestamp,
+				.ContentHash = MainDigest, .ReaderVersion = ObjectPackage::DastFormatVersion};
 		}
+	}
+
+	auto ReadAssetPackageReferences(std::string_view PhysicalPath, const FPackagePath& PackagePath,
+		std::vector<FAssetReferenceEdge>& OutReferences) -> std::expected<FAssetPackageFingerprint, UnifiedError::FError>
+	{
+		OutReferences.clear();
+		ObjectPackage::FLinkerTables Linker;
+		auto Fingerprint = ReadPackageTables(PhysicalPath, PackagePath, Linker);
+		if (!Fingerprint) return Fingerprint;
+		if (auto Result = AssetPrivate::TaggedPackage::ExtractReferences(Linker, *Fingerprint, OutReferences); !Result)
+			return std::unexpected(std::move(Result.error()));
+		return Fingerprint;
 	}
 
 	auto InspectAssetPackage(std::string_view PhysicalPath, FAssetPackageInspection& OutInspection) -> std::expected<void, Durin::UnifiedError::FError>
@@ -263,12 +275,13 @@ namespace Durin
 		FAssetPackageInspection& OutInspection) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		OutInspection = {};
-		auto ReadAccess = FPackageFileAccess::TryReadPackage(std::filesystem::path(PhysicalPath));
-		if (!ReadAccess) return Error(Durin::AssetLoadErrors::InUse, "Package output is being written.");
-		auto Bytes = FFileHelper::LoadFileToArray(PhysicalPath, {.MaximumBytes = ObjectPackage::DastMaximumPackageBytes});
-		if (!Bytes) return Error(Durin::PackageReadErrors::IoError, Bytes.error().GetMessage());
-		return InspectAssetPackageBytes(PhysicalPath, *Bytes, PackagePath, OutInspection);
+		ObjectPackage::FLinkerTables Linker;
+		auto Fingerprint = ReadPackageTables(PhysicalPath, PackagePath, Linker);
+		if (!Fingerprint) return std::unexpected(std::move(Fingerprint.error()));
+		if (auto Result = AssetPrivate::TaggedPackage::Inspect(std::move(Linker), Fingerprint->ContentHash, OutInspection); !Result)
+			return Result;
+		OutInspection.PhysicalPath = PhysicalPath;
+		OutInspection.Fingerprint = *Fingerprint;
+		return {};
 	}
-
-
 }

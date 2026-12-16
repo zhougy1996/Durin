@@ -7,6 +7,7 @@
 
 #include "EngineAPI.h"
 #include "AssetRegistry/References.h"
+#include "AssetRegistry/PackageTypes.h"
 #include "AssetRegistry/Catalog.h"
 #include "Asset/PackageInspection.h"
 
@@ -55,6 +56,12 @@ namespace Durin
 
 		auto operator==(const FAssetReferenceEdge&) const -> bool = default;
 	};
+
+	// Reads one validated disk snapshot without loading objects. Returns its fingerprint
+	// even for an empty result. Excludes internal exports and clears the output on failure.
+	ENGINE_API auto ReadAssetPackageReferences(std::string_view PhysicalPath,
+		const FPackagePath& PackagePath, std::vector<FAssetReferenceEdge>& OutReferences)
+		-> std::expected<FAssetPackageFingerprint, UnifiedError::FError>;
 
 	ENGINE_API auto ExtractAssetReferences(
 		const FPackagePath& SourcePackage,

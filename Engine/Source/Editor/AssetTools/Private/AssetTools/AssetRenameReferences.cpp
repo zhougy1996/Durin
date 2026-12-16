@@ -42,10 +42,10 @@ namespace Durin::AssetToolsPrivate
 				if (*Hash == Cached.Fingerprint.ContentHash) return &Cached.Occurrences;
 			}
 		}
-		FAssetPackageInspection Inspection;
-		if (auto Read = InspectAssetPackage(Data.PhysicalPath, Data.PackagePath, Inspection); !Read) return std::unexpected(Read.error());
-		FPackageReferences Facts{Data.PhysicalPath, Inspection.Fingerprint};
-		if (auto Read = ExtractAssetReferences(Data.PackagePath, Inspection, Facts.Occurrences); !Read) return std::unexpected(Read.error());
+		FPackageReferences Facts{Data.PhysicalPath};
+		auto Fingerprint = ReadAssetPackageReferences(Data.PhysicalPath, Data.PackagePath, Facts.Occurrences);
+		if (!Fingerprint) return std::unexpected(std::move(Fingerprint.error()));
+		Facts.Fingerprint = *Fingerprint;
 		return &Packages.insert_or_assign(Data.PackagePath, std::move(Facts)).first->second.Occurrences;
 	}
 

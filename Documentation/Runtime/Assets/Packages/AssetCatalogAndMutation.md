@@ -4,7 +4,7 @@ Summary: Define mounted package discovery, rebuildable catalog/reference project
 
 Modules: Core, AssetRegistry, Engine, AssetTools, ContentBrowser, DurinEd, LevelEditor
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-16
 
 Package identity, serialization, loading, and residency are defined by
 [Asset Packages](AssetPackages.md). Authored, derived, and cooked storage
@@ -207,11 +207,13 @@ There is no second cache or payload-extraction pass. Incremental scans reuse
 an exact identity/size/stable-timestamp match; full validation reparses bounded
 front matter. Both produce identical package metadata and edges.
 
-An exact object/property occurrence is transient Engine tooling data. A
-relocation, deletion, or redirector operation first uses package edges to select
-candidate packages, then explicitly opens only those candidates through
-Engine's package-inspection seam. Exact records never enter AssetRegistry state,
-snapshots, publications, or caches.
+An exact object/property occurrence is transient Engine tooling data. Rename
+and redirector fix-up select candidates using package edges, then query
+[exact references](AssetPackages.md#construct-free-inspection-and-mutation).
+Within a repair, reuse requires a matching physical path, reader version,
+size, timestamp and content hash. Fix-up verifies published packages with
+fresh reads. Exact records never enter AssetRegistry state, snapshots,
+publications, or caches.
 
 Cook reachability resolves explicit and registered external roots, follows
 canonical hard and soft edges, validates final classes and redirects, excludes

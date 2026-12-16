@@ -163,8 +163,8 @@ arbitrary path.
 
 A full read supplies both the Linker tables and Registry metadata. Catalog
 admission derives its header from the validated package under the same read
-access. Inspection projects the tables once and reference indexing consumes
-that inspection. An editor rewrite decodes its own source snapshot and checks
+access. Exact reference queries traverse the validated Property Tags directly.
+An editor rewrite decodes its own source snapshot and checks
 the rewritten bulk against the original. Disk revalidation and inspection
 of rewritten bytes use fresh reads.
 
@@ -911,7 +911,12 @@ files. Texture and other asset-family inspectors add semantic interpretation
 outside this package boundary.
 
 Mutation tools use Registry package edges to select candidates, then open only
-those requiring exact inspection. Rewrites operate on detached linkers, preserve
+those requiring exact inspection. `ReadAssetPackageReferences` reads the main
+file and companion under shared read access, validates the mounted identity
+and returns the main file fingerprint even when there are no occurrences.
+The ordered results include hard imports, soft paths and redirect destinations.
+Internal export edges stay private to Cook discovery. A failed query clears
+the output. Rewrites operate on detached linkers, preserve
 untouched values, rebuild Registry metadata, validate the exact output closure,
 and enter bounded artifact publication. No persistent occurrence route,
 display path, or legacy value cache exists.
