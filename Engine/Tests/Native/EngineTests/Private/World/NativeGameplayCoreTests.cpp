@@ -2,6 +2,8 @@
 #include "WorldTestSupport.h"
 #include "KeepSimulationChanges.h"
 #include "Misc/MountPathTestSupport.h"
+#include "Misc/Paths.h"
+#include "Materials/MaterialShaderInventoryTestSupport.h"
 #include "DObject/AssetPath.h"
 
 #include "DObject/Class.h"
@@ -509,6 +511,7 @@ TEST_F(FGameStartupTests, DefaultMapPackageIsAdmittedBeforeAssetLoading)
 	ASSERT_TRUE(Admission) << Admission.error().ToString();
 	bSelectedProject = true;
 	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir(), true, false);
 	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/", true, false);
 
 	Engine->AdvanceStartup();

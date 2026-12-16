@@ -38,9 +38,10 @@ durin_add_native_test(WorldTests
 	DOMAINS world
 	MODULES engine durin-ed level-editor
 	STACKS editor
+	ENVIRONMENTS authored-shaders
 	SOURCES ${_durin_world_test_sources}
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
-	LIBRARIES Engine DurinEd LevelEditor AssetForgeBuiltins MeshBuilder TextureCompressor $<TARGET_NAME_IF_EXISTS:Water>
+	LIBRARIES Engine DurinEd LevelEditor AssetForgeBuiltins MeshBuilder TextureCompressor Renderer $<TARGET_NAME_IF_EXISTS:Water>
 	COMPILE_DEFINITIONS DURIN_WORLD_WATER_TESTS=$<TARGET_EXISTS:Water>
 	HEAVY_RUNTIME_RATIONALE "Exercises DurinEd world editing integration."
 )

@@ -93,6 +93,7 @@ durin_add_native_test(EditorOperationTests
 	DOMAINS editor-operation tools
 	MODULES asset-tools durin-ed mona
 	STACKS editor
+	ENVIRONMENTS authored-shaders
 	PRIVATE_SOURCE_OWNER DurinEd
 	PRIVATE_SOURCE_RATIONALE "Exercises synchronous initialization through its owning module without exporting private startup controls."
 	PRIVATE_SOURCES
@@ -207,6 +208,7 @@ durin_add_native_test(ContentBrowserWorkflowTests
 	DOMAINS asset-workflow
 	MODULES content-browser
 	STACKS editor
+	ENVIRONMENTS authored-shaders
 	PRIVATE_SOURCE_OWNER ContentBrowser
 	PRIVATE_SOURCE_RATIONALE
 		"ContentBrowser-owned workflow white-box coverage avoids exporting model and operation implementations."
