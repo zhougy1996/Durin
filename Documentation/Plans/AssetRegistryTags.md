@@ -12,8 +12,17 @@ Completed:
 Stages 13C-1 and 13C-2 established collection and V16 persistence on
 1787b7e9d. Stage 13C-3 adds providers and Registry consumers on dffb0aeb9.
 Stage 13C-4 migrates the workspace on cc58a178d. The single V16 reader
-now handles authored and cooked packages. Next, traverse Property Tags for
-references in Stage 13A.
+now handles authored and cooked packages. Stage 13A-1 adds direct Linker
+reference extraction. Next, migrate Cook dependency discovery in 13A-2.
+
+Stage 13A-1 passed all 277 AssetPackageTests on Windows MSVC Debug
+(Win64-Debug-DurinEditor, d34a8fad2 plus the changes in this commit).
+Saved-package comparisons cover import and export targets, redirectors,
+editor-only arrays, nested struct routes, fixed arrays and canonical map
+tokens. The caller supplies the full fingerprint so disk timestamps survive
+and byte-backed reads retain their original identity. Tests also exercise
+removed and incompatible fields by editing decoded tags. Production callers
+still use inspection pending 13A-2 and 13A-3.
 
 The baseline under Build/Stage13C4/Original contains all 39 packages and
 eight bulk companions. Explicit canonical resave scopes covered Engine
@@ -133,12 +142,27 @@ asset. It no longer inspects cooked storage or caches file fingerprints.
 - [x] Remove the temporary V15 reader and migration-only code. Verify scans,
   cache hits, saves and clean and incremental Cooks for both projects.
 
-### Stage 13A: Traverse Property Tags for references
+### Stage 13A-1: Traverse Property Tags for references
 
-- [ ] After 13C, use the existing Linker tables directly for precise
-  references and Cook. Preserve import and export semantics, redirectors,
-  editor-only propagation, schema compatibility and canonical map tokens.
-  Test nested routes and removed fields without hand-built field bytes.
+- [x] After 13C, extract precise references directly from validated Linker
+  tables in Engine. Reuse load schema resolution and canonical map tokens.
+  Preserve import and export semantics, redirectors and editor-only propagation.
+- [x] Compare ordered edges with inspection on saved packages. Cover nested
+  routes, removed fields and incompatible schemas without hand-built field bytes.
+
+### Stage 13A-2: Migrate Cook dependency discovery
+
+- [ ] Use 13A-1 in Cook. Reconcile removed imports with surviving references
+  to the same package. Preserve object exclusions and editor-only filtering.
+  Retain only required identities, versions, dependencies and bulk metadata.
+- [ ] Verify removed and shared targets, then compare clean and incremental
+  Cooks for Sandbox and RoadWeaver against the V16 baseline.
+
+### Stage 13A-3: Migrate precise reference consumers
+
+- [ ] Expose package-based reference queries while keeping Linker traversal
+  private. Migrate reachability, rename and redirector fix-up. Verify routes,
+  redirect chains and rewritten references in editor workflow tests.
 
 ### Stage 13B: Migrate remaining inspection consumers
 

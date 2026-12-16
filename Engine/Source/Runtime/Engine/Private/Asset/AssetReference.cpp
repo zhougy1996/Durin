@@ -4,6 +4,10 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "AssetPackageArchive.h"
+#include "AssetPackageLinkerSchema.h"
+#include "AssetPackageTaggedCodec.h"
+#include "DObject/CanonicalMapKey.h"
+#include "DObject/PackageLinker.h"
 #include "DObject/PackageValueCodec.h"
 
 #include "DObject/Class.h"
@@ -153,7 +157,8 @@ namespace Durin
 	{
 		const FPackagePath& SourcePackage;
 		const FAssetPackageFingerprint& Fingerprint;
-		const FAssetPackageObjectInspection& Object;
+		uint64 ObjectId;
+		const std::string& ClassName;
 		std::string_view DeclaringType;
 		std::string_view FieldName;
 		EAssetReferenceKind ObjectKind = EAssetReferenceKind::HardObject;
@@ -161,6 +166,39 @@ namespace Durin
 		const FAssetPackageInspection* InternalInspection = nullptr;
 		bool bEditorOnly = false;
 	};
+
+	static auto ResolveInternalTarget(const FPackagePath& Source, std::string Relative, FSoftObjectPath& Target) -> bool
+	{
+		const auto Separator = Relative.find('/');
+		std::ranges::replace(Relative, '/', '.');
+		if (Separator != std::string::npos) Relative[Separator] = ':';
+		return FSoftObjectPath::TryCreate(Source.ToString() + "." + Relative, Target);
+	}
+
+	static auto AppendReference(const FReferenceExtractionContext& Context,
+		const std::vector<FAssetReferenceRouteSegment>& Route, const std::string& PropertyPath,
+		EAssetReferenceKind Kind, DClass* ExpectedClass, FSoftObjectPath TargetPath) -> std::expected<void, UnifiedError::FError>
+	{
+		if (!ExpectedClass)
+			return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: {} has no expected class.", PropertyPath));
+		if (PropertyPath.size() > MaximumReferenceDisplayRouteBytes)
+			return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexDisplayRouteExceeded: display route exceeds 4 KiB.");
+		if (Context.References.size() >= MaximumReferencesPerPackage)
+			return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexOccurrenceExceeded: package exceeds 100,000 occurrences.");
+		Context.References.push_back({
+			.SourcePackage = Context.SourcePackage,
+			.SourceFingerprint = Context.Fingerprint,
+			.SourceObjectId = Context.ObjectId,
+			.SourceClass = Context.ClassName,
+			.DeclaringType = std::string(Context.DeclaringType),
+			.FieldName = std::string(Context.FieldName),
+			.Kind = Kind,
+			.ExpectedClass = ExpectedClass->GetQualifiedName().ToString(),
+			.TargetPath = std::move(TargetPath),
+			.Route = Route,
+			.DisplayRoute = PropertyPath, .bEditorOnly = Context.bEditorOnly});
+		return {};
+	}
 
 	auto ExtractReferenceValue(
 		FProperty* Property,
@@ -212,7 +250,7 @@ namespace Durin
 		uint32 ContainerDepth) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		auto Context = InContext;
-		Context.bEditorOnly |= Property && Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
+		Context.bEditorOnly |= Context.InternalInspection && Property && Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
 		if (!Property)
 			return Error(Durin::AssetLoadErrors::TypeMismatch, "SoftReferenceSchemaMismatch: reflected property metadata is missing.");
 		switch (Property->GetKind())
@@ -238,36 +276,13 @@ namespace Durin
 				const auto Target = std::ranges::find(Objects, ObjectId, &FAssetPackageObjectInspection::Id);
 				if (Target == Objects.end())
 					return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "AssetReferenceInternalObject: missing target.");
-				std::string Relative = Target->ObjectPath;
-				const auto Separator = Relative.find('/');
-				std::ranges::replace(Relative, '/', '.');
-				if (Separator != std::string::npos) Relative[Separator] = ':';
-				if (!FSoftObjectPath::TryCreate(Context.SourcePackage.ToString() + "." + Relative, TargetPath))
+				if (!ResolveInternalTarget(Context.SourcePackage, Target->ObjectPath, TargetPath))
 					return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "AssetReferenceInternalObject: missing target.");
 			}
 			else if (ReferenceKind != 2 || !Reader.ReadString(PathString, Durin::PackagePrivate::MaximumPackageStringBytes)
 				|| !FSoftObjectPath::TryCreate(PathString, TargetPath))
 				return Error(Durin::AssetLoadErrors::InvalidPath, "AssetReferenceInvalidPath: invalid external path.");
-			DClass* ExpectedClass = ObjectProperty->GetReferencedClass();
-			if (!ExpectedClass)
-				return Error(Durin::AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: {} has no referenced class.", PropertyPath));
-			if (PropertyPath.size() > MaximumReferenceDisplayRouteBytes)
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexDisplayRouteExceeded: display route exceeds 4 KiB.");
-			if (Context.References.size() >= MaximumReferencesPerPackage)
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexOccurrenceExceeded: package exceeds 100,000 occurrences.");
-			Context.References.push_back({
-				.SourcePackage = Context.SourcePackage,
-				.SourceFingerprint = Context.Fingerprint,
-				.SourceObjectId = Context.Object.Id,
-				.SourceClass = Context.Object.ClassName,
-				.DeclaringType = std::string(Context.DeclaringType),
-				.FieldName = std::string(Context.FieldName),
-				.Kind = Context.ObjectKind,
-				.ExpectedClass = ExpectedClass->GetQualifiedName().ToString(),
-				.TargetPath = std::move(TargetPath),
-				.Route = Route,
-				.DisplayRoute = PropertyPath, .bEditorOnly = Context.InternalInspection && Context.bEditorOnly});
-			return {};
+			return AppendReference(Context, Route, PropertyPath, Context.ObjectKind, ObjectProperty->GetReferencedClass(), std::move(TargetPath));
 		}
 		case DurinCodeGen::EPropertyGenFlags::SoftObject:
 		{
@@ -290,26 +305,7 @@ namespace Durin
 					PropertyPath, PathString, PathError));
 			}
 			auto* SoftProperty = static_cast<FSoftObjectProperty*>(Property);
-			DClass* ExpectedClass = SoftProperty->GetExpectedClass();
-			if (!ExpectedClass)
-				return Error(Durin::AssetLoadErrors::TypeMismatch, std::format("SoftReferenceSchemaMismatch: {} has no expected class.", PropertyPath));
-			if (PropertyPath.size() > MaximumReferenceDisplayRouteBytes)
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexDisplayRouteExceeded: display route exceeds 4 KiB.");
-			if (Context.References.size() >= MaximumReferencesPerPackage)
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexOccurrenceExceeded: package exceeds 100,000 occurrences.");
-			Context.References.push_back({
-				.SourcePackage = Context.SourcePackage,
-				.SourceFingerprint = Context.Fingerprint,
-				.SourceObjectId = Context.Object.Id,
-				.SourceClass = Context.Object.ClassName,
-				.DeclaringType = std::string(Context.DeclaringType),
-				.FieldName = std::string(Context.FieldName),
-				.Kind = EAssetReferenceKind::SoftObject,
-				.ExpectedClass = ExpectedClass->GetQualifiedName().ToString(),
-				.TargetPath = SoftPath,
-				.Route = Route,
-				.DisplayRoute = PropertyPath, .bEditorOnly = Context.InternalInspection && Context.bEditorOnly});
-			return {};
+			return AppendReference(Context, Route, PropertyPath, EAssetReferenceKind::SoftObject, SoftProperty->GetExpectedClass(), std::move(SoftPath));
 		}
 		case DurinCodeGen::EPropertyGenFlags::Array:
 		{
@@ -558,6 +554,170 @@ namespace Durin
 
 	}
 
+	namespace
+	{
+		using FReferenceResult = std::expected<void, UnifiedError::FError>;
+		using namespace AssetPrivate::LinkerSchema;
+
+		struct FLinkerReferenceReader
+		{
+			const ObjectPackage::FLinkerTables& Linker;
+			bool bIncludeInternal;
+			std::vector<FAssetReferenceRouteSegment> Route;
+
+			auto VisitTag(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag,
+				FReferenceExtractionContext Context, const std::string& Path, uint32 Depth) -> FReferenceResult
+			{
+				const auto Binding = ResolvePropertyForLoad(Owner, Tag.FieldName, TypeKind(Tag.Type), TypeSignature(Tag.Type));
+				if (Binding.Route == EPropertyLoadRoute::Removed) return {};
+				auto* Property = Binding.Property;
+				if (!Property)
+					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: {}::{} has incompatible metadata.", Tag.DeclaringType, Path));
+				if (Property->HasAnyPropertyFlags(EPropertyFlags::Transient) || !ContainsAssetReferenceProperty(Property)) return {};
+				const auto Dim = Tag.Type.GetKind() == ObjectPackage::EValueKind::FixedArray ? Tag.Value.Elements.size() : 1;
+				if (Property->GetArrayDim() != Dim)
+					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: {} has incompatible array dimensions.", Path));
+				return Visit(Property, Tag.Type, Tag.Value, Context, Path, Depth);
+			}
+
+			auto Visit(FProperty* Property, ObjectPackage::FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value,
+				FReferenceExtractionContext Context, const std::string& Path, uint32 Depth) -> FReferenceResult
+			{
+				using K = ObjectPackage::EValueKind;
+				if (Path.size() > MaximumReferenceDisplayRouteBytes || Depth > MaximumReferenceContainerDepth)
+					return Error(PackageReadErrors::CorruptFile, "AssetReferenceIndexRouteExceeded: reference route exceeds limits.");
+				Context.bEditorOnly |= bIncludeInternal && Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
+				switch (Type.GetKind())
+				{
+				case K::HardReference:
+				{
+					if (Value.Reference.IsNull()) return {};
+					auto* Object = static_cast<FObjectProperty*>(Property);
+					if (!Object->IsObjectPtrWrapper())
+						return Error(AssetLoadErrors::UnsupportedProperty, "AssetReferenceSchemaMismatch: raw object pointers are unsupported.");
+					FSoftObjectPath Target;
+					if (Value.Reference.IsExport())
+					{
+						if (!bIncludeInternal) return {};
+						std::string Relative;
+						if (!Linker.TryResolvePath(Value.Reference, Relative) || !ResolveInternalTarget(Context.SourcePackage, std::move(Relative), Target))
+							return Error(AssetLoadErrors::InvalidObjectGraph, "AssetReferenceInternalObject: missing target.");
+					}
+					else
+					{
+						const ObjectPackage::FPackageImport* Import = nullptr;
+						if (!Linker.TryGetImport(Value.Reference, Import))
+							return Error(AssetLoadErrors::InvalidObjectGraph, "AssetReferenceImport: missing target.");
+						Target = Import->ObjectPath;
+					}
+					return AppendReference(Context, Route, Path, Context.ObjectKind, Object->GetReferencedClass(), std::move(Target));
+				}
+				case K::SoftReference:
+				{
+					if (Value.Text.empty()) return {};
+					FSoftObjectPath Target;
+					if (!FSoftObjectPath::TryCreate(Value.Text, Target))
+						return Error(AssetLoadErrors::InvalidPath, std::format("SoftReferenceInvalidPath: {} has an invalid path.", Path));
+					return AppendReference(Context, Route, Path, EAssetReferenceKind::SoftObject,
+						static_cast<FSoftObjectProperty*>(Property)->GetExpectedClass(), std::move(Target));
+				}
+				case K::Struct:
+				{
+					auto* Struct = static_cast<FStructProperty*>(Property)->GetStruct();
+					for (const auto& Field : Value.Properties)
+					{
+						if (Field.DeclaringType != Type.GetQualifiedName()) continue;
+						Route.push_back({.Kind = EAssetReferenceRouteKind::StructField,
+							.DeclaringType = Field.DeclaringType, .FieldName = Field.FieldName});
+						auto Result = VisitTag(Struct, Field, Context, Path + "." + Field.FieldName, Depth);
+						Route.pop_back();
+						if (!Result) return Result;
+					}
+					return {};
+				}
+				case K::FixedArray:
+				case K::Array:
+				{
+					const bool Fixed = Type.GetKind() == K::FixedArray;
+					auto* Inner = Fixed ? Property : static_cast<FArrayProperty*>(Property)->GetInner();
+					for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
+					{
+						Route.push_back({.Kind = Fixed ? EAssetReferenceRouteKind::FixedArray : EAssetReferenceRouteKind::ArrayElement, .Index = Index});
+						auto Result = Visit(Inner, Type.GetParameter(0), Value.Elements[Index], Context,
+							Fixed ? std::format("{}[fixed:{}]", Path, Index) : std::format("{}[{}]", Path, Index), Depth + 1);
+						Route.pop_back();
+						if (!Result) return Result;
+					}
+					return {};
+				}
+				case K::Map:
+				{
+					auto* Map = static_cast<FMapProperty*>(Property);
+					if (ContainsAssetReferenceProperty(Map->GetKeyProp()))
+						return Error(AssetLoadErrors::TypeMismatch, "AssetReferenceSchemaMismatch: reference Map keys are unsupported.");
+					for (size_t Index = 0; Index < Value.Elements.size(); Index += 2)
+					{
+						FByteBuffer Token;
+						if (!ObjectPackage::BuildCanonicalMapKeyToken(Type.GetParameter(0), Value.Elements[Index], Token)
+							|| Token.size() > MaximumReferenceRouteTokenBytes)
+							return Error(PackageReadErrors::CorruptFile, "AssetReferenceIndexRouteToken: invalid Map key token.");
+						std::string Child = Path;
+						AppendMapTokenDisplay(Child, Token);
+						Route.push_back({.Kind = EAssetReferenceRouteKind::MapValue, .MapKeyToken = std::move(Token)});
+						auto Result = Visit(Map->GetValueProp(), Type.GetParameter(1), Value.Elements[Index + 1], Context, Child, Depth + 1);
+						Route.pop_back();
+						if (!Result) return Result;
+					}
+					return {};
+				}
+				default:
+					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: unsupported reference type at {}.", Path));
+				}
+			}
+		};
+	}
+
+	auto AssetPrivate::TaggedPackage::ExtractReferences(const ObjectPackage::FLinkerTables& Linker,
+		const FAssetPackageFingerprint& Fingerprint, std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal)
+		-> std::expected<void, UnifiedError::FError>
+	{
+		OutReferences.clear();
+		const auto& Source = Linker.Metadata.PackagePath;
+		if (!Source.IsValid() || Linker.Exports.empty())
+			return Error(AssetLoadErrors::InvalidObjectGraph, "AssetReferenceIndexInvalidPackage: missing package identity or exports.");
+		for (const auto& Asset : Linker.Metadata.TopLevelAssets)
+		{
+			const ObjectPackage::FPackageExport* Export = nullptr;
+			if (!Linker.TryGetExport(Asset.Export, Export) || !Export->Outer.IsNull()
+				|| Export->ObjectName != Asset.AssetPath.GetAssetName() || Export->ClassName != Asset.AssetClassName)
+				return Error(AssetLoadErrors::TypeMismatch, "AssetReferenceIndexRuntimeTypeMismatch: asset and export differ.");
+		}
+		std::vector<FAssetReferenceEdge> References;
+		FLinkerReferenceReader Reader{Linker, bIncludeInternal};
+		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
+		{
+			const auto& Export = Linker.Exports[Index];
+			auto* Class = FindClassByQualifiedName(FName(Export.ClassName));
+			if (!Class)
+				return Error(AssetLoadErrors::UnknownClass, std::format("AssetReferenceIndexUnknownClass: {} is unavailable.", Export.ClassName));
+			for (const auto& Tag : Export.Properties)
+			{
+				auto* Owner = FindClassByQualifiedName(FName(Tag.DeclaringType));
+				if (!Owner || !Class->IsChildOf(Owner))
+					return Error(AssetLoadErrors::TypeMismatch, std::format("AssetReferenceSchemaMismatch: invalid owner {}.", Tag.DeclaringType));
+				FReferenceExtractionContext Context{
+					.SourcePackage = Source, .Fingerprint = Fingerprint, .ObjectId = Index + 1,
+					.ClassName = Export.ClassName, .DeclaringType = Tag.DeclaringType, .FieldName = Tag.FieldName,
+					.ObjectKind = Export.ClassName == "Durin::DAssetRedirector" ? EAssetReferenceKind::Redirect : EAssetReferenceKind::HardObject,
+					.References = References};
+				if (auto Result = Reader.VisitTag(Owner, Tag, Context, Tag.FieldName, 0); !Result) return Result;
+			}
+		}
+		std::ranges::sort(References, &AssetReferenceLess);
+		OutReferences = std::move(References);
+		return {};
+	}
+
 	auto CollectLoadedAssetPackageSoftReferences(
 		DPackage* Package,
 		const FPackagePath& TargetPath,
@@ -657,7 +817,8 @@ namespace Durin
 					FReferenceExtractionContext Context{
 						.SourcePackage = SourcePackage,
 						.Fingerprint = Inspection.Fingerprint,
-						.Object = Object,
+						.ObjectId = Object.Id,
+						.ClassName = Object.ClassName,
 						.DeclaringType = Field.DeclaringClass,
 						.FieldName = Field.Name,
 						.ObjectKind = Object.ClassName == "Durin::DAssetRedirector"

@@ -8131,6 +8131,11 @@ TEST(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossReloca
 
 	std::vector<FAssetReferenceEdge> References;
 	ASSERT_TRUE(ExtractAssetReferences(SourcePath, Inspection, References));
+	ObjectPackage::FLinkerTables ReferenceTables;
+	ASSERT_TRUE(ObjectPackage::ReadPackage(Main, Bulk, SourcePath, ReferenceTables));
+	std::vector<FAssetReferenceEdge> DirectReferences;
+	ASSERT_TRUE(TaggedPackage::ExtractReferences(ReferenceTables, Inspection.Fingerprint, DirectReferences));
+	EXPECT_EQ(DirectReferences, References);
 	ASSERT_EQ(References.size(), 1);
 	EXPECT_EQ(References.front().SourceFingerprint.ContentHash, Inspection.Fingerprint.ContentHash);
 	EXPECT_GT(Inspection.Header.BytesRead, 0u);
@@ -10263,6 +10268,97 @@ TEST(FPackageAssetTests, SoftArchiveUsesBoundedPathOnlyPayloadsTransactionally)
 	EXPECT_TRUE(Owner->Direct.IsNull());
 }
 
+namespace
+{
+	auto CheckLinkerReferences(const Durin::FPackagePath& Path, Durin::ObjectPackage::FLinkerTables& Linker,
+		std::vector<Durin::FAssetReferenceEdge>& Edges) -> void
+	{
+		using namespace Durin;
+		const auto File = FindPackageExact(Path);
+		ASSERT_TRUE(File);
+		const auto Main = FFileHelper::LoadFileToArray(File->PhysicalPath);
+		ASSERT_TRUE(Main);
+		ASSERT_TRUE(ObjectPackage::ReadPackage(*Main, {}, Path, Linker));
+		FAssetPackageInspection Inspection;
+		ASSERT_TRUE(InspectAssetPackage(File->PhysicalPath, Path, Inspection));
+		for (bool Internal : {false, true})
+		{
+			std::vector<FAssetReferenceEdge> Expected;
+			ASSERT_TRUE(ExtractAssetReferences(Path, Inspection, Expected, Internal));
+			auto Result = AssetPrivate::TaggedPackage::ExtractReferences(Linker, Inspection.Fingerprint, Edges, Internal);
+			ASSERT_TRUE(Result) << Result.error().ToString();
+			EXPECT_EQ(Edges, Expected);
+		}
+	}
+}
+
+TEST(FPackageAssetTests, LinkerReferencesPreserveNestedRoutesAndRejectIncompatibleBindings)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path, Target, AliasPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LinkerReferences", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LinkerTarget", Target));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LinkerAlias", AliasPath));
+	DPackageAssetForTest* Dependency = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Target, Dependency));
+	ASSERT_TRUE(SavePackage(Dependency->GetPackage()));
+	DMathStructAssetForTest* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	Asset->References.resize(2);
+	for (auto& Item : Asset->References) Item.Reference = Dependency;
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	ObjectPackage::FLinkerTables Linker;
+	std::vector<FAssetReferenceEdge> Edges;
+	ASSERT_NO_FATAL_FAILURE(CheckLinkerReferences(Path, Linker, Edges));
+	ASSERT_EQ(Edges.size(), 2u);
+	EXPECT_EQ(Edges[1].DisplayRoute, "References[1].Reference");
+	EXPECT_EQ(Edges[1].Kind, EAssetReferenceKind::HardObject);
+	auto& Tags = Linker.Exports.front().Properties;
+	auto Array = std::ranges::find(Tags, "References", &ObjectPackage::FPropertyTag::FieldName);
+	ASSERT_NE(Array, Tags.end());
+	auto& Fields = Array->Value.Elements.at(1).Properties;
+	auto Field = std::ranges::find(Fields, "Reference", &ObjectPackage::FPropertyTag::FieldName);
+	ASSERT_NE(Field, Fields.end());
+	Field->FieldName = "RetiredReference";
+	ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, {}, Edges));
+	ASSERT_EQ(Edges.size(), 1u);
+	EXPECT_EQ(Edges.front().DisplayRoute, "References[0].Reference");
+	Field->FieldName = "Value";
+	EXPECT_FALSE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, {}, Edges));
+	EXPECT_TRUE(Edges.empty());
+	Array->FieldName = "RetiredArray";
+	ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, {}, Edges));
+	EXPECT_TRUE(Edges.empty());
+
+	DAssetRedirector* Alias = nullptr;
+	ASSERT_TRUE(Testing::CreateAssetRedirectorForTests(AliasPath, Target, Alias));
+	ASSERT_TRUE(SavePackage(Alias->GetPackage()));
+	ASSERT_NO_FATAL_FAILURE(CheckLinkerReferences(AliasPath, Linker, Edges));
+	ASSERT_EQ(Edges.size(), 1u);
+	EXPECT_EQ(Edges.front().Kind, EAssetReferenceKind::Redirect);
+}
+
+TEST(FPackageAssetTests, LinkerReferencesInheritEditorOnlyOnInternalArrayElements)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LinkerEditorGraph", Path));
+	DImportMetadataOwnerForTest* Owner = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Owner));
+	Owner->Graph = {NewObject<DImportMetadataForTest>(Owner, "Child")};
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	ObjectPackage::FLinkerTables Linker;
+	std::vector<FAssetReferenceEdge> Edges;
+	ASSERT_NO_FATAL_FAILURE(CheckLinkerReferences(Path, Linker, Edges));
+	ASSERT_EQ(Edges.size(), 1u);
+	EXPECT_TRUE(Edges.front().bEditorOnly);
+	EXPECT_EQ(Edges.front().DisplayRoute, "Graph[0]");
+	ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, {}, Edges));
+	EXPECT_TRUE(Edges.empty());
+}
+
 TEST(FPackageAssetTests, DastSoftFieldsRoundTripWithoutHardDependenciesOrTargetLoads)
 {
 	InitializeAssetTests();
@@ -10328,6 +10424,10 @@ TEST(FPackageAssetTests, DastSoftFieldsRoundTripWithoutHardDependenciesOrTargetL
 	ASSERT_TRUE(Durin::ExtractAssetReferences(
 		OwnerPath, Inspection, Extracted
 	));
+	Durin::ObjectPackage::FLinkerTables Linker;
+	std::vector<Durin::FAssetReferenceEdge> DirectEdges;
+	ASSERT_NO_FATAL_FAILURE(CheckLinkerReferences(OwnerPath, Linker, DirectEdges));
+	EXPECT_EQ(DirectEdges, Extracted);
 	ASSERT_EQ(Extracted.size(), 5u);
 	EXPECT_EQ(std::ranges::count(Extracted, MakeFormerMainObjectPath(TargetPath),
 		&Durin::FAssetReferenceEdge::TargetPath), 3);

@@ -4,6 +4,7 @@
 #include "Misc/UnifiedError.h"
 #include "Hash/XxHash.h"
 #include "Asset/LoadErrors.h"
+#include "AssetRegistry/PackageTypes.h"
 
 #include "EngineAPI.h"
 #include "AssetSubsystemFwd.h"
@@ -64,6 +65,10 @@ namespace Durin::AssetPrivate
 	namespace TaggedPackage
 	{
 		auto ReadLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out)
+			-> std::expected<void, UnifiedError::FError>;
+		// Requires validated tables. Internal edges and editor-only flags are opt-in for Cook.
+		ENGINE_API auto ExtractReferences(const ObjectPackage::FLinkerTables& Linker, const FAssetPackageFingerprint& Fingerprint,
+			std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal = false)
 			-> std::expected<void, UnifiedError::FError>;
 		ENGINE_API auto Inspect(const FAssetPackageReadContext& Context,
 			FAssetPackageInspection& OutInspection) -> std::expected<void, Durin::UnifiedError::FError>;
