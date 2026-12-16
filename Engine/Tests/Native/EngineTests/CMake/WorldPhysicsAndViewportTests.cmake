@@ -36,8 +36,8 @@ durin_add_native_test(WorldTests
 	REQUIREMENT_RATIONALE "WorldTests requires the DurinEd editor world lifecycle."
 	KIND feature
 	DOMAINS world
-	MODULES engine durin-ed level-editor
-	STACKS editor
+	MODULES engine durin-ed level-editor renderer
+	STACKS editor renderer
 	ENVIRONMENTS authored-shaders
 	SOURCES ${_durin_world_test_sources}
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private

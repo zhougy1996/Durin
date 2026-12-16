@@ -75,10 +75,6 @@ namespace Durin::AssetPrivate
 			std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal = false,
 			std::unordered_set<FPackagePath>* OutRemovedImports = nullptr)
 			-> std::expected<void, UnifiedError::FError>;
-		ENGINE_API auto Inspect(const FAssetPackageReadContext& Context,
-			FAssetPackageInspection& OutInspection) -> std::expected<void, Durin::UnifiedError::FError>;
-		auto Inspect(ObjectPackage::FLinkerTables Linker, const FXxHash128& Digest,
-			FAssetPackageInspection& OutInspection) -> std::expected<void, UnifiedError::FError>;
 		ENGINE_API auto InspectSchema(IAssetPackageByteSource& Source,
 			const FPackagePath& Path, const FReflectionSchemaCatalog& Catalog,
 			FPackageSchemaInspection& OutRecord, FPackageSchemaReadStats* OutStats,

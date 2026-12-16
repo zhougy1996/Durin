@@ -4,7 +4,7 @@ Summary: Define asset identity, canonical DAST packages, runtime residency, load
 
 Modules: Core, AssetRegistry, Engine, CoreDObject, AssetMaintenance, AssetTools
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Durin object assets are stored as versioned `.dasset` packages. A package is a
 residency and persistence container with zero or more independently addressable
@@ -54,10 +54,11 @@ editor rename updates that spelling while retaining identity equality.
 
 Persistent metadata consumers include `AssetRegistry/Catalog.h`,
 `AssetRegistry/References.h`, and `AssetRegistry/Scan.h`. Engine exposes narrow
-capabilities: `Asset.h` for resolution, residency, loading, and cooked payload
-reads; `Asset/Mutation.h` for exact mutation; and
-`Asset/PackageSerialization.h` or `Asset/PackageInspection.h` for package
-serialization, saving, and construct-free inspection. Asset creation,
+capabilities. Use `Asset.h` for resolution, residency, loading and cooked payload
+reads, `Asset/Mutation.h` for exact mutation and `Asset/PackageSerialization.h`
+for serialization and saving. Use `Asset/PackageInspection.h` to validate a
+byte closure, `Asset/PackageInventory.h` for validated disk metadata and
+`Asset/References.h` for exact reference queries. Asset creation,
 duplication and import operations belong to `IAssetTools`; `ObjectTools` owns
 delete entrypoints and the asset delete model. Editor
 save/reload policy belongs to FileHelpers and PackageTools, as defined by
@@ -600,8 +601,8 @@ The private implementation separates stage inputs and failure ownership:
 | --- | --- | --- |
 | `AssetPackageOperations.cpp` | Engine capture and submission. The async publication holds the captured header and destination. CoreDObject owns the package pins and detached write. | Recheck the resident package and destination mapping; stop batches without undoing completed members. Workers stage only the writer; the operation is released on GameThread. |
 | `AssetPackageSavePublication.cpp` | The staged package and validated header. | Rechecks admission before commit, verifies the replacement, finalizes the writer and notifies the Registry. |
-| `AssetPackageInspection.cpp` | Immutable package/bulk bytes and mounted identity; inspection outputs. | Inspection remains construct-free and publishes no state. Explicit typed reads delegate value restoration to the load Archive. |
-| `AssetPackageLoadArchive.cpp` | Borrowed linker property tags, structured values and load bindings; separate byte-tool reads. | Own Archive traversal and consumption checks; typed byte-tool restoration may resolve external object references. Graph construction and rollback belong to the caller. |
+| `AssetPackageInspection.cpp` | Package and companion bytes with mounted identity. | Validate bytes or return metadata, export identities, bulk descriptors and reference edges without constructing objects. |
+| `AssetPackageLoadArchive.cpp` | Borrowed linker property tags, structured values and load bindings. | Own Archive traversal and consumption checks. Graph construction and rollback belong to the caller. |
 | `AssetPackageCook.cpp` | Source/output identities and immutable closures; relocated buffers and reference mappings. | Return canonical output or an encoding/read failure; no file publication. |
 | `AssetPackageLinkerSchema.cpp` | Name fixups and direct property queries against Engine-owned linker tables. | Normalize identities before skeleton construction and reject alias collisions. One property-matching rule serves linker admission and the load Archive; source bytes and live objects remain unchanged. |
 
@@ -638,8 +639,7 @@ storage. Other primitive kind/width mismatches are rejected without coercion.
 Container scopes check indices, duplicate visits and complete
 consumption; stored struct fields must be consumed or explicitly removable under
 authored compatibility policy. Reference resolution and external BulkData use
-the supplied load bindings. Construct-free byte-tool payloads retain their
-separate decoder and are not part of this production load path.
+the supplied load bindings.
 
 The owning loader's `Preload(Object)` clears per-export NeedLoad and routes explicit
 `Ar.Preload(Object)` requests; see [object preload](ObjectLoading.md#object-preload).
@@ -903,8 +903,10 @@ not carry fault callbacks or fault-point enums.
 
 ## Construct-Free Inspection And Mutation
 
-Inspection reads validated linker tables without constructing exports, loading
-dependencies, invoking serializers or changing dirty state. Unlike the bounded
+`ValidateAssetPackageBytes` validates in-memory main and bulk bytes with their
+mounted package identity. Disk inspection reads validated linker tables without
+constructing exports, loading dependencies, invoking serializers or changing
+dirty state. Unlike the bounded
 Registry read, `ReadValidatedAssetPackageHeader` checks the mounted identity,
 exports and required companion bytes before returning metadata. Storage tools
 can request BulkData descriptors and shared external slices from that same read.
@@ -920,9 +922,8 @@ file and companion under shared read access, validates the mounted identity
 and returns the main file fingerprint even when there are no occurrences.
 The ordered results include hard imports, soft paths and redirect destinations.
 Cook discovery and deletion also request internal export edges.
-A failed reference query clears
-the output. Rewrites operate on detached linkers, preserve
-untouched values, rebuild Registry metadata, validate the exact output closure,
+A failed reference query clears the output. Rewrites operate on detached
+linkers, preserve untouched values, rebuild Registry metadata, validate the exact output closure,
 and enter bounded artifact publication. No persistent occurrence route,
 display path, or legacy value cache exists.
 

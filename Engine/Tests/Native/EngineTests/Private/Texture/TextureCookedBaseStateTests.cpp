@@ -1,3 +1,4 @@
+#include "NativePackageTestSupport.h"
 #include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
@@ -7,7 +8,6 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "DObject/StrongObjectPtr.h"
 
-#include "Asset/PackageInspection.h"
 #include "Asset/Load.h"
 #include "NativeAssetTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -37,13 +37,10 @@ namespace
 		Durin::FPackagePath PackagePath;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreate(PackageIdentity, PackagePath)
 			|| Durin::FPackagePath::TryCreateProjectContent(PackageIdentity, PackagePath));
-		Durin::FAssetPackageInspection Inspection;
-		ASSERT_TRUE(Durin::InspectAssetPackage(
-			Path.generic_string(), PackagePath, Inspection));
-		const Durin::FAssetPackageField* Source = Inspection.FindField("Source");
-		EXPECT_EQ(Source, nullptr);
-		const Durin::FAssetPackageField* ImportData = Inspection.FindField("AssetImportData");
-		EXPECT_EQ(ImportData, nullptr);
+		Durin::ObjectPackage::FLinkerTables Linker;
+		ASSERT_TRUE(Durin::Testing::ReadTestLinker(Path, PackagePath, Linker));
+		EXPECT_EQ(Durin::Testing::FindTestTag(Linker, "Source"), nullptr);
+		EXPECT_EQ(Durin::Testing::FindTestTag(Linker, "AssetImportData"), nullptr);
 	}
 
 	template<class T>
@@ -97,23 +94,16 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 		Root / "Game/TextureCube.dasset", "/Game/TextureCube"));
 	ASSERT_NO_FATAL_FAILURE(ExpectNoAuthoredState(
 		Root / "Game/VolumeTexture.dasset", "/Game/VolumeTexture"));
-	Durin::FAssetPackageInspection Inspection;
-	Durin::FPackagePath PackagePath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent("/Game/Texture2D", PackagePath));
-	ASSERT_TRUE(Durin::InspectAssetPackage(
-		(Root / "Game/Texture2D.dasset").generic_string(), PackagePath, Inspection));
-	ASSERT_NE(Inspection.FindField("PlatformData"), nullptr);
-	EXPECT_EQ(Inspection.FindField("PlatformData")->DeclaringClass, "Durin::DTexture2D");
-	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent("/Game/TextureCube", PackagePath));
-	ASSERT_TRUE(Durin::InspectAssetPackage(
-		(Root / "Game/TextureCube.dasset").generic_string(), PackagePath, Inspection));
-	ASSERT_NE(Inspection.FindField("PlatformData"), nullptr);
-	EXPECT_EQ(Inspection.FindField("PlatformData")->DeclaringClass, "Durin::DTextureCube");
-	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent("/Game/VolumeTexture", PackagePath));
-	ASSERT_TRUE(Durin::InspectAssetPackage(
-		(Root / "Game/VolumeTexture.dasset").generic_string(), PackagePath, Inspection));
-	ASSERT_NE(Inspection.FindField("PlatformData"), nullptr);
-	EXPECT_EQ(Inspection.FindField("PlatformData")->DeclaringClass, "Durin::DVolumeTexture");
+	for (const std::string Name : {"Texture2D", "TextureCube", "VolumeTexture"})
+	{
+		Durin::FPackagePath PackagePath;
+		ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent("/Game/" + Name, PackagePath));
+		Durin::ObjectPackage::FLinkerTables Linker;
+		ASSERT_TRUE(Durin::Testing::ReadTestLinker(Root / "Game" / (Name + ".dasset"), PackagePath, Linker));
+		const auto* Platform = Durin::Testing::FindTestTag(Linker, "PlatformData");
+		ASSERT_NE(Platform, nullptr);
+		EXPECT_EQ(Platform->DeclaringType, "Durin::D" + Name);
+	}
 
 	Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
 	ASSERT_TRUE(AssetRuntime.RestartCooked(Root));

@@ -15,8 +15,7 @@
 #include "Texture/TextureDerivedData.h"
 #include "Asset/AssetCook.h"
 #include "Asset/Load.h"
-#include "Asset/EditorBulkDataStorage.h"
-#include "Asset/PackageInspection.h"
+#include "Asset/PackageInventory.h"
 #include "Asset/PackageSerialization.h"
 #include "Misc/FileHelper.h"
 
@@ -421,17 +420,12 @@ TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSo
 	const FPackageCatalogEntry InlineEntry = FindPackageExact(DetailAssetPath);
 	ASSERT_TRUE(InlineEntry);
 	ASSERT_EQ(InlineEntry->FormatVersion, ObjectPackage::DastFormatVersion);
-	FAssetPackageInspection InlineInspection;
-	ASSERT_TRUE(InspectAssetPackage(InlineEntry->PhysicalPath, InlineInspection));
-	std::vector<FPackageBulkStorageDescriptor> InlineDescriptors;
-	{
-		auto ValueResult = InspectEditorBulkDataStorageDescriptors(InlineInspection);
-		ASSERT_TRUE(ValueResult);
-		InlineDescriptors = std::move(*ValueResult);
-	}
-	ASSERT_EQ(InlineDescriptors.size(), 1u);
-	EXPECT_EQ(InlineDescriptors.front().StorageKind,
-		EPackageBulkStorageKind::Inline);
+	std::vector<FPackageBulkStoragePayload> InlineStorage;
+	const auto InlineHeader = ReadValidatedAssetPackageHeader(InlineEntry->PhysicalPath, InlineEntry->PackagePath, &InlineStorage);
+	ASSERT_TRUE(InlineHeader);
+	EXPECT_EQ(InlineHeader->BulkSegmentExtent, 0u);
+	ASSERT_EQ(InlineStorage.size(), 1u);
+	EXPECT_EQ(InlineStorage.front().Descriptor.StorageKind, EPackageBulkStorageKind::Inline);
 	ASSERT_TRUE(UnloadPackage(BaseAssetPath));
 	if (FindResidentPackage(DetailAssetPath)) { ASSERT_TRUE(UnloadPackage(DetailAssetPath)); }
 	DVolumeTexture* ReloadedBase = nullptr;
@@ -512,24 +506,12 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 	const FPackageCatalogEntry PackageEntry = FindPackageExact(AssetPath);
 	ASSERT_TRUE(PackageEntry);
 	ASSERT_EQ(PackageEntry->FormatVersion, ObjectPackage::DastFormatVersion);
-	FAssetPackageInspection V6Inspection;
-	ASSERT_TRUE(InspectAssetPackage(PackageEntry->PhysicalPath, V6Inspection));
-	std::vector<FPackageBulkStorageDescriptor> V6Descriptors;
-	{
-		auto ValueResult = InspectEditorBulkDataStorageDescriptors(V6Inspection);
-		ASSERT_TRUE(ValueResult);
-		V6Descriptors = std::move(*ValueResult);
-	}
-	ASSERT_EQ(V6Descriptors.size(), 1u);
-	EXPECT_EQ(V6Descriptors.front().StorageKind,
-		EPackageBulkStorageKind::Inline);
-	std::vector<std::filesystem::path> V6Companions;
-	{
-		auto ValueResult = InspectEditorBulkDataCompanionPaths(PackageEntry->PhysicalPath, V6Inspection);
-		ASSERT_TRUE(ValueResult);
-		V6Companions = std::move(*ValueResult);
-	}
-	ASSERT_TRUE(V6Companions.empty());
+	std::vector<FPackageBulkStoragePayload> V6Storage;
+	const auto V6Header = ReadValidatedAssetPackageHeader(PackageEntry->PhysicalPath, PackageEntry->PackagePath, &V6Storage);
+	ASSERT_TRUE(V6Header);
+	EXPECT_EQ(V6Header->BulkSegmentExtent, 0u);
+	ASSERT_EQ(V6Storage.size(), 1u);
+	EXPECT_EQ(V6Storage.front().Descriptor.StorageKind, EPackageBulkStorageKind::Inline);
 	const std::filesystem::path SourceStoragePath = PackageEntry->PhysicalPath;
 
 	const auto Reimported = RunVolumeReimport(*Imported.Asset);

@@ -4,7 +4,6 @@
 
 #include "Asset/BulkData.h"
 #include "Asset/EditorBulkData.h"
-#include "Asset/EditorBulkDataStorage.h"
 #include "Asset/PackageBulkData.h"
 #include "Asset/PackageResource.h"
 #include "CoreGlobals.h"
@@ -1159,60 +1158,6 @@ TEST(FPackageResourceTests, BulkPaddingFailureRetainsExactOffsetAfterSegmentDige
 	EXPECT_EQ(Invalid.error().Entry->FieldIndex, 2u);
 	Bytes[static_cast<size_t>(Size)] = std::byte{0};
 	EXPECT_TRUE(ValidatePackageBulkDataSegment({.Extent = Bytes.size(), .Digest = FXxHash128::HashBuffer(Bytes)}, Entries, Bytes));
-}
-
-TEST(FEditorBulkStorageTests, NestedFailureOwnsObjectAndFieldRoute)
-{
-	FByteBuffer Payload;
-	FCanonicalMemoryWriter Writer(Payload, EArchivePurpose::BulkData);
-	std::string StructName = "FContainer", DeclaringType = "FContainer", FieldName = "Payload", Signature;
-	uint64 FieldCount = 1, PayloadSize = 0;
-	uint8 Kind = static_cast<uint8>(DurinCodeGen::EPropertyGenFlags::BulkData);
-	Writer << StructName << FieldCount << DeclaringType << FieldName << Kind << Signature << PayloadSize;
-	ASSERT_FALSE(Writer.IsError());
-	FAssetPackageInspection Inspection;
-	Inspection.Objects.push_back({.Id = 17, .ObjectPath = "/Tests/Container.Root",
-		.Fields = {{.Name = "Source", .Kind = DurinCodeGen::EPropertyGenFlags::Struct,
-			.Payload = Payload, .SourceFormatVersion = ObjectPackage::DastFormatVersion}}});
-	auto Result = InspectEditorBulkDataStorageDescriptors(Inspection);
-	ASSERT_FALSE(Result);
-	Inspection = {};
-	Payload.clear();
-	EXPECT_EQ(Result.error().Code, EEditorBulkDataStorageError::InvalidDescriptor);
-	EXPECT_EQ(Result.error().ObjectId, 17u);
-	EXPECT_EQ(Result.error().ObjectPath, "/Tests/Container.Root");
-	EXPECT_EQ(Result.error().FieldRoute, (std::vector<std::string>{"Source", "Payload"}));
-	EXPECT_EQ(Result.error().Depth, 1u);
-}
-
-TEST(FEditorBulkStorageTests, RejectsVersionAndPreservesArchiveHeaderCause)
-{
-	FAssetPackageInspection Inspection;
-	Inspection.Objects.push_back({.Id = 19, .Fields = {{.Name = "Payload",
-		.Kind = DurinCodeGen::EPropertyGenFlags::BulkData, .SourceFormatVersion = 1}}});
-	auto Version = InspectEditorBulkDataCompanionPaths("/Tests/Bad.dasset", Inspection);
-	ASSERT_FALSE(Version);
-	EXPECT_EQ(Version.error().Code, EEditorBulkDataStorageError::UnsupportedVersion);
-	EXPECT_EQ(Version.error().SourceFormatVersion, 1u);
-	EXPECT_EQ(Version.error().Path, std::filesystem::path("/Tests/Bad.dasset"));
-	Inspection.Objects.front().Fields.front().Kind = DurinCodeGen::EPropertyGenFlags::Struct;
-	auto Header = InspectEditorBulkDataStorageDescriptors(Inspection);
-	ASSERT_FALSE(Header);
-	EXPECT_EQ(Header.error().Code, EEditorBulkDataStorageError::InvalidStructHeader);
-	ASSERT_TRUE(Header.error().ArchiveCode);
-	EXPECT_EQ(*Header.error().ArchiveCode, EArchiveFailureCode::TruncatedPayload);
-}
-
-TEST(FEditorBulkStorageTests, OrphanInspectionRetainsFilesystemCauseAndCandidate)
-{
-	const auto PackagePath = std::filesystem::path(__FILE__) / "child.dasset";
-	auto Expected = PackagePath;
-	Expected.replace_extension(".dbulk");
-	auto Result = InspectOrphanedEditorBulkDataCompanionPaths(PackagePath, {});
-	ASSERT_FALSE(Result);
-	EXPECT_EQ(Result.error().Code, EEditorBulkDataStorageError::FileSystem);
-	EXPECT_TRUE(Result.error().SystemError);
-	EXPECT_EQ(Result.error().Path, Expected);
 }
 
 TEST(FPackageResourceTests, GenerationFailurePreservesUnownedBackupAndOwnsCause)

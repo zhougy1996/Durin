@@ -3,12 +3,10 @@
 #include "AssetRegistry/Catalog.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
-#include "AssetPackageArchive.h"
 #include "AssetPackageLinkerSchema.h"
 #include "AssetPackageTaggedCodec.h"
 #include "DObject/CanonicalMapKey.h"
 #include "DObject/PackageLinker.h"
-#include "DObject/PackageValueCodec.h"
 
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -17,8 +15,6 @@
 
 namespace Durin
 {
-	using AssetPrivate::DecodeReferenceByteToolValue;
-
 	namespace
 	{
 
@@ -40,7 +36,6 @@ namespace Durin
 
 	constexpr uint32 MaximumReferenceContainerDepth = 4;
 	constexpr uint64 MaximumReferencesPerPackage = 100000;
-	constexpr uint64 MaximumReferencesPerSnapshot = 1000000;
 	constexpr uint64 MaximumReferenceDisplayRouteBytes = 4 * 1024;
 	constexpr uint64 MaximumReferenceRouteTokenBytes = 1024 * 1024;
 
@@ -163,7 +158,6 @@ namespace Durin
 		std::string_view FieldName;
 		EAssetReferenceKind ObjectKind = EAssetReferenceKind::HardObject;
 		std::vector<FAssetReferenceEdge>& References;
-		const FAssetPackageInspection* InternalInspection = nullptr;
 		bool bEditorOnly = false;
 	};
 
@@ -198,233 +192,6 @@ namespace Durin
 			.Route = Route,
 			.DisplayRoute = PropertyPath, .bEditorOnly = Context.bEditorOnly});
 		return {};
-	}
-
-	auto ExtractReferenceValue(
-		FProperty* Property,
-		Durin::PackagePrivate::FByteReader& Reader,
-		const FReferenceExtractionContext& Context,
-		std::vector<FAssetReferenceRouteSegment>& Route,
-		const std::string& PropertyPath,
-		uint32 ContainerDepth) -> std::expected<void, Durin::UnifiedError::FError>;
-
-	auto ExtractReferencePropertyValues(
-		FProperty* Property,
-		FByteView Payload,
-		const FReferenceExtractionContext& Context,
-		std::vector<FAssetReferenceRouteSegment>& Route,
-		const std::string& PropertyPath,
-		uint32 ContainerDepth) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		Durin::PackagePrivate::FByteReader Reader{Payload};
-		for (uint32 ArrayIndex = 0; ArrayIndex < Property->GetArrayDim(); ++ArrayIndex)
-		{
-			const bool bFixedArray = Property->GetArrayDim() > 1;
-			std::string ElementPath = PropertyPath;
-			if (bFixedArray)
-			{
-				if (ContainerDepth >= MaximumReferenceContainerDepth)
-					return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexDepthExceeded: fixed-array route exceeds four levels.");
-				Route.push_back({
-					.Kind = EAssetReferenceRouteKind::FixedArray,
-					.Index = ArrayIndex});
-				ElementPath.append(std::format("[fixed:{}]", ArrayIndex));
-			}
-			auto Result = ExtractReferenceValue(
-				Property, Reader, Context, Route, ElementPath,
-				ContainerDepth + (bFixedArray ? 1 : 0));
-			if (bFixedArray) Route.pop_back();
-			if (!Result) return Result;
-		}
-		if (Reader.Offset != Payload.size())
-			return Error(Durin::PackageReadErrors::CorruptFile, std::format("SoftReferencePayloadTrailingBytes: {} has trailing bytes.", PropertyPath));
-		return {};
-	}
-
-	auto ExtractReferenceValue(
-		FProperty* Property,
-		Durin::PackagePrivate::FByteReader& Reader,
-		const FReferenceExtractionContext& InContext,
-		std::vector<FAssetReferenceRouteSegment>& Route,
-		const std::string& PropertyPath,
-		uint32 ContainerDepth) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		auto Context = InContext;
-		Context.bEditorOnly |= Context.InternalInspection && Property && Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
-		if (!Property)
-			return Error(Durin::AssetLoadErrors::TypeMismatch, "SoftReferenceSchemaMismatch: reflected property metadata is missing.");
-		switch (Property->GetKind())
-		{
-		case DurinCodeGen::EPropertyGenFlags::Object:
-		{
-			auto* ObjectProperty = static_cast<FObjectProperty*>(Property);
-			if (!ObjectProperty->IsObjectPtrWrapper())
-				return Error(Durin::AssetLoadErrors::UnsupportedProperty, "AssetReferenceSchemaMismatch: raw object pointers are unsupported.");
-			uint8 ReferenceKind = 0;
-			if (!Reader.Read(ReferenceKind))
-				return Error(Durin::PackageReadErrors::CorruptFile, std::format("AssetReferencePayloadTruncated: {} has no reference tag.", PropertyPath));
-			if (ReferenceKind == 0) return {};
-			std::string PathString;
-			FSoftObjectPath TargetPath;
-			if (ReferenceKind == 1)
-			{
-				uint64 ObjectId = 0;
-				if (!Reader.Read(ObjectId) || ObjectId == 0)
-					return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "AssetReferenceInternalObject: invalid object id.");
-				if (!Context.InternalInspection) return {};
-				const auto& Objects = Context.InternalInspection->Objects;
-				const auto Target = std::ranges::find(Objects, ObjectId, &FAssetPackageObjectInspection::Id);
-				if (Target == Objects.end())
-					return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "AssetReferenceInternalObject: missing target.");
-				if (!ResolveInternalTarget(Context.SourcePackage, Target->ObjectPath, TargetPath))
-					return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "AssetReferenceInternalObject: missing target.");
-			}
-			else if (ReferenceKind != 2 || !Reader.ReadString(PathString, Durin::PackagePrivate::MaximumPackageStringBytes)
-				|| !FSoftObjectPath::TryCreate(PathString, TargetPath))
-				return Error(Durin::AssetLoadErrors::InvalidPath, "AssetReferenceInvalidPath: invalid external path.");
-			return AppendReference(Context, Route, PropertyPath, Context.ObjectKind, ObjectProperty->GetReferencedClass(), std::move(TargetPath));
-		}
-		case DurinCodeGen::EPropertyGenFlags::SoftObject:
-		{
-			uint8 ReferenceKind = 0;
-			if (!Reader.Read(ReferenceKind))
-				return Error(Durin::PackageReadErrors::CorruptFile, std::format("SoftReferencePayloadTruncated: {} has no reference tag.", PropertyPath));
-			if (ReferenceKind == 0) return {};
-			if (ReferenceKind != 1)
-				return Error(Durin::PackageReadErrors::CorruptFile, std::format("SoftReferencePayloadTag: {} has unknown tag {}.", PropertyPath, ReferenceKind));
-			std::string PathString;
-			if (!Reader.ReadString(PathString, Durin::PackagePrivate::MaximumPackageStringBytes) || PathString.empty())
-				return Error(Durin::PackageReadErrors::CorruptFile, std::format("SoftReferencePayloadPath: {} is truncated or overlong.", PropertyPath));
-			FSoftObjectPath SoftPath;
-			std::string PathError;
-			if (const auto PathValidation = FSoftObjectPath::TryCreateWithDiagnostic(PathString, SoftPath); !PathValidation)
-			{
-				PathError = Durin::ToString(PathValidation.error());
-				return Error(Durin::AssetLoadErrors::InvalidPath, std::format(
-					"SoftReferenceInvalidPath: {} contains '{}': {}",
-					PropertyPath, PathString, PathError));
-			}
-			auto* SoftProperty = static_cast<FSoftObjectProperty*>(Property);
-			return AppendReference(Context, Route, PropertyPath, EAssetReferenceKind::SoftObject, SoftProperty->GetExpectedClass(), std::move(SoftPath));
-		}
-		case DurinCodeGen::EPropertyGenFlags::Array:
-		{
-			if (ContainerDepth >= MaximumReferenceContainerDepth)
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexDepthExceeded: Array route exceeds four levels.");
-			auto* Array = static_cast<FArrayProperty*>(Property);
-			uint64 Count = 0;
-			if (!Array->GetInner() || !Reader.Read(Count) || Count > 10000000)
-				return Error(Durin::PackageReadErrors::CorruptFile, std::format("SoftReferenceArrayPayload: {} has an invalid count.", PropertyPath));
-			for (uint64 Index = 0; Index < Count; ++Index)
-			{
-				Route.push_back({
-					.Kind = EAssetReferenceRouteKind::ArrayElement,
-					.Index = Index});
-				auto Result = ExtractReferenceValue(
-					Array->GetInner(), Reader, Context, Route,
-					std::format("{}[{}]", PropertyPath, Index), ContainerDepth + 1);
-				Route.pop_back();
-				if (!Result) return Result;
-			}
-			return {};
-		}
-		case DurinCodeGen::EPropertyGenFlags::Map:
-		{
-			if (ContainerDepth >= MaximumReferenceContainerDepth)
-				return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexDepthExceeded: Map route exceeds four levels.");
-			auto* Map = static_cast<FMapProperty*>(Property);
-			uint64 Count = 0;
-			if (!Map->GetKeyProp() || !Map->GetValueProp() || !Reader.Read(Count) || Count > 10000000)
-				return Error(Durin::PackageReadErrors::CorruptFile, std::format("SoftReferenceMapPayload: {} has an invalid count.", PropertyPath));
-			if (ContainsAssetReferenceProperty(Map->GetKeyProp()))
-				return Error(Durin::AssetLoadErrors::TypeMismatch, "AssetReferenceSchemaMismatch: reference Map keys are unsupported.");
-			for (uint64 Index = 0; Index < Count; ++Index)
-			{
-				FReflectedValueStorage KeyStorage;
-				if (const auto Result = KeyStorage.DefaultConstruct(Map->GetKeyProp(), 0); !Result)
-					return Error(Durin::AssetLoadErrors::UnsupportedProperty, ToString(Result.error()));
-				auto KeyResult = DecodeReferenceByteToolValue(
-					Map->GetKeyProp(),
-					KeyStorage.GetContainer(),
-					0,
-					Reader,
-					{},
-					ObjectPackage::DastFormatVersion);
-				if (!KeyResult)
-				{
-					KeyResult.error().PushContext("operation", std::format("SoftReferenceMapKey[{}]", Index));
-					return KeyResult;
-				}
-				FByteBuffer KeyToken;
-				if (const auto Result = BuildCanonicalMapKeyToken(
-					Map->GetKeyProp(), KeyStorage.GetContainer(), 0, KeyToken); !Result)
-					return Error(Durin::AssetLoadErrors::UnsupportedProperty, ToString(Result.error()));
-				if (KeyToken.size() > MaximumReferenceRouteTokenBytes)
-					return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexRouteTokenExceeded: Map key token exceeds 1 MiB.");
-				std::string ValuePath = PropertyPath;
-				AppendMapTokenDisplay(ValuePath, KeyToken);
-				if (ValuePath.size() > MaximumReferenceDisplayRouteBytes)
-					return Error(Durin::PackageReadErrors::CorruptFile, "AssetReferenceIndexDisplayPathExceeded: display path exceeds 4 KiB.");
-				Route.push_back({
-					.Kind = EAssetReferenceRouteKind::MapValue,
-					.MapKeyToken = std::move(KeyToken)});
-				auto Result = ExtractReferenceValue(
-					Map->GetValueProp(), Reader, Context, Route, ValuePath, ContainerDepth + 1);
-				Route.pop_back();
-				if (!Result) return Result;
-			}
-			return {};
-		}
-		case DurinCodeGen::EPropertyGenFlags::Struct:
-		{
-			auto* StructProperty = static_cast<FStructProperty*>(Property);
-			DStruct* Struct = StructProperty->GetStruct();
-			std::string StructName;
-			uint64 FieldCount = 0;
-			if (!Struct || !Reader.ReadString(StructName, Durin::PackagePrivate::MaximumPackageStringBytes)
-				|| StructName != Struct->GetQualifiedName().ToString()
-				|| !Reader.Read(FieldCount) || FieldCount > 100000)
-				return Error(Durin::AssetLoadErrors::TypeMismatch, std::format("SoftReferenceStructPayload: {} has an incompatible header.", PropertyPath));
-			for (uint64 Index = 0; Index < FieldCount; ++Index)
-			{
-				std::string DeclaringStruct;
-				std::string FieldName;
-				std::string Signature;
-				uint8 Kind = 0;
-				uint64 PayloadSize = 0;
-				FByteView FieldPayload;
-				if (!Reader.ReadString(DeclaringStruct, Durin::PackagePrivate::MaximumPackageStringBytes)
-					|| !Reader.ReadString(FieldName, Durin::PackagePrivate::MaximumPackageStringBytes)
-					|| !Reader.Read(Kind)
-					|| !Reader.ReadString(Signature, Durin::PackagePrivate::MaximumPackageStringBytes)
-					|| !Reader.Read(PayloadSize) || PayloadSize > Reader.Bytes.size()
-					|| !Reader.ReadSpan(static_cast<size_t>(PayloadSize), FieldPayload))
-					return Error(Durin::PackageReadErrors::CorruptFile, std::format("SoftReferenceStructPayload: {} has a malformed field.", PropertyPath));
-				if (DeclaringStruct != StructName) continue;
-				FProperty* Field = Struct->FindPropertyBySerializedName(FName(FieldName), EPropertyScope::DeclaredOnly);
-				if (!Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient)
-					|| !ContainsAssetReferenceProperty(Field)) continue;
-				if (static_cast<uint8>(Field->GetKind()) != Kind
-					|| !Durin::PackagePrivate::IsSerializedTypeSignatureCompatible(Field, Signature))
-					return Error(Durin::AssetLoadErrors::TypeMismatch, std::format(
-						"SoftReferenceSchemaMismatch: {}.{} has an incompatible signature.",
-						PropertyPath, FieldName));
-				Route.push_back({
-					.Kind = EAssetReferenceRouteKind::StructField,
-					.DeclaringType = DeclaringStruct,
-					.FieldName = FieldName});
-				auto Result = ExtractReferencePropertyValues(
-					Field, FieldPayload, Context, Route,
-					std::format("{}.{}", PropertyPath, FieldName), ContainerDepth);
-				Route.pop_back();
-				if (!Result) return Result;
-			}
-			return {};
-		}
-		default:
-			return Error(Durin::AssetLoadErrors::TypeMismatch, std::format(
-				"SoftReferenceSchemaMismatch: {} does not contain a supported soft value.", PropertyPath));
-		}
 	}
 
 	struct FLoadedSoftReferenceCollector
@@ -780,96 +547,5 @@ namespace Durin
 	auto AssetReferenceLess(const FAssetReferenceEdge& Left, const FAssetReferenceEdge& Right) -> bool
 	{
 		return AssetReferenceLessImpl(Left, Right);
-	}
-
-	namespace
-	{
-		auto ExtractAssetReferencesInternal(
-			const FPackagePath& SourcePackage,
-			const FAssetPackageInspection& Inspection,
-			std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal) -> std::expected<void, Durin::UnifiedError::FError>
-		{
-			OutReferences.clear();
-			if (!SourcePackage.IsValid())
-				return Error(Durin::AssetLoadErrors::InvalidPath, "AssetReferenceIndexInvalidSource: source package path is invalid.");
-			if (Inspection.Objects.empty())
-				return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "AssetReferenceIndexInvalidPackage: package has no main object.");
-			for (const auto& Asset : Inspection.Header.TopLevelAssets)
-			{
-				const auto Object = std::ranges::find_if(Inspection.Objects,
-					[&](const FAssetPackageObjectInspection& Candidate) {
-						return Candidate.OuterId == 0
-							&& Candidate.ObjectName == Asset.AssetPath.GetAssetName();
-					});
-				if (Object == Inspection.Objects.end() || Object->ClassName != Asset.AssetClassName)
-					return Error(Durin::AssetLoadErrors::TypeMismatch, "AssetReferenceIndexRuntimeTypeMismatch: exact asset and export classes differ.");
-			}
-
-			std::vector<FAssetReferenceEdge> References;
-			for (const FAssetPackageObjectInspection& Object : Inspection.Objects)
-			{
-				DClass* ObjectClass = FindClassByQualifiedName(FName(Object.ClassName));
-				if (!ObjectClass)
-					return Error(Durin::AssetLoadErrors::UnknownClass, std::format(
-						"AssetReferenceIndexUnknownClass: {} is unavailable.", Object.ClassName));
-				for (const FAssetPackageField& Field : Object.Fields)
-				{
-					DClass* DeclaringClass = FindClassByQualifiedName(FName(Field.DeclaringClass));
-					FProperty* Property = DeclaringClass && ObjectClass->IsChildOf(DeclaringClass)
-						? DeclaringClass->FindPropertyBySerializedName(FName(Field.Name), EPropertyScope::DeclaredOnly)
-						: nullptr;
-					if (!Property)
-					{
-						if (Field.TypeSignature.find("SoftObject:") != std::string::npos
-							|| Field.TypeSignature.find("Object:") != std::string::npos)
-							return Error(Durin::AssetLoadErrors::TypeMismatch, std::format(
-								"AssetReferenceSchemaMismatch: {}::{} has no current property metadata.",
-								Field.DeclaringClass, Field.Name));
-						continue;
-					}
-					const bool bCurrentContainsReference = ContainsAssetReferenceProperty(Property);
-					const bool bStoredContainsReference =
-						Field.TypeSignature.find("SoftObject:") != std::string::npos
-						|| Field.TypeSignature.find("Object:") != std::string::npos;
-					if (Property->GetKind() != Field.Kind
-						|| !Durin::PackagePrivate::IsSerializedTypeSignatureCompatible(Property, Field.TypeSignature))
-					{
-						if (bCurrentContainsReference || bStoredContainsReference)
-							return Error(Durin::AssetLoadErrors::TypeMismatch, std::format(
-								"AssetReferenceSchemaMismatch: {}::{} has incompatible kind or signature.",
-								Field.DeclaringClass, Field.Name));
-						continue;
-					}
-					if (!bCurrentContainsReference) continue;
-					FReferenceExtractionContext Context{
-						.SourcePackage = SourcePackage,
-						.Fingerprint = Inspection.Fingerprint,
-						.ObjectId = Object.Id,
-						.ClassName = Object.ClassName,
-						.DeclaringType = Field.DeclaringClass,
-						.FieldName = Field.Name,
-						.ObjectKind = Object.ClassName == "Durin::DAssetRedirector"
-							? EAssetReferenceKind::Redirect
-							: EAssetReferenceKind::HardObject,
-						.References = References, .InternalInspection = bIncludeInternal ? &Inspection : nullptr};
-					std::vector<FAssetReferenceRouteSegment> Route;
-					auto Result = ExtractReferencePropertyValues(
-						Property, Field.Payload, Context, Route, Field.Name, 0);
-					if (!Result) return Result;
-				}
-			}
-			std::ranges::sort(References, &AssetReferenceLess);
-			OutReferences = std::move(References);
-			return {};
-		}
-	}
-
-	auto ExtractAssetReferences(
-		const FPackagePath& SourcePackage,
-		const FAssetPackageInspection& Inspection,
-		std::vector<FAssetReferenceEdge>& OutReferences, bool bIncludeInternal) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		return ExtractAssetReferencesInternal(
-			SourcePackage, Inspection, OutReferences, bIncludeInternal);
 	}
 }

@@ -4,7 +4,7 @@ Summary: Define mounted package discovery, rebuildable catalog/reference project
 
 Modules: Core, AssetRegistry, Engine, AssetTools, ContentBrowser, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Package identity, serialization, loading, and residency are defined by
 [Asset Packages](AssetPackages.md). Authored, derived, and cooked storage
@@ -155,7 +155,7 @@ aggregate entry points are defined by
 public mutable catalog manager.
 
 AssetRegistry and Engine asset APIs live directly in the `Durin` namespace.
-Their domain is expressed by names such as `InspectAssetPackage`, `FindAssetExact`,
+Their domain is expressed by names such as `ReadAssetPackageInventory`, `FindAssetExact`,
 `RefreshAssetRegistry`, `LoadObject`, and `SavePackage`; there is no redundant
 public `Durin::Asset` namespace. File-private and cross-file implementation
 details use `Durin::AssetPrivate` when they require a shared internal scope.

@@ -22,7 +22,7 @@
 #include "NativeAssetRenameTestSupport.h"
 #include "Asset/RegistryOperations.h"
 #include "Asset/Load.h"
-#include "Asset/PackageInspection.h"
+#include "Asset/PackageInventory.h"
 #include "NativeAssetTestSupport.h"
 #include "Panels/ContentBrowserModel.h"
 #include "Assets/ContentBrowserThumbnailReferences.h"
@@ -2250,8 +2250,7 @@ TEST_F(FContentBrowserModelTests, StandardCompanionOwnershipUsesMetadataWithoutV
 		Bulk.write(&Byte, 1);
 		ASSERT_TRUE(Bulk.good());
 	}
-	FAssetPackageInspection Inspection;
-	EXPECT_FALSE(InspectAssetPackage(TestPhysicalPath(*(Data)), Path, Inspection));
+	EXPECT_FALSE(ReadValidatedAssetPackageHeader(TestPhysicalPath(*Data), Path));
 	FAssetCompanionOwnership Ownership;
 	const auto OwnershipResult = QueryAssetCompanionOwnership(BulkPath, Ownership);
 	ASSERT_TRUE(OwnershipResult);

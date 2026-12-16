@@ -13,7 +13,7 @@
 #include "Components/SplineMeshComponent.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Asset/PackageSerialization.h"
-#include "Asset/PackageInspection.h"
+#include "Asset/PackageInventory.h"
 #include "Engine/Level.h"
 #include "Actors/CameraActor.h"
 #include "Actors/PlayerStart.h"
@@ -289,9 +289,12 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 	ASSERT_TRUE(RefreshAssetRegistry());
 	for (const auto& File : {Root / "Levels/L_RoadNet.dasset", Project.parent_path() / "Engine/Content/Models/SplineBox.dasset"})
 	{
-		FAssetPackageInspection Info;
-		ASSERT_TRUE(InspectAssetPackage(File.generic_string(), Info));
-		for (const auto& Object : Info.Objects)
+		FPackagePath Identity;
+		ASSERT_TRUE(FPackagePath::TryCreate(File.filename() == "L_RoadNet.dasset"
+			? "/Game/Levels/L_RoadNet" : "/Engine/Models/SplineBox", Identity));
+		const auto Info = ReadAssetPackageInventory(File.generic_string(), Identity);
+		ASSERT_TRUE(Info);
+		for (const auto& Object : Info->Exports)
 			EXPECT_NE(FindClassByQualifiedName(FName(Object.ClassName)), nullptr) << Object.ClassName;
 	}
 	FSoftObjectPath ObjectPath;
@@ -374,13 +377,12 @@ TEST(RoadSceneIntegration, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoo
 	const auto Published = PublishCookContext(Context, Root / "Cook");
 	ASSERT_TRUE(Published) << FormatCookContextPublishError(Published);
 	auto Check = [&](const char* Package, const std::set<std::string>& Expected) {
-		FAssetPackageInspection Inspection;
 		FPackagePath Identity;
 		ASSERT_TRUE(FPackagePath::TryCreate("/Game/" + std::filesystem::path(Package).replace_extension().generic_string(), Identity));
-		const auto Inspected = InspectAssetPackage((Root / "Cook/Game" / Package).generic_string(), Identity, Inspection);
+		const auto Inspected = ReadAssetPackageInventory((Root / "Cook/Game" / Package).generic_string(), Identity);
 		ASSERT_TRUE(Inspected) << Inspected.error().ToString();
 		std::set<std::string> Markers;
-		for (const auto& Object : Inspection.Objects)
+		for (const auto& Object : Inspected->Exports)
 			if (Object.ClassName == "Durin::APlayerStart") Markers.emplace(Object.ObjectName);
 		EXPECT_EQ(Markers, Expected);
 	};

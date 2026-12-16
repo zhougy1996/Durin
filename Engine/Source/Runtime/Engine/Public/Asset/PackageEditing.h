@@ -5,7 +5,7 @@
 #include "Asset/LoadErrors.h"
 
 #include "EngineAPI.h"
-#include "Asset/PackageInspection.h"
+#include "AssetRegistry/PackageTypes.h"
 #include "DObject/SoftObjectPtr.h"
 
 namespace Durin

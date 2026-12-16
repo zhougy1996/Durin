@@ -1,3 +1,4 @@
+#include "Asset/PackageInventory.h"
 #include "Engine/World.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
@@ -191,11 +192,10 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 	MeshActor->GetStaticMeshComponent()->SetStaticMesh(Mesh);
 
 	ASSERT_TRUE(Durin::SavePackage(Level->GetPackage()));
-	Durin::FAssetPackageInspection Inspection;
-	ASSERT_TRUE(Durin::InspectAssetPackage(
-		(Root / "Reconstruction.dasset").generic_string(), Inspection));
-	ASSERT_EQ(Inspection.Header.Dependencies.size(), 1u);
-	EXPECT_EQ(Inspection.Header.Dependencies.front(), MeshPath);
+	const auto Header = Durin::ReadValidatedAssetPackageHeader((Root / "Reconstruction.dasset").generic_string(), LevelPath);
+	ASSERT_TRUE(Header);
+	ASSERT_EQ(Header->Dependencies.size(), 1u);
+	EXPECT_EQ(Header->Dependencies.front(), MeshPath);
 
 	ASSERT_TRUE(Durin::UnloadPackage(LevelPath));
 	// Releasing the Level may also collect its now-unreferenced dependency.

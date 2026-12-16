@@ -1,3 +1,4 @@
+#include "Asset/PackageInspection.h"
 #include "Asset/References.h"
 #include "AssetTools/MutationTesting.h"
 #include "AssetMutationInternal.h"

@@ -1,3 +1,4 @@
+#include "NativePackageTestSupport.h"
 #include "NativeAssetRenameTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
@@ -863,14 +864,12 @@ TEST(FTextureCubeTests, CookIsDeterministicAndRuntimeLoadsWithoutSources)
 	EXPECT_EQ(FirstPackage, SecondPackage);
 	EXPECT_FALSE(std::filesystem::exists(FirstRoot / "Game/CookedCube.dbulk"));
 	EXPECT_FALSE(std::filesystem::exists(SecondRoot / "Game/CookedCube.dbulk"));
-	Durin::FAssetPackageInspection CookedInspection;
+	Durin::ObjectPackage::FLinkerTables CookedInspection;
 	Durin::FPackagePath CookedInspectionPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
 		"/Game/CookedCube", CookedInspectionPath));
-	ASSERT_TRUE(Durin::InspectAssetPackage(
-		(FirstRoot / "Game/CookedCube.dasset").generic_string(),
-		CookedInspectionPath, CookedInspection));
-	EXPECT_NE(CookedInspection.FindField("PlatformData"), nullptr);
+	ASSERT_TRUE(Durin::Testing::ReadTestLinker((FirstRoot / "Game/CookedCube.dasset"), CookedInspectionPath, CookedInspection));
+	EXPECT_NE(Durin::Testing::FindTestTag(CookedInspection, "PlatformData"), nullptr);
 
 	for (size_t FaceIndex = 0; FaceIndex < Durin::TextureCubeFaceCount; ++FaceIndex)
 	{

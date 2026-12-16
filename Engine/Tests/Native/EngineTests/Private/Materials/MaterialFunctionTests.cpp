@@ -773,10 +773,8 @@ TEST(FMaterialFunctionTests, BaseTypedCallsRoundTripAndSnapshotsDoNotRetainOwner
 	ASSERT_TRUE(SavePackage(Caller->GetPackage()));
 	const auto CallerFile = FindPackageExact(CallerPath);
 	ASSERT_TRUE(CallerFile);
-	FAssetPackageInspection Inspection;
-	ASSERT_TRUE(InspectAssetPackage(CallerFile->PhysicalPath, CallerPath, Inspection));
 	std::vector<FAssetReferenceEdge> References;
-	ASSERT_TRUE(ExtractAssetReferences(CallerPath, Inspection, References));
+	ASSERT_TRUE(ReadAssetPackageReferences(CallerFile->PhysicalPath, CallerPath, References));
 	ASSERT_EQ(References.size(), 1u);
 	EXPECT_EQ(References[0].ExpectedClass, "Durin::DMaterialFunctionInterface");
 	EXPECT_EQ(References[0].TargetPath.ToString(), Callee->GetObjectPath());
@@ -1423,12 +1421,10 @@ TEST(FMaterialFunctionTests, SavedRootCallReopensWithItsFunctionAndOutputBinding
 	const auto OutputBindings = CaptureMaterialOutputBindings(*Material);
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	FAssetPackageInspection Inspection;
 	const auto File = FindPackageExact(MaterialPath);
 	ASSERT_TRUE(File);
-	ASSERT_TRUE(InspectAssetPackage(File->PhysicalPath, MaterialPath, Inspection));
 	std::vector<FAssetReferenceEdge> References;
-	ASSERT_TRUE(ExtractAssetReferences(MaterialPath, Inspection, References));
+	ASSERT_TRUE(ReadAssetPackageReferences(File->PhysicalPath, MaterialPath, References));
 	EXPECT_TRUE(std::ranges::any_of(References, [&](const auto& Reference) {
 		return Reference.ExpectedClass == "Durin::DMaterialFunctionInterface"
 			&& Reference.TargetPath.ToString() == Function->GetObjectPath();

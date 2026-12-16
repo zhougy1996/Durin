@@ -12,7 +12,6 @@
 #include "Misc/FeedbackContext.h"
 #include "DObject/StrongObjectPtr.h"
 #include "AssetRegistry/Catalog.h"
-#include "Asset/PackageInspection.h"
 
 namespace Durin
 {

@@ -22,7 +22,6 @@
 #include "CookedAssetRegistry.h"
 #include "Asset/Redirector.h"
 #include "AssetPackageArchive.h"
-#include "DObject/PackageValueCodec.h"
 #include "Profiling/Profiling.h"
 
 #include "CoreGlobals.h"

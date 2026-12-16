@@ -11,7 +11,6 @@
 #include "Asset/AssetImportData.h"
 #include "Asset/Load.h"
 #include "Asset/PackageInspection.h"
-#include "Asset/EditorBulkDataStorage.h"
 #include "AssetRegistry/Publication.h"
 #include "AssetRegistry/Scan.h"
 #include "AssetTools/IAssetTools.h"

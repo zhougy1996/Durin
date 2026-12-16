@@ -1,8 +1,9 @@
+#include "NativePackageTestSupport.h"
+#include "Asset/PackageInventory.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "Texture/TextureCube.h"
 #include "Texture/Texture2D.h"
 #include "DObject/Package.h"
-#include "Asset/PackageInspection.h"
 #include "Asset/Load.h"
 #include "Texture/Texture2DBuildDiagnostics.h"
 #include "Misc/UnifiedError.h"
@@ -39,7 +40,6 @@
 #include "Texture/VolumeTextureBuildOperations.h"
 #include "Texture/VolumeTextureMipGenerator.h"
 #include "DObject/DefaultDeltaPlan.h"
-#include "Asset/EditorBulkDataStorage.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
@@ -1892,14 +1892,12 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 	ASSERT_TRUE(Cook.AddPackage("/Game/CookedVolume", (*Texture).GetPackage())) << Error;
 	ASSERT_TRUE(Durin::PublishCookContext(Cook, CookRoot)) << Error;
 	EXPECT_FALSE(std::filesystem::exists(CookRoot / "Game/CookedVolume.dbulk"));
-	Durin::FAssetPackageInspection CookedInspection;
+	Durin::ObjectPackage::FLinkerTables CookedInspection;
 	Durin::FPackagePath CookedInspectionPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
 		"/Game/CookedVolume", CookedInspectionPath));
-	ASSERT_TRUE(Durin::InspectAssetPackage(
-		(CookRoot / "Game/CookedVolume.dasset").generic_string(),
-		CookedInspectionPath, CookedInspection));
-	EXPECT_NE(CookedInspection.FindField("PlatformData"), nullptr);
+	ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "Game/CookedVolume.dasset"), CookedInspectionPath, CookedInspection));
+	EXPECT_NE(Durin::Testing::FindTestTag(CookedInspection, "PlatformData"), nullptr);
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Texture = nullptr;
 	Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
@@ -1999,56 +1997,38 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	const Durin::FPackageCatalogEntry SavedData = Durin::FindPackageExact(AssetPath);
 	ASSERT_TRUE(SavedData);
-	Durin::FAssetPackageInspection Inspection;
-	ASSERT_TRUE(Durin::InspectAssetPackage(SavedData->PhysicalPath, Inspection));
-	const auto Descriptors = Durin::InspectEditorBulkDataStorageDescriptors(Inspection);
-	ASSERT_TRUE(Descriptors);
-	ASSERT_EQ(Descriptors->size(), 1u);
-	EXPECT_EQ(Descriptors->front().StorageKind, Durin::EPackageBulkStorageKind::External);
-	EXPECT_EQ(Descriptors->front().LogicalByteCount, Voxels.size());
-	EXPECT_EQ(Descriptors->front().ContentHash, Durin::FXxHash128::HashBuffer(Voxels));
-	std::vector<std::filesystem::path> EditorBulkDataFiles;
-	{
-		auto ValueResult = Durin::InspectEditorBulkDataCompanionPaths(SavedData->PhysicalPath, Inspection);
-		ASSERT_TRUE(ValueResult);
-		EditorBulkDataFiles = std::move(*ValueResult);
-	}
-	ASSERT_EQ(EditorBulkDataFiles.size(), 1u);
-	EXPECT_TRUE(std::filesystem::is_regular_file(EditorBulkDataFiles.front()));
+	std::vector<Durin::FPackageBulkStoragePayload> Storage;
+	ASSERT_TRUE(Durin::ReadValidatedAssetPackageHeader(SavedData->PhysicalPath, AssetPath, &Storage));
+	ASSERT_EQ(Storage.size(), 1u);
+	const auto& Descriptor = Storage.front().Descriptor;
+	EXPECT_EQ(Descriptor.StorageKind, Durin::EPackageBulkStorageKind::External);
+	EXPECT_EQ(Descriptor.LogicalByteCount, Voxels.size());
+	EXPECT_EQ(Descriptor.ContentHash, Durin::FXxHash128::HashBuffer(Voxels));
+	const auto Companion = std::filesystem::path(SavedData->PhysicalPath).replace_extension(".dbulk");
+	EXPECT_TRUE(std::filesystem::is_regular_file(Companion));
 	EXPECT_LT(std::filesystem::file_size(SavedData->PhysicalPath), 256ull * 1024);
-	EXPECT_EQ(std::filesystem::file_size(EditorBulkDataFiles.front()),
+	EXPECT_EQ(std::filesystem::file_size(Companion),
 		Voxels.size());
-	const std::filesystem::path OrphanCompanion =
-		std::filesystem::path(SavedData->PhysicalPath).parent_path()
-		/ (std::filesystem::path(SavedData->PhysicalPath).stem().string()
-			+ ".orphan.dbulk");
-	std::filesystem::copy_file(EditorBulkDataFiles.front(), OrphanCompanion,
-		std::filesystem::copy_options::overwrite_existing);
-	const auto Orphans = Durin::InspectOrphanedEditorBulkDataCompanionPaths(SavedData->PhysicalPath, Inspection);
-	ASSERT_TRUE(Orphans);
-	EXPECT_TRUE(Orphans->empty());
-	EXPECT_TRUE(std::filesystem::is_regular_file(OrphanCompanion));
-	std::filesystem::remove(OrphanCompanion);
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	Texture = nullptr;
 	const std::filesystem::path HeldCompanion =
-		EditorBulkDataFiles.front().generic_string() + ".held";
-	std::filesystem::rename(EditorBulkDataFiles.front(), HeldCompanion);
+		Companion.generic_string() + ".held";
+	std::filesystem::rename(Companion, HeldCompanion);
 	const auto MissingLoad =
 		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Texture = MissingLoad;
 	EXPECT_FALSE(MissingLoad);
 	EXPECT_EQ(Texture, nullptr);
-	std::filesystem::rename(HeldCompanion, EditorBulkDataFiles.front());
+	std::filesystem::rename(HeldCompanion, Companion);
 	Durin::FByteBuffer CompanionBytes;
-	auto CompanionBytesRead = Durin::FFileHelper::LoadFileToArray(EditorBulkDataFiles.front());
+	auto CompanionBytesRead = Durin::FFileHelper::LoadFileToArray(Companion);
 	ASSERT_TRUE(CompanionBytesRead) << CompanionBytesRead.error().GetMessage();
 	CompanionBytes = std::move(*CompanionBytesRead);
 	Durin::FByteBuffer CorruptCompanion = CompanionBytes;
 	CorruptCompanion.back() ^= std::byte{1};
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
 		std::as_bytes(std::span(CorruptCompanion)),
-		EditorBulkDataFiles.front().generic_string()));
+		Companion.generic_string()));
 	const auto CorruptLoad =
 		Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
 		Texture = CorruptLoad;
@@ -2056,7 +2036,7 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 	EXPECT_EQ(Texture, nullptr);
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
 		std::as_bytes(std::span(CompanionBytes)),
-		EditorBulkDataFiles.front().generic_string()));
+		Companion.generic_string()));
 	const auto Loaded = Durin::LoadObject<Durin::DVolumeTexture>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), nullptr, &LoadedError);
 	Texture = Loaded;
 	ASSERT_TRUE(Loaded) << (LoadedError ? LoadedError->ToString() : "");
@@ -2084,7 +2064,7 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(AssetPath));
-	EXPECT_FALSE(std::filesystem::exists(EditorBulkDataFiles.front()));
+	EXPECT_FALSE(std::filesystem::exists(Companion));
 }
 
 TEST(FVolumeTextureTests, BuildsAllPortableFormatsAcrossDegenerateAxes)
@@ -2236,32 +2216,17 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 	const Durin::FPackageCatalogEntry Entry =
 		Durin::FindPackageExact(AssetPath);
 	ASSERT_TRUE(Entry);
-	Durin::FAssetPackageInspection Inspection;
-	const auto Inspected =
-		Durin::InspectAssetPackage(Entry->PhysicalPath, Inspection);
-	ASSERT_TRUE(Inspected) << Inspected.error();
-	std::vector<Durin::FPackageBulkStorageDescriptor> Descriptors;
-	{
-		auto ValueResult = Durin::InspectEditorBulkDataStorageDescriptors(Inspection);
-		ASSERT_TRUE(ValueResult);
-		Descriptors = std::move(*ValueResult);
-	}
-	ASSERT_EQ(Descriptors.size(), 1u);
-	EXPECT_EQ(Descriptors.front().StorageKind,
-		Durin::EPackageBulkStorageKind::External);
-	EXPECT_TRUE(Descriptors.front().PayloadId.IsValid());
-	EXPECT_EQ(Descriptors.front().ContentHash,
-		Imported.Asset->GetSource().GetBulkData().GetPayloadId());
-	std::vector<std::filesystem::path> Companions;
-	{
-		auto ValueResult = Durin::InspectEditorBulkDataCompanionPaths(Entry->PhysicalPath, Inspection);
-		ASSERT_TRUE(ValueResult);
-		Companions = std::move(*ValueResult);
-	}
-	ASSERT_EQ(Companions.size(), 1u);
-	ASSERT_TRUE(std::filesystem::is_regular_file(Companions.front()));
+	std::vector<Durin::FPackageBulkStoragePayload> Storage;
+	ASSERT_TRUE(Durin::ReadValidatedAssetPackageHeader(Entry->PhysicalPath, AssetPath, &Storage));
+	ASSERT_EQ(Storage.size(), 1u);
+	const auto& Descriptor = Storage.front().Descriptor;
+	EXPECT_EQ(Descriptor.StorageKind, Durin::EPackageBulkStorageKind::External);
+	EXPECT_TRUE(Descriptor.PayloadId.IsValid());
+	EXPECT_EQ(Descriptor.ContentHash, Imported.Asset->GetSource().GetBulkData().GetPayloadId());
+	const auto Companion = std::filesystem::path(Entry->PhysicalPath).replace_extension(".dbulk");
+	ASSERT_TRUE(std::filesystem::is_regular_file(Companion));
 	Durin::FByteBuffer CompanionBytes;
-	auto CompanionBytesRead = Durin::FFileHelper::LoadFileToArray(Companions.front());
+	auto CompanionBytesRead = Durin::FFileHelper::LoadFileToArray(Companion);
 	ASSERT_TRUE(CompanionBytesRead) << CompanionBytesRead.error().GetMessage();
 	CompanionBytes = std::move(*CompanionBytesRead);
 
@@ -2310,14 +2275,14 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 	EXPECT_EQ(LoadedTexture->GetSource().GetIdentity(), ImportedIdentity);
 
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
-	std::filesystem::path Backup = Companions.front();
+	std::filesystem::path Backup = Companion;
 	Backup += ".durin-backup";
-	std::filesystem::copy_file(Companions.front(), Backup,
+	std::filesystem::copy_file(Companion, Backup,
 		std::filesystem::copy_options::overwrite_existing);
 	auto CorruptBytes = CompanionBytes;
 	CorruptBytes.back() ^= std::byte{1};
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
-		CorruptBytes, Companions.front()));
+		CorruptBytes, Companion));
 	LoadedTexture = nullptr;
 	const auto Rejected =
 		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
@@ -2326,12 +2291,12 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 	EXPECT_EQ(LoadedTexture, nullptr);
 	EXPECT_TRUE(std::filesystem::exists(Backup));
 	Durin::FByteBuffer AfterRejectedLoad;
-	auto AfterRejectedLoadRead = Durin::FFileHelper::LoadFileToArray(Companions.front());
+	auto AfterRejectedLoadRead = Durin::FFileHelper::LoadFileToArray(Companion);
 	ASSERT_TRUE(AfterRejectedLoadRead) << AfterRejectedLoadRead.error().GetMessage();
 	AfterRejectedLoad = std::move(*AfterRejectedLoadRead);
 	EXPECT_EQ(AfterRejectedLoad, CorruptBytes);
 	ASSERT_TRUE(std::filesystem::remove(Backup));
-	ASSERT_TRUE(std::filesystem::remove(Companions.front()));
+	ASSERT_TRUE(std::filesystem::remove(Companion));
 	LoadedTexture = nullptr;
 	const auto Missing =
 		Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(AssetPath), Durin::EObjectLoadFlags::NoWarn);
@@ -2339,7 +2304,7 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 	EXPECT_FALSE(Missing);
 	EXPECT_EQ(LoadedTexture, nullptr);
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
-		CompanionBytes, Companions.front()));
+		CompanionBytes, Companion));
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(AssetPath));
 }
 
@@ -3217,27 +3182,22 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 	ASSERT_TRUE(SavePackage(Texture.GetPackage()));
 	const FPackageCatalogEntry Entry = FindPackageExact(Texture.GetPackage()->GetPackagePathIdentity());
 	ASSERT_TRUE(Entry);
-	FAssetPackageInspection Authored;
-	ASSERT_TRUE(InspectAssetPackage(Entry->PhysicalPath, Authored));
-	const auto* SavedResolution = Authored.FindField("MaxResolution");
+	ObjectPackage::FLinkerTables Authored;
+	ASSERT_TRUE(Testing::ReadTestLinker(Entry->PhysicalPath, Entry->PackagePath, Authored));
+	const auto* SavedResolution = Testing::FindTestTag(Authored, "MaxResolution");
 	ASSERT_NE(SavedResolution, nullptr);
-	uint32 ActualResolution = 0;
-	ASSERT_TRUE(SavedResolution->TryReadScalar(ActualResolution));
-	EXPECT_EQ(ActualResolution, 1u);
-	EXPECT_EQ(Authored.FindField("PlatformData"), nullptr);
+	EXPECT_EQ(SavedResolution->Value.Unsigned, 1u);
+	EXPECT_EQ(Testing::FindTestTag(Authored, "PlatformData"), nullptr);
 
 	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	ASSERT_TRUE(Cook.AddPackage("/Game/CookedTexture", Texture.GetPackage()));
 	ASSERT_TRUE(PublishCookContext(Cook, Root / "Cook"));
-	FAssetPackageInspection Cooked;
+	ObjectPackage::FLinkerTables Cooked;
 	FPackagePath CookedPath;
 	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/CookedTexture", CookedPath));
-	const auto Inspected = InspectAssetPackage((Root / "Cook/Game/CookedTexture.dasset").generic_string(), CookedPath, Cooked);
-	ASSERT_TRUE(Inspected) << Inspected.error().ToString();
-	const auto* CookedPlatform = Cooked.FindField("PlatformData");
+	ASSERT_TRUE(Testing::ReadTestLinker(Root / "Cook/Game/CookedTexture.dasset", CookedPath, Cooked));
+	const auto* CookedPlatform = Testing::FindTestTag(Cooked, "PlatformData");
 	ASSERT_NE(CookedPlatform, nullptr);
-	FPackageBulkStorageDescriptor Descriptor;
-	ASSERT_TRUE(CookedPlatform->TryReadBulkDataStorageDescriptor(Descriptor));
 	auto Request = Texture.CreateBuildRequest({.MaxResolution = 1, .bSRGB = true});
 	ASSERT_TRUE(Request);
 	Request->TargetPlatform = ECookTargetPlatform::Win64;
@@ -3248,7 +3208,7 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 	FCanonicalMemoryWriter Writer(ExpectedBytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 	Expected->Serialize(Writer);
 	ASSERT_FALSE(Writer.IsError());
-	EXPECT_EQ(Descriptor.ContentHash, FXxHash128::HashBuffer(ExpectedBytes));
+	EXPECT_EQ(CookedPlatform->Value.BulkContentHash, FXxHash128::HashBuffer(ExpectedBytes));
 	EXPECT_EQ(Texture.GetPlatformDataShared(), Preview);
 	EXPECT_FALSE(Texture.HasPlatformData());
 

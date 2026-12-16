@@ -9,7 +9,6 @@
 #include "AssetRegistry/References.h"
 #include "AssetRegistry/PackageTypes.h"
 #include "AssetRegistry/Catalog.h"
-#include "Asset/PackageInspection.h"
 
 namespace Durin
 {
@@ -62,13 +61,6 @@ namespace Durin
 	ENGINE_API auto ReadAssetPackageReferences(std::string_view PhysicalPath,
 		const FPackagePath& PackagePath, std::vector<FAssetReferenceEdge>& OutReferences)
 		-> std::expected<FAssetPackageFingerprint, UnifiedError::FError>;
-
-	ENGINE_API auto ExtractAssetReferences(
-		const FPackagePath& SourcePackage,
-		const FAssetPackageInspection& Inspection,
-		std::vector<FAssetReferenceEdge>& OutReferences,
-		bool bIncludeInternal = false
-	) -> std::expected<void, Durin::UnifiedError::FError>;
 
 	ENGINE_API auto BuildCookReachability(
 		std::span<const FPackagePath> Roots,

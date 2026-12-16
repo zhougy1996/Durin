@@ -16,7 +16,6 @@ namespace Durin
 	struct FAssetLoadReport;
 	struct FPackageSchemaInspection;
 	struct FAssetPackageHeader;
-	struct FAssetPackageInspection;
 	struct FAssetPackageSerializationOptions;
 	struct FAssetPackageReferenceMapping;
 	struct FAssetReferenceEdge;

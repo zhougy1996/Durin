@@ -28,7 +28,7 @@ using Durin::Testing::ImportSceneForTest;
 #include "TextureTestSupport.h"
 
 #include "Asset/PackageSerialization.h"
-#include "Asset/PackageInspection.h"
+#include "Asset/PackageInventory.h"
 #include "Asset/PackageReload.h"
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
@@ -1188,10 +1188,10 @@ TEST(FSceneImportTests, PackedSourceChannelsPublishOneLinearSampleOwner)
 			ASSERT_NE(Instance, nullptr);
 			const auto Entry = FindPackageExact(Output.AssetPath);
 			ASSERT_TRUE(Entry);
-			FAssetPackageInspection Package;
-			ASSERT_TRUE(InspectAssetPackage(Entry->PhysicalPath, Package));
+			const auto Package = ReadAssetPackageInventory(Entry->PhysicalPath, Output.AssetPath);
+			ASSERT_TRUE(Package);
 			const auto& Body = Instance->GetExpressionCollection().Expressions;
-			for (const auto& Object : Package.Objects)
+			for (const auto& Object : Package->Exports)
 			{
 				if (!Object.ClassName.starts_with("Durin::DMaterialExpression")) continue;
 				EXPECT_NE(Object.ClassName, "Durin::DMaterialExpressionMaterialOutput");

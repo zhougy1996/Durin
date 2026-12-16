@@ -1,4 +1,5 @@
-#include "Asset/PackageInspection.h"
+#include "NativePackageTestSupport.h"
+#include "Asset/PackageInventory.h"
 #include "Json/Json.h"
 #include "Texture/Texture2D.h"
 #include "RHITextureReference.h"
@@ -122,15 +123,14 @@ TEST(FTexture2DTests, ImportsSourceAndBuildsIndependentPlatformData)
 	const Durin::FPackageCatalogEntry AssetData =
 		Durin::FindPackageExact(AssetPath);
 	ASSERT_TRUE(AssetData);
-	Durin::FAssetPackageInspection PackageInspection;
-	ASSERT_TRUE(Durin::InspectAssetPackage(
-		AssetData->PhysicalPath, PackageInspection));
+	Durin::ObjectPackage::FLinkerTables Authored;
+	ASSERT_TRUE(Durin::Testing::ReadTestLinker(AssetData->PhysicalPath, AssetPath, Authored));
 	ASSERT_EQ(AssetData->TopLevelAssets.size(), 1u);
 	const auto& Saved = AssetData->TopLevelAssets.front();
 	ASSERT_NE(Saved.FindTag("AssetImportData"), nullptr);
 	EXPECT_NE(Saved.FindTag("Dimensions"), nullptr);
 	EXPECT_NE(Saved.FindTag("SourceFormat"), nullptr);
-	EXPECT_EQ(PackageInspection.FindField("PlatformData"), nullptr);
+	EXPECT_EQ(Durin::Testing::FindTestTag(Authored, "PlatformData"), nullptr);
 
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 
@@ -194,17 +194,11 @@ TEST(FTexture2DTests, ImportsSourceAndBuildsIndependentPlatformData)
 	// Object rename keeps a live redirector; release its destination reference before unloading.
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(AssetPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(RenamedPath));
-	Durin::FAssetPackageInspection Inspection;
 	const auto Data = Durin::FindPackageExact(RenamedPath);
 	ASSERT_TRUE(Data);
-	ASSERT_TRUE(Durin::InspectAssetPackage(Data->PhysicalPath, RenamedPath, Inspection));
-	std::vector<std::filesystem::path> Companions;
-	{
-		auto ValueResult = Durin::InspectEditorBulkDataCompanionPaths(Data->PhysicalPath, Inspection);
-		ASSERT_TRUE(ValueResult);
-		Companions = std::move(*ValueResult);
-	}
-	EXPECT_TRUE(Companions.empty());
+	const auto Header = Durin::ReadValidatedAssetPackageHeader(Data->PhysicalPath, RenamedPath);
+	ASSERT_TRUE(Header);
+	EXPECT_EQ(Header->BulkSegmentExtent, 0u);
 	ASSERT_TRUE(DeleteAssetClosureForTest({AssetPath, RenamedPath}));
 	EXPECT_TRUE(std::filesystem::is_regular_file(Source));
 }

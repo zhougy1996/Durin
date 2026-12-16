@@ -6,9 +6,9 @@
 #include "Asset/LoadAudit.h"
 
 #include "AssetRegistry/Catalog.h"
+#include "DObject/DObjectGlobals.h"
 
 #include "EngineAPI.h"
-#include "Asset/PackageInspection.h"
 
 namespace Durin
 {

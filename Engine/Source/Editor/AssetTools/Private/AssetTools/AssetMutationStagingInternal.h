@@ -4,7 +4,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 
-#include "Asset/PackageInspection.h"
+#include "AssetRegistry/PackageTypes.h"
 #include "AssetMutationResultInternal.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"

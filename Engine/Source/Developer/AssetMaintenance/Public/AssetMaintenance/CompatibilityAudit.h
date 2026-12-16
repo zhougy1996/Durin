@@ -7,6 +7,8 @@
 #include "AssetMaintenanceAPI.h"
 #include "Asset/PackageSchema.h"
 #include "AssetRegistry/Catalog.h"
+#include "AssetRegistry/PackageTypes.h"
+#include "DObject/DObjectGlobals.h"
 
 namespace Durin
 {

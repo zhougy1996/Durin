@@ -9,7 +9,6 @@
 #include "Asset/PackageResource.h"
 #include "DObject/Archive.h"
 #include "DObject/PackageLinker.h"
-#include "DObject/PackageValueCodec.h"
 #include "DObject/DObjectGlobals.h"
 
 namespace Durin::AssetPrivate
@@ -60,14 +59,4 @@ namespace Durin::AssetPrivate
 	// Owner-thread dispatch through the object's temporary loader/export binding.
 	// Detached/native objects have no pending work; this never discovers packages.
 	auto PreloadPackageObject(FPackageLoadContext& Load, DObject* Object) -> void;
-
-	// Byte-tool restoration may resolve external object references. It is a load
-	// operation; construct-free inspection only calls it for explicit typed reads.
-	auto DecodeReferenceByteToolValue(
-		FProperty* Property,
-		void* Container,
-		uint32 ArrayIndex,
-		PackagePrivate::FByteReader& Reader,
-		const std::vector<DObject*>& Objects,
-		uint32 SourceVersion) -> std::expected<void, Durin::UnifiedError::FError>;
 }

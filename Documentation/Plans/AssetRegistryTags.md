@@ -2,10 +2,10 @@
 
 Summary: Publish per-asset tags through DAST V16 and replace inspection payloads with Registry queries and direct Property Tag traversal.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-17
 
 ## Current Status
 
@@ -16,8 +16,22 @@ now handles authored and cooked packages. Stage 13A-1 adds direct Linker
 reference extraction. Stage 13A-2 moves Cook dependency discovery to that
 path. Stage 13A-3 moves reachability, rename and redirector fix-up to
 `ReadAssetPackageReferences`. Stage 13B moves deletion, offline audits, resave
-verification and resource preparation to validated Linker reads. Next, remove
-the obsolete inspection payload format and synthetic tests in 13D.
+verification and resource preparation to validated Linker reads. Stage 13D removes
+the inspection object and field projections, payload encoder, byte readers,
+duplicate reference traversal and synthetic payload tests. Tests of saved
+and cooked fields now inspect actual Linker Property Tags. All stages are
+complete.
+
+Stage 13D passed 1,356 tests across 14 native targets on Windows MSVC Debug
+(eb0977a01 plus the changes in this commit). Two Content Browser symlink
+tests skipped for lack of Windows privileges. Coverage included package
+and reference queries, Cook, editor workflows, material, mesh, texture,
+scene import, World and RoadWeaver integration. The editor all build,
+DurinAssetTool, Sandbox, RoadWeaver, RoadWeaverEditor and both Debug Game
+receipts passed. All 48 package checks passed. Both identity audits matched
+13B byte for byte. Storage inventories matched after removing timings,
+including 13 inline and 8 external entries. The source and test audit found
+no remaining consumers of the removed APIs.
 
 Stage 13B passed 595 tests across AssetPackageTests, ContentBrowserWorkflowTests,
 EditorAssetWorkflowTests, CookFunctionalTests and AssetCookTests on Windows
@@ -204,7 +218,7 @@ asset. It no longer inspects cooked storage or caches file fingerprints.
 
 ### Stage 13D: Remove the inspection payload format
 
-- [ ] Delete obsolete field and object projections, payload codecs and their
+- [x] Delete obsolete field and object projections, payload codecs and their
   synthetic tests once all consumers are migrated. Retain only required
   inspection APIs. Validate affected editor and game consumers, audit both
   projects and document the resulting contracts.

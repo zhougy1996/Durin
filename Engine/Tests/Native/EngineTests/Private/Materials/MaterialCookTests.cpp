@@ -1,8 +1,8 @@
+#include "NativePackageTestSupport.h"
 #include "../../../MaterialTestCompilation.h"
 #include "Asset/Cook.h"
 #include "Asset/Asset.h"
 #include "Asset/OfflinePreparation.h"
-#include "Asset/PackageInspection.h"
 #include "DObject/Package.h"
 #include "Image/Image.h"
 #include "Texture/Texture2D.h"
@@ -133,15 +133,13 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 
 	std::vector<uint64> StoredSizes;
 	const auto CheckStoredProgram = [&](const FPackagePath& Path, bool Expected) {
-		FAssetPackageInspection Package;
+		ObjectPackage::FLinkerTables Package;
 		const auto File = Output / (Path.ToString().substr(1) + ".dasset");
-		ASSERT_TRUE(InspectAssetPackage(File.generic_string(), Path, Package)) << File;
-		const auto* Field = Package.FindField("ProgramData");
+		ASSERT_TRUE(Testing::ReadTestLinker(File, Path, Package)) << File;
+		const auto* Field = Durin::Testing::FindTestTag(Package, "ProgramData");
 		ASSERT_TRUE(Field);
-		FPackageBulkStorageDescriptor Storage;
-		ASSERT_TRUE(Field->TryReadBulkDataStorageDescriptor(Storage));
-		StoredSizes.push_back(Storage.LogicalByteCount);
-		EXPECT_EQ(Storage.LogicalByteCount > 0, Expected) << File;
+		StoredSizes.push_back(Field->Value.Bytes.size());
+		EXPECT_EQ(!Field->Value.Bytes.empty(), Expected) << File;
 	};
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(BasePath, true));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, false));

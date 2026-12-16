@@ -4,7 +4,7 @@ Summary: Define engine release, Archive, authored package, custom-version, and c
 
 Modules: Core, CoreDObject, Engine, AssetRegistry, AssetMaintenance
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Durin's engine release version is defined once in `Engine/Build/Build.version`.
 CMake validates that file, exposes the numeric core as the workspace project
@@ -117,8 +117,8 @@ Function revisions track edits independently of package versions.
 version 2. `DStaticMesh::Serialize` declares it during authored discovery/save.
 Readers require version 2, which supports raw and Zstd storage.
 Missing and unsupported versions fail even for meshes with empty source data.
-Construct-free `FAssetPackageInspection::CustomVersions` exposes file records
-without consulting the local registry; static mesh diagnostics use those records.
+`ObjectPackage::FLinkerTables::CustomVersions` exposes file records without
+constructing objects or consulting the local registry.
 
 The Source field is EditorOnly. Cooked discovery and serialization omit its
 custom-version domain, and cooked runtime loads do not require it. ObjectGraph,

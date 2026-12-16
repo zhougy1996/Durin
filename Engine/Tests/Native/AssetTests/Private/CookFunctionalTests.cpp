@@ -26,7 +26,8 @@
 #include "AssetRegistry/Scan.h"
 #include "Asset/Load.h"
 #include "Asset/PackageSerialization.h"
-#include "Asset/PackageInspection.h"
+#include "Asset/PackageInventory.h"
+#include "NativePackageTestSupport.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Object.h"
 #include "DObject/Package.h"
@@ -528,9 +529,9 @@ TEST_F(FCookFunctionalTests, RemovedReferenceFieldsDoNotBlockCookOrDropSurviving
 		FCookRunResult Result;
 		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 		EXPECT_EQ(Result.Packages.size(), KeepReference ? 2u : 1u);
-		FAssetPackageInspection Cooked;
-		ASSERT_TRUE(InspectAssetPackage((Request.OutputRoot / "Removed/Root.dasset").generic_string(), Root, Cooked));
-		EXPECT_EQ(Cooked.Objects[0].FindField("RetiredReference"), nullptr);
+		ObjectPackage::FLinkerTables Cooked;
+		ASSERT_TRUE(Testing::ReadTestLinker(Request.OutputRoot / "Removed/Root.dasset", Root, Cooked));
+		EXPECT_EQ(Testing::FindTestTag(Cooked, "RetiredReference"), nullptr);
 		EXPECT_EQ(Inventory(Fixture / "Content"), Before);
 		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 		for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);
@@ -1299,11 +1300,10 @@ TEST_F(FCookFunctionalTests, MixedAuthoringOnlyExportsAreFilteredForEitherRetent
 		ASSERT_TRUE(Saved) << Saved.Diagnostic;
 		const auto File = Fixture / (Retain ? "retained.dasset" : "stripped.dasset");
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));
-		FAssetPackageInspection Inspection;
-		const auto Inspected = InspectAssetPackage(File.generic_string(), Path, Inspection);
-		ASSERT_TRUE(Inspected) << Inspected.error();
-		EXPECT_EQ(Inspection.Objects.size(), 1u);
-		EXPECT_EQ(Inspection.Objects.front().ClassName, DCookReferenceFixture::StaticClass()->GetQualifiedName().ToString());
+		const auto Inventory = ReadAssetPackageInventory(File.generic_string(), Path);
+		ASSERT_TRUE(Inventory) << Inventory.error().ToString();
+		ASSERT_EQ(Inventory->Exports.size(), 1u);
+		EXPECT_EQ(Inventory->Exports.front().ClassName, DCookReferenceFixture::StaticClass()->GetQualifiedName().ToString());
 	}
 }
 
@@ -1333,16 +1333,16 @@ TEST_F(FCookFunctionalTests, TargetPolicyStripsDescendantsAndReferencesWithoutCh
 			EXPECT_EQ(DCookReferenceFixture::Begins - Before, Included ? 3u : 1u);
 			const auto File = Fixture / std::format("{}-{}.dasset", GetTargetPlatformName(Target), Retain);
 			ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, File));
-			FAssetPackageInspection Inspection;
-			ASSERT_TRUE(InspectAssetPackage(File.generic_string(), Path, Inspection));
-			EXPECT_EQ(Inspection.Objects.size(), Included ? 3u : 1u);
-			const auto Record = std::ranges::find(Inspection.Objects, std::string("Root"), &FAssetPackageObjectInspection::ObjectPath);
-			ASSERT_NE(Record, Inspection.Objects.end());
-			const auto* Field = Record->FindField("RuntimeReference");
+			ObjectPackage::FLinkerTables Cooked;
+			ASSERT_TRUE(Testing::ReadTestLinker(File, Path, Cooked));
+			EXPECT_EQ(Cooked.Exports.size(), Included ? 3u : 1u);
+			const auto Record = std::ranges::find_if(Cooked.Exports, [](const auto& Export) {
+				return Export.Outer.IsNull() && Export.ObjectName == "Root";
+			});
+			ASSERT_NE(Record, Cooked.Exports.end());
+			const auto* Field = Testing::FindTestTag(Record->Properties, "RuntimeReference");
 			ASSERT_NE(Field, nullptr);
-			FAssetPackageObjectReference Reference;
-			ASSERT_TRUE(Field->TryReadObjectReference(Reference));
-			EXPECT_EQ(Reference.Kind == EAssetPackageObjectReferenceKind::Null, !Included);
+			EXPECT_EQ(Field->Value.Reference.IsNull(), !Included);
 			EXPECT_EQ(Root->RuntimeReference.Get(), Child);
 		}
 }
@@ -1378,14 +1378,16 @@ TEST_F(FCookFunctionalTests, PolicyStrippedReferencesSerializeNullBeforeReuse)
 		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 		EXPECT_EQ(Root->RuntimeReference.Get(), Source);
-		FAssetPackageInspection Inspection;
+		ObjectPackage::FLinkerTables Cooked;
 		const auto File = Request.OutputRoot / (Path.ToString().substr(1) + ".dasset");
-		ASSERT_TRUE(InspectAssetPackage(File.generic_string(), Path, Inspection));
-		const auto RootRecord = std::ranges::find(Inspection.Objects, std::string("Root"), &FAssetPackageObjectInspection::ObjectPath);
-		ASSERT_NE(RootRecord, Inspection.Objects.end());
-		const auto* Field = RootRecord->FindField("RuntimeReference"); ASSERT_NE(Field, nullptr);
-		FAssetPackageObjectReference Reference; ASSERT_TRUE(Field->TryReadObjectReference(Reference));
-		EXPECT_EQ(Reference.Kind, EAssetPackageObjectReferenceKind::Null);
+		ASSERT_TRUE(Testing::ReadTestLinker(File, Path, Cooked));
+		const auto Record = std::ranges::find_if(Cooked.Exports, [](const auto& Export) {
+			return Export.Outer.IsNull() && Export.ObjectName == "Root";
+		});
+		ASSERT_NE(Record, Cooked.Exports.end());
+		const auto* Field = Testing::FindTestTag(Record->Properties, "RuntimeReference");
+		ASSERT_NE(Field, nullptr);
+		EXPECT_TRUE(Field->Value.Reference.IsNull());
 		FCookContext Direct(ECookTargetPlatform::Win64, ECookTargetProfile::Game, Retain);
 		EXPECT_TRUE(Direct.AddPackage(Path.ToString(), Package));
 	}

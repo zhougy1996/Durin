@@ -5,8 +5,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/AssetWriteErrors.h"
 #include "Asset/PackageRemoval.h"
-#include "Asset/PackageInspection.h"
-#include "Asset/EditorBulkDataStorage.h"
+#include "Asset/PackageInventory.h"
 #include "NativeTestSupport.h"
 #include "Asset/Redirector.h"
 #include "DObject/Class.h"
@@ -28,16 +27,11 @@ namespace Durin::Testing
 		{
 			const FPackageCatalogEntry Data = FindPackageExact(Path);
 			if (!Data) return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::NotFound, "The fixture package is not registered."});
-			FAssetPackageInspection Inspection;
-			const auto Inspected = InspectAssetPackage(Data->PhysicalPath, Path, Inspection);
-			if (!Inspected) return std::unexpected(Inspected.error());
-			std::vector<std::filesystem::path> Companions;
-			if (auto Storage = InspectEditorBulkDataCompanionPaths(Data->PhysicalPath, Inspection); !Storage)
-				return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::InvalidData, FormatEditorBulkDataStorageError(Storage.error())});
-			else { Companions = std::move(*Storage); }
+			const auto Header = ReadValidatedAssetPackageHeader(Data->PhysicalPath, Path);
+			if (!Header) return std::unexpected(Header.error());
 			Packages.push_back(*Data);
 			Files.push_back(Data->PhysicalPath);
-			Files.insert(Files.end(), Companions.begin(), Companions.end());
+			if (Header->BulkSegmentExtent) Files.push_back(std::filesystem::path(Data->PhysicalPath).replace_extension(".dbulk"));
 		}
 		for (const auto& File : Files)
 		{

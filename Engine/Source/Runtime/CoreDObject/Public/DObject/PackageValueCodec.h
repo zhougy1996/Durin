@@ -10,75 +10,6 @@ namespace Durin::PackagePrivate
 {
 	inline constexpr uint64 MaximumPackageStringBytes = 1024 * 1024;
 
-	struct FByteWriter
-	{
-		FByteBuffer Bytes;
-
-		template<typename T> auto Write(const T& Value) -> void
-		{
-			const auto Data = std::as_bytes(std::span{&Value, 1});
-			Bytes.insert(Bytes.end(), Data.begin(), Data.end());
-		}
-
-		auto WriteBytes(const void* Data, size_t Size) -> void
-		{
-			const auto* Source = static_cast<const std::byte*>(Data);
-			Bytes.insert(Bytes.end(), Source, Source + Size);
-		}
-
-		auto WriteBytes(FByteView Value) -> void
-		{
-			Bytes.insert(Bytes.end(), Value.begin(), Value.end());
-		}
-
-		auto WriteString(std::string_view Value) -> void
-		{
-			Write(uint64(Value.size()));
-			WriteBytes(Value.data(), Value.size());
-		}
-	};
-
-	struct FByteReader
-	{
-		FByteView Bytes;
-		size_t Offset = 0;
-
-		template<typename T> auto Read(T& Value) -> bool
-		{
-			if (Offset > Bytes.size() || sizeof(T) > Bytes.size() - Offset) return false;
-			std::memcpy(&Value, Bytes.data() + Offset, sizeof(T));
-			Offset += sizeof(T);
-			return true;
-		}
-
-		auto ReadBytes(void* Data, size_t Size) -> bool
-		{
-			if (Offset > Bytes.size() || Size > Bytes.size() - Offset) return false;
-			std::memcpy(Data, Bytes.data() + Offset, Size);
-			Offset += Size;
-			return true;
-		}
-
-		auto ReadString(
-			std::string& Value,
-			uint64 MaximumSize = std::numeric_limits<uint64>::max()) -> bool
-		{
-			uint64 Size = 0;
-			if (!Read(Size) || Size > MaximumSize || Size > Bytes.size() - Offset) return false;
-			Value.assign(reinterpret_cast<const char*>(Bytes.data() + Offset), static_cast<size_t>(Size));
-			Offset += static_cast<size_t>(Size);
-			return true;
-		}
-
-		auto ReadSpan(size_t Size, FByteView& Out) -> bool
-		{
-			if (Offset > Bytes.size() || Size > Bytes.size() - Offset) return false;
-			Out = Bytes.subspan(Offset, Size);
-			Offset += Size;
-			return true;
-		}
-	};
-
 	inline auto GetSerializedTypeSignature(FProperty* Property) -> std::string
 	{
 		if (!Property) return "Invalid";
@@ -122,12 +53,6 @@ namespace Durin::PackagePrivate
 			|| Kind == DurinCodeGen::EPropertyGenFlags::BulkData)
 			return std::format("{}:v1", static_cast<uint32>(Kind));
 		return std::format("{}:{}", static_cast<uint32>(Kind), Property->GetElementSize());
-	}
-
-	inline auto IsSerializedTypeSignatureCompatible(
-		FProperty* Property, std::string_view Signature) -> bool
-	{
-		return Property && GetSerializedTypeSignature(Property) == Signature;
 	}
 
 	inline auto UnwrapFixed(const FArchiveLogicalTypeDescriptor& Type)

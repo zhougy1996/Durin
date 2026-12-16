@@ -1,3 +1,4 @@
+#include "Asset/PackageInventory.h"
 #include "StaticMeshMaterialTestFixture.h"
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
@@ -43,17 +44,11 @@ TEST(FStaticMeshImportTests, StaticMeshSourceProvenanceLivesOutsideContentAndSur
 	ASSERT_NE(ImportedSource, nullptr);
 	EXPECT_EQ(ImportedSource->Hint, OriginalSourcePath);
 
-	Durin::FAssetPackageInspection Inspection;
 	const auto Data = Durin::FindPackageExact(NewPath);
 	ASSERT_TRUE(Data);
-	ASSERT_TRUE(Durin::InspectAssetPackage(Data->PhysicalPath, NewPath, Inspection));
-	std::vector<std::filesystem::path> Companions;
-	{
-		auto ValueResult = Durin::InspectEditorBulkDataCompanionPaths(Data->PhysicalPath, Inspection);
-		ASSERT_TRUE(ValueResult);
-		Companions = std::move(*ValueResult);
-	}
-	EXPECT_TRUE(Companions.empty());
+	const auto Header = Durin::ReadValidatedAssetPackageHeader(Data->PhysicalPath, NewPath);
+	ASSERT_TRUE(Header);
+	EXPECT_EQ(Header->BulkSegmentExtent, 0u);
 	ASSERT_TRUE(DeleteAssetClosureForTest({OldPath, NewPath}));
 	EXPECT_TRUE(std::filesystem::is_regular_file(StoredSource));
 }

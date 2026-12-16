@@ -1,4 +1,4 @@
-#include "Asset/PackageInspection.h"
+#include "NativePackageTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
 #include "Asset/Load.h"
@@ -727,15 +727,13 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedCollisionCompanionIsDeterministicAn
 		std::optional<Durin::UnifiedError::FError> LoadedError;
 		EXPECT_FALSE(std::filesystem::exists(
 			SecondCookRoot / "Game/CookedCollisionMesh.dbulk"));
-		Durin::FAssetPackageInspection Inspection;
+		Durin::ObjectPackage::FLinkerTables Inspection;
 		Durin::FPackagePath CookedPath;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
 			"/Game/CookedCollisionMesh", CookedPath));
-		ASSERT_TRUE(Durin::InspectAssetPackage(
-			(CookRoot / "Game/CookedCollisionMesh.dasset").generic_string(),
-			CookedPath, Inspection));
-		EXPECT_NE(Inspection.FindField("RenderData"), nullptr);
-		EXPECT_NE(Inspection.FindField("CollisionData"), nullptr);
+		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "Game/CookedCollisionMesh.dasset"), CookedPath, Inspection));
+		EXPECT_NE(Durin::Testing::FindTestTag(Inspection, "RenderData"), nullptr);
+		EXPECT_NE(Durin::Testing::FindTestTag(Inspection, "CollisionData"), nullptr);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.CacheRoot);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.Root / "Content" / "Models");
 		Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
@@ -945,14 +943,12 @@ TEST(FStaticMeshDerivedDataCacheTests, CookedPackageLoadsWithoutSourceOrDerivedD
 		std::optional<Durin::UnifiedError::FError> LoadedError;
 		EXPECT_FALSE(std::filesystem::exists(
 			SecondCookRoot / "Game/CookedMesh.dbulk"));
-		Durin::FAssetPackageInspection Inspection;
+		Durin::ObjectPackage::FLinkerTables Inspection;
 		Durin::FPackagePath CookedPath;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreateProjectContent(
 			"/Game/CookedMesh", CookedPath));
-		ASSERT_TRUE(Durin::InspectAssetPackage(
-			(CookRoot / "Game/CookedMesh.dasset").generic_string(),
-			CookedPath, Inspection));
-		EXPECT_NE(Inspection.FindField("RenderData"), nullptr);
+		ASSERT_TRUE(Durin::Testing::ReadTestLinker((CookRoot / "Game/CookedMesh.dasset"), CookedPath, Inspection));
+		EXPECT_NE(Durin::Testing::FindTestTag(Inspection, "RenderData"), nullptr);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.CacheRoot);
 		Durin::Testing::RemoveTestWorkDirectory(Fixture.Root / "Content" / "Models");
 		Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
@@ -2335,21 +2331,18 @@ TEST(FStaticMeshPayloadInspectionTests, AuthoredAndCookedPackagesExposeTheirOwnB
 	const FScopedDerivedDataCacheRestore CacheRestore;
 	const auto Fixture = ImportCacheFixture("StaticMeshInspectionPackages");
 	ASSERT_NE(Fixture.Mesh, nullptr);
-	FAssetPackageInspection Package;
-	ASSERT_TRUE(InspectAssetPackage((Fixture.Root / "Content/Mesh.dasset").generic_string(), Fixture.AssetPath, Package));
+	ObjectPackage::FLinkerTables Package;
+	ASSERT_TRUE(Testing::ReadTestLinker(Fixture.Root / "Content/Mesh.dasset", Fixture.AssetPath, Package));
 	const auto ObjectCount = GDObjectArray.GetNum();
 	EXPECT_EQ(Package.CustomVersions, (std::vector<FCustomVersion>{{FStaticMeshSourceVersion::Guid, FStaticMeshSourceVersion::CurrentVersion}}));
-	const auto* Source = Package.FindField("Source");
+	const auto* Source = Durin::Testing::FindTestTag(Package, "Source");
 	ASSERT_NE(Source, nullptr);
-	std::vector<FAssetPackageField> SourceFields;
-	ASSERT_TRUE(Source->TryInspectStructFields(SourceFields));
-	EXPECT_EQ(std::ranges::find(SourceFields, "SchemaVersion", &FAssetPackageField::Name), SourceFields.end());
-	const auto Geometry = std::ranges::find(SourceFields, "Geometry", &FAssetPackageField::Name);
-	ASSERT_NE(Geometry, SourceFields.end());
-	FPackageBulkStorageDescriptor Descriptor;
-	ASSERT_TRUE(Geometry->TryReadBulkDataStorageDescriptor(Descriptor, false));
-	EXPECT_EQ(Descriptor.ContentHash, Fixture.Mesh->GetSource().GetGeometryBulk().GetPayloadId());
-	EXPECT_EQ(Package.FindField("RenderData"), nullptr);
+	const auto& SourceFields = Source->Value.Properties;
+	EXPECT_EQ(Testing::FindTestTag(SourceFields, "SchemaVersion"), nullptr);
+	const auto* Geometry = Testing::FindTestTag(SourceFields, "Geometry");
+	ASSERT_NE(Geometry, nullptr);
+	EXPECT_EQ(Geometry->Value.BulkContentHash, Fixture.Mesh->GetSource().GetGeometryBulk().GetPayloadId());
+	EXPECT_EQ(Durin::Testing::FindTestTag(Package, "RenderData"), nullptr);
 	EXPECT_EQ(GDObjectArray.GetNum(), ObjectCount);
 	Fixture.Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	ASSERT_NE(Fixture.Mesh->GetCollisionBuildStatus(), Durin::EPhysicsMeshBuildStatus::Failed)
@@ -2360,39 +2353,16 @@ TEST(FStaticMeshPayloadInspectionTests, AuthoredAndCookedPackagesExposeTheirOwnB
 	ASSERT_TRUE(Durin::PublishCookContext(Context, CookRoot));
 	FPackagePath CookedPath;
 	ASSERT_TRUE(FPackagePath::TryCreateProjectContent("/Game/InspectionMesh", CookedPath));
-	ASSERT_TRUE(InspectAssetPackage((CookRoot / "Game/InspectionMesh.dasset").generic_string(), CookedPath, Package));
+	ASSERT_TRUE(Testing::ReadTestLinker(CookRoot / "Game/InspectionMesh.dasset", CookedPath, Package));
 	EXPECT_EQ(std::ranges::find(Package.CustomVersions, FStaticMeshSourceVersion::Guid, &FCustomVersion::Guid), Package.CustomVersions.end());
-	EXPECT_EQ(Package.FindField("Source"), nullptr);
+	EXPECT_EQ(Durin::Testing::FindTestTag(Package, "Source"), nullptr);
 	for (const auto* Name : {"RenderData", "CollisionData"})
 	{
-		const auto* Field = Package.FindField(Name);
+		const auto* Field = Durin::Testing::FindTestTag(Package, Name);
 		ASSERT_NE(Field, nullptr) << Name;
-		ASSERT_TRUE(Field->TryReadBulkDataStorageDescriptor(Descriptor, false)) << Name;
-		EXPECT_GT(Descriptor.LogicalByteCount, 0u) << Name;
+		EXPECT_FALSE(Field->Value.Bytes.empty()) << Name;
 	}
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
-}
-
-TEST(FStaticMeshPayloadInspectionTests, MetadataModeDoesNotHashInlinePayloadOrRequireExternalStorage)
-{
-	using namespace Durin;
-	FAssetPackageField Field{.Name = "RenderData", .Kind = DurinCodeGen::EPropertyGenFlags::BulkData,
-		.SourceFormatVersion = ObjectPackage::DastFormatVersion};
-	auto Append = [&](const auto& Value) {
-		const auto Bytes = std::as_bytes(std::span(&Value, 1));
-		Field.Payload.insert(Field.Payload.end(), Bytes.begin(), Bytes.end());
-	};
-	Append(uint32{1}); Append(uint8{0}); Append(uint8{0}); Append(uint16{1});
-	Append(uint32{1}); Append(uint64{1}); Append(FGuid{1, 2, 3, 4});
-	Append(uint64{1}); Append(uint64{2}); Append(uint64{1}); Append(uint64{1}); Append(uint64{0});
-	Field.Payload.push_back(std::byte{0x42});
-	FPackageBulkStorageDescriptor Descriptor;
-	EXPECT_FALSE(Field.TryReadBulkDataStorageDescriptor(Descriptor));
-	EXPECT_TRUE(Field.TryReadBulkDataStorageDescriptor(Descriptor, false));
-	Field.Payload[4] = std::byte{1};
-	Field.Payload.pop_back();
-	EXPECT_TRUE(Field.TryReadBulkDataStorageDescriptor(Descriptor, false));
-	EXPECT_EQ(Descriptor.StorageKind, EPackageBulkStorageKind::External);
 }
 
 TEST(FStaticMeshReplacementTests, CollisionConfigurationCanPrecedeCpuData)
