@@ -1,3 +1,4 @@
+#include "RenderTracing.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Tasks/TaskScheduler.h"
 #include "Renderers/MeshVertexFactory.h"
@@ -49,6 +50,7 @@ namespace Durin::RendererPrivate
 	{
 		require(!bDispatched);
 		auto Commands = std::make_unique<FRHISubCommandList>(CompletePass ? CompletePass : Parent.GetActiveRenderPass());
+		DURIN_RENDER_TRACE(RDGPasses, RenderTracing::LinkChild(Parent, *Commands));
 		SetViewportAndScissor(*Commands);
 		if (Prepare) Prepare(*Commands);
 		auto& Entry = Recordings.emplace_back(std::move(Commands), Tasks::FTask{});

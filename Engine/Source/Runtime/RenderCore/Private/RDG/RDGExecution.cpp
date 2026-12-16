@@ -1,3 +1,4 @@
+#include "RenderTracing.h"
 #include "RDGBuilderInternal.h"
 #include "RHITransition.h"
 #include "RHITextureReference.h"
@@ -367,6 +368,10 @@ namespace Durin
 	auto FRDGBuilder::RecordPasses(FRHICommandListImmediate& CommandList,
 		FExecutionContext& Context) -> void
 	{
+#if !DURIN_BUILD_SHIPPING
+		uint64 Graph = 0;
+		DURIN_RENDER_TRACE(RDGPasses, Graph = RenderTracing::NewId(); RenderTracing::BeginGraph(Graph));
+#endif
 		// An immediate list can be borrowed from a caller (including an enclosing RDG pass).
 		struct FRestoreStaticSlots
 		{
@@ -481,8 +486,13 @@ namespace Durin
 			return bAsync && Compiled->ScheduledQueues[Pass.DeclarationIndex] == ERDGQueueAssignment::AsyncCompute
 				? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
 		};
-		auto RecordOwnedPassCommands = [this, ComputePipeline](uint32 PassIndex, FRHICommandList& PassCommands) {
+		auto RecordOwnedPassCommands = [this, ComputePipeline
+#if !DURIN_BUILD_SHIPPING
+			, Graph
+#endif
+		](uint32 PassIndex, FRHICommandList& PassCommands) {
 			const auto& Pass = Compiled->Passes[PassIndex];
+			DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, PassIndex, PassCommands, Pass.Name));
 			const auto& Body = Compiled->RuntimePasses[PassIndex].Declaration;
 			const FRDGPassResources Resources(*this, PassIndex);
 			const FRDGRecordingScope Scope(PassCommands, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
@@ -491,6 +501,7 @@ namespace Durin
 			if (Pass.bRaster) BeginRasterPass(PassCommands, PassIndex);
 			Body.Execute(PassCommands);
 			if (Pass.bRaster) PassCommands.EndRenderPass();
+			DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, PassIndex));
 		};
 		struct FRecordingWave
 		{
@@ -649,7 +660,9 @@ namespace Durin
 					RecordBarriers(Uploads, UploadIndex);
 					const FRDGPassResources Resources(*this, UploadIndex);
 					const FRDGRecordingScope Scope(Uploads, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
+					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, UploadIndex, Uploads, Pass.Name));
 					Body.Execute(Uploads);
+					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, UploadIndex));
 				}
 				Uploads.FinishRecording();
 				CommandList.QueueCommandList(std::move(Uploads));
@@ -705,6 +718,7 @@ namespace Durin
 						FinishPass(Index);
 						continue;
 					}
+					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, Index, CommandList, Pass.Name));
 					const auto& Body = Declaration;
 					const FRDGPassResources Resources(*this, Index);
 					const FRDGRecordingScope Scope(CommandList, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
@@ -715,6 +729,7 @@ namespace Durin
 						Body.Execute(CommandList,
 							std::make_shared<FRHIParallelRenderPassInfo>(ResolveRasterPassInfo(Index), FName(Pass.Name)));
 						bQueuedLists = true;
+						DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, Index));
 						FinishPass(Index);
 						continue;
 					}
@@ -725,6 +740,7 @@ namespace Durin
 						Raster.bOpen = true;
 					}
 					Body.Execute(CommandList);
+					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, Index));
 					if (Pass.bRasterEnd)
 					{
 						CommandList.EndRenderPass();

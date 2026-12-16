@@ -1,3 +1,4 @@
+#include "RenderTracing.h"
 #include "RHICommandListTestSupport.h"
 
 #include "Backend/RHICreation.h"
@@ -3537,6 +3538,13 @@ namespace Durin::RHICommandListTest
 			std::atomic<uint32> Acquired = 0;
 			FThreadEvent FirstEntered, SecondFinished;
 			FThreadEvent PrefixEnqueued, ReleaseMiddle, LastFinalized;
+			FThreadEvent InTransition, ReleaseTransition;
+			auto RHITransitionBuffers(std::span<const FRHIBufferTransition> Transitions) -> void override
+			{
+				InTransition.Trigger();
+				EXPECT_TRUE(ReleaseTransition.WaitFor(5));
+				FRecordingCommandContext::RHITransitionBuffers(Transitions);
+			}
 			mutable std::atomic<uint32> Dispatched = 0;
 			mutable FThreadEvent AllDispatched;
 			uint32 LocalSeals = 0;
@@ -3722,6 +3730,37 @@ namespace Durin::RHICommandListTest
 				ReleaseMutation.Trigger();
 				MutationSubmission.Wait();
 				EXPECT_EQ(Owner.Acquired.load(), 5u);
+				// An unrelated buffer still gates the copy. The serial suffix must
+				// be able to observe worker entry before its own run completes.
+#if !DURIN_BUILD_SHIPPING
+				RenderTracing::FCapture Held;
+				ASSERT_TRUE(Held.Start(1));
+#endif
+				FThreadEvent CopyEntered;
+				Budget.Probe.OnPrimary = [&](size_t) { CopyEntered.Trigger(); };
+				auto Other = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
+					"Unrelated", 64, 4, EBufferUsageFlags::SourceCopy));
+				Parent.SwitchPipeline(ERHIPipeline::Graphics);
+				Parent.TransitionBuffers(std::array{FRHIBufferTransition::Whole(
+					Other.GetReference(), ERHIAccess::Discard, ERHIAccess::TransferRead)});
+				Parent.EnqueueLambda([&] { EXPECT_TRUE(CopyEntered.WaitFor(5)); });
+				Parent.QueueCommandList(Record(32));
+				auto TransitionSubmission = Executor.SubmitFence(ERHISubmitFlags::None);
+				EXPECT_TRUE(Owner.InTransition.WaitFor(5));
+				EXPECT_FALSE(CopyEntered.IsTriggered());
+				Owner.ReleaseTransition.Trigger();
+				TransitionSubmission.Wait();
+#if !DURIN_BUILD_SHIPPING
+				Held.Stop();
+				EXPECT_EQ(Held.Dropped(), 0u);
+				if (const auto* Root = std::getenv("DURIN_RENDER_TRACE_DIR"))
+				{
+					std::ofstream File(std::filesystem::path(Root) / "held.drt", std::ios::binary);
+					EXPECT_TRUE(Held.Write(File));
+				}
+#endif
+				EXPECT_TRUE(CopyEntered.IsTriggered());
+				EXPECT_EQ(Owner.Acquired.load(), 6u);
 				Budget.Probe.OnPrimary = std::move(PreviousProbe);
 				Owner.Operations.clear();
 
@@ -3764,7 +3803,7 @@ namespace Durin::RHICommandListTest
 				Owner.ReleaseMiddle.Trigger();
 				Fence.Wait();
 				EXPECT_NE(Threads[2], std::thread::id{});
-				EXPECT_EQ(Owner.Acquired.load(), 8u);
+				EXPECT_EQ(Owner.Acquired.load(), 9u);
 				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"Prefix", "0", "16", "32", "Tail", "SubmitToGPU"}));
 				Executor.SetInlineMode();
 				EXPECT_EQ(Owner.LocalSeals, 1u);
@@ -4229,4 +4268,83 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Context.ObservedIndirectOffset, 8u);
 		EXPECT_EQ(Arguments->GetRefCount(), 1u);
 	}
+
+	TEST(FRenderTracingTests, DisabledCaptureDoesNotEvaluateArguments)
+	{
+		int Evaluations = 0;
+		DURIN_RENDER_TRACE(RDGPasses, ++Evaluations);
+		EXPECT_EQ(Evaluations, 0);
+	}
+
+#if !DURIN_BUILD_SHIPPING
+	TEST(FRenderTracingTests, AbandonedRecorderCancelsAndRetiresWithoutReplay)
+	{
+		RenderTracing::FCapture Capture(1, 128);
+		ASSERT_TRUE(Capture.Start(17, RenderTracing::EChannel::RHICmdLists));
+		{
+			auto Pair = FRHICommandList::CreateRecording();
+		}
+		Capture.Stop();
+		ASSERT_EQ(Capture.Dropped(), 0u);
+		std::ostringstream Output;
+		ASSERT_TRUE(Capture.Write(Output));
+		// DRT1 header and stream size followed by Cancel and Retire with the same list ID.
+		const auto Bytes = Output.str();
+		constexpr size_t Cancel = 25 + 4, Retire = Cancel + 11 + 3 * 8;
+		ASSERT_EQ(Bytes.size(), Retire + 11 + 8);
+		EXPECT_EQ(Bytes[Cancel + 8], 11);
+		EXPECT_EQ(Bytes[Retire + 8], 13);
+		EXPECT_EQ(Bytes.substr(Cancel + 11, 8), Bytes.substr(Retire + 11, 8));
+	}
+
+	TEST(FRenderTracingTests, ChannelsSlotsAndGenerations)
+	{
+		using namespace RenderTracing;
+		FCapture Capture(2, 128), Nested(1, 128);
+		for (auto Mask : {EChannel::RDGPasses, EChannel::RHICmdLists, EChannel::RHITranslation, EChannel::RHISubmission})
+		{
+			ASSERT_TRUE(Capture.Start(42, Mask));
+			EXPECT_FALSE(Nested.Start(43));
+			for (auto Test : {EChannel::RDGPasses, EChannel::RHICmdLists, EChannel::RHITranslation, EChannel::RHISubmission})
+				EXPECT_EQ(Enabled(Test), Test == Mask);
+			std::ostringstream Output;
+			EXPECT_FALSE(Capture.Write(Output));
+			std::thread Worker([] { DURIN_RENDER_TRACE(RDGPasses, BeginGraph(NewId())); });
+			DURIN_RENDER_TRACE(RDGPasses, BeginGraph(NewId()));
+			Worker.join();
+			Capture.Stop();
+			EXPECT_FALSE(Enabled(EChannel::All));
+			EXPECT_EQ(Capture.Dropped(), 0u);
+			ASSERT_TRUE(Capture.Write(Output));
+			EXPECT_EQ(Output.str().substr(0, 4), "DRT1");
+			EXPECT_EQ(Output.str().size(), Mask == EChannel::RDGPasses ? 71u : 25u);
+			if (Mask == EChannel::RDGPasses)
+			{
+				if (const auto* Root = std::getenv("DURIN_RENDER_TRACE_DIR"))
+				{
+					std::ofstream File(std::filesystem::path(Root) / "channels.drt", std::ios::binary);
+					ASSERT_TRUE(Capture.Write(File));
+				}
+			}
+		}
+	}
+
+	TEST(FRenderTracingTests, LossAndEarlyExitAreExplicit)
+	{
+		using namespace RenderTracing;
+		{
+			FCapture Capture(1, 19);
+			ASSERT_TRUE(Capture.Start(1));
+			BeginGraph(1);
+			BeginGraph(2);
+			std::thread Worker([] { BeginGraph(3); });
+			Worker.join();
+			Capture.Stop();
+			EXPECT_EQ(Capture.Dropped(), 2u);
+			ASSERT_TRUE(Capture.Start(2));
+			BeginGraph(4);
+		}
+		EXPECT_FALSE(Enabled(EChannel::All));
+	}
+#endif
 } // namespace Durin::RHICommandListTest

@@ -1,3 +1,4 @@
+#include "RenderTracing.h"
 #include "VulkanQueue.h"
 #include "RHICommandList.h"
 
@@ -167,6 +168,7 @@ namespace Durin::VulkanRHI
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.QueueSubmit");
 				Queue.submit(SubmitInfos, Fence->GetHandle());
+				DURIN_RENDER_TRACE(RHISubmission, RenderTracing::NativeSubmit(static_cast<uint32>(Payloads.size())));
 			}
 		}
 		catch (const vk::SystemError& Error)

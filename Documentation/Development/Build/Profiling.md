@@ -197,6 +197,55 @@ If a connection fails:
    `.\DevTool.bat dependency prepare tracy tracy-tools`
    if tool status reports a missing or mismatched installation.
 
+## RenderTracing
+
+Use Tracy for CPU zones, waits and engine frames. For RDG and RHI dependency
+questions the native Vulkan fixture also writes a bounded structural trace.
+It works independently of the Tracy connection and build option. Shipping
+compiles it out. Run from the checkout root in a fresh PowerShell session.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$directory = Join-Path 'Build/RenderTracing' (Get-Date -Format 'yyyyMMdd-HHmmss')
+$env:DURIN_RENDER_TRACE_DIR = (New-Item -ItemType Directory -Path $directory).FullName
+$env:DURIN_PROFILE_GBUFFER_TRANSLATION = 'trace'
+try {
+    .\DevTool.bat test StaticMeshRenderPreparationVulkanTests FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping --preset Win64-Release-DurinEditor --timeout 1200 --report
+    if ($LASTEXITCODE) { throw $LASTEXITCODE }
+    python Engine/Tests/Native/EngineTests/Scripts/SummarizeTranslation.py $directory
+    if ($LASTEXITCODE) { throw $LASTEXITCODE }
+} finally {
+    Remove-Item Env:DURIN_RENDER_TRACE_DIR, Env:DURIN_PROFILE_GBUFFER_TRANSLATION
+}
+```
+
+`calls.csv` contains whole-call times and independent probe values. Within
+each round, variant 0/1 means inactive/inactive for noise, inactive/active
+for overhead, forced serial/automatic for paired, default/one list per
+chain for split and two renders/first-ready only for firstReady. The
+overhead arm excludes file output. The last three trials write `render.drt`
+after drain. Keep both inputs together. The reader writes `summary.csv`
+and `chains.csv`. Times in these files use nanoseconds. The console reports
+trial, variant, samples, median and p95 in milliseconds.
+
+Select one call, then join graph ordinal and pass to list, run, chain and
+submission. A shared recorder can serve multiple passes. Child links use
+the enclosing pass on that producer. Split codes 0, 1 and 2 mean first,
+forced and budget. Count each chain once. Enqueue, readiness, signal and
+job start refer to the first nonempty slice. Replay is per list. A signal
+just before trigger bounds the mutation wait. Later delay can include
+other prerequisites and scheduling. A pending owner task can itself be
+waiting on the previous collection. Zero denotes an absent link. Do not
+sum concurrent intervals or equate logical closes with native submits.
+
+For focused tests select an `EChannel` mask at `FCapture::Start` between
+drained calls. Stop before export or reuse. DRT1 stores little-endian
+monotonic nanoseconds, call ID, mask, loss and length-prefixed per-writer
+streams. Pass a single file to inspect a channel subset. Only complete,
+loss-free captures support dependency analysis. With the output directory
+set, `RHICommandListTests` also emits `channels.drt` and `held.drt` for
+the RDG-only and deliberately blocked buffer controls.
+
 ## Instrumentation Surface
 
 Repository C++ call sites include `Profiling/Profiling.h`, not Tracy headers.

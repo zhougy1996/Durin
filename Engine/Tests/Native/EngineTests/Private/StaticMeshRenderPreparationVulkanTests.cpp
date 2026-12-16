@@ -1,3 +1,4 @@
+#include "RenderTracing.h"
 #include "NativeTaskScheduler.h"
 #include "NativeRHITestTiming.h"
 #include "../../MaterialTestCompilation.h"
@@ -3226,7 +3227,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 	using namespace Durin;
 	using namespace Durin::Tests;
 	const char* Profile = std::getenv("DURIN_PROFILE_GBUFFER_TRANSLATION");
-	const bool bProfileGrouping = Profile && std::string_view(Profile) == "grouping";
+	const bool bTraceTranslation = Profile && std::string_view(Profile) == "trace";
+	const bool bProfileGrouping = bTraceTranslation || (Profile && std::string_view(Profile) == "grouping");
 	struct FScopedScheduler
 	{
 		bool Owned = false;
@@ -3371,6 +3373,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		FSceneViewStatistics* RequestedStatistics = nullptr;
         auto ShadowCandidate = EDirectionalShadowCandidate::SingleMap;
 		const bool bProfile = std::getenv("DURIN_PROFILE_MAIN_VIEW_CULLING") != nullptr;
+		bool bFirstReadyControl = false;
 		const bool bSampling = Profile || bProfile || std::getenv("DURIN_GPUSCENE_FAMILY_SAMPLE_FILE")
 			|| std::getenv("DURIN_GPUSCENE_SAMPLE_FILE");
 		enum class EReadback { All, NoShadow, ColorOnly };
@@ -3433,11 +3436,13 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 					if (bObserveDrawStats) SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Sink->Telemetry = Value; });
 					else SetViewRenderTelemetrySink(nullptr);
 				},
-				[&](FRHICommandListImmediate& Commands, FRHITexture* Target) { if (bCaptureOutputs) ReadGeometryTexture(Commands, Target, Result.Pixels); },
+				[&](FRHICommandListImmediate& Commands, FRHITexture* Target) {
+					if (bCaptureOutputs) ReadGeometryTexture(Commands, Target, Result.Pixels);
+				},
 				{.Options = Options,
 				.WarmupNanoseconds = &Result.WarmupNanoseconds, .RecordingNanoseconds = &Result.RecordingNanoseconds,
 				.Statistics = RequestedStatistics, .Readbacks = &Reads, .CullingCapture = OutCulling,
-				.bCaptureFirstReadyFrame = !bSampling});
+				.bCaptureFirstReadyFrame = !bSampling || bFirstReadyControl});
 			Sink = nullptr;
 			EXPECT_EQ(Outcome, ERenderViewResult::Success);
 		};
@@ -3522,7 +3527,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 				};
 				std::array<std::vector<double>, 2> Timings;
 				size_t ChildCount = 0;
-				const bool bProfileTranslation = Profile && !bProfileDefault;
+				const bool bProfileTranslation = Profile && !bProfileDefault && !bTraceTranslation;
 				const int Warmups = bProfileGrouping ? 3 : 1;
 				const int Rounds = bProfileTranslation ? Warmups + 21 : 1;
 				for (int Round = 0; Round < Rounds; ++Round)
@@ -3563,6 +3568,81 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						if (Round >= Warmups) Timings[Variant].push_back(Sample->Microseconds);
 					}
 				}
+#if !DURIN_BUILD_SHIPPING
+				if (bTraceTranslation)
+				{
+					const auto* Root = std::getenv("DURIN_RENDER_TRACE_DIR");
+					ASSERT_NE(Root, nullptr);
+					RenderTracing::FCapture Capture;
+					std::ofstream Calls(std::filesystem::path(Root) / "calls.csv");
+					std::ofstream Trace(std::filesystem::path(Root) / "render.drt", std::ios::binary);
+					ASSERT_TRUE(Calls && Trace);
+					Calls << "call,trial,run,round,variant,serial,budget,detail,ns,children,primary,pending,wait_ns,live,capacity,occupancy,allocations\n";
+					using FClock = std::chrono::steady_clock;
+					int Call = 0;
+					for (const std::string_view Trial : {"noise", "overhead", "paired", "split", "firstReady"})
+					for (int Run = 0; Run < (Trial == "split" ? 1 : 3); ++Run)
+					for (int Round = -30; Round < (Trial == "split" ? 12 : 120); ++Round)
+					for (int Order = 0; Order < 2; ++Order)
+					{
+						const int Variant = (Run + Round + 30 + Order) % 2;
+						const bool Serial = Trial == "paired" && !Variant;
+						const bool Detail = Trial == "paired" || Trial == "split" || Trial == "firstReady" || (Trial == "overhead" && Variant);
+						bFirstReadyControl = Trial == "firstReady" && Variant;
+						const int Budget = Trial == "split" && Variant ? -1 : DefaultMaxCommandsPerTranslate;
+						std::atomic<size_t> Primary = 0;
+						FRHIRenderPassTranslationProbe Probe{Serial, Report, Budget, [&](size_t) { ++Primary; }};
+						FObservation Frame;
+						Sample.reset();
+						FClock::time_point Start, Stop;
+						{
+							if (Detail) ASSERT_TRUE(Capture.Start(Call));
+							SetRenderPassTranslationProbe(&Probe);
+							struct FReset
+							{
+								RenderTracing::FCapture& Capture;
+								~FReset()
+								{
+									SetRenderPassTranslationProbe(nullptr);
+									Capture.Stop();
+								}
+							} Reset{Capture};
+							Start = FClock::now();
+							Render(Instanced.Get(), false, Mode, Frame, EReadback::NoShadow);
+							Stop = FClock::now();
+						}
+						ASSERT_TRUE(Sample);
+						ASSERT_EQ(Sample->Draws, 64u);
+						ASSERT_EQ(Sample->Children, 8u);
+						ASSERT_EQ(Sample->NativeChildren == 0, Serial);
+						ASSERT_EQ(Primary.load() == 0, Serial);
+						ASSERT_EQ(Frame.GBuffer, SerialRecording.GBuffer);
+						ASSERT_EQ(Frame.Pixels, SerialRecording.Pixels);
+						if (Detail) EXPECT_EQ(Capture.Dropped(), 0u);
+						if (Round < 0) continue;
+						FRHIMemoryStatistics Memory;
+						FRHIPipelineCacheStatistics Stats;
+						GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+							Memory = GDynamicRHI->RHIGetMemoryStatistics();
+							Stats = GDynamicRHI->RHIGetPipelineCacheStatistics();
+						});
+						uint64 Live = 0;
+						for (const auto& Class : Memory.Classes) Live += Class.LiveBytes;
+						Calls << Call << ',' << Trial << ',' << Run << ',' << Round << ',' << Variant << ','
+							<< Serial << ',' << Budget << ',' << Detail << ','
+							<< std::chrono::duration_cast<std::chrono::nanoseconds>(Stop - Start).count() << ','
+							<< Sample->NativeChildren << ',' << Primary.load() << ','
+							<< Memory.RetirementPendingCount << ',' << Memory.GPUWaitNanoseconds << ',' << Live << ','
+							<< Stats.DescriptorValueCapacity << ',' << Stats.DescriptorValueOccupancy << ',' << Stats.DescriptorAllocations << '\n';
+						if (Detail && Trial != "overhead") ASSERT_TRUE(Capture.Write(Trace));
+						++Call;
+					}
+					bFirstReadyControl = false;
+					Calls.flush();
+					Trace.flush();
+					ASSERT_TRUE(Calls && Trace);
+				}
+#endif
 				if (bProfileTranslation)
 				{
 					for (auto& Times : Timings) std::ranges::sort(Times);
