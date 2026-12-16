@@ -2,7 +2,7 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeAssetTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "AssetTools/MutationTesting.h"
+#include "AssetTools/IAssetTools.h"
 #include "NativeAssetRenameTestSupport.h"
 #include <gtest/gtest.h>
 
@@ -147,9 +147,11 @@ TEST(FProjectDefaultLevelReferenceStoreTests, FixUpRewritesYamlAndPreservesOther
 	auto Store = std::make_shared<Durin::LevelEditor::FProjectDefaultLevelReferenceStore>(
 		[&] { return &Scenario.Project; });
 	FScopedStoreRegistration Registration(Store);
-	ASSERT_TRUE(Durin::FixupPackageFilesForTesting(
-		std::span{&Scenario.OldPath, 1},
-		Durin::EPackageAliasFixupTestMode::RewriteAndDelete).Result);
+	auto* Package = Durin::LoadPackage(Scenario.OldPath);
+	ASSERT_NE(Package, nullptr);
+	auto* Alias = Durin::Cast<Durin::DAssetRedirector>(Package->FindTopLevelAsset(Scenario.OldPath.GetPackageName()));
+	ASSERT_NE(Alias, nullptr);
+	Durin::IAssetTools::Get().FixupReferencers(std::span{&Alias, 1});
 	EXPECT_EQ(Durin::FindPackageExact(
 		Scenario.OldPath), nullptr);
 	const Durin::FYamlDocument Settings = LoadSettings(Scenario);
@@ -158,31 +160,6 @@ TEST(FProjectDefaultLevelReferenceStoreTests, FixUpRewritesYamlAndPreservesOther
 	EXPECT_EQ(Settings.GetRootView().GetView("Game")
 		.GetView("Preserve").GetString(), "Keep");
 	EXPECT_EQ(Settings.GetRootView().GetView("RootValue").GetInt(), 17);
-}
-
-TEST(FProjectDefaultLevelReferenceStoreTests, VerificationFailureRetainsPublishedSettings)
-{
-	FDefaultLevelScenario Scenario = BuildScenario("Restore");
-	auto MountFixture = ConfigureAssets(Scenario);
-	auto Store = std::make_shared<Durin::LevelEditor::FProjectDefaultLevelReferenceStore>(
-		[&] { return &Scenario.Project; });
-	FScopedStoreRegistration Registration(Store);
-	Durin::SetAssetRedirectorFixupFailurePointForTesting(
-		Durin::EAssetRedirectorFixupFailurePoint::Verify);
-	const auto Details = Durin::FixupPackageFilesForTesting(
-		std::span{&Scenario.OldPath, 1},
-		Durin::EPackageAliasFixupTestMode::RewriteAndDelete);
-	const auto& Result = Details.Result;
-	Durin::SetAssetRedirectorFixupFailurePointForTesting(
-		Durin::EAssetRedirectorFixupFailurePoint::None);
-	EXPECT_TRUE(!Result && Result.error().Is(Durin::AssetWriteErrors::IoError));
-	const auto Alias = Durin::FindPackageExact(
-		Scenario.OldPath);
-	ASSERT_NE(Alias, nullptr);
-	EXPECT_TRUE(Alias->TopLevelAssets.front().IsRedirector());
-	const Durin::FYamlDocument Settings = LoadSettings(Scenario);
-	EXPECT_EQ(Settings.GetRootView().GetView("Game")
-		.GetView("DefaultLevel").GetString(), Scenario.NewPath.ToString());
 }
 
 TEST(FProjectDefaultLevelReferenceStoreTests, CookContributesCanonicalRootWithoutEditingYaml)

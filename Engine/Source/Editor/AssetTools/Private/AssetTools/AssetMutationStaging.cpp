@@ -15,9 +15,6 @@ namespace Durin::AssetToolsPrivate
 {
 	namespace
 	{
-		auto Reject(std::optional<UnifiedError::FError>* OutError, UnifiedError::FError Error) -> bool
-		{ if (OutError) *OutError = std::move(Error); return false; }
-
 		auto MakeMutationOperationId() -> std::string
 		{
 			static std::atomic<uint64> Counter = 1;
@@ -80,16 +77,6 @@ namespace Durin::AssetToolsPrivate
 		return std::filesystem::absolute(Path).lexically_normal();
 	}
 
-	static auto SaveRelocationBytes(
-		const std::filesystem::path& Path,
-		FByteView Bytes, std::optional<UnifiedError::FError>* OutError) -> bool
-	{
-		if (OutError) OutError->reset();
-		auto Saved = FFileHelper::SaveArrayToFileAtomically(Bytes, Path);
-		if (!Saved) return Reject(OutError, ToError(Saved.error()));
-		return true;
-	}
-
 	static auto IsWritableRelocationPath(
 		const std::filesystem::path& Path,
 		const FMountPoint*& OutMount,
@@ -139,9 +126,8 @@ namespace Durin::AssetToolsPrivate
 	auto StageMutationEntry(
 		FAssetMutationStaging& Staging,
 		const FMutationStageRequest& Request,
-		size_t& OutEntryIndex, std::optional<UnifiedError::FError>* OutError) -> bool
+		size_t& OutEntryIndex) -> std::optional<UnifiedError::FError>
 	{
-		if (OutError) OutError->reset();
 		OutEntryIndex = std::numeric_limits<size_t>::max();
 		const std::filesystem::path Normalized =
 			NormalizePhysicalPath(Request.PhysicalPath);
@@ -159,18 +145,18 @@ namespace Durin::AssetToolsPrivate
 		std::string PathError;
 		const FMountPoint* Mount = nullptr;
 		if (!IsWritableRelocationPath(Normalized, Mount, PathError))
-			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, std::move(PathError)});
+			return UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, std::move(PathError)};
 		if (IsReadOnlyMutationInput(Normalized))
-			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, std::format(
-				"Asset mutation input is read-only: {}.", Key)});
+			return UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, std::format(
+				"Asset mutation input is read-only: {}.", Key)};
 		if (auto Prepared = FingerprintAssetPackageBytes(Key, Request.PreBytes, Entry.ExpectedPreFingerprint); !Prepared)
-			return Reject(OutError, std::move(Prepared.error()));
+			return std::move(Prepared.error());
 
 		if (const auto Existing = Staging.EntryIndices.find(Key);
 			Existing != Staging.EntryIndices.end())
 		{
-			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::AlreadyExists, std::format(
-				"Asset mutation participants claim the same file {}.", Key)});
+			return UnifiedError::FError{AssetWriteErrors::AlreadyExists, std::format(
+				"Asset mutation participants claim the same file {}.", Key)};
 		}
 
 		const size_t Index = Staging.Entries.size();
@@ -185,68 +171,70 @@ namespace Durin::AssetToolsPrivate
 			bCreatedRoot = std::filesystem::create_directories(
 				Root, DirectoryError);
 			if (DirectoryError)
-				return Reject(OutError, ToError(FFileSystemError{std::format("Failed to create parent directories: {}.", FFilePath(Root).generic_string()), DirectoryError}));
+				return ToError(FFileSystemError{std::format("Failed to create parent directories: {}.", FFilePath(Root).generic_string()), DirectoryError});
 			if (!bCreatedRoot)
-				return Reject(OutError, UnifiedError::FError{AssetWriteErrors::AlreadyExists, std::format(
+				return UnifiedError::FError{AssetWriteErrors::AlreadyExists, std::format(
 					"Asset mutation staging root already exists: {}.",
-					Root.generic_string())});
+					Root.generic_string())};
 			const std::string Marker =
 				MakeMutationStagingOwnerMarker(Staging.OperationId);
-			const bool MarkerResult = SaveRelocationBytes(
-				Root / "owner", std::as_bytes(std::span(Marker)), OutError);
+			auto MarkerResult = FFileHelper::SaveArrayToFileAtomically(
+				std::as_bytes(std::span(Marker)), Root / "owner");
 			if (!MarkerResult)
 			{
 				std::error_code CleanupError;
 				std::filesystem::remove_all(Root, CleanupError);
-				return MarkerResult;
+				return ToError(MarkerResult.error());
 			}
 			Staging.Roots.push_back(Root);
 		}
 
 		const auto BackupPath = Root / std::format("pre-{:08}.tmp", Index);
 		Entry.StagedPostPath = Root / std::format("post-{:08}.tmp", Index);
-		auto CleanupStagedEntry = [&] {
+		auto Saved = FFileHelper::SaveArrayToFileAtomically(Request.PreBytes, BackupPath);
+		if (Saved && Request.bPostExists)
+			Saved = FFileHelper::SaveArrayToFileAtomically(Request.PostBytes, Entry.StagedPostPath);
+		if (!Saved)
+		{
 			std::error_code CleanupError;
 			std::filesystem::remove(BackupPath, CleanupError);
 			CleanupError.clear();
 			std::filesystem::remove(Entry.StagedPostPath, CleanupError);
-			if (!bCreatedRoot) return;
-			CleanupError.clear();
-			std::filesystem::remove_all(Root, CleanupError);
-			if (!CleanupError) std::erase(Staging.Roots, Root);
-		};
-		if (!SaveRelocationBytes(BackupPath, Request.PreBytes, OutError)
-			|| (Request.bPostExists && !SaveRelocationBytes(Entry.StagedPostPath, Request.PostBytes, OutError)))
-		{
-			CleanupStagedEntry();
-			return false;
+			if (bCreatedRoot)
+			{
+				CleanupError.clear();
+				std::filesystem::remove_all(Root, CleanupError);
+				if (!CleanupError) std::erase(Staging.Roots, Root);
+			}
+			return ToError(Saved.error());
 		}
 		Staging.Entries.push_back(std::move(Entry));
 		Staging.EntryIndices.emplace(Key, Index);
 		OutEntryIndex = Index;
-		return true;
+		return {};
 	}
 
 	auto PublishRelocationFile(
-		const FAssetMutationStagingEntry& Entry, std::optional<UnifiedError::FError>* OutError) -> bool
+		const FAssetMutationStagingEntry& Entry) -> std::optional<UnifiedError::FError>
 	{
-		if (OutError) OutError->reset();
 		if (!Entry.bPostExists)
 		{
 			std::error_code RemoveError;
 			if (!std::filesystem::remove(Entry.PhysicalPath, RemoveError)
 				&& RemoveError)
-				return Reject(OutError, ToError(FFileSystemError{std::format("Failed to remove: {}.", FFilePath(Entry.PhysicalPath).generic_string()), RemoveError}));
-			return true;
+				return ToError(FFileSystemError{std::format("Failed to remove: {}.", FFilePath(Entry.PhysicalPath).generic_string()), RemoveError});
+			return {};
 		}
 		auto Bytes = FFileHelper::LoadFileToArray(Entry.StagedPostPath);
-		if (!Bytes) return Reject(OutError, ToError(Bytes.error()));
+		if (!Bytes) return ToError(Bytes.error());
 		std::error_code DirectoryError;
 		std::filesystem::create_directories(
 			Entry.PhysicalPath.parent_path(), DirectoryError);
 		if (DirectoryError)
-			return Reject(OutError, ToError(FFileSystemError{std::format("Failed to create parent directories: {}.", (Entry.PhysicalPath.parent_path()).generic_string()), DirectoryError}));
-		return SaveRelocationBytes(Entry.PhysicalPath, *Bytes, OutError);
+			return ToError(FFileSystemError{std::format("Failed to create parent directories: {}.", (Entry.PhysicalPath.parent_path()).generic_string()), DirectoryError});
+		auto Saved = FFileHelper::SaveArrayToFileAtomically(*Bytes, Entry.PhysicalPath);
+		if (!Saved) return ToError(Saved.error());
+		return {};
 	}
 
 }

@@ -146,8 +146,7 @@ lifecycle, `Asset/Load.h` owns runtime resolution and residency,
 `Asset/Mutation.h` aggregates Engine package persistence mechanisms and shared
 reference-provider contracts. `Asset/PackageEditing.h` exposes bounded package-byte
 transformations used by authoring tools and Cook. `IAssetTools` owns synchronous rename and referencer fix-up;
-`ObjectTools.h` and `AssetDeleteModel.h` own editor deletion. Operation failure seams live in
-`AssetTools/MutationTesting.h`.
+`ObjectTools.h` and `AssetDeleteModel.h` own editor deletion.
 Runtime and offline consumers include these capability headers directly; the
 former ambiguous root `AssetTools.h` aggregate no longer exists. The supported
 aggregate entry points are defined by
@@ -185,9 +184,9 @@ bool with optional diagnostics. Reference-store application also returns bool;
 the mutation owner tracks attempted/published effects. A callback rejection
 without a diagnostic still rejects the operation and cannot become success.
 Browser capability and execution queries return their operation-specific bools;
-there is no public Valid/Stale/Rejected deletion protocol. Private byte-transform
-ledgers retain affected files and backup roots at their I/O owner; the package writer records
-physical save details in the shared result.
+there is no public Valid/Stale/Rejected deletion protocol. File staging tracks
+participant paths and backup roots. The package writer records physical save
+details in the shared result.
 AssetRegistry owns its native result and its `ToError` conversion. Ordinary save notifications do not change the writer outcome. Errors format through `ToString` only at presentation boundaries.
 Cook inputs and contributor callbacks use their Cook-owned result types.
 
@@ -373,8 +372,8 @@ Owned authored payload closure is metadata-derived. DAST companions follow the
 validated BulkData descriptors and writer closure; temporary and backup files are not
 authored payloads. See [bulk publication ownership](../../ObjectSystem/BulkData.md#publication-and-companion-ownership).
 
-Private file staging retains exact participant fingerprints, pre/post images and
-published-file evidence. Source changes, read-only participants and preparation
+Private file staging retains exact participant fingerprints and pre/post images.
+Source changes, read-only participants and preparation
 failures reject before authority changes. Partial file/store publication retains
 backups under `.durin-asset-mutation` for inspection. Registry publication errors
 fence affected paths without rolling back
@@ -382,10 +381,8 @@ valid content. These mechanisms provide no startup replay or multi-file crash
 atomicity. Retried editor identity operations recognize already moved objects;
 private byte repair prepares a new operation from current content.
 
-Private byte-transform records retain their diagnostic, affected files and every
-backup location. The explicit native characterization surface copies this evidence
-into FPackageMutationTestResult; production commands have no dependency on that
-test result. These are not public editor rename/fix-up results. Reference stores retain their
+Fix-up reports failures and recovery backup locations through editor feedback.
+Reference stores retain their
 owned revalidation, application and verification callbacks; successful rewrites
 are verified before alias deletion. Later failures preserve valid aliases and
 previous committed work for a subsequent repair or manual recovery.

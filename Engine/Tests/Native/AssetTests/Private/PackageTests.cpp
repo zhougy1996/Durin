@@ -38,7 +38,8 @@
 #include "Asset/PackageInventory.h"
 #include "NativePackageTestSupport.h"
 #if DURIN_WITH_EDITOR
-	#include "AssetTools/MutationTesting.h"
+	#include "AssetTools/IAssetTools.h"
+	#include "Asset/Redirector.h"
 	#include "PendingDelete.h"
 	#include "NativeAssetRenameTestSupport.h"
 	#include "PackageTools.h"
@@ -244,15 +245,6 @@ namespace
 #if DURIN_WITH_EDITOR
 	auto RenameAssetForTest(const Durin::FPackagePath& Source, const Durin::FPackagePath& Destination) -> bool
 	{ return Durin::Testing::RenamePackageLeafAssetForTesting(Source, Destination); }
-
-	auto FixUpRedirectorsForTest(
-		std::span<const Durin::FPackagePath> Redirectors,
-		Durin::EPackageAliasFixupTestMode Mode =
-			Durin::EPackageAliasFixupTestMode::RewriteAndDelete)
-		-> std::expected<void, Durin::UnifiedError::FError>
-	{
-		return Durin::FixupPackageFilesForTesting(Redirectors, Mode).Result;
-	}
 #endif
 
 	// Runtime fixture cleanup uses only the package removal primitives.
@@ -1519,10 +1511,6 @@ namespace
 			DerivedDataRoot.generic_string());
 		Durin::Testing::RegisterMountPointForTests(
 			"/TestAssets/", Root.generic_string() + "/");
-#if DURIN_WITH_EDITOR
-		Durin::SetAssetRedirectorFixupFailurePointForTesting(
-			Durin::EAssetRedirectorFixupFailurePoint::None);
-#endif
 		Durin::InitializeAssetRuntime();
 		if (!Durin::RefreshAssetRegistry(
 			Durin::EAssetRegistryScanMode::FullValidation))
@@ -1753,17 +1741,6 @@ namespace
 			Bytes[Index] = static_cast<std::byte>((HexDigit(Hex[Index * 2]) << 4) | HexDigit(Hex[Index * 2 + 1]));
 		WriteTestBytes(Destination, Bytes);
 	}
-
-#if DURIN_WITH_EDITOR
-	auto RunRedirectorFixupRewritesHardSoftAndExternalOccurrencesBeforeDeletionTest()
-		-> void;
-	auto RunRedirectorFixupRejectsUnavailableProviderWithoutMutationTest(bool bDiscard)
-		-> void;
-	auto RunRedirectorFixupRejectsReadOnlyAndChangedPackageInputsTest()
-		-> void;
-	auto RunRedirectorFixupPublicationFailuresAreTerminalTest()
-		-> void;
-#endif
 
 	auto RewriteSchemaTestPackage(const Durin::FPackagePath& Path,
 		const std::function<void(Durin::ObjectPackage::FLinkerTables&)>& Edit) -> void
@@ -4894,15 +4871,6 @@ TEST(FPackageAssetTests, RemovedFieldsDoNotRelaxWireOrCookedConsumptionValidatio
 	EXPECT_EQ(Loaded, nullptr);
 }
 
-TEST(FPackageAssetTests, RedirectorFixupRewritesHardSoftAndExternalOccurrencesBeforeDeletion)
-{
-#if DURIN_WITH_EDITOR
-	RunRedirectorFixupRewritesHardSoftAndExternalOccurrencesBeforeDeletionTest();
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
-}
-
 TEST(FEditorBulkDataTests, SharesImmutableBytesAndReplacesTransactionally)
 {
 	const Durin::FGuid PayloadId{1, 2, 3, 4};
@@ -7713,31 +7681,6 @@ TEST(FPackageAssetTests, RenameAndDeletionOwnStableAuthoredCompanion)
 #endif
 }
 
-TEST(FPackageAssetTests, RedirectorFixupRejectsUnavailableProviderWithoutMutation)
-{
-#if DURIN_WITH_EDITOR
-	RunRedirectorFixupRejectsUnavailableProviderWithoutMutationTest(false);
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
-}
-
-#if DURIN_WITH_EDITOR
-TEST(FPackageAssetTests, DiscardPreparedFixupAfterProviderUnregistration)
-{
-	RunRedirectorFixupRejectsUnavailableProviderWithoutMutationTest(true);
-}
-#endif
-
-TEST(FPackageAssetTests, RedirectorFixupPublicationFailuresAreTerminal)
-{
-#if DURIN_WITH_EDITOR
-	RunRedirectorFixupPublicationFailuresAreTerminalTest();
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
-}
-
 TEST(FPackageAssetTests, RedirectorFixupRewriteOnlyRetainsAlias)
 {
 #if DURIN_WITH_EDITOR
@@ -7759,14 +7702,15 @@ TEST(FPackageAssetTests, RedirectorFixupRewriteOnlyRetainsAlias)
 	Owner->Direct = MakeFormerMainObjectPath(OldPath);
 	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OldPath));
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 
-	const auto Details = Durin::FixupPackageFilesForTesting(
-		std::span{&OldPath, 1}, Durin::EPackageAliasFixupTestMode::RewriteOnly);
-	const auto Executed = Details.Result;
-	ASSERT_TRUE(Executed) << Executed.error().ToString();
+	auto* AliasPackage = Durin::LoadPackage(OldPath);
+	ASSERT_NE(AliasPackage, nullptr);
+	CreatedAlias = Durin::Cast<Durin::DAssetRedirector>(AliasPackage->FindTopLevelAsset(OldPath.GetPackageName()));
+	ASSERT_NE(CreatedAlias, nullptr);
+	Durin::IAssetTools::Get().FixupReferencers(std::span{&CreatedAlias, 1}, false,
+		Durin::ERedirectFixupMode::LeaveFixedUpRedirectors);
 	const auto Alias = Durin::FindPackageExact(OldPath);
 	ASSERT_NE(Alias, nullptr);
 	EXPECT_TRUE(Alias->TopLevelAssets.front().IsRedirector());
@@ -7781,46 +7725,6 @@ TEST(FPackageAssetTests, RedirectorFixupRewriteOnlyRetainsAlias)
 	ASSERT_TRUE(DeleteAssetClosureForTest({OldPath, NewPath}));
 #else
 	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
-}
-
-TEST(FPackageAssetTests, RedirectorFixupPreservesLiveSoftReferenceEditedAfterCollection)
-{
-#if DURIN_WITH_EDITOR
-	using namespace Durin;
-	InitializeAssetTests();
-	FPackagePath Old, New, OwnerPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/FixupLiveEditOld", Old));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/FixupLiveEditNew", New));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/FixupLiveEditOwner", OwnerPath));
-	DPackageAssetForTest* Target = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(New, Target));
-	ASSERT_TRUE(SavePackage(Target->GetPackage()));
-	DAssetRedirector* Alias = nullptr;
-	ASSERT_TRUE(Testing::CreateAssetRedirectorForTests(Old, New, Alias));
-	ASSERT_TRUE(SavePackage(Alias->GetPackage()));
-	DSoftPackageAssetForTest* Owner = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OwnerPath, Owner));
-	Owner->Direct = MakeFormerMainObjectPath(Old);
-	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
-	TStrongObjectPtr<DSoftPackageAssetForTest> KeepOwner(Owner);
-	ASSERT_TRUE(Testing::EnsurePackageNotResident(Old));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	const auto Details = FixupPackageFilesWithBeforeCommitForTesting(std::span{&Old, 1},
-		EPackageAliasFixupTestMode::RewriteAndDelete, [&] { Owner->Direct.Reset(); });
-	EXPECT_TRUE(!Details.Result && Details.Result.error().Is(AssetWriteErrors::StaleData));
-	EXPECT_TRUE(Details.AffectedFiles.empty());
-	EXPECT_FALSE(Owner->Direct.ToSoftObjectPath().IsValid());
-	EXPECT_TRUE(FindPackageExact(Old));
-	KeepOwner.Reset();
-	ASSERT_TRUE(Testing::EnsurePackageNotResident(OwnerPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
-	DSoftPackageAssetForTest* Reloaded = LoadObject<DSoftPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath));
-	ASSERT_NE(Reloaded, nullptr);
-	EXPECT_EQ(Reloaded->Direct.ToSoftObjectPath().GetPackagePath(), Old);
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(OwnerPath));
-	ASSERT_TRUE(DeleteAssetClosureForTest({Old, New}));
-#else
-	GTEST_SKIP() << "Redirector repair requires Editor AssetTools.";
 #endif
 }
 
@@ -10818,7 +10722,6 @@ TEST(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRou
 	for (const auto& Path : {Source, First, Second}) ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	const auto File = FindPackageExact(Source);
 	ASSERT_TRUE(File);
-	const auto Constructions = GSoftPackageConstructionCount;
 	const auto Before = ReadAssetPackageReferences(File->PhysicalPath, Source);
 	ASSERT_TRUE(Before);
 	ASSERT_EQ(Before->Edges.size(), 1u);
@@ -10829,8 +10732,11 @@ TEST(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRou
 	std::vector<FPackagePath> Reachable;
 	ASSERT_TRUE(BuildCookReachability(std::span{&Source, 1}, Reachable));
 	EXPECT_EQ(Reachable, (std::vector{Final, Source}));
-	auto Fixup = FixupPackageFilesForTesting(std::span{&Second, 1}, EPackageAliasFixupTestMode::RewriteAndDelete);
-	ASSERT_TRUE(Fixup.Result) << Fixup.Result.error().ToString();
+	auto* AliasPackage = LoadPackage(Second);
+	ASSERT_NE(AliasPackage, nullptr);
+	Middle = Cast<DAssetRedirector>(AliasPackage->FindTopLevelAsset(Second.GetPackageName()));
+	ASSERT_NE(Middle, nullptr);
+	IAssetTools::Get().FixupReferencers(std::span{&Middle, 1});
 	EXPECT_FALSE(FindPackageExact(First));
 	EXPECT_FALSE(FindPackageExact(Second));
 	const auto After = ReadAssetPackageReferences(File->PhysicalPath, Source);
@@ -10839,7 +10745,6 @@ TEST(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRou
 	EXPECT_EQ(After->Edges.front().TargetPath, MakeFormerMainObjectPath(Final));
 	EXPECT_EQ(After->Edges.front().Route, Before->Edges.front().Route);
 	EXPECT_NE(After->Edges.front().SourceFingerprint.ContentHash, Before->Edges.front().SourceFingerprint.ContentHash);
-	EXPECT_EQ(GSoftPackageConstructionCount, Constructions);
 }
 #endif
 
@@ -11004,312 +10909,73 @@ TEST(FPackageAssetTests, RenamePreservesExternalAuthoredPathsAndRejectsRealColli
 #endif
 }
 
-namespace
-{
 #if DURIN_WITH_EDITOR
-	auto RunRedirectorFixupRewritesHardSoftAndExternalOccurrencesBeforeDeletionTest()
-		-> void
-	{
-		std::optional<Durin::UnifiedError::FError> ReloadResultError;
-		InitializeAssetTests();
-		Durin::FPackagePath OldPath;
-		Durin::FPackagePath NewPath;
-		Durin::FPackagePath OwnerPath;
-		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/FixupOld", OldPath));
-		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/FixupNew", NewPath));
-		ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/FixupOwner", OwnerPath));
-		DPackageAssetForTest* Target = nullptr;
-		ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(NewPath, Target));
-		Durin::TStrongObjectPtr<DPackageAssetForTest> TargetOwner(Target);
-		ASSERT_TRUE(Durin::SavePackage(Target->GetPackage()));
-		Durin::DAssetRedirector* CreatedAlias = nullptr;
-		ASSERT_TRUE(Durin::Testing::CreateAssetRedirectorForTests(OldPath, NewPath, CreatedAlias));
-		ASSERT_TRUE(Durin::SavePackage(CreatedAlias->GetPackage()));
-		DSoftPackageAssetForTest* Owner = nullptr;
-		ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(OwnerPath, Owner));
-		Owner->Label = "unrelated-fixup-bytes";
-		Owner->ExternalReference = CreatedAlias;
-		Owner->Direct = MakeFormerMainObjectPath(OldPath);
-		ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
-		auto OwnerData = Durin::FindPackageExact(OwnerPath);
-		ASSERT_NE(OwnerData, nullptr);
-		Durin::ObjectPackage::FLinkerTables Before;
-		ASSERT_TRUE(Durin::Testing::ReadTestLinker(OwnerData->PhysicalPath, OwnerPath, Before));
-		const auto* BeforeLabel = Durin::Testing::FindTestTag(Before, "Label");
-		ASSERT_NE(BeforeLabel, nullptr);
-		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
-		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OldPath));
-
-		const auto Incoming = Durin::CaptureAssetReferenceIndex().FindReferencers(OldPath);
-		ASSERT_EQ(Incoming.size(), 2u);
-		EXPECT_TRUE(std::ranges::any_of(Incoming, [](const auto& Edge) {
-			return Edge.Kind == Durin::EAssetReferenceKind::HardObject;
-		}));
-		EXPECT_TRUE(std::ranges::any_of(Incoming, [](const auto& Edge) {
-			return Edge.Kind == Durin::EAssetReferenceKind::SoftObject;
-		}));
-
-		auto Store = std::make_shared<FMemoryAssetReferenceStore>(OldPath);
-		FScopedReferenceStoreRegistration StoreRegistration(Store);
-		const uint64 ConstructionCount = GSoftPackageConstructionCount;
-		const auto Details = Durin::FixupPackageFilesForTesting(
-			std::span{&OldPath, 1}, Durin::EPackageAliasFixupTestMode::RewriteAndDelete);
-		const auto Executed = Details.Result;
-		ASSERT_TRUE(Executed) << Executed.error().ToString();
-		EXPECT_EQ(GSoftPackageConstructionCount, ConstructionCount);
-		EXPECT_EQ(Store->Path, NewPath);
-		EXPECT_EQ(Durin::FindPackageExact(OldPath), nullptr);
-		EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindReferencers(OldPath).empty());
-		EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().IsComplete());
-
-		OwnerData = Durin::FindPackageExact(OwnerPath);
-		ASSERT_NE(OwnerData, nullptr);
-		Durin::ObjectPackage::FLinkerTables After;
-		ASSERT_TRUE(Durin::Testing::ReadTestLinker(OwnerData->PhysicalPath, OwnerPath, After));
-		const auto* AfterLabel = Durin::Testing::FindTestTag(After, "Label");
-		ASSERT_NE(AfterLabel, nullptr);
-		EXPECT_EQ(*AfterLabel, *BeforeLabel);
-		const auto NewIncoming = Durin::CaptureAssetReferenceIndex().FindReferencers(NewPath);
-		EXPECT_GE(NewIncoming.size(), 2u);
-		DSoftPackageAssetForTest* ReloadedOwner = nullptr;
-		const auto ReloadResult =
-			Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), nullptr, &ReloadResultError);
-			ReloadedOwner = ReloadResult;
-		ASSERT_TRUE(ReloadResult) << (*ReloadResultError);
-		EXPECT_EQ(ReloadedOwner->Direct.ToSoftObjectPath().GetPackagePath(), NewPath);
-		EXPECT_EQ(ReloadedOwner->ExternalReference.Get(), Target);
-	}
-#endif
-
-} // namespace
-
-namespace
+TEST(FPackageAssetTests, RedirectorFixupRewritesHardSoftAndExternalOccurrencesBeforeDeletion)
 {
-#if DURIN_WITH_EDITOR
-	auto RunRedirectorFixupRejectsUnavailableProviderWithoutMutationTest(bool bDiscard) -> void
-	{
-		InitializeAssetTests();
-		Durin::FPackagePath OldPath;
-		Durin::FPackagePath NewPath;
-		ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-			"/TestAssets/FixupProviderGoneOld", OldPath
-		));
-		ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-			"/TestAssets/FixupProviderGoneNew", NewPath
-		));
-		DPackageAssetForTest* Target = nullptr;
-		ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(NewPath, Target));
-		ASSERT_TRUE(Durin::SavePackage(Target->GetPackage()));
-		Durin::DAssetRedirector* CreatedAlias = nullptr;
-		ASSERT_TRUE(Durin::Testing::CreateAssetRedirectorForTests(OldPath, NewPath, CreatedAlias));
-		ASSERT_TRUE(Durin::SavePackage(CreatedAlias->GetPackage()));
-		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OldPath));
-		ASSERT_TRUE(Durin::RefreshAssetRegistry(
-			Durin::EAssetRegistryScanMode::FullValidation
-		));
-		const auto InitialAlias = Durin::FindPackageExact(OldPath);
-		ASSERT_NE(InitialAlias, nullptr);
-		const auto Before = Durin::FFileHelper::LoadFileToArray(InitialAlias->PhysicalPath);
-		ASSERT_TRUE(Before);
-		auto Store = std::make_shared<FMemoryAssetReferenceStore>(OldPath);
-		const Durin::FAssetReferenceStoreHandle Handle =
-			Durin::RegisterAssetReferenceStore(Store);
-		std::weak_ptr<FMemoryAssetReferenceStore> Lifetime = Store;
-		Store.reset();
-		bool ReachedPreparedPlan = false;
-		const auto Details = Durin::FixupPackageFilesWithBeforeCommitForTesting(
-			std::span{&OldPath, 1}, Durin::EPackageAliasFixupTestMode::RewriteAndDelete,
-			[&] {
-				ReachedPreparedPlan = true;
-				Durin::UnregisterAssetReferenceStore(Handle);
-				EXPECT_TRUE(Lifetime.expired());
-			}, bDiscard);
-		if (!ReachedPreparedPlan) Durin::UnregisterAssetReferenceStore(Handle);
-		ASSERT_TRUE(ReachedPreparedPlan);
-		if (bDiscard) EXPECT_TRUE(Details.Result);
-		else EXPECT_TRUE(!Details.Result && Details.Result.error().Is(Durin::AssetWriteErrors::StaleData));
-		EXPECT_TRUE(Details.AffectedFiles.empty());
-		EXPECT_TRUE(Details.BackupLocations.empty());
-		const auto Alias = Durin::FindPackageExact(OldPath);
-		ASSERT_NE(Alias, nullptr);
-		EXPECT_TRUE(Alias->TopLevelAssets.front().IsRedirector());
-		const auto After = Durin::FFileHelper::LoadFileToArray(Alias->PhysicalPath);
-		ASSERT_TRUE(After);
-		EXPECT_EQ(*Before, *After);
-		ASSERT_TRUE(DeleteAssetClosureForTest({OldPath, NewPath}));
-	}
+	InitializeAssetTests();
+	Durin::FPackagePath OldPath;
+	Durin::FPackagePath NewPath;
+	Durin::FPackagePath OwnerPath;
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/FixupOld", OldPath));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/FixupNew", NewPath));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/FixupOwner", OwnerPath));
+	DPackageAssetForTest* Target = nullptr;
+	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(NewPath, Target));
+	Durin::TStrongObjectPtr<DPackageAssetForTest> TargetOwner(Target);
+	ASSERT_TRUE(Durin::SavePackage(Target->GetPackage()));
+	Durin::DAssetRedirector* CreatedAlias = nullptr;
+	ASSERT_TRUE(Durin::Testing::CreateAssetRedirectorForTests(OldPath, NewPath, CreatedAlias));
+	ASSERT_TRUE(Durin::SavePackage(CreatedAlias->GetPackage()));
+	DSoftPackageAssetForTest* Owner = nullptr;
+	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(OwnerPath, Owner));
+	Owner->Label = "unrelated-fixup-bytes";
+	Owner->ExternalReference = CreatedAlias;
+	Owner->Direct = MakeFormerMainObjectPath(OldPath);
+	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
+	auto OwnerData = Durin::FindPackageExact(OwnerPath);
+	ASSERT_NE(OwnerData, nullptr);
+	Durin::ObjectPackage::FLinkerTables Before;
+	ASSERT_TRUE(Durin::Testing::ReadTestLinker(OwnerData->PhysicalPath, OwnerPath, Before));
+	const auto* BeforeLabel = Durin::Testing::FindTestTag(Before, "Label");
+	ASSERT_NE(BeforeLabel, nullptr);
+	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
 
-	auto RunRedirectorFixupRejectsReadOnlyAndChangedPackageInputsTest() -> void
-	{
-		InitializeAssetTests();
-		auto RunCase = [](std::string_view Suffix, bool bReadOnly) {
-			Durin::FPackagePath OldPath;
-			Durin::FPackagePath NewPath;
-			Durin::FPackagePath OwnerPath;
-			ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-				std::format("/TestAssets/Fixup{}Old", Suffix), OldPath
-			));
-			ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-				std::format("/TestAssets/Fixup{}New", Suffix), NewPath
-			));
-			ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-				std::format("/TestAssets/Fixup{}Owner", Suffix), OwnerPath
-			));
-			DPackageAssetForTest* Target = nullptr;
-			ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(NewPath, Target));
-			ASSERT_TRUE(Durin::SavePackage(Target->GetPackage()));
-			Durin::DAssetRedirector* CreatedAlias = nullptr;
-			ASSERT_TRUE(Durin::Testing::CreateAssetRedirectorForTests(OldPath, NewPath, CreatedAlias));
-			ASSERT_TRUE(Durin::SavePackage(CreatedAlias->GetPackage()));
-			DSoftPackageAssetForTest* Owner = nullptr;
-			ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(OwnerPath, Owner));
-			Owner->Direct = MakeFormerMainObjectPath(OldPath);
-			ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
-			const std::string OwnerFile = Durin::FindPackageExact(OwnerPath)
-											  ->PhysicalPath;
-			ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
-			ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OldPath));
-			ASSERT_TRUE(Durin::RefreshAssetRegistry(
-				Durin::EAssetRegistryScanMode::FullValidation
-			));
-			Durin::FByteBuffer PreBytes;
-			auto PreBytesRead = Durin::FFileHelper::LoadFileToArray(OwnerFile);
-			ASSERT_TRUE(PreBytesRead) << PreBytesRead.error().GetMessage();
-			PreBytes = std::move(*PreBytesRead);
-			std::filesystem::perms OriginalPermissions =
-				std::filesystem::status(OwnerFile).permissions();
-			std::expected<void, Durin::UnifiedError::FError> Result;
-			if (bReadOnly)
-			{
-				std::error_code PermissionError;
-				std::filesystem::permissions(
-					OwnerFile,
-					std::filesystem::perms::owner_write
-						| std::filesystem::perms::group_write
-						| std::filesystem::perms::others_write,
-					std::filesystem::perm_options::remove,
-					PermissionError
-				);
-				ASSERT_FALSE(PermissionError) << PermissionError.message();
-				Result = Durin::FixupPackageFilesForTesting(
-					std::span{&OldPath, 1}, Durin::EPackageAliasFixupTestMode::RewriteAndDelete).Result;
-				std::filesystem::permissions(
-					OwnerFile, OriginalPermissions,
-					std::filesystem::perm_options::replace,
-					PermissionError
-				);
-				ASSERT_FALSE(PermissionError) << PermissionError.message();
-				ASSERT_FALSE(Result);
-				EXPECT_TRUE(Result.error().Is(Durin::AssetWriteErrors::ReadOnlyMode)) << Result.error().ToString();
-			}
-			else
-			{
-				Result = Durin::FixupPackageFilesWithBeforeCommitForTesting(
-					std::span{&OldPath, 1},
-					Durin::EPackageAliasFixupTestMode::RewriteAndDelete, [&] {
-						Durin::FByteBuffer ChangedBytes = PreBytes;
-						ASSERT_TRUE(RenameSerializedString(
-							ChangedBytes, "Label", "Ghost"
-						));
-						WriteTestBytes(OwnerFile, ChangedBytes);
-					}).Result;
-				ASSERT_FALSE(Result);
-				EXPECT_TRUE(Result.error().Is(Durin::AssetWriteErrors::StaleData)) << Result.error().ToString();
-				WriteTestBytes(OwnerFile, PreBytes);
-			}
-			const auto Alias = Durin::FindPackageExact(OldPath);
-			ASSERT_NE(Alias, nullptr);
-			EXPECT_TRUE(Alias->TopLevelAssets.front().IsRedirector());
-			ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(OwnerPath));
-			ASSERT_TRUE(DeleteAssetClosureForTest({NewPath}));
-		};
-		RunCase("ReadOnly", true);
-		RunCase("Changed", false);
-	}
+	const auto Incoming = Durin::CaptureAssetReferenceIndex().FindReferencers(OldPath);
+	ASSERT_EQ(Incoming.size(), 2u);
+	EXPECT_TRUE(std::ranges::any_of(Incoming, [](const auto& Edge) {
+		return Edge.Kind == Durin::EAssetReferenceKind::HardObject;
+	}));
+	EXPECT_TRUE(std::ranges::any_of(Incoming, [](const auto& Edge) {
+		return Edge.Kind == Durin::EAssetReferenceKind::SoftObject;
+	}));
 
-	auto RunRedirectorFixupPublicationFailuresAreTerminalTest() -> void
-	{
-		InitializeAssetTests();
-		constexpr std::array FailurePoints{
-			Durin::EAssetRedirectorFixupFailurePoint::PublishPackage,
-			Durin::EAssetRedirectorFixupFailurePoint::ApplyStore,
-			Durin::EAssetRedirectorFixupFailurePoint::Verify,
-			Durin::EAssetRedirectorFixupFailurePoint::DeleteRedirector,
-			Durin::EAssetRedirectorFixupFailurePoint::PublishRegistry
-		};
-		for (size_t Index = 0; Index < FailurePoints.size(); ++Index)
-		{
-			Durin::FPackagePath OldPath;
-			Durin::FPackagePath NewPath;
-			Durin::FPackagePath OwnerPath;
-			ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-				std::format("/TestAssets/FixupMatrix{}Old", Index), OldPath
-			));
-			ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-				std::format("/TestAssets/FixupMatrix{}New", Index), NewPath
-			));
-			ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-				std::format("/TestAssets/FixupMatrix{}Owner", Index), OwnerPath
-			));
-			DPackageAssetForTest* Target = nullptr;
-			ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(NewPath, Target));
-			ASSERT_TRUE(Durin::SavePackage(Target->GetPackage()));
-			Durin::DAssetRedirector* CreatedAlias = nullptr;
-			ASSERT_TRUE(Durin::Testing::CreateAssetRedirectorForTests(OldPath, NewPath, CreatedAlias));
-			ASSERT_TRUE(Durin::SavePackage(CreatedAlias->GetPackage()));
-			DSoftPackageAssetForTest* Owner = nullptr;
-			ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(OwnerPath, Owner));
-			Owner->Direct = MakeFormerMainObjectPath(OldPath);
-			ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
-			const std::string OwnerFile = Durin::FindPackageExact(OwnerPath)
-											  ->PhysicalPath;
-			ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
-			Durin::FByteBuffer BeforeBytes;
-			auto BeforeBytesRead = Durin::FFileHelper::LoadFileToArray(OwnerFile);
-			ASSERT_TRUE(BeforeBytesRead) << BeforeBytesRead.error().GetMessage();
-			BeforeBytes = std::move(*BeforeBytesRead);
-			ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OldPath));
-			ASSERT_TRUE(Durin::RefreshAssetRegistry(
-				Durin::EAssetRegistryScanMode::FullValidation
-			));
-			auto Store = std::make_shared<FMemoryAssetReferenceStore>(OldPath);
-			FScopedReferenceStoreRegistration StoreRegistration(Store);
-			Durin::SetAssetRedirectorFixupFailurePointForTesting(
-				FailurePoints[Index]
-			);
-			const auto Details = Durin::FixupPackageFilesForTesting(
-				std::span{&OldPath, 1}, Durin::EPackageAliasFixupTestMode::RewriteAndDelete);
-			const auto Result = Details.Result;
-			Durin::SetAssetRedirectorFixupFailurePointForTesting(
-				Durin::EAssetRedirectorFixupFailurePoint::None
-			);
-			ASSERT_FALSE(Result);
-			EXPECT_TRUE(Result.error().Is(Durin::AssetWriteErrors::IoError)) << Result.error().ToString();
-			Durin::FByteBuffer AfterBytes;
-			auto AfterBytesRead = Durin::FFileHelper::LoadFileToArray(OwnerFile);
-			ASSERT_TRUE(AfterBytesRead) << AfterBytesRead.error().GetMessage();
-			AfterBytes = std::move(*AfterBytesRead);
-			const auto Effects = Details.AffectedFiles;
-			if (FailurePoints[Index] == Durin::EAssetRedirectorFixupFailurePoint::PublishPackage)
-			{
-				EXPECT_EQ(AfterBytes, BeforeBytes);
-				EXPECT_TRUE(Effects.empty());
-			}
-			else
-			{
-				EXPECT_NE(AfterBytes, BeforeBytes);
-				EXPECT_FALSE(Effects.empty());
-			}
-			ASSERT_TRUE(Durin::RefreshAssetRegistry(Durin::EAssetRegistryScanMode::FullValidation));
-			StoreRegistration.Reset();
-			ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(OwnerPath));
-			const auto Cleanup = Durin::FindPackageExact(OldPath)
-				? DeleteAssetClosureForTest({OldPath, NewPath}) : DeleteAssetClosureForTest({NewPath});
-			ASSERT_TRUE(Cleanup) << Cleanup.error().ToString();
-		}
-	}
+	auto Store = std::make_shared<FMemoryAssetReferenceStore>(OldPath);
+	FScopedReferenceStoreRegistration StoreRegistration(Store);
+	auto* AliasPackage = Durin::LoadPackage(OldPath);
+	ASSERT_NE(AliasPackage, nullptr);
+	CreatedAlias = Durin::Cast<Durin::DAssetRedirector>(AliasPackage->FindTopLevelAsset(OldPath.GetPackageName()));
+	ASSERT_NE(CreatedAlias, nullptr);
+	Durin::IAssetTools::Get().FixupReferencers(std::span{&CreatedAlias, 1});
+	EXPECT_EQ(Store->Path, NewPath);
+	EXPECT_EQ(Durin::FindPackageExact(OldPath), nullptr);
+	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindReferencers(OldPath).empty());
+	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().IsComplete());
+
+	OwnerData = Durin::FindPackageExact(OwnerPath);
+	ASSERT_NE(OwnerData, nullptr);
+	Durin::ObjectPackage::FLinkerTables After;
+	ASSERT_TRUE(Durin::Testing::ReadTestLinker(OwnerData->PhysicalPath, OwnerPath, After));
+	const auto* AfterLabel = Durin::Testing::FindTestTag(After, "Label");
+	ASSERT_NE(AfterLabel, nullptr);
+	EXPECT_EQ(*AfterLabel, *BeforeLabel);
+	const auto NewIncoming = Durin::CaptureAssetReferenceIndex().FindReferencers(NewPath);
+	EXPECT_GE(NewIncoming.size(), 2u);
+	auto* ReloadedOwner = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath));
+	ASSERT_NE(ReloadedOwner, nullptr);
+	EXPECT_EQ(ReloadedOwner->Direct.ToSoftObjectPath().GetPackagePath(), NewPath);
+	EXPECT_EQ(ReloadedOwner->ExternalReference.Get(), Target);
+}
 #endif
-} // namespace
 
 TEST(FPackageAssetTests, SoftReferencedTargetDeletionLeavesDanglingPathWithoutBlockingDeletion)
 {

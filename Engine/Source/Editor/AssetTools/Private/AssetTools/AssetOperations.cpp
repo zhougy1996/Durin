@@ -270,11 +270,11 @@ namespace Durin
 			return Redirector && Redirector->GetDestinationObject() && Redirector->GetDestinationObject()->GetPackage() == Object->GetPackage();
 		}))
 		{
-			const auto Fixed = FixupPackageAliases(std::span{&OldPackagePath, 1}, EPackageAliasFixupMode::RewriteOnly, &Facts);
-			if (!Fixed.Result)
+			const auto Fixed = FixupPackageAliases(std::span{&OldPackagePath, 1}, EPackageAliasFixupMode::RewriteOnly, Facts);
+			if (Fixed.Error)
 			{
 				Success = false;
-				Reject(Fixed.Result.error().ToString());
+				Reject(Fixed.Error->ToString());
 				for (const auto& Backup : Fixed.BackupLocations) FFeedbackContext::Get().Warning("Recovery backup: " + Backup.generic_string());
 			}
 		}
@@ -430,8 +430,8 @@ namespace Durin
 			if (!Error.empty()) { Reject(Error); return; }
 		}
 		const auto Result = FixupPackageAliases(Paths, Mode == ERedirectFixupMode::DeleteFixedUpRedirectors
-			? EPackageAliasFixupMode::RewriteAndDelete : EPackageAliasFixupMode::RewriteOnly, &Facts);
-		if (!Result.Result) FFeedbackContext::Get().Error(Result.Result.error().ToString());
+			? EPackageAliasFixupMode::RewriteAndDelete : EPackageAliasFixupMode::RewriteOnly, Facts);
+		if (Result.Error) FFeedbackContext::Get().Error(Result.Error->ToString());
 		for (const auto& Backup : Result.BackupLocations) FFeedbackContext::Get().Warning("Recovery backup: " + Backup.generic_string());
 	}
 	auto AssetToolsPrivate::FAssetRenameManager::FixupReferencers(std::span<DAssetRedirector* const> Objects, ERedirectFixupMode Mode) const -> void

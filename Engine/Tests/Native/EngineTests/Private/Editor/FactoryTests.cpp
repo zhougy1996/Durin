@@ -376,6 +376,7 @@ namespace
 	auto InitializeFactoryTestGameThread() -> void
 	{
 		Durin::Testing::InitializeAssetSystemForTests();
+		Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		if (Durin::GIsGameThreadIdInitialized) return;
 		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
 		Durin::GIsGameThreadIdInitialized = true;

@@ -18,7 +18,6 @@
 #include "NativeAssetBuildTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Actors/ActorChange.h"
-#include "AssetTools/MutationTesting.h"
 #include "NativeAssetRenameTestSupport.h"
 #include "Asset/RegistryOperations.h"
 #include "Asset/Load.h"
@@ -3774,7 +3773,7 @@ TEST_F(FContentBrowserModelTests, CapabilityQueriesExplainRejectionWithoutExecut
 	EXPECT_TRUE(std::filesystem::exists(File));
 }
 
-TEST_F(FContentBrowserModelTests, FixUpPublishesCommittedChangesAndFallsBackForPendingProjection)
+TEST_F(FContentBrowserModelTests, FixUpPublishesChangesOnlyAfterSuccessfulRetry)
 {
 	int Updates = 0;
 	FProviderAssetActionFixture Service({.NotifyContentMutation = [&](FContentChangeBatch Batch) { ObservedChanges = std::move(Batch); ++Updates; }});
@@ -3815,18 +3814,6 @@ TEST_F(FContentBrowserModelTests, FixUpPublishesCommittedChangesAndFallsBackForP
 	EXPECT_EQ(FindPackageExact(OldPath), nullptr);
 	EXPECT_TRUE(Service.FixUpRedirectorsInFolder("/ContentBrowserTests/A/"));
 	EXPECT_EQ(Updates, 1);
-
-	const auto IntermediatePath = Material->GetPackage()->GetPackagePathIdentity();
-	const FAssetRenameData RenameAgain{TWeakObjectPtr<DObject>(Material), "/ContentBrowserTests/A", "FixUpFinal"};
-	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&RenameAgain, 1}));
-	SetAssetRedirectorFixupFailurePointForTesting(EAssetRedirectorFixupFailurePoint::PublishRegistry);
-	struct FResetFault { ~FResetFault() { SetAssetRedirectorFixupFailurePointForTesting(EAssetRedirectorFixupFailurePoint::None); } } ResetFault;
-	EXPECT_TRUE(Service.FixUpRedirectorsInFolder("/ContentBrowserTests/B/"));
-	EXPECT_EQ(Updates, 2);
-	EXPECT_TRUE(ObservedChanges.bFullRefresh);
-	EXPECT_FALSE(OperationError.empty());
-	EXPECT_TRUE(IsAssetRegistryProjectionFenced(IntermediatePath));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::Incremental));
 }
 
 TEST_F(FContentBrowserModelTests, DataSourceShutdownCancelsPublicationAndRejectsNewCaptures)

@@ -2,14 +2,13 @@
 
 #include "CoreMinimal.h"
 
-#include "Asset/AssetWriteErrors.h"
+#include "Misc/UnifiedError.h"
 
 namespace Durin
 {
 	struct FAssetMutationResultDetails
 	{
-		std::expected<void, UnifiedError::FError> Result;
-		std::vector<std::filesystem::path> AffectedFiles;
+		std::optional<UnifiedError::FError> Error;
 		std::vector<std::filesystem::path> BackupLocations;
 	};
 

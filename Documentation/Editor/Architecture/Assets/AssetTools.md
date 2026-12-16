@@ -157,8 +157,8 @@ carry exact object paths through the provider. Required aliases survive failures
 Object-based `RenameAssets` is the editor rename/move path, including test scenario
 construction. There is no parallel package-file relocation executor or relocation
 failure-injection API. Pure package-byte transformations retain direct codec
-coverage. Alias fix-up staging remains private; native characterization uses
-explicitly named `MutationTesting` helpers for that active implementation.
+coverage. Alias fix-up staging remains private. Editor tests exercise
+`IAssetTools::FixupReferencers` directly.
 External stores still own package-valued occurrences: an unambiguous pure-alias
 package can be rewritten during rename/fix-up, while a mixed package must retain
 its alias if a store cannot distinguish the selected export.

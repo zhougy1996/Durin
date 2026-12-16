@@ -4,7 +4,6 @@
 #include "Misc/UnifiedError.h"
 
 #include "AssetRegistry/PackageTypes.h"
-#include "AssetMutationResultInternal.h"
 #include "Misc/Paths.h"
 
 namespace Durin::AssetToolsPrivate
@@ -40,7 +39,7 @@ namespace Durin::AssetToolsPrivate
 		FAssetPackageFingerprint ExpectedPreFingerprint;
 	};
 
-	// Owns immutable publication inputs and the observed file ledger for one execution.
+	// Owns the staged files for one execution.
 	// Partially published operations retain backup roots for manual repair only.
 	struct FAssetMutationStaging
 	{
@@ -50,7 +49,6 @@ namespace Durin::AssetToolsPrivate
 		// Normalized-path index for duplicate participant checks.
 		std::unordered_map<std::string, size_t> EntryIndices;
 		bool bRetainBackups = false;
-		std::vector<std::filesystem::path> PublishedFiles;
 
 		FAssetMutationStaging() = default;
 		FAssetMutationStaging(const FAssetMutationStaging&) = delete;
@@ -66,7 +64,7 @@ namespace Durin::AssetToolsPrivate
 	auto StageMutationEntry(
 		FAssetMutationStaging& Staging,
 		const FMutationStageRequest& Request,
-		size_t& OutEntryIndex, std::optional<UnifiedError::FError>* OutError = nullptr) -> bool;
-	auto PublishRelocationFile(const FAssetMutationStagingEntry& Entry, std::optional<UnifiedError::FError>* OutError = nullptr)
-		-> bool;
+		size_t& OutEntryIndex) -> std::optional<UnifiedError::FError>;
+	auto PublishRelocationFile(const FAssetMutationStagingEntry& Entry)
+		-> std::optional<UnifiedError::FError>;
 }
