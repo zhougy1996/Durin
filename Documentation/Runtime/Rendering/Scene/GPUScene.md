@@ -155,10 +155,10 @@ never enter cached commands.
 The submission calls `RegisterGraphUse` to finalize pending uploads and account for recorded ID writes.
 
 `FResolvedStaticMeshView` accesses GPUScene through its
-`FGPUScenePrimitiveCollection`. The collection borrows the submission context
+`FGPUScenePrimitiveCollector`. The collector borrows the submission context
 when it contains GPUScene instances. A record contains indices, offsets and ranges.
 `INDEX_NONE_U32` in `InstanceId` marks a primitive without GPUScene data,
-including unsupported factories in a mixed view. Copying a collection does
+including unsupported factories in a mixed view. Copying a collector does
 not retain the allocation. Binding and draw setup compare the borrowed context
 with the expected context supplied independently by the renderer or
 capture. Different contexts sharing a GPUScene are distinct submissions.
@@ -218,14 +218,20 @@ successful recording. Forward and fallback passes also consume graph-local
 IDs directly. Identical lists in later graphs upload again. RDG manages physical storage reuse and GPU
 completion independently of ID contents.
 
-`CollectGPUScenePrimitives` resolves published scene instances directly into
+During emission each prepared primitive accumulates the maximum GPUScene
+instance demand of its successful elements. Use published mesh relevance
+when it matches or the captured factory capability otherwise. Collection
+does not rescan sections or look up factories.
+
+`FGPUScenePrimitiveCollector::Collect` resolves published scene instances into
 the prepared primitive order. It validates scene ownership and generation for
 bound references, maps stable IDs to instance offsets and checks each run
 against the owning primitive's range. A missing instance, stale reference or
 ID-count overflow rejects the draw list before allocation or ID publication.
 
-`FGPUScenePrimitiveCollector` borrows the prepared view and collects dynamic
-primitive indices in order. Each nonempty collector reserves one contiguous
+Each resolved view owns a collector. Its private Add records dynamic indices
+in order and Commit consumes them once before publication. The collector
+borrows the prepared view only during collection. Dynamic entries reserve one contiguous
 range in each of the primitive and instance arrays. Commit reads the prepared
 attributes directly and assigns instance IDs by offset within the batch.
 Persistent-only views allocate no dynamic slots. A failed write returns the
@@ -264,8 +270,15 @@ must also match. The view family keeps the scene cache read-only from the end of
 static command updates through culling and parallel recording.
 
 Each mesh draw command owns its `CachedPipelineId` and stable shader bindings.
-Each prepared section represents one batch element. The processor collects
-its vertex factory and material bindings directly into the command. Each
+Each prepared section retains its original batch element index through sorting.
+Adjacent misses in a pass can share a request only within one base pass bucket,
+primitive, batch, static mesh, material, uniform group, factory and pipeline
+state. The mask uses the original index within a 64-element window. A new
+window, repeated bit or incompatible input starts another request. The
+processor visits selected elements in prepared order, including sparse masks.
+It prepares material bindings once in a shared initializer and applies geometry,
+shadow bias and both shader stages' factory bindings to each command. A single
+element takes the same path. Each
 shader stage also stores the reflected locations of its pass parameters.
 The command contains no per-view resource values. Mesh passes declare the
 RDG `View` uniform buffer for `MaterialView` constants and the `WaterData` SRV.
@@ -314,8 +327,24 @@ owners. The pipeline ID owns native shaders, vertex declaration, pipeline
 layout and fixed graphics state. Static buckets distinguish the pass variant,
 factory, layout and vertex factory pass. A cache hit borrows the canonical
 command directly without taking another pipeline or shader reference.
-Dynamic instancing compares the pipeline ID and effective draw state within
-the pass. Commands carry no material selection key.
+Each `FParallelMeshDrawCommandPass` owns a `MinimalPipelineStatePassSet`.
+Only the pass's dynamic build writer inserts into it. The table holds one
+immutable minimal state per distinct value through recording. Commands
+retain their state directly, so readers never look up a mutable table.
+Dynamic hits and misses bypass the persistent ID mutex. Hit proxies use
+the same ownership through their local draw-list context.
+
+Cache workers keep private state until ordered publication acquires a
+persistent ID. Detached pipeline preparation also uses the persistent
+table. Its weak entries do not prolong resource lifetime. Both tables use
+the RHI's canonical fixed states. The RHI graphics PSO cache and attachment
+selection remain independent of the minimal state tables.
+
+A pointer match proves identity. Different pointers can still denote
+equivalent cached and dynamic states. Instancing and the submission state
+cache compare effective values in that case. The instancing hash uses
+shader identities and topology for its pipeline component and resolves
+collisions by full comparison. Commands carry no material selection key.
 
 Serial submission and parallel pipeline requests use `ApplyCachedRenderTargets`
 to complete the graphics initializer from the active render pass. Precache uses
@@ -355,9 +384,11 @@ Resource preparation and nested sky capture also borrow published commands. The 
 thread joins parallel recording before processing the next scene update or
 releasing the cache.
 
-`SetupMeshDrawCommands` runs after final mesh batch admission. It builds one
-source table for the prepared view. Each pass groups adjacent compatible commands
-once. Eligible standalone GBuffer meshes keep a known draw count
+After final batch admission, `DispatchMeshDrawCommands` builds one immutable
+source table per prepared view. Each `FParallelMeshDrawCommandPass` owns
+its setup task, visible list, source mapping, base pass ranges and optional
+instance culling context. Setup restores prepared source order and groups
+adjacent compatible commands once. Eligible standalone GBuffer meshes keep a known draw count
 and use GPU-generated ordered IDs. A change between direct and per-instance
 visibility splits a group. CPU-only meshes and CPU-merged groups share one
 ordered stream generated after grouping.
@@ -367,8 +398,17 @@ compaction. Source counts distinguish logical draws from actual native submissio
 Visible commands retain source ranges and submission overrides, never scene-domain
 owners, preparation eligibility flags or borrowed CPU instance-ID spans.
 `BuildMeshDrawCommandCullingPayloads` borrows the prepared draws and resolved
-GPUScene records, including instance ranges. Setup consumes these references
-synchronously. The graph receives only the completed culling batches.
+GPUScene records, including instance ranges. The render thread resolves the
+scene uniform buffer before dispatch. Tasks read the captured parameters
+without mutating RDG. RDG drains setup tasks borrowing scene data on graph
+abandonment. The pass waits before destruction, including for CPU-only tasks.
+
+`EndDeferredCulling` calls `UploadMeshDrawInstanceIds` after family dispatch.
+Exact ID offsets and submission of culling batches require completed setup.
+The render thread appends IDs in pass order and reduces admission diagnostics
+before building graph batches. Standalone sky capture uses the same two
+operations per face. Passes without either consumer can remain pending
+until recording or another synchronous reader.
 
 `FMeshPassProcessor` binds a draw-list context through CreateMeshPassProcessor
 or SetDrawListContext. The caller keeps that context alive during processor use.
@@ -385,23 +425,38 @@ retained mesh list, revision and factory binding before updating command
 slots and state buckets. Only this phase may read persistent membership
 off the render thread. Scene updates join before modifying the slot table.
 
-Dynamic contexts append a stable frame command and publish it during
-FinalizeCommand without moving it again. In either path, SetDrawParameters
-prepares geometry and AddCommand starts an unfinished build. Only the same
-context may finalize it, once. Published commands are immutable. Failed builds
-publish nothing. Unfinished dynamic entries expire with frame storage.
+A dynamic pass task creates one local processor and draw-list context. It
+borrows the prepared draw span, primitive and resolved uniform group until
+admission. The request retains the installed material shader map. The
+factory implementation is registered for the module lifetime. The task
+calls `ResolvePipeline` once per request. It selects shaders, gets the
+layout and lazy RHI shader slots, then interns the minimal pipeline state.
+This uses the same shader resource publication as static cache workers.
+The active RHI and the frame's material publication must outlive setup.
+Uniform evaluation and shader map publication stay on the render thread.
+The worker never publishes a material map or creates a complete graphics
+PSO here. Draw submission applies the active render targets before binding
+the full pipeline. AddCommand starts an unfinished
+command. SetDrawParameters prepares geometry. Only the same context may
+finalize the command, once. Finalized commands have stable addresses.
+On failure, the task rolls back the entire request in both pass storage and
+the visible list before reporting failed source indices. Cached references
+and earlier successful requests remain intact.
 
 The first draw traversal writes readiness and the requested pass mask to
 `FResolvedMeshDrawRecord`. A ready draw with a nonempty mask marks its
 material group requested. The render thread resolves each requested group
 once in representative order. It marks failures in the same view-local
-scratch array. The binding traversal rejects every member of a failed
-group and counts successful draws directly. A ready draw with no requested
+scratch array. The selection traversal rejects each member of a failed
+group and queues requests for misses. A ready draw with no requested
 pass needs no material update and contributes no command hit or miss.
 Selection visits set bits in `EMeshPipelinePass`
-order and leaves the mask of admitted passes. Water depth and shading
-remain independent. Neither a command pointer nor a shader binding owner
-crosses the uniform update in this record.
+order. The mask remains provisional until `AdmitStaticMeshDraws` joins
+construction. This render-thread reader clears failed bits and adjusts
+success and rejection counts once per source. A required failure withholds
+the primitive's entire batch across passes before compaction. Water depth
+and shading remain independently eligible while one succeeds. The record
+stores no command pointer or shader binding owner.
 
 `FResolvedStaticMeshView` exclusively owns one optional pass per
 `EMeshPipelinePass` slot. Mutable lookup creates the pass on first use.
@@ -414,8 +469,11 @@ publication and drawing. Direct, fallback and indirect draws must be recorded
 within the owning submission. Keeping a mesh pass alive does not extend the
 GPUScene allocation lifetime. Draws select their ID stream from the pass
 parameters. Dynamic visible entries borrow the command's binding value.
-Pass setup includes culling
-admission and seals the final commands against late publication.
+The pass uses its SetupTask handle first for dynamic construction and
+then, after admission consumes that result, for ordering and culling.
+Only the final task is a recording prerequisite. A cache-only pass skips
+the construction task. Destruction drains the outstanding task before
+releasing its inputs.
 
 `FInstanceCullingContext::SetupDrawCommands` compacts admitted GPU groups in the
 visible array. Exactly one submission-info entry corresponds to each final command;

@@ -194,7 +194,7 @@ namespace Durin
 		FGPUSceneDynamicContext DynamicContext;
 		FResolvedStaticMeshView SceneData;
 		std::vector<uint32> DirectIds;
-		SceneData.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, DynamicContext, &DirectIds);
+		SceneData.GPUScenePrimitives = FGPUScenePrimitiveCollector::Collect(Prepared, DynamicContext, &DirectIds);
 		if (SceneData.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()
 			|| !SceneData.GPUScenePrimitives.MatchesSubmission(DynamicContext)) return {};
 		std::vector<FHitProxyDraw> Draws;

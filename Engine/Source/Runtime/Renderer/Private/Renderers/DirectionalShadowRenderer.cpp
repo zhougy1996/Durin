@@ -139,7 +139,7 @@ namespace Durin
 			Timings.Next("CascadeCommands");
 			const auto Result = StaticMeshes.PrepareDrawCommands_RenderThread(CommandList, Scene,
 				PreparedMeshes, ResolvedMeshes, ExpectedContext, FStaticMeshRenderer::EViewPasses::Shadow);
-			bCanRender = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed;
+			bCanRender = Result != FStaticMeshRenderer::EUniformPreparation::Failed;
 		}
 		if (!bCanRender) ++Telemetry.DirectionalShadow.ShadowPreparationFailures;
 		if (bCanRender) ResolvedShadow.Target = *Resources;

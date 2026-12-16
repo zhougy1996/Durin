@@ -240,7 +240,7 @@ namespace Durin
 					const auto* Binding = static_cast<const FVertexFactoryInputBinding*>(Mesh.Binding.get());
 					if (Source.List->Meshes[Index].Binding != Mesh.Binding || Key.Pipeline.Selection.LayoutKey != Binding->GetLayoutKey()
 						|| Key.Pipeline.Selection.FactoryKey != Binding->GetFactoryKey()) continue;
-					Key.Pipeline.PipelineId = GetPipelineStateId(*Entry.Command.CachedPipelineId);
+					Key.Pipeline.PipelineId = GetPersistentPipelineStateId(*Entry.Command.CachedPipelineId);
 					if (Storage.FindCachedCommand(Key, *Owner, Binding)) continue;
 					Entry.Command.CachedPipelineId = Key.Pipeline.PipelineId;
 					Storage.Publish(Key, std::move(Entry.Command), *Owner, Binding, *Entry.Uniforms);
@@ -286,7 +286,7 @@ namespace Durin
 		const auto& Inputs = *Context.Inputs;
 		const auto& Batch = MeshBatch;
 		const bool bGBuffer = GetVertexFactoryPass() == MaterialMeshPassGBuffer;
-		if (!(BatchElementMask & 1) || !Source.Participation.IsRelevant(Purpose)) return;
+		if (Batch.GetNumElements() != 1 || !(BatchElementMask & 1) || !Source.Participation.IsRelevant(Purpose)) return;
 		const auto& Transform = Source.Transform;
 		if (!Transform.bValid || FMeshBatchCollector(Purpose).Validate(Batch, &Transform) != EGeometrySubmissionOutcome::Submitted) return;
 		const auto Element = Batch.GetElement(0);
@@ -372,10 +372,10 @@ namespace Durin
 
 	auto FStaticMeshRenderer::PrepareDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
 		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
-		const FGPUSceneDynamicContext& ExpectedContext, EViewPasses Passes) -> FCommandPreparationResult
+		const FGPUSceneDynamicContext& ExpectedContext, EViewPasses Passes) -> EUniformPreparation
 	{
 		if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()
-			|| !Resolved.GPUScenePrimitives.MatchesSubmission(ExpectedContext)) return {EUniformPreparation::Failed, false};
+			|| !Resolved.GPUScenePrimitives.MatchesSubmission(ExpectedContext)) return EUniformPreparation::Failed;
 		check(IsInRenderingThread() && !Commands.IsInsideRenderPass());
 		const bool bShadow = Passes == EViewPasses::Shadow;
 		TraceMeshView(&Resolved, bShadow ? "cascade" : "receiver");
@@ -403,9 +403,9 @@ namespace Durin
 		Stats.ResourcePreparationAttemptedDraws = Resolved.Draws.size();
 		Stats.ResourcePreparationSuccessfulDraws = 0;
 		const auto Uniforms = PrepareUniforms_RenderThread(Scene, Prepared, Resolved, Groups);
-		const bool Ready = Uniforms != EUniformPreparation::Failed && BindDrawPasses_RenderThread(Scene, Prepared, Resolved, Groups);
+		if (Uniforms != EUniformPreparation::Failed) QueueDrawPasses_RenderThread(Scene, Prepared, Resolved, Groups);
 		Stats.ResourcePreparationRejectedDraws = Stats.ResourcePreparationAttemptedDraws - Stats.ResourcePreparationSuccessfulDraws;
-		return {Uniforms, Ready && !Stats.ResourcePreparationRejectedDraws};
+		return Uniforms;
 	}
 
 	auto FStaticMeshRenderer::PrepareUniforms_RenderThread(FScene* Scene,
@@ -444,22 +444,14 @@ namespace Durin
 		return Result;
 	}
 
-	auto FStaticMeshRenderer::BindDrawPasses_RenderThread(FScene* Scene,
+	auto FStaticMeshRenderer::QueueDrawPasses_RenderThread(FScene* Scene,
 		const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
-		std::span<const EMaterialGroup> Groups) -> bool
+		std::span<const EMaterialGroup> Groups) -> void
 	{
 		check(IsInRenderingThread());
 		const auto* DrawLists = Scene ? Scene->FindCachedMeshDrawCommands() : nullptr;
 		ResolvedView.DirectInstanceIds = nullptr;
-		struct FDynamicPass
-		{
-			explicit FDynamicPass(FParallelMeshDrawCommandPass& Pass)
-				: Context(Pass), Processor(FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass.GetPass(), &Context)) {}
-			FDynamicPassMeshDrawListContext Context;
-			std::unique_ptr<FMeshPassProcessor> Processor;
-		};
-		// Each processor borrows its in-place context until this view finishes building commands.
-		std::array<std::optional<FDynamicPass>, MeshPassSlotCount> DynamicPasses;
+		std::array<std::vector<FDynamicMeshCommandBuildRequest>, MeshPassSlotCount> Requests;
 		auto& Successful = ResolvedView.Observations.ResourcePreparationSuccessfulDraws;
 		for (uint32 Index = 0; Index < PreparedView.GetNumSections(); ++Index)
 		{
@@ -480,7 +472,10 @@ namespace Durin
 				const auto* SceneOwner = ResolvedView.GPUScene->GetPrimitiveSceneInfo(Index);
 				if (!SceneOwner || (Primitive->SceneInfo.IsSceneBound() && Owner != SceneOwner)
 					|| !ResolvedView.GPUScene->FindInstanceId(Index, Primitive->InstanceSceneDataId))
-					return false;
+				{
+					Record.bReady = false;
+					continue;
+				}
 			}
 			const auto Requested = std::exchange(Record.PassMask, uint16{0});
 			if (!Requested) { ++Successful; continue; }
@@ -509,6 +504,13 @@ namespace Durin
 					}
 				}
 
+				auto& Pending = Requests[static_cast<size_t>(PassType)];
+				if (!Pending.empty() && Pending.back().TryAppend(Draw))
+				{
+					Record.AddPass(PassType);
+					AllHit = false;
+					continue;
+				}
 				const auto Factory = FindMeshVertexFactory(Key.FactoryKey);
 				if (!Factory) { Record.bReady = false; AllHit = false; break; }
 				const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, PassType);
@@ -517,21 +519,13 @@ namespace Durin
 				if (!Processor.ShouldDrawBatch(Batch)) continue;
 				AllHit = false;
 				TraceMeshSelection(&ResolvedView, PassType, "dynamic_build");
-				auto Build = [&]() -> bool {
-					if (!Material.Uniform.Buffer || Factory->GetLayoutKey() != Key.LayoutKey) return false;
-					const auto Declaration = ResolveMeshVertexDeclaration(*Primitive, Draw);
-					if (!Declaration) return false;
-					const auto Pipeline = bGBuffer ? ResolveGBufferPipeline(*Draw.Command, Declaration, bModelData)
-						: Processor.ResolvePipeline(Batch, Draw.Command->Material->GetRenderingThreadShaderMap(), Declaration);
-					if (!Pipeline || !Pipeline.GetState().IsBound() || !Pipeline.MaterialShaders.GetMeshShader(EShaderFrequency::Vertex)) return false;
-					auto& Dynamic = DynamicPasses[static_cast<size_t>(PassType)];
-					if (!Dynamic) Dynamic.emplace(ResolvedView.GetMeshDrawCommandPass(PassType));
-					FMeshDrawCommandBuildInput Input{*Primitive, Draw, Pipeline, Material};
-					const auto Result = Dynamic->Processor->BuildMeshDrawCommands(Batch, Input);
-					if (!Result) DURIN_ERROR("Mesh pass preparation failed: pass={}, error={}", static_cast<uint8>(PassType), Result.Error);
-					return bool(Result);
-				};
-				if (Build()) Record.AddPass(PassType);
+				if (Material.Uniform.Buffer && Primitive->CollectedBinding->Declaration && Factory->GetLayoutKey() == Key.LayoutKey
+					&& (!bGBuffer || IsGBufferLayoutSupported(Batch.Material, bModelData)))
+				{
+					Pending.push_back({*Primitive, {&Draw, 1}, Draw.GetBatchElementBit(), Batch,
+						Draw.Command->Material->GetRenderingThreadShaderMap(), Material});
+					Record.AddPass(PassType);
+				}
 				else if (PassType != EMeshPipelinePass::SingleLayerWaterDepth && PassType != EMeshPipelinePass::SingleLayerWater)
 				{
 					Record.bReady = false;
@@ -543,7 +537,10 @@ namespace Durin
 			if (AllHit) ++ResolvedView.Observations.PersistentCommandHits;
 			else ++ResolvedView.Observations.PersistentCommandMisses;
 		}
-		return true;
+		for (size_t Slot = 0; Slot < Requests.size(); ++Slot)
+			if (!Requests[Slot].empty())
+				ResolvedView.GetMeshDrawCommandPass(static_cast<EMeshPipelinePass>(Slot))
+					.DispatchDynamicMeshDrawCommands(std::move(Requests[Slot]));
 	}
 
 	auto FStaticMeshRenderer::ExecutePreparedDraw_RenderThread(

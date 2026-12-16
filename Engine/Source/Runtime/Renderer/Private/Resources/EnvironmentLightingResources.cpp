@@ -142,7 +142,7 @@ namespace Durin
                 Prepared = PrepareStaticMeshView_RenderThread(Commands, Visible.SceneInfos, View,
                     ERasterMode::Solid, ERenderPreparationMode::SkyCapture);
                 if (Prepared.bPreparationFailed) return {};
-                Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, Dynamic);
+                Resolved.GPUScenePrimitives = FGPUScenePrimitiveCollector::Collect(Prepared, Dynamic);
                 if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()) return {};
             }
 
@@ -157,8 +157,12 @@ namespace Durin
             {
                 const auto DrawCommands = Meshes.PrepareDrawCommands_RenderThread(Commands, &Scene, Prepared, Resolved,
                     Dynamic, FStaticMeshRenderer::EViewPasses::Receiver);
-                if (!DrawCommands.IsComplete()) return {};
+                if (DrawCommands != FStaticMeshRenderer::EUniformPreparation::Complete) return {};
+            }
+            for (auto& [View, Prepared, Resolved] : Faces)
+            {
                 AdmitStaticMeshDraws(Prepared, Resolved);
+                if (Resolved.Observations.ResourcePreparationRejectedDraws) return {};
                 if (!RendererPrivate::SetupMeshDrawCommands(Graph, Prepared, Resolved, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
             }
             if (Query)

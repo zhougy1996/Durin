@@ -30,13 +30,18 @@ in `FinishViewCollection` can resize the slot table checked by the finalizer.
 Readers never perform the merge. Visibility may read immutable LOD ranges
 during collection. Relevance readers need the completed task before using
 pass exclusions, command masks or offsets into primitive command storage.
+A dependent setup task may read the captured storage after its cache task
+prerequisite completes. `FindCachedMeshDrawCommands` is a synchronous
+render-thread reader and must not be used as a prerequisite getter.
 A later scene update, invalidation or release also orders conflicting access
 after the same task. Resource-free updates publish scene and
 GPUScene CPU changes while leaving dirty commands queued for a resource-bearing
 update.
 `EndInitViews` finishes shadow collection and gathers GPUScene inputs for every
 view. It uploads the shared scene revision, resolves per-view resources,
-sets up mesh draw commands and begins temporal transactions. The renderer then builds one graph in stages
+dispatches mesh pass setup and begins temporal transactions. After family
+dispatch, deferred culling joins the setup results needed for instance IDs
+and culling batches. The renderer then builds one graph in stages
 across those same views and executes it once. After execution, `FinishViews`
 reads each completion and collects per-view statistics. Queued submissions deliver the family result to the output callback. Synchronous draws return it to the caller. Each `FViewInfo` inherits `FSceneView`
 and owns its resources, temporal transaction, observations and graph outputs.
@@ -173,8 +178,8 @@ continues to report logical chunks. Join time measures the completion wait.
   references once per update. Each range (one primitive in Editor, up to 12 in
   Game) runs enabled pass processors and builds private commands. Receiver depth
   conventions and GBuffer attachment counts occupy distinct cache slots.
-  RenderThread merges in range order, checking generation, owner, list,
-  revision and binding before sharing pipeline identities and publishing.
+  The cache task merges in range order, checking generation, owner, list,
+  revision and binding before obtaining persistent pipeline IDs and publishing.
   Geometry release and LOD readiness changes retire the affected slots.
   Each range selects all stages from one published
   [material map](../Materials/MaterialShaderStages.md#logical-bindings-and-runtime-projection).
@@ -192,8 +197,15 @@ continues to report logical chunks. Join time measures the completion wait.
   `PrepareDrawCommands_RenderThread` stages a pass mask and resolves the
   material uniform groups. `SelectStaticCommand` reads the current source
   by variant and input. A material match borrows the scene command directly
-  for the visible pass. Only misses resolve pipelines and build commands in
-  frame storage. Water snapshot preparation follows final mesh admission.
+  for the visible pass. For misses the render thread captures a retained
+  material shader map and a reference to the prepared uniform group.
+  The return value reports uniform preparation only. Each pass resolves
+  minimal pipeline state in its own table and builds dynamic commands in its setup task
+  using the [mesh command contract](../Scene/GPUScene.md).
+  All family views dispatch construction before admission joins those tasks.
+  Admission consumes failures before it can remove or move prepared sections.
+  Water snapshot preparation follows final mesh admission. Sky capture also
+  starts construction for all six faces before consuming face results.
   Selection never queues a static update. Registration, changes to batches
   or material resources, and renderer invalidation drive persistent updates.
   A view can request a variant the scene will never publish. Retrying the
@@ -234,8 +246,10 @@ Spline proxies publish a shared deformation buffer across LODs and update it
 when accepting new parameters. Scene device recovery restores both persistent
 buffer types before drawing. The spline shader still uses the buffer on desktop.
 
-GBuffer and opaque/masked forward recording partition the finalized visible list
-into ordered subcommand lists with independent state and statistics. A split
+GBuffer recording can schedule from the admitted draw count before setup
+finishes. Recording tasks depend on pass setup and partition the compacted
+list in order. Forward ranges require finalized base pass boundaries.
+Each child owns independent state and statistics. A split
 GBuffer uses `FParallelMeshDrawCommandPass::Dispatch` and borrows the resolved
 view through [RDG recording](RenderGraph.md#dispatched-raster-recording).
 The execution thread reduces results in range order. `CanPublishGBufferFeedback`

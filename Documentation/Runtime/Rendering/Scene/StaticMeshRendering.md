@@ -326,8 +326,9 @@ scene record has no `LocalToClip` matrix. Camera movement and cascade
 selection therefore do not invalidate primitive uploads.
 
 The render-thread `FMeshDrawCommand` cache retains command memory and borrowed
-RHI binding values and canonical pipelines. Cached immutable pipeline identities allow equivalent
-source wrappers to expire. Scene-owned slots and command
+RHI binding values and persistent minimal pipeline states. Dynamic passes
+intern their own states. Equivalent state from different tables can share
+an instanced run and reuse a pipeline binding. Source wrappers can expire. Scene-owned slots and command
 locations on `FPrimitiveSceneInfo`
 retire affected entries before replacing binding layouts. Same-layout material
 resource changes update the stable Uniform table. Numeric material updates reuse logical Uniform buffers; scene transforms patch

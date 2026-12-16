@@ -64,6 +64,7 @@ namespace Durin
 			return bDispatched && HasIndirectArgs(Draw) ? ArgumentIndices[Draw] : InvalidArgument;
 		}
 
+		auto GetAdmission() const -> const FInstanceCullingAdmissionDiagnostics& { return Admission; }
 		auto GetRuns() const -> std::span<const FInstanceCullingRun> { return Runs; }
 		auto GetCandidateCount() const -> uint32 { return CandidateCount; }
 		RENDERER_API auto GetCullingBufferBytes() const -> size_t;
@@ -85,6 +86,8 @@ namespace Durin
 		bool bCullInstances = true;
 		bool bDispatched = false;
 		FInstanceCullingManager& Manager;
+		const FGPUSceneResourceParameters* Scene = nullptr;
+		FInstanceCullingAdmissionDiagnostics Admission;
 		std::shared_ptr<const FInstanceCullingView> View;
 		RendererPrivate::EMeshPipelinePass Pass;
 		size_t SceneCapacityBytes = 0;
@@ -114,9 +117,9 @@ namespace Durin
 		RENDERER_API FInstanceCullingManager(FRDGBuilder& InGraph, FSceneUniformBuffer& InSceneUniforms, const FInstanceCullingResources& InResources);
 		RENDERER_API auto RegisterView(const FSceneView& View, std::optional<FViewFrustum> Frustum = {}) -> uint32;
 		RENDERER_API auto CreateContext(uint32 ViewId, RendererPrivate::EMeshPipelinePass Pass, bool bCullInstances = true) -> std::shared_ptr<FInstanceCullingContext>;
-		auto AddBatch(FInstanceCullingContext& Context, FInstanceCullingTelemetry& Telemetry, FInstanceCullingDrawParams& Output,
+		auto AddBatch(FResolvedStaticMeshView& Meshes, FInstanceCullingContext* Context, FInstanceCullingTelemetry& Telemetry, FInstanceCullingDrawParams& Output,
 			bool bAsyncCompute, bool bObserveVisibility) -> void;
-		auto EndDeferredCulling() -> void;
+		auto EndDeferredCulling() -> bool;
 		FSceneUniformBuffer& SceneUniforms;
 
 	private:
@@ -128,6 +131,7 @@ namespace Durin
 			FInstanceCullingDrawParams* Output;
 			bool bAsyncCompute;
 			bool bObserveVisibility;
+			FResolvedStaticMeshView* Meshes = nullptr;
 		};
 
 		auto BuildDeferredBatch(std::span<const FDeferredBatch> Batches) -> void;

@@ -133,7 +133,7 @@ namespace Durin
 			SceneTextures.GBuffer = CreateGBufferTextures(Graph, SceneTextures.Extent, *Layout);
 		}
 
-		InstanceCullingManager.EndDeferredCulling();
+		if (!InstanceCullingManager.EndDeferredCulling()) return false;
 
 		const auto SetViewScope = [&](size_t Index) {
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));

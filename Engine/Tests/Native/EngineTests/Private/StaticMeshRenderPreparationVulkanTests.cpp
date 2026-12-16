@@ -6446,8 +6446,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 		const auto Task = Storage.CacheMeshDrawCommands(Graph, *Scene, Scene->UpdateStaticMeshes(), Config, Tasks::Prerequisites(Gate));
 		EXPECT_TRUE(Task.IsValid());
 		EXPECT_FALSE(Task.IsCompleted());
-		const auto Reader = Graph.AddSetupTask([&Storage, TwoLODs] {
+		RendererPrivate::FParallelMeshDrawCommandPass Pass(RendererPrivate::EMeshPipelinePass::Forward);
+		const auto Reader = Graph.AddSetupTask([&Storage, TwoLODs, Owner, &Pass] {
 			EXPECT_EQ(Storage.Num(), TwoLODs);
+			const auto Selected = Storage.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
+				RendererPrivate::EMeshPipelinePass::Forward);
+			ASSERT_TRUE(Selected.Command);
+			Pass.AddCachedMeshDrawCommand(*Selected.Command, std::nullopt, INDEX_NONE_U32, 0);
 		}, Tasks::Prerequisites(Task));
 		EXPECT_FALSE(Reader.IsCompleted());
 		// Visibility and retained batch collection do not require command slots.
@@ -6458,9 +6463,11 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODs
 		EXPECT_FALSE(Missing.Command);
 		EXPECT_FALSE(Missing.bExcluded);
 		Gate.Trigger();
-		EXPECT_EQ(Scene->FindCachedMeshDrawCommands()->Num(), TwoLODs);
-		EXPECT_TRUE(Task.IsCompleted());
+		// The first pass reader reaches published commands through its prerequisite alone.
 		ASSERT_TRUE(Reader.Wait());
+		EXPECT_TRUE(Task.IsCompleted());
+		EXPECT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
+		EXPECT_EQ(Scene->FindCachedMeshDrawCommands()->Num(), TwoLODs);
 		EXPECT_FALSE(Storage.CacheMeshDrawCommands(Graph, *Scene, Scene->UpdateStaticMeshes(), Config).IsValid());
 
 		Owner->BeginDeferredUpdateStaticMeshes();
@@ -7014,7 +7021,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
                     FRendererRDGAllocator UploadAllocator(UploadCoordinator);
                     FGPUSceneDynamicContext SceneContext;
                     std::vector<uint32> DirectIds;
-                    const auto SceneData = CollectGPUScenePrimitives(Prepared, SceneContext, &DirectIds);
+                    const auto SceneData = FGPUScenePrimitiveCollector::Collect(Prepared, SceneContext, &DirectIds);
 					ASSERT_EQ(SceneData.Records.size(), Prepared.Primitives.size());
 					ASSERT_TRUE(SceneData.Context);
 					Input.InstanceIdOffset = SceneData.Records[BindingDraw.PrimitiveIndex].InstanceIdOffset;
@@ -7078,6 +7085,84 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					EXPECT_EQ(DynamicB->DepthBias, *BindingDraw.RasterBias);
 					EXPECT_NE(DynamicA->DepthBias, DynamicB->DepthBias);
 					const auto Original = DynamicB;
+					FParallelMeshDrawCommandPass Async(EMeshPipelinePass::ShadowDepth);
+					// The source order differs from mask order. Element 1 must not reach geometry binding.
+					{
+						std::array Elements{BindingDraw, BindingDraw, BindingDraw};
+						Elements[0].BatchElementIndex = 63;
+						Elements[1].BatchElementIndex = 1;
+						Elements[2].BatchElementIndex = 3;
+						for (uint32 I = 0; I < Elements.size(); ++I) Elements[I].ResolvedIndex = I;
+						Elements[2].RasterBias = {7.0f, 8.0f, 0.0f};
+						auto Invalid = std::make_shared<FMeshDrawDescription>(*BindingDraw.Command);
+						Invalid->Vertices = {};
+						Elements[1].Command = Invalid;
+						const uint64 Mask = (uint64(1) << 63) | (uint64(1) << 3);
+						FDynamicMeshCommandBuildRequest Request{*Primitive, {Elements.data(), 1}, Elements[0].GetBatchElementBit(),
+							ShadowBatch, LowResource.ShaderMap, Input.Material};
+						Elements[1].BatchElementIndex = 65;
+						EXPECT_FALSE(Request.TryAppend(Elements[1]));
+						Elements[1].BatchElementIndex = 1;
+						++Elements[1].MaterialUniformIndex;
+						EXPECT_FALSE(Request.TryAppend(Elements[1]));
+						--Elements[1].MaterialUniformIndex;
+						ASSERT_TRUE(Request.TryAppend(Elements[1]));
+						ASSERT_TRUE(Request.TryAppend(Elements[2]));
+						EXPECT_EQ(Request.BatchElementMask, Mask | 2);
+						FParallelMeshDrawCommandPass Masked(EMeshPipelinePass::ShadowDepth);
+						FObservedCommandList Context(Masked);
+						PassProcessor.SetDrawListContext(&Context);
+						ASSERT_TRUE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input, Elements, 0));
+						EXPECT_EQ(Context.Added, 0u);
+						ASSERT_TRUE(PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input, Elements, Mask));
+						const auto Visible = Masked.GetMeshDrawCommands();
+						ASSERT_EQ(Visible.size(), 2u);
+						EXPECT_EQ(Visible[0].SourceDrawIndex, 0u);
+						EXPECT_EQ(Visible[1].SourceDrawIndex, 2u);
+						EXPECT_EQ(Visible[0].Command->VertexBindings, Visible[1].Command->VertexBindings);
+						EXPECT_EQ(Visible[1].Command->DepthBias, *Elements[2].RasterBias);
+						EXPECT_NE(Visible[0].Command->DepthBias, Visible[1].Command->DepthBias);
+						PassProcessor.SetDrawListContext(&DynamicContextB);
+
+						Request.BatchElementMask = Elements[0].GetBatchElementBit();
+						auto SecondRequest = Request;
+						SecondRequest.BatchElementMask = Elements[2].GetBatchElementBit();
+						Async.DispatchDynamicMeshDrawCommands({Request, SecondRequest});
+						EXPECT_TRUE(Async.GetSetupTask().IsValid());
+						const auto Built = Async.GetMeshDrawCommands();
+						ASSERT_EQ(Built.size(), Visible.size());
+						for (size_t I = 0; I < Built.size(); ++I)
+						{
+							EXPECT_EQ(Built[I].SourceDrawIndex, Visible[I].SourceDrawIndex);
+							EXPECT_EQ(Built[I].Command->CachedPipelineId, Built.front().Command->CachedPipelineId);
+							EXPECT_NE(Built[I].Command->CachedPipelineId, Visible[I].Command->CachedPipelineId);
+							EXPECT_TRUE(Built[I].Command->MatchesForDynamicInstancing(*Visible[I].Command));
+							EXPECT_EQ(Built[I].Command->GetDynamicInstancingHash(), Visible[I].Command->GetDynamicInstancingHash());
+							EXPECT_EQ(Built[I].Command->VertexBindings, Visible[I].Command->VertexBindings);
+							EXPECT_EQ(Built[I].Command->FragmentBindings, Visible[I].Command->FragmentBindings);
+						}
+
+						FPreparedStaticMeshView Failed;
+						Failed.Primitives.push_back(*Primitive);
+						Failed.Opaque.assign(Elements.begin(), Elements.end());
+						FResolvedStaticMeshView Resolved;
+						Resolved.Draws.resize(3);
+						for (auto& Draw : Failed.Opaque)
+						{
+							Draw.PrimitiveIndex = 0;
+							auto& Record = Resolved.Draws[Draw.ResolvedIndex];
+							Record.bReady = true;
+							Record.AddPass(EMeshPipelinePass::ShadowDepth);
+						}
+						Resolved.Observations.ResourcePreparationSuccessfulDraws = 3;
+						auto& FailedPass = Resolved.GetMeshDrawCommandPass(EMeshPipelinePass::ShadowDepth);
+						FailedPass.DispatchDynamicMeshDrawCommands({{*Primitive, Failed.Opaque, Mask | 2, ShadowBatch, LowResource.ShaderMap, Input.Material}});
+						EXPECT_TRUE(FailedPass.GetSetupTask().IsValid());
+						EXPECT_EQ(AdmitStaticMeshDraws(Failed, Resolved), 1u);
+						EXPECT_TRUE(Failed.Opaque.empty());
+						EXPECT_TRUE(FailedPass.GetMeshDrawCommands().empty());
+						EXPECT_EQ(Resolved.Observations.ResourcePreparationRejectedDraws, 3u);
+					}
 					auto ExpectRejected = [&]() {
                         const auto Count = PassB.GetMeshDrawCommands().size();
                         const auto ContextResult = PassProcessor.BuildMeshDrawCommands(ShadowBatch, Input);
@@ -7160,15 +7245,15 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 						EXPECT_TRUE(NonIndexedPass.GetMeshDrawCommands().front().SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
 						EXPECT_TRUE(VisibleA[0].SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
 						const auto BeforeRepeat = Cmd.WaitAndGetNumRecordedCommands();
-						const FMeshPassShaderBindings Equivalent(Pipeline.GetPass(), *DynamicA->CachedPipelineId, ShadowShaders);
-						ASSERT_EQ(Equivalent.GetPipelineId(), DynamicA->CachedPipelineId);
+						// A pass-local identity for the same effective state must not force another PSO bind.
 						auto EquivalentDraw = *DynamicA;
-						EquivalentDraw.CachedPipelineId = Equivalent.GetPipelineId();
+						EquivalentDraw.CachedPipelineId = Async.GetMeshDrawCommands().front().Command->CachedPipelineId;
+						ASSERT_NE(EquivalentDraw.CachedPipelineId, DynamicA->CachedPipelineId);
 						auto EquivalentVisible = VisibleA[0];
 						EquivalentVisible.Command = &EquivalentDraw;
 						EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
 						// Reusing the PSO still records a static-slot parameter batch for each consuming shader.
-						const auto& Identity = Equivalent.GetState();
+						const auto& Identity = *EquivalentDraw.CachedPipelineId;
 						const auto StaticSlotBatches = std::ranges::count_if(
 							std::array{Identity.VertexShader.GetReference(), Identity.FragmentShader.GetReference()}, [](const FRHIShader* Shader) {
 								return Shader && Shader->GetStaticSlotLayout().Slot != ERHIUniformBufferStaticSlot::Count;

@@ -128,16 +128,9 @@ namespace Durin
 					Context = Manager.CreateContext(Manager.RegisterView(View, bCullInstances ? ViewPlan.Receiver.CullingFrustum : std::nullopt),
 						Pass, bCullInstances);
 			}
-			FInstanceCullingAdmissionDiagnostics Admission;
-			if (!RendererPrivate::SetupMeshDrawCommands(Graph, Meshes, Draws, GPUSceneDynamicContext,
-				Options.bEnableDynamicInstancing, InstanceCount, Context, &Admission))
-				return false;
-			if (!Context) return true;
-			Stats.GPUCullingIncompatibleCandidates += Admission.IncompatibleCandidates;
-			Stats.GPUCullingPreparationUnavailableCandidates += Admission.PreparationUnavailableCandidates;
-			Stats.GPUCullingOverflowCandidates += Admission.OverflowCandidates;
-			if (Context->GetRuns().empty()) ++Stats.GPUCullingNoEligibleGroupViews;
-			else Manager.AddBatch(*Context, Stats, Output, Options.bEnableAsyncCompute,
+			if (!RendererPrivate::DispatchMeshDrawCommands(Graph, Meshes, Draws, GPUSceneDynamicContext,
+				Options.bEnableDynamicInstancing, InstanceCount, Context)) return false;
+			Manager.AddBatch(Draws, Context.get(), Stats, Output, Options.bEnableAsyncCompute,
 				bCullInstances && ViewInfo.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats());
 			return true;
 		};
@@ -243,14 +236,22 @@ namespace Durin
 		}
 		if (!GPUSceneDynamicContext.Upload(Graph)) return ERenderViewResult::RendererResourcesUnavailable;
 		SceneUniforms.Set(GPUSceneDynamicContext.GetGPUScene());
+		// Start every view's dynamic command builds before admission consumes their results.
+		for (auto& View : Views)
+		{
+			const auto Outcome = ResolveViewForSubmission(Commands, View);
+			if (Outcome != ERenderViewResult::Success) return Outcome;
+		}
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
-			const auto Outcome = ResolveViewForSubmission(Commands, View);
-			if (Outcome != ERenderViewResult::Success) return Outcome;
 			const auto DrawSetup = SetupMeshDrawCommands(Graph, View, CullingResources, InstanceCullingManager);
 			if (DrawSetup != ERenderViewResult::Success) return DrawSetup;
 			auto& ResolvedScene = View.Resolved.Scene;
+			if (FamilyPipelineState.UsesDeferredSceneColor() && !PrepareSingleLayerWaterResources(Commands,
+				SharedResources.FullscreenGeometry, View.Logical.PreparedView->Receiver.StaticMeshes, ResolvedScene,
+				Family.Options.bEnableWaterReflections))
+				return ERenderViewResult::RendererResourcesUnavailable;
 			if (Index == 0) Result.bPrimaryViewHasEnvironment = ResolvedScene.Receiver.StaticMeshes.Environment != nullptr;
 			BeginTemporalState_RenderThread(View);
 		}
@@ -453,11 +454,7 @@ namespace Durin
 			const auto MeshCommands = StaticMeshRenderer.PrepareDrawCommands_RenderThread(CommandList, Scene, Receiver,
 				ResolvedReceiver, GPUSceneDynamicContext, FeaturePlan.bNeedsGBuffer
 					? FStaticMeshRenderer::EViewPasses::ReceiverWithGBuffer : FStaticMeshRenderer::EViewPasses::Receiver);
-			if (MeshCommands.Uniforms == FStaticMeshRenderer::EUniformPreparation::Failed)
-				return ERenderViewResult::RendererResourcesUnavailable;
-			if (bWantsProductionDeferred && !PrepareSingleLayerWaterResources(CommandList, SharedResources.FullscreenGeometry,
-				PreparedView.Receiver.StaticMeshes, ResolvedSceneResources,
-				Family.Options.bEnableWaterReflections))
+			if (MeshCommands == FStaticMeshRenderer::EUniformPreparation::Failed)
 				return ERenderViewResult::RendererResourcesUnavailable;
 			if (bWantsProductionDeferred || bWantsIsolatedDeferred)
 			{

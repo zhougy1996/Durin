@@ -52,23 +52,17 @@ namespace Durin
 		auto FinalizeExecution_RenderThread(FResolvedStaticMeshView& ResolvedView)
 			-> void;
 		enum class EUniformPreparation : uint8 { Complete, Partial, Failed };
-		struct FCommandPreparationResult
-		{
-			EUniformPreparation Uniforms;
-			bool bBindingsReady;
-			auto IsComplete() const -> bool { return Uniforms == EUniformPreparation::Complete && bBindingsReady; }
-		};
 		enum class EViewPasses : uint8 { Receiver, ReceiverWithGBuffer, Shadow };
 		auto PrepareDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
 			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FGPUSceneDynamicContext& ExpectedContext, EViewPasses Passes)
-			-> FCommandPreparationResult;
+			-> EUniformPreparation;
 
 	private:
 		enum class EMaterialGroup : uint8 { Unused, Requested, Failed };
 		auto PrepareUniforms_RenderThread(FScene* Scene, const FPreparedStaticMeshView& PreparedView,
 			FResolvedStaticMeshView& ResolvedView, std::span<EMaterialGroup> Groups) -> EUniformPreparation;
-		auto BindDrawPasses_RenderThread(FScene* Scene, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, std::span<const EMaterialGroup> Groups) -> bool;
+		auto QueueDrawPasses_RenderThread(FScene* Scene, const FPreparedStaticMeshView& PreparedView,
+			FResolvedStaticMeshView& ResolvedView, std::span<const EMaterialGroup> Groups) -> void;
 
 		RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials;
 	};

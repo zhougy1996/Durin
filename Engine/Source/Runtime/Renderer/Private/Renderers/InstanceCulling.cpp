@@ -124,6 +124,7 @@ namespace Durin
 
 	FInstanceCullingContext::FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::EMeshPipelinePass InPass, FInstanceCullingManager& InManager)
 		: Manager(InManager)
+		, Scene(InManager.SceneUniforms.GetBuffer(InManager.Graph).operator->())
 		, View(std::move(InView))
 		, Pass(InPass)
 	{}
@@ -146,8 +147,7 @@ namespace Durin
 	{
 		require(!bBuilt);
 		Runs.clear(); NumOutputInstances = 0; Arguments.clear();
-		const auto Scene = Manager.SceneUniforms.GetBuffer(Manager.Graph);
-		const auto* Instances = Scene.operator->() ? Scene->GPUSceneInstanceSceneData : nullptr;
+		const auto* Instances = Scene ? Scene->GPUSceneInstanceSceneData : nullptr;
 		const uint32 InstanceCount = Instances ? std::min<uint32>(Scene->GPUSceneNumAllocatedInstances,
 			static_cast<uint32>(Instances->Size / sizeof(FInstanceSceneShaderData))) : 0;
 		std::vector<RendererPrivate::FMeshDrawCommandRun> DrawRuns;
@@ -290,6 +290,7 @@ namespace Durin
 		}
 		VisibleMeshDrawCommands.resize(Output);
 		ArgumentIndices.resize(Output);
+		Admission = Diagnostics;
 		if (OutDiagnostics) *OutDiagnostics = Diagnostics;
 		return NumOutputInstances != 0;
 	}
@@ -353,15 +354,27 @@ namespace Durin
 		Telemetry.GPUCullingAsyncComputeEligibleViews += bAsyncCompute ? 1u : 0u;
 	}
 
-	auto FInstanceCullingManager::AddBatch(FInstanceCullingContext& Context, FInstanceCullingTelemetry& Telemetry,
+	auto FInstanceCullingManager::AddBatch(FResolvedStaticMeshView& Meshes, FInstanceCullingContext* Context, FInstanceCullingTelemetry& Telemetry,
 		FInstanceCullingDrawParams& Output, bool bAsyncCompute, bool bObserveVisibility) -> void
 	{
-		require(&Context.Manager == this);
-		DeferredBatches.push_back({&Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility});
+		require(!Context || &Context->Manager == this);
+		DeferredBatches.push_back({Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility, &Meshes});
 	}
 
-	auto FInstanceCullingManager::EndDeferredCulling() -> void
+	auto FInstanceCullingManager::EndDeferredCulling() -> bool
 	{
+		for (auto& Batch : DeferredBatches)
+		{
+			if (!RendererPrivate::UploadMeshDrawInstanceIds(Graph, *Batch.Meshes)) return false;
+			if (!Batch.Context) continue;
+			const auto& Admission = Batch.Context->GetAdmission();
+			auto& Stats = *Batch.Telemetry;
+			Stats.GPUCullingIncompatibleCandidates += Admission.IncompatibleCandidates;
+			Stats.GPUCullingPreparationUnavailableCandidates += Admission.PreparationUnavailableCandidates;
+			Stats.GPUCullingOverflowCandidates += Admission.OverflowCandidates;
+			if (Batch.Context->GetRuns().empty()) ++Stats.GPUCullingNoEligibleGroupViews;
+		}
+		std::erase_if(DeferredBatches, [](const auto& Batch) { return !Batch.Context || Batch.Context->GetRuns().empty(); });
 		auto Batches = std::span(DeferredBatches);
 		while (!Batches.empty())
 		{
@@ -390,6 +403,7 @@ namespace Durin
 			Batches = Batches.subspan(Count);
 		}
 		DeferredBatches.clear();
+		return true;
 	}
 
 	auto FInstanceCullingManager::BuildDeferredBatch(std::span<const FDeferredBatch> Batches) -> void

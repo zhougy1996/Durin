@@ -106,8 +106,11 @@ types always use the same typed command representation:
   in insertion order even when later children publish first.
 
 Renderer mesh passes partition work through `FParallelCommandListSet` when eligible. A null set, unavailable scheduler or small
-draw range uses `Draw`. Larger ranges are partitioned in final visible-command
-order, after dynamic instancing and instance-culling compaction. Each recorder
+draw range uses `Draw`. Full-pass dispatch estimates the child count from
+`GetMaxNumDraws` and adds the pass setup task to the recording prerequisites.
+Workers partition the actual compacted list in visible-command order after
+setup. An empty range still finishes its child. Synchronous readers wait
+before accessing final ranges. Each recorder
 sets its viewport/scissor and owns a fresh draw-state cache and optional local
 statistics. `NewParallelCommandList` prepares the child on the calling thread and
 schedules recording with the group's prerequisites. A child of the executing RDG
@@ -123,7 +126,8 @@ render-local tasks while joining recorders. For a complete GBuffer pass,
 The synchronous `DispatchDraw` path returns merged results to its caller. RHI uses the group recording result to decide
 whether the pass can translate in parallel. Actual recorded commands,
 including canonical shader bindings and cold pipeline validation, determine whether
-the whole pass qualifies. Serial replay and native child submission both consume
+the whole pass qualifies. Draw submission requests required pipelines at bind
+time without a separate render-thread traversal of the visible list. Serial replay and native child submission both consume
 the original child order. Inside an already open pass, the set joins all children
 before insertion and discards the group if any child failed to finish.
 GBuffer and opaque/masked forward paths use this mechanism;

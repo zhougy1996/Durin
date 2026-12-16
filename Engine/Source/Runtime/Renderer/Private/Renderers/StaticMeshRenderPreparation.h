@@ -209,6 +209,8 @@ namespace Durin
 		FPrimitiveSceneInfoRef SceneInfo;
 		FRHIUniformBufferRange PrimitiveUniform;
 
+		uint32 GPUSceneInstanceCount = 0;
+
 		// Primitive visibility covers the entire ISM proxy, including individually emitted instances.
 		auto NeedsInstanceCulling() const -> bool { return InstanceSceneDataId.IsValid() || InstanceRuns; }
 	};
@@ -292,7 +294,9 @@ namespace Durin
 		uint32 StaticMeshIndex = INDEX_NONE_U32;
 		uint32 PrimitiveIndex = 0;
 		uint32 MaterialUniformIndex = UINT32_MAX;
+		uint32 BatchElementIndex = 0;
 		double TranslucentSortDepth = 0.0;
+		auto GetBatchElementBit() const -> uint64 { return uint64(1) << (BatchElementIndex % 64); }
 	};
 	static_assert(sizeof(FPreparedStaticMeshDraw) <= 128, "Visible mesh draws must retain compact references, not stable payload copies.");
 
@@ -407,6 +411,21 @@ namespace Durin
 		size_t GBufferSplineSkippedDraws = 0;
 	};
 
+	namespace RendererPrivate
+	{
+		// Source-indexed preparation input. Never retained in final visible commands.
+		struct FMeshDrawCommandCullingPayload
+		{
+			const FGPUScenePrimitiveData* SceneData = nullptr;
+			const FPreparedStaticMeshDraw* Draw = nullptr;
+			EMeshBasePass BasePass = EMeshBasePass::Opaque;
+			bool bAdmitted = false;
+			bool bSourceReady = false;
+			bool bSupportsDynamicInstancing = false;
+			bool bSupportsInstanceCulling = false;
+		};
+	}
+
 	// Owns fallible bindings without mutating logical draws.
 	struct FSkyLightingGeneration;
 	struct FResolvedStaticMeshView
@@ -419,7 +438,7 @@ namespace Durin
 			TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer,
 			FInstanceCullingDrawParams Parameters = {}) const -> FInstanceCullingDrawParams;
 		FGPUScene* GPUScene = nullptr;
-		FGPUScenePrimitiveCollection GPUScenePrimitives;
+		FGPUScenePrimitiveCollector GPUScenePrimitives;
 		std::shared_ptr<const FSkyLightingGeneration> Environment;
 		struct FMaterialUniform
 		{
@@ -434,6 +453,8 @@ namespace Durin
 			RENDERER_API auto operator()(RendererPrivate::FParallelMeshDrawCommandPass* Pass) const -> void;
 		};
 		using FMeshPassPtr = std::unique_ptr<RendererPrivate::FParallelMeshDrawCommandPass, FMeshPassDeleter>;
+		// Direct ID publication and setup tasks share one source table until their last CPU read.
+		std::shared_ptr<const std::vector<RendererPrivate::FMeshDrawCommandCullingPayload>> SetupSources;
 		std::array<FMeshPassPtr, RendererPrivate::MeshPassSlotCount> MeshDrawCommandPasses;
 		RENDERER_API auto GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass Pass) -> RendererPrivate::FParallelMeshDrawCommandPass&;
 		RENDERER_API auto GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass Pass) const -> const RendererPrivate::FParallelMeshDrawCommandPass&;
@@ -449,11 +470,7 @@ namespace Durin
 		}
 	};
 
-	// Finalize one collection's draw lists in place, preserving stable resolved indices.
-	RENDERER_API auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& Context,
-		std::vector<uint32>* DirectIds = nullptr)
-		-> FGPUScenePrimitiveCollection;
-	RENDERER_API auto AdmitStaticMeshDraws(FPreparedStaticMeshView& View, const FResolvedStaticMeshView& Resources) -> size_t;
+	RENDERER_API auto AdmitStaticMeshDraws(FPreparedStaticMeshView& View, FResolvedStaticMeshView& Resources) -> size_t;
 
 	// Retains geometry and proxies for material selection before worker dispatch.
 	// Dynamic provider bindings retain their existing resource-retirement contract.
@@ -474,6 +491,7 @@ namespace Durin
 			}
 			std::shared_ptr<const FVertexFactoryInputBinding> InputBinding;
 			bool bFactoryCompatible = false;
+			bool bSupportsGPUScene = false;
 			bool bReverseSplineWinding = false;
 			bool bSplineChangesOrientation = false;
 			std::vector<FElementFacts> Elements;
@@ -611,9 +629,6 @@ namespace Durin
 namespace Durin::RendererPrivate
 {
 	RENDERER_API auto BuildFallbackPrimitiveUniform(const FPreparedStaticMeshPrimitive& Primitive) -> FMeshFallbackPrimitiveUniform;
-	// Explicit uniform transport for factories without GPUScene capability.
-	auto ResolveMeshVertexDeclaration(const FPreparedStaticMeshPrimitive& Primitive,
-		const FPreparedStaticMeshDraw& Draw) -> FVertexDeclarationRHIRef;
 
 	template<typename TPreparedView>
 	auto GetBasePassBucket(

@@ -336,7 +336,7 @@ namespace Durin
 	{
 		auto& PreparedView = *ViewInfo.Logical.PreparedView;
 		FResolvedSceneResources& ResolvedSceneResources = ViewInfo.Resolved.Scene;
-		ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives = CollectGPUScenePrimitives(PreparedView.Receiver.StaticMeshes, GPUSceneDynamicContext);
+		ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives = FGPUScenePrimitiveCollector::Collect(PreparedView.Receiver.StaticMeshes, GPUSceneDynamicContext);
 		if (ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives.Records.size() != PreparedView.Receiver.StaticMeshes.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
 		ResolvedSceneResources.DirectionalShadows.resize(PreparedView.DirectionalShadows.size());
 		size_t WorkIndex = 0;
@@ -348,7 +348,7 @@ namespace Durin
 				FinishShadowCascade(ViewInfo, Shadow, Cascade, WorkIndex++);
 				const auto& Prepared = Shadow.StaticMeshes[Cascade];
 				auto& Resolved = ResolvedSceneResources.DirectionalShadows[I].StaticMeshes[Cascade];
-				Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, GPUSceneDynamicContext);
+				Resolved.GPUScenePrimitives = FGPUScenePrimitiveCollector::Collect(Prepared, GPUSceneDynamicContext);
 				if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
 			}
 		}

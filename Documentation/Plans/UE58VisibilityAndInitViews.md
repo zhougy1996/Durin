@@ -26,7 +26,10 @@ This structural check does not measure a speedup. [P0](UE58ShaderArchitectureAli
 has moved layout creation into constructors and gates P1 scheduling.
 Recheck work counts with the final P3 inputs. P1 owns static
 publication, P2 recording lifetime and P3 pass setup and instance demand.
-Keep the post-P3 quiet baseline open before P4 production migration.
+[Post-P3 measurements](#post-p3-pass-identity-and-admission-2026-12-17)
+cover dynamic admission waits and pass-local pipeline identities.
+The shared ID table was a small part of the measured build cost.
+The host was busy. Keep the quiet baseline open before P4 production migration.
 Earlier host timings describe the measured revision only.
 
 ## Goal
@@ -98,8 +101,11 @@ Entry is the reviewed checkout. Repeat affected observations after P3.
   `Renderers/SceneRenderPipeline.cpp`, including early exits. Record producer,
   first reader, thread affinity, mutation and last use for every shared input.
   Identify P1 publication and P3 setup dependencies.
-- [ ] After P3, confirm publication and setup can be chained without a
-  blocking getter. Repeat affected baseline measurements on a quiet host.
+- [x] Check pass-local dynamic pipeline state against UE and compare
+  shared ID contention with cross-pass admission waits.
+- [x] After P3, confirm publication and a pass setup reader can be chained
+  without a blocking getter in the delayed static publication fixture.
+- [ ] Repeat affected baseline measurements on a quiet host.
 - [x] Capture the sites below per family, view, light and cascade. Separate
   ready checks, queue delay, task execution on the waiting thread, actual
   blocked time, GPU wait and total critical path. Count submitted work and
@@ -120,6 +126,109 @@ Entry is the reviewed checkout. Repeat affected observations after P3.
 Exit with a reproducible baseline, agreed dependency edges and a list of
 tests whose old assertions must change. Report actual threshold crossings.
 Single-LOD shortcuts and cached facts can skip entire groups.
+
+#### Post-P3 pass identity and admission, 2026-12-17
+
+Baseline `28f6f8d57`. Compare pass-local dynamic state with the shared
+ID table using matched high-overlap families. Separate admission joins,
+render-thread task execution, event parks and contended ID acquisition.
+Preserve ordered draw membership, grouping across cached and dynamic
+sources and the RHI's canonical fixed states. Persistent scene publication
+retains its longer lifetime. The quiet comparison gate still applies.
+
+**Contract changes.** Local UE 5.8.2 CL 56702186 gives each setup context
+a `MinimalPipelineStatePassSet` in `Renderer/Private/MeshDrawCommands.h`
+(87). Dynamic finalization in `Renderer/Public/MeshPassProcessor.h`
+(1864–1892) calls GetPipelineStateId. The implementation in
+`Renderer/Private/MeshPassProcessor.cpp` (560–583) interns by value in
+the pass set. GetPersistentId has a separate lifetime. Durin uses the
+same split while retaining existing immutable shared handles. An ID
+comparison alone cannot reject equivalent commands across tables.
+[GPUScene](../Runtime/Rendering/Scene/GPUScene.md) defines the matching
+and lifetime contract. Pipeline binding still applies the current targets.
+
+**Dependency check.** UE SceneVisibility.cpp (3826, 4504) feeds the scene
+cache task into relevance. The Durin cache producer already returns a task
+and a dependent setup reader can select the published command directly.
+The production scene update drops the handle and ExecuteFamily explicitly
+joins publication before EndInitViews. The current publication finalizer
+also reads the GPUScene slot table, so any change must order dynamic slot
+allocation after publication and preserve early-exit cleanup. FindCachedMeshDrawCommands remains
+a synchronous fallback. Stage 2 must preserve the handle through scene
+update and route relevance through the dependency before removing that
+join. The separate cross-pass admission reader joins dynamic builds before
+erasing any borrowed draw span. The table change does not relax that rule.
+
+**Diagnostic receipt.** Win64 Release DurinEditor, MSVC 19.44.35228.0,
+Tracy off, two workers, threaded RHI, RTX 3090, driver 616.64, Vulkan
+1.4.351, no validation override. Exclusive GPU use and layer state were
+not certified. Keep the performance gate open. The local evidence under
+`Build/P4Pass/` contains the temporary patch, raw CSV, XML, CTest logs,
+adapter samples and report.py. Use the frozen high-overlap profile with
+one test job at 1920×1080. Run 1,024 static quads or replace the first
+320 with dynamic providers. Preserve the disk cache. Per configuration
+and cascade count skip one preparation family and 30 warmups, then measure
+120 families. The same instrumented executable switches table selection
+in alternating pairs. The original shared-only smoke run is separate.
+The local probe.patch applies to 28f6f8d57. Set P4_FILE to a unique
+absolute CSV path per run. Define P4_SHARED only for the reference and
+P4_DYN only for mixed input. Neither switch ships in the renderer.
+
+Measure admission wall time around valid dynamic task joins. Task bodies
+executed on the waiting thread and EventCount park intervals are separate
+observations. Worker lock delay sums acquisition intervals after failed
+try_lock calls, excluding uncontended calls and time holding the lock.
+It cannot be subtracted from render-thread wall time. The probe checks
+source-index order and pass membership before compaction. The Vulkan
+suite separately checks grouping, bindings and render output.
+
+Four mixed pairs and three static pairs ran in alternating order. The
+fourth mixed pair repeated a noisy run without discarding it. Values are
+the median of run medians / median of nearest-rank p95s. Admission figures
+are per family in microseconds. The lock delay is summed across workers.
+
+| Cascades / table | Admission | Task body on render thread | Event park | ID lock delay | InitViews ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 shared | 754 / 1,106 | 0 / 0 | 738 / 1,096 | 0.45 / 2.25 | 5.574 / 7.577 |
+| 1 local | 689 / 1,071 | 0 / 0 | 678 / 1,063 | 0 / 0 | 5.383 / 6.926 |
+| 3 shared | 928 / 1,167 | 904 / 1,163 | 0 / 668 | 6.95 / 27.05 | 8.849 / 11.229 |
+| 3 local | 846 / 1,135 | 811 / 1,128 | 0 / 792 | 0 / 0 | 8.674 / 12.191 |
+
+The first try_lock found the shared mutex busy on 2,124 of 307,200 attempts with
+one cascade and 15,433 of 614,400 with three. The local path made zero
+dynamic calls to this mutex, with two or four pass-local insertions per
+family. Fixed-state creation still uses the normal RHI caches. With three
+cascades 1,429 / 1,920 shared and 1,435 / 1,920 local tasks were ready at
+admission. Render-thread task execution dominates the median join there.
+With one cascade the ready fraction was 480 / 960 for both paths and the
+render thread usually parked. Do not attribute the whole join to locking.
+
+Each path retained identical pre-compaction order hashes within a fixture
+and 2,048 / 4,096 command references. Three-cascade shadow membership
+was 3,072 with 2,112 hits and 960 misses for mixed inputs. Static runs
+had 3,072 hits, zero dynamic joins and zero dynamic table accesses.
+Static InitViews (shared to local, ms) was 3.749 / 4.571 to 3.557 / 4.331
+with one cascade and 5.112 / 7.191 to 5.277 / 8.953 with three.
+
+Pre-run GPU utilization ranged from 27% to 99%. The third mixed shared
+three-cascade run reached 31.664 / 57.992 ms, compared with 6.709 / 7.790
+in the repeat. Three-cascade static p95 also moved outside the reference
+range in two pairs despite zero dynamic lookups. Repeat that control and
+the mixed cases on the quiet lane before accepting any timing change.
+Keep the local table for ownership and elimination of dynamic shared-lock
+traffic. This receipt establishes neither a speedup nor a regression.
+
+**Uninstrumented validation.** After removing the probes and retaining
+the pass-local implementation, Win64 Debug passed StaticMeshRenderPreparationVulkanTests (36 parallel
+and 36 serial with inline RHI), WaterSurfaceRenderingVulkanTests (4),
+SkyBoxVulkanIntegrationTests (2), EditorGridVulkanTests (7),
+RendererSceneContractTests (186), MaterialRuntimeTests (108) and
+StaticMeshTests (197). Coverage includes first read after cache publication
+via a task prerequisite, sparse element requests, pass-local reuse and
+cross-table instancing without a redundant PSO bind. Win64 Release
+qualification passed the original DirectionalShadowBaselineVulkanTests
+case FDirectionalShadowBaselineVulkanTests.ProfilesFrozenHighOverlapPreparationFixture
+after rebuilding without probes (Build/P4Pass/stock.xml).
 
 #### Stage 0 dependency audit, 2026-12-16
 

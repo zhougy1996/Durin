@@ -147,21 +147,16 @@ namespace Durin::RendererPrivate
 		bool bComplete = true, bRenderedGeometry = false;
 		RENDERER_API auto Record(uint32 NumSourceDraws, bool bSuccess, uint32 NativeCalls, bool bIndirect) -> void;
 	};
-	// Source-indexed preparation input. Never retained in final visible commands.
-	struct FMeshDrawCommandCullingPayload
-	{
-		const FGPUScenePrimitiveData* SceneData = nullptr;
-		const FPreparedStaticMeshDraw* Draw = nullptr;
-		EMeshBasePass BasePass = EMeshBasePass::Opaque;
-		bool bSupportsDynamicInstancing = false;
-		bool bSupportsInstanceCulling = false;
-	};
 	RENDERER_API auto BuildMeshDrawCommandCullingPayloads(const FPreparedStaticMeshView& Prepared,
 		const FResolvedStaticMeshView& Resolved, bool bCullInstances = true) -> std::vector<FMeshDrawCommandCullingPayload>;
 	using FMeshCommandOneFrameArray = std::vector<FVisibleMeshDrawCommand>;
 	auto GroupMeshDrawCommands(FMeshCommandOneFrameArray& Visible, std::span<const FMeshDrawCommandCullingPayload> Sources,
 		EMeshPipelinePass Pass, bool bMerge, std::vector<FMeshDrawCommandRun>* DrawRuns, uint32 InstanceCount) -> void;
 	// Preparation owns publication and in-place compaction. Recording only borrows spans.
+	auto DispatchMeshDrawCommands(FRDGBuilder& Graph, const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
+		const FGPUSceneDynamicContext& ExpectedContext, bool bAllowDynamicInstancing, uint32 InstanceCount,
+		std::shared_ptr<FInstanceCullingContext> Culling) -> bool;
+	auto UploadMeshDrawInstanceIds(FRDGBuilder& Graph, FResolvedStaticMeshView& Resolved) -> bool;
 	RENDERER_API auto SetupMeshDrawCommands(FRDGBuilder& Graph,
 		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
 		const FGPUSceneDynamicContext& ExpectedContext, bool bAllowDynamicInstancing, uint32 InstanceCount,
@@ -170,6 +165,18 @@ namespace Durin::RendererPrivate
 	// Appending must preserve pointers already stored in visible commands.
 	using FDynamicMeshDrawCommandStorage = std::deque<FMeshDrawCommand>;
 	struct FMeshDrawCommandBuildInput;
+	// An ordered run within one prepared bucket and one 64-element mask window.
+	struct FDynamicMeshCommandBuildRequest
+	{
+		const FPreparedStaticMeshPrimitive& Primitive;
+		std::span<const FPreparedStaticMeshDraw> Elements;
+		uint64 BatchElementMask;
+		FMeshPassProcessorBatch Batch;
+		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
+		const FResolvedStaticMeshView::FMaterialUniform& Material;
+
+		RENDERER_API auto TryAppend(const FPreparedStaticMeshDraw& Draw) -> bool;
+	};
 	// The submission keeps GPUScene ranges alive through recording of this pass.
 	struct FParallelMeshDrawCommandPass
 	{
@@ -177,9 +184,21 @@ namespace Durin::RendererPrivate
 		FParallelMeshDrawCommandPass(const FParallelMeshDrawCommandPass&) = delete;
 		auto operator=(const FParallelMeshDrawCommandPass&) -> FParallelMeshDrawCommandPass& = delete;
 		auto GetPass() const -> EMeshPipelinePass { return Pass; }
-		auto GetMeshDrawCommands() const -> std::span<const FVisibleMeshDrawCommand> { return VisibleMeshDrawCommands; }
-		auto ReserveCachedCommands(size_t Count) -> void { VisibleMeshDrawCommands.reserve(Count); }
-		auto GetBasePassRange(EMeshBasePass Bucket) const -> FMeshDrawCommandRun { return BasePassRanges[static_cast<uint32>(Bucket)]; }
+		~FParallelMeshDrawCommandPass() { WaitForSetupTask(); }
+		auto GetSetupTask() const -> const Tasks::FTask& { return SetupTask; }
+		void WaitForSetupTask() const { if (SetupTask.IsValid() && !SetupTask.IsCompleted()) require(SetupTask.Wait()); }
+		auto GetMaxNumDraws() const -> uint32 { return SetupTask.IsValid() ? MaxNumDraws : static_cast<uint32>(VisibleMeshDrawCommands.size()); }
+		auto GetMeshDrawCommands() const -> std::span<const FVisibleMeshDrawCommand> { WaitForSetupTask(); return VisibleMeshDrawCommands; }
+		RENDERER_API void DispatchDynamicMeshDrawCommands(std::vector<FDynamicMeshCommandBuildRequest> Requests);
+		void FinishDynamicMeshDrawCommands(FResolvedStaticMeshView& View);
+		void DispatchPassSetup(FRDGBuilder& Graph, const std::shared_ptr<const std::vector<FMeshDrawCommandCullingPayload>>& Sources,
+			const FGPUSceneDynamicContext* Context, bool bMerge, uint32 InstanceCount);
+		auto AppendInstanceIds(std::span<const FMeshDrawCommandCullingPayload> Sources,
+			std::span<FGPUScenePrimitiveData> Primitives, std::vector<uint32>& DirectIds) -> bool;
+		void SetInstanceCullingContext(std::shared_ptr<FInstanceCullingContext> Context)
+		{ require(!SetupTask.IsValid() && !bFinalized); InstanceCullingContext = std::move(Context); }
+		auto ReserveCachedCommands(size_t Count) -> void { require(!SetupTask.IsValid() && !bFinalized); VisibleMeshDrawCommands.reserve(Count); }
+		auto GetBasePassRange(EMeshBasePass Bucket) const -> FMeshDrawCommandRun { WaitForSetupTask(); return BasePassRanges[static_cast<uint32>(Bucket)]; }
 		RENDERER_API auto AddCachedMeshDrawCommand(const FMeshDrawCommand& Command,
 			std::optional<std::array<float, 3>> Bias, uint32 InstanceIdOffset = INDEX_NONE_U32, uint32 SourceDrawIndex = INDEX_NONE_U32) -> void;
 		RENDERER_API auto GetVisibleForSource(uint32 SourceDrawIndex) const -> const FVisibleMeshDrawCommand*;
@@ -189,12 +208,11 @@ namespace Durin::RendererPrivate
 			FMeshDrawCommandStateCache* Cache = nullptr, FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
 		RENDERER_API auto Draw(FRHICommandList& Commands, uint32 StartIndex, uint32 NumMeshDrawCommands,
 			const FMeshDrawCommandOverrideArgs& OverrideArgs = {}, FMeshDrawCommandStateCache* Cache = nullptr, FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
-		// Null selects the ordinary serial Draw path. Non-null partitions the final
-		// visible commands, including compacted instance-culling commands, in order.
 		// A complete RDG raster pass publishes observations only after its recording tasks finish.
-		auto Dispatch(FParallelCommandListSet& Set, FRHICommandListImmediate& Commands,
+		RENDERER_API auto Dispatch(FParallelCommandListSet& Set, FRHICommandListImmediate& Commands,
 			const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics,
 			TMoveOnlyFunction<void(FMeshDrawCommandPassResult)> Publish) const -> void;
+		// Explicit ranges index the final list. A null set selects serial recording.
 		RENDERER_API auto DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
 			uint32 StartIndex, uint32 NumMeshDrawCommands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {},
 			FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
@@ -202,10 +220,12 @@ namespace Durin::RendererPrivate
 		auto RecordRanges(FParallelCommandListSet& Set, uint32 StartIndex, uint32 NumMeshDrawCommands, uint32 NumTasks,
 			const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandPassStats* Statistics) const;
 		friend class FDynamicPassMeshDrawListContext;
+		friend class FMeshPassProcessor;
+		FGraphicsMinimalPipelineStateSet MinimalPipelineStatePassSet;
 		friend struct FMeshDrawCommandPassTestAccess;
-		friend RENDERER_API auto SetupMeshDrawCommands(FRDGBuilder&, const FPreparedStaticMeshView&, FResolvedStaticMeshView&,
-			const FGPUSceneDynamicContext&, bool, uint32,
-			std::shared_ptr<FInstanceCullingContext>, FInstanceCullingAdmissionDiagnostics*) -> bool;
+		Tasks::FTask SetupTask;
+		std::vector<uint32> FailedBuilds;
+		uint32 MaxNumDraws = 0;
 		FDynamicMeshDrawCommandStorage MeshDrawCommandStorage;
 		uint64 RenderFrame = GRenderFrameCounterRenderThread;
 		FMeshCommandOneFrameArray VisibleMeshDrawCommands;
@@ -378,7 +398,8 @@ namespace Durin::RendererPrivate
 		virtual auto GetPass() const -> EMeshPipelinePass = 0;
 		RENDERER_API virtual auto AddMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
 			uint64 BatchElementMask, int32 StaticMeshId) -> void;
-		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input) const -> FShaderCompletion;
+		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
+			std::span<const FPreparedStaticMeshDraw> Elements = {}, uint64 BatchElementMask = ~uint64(0)) const -> FShaderCompletion;
 		auto SelectMaterial(const FMaterial& Requested, const FMaterialRenderProxy*& InOutProxy,
 			const FMaterial* Fallback, const FMaterialRenderProxy* FallbackProxy,
 			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,

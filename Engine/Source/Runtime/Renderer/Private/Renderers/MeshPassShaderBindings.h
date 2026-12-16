@@ -9,6 +9,11 @@ namespace Durin::RendererPrivate
 {
 	using FGraphicsMinimalPipelineStateId = std::shared_ptr<const FGraphicsMinimalPipelineStateInitializer>;
 
+	// A single setup writer interns immutable state for its own pass.
+	using FGraphicsMinimalPipelineStateSet = std::unordered_multimap<size_t, FGraphicsMinimalPipelineStateId>;
+	auto GetMinimalPipelineStateHash(const FGraphicsMinimalPipelineStateInitializer& State) -> size_t;
+	auto MatchesPipelineState(const FGraphicsMinimalPipelineStateId& A, const FGraphicsMinimalPipelineStateId& B) -> bool;
+
 	// Binding data belongs to the selected material, even when the PSO is shared.
 	struct FMeshPassShaders
 	{
@@ -31,7 +36,7 @@ namespace Durin::RendererPrivate
 		FMeshDrawSelection Selection;
 		auto operator==(const FMeshDrawPipelineKey&) const -> bool = default;
 	};
-	auto GetPipelineStateId(FGraphicsMinimalPipelineStateInitializer State) -> FGraphicsMinimalPipelineStateId;
+	auto GetPersistentPipelineStateId(FGraphicsMinimalPipelineStateInitializer State) -> FGraphicsMinimalPipelineStateId;
 
 	// Preparation data for material binding and retained static mesh selection.
 	struct FMeshPassShaderBindings final

@@ -1,6 +1,7 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Rendering/StaticMeshBatchPublication.h"
+#include "RenderingThread.h"
 #include "Materials/MaterialInterface.h"
 #include "Tasks/TaskScheduler.h"
 #include "Renderers/RenderPreparationTasks.h"
@@ -423,6 +424,7 @@ namespace Durin
 				{
 					Captured.InputBinding = Captured.StaticFacts->Binding;
 					Captured.bFactoryCompatible = Captured.StaticFacts->bFactoryCompatible;
+					Captured.bSupportsGPUScene = Captured.StaticFacts->Factory->SupportsGPUScene();
 					continue;
 				}
 				Captured.InputBinding = std::dynamic_pointer_cast<const FVertexFactoryInputBinding>(Batch.Binding);
@@ -430,6 +432,7 @@ namespace Durin
 				const auto Factory = FindMeshVertexFactory(Batch.FactoryKey);
 				Captured.bFactoryCompatible = Factory && Factory->GetLayoutKey() == Batch.LayoutKey;
 				if (!Captured.bFactoryCompatible) continue;
+				Captured.bSupportsGPUScene = Factory->SupportsGPUScene();
 				Captured.Elements.resize(Batch.GetNumElements());
 				if (!Batch.GeometryRecord || dynamic_cast<const FSplineMeshBatchBinding*>(Captured.InputBinding.get()))
 					SnapshotValidation.push_back({&Captured, Factory});
@@ -602,7 +605,7 @@ namespace Durin
 					continue;
 				}
 				const auto Factory = Captured.StaticFacts ? Captured.StaticFacts->Factory : FindMeshVertexFactory(Batch.FactoryKey);
-				if (Factory && !Factory->SupportsGPUScene())
+				if (Factory && !Captured.bSupportsGPUScene)
 				{
 					if (Primitive.StaticMeshes)
 					{
@@ -876,6 +879,7 @@ namespace Durin
 					if (Collected.Mode == ERenderPreparationMode::SkyCapture && !FrozenElement.Command->Material->GetRenderingThreadProperties().bIsSky) continue;
 					Item.Command = FrozenElement.Command;
 					Item.StaticMeshIndex = Captured.StaticMeshIndex;
+					Item.BatchElementIndex = static_cast<uint32>(ElementIndex);
 					Item.MaterialUniformIndex = FrozenElement.MaterialUniformIndex;
 					if (FrozenElement.bTemplateReused) ++Result.DrawDescriptionReuses;
 					else ++Result.DrawDescriptionBuilds;
@@ -914,6 +918,11 @@ namespace Durin
 						break;
 					}
 					}
+					auto& Demand = Result.Primitives[PrimitiveIndex].GPUSceneInstanceCount;
+					if (Primitive.StaticMeshes && Captured.StaticMeshIndex < Primitive.StaticMeshes->Meshes.size())
+						Demand = std::max(Demand, Primitive.StaticMeshes->Meshes[Captured.StaticMeshIndex].GPUSceneInstanceCount);
+					else if (Captured.bSupportsGPUScene)
+						Demand = std::max({Demand, 1u, Element.Draw.InstanceCount});
 					Result.SelectedTriangles += TriangleCount;
 				}
 
@@ -994,73 +1003,80 @@ namespace Durin
 		return true;
 	}
 
-	auto FGPUScenePrimitiveCollector::Commit(FGPUSceneDynamicContext& Context, std::span<FGPUScenePrimitiveData> Results) const -> bool
-	{
-		if (Indices.empty()) return true;
-		auto& Scene = Context.GetGPUScene();
-		const auto Range = Scene.AllocateDynamicPrimitiveRange(static_cast<uint32>(Indices.size()));
-		for (uint32 Offset = 0; Offset < Range.Count; ++Offset)
-		{
-			const auto Index = Indices[Offset];
-			const auto& Primitive = Prepared.Primitives[Index];
-			if (!Scene.WriteDynamicPrimitive(Range, Offset, Primitive.LocalToWorld, Primitive.WorldBounds,
-				Primitive.CustomPrimitiveData, Primitive.CustomInstanceData))
-			{
-				Scene.ReleaseDynamicPrimitiveRange(Range);
-				return false;
-			}
-			Results[Index].InstanceId = Range.InstanceOffset + Offset;
-		}
-		Context.Allocations.push_back(Range);
-		return true;
-	}
-
-	auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& Context,
+	auto FGPUScenePrimitiveCollector::Collect(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& InContext,
 		std::vector<uint32>* DirectIds)
-		-> FGPUScenePrimitiveCollection
+		-> FGPUScenePrimitiveCollector
 	{
-		std::vector<uint32> Counts(Prepared.Primitives.size());
-		for (uint32 Index = 0; Index < Prepared.GetNumSections(); ++Index)
-		{
-			const auto& Draw = Prepared.GetDraw(Index);
-			if (!Draw.Command) continue;
-			const auto& Primitive = Prepared.Primitives[Draw.PrimitiveIndex];
-			if (Primitive.StaticMeshes && Draw.StaticMeshIndex < Primitive.StaticMeshes->Meshes.size())
-			{
-				const auto& Mesh = Primitive.StaticMeshes->Meshes[Draw.StaticMeshIndex];
-				if (Mesh.GeometryRecord == Draw.Command->GeometryOwner && Mesh.FactoryKey == Draw.Command->PipelineKey.FactoryKey)
-				{
-					Counts[Draw.PrimitiveIndex] = std::max(Counts[Draw.PrimitiveIndex], Mesh.GPUSceneInstanceCount);
-					continue;
-				}
-			}
-			const auto Factory = FindMeshVertexFactory(Draw.Command->PipelineKey.FactoryKey);
-			if (Factory && Factory->SupportsGPUScene())
-				Counts[Draw.PrimitiveIndex] = std::max({Counts[Draw.PrimitiveIndex], 1u, Draw.Command->Geometry.InstanceCount});
-		}
-
-		FGPUScenePrimitiveCollection Results;
+		CheckRenderingThread();
+		if (InContext.CollectionState == FGPUSceneDynamicContext::ECollectionState::Frozen) return {};
+		FGPUScenePrimitiveCollector Results;
 		Results.Records.resize(Prepared.Primitives.size());
-		FGPUScenePrimitiveCollector Dynamic(Prepared);
+		uint64 NumIds = 0;
 		for (uint32 Index = 0; Index < Prepared.Primitives.size(); ++Index)
 		{
-			if (!Counts[Index]) continue;
 			const auto& Primitive = Prepared.Primitives[Index];
-			if (Context.IsUsingPersistentGPUScene() && Primitive.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo)
+			if (!Primitive.GPUSceneInstanceCount) continue;
+			NumIds += Primitive.GPUSceneInstanceCount;
+			if (InContext.IsUsingPersistentGPUScene() && Primitive.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo)
 			{
-				if (!ResolvePersistentInstances(Context.GetGPUScene(), Primitive, Results.Records[Index])) return {};
+				if (!ResolvePersistentInstances(InContext.GetGPUScene(), Primitive, Results.Records[Index])) return {};
 			}
-			else
+			else Results.Add(Index);
+		}
+		if (!NumIds) return Results;
+		if (DirectIds)
+		{
+			NumIds += DirectIds->size();
+			if (NumIds > UINT32_MAX / sizeof(uint32)) return {};
+			DirectIds->reserve(static_cast<size_t>(NumIds));
+		}
+		// Validate every persistent reference and the optional upload size before committing dynamic slots.
+		if (!Results.Commit(Prepared, InContext)) return {};
+		if (DirectIds)
+		{
+			for (size_t Index = 0; Index < Results.Records.size(); ++Index)
 			{
-				Dynamic.Add(Index);
+				const auto Count = Prepared.Primitives[Index].GPUSceneInstanceCount;
+				if (!Count) continue;
+				auto& Result = Results.Records[Index];
+				Result.InstanceIdOffset = static_cast<uint32>(DirectIds->size());
+				DirectIds->insert(DirectIds->end(), Count, Result.InstanceId);
 			}
 		}
-		if (!Context.CommitPrimitives(Results, Counts, Dynamic, DirectIds)) return {};
 		return Results;
 	}
 
-	auto AdmitStaticMeshDraws(FPreparedStaticMeshView& View, const FResolvedStaticMeshView& Resources) -> size_t
+	auto FGPUScenePrimitiveCollector::Commit(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& InContext) -> bool
 	{
+		auto Dynamic = std::move(DynamicIndices);
+		auto& GPUScene = InContext.GetGPUScene();
+		if (!Dynamic.empty())
+		{
+			const auto Range = GPUScene.AllocateDynamicPrimitiveRange(static_cast<uint32>(Dynamic.size()));
+			for (uint32 Offset = 0; Offset < Range.Count; ++Offset)
+			{
+				const auto Index = Dynamic[Offset];
+				const auto& Primitive = Prepared.Primitives[Index];
+				if (!GPUScene.WriteDynamicPrimitive(Range, Offset, Primitive.LocalToWorld, Primitive.WorldBounds,
+					Primitive.CustomPrimitiveData, Primitive.CustomInstanceData))
+				{
+					GPUScene.ReleaseDynamicPrimitiveRange(Range);
+					return false;
+				}
+				Records[Index].InstanceId = Range.InstanceOffset + Offset;
+			}
+			InContext.Allocations.push_back(Range);
+		}
+		InContext.CollectionState = FGPUSceneDynamicContext::ECollectionState::Collecting;
+		Context = &InContext;
+		return true;
+	}
+
+	auto AdmitStaticMeshDraws(FPreparedStaticMeshView& View, FResolvedStaticMeshView& Resources) -> size_t
+	{
+		// Joining here keeps the prepared draw spans stable through the last build.
+		for (const auto& Pass : Resources.MeshDrawCommandPasses)
+			if (Pass) Pass->FinishDynamicMeshDrawCommands(Resources);
 		std::unordered_set<uint64> AffectedPrimitives;
 		std::set<std::pair<uint64, uint64>> WithheldBatches;
 		for (const auto& Failure : View.UnavailableBatches)
@@ -1376,10 +1392,4 @@ namespace Durin::RendererPrivate
 		return TransformUniform;
 	}
 
-	auto ResolveMeshVertexDeclaration(const FPreparedStaticMeshPrimitive& Primitive, const FPreparedStaticMeshDraw& Draw) -> FVertexDeclarationRHIRef
-	{
-		if (!Primitive.CollectedBinding || !Primitive.CollectedBinding->Declaration || !Draw.Command
-			|| Draw.Command->Geometry.Validate(Draw.Command->Vertices.Range, Draw.Command->Indices.Range) != EGeometrySubmissionOutcome::Submitted) return {};
-		return Primitive.CollectedBinding->Declaration;
-	}
 }

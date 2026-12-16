@@ -46,8 +46,9 @@ namespace Durin
 			});
 		}
 	};
-	// Borrowed for the owning renderer or standalone submission only.
-	struct FGPUScenePrimitiveCollection
+	struct FPreparedStaticMeshView;
+	// One per view. Only committed records escape Collect.
+	struct FGPUScenePrimitiveCollector
 	{
 		FGPUSceneDynamicContext* Context = nullptr;
 		std::vector<FGPUScenePrimitiveData> Records;
@@ -57,17 +58,13 @@ namespace Durin
 			if (Context) return Context == &Expected;
 			return std::ranges::none_of(Records, &FGPUScenePrimitiveData::HasInstanceId);
 		}
-	};
-	struct FPreparedStaticMeshView;
-	class FGPUScenePrimitiveCollector
-	{
-	public:
-		explicit FGPUScenePrimitiveCollector(const FPreparedStaticMeshView& View) : Prepared(View) {}
-		auto Add(uint32 Index) -> void { Indices.push_back(Index); }
-		auto Commit(FGPUSceneDynamicContext& Context, std::span<FGPUScenePrimitiveData> Results) const -> bool;
+
+		RENDERER_API static auto Collect(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& InContext,
+			std::vector<uint32>* DirectIds = nullptr) -> FGPUScenePrimitiveCollector;
 	private:
-		const FPreparedStaticMeshView& Prepared;
-		std::vector<uint32> Indices;
+		auto Add(uint32 Index) -> void { DynamicIndices.push_back(Index); }
+		auto Commit(const FPreparedStaticMeshView& Prepared, FGPUSceneDynamicContext& InContext) -> bool;
+		std::vector<uint32> DynamicIndices;
 	};
 	// A submission-scoped upload owner for dynamic/unpublished mesh facts. Scene
 	// members reuse persistent attributes; ID lists belong to this submission.
@@ -83,12 +80,10 @@ namespace Durin
 		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate.UploadRanges; }
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
 		auto IsUsingPersistentGPUScene() const -> bool { return !bStandaloneScene; }
-		auto CommitPrimitives(FGPUScenePrimitiveCollection& Results, std::span<const uint32> Counts,
-			const FGPUScenePrimitiveCollector& Dynamic, std::vector<uint32>* DirectIds) -> bool;
 		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
 
 	private:
-		friend class FGPUScenePrimitiveCollector;
+		friend struct FGPUScenePrimitiveCollector;
 		std::shared_ptr<FGPUScene> GPUScene;
 		std::vector<FGPUSceneDynamicAllocation> Allocations;
 		bool bStandaloneScene = false;

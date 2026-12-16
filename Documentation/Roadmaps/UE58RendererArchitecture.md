@@ -19,12 +19,15 @@ own uniform caches. P0c completed resource-owned PSO collection and
 source-free first-draw qualification. Shader Stage 8 passed with stable
 variant counts and smaller Cook outputs. P1 completed static command
 publication and relevance indices. P2 moved complete GBuffer recording
-lifetime into RDG. P3 can feed setup prerequisites into the same child
-recorders. P4 must connect relevance readers to the cache task.
+lifetime into RDG. P3 moved dynamic command construction, element
+masks, ordering, compaction and recording prerequisites into mesh passes.
+P4 measured admission and ID lock contention and moved dynamic pipeline
+IDs into pass-local tables. The quiet baseline and production dependency
+from cache publication to relevance remain open.
 
 The reference checkout at `E:/Programs/Epic Games/UE_5.8` reports 5.8.0,
 CL 53629095. Record the version again when comparing another installation.
-P0c and Shader Stage 8 qualification used `D:/Programs/UE_5.8`, version 5.8.2 CL 56702186.
+P0c, Shader Stage 8, P3 and P4 Stage 0 used `D:/Programs/UE_5.8`, version 5.8.2 CL 56702186.
 Earlier plans retain their original reference versions and evidence.
 
 ## Outcome
@@ -81,7 +84,7 @@ and migrate callers together when existing APIs force earlier waits.
   Complete raster callbacks can return with pending child lists. RHI orders
   their replay and RDG drains CPU borrows through success and unwind.
   Render thread alignment Stage 4 retains native qualification.
-- [ ] P3: Parallel Mesh Draw Command Pass Setup. After P1 and P2, move dynamic
+- [x] P3: [Parallel Mesh Draw Command Pass Setup](../Plans/ParallelMeshDrawCommandPassSetup.md). After P1 and P2, move dynamic
   command construction, sorting, instancing and CPU culling preparation into
   pass tasks. Accept visible command references and explicit build requests.
   Preserve element masks for compatible multi-element batches so one shared
@@ -91,6 +94,9 @@ and migrate callers together when existing APIs force earlier waits.
   ID validation and dynamic allocation. Exit when recording can depend on setup
   directly and migrated callers require neither a synchronous setup loop nor
   a second section walk to rediscover factory support.
+  The render thread still joins dynamic construction before cross-pass
+  batch admission. Recording depends on the subsequent ordering and culling
+  task. P4 must account for this reader when measuring the critical path.
   Spline instance payload extensions can proceed independently of P1.
   Preserve proxy-owned bindings until the GPUScene capability path replaces
   them for eligible platforms.

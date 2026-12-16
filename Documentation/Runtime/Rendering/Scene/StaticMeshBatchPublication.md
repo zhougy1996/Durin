@@ -178,7 +178,10 @@ The render thread checks the live owner, list, mesh index, vertex input,
 expression cache and exact submission buffer. It immediately adds the
 borrowed command to the visible pass. The scene keeps commands immutable
 through culling and parallel recording. Recording finishes before removal,
-slot reuse or release. A binding miss builds that pass in frame storage.
+slot reuse or release. A binding miss queues a dynamic request in that
+pass. Each published static segment selects one element. Multi-element
+view batches use the [pass task and element mask](GPUScene.md) with
+frame-local storage. A dynamic build never writes a persistent slot.
 Scene changes drive republication. Scene update resets the
 storage when renderer resources change and RHI release clears its entries.
 Sky capture can precede the main view after invalidation. It acquires the

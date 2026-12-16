@@ -182,7 +182,7 @@ namespace Durin
 					Width, Height, std::move(CompletePass), OverrideArgs);
 			};
 		const bool bSplit = RendererPrivate::FMeshDrawRecordingPolicy{}.GetTaskCount(
-			static_cast<uint32>(MeshPass.GetMeshDrawCommands().size())) >= 2;
+			MeshPass.GetMaxNumDraws()) >= 2;
 		const auto GBufferPass = bSplit
 			? Graph.AddParallelRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters, Record, Raster)
 			: Graph.AddRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters, [Record](FRHICommandListImmediate& List, const FGBufferPassParameters& P) {
@@ -195,7 +195,7 @@ namespace Durin
 				[Plan = MeshPass.GetInstanceCullingContext()->shared_from_this(), &ResolvedMeshes, &Graph]() {
 					return Plan->IsCullingDispatched() && ResolvedMeshes.CanPublishGBufferFeedback(Graph);
 				});
-		FGBufferGraphOutput Output{.bHasDrawCommands = !MeshPass.GetMeshDrawCommands().empty(), .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
+		FGBufferGraphOutput Output{.bHasDrawCommands = MeshPass.GetMaxNumDraws() != 0, .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		if (UsesBasePassDebugColor(Options.GBufferDebugMode))
 		{
 			Output.BasePassDebug = AddVisualizeGBufferPass(Graph, Commands, Inputs.FullscreenGeometry, "Scene.BasePassDebug",

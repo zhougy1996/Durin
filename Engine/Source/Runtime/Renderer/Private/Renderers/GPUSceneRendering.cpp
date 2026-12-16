@@ -41,31 +41,6 @@ namespace Durin
 		InstanceIdUploads.clear();
 		return bCommitted;
 	}
-	auto FGPUSceneDynamicContext::CommitPrimitives(FGPUScenePrimitiveCollection& Results, std::span<const uint32> Counts,
-		const FGPUScenePrimitiveCollector& Dynamic, std::vector<uint32>* DirectIds) -> bool
-	{
-		CheckRenderingThread();
-		check(Results.Records.size() == Counts.size());
-		if (CollectionState == ECollectionState::Frozen) return false;
-		if (std::ranges::none_of(Counts, [](uint32 Count) { return Count != 0; })) return true;
-		// Ungrouped draws use one contiguous ID range per primitive.
-		uint64 NumIds = DirectIds ? DirectIds->size() : 0;
-		if (DirectIds) for (uint32 Count : Counts) NumIds += Count;
-		if (NumIds > UINT32_MAX / sizeof(uint32) || !Dynamic.Commit(*this, Results.Records)) return false;
-
-		CollectionState = ECollectionState::Collecting;
-		Results.Context = this;
-		if (!DirectIds) return true;
-		DirectIds->reserve(static_cast<size_t>(NumIds));
-		for (size_t Index = 0; Index < Results.Records.size(); ++Index)
-		{
-			if (!Counts[Index]) continue;
-			auto& Result = Results.Records[Index];
-			Result.InstanceIdOffset = static_cast<uint32>(DirectIds->size());
-			DirectIds->insert(DirectIds->end(), Counts[Index], Result.InstanceId);
-		}
-		return true;
-	}
 	auto FGPUSceneDynamicContext::Upload(FRDGBuilder& Graph) -> bool
 	{
 		CheckRenderingThread();
