@@ -234,17 +234,6 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
                 EXPECT_EQ(Result.Error, "Mesh bindings require an admitted draw and prepared pipeline.");
             } else {
                 EXPECT_TRUE(Result.Error.empty());
-                if (GBuffer) {
-                    FMaterialPSOPrecacheParams Params;
-                    auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-                    Resource->SetRenderingThreadShaderMap(nullptr, Material, false, Resource->GetPSORevision());
-                    Params.Material = Resource;
-                    Params.PreparationConfig.FeatureLevel = Params.FeatureLevel;
-                    Params.VertexFactoryData.VertexFactoryType = &Factory->GetType();
-                    Params.PrecachePSOParams.Participation = Batch.Participation;
-                    const auto Precache = Processor.PreparePSOResources(Params, {});
-                    EXPECT_FALSE(Precache.has_value());
-                }
             }
             EXPECT_EQ(Initializer.BoundShaders.VertexShader, nullptr); EXPECT_TRUE(Published.GetMeshDrawCommands().empty());
         }

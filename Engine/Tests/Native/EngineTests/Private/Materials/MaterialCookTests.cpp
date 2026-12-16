@@ -131,6 +131,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 6u);
 
+	std::vector<uint64> StoredSizes;
 	const auto CheckStoredProgram = [&](const FPackagePath& Path, bool Expected) {
 		FAssetPackageInspection Package;
 		const auto File = Output / (Path.ToString().substr(1) + ".dasset");
@@ -139,6 +140,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_TRUE(Field);
 		FPackageBulkStorageDescriptor Storage;
 		ASSERT_TRUE(Field->TryReadBulkDataStorageDescriptor(Storage));
+		StoredSizes.push_back(Storage.LogicalByteCount);
 		EXPECT_EQ(Storage.LogicalByteCount > 0, Expected) << File;
 	};
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(BasePath, true));
@@ -265,6 +267,10 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	EXPECT_EQ(PackageHashes.at(BasePath.ToString()), PackageHashes.at(TextureInstancePath.ToString()));
 	EXPECT_NE(PackageHashes.at(BasePath.ToString()), PackageHashes.at(InstancePath.ToString()));
 	EXPECT_EQ(Library.GetMaterialCodeCount(), ReferencedCode.size());
+	uint64 MaterialCodeBytes = 0;
+	for (const auto& Hash : ReferencedCode) MaterialCodeBytes += Library.FindMaterialCode(Hash).size();
+	std::cout << "[MaterialCook] library_after_hits_bytes=" << AfterHits->size()
+		<< " material_hashes=" << ReferencedCode.size() << " material_code_bytes=" << MaterialCodeBytes << "\n";
 	std::set<FXxHash128> HighStages;
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("SingleSided", &HighStages));
 	if (Export)
@@ -373,6 +379,9 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 6u);
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
+	std::cout << "[MaterialCook] stored_program_bytes=";
+	for (auto Size : StoredSizes) std::cout << " " << Size;
+	std::cout << "\n";
 	// The final replay boots the default surface from the same package and shader library as the instances.
 	FPackagePath DefaultPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(DMaterial::DefaultMaterialPackagePath, DefaultPath));
@@ -385,5 +394,6 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 7u);
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(DefaultPath, true));
+	std::cout << "[MaterialCook] default_program_bytes=" << StoredSizes.back() << "\n";
 	ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(nullptr));
 }

@@ -920,7 +920,7 @@ namespace Durin
 			auto Properties = Equivalent.Material->GetRenderingThreadProperties();
 			Properties.ShadingModel = EMaterialShadingModel::ClearCoat;
 			auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-			Resource->SetRenderingThreadShaderMap(Equivalent.Material->GetRenderingThreadShaderMap(), Properties, false, Resource->GetPSORevision());
+			Resource->SetRenderingThreadShaderMap(Equivalent.Material->GetRenderingThreadShaderMap(), Properties, false);
 			ClearCoat.Material = Resource;
 			EXPECT_FALSE(RendererPrivate::IsGBufferLayoutSupported(Properties, false));
 			EXPECT_FALSE(Resolve(ClearCoat));

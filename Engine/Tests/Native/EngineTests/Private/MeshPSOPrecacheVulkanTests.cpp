@@ -29,6 +29,8 @@
 #include "RenderingThread.h"
 #include "RendererModule.h"
 #include "Resources/RendererResourceCoordinator.h"
+#include "Shader/ShaderCompilerCore.h"
+#include "Materials/MaterialProxyTestAccess.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshRendererShared.h"
@@ -96,8 +98,8 @@ namespace
         explicit FIndependentProbeCollector(bool InMobile)
             : IPSOCollector(Durin::FPSOCollectorCreateManager::GetIndex(InMobile ? Durin::EShadingPath::Mobile : Durin::EShadingPath::Deferred,
                 "IndependentCollectionProbe")), Mobile(InMobile) {}
-        auto CollectPSOInitializers(const Durin::FSceneRenderPreparationConfig&, const Durin::FMaterial&,
-            const Durin::FPSOPrecacheVertexFactoryData&, const Durin::FPSOPrecacheParams&, Durin::FPSOPrecacheDataArray& Out) -> void override
+        auto CollectPSOInitializers(const Durin::FMaterialPSOPrecacheParams&,
+            Durin::FPSOPrecacheDataArray& Out) -> Durin::FPSOCollectorResult override
         {
             ++(Mobile ? MobileProbeCalls : DeferredProbeCalls);
             // Metadata-only compute descriptions exercise generic collector grouping;
@@ -105,6 +107,7 @@ namespace
             Durin::FComputePipelineStateInitializer Initializer; Initializer.ComputeShader = Shader.GetReference();
             Out.emplace_back(Initializer, false, Durin::EPSOPrecachePriority::High);
             Out.emplace_back(Initializer, true, Durin::EPSOPrecachePriority::High);
+            return {};
         }
     };
     auto CreateDeferredCollectionProbe(Durin::ERHIFeatureLevel) -> std::unique_ptr<Durin::IPSOCollector>
@@ -156,6 +159,134 @@ namespace
     };
 }
 
+TEST_F(FMeshPSOPrecacheVulkanTests, DefaultShadowShadersPreserveRequestedTwoSidedRaster)
+{
+    using namespace Durin; using namespace RendererPrivate;
+    ASSERT_TRUE(DMaterial::InitDefaultMaterials());
+    struct FDefaultScope { ~FDefaultScope() { DMaterial::ShutdownDefaultMaterials(); } } DefaultScope;
+    const auto Level = FSceneInterface::GetDefaultFeatureLevel();
+    TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+    FMaterialStaticProperties Properties;
+    Properties.bTwoSided = true;
+    ASSERT_TRUE(Material->SetStaticProperties(Properties));
+    Material->CacheResourceShadersForRendering(Level);
+    FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+    const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+    ASSERT_TRUE(Factory);
+    auto Shadow = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
+    ASSERT_TRUE(Shadow);
+    const auto Collect = [&](DMaterialInterface& Source, FPSOPrecacheDataArray& Out) {
+        auto Params = FMaterialPSOPrecacheParams::FromMaterial(Source, Level);
+        ASSERT_TRUE(Params);
+        Params->PreparationConfig = Renderer.GetSceneRenderPreparationConfig(Level);
+        Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
+        const auto Result = Shadow->CollectPSOInitializers(*Params, Out);
+        ASSERT_TRUE(Result) << Result.error();
+        ASSERT_EQ(Out.size(), 2u);
+    };
+    FPSOPrecacheDataArray Default, Requested;
+    ASSERT_NO_FATAL_FAILURE(Collect(*DMaterial::GetDefaultMaterial(), Default));
+    ASSERT_NO_FATAL_FAILURE(Collect(*Material, Requested));
+    for (size_t Index = 0; Index < Requested.size(); ++Index)
+    {
+        const auto& Reference = Default[Index].GetGraphicsInitializer();
+        const auto& Actual = Requested[Index].GetGraphicsInitializer();
+        EXPECT_EQ(Actual.BoundShaders.VertexShader, Reference.BoundShaders.VertexShader);
+        EXPECT_EQ(Actual.BoundShaders.FragmentShader, Reference.BoundShaders.FragmentShader);
+        EXPECT_EQ(Actual.RasterizerState->GetInitializer().CullMode, ERHICullMode::None);
+        EXPECT_NE(Reference.RasterizerState->GetInitializer().CullMode, ERHICullMode::None);
+    }
+}
+
+TEST_F(FMeshPSOPrecacheVulkanTests, RemovingPermutationRejoinsParentWithoutRetiringSharedRequests)
+{
+    using namespace Durin; using namespace RendererPrivate;
+    const auto Level = FSceneInterface::GetDefaultFeatureLevel();
+    const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+    ASSERT_TRUE(Factory);
+    const std::array Factories{FPSOPrecacheVertexFactoryData(&Factory->GetType())};
+    TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
+    Parent->CacheResourceShadersForRendering(Level);
+    FAssetCompilingManager::Get().FinishCompilationForObject(*Parent);
+    TStrongObjectPtr<DMaterialInstanceConstant> Child(NewObject<DMaterialInstanceConstant>());
+    FMaterialPropertyOverrides Overrides;
+    Overrides.bOverrideTwoSided = true;
+    Overrides.Values.bTwoSided = true;
+    ASSERT_TRUE(Child->SetParentAndPropertyOverrides(Parent.Get(), Overrides));
+    Child->CacheResourceShadersForRendering(Level);
+    FAssetCompilingManager::Get().FinishCompilationForObject(*Child);
+    auto Precache = [&](DMaterialInterface& Material) {
+        std::vector<FMaterialPSOPrecacheRequestID> Requests;
+        const auto Result = Material.PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Requests);
+        EXPECT_TRUE(Result) << Result.error();
+        return Requests.empty() ? FMaterialPSOPrecacheRequestID{} : Requests.front();
+    };
+    const auto Shared = Precache(*Parent);
+    const auto Variant = Precache(*Child);
+    ASSERT_TRUE(Shared.IsValid() && Variant.IsValid());
+    ASSERT_NE(Shared.GetValue(), Variant.GetValue());
+    const auto Retained = FMaterialPSOPrecacheParams::FromMaterial(*Child, Level);
+    ASSERT_TRUE(Retained);
+    const auto OldMap = Retained->Material->GetGameThreadShaderMap();
+    ASSERT_TRUE(OldMap && OldMap->GetCompilationOutput().StaticProperties.bTwoSided);
+    ASSERT_TRUE(Child->SetPropertyOverrides({}));
+    // A resident hit may already have repopulated the local editor resource.
+    EXPECT_NE(Retained->Material->GetGameThreadShaderMap(), OldMap);
+    EXPECT_NE(Child->GetMaterialResource(Level), Retained->Material.get());
+    EXPECT_EQ(Variant.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+    EXPECT_TRUE(Shared.IsCurrent());
+    ASSERT_EQ(Child->GetMaterialResource(Level), Parent->GetMaterialResource(Level));
+    EXPECT_EQ(Precache(*Child).GetValue(), Shared.GetValue());
+}
+
+TEST_F(FMeshPSOPrecacheVulkanTests, DeviceResetAndShaderReloadRetireCoverageInTheirOwnGenerations)
+{
+    using namespace Durin; using namespace RendererPrivate;
+    const auto Level = FSceneInterface::GetDefaultFeatureLevel();
+    TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+    Material->CacheResourceShadersForRendering(Level);
+    FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+    auto Params = FMaterialPSOPrecacheParams::FromMaterial(*Material, Level);
+    ASSERT_TRUE(Params);
+    const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+    ASSERT_TRUE(Factory);
+    Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
+    const auto Generation = [&] {
+        FRenderResourceGeneration Result;
+        EnqueueRenderCommand("ReadPSOGeneration", [&](FRHICommandListImmediate&) {
+            Result = Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation;
+        });
+        FlushRenderingCommands();
+        return Result;
+    };
+    const auto Before = Generation();
+    const auto Config = Renderer.GetSceneRenderPreparationConfig(Level);
+    const auto Map = Material->GetGameThreadShaderMap(Level);
+    const auto ShaderGeneration = GetShaderReloadGeneration();
+    const auto Original = Renderer.PrecacheMaterialPSOs(*Params);
+    ASSERT_GT(Original.GetProgress().Pipelines, 0u) << Original.GetDiagnostic();
+    ASSERT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::Device).bSuccess);
+    const auto Device = Generation();
+    EXPECT_GT(Device.Device, Before.Device);
+    EXPECT_EQ(Device.Shader, Before.Shader);
+    EXPECT_EQ(GetShaderReloadGeneration(), ShaderGeneration);
+    EXPECT_EQ(Material->GetGameThreadShaderMap(Level), Map);
+    EXPECT_EQ(Original.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+    const auto Replacement = Renderer.PrecacheMaterialPSOs(*Params);
+    ASSERT_GT(Replacement.GetProgress().Pipelines, 0u) << Replacement.GetDiagnostic();
+    EXPECT_NE(Original.GetValue(), Replacement.GetValue());
+    ASSERT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::ShaderChanged).bSuccess);
+    const auto Reload = Generation();
+    EXPECT_GT(Reload.Shader, Device.Shader);
+    EXPECT_EQ(Reload.Device, Device.Device);
+    EXPECT_GT(GetShaderReloadGeneration(), ShaderGeneration);
+    EXPECT_EQ(Renderer.GetSceneRenderPreparationConfig(Level), Config);
+    EXPECT_EQ(Replacement.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+    const auto Current = Renderer.PrecacheMaterialPSOs(*Params);
+    EXPECT_NE(Current.GetValue(), Replacement.GetValue());
+    EXPECT_GT(Current.GetProgress().Pipelines, 0u) << Current.GetDiagnostic();
+}
+
 TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceBeforeSubmission)
 {
     using namespace Durin; using namespace RendererPrivate;
@@ -165,6 +296,8 @@ TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceB
     FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
     auto Params = FMaterialPSOPrecacheParams::FromMaterial(*Material, Config.FeatureLevel);
     ASSERT_TRUE(Params);
+    // A complete accepted program needs neither a proxy nor an installed RT map.
+    Params->Material = FMaterialProxyTestAccess::MakePSOResource(Config.FeatureLevel, Params->Material->GetGameThreadShaderMap());
     const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
     ASSERT_TRUE(Factory);
     Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
@@ -175,35 +308,24 @@ TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceB
     Params->PrecachePSOParams.Participation = {false, false};
 
     FMaterialPSORequestManager Manager;
-    const auto Empty = Manager.PrecachePSOs(*Params);
-    Params->PrecachePSOParams.Participation.bRenderInMainPass = true;
-    const auto HitProxy = Manager.PrecachePSOs(*Params);
-    ASSERT_TRUE(Empty.IsValid() && HitProxy.IsValid());
     uint32 Collections = 0;
-    auto Pump = [&] {
-        EnqueueRenderCommand("PumpOptionalHitProxy", [&](FRHICommandListImmediate&) {
-            Manager.Pump([&](const auto& Input, auto& Resources, auto& Items) {
-                const auto Result = CollectPSOPrecacheData(Input, Resources,
-                    Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation, Items);
-                if (Result.Status != EPSOCollectorPreparation::Ready) return Result;
-                ++Collections;
-                EXPECT_EQ(Items.size(), Input.PrecachePSOParams.Participation.bRenderInMainPass ? 4u : 0u);
-                for (const auto& Item : Items) {
-                    EXPECT_FALSE(Item.bRequired);
-                    EXPECT_EQ(Item.GetType(), FPSOPrecacheData::EType::Graphics);
-                }
-                return Result;
-            });
-        });
-        FlushRenderingCommands();
+    auto Collect = [&](const auto& Input, auto& Items) {
+        auto Result = CollectPSOPrecacheData(Input, Items);
+        ++Collections;
+        EXPECT_EQ(Items.size(), Input.PrecachePSOParams.Participation.bRenderInMainPass ? 4u : 0u);
+        for (const auto& Item : Items) {
+            EXPECT_FALSE(Item.bRequired);
+            EXPECT_EQ(Item.GetType(), FPSOPrecacheData::EType::Graphics);
+        }
+        return Result;
     };
-    Pump();
+    const auto Empty = Manager.PrecachePSOs(*Params, Collect);
+    Params->PrecachePSOParams.Participation.bRenderInMainPass = true;
+    const auto HitProxy = Manager.PrecachePSOs(*Params, Collect);
+    ASSERT_TRUE(Empty.IsValid() && HitProxy.IsValid());
     EXPECT_EQ(Empty.GetProgress().State, EMaterialPSOPrecacheState::Ready) << Empty.GetDiagnostic();
     EXPECT_TRUE(Empty.GetProgress().bRequiredReady);
     EXPECT_EQ(Empty.GetProgress().Pipelines, 0u);
-    const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (HitProxy.GetProgress().State == EMaterialPSOPrecacheState::Pending && std::chrono::steady_clock::now() < Deadline)
-        Pump();
     EXPECT_EQ(HitProxy.GetProgress().State, EMaterialPSOPrecacheState::Ready) << HitProxy.GetDiagnostic();
     EXPECT_EQ(HitProxy.GetProgress().Pipelines, 4u);
     EXPECT_EQ(Collections, 2u);
@@ -215,10 +337,6 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
 {
     using namespace Durin; using namespace RendererPrivate;
 	std::unique_ptr<FMeshPassProcessor> ReusableCollector;
-	struct FReuseCleanup {
-		std::unique_ptr<FMeshPassProcessor>& Collector;
-		~FReuseCleanup() { EnqueueRenderCommand("ReleaseReusableCollector", [this](FRHICommandListImmediate&) { Collector.reset(); }); FlushRenderingCommands(); }
-	} ReuseCleanup{ReusableCollector};
     DeferredProbeCalls = 0; MobileProbeCalls = 0;
     // Temporary contributions are added with no active material sessions and
     // removed after every session has retired. Neither has a draw-pass entry.
@@ -260,17 +378,10 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             std::shared_ptr<const FMeshVertexFactoryImplementation> Factory;
             uint8 Scenario;
             std::unique_ptr<FMeshPassProcessor> Processor;
-            FMaterialPSOPrecacheParams RequestParams;
             FPSOPrecacheDataArray Initializers;
-            bool Ready = false, Collected = false;
         };
         std::vector<FCase> Cases;
-        struct FCollectedBatch {
-            std::shared_ptr<FMaterialPSOCollectionResources> Resources;
-            FPSOPrecacheDataArray PSOInitializers;
-            bool Ready = false;
-        };
-        FCollectedBatch Aggregate, IndependentAggregate;
+        FPSOPrecacheDataArray Aggregate, IndependentAggregate;
         auto Captured = FMaterialPSOPrecacheParams::FromMaterial(*Material, InitialConfig.FeatureLevel);
         ASSERT_TRUE(Captured);
         TStrongObjectPtr<DMaterialInstanceConstant> NoDepth(NewObject<DMaterialInstanceConstant>());
@@ -286,20 +397,6 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
         AggregateParams.VertexFactoryData = VertexFactory;
         AggregateParams.Priority = EPSOPrecachePriority::High; AggregateParams.FeatureLevel = InitialConfig.FeatureLevel;
         AggregateParams.PreparationConfig = InitialConfig;
-        bool AggregateReady = false;
-        struct FReleaseCases {
-            std::vector<FCase>& Cases;
-            FCollectedBatch& Aggregate;
-            FCollectedBatch& IndependentAggregate;
-            std::unique_ptr<FMeshPassProcessor>& ReusableCollector;
-            ~FReleaseCases() {
-                EnqueueRenderCommand("ReleaseMeshPSOCollectionCases", [this](FRHICommandListImmediate&) {
-                    for (auto& Case : Cases) if (Case.Scenario == 18) ReusableCollector = std::move(Case.Processor);
-                    Cases.clear(); Aggregate = {}; IndependentAggregate = {};
-                });
-                FlushRenderingCommands();
-            }
-        } ReleaseCases{Cases, Aggregate, IndependentAggregate, ReusableCollector};
         // Full raster/topology matrix plus focused participation/configuration cases.
         for (uint8 Scenario = 0; Scenario < 20; ++Scenario)
         for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
@@ -321,98 +418,50 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             Case.Initializers.emplace_back(); // Caller-owned prefix must survive collection.
             Cases.push_back(std::move(Case));
         }
-        bool Complete = false; std::string Error, Pending;
-        const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-        do {
-            EnqueueRenderCommand("CollectMeshPSOContract", [&](FRHICommandListImmediate& Commands) {
-                ++GRenderFrameCounterRenderThread; Renderer.BeginFrame_RenderThread(Commands);
-                const auto DrawCount = Commands.WaitAndGetNumRecordedDrawCommands();
-                Complete = true;
-                for (auto& Case : Cases) {
-                    if (Case.Ready) continue;
-                    if (!Case.Processor) {
-                        Case.Processor = Case.Scenario == 18 && ReusableCollector ? std::move(ReusableCollector) : FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Case.Pass);
-                        auto& Params = Case.RequestParams;
-                        Params = AggregateParams;
-                        if (Case.Scenario < 8 && (Case.Scenario & 1)) Params.Material = DoubleSided->Material;
-                        if (Case.Scenario == 19) Params.Material = DepthOverride->Material;
-                        Params.PrecachePSOParams = Case.Params; Params.PreparationConfig = Case.Config;
-                        Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(&Case.Factory->GetType());
-                    }
-                    auto Params = Case.RequestParams;
-                    if (Case.Scenario == 18 && Case.Collected) Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(&LimitedFactories[0]->GetType());
-                    const auto Ready = Case.Processor->PreparePSOResources(Params,
-                        Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation);
-                    if (!Ready) { Case.Ready = true; continue; }
-                    ASSERT_NE(Ready->Status, EPSOCollectorPreparation::Canceled);
-                    if (Ready->Status == EPSOCollectorPreparation::Failed) { Error = Ready->Error; return; }
-                    if (Ready->Status == EPSOCollectorPreparation::Pending) {
-                        Pending = std::format("scenario={} pass={} factory={}", Case.Scenario, uint8(Case.Pass), Case.Factory->GetType().GetName());
-                        Complete = false; continue;
-                    }
-                    if (Ready->Status == EPSOCollectorPreparation::Ready) {
-                        if (Case.Scenario == 18 && Case.Collected) {
-                            FPSOPrecacheDataArray NewFactory;
-                            Case.Processor->CollectPSOInitializers(Case.Config, *Params.Material, Params.VertexFactoryData, Case.Params, NewFactory);
-                            ASSERT_FALSE(NewFactory.empty());
-                            for (const auto& Data : NewFactory) EXPECT_EQ(Data.VertexFactoryType, &LimitedFactories[0]->GetType());
-                        } else {
-                            Case.Processor->CollectPSOInitializers(Case.Config, *Params.Material, Params.VertexFactoryData, Case.Params, Case.Initializers);
-                            FPSOPrecacheDataArray Again(1);
-                            Case.Processor->CollectPSOInitializers(Case.Config, *Params.Material, Params.VertexFactoryData, Case.Params, Again);
-                            EXPECT_EQ(Again.size(), Case.Initializers.size());
-                            if (Case.Scenario == 18) {
-                                auto Changed = Params;
-                                Changed.Material = DoubleSided->Material;
-                                const auto Prepared = Case.Processor->PreparePSOResources(Changed,
-                                    Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation);
-                                ASSERT_TRUE(Prepared && Prepared->Status == EPSOCollectorPreparation::Ready);
-                                auto ChangedParams = Case.Params; ChangedParams.bReversedZ = !ChangedParams.bReversedZ;
-                                FPSOPrecacheDataArray Current;
-                                Case.Processor->CollectPSOInitializers(Case.Config, *Changed.Material, Params.VertexFactoryData, ChangedParams, Current);
-                                ASSERT_EQ(Current.size() + 1, Case.Initializers.size());
-                                for (const auto& Data : Current) EXPECT_EQ(Data.GetGraphicsInitializer().RasterizerState->GetInitializer().CullMode, ERHICullMode::None);
-                                EXPECT_EQ(std::ranges::count_if(Current, [&](const auto& Data) {
-                                    return Data.bRequired && Data.GetGraphicsInitializer().DepthStencilState->GetInitializer().CompareOp
-                                        == (ChangedParams.bReversedZ ? ERHIDepthCompareOp::GreaterOrEqual : ERHIDepthCompareOp::Less);
-                                }), 2);
-                                Case.Collected = true; Complete = false; continue;
-                            }
-                        }
-                    }
-                    Case.Ready = true;
-                }
-                auto Collect = [&](auto& Batch, const auto& Input) {
-                    if (Batch.Ready) return;
-                    const auto Result = CollectPSOPrecacheData(Input, Batch.Resources,
-                        Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation, Batch.PSOInitializers);
-                    ASSERT_NE(Result.Status, EPSOCollectorPreparation::Canceled);
-                    ASSERT_NE(Result.Status, EPSOCollectorPreparation::Failed) << Result.Error;
-                    if (Result.Status == EPSOCollectorPreparation::Pending) { Complete = false; return; }
-                    Batch.Ready = true;
-                };
-                Collect(Aggregate, AggregateParams);
-                AggregateReady = Aggregate.Ready;
-                auto IndependentParams = AggregateParams;
-                IndependentParams.VertexFactoryData = FPSOPrecacheVertexFactoryData(&IndependentFactory);
-                Collect(IndependentAggregate, IndependentParams);
-                if (IndependentAggregate.Ready) EXPECT_EQ(IndependentAggregate.PSOInitializers.size(), 2u);
-                for (const auto& Data : IndependentAggregate.PSOInitializers) {
-                    EXPECT_EQ(Data.GetType(), FPSOPrecacheData::EType::Compute);
-                    EXPECT_EQ(Data.PSOCollectorIndex, DeferredProbe.GetIndex());
-                    EXPECT_EQ(Data.VertexFactoryType, nullptr);
-                }
-
-                if (Aggregate.Ready)
-                    EXPECT_EQ(std::ranges::count_if(Aggregate.PSOInitializers, [](const auto& Data) { return Data.bRequired; }),
-                        Blend == EMaterialBlendMode::Translucent ? 5 : 7);
-                EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), DrawCount);
-            });
-            FlushRenderingCommands();
-            if (!Error.empty() || Complete) break;
-            std::this_thread::yield();
-        } while (std::chrono::steady_clock::now() < Deadline);
-        ASSERT_TRUE(Error.empty()) << Error; ASSERT_TRUE(Complete) << Pending;
+        for (auto& Case : Cases) {
+            Case.Processor = Case.Scenario == 18 && ReusableCollector ? std::move(ReusableCollector)
+                : FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Case.Pass);
+            auto Params = AggregateParams;
+            if (Case.Scenario < 8 && (Case.Scenario & 1)) Params.Material = DoubleSided->Material;
+            if (Case.Scenario == 19) Params.Material = DepthOverride->Material;
+            Params.PrecachePSOParams = Case.Params;
+            Params.PreparationConfig = Case.Config;
+            Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(&Case.Factory->GetType());
+            const auto Result = Case.Processor->CollectPSOInitializers(Params, Case.Initializers);
+            ASSERT_TRUE(Result) << Result.error();
+            FPSOPrecacheDataArray Again(1);
+            ASSERT_TRUE(Case.Processor->CollectPSOInitializers(Params, Again));
+            EXPECT_EQ(Again.size(), Case.Initializers.size());
+            if (Case.Scenario != 18) continue;
+            auto Changed = Params;
+            Changed.Material = DoubleSided->Material;
+            Changed.PrecachePSOParams.bReversedZ = !Case.Params.bReversedZ;
+            FPSOPrecacheDataArray Current;
+            ASSERT_TRUE(Case.Processor->CollectPSOInitializers(Changed, Current));
+            ASSERT_EQ(Current.size() + 1, Case.Initializers.size());
+            for (const auto& Data : Current) EXPECT_EQ(Data.GetGraphicsInitializer().RasterizerState->GetInitializer().CullMode, ERHICullMode::None);
+            EXPECT_EQ(std::ranges::count_if(Current, [&](const auto& Data) {
+                return Data.bRequired && Data.GetGraphicsInitializer().DepthStencilState->GetInitializer().CompareOp
+                    == (Changed.PrecachePSOParams.bReversedZ ? ERHIDepthCompareOp::GreaterOrEqual : ERHIDepthCompareOp::Less);
+            }), 2);
+            Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(&LimitedFactories[0]->GetType());
+            FPSOPrecacheDataArray NewFactory;
+            ASSERT_TRUE(Case.Processor->CollectPSOInitializers(Params, NewFactory));
+            ASSERT_FALSE(NewFactory.empty());
+            for (const auto& Data : NewFactory) EXPECT_EQ(Data.VertexFactoryType, &LimitedFactories[0]->GetType());
+        }
+        ASSERT_TRUE(CollectPSOPrecacheData(AggregateParams, Aggregate));
+        auto IndependentParams = AggregateParams;
+        IndependentParams.VertexFactoryData = FPSOPrecacheVertexFactoryData(&IndependentFactory);
+        ASSERT_TRUE(CollectPSOPrecacheData(IndependentParams, IndependentAggregate));
+        ASSERT_EQ(IndependentAggregate.size(), 2u);
+        for (const auto& Data : IndependentAggregate) {
+            EXPECT_EQ(Data.GetType(), FPSOPrecacheData::EType::Compute);
+            EXPECT_EQ(Data.PSOCollectorIndex, DeferredProbe.GetIndex());
+            EXPECT_EQ(Data.VertexFactoryType, nullptr);
+        }
+        EXPECT_EQ(std::ranges::count_if(Aggregate, [](const auto& Data) { return Data.bRequired; }),
+            Blend == EMaterialBlendMode::Translucent ? 5 : 7);
         for (const auto& Case : Cases) {
             SCOPED_TRACE(std::format("pass={} topology={} main={} shadow={}", uint8(Case.Pass), uint8(Case.Params.Topology),
                 Case.Params.Participation.bRenderInMainPass, Case.Params.Participation.bCastShadow));
@@ -463,7 +512,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
                 if (Required) EXPECT_TRUE(std::ranges::any_of(Case.Initializers, [&](const auto& Data) { return Data.bRequired && Matches(Data); }));
             }
         }
-        ASSERT_TRUE(AggregateReady);
+        for (auto& Case : Cases) if (Case.Scenario == 18) ReusableCollector = std::move(Case.Processor);
         std::vector<std::pair<FGraphicsPipelineStateKey, bool>> Expected;
         for (const auto& Case : Cases) if (Case.Scenario == 0)
             for (size_t Index = 1; Index < Case.Initializers.size(); ++Index) {
@@ -471,9 +520,9 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
                 const auto Key = BuildGraphicsPipelineStateKey(Data.GetGraphicsInitializer(), GDynamicRHI->RHIGetCapabilities());
                 ASSERT_TRUE(Key); Expected.emplace_back(*Key, Data.bRequired);
             }
-        ASSERT_EQ(Aggregate.PSOInitializers.size(), Expected.size() + 2);
+        ASSERT_EQ(Aggregate.size(), Expected.size() + 2);
         size_t ComputeCount = 0;
-        for (const auto& Data : Aggregate.PSOInitializers) {
+        for (const auto& Data : Aggregate) {
             if (Data.GetType() == FPSOPrecacheData::EType::Compute) { EXPECT_TRUE(Data.IsValid()); ++ComputeCount; continue; }
             const auto Key = BuildGraphicsPipelineStateKey(Data.GetGraphicsInitializer(), GDynamicRHI->RHIGetCapabilities());
             ASSERT_TRUE(Key); EXPECT_EQ(Data.Priority, EPSOPrecachePriority::Medium);

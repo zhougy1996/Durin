@@ -361,8 +361,6 @@ namespace Durin::RendererPrivate
 		RENDERER_API virtual auto AddMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
 			uint64 BatchElementMask, int32 StaticMeshId) -> void;
 		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input) const -> FShaderCompletion;
-		auto HasPassShaders(const FMaterial& Material, const FMeshVertexFactoryImplementation& Factory,
-			ERHIFeatureLevel FeatureLevel) const -> bool;
 		auto SelectMaterial(const FMaterial& Requested, const FMaterialRenderProxy*& InOutProxy,
 			const FMaterial* Fallback, const FMaterialRenderProxy* FallbackProxy,
 			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
@@ -396,11 +394,8 @@ namespace Durin::RendererPrivate
 		virtual auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config,
 			const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> = 0;
 
-		RENDERER_API auto PreparePSOResources(const FMaterialPSOPrecacheParams& Params,
-			const FRenderResourceGeneration& Generation) -> std::optional<FPSOCollectorResult>;
-		RENDERER_API auto CollectPSOInitializers(const FSceneRenderPreparationConfig& SceneConfig,
-			const FMaterial& Material, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
-			const FPSOPrecacheParams& PrecacheParams, FPSOPrecacheDataArray& PSOInitializers) -> void override;
+		RENDERER_API auto CollectPSOInitializers(const FMaterialPSOPrecacheParams& Params,
+			FPSOPrecacheDataArray& Out) -> FPSOCollectorResult override;
 
 	protected:
 		auto ProcessStaticMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
@@ -410,9 +405,15 @@ namespace Durin::RendererPrivate
 			-> std::vector<FMeshPSOPrecacheVariant>;
 	private:
 		FMeshPassDrawListContext* DrawListContext = nullptr;
-		auto GetPSOPrecacheFactory(const FMaterialPSOPrecacheParams& Params) const -> std::shared_ptr<const FMeshVertexFactoryImplementation>;
-		struct FPSOResources;
-		std::unique_ptr<FPSOResources> PSOResources;
+		struct FPassMaterial
+		{
+			const FMaterialStaticProperties& Properties;
+			const std::shared_ptr<const FMaterialShaderMap>& Map;
+			bool Complete;
+		};
+		auto SelectPassMaterial(const FPassMaterial& Requested, const FPassMaterial* Fallback,
+			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
+			bool bSupportsGBuffer) const -> const FPassMaterial*;
 		struct FSelection
 		{
 			uint32 MeshPass = 0;

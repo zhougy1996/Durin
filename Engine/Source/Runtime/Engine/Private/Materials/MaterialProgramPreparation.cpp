@@ -244,8 +244,6 @@ namespace Durin
 		FMaterialPSOPrecacheParams Params;
 		auto Resource = Owner.FindMaterialResource({Level, Quality, GetMaterialShaderBackend()});
 		if (!Resource || !Resource->GetGameThreadShaderMap()) return {};
-		// An accepted resource can predate renderer startup and have no proxy yet.
-		if (IsRenderingThreadRunning() && !Resource->IsPSORevisionInstalled()) Resource->PublishShaderMap();
 		Params.Material = std::move(Resource);
 		Params.FeatureLevel = Level;
 		return Params;
@@ -337,10 +335,9 @@ namespace Durin
 	}
 
 	auto FMaterial::SetRenderingThreadShaderMap(std::shared_ptr<const FMaterialShaderMap> Map,
-		const FMaterialStaticProperties& Properties, bool Compiling, uint64 Revision) -> void
+		const FMaterialStaticProperties& Properties, bool Compiling) -> void
 	{
 		CheckRenderingThread();
-		RenderingThreadPSORevision = Revision;
 		RenderingThreadProperties = Properties;
 		bRenderingThreadCompiling = Compiling;
 		if (RenderingThreadShaderMap == Map) return;
@@ -352,8 +349,8 @@ namespace Durin
 	auto FMaterial::PublishShaderMap() -> void
 	{
 		EnqueueRenderCommand("PublishMaterialShaderMap", [Material = shared_from_this(), Map = ShaderMap,
-			Properties = EffectiveProperties, Compiling = HasPendingPreparation(), Revision = GetPSORevision()](FRHICommandListImmediate&) mutable {
-			Material->SetRenderingThreadShaderMap(std::move(Map), Properties, Compiling, Revision);
+			Properties = EffectiveProperties, Compiling = HasPendingPreparation()](FRHICommandListImmediate&) mutable {
+			Material->SetRenderingThreadShaderMap(std::move(Map), Properties, Compiling);
 		});
 	}
 

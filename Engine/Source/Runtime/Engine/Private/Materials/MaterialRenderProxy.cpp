@@ -226,7 +226,7 @@ namespace Durin
 			}
 			for (auto& [Scene, Materials] : Scenes) Scene->UpdateStaticDrawListsForMaterials(Materials);
 			for (auto& [Material, State] : Updates)
-				Material->SetRenderingThreadShaderMap(std::move(State.ShaderMap), State.Properties, State.Compiling, State.Revision);
+				Material->SetRenderingThreadShaderMap(std::move(State.ShaderMap), State.Properties, State.Compiling);
 			for (auto& [Proxy, Material, Parameters] : Items)
 			{
 				Proxy->RecordUpdate_RenderThread();

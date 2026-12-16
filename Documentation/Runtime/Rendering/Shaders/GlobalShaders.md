@@ -4,7 +4,7 @@ Summary: Define registration, atomic map publication, typed lookup, reload recov
 
 Modules: Engine, RenderCore, Renderer, ShaderFormat
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-16
 
 ## Category and Ownership
 
@@ -124,9 +124,8 @@ Unavailable prepared outputs defer the resource attempt as `Pending`, without
 publishing a failure or suppressing a same-generation retry. Pending observations
 are local to the current capture; each slot defers only when its own factory
 encounters an unavailable output. Scene capture returns `RendererResourcesPending`
-before graph execution so the thumbnail owner can retry. Material passes read a
-[published material map](../Materials/MaterialShaderStages.md#atomic-admission)
-for both PSO collection and draw preparation.
+before graph execution so the thumbnail owner can retry. Material passes read the
+[accepted game-thread map for PSO collection and the installed map for drawing](../Materials/MaterialShaderStages.md#atomic-admission).
 
 Global map lookup and publication occur on the rendering thread after
 Engine initialization. A retained section allows workers to resolve its

@@ -55,7 +55,6 @@ namespace Durin
 			std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 			FMaterialStaticProperties Properties;
 			bool Compiling;
-			uint64 Revision;
 		};
 		uint32 Options;
 		bool Active;

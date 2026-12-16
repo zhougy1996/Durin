@@ -71,7 +71,7 @@ namespace Durin::Testing
 	{
 		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
 		EnqueueRenderCommand("InstallTestMaterial", [Resource, Map = Values.ShaderMap, Properties = Values.GetStaticProperties(), Compiling = Values.bIsCompiling](FRHICommandListImmediate&) {
-			Resource->SetRenderingThreadShaderMap(Map, Properties, Compiling, Resource->GetPSORevision());
+			Resource->SetRenderingThreadShaderMap(Map, Properties, Compiling);
 		});
 		Proxy.SetMaterial_GameThread(std::move(Resource));
 		Proxy.InitParameters_GameThread(MakeMaterialParameterSet(Values.Parameters, Values.ShaderMap.get()));
@@ -79,7 +79,7 @@ namespace Durin::Testing
 	inline auto ApplyMaterialTestState(FMaterialRenderProxy& Proxy, Durin::Testing::FMaterialTestState Values) -> void
 	{
 		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-		Resource->SetRenderingThreadShaderMap(Values.ShaderMap, Values.GetStaticProperties(), Values.bIsCompiling, Resource->GetPSORevision());
+		Resource->SetRenderingThreadShaderMap(Values.ShaderMap, Values.GetStaticProperties(), Values.bIsCompiling);
 		Proxy.SetMaterial_RenderThread(std::move(Resource));
 		Proxy.InitParameters_RenderThread(MakeMaterialParameterSet(Values.Parameters, Values.ShaderMap.get()));
 	}

@@ -63,16 +63,9 @@ namespace Durin
 		friend class FMaterialPSORequestManager;
 	};
 
-	struct FMaterialPSOCollectionResources;
-	enum class EPSOCollectorPreparation : uint8 { Pending, Ready, Failed, Canceled };
-	struct FPSOCollectorResult
-	{
-		EPSOCollectorPreparation Status;
-		std::string Error;
-	};
-	// Pending collections retain resources across pumps. Only ready batches are submitted.
+	using FPSOCollectorResult = std::expected<void, std::string>;
 	using FMaterialPSOCollector = std::function<FPSOCollectorResult(
-		const FMaterialPSOPrecacheParams&, std::shared_ptr<FMaterialPSOCollectionResources>&, FPSOPrecacheDataArray&)>;
+		const FMaterialPSOPrecacheParams&, FPSOPrecacheDataArray&)>;
 
 	class FMaterialPSORequestManager
 	{
@@ -81,9 +74,9 @@ namespace Durin
 		ENGINE_API ~FMaterialPSORequestManager();
 		FMaterialPSORequestManager(const FMaterialPSORequestManager&) = delete;
 		auto operator=(const FMaterialPSORequestManager&) -> FMaterialPSORequestManager& = delete;
-		// Game-thread admission. Resource collection and release are render-thread owned.
-		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequestID;
-		ENGINE_API auto Pump(const FMaterialPSOCollector& CollectPSOPrecacheData) -> void;
+		// Collect once on the game thread. Pump observes outstanding native work on the render thread.
+		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params, const FMaterialPSOCollector& Collect) -> FMaterialPSOPrecacheRequestID;
+		ENGINE_API auto Pump() -> void;
 		ENGINE_API auto Invalidate() -> void;
 		// Publish currentness on the GameThread; retire resources later on the render thread.
 		ENGINE_API auto SetPreparationConfigVersion(uint64 Version) -> void;
@@ -91,14 +84,12 @@ namespace Durin
 		// Close before backend/module shutdown, on the resource-owning thread.
 		ENGINE_API auto Close() -> void;
 		ENGINE_API auto GetPendingRequestCount() const -> size_t;
-		static constexpr size_t MaximumActiveCollections = 8;
 	private:
 		struct FState;
 		std::unique_ptr<FState> State;
 	};
 	// Desktop Forward and Hybrid use Deferred; material FeatureLevel is independent.
 	enum class EShadingPath : uint8 { Mobile, Deferred, Num };
-	struct FRenderResourceGeneration;
 	class IPSOCollector
 	{
 	public:
@@ -106,10 +97,8 @@ namespace Durin
 		virtual ~IPSOCollector() = default;
 		int32 PSOCollectorIndex;
 		// Append every applicable initializer; an inapplicable pass contributes no entries.
-		virtual auto CollectPSOInitializers(const FSceneRenderPreparationConfig& SceneConfig,
-			const FMaterial& Material, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
-			const FPSOPrecacheParams& PrecacheParams, FPSOPrecacheDataArray& PSOInitializers) -> void = 0;
-
+		virtual auto CollectPSOInitializers(const FMaterialPSOPrecacheParams& Params,
+			FPSOPrecacheDataArray& Out) -> FPSOCollectorResult = 0;
 	};
 	using PSOCollectorCreateFunction = std::unique_ptr<IPSOCollector> (*)(ERHIFeatureLevel);
 	class FPSOCollectorCreateManager

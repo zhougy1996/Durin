@@ -106,7 +106,7 @@ namespace Durin
 	auto FMaterialUpdateContext::AddResource(const std::shared_ptr<FMaterial>& Resource) -> void
 	{
 		Resources.try_emplace(Resource, Resource->GetGameThreadShaderMap(),
-			Resource->GetEffectiveProperties(), Resource->HasPendingPreparation(), Resource->GetPSORevision());
+			Resource->GetEffectiveProperties(), Resource->HasPendingPreparation());
 	}
 
 	auto FMaterialUpdateContext::AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource) -> void

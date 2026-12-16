@@ -340,7 +340,11 @@ base properties and static switch overrides change. Edits confined to disabled
 switch records preserve the compiled inputs and schedule no shader work. Game
 loads only the texture-override leaf in each snapshot. It checks shader identity,
 resource sharing and the retained collection range that supplies the default
-normal, then verifies texture sampling and back-face culling by pixel readback.
+normal. Precache uses the procedural mesh's interleaved vertex layout.
+The Game fixture waits for required pipelines before drawing and checks
+full PSO coverage on first use with validation enabled. Pixel readback
+verifies texture sampling and back-face culling. Missing or corrupt required
+stages reject precaching. No case loads ShaderBuild.
 
 ```powershell
 $env:DURIN_MATERIAL_GAME_CORPUS_DIR = Join-Path $PWD 'Build/MaterialCookGameReplay'
@@ -448,9 +452,12 @@ Keep both observations in the same update interval. See
 Incompatible layouts and RHI teardown require a new binding. Validate the
 current binding before admitting a cached command to a pass.
 
-The render proxy and PSO request capture effective `FMaterialStaticProperties`.
-Pass selection reads these properties directly. The PSO manager retains the
-map ID for deduplication after releasing the request's map reference. Draws retain their map, immutable render representation, and
+Draw preparation reads installed properties. PSO collection reads effective
+properties from the accepted game-thread resource. The
+[request manager](../Pipeline/LoadPreparation.md#material-requests) shares
+work by resolved material resource and request inputs. Distinct resources
+can share a shader map while requiring different depth states. Draws retain
+their map, immutable render representation, and
 uniform-expression cache through submission. Layout or binding validation
 rejects an incompatible packet before it can be drawn. Mesh and post-process
 binding read published ranges and address texture and sampler table members

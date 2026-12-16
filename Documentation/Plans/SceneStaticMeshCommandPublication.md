@@ -15,9 +15,9 @@ order. [Mesh Draw Command Resource Ownership](Archive/2026-12/MeshDrawCommandRes
 moved pass selection into the range and shared pipeline identity into publication.
 [ShaderMap Resource Publication](Archive/2026-12/ShaderMapResourcePublication.md) established
 first-update publication for complete maps. A visible miss builds only the
-affected frame pass and leaves the scene dirty queue alone. Stage 3 requires
+affected frame pass and leaves the scene dirty queue alone. Stage 3 is ready.
 [Shader Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
-after [material resource alignment](Archive/2026-12/MaterialResourceArchitectureAlignment.md)
+passed after [material resource alignment](Archive/2026-12/MaterialResourceArchitectureAlignment.md)
 and [PSO alignment](PSOPrecacheArchitectureAlignment.md).
 Delay a build across material map publication to test
 invalidation and stale result rejection.

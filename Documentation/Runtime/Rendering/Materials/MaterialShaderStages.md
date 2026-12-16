@@ -74,6 +74,7 @@ Pixel products remain shared
 across factories.
 All declared passes share the selected geometry entries. The compiler excludes
 HitProxy when `FMaterialCompilerEnvironment::bIncludeEditorPasses` is false.
+PSO collection observes this exclusion through the accepted compilation output.
 The default selects six stages with editor passes and five without them.
 A Local Forward-only material selects two.
 
@@ -281,6 +282,15 @@ code variants, so adding a reference to existing code adds no compile job.
 Selection neither merges reflection nor creates device shaders. A successful
 query establishes stage availability. Cross-stage incompatibility can still
 reject pipeline preparation.
+
+Count logical instances across the root and all eligible factory partitions.
+Count compiled variants by resource slot and distinct binaries by code hash.
+A cache hit can supply a slot without a compiler invocation. For memory
+accounting, `FMaterialShaderMap::GetRetainedBytes()` charges each map for
+its compiled code capacity and estimated metadata. Two maps can charge
+the same backing storage. This estimate excludes separate typed content
+allocations and device memory. Measure sharing by storage identity.
+
 The accepted program supplies the opaque or masked shadow fragment selected
 by the pass. The same partition must supply its vertex stage. A missing
 partition or permutation fails immediately and clears the selection. The
@@ -289,11 +299,19 @@ preparation checks type and permutation using the constructed shaders.
 Select the default surface as a whole for missing publications. Shadow
 depth may reuse the default for solid geometry without material displacement while retaining the
 selected vertex factory and original raster state. Masked, displaced, sky
-and water draws retain their own shadow material. The same choice governs
-PSO preparation.
+and water draws retain their own shadow material.
+
+Drawing supplies installed properties and maps to this policy and switches
+proxies only after selection. PSO collection supplies accepted game-thread
+properties and maps. It queries the existing default resource for the requested
+feature level, quality and backend without creating a configuration. Without a
+matching default, the requested material must supply its own pass shaders.
 
 Cook stores material stages through the material map and its shared code
-table. The runtime program inventory rejects material shader types. Library
+table. Count the library once per Cook output. Material code bytes are
+a subset of that file. Measure package program records by logical bulk
+length, including zero for inherited records without a stored program.
+The runtime program inventory rejects material shader types. Library
 schema 10 invalidates earlier inventories. Rebuild cooked packages together.
 Reload replaces the publication as a unit. Retained selections keep their
 original map content alive through draw recording.

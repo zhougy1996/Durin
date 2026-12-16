@@ -18,6 +18,8 @@
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
 #include "RendererModule.h"
+#include "PSOPrecache.h"
+#include "PSOPrecacheMaterial.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Rendering/StaticMeshBatchBinding.h"
@@ -129,11 +131,18 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	ASSERT_TRUE(Static);
 	auto* Base = Static->GetParent();
 	ASSERT_TRUE(Base);
+	constexpr auto Level = ERHIFeatureLevel::ES3_1;
+	const auto Local = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+	ASSERT_TRUE(Local);
+	const std::array Factories{FPSOPrecacheVertexFactoryData(&Local->GetType(), FProceduralGeometry::GetVertexElements())};
 	if (FaultLibrary)
 	{
-		constexpr auto Level = ERHIFeatureLevel::ES3_1;
 		Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 		EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level));
+		std::vector<FMaterialPSOPrecacheRequestID> Rejected;
+		EXPECT_FALSE(Leaf->PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Rejected));
+		EXPECT_TRUE(Rejected.empty());
+		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 		EXPECT_EQ(Leaf->GetMaterialCompileStatus(Level).State, EMaterialCompileState::Failed);
 		std::string MapId, RequiredHash;
 		ASSERT_TRUE(bool(ExpectedMaps >> MapId >> RequiredHash));
@@ -152,7 +161,6 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	if (bSingleSided) ASSERT_NE(Leaf->GetMaterialResource(), Base->GetMaterialResource());
 	ASSERT_EQ(Static->GetMaterialResource() != Base->GetMaterialResource(), bMiddleOwnsResource);
 	// Low quality has no prepared resource yet. Its proxy must survive the owner's later publication.
-	constexpr auto Level = ERHIFeatureLevel::ES3_1;
 	constexpr auto Low = EMaterialQualityLevel::Low;
 	FMaterialRenderProxyRef LowProxy;
 	std::shared_ptr<const FMaterialShaderMap> PublishedLowMap;
@@ -184,6 +192,19 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		FlushRenderingCommands();
 		ASSERT_EQ(PublishedLowMap, SharedLowMap);
 	}
+#if PSO_PRECACHING_VALIDATE
+	PSOPrecacheValidation::SetEnabled(true);
+	struct FValidationScope { ~FValidationScope() { PSOPrecacheValidation::SetEnabled(false); } } ValidationScope;
+#endif
+	std::vector<FMaterialPSOPrecacheRequestID> Requests;
+	const auto Precache = [&](DMaterialInterface& Material, EMaterialQualityLevel Quality) {
+		std::vector<FMaterialPSOPrecacheRequestID> Submitted;
+		const auto Admission = Material.PrecachePSOs(Renderer, Level, Factories, {}, EPSOPrecachePriority::High, Submitted, Quality);
+		ASSERT_TRUE(Admission) << Admission.error();
+		ASSERT_EQ(Submitted.size(), 1u);
+		ASSERT_GT(Submitted.front().GetProgress().Pipelines, 0u) << Submitted.front().GetDiagnostic();
+		Requests.push_back(Submitted.front());
+	};
 	size_t Index = 0;
 	for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
 	{
@@ -197,8 +218,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		auto& Types = FShaderType::GetTypeList();
 		auto Shader = std::ranges::find_if(Types, [](auto* Type) { return Type->GetName() == "FSurfaceFragmentShader"; });
 		ASSERT_NE(Shader, Types.end());
-		const auto Local = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
-		ASSERT_TRUE(Local);
+		ASSERT_NO_FATAL_FAILURE(Precache(*Material, EMaterialQualityLevel::High));
 		EXPECT_FALSE(Map->FindShaderIndex(**Shader, nullptr, 0));
 		auto Slot = Map->FindShaderIndex(**Shader, &Local->GetType(), 0);
 		ASSERT_TRUE(Slot);
@@ -245,6 +265,22 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			EXPECT_EQ(Resource->IsSky(), Material->GetStaticProperties().bIsSky);
 		++Index;
 	}
+	if (Variant == ECookedInstanceVariant::Inherited) ASSERT_NO_FATAL_FAILURE(Precache(*Leaf, Low));
+	EXPECT_EQ(Requests[Parent].GetValue() != Requests[Middle].GetValue(), bMiddleOwnsResource);
+	EXPECT_EQ(Requests[Middle].GetValue() != Requests[TextureOverride].GetValue(), bLeafOwnsProgram);
+	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (std::ranges::any_of(Requests, [](const auto& Request) {
+		return Request.GetProgress().State == EMaterialPSOPrecacheState::Pending;
+	}) && std::chrono::steady_clock::now() < Deadline)
+	{
+		EnqueueRenderCommand("PumpCookedMaterialPSOs", [&](FRHICommandListImmediate& Commands) {
+			Water::FGeometryQualificationFrame Frame(Commands);
+			Renderer.BeginFrame_RenderThread(Commands);
+		});
+		FlushRenderingCommands();
+		std::this_thread::yield();
+	}
+	for (const auto& Request : Requests) ASSERT_TRUE(Request.GetProgress().bRequiredReady) << Request.GetDiagnostic();
 	ASSERT_EQ(Maps[Parent] != Maps[Middle], bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Parent]->ShaderMapId != Maps[Middle]->ShaderMapId, bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Middle] != Maps[TextureOverride], bLeafOwnsProgram);
@@ -302,6 +338,14 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy), {},
 			[&](FRHICommandListImmediate& Cmd, FRHITexture* Target) { Water::ReadWaterPixels(Cmd, Target, Pixels); }), ERenderViewResult::Success);
 		ASSERT_EQ(Pixels.size(), 64u * 64u * 4u);
+#if PSO_PRECACHING_VALIDATE
+		const auto Stats = PSOPrecacheValidation::GetStatistics();
+		EXPECT_GT(Stats.Hit, 0u);
+		EXPECT_EQ(Stats.Missed, 0u);
+		EXPECT_EQ(Stats.TooLate, 0u);
+		EXPECT_EQ(Stats.Failed, 0u);
+		EXPECT_EQ(Stats.Untracked, 0u);
+#endif
 	};
 	if (Variant == ECookedInstanceVariant::Inherited)
 	{

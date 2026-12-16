@@ -4677,7 +4677,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 				EXPECT_FALSE(Pending->EvaluateUniformExpressions_RenderThread());
 				auto Deleted = MakeRefCount<FMaterialRenderProxy>();
 				auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
-				Resource->SetRenderingThreadShaderMap(Resolved->GetRenderingThreadShaderMap(), Resolved->GetRenderingThreadProperties(), false, Resource->GetPSORevision());
+				Resource->SetRenderingThreadShaderMap(Resolved->GetRenderingThreadShaderMap(), Resolved->GetRenderingThreadProperties(), false);
 				Deleted->SetMaterial_RenderThread(Resource);
 				ASSERT_TRUE(Deleted->EvaluateUniformExpressions_RenderThread());
 			const auto* DeletedCache = &Deleted->GetUniformExpressionCache();
@@ -5528,7 +5528,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 		EXPECT_EQ(Root[0].GetValue(), Dynamic[0].GetValue()); EXPECT_EQ(Root[0].GetValue(), Duplicate[0].GetValue());
 		Duplicate[0].Cancel();
 		ASSERT_TRUE(Instance->SetScalarParameterValue("PSOScalar", 0.2f));
-		EXPECT_EQ(Dynamic[0].GetProgress().State, EMaterialPSOPrecacheState::Pending);
+		EXPECT_TRUE(Dynamic[0].IsCurrent());
+		EXPECT_GT(Dynamic[0].GetProgress().Pipelines, 0u);
 		auto PumpUntilFinished = [&](const auto& Requests) {
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 			while (std::ranges::any_of(Requests, [](const auto& Id) { return Id.GetProgress().State == EMaterialPSOPrecacheState::Pending; })
@@ -5560,7 +5561,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 		EXPECT_TRUE(Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
 		EXPECT_TRUE(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs().empty());
 		EXPECT_EQ(Root[0].GetProgress().State, EMaterialPSOPrecacheState::Ready);
-		// Invalidate an uncollected request even if the resource and its shader map stay the same.
+		// Invalidate collected coverage even if the resource and its shader map stay the same.
 		auto Pending = FMaterialPSOPrecacheParams::FromMaterial(*Material, FSceneInterface::GetDefaultFeatureLevel());
 		ASSERT_TRUE(Pending);
 		Pending->VertexFactoryData = Factories.front();
@@ -5665,7 +5666,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 
 		auto OldRequests = std::vector<FMaterialPSOPrecacheRequestID>(Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs().begin(),
 			Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs().end());
-		for (const auto& Request : OldRequests) EXPECT_EQ(Request.GetPriority(), EPSOPrecachePriority::Highest);
+		for (const auto& Request : OldRequests)
+			if (!Request.GetProgress().bRequiredReady) EXPECT_EQ(Request.GetPriority(), EPSOPrecachePriority::Highest);
 		auto Count = [&] {
 			size_t Result = 0;
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
@@ -5674,7 +5676,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 			});
 			FlushRenderingCommands(); return Result;
 		};
-		EXPECT_EQ(Count(), 0u); // No explicit precache or first draw has occurred.
+		EXPECT_EQ(Count(), OldRequests.front().GetProgress().bRequiredReady ? 1u : 0u);
 		auto Pump = [&](size_t Expected) {
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 			do {
@@ -5699,7 +5701,11 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		FinishTestAssetCompilation(*OtherParent);
 		ASSERT_TRUE(OtherParent->GetGameThreadShaderMap());
 		ASSERT_TRUE(Child->SetParentEditorOnly(OtherParent.Get()));
-		EXPECT_EQ(Count(), 0u);
+		// The other parent can immediately reuse the same native PSOs.
+		const auto Rebound = Component->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs();
+		ASSERT_EQ(Rebound.size(), 2u);
+		EXPECT_NE(Rebound.front().GetValue(), Rebound.back().GetValue());
+		EXPECT_EQ(Count(), Component->GetPSOPrecacheComponentData().IsReadyForProxyCreation() ? 1u : 0u);
 		EXPECT_TRUE(OldRequests.front().IsCurrent());
 		ASSERT_TRUE(Child->SetParentEditorOnly(Material.Get()));
 		Pump(1);
@@ -5995,7 +6001,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 	EnqueueRenderCommand("RepublishIdenticalHitProxyMaterial", [&](FRHICommandListImmediate&) {
 		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
 		const auto* Current = Material->GetMaterialNoFallback(Material->GetFeatureLevel());
-		Resource->SetRenderingThreadShaderMap(Current->GetRenderingThreadShaderMap(), Current->GetRenderingThreadProperties(), false, Resource->GetPSORevision());
+		Resource->SetRenderingThreadShaderMap(Current->GetRenderingThreadShaderMap(), Current->GetRenderingThreadProperties(), false);
 		Material->SetMaterial_RenderThread(std::move(Resource));
 	});
 	FlushRenderingCommands();
@@ -6774,24 +6780,18 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 			FlushRenderingCommands();
 		}
 	} DirectCleanup{DirectCollector, DirectInitializers, DirectCommandRequests, ExpectedCommandPipeline};
-	bool DirectReady = false, CommandReady = false, BindingContextsValidated = false;
-	std::string DirectError;
+	DirectCollector = RendererPrivate::FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, RendererPrivate::EMeshPipelinePass::Forward);
+	ASSERT_TRUE(DirectCollector);
+	const auto Collected = DirectCollector->CollectPSOInitializers(DirectParams, DirectInitializers);
+	ASSERT_TRUE(Collected) << Collected.error();
+	ASSERT_GT(DirectInitializers.size(), 1u);
+	bool CommandReady = false, BindingContextsValidated = false;
 	const auto DirectDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	do {
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 			FGeometryQualificationFrame Frame(Commands);
-			if (!DirectCollector) {
-				DirectCollector = RendererPrivate::FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, RendererPrivate::EMeshPipelinePass::Forward);
-			}
 			const auto Draws = Commands.WaitAndGetNumRecordedDrawCommands();
-			const auto Result = DirectCollector->PreparePSOResources(DirectParams, Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation);
-			ASSERT_TRUE(Result.has_value());
-			ASSERT_NE(Result->Status, EPSOCollectorPreparation::Canceled);
-			if (Result->Status == EPSOCollectorPreparation::Failed) { DirectError = Result->Error; return; }
-			DirectReady = Result->Status == EPSOCollectorPreparation::Ready;
-			if (DirectReady) {
-				if (DirectInitializers.size() == 1) DirectCollector->CollectPSOInitializers(InitialConfig, *DirectParams.Material, DirectParams.VertexFactoryData, {}, DirectInitializers);
-
+			{
 				using namespace RendererPrivate;
 				const auto Properties = LowResource.GetStaticProperties();
 				auto Identity = Properties;
@@ -7100,9 +7100,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 			}
 		});
 		FlushRenderingCommands();
-		if (!DirectReady || !CommandReady) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	} while ((!DirectReady || !CommandReady) && DirectError.empty() && std::chrono::steady_clock::now() < DirectDeadline);
-	ASSERT_TRUE(DirectReady) << DirectError;
+		if (!CommandReady) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	} while (!CommandReady && std::chrono::steady_clock::now() < DirectDeadline);
 	ASSERT_TRUE(CommandReady);
 	ASSERT_TRUE(BindingContextsValidated);
 	ASSERT_EQ(DirectInitializers.size(), 1u + (InitialConfig.bSupportsWireframe ? 8u : 4u));
@@ -7164,8 +7163,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 		FGeometryQualificationFrame Frame(Commands);
 		Renderer.BeginFrame_RenderThread(Commands);
 		ASSERT_EQ(UpdatedRequests.size(), 1u);
-		EXPECT_EQ(UpdatedRequests[0].GetProgress().State, EMaterialPSOPrecacheState::Pending);
-		EXPECT_FALSE(UpdatedRequests[0].GetProgress().bRequiredReady);
+		EXPECT_TRUE(UpdatedRequests[0].IsCurrent());
+		EXPECT_GT(UpdatedRequests[0].GetProgress().Pipelines, 0u);
 	});
 	auto Settings = InitialConfig.Settings;
 	Settings.bHybrid = false;
@@ -7180,6 +7179,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	ASSERT_TRUE(Material->PrecachePSOs(Renderer, LowScene->GetFeatureLevel(), Factories, {}, EPSOPrecachePriority::Medium, UpdatedRequests));
 	ASSERT_EQ(UpdatedRequests.size(), 1u);
 	EXPECT_NE(UpdatedRequests[0].GetValue(), Repeated[0].GetValue());
+	// Collection and cache submission finish even while the old RT config is installed.
+	EXPECT_EQ(UpdatedRequests[0].GetProgress().Pipelines, DirectEntries.size() + 2u);
 	ConfigUpdateBlocker.Release();
 	FlushRenderingCommands();
 	EXPECT_TRUE(UpdatedRequests[0].IsCurrent());

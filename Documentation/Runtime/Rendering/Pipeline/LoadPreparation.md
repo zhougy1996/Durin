@@ -4,7 +4,7 @@ Summary: Define ownership, readiness and invalidation for material programs, dra
 
 Modules: Engine, RenderCore, Renderer, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-16
 
 ## Object and program readiness
 
@@ -81,7 +81,8 @@ the same snapshot.
 `SetPreparationSettings` publishes on GameThread and applies through ordered
 render commands. Equal settings preserve the version. Changed settings make old
 observers non-current and retire obsolete collection requests and view
-history. Newly admitted requests wait for their matching render-thread snapshot.
+history. Newly admitted requests collect immediately with the game-thread
+configuration, even while an earlier render command uses the previous one.
 Configuration identity governs coverage; equal native PSOs can still share the
 device cache across policy changes. HitProxy cache identity includes the version.
 
@@ -96,8 +97,8 @@ The game thread admits work through `FMaterialPSORequestManager` using the
 resolved material resource, feature level, Vertex Factory data, participation,
 shader generation and Renderer configuration. Each admission gets one
 independently cancelable observer. Copies alias it. The material tracks shared
-work weakly, once per request. A pending request retains the material until
-the resource thread releases it. Terminal observers retain progress.
+work weakly, once per request. Outstanding native work retains the material
+until the render thread releases it. Terminal observers retain progress.
 
 Clearing or replacing the accepted program, detaching its resource or changing
 effective depth or sky policy unlinks that resource's requests before notifying
@@ -105,31 +106,43 @@ observers. Numeric edits and unchanged publication preserve them. Rebinding
 an instance refreshes affected component bindings, including withheld proxies.
 The previous parent's requests remain available to other users.
 
-Collection waits for the matching render-thread installation. It uses draw
-pass shader selection and preserves requested raster state during shadow
-substitution. No Scene, live vertex buffer or draw submission is required.
-Shader/device invalidation and Renderer shutdown retire matching work. Failed
+For each new request the manager registers shared work before calling collectors
+on the game thread. The accepted game-thread map and effective properties
+suffice even when no proxy exists or an older map is installed for drawing.
+Collection needs no Scene, live vertex buffer or draw submission.
+[Mesh pass selection](../Materials/MaterialShaderStages.md#atomic-admission)
+is shared with drawing.
+
+Each registered collector appends owned `FPSOPrecacheData` descriptions in
+one call. An inapplicable pass appends nothing. A collection error discards
+the entire batch. Registration uses shading path and stable collector index
+at module startup. Removal requires quiescent users. Local/Spline fixed
+vertex-fetch layouts share the drawing layout provider. Each graphics
+description retains its RHI shaders and vertex declaration through submission.
+Custom vertex layouts must supply the same elements as the draw. A cooked
+map that excludes editor passes contributes no HitProxy descriptions even
+when picking is enabled in the renderer configuration.
+
+Collectors run outside the manager lock with locally owned inputs. Cache
+admission rechecks material, shader and configuration validity and serializes
+with renderer invalidation. An invalidated batch cannot restore retired work.
+Device invalidation retires renderer requests without replacing accepted
+material maps or advancing the shader generation. Shader reload advances
+the shader generation without a device reset. Renderer shutdown closes
+admission and retires all remaining requests. Failed
 diagnostics remain available, but `IsCurrent` independently prevents reuse.
 
-Collectors append owned `FPSOPrecacheData` descriptions with required/optional
-classification and provenance. `PreparePSOResources` is a nonblocking readiness
-hook; `CollectPSOInitializers` only appends prepared descriptions. Registration
-is keyed by shading path and stable collector index, completed at module startup;
-removal requires quiescent users. Local/Spline fixed vertex-fetch layouts share
-the actual drawing layout provider and require no native vertex declaration.
-
-Required work is prepared and submitted before optional work. Required coverage
-must be declared before proxy readiness is known; an explicitly empty set is
+Required descriptions enter the shared pipeline cache before optional ones.
+Native compilation remains asynchronous. Empty required coverage is immediately
 ready. Optional compilation or failure cannot revoke completed required coverage.
-At most eight requests collect required coverage concurrently; completed required
-collection releases its slot immediately. This is a concurrency limit, not a
-per-frame budget. Accepted requests are observed rather than recreated. Invalid descriptions and
-terminal admission/compilation errors do not retry each frame.
+The render-thread pump observes outstanding required pipelines, forwards
+priority boosts and releases abandoned work. It never collects or retries.
 
 Material/component observer counts and pipeline cache identities have no
 artificial admission quotas. The device queue retains ordinary backpressure
 and serialized native compilation. Terminal work releases
-material, initializer and native references on the resource-owning thread.
+material and pipeline references at admission or when the render thread
+finishes observing the request.
 Only a weak material reference remains for identity checks. A successful precache
 records preparation, not permanent native residency. Drawing still uses the
 shared cache and recorded execution dependencies after native cache eviction.
@@ -146,7 +159,7 @@ and a null factory. Covered identities still use their collection metadata.
 Uncovered draws without a collector are counted as untracked.
 
 When validation is active, collection registers all descriptions before
-submission. Canceling an unsubmitted observer withdraws its coverage. Shared
+submission. Unsubmitted descriptions withdraw their coverage. Shared
 outcome observations outlive their observer without retaining native resources.
 `Check` is read-only. `RecordUse` counts submitted draws once per full identity.
 Invalidation clears capture identities. Validation never controls readiness or
@@ -188,8 +201,7 @@ all registered components. Engine/world ticks pump unsubmitted work and owner
 notifications, including paused/editor worlds. Stale owners request current work.
 
 `CheckPSOPrecachingAndBoostPriority` promotes shared work monotonically. Visible
-components use Highest, hidden components High; optional warming keeps its
-collector priority. The native queue selects the most urgent queued task with
+components use Highest, hidden components High; optional warming uses Low priority. The native queue selects the most urgent queued task with
 FIFO ties and never preempts an executing driver call.
 
 ## Related contracts

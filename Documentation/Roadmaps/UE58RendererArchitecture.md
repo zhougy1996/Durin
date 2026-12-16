@@ -15,11 +15,13 @@ content, per-element binding and whole-material fallback. Stage 6 removed
 the fixed owner and Cook requests. Stage 7 moved identity to the selected
 map and linked the uniform cache to that publication. [Material Resource Architecture Alignment](../Plans/Archive/2026-12/MaterialResourceArchitectureAlignment.md)
 completed P0b. Draws and PSO collection use material resources, and proxies
-own uniform caches. P0c aligns PSO lifetime and collection before Shader Stage 8.
-P1 remains paused before Stage 3 until Shader Stage 8 passes.
+own uniform caches. P0c completed resource-owned PSO collection and
+source-free first-draw qualification. Shader Stage 8 passed with stable
+variant counts and smaller Cook outputs. P1 Stage 3 is ready.
 
 The reference checkout at `E:/Programs/Epic Games/UE_5.8` reports 5.8.0,
 CL 53629095. Record the version again when comparing another installation.
+P0c and Shader Stage 8 qualification used `D:/Programs/UE_5.8`, version 5.8.2 CL 56702186.
 Earlier plans retain their original reference versions and evidence.
 
 ## Outcome
@@ -56,20 +58,20 @@ and migrate callers together when existing APIs force earlier waits.
 
 ## Milestones
 
-- [ ] P0: [Shader Architecture Alignment](../Plans/UE58ShaderArchitectureAlignment.md).
-  Stage 8 verifies the final permutation inventory, memory, compilation
-  and Cook footprint. Qualify fallback, reload, device reset,
-  retained drawing and source-free Game replay.
+- [x] P0: [Shader Architecture Alignment](../Plans/UE58ShaderArchitectureAlignment.md).
+  [Stage 8](../Plans/UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
+  records final counts, memory accounting, compilation and Cook sizes.
+  Fallback, reload, device reset, retained drawing and source-free Game passed.
 - [x] P0b: [Material Resource Architecture Alignment](../Plans/Archive/2026-12/MaterialResourceArchitectureAlignment.md).
   Removed aggregate render data and verified delayed work across map
   replacement and teardown.
-- [ ] P0c: [PSO Precache Architecture Alignment](../Plans/PSOPrecacheArchitectureAlignment.md).
-  After P0b, qualify resource-owned requests and game-thread collection
-  without PSO revisions before Shader Stage 8.
+- [x] P0c: [PSO Precache Architecture Alignment](../Plans/PSOPrecacheArchitectureAlignment.md).
+  Qualified resource-owned requests and game-thread collection without
+  PSO revisions, including cooked Game first use.
 - [ ] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
   [Resource ownership](../Plans/Archive/2026-12/MeshDrawCommandResourceOwnership.md) and
   [shader publication](../Plans/Archive/2026-12/ShaderMapResourcePublication.md) are complete.
-  Resume Stage 3 after P0. Publish stable mesh relevance and pass indices alongside commands.
+  Resume Stage 3. Publish stable mesh relevance and pass indices alongside commands.
   Exit when an RDG setup task
   can build eligible commands with private worker outputs, publish once before
   the first reader and reject stale work without a duplicate producer.

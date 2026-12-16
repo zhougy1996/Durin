@@ -42,18 +42,29 @@ namespace Durin::Tests
 		FGeometryBufferView Vertices;
 		FGeometryBufferView Indices;
 		FGeometryBufferView Instances;
+		struct FVertex
+		{
+			FVector3f Position;
+			FVector4f Normal{0, 0, 1, 0};
+			FVector4f Tangent{1, 0, 0, 1};
+			FVector2f UV[4]{};
+			FVector4f Color{1};
+		};
+		static auto GetVertexElements() -> FVertexDeclarationElementList
+		{
+			FVertexDeclarationElementList Elements{};
+			Elements[0] = FVertexElement(0, offsetof(FVertex, Position), EVertexElementType::Float3, 0, sizeof(FVertex));
+			Elements[1] = FVertexElement(0, offsetof(FVertex, Normal), EVertexElementType::Float4, 1, sizeof(FVertex));
+			Elements[2] = FVertexElement(0, offsetof(FVertex, Tangent), EVertexElementType::Float4, 2, sizeof(FVertex));
+			for (uint8 I = 0; I < 4; ++I) Elements[3 + I] = FVertexElement(0, offsetof(FVertex, UV) + I * sizeof(FVector2f), EVertexElementType::Float2, 3 + I, sizeof(FVertex));
+			Elements[7] = FVertexElement(0, offsetof(FVertex, Color), EVertexElementType::Float4, 7, sizeof(FVertex));
+			return Elements;
+		}
+
 		static auto Create(FRHICommandListImmediate& CommandList, uint64 Generation, bool bCustom,
 			ETestTriangleLayout Layout = ETestTriangleLayout::SideBySide,
 			FVector4f DisplacementScale = {0.0f, 0.0f, 0.0f, 1.0f}) -> FProceduralGeometry
 		{
-			struct FVertex
-			{
-				FVector3f Position;
-				FVector4f Normal{0, 0, 1, 0};
-				FVector4f Tangent{1, 0, 0, 1};
-				FVector2f UV[4]{};
-				FVector4f Color{1};
-			};
 			std::array<FVertex, 6> Data{{
 				{{-0.8f, -0.7f, 0.5f}}, {{-0.1f, -0.7f, 0.5f}}, {{-0.45f, 0.7f, 0.5f}},
 				{{0.1f, -0.7f, 0.5f}}, {{0.8f, -0.7f, 0.5f}}, {{0.45f, 0.7f, 0.5f}}
@@ -87,11 +98,7 @@ namespace Durin::Tests
 			Binding.bCustom = bCustom;
 			Binding.NumVertices = Data.size();
 			auto& Elements = Binding.DeclarationElements;
-			Elements[0] = FVertexElement(0, offsetof(FVertex, Position), EVertexElementType::Float3, 0, sizeof(FVertex));
-			Elements[1] = FVertexElement(0, offsetof(FVertex, Normal), EVertexElementType::Float4, 1, sizeof(FVertex));
-			Elements[2] = FVertexElement(0, offsetof(FVertex, Tangent), EVertexElementType::Float4, 2, sizeof(FVertex));
-			for (uint8 I = 0; I < 4; ++I) Elements[3 + I] = FVertexElement(0, offsetof(FVertex, UV) + I * sizeof(FVector2f), EVertexElementType::Float2, 3 + I, sizeof(FVertex));
-			Elements[7] = FVertexElement(0, offsetof(FVertex, Color), EVertexElementType::Float4, 7, sizeof(FVertex));
+			Elements = GetVertexElements();
 			Binding.Streams = {{0, Result.Vertices.Buffer, 0, sizeof(FVertex)}};
 			if (bCustom)
 			{

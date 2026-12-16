@@ -98,7 +98,7 @@ namespace Durin
 		CheckGameThread();
 		Params.PreparationConfig = GetSceneRenderPreparationConfig(Params.FeatureLevel);
 		if (!Params.PreparationConfig.Version) return FMaterialPSOPrecacheRequestID::Rejected("Renderer has no preparation configuration for this feature level.");
-		return State->MaterialPSORequests.PrecachePSOs(std::move(Params));
+		return State->MaterialPSORequests.PrecachePSOs(std::move(Params), RendererPrivate::CollectPSOPrecacheData);
 	}
 
 	auto FRendererModule::BeginFrame_RenderThread(FRHICommandListImmediate& Commands) -> void
@@ -108,12 +108,7 @@ namespace Durin
 		auto& Resources = State->Resources;
 		(void)GetGlobalShaderMap().ProcessCompilationResults_RenderThread();
 		Resources.Retirement.Collect();
-		State->MaterialPSORequests.Pump([&Resources](const auto& Params, auto& Collection, auto& Initializers) {
-			// A game-thread request can precede its ordered configuration update.
-			if (Params.PreparationConfig.Version != Resources.PreparationConfigRenderThread.Version)
-				return FPSOCollectorResult{EPSOCollectorPreparation::Pending};
-			return RendererPrivate::CollectPSOPrecacheData(Params, Collection, Resources.Coordinator.GetGeneration_RenderThread(), Initializers);
-		});
+		State->MaterialPSORequests.Pump();
 		// A sky update may requeue itself while dependencies are pending.
 		for (auto* Scene : std::exchange(Resources.PendingSkyScenes, {}))
 		{

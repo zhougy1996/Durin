@@ -143,9 +143,7 @@ namespace Durin
 		ENGINE_API auto GetRenderingThreadShaderMap() const -> const std::shared_ptr<const FMaterialShaderMap>&;
 		ENGINE_API auto IsRenderingThreadShaderMapComplete() const -> bool;
 		ENGINE_API auto SetRenderingThreadShaderMap(std::shared_ptr<const FMaterialShaderMap> Map,
-			const FMaterialStaticProperties& Properties, bool Compiling, uint64 Revision) -> void;
-		auto GetPSORevision() const -> uint64 { return PSORevision.load(); }
-		auto IsPSORevisionInstalled() const -> bool { return RenderingThreadPSORevision == GetPSORevision(); }
+			const FMaterialStaticProperties& Properties, bool Compiling) -> void;
 		// Parallel draw tasks read the installed state until the render thread joins them.
 		auto GetRenderingThreadProperties() const -> const FMaterialStaticProperties& { return RenderingThreadProperties; }
 		auto IsCompiling_RenderThread() const -> bool { return bRenderingThreadCompiling; }
@@ -194,9 +192,6 @@ namespace Durin
 		friend class FMaterialPSORequestManager;
 		mutable std::vector<std::weak_ptr<FMaterialPSOPrecacheWork>> PrecachedPSORequests;
 		ENGINE_API auto ReleasePSOPrecacheData() -> void;
-		// Only the render-thread collector needs to wait for installation.
-		std::atomic<uint64> PSORevision = 1;
-		std::atomic<uint64> RenderingThreadPSORevision = 0;
 		FMaterialStaticProperties RenderingThreadProperties;
 		bool bRenderingThreadCompiling = false;
 		bool bRenderingThreadShaderMapIsComplete = false;

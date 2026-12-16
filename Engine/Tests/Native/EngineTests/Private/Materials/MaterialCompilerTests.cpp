@@ -543,12 +543,17 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	ASSERT_TRUE(Cold);
 	const auto AfterCold = GetShaderBuildStats();
 	std::set<FXxHash128> UniqueCode;
-	for (const auto& Stage : Cold->CompiledShaders) UniqueCode.insert(Stage.CodeHash);
-	EXPECT_EQ(UniqueCode.size(), 6u);
+	ASSERT_EQ(Cold->CompiledShaders.size(), 6u);
 	const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
 	size_t InstanceCount = 0;
-	for (const auto& [Variant, Factories] : Layout->MeshPartitions) InstanceCount += Factories.size();
-	EXPECT_EQ(InstanceCount, 10u);
+	uint64 CodeBytes = 0, CodeCapacity = 0;
+	for (const auto& Stage : Cold->CompiledShaders)
+	{
+		UniqueCode.insert(Stage.CodeHash);
+		CodeBytes += Stage.Code.size();
+		CodeCapacity += Stage.Code.GetRetainedCapacityBytes();
+	}
+	EXPECT_EQ(UniqueCode.size(), 6u);
 	EXPECT_EQ(AfterCold.Compilations - Before.Compilations, 6u);
 	const auto Warm = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Warm);
@@ -623,6 +628,35 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	FMaterialShaderTypes Query;
 	Query.AddShaderType(*Fragment);
 	FMaterialShaders Stages;
+	ASSERT_TRUE(Cold->TryGetShaders(Query, Local->VertexFactory(), Stages));
+	const auto* DefaultMap = Stages.GetShader(EShaderFrequency::Fragment)->GetShaderMap();
+	ASSERT_TRUE(DefaultMap && DefaultMap->GetCode());
+	ASSERT_EQ(DefaultMap->GetCode()->GetNumShaders(), Cold->CompiledShaders.size());
+	EXPECT_EQ(DefaultMap->GetContent(nullptr)->GetNumShaders(), 0u);
+	for (const auto* Factory : {Local->VertexFactory(), Spline->VertexFactory()})
+	{
+		const auto* Content = DefaultMap->GetContent(Factory);
+		ASSERT_TRUE(Content);
+		EXPECT_EQ(Content->GetNumShaders(), 5u);
+		InstanceCount += Content->GetNumShaders();
+	}
+	EXPECT_EQ(InstanceCount, 10u);
+	for (uint32 Index = 0; Index < Cold->CompiledShaders.size(); ++Index)
+	{
+		const auto& Variant = Cold->CompiledShaders[Index].Variant;
+		const auto Type = std::ranges::find(Types, Variant.ShaderType, &FShaderType::GetName);
+		ASSERT_NE(Type, Types.end());
+		const auto& Factories = Layout->MeshPartitions.at(Variant);
+		ASSERT_EQ(Factories.size(), Cold->CompiledShaders[Index].Frequency == EShaderFrequency::Vertex ? 1u : 2u);
+		for (const auto* Factory : Factories)
+		{
+			const auto* Content = DefaultMap->GetContent(Factory);
+			ASSERT_TRUE(Content);
+			const auto* Shader = Content->GetShader(*Type, Variant.PermutationId);
+			ASSERT_TRUE(Shader);
+			EXPECT_EQ(Shader->GetResourceIndex(), Index);
+		}
+	}
 	EXPECT_FALSE(Selected->TryGetShaders(Query, Spline->VertexFactory(), Stages));
 	EXPECT_FALSE(Stages);
 	ASSERT_TRUE(Selected->TryGetShaders(Query, Local->VertexFactory(), Stages));
@@ -652,10 +686,13 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	RecordProperty("pair_code_capacity_upper_bound_bytes", TotalBytes - SharedVertexBytes);
 	RecordProperty("authority", "structural_debug_observation");
 	std::cout << "[StageProducts] cold_compiles=" << AfterCold.Compilations - Before.Compilations
+		<< " logical_instances=" << InstanceCount << " variants=" << Cold->CompiledShaders.size()
+		<< " unique_code=" << UniqueCode.size() << " code_bytes=" << CodeBytes
+		<< " code_capacity_bytes=" << CodeCapacity << " map_cache_charge_bytes=" << Cold->GetRetainedBytes()
 		<< " warm_compiles=0 pixel_edit_compiles=" << AfterPixel.Compilations - AfterCold.Compilations
 		<< " shared_vertex_products=2 pair_retained_capacity_bytes=" << TotalBytes
 		<< " shared_vertex_bytes=" << SharedVertexBytes << " pair_capacity_after_vertex_sharing_bytes=" << TotalBytes - SharedVertexBytes
-		<< " game_stages=5 local_forward_stages=2\n";
+		<< " game_stages=" << Game->CompiledShaders.size() << " local_forward_stages=" << Selected->CompiledShaders.size() << "\n";
 }
 
 TEST(FMaterialProgramCompilerTests, DiagnosticSummaryPreservesOrderAndBoundsPresentation)

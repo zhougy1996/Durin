@@ -4,16 +4,17 @@ Summary: Unify shader construction and material map ownership, remove fixed stag
 
 Last reviewed: 2026-12-16
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-16
 
 ## Current Status
 
-Stages 0 through 7 are complete. All material stages come from one
-publication. Stage 8 follows [PSO alignment](PSOPrecacheArchitectureAlignment.md)
-and qualifies the final inventory and release gates.
-This plan owns P0 of the [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md).
-P1 requires Stage 8 and [material resource alignment](Archive/2026-12/MaterialResourceArchitectureAlignment.md).
+All stages passed. P0 of the [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md)
+is complete. A single publication supplies the selected stages. With
+[material resources](Archive/2026-12/MaterialResourceArchitectureAlignment.md)
+and [PSO alignment](PSOPrecacheArchitectureAlignment.md) qualified,
+[P1 Stage 3](SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-at-first-use)
+can proceed. See [Stage 8](#stage-8-qualify-shader-ownership) for footprint limits.
 Preserve the earlier publication evidence in [ShaderMap Resource Publication](Archive/2026-12/ShaderMapResourcePublication.md).
 
 ## Goal
@@ -313,7 +314,7 @@ Cook, reload, late completion, shutdown, first-use lookup, Vulkan PSO
 collection, retained recording, post processing and viewport picking.
 The fresh Stage 6 corpus passed all eight MaterialCookGameDrawTests
 in Game without ShaderBuild, including missing and corrupt code. The
-Enabled library measured 980,027 bytes. Stage 8 owns the controlled
+Enabled library measured 980,027 bytes. See Stage 8 for the controlled
 comparison. This selection excludes the full workspace suite and Metal.
 
 ### Stage 7: Consolidate material ShaderMap identity
@@ -392,16 +393,80 @@ wrapper. The full workspace test suite and Metal were outside this run.
 
 In the Enabled replay sample, Base.dasset changed from 66,543 to 65,283
 bytes and Instance.dasset from 66,414 to 65,154 bytes against Stage 6.
-The shader library stayed at 980,027 bytes. Stage 8 owns the broader
-comparison against Stage 3.
+The shader library stayed at 980,027 bytes. Stage 8 compares the incremental
+result against Stage 3.
 
 ### Stage 8: Qualify shader ownership
 
-- [ ] After Stage 7 and P0c audit all workspace projects for surviving fixed material
+- [x] After Stage 7 and P0c audit all workspace projects for surviving fixed material
   paths and post-construction mutation. Compare final permutation inventory,
   memory, compilation and Cook footprint to the Stage 3 control. Explain growth.
-- [ ] Repeat applicable Stage 0 selections on final inputs. Include cooked Game,
+- [x] Repeat applicable Stage 0 selections on final inputs. Include cooked Game,
   Editor reload, fallback, PSO, device reset and retained draw coverage.
   Update runtime contracts and [P1](SceneStaticMeshCommandPublication.md).
   Close the shader gate only when no pass or build product depends on the fixed owner
   or the retired composite identity.
+
+#### Final ownership and footprint
+
+Win64 Debug Vulkan, 2026-12-16, runtime revision `089b4ea15`. Local UE
+5.8.2 CL 56702186 under `D:/Programs/UE_5.8/Engine/Source/Runtime` selects
+one thread-appropriate map and VF domain in
+`Engine/Private/Materials/MaterialShared.cpp` 3956-3985. Its
+`MaterialShader.cpp` 3562-3578 and 3799-3802 include mesh content in
+the inventory. `RenderCore/Private/ShaderMap.cpp` 662-666 accesses the
+device shader by resource index. Durin checks the same boundaries at
+[admission and selection](../Runtime/Rendering/Materials/MaterialShaderStages.md#atomic-admission).
+
+Repeating the Stage 0 line-start macro scan in Engine source and tests,
+Sandbox and RoadWeaver found 16 ordinary, 64 global, 2 material and 13
+mesh material sites. Mesh fragments now participate in VF lookup. These
+counts include fixtures. The source audit found no fixed owner, split
+query, composite map key or late binding setter. `InitializeContent`
+supplies the owner, resource index and parameters at construction.
+`FinalizeContent` builds all keys before publication. The runtime Cook
+inventory rejects both material categories.
+
+| Same fixture and observation point | Stage 3 record | Stage 8 |
+| --- | ---: | ---: |
+| Default Editor logical instances | 10 | 10 |
+| Compiled variants / distinct hashes | 6 / 6 | 6 / 6 |
+| Cold stage compilations | 6 | 6 |
+| Library after incremental hits, bytes | 1,205,051 | 1,121,179 |
+| Nonempty program bulk sizes, bytes | 63,706 / 63,898 / 63,994 | 62,446 / 62,638 / 62,734 |
+
+`MaterialCompilerTests` logs `[StageProducts]` from an empty stage cache.
+Each published partition holds one vertex and four fragments. The root
+is empty. Both partitions point to the same four fragment slots. The
+Game selection has five variants and Local forward has two. Warm replay
+compiled zero stages and a pixel edit compiled two.
+
+The six products hold 165,132 bytes with the same retained capacity.
+The map cache charge of 196,680 bytes includes that capacity. Across
+the original and edited maps, the summed capacity of 330,344 bytes
+includes 25,740 bytes of shared vertex storage twice. Removing that
+overlap gives an upper bound of 304,604 bytes for the pair's code.
+Stage 3 recorded membership only. The unchanged slot and instance counts
+bound the structural comparison. Historical heap growth is unknown.
+These measurements exclude device memory and process peak usage.
+
+`MaterialCookTests` logs `[MaterialCook]` in the static switch and texture
+override case. The SingleSided library shrank by 83,872 bytes (6.96%).
+It contains 592,516 bytes of material code across 11 hashes. Stage 6
+removed fixed requests from the inventory. The historical aggregate
+cannot isolate their exact contribution. Across the original 22 probes,
+each distinct nonempty size fell by 1,260 bytes, consistent with Stage 7
+removing repeated entry identity. The later default surface adds a
+separate 54,202-byte observation. The Enabled library remains 980,027
+bytes as in Stages 6 and 7.
+
+All 453 Editor cases passed in MaterialCompilerTests (134),
+MaterialCookTests (6), RenderShaderContractTests (89),
+RenderShaderCookIntegrationTests (1), MaterialShaderReloadTests (1),
+RendererSceneContractTests (186) and StaticMeshRenderPreparationVulkanTests
+(36). These include whole-map fallback, PSO selection, reload, device
+reset and retained draws. Set `DURIN_MATERIAL_GAME_CORPUS_DIR` to the
+same fresh directory for MaterialCookTests and Win64 Debug DurinGame
+MaterialCookGameDrawTests in qualification mode. All eight source-free
+Game cases passed, including missing and corrupt stages. This run covers
+the selected targets only. It makes no Metal or timing claim.
