@@ -266,7 +266,7 @@ concurrently when the scheduler is running. Once the graph has joined recording
 tasks, `FinishSubmission` aggregates the per-cascade observations on the render
 thread. Telemetry requires no graph pass.
 `DURIN_SHADOW_RECORDING=immediate|serial|parallel` selects comparison paths.
-The serial path uses owned command lists outside parallel recording waves.
+The serial path records owned command lists inline.
 An active GPU timing query brackets all cascades on the immediate path.
 
 Factory/layout identity determines supported shaders and pipeline compatibility.

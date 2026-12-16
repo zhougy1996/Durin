@@ -23,7 +23,7 @@ per surviving resource. RHI owns tracked access and optional logical
 validation. Upload and readback interfaces no longer carry source access.
 Vulkan keeps physical ownership and lifetime checks.
 [P17 Stage 5](../Plans/RHIParallelTranslation.md#stage-5-integrate-parallel-translation-and-qualify-the-common-path)
-admits exact internal barriers with either buffer copies or a single
+introduced exact internal barriers with buffer copies or a single
 raster pass on the graphics queue. Primary and child bindings check
 physical ownership at ordered handoff. [5D](../Plans/RHIParallelTranslation.md#progress-and-retirement-results)
 covers late recording, cold PSOs, failed handoff and GPU retirement.
@@ -31,6 +31,10 @@ covers late recording, cold PSOs, failed handoff and GPU retirement.
 show overlapping primary replay and a remaining whole-call penalty.
 Metal and the independently reproduced Vulkan shutdown race still need
 qualification.
+[P18](../Plans/RDGParallelPassSets.md#release-comparison) now keeps ordinary
+raster transitions with each consumer and groups short fullscreen draws.
+The two-graph sample used five primary lists and three translation chains.
+The paired runs under different CPU loads showed no consistent timing gain.
 
 ## Outcome
 
@@ -94,13 +98,12 @@ distinguish worker participation from overlap and whole-call gain.
   through the common executor. Exit when reversed completion preserves
   ordered validation, submission and cancellation, and publication and
   other CPU mutations still synchronize.
-- [ ] P18: [RDG parallel pass sets](../Plans/RDGParallelPassSets.md).
-  Start raster placement after P17 Win64 measurements while P17 device
-  qualification remains open. Exit with safe grouping
-  across compatible passes, verified alias, split and queue boundaries,
-  and a repeat of the P15 workload using P15.5 to report recording and
-  translation overlap.
-  Stage 1 removes speculative prologue movement and shared scratch.
+- [x] P18: [RDG parallel pass sets](../Plans/RDGParallelPassSets.md).
+  Win64 verified consumer-local raster barriers and workload grouping
+  across compatible passes, including alias, split and queue boundaries.
+  The [paired workload](../Plans/RDGParallelPassSets.md#release-comparison)
+  kept the median translation chain count while reducing list count.
+  P17 device qualification remains open.
 
 ### Conditional follow-up
 
@@ -109,8 +112,7 @@ distinguish worker participation from overlap and whole-call gain.
   translation completion and submission close. Prove prefix progress,
   parent/child order, present and frame boundaries on each enabled backend
   or document why the wait remains necessary.
-- [ ] P20: Compute translation coverage. After P17, advance ahead of P18
-  or P19 if P15 identifies material serial compute. Verify independent
+- [ ] P20: Compute translation coverage. After P17, advance ahead of P19 if P15 identifies material serial compute. Verify independent
   graphics-queue compute first, then mixed queues with explicit waits.
   Defer with coverage evidence if no supported workload benefits.
 - [ ] P21: Renderer preparation. Use P15 join data and repeat after the

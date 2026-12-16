@@ -260,7 +260,9 @@ The reader joins this pair into `conflicts.csv`. For each primary consumer,
 the previous submission close and finds the barrier list by graph and
 scheduled pass. When the pass records its own barrier, `source_list` equals
 `consumer_list` and the chain prerequisite may belong to earlier work.
-Sharing a list does not imply a CPU dependency.
+For shared primaries, the reader compares each pass with its own prologue.
+In `chains.csv` each pass has a row, so count distinct list IDs per call
+when totaling lists or commands. Sharing a list does not imply a CPU dependency.
 `last` marks the final RDG texture batch on the identified list.
 `overlaps` requires matching resource ID and intersecting aspects, mips
 and array layers. Inspect earlier batches on that list too. A hit checks
@@ -292,7 +294,7 @@ Keep zones that answer where a frame spends time or why work cannot proceed.
 Review how often a site runs across all views, shadow cascades and workers.
 Even a short zone emits a begin and end event while connected.
 
-- Trace frame stages, view preparation, RDG passes, recording waves, RHI
+- Trace frame stages, view preparation, RDG passes, parallel pass sets, RHI
   batches, queue submissions and presentation. Keep waits and fences visible
   so a gap in one thread can be matched to work on another.
 - Use a single enclosing zone for a loop over primitives, mesh batches, draws,

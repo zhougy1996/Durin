@@ -1514,27 +1514,38 @@ namespace Durin
 			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override { AtBegin.push_back(Transitions); }
 			auto RHIEndRenderPass() -> void override {}
 		};
-		for (bool bDependency : {false, true})
+		struct FCase
+		{
+			uint8 FirstCost, SecondCost;
+			bool bDependency, bDispatch, bShared;
+		};
+		for (const auto Case : {FCase{1, 1, false, false, true}, FCase{2, 2, true, false, true},
+			FCase{2, 3, false, false, false}, FCase{0, 1, false, false, false},
+			FCase{1, 0, false, false, false}, FCase{1, 1, true, true, false}})
 		{
 			FContext Backend;
 			FRHICommandListExecutor Executor(Backend);
 			FRDGBuilder Builder;
-			auto Add = [&](const char* Name) {
+			std::array<uintptr_t, 2> Lists{};
+			auto Add = [&](const char* Name, uint32 Index, uint8 Cost) {
 				auto Physical = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(Name, 16, 16,
 					EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
 				auto Target = Builder.RegisterExternalTexture(Physical, Name, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
 				auto Parameters = Builder.AllocParameters<FRenderTargetBindingSlots>();
 				Parameters->Output[0] = FRDGColorAttachmentBinding{Target, WholeColor(),
 					ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
-				return Builder.AddRasterPass(Name, Parameters, [](FRHICommandList& Commands) {
+				return Builder.AddRasterPass(Name, Parameters, [&Lists, Index](FRHICommandList& Commands) {
+					Lists[Index] = reinterpret_cast<uintptr_t>(&Commands);
 					EXPECT_TRUE(Commands.IsInsideRenderPass());
-				});
+				}, {.Workload = Cost});
 			};
-			const auto First = Add("First");
-			const auto Second = Add("Second");
-			if (bDependency) Builder.AddPassDependency(First, Second);
+			const auto First = Add("First", 0, Case.FirstCost);
+			const auto Second = Add("Second", 1, Case.SecondCost);
+			if (Case.bDispatch) Builder.AddDispatchHint(First);
+			if (Case.bDependency) Builder.AddPassDependency(First, Second);
 			Builder.Execute(Executor.GetImmediateCommandList());
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			EXPECT_EQ(Lists[0] == Lists[1], Case.bShared);
 			EXPECT_EQ(Backend.AtBegin, (std::vector<uint32>{1u, 2u}));
 		}
 	}
@@ -4031,7 +4042,7 @@ namespace Durin
 		});
 	}
 
-	TEST_F(FRDGTests, ParallelRecordingRetainsPayloadsAcrossWavesAndGraphDestruction)
+	TEST_F(FRDGTests, ParallelRecordingRetainsPayloadsAcrossPassSetsAndGraphDestruction)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -4106,7 +4117,7 @@ namespace Durin
 							auto Payload = std::make_shared<int>(static_cast<int>(Index));
 							Owners[Index] = Payload;
 							Recorded.EnqueueLambda([Payload, &Replay] { Replay.push_back(*Payload); }, sizeof(int));
-							if (Index == FailureIndex) throw std::runtime_error("Injected wave failure");
+							if (Index == FailureIndex) throw std::runtime_error("Injected pass set failure");
 						});
 					Builder.MarkPassRoot(Pass);
 				}

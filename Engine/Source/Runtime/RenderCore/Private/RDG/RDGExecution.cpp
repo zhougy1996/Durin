@@ -288,7 +288,7 @@ namespace Durin
 				Backings[Index].TextureViews = Cache ? Cache : std::make_shared<FRHITextureViewCache>();
 			}
 		}
-		// A recording wave can span submissions. Freeze barrier ownership before launching
+		// Adjacent recording tasks can span submissions. Freeze barrier ownership before launching
 		// workers, but create native handoffs only when their producer resources are live.
 		const auto& Plan = Compiled->ExecutionPlan;
 		Context.Lowered.resize(Compiled->Passes.size() + 1);
@@ -514,27 +514,23 @@ namespace Durin
 			if (Pass.bRaster) PassCommands.EndRenderPass();
 			DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, PassIndex));
 		};
-		struct FRecordingWave
+		struct FParallelPassSet
 		{
-			std::array<FRHICommandList::FOwner, FCompiledState::MaxParallelRecordingPasses> Owners;
-			std::array<Tasks::FTask, FCompiledState::MaxParallelRecordingPasses> Recordings;
-			uint32 First = 0;
-			uint32 End = 0;
-			void Wait() const
-			{
-				for (const auto& Task : Recordings) if (Task.IsValid()) require(Task.Wait());
-			}
-			~FRecordingWave() { Wait(); }
-		} Wave;
-		auto RetireWave = [&] {
-			if (Wave.First == Wave.End) return;
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForRecordingWave");
-				Wave.Wait();
-			}
-			for (uint32 Index = Wave.First; Index < Wave.End; ++Index) ReleasePass(Index);
-			Wave.Recordings = {};
-			Wave.First = Wave.End;
+			uint32 First, End;
+			FRHICommandList::FOwner Owner;
+			Tasks::FTask Recording;
+			void Wait() const { if (Recording.IsValid()) require(Recording.Wait()); }
+			~FParallelPassSet() { Wait(); }
+		};
+		// Bound live writers and prepared resources while allowing adjacent submissions to overlap.
+		std::array<FParallelPassSet, 8> Sets;
+		uint32 Count = 0, NextSet = 0;
+		auto RetirePassSets = [&] {
+			if (!Count) return;
+			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForParallelPassSets");
+			for (uint32 I = 0; I < Count; ++I) Sets[I].Wait();
+			for (uint32 Index = Sets[0].First; Index < Sets[Count - 1].End; ++Index) ReleasePass(Index);
+			Count = NextSet = 0;
 		};
 		struct FCloseRaster final
 		{
@@ -542,33 +538,43 @@ namespace Durin
 			bool bOpen = false;
 			~FCloseRaster() { if (bOpen) Commands.EndRenderPass(); }
 		};
-		auto DispatchRecordingWave = [&](uint32 First) {
-			if (First == Compiled->RuntimePasses.size()) return;
-			const uint32 End = Compiled->RuntimePasses[First].ParallelRecordingEnd;
-			if (!End || !IsTaskSchedulerRunning()) return;
-
-			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.DispatchRecordingWave");
-			require(Wave.First == Wave.End);
-			Wave.First = First;
-			Wave.End = End;
-			// Prepare every declared resource before workers resolve pass handles.
-			for (uint32 Index = First; Index < End; ++Index) AcquirePass(Index);
-			for (uint32 Index = First; Index < End; ++Index)
+		auto DispatchPassSets = [&](uint32 First) {
+			if (First >= Compiled->RuntimePasses.size() || !Compiled->RuntimePasses[First].ParallelPassSetEnd
+				|| !IsTaskSchedulerRunning()) return;
+			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.DispatchParallelPassSets");
+			require(!Count);
+			uint32 End = First;
+			while (Count < Sets.size() && End < Compiled->RuntimePasses.size())
 			{
-				const uint32 Offset = Index - First;
+				const uint32 Limit = Compiled->RuntimePasses[End].ParallelPassSetEnd;
+				if (!Limit) break;
+				auto& Set = Sets[Count++];
+				Set.First = End;
+				Set.End = End = Limit;
+			}
+			if (End == First + 1)
+			{
+				Count = 0;
+				return;
+			}
+			// Freeze shared views and uniform buffers before launching any writer.
+			for (uint32 Index = First; Index < End; ++Index) AcquirePass(Index);
+			for (uint32 I = 0; I < Count; ++I)
+			{
+				auto& Set = Sets[I];
 				auto [Owner, Writer] = FRHICommandList::CreateRecording();
-				Wave.Owners[Offset] = std::move(Owner);
-				Wave.Recordings[Offset] = Tasks::Launch("RDG.RecordPass",
-					[this, RecordOwnedPassCommands, Index, Writer = std::move(Writer)]() noexcept {
+				Set.Owner = std::move(Owner);
+				Set.Recording = Tasks::Launch("RDG.RecordPassSet",
+					[this, RecordOwnedPassCommands, Index = Set.First, Limit = Set.End, Writer = std::move(Writer)]() mutable noexcept {
 						try
 						{
 							auto& List = Writer.Get();
-							RecordOwnedPassCommands(Index, List);
+							for (; Index < Limit; ++Index) RecordOwnedPassCommands(Index, List);
 							List.FinishRecording();
 						}
 						catch (const std::exception& Error)
 						{
-							requiref(false, "RDG parallel pass recording failed in {}: {}", Compiled->Passes[Index].Name, Error.what());
+							requiref(false, "RDG parallel pass recording failed in {}: {}", Compiled->Passes[std::min(Index, Limit - 1)].Name, Error.what());
 							std::terminate();
 						}
 					});
@@ -576,9 +582,9 @@ namespace Durin
 		};
 		auto FinishPass = [&](uint32 Index) {
 			ReleasePass(Index);
-			DispatchRecordingWave(Index + 1);
+			DispatchPassSets(Index + 1);
 		};
-		DispatchRecordingWave(0);
+		DispatchPassSets(0);
 		PrepareHandoffs(Context, nullptr);
 		FRHIGPUSyncPointRef InitialSignal;
 		if (!Context.InitialReleases.empty())
@@ -600,10 +606,10 @@ namespace Durin
 			const auto Next = Batch.Id.Index + 1;
 			const auto& Batches = Compiled->ExecutionPlan.Batches;
 			// Publish owned lists before recording the next workload. A trailing
-			// epilogue alone offers no overlap unless it must first retire a wave.
+			// epilogue alone offers no overlap unless it must first retire pass sets.
 			const bool bFinal = Next == Batches.size();
 			const bool bEarly = bQueuedLists && !bFinal &&
-				(Batches[Next].Type != ERDGSubmissionBatchType::Epilogue || Wave.First != Wave.End);
+				(Batches[Next].Type != ERDGSubmissionBatchType::Epilogue || Count != 0);
 			const char* Reason = bHintPending ? "hint" : !bDispatchedFirstBatch ? "first" :
 				bFinal ? "final" : bEarly ? "lists" : BatchesSinceDispatch >= MaxBatchesPerDispatch ? "limit" : nullptr;
 			if (!Reason || !CommandList.CanDispatchToRHIThread()) return;
@@ -619,7 +625,7 @@ namespace Durin
 		for (const auto& Batch : Compiled->ExecutionPlan.Batches)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.RecordBatch");
-			if (Batch.Type != ERDGSubmissionBatchType::Ordinary || Batch.FirstPass >= Wave.End) RetireWave();
+			if (Batch.Type != ERDGSubmissionBatchType::Ordinary || NextSet == Count) RetirePassSets();
 			PrepareHandoffs(Context, &Batch);
 			if (Context.bExplicitSubmissions)
 			{
@@ -678,17 +684,17 @@ namespace Durin
 				CommandList.QueueCommandList(std::move(Uploads));
 				bQueuedLists = true;
 				for (uint32 UploadIndex = Batch.FirstPass; UploadIndex < End; ++UploadIndex) ReleasePass(UploadIndex);
-				DispatchRecordingWave(End);
+				DispatchPassSets(End);
 				break;
 			}
 			case ERDGSubmissionBatchType::Ordinary:
 				for (uint32 Index = Batch.FirstPass; Index < Batch.FirstPass + Batch.NumPasses; ++Index)
 				{
-					if (Index >= Wave.End)
+					if (NextSet == Count)
 					{
-						RetireWave();
-						DispatchRecordingWave(Index);
-						if (Index >= Wave.End) AcquirePass(Index);
+						RetirePassSets();
+						DispatchPassSets(Index);
+						if (!Count) AcquirePass(Index);
 					}
 					DURIN_PROFILE_CPU_ZONE_NAMED("RDG.RecordPass");
 					const auto& Pass = Compiled->Passes[Index];
@@ -696,9 +702,12 @@ namespace Durin
 					const auto& Declaration = Compiled->RuntimePasses[Index].Declaration;
 					RecordAliases(CommandList, Index);
 					if (!Pass.bRaster || !Declaration.RecordsOwnedList()) RecordBarriers(CommandList, Index);
-					if (Index < Wave.End)
+					if (Count)
 					{
-						CommandList.QueueCommandList(std::move(Wave.Owners[Index - Wave.First]));
+						auto& Set = Sets[NextSet++];
+						require(Set.First == Index && Set.End <= Batch.FirstPass + Batch.NumPasses);
+						CommandList.QueueCommandList(std::move(Set.Owner));
+						Index = Set.End - 1;
 						bQueuedLists = true;
 						continue;
 					}
@@ -756,7 +765,7 @@ namespace Durin
 			CloseSubmission.Close();
 			DispatchCompletedBatch(Batch);
 		}
-		RetireWave();
+		RetirePassSets();
 		WaitForDispatchPasses();
 		// The recorded command takes references before the allocator can drop them.
 		std::vector<FRHITrackedAccessInfo> FinalAccess;

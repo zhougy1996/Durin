@@ -328,6 +328,9 @@ def audit_states(root):
             uses = data["use", index]
             require(batches[cmd] and uses, f"missing state evidence for {name}")
             for i, (owner, batch, count) in enumerate(batches[cmd]):
+                # Each pass in a shared primary has its own prologue and access contract.
+                if cmd == row["list"] and batch != index:
+                    continue
                 entries = data["batch", batch]
                 require(owner == graph and len(entries) == count, "unresolved or partially lowered texture batch")
                 for entry in entries:

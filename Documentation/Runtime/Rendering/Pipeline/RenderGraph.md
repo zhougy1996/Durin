@@ -104,7 +104,7 @@ Non-const `Execute(CommandList, Allocator)` compiles the graph, records passes, 
 `FRDGResourceAllocator*` supplies resource allocation; omitting it is valid only when no
 retained logical RHI resource requires allocation. The allocator acquires each retained resource into its graph-local backing at first use.
 The builder returns ordinary resources after their last recorded use. A merged raster
-pass or parallel recording group acquires its inputs before recording begins. Queue
+pass or parallel pass set acquires its inputs before recording begins. Queue
 transfers, alias handoffs and epilogue barriers extend the physical lifetime as needed.
 
 The thread-confined lifecycle is Building -> Compiling -> Preparing -> Recording
@@ -470,17 +470,17 @@ requiring live render-thread state, a timing interval spanning passes or final
 GTAO allocator telemetry uses `FRHICommandListImmediate&`.
 
 RDG determines which transitions use queue transfers or split barriers
-before launching a recording wave. Each owned raster list records the
-remaining transitions before its render pass, together with its static
-bindings and raster boundaries. The parent queues lists in pass order and
-retains aliasing, queue handoffs, split operations and final publication.
-Native handoffs are created when their producer resources are live, so a
-wave can start recording across submission boundaries.
+before launching recording tasks. Each owned raster pass records its
+remaining transitions, static bindings and render pass boundaries on its
+set's list. The parent queues lists in pass order and retains aliasing,
+queue handoffs, split operations and final publication. Adjacent sets can
+record concurrently across submissions. A single set stays within its
+submission. See [recording rules](RenderGraphExecution.md#transition-and-execution-contract) for grouping.
 
 With explicit GPU submissions and an RHI thread, RDG dispatches queued owned
 lists and parallel raster work at the next safe closed batch boundary before
-recording more work or retiring a wave. A trailing epilogue with no wave to
-retire shares the final dispatch. First, final, hinted and batch-limit
+recording more work or joining tasks. A trailing epilogue with no tasks to
+join shares the final dispatch. First, final, hinted and batch-limit
 dispatches still apply. Dispatch allows translation to start while the CPU
 submission stays open.
 

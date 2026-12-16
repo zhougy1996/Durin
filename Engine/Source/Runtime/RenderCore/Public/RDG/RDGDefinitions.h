@@ -30,6 +30,8 @@ namespace Durin
 		FClearValueBinding DepthStencilClearValue{1.0f, 0u};
 		bool bAllowMerge = true;
 		bool bAllowParallelRecording = true;
+		// Estimated draw count for CPU recording. Zero keeps an unknown workload on its own list.
+		uint8 Workload = 0;
 	};
 
 	// Describes whether a pass observes or replaces one declared resource range.

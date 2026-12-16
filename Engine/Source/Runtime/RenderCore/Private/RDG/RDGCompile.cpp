@@ -1041,26 +1041,30 @@ namespace Durin
 
 	}
 
-	auto FRDGBuilder::FCompiledState::PrepareRecording() -> void
+	auto FRDGBuilder::FCompiledState::PrepareRecording(std::span<const FRDGSubmissionId> PassToSubmission) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareRecording");
-		const auto ScheduledCount = static_cast<uint32>(Passes.size());
-		auto CanRecordInParallel = [&](uint32 Index) {
-			const auto& Pass = RuntimePasses[Index].Declaration;
-			// Buffer uploads record together on the upload batch command list.
-			return Pass.RecordsOwnedList() && Pass.BufferUploadBytes == 0
-				&& (!Pass.Raster || Pass.Raster->bAllowParallelRecording);
-		};
-		for (uint32 First = 0; First < ScheduledCount;)
+		// Each set records one list. Unknown workloads and non-raster callbacks stay independent.
+		constexpr uint32 MaxWorkload = 4;
+		uint32 First = 0, Workload = 0;
+		for (uint32 Index = 0; Index < RuntimePasses.size(); ++Index)
 		{
-			uint32 End = First + 1;
-			if (CanRecordInParallel(First))
+			auto& Runtime = RuntimePasses[Index];
+			const auto& Pass = Runtime.Declaration;
+			if (!Pass.RecordsOwnedList() || Pass.BufferUploadBytes || (Pass.Raster && !Pass.Raster->bAllowParallelRecording))
 			{
-				while (End < ScheduledCount && End - First < MaxParallelRecordingPasses
-					&& CanRecordInParallel(End)) ++End;
-				if (End - First > 1) RuntimePasses[First].ParallelRecordingEnd = End;
+				Workload = 0;
+				continue;
 			}
-			First = End;
+			const uint32 Cost = Pass.Raster ? Pass.Raster->Workload : 0;
+			if (!Cost || !Workload || Workload + Cost > MaxWorkload || PassToSubmission[First] != PassToSubmission[Index]
+				|| !Runtime.AliasBarrierResources.empty())
+			{
+				First = Index;
+				Workload = 0;
+			}
+			Workload += Cost;
+			RuntimePasses[First].ParallelPassSetEnd = Index + 1;
 		}
 	}
 
@@ -1111,7 +1115,8 @@ namespace Durin
 			const auto& Request = AllocationRequests[Index];
 			AllocationRequestIndices[Request.ResourceId] = Index;
 			Plan.PassResourceEvents[Request.FirstPass].Acquire.push_back(Request.ResourceId);
-			RuntimePasses[Request.FirstPass].AliasBarrierResources.push_back(Request.ResourceId);
+			if (Request.bHasAliasSuccessor || Request.AliasSourceId != UINT32_MAX)
+				RuntimePasses[Request.FirstPass].AliasBarrierResources.push_back(Request.ResourceId);
 			ReleasePass[Request.ResourceId] = Request.LastPass;
 		}
 
@@ -1278,7 +1283,7 @@ namespace Durin
 			auto PassToSubmission = CompiledState->PrepareBarriers(Passes, DeclarationToPass, State->Options);
 			if (!PassToSubmission) return std::unexpected(PassToSubmission.error());
 			CompiledState->PrepareResourceSchedule(*PassToSubmission, State->Options.bEnableTransientAliasing);
-			CompiledState->PrepareRecording();
+			CompiledState->PrepareRecording(*PassToSubmission);
 
 			Compiled = std::move(CompiledState);
 			State->bCompiled = true;

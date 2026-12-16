@@ -43,7 +43,7 @@ synchronous stages in order. `RDG.PrepareBarriers` collects transitions, assigns
 submission batches, and builds raster intervals, barriers, and queue handoffs.
 `RDG.PrepareResourceSchedule` uses those batch boundaries and final barriers to
 plan allocations, aliasing, and resource acquisition and release.
-`RDG.PrepareRecording` groups eligible passes into CPU recording waves.
+`RDG.PrepareRecording` groups eligible passes into parallel pass sets.
 During execution, `RDG.PreparePassResources` measures acquisition of pass backings
 and preparation of declared views and uniform buffers on the render thread.
 
@@ -225,19 +225,24 @@ scope before calling `FinishRecording()` as its last list access. The list
 owns captured resources after builder destruction. Recording failure is fatal.
 Each owned-list callback must support concurrent CPU recording. It may read frozen parameters and resources, but cannot mutate renderer caches, global telemetry
 or graph metadata, launch child tasks, or depend on RHI/owner-thread progress.
-Eligible consecutive callbacks form waves of at most eight. Callbacks record independently within each wave. Graph dependencies determine retention and GPU execution order. Earlier waves finish recording before the next wave starts.
-Immediate callbacks and buffer upload batches also cut waves. Single-pass waves and unavailable
-schedulers run inline. The render thread prepares and launches each wave before
-assembling its pass commands. `RDG.DispatchRecordingWave` covers resource
-preparation and task launch. Workers can record while the render thread emits
-batch commands and pass barriers. Each worker receives a move-only writer.
-The wave transfers stable list owners to `QueueCommandList` in compiled order
-at their prologues. The executor can translate a ready prefix while later
-workers record. The wave retains unqueued owners and joins producer tasks
-to protect graph resources, including during unwinding.
-At the wave boundary, `RDG.WaitForRecordingWave` measures the wait for its
-recorders. The render thread then releases last-use
-resources in compiled order before the next wave, immediate callback, or extraction.
+
+One parallel pass set records one command list in scheduled order.
+`FRDGRasterPassOptions::Workload` estimates the draw count for CPU recording.
+Zero keeps the callback independent. Prepared fullscreen draws contribute
+one each. Consecutive eligible raster passes may share a list up to a
+combined workload of four. A larger pass keeps its own list. Each pass
+still opens and closes its own native render pass and binds its own state.
+A submission boundary (including a dispatch hint) or the start of an
+alias lifetime cuts the set. Compute and copy callbacks keep separate lists.
+
+`RDG.DispatchParallelPassSets` prepares resources before launching up to
+eight set writers. The parent can queue a ready prefix while later sets
+record. Graph dependencies preserve GPU order without forcing a CPU wait
+between sets. Immediate work and uploads end parallel recording.
+An isolated single pass or execution without a scheduler runs inline.
+`RDG.WaitForParallelPassSets` joins writers before last-use releases in
+compiled order. Each set also joins its writer during unwinding.
+
 `SetDrawCounter` associates subsequent declarations with an optional
 `FRHIDrawCounter` until replaced or cleared. Only retained callbacks contribute.
 An explicit counter can force a synchronous draw-count observation at the
