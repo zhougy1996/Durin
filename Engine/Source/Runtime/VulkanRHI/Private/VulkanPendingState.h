@@ -86,7 +86,7 @@ namespace Durin::VulkanRHI
 
 		auto SetShaderParameters(std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
 
-		auto GetOrCreateDescriptorSetsForDraw(FVulkanDevice& Device, FVulkanGraphicsPipelineState& PipelineState) -> FDescriptorSetsForDraw;
+		auto GetOrCreateDescriptorSetsForDraw(FVulkanCommandListContext& InContext, FVulkanDevice& Device, FVulkanGraphicsPipelineState& PipelineState) -> FDescriptorSetsForDraw;
 
 		auto Reset() -> void;
 

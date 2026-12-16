@@ -209,22 +209,22 @@ namespace
 		ASSERT_NE(Readback, nullptr);
 		const Durin::FRHITextureSubresourceRange Whole{
 			Durin::ERHITextureAspect::Color, 0, 1, 0, 1};
-		CommandList.TransitionTextures(std::array{
-			Durin::FRHITextureTransition{Source, Whole,
+		CommandList.Transition(std::array{
+			Durin::FRHITransitionInfo{Source, Whole,
 				Durin::ERHIAccess::GraphicsShaderRead,
 				Durin::ERHIAccess::TransferRead},
-			Durin::FRHITextureTransition{Readback, Whole,
+			Durin::FRHITransitionInfo{Readback, Whole,
 				Durin::ERHIAccess::Discard,
 				Durin::ERHIAccess::TransferWrite}});
 		CommandList.CopyTexture(
 			Source, Readback,
 			std::array{Durin::FRHITextureCopyRegion{
 				.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-		CommandList.TransitionTextures(std::array{
-			Durin::FRHITextureTransition{Source, Whole,
+		CommandList.Transition(std::array{
+			Durin::FRHITransitionInfo{Source, Whole,
 				Durin::ERHIAccess::TransferRead,
 				Durin::ERHIAccess::GraphicsShaderRead},
-			Durin::FRHITextureTransition{Readback, Whole,
+			Durin::FRHITransitionInfo{Readback, Whole,
 				Durin::ERHIAccess::TransferWrite,
 				Durin::ERHIAccess::GraphicsShaderRead}});
 		ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(

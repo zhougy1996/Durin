@@ -400,7 +400,7 @@ namespace Durin
 				Commands.UpdateTexture2D(Font.GetReference(),
 					0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 4,
 					std::as_bytes(std::span(FontPixel)));
-				Commands.TransitionTextures(std::array{FRHITextureTransition{
+				Commands.Transition(std::array{FRHITransitionInfo{
 					Font.GetReference(), {ERHITextureAspect::Color, 0, 1, 0, 1},
 					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
 				auto FontView = GDynamicRHI->RHICreateTextureView(
@@ -460,7 +460,7 @@ namespace Durin
                     Bind(1, "FontSampler", Sampler.GetReference())};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "AuthoredImGui");
 				Commands.SetGraphicsPipelineState(*Pipeline);
@@ -533,7 +533,7 @@ namespace Durin
 				HDRPass.ColorRenderTargets[0] = HDRTarget;
 				HDRPass.ColorClearValues[0] =
 					FClearValueBinding(4.0f, 2.0f, 0.5f, 0.5f);
-				CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(HDRPass.ColorRenderTargets[0],
+				CommandList.Transition(std::array{FRHITransitionInfo::Whole(HDRPass.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				CommandList.BeginRenderPass(HDRPass, "HDRPreservationValidationPass");
 				CommandList.EndRenderPass();
@@ -992,10 +992,10 @@ namespace Durin
 				const FRHITextureSubresourceRange DepthRange{
 					ERHITextureAspect::Depth, 0, 1, 0, 1
 				};
-				CommandList.TransitionTextures(std::array{
-					FRHITextureTransition{Normals, ColorRange, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead},
-					FRHITextureTransition{Surface, ColorRange, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead},
-					FRHITextureTransition{Depth, DepthRange, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead}
+				CommandList.Transition(std::array{
+					FRHITransitionInfo{Normals, ColorRange, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead},
+					FRHITransitionInfo{Surface, ColorRange, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead},
+					FRHITransitionInfo{Depth, DepthRange, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead}
 				});
 			});
 		FlushRenderingCommands();

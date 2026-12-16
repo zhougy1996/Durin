@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "RHITransition.h"
+#include "Backend/RHIValidation.h"
 #include "Tasks/TaskScheduler.h"
 
 #include "Client/SceneViewport.h"
@@ -19,6 +20,8 @@
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "IRendererModule.h"
+#include "RendererModule.h"
+#include "Rendering/SceneInterface.h"
 #include "Rendering/MonaRHIRenderer.h"
 #include "Rendering/ViewportPresentation.h"
 #include "Widgets/MWindow.h"
@@ -101,10 +104,13 @@ namespace Durin
 			auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState&) -> void override {}
 			auto RHIBindVertexBuffer(uint32, FRHIBuffer*, uint32) -> void override {}
 			auto RHIBindIndexBuffer(FRHIBuffer*, uint32) -> void override {}
-			auto RHITransitionBuffers(std::span<const FRHIBufferTransition>) -> void override {}
-			auto RHITransitionTextures(std::span<const FRHITextureTransition> Transitions) -> void override
+			auto RHITransition(std::span<const FRHITransitionInfo> Transitions) -> void override
 			{
-				TransitionCount += Transitions.size();
+				for (const auto& Info : Transitions)
+				{
+					RHIValidation::Commit(Info);
+					if (Info.Texture) ++TransitionCount;
+				}
 			}
 			auto RHICopyBuffer(FRHIBuffer*, FRHIBuffer*, std::span<const FRHIBufferCopyRegion>) -> void override {}
 			auto RHICopyBufferToTexture(FRHIBuffer*, FRHITexture*, std::span<const FRHIBufferTextureCopyRegion>) -> void override {}
@@ -300,7 +306,7 @@ namespace Durin
 		class FRecordingRenderer final : public IRendererModule
 		{
 		public:
-			auto CreateScene() -> FScenePtr override { return {}; }
+			auto CreateScene() -> FScenePtr override { return FRendererModule{}.CreateScene(); }
 			auto CreateViewState() -> FSceneViewStateOwner override { return {}; }
 			auto InvalidateViewState(FSceneViewStateId) -> void override {}
 			auto InvalidateAllViewStates() -> void override {}
@@ -335,14 +341,22 @@ namespace Durin
 		{
 		public:
 			explicit FViewportEngine(IRendererModule& Renderer) : DEngine(FObjectInitializer::Get()) { RendererModule = &Renderer; }
+			~FViewportEngine() override
+			{
+				SetWorld(nullptr);
+				if (MainScene) MainScene->Release();
+			}
+			void InstallWorld(uint64 Generation)
+			{
+				AdoptSceneWorld(NewObject<DWorld>(), RendererModule->CreateScene(), Generation);
+			}
 		};
 		InitializeDObjectSystem();
 		FViewportEngine Engine(Renderer);
 		LevelEditor::FLevelEditorViewportClient Client;
 		auto Viewport = FSceneViewport::CreateOffscreen(&Client);
 		Engine.SetMainSceneViewport(Viewport);
-		Engine.SetWorld(NewObject<DWorld>());
-		Viewport->SetSceneGeneration(17);
+		Engine.InstallWorld(17);
 		Tests::FThumbnailTestUIBackend Backend;
 		Tests::FScopedActiveUIBackend Scope(Backend);
 		MViewport Widget;
@@ -375,8 +389,7 @@ namespace Durin
 		EXPECT_EQ(Graph.Capture->Passes.front().Name, "ViewportTestPass");
 		ASSERT_NO_FATAL_FAILURE(Draw({64, 48}));
 		const auto OldReceipt = Viewport->GetOutputReceipt();
-		Engine.SetWorld(NewObject<DWorld>());
-		Viewport->SetSceneGeneration(18);
+		Engine.InstallWorld(18);
 		ASSERT_NO_FATAL_FAILURE(Draw({128, 72}));
 		EXPECT_NE(Renderer.Targets.front(), Renderer.Targets.back());
 		EXPECT_FALSE(Backend.IsTextureRegistered(Renderer.Targets[0]));
@@ -411,7 +424,6 @@ namespace Durin
 		EXPECT_EQ(Viewport->GetRenderStatisticsSnapshot().Revision, Stats.Revision + 1);
 		EXPECT_EQ(Viewport->GetRenderGraphSnapshot().Revision, Graph.Revision + 1);
 		EXPECT_EQ(Renderer.Cuts, (std::vector<bool>{true, false, true, false, false}));
-		Engine.SetWorld(nullptr);
 	}
 
 	TEST_F(FSceneViewportResourceTests, FailedCreationCanRetryAndRenderThreadCallerDoesNotWaitOnItself)

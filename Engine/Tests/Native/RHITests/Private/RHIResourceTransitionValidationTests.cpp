@@ -1,3 +1,4 @@
+#include "Backend/RHITransitionResolution.h"
 #include "RHIResources.h"
 #include "RHITransition.h"
 #include "Backend/RHIValidation.h"
@@ -16,24 +17,24 @@ namespace Durin
 		for (const auto Access : {ERHIAccess::None, ERHIAccess::Discard,
 			ERHIAccess::Discard | ERHIAccess::TransferWrite,
 			ERHIAccess::TransferRead | ERHIAccess::TransferWrite,
-			ERHIAccess::Tracked, static_cast<ERHIAccess>(1u << 29)})
+			static_cast<ERHIAccess>(1u << 29)})
 		{
 			const auto BufferResult = ValidateBufferTransition(
-				FRHIBufferTransition::Whole(&Buffer, ERHIAccess::Discard, Access));
+				FRHITransitionInfo::Whole(&Buffer, ERHIAccess::Discard, Access));
 			ASSERT_FALSE(BufferResult);
 			EXPECT_EQ(BufferResult.error(), ERHIBufferTransitionError::InvalidAccess);
 			const auto TextureResult = ValidateTextureTransition(
-				FRHITextureTransition::Whole(&Texture, ERHIAccess::Discard, Access));
+				FRHITransitionInfo::Whole(&Texture, ERHIAccess::Discard, Access));
 			ASSERT_FALSE(TextureResult);
 			EXPECT_EQ(TextureResult.error(), ERHITextureTransitionError::InvalidAccess);
 		}
 
-		EXPECT_TRUE(ValidateTextureTransition(FRHITextureTransition::Whole(&Texture, ERHIAccess::Tracked, ERHIAccess::TransferWrite)));
-		EXPECT_FALSE(ValidateBufferTransition(FRHIBufferTransition::Whole(&Buffer, ERHIAccess::Tracked, ERHIAccess::TransferWrite)));
+		EXPECT_TRUE(ValidateTextureTransition(FRHITransitionInfo::Whole(&Texture, ERHIAccess::Tracked, ERHIAccess::TransferWrite)));
+		EXPECT_TRUE(ValidateBufferTransition(FRHITransitionInfo::Whole(&Buffer, ERHIAccess::Tracked, ERHIAccess::TransferWrite)));
 
 		const std::array Transitions{
-			FRHIBufferTransition{&Buffer, 0, 32, ERHIAccess::None, ERHIAccess::TransferWrite},
-			FRHIBufferTransition{&Buffer, 32, 32, ERHIAccess::TransferWrite,
+			FRHITransitionInfo{&Buffer, 0, 32, ERHIAccess::None, ERHIAccess::TransferWrite},
+			FRHITransitionInfo{&Buffer, 32, 32, ERHIAccess::TransferWrite,
 				ERHIAccess::TransferRead | ERHIAccess::TransferWrite}};
 		const auto Batch = ValidateBufferTransitions(Transitions);
 		ASSERT_FALSE(Batch);
@@ -69,14 +70,14 @@ namespace Durin
 				| EBufferUsageFlags::UniformBuffer | EBufferUsageFlags::SourceCopy));
 		const ERHIAccess CombinedRead = ERHIAccess::VertexBufferRead
 			| ERHIAccess::GraphicsUniformRead | ERHIAccess::TransferRead;
-		const FRHIBufferTransition Whole = FRHIBufferTransition::Whole(
+		const FRHITransitionInfo Whole = FRHITransitionInfo::Whole(
 			&Buffer, ERHIAccess::Discard, CombinedRead);
 		EXPECT_EQ(Whole.Offset, 0u);
 		EXPECT_EQ(Whole.Size, 256u);
 		const auto BufferTransitionResult = ValidateBufferTransition(Whole);
 		EXPECT_TRUE(BufferTransitionResult) << ToString(BufferTransitionResult.error());
 
-		FRHIBufferTransition Invalid = Whole;
+		FRHITransitionInfo Invalid = Whole;
 		Invalid.Size = 0;
 		const auto BufferTransitionResult2 = ValidateBufferTransition(Invalid);
 		ASSERT_FALSE(BufferTransitionResult2);
@@ -99,13 +100,45 @@ namespace Durin
 		ASSERT_FALSE(BufferTransitionResult6);
 	}
 
+	TEST(FRHIResourceTransitionValidationTests, ResolvesPublishedStateWithoutChangingExplicitPairs)
+	{
+		constexpr auto Read = ERHIAccess::ComputeShaderRead;
+		constexpr auto Write = ERHIAccess::TransferWrite;
+		struct FPublishedTexture : FRHITexture
+		{
+			using FRHITexture::FRHITexture;
+			using FRHITexture::SetTrackedAccess;
+		};
+		FPublishedTexture Published(FRHITextureCreateDesc::Create2D("Published", 8, 8, EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy));
+		Published.SetTrackedAccess({Read, ERHIPipeline::AsyncCompute});
+		auto Info = FRHITransitionInfo::Whole(&Published, ERHIAccess::Tracked, Write);
+		ASSERT_TRUE(ValidateTextureTransition(Info));
+		const auto Import = RHIPrivate::ResolveTransition(Info);
+		EXPECT_EQ(Import.ExpectedBefore, Read);
+		EXPECT_EQ(Info.ExpectedBefore, ERHIAccess::Tracked);
+		EXPECT_EQ(Import.RequiredAfter, Write);
+		Info.ExpectedBefore = Write;
+		Info.RequiredAfter = ERHIAccess::Tracked;
+		const auto Restore = RHIPrivate::ResolveTransition(Info);
+		EXPECT_EQ(Restore.ExpectedBefore, Write);
+		EXPECT_EQ(Restore.RequiredAfter, Read);
+		EXPECT_EQ(Info.RequiredAfter, ERHIAccess::Tracked);
+		Info.RequiredAfter = ERHIAccess::GraphicsShaderRead;
+		EXPECT_EQ(RHIPrivate::ResolveTransition(Info), Info);
+		const FRHITrackedAccessInfo Final{&Published, Read, ERHIPipeline::All};
+		EXPECT_TRUE(ValidateTrackedAccess(std::array{Final}));
+		EXPECT_FALSE(ValidateTrackedAccess(std::array{Final, Final}));
+		EXPECT_FALSE(ValidateTrackedAccess(std::array{FRHITrackedAccessInfo{&Published, Read, ERHIPipeline::None}}));
+	}
+
 	TEST(FRHIResourceTransitionValidationTests, PreservesExactSourcesAndBoundsUnresolvedTextureInputs)
 	{
 		FRHITexture Texture(FRHITextureCreateDesc::Create2DArray("Sources")
 			.SetFormat(EPixelFormat::RGBA8_UNORM).SetExtent(16, 16).SetArraySize(2).SetNumMips(2)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::RenderTargetable));
 		constexpr auto Read = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
-		FRHITextureTransition Entry{&Texture, {ERHITextureAspect::Color, 1, 1, 0, 1},
+		FRHITransitionInfo Entry{&Texture, {ERHITextureAspect::Color, 1, 1, 0, 1},
 			Read, ERHIAccess::ColorAttachmentReadWrite, true};
 		EXPECT_TRUE(ValidateTextureTransition(Entry));
 		EXPECT_EQ(Entry.ExpectedBefore, Read);
@@ -118,7 +151,7 @@ namespace Durin
 			EXPECT_TRUE(ValidateTextureTransition(Entry));
 		}
 		Entry.Range.NumArrayLayers = 2;
-		EXPECT_FALSE(ValidateTextureTransition(Entry));
+		EXPECT_TRUE(ValidateTextureTransition(Entry));
 		Entry.Range.NumArrayLayers = 1;
 		Entry.Range.FirstArrayLayer = UINT32_MAX;
 		EXPECT_FALSE(ValidateTextureTransition(Entry));
@@ -133,8 +166,8 @@ namespace Durin
 	{
 		FRHIBuffer Buffer(FRHIBufferCreateDesc::CreateVertex("Ranges", 64));
 		std::array Transitions{
-			FRHIBufferTransition{&Buffer, 0, 16, ERHIAccess::Discard, ERHIAccess::VertexBufferRead},
-			FRHIBufferTransition{&Buffer, 16, 16, ERHIAccess::Discard, ERHIAccess::VertexBufferRead}};
+			FRHITransitionInfo{&Buffer, 0, 16, ERHIAccess::Discard, ERHIAccess::VertexBufferRead},
+			FRHITransitionInfo{&Buffer, 16, 16, ERHIAccess::Discard, ERHIAccess::VertexBufferRead}};
 		const auto BufferTransitionsResult = ValidateBufferTransitions(Transitions);
 		EXPECT_TRUE(BufferTransitionsResult) << ToString(BufferTransitionsResult.error());
 		Transitions[1].Offset = 15;
@@ -159,14 +192,14 @@ namespace Durin
 			.SetFormat(EPixelFormat::RGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback);
 		FRHITexture Texture(Desc);
-		const FRHITextureTransition Whole = FRHITextureTransition::Whole(
+		const FRHITransitionInfo Whole = FRHITransitionInfo::Whole(
 			&Texture, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
 		EXPECT_EQ(Whole.Range, (FRHITextureSubresourceRange{
 			ERHITextureAspect::Color, 0, 4, 0, 4}));
 		const auto TextureTransitionResult = ValidateTextureTransition(Whole);
 		EXPECT_TRUE(TextureTransitionResult) << ToString(TextureTransitionResult.error());
 
-		FRHITextureTransition Edge = Whole;
+		FRHITransitionInfo Edge = Whole;
 		Edge.Range = {ERHITextureAspect::Color, 3, 1, 3, 1};
 		const auto TextureTransitionResult2 = ValidateTextureTransition(Edge);
 		EXPECT_TRUE(TextureTransitionResult2) << ToString(TextureTransitionResult2.error());
@@ -192,9 +225,9 @@ namespace Durin
 		EXPECT_EQ(GetTextureAspects(Texture.GetFormat()),
 			ERHITextureAspect::Depth | ERHITextureAspect::Stencil);
 		std::array Transitions{
-			FRHITextureTransition{&Texture, {ERHITextureAspect::Depth, 0, 1, 0, 1},
+			FRHITransitionInfo{&Texture, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 				ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite},
-			FRHITextureTransition{&Texture, {ERHITextureAspect::Stencil, 0, 1, 0, 1},
+			FRHITransitionInfo{&Texture, {ERHITextureAspect::Stencil, 0, 1, 0, 1},
 				ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite}};
 		const auto TextureTransitionsResult = ValidateTextureTransitions(Transitions);
 		EXPECT_TRUE(TextureTransitionsResult) << ToString(TextureTransitionsResult.error());
@@ -206,10 +239,10 @@ namespace Durin
 	TEST(FRHIResourceTransitionValidationTests, RejectsNullResourcesAndEmptyRanges)
 	{
 		const auto BufferTransitionResult = ValidateBufferTransition(
-			FRHIBufferTransition::Whole(nullptr, ERHIAccess::Discard, ERHIAccess::TransferWrite));
+			FRHITransitionInfo::Whole(static_cast<FRHIBuffer*>(nullptr), ERHIAccess::Discard, ERHIAccess::TransferWrite));
 		ASSERT_FALSE(BufferTransitionResult);
 		const auto TextureTransitionResult = ValidateTextureTransition(
-			FRHITextureTransition::Whole(nullptr, ERHIAccess::Discard, ERHIAccess::TransferWrite));
+			FRHITransitionInfo::Whole(static_cast<FRHITexture*>(nullptr), ERHIAccess::Discard, ERHIAccess::TransferWrite));
 		ASSERT_FALSE(TextureTransitionResult);
 	}
 
@@ -223,13 +256,13 @@ namespace Durin
 			.SetFormat(EPixelFormat::D32)
 			.SetFlags(ETextureCreateFlags::DepthStencilTargetable
 				| ETextureCreateFlags::ShaderResource));
-		const FRHITextureTransition FirstWrite{
+		const FRHITransitionInfo FirstWrite{
 			&Shadow, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite};
-		const FRHITextureTransition FirstRead = FRHITextureTransition::Whole(
+		const FRHITransitionInfo FirstRead = FRHITransitionInfo::Whole(
 			&Shadow, ERHIAccess::DepthStencilReadWrite,
 			ERHIAccess::GraphicsShaderRead);
-		const FRHITextureTransition Rewrite{
+		const FRHITransitionInfo Rewrite{
 			&Shadow, {ERHITextureAspect::Depth, 0, 1, 2, 1},
 			ERHIAccess::GraphicsShaderRead,
 			ERHIAccess::DepthStencilReadWrite};
@@ -244,7 +277,7 @@ namespace Durin
 			"InvalidShadow", 16, 16, EPixelFormat::D32)
 			.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
 		const auto TextureTransitionResult4 = ValidateTextureTransition(
-			FRHITextureTransition::Whole(
+			FRHITransitionInfo::Whole(
 				&Invalid, ERHIAccess::DepthStencilReadWrite,
 				ERHIAccess::GraphicsShaderRead));
 		ASSERT_FALSE(TextureTransitionResult4);

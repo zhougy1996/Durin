@@ -219,9 +219,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::RHICreateTransition(FRHITransitionDesc Desc)
 		-> std::shared_ptr<FRHITransition>
 	{
-		if (!Device || (Desc.Buffers.empty() && Desc.Textures.empty())
-			|| !ValidateBufferTransitions(Desc.Buffers)
-			|| !ValidateTextureTransitions(Desc.Textures)) return {};
+		if (!Device || Desc.Infos.empty() || !ValidateTransitions(Desc.Infos)) return {};
 		return std::make_shared<FVulkanTransition>(*Device, std::move(Desc));
 	}
 

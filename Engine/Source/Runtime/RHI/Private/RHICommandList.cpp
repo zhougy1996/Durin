@@ -7,6 +7,7 @@
 #include "RHICommandList.h"
 #include "Backend/RHICreation.h"
 #include "Backend/RHIValidation.h"
+#include "Backend/RHITransitionResolution.h"
 #include "Backend/RHICompletionBackend.h"
 #include "Backend/RHIPipelineStateCacheBackend.h"
 
@@ -28,24 +29,6 @@ namespace Durin
 	namespace
 	{
 		std::atomic<uint64> GInvalidDiagnosticRegionCount = 0;
-
-		auto BufferTransitionsOverlap(const FRHIBufferTransition& A,
-			const FRHIBufferTransition& B) -> bool
-		{
-			return A.Buffer == B.Buffer && A.Offset < B.Offset + B.Size
-				&& B.Offset < A.Offset + A.Size;
-		}
-
-		auto TextureTransitionsOverlap(const FRHITextureTransition& A,
-			const FRHITextureTransition& B) -> bool
-		{
-			return A.Texture == B.Texture
-				&& EnumHasAnyFlags(A.Range.Aspects, B.Range.Aspects)
-				&& A.Range.FirstMip < B.Range.FirstMip + B.Range.NumMips
-				&& B.Range.FirstMip < A.Range.FirstMip + A.Range.NumMips
-				&& A.Range.FirstArrayLayer < B.Range.FirstArrayLayer + B.Range.NumArrayLayers
-				&& B.Range.FirstArrayLayer < A.Range.FirstArrayLayer + A.Range.NumArrayLayers;
-		}
 
 		auto ValidatePipeline(ERHIPipeline Pipeline, ERHIPipeline Required) -> void
 		{
@@ -284,8 +267,17 @@ namespace Durin
 			if (!Context) Context = &SelectQueue(GDynamicRHI->RHIGetQueueCapabilities().Compute);
 			AsyncContext = Context;
 		}
-		AttachStorage(*Context);
+		BindComputeContext(Context);
+	}
+
+	void FRHICommandListBase::BindComputeContext(IRHIComputeContext* Context)
+	{
 		ComputeContext = Context;
+		if (Context)
+		{
+			Context->ExecutingPipeline = ActivePipeline;
+			AttachStorage(*Context);
+		}
 	}
 
 	auto FRHICommandListBase::GetContext() const -> IRHICommandContext&
@@ -1053,68 +1045,68 @@ namespace Durin
 			uint32 Offset;
 		};
 
-		struct FBufferTransitionCommand
+		static void CheckAccess(const FRHICommandListBase& List, auto Infos)
 		{
-			explicit FBufferTransitionCommand(
-				std::span<const FRHIBufferTransition> InTransitions)
-				: Transitions(InTransitions.begin(), InTransitions.end())
-			{
-				Resources.reserve(Transitions.size());
-				for (const FRHIBufferTransition& Transition : Transitions)
-				{
-					Resources.emplace_back(Transition.Buffer);
-				}
-			}
+			requiref(IsSingleRHIPipeline(List.ActivePipeline) && !List.ActiveRenderPass,
+				"Resource barriers and publication require an active pipeline outside a render pass.");
+			for (const auto& Active : List.ActiveTransitions)
+				for (const auto& Entry : Infos)
+					for (const auto& Pending : Active->GetInfos())
+						if constexpr (std::is_same_v<std::remove_cvref_t<decltype(Entry)>, FRHITrackedAccessInfo>)
+							requiref(Entry.Resource != Pending.GetResource(), "Cannot publish during a split transition.");
+						else requiref(!Entry.Overlaps(Pending), "Cannot change a resource while its split transition is open.");
+		}
 
-			auto Execute(FRHICommandListBase& ExecutingList) -> void
+		template<typename T>
+		struct TAccessCommand
+		{
+			explicit TAccessCommand(std::span<const T> Entries) : Infos(Entries.begin(), Entries.end())
 			{
-				for (auto& Resource : Resources) ExecutingList.Retain(Resource);
-				ExecutingList
-					.GetComputeContext()
-					.RHITransitionBuffers(Transitions);
+				Resources.reserve(Entries.size());
+				for (const auto& Info : Entries) Resources.emplace_back(Info.GetResource());
 			}
 
 			auto GetOwnedPayloadBytes() const -> size_t
 			{
-				return CheckedAddPayloadBytes(
-					Transitions.capacity() * sizeof(Transitions.front()),
-					Resources.capacity() * sizeof(Resources.front()));
+				return CheckedAddPayloadBytes(Infos.capacity() * sizeof(T), Resources.capacity() * sizeof(Resources.front()));
 			}
 
-			std::vector<FRHIBufferTransition> Transitions;
-			std::vector<TRefCountPtr<FRHIBuffer>> Resources;
+			std::vector<T> Infos;
+			std::vector<TRefCountPtr<FRHIResource>> Resources;
 		};
 
-		struct FTextureTransitionCommand
+		struct FTransitionInternalCommand : TAccessCommand<FRHITransitionInfo>
 		{
-			explicit FTextureTransitionCommand(
-				std::span<const FRHITextureTransition> InTransitions)
-				: Transitions(InTransitions.begin(), InTransitions.end())
-			{
-				Resources.reserve(Transitions.size());
-				for (const FRHITextureTransition& Transition : Transitions)
-				{
-					Resources.emplace_back(Transition.Texture);
-				}
-			}
+			using TAccessCommand::TAccessCommand;
+			void Execute(FRHICommandListBase& List) { Replay(List, false); }
 
-			auto Execute(FRHICommandListBase& ExecutingList) -> void
+			void Replay(FRHICommandListBase& List, bool Publish)
 			{
-				for (auto& Resource : Resources) ExecutingList.Retain(Resource);
-				ExecutingList
-					.GetComputeContext()
-					.RHITransitionTextures(Transitions);
+				for (auto& Resource : Resources) List.Retain(Resource);
+				const auto Resolved = RHIPrivate::ResolveTransitions(Infos);
+				const auto& Batch = Resolved.empty() ? Infos : Resolved;
+				List.GetComputeContext().RHITransition(Batch);
+				if (!Publish) return;
+				std::vector<FRHITrackedAccessInfo> Access;
+				Access.reserve(Batch.size());
+				for (const auto& Info : Batch) Access.emplace_back(Info.GetResource(), Info.RequiredAfter, List.GetPipeline());
+				List.GetComputeContext().RHISetTrackedAccess(Access);
 			}
+		};
 
-			auto GetOwnedPayloadBytes() const -> size_t
+		struct FTransitionCommand : FTransitionInternalCommand
+		{
+			using FTransitionInternalCommand::FTransitionInternalCommand;
+			void Execute(FRHICommandListBase& List) { Replay(List, true); }
+		};
+
+		struct FSetTrackedAccessCommand : TAccessCommand<FRHITrackedAccessInfo>
+		{
+			using TAccessCommand::TAccessCommand;
+			void Execute(FRHICommandListBase& List)
 			{
-				return CheckedAddPayloadBytes(
-					Transitions.capacity() * sizeof(Transitions.front()),
-					Resources.capacity() * sizeof(Resources.front()));
+				List.GetComputeContext().RHISetTrackedAccess(Infos);
 			}
-
-			std::vector<FRHITextureTransition> Transitions;
-			std::vector<TRefCountPtr<FRHITexture>> Resources;
 		};
 
 		struct FBeginTransitionCommand
@@ -1124,8 +1116,10 @@ namespace Durin
 			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
 				ExecutingList.Retain(Transition);
+				Transition->Resolve();
 				ExecutingList.GetComputeContext()
 					.RHIBeginTransition(Transition);
+				RHIValidation::BeginSplit(Transition->GetResolvedInfos());
 			}
 			std::shared_ptr<FRHITransition> Transition;
 		};
@@ -1149,6 +1143,7 @@ namespace Durin
 			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
 				ExecutingList.Retain(Transition);
+				RHIValidation::EndSplit(Transition->GetResolvedInfos());
 				ExecutingList.GetComputeContext()
 					.RHIEndTransition(Transition);
 			}
@@ -1472,10 +1467,23 @@ namespace Durin
 		{
 			TRefCountPtr<FRHITexture> Texture;
 			std::shared_ptr<const FRHITextureUploadData> Data;
+			bool bNeedsTransition;
 			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
 				auto& Context = ExecutingList.GetQueueContext();
 				auto* Target = ExecutingList.Retain(Texture);
+				if (bNeedsTransition)
+				{
+					// Standalone uploads leave one uniform layout, even on first use of a mip chain.
+					const auto Before = Target->GetTrackedAccess().Access;
+					constexpr auto Write = ERHIAccess::TransferWrite;
+					const std::array Infos{Before == Write
+						? FRHITransitionInfo{Target, {ERHITextureAspect::Color, Data->GetMip(), 1, Data->GetLayer(), 1}, Write, Write}
+						: FRHITransitionInfo::Whole(Target, Before, Write)};
+					Context.RHITransition(Infos);
+					if (Before != Write)
+						Context.RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{Target, Write, Context.GetPipeline()}});
+				}
 				if (Data->IsVolume())
 					Context.RHIUpdateTexture3D(Target, Data->GetMip(), Data->GetRegion3D(),
 						Data->GetLayout().RowPitch, Data->GetLayout().DepthPitch, Data->GetData());
@@ -1753,10 +1761,9 @@ namespace Durin
 					if (Storage.Resume || Storage.ImmediateOwner)
 					{
 						List.ActivePipeline = Input.Pipeline;
-						List.ComputeContext = Input.Active;
+						List.BindComputeContext(Input.Active);
 						if (Input.Pipeline == ERHIPipeline::Graphics) List.GraphicsContext = Input.Active;
 						if (Input.Pipeline == ERHIPipeline::AsyncCompute) List.AsyncContext = Input.Active;
-						if (Input.Active) List.AttachStorage(*Input.Active);
 					}
 					if (Input.Submission) List.AttachStorage(*Input.Submission);
 					if (List.bRenderPassChild) List.ActivatePipelines(ERHIPipeline::Graphics);
@@ -3165,44 +3172,35 @@ namespace Durin
 		RecordIndependentGraphicsCommand<FCommands::FBindIndexBufferCommand>(Buffer, Offset);
 	}
 
-	auto FRHIComputeCommandList::TransitionBuffers(
-		std::span<const FRHIBufferTransition> Transitions) -> void
+	void FRHIComputeCommandList::Transition(std::span<const FRHITransitionInfo> Infos)
 	{
-		for (const auto& Transition : Transitions)
-		{
-			for (const auto& Active : ActiveTransitions)
-				for (const auto& Pending : Active->GetBufferTransitions())
-					requiref(!BufferTransitionsOverlap(Transition, Pending),
-						"A resource range cannot be transitioned while its split transition is open.");
-		}
-		if (Transitions.empty()) return;
-		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
-		checkf(!ActiveRenderPass,
-			"Buffer transitions cannot be recorded inside a render pass.");
-		const auto ValidationResult = ValidateBufferTransitions(Transitions);
-		requiref(ValidationResult,
-			"Invalid RHI buffer transition batch: {}", ToString(ValidationResult.error()));
-		RecordMutation<FCommands::FBufferTransitionCommand>(Transitions);
-		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Buffer);
+		if (Infos.empty()) return;
+		FCommands::CheckAccess(*this, Infos);
+		const auto Valid = ValidateTransitions(Infos);
+		requiref(Valid, "Invalid RHI transition: {}", Valid.error());
+		for (const auto& Info : Infos)
+			requiref(Info.IsWholeResource(), "Transition requires whole resources.");
+		RecordMutation<FCommands::FTransitionCommand>(Infos);
+		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = Infos.front().GetResource()->GetResourceType() == ERHIResourceType::Buffer ? EMutation::Buffer : EMutation::Texture);
 	}
 
-	auto FRHIComputeCommandList::TransitionTextures(
-		std::span<const FRHITextureTransition> Transitions) -> void
+	void FRHIComputeCommandList::TransitionInternal(std::span<const FRHITransitionInfo> Infos)
 	{
-		if (Transitions.empty()) return;
-		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
-		for (const auto& Transition : Transitions)
-			for (const auto& Active : ActiveTransitions)
-				for (const auto& Pending : Active->GetTextureTransitions())
-					requiref(!TextureTransitionsOverlap(Transition, Pending),
-						"A subresource range cannot be transitioned while its split transition is open.");
-		checkf(!ActiveRenderPass,
-			"Texture transitions cannot be recorded inside a render pass.");
-		const auto ValidationResult = ValidateTextureTransitions(Transitions);
-		requiref(ValidationResult,
-			"Invalid RHI texture transition batch: {}", ToString(ValidationResult.error()));
-		RecordMutation<FCommands::FTextureTransitionCommand>(Transitions);
-		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Texture);
+		if (Infos.empty()) return;
+		FCommands::CheckAccess(*this, Infos);
+		const auto Valid = ValidateTransitions(Infos);
+		requiref(Valid, "Invalid RHI transition: {}", Valid.error());
+		RecordCommand<FCommands::FTransitionInternalCommand>(Infos);
+	}
+
+	void FRHIComputeCommandList::SetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos)
+	{
+		if (Infos.empty()) return;
+		FCommands::CheckAccess(*this, Infos);
+		const auto Valid = ValidateTrackedAccess(Infos);
+		requiref(Valid, "Invalid tracked access: {}", Valid.error());
+		RecordMutation<FCommands::FSetTrackedAccessCommand>(Infos);
+		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = Infos.front().GetResource()->GetResourceType() == ERHIResourceType::Buffer ? EMutation::Buffer : EMutation::Texture);
 	}
 
 	auto FRHIComputeCommandList::AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void
@@ -3223,18 +3221,12 @@ namespace Durin
 			"Split transition begin cannot record the same object twice.");
 		for (const auto& Active : ActiveTransitions)
 		{
-			for (const auto& A : Active->GetBufferTransitions())
-				for (const auto& B : Transition->GetBufferTransitions())
-					requiref(!BufferTransitionsOverlap(A, B),
-						"Open split transitions cannot overlap one buffer range.");
-			for (const auto& A : Active->GetTextureTransitions())
-				for (const auto& B : Transition->GetTextureTransitions())
-					requiref(!TextureTransitionsOverlap(A, B),
-						"Open split transitions cannot overlap one texture range.");
+			for (const auto& A : Active->GetInfos())
+				for (const auto& B : Transition->GetInfos())
+					requiref(!A.Overlaps(B), "Open split transitions cannot overlap one resource range.");
 		}
 		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		ActiveTransitions.push_back(Transition);
-		// Begin does not publish tracked access. End owns the mutation.
 		RecordCommand<FCommands::FBeginTransitionCommand>(std::move(Transition));
 	}
 
@@ -3248,8 +3240,7 @@ namespace Durin
 			"Split transition end requires a matching begin on this command list.");
 		checkf(IsSingleRHIPipeline(ActivePipeline), "Resource barriers require an active pipeline.");
 		ActiveTransitions.erase(It);
-		RecordMutation<FCommands::FEndTransitionCommand>(std::move(Transition));
-		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Split);
+		RecordCommand<FCommands::FEndTransitionCommand>(std::move(Transition));
 	}
 
 	auto FRHICommandList::CopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
@@ -3475,7 +3466,8 @@ namespace Durin
 		auto Data = FRHITextureUploadData::Pack2D(GetTextureUploadDesc(*Texture),
 			MipIndex, ArraySlice, Region, SourcePitch, Source);
 		requiref(Data, "Invalid RHI texture upload: {}", ToString(Data.error()));
-		UpdateTexture2D(Texture, std::move(*Data));
+		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(*Data), true);
+		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Upload);
 	}
 
 	auto FRHICommandListBase::UpdateTexture3D(FRHITexture* Texture, uint32 MipIndex,
@@ -3485,7 +3477,8 @@ namespace Durin
 		auto Data = FRHITextureUploadData::Pack3D(GetTextureUploadDesc(*Texture),
 			MipIndex, Region, RowPitch, DepthPitch, Source);
 		requiref(Data, "Invalid RHI volume texture upload: {}", ToString(Data.error()));
-		UpdateTexture3D(Texture, std::move(*Data));
+		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(*Data), true);
+		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Upload);
 	}
 
 	auto FRHICommandListBase::UpdateTexture2D(FRHITexture* Texture,
@@ -3494,7 +3487,7 @@ namespace Durin
 		require(Texture && Data && !Data->IsVolume() && Texture->GetFormat() == Data->GetFormat());
 		require(ValidateTexture2DUpdate(GetTextureUploadDesc(*Texture), Data->GetMip(),
 			Data->GetLayer(), Data->GetRegion2D(), Data->GetLayout().RowPitch).has_value());
-		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data));
+		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data), false);
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Upload);
 	}
 
@@ -3504,7 +3497,7 @@ namespace Durin
 		require(Texture && Data && Data->IsVolume() && Texture->GetFormat() == Data->GetFormat());
 		require(ValidateTexture3DUpdate(GetTextureUploadDesc(*Texture), Data->GetMip(),
 			Data->GetRegion3D(), Data->GetLayout().RowPitch, Data->GetLayout().DepthPitch).has_value());
-		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data));
+		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data), false);
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Upload);
 	}
 

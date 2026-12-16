@@ -183,7 +183,7 @@ namespace Durin
 				CommandList.UpdateTexture2D(Base.EditorIconAtlas, 0, 0, Region,
 					FEditorIconAtlasLayout::RowPitchBytes,
 					std::as_bytes(std::span(Pixels)));
-				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
+				CommandList.Transition(std::array{Durin::FRHITransitionInfo{
 					Base.EditorIconAtlas, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 			}
@@ -245,11 +245,9 @@ namespace Durin
 		WriteDiscard(Upload->VertexBuffer, Vertices.data(), VertexBytes);
 		WriteDiscard(Upload->IndexBuffer, Indices.data(), IndexBytes);
 		const std::array BufferTransitions{
-			FRHIBufferTransition{Upload->VertexBuffer, 0, VertexBytes,
-				ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead},
-			FRHIBufferTransition{Upload->IndexBuffer, 0, IndexBytes,
-				ERHIAccess::TransferWrite, ERHIAccess::IndexBufferRead}};
-		CommandList.TransitionBuffers(BufferTransitions);
+			FRHITransitionInfo::Whole(Upload->VertexBuffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead),
+			FRHITransitionInfo::Whole(Upload->IndexBuffer, ERHIAccess::Discard, ERHIAccess::IndexBufferRead)};
+		CommandList.Transition(BufferTransitions);
 
 		for (const FPendingDraw& Pending : PendingDraws)
 		{

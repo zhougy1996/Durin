@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RHITransition.h"
+#include "Backend/RHIValidation.h"
 #include "RHIContext.h"
 #include "RHICommandList.h"
 #include "Renderers/MeshDrawCommandStats.h"
@@ -50,8 +51,10 @@ namespace Durin::Testing
 		auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState& InGraphicsPipelineState) -> void override {  }
 		auto RHIBindVertexBuffer(uint32 StreamIndex, FRHIBuffer* VertexBuffer, uint32 Offset) -> void override {  }
 		auto RHIBindIndexBuffer(FRHIBuffer* IndexBuffer, uint32 Offset) -> void override {  }
-		auto RHITransitionBuffers(std::span<const FRHIBufferTransition> Transitions) -> void override {  }
-		auto RHITransitionTextures(std::span<const FRHITextureTransition> Transitions) -> void override {  }
+		void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+		{
+			for (const auto& Info : Infos) RHIValidation::Commit(Info);
+		}
 		auto RHICopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination, std::span<const FRHIBufferCopyRegion> Regions) -> void override {  }
 		auto RHICopyBufferToTexture(FRHIBuffer* Source, FRHITexture* Destination, std::span<const FRHIBufferTextureCopyRegion> Regions) -> void override {  }
 		auto RHICopyTextureToBuffer(FRHITexture* Source, FRHIBuffer* Destination, std::span<const FRHIBufferTextureCopyRegion> Regions) -> void override {  }

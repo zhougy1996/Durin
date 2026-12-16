@@ -16,9 +16,15 @@ replaced the temporary sink and retained Tracy. P16 verified resolved
 transition inputs, correlated texture gates with declared ranges and
 isolated Vulkan barrier encoding. Serial replay now validates complete
 batches and publishes after recording.
-P16 is complete. Begin P17 with the [admission matrix](../Plans/RHIResourceStatePlanning.md#p17-admission-matrix).
-Prove exact barriers on stable same-queue resources first. Execution
-remains serial until that proof passes.
+P16 and [P17 Stage 4](../Plans/RHIParallelTranslation.md#stage-4-results)
+are complete on Win64. Manual transitions require whole resources.
+RDG records exact barriers and publishes one access and pipeline mask
+per surviving resource. RHI owns tracked access and optional logical
+validation. Upload and readback interfaces no longer carry source access.
+Vulkan keeps physical ownership and lifetime checks. A sporadic Vulkan
+test process failure has no confirmed cause. Barrier replay stays
+serial until [P17 Stage 5](../Plans/RHIParallelTranslation.md#stage-5-integrate-parallel-translation-and-qualify-the-common-path)
+proves ownership and acceptance order with reversed job completion.
 
 ## Outcome
 
@@ -73,12 +79,18 @@ distinguish worker participation from overlap and whole-call gain.
 - [x] P16: [Resource state planning](../Plans/RHIResourceStatePlanning.md).
   Value-only Vulkan encoding and ordered validation passed serial qualification.
   Discard-capable split batches resolve the current backing at End.
-- [ ] P17: Independent transition translation. After P16, admit proven lists
-  through the common executor. Exit when independent primaries can finish
-  in reverse order without a global transition fence, dependent state is
-  observed in order and cancellation cannot publish a failed result.
+- [ ] P17: [RHI validation and parallel translation](../Plans/RHIParallelTranslation.md).
+  After P16, align dynamic buffer replacement, graph final access,
+  texture transfers and discard on reuse with UE. Require a single RHI
+  source of published access and pipelines. Correct execution must be
+  independent of logical validation. Preserve native ownership and lifetime
+  checks. Only then admit eligible graph barriers with their consumers
+  through the common executor. Exit when reversed completion preserves
+  ordered validation, submission and cancellation, and publication and
+  other CPU mutations still synchronize.
 - [ ] P18: RDG parallel pass sets. After P17, record eligible prologues,
-  pass bodies and epilogues on the owning list. Exit with safe grouping
+  pass bodies and epilogues on the owning list using P17's existing RHI
+  path. Exit with safe grouping
   across compatible passes, verified alias, split and queue boundaries,
   and a repeat of the P15 workload using P15.5 to report recording and
   translation overlap.

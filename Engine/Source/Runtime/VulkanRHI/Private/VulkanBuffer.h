@@ -47,8 +47,6 @@ namespace Durin::VulkanRHI
 		auto GetBackingOffset() const -> uint32 { return GetBackingBuffer()->PageOffset; }
 		auto GetMappedSize() const -> uint32
 		{ const auto* Backing = GetBackingBuffer(); return Backing->PageBuffer ? Backing->PageSize : Backing->GetSize(); }
-		auto GetNativeRangeSize(uint64 Offset, uint64 Size) const -> uint64
-		{ const uint64 Available = GetMappedSize(); return Offset < Available ? std::min(Size, Available - Offset) : 0; }
 		VULKANRHI_API auto GetBackingBuffer() -> FVulkanBuffer*;
 		VULKANRHI_API auto GetBackingBuffer() const -> const FVulkanBuffer*;
 		auto GetWriteRange() const -> const std::shared_ptr<FRHIDynamicBufferWriteRange>& { return ActiveWriteRange; }
@@ -76,8 +74,10 @@ namespace Durin::VulkanRHI
 
 		auto Write(FVulkanCommandListContext& Context, uint32 Offset, FByteView Data) -> void;
 
-		auto GetStateTracker() -> FVulkanBufferStateTracker& { return GetBackingBuffer()->StateTracker; }
-		auto GetStateTracker() const -> const FVulkanBufferStateTracker& { return GetBackingBuffer()->StateTracker; }
+		auto GetValidationState() const -> RHIValidation::FBufferState& override
+		{ return GetBackingBuffer()->FRHIBuffer::GetValidationState(); }
+		auto GetStateTracker() -> FVulkanQueueOwnershipTracker& { return GetBackingBuffer()->StateTracker; }
+		auto GetStateTracker() const -> const FVulkanQueueOwnershipTracker& { return GetBackingBuffer()->StateTracker; }
 
 	protected:
 		FVulkanDevice& Device;
@@ -88,7 +88,7 @@ namespace Durin::VulkanRHI
 		TRefCountPtr<FVulkanBuffer> AliasOwner;
 		bool bAllowAliasing = false;
 
-		FVulkanBufferStateTracker StateTracker;
+		FVulkanQueueOwnershipTracker StateTracker;
 		std::string DebugName;
 		const bool bUniformBacking = false;
 		bool bSupportsMappedWrites = false;

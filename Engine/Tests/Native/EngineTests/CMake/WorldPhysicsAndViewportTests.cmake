@@ -133,6 +133,7 @@ if(DURIN_WITH_EDITOR)
 		DOMAINS viewport
 		MODULES engine level-editor mona static-mesh-build
 		STACKS editor
+		ENVIRONMENTS authored-shaders
 		PRIVATE_SOURCE_OWNER LevelEditor
 		PRIVATE_SOURCE_RATIONALE
 			"LevelEditor-owned viewport white-box coverage without exporting private DLL symbols."
@@ -151,6 +152,7 @@ if(DURIN_WITH_EDITOR)
 			CoreDObject
 			RHI
 			RenderCore
+			Renderer
 			Engine
 			ApplicationCore
 			MonaCore

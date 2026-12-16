@@ -116,10 +116,10 @@ namespace Durin
 				if (!Candidate.Views->GetOrCreate(Candidate.Depth, Attachment)) return Failure();
 				Candidate.Sampler = RHICreateSampler(MakeDirectionalShadowSamplerDesc());
 				if (!Candidate.Sampler) return Failure();
-				const std::array InitialTransition{FRHITextureTransition::Whole(
+				const std::array InitialTransition{FRHITransitionInfo::Whole(
 					Candidate.Depth, ERHIAccess::Discard,
 					ERHIAccess::GraphicsShaderRead)};
-				CommandList.TransitionTextures(InitialTransition);
+				CommandList.Transition(InitialTransition);
 				return FResult::Success(std::move(Candidate));
 			}, ReportRendererResourceCreateDiagnostic);
 		if (!Resources) return;

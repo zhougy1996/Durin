@@ -1,6 +1,7 @@
 #include "../../MaterialTestCompilation.h"
 #include "MeshDrawCommandTestSupport.h"
 #include "RHITransition.h"
+#include "Backend/RHIValidation.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
 #include "GPUScene.h"
@@ -72,8 +73,8 @@ namespace
 			{ RasterOperations.emplace_back("Begin"); }
 			auto RHIBindVertexBuffer(uint32, FRHIBuffer*, uint32) -> void override
 			{ ADD_FAILURE() << "Unexpected vertex buffer binding"; }
-			std::vector<std::vector<FRHIBufferTransition>> BufferBatches;
-			std::vector<std::vector<FRHITextureTransition>> TextureBatches;
+			std::vector<std::vector<FRHITransitionInfo>> BufferBatches;
+			std::vector<std::vector<FRHITransitionInfo>> TextureBatches;
 			auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginFrame"; }
 			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
@@ -102,10 +103,25 @@ namespace
 			{ ADD_FAILURE() << "Unexpected backend operation: RHISetGraphicsPipelineState"; }
 			auto RHIBindIndexBuffer(FRHIBuffer* IndexBuffer, uint32 Offset) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIBindIndexBuffer"; }
-			auto RHITransitionBuffers(std::span<const FRHIBufferTransition> Transitions) -> void override
-			{ BarrierOperations.emplace_back("FullBuffer"); BufferBatches.emplace_back(Transitions.begin(), Transitions.end()); }
-			auto RHITransitionTextures(std::span<const FRHITextureTransition> Transitions) -> void override
-			{ BarrierOperations.emplace_back("FullTexture"); TextureBatches.emplace_back(Transitions.begin(), Transitions.end()); }
+			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+			{
+				std::vector<FRHITransitionInfo> Buffers, Textures;
+				for (const auto& Info : Infos)
+				{
+					RHIValidation::Commit(Info);
+					(Info.Buffer ? Buffers : Textures).push_back(Info);
+				}
+				if (!Buffers.empty())
+				{
+					BarrierOperations.emplace_back("FullBuffer");
+					BufferBatches.emplace_back(std::move(Buffers));
+				}
+				if (!Textures.empty())
+				{
+					BarrierOperations.emplace_back("FullTexture");
+					TextureBatches.emplace_back(std::move(Textures));
+				}
+			}
 			auto RHIBeginTransition(const std::shared_ptr<FRHITransition>&) -> void override
 			{ BarrierOperations.emplace_back("BeginSplit"); }
 			auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override
@@ -1289,6 +1305,8 @@ namespace
             Graph.BeginCapture();
             Graph.Configure({.bEnablePassCulling = true});
             auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("InstanceData", 128, 4, EBufferUsageFlags::StructuredBuffer));
+            Commands.SwitchPipeline(ERHIPipeline::Graphics);
+            Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead)});
             const auto Resource = Graph.RegisterExternalBuffer(Buffer, "InstanceData", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
             const auto View = Graph.CreateSRV(Resource, 16, 64);
             const auto SceneUB = Graph.CreateUniformBuffer(FGPUSceneResourceParameters{View, View, View});
@@ -1402,6 +1420,10 @@ namespace
             auto Arguments = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Args", 128, 4, EBufferUsageFlags::DrawIndirect));
             FRDGBuilder Graph;
             auto P = Graph.AllocParameters<FInstanceCullingDrawParams>();
+            Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
+            Executor.GetImmediateCommandList().Transition(std::array{
+                FRHITransitionInfo::Whole(Ids.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead),
+                FRHITransitionInfo::Whole(Arguments.GetReference(), ERHIAccess::None, ERHIAccess::IndirectArgumentRead)});
             P->InstanceIds[P->Visible] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Graph.RegisterExternalBuffer(Ids, "Ids", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead), 16, 64)});
             const auto SceneBuffer = Graph.FindExternalBuffer(Ids);
             P->Scene = Graph.CreateUniformBuffer(FGPUSceneResourceParameters{
@@ -1566,6 +1588,8 @@ namespace
             EXPECT_TRUE(CPUOnly.CreatePassStats({})); EXPECT_FALSE(CPUOnly.CollectGPUVisibilityStats());
             EXPECT_FALSE(CPUOnly.QueueDrawRDGIndirectArgsReadback(Graph, {}, {}, 64, Expected, {}, [] { return true; }));
             auto Buffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create("StatsArgs", sizeof(Expected), 4, EBufferUsageFlags::SourceCopy));
+            Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
+            Executor.GetImmediateCommandList().Transition(std::array{FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::None, ERHIAccess::TransferRead)});
             const auto Handle = Graph.RegisterExternalBuffer(Buffer, "StatsArgs", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
             const auto Producer = RDGTest::AddPass(Graph, "DrawProducer", ERDGPassType::Copy, RDGTest::FEmpty{},
                 [&](FRHICommandListImmediate&) { bDrawRecorded = true; });

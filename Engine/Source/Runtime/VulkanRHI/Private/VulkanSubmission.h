@@ -7,6 +7,7 @@
 #include "RHIContext.h"
 
 #include "VulkanPlatform.h"
+#include "VulkanTransition.h"
 
 #include "RHICompletion.h"
 

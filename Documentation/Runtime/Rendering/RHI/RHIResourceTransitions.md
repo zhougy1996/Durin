@@ -18,29 +18,25 @@ attachment access, presentation, and discard.
 
 Compatible read-only intents may be combined. Write intents are exclusive,
 apart from the deliberately named shader read/write states. `None` represents
-an uninitialized tracked state. `Discard` is valid only as an expected state:
-it is a compatibility wildcard that discards prior contents while retaining
-all tracked source stages and accesses, and never becomes the resulting state.
-New transitions express content discard independently with
-`bDiscardContents`, keeping an exact `ExpectedBefore`. Vulkan may use an
-undefined old image layout for discard, but still waits for every overlapping
-tracked access, including mixed ranges in resources reused across graphs.
+an uninitialized tracked state. Vulkan maps a fresh `None` source without
+consulting previous accesses. `Discard` as a source orders all commands
+and memory reads and writes with undefined old image layout. When the
+producer is known, `bDiscardContents` drops contents while retaining its
+exact source scope. Queue family transfers still require matching handoffs.
 
-`ExpectedBefore` is a checked precondition, not a hint. Replay fails with a
-resource-qualified diagnostic when the tracked state for any selected range
-does not match it. `RequiredAfter` becomes the tracked state only after the
-complete transition batch has validated and its barrier has been recorded.
+An exact `ExpectedBefore` supplies the source scope. Enabled logical
+validation checks it against the current range. Recording the barrier alone
+does not publish the requested access.
 
 ## Exact Transition Descriptors
 
-Include `RHITransition.h` for buffer and texture handoffs. The split-barrier
-object remains in `Experimental/RHITransition.h`.
-
-`FRHIBufferTransition` names a nonempty byte range with `Offset` and `Size`.
-`FRHITextureTransition` names nonempty color, depth, or stencil aspects and an
-exact mip and array-layer range through `FRHITextureSubresourceRange`.
-`FRHIBufferTransition::Whole` and `FRHITextureTransition::Whole` construct the
-corresponding whole-resource ranges; they do not weaken range validation.
+Include `RHITransition.h` for `FRHITransitionInfo` and `FRHITrackedAccessInfo`.
+The former describes a barrier with a source, destination and discard intent.
+A barrier selects exact bytes or image aspects, mips and layers.
+Publication names a whole `FRHIViewableResource`, its access and the
+pipeline mask. Each texture or buffer holds one `FRHITrackedAccess`.
+Split objects live in
+`Experimental/RHITransition.h`.
 
 Public validation rejects null or wrong-kind resources, empty and overflowing
 ranges, out-of-bounds subresources, invalid aspect/format combinations,
@@ -50,17 +46,28 @@ and texture aspects, mips, or layers remain independently tracked.
 
 ## Recording and Replay
 
-`FRHIComputeCommandList::TransitionBuffers` and `TransitionTextures` record typed
-commands on regular or immediate command lists. A command owns its descriptor
-payload and retains every referenced resource until replay completes. Empty
-batches are no-ops. Nonempty batches, split transitions and aliasing barriers
-require an active Graphics or AsyncCompute pipeline outside a render pass.
-RDG or the direct caller records attachment transitions outside the pass.
+Use `FRHIComputeCommandList::Transition` for a batch of whole resources.
+`FRHITransitionInfo::Whole` selects all bytes or all format aspects, mips
+and array layers. Every entry must cover its complete resource, even if a
+set of partial entries would collectively cover it. Invalid batches fail
+before recording. One command owns the mixed descriptors and references,
+encodes barriers, then publishes under a mutation fence.
 
-Replay uses `GetComputeContext()` to call `RHITransitionBuffers` and
-`RHITransitionTextures`. Command ordering, retained lifetime, and observed
-state are identical in inline and dedicated-thread execution. Callers can wait
-on the closed submission’s completion event or CPU fence.
+Use `TransitionInternal` for explicit barriers, including partial ranges.
+It shares the backend operation with manual transitions. It leaves access
+publication to the owner. `SetTrackedAccess` takes publication descriptors
+without source or discard fields. Repeated resources and empty pipeline
+masks are invalid. A patch alone cannot publish partial state. Reconcile
+the whole resource before publishing. Empty batches are
+no-ops. Nonempty batches require an active pipeline outside a render pass.
+RDG compiles one final access for each published resource. The graphics
+epilogue reconciles unused texture subresources too, then publishes whole
+resources even when the last use needed no further barrier. Pending
+publication keeps its physical backing until the command takes ownership.
+A transient lifetime ending in discard has no publication. RDG texture
+uploads consume the graph barrier directly. Standalone uploads publish
+using the queue context pipeline even when the list has no active pipeline.
+Extraction slots and GPU completion do not update access.
 
 ## Split Transition Contract
 
@@ -72,7 +79,9 @@ same command list, cannot nest the same object, cannot overlap another open
 transition on the same range, and are illegal inside a render pass. A command
 list cannot be sealed while a transition remains open. Graph and manual callers
 must not access a transitioned range between the pair; overlapping ordinary
-transition commands are rejected while it is open.
+transition commands and publications are rejected while it is open.
+Begin and End record barriers only. A manual caller that needs subsequent
+tracked reads calls `SetTrackedAccess` after reconciling all ranges at End.
 
 Backend split support is published by `FRHIQueueCapabilities::bSplitBarriers`
 independently of independent-compute or queue-family support. An unsupported
@@ -82,8 +91,8 @@ state updates, resource retention, and results without claiming overlap.
 
 On event-capable Vulkan queues, Begin validates the whole batch and
 records the physical queue. If any buffer permits `CPUWriteDiscard`, the
-batch uses no event. Even a disjoint write can move the populated prefix
-to another allocation. End must run on the original queue, validate both
+batch uses no event. A discard lock can replace the entire allocation.
+End must run on the original queue, validate both
 resource groups and record full barriers against the current backing.
 This also applies before the first mapped write. Discarding the entire
 buffer while a range is in transition still violates the access rule.
@@ -119,31 +128,26 @@ Neither result establishes independent GPU queue overlap.
 
 ## Metal State Authority
 
-Metal stores portable access state with each native resource wrapper. Buffer byte
-ranges and texture aspect/mip/layer ranges remain independent. Replay preflights
-an entire transition batch, including native resource identity and exact
-`ExpectedBefore`, before applying any `RequiredAfter`. A mismatch reports the
-resource, selected range, expected, tracked and requested accesses. `Discard`
-waives only the previous-state comparison; `bDiscardContents` does not waive it.
+Metal checks the entire batch for descriptor validity and native identity.
+Optional RHI validation verifies each source before applying any destination.
+Only an unknown-producer discard waives the previous access comparison.
 
 The current backend uses one queue and tracked Metal resources, so these portable
 state updates require no separate native barrier. Ending transfer/compute encoders
 and the existing command ordering preserve native hazard synchronization. Split
 transition fallback uses the same checked ordinary transition path.
 
-Buffer initialization and convenience writes publish canonical usage access;
-raw uploads publish `TransferWrite`. Texture uploads publish the canonical shader
-read or storage access for their selected subresource. Render passes validate
-attachment access without changing it. Native
-hazard tracking does not replace these portable state preconditions.
+Raw uploads leave the written range in `TransferWrite`. The caller
+transitions to the next use. Render passes validate attachment access
+without changing it. Native hazard tracking does not replace these
+portable state preconditions.
 
 ## Vulkan State Authority
 
-Each Vulkan buffer owns an interval state tracker, and each Vulkan texture owns
-state per aspect, mip, and array layer. Explicit transitions, buffer writes,
-texture initialization and upload, readback, render-pass entry, and
-swapchain acquire and presentation all validate or update these same trackers.
-There is no parallel layout-only authority.
+Vulkan tracks physical ownership by byte range or aspect, mip and layer.
+Logical access checks use optional RHI validation. Sources for execution
+come from explicit barriers or resource-level RHI publication. The swapchain
+keeps present state per image across wrapper rebinding.
 
 Barrier source checks compare the complete tracked mask, subject to the
 documented wildcards. When a binding consumes a merged read-only state,
@@ -152,15 +156,18 @@ requested read bits. A sampled image can combine graphics and compute
 shader reads. Write bindings still require an exact state, and released
 queue ownership prevents use even if the access mask matches.
 
-RHI recording validates the transition descriptors. During ordered Vulkan
-replay, the context checks access and queue ownership for the entire
-same-queue batch, including in Shipping. A bad tail prevents any barrier
-or claim for that batch. The full-barrier fallback checks buffers and
-textures together. The context selects the backing before encoding.
+RHI recording validates transition descriptors. Before encoding, Vulkan
+checks queue ownership across the full batch, including both resource
+types on split fallback. Optional RHI validation checks logical access
+at the same boundary. A rejected tail leaves the batch unrecorded.
 Exact sources use `MapVulkanResourceState(ExpectedBefore)` directly.
-Only `None`, compatibility `Discard` and texture `Tracked` consult source
-history for encoding. An exact discard retains the source scope and uses
-an undefined old layout. The context resolves depth and back-buffer layout
+Ordered replay resolves a tracked source from the published resource
+without changing the original descriptor. Explicit pairs skip that read.
+A `Tracked` destination restores published access. Fresh resources begin
+at `None`. A destination must resolve to a usable access. Split Begin resolves once for both halves. Queue transfers
+resolve at release against the logical resource before capturing the backing.
+The physical queue pair remains authoritative for ownership.
+The context resolves depth and back-buffer layout
 rules before handing values to the encoder.
 
 `FVulkanBufferBarrier` and `FVulkanImageBarrier` take native handles,
@@ -170,27 +177,46 @@ selects one native representation. Synchronization2 carries stage masks
 per barrier. Legacy calls accumulate them across the operation. Vectors
 reserve only the current batch size and stay local to the operation.
 The same synchronization2 encoder supplies same-queue split events.
-Recording and tracker publication stay serial. Split Begin validates
+Command lists with transitions still replay serially. Split Begin validates
 without publishing. End checks the logical inputs again before recording
-the wait or full barrier. Only a successful return from recording publishes ownership and
-access once per range. An interrupted recording leaves earlier completed
-batches intact. This guarantee does not roll back native commands or GPU
-failures. Cross-queue ownership transfers retain their separate ordered path.
+the wait or full barrier. Successful recording claims queue ownership
+and advances optional validation state. Only explicit publication changes
+the access read by later unknown sources. Queue transfer, host writes,
+renames and image acquisition keep their own ordered responsibilities.
 
 `IndirectArgumentRead` is a buffer-only, combinable read intent admitted only
 for `DrawIndirect` resources. Vulkan maps it to draw-indirect stage and
 indirect-command-read access in both synchronization2 and legacy forms; it is
 not a graphics or compute shader read.
 
-A transition batch is validated completely before native recording begins.
-Buffer intervals split around exact writes and merge again when adjacent
-ranges reach the same state. Texture state changes only for the selected
-planes and subresources. Tracker state commits after barrier recording returns,
-so a rejected batch cannot partially advance the authority.
+Only the ordered context records barriers. With RHI validation enabled,
+RHI keeps diagnostic byte intervals and per-plane, mip and layer states
+on demand. A publication batch must match both access and pipeline mask
+on every range before the context writes any entry. Ordinary transitions
+use the executing pipeline and queue transfers advance validation on
+acquire. Resource implementations can initialize or reset tracked state
+when their backing changes.
+
+Each `FOperation` retains the buffer backing or texture, range, access and
+executing pipeline. Every selected range must include that pipeline.
+A shared pipeline mask permits either consumer, but publication still
+requires exact equality. Ordered contexts replay uses immediately.
+Independent contexts collect uses in an optional FTracker. Finalization
+moves the list into the existing child or command batch, including checks
+without native commands. Replay follows child or submission order before
+native forwarding. Cancellation releases the references. Transition
+preflight, split markers and publication stay on the ordered owner.
+
+Debug and Release enable diagnostics by default. Set
+`DURIN_RHI_VALIDATION=off` before startup to disable them. Shipping skips
+the same checks. No deferred use records or intermediate validation ranges
+are created in that mode. Descriptor shape, lifetime, queue ownership,
+source resolution, publication and native Vulkan validation are independent
+of this setting. Preserved image ranges must have a single source layout.
 
 Color and resolve targets require `ColorAttachmentReadWrite`. The pass declares
 `DepthStencilAccess` for depth/stencil targets, including read-only and sampled
-depth. Begin validates the selected view ranges. End leaves these states intact.
+depth. Begin declares the selected view ranges for validation. End leaves these states intact.
 Load and store actions control preservation of contents. Clearing or discarding
 does not replace the entry barrier or remove synchronization with prior writes.
 
@@ -199,9 +225,9 @@ the exact range before the pass and records a transition to the next use,
 including `Present` for a back buffer. Vulkan uses the same native attachment
 layout at both ends of a pass. Its single subpass adds no external dependencies.
 Consecutive writes to the same attachment require a barrier even when the
-access remains unchanged. Upload and readback temporarily enter
-transfer states through the same mapping and restore the exact prior tracked
-state. Swapchain state is retained per native image across wrapper rebinding;
+access remains unchanged. Uploads leave transfer write access. Readback
+uses transfer read and restores the requested source state when needed.
+Swapchain state is retained per native image across wrapper rebinding;
 acquire and present do not imply queue-family ownership transfer.
 
 ## Boundary and Follow-ups

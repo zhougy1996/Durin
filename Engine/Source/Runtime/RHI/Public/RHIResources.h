@@ -5,6 +5,7 @@
 
 #include "RHIAPI.h"
 #include "RHIAccess.h"
+#include "RHITransition.h"
 #include "RHIFwd.h"
 #include "RHIShaderBindingLayout.h"
 #include "RHIDefinitions.h"
@@ -613,28 +614,28 @@ namespace Durin
 		FVector3& OutDirection
 	) -> bool;
 
-	// Represents a backend texture created from an immutable texture descriptor.
-	class FRHITexture : public FRHIResource
+	namespace RHIValidation { class FBufferState; class FTextureState; }
+
+	class FRHIViewableResource : public FRHIResource
 	{
 	public:
-		FRHITexture()
-			: FRHIResource(ERHIResourceType::Texture)
-		{
-		}
+		auto GetTrackedAccess() const -> FRHITrackedAccess { return TrackedAccess; }
 
-		explicit FRHITexture(const FRHITextureDesc& InDesc)
-			: FRHIResource(ERHIResourceType::Texture)
-			, Dimension(InDesc.Dimension)
-			, SizeX(static_cast<uint32>(InDesc.Extent.x))
-			, SizeY(static_cast<uint32>(InDesc.Extent.y))
-			, SizeZ(InDesc.Depth)
-			, PixelFormat(InDesc.Format)
-			, ArraySize(InDesc.ArraySize)
-			, NumMips(InDesc.NumMips)
-			, NumSamples(InDesc.NumSamples)
-			, Flags(InDesc.Flags)
-		{
-		}
+	protected:
+		friend class IRHIComputeContext;
+		void SetTrackedAccess(FRHITrackedAccess Value) { TrackedAccess = Value; }
+		explicit FRHIViewableResource(ERHIResourceType Type) : FRHIResource(Type) {}
+		FRHITrackedAccess TrackedAccess;
+	};
+
+	// Represents a backend texture created from an immutable texture descriptor.
+	class FRHITexture : public FRHIViewableResource
+	{
+	public:
+		RHI_API FRHITexture();
+		RHI_API explicit FRHITexture(const FRHITextureDesc& InDesc);
+		RHI_API ~FRHITexture() override;
+		RHI_API auto GetValidationState() const -> RHIValidation::FTextureState&;
 
 		auto GetDimension() const -> ETextureDimension { return Dimension; }
 		auto GetSizeX() const -> uint32 { return SizeX; }
@@ -650,12 +651,7 @@ namespace Durin
 		virtual auto HasExternalBacking() const -> bool { return false; }
 
 	protected:
-		explicit FRHITexture(ERHIResourceType InResourceType)
-			: FRHIResource(InResourceType)
-		{
-			check(InResourceType == ERHIResourceType::Texture
-				|| InResourceType == ERHIResourceType::TextureReference);
-		}
+		RHI_API explicit FRHITexture(ERHIResourceType InResourceType);
 
 		ETextureDimension Dimension = ETextureDimension::Texture2D;
 		uint32 SizeX = 0;
@@ -666,6 +662,12 @@ namespace Durin
 		uint8 NumMips = 1;
 		uint8 NumSamples = 1;
 		ETextureCreateFlags Flags = ETextureCreateFlags::None;
+		void SwapAccess(FRHITexture& Other)
+		{
+			std::swap(TrackedAccess, Other.TrackedAccess);
+			ValidationState.swap(Other.ValidationState);
+		}
+		mutable std::unique_ptr<RHIValidation::FTextureState> ValidationState;
 	};
 
 	// Represents a window presentation surface and its backend swapchain state.
@@ -1666,14 +1668,12 @@ namespace Durin
 	RHI_API auto GetBufferUploadStats() -> FRHIBufferUploadStats;
 
 	// GPU buffer identity; usage and views describe how commands consume its contents.
-	class FRHIBuffer : public FRHIResource
+	class FRHIBuffer : public FRHIViewableResource
 	{
 	public:
-		explicit FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc)
-			: FRHIResource(ERHIResourceType::Buffer)
-			, Desc(static_cast<FRHIBufferDesc>(InCreateDesc)) // NOLINT Slice off the DebugName and only keep the FRHIBufferDesc part of the create desc
-		{
-		}
+		RHI_API explicit FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc);
+		RHI_API ~FRHIBuffer() override;
+		virtual RHI_API auto GetValidationState() const -> RHIValidation::FBufferState&;
 
 		auto GetDesc() const -> FRHIBufferDesc const& { return Desc; }
 
@@ -1694,6 +1694,7 @@ namespace Durin
 
 	protected:
 		FRHIBufferDesc Desc;
+		mutable std::unique_ptr<RHIValidation::FBufferState> ValidationState;
 	};
 
 	// Layout-defined shader parameters. Native backends own the current allocation;

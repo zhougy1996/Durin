@@ -506,7 +506,7 @@ float4 FragmentMain() : SV_Target
 						PassInfo.ColorRenderTargets[0] = Color;
 						PassInfo.ColorClearValues[0] =
 							FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
-						CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(PassInfo.ColorRenderTargets[0],
+						CommandList.Transition(std::array{FRHITransitionInfo::Whole(PassInfo.ColorRenderTargets[0],
 							ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 						CommandList.BeginRenderPass(
 							PassInfo,

@@ -10,22 +10,6 @@ namespace Durin::VulkanRHI
 			| ERHIAccess::TransferRead | ERHIAccess::HostRead
 			| ERHIAccess::IndirectArgumentRead;
 
-		auto MatchesAccess(ERHIAccess Tracked, ERHIAccess Expected, EVulkanAccessCheck Mode, ERHIAccess AllowedReads) -> bool
-		{
-			if (Tracked == Expected) return true;
-			return Mode == EVulkanAccessCheck::Binding && Expected != ERHIAccess::None
-				&& EnumHasAllFlags(AllowedReads, Tracked) && EnumHasAllFlags(Tracked, Expected);
-		}
-
-		auto MergeSource(FVulkanResourceStateMapping& Result, ERHIAccess Access) -> void
-		{
-			const auto Source = MapVulkanResourceState(Access);
-			Result.StageMask2 |= Source.StageMask2;
-			Result.AccessMask2 |= Source.AccessMask2;
-			Result.LegacyStageMask |= Source.LegacyStageMask;
-			Result.LegacyAccessMask |= Source.LegacyAccessMask;
-		}
-
 		auto ForEachAspect(ERHITextureAspect Aspects, const auto& Function) -> void
 		{
 			for (ERHITextureAspect Aspect : {ERHITextureAspect::Color, ERHITextureAspect::Depth, ERHITextureAspect::Stencil})
@@ -151,7 +135,17 @@ namespace Durin::VulkanRHI
 	auto MapVulkanResourceState(ERHIAccess Access) -> FVulkanResourceStateMapping
 	{
 		FVulkanResourceStateMapping Result;
-		if (Access == ERHIAccess::None || Access == ERHIAccess::Discard)
+		if (Access == ERHIAccess::Discard)
+		{
+			// Contents are dead, but earlier uses of the allocation may still be in flight.
+			Result.StageMask2 = vk::PipelineStageFlagBits2::eAllCommands;
+			Result.AccessMask2 = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite;
+			Result.LegacyStageMask = vk::PipelineStageFlagBits::eAllCommands;
+			Result.LegacyAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite;
+			Result.bTextureCompatible = true;
+			return Result;
+		}
+		if (Access == ERHIAccess::None)
 		{
 			Result.LegacyStageMask = vk::PipelineStageFlagBits::eTopOfPipe;
 			Result.bTextureCompatible = true;
@@ -338,115 +332,20 @@ namespace Durin::VulkanRHI
 			: vk::ImageLayout::eGeneral;
 	}
 
-	FVulkanBufferStateTracker::FVulkanBufferStateTracker(uint64 Size)
-		: Intervals{{0, Size, ERHIAccess::None}}, Ownership(Size)
-	{
-		check(Size > 0);
-	}
-
-	auto FVulkanBufferStateTracker::Validate(uint64 Offset, uint64 Size,
-		ERHIAccess Expected, ERHIAccess& OutTracked, EVulkanAccessCheck Mode) const -> bool
-	{
-		if (Ownership.IsReleased(Offset, Size)) return false;
-		bool bFound = false;
-		for (const FInterval& Interval : Intervals)
-		{
-			if (Interval.Offset >= Offset + Size || Offset >= Interval.Offset + Interval.Size) continue;
-			if (!bFound) { OutTracked = Interval.Access; bFound = true; }
-			if (Expected != ERHIAccess::Discard && !MatchesAccess(Interval.Access, Expected, Mode, ReadMask)) return false;
-		}
-		return bFound;
-	}
-
-	auto FVulkanBufferStateTracker::GetBarrierSource(uint64 Offset, uint64 Size) const
-		-> FVulkanResourceStateMapping
-	{
-		FVulkanResourceStateMapping Result;
-		for (const auto& Interval : Intervals)
-			if (Interval.Offset < Offset + Size && Offset < Interval.Offset + Interval.Size)
-				MergeSource(Result, Interval.Access);
-		return Result;
-	}
-
-	auto FVulkanBufferStateTracker::Apply(uint64 Offset, uint64 Size, ERHIAccess Access) -> void
-	{
-		requiref(!Ownership.IsReleased(Offset, Size), "Cannot change access while queue ownership is released.");
-		std::vector<FInterval> Result;
-		for (const FInterval& Interval : Intervals)
-		{
-			const uint64 End = Interval.Offset + Interval.Size;
-			const uint64 UpdateEnd = Offset + Size;
-			if (End <= Offset || Interval.Offset >= UpdateEnd) { Result.push_back(Interval); continue; }
-			if (Interval.Offset < Offset) Result.push_back({Interval.Offset, Offset - Interval.Offset, Interval.Access});
-			Result.push_back({std::max(Interval.Offset, Offset), std::min(End, UpdateEnd) - std::max(Interval.Offset, Offset), Access});
-			if (End > UpdateEnd) Result.push_back({UpdateEnd, End - UpdateEnd, Interval.Access});
-		}
-		Intervals.clear();
-		for (const FInterval& Interval : Result)
-		{
-			if (!Intervals.empty() && Intervals.back().Access == Interval.Access
-				&& Intervals.back().Offset + Intervals.back().Size == Interval.Offset)
-				Intervals.back().Size += Interval.Size;
-			else Intervals.push_back(Interval);
-		}
-	}
-
-	FVulkanTextureStateTracker::FVulkanTextureStateTracker(uint32 NumMips, uint32 NumLayers)
-		: MipCount(NumMips), LayerCount(NumLayers), States(static_cast<size_t>(NumMips) * NumLayers * 3, ERHIAccess::None)
+	FVulkanTextureOwnership::FVulkanTextureOwnership(uint32 NumMips, uint32 NumLayers)
+		: MipCount(NumMips), LayerCount(NumLayers)
 		, Ownership(static_cast<uint64>(NumMips) * NumLayers * 3)
 	{
 		check(NumMips > 0 && NumLayers > 0);
 	}
 
-	auto FVulkanTextureStateTracker::GetIndex(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> size_t
+	auto FVulkanTextureOwnership::GetIndex(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> size_t
 	{
 		uint32 Plane = Aspect == ERHITextureAspect::Color ? 0 : Aspect == ERHITextureAspect::Depth ? 1 : 2;
 		return (static_cast<size_t>(Plane) * LayerCount + Layer) * MipCount + Mip;
 	}
 
-	auto FVulkanTextureStateTracker::Get(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> ERHIAccess
-	{
-		return States[GetIndex(Aspect, Mip, Layer)];
-	}
-
-	auto FVulkanTextureStateTracker::Validate(const FRHITextureSubresourceRange& Range,
-		ERHIAccess Expected, ERHIAccess& OutTracked, EVulkanAccessCheck Mode) const -> bool
-	{
-		bool bFound = false;
-		bool bValid = true;
-		ForEachAspect(Range.Aspects, [&](ERHITextureAspect Aspect) {
-			for (uint32 Layer = Range.FirstArrayLayer; Layer < Range.FirstArrayLayer + Range.NumArrayLayers; ++Layer)
-				for (uint32 Mip = Range.FirstMip; Mip < Range.FirstMip + Range.NumMips; ++Mip)
-				{
-					const ERHIAccess Tracked = Get(Aspect, Mip, Layer);
-					if (Ownership.IsReleased(GetIndex(Aspect, Mip, Layer), 1)) bValid = false;
-					if (!bFound) { OutTracked = Tracked; bFound = true; }
-					if (Expected != ERHIAccess::Discard && Expected != ERHIAccess::Tracked
-						&& !MatchesAccess(Tracked, Expected, Mode, SampledDepthRead | ERHIAccess::ComputeShaderRead))
-						bValid = false;
-				}
-		});
-		return bFound && bValid;
-	}
-
-	auto FVulkanTextureStateTracker::GetBarrierSource(
-		const FRHITextureSubresourceRange& Range, bool bDiscardContents) const
-		-> FVulkanResourceStateMapping
-	{
-		FVulkanResourceStateMapping Result;
-		ForEachAspect(Range.Aspects, [&](ERHITextureAspect Aspect) {
-			for (uint32 Layer = Range.FirstArrayLayer; Layer < Range.FirstArrayLayer + Range.NumArrayLayers; ++Layer)
-				for (uint32 Mip = Range.FirstMip; Mip < Range.FirstMip + Range.NumMips; ++Mip)
-				{
-					const ERHIAccess Access = Get(Aspect, Mip, Layer);
-					MergeSource(Result, Access);
-					if (!bDiscardContents) Result.Layout = MapVulkanResourceState(Access).Layout;
-				}
-		});
-		return Result;
-	}
-
-	auto FVulkanTextureStateTracker::CanUseOwnership(const FRHITextureSubresourceRange& Range, uint32 Family) const -> bool
+	auto FVulkanTextureOwnership::CanUseOwnership(const FRHITextureSubresourceRange& Range, uint32 Family) const -> bool
 	{
 		if (Range.NumMips == 0 || Range.NumArrayLayers == 0 || Range.FirstMip >= MipCount
 			|| Range.NumMips > MipCount - Range.FirstMip || Range.FirstArrayLayer >= LayerCount
@@ -461,7 +360,7 @@ namespace Durin::VulkanRHI
 		return bValid;
 	}
 
-	auto FVulkanTextureStateTracker::ClaimOwnership(const FRHITextureSubresourceRange& Range, uint32 Family) -> bool
+	auto FVulkanTextureOwnership::ClaimOwnership(const FRHITextureSubresourceRange& Range, uint32 Family) -> bool
 	{
 		if (!CanUseOwnership(Range, Family)) return false;
 		ForEachAspect(Range.Aspects, [&](ERHITextureAspect Aspect) {
@@ -471,7 +370,7 @@ namespace Durin::VulkanRHI
 		return true;
 	}
 
-	auto FVulkanTextureStateTracker::GetOwnershipRanges(const FRHITextureSubresourceRange& Range) const
+	auto FVulkanTextureOwnership::GetOwnershipRanges(const FRHITextureSubresourceRange& Range) const
 		-> std::vector<FVulkanQueueOwnershipTracker::FRange>
 	{
 		if (Range.NumMips == 0 || Range.NumArrayLayers == 0 || Range.FirstMip >= MipCount
@@ -486,40 +385,11 @@ namespace Durin::VulkanRHI
 		return Result;
 	}
 
-	auto FVulkanTextureStateTracker::ReleaseOwnership(const FRHITextureSubresourceRange& Range,
+	auto FVulkanTextureOwnership::ReleaseOwnership(const FRHITextureSubresourceRange& Range,
 		uint32 Source, uint32 Destination, uint64 TransferId) -> bool
 	{ return Ownership.ReleaseRanges(GetOwnershipRanges(Range), Source, Destination, TransferId); }
 
-	auto FVulkanTextureStateTracker::AcquireOwnership(const FRHITextureSubresourceRange& Range,
+	auto FVulkanTextureOwnership::AcquireOwnership(const FRHITextureSubresourceRange& Range,
 		uint32 Source, uint32 Destination, uint64 TransferId) -> bool
 	{ return Ownership.AcquireRanges(GetOwnershipRanges(Range), Source, Destination, TransferId); }
-
-	auto FVulkanTextureStateTracker::Apply(const FRHITextureSubresourceRange& Range, ERHIAccess Access) -> void
-	{
-		bool bReleased = false;
-		ForEachAspect(Range.Aspects, [&](ERHITextureAspect Aspect) {
-			for (uint32 Layer = Range.FirstArrayLayer; Layer < Range.FirstArrayLayer + Range.NumArrayLayers; ++Layer)
-				bReleased |= Ownership.IsReleased(GetIndex(Aspect, Range.FirstMip, Layer), Range.NumMips);
-		});
-		requiref(!bReleased, "Cannot change access while queue ownership is released.");
-		ForEachAspect(Range.Aspects, [&](ERHITextureAspect Aspect) {
-			for (uint32 Layer = Range.FirstArrayLayer; Layer < Range.FirstArrayLayer + Range.NumArrayLayers; ++Layer)
-				for (uint32 Mip = Range.FirstMip; Mip < Range.FirstMip + Range.NumMips; ++Mip)
-				{
-					States[GetIndex(Aspect, Mip, Layer)] = Access;
-				}
-		});
-	}
-
-	auto ValidateVulkanTextureDescriptorState(
-		const FVulkanTextureStateTracker& Tracker,
-		const FRHITextureSubresourceRange& Range,
-		ERHIBindingType BindingType, ERHIAccess& OutTracked) -> bool
-	{
-		if (BindingType == ERHIBindingType::Texture)
-			return Tracker.Validate(Range, ERHIAccess::GraphicsShaderRead, OutTracked, EVulkanAccessCheck::Binding);
-		if (BindingType == ERHIBindingType::StorageImage)
-			return Tracker.Validate(Range, ERHIAccess::GraphicsShaderReadWrite, OutTracked);
-		return false;
-	}
 } // namespace Durin::VulkanRHI

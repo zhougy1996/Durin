@@ -114,6 +114,9 @@ namespace Durin::RDGPrivate
 		}
 		ERHIAccess InitialAccess = ERHIAccess::Discard;
 		ERHIAccess DeclaredFinalAccess = ERHIAccess::None;
+		// All epilogue handoffs join graphics, including unchanged layouts.
+		ERHIAccess EpilogueAccess = ERHIAccess::None;
+		static constexpr ERHIPipeline EpiloguePipeline = ERHIPipeline::Graphics;
 		bool bExternal = false;
 		// Caller-owned publication slots are written only after successful execution.
 		std::unique_ptr<FGraphExtraction> Extraction;
@@ -390,12 +393,24 @@ namespace Durin::RDGPrivate
 		{
 			auto& Resource = Resources[Id];
 			if (Lifetimes[Id].IsCulled()) continue;
-			const auto FinalAccess = Resource.GetFinalAccess();
+			// Pool-only lifetimes end in discard. Return queue ownership but never
+			// publish an access that could overwrite the next use of the backing.
+			auto& FinalAccess = Resource.EpilogueAccess;
+			FinalAccess = Resource.GetFinalAccess();
+			if (Resource.bExternal && FinalAccess == ERHIAccess::None)
+			{
+				// Reuse a legal final use rather than imposing SRV usage on copy-only images.
+				for (const auto& State : Resource.GetTrackingStates())
+					if (State.Barrier.bUsed)
+					{
+						FinalAccess = State.Barrier.Access;
+						break;
+					}
+			}
 			const auto EmitFinal = [&](size_t I) {
 				const auto& History = Resource.GetTrackingState(I).Barrier;
-				if (!History.bUsed
-					|| ((FinalAccess == ERHIAccess::None || FinalAccess == History.Access)
-						&& History.Queue == ERDGQueueAssignment::Graphics)) return true;
+				if (History.Queue == ERDGQueueAssignment::Graphics
+					&& (FinalAccess == ERHIAccess::None || FinalAccess == History.Access)) return true;
 				const auto Range = Resource.GetRange(I);
 				return OnTransition(FRDGTransition{Id, UINT32_MAX, History.Access,
 					FinalAccess == ERHIAccess::None ? History.Access : FinalAccess,

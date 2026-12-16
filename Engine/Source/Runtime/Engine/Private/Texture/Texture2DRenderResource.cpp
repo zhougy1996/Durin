@@ -49,9 +49,9 @@ namespace Durin
 				Mip.RowPitch, Mip.Pixels);
 		}
 
-		const std::array Transitions{FRHITextureTransition::Whole(
+		const std::array Transitions{FRHITransitionInfo::Whole(
 			NewTexture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)};
-		CommandList.TransitionTextures(Transitions);
+		CommandList.Transition(Transitions);
 		SetTextureRHI_RenderThread(std::move(NewTexture));
 	}
 

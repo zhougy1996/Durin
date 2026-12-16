@@ -9,6 +9,9 @@
 #include "DynamicRHI.h"
 #include "MacOS/MacOSPresentationTarget.h"
 #include "MetalBuffer.h"
+#include "MetalResourceState.h"
+#include "Backend/RHIValidation.h"
+#include "RHIContext.h"
 #include "MetalCppDevice.h"
 #include "MetalPipeline.h"
 #include "MetalResourceDescriptors.h"
@@ -125,10 +128,10 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				Commands.WriteBuffer(Source.GetReference(), Pattern, Size, 0);
-				const std::array Transition{Durin::FRHIBufferTransition{
+				const std::array Transition{Durin::FRHITransitionInfo{
 					Source.GetReference(), 0, Size, Durin::ERHIAccess::TransferWrite,
 					Durin::ERHIAccess::TransferRead}};
-				Commands.TransitionBuffers(Transition);
+				Commands.Transition(Transition);
 				const Durin::FRHIBufferCopyRegion Copy{.SourceOffset = 0,
 					.DestinationOffset = 0, .Size = Size};
 				Commands.CopyBuffer(Source.GetReference(), Destination.GetReference(), {&Copy, 1});
@@ -217,10 +220,10 @@ TEST(FMetalRHIBufferTests, RepeatedCppOwnersSurvivePoolDrainAndReleaseAtShutdown
 						Signal = Commands.BeginGPUSubmission(
 							{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 						Commands.WriteBuffer(Source.GetReference(), Pattern.data(), sizeof(Pattern), 0);
-						const std::array Transition{Durin::FRHIBufferTransition{
+						const std::array Transition{Durin::FRHITransitionInfo{
 							Source.GetReference(), 0, sizeof(Pattern), Durin::ERHIAccess::TransferWrite,
 							Durin::ERHIAccess::TransferRead}};
-						Commands.TransitionBuffers(Transition);
+						Commands.Transition(Transition);
 						const Durin::FRHIBufferCopyRegion Copy{.Size = sizeof(Pattern)};
 						Commands.CopyBuffer(Source.GetReference(), Destination.GetReference(), {&Copy, 1});
 						Commands.EndGPUSubmission();
@@ -929,7 +932,7 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				const auto DrawSignal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "MetalSampledDraw");
 				Commands.SetGraphicsPipelineState(*DrawPipeline);
@@ -1009,7 +1012,7 @@ TEST(FMetalRHITextureTests, CppViewAndSourceSurvivePoolDrainWithDelayedNativeWor
 						ViewNative = (__bridge id<MTLTexture>)static_cast<void*>(NativeView);
 						Commands.UpdateTexture2D(Texture.GetReference(),
 							0, 0, {0, 0, 0, 0, 4, 4}, 16, std::as_bytes(std::span{Pattern}));
-						Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+						Commands.Transition(std::array{Durin::FRHITransitionInfo{
 							Texture.GetReference(), {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 							Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 						// Finish the public upload before using a separate native qualification queue.
@@ -1206,7 +1209,7 @@ TEST(FMetalRHITextureTests, RecordedColorClearIsReadableAfterGPUCompletion)
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "MetalColorClear");
 				Commands.EndRenderPass();
@@ -1411,11 +1414,11 @@ TEST(FMetalRHIViewportTests, LayerViewportClearsAndPresentsInBothExecutionModes)
 				Pass.ColorClearValues[0] = Durin::FClearValueBinding(1, 0, 0, 1);
 				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
-				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "MetalViewportClear");
 				Commands.EndRenderPass();
-				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 					Durin::ERHIAccess::ColorAttachmentReadWrite, Durin::ERHIAccess::Present)});
 				Commands.EndDrawingViewport(Viewport.GetReference(), true, false);
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
@@ -1443,11 +1446,11 @@ TEST(FMetalRHIViewportTests, LayerViewportClearsAndPresentsInBothExecutionModes)
 				Pass.ColorClearValues[0] = Durin::FClearValueBinding(0, 1, 0, 1);
 				const auto ResizedSignal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "MetalResizedViewportClear");
 				Commands.EndRenderPass();
-				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 					Durin::ERHIAccess::ColorAttachmentReadWrite, Durin::ERHIAccess::Present)});
 				Commands.EndGPUSubmission();
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
@@ -1512,7 +1515,7 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 			const Durin::FUpdateTextureRegion2D Region(0, 0, 0, 0, 1, 1);
 			Commands.UpdateTexture2D(Cube.GetReference(),
 				0, 0, Region, 4, std::as_bytes(std::span(Red)));
-			Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+			Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo{
 				Cube.GetReference(), {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 				Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 			auto ShadowDesc = Durin::FRHITextureCreateDesc::Create2DArray(
@@ -1718,7 +1721,7 @@ TEST(FMetalRHITextureTests, BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail)
 				{
 					Commands.UpdateTexture2D(Cube.GetReference(),
 						0, Face, {0, 0, 0, 0, 8, 8}, 24, std::span(Pitched));
-					Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+					Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo{
 						Cube.GetReference(), {Durin::ERHITextureAspect::Color, 0, 1, Face, 1},
 						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 					for (uint32_t Mip = 1; Mip < 4; ++Mip)
@@ -1726,7 +1729,7 @@ TEST(FMetalRHITextureTests, BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail)
 						const uint32_t Extent = 8u >> Mip;
 						Commands.UpdateTexture2D(Cube.GetReference(),
 							Mip, Face, {0, 0, 0, 0, Extent, Extent}, 8, std::span(GrayBlock));
-						Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+						Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo{
 							Cube.GetReference(), {Durin::ERHITextureAspect::Color, Mip, 1, Face, 1},
 							Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 					}
@@ -1913,7 +1916,7 @@ TEST(FMetalRHITextureTests, BC5AndBC7UploadPitchedBlockRowsAndMipTails)
 											Source.data() + (Row + 1) * SourcePitch + 16, Layout.RowPitch);
 									Commands.UpdateTexture2D(Texture.GetReference(),
 										Mip, Layer, {0, 0, 4, 4, Extent, Extent}, SourcePitch, std::span(Source));
-									Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+									Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo{
 										Texture.GetReference(), {Durin::ERHITextureAspect::Color, Mip, 1, Layer, 1},
 										Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 								}
@@ -2037,7 +2040,7 @@ TEST(FMetalRHITextureTests, DepthArrayLayersDrawIndependentlyInBothExecutionMode
 					const auto Signal = Commands.BeginGPUSubmission(
 						{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 					Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-					Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+					Commands.TransitionInternal(std::array{Durin::FRHITransitionInfo{
 						Target.GetReference(), View->GetDesc().Range, Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite}});
 					Commands.BeginRenderPass(Pass, "MetalLayeredDepthClear");
 					Commands.SetGraphicsPipelineState(*Pipeline);
@@ -2739,7 +2742,7 @@ TEST(FMetalRHITextureTests, PitchedVolumeUploadPreservesVoxelBox)
 					if (!bExplicitSubmission)
 						Signal = Commands.BeginGPUSubmission(
 							{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-					Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+					Commands.Transition(std::array{Durin::FRHITransitionInfo{
 						Texture.GetReference(), {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::TransferRead}});
 					Commands.CopyTextureToBuffer(Texture.GetReference(), Buffer.GetReference(),
@@ -3166,43 +3169,44 @@ TEST(FMetalRHITransitionTests, ExactRangesAndRejectedBatchesPreserveStateInBothE
 			const FRHITextureSubresourceRange Last{ERHITextureAspect::Color, 1, 1, 1, 1};
 			Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			const std::array BufferTransitions{
-				FRHIBufferTransition{Buffer.GetReference(), 0, 16, ERHIAccess::None, ERHIAccess::TransferWrite},
-				FRHIBufferTransition{Buffer.GetReference(), 32, 16, ERHIAccess::None, ERHIAccess::TransferRead}};
-			Commands.TransitionBuffers(BufferTransitions);
+				FRHITransitionInfo{Buffer.GetReference(), 0, 16, ERHIAccess::None, ERHIAccess::TransferWrite},
+				FRHITransitionInfo{Buffer.GetReference(), 32, 16, ERHIAccess::None, ERHIAccess::TransferRead}};
+			Commands.TransitionInternal(BufferTransitions);
 			const std::array TextureTransitions{
-				FRHITextureTransition{Texture.GetReference(), First, ERHIAccess::None, ERHIAccess::TransferWrite},
-				FRHITextureTransition{Texture.GetReference(), Last, ERHIAccess::None, ERHIAccess::TransferRead}};
-			Commands.TransitionTextures(TextureTransitions);
+				FRHITransitionInfo{Texture.GetReference(), First, ERHIAccess::None, ERHIAccess::TransferWrite},
+				FRHITransitionInfo{Texture.GetReference(), Last, ERHIAccess::None, ERHIAccess::TransferRead}};
+			Commands.TransitionInternal(TextureTransitions);
 			Commands.EndGPUSubmission();
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+				if (!RHIValidation::IsEnabled()) return;
 				ERHIAccess Tracked = ERHIAccess::None;
-				EXPECT_TRUE(NativeBuffer->GetStateTracker().Validate(16, 16, ERHIAccess::None, Tracked));
-				EXPECT_FALSE(NativeBuffer->GetStateTracker().Validate(0, 64, ERHIAccess::TransferWrite, Tracked));
-				EXPECT_TRUE(NativeBuffer->GetStateTracker().Validate(0, 64, ERHIAccess::Discard, Tracked));
+				EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(16, 16, ERHIAccess::None, Tracked));
+				EXPECT_FALSE(NativeBuffer->GetValidationState().Validate(0, 64, ERHIAccess::TransferWrite, Tracked));
+				EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(0, 64, ERHIAccess::Discard, Tracked));
 				const std::array InvalidBuffers{
-					FRHIBufferTransition{Buffer.GetReference(), 16, 16, ERHIAccess::None, ERHIAccess::TransferWrite},
-					FRHIBufferTransition{Buffer.GetReference(), 32, 16, ERHIAccess::None, ERHIAccess::TransferWrite}};
-				const auto BufferError = ApplyMetalBufferTransitions(InvalidBuffers);
+					FRHITransitionInfo{Buffer.GetReference(), 16, 16, ERHIAccess::None, ERHIAccess::TransferWrite},
+					FRHITransitionInfo{Buffer.GetReference(), 32, 16, ERHIAccess::None, ERHIAccess::TransferWrite}};
+				const auto BufferError = ApplyMetalTransitions(InvalidBuffers);
 				ASSERT_TRUE(BufferError);
 				EXPECT_NE(BufferError->find("offset=32"), std::string::npos);
-				EXPECT_TRUE(NativeBuffer->GetStateTracker().Validate(16, 16, ERHIAccess::None, Tracked));
-				EXPECT_TRUE(NativeBuffer->GetStateTracker().Validate(32, 16, ERHIAccess::TransferRead, Tracked));
+				EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(16, 16, ERHIAccess::None, Tracked));
+				EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(32, 16, ERHIAccess::TransferRead, Tracked));
 				const FRHITextureSubresourceRange Untouched{ERHITextureAspect::Color, 1, 1, 0, 1};
-				EXPECT_TRUE(NativeTexture->ValidateAccess(Untouched, ERHIAccess::None, Tracked));
+				EXPECT_TRUE(NativeTexture->GetValidationState().Validate(Untouched, ERHIAccess::None, Tracked));
 				const std::array InvalidTextures{
-					FRHITextureTransition{Texture.GetReference(), Untouched, ERHIAccess::None, ERHIAccess::TransferWrite},
-					FRHITextureTransition{Texture.GetReference(), Last, ERHIAccess::None, ERHIAccess::TransferWrite, true}};
-				const auto TextureError = ApplyMetalTextureTransitions(InvalidTextures);
+					FRHITransitionInfo{Texture.GetReference(), Untouched, ERHIAccess::None, ERHIAccess::TransferWrite},
+					FRHITransitionInfo{Texture.GetReference(), Last, ERHIAccess::None, ERHIAccess::TransferWrite, true}};
+				const auto TextureError = ApplyMetalTransitions(InvalidTextures);
 				ASSERT_TRUE(TextureError);
 				EXPECT_NE(TextureError->find("layer=1+1"), std::string::npos);
 				// Content discard does not waive ExpectedBefore; no earlier entry was published.
-				EXPECT_TRUE(NativeTexture->ValidateAccess(Untouched, ERHIAccess::None, Tracked));
-				EXPECT_TRUE(NativeTexture->ValidateAccess(Last, ERHIAccess::TransferRead, Tracked));
-				const std::array Reset{FRHITextureTransition{Texture.GetReference(),
+				EXPECT_TRUE(NativeTexture->GetValidationState().Validate(Untouched, ERHIAccess::None, Tracked));
+				EXPECT_TRUE(NativeTexture->GetValidationState().Validate(Last, ERHIAccess::TransferRead, Tracked));
+				const std::array Reset{FRHITransitionInfo{Texture.GetReference(),
 					{ERHITextureAspect::Color, 0, 2, 0, 2}, ERHIAccess::Discard, ERHIAccess::TransferRead}};
-				EXPECT_FALSE(ApplyMetalTextureTransitions(Reset));
-				EXPECT_TRUE(NativeTexture->ValidateAccess({ERHITextureAspect::Color, 0, 2, 0, 2}, ERHIAccess::TransferRead, Tracked));
+				EXPECT_FALSE(ApplyMetalTransitions(Reset));
+				EXPECT_TRUE(NativeTexture->GetValidationState().Validate({ERHITextureAspect::Color, 0, 2, 0, 2}, ERHIAccess::TransferRead, Tracked));
 			});
 			Buffer = nullptr;
 			Texture = nullptr;

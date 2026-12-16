@@ -11,6 +11,7 @@
 #include "RHIContext.h"
 #include "VulkanMemory.h"
 #include "VulkanTransferArena.h"
+#include "VulkanTransition.h"
 #include "Backend/RHIDynamicBufferWrite.h"
 
 namespace Durin::VulkanRHI
@@ -32,7 +33,6 @@ namespace Durin::VulkanRHI
 	class FVulkanTexture;
 	class FVulkanGPUTimingQuery;
 	class FVulkanQueueTransfer;
-	struct FVulkanTransitionBatch;
 
 	// Translates backend-neutral command-list operations into Vulkan command recording.
 	class FVulkanCommandListContext : public IRHICommandContext
@@ -90,9 +90,7 @@ namespace Durin::VulkanRHI
 
 		auto RHIBindIndexBuffer(FRHIBuffer* InIndexBuffer, uint32 Offset) -> void override;
 
-		auto RHITransitionBuffers(std::span<const FRHIBufferTransition> Transitions) -> void override;
-
-		auto RHITransitionTextures(std::span<const FRHITextureTransition> Transitions) -> void override;
+		void RHITransition(std::span<const FRHITransitionInfo> Infos) override;
 		auto RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void override;
 		auto RHIBeginTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override;
 		auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override;
@@ -173,6 +171,11 @@ namespace Durin::VulkanRHI
 		auto AcquireSynchronousReadbackRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 		auto AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
+		VULKANRHI_API void AssertAccess(const FVulkanBuffer* Buffer, uint64 Offset, uint64 Size,
+			ERHIAccess Access, RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
+		VULKANRHI_API void AssertAccess(const FVulkanTexture* Texture, FRHITextureSubresourceRange Range,
+			ERHIAccess Access, RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
+
 	protected:
 		void RecordBarriers(const FVulkanTransitionBatch& Batch);
 		friend class FVulkanDynamicRHI;
@@ -187,7 +190,7 @@ namespace Durin::VulkanRHI
 		FRHIGPUSyncPointRef FrameEndSignal;
 		std::unordered_set<std::shared_ptr<void>> SecondaryAllocations;
 		auto ValidateDrawBindings(uint32 VertexCount, uint32 InstanceCount,
-			uint32 FirstVertex, uint32 FirstInstance, bool bIndexed) const -> void;
+			uint32 FirstVertex, uint32 FirstInstance, bool bIndexed) -> void;
 		auto PrepareNewCommandBuffer(FVulkanPayload& InPayload) -> void;
 
 		auto GetPayload() -> FVulkanPayload&;

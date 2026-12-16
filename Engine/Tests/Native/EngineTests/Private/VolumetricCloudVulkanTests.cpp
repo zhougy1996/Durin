@@ -202,7 +202,7 @@ namespace Durin
 							),
 							Size, Size * Size, std::as_bytes(std::span{Bytes})
 						);
-						CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
+						CommandList.Transition(std::array{Durin::FRHITransitionInfo{
 							Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 							Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 					}
@@ -230,13 +230,13 @@ namespace Durin
 					RenderTargetLayouts::MakeDirectionalShadowDepth();
 				DepthPass.DepthStencilRenderTarget = Depth;
 				DepthPass.DepthStencilClearValue = FClearValueBinding(0.5f, 0u);
-				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+				CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
 					Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
 				CommandList.BeginRenderPass(
 					DepthPass, "VolumetricCloudDepthClear"
 				);
 				CommandList.EndRenderPass();
-				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+				CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
 					Durin::ERHIAccess::DepthStencilReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
 
 				FSceneView View;
@@ -268,7 +268,7 @@ namespace Durin
 				CommandList.UpdateTexture2D(Weather, 0, 0,
 					FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 1,
 					std::as_bytes(std::span{&White, 1}));
-				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
+				CommandList.Transition(std::array{Durin::FRHITransitionInfo{
 					Weather, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 				FVolumetricCloudRenderer::FRenderInput Input{
@@ -399,13 +399,13 @@ namespace Durin
 				SceneClear.ColorRenderTargets[0] = SceneColor;
 				SceneClear.ColorClearValues[0] =
 					FClearValueBinding(0.25f, 0.5f, 0.75f, 1.0f);
-				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(SceneClear.ColorRenderTargets[0],
+				CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(SceneClear.ColorRenderTargets[0],
 					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 				CommandList.BeginRenderPass(
 					SceneClear, "VolumetricCloudCompositeSceneClear"
 				);
 				CommandList.EndRenderPass();
-				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(SceneClear.ColorRenderTargets[0],
+				CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(SceneClear.ColorRenderTargets[0],
 					Durin::ERHIAccess::ColorAttachmentReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
 				auto CompositeTargets =
 					Tests::FRendererFeatureTargetFixture::CreateCloudComposite(64, 32);
@@ -532,13 +532,13 @@ namespace Durin
 					CommandList.UpdateTexture2D(EdgeCloudTexture, 0, 0,
 						FUpdateTextureRegion2D(0, 0, 0, 0, 32, 16), 32u * 8u,
 						std::as_bytes(std::span{EdgeCloud}));
-					CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
+					CommandList.Transition(std::array{Durin::FRHITransitionInfo{
 						EdgeCloudTexture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 					CommandList.UpdateTexture2D(EdgeDepthTexture, 0, 0,
 						FUpdateTextureRegion2D(0, 0, 0, 0, 64, 32), 64u * 4u,
 						std::as_bytes(std::span{EdgeDepth}));
-					CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
+					CommandList.Transition(std::array{Durin::FRHITransitionInfo{
 						EdgeDepthTexture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 					FSceneView EdgeView = View;

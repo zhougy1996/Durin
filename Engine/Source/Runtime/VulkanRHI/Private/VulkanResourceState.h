@@ -11,10 +11,6 @@
 
 namespace Durin::VulkanRHI
 {
-	// Transitions require the complete source mask. A binding can consume a
-	// subset of a merged read-only state on every selected interval or mip.
-	enum class EVulkanAccessCheck : uint8 { Exact, Binding };
-
 	struct FVulkanResourceStateMapping
 	{
 		vk::PipelineStageFlags2 StageMask2{};
@@ -103,46 +99,11 @@ namespace Durin::VulkanRHI
 		std::unordered_map<uint64, FTransfer> Transfers;
 	};
 
-	class VULKANRHI_API FVulkanBufferStateTracker
+	class VULKANRHI_API FVulkanTextureOwnership
 	{
 	public:
-		struct FInterval
-		{
-			uint64 Offset = 0;
-			uint64 Size = 0;
-			ERHIAccess Access = ERHIAccess::None;
+		FVulkanTextureOwnership(uint32 NumMips, uint32 NumLayers);
 
-			auto operator==(const FInterval&) const -> bool = default;
-		};
-
-		explicit FVulkanBufferStateTracker(uint64 Size);
-
-		auto Validate(uint64 Offset, uint64 Size, ERHIAccess Expected, ERHIAccess& OutTracked,
-			EVulkanAccessCheck Mode = EVulkanAccessCheck::Exact) const -> bool;
-		// Combines synchronization scopes across every overlapping tracked interval.
-		auto GetBarrierSource(uint64 Offset, uint64 Size) const -> FVulkanResourceStateMapping;
-		auto Apply(uint64 Offset, uint64 Size, ERHIAccess Access) -> void;
-		auto GetIntervals() const -> const std::vector<FInterval>& { return Intervals; }
-		auto GetOwnership() -> FVulkanQueueOwnershipTracker& { return Ownership; }
-
-	private:
-		std::vector<FInterval> Intervals;
-		FVulkanQueueOwnershipTracker Ownership;
-	};
-
-	class VULKANRHI_API FVulkanTextureStateTracker
-	{
-	public:
-		FVulkanTextureStateTracker(uint32 NumMips, uint32 NumLayers);
-
-		auto Validate(const FRHITextureSubresourceRange& Range, ERHIAccess Expected,
-			ERHIAccess& OutTracked,
-			EVulkanAccessCheck Mode = EVulkanAccessCheck::Exact) const -> bool;
-		// Discard affects only the old layout; all selected access scopes survive.
-		auto GetBarrierSource(const FRHITextureSubresourceRange& Range,
-			bool bDiscardContents) const -> FVulkanResourceStateMapping;
-		auto Apply(const FRHITextureSubresourceRange& Range, ERHIAccess Access) -> void;
-		auto Get(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> ERHIAccess;
 		auto ClaimOwnership(const FRHITextureSubresourceRange& Range, uint32 Family) -> bool;
 		auto CanUseOwnership(const FRHITextureSubresourceRange& Range, uint32 Family) const -> bool;
 		auto ReleaseOwnership(const FRHITextureSubresourceRange& Range, uint32 Source,
@@ -157,12 +118,7 @@ namespace Durin::VulkanRHI
 
 		uint32 MipCount = 0;
 		uint32 LayerCount = 0;
-		std::vector<ERHIAccess> States;
 		FVulkanQueueOwnershipTracker Ownership;
 	};
 
-	VULKANRHI_API auto ValidateVulkanTextureDescriptorState(
-		const FVulkanTextureStateTracker& Tracker,
-		const FRHITextureSubresourceRange& Range,
-		ERHIBindingType BindingType, ERHIAccess& OutTracked) -> bool;
 } // namespace Durin::VulkanRHI

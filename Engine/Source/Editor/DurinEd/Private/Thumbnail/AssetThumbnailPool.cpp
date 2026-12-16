@@ -322,7 +322,7 @@ namespace Durin
 							Region,
 							Width * 4,
 							Pixels);
-						CommandList.TransitionTextures(std::array{FRHITextureTransition{
+						CommandList.Transition(std::array{FRHITransitionInfo{
 							Result.Texture, {ERHITextureAspect::Color, 0, 1, 0, 1},
 							ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
 					}

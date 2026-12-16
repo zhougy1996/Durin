@@ -315,14 +315,11 @@ namespace Durin::VulkanRHI
 					? (EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::UnorderedAccess)
 						? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::ComputeShaderRead)
 					: ERHIAccess::ComputeUniformRead;
-				ERHIAccess Tracked = ERHIAccess::None;
 				const uint64 Offset = Range.Offset
 					+ (Resource.Type == ERHIBindingType::UniformBufferDynamic ? Resource.Offset : 0);
 				checkf(Offset <= Buffer->GetSize() && Range.Size <= Buffer->GetSize() - Offset,
 					"Compute buffer descriptor range exceeds its buffer.");
-				checkf(Buffer->GetStateTracker().Validate(Offset,
-					Range.Size, Expected, Tracked, EVulkanAccessCheck::Binding),
-					"Compute buffer descriptor binding state mismatch.");
+				InContext.AssertAccess(Buffer, Offset, Range.Size, Expected, RHIValidation::EAccessCheck::Binding);
 				if (Resource.Type == ERHIBindingType::UniformBufferDynamic)
 					DynamicOffsets.push_back(Resource.Offset);
 			}
@@ -333,10 +330,7 @@ namespace Durin::VulkanRHI
 				const auto* Texture = Image.Texture;
 				const ERHIAccess Expected = Resource.Type == ERHIBindingType::Texture
 					? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite;
-				ERHIAccess Tracked = ERHIAccess::None;
-				checkf(Texture->GetStateTracker().Validate(
-					Image.Desc.Range, Expected, Tracked, EVulkanAccessCheck::Binding),
-					"Compute image descriptor binding state mismatch.");
+				InContext.AssertAccess(Texture, Image.Desc.Range, Expected, RHIValidation::EAccessCheck::Binding);
 			}
 		}
 
@@ -527,7 +521,7 @@ namespace Durin::VulkanRHI
 		CmdBuffer->SetGraphicsDynamicState(Viewport, Scissor, DepthBiasConstantFactor,
 			DepthBiasClamp, DepthBiasSlopeFactor);
 
-		FVulkanGraphicsPipelineDescriptorState::FDescriptorSetsForDraw DescriptorSetsForDraw = CurrentDescriptorState->GetOrCreateDescriptorSetsForDraw(Device, *CurrentPipelineState);
+		FVulkanGraphicsPipelineDescriptorState::FDescriptorSetsForDraw DescriptorSetsForDraw = CurrentDescriptorState->GetOrCreateDescriptorSetsForDraw(InContext, Device, *CurrentPipelineState);
 		if (DescriptorSetsForDraw.DescriptorSets && !DescriptorSetsForDraw.DescriptorSets->empty())
 		{
 			if (!bIndependent) InContext.RetainAllocation(Device.GetGlobalDescriptorPool().GetAllocationOwner());
@@ -617,7 +611,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	auto FVulkanGraphicsPipelineDescriptorState::GetOrCreateDescriptorSetsForDraw(FVulkanDevice& Device, FVulkanGraphicsPipelineState& PipelineState) -> FDescriptorSetsForDraw
+	auto FVulkanGraphicsPipelineDescriptorState::GetOrCreateDescriptorSetsForDraw(FVulkanCommandListContext& InContext, FVulkanDevice& Device, FVulkanGraphicsPipelineState& PipelineState) -> FDescriptorSetsForDraw
 	{
 		const FVulkanDescriptorSetsLayout& DescriptorSetsLayout = PipelineState.GetDescriptorSetsLayout();
 		const std::vector<vk::DescriptorSetLayout>& LayoutHandles = DescriptorSetsLayout.GetLayoutHandles();
@@ -701,12 +695,8 @@ namespace Durin::VulkanRHI
 				const auto* Texture = Image.Texture;
 				const ERHIAccess ExpectedAccess = Record.Type == ERHIBindingType::Texture
 					? ERHIAccess::GraphicsShaderRead : ERHIAccess::GraphicsShaderReadWrite;
-				ERHIAccess TrackedAccess = ERHIAccess::None;
-				checkf(ValidateVulkanTextureDescriptorState(Texture->GetStateTracker(), Image.Desc.Range,
-					Record.Type, TrackedAccess),
-					"Image descriptor binding state mismatch: texture='{}', set={}, binding={}, element={}, type={}, expectedAccess={}, trackedAccess={}.",
-					Texture->GetDebugName(), Record.SetIndex, Record.BindingIndex, Record.ArrayElement,
-					static_cast<uint32>(Record.Type), static_cast<uint32>(ExpectedAccess), static_cast<uint32>(TrackedAccess));
+				InContext.AssertAccess(Texture, Image.Desc.Range, ExpectedAccess,
+					Record.Type == ERHIBindingType::Texture ? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::Exact);
 			}
 		}
 		ResolvedDescriptorSets.resize(LayoutHandles.size());

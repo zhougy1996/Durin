@@ -22,15 +22,15 @@ namespace Durin::Tests::Water
 			FRHITextureCreateDesc::Create2D("WaterReadback", Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat())
 				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
 		const FRHITextureSubresourceRange Whole{ERHITextureAspect::Color, 0, 1, 0, 1};
-		Commands.TransitionTextures(std::array{
-			FRHITextureTransition{Source, Whole, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead},
-			FRHITextureTransition{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+		Commands.Transition(std::array{
+			FRHITransitionInfo{Source, Whole, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead},
+			FRHITransitionInfo{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 		FRHITextureCopyRegion Region;
 		Region.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1};
 		Commands.CopyTexture(Source, Readback, std::array{Region});
-		Commands.TransitionTextures(std::array{
-			FRHITextureTransition{Source, Whole, ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead},
-			FRHITextureTransition{Readback, Whole, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
+		Commands.Transition(std::array{
+			FRHITransitionInfo{Source, Whole, ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead},
+			FRHITransitionInfo{Readback, Whole, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
 		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Readback, 0, 0, Pixels));
 	}
 

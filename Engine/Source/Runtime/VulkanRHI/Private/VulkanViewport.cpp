@@ -1,3 +1,4 @@
+#include "Backend/RHIValidation.h"
 #include "VulkanViewport.h"
 
 #include "VulkanSubmission.h"
@@ -60,6 +61,7 @@ namespace Durin::VulkanRHI
 		if (!GetBoundRenderingBackBuffer(*this))
 		{
 			std::swap(StateTracker, RenderingBackBuffer->GetStateTracker());
+			SwapAccess(*RenderingBackBuffer);
 			SetExternalImage(RenderingBackBuffer->Image);
 		}
 	}
@@ -81,11 +83,13 @@ namespace Durin::VulkanRHI
 			// A cached framebuffer may reference the fallback image through this wrapper.
 			Device.NotifyDeleted_Image(Image);
 			std::swap(StateTracker, RenderingBackBuffer->GetStateTracker());
+			SwapAccess(*RenderingBackBuffer);
 		}
 		SetExternalImage(AcquiredView->Image);
 		const auto Found = std::ranges::find(ImageStates, Image, &std::pair<vk::Image, ERHIAccess>::first);
 		const ERHIAccess Access = Found == ImageStates.end() ? ERHIAccess::None : Found->second;
-		StateTracker.Apply({ERHITextureAspect::Color, 0, 1, 0, 1}, Access);
+		SetTrackedAccess({Access, ERHIPipeline::Graphics});
+		if (RHIValidation::IsEnabled()) GetValidationState().Apply({ERHITextureAspect::Color, 0, 1, 0, 1}, Access);
 		if (Viewport->AcquiredSemaphore != nullptr)
 		{
 			// The acquire lambda retires after translation. Its semaphore belongs to
@@ -124,7 +128,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanBackBuffer::CommitPresentedImageState() -> void
 	{
 		check(Image);
-		const ERHIAccess Access = StateTracker.Get(ERHITextureAspect::Color, 0, 0);
+		const ERHIAccess Access = GetTrackedAccess().Access;
 		checkf(Access == ERHIAccess::Present,
 			"Swapchain presentation requires the acquired image to be in Present state.");
 		const auto Found = std::ranges::find(ImageStates, Image, &std::pair<vk::Image, ERHIAccess>::first);

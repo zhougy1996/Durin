@@ -20,14 +20,58 @@ namespace Durin
 	class FRHIGPUTimingQuery;
 	class FRHIQueueTransfer;
 
+	namespace RHIValidation
+	{
+		RHI_API bool IsEnabled();
+
+		struct FBufferUse
+		{
+			TRefCountPtr<const FRHIBuffer> Buffer;
+			uint64 Offset, Size;
+			ERHIAccess Access;
+			EAccessCheck Mode = EAccessCheck::Exact;
+		};
+		struct FTextureUse
+		{
+			TRefCountPtr<const FRHITexture> Texture;
+			FRHITextureSubresourceRange Range;
+			ERHIAccess Access;
+			EAccessCheck Mode = EAccessCheck::Exact;
+		};
+		using FUse = std::variant<FBufferUse, FTextureUse>;
+		struct FOperation
+		{
+			FUse Use;
+			ERHIPipeline Pipeline;
+			RHI_API auto Validate() const -> std::expected<void, std::string>;
+			RHI_API void Replay() const;
+		};
+
+		class FTracker
+		{
+		public:
+			void AddOp(FOperation Op) { CurrentList.push_back(std::move(Op)); }
+			auto Finalize() -> std::vector<FOperation> { return std::exchange(CurrentList, {}); }
+		private:
+			std::vector<FOperation> CurrentList;
+		};
+
+		RHI_API void Replay(std::vector<FOperation>& Ops);
+	}
+
 	// Per-execution platform data shared by the begin, child translation and end.
 	struct FRHIParallelRenderPassState { virtual ~FRHIParallelRenderPassState() = default; };
-	struct IRHIPlatformRenderPassChild { virtual ~IRHIPlatformRenderPassChild() = default; };
+	struct IRHIPlatformRenderPassChild
+	{
+		virtual ~IRHIPlatformRenderPassChild() = default;
+		std::vector<RHIValidation::FOperation> Validation;
+	};
 
 	// Owns a sealed prefix of queue work, including waits, signals and native storage.
 	struct IRHIPlatformCommandBatch
 	{
 		virtual ~IRHIPlatformCommandBatch() = default;
+		std::vector<RHIValidation::FOperation> Validation;
 	};
 
 	// Device-owned ordered consumer. Submit takes only the detached prefix it receives.
@@ -42,7 +86,14 @@ namespace Durin
 	// Commands shared by graphics and compute execution.
 	class IRHIComputeContext
 	{
+		friend class FRHICommandListBase;
+	protected:
+		ERHIPipeline ExecutingPipeline = ERHIPipeline::Graphics;
+		std::unique_ptr<RHIValidation::FTracker> ValidationTracker;
+		RHI_API void ValidateAccess(RHIValidation::FUse Use);
+		static void PublishTrackedAccess(const FRHITrackedAccessInfo& Info) { Info.Resource->SetTrackedAccess(Info); }
 	public:
+		auto GetPipeline() const -> ERHIPipeline { return ExecutingPipeline; }
 		virtual ~IRHIComputeContext() = default;
 		virtual auto RHISetComputePipelineState(FRHIComputePipelineState&) -> void
 		{
@@ -74,17 +125,14 @@ namespace Durin
 		{ requiref(false, "This RHI context does not support queue ownership transfers."); }
 		virtual auto RHIAcquireQueueOwnership(const std::shared_ptr<FRHIQueueTransfer>& Transfer) -> void
 		{ requiref(false, "This RHI context does not support queue ownership transfers."); }
-		virtual auto RHITransitionBuffers(std::span<const FRHIBufferTransition> Transitions) -> void = 0;
-		virtual auto RHITransitionTextures(std::span<const FRHITextureTransition> Transitions) -> void = 0;
+		virtual void RHITransition(std::span<const FRHITransitionInfo> Infos) = 0;
+		virtual RHI_API void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos);
 		virtual auto RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void
 		{ requiref(false, "This RHI context does not support transient aliasing."); }
 		virtual auto RHIBeginTransition(const std::shared_ptr<FRHITransition>&) -> void {}
 		virtual auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void
 		{
-			if (!Transition->GetBufferTransitions().empty())
-				RHITransitionBuffers(Transition->GetBufferTransitions());
-			if (!Transition->GetTextureTransitions().empty())
-				RHITransitionTextures(Transition->GetTextureTransitions());
+			RHITransition(Transition->GetResolvedInfos());
 		}
 		virtual auto RHICopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
 			std::span<const FRHIBufferCopyRegion> Regions) -> void = 0;

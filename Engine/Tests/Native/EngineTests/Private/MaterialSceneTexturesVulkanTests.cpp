@@ -115,17 +115,17 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				Pack(0,float(X)/Extent); Pack(1,float(Y)/Extent); Pack(2,.25f); Pack(3,.5f);
 			}
 			Commands.UpdateTexture2D(Input0,0,0,{0,0,0,0,Extent,Extent},Extent*8,std::as_bytes(std::span(Pixels)));
-			Commands.TransitionTextures(std::array{FRHITextureTransition{Input0,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::TransferWrite,ERHIAccess::GraphicsShaderRead}});
+			Commands.Transition(std::array{FRHITransitionInfo{Input0,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::TransferWrite,ERHIAccess::GraphicsShaderRead}});
 			const auto DepthTexture = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("MaterialDepth",Extent,Extent,EPixelFormat::D32)
 				.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)); ASSERT_TRUE(DepthTexture);
 			const float Device = Clear ? (Reversed ? 0.f : 1.f) : (Reversed ? .25f : .75f);
 			FRHIRenderPassInfo DepthPass; DepthPass.RenderTargetLayout.bHasDepthStencil = true;
 			DepthPass.RenderTargetLayout.DepthStencilAttachment.Format = EPixelFormat::D32;
 			DepthPass.DepthStencilRenderTarget = DepthTexture; DepthPass.DepthStencilClearValue = FClearValueBinding(Device,0u);
-			Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+			Commands.Transition(std::array{FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
 				ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite)});
 			Commands.BeginRenderPass(DepthPass,"MaterialDepthClear"); Commands.EndRenderPass();
-			Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+			Commands.Transition(std::array{FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
 				ERHIAccess::DepthStencilReadWrite, ERHIAccess::GraphicsShaderRead)});
 			FRDGBuilder Graph;
 			Graph.BeginCapture();
@@ -192,7 +192,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			}
 			ASSERT_TRUE(Output);
 			const auto Readback=GDynamicRHI->RHICreateTexture(Commands,FRHITextureCreateDesc::Create2D("SceneInputReadback",4,4,EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::CPUReadback|ETextureCreateFlags::DestinationCopy));
-			Commands.TransitionTextures(std::array{FRHITextureTransition{Readback,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::Discard,ERHIAccess::TransferWrite}});
+			Commands.Transition(std::array{FRHITransitionInfo{Readback,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::Discard,ERHIAccess::TransferWrite}});
 			FRHITextureCopyRegion Copy; Copy.Extent={4,4,1}; Commands.CopyTexture(Output,Readback,std::array{Copy});
 			FByteBuffer Result; ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands,Readback,0,0,Result)); ASSERT_EQ(Result.size(),128u);
 			for(uint32 Y=0;Y<4;++Y) for(uint32 X=0;X<4;++X) {

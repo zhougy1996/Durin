@@ -42,9 +42,9 @@ namespace Durin
 		Present = 1u << 14,
 		IndirectArgumentRead = 1u << 15,
 		DepthStencilRead = 1u << 16,
-		// Single texture subresource: use its tracked source layout and preserve its contents.
+		// Resolve the resource access published at ordered replay.
 		Tracked = 1u << 30,
-		// Legacy expected-state wildcard: discard contents, but retain tracked synchronization.
+		// Discard contents while ordering prior memory uses.
 		Discard = 1u << 31,
 	};
 	ENUM_CLASS_FLAGS(ERHIAccess);

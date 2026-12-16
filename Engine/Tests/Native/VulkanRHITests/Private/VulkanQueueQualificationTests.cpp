@@ -1,3 +1,4 @@
+#include "Backend/RHIValidation.h"
 #include "NativeTaskScheduler.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "../../RDGTestParameters.h"
@@ -117,7 +118,7 @@ namespace Durin::VulkanRHI
 		EXPECT_FALSE(EvaluateVulkanPhysicalDeviceCandidate(Input).IsSuitable());
 	}
 
-	TEST_P(FVulkanQueueQualificationTests, SplitEndPublishesToMaterializedDiscardPrefix)
+	TEST_P(FVulkanQueueQualificationTests, SplitEndPreservesDisjointPatchOnRenamedBuffer)
 	{
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bSplitBarriers);
@@ -132,10 +133,10 @@ namespace Durin::VulkanRHI
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			const auto* Logical = FVulkanBuffer::Cast(Buffer.GetReference());
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				EXPECT_EQ(Logical->GetMappedSize(), 16u);
+				EXPECT_EQ(Logical->GetMappedSize(), 256u);
 			});
 			FRHITransitionDesc Split;
-			Split.Buffers.push_back({Buffer, 0, 16, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
+			Split.Infos.push_back({Buffer, 0, 16, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 			auto Transition = GDynamicRHI->RHICreateTransition(Split);
 			ASSERT_TRUE(Transition);
 			Commands.BeginTransition(Transition);
@@ -144,10 +145,10 @@ namespace Durin::VulkanRHI
 			Commands.EndTransition(Transition);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				EXPECT_EQ(Logical->GetBackingBuffer(), Logical);
+				EXPECT_NE(Logical->GetBackingBuffer(), Logical);
 				ERHIAccess Tracked = ERHIAccess::None;
-				EXPECT_TRUE(Logical->GetStateTracker().Validate(0, 16, ERHIAccess::VertexBufferRead, Tracked));
-				EXPECT_TRUE(Logical->GetStateTracker().Validate(32, 1, ERHIAccess::TransferWrite, Tracked));
+				if (RHIValidation::IsEnabled()) EXPECT_TRUE(Logical->GetValidationState().Validate(0, 16, ERHIAccess::VertexBufferRead, Tracked));
+				if (RHIValidation::IsEnabled()) EXPECT_TRUE(Logical->GetValidationState().Validate(32, 1, ERHIAccess::TransferWrite, Tracked));
 			});
 			EXPECT_FALSE(std::static_pointer_cast<FVulkanTransition>(Transition)->GetEvent());
 		});
@@ -192,9 +193,9 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(Image); ASSERT_TRUE(Readback);
 				const FRHITextureSubresourceRange Whole{ERHITextureAspect::Color, 0, 1, 0, 1};
 				Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.TransitionBuffers(std::array{FRHIBufferTransition{Buffer, 256, 256, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite}});
-				Commands.TransitionTextures(std::array{FRHITextureTransition{Image, Whole, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite},
-					FRHITextureTransition{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+				Commands.TransitionInternal(std::array{FRHITransitionInfo{Buffer, 256, 256, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite}});
+				Commands.Transition(std::array{FRHITransitionInfo{Image, Whole, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite},
+					FRHITransitionInfo{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
                 const auto& Bindings = Code.CompiledShaders[0].Reflection.ResourceBindings;
@@ -209,12 +210,12 @@ namespace Durin::VulkanRHI
 				Commands.Dispatch(1, 1, 1);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				FRHITransitionDesc Desc;
-				const FRHIBufferTransition BufferBarrier{Buffer, 256, 256, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead};
-				const FRHITextureTransition ImageBarrier{Image, Whole, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead};
-				if (Shape != 1) Desc.Buffers.push_back(BufferBarrier);
-				if (Shape != 0) Desc.Textures.push_back(ImageBarrier);
-				if (Shape == 1) Commands.TransitionBuffers(std::array{BufferBarrier});
-				if (Shape == 0) Commands.TransitionTextures(std::array{ImageBarrier});
+				const FRHITransitionInfo BufferBarrier{Buffer, 256, 256, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead};
+				const FRHITransitionInfo ImageBarrier{Image, Whole, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead};
+				if (Shape != 1) Desc.Infos.push_back(BufferBarrier);
+				if (Shape != 0) Desc.Infos.push_back(ImageBarrier);
+				if (Shape == 1) Commands.TransitionInternal(std::array{BufferBarrier});
+				if (Shape == 0) Commands.Transition(std::array{ImageBarrier});
 				std::shared_ptr<FRHITransition> Transition;
 				if (Split)
 				{
@@ -225,9 +226,10 @@ namespace Durin::VulkanRHI
 				}
 				else
 				{
-					if (!Desc.Buffers.empty()) Commands.TransitionBuffers(Desc.Buffers);
-					if (!Desc.Textures.empty()) Commands.TransitionTextures(Desc.Textures);
+					Commands.TransitionInternal(Desc.Infos);
 				}
+				if (Shape != 0) Commands.SetTrackedAccess(std::array{
+					FRHITrackedAccessInfo{Image.GetReference(), ERHIAccess::TransferRead, ERHIPipeline::Graphics}});
 				Commands.CopyBufferToTexture(Buffer, Readback, std::array{FRHIBufferTextureCopyRegion{
 					.BufferOffset = 256, .TextureExtent = {8, 8, 1}}});
 				Commands.EndGPUSubmission();
@@ -266,9 +268,9 @@ namespace Durin::VulkanRHI
 				FRHITextureCreateDesc::Create2D("GraphEventOutput", 8, 8, EPixelFormat::RGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
 			ASSERT_TRUE(Buffer); ASSERT_TRUE(Output);
-			Commands.TransitionBuffers(std::array{FRHIBufferTransition{Buffer, 0, 512, ERHIAccess::None, ERHIAccess::TransferRead}});
+			Commands.Transition(std::array{FRHITransitionInfo{Buffer, 0, 512, ERHIAccess::None, ERHIAccess::TransferRead}});
 			const FRHITextureSubresourceRange Whole{ERHITextureAspect::Color, 0, 1, 0, 1};
-			Commands.TransitionTextures(std::array{FRHITextureTransition{Output, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+			Commands.Transition(std::array{FRHITransitionInfo{Output, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 			FRDGBuilder Graph;
 			const auto B = Graph.RegisterExternalBuffer(Buffer, "Buffer", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
 			const auto T = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::TransferWrite, ERHIAccess::TransferRead);
@@ -324,8 +326,8 @@ namespace Durin::VulkanRHI
 				Commands.WriteBuffer(Root, 0, Initial);
 				Commands.AliasingBarrier({Root, Alias});
 				Commands.WriteBuffer(Alias, 0, Expected);
-				Commands.TransitionBuffers(std::array{FRHIBufferTransition{Alias, 0, 256, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
-				Commands.TransitionTextures(std::array{FRHITextureTransition{Readback, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+				Commands.Transition(std::array{FRHITransitionInfo{Alias, 0, 256, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
+				Commands.Transition(std::array{FRHITransitionInfo{Readback, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Commands.CopyBufferToTexture(Alias, Readback, std::array{FRHIBufferTextureCopyRegion{.TextureExtent = {8, 8, 1}}});
 				FByteBuffer Actual;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Readback, 0, 0, Actual));
@@ -353,7 +355,9 @@ namespace Durin::VulkanRHI
 				for (const auto& [Id, Texture] : Allocator.Textures)
 					EXPECT_TRUE(static_cast<FVulkanTexture*>(Texture.GetReference())->SharesBackingAllocationWith(*static_cast<FVulkanTexture*>(Allocator.Root.GetReference())));
 				FByteBuffer Pixels;
-				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Allocator.Textures.rbegin()->second, 0, 0, Pixels));
+				auto* Last = Allocator.Textures.rbegin()->second.GetReference();
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Last, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::TransferRead)});
+				ASSERT_TRUE(Commands.ReadTexture2D(Last, 0, 0, Pixels));
 				ASSERT_EQ(Pixels.size(), 256u);
 				for (size_t I = 0; I < Pixels.size(); I += 4)
 				{

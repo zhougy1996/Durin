@@ -163,15 +163,15 @@ namespace Durin::VulkanRHI
 			~FDrainBeforePoolDestruction() { try { Device.WaitUtilIdle(); } catch (const vk::SystemError&) {} }
 		} Drain{Device};
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 1, 1, 0, 1};
-		const std::array InitializeBuffer{FRHIBufferTransition{Shared.GetReference(), 0, 64, ERHIAccess::None, ERHIAccess::TransferWrite}};
-		const std::array InitializeTexture{FRHITextureTransition{Texture.GetReference(), Range, ERHIAccess::None, ERHIAccess::TransferWrite}};
-		static_cast<IRHICommandContext&>(Graphics).RHITransitionBuffers(InitializeBuffer);
-		static_cast<IRHICommandContext&>(Graphics).RHITransitionTextures(InitializeTexture);
+		const std::array InitializeBuffer{FRHITransitionInfo{Shared.GetReference(), 0, 64, ERHIAccess::None, ERHIAccess::TransferWrite}};
+		const std::array InitializeTexture{FRHITransitionInfo{Texture.GetReference(), Range, ERHIAccess::None, ERHIAccess::TransferWrite}};
+		static_cast<IRHICommandContext&>(Graphics).RHITransition(InitializeBuffer);
+		static_cast<IRHICommandContext&>(Graphics).RHITransition(InitializeTexture);
 		Graphics.GetCommandBuffer()->GetHandle().fillBuffer(Shared->GetHandle(), 0, 64, 0x12345678, GetTestDispatcher());
 		Graphics.GetCommandBuffer()->GetHandle().clearColorImage(Texture->Image, vk::ImageLayout::eTransferDstOptimal,
 			vk::ClearColorValue(std::array<float, 4>{1, 0, 0, 1}), vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 1, 1, 0, 1), GetTestDispatcher());
-		const std::array BufferTransitions{FRHIBufferTransition{Shared.GetReference(), 16, 16, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}};
-		const std::array TextureTransitions{FRHITextureTransition{Texture.GetReference(), Range, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}};
+		const std::array BufferTransitions{FRHITransitionInfo{Shared.GetReference(), 16, 16, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}};
+		const std::array TextureTransitions{FRHITransitionInfo{Texture.GetReference(), Range, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}};
 		FRHIQueueTransferDesc Desc{.Source = SourceQueue.GetId(), .Destination = DestinationQueue.GetId()};
 		Desc.Buffers.assign(BufferTransitions.begin(), BufferTransitions.end());
 		Desc.Textures.assign(TextureTransitions.begin(), TextureTransitions.end());
@@ -184,13 +184,13 @@ namespace Durin::VulkanRHI
 		LaterGraphics.reset();
 		Device.GetSubmissionCoordinator().EnqueueContext(Graphics);
 		Compute.AcquireQueueOwnership(Transfer);
-		const std::array InitializeReadback{FRHIBufferTransition{Readback.GetReference(), 0, 64, ERHIAccess::None, ERHIAccess::TransferWrite}};
-		static_cast<IRHICommandContext&>(Compute).RHITransitionBuffers(InitializeReadback);
+		const std::array InitializeReadback{FRHITransitionInfo{Readback.GetReference(), 0, 64, ERHIAccess::None, ERHIAccess::TransferWrite}};
+		static_cast<IRHICommandContext&>(Compute).RHITransition(InitializeReadback);
 		Compute.GetCommandBuffer()->GetHandle().copyBuffer(Shared->GetHandle(), Readback->GetHandle(), vk::BufferCopy(16, 0, 16), GetTestDispatcher());
 		const vk::BufferImageCopy ImageCopy(16, 0, 0, {vk::ImageAspectFlagBits::eColor, 1, 0, 1}, {0, 0, 0}, {2, 2, 1});
 		Compute.GetCommandBuffer()->GetHandle().copyImageToBuffer(Texture->Image, vk::ImageLayout::eTransferSrcOptimal, Readback->GetHandle(), ImageCopy, GetTestDispatcher());
-		const std::array HostRead{FRHIBufferTransition{Readback.GetReference(), 0, 64, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
-		static_cast<IRHICommandContext&>(Compute).RHITransitionBuffers(HostRead);
+		const std::array HostRead{FRHITransitionInfo{Readback.GetReference(), 0, 64, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
+		static_cast<IRHICommandContext&>(Compute).RHITransition(HostRead);
 		// Seal consumer first; the coordinator orders its still-unsubmitted release.
 		Device.GetSubmissionCoordinator().SubmitPendingContexts(&Compute);
 		const auto Completion = DestinationQueue.GetCompletionTracker().GetLastAssignedSyncPoint();
@@ -205,8 +205,8 @@ namespace Durin::VulkanRHI
 		const auto* Words = static_cast<const uint32*>(Readback->GetMappedPointer());
 		Result.bBufferMatched = std::ranges::all_of(std::span{Words, 4}, [](uint32 Value) { return Value == 0x12345678; });
 		Result.bTextureMatched = std::ranges::all_of(std::span{Words + 4, 4}, [](uint32 Value) { return Value == 0xff0000ff; });
-		Result.bUnselectedRangesPreserved = Shared->GetStateTracker().GetOwnership().CanUse(0, 16, SourceQueue.GetFamilyIndex())
-			&& Texture->GetStateTracker().Get(ERHITextureAspect::Color, 0, 0) == ERHIAccess::None;
+		Result.bUnselectedRangesPreserved = Shared->GetStateTracker().CanUse(0, 16, SourceQueue.GetFamilyIndex())
+			&& Texture->GetStateTracker().CanUseOwnership({ERHITextureAspect::Color, 0, 1, 0, 1}, SourceQueue.GetFamilyIndex());
 		return Result;
 	}
 

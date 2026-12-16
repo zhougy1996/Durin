@@ -121,12 +121,12 @@ namespace Durin
 				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
 			ASSERT_NE(Copy, nullptr);
 			const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-			Commands.TransitionTextures(std::array{FRHITextureTransition{Copy, ColorRange, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+			Commands.Transition(std::array{FRHITransitionInfo{Copy, ColorRange, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 			const uint32 Bytes = Source->GetSizeX() * Source->GetSizeY() * sizeof(uint32);
 			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("CullingDepthBits", Bytes,
 				sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
 			ASSERT_NE(Buffer, nullptr);
-			Commands.TransitionBuffers(std::array{FRHIBufferTransition{Buffer, 0, Bytes, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite}});
+			Commands.Transition(std::array{FRHITransitionInfo{Buffer, 0, Bytes, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite}});
 			auto BufferView = GDynamicRHI->RHICreateBufferView(Buffer, {.Offset = 0, .Size = Bytes, .Type = ERHIBufferViewType::StructuredStorage});
 			ASSERT_NE(BufferView, nullptr);
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -136,7 +136,7 @@ namespace Durin
 			Commands.SetShaderParameters(GCullingDepthShader, Parameters);
 			Commands.Dispatch((Source->GetSizeX() + 7) / 8, (Source->GetSizeY() + 7) / 8, 1);
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.TransitionBuffers(std::array{FRHIBufferTransition{Buffer, 0, Bytes, ERHIAccess::ComputeShaderReadWrite,
+			Commands.Transition(std::array{FRHITransitionInfo{Buffer, 0, Bytes, ERHIAccess::ComputeShaderReadWrite,
 				ERHIAccess::TransferRead}});
 			Commands.CopyBufferToTexture(Buffer, Copy, std::array{FRHIBufferTextureCopyRegion{
 				.TextureExtent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
@@ -155,7 +155,7 @@ namespace Durin
 							FRHITextureCreateDesc::Create2D("CullingAttachment", Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat())
 							.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
 						ASSERT_NE(Copy, nullptr);
-						Commands.TransitionTextures(std::array{FRHITextureTransition{Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+						Commands.Transition(std::array{FRHITransitionInfo{Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 						Commands.CopyTexture(Source, Copy, std::array{FRHITextureCopyRegion{
 							.SourceAspect = Range.Aspects, .DestinationAspect = Range.Aspects,
 							.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
@@ -547,7 +547,7 @@ namespace Durin
 									: ERenderViewResult::RendererResourcesUnavailable;
 						}
 						if (*Result != ERenderViewResult::Success && BackBuffer)
-							CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(
+							CommandList.Transition(std::array{FRHITransitionInfo::Whole(
 								BackBuffer, ERHIAccess::Discard, ERHIAccess::Present
 							)});
 						// Preparation can span frames. Present each acquired image even while

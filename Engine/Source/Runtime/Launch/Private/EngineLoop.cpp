@@ -1,8 +1,8 @@
 #if DURIN_WITH_EDITOR
 #include "DerivedDataCache/DerivedDataCacheDiagnostics.h"
-#include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialProgramCompiler.h"
 #endif
+#include "Tasks/TaskScheduler.h"
 #include "DObject/Package.h"
 #include "Texture/Texture.h"
 #include "EngineLoop.h"

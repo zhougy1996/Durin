@@ -42,8 +42,8 @@ namespace Durin::VulkanRHI
 
 		VULKANRHI_API ~FVulkanTexture() override;
 
-		auto GetStateTracker() -> FVulkanTextureStateTracker& { return StateTracker; }
-		auto GetStateTracker() const -> const FVulkanTextureStateTracker& { return StateTracker; }
+		auto GetStateTracker() -> FVulkanTextureOwnership& { return StateTracker; }
+		auto GetStateTracker() const -> const FVulkanTextureOwnership& { return StateTracker; }
 		auto GetDebugName() const -> std::string_view { return DebugName; }
 		auto HasExternalBacking() const -> bool override { return OwnerType == EImageOwnerType::ExternalOwner; }
 		auto IsAliasable() const -> bool { return bAllowAliasing; }
@@ -88,7 +88,7 @@ namespace Durin::VulkanRHI
 
 		EImageOwnerType OwnerType = EImageOwnerType::None;
 
-		FVulkanTextureStateTracker StateTracker;
+		FVulkanTextureOwnership StateTracker;
 		std::string DebugName;
 
 	private:

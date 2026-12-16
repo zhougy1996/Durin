@@ -332,8 +332,12 @@ to wait.
 
 `RecordMutation` marks commands that change shared state during CPU replay.
 These include tracked access and ownership changes, uploads, mapped writes,
-readback transitions and presentation. Split transitions publish tracked access
-at End. Vulkan resolves [discard-capable split batches](RHIResourceTransitions.md#split-transition-contract)
+readback transitions and presentation. Graph-local barriers and split Begin/End record
+without publishing. Manual transitions include an ordered `SetTrackedAccess`.
+Manual split callers publish explicitly after End when needed. RDG publishes
+the final used ranges together, even without an epilogue barrier. Reusing the
+same backing within a graph publishes the previous lifetime before reuse.
+Vulkan resolves [discard-capable split batches](RHIResourceTransitions.md#split-transition-contract)
 against the backing visible at End, after earlier writes replay.
 GPU-only aliasing barriers and split begins remain ordered on the owner
 without fencing later translation. Ordinary `EnqueueLambda`
@@ -435,8 +439,15 @@ after a common prologue. Barriers stay on the owner and translation still
 joins before the next serial segment. Worker participation alone does not
 prove overlapping replay.
 
-Workers validate the declared incoming access at replay after earlier barriers
-and updates have executed. They leave shared attachment trackers unchanged.
+Workers record [resource use checks](RHIResourceTransitions.md#vulkan-state-authority)
+without consulting shared access trackers. Finalization moves CPU operations
+to the existing platform batch or render-pass child before context release.
+The owner consumes a primary's operations at ordered enqueue or direct
+submission, before forwarding payloads and before a later serial segment.
+Results with checks alone survive finalization without allocating a GPU
+signal. The parent consumes child operations in execution order before
+executing secondary commands. Cancellation drops unconsumed operations.
+GPU leases remain independent of these short-lived CPU references.
 Primary and child workers capture
 published uniform allocations at binding time without an owner preparation pass.
 The worker calls `RHIGetCommandContext(Pipeline)` for independent translation.
@@ -444,7 +455,7 @@ Vulkan selects the physical queue without reading or modifying the parent
 encoder. The owner seals any open prefix before appending the first translated
 batch, even if later workers are still recording.
 Each independent primary creates its logical producer on first payload use. At `RHIBeginRenderPass`,
-the recording worker validates initial access and resolves the render pass
+the recording worker records the initial access check and resolves the render pass
 and framebuffer through the same caches as serial replay. Stable passes
 leave the shared texture tracker unchanged. Secondary jobs inherit the
 native pass from the enclosing primary. Queue order follows the order of the recorded lists.

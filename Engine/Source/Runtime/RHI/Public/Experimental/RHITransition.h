@@ -9,8 +9,7 @@ namespace Durin
 {
 	struct FRHITransitionDesc final
 	{
-		std::vector<FRHIBufferTransition> Buffers;
-		std::vector<FRHITextureTransition> Textures;
+		std::vector<FRHITransitionInfo> Infos;
 	};
 
 	// Execution-local, single-use begin/end transition metadata. The object owns
@@ -19,19 +18,19 @@ namespace Durin
 	{
 	public:
 		RHI_API virtual ~FRHITransition();
-		auto GetBufferTransitions() const -> std::span<const FRHIBufferTransition>
-		{ return Buffers; }
-		auto GetTextureTransitions() const -> std::span<const FRHITextureTransition>
-		{ return Textures; }
+		auto GetInfos() const -> std::span<const FRHITransitionInfo> { return Infos; }
+
+		auto GetResolvedInfos() const -> std::span<const FRHITransitionInfo> { return Resolved.empty() ? Infos : Resolved; }
 
 	protected:
 		RHI_API explicit FRHITransition(FRHITransitionDesc Desc);
 
 	private:
 		friend class FDynamicRHI;
-		std::vector<FRHIBufferTransition> Buffers;
-		std::vector<FRHITextureTransition> Textures;
-		std::vector<TRefCountPtr<FRHIBuffer>> BufferOwners;
-		std::vector<TRefCountPtr<FRHITexture>> TextureOwners;
+		friend class FRHICommandListBase;
+		RHI_API void Resolve();
+		std::vector<FRHITransitionInfo> Resolved;
+		std::vector<FRHITransitionInfo> Infos;
+		std::vector<TRefCountPtr<FRHIResource>> Owners;
 	};
 }

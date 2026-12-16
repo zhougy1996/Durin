@@ -131,9 +131,9 @@ namespace Durin::MainFrame
 						FUpdateTextureRegion2D(0, 0, 0, 0, Mip.Width, Mip.Height),
 						Mip.Width * 4, Mip.Pixels);
 				}
-				const std::array Transitions{FRHITextureTransition::Whole(
+				const std::array Transitions{FRHITransitionInfo::Whole(
 					Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)};
-				CommandList.TransitionTextures(Transitions);
+				CommandList.Transition(Transitions);
 			}
 			if (const std::shared_ptr<FBrandUploadState> State = WeakState.lock())
 			{

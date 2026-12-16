@@ -2849,7 +2849,7 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 				ASSERT_TRUE(Textures[Index]);
 				Commands.UpdateTexture2D(Textures[Index], 0, 0,
 					{0, 0, 0, 0, 1, 1}, 4, std::as_bytes(std::span(Colors[Index])));
-				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+				Commands.Transition(std::array{Durin::FRHITransitionInfo{
 					Textures[Index], {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 			}

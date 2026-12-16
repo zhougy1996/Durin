@@ -190,7 +190,7 @@ namespace Durin
 		RHI_API auto UpdateTexture3D(FRHITexture* Texture, uint32 MipIndex,
 			const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch,
 			uint32 SourceDepthPitch, FByteView SourceData) -> void;
-		// Packed source ownership is retained without another byte copy.
+		// Packed uploads consume a caller-provided TransferWrite barrier (RDG).
 		RHI_API auto UpdateTexture2D(FRHITexture* Texture,
 			std::shared_ptr<const FRHITextureUploadData> Data) -> void;
 		RHI_API auto UpdateTexture3D(FRHITexture* Texture,
@@ -302,6 +302,7 @@ namespace Durin
 		auto ExecuteBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc, ERHIPipeline Pipeline, ERHIPipeline Required) -> void;
 		auto ExecuteEndGPUSubmission(const FRHIGPUSyncPointRef& Signal, ERHIPipeline Pipeline) -> void;
 		auto ActivatePipelines(ERHIPipeline Pipeline) -> void;
+		void BindComputeContext(IRHIComputeContext* Context);
 		auto GetContext() const -> IRHICommandContext&;
 		auto GetComputeContext() const -> IRHIComputeContext&;
 		auto GetQueueContext() -> IRHICommandContext&;
@@ -372,8 +373,11 @@ namespace Durin
 		RHI_API auto SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void;
 		// Orders all previous backing accesses before a distinct aliased resource's first use.
 		RHI_API auto AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void;
-		RHI_API auto TransitionBuffers(std::span<const FRHIBufferTransition> Transitions) -> void;
-		RHI_API auto TransitionTextures(std::span<const FRHITextureTransition> Transitions) -> void;
+		// Manual transitions publish whole resources. Internal barriers and
+		// split Begin/End do not publish access.
+		RHI_API void Transition(std::span<const FRHITransitionInfo> Infos);
+		RHI_API void TransitionInternal(std::span<const FRHITransitionInfo> Infos);
+		RHI_API void SetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos);
 		RHI_API auto BeginTransition(std::shared_ptr<FRHITransition> Transition) -> void;
 		RHI_API auto EndTransition(std::shared_ptr<FRHITransition> Transition) -> void;
 	};

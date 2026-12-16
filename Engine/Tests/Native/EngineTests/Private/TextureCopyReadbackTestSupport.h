@@ -16,9 +16,9 @@ namespace Durin::Tests
 				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
 		ASSERT_NE(Readback, nullptr);
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
-		Commands.TransitionTextures(std::array{FRHITextureTransition{Readback, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+		Commands.Transition(std::array{FRHITransitionInfo{Readback, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 		Commands.CopyTexture(Source, Readback, std::array{FRHITextureCopyRegion{.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-		Commands.TransitionTextures(std::array{FRHITextureTransition{Readback, Range, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
+		Commands.Transition(std::array{FRHITransitionInfo{Readback, Range, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
 		ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Readback, 0, 0, Pixels));
 	}
 }

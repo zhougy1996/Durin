@@ -268,7 +268,7 @@ namespace Durin::VulkanRHI
 				PassInfo.ColorRenderTargets[0] = RenderTarget;
 				Immediate.SwitchPipeline(ERHIPipeline::Graphics);
 				Immediate.BeginDiagnosticRegion("Stage2OutsidePass");
-				Immediate.TransitionTextures(std::array{FRHITextureTransition::Whole(PassInfo.ColorRenderTargets[0],
+				Immediate.Transition(std::array{FRHITransitionInfo::Whole(PassInfo.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Immediate.BeginRenderPass(PassInfo, "Stage2RenderPass_42");
 				Immediate.EndDiagnosticRegion();
@@ -346,10 +346,10 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(Source && Destination);
 				Immediate.BeginGPUTimingQuery(Query);
 				EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
-				Immediate.TransitionBuffers(std::array{
-					FRHIBufferTransition{Source, 0, 4096,
+				Immediate.Transition(std::array{
+					FRHITransitionInfo{Source, 0, 4096,
 						ERHIAccess::Discard, ERHIAccess::TransferRead},
-					FRHIBufferTransition{Destination, 0, 4096,
+					FRHITransitionInfo{Destination, 0, 4096,
 						ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Immediate.CopyBuffer(Source, Destination,
 					std::array{FRHIBufferCopyRegion{0, 0, 4096}});
@@ -391,7 +391,7 @@ namespace Durin::VulkanRHI
 				PassInfo.ColorRenderTargets[0] = RenderTarget;
 				Immediate.SwitchPipeline(ERHIPipeline::Graphics);
 				Immediate.BeginGPUTimingQuery(Query);
-				Immediate.TransitionTextures(std::array{FRHITextureTransition::Whole(PassInfo.ColorRenderTargets[0],
+				Immediate.Transition(std::array{FRHITransitionInfo::Whole(PassInfo.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Immediate.BeginRenderPass(PassInfo, "Stage3TimedGraphicsPass");
 				Immediate.EndRenderPass();

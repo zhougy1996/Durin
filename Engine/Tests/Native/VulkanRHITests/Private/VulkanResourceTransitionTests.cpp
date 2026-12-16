@@ -1,3 +1,4 @@
+#include "Backend/RHIValidation.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
 #include "../../RDGTestAccess.h"
@@ -14,10 +15,12 @@
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
+#include "RHIContext.h"
 #include "RHIGlobals.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
 #include "VulkanBuffer.h"
+#include "VulkanContext.h"
 #include "VulkanTexture.h"
 #include "VulkanRHIPrivate.h"
 #include "VulkanRHITestEnvironment.h"
@@ -111,19 +114,17 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanQueueOwnershipTests, ReleasedBufferRejectsEvenDiscardUntilAcquire)
 	{
-		FVulkanBufferStateTracker State(64);
-		State.Apply(0, 64, ERHIAccess::TransferWrite);
-		ASSERT_TRUE(State.GetOwnership().Release(16, 16, 0, 2, 1));
-		ERHIAccess Tracked = ERHIAccess::None;
-		EXPECT_FALSE(State.Validate(16, 16, ERHIAccess::Discard, Tracked));
-		EXPECT_TRUE(State.Validate(0, 16, ERHIAccess::TransferWrite, Tracked));
-		ASSERT_TRUE(State.GetOwnership().Acquire(16, 16, 0, 2, 1));
-		EXPECT_TRUE(State.Validate(16, 16, ERHIAccess::TransferWrite, Tracked));
+		FVulkanQueueOwnershipTracker State(64);
+		ASSERT_TRUE(State.Release(16, 16, 0, 2, 1));
+		EXPECT_FALSE(State.CanUse(16, 16, 0));
+		EXPECT_TRUE(State.CanUse(0, 16, 0));
+		ASSERT_TRUE(State.Acquire(16, 16, 0, 2, 1));
+		EXPECT_TRUE(State.CanUse(16, 16, 2));
 	}
 
 	TEST(FVulkanQueueOwnershipTests, TextureOwnershipSeparatesAspectsLayersAndMips)
 	{
-		FVulkanTextureStateTracker State(3, 2);
+		FVulkanTextureOwnership State(3, 2);
 		const FRHITextureSubresourceRange Depth{ERHITextureAspect::Depth, 1, 1, 0, 1};
 		ASSERT_TRUE(State.ClaimOwnership(Depth, 0));
 		EXPECT_FALSE(State.ClaimOwnership(Depth, 2));
@@ -136,17 +137,14 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanQueueOwnershipTests, TextureAcquireMustCoverTheEntireReleasedSubresourceSet)
 	{
-		FVulkanTextureStateTracker State(3, 2);
+		FVulkanTextureOwnership State(3, 2);
 		const auto Aspects = ERHITextureAspect::Depth | ERHITextureAspect::Stencil;
 		const FRHITextureSubresourceRange Range{Aspects, 1, 2, 0, 2};
-		State.Apply(Range, ERHIAccess::TransferWrite);
 		ASSERT_TRUE(State.ClaimOwnership(Range, 0));
 		EXPECT_FALSE(State.AcquireOwnership(Range, 0, 2, 1));
 		ASSERT_TRUE(State.ReleaseOwnership(Range, 0, 2, 1));
-		ERHIAccess Tracked = ERHIAccess::None;
-		const FRHITextureSubresourceRange First{ERHITextureAspect::Depth, 1, 1, 0, 1};
-		EXPECT_FALSE(State.Validate(First, ERHIAccess::Tracked, Tracked));
-		EXPECT_FALSE(State.Validate(Range, ERHIAccess::Discard, Tracked));
+		EXPECT_FALSE(State.CanUseOwnership({ERHITextureAspect::Depth, 1, 1, 0, 1}, 0));
+		EXPECT_FALSE(State.CanUseOwnership(Range, 2));
 		EXPECT_FALSE(State.ClaimOwnership(Range, 0));
 		EXPECT_FALSE(State.ClaimOwnership(Range, 2));
 		EXPECT_FALSE(State.AcquireOwnership({ERHITextureAspect::Depth, 1, 2, 0, 2}, 0, 2, 1));
@@ -155,12 +153,7 @@ namespace Durin::VulkanRHI
 		EXPECT_TRUE(State.ClaimOwnership({Aspects, 0, 1, 0, 2}, 1));
 		ASSERT_TRUE(State.AcquireOwnership(Range, 0, 2, 1));
 		EXPECT_TRUE(State.ClaimOwnership(Range, 2));
-		EXPECT_TRUE(State.Validate(Range, ERHIAccess::TransferWrite, Tracked));
-		State.Apply(First, ERHIAccess::GraphicsShaderRead);
-		EXPECT_FALSE(State.Validate(Range, ERHIAccess::TransferWrite, Tracked));
-		ASSERT_TRUE(State.Validate(First, ERHIAccess::Tracked, Tracked));
-		EXPECT_EQ(Tracked, ERHIAccess::GraphicsShaderRead);
-		EXPECT_TRUE(State.Validate({ERHITextureAspect::Stencil, 1, 1, 0, 1}, ERHIAccess::TransferWrite, Tracked));
+		EXPECT_TRUE(State.CanUseOwnership(Range, 2));
 		EXPECT_FALSE(State.AcquireOwnership(Range, 0, 2, 1));
 	}
 
@@ -313,67 +306,44 @@ namespace Durin::VulkanRHI
 		EXPECT_EQ(Preserved.EncodeLegacy(Stages).oldLayout, vk::ImageLayout::eDepthStencilAttachmentOptimal);
 	}
 
-	TEST(FVulkanResourceTransitionTests, DiscardRetainsAllTrackedSourceScopes)
+	TEST(FVulkanResourceTransitionTests, DiscardOrdersAllPriorUsesWithoutRangeHistory)
 	{
-		FVulkanBufferStateTracker Buffer(64);
-		Buffer.Apply(0, 16, ERHIAccess::ComputeShaderRead);
-		Buffer.Apply(16, 16, ERHIAccess::TransferWrite);
-		Buffer.Apply(32, 32, ERHIAccess::VertexBufferRead);
-		const auto BufferSource = Buffer.GetBarrierSource(0, 32);
-		const auto Compute = MapVulkanResourceState(ERHIAccess::ComputeShaderRead);
-		const auto Transfer = MapVulkanResourceState(ERHIAccess::TransferWrite);
-		EXPECT_EQ(BufferSource.StageMask2, Compute.StageMask2 | Transfer.StageMask2);
-		EXPECT_EQ(BufferSource.AccessMask2, Compute.AccessMask2 | Transfer.AccessMask2);
-		EXPECT_EQ(BufferSource.LegacyStageMask, Compute.LegacyStageMask | Transfer.LegacyStageMask);
-		EXPECT_EQ(BufferSource.LegacyAccessMask, Compute.LegacyAccessMask | Transfer.LegacyAccessMask);
-
-		FVulkanTextureStateTracker Texture(3, 1);
-		Texture.Apply({ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::ComputeShaderRead);
-		Texture.Apply({ERHITextureAspect::Color, 1, 1, 0, 1}, ERHIAccess::TransferWrite);
-		Texture.Apply({ERHITextureAspect::Color, 2, 1, 0, 1}, ERHIAccess::GraphicsShaderRead);
-		const auto TextureSource = Texture.GetBarrierSource(
-			{ERHITextureAspect::Color, 0, 2, 0, 1}, true);
-		EXPECT_EQ(TextureSource.StageMask2, BufferSource.StageMask2);
-		EXPECT_EQ(TextureSource.AccessMask2, BufferSource.AccessMask2);
-		EXPECT_EQ(TextureSource.LegacyStageMask, BufferSource.LegacyStageMask);
-		EXPECT_EQ(TextureSource.LegacyAccessMask, BufferSource.LegacyAccessMask);
-		EXPECT_EQ(TextureSource.Layout, vk::ImageLayout::eUndefined);
-		const FVulkanImageBarrier Mixed{{}, {ERHITextureAspect::Color, 0, 2, 0, 1}, TextureSource,
+		const auto Source = MapVulkanResourceState(ERHIAccess::Discard);
+		const FVulkanImageBarrier Barrier{{}, {ERHITextureAspect::Color, 0, 2, 0, 1}, Source,
 			MapVulkanResourceState(ERHIAccess::ColorAttachmentReadWrite), true};
-		const auto Sync = Mixed.EncodeSync2();
-		EXPECT_EQ(Sync.srcStageMask, vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eTransfer);
-		EXPECT_EQ(Sync.srcAccessMask, vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eTransferWrite);
+		const auto Sync = Barrier.EncodeSync2();
+		EXPECT_EQ(Sync.srcStageMask, vk::PipelineStageFlagBits2::eAllCommands);
+		EXPECT_EQ(Sync.srcAccessMask, vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite);
+		EXPECT_EQ(Sync.oldLayout, vk::ImageLayout::eUndefined);
 		EXPECT_EQ(Sync.newLayout, vk::ImageLayout::eColorAttachmentOptimal);
-		FVulkanLegacyStages Stages{vk::PipelineStageFlagBits::eHost, vk::PipelineStageFlagBits::eDrawIndirect};
-		const auto Legacy = Mixed.EncodeLegacy(Stages);
-		EXPECT_EQ(Stages.Source, vk::PipelineStageFlagBits::eHost | vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eTransfer);
-		EXPECT_EQ(Stages.Destination, vk::PipelineStageFlagBits::eDrawIndirect | vk::PipelineStageFlagBits::eColorAttachmentOutput);
-		EXPECT_EQ(Legacy.srcAccessMask, vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eTransferWrite);
+		FVulkanLegacyStages Stages;
+		const auto Legacy = Barrier.EncodeLegacy(Stages);
+		EXPECT_EQ(Stages.Source, vk::PipelineStageFlagBits::eAllCommands);
+		EXPECT_EQ(Legacy.srcAccessMask, vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite);
+		EXPECT_EQ(Legacy.oldLayout, vk::ImageLayout::eUndefined);
 		EXPECT_EQ(Legacy.newLayout, vk::ImageLayout::eColorAttachmentOptimal);
-		EXPECT_EQ(Texture.GetBarrierSource(
-			{ERHITextureAspect::Color, 0, 1, 0, 1}, false).Layout,
-			vk::ImageLayout::eShaderReadOnlyOptimal);
+		EXPECT_NE(MapVulkanResourceState(ERHIAccess::None).StageMask2, Sync.srcStageMask);
 	}
 
 	TEST(FVulkanResourceTransitionTests, BufferIntervalsSplitAndMergeDeterministically)
 	{
-		FVulkanBufferStateTracker Tracker(64);
+		RHIValidation::FBufferState Tracker(64);
 		ERHIAccess Tracked = ERHIAccess::Discard;
 		EXPECT_TRUE(Tracker.Validate(8, 16, ERHIAccess::None, Tracked));
 		Tracker.Apply(8, 16, ERHIAccess::TransferWrite);
-		EXPECT_EQ(Tracker.GetIntervals(), (std::vector<FVulkanBufferStateTracker::FInterval>{
+		EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
 			{0, 8, ERHIAccess::None}, {8, 16, ERHIAccess::TransferWrite}, {24, 40, ERHIAccess::None}}));
 		EXPECT_FALSE(Tracker.Validate(0, 32, ERHIAccess::None, Tracked));
 		EXPECT_TRUE(Tracker.Validate(0, 32, ERHIAccess::Discard, Tracked));
 		Tracker.Apply(0, 32, ERHIAccess::VertexBufferRead);
 		Tracker.Apply(32, 32, ERHIAccess::VertexBufferRead);
-		EXPECT_EQ(Tracker.GetIntervals(), (std::vector<FVulkanBufferStateTracker::FInterval>{
+		EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
 			{0, 64, ERHIAccess::VertexBufferRead}}));
 	}
 
 	TEST(FVulkanResourceTransitionTests, DrawAccessValidationIgnoresUnusedBufferCapacity)
 	{
-		FVulkanBufferStateTracker Tracker(64);
+		RHIValidation::FBufferState Tracker(64);
 		Tracker.Apply(0, 48, ERHIAccess::IndexBufferRead);
 
 		ERHIAccess Tracked = ERHIAccess::None;
@@ -384,7 +354,7 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanResourceTransitionTests, TextureStateDoesNotBleedAcrossPlanesMipsOrLayers)
 	{
-		FVulkanTextureStateTracker Tracker(3, 2);
+		RHIValidation::FTextureState Tracker(3, 2);
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Depth, 1, 1, 1, 1};
 		Tracker.Apply(Range, ERHIAccess::DepthStencilReadWrite);
 		EXPECT_EQ(Tracker.Get(ERHITextureAspect::Depth, 1, 1), ERHIAccess::DepthStencilReadWrite);
@@ -400,25 +370,20 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanResourceTransitionTests,
 		DualUseTextureDescriptorLayoutFollowsBindingAndExactTrackedRange)
 	{
-		FVulkanTextureStateTracker Tracker(2, 2);
+		RHIValidation::FTextureState Tracker(2, 2);
 		const FRHITextureSubresourceRange Range{
 			ERHITextureAspect::Color, 1, 1, 1, 1};
 		ERHIAccess Tracked = ERHIAccess::None;
 
 		Tracker.Apply(Range, ERHIAccess::GraphicsShaderReadWrite);
-		EXPECT_TRUE(ValidateVulkanTextureDescriptorState(
-			Tracker, Range, ERHIBindingType::StorageImage, Tracked));
-		EXPECT_FALSE(ValidateVulkanTextureDescriptorState(
-			Tracker, Range, ERHIBindingType::Texture, Tracked));
+		EXPECT_TRUE(Tracker.Validate(Range, ERHIAccess::GraphicsShaderReadWrite, Tracked));
+		EXPECT_FALSE(Tracker.Validate(Range, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
 		EXPECT_EQ(GetVulkanDescriptorImageLayout(ERHIBindingType::StorageImage),
 			vk::ImageLayout::eGeneral);
 
 		Tracker.Apply(Range, ERHIAccess::GraphicsShaderRead);
-		EXPECT_TRUE(ValidateVulkanTextureDescriptorState(
-			Tracker, Range, ERHIBindingType::Texture, Tracked));
-		EXPECT_FALSE(ValidateVulkanTextureDescriptorState(
-			Tracker, {ERHITextureAspect::Color, 0, 2, 1, 1},
-			ERHIBindingType::Texture, Tracked));
+		EXPECT_TRUE(Tracker.Validate(Range, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Tracker.Validate({ERHITextureAspect::Color, 0, 2, 1, 1}, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
 		EXPECT_EQ(GetVulkanDescriptorImageLayout(ERHIBindingType::Texture),
 			vk::ImageLayout::eShaderReadOnlyOptimal);
 	}
@@ -429,38 +394,81 @@ namespace Durin::VulkanRHI
 		const auto Compute = ERHIAccess::ComputeShaderRead;
 		const auto Vertex = ERHIAccess::VertexBufferRead;
 		ERHIAccess Tracked = ERHIAccess::None;
-		FVulkanTextureStateTracker Texture(2, 1);
+		RHIValidation::FTextureState Texture(2, 1);
 		const FRHITextureSubresourceRange Both{ERHITextureAspect::Color, 0, 2, 0, 1};
 		const FRHITextureSubresourceRange First{ERHITextureAspect::Color, 0, 1, 0, 1};
 		Texture.Apply(Both, Graphics);
 		Texture.Apply(First, Graphics | Compute);
-		EXPECT_TRUE(ValidateVulkanTextureDescriptorState(Texture, Both, ERHIBindingType::Texture, Tracked));
-		EXPECT_FALSE(ValidateVulkanTextureDescriptorState(Texture, First, ERHIBindingType::StorageImage, Tracked));
-		EXPECT_TRUE(Texture.Validate(First, Compute, Tracked, EVulkanAccessCheck::Binding));
-		EXPECT_FALSE(Texture.Validate(Both, Compute, Tracked, EVulkanAccessCheck::Binding));
+		EXPECT_TRUE(Texture.Validate(Both, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Texture.Validate(First, ERHIAccess::GraphicsShaderReadWrite, Tracked));
+		EXPECT_TRUE(Texture.Validate(First, Compute, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Texture.Validate(Both, Compute, Tracked, RHIValidation::EAccessCheck::Binding));
 		EXPECT_FALSE(Texture.Validate(First, Graphics, Tracked));
 		EXPECT_TRUE(Texture.Validate(First, Graphics | Compute, Tracked));
 
 		const FRHITextureSubresourceRange Depth{ERHITextureAspect::Depth, 0, 1, 0, 1};
 		Texture.Apply(Depth, SampledDepthRead);
-		EXPECT_TRUE(ValidateVulkanTextureDescriptorState(Texture, Depth, ERHIBindingType::Texture, Tracked));
-		EXPECT_TRUE(Texture.Validate(Depth, ERHIAccess::DepthStencilRead, Tracked, EVulkanAccessCheck::Binding));
+		EXPECT_TRUE(Texture.Validate(Depth, ERHIAccess::GraphicsShaderRead, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_TRUE(Texture.Validate(Depth, ERHIAccess::DepthStencilRead, Tracked, RHIValidation::EAccessCheck::Binding));
 		EXPECT_FALSE(Texture.Validate(Depth, Graphics, Tracked));
 		const auto State = MapVulkanResourceState(SampledDepthRead);
 		EXPECT_EQ(State.Layout, vk::ImageLayout::eDepthStencilReadOnlyOptimal);
 		EXPECT_TRUE(bool(State.AccessMask2 & vk::AccessFlagBits2::eDepthStencilAttachmentRead));
 		EXPECT_TRUE(bool(State.AccessMask2 & vk::AccessFlagBits2::eShaderRead));
 
-		FVulkanBufferStateTracker Buffer(64);
+		RHIValidation::FBufferState Buffer(64);
 		Buffer.Apply(0, 32, Vertex | Graphics);
 		Buffer.Apply(32, 32, Vertex);
-		EXPECT_TRUE(Buffer.Validate(0, 64, Vertex, Tracked, EVulkanAccessCheck::Binding));
-		EXPECT_FALSE(Buffer.Validate(0, 64, Graphics, Tracked, EVulkanAccessCheck::Binding));
+		EXPECT_TRUE(Buffer.Validate(0, 64, Vertex, Tracked, RHIValidation::EAccessCheck::Binding));
+		EXPECT_FALSE(Buffer.Validate(0, 64, Graphics, Tracked, RHIValidation::EAccessCheck::Binding));
 		EXPECT_FALSE(Buffer.Validate(0, 32, Vertex, Tracked));
 		EXPECT_TRUE(Buffer.Validate(0, 32, Vertex | Graphics, Tracked));
 	}
 
-	TEST(FVulkanResourceTransitionTests, RejectedTailAndFailedRecordingPreserveAccessAndOwnership)
+	TEST(FVulkanResourceTransitionTests, InternalBarriersValidateWithoutPublishingPartialAccess)
+	{
+		for (const char* Mode : {"inline", "threaded"})
+		{
+			FScopedVulkanTestDevice Scope;
+			ASSERT_TRUE(Scope.Initialize(Mode));
+			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+				auto& Commands = FRHICommandListImmediate::Get();
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("Handoff", 64, 4,
+					EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy));
+				ASSERT_TRUE(Buffer);
+				constexpr auto Write = ERHIAccess::TransferWrite;
+				constexpr auto Read = ERHIAccess::VertexBufferRead;
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, Write)});
+				const std::array Transition{FRHITransitionInfo{Buffer, 0, 16, Write, Read}};
+				Commands.TransitionInternal(Transition);
+				Commands.EnqueueLambda([&] {
+					auto* Bytes = FVulkanBuffer::Cast(Buffer.GetReference());
+					EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
+					EXPECT_EQ(Buffer->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
+					FDynamicRHI::FRHIFinalizeContextsArgs Uses;
+					Uses.Graphics = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
+					static_cast<FVulkanCommandListContext&>(*Uses.Graphics).AssertAccess(Bytes, 0, 16, Read);
+					auto Checks = GDynamicRHI->RHIFinalizeContexts(std::move(Uses));
+					ASSERT_EQ(bool(Checks.Graphics), RHIValidation::IsEnabled());
+					if (Checks.Graphics)
+					{
+						ASSERT_FALSE(Checks.Graphics->Validation.empty());
+						const RHIValidation::FOperation WrongRange{RHIValidation::FBufferUse{
+							TRefCountPtr<const FRHIBuffer>(Bytes), 16, 16, Read, RHIValidation::EAccessCheck::Binding},
+							ERHIPipeline::Graphics};
+						EXPECT_FALSE(WrongRange.Validate());
+						GDynamicRHI->RHIGetDefaultContext()->RHIGetCommandSubmission().Enqueue(std::move(Checks.Graphics));
+					}
+					EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
+				});
+				Commands.TransitionInternal(std::array{FRHITransitionInfo{Buffer, 0, 16, Read, Write}});
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+			});
+		}
+	}
+
+	TEST(FVulkanResourceTransitionTests, RejectedTailPreservesAccessAndOwnership)
 	{
 		FScopedVulkanTestDevice Scope;
 		ASSERT_TRUE(Scope.Initialize("inline"));
@@ -471,8 +479,9 @@ namespace Durin::VulkanRHI
 			auto Texture = RHICreateTexture(FRHITextureCreateDesc::Create2D(
 				"BatchTexture", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2).SetFlags(ETextureCreateFlags::ShaderResource));
 			ASSERT_TRUE(Buffer && Texture);
-			auto& Bytes = FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker();
-			auto& Image = static_cast<FVulkanTexture*>(Texture.GetReference())->GetStateTracker();
+			auto& Bytes = Buffer->GetValidationState();
+			auto& Image = Texture->GetValidationState();
+			auto& Ownership = static_cast<FVulkanTexture*>(Texture.GetReference())->GetStateTracker();
 			constexpr auto Reads = ERHIAccess::VertexBufferRead | ERHIAccess::GraphicsShaderRead;
 			constexpr auto Write = ERHIAccess::TransferWrite;
 			constexpr FRHITextureSubresourceRange First{ERHITextureAspect::Color, 0, 1, 0, 1};
@@ -482,55 +491,51 @@ namespace Durin::VulkanRHI
 			Image.Apply(First, Write);
 			Image.Apply(Last, Write);
 			const auto Prefix = Bytes.GetIntervals();
-			std::array Buffers{
-				FRHIBufferTransition{Buffer, 0, 16, Reads, Write},
-				FRHIBufferTransition{Buffer, 32, 16, ERHIAccess::VertexBufferRead, Reads}};
-			std::array Images{
-				FRHITextureTransition{Texture, First, Write, ERHIAccess::GraphicsShaderRead, true},
-				FRHITextureTransition{Texture, Last, ERHIAccess::GraphicsShaderRead, Write}};
-			const FVulkanTransitionBatch Batch{Buffers, Images};
-			int Recorded = 0;
+			std::array Infos{
+				FRHITransitionInfo{Buffer, 0, 16, Reads, Write},
+				FRHITransitionInfo{Buffer, 32, 16, ERHIAccess::VertexBufferRead, Reads},
+				FRHITransitionInfo{Texture, First, Write, ERHIAccess::GraphicsShaderRead, true},
+				FRHITransitionInfo{Texture, Last, ERHIAccess::GraphicsShaderRead, Write}};
+			const FVulkanTransitionBatch Batch{Infos};
 			auto CheckPrefix = [&] {
 				EXPECT_EQ(Bytes.GetIntervals(), Prefix);
-				EXPECT_TRUE(Bytes.GetOwnership().CanUse(0, 64, 1));
-				EXPECT_TRUE(Image.CanUseOwnership(First, 1));
+				EXPECT_TRUE(FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker().CanUse(0, 64, 1));
+				EXPECT_TRUE(Ownership.CanUseOwnership(First, 1));
 				EXPECT_EQ(Image.Get(ERHITextureAspect::Color, 0, 0), Write);
 				EXPECT_EQ(Image.Get(ERHITextureAspect::Color, 1, 0), Write);
 			};
-			auto Record = [&] { CheckPrefix(); ++Recorded; };
-			auto Result = Batch.Record(0, Record);
-			ASSERT_FALSE(Result);
-			EXPECT_NE(Result.error().find("offset=32"), std::string::npos);
+			if (RHIValidation::IsEnabled())
+			{
+				auto Result = Batch.Validate(0);
+				ASSERT_FALSE(Result);
+				EXPECT_NE(Result.error().find("offset=32"), std::string::npos);
+				CheckPrefix();
+			}
+			Infos[1].ExpectedBefore = Write;
+			if (RHIValidation::IsEnabled())
+			{
+				auto Result = Batch.Validate(0);
+				ASSERT_FALSE(Result);
+				EXPECT_NE(Result.error().find("mip=1+1"), std::string::npos);
+				CheckPrefix();
+			}
+			Infos.back().ExpectedBefore = ERHIAccess::Discard;
+			ASSERT_TRUE(Ownership.ClaimOwnership(Last, 0));
+			ASSERT_TRUE(Ownership.ReleaseOwnership(Last, 0, 1, 42));
+			EXPECT_FALSE(Batch.Validate(0));
 			CheckPrefix();
-			Buffers.back().ExpectedBefore = Write;
-			Result = Batch.Record(0, Record);
-			ASSERT_FALSE(Result);
-			EXPECT_NE(Result.error().find("mip=1+1"), std::string::npos);
-			CheckPrefix();
-			Images.back().ExpectedBefore = ERHIAccess::Discard;
-			ASSERT_TRUE(Image.ClaimOwnership(Last, 0));
-			ASSERT_TRUE(Image.ReleaseOwnership(Last, 0, 1, 42));
-			EXPECT_FALSE(Batch.Record(0, Record));
-			CheckPrefix();
-			EXPECT_EQ(Recorded, 0);
-			ASSERT_TRUE(Image.AcquireOwnership(Last, 0, 1, 42));
-			ASSERT_TRUE(Image.ReleaseOwnership(Last, 1, 0, 43));
-			ASSERT_TRUE(Image.AcquireOwnership(Last, 1, 0, 43));
-			struct FRecordingFailure {};
-			EXPECT_THROW(Batch.Record(0, [] { throw FRecordingFailure{}; }), FRecordingFailure);
-			CheckPrefix();
-			ASSERT_TRUE(Batch.Record(0, Record));
-			EXPECT_EQ(Recorded, 1);
-			EXPECT_FALSE(Bytes.GetOwnership().CanUse(0, 16, 1));
-			EXPECT_TRUE(Bytes.GetOwnership().CanUse(16, 16, 1));
-			EXPECT_FALSE(Image.CanUseOwnership(First, 1));
-			EXPECT_EQ(Image.Get(ERHITextureAspect::Color, 0, 0), ERHIAccess::GraphicsShaderRead);
-			ERHIAccess Tracked{};
-			EXPECT_TRUE(Bytes.Validate(0, 16, Write, Tracked));
-			EXPECT_TRUE(Bytes.Validate(16, 32, ERHIAccess::VertexBufferRead, Tracked, EVulkanAccessCheck::Binding));
-			EXPECT_TRUE(Bytes.Validate(48, 16, Write, Tracked));
-			EXPECT_FALSE(Batch.Record(0, Record));
-			EXPECT_EQ(Recorded, 1);
+			ASSERT_TRUE(Ownership.AcquireOwnership(Last, 0, 1, 42));
+			ASSERT_TRUE(Ownership.ReleaseOwnership(Last, 1, 0, 43));
+			ASSERT_TRUE(Ownership.AcquireOwnership(Last, 1, 0, 43));
+			ASSERT_TRUE(Batch.Validate(0));
+			Batch.CommitBarrier(0);
+			for (const auto& Info : Infos) RHIValidation::Commit(Info, ERHIPipeline::Graphics);
+			EXPECT_EQ(Buffer->GetTrackedAccess().Access, ERHIAccess::None);
+			EXPECT_FALSE(FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker().CanUse(0, 16, 1));
+			EXPECT_TRUE(FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker().CanUse(16, 16, 1));
+			EXPECT_FALSE(Ownership.CanUseOwnership(First, 1));
+			EXPECT_EQ(Texture->GetTrackedAccess().Access, ERHIAccess::None);
+			if (RHIValidation::IsEnabled()) EXPECT_FALSE(Batch.Validate(0));
 		});
 	}
 
@@ -548,17 +553,20 @@ namespace Durin::VulkanRHI
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				constexpr auto Vertex = ERHIAccess::VertexBufferRead;
 				constexpr auto Write = ERHIAccess::TransferWrite;
-				Commands.TransitionBuffers(std::array{FRHIBufferTransition::Whole(Buffer, ERHIAccess::Discard, Vertex)});
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, Vertex)});
 				Commands.BindVertexBuffer(0, Buffer, 0);
 				const std::array<std::byte, 16> Patch{std::byte{19}};
 				Commands.WriteBuffer(Buffer, 16, Patch);
-				Commands.TransitionBuffers(std::array{
-					FRHIBufferTransition{Buffer, 16, 16, Write, Vertex},
-					FRHIBufferTransition{Buffer, 32, 32, Vertex, ERHIAccess::TransferRead}});
+				const std::array Patched{
+					FRHITransitionInfo{Buffer, 16, 16, Write, Vertex},
+					FRHITransitionInfo{Buffer, 32, 32, Vertex, ERHIAccess::TransferRead}};
+				Commands.TransitionInternal(Patched);
 				Commands.BindVertexBuffer(0, nullptr, 0);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				const auto& Tracker = FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker();
-				EXPECT_EQ(Tracker.GetIntervals(), (std::vector<FVulkanBufferStateTracker::FInterval>{
+				EXPECT_EQ(Buffer->GetTrackedAccess().Access, Vertex);
+				if (!RHIValidation::IsEnabled()) return;
+				const auto& Tracker = Buffer->GetValidationState();
+				EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
 					{0, 32, Vertex}, {32, 32, ERHIAccess::TransferRead}}));
 			});
 		}
@@ -613,9 +621,9 @@ namespace Durin::VulkanRHI
 					EXPECT_FALSE(Graph.GetPasses()[0].bRasterEnd);
 					EXPECT_FALSE(Graph.GetPasses()[1].bRasterBegin);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-					EXPECT_EQ(static_cast<FVulkanTexture*>(Color.GetReference())->GetStateTracker().Get(ERHITextureAspect::Color, 1, 0), ERHIAccess::GraphicsShaderRead);
-					EXPECT_EQ(static_cast<FVulkanTexture*>(Depth.GetReference())->GetStateTracker().Get(ERHITextureAspect::Depth, 1, 0), ERHIAccess::GraphicsShaderRead);
-					EXPECT_EQ(static_cast<FVulkanTexture*>(Color.GetReference())->GetStateTracker().Get(ERHITextureAspect::Color, 0, 0), ERHIAccess::None);
+					EXPECT_EQ(Color->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
+					EXPECT_EQ(Depth->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
+					EXPECT_EQ(Color->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
 					FByteBuffer Bytes;
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 1, 0, Bytes));
 					ASSERT_EQ(Bytes.size(), 4u * 4u * 4u);
@@ -654,22 +662,22 @@ namespace Durin::VulkanRHI
 				.SetNumMips(2).SetFlags(ETextureCreateFlags::ShaderResource));
 			ASSERT_TRUE(Buffer && BurstBuffer && Texture);
 
-			const std::array BufferWriteTransitions{FRHIBufferTransition::Whole(
+			const std::array BufferWriteTransitions{FRHITransitionInfo::Whole(
 				Buffer.GetReference(), ERHIAccess::Discard, ERHIAccess::TransferWrite)};
-			const std::array BufferReadTransitions{FRHIBufferTransition::Whole(
+			const std::array BufferReadTransitions{FRHITransitionInfo::Whole(
 				Buffer.GetReference(), ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead)};
 			const std::array TextureWriteTransitions{
-				FRHITextureTransition{Texture.GetReference(), {ERHITextureAspect::Color, 1, 1, 0, 1},
+				FRHITransitionInfo{Texture.GetReference(), {ERHITextureAspect::Color, 1, 1, 0, 1},
 					ERHIAccess::Discard, ERHIAccess::TransferWrite}};
 			const std::array TextureReadTransitions{
-				FRHITextureTransition{Texture.GetReference(), {ERHITextureAspect::Color, 1, 1, 0, 1},
+				FRHITransitionInfo{Texture.GetReference(), {ERHITextureAspect::Color, 1, 1, 0, 1},
 					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}};
-			Commands.TransitionBuffers(BufferWriteTransitions);
-			Commands.TransitionTextures(TextureWriteTransitions);
-			Commands.TransitionBuffers(BufferReadTransitions);
-			Commands.TransitionTextures(TextureReadTransitions);
-			std::vector<FRHIBufferTransition> BurstWriteTransitions;
-			std::vector<FRHIBufferTransition> BurstReadTransitions;
+			Commands.Transition(BufferWriteTransitions);
+			Commands.TransitionInternal(TextureWriteTransitions);
+			Commands.Transition(BufferReadTransitions);
+			Commands.TransitionInternal(TextureReadTransitions);
+			std::vector<FRHITransitionInfo> BurstWriteTransitions;
+			std::vector<FRHITransitionInfo> BurstReadTransitions;
 			for (uint64 Offset = 0; Offset < 64; ++Offset)
 			{
 				BurstWriteTransitions.push_back({BurstBuffer.GetReference(), Offset, 1,
@@ -677,40 +685,41 @@ namespace Durin::VulkanRHI
 				BurstReadTransitions.push_back({BurstBuffer.GetReference(), Offset, 1,
 					ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
 			}
-			Commands.TransitionBuffers(BurstWriteTransitions);
-			Commands.TransitionBuffers(BurstReadTransitions);
+			Commands.TransitionInternal(BurstWriteTransitions);
+			Commands.TransitionInternal(BurstReadTransitions);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 
 			if (GDynamicRHI->RHIGetCapabilities()->bSupportsSynchronization2)
 			{
-				Commands.TransitionBuffers(std::array{FRHIBufferTransition::Whole(
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(
 					Buffer.GetReference(), ERHIAccess::VertexBufferRead,
 					ERHIAccess::TransferWrite)});
-				Commands.TransitionBuffers(std::array{FRHIBufferTransition::Whole(
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(
 					Buffer.GetReference(), ERHIAccess::TransferWrite,
 					ERHIAccess::VertexBufferRead)});
-				Commands.TransitionTextures(std::array{FRHITextureTransition{
+				Commands.TransitionInternal(std::array{FRHITransitionInfo{
 					Texture.GetReference(), {ERHITextureAspect::Color, 1, 1, 0, 1},
 					ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferWrite}});
-				Commands.TransitionTextures(std::array{FRHITextureTransition{
+				Commands.TransitionInternal(std::array{FRHITransitionInfo{
 					Texture.GetReference(), {ERHITextureAspect::Color, 1, 1, 0, 1},
 					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
-				for (FRHIBufferTransition& Transition : BurstWriteTransitions)
+				for (FRHITransitionInfo& Transition : BurstWriteTransitions)
 					Transition.ExpectedBefore = ERHIAccess::VertexBufferRead;
-				Commands.TransitionBuffers(BurstWriteTransitions);
-				Commands.TransitionBuffers(BurstReadTransitions);
+				Commands.TransitionInternal(BurstWriteTransitions);
+				Commands.TransitionInternal(BurstReadTransitions);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);
 			}
 
 			auto* VulkanBuffer = static_cast<FVulkanBuffer*>(Buffer.GetReference());
 			auto* VulkanTexture = static_cast<FVulkanTexture*>(Texture.GetReference());
-			EXPECT_EQ(VulkanBuffer->GetStateTracker().GetIntervals(),
-				(std::vector<FVulkanBufferStateTracker::FInterval>{{0, 64, ERHIAccess::VertexBufferRead}}));
-			EXPECT_EQ(VulkanTexture->GetStateTracker().Get(ERHITextureAspect::Color, 1, 0),
-				ERHIAccess::GraphicsShaderRead);
-			EXPECT_EQ(VulkanTexture->GetStateTracker().Get(ERHITextureAspect::Color, 0, 0),
-				ERHIAccess::None);
+			EXPECT_EQ(VulkanBuffer->GetTrackedAccess().Access, ERHIAccess::VertexBufferRead);
+			EXPECT_EQ(VulkanTexture->GetTrackedAccess().Access, ERHIAccess::None);
+			if (RHIValidation::IsEnabled())
+			{
+				EXPECT_EQ(VulkanTexture->GetValidationState().Get(ERHITextureAspect::Color, 1, 0), ERHIAccess::GraphicsShaderRead);
+				EXPECT_EQ(VulkanTexture->GetValidationState().Get(ERHITextureAspect::Color, 0, 0), ERHIAccess::None);
+			}
 
 			Buffer = nullptr;
 			BurstBuffer = nullptr;
@@ -752,8 +761,8 @@ namespace Durin::VulkanRHI
 					Commands.WriteBuffer(Root, 0, Initial);
 					Commands.AliasingBarrier({Root, Alias});
 					Commands.WriteBuffer(Alias, 0, Expected);
-					Commands.TransitionBuffers(std::array{FRHIBufferTransition{Alias, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
-					Commands.TransitionTextures(std::array{FRHITextureTransition{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+					Commands.Transition(std::array{FRHITransitionInfo{Alias, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
+					Commands.Transition(std::array{FRHITransitionInfo{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 					Commands.CopyBufferToTexture(Alias, Texture, std::array{FRHIBufferTextureCopyRegion{.TextureExtent = {4, 4, 1}}});
 					FByteBuffer Actual;
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
@@ -828,7 +837,9 @@ namespace Durin::VulkanRHI
 						if (Alias != Root) EXPECT_NE(Alias->Image, Root->Image);
 					}
 					FByteBuffer Bytes;
-					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Allocator.Textures.rbegin()->second, 0, 0, Bytes));
+					auto* Last = Allocator.Textures.rbegin()->second.GetReference();
+					Commands.Transition(std::array{FRHITransitionInfo::Whole(Last, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::TransferRead)});
+					ASSERT_TRUE(Commands.ReadTexture2D(Last, 0, 0, Bytes));
 					ASSERT_EQ(Bytes.size(), 8u * 8u * 4u);
 					for (size_t Index = 0; Index < Bytes.size(); Index += 4)
 					{
@@ -891,13 +902,21 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(LogicalSignal), FRHIGPUSyncPointBackend::GetPoint(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Builder).back()));
 				}
 				auto* VulkanTexture = static_cast<FVulkanTexture*>(Texture.GetReference());
-				EXPECT_EQ(VulkanBuffer->GetStateTracker().GetIntervals(),
-					(std::vector<FVulkanBufferStateTracker::FInterval>{
-						{0, 64, ERHIAccess::VertexBufferRead}}));
-				EXPECT_EQ(VulkanTexture->GetStateTracker().Get(
-					ERHITextureAspect::Color, 1, 0), ERHIAccess::GraphicsShaderRead);
-				EXPECT_EQ(VulkanTexture->GetStateTracker().Get(
-					ERHITextureAspect::Color, 0, 0), ERHIAccess::None);
+				EXPECT_EQ(VulkanBuffer->GetTrackedAccess().Access, ERHIAccess::VertexBufferRead);
+				EXPECT_EQ(VulkanTexture->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
+
+				// Mip one already has its requested access. The epilogue reconciles
+				// mip zero on both graphs without defining its contents.
+				FRDGBuilder Reimport;
+				const auto Imported = Reimport.RegisterExternalTexture(Texture, "PublishedMip",
+					ERHIAccess::Tracked, ERHIAccess::TransferWrite);
+				RDGTest::AddPass(Reimport, "OverwriteMip", ERDGPassType::Copy,
+					RDGTest::FTexture{{Imported, {ERHITextureAspect::Color, 1, 1, 0, 1},
+						ERDGUse::Write, ERHIAccess::TransferWrite, true}});
+				Reimport.Execute(Commands);
+				EXPECT_EQ(Reimport.GetStatistics().TextureTransitions, 2u);
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+				EXPECT_EQ(VulkanTexture->GetTrackedAccess().Access, ERHIAccess::TransferWrite);
 
 				FRDGBuilder Compact;
 				const auto CompactTexture = Compact.RegisterExternalTexture(Texture, "CompactTexture",
@@ -909,9 +928,7 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Compact.GetStatistics().TextureTransitions, 2u);
 				EXPECT_EQ(Compact.GetStatistics().TextureTransitionSubresources, 4u);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				for (uint32 Mip = 0; Mip < 2; ++Mip)
-					EXPECT_EQ(VulkanTexture->GetStateTracker().Get(
-						ERHITextureAspect::Color, Mip, 0), ERHIAccess::GraphicsShaderRead);
+				EXPECT_EQ(VulkanTexture->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
 
 				FRDGBuilder Next;
 				const auto External = Next.RegisterExternalBuffer(Buffer, "ExternalHandoff",
@@ -927,9 +944,7 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), CommandCount);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);
-				EXPECT_EQ(VulkanBuffer->GetStateTracker().GetIntervals(),
-					(std::vector<FVulkanBufferStateTracker::FInterval>{
-						{0, 64, ERHIAccess::TransferWrite}}));
+				EXPECT_EQ(VulkanBuffer->GetTrackedAccess().Access, ERHIAccess::TransferWrite);
 			}
 			Buffer = nullptr;
 			Texture = nullptr;

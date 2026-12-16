@@ -197,7 +197,7 @@ namespace Durin::ContentBrowser::Private
 					{
 						const FUpdateTextureRegion2D Region(0, 0, 0, 0, Width, Height);
 						CommandList.UpdateTexture2D(Texture, 0, 0, Region, Width * 4, *Pixels);
-						CommandList.TransitionTextures(std::array{FRHITextureTransition{
+						CommandList.Transition(std::array{FRHITransitionInfo{
 							Texture, {ERHITextureAspect::Color, 0, 1, 0, 1},
 							ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
 					}

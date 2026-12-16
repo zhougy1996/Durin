@@ -121,10 +121,10 @@ namespace Durin::VulkanRHI
 		{
 			const auto Access = bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
 			if (bCompute)
-				Commands.TransitionBuffers(std::array{
-					FRHIBufferTransition{Uniforms[0], 0, 16, ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
-					FRHIBufferTransition{Uniforms[1], 0, 16, ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
-					FRHIBufferTransition{Storage, 0, 16, ERHIAccess::GraphicsShaderRead, Access}});
+				Commands.Transition(std::array{
+					FRHITransitionInfo{Uniforms[0], 0, 16, ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
+					FRHITransitionInfo{Uniforms[1], 0, 16, ERHIAccess::GraphicsUniformRead, ERHIAccess::ComputeUniformRead},
+					FRHITransitionInfo{Storage, 0, 16, ERHIAccess::GraphicsShaderRead, Access}});
 			const std::array<uint32, 4> Arguments = bCompute
 				? std::array<uint32, 4>{1, 1, 1, 0} : std::array<uint32, 4>{3, 1, 0, 0};
 			auto ArgumentDesc = FRHIBufferCreateDesc::Create("BindingTimingIndirect", sizeof(Arguments), 0,
@@ -142,7 +142,7 @@ namespace Durin::VulkanRHI
 							| (bCompute ? ETextureCreateFlags::Storage : ETextureCreateFlags::RenderTargetable)));
 				ASSERT_TRUE(Output);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				if (bCompute) Commands.TransitionTextures(std::array{FRHITextureTransition{Output,
+				if (bCompute) Commands.Transition(std::array{FRHITransitionInfo{Output,
 					{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite}});
 				const auto Bind = [&] {
 					if (bCompute) Commands.SetComputePipelineState(*Compute);
@@ -166,7 +166,7 @@ namespace Durin::VulkanRHI
 						FRHIRenderPassInfo Pass;
 						Pass.RenderTargetLayout = TargetLayout;
 						Pass.ColorRenderTargets[0] = Output;
-						Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+						Commands.Transition(std::array{FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 							ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 						Commands.BeginRenderPass(Pass, "BindingTiming");
 						Commands.SetViewport(0, 0, 0, DrawCount, 1, 1);

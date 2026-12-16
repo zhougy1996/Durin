@@ -69,6 +69,8 @@
 #include "Renderers/DirectionalShadowView.h"
 #include "RendererModule.h"
 #include "SceneTestAccess.h"
+#include "RHITransition.h"
+#include "RHICommandList.h"
 #include "MeshReadbackTestSupport.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "ViewRenderStatistics.h"
@@ -418,6 +420,9 @@ TEST(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRa
 	FRHICommandListExecutor Executor(Context);
 	FRDGBuilder Graph;
 	Graph.BeginCapture();
+	Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
+	Executor.GetImmediateCommandList().Transition(std::array{FRHITransitionInfo::Whole(
+		Buffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead)});
 	const auto Imported = Graph.RegisterExternalBuffer(Buffer, "Lights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	auto Pass = Graph.AllocParameters<FDeferredLocalLightParameters::FParameters>();
 	Pass->LocalLights = Graph.CreateSRV(Imported, Offset, Size);
@@ -474,6 +479,9 @@ TEST(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV)
 	Testing::FVisibilityReadbackContext Context;
 	FRHICommandListExecutor Executor(Context);
 	FRDGBuilder Graph;
+	Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
+	Executor.GetImmediateCommandList().Transition(std::array{FRHITransitionInfo::Whole(
+		GraphBuffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead)});
 	const auto Imported = Graph.RegisterExternalBuffer(GraphBuffer, "GraphLights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	auto Pass = Graph.AllocParameters<FDeferredLocalLightParameters::FParameters>();
 	Pass->LocalLights = Graph.CreateSRV(Imported, 256, 128);

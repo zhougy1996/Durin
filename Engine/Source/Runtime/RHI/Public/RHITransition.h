@@ -5,37 +5,61 @@
 #include "RHIAccess.h"
 #include "RHIAPI.h"
 #include "RHIFwd.h"
+#include "RHIDefinitions.h"
 
 namespace Durin
 {
-	// Describes one exact buffer byte-range handoff.
-	struct FRHIBufferTransition
+	class FRHIViewableResource;
+	namespace RHIValidation { enum class EAccessCheck : uint8 { Exact, Binding, Publication }; }
+	// One physical resource and an exact byte or image range.
+	struct FRHIResourceRange
 	{
 		FRHIBuffer* Buffer = nullptr;
+		FRHITexture* Texture = nullptr;
 		uint64 Offset = 0;
 		uint64 Size = 0;
-		ERHIAccess ExpectedBefore = ERHIAccess::None;
-		ERHIAccess RequiredAfter = ERHIAccess::None;
-		// Contents may be discarded without removing prior access dependencies.
-		bool bDiscardContents = false;
+		FRHITextureSubresourceRange Range{};
 
-		RHI_API static auto Whole(FRHIBuffer* Buffer, ERHIAccess ExpectedBefore,
-			ERHIAccess RequiredAfter) -> FRHIBufferTransition;
-		auto operator==(const FRHIBufferTransition&) const -> bool = default;
+		FRHIResourceRange(FRHIBuffer* InBuffer, uint64 InOffset, uint64 InSize)
+			: Buffer(InBuffer), Offset(InOffset), Size(InSize) {}
+		FRHIResourceRange(FRHITexture* InTexture, FRHITextureSubresourceRange InRange)
+			: Texture(InTexture), Range(InRange) {}
+
+		RHI_API auto GetResource() const -> FRHIViewableResource*;
+		RHI_API bool IsWholeResource() const;
+		RHI_API bool Overlaps(const FRHIResourceRange& Other) const;
+		auto operator==(const FRHIResourceRange&) const -> bool = default;
 	};
 
-	// Describes one exact texture aspect/mip/layer handoff.
-	struct FRHITextureTransition
+	struct FRHITrackedAccess
 	{
-		FRHITexture* Texture = nullptr;
-		FRHITextureSubresourceRange Range{};
-		ERHIAccess ExpectedBefore = ERHIAccess::None;
-		ERHIAccess RequiredAfter = ERHIAccess::None;
-		// Contents may be discarded without removing prior access dependencies.
-		bool bDiscardContents = false;
+		ERHIAccess Access = ERHIAccess::None;
+		ERHIPipeline Pipelines = ERHIPipeline::None;
+	};
 
-		RHI_API static auto Whole(FRHITexture* Texture, ERHIAccess ExpectedBefore,
-			ERHIAccess RequiredAfter) -> FRHITextureTransition;
-		auto operator==(const FRHITextureTransition&) const -> bool = default;
+	struct FRHITrackedAccessInfo : FRHITrackedAccess
+	{
+		FRHIViewableResource* Resource;
+		FRHITrackedAccessInfo(FRHIViewableResource* InResource, ERHIAccess InAccess, ERHIPipeline InPipelines)
+			: FRHITrackedAccess{InAccess, InPipelines}, Resource(InResource) {}
+		auto GetResource() const -> FRHIViewableResource* { return Resource; }
+	};
+
+	struct FRHITransitionInfo : FRHIResourceRange
+	{
+		ERHIAccess ExpectedBefore;
+		ERHIAccess RequiredAfter;
+		bool bDiscardContents;
+
+		FRHITransitionInfo(FRHIBuffer* InBuffer, uint64 InOffset, uint64 InSize,
+			ERHIAccess Before, ERHIAccess After, bool Discard = false)
+			: FRHIResourceRange(InBuffer, InOffset, InSize), ExpectedBefore(Before), RequiredAfter(After), bDiscardContents(Discard) {}
+		FRHITransitionInfo(FRHITexture* InTexture, FRHITextureSubresourceRange InRange,
+			ERHIAccess Before, ERHIAccess After, bool Discard = false)
+			: FRHIResourceRange(InTexture, InRange), ExpectedBefore(Before), RequiredAfter(After), bDiscardContents(Discard) {}
+
+		RHI_API static auto Whole(FRHIBuffer* Buffer, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo;
+		RHI_API static auto Whole(FRHITexture* Texture, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo;
+		auto operator==(const FRHITransitionInfo&) const -> bool = default;
 	};
 }

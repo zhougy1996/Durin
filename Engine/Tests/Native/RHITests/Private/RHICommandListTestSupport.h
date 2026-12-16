@@ -256,20 +256,20 @@ namespace Durin::RHICommandListTest
 		{
 			Operations.emplace_back("IndexBuffer");
 		}
-		auto RHITransitionBuffers(
-			std::span<const FRHIBufferTransition> Transitions) -> void override
+		void RHITransition(std::span<const FRHITransitionInfo> Infos) override
 		{
-			Operations.emplace_back("TransitionBuffers");
+			Operations.emplace_back("Transition");
 			OperationThreadRoles.emplace_back(IsInRHIThread());
-			ObservedBufferTransitions.assign(Transitions.begin(), Transitions.end());
+			ObservedBufferTransitions.clear();
+			ObservedTextureTransitions.clear();
+			for (const auto& Info : Infos)
+				(Info.Buffer ? ObservedBufferTransitions : ObservedTextureTransitions).push_back(Info);
 		}
-		auto RHITransitionTextures(
-			std::span<const FRHITextureTransition> Transitions) -> void override
+		void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
 		{
-			Operations.emplace_back("TransitionTextures");
-			OperationThreadRoles.emplace_back(IsInRHIThread());
-			ObservedTextureTransitions.assign(Transitions.begin(), Transitions.end());
+			PublishedAccesses.assign(Infos.begin(), Infos.end());
 		}
+		std::vector<FRHITrackedAccessInfo> PublishedAccesses;
 		auto RHIBeginTransition(const std::shared_ptr<FRHITransition>&) -> void override
 		{ Operations.emplace_back("BeginTransition"); }
 		auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override
@@ -424,8 +424,8 @@ namespace Durin::RHICommandListTest
 		uintptr_t ObservedBufferDataAddress = 0;
 		FByteBuffer ObservedTextureData;
 		uintptr_t ObservedTextureDataAddress = 0;
-		std::vector<FRHIBufferTransition> ObservedBufferTransitions;
-		std::vector<FRHITextureTransition> ObservedTextureTransitions;
+		std::vector<FRHITransitionInfo> ObservedBufferTransitions;
+		std::vector<FRHITransitionInfo> ObservedTextureTransitions;
 		std::vector<FRHIBufferCopyRegion> ObservedBufferCopyRegions;
 		std::vector<FRHIBufferTextureCopyRegion> ObservedBufferTextureCopyRegions;
 		std::vector<FRHITextureCopyRegion> ObservedTextureCopyRegions;

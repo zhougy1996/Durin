@@ -513,11 +513,9 @@ namespace Durin::MonaImGui
 			GDynamicRHI->RHIUnlockBuffer(CommandList, RenderBuffers.VertexBuffer);
 			GDynamicRHI->RHIUnlockBuffer(CommandList, RenderBuffers.IndexBuffer);
 			const std::array BufferTransitions{
-				FRHIBufferTransition{RenderBuffers.VertexBuffer, 0, RequiredVertexBufferSize,
-					ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead},
-				FRHIBufferTransition{RenderBuffers.IndexBuffer, 0, RequiredIndexBufferSize,
-					ERHIAccess::TransferWrite, ERHIAccess::IndexBufferRead}};
-			CommandList.TransitionBuffers(BufferTransitions);
+				FRHITransitionInfo::Whole(RenderBuffers.VertexBuffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead),
+				FRHITransitionInfo::Whole(RenderBuffers.IndexBuffer, ERHIAccess::Discard, ERHIAccess::IndexBufferRead)};
+			CommandList.Transition(BufferTransitions);
 		}
 
 	}
@@ -552,7 +550,7 @@ namespace Durin::MonaImGui
 
 			ENQUEUE_RENDER_COMMAND(ImGuiImpl_UpdateTexture)([=](FRHICommandListImmediate& CommandList) {
 				CommandList.UpdateTexture2D(BackendTexture->Texture, 0, 0, UpdateRegion, SourcePitch, TexPixels);
-				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
+				CommandList.Transition(std::array{Durin::FRHITransitionInfo{
 					BackendTexture->Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 			});
@@ -588,9 +586,9 @@ namespace Durin::MonaImGui
 				}
 				if (bUploaded)
 				{
-					const std::array Transitions{FRHITextureTransition::Whole(
+					const std::array Transitions{FRHITransitionInfo::Whole(
 						Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)};
-					CommandList.TransitionTextures(Transitions);
+					CommandList.Transition(Transitions);
 				}
 			});
 
@@ -847,7 +845,7 @@ namespace Durin::MonaImGui
 			const FGraphicsPipelineStateRHIRef PipelineState =
 				ImGuiRHIImplRT_GetPipeline(BackBuffer->GetFormat());
 			FConsumedOutputs Consumed;
-			CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(BackBuffer.GetReference(),
+			CommandList.Transition(std::array{FRHITransitionInfo::Whole(BackBuffer.GetReference(),
 				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 			if (DrawData != nullptr
 				&& DrawData->TotalVtxCount > 0
@@ -864,7 +862,7 @@ namespace Durin::MonaImGui
 			{
 				ImGuiRHIImplRT_ClearViewport(CommandList, BackBuffer, ClearValue);
 			}
-			CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(BackBuffer.GetReference(),
+			CommandList.Transition(std::array{FRHITransitionInfo::Whole(BackBuffer.GetReference(),
 				ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::Present)});
 
 #if DURIN_WITH_TRACY

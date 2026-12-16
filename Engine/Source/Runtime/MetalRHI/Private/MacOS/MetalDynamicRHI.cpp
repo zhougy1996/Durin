@@ -1,6 +1,7 @@
 #include "Backend/RHICreation.h"
 #include "DynamicRHI.h"
 #include "Backend/RHIValidation.h"
+#include "RHIContext.h"
 #include "MacOS/MacOSPresentationTarget.h"
 #include "Backend/RHICompletionBackend.h"
 #include "MetalAutoreleasePool.h"
@@ -22,6 +23,18 @@
 
 namespace Durin
 {
+
+	FMetalBuffer::FMetalBuffer(const FRHIBufferCreateDesc& Desc, NS::SharedPtr<MTL::Buffer> InBuffer)
+		: FRHIBuffer(Desc), Buffer(std::move(InBuffer))
+	{
+		if (Desc.InitialData.Data && Desc.InitialData.Size)
+		{
+			const auto CanonicalAccess = GetMetalCanonicalBufferAccess(Desc.Usage);
+			const auto Access = CanonicalAccess == ERHIAccess::None ? ERHIAccess::HostWrite : CanonicalAccess;
+			if (RHIValidation::IsEnabled()) GetValidationState().Apply(0, Desc.InitialData.Size, Access);
+			if (Desc.InitialData.Size == Desc.Size) SetTrackedAccess({Access, ERHIPipeline::Graphics});
+		}
+	}
 
 	FMetalUniformBuffer::FMetalUniformBuffer(MTL::Device* InDevice, const FRHIUniformBufferLayout& Layout,
 		ERHIBufferLifetimeUsage Usage, FByteView Data, std::span<FRHIResource* const> References)
@@ -474,13 +487,7 @@ namespace Durin
 				}
 				if (Desc.InitialData.Data && Desc.InitialData.Size)
 					std::memcpy(Buffer->contents(), Desc.InitialData.Data, Desc.InitialData.Size);
-				auto Result = FBufferRHIRef(new FMetalBuffer(Desc, std::move(Buffer)));
-				if (Desc.InitialData.Data && Desc.InitialData.Size)
-				{
-					const auto CanonicalAccess = GetMetalCanonicalBufferAccess(Desc.Usage);
-					static_cast<FMetalBuffer*>(Result.GetReference())->GetStateTracker().Apply(0, Desc.InitialData.Size, CanonicalAccess == ERHIAccess::None ? ERHIAccess::HostWrite : CanonicalAccess);
-				}
-				return Result;
+				return FBufferRHIRef(new FMetalBuffer(Desc, std::move(Buffer)));
 			}
 			auto RHICreateBufferView(FRHIBuffer* Buffer, const FRHIBufferViewDesc& Desc) noexcept -> TRefCountPtr<FRHIBufferView> override
 			{

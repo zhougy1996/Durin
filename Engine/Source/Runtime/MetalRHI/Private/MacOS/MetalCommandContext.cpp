@@ -4,6 +4,7 @@
 #include "MetalCommandContext.h"
 #include "RHIThread.h"
 #include "Backend/RHIValidation.h"
+#include "RHIContext.h"
 #include "Backend/RHICompletionBackend.h"
 #include "MetalAutoreleasePool.h"
 #include "MetalBuffer.h"
@@ -200,16 +201,15 @@ namespace Durin
 					&& bool(Info.DepthStencilRenderTarget)
 						== Info.RenderTargetLayout.bHasDepthStencil,
 					"Metal baseline supports up to four color attachments with optional depth.");
-				const auto ValidateAttachment = [](FRHITexture* Target, FRHITextureView* View,
+				const auto ValidateAttachment = [this](FRHITexture* Target, FRHITextureView* View,
 					ERHITextureViewUsage Usage, ERHIAccess Expected) {
 					auto* Texture = dynamic_cast<FMetalTexture*>(Target);
 					require(Texture && (!View || View->GetTexture() == Target));
 					const auto Desc = View ? View->GetDesc() : MakeDefaultTextureViewDesc(*Target, Usage);
 					require(Desc.Usage == Usage && IsTextureViewDescValid(Target, Desc));
-					ERHIAccess Tracked = ERHIAccess::None;
-					requiref(Texture->ValidateAccess(Desc.Range, Expected, Tracked),
-						"Metal render-pass attachment state mismatch: resource={}, expected={}, tracked={}.",
-						static_cast<const void*>(Texture), static_cast<uint32>(Expected), static_cast<uint32>(Tracked));
+					if (RHIValidation::IsEnabled())
+						ValidateAccess(RHIValidation::FTextureUse{TRefCountPtr<const FRHITexture>(Texture),
+							Desc.Range, Expected});
 					return Desc.Range;
 				};
 				const auto Extent = [](FRHITexture* Texture, FRHITextureView* View) {
@@ -529,19 +529,10 @@ namespace Durin
 					static_cast<FMetalBuffer*>(Resource)->GetHandle()));
 				Active->ResourceOwners.emplace_back(Resource);
 			}
-			auto RHITransitionBuffers(std::span<const FRHIBufferTransition> Transitions)
-			-> void override
+			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
 			{
 				CheckRHIExecutionThread();
-				const auto Error = ApplyMetalBufferTransitions(Transitions);
-				requiref(!Error, "{}", Error.value_or(""));
-				// Tracked resources on the single queue supply native hazard synchronization.
-			}
-			auto RHITransitionTextures(std::span<const FRHITextureTransition> Transitions)
-			-> void override
-			{
-				CheckRHIExecutionThread();
-				const auto Error = ApplyMetalTextureTransitions(Transitions);
+				const auto Error = ApplyMetalTransitions(Infos);
 				requiref(!Error, "{}", Error.value_or(""));
 			}
 			auto RHICopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
@@ -686,7 +677,7 @@ namespace Durin
 				requiref(static_cast<bool>(Encoder), "Metal buffer upload encoder creation failed.");
 				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.size());
 				Encoder->endEncoding();
-				Target->GetStateTracker().Apply(Offset, Data.size(), ERHIAccess::TransferWrite);
+				if (RHIValidation::IsEnabled()) Target->GetValidationState().Apply(Offset, Data.size(), ERHIAccess::TransferWrite);
 				Active->NativeResources.push_back(NS::RetainPtr(Staging));
 				Active->NativeResources.push_back(NS::RetainPtr(Target->GetHandle()));
 				Active->ResourceOwners.emplace_back(Buffer);
@@ -758,9 +749,6 @@ namespace Durin
 					MipIndex,
 					MTL::Origin::Make(Region.DestX, Region.DestY, 0));
 				Encoder->endEncoding();
-				static_cast<FMetalTexture*>(Texture)->ApplyAccess(
-					{ERHITextureAspect::Color, MipIndex, 1, ArraySlice, 1},
-					ERHIAccess::TransferWrite);
 				if (Active)
 				{
 					Active->NativeResources.push_back(NS::RetainPtr(Staging));
@@ -829,9 +817,6 @@ namespace Durin
 					MipIndex,
 					MTL::Origin::Make(Region.DestX, Region.DestY, Region.DestZ));
 				Encoder->endEncoding();
-				static_cast<FMetalTexture*>(Texture)->ApplyAccess(
-					{ERHITextureAspect::Color, MipIndex, 1, 0, 1},
-					ERHIAccess::TransferWrite);
 				if (Active)
 				{
 					Active->NativeResources.push_back(NS::RetainPtr(Staging));

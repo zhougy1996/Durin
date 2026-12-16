@@ -78,7 +78,7 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 			FRHIRenderPassInfo Pass;
 			Pass.RenderTargetLayout = Initializer.RenderTargetLayout;
 			Pass.ColorRenderTargets[0] = FloatTexture;
-			CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+			CommandList.Transition(std::array{FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 			CommandList.BeginRenderPass(Pass, "GeometryDepthCapture");
 			CommandList.SetGraphicsPipelineState(*Pipeline);
@@ -100,15 +100,15 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 			.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource);
 		const auto Readback = GDynamicRHI->RHICreateTexture(CommandList, Desc);
 		const FRHITextureSubresourceRange Whole{bDepth ? ERHITextureAspect::Depth : ERHITextureAspect::Color, 0, 1, 0, 1};
-		CommandList.TransitionTextures(std::array{
-			FRHITextureTransition{Source, Whole, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead},
-			FRHITextureTransition{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+		CommandList.Transition(std::array{
+			FRHITransitionInfo{Source, Whole, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead},
+			FRHITransitionInfo{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 		FRHITextureCopyRegion Region;
 		Region.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1};
 		CommandList.CopyTexture(Source, Readback, std::array{Region});
-		CommandList.TransitionTextures(std::array{
-			FRHITextureTransition{Source, Whole, ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead},
-			FRHITextureTransition{Readback, Whole, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
+		CommandList.Transition(std::array{
+			FRHITransitionInfo{Source, Whole, ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead},
+			FRHITransitionInfo{Readback, Whole, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
 		check(GDynamicRHI->RHIReadTexture2D(CommandList, Readback, 0, 0, Pixels));
 	}
 

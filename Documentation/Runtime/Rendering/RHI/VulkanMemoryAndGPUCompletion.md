@@ -228,7 +228,7 @@ bytes or allocating one Vulkan buffer per operation.
 
 Vulkan buffers explicitly created with `Dynamic | CPUWriteDiscard` and only
 vertex/index usage share a device-owned mapped page pool. A discard lock reserves
-the prefix ending at `Offset + Size`, rounded to at least the device's
+the full logical capacity, aligned to at least the device's
 non-coherent atom size and 16-byte alignment. Independent slices never share a
 flush atom. The original allocation remains the temporary-upload fallback;
 buffers no longer preallocate three complete physical versions. ImGui keeps
@@ -244,13 +244,12 @@ exhaustion retain temporary uploads. Adjacent retired free spans coalesce;
 failed GPU uses remain unavailable until device teardown.
 
 Logical buffer size, stride and access tracking remain independent of physical
-page storage. CPU-only slice objects retain the page, offset and populated
-prefix; binds and every barrier path add that offset. Whole-buffer transitions
-still update logical state, while native barriers intersect the populated
-prefix to protect neighboring slices. Ordinary patches within the prefix write
-there directly. An extending patch materializes the prior prefix in the
-original backing, restores its access states and refreshes existing bindings
-before applying the patch. Undefined tail bytes remain undefined.
+page storage. Each slice retains the page, offset and full logical size.
+Only the locked bytes become defined. Vulkan refreshes active bindings
+on replacement and retains older slices through their last GPU use.
+A patch copies from staging at the destination slice offset after ordering
+prior users. A pool miss uses the original allocation with the same GPU
+copy ordering. Neither case needs a CPU prefix copy or interval restore.
 
 This separation follows UE's backend-managed physical allocation model. UE's
 Vulkan changes explicitly replaced the fixed three-buffer scheme with an

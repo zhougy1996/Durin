@@ -63,13 +63,13 @@ namespace Durin::VulkanRHI
 					for (uint32 Index = 0; Index < Expected.size(); ++Index) Expected[Index] = static_cast<uint8>(Index + 31);
 					Commands.UpdateTexture2D(Texture, 0, 0,
 						FUpdateTextureRegion2D(0, 0, 0, 0, 4, 4), 16, std::as_bytes(std::span{Expected}));
-					Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+					Commands.Transition(std::array{Durin::FRHITransitionInfo{
 						Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 					FRHIQueueTransferDesc Forward{.Source = Queues.Graphics, .Destination = Queues.Compute,
-						.Textures = {FRHITextureTransition::Whole(Texture.GetReference(), ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead)}};
+						.Textures = {FRHITransitionInfo::Whole(Texture.GetReference(), ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead)}};
 					FRHIQueueTransferDesc Backward{.Source = Queues.Compute, .Destination = Queues.Graphics,
-						.Textures = {FRHITextureTransition::Whole(Texture.GetReference(), ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead)}};
+						.Textures = {FRHITransitionInfo::Whole(Texture.GetReference(), ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead)}};
 					auto ToCompute = GDynamicRHI->RHICreateQueueTransfer(Forward);
 					auto ToGraphics = GDynamicRHI->RHICreateQueueTransfer(Backward);
 					ASSERT_TRUE(ToCompute && ToGraphics);
@@ -95,7 +95,7 @@ namespace Durin::VulkanRHI
 							EBufferUsageFlags::Static | EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
 					ASSERT_TRUE(Buffer);
 					FRHIQueueTransferDesc BufferDesc{.Source = Queues.Graphics, .Destination = Queues.Compute,
-						.Buffers = {FRHIBufferTransition::Whole(Buffer, ERHIAccess::None, ERHIAccess::TransferWrite)}};
+						.Buffers = {FRHITransitionInfo::Whole(Buffer, ERHIAccess::None, ERHIAccess::TransferWrite)}};
 					Invalid = BufferDesc; Invalid.Buffers[0].Buffer = nullptr; Reject(Invalid);
 					Invalid = BufferDesc; Invalid.Buffers[0].Size = 0; Reject(Invalid);
 					Invalid = BufferDesc; Invalid.Buffers[0].Offset = UINT64_MAX; Reject(Invalid);
@@ -210,6 +210,8 @@ namespace Durin::VulkanRHI
 					FByteBuffer Actual;
 					ASSERT_TRUE(Commands.ReadTexture2D(Texture, 0, 0, Actual));
 					EXPECT_EQ(Actual, Expected);
+					// Queue-scoped uploads can execute without a list pipeline.
+					EXPECT_EQ(Texture->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
 					const auto After = GDynamicRHI->RHIGetMemoryStatistics().Classes[UploadClass];
 					EXPECT_EQ(After.ArenaWaitCount, Before.ArenaWaitCount + 1);
 					EXPECT_EQ(After.ArenaCapacityBytes, ArenaConfig.PageSize * ArenaConfig.MaxPageCount);
@@ -748,7 +750,7 @@ namespace Durin::VulkanRHI
 			Commands.UpdateTexture2D(Texture, 0, 0,
 				FUpdateTextureRegion2D(0, 0, 0, 0, 4, 4), 16,
 				std::as_bytes(std::span{Expected}));
-			Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+			Commands.Transition(std::array{Durin::FRHITransitionInfo{
 				Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 				Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 			for (uint32 ReadIndex = 0; ReadIndex < 3; ++ReadIndex)
@@ -884,7 +886,7 @@ namespace Durin::VulkanRHI
 			FByteBuffer Expected(7 * 3 * 4, std::byte{0x39});
 			Commands.UpdateTexture2D(Texture, 0, 0,
 				FUpdateTextureRegion2D(0, 0, 0, 0, 7, 3), 28, Expected);
-			Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+			Commands.Transition(std::array{Durin::FRHITransitionInfo{
 				Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 				Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 			auto First = Commands.EnqueueTextureReadback(Texture);
@@ -892,7 +894,7 @@ namespace Durin::VulkanRHI
 			FByteBuffer Replacement(Expected.size(), std::byte{0x71});
 			Commands.UpdateTexture2D(Texture, 0, 0,
 				FUpdateTextureRegion2D(0, 0, 0, 0, 7, 3), 28, Replacement);
-			Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+			Commands.Transition(std::array{Durin::FRHITransitionInfo{
 				Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 				Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 			auto Second = Commands.EnqueueTextureReadback(Texture);

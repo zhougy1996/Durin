@@ -131,7 +131,7 @@ namespace Durin::VulkanRHI
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout = Layout;
 				Pass.ColorRenderTargets[0] = Target;
-				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "DynamicOffsetArrays");
 				Commands.SetGraphicsPipelineState(*Pipeline);
@@ -274,7 +274,7 @@ namespace Durin::VulkanRHI
 					FRHIRenderPassInfo Pass;
 					Pass.RenderTargetLayout = Layout;
 					Pass.ColorRenderTargets[0] = Target;
-					Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Target.GetReference(),
+					Commands.Transition(std::array{FRHITransitionInfo::Whole(Target.GetReference(),
 						ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 					Commands.BeginRenderPass(Pass, "DynamicOffsetArrays");
 					Commands.SetGraphicsPipelineState(*Pipeline);
@@ -456,7 +456,7 @@ namespace Durin::VulkanRHI
 						MakeDefaultTextureViewDesc(*Other, ERHITextureViewUsage::ColorAttachment));
 					ASSERT_TRUE(OtherView);
 					OtherPass.ColorRenderTargetViews[0] = OtherView;
-					Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Other.GetReference(),
+					Commands.Transition(std::array{FRHITransitionInfo::Whole(Other.GetReference(),
 						ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					FThreadEvent Entered[2];
@@ -488,16 +488,16 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Pixels[(4 * 8 + 4) * 4 + 1], std::byte{255});
 
 					// One job resolves both framebuffers and retains both sets of resources.
-					Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Target.GetReference(),
+					Commands.Transition(std::array{FRHITransitionInfo::Whole(Target.GetReference(),
 						ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite)});
 					for (const auto* Info : {&Pass, &OtherPass})
 					{
 						Commands.BeginRenderPass(*Info, "GroupedPrefix");
 						Commands.EndRenderPass();
 					}
-					Commands.TransitionTextures(std::array{
-						FRHITextureTransition::Whole(Target.GetReference(), ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite),
-						FRHITextureTransition::Whole(Other.GetReference(), ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite)});
+					Commands.Transition(std::array{
+						FRHITransitionInfo::Whole(Target.GetReference(), ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite),
+						FRHITransitionInfo::Whole(Other.GetReference(), ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite)});
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					FRHIRenderPassTranslationProbe Grouped;
 					Grouped.OnPrimary = [&](size_t Index) {
@@ -599,7 +599,7 @@ namespace Durin::VulkanRHI
 				Commands.UpdateTexture2D(Sampled, 0, 0,
 					FUpdateTextureRegion2D(0, 0, 0, 0, 4, 4), 16,
 					std::as_bytes(std::span{SampledBytes}));
-				Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+				Commands.Transition(std::array{Durin::FRHITransitionInfo{
 					Sampled, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 				FTextureViewRHIRef SampledView = GDynamicRHI->RHICreateTextureView(
@@ -652,7 +652,7 @@ namespace Durin::VulkanRHI
 				Commands.BeginDiagnosticRegion("PublicRHI.Conformance.Draw");
 				Commands.BeginGPUTimingQuery(Timing);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Pass.ColorRenderTargets[0],
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
 					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
 				Commands.BeginRenderPass(Pass, "PublicRHIConformancePass");
 				Commands.SetGraphicsPipelineState(*Pipeline);

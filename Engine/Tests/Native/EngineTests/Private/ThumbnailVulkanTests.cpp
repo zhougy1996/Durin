@@ -122,7 +122,7 @@ namespace
 				const auto W = Output->GetSizeX(), H = Output->GetSizeY();
 				const FByteBuffer Pixels(size_t(W) * H * 4, Value);
 				Commands.UpdateTexture2D(Output, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, W, H), W * 4, Pixels);
-				Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Output,
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Output,
 					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
 				return true;
 			});
@@ -512,7 +512,7 @@ TEST_F(FThumbnailVulkanTests, SharedImageTargetReturnsIndependentReadbacksWhileN
 			auto W = Output->GetSizeX(), H = Output->GetSizeY();
 			const FByteBuffer Pixels(static_cast<size_t>(W) * H * 4, Value);
 			Commands.UpdateTexture2D(Output, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, W, H), W * 4, Pixels);
-			Commands.TransitionTextures(std::array{FRHITextureTransition::Whole(Output,
+			Commands.Transition(std::array{FRHITransitionInfo::Whole(Output,
 				ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
 			return true;
 		});
@@ -1794,7 +1794,7 @@ TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRat
 		{
 			Commands.UpdateTexture2D(Input, 0, 0,
 				FUpdateTextureRegion2D(0, 0, 0, 0, 2, 1), 8, Pixels);
-			Commands.TransitionTextures(std::array{Durin::FRHITextureTransition{
+			Commands.Transition(std::array{Durin::FRHITransitionInfo{
 				Input, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 				Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 		}

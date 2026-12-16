@@ -334,7 +334,7 @@ namespace Durin
 					if (Texture)
 					{
 						CommandList.UpdateTexture3D(Texture, 0, FUpdateTextureRegion3D(0, 0, 0, 0, 0, 0, Size, Size, Size), Size, Size * Size, Bytes);
-						CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
+						CommandList.Transition(std::array{Durin::FRHITransitionInfo{
 							Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 							Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 					}
@@ -355,7 +355,7 @@ namespace Durin
 				if (Weather)
 				{
 					CommandList.UpdateTexture2D(Weather, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 64, 64), 64, WeatherBytes);
-					CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
+					CommandList.Transition(std::array{Durin::FRHITransitionInfo{
 						Weather, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
 						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 				}
@@ -393,13 +393,13 @@ namespace Durin
 					DepthPass.DepthStencilClearValue = FClearValueBinding(
 						Extent.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u
 					);
-					CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+					CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
 						Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
 					CommandList.BeginRenderPass(
 						DepthPass, "CloudQualificationDepthClear"
 					);
 					CommandList.EndRenderPass();
-					CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+					CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
 						Durin::ERHIAccess::DepthStencilReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
 					CommandList.GetExecutor().SubmitEndFrame();
 
@@ -496,13 +496,13 @@ namespace Durin
 						SceneClear.ColorRenderTargets[0] = SceneColor;
 						SceneClear.ColorClearValues[0] =
 							FClearValueBinding(0.25f, 0.5f, 0.75f, 1.0f);
-						CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(SceneClear.ColorRenderTargets[0],
+						CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(SceneClear.ColorRenderTargets[0],
 							Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 						CommandList.BeginRenderPass(
 							SceneClear, "CloudQualificationSceneClear"
 						);
 						CommandList.EndRenderPass();
-						CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(SceneClear.ColorRenderTargets[0],
+						CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(SceneClear.ColorRenderTargets[0],
 							Durin::ERHIAccess::ColorAttachmentReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
 					}
 					FRHITexture* Composite = SceneColor
@@ -600,13 +600,13 @@ namespace Durin
 						RenderTargetLayouts::MakeDirectionalShadowDepth();
 					DepthPass.DepthStencilRenderTarget = QualificationDepth;
 					DepthPass.DepthStencilClearValue = FClearValueBinding(0.0f, 0u);
-					CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+					CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
 						Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
 					CommandList.BeginRenderPass(
 						DepthPass, "CloudTierQualificationDepthClear"
 					);
 					CommandList.EndRenderPass();
-					CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(DepthPass.DepthStencilRenderTarget,
+					CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(DepthPass.DepthStencilRenderTarget,
 						Durin::ERHIAccess::DepthStencilReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
 					CommandList.GetExecutor().SubmitEndFrame();
 				}
@@ -686,13 +686,13 @@ namespace Durin
 						ScenePass.ColorRenderTargets[0] = SceneColor;
 						ScenePass.ColorClearValues[0] =
 							FClearValueBinding(0.25f, 0.5f, 0.75f, 1.0f);
-						CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(ScenePass.ColorRenderTargets[0],
+						CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(ScenePass.ColorRenderTargets[0],
 							Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
 						CommandList.BeginRenderPass(
 							ScenePass, "CloudTierQualificationSceneClear"
 						);
 						CommandList.EndRenderPass();
-						CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition::Whole(ScenePass.ColorRenderTargets[0],
+						CommandList.Transition(std::array{Durin::FRHITransitionInfo::Whole(ScenePass.ColorRenderTargets[0],
 							Durin::ERHIAccess::ColorAttachmentReadWrite, Durin::ERHIAccess::GraphicsShaderRead)});
 					};
 

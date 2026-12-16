@@ -1,3 +1,4 @@
+#include "Backend/RHIValidation.h"
 #include "Backend/RHICompletionBackend.h"
 #include "RHITransition.h"
 #include "Backend/RHICreation.h"
@@ -53,7 +54,9 @@ namespace Durin::VulkanRHI
 		{
 			// Flushed writes to fresh slots become visible on queue submission.
 			// Both pipelines only read published slots, including on separate queues.
-			StateTracker.Apply(0, InCreateDesc.Size, ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead);
+			const auto Access = ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead;
+			SetTrackedAccess({Access, ERHIPipeline::All});
+			if (RHIValidation::IsEnabled()) GetValidationState().Apply(0, InCreateDesc.Size, Access, ERHIPipeline::All);
 			for (const auto& Queue : Device.GetQueueCapabilities().Queues)
 				if (std::ranges::find(QueueFamilies, Queue.OwnershipDomain) == QueueFamilies.end())
 					QueueFamilies.push_back(Queue.OwnershipDomain);
@@ -108,7 +111,7 @@ namespace Durin::VulkanRHI
 		: FRHIBuffer(InDesc), Device(InDevice), StateTracker(InDesc.Size),
 		PageBuffer(std::move(Page)), PageOffset(Offset), PageSize(MappedSize)
 	{
-		require(PageBuffer && MappedSize && MappedSize <= InDesc.Size && uint64(Offset) + MappedSize <= PageBuffer->GetSize());
+		require(PageBuffer && MappedSize == InDesc.Size && uint64(Offset) + MappedSize <= PageBuffer->GetSize());
 	}
 
 	namespace
@@ -147,7 +150,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanBuffer::InitializeMappedWrites() -> void
 	{
 		const auto Required = EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
-		const auto Allowed = Required | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::IndexBuffer;
+		const auto Allowed = Required | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::IndexBuffer;
 		if (!EnumHasAllFlags(GetUsage(), Required) || EnumHasAnyFlags(GetUsage(), ~Allowed)
 			|| !EnumHasAnyFlags(GetUsage(), EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::IndexBuffer)
 			|| !GetMappedPointer()) return;
@@ -160,7 +163,7 @@ namespace Durin::VulkanRHI
 	{
 		require(Size && Offset <= GetSize() && Size <= GetSize() - Offset);
 		auto Range = bSupportsMappedWrites
-			? Device.GetDynamicBufferPool().TryAcquire(Offset + Size, nullptr)
+			? Device.GetDynamicBufferPool().TryAcquire(GetSize(), nullptr)
 			: std::shared_ptr<FRHIDynamicBufferWriteRange>{};
 		if (Range)
 		{
@@ -174,12 +177,13 @@ namespace Durin::VulkanRHI
 		return {};
 	}
 
-	auto FVulkanBuffer::PrepareDiscardWrite(IRHICommandContext&) -> void
+	auto FVulkanBuffer::PrepareDiscardWrite(IRHICommandContext& Context) -> void
 	{
 		CheckRHIExecutionThread();
-		// Temporary bytes are consumed on replay, using the original backing and its
-		// existing frame synchronization. Never overwrite an in-flight discard version.
 		ActiveWriteRange.reset();
+		SetTrackedAccess({});
+		if (RHIValidation::IsEnabled()) GetValidationState().Apply(0, GetSize(), ERHIAccess::None);
+		static_cast<FVulkanCommandListContext&>(Context).RefreshBufferBindings(this);
 		if (bSupportsMappedWrites) Device.GetDynamicBufferPool().ProcessGrowthRequest();
 	}
 
@@ -188,13 +192,14 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		ActiveWriteRange = std::move(Range);
+		SetTrackedAccess({});
 		auto* Backing = GetBackingBuffer();
 		Backing->FlushMappedMemory(Offset, Size);
-		Backing->StateTracker.Apply(Offset, Size, ERHIAccess::HostWrite);
-		Context.RetainWriteRange(ActiveWriteRange);
-		const std::array Transition{FRHIBufferTransition{
+		if (RHIValidation::IsEnabled()) Backing->GetValidationState().Apply(Offset, Size, ERHIAccess::HostWrite);
+		Context.RefreshBufferBindings(this);
+		const std::array Transition{FRHITransitionInfo{
 			this, Offset, Size, ERHIAccess::HostWrite, ERHIAccess::TransferWrite}};
-		Context.RHITransitionBuffers(Transition);
+		Context.RHITransition(Transition);
 	}
 
 	FVulkanBuffer::~FVulkanBuffer()
@@ -219,45 +224,16 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		check(!Data.empty() && Offset <= Desc.Size && Data.size() <= Desc.Size - Offset);
 		require(!bUniformBacking);
-		if (ActiveWriteRange)
+		// A patch can overlap a draw already recorded against the same slice.
+		// Order it on the GPU, including writes after a pool miss.
+		if (void* MappedData = GetMappedPointer(); MappedData && !bSupportsMappedWrites)
 		{
-			auto* Backing = GetBackingBuffer();
-			if (Offset <= Backing->GetMappedSize() && Data.size() <= Backing->GetMappedSize() - Offset)
-			{
-				Context.RetainWriteRange(ActiveWriteRange);
-				Backing->Write(Context, Offset, Data);
-				return;
-			}
-			// A normal patch can extend a prior discard's defined prefix. Materialize
-			// that prefix in the original backing, retaining its exact access states.
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Buffer.MaterializeMappedPrefix");
-			const auto PreviousRange = ActiveWriteRange;
-			const auto PreviousStates = Backing->GetStateTracker().GetIntervals();
-			const uint32 PreviousSize = Backing->GetMappedSize();
-			require(Allocation.GetMappedData());
-			std::memcpy(Allocation.GetMappedData(), Backing->GetMappedPointer(), PreviousSize);
-			Device.GetMemoryManager().Flush(Allocation, 0, PreviousSize);
-			ActiveWriteRange.reset();
-			// Undefined tail bytes keep the logical access contract as well. The
-			// original backing owns the full range, so these barriers remain valid.
-			StateTracker.Apply(0, GetSize(), ERHIAccess::HostWrite);
-			std::vector<FRHIBufferTransition> Restore;
-			for (const auto& Interval : PreviousStates)
-				if (Interval.Access != ERHIAccess::None && Interval.Access != ERHIAccess::Discard)
-					Restore.push_back({this, Interval.Offset, Interval.Size, ERHIAccess::HostWrite, Interval.Access});
-				else StateTracker.Apply(Interval.Offset, Interval.Size, Interval.Access);
-			if (!Restore.empty()) Context.RHITransitionBuffers(Restore);
-			Context.RefreshBufferBindings(this);
-		}
-		if (void* MappedData = GetMappedPointer(); MappedData != nullptr)
-		{
-			require(!PageBuffer || (Offset <= PageSize && Data.size() <= PageSize - Offset));
 			std::memcpy(static_cast<std::byte*>(MappedData) + Offset, Data.data(), Data.size());
 			FlushMappedMemory(Offset, static_cast<uint32>(Data.size()));
-			StateTracker.Apply(Offset, Data.size(), ERHIAccess::HostWrite);
-			const std::array Transition{FRHIBufferTransition{
+			if (RHIValidation::IsEnabled()) GetValidationState().Apply(Offset, Data.size(), ERHIAccess::HostWrite);
+			const std::array Transition{FRHITransitionInfo{
 				this, Offset, Data.size(), ERHIAccess::HostWrite, ERHIAccess::TransferWrite}};
-			Context.RHITransitionBuffers(Transition);
+			Context.RHITransition(Transition);
 			return;
 		}
 
@@ -268,15 +244,15 @@ namespace Durin::VulkanRHI
 		GVulkanMemoryBaselineTracker.RecordUpload(Data.size());
 		std::memcpy(Staging.GetMappedPointer(), Data.data(), Data.size());
 		Staging.Flush();
-		StagingBuffer->GetStateTracker().Apply(
+		if (RHIValidation::IsEnabled()) StagingBuffer->GetValidationState().Apply(
 			Staging.GetOffset(), Data.size(), ERHIAccess::HostWrite);
-		const std::array StagingTransition{FRHIBufferTransition{
+		const std::array StagingTransition{FRHITransitionInfo{
 			StagingBuffer, Staging.GetOffset(), Data.size(),
 			ERHIAccess::HostWrite, ERHIAccess::TransferRead}};
-		Context.RHITransitionBuffers(StagingTransition);
-		const std::array PreCopyTransition{FRHIBufferTransition{
+		Context.RHITransition(StagingTransition);
+		const std::array PreCopyTransition{FRHITransitionInfo{
 			this, Offset, Data.size(), ERHIAccess::Discard, ERHIAccess::TransferWrite}};
-		Context.RHITransitionBuffers(PreCopyTransition);
+		Context.RHITransition(PreCopyTransition);
 		const std::array CopyRegions{FRHIBufferCopyRegion{
 			Staging.GetOffset(), Offset, Data.size()}};
 		Context.RHICopyBuffer(StagingBuffer, this, CopyRegions);
@@ -346,7 +322,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanDynamicRHI::RHICreateBuffer(FRHICommandListImmediate& RHICmdList, const FRHIBufferCreateDesc& CreateDesc) noexcept -> FBufferRHIRef
 	{
 		FRHIBufferCreateDesc NormalizedDesc = CreateDesc;
-		if (EnumHasAnyFlags(NormalizedDesc.Usage, EBufferUsageFlags::Static)
+		if (EnumHasAnyFlags(NormalizedDesc.Usage, EBufferUsageFlags::Static | EBufferUsageFlags::CPUWriteDiscard)
 			|| NormalizedDesc.InitialData.Data != nullptr)
 		{
 			NormalizedDesc.Usage |= EBufferUsageFlags::DestinationCopy;
@@ -366,10 +342,11 @@ namespace Durin::VulkanRHI
 			const ERHIAccess InitialAccess = GetCanonicalBufferAccess(CreateDesc.Usage);
 			if (InitialAccess != ERHIAccess::None)
 			{
-				const std::array Transition{FRHIBufferTransition{
-					CreatedBuffer, 0, InitialData.Size, ERHIAccess::TransferWrite, InitialAccess
-				}};
-				RHICmdList.TransitionBuffers(Transition);
+				if (InitialData.Size == CreatedBuffer->GetSize())
+					RHICmdList.Transition(std::array{FRHITransitionInfo::Whole(CreatedBuffer, ERHIAccess::TransferWrite, InitialAccess)});
+				else
+					RHICmdList.TransitionInternal(std::array{FRHITransitionInfo{
+						CreatedBuffer, 0, InitialData.Size, ERHIAccess::TransferWrite, InitialAccess}});
 			}
 		}
 		return Result;

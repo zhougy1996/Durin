@@ -984,44 +984,109 @@ namespace Durin
 		return true;
 	}
 
-	auto FRHIBufferTransition::Whole(FRHIBuffer* Buffer, ERHIAccess ExpectedBefore,
-		ERHIAccess RequiredAfter) -> FRHIBufferTransition
+	FRHITexture::FRHITexture()
+		: FRHIViewableResource(ERHIResourceType::Texture)
 	{
-		return {.Buffer = Buffer, .Offset = 0, .Size = Buffer ? Buffer->GetSize() : 0,
-			.ExpectedBefore = ExpectedBefore, .RequiredAfter = RequiredAfter};
 	}
 
-	auto FRHITextureTransition::Whole(FRHITexture* Texture, ERHIAccess ExpectedBefore,
-		ERHIAccess RequiredAfter) -> FRHITextureTransition
+	FRHITexture::FRHITexture(const FRHITextureDesc& InDesc)
+		: FRHIViewableResource(ERHIResourceType::Texture)
+		, Dimension(InDesc.Dimension)
+		, SizeX(static_cast<uint32>(InDesc.Extent.x))
+		, SizeY(static_cast<uint32>(InDesc.Extent.y))
+		, SizeZ(InDesc.Depth)
+		, PixelFormat(InDesc.Format)
+		, ArraySize(InDesc.ArraySize)
+		, NumMips(InDesc.NumMips)
+		, NumSamples(InDesc.NumSamples)
+		, Flags(InDesc.Flags)
 	{
-		return {.Texture = Texture,
-			.Range = {.Aspects = Texture ? GetTextureAspects(Texture->GetFormat()) : ERHITextureAspect::None,
-				.FirstMip = 0, .NumMips = Texture ? static_cast<uint32>(Texture->GetNumMips()) : 0u,
-				.FirstArrayLayer = 0, .NumArrayLayers = Texture ? static_cast<uint32>(Texture->GetArraySize()) : 0u},
-			.ExpectedBefore = ExpectedBefore, .RequiredAfter = RequiredAfter};
 	}
 
-	auto ValidateBufferTransition(const FRHIBufferTransition& Transition) -> std::expected<void, ERHIBufferTransitionError>
+	FRHITexture::FRHITexture(ERHIResourceType InResourceType)
+		: FRHIViewableResource(InResourceType)
+	{
+		check(InResourceType == ERHIResourceType::Texture
+			|| InResourceType == ERHIResourceType::TextureReference);
+	}
+
+	FRHITexture::~FRHITexture() = default;
+
+	auto FRHITexture::GetValidationState() const -> RHIValidation::FTextureState&
+	{
+		if (!ValidationState) ValidationState = std::make_unique<RHIValidation::FTextureState>(NumMips, ArraySize);
+		return *ValidationState;
+	}
+
+	FRHIBuffer::FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc)
+		: FRHIViewableResource(ERHIResourceType::Buffer)
+		, Desc(static_cast<FRHIBufferDesc>(InCreateDesc)) // NOLINT Slice off the DebugName and only keep the FRHIBufferDesc part of the create desc
+	{
+	}
+
+	FRHIBuffer::~FRHIBuffer() = default;
+
+	auto FRHIBuffer::GetValidationState() const -> RHIValidation::FBufferState&
+	{
+		if (!ValidationState) ValidationState = std::make_unique<RHIValidation::FBufferState>(GetSize());
+		return *ValidationState;
+	}
+
+	auto FRHITransitionInfo::Whole(FRHIBuffer* Buffer, ERHIAccess ExpectedBefore,
+		ERHIAccess RequiredAfter) -> FRHITransitionInfo
+	{
+		return {Buffer, 0, Buffer ? Buffer->GetSize() : 0, ExpectedBefore, RequiredAfter};
+	}
+
+	auto FRHITransitionInfo::Whole(FRHITexture* Texture, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo
+	{
+		return {Texture, {Texture ? GetTextureAspects(Texture->GetFormat()) : ERHITextureAspect::None,
+			0, Texture ? uint32(Texture->GetNumMips()) : 0u, 0, Texture ? uint32(Texture->GetArraySize()) : 0u}, Before, After};
+	}
+
+	auto FRHIResourceRange::GetResource() const -> FRHIViewableResource*
+	{
+		if (Buffer) return Buffer;
+		return Texture;
+	}
+
+	bool FRHIResourceRange::IsWholeResource() const
+	{
+		if (Buffer) return !Texture && !Offset && Size == Buffer->GetSize();
+		return Texture && Range.Aspects == GetTextureAspects(Texture->GetFormat())
+			&& !Range.FirstMip && Range.NumMips == Texture->GetNumMips()
+			&& !Range.FirstArrayLayer && Range.NumArrayLayers == Texture->GetArraySize();
+	}
+
+	bool FRHIResourceRange::Overlaps(const FRHIResourceRange& Other) const
+	{
+		if (Buffer) return Buffer == Other.Buffer && RangesOverlap(Offset, Size, Other.Offset, Other.Size);
+		return Texture == Other.Texture && EnumHasAnyFlags(Range.Aspects, Other.Range.Aspects)
+			&& RangesOverlap(Range.FirstMip, Range.NumMips, Other.Range.FirstMip, Other.Range.NumMips)
+			&& RangesOverlap(Range.FirstArrayLayer, Range.NumArrayLayers, Other.Range.FirstArrayLayer, Other.Range.NumArrayLayers);
+	}
+
+	static auto ValidateBufferAccess(const FRHIResourceRange& Transition, ERHIAccess Before, ERHIAccess After) -> std::expected<void, ERHIBufferTransitionError>
 	{
 		if (Transition.Buffer == nullptr) return std::unexpected(ERHIBufferTransitionError::NullResource);
-		if (!IsBufferResource(Transition.Buffer)) return std::unexpected(ERHIBufferTransitionError::InvalidResourceType);
+		if (Transition.Texture || !IsBufferResource(Transition.Buffer)) return std::unexpected(ERHIBufferTransitionError::InvalidResourceType);
 		if (Transition.Size == 0) return std::unexpected(ERHIBufferTransitionError::EmptyRange);
 		const uint64 ResourceSize = Transition.Buffer->GetSize();
 		if (Transition.Offset > ResourceSize || Transition.Size > ResourceSize - Transition.Offset)
 			return std::unexpected(ERHIBufferTransitionError::RangeOutOfBounds);
-		if (!IsValidAccessShape(Transition.ExpectedBefore, true)
-			|| !IsValidAccessShape(Transition.RequiredAfter, false))
+		if ((Before != ERHIAccess::Tracked && !IsValidAccessShape(Before, true))
+			|| (After != ERHIAccess::Tracked && !IsValidAccessShape(After, false)))
 			return std::unexpected(ERHIBufferTransitionError::InvalidAccess);
-		if (!BufferUsageAdmits(Transition.Buffer->GetUsage(), Transition.ExpectedBefore)
-			|| !BufferUsageAdmits(Transition.Buffer->GetUsage(), Transition.RequiredAfter))
+		if (!BufferUsageAdmits(Transition.Buffer->GetUsage(), Before)
+			|| !BufferUsageAdmits(Transition.Buffer->GetUsage(), After))
 			return std::unexpected(ERHIBufferTransitionError::IncompatibleUsage);
 		return {};
 	}
 
-	auto ValidateTextureTransition(const FRHITextureTransition& Transition) -> std::expected<void, ERHITextureTransitionError>
+	static auto ValidateTextureAccess(const FRHIResourceRange& Transition, ERHIAccess Before, ERHIAccess After, bool Discard) -> std::expected<void, ERHITextureTransitionError>
 	{
 		if (Transition.Texture == nullptr) return std::unexpected(ERHITextureTransitionError::NullResource);
-		if (Transition.Texture->GetResourceType() != ERHIResourceType::Texture) return std::unexpected(ERHITextureTransitionError::InvalidResourceType);
+		if (Transition.Buffer || Transition.Texture->GetResourceType() != ERHIResourceType::Texture) return std::unexpected(ERHITextureTransitionError::InvalidResourceType);
 		if (Transition.Range.Aspects == ERHITextureAspect::None) return std::unexpected(ERHITextureTransitionError::EmptyAspects);
 		constexpr ERHITextureAspect KnownAspects = ERHITextureAspect::Color | ERHITextureAspect::Depth | ERHITextureAspect::Stencil;
 		if ((static_cast<uint8>(Transition.Range.Aspects) & ~static_cast<uint8>(KnownAspects)) != 0
@@ -1035,27 +1100,80 @@ namespace Durin
 		if (Transition.Range.FirstArrayLayer > Transition.Texture->GetArraySize()
 			|| Transition.Range.NumArrayLayers > Transition.Texture->GetArraySize() - Transition.Range.FirstArrayLayer)
 			return std::unexpected(ERHITextureTransitionError::LayerOutOfBounds);
-		const bool FromTracked = Transition.ExpectedBefore == ERHIAccess::Tracked;
-		if (FromTracked && (Transition.Range.NumMips != 1 || Transition.Range.NumArrayLayers != 1
-			|| !std::has_single_bit(static_cast<uint8>(Transition.Range.Aspects)) || Transition.bDiscardContents))
-			return std::unexpected(ERHITextureTransitionError::InvalidAccess);
-		if ((!FromTracked && !IsValidAccessShape(Transition.ExpectedBefore, true))
-			|| !IsValidAccessShape(Transition.RequiredAfter, false))
+		const bool FromTracked = Before == ERHIAccess::Tracked;
+		if (FromTracked && Discard) return std::unexpected(ERHITextureTransitionError::InvalidAccess);
+		if ((!FromTracked && !IsValidAccessShape(Before, true))
+			|| (After != ERHIAccess::Tracked && !IsValidAccessShape(After, false)))
 			return std::unexpected(ERHITextureTransitionError::InvalidAccess);
 		ERHITextureLayout IgnoredLayout;
-		if ((!FromTracked && !GetTextureLayoutForAccess(Transition.ExpectedBefore, IgnoredLayout))
-			|| !GetTextureLayoutForAccess(Transition.RequiredAfter, IgnoredLayout))
+		if ((!FromTracked && !GetTextureLayoutForAccess(Before, IgnoredLayout))
+			|| (After != ERHIAccess::Tracked && !GetTextureLayoutForAccess(After, IgnoredLayout)))
 			return std::unexpected(ERHITextureTransitionError::IndeterminateLayout);
-		if (!TextureUsageAdmits(*Transition.Texture, Transition.ExpectedBefore)
-			|| !TextureUsageAdmits(*Transition.Texture, Transition.RequiredAfter))
+		if (!TextureUsageAdmits(*Transition.Texture, Before)
+			|| !TextureUsageAdmits(*Transition.Texture, After))
 			return std::unexpected(ERHITextureTransitionError::IncompatibleUsage);
-		if (!TextureAspectsAdmit(Transition.Range.Aspects, Transition.ExpectedBefore)
-			|| !TextureAspectsAdmit(Transition.Range.Aspects, Transition.RequiredAfter))
+		if (!TextureAspectsAdmit(Transition.Range.Aspects, Before)
+			|| !TextureAspectsAdmit(Transition.Range.Aspects, After))
 			return std::unexpected(ERHITextureTransitionError::IncompatibleAspects);
 		return {};
 	}
 
-	auto ValidateBufferTransitions(std::span<const FRHIBufferTransition> Transitions) -> std::expected<void, FRHIBufferTransitionError>
+	auto ValidateBufferTransition(const FRHITransitionInfo& Info) -> std::expected<void, ERHIBufferTransitionError>
+	{
+		return ValidateBufferAccess(Info, Info.ExpectedBefore, Info.RequiredAfter);
+	}
+
+	auto ValidateTextureTransition(const FRHITransitionInfo& Info) -> std::expected<void, ERHITextureTransitionError>
+	{
+		return ValidateTextureAccess(Info, Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardContents);
+	}
+
+	auto ValidateTransitions(std::span<const FRHITransitionInfo> Infos) -> std::expected<void, std::string>
+	{
+		for (size_t I = 0; I < Infos.size(); ++I)
+		{
+			const auto& Info = Infos[I];
+			if (Info.Buffer)
+			{
+				if (auto Result = ValidateBufferTransition(Info); !Result)
+					return std::unexpected(ToString(FRHIBufferTransitionError{Result.error(), uint32(I)}));
+			}
+			else if (auto Result = ValidateTextureTransition(Info); !Result)
+				return std::unexpected(ToString(FRHITextureTransitionError{Result.error(), uint32(I)}));
+			for (const auto& Prior : Infos.first(I))
+				if (Info.Overlaps(Prior)) return std::unexpected(std::format("Overlapping resource ranges at index {}.", I));
+		}
+		return {};
+	}
+
+	auto ValidateTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) -> std::expected<void, std::string>
+	{
+		for (size_t I = 0; I < Infos.size(); ++I)
+		{
+			const auto& Info = Infos[I];
+			if (!Info.Resource || Info.Access == ERHIAccess::Tracked
+				|| (!IsSingleRHIPipeline(Info.Pipelines) && Info.Pipelines != ERHIPipeline::All))
+				return std::unexpected("Invalid resource, access or pipelines.");
+			for (const auto& Prior : Infos.first(I))
+				if (Info.Resource == Prior.Resource) return std::unexpected("Duplicate tracked resource.");
+			if (Info.Resource->GetResourceType() == ERHIResourceType::Buffer)
+			{
+				const auto Whole = FRHITransitionInfo::Whole(static_cast<FRHIBuffer*>(Info.Resource), ERHIAccess::None, Info.Access);
+				if (auto Result = ValidateBufferTransition(Whole); !Result)
+					return std::unexpected(ToString(FRHIBufferTransitionError{Result.error(), uint32(I)}));
+			}
+			else
+			{
+				if (Info.Resource->GetResourceType() != ERHIResourceType::Texture) return std::unexpected("Invalid resource type.");
+				const auto Whole = FRHITransitionInfo::Whole(static_cast<FRHITexture*>(Info.Resource), ERHIAccess::None, Info.Access);
+				if (auto Result = ValidateTextureTransition(Whole); !Result)
+					return std::unexpected(ToString(FRHITextureTransitionError{Result.error(), uint32(I)}));
+			}
+		}
+		return {};
+	}
+
+	auto ValidateBufferTransitions(std::span<const FRHITransitionInfo> Transitions) -> std::expected<void, FRHIBufferTransitionError>
 	{
 		for (size_t Index = 0; Index < Transitions.size(); ++Index)
 		{
@@ -1065,9 +1183,7 @@ namespace Durin
 			}
 			for (size_t OtherIndex = 0; OtherIndex < Index; ++OtherIndex)
 			{
-				if (Transitions[Index].Buffer == Transitions[OtherIndex].Buffer
-					&& RangesOverlap(Transitions[Index].Offset, Transitions[Index].Size,
-						Transitions[OtherIndex].Offset, Transitions[OtherIndex].Size))
+				if (Transitions[Index].Overlaps(Transitions[OtherIndex]))
 				{
 					return std::unexpected(FRHIBufferTransitionError{ERHIBufferTransitionError::OverlappingRanges, static_cast<uint32>(Index), static_cast<uint32>(OtherIndex)});
 				}
@@ -1076,7 +1192,7 @@ namespace Durin
 		return {};
 	}
 
-	auto ValidateTextureTransitions(std::span<const FRHITextureTransition> Transitions) -> std::expected<void, FRHITextureTransitionError>
+	auto ValidateTextureTransitions(std::span<const FRHITransitionInfo> Transitions) -> std::expected<void, FRHITextureTransitionError>
 	{
 		for (size_t Index = 0; Index < Transitions.size(); ++Index)
 		{
@@ -1086,13 +1202,7 @@ namespace Durin
 			}
 			for (size_t OtherIndex = 0; OtherIndex < Index; ++OtherIndex)
 			{
-				const auto& A = Transitions[Index];
-				const auto& B = Transitions[OtherIndex];
-				const bool bAspectOverlap = EnumHasAnyFlags(A.Range.Aspects, B.Range.Aspects);
-				const bool bMipOverlap = RangesOverlap(A.Range.FirstMip, A.Range.NumMips, B.Range.FirstMip, B.Range.NumMips);
-				const bool bLayerOverlap = RangesOverlap(A.Range.FirstArrayLayer, A.Range.NumArrayLayers,
-					B.Range.FirstArrayLayer, B.Range.NumArrayLayers);
-				if (A.Texture == B.Texture && bAspectOverlap && bMipOverlap && bLayerOverlap)
+				if (Transitions[Index].Overlaps(Transitions[OtherIndex]))
 				{
 					return std::unexpected(FRHITextureTransitionError{ERHITextureTransitionError::OverlappingRanges, static_cast<uint32>(Index), static_cast<uint32>(OtherIndex)});
 				}

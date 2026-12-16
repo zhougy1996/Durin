@@ -10,8 +10,8 @@ namespace Durin
 	{
 		FRHIQueueId Source;
 		FRHIQueueId Destination;
-		std::vector<FRHIBufferTransition> Buffers;
-		std::vector<FRHITextureTransition> Textures;
+		std::vector<FRHITransitionInfo> Buffers;
+		std::vector<FRHITransitionInfo> Textures;
 	};
 
 	// Backend-owned, single-use release/acquire pair. Shared command ownership is

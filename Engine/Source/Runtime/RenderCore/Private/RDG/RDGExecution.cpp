@@ -29,13 +29,13 @@ namespace Durin::RDGPrivate
 
 	namespace
 	{
-		auto ResolveTransition(const FRDGBufferTransition& Transition, const FRDGResourceBacking& Backing) -> FRHIBufferTransition
+		auto ResolveTransition(const FRDGBufferTransition& Transition, const FRDGResourceBacking& Backing) -> FRHITransitionInfo
 		{
 			return {Backing.Buffer.GetReference(), Transition.Offset, Transition.Size, Transition.ExpectedBefore,
 				Transition.RequiredAfter, Transition.bDiscardContents};
 		}
 
-		auto ResolveTransition(const FRDGTextureTransition& Transition, const FRDGResourceBacking& Backing) -> FRHITextureTransition
+		auto ResolveTransition(const FRDGTextureTransition& Transition, const FRDGResourceBacking& Backing) -> FRHITransitionInfo
 		{
 			return {Backing.Texture.GetReference(), Transition.Range, Transition.ExpectedBefore,
 				Transition.RequiredAfter, Transition.bDiscardContents};
@@ -124,8 +124,8 @@ namespace Durin
 			std::vector<bool> Buffers, Textures;
 		};
 		std::vector<FBarrierMask> Lowered;
-		std::vector<FRHIBufferTransition> BufferScratch;
-		std::vector<FRHITextureTransition> TextureScratch;
+		std::vector<FRHITransitionInfo> BufferScratch;
+		std::vector<FRHITransitionInfo> TextureScratch;
 		const FRHIQueueCapabilities* Queues = nullptr;
 		bool bExplicitSubmissions = false;
 		bool bAsync = false;
@@ -283,19 +283,19 @@ namespace Durin
 	auto FRDGBuilder::PrepareHandoffs(FExecutionContext& Context, const FRDGSubmissionBatch* Producer) -> void
 	{
 		const auto& Plan = Compiled->ExecutionPlan;
-		auto Resolve = [&](const FRDGResourceHandoff& Handoff, auto& Desc) {
+		auto Resolve = [&](const FRDGResourceHandoff& Handoff, auto& Destination) {
 			AcquireResource(Context, Handoff.ResourceId);
 			const auto& Resource = State->Execution.Backings[Handoff.ResourceId];
 			const bool bEpilogue = Plan.Batches[Handoff.Consumer.Index].Type == ERDGSubmissionBatchType::Epilogue;
 			const auto& Barriers = bEpilogue ? Compiled->FinalBarriers : Compiled->Passes[Handoff.ConsumerPass].Barriers;
 			auto& Mask = Context.Lowered[bEpilogue ? Compiled->Passes.size() : Handoff.ConsumerPass];
-			auto Add = [&](auto Entries, auto& Destination, auto& Lowered) {
+			auto Add = [&](auto Entries, auto& Lowered) {
 				Destination.push_back(ResolveTransition(Entries[Handoff.TransitionIndex], Resource));
 				if (Lowered.empty()) Lowered.resize(Entries.size());
 				Lowered[Handoff.TransitionIndex] = true;
 			};
-			if (Handoff.bTexture) Add(Barriers.GetTextureTransitions(), Desc.Textures, Mask.Textures);
-			else Add(Barriers.GetBufferTransitions(), Desc.Buffers, Mask.Buffers);
+			if (Handoff.bTexture) Add(Barriers.GetTextureTransitions(), Mask.Textures);
+			else Add(Barriers.GetBufferTransitions(), Mask.Buffers);
 		};
 		if (Context.bAsync)
 		{
@@ -306,7 +306,7 @@ namespace Durin
 				const auto& Consumer = Plan.Batches[Handoff.Consumer.Index];
 				FRHIQueueTransferDesc Desc{.Source = Context.PhysicalQueue(Handoff.SourceQueue),
 					.Destination = Context.PhysicalQueue(Consumer.Queue)};
-				Resolve(Handoff, Desc);
+				Resolve(Handoff, Handoff.bTexture ? Desc.Textures : Desc.Buffers);
 				auto Transfer = GDynamicRHI->RHICreateQueueTransfer(Desc);
 				requiref(Transfer, "RDG queue transfer creation failed.");
 				Context.Acquires[Consumer.Id.Index].push_back(Transfer);
@@ -320,7 +320,7 @@ namespace Durin
 			const auto& Split = Plan.SplitBarriers[Index];
 			if (Context.PhysicalQueue(Producer->Queue) != Context.PhysicalQueue(Plan.Batches[Split.Consumer.Index].Queue)) continue;
 			FRHITransitionDesc Desc;
-			for (uint32 Handoff : Split.HandoffIndices) Resolve(Plan.Handoffs[Handoff], Desc);
+			for (uint32 Handoff : Split.HandoffIndices) Resolve(Plan.Handoffs[Handoff], Desc.Infos);
 			auto Transition = GDynamicRHI->RHICreateTransition(std::move(Desc));
 			requiref(Transition, "RDG transition creation failed.");
 			Context.TransitionBegins[Split.Producer.Index].push_back(Transition);
@@ -441,10 +441,10 @@ namespace Durin
 				if (!Scratch.empty()) Record(Scratch);
 			};
 			Emit(Logical.GetBufferTransitions(), Mask.Buffers, Context.BufferScratch,
-				[&](auto& Entries) { Commands.TransitionBuffers(Entries); });
+				[&](auto& Entries) { Commands.TransitionInternal(Entries); });
 			Emit(Logical.GetTextureTransitions(), Mask.Textures, Context.TextureScratch,
 				[&](auto& Entries) {
-					Commands.TransitionTextures(Entries);
+					Commands.TransitionInternal(Entries);
 					// Join an optional RDG snapshot to the actual prologue list, after handoff filtering.
 					DURIN_RENDER_TRACE(RDGPasses, if (IsCaptureEnabled())
 						RenderTracing::TextureBatch(Graph, Index, Commands, Entries.size()));
@@ -645,7 +645,6 @@ namespace Durin
 			{
 			case ERDGSubmissionBatchType::Epilogue:
 				RecordBarriers(CommandList, Batch.FirstPass);
-				for (uint32 Id : Compiled->ExecutionPlan.EpilogueReleases) ReleaseResource(Context, Id);
 				break;
 			case ERDGSubmissionBatchType::Upload:
 			{
@@ -761,6 +760,23 @@ namespace Durin
 			DispatchCompletedBatch(Batch);
 		}
 		RetireWave();
+		// The recorded command takes references before the allocator can drop them.
+		std::vector<FRHITrackedAccessInfo> FinalAccess;
+		for (uint32 Id = 0; Id < Compiled->Resources.size(); ++Id)
+		{
+			const auto Access = Compiled->Resources[Id].EpilogueAccess;
+			if (Access == ERHIAccess::None) continue;
+			const auto& Backing = State->Execution.Backings[Id];
+			FRHIViewableResource* Resource = Backing.Texture
+				? static_cast<FRHIViewableResource*>(Backing.Texture.GetReference()) : Backing.Buffer.GetReference();
+			FinalAccess.emplace_back(Resource, Access, FGraphResource::EpiloguePipeline);
+		}
+		if (!FinalAccess.empty())
+		{
+			CommandList.SwitchPipeline(FGraphResource::EpiloguePipeline);
+			CommandList.SetTrackedAccess(FinalAccess);
+		}
+		for (uint32 Id : Compiled->ExecutionPlan.EpilogueReleases) ReleaseResource(Context, Id);
 	}
 
 	auto FRDGBuilder::PublishExtractions(FExecutionContext& Context) -> void

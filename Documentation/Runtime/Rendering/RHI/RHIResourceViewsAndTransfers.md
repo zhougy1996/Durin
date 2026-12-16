@@ -103,19 +103,18 @@ versions with `CPUWriteDiscard`; unsupported backends or exhausted pools use
 the existing temporary-byte upload, moving those bytes into the command at
 unlock. Neither lock path waits for GPU completion. Unlock records the commit;
 ordered replay leaves the written range in `TransferWrite` in both paths.
-Callers still transition explicitly and rebind after a discard write to select
-the new physical version. Existing vertex/index bindings retain their version
-through command-buffer restoration and GPU completion. Mapped versions cannot
+Callers transition explicitly. Vulkan refreshes current vertex and index
+bindings at rename. Recorded commands retain earlier versions until GPU
+completion. Mapped versions cannot
 be reacquired while CPU locks, recorded commands, active versions or bindings
 retain them, or while any GPU use is awaiting retirement. Failed/device-lost
 GPU uses never authorize normal reuse.
 
-Vulkan mapped versions are logical slices of shared device pages. The logical
-buffer capacity and stride remain unchanged; binding and synchronization add
-the captured physical offset. Whole logical transitions intersect the populated
-prefix when emitted natively, avoiding neighboring slices. Normal patches that
-extend this prefix preserve its bytes and access states by materializing the
-original backing, including refreshing existing bindings. See the
+Vulkan mapped versions are logical slices of shared device pages. Each
+slice covers the full logical capacity. Binds, copies and synchronization
+add its physical offset. An ordinary patch uses a staged GPU copy into
+the selected slice so prior draws can finish reading the old bytes.
+See the
 [dynamic discard memory contract](VulkanMemoryAndGPUCompletion.md#dynamic-vertex-and-index-discard-writes).
 
 `UpdateUniformBuffer` still copies complete replacement bytes and resource
@@ -205,7 +204,7 @@ must already be `TransferWrite`, under the common transition authority.
 
 ## Vulkan Lowering and Convenience Paths
 
-Vulkan revalidates each complete batch, checks the exact tracked states, and
+Vulkan checks physical copy constraints and
 maps portable regions directly to `vk::BufferCopy`, `vk::BufferImageCopy`, or
 `vk::ImageCopy`. Rejection cannot mutate tracker state. The four context copy
 methods are the only backend-private native copy-recording authority.
@@ -213,10 +212,13 @@ methods are the only backend-private native copy-recording authority.
 Static device-local buffer writes, `RHIUpdateTexture2D`, and
 `RHIReadTexture2D` use bounded persistently mapped upload/readback arena ranges,
 selected transitions, and the same public copy semantics. Buffer writes leave
-the destination in `TransferWrite`; texture updates likewise leave the affected
-mip/array slice in `TransferWrite`. Uploads perform the internal transitions
-needed for copying but do not infer the next consumer access. Callers explicitly
-transition the written range before sampling, compute or further copies.
+the written bytes in `TransferWrite`. Standalone texture updates use the
+published access to enter transfer write for the whole texture, including
+unused mips. Only copied texels become defined. Subsequent rectangles
+order writes on the affected subresource. ImGui transitions once to the
+consumer after the batch. Packed graph uploads use the graph prologue
+and leave publication to the epilogue. Upload and readback APIs take no
+source access argument.
 CPU uploads use the shared checked footprint and packer in
 `Backend/RHITextureUpload.h`, including source offsets, compressed blocks,
 row/depth pitches, complete source bounds, and packed-size limits. Ordinary
@@ -228,8 +230,11 @@ methods. Complete mip/face initialization and ImGui dirty-region batches
 transition to the consumer state after the complete batch.
 Vulkan readback records the copy and host transition, then calls
 `SubmitPendingContexts` on the Vulkan submission coordinator with the producing
-context. Texture copies restore the prior
-subresource state. Synchronous texture readback waits the range's own GPU
+context. Hit proxy output already has transfer-read access. Thumbnail
+capture publishes graphics shader read in the graph epilogue. Readback
+uses the published state at ordered replay and restores it after copying.
+The temporary readback barriers do not publish intermediate access.
+Synchronous texture readback waits the range's own GPU
 completion point. When other requests hold all regular pages, the synchronous
 copy uses a temporary page retired after completion. Asynchronous requests
 retain bounded admission and publish bytes during completion polling after

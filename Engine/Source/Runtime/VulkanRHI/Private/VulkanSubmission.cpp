@@ -74,7 +74,9 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		if (!Batch) return;
-		auto& Payloads = static_cast<FVulkanPlatformCommandBatch&>(*Batch).Payloads;
+		auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Batch);
+		RHIValidation::Replay(Native.Validation);
+		auto& Payloads = Native.Payloads;
 		std::vector<FVulkanPayload*> Views;
 		for (const auto& Payload : Payloads) Views.push_back(Payload.get());
 		const auto Order = BuildSubmissionOrder(Views);
@@ -256,8 +258,9 @@ namespace Durin::VulkanRHI
 	auto FVulkanSubmissionCoordinator::Enqueue(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
 	{
 		CheckRHIExecutionThread();
-		auto& Payloads = static_cast<FVulkanPlatformCommandBatch&>(*Batch).Payloads;
-		for (auto& Payload : Payloads) Append(std::move(Payload));
+		auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Batch);
+		RHIValidation::Replay(Native.Validation);
+		for (auto& Payload : Native.Payloads) Append(std::move(Payload));
 	}
 
 	auto FVulkanSubmissionCoordinator::DiscardPending() -> void

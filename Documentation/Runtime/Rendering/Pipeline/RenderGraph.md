@@ -167,10 +167,17 @@ work during view preparation before it submits a graph.
 inspection. Native compiler tests can seal a builder and inspect its plan
 without allocating or recording commands.
 
-The graph is the declaration and scheduling authority. It emits existing
-`FRHIBufferTransition` and `FRHITextureTransition` descriptors, while RHI and
-the active backend remain authoritative for validating and committing actual
-execution state. Compilation never mutates a command list.
+The graph declares and schedules resource uses. Recording resolves physical
+backings and emits `FRHITransitionInfo` through `TransitionInternal`.
+`FRHITrackedAccessInfo` publishes final access separately, including
+unchanged states. Compilation selects the declared or extracted access.
+Tracked imports have one published access and pipeline mask. Adjacent
+ranges with identical handoffs may coalesce before ordered resolution.
+An external resource without a requested final access uses a compatible
+last use. The graphics epilogue reconciles unused aspects, mips and layers
+without defining their contents. Publication retains the full resource
+before release. Pool-only lifetimes ending in discard return ownership
+without publishing stale state. Compilation never mutates a command list.
 
 ## Resource Contract
 

@@ -6,6 +6,56 @@
 #include "RHIResources.h"
 #include "RHIShaderParameters.h"
 
+namespace Durin::RHIValidation
+{
+	RHI_API auto CheckTransition(const FRHITransitionInfo& Info, ERHIPipeline Pipelines = ERHIPipeline::None) -> std::expected<void, std::string>;
+	RHI_API void Commit(const FRHITransitionInfo& Info, ERHIPipeline Pipeline = ERHIPipeline::Graphics);
+	RHI_API void BeginSplit(std::span<const FRHITransitionInfo> Infos);
+	RHI_API void EndSplit(std::span<const FRHITransitionInfo> Infos);
+
+	class RHI_API FBufferState
+	{
+	public:
+		std::vector<FRHIResourceRange> PendingSplits;
+		struct FInterval
+		{
+			uint64 Offset = 0;
+			uint64 Size = 0;
+			ERHIAccess Access = ERHIAccess::None;
+			ERHIPipeline Pipelines = ERHIPipeline::Graphics;
+
+			auto operator==(const FInterval&) const -> bool = default;
+		};
+
+		explicit FBufferState(uint64 Size);
+
+		auto Validate(uint64 Offset, uint64 Size, ERHIAccess Expected, ERHIAccess& OutTracked,
+			EAccessCheck Mode = EAccessCheck::Exact, ERHIPipeline Pipelines = ERHIPipeline::None) const -> bool;
+		auto Apply(uint64 Offset, uint64 Size, ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics) -> void;
+		auto GetIntervals() const -> const std::vector<FInterval>& { return Intervals; }
+	private:
+		static void Update(std::vector<FInterval>& Ranges, uint64 Offset, uint64 Size, ERHIAccess Access, ERHIPipeline Pipelines);
+		std::vector<FInterval> Intervals;
+	};
+
+	class RHI_API FTextureState
+	{
+	public:
+		std::vector<FRHIResourceRange> PendingSplits;
+		FTextureState(uint32 NumMips, uint32 NumLayers);
+
+		auto Validate(const FRHITextureSubresourceRange& Range, ERHIAccess Expected,
+			ERHIAccess& OutTracked,
+			EAccessCheck Mode = EAccessCheck::Exact, ERHIPipeline Pipelines = ERHIPipeline::None) const -> bool;
+		auto Apply(const FRHITextureSubresourceRange& Range, ERHIAccess Access, ERHIPipeline Pipelines = ERHIPipeline::Graphics) -> void;
+		auto Get(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> ERHIAccess;
+	private:
+		auto GetIndex(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> size_t;
+		uint32 MipCount, LayerCount;
+		std::vector<FRHITrackedAccess> States;
+	};
+}
+
 namespace Durin
 {
 	// Detailed validation belongs to RHI implementations and conformance fixtures.
@@ -144,10 +194,12 @@ namespace Durin
 
 	RHI_API auto ToString(const FRHITextureTransitionError& Error) -> std::string;
 
-	RHI_API auto ValidateBufferTransition(const FRHIBufferTransition& Transition) -> std::expected<void, ERHIBufferTransitionError>;
-	RHI_API auto ValidateTextureTransition(const FRHITextureTransition& Transition) -> std::expected<void, ERHITextureTransitionError>;
-	RHI_API auto ValidateBufferTransitions(std::span<const FRHIBufferTransition> Transitions) -> std::expected<void, FRHIBufferTransitionError>;
-	RHI_API auto ValidateTextureTransitions(std::span<const FRHITextureTransition> Transitions) -> std::expected<void, FRHITextureTransitionError>;
+	RHI_API auto ValidateTransitions(std::span<const FRHITransitionInfo> Infos) -> std::expected<void, std::string>;
+	RHI_API auto ValidateTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) -> std::expected<void, std::string>;
+	RHI_API auto ValidateBufferTransition(const FRHITransitionInfo& Transition) -> std::expected<void, ERHIBufferTransitionError>;
+	RHI_API auto ValidateTextureTransition(const FRHITransitionInfo& Transition) -> std::expected<void, ERHITextureTransitionError>;
+	RHI_API auto ValidateBufferTransitions(std::span<const FRHITransitionInfo> Transitions) -> std::expected<void, FRHIBufferTransitionError>;
+	RHI_API auto ValidateTextureTransitions(std::span<const FRHITransitionInfo> Transitions) -> std::expected<void, FRHITextureTransitionError>;
 
 
 	enum class ERHIIndirectCommandError : uint8

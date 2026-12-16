@@ -589,13 +589,11 @@ namespace Durin
 			std::vector<FPassTransition> Pending;
 
 			// Two ordered runs describe one use: identical consecutive layers, then
-			// identical whole-mip ranges. Each tracked subresource may have a
-			// different native source layout, so equal access alone is not enough.
+			// identical whole-mip ranges. Tracked imports share one published access.
 			const auto Coalesce = [&](bool bLayers) {
 				const auto Mergeable = [bLayers](const FRDGTransition& A,
 					const FRDGTransition& B) {
-					if (A.Before == ERHIAccess::Tracked
-						|| A.ResourceId != B.ResourceId
+					if (A.ResourceId != B.ResourceId
 						|| A.Before != B.Before
 						|| A.After != B.After
 						|| A.bDiscardContents != B.bDiscardContents
@@ -1124,7 +1122,8 @@ namespace Durin
 		for (const auto& Request : AllocationRequests)
 		{
 			if (Request.bExtracted) continue;
-			const uint32 End = ReleasePass[Request.ResourceId];
+			const uint32 End = Resources[Request.ResourceId].EpilogueAccess != ERHIAccess::None
+				? Epilogue : ReleasePass[Request.ResourceId];
 			auto& Releases = End == Epilogue ? Plan.EpilogueReleases : Plan.PassResourceEvents[End].Release;
 			Releases.push_back(Request.ResourceId);
 		}
