@@ -9,17 +9,6 @@
 
 namespace Durin
 {
-	// Shared by PSO precaching and draw submission without retaining a live proxy.
-	struct FMaterialPlanningPassIdentity
-	{
-		FMeshMaterialShaderMapIdentity ShaderMap;
-		bool bTwoSided = false;
-		bool bIsSky = false;
-		EMaterialDepthWritePolicy DepthWritePolicy = EMaterialDepthWritePolicy::Automatic;
-
-		auto operator==(const FMaterialPlanningPassIdentity&) const -> bool = default;
-	};
-
 	// Material layouts use parameter names. Collection layouts use member GUIDs.
 	struct FMaterialFieldKey
 	{

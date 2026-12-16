@@ -7,19 +7,12 @@
 
 namespace Durin::RendererPrivate
 {
-	class FMeshVertexShaderBinding;
-	class FCompiledSurfaceBindingLayout;
 	using FGraphicsMinimalPipelineStateId = std::shared_ptr<const FGraphicsMinimalPipelineStateInitializer>;
 
 	// Binding data belongs to the selected material, even when the PSO is shared.
-	struct FMeshMaterialShaderBindings
+	struct FMeshPassShaders
 	{
 		FMaterialShaders MaterialShaders;
-		std::shared_ptr<const FMeshVertexShaderBinding> VertexShader;
-		const FCompiledSurfaceBindingLayout* FragmentLayout = nullptr;
-	};
-	struct FMeshPassShaders : FMeshMaterialShaderBindings
-	{
 		uint32 VertexFactoryPass = 0;
 		FXxHash64 FactoryKey;
 		FXxHash64 LayoutKey;
@@ -41,11 +34,12 @@ namespace Durin::RendererPrivate
 	auto GetPipelineStateId(FGraphicsMinimalPipelineStateInitializer State) -> FGraphicsMinimalPipelineStateId;
 
 	// Preparation data for material binding and retained static mesh selection.
-	struct FMeshPassShaderBindings final : FMeshMaterialShaderBindings
+	struct FMeshPassShaderBindings final
 	{
+		FMaterialShaders MaterialShaders;
 		FMeshPassShaderBindings() = default;
-		FMeshPassShaderBindings(const FMeshMaterialShaderBindings& Material, FMeshDrawPipelineKey InKey)
-			: FMeshMaterialShaderBindings(Material), Key(std::move(InKey)) {}
+		FMeshPassShaderBindings(const FMeshPassShaders& Shaders, FMeshDrawPipelineKey InKey)
+			: MaterialShaders(Shaders.MaterialShaders), Key(std::move(InKey)) {}
 		RENDERER_API explicit FMeshPassShaderBindings(FStaticMeshCommandVariant Variant,
 			FGraphicsMinimalPipelineStateInitializer State = {}, const FMeshPassShaders& InShaders = {});
 		auto GetState() const -> const FGraphicsMinimalPipelineStateInitializer& { return *Key.PipelineId; }

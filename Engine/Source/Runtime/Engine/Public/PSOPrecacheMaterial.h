@@ -17,7 +17,7 @@ namespace Durin
 	// Immutable accepted material snapshot. No DObject or live proxy crosses threads.
 	struct FMaterialPSOPrecacheParams
 	{
-		FMaterialPlanningPassIdentity Material;
+		FMaterialStaticProperties Material;
 		FPSOPrecacheVertexFactoryData VertexFactoryData;
 		FPSOPrecacheParams PrecachePSOParams;
 		EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium;

@@ -1,4 +1,5 @@
 #include "Components/MeshComponent.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Rendering/SceneInterface.h"
 #include "Components/PropertyEditValidation.h"
@@ -10,7 +11,6 @@
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialParameterValidation.h"
 #include "Math/Color.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Materials/MeshMaterialSlot.h"
 
 namespace Durin
@@ -55,7 +55,7 @@ namespace Durin
 		for (uint32 Slot = 0; Slot < GetNumMaterials(); ++Slot)
 		{
 			auto* Material = GetMaterial(Slot);
-			if (!Material) Material = Durin::GetDefaultMaterial();
+			if (!Material) Material = Durin::DMaterial::GetDefaultMaterial();
 			// An unavailable default uses the existing explicit ErrorMaterial path.
 			if (!Material) continue;
 			auto Options = Params;
@@ -72,7 +72,7 @@ namespace Durin
 		for (uint32 Slot = 0; Slot < Count; ++Slot)
 		{
 			auto* Material = GetMaterial(Slot);
-			if (!Material) Material = Durin::GetDefaultMaterial();
+			if (!Material) Material = Durin::DMaterial::GetDefaultMaterial();
 			if (Material) OutMaterials.push_back(Material);
 		}
 	}
@@ -223,11 +223,11 @@ namespace Durin
 		if (!Material)
 		{
 			RecordMaterialFallbackReason(EMaterialFallbackReason::UnassignedDefault);
-			Material = Durin::GetDefaultMaterial();
+			Material = Durin::DMaterial::GetDefaultMaterial();
 		}
 		if (Material) return Scene ? Material->GetRenderProxy(Scene->GetFeatureLevel(), Scene->GetMaterialQuality())
 			: Material->GetRenderProxy(FSceneInterface::GetDefaultFeatureLevel());
-		return GetDefaultMaterialRenderProxy();
+		return {};
 	}
 
 	auto DMeshComponent::BuildMaterialRenderProxies(size_t SlotCount) const -> std::vector<FMaterialRenderProxyRef>

@@ -57,7 +57,6 @@
 #include "Misc/TargetIdentity.h"
 #include "Modules/ModuleManager.h"
 #include "Materials/Material.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialFunction.h"
 #include "StaticMesh/StaticMesh.h"
@@ -1519,7 +1518,7 @@ int main(int ArgC, char** ArgV)
 			return 1;
 		}
 		Durin::FPackagePath DefaultPath;
-		if (!Durin::FPackagePath::TryCreate(Durin::DefaultMaterialPackagePath, DefaultPath)) return 1;
+		if (!Durin::FPackagePath::TryCreate(Durin::DMaterial::DefaultMaterialPackagePath, DefaultPath)) return 1;
 		if (!Durin::FindPackageExact(DefaultPath))
 		{
 			Durin::FTopLevelAssetPath AssetPath;

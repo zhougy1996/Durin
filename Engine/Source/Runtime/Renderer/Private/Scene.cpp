@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
@@ -528,11 +529,12 @@ namespace Durin
 		FRDGBuilder::WaitForAsyncExecuteTask();
 		std::unordered_set<FMaterialRenderProxy*> Affected;
 		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
+		const bool DefaultChanged = DefaultMaterial && std::ranges::contains(Materials, DefaultMaterial.GetReference());
 		bool Updated = false;
 		for (auto* Primitive : Primitives)
-			if (Primitive->GetScene() && std::ranges::any_of(Primitive->GetProxy().GetUsedMaterials(), [&](const auto& Material) {
+			if (Primitive->GetScene() && (DefaultChanged || std::ranges::any_of(Primitive->GetProxy().GetUsedMaterials(), [&](const auto& Material) {
 				return Materials.size() == 1 ? Material.GetReference() == Materials.front() : Affected.contains(Material.GetReference());
-			}))
+			})))
 			{
 				Primitive->bNeedsStaticMeshResubmission = true;
 				Primitive->BeginDeferredUpdateStaticMeshes();
@@ -709,6 +711,11 @@ namespace Durin
 		check(!Info.IsIndexValid());
 		require(Primitives.size() < std::numeric_limits<int32>::max());
 		Info.PackedIndex = static_cast<int32>(Primitives.size());
+		if (!DefaultMaterial)
+		{
+			DefaultMaterial = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(GetFeatureLevel());
+			if (DefaultMaterial) DefaultMaterial->AddSceneReference(*this);
+		}
 		Primitives.push_back(&Info);
 		PrimitiveBounds.push_back({FBoxSphereBounds(Info.GetWorldBounds())});
 		PrimitiveFlagsCompact.push_back({Info.IsVisible()});
@@ -732,6 +739,11 @@ namespace Durin
 		if (NumOcclusionFlagsReady == Primitives.size()) --NumOcclusionFlagsReady;
 		else NumOcclusionFlagsReady = std::min(NumOcclusionFlagsReady, static_cast<size_t>(Index));
 		Primitives.pop_back();
+		if (Primitives.empty() && DefaultMaterial)
+		{
+			DefaultMaterial->RemoveSceneReference(*this);
+			DefaultMaterial = {};
+		}
 		PrimitiveBounds.pop_back();
 		PrimitiveFlagsCompact.pop_back();
 		CheckPrimitiveArrays();
@@ -954,6 +966,8 @@ namespace Durin
 			GPUScene->RemovePrimitive(*Primitive);
 			Primitive->DetachFromScene();
 		}
+		if (DefaultMaterial) DefaultMaterial->RemoveSceneReference(*this);
+		DefaultMaterial = {};
 		Primitives.clear();
 		PrimitiveBounds.clear();
 		PrimitiveFlagsCompact.clear();

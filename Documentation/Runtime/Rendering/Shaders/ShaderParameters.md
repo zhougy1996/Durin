@@ -4,7 +4,7 @@ Summary: Define compiler-owned resource allocation, typed binding and graph/RHI 
 
 Modules: RHI, RenderCore
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-16
 
 ## High-Level Flow
 
@@ -52,10 +52,26 @@ metadata still requires an independent owner.
 
 `FShaderType` collects its canonical schema and host-offset records once at
 registration. Compilation, Cook request identity and instance binding reuse them.
-`FShaderParameterBindings::Bind(Type, Reflection)` still admits each compiled
-product, then applies its locations to the validated host records. Independently
-supplied metadata/maps keep their own validation. The registration cache contains
-no descriptor map.
+`FShaderType::CreateShaderInstance` admits one parameter map per instance.
+Ordinary and global shaders validate the complete registered schema and apply
+compiler locations to its host fields. Material parameters supply the admitted
+dynamic schema alongside the registered host projection. Invalid candidates
+return an error before insertion. Registration keeps no instance allocations.
+
+`FShaderCompiledShaderInitializerType` carries the map, reflection, typed
+bindings, resource index, type, permutation, optional VF and domain parameters.
+The map and domain inputs are borrowed through construction only. The shader
+owns its reflection, bindings and RHI binding layout on return. The resource
+index permits lazy device creation. Constructors never submit RHI work.
+
+The registered `EShaderTypeCategory` determines which construction inputs
+are valid. Ordinary and global types reject material inputs. Material and
+mesh material types require validated material parameters. Every mesh material instance requires a vertex
+factory, including fragments with no factory draw fields. All other categories
+reject the factory input. Logical instances may share one resource index.
+Factory draw fields live in the registered frequency's parameter class.
+Their host offsets belong to that class. The effective RHI layout incorporates
+their runtime types before publication, including dynamic uniform buffers.
 
 `FShaderParameterMap` owns compiler locations. Admission rejects unknown/duplicate
 resources or locations, missing required fields, incompatible kind/shape/array/

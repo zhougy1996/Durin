@@ -88,6 +88,12 @@ namespace Durin
 		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		ENGINE_API explicit DMaterial(const FObjectInitializer& ObjectInitializer);
 
+		static constexpr std::string_view DefaultMaterialPackagePath = "/Engine/Materials/DefaultMaterial";
+		static constexpr std::string_view DefaultMaterialObjectPath = "/Engine/Materials/DefaultMaterial.DefaultMaterial";
+		ENGINE_API static auto InitDefaultMaterials() -> bool;
+		ENGINE_API static auto ShutdownDefaultMaterials() -> void;
+		ENGINE_API static auto GetDefaultMaterial() -> DMaterial*;
+
 		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition> override;
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;

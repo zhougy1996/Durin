@@ -17,7 +17,7 @@ namespace Durin
 	enum class EMaterialProperty : uint8;
 
 	// Bump when MIR semantics, program identity, or pass contracts invalidate compiled materials.
-	inline constexpr uint32 MaterialProgramFormatVersion = 32;
+	inline constexpr uint32 MaterialProgramFormatVersion = 33;
 
 	inline constexpr uint32 MaterialProgramMaxVertexInterpolators = 8;
 	inline constexpr uint32 MaterialProgramMaxNodeCount = 256;

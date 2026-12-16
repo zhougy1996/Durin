@@ -22,7 +22,9 @@ exited with an access violation. The verbose run stopped during
 `QualifiesIndependentMultiBatchGeometryAndFactory`, which passed in isolation.
 The cause remains open. No source changes separated these runs.
 
-This structural check does not measure a speedup. P1 owns static
+This structural check does not measure a speedup. [P0](UE58ShaderArchitectureAlignment.md)
+has moved layout creation into constructors and gates P1 scheduling.
+Recheck work counts with the final P3 inputs. P1 owns static
 publication, P2 recording lifetime and P3 pass setup and instance demand.
 Keep the post-P3 quiet baseline open before P4 production migration.
 Earlier host timings describe the measured revision only.

@@ -29,33 +29,42 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "StaticMesh/LocalVertexFactory.h"
+#include "Rendering/StaticMeshBatchBinding.h"
 
 namespace Durin::RendererPrivate
 {
-    class FLocalVFParameterOwner {
-    public:
-        BEGIN_SHADER_PARAMETERS(FLocalVFParameterOwner)
-#include "Material/GPUSceneParameters.inl"
-        END_SHADER_PARAMETERS();
-        static auto GetParametersMetadata() -> const FShaderParametersMetadata*
-        { return GetShaderParametersMetadataOrNull<FLocalVFParameterOwner>(); }
-    };
-    class FSplineVFParameterOwner {
-    public:
-        BEGIN_SHADER_PARAMETERS(FSplineVFParameterOwner)
-#include "Material/GPUSceneParameters.inl"
+	class FSplineMeshVertexFactoryShaderParameters
+	{
+	public:
+		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexFactoryShaderParameters)
 #include "Material/SplineParameters.inl"
-        END_SHADER_PARAMETERS();
-        static auto GetParametersMetadata() -> const FShaderParametersMetadata*
-        { return GetShaderParametersMetadataOrNull<FSplineVFParameterOwner>(); }
-    };
+		END_SHADER_PARAMETERS();
+		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
+		{ return GetShaderParametersMetadataOrNull<FSplineMeshVertexFactoryShaderParameters>(); }
+		static auto GetElementShaderBindings(const FRHIUniformBufferRange&, const FVertexFactoryBinding& Binding, FParameters& Out) -> bool
+		{
+			const auto* Spline = dynamic_cast<const FSplineMeshBatchBinding*>(&Binding);
+			if (!Spline || !Spline->UniformBuffer) return false;
+			Out.SplineMesh = Spline->UniformBuffer->GetRange();
+			return true;
+		}
+	};
+}
+
+namespace Durin
+{
+	DURIN_IMPLEMENT_VERTEX_FACTORY_PARAMETER_TYPE(FSplineMeshBatchBinding, EShaderFrequency::Vertex,
+		RendererPrivate::FSplineMeshVertexFactoryShaderParameters);
+}
+
+namespace Durin::RendererPrivate
+{
 	inline auto GetLocalVertexFactoryShaderType() -> const FVertexFactoryType&
 	{
 		static const FVertexFactoryType Type("LocalVertexFactory",
 			EVertexFactoryFlags::SupportsPSOPrecaching | EVertexFactoryFlags::SupportsPositionOnly,
 			&FLocalVertexFactory::GetPSOPrecacheVertexFetchElements,
-			{.ShaderModules = {"VertexFactory.LocalVertexFactory"}, .MaterialEntryInclude = "VertexFactory/LocalMaterialEntry.slang",
-             .ParametersMetadata = FLocalVFParameterOwner::GetParametersMetadata()});
+			{.ShaderModules = {"VertexFactory.LocalVertexFactory"}, .MaterialEntryInclude = "VertexFactory/LocalMaterialEntry.slang"});
 		return Type;
 	}
 
@@ -64,10 +73,10 @@ namespace Durin::RendererPrivate
 		static const FVertexFactoryType Type("SplineVertexFactory",
 			EVertexFactoryFlags::SupportsPSOPrecaching | EVertexFactoryFlags::SupportsPositionOnly,
 			&FLocalVertexFactory::GetPSOPrecacheVertexFetchElements,
-			{.ShaderModules = {"VertexFactory.LocalVertexFactory", "VertexFactory.SplineMeshVertexFactory"}, .MaterialEntryInclude = "VertexFactory/SplineMaterialEntry.slang",
+			FVertexFactoryShaderDescription{.ShaderModules = {"VertexFactory.LocalVertexFactory", "VertexFactory.SplineMeshVertexFactory"}, .MaterialEntryInclude = "VertexFactory/SplineMaterialEntry.slang",
 			 .ModifyEnvironment = [](const FShaderPermutationParameters&, FShaderCompileOptions& O) {
 				if (!std::ranges::any_of(O.Macros, [](const auto& M) { return M.Name == "DURIN_SPLINE_MESH"; })) O.Macros.emplace_back("DURIN_SPLINE_MESH", "1");
-			 }, .ParametersMetadata = FSplineVFParameterOwner::GetParametersMetadata()});
+			 }}.RegisterParameters<FSplineMeshBatchBinding, EShaderFrequency::Vertex>());
 		return Type;
 	}
 
@@ -76,63 +85,7 @@ namespace Durin::RendererPrivate
 	inline constexpr uint32 MaterialMeshPassGBuffer = 1;
 	inline constexpr uint32 MaterialMeshPassShadow = 2;
 
-	struct FMeshVertexBindingLayout
-	{
-		std::vector<FShaderParameterBinding> Factory;
-		FCompiledSurfaceBindingLayout Surface;
-
-		FMeshVertexBindingLayout() = default;
-		FMeshVertexBindingLayout(std::span<const FShaderParameterBinding> Parameters,
-			std::span<const FMaterialShaderBinding> Accepted)
-		{
-			for (const auto& Parameter : Parameters)
-				if (Parameter.OwnerName == "VertexFactory" && Parameter.Scope == EShaderParameterBindingScope::Draw)
-					Factory.push_back(Parameter);
-
-			std::vector<FMaterialShaderBinding> Remaining;
-			for (const auto& Binding : Accepted)
-			{
-				const auto Slot = std::ranges::find_if(Factory, [&](const auto& Field) {
-					return Field.SetIndex == Binding.SetIndex && Field.BindingIndex == Binding.BindingIndex;
-				});
-				if (Slot == Factory.end())
-				{
-					if (Binding.OwnerName == "VertexFactory" && Binding.Scope == EShaderParameterBindingScope::Draw) return;
-					Remaining.push_back(Binding);
-				}
-				else if (Binding.OwnerName != Slot->OwnerName || Binding.Scope != Slot->Scope
-					|| Binding.Name != Slot->Name || Binding.RuntimeType != Slot->Type || Binding.ArraySize != Slot->ArraySize)
-					return;
-			}
-			if (Factory.size() + Remaining.size() != Accepted.size()) return;
-			Surface = FCompiledSurfaceBindingLayout(Remaining);
-		}
-	};
-
-	class FCompiledMeshVertexShader : public FMeshMaterialShader
-	{
-	public:
-		using FMeshMaterialShader::FMeshMaterialShader;
-		auto GetVertexLayout() const -> const FMeshVertexBindingLayout& { return Layout; }
-	private:
-		auto OnAcceptedParameterBindings() -> void override
-		{ Layout = FMeshVertexBindingLayout(GetParameterBindings(), GetAcceptedParameterBindings()); }
-		FMeshVertexBindingLayout Layout;
-	};
-
-	template<typename TShader>
-	auto PrepareMeshVertexFactoryParameters(const TMaterialShaderRef<TShader>& Shader,
-		const FMeshVertexBindingLayout& Layout, const typename TShader::FParameters& Parameters) -> FMeshDrawShaderBindings
-	{
-		FMeshDrawShaderBindings Result;
-		Result.Shader = Shader.GetRHIShader(false);
-		if (!Result.Shader || !Layout.Surface.IsValid()) return {};
-		Result.Parameters = ResolveShaderParameterResources(*TShader::GetParametersMetadata(), Layout.Factory, &Parameters);
-		if (std::ranges::any_of(Result.Parameters, [](const auto& Parameter) { return !Parameter.Resource; })) return {};
-		return Result;
-	}
-
-	inline auto PrepareMeshVertexMaterial(const FCompiledSurfaceBindingLayout& Layout,
+	inline auto PrepareMeshVertexMaterial(const FMaterialShaderBindingLayout& Layout,
 		FMeshDrawShaderBindings Bindings,
 		const FRHIUniformBufferRange& Uniform,
 		std::span<const FRHIUniformBufferRange> Collections)
@@ -148,7 +101,7 @@ namespace Durin::RendererPrivate
 		return Bindings;
 	}
 
-	class FStaticMeshVertexShader : public FCompiledMeshVertexShader
+	class FStaticMeshVertexShader : public FMeshMaterialShader
 	{
 	public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -163,14 +116,14 @@ namespace Durin::RendererPrivate
 
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(
 			FStaticMeshVertexShader,
-			FCompiledMeshVertexShader,
+			ResolveSurfaceBinding,
 			"/Engine/StaticMeshBasePass",
 			EShaderFrequency::Vertex,
 			"VertexMain"
 		);
 	};
 
-	class FSplineMeshVertexShader : public FCompiledMeshVertexShader
+	class FSplineMeshVertexShader : public FMeshMaterialShader
 	{
 	public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -185,9 +138,8 @@ namespace Durin::RendererPrivate
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
-#include "Material/SplineParameters.inl"
 			END_SHADER_PARAMETERS();
-		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, FCompiledMeshVertexShader, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
+		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, ResolveSurfaceBinding, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
 	};
 
 
@@ -205,22 +157,8 @@ namespace Durin::RendererPrivate
 	) -> FMeshDrawSortKey
 	{
 		FMeshDrawSortKey Result;
-		const FMaterialPlanningPassIdentity& Material = PipelineKey.Material;
-		const FMeshMaterialShaderMapIdentity& Shader = Material.ShaderMap;
-		const FGuid& LayoutId = Shader.RenderLayout.Id;
-		const FXxHash128& ProgramDigest = Shader.ProgramIdentity.Digest;
 		Result.Pipeline = {
-			static_cast<uint32>(Pass), Shader.RenderLayout.Version,
-			LayoutId.A, LayoutId.B, LayoutId.C, LayoutId.D,
-			static_cast<uint32>(ProgramDigest.HashLow),
-			static_cast<uint32>(ProgramDigest.HashLow >> 32),
-			static_cast<uint32>(ProgramDigest.HashHigh),
-			static_cast<uint32>(ProgramDigest.HashHigh >> 32),
-			static_cast<uint32>(Shader.BlendMode),
-			static_cast<uint32>(Shader.ShadingModel),
-			std::bit_cast<uint32>(Shader.OpacityMaskThreshold),
-			Material.bTwoSided ? 1u : 0u,
-			static_cast<uint32>(Material.DepthWritePolicy),
+			static_cast<uint32>(Pass),
 			static_cast<uint32>(PipelineKey.VertexDomain),
 			static_cast<uint32>(PipelineKey.Rasterizer.PolygonMode),
 			static_cast<uint32>(PipelineKey.Rasterizer.CullMode),

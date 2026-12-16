@@ -123,7 +123,7 @@ durin_add_native_test(RenderShaderCookIntegrationTests
 	MODULES engine rendercore renderer shaderbuild
 	SOURCES Private/ShaderCookIntegrationTests.cpp
 	LIBRARIES Core RHI RenderCore Engine DerivedDataCache ShaderBuild Slang_Imported
-	INCLUDE_DIRECTORIES "${_durin_render_core_private_dir}" "${_durin_shader_build_private_dir}"
+	INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private" "${_durin_render_core_private_dir}" "${_durin_shader_build_private_dir}"
 	DATA_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/Data"
 	TIMEOUT 600
 	RUNTIME_ONLY_TARGETS Renderer
@@ -141,7 +141,7 @@ durin_add_native_test(MetalShaderCookIntegrationTests
 	BACKENDS metal
 	SOURCES Private/MetalShaderCookIntegrationTests.cpp
 	LIBRARIES Core RHI RenderCore Engine DerivedDataCache ShaderBuild Slang_Imported
-	INCLUDE_DIRECTORIES "${_durin_render_core_private_dir}" "${_durin_shader_build_private_dir}"
+	INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private" "${_durin_render_core_private_dir}" "${_durin_shader_build_private_dir}"
 	DATA_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/Data"
 	TIMEOUT 600
 	RUNTIME_ONLY_TARGETS Renderer

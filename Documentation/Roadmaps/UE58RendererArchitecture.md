@@ -2,20 +2,19 @@
 
 Summary: Align scene publication, visibility, mesh pass setup and RDG recording with UE 5.8 through one production rendering path.
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-16
 
 Status: Active
 Completed:
 
 ## Current Status
 
-P1 [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md)
-is active. The renderer builds dirty ranges serially and selects retained
-commands after resolving sections and material uniforms. Vertex shaders now own their
-binding layouts. Next schedule the ranges and publish the facts
-needed for early selection. The [InitViews baseline](../Plans/UE58VisibilityAndInitViews.md#stage-0-after-combined-command-preparation-2026-12-16)
-identifies repeated work on another host. Use work counts for comparison and
-repeat timing after P3. P4 production work depends on P1 through P3.
+P0 [Shader Architecture Alignment](../Plans/UE58ShaderArchitectureAlignment.md)
+has completed constructor migration, type separation, VF-scoped shader map
+content, per-element binding and whole-material fallback. Stage 6 removed
+the fixed owner and Cook requests. Stage 7 moved identity to the selected
+map and linked the uniform cache to that publication. P1 remains paused
+before Stage 3 until Stage 8 qualifies the final inventory and ownership.
 
 The reference checkout at `E:/Programs/Epic Games/UE_5.8` reports 5.8.0,
 CL 53629095. Record the version again when comparing another installation.
@@ -55,10 +54,14 @@ and migrate callers together when existing APIs force earlier waits.
 
 ## Milestones
 
+- [ ] P0: [Shader Architecture Alignment](../Plans/UE58ShaderArchitectureAlignment.md).
+  Stage 8 verifies the final permutation inventory, memory, compilation
+  and Cook footprint. Release P1 after fallback, reload, device reset,
+  retained drawing and source-free Game qualification.
 - [ ] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
   [Resource ownership](../Plans/MeshDrawCommandResourceOwnership.md) and
   [shader publication](../Plans/ShaderMapResourcePublication.md) are complete.
-  Publish stable mesh relevance and pass indices alongside commands.
+  Resume Stage 3 after P0. Publish stable mesh relevance and pass indices alongside commands.
   Exit when an RDG setup task
   can build eligible commands with private worker outputs, publish once before
   the first reader and reject stale work without a duplicate producer.

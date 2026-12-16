@@ -1,9 +1,13 @@
 #include "MaterialResourceTestSupport.h"
+#include "Materials/MaterialRenderProxy.h"
+#include "Materials/Material.h"
 #include "Texture/Texture2D.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialCompilationConfiguration.h"
+#include "Rendering/SceneInterface.h"
 #include "MaterialRenderRepresentationTestFixture.h"
 #include "Rendering/StaticMeshBatchCollection.h"
 
@@ -84,11 +88,11 @@ TEST(FMaterialRenderRepresentationTests, DefaultLayoutHasStableIdentityAndPackin
 		Durin::GetErrorMaterialRenderData();
 	EXPECT_TRUE(ErrorData.IsError());
 	EXPECT_EQ(
-		ErrorData.PlanningPassIdentity.ShaderMap.ShadingModel,
+		ErrorData.StaticProperties.ShadingModel,
 		Durin::EMaterialShadingModel::Unlit);
-	EXPECT_TRUE(ErrorData.PlanningPassIdentity.bTwoSided);
+	EXPECT_TRUE(ErrorData.StaticProperties.bTwoSided);
 	EXPECT_EQ(
-		ErrorData.PlanningPassIdentity.DepthWritePolicy,
+		ErrorData.StaticProperties.DepthWritePolicy,
 		Durin::EMaterialDepthWritePolicy::Enabled);
 }
 
@@ -102,20 +106,20 @@ TEST(FMaterialProgramIdentityTests,
 
 	const Durin::FMaterialRenderData Initial = Durin::Testing::CaptureMaterialRenderData(*Base);
 	EXPECT_EQ(
-		Initial.PlanningPassIdentity.ShaderMap.RenderLayout,
+		Initial.Representation.GetLayout().Identity,
 		Base->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.Identity);
 	EXPECT_EQ(
-		Initial.PlanningPassIdentity.ShaderMap.BlendMode,
+		Initial.StaticProperties.BlendMode,
 		Durin::EMaterialBlendMode::Opaque);
 	EXPECT_EQ(
-		Initial.PlanningPassIdentity.ShaderMap.ShadingModel,
+		Initial.StaticProperties.ShadingModel,
 		Durin::EMaterialShadingModel::DefaultLit);
 	EXPECT_FLOAT_EQ(
-		Initial.PlanningPassIdentity.ShaderMap.OpacityMaskThreshold,
+		Initial.StaticProperties.OpacityMaskThreshold,
 		0.333f);
-	EXPECT_FALSE(Initial.PlanningPassIdentity.bTwoSided);
+	EXPECT_FALSE(Initial.StaticProperties.bTwoSided);
 	EXPECT_EQ(
-		Initial.PlanningPassIdentity.DepthWritePolicy,
+		Initial.StaticProperties.DepthWritePolicy,
 		Durin::EMaterialDepthWritePolicy::Automatic);
 
 	ASSERT_TRUE(Base->SetVectorParameterValue(
@@ -126,11 +130,11 @@ TEST(FMaterialProgramIdentityTests,
 		Dynamic.Representation.GetUniformPayload(),
 		Initial.Representation.GetUniformPayload()));
 	EXPECT_EQ(
-		Dynamic.PlanningPassIdentity,
-		Initial.PlanningPassIdentity);
+		Dynamic.StaticProperties,
+		Initial.StaticProperties);
 	EXPECT_EQ(
-		Durin::Testing::CaptureMaterialRenderData(*Instance).PlanningPassIdentity,
-		Dynamic.PlanningPassIdentity);
+		Durin::Testing::CaptureMaterialRenderData(*Instance).StaticProperties,
+		Dynamic.StaticProperties);
 
 	Durin::FMaterialStaticProperties PipelineOnly =
 		Base->GetStaticProperties();
@@ -139,11 +143,11 @@ TEST(FMaterialProgramIdentityTests,
 	ASSERT_TRUE(Base->SetStaticProperties(PipelineOnly));
 	const Durin::FMaterialRenderData PipelineChanged = Durin::Testing::CaptureMaterialRenderData(*Base);
 	EXPECT_EQ(
-		PipelineChanged.PlanningPassIdentity.ShaderMap,
-		Dynamic.PlanningPassIdentity.ShaderMap);
+		PipelineChanged.ShaderMap,
+		Dynamic.ShaderMap);
 	EXPECT_NE(
-		PipelineChanged.PlanningPassIdentity,
-		Dynamic.PlanningPassIdentity);
+		PipelineChanged.StaticProperties,
+		Dynamic.StaticProperties);
 
 	Durin::FMaterialStaticProperties ShaderProperties = PipelineOnly;
 	ShaderProperties.BlendMode = Durin::EMaterialBlendMode::Masked;
@@ -153,11 +157,11 @@ TEST(FMaterialProgramIdentityTests,
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
 	const Durin::FMaterialRenderData ShaderChanged = Durin::Testing::CaptureMaterialRenderData(*Base);
 	EXPECT_NE(
-		ShaderChanged.PlanningPassIdentity.ShaderMap,
-		PipelineChanged.PlanningPassIdentity.ShaderMap);
+		ShaderChanged.ShaderMap,
+		PipelineChanged.ShaderMap);
 	EXPECT_EQ(
-		Durin::Testing::CaptureMaterialRenderData(*Instance).PlanningPassIdentity,
-		ShaderChanged.PlanningPassIdentity);
+		Durin::Testing::CaptureMaterialRenderData(*Instance).StaticProperties,
+		ShaderChanged.StaticProperties);
 
 	const Durin::FMaterialRenderData& Error =
 		Durin::GetErrorMaterialRenderData();
@@ -219,7 +223,7 @@ TEST(FMaterialProgramIdentityTests,
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FDefaultMaterialServiceTests, LoadsAndRetainsOneNeutralAuthoredProxy)
+TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 {
 	InitializeDObjectSystem();
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
@@ -233,12 +237,12 @@ TEST(FDefaultMaterialServiceTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	const bool bOwnsRenderingThread =
 		!Durin::IsRenderingThreadRunning();
 	if (bOwnsRenderingThread) Durin::InitRenderingThread();
-	ASSERT_TRUE(Durin::InitializeDefaultMaterialService());
-	EXPECT_TRUE(Durin::IsDefaultMaterialServiceAvailable());
+	ASSERT_TRUE(Durin::DMaterial::InitDefaultMaterials());
+	EXPECT_TRUE(Durin::DMaterial::GetDefaultMaterial());
 	Durin::FMaterialRenderProxyRef First =
-		Durin::GetDefaultMaterialRenderProxy();
+		Durin::DMaterial::GetDefaultMaterial()->GetRenderProxy();
 	Durin::FMaterialRenderProxyRef Second =
-		Durin::GetDefaultMaterialRenderProxy();
+		Durin::DMaterial::GetDefaultMaterial()->GetRenderProxy();
 	ASSERT_TRUE(First);
 	EXPECT_EQ(First.GetReference(), Second.GetReference());
 
@@ -246,6 +250,23 @@ TEST(FDefaultMaterialServiceTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	Durin::EnqueueRenderCommand("CaptureDefaultMaterial",
 		[First, &Resolved](Durin::FRHICommandListImmediate&) {
 			Resolved = First->GetMaterialWithFallback();
+			ASSERT_TRUE(Resolved.ShaderMap);
+			EXPECT_EQ(Durin::FMaterialRenderProxy::ResolveMaterial({}).ShaderMap, Resolved.ShaderMap);
+			for (const auto Level : Durin::SupportedMaterialFeatureLevels)
+			{
+				if (Level > Durin::FSceneInterface::GetDefaultFeatureLevel()) continue;
+				auto* Proxy = Durin::FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level);
+				ASSERT_NE(Proxy, nullptr);
+				const auto* Ready = Proxy->GetMaterialNoFallback();
+				ASSERT_NE(Ready, nullptr);
+				EXPECT_EQ(Ready->ShaderMap->GetCompilationOutput().FeatureLevel, Level);
+				EXPECT_TRUE(Ready->ShaderMap->IsCompleteDefaultSurface());
+				auto Pending = Durin::MakeRefCount<Durin::FMaterialRenderProxy>(Level);
+				Pending->SetCompiling_RenderThread(true);
+				EXPECT_EQ(&Pending->GetMaterialWithFallback(), Ready);
+				Pending->SetCompiling_RenderThread(false);
+				EXPECT_EQ(&Pending->GetMaterialWithFallback(), Ready);
+			}
 		});
 	WaitForRenderingThread();
 	const auto Binding = GetMaterialBinding(Resolved);
@@ -257,31 +278,30 @@ TEST(FDefaultMaterialServiceTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	EXPECT_EQ(Binding.Emissive, Durin::FVector3f(0.0f));
 	EXPECT_FALSE(Resolved.IsError());
 	EXPECT_EQ(
-		Resolved.PlanningPassIdentity.ShaderMap.ShadingModel,
+		Resolved.StaticProperties.ShadingModel,
 		Durin::EMaterialShadingModel::DefaultLit);
-	EXPECT_FALSE(Resolved.PlanningPassIdentity.bTwoSided);
+	EXPECT_FALSE(Resolved.StaticProperties.bTwoSided);
 
-	Durin::ShutdownDefaultMaterialService();
-	EXPECT_FALSE(Durin::IsDefaultMaterialServiceAvailable());
-	EXPECT_FALSE(Durin::GetDefaultMaterialRenderProxy());
+	Durin::DMaterial::ShutdownDefaultMaterials();
+	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
 	First = {};
 	Second = {};
 	Durin::FPackagePath DefaultPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-		Durin::DefaultMaterialPackagePath, DefaultPath));
+		Durin::DMaterial::DefaultMaterialPackagePath, DefaultPath));
 	ASSERT_TRUE(Durin::UnloadPackage(DefaultPath));
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	WaitForRenderingThread();
 	if (bOwnsRenderingThread) Durin::ShutdownRenderingThread();
 }
 
-TEST(FDefaultMaterialServiceTests, MissingEngineContentSelectsErrorTerminal)
+TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 {
 	InitializeDObjectSystem();
-	Durin::ShutdownDefaultMaterialService();
+	Durin::DMaterial::ShutdownDefaultMaterials();
 	Durin::FPackagePath DefaultPath;
 	if (Durin::FPackagePath::TryCreate(
-			Durin::DefaultMaterialPackagePath, DefaultPath))
+			Durin::DMaterial::DefaultMaterialPackagePath, DefaultPath))
 	{
 		Durin::UnloadPackage(DefaultPath);
 	}
@@ -300,8 +320,8 @@ TEST(FDefaultMaterialServiceTests, MissingEngineContentSelectsErrorTerminal)
 	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
-	EXPECT_FALSE(Durin::InitializeDefaultMaterialService());
-	EXPECT_FALSE(Durin::GetDefaultMaterialRenderProxy());
+	EXPECT_FALSE(Durin::DMaterial::InitDefaultMaterials());
+	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
 	EXPECT_EQ(
 		Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(
 			Durin::EMaterialFallbackReason::DefaultAssetUnavailable),
@@ -311,7 +331,7 @@ TEST(FDefaultMaterialServiceTests, MissingEngineContentSelectsErrorTerminal)
 	EXPECT_TRUE(Error.IsError());
 	const auto Binding = GetMaterialBinding(Error);
 	EXPECT_EQ(Binding.BaseColor, Durin::FVector4f(1.0f, 0.0f, 1.0f, 1.0f));
-	Durin::ShutdownDefaultMaterialService();
+	Durin::DMaterial::ShutdownDefaultMaterials();
 }
 
 TEST(FErrorMaterialTests, MissingStructuralProxyUsesErrorWithoutAssetLookup)
@@ -324,7 +344,7 @@ TEST(FErrorMaterialTests, MissingStructuralProxyUsesErrorWithoutAssetLookup)
 	Durin::FMaterialRenderData Resolved;
 	Durin::EnqueueRenderCommand("CaptureMissingProxyError",
 		[&Resolved](Durin::FRHICommandListImmediate&) {
-			Resolved = Durin::QueryMeshMaterial_RenderThread({});
+			Resolved = Durin::FMaterialRenderProxy::ResolveMaterial({});
 		});
 	WaitForRenderingThread();
 	EXPECT_TRUE(Resolved.IsError());
@@ -610,7 +630,7 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWi
 	EXPECT_EQ(Durin::Testing::CaptureMaterialRenderData(*Child).ShaderMap, ChildAccepted);
 	ASSERT_TRUE(Root->SetParameterValueByInfo(Definition.GetParameterInfo(), Value));
 	EXPECT_EQ(Root->GetGameThreadShaderMap(), Accepted);
-	EXPECT_EQ(Durin::Testing::CaptureMaterialRenderData(*Root).PlanningPassIdentity.ShaderMap.ProgramIdentity, Accepted->ShaderMapId);
+	EXPECT_EQ(Durin::Testing::CaptureMaterialRenderData(*Root).ShaderMap->ShaderMapId, Accepted->ShaderMapId);
 	ASSERT_TRUE(Child->ClearParameterValueByInfo(Definition.GetParameterInfo()));
 	Binding = GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Child));
 	EXPECT_EQ(Binding.Representation.GetSamplers()[0], Value.GetTexture().SamplerState);

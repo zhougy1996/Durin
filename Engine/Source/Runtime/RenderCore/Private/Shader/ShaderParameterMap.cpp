@@ -1,7 +1,5 @@
 #include "Shader/ShaderParameterMap.h"
 #include "RDG/RDGParameters.h"
-#include "Shader/Shader.h"
-#include "ShaderParameterSchemaInternal.h"
 
 namespace Durin
 {
@@ -108,25 +106,16 @@ namespace Durin
 		return Map;
 	}
 
-	auto FShaderParameterBindings::Bind(const FShaderType& Type, const FShaderReflectionData& Reflection)
-		-> FShaderOperationResult
+	auto FShaderParameterBindings::BindRegistered(std::span<const FShaderParameterBinding> Fields,
+		const FShaderParameterMap& Map) -> void
 	{
-		Reset();
-		if (!Type.ParameterSchemaError.empty()) return std::unexpected(Type.ParameterSchemaError);
-		auto Map = Type.ParameterSchema
-			? Private::BuildShaderParameterMapFromCanonicalSchema(*Type.ParameterSchema, Type.GetFrequency(), Reflection)
-			: FShaderParameterMap::FromReflection(Reflection);
-		if (!Map) return std::unexpected(Map.error());
-		// Schema admission already checked names, types and extents. Only compiler
-		// locations vary between instances; host offsets belong to registration.
-		for (auto Binding : Type.ParameterHostBindings)
-			if (const auto* Allocation = Map->FindParameterAllocation(Binding.Name))
+		for (auto Binding : Fields)
+			if (const auto* Allocation = Map.FindParameterAllocation(Binding.Name))
 			{
 				Binding.SetIndex = Allocation->SetIndex;
 				Binding.BindingIndex = Allocation->BaseIndex;
 				Resources.push_back(std::move(Binding));
 			}
-		return {};
 	}
 
 	auto FShaderParameterBindings::Bind(const FShaderParametersMetadata* Metadata, const FShaderParameterMap& ParameterMap)

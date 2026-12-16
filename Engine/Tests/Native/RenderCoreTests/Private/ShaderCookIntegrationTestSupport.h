@@ -1,6 +1,3 @@
-#include "Materials/MaterialShaderMap.h"
-#include "ShaderCore.h"
-#include "Shader/ShaderMapPreparation.h"
 #pragma once
 
 #include "HAL/PlatformLibrary.h"
@@ -20,8 +17,8 @@
 #include "Shader/GlobalShader.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
-#include "Shader/MaterialShader.h"
-#include "VertexFactory.h"
+#include "Shader/Shader.h"
+#include "ShaderCore.h"
 #include "gtest/gtest.h"
 
 namespace Durin
@@ -32,7 +29,6 @@ namespace Durin
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 		FShaderOperationResult Error;
-		FShaderCompletion ShaderResult;
 		std::string MountError;
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints(&MountError)) << MountError;
 		ASSERT_TRUE(FModuleManager::Get().LoadModule("RenderCore"));
@@ -49,27 +45,6 @@ namespace Durin
 		EXPECT_EQ(CancelledCapture.Status, EShaderBuildStatus::Canceled);
 		EXPECT_TRUE(CancelledIdentity.empty());
 
-
-		const std::array<std::string_view, 4> FragmentNames{
-			"FSurfaceFragmentShader", "FGBufferFragmentShader", "FSurfaceMaskedShadowFragmentShader", "FSurfaceOpaqueShadowFragmentShader"};
-		std::array<const FShaderType*, 4> FragmentTypes{};
-		std::array<std::vector<FShaderCode>, 3> MaterialStages;
-		for (size_t Pass = 0; Pass < FragmentNames.size(); ++Pass)
-		{
-			const auto& Types = FShaderType::GetTypeList();
-			const auto Found = std::ranges::find_if(Types, [&](const auto* Type) { return Type->GetName() == FragmentNames[Pass]; });
-			ASSERT_NE(Found, Types.end());
-			FragmentTypes[Pass] = *Found;
-			if (Pass == 3) continue;
-			FShaderMapBase Compiled;
-			FShaderCompileOptions Options(Metal ? MetalLibraryShaderTarget : VulkanShaderTarget);
-			Options.bForceRecompile = true;
-			Options.Macros.emplace_back("DURIN_MATERIAL_BLEND_MODE", Pass == 2 ? "1" : "0");
-			Options.Macros.emplace_back("DURIN_MATERIAL_OPACITY_MASK_THRESHOLD_BITS", std::to_string(std::bit_cast<uint32>(0.4f)));
-			ASSERT_TRUE((ShaderResult = InitializeShaderMapFromTypesSync(Compiled, std::span(&FragmentTypes[Pass], 1), Options))) << ShaderResult.Error;
-			MaterialStages[Pass].push_back(Compiled.GetCode()->GetCompiledShader(0));
-		}
-
 		FShaderCompletion CookCompletion;
 		Durin::FByteBuffer First;
 		Durin::FByteBuffer Second;
@@ -81,10 +56,7 @@ namespace Durin
 
 		std::vector<FShaderRuntimeRequest> Requests;
 		ASSERT_TRUE((Error = FreezeShaderRuntimeInventory((Metal ? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64), EShaderTargetProfile::Game, Requests))) << std::string(Error.error());
-		const size_t FactoryRequests = std::ranges::count_if(Requests,
-			[](const auto& Request) { return Request.Owner == "MeshVertexFactory"; });
-		EXPECT_EQ(FactoryRequests, 6u);
-		EXPECT_GT(Requests.size(), FactoryRequests);
+		ASSERT_FALSE(Requests.empty());
 		FShaderCookedLibrary Library;
 		ASSERT_TRUE((Error = FShaderCookedLibrary::OpenBytes(std::make_shared<const Durin::FByteBuffer>(First), (Metal ? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64), EShaderTargetProfile::Game, Requests, Library))) << std::string(Error.error());
 		EXPECT_EQ(Library.GetRecordCount(), Requests.size());
@@ -110,80 +82,14 @@ namespace Durin
 			FShaderCompilerOutput RuntimeOutput;
 			ASSERT_TRUE((Error = LoadCookedShaderRuntimeRequest(Request.Name, RuntimeTypes, RuntimeOutput))) << Request.Name << ": " << std::string(Error.error());
 			EXPECT_TRUE(RuntimeOutput);
+			for (const auto* Type : RuntimeTypes)
+			{
+				EXPECT_NE(Type->GetCategory(), EShaderTypeCategory::Material);
+				EXPECT_NE(Type->GetCategory(), EShaderTypeCategory::MeshMaterial);
+			}
 			FShaderMapBase RuntimeMap;
 			ASSERT_TRUE((Error = RuntimeMap.Initialize(RuntimeTypes, RuntimeOutput)))
-				<< Request.Name << ": " << std::string(Error.error());
-			if (Request.Owner == "MeshVertexFactory")
-			{
-				const auto& Factories = FVertexFactoryType::GetTypeList();
-				const auto Factory = std::ranges::find_if(Factories, [&](const auto* Type) {
-					return Request.Name.starts_with(std::format("MeshVertex.{}.", Type->GetName()));
-				});
-				ASSERT_NE(Factory, Factories.end());
-				FMaterialShaders Map;
-				FShaderMapQueryResult Selection;
-				FMaterialShaderTypes VertexStages;
-				for (const auto* Type : RuntimeTypes) VertexStages.AddShaderType(Type);
-				ASSERT_TRUE((Selection = FMaterialShaderMap::TryGetShaders({}, {
-					.Types = VertexStages, .Identity = {.ProgramIdentity = {.Digest = {.HashLow = 17, .HashHigh = 23}}},
-					.VertexFactoryType = *Factory, .FixedVertexRuntimeRequest = Request.Name}, Map))) << Request.Name << ": " << Selection.Error;
-				EXPECT_TRUE(Map);
-				const size_t Pass = static_cast<size_t>(Request.Name.back() - '0');
-				ASSERT_LT(Pass, 4u);
-				const FMaterialShaderMapId Program{.Digest = {.HashLow = 17, .HashHigh = 23}};
-				const size_t FragmentPass = Pass == 3 ? 1 : Pass;
-				const std::array<const FShaderType*, 2> ComposedTypes{
-					RuntimeTypes.front(), FragmentTypes[FragmentPass]};
-				std::vector<FMaterialShaderEntryRequest> Entries;
-				std::vector<FShaderCode> ComposedStages;
-				for (const auto* Type : ComposedTypes)
-				{
-					const auto* Description = FindMaterialShaderEntry(Type->GetName());
-					ASSERT_NE(Description, nullptr);
-					FMaterialShaderEntryRequest Entry{.Shader = {
-						.Material = {.ProgramIdentity = Program}, .ShaderType = std::string(Type->GetName()),
-						.EntryPoint = std::string(Type->GetEntryPoint()), .Target = (Metal ? MetalLibraryShaderTarget : VulkanShaderTarget),
-						.Frequency = Type->GetFrequency(), .PassContractVersion = MaterialProgramFormatVersion,
-						.OutputLayout = GetMaterialShaderOutputLayout(*Description, {})}};
-					if (Description->VertexFactory) Entry.Mesh = FMaterialMeshPermutation{.VertexFactoryType = std::string((*Factory)->GetName())};
-					Entries.push_back(std::move(Entry));
-				}
-				ComposedStages = {RuntimeOutput.CompiledShaders.front(), MaterialStages[FragmentPass].front()};
-                for (size_t I = 0; I < Entries.size(); ++I) {
-                    const auto Schema = BuildMaterialParameterSchema(Entries[I].Shader.ShaderType, {}, {});
-                    ASSERT_TRUE(Schema); Entries[I].ParameterSchemaIdentity = Schema->Identity;
-                    const auto Logical = ValidateMaterialShaderBindings(ComposedStages[I].Reflection, Entries[I].Shader.ShaderType,
-                        Entries[I].Shader.Frequency, {}, {});
-                    ASSERT_TRUE(Logical); Entries[I].Bindings = *Logical;
-                    Entries[I].ParameterMapIdentity = GetMaterialParameterMapIdentity(Entries[I], ComposedStages[I]);
-                }
-				if (MaterialShaderIdentityLess(Entries[1].Shader, Entries[0].Shader))
-				{
-					std::swap(Entries[0], Entries[1]); std::swap(ComposedStages[0], ComposedStages[1]);
-				}
-				auto Accepted = std::make_shared<FMaterialShaderMap>();
-				Accepted->ShaderMapId = Program;
-				Accepted->Target = Entries.front().Shader.Target;
-				Accepted->CompilationOutput.Entries = std::move(Entries);
-				for (size_t Index = 0; Index < ComposedStages.size(); ++Index)
-					Accepted->CompiledShaders.push_back({std::move(ComposedStages[Index]), Accepted->CompilationOutput.Entries[Index].GetVariant()});
-				const auto Finalized = Accepted->FinalizeContent();
-				ASSERT_TRUE(Finalized) << Finalized.error();
-				auto ComposedShaderTypes = VertexStages;
-				ComposedShaderTypes.AddShaderType(ComposedTypes[1]);
-				ASSERT_TRUE((Selection = FMaterialShaderMap::TryGetShaders(Accepted, {
-					.Types = ComposedShaderTypes, .Identity = {.ProgramIdentity = Program}, .VertexFactoryType = *Factory,
-					.FixedVertexRuntimeRequest = Pass == 2 ? Request.Name : ""}, Map))) << Request.Name << ": " << Selection.Error;
-				if (Pass <= 2)
-				{
-					constexpr std::array Names{"Surface.Forward", "Surface.GBuffer", "Surface.OpaqueShadow"};
-					auto Builtin = VertexStages;
-					Builtin.AddShaderType(FragmentTypes[Pass == 2 ? 3 : Pass]);
-					ASSERT_TRUE((Selection = FMaterialShaderMap::TryGetShaders({}, {
-						.Types = Builtin, .Identity = {.ProgramIdentity = Program}, .VertexFactoryType = *Factory,
-						.FixedVertexRuntimeRequest = Request.Name, .FixedFragmentRuntimeRequest = Names[Pass]}, Map))) << Selection.Error;
-				}
-			}
+				<< Request.Name << ": " << Error.error();
 		}
 		class FVerifyCookedGlobals final : public FRunnable
 		{

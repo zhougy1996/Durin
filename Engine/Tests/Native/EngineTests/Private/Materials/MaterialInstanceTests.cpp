@@ -395,7 +395,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndPr
 	EXPECT_EQ(Accepted.Proxy, Initial.Proxy);
 	EXPECT_EQ(Accepted.Material.ShaderMap, Asset->GetGameThreadShaderMap());
 	EXPECT_NE(Accepted.Material.ShaderMap, Initial.Material.ShaderMap);
-	EXPECT_EQ(Accepted.Material.PlanningPassIdentity.ShaderMap.BlendMode, EMaterialBlendMode::Masked);
+	EXPECT_EQ(Accepted.Material.StaticProperties.BlendMode, EMaterialBlendMode::Masked);
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Accepted.Material).Roughness, 0.37f);
 	EXPECT_EQ(Dynamic->GetMaterialCompileDebugInfo().RequestId, 0u);
 	EXPECT_EQ(Dynamic->GetMaterialResource(), Asset->GetMaterialResource());
@@ -600,7 +600,7 @@ TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParent
 	EXPECT_FALSE(Durin::Testing::CaptureMaterialRenderData(*Instance).IsError());
 	const auto Scene = CaptureScene(Harness.Scene);
 	EXPECT_FALSE(Scene.Material.IsError());
-	EXPECT_EQ(Scene.Material.PlanningPassIdentity.ShaderMap.BlendMode, Durin::EMaterialBlendMode::Masked);
+	EXPECT_EQ(Scene.Material.StaticProperties.BlendMode, Durin::EMaterialBlendMode::Masked);
 
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);

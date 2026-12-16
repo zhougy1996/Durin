@@ -45,9 +45,25 @@ namespace
     {
     public:
         using Durin::RendererPrivate::FStaticMeshVertexShader::FStaticMeshVertexShader;
-        // Capability-only PSO fixtures use their own fixed transport contract.
-        // Generated VF extensibility is covered by MaterialCompilerTests.
-        static auto GetMaterialCompilationDescription() -> std::optional<Durin::FMaterialShaderEntryDescriptor> { return {}; }
+        static auto GetFactory() -> const Durin::FVertexFactoryType*
+        {
+            using namespace Durin; using namespace RendererPrivate;
+            static const auto Base = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+            static const FVertexFactoryType Type(
+                Missing == MaterialMeshPassShadow ? "PrecacheWithoutShadow" :
+                Missing == MaterialMeshPassForward ? "PrecacheWithoutForward" : "PrecacheWithoutGBuffer",
+                Base->GetType().GetFlags(), &FLocalVertexFactory::GetPSOPrecacheVertexFetchElements,
+                Base->GetType().GetShaderDescription());
+            return &Type;
+        }
+        static auto GetMaterialCompilationDescription() -> Durin::FMaterialShaderEntryDescriptor
+        {
+            using namespace Durin::RendererPrivate;
+            auto D = FStaticMeshVertexShader::GetMaterialCompilationDescription();
+            D.VertexFactory = GetFactory;
+            D.PassUsage = Missing == MaterialMeshPassForward ? 2 | 4 : 15 & ~(1u << Missing);
+            return D;
+        }
         static auto StaticType() -> Durin::FMeshMaterialShaderType&
         {
             using namespace Durin; using namespace RendererPrivate;
@@ -59,48 +75,15 @@ namespace
         }
     };
     template<uint32 Missing>
-    class TLimitedVertexBinding final : public Durin::RendererPrivate::FMeshVertexShaderBinding
+    class TLimitedPrecacheFactory final : public Durin::RendererPrivate::FMeshVertexFactoryImplementation
     {
-        Durin::TMaterialShaderRef<TLimitedVertexShader<Missing>> Shader;
     public:
-        explicit TLimitedVertexBinding(const Durin::FMaterialShaders& Map) { Map.TryGetShader(Durin::EShaderFrequency::Vertex, Shader); }
-
-        auto GetReflection() const -> const Durin::FShaderReflectionData* override { return Shader ? &Shader.GetReflection() : nullptr; }
-        auto GetSurfaceLayout() const -> const Durin::RendererPrivate::FCompiledSurfaceBindingLayout& override
-        { return Shader.GetShader()->GetVertexLayout().Surface; }
-        // This fixture collects real PSO initializers but never records geometry draws.
-        auto Prepare(const Durin::FRHIUniformBufferRange&,
-            const Durin::FVertexFactoryBinding&) const -> Durin::RendererPrivate::FMeshDrawShaderBindings override { return {}; }
-    };
-    // Real registry contributions must precede shader-inventory freeze. These
-    // reuse Local fixed geometry source and remove one capability each.
-    class FLimitedPrecacheFactory final : public Durin::RendererPrivate::FMeshVertexFactoryImplementation
-    {
-        std::shared_ptr<const Durin::RendererPrivate::FMeshVertexFactoryImplementation> Base;
-        Durin::FVertexFactoryType Type;
-        uint32 Missing;
-    public:
-        FLimitedPrecacheFactory(std::string_view Name, uint32 InMissing)
-            : Base(Durin::RendererPrivate::FindMeshVertexFactory(Durin::FStaticMeshBatchBinding{}.GetFactoryKey())),
-              Type(Name, Base->GetType().GetFlags(), &Durin::FLocalVertexFactory::GetPSOPrecacheVertexFetchElements), Missing(InMissing) {}
-        auto GetType() const -> const Durin::FVertexFactoryType& override { return Type; }
-        auto GetLayoutKey() const -> Durin::FXxHash64 override { return Base->GetLayoutKey(); }
+        auto GetType() const -> const Durin::FVertexFactoryType& override { return *TLimitedVertexShader<Missing>::GetFactory(); }
+        auto GetLayoutKey() const -> Durin::FXxHash64 override { return Durin::FStaticMeshBatchBinding{}.GetLayoutKey(); }
         auto GetShaderType(uint32 Pass) const -> Durin::FShaderType* override
         {
-            using namespace Durin::RendererPrivate;
-            if (Pass == Missing || !Base->GetShaderType(Pass)) return nullptr;
-            if (Missing == MaterialMeshPassShadow) return &TLimitedVertexShader<MaterialMeshPassShadow>::StaticType();
-            if (Missing == MaterialMeshPassForward) return &TLimitedVertexShader<MaterialMeshPassForward>::StaticType();
-            return &TLimitedVertexShader<MaterialMeshPassGBuffer>::StaticType();
-        }
-        auto Resolve(const Durin::FMaterialShaders& Map, uint32 Pass) const
-            -> std::shared_ptr<const Durin::RendererPrivate::FMeshVertexShaderBinding> override
-        {
-            using namespace Durin::RendererPrivate;
-            if (!GetShaderType(Pass)) return {};
-            if (Missing == MaterialMeshPassShadow) return std::make_shared<TLimitedVertexBinding<MaterialMeshPassShadow>>(Map);
-            if (Missing == MaterialMeshPassForward) return std::make_shared<TLimitedVertexBinding<MaterialMeshPassForward>>(Map);
-            return std::make_shared<TLimitedVertexBinding<MaterialMeshPassGBuffer>>(Map);
+            if (Pass == Missing || Pass > Durin::RendererPrivate::MaterialMeshPassShadow) return nullptr;
+            return &TLimitedVertexShader<Missing>::StaticType();
         }
     };
     std::atomic<int32> DeferredProbeCalls = 0, MobileProbeCalls = 0;
@@ -131,10 +114,14 @@ namespace
         Durin::EVertexFactoryFlags::SupportsPSOPrecaching, &Durin::FLocalVertexFactory::GetPSOPrecacheVertexFetchElements);
     const auto LimitedFactories = [] {
         using namespace Durin; using namespace RendererPrivate;
+        // Register each shader type before the material compiler enumerates its partitions.
+        TLimitedVertexShader<MaterialMeshPassShadow>::StaticType();
+        TLimitedVertexShader<MaterialMeshPassForward>::StaticType();
+        TLimitedVertexShader<MaterialMeshPassGBuffer>::StaticType();
         std::array<std::shared_ptr<const FMeshVertexFactoryImplementation>, 3> Factories{
-            std::make_shared<FLimitedPrecacheFactory>("PrecacheWithoutShadow", MaterialMeshPassShadow),
-            std::make_shared<FLimitedPrecacheFactory>("PrecacheWithoutForward", MaterialMeshPassForward),
-            std::make_shared<FLimitedPrecacheFactory>("PrecacheWithoutGBuffer", MaterialMeshPassGBuffer)};
+            std::make_shared<TLimitedPrecacheFactory<MaterialMeshPassShadow>>(),
+            std::make_shared<TLimitedPrecacheFactory<MaterialMeshPassForward>>(),
+            std::make_shared<TLimitedPrecacheFactory<MaterialMeshPassGBuffer>>()};
         for (const auto& Factory : Factories) require(RegisterMeshVertexFactory(Factory));
         return Factories;
     }();
@@ -410,7 +397,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             SCOPED_TRACE(std::format("pass={} topology={} main={} shadow={}", uint8(Case.Pass), uint8(Case.Params.Topology),
                 Case.Params.Participation.bRenderInMainPass, Case.Params.Participation.bCastShadow));
             SCOPED_TRACE(Case.Factory->GetType().GetName());
-            FMaterialPlanningPassIdentity Identity; Identity.ShaderMap.BlendMode = Blend; Identity.ShaderMap.ShadingModel = Shading;
+            FMaterialStaticProperties Identity; Identity.BlendMode = Blend; Identity.ShadingModel = Shading;
             Identity.bTwoSided = Case.Material.GetStaticProperties().bTwoSided;
             const bool Main = Case.Params.Participation.bRenderInMainPass && Case.Factory->GetShaderType(MaterialMeshPassForward);
             const bool HasGBuffer = Case.Factory->GetShaderType(MaterialMeshPassGBuffer) != nullptr;

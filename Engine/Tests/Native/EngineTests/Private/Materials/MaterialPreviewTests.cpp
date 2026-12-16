@@ -1,4 +1,5 @@
 #include "NativeAssetBuildTestSupport.h"
+#include "Materials/Material.h"
 #include "MaterialRenderingTestFixture.h"
 #include "FMaterialEditor.h"
 #include "Widgets/MaterialEditingSession.h"
@@ -154,7 +155,7 @@ TEST(FMaterialPreviewTests, PostProcessUsesStudioInputAndDomainSwitchRebindsTheS
 		const auto Frame=[&] { Preview.SetMaterial(Material); FlushRenderingCommands(); };
 		Frame(); Frame(); ASSERT_GT(Mesh->GetNumMaterials(),0u); EXPECT_EQ(Mesh->GetMaterial(0),Material.Get());
 		Configuration.Domain=EMaterialDomain::PostProcess; ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
-		Frame(); EXPECT_EQ(Mesh->GetMaterial(0),GetDefaultMaterial());
+		Frame(); EXPECT_EQ(Mesh->GetMaterial(0),DMaterial::GetDefaultMaterial());
 		Configuration.Domain=EMaterialDomain::Surface; ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
 		Frame(); EXPECT_EQ(Mesh->GetMaterial(0),Material.Get());
 		Configuration.Properties.ShadingModel=EMaterialShadingModel::SingleLayerWater;
@@ -162,7 +163,7 @@ TEST(FMaterialPreviewTests, PostProcessUsesStudioInputAndDomainSwitchRebindsTheS
 		Frame();
 		auto* Bed=Cast<DStaticMeshComponent>(FindObjectByName("WaterPreviewBed")); ASSERT_TRUE(Bed);
 		ASSERT_TRUE(Bed->GetStaticMesh());
-		EXPECT_EQ(Bed->GetMaterial(0),GetDefaultMaterial());
+		EXPECT_EQ(Bed->GetMaterial(0),DMaterial::GetDefaultMaterial());
 		EXPECT_EQ(Mesh->GetMaterial(0),Material.Get());
 		Configuration.Properties.ShadingModel=EMaterialShadingModel::Unlit;
 		ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));

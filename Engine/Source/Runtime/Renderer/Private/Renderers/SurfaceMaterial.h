@@ -37,42 +37,9 @@ namespace Durin
             { return GetShaderParametersMetadataOrNull<FSurfaceParameterProviders>(); }
 		};
 
-        // Storage dispatch is local to this adapter; field identity comes from owner metadata.
-        class FCompiledSurfaceBindingLayout
-        {
-        public:
-            enum class EStorage : uint8 { Structure, Texture, Sampler, Collection, StaticStorage, StaticOffset };
-            struct FEntry : FMaterialShaderBinding
-            {
-                EStorage Storage = EStorage::Structure;
-                std::optional<FShaderParameterBinding> StructureBinding;
-                ERHIUniformBufferStaticSlot StaticSlot = ERHIUniformBufferStaticSlot::Count;
-                uint32 StaticResourceIndex = INDEX_NONE_U32;
-            };
-            FCompiledSurfaceBindingLayout() = default;
-            RENDERER_API explicit FCompiledSurfaceBindingLayout(std::span<const FMaterialShaderBinding> Bindings);
-            auto WithoutSceneInputs() const -> FCompiledSurfaceBindingLayout
-            { auto R = *this; std::erase_if(R.Entries, [](const auto& E) { return E.OwnerName == "SceneTextures"; }); return R; }
-            auto IsValid() const -> bool { return bValid; }
-            auto GetEntries() const -> std::span<const FEntry> { return Entries; }
-        private:
-            bool bValid = false;
-            std::vector<FEntry> Entries;
-        };
+		RENDERER_API auto ResolveSurfaceBinding(FMaterialShaderBindingLayout::FEntry& Entry) -> bool;
 
-        class FCompiledSurfaceMaterialShader : public FMaterialShader
-        {
-        public:
-            using FMaterialShader::FMaterialShader;
-            auto GetSurfaceLayout() const -> const FCompiledSurfaceBindingLayout& { return SurfaceLayout; }
-        protected:
-            auto OnAcceptedParameterBindings() -> void override
-            { SurfaceLayout = FCompiledSurfaceBindingLayout(GetAcceptedParameterBindings()); }
-        private:
-            FCompiledSurfaceBindingLayout SurfaceLayout;
-        };
-
-		class FSurfaceFragmentShader final : public FCompiledSurfaceMaterialShader
+		class FSurfaceFragmentShader final : public FMeshMaterialShader
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -87,12 +54,12 @@ namespace Durin
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MATERIAL_SHADER(FSurfaceFragmentShader, FCompiledSurfaceMaterialShader,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceFragmentShader, ResolveSurfaceBinding,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"FragmentMain");
 		};
 
-		class FSingleLayerWaterFragmentShader final : public FCompiledSurfaceMaterialShader
+		class FSingleLayerWaterFragmentShader final : public FMeshMaterialShader
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -109,11 +76,11 @@ namespace Durin
 #include "Material/SingleLayerWaterParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MATERIAL_SHADER(FSingleLayerWaterFragmentShader, FCompiledSurfaceMaterialShader,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterFragmentShader, ResolveSurfaceBinding,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "SingleLayerWaterFragmentMain");
 		};
 
-		class FSingleLayerWaterDepthFragmentShader final : public FCompiledSurfaceMaterialShader
+		class FSingleLayerWaterDepthFragmentShader final : public FMeshMaterialShader
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -128,23 +95,23 @@ namespace Durin
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MATERIAL_SHADER(FSingleLayerWaterDepthFragmentShader, FCompiledSurfaceMaterialShader,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterDepthFragmentShader, ResolveSurfaceBinding,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "SingleLayerWaterDepthFragmentMain");
 		};
 
-		class FSurfaceOpaqueShadowFragmentShader final : public FMaterialShader
+		class FSurfaceOpaqueShadowFragmentShader final : public FMeshMaterialShader
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 			{ return {.Entry = EMaterialShaderEntry::Shadow,
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 4, .BlendModes = 5}; }
 
-			DURIN_DECLARE_MATERIAL_SHADER(FSurfaceOpaqueShadowFragmentShader, FMaterialShader,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceOpaqueShadowFragmentShader, ResolveSurfaceBinding,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"ShadowFragmentMain");
 		};
 
-		class FSurfaceMaskedShadowFragmentShader final : public FCompiledSurfaceMaterialShader
+		class FSurfaceMaskedShadowFragmentShader final : public FMeshMaterialShader
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -158,7 +125,7 @@ namespace Durin
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader, FCompiledSurfaceMaterialShader,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader, ResolveSurfaceBinding,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"ShadowFragmentMain");
 		};
@@ -188,7 +155,7 @@ namespace Durin
 		};
 
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
-			FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
+			FRHIShader* Shader, const FMaterialShaderBindingLayout& Layout,
 			const FRHIUniformBufferRange& MaterialBuffer,
 			const FRHIUniformBufferRange& Lighting,
 			const FRHIUniformBufferRange& HitProxy,
@@ -197,7 +164,7 @@ namespace Durin
 			std::span<const FRHIUniformBufferRange> Collections,
 			FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode = ESurfaceBindingMode::Direct) -> bool;
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
-			FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
+			FRHIShader* Shader, const FMaterialShaderBindingLayout& Layout,
 			const FRHIUniformBufferRange& MaterialBuffer,
 			const FRHIUniformBufferRange& Lighting,
 			const FRHIUniformBufferRange& HitProxy,

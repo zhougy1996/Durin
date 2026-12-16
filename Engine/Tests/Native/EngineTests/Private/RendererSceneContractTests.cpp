@@ -116,8 +116,8 @@ TEST(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPass
 	for (const auto Blend : {EMaterialBlendMode::Opaque, EMaterialBlendMode::Masked, EMaterialBlendMode::Translucent})
 		for (const auto Policy : {EMaterialDepthWritePolicy::Automatic, EMaterialDepthWritePolicy::Enabled, EMaterialDepthWritePolicy::Disabled})
 		{
-			FMaterialPlanningPassIdentity Material;
-			Material.ShaderMap.BlendMode = Blend;
+			FMaterialStaticProperties Material;
+			Material.BlendMode = Blend;
 			Material.DepthWritePolicy = Policy;
 			const auto State = MakeMeshPipelineState(Material, {.bWireframe = true, .bReverseCulling = true, .bReversedZ = true});
 			EXPECT_EQ(State.Rasterizer.PolygonMode, ERHIPolygonMode::Line);
@@ -171,7 +171,7 @@ TEST(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdentit
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
-	FMaterialPlanningPassIdentity Material;
+	FMaterialStaticProperties Material;
 	Material.bTwoSided = true;
 	EXPECT_EQ(MakeMeshPipelineState(Material, {}).Rasterizer.CullMode, ERHICullMode::None);
 	Material.bTwoSided = false;
@@ -195,18 +195,12 @@ TEST(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdentit
 	EXPECT_EQ(HitProxy.Depth.CompareOp, ERHIDepthCompareOp::LessOrEqual);
 }
 
-TEST(FRendererSceneContractTests, MaterialProgramIdentityParticipatesInRendererKeys)
+TEST(FRendererSceneContractTests, MeshSortKeyGroupsByEffectiveRasterState)
 {
 	Durin::FEffectiveMeshPipelineKey FirstPipeline;
-	FirstPipeline.Material.ShaderMap.RenderLayout =
-		Durin::MakeErrorMaterialRenderLayout().Identity;
-	FirstPipeline.Material.ShaderMap.ProgramIdentity.Digest.HashLow =
-		0x0123456789abcdefull;
-	FirstPipeline.Material.ShaderMap.ProgramIdentity.Digest.HashHigh =
-		0xfedcba9876543210ull;
+	FirstPipeline.Rasterizer.CullMode = Durin::ERHICullMode::None;
 	auto SecondPipeline = FirstPipeline;
-	SecondPipeline.Material.ShaderMap.ProgramIdentity.Digest.HashLow =
-		0x1123456789abcdefull;
+	SecondPipeline.Rasterizer.CullMode = Durin::ERHICullMode::Back;
 	const Durin::FMaterialRenderRepresentation Representation =
 		Durin::FMaterialRenderRepresentation{};
 	const Durin::FVertexDeclarationElementList Elements{};
@@ -729,7 +723,7 @@ TEST(FRendererSceneContractTests, ErrorMaterialUsesCompiledBindingWithoutRoleRes
 	const auto& Error = Durin::GetErrorMaterialRenderData();
 	ASSERT_TRUE(Error.IsReadyForRendering());
 	EXPECT_TRUE(Error.IsError());
-	EXPECT_EQ(Error.Representation.GetLayout().Identity, Error.PlanningPassIdentity.ShaderMap.RenderLayout);
+	EXPECT_EQ(Error.Representation.GetLayout().Identity, Durin::MakeErrorMaterialRenderLayout().Identity);
 	EXPECT_EQ(Error.Representation.GetLayout().Identity.Version, Durin::CompiledMaterialRenderLayoutVersion);
 	EXPECT_TRUE(Error.Representation.GetResources().empty());
 	EXPECT_TRUE(Error.Representation.GetSamplers().empty());
@@ -3502,11 +3496,11 @@ TEST(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContrac
     ASSERT_TRUE(Schema);
     const auto Accepted = DescribeMaterialShaderBindings(Reflection, *Schema);
     ASSERT_TRUE(Accepted);
-    const FCompiledSurfaceBindingLayout Layout(*Accepted);
+    const FMaterialShaderBindingLayout Layout(*Accepted, ResolveSurfaceBinding);
 	ASSERT_TRUE(Layout.IsValid());
 	ASSERT_EQ(Layout.GetEntries().size(), 3u);
-    const auto View = std::ranges::find(Layout.GetEntries(), std::string("MaterialView"), &FCompiledSurfaceBindingLayout::FEntry::Name);
-    const auto Material = std::ranges::find(Layout.GetEntries(), std::string("Material"), &FCompiledSurfaceBindingLayout::FEntry::Name);
+    const auto View = std::ranges::find(Layout.GetEntries(), std::string("MaterialView"), &FMaterialShaderBindingLayout::FEntry::Name);
+    const auto Material = std::ranges::find(Layout.GetEntries(), std::string("Material"), &FMaterialShaderBindingLayout::FEntry::Name);
     ASSERT_NE(View, Layout.GetEntries().end()); ASSERT_NE(Material, Layout.GetEntries().end());
     EXPECT_EQ(View->SetIndex, 3u); EXPECT_EQ(Material->BindingIndex, 11u);
 	EXPECT_EQ(View->StaticSlot, ERHIUniformBufferStaticSlot::View);
@@ -3538,7 +3532,7 @@ TEST(FRendererSceneContractTests, CommandDescriptionsInvalidatePolicyAndRetainUn
 	Cache.BeginSubmission();
 	EXPECT_EQ(Cache.Find(Key, Command->Material), Command);
 	auto ChangedMaterial = Command->Material;
-	ChangedMaterial.PlanningPassIdentity.bTwoSided = !ChangedMaterial.PlanningPassIdentity.bTwoSided;
+	ChangedMaterial.StaticProperties.bTwoSided = !ChangedMaterial.StaticProperties.bTwoSided;
 	EXPECT_FALSE(Cache.Find(Key, ChangedMaterial));
 	for (uint32 Index = 0; Index < Key.size(); ++Index)
 	{

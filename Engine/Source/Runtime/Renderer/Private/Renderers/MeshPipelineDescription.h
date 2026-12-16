@@ -6,8 +6,6 @@
 #include "RHIResources.h"
 #include "Shader/MaterialShaderIdentity.h"
 
-namespace Durin { struct FMaterialPlanningPassIdentity; }
-
 namespace Durin::RendererPrivate
 {
 	struct FMeshPipelineDescription;
@@ -116,12 +114,12 @@ namespace Durin::RendererPrivate
 			-> FGraphicsPipelineStateInitializer;
 	};
 
-	RENDERER_API auto MakeMeshPipelineState(const FMaterialPlanningPassIdentity& Material,
+	RENDERER_API auto MakeMeshPipelineState(const FMaterialStaticProperties& Material,
 		const FMeshPipelineRasterOptions& Options) -> FMeshPipelineState;
 	// Normalizes dynamic shadow-bias magnitudes out of pipeline identity.
 	RENDERER_API auto MakeShadowMeshPipelineState(const FMeshPipelineState& Source) -> FMeshPipelineState;
 	RENDERER_API auto DescribeMeshPipeline(EMeshPipelinePass Pass, const FMeshPipelineState& State,
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-		FMaterialShaderBlendModeKey BlendMode = EMaterialBlendMode::Opaque, bool bReversedZ = false)
+		EMaterialBlendMode BlendMode = EMaterialBlendMode::Opaque, bool bReversedZ = false)
 		-> FMeshPipelineDescription;
 }

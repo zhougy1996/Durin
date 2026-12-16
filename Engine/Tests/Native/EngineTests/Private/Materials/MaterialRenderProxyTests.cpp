@@ -83,7 +83,7 @@ namespace
 		EXPECT_EQ(
 			ActualBinding.Textures[0],
 			ExpectedBinding.Textures[0]);
-		EXPECT_EQ(Actual.PlanningPassIdentity, Expected.PlanningPassIdentity);
+		EXPECT_EQ(Actual.StaticProperties, Expected.StaticProperties);
 		EXPECT_EQ(
 			Actual.Representation.GetLayout().Identity,
 			Expected.Representation.GetLayout().Identity);
@@ -161,8 +161,9 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 			}
 			Layer.Parameters[0].Value = 0.1f * Version;
 			Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
-			EXPECT_TRUE(Proxy->HasStableOpaqueDepth_RenderThread());
-			const auto& Published = Proxy->GetMaterialWithFallback();
+			EXPECT_FALSE(Proxy->HasStableOpaqueDepth_RenderThread());
+			EXPECT_EQ(Proxy->GetMaterialNoFallback(), nullptr);
+			const auto& Published = Proxy->QueryMaterial_RenderThread();
 			EXPECT_TRUE(Published.UniformExpressionCache);
 			if (Publisher) EXPECT_EQ(Published.UniformExpressionCache, Publisher);
 			Publisher = Published.UniformExpressionCache;
@@ -182,13 +183,12 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 		// Removing the first declaration shifts every later field's index.
 		auto Replacement = std::make_shared<FMaterialShaderMap>(*Program);
 
-		Replacement->CompilationOutput.Entries.emplace_back().Requirements.bUsesWPO = true;
 		Replacement->CompilationOutput.UniformExpressionSet.ActiveParameters.erase(Replacement->CompilationOutput.UniformExpressionSet.ActiveParameters.begin());
 		Replacement->CompilationOutput.UniformExpressionSet.Layout = CompileMaterialLayout(Replacement->CompilationOutput.UniformExpressionSet.ActiveParameters).Layout;
 		Layer.ShaderMap = Replacement;
 		Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
-		const auto& Changed = Proxy->GetMaterialWithFallback().Representation;
-		EXPECT_FALSE(Proxy->GetMaterialWithFallback().IsError());
+		const auto& Changed = Proxy->QueryMaterial_RenderThread().Representation;
+		EXPECT_FALSE(Proxy->QueryMaterial_RenderThread().IsError());
 		EXPECT_FALSE(Proxy->HasStableOpaqueDepth_RenderThread());
 		EXPECT_EQ(Changed.GetLayout().Fields.front().ParameterId, Layer.Parameters[1].Id);
 		FMaterialRenderRepresentationBuilder Rebound(Replacement->CompilationOutput.UniformExpressionSet.Layout);
@@ -200,22 +200,22 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 		EXPECT_TRUE(std::ranges::equal(Changed.GetUniformPayload(), ExpectedRebound.GetUniformPayload()));
 		Layer.Parameters.erase(Layer.Parameters.begin());
 		Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
-		EXPECT_FALSE(Proxy->GetMaterialWithFallback().IsError());
+		EXPECT_FALSE(Proxy->QueryMaterial_RenderThread().IsError());
 		Layer.Parameters[0].Value = 0.5f; // An orphan type must not reuse the old vector write.
 		Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
-		EXPECT_FALSE(Proxy->GetMaterialWithFallback().IsError());
+		EXPECT_FALSE(Proxy->QueryMaterial_RenderThread().IsError());
 		const auto Failures = GetMaterialRenderProxyCounters().RepresentationValidationFailureCount;
 		// Supply prebound records directly so neither invalid write is filtered by name lookup.
 		const uint32 PastEnd = static_cast<uint32>(Replacement->CompilationOutput.UniformExpressionSet.Layout.Fields.size());
 		FMaterialInstanceParameterSet Invalid;
 		Invalid.SetParameter(PastEnd, 0.5f);
 		Proxy->InitParameters_RenderThread(std::move(Invalid));
-		EXPECT_TRUE(Proxy->GetMaterialWithFallback().IsError());
+		EXPECT_TRUE(Proxy->QueryMaterial_RenderThread().IsError());
 		EXPECT_EQ(GetMaterialRenderProxyCounters().RepresentationValidationFailureCount, Failures + 1);
 
 		Proxy->InitParameters_RenderThread({});
 		Proxy->UpdateParameter_RenderThread(0, 0.5f); // Field zero now requires a Vector2.
-		EXPECT_TRUE(Proxy->GetMaterialWithFallback().IsError());
+		EXPECT_TRUE(Proxy->QueryMaterial_RenderThread().IsError());
 		EXPECT_EQ(GetMaterialRenderProxyCounters().RepresentationValidationFailureCount, Failures + 2);
 	});
 	FlushRenderingCommands();
@@ -286,8 +286,8 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
 	ASSERT_TRUE(Parent->SetStaticProperties(Properties));
 	EXPECT_EQ(Revision(), Before + 2);
-	EXPECT_EQ(CaptureMaterialProxy(A).RenderData.PlanningPassIdentity.DepthWritePolicy, Properties.DepthWritePolicy);
-	EXPECT_EQ(CaptureMaterialProxy(B).RenderData.PlanningPassIdentity.DepthWritePolicy, Properties.DepthWritePolicy);
+	EXPECT_EQ(CaptureMaterialProxy(A).RenderData.StaticProperties.DepthWritePolicy, Properties.DepthWritePolicy);
+	EXPECT_EQ(CaptureMaterialProxy(B).RenderData.StaticProperties.DepthWritePolicy, Properties.DepthWritePolicy);
 	{
 		FMaterialUpdateContext Updates;
 		EXPECT_FALSE(First->HasSceneProxy());

@@ -9,29 +9,13 @@ namespace Durin
 {
     struct FMaterialPSOCollectionResources
     {
-        struct FEntry
-        {
-            std::unique_ptr<IPSOCollector> Collector;
-            RendererPrivate::FMeshPassProcessor* PendingMesh;
-        };
-        std::vector<FEntry> Collectors;
+        std::vector<std::unique_ptr<IPSOCollector>> Collectors;
         FRenderResourceGeneration Generation;
     };
 }
 
 namespace Durin::RendererPrivate
 {
-    static auto MakePSOCollectionProperties(const FMaterialPSOPrecacheParams& Params) -> FMaterialStaticProperties
-    {
-        FMaterialStaticProperties Properties;
-        Properties.BlendMode = static_cast<EMaterialBlendMode>(Params.Material.ShaderMap.BlendMode.Value);
-        Properties.ShadingModel = static_cast<EMaterialShadingModel>(Params.Material.ShaderMap.ShadingModel.Value);
-        Properties.OpacityMaskThreshold = Params.Material.ShaderMap.OpacityMaskThreshold;
-        Properties.bTwoSided = Params.Material.bTwoSided;
-        Properties.bIsSky = Params.Material.bIsSky;
-        Properties.DepthWritePolicy = Params.Material.DepthWritePolicy;
-        return Properties;
-    }
     auto CollectPSOPrecacheData(const FMaterialPSOPrecacheParams& Params,
         std::shared_ptr<FMaterialPSOCollectionResources>& Resources, const FRenderResourceGeneration& Generation,
         FPSOPrecacheDataArray& Initializers) -> FPSOCollectorResult
@@ -50,30 +34,17 @@ namespace Durin::RendererPrivate
                 auto Collector = Create(Params.FeatureLevel);
                 if (!Collector || Collector->PSOCollectorIndex != Index)
                     return {EPSOCollectorPreparation::Failed, "Registered PSO factory returned an incompatible collector."};
-                auto* Mesh = dynamic_cast<FMeshPassProcessor*>(Collector.get());
-                Resources->Collectors.push_back({std::move(Collector), Mesh});
+                if (auto* Mesh = dynamic_cast<FMeshPassProcessor*>(Collector.get())) {
+                    const auto Result = Mesh->PreparePSOResources(Params, Generation);
+                    if (!Result) continue;
+                    if (Result->Status != EPSOCollectorPreparation::Ready) return *Result;
+                }
+                Resources->Collectors.push_back(std::move(Collector));
             }
         }
 
-        // Start every pass before waiting, and only revisit unfinished mesh preparations.
-        bool Pending = false;
-        for (auto& Entry : Resources->Collectors) {
-            if (!Entry.PendingMesh) continue;
-            const auto Result = Entry.PendingMesh->PreparePSOResources(Params, Generation);
-            if (Result && Result->Status == EPSOCollectorPreparation::Pending) {
-                Pending = true;
-                continue;
-            }
-            Entry.PendingMesh = nullptr;
-            if (!Result) Entry.Collector.reset();
-            else if (Result->Status != EPSOCollectorPreparation::Ready) return *Result;
-        }
-        if (Pending) return {EPSOCollectorPreparation::Pending};
-
-        const auto Properties = MakePSOCollectionProperties(Params);
-        for (const auto& Entry : Resources->Collectors) {
-            const auto& Collector = Entry.Collector;
-            if (!Collector) continue;
+        const auto& Properties = Params.Material;
+        for (const auto& Collector : Resources->Collectors) {
             const auto Start = Initializers.size();
             Collector->CollectPSOInitializers(Params.PreparationConfig, *Params.GetGameThreadShaderMap(), Properties,
                 Params.VertexFactoryData, Params.PrecachePSOParams, Initializers);

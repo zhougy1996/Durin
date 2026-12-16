@@ -105,6 +105,7 @@ namespace Durin
 		RENDERER_API explicit FScene(FRendererModule* InRenderer = nullptr,
 			ERHIFeatureLevel FeatureLevel = FSceneInterface::GetDefaultFeatureLevel());
 		FRendererModule* Renderer = nullptr;
+		TRefCountPtr<FMaterialRenderProxy> DefaultMaterial;
 		RENDERER_API auto GetRendererResources() const -> FRendererResources&;
 		uint64 HitProxyRevision = 1;
 		uint64 OcclusionRevision = 1;

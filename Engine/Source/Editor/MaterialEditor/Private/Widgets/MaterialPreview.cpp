@@ -17,7 +17,6 @@
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Material.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Math/Operations.h"
 #include "MonaImGui.h"
 #include "Preview/AssetPreviewHost.h"
@@ -494,13 +493,13 @@ namespace Durin::MaterialEditor
 						BedTransform.Translation = {0.0, 0.0, -0.65 - Top * BedScale};
 						WaterBed->SetWorldTransform(BedTransform);
 						for (uint32 Slot = 0; Slot < WaterBed->GetNumMaterials(); ++Slot)
-							WaterBed->SetMaterial(Slot, GetDefaultMaterial());
+							WaterBed->SetMaterial(Slot, DMaterial::GetDefaultMaterial());
 					}
 				}
 				ViewportClient->SetPostProcessMaterial(bPostProcess ? Material : nullptr,
 					bPostProcess ? Material->GetRenderProxy(PreviewFeatureLevel, PreviewQuality) : FMaterialRenderProxyRef{});
 				for (uint32 SlotIndex = 0; SlotIndex < PreviewMesh->GetNumMaterials(); ++SlotIndex)
-					PreviewMesh->SetMaterial(SlotIndex, bPostProcess ? GetDefaultMaterial() : Material);
+					PreviewMesh->SetMaterial(SlotIndex, bPostProcess ? DMaterial::GetDefaultMaterial() : Material);
 				PreviewMesh->SetWorldTransform(PreviewTransform);
 				CurrentMaterial = Material;
 				bPostProcessInput = bPostProcess;

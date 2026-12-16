@@ -304,6 +304,8 @@ namespace Durin
 			Request.Members.clear();
 			for (const FShaderType* Type : CanonicalBuildTypes)
 			{
+				if (Type->GetCategory() == EShaderTypeCategory::Material || Type->GetCategory() == EShaderTypeCategory::MeshMaterial)
+					return std::unexpected("Material shaders must be cooked through their material shader map.");
 				Request.Members.push_back({std::string(Type->GetName()),
 					std::string(Type->GetEntryPoint()), Type->GetFrequency()});
 				const auto Identity = Type->GetParameterSchemaIdentity();

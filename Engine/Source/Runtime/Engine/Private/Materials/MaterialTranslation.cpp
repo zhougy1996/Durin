@@ -63,7 +63,7 @@ namespace Durin::MaterialBuildPrivate
 				Product.SourceMap = std::make_shared<const FMaterialTranslationSourceMap>(IndexMaterialSources(NormalizedSources));
 			}
 			static_cast<FMaterialCompilationOutput&>(Product) = BuildMaterialCompilationOutput(Prepared.Layout,
-				Prepared.ActiveParameters, Prepared.ActiveCollections, Input.StaticProperties, Environment, Product.Identity,
+				Prepared.ActiveParameters, Prepared.ActiveCollections, Input.StaticProperties, Environment,
 				Product.TranslationData->Evaluation, *Product.Selection);
 			Product.Status = EMaterialProgramStatus::Ok;
 		}

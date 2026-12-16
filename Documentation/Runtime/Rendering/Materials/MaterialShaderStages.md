@@ -33,7 +33,10 @@ entry for diagnostics. Its GBuffer usage canonicalizes away. The water entry
 evaluates Opacity, masked coverage when present, and the dedicated water
 output roots. The ordinary Forward view does not demand those optical roots.
 
-Registered `FMaterialShaderType` / `FMeshMaterialShaderType` descriptions own
+`FGlobalShaderType`, `FMaterialShaderType` and `FMeshMaterialShaderType` derive
+directly from `FShaderType`. Material descriptors share a compilation policy.
+Post-process shaders use Material. Both frequencies of mesh passes use
+MeshMaterial, including opaque shadow fragments. Material descriptions own
 Shader type/source-entry pairs, frequency, domain, geometry/pass eligibility,
 blend applicability, permutation ID and editor selection. The type constructor
 supplies its actual registered name, source entry and frequency; no separate
@@ -52,20 +55,19 @@ these captured facts; workers do not query authored objects. Their environment
 callbacks contribute effective macros to both request identity and compilation.
 Callbacks preserve the registered target, entry and frequency.
 
-`FMaterialCompilationOutput::Entries` stores full RenderCore Shader keys sorted
-by full key. Compiled products occupy the corresponding canonical slots; typed
-runtime lookup resolves the exact contract before selecting its code slot.
-Different types/VFs may use the same entry spelling without substituting each
-other's product. Keys include material identity/layout, actual Shader type, entry,
-target, frequency, permutation, pass version and output layout. Vertex requests
-also carry the registered VF mesh key. Renderer composition adds its mesh-pass
-key without rewriting the compiled type or VF identity. Local and Spline use
+The material map owns its ID, canonical static properties and uniform layout.
+`FMaterialCompilationOutput::Entries` orders variants by shader type, entry
+point, target, permutation, frequency, pass version and output layout.
+Each compiled product occupies its corresponding slot. Vertex requests also
+identify the factory. The runtime lookup uses a registered type and permutation
+in the selected partition. Equal entry names cannot substitute for type or
+factory selection. Local and Spline use
 `FStaticMeshVertexShader` and `FSplineMeshVertexShader` across all passes; GBuffer
 has no duplicate vertex types. Opaque and masked shadow fragments use their
 respective registered types with the canonical `ShadowFragmentMain` entry.
-PostProcess uses the registered `FPostProcessMaterialShader`. Fixed custom
-vertex implementations exclude generated vertex contracts even when source
-entry names collide. Opaque mask thresholds canonicalize before key comparison.
+PostProcess uses the registered `FPostProcessMaterialShader`. Independent
+vertex implementations register their shader types before layout selection.
+The factory partition distinguishes types with matching source entry names. Opaque mask thresholds canonicalize before key comparison.
 HitProxy live-time cache invalidation consumes the coverage and selected vertex
 entry contexts rather than unrelated whole-module surface requirements.
 Pixel products remain shared
@@ -78,9 +80,8 @@ A Local Forward-only material selects two.
 GPU grouping remains an optional renderer optimization. Local geometry uses its
 same vertex stage with either direct or GPU-selected IDs; GeometryUsage no longer
 selects a culling algorithm. New materials default to mask 3. Load/edit and
-identity canonicalization strip legacy bit 4. Fixed custom vertex
-factories keep independent fixed Shader contracts; the built-in geometry bits
-remain valid before Renderer registration. Registered VF descriptions may
+identity canonicalization strip legacy bit 4. Independent factories register their own material vertex entries.
+The built-in geometry bits remain valid before Renderer registration. Registered VF descriptions may
 contribute additional usage bits.
 
 ## Independent stage products
@@ -106,7 +107,13 @@ registered descriptors, factories, macros, source roots and attribute and custom
 output roots. The compiler binds current source fingerprints before sharing the
 immutable layout. Capture, identity, stage projection and finalization consume
 that layout. Completed maps keep the required variants for completeness checks.
-Cooked input validation independently derives expected variants and roots.
+The layout associates each mesh code variant with its eligible factories.
+Generated vertex permutations establish factory membership and pass masks.
+Independent factories register vertex source, pass masks and permutation
+IDs through the same material descriptors as Local and Spline. Shared fragments apply the registered permutation policies
+for each candidate. Cooked input validation independently derives expected
+variants and roots. Loading rebuilds the same partitions from the validated
+code inventory and material settings.
 The source manifest uses a separate default inventory across materials.
 
 After normalization, `LinkMaterialEvaluation` uses
@@ -208,7 +215,7 @@ sequence to match reflection, with no unknown, duplicate, mistyped, wrong-array 
 out-of-scope resource. Material/collection reads must belong to the analyzed entry
 closure. Conservative analysis can exceed optimized reads; mandatory HitProxy and
 PostProcess alpha/input resources must remain present. Semantic matching uses names
-and types. Binding schema version 3
+and types. Binding schema version 4
 travels with compilation output and incompatible versions reject before publication.
 Each entry retains a semantic schema identity and a product-bound allocation
 identity covering Shader/VF/target/permutation, code, locations and constant layout.
@@ -218,13 +225,19 @@ also include their exact composed schema identity. Parameter metadata does not
 introduce separate per-type backend macro variants.
 
 Compilation and cooked loading call `FMaterialShaderMap::FinalizeContent`
-before publication. Each admitted stage owns a typed shader with accepted
-bindings. A lookup uses the registered type, permutation and applicable
-vertex factory. The selected shader indexes its own resource code directly.
+before publication. Material construction receives the accepted allocations
+through `FMaterialShaderParameters`. It checks coverage, locations and typed
+field ownership against the parameter map. `FMaterialShader` builds one
+`FMaterialShaderBindingLayout` with Renderer metadata for pass slots and host
+structures. The render graph supplies scene textures separately. Post-process
+draws reuse this layout. `FMeshMaterialShader` additionally creates the
+factory's draw parameters from the same map. Neither shader retains a second
+copy of the accepted input array. A lookup uses the registered type,
+permutation and applicable vertex factory. The selected shader indexes its own resource code directly.
 Multiple passes can share one vertex shader. Resident hits reuse the same
 content. Finalization works without a device.
 
-Pass selection retains the typed shaders and their owning maps. The first
+Pass selection retains the typed shaders and one owning map. The first
 RHI lookup uses the shader's resource index. Concurrent readers can create
 candidates independently. The resource publishes one pointer per index
 and releases unused candidates through RHI deferred deletion. Cooked maps
@@ -232,7 +245,7 @@ also share a stage by shader identity across materials. Pipeline state holds
 its own shader references through command recording and submission.
 
 A pass retains the selected content and merges the reflected layout of
-only its selected stages, including any fixed stages. Other permutations
+only its selected stages. Other permutations
 do not contribute bindings. Renderer uses the accepted physical locations.
 Surface providers resolve compiled C++ member offsets using generic typed binding.
 Uniform-kind policy comes from owner metadata.
@@ -256,24 +269,34 @@ belong to that entry's analyzed closure. Optimization may remove conservative
 requirements; it may not introduce unrelated bindings. No partial set publishes.
 
 Mesh draw commands, PSO collection, hit proxies and post processing use
-`FMaterialShaderMap::TryGetShaders`. The selection retains the contributing
-maps and typed stage references. A missing generated permutation fails lookup.
+`FMaterialShaderMap::TryGetShaders`. The selection retains one map and
+its typed stage references. A mesh query requires a factory even when
+selecting only a fragment. A non-mesh query uses the root content. A mesh
+query selects one factory partition before looking up any stage.
+Every lookup in that partition uses the registered type and permutation.
+An absent partition or stage fails the query. A shared fragment has a separate
+instance in each eligible partition. These instances use the same resource
+index for their bytecode and lazy RHI shader. Cook and compilation operate on
+code variants, so adding a reference to existing code adds no compile job.
 Selection neither merges reflection nor creates device shaders. A successful
 query establishes stage availability. Cross-stage incompatibility can still
 reject pipeline preparation.
 The accepted program supplies the opaque or masked shadow fragment selected
-by the pass. Independent factories can select a fixed vertex stage.
-Built-in draws without an accepted program use fixed stages for both
-frequencies. The Game library must include `Surface.Forward`,
-`Surface.GBuffer` and `Surface.OpaqueShadow`. Rebuild older libraries
-when the registered request inventory changes.
+by the pass. The same partition must supply its vertex stage. A missing
+partition or permutation fails immediately and clears the selection. The
+draw checks that its selected map owns the prepared stages. Pipeline
+preparation checks type and permutation using the constructed shaders.
+Select the default surface as a whole for missing publications. Shadow
+depth may reuse the default for solid geometry without material displacement while retaining the
+selected vertex factory and original raster state. Masked, displaced, sky
+and water draws retain their own shadow material. The same choice governs
+PSO preparation.
 
-Each fixed resource owns its shader job and publishes the typed shader
-after binding validation. Cooked requests use the same publication step
-with library bytecode. Shader reload or explicit retry retires these
-resources and cancels outstanding jobs. Existing selections keep their
-maps through use. Failure diagnostics persist until invalidation. Global
-shader shutdown retires fixed material stages before module unload.
+Cook stores material stages through the material map and its shared code
+table. The runtime program inventory rejects material shader types. Library
+schema 10 invalidates earlier inventories. Rebuild cooked packages together.
+Reload replaces the publication as a unit. Retained selections keep their
+original map content alive through draw recording.
 
 Mesh draw and PSO precache preparation resolve the same vertex and fragment
 pair before creating RHI shaders. Post processing pairs each effect or copy

@@ -67,7 +67,7 @@ namespace Durin
         if (Type == Types.end()) return std::unexpected("Registered parameter owner is missing");
         const auto* Description = FindMaterialShaderEntry(ShaderType);
         const auto* FactoryMetadata = Description && Description->VertexFactory
-            ? Description->VertexFactory()->GetShaderDescription().ParametersMetadata : nullptr;
+            ? Description->VertexFactory()->GetShaderParameterLayout(Description->Frequency) : nullptr;
         for (const auto* Metadata : {(*Type)->GetParametersMetadata(), FactoryMetadata})
         {
             if (!Metadata) continue;

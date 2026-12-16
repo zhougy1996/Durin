@@ -52,7 +52,7 @@ namespace Durin
 	struct FMaterialPSOPrecacheWork
 	{
 		uint64 Id = 0, ShaderGeneration = 0;
-		std::optional<FShaderTargetIdentity> Target;
+		FMaterialShaderMapId ShaderMapId;
 		FMaterialPSOPrecacheParams Params;
 		std::shared_ptr<const std::atomic<uint64>> PreparationConfigVersion;
 		auto IsPreparationConfigCurrent() const -> bool
@@ -238,14 +238,13 @@ namespace Durin
 		const auto& Options = Params.PrecachePSOParams;
 		if (!Elements || Params.FeatureLevel > ERHIFeatureLevel::SM6 || Params.Priority >= EPSOPrecachePriority::Num
 			|| (Params.PreparationConfig.Version && Params.PreparationConfig.FeatureLevel != Params.FeatureLevel)
-			|| Options.Topology >= FGraphicsPipelineStateInitializer::EPrimitiveTopology::Count
-			|| !std::isfinite(Params.Material.ShaderMap.OpacityMaskThreshold))
+			|| Options.Topology >= FGraphicsPipelineStateInitializer::EPrimitiveTopology::Count)
 			return FMaterialPSOPrecacheRequestID::Rejected("Invalid material PSO precache parameters or unsupported Vertex Factory.");
 		if (Params.ShaderMap)
 		{
-			if (Params.ShaderMap->GetCompilationOutput().FeatureLevel != Params.FeatureLevel
-				|| Params.ShaderMap->ShaderMapId != Params.Material.ShaderMap.ProgramIdentity
-				|| Params.ShaderMap->GetUniformExpressionSet().Layout.Identity != Params.Material.ShaderMap.RenderLayout)
+			const auto& Output = Params.ShaderMap->GetCompilationOutput();
+			if (Output.FeatureLevel != Params.FeatureLevel || Output.StaticProperties.BlendMode != Params.Material.BlendMode
+				|| Output.StaticProperties.ShadingModel != Params.Material.ShadingModel)
 				return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request requires a matching accepted program.");
 		}
 		const auto Generation = GetShaderReloadGeneration();
@@ -254,7 +253,7 @@ namespace Durin
 		FMaterialPSOPrecacheRequestID Result;
 		Result.Observer = std::make_shared<FMaterialPSOPrecacheObserver>();
 		std::erase_if(State->Entries, [](const auto& Entry) { return Entry.expired(); });
-		const auto Target = Params.ShaderMap ? std::optional{Params.ShaderMap->Target} : std::nullopt;
+		const auto ShaderMapId = Params.ShaderMap ? Params.ShaderMap->ShaderMapId : FMaterialShaderMapId{};
 		if (const auto Version = State->PreparationConfigVersion->load(); Version && Version != Params.PreparationConfig.Version)
 			return FMaterialPSOPrecacheRequestID::Rejected("Material PSO preparation configuration is stale.");
 		for (const auto& Weak : State->Entries)
@@ -263,7 +262,7 @@ namespace Durin
 				&& Entry->Params.PreparationConfig == Params.PreparationConfig
 				&& Entry->Params.PrecachePSOParams == Options
 				&& Entry->Params.VertexFactoryData.VertexFactoryType == Params.VertexFactoryData.VertexFactoryType
-				&& Entry->Target == Target
+				&& Entry->ShaderMapId == ShaderMapId
 				&& Entry->Elements == *Elements)
 			{
 				AttachWork(Result.Observer, Entry);
@@ -273,7 +272,7 @@ namespace Durin
 		auto Work = std::make_shared<FMaterialPSOPrecacheWork>();
 		Work->Id = AllocateMaterialPSORequestId();
 		if (!Work->Id) return FMaterialPSOPrecacheRequestID::Rejected("Material PSO request identity exhausted.");
-		Work->ShaderGeneration = Generation; Work->Target = Target;
+		Work->ShaderGeneration = Generation; Work->ShaderMapId = ShaderMapId;
 		Work->PreparationConfigVersion = State->PreparationConfigVersion;
 		Work->Priority = Params.Priority;
 		Work->Params = std::move(Params); Work->Elements = *Elements;

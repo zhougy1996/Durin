@@ -44,15 +44,6 @@ namespace Durin
 			return Registry;
 		}
 
-		auto MakeDefaultShaderInstance(
-			const FShaderType* ShaderType,
-			FShaderMapBase* ShaderMap,
-			const FShaderReflectionData& Reflection
-		) -> std::unique_ptr<FShader>
-		{
-			return std::make_unique<FShader>(ShaderType, ShaderMap, Reflection);
-		}
-
 	} // namespace
 
 	FShaderType::FShaderType(
@@ -64,7 +55,7 @@ namespace Durin
 		FShaderFactoryFunction InFactory,
 		FShouldCompilePermutationFunction InShouldCompilePermutation,
 		FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
-		const FShaderParametersMetadata* InParametersMetadata
+		const FShaderParametersMetadata* InParametersMetadata, EShaderTypeCategory InCategory
 	)
 		: Name(InName)
 		, TypeName(Name)
@@ -73,7 +64,8 @@ namespace Durin
 		, EntryPoint(InEntryPoint)
 		, DebugName(InDebugName.empty() ? InName : InDebugName)
 		, ParametersMetadata(InParametersMetadata)
-		, Factory(InFactory ? InFactory : &MakeDefaultShaderInstance)
+		, Category(InCategory)
+		, Factory(InFactory ? InFactory : &CreateDefaultShaderInstance<FShader>)
 		, ShouldCompilePermutationFn(InShouldCompilePermutation)
 		, ModifyCompilationEnvironmentFn(InModifyCompilationEnvironment)
 	{
@@ -97,9 +89,31 @@ namespace Durin
 		GetShaderTypeRegistry().Unregister(this);
 	}
 
-	auto FShaderType::CreateShaderInstance(FShaderMapBase* ShaderMap, const FShaderReflectionData& Reflection) const -> std::unique_ptr<FShader>
+	auto FShaderType::CreateShaderInstance(FShaderMapBase* ShaderMap, const FShaderReflectionData& Reflection,
+		uint32 ResourceIndex, uint32 PermutationId, const FVertexFactoryType* FactoryType, const FParameters* Parameters) const
+		-> std::expected<std::unique_ptr<FShader>, std::string>
 	{
-		return Factory(this, ShaderMap, Reflection);
+		const bool Material = Category == EShaderTypeCategory::Material || Category == EShaderTypeCategory::MeshMaterial;
+		if (Material != bool(Parameters) || (bool(FactoryType) != (Category == EShaderTypeCategory::MeshMaterial)))
+			return std::unexpected("Shader construction data does not match the registered category");
+		// A material schema includes generated fields beyond the registered C++ projection.
+		if (!Parameters && !ParameterSchemaError.empty()) return std::unexpected(ParameterSchemaError);
+		auto Map = !Parameters && ParameterSchema
+			? Private::BuildShaderParameterMapFromCanonicalSchema(*ParameterSchema, Frequency, Reflection)
+			: FShaderParameterMap::FromReflection(Reflection);
+		if (!Map) return std::unexpected(Map.error());
+		FShaderParameterBindings Bound;
+		if (Parameters)
+		{
+			if (auto Result = Bound.Bind(ParametersMetadata, *Map); !Result) return std::unexpected(Result.error());
+			if (auto Result = Parameters->Validate(*Map, Bound.GetResources(), Category); !Result) return std::unexpected(Result.error());
+		}
+		else Bound.BindRegistered(ParameterHostBindings, *Map);
+
+		auto Shader = Factory({this, ShaderMap, Reflection, *Map, std::move(Bound),
+			ResourceIndex, PermutationId, FactoryType, Parameters});
+		if (!Shader) return std::unexpected("Incomplete shader bindings or invalid construction parameters");
+		return Shader;
 	}
 
 	auto FShaderType::ShouldCompilePermutation(const FShaderPermutationParameters& Parameters) const -> bool
@@ -139,10 +153,13 @@ namespace Durin
 		return GetShaderTypeRegistry().GetTypeList();
 	}
 
-	FShader::FShader(const FShaderType* InType, FShaderMapBase* InShaderMap, const FShaderReflectionData& InReflection)
-		: Type(InType)
-		, ShaderMap(InShaderMap)
-		, Reflection(std::make_shared<const FShaderReflectionData>(InReflection))
+	FShader::FShader(CompiledShaderInitializerType&& Initializer, std::span<const FShaderParameterBinding> ElementBindings)
+		: Type(Initializer.Type)
+		, ShaderMap(Initializer.ShaderMap)
+		, Bindings(std::move(Initializer.Bindings))
+		, Reflection(std::make_shared<const FShaderReflectionData>(Initializer.Reflection))
+		, BindingLayout(Reflection, Bindings.GetResources(), ElementBindings)
+		, ResourceIndex(Initializer.ResourceIndex)
 	{
 	}
 
@@ -151,20 +168,4 @@ namespace Durin
 		return ShaderMap && ResourceIndex != INDEX_NONE_U32
 			? ShaderMap->GetResource()->GetShader(ResourceIndex, bRequired) : nullptr;
 	}
-
-	auto FShader::InitializeParameterBindings() -> FShaderOperationResult
-	{
-		if (auto Result = BindParameters(); !Result) return Result;
-		BindingLayout.emplace(Reflection, GetParameterBindings());
-		return {};
-	}
-
-	auto FShader::BindParameters() -> FShaderOperationResult
-	{
-		if (Type) return Bindings.Bind(*Type, GetReflection());
-		auto Map = FShaderParameterMap::FromReflection(GetReflection());
-		if (!Map) { Bindings = {}; return std::unexpected(Map.error()); }
-		return Bindings.Bind(nullptr, *Map);
-	}
-
 }

@@ -1,6 +1,5 @@
 #include "RendererModule.h"
 #include "Shader/MaterialShader.h"
-#include "Shader/ShaderCookedLibrary.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MaterialShaderInputs.h"
@@ -30,7 +29,7 @@ namespace Durin
 	using namespace RendererPrivate;
 	namespace
 	{
-		class FHitProxyFragmentShader final : public FCompiledSurfaceMaterialShader
+		class FHitProxyFragmentShader final : public FMeshMaterialShader
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -44,12 +43,10 @@ namespace Durin
 #include "Material/GPUSceneParameters.inl"
 #include "Material/HitProxyParameters.inl"
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_MATERIAL_SHADER(FHitProxyFragmentShader, FCompiledSurfaceMaterialShader,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FHitProxyFragmentShader, ResolveSurfaceBinding,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "HitProxyFragmentMain");
 		};
-		DURIN_IMPLEMENT_MATERIAL_SHADER(FHitProxyFragmentShader);
-		const FShaderProgramRegistration GHitProxyShaderRequest("HitProxy", "Surface.HitProxy",
-			EShaderRequestEligibility::EditorOnly, {&FHitProxyFragmentShader::StaticType()});
+		DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FHitProxyFragmentShader);
 
 		class FHitProxyOverlayVertexShader final : public FGlobalShader
 		{
@@ -159,13 +156,6 @@ namespace Durin
 		const uint64 Width = uint64(View.ViewRect.X) + View.ViewRect.Width;
 		const uint64 Height = uint64(View.ViewRect.Y) + View.ViewRect.Height;
 		if ((Request.bSceneGeometry && !Scene) || !View.ViewRect.Width || !View.ViewRect.Height || !FHitProxyMap::IsValidExtent(Width, Height) || Commands.IsInsideRenderPass()) { return {}; }
-		auto& Preparations = Request.Cache ? Request.Cache->GetPreparations_RenderThread() : *Request.Preparations;
-		FRenderPipelinePreparationScope PreparationScope(Preparations, Coordinator.GetGeneration_RenderThread());
-		struct FReleasePreparations
-		{
-			FRenderPipelinePreparationScope& Scope;
-			~FReleasePreparations() { if (!Scope.HasPending()) Scope.ReleasePreparations(); }
-		} ReleasePreparations{PreparationScope};
 		FSceneVisibilityResult Visibility;
 		if (Request.bSceneGeometry)
 		{
@@ -196,11 +186,7 @@ namespace Durin
 		const auto CacheKey = MakeHitProxyMapKey(Scene, Request, Coordinator.GetGeneration_RenderThread(),
 			Request.Cache && Request.Cache->IsFrameDependent_RenderThread(), MaterialKey, Config);
 		if (!View.bDiscardHistory && Request.Cache)
-			if (auto Map = Request.Cache->Find_RenderThread(CacheKey))
-			{
-				Request.Cache->GetPreparations_RenderThread().Reset();
-				return Map;
-			}
+			if (auto Map = Request.Cache->Find_RenderThread(CacheKey)) return Map;
 		std::unordered_map<uint64, uint32> Ids;
 		for (const auto& Entry : Request.Primitives)
 		{
@@ -228,23 +214,22 @@ namespace Durin
 
 				if (!Item.Primitive || !Factory) { bReady = false; break; }
 				const auto& Processor = *LocalProcessor;
-				const FMeshPassProcessorBatch Batch{Draw.Command->Material.PlanningPassIdentity, *Factory,
+				const FMeshPassProcessorBatch Batch{Draw.Command->Material.StaticProperties, *Factory,
 					{Draw.Command->PipelineKey.Rasterizer, Draw.Command->PipelineKey.Depth, Draw.Command->PipelineKey.ColorBlend}, Draw.Command->PipelineKey.Topology, {}, Draw.Command->bSupportsGBuffer,
 					View.DepthConvention == ESceneDepthConvention::ReversedZ};
 				if (!Processor.ShouldDrawBatch(Batch)) continue;
 				if (!IsPreparedMaterialReady(Draw.Command->Material, "HitProxyMaterial")) { bReady = false; break; }
 				const auto& Program = Draw.Command->Material.ShaderMap;
+				if (!Program || Program->GetCompilationOutput().FeatureLevel != View.GetFeatureLevel()) { bReady = false; break; }
 				for (const auto& Texture : Draw.Command->Material.Representation.GetResources())
 					if (Texture && Texture->GetReferencedTexture_RenderThread())
 						bFrameDependent |= EnumHasAnyFlags(Texture->GetReferencedTexture_RenderThread()->GetFlags(), ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage);
 				FMeshPassShaders Shaders;
 				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program, Shaders);
-				if (ShaderCompletion.Status == ERenderResourceAvailability::Pending) { PreparationScope.MarkPending(); bReady = false; break; }
-				if (ShaderCompletion.Status == ERenderResourceAvailability::Canceled) { bReady = false; break; }
-				if (!ShaderCompletion) { DURIN_ERROR("Hit proxy material shader failed: {}", std::string(ShaderCompletion.Error)); bReady = false; break; }
+				if (!ShaderCompletion) { DURIN_ERROR("Hit proxy material shader failed: {}", ShaderCompletion.error()); bReady = false; break; }
 				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Shaders.MaterialShaders.UsesMaterialView();
 				const auto& Material = Draw.Command->Material;
-				if (!Material.UniformExpressionCache->IsUpToDate(Material.Representation)) { bReady = false; break; }
+				if (!Material.UniformExpressionCache->IsUpToDate(Material)) { bReady = false; break; }
 				Item.Material.Uniform = Material.UniformExpressionCache->GetRetainedUniformRange();
 				if (!Processor.PreparePipeline(Batch, Shaders, Item.Primitive->CollectedBinding->Declaration, Item.ShaderBindings)) { bReady = false; break; }
 				const auto It = Ids.find(Item.Primitive->PrimitiveId.Value);
@@ -401,14 +386,14 @@ namespace Durin::RendererPrivate
 			auto GetPass() const -> EMeshPipelinePass override { return EMeshPipelinePass::HitProxy; }
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override { return Config.Settings.bHitProxy; }
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassForward; }
-			auto GetFragmentShader(FMaterialShaderBlendModeKey) const -> FMeshPassFragmentShader override
+			auto GetFragmentShader(EMaterialBlendMode) const -> FMeshPassFragmentShader override
 			{
-				return {&FHitProxyFragmentShader::StaticType(), "Surface.HitProxy"};
+				return {&FHitProxyFragmentShader::StaticType()};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 4, false, true); }
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				FMaterialShaderBlendModeKey, bool bReversedZ) const -> FMeshPipelineDescription override
+				EMaterialBlendMode, bool bReversedZ) const -> FMeshPipelineDescription override
 			{
 				FMeshPipelineDescription Result{.RenderTargets = MakeHitProxyLayout(), .Topology = Topology, .Rasterizer = State.Rasterizer};
 				Result.Rasterizer.PolygonMode = ERHIPolygonMode::Fill;

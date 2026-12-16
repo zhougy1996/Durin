@@ -1610,20 +1610,16 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Stats.DdcHits, 0u);
 	}
 
-	TEST_F(FShaderBuilderTests, ProductionErrorShadersCompileAllPassesAndReuseCachedOutput)
+	TEST_F(FShaderBuilderTests, MeshVertexShaderReusesCachedOutput)
 	{
 		const auto Root = GetBuilderTestRoot();
-		FShaderPaths::RegisterMountPoint("/ProductionErrorShaders/",
+		FShaderPaths::RegisterMountPoint("/MeshVertexShaders/",
 			(std::filesystem::path(FPaths::EngineDir()) / "Shaders/Slang").generic_string(),
-			(Root / "ProductionErrorShaders").generic_string());
-		constexpr std::string_view VirtualPath = "/ProductionErrorShaders/StaticMeshBasePass";
+			(Root / "MeshVertexShaders").generic_string());
+		constexpr std::string_view VirtualPath = "/MeshVertexShaders/StaticMeshBasePass";
 		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.EntryPoints = {"FragmentMain", "GeometryFragmentMain",
-			"OpaqueShadowFragmentMain", "ShadowFragmentMain"};
-		Options.Frequencies.assign(Options.EntryPoints.size(), EShaderFrequency::Fragment);
-		Options.Macros = {{"DURIN_MATERIAL_BLEND_MODE", "1"},
-			{"DURIN_MATERIAL_SHADING_MODEL", "1"},
-			{"DURIN_MATERIAL_OPACITY_MASK_THRESHOLD_BITS", "1056964608"}};
+		Options.EntryPoints = {"VertexMain"};
+		Options.Frequencies = {EShaderFrequency::Vertex};
 		Builder = std::make_unique<FShaderBuilder>();
 		std::vector<FShaderSourceDependencyFingerprint> Manifest;
 		const auto ManifestResult = Builder->BuildSourceDependencyManifest(VirtualPath, Options, Manifest);
@@ -1649,9 +1645,9 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		{
 			const auto& Shader = Cold.CompiledShaders[Index];
 			EXPECT_EQ(Shader.SourceEntryPoint, Options.EntryPoints[Index]);
-			EXPECT_EQ(Shader.Frequency, EShaderFrequency::Fragment);
+			EXPECT_EQ(Shader.Frequency, EShaderFrequency::Vertex);
 			EXPECT_FALSE(Shader.Code.IsEmpty());
-			EXPECT_TRUE(Shader.Reflection.ResourceBindings.empty());
+			EXPECT_FALSE(Shader.Reflection.ResourceBindings.empty());
 		}
 		auto ExpectCachedOutput = [&](const FShaderCompilerOutput& Cached) {
 			ASSERT_TRUE(Cached) << FormatShaderCompilerErrors(Cached.Errors);

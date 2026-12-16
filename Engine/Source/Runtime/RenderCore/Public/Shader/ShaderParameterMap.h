@@ -47,15 +47,13 @@ namespace Durin
 		RENDERCORE_API FShaderParameterBindings();
 		RENDERCORE_API auto GetRDGLayoutBindings(const FRDGParameterLayout& Layout) const
 			-> std::expected<std::shared_ptr<const std::vector<uint32>>, std::string>;
-		// Registered shader types own their immutable semantic schema. Admission and
-		// host-storage binding share this entry point for authored and cooked products.
-		RENDERCORE_API auto Bind(const FShaderType& Type, const FShaderReflectionData& Reflection)
-			-> FShaderOperationResult;
 		// Failure clears prior bindings; successful records own their emitted names.
 		RENDERCORE_API auto Bind(const FShaderParametersMetadata* Metadata, const FShaderParameterMap& ParameterMap)
 			-> FShaderOperationResult;
 		auto GetResources() const -> std::span<const FShaderParameterBinding> { return Resources; }
 	private:
+		friend class FShaderType;
+		auto BindRegistered(std::span<const FShaderParameterBinding> Fields, const FShaderParameterMap& Map) -> void;
 		auto Reset() -> void;
 		struct FRDGLayoutCache;
 		std::shared_ptr<FRDGLayoutCache> RDGLayoutCache;

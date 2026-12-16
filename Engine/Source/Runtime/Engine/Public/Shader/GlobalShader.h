@@ -97,8 +97,8 @@ namespace Durin
 	}
 
 	#define DURIN_DECLARE_GLOBAL_SHADER(ShaderClass, SuperClass, VirtualPathLiteral, FrequencyValue, EntryPointLiteral) \
-		ShaderClass(const FShaderType* InType, FShaderMapBase* InShaderMap, const FShaderReflectionData& InReflection) \
-			: SuperClass(InType, InShaderMap, InReflection) \
+		explicit ShaderClass(FShaderCompiledShaderInitializerType&& Initializer) \
+			: SuperClass(std::move(Initializer)) \
 		{ \
 		} \
  \

@@ -123,7 +123,7 @@ namespace Durin
 				MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, UniformBuffer, true, Pass);
 #include "Material/SceneTexturesParameters.inl"
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_MATERIAL_SHADER(FPostProcessMaterialShader, FMaterialShader,
+			DURIN_DECLARE_MATERIAL_SHADER(FPostProcessMaterialShader, RendererPrivate::ResolveSurfaceBinding,
 				"/Engine/PostProcess", EShaderFrequency::Fragment, "PostProcessMaterialMain");
 		};
 		DURIN_IMPLEMENT_MATERIAL_SHADER(FPostProcessMaterialShader);
@@ -283,13 +283,14 @@ namespace Durin::PostProcess
 		}
 		Resources.MaterialDiagnostic.clear();
 		const auto& Program = Data->ShaderMap;
-		if (Program->GetCompilationOutput().Domain != EMaterialDomain::PostProcess
+		if (Program->GetCompilationOutput().FeatureLevel != View.GetFeatureLevel()
+			|| Program->GetCompilationOutput().Domain != EMaterialDomain::PostProcess
 			|| Program->GetCompilationOutput().Entries.size() != 1 || Program->CompiledShaders.size() != 1
 			|| !IsPreparedMaterialReady(*Data, "FPostProcessMaterialShader")) return {};
 		FMaterialShaders Shaders;
-		FMaterialShaderQuery Query{.Identity = Data->PlanningPassIdentity.ShaderMap};
-		Query.Types.AddShaderType<FPostProcessMaterialShader>();
-		if (!FMaterialShaderMap::TryGetShaders(Program, Query, Shaders)) return {};
+		FMaterialShaderTypes Types;
+		Types.AddShaderType<FPostProcessMaterialShader>();
+		if (!Program->TryGetShaders(Types, nullptr, Shaders)) return {};
 		TMaterialShaderRef<FPostProcessMaterialShader> Pixel;
 		if (!Shaders.TryGetShader(EShaderFrequency::Fragment, Pixel)) return {};
 		const auto& VertexLayout = Draw.VertexShader.GetShader()->GetBindingLayout();
@@ -315,9 +316,9 @@ namespace Durin::PostProcess
 		if (!FallbackLayout) return {};
 		MaterialDraw->FallbackPipeline.PipelineLayout = **FallbackLayout;
 		MaterialDraw->Material = *Data;
-		if (!Data->UniformExpressionCache->IsUpToDate(Data->Representation)) return {};
+		if (!Data->UniformExpressionCache->IsUpToDate(*Data)) return {};
 		const auto Uniform = Data->UniformExpressionCache->GetRetainedUniformRange();
-		const auto Layout = FCompiledSurfaceBindingLayout(Pixel.GetShader()->GetAcceptedParameterBindings()).WithoutSceneInputs();
+		const auto& Layout = Pixel.GetShader()->GetMaterialBindingLayout();
 		if (!Layout.IsValid()) return {};
 
 		const auto ViewBuffer = PrepareDirectViewUniform(Commands, View);

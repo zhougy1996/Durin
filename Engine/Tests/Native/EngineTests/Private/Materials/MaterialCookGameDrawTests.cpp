@@ -76,8 +76,11 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	ASSERT_TRUE(Expected);
 	std::istringstream ExpectedMaps(*Expected);
 	Testing::InitializeAssetSystemForTests();
-	const std::array Mounts{FMountPoint{.VirtualRoot = "/MaterialTests/", .Owner = EMountOwner::Test,
+	std::vector Mounts{FMountPoint{.VirtualRoot = "/MaterialTests/", .Owner = EMountOwner::Test,
 		.Root = Output / "MaterialTests", .bAutoScan = true}};
+	const bool bBootDefault = std::string_view(Snapshot) == "Cooked";
+	if (bBootDefault) Mounts.push_back({.VirtualRoot = "/Engine/", .Owner = EMountOwner::Engine,
+		.Root = Output / "Engine", .bAutoScan = true});
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid());
 	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(FaultLibrary ? Output.parent_path() / FaultLibrary : Output));
@@ -97,6 +100,18 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Output));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	if (bBootDefault)
+	{
+		ASSERT_TRUE(DMaterial::InitDefaultMaterials());
+		EnqueueRenderCommand("CheckCookedDefaultMaterial", [](FRHICommandListImmediate&) {
+			const auto& Default = FMaterialRenderProxy::ResolveMaterial({});
+			ASSERT_TRUE(Default.ShaderMap);
+			EXPECT_TRUE(Default.ShaderMap->IsCompleteDefaultSurface());
+			EXPECT_FALSE(Default.ShaderMap->HasAuthoredTranslation());
+		});
+		FlushRenderingCommands();
+	}
+	const std::shared_ptr<void> DefaultScope(nullptr, [](void*) { DMaterial::ShutdownDefaultMaterials(); });
 	FSceneTestOwner Scene;
 	std::array<FMaterialRenderData, 4> Materials;
 	constexpr size_t Parent = 0, Middle = 1, TextureOverride = 2, LowQuality = 3;
@@ -171,7 +186,10 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		auto& Types = FShaderType::GetTypeList();
 		auto Shader = std::ranges::find_if(Types, [](auto* Type) { return Type->GetName() == "FSurfaceFragmentShader"; });
 		ASSERT_NE(Shader, Types.end());
-		auto Slot = Map->FindShaderIndex(**Shader, nullptr, 0);
+		const auto Local = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+		ASSERT_TRUE(Local);
+		EXPECT_FALSE(Map->FindShaderIndex(**Shader, nullptr, 0));
+		auto Slot = Map->FindShaderIndex(**Shader, &Local->GetType(), 0);
 		ASSERT_TRUE(Slot);
 		EXPECT_EQ(Map->CompiledShaders[*Slot].CodeHash.ToString(), CodeHash);
 		if (Index != Parent)
@@ -199,14 +217,14 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		FlushRenderingCommands();
 		ASSERT_FALSE(Materials[Index].IsError());
 		ASSERT_EQ(Materials[Index].ShaderMap, Map);
-		EXPECT_EQ(Materials[Index].PlanningPassIdentity.bTwoSided, Index != Middle || !bSingleSided);
+		EXPECT_EQ(Materials[Index].StaticProperties.bTwoSided, Index != Middle || !bSingleSided);
 		auto ExpectedBlend = EMaterialBlendMode::Opaque;
 		if (Index != Parent && bMasked) ExpectedBlend = EMaterialBlendMode::Masked;
 		if (Index == TextureOverride && bDepthWriteOverride) ExpectedBlend = EMaterialBlendMode::Translucent;
 		EXPECT_EQ(Material->GetMaterialResourceProperties(ERHIFeatureLevel::ES3_1).BlendMode, ExpectedBlend);
 		if (bDepthWriteOverride)
 		{
-			EXPECT_EQ(Materials[Index].PlanningPassIdentity.DepthWritePolicy,
+			EXPECT_EQ(Materials[Index].StaticProperties.DepthWritePolicy,
 				Index == Parent ? EMaterialDepthWritePolicy::Automatic : EMaterialDepthWritePolicy::Disabled);
 		}
 		++Index;
@@ -225,11 +243,11 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			for (const size_t Slot : {Parent, Middle})
 			{
 				const auto& Material = Materials[Slot];
-				const auto& Identity = Material.PlanningPassIdentity;
+				const auto& Identity = Material.StaticProperties;
 				FMeshPassProcessorBatch Batch{Identity, *Factory, MakeMeshPipelineState(Identity, {}),
 					EGeometryTopology::TriangleList, {}};
 				const auto Prepared = Processor->PrepareShaders(Batch, Material.ShaderMap, Shaders[Slot]);
-				ASSERT_TRUE(Prepared) << Prepared.Error;
+				ASSERT_TRUE(Prepared) << Prepared.error();
 			}
 			auto* ParentVS = Shaders[Parent].MaterialShaders.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();
 			auto* MiddleVS = Shaders[Middle].MaterialShaders.GetShader(EShaderFrequency::Vertex)->GetOrCreateRHIShader();

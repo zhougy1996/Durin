@@ -4,25 +4,14 @@ import VertexFactory.LocalVertexFactory;
 #if DURIN_SPLINE_MESH
 import VertexFactory.SplineMeshVertexFactory;
 #endif
-import Lighting.PBRLighting;
-import Lighting.DirectionalShadow;
-import Lighting.ViewLightingUniform;
-import Lighting.SurfaceLighting;
-import Material.SpecularAntialiasing;
-import Material.SurfaceMaterial;
 import Material.MeshUniforms;
 import SceneData;
 
-// Shared geometry vertex stage and independent error material fragments.
-
 #include "Material/MaterialVertexOutput.slang"
-
-
 
 #define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "Material/ViewParameters.inl"
 #undef MATERIAL_PARAMETER
-
 
 #if DURIN_SPLINE_MESH
 #define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
@@ -31,7 +20,7 @@ import SceneData;
 
 #endif
 
-VSOutput EvaluateFixedGeometry(FLocalVertexFactoryInput input, uint instanceId)
+VSOutput EvaluateMeshGeometry(FLocalVertexFactoryInput input, uint instanceId)
 {
 #if DURIN_SPLINE_MESH
     FLocalVertexFactoryIntermediates vertex =
@@ -57,61 +46,16 @@ VSOutput EvaluateFixedGeometry(FLocalVertexFactoryInput input, uint instanceId)
     return output;
 }
 
-// Material-authored fragments are supplied by accepted compiled generations.
-// The fixed fragment set is an independent, resource-free error terminal.
-[shader("fragment")]
-void OpaqueShadowFragmentMain(VSOutput input)
-{
-}
-
-[shader("fragment")]
-void ShadowFragmentMain(VSOutput input)
-{
-}
-
-struct GeometryPassFragmentOutput
-{
-    float4 material : SV_Target0;
-    float4 normals : SV_Target1;
-    float4 surface : SV_Target2;
-    float4 emissive : SV_Target3;
-};
-
-[shader("fragment")]
-GeometryPassFragmentOutput GeometryFragmentMain(VSOutput input,
-    bool isFrontFace : SV_IsFrontFace)
-{
-    GeometryPassFragmentOutput output = (GeometryPassFragmentOutput)0;
-    output.emissive = float4(1.0, 0.0, 1.0, 1.0);
-    return output;
-}
-
-[shader("fragment")]
-float4 FragmentMain(VSOutput input,
-    bool isFrontFace : SV_IsFrontFace) : SV_Target0
-{
-    return float4(1.0, 0.0, 1.0, 1.0);
-}
-
-struct HitProxyUniform { uint4 Id; float4 ViewOrigin; };
-#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
-#include "Material/HitProxyParameters.inl"
-#undef MATERIAL_PARAMETER
-
-[shader("fragment")]
-uint2 HitProxyFragmentMain(VSOutput input) : SV_Target0 { return uint2(HitProxy.Id.x, asuint(length(input.worldPosition - HitProxy.ViewOrigin.xyz))); }
-
 #if DURIN_SPLINE_MESH
 [shader("vertex")]
 VSOutput SplineVertexMain(FLocalVertexFactoryInput input, uint instanceId : SV_InstanceID, uint firstInstance : SV_StartInstanceLocation)
 {
-    return EvaluateFixedGeometry(input, ResolveSceneInstanceId(instanceId, firstInstance));
+    return EvaluateMeshGeometry(input, ResolveSceneInstanceId(instanceId, firstInstance));
 }
 #endif
-
 
 [shader("vertex")]
 VSOutput VertexMain(FLocalVertexFactoryInput input, uint instanceId : SV_InstanceID, uint firstInstance : SV_StartInstanceLocation)
 {
-    return EvaluateFixedGeometry(input, ResolveSceneInstanceId(instanceId, firstInstance));
+    return EvaluateMeshGeometry(input, ResolveSceneInstanceId(instanceId, firstInstance));
 }

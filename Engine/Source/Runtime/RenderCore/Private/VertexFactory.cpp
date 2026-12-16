@@ -32,6 +32,22 @@ namespace Durin
 		Types.push_back(this);
 	}
 
+	auto FVertexFactoryType::CreateShaderParameters(EShaderFrequency Frequency, const FShaderParameterMap& Map) const
+		-> std::optional<FVertexFactoryShaderParameters>
+	{
+		const auto* Metadata = GetShaderParameterLayout(Frequency);
+		FVertexFactoryShaderParameters Parameters;
+		if (!Metadata) return Parameters;
+		FShaderParameterBindings Bound;
+		if (!Bound.Bind(Metadata, Map)) return {};
+		for (const auto& Field : Bound.GetResources())
+		{
+			if (Field.OwnerName != "VertexFactory" || Field.Scope != EShaderParameterBindingScope::Draw) return {};
+			Parameters.Fields.push_back(Field);
+		}
+		return Parameters;
+	}
+
 	auto FVertexFactoryType::GetPSOPrecacheVertexFetchElements(EVertexInputStreamType StreamType,
 		FVertexDeclarationElementList& Elements) const -> void
 	{

@@ -35,14 +35,13 @@ namespace Durin
 		const FVertexFactoryType* VertexFactoryType = nullptr;
 	};
 
-	using FShaderFactoryFunction = std::unique_ptr<FShader> (*)(
-		const FShaderType* ShaderType,
-		FShaderMapBase* ShaderMap,
-		const FShaderReflectionData& Reflection
-	);
+	struct FShaderCompiledShaderInitializerType;
+	using FShaderFactoryFunction = std::unique_ptr<FShader> (*)(FShaderCompiledShaderInitializerType&&);
 
 	using FShouldCompilePermutationFunction = bool (*)(const FShaderPermutationParameters& Parameters);
 	using FModifyCompilationEnvironmentFunction = void (*)(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& CompileOptions);
+
+	enum class EShaderTypeCategory : uint8 { Ordinary, Global, Material, MeshMaterial };
 
 	// Registers a shader class's source, entry point, stage, and construction hooks.
 	class FShaderType
@@ -57,7 +56,8 @@ namespace Durin
 			FShaderFactoryFunction InFactory = nullptr,
 			FShouldCompilePermutationFunction InShouldCompilePermutation = nullptr,
 			FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment = nullptr,
-			const FShaderParametersMetadata* InParametersMetadata = nullptr
+			const FShaderParametersMetadata* InParametersMetadata = nullptr,
+			EShaderTypeCategory InCategory = EShaderTypeCategory::Ordinary
 		);
 
 		RENDERCORE_API ~FShaderType();
@@ -66,6 +66,7 @@ namespace Durin
 		auto operator=(const FShaderType&) -> FShaderType& = delete;
 
 		auto GetName() const -> std::string_view { return Name; }
+		auto GetCategory() const -> EShaderTypeCategory { return Category; }
 		auto GetFName() const -> FName { return TypeName; }
 		auto GetVirtualShaderPath() const -> std::string_view { return VirtualShaderPath; }
 		auto GetFrequency() const -> EShaderFrequency { return Frequency; }
@@ -78,7 +79,18 @@ namespace Durin
 			return ParametersMetadata ? ParametersMetadata->Members : std::span<const FShaderParameterMemberMetadata>{};
 		}
 
-		RENDERCORE_API auto CreateShaderInstance(FShaderMapBase* ShaderMap, const FShaderReflectionData& Reflection) const -> std::unique_ptr<FShader>;
+		// Domain-specific data is borrowed only for admission and construction.
+		struct FParameters
+		{
+			virtual ~FParameters() = default;
+			virtual auto Validate(const FShaderParameterMap& Map, std::span<const FShaderParameterBinding> Fields,
+			EShaderTypeCategory Category) const
+				-> FShaderOperationResult = 0;
+		};
+		RENDERCORE_API auto CreateShaderInstance(FShaderMapBase* ShaderMap, const FShaderReflectionData& Reflection,
+			uint32 ResourceIndex = INDEX_NONE_U32, uint32 PermutationId = 0,
+			const FVertexFactoryType* FactoryType = nullptr, const FParameters* Parameters = nullptr) const
+			-> std::expected<std::unique_ptr<FShader>, std::string>;
 		RENDERCORE_API auto ShouldCompilePermutation(const FShaderPermutationParameters& Parameters) const -> bool;
 		RENDERCORE_API auto ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& CompileOptions) const -> void;
 		// Idempotent parameter policy shared by direct, prepared and Cook requests.
@@ -87,7 +99,6 @@ namespace Durin
 		RENDERCORE_API static auto GetTypeList() -> const std::vector<const FShaderType*>&;
 
 	private:
-		friend class FShaderParameterBindings;
 		std::unique_ptr<const FShaderParameterSchema> ParameterSchema;
 		std::string ParameterSchemaError;
 		std::vector<FShaderParameterBinding> ParameterHostBindings;
@@ -98,48 +109,60 @@ namespace Durin
 		std::string EntryPoint;
 		std::string DebugName;
 		const FShaderParametersMetadata* ParametersMetadata = nullptr;
+		EShaderTypeCategory Category;
 		FShaderFactoryFunction Factory = nullptr;
 		FShouldCompilePermutationFunction ShouldCompilePermutationFn = nullptr;
 		FModifyCompilationEnvironmentFunction ModifyCompilationEnvironmentFn = nullptr;
+	};
+
+	struct FShaderCompiledShaderInitializerType
+	{
+		const FShaderType* Type = nullptr;
+		FShaderMapBase* ShaderMap = nullptr;
+		const FShaderReflectionData& Reflection;
+		const FShaderParameterMap& ParameterMap;
+		FShaderParameterBindings Bindings;
+		uint32 ResourceIndex = INDEX_NONE_U32;
+		uint32 PermutationId = 0;
+		const FVertexFactoryType* VertexFactoryType = nullptr;
+		const FShaderType::FParameters* Parameters = nullptr;
 	};
 
 	// Represents one typed shader instance backed by a compiled RHI shader.
 	class FShader
 	{
 	public:
-		RENDERCORE_API FShader(const FShaderType* InType, FShaderMapBase* InShaderMap, const FShaderReflectionData& InReflection);
+		using CompiledShaderInitializerType = FShaderCompiledShaderInitializerType;
+		RENDERCORE_API explicit FShader(CompiledShaderInitializerType&& Initializer,
+			std::span<const FShaderParameterBinding> ElementBindings = {});
 		virtual ~FShader() = default;
 
 		auto GetType() const -> const FShaderType* { return Type; }
 		auto GetShaderMap() const -> FShaderMapBase* { return ShaderMap; }
+		auto GetResourceIndex() const -> uint32 { return ResourceIndex; }
 		auto GetReflection() const -> const FShaderReflectionData& { return *Reflection; }
-		auto GetBindingLayout() const -> const FRHIShaderBindingLayout& { check(BindingLayout); return *BindingLayout; }
+		auto GetBindingLayout() const -> const FRHIShaderBindingLayout& { return BindingLayout; }
 		auto GetBindings() const -> const FShaderParameterBindings& { return Bindings; }
 		auto GetParameterBindings() const -> std::span<const FShaderParameterBinding> { return Bindings.GetResources(); }
 
 		RENDERCORE_API auto GetOrCreateRHIShader(bool bRequired = true) -> FRHIShader*;
-		RENDERCORE_API auto InitializeParameterBindings() -> FShaderOperationResult;
+		auto HasCompleteBindings() const -> bool { return true; }
 
-	protected:
-		const FShaderType* Type = nullptr;
-		FShaderMapBase* ShaderMap = nullptr;
-		FShaderParameterBindings Bindings;
-		RENDERCORE_API virtual auto BindParameters() -> FShaderOperationResult;
 	private:
-		friend class FShaderMapBase;
+		const FShaderType* Type;
+		FShaderMapBase* ShaderMap;
+		FShaderParameterBindings Bindings;
 		std::shared_ptr<const FShaderReflectionData> Reflection;
-		std::optional<FRHIShaderBindingLayout> BindingLayout;
-		uint32 ResourceIndex = INDEX_NONE_U32;
+		FRHIShaderBindingLayout BindingLayout;
+		uint32 ResourceIndex;
 	};
 
 	template<typename ShaderType>
-	auto CreateDefaultShaderInstance(
-		const FShaderType* InType,
-		FShaderMapBase* InShaderMap,
-		const FShaderReflectionData& InReflection
-	) -> std::unique_ptr<FShader>
+	auto CreateDefaultShaderInstance(FShaderCompiledShaderInitializerType&& Initializer) -> std::unique_ptr<FShader>
 	{
-		return std::make_unique<ShaderType>(InType, InShaderMap, InReflection);
+		auto Shader = std::make_unique<ShaderType>(std::move(Initializer));
+		if (!Shader->HasCompleteBindings()) return {};
+		return Shader;
 	}
 
 	template<typename ShaderType>
@@ -540,8 +563,8 @@ namespace Durin
 		}
 
 	#define DURIN_DECLARE_SHADER_NAMED(ShaderClass, SuperClass, TypeNameLiteral, VirtualPathLiteral, FrequencyValue, EntryPointLiteral) \
-		ShaderClass(const FShaderType* InType, FShaderMapBase* InShaderMap, const FShaderReflectionData& InReflection) \
-			: SuperClass(InType, InShaderMap, InReflection) \
+		explicit ShaderClass(FShaderCompiledShaderInitializerType&& Initializer) \
+			: SuperClass(std::move(Initializer)) \
 		{ \
 		} \
  \
@@ -643,6 +666,28 @@ namespace Durin
 		auto operator<=>(const FShaderMapKey&) const = default;
 	};
 
+	struct FShaderMapEntry
+	{
+		FShaderMapKey Key;
+		uint32 ResourceIndex;
+		const FShaderType::FParameters* Parameters = nullptr;
+	};
+
+	// One lookup domain. Multiple domains may reference the same code and device slot.
+	class FShaderMapContent
+	{
+	public:
+		auto GetShader(const FShaderType* Type, uint32 PermutationId = 0) const -> FShader*
+		{
+			const auto It = Shaders.find({Type, PermutationId});
+			return It == Shaders.end() ? nullptr : It->second.get();
+		}
+		auto GetNumShaders() const -> size_t { return Shaders.size(); }
+	private:
+		friend class FShaderMapBase;
+		std::map<std::pair<const FShaderType*, uint32>, std::unique_ptr<FShader>> Shaders;
+	};
+
 	// Maps registered shader types to compiled instances sharing one resource bundle.
 	class FShaderMapBase
 	{
@@ -664,19 +709,22 @@ namespace Durin
 			const FShaderCompileOptions& CompileOptions,
 			bool bAllowMixedSources = false) -> FShaderOperationResult;
 		// Content can span unrelated passes. Only selected stages share a pipeline layout.
-		RENDERCORE_API auto InitializeContent(std::span<const FShaderMapKey> Keys,
+		RENDERCORE_API auto InitializeContent(std::span<const FShaderMapEntry> Entries,
 			const FShaderCompilerOutput& Output, const FShaderCompileOptions& Options, bool bAllowMixedSources) -> FShaderOperationResult;
-		RENDERCORE_API auto FindShaderIndex(const FShaderType* ShaderType, uint32 PermutationId = 0,
-			const FVertexFactoryType* Factory = nullptr) const -> const uint32*;
-		auto GetShaderByIndex(uint32 Index) const -> FShader* { return ShaderInstances.at(Index).get(); }
-		RENDERCORE_API auto GetShader(const FShaderType* ShaderType) const -> FShader*;
+		auto GetContent(const FVertexFactoryType* Factory) const -> const FShaderMapContent*
+		{
+			if (!Factory) return &Content;
+			const auto It = MeshShaderMaps.find(Factory);
+			return It == MeshShaderMaps.end() ? nullptr : &It->second;
+		}
+		auto GetShader(const FShaderType* Type) const -> FShader* { return Content.GetShader(Type); }
 
 		RENDERCORE_API auto Reset() -> void;
 
 	private:
 		std::shared_ptr<FShaderMapResource> Resource;
-		std::map<FShaderMapKey, uint32> ShaderTypeToIndex;
-		std::vector<std::unique_ptr<FShader>> ShaderInstances;
+		FShaderMapContent Content;
+		std::map<const FVertexFactoryType*, FShaderMapContent> MeshShaderMaps;
 		FPipelineLayoutDesc MergedPipelineLayout;
 		FXxHash128 CacheKey{};
 	};

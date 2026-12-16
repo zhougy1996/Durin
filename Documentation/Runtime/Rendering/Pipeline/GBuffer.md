@@ -92,7 +92,7 @@ Invalid packed bounds are retained conservatively.
 
 Each generic group reserves a contiguous visible-ID interval and one 20-byte indexed
 argument. `FirstIndex` and signed `VertexOffset` preserve direct geometry;
-`FirstInstance` selects the group's interval. Fixed and generated geometry stages
+`FirstInstance` selects the group's interval. Mesh vertex shaders
 add `SV_StartInstanceLocation` to relative `SV_InstanceID`. The 144-byte compute
 uniform contains six translated planes, view origin high/low, relative tolerance,
 work and plane counts, view offsets and the number of visibility-tested lanes. Graphics reuses the ordinary

@@ -113,10 +113,10 @@ TEST_F(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 					for (auto& Proxy : Proxies)
 					{
 						Durin::Testing::ApplyMaterialTestState(*Proxy, Layer);
-						EXPECT_FALSE(Proxy->GetMaterialWithFallback().IsError());
+						EXPECT_FALSE(Proxy->QueryMaterial_RenderThread().IsError());
 					}
 					const auto Resolved = std::chrono::steady_clock::now();
-					for (auto& Proxy : Proxies) (void)Proxy->GetMaterialWithFallback();
+					for (auto& Proxy : Proxies) (void)Proxy->QueryMaterial_RenderThread();
 					const auto End = std::chrono::steady_clock::now();
 					if (Sample < 0) continue;
 					const auto Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Resolved - Begin).count();
@@ -331,7 +331,17 @@ static void MeasurePublicationWorkloads(bool Async)
 					const auto Before = GetShaderBuildStats(); const auto Begin = std::chrono::steady_clock::now();
 					ASSERT_TRUE(RequestMaterialRecompile(*Owners[Consumer]));
 					const auto Submission = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
-					if (Async) FAssetCompilingManager::Get().FinishCompilationForObject(*Owners[Consumer]);
+					if (Async)
+					{
+						// A blocking finish can execute queued translation on the waiting game thread.
+						const auto Deadline = Begin + std::chrono::seconds(30);
+						while (Owners[Consumer]->GetMaterialCompileStatus().State == EMaterialCompileState::Running)
+						{
+							ASSERT_LT(std::chrono::steady_clock::now(), Deadline);
+							FAssetCompilingManager::Get().ProcessAsyncTasks();
+							std::this_thread::yield();
+						}
+					}
 					ASSERT_TRUE(Owners[Consumer]->GetMaterialCompileStatus().IsCurrent());
 					const auto Duration = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
 					const auto After = GetShaderBuildStats();
@@ -450,18 +460,23 @@ TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 
 	for (uint32 Sample = 0; Sample < 25; ++Sample)
 	{
+		// A fresh consumer must acquire the resident map. The original owner already has it.
+		auto* Consumer = NewObject<DMaterialInstanceConstant>();
+		ASSERT_TRUE(Consumer->SetParentEditorOnly(Material));
 		const auto TranslationBefore = MaterialBuildPrivate::GetTranslationStats();
 		const auto ShadersBefore = GetShaderBuildStats();
 		const auto Begin = std::chrono::steady_clock::now();
-		ASSERT_TRUE(RequestMaterialRecompile(*Material));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		ASSERT_TRUE(RequestMaterialRecompile(*Consumer));
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Consumer);
 		const auto Elapsed = std::chrono::steady_clock::now() - Begin;
 		const auto TranslationAfter = MaterialBuildPrivate::GetTranslationStats();
-		ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
-		ASSERT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
+		ASSERT_TRUE(Consumer->GetMaterialCompileStatus().IsCurrent());
+		ASSERT_TRUE(Consumer->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
 		ASSERT_EQ(TranslationAfter.Producers, TranslationBefore.Producers);
 		ASSERT_EQ(GetShaderBuildStats().Compilations, ShadersBefore.Compilations);
-		ASSERT_EQ(&*InitialProgram, &*Material->GetGameThreadShaderMap());
+		ASSERT_EQ(Consumer->GetMaterialCompileDebugInfo().CompiledIdentity, InitialProgram->ShaderMapId);
+		ASSERT_EQ(Consumer->GetGameThreadShaderMap(), InitialProgram);
+		MarkAsGarbage(Consumer);
 		std::cout << "[RetainedShaderMap] sample=" << Sample << " publication_us="
 			<< std::chrono::duration_cast<std::chrono::microseconds>(Elapsed).count() << '\n';
 	}
@@ -969,7 +984,7 @@ TEST_F(FMaterialQualificationTests, WarmInputTiming)
 	FAssetCompilingManager::Get().FinishAllCompilation();
 
 	const auto Directory = Testing::CreateTestFixtureDirectory("WarmMaterialInput");
-	std::string Csv = "workload,sample,retained_request_to_completion_us\n";
+	std::string Csv = "workload,sample,current_request_to_completion_us\n";
 	for (int Sample = -8; Sample < 100; ++Sample)
 		for (int Order = 0; Order < 2; ++Order)
 		{
@@ -977,11 +992,13 @@ TEST_F(FMaterialQualificationTests, WarmInputTiming)
 			auto* Material = Materials[Index];
 			const auto Program = Material->GetGameThreadShaderMap();
 			ASSERT_TRUE(Program);
+			const auto Request = Material->GetMaterialCompileDebugInfo().RequestId;
 			const auto Begin = Clock::now();
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
 			FAssetCompilingManager::Get().FinishAllCompilation();
 			const auto End = Clock::now();
-			ASSERT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
+			// A current owner returns before BeginRequest and never looks up the resident cache.
+			ASSERT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Request);
 			ASSERT_EQ(Material->GetGameThreadShaderMap(), Program);
 			if (Sample >= 0)
 				Csv += std::format("{},{},{}\n", Index ? "nested" : "large", Sample,

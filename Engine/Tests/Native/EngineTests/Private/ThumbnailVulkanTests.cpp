@@ -1,4 +1,5 @@
 #include "NativeRHITestTiming.h"
+#include "Materials/Material.h"
 #include "AssetRegistry/Publication.h"
 #include "Texture/TextureCube.h"
 #include "Texture/Texture2D.h"
@@ -227,7 +228,7 @@ namespace
 			Durin::InitRenderingThread();
 			bStarted = true;
 			RendererLifecycle.Start(Renderer);
-			ASSERT_TRUE(Durin::InitializeDefaultMaterialService());
+			ASSERT_TRUE(Durin::DMaterial::InitDefaultMaterials());
 			Engine.SetTestRendererModule(&Renderer);
 			Durin::GEngine = &Engine;
 			Durin::EnqueueRenderCommand("BeginThumbnailFrame", [](Durin::FRHICommandListImmediate& List) {
@@ -267,7 +268,7 @@ namespace
 			Durin::FlushRenderingCommands();
 			Durin::GEngine = nullptr;
 			Durin::FTexturePreview::ReleaseSharedResources();
-			Durin::ShutdownDefaultMaterialService();
+			Durin::DMaterial::ShutdownDefaultMaterials();
 			Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 			RendererLifecycle.Shutdown();
 			Durin::FlushRenderingCommands();

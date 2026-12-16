@@ -1062,10 +1062,8 @@ namespace Durin
 		struct FPruningTestShader final : FShader
 		{
 			explicit FPruningTestShader(std::span<const FShaderParameterBinding> Resources)
-				: FShader(nullptr, nullptr, {})
-			{
-				Bindings = MakeTestShaderBindings(Resources);
-			}
+				: FShader({.Reflection = {}, .ParameterMap = {}, .Bindings = MakeTestShaderBindings(Resources)})
+			{}
 		};
 
 		struct FMalformedComposedAccessParameters final

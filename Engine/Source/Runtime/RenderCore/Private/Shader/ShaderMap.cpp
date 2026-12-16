@@ -201,41 +201,41 @@ namespace Durin
 		const FShaderCompileOptions& CompileOptions,
 		bool bAllowMixedSources) -> FShaderOperationResult
 	{
-		std::vector<FShaderMapKey> Keys;
-		Keys.reserve(ShaderTypes.size());
-		for (auto* Type : ShaderTypes) Keys.push_back({Type});
-		auto Result = InitializeContent(Keys, Output, CompileOptions, bAllowMixedSources);
+		std::vector<FShaderMapEntry> Entries;
+		Entries.reserve(ShaderTypes.size());
+		for (auto* Type : ShaderTypes) Entries.push_back({{Type}, static_cast<uint32>(Entries.size())});
+		auto Result = InitializeContent(Entries, Output, CompileOptions, bAllowMixedSources);
 		if (!Result) return Result;
 		std::vector<FShaderReflectionData> Stages;
-		Stages.reserve(ShaderInstances.size());
-		for (const auto& Shader : ShaderInstances) Stages.push_back(Shader->GetBindingLayout().GetReflection());
+		Stages.reserve(ShaderTypes.size());
+		for (auto* Type : ShaderTypes) Stages.push_back(GetShader(Type)->GetBindingLayout().GetReflection());
 		Result = BuildPipelineLayoutFromReflection(Stages, MergedPipelineLayout);
 		if (!Result) Reset();
 		return Result;
 	}
 
-	auto FShaderMapBase::InitializeContent(std::span<const FShaderMapKey> Keys,
+	auto FShaderMapBase::InitializeContent(std::span<const FShaderMapEntry> Entries,
 		const FShaderCompilerOutput& Output, const FShaderCompileOptions& CompileOptions,
 		bool bAllowMixedSources) -> FShaderOperationResult
 	{
 		FShaderOperationResult Result;
 		Reset();
-		std::vector<const FShaderType*> ShaderTypes;
-		ShaderTypes.reserve(Keys.size());
-		for (const auto& Key : Keys) ShaderTypes.push_back(Key.Type);
+		std::vector<const FShaderType*> ShaderTypes(Output.CompiledShaders.size());
+		for (const auto& Entry : Entries)
+		{
+			if (!Entry.Key.Type || Entry.ResourceIndex >= ShaderTypes.size())
+				return std::unexpected("Invalid shader resource index or type.");
+			auto& Type = ShaderTypes[Entry.ResourceIndex];
+			if (Type && Type != Entry.Key.Type) return std::unexpected("Conflicting types for shared shader code.");
+			Type = Entry.Key.Type;
+		}
+		if (std::ranges::contains(ShaderTypes, nullptr)) return std::unexpected("Unreferenced shader code.");
 
 		auto EffectiveCompileOptions = CompileOptions;
 		if (!(Result = BuildShaderMapCompileOptions(ShaderTypes, EffectiveCompileOptions, bAllowMixedSources)))
 		{
 			Reset();
 			return Result;
-		}
-
-		if (ShaderTypes.size() != Output.CompiledShaders.size())
-		{
-			return std::unexpected(std::format(
-				"Shader type count ({}) does not match compiled shader count ({})",
-				(ShaderTypes.size()), (Output.CompiledShaders.size())));
 		}
 
 		if (!(Result = BuildShaderMapCacheKey(EffectiveCompileOptions, Output, CacheKey)))
@@ -247,11 +247,10 @@ namespace Durin
 		Resource = CacheKey.IsZero() ? std::make_shared<FShaderMapResource>(Output)
 			: GetShaderMapResourceCache().FindOrAdd(CacheKey, Output);
 
-		for (uint32 ShaderIndex = 0; ShaderIndex < ShaderTypes.size(); ++ShaderIndex)
+		for (const auto& Entry : Entries)
 		{
-			const FShaderType* ShaderType = ShaderTypes[ShaderIndex];
-			checkf(ShaderType, "Shader type must not be null");
-
+			const auto ShaderIndex = Entry.ResourceIndex;
+			const auto* ShaderType = Entry.Key.Type;
 			const FShaderCode& CompiledShader = Resource->GetCode().GetCompiledShader(ShaderIndex);
 			if (CompiledShader.Frequency != ShaderType->GetFrequency())
 			{
@@ -271,47 +270,29 @@ namespace Durin
 				return Result;
 			}
 
-			if (!ShaderTypeToIndex.emplace(Keys[ShaderIndex], ShaderIndex).second)
+			auto& Domain = Entry.Key.Factory ? MeshShaderMaps[Entry.Key.Factory] : Content;
+			auto [It, Added] = Domain.Shaders.try_emplace({ShaderType, Entry.Key.PermutationId});
+			if (!Added)
 			{
 				Reset();
 				return std::unexpected(std::format("Duplicate shader key for '{}'.", ShaderType->GetName()));
 			}
-			std::unique_ptr<FShader> ShaderInstance = ShaderType->CreateShaderInstance(this, CompiledShader.Reflection);
-			if (!ShaderInstance)
+			auto Shader = ShaderType->CreateShaderInstance(this, CompiledShader.Reflection, ShaderIndex,
+				Entry.Key.PermutationId, Entry.Key.Factory, Entry.Parameters);
+			if (!Shader)
 			{
-				Result = std::unexpected(std::format("Shader type '{}' failed to create a shader instance", (std::string(ShaderType->GetName()))));
 				Reset();
-				return Result;
+				return std::unexpected(std::format("Shader type '{}': {}", ShaderType->GetName(), Shader.error()));
 			}
-			if (!(Result = ShaderInstance->InitializeParameterBindings()))
-			{
-				Result.error() = std::format("Shader type '{}': {}", ShaderType->GetName(), Result.error());
-				Reset();
-				return Result;
-			}
-			ShaderInstance->ResourceIndex = ShaderIndex;
-			ShaderInstances.push_back(std::move(ShaderInstance));
+			It->second = std::move(*Shader);
 		}
 		return {};
 	}
 
-	auto FShaderMapBase::FindShaderIndex(const FShaderType* ShaderType, uint32 PermutationId,
-		const FVertexFactoryType* Factory) const -> const uint32*
-	{
-		const auto FoundIt = ShaderTypeToIndex.find({ShaderType, PermutationId, Factory});
-		return FoundIt != ShaderTypeToIndex.end() ? &FoundIt->second : nullptr;
-	}
-
-	auto FShaderMapBase::GetShader(const FShaderType* ShaderType) const -> FShader*
-	{
-		const auto* Index = FindShaderIndex(ShaderType);
-		return Index ? GetShaderByIndex(*Index) : nullptr;
-	}
-
 	auto FShaderMapBase::Reset() -> void
 	{
-		ShaderTypeToIndex.clear();
-		ShaderInstances.clear();
+		Content.Shaders.clear();
+		MeshShaderMaps.clear();
 		MergedPipelineLayout = {};
 		CacheKey = {};
 		Resource.reset();

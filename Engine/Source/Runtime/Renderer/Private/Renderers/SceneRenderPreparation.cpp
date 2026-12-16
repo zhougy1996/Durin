@@ -366,12 +366,12 @@ namespace Durin
 	static auto FindLocalLightReceivers(const FViewInfo& View, const FPreparedStaticMeshView& Meshes) -> FLocalLightReceivers
 	{
 		const auto IsLit = [](const FPreparedStaticMeshDraw& Draw) {
-			const auto& Material = Draw.Command->Material.PlanningPassIdentity;
-			return !Material.bIsSky && Material.ShaderMap.ShadingModel != EMaterialShadingModel::Unlit;
+			const auto& Material = Draw.Command->Material.StaticProperties;
+			return !Material.bIsSky && Material.ShadingModel != EMaterialShadingModel::Unlit;
 		};
 		const auto WritesLitGBuffer = [&](const FPreparedStaticMeshDraw& Draw) {
 			return IsLit(Draw) && Draw.Command->bSupportsGBuffer &&
-				Draw.Command->Material.PlanningPassIdentity.ShaderMap.ShadingModel != EMaterialShadingModel::SingleLayerWater;
+				Draw.Command->Material.StaticProperties.ShadingModel != EMaterialShadingModel::SingleLayerWater;
 		};
 		const bool bForwardOpaque = GetSceneColorRoute(View.Settings.Mode) == ESceneColorRoute::Forward;
 		return {

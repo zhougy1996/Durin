@@ -16,11 +16,9 @@ namespace Durin
 {
 	class DMaterialInterface;
 	class FShaderType;
-	class FMaterialRenderProxy;
 	class FShaderMapBase;
 	struct FMaterialShaders;
-	struct FMaterialShaderQuery;
-	struct FShaderMapQueryResult;
+	struct FMaterialShaderTypes;
 	class FVertexFactoryType;
 	class FShaderCompilingManager;
 	struct FMaterial;
@@ -135,10 +133,10 @@ namespace Durin
 	};
 
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		FMaterialShaderMapId Identity, const FShaderTargetIdentity& Target, std::span<const FShaderCode> Stages)
+		const FShaderTargetIdentity& Target, std::span<const FShaderCode> Stages)
 		-> FMaterialLayoutValidationResult;
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		FMaterialShaderMapId Identity, const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages)
+		const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages)
 		-> FMaterialLayoutValidationResult;
 
 	struct FMaterialTranslationSourceIndex { uint32 SourceOrdinal, ExpressionIndex; };
@@ -163,6 +161,7 @@ namespace Durin
 	private:
 		friend class FMaterialShaderMap;
 		std::shared_ptr<const FShaderMapBase> ShaderContent;
+		bool bModifiesMeshPosition = false;
 	};
 
 	class FMaterialShaderMap final : public FMaterialShaderMapContent
@@ -182,14 +181,15 @@ namespace Durin
 			const auto It = std::ranges::find(CompiledShaders, Variant, &FMaterialCompiledShader::Variant);
 			return It == CompiledShaders.end() ? nullptr : &*It;
 		}
-		// Reads published stages. Only a fixed stage still compiling needs a completion notification.
-		ENGINE_API static auto TryGetShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
-			const FMaterialShaderQuery& Query, FMaterialShaders& Out, FMaterialRenderProxy* Dependent = nullptr) -> FShaderMapQueryResult;
-		ENGINE_API static auto ReleaseFixedShaders() -> void;
+		ENGINE_API auto TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
+			FMaterialShaders& Out) const -> FShaderOperationResult;
+		ENGINE_API auto OwnsShaders(const FMaterialShaders& Shaders) const -> bool;
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;
 		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return CompilationOutput.UniformExpressionSet; }
 		ENGINE_API auto HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool;
+		auto MaterialModifiesMeshPosition() const -> bool { return bModifiesMeshPosition; }
+		ENGINE_API auto IsCompleteDefaultSurface() const -> bool;
 		ENGINE_API auto IsComplete(const FMaterialShaderEntrySet& Required) const -> bool;
 		ENGINE_API auto FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>;
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
@@ -203,7 +203,7 @@ namespace Durin
 		ENGINE_API static auto GetCacheStats() -> std::pair<uint32, uint64>;
 		ENGINE_API auto GetRetainedBytes() const -> uint64;
 		// Finalize generated stages on an unpublished map, without touching the device.
-		ENGINE_API auto FinalizeContent() -> FShaderOperationResult;
+		ENGINE_API auto FinalizeContent(const FMaterialShaderMapLayout* Layout = nullptr) -> FShaderOperationResult;
 		// Called on an unpublished map during assembly.
 		ENGINE_API auto SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void;
 #if DURIN_WITH_EDITOR

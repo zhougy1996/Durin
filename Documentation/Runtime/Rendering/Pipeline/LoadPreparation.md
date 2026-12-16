@@ -163,8 +163,8 @@ Renderer owns Forward/Hybrid/shadow/GBuffer/translucency/HitProxy eligibility an
 raster variants. Main-pass active raster/depth variants and both shadow winding
 variants are required; other warming variants and HitProxy are optional. Excluded
 components emit no requests. Ordinary transforms and instance numeric data do not
-recreate the PSO set. Global, GPU-culling and ErrorMaterial fallback PSOs are outside
-component coverage; draw-time resource resolution covers the selected drawing route.
+recreate the PSO set. Shadow PSOs use the same material substitution as drawing. Global and
+GPU-culling PSOs remain outside component coverage.
 
 Default `DelayUntilPSOPrecached` withholds a proxy until every required request is
 ready. Failed/canceled/stale required work never authorizes publication. Optional

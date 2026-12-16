@@ -1,4 +1,5 @@
 #include "Misc/RuntimePaths.h"
+#include "Materials/Material.h"
 #include "Engine/Engine.h"
 #include "Threading/RunnableThread.h"
 
@@ -26,7 +27,6 @@
 #include "SceneViewExtension.h"
 #include "Client/SceneViewport.h"
 #include "Modules/ModuleManager.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Components/PrimitiveComponent.h"
 #include "Profiling/Profiling.h"
 #include "Application/MonaApplication.h"
@@ -265,8 +265,8 @@ namespace Durin
 		if (const auto Initialized = AssetManager->StartInitialLoading(std::move(Management)); !Initialized)
 			return std::unexpected(Initialized.error());
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::DefaultMaterialBegin);
-		// The service owns its explicit ErrorMaterial fallback policy.
-		(void)InitializeDefaultMaterialService();
+		if (!DMaterial::InitDefaultMaterials())
+			return std::unexpected("A complete Engine default surface material is required before world initialization.");
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::DefaultMaterialReady);
 		// Project modules may add providers after the minimal shell's services.
 		// The first World must capture the complete admitted provider set.
@@ -297,7 +297,7 @@ namespace Durin
 			MainScene->Release();
 			MainScene.reset();
 		}
-		ShutdownDefaultMaterialService();
+		DMaterial::ShutdownDefaultMaterials();
 		if (GRenderingThread)
 		{
 			DestroyFence = std::make_unique<FRenderCommandFence>();

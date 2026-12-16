@@ -347,8 +347,7 @@ telemetry sink is registered, Renderer publishes a snapshot for each successfull
 submitted view.
 
 Opaque and Masked execute first after deterministic value-based grouping. Their
-keys compare effective pass and pipeline state, material/shader identity and
-validated uniform bytes, vertex-factory declaration facts, section geometry,
+keys compare effective pass and pipeline state, validated uniform bytes, vertex-factory declaration facts, section geometry,
 then primitive id, selected LOD, and section index. Pointer addresses and
 unordered-container iteration
 never break ties. Grouping may reduce or preserve state groups but cannot move a
@@ -375,14 +374,19 @@ does not provide per-triangle ordering for intersecting geometry.
 
 ## Material Binding Contract
 
-Local and spline vertex shaders partition accepted bindings once per shader
-in `OnAcceptedParameterBindings`, after typed parameter binding and before
-shader map publication.
-Reflected draw slots owned by the vertex factory use the typed parameter
-structure. The remaining material and pass slots use the compiled surface
-layout. Shader replacement builds a new layout. Each command resolves the
-current factory resources, material range and collections and records static
-pass slots. Layouts retain no draw resources.
+A vertex factory registers parameter classes by shader frequency through
+`TVertexFactoryParameterTraits`. During construction `FMeshMaterialShader`
+asks the factory to bind its own draw fields from the parsed parameter map.
+The common shader fields and factory fields both supply runtime descriptor
+types to the pipeline layout. The shader keeps each set of offsets relative
+to its own host structure.
+
+For each batch element, `GetElementShaderBindings` dispatches through the
+selected factory and frequency. Spline supplies its deformation buffer.
+Local has no draw fields and consumes GPU Scene data through the pass.
+The stream snapshot, material ranges, collections and pass slots have
+separate owners. Selection retains the typed shaders. No extra binding object
+is created on lookup. Shader replacement builds a new layout.
 
 `ValidateStaticMeshMaterialOverrides` returns `std::expected<void, FStaticMeshMaterialOverrideError>`.
 Slot-limit errors retain actual/maximum counts; incompatible-object errors own
@@ -396,8 +400,7 @@ indices, retains removed positions, appends new slots, and maps imported
 sections explicitly. Component resolution at the same index is override, mesh
 default, then the shared Engine `DefaultMaterial` proxy; no slot GUID or source
 metadata crosses the render boundary. An empty slot is normal and emits no
-warning. A missing proxy after binding resolution is structural failure and
-selects ErrorMaterial. The
+warning. A missing proxy records a diagnostic and selects the default. The
 snapshot carries an Engine-owned `FMaterialRenderRepresentation` and a
 separate static shader/pipeline identity. `FStaticMeshRenderer` accepts the
 exact v3 layout identified by `MaterialRenderLayoutV3Id`; it decodes the compact PBR constants, eight UV
@@ -419,15 +422,12 @@ programs may reuse a candidate while distinct programs cannot alias. The effecti
 contains polygon, cull, front-face, depth, and color-blend values, so mirrored
 winding, render mode, and every visible material policy select compatible PSOs.
 
-StaticMesh and SplineMesh vertex stages are registered
-`FMeshMaterialShader` types. Their exact typed map identity combines the
-Material identity with the stable Local or Spline Vertex Factory type and the
-forward, GBuffer, or shadow mesh pass. The shader selection retains typed vertex and fragment
-references. [Pipeline preparation](../Materials/MaterialShaderStages.md#atomic-admission)
-retains their shared layout. Draws must consume these retained bindings
-without a raw shader-map lookup or cast. Forward and shadow map caches remain independent and are
-bounded to 256 exact maps, while their dependent pipeline caches retain at most
-512 entries.
+StaticMesh and SplineMesh select a Local or Spline partition from the material
+shader map. The pass chooses vertex and fragment types and permutation IDs
+within it. A fragment-only request follows the same rule. The shader selection
+retains both typed references and their owner. Different partitions can share
+compiled code and device objects. [Pipeline preparation](../Materials/MaterialShaderStages.md#atomic-admission)
+combines the selected layouts. Draws consume the retained bindings directly.
 Texture resources use role-specific white, black, or flat-normal fallbacks;
 environment irradiance, prefilter, and BRDF-LUT resources are shared by the
 scene renderer and fall back together to black.
@@ -447,11 +447,11 @@ and graph-local arguments never become persistent cached geometry state.
 CPU-instance ID buffer selection likewise belongs to the visible entry. Renderer entry points assert the
 render thread, owning render-pass state, and prepared phase symmetrically.
 
-If the representation identity or field table is unsupported, the Renderer
-reports a `ShaderBinding` resource diagnostic and switches to a complete
-asset-independent ErrorMaterial snapshot before shader-map or pipeline lookup.
-The terminal contains the same validated v3 contract and is not recursively
-validated as another fallback, so no partial payload can reach a draw.
+Invalid publications use the complete default material. Without a usable
+map the pass emits no command. A scene tracks its default proxy so a change
+retires cached commands even when a component lists only authored slots.
+Shadow commands retain the source culling and winding when sharing default
+shaders. Spline deformation stays in the spline factory partition.
 
 ## Source and Payload Compatibility
 

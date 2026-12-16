@@ -41,8 +41,6 @@ namespace Durin
 	auto FRendererResources::InitializeDefaultResources_RenderThread(FRHICommandListImmediate& Commands) -> void
 	{
 		DefaultTextures.Initialize_RenderThread(Commands);
-		const auto& Error = GetErrorMaterialRenderData();
-		require(Error.UniformExpressionCache->UpdateUniformBuffer(Commands, Error.Representation));
 		DMaterialParameterCollection::InitDefaultResources(Commands);
 		const auto CreateDefaultBuffer = [&](const char* Name, const auto& Value) {
 			auto Desc = FRHIBufferCreateDesc::Create(Name, sizeof(Value), sizeof(Value),

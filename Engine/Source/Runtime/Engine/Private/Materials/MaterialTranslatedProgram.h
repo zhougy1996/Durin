@@ -45,6 +45,11 @@ namespace Durin
 			}
 			std::vector<FShaderMacroDefinition> Macros;
 		};
+		// A code variant can feed several factory-specific shader instances.
+		using FMeshPartitions = std::map<FMaterialShaderVariant, std::vector<const FVertexFactoryType*>>;
+		FMeshPartitions MeshPartitions;
+		static auto BuildMeshPartitions(const FMaterialShaderEntrySet& Variants, const FMaterialStaticProperties& Properties,
+			const FMaterialCompilerEnvironment& Environment) -> FMeshPartitions;
 		auto GetVariants() const -> const FMaterialShaderEntrySet& { return Variants; }
 		auto SelectDependencies(FMaterialCompilerEnvironment& Environment) const -> void;
 		FXxHash128 ContractHash{};
@@ -69,7 +74,7 @@ namespace Durin
 	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
 		EShaderFrequency Frequency, const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
-	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, FMaterialShaderMapId Identity,
+	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output,
 		const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderMapLayout* Selected) -> bool;
 	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
 		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
@@ -177,6 +182,6 @@ namespace Durin
 		const FMaterialShaderMap* Reusable = nullptr, FMaterialShaderMapId AdmittedId = {}) -> FMaterialProgramPreparationResult;
 	auto BuildMaterialCompilationOutput(const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity,
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
 		const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderMapLayout& Shaders) -> FMaterialCompilationOutput;
 }

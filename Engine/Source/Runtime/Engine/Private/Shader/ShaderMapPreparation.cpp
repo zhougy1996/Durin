@@ -1,5 +1,4 @@
 #include "Shader/ShaderMapPreparation.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/Shader.h"
@@ -147,8 +146,7 @@ namespace Durin
 			FShaderCompileOptions Options(GetRuntimeShaderTarget());
 			if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result)
 			{ Error = std::string(Result.error()); return; }
-			// Match the registered-type environment used by the Cook producer and
-			// material fixed-stage compilation before publishing a preparation key.
+			// Match the registered-type environment used by the Cook producer.
 			for (const auto* Type : Types)
 				Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
 					Type->GetFrequency(), Options.Target}, Options);
@@ -192,7 +190,6 @@ namespace Durin
 	auto InvalidateShaderMapPreparations() -> void
 	{
 		++PreparationEpoch;
-		FMaterialShaderMap::ReleaseFixedShaders();
 	}
 
 	auto InitializeShaderMapFromTypes(FShaderMapBase& Map,
@@ -231,7 +228,7 @@ namespace Durin
 						return Code.SourceEntryPoint == Type->GetEntryPoint() && Code.Frequency == Type->GetFrequency();
 					});
 					if (Found == Prepared->Output->CompiledShaders.end())
-						return std::unexpected(std::format("Material shader map is missing type '{}'.", Type->GetName()));
+						return std::unexpected(std::format("Prepared shader map is missing type '{}'.", Type->GetName()));
 					Output.CompiledShaders.push_back(*Found);
 				}
 				return Map.Initialize(ShaderTypes, Output, EffectiveCompileOptions);

@@ -50,7 +50,7 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 		if (auto Result = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)); !Result) return Result;
 		GeometryDepthCaptureOutput = {.Status = EShaderBuildStatus::Ok};
 		for (const auto* Type : Types)
-			GeometryDepthCaptureOutput.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(*Map.FindShaderIndex(Type)));
+			GeometryDepthCaptureOutput.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(Map.GetShader(Type)->GetResourceIndex()));
 		return {};
 	}
 	inline auto ReadGeometryTexture(FRHICommandListImmediate& CommandList, FRHITexture* Source, FByteBuffer& Pixels, bool bDepth = false) -> void

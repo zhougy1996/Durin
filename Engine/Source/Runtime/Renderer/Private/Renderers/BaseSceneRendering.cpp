@@ -197,10 +197,10 @@ namespace Durin::RendererPrivate
 		public:
 			using FMeshPassProcessor::FMeshPassProcessor;
 			auto GetPass() const -> EMeshPipelinePass override { return Pass; }
-			auto IsMaterialRelevant(const FMaterialPlanningPassIdentity& Material, bool bSupportsGBuffer) const -> bool override
+			auto IsMaterialRelevant(const FMaterialStaticProperties& Material, bool bSupportsGBuffer) const -> bool override
 			{
-				const bool bTranslucent = Material.ShaderMap.BlendMode == EMaterialBlendMode::Translucent;
-				const bool bWater = Material.ShaderMap.ShadingModel == EMaterialShadingModel::SingleLayerWater;
+				const bool bTranslucent = Material.BlendMode == EMaterialBlendMode::Translucent;
+				const bool bWater = Material.ShadingModel == EMaterialShadingModel::SingleLayerWater;
 				if constexpr (Pass == EMeshPipelinePass::SortedTranslucency) return bTranslucent;
 				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth)
 					return bWater && !bTranslucent;
@@ -209,16 +209,16 @@ namespace Durin::RendererPrivate
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override
 			{ return (Pass == EMeshPipelinePass::Forward || Pass == EMeshPipelinePass::Sky) ? Config.Settings.bForward : Config.Settings.bHybrid; }
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassForward; }
-			auto GetFragmentShader(FMaterialShaderBlendModeKey) const -> FMeshPassFragmentShader override
+			auto GetFragmentShader(EMaterialBlendMode) const -> FMeshPassFragmentShader override
 			{
 				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater) return {&FSingleLayerWaterFragmentShader::StaticType()};
 				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWaterDepth) return {&FSingleLayerWaterDepthFragmentShader::StaticType()};
-				else return {&FSurfaceFragmentShader::StaticType(), "Surface.Forward"};
+				else return {&FSurfaceFragmentShader::StaticType()};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 8); }
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				FMaterialShaderBlendModeKey Blend, bool bReversedZ) const -> FMeshPipelineDescription override
+				EMaterialBlendMode Blend, bool bReversedZ) const -> FMeshPipelineDescription override
 			{
 				FMeshPipelineDescription Result{.Topology = Topology, .Rasterizer = State.Rasterizer, .Depth = State.Depth};
 				if constexpr (Pass == EMeshPipelinePass::Sky || Pass == EMeshPipelinePass::HybridSky)

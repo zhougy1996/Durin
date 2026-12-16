@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialRenderProxy.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/MeshGeometryRecord.h"
 #include "Rendering/StaticMeshBatchBinding.h"
@@ -77,7 +76,7 @@ namespace Durin
 		Batch.PublishedMaterials.reserve(Record->GetElements().size());
 		for (const auto& Geometry : Record->GetElements())
 		{
-			Batch.PublishedMaterials.push_back(QueryMeshMaterial_RenderThread(Proxy.GetMaterialRenderProxy(Geometry.MaterialSlotIndex)));
+			Batch.PublishedMaterials.push_back(FMaterialRenderProxy::ResolveMaterial(Proxy.GetMaterialRenderProxy(Geometry.MaterialSlotIndex)));
 		}
 		Collector.Add(std::move(Batch));
 	}

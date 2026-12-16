@@ -1,4 +1,5 @@
 #include "Rendering/StaticMeshSceneProxy.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Rendering/StaticMeshBatchCollection.h"
 #include "Materials/MaterialShaderMap.h"
 
@@ -50,7 +51,7 @@ namespace Durin
 		CheckRenderingThread();
 		const auto Key = Proxy.GetReference();
 		if (const auto Found = Materials.find(Key); Found != Materials.end()) return Found->second;
-		return Materials.emplace(Key, QueryMeshMaterial_RenderThread(Proxy)).first->second;
+		return Materials.emplace(Key, FMaterialRenderProxy::ResolveMaterial(Proxy)).first->second;
 	}
 
 	auto FStaticMeshSceneProxy::CanBeOccluded() const -> bool
@@ -78,8 +79,8 @@ namespace Durin
 			constexpr uint8 ShadowPassUsage = 4;
 			return Material.ShaderMap->GetCompilationOutput().FeatureLevel == FeatureLevel
 				&& ShaderMap.GetCompilationOutput().Domain == EMaterialDomain::Surface
-				&& !Material.PlanningPassIdentity.bTwoSided
-				&& Material.PlanningPassIdentity.ShaderMap.ShadingModel != EMaterialShadingModel::SingleLayerWater
+				&& !Material.StaticProperties.bTwoSided
+				&& Material.StaticProperties.ShadingModel != EMaterialShadingModel::SingleLayerWater
 				&& (ShaderMap.GetCompilationOutput().StaticProperties.GeometryUsage & LocalVertexFactoryUsage) != 0
 				&& (ShaderMap.GetCompilationOutput().StaticProperties.PassUsage & ShadowPassUsage) != 0;
 		}

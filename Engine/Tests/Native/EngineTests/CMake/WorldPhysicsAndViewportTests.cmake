@@ -131,7 +131,8 @@ if(DURIN_WITH_EDITOR)
 	durin_add_native_test(ViewportTests
 		KIND feature
 		DOMAINS viewport
-		MODULES engine level-editor mona static-mesh-build
+		MODULES engine level-editor mona static-mesh-build renderer
+		ENVIRONMENTS authored-shaders
 		STACKS editor
 		ENVIRONMENTS authored-shaders
 		PRIVATE_SOURCE_OWNER LevelEditor

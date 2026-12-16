@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "RHIFeatureLevel.h"
 #include "Materials/MaterialRenderTypes.h"
 #include "Materials/MaterialTypes.h"
 #include "Materials/MaterialParameterValues.h"
@@ -62,7 +63,9 @@ namespace Durin
 	class FMaterialRenderProxy final : public FRenderResource
 	{
 	public:
-		FMaterialRenderProxy() = default;
+		explicit FMaterialRenderProxy(std::optional<ERHIFeatureLevel> Level = {}) : FeatureLevel(Level) {}
+		ENGINE_API static auto GetDefaultMaterial_RenderThread(ERHIFeatureLevel Level) -> FMaterialRenderProxy*;
+		ENGINE_API static auto ResolveMaterial(const FMaterialRenderProxyRef& Proxy) -> const FMaterialRenderData&;
 		ENGINE_API auto AddSceneReference(FSceneInterface& Scene) -> void;
 		ENGINE_API auto RemoveSceneReference(FSceneInterface& Scene) -> void;
 		ENGINE_API auto ReleaseRHI() -> void override;
@@ -102,8 +105,7 @@ namespace Durin
 		ENGINE_API auto GetMaterialNoFallback() -> const FMaterialRenderData*;
 		// RenderThread only. Reports the requested publication, including pending work.
 		ENGINE_API auto QueryMaterial_RenderThread() -> const FMaterialRenderData&;
-		// RenderThread only. Selects a drawable publication, including a default
-		// surface material while compiling or the error material when needed.
+		// RenderThread only. Resolve the whole material. The error record is diagnostic only.
 		ENGINE_API auto GetMaterialWithFallback() -> const FMaterialRenderData&;
 
 		ENGINE_API auto GetPublicationCount_RenderThread() const -> uint64;
@@ -125,7 +127,6 @@ namespace Durin
 		bool bGameThreadCompiling = false;
 		bool bCompilingInitialized = false;
 		auto RecordUpdate_RenderThread() -> void;
-		friend struct FFixedMaterialShader;
 		auto InvalidateStaticDrawLists_RenderThread() -> void;
 		auto InvalidateOcclusionHistory_RenderThread() -> void;
 		auto CanPreserveOcclusionForParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) const -> bool;
@@ -136,7 +137,8 @@ namespace Durin
 		uint64 PublicationCount = 0;
 		uint64 ResolutionCount = 0;
 		bool bHasResolvedData = false;
-		bool bProgramUsesWPO = false;
+		const std::optional<ERHIFeatureLevel> FeatureLevel;
+		bool bHasCompleteShaderMap = false;
 		bool bHasValidatedOpaqueDepth = false;
 		bool bDrawListsAlreadyUpdated = false;
 

@@ -414,7 +414,7 @@ namespace Durin::RendererPrivate
 				Item.bSourceReady = (Pass == EMeshPipelinePass::GBuffer || Pass == EMeshPipelinePass::ShadowDepth)
 					|| (Primitive->PrimitiveId != InvalidPrimitiveComponentId && Primitive->CollectedBinding
 					&& Primitive->CollectedBinding->Declaration && Draw.Command->Geometry.ElementCount != 0
-					&& std::isfinite(Draw.TranslucentSortDepth) && Draw.Command->PipelineKey.Material == Draw.Command->Material.PlanningPassIdentity
+					&& std::isfinite(Draw.TranslucentSortDepth)
 					&& Draw.Command->SortKey.Pipeline[0] == static_cast<uint32>(Item.BasePass) && Draw.Command->Pass == Item.BasePass);
 				if (Source.SceneData) Item.NumInstances = Source.SceneData->RangeInstanceCount;
 			}

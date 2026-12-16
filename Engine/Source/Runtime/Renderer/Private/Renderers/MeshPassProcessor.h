@@ -34,18 +34,16 @@ namespace Durin::RendererPrivate
 {
 	struct FStaticMeshCommandBuildContext;
 	class FMeshVertexFactoryImplementation;
-	class FCompiledSurfaceBindingLayout;
 	struct FMeshPassFragmentShader
 	{
 		FShaderType* Type = nullptr;
-		const char* FixedRequest = nullptr;
 		uint32 PermutationId = 0;
 	};
 	// A borrowed projection of an already admitted batch element. Visibility and
 	// geometry ownership remain with the existing prepared mesh representation.
 	struct FMeshPassProcessorBatch
 	{
-		const FMaterialPlanningPassIdentity& Material;
+		const FMaterialStaticProperties& Material;
 		const FMeshVertexFactoryImplementation& Factory;
 		FMeshPipelineState PipelineState;
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology;
@@ -363,18 +361,20 @@ namespace Durin::RendererPrivate
 		RENDERER_API virtual auto AddMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
 			uint64 BatchElementMask, int32 StaticMeshId) -> void;
 		RENDERER_API auto BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input) const -> FShaderCompletion;
+		auto HasPassShaders(const FMaterialRenderData& Material, const FMeshVertexFactoryImplementation& Factory,
+			ERHIFeatureLevel FeatureLevel) const -> bool;
 		auto SelectMaterial(const FMaterialRenderData& Requested, const FMaterialRenderData* Fallback,
 			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
 			bool bSupportsGBuffer) const -> const FMaterialRenderData*;
 		// Filter prospective batches before requesting shader or pipeline resources.
-		RENDERER_API auto ShouldDrawBatch(const FMaterialPlanningPassIdentity& Material, const FMeshVertexFactoryImplementation& Factory,
+		RENDERER_API auto ShouldDrawBatch(const FMaterialStaticProperties& Material, const FMeshVertexFactoryImplementation& Factory,
 			const FPrimitiveRenderParticipation& Participation, bool bSupportsGBuffer) const -> bool;
 		auto ShouldDrawBatch(const FMeshPassProcessorBatch& Batch) const -> bool
 		{
 			return ShouldDrawBatch(Batch.Material, Batch.Factory, Batch.Participation, Batch.bSupportsGBuffer);
 		}
 		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,
-			const std::shared_ptr<const FMaterialShaderMap>& Program, FMeshPassShaders& Out, FMaterialRenderProxy* Dependent = nullptr) const -> FShaderMapQueryResult;
+			const std::shared_ptr<const FMaterialShaderMap>& Program, FMeshPassShaders& Out) const -> FShaderOperationResult;
 		auto ResolvePipeline(const FMeshPassProcessorBatch& Batch, const std::shared_ptr<const FMaterialShaderMap>& Program,
 			FRHIVertexDeclaration* Declaration) const -> FMeshPassShaderBindings;
 		RENDERER_API auto PreparePipeline(const FMeshPassProcessorBatch& Batch,
@@ -382,16 +382,16 @@ namespace Durin::RendererPrivate
 		RENDERER_API auto BuildPSOInitializer(const FMeshPassProcessorBatch& Batch, const FMeshPassShaders& Shaders,
 			FRHIVertexDeclaration* Declaration, FGraphicsPipelineStateInitializer& Out) const -> FShaderCompletion;
 
-		virtual auto IsMaterialRelevant(const FMaterialPlanningPassIdentity&, bool) const -> bool { return true; }
+		virtual auto IsMaterialRelevant(const FMaterialStaticProperties&, bool) const -> bool { return true; }
 		virtual auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool = 0;
-		RENDERER_API auto IsMeshRelevant(const FMaterialPlanningPassIdentity& Material,
+		RENDERER_API auto IsMeshRelevant(const FMaterialStaticProperties& Material,
 			const FPrimitiveRenderParticipation& Participation = {}, bool bSupportsGBuffer = true) const -> bool;
 		RENDERER_API auto SupportsVertexFactory(const FMeshVertexFactoryImplementation& Factory) const -> bool;
 		virtual auto GetVertexFactoryPass() const -> uint32 = 0;
-		virtual auto GetFragmentShader(FMaterialShaderBlendModeKey BlendMode) const -> FMeshPassFragmentShader = 0;
+		virtual auto GetFragmentShader(EMaterialBlendMode BlendMode) const -> FMeshPassFragmentShader = 0;
 		virtual auto DescribeMeshDraw(const FMeshPipelineState& State,
 			FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-			FMaterialShaderBlendModeKey BlendMode = EMaterialBlendMode::Opaque, bool bReversedZ = false) const -> FMeshPipelineDescription = 0;
+			EMaterialBlendMode BlendMode = EMaterialBlendMode::Opaque, bool bReversedZ = false) const -> FMeshPipelineDescription = 0;
 		virtual auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config,
 			const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> = 0;
 
@@ -416,13 +416,8 @@ namespace Durin::RendererPrivate
 		{
 			uint32 MeshPass = 0;
 			FMaterialShaderTypes Types;
-			const char* FixedFragmentRequest = nullptr;
 			FMeshPipelineDescription Description;
-
-			auto GetShaderQuery(const FMeshPassProcessorBatch& Batch, const FMaterialShaderMap* Program) const -> FMaterialShaderQuery;
 		};
-		static auto BindShaders(const FMeshVertexFactoryImplementation& Factory, const FSelection& Selection,
-			FMeshPassShaders& Candidate) -> FShaderMapQueryResult;
 		auto SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out, std::string& Error) const -> bool;
 		auto ResolvePipelineShaders(const FMeshPassProcessorBatch& Batch, const FMeshPassShaders& Shaders,
 			FRHIVertexDeclaration* Declaration, FSelection& Selection, FBoundShaders& Bound) const

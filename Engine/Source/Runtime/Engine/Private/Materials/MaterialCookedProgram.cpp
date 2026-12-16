@@ -68,10 +68,6 @@ namespace Durin
 			Transfer.Value(Output.Domain); Transfer.Value(Output.Quality); Transfer.Value(Output.FeatureLevel); Transfer.Value(Output.bIncludeEditorPasses);
 			Transfer.Sequence(Output.Entries, MaterialProgramMaxShaderEntries, [&](auto& Entry) {
 				auto& Key = Entry.Shader;
-				Transfer.Value(Key.Material.RenderLayout.Version); Transfer.Value(Key.Material.RenderLayout.Id);
-				Transfer.Value(Key.Material.ProgramIdentity.Digest);
-				Transfer.Value(Key.Material.BlendMode.Value); Transfer.Value(Key.Material.ShadingModel.Value);
-				Transfer.Value(Key.Material.OpacityMaskThreshold);
 				Transfer.String(Key.ShaderType, 128); Transfer.String(Key.EntryPoint, 128); SerializeMaterialTarget(Transfer.Ar, Key.Target);
 				Transfer.Value(Key.PermutationId); Transfer.Value(Key.Frequency); Transfer.Value(Key.PassContractVersion);
 				Transfer.Value(Key.OutputLayout.Version); Transfer.Value(Key.OutputLayout.Id);

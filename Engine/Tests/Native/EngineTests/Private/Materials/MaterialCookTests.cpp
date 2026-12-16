@@ -40,8 +40,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	const auto Root = Testing::CreateTestFixtureDirectory("MaterialCookVariants");
 	const auto Content = Root / "Authored";
 	std::filesystem::create_directories(Content);
+	std::filesystem::create_directories(Root / "Engine" / "Materials");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/MaterialTests/", .Owner = EMountOwner::Test,
-		.Root = Content, .bAutoScan = true, .bContentWritable = true}};
+		.Root = Content, .bAutoScan = true, .bContentWritable = true},
+		FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Engine,
+			.Root = Root / "Engine", .bAutoScan = true, .bContentWritable = true}};
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid());
 	FPackagePath BasePath, InstancePath, TextureInstancePath;
@@ -370,5 +373,17 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 6u);
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
+	// The final replay boots the default surface from the same package and shader library as the instances.
+	FPackagePath DefaultPath;
+	ASSERT_TRUE(FPackagePath::TryCreate(DMaterial::DefaultMaterialPackagePath, DefaultPath));
+	DMaterial* Default = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(DefaultPath, Default));
+	ASSERT_TRUE(SavePackage(Default->GetPackage()));
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	auto WithDefault = Request;
+	WithDefault.ExplicitRoots.push_back(DefaultPath);
+	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
+	ASSERT_EQ(Result.Packages.size(), 7u);
+	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(DefaultPath, true));
 	ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(nullptr));
 }

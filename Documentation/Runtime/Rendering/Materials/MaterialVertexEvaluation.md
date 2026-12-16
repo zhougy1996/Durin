@@ -65,7 +65,7 @@ thumbnails use the accepted vertex artifact with their selected fragment.
 Vertex parameter batches combine geometry bindings with reflected material,
 view and collection bindings. Their reuse key includes primitive, material,
 pass and shader so sections with distinct WPO parameters cannot share stale
-vertex bindings. Opaque shadows retain a fixed resource-free fragment but now
-prepare material resources for the vertex stage. Hit proxies use world collection
-snapshots with the same schema checks as mesh passes. The independent fixed
-error-material path remains available without authored graphs or compiler sources.
+vertex bindings. Opaque shadows select a resource-free fragment in the same
+factory partition as the vertex shader. Displacement keeps the material's own
+map. Hit proxies use world collection snapshots with the same schema checks
+as mesh passes. Cooked games load the complete default material map for fallback.

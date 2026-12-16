@@ -36,17 +36,6 @@ namespace Durin
 			FXxHash128Builder& Builder,
 			const FMaterialShaderPermutationIdentity& Identity) -> void
 		{
-			Builder.UpdateValue(Identity.Material.RenderLayout.Version);
-			Builder.UpdateValue(Identity.Material.RenderLayout.Id.A);
-			Builder.UpdateValue(Identity.Material.RenderLayout.Id.B);
-			Builder.UpdateValue(Identity.Material.RenderLayout.Id.C);
-			Builder.UpdateValue(Identity.Material.RenderLayout.Id.D);
-			Builder.UpdateValue(Identity.Material.ProgramIdentity.Digest.HashLow);
-			Builder.UpdateValue(Identity.Material.ProgramIdentity.Digest.HashHigh);
-			Builder.UpdateValue(Identity.Material.BlendMode.Value);
-			Builder.UpdateValue(Identity.Material.ShadingModel.Value);
-			Builder.UpdateValue(std::bit_cast<uint32>(
-				Identity.Material.OpacityMaskThreshold));
 			Builder.Update(Identity.ShaderType);
 			Builder.UpdateValue(uint8{0});
 			Builder.Update(Identity.EntryPoint);
@@ -64,13 +53,6 @@ namespace Durin
 			const FMaterialShaderPermutationIdentity& Identity)
 		{
 			return std::tie(
-				Identity.Material.RenderLayout.Version,
-				Identity.Material.RenderLayout.Id,
-				Identity.Material.ProgramIdentity.Digest.HashHigh,
-				Identity.Material.ProgramIdentity.Digest.HashLow,
-				Identity.Material.BlendMode.Value,
-				Identity.Material.ShadingModel.Value,
-				Identity.Material.OpacityMaskThreshold,
 				Identity.ShaderType,
 				Identity.EntryPoint,
 				Identity.Target.Platform, Identity.Target.Backend, Identity.Target.IntermediateFormat,
@@ -104,13 +86,7 @@ namespace Durin
 		const FMaterialShaderPermutationIdentity& Identity) -> std::string
 	{
 		return std::format(
-			"layout-version={},layout-id={},program={},blend={},shading={},mask-bits={},type={},entry={},target={},permutation={},frequency={},pass-contract={},output-layout={}:{}",
-			Identity.Material.RenderLayout.Version,
-			Identity.Material.RenderLayout.Id.ToString(),
-			Identity.Material.ProgramIdentity.ToString(),
-			Identity.Material.BlendMode.Value,
-			Identity.Material.ShadingModel.Value,
-			std::bit_cast<uint32>(Identity.Material.OpacityMaskThreshold),
+			"type={},entry={},target={},permutation={},frequency={},pass-contract={},output-layout={}:{}",
 			Identity.ShaderType, Identity.EntryPoint, GetMaterialTargetLabel(Identity.Target),
 			Identity.PermutationId, static_cast<uint8>(Identity.Frequency), Identity.PassContractVersion,
 			Identity.OutputLayout.Version, Identity.OutputLayout.Id.ToString());

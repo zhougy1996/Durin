@@ -738,7 +738,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		const auto Expected = CompileMaterialLayout(Artifact.GetUniformExpressionSet().ActiveParameters);
 		if (!Expected) return Expected.Validation;
 		if (Expected.Layout != Artifact.GetUniformExpressionSet().Layout) return {.Error = EMaterialLayoutError::InvalidField};
-		const auto OutputContract = ValidateMaterialCompilationOutput(Artifact.GetCompilationOutput(), Artifact.ShaderMapId, Artifact.Target, Artifact.CompiledShaders);
+		const auto OutputContract = ValidateMaterialCompilationOutput(Artifact.GetCompilationOutput(), Artifact.Target, Artifact.CompiledShaders);
 		if (!OutputContract) return OutputContract;
 		auto OrderedEntries = Artifact.RequiredEntries;
 		std::ranges::sort(OrderedEntries);

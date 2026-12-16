@@ -233,57 +233,6 @@ namespace Durin
 			return Formats;
 		}
 
-		auto HasSpirvInputBuiltIn(
-			const FShaderCode& Shader,
-			uint32 BuiltIn
-		) -> bool
-		{
-			constexpr uint16 OpDecorate = 71;
-			constexpr uint16 OpVariable = 59;
-			constexpr uint32 DecorationBuiltIn = 11;
-			constexpr uint32 StorageClassInput = 1;
-			std::vector<uint32> Words(
-				Shader.Code.size() / sizeof(uint32)
-			);
-			std::memcpy(
-				Words.data(),
-				Shader.Code.data(),
-				Shader.Code.size()
-			);
-
-			std::set<uint32> BuiltInIds;
-			std::set<uint32> InputIds;
-			for (size_t Offset = 5; Offset < Words.size();)
-			{
-				const uint32 Instruction = Words[Offset];
-				const uint16 WordCount =
-					static_cast<uint16>(Instruction >> 16);
-				const uint16 OpCode =
-					static_cast<uint16>(Instruction & 0xffffu);
-				if (WordCount == 0
-					|| Offset + WordCount > Words.size())
-				{
-					return false;
-				}
-				if (OpCode == OpDecorate && WordCount >= 4
-					&& Words[Offset + 2] == DecorationBuiltIn
-					&& Words[Offset + 3] == BuiltIn)
-				{
-					BuiltInIds.insert(Words[Offset + 1]);
-				}
-				else if (OpCode == OpVariable && WordCount >= 4
-						 && Words[Offset + 3] == StorageClassInput)
-				{
-					InputIds.insert(Words[Offset + 2]);
-				}
-				Offset += WordCount;
-			}
-			return std::ranges::any_of(
-				BuiltInIds,
-				[&InputIds](uint32 Id) { return InputIds.contains(Id); }
-			);
-		}
-
         auto ExpectResource(const FShaderCode& Shader, std::string_view Name,
             ERHIBindingType Type, EShaderStageFlags Stage) -> void
         {
@@ -818,42 +767,34 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		EXPECT_TRUE(PipelineLayout.PushConstantRanges.empty());
 	}
 
-	TEST_F(FShaderReflectionTests, ErrorTerminalPreservesVertexAbiWithoutFragmentDescriptors)
+	TEST_F(FShaderReflectionTests, MeshVertexShaderPreservesVertexAbi)
 	{
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
 			/ "StaticMeshBasePass.slang";
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.VirtualShaderPath = "/Engine/StaticMeshBasePass";
-		Options.EntryPoints = {"VertexMain", "FragmentMain"};
+		Options.EntryPoints = {"VertexMain"};
 		Options.Frequencies = {
-			EShaderFrequency::Vertex,
-			EShaderFrequency::Fragment
+			EShaderFrequency::Vertex
 		};
 
 		FSlangShaderCompiler Compiler;
 		const FShaderCompilerOutput Output =
 			Compiler.Compile(ShaderPath.string(), Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
+		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
 		const FShaderCode& VertexShader =
 			Output.CompiledShaders[0];
-		const FShaderCode& FragmentShader =
-			Output.CompiledShaders[1];
 
 		EXPECT_EQ(VertexShader.SourceEntryPoint, "VertexMain");
-		EXPECT_EQ(FragmentShader.SourceEntryPoint, "FragmentMain");
 		EXPECT_EQ(VertexShader.BinaryEntryPoint, "main");
-		EXPECT_EQ(FragmentShader.BinaryEntryPoint, "main");
-		// Constant error color does not consume the FrontFacing built-in.
-		EXPECT_FALSE(HasSpirvInputBuiltIn(FragmentShader, 17u));
 		EXPECT_EQ(
 			GetSpirvInputLocations(VertexShader),
 			(std::set<uint32>{0, 1, 2, 3, 4, 5, 6, 7})
 		);
 
 		EXPECT_EQ(VertexShader.Reflection.StaticSlotLayoutId, FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId());
-		EXPECT_EQ(FragmentShader.Reflection.StaticSlotLayoutId, 0u);
 		ASSERT_EQ(VertexShader.Reflection.ResourceBindings.size(), 6u);
 		for (const auto Name : {"MaterialView", "GPUScenePrimitiveSceneData", "GPUSceneInstanceSceneData",
 			"GPUSceneInstancePayloadData", "GPUSceneInstanceIds", "InstanceCullingDrawOffset"}) {
@@ -863,8 +804,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			EXPECT_EQ(Binding->ArraySize, 1u);
 			EXPECT_EQ(Binding->StageFlags, EShaderStageFlags::Vertex);
 		}
-		EXPECT_TRUE(FragmentShader.Reflection.ResourceBindings.empty());
-		EXPECT_TRUE(FragmentShader.Reflection.PushConstantRanges.empty());
 		FPipelineLayoutDesc PipelineLayout;
 		FShaderOperationResult ErrorMessage;
 		ASSERT_TRUE((ErrorMessage = BuildPipelineLayoutFromShaders(Output.CompiledShaders, PipelineLayout))) << std::string(ErrorMessage.error());
@@ -877,54 +816,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			ASSERT_NE(Slot, ViewLayout.end());
 			EXPECT_EQ(Slot->Type, Binding.Type);
 			EXPECT_EQ(Slot->StageFlags, Binding.StageFlags);
-		}
-	}
-
-	TEST_F(FShaderReflectionTests, GeometryErrorPassPublishesFourTargetsForEveryVertexFactoryDomain)
-	{
-		const std::filesystem::path ShaderPath =
-			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
-			/ "StaticMeshBasePass.slang";
-		const std::array<std::pair<const char*, const char*>, 2> Domains{{
-			{"Local", nullptr},
-			{"Spline", "DURIN_SPLINE_MESH"},
-		}};
-		FSlangShaderCompiler Compiler;
-		for (const auto& [Name, DomainMacro] : Domains)
-		{
-			FShaderCompileOptions Options(VulkanShaderTarget);
-			Options.VirtualShaderPath = "/Engine/StaticMeshBasePass";
-			Options.EntryPoints = {"VertexMain", "GeometryFragmentMain"};
-			Options.Frequencies = {
-				EShaderFrequency::Vertex,
-				EShaderFrequency::Fragment
-			};
-			Options.Macros.emplace_back("DURIN_MATERIAL_BLEND_MODE", "1");
-			Options.Macros.emplace_back("DURIN_MATERIAL_SHADING_MODEL", "1");
-			Options.Macros.emplace_back(
-				"DURIN_MATERIAL_OPACITY_MASK_THRESHOLD_BITS",
-				"1056964608"
-			);
-			if (DomainMacro != nullptr)
-				Options.Macros.emplace_back(DomainMacro, "1");
-
-			const FShaderCompilerOutput Output =
-				Compiler.Compile(ShaderPath.string(), Options);
-			ASSERT_TRUE(Output) << Name << ": " << FormatShaderCompilerErrors(Output.Errors);
-			ASSERT_EQ(Output.CompiledShaders.size(), 2u) << Name;
-			const FShaderCode& Fragment = Output.CompiledShaders[1];
-			EXPECT_EQ(Fragment.SourceEntryPoint, "GeometryFragmentMain")
-				<< Name;
-			EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0, 1, 2, 3})) << Name;
-			// The fixed error material writes constant outputs without reading FrontFacing.
-			EXPECT_FALSE(HasSpirvInputBuiltIn(Fragment, 17u)) << Name;
-			ASSERT_TRUE(Fragment.Reflection.ResourceBindings.empty())
-				<< Name;
-			EXPECT_EQ(FindBinding(Fragment, "Lighting"), nullptr) << Name;
-			EXPECT_EQ(FindBinding(Fragment, "EnvironmentIrradiance"), nullptr)
-				<< Name;
-			EXPECT_EQ(FindBinding(Fragment, "DirectionalShadowTexture"), nullptr)
-				<< Name;
 		}
 	}
 
@@ -1105,10 +996,9 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         for (size_t Index : {1u, 2u}) {
             FShaderType ReplayType(std::format("ContactReplay{}", Index), "/Unit/Replay", Options.Frequencies[Index],
                 Options.EntryPoints[Index], {}, nullptr, nullptr, nullptr, &Metadata);
-            FShader Shader(&ReplayType, nullptr, Runtime.CompiledShaders[Index].Reflection);
-            const auto Bound = Shader.InitializeParameterBindings();
-            ASSERT_TRUE(Bound) << Bound.error();
-            const auto Bindings = Shader.GetParameterBindings();
+            auto Shader = ReplayType.CreateShaderInstance(nullptr, Runtime.CompiledShaders[Index].Reflection);
+            ASSERT_TRUE(Shader) << Shader.error();
+            const auto Bindings = (*Shader)->GetParameterBindings();
             const auto Params = std::ranges::find(Bindings, "Params", &FShaderParameterBinding::Name);
             ASSERT_NE(Params, Bindings.end());
             EXPECT_EQ(Params->SetIndex, 2u); EXPECT_EQ(Params->BindingIndex, 11u);

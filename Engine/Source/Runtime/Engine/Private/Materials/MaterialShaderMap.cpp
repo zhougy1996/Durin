@@ -3,7 +3,8 @@
 #include "Materials/MaterialProgramCompiler.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/Material.h"
-#include "Shader/Shader.h"
+#include "Shader/MaterialShader.h"
+#include "Shader/ShaderData.h"
 #include "VertexFactory.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataRequestOwner.h"
@@ -32,6 +33,22 @@ namespace Durin
 		}
 		return true;
 	}
+	auto FMaterialShaderMap::IsCompleteDefaultSurface() const -> bool
+	{
+		const auto& Output = CompilationOutput;
+		const auto& Properties = Output.StaticProperties;
+		if (!ShaderContent || Target != GetRuntimeShaderTarget() || Output.Domain != EMaterialDomain::Surface
+			|| Properties.BlendMode != EMaterialBlendMode::Opaque || Properties.ShadingModel != EMaterialShadingModel::DefaultLit
+			|| Properties.bIsSky || MaterialModifiesMeshPosition())
+			return false;
+		FMaterialCompilerEnvironment Environment;
+		Environment.Target = Target;
+		Environment.Quality = Output.Quality;
+		Environment.FeatureLevel = Output.FeatureLevel;
+		Environment.bIncludeEditorPasses = DURIN_WITH_EDITOR != 0;
+		return IsComplete(SelectMaterialShaderEntries({}, Environment.bIncludeEditorPasses, Output.Domain, &Environment));
+	}
+
 	auto FMaterialShaderMap::IsComplete(const FMaterialShaderEntrySet& Required) const -> bool
 	{
 		if (!ShaderMapId.IsValid() || Required.empty() || RequiredEntries != Required
@@ -56,10 +73,11 @@ namespace Durin
 		uint32 PermutationId) const -> std::optional<size_t>
 	{
 		if (!ShaderContent) return {};
-		const auto* Slot = Factory ? ShaderContent->FindShaderIndex(&Type, PermutationId, Factory) : nullptr;
-		if (!Slot) Slot = ShaderContent->FindShaderIndex(&Type, PermutationId);
-		if (!Slot || *Slot >= CompilationOutput.Entries.size() || *Slot >= CompiledShaders.size()) return {};
-		const size_t Index = *Slot;
+		const auto* Domain = ShaderContent->GetContent(Factory);
+		const auto* Shader = Domain ? Domain->GetShader(&Type, PermutationId) : nullptr;
+		if (!Shader) return {};
+		const size_t Index = Shader->GetResourceIndex();
+		if (Index >= CompilationOutput.Entries.size() || Index >= CompiledShaders.size()) return {};
 		const auto& Entry = CompilationOutput.Entries[Index];
 		if (!Entry.MatchesVariant(CompiledShaders[Index].Variant) || CompiledShaders[Index].Frequency != Type.GetFrequency()
 			|| CompiledShaders[Index].SourceEntryPoint != Type.GetEntryPoint()) return {};

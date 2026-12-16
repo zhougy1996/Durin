@@ -77,8 +77,8 @@ TEST(FRendererSceneContractTests, MeshPassProcessorsSelectPassShaders)
 	EXPECT_NE(Shadow.GetFragmentShader(EMaterialBlendMode::Masked).Type,
 		FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward).GetFragmentShader(EMaterialBlendMode::Masked).Type);
 	EXPECT_EQ(FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer).GetVertexFactoryPass(), MaterialMeshPassGBuffer);
-	FMaterialPlanningPassIdentity SkyMaterial;
-	SkyMaterial.ShaderMap.ShadingModel = EMaterialShadingModel::Unlit;
+	FMaterialStaticProperties SkyMaterial;
+	SkyMaterial.ShadingModel = EMaterialShadingModel::Unlit;
 	SkyMaterial.bIsSky = true;
 	for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
 	{
@@ -88,8 +88,8 @@ TEST(FRendererSceneContractTests, MeshPassProcessorsSelectPassShaders)
 	}
 	const auto& Water = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::SingleLayerWater);
 	EXPECT_FALSE(Water.IsMeshRelevant({}));
-	FMaterialPlanningPassIdentity WaterMaterial;
-	WaterMaterial.ShaderMap.ShadingModel = EMaterialShadingModel::SingleLayerWater;
+	FMaterialStaticProperties WaterMaterial;
+	WaterMaterial.ShadingModel = EMaterialShadingModel::SingleLayerWater;
 	EXPECT_TRUE(Water.IsMeshRelevant(WaterMaterial));
 	const auto Pipeline = Water.DescribeMeshDraw(MakeMeshPipelineState(WaterMaterial, {}),
 		FGraphicsPipelineStateInitializer::EPrimitiveTopology::TriangleList, EMaterialBlendMode::Opaque, false);
@@ -108,8 +108,8 @@ TEST(FRendererSceneContractTests, MeshPassCollectorsCoverEffectiveDrawRasterStat
 			for (uint8 Bits = 0; Bits < 16; ++Bits)
 			{
 				const auto* Processor = &FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
-				FMaterialPlanningPassIdentity Material;
-				Material.ShaderMap.BlendMode = Blend;
+				FMaterialStaticProperties Material;
+				Material.BlendMode = Blend;
 				FPSOPrecacheParams Params;
 				Params.bWireframe = (Bits & 4) != 0;
 				Params.bReversedZ = (Bits & 2) != 0;
@@ -199,8 +199,8 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
         for (bool GBuffer : {false, true})
         for (bool DisableDepthWrites : {false, true})
         for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred)) {
-            FMaterialPlanningPassIdentity Material;
-            Material.ShaderMap.BlendMode = Blend; Material.ShaderMap.ShadingModel = Shading;
+            FMaterialStaticProperties Material;
+            Material.BlendMode = Blend; Material.ShadingModel = Shading;
             const bool Translucent = Blend == EMaterialBlendMode::Translucent;
             const bool Water = Shading == EMaterialShadingModel::SingleLayerWater;
             if (DisableDepthWrites) Material.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
@@ -256,14 +256,13 @@ TEST(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPa
         auto Binding = std::make_shared<FStaticMeshBatchBinding>();
         const auto Factory = FindMeshVertexFactory(Binding->GetFactoryKey()); ASSERT_TRUE(Factory);
         auto Description = std::make_shared<FMeshDrawDescription>();
-        Description->PipelineKey.Material = Description->Material.PlanningPassIdentity;
         Description->PipelineKey.FactoryKey = Binding->GetFactoryKey(); Description->PipelineKey.LayoutKey = Binding->GetLayoutKey();
         FPreparedStaticMeshPrimitive Primitive; Primitive.CollectedBinding = Binding;
         FPreparedStaticMeshDraw Draw; Draw.Command = Description; Draw.MaterialUniformIndex = 0;
         auto Pipeline = FMeshPassShaderBindings(EMeshPipelinePass::GBuffer);
         FResolvedStaticMeshView::FMaterialUniform Material;
         FMeshDrawCommandBuildInput Input{Primitive, Draw, Pipeline, Material};
-        const FMeshPassProcessorBatch Batch{Description->Material.PlanningPassIdentity, *Factory,
+        const FMeshPassProcessorBatch Batch{Description->Material.StaticProperties, *Factory,
             {Description->PipelineKey.Rasterizer, Description->PipelineKey.Depth, Description->PipelineKey.ColorBlend}, Description->PipelineKey.Topology, {}};
         auto ProcessorInstance = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward); auto& Processor = *ProcessorInstance;
         FCachedMeshDrawCommandStorage Persistent;
@@ -606,11 +605,34 @@ TEST(FRendererSceneContractTests, VertexLayoutSeparatesFactorySlotsAndReusesMate
 			.RuntimeType = ERHIBindingType::UniformBufferDynamic}, Material,
 		{.Name = "MaterialView", .OwnerName = "View", .SetIndex = 0, .BindingIndex = 3,
 			.RuntimeType = ERHIBindingType::UniformBufferDynamic, .Scope = EShaderParameterBindingScope::Pass}};
-	const FMeshVertexBindingLayout Layout(std::span(&Spline, 1), Accepted);
-	ASSERT_TRUE(Layout.Surface.IsValid());
-	ASSERT_EQ(Layout.Factory.size(), 1u);
-	EXPECT_EQ(Layout.Factory.front(), Spline);
-	ASSERT_EQ(Layout.Surface.GetEntries().size(), 2u);
+	const auto Factory = FindMeshVertexFactory(FSplineMeshBatchBinding{}.GetFactoryKey());
+	ASSERT_TRUE(Factory);
+	const auto* Type = Factory->GetShaderType(MaterialMeshPassForward);
+	ASSERT_TRUE(Type);
+	FShaderReflectionData Reflection;
+	for (const auto& Binding : Accepted)
+		Reflection.ResourceBindings.push_back({.Name = Binding.Name, .StageFlags = EShaderStageFlags::Vertex,
+			.SetIndex = Binding.SetIndex, .BindingIndex = Binding.BindingIndex, .Type = Binding.Type});
+	const FMaterialShaderParameters Parameters(Accepted);
+	const auto Create = [&] {
+		return Type->CreateShaderInstance(nullptr, Reflection, INDEX_NONE_U32, 0, &Factory->GetType(), &Parameters);
+	};
+	EXPECT_FALSE(Type->CreateShaderInstance(nullptr, Reflection, INDEX_NONE_U32, 0, nullptr, &Parameters));
+	auto Created = Create();
+	ASSERT_TRUE(Created) << Created.error();
+	const auto* Vertex = dynamic_cast<const FMeshMaterialShader*>(Created->get());
+	ASSERT_TRUE(Vertex);
+	const auto Fields = Vertex->GetVertexFactoryParameters();
+	ASSERT_EQ(Fields.size(), 1u);
+	EXPECT_EQ(Fields.front().Name, Spline.Name);
+	EXPECT_EQ(Fields.front().SetIndex, Spline.SetIndex);
+	EXPECT_EQ(Fields.front().BindingIndex, Spline.BindingIndex);
+	EXPECT_EQ(Vertex->GetReflection().ResourceBindings.front().Type, ERHIBindingType::UniformBuffer);
+	EXPECT_EQ(Vertex->GetBindingLayout().GetReflection().ResourceBindings.front().Type, ERHIBindingType::UniformBufferDynamic);
+	EXPECT_FALSE(std::ranges::contains(Vertex->GetParameterBindings(), Spline.Name, &FShaderParameterBinding::Name));
+	const auto& Layout = Vertex->GetMaterialBindingLayout();
+	ASSERT_TRUE(Layout.IsValid());
+	ASSERT_EQ(Layout.GetEntries().size(), 2u);
 	const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
 	const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 		"VertexMaterial", 64, 16, EBufferUsageFlags::UniformBuffer));
@@ -618,18 +640,28 @@ TEST(FRendererSceneContractTests, VertexLayoutSeparatesFactorySlotsAndReusesMate
 	{
 		FMeshDrawShaderBindings Base;
 		Base.Shader = Shader.GetReference();
-		const auto Draw = PrepareMeshVertexMaterial(Layout.Surface, std::move(Base), {Buffer.GetReference(), Offset, 32}, {});
+		const auto Draw = PrepareMeshVertexMaterial(Layout, std::move(Base), {Buffer.GetReference(), Offset, 32}, {});
 		ASSERT_TRUE(Draw);
 		ASSERT_EQ(Draw.GetResources().size(), 1u);
 		EXPECT_EQ(Draw.GetResources().front().SetIndex, 2u);
 		EXPECT_EQ(Draw.GetResources().front().Offset, Offset);
 		ASSERT_EQ(Draw.StaticBindings.size(), 1u);
 	}
-	const FMeshVertexBindingLayout Local({}, std::span(&Material, 1));
-	EXPECT_TRUE(Local.Surface.IsValid());
-	EXPECT_TRUE(Local.Factory.empty());
 	Accepted[0].OwnerName = "Material";
-	EXPECT_FALSE(FMeshVertexBindingLayout(std::span(&Spline, 1), Accepted).Surface.IsValid());
+	EXPECT_FALSE(Create());
+	EXPECT_EQ(Vertex->GetVertexFactoryParameters().front().OwnerName, "VertexFactory");
+	EXPECT_EQ(&Layout, &Vertex->GetMaterialBindingLayout());
+	Accepted[0].OwnerName = "VertexFactory";
+	Reflection.ResourceBindings[0].BindingIndex = 8;
+	EXPECT_FALSE(Create());
+	Accepted[0].BindingIndex = 8;
+	auto Replacement = Create();
+	ASSERT_TRUE(Replacement) << Replacement.error();
+	const auto* Rebound = dynamic_cast<const FMeshMaterialShader*>(Replacement->get());
+	ASSERT_TRUE(Rebound);
+	ASSERT_EQ(Rebound->GetVertexFactoryParameters().size(), 1u);
+	EXPECT_EQ(Rebound->GetVertexFactoryParameters().front().BindingIndex, 8u);
+	EXPECT_EQ(Fields.front().BindingIndex, 3u);
 }
 
 TEST(FRendererSceneContractTests, PreparedSurfaceBindingsClearPreviousPayloadOnFailure)
@@ -644,7 +676,7 @@ TEST(FRendererSceneContractTests, PreparedSurfaceBindingsClearPreviousPayloadOnF
     std::erase_if(Schema->Fields, [](const auto& F) { return F.ShaderName != "Material"; });
     Schema = CanonicalizeShaderParameterSchema(std::move(*Schema)); ASSERT_TRUE(Schema);
     const auto Accepted = DescribeMaterialShaderBindings(Reflection, *Schema); ASSERT_TRUE(Accepted);
-    const FCompiledSurfaceBindingLayout Layout(*Accepted);
+    const FMaterialShaderBindingLayout Layout(*Accepted, ResolveSurfaceBinding);
 	FMeshDrawShaderBindings Bindings;
 	const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
 	const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
@@ -856,7 +888,7 @@ TEST(FRendererSceneContractTests, BasePassPermutationsShareResourceIndicesAcross
     const std::array Water{
         Member("EnvironmentIrradiance", 2, ERHIBindingType::Texture),
         Member("DirectionalShadowSampler", 4, ERHIBindingType::Sampler)};
-    const FCompiledSurfaceBindingLayout A(Forward), B(Water);
+    const FMaterialShaderBindingLayout A(Forward, ResolveSurfaceBinding), B(Water, ResolveSurfaceBinding);
     ASSERT_TRUE(A.IsValid() && B.IsValid());
     for (const auto& Entry : A.GetEntries()) {
         EXPECT_EQ(Entry.StaticSlot, ERHIUniformBufferStaticSlot::BasePass);

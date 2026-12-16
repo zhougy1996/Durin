@@ -1,4 +1,5 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Tasks/TaskScheduler.h"
 #include "Renderers/RenderPreparationTasks.h"
 #include "Renderers/MeshPipelineDescription.h"
@@ -13,7 +14,6 @@
 #include "RHICommandList.h"
 #include "Math/Operations.h"
 #include "VertexFactory.h"
-#include "Materials/DefaultMaterialService.h"
 
 namespace Durin
 {
@@ -142,7 +142,7 @@ namespace Durin
 		-> std::shared_ptr<const FMeshDrawDescription>
 	{
 		const auto It = Entries.find(Key);
-		if (It == Entries.end() || It->second.Value->Material.PlanningPassIdentity != Material.PlanningPassIdentity
+		if (It == Entries.end() || It->second.Value->Material.StaticProperties != Material.StaticProperties
 			|| It->second.Value->Material.ShaderMap != Material.ShaderMap
 			|| It->second.Value->Material.UniformExpressionCache != Material.UniformExpressionCache) return {};
 		It->second.LastAccessFrame = Frame;
@@ -534,16 +534,23 @@ namespace Durin
 			return Resolved;
 		}
 		const auto& View = Resolved->Collected->View;
-		auto* Default = GetFallbackMaterialRenderProxy_RenderThread(nullptr);
-		const auto* Fallback = Default ? Default->GetMaterialNoFallback() : nullptr;
 		const auto RasterMode = Resolved->Collected->RasterMode;
 		const bool bDeferred = View.Settings.Mode.RenderMode == ERenderMode::Lit && RasterMode == ERasterMode::Solid;
 		const auto Mode = Resolved->Collected->Mode;
 		Resolved->Primitives.reserve(Resolved->Collected->Primitives.size());
 		// Aliases refer to stable elements of this view's block, retained by every consuming view.
 		std::shared_ptr<std::deque<FResolvedStaticMeshBatch>> ShadowStorage;
+		FMaterialRenderProxy* Default = nullptr;
+		const FMaterialRenderData* Fallback = nullptr;
+		std::optional<ERHIFeatureLevel> DefaultLevel;
 		for (const auto& Primitive : Resolved->Collected->Primitives)
 		{
+			if (DefaultLevel != Primitive.FeatureLevel)
+			{
+				DefaultLevel = Primitive.FeatureLevel;
+				Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(*DefaultLevel);
+				Fallback = Default ? Default->GetMaterialNoFallback() : nullptr;
+			}
 			auto& FrozenPrimitive = Resolved->Primitives.emplace_back();
 			FrozenPrimitive.bSourceAvailable = !Primitive.SceneInfo.IsSceneBound() || Primitive.SceneInfo.Resolve();
 			const bool bShareShadow = SharedCache && Cache.Commands && Mode == ERenderPreparationMode::ShadowDepth
@@ -658,14 +665,14 @@ namespace Durin
 					auto& Item = FrozenBatch.Elements[ElementIndex];
 					auto Pass = EMeshPipelinePass::Forward;
 					const auto& Requested = !Batch.StaticInputs && Batch.MaterialRenderProxy
-						? QueryMeshMaterial_RenderThread(Batch.MaterialRenderProxy) : Element.Material;
-					const auto& Identity = Requested.PlanningPassIdentity;
+						? FMaterialRenderProxy::ResolveMaterial(Batch.MaterialRenderProxy) : Element.Material;
+					const auto& Identity = Requested.StaticProperties;
 					if (Mode == ERenderPreparationMode::HitProxy) Pass = EMeshPipelinePass::HitProxy;
 					else if (Mode == ERenderPreparationMode::ShadowDepth) Pass = EMeshPipelinePass::ShadowDepth;
 					else if (Mode == ERenderPreparationMode::SkyCapture) Pass = EMeshPipelinePass::Sky;
 					else if (Identity.bIsSky) Pass = bDeferred ? EMeshPipelinePass::HybridSky : EMeshPipelinePass::Sky;
-					else if (Identity.ShaderMap.BlendMode == EMaterialBlendMode::Translucent) Pass = EMeshPipelinePass::SortedTranslucency;
-					else if (bDeferred && Identity.ShaderMap.ShadingModel == EMaterialShadingModel::SingleLayerWater) Pass = EMeshPipelinePass::SingleLayerWater;
+					else if (Identity.BlendMode == EMaterialBlendMode::Translucent) Pass = EMeshPipelinePass::SortedTranslucency;
+					else if (bDeferred && Identity.ShadingModel == EMaterialShadingModel::SingleLayerWater) Pass = EMeshPipelinePass::SingleLayerWater;
 					else if (bDeferred) Pass = EMeshPipelinePass::GBuffer;
 					const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
 					const auto* Selected = Processor.SelectMaterial(Requested, Batch.MaterialRenderProxy.GetReference() == Default ? nullptr : Fallback,
@@ -684,9 +691,11 @@ namespace Durin
 						Material.Representation.GetRecordId() == Element.Material.Representation.GetRecordId() &&
 						Material.ShaderMap == Element.Material.ShaderMap && Material.UniformExpressionCache == Element.Material.UniformExpressionCache;
 
+					const auto& Raster = Mode == ERenderPreparationMode::ShadowDepth ? Requested.StaticProperties : Material.StaticProperties;
+					const uint64 DrawPolicy = Policy | (uint64(Raster.bTwoSided) << 28) | (uint64(Raster.DepthWritePolicy) << 29);
 					const FMeshDrawDescriptionCache::FKey Key{
 						Batch.GeometryRecord ? Batch.GeometryRecord->GetRecordId() : 0,
-						SectionIndex, Material.Representation.GetRecordId(), Policy, reinterpret_cast<uint64>(Material.UniformExpressionCache.get())};
+						SectionIndex, Material.Representation.GetRecordId(), DrawPolicy, reinterpret_cast<uint64>(Material.UniformExpressionCache.get())};
 					if (Batch.GeometryRecord && Cache.Commands)
 						Item.Command = Cache.Commands->Find(Key, Material);
 					if (Item.Command) Item.bTemplateReused = true;
@@ -704,13 +713,12 @@ namespace Durin
 						Candidate->Vertices = Element.Vertices;
 						Candidate->Indices = Element.Indices;
 						Candidate->MaterialSlotIndex = Element.MaterialSlotIndex;
-						Candidate->PipelineKey.Material = Candidate->Material.PlanningPassIdentity;
 						Candidate->PipelineKey.VertexDomain = bSplineMesh ? EVertexDeformationDomain::Spline : EVertexDeformationDomain::Local;
 						Candidate->PipelineKey.FactoryKey = Batch.FactoryKey;
 						Candidate->PipelineKey.LayoutKey = Batch.LayoutKey;
 						Candidate->PipelineKey.VertexDeclaration = Binding->Declaration;
 						Candidate->PipelineKey.Topology = Element.Draw.Topology;
-						const auto PipelineState = MakeMeshPipelineState(Candidate->Material.PlanningPassIdentity, {
+						const auto PipelineState = MakeMeshPipelineState(Raster, {
 							.bWireframe = RasterMode == ERasterMode::Wireframe,
 							.bReverseCulling = bReverseCulling,
 							.bOrientationChanging = bSplineChangesOrientation,
@@ -719,10 +727,9 @@ namespace Durin
 						Candidate->PipelineKey.Depth = PipelineState.Depth;
 						Candidate->PipelineKey.ColorBlend = PipelineState.ColorBlend;
 						const auto BlendMode =
-							Candidate->Material.PlanningPassIdentity.ShaderMap.BlendMode;
+							Candidate->Material.StaticProperties.BlendMode;
 						Candidate->Pass = BlendMode == EMaterialBlendMode::Masked ? EMeshBasePass::Masked : BlendMode == EMaterialBlendMode::Translucent ? EMeshBasePass::Translucent :
 																														   EMeshBasePass::Opaque;
-						if (!std::isfinite(Candidate->PipelineKey.Material.ShaderMap.OpacityMaskThreshold)) continue;
 						FPreparedStaticMeshPrimitive StablePrimitive;
 						StablePrimitive.CollectedBinding = Binding;
 						Candidate->SortKey = MakeStaticMeshDrawSortKey(StablePrimitive, *Candidate);
@@ -906,7 +913,7 @@ namespace Durin
 						}
 						continue;
 					}
-					if (Collected.Mode == ERenderPreparationMode::SkyCapture && !FrozenElement.Command->Material.PlanningPassIdentity.bIsSky) continue;
+					if (Collected.Mode == ERenderPreparationMode::SkyCapture && !FrozenElement.Command->Material.StaticProperties.bIsSky) continue;
 					Item.Command = FrozenElement.Command;
 					Item.StaticMeshIndex = Captured.StaticMeshIndex;
 					Item.MaterialUniformIndex = FrozenElement.MaterialUniformIndex;
@@ -1162,7 +1169,7 @@ namespace Durin
 				for (auto& Draw : *Bucket)
 				{
 					if (Result.GBufferLayout == EGBufferLayout::Default && Draw.Command->bSupportsGBuffer
-						&& Draw.Command->Material.PlanningPassIdentity.ShaderMap.ShadingModel == EMaterialShadingModel::ClearCoat)
+						&& Draw.Command->Material.StaticProperties.ShadingModel == EMaterialShadingModel::ClearCoat)
 						Result.GBufferLayout = EGBufferLayout::WithModelData;
 					auto& Group = UniformGroups[Draw.MaterialUniformIndex];
 					if (Group == UINT32_MAX)

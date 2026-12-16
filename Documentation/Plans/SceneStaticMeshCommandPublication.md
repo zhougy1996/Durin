@@ -15,9 +15,10 @@ order. [Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.m
 moved pass selection into the range and shared pipeline identity into publication.
 [ShaderMap Resource Publication](ShaderMapResourcePublication.md) established
 first-update publication for complete maps. A visible miss builds only the
-affected frame pass and leaves the scene dirty queue alone. Stage 3 schedules the existing ranges with RDG. Stage 4 publishes the
-selection inputs needed to bypass view-local reconstruction. Delay a range across fixed shader
-completion to test the material owner's invalidation against stale results.
+affected frame pass and leaves the scene dirty queue alone. Stage 3 is paused until
+[Shader Architecture Alignment](UE58ShaderArchitectureAlignment.md) completes
+Stage 8 qualification. Delay a build across material map publication to test
+invalidation and stale result rejection.
 Device changes and competing CPU work make elapsed time advisory for P1.
 Use ordered work counts, correctness and controlled overlap as acceptance
 criteria. No performance threshold was qualified.
@@ -311,7 +312,8 @@ writes shared buckets. No second producer remains.
 
 ### Stage 3: Schedule dirty builds and publish at first use
 
-Depends on Stage 2, [resource ownership Stage 5](MeshDrawCommandResourceOwnership.md#stage-5-build-directly-from-dirty-primitive-ranges)
+Depends on [P0 Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership-and-release-p1),
+Stage 2, [resource ownership Stage 5](MeshDrawCommandResourceOwnership.md#stage-5-build-directly-from-dirty-primitive-ranges)
 and [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
 
 - [ ] Carry material and scene resource readiness through static mesh addition
@@ -319,7 +321,7 @@ and [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
   Verify that scheduling introduces no per-variant capture, scene shader
   requests or writes to shared draw lists during construction.
 
-- [ ] Force a pending shader to become ready during a delayed build.
+- [ ] Publish a pending material shader map during a delayed build.
   Verify one coalesced update from the publishing owner, no stale
   installation and no further dirty work after recovery. A complete map
   must work on its first cold lookup without a scene retry.

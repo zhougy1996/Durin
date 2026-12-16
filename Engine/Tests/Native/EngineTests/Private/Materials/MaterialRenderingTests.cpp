@@ -254,7 +254,7 @@ TEST(FMaterialRenderingTests, StaticMeshProxyCapturesAssignedMaterialRenderData)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialRenderingTests, StaticPropertyChangesUpdatePlanningPassIdentityWithoutRecreatingProxy)
+TEST(FMaterialRenderingTests, StaticPropertyChangesUpdateStaticPropertiesWithoutRecreatingProxy)
 {
 	FRenderSceneHarness Harness;
 	auto* Material = MakeCompiledPBRMaterialForTest();
@@ -281,8 +281,8 @@ TEST(FMaterialRenderingTests, StaticPropertyChangesUpdatePlanningPassIdentityWit
 
 	EXPECT_EQ(Updated.MaterialProxies, Initial.MaterialProxies);
 	EXPECT_NE(
-		Updated.Materials[0].PlanningPassIdentity,
-		Initial.Materials[0].PlanningPassIdentity);
+		Updated.Materials[0].StaticProperties,
+		Initial.Materials[0].StaticProperties);
 
 	Component->UnregisterComponent();
 	WaitForRenderingThread();
@@ -375,8 +375,8 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 		GetMaterialBinding(Updated.Materials[3]).BaseColor,
 		Durin::FVector4f(0.f, 0.f, 0.f, 1.f));
 	EXPECT_EQ(
-		Updated.Materials[0].PlanningPassIdentity,
-		Initial.Materials[0].PlanningPassIdentity);
+		Updated.Materials[0].StaticProperties,
+		Initial.Materials[0].StaticProperties);
 	EXPECT_EQ(Updated.MaterialProxies[0], Updated.MaterialProxies[2]);
 
 	auto* SmallerMesh = Durin::DStaticMesh::CreateDebugTriangle();

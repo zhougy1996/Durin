@@ -97,21 +97,21 @@ namespace Durin::RendererPrivate
 				if (MeshBatch.CastShadow)
 					ProcessStaticMeshBatch(Context, MeshBatch, BatchElementMask, StaticMeshId, EMeshCollectionPurpose::Shadow);
 			}
-			auto IsMaterialRelevant(const FMaterialPlanningPassIdentity& Material, bool bSupportsGBuffer) const -> bool override
+			auto IsMaterialRelevant(const FMaterialStaticProperties& Material, bool bSupportsGBuffer) const -> bool override
 			{
-				return Material.ShaderMap.BlendMode != EMaterialBlendMode::Translucent;
+				return Material.BlendMode != EMaterialBlendMode::Translucent;
 			}
 			auto IsEnabled(const FSceneRenderPreparationConfig&) const -> bool override { return true; }
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassShadow; }
-			auto GetFragmentShader(FMaterialShaderBlendModeKey Blend) const -> FMeshPassFragmentShader override
+			auto GetFragmentShader(EMaterialBlendMode Blend) const -> FMeshPassFragmentShader override
 			{
 				if (Blend == EMaterialBlendMode::Masked) return {&FSurfaceMaskedShadowFragmentShader::StaticType()};
-				return {&FSurfaceOpaqueShadowFragmentShader::StaticType(), "Surface.OpaqueShadow"};
+				return {&FSurfaceOpaqueShadowFragmentShader::StaticType()};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 2, true); }
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				FMaterialShaderBlendModeKey, bool) const -> FMeshPipelineDescription override
+				EMaterialBlendMode, bool) const -> FMeshPipelineDescription override
 			{
 				const auto Shadow = MakeShadowMeshPipelineState(State);
 				return {.RenderTargets = RenderTargetLayouts::MakeDirectionalShadowDepth(), .Topology = Topology,

@@ -38,7 +38,6 @@
 #include "StaticMeshMaterialSlotDetails.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Materials/Material.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Materials/MaterialInstance.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -388,9 +387,9 @@ namespace
 				!Durin::IsRenderingThreadRunning();
 			if (bOwnsRenderingThread) Durin::InitRenderingThread();
 			if (Durin::FMountPaths::FindMountForVirtualPath(
-					Durin::DefaultMaterialPackagePath))
+					Durin::DMaterial::DefaultMaterialPackagePath))
 			{
-				Durin::InitializeDefaultMaterialService();
+				Durin::DMaterial::InitDefaultMaterials();
 			}
 			Scene = Engine.CreateTestScene();
 			Durin::GEngine = &Engine;
@@ -420,7 +419,7 @@ namespace
 				World = nullptr;
 			}
 			Durin::GEngine = nullptr;
-			Durin::ShutdownDefaultMaterialService();
+			Durin::DMaterial::ShutdownDefaultMaterials();
 			if (bOwnsRenderingThread) Durin::ShutdownRenderingThread();
 			bActive = false;
 		}
@@ -454,9 +453,9 @@ namespace
 				!Durin::IsRenderingThreadRunning();
 			if (bOwnsRenderingThread) Durin::InitRenderingThread();
 			if (Durin::FMountPaths::FindMountForVirtualPath(
-					Durin::DefaultMaterialPackagePath))
+					Durin::DMaterial::DefaultMaterialPackagePath))
 			{
-				Durin::InitializeDefaultMaterialService();
+				Durin::DMaterial::InitDefaultMaterials();
 			}
 			RendererLifecycle.Start(RendererModule);
 			Engine.SetTestRendererModule(&RendererModule);
@@ -468,7 +467,7 @@ namespace
 			Durin::GEngine = nullptr;
 			ShutdownRenderer();
 			WaitForRenderingThread();
-			Durin::ShutdownDefaultMaterialService();
+			Durin::DMaterial::ShutdownDefaultMaterials();
 			if (bOwnsRenderingThread) Durin::ShutdownRenderingThread();
 		}
 		auto ShutdownRenderer() -> void

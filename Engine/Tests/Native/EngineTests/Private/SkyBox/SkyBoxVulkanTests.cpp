@@ -1,4 +1,5 @@
 #include "NativeRHITestTiming.h"
+#include "Materials/Material.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "Texture/TextureCube.h"
 #include "Tasks/TaskScheduler.h"
@@ -24,7 +25,6 @@
 #include "../LightSceneTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialExpressionTextureCoordinates.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -243,7 +243,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	});
 	Durin::FModuleTestHarness RendererLifecycle("SkyBoxRendererTest");
 	RendererLifecycle.Start(Renderer);
-	ASSERT_TRUE(Durin::InitializeDefaultMaterialService());
+	ASSERT_TRUE(Durin::DMaterial::InitDefaultMaterials());
 	Durin::FPackagePath CubeMaterialPath, ProceduralMaterialPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Engine/Materials/DefaultCubeSky", CubeMaterialPath));
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Engine/Materials/DefaultProceduralSky", ProceduralMaterialPath));
@@ -1281,7 +1281,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	);
 	Durin::FlushRenderingCommands();
 	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
-	Durin::ShutdownDefaultMaterialService();
+	Durin::DMaterial::ShutdownDefaultMaterials();
 	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
 	RendererLifecycle.Shutdown();
 	Durin::FlushRenderingCommands();
@@ -1303,7 +1303,7 @@ TEST_F(FSkyBoxVulkanTests, PreservesSplitViewDepthOcclusionAcrossBufferGrowth)
 	DStaticMeshComponent* Component = nullptr;
 
 	const auto CheckPixels = [&] {
-		ASSERT_TRUE(InitializeDefaultMaterialService());
+		ASSERT_TRUE(DMaterial::InitDefaultMaterials());
 		ASSERT_NO_FATAL_FAILURE(CreateOcclusionTriangle(Mesh, Material, Component));
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, FPrimitiveComponentId(1), Component->CreateSceneProxy(),
 			glm::rotate(glm::translate(FMatrix(1.0), FVector3(0, 0, 1.5)), glm::pi<double>(), FVectorConstants::Right));
@@ -1430,7 +1430,7 @@ TEST_F(FSkyBoxVulkanTests, PreservesSplitViewDepthOcclusionAcrossBufferGrowth)
 	if (Component) MarkAsGarbage(Component);
 	if (Mesh) MarkAsGarbage(Mesh);
 	if (Material) MarkAsGarbage(Material);
-	ShutdownDefaultMaterialService();
+	DMaterial::ShutdownDefaultMaterials();
 	CollectGarbage(EObjectFlags::NoFlags);
 	Lifecycle.Shutdown();
 	FlushRenderingCommands();

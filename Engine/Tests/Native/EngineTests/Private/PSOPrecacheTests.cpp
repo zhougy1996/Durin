@@ -5,7 +5,6 @@
 #include "PSOPrecacheMaterial.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MaterialPSOPrecacheCollector.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "RenderPipelineCreation.h"
@@ -436,18 +435,18 @@ TEST(FPSOPrecacheTests, ComponentPSOSetsWaitOnlyForRequiredWorkAndIgnoreLateBatc
 	Manager.Close();
 }
 
-TEST(FPSOPrecacheTests, ShaderPreparationStatusDeterminesRequestOutcome)
+TEST(FPSOPrecacheTests, TerminalCollectorStatusDeterminesRequestOutcome)
 {
 	using namespace Durin;
-	using EStatus = ERenderResourceAvailability;
-	for (const auto& Query : {FShaderMapQueryResult{EStatus::Canceled},
-		FShaderMapQueryResult{EStatus::Failed, "Vertex shader creation returned null."},
-		FShaderMapQueryResult{EStatus::Failed, ""}})
+	using EStatus = EPSOCollectorPreparation;
+	for (const auto& Query : {FPSOCollectorResult{EStatus::Canceled},
+		FPSOCollectorResult{EStatus::Failed, "Material shader lookup failed."},
+		FPSOCollectorResult{EStatus::Failed, ""}})
 	{
 		FMaterialPSORequestManager Manager;
 		const auto Request = Manager.PrecachePSOs(MaterialPSOTestParams());
 		Manager.Pump([&](const auto&, auto&, auto&) {
-			return RendererPrivate::GetPSOShaderPreparationResult(Query);
+			return Query;
 		});
 		const bool Canceled = Query.Status == EStatus::Canceled;
 		EXPECT_EQ(Request.GetProgress().State, Canceled ? EMaterialPSOPrecacheState::Canceled : EMaterialPSOPrecacheState::Failed);
@@ -541,7 +540,7 @@ TEST(FPSOPrecacheTests, CompletedCollectionDoesNotOccupySlotsDuringNativeCompila
 	std::vector<FMaterialPSOPrecacheRequestID> Requests;
 	for (uint32 Index = 0; Index < 24; ++Index)
 	{
-		auto Params = MaterialPSOTestParams(); Params.Material.ShaderMap.OpacityMaskThreshold = float(Index);
+		auto Params = MaterialPSOTestParams(); Params.PreparationConfig.Version = Index;
 		Requests.push_back(Manager.PrecachePSOs(Params));
 	}
 	uint32 Collections = 0;
@@ -686,10 +685,9 @@ TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
         auto GetLayoutKey() const -> FXxHash64 override { return Base.GetLayoutKey(); }
         auto GetShaderType(uint32 Pass) const -> FShaderType* override
         { return Pass == Unavailable ? nullptr : Base.GetShaderType(Pass); }
-        auto Resolve(const FMaterialShaders&, uint32) const -> std::shared_ptr<const FMeshVertexShaderBinding> override { return {}; }
     };
     auto Params = MaterialPSOTestParams();
-    Params.Material.ShaderMap.ShadingModel = EMaterialShadingModel::DefaultLit;
+    Params.Material.ShadingModel = EMaterialShadingModel::DefaultLit;
     const FLimitedFactory NoShadow(*Local, MaterialMeshPassShadow);
     EXPECT_FALSE(NoShadow.Supports(MaterialMeshPassShadow, {}));
     const auto& Shadow = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::ShadowDepth);
@@ -910,7 +908,7 @@ TEST(FPSOPrecacheTests, OptionalCompilationDoesNotBlockNewUrgentRequiredCollecti
     FMaterialPSORequestManager Manager;
     std::vector<FMaterialPSOPrecacheRequestID> Requests;
     for (uint32 Index = 0; Index < 8; ++Index) {
-        auto Params = MaterialPSOTestParams(); Params.Material.ShaderMap.OpacityMaskThreshold = float(Index);
+        auto Params = MaterialPSOTestParams(); Params.PreparationConfig.Version = Index;
         Requests.push_back(Manager.PrecachePSOs(Params));
     }
     auto Collect = [&](const auto&, auto&, auto& Items) -> FPSOCollectorResult {
@@ -920,7 +918,7 @@ TEST(FPSOPrecacheTests, OptionalCompilationDoesNotBlockNewUrgentRequiredCollecti
     Manager.Pump(Collect);
     EXPECT_EQ(Optional->GetState(), ERHIPipelineState::Pending);
     for (const auto& Request : Requests) EXPECT_TRUE(Request.GetProgress().bRequiredReady);
-    auto Params = MaterialPSOTestParams(); Params.Material.ShaderMap.OpacityMaskThreshold = 99;
+    auto Params = MaterialPSOTestParams(); Params.PreparationConfig.Version = 99;
     Params.Priority = EPSOPrecachePriority::Highest;
     auto Urgent = Manager.PrecachePSOs(Params);
     Manager.Pump(Collect);
@@ -1018,14 +1016,14 @@ TEST(FPSOPrecacheTests, PendingRequiredCollectionRemainsBoundedAcrossPumps)
     FMaterialPSORequestManager Manager;
     std::vector<FMaterialPSOPrecacheRequestID> Requests;
     for (uint32 Index = 0; Index < 24; ++Index) {
-        auto Params = MaterialPSOTestParams(); Params.Material.ShaderMap.OpacityMaskThreshold = float(Index);
+        auto Params = MaterialPSOTestParams(); Params.PreparationConfig.Version = Index;
         Requests.push_back(Manager.PrecachePSOs(Params));
     }
     std::unordered_set<uint64> Collected;
     auto Pending = [&](const auto& Params, auto&, auto& Items) -> FPSOCollectorResult {
         EXPECT_TRUE(Items.empty());
         Items.emplace_back(); // Partial output must never be submitted or kept for the next attempt.
-        Collected.insert(static_cast<uint64>(Params.Material.ShaderMap.OpacityMaskThreshold));
+        Collected.insert(Params.PreparationConfig.Version);
         return {EPSOCollectorPreparation::Pending};
     };
     Manager.Pump(Pending); Manager.Pump(Pending);
@@ -1042,7 +1040,7 @@ TEST(FPSOPrecacheTests, ImmediateCollectionsReturnTheirSlotWithinTheSamePump)
     FMaterialPSORequestManager Manager;
     std::vector<FMaterialPSOPrecacheRequestID> Requests;
     for (uint32 Index = 0; Index < 64; ++Index) {
-        auto Params = MaterialPSOTestParams(); Params.Material.ShaderMap.OpacityMaskThreshold = float(Index);
+        auto Params = MaterialPSOTestParams(); Params.PreparationConfig.Version = Index;
         Requests.push_back(Manager.PrecachePSOs(Params));
     }
     uint32 Count = 0;
@@ -1162,7 +1160,7 @@ TEST(FPSOPrecacheTests, HigherPriorityRequiredSubmissionPrecedesLowerPriorityPre
     auto Params = MaterialPSOTestParams();
     auto Lower = Manager.PrecachePSOs(Params);
     Params.Priority = EPSOPrecachePriority::Highest;
-    Params.Material.ShaderMap.OpacityMaskThreshold = 2;
+    Params.PreparationConfig.Version = 2;
     auto Higher = Manager.PrecachePSOs(Params);
     Manager.Pump([&](const auto& P, auto&, auto& Items) -> FPSOCollectorResult {
         if (P.Priority != EPSOPrecachePriority::Highest) {
@@ -1187,13 +1185,13 @@ TEST(FPSOPrecacheTests, ExistingRequiredPriorityIsForwardedBeforePreparationAndO
     auto Request = Manager.PrecachePSOs(Params);
     auto Collect = [&](const auto& P, auto&, auto& Items) -> FPSOCollectorResult {
         if (CheckPromotion) { EXPECT_EQ(Required->GetPriority(), EPSOPrecachePriority::Highest); Prepared = true; }
-        Items.push_back(Pipelines.Describe(Required, P.Material.ShaderMap.OpacityMaskThreshold < 1));
+        Items.push_back(Pipelines.Describe(Required, P.PreparationConfig.Version < 1));
         return {EPSOCollectorPreparation::Ready};
     };
     Manager.Pump(Collect);
     ASSERT_EQ(Required->GetPriority(), EPSOPrecachePriority::Medium);
     Request.BoostPriority(EPSOPrecachePriority::Highest);
-    Params.Material.ShaderMap.OpacityMaskThreshold = 2;
+    Params.PreparationConfig.Version = 2;
     auto Other = Manager.PrecachePSOs(Params);
     CheckPromotion = true; Manager.Pump(Collect);
     EXPECT_TRUE(Prepared);

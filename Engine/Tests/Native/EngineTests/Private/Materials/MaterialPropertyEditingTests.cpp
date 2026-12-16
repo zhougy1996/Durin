@@ -185,16 +185,16 @@ TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanc
 	EXPECT_EQ(Child->GetStaticProperties(), Properties);
 	const Durin::FMaterialRenderData BaseRenderData = Durin::Testing::CaptureMaterialRenderData(*Base);
 	const Durin::FMaterialRenderData ChildRenderData = Durin::Testing::CaptureMaterialRenderData(*Child);
-	EXPECT_NE(BaseRenderData.PlanningPassIdentity, DefaultRenderData.PlanningPassIdentity);
-	EXPECT_EQ(ChildRenderData.PlanningPassIdentity, BaseRenderData.PlanningPassIdentity);
-	EXPECT_EQ(BaseRenderData.PlanningPassIdentity.ShaderMap.BlendMode, Properties.BlendMode);
-	EXPECT_EQ(BaseRenderData.PlanningPassIdentity.ShaderMap.ShadingModel, Properties.ShadingModel);
+	EXPECT_NE(BaseRenderData.StaticProperties, DefaultRenderData.StaticProperties);
+	EXPECT_EQ(ChildRenderData.StaticProperties, BaseRenderData.StaticProperties);
+	EXPECT_EQ(BaseRenderData.StaticProperties.BlendMode, Properties.BlendMode);
+	EXPECT_EQ(BaseRenderData.StaticProperties.ShadingModel, Properties.ShadingModel);
 	EXPECT_FLOAT_EQ(
-		BaseRenderData.PlanningPassIdentity.ShaderMap.OpacityMaskThreshold,
+		BaseRenderData.StaticProperties.OpacityMaskThreshold,
 		Properties.OpacityMaskThreshold);
-	EXPECT_EQ(BaseRenderData.PlanningPassIdentity.bTwoSided, Properties.bTwoSided);
+	EXPECT_EQ(BaseRenderData.StaticProperties.bTwoSided, Properties.bTwoSided);
 	EXPECT_EQ(
-		BaseRenderData.PlanningPassIdentity.DepthWritePolicy,
+		BaseRenderData.StaticProperties.DepthWritePolicy,
 		Properties.DepthWritePolicy);
 
 	Durin::FMaterialStaticProperties Invalid = Properties;

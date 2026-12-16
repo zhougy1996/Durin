@@ -367,8 +367,7 @@ namespace
 			const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 			ASSERT_TRUE(Factory);
 			const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
-			FMaterialPlanningPassIdentity Material;
-			Material.ShaderMap = Compiled->CompilationOutput.Entries.front().Shader.Material;
+			const auto& Material = Compiled->GetCompilationOutput().StaticProperties;
 			const FMeshPassProcessorBatch Batch{Material, *Factory, {}, EGeometryTopology::TriangleList, {}};
 			FMeshPassShaders Shaders;
 			ASSERT_TRUE(Processor.PrepareShaders(Batch, Compiled, Shaders));
@@ -387,11 +386,10 @@ namespace
 			EXPECT_EQ(Pipeline.GetState().PipelineLayout, Layout);
 			EXPECT_EQ(RHI.ShaderCreationCount, 2u);
 
-			Material.ShaderMap.OpacityMaskThreshold = std::numeric_limits<float>::quiet_NaN();
-			const auto Invalid = Processor.PrepareShaders(Batch, Compiled, Shaders);
-			EXPECT_EQ(Invalid.Status, ERenderResourceAvailability::Failed);
-			EXPECT_EQ(Invalid.FailureCategory, ERenderResourceCreateErrorCategory::InvalidConfiguration);
-			EXPECT_EQ(Invalid.Error, "Invalid material opacity mask threshold.");
+			const auto Invalid = Processor.PrepareShaders(Batch, nullptr, Shaders);
+			ASSERT_FALSE(Invalid);
+			EXPECT_FALSE(Shaders.MaterialShaders);
+			EXPECT_EQ(Invalid.error(), "Mesh pass requires a material shader map.");
 			EXPECT_EQ(RHI.ShaderCreationCount, 2u);
 		});
 		FlushRenderingCommands();
@@ -1451,7 +1449,7 @@ namespace
                     FMaterialShaderBinding{.Name = "InstanceCullingDrawOffset", .OwnerName = "InstanceCulling",
                         .SetIndex = 1, .BindingIndex = 6, .Type = ERHIBindingType::UniformBuffer,
                         .RuntimeType = ERHIBindingType::UniformBuffer, .Scope = EShaderParameterBindingScope::Pass}};
-                const FCompiledSurfaceBindingLayout Layout(Reflected);
+                const FMaterialShaderBindingLayout Layout(Reflected, ResolveSurfaceBinding);
                 for (auto Frequency : {EShaderFrequency::Vertex, EShaderFrequency::Fragment})
                 {
                     const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(Frequency, FXxHash128{}));

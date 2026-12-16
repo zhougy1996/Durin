@@ -35,7 +35,6 @@ namespace Durin
 
 	struct FEffectiveMeshPipelineKey
 	{
-		FMaterialPlanningPassIdentity Material;
 		FRasterizerStateInitializerRHI Rasterizer;
 		FDepthStencilStateInitializerRHI Depth;
 		FRHIColorBlendState ColorBlend;
@@ -71,7 +70,7 @@ namespace Durin
 	// grouping happens before deterministic primitive/section tie breaking.
 	struct FMeshDrawSortKey
 	{
-		std::array<uint32, 35> Pipeline{};
+		std::array<uint32, 21> Pipeline{};
 		FMaterialUniformSortKey MaterialUniform;
 		// Owned values; trailing empty attributes need no storage.
 		std::vector<uint32> VertexFactory;

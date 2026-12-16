@@ -1,9 +1,9 @@
 #include "RHICommandList.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialUpdateContext.h"
 #include "Templates/GuardValue.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialInterface.h"
 
 #include "RenderingThread.h"
@@ -32,7 +32,8 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		check(!Commands.IsInsideRenderPass());
-		if (auto* Default = GetFallbackMaterialRenderProxy_RenderThread(nullptr)) Default->RequestUniformExpressions();
+		for (const auto Level : SupportedMaterialFeatureLevels)
+			if (auto* Default = GetDefaultMaterial_RenderThread(Level)) Default->RequestUniformExpressions();
 		if (DeferredUniformExpressions.empty()) return;
 		FRDGBuilder::WaitForAsyncExecuteTask();
 		for (auto* Proxy : std::exchange(DeferredUniformExpressions, {}))
@@ -40,7 +41,7 @@ namespace Durin
 			if (!Proxy->bUniformsRequested || !Proxy->RenderingThreadShaderMap) continue;
 			if (!Proxy->IsInitialized()) Proxy->InitResource(Commands);
 			const auto* Material = Proxy->GetMaterialNoFallback();
-			if (Material && !Proxy->UniformExpressionCache->IsUpToDate(Material->Representation)
+			if (Material && !Proxy->UniformExpressionCache->IsUpToDate(*Material)
 				&& !Publish(*Material)) DeferredUniformExpressions.insert(Proxy);
 		}
 	}
@@ -79,26 +80,7 @@ namespace Durin
 		};
 
 		FMaterialRenderProxyAtomicCounters GMaterialRenderProxyCounters;
-
-		auto ApplyStaticProperties(
-			FMaterialRenderData& RenderData,
-			const FMaterialStaticProperties& StaticProperties
-		) -> void
-		{
-			RenderData.PlanningPassIdentity.ShaderMap.BlendMode =
-				StaticProperties.BlendMode;
-			RenderData.PlanningPassIdentity.ShaderMap.ShadingModel =
-				StaticProperties.ShadingModel;
-			RenderData.PlanningPassIdentity.ShaderMap.OpacityMaskThreshold =
-				StaticProperties.OpacityMaskThreshold;
-			RenderData.PlanningPassIdentity.bIsSky = StaticProperties.bIsSky;
-			RenderData.PlanningPassIdentity.bTwoSided =
-				StaticProperties.bTwoSided;
-			RenderData.PlanningPassIdentity.DepthWritePolicy =
-				StaticProperties.DepthWritePolicy;
-		}
 	}
-
 
 	auto GetMaterialRenderProxyCounters() -> FMaterialRenderProxyCounters
 	{
@@ -321,8 +303,7 @@ namespace Durin
 			|| RenderingThreadShaderMap->GetUniformExpressionSet().Layout.Identity != Program->GetUniformExpressionSet().Layout.Identity;
 		ParameterValues = {};
 		if (!LayoutChanged) InvalidateStaticDrawLists_RenderThread();
-		bProgramUsesWPO = Program && std::ranges::any_of(Program->GetCompilationOutput().Entries,
-			[](const auto& Entry) { return Entry.Requirements.bUsesWPO; });
+		bHasCompleteShaderMap = Program && Program->IsComplete(Program->RequiredEntries);
 		RenderingThreadShaderMap = std::move(Program);
 		InvalidateUniformExpressionCache_RenderThread(LayoutChanged);
 		InvalidateOcclusionHistory_RenderThread();
@@ -340,7 +321,7 @@ namespace Durin
 		RecordUpdate_RenderThread();
 		check(Parameters.IsRenderThreadSet());
 		if (ParameterValues == Parameters) return;
-		const bool bCheckDepth = !SceneReferences.empty() && !bProgramUsesWPO && !bCompiling;
+		const bool bCheckDepth = !SceneReferences.empty() && RenderingThreadShaderMap && !RenderingThreadShaderMap->MaterialModifiesMeshPosition() && !bCompiling;
 		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
 		// Retire the previous texture bindings even if this proxy is never drawn again.
 		CachedResolvedData.Representation = {};
@@ -371,7 +352,7 @@ namespace Durin
 		const bool bExisting = ParameterValues.GetParameterValue(FieldIndex, Current);
 		if (bExisting && Current == Value) return;
 		const bool bPreserveOcclusion = CanPreserveOcclusionForParameter(FieldIndex, Value);
-		const bool bCheckDepth = !bPreserveOcclusion && !SceneReferences.empty() && !bProgramUsesWPO && !bCompiling;
+		const bool bCheckDepth = !bPreserveOcclusion && !SceneReferences.empty() && RenderingThreadShaderMap && !RenderingThreadShaderMap->MaterialModifiesMeshPosition() && !bCompiling;
 		const bool bHadStableDepth = bCheckDepth && HasStableOpaqueDepth_RenderThread();
 		if (Value.GetType() == EMaterialParameterType::Texture) CachedResolvedData.Representation = {};
 		ParameterValues.SetParameter(FieldIndex, Value);
@@ -432,10 +413,10 @@ namespace Durin
 	auto FMaterialRenderProxy::HasStableOpaqueDepth_RenderThread() -> bool
 	{
 		CheckRenderingThread();
-		if (bProgramUsesWPO || bCompiling) return false;
+		if (bCompiling || !RenderingThreadShaderMap || RenderingThreadShaderMap->MaterialModifiesMeshPosition()) return false;
 		const auto* Material = GetMaterialNoFallback();
-		bHasValidatedOpaqueDepth = Material && !Material->PlanningPassIdentity.bIsSky && Material->ShaderMap
-			&& Material->PlanningPassIdentity.ShaderMap.BlendMode == EMaterialBlendMode::Opaque;
+		bHasValidatedOpaqueDepth = Material && !Material->StaticProperties.bIsSky && Material->ShaderMap
+			&& Material->StaticProperties.BlendMode == EMaterialBlendMode::Opaque;
 		return bHasValidatedOpaqueDepth;
 	}
 
@@ -484,16 +465,24 @@ namespace Durin
 	auto FMaterialRenderProxy::GetMaterialNoFallback() -> const FMaterialRenderData*
 	{
 		CheckRenderingThread();
-		if (!RenderingThreadShaderMap) return nullptr;
+		if (!bHasCompleteShaderMap) return nullptr;
 		const auto& Material = QueryMaterial_RenderThread();
 		return Material.ShaderMap && !Material.IsError() ? &Material : nullptr;
 	}
 
+	auto FMaterialRenderProxy::ResolveMaterial(const FMaterialRenderProxyRef& Proxy) -> const FMaterialRenderData&
+	{
+		if (Proxy) return Proxy->GetMaterialWithFallback();
+		RecordMaterialFallbackReason(EMaterialFallbackReason::MissingProxy);
+		if (auto* Default = GetDefaultMaterial_RenderThread(FSceneInterface::GetDefaultFeatureLevel())) return Default->GetMaterialWithFallback();
+		return GetErrorMaterialRenderData();
+	}
+
 	auto FMaterialRenderProxy::GetMaterialWithFallback() -> const FMaterialRenderData&
 	{
-		const auto& Material = QueryMaterial_RenderThread();
-		if (!Material.bPending) return Material;
-		if (auto* Default = GetFallbackMaterialRenderProxy_RenderThread(this))
+		if (const auto* Ready = GetMaterialNoFallback()) return *Ready;
+		const auto Level = FeatureLevel ? *FeatureLevel : FSceneInterface::GetDefaultFeatureLevel();
+		if (auto* Default = GetDefaultMaterial_RenderThread(Level); Default && Default != this)
 			if (const auto* ReadyDefault = Default->GetMaterialNoFallback()) return *ReadyDefault;
 		return GetErrorMaterialRenderData();
 	}
@@ -518,19 +507,12 @@ namespace Durin
 			bHasResolvedData = true;
 			return CachedResolvedData;
 		}
-		if (RenderingThreadShaderMap)
-		{
-			CachedResolvedData.ShaderMap = RenderingThreadShaderMap;
-			CachedResolvedData.PlanningPassIdentity.ShaderMap.ProgramIdentity =
-				RenderingThreadShaderMap->ShaderMapId;
-		}
+		CachedResolvedData.ShaderMap = RenderingThreadShaderMap;
 		FMaterialRenderRepresentationBuilder RepresentationBuilder = CachedResolvedData.ShaderMap
 			? FMaterialRenderRepresentationBuilder(std::shared_ptr<const FMaterialRenderLayout>(
 				RenderingThreadShaderMap, &RenderingThreadShaderMap->GetUniformExpressionSet().Layout))
 			: FMaterialRenderRepresentationBuilder(CachedResolvedData.Representation);
 		bool bRepresentationValid = true;
-		if (CachedResolvedData.ShaderMap)
-			CachedResolvedData.PlanningPassIdentity.ShaderMap.RenderLayout = CachedResolvedData.ShaderMap->GetUniformExpressionSet().Layout.Identity;
 		if (RenderingThreadShaderMap)
 		{
 			const auto WriteFields = [&](const FMaterialInstanceParameterSet& Parameters) {
@@ -541,11 +523,7 @@ namespace Durin
 			GMaterialRenderProxyCounters.IndexedParameterWriteCount.fetch_add(
 				ParameterValues.GetParameterCount());
 		}
-		if (Properties)
-		{
-			ApplyStaticProperties(
-				CachedResolvedData, *Properties);
-		}
+		if (Properties) CachedResolvedData.StaticProperties = *Properties;
 		FMaterialRenderRepresentation CompiledRepresentation;
 		FMaterialRenderValidationDiagnostic ValidationDiagnostic;
 		if (!CachedResolvedData.ShaderMap

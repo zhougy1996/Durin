@@ -305,12 +305,15 @@ Authored serialization stores typed expressions, links, and overrides under the
 [material package version domains](../../ObjectSystem/Versioning.md#material-package-versions).
 The version table and its linked declarations are the source of truth for
 accepted authored versions.
-[`MaterialProgramFormatVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramCompiler.h)
+[`MaterialProgramFormatVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
 versions canonical MIR, program identities, and shader pass contracts together.
 Bump it when a change in any of those contracts invalidates compiled material reuse.
 [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h)
 versions the render layout independently.
-The packed render representation is transient.
+The packed render representation is transient. Program format 33 and
+cooked map schema 4 store material identity at map scope. Rebuild previous
+packages. The loader verifies the payload checksum, layout, required variants,
+target, code and reflected bindings before publication.
 
 Cook builds a Game shader map for each supported feature level and quality of a
 base material or constant instance with enabled local static switches or base
@@ -423,8 +426,9 @@ Keep both observations in the same update interval. See
 Incompatible layouts and RHI teardown require a new binding. Validate the
 current binding before admitting a cached command to a pass.
 
-The accepted shader map and effective pipeline properties suffice for PSO
-collection. Draws retain their map, immutable render representation, and
+The render proxy and PSO request capture effective `FMaterialStaticProperties`.
+Pass selection reads these properties directly. The PSO manager retains the
+map ID for deduplication after releasing the request's map reference. Draws retain their map, immutable render representation, and
 uniform-expression cache through submission. Layout or binding validation
 rejects an incompatible packet before it can be drawn. Mesh and post-process
 binding read published ranges and address texture and sampler table members
@@ -441,24 +445,29 @@ Unassigned slots remain empty in authored data. Mesh assignment and scene
 publication preserve the current slot binding without modifying shared material
 assets.
 
-### Default and Error Surfaces
+### Default surface and diagnostics
 
-`FDefaultMaterialService` retains the authored
-`/Engine/Materials/DefaultMaterial` and its proxy after content mounts and before
-scene creation. Scene and preview consumers release it before Engine shutdown.
+`DMaterial::InitDefaultMaterials` loads and roots the authored
+`/Engine/Materials/DefaultMaterial` before world creation. Its opaque,
+non-displacing surface must have a finalized map for the runtime target and
+the registered factory permutations at each supported feature level up to
+the device limit. Initialization fails if the
+asset or map is unavailable. Shutdown releases the proxy and root.
 
 `QueryMaterial_RenderThread` exposes the requested publication, including
-pending work. `GetMaterialNoFallback` requires a usable requested map.
-`GetMaterialWithFallback` can select the ready default surface while the
-requested map is pending. Pass-specific admission checks exact stage and
-factory support, using the fallback's own map and parameter bindings if
-selected. An excluded pass ends the attempt.
+pending or invalid data. `GetMaterialNoFallback` requires a complete map and
+valid parameters. `GetMaterialWithFallback` selects the entire default
+publication for a pending, failed or incomplete request. Meshes with no
+proxy resolve the same default through `FMaterialRenderProxy::ResolveMaterial`.
+The uniform cache tracks the evaluated shader map and representation record.
+A matching layout permits buffer reuse. A new map still requires evaluation,
+even if it has the same ID. Invalidation clears the map reference. Binding
+requires current parameters and a valid buffer for the selected map.
+Procedural producers supply the same material data as static geometry.
 
-An invalid or failed material and an unavailable default can select the
-resource-free `GetErrorMaterialRenderData()` terminal. Its fixed shaders draw
-opaque magenta without material texture or environment bindings. Missing
-textures on a valid material use its declared white, black, or flat-normal
-fallback. They do not replace the surface with the error terminal.
+The error record returned without a usable default is diagnostic only.
+It owns no shaders and cannot produce a mesh command. Individual missing
+textures still use the material's declared white, black or flat-normal values.
 
 ## Surface evaluation
 

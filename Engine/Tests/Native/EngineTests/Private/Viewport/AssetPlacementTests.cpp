@@ -8,7 +8,6 @@
 #include "DObject/Package.h"
 #include "EditorSupportDelegates.h"
 #include "Factories/ActorFactory.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Materials/Material.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
@@ -62,7 +61,7 @@ TEST(FAssetPlacementTests, ModuleFactoryIsUsedOnlyWhileRegistered)
 	auto* Placement = Editor.GetEditor()->GetEditorSubsystem<DPlacementSubsystem>();
 	ASSERT_NE(Placement, nullptr);
 	FSoftObjectPath Path;
-	ASSERT_TRUE(FSoftObjectPath::TryCreate(DefaultMaterialObjectPath, Path));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(DMaterial::DefaultMaterialObjectPath, Path));
 	const auto Material = FindAssetExact(Path.GetAssetPath());
 	ASSERT_TRUE(Material);
 	FAssetPlacementInfo Info{*Material.Asset, Editor.GetWorld()->GetCurrentLevel(), {false}};
@@ -266,7 +265,7 @@ TEST(FAssetPlacementTests, BatchCollectsMultipleActorsPerAssetAndUndoesAsOneEdit
 	FPairFactory Factory;
 	auto Registration = RegisterModularFeature(Factory);
 	FSoftObjectPath Path, Cube;
-	ASSERT_TRUE(FSoftObjectPath::TryCreate(DefaultMaterialObjectPath, Path));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate(DMaterial::DefaultMaterialObjectPath, Path));
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Engine/Renderer/DefaultSkyCube.DefaultSkyCube", Cube));
 	auto* Level = Editor.GetWorld()->GetCurrentLevel();
 	const auto MaterialData = FindAssetExact(Path.GetAssetPath());

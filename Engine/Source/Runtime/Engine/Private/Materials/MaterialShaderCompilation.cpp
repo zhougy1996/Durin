@@ -238,7 +238,7 @@ namespace Durin
 				Sequence.ParameterId.IsValid() ? std::format(" [parameter {}]", Sequence.ParameterId.ToString()) : "", Sequence.FieldIndex)});
 			return EMaterialProgramStatus::Error;
 		}
-		if (!FinalizeMaterialCompilationOutput(Translation, Translation.Identity, Translation.Target, Stages, Diagnostics, Translation.Selection.get()))
+		if (!FinalizeMaterialCompilationOutput(Translation, Translation.Target, Stages, Diagnostics, Translation.Selection.get()))
 			return EMaterialProgramStatus::Error;
 
 		CompilationOutput = std::move(static_cast<FMaterialCompilationOutput&>(Translation));
@@ -254,7 +254,7 @@ namespace Durin
 		SourceMap = std::move(Translation.SourceMap);
 		CompiledShaders = std::move(Stages);
 		CompileTime = Translation.CompileTime;
-		if (auto Result = FinalizeContent(); !Result)
+		if (auto Result = FinalizeContent(Translation.Selection.get()); !Result)
 		{
 			Diagnostics.push_back({.Message = std::move(Result.error())});
 			return EMaterialProgramStatus::Error;

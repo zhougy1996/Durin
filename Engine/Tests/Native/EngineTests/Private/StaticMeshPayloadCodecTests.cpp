@@ -653,7 +653,7 @@ TEST(FStaticMeshPayloadCodecTests,
 			"import VertexFactory.LocalVertexFactory;"),
 		std::string::npos);
 	EXPECT_NE(
-		EntryPointSource.find("import Lighting.PBRLighting;"),
+		EntryPointSource.find("import Material.MeshUniforms;"),
 		std::string::npos);
 	EXPECT_EQ(
 		EntryPointSource.find("struct FLocalVertexFactoryInput"),

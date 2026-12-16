@@ -67,7 +67,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	FShaderMapBase VertexMap;
 	const std::array<const FShaderType*,1> VertexTypes{&FMaterialSceneInputVertexShader::StaticType()};
 	ASSERT_TRUE(InitializeShaderMapFromTypesSync(VertexMap, VertexTypes, FShaderCompileOptions(VulkanShaderTarget)));
-	const auto VertexCode = VertexMap.GetCode()->GetCompiledShader(*VertexMap.FindShaderIndex(VertexTypes[0]));
+	const auto VertexCode = VertexMap.GetCode()->GetCompiledShader(VertexMap.GetShader(VertexTypes[0])->GetResourceIndex());
 	std::array<std::shared_ptr<const FMaterialShaderMap>, 6> Programs;
 	for (uint32 Mode = 0; Mode < Programs.size(); ++Mode)
 	{

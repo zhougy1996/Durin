@@ -11,10 +11,9 @@ Last reviewed: 2026-12-15
 `FGlobalShader` is the fixed, non-Material shader category. Its
 `FGlobalShaderType` reuses the ordinary compiler, reflection, parameter
 metadata, shader-map resource code, and lazy RHI shader implementation.
-Material programs use the sibling `FMaterialShader` category. Vertex-factory
-and mesh-pass combinations use `FMeshMaterialShader`, whose identity adds the
-registered stable Vertex Factory type, mesh-pass key, and local permutation;
-neither category is admitted to a Global Shader set.
+Material programs use the sibling `FMaterialShader` category. Mesh passes
+select `FMeshMaterialShader` instances by type and permutation within a
+single vertex factory partition. Both categories belong to material maps.
 
 Engine owns the process `FGlobalShaderMap` and the Global/Material Shader categories. Renderer does not own private
 `FShaderMapBase` instances for global shaders. A shader class declares its
@@ -33,8 +32,8 @@ Global sets and feature programs are registered by their owning modules:
 | --- | --- | --- |
 | Global | EditorGrid, Gizmo, SimpleElement line/sprite, GBufferDebug, SkyBox, PostProcess Copy/FXAA, ContactVisibility compute/fragment, DeferredDirectionalLighting, GTAO raw/filter, VolumetricCloud compute/fragment/temporal/composite, VolumetricCloudShadow compute/fragment | Declared by Renderer and published by Engine |
 | Editor-only global | Texture2D preview, TextureCube projection and display | Declared by DurinEd, published by Engine and shared by the thumbnail and interactive preview |
-| Material | Generated forward, GBuffer, and masked-shadow fragments | Engine `FMaterialShaderMap` payloads built from Engine's accepted immutable compiler result |
-| Vertex-factory/mesh | GBuffer, StaticMesh, SplineMesh, and fixed opaque-shadow combinations | The same exact typed map API using `FMeshMaterialShader` identity |
+| Material | Post-process material fragments | Engine `FMaterialShaderMap` payloads built from Engine's accepted immutable compiler result |
+| Vertex-factory/mesh | Local and Spline forward, GBuffer, shadow and hit-proxy passes | The same exact typed map API using `FMeshMaterialShader` identity |
 | Finite Editor-only | Mona ImGui backend programs | Stable feature-program contributions owned by their defining modules; excluded from Game Cook |
 
 Generated Material programs remain generated rather than global. No eligible
@@ -125,9 +124,9 @@ Unavailable prepared outputs defer the resource attempt as `Pending`, without
 publishing a failure or suppressing a same-generation retry. Pending observations
 are local to the current capture; each slot defers only when its own factory
 encounters an unavailable output. Scene capture returns `RendererResourcesPending`
-before graph execution so the thumbnail owner can retry. Fixed material stages
-have their own [publication lifecycle](../Materials/MaterialShaderStages.md#atomic-admission).
-PSO collection and draw preparation share each pending job.
+before graph execution so the thumbnail owner can retry. Material passes read a
+[published material map](../Materials/MaterialShaderStages.md#atomic-admission)
+for both PSO collection and draw preparation.
 
 Global map lookup and publication occur on the rendering thread after
 Engine initialization. A retained section allows workers to resolve its

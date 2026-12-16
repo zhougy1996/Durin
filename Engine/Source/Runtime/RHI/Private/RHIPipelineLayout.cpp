@@ -99,19 +99,23 @@ namespace Durin
 	}
 
 	FRHIShaderBindingLayout::FRHIShaderBindingLayout(std::shared_ptr<const FShaderReflectionData> Reflection,
-		std::span<const FShaderParameterBinding> Bindings)
+		std::span<const FShaderParameterBinding> Bindings, std::span<const FShaderParameterBinding> ElementBindings)
 		: Effective(std::move(Reflection))
 	{
 		std::shared_ptr<FShaderReflectionData> Adjusted;
-		for (size_t Index = 0; Index < Effective->ResourceBindings.size(); ++Index)
+		for (const auto Fields : {Bindings, ElementBindings})
 		{
-			const auto& Resource = Effective->ResourceBindings[Index];
-			const auto It = std::ranges::find_if(Bindings, [&](const auto& Binding) {
-				return Binding.SetIndex == Resource.SetIndex && Binding.BindingIndex == Resource.BindingIndex;
-			});
-			if (It == Bindings.end() || It->Type == Resource.Type) continue;
-			if (!Adjusted) Adjusted = std::make_shared<FShaderReflectionData>(*Effective);
-			Adjusted->ResourceBindings[Index].Type = It->Type;
+			if (Fields.empty()) continue;
+			for (size_t Index = 0; Index < Effective->ResourceBindings.size(); ++Index)
+			{
+				const auto& Resource = Effective->ResourceBindings[Index];
+				const auto It = std::ranges::find_if(Fields, [&](const auto& Binding) {
+					return Binding.SetIndex == Resource.SetIndex && Binding.BindingIndex == Resource.BindingIndex;
+				});
+				if (It == Fields.end() || It->Type == Resource.Type) continue;
+				if (!Adjusted) Adjusted = std::make_shared<FShaderReflectionData>(*Effective);
+				Adjusted->ResourceBindings[Index].Type = It->Type;
+			}
 		}
 		if (Adjusted) Effective = std::move(Adjusted);
 	}

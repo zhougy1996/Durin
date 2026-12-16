@@ -7,14 +7,14 @@
 namespace Durin
 {
 	class FRHIVertexDeclaration;
-	struct FMaterialPlanningPassIdentity;
+	struct FMaterialStaticProperties;
 	struct FMeshDrawDescription;
 
 	namespace RendererPrivate
 	{
 
 
-		RENDERER_API auto IsGBufferLayoutSupported(const FMaterialPlanningPassIdentity& Material, bool bModelData) -> bool;
+		RENDERER_API auto IsGBufferLayoutSupported(const FMaterialStaticProperties& Material, bool bModelData) -> bool;
 		RENDERER_API auto ResolveGBufferPipeline(const FMeshDrawDescription& Draw, FRHIVertexDeclaration* Declaration,
 			bool bModelData) -> FMeshPassShaderBindings;
 	}

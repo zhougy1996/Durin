@@ -61,7 +61,9 @@ the owner includes `ShaderCore.h` directly.
 
 `RHIPipelineLayout.h` owns reflection merging and the immutable effective
 bindings of each published shader. Parameter metadata can override the
-descriptor type at a reflected set and slot. Graphics pipeline preparation
+descriptor type at a reflected set and slot. Common and element fields
+contribute to that single effective layout during shader construction.
+The original compiler reflection remains unchanged. Graphics pipeline preparation
 asks the fragment binding layout for a descriptor paired with the vertex
 binding layout. Concurrent requests for the same live pair share a result.
 The fragment holds a weak reference to the vertex binding data and retains

@@ -860,7 +860,6 @@ namespace Durin
 				Draw.Material = MaterialData;
 				Draw.PipelinePass = RendererPrivate::EMeshPipelinePass::GBuffer;
 				auto& Key = Draw.PipelineKey;
-				Key.Material = MaterialData.PlanningPassIdentity;
 				Key.Depth.bEnableTest = true;
 				Key.Depth.bEnableWrite = true;
 				Key.Depth.CompareOp = ERHIDepthCompareOp::Greater;
@@ -912,12 +911,13 @@ namespace Durin
 			const auto SameLayout = Resolve(Equivalent);
 			EXPECT_TRUE(SameLayout && SameLayout.GetPipelineId() == Retained.GetPipelineId());
 			if (SameLayout)
-				EXPECT_EQ(SameLayout.FragmentLayout, Retained.FragmentLayout);
+				EXPECT_EQ(SameLayout.MaterialShaders.GetShader(EShaderFrequency::Fragment),
+					Retained.MaterialShaders.GetShader(EShaderFrequency::Fragment));
 			auto ClearCoat = Equivalent;
-			ClearCoat.PipelineKey.Material.ShaderMap.ShadingModel = FMaterialShaderShadingModelKey(EMaterialShadingModel::ClearCoat);
-			EXPECT_FALSE(RendererPrivate::IsGBufferLayoutSupported(ClearCoat.PipelineKey.Material, false));
+			ClearCoat.Material.StaticProperties.ShadingModel = EMaterialShadingModel::ClearCoat;
+			EXPECT_FALSE(RendererPrivate::IsGBufferLayoutSupported(ClearCoat.Material.StaticProperties, false));
 			EXPECT_FALSE(Resolve(ClearCoat));
-			EXPECT_EQ(RendererPrivate::IsGBufferLayoutSupported(ClearCoat.PipelineKey.Material, true),
+			EXPECT_EQ(RendererPrivate::IsGBufferLayoutSupported(ClearCoat.Material.StaticProperties, true),
 				GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5);
 			if (GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5)
 			{

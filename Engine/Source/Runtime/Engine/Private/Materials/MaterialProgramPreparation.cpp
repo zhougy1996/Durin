@@ -292,7 +292,7 @@ namespace Durin
 		if (IsTemplateObject() || !bAcceptingMaterialProxyPublications
 			|| !IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
 		auto& Entry = ConfiguredRenderProxies[{Level, Quality, GetMaterialShaderBackend()}];
-		if (!Entry.Proxy) Entry.Proxy = MakeRefCount<FMaterialRenderProxy>();
+		if (!Entry.Proxy) Entry.Proxy = MakeRefCount<FMaterialRenderProxy>(Level);
 		if (IsRenderingThreadRunning())
 		{
 			const auto* Resource = GetMaterialResource(Level, Quality);

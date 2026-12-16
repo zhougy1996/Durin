@@ -1,5 +1,4 @@
 #include "Shader/GlobalShader.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "Shader/ShaderData.h"
 #include "Shader/ShaderCompilingManager.h"
@@ -70,7 +69,7 @@ namespace Durin
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
 			InShouldCompilePermutation, InModifyCompilationEnvironment,
-			InParametersMetadata)
+			InParametersMetadata, EShaderTypeCategory::Global)
 	{
 		GetGlobalShaderTypeRegistry().Register(this);
 	}
@@ -181,7 +180,6 @@ namespace Durin
 		PublicationRevision += PendingCompilation ? 1 : 2;
 		PendingCompilation.reset();
 		PublishedShaders.clear();
-		FMaterialShaderMap::ReleaseFixedShaders();
 		ReleaseShaderMapDeviceResources();
 	}
 

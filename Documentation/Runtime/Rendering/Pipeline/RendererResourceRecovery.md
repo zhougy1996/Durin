@@ -304,7 +304,7 @@ compiler diagnostics. Repeated failures with the same fingerprint do not emit
 duplicate owner diagnostics; successful creation reports recovery once.
 
 Fallback belongs to the consuming owner, not the creation slot. Material-data
-validation selects the complete ErrorMaterial representation before draw planning;
+validation selects the complete default publication before draw planning.
 Renderer resource failure does not combine an earlier PSO with current material
 bindings. Unavailable draw resources prevent that draw from becoming Ready;
 optional effects follow their explicit skip or neutral-resource policy, and required
@@ -316,9 +316,7 @@ no installed-version fallback. Device-generation changes always discard dependen
 RHI payloads. This seam does not recover a lost Vulkan device or a failed RHI executor.
 
 Engine render data retains the [finalized material map](../Materials/MaterialShaderStages.md#atomic-admission).
-Each material resource owns its collection bindings. Passes reuse generated
-shaders and combine the selected stages with any fixed stages. Shader reload
-can replace fixed stages. Renderer invalidation drops pass bindings and PSOs
+Each material resource owns its collection bindings. Passes reuse both stages from one factory partition of the selected map. Renderer invalidation drops pass bindings and PSOs
 while the active RHI retains its shader modules. Rebuilding the pass does not
 require reading the material graph or recompiling generated code. Recorded
 consumers retain their resource references.

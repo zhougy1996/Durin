@@ -12,7 +12,6 @@
 #include "RHI.h"
 #include "Shader/MaterialShader.h"
 #include "Shader/ShaderCompilerCore.h"
-#include "Shader/ShaderCookedLibrary.h"
 #include "SceneView.h"
 
 namespace Durin
@@ -20,7 +19,7 @@ namespace Durin
 	namespace
 	{
 
-		class FGBufferFragmentShader final : public RendererPrivate::FCompiledSurfaceMaterialShader
+		class FGBufferFragmentShader final : public FMeshMaterialShader
 		{
 		public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -34,14 +33,12 @@ namespace Durin
 #include "Material/PrimitiveParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_MATERIAL_SHADER(FGBufferFragmentShader, RendererPrivate::FCompiledSurfaceMaterialShader,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FGBufferFragmentShader, RendererPrivate::ResolveSurfaceBinding,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"GeometryFragmentMain");
 		};
 
-		DURIN_IMPLEMENT_MATERIAL_SHADER(FGBufferFragmentShader);
-		const FShaderProgramRegistration GGBufferRequest("SurfaceMaterial", "Surface.GBuffer",
-			EShaderRequestEligibility::GameAndEditor, {&FGBufferFragmentShader::StaticType()});
+		DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FGBufferFragmentShader);
 
 	} // namespace
 
@@ -49,9 +46,9 @@ namespace Durin
 
 namespace Durin::RendererPrivate
 {
-	auto IsGBufferLayoutSupported(const FMaterialPlanningPassIdentity& Material, bool bModelData) -> bool
+	auto IsGBufferLayoutSupported(const FMaterialStaticProperties& Material, bool bModelData) -> bool
 	{
-		if (!bModelData) return Material.ShaderMap.ShadingModel != EMaterialShadingModel::ClearCoat;
+		if (!bModelData) return Material.ShadingModel != EMaterialShadingModel::ClearCoat;
 		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		return Caps && Caps->MaxColorAttachments >= 5;
 	}
@@ -60,11 +57,11 @@ namespace Durin::RendererPrivate
 		bool bModelData) -> FMeshPassShaderBindings
 	{
 		const auto& Key = Draw.PipelineKey;
-		if (!Declaration || !IsGBufferLayoutSupported(Key.Material, bModelData)) return {};
+		if (!Declaration || !IsGBufferLayoutSupported(Draw.Material.StaticProperties, bModelData)) return {};
 		const auto Factory = FindMeshVertexFactory(Key.FactoryKey);
 		if (!Factory || Factory->GetLayoutKey() != Key.LayoutKey) return {};
 		const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
-		const FMeshPassProcessorBatch Batch{Key.Material, *Factory, {Key.Rasterizer, Key.Depth, {}, bModelData},
+		const FMeshPassProcessorBatch Batch{Draw.Material.StaticProperties, *Factory, {Key.Rasterizer, Key.Depth, {}, bModelData},
 			Key.Topology, {}, Draw.bSupportsGBuffer};
 		if (!Processor.ShouldDrawBatch(Batch)) return {};
 		return Processor.ResolvePipeline(Batch, Draw.Material.ShaderMap, Declaration);
@@ -77,17 +74,17 @@ namespace Durin::RendererPrivate
 		public:
 			using FMeshPassProcessor::FMeshPassProcessor;
 			auto GetPass() const -> EMeshPipelinePass override { return EMeshPipelinePass::GBuffer; }
-			auto IsMaterialRelevant(const FMaterialPlanningPassIdentity& Material, bool bSupportsGBuffer) const -> bool override
+			auto IsMaterialRelevant(const FMaterialStaticProperties& Material, bool bSupportsGBuffer) const -> bool override
 			{
-				return bSupportsGBuffer && Material.ShaderMap.BlendMode != EMaterialBlendMode::Translucent
-					&& (Material.ShaderMap.ShadingModel == EMaterialShadingModel::DefaultLit
-						|| Material.ShaderMap.ShadingModel == EMaterialShadingModel::ClearCoat
-						|| Material.ShaderMap.ShadingModel == EMaterialShadingModel::Unlit);
+				return bSupportsGBuffer && Material.BlendMode != EMaterialBlendMode::Translucent
+					&& (Material.ShadingModel == EMaterialShadingModel::DefaultLit
+						|| Material.ShadingModel == EMaterialShadingModel::ClearCoat
+						|| Material.ShadingModel == EMaterialShadingModel::Unlit);
 			}
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override { return Config.Settings.bHybrid; }
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassGBuffer; }
-			auto GetFragmentShader(FMaterialShaderBlendModeKey) const -> FMeshPassFragmentShader override {
-				return {&FGBufferFragmentShader::StaticType(), "Surface.GBuffer"};
+			auto GetFragmentShader(EMaterialBlendMode) const -> FMeshPassFragmentShader override {
+				return {&FGBufferFragmentShader::StaticType()};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{
@@ -101,7 +98,7 @@ namespace Durin::RendererPrivate
 				return Result;
 			}
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
-				FMaterialShaderBlendModeKey, bool) const -> FMeshPipelineDescription override
+				EMaterialBlendMode, bool) const -> FMeshPipelineDescription override
 			{
 				auto Depth = State.Depth;
 				Depth.bEnableWrite = true;

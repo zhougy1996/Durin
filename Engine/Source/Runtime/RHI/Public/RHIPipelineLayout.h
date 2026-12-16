@@ -14,7 +14,7 @@ namespace Durin
 	{
 	public:
 		RHI_API FRHIShaderBindingLayout(std::shared_ptr<const FShaderReflectionData> Reflection,
-			std::span<const FShaderParameterBinding> Bindings);
+			std::span<const FShaderParameterBinding> Bindings, std::span<const FShaderParameterBinding> ElementBindings = {});
 		auto GetReflection() const -> const FShaderReflectionData& { return *Effective; }
 
 		// The fragment owns CPU descriptors only. A cached pair never retains a vertex shader.
