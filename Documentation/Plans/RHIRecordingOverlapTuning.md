@@ -9,11 +9,11 @@ Completed:
 
 ## Current Status
 
-[P14](RHIPlatformCommandSubmission.md) closed at `4b358b6d1`. Stages 0 and 1 are complete for
+[P14](Archive/2026-12/RHIPlatformCommandSubmission.md) closed at `4b358b6d1`. Stages 0 and 1 are complete for
 diagnostic attribution. See [Stage 1 results](#stage-1-results). The
 machine was busy. Timing qualification remains open before any tuning.
-[P15.5 RenderTracing](RenderTracing.md) replaced the temporary probes.
-[P16](RHIResourceStatePlanning.md) retains the
+[P15.5 RenderTracing](Archive/2026-12/RenderTracing.md) replaced the temporary probes.
+[P16](Archive/2026-12/RHIResourceStatePlanning.md) retains the
 unchanged behavior reference. Stage 2 has not started and does not gate
 the tracing migration.
 

@@ -11,13 +11,13 @@ Completed:
 
 Stages 0 through 2 are complete for P1 of the [UE 5.8 Renderer Architecture roadmap](../Roadmaps/UE58RendererArchitecture.md).
 The single producer builds private ranges synchronously and publishes in capture
-order. [Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.md)
+order. [Mesh Draw Command Resource Ownership](Archive/2026-12/MeshDrawCommandResourceOwnership.md)
 moved pass selection into the range and shared pipeline identity into publication.
-[ShaderMap Resource Publication](ShaderMapResourcePublication.md) established
+[ShaderMap Resource Publication](Archive/2026-12/ShaderMapResourcePublication.md) established
 first-update publication for complete maps. A visible miss builds only the
 affected frame pass and leaves the scene dirty queue alone. Stage 3 requires
 [Shader Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
-after [material resource alignment](MaterialResourceArchitectureAlignment.md)
+after [material resource alignment](Archive/2026-12/MaterialResourceArchitectureAlignment.md)
 and [PSO alignment](PSOPrecacheArchitectureAlignment.md).
 Delay a build across material map publication to test
 invalidation and stale result rejection.
@@ -283,7 +283,7 @@ shared cache writes and matches the reference for eligible inputs.
 Tested changes based on `1d9d476fb` with Win64-Debug-DurinEditor.
 At this checkpoint the render thread prepared material and collection uniforms,
 primitive fallback, vertex factory bindings and pipeline readiness.
-[Resource ownership Stage 4](MeshDrawCommandResourceOwnership.md#stage-4-make-shader-and-vertex-factory-binding-read-only)
+[Resource ownership Stage 4](Archive/2026-12/MeshDrawCommandResourceOwnership.md#stage-4-make-shader-and-vertex-factory-binding-read-only)
 subsequently moved spline uploads to the proxy and factory binding into command construction.
 Each `FCachedPassMeshDrawListContextDeferred` retains up to 32 variants for one
 pass. Its registered processor builds geometry, shader parameters and command
@@ -315,9 +315,9 @@ writes shared buckets. No second producer remains.
 ### Stage 3: Schedule dirty builds and publish at first use
 
 Depends on [P0 Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership),
-[P0b](MaterialResourceArchitectureAlignment.md),
-Stage 2, [resource ownership Stage 5](MeshDrawCommandResourceOwnership.md#stage-5-build-directly-from-dirty-primitive-ranges)
-and [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
+[P0b](Archive/2026-12/MaterialResourceArchitectureAlignment.md),
+Stage 2, [resource ownership Stage 5](Archive/2026-12/MeshDrawCommandResourceOwnership.md#stage-5-build-directly-from-dirty-primitive-ranges)
+and [ShaderMap Resource Publication](Archive/2026-12/ShaderMapResourcePublication.md).
 
 - [ ] Carry material and scene resource readiness through static mesh addition
   to the cache task. Dispatch dirty primitive ranges before pass selection.

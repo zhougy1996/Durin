@@ -13,8 +13,8 @@ Stages 0 through 7 are complete. All material stages come from one
 publication. Stage 8 follows [PSO alignment](PSOPrecacheArchitectureAlignment.md)
 and qualifies the final inventory and release gates.
 This plan owns P0 of the [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md).
-P1 requires Stage 8 and [material resource alignment](MaterialResourceArchitectureAlignment.md).
-Preserve the earlier publication evidence in [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
+P1 requires Stage 8 and [material resource alignment](Archive/2026-12/MaterialResourceArchitectureAlignment.md).
+Preserve the earlier publication evidence in [ShaderMap Resource Publication](Archive/2026-12/ShaderMapResourcePublication.md).
 
 ## Goal
 

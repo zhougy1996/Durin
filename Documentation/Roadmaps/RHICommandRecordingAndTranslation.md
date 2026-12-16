@@ -11,7 +11,7 @@ Completed:
 
 P0–P14 are complete. [P15 attribution](../Plans/RHIRecordingOverlapTuning.md#stage-1-results)
 found both chain grouping and pending texture fences. Timing is diagnostic
-only. Tuning is on hold. [P15.5 RenderTracing](../Plans/RenderTracing.md)
+only. Tuning is on hold. [P15.5 RenderTracing](../Plans/Archive/2026-12/RenderTracing.md)
 replaced the temporary sink and retained Tracy. P16 verified resolved
 transition inputs, correlated texture gates with declared ranges and
 isolated Vulkan barrier encoding. Serial replay now validates complete
@@ -44,22 +44,22 @@ lifetime.
 
 ### Completed foundations
 
-- [x] [P0 Storage](../Plans/RHICommandStorage.md),
-  [P1 payloads](../Plans/RHICommandPayloads.md),
-  [P2 dispatch prerequisites](../Plans/RHIDispatchPrerequisites.md),
-  [P3 retirement](../Plans/RHICommandRetirement.md),
-  [P3.5 execute and destruct](../Plans/RHIExecuteAndDestruct.md).
-- [x] [P4 Shared executor](../Plans/RHITranslationExecutor.md),
-  [P5 independent Vulkan contexts](../Plans/VulkanIndependentTranslation.md),
-  [P6 tuning](../Plans/RHITranslationTuning.md).
-- [x] [P7 Ordinary translation](../Plans/RHIOrdinaryTranslationCoverage.md),
-  [P8 independent raster recording](../Plans/RDGIndependentRasterRecording.md).
-- [x] [P9 Recording contracts](../Plans/RHIRecordingAndDispatchContracts.md),
-  [P10 publication](../Plans/RHICommandListPublication.md),
-  [P11 pass continuation](../Plans/RHIParallelPassContinuation.md),
-  [P12 per-list retirement](../Plans/RHIListRetirement.md).
-- [x] [P13 Eligibility](../Plans/RHITranslationEligibility.md),
-  [P14 platform submission](../Plans/RHIPlatformCommandSubmission.md).
+- [x] [P0 Storage](../Plans/Archive/2026-12/RHICommandStorage.md),
+  [P1 payloads](../Plans/Archive/2026-12/RHICommandPayloads.md),
+  [P2 dispatch prerequisites](../Plans/Archive/2026-12/RHIDispatchPrerequisites.md),
+  [P3 retirement](../Plans/Archive/2026-12/RHICommandRetirement.md),
+  [P3.5 execute and destruct](../Plans/Archive/2026-12/RHIExecuteAndDestruct.md).
+- [x] [P4 Shared executor](../Plans/Archive/2026-12/RHITranslationExecutor.md),
+  [P5 independent Vulkan contexts](../Plans/Archive/2026-12/VulkanIndependentTranslation.md),
+  [P6 tuning](../Plans/Archive/2026-12/RHITranslationTuning.md).
+- [x] [P7 Ordinary translation](../Plans/Archive/2026-12/RHIOrdinaryTranslationCoverage.md),
+  [P8 independent raster recording](../Plans/Archive/2026-12/RDGIndependentRasterRecording.md).
+- [x] [P9 Recording contracts](../Plans/Archive/2026-12/RHIRecordingAndDispatchContracts.md),
+  [P10 publication](../Plans/Archive/2026-12/RHICommandListPublication.md),
+  [P11 pass continuation](../Plans/Archive/2026-12/RHIParallelPassContinuation.md),
+  [P12 per-list retirement](../Plans/Archive/2026-12/RHIListRetirement.md).
+- [x] [P13 Eligibility](../Plans/Archive/2026-12/RHITranslationEligibility.md),
+  [P14 platform submission](../Plans/Archive/2026-12/RHIPlatformCommandSubmission.md).
 
 [P6](../Development/Build/RenderingPerformanceBaselineReceipt20261215.md)
 deferred pooling and retained the default budget.
@@ -73,10 +73,10 @@ distinguish worker participation from overlap and whole-call gain.
   After P14, explain which dependencies expose work on the critical path.
   Exit with reproducible controls, a dependency trace and a decision on each
   optional tuning candidate. Stage 1 supplies the reference for P15.5.
-- [x] P15.5: [RenderTracing](../Plans/RenderTracing.md). Bounded RDG and
+- [x] P15.5: [RenderTracing](../Plans/Archive/2026-12/RenderTracing.md). Bounded RDG and
   RHI events reproduced the P15 grouping and texture gates with and without
   a Tracy connection. Shipping excludes the recorder. The P15 sink is gone.
-- [x] P16: [Resource state planning](../Plans/RHIResourceStatePlanning.md).
+- [x] P16: [Resource state planning](../Plans/Archive/2026-12/RHIResourceStatePlanning.md).
   Value-only Vulkan encoding and ordered validation passed serial qualification.
   Discard-capable split batches resolve the current backing at End.
 - [ ] P17: [RHI validation and parallel translation](../Plans/RHIParallelTranslation.md).

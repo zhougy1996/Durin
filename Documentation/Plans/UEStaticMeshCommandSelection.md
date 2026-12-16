@@ -9,9 +9,9 @@ Completed:
 
 ## Current Status
 
-[Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.md)
+[Mesh Draw Command Resource Ownership](Archive/2026-12/MeshDrawCommandResourceOwnership.md)
 owns the transition from retained buffer address checks to stable compatible
-bindings. Follow its [test decisions](MeshDrawCommandResourceOwnership.md#which-old-tests-define-the-new-contract)
+bindings. Follow its [test decisions](Archive/2026-12/MeshDrawCommandResourceOwnership.md#which-old-tests-define-the-new-contract)
 for ordered material updates and stale binding rejection.
 
 The direct migration supersedes the original consumer switch gate. Stage 2

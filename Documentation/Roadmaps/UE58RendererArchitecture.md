@@ -13,7 +13,7 @@ P0 [Shader Architecture Alignment](../Plans/UE58ShaderArchitectureAlignment.md)
 has completed constructor migration, type separation, VF-scoped shader map
 content, per-element binding and whole-material fallback. Stage 6 removed
 the fixed owner and Cook requests. Stage 7 moved identity to the selected
-map and linked the uniform cache to that publication. [Material Resource Architecture Alignment](../Plans/MaterialResourceArchitectureAlignment.md)
+map and linked the uniform cache to that publication. [Material Resource Architecture Alignment](../Plans/Archive/2026-12/MaterialResourceArchitectureAlignment.md)
 completed P0b. Draws and PSO collection use material resources, and proxies
 own uniform caches. P0c aligns PSO lifetime and collection before Shader Stage 8.
 P1 remains paused before Stage 3 until Shader Stage 8 passes.
@@ -60,15 +60,15 @@ and migrate callers together when existing APIs force earlier waits.
   Stage 8 verifies the final permutation inventory, memory, compilation
   and Cook footprint. Qualify fallback, reload, device reset,
   retained drawing and source-free Game replay.
-- [x] P0b: [Material Resource Architecture Alignment](../Plans/MaterialResourceArchitectureAlignment.md).
+- [x] P0b: [Material Resource Architecture Alignment](../Plans/Archive/2026-12/MaterialResourceArchitectureAlignment.md).
   Removed aggregate render data and verified delayed work across map
   replacement and teardown.
 - [ ] P0c: [PSO Precache Architecture Alignment](../Plans/PSOPrecacheArchitectureAlignment.md).
   After P0b, qualify resource-owned requests and game-thread collection
   without PSO revisions before Shader Stage 8.
 - [ ] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
-  [Resource ownership](../Plans/MeshDrawCommandResourceOwnership.md) and
-  [shader publication](../Plans/ShaderMapResourcePublication.md) are complete.
+  [Resource ownership](../Plans/Archive/2026-12/MeshDrawCommandResourceOwnership.md) and
+  [shader publication](../Plans/Archive/2026-12/ShaderMapResourcePublication.md) are complete.
   Resume Stage 3 after P0. Publish stable mesh relevance and pass indices alongside commands.
   Exit when an RDG setup task
   can build eligible commands with private worker outputs, publish once before

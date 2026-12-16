@@ -9,14 +9,14 @@ Completed:
 
 ## Current Status
 
-[R0](../Plans/WorldExitAndDeferredCleanup.md) completed with explicit
-cleanup and gameplay rollback. [R1](../Plans/PIEStopRequests.md) completed with queued stops
+[R0](../Plans/Archive/2026-12/WorldExitAndDeferredCleanup.md) completed with explicit
+cleanup and gameplay rollback. [R1](../Plans/Archive/2026-12/PIEStopRequests.md) completed with queued stops
 and editor-owned teardown.
-[R2](../Plans/WorldInitializationAndHostOwnership.md) completed with a single
+[R2](../Plans/Archive/2026-12/WorldInitializationAndHostOwnership.md) completed with a single
 World initialization entry point and host binding before service callbacks.
 R3 and R4 are ready for independent planning.
 This follows
-[Level System UE Alignment](LevelSystemUEAlignment.md). The earlier
+[Level System UE Alignment](Archive/2026-12/LevelSystemUEAlignment.md). The earlier
 conditional package instancing and nested placement gates still apply.
 
 ## Outcome

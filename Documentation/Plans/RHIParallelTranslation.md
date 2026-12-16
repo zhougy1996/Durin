@@ -18,7 +18,7 @@ has completed [validation convergence](#validation-convergence) on Win64.
 Keep existing worker admission until physical ownership and ordered
 acceptance are proven. The [Vulkan shutdown race](#vulkan-shutdown-race)
 is reproduced independently of Durin. Stability qualification remains open.
-[P16](RHIResourceStatePlanning.md#stage-4-results) established
+[P16](Archive/2026-12/RHIResourceStatePlanning.md#stage-4-results) established
 serial correctness and value-based encoding. Its proposed barrier-only
 first step is superseded. The range and lifetime tests remain useful.
 

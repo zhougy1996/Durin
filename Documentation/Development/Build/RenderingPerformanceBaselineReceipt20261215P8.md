@@ -8,7 +8,7 @@ Last reviewed: 2026-12-15
 
 Repeat the [P7 fixture](RenderingPerformanceBaselineReceipt20261215P7.md)
 under the [rendering baseline](RenderingPerformanceBaseline.md). The P8
-[implementation plan](../../Plans/RDGIndependentRasterRecording.md) tracks
+[implementation plan](../../Plans/Archive/2026-12/RDGIndependentRasterRecording.md) tracks
 the ownership and dependency rules. Use Win64 Release DurinEditor, threaded
 RHI, eight workers, Vulkan validation off, grouping fixture, Tracy compiled
 in without capture. Run

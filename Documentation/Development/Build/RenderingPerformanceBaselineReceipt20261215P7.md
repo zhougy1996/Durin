@@ -8,7 +8,7 @@ Last reviewed: 2026-12-15
 
 Follow-up to the [P6 renderer sample](RenderingPerformanceBaselineReceipt20261215.md)
 under the [rendering baseline](RenderingPerformanceBaseline.md). See the
-[P7 plan](../../Plans/RHIOrdinaryTranslationCoverage.md) for the local UE 5.8
+[P7 plan](../../Plans/Archive/2026-12/RHIOrdinaryTranslationCoverage.md) for the local UE 5.8
 comparison and outstanding contracts. This is a local diagnostic with output
 readbacks, Tracy compiled in and no capture. It carries no frame-time gate.
 
