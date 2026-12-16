@@ -25,7 +25,6 @@ namespace Durin
 		uint64 CatalogRevision = 0;
 		std::vector<FPackagePath> RedirectChain;
 		std::string FinalAssetClassName;
-		uint64 PackageFileReadCount = 0;
 		uint64 UpgradeMutationCount = 0;
 		uint64 NonUpgradeMutationCount = 0;
 		uint64 CanonicalizedIdentityCount = 0;

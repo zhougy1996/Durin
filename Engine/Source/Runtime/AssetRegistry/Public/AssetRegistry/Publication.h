@@ -61,6 +61,4 @@ namespace Durin
 	ASSETREGISTRY_API auto CaptureAssetRegistryProjectionFences()
 		-> std::vector<FPackagePath>;
 	ASSETREGISTRY_API auto FlushAssetRegistryCaches() -> void;
-	ASSETREGISTRY_API auto IsAssetRegistryCacheDirty() -> bool;
-	ASSETREGISTRY_API auto GetAssetRegistryCacheWarning() -> std::string;
 }

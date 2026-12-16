@@ -14,7 +14,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "StaticMesh/StaticMeshImportSettings.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "NativeAssetTestSupport.h"
-#include "Asset/Testing.h"
 #include "Asset/Load.h"
 #include "VulkanEngineTestSupport.h"
 #include "Asset/AssetCompilingManager.h"

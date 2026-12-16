@@ -843,7 +843,7 @@ namespace Durin
 			OutputRoot, State.TargetPlatform, State.TargetProfile
 		);
 		FCookPublishResult PublishResult = Store->Publish(
-			Plans, Auxiliary, State, Result, {}, {});
+			Plans, Auxiliary, State, Result);
 		if (!PublishResult)
 			return {.Error = ECookContextPublishError::Publication, .OutputRoot = OutputRoot,
 				.PublicationCause = std::move(PublishResult)};

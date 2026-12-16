@@ -6,7 +6,6 @@
 #include "Editor/AssetEditorTestQueries.h"
 #include "Asset/PackageReload.h"
 #include "Asset/Load.h"
-#include "Asset/Testing/PackageReloadTesting.h"
 #include "Editor/EditorEngineTestSupport.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
@@ -455,15 +454,6 @@ namespace
 		ASSERT_NE(nullptr, EditorInstance);
 		ASSERT_TRUE(Collection->SetDefaultValue(Declaration.Id, FVector4(3)));
 		EXPECT_TRUE(EditorInstance->GetToolkit()->IsAssetDirty(*Collection));
-		FPackageReloadRequest FailedReload{.Packages = {Collection->GetPackage()}};
-		ASSERT_TRUE(AssetEditorSubsystem->GetEditor()->PreparePackageReload(FailedReload));
-		{
-			Testing::FScopedPackageReloadFault FaultScope([](auto Point, uint64, uint64) {
-				return Point == Testing::EPackageReloadFaultPoint::BeforeCommit;
-			});
-			EXPECT_EQ(EPackageReloadStatus::Failed, ReloadPackages(FailedReload).Wait().Status);
-		}
-		EXPECT_EQ(Collection, EditorInstance->GetEditingObjects().front());
 		EXPECT_TRUE(WorldState->SetValue(*Collection, Declaration.Name, FVector4(8)));
 		ASSERT_TRUE(EditorInstance->GetToolkit()->DiscardAsset(*Collection)) << EditorInstance->GetToolkit()->GetLastOperationError();
 		const auto Objects = EditorInstance->GetEditingObjects();
@@ -603,14 +593,6 @@ namespace
 		auto* EditorInstance = Toolkit->GetEditorInstance();
 		ASSERT_NE(nullptr, EditorInstance);
 		std::string Error;
-		{
-			Testing::FScopedPackageReloadFault Fail([](auto Point, uint64, uint64) {
-				return Point == Testing::EPackageReloadFaultPoint::BeforeCommit;
-			});
-			EXPECT_FALSE(DPackageTools::ReloadPackages(std::array{Original->GetPackage()}, Error)) << Error;
-			EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{Original});
-			EXPECT_EQ(AssetEditorSubsystem->FindEditorForAsset(Original, false), EditorInstance);
-		}
 		DObject* Published = nullptr;
 		const auto Observer = GetMaterialFunctionChangedEvent().AddLambda([&](const DMaterialFunctionInterface& Function) {
 			if (Function.GetPackage()->GetPackagePathIdentity() != PackagePath) return;

@@ -52,7 +52,6 @@
 #include "Asset/BulkData.h"
 #include "Asset/PackageResource.h"
 #include "Asset/EditorBulkData.h"
-#include "Asset/Testing.h"
 #include "AssetRegistry/Publication.h"
 #include "CoreGlobals.h"
 #include "DObject/Archive.h"
@@ -2008,12 +2007,10 @@ TEST_F(FAsyncAssetLoadTests, ReusedLoadSummariesResetOnResidentHitsAndFailures)
 	using namespace Durin;
 	const auto Path = SaveAsset("ReusedLoadSummary");
 	FAssetLoadReport Summary;
-	Summary.PackageFileReadCount = 99;
 	Summary.NonUpgradeMutationCount = 99;
 	Summary.CanonicalizedIdentityCount = 99;
 	ASSERT_TRUE(LoadPackage(Path, &Summary));
 	EXPECT_EQ(Summary.RequestedPath, Path);
-	EXPECT_EQ(Summary.PackageFileReadCount, 0u);
 	EXPECT_EQ(Summary.NonUpgradeMutationCount, 0u);
 	EXPECT_EQ(Summary.CanonicalizedIdentityCount, 0u);
 	Summary.DeprecatedFieldRouteCount = 99;
@@ -2433,7 +2430,7 @@ TEST_F(FAsyncAssetLoadTests, InvalidTopLevelObjectLoadsResetOutputsAndReportInva
 		SCOPED_TRACE(InvalidPath.GetPackagePath().ToString());
 		FAssetLoadReport Report{
 			.RequestedPath = PackagePath, .FinalPath = PackagePath, .PackagePath = PackagePath,
-			.CatalogRevision = 123, .RedirectChain = {PackagePath}, .PackageFileReadCount = 1,
+			.CatalogRevision = 123, .RedirectChain = {PackagePath},
 			.RequestedObjectPath = ObjectPath, .ResolvedObjectPath = ObjectPath, .ObjectRedirectChain = {ObjectPath}};
 		std::optional<UnifiedError::FError> Error{std::in_place, AssetLoadErrors::NotFound, "Previous error"};
 		Error->PushContext("previous asset", ObjectPath.ToString());
@@ -2448,7 +2445,6 @@ TEST_F(FAsyncAssetLoadTests, InvalidTopLevelObjectLoadsResetOutputsAndReportInva
 		EXPECT_FALSE(Report.PackagePath.IsValid());
 		EXPECT_EQ(Report.CatalogRevision, 0u);
 		EXPECT_TRUE(Report.RedirectChain.empty());
-		EXPECT_EQ(Report.PackageFileReadCount, 0u);
 		EXPECT_FALSE(Report.RequestedObjectPath.IsValid());
 		EXPECT_FALSE(Report.ResolvedObjectPath.IsValid());
 		EXPECT_TRUE(Report.ObjectRedirectChain.empty());
@@ -2463,11 +2459,9 @@ TEST_F(FAsyncAssetLoadTests, PointerLoadsResetReportsAndExposeOptionalDiagnostic
 	const auto Path = SaveAsset("PointerLoadContract");
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
 	FAssetLoadReport Report;
-	Report.PackageFileReadCount = 123;
 	auto* Object = LoadObject<DPackageAssetForTest>(ObjectPath, &Report);
 	ASSERT_NE(Object, nullptr);
 	EXPECT_EQ(Object->Value, 42);
-	EXPECT_EQ(Report.PackageFileReadCount, 0u);
 	EXPECT_EQ(Report.RequestedObjectPath, ObjectPath);
 	EXPECT_EQ(Report.ResolvedObjectPath, ObjectPath);
 	EXPECT_EQ(LoadPackage(Path, &Report), Object->GetPackage());
@@ -4701,7 +4695,7 @@ TEST(FPackageAssetTests, LegacyFieldNormalizationPreservesCallbackMutationsAndSo
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	FAssetLoadAudit Audit;
 	FScopedAssetLoadAudit AuditScope(Audit);
-	const auto Loaded = LoadPackage(Path, &Report, &LoadedError);
+	const auto Loaded = LoadPackage(Path, nullptr, &LoadedError);
 	ASSERT_TRUE(Loaded) << (*LoadedError);
 	auto* Asset = Cast<DPackageAssetForTest>(Loaded->FindTopLevelAsset(FName(Path.GetPackageName())));
 	ASSERT_NE(Asset, nullptr);
@@ -4830,7 +4824,7 @@ TEST(FPackageAssetTests, PreparedLinkerTablesKeepBatchPropertyRoutesIndependentO
 		ASSERT_EQ(Asset->Values.size(), 2u);
 		EXPECT_FLOAT_EQ(Asset->Values[0].Value, Index == 0 ? 11.0f : 0.0f);
 		EXPECT_FLOAT_EQ(Asset->Values[1].Value, Index == 0 ? 22.0f : 0.0f);
-		EXPECT_EQ(Graphs[Index].GetReport().DiscardedFieldCount, Index == 0 ? 0u : 2u);
+		EXPECT_EQ(Package->IsCanonicalResaveRecommended(), Index == 1);
 	}
 }
 
@@ -4989,19 +4983,11 @@ TEST(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependenciesFo
 	FPackageGraphPrepareOptions Options;
 	Options.AdmittedClasses = {DPackageAssetForTest::StaticClass(), DObject::StaticClass()};
 	std::vector<FPreparedPackageGraph> Graphs;
-	for (const bool bCancel : {false, true})
 	{
 		FPackageLoadTransaction Scope;
 		Options.DependencyLoadScope = &Scope;
-		bool bCancelled = false;
-		Options.IsCancelled = [&] { return bCancelled; };
-		Options.ShouldFail = [&](uint64 PackageIndex, ELinkerLoadPhase Phase, uint64) {
-			if (PackageIndex != 1 || Phase != ELinkerLoadPhase::ApplyValues) return false;
-			bCancelled = bCancel;
-			return !bCancel;
-		};
-		EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status,
-			bCancel ? EPackageGraphPrepareStatus::Cancelled : EPackageGraphPrepareStatus::InvalidClosure);
+		Options.IsCancelled = [&] { return FindResidentPackage(DependencyPath) != nullptr; };
+		EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status, EPackageGraphPrepareStatus::Cancelled);
 		EXPECT_TRUE(Graphs.empty());
 		EXPECT_NE(FindResidentPackage(DependencyPath), nullptr);
 		EXPECT_NE(GetPackageResourceManager().FindPackage(BulkPath.ToString()), nullptr);
@@ -5014,7 +5000,6 @@ TEST(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependenciesFo
 	FPackageLoadTransaction Scope;
 	Options.DependencyLoadScope = &Scope;
 	Options.IsCancelled = {};
-	Options.ShouldFail = {};
 	const auto Result = PreparePackageGraphs(Sources, Options, Graphs);
 	ASSERT_TRUE(Result) << FormatPackageGraphPrepareError(Result);
 	Dependency = static_cast<DPackageAssetForTest*>(FindResidentPackage(DependencyPath)->GetTopLevelAssets()[0]);
@@ -5088,36 +5073,7 @@ TEST(FPackageAssetTests, PreparedGraphsRespectTargetAndResidentDependencyProject
 		EXPECT_TRUE(IsAssetRegistryProjectionFenced(Path));
 		EXPECT_EQ(Graphs[0].GetPackage(), ExistingOutput);
 		ClearAssetRegistryProjectionFence(std::span{&Path, 1});
-		Options.ShouldFail = [&](uint64, ELinkerLoadPhase Phase, uint64) {
-			if (Phase == ELinkerLoadPhase::ApplyValues) FenceAssetRegistryProjection(std::span{&Path, 1});
-			return false;
-		};
-		EXPECT_EQ(PreparePackageGraphs(std::span{&Source, 1}, Options, Graphs).Status, EPackageGraphPrepareStatus::Busy);
-		EXPECT_TRUE(IsAssetRegistryProjectionFenced(Path));
-		EXPECT_EQ(Graphs[0].GetPackage(), ExistingOutput);
-		Options.ShouldFail = {};
-		ClearAssetRegistryProjectionFence(std::span{&Path, 1});
 	}
-	bool bLastObject = false;
-	bool bLateFence = false;
-	Options.ShouldFail = [&](uint64, ELinkerLoadPhase Phase, uint64 ObjectIndex) {
-		if (Phase == ELinkerLoadPhase::ApplyValues && ObjectIndex == 1) bLastObject = true;
-		return false;
-	};
-	Options.IsCancelled = [&] {
-		if (bLastObject && !bLateFence)
-		{
-			bLateFence = true;
-			FenceAssetRegistryProjection(std::span{&Source.PackagePath, 1});
-		}
-		return false;
-	};
-	EXPECT_EQ(PreparePackageGraphs(std::span{&Source, 1}, Options, Graphs).Status, EPackageGraphPrepareStatus::Busy);
-	EXPECT_TRUE(bLateFence);
-	EXPECT_TRUE(IsAssetRegistryProjectionFenced(Source.PackagePath));
-	ClearAssetRegistryProjectionFence(std::span{&Source.PackagePath, 1});
-	Options.IsCancelled = {};
-	Options.ShouldFail = {};
 	Graphs.clear();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Source.PackagePath));
@@ -5896,17 +5852,6 @@ TEST(FPackageAssetTests, PreparedGraphsRestoreSavedBatchCyclesAndContainersWitho
 	Options.AdmittedClasses = {DPackageAssetForTest::StaticClass(), DObject::StaticClass()};
 	Options.MaximumObjects = 6; // two packages, two assets, two default inners
 	std::vector<FPreparedPackageGraph> Graphs;
-	bool bCollected = false;
-	Options.ShouldFail = [&](uint64 PackageIndex, ELinkerLoadPhase Phase, uint64) {
-		if (!bCollected && PackageIndex == 1 && Phase == ELinkerLoadPhase::ApplyValues)
-		{
-			bCollected = true;
-			CollectGarbage(Durin::EObjectFlags::Standalone);
-			std::vector<FPreparedPackageGraph> Reentered;
-			EXPECT_EQ(PreparePackageGraphs(Sources, Options, Reentered).Status, EPackageGraphPrepareStatus::Busy);
-		}
-		return false;
-	};
 	const auto Result = PreparePackageGraphs(Sources, Options, Graphs);
 	ASSERT_TRUE(Result) << FormatPackageGraphPrepareError(Result);
 	ASSERT_EQ(Graphs.size(), 2u);
@@ -6066,15 +6011,6 @@ TEST(FPackageAssetTests, PreparedGraphsRejectWholeBatchAndPreserveExistingOutput
 			EXPECT_FALSE(Live[Index]->GetPackage()->IsDirty());
 		}
 	};
-	for (const auto Phase : {ELinkerLoadPhase::CreateSkeleton, ELinkerLoadPhase::ApplyValues, ELinkerLoadPhase::RestoreLedger})
-	{
-		Options.ShouldFail = [Phase](uint64 PackageIndex, ELinkerLoadPhase Current, uint64) {
-			return PackageIndex == 1 && Current == Phase;
-		};
-		EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status, S::InvalidClosure);
-		CheckUnchanged();
-	}
-	Options.ShouldFail = {};
 	--Options.MaximumRetainedBytes;
 	const auto RetainedBudget = PreparePackageGraphs(Sources, Options, Graphs);
 	EXPECT_EQ(RetainedBudget.Status, S::BudgetExceeded);
@@ -6083,53 +6019,10 @@ TEST(FPackageAssetTests, PreparedGraphsRejectWholeBatchAndPreserveExistingOutput
 	EXPECT_GT(RetainedBudget.Actual, RetainedBudget.Maximum);
 	CheckUnchanged();
 	++Options.MaximumRetainedBytes;
-	// Ignoring a forbidden operation inside a candidate callback must not turn
-	// the batch into a success or alter the disk/live package through that call.
-	for (const auto Phase : {ELinkerLoadPhase::CreateSkeleton, ELinkerLoadPhase::ApplyValues, ELinkerLoadPhase::RestoreLedger})
-	{
-		bool bAttempted = false;
-		Options.ShouldFail = [&](uint64 PackageIndex, ELinkerLoadPhase Current, uint64) {
-			if (!bAttempted && PackageIndex == 1 && Current == Phase)
-			{
-				bAttempted = true;
-				DPackage* Loaded = nullptr;
-				{
-					std::optional<Durin::UnifiedError::FError> LoadedValueError;
-					auto LoadedValue = LoadPackage(Sources[0].PackagePath, nullptr, &LoadedValueError);
-					Loaded = LoadedValue;
-					EXPECT_FALSE(LoadedValue);
-					if (!LoadedValue) EXPECT_FALSE(LoadedValue);
-				}
-				EXPECT_EQ(Loaded, nullptr);
-				{
-					const auto Report = SavePackageDetailed(Live[0]->GetPackage());
-					EXPECT_FALSE(Report);
-					EXPECT_TRUE(Report.Error && Report.Error->Is(AssetLoadErrors::InUse));
-				}
-				EXPECT_FALSE(UnloadPackage(Sources[0].PackagePath));
-			}
-			return false;
-		};
-		EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status, S::Unsupported);
-		EXPECT_TRUE(bAttempted);
-		CheckUnchanged();
-		for (const auto& Source : Sources) EXPECT_TRUE(Source.Storage.Revalidate());
-	}
-	Options.ShouldFail = {};
 	Options.AdmittedClasses = {DObject::StaticClass()};
 	EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status, S::Unsupported);
 	CheckUnchanged();
 	Options.AdmittedClasses.push_back(DPackageAssetForTest::StaticClass());
-	for (const auto Phase : {ELinkerLoadPhase::CreateSkeleton, ELinkerLoadPhase::ApplyValues, ELinkerLoadPhase::RestoreLedger})
-	{
-		Options.ShouldFail = [Phase](uint64 PackageIndex, ELinkerLoadPhase Current, uint64) -> bool {
-			if (PackageIndex == 1 && Current == Phase) throw std::runtime_error("Injected preparation callback failure");
-			return false;
-		};
-		EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status, S::InvalidClosure);
-		CheckUnchanged();
-	}
-	Options.ShouldFail = {};
 	uint64 ConstructorCalls = 0;
 	GPackageConstructorLoadProbe = [&] {
 		if (++ConstructorCalls == 2) throw std::runtime_error("Injected second-package constructor failure");
@@ -6146,25 +6039,18 @@ TEST(FPackageAssetTests, PreparedGraphsRejectWholeBatchAndPreserveExistingOutput
 	Options.MaximumObjects = 6;
 	bool bCancel = false;
 	Options.IsCancelled = [&] { return bCancel; };
-	Options.ShouldFail = [&](uint64 PackageIndex, ELinkerLoadPhase Phase, uint64) {
-		if (PackageIndex == 1 && Phase == ELinkerLoadPhase::ApplyValues) bCancel = true;
-		return false;
-	};
-	EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status, S::Cancelled);
+	GPackageConstructorLoadProbe = [&] { bCancel = true; };
+	const auto Cancelled = PreparePackageGraphs(Sources, Options, Graphs);
+	GPackageConstructorLoadProbe = {};
+	EXPECT_EQ(Cancelled.Status, S::Cancelled);
+	ASSERT_TRUE(Cancelled.Cause);
+	EXPECT_TRUE(Cancelled.Cause->Is(AssetLoadErrors::Cancelled));
 	CheckUnchanged();
 	Options.IsCancelled = {};
-	bool bChangedDisk = false;
 	const auto File = Testing::GetTestWorkDirectory() / "Assets" / "PreparedFailure0.dasset";
-	Options.ShouldFail = [&](uint64 PackageIndex, ELinkerLoadPhase Phase, uint64) {
-		if (!bChangedDisk && PackageIndex == 1 && Phase == ELinkerLoadPhase::ApplyValues)
-		{
-			bChangedDisk = true;
-			FByteBuffer Changed(Sources[0].Storage.GetMainBytes().begin(), Sources[0].Storage.GetMainBytes().end());
-			Changed.back() ^= std::byte{1};
-			EXPECT_TRUE(FFileHelper::SaveArrayToFile(Changed, File));
-		}
-		return false;
-	};
+	FByteBuffer Changed(Sources[0].Storage.GetMainBytes().begin(), Sources[0].Storage.GetMainBytes().end());
+	Changed.back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Changed, File));
 	EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status, S::Stale);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Sources[0].Storage.GetMainBytes(), File));
 	CheckUnchanged();
@@ -8123,8 +8009,7 @@ TEST(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossReloca
 		&FAssetReferenceEdge::TargetPath), 1);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	DPackage* Loaded = nullptr;
-	FAssetLoadReport Report;
-	ASSERT_TRUE(TaggedPackage::Load(Context, Loaded, &Report, {}, {}));
+	ASSERT_TRUE(TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_FALSE(Loaded->HasAnyObjectFlags(EObjectFlags::Standalone));
 	EXPECT_FALSE(Loaded->HasAnyInternalFlags(EObjectInternalFlags::RootSet));
@@ -8184,13 +8069,12 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 			uint32 ProbeCalls = 0;
 			auto Probe = [&] {
 				++ProbeCalls;
-				FAssetLoadReport Report;
 				DPackage* Package = nullptr;
 				DPackageAssetForTest* Object = nullptr;
 				if (Operation == 0 || Operation == 4)
 				{
 					std::optional<UnifiedError::FError> Error;
-					auto Attempt = [&] { Package = LoadPackage(TargetPath, &Report, &Error); };
+					auto Attempt = [&] { Package = LoadPackage(TargetPath, nullptr, &Error); };
 					if (Operation == 0) Attempt();
 					else std::thread(Attempt).join();
 					ASSERT_TRUE(Error);
@@ -8199,7 +8083,7 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 				else if (Operation == 1)
 					{
 						std::optional<Durin::UnifiedError::FError> LoadedValueError;
-						auto LoadedValue = LoadObject<DPackageAssetForTest>(TargetObjectPath, &Report, &LoadedValueError);
+						auto LoadedValue = LoadObject<DPackageAssetForTest>(TargetObjectPath, nullptr, &LoadedValueError);
 						Object = LoadedValue;
 						ASSERT_FALSE(LoadedValue);
 						ASSERT_TRUE(LoadedValueError);
@@ -8211,7 +8095,6 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 					EXPECT_EQ(Soft.LoadSynchronous(), nullptr);
 				EXPECT_EQ(Package, nullptr);
 				EXPECT_EQ(Object, nullptr);
-				EXPECT_EQ(Report.PackageFileReadCount, 0u);
 			};
 			if (Phase == 0) GPackageConstructorLoadProbe = Probe;
 			else GPackagePostLoadProbe = Probe;
@@ -8918,7 +8801,6 @@ TEST(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 	EXPECT_EQ(RedirectedReport.FinalAssetClassName,
 		DPackageAssetForTest::StaticClass()->GetQualifiedName().ToString());
 
-	EXPECT_EQ(RedirectedReport.PackageFileReadCount, 1u);
 	EXPECT_EQ(RedirectedTarget->GetPackage()->GetPackagePath(), TargetPath.ToString());
 	EXPECT_EQ(Durin::FindResidentPackage(AliasPath), nullptr);
 	EXPECT_EQ(Durin::FindResidentPackage(TargetPath), RedirectedTarget->GetPackage());
@@ -8942,8 +8824,6 @@ TEST(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 	EXPECT_EQ(WrongTypeReport.RequestedPath, AliasPath);
 	EXPECT_EQ(WrongTypeReport.FinalPath, TargetPath);
 	EXPECT_EQ(WrongTypeReport.ObjectRedirectChain, RedirectedReport.ObjectRedirectChain);
-
-	EXPECT_EQ(WrongTypeReport.PackageFileReadCount, 0u);
 
 	ASSERT_TRUE(DeleteAssetClosureForTest(
 		{NormalizedAliasPath, AliasPath, TargetPath}
@@ -9471,15 +9351,7 @@ TEST(FPackageAssetTests, SavesLoadsContainersReferencesAndRegistryMetadata)
 	EditOwner.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 
-	DPackageAssetForTest* Loaded = nullptr;
-	Durin::FAssetLoadReport LoadReport;
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &LoadReport, &LoadedValueError);
-		Loaded = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	EXPECT_EQ(LoadReport.PackageFileReadCount, 1u);
+	auto* Loaded = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_FALSE(Loaded->GetPackage()->HasAnyObjectFlags(
 		Durin::EObjectFlags::Standalone));
@@ -9500,16 +9372,8 @@ TEST(FPackageAssetTests, SavesLoadsContainersReferencesAndRegistryMetadata)
 	EXPECT_EQ(Durin::GDObjectArray.GetObjectsWithOuter(Loaded, Durin::EObjectQueryScope::LiveOnly).size(), 1u);
 	EXPECT_EQ(Loaded->DefaultChild->GetObjectPath(), "/TestAssets/RoundTrip.RoundTrip:DefaultChild");
 	EXPECT_EQ(Durin::FindResidentPackage(Path), Loaded->GetPackage());
-	DPackageAssetForTest* Cached = nullptr;
-	Durin::FAssetLoadReport CachedReport;
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path), &CachedReport, &LoadedValueError);
-		Cached = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
+	auto* Cached = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	EXPECT_EQ(Cached, Loaded);
-	EXPECT_EQ(CachedReport.PackageFileReadCount, 0u);
 
 	Owner.Reset();
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
@@ -12133,15 +11997,8 @@ TEST(FPackageAssetTests, LoadsExternalDependenciesAndPreventsPrematureUnload)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(DependencyPath));
 
-	DPackageAssetForTest* LoadedOwner = nullptr;
-	Durin::FAssetLoadReport LoadReport;
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath), &LoadReport, &LoadedValueError);
-		LoadedOwner = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	EXPECT_EQ(LoadReport.PackageFileReadCount, 2u);
+	auto* LoadedOwner = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OwnerPath));
+	ASSERT_NE(LoadedOwner, nullptr);
 	ASSERT_NE(LoadedOwner->ExternalReference.Get(), nullptr);
 	EXPECT_EQ(LoadedOwner->ExternalReference->GetObjectPath(), "/TestAssets/Dependency.Dependency");
 	EXPECT_EQ(Durin::FindResidentPackage(DependencyPath)->FindTopLevelAsset(
@@ -12549,7 +12406,6 @@ TEST(FPackageAssetTests, ManualScanMountsRequireExplicitAdmissionBeforeLoading)
 		EXPECT_EQ(MissingReport.RequestedPath, Path);
 		EXPECT_EQ(MissingReport.CatalogRevision,
 			Durin::GetAssetCatalogRevision());
-		EXPECT_EQ(MissingReport.PackageFileReadCount, 0u);
 		EXPECT_EQ(Loaded, nullptr);
 
 		ASSERT_TRUE(Durin::AdmitAssetPackageToCatalog(Path));
@@ -12567,7 +12423,6 @@ TEST(FPackageAssetTests, ManualScanMountsRequireExplicitAdmissionBeforeLoading)
 		EXPECT_EQ(LoadReport.CatalogRevision,
 			Durin::GetAssetCatalogRevision());
 
-		EXPECT_EQ(LoadReport.PackageFileReadCount, 1u);
 		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	}
 
@@ -12813,27 +12668,18 @@ TEST(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnoresW
 	DPackageAssetForTest* FirstAsset = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(FirstPath, FirstAsset));
 	EXPECT_EQ(Durin::GetAssetCatalogRevision(), EmptyRegistryRevision);
-	EXPECT_FALSE(Durin::IsAssetCatalogSnapshotDirtyForTesting());
 	EXPECT_EQ(Durin::FindResidentPackage(FirstPath), FirstAsset->GetPackage());
 	ASSERT_TRUE(Durin::SavePackage(FirstAsset->GetPackage()));
 	EXPECT_GT(Durin::GetAssetCatalogRevision(), EmptyRegistryRevision);
-	EXPECT_TRUE(Durin::IsAssetCatalogSnapshotDirtyForTesting());
 	RestartAssetRuntimeForTests();
-	EXPECT_FALSE(Durin::IsAssetCatalogSnapshotDirtyForTesting());
 	const auto FirstWarmRefresh = Durin::RefreshAssetRegistry();
 	ASSERT_TRUE(FirstWarmRefresh);
 	EXPECT_EQ(FirstWarmRefresh.CatalogStats.Reused, 1u);
 	EXPECT_EQ(FirstWarmRefresh.CatalogStats.Reparsed, 0u);
 
-	Durin::DObject* Reloaded = nullptr;
 	const uint64 RevisionBeforeLoad = Durin::GetAssetCatalogRevision();
-	{
-		auto LoadedValue = Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(FirstPath), Durin::EObjectLoadFlags::NoWarn);
-		Reloaded = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
+	ASSERT_NE(Durin::LoadObject<Durin::DObject>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(FirstPath)), nullptr);
 	EXPECT_EQ(Durin::GetAssetCatalogRevision(), RevisionBeforeLoad);
-	EXPECT_FALSE(Durin::IsAssetCatalogSnapshotDirtyForTesting());
 	RestartAssetRuntimeForTests();
 	const auto SecondWarmRefresh = Durin::RefreshAssetRegistry();
 	ASSERT_TRUE(SecondWarmRefresh);
@@ -12841,7 +12687,6 @@ TEST(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnoresW
 	EXPECT_EQ(SecondWarmRefresh.CatalogStats.Reparsed, 0u);
 
 	ASSERT_TRUE(RenameAssetForTest(FirstPath, MovedPath));
-	EXPECT_TRUE(Durin::IsAssetCatalogSnapshotDirtyForTesting());
 	RestartAssetRuntimeForTests();
 	const auto RelocatedRefresh = Durin::RefreshAssetRegistry();
 	ASSERT_TRUE(RelocatedRefresh);
@@ -12861,7 +12706,6 @@ TEST(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnoresW
 	EXPECT_EQ(ImportedRefresh.CatalogStats.Reparsed, 0u);
 
 	ASSERT_TRUE(DeleteAssetClosureForTest({FirstPath, MovedPath}));
-	EXPECT_TRUE(Durin::IsAssetCatalogSnapshotDirtyForTesting());
 	RestartAssetRuntimeForTests();
 	const auto DeletedRefresh = Durin::RefreshAssetRegistry();
 	ASSERT_TRUE(DeletedRefresh);
@@ -12873,31 +12717,24 @@ TEST(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnoresW
 	const std::array<std::byte, 3> Blocker = {std::byte{1}, std::byte{2}, std::byte{3}};
 	WriteTestBytes(BlockedCacheRoot, Blocker);
 	Durin::FPaths::SetDerivedDataCacheDirForTests(BlockedCacheRoot.generic_string());
-	ImportedAsset = nullptr;
-	{
-		auto LoadedValue = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(ImportedPath), Durin::EObjectLoadFlags::NoWarn);
-		ImportedAsset = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
+	ImportedAsset = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(ImportedPath));
+	ASSERT_NE(ImportedAsset, nullptr);
 	ImportedAsset->Value = 42;
 	ASSERT_TRUE(Durin::SavePackage(ImportedAsset->GetPackage()));
 	const auto AuthoredFile = ContentRoot / "LifecycleImported.dasset";
-	Durin::FByteBuffer BeforeFailedFlush;
-	auto BeforeFailedFlushRead = Durin::FFileHelper::LoadFileToArray(AuthoredFile);
-	ASSERT_TRUE(BeforeFailedFlushRead) << BeforeFailedFlushRead.error().GetMessage();
-	BeforeFailedFlush = std::move(*BeforeFailedFlushRead);
+	const auto Before = Durin::FFileHelper::LoadFileToArray(AuthoredFile);
+	ASSERT_TRUE(Before) << Before.error().GetMessage();
 	RestartAssetRuntimeForTests();
-	EXPECT_TRUE(Durin::IsAssetCatalogSnapshotDirtyForTesting());
-	EXPECT_FALSE(Durin::GetAssetCatalogCacheWarningForTesting().empty());
-	Durin::FByteBuffer AfterFailedFlush;
-	auto AfterFailedFlushRead = Durin::FFileHelper::LoadFileToArray(AuthoredFile);
-	ASSERT_TRUE(AfterFailedFlushRead) << AfterFailedFlushRead.error().GetMessage();
-	AfterFailedFlush = std::move(*AfterFailedFlushRead);
-	EXPECT_EQ(AfterFailedFlush, BeforeFailedFlush);
+	const auto After = Durin::FFileHelper::LoadFileToArray(AuthoredFile);
+	ASSERT_TRUE(After) << After.error().GetMessage();
+	EXPECT_EQ(*After, *Before);
 
 	Durin::FPaths::SetDerivedDataCacheDirForTests(CacheRoot.generic_string());
 	RestartAssetRuntimeForTests();
-	EXPECT_FALSE(Durin::IsAssetCatalogSnapshotDirtyForTesting());
+	const auto Retried = Durin::RefreshAssetRegistry();
+	ASSERT_TRUE(Retried);
+	EXPECT_EQ(Retried.CatalogStats.Reused, 1u);
+	EXPECT_EQ(Retried.CatalogStats.Reparsed, 0u);
 #else
 	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
 #endif

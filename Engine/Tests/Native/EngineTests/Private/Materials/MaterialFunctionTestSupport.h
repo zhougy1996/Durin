@@ -18,7 +18,6 @@
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialExpressionBuild.h"
-#include "Asset/Testing.h"
 #include "Asset/References.h"
 #include "Asset/OfflinePreparation.h"
 #include "Asset/Cook.h"

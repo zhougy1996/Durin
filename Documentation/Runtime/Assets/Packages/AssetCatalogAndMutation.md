@@ -147,7 +147,7 @@ lifecycle, `Asset/Load.h` owns runtime resolution and residency,
 reference-provider contracts. `Asset/PackageEditing.h` exposes bounded package-byte
 transformations used by authoring tools and Cook. `IAssetTools` owns synchronous rename and referencer fix-up;
 `ObjectTools.h` and `AssetDeleteModel.h` own editor deletion. Operation failure seams live in
-`AssetTools/MutationTesting.h`; Engine catalog testing remains in `Asset/Testing.h`.
+`AssetTools/MutationTesting.h`.
 Runtime and offline consumers include these capability headers directly; the
 former ambiguous root `AssetTools.h` aggregate no longer exists. The supported
 aggregate entry points are defined by

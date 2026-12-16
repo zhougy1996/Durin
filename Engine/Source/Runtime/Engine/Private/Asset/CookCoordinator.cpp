@@ -189,8 +189,6 @@ namespace Durin
 		case ECookOperationStage::CommitAuxiliary: return "commit-auxiliary";
 		case ECookOperationStage::CommitState: return "commit-state";
 		case ECookOperationStage::CommitManifest: return "commit-manifest";
-		case ECookOperationStage::Rollback: return "rollback";
-		case ECookOperationStage::StaleCleanup: return "stale-cleanup";
 		case ECookOperationStage::WriterLock: return "writer-lock";
 		}
 		return "discovery";
@@ -277,18 +275,14 @@ namespace Durin
 		case ECookRunError::ProjectSettingsFailed: return "project-settings-failed";
 		case ECookRunError::InvalidDefaultLevel: return "invalid-default-level";
 		case ECookRunError::InputFailed: return "input-failed";
-		case ECookRunError::LoadInjectedFailure: return "load-injected-failure";
 		case ECookRunError::StaleRegistry: return "stale-registry";
 		case ECookRunError::MissingTopLevelAsset: return "missing-top-level-asset";
 		case ECookRunError::FingerprintFailed: return "fingerprint-failed";
 		case ECookRunError::OutputLimit: return "output-limit";
 		case ECookRunError::InvalidTopLevelAsset: return "invalid-top-level-asset";
-		case ECookRunError::PrepareInjectedFailure: return "prepare-injected-failure";
 		case ECookRunError::MissingPackage: return "missing-package";
 		case ECookRunError::PreparationFailed: return "preparation-failed";
-		case ECookRunError::CaptureInjectedFailure: return "capture-injected-failure";
 		case ECookRunError::CaptureFailed: return "capture-failed";
-		case ECookRunError::AuxiliaryInjectedFailure: return "auxiliary-injected-failure";
 		case ECookRunError::ShaderLibraryFailed: return "shader-library-failed";
 		case ECookRunError::PublicationFailed: return "publication-failed";
 		}
@@ -322,10 +316,6 @@ namespace Durin
 		case ECookRunError::ProjectSettingsFailed: return Result.SettingsCause ? std::format("CookProjectSettingsFailed: {}", Result.SettingsCause->Message) : "Cook project settings failed.";
 		case ECookRunError::InvalidDefaultLevel: return std::format("CookInvalidDefaultLevel: {}: {}", Result.AssetIdentity, Result.DefaultLevelCause ? ToString(*Result.DefaultLevelCause) : "Invalid path");
 		case ECookRunError::InputFailed: return Result.InputFailure.ToString();
-		case ECookRunError::LoadInjectedFailure:
-		case ECookRunError::PrepareInjectedFailure:
-		case ECookRunError::CaptureInjectedFailure:
-		case ECookRunError::AuxiliaryInjectedFailure: return Result.InjectionCause ? Result.InjectionCause->ExternalDiagnostic : "Cook injected failure.";
 		case ECookRunError::StaleRegistry: return std::format("CookStaleRegistry: {} disappeared from the captured catalog.", Result.CurrentPackage.ToString());
 		case ECookRunError::MissingTopLevelAsset: return std::format("CookMissingTopLevelAsset: {} has no independently addressable asset.", Result.CurrentPackage.ToString());
 		case ECookRunError::FingerprintFailed: return Result.FingerprintCause ? FormatCookDependencyCodecError(*Result.FingerprintCause) : "Cook fingerprint failed.";
@@ -340,7 +330,7 @@ namespace Durin
 		return "Unknown Cook failure.";
 	}
 
-	auto FCookCoordinator::Run(const FCookRequest& InRequest, FCookRunResult& OutResult, ICookOutputStore* OutputStore, FCookFailureInjection ShouldFail) -> bool
+	auto FCookCoordinator::Run(const FCookRequest& InRequest, FCookRunResult& OutResult, ICookOutputStore* OutputStore) -> bool
 	{
 		// Callbacks may edit the caller's request; this run keeps its admitted values.
 		FCookRequest Request = InRequest;
@@ -366,14 +356,6 @@ namespace Durin
 												std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start)
 												.count();
 			return static_cast<bool>(OutResult);
-		};
-		auto Injected = [&](ECookOperationStage Stage, size_t Index) -> bool {
-			OutResult.Stage = Stage;
-			std::string ExternalDiagnostic;
-			if (!ShouldFail || !ShouldFail(Stage, Index, ExternalDiagnostic)) return false;
-			if (ExternalDiagnostic.size() > 2048) ExternalDiagnostic.resize(2048);
-			OutResult.InjectionCause = FCookRunInjectionCause{Stage, Index, std::move(ExternalDiagnostic)};
-			return true;
 		};
 #if DURIN_WITH_EDITOR
 		const auto ResolvedTarget = ResolveTargetPlatform(Request.TargetPlatform);
@@ -602,8 +584,6 @@ namespace Durin
 						OutResult.CurrentPackage = Path;
 						OutResult.Stage = ECookOperationStage::Load;
 						if (Request.ReportProgress) Request.ReportProgress({ECookOperationStage::Load, Path, Index, Packages.size()});
-						if (Injected(ECookOperationStage::Load, Index))
-							return Finish(ECookRunStatus::Failed, ECookRunError::LoadInjectedFailure);
 						if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
 						const FPackageData* Data = Catalog.FindExact(Path);
 						if (!Data) return Finish(ECookRunStatus::Failed, ECookRunError::StaleRegistry);
@@ -672,8 +652,7 @@ namespace Durin
 							return Inputs.ReadInput(Path, Kind, Name, Bytes);
 						});
 
-						if (Injected(ECookOperationStage::Prepare, Index))
-							return Finish(ECookRunStatus::Failed, ECookRunError::PrepareInjectedFailure);
+						OutResult.Stage = ECookOperationStage::Prepare;
 						if (!AuthoredPackage)
 							return Finish(ECookRunStatus::Failed, ECookRunError::MissingPackage);
 						DWorld* PartitionWorld = nullptr;
@@ -718,8 +697,7 @@ namespace Durin
 							OutResult.PreparationCause = std::make_shared<FCookPlanError>(Prepared.Error);
 							return Finish(ECookRunStatus::Failed, ECookRunError::PreparationFailed);
 						}
-						if (Injected(ECookOperationStage::Capture, Index))
-							return Finish(ECookRunStatus::Failed, ECookRunError::CaptureInjectedFailure);
+						OutResult.Stage = ECookOperationStage::Capture;
 						std::vector<FCookSavePlan> PackagePlans;
 						const auto Captured = Context.TakeSavePlans(PackagePlans);
 						if (!Captured || (!PartitionWorld && PackagePlans.size() != 1)
@@ -773,8 +751,7 @@ namespace Durin
 					// Native runtime programs are needed even when no asset retains them.
 					if (Packages.empty() && !Request.bCapturePluginSnapshot) return true;
 					if (Request.ReportProgress) Request.ReportProgress({ECookOperationStage::StageAuxiliary, {}, Packages.size(), Packages.size()});
-					if (Injected(ECookOperationStage::StageAuxiliary, 0))
-						return Finish(ECookRunStatus::Failed, ECookRunError::AuxiliaryInjectedFailure);
+					OutResult.Stage = ECookOperationStage::StageAuxiliary;
 					// Hits carry references in CookState. Copy only code still reachable in this generation.
 					for (const auto& Entry : NewState.Entries)
 						for (const auto& Hash : Entry.MaterialShaderHashes)
@@ -849,7 +826,7 @@ namespace Durin
 			OutputStore = OwnedStore.get();
 		}
 		FCookPublishResult PublishResult = OutputStore->Publish(
-			Plans, AuxiliaryOutputs, NewState, OutResult, Request.IsCancelled, ShouldFail);
+			Plans, AuxiliaryOutputs, NewState, OutResult, Request.IsCancelled);
 		if (!PublishResult)
 		{
 			OutResult.PublicationCause = std::make_shared<FCookPublishResult>(PublishResult);

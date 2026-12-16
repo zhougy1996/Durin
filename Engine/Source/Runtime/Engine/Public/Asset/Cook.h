@@ -127,8 +127,6 @@ namespace Durin
 		CommitAuxiliary,
 		CommitState,
 		CommitManifest,
-		Rollback,
-		StaleCleanup,
 		WriterLock,
 	};
 
@@ -251,28 +249,16 @@ namespace Durin
 		ProjectSettingsFailed,
 		InvalidDefaultLevel,
 		InputFailed,
-		LoadInjectedFailure,
 		StaleRegistry,
 		MissingTopLevelAsset,
 		FingerprintFailed,
 		OutputLimit,
 		InvalidTopLevelAsset,
-		PrepareInjectedFailure,
 		MissingPackage,
 		PreparationFailed,
-		CaptureInjectedFailure,
 		CaptureFailed,
-		AuxiliaryInjectedFailure,
 		ShaderLibraryFailed,
 		PublicationFailed,
-	};
-
-	struct FCookRunInjectionCause
-	{
-		ECookOperationStage Stage = ECookOperationStage::Discovery;
-		size_t Index = 0;
-		// Failure-injection provider text, bounded to 2048 bytes when captured.
-		std::string ExternalDiagnostic;
 	};
 
 	struct FCookExplanationStep
@@ -308,7 +294,6 @@ namespace Durin
 		uint64 RequestedBulkBytes = 0;
 		uint64 MaximumOutputBytes = 0;
 		std::optional<FCookDependencyCodecResult> FingerprintCause;
-		std::optional<FCookRunInjectionCause> InjectionCause;
 		std::vector<FCookPackageResult> Packages;
 		std::optional<FCookPackageExplanation> Explanation;
 		uint64 ChangedBytes = 0;
@@ -399,10 +384,6 @@ namespace Durin
 	ENGINE_API auto EncodeCookState(const FCookState& State, FByteBuffer& OutBytes) -> FCookStateResult;
 	ENGINE_API auto DecodeCookState(FByteView Bytes, FCookState& OutState) -> FCookStateResult;
 
-	using FCookFailureInjection = std::function<bool(
-		ECookOperationStage, size_t, std::string&
-	)>;
-
 	// Publication disposition remains separate from its typed error.
 	enum class ECookPublishStatus : uint8
 	{
@@ -440,14 +421,7 @@ namespace Durin
 	};
 	ENGINE_API auto FormatCookPublishValidationError(const FCookPublishValidationFailure& Failure) -> std::string;
 
-	enum class ECookPublishError : uint8 { None, Unspecified, Root, Path, Package, Manifest, State, Operation, Validation, Injected };
-	struct FCookPublishInjectedFailure
-	{
-		ECookOperationStage Stage = ECookOperationStage::Prepare;
-		uint64 Index = 0;
-		// Opaque caller-provided injection text, bounded to 2048 bytes by the store.
-		std::string ExternalDiagnostic;
-	};
+	enum class ECookPublishError : uint8 { None, Unspecified, Root, Path, Package, Manifest, State, Operation, Validation };
 	struct FCookPublishResult
 	{
 		ECookPublishStatus Status = ECookPublishStatus::Failed;
@@ -461,7 +435,6 @@ namespace Durin
 		std::optional<FCookStateResult> StateCause;
 		std::optional<FCookPublishOperationFailure> OperationCause;
 		std::optional<FCookPublishValidationFailure> ValidationCause;
-		std::optional<FCookPublishInjectedFailure> InjectionCause;
 
 		explicit operator bool() const
 		{
@@ -480,16 +453,7 @@ namespace Durin
 			std::span<const FCookAuxiliaryOutput> AuxiliaryOutputs,
 			const FCookState& State,
 			FCookRunResult& InOutResult,
-			const FCookCancellationCheck& IsCancelled,
-			const FCookFailureInjection& ShouldFail) -> FCookPublishResult = 0;
-		auto Publish(std::span<const FCookSavePlan> Plans,
-			const FCookState& State,
-			FCookRunResult& InOutResult,
-			const FCookCancellationCheck& IsCancelled,
-			const FCookFailureInjection& ShouldFail) -> FCookPublishResult
-		{
-			return Publish(Plans, {}, State, InOutResult, IsCancelled, ShouldFail);
-		}
+			const FCookCancellationCheck& IsCancelled = {}) -> FCookPublishResult = 0;
 	};
 
 	ENGINE_API auto CreateLocalLooseCookOutputStore(
@@ -726,6 +690,6 @@ namespace Durin
 	class FCookCoordinator
 	{
 	public:
-		ENGINE_API auto Run(const FCookRequest& Request, FCookRunResult& OutResult, ICookOutputStore* OutputStore = nullptr, FCookFailureInjection ShouldFail = {}) -> bool;
+		ENGINE_API auto Run(const FCookRequest& Request, FCookRunResult& OutResult, ICookOutputStore* OutputStore = nullptr) -> bool;
 	};
 } // namespace Durin

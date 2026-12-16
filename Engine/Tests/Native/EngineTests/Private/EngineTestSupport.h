@@ -10,7 +10,6 @@
 #include "Asset/PackageSerialization.h"
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
-#include "Asset/Testing.h"
 #include "CoreGlobals.h"
 #include "DObject/DObjectGlobals.h"
 #include "Misc/Name.h"

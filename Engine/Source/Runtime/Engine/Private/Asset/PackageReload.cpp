@@ -1,9 +1,8 @@
-#include "Asset/Testing/PackageReloadTesting.h"
+#include "Asset/PackageReload.h"
 #include "Materials/MaterialPackageReloadDiagnostic.h"
 #include "CoreGlobals.h"
 #include "Materials/MaterialFunctionValidation.h"
 #include "PackageLoadTransaction.h"
-#include "Asset/PackageReload.h"
 
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
@@ -40,9 +39,7 @@ namespace Durin
 		enum class EReloadDiagnosticCode : uint8
 		{
 			None, FileInspection, MissingOperation, AlreadyActive, Cancelled, CookedRuntime, EmptyRequest,
-			InvalidPackage, PackageBudget, InvalidIdentity, UnsavedPackage, MissingFile, InjectedQuiesceFailure,
-			InjectedMainReadFailure, InjectedBulkReadFailure, InjectedRuntimeFailure, InjectedReferenceFailure,
-			InjectedDiskRevalidationFailure, InjectedFinalValidationFailure, ObserverException, Allocation,
+			InvalidPackage, PackageBudget, InvalidIdentity, UnsavedPackage, MissingFile, ObserverException, Allocation,
 			CallbackException, TextureBudget, VolumeBudget, FunctionPreparation, TexturePreparation,
 			MaterialPreparation, UnsupportedClass, ResourceRead, GraphPreparation, Replacement,
 			ResourceRevalidation, DependencyRelease,
@@ -50,7 +47,6 @@ namespace Durin
 
 		using Reason = EReloadDiagnosticCode;
 		bool GPackageReloadActive = false;
-		thread_local const Testing::FPackageReloadFault* GPackageReloadFault = nullptr;
 		auto DescribeFailure(Reason Code, const FPackageReloadDiagnostic& Diagnostic) -> std::string;
 
 		auto MakeMaterialDetails(std::optional<FMaterialCompileStatus> Status,
@@ -78,12 +74,6 @@ namespace Durin
 		{
 			return Request.IsCancelled && Request.IsCancelled();
 		}
-
-		auto Injected(Testing::EPackageReloadFaultPoint Point, uint64 Package = 0, uint64 Object = 0) -> bool
-		{
-			return GPackageReloadFault && *GPackageReloadFault && (*GPackageReloadFault)(Point, Package, Object);
-		}
-
 
 		auto GatherHierarchy(DObject* Root, EObjectQueryScope Scope,
 			std::vector<DObject*>& Out) -> void
@@ -334,13 +324,6 @@ namespace Durin
 			case Reason::UnsavedPackage: return "A never-saved package has no disk baseline.";
 			case Reason::FileInspection: return std::format("Could not inspect package file {}: {}", Diagnostic.File.generic_string(), Diagnostic.SystemError.message());
 			case Reason::MissingFile: return "The saved package file is missing.";
-			case Reason::InjectedQuiesceFailure: return "Injected selected-compilation quiesce failure.";
-			case Reason::InjectedMainReadFailure: return "Injected main package read failure.";
-			case Reason::InjectedBulkReadFailure: return "Injected bulk closure read failure.";
-			case Reason::InjectedRuntimeFailure: return "Injected runtime product failure.";
-			case Reason::InjectedReferenceFailure: return "Injected reference preparation failure.";
-			case Reason::InjectedDiskRevalidationFailure: return "Injected disk revalidation failure.";
-			case Reason::InjectedFinalValidationFailure: return "Injected final reload validation failure.";
 			case Reason::ObserverException: return "A post-publication refresh threw; the replacement remains committed.";
 			case Reason::Allocation: return "Allocation failed while preparing package reload.";
 			case Reason::CallbackException: return "A package reload callback threw.";
@@ -365,18 +348,6 @@ namespace Durin
 	auto FMaterialPackageReloadDiagnosticDetails::GetSummary() const -> std::string
 	{
 		return Diagnostics.empty() ? std::string{} : Diagnostics.front().Message;
-	}
-
-	Testing::FScopedPackageReloadFault::FScopedPackageReloadFault(FPackageReloadFault InFault)
-		: Fault(std::move(InFault)), Previous(GPackageReloadFault)
-	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		GPackageReloadFault = &Fault;
-	}
-	Testing::FScopedPackageReloadFault::~FScopedPackageReloadFault()
-	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		GPackageReloadFault = Previous;
 	}
 
 	struct FPackageReloadOperation::FState
@@ -482,8 +453,7 @@ namespace Durin
 					Reason::InvalidPackage));
 			if (!std::ranges::contains(Packages, Package)) Packages.push_back(Package);
 		}
-		if (Injected(Testing::EPackageReloadFaultPoint::PreflightBudget)
-			|| Packages.size() > Request.Budget.MaximumPackages)
+		if (Packages.size() > Request.Budget.MaximumPackages)
 			return Finish(MakeResult(Status::Failed, Failure::BudgetExceeded, Stage::Preflight, {},
 				Reason::PackageBudget, {.Actual = Packages.size(), .Maximum = Request.Budget.MaximumPackages}));
 
@@ -527,9 +497,6 @@ namespace Durin
 		}
 		const auto ExternalRenderConsumers = CaptureExternalRenderConsumers(OldObjects, bTextures, bMaterials);
 
-		if (Injected(Testing::EPackageReloadFaultPoint::QuiesceSelected))
-			return Finish(MakeResult(Status::Failed, Failure::Busy, Stage::Quiesce, {},
-				Reason::InjectedQuiesceFailure));
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(OldObjects);
 		FAssetCompilingManager::Get().FinishCompilationForObjects(OldObjects);
 		if (Cancelled()) return Finish(MakeResult(Status::Cancelled, Failure::None,
@@ -541,9 +508,6 @@ namespace Durin
 			uint64 RemainingBytes = Request.Budget.MaximumRetainedCpuBytes;
 			for (size_t Index = 0; Index < Paths.size(); ++Index)
 			{
-				if (Injected(Testing::EPackageReloadFaultPoint::ReadMain, Index))
-					return Finish(MakeResult(Status::Failed, Failure::IoError,
-						Stage::ReadAndPrepare, Paths[Index], Reason::InjectedMainReadFailure));
 				auto Read = FPreparedPackageResource::Read(Paths[Index], Files[Index], RemainingBytes, Cancelled);
 				if (Read) { Sources[Index].Storage = std::move(*Read); }
 				if (!Read)
@@ -558,9 +522,6 @@ namespace Durin
 				}
 				Sources[Index].PackagePath = Paths[Index];
 				RemainingBytes -= Sources[Index].Storage.GetRetainedBytes();
-				if (Injected(Testing::EPackageReloadFaultPoint::ReadBulk, Index))
-					return Finish(MakeResult(Status::Failed, Failure::IoError,
-						Stage::ReadAndPrepare, Paths[Index], Reason::InjectedBulkReadFailure));
 			}
 
 			FPackageLoadTransaction DependencyScope;
@@ -572,20 +533,6 @@ namespace Durin
 			Options.MaximumRetainedBytes = Request.Budget.MaximumRetainedCpuBytes;
 			Options.DependencyLoadScope = &DependencyScope;
 			Options.IsCancelled = Cancelled;
-			Options.ShouldFail = [&](uint64 Package, AssetPrivate::ELinkerLoadPhase Phase, uint64 Object) {
-				using L = AssetPrivate::ELinkerLoadPhase;
-				Testing::EPackageReloadFaultPoint Point = Testing::EPackageReloadFaultPoint::ApplyValues;
-				switch (Phase)
-				{
-				case L::CreateSkeleton: Point = Testing::EPackageReloadFaultPoint::CreateSkeleton; break;
-				case L::ResolveDependency: Point = Testing::EPackageReloadFaultPoint::ResolveDependency; break;
-				case L::ApplyValues: Point = Testing::EPackageReloadFaultPoint::ApplyValues; break;
-				case L::RestoreLedger: Point = Testing::EPackageReloadFaultPoint::RestoreLedger; break;
-				case L::PostLoad: Point = Testing::EPackageReloadFaultPoint::PreparePostLoad; break;
-				case L::Publish: Point = Testing::EPackageReloadFaultPoint::BeforeCommit; break;
-				}
-				return Injected(Point, Package, Object);
-			};
 			const auto Prepared = AssetPrivate::PreparePackageGraphs(Sources, Options, Graphs);
 			if (!Prepared)
 			{
@@ -603,17 +550,12 @@ namespace Durin
 			uint64 ClosureBytes = 0;
 			for (const auto& Source : Sources) ClosureBytes += Source.Storage.GetRetainedBytes();
 			FPackageReloadResult RuntimeResult;
-			if (Injected(Testing::EPackageReloadFaultPoint::PreparePostLoad)
-				|| Injected(Testing::EPackageReloadFaultPoint::PrepareRuntimeProduct)
-				|| !PrepareRuntimeProducts(Graphs, Request.Budget, ClosureBytes, RuntimeResult))
+			if (!PrepareRuntimeProducts(Graphs, Request.Budget, ClosureBytes, RuntimeResult))
 			{
 				Graphs.clear();
 				std::vector<TWeakObjectPtr<DPackage>> Ignore;
 				for (DPackage* Package : Packages) Ignore.emplace_back(Package);
 				(void)DependencyScope.Unload(Ignore);
-				if (RuntimeResult.Status == Status::Pending)
-					RuntimeResult = MakeResult(Status::Failed, Failure::ResourcePreparationFailed,
-						Stage::PrepareRuntimeProducts, {}, Reason::InjectedRuntimeFailure);
 				return Finish(std::move(RuntimeResult));
 			}
 
@@ -622,18 +564,6 @@ namespace Durin
 				Pairs.push_back({Packages[Index], Graphs[Index].GetPackage()});
 			auto Participants = Request.Participants;
 			Participants.push_back(MakeMaterialReferenceReplacementParticipant());
-			if (Injected(Testing::EPackageReloadFaultPoint::PrepareReferences)
-				|| Injected(Testing::EPackageReloadFaultPoint::PrepareNativeParticipant)
-				|| Injected(Testing::EPackageReloadFaultPoint::PrepareHistory)
-				|| Injected(Testing::EPackageReloadFaultPoint::ReserveRenderPublish))
-			{
-				Graphs.clear();
-				std::vector<TWeakObjectPtr<DPackage>> Ignore;
-				for (DPackage* Package : Packages) Ignore.emplace_back(Package);
-				(void)DependencyScope.Unload(Ignore);
-				return Finish(MakeResult(Status::Failed, Failure::ParticipantRejected,
-					Stage::PrepareReferences, {}, Reason::InjectedReferenceFailure));
-			}
 			auto Replacement = std::make_unique<FObjectGraphReplacement>();
 			const FObjectReplacementBudget ReplacementBudget{
 				Request.Budget.MaximumPackages, Request.Budget.MaximumObjects,
@@ -648,18 +578,8 @@ namespace Durin
 				return Finish(MakeResult(Status::Failed, MapReplacementFailure(ReplaceResult.error().Code),
 					Stage::PrepareReferences, {}, Reason::Replacement, {.Message = ToString(ReplaceResult.error())}));
 			}
-			for (size_t SourceIndex = 0; SourceIndex < Sources.size(); ++SourceIndex)
+			for (const auto& Source : Sources)
 			{
-				const auto& Source = Sources[SourceIndex];
-				if (Injected(Testing::EPackageReloadFaultPoint::RevalidateDisk, SourceIndex))
-				{
-					Replacement->Abort(); Graphs.clear();
-					std::vector<TWeakObjectPtr<DPackage>> Ignore;
-					for (DPackage* Package : Packages) Ignore.emplace_back(Package);
-					(void)DependencyScope.Unload(Ignore);
-					return Finish(MakeResult(Status::Failed, Failure::Stale,
-						Stage::Revalidate, Paths[SourceIndex], Reason::InjectedDiskRevalidationFailure));
-				}
 				if (auto Revalidate = Source.Storage.Revalidate(Cancelled); !Revalidate)
 				{
 					Replacement->Abort(); Graphs.clear();
@@ -670,16 +590,6 @@ namespace Durin
 					return Finish(MakeResult(bCancelled ? Status::Cancelled : Status::Failed,
 						bCancelled ? Failure::None : Failure::Stale, Stage::Revalidate, {}, Reason::ResourceRevalidation, {.Message = FormatPreparedPackageResourceError(Revalidate.error())}));
 				}
-			}
-			if (Injected(Testing::EPackageReloadFaultPoint::RevalidateReferencers)
-				|| Injected(Testing::EPackageReloadFaultPoint::BeforeCommit))
-			{
-				Replacement->Abort(); Graphs.clear();
-				std::vector<TWeakObjectPtr<DPackage>> Ignore;
-				for (DPackage* Package : Packages) Ignore.emplace_back(Package);
-				(void)DependencyScope.Unload(Ignore);
-				return Finish(MakeResult(Status::Failed, Failure::Stale,
-					Stage::Revalidate, {}, Reason::InjectedFinalValidationFailure));
 			}
 			ReplaceResult = Replacement->TryCommit();
 			if (!ReplaceResult)

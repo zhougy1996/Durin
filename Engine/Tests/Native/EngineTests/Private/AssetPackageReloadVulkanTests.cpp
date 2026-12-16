@@ -1,13 +1,11 @@
 #include "NativeAssetBuildTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
-#include "Asset/Testing/PackageReloadTesting.h"
 #include "Asset/Load.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "EngineTestSupport.h"
 #include "VulkanEngineTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
-#include "Asset/PackageReload.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "Actors/DirectionalLightActor.h"
 #include "Components/VolumetricCloudComponent.h"
@@ -230,19 +228,6 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	const auto EditedWeather = Render();
 	EXPECT_NE(EditedWeather, Saved);
 	SaveEvidence("weather-edited", EditedWeather);
-	for (auto Fault : {Testing::EPackageReloadFaultPoint::PrepareRuntimeProduct,
-		Testing::EPackageReloadFaultPoint::ReserveRenderPublish})
-	{
-		FPackageReloadRequest Request{.Packages = {Weather->GetPackage()}};
-		Testing::FScopedPackageReloadFault FaultScope([Fault](Testing::EPackageReloadFaultPoint Point, uint64, uint64) {
-			return Point == Fault;
-		});
-		EXPECT_EQ(ReloadPackages(Request).GetResult().Status, EPackageReloadStatus::Failed);
-		CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(Cloud->GetWeatherTexture(), Weather);
-		EXPECT_TRUE(Weather->GetPackage()->IsDirty());
-		EXPECT_EQ(Render(), EditedWeather);
-	}
 	ASSERT_TRUE(Session.Discard(Weather));
 	Weather = Cloud->GetWeatherTexture();
 	ASSERT_NE(Weather, nullptr);

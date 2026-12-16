@@ -20,7 +20,6 @@ namespace Durin
 		{
 			std::mutex Mutex;
 			bool bCatalogDirty = false;
-			std::string CatalogWarning;
 		};
 
 		auto GetCacheOperationalState() -> FCacheOperationalState&
@@ -113,15 +112,7 @@ namespace Durin
 		{
 			FCacheOperationalState& Operational = GetCacheOperationalState();
 			std::lock_guard Lock(Operational.Mutex);
-			if (GetAssetCatalogRevision() == PublishedRevision)
-			{
-				Operational.bCatalogDirty = Refresh.bCatalogCacheDirty;
-				Operational.CatalogWarning = Refresh.CatalogCacheWarning;
-			}
-			else
-			{
-				Operational.bCatalogDirty = true;
-			}
+			Operational.bCatalogDirty = Refresh.bCatalogCacheDirty || GetAssetCatalogRevision() != PublishedRevision;
 		}
 		AssetPrivate::QueueRescannedAssetUpdates(Candidate);
 		return Refresh;
@@ -138,34 +129,13 @@ namespace Durin
 	{
 		FCacheOperationalState& Operational = GetCacheOperationalState();
 		std::lock_guard Lock(Operational.Mutex);
-		const FAssetRegistryPublication Publication =
-			AssetPrivate::GetAssetRegistryState().CapturePublication();
-		if (Operational.bCatalogDirty)
-		{
-			std::vector<AssetPrivate::FRegistryCacheEntry> Entries;
-			std::string Warning;
-			if (AssetPrivate::BuildRegistryCacheEntries(Publication.Assets, Entries, Warning)
-				&& AssetPrivate::WriteRegistryCache(
-					AssetPrivate::GetMountManifest(), std::move(Entries), Warning))
-			{
-				Operational.bCatalogDirty = false;
-				Operational.CatalogWarning.clear();
-			}
-			else Operational.CatalogWarning = std::move(Warning);
-		}
-	}
+		if (!Operational.bCatalogDirty) return;
 
-	auto IsAssetRegistryCacheDirty() -> bool
-	{
-		FCacheOperationalState& Operational = GetCacheOperationalState();
-		std::lock_guard Lock(Operational.Mutex);
-		return Operational.bCatalogDirty;
-	}
-
-	auto GetAssetRegistryCacheWarning() -> std::string
-	{
-		FCacheOperationalState& Operational = GetCacheOperationalState();
-		std::lock_guard Lock(Operational.Mutex);
-		return Operational.CatalogWarning;
+		const auto Publication = AssetPrivate::GetAssetRegistryState().CapturePublication();
+		std::vector<AssetPrivate::FRegistryCacheEntry> Entries;
+		std::string Warning;
+		if (AssetPrivate::BuildRegistryCacheEntries(Publication.Assets, Entries, Warning)
+			&& AssetPrivate::WriteRegistryCache(AssetPrivate::GetMountManifest(), std::move(Entries), Warning))
+			Operational.bCatalogDirty = false;
 	}
 }

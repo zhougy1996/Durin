@@ -86,7 +86,6 @@ namespace Durin
 	{
 		thread_local FAssetLoadReport* GActiveAssetLoadReport = nullptr;
 		thread_local FAssetLoadAudit* GActiveAssetLoadAudit = nullptr;
-		thread_local uint64 GActivePackageFileReadCount = 0;
 		thread_local std::vector<TWeakObjectPtr<DPackage>>* GOwnedLoadPackages = nullptr;
 
 		auto CheckSoftObjectThread() -> void
@@ -252,12 +251,12 @@ namespace Durin
 				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "A package load requires a valid package path."});
 			if (!FAssetLiveLoadGuard::Check())
 			{
-				if (OutReport) *OutReport = {.RequestedPath = Path, .PackagePath = Path};
+				if (OutReport) OutReport->FinalPath = {};
 				return std::unexpected(FAssetLiveLoadGuard::RejectionError("package load", Path.ToString()));
 			}
 			if (auto Result = FAssetRuntimeState::Get().CheckRequestAdmission(); !Result)
 			{
-				if (OutReport) *OutReport = {.RequestedPath = Path, .PackagePath = Path};
+				if (OutReport) OutReport->FinalPath = {};
 				return std::unexpected(Result.error());
 			}
 			if (IsAssetRegistryProjectionFenced(Path)) return ProjectionPendingError(Path);
@@ -284,13 +283,13 @@ namespace Durin
 		const DClass* ExpectedClass,
 		FAssetLoadReport* OutReport) -> std::expected<DObject*, Durin::UnifiedError::FError>
 	{
-		if (OutReport) *OutReport = {.PackagePath = Path.GetPackagePath()};
 		auto Finish = [&](std::expected<DObject*, UnifiedError::FError> Result,
 			const FObjectPathResolveResult* Resolution = nullptr)
 		{
-			// Package loading resets its own report. Add object request information after it returns.
 			if (OutReport)
 			{
+				// A resolved request already reset the report in LoadPackageDetailed.
+				if (!Resolution || !*Resolution) *OutReport = {.PackagePath = Path.GetPackagePath()};
 				OutReport->RequestedPath = Path.GetPackagePath();
 				OutReport->RequestedObjectPath = Path;
 				if (Resolution)
@@ -379,18 +378,8 @@ namespace Durin
 			OutPackage = nullptr;
 			return Result;
 		}
-		if (OutReport)
-		{
-			if (!OutReport->RequestedPath.IsValid())
-				*OutReport = {
-					.RequestedPath = Path,
-					.FinalPath = Path,
-					.PackagePath = Path};
-			else OutReport->PackagePath = Path;
-		}
 		OutPackage = nullptr;
 		const bool bRootLoad = LoadDepth++ == 0;
-		if (bRootLoad) GActivePackageFileReadCount = 0;
 		FAssetLoadReport* PreviousLoadReport = GActiveAssetLoadReport;
 		if (bRootLoad) GActiveAssetLoadReport = OutReport;
 		struct FRestoreRequest
@@ -436,10 +425,6 @@ namespace Durin
 		catch (...)
 		{
 			Result = Error(Durin::AssetLoadErrors::InvalidObjectGraph, std::format("Package '{}': load callback threw an exception.", Path.ToString()));
-		}
-		if (OutReport)
-		{
-			OutReport->PackageFileReadCount = GActivePackageFileReadCount;
 		}
 		return Result;
 	}
@@ -606,8 +591,6 @@ namespace Durin
 			OutPackage = Resident;
 			return {};
 		}
-		FAssetLoadReport LocalReport{.PackagePath = Path};
-		FAssetLoadReport* LoadReport = OutReport ? OutReport : &LocalReport;
 		FByteBuffer FileBytes;
 		FByteView Bytes;
 		auto& Record = *PendingLoads.at(Path);
@@ -653,7 +636,6 @@ namespace Durin
 					return Error(Durin::AssetLoadErrors::StaleData, "Captured package image is stale. Reload the full package.");
 			}
 		}
-		++GActivePackageFileReadCount;
 		AssetPrivate::FAssetPackageReadContext ReadContext{
 			.PackageBytes = Bytes, .PackagePath = Path,
 			.PhysicalBulkBytes = PhysicalBulkBytes,
@@ -705,7 +687,7 @@ namespace Durin
 			};
 			DPackage* Package = nullptr;
 			auto Result = AssetPrivate::TaggedPackage::Load(
-				ReadContext, Package, LoadReport,
+				ReadContext, Package, OutReport,
 				[&](DPackage* LoadedPackage) -> std::expected<void, Durin::UnifiedError::FError> {
 					if (!LoadedPackage || FindPackage(Path.GetView()) != LoadedPackage || (Record.Package && Record.Package.Get() != LoadedPackage))
 						return Error(Durin::AssetLoadErrors::AlreadyExists, "The package skeleton is already resident.");
@@ -714,7 +696,6 @@ namespace Durin
 					return {};
 				},
 				{});
-			LoadReport->PackageFileReadCount = GActivePackageFileReadCount;
 			if (!Result) return Result;
 			OutPackage = Package;
 			return {};

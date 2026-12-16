@@ -9,7 +9,7 @@
 #include "Asset/Load.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/Redirector.h"
-#include "Asset/Testing.h"
+#include "Asset/PackageSerialization.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
 #include "CoreGlobals.h"

@@ -662,8 +662,7 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 		bool bCalled = false;
 		std::unique_ptr<ICookOutputStore> Store;
 		auto Publish(std::span<const FCookSavePlan> Plans, std::span<const FCookAuxiliaryOutput> Auxiliary,
-			const FCookState& State, FCookRunResult& Result, const FCookCancellationCheck& Cancel,
-			const FCookFailureInjection& Fail) -> FCookPublishResult override
+			const FCookState& State, FCookRunResult& Result, const FCookCancellationCheck& Cancel) -> FCookPublishResult override
 		{
 			bCalled = true;
 			EXPECT_EQ(Plans.size(), 1u);
@@ -672,7 +671,7 @@ TEST_F(FCookFunctionalTests, ReusedOutputsCarryOnlyMetadataAndCorruptionRecaptur
 				EXPECT_TRUE(Plan.PackageBytes.empty()); EXPECT_TRUE(Plan.BulkBytes.empty());
 				EXPECT_GT(Plan.PackageFileSize, 0u);
 			}
-			return Store->Publish(Plans, Auxiliary, State, Result, Cancel, Fail);
+			return Store->Publish(Plans, Auxiliary, State, Result, Cancel);
 		}
 	} Store;
 	Store.Store = CreateLocalLooseCookOutputStore(Request.OutputRoot, Request.TargetPlatform, Request.TargetProfile);
@@ -1773,21 +1772,14 @@ TEST_F(FCookFunctionalTests, PreservesSourcesAndPriorOutputsOnFailure)
 	ASSERT_TRUE(UnloadPackage(Package));
 	Before = Inventory(Content);
 	Request.IncrementalPolicy = ECookIncrementalPolicy::Disabled;
-	bool bReached = false;
-	EXPECT_FALSE(FCookCoordinator().Run(Request, Result, nullptr,
-		[&](ECookOperationStage Stage, size_t, std::string& Error) {
-			if (Stage != ECookOperationStage::CommitManifest) return false;
-			bReached = true;
-			Error = "Injected manifest publication failure";
-			return true;
-		}));
-	EXPECT_TRUE(bReached);
+	const auto Lock = Request.OutputRoot / ".durin-cook-writer";
+	ASSERT_TRUE(std::filesystem::create_directory(Lock));
+	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
+	EXPECT_EQ(Result.Error, ECookRunError::PublicationFailed);
 	ASSERT_TRUE(Result.PublicationCause);
-	EXPECT_EQ(Result.PublicationCause->Status, ECookPublishStatus::Failed);
-	EXPECT_EQ(Result.PublicationCause->Error, ECookPublishError::Injected);
-	ASSERT_TRUE(Result.PublicationCause->InjectionCause);
-	EXPECT_EQ(Result.PublicationCause->InjectionCause->Stage, ECookOperationStage::CommitManifest);
-	EXPECT_EQ(Result.PublicationCause->InjectionCause->ExternalDiagnostic, "Injected manifest publication failure");
+	ASSERT_TRUE(Result.PublicationCause->OperationCause);
+	EXPECT_EQ(Result.PublicationCause->OperationCause->Error, ECookPublishOperationError::WriterLock);
+	ASSERT_TRUE(std::filesystem::remove(Lock));
 	EXPECT_EQ(Inventory(Request.OutputRoot), Published);
 	Request.ExplicitRoots = {Missing};
 	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
@@ -1801,26 +1793,12 @@ TEST_F(FCookFunctionalTests, PreservesSourcesAndPriorOutputsOnFailure)
 	EXPECT_EQ(Result.Error, ECookRunError::Cancelled);
 	EXPECT_EQ(Inventory(Request.OutputRoot), Published);
 	Request.IsCancelled = {};
-	EXPECT_FALSE(FCookCoordinator().Run(Request, Result, nullptr,
-		[](ECookOperationStage Stage, size_t, std::string& Text) {
-			if (Stage != ECookOperationStage::Load) return false;
-			Text.assign(4096, 'x');
-			return true;
-		}));
-	EXPECT_EQ(Result.Error, ECookRunError::LoadInjectedFailure);
-	ASSERT_TRUE(Result.InjectionCause);
-	EXPECT_EQ(Result.InjectionCause->Stage, ECookOperationStage::Load);
-	EXPECT_EQ(Result.InjectionCause->Index, 0u);
-	EXPECT_EQ(Result.InjectionCause->ExternalDiagnostic.size(), 2048u);
-	EXPECT_EQ(FormatCookRunError(Result), std::string(2048, 'x'));
-	EXPECT_EQ(Inventory(Request.OutputRoot), Published);
 	Request.OutputRoot = Fixture / "DryRun";
 	Request.bDryRun = true;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	EXPECT_TRUE(Result);
 	EXPECT_EQ(Result.Error, ECookRunError::None);
 	EXPECT_TRUE(Result.bDryRun);
-	EXPECT_FALSE(Result.InjectionCause);
 	EXPECT_EQ(CookRunCodeName(Result), "dry-run");
 	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "CookManifest.bin"));
 	EXPECT_EQ(Inventory(Content), Before);
@@ -2030,29 +2008,6 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 		}
 	}
 	EXPECT_EQ(Inventory(Source), Before);
-}
-
-TEST_F(FCookFunctionalTests, RuntimeSnapshotAndEvidenceRollbackTogether)
-{
-    const auto Root=Testing::CreateTestFixtureDirectory("SnapshotEvidenceTransaction");
-    auto Store=CreateLocalLooseCookOutputStore(Root,ECookTargetPlatform::Win64,ECookTargetProfile::Game);
-    FCookState State{ECookTargetPlatform::Win64,ECookTargetProfile::Game}; FCookRunResult Result;
-    const auto Outputs=[](std::string_view Suffix) {
-        std::vector<FCookAuxiliaryOutput> Values;
-        for (const auto* Name:{"ExportEvidence.json","RuntimeCook.json"})
-        {
-            const std::string Text=std::string(Name)+std::string(Suffix); const auto Bytes=std::as_bytes(std::span(Text.data(),Text.size()));
-            Values.push_back({ECookManifestEntryKind::PluginSnapshot,Name,FByteBuffer(Bytes.begin(),Bytes.end()),FXxHash128::HashBuffer(Bytes)});
-        }
-        return Values;
-    };
-    const auto First=Outputs("-first"); ASSERT_TRUE(Store->Publish({},First,State,Result,{},{}));
-    const auto Before=Inventory(Root); const auto Changed=Outputs("-changed"); bool Injected=false;
-    const auto Failed=Store->Publish({},Changed,State,Result,{},[&](ECookOperationStage Stage,size_t Index,std::string& Error){
-        if (Stage!=ECookOperationStage::CommitAuxiliary || Index!=1) return false;
-        Injected=true; Error="Injected second snapshot commit failure"; return true;
-    });
-    EXPECT_FALSE(Failed); EXPECT_TRUE(Injected); EXPECT_EQ(Inventory(Root),Before);
 }
 
 TEST_F(FCookFunctionalTests, PlatformCachePollsWithoutAnActivePreparationScope)

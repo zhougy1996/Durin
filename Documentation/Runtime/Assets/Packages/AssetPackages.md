@@ -226,7 +226,7 @@ The batch reports whether candidate packages actually left the resident set and 
 diagnostics for unsaved or referenced packages.
 
 The optional caller-owned `FAssetLoadReport*` is a request summary: paths,
-catalog revision, file reads, mutation counts and compatibility counts. Public
+catalog revision, mutation counts and compatibility counts. Public
 load calls reset it for each request, including resident hits and early rejection.
 The load result carries the terminal error. Streamable handles expose an optional
 error along with their load progress and counts.
@@ -892,13 +892,6 @@ immutable details; they keep no candidate objects alive merely to explain a fail
 Resource receipts accept an owned diagnostic only while pending, reject a failure
 with neither a message nor details, preserve the first terminal transition, and
 return a locked copy through `GetFailure`.
-
-Deterministic fault injection lives exclusively in
-`Asset/Testing/PackageReloadTesting.h`, under `Durin::Testing`.
-`FScopedPackageReloadFault` observes synchronous preparation, never the noexcept
-commit. Nested scopes restore the prior hook, including exception unwinding;
-leaving the scope removes the hook from later requests. Production requests do
-not carry fault callbacks or fault-point enums.
 
 ## Construct-Free Inspection And Mutation
 

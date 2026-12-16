@@ -36,11 +36,6 @@ namespace Durin::AssetPrivate
 			return std::unexpected(std::move(Error));
 		}
 
-		auto ShouldFail(const FLinkerLoadOptions& Options, ELinkerLoadPhase Phase, uint64 Index) -> bool
-		{
-			return Options.ShouldFail && Options.ShouldFail(Phase, Index);
-		}
-
 		auto FindExistingInner(DObject* Outer, std::string_view Name, EObjectQueryScope Scope) -> DObject*
 		{
 			// Serialized exports match the exact display spelling, not just FName identity.
@@ -249,11 +244,8 @@ namespace Durin::AssetPrivate
 			{
 				if (GetActiveAssetLoadAudit()) Details.emplace();
 			}
-			auto TransferTo(FAssetLoadReport& Report) -> void
+			auto TransferAudit() -> void
 			{
-				Report.CanonicalizedIdentityCount = CanonicalizedIdentityCount;
-				Report.DeprecatedFieldRouteCount = DeprecatedFieldRouteCount;
-				Report.DiscardedFieldCount = DiscardedFieldCount;
 				if (auto* Audit = GetActiveAssetLoadAudit(); Audit && Details)
 				{
 					Audit->CanonicalizationEvidence.insert(Audit->CanonicalizationEvidence.end(),
@@ -306,7 +298,7 @@ namespace Durin::AssetPrivate
 			FLinkerCompatibilityEvidence Compatibility;
 			FPackageLoadBindings Bindings;
 			FArchiveState Context;
-			std::function<bool(ELinkerLoadPhase, uint64)> ShouldFail;
+			std::function<bool()> IsCancelled;
 		};
 
 		auto ValidateLinker(FPackageLinkerLoader& Application, const FLinkerLoadOptions& Options) -> void
@@ -416,8 +408,7 @@ namespace Durin::AssetPrivate
 			return;
 		}
 
-		auto CreateLinkerSkeleton(FPackageLinkerLoader& Application, const FLinkerLoadOptions& Options,
-			std::vector<FStrongObjectPtr>* Pins = nullptr) -> void
+		auto CreateLinkerSkeleton(FPackageLinkerLoader& Application, std::vector<FStrongObjectPtr>& Pins) -> void
 		{
 			auto& Load = Application.Load;
 			if (Load.IsError()) return;
@@ -429,10 +420,8 @@ namespace Durin::AssetPrivate
 			std::unordered_set<DObject*> Pinned;
 			for (size_t Index = 0; Index < Exports.size(); ++Index)
 			{
-				if (ShouldFail(Options, ELinkerLoadPhase::CreateSkeleton, Index))
-				{
-					return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Injected skeleton creation failure."});
-				}
+				if (Application.IsCancelled && Application.IsCancelled())
+					return Load.Fail(UnifiedError::FError{AssetLoadErrors::Cancelled, "Package graph preparation cancelled."});
 				const FExportView& Descriptor = Exports[Index];
 				DClass* Class = Descriptor.Class;
 				if (!Class || !Class->ClassConstructor)
@@ -466,13 +455,13 @@ namespace Durin::AssetPrivate
 					return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Object construction failed."}, Descriptor.Path);
 				}
 				Objects[Index] = Object;
-				if (Pins && Pinned.insert(Object).second)
+				if (Pinned.insert(Object).second)
 				{
-					const size_t Begin = Pins->size();
-					Pins->emplace_back(Object);
-					for (size_t PinIndex = Begin; PinIndex < Pins->size(); ++PinIndex)
-						for (DObject* Child : GDObjectArray.GetObjectsWithOuter((*Pins)[PinIndex].Get(), EObjectQueryScope::IncludeUnpublished))
-							if (Pinned.insert(Child).second) Pins->emplace_back(Child);
+					const size_t Begin = Pins.size();
+					Pins.emplace_back(Object);
+					for (size_t PinIndex = Begin; PinIndex < Pins.size(); ++PinIndex)
+						for (DObject* Child : GDObjectArray.GetObjectsWithOuter(Pins[PinIndex].Get(), EObjectQueryScope::IncludeUnpublished))
+							if (Pinned.insert(Child).second) Pins.emplace_back(Child);
 				}
 			}
 			return;
@@ -556,7 +545,6 @@ namespace Durin::AssetPrivate
 			Context.bCooking = Options.bCooked;
 			Context.bFilterEditorOnly = Options.bCooked;
 			Context.Target = Options.Target;
-			ShouldFail = Options.ShouldFail;
 			for (size_t Index = 0; Index < Objects.size(); ++Index)
 			{
 				Exports[Index].bNeedsLoad = !IsExisting(Objects[Index]);
@@ -584,8 +572,8 @@ namespace Durin::AssetPrivate
 			DObject* Object = Objects[Index];
 			Preload(Object->GetOuter());
 			if (Load.IsError()) return;
-			if (ShouldFail && ShouldFail(ELinkerLoadPhase::ApplyValues, Index))
-				return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Injected value application failure."}, Exports[Index].Path);
+			if (IsCancelled && IsCancelled())
+				return Load.Fail(UnifiedError::FError{AssetLoadErrors::Cancelled, "Package graph preparation cancelled."}, Exports[Index].Path);
 			const FPackageOverrideRestore Restore = [this, Index](FPackageLoadContext&, std::unique_ptr<FOverriddenPropertyRestoreContext> Evidence) {
 				RestoreOverrides(Index, std::move(Evidence));
 			};
@@ -601,15 +589,12 @@ namespace Durin::AssetPrivate
 			std::optional<FScopedObjectLoadPhase> LedgerTiming(std::in_place, PackagePath, EObjectLoadPhase::BuildOverrideLedger, 1, Exports[ObjectIndex].Export->Properties.size());
 			std::vector<FAuthoredOverrideEntry> LedgerEntries;
 			std::vector<FName> LoadedDeprecatedProperties;
-			size_t PropertyIndex = 0;
 			for (const auto& Property : Exports[ObjectIndex].Export->Properties)
 			{
 				const auto Binding = LinkerSchema::ResolveTag(Property);
 				if (Binding.Route == EPropertyLoadRoute::Removed) continue;
-				if (ShouldFail && ShouldFail(ELinkerLoadPhase::RestoreLedger, ++PropertyIndex))
-				{
-					return Load.Fail(UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Injected ledger restoration failure."});
-				}
+				if (IsCancelled && IsCancelled())
+					return Load.Fail(UnifiedError::FError{AssetLoadErrors::Cancelled, "Package graph preparation cancelled."});
 				if (Binding.Route == EPropertyLoadRoute::Deprecated)
 				{
 					LoadedDeprecatedProperties.push_back(Binding.Property->NamePrivate);
@@ -684,7 +669,6 @@ namespace Durin::AssetPrivate
 		DPackage* Package = nullptr;
 		std::vector<FStrongObjectPtr> Pins;
 		FPreparedPackageResource Storage;
-		FAssetLoadReport Report;
 
 		~FState()
 		{
@@ -698,7 +682,6 @@ namespace Durin::AssetPrivate
 	auto FPreparedPackageGraph::operator=(FPreparedPackageGraph&&) noexcept -> FPreparedPackageGraph& = default;
 	auto FPreparedPackageGraph::GetPackage() const -> DPackage* { return State ? State->Package : nullptr; }
 	auto FPreparedPackageGraph::GetStorage() const -> const FPreparedPackageResource& { require(State); return State->Storage; }
-	auto FPreparedPackageGraph::GetReport() const -> const FAssetLoadReport& { require(State); return State->Report; }
 
 	namespace
 	{
@@ -798,16 +781,12 @@ namespace Durin::AssetPrivate
 			// supplied scope may own new loads; callers retain it even on failure.
 			std::vector<std::pair<FPackagePath, DPackage*>> ExternalPackages;
 			std::vector<FStrongObjectPtr> ExternalPins;
-			for (size_t PackageIndex = 0; PackageIndex < Applications.size(); ++PackageIndex)
+			for (const auto& Application : Applications)
 			{
-				const auto& Application = Applications[PackageIndex];
-				for (size_t DependencyIndex = 0; DependencyIndex < Application.LiveDependencies.size(); ++DependencyIndex)
+				for (const auto& Path : Application.LiveDependencies)
 				{
-					const auto& Path = Application.LiveDependencies[DependencyIndex];
 					CurrentPath = Application.Linker.Metadata.PackagePath;
 					if (Cancelled()) return {.Status = S::Cancelled, .PackagePath = Application.Linker.Metadata.PackagePath, .Reason = R::Cancelled};
-					if (Options.ShouldFail && Options.ShouldFail(PackageIndex, ELinkerLoadPhase::ResolveDependency, DependencyIndex))
-						return {.Status = S::MissingDependency, .PackagePath = Application.Linker.Metadata.PackagePath, .Reason = R::InjectedDependencyFailure};
 					if (IsAssetRegistryProjectionFenced(Path))
 						return {.Status = S::Busy, .PackagePath = Path, .Reason = R::DependencyProjectionFenced};
 					if (std::ranges::contains(Sources, Path, &FPackageGraphSource::PackagePath)) continue;
@@ -833,13 +812,6 @@ namespace Durin::AssetPrivate
 			// migration callbacks must now use only the admitted bindings. A callback
 			// that ignores a rejected live operation still invalidates the batch.
 			FAssetLiveLoadGuard LiveLoadGuard(true);
-			auto LoadOptions = [&](size_t PackageIndex) {
-				FLinkerLoadOptions Result;
-				Result.ShouldFail = [&, PackageIndex](ELinkerLoadPhase Phase, uint64 ObjectIndex) {
-					return Cancelled() || (Options.ShouldFail && Options.ShouldFail(PackageIndex, Phase, ObjectIndex));
-				};
-				return Result;
-			};
 			ObjectCount = 0;
 			for (size_t Index = 0; Index < Applications.size(); ++Index)
 			{
@@ -859,9 +831,10 @@ namespace Durin::AssetPrivate
 					Application.Package->SetThumbnailMap(std::make_unique<FThumbnailMap>(std::move(Application.Linker.Thumbnails)));
 #endif
 				Application.Objects.resize(Application.Exports.size());
-				CreateLinkerSkeleton(Application, LoadOptions(Index), &State->Pins);
+				Application.IsCancelled = Cancelled;
+				CreateLinkerSkeleton(Application, State->Pins);
 				if (Application.Load.IsError())
-					return {.Status = Cancelled() ? S::Cancelled : S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::Skeleton, .Cause = Application.Load.GetError()};
+					return {.Status = bCancelled ? S::Cancelled : S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::Skeleton, .Cause = Application.Load.GetError()};
 				if (State->Pins.size() > Options.MaximumObjects - ObjectCount)
 					return {.Status = S::BudgetExceeded, .PackagePath = CurrentPath, .Reason = R::DefaultInnerBudget, .Actual = State->Pins.size(), .Maximum = Options.MaximumObjects - ObjectCount};
 				ObjectCount += State->Pins.size();
@@ -890,9 +863,9 @@ namespace Durin::AssetPrivate
 				auto& Application = Applications[Index];
 				CurrentPath = Application.Linker.Metadata.PackagePath;
 				const FPackageLoadBindings Bindings{Sources[Index].Storage.GetBulkResource(), Resolve};
-				Application.InitializePreload(LoadOptions(Index), Bindings);
+				Application.InitializePreload({}, Bindings);
 				if (Application.Load.IsError())
-					return {.Status = Cancelled() ? S::Cancelled : S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::ApplyValues, .Cause = Application.Load.GetError()};
+					return {.Status = bCancelled ? S::Cancelled : S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::ApplyValues, .Cause = Application.Load.GetError()};
 			}
 			for (size_t Index = 0; Index < Applications.size(); ++Index)
 			{
@@ -900,14 +873,13 @@ namespace Durin::AssetPrivate
 				CurrentPath = Application.Linker.Metadata.PackagePath;
 				PreloadLinkerExports(Application);
 				if (Application.Load.IsError())
-					return {.Status = Cancelled() ? S::Cancelled : S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::ApplyValues, .Cause = Application.Load.GetError()};
+					return {.Status = bCancelled ? S::Cancelled : S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::ApplyValues, .Cause = Application.Load.GetError()};
 				Application.Package->RecordDiskExports({Application.Objects.begin(), Application.Objects.end()}, Sources[Index].Storage.GetMainDigest());
 				Application.Package->ClearDirty();
 				Application.Package->SetCanonicalResaveRecommended(Application.Package->IsCanonicalResaveRecommended()
 					|| Application.Compatibility.CanonicalizedIdentityCount != 0
 					|| Application.Compatibility.DeprecatedFieldRouteCount != 0 || Application.Compatibility.DiscardedFieldCount != 0);
-				Candidates[Index].State->Report.PackagePath = CurrentPath;
-				Application.Compatibility.TransferTo(Candidates[Index].State->Report);
+				Application.Compatibility.TransferAudit();
 			}
 			// Cross-package references in this prepared batch now see restored values.
 			for (const auto& Application : Applications)
@@ -1049,7 +1021,7 @@ namespace Durin::AssetPrivate
 
 		{
 			FAssetLiveLoadGuard Guard(bool(Options.DeferCompletion));
-			CreateLinkerSkeleton(Application, Options, &Pins);
+			CreateLinkerSkeleton(Application, Pins);
 			if (Guard.WasRejected()) Application.Load.Fail(FAssetLiveLoadGuard::RejectionError());
 		}
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
@@ -1086,13 +1058,8 @@ namespace Durin::AssetPrivate
 		{
 			FScopedObjectLoadPhase DependencyTiming(PackagePath, EObjectLoadPhase::ResolveImports);
 			const auto& Dependencies = Options.bCooked ? Application.Linker.Metadata.HardPackageDependencies : Application.LiveDependencies;
-			for (size_t Index = 0; Index < Dependencies.size(); ++Index)
+			for (const auto& Path : Dependencies)
 			{
-				if (ShouldFail(Options, ELinkerLoadPhase::ResolveDependency, Index))
-				{
-					return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "Injected dependency failure."});
-				}
-				const FPackagePath& Path = Dependencies[Index];
 				DPackage* Dependency = nullptr;
 				if (Options.DependencyLoadPolicy)
 				{
@@ -1118,12 +1085,6 @@ namespace Durin::AssetPrivate
 		}
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
 
-		// Recoverable gates precede every initialization notification.
-		for (size_t Index = 0; Index < Objects.size(); ++Index)
-			if (ShouldFail(Options, ELinkerLoadPhase::PostLoad, Index))
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Injected pre-PostLoad failure."});
-		if (ShouldFail(Options, ELinkerLoadPhase::Publish, 0))
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Injected graph publication preparation failure."});
 		if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
 		auto Validate = [Objects, Pins = std::move(Pins), PackagePath, bCooked = Options.bCooked, bPrivate = Options.bPrivateGraph]() {
 			FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::ValidateLoadedGraph, Objects.size());
@@ -1168,8 +1129,11 @@ namespace Durin::AssetPrivate
 		if (OutReport)
 		{
 			OutReport->PackagePath = PackagePath;
-			Report.TransferTo(*OutReport);
+			OutReport->CanonicalizedIdentityCount = Report.CanonicalizedIdentityCount;
+			OutReport->DeprecatedFieldRouteCount = Report.DeprecatedFieldRouteCount;
+			OutReport->DiscardedFieldCount = Report.DiscardedFieldCount;
 		}
+		Report.TransferAudit();
 		bFinalized = true;
 		return {};
 	}
@@ -1195,7 +1159,6 @@ namespace Durin
 		case R::ResidentTargetRequired: return "Scoped dependency loading requires resident replacement targets.";
 		case R::DuplicatePackage: return "Duplicate package identity in preparation batch.";
 		case R::ObjectBudget: return "Package skeletons exceed the object budget.";
-		case R::InjectedDependencyFailure: return "Injected dependency binding failure.";
 		case R::DependencyProjectionFenced: return "Dependency projection became fenced during preparation.";
 		case R::PackageConstruction: return "Could not create private package skeleton.";
 		case R::DefaultInnerBudget: return "Default inners exceed the object budget.";

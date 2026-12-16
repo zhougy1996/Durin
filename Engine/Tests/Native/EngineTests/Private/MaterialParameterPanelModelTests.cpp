@@ -22,7 +22,7 @@
 #include "EngineTestSupport.h"
 #include "Asset/PackageReload.h"
 #include "Asset/OfflinePreparation.h"
-#include "Asset/Testing.h"
+#include "Asset/PackageSerialization.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetTestSupport.h"
 #include "NativeTestSupport.h"

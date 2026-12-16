@@ -18,19 +18,8 @@
 
 namespace Durin::AssetPrivate
 {
-	enum class ELinkerLoadPhase : uint8
-	{
-		CreateSkeleton,
-		ResolveDependency,
-		ApplyValues,
-		RestoreLedger,
-		PostLoad,
-		Publish,
-	};
-
 	struct FLinkerLoadOptions
 	{
-		std::function<bool(ELinkerLoadPhase, uint64)> ShouldFail;
 		std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)> OnSkeletonReady;
 		std::function<void(DPackage*)> OnSkeletonRollback;
 		FXxHash128 MainDigest{};
@@ -71,7 +60,6 @@ namespace Durin::AssetPrivate
 		// Scoped loads require resident targets to prevent recursive publication of them.
 		FPackageLoadTransaction* DependencyLoadScope = nullptr;
 		std::function<bool()> IsCancelled;
-		std::function<bool(uint64, ELinkerLoadPhase, uint64)> ShouldFail;
 	};
 
 	using Durin::EPackageGraphPrepareStatus;
@@ -105,7 +93,6 @@ namespace Durin::AssetPrivate
 		auto operator=(const FPreparedPackageGraph&) -> FPreparedPackageGraph& = delete;
 		ENGINE_API auto GetPackage() const -> DPackage*;
 		ENGINE_API auto GetStorage() const -> const FPreparedPackageResource&;
-		ENGINE_API auto GetReport() const -> const FAssetLoadReport&;
 
 	private:
 		struct FState;

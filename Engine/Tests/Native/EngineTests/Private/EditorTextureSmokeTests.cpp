@@ -139,33 +139,15 @@ namespace Durin
 				ObjectPackage::DastFormatVersion);
 		}
 
-			auto LoadRenderableGraph = [&]() {
-			DStaticMesh* Mesh = nullptr;
-			DMaterial* LoadedMaterial = nullptr;
-			DTexture2D* Texture = nullptr;
-			FAssetLoadReport MeshReport;
-			FAssetLoadReport MaterialReport;
-			FAssetLoadReport TextureReport;
-			{
-				std::optional<Durin::UnifiedError::FError> LoadedValueError;
-				auto LoadedValue = LoadObject<DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(TexturePath), &TextureReport, &LoadedValueError);
-				Texture = LoadedValue;
-				EXPECT_TRUE(LoadedValue);
-			}
+		auto LoadRenderableGraph = [&]() {
+			auto* Texture = LoadObject<DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(TexturePath));
+			EXPECT_NE(Texture, nullptr);
 			if (Texture)
 				EXPECT_TRUE(Texture->FinishCachePlatformData(10.0));
-			{
-				std::optional<Durin::UnifiedError::FError> LoadedValueError;
-				auto LoadedValue = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath), &MaterialReport, &LoadedValueError);
-				LoadedMaterial = LoadedValue;
-				EXPECT_TRUE(LoadedValue);
-			}
-			{
-				std::optional<Durin::UnifiedError::FError> LoadedValueError;
-				auto LoadedValue = LoadObject<DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MeshPath), &MeshReport, &LoadedValueError);
-				Mesh = LoadedValue;
-				EXPECT_TRUE(LoadedValue);
-			}
+			auto* LoadedMaterial = LoadObject<DMaterial>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath));
+			EXPECT_NE(LoadedMaterial, nullptr);
+			auto* Mesh = LoadObject<DStaticMesh>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(MeshPath));
+			EXPECT_NE(Mesh, nullptr);
 			if (Mesh)
 				FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
 			if (LoadedMaterial)

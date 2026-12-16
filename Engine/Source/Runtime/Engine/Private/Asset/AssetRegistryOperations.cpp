@@ -293,8 +293,4 @@ namespace Durin
 		if (auto Published = PublishAssetRegistryDelta(std::move(Delta)); !Published) return std::unexpected(Durin::ToError(Published));
 		return {};
 	}
-
-	auto FlushAssetCatalogSnapshotForTesting() -> void { FlushAssetRegistryCaches(); }
-	auto IsAssetCatalogSnapshotDirtyForTesting() -> bool { return IsAssetRegistryCacheDirty(); }
-	auto GetAssetCatalogCacheWarningForTesting() -> std::string { return GetAssetRegistryCacheWarning(); }
 } // namespace Durin

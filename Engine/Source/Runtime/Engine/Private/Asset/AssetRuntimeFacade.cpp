@@ -73,10 +73,9 @@ namespace Durin
 	auto LoadObject(const FTopLevelAssetPath& Path, const DClass* ExpectedClass,
 		FAssetLoadReport* OutReport, std::optional<UnifiedError::FError>* OutError) -> DObject*
 	{
-		if (OutError) OutError->reset();
-		if (OutReport) *OutReport = {};
 		if (!Path.IsValid())
 		{
+			if (OutReport) *OutReport = {};
 			if (OutError) OutError->emplace(AssetLoadErrors::InvalidPath,
 				"A top-level asset load requires a valid exact asset path.");
 			return nullptr;

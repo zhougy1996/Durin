@@ -18,7 +18,6 @@ namespace Durin
 		case ECookPublishError::State: if (Result.StateCause) return FormatCookStateError(*Result.StateCause); break;
 		case ECookPublishError::Operation: if (Result.OperationCause) return FormatCookPublishOperationError(*Result.OperationCause); break;
 		case ECookPublishError::Validation: if (Result.ValidationCause) return FormatCookPublishValidationError(*Result.ValidationCause); break;
-		case ECookPublishError::Injected: if (Result.InjectionCause) return Result.InjectionCause->ExternalDiagnostic; break;
 		case ECookPublishError::Unspecified: break;
 		}
 		return "Cook publication failed.";
@@ -90,13 +89,12 @@ namespace Durin
 				std::span<const FCookAuxiliaryOutput> AuxiliaryOutputs,
 				const FCookState& State,
 				FCookRunResult& InOutResult,
-				const FCookCancellationCheck& Cancellation,
-				const FCookFailureInjection& ShouldFail) -> FCookPublishResult override
+				const FCookCancellationCheck& Cancellation) -> FCookPublishResult override
 			{
 				FCookPublishResult Failure;
 				bool bCancelled = false;
 				if (PublishInternal(Plans, AuxiliaryOutputs, State, InOutResult,
-					Cancellation, ShouldFail, bCancelled, Failure))
+					Cancellation, bCancelled, Failure))
 					return {.Status = ECookPublishStatus::Succeeded, .Error = ECookPublishError::None};
 				Failure.Status = bCancelled ? ECookPublishStatus::Cancelled : ECookPublishStatus::Failed;
 				return Failure;
@@ -108,7 +106,6 @@ namespace Durin
 				const FCookState& State,
 				FCookRunResult& InOutResult,
 				const FCookCancellationCheck& Cancellation,
-				const FCookFailureInjection& ShouldFail,
 				bool& bOutCancelled, FCookPublishResult& Failure) -> bool
 			{
 				bOutCancelled = false;
@@ -122,14 +119,6 @@ namespace Durin
 					Failure.ValidationCause = FCookPublishValidationFailure{Error, Root, std::string(Path), Index, State.TargetPlatform, State.TargetProfile};
 					Failure.Error = ECookPublishError::Validation;
 					return false;
-				};
-				auto Injected = [&](ECookOperationStage Stage, size_t Index) -> bool {
-					std::string External;
-					if (!ShouldFail || !ShouldFail(Stage, Index, External)) return false;
-					External.resize(std::min<size_t>(External.size(), 2048));
-					Failure.Error = ECookPublishError::Injected;
-					Failure.InjectionCause = FCookPublishInjectedFailure{Stage, Index, std::move(External)};
-					return true;
 				};
 				const auto CommitStart = std::chrono::steady_clock::now();
 				if (Root.empty() || !Root.is_absolute()
@@ -213,7 +202,6 @@ namespace Durin
 				if (ErrorCode) return RejectOperation(ECookPublishOperationError::CreateRoot, ECookOperationStage::Prepare, Root, ErrorCode);
 
 				const std::filesystem::path LockPath = Root / ".durin-cook-writer";
-				if (Injected(ECookOperationStage::WriterLock, 0)) return false;
 				if (!std::filesystem::create_directory(LockPath, ErrorCode))
 					return RejectOperation(ECookPublishOperationError::WriterLock, ECookOperationStage::WriterLock, LockPath, ErrorCode);
 				struct FLockCleanup
@@ -289,14 +277,12 @@ namespace Durin
 				}
 
 				auto StageBytes = [&](std::string_view Relative,
-									  FByteView Bytes, ECookOperationStage Stage,
-									  size_t Index) -> bool {
+									  FByteView Bytes, ECookOperationStage Stage) -> bool {
 					if (IsCancelled(Cancellation))
 					{
 						bOutCancelled = true;
 						return RejectOperation(ECookPublishOperationError::CancelledStaging, Stage, Root / Relative);
 					}
-					if (Injected(Stage, Index)) return false;
 					const std::filesystem::path Staged = StagedRoot / Relative;
 					if (auto Saved = FFileHelper::SaveArrayToFile(Bytes, Staged); !Saved)
 						return RejectOperation(ECookPublishOperationError::StageWrite, Stage, Staged, Saved.error().NativeError);
@@ -324,7 +310,7 @@ namespace Durin
 					}
 					if (bReference && !Output.bReuse)
 						return RejectValidation(ECookPublishValidationError::ReusedOutput, Output.RelativePath, Index);
-					if (!Output.bReuse && !StageBytes(Output.RelativePath, Output.Bytes, Output.Stage, Index)) return false;
+					if (!Output.bReuse && !StageBytes(Output.RelativePath, Output.Bytes, Output.Stage)) return false;
 				}
 				const FXxHash128 StateDigest = FXxHash128::HashBuffer(StateBytes);
 				const FXxHash128 ManifestDigest = FXxHash128::HashBuffer(ManifestBytes);
@@ -334,8 +320,8 @@ namespace Durin
 				const bool bReuseManifest = ValidateCookOutputFile(
 					Root / "CookManifest.bin", ManifestBytes.size(), ManifestDigest
 				);
-				if (!bReuseState && !StageBytes("CookState.bin", StateBytes, ECookOperationStage::CommitState, Outputs.size())) return false;
-				if (!bReuseManifest && !StageBytes("CookManifest.bin", ManifestBytes, ECookOperationStage::CommitManifest, Outputs.size() + 1)) return false;
+				if (!bReuseState && !StageBytes("CookState.bin", StateBytes, ECookOperationStage::CommitState)) return false;
+				if (!bReuseManifest && !StageBytes("CookManifest.bin", ManifestBytes, ECookOperationStage::CommitManifest)) return false;
 
 				struct FCommitted
 				{
@@ -346,11 +332,6 @@ namespace Durin
 				std::vector<FCommitted> Committed;
 				auto Rollback = [&]() {
 					const auto Start = std::chrono::steady_clock::now();
-					if (ShouldFail)
-					{
-						std::string Ignored;
-						(void)ShouldFail(ECookOperationStage::Rollback, 0, Ignored);
-					}
 					for (auto It = Committed.rbegin(); It != Committed.rend(); ++It)
 					{
 						std::filesystem::remove(It->Destination, ErrorCode);
@@ -362,13 +343,12 @@ namespace Durin
 															   .count();
 				};
 				auto CommitFile = [&](std::string_view Relative,
-									  ECookOperationStage Stage, size_t Index) -> bool {
+									  ECookOperationStage Stage) -> bool {
 					if (IsCancelled(Cancellation))
 					{
 						bOutCancelled = true;
 						return RejectOperation(ECookPublishOperationError::CancelledCommit, Stage, Root / Relative);
 					}
-					if (Injected(Stage, Index)) return false;
 					const std::filesystem::path Destination = Root / Relative;
 					const std::filesystem::path Staged = StagedRoot / Relative;
 					const std::filesystem::path Backup = BackupRoot / Relative;
@@ -387,18 +367,18 @@ namespace Durin
 					return true;
 				};
 
-				for (size_t Index = 0; Index < Outputs.size(); ++Index)
-					if (!Outputs[Index].bReuse && !CommitFile(Outputs[Index].RelativePath, Outputs[Index].CommitStage, Index))
+				for (const FOutputRecord& Output : Outputs)
+					if (!Output.bReuse && !CommitFile(Output.RelativePath, Output.CommitStage))
 					{
 						Rollback();
 						return false;
 					}
-				if (!bReuseState && !CommitFile("CookState.bin", ECookOperationStage::CommitState, Outputs.size()))
+				if (!bReuseState && !CommitFile("CookState.bin", ECookOperationStage::CommitState))
 				{
 					Rollback();
 					return false;
 				}
-				if (!bReuseManifest && !CommitFile("CookManifest.bin", ECookOperationStage::CommitManifest, Outputs.size() + 1))
+				if (!bReuseManifest && !CommitFile("CookManifest.bin", ECookOperationStage::CommitManifest))
 				{
 					Rollback();
 					return false;
@@ -409,12 +389,9 @@ namespace Durin
 					std::unordered_set<std::string> Current;
 					for (const FCookManifestEntry& Entry : Manifest.Entries)
 						Current.insert(Entry.RelativePath);
-					for (size_t Index = 0; Index < PreviousManifest.Entries.size(); ++Index)
+					for (const FCookManifestEntry& Entry : PreviousManifest.Entries)
 					{
-						const FCookManifestEntry& Entry = PreviousManifest.Entries[Index];
 						if (Current.contains(Entry.RelativePath)) continue;
-						std::string Ignored;
-						if (ShouldFail && ShouldFail(ECookOperationStage::StaleCleanup, Index, Ignored)) break;
 						const std::filesystem::path Candidate = (Root / Entry.RelativePath).lexically_normal();
 						const std::filesystem::path Relative = Candidate.lexically_relative(Root);
 						if (Relative.empty() || Relative.native().starts_with(std::filesystem::path("..").native())) continue;

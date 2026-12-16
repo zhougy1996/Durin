@@ -836,30 +836,6 @@ TEST(FCookSavePlanTests, FailedFinalizationReturnsNoPartialPlans)
 	EXPECT_TRUE(Context.GetSavePlans().empty());
 }
 
-TEST(FCookOutputStoreTests, InjectedFailureRetainsBoundedExternalContext)
-{
-	const auto Root = std::filesystem::absolute(Testing::GetTestWorkDirectory() / "CookInjectedCause");
-	Testing::RemoveTestWorkDirectory(Root);
-	auto Store = CreateLocalLooseCookOutputStore(Root, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	FCookState State{ECookTargetPlatform::Win64, ECookTargetProfile::Game};
-	FCookRunResult Run;
-	const auto Result = Store->Publish({}, State, Run, {},
-		[](ECookOperationStage Stage, size_t, std::string& Text) {
-			if (Stage != ECookOperationStage::WriterLock) return false;
-			Text.assign(4096, 'x');
-			return true;
-		});
-	EXPECT_FALSE(Result);
-	EXPECT_EQ(Result.Error, ECookPublishError::Injected);
-	ASSERT_TRUE(Result.InjectionCause);
-	EXPECT_EQ(Result.InjectionCause->Stage, ECookOperationStage::WriterLock);
-	EXPECT_EQ(Result.InjectionCause->Index, 0u);
-	EXPECT_EQ(Result.InjectionCause->ExternalDiagnostic.size(), 2048u);
-	EXPECT_EQ(FormatCookPublishError(Result), std::string(2048, 'x'));
-	EXPECT_FALSE(std::filesystem::exists(Root / "CookManifest.bin"));
-	Testing::RemoveTestWorkDirectory(Root);
-}
-
 TEST(FCookOutputStoreTests, ValidationFailuresRetainIdentityWithoutCreatingOutput)
 {
 	const auto Root = std::filesystem::absolute(Testing::GetTestWorkDirectory() / "CookValidationCause");
@@ -867,7 +843,7 @@ TEST(FCookOutputStoreTests, ValidationFailuresRetainIdentityWithoutCreatingOutpu
 	auto Store = CreateLocalLooseCookOutputStore(Root, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	FCookRunResult Run;
 	FCookState State{ECookTargetPlatform::Invalid, ECookTargetProfile::Game};
-	const auto Request = Store->Publish({}, State, Run, {}, {});
+	const auto Request = Store->Publish({}, {}, State, Run);
 	EXPECT_FALSE(Request);
 	ASSERT_TRUE(Request.ValidationCause);
 	EXPECT_EQ(Request.ValidationCause->Error, ECookPublishValidationError::Request);
@@ -876,7 +852,7 @@ TEST(FCookOutputStoreTests, ValidationFailuresRetainIdentityWithoutCreatingOutpu
 	State.TargetPlatform = ECookTargetPlatform::Win64;
 	std::vector<FCookSavePlan> Plans(1);
 	Plans[0].VirtualPath = "/Game/Invalid";
-	const auto Plan = Store->Publish(Plans, State, Run, {}, {});
+	const auto Plan = Store->Publish(Plans, {}, State, Run);
 	Plans.clear();
 	EXPECT_FALSE(Plan);
 	ASSERT_TRUE(Plan.ValidationCause);
@@ -884,7 +860,7 @@ TEST(FCookOutputStoreTests, ValidationFailuresRetainIdentityWithoutCreatingOutpu
 	EXPECT_EQ(Plan.ValidationCause->Path, "/Game/Invalid");
 	std::vector<FCookAuxiliaryOutput> Auxiliary(1);
 	Auxiliary[0].RelativePath = "../outside";
-	const auto Output = Store->Publish({}, Auxiliary, State, Run, {}, {});
+	const auto Output = Store->Publish({}, Auxiliary, State, Run);
 	EXPECT_FALSE(Output);
 	ASSERT_TRUE(Output.ValidationCause);
 	EXPECT_EQ(Output.ValidationCause->Error, ECookPublishValidationError::AuxiliaryOutput);
@@ -900,7 +876,7 @@ TEST(FCookOutputStoreTests, RetainsStateCodecCauseWithoutPublishing)
 	FCookState State{ECookTargetPlatform::Win64, ECookTargetProfile::Game,
 		{{"/Game/Bad", {}, {}, {}, 1, 0, 1, "", "captured"}}};
 	FCookRunResult Run;
-	const auto Rejected = Store->Publish({}, State, Run, {}, {});
+	const auto Rejected = Store->Publish({}, {}, State, Run);
 	State = {};
 	EXPECT_FALSE(Rejected);
 	EXPECT_EQ(Rejected.Status, ECookPublishStatus::Failed);
@@ -912,7 +888,7 @@ TEST(FCookOutputStoreTests, RetainsStateCodecCauseWithoutPublishing)
 	Testing::RemoveTestWorkDirectory(Root);
 }
 
-TEST(FCookOutputStoreTests, RestoresEveryPriorFileAfterMidCommitFailure)
+TEST(FCookOutputStoreTests, RestoresPriorOutputsOnMidCommitCancellation)
 {
 	const std::filesystem::path Root = std::filesystem::absolute(
 		Durin::Testing::GetTestWorkDirectory() / "CookTransactionalRollback"
@@ -944,24 +920,10 @@ TEST(FCookOutputStoreTests, RestoresEveryPriorFileAfterMidCommitFailure)
 	auto Store = CreateLocalLooseCookOutputStore(Root, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	FCookRunResult Result;
 	FCookPublishResult PublishResult = Store->Publish(
-		First, FirstAuxiliary, MakeState(First), Result, {}, {});
+		First, FirstAuxiliary, MakeState(First), Result);
 	ASSERT_TRUE(PublishResult) << FormatCookPublishError(PublishResult);
-	Durin::FByteBuffer PriorPackage, PriorSegment, PriorLibrary, PriorManifest, PriorState;
-	auto PriorPackageRead = FFileHelper::LoadFileToArray(Root / "Game/Transactional.dasset");
-	ASSERT_TRUE(PriorPackageRead) << PriorPackageRead.error().GetMessage();
-	PriorPackage = std::move(*PriorPackageRead);
-	auto PriorSegmentRead = FFileHelper::LoadFileToArray(Root / "Game/Transactional.dbulk");
-	ASSERT_TRUE(PriorSegmentRead) << PriorSegmentRead.error().GetMessage();
-	PriorSegment = std::move(*PriorSegmentRead);
-	auto PriorLibraryRead = FFileHelper::LoadFileToArray(Root / "Shaders/ShaderLibrary.dslb");
-	ASSERT_TRUE(PriorLibraryRead) << PriorLibraryRead.error().GetMessage();
-	PriorLibrary = std::move(*PriorLibraryRead);
-	auto PriorManifestRead = FFileHelper::LoadFileToArray(Root / "CookManifest.bin");
-	ASSERT_TRUE(PriorManifestRead) << PriorManifestRead.error().GetMessage();
-	PriorManifest = std::move(*PriorManifestRead);
-	auto PriorStateRead = FFileHelper::LoadFileToArray(Root / "CookState.bin");
-	ASSERT_TRUE(PriorStateRead) << PriorStateRead.error().GetMessage();
-	PriorState = std::move(*PriorStateRead);
+	const auto PriorManifest = FFileHelper::LoadFileToArray(Root / "CookManifest.bin").value();
+	const auto PriorState = FFileHelper::LoadFileToArray(Root / "CookState.bin").value();
 
 	std::vector<FCookSavePlan> Second = Capture(
 		{std::byte{9}, std::byte{8}, std::byte{7}}
@@ -974,75 +936,20 @@ TEST(FCookOutputStoreTests, RestoresEveryPriorFileAfterMidCommitFailure)
 		ECookManifestEntryKind::ShaderLibrary, "Shaders/ShaderLibrary.dslb",
 		{std::byte{9}, std::byte{7}, std::byte{5}}}};
 	SecondAuxiliary[0].Digest = FXxHash128::HashBuffer(SecondAuxiliary[0].Bytes);
-	for (const ECookOperationStage FailureStage : {
-			 ECookOperationStage::CommitPackage,
-			 ECookOperationStage::CommitAuxiliary,
-			 ECookOperationStage::CommitState,
-			 ECookOperationStage::CommitManifest
-		 })
-	{
-		PublishResult = Store->Publish(Second, SecondAuxiliary, MakeState(Second), Result, {}, [FailureStage](ECookOperationStage Stage, size_t, std::string& OutError) {
-				if (Stage != FailureStage) return false;
-				OutError = "injected commit failure";
-				return true; });
-		EXPECT_FALSE(PublishResult);
-		EXPECT_EQ(PublishResult.Status, ECookPublishStatus::Failed);
-		Durin::FByteBuffer Bytes;
-		auto BytesRead = FFileHelper::LoadFileToArray(Root / "Game/Transactional.dasset");
-		ASSERT_TRUE(BytesRead) << BytesRead.error().GetMessage();
-		Bytes = std::move(*BytesRead);
-		EXPECT_EQ(Bytes, PriorPackage);
-		auto BytesRead2 = FFileHelper::LoadFileToArray(Root / "Game/Transactional.dbulk");
-		ASSERT_TRUE(BytesRead2) << BytesRead2.error().GetMessage();
-		Bytes = std::move(*BytesRead2);
-		EXPECT_EQ(Bytes, PriorSegment);
-		auto BytesRead3 = FFileHelper::LoadFileToArray(Root / "Shaders/ShaderLibrary.dslb");
-		ASSERT_TRUE(BytesRead3) << BytesRead3.error().GetMessage();
-		Bytes = std::move(*BytesRead3);
-		EXPECT_EQ(Bytes, PriorLibrary);
-		auto BytesRead4 = FFileHelper::LoadFileToArray(Root / "CookManifest.bin");
-		ASSERT_TRUE(BytesRead4) << BytesRead4.error().GetMessage();
-		Bytes = std::move(*BytesRead4);
-		EXPECT_EQ(Bytes, PriorManifest);
-		auto BytesRead5 = FFileHelper::LoadFileToArray(Root / "CookState.bin");
-		ASSERT_TRUE(BytesRead5) << BytesRead5.error().GetMessage();
-		Bytes = std::move(*BytesRead5);
-		EXPECT_EQ(Bytes, PriorState);
-		EXPECT_EQ(std::filesystem::last_write_time(Root / "Game/Unchanged.dbulk"), UnchangedTime);
-		EXPECT_EQ(FFileHelper::LoadFileToArray(Root / "Game/Unchanged.dbulk").value(), First.back().BulkBytes);
-	}
-
-	bool bCancelled = false;
-	PublishResult = Store->Publish(Second, SecondAuxiliary, MakeState(Second), Result, [&bCancelled] { return bCancelled; }, [&bCancelled](ECookOperationStage Stage, size_t, std::string&) {
-			if (Stage == ECookOperationStage::CommitSegment) bCancelled = true;
-			return false; });
-	EXPECT_FALSE(PublishResult);
+	// Cancel once the replacement bulk file is visible, before the package commit.
+	PublishResult = Store->Publish(Second, SecondAuxiliary, MakeState(Second), Result, [&] {
+		return std::filesystem::file_size(Root / "Game/Transactional.dbulk") == Second.front().BulkBytes.size();
+	});
 	EXPECT_EQ(PublishResult.Status, ECookPublishStatus::Cancelled);
 	ASSERT_TRUE(PublishResult.OperationCause);
 	EXPECT_EQ(PublishResult.OperationCause->Error, ECookPublishOperationError::CancelledCommit);
 	EXPECT_EQ(PublishResult.OperationCause->Stage, ECookOperationStage::CommitPackage);
-	EXPECT_EQ(PublishResult.OperationCause->Path, Root / "Game/Transactional.dasset");
-	Durin::FByteBuffer Bytes;
-	auto BytesRead6 = FFileHelper::LoadFileToArray(Root / "Game/Transactional.dasset");
-	ASSERT_TRUE(BytesRead6) << BytesRead6.error().GetMessage();
-	Bytes = std::move(*BytesRead6);
-	EXPECT_EQ(Bytes, PriorPackage);
-	auto BytesRead7 = FFileHelper::LoadFileToArray(Root / "Game/Transactional.dbulk");
-	ASSERT_TRUE(BytesRead7) << BytesRead7.error().GetMessage();
-	Bytes = std::move(*BytesRead7);
-	EXPECT_EQ(Bytes, PriorSegment);
-	auto BytesRead8 = FFileHelper::LoadFileToArray(Root / "Shaders/ShaderLibrary.dslb");
-	ASSERT_TRUE(BytesRead8) << BytesRead8.error().GetMessage();
-	Bytes = std::move(*BytesRead8);
-	EXPECT_EQ(Bytes, PriorLibrary);
-	auto BytesRead9 = FFileHelper::LoadFileToArray(Root / "CookManifest.bin");
-	ASSERT_TRUE(BytesRead9) << BytesRead9.error().GetMessage();
-	Bytes = std::move(*BytesRead9);
-	EXPECT_EQ(Bytes, PriorManifest);
-	auto BytesRead10 = FFileHelper::LoadFileToArray(Root / "CookState.bin");
-	ASSERT_TRUE(BytesRead10) << BytesRead10.error().GetMessage();
-	Bytes = std::move(*BytesRead10);
-	EXPECT_EQ(Bytes, PriorState);
+	EXPECT_EQ(FFileHelper::LoadFileToArray(Root / "Game/Transactional.dasset").value(), First.front().PackageBytes);
+	EXPECT_EQ(FFileHelper::LoadFileToArray(Root / "Game/Transactional.dbulk").value(), First.front().BulkBytes);
+	EXPECT_EQ(FFileHelper::LoadFileToArray(Root / "Shaders/ShaderLibrary.dslb").value(), FirstAuxiliary.front().Bytes);
+	EXPECT_EQ(FFileHelper::LoadFileToArray(Root / "CookManifest.bin").value(), PriorManifest);
+	EXPECT_EQ(FFileHelper::LoadFileToArray(Root / "CookState.bin").value(), PriorState);
+	EXPECT_EQ(std::filesystem::last_write_time(Root / "Game/Unchanged.dbulk"), UnchangedTime);
 }
 
 TEST(FCookOutputStoreTests, RepairsCorruptReusedOutputAndRejectsCompetingWriter)
@@ -1061,12 +968,12 @@ TEST(FCookOutputStoreTests, RepairsCorruptReusedOutputAndRejectsCompetingWriter)
 	FCookState State{ECookTargetPlatform::Win64, ECookTargetProfile::Game, {{Plans[0].VirtualPath, Plans[0].InputFingerprint, Plans[0].PackageDigest, Plans[0].SegmentDigest, Plans[0].PackageFileSize, Plans[0].SegmentFileSize, Plans[0].SerializerVersion, Plans[0].Serializer, Plans[0].BuildProvenance}}};
 	auto Store = CreateLocalLooseCookOutputStore(Root, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	FCookRunResult Result;
-	FCookPublishResult PublishResult = Store->Publish(Plans, State, Result, {}, {});
+	FCookPublishResult PublishResult = Store->Publish(Plans, {}, State, Result);
 	ASSERT_TRUE(PublishResult) << FormatCookPublishError(PublishResult);
 	const std::array<std::byte, 1> Corrupt{std::byte{0}};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, Root / "Game/Repair.dbulk"));
 	Plans[0].bReuseExistingOutput = true;
-	PublishResult = Store->Publish(Plans, State, Result, {}, {});
+	PublishResult = Store->Publish(Plans, {}, State, Result);
 	ASSERT_TRUE(PublishResult) << FormatCookPublishError(PublishResult);
 	Durin::FByteBuffer Repaired;
 	auto RepairedRead = FFileHelper::LoadFileToArray(Root / "Game/Repair.dbulk");
@@ -1082,11 +989,11 @@ TEST(FCookOutputStoreTests, RepairsCorruptReusedOutputAndRejectsCompetingWriter)
 	const auto PriorManifest = FFileHelper::LoadFileToArray(Root / "CookManifest.bin");
 	const auto PriorState = FFileHelper::LoadFileToArray(Root / "CookState.bin");
 	ASSERT_TRUE(PriorManifest); ASSERT_TRUE(PriorState);
-	PublishResult = Store->Publish(References, State, Result, {}, {});
+	PublishResult = Store->Publish(References, {}, State, Result);
 	ASSERT_TRUE(PublishResult) << FormatCookPublishError(PublishResult);
 	auto WrongKind = References;
 	WrongKind[0].bRawBulkSegment = true;
-	PublishResult = Store->Publish(WrongKind, State, Result, {}, {});
+	PublishResult = Store->Publish(WrongKind, {}, State, Result);
 	EXPECT_FALSE(PublishResult);
 	ASSERT_TRUE(PublishResult.ValidationCause);
 	EXPECT_EQ(PublishResult.ValidationCause->Error, ECookPublishValidationError::ReusedOutput);
@@ -1097,7 +1004,7 @@ TEST(FCookOutputStoreTests, RepairsCorruptReusedOutputAndRejectsCompetingWriter)
 			SameSizeCorrupt.back() ^= std::byte{1};
 			ASSERT_TRUE(FFileHelper::SaveArrayToFile(SameSizeCorrupt, Root / "Game/Repair.dbulk"));
 		}
-		PublishResult = Store->Publish(References, State, Result, {}, {});
+		PublishResult = Store->Publish(References, {}, State, Result);
 		EXPECT_FALSE(PublishResult);
 		ASSERT_TRUE(PublishResult.ValidationCause);
 		EXPECT_EQ(PublishResult.ValidationCause->Error, ECookPublishValidationError::ReusedOutput);
@@ -1105,13 +1012,13 @@ TEST(FCookOutputStoreTests, RepairsCorruptReusedOutputAndRejectsCompetingWriter)
 		EXPECT_EQ(FFileHelper::LoadFileToArray(Root / "CookManifest.bin").value(), *PriorManifest);
 		EXPECT_EQ(FFileHelper::LoadFileToArray(Root / "CookState.bin").value(), *PriorState);
 		EXPECT_FALSE(std::filesystem::exists(Root / ".durin-cook-writer"));
-		ASSERT_TRUE(Store->Publish(Plans, State, Result, {}, {}));
+		ASSERT_TRUE(Store->Publish(Plans, {}, State, Result));
 	}
-	PublishResult = Store->Publish(References, State, Result, [] { return true; }, {});
+	PublishResult = Store->Publish(References, {}, State, Result, [] { return true; });
 	EXPECT_EQ(PublishResult.Status, ECookPublishStatus::Cancelled);
 
 	ASSERT_TRUE(std::filesystem::create_directory(Root / ".durin-cook-writer"));
-	PublishResult = Store->Publish(Plans, State, Result, {}, {});
+	PublishResult = Store->Publish(Plans, {}, State, Result);
 	EXPECT_FALSE(PublishResult);
 	EXPECT_EQ(PublishResult.Status, ECookPublishStatus::Failed);
 	ASSERT_TRUE(PublishResult.OperationCause);
@@ -1148,12 +1055,12 @@ TEST(FCookOutputStoreTests, CleansOnlyPreviousManifestOwnedStaleFiles)
 	std::vector<FCookSavePlan> First{Keep, Stale};
 	auto Store = CreateLocalLooseCookOutputStore(Root, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	FCookRunResult Result;
-	FCookPublishResult PublishResult = Store->Publish(First, StateFor(First), Result, {}, {});
+	FCookPublishResult PublishResult = Store->Publish(First, {}, StateFor(First), Result);
 	ASSERT_TRUE(PublishResult) << FormatCookPublishError(PublishResult);
 	const std::array<std::byte, 1> UnownedBytes{std::byte{9}};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(UnownedBytes, Root / "unowned.bin"));
 	std::vector<FCookSavePlan> Second{Keep};
-	PublishResult = Store->Publish(Second, StateFor(Second), Result, {}, {});
+	PublishResult = Store->Publish(Second, {}, StateFor(Second), Result);
 	ASSERT_TRUE(PublishResult) << FormatCookPublishError(PublishResult);
 	EXPECT_FALSE(std::filesystem::exists(Root / "Game/Stale.dasset"));
 	EXPECT_FALSE(std::filesystem::exists(Root / "Game/Stale.dbulk"));

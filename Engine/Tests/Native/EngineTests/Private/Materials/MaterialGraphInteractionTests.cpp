@@ -31,7 +31,7 @@
 #include "Editor/AssetEditorTestHost.h"
 #include "Editor/AssetEditorTestQueries.h"
 #include "Modules/ModuleTestSupport.h"
-#include "Asset/Testing.h"
+#include "Asset/PackageSerialization.h"
 #include "Asset/PackageReload.h"
 
 TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscapeAndDisappearance)

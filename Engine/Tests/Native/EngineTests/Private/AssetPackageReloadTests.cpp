@@ -8,7 +8,6 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Misc/UnifiedError.h"
 #include "HAL/PlatformLTS.h"
-#include "Asset/Testing/PackageReloadTesting.h"
 #include "Asset/Load.h"
 #include "Materials/MaterialPackageReloadDiagnostic.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -305,22 +304,6 @@ TEST_F(FAssetPackageReloadTests, MaterialDiscardRestoresBaseAndInstanceAuthoredS
 	ASSERT_TRUE(Instance->SetParentEditorOnly(nullptr));
 	ASSERT_TRUE(Material->SetStaticProperties({.bTwoSided = false}));
 	ASSERT_FALSE(Material->GetStaticProperties().bTwoSided);
-	// An aborted replacement must leave the external child's live edge intact.
-	bool ReachedCommit = false;
-	FPackageReloadRequest FailedRequest{.Packages = {Material->GetPackage()}};
-	{
-		Testing::FScopedPackageReloadFault FaultScope([&](Testing::EPackageReloadFaultPoint Point, uint64, uint64) {
-			if (Point != Testing::EPackageReloadFaultPoint::BeforeCommit) return false;
-			ReachedCommit = true;
-			return true;
-		});
-		EXPECT_EQ(ReloadPackages(FailedRequest).GetResult().Status, EPackageReloadStatus::Failed);
-	}
-	ASSERT_TRUE(ReachedCommit);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(External->GetParent(), Material);
-	EXPECT_EQ(GetLoadedDirectMaterialChildren(Material), std::vector<FObjectKey>{FObjectKey(External.Get())});
-
 	FAssetEditorSession Documents;
 	std::string ReloadError;
 	ASSERT_TRUE(Documents.Discard(Material, {},
@@ -628,18 +611,12 @@ TEST_F(FAssetPackageReloadTests, SecondPackagePreparationFailurePreservesTheWhol
 	}
 	FPackageReloadRequest Request{.Packages = {
 		Textures[0]->GetPackage(), Textures[1]->GetPackage()}};
-	Testing::FScopedPackageReloadFault FaultScope([](Testing::EPackageReloadFaultPoint Point, uint64 Package, uint64) {
-		return Point == Testing::EPackageReloadFaultPoint::ApplyValues && Package == 1;
-	});
+	Request.Budget.MaximumObjects = 2; // Only one package and its export fit.
 	const auto Result = ReloadPackages(Request).GetResult();
 	EXPECT_EQ(Result.Status, EPackageReloadStatus::Failed);
 	ASSERT_EQ(Result.Diagnostics.size(), 1u);
 	const auto& Diagnostic = Result.Diagnostics.front();
-	ASSERT_TRUE(Diagnostic.Cause);
-	EXPECT_TRUE(Diagnostic.Cause->Is(PackageReadErrors::CorruptFile));
-	EXPECT_EQ(Diagnostic.Cause->GetMessage(), "Injected value application failure.");
-	EXPECT_TRUE(Diagnostic.Message.empty());
-	EXPECT_EQ(FormatPackageReloadDiagnostic(Diagnostic), Diagnostic.Cause->ToString());
+	EXPECT_EQ(Result.Failure, EPackageReloadFailure::BudgetExceeded);
 	EXPECT_EQ(Diagnostic.PackagePath, Paths[1]);
 	EXPECT_EQ(Diagnostic.Stage, EPackageReloadStage::ReadAndPrepare);
 	for (size_t Index = 0; Index < Paths.size(); ++Index)
@@ -704,19 +681,11 @@ TEST_F(FAssetPackageReloadTests, PublishedBatchResetsHistoryOnceAndRejectedBatch
 	EXPECT_EQ(Transactions->GetUndoContext().TransactionId, UndoId);
 	EXPECT_EQ(Transactions->GetRedoContext().TransactionId, RedoId);
 	Request.IsCancelled = {};
+	EXPECT_TRUE(Transactions->CanUndo());
+	for (size_t Index = 0; Index < Paths.size(); ++Index)
 	{
-		Testing::FScopedPackageReloadFault FaultScope([](Testing::EPackageReloadFaultPoint Point, uint64, uint64) {
-			return Point == Testing::EPackageReloadFaultPoint::BeforeCommit;
-		});
-		EXPECT_EQ(ReloadPackages(Request).GetResult().Status, EPackageReloadStatus::Failed);
-		EXPECT_EQ(Transactions->GetUndoContext().TransactionId, UndoId);
-		EXPECT_EQ(Transactions->GetRedoContext().TransactionId, RedoId);
-		EXPECT_TRUE(Transactions->CanUndo());
-		for (size_t Index = 0; Index < Paths.size(); ++Index)
-		{
-			EXPECT_EQ(FindResidentPackage(Paths[Index]), Textures[Index]->GetPackage());
-			EXPECT_TRUE(Textures[Index]->GetPackage()->IsDirty());
-		}
+		EXPECT_EQ(FindResidentPackage(Paths[Index]), Textures[Index]->GetPackage());
+		EXPECT_TRUE(Textures[Index]->GetPackage()->IsDirty());
 	}
 	class FCommitProbe final : public IObjectReplacementParticipant
 	{
@@ -784,90 +753,6 @@ TEST_F(FAssetPackageReloadTests, PublishedBatchResetsHistoryOnceAndRejectedBatch
 	EXPECT_EQ(FindResidentPackage(Paths[1]), nullptr);
 }
 
-TEST_F(FAssetPackageReloadTests, EveryCoordinatorFailurePreservesTheEditedGraphAndAllowsRetry)
-{
-	using namespace Durin;
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/AssetDiscardTests/Faults", Path));
-	DTexture2D* Texture = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
-	std::string Error;
-	ASSERT_TRUE(SetSource(*Texture, std::byte{17}, Error));
-	ASSERT_TRUE(SavePackage(Texture->GetPackage()));
-	auto* OriginalPackage = Texture->GetPackage();
-	const FName FormalName(Path.GetView());
-	const auto ExpectPublishedRoot = [&](DPackage* Expected)
-	{
-		EXPECT_EQ(Expected->GetFName(), FormalName);
-		EXPECT_EQ(FindPackage(Path.GetView()), Expected);
-		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, FormalName), Expected);
-		const auto Roots = GDObjectArray.GetObjectsWithOuter(nullptr, EObjectQueryScope::LiveOnly);
-		EXPECT_EQ(std::ranges::count(Roots, FormalName, &DObject::GetFName), 1);
-	};
-	const auto Saved = Texture->GetSource().GetIdentity();
-	ASSERT_TRUE(SetSource(*Texture, std::byte{91}, Error));
-	Texture->GetPackage()->MarkDirty();
-	Cloud->SetWeatherTexture(Texture);
-	const auto Edited = Texture->GetSource().GetIdentity();
-	const Testing::EPackageReloadFaultPoint Points[] = {
-		Testing::EPackageReloadFaultPoint::PreflightBudget,
-		Testing::EPackageReloadFaultPoint::QuiesceSelected,
-		Testing::EPackageReloadFaultPoint::ReadMain,
-		Testing::EPackageReloadFaultPoint::ReadBulk,
-		Testing::EPackageReloadFaultPoint::CreateSkeleton,
-		Testing::EPackageReloadFaultPoint::ApplyValues,
-		Testing::EPackageReloadFaultPoint::RestoreLedger,
-		Testing::EPackageReloadFaultPoint::PreparePostLoad,
-		Testing::EPackageReloadFaultPoint::PrepareReferences,
-		Testing::EPackageReloadFaultPoint::PrepareNativeParticipant,
-		Testing::EPackageReloadFaultPoint::PrepareHistory,
-		Testing::EPackageReloadFaultPoint::PrepareRuntimeProduct,
-		Testing::EPackageReloadFaultPoint::ReserveRenderPublish,
-		Testing::EPackageReloadFaultPoint::RevalidateDisk,
-		Testing::EPackageReloadFaultPoint::RevalidateReferencers,
-		Testing::EPackageReloadFaultPoint::BeforeCommit};
-	for (auto Fault : Points)
-	{
-		SCOPED_TRACE(static_cast<int>(Fault));
-		bool Reached = false;
-		FPackageReloadRequest Request{.Packages = {Texture->GetPackage()}};
-		Testing::FScopedPackageReloadFault FaultScope([&](Testing::EPackageReloadFaultPoint Point, uint64, uint64) {
-			if (Point != Fault) return false;
-			Reached = true;
-			if (Point == Testing::EPackageReloadFaultPoint::BeforeCommit) ExpectPublishedRoot(OriginalPackage);
-			return true;
-		});
-		const auto Result = ReloadPackages(Request).GetResult();
-		ASSERT_TRUE(Reached);
-		ASSERT_EQ(Result.Status, EPackageReloadStatus::Failed);
-		ASSERT_EQ(Result.Diagnostics.size(), 1u);
-		EXPECT_FALSE(FormatPackageReloadDiagnostic(Result.Diagnostics[0]).empty());
-		if (Fault == Testing::EPackageReloadFaultPoint::CreateSkeleton
-			|| Fault == Testing::EPackageReloadFaultPoint::ApplyValues || Fault == Testing::EPackageReloadFaultPoint::RestoreLedger)
-		{
-			EXPECT_EQ(Result.Diagnostics[0].Stage, EPackageReloadStage::ReadAndPrepare);
-			EXPECT_EQ(Result.Diagnostics[0].PackagePath, Path);
-			ASSERT_TRUE(Result.Diagnostics[0].Cause);
-			EXPECT_TRUE(Result.Diagnostics[0].Message.empty());
-			EXPECT_TRUE(Result.Diagnostics[0].Cause->Is(Fault == Testing::EPackageReloadFaultPoint::CreateSkeleton
-				? AssetLoadErrors::InvalidObjectGraph : PackageReadErrors::CorruptFile));
-		}
-		CollectGarbage(Durin::EObjectFlags::Standalone);
-		ExpectPublishedRoot(OriginalPackage);
-		EXPECT_EQ(FindResidentPackage(Path), Texture->GetPackage());
-		EXPECT_EQ(Cloud->GetWeatherTexture(), Texture);
-		EXPECT_EQ(Texture->GetSource().GetIdentity(), Edited);
-		EXPECT_TRUE(Texture->GetPackage()->IsDirty());
-	}
-	ASSERT_TRUE(ReloadPackages({.Packages = {Texture->GetPackage()}}).Wait());
-	auto* Published = Cloud->GetWeatherTexture()->GetPackage();
-	EXPECT_NE(Published, OriginalPackage);
-	ExpectPublishedRoot(Published);
-	EXPECT_EQ(Cloud->GetWeatherTexture()->GetSource().GetIdentity(), Saved);
-	Cloud->SetWeatherTexture(nullptr);
-	ASSERT_TRUE(UnloadPackage(Path));
-}
-
 TEST_F(FAssetPackageReloadTests, DiscardUsesLatestSaveDespiteDirtyActivationAndFailedSave)
 {
 	using namespace Durin;
@@ -933,46 +818,6 @@ TEST_F(FAssetPackageReloadTests, SkyLightUndoRedoAndPackageReopenPreserveSourceA
     EXPECT_EQ(Reopened->GetSkyLightComponent()->GetSourceMode(),ESkyLightSourceMode::CapturedSky);
     EXPECT_EQ(Reopened->GetSkyLightComponent()->GetIntensity(),3);
     ASSERT_TRUE(UnloadPackage(Path));
-}
-
-TEST_F(FAssetPackageReloadTests, ScopedFaultsRestoreOuterHookAndDoNotLeakIntoLaterRequests)
-{
-	using namespace Durin;
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/AssetDiscardTests/ScopedFaults", Path));
-	DTexture2D* Texture = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
-	std::string Error;
-	ASSERT_TRUE(SetSource(*Texture, std::byte{23}, Error)) << Error;
-	ASSERT_TRUE(SavePackage(Texture->GetPackage()));
-	const FPackageReloadRequest Request{.Packages = {Texture->GetPackage()}};
-	uint32 OuterHits = 0, InnerHits = 0;
-	{
-		Testing::FScopedPackageReloadFault Outer([&](auto Point, uint64, uint64) {
-			if (Point != Testing::EPackageReloadFaultPoint::PreflightBudget) return false;
-			++OuterHits;
-			return true;
-		});
-		EXPECT_EQ(ReloadPackages(Request).GetResult().Failure, EPackageReloadFailure::BudgetExceeded);
-		try
-		{
-			Testing::FScopedPackageReloadFault Inner([&](auto Point, uint64, uint64) {
-				if (Point != Testing::EPackageReloadFaultPoint::ReadMain) return false;
-				++InnerHits;
-				return true;
-			});
-			EXPECT_EQ(ReloadPackages(Request).GetResult().Failure, EPackageReloadFailure::IoError);
-			throw std::runtime_error("Unwind the nested reload fault scope.");
-		}
-		catch (const std::runtime_error&) {}
-		EXPECT_EQ(ReloadPackages(Request).GetResult().Failure, EPackageReloadFailure::BudgetExceeded);
-	}
-	EXPECT_EQ(OuterHits, 2u);
-	EXPECT_EQ(InnerHits, 1u);
-	ASSERT_TRUE(ReloadPackages(Request).Wait());
-	EXPECT_EQ(OuterHits, 2u);
-	EXPECT_EQ(InnerHits, 1u);
-	ASSERT_TRUE(UnloadPackage(Path));
 }
 
 TEST(FPackageReloadReceiptTests, MaterialDetailsSurviveResultCopiesAndKeepEveryDiagnostic)

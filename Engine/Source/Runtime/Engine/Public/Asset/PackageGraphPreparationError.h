@@ -12,7 +12,7 @@ namespace Durin
 	enum class EPackageGraphPrepareReason : uint8
 	{
 		None, Reentrant, LoadServiceBusy, PackageBudget, RetainedByteBudget, Cancelled, InvalidSource,
-		ProjectionFenced, ResidentTargetRequired, DuplicatePackage, ObjectBudget, InjectedDependencyFailure,
+		ProjectionFenced, ResidentTargetRequired, DuplicatePackage, ObjectBudget,
 		DependencyProjectionFenced, PackageConstruction, DefaultInnerBudget, DependencyIdentityChanged,
 		Allocation, CallbackException, Reader, LinkerValidation, ClassNotAdmitted, DependencyLoad,
 		DependencyNotResident, Skeleton, ApplyValues, GraphValidation, ResourceRevalidation,

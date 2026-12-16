@@ -272,9 +272,8 @@ namespace Durin
 		}
 
 		size_t Completed = 0;
-		for (size_t Index = 0; Index < Result.Plan.Packages.size(); ++Index)
+		for (auto& PackagePlan : Result.Plan.Packages)
 		{
-			auto& PackagePlan = Result.Plan.Packages[Index];
 			if (PackagePlan.Status != EAssetCanonicalResavePackageStatus::Ready) continue;
 			if (IsCancellationRequested && IsCancellationRequested())
 			{
@@ -282,13 +281,6 @@ namespace Durin
 				Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial
 					: EAssetCanonicalResaveApplyStatus::Cancelled;
 				Result.Diagnostic = "CanonicalResaveCancelled: admission stopped before the next package.";
-				return Result;
-			}
-			if (Options.ShouldFail && Options.ShouldFail(EAssetCanonicalResaveApplyPhase::Revalidate, Index))
-			{
-				PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
-				Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial : EAssetCanonicalResaveApplyStatus::Failed;
-				Result.Diagnostic = "Injected canonical-resave revalidation failure.";
 				return Result;
 			}
 			auto BeforeBytes = FFileHelper::LoadFileToArray(PackagePlan.PhysicalPath);
@@ -333,7 +325,7 @@ namespace Durin
 			std::vector<FStrongObjectPtr> Residency;
 			std::vector<std::pair<DTexture*, FTextureSource>> Originals;
 			bool bStorageCommitted = false;
-			const auto ReleaseLoaded = [&]() {
+			const auto ReleaseLoaded = [&]() -> void {
 				if (!bStorageCommitted)
 					for (auto& [Texture, Source] : Originals)
 						(void)Texture->ReplaceSourceStorage(std::move(Source));
@@ -341,17 +333,9 @@ namespace Durin
 				Residency.clear();
 				if (!bWasLoaded)
 					CollectGarbage(Durin::EObjectFlags::Standalone); // Explicit offline batch boundary, after dropping local source values.
-				return std::expected<void, Durin::UnifiedError::FError>{};
 			};
 			if (!Package || !Package->IsFullyLoaded())
 			{
-				if (Options.ShouldFail && Options.ShouldFail(EAssetCanonicalResaveApplyPhase::LoadPackageDetailed, Index))
-				{
-					PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
-					Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial : EAssetCanonicalResaveApplyStatus::Failed;
-					Result.Diagnostic = "Injected canonical-resave load failure.";
-					return Result;
-				}
 				FAssetLoadAudit Audit;
 				std::optional<UnifiedError::FError> LoadError;
 				{
@@ -364,7 +348,7 @@ namespace Durin
 				});
 				if (!Package || !Package->IsFullyLoaded() || bHasNonUpgradeMutation)
 				{
-					(void)ReleaseLoaded();
+					ReleaseLoaded();
 					PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
 					Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial : EAssetCanonicalResaveApplyStatus::Failed;
 					Result.Diagnostic = std::format("CanonicalResaveLoadRejected: {}",
@@ -386,7 +370,7 @@ namespace Durin
 				}
 				if (!Prepared)
 				{
-					(void)ReleaseLoaded();
+					ReleaseLoaded();
 					PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
 					PackagePlan.Diagnostics.push_back(std::format(
 						"CanonicalResavePrepareRejected: {}", Prepared.error().ToString()));
@@ -399,7 +383,7 @@ namespace Durin
 			}
 			if (Package->IsDirty())
 			{
-				(void)ReleaseLoaded();
+				ReleaseLoaded();
 				PackagePlan.Status = EAssetCanonicalResavePackageStatus::Blocked;
 				PackagePlan.Diagnostics.push_back("DirtyConflict: package became dirty after planning.");
 				Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial : EAssetCanonicalResaveApplyStatus::Blocked;
@@ -418,7 +402,7 @@ namespace Durin
 					FTextureSource Candidate = Source;
 					if (!Candidate.Recompress())
 					{
-						(void)ReleaseLoaded();
+						ReleaseLoaded();
 						PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
 						Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial
 							: EAssetCanonicalResaveApplyStatus::Failed;
@@ -458,21 +442,14 @@ namespace Durin
 				}
 				if (Options.bPreview || Candidates.empty())
 				{
-					const auto Released = ReleaseLoaded();
-					if (!Released)
-					{
-						Result.Status = EAssetCanonicalResaveApplyStatus::Failed;
-						Result.Diagnostic = Released.error().ToString();
-						Result.Cause = Released.error();
-						return Result;
-					}
+					ReleaseLoaded();
 					PackagePlan.Status = Candidates.empty() ? EAssetCanonicalResavePackageStatus::Skipped
 						: EAssetCanonicalResavePackageStatus::Ready;
 					continue;
 				}
 				if (IsCancellationRequested && IsCancellationRequested())
 				{
-					(void)ReleaseLoaded();
+					ReleaseLoaded();
 					PackagePlan.Status = EAssetCanonicalResavePackageStatus::Cancelled;
 					Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial
 						: EAssetCanonicalResaveApplyStatus::Cancelled;
@@ -483,7 +460,7 @@ namespace Durin
 					Originals.emplace_back(Texture, Texture->GetSource());
 					if (!Texture->ReplaceSourceStorage(std::move(Candidate)))
 					{
-						(void)ReleaseLoaded();
+						ReleaseLoaded();
 						PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
 						Result.Status = EAssetCanonicalResaveApplyStatus::Failed;
 						Result.Diagnostic = "TextureSourceCommitRejected: source changed during preparation.";
@@ -493,34 +470,23 @@ namespace Durin
 			}
 			else if (Options.bPreview)
 			{
-				(void)ReleaseLoaded();
+				ReleaseLoaded();
 				continue;
-			}
-			if (Options.ShouldFail && Options.ShouldFail(EAssetCanonicalResaveApplyPhase::SerializePackage, Index))
-			{
-				(void)ReleaseLoaded();
-				PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
-				Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial
-					: EAssetCanonicalResaveApplyStatus::Failed;
-				Result.Diagnostic = "Injected canonical-resave serialization failure.";
-				return Result;
 			}
 			const auto Save = SavePackageDetailed(Package);
 			if (!Save)
 			{
-				(void)ReleaseLoaded();
+				ReleaseLoaded();
 				PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
-				PackagePlan.Diagnostics.push_back((Save.Error ? Save.Error->ToString() : std::string{}));
+				PackagePlan.Diagnostics.push_back(Save.Error ? Save.Error->ToString() : std::string{});
 				Result.Status = Completed ? EAssetCanonicalResaveApplyStatus::Partial
 					: EAssetCanonicalResaveApplyStatus::Failed;
-				Result.Diagnostic = (Save.Error ? Save.Error->ToString() : std::string{});
+				Result.Diagnostic = PackagePlan.Diagnostics.back();
 				return Result;
 			}
 
-			const bool bInjectedVerificationFailure = Options.ShouldFail
-				&& Options.ShouldFail(EAssetCanonicalResaveApplyPhase::VerifyPackage, Index);
 			const auto Verify = ReadValidatedAssetPackageHeader(PackagePlan.PhysicalPath, PackagePlan.PackagePath);
-			if (bInjectedVerificationFailure || !Verify)
+			if (!Verify)
 			{
 				const bool bRestored = RestorePriorClosure();
 				Package->SetCanonicalResaveRecommended(true);
@@ -528,43 +494,17 @@ namespace Durin
 				PackagePlan.Diagnostics.push_back(bRestored
 					? "CanonicalResaveVerificationFailed: prior package closure and registry were restored."
 					: "CanonicalResaveRecoveryRequired: verification failed and the prior package closure or registry could not be restored.");
-				(void)ReleaseLoaded();
+				ReleaseLoaded();
 				Result.Status = bRestored
 					? (Completed ? EAssetCanonicalResaveApplyStatus::Partial : EAssetCanonicalResaveApplyStatus::Failed)
 					: EAssetCanonicalResaveApplyStatus::RecoveryRequired;
 				Result.Diagnostic = PackagePlan.Diagnostics.back();
-				if (!Verify) Result.Cause = Verify.error();
-				return Result;
-			}
-			if (Options.ShouldFail && Options.ShouldFail(EAssetCanonicalResaveApplyPhase::ReconcileRegistry, Index))
-			{
-				const bool bRestored = RestorePriorClosure();
-				Package->SetCanonicalResaveRecommended(true);
-				(void)ReleaseLoaded();
-				PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
-				PackagePlan.Diagnostics.push_back(bRestored
-					? "CanonicalResaveRegistryReconciliationFailed: prior package closure and registry were restored."
-					: "CanonicalResaveRecoveryRequired: registry reconciliation failed and the prior package closure or registry could not be restored.");
-				Result.Status = bRestored
-					? (Completed ? EAssetCanonicalResaveApplyStatus::Partial : EAssetCanonicalResaveApplyStatus::Failed)
-					: EAssetCanonicalResaveApplyStatus::RecoveryRequired;
-				Result.Diagnostic = PackagePlan.Diagnostics.back();
+				Result.Cause = Verify.error();
 				return Result;
 			}
 			bStorageCommitted = true;
 			Package->SetCanonicalResaveRecommended(false);
-			if (!bWasLoaded)
-			{
-				auto Release = ReleaseLoaded();
-				if (!Release)
-				{
-					PackagePlan.Status = EAssetCanonicalResavePackageStatus::Failed;
-					Result.Status = EAssetCanonicalResaveApplyStatus::Partial;
-					Result.Diagnostic = Release.error().ToString();
-					Result.Cause = Release.error();
-					return Result;
-				}
-			}
+			if (!bWasLoaded) ReleaseLoaded();
 			PackagePlan.Status = EAssetCanonicalResavePackageStatus::Resaved;
 			Result.ChangedPaths.push_back(PackagePlan.PhysicalPath);
 			std::error_code CompanionError;

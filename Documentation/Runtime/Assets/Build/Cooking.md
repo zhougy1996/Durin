@@ -569,8 +569,7 @@ while package identity, serializer, stage and byte counts remain independent.
 diagnostic text; `FormatCookRunError` formats codes, owned identities, counts and
 nested causes at command and test presentation boundaries. Fingerprint failures
 retain their codec cause; output-budget failures retain requested package/bulk
-bytes, retained bytes and the maximum. Failure injection captures stage/index
-and at most 2048 bytes of external provider text.
+bytes, retained bytes and the maximum.
 
 Run preflight retains complete output-root, project-settings and default-level
 path failures in `OutputRootCause`, `SettingsCause` and `DefaultLevelCause`.
@@ -602,8 +601,7 @@ with owned root/path, index and request target context. Rejection precedes outpu
 creation. `OperationCause` separately retains
 filesystem/cancellation operation classification, stage, owned path and available
 system error code. `FCookPublishResult` has no engine-owned diagnostic text;
-success derives from `ECookPublishError::None`. Caller-injected text is held only
-in `InjectionCause`, bounded to 2048 bytes with stage/index context. The coordinator
+success derives from `ECookPublishError::None`. The coordinator
 preserves the complete failed result in `FCookRunResult::PublicationCause` before
 presentation formatting. Status and transaction timing remain independent
 from the cause; existing cleanup and manifest-last publication order are unchanged.

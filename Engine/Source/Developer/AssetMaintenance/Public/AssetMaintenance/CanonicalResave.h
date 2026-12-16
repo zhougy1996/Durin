@@ -83,21 +83,11 @@ namespace Durin
 		RecoveryRequired
 	};
 
-	enum class EAssetCanonicalResaveApplyPhase : uint8
-	{
-		Revalidate,
-		LoadPackageDetailed,
-		SerializePackage,
-		VerifyPackage,
-		ReconcileRegistry
-	};
-
 	struct FAssetCanonicalResaveApplyOptions
 	{
 		// Preview loads sources and compresses detached candidates without publishing them.
 		bool bPreview = false;
 		size_t MaximumPackagesPerBatch = MaximumCanonicalResaveBatchPackages;
-		std::function<bool(EAssetCanonicalResaveApplyPhase, size_t)> ShouldFail;
 		// Tool hosts may wait for editor-only post-load recovery and reject an
 		// asset that has not reached its domain-ready state before serialization.
 		std::function<std::expected<void, UnifiedError::FError>(const FPackagePath&, DObject*)> PrepareLoadedAsset;
