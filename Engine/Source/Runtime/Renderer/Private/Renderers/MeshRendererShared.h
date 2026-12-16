@@ -76,41 +76,70 @@ namespace Durin::RendererPrivate
 	inline constexpr uint32 MaterialMeshPassGBuffer = 1;
 	inline constexpr uint32 MaterialMeshPassShadow = 2;
 
-	// The factory supplies geometry parameters; pass/material owners supply their scopes.
+	struct FMeshVertexBindingLayout
+	{
+		std::vector<FShaderParameterBinding> Factory;
+		FCompiledSurfaceBindingLayout Surface;
+
+		FMeshVertexBindingLayout() = default;
+		FMeshVertexBindingLayout(std::span<const FShaderParameterBinding> Parameters,
+			std::span<const FMaterialShaderBinding> Accepted)
+		{
+			for (const auto& Parameter : Parameters)
+				if (Parameter.OwnerName == "VertexFactory" && Parameter.Scope == EShaderParameterBindingScope::Draw)
+					Factory.push_back(Parameter);
+
+			std::vector<FMaterialShaderBinding> Remaining;
+			for (const auto& Binding : Accepted)
+			{
+				const auto Slot = std::ranges::find_if(Factory, [&](const auto& Field) {
+					return Field.SetIndex == Binding.SetIndex && Field.BindingIndex == Binding.BindingIndex;
+				});
+				if (Slot == Factory.end())
+				{
+					if (Binding.OwnerName == "VertexFactory" && Binding.Scope == EShaderParameterBindingScope::Draw) return;
+					Remaining.push_back(Binding);
+				}
+				else if (Binding.OwnerName != Slot->OwnerName || Binding.Scope != Slot->Scope
+					|| Binding.Name != Slot->Name || Binding.RuntimeType != Slot->Type || Binding.ArraySize != Slot->ArraySize)
+					return;
+			}
+			if (Factory.size() + Remaining.size() != Accepted.size()) return;
+			Surface = FCompiledSurfaceBindingLayout(Remaining);
+		}
+	};
+
+	class FCompiledMeshVertexShader : public FMeshMaterialShader
+	{
+	public:
+		using FMeshMaterialShader::FMeshMaterialShader;
+		auto GetVertexLayout() const -> const FMeshVertexBindingLayout& { return Layout; }
+	private:
+		auto OnAcceptedParameterBindings() -> void override
+		{ Layout = FMeshVertexBindingLayout(GetParameterBindings(), GetAcceptedParameterBindings()); }
+		FMeshVertexBindingLayout Layout;
+	};
+
 	template<typename TShader>
 	auto PrepareMeshVertexFactoryParameters(const TMaterialShaderRef<TShader>& Shader,
-		const typename TShader::FParameters& Parameters) -> FMeshDrawShaderBindings
+		const FMeshVertexBindingLayout& Layout, const typename TShader::FParameters& Parameters) -> FMeshDrawShaderBindings
 	{
-		const auto* Content = Shader.GetShader();
-		if (!Content || !Shader.GetRHIShader(false)) return {};
-		std::vector<FShaderParameterBinding> Bindings(Content->GetParameterBindings().begin(), Content->GetParameterBindings().end());
-		// View and material uniforms are supplied by pass/material composition.
-		std::erase_if(Bindings, [](const auto& Parameter) {
-			return Parameter.Scope == EShaderParameterBindingScope::Pass || Parameter.OwnerName == "Material";
-		});
 		FMeshDrawShaderBindings Result;
-		Result.Parameters = ResolveShaderParameterResources(*TShader::GetParametersMetadata(), Bindings, &Parameters);
-		if (std::ranges::any_of(Result.Parameters, [](const auto& Parameter) { return !Parameter.Resource; })) return {};
 		Result.Shader = Shader.GetRHIShader(false);
+		if (!Result.Shader || !Layout.Surface.IsValid()) return {};
+		Result.Parameters = ResolveShaderParameterResources(*TShader::GetParametersMetadata(), Layout.Factory, &Parameters);
+		if (std::ranges::any_of(Result.Parameters, [](const auto& Parameter) { return !Parameter.Resource; })) return {};
 		return Result;
 	}
 
-	inline auto PrepareMeshVertexMaterial(const FMeshVertexShaderBinding& Shader,
-		FMeshDrawShaderBindings Base,
+	inline auto PrepareMeshVertexMaterial(const FCompiledSurfaceBindingLayout& Layout,
+		FMeshDrawShaderBindings Bindings,
 		const FRHIUniformBufferRange& Uniform,
 		std::span<const FRHIUniformBufferRange> Collections)
 		-> FMeshDrawShaderBindings
 	{
-		if (!Base) return {};
-		FMeshDrawShaderBindings Bindings(std::move(Base));
-        auto Remaining = std::vector<FMaterialShaderBinding>(Shader.GetAcceptedParameterBindings().begin(), Shader.GetAcceptedParameterBindings().end());
-        std::erase_if(Remaining, [&](const auto& B) {
-            return std::ranges::any_of(Bindings.GetResources(), [&](const auto& R) {
-                return R.SetIndex == B.SetIndex && R.BindingIndex == B.BindingIndex;
-            });
-        });
-        if (Remaining.empty()) return Bindings;
-        FCompiledSurfaceBindingLayout Layout(Remaining);
+		if (!Bindings || !Layout.IsValid()) return {};
+		if (Layout.GetEntries().empty()) return Bindings;
 		FMeshDrawShaderBindings Additional;
 		if (!PrepareCompiledSurfaceMaterial(Bindings.Shader, Layout, Uniform,
 			{}, {}, {}, {}, Collections, Additional, ESurfaceBindingMode::MeshDrawCommand)) return {};
@@ -119,7 +148,7 @@ namespace Durin::RendererPrivate
 		return Bindings;
 	}
 
-	class FStaticMeshVertexShader : public FMeshMaterialShader
+	class FStaticMeshVertexShader : public FCompiledMeshVertexShader
 	{
 	public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -134,14 +163,14 @@ namespace Durin::RendererPrivate
 
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(
 			FStaticMeshVertexShader,
-			FMeshMaterialShader,
+			FCompiledMeshVertexShader,
 			"/Engine/StaticMeshBasePass",
 			EShaderFrequency::Vertex,
 			"VertexMain"
 		);
 	};
 
-	class FSplineMeshVertexShader : public FMeshMaterialShader
+	class FSplineMeshVertexShader : public FCompiledMeshVertexShader
 	{
 	public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
@@ -158,7 +187,7 @@ namespace Durin::RendererPrivate
 #include "Material/GPUSceneParameters.inl"
 #include "Material/SplineParameters.inl"
 			END_SHADER_PARAMETERS();
-		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, FMeshMaterialShader, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
+		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, FCompiledMeshVertexShader, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
 	};
 
 

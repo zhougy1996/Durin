@@ -220,9 +220,9 @@ namespace Durin::Tests
 			auto Accepted = ValidateMaterialShaderBindings(Shader.GetShader()->GetReflection(),
 				FQualificationVertexShader::StaticType().GetName(), EShaderFrequency::Vertex, {}, {});
 			require(Accepted.has_value());
-			Bindings = std::move(*Accepted);
+			Layout = RendererPrivate::FMeshVertexBindingLayout(Shader.GetShader()->GetParameterBindings(), *Accepted);
 		}
-		auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> override { return Bindings; }
+		auto GetSurfaceLayout() const -> const RendererPrivate::FCompiledSurfaceBindingLayout& override { return Layout.Surface; }
 		auto GetReflection() const -> const FShaderReflectionData* override { return Shader ? &Shader.GetShader()->GetReflection() : nullptr; }
 
 		auto Prepare(const FRHIUniformBufferRange& Transform,
@@ -233,11 +233,11 @@ namespace Durin::Tests
 			FQualificationVertexShader::FParameters Parameters;
 			Parameters.Transform = Transform;
 			Parameters.Deformation = Typed->DeformationUniform->GetRange();
-			return RendererPrivate::PrepareMeshVertexFactoryParameters(Shader, Parameters);
+			return RendererPrivate::PrepareMeshVertexFactoryParameters(Shader, Layout, Parameters);
 		}
 	private:
 		TMaterialShaderRef<FQualificationVertexShader> Shader;
-		std::vector<FMaterialShaderBinding> Bindings;
+		RendererPrivate::FMeshVertexBindingLayout Layout;
 	};
 
 	class FQualificationFactory final : public RendererPrivate::FMeshVertexFactoryImplementation

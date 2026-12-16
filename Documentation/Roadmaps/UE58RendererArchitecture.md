@@ -9,21 +9,13 @@ Completed:
 
 ## Current Status
 
-P1 is active in [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
-[Mesh Draw Command Resource Ownership](../Plans/MeshDrawCommandResourceOwnership.md)
-moved pass selection and command construction into private primitive ranges.
-[ShaderMap Resource Publication](../Plans/ShaderMapResourcePublication.md)
-removed scene shader requests and visible-miss retries. P1 Stage 3 now
-owns RDG scheduling and the first consumer wait.
-P4 [Visibility and InitViews](../Plans/UE58VisibilityAndInitViews.md) is open
-for Stage 0 dependency mapping and baseline capture alongside P1. This lets
-P1 through P3 expose the prerequisites their first visibility consumers need.
-Production migration still follows P3.
-Durin already publishes static batches and builds persistent commands for dirty
-primitives. The build runs synchronously during scene update. View preparation
-still resolves resources before many command lookups, and parallel draw recording
-joins before returning its result. These observations identify dependencies.
-Their cost requires measurement.
+P1 [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md)
+is active. The renderer builds dirty ranges serially and selects retained
+commands after resolving sections and material uniforms. Vertex shaders now own their
+binding layouts. Next schedule the ranges and publish the facts
+needed for early selection. The [InitViews baseline](../Plans/UE58VisibilityAndInitViews.md#stage-0-after-combined-command-preparation-2026-12-16)
+identifies repeated work on another host. Use work counts for comparison and
+repeat timing after P3. P4 production work depends on P1 through P3.
 
 The reference checkout at `E:/Programs/Epic Games/UE_5.8` reports 5.8.0,
 CL 53629095. Record the version again when comparing another installation.
@@ -66,7 +58,8 @@ and migrate callers together when existing APIs force earlier waits.
 - [ ] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
   [Resource ownership](../Plans/MeshDrawCommandResourceOwnership.md) and
   [shader publication](../Plans/ShaderMapResourcePublication.md) are complete.
-  Schedule the existing dirty ranges. Exit when an RDG setup task
+  Publish stable mesh relevance and pass indices alongside commands.
+  Exit when an RDG setup task
   can build eligible commands with private worker outputs, publish once before
   the first reader and reject stale work without a duplicate producer.
 - [ ] P2: RDG Dispatch Pass and Recording Lifetime. Extend P1 task ownership to
@@ -76,20 +69,26 @@ and migrate callers together when existing APIs force earlier waits.
   thread alignment Stage 4.
 - [ ] P3: Parallel Mesh Draw Command Pass Setup. After P1 and P2, move dynamic
   command construction, sorting, instancing and CPU culling preparation into
-  pass tasks. Exit when recording can depend on setup directly and the old
-  synchronous setup loop has no migrated callers.
+  pass tasks. Accept visible command references and explicit build requests.
+  Preserve element masks for compatible multi-element batches so one shared
+  command supplies common bindings and each element supplies factory inputs.
+  Keep a single-element path through the same processor.
+  Accumulate GPUScene instance demand as draws are emitted, preserving persistent
+  ID validation and dynamic allocation. Exit when recording can depend on setup
+  directly and migrated callers require neither a synchronous setup loop nor
+  a second section walk to rediscover factory support.
   Spline instance payload extensions can proceed independently of P1.
   Preserve proxy-owned bindings until the GPUScene capability path replaces
   them for eligible platforms.
 - [ ] P4: [Visibility and Relevance Tasks](../Plans/UE58VisibilityAndInitViews.md).
   After P3, launch visibility from scene
   update. Allow bounds classification to overlap command caching. Exit when
-  relevance depends on published commands, dynamic gathering feeds pass setup,
+  relevance selects published commands by index, dynamic gathering feeds pass setup,
   and multi-view visibility has no mandatory per-range joins on RenderThread.
 - [ ] P5: Receiver Command Consumption. Integrate P4 with the static selection
-  plan and its baseline gates. Exit when eligible warm hits bypass section and
-  material reconstruction, dynamic requests remain correct, and receiver
-  rendering has one selection path across interactive and prepare-only views.
+  plan and its baseline gates. Exit when eligible warm hits require no batch
+  recapture, resolved section arrays or full material resolution. Verify dynamic
+  requests and use one selection path across interactive and prepare-only views.
 - [ ] P6: Shadow and Remaining Mesh Passes. After P5, migrate directional
   cascades, forward, water, translucency and auxiliary consumers. Exit when
   each uses the common pass contract with its own relevance and bindings,

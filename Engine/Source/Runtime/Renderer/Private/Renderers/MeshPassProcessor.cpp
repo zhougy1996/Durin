@@ -558,7 +558,7 @@ namespace Durin::RendererPrivate
 		if (!Command->bCached && GetPass() == EMeshPipelinePass::ShadowDepth && Draw.RasterBias) Command->DepthBias = *Draw.RasterBias;
 		// Each prepared section represents one batch element. Collect its bindings directly in the command.
 		const auto& Vertex = Pipeline.VertexShader;
-		Command->VertexBindings = PrepareMeshVertexMaterial(*Vertex,
+		Command->VertexBindings = PrepareMeshVertexMaterial(Vertex->GetSurfaceLayout(),
 			Vertex->Prepare(Primitive.PrimitiveUniform, *Primitive.CollectedBinding),
 			Input.Material.Uniform, Input.Material.CollectionUniforms);
 		if (!Command->VertexBindings) return FShaderCompletion::Failure("Mesh stable vertex binding collection failed.");

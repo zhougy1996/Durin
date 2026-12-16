@@ -66,6 +66,8 @@ namespace
         explicit TLimitedVertexBinding(const Durin::FMaterialShaders& Map) { Map.TryGetShader(Durin::EShaderFrequency::Vertex, Shader); }
 
         auto GetReflection() const -> const Durin::FShaderReflectionData* override { return Shader ? &Shader.GetReflection() : nullptr; }
+        auto GetSurfaceLayout() const -> const Durin::RendererPrivate::FCompiledSurfaceBindingLayout& override
+        { return Shader.GetShader()->GetVertexLayout().Surface; }
         // This fixture collects real PSO initializers but never records geometry draws.
         auto Prepare(const Durin::FRHIUniformBufferRange&,
             const Durin::FVertexFactoryBinding&) const -> Durin::RendererPrivate::FMeshDrawShaderBindings override { return {}; }

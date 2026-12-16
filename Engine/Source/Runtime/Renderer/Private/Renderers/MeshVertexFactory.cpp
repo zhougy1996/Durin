@@ -13,8 +13,8 @@ namespace Durin::RendererPrivate
 		public:
 			explicit TMeshVertexShaderBinding(TMaterialShaderRef<TShader> InShader) : Shader(std::move(InShader)) {}
 			auto GetReflection() const -> const FShaderReflectionData* override { return Shader ? &Shader.GetShader()->GetReflection() : nullptr; }
-			auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> override
-			{ return Shader ? Shader.GetShader()->GetAcceptedParameterBindings() : std::span<const FMaterialShaderBinding>{}; }
+			auto GetSurfaceLayout() const -> const FCompiledSurfaceBindingLayout& override
+			{ return Shader.GetShader()->GetVertexLayout().Surface; }
 			auto Prepare(const FRHIUniformBufferRange& Transform,
 				const FVertexFactoryBinding& Binding) const -> FMeshDrawShaderBindings override
 			{
@@ -27,7 +27,7 @@ namespace Durin::RendererPrivate
 					Parameters.SplineMesh = Spline->UniformBuffer->GetRange();
 				}
 				else if (Binding.GetLayoutKey() != FStaticMeshBatchBinding{}.GetLayoutKey()) return {};
-				return RendererPrivate::PrepareMeshVertexFactoryParameters(Shader, Parameters);
+				return RendererPrivate::PrepareMeshVertexFactoryParameters(Shader, Shader.GetShader()->GetVertexLayout(), Parameters);
 			}
 		private:
 			TMaterialShaderRef<TShader> Shader;

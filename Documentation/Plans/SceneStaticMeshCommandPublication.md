@@ -2,7 +2,7 @@
 
 Summary: Build dirty static mesh commands through RDG setup tasks and publish validated results once into the existing scene cache.
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-16
 
 Status: Active
 Completed:
@@ -15,8 +15,8 @@ order. [Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.m
 moved pass selection into the range and shared pipeline identity into publication.
 [ShaderMap Resource Publication](ShaderMapResourcePublication.md) established
 first-update publication for complete maps. A visible miss builds only the
-affected frame pass and leaves the scene dirty queue alone. Stage 3 can now
-schedule the existing ranges with RDG. Delay a range across fixed shader
+affected frame pass and leaves the scene dirty queue alone. Stage 3 schedules the existing ranges with RDG. Stage 4 publishes the
+selection inputs needed to bypass view-local reconstruction. Delay a range across fixed shader
 completion to test the material owner's invalidation against stale results.
 Device changes and competing CPU work make elapsed time advisory for P1.
 Use ordered work counts, correctness and controlled overlap as acceptance
@@ -29,12 +29,11 @@ static batches. Publish the same command identities, readiness and retries
 through one producer. Expose a dependency that later relevance tasks can consume
 without waiting for unrelated work.
 
-[UE Static Mesh Command Selection](UEStaticMeshCommandSelection.md) owns
-consumer lookup, comparison removal and the default selection switch. Preserve
-its quiet-baseline gate. [Shadow Preparation Optimization](ShadowPreparationOptimization.md)
-owns cascade-specific work. Leave draw recording, native translation and
-end-to-end budgets with [UE Render Thread Mechanism Alignment](UERenderThreadMechanismAlignment.md).
-This plan changes the producer for both existing selection modes.
+[UE Static Mesh Command Selection](UEStaticMeshCommandSelection.md)
+owns receiver and caster admission after publication. Preserve its baseline
+and parity gates. [Shadow Preparation Optimization](ShadowPreparationOptimization.md)
+owns cascade-specific work. [UE Render Thread Mechanism Alignment](UERenderThreadMechanismAlignment.md)
+owns recording and backend qualification.
 
 ## Selected design
 
@@ -347,6 +346,15 @@ removed command or drop a newer update.
 
 Depends on Stage 3.
 
+- [ ] Publish stable section ranges, geometry and factory bindings, supported
+  passes, GPUScene capability and instance demand with per-variant command
+  indices. Reuse the existing mesh relevance and scene storage. Distinguish
+  a nonparticipating pass from a pass requiring a frame build.
+- [ ] Demonstrate that material updates, shader replacement, geometry or
+  factory changes, removal and device recovery invalidate the affected
+  publication before a reader can borrow it. Preserve ordered in-place
+  uniform updates when bindings remain compatible. Leave LOD choice,
+  pass policy, dynamic inputs and current instance mapping to the view.
 - [ ] Verify zero command builds for unchanged eligible primitives after warmup,
   bounded rebuilds for isolated changes, explicit full invalidation, resource
   recovery and identical command membership for inline and threaded runs.

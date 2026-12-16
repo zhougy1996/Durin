@@ -375,6 +375,15 @@ does not provide per-triangle ordering for intersecting geometry.
 
 ## Material Binding Contract
 
+Local and spline vertex shaders partition accepted bindings once per shader
+in `OnAcceptedParameterBindings`, after typed parameter binding and before
+shader map publication.
+Reflected draw slots owned by the vertex factory use the typed parameter
+structure. The remaining material and pass slots use the compiled surface
+layout. Shader replacement builds a new layout. Each command resolves the
+current factory resources, material range and collections and records static
+pass slots. Layouts retain no draw resources.
+
 `ValidateStaticMeshMaterialOverrides` returns `std::expected<void, FStaticMeshMaterialOverrideError>`.
 Slot-limit errors retain actual/maximum counts; incompatible-object errors own
 the failing index, object path and type. Validation does not mutate overrides.

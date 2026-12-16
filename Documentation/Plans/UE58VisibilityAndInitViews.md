@@ -9,31 +9,23 @@ Completed:
 
 ## Current Status
 
-Stage 0 has a dependency audit and diagnostic measurements at `c3868f550`.
-The [InitViews breakdown](#stage-0-follow-up-on-initviews-costs-2026-12-16)
-at `abf008270` identifies cold command construction, repeated backend
-queries and repeated shader layout construction on the warm path.
-The [shader contract remeasurement](#stage-0-shader-contract-remeasurement-2026-12-16)
-at `d207fbea0` confirms removal of the per-draw environment read and
-isolates 512 warm GBuffer layout builds for one shader tuple. Prefer
-retained commands for static hits and prepare layouts at the pipeline
-boundary for build requests. Both controls were measurement-only.
-The [pipeline layout follow-up](#stage-0-pipeline-layout-follow-up-2026-12-16)
-verified that the separate shader contract change removed warm merges.
-The [static command follow-up](#stage-0-static-command-follow-up-2026-12-16)
-removed all 512 warm GBuffer shader queries and layout requests in the
-frozen fixture. The [material group follow-up](#stage-0-material-group-follow-up-2026-12-16)
-remeasured InitViews after indexed selection, direct borrowing and combined
-request collection. The [latest breakdown](#stage-0-after-combined-command-preparation-2026-12-16)
-identifies static batch recapture, per-view section resolution and dynamic
-vertex binding layout construction as the next targets. P4 scheduling is unchanged.
-The host was busy. No performance gate or speedup is claimed. P4 in the
-[renderer roadmap](../Roadmaps/UE58RendererArchitecture.md) permits baseline
-work now. Production changes start after P1 command publication, P2 recording
-lifetime and P3 pass setup provide their completion and ownership contracts.
-Three of four Stage 0 checks have evidence. The remaining check requires
-P3 and a quiet GPU lane. Recheck the baseline against those inputs before
-attributing changes to P4.
+Stage 0 has a [dependency audit](#stage-0-dependency-audit-2026-12-16)
+and [diagnostic measurements](#stage-0-after-combined-command-preparation-2026-12-16).
+On base `d1dc667b1` with the vertex layout change, Win64 Debug DurinEditor
+passed all 186 RendererSceneContractTests. The new slot test covers distinct
+sets at the same binding index, missing optional factory input, conflicting
+ownership and changing draw offsets. Shader acceptance now owns the layout.
+The command builder reads it without constructing or filtering metadata.
+StaticMeshRenderPreparationVulkanTests passed all 33 cases twice in succession
+on the GTX 1060 after a debugger run also passed. Two earlier suite runs
+exited with an access violation. The verbose run stopped during
+`QualifiesIndependentMultiBatchGeometryAndFactory`, which passed in isolation.
+The cause remains open. No source changes separated these runs.
+
+This structural check does not measure a speedup. P1 owns static
+publication, P2 recording lifetime and P3 pass setup and instance demand.
+Keep the post-P3 quiet baseline open before P4 production migration.
+Earlier host timings describe the measured revision only.
 
 ## Goal
 
@@ -96,6 +88,10 @@ Never wait on a worker that needs an unserviced RenderThread callback.
 
 Entry is the reviewed checkout. Repeat affected observations after P3.
 
+- [x] Move vertex factory slot selection and surface layout construction to
+  shader acceptance. Check optional spline inputs, material and pass slots,
+  invalid ownership and per-draw resource changes. Keep timing qualification
+  separate from this change.
 - [x] Trace `BeginInitViews` through `EndInitViews` in
   `Renderers/SceneRenderPipeline.cpp`, including early exits. Record producer,
   first reader, thread affinity, mutation and last use for every shared input.
@@ -843,43 +839,12 @@ with three cascades. A separate static run recorded 3,584 constructions
 during first publication (8.432 ms in that run) and none in warm frames.
 This is shader parameter metadata, distinct from the RHI pipeline layout.
 
-**UE 5.8 alignment and order.** References are under the local
-`Engine/Source/Runtime/Renderer` tree. These are proposed changes only.
-
-1. For dynamic commands and cold publication, follow the split between
-   `GetShaderBindings` and `GetElementShaderBindings` in
-   `Public/MeshPassProcessor.inl` (145–206). At shader binding acceptance
-   partition factory-owned parameters from material and pass parameters.
-   Build the immutable vertex surface layout once per shader and factory
-   binding contract, as the fragment path already does in `SurfaceMaterial.h`.
-   Do not key it on actual draw resource pointers. Prove ownership by slot,
-   including optional spline parameters, before removing per-draw filtering.
-   Keep actual uniform ranges, collections and factory resources per draw.
-   Verify zero per-draw layout construction, preserved binding slots and
-   failure behavior, shader replacement and the same static/dynamic counts.
-2. For steady static views, prioritize the publication-to-relevance
-   contract above. UE `Private/SceneRendering.cpp` (4211–4363) selects
-   asynchronous scene operations and launches visibility with a static
-   update prerequisite. `Private/SceneVisibility.cpp` (1293–1323, 4504)
-   selects direct or bucket commands and gates relevance on cache work.
-   Publish stable section facts once, select by index in relevance and
-   emit requests only for misses. Target zero batch recapture and zero
-   resolved section arrays on eligible hits. For dirty scenes parallelize
-   pure range builds after capture and publish before the first reader.
-3. Keep the Stage 1–5 dependency order. UE `SceneVisibility.cpp`
-   (4932–4959) joins dynamic work, submits thread-bound results, launches
-   pass setup and waits before reclaiming packets. `MeshDrawCommands.cpp`
-   (1373–1521) allows parallel and inline setup and defers the consumer
-   wait to instance culling. Transfer owned inputs to P3 and overlap
-   independent cascade work before joining the last producer. Avoid
-   scheduling a separate task per small sort or group. Preserve join and
-   lifetime guarantees for failed and canceled work.
-4. Separate persistent scene updates from dynamic upload as in
-   `RendererScene.cpp` (6792) and `DeferredShadingRenderer.cpp` (2242).
-   Retest with dirty transforms, dynamic IDs, view history, partial
-   failures and low shadow overlap before changing upload dependencies.
-   Recheck worker queue delay and overlap after P3. This run measured
-   RenderThread waits and the inline control, not scheduler queue latency.
+**Follow-up ownership.** The [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md#milestones)
+owns sequencing. Recheck the mixed and cold work counts after vertex layout
+preparation changes. Compare persistent and dynamic instance mapping under
+dirty transforms, partial failures and low shadow overlap after P3. Measure
+worker queue delay separately from RenderThread waits. Preserve the inline
+control and failure and cancellation drains.
 
 **Receipt.** Local `Build/PostInit/` contains the CSV, CTest, XML and
 adapter logs, probe sources, instrumented snapshots and analysis scripts.

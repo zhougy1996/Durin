@@ -593,6 +593,45 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
 
 }
 
+TEST(FRendererSceneContractTests, VertexLayoutSeparatesFactorySlotsAndReusesMaterialMetadata)
+{
+	using namespace Durin;
+	using namespace Durin::RendererPrivate;
+	const FShaderParameterBinding Spline{.Name = "SplineMesh", .SetIndex = 1, .BindingIndex = 3,
+		.Type = ERHIBindingType::UniformBufferDynamic, .OwnerName = "VertexFactory"};
+	const FMaterialShaderBinding Material{.Name = "Material", .OwnerName = "Material", .SetIndex = 2,
+		.BindingIndex = 3, .RuntimeType = ERHIBindingType::UniformBufferDynamic};
+	FMaterialShaderBinding Accepted[] = {
+		{.Name = "SplineMesh", .OwnerName = "VertexFactory", .SetIndex = 1, .BindingIndex = 3,
+			.RuntimeType = ERHIBindingType::UniformBufferDynamic}, Material,
+		{.Name = "MaterialView", .OwnerName = "View", .SetIndex = 0, .BindingIndex = 3,
+			.RuntimeType = ERHIBindingType::UniformBufferDynamic, .Scope = EShaderParameterBindingScope::Pass}};
+	const FMeshVertexBindingLayout Layout(std::span(&Spline, 1), Accepted);
+	ASSERT_TRUE(Layout.Surface.IsValid());
+	ASSERT_EQ(Layout.Factory.size(), 1u);
+	EXPECT_EQ(Layout.Factory.front(), Spline);
+	ASSERT_EQ(Layout.Surface.GetEntries().size(), 2u);
+	const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
+	const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
+		"VertexMaterial", 64, 16, EBufferUsageFlags::UniformBuffer));
+	for (uint32 Offset : {0u, 16u})
+	{
+		FMeshDrawShaderBindings Base;
+		Base.Shader = Shader.GetReference();
+		const auto Draw = PrepareMeshVertexMaterial(Layout.Surface, std::move(Base), {Buffer.GetReference(), Offset, 32}, {});
+		ASSERT_TRUE(Draw);
+		ASSERT_EQ(Draw.GetResources().size(), 1u);
+		EXPECT_EQ(Draw.GetResources().front().SetIndex, 2u);
+		EXPECT_EQ(Draw.GetResources().front().Offset, Offset);
+		ASSERT_EQ(Draw.StaticBindings.size(), 1u);
+	}
+	const FMeshVertexBindingLayout Local({}, std::span(&Material, 1));
+	EXPECT_TRUE(Local.Surface.IsValid());
+	EXPECT_TRUE(Local.Factory.empty());
+	Accepted[0].OwnerName = "Material";
+	EXPECT_FALSE(FMeshVertexBindingLayout(std::span(&Spline, 1), Accepted).Surface.IsValid());
+}
+
 TEST(FRendererSceneContractTests, PreparedSurfaceBindingsClearPreviousPayloadOnFailure)
 {
 	using namespace Durin;

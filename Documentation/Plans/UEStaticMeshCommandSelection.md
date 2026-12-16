@@ -23,6 +23,11 @@ on hits. Receivers and cascades now collect material requests while
 computing relevance. Earlier switches and packet descriptions document historical
 experiments only.
 
+The [P1 producer](SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
+owns stable admission facts. P3 supplies pass inputs, P4 selects by index,
+and P5 and P6 retire redundant receiver and caster preparation respectively.
+The late lookup below describes the intermediate implementation.
+
 Stage 0's quiet GPU baseline and remaining parity, failure recovery
 and image checks stay open. The original water demo Debug editor capture
 `2.tracy` (SHA-256
@@ -590,6 +595,13 @@ rejected counts for one and two draws sharing a failed group.
   resolutions, static material binding rebuilds and dynamic command builds.
   Verify mixed hits and misses, wireframe, spline, instanced and dynamic
   providers against the reference for draw membership, pixels and failures.
+
+- [ ] For an eligible warm receiver, verify zero batch recaptures, resolved
+  section allocations and full material resolutions. Select after visibility,
+  LOD and pass policy. Validate publication identity and instance mapping
+  before borrowing. Route dynamic or unsupported variants through explicit
+  build requests and retain missing-resource failure and recovery behavior.
+  Remove migrated intermediate arrays and late lookup together.
 
 ### Stage 3: Reuse commands across directional cascades
 

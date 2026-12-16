@@ -18,7 +18,7 @@ namespace Durin::RendererPrivate
 	public:
 		virtual ~FMeshVertexShaderBinding() = default;
 		virtual auto GetReflection() const -> const FShaderReflectionData* = 0;
-		virtual auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> { return {}; }
+		virtual auto GetSurfaceLayout() const -> const FCompiledSurfaceBindingLayout& = 0;
 		// Runs before recording. Prepare primitive/factory data and return borrowed
 		// parameters without binding a pipeline or emitting draw commands. Factory
 		// sources own every resource referenced by the returned parameters; the result
