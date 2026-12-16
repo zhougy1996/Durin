@@ -56,9 +56,8 @@ Persistent metadata consumers include `AssetRegistry/Catalog.h`,
 `AssetRegistry/References.h`, and `AssetRegistry/Scan.h`. Engine exposes narrow
 capabilities. Use `Asset.h` for resolution, residency, loading and cooked payload
 reads, `Asset/Mutation.h` for exact mutation and `Asset/PackageSerialization.h`
-for serialization and saving. Use `Asset/PackageInspection.h` to validate a
-byte closure, `Asset/PackageInventory.h` for validated disk metadata and
-`Asset/References.h` for exact reference queries. Asset creation,
+for serialization and saving. Use `Asset/PackageInventory.h` for byte
+validation and validated disk metadata, and `Asset/References.h` for exact reference queries. Asset creation,
 duplication and import operations belong to `IAssetTools`; `ObjectTools` owns
 delete entrypoints and the asset delete model. Editor
 save/reload policy belongs to FileHelpers and PackageTools, as defined by
@@ -914,15 +913,19 @@ can request BulkData descriptors and shared external slices from that same read.
 `ReadAssetPackageInventory` returns metadata, export identities and exact
 references from one snapshot. Export IDs index the export list starting at
 one. A reference binding error leaves export identities available for audits.
-Callers that require complete references must check both results.
+On binding failure, `ReferenceError` holds the cause and `References` is empty.
+Check the diagnostic before treating the list as complete.
 
 Mutation tools use Registry package edges to select candidates, then open only
 those requiring exact inspection. `ReadAssetPackageReferences` reads the main
 file and companion under shared read access, validates the mounted identity
-and returns the main file fingerprint even when there are no occurrences.
+and returns a snapshot with the main file fingerprint and ordered edges, even when empty.
 The ordered results include hard imports, soft paths and redirect destinations.
 Cook discovery and deletion also request internal export edges.
-A failed reference query clears the output. Rewrites operate on detached
+`ReadAssetPackageHardTargets` collects target asset paths, skipping soft
+references and edges owned by excluded top-level assets. Nested sources
+inherit their root export's ownership.
+An unreadable package yields no target set and blocks deletion. Rewrites operate on detached
 linkers, preserve untouched values, rebuild Registry metadata, validate the exact output closure,
 and enter bounded artifact publication. No persistent occurrence route,
 display path, or legacy value cache exists.

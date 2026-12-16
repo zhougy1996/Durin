@@ -1,5 +1,5 @@
 #include "DObject/PackageCapture.h"
-#include "DObject/PackageValueCodec.h"
+#include "DObject/PackageBulkStorage.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
@@ -11,10 +11,8 @@ namespace Durin::PackagePrivate
 {
 	namespace
 	{
+		constexpr uint64 MaximumPackageStringBytes = 1024 * 1024;
 		constexpr uint64 PackageBulkDataMaximumSegmentBytes = ObjectPackage::DastMaximumBulkBytes;
-		constexpr uint64 PackageBulkExternalThreshold = 256ull * 1024ull;
-		constexpr uint32 PackageBulkExternalAlignment = 16;
-		constexpr uint32 PackageBulkContentIdVersion = 1;
 
 		auto IsTransientObjectGraph(const DObject* Object) -> bool
 		{
@@ -36,8 +34,7 @@ namespace Durin::PackagePrivate
 			FByteBuffer BulkBytes;
 			uint64 BulkElementSize = 1;
 			uint32 BulkAlignment = 1;
-			uint8 BulkStorage = 0;
-			bool bDetachedBulk = false;
+			ObjectPackage::EBulkStorageKind BulkStorage = ObjectPackage::EBulkStorageKind::Unset;
 		};
 
 		struct FCapturedObject
@@ -57,7 +54,7 @@ namespace Durin::PackagePrivate
 			std::vector<FCapturedObject> Objects;
 			std::vector<FPackagePath> Dependencies;
 			std::vector<FSoftObjectPath> HardReferenceTargets;
-			std::vector<FPackageBulkStoragePayload> BulkPayloads;
+			std::vector<FPackageBulkStorageDescriptor> BulkFields;
 			std::vector<std::pair<uint64, uint64>> InternalReferences;
 		};
 
@@ -110,18 +107,7 @@ namespace Durin::PackagePrivate
 			if (A.CustomVersions != B.CustomVersions || A.Dependencies != B.Dependencies
 				|| A.InternalReferences != B.InternalReferences
 				|| A.Objects.size() != B.Objects.size()
-				|| A.BulkPayloads.size() != B.BulkPayloads.size()) return false;
-			for (size_t Index = 0; Index < A.BulkPayloads.size(); ++Index)
-			{
-				const auto& Left = A.BulkPayloads[Index].Descriptor;
-				const auto& Right = B.BulkPayloads[Index].Descriptor;
-				if (Left.PayloadId != Right.PayloadId
-					|| Left.LogicalByteCount != Right.LogicalByteCount
-					|| Left.StoredByteCount != Right.StoredByteCount
-					|| Left.ContentHash != Right.ContentHash
-					|| Left.SegmentOffset != Right.SegmentOffset
-					|| Left.Alignment != Right.Alignment) return false;
-			}
+				|| A.BulkFields != B.BulkFields) return false;
 			for (size_t ObjectIndex = 0; ObjectIndex < A.Objects.size(); ++ObjectIndex)
 			{
 				const auto& Left = A.Objects[ObjectIndex];
@@ -141,12 +127,10 @@ namespace Durin::PackagePrivate
 			FAuthoredCaptureArchive(
 				const std::unordered_map<DObject*, uint64>& InObjectIds,
 				const FPackageCaptureOptions& InOptions,
-				bool bInCapturePayload,
-				FXxHash128 InContainerHash)
+				bool bInCapturePayload)
 				: FObjectArchive(MakeArchiveState(InOptions, bInCapturePayload), FArchiveVersionContext{
 						std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}}, {}})
 				, ObjectIds(InObjectIds), Options(InOptions), bCapturePayload(bInCapturePayload)
-				, ContainerHash(InContainerHash)
 			{
 				EnableCapabilities(EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
 					| EArchiveCapability::CanonicalMapOrder | EArchiveCapability::ObjectReferences
@@ -194,7 +178,7 @@ namespace Durin::PackagePrivate
 			{
 				if (IsError() || SuppressedDepth != 0) return;
 				const bool bCooked = IsCooking();
-				uint64 FieldIndex = Package.BulkPayloads.size() + 1;
+				const uint64 FieldIndex = Package.BulkFields.size() + 1;
 				if (bCooked && !Value.PayloadId.IsValid())
 					Value.PayloadId = {0x434f4f4bu, static_cast<uint32>(FieldIndex >> 32),
 						static_cast<uint32>(FieldIndex), 0x4649454cu};
@@ -210,10 +194,10 @@ namespace Durin::PackagePrivate
 					FailCapture(EPackageCaptureReason::BulkMetadata, EArchiveFailureCode::InvalidData);
 					return;
 				}
-				const bool bExternal = Value.LogicalSize > PackageBulkExternalThreshold
+				const bool bExternal = Value.LogicalSize > EditorBulkDataExternalThreshold
 					&& Parameters.StoragePolicy != EArchiveBulkDataStoragePolicy::ForceInline;
 				const uint32 RequestedAlignment = bCooked
-					? Parameters.Alignment : PackageBulkExternalAlignment;
+					? Parameters.Alignment : EditorBulkDataExternalAlignment;
 				const uint32 Alignment = bExternal ? RequestedAlignment : 1;
 				if (bExternal && (Alignment == 0 || Alignment > 4096
 					|| (Alignment & (Alignment - 1)) != 0))
@@ -241,45 +225,26 @@ namespace Durin::PackagePrivate
 				Value.StorageKind = bExternal
 					? EArchiveBulkDataStorageKind::External
 					: EArchiveBulkDataStorageKind::Inline;
-				Value.ContainerHash = bExternal ? ContainerHash : FXxHash128{};
-				FPackageBulkStorageDescriptor Descriptor{
+				Package.BulkFields.push_back({
 					.PayloadId = Value.PayloadId,
 					.LogicalByteCount = Value.LogicalSize,
 					.StoredByteCount = Value.StoredSize,
 					.ContentHash = Value.ContentHash,
-					.ContainerHash = Value.ContainerHash,
 					.StorageKind = bExternal ? EPackageBulkStorageKind::External
 						: EPackageBulkStorageKind::Inline,
 					.SegmentOffset = SegmentOffset,
-					.Alignment = Alignment};
-				Package.BulkPayloads.push_back({Descriptor, Value.Buffer});
+					.Alignment = Alignment});
 				if (NodeStack.empty() || !NodeStack.back())
 				{
 					FailCapture(EPackageCaptureReason::BulkOutsideValue, EArchiveFailureCode::MalformedSerializer);
 					return;
 				}
 				FCapturedNode& Node = *NodeStack.back();
-				Node.BulkBytes.assign(Value.Buffer.GetBytes().begin(),
-					Value.Buffer.GetBytes().end());
+				if (bCapturePayload)
+					Node.BulkBytes.assign(Value.Buffer.GetBytes().begin(), Value.Buffer.GetBytes().end());
 				Node.BulkElementSize = Parameters.ElementSize;
 				Node.BulkAlignment = Alignment;
-				Node.BulkStorage = bExternal ? 1 : 0;
-				Node.bDetachedBulk = true;
-
-				uint8 Placement = bExternal ? 1 : 0;
-				uint8 StorageFlags = 0;
-				uint16 WireAlignment = static_cast<uint16>(Alignment);
-				uint32 ContentIdVersion = PackageBulkContentIdVersion;
-				uint64 HashLow = Value.ContentHash.HashLow;
-				uint64 HashHigh = Value.ContentHash.HashHigh;
-				FGuid PayloadId = Value.PayloadId;
-				uint64 LogicalSize = Value.LogicalSize;
-				uint64 StoredSize = Value.StoredSize;
-				uint64 WireSegmentOffset = SegmentOffset;
-				*this << FieldIndex << Placement << StorageFlags << WireAlignment
-					<< ContentIdVersion << PayloadId << HashLow << HashHigh
-					<< LogicalSize << StoredSize << WireSegmentOffset;
-				if (!bExternal) WriteBytes(Value.Buffer.GetBytes());
+				Node.BulkStorage = bExternal ? ObjectPackage::EBulkStorageKind::External : ObjectPackage::EBulkStorageKind::Inline;
 			}
 
 			auto SerializeObjectReference(DObject*& Value) -> void override
@@ -556,7 +521,6 @@ namespace Durin::PackagePrivate
 			std::unordered_set<FSoftObjectPath> HardReferenceTargets;
 			std::vector<std::string> ExternalPaths;
 			std::vector<FResolvedReplacement> ReplacementValues;
-			FXxHash128 ContainerHash;
 			uint64 NextExternalOffset = 0;
 
 		public:
@@ -641,11 +605,10 @@ namespace Durin::PackagePrivate
 			const std::unordered_map<DObject*, uint64>& ObjectIds,
 			const FPackageCaptureOptions& Options,
 			bool bCapturePayload,
-			FXxHash128 ContainerHash,
 			FCapturedPackage& OutPackage) -> std::expected<void, FPackageCaptureError>
 		{
 			FAuthoredCaptureArchive Archive(
-				ObjectIds, Options, bCapturePayload, ContainerHash);
+				ObjectIds, Options, bCapturePayload);
 			for (DObject* Object : Objects)
 			{
 				Archive.SetCurrentObject(Object);
@@ -661,35 +624,6 @@ namespace Durin::PackagePrivate
 			OutPackage.CustomVersions = Archive.GetVersionContext().CustomVersions;
 			std::ranges::sort(OutPackage.CustomVersions);
 			return {};
-		}
-
-		auto ComputeContainerHash(std::span<const FPackageBulkStoragePayload> Payloads) -> FXxHash128
-		{
-			std::vector<const FPackageBulkStoragePayload*> Sorted;
-			for (const auto& Payload : Payloads)
-				if (Payload.Descriptor.LogicalByteCount >= PackageBulkExternalThreshold)
-					Sorted.push_back(&Payload);
-			std::ranges::sort(Sorted, {}, [](const FPackageBulkStoragePayload* Payload) {
-				return Payload->Descriptor.PayloadId;
-			});
-			if (Sorted.empty()) return {};
-			FByteBuffer Bytes;
-			FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::BulkData);
-			uint64 Count = Sorted.size();
-			Writer << Count;
-			for (const FPackageBulkStoragePayload* Payload : Sorted)
-			{
-				FGuid PayloadId = Payload->Descriptor.PayloadId;
-				FGuid ReservedIdentity;
-				uint32 ReservedVersion = 0;
-				uint64 LogicalBytes = Payload->Descriptor.LogicalByteCount;
-				uint64 StoredBytes = Payload->Descriptor.StoredByteCount;
-				uint64 HashLow = Payload->Descriptor.ContentHash.HashLow;
-				uint64 HashHigh = Payload->Descriptor.ContentHash.HashHigh;
-				Writer << PayloadId << ReservedIdentity << ReservedVersion << LogicalBytes
-					<< StoredBytes << HashLow << HashHigh;
-			}
-			return Writer.IsError() ? FXxHash128{} : FXxHash128::HashBuffer(Bytes);
 		}
 
 		auto AdaptLinkerType(const FArchiveLogicalTypeDescriptor& Input,
@@ -787,12 +721,12 @@ namespace Durin::PackagePrivate
 			return It == Fields->end() ? nullptr : &*It;
 		}
 
-		auto MaterializeProperty(const FCapturedNode& Field, const FDefaultDeltaFieldPlan* Delta,
+		auto MaterializeProperty(FCapturedNode& Field, const FDefaultDeltaFieldPlan* Delta,
 			const FCapturedPackage& Package, std::span<const uint64> InternalReferenceIds,
 			ObjectPackage::FLinkerTables& Linker, std::vector<ObjectPackage::FPropertyTag>& Properties,
 			FPackageCaptureError& OutError) -> bool;
 
-		auto MaterializeLinkerValue(const FCapturedNode& Node, const FArchiveLogicalTypeDescriptor& Type,
+		auto MaterializeLinkerValue(FCapturedNode& Node, const FArchiveLogicalTypeDescriptor& Type,
 			const FCapturedPackage& Package, std::span<const uint64> InternalReferenceIds,
 			ObjectPackage::FLinkerTables& Linker, ObjectPackage::FSerializedValue& Out,
 			FPackageCaptureError& OutError, const FDefaultDeltaNode* DeltaNode = nullptr) -> bool
@@ -835,7 +769,7 @@ namespace Durin::PackagePrivate
 					? EArchiveStructBaseline::Complete
 					: DeltaNode->Baseline == EDefaultDeltaBaselineKind::StructTypeDefault
 						? EArchiveStructBaseline::TypeDefault : EArchiveStructBaseline::Parent;
-				for (const FCapturedNode& ChildNode : Node.Children)
+				for (FCapturedNode& ChildNode : Node.Children)
 				{
 					const FDefaultDeltaFieldPlan* DeltaField = FindDeltaField(DeltaNode ? &DeltaNode->Fields : nullptr, ChildNode.Field);
 					if (DeltaNode && !DeltaField) return Invalid();
@@ -878,15 +812,12 @@ namespace Durin::PackagePrivate
 			case K::Bytes:
 				Out.Bytes = Node.Raw; Offset = Node.Raw.size(); break;
 			case K::BulkData:
-				if (!Node.bDetachedBulk || Node.BulkElementSize == 0
-					|| Node.BulkAlignment == 0 || Node.BulkStorage > 1) return Invalid();
-				Out.Bytes = Node.BulkBytes;
+				if (Node.BulkStorage == ObjectPackage::EBulkStorageKind::Unset
+					|| Node.BulkElementSize == 0 || Node.BulkAlignment == 0) return Invalid();
+				Out.Bytes = std::move(Node.BulkBytes);
 				Out.BulkElementSize = static_cast<uint32>(Node.BulkElementSize);
 				Out.BulkAlignment = Node.BulkAlignment;
-				Out.BulkStorage = Node.BulkStorage == 0
-					? ObjectPackage::EBulkStorageKind::Inline
-					: ObjectPackage::EBulkStorageKind::External;
-				Offset = Node.Raw.size();
+				Out.BulkStorage = Node.BulkStorage;
 				break;
 			case K::Object:
 			{
@@ -932,7 +863,7 @@ namespace Durin::PackagePrivate
 			return Offset == Node.Raw.size() || Invalid();
 		}
 
-		auto MaterializeProperty(const FCapturedNode& Field, const FDefaultDeltaFieldPlan* Delta,
+		auto MaterializeProperty(FCapturedNode& Field, const FDefaultDeltaFieldPlan* Delta,
 			const FCapturedPackage& Package, std::span<const uint64> InternalReferenceIds,
 			ObjectPackage::FLinkerTables& Linker, std::vector<ObjectPackage::FPropertyTag>& Properties,
 			FPackageCaptureError& OutError) -> bool
@@ -960,7 +891,7 @@ namespace Durin::PackagePrivate
 			return true;
 		}
 
-		auto BuildLinkerTables(const FCapturedPackage& Captured, const FPackageCaptureOptions& Options,
+		auto BuildLinkerTables(FCapturedPackage& Captured, const FPackageCaptureOptions& Options,
 			const FPackagePath& PackagePath,
 			std::span<DObject* const> Objects, const FDefaultDeltaPlan& DeltaPlan,
 			std::span<const ObjectPackage::FCustomVersion> CustomVersions,
@@ -1062,7 +993,7 @@ namespace Durin::PackagePrivate
 			for (size_t CanonicalIndex = 0; CanonicalIndex < CanonicalOrder.size(); ++CanonicalIndex)
 			{
 				const size_t SourceIndex = CanonicalOrder[CanonicalIndex];
-				const auto& Object = Captured.Objects[SourceIndex];
+				auto& Object = Captured.Objects[SourceIndex];
 				const auto DeltaIt = DeltaObjects.find(Objects[SourceIndex]);
 				if (DeltaIt == DeltaObjects.end())
 				{
@@ -1071,7 +1002,7 @@ namespace Durin::PackagePrivate
 				}
 				const FDefaultDeltaObjectPlan& DeltaObject = *DeltaIt->second;
 				Linker.Exports[CanonicalIndex].bUseClassDefaults = DeltaObject.ClassDefaultObject != nullptr;
-				for (const auto& Field : Object.Fields)
+				for (auto& Field : Object.Fields)
 				{
 					const FDefaultDeltaFieldPlan* DeltaField = FindDeltaField(&DeltaObject.Fields, Field.Field);
 					if (!DeltaField) { OutError = {.Reason = EPackageCaptureReason::MissingDeltaField, .ObjectPath = Paths[Object.Id - 1], .SchemaName = Field.Field.DeclaringType.ToString(), .FieldName = Field.Field.Name.ToString()}; return false; }
@@ -1183,7 +1114,6 @@ namespace Durin
 		case EPackageCaptureReason::OmittedAsset: return "A top-level asset cannot be omitted from its own package save.";
 		case EPackageCaptureReason::DiscoveryMutation: return "Archive discovery mutated the frozen package object graph.";
 		case EPackageCaptureReason::CookGraph: return "Cooked object reachability discovery produced an invalid graph.";
-		case EPackageCaptureReason::BulkIdentity: return "Authored bulk container identity could not be computed.";
 		case EPackageCaptureReason::EmissionMutation: return "Archive emission changed the frozen object, field, type, dependency, or version manifest.";
 		case EPackageCaptureReason::MissingAsset: return std::format("A top-level asset is absent from the captured export topology: {}.", Error.ObjectPath);
 		case EPackageCaptureReason::MissingDeltaObject: return std::format("Delta plan object graph differs at {}.", Error.ObjectPath);
@@ -1326,8 +1256,7 @@ namespace Durin
 		for (size_t Index = 0; Index < Objects.size(); ++Index) ObjectIds.emplace(Objects[Index], Index + 1);
 		PackagePrivate::FCapturedPackage Discovery;
 		std::expected<void, FPackageCaptureError> Result = PackagePrivate::CapturePackage(
-			Objects, ObjectIds, Options, false,
-			{}, Discovery);
+			Objects, ObjectIds, Options, false, Discovery);
 		if (!Result)
 		{
 			return Result;
@@ -1347,25 +1276,15 @@ namespace Durin
 			for (size_t Index = 0; Index < Objects.size(); ++Index)
 				ObjectIds.emplace(Objects[Index], Index + 1);
 			Result = PackagePrivate::CapturePackage(
-				Objects, ObjectIds, Options, false,
-				{}, Discovery);
+				Objects, ObjectIds, Options, false, Discovery);
 			if (!Result)
 			{
 				return Result;
 			}
 		}
-		const FXxHash128 ContainerHash = PackagePrivate::ComputeContainerHash(Discovery.BulkPayloads);
-		if (!Discovery.BulkPayloads.empty()
-			&& std::ranges::any_of(Discovery.BulkPayloads, [](const FPackageBulkStoragePayload& Payload) {
-				return Payload.Descriptor.LogicalByteCount > PackagePrivate::PackageBulkExternalThreshold;
-			}) && ContainerHash.IsZero())
-		{
-			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::BulkIdentity});
-		}
 		PackagePrivate::FCapturedPackage Captured;
 		Result = PackagePrivate::CapturePackage(
-			Objects, ObjectIds, Options, true,
-			ContainerHash, Captured);
+			Objects, ObjectIds, Options, true, Captured);
 		if (!Result)
 		{
 			return Result;

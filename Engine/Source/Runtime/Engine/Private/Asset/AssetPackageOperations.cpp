@@ -25,7 +25,7 @@
 
 namespace Durin
 {
-	using AssetPrivate::LoadPackageBulkBytes;
+	using AssetPrivate::FAssetLiveLoadGuard;
 	using AssetPrivate::BuildSavedAssetMetadata;
 
 	namespace
@@ -162,7 +162,8 @@ namespace Durin
 			return Reject(UnifiedError::FError{AssetWriteErrors::StaleData, "Asset saves are not accepting asynchronous work."});
 		if (!Package || !Package->IsAssetPackage() || Package->IsGraphPrivate())
 			return Reject(UnifiedError::FError{AssetWriteErrors::InvalidData, "Async save requires a loaded asset package."});
-		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("save", ""); !Guard) return Reject(std::move(Guard.error()));
+		if (!FAssetLiveLoadGuard::Check())
+			return Reject(FAssetLiveLoadGuard::RejectionError("save"));
 		if (FAssetRuntimeState::Get().GetRuntimeConfiguration().IsCooked())
 			return Reject(UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved."});
 		const auto Path = Package->GetPackagePathIdentity();
@@ -189,7 +190,8 @@ namespace Durin
 			Batch.Result = std::move(Result);
 			return std::move(Batch);
 		};
-		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("save", ""); !Guard) return Fail(FSavePackageResult{.Error = Guard.error()});
+		if (!FAssetLiveLoadGuard::Check())
+			return Fail(FSavePackageResult{.Error = FAssetLiveLoadGuard::RejectionError("save")});
 		if (Packages.empty()) return Fail(WriteFailure(AssetWriteErrors::InvalidData, "A save batch must contain at least one package."));
 		if (RuntimeConfiguration.IsCooked()) return Fail(WriteFailure(AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved."));
 		const std::vector<DPackage*> Ordered(Packages.begin(), Packages.end());
@@ -220,7 +222,8 @@ namespace Durin
 	auto FAssetMutationCoordinator::AdmitAssetPackageToCatalog(
 		const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>
 	{
-		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("mutation", ""); !Guard) return std::unexpected(Guard.error());
+		if (!FAssetLiveLoadGuard::Check())
+			return std::unexpected(FAssetLiveLoadGuard::RejectionError("mutation"));
 		if (!Path.IsValid())
 			return Error(AssetWriteErrors::InvalidPath, "The asset admission path is invalid.");
 		if (Durin::FindPackageExact(Path) || FindResidentPackage(Path))
@@ -234,13 +237,9 @@ namespace Durin
 		if (!ReadAccess) return Error(AssetWriteErrors::InUse, "Package output is being written.");
 		auto Loaded = FFileHelper::LoadFileToArray(PhysicalPath, {.MaximumBytes = ObjectPackage::DastMaximumPackageBytes});
 		if (!Loaded) return std::unexpected(ToError(Loaded.error()));
-		FByteBuffer Bytes = std::move(*Loaded);
-		FByteBuffer BulkBytes;
-		if (auto Result = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Result)
-			return std::unexpected(Result.error());
 		ObjectPackage::FLinkerTables Linker;
-		if (auto Result = AssetPrivate::TaggedPackage::ReadLinker({Bytes, BulkBytes, Path}, Linker); !Result)
-			return Result;
+		if (auto Read = AssetPrivate::ReadPackageWithCompanion(PhysicalPath, Path, *Loaded, Linker); !Read)
+			return Read;
 		auto Header = FAssetPackageHeader::FromMetadata(std::move(Linker.Metadata));
 		std::error_code ErrorCode;
 		const auto LastWriteTime = std::filesystem::last_write_time(
@@ -265,7 +264,8 @@ namespace Durin
 
 	auto FAssetMutationCoordinator::SavePackage(DPackage* Package, const FAssetPackageSaveArgs& Args) -> FSavePackageResult
 	{
-		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("mutation", ""); !Guard) return {.Error = Guard.error()};
+		if (!FAssetLiveLoadGuard::Check())
+			return {.Error = FAssetLiveLoadGuard::RejectionError("mutation")};
 		if (auto Admission = FAssetRuntimeState::Get().CheckRequestAdmission(); !Admission)
 			return {.Error = Admission.error()};
 		if (RuntimeConfiguration.IsCooked()) return WriteFailure(AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved.");

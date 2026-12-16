@@ -34,14 +34,15 @@ namespace Durin::AssetToolsPrivate
 	{
 	public:
 		auto GetRegistry() -> const FAssetRegistrySnapshot&;
-		auto GetPackageReferences(const FPackageData&) -> std::expected<const std::vector<FAssetReferenceEdge>*, UnifiedError::FError>;
-		auto GetStores() -> std::expected<const FAssetReferenceStoreCapture*, UnifiedError::FError>;
+		auto GetPackageReferences(const FPackageData&)
+			-> std::expected<std::span<const FAssetReferenceEdge>, UnifiedError::FError>;
+		auto GetStores()
+			-> std::expected<std::span<const FAssetReferenceStoreSnapshot>, UnifiedError::FError>;
 	private:
 		struct FPackageReferences
 		{
 			std::string PhysicalPath;
-			FAssetPackageFingerprint Fingerprint;
-			std::vector<FAssetReferenceEdge> Occurrences;
+			FAssetPackageReferences Snapshot;
 		};
 		std::optional<FAssetRegistrySnapshot> Registry;
 		std::unordered_map<FPackagePath, FPackageReferences> Packages;

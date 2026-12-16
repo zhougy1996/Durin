@@ -710,13 +710,11 @@ namespace Durin::AssetPrivate
 			{
 				const auto Validation = Object->ValidateLoadedObjectGraph(Context);
 				if (!Validation)
-				{
-					std::expected<void, Durin::UnifiedError::FError> Result{std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, std::format("Loaded graph '{}': {}",
-						Object->GetObjectPath(), ToString(Validation.error()))})};
-					return Result;
-				}
+					return std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidObjectGraph, std::format(
+						"Loaded graph '{}': {}", Object->GetObjectPath(), ToString(Validation.error()))});
 			}
-			return Guard.GetFailure();
+			if (Guard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
+			return {};
 		}
 	}
 
@@ -937,8 +935,9 @@ namespace Durin::AssetPrivate
 				if (FindPackage(Path.GetView()) != Package)
 					return {.Status = S::Stale, .PackagePath = Path, .Reason = R::DependencyIdentityChanged};
 			}
-			if (auto Result = LiveLoadGuard.GetFailure(); !Result)
-				return {.Status = S::Unsupported, .PackagePath = CurrentPath, .Reason = R::LiveOperationRejected, .Cause = Result.error()};
+			if (LiveLoadGuard.WasRejected())
+				return {.Status = S::Unsupported, .PackagePath = CurrentPath, .Reason = R::LiveOperationRejected,
+					.Cause = FAssetLiveLoadGuard::RejectionError()};
 			Out = std::move(Candidates);
 			return {};
 		}
@@ -1051,29 +1050,26 @@ namespace Durin::AssetPrivate
 		{
 			FAssetLiveLoadGuard Guard(bool(Options.DeferCompletion));
 			CreateLinkerSkeleton(Application, Options, &Pins);
-			if (auto Result = Guard.GetFailure(); !Result) Application.Load.Fail(std::move(Result.error()));
+			if (Guard.WasRejected()) Application.Load.Fail(FAssetLiveLoadGuard::RejectionError());
 		}
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
 
-		if (!LiveLoadGuard.GetFailure())
-		{
-			const auto Result = LiveLoadGuard.GetFailure();
-			return Result;
-		}
+		if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
 		// Choose sources once for this package; object archives only consume them.
 		const FPackageLoadBindings Bindings{
 			.BulkResource = Options.BulkResource,
-			.ResolveExternalObject = [Policy = Options.DependencyLoadPolicy](const FSoftObjectPath& Path, DObject*& Object) {
+			.ResolveExternalObject = [Policy = Options.DependencyLoadPolicy](const FSoftObjectPath& Path, DObject*& Object)
+				-> std::expected<void, UnifiedError::FError> {
 				if (Policy) return Policy->ResolveObject(Path, Object);
 				auto Loaded = FAssetRuntimeState::Get().GetLoadService().LoadObjectDetailed(Path, nullptr);
 				Object = Loaded.value_or(nullptr);
-				if (!Loaded) return std::expected<void, UnifiedError::FError>{std::unexpected(std::move(Loaded.error()))};
-				return std::expected<void, UnifiedError::FError>{};
+				if (!Loaded) return std::unexpected(std::move(Loaded.error()));
+				return {};
 			}};
 		{
 			FAssetLiveLoadGuard Guard(bool(Options.DeferCompletion));
 			Application.InitializePreload(Options, Bindings);
-			if (auto Result = Guard.GetFailure(); !Result) Application.Load.Fail(std::move(Result.error()));
+			if (Guard.WasRejected()) Application.Load.Fail(FAssetLiveLoadGuard::RejectionError());
 		}
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
 
@@ -1098,21 +1094,19 @@ namespace Durin::AssetPrivate
 				}
 				const FPackagePath& Path = Dependencies[Index];
 				DPackage* Dependency = nullptr;
-				std::expected<void, Durin::UnifiedError::FError> Result;
 				if (Options.DependencyLoadPolicy)
-					Result = Options.DependencyLoadPolicy->ResolvePackage(Path, Dependency);
+				{
+					if (auto Result = Options.DependencyLoadPolicy->ResolvePackage(Path, Dependency); !Result)
+						return LinkerApplyError(std::move(Result.error()));
+				}
 				else
 				{
 					auto Loaded = FAssetRuntimeState::Get().GetLoadService().LoadPackageDetailed(Path);
-					if (!Loaded) Result = std::unexpected(std::move(Loaded.error()));
-					else Dependency = *Loaded;
+					if (!Loaded) return LinkerApplyError(std::move(Loaded.error()));
+					Dependency = *Loaded;
 				}
-				if (Result && !Dependency)
-					Result = std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "Dependency resolver returned no package."});
-				if (!Result)
-				{
-					return LinkerApplyError(std::move(Result.error()));
-				}
+				if (!Dependency)
+					return LinkerApplyError(UnifiedError::FError{AssetLoadErrors::MissingDependency, "Dependency resolver returned no package."});
 			}
 
 		}
@@ -1120,7 +1114,7 @@ namespace Durin::AssetPrivate
 		{
 			FAssetLiveLoadGuard Guard(bool(Options.DeferCompletion));
 			PreloadLinkerExports(Application);
-			if (auto Result = Guard.GetFailure(); !Result) Application.Load.Fail(std::move(Result.error()));
+			if (Guard.WasRejected()) Application.Load.Fail(FAssetLiveLoadGuard::RejectionError());
 		}
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
 
@@ -1130,7 +1124,7 @@ namespace Durin::AssetPrivate
 				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Injected pre-PostLoad failure."});
 		if (ShouldFail(Options, ELinkerLoadPhase::Publish, 0))
 			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Injected graph publication preparation failure."});
-		if (auto Result = LiveLoadGuard.GetFailure(); !Result) return Result;
+		if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
 		auto Validate = [Objects, Pins = std::move(Pins), PackagePath, bCooked = Options.bCooked, bPrivate = Options.bPrivateGraph]() {
 			FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::ValidateLoadedGraph, Objects.size());
 			return ValidateLoadedGraphs(Objects, {.bCooked = bCooked, .bPrivateGraph = bPrivate});
@@ -1164,7 +1158,7 @@ namespace Durin::AssetPrivate
 			if (auto Result = Validate(); !Result) return Result;
 			Notify();
 			// Closed private policies still reject forbidden live side effects.
-			if (auto Result = LiveLoadGuard.GetFailure(); !Result) return Result;
+			if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
 		}
 
 		OutPackage = Package;

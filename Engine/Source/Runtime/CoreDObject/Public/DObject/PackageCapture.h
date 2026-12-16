@@ -7,7 +7,6 @@
 #include "DObject/ObjectKey.h"
 #include "DObject/DefaultDeltaPlan.h"
 #include "DObject/PackageSaveOverrides.h"
-#include "DObject/PackageBulkStorage.h"
 
 namespace Durin
 {
@@ -48,7 +47,6 @@ namespace Durin
 		OmittedAsset,
 		DiscoveryMutation,
 		CookGraph,
-		BulkIdentity,
 		EmissionMutation,
 		MissingAsset,
 		MissingDeltaObject,

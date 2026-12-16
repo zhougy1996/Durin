@@ -3,13 +3,12 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "DObject/PackageBulkStorage.h"
 
 namespace Durin
 {
 	inline constexpr uint64 PackageBulkDataMaximumSegmentBytes = 1024ull * 1024ull * 1024ull;
 	inline constexpr uint64 PackageBulkDataMaximumFieldCount = 65'536;
-	inline constexpr uint64 EditorBulkDataExternalThreshold = 256ull * 1024ull;
-	inline constexpr uint32 EditorBulkDataExternalAlignment = 16;
 
 	// Selects whether one authored field is carried by DAST or the raw package segment.
 	enum class EPackageBulkDataPlacement : uint32

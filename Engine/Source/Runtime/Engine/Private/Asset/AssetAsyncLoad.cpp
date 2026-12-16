@@ -16,6 +16,7 @@
 
 namespace Durin
 {
+	using AssetPrivate::FAssetLiveLoadGuard;
 	namespace
 	{
 		auto CheckAsyncLoadThread() -> void
@@ -537,10 +538,11 @@ namespace Durin
 			CompleteRequest(Request, Loader.LoadWithInputs(Path, Request.ExpectedClass, Inputs));
 		}
 
-		auto CheckAdmission(std::string_view Operation, std::string_view Path) const
+		auto CheckAdmission(std::string_view Operation, const FPackagePath& Path = {}) const
 			-> std::expected<void, UnifiedError::FError>
 		{
-			if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check(Operation, Path); !Guard) return Guard;
+			if (!FAssetLiveLoadGuard::Check())
+				return std::unexpected(FAssetLiveLoadGuard::RejectionError(Operation, Path.ToString()));
 			if (bStopping)
 				return std::unexpected(UnifiedError::FError{AssetLoadErrors::ShuttingDown, "Streamable requests are draining."});
 			return FAssetRuntimeState::Get().CheckRequestAdmission();
@@ -562,7 +564,7 @@ namespace Durin
 			State.LoadedTargets.resize(State.Targets.size());
 			State.RequestedCount = static_cast<int32>(State.Targets.size());
 			const FPackagePath FirstPackage = State.Targets.size() == 1 ? State.Targets.front().GetPackagePath() : FPackagePath{};
-			auto Admission = CheckAdmission(Mode == EMode::Async ? "async load" : "sync load", FirstPackage.ToString());
+			auto Admission = CheckAdmission(Mode == EMode::Async ? "async load" : "sync load", FirstPackage);
 			if (!Admission)
 			{
 				if (State.RequestedCount == 1) FailRequest({Handle}, std::move(Admission.error()));
@@ -598,7 +600,7 @@ namespace Durin
 			auto& State = *Handle;
 			State.Manager = Owner;
 			State.bAggregate = true;
-			auto Admission = CheckAdmission("combined load", "");
+			auto Admission = CheckAdmission("combined load");
 			if (!Admission)
 			{
 				State.RecordFailure(Admission.error());
@@ -639,7 +641,7 @@ namespace Durin
 		{
 			CheckAsyncLoadThread();
 			if (bProcessing || MaximumCompletions == 0) return;
-			if (!AssetPrivate::FAssetLiveLoadGuard::Check("async load pump", "")) return;
+			if (!FAssetLiveLoadGuard::Check()) return;
 			bProcessing = true;
 			struct FReset { bool& Flag; ~FReset() { Flag = false; } } Reset{bProcessing};
 			DelayedDelegates.AdvanceFrame(HostFrame);
@@ -743,7 +745,7 @@ namespace Durin
 		auto Shutdown() -> void
 		{
 			CheckAsyncLoadThread();
-			if (!AssetPrivate::FAssetLiveLoadGuard::Check("async load cancellation", "")) return;
+			if (!FAssetLiveLoadGuard::Check()) return;
 			if (bStopping) return;
 			bStopping = true;
 			struct FReset { bool& Flag; ~FReset() { Flag = false; } } Reset{bStopping};

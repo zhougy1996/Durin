@@ -9,6 +9,13 @@
 
 namespace Durin
 {
+	// Validate an in-memory package and its companion without constructing exports.
+	ENGINE_API auto ValidateAssetPackageBytes(
+		FByteView Bytes,
+		const FPackagePath& PackagePath,
+		FByteView BulkBytes = {}
+	) -> std::expected<void, Durin::UnifiedError::FError>;
+
 	// One validated disk snapshot. Export IDs are one-based indices. Identity
 	// audits can still report exports when reflected reference binding fails.
 	struct FAssetPackageInventory
@@ -22,7 +29,8 @@ namespace Durin
 		};
 		FAssetPackageHeader Header;
 		std::vector<FExport> Exports;
-		std::expected<std::vector<FAssetReferenceEdge>, UnifiedError::FError> References;
+		std::vector<FAssetReferenceEdge> References;
+		std::optional<UnifiedError::FError> ReferenceError;
 	};
 
 	ENGINE_API auto ReadAssetPackageInventory(std::string_view PhysicalPath,

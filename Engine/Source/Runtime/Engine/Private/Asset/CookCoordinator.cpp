@@ -577,7 +577,7 @@ namespace Durin
 			{
 				bPrepared = [&]() -> bool {
 					FAssetReferenceStoreCapture ExternalRoots;
-					if (auto Result = CaptureAssetReferenceStores(ExternalRoots); !Result) return InputFailure(ToCookInputResult(Result));
+					if (auto Result = CaptureAssetReferenceStores(ExternalRoots); !Result) return InputFailure(ToCookInputResult(Result.error()));
 					const auto Acquired = Inputs.Acquire(Roots, ExternalRoots, *AssetManager, NeverCook, Trace ? &*Trace : nullptr);
 					if (Trace)
 					{
@@ -664,7 +664,7 @@ namespace Durin
 						const auto LoadResult = LoadScope.LoadPackageDetailed(Path);
 						if (!LoadResult) return InputFailure(IsCancelled(Request.IsCancelled)
 							? FCookInputResult{ECookInputStatus::Cancelled, LoadResult.error()}
-							: ToCookInputResult(std::unexpected(LoadResult.error())));
+							: ToCookInputResult(LoadResult.error()));
 						DPackage* AuthoredPackage = *LoadResult;
 						FCookContext Context(Request.TargetPlatform, Request.TargetProfile, Request.bRetainEditorOnlyData);
 						Context.SetCancellationCheck(Request.IsCancelled);

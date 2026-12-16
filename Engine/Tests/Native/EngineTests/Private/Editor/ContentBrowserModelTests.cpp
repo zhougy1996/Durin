@@ -4806,6 +4806,42 @@ TEST_F(FContentBrowserModelTests, DeleteModelIgnoresPersistentReferencesToUnsele
 	EXPECT_TRUE(IsValid(Sibling));
 }
 
+TEST_F(FContentBrowserModelTests, BatchDeletionSharesOneReadButRevalidatesBeforeCommit)
+{
+	InitializeDObjectSystem();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/BatchRead", Path));
+	DMaterial* First = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, First));
+	auto* Second = NewObject<DMaterialInstanceConstant>(First->GetPackage(), FName("Second"), EObjectFlags::Public);
+	ASSERT_NE(Second, nullptr);
+	ASSERT_TRUE(Second->SetParentEditorOnly(First));
+	ASSERT_TRUE(SavePackage(First->GetPackage()));
+	const auto Data = FindPackageExact(Path);
+	ASSERT_TRUE(Data);
+	const std::array Files{std::filesystem::path(Data->PhysicalPath)};
+	const std::array<DObject*, 2> Selection{First, Second};
+	FAssetDeleteModel Model(Selection);
+	using State = FAssetDeleteModel::EState;
+	while (Model.GetState() != State::Scanning) Model.Tick(0.f);
+	Model.Tick(0.f);
+	ASSERT_TRUE(Model.GetPendingDeletedAssets()[0]->DiskReferences.empty());
+	{
+		// The second sibling can use the first sibling's read despite the new write lock.
+		auto Write = FPackageFileAccess::TryAcquire(Files, true);
+		ASSERT_TRUE(Write);
+		Model.Tick(0.f);
+		EXPECT_TRUE(Model.GetPendingDeletedAssets()[1]->DiskReferences.empty());
+	}
+	while (Model.GetState() != State::Finished) Model.Tick(0.f);
+	ASSERT_TRUE(Model.CanDelete()) << Model.GetProgressText();
+	auto Write = FPackageFileAccess::TryAcquire(Files, true);
+	ASSERT_TRUE(Write);
+	EXPECT_FALSE(Model.DoDelete());
+	EXPECT_EQ(Model.GetPendingDeletedAssets()[0]->DiskReferences, std::vector{Path});
+	EXPECT_TRUE(std::filesystem::exists(Files.front()));
+}
+
 TEST_F(FContentBrowserModelTests, DeleteModelReportsSamePackageReferencersByObjectGraph)
 {
 	InitializeDObjectSystem();

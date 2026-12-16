@@ -1,4 +1,4 @@
-#include "Asset/PackageInspection.h"
+#include "Asset/PackageInventory.h"
 #include "Asset/References.h"
 #include "AssetTools/MutationTesting.h"
 #include "AssetMutationInternal.h"
@@ -14,6 +14,7 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Package.h"
+#include "Misc/FileHelper.h"
 #include "Misc/FileTime.h"
 #include "HAL/PlatformFile.h"
 #include "Threading/RunnableThread.h"
@@ -26,10 +27,7 @@ namespace Durin
 	using AssetToolsPrivate::EAssetMutationPublicationRole;
 	using AssetToolsPrivate::FAssetMutationStaging;
 	using AssetToolsPrivate::FAssetMutationStagingEntry;
-	using AssetToolsPrivate::FingerprintRelocationFile;
 	using AssetToolsPrivate::InitializeMutationStaging;
-	using AssetToolsPrivate::LoadRelocationBytes;
-	using AssetToolsPrivate::NormalizePhysicalPath;
 	using AssetToolsPrivate::PublishRelocationFile;
 	using AssetToolsPrivate::StageMutationEntry;
 
@@ -37,9 +35,6 @@ namespace Durin
 	{
 		auto Reject(std::optional<UnifiedError::FError>* OutError, UnifiedError::FError Error) -> bool
 		{ if (OutError) *OutError = std::move(Error); return false; }
-		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> std::expected<void, UnifiedError::FError>
-		{ return std::unexpected(UnifiedError::FError{Code, std::move(Message)});
-		}
 
 		struct FFixupFailureInjection
 		{
@@ -69,7 +64,7 @@ namespace Durin
 		auto LoadBulkClosure(std::string_view PhysicalPath,
 			FByteBuffer& OutBytes, std::optional<UnifiedError::FError>* OutError) -> bool
 		{
-		if (OutError) OutError->reset();
+			if (OutError) OutError->reset();
 			OutBytes.clear();
 			std::filesystem::path BulkPath(PhysicalPath);
 			BulkPath.replace_extension(".dbulk");
@@ -80,11 +75,10 @@ namespace Durin
 					return true;
 				return Reject(OutError, ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(BulkPath).generic_string()), ErrorCode}));
 			}
-			{
-				auto Prepared = LoadRelocationBytes(BulkPath, OutBytes);
-				if (!Prepared) return Reject(OutError, std::move(Prepared.error()));
-				return true;
-			}
+			auto Loaded = FFileHelper::LoadFileToArray(BulkPath);
+			if (!Loaded) return Reject(OutError, ToError(Loaded.error()));
+			OutBytes = std::move(*Loaded);
+			return true;
 		}
 	}
 
@@ -251,7 +245,7 @@ namespace Durin
 				"A package referencer is no longer registered."});
 			const auto References = Facts.GetPackageReferences(*Data);
 			if (!References) return RejectPreparation(References.error());
-			CandidateEdges.insert(CandidateEdges.end(), (*References)->begin(), (*References)->end());
+			CandidateEdges.append_range(*References);
 		}
 		std::ranges::sort(CandidateEdges, &AssetReferenceLess);
 		for (const FAssetReferenceEdge& Edge : CandidateEdges)
@@ -262,26 +256,6 @@ namespace Durin
 				continue;
 			++PackageRewriteCounts[Edge.SourcePackage];
 		}
-
-		auto AddStagingEntry = [&](const std::filesystem::path& PhysicalPath,
-			const FPackagePath& RegistryPath,
-			EAssetMutationPublicationRole Role,
-			std::optional<FByteBuffer> PreBytes,
-			std::optional<FByteBuffer> PostBytes,
-			size_t& OutIndex) -> bool {
-			return StageMutationEntry(State->Staging, {
-				.PhysicalPath = PhysicalPath,
-				.RegistryPath = RegistryPath,
-				.Role = Role,
-				.bPreExists = PreBytes.has_value(),
-				.bPostExists = PostBytes.has_value(),
-				.PreBytes = PreBytes
-					? FByteView(*PreBytes)
-					: FByteView{},
-				.PostBytes = PostBytes
-					? FByteView(*PostBytes)
-					: FByteView{}}, OutIndex, OutError);
-		};
 
 		for (const auto& [SourcePath, ExpectedCount] : PackageRewriteCounts)
 		{
@@ -299,16 +273,14 @@ namespace Durin
 			if (Loaded && Loaded->IsDirty())
 				return RejectPreparation(UnifiedError::FError{AssetWriteErrors::InUse,
 					"A dirty loaded package blocks redirector Fix Up."});
-			FByteBuffer PreBytes;
-			bool Result = true;
-			if (auto Prepared = LoadRelocationBytes(Data->PhysicalPath, PreBytes); !Prepared)
-				return RejectPreparation(std::move(Prepared.error()));
+			auto PreBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+			if (!PreBytes) return RejectPreparation(ToError(PreBytes.error()));
 			const auto Fingerprint = Prepared.References.GetSourceFingerprints().find(SourcePath);
 			if (Fingerprint == Prepared.References.GetSourceFingerprints().end())
 				return RejectPreparation(UnifiedError::FError{AssetWriteErrors::StaleData,
 					"A package referencer has no complete index fingerprint."});
 			FAssetPackageFingerprint CurrentFingerprint;
-			if (auto Prepared = FingerprintAssetPackageBytes(Data->PhysicalPath, PreBytes, CurrentFingerprint); !Prepared)
+			if (auto Prepared = FingerprintAssetPackageBytes(Data->PhysicalPath, *PreBytes, CurrentFingerprint); !Prepared)
 				return RejectPreparation(std::move(Prepared.error()));
 			if (CurrentFingerprint.FileSize != Fingerprint->second.FileSize
 				|| CurrentFingerprint.LastWriteTimeTicks
@@ -321,18 +293,15 @@ namespace Durin
 					"A package referencer changed after exact reference collection."});
 			FByteBuffer PostBytes;
 			FByteBuffer BulkBytes;
-			Result = LoadBulkClosure(Data->PhysicalPath, BulkBytes, OutError);
-			if (!Result) return {};
+			if (!LoadBulkClosure(Data->PhysicalPath, BulkBytes, OutError)) return {};
 			if (auto Prepared = RewriteAssetPackageReferences(
-				PreBytes, BulkBytes, SourcePath,
+				*PreBytes, BulkBytes, SourcePath,
 				State->Mappings, ExpectedCount, PostBytes); !Prepared)
 				return RejectPreparation(std::move(Prepared.error()));
 			size_t StagingEntry = 0;
-			Result = AddStagingEntry(
-				Data->PhysicalPath, SourcePath,
-				EAssetMutationPublicationRole::RealAsset,
-				std::move(PreBytes), PostBytes, StagingEntry);
-			if (!Result) return {};
+			if (!StageMutationEntry(State->Staging, {
+				.PhysicalPath = Data->PhysicalPath, .RegistryPath = SourcePath,
+				.bPostExists = true, .PreBytes = *PreBytes, .PostBytes = PostBytes}, StagingEntry, OutError)) return {};
 			State->Packages.push_back({SourcePath, StagingEntry, Loaded});
 
 			if (Loaded)
@@ -342,11 +311,11 @@ namespace Durin
 
 		const auto CapturedStores = Facts.GetStores();
 		if (!CapturedStores) return RejectPreparation(CapturedStores.error());
-		State->ExpectedStoreRevision = (*CapturedStores)->RegistryRevision;
-		for (const auto& Snapshot : (*CapturedStores)->Stores)
+		// GetStores verified this revision on the owner thread.
+		State->ExpectedStoreRevision = GetAssetReferenceStoreRevision();
+		for (const auto& Snapshot : *CapturedStores)
 		{
 			FFixupStoreState StoreState{.Snapshot = Snapshot};
-			bool Result = true;
 			if (StoreState.Snapshot.ProviderId.empty()
 				|| StoreState.Snapshot.ProviderVersion == 0
 				|| StoreState.Snapshot.Fingerprint.empty())
@@ -406,25 +375,20 @@ namespace Durin
 					if (Loaded && Loaded->IsDirty())
 						return RejectPreparation(UnifiedError::FError{AssetWriteErrors::InUse,
 							"A dirty external-reference package blocks redirector Fix Up."});
-					FByteBuffer CurrentBytes;
-					if (auto Prepared = LoadRelocationBytes(Data->PhysicalPath, CurrentBytes); !Prepared)
-						return RejectPreparation(std::move(Prepared.error()));
-					if (CurrentBytes != PackageRewrite.PreBytes)
+					auto CurrentBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+					if (!CurrentBytes) return RejectPreparation(ToError(CurrentBytes.error()));
+					if (*CurrentBytes != PackageRewrite.PreBytes)
 						return RejectPreparation(UnifiedError::FError{AssetWriteErrors::StaleData,
 							"An asset reference-store package changed during rewrite preparation."});
 					FByteBuffer BulkBytes;
-					Result = LoadBulkClosure(Data->PhysicalPath, BulkBytes, OutError);
-					if (!Result) return {};
+					if (!LoadBulkClosure(Data->PhysicalPath, BulkBytes, OutError)) return {};
 					if (auto Prepared = ValidateAssetPackageBytes(
 						PackageRewrite.PostBytes, PackageRewrite.PackagePath, BulkBytes); !Prepared)
 						return RejectPreparation(std::move(Prepared.error()));
 					size_t StagingEntry = 0;
-					Result = AddStagingEntry(
-						Data->PhysicalPath, PackageRewrite.PackagePath,
-						EAssetMutationPublicationRole::RealAsset,
-						std::move(CurrentBytes),
-						PackageRewrite.PostBytes, StagingEntry);
-					if (!Result) return {};
+					if (!StageMutationEntry(State->Staging, {
+						.PhysicalPath = Data->PhysicalPath, .RegistryPath = PackageRewrite.PackagePath,
+						.bPostExists = true, .PreBytes = *CurrentBytes, .PostBytes = PackageRewrite.PostBytes}, StagingEntry, OutError)) return {};
 					State->Packages.push_back({
 						PackageRewrite.PackagePath, StagingEntry, Loaded});
 
@@ -447,13 +411,12 @@ namespace Durin
 			for (const FPackagePath& Alias : State->Redirectors)
 			{
 				const FPackageData& Data = Prepared.Catalog.Assets.at(Alias);
-				FByteBuffer PreBytes;
-				if (auto Read = LoadRelocationBytes(Data.PhysicalPath, PreBytes); !Read)
-					return RejectPreparation(std::move(Read.error()));
+				auto PreBytes = FFileHelper::LoadFileToArray(Data.PhysicalPath);
+				if (!PreBytes) return RejectPreparation(ToError(PreBytes.error()));
 				size_t Ignored = 0;
-				if (!AddStagingEntry(Data.PhysicalPath, Alias,
-					EAssetMutationPublicationRole::Redirector,
-					std::move(PreBytes), std::nullopt, Ignored)) return {};
+				if (!StageMutationEntry(State->Staging, {
+					.PhysicalPath = Data.PhysicalPath, .RegistryPath = Alias,
+					.Role = EAssetMutationPublicationRole::Redirector, .PreBytes = *PreBytes}, Ignored, OutError)) return {};
 			}
 		}
 		return State;
@@ -535,25 +498,24 @@ namespace Durin
 		for (const FAssetMutationStagingEntry& Entry : State.Staging.Entries)
 		{
 			std::error_code ExistsError;
-			if (!Entry.bPreExists
-				|| !std::filesystem::exists(Entry.PhysicalPath, ExistsError)
+			if (!std::filesystem::exists(Entry.PhysicalPath, ExistsError)
 				|| ExistsError)
 				return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData,
 					"A Fix Up file participant changed occupancy."});
+			const auto Bytes = FFileHelper::LoadFileToArray(Entry.PhysicalPath);
+			if (!Bytes) return Reject(OutError, ToError(Bytes.error()));
 			FAssetPackageFingerprint Fingerprint;
-			if (auto Prepared = FingerprintRelocationFile(
-				Entry.PhysicalPath, Fingerprint); !Prepared)
+			if (auto Prepared = FingerprintAssetPackageBytes(
+				Entry.PhysicalPath.generic_string(), *Bytes, Fingerprint); !Prepared)
 				return Reject(OutError, std::move(Prepared.error()));
 			if (Fingerprint != Entry.ExpectedPreFingerprint)
 				return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData,
 					"A Fix Up file participant changed after analysis."});
 			if (Entry.bPostExists)
 			{
-				FByteBuffer StagedBytes;
-				if (auto Prepared = LoadRelocationBytes(Entry.StagedPostPath, StagedBytes); !Prepared)
-					return Reject(OutError, std::move(Prepared.error()));
-				if (FXxHash128::HashBuffer(StagedBytes)
-						!= Entry.StagedPostHash)
+				const auto Hash = FFileHelper::HashFileXx128(Entry.StagedPostPath);
+				if (!Hash) return Reject(OutError, ToError(Hash.error()));
+				if (*Hash != Entry.StagedPostHash)
 					return Reject(OutError, UnifiedError::FError{AssetWriteErrors::StaleData,
 						"A staged Fix Up output changed after analysis."});
 			}
@@ -564,18 +526,13 @@ namespace Durin
 	static auto CommitRedirectorFixup(
 		const std::shared_ptr<FAssetRedirectorFixupState>& Fixup) -> std::expected<void, UnifiedError::FError>
 	{
-		if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return std::unexpected(Guard.error());
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!Fixup)
-			return WriteFailure(AssetWriteErrors::StaleData,
-				"The redirector Fix Up job state is empty.");
-		auto& State = *Fixup;
+		if (auto Guard = CheckAssetPackageMutationAllowed(); !Guard) return Guard;
 		std::optional<UnifiedError::FError> Error;
 		if (!ValidateRedirectorFixupCommit(Fixup, &Error)) return std::unexpected(std::move(*Error));
 		if (ConsumeFixupFailure(EAssetRedirectorFixupFailurePoint::StageOriginal))
-			return WriteFailure(AssetWriteErrors::IoError,
-				"Injected Fix Up original-staging failure.");
+			return std::unexpected(UnifiedError::FError{AssetWriteErrors::IoError, "Injected Fix Up original-staging failure."});
 
+		auto& State = *Fixup;
 		State.Staging.bRetainBackups = true;
 		bool bStoreWriteAttempted = false;
 		auto PublicationFailed = [&](UnifiedError::FError Failure) -> std::expected<void, UnifiedError::FError> {
@@ -611,27 +568,22 @@ namespace Durin
 		}
 		for (auto& Live : State.SoftReferences) *Live.Value = Live.After;
 
-		std::vector<FAssetReferenceEdge> VerifiedEdges;
 		std::unordered_set<FPackagePath> VerifiedPackages;
 		for (const FFixupPackageState& Package : State.Packages)
 		{
 			if (!VerifiedPackages.insert(Package.SourcePath).second) continue;
 			const FAssetMutationStagingEntry& Entry =
 				State.Staging.Entries[Package.StagingEntry];
-			std::vector<FAssetReferenceEdge> References;
-			if (auto Read = ReadAssetPackageReferences(Entry.PhysicalPath.generic_string(), Package.SourcePath, References); !Read)
-				return PublicationFailed(std::move(Read.error()));
-			VerifiedEdges.insert(VerifiedEdges.end(),
-				std::make_move_iterator(References.begin()),
-				std::make_move_iterator(References.end()));
+			auto Read = ReadAssetPackageReferences(Entry.PhysicalPath.generic_string(), Package.SourcePath);
+			if (!Read) return PublicationFailed(std::move(Read.error()));
+			for (const FAssetReferenceEdge& Edge : Read->Edges)
+				if (FindFixupDestination(Edge.TargetPath.GetPackagePath(), State.Mappings))
+					return PublicationFailed(UnifiedError::FError{AssetWriteErrors::IoError, std::format(
+						"Fix Up verification found a remaining package occurrence at {}:{}.",
+						Edge.SourcePackage.ToString(), Edge.DisplayRoute)});
 		}
 		if (ConsumeFixupFailure(EAssetRedirectorFixupFailurePoint::Verify))
 			return PublicationFailed(UnifiedError::FError{AssetWriteErrors::IoError, "Injected Fix Up verification failure."});
-		for (const FAssetReferenceEdge& Edge : VerifiedEdges)
-			if (FindFixupDestination(Edge.TargetPath.GetPackagePath(), State.Mappings))
-				return PublicationFailed(UnifiedError::FError{AssetWriteErrors::IoError, std::format(
-					"Fix Up verification found a remaining package occurrence at {}:{}.",
-					Edge.SourcePackage.ToString(), Edge.DisplayRoute)});
 		for (FFixupStoreState& Store : State.Stores)
 		{
 			FAssetReferenceStoreSnapshot Snapshot;

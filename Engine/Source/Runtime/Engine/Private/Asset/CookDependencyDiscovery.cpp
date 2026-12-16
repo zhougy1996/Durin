@@ -282,7 +282,7 @@ namespace Durin::AssetPrivate
 		else
 		{
 			const auto Loaded = LoadScope.LoadPackageDetailed(Path);
-			if (!Loaded) return Fail(std::expected<void, UnifiedError::FError>{std::unexpected(Loaded.error())});
+			if (!Loaded) return Fail(Loaded.error());
 			std::map<std::string, DObject*> Objects;
 			std::vector<std::pair<std::string, DObject*>> Pending;
 			for (auto* Asset : (*Loaded)->GetTopLevelAssets()) Pending.emplace_back(Asset->GetName(), Asset);
@@ -426,7 +426,7 @@ namespace Durin::AssetPrivate
 		Input.BulkIdentity = DigestValue(Input.Projection.BulkFingerprint);
 		ObjectPackage::FLinkerTables Linker;
 		if (auto Result = TaggedPackage::ReadLinker({.PackageBytes = PackageBytes, .PackagePath = Path,
-			.PhysicalBulkBytes = BulkBytes.size(), .bResourceBackedBulk = true}, Linker); !Result) return Fail(Result);
+			.PhysicalBulkBytes = BulkBytes.size(), .bResourceBackedBulk = true}, Linker); !Result) return Fail(Result.error());
 
 		const auto& Summary = Linker.Metadata.Summary;
 		if (Summary.BulkDataSize != BulkBytes.size()
@@ -439,7 +439,7 @@ namespace Durin::AssetPrivate
 			.ContentHash = Input.Projection.SourceFingerprint, .ReaderVersion = ObjectPackage::DastFormatVersion};
 		std::unordered_set<FPackagePath> RemovedImports;
 		if (auto Result = TaggedPackage::ExtractReferences(Linker, Fingerprint, Input.References, true, &RemovedImports);
-			!Result) return Fail(Result);
+			!Result) return Fail(Result.error());
 
 		Input.HardPackages = std::move(Linker.Metadata.HardPackageDependencies);
 		Input.BuildPackages = std::move(Linker.Metadata.BuildPackageDependencies);
@@ -470,7 +470,7 @@ namespace Durin::AssetPrivate
 		const auto Resolution = Registry.ResolvePackagePath(Requested);
 		if (Resolution.State == EAssetPathResolveState::ProjectionPending)
 			return Fail(FCookInputResult{ECookInputStatus::ProjectionPending, "Registry projection is pending synchronization."});
-		if (auto Result = ValidateResolvedAssetForOperation(Registry, Resolution); !Result) return Fail(Result);
+		if (auto Result = ValidateResolvedAssetForOperation(Registry, Resolution); !Result) return Fail(Result.error());
 		for (const auto& Alias : Resolution.RedirectChain)
 			if (auto Result = AcquirePackage(Alias); !Result) return Result;
 		Final = Resolution.FinalPath;
@@ -609,7 +609,7 @@ namespace Durin::AssetPrivate
 					if (Resolution.State == EAssetPathResolveState::ProjectionPending)
 						return Fail(FCookInputResult{ECookInputStatus::ProjectionPending, "Registry projection is pending synchronization."});
 					if (auto Result = ValidateResolvedAssetForOperation(Registry, Resolution, Expected); !Result)
-						return Fail(Result);
+						return Fail(Result.error());
 					if (Pending.size() >= MaximumCookDependencyRecords)
 						return Fail(FCookInputFailure{.Error = ECookInputError::RootLimit, .Package = Root.TargetPath, .Actual = Pending.size() + 1, .Maximum = MaximumCookDependencyRecords});
 					Pending.push_back(Root.TargetPath);
@@ -710,7 +710,7 @@ namespace Durin::AssetPrivate
 				if (Resolution.State == EAssetPathResolveState::ProjectionPending)
 					return Fail(FCookInputResult{ECookInputStatus::ProjectionPending, "Registry projection is pending synchronization."});
 				if (auto Result = ValidateResolvedAssetForOperation(Registry, Resolution, Expected); !Result)
-					return Fail(Result);
+					return Fail(Result.error());
 				for (const auto& Alias : Resolution.RedirectChain)
 					if (auto Result = AcquirePackage(Alias.GetPackagePath()); !Result) return Result;
 				if (auto Result = AcquirePackage(Resolution.FinalPath.GetPackagePath()); !Result) return Result;

@@ -8,7 +8,7 @@
 #include "AssetPackageLinkerSchema.h"
 #include "Asset/EditorBulkData.h"
 #include "AssetPackageTaggedCodec.h"
-#include "DObject/PackageValueCodec.h"
+#include "DObject/PackageTypeSignature.h"
 
 #include "DObject/Archive.h"
 #include "DObject/AssetPath.h"

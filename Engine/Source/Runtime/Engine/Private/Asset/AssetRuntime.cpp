@@ -14,7 +14,6 @@
 #include "AssetLiveLoadGuard.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
-#include "AssetMutationRegistryInternal.h"
 #include "AssetRegistry/Publication.h"
 #include "Asset/PackageResource.h"
 #include "AssetPackageTaggedCodec.h"
@@ -41,43 +40,48 @@
 
 namespace Durin::AssetPrivate
 {
-	thread_local FAssetLiveLoadGuard* FAssetLiveLoadGuard::Active = nullptr;
 	std::atomic_uint64_t FAssetLiveLoadGuard::ActiveCount = 0;
 	std::atomic_uint64_t FAssetLiveLoadGuard::Rejections = 0;
 
 	FAssetLiveLoadGuard::FAssetLiveLoadGuard(bool bInEnabled) : bEnabled(bInEnabled)
 	{
-		if (bEnabled) { InitialRejections = Rejections.load(); ++ActiveCount; Previous = std::exchange(Active, this); }
+		if (bEnabled)
+		{
+			InitialRejections = Rejections.load();
+			++ActiveCount;
+		}
 	}
 
 	FAssetLiveLoadGuard::~FAssetLiveLoadGuard()
 	{
-		if (bEnabled) { Active = Previous; --ActiveCount; }
+		if (bEnabled) --ActiveCount;
 	}
 
-	auto FAssetLiveLoadGuard::GetFailure() const -> std::expected<void, Durin::UnifiedError::FError>
+	auto FAssetLiveLoadGuard::Check() -> bool
 	{
-		if (Failure && bEnabled && Rejections.load() != InitialRejections)
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InUse, "A live operation was rejected during input capture."});
-		return Failure;
-	}
-
-	auto FAssetLiveLoadGuard::Check(std::string_view Operation, std::string_view Path) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		if (ActiveCount.load() == 0) return {};
+		if (ActiveCount.load() == 0) return true;
 		++Rejections;
-		const std::expected<void, Durin::UnifiedError::FError> Result{std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InUse, std::format("Implicit live {} for '{}' is forbidden during guarded package loading.", Operation, Path)})};
-		for (auto* Guard = Active; Guard; Guard = Guard->Previous)
-			if (Guard->Failure) Guard->Failure = Result;
-		return Result;
+		return false;
+	}
+
+	auto FAssetLiveLoadGuard::WasRejected() const -> bool
+	{
+		return bEnabled && Rejections.load() != InitialRejections;
+	}
+
+	auto FAssetLiveLoadGuard::RejectionError(std::string_view Operation, std::string_view Path) -> UnifiedError::FError
+	{
+		if (Operation.empty())
+			return UnifiedError::FError{AssetLoadErrors::InUse, "A live operation was rejected during guarded package loading."};
+		return UnifiedError::FError{AssetLoadErrors::InUse, Path.empty()
+			? std::format("Implicit live {} is forbidden during guarded package loading.", Operation)
+			: std::format("Implicit live {} for '{}' is forbidden during guarded package loading.", Operation, Path)};
 	}
 }
 
 namespace Durin
 {
-	using AssetPrivate::FAssetReferenceStoreRegistry;
-	using AssetPrivate::GetAssetReferenceStoreRegistry;
-
+	using AssetPrivate::FAssetLiveLoadGuard;
 	namespace
 	{
 		thread_local FAssetLoadReport* GActiveAssetLoadReport = nullptr;
@@ -90,18 +94,21 @@ namespace Durin
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError>;
-
-		auto ProjectionPendingError(const FPackagePath& Path) -> std::expected<void, Durin::UnifiedError::FError>
+		auto Error(UnifiedError::FErrorId Id, std::string_view Message) -> std::unexpected<UnifiedError::FError>
 		{
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::ProjectionPending, std::format("Registry projection for package {} is pending synchronization.", Path.ToString())});
+			return std::unexpected(UnifiedError::FError{Id, Message});
+		}
+
+		auto ProjectionPendingError(const FPackagePath& Path) -> std::unexpected<UnifiedError::FError>
+		{
+			return Error(AssetLoadErrors::ProjectionPending, std::format("Registry projection for package {} is pending synchronization.", Path.ToString()));
 		}
 
 		auto ObjectPathResolutionError(
-			const FObjectPathResolveResult& Resolution) -> std::expected<void, Durin::UnifiedError::FError>
+			const FObjectPathResolveResult& Resolution) -> std::unexpected<UnifiedError::FError>
 		{
-			auto RedirectError = [&](UnifiedError::FErrorId Id, std::string Message) {
-				auto Result = Error(Id, std::move(Message));
+			auto RedirectError = [&](UnifiedError::FErrorId Id, std::string_view Message) {
+				auto Result = Error(Id, Message);
 				if (Resolution.FinalPath.IsValid() && Resolution.FinalPath != Resolution.RequestedPath)
 					Result.error().PushContext("redirect path", Resolution.FinalPath.ToString());
 				return Result;
@@ -109,7 +116,7 @@ namespace Durin
 			switch (Resolution.State)
 			{
 			case EAssetPathResolveState::Resolved:
-				return {};
+				break;
 			case EAssetPathResolveState::ProjectionPending:
 				return ProjectionPendingError(Resolution.FinalPath.GetPackagePath());
 			case EAssetPathResolveState::NotFound:
@@ -129,18 +136,6 @@ namespace Durin
 			}
 			return Error(Durin::PackageReadErrors::CorruptFile, "Object resolution returned an unknown state.");
 		}
-
-		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError>
-		{
-			return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)});
-		}
-
-		auto CorruptRedirector(std::string Message) -> std::expected<void, Durin::UnifiedError::FError>
-		{
-			return Error(Durin::PackageReadErrors::CorruptFile, std::format("CorruptRedirector: {}", Message));
-		}
-
-		constexpr uint32 MaximumRedirectDepth = 32;
 
 		auto GetResidentAssetPackages() -> std::vector<DPackage*>
 		{
@@ -255,23 +250,17 @@ namespace Durin
 		{
 			if (!Path.IsValid())
 				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "A package load requires a valid package path."});
-			if (auto Result = AssetPrivate::FAssetLiveLoadGuard::Check("package load", Path.ToString()); !Result)
+			if (!FAssetLiveLoadGuard::Check())
 			{
 				if (OutReport) *OutReport = {.RequestedPath = Path, .PackagePath = Path};
-				return std::unexpected(Result.error());
+				return std::unexpected(FAssetLiveLoadGuard::RejectionError("package load", Path.ToString()));
 			}
 			if (auto Result = FAssetRuntimeState::Get().CheckRequestAdmission(); !Result)
 			{
 				if (OutReport) *OutReport = {.RequestedPath = Path, .PackagePath = Path};
 				return std::unexpected(Result.error());
 			}
-			if (IsAssetRegistryProjectionFenced(Path))
-			{
-				const auto Result = ProjectionPendingError(Path);
-				if (OutReport) *OutReport = {.RequestedPath = Path, .FinalPath = Path,
-					.PackagePath = Path};
-				return std::unexpected(Result.error());
-			}
+			if (IsAssetRegistryProjectionFenced(Path)) return ProjectionPendingError(Path);
 			if (IsPackageLoading(Path))
 				return std::unexpected(UnifiedError::FError{AssetLoadErrors::InUse, "The package is not ready for public loading."});
 			if (DPackage* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded()) return Resident;
@@ -296,8 +285,8 @@ namespace Durin
 		FAssetLoadReport* OutReport) -> std::expected<DObject*, Durin::UnifiedError::FError>
 	{
 		if (OutReport) *OutReport = {.PackagePath = Path.GetPackagePath()};
-		auto Finish = [&](std::expected<void, Durin::UnifiedError::FError> Result, DObject* Object = nullptr,
-			const FObjectPathResolveResult* Resolution = nullptr) -> std::expected<DObject*, Durin::UnifiedError::FError>
+		auto Finish = [&](std::expected<DObject*, UnifiedError::FError> Result,
+			const FObjectPathResolveResult* Resolution = nullptr)
 		{
 			// Package loading resets its own report. Add object request information after it returns.
 			if (OutReport)
@@ -310,7 +299,7 @@ namespace Durin
 					OutReport->ResolvedObjectPath = Resolution->FinalPath;
 					OutReport->CatalogRevision = Resolution->CatalogRevision;
 					OutReport->ObjectRedirectChain = Resolution->RedirectChain;
-					if (Object)
+					if (Result)
 					{
 						OutReport->PackagePath = OutReport->FinalPath;
 						OutReport->RedirectChain.clear();
@@ -320,29 +309,26 @@ namespace Durin
 							OutReport->FinalAssetClassName = Resolution->FinalAssetData->AssetClassName;
 					}
 				}
-				else if (Object)
+				else if (Result)
 				{
 					OutReport->FinalPath = Path.GetPackagePath();
 					OutReport->ResolvedObjectPath = Path;
 				}
 			}
-			if (Result && !Object)
-				Result = std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidObjectGraph, "The object loader returned no object."});
 			if (!Result)
 			{
 				if (Resolution && *Resolution && Resolution->FinalPath != Path)
 					Result.error().PushContext("resolved object", Resolution->FinalPath.ToString());
 				Result.error().PushContext("requested object", Path.ToString());
-				return std::unexpected(std::move(Result.error()));
 			}
-			return Object;
+			return Result;
 		};
-		if (auto Result = AssetPrivate::FAssetLiveLoadGuard::Check("object load", Path.ToString()); !Result)
-			return Finish(Result);
+		if (!FAssetLiveLoadGuard::Check())
+			return Finish(std::unexpected(FAssetLiveLoadGuard::RejectionError("object load", Path.ToString())));
 		if (!Path.IsValid() || Path.IsPackage())
 			return Finish(Error(Durin::AssetLoadErrors::InvalidPath, "An object load requires an exact object path."));
 		if (auto Result = FAssetRuntimeState::Get().CheckRequestAdmission(); !Result)
-			return Finish(Result);
+			return Finish(std::unexpected(std::move(Result.error())));
 		if (ExpectedClass && !ExpectedClass->IsChildOf(DObject::StaticClass()))
 			return Finish(Error(Durin::AssetLoadErrors::TypeMismatch, "An object load requires a DObject class."));
 		const FObjectPathResolveResult Resolution = Durin::ResolveAssetObjectPathForOperation(
@@ -354,19 +340,19 @@ namespace Durin
 				DPackage* Resident = FindResidentPackage(Path.GetPackagePath());
 				DObject* ResidentObject = Private::FindPackageObject(Resident, Path);
 				if (ResidentObject && (!ExpectedClass || ResidentObject->IsA(ExpectedClass)))
-					return Finish({}, ResidentObject);
+					return Finish(ResidentObject);
 			}
-			return Finish(ObjectPathResolutionError(Resolution), nullptr, &Resolution);
+			return Finish(ObjectPathResolutionError(Resolution), &Resolution);
 		}
 		auto Result = LoadPackageDetailed(Resolution.FinalPath.GetPackagePath(), OutReport);
-		if (!Result) return Finish(std::unexpected(std::move(Result.error())), nullptr, &Resolution);
+		if (!Result) return Finish(std::unexpected(std::move(Result.error())), &Resolution);
 		DObject* Object = Private::FindPackageObject(*Result, Resolution.FinalPath);
 		if (!Object)
-			return Finish(Error(AssetLoadErrors::NotFound, "The object is not present in its loaded package."), nullptr, &Resolution);
+			return Finish(Error(AssetLoadErrors::NotFound, "The object is not present in its loaded package."), &Resolution);
 		if (ExpectedClass && !Object->IsA(ExpectedClass))
 			return Finish(Error(AssetLoadErrors::TypeMismatch, std::format(
-				"The loaded object does not match expected class {}.", ExpectedClass->GetQualifiedName())), nullptr, &Resolution);
-		return Finish({}, Object, &Resolution);
+				"The loaded object does not match expected class {}.", ExpectedClass->GetQualifiedName())), &Resolution);
+		return Finish(Object, &Resolution);
 	}
 
 	auto FAssetLoadService::LoadWithInputs(const FSoftObjectPath& Path,
@@ -779,7 +765,8 @@ namespace Durin
 	auto CheckPackageCollectionAllowed() -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (auto Result = AssetPrivate::FAssetLiveLoadGuard::Check("UnloadPackages", ""); !Result) return Result;
+		if (!FAssetLiveLoadGuard::Check())
+			return std::unexpected(FAssetLiveLoadGuard::RejectionError("UnloadPackages"));
 		if (IsGarbageCollecting())
 			return Error(Durin::AssetLoadErrors::InUse, "Cannot unload packages during garbage collection.");
 		if (!FAssetRuntimeState::Get().GetLoadService().IsIdle())
@@ -857,7 +844,8 @@ namespace Durin
 			for (DObject* Asset : Package->GetTopLevelAssets()) Skipped.emplace_back(Asset);
 		}
 		if (CollectPackageExportsByPath(Candidates) != Candidates.size()) bInUse = true;
-		return bInUse ? Error(Durin::AssetLoadErrors::InUse, "Packages remain referenced or have unsaved state.") : std::expected<void, Durin::UnifiedError::FError>{};
+		if (bInUse) return Error(AssetLoadErrors::InUse, "Packages remain referenced or have unsaved state.");
+		return {};
 	}
 
 	auto FAssetRuntimeState::TrackCookedTextureLoad(const std::shared_ptr<FPackageResourceRequest>& Request,
@@ -874,7 +862,7 @@ namespace Durin
 	auto FAssetRuntimeState::Shutdown() -> void
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!AssetPrivate::FAssetLiveLoadGuard::Check("Shutdown", "")) return;
+		if (!FAssetLiveLoadGuard::Check()) return;
 		if (State == EState::Uninitialized || State == EState::Stopped)
 		{
 			SetAssetQueryPublicationEnabled(false);
@@ -920,7 +908,8 @@ namespace Durin
 		-> std::expected<void, UnifiedError::FError>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (auto Result = AssetPrivate::FAssetLiveLoadGuard::Check("Initialize", ""); !Result) return Result;
+		if (!FAssetLiveLoadGuard::Check())
+			return std::unexpected(FAssetLiveLoadGuard::RejectionError("Initialize"));
 		if (State == EState::Running)
 		{
 			if (RuntimeConfiguration == Configuration) return {};
@@ -954,7 +943,7 @@ namespace Durin
 
 	auto FAssetRuntimeState::StopAcceptingRequests() -> void
 	{
-		if (!AssetPrivate::FAssetLiveLoadGuard::Check("StopAcceptingRequests", "")) return;
+		if (!FAssetLiveLoadGuard::Check()) return;
 		if (!IsAcceptingRequests()) return;
 		State = EState::Stopping;
 		DURIN_DEBUG("Asset manager stopped accepting new requests");
@@ -963,7 +952,7 @@ namespace Durin
 	auto FAssetLoadService::FindLoadedObject(const FSoftObjectPath& Path,
 		const DClass* ExpectedClass, DObject* Cached) -> DObject*
 	{
-		if (!AssetPrivate::FAssetLiveLoadGuard::Check("soft-object lookup", Path.ToString())) return nullptr;
+		if (!FAssetLiveLoadGuard::Check()) return nullptr;
 		CheckSoftObjectThread();
 		if (!FAssetRuntimeState::Get().IsAcceptingRequests()) return nullptr;
 		// Catalog, fence, and object-identity changes invalidate the private cache epoch.

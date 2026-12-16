@@ -36,7 +36,6 @@
 #include "Asset/AssetCook.h"
 #include "Asset/References.h"
 #include "Asset/PackageInventory.h"
-#include "Asset/PackageInspection.h"
 #include "NativePackageTestSupport.h"
 #if DURIN_WITH_EDITOR
 	#include "AssetTools/MutationTesting.h"
@@ -1056,7 +1055,7 @@ namespace
 					Durin::FArchiveLogicalTypeDescriptor::BulkData()});
 				CookedBulk.Serialize(Ar, {
 					.Alignment = 16,
-					.StoragePolicy = Durin::EArchiveBulkDataStoragePolicy::AllowExternal});
+					.StoragePolicy = CookedStoragePolicy});
 			}
 		}
 
@@ -1069,6 +1068,7 @@ namespace
 
 		int32 NativeValue = 73;
 		Durin::FBulkData CookedBulk;
+		Durin::EArchiveBulkDataStoragePolicy CookedStoragePolicy = Durin::EArchiveBulkDataStoragePolicy::AllowExternal;
 		Durin::TObjectPtr<Durin::DObject> HardReference;
 		Durin::FSoftObjectPath SoftReference;
 		bool bSkipSuper = false;
@@ -2862,20 +2862,17 @@ TEST(FPackageAssetTests, NullableLoadsResetDiagnosticsAndPreserveResidentObjects
 TEST(FPackageAssetTests, CookInputPreservesIoCancellationAndProjectionCauses)
 {
 	using namespace Durin;
-	auto MakeReadFailure = [] {
-		Durin::UnifiedError::FError Error(PackageReadErrors::IoError);
-		Error.PushContext("file", "source.dasset");
-		return std::expected<void, Durin::UnifiedError::FError>{std::unexpected(std::move(Error))};
-	};
-	const auto Cook = ToCookInputResult(MakeReadFailure());
+	UnifiedError::FError Error(PackageReadErrors::IoError);
+	Error.PushContext("file", "source.dasset");
+	const auto Cook = ToCookInputResult(Error);
 	EXPECT_EQ(Cook.Status, ECookInputStatus::IoError);
 	ASSERT_NE(Cook.GetError(), nullptr);
 	EXPECT_TRUE(Cook.GetError()->Is(PackageReadErrors::IoError));
 	ASSERT_EQ(Cook.GetError()->GetContexts().size(), 1u);
 	EXPECT_EQ(Cook.GetError()->GetContexts()[0].Value, "source.dasset");
-	const std::expected<void, Durin::UnifiedError::FError> Cancelled = std::unexpected(Durin::UnifiedError::FError{AssetLoadErrors::Cancelled});
+	const UnifiedError::FError Cancelled(AssetLoadErrors::Cancelled);
 	EXPECT_EQ(ToCookInputResult(Cancelled).Status, ECookInputStatus::Cancelled);
-	const std::expected<void, Durin::UnifiedError::FError> Pending = std::unexpected(Durin::UnifiedError::FError{AssetLoadErrors::ProjectionPending});
+	const UnifiedError::FError Pending(AssetLoadErrors::ProjectionPending);
 	const auto PendingCook = ToCookInputResult(Pending);
 	EXPECT_EQ(PendingCook.Status, ECookInputStatus::ProjectionPending);
 	ASSERT_NE(PendingCook.GetError(), nullptr);
@@ -4390,7 +4387,7 @@ TEST(FPackageAssetTests, SchemaInspectionRetainsFailedReadEvidence)
 	EXPECT_TRUE(Result.error().Is(PackageReadErrors::IoError));
 	EXPECT_NE(Result.error().GetMessage().find("offset 0"), std::string::npos);
 	EXPECT_NE(Result.error().GetMessage().find(std::format("size {}", Handle.Size())), std::string::npos);
-	const auto Cook = ToCookInputResult(Result);
+	const auto Cook = ToCookInputResult(Result.error());
 	EXPECT_EQ(Cook.Status, ECookInputStatus::IoError);
 	ASSERT_NE(Cook.GetError(), nullptr);
 	EXPECT_TRUE(Cook.GetError()->Is(PackageReadErrors::IoError));
@@ -7555,12 +7552,12 @@ TEST(FPackageAssetTests, BackupCleanupFailurePreservesCommittedContentAndPublish
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, OrdinaryV8PublishesAndLoadsExternalClosure)
+TEST(FPackageAssetTests, OrdinaryPublishesAndLoadsExternalClosure)
 {
 	std::optional<Durin::UnifiedError::FError> ReloadBulkResultError;
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/V6ExternalClosure", Path));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/ExternalClosure", Path));
 	DBulkPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Asset));
 	Durin::FByteBuffer Payload(
@@ -7568,21 +7565,21 @@ TEST(FPackageAssetTests, OrdinaryV8PublishesAndLoadsExternalClosure)
 		std::byte{0x5a});
 	ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
 
-	auto V6Save = Durin::SavePackageDetailed(Asset->GetPackage());
-	ASSERT_TRUE(V6Save) << (V6Save.Error ? V6Save.Error->ToString() : std::string{});
-	const Durin::FPackageCatalogEntry V6Data =
+	auto SavedPackage = Durin::SavePackageDetailed(Asset->GetPackage());
+	ASSERT_TRUE(SavedPackage) << (SavedPackage.Error ? SavedPackage.Error->ToString() : std::string{});
+	const Durin::FPackageCatalogEntry SavedData =
 		Durin::FindPackageExact(Path);
-	ASSERT_TRUE(V6Data);
-	EXPECT_EQ(V6Data->FormatVersion, Durin::ObjectPackage::DastFormatVersion);
+	ASSERT_TRUE(SavedData);
+	EXPECT_EQ(SavedData->FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	std::vector<Durin::FPackageBulkStoragePayload> Storage;
-	const auto Header = Durin::ReadValidatedAssetPackageHeader(V6Data->PhysicalPath, Path, &Storage);
+	const auto Header = Durin::ReadValidatedAssetPackageHeader(SavedData->PhysicalPath, Path, &Storage);
 	ASSERT_TRUE(Header);
 	EXPECT_EQ(Header->FormatVersion, Durin::ObjectPackage::DastFormatVersion);
 	ASSERT_EQ(Storage.size(), 1u);
 	EXPECT_EQ(Storage.front().Descriptor.StorageKind, Durin::EPackageBulkStorageKind::External);
-	const auto Companion = std::filesystem::path(V6Data->PhysicalPath).replace_extension(".dbulk");
+	const auto Companion = std::filesystem::path(SavedData->PhysicalPath).replace_extension(".dbulk");
 	EXPECT_TRUE(std::filesystem::is_regular_file(Companion));
-	EXPECT_EQ(Companion.filename(), "V6ExternalClosure.dbulk");
+	EXPECT_EQ(Companion.filename(), "ExternalClosure.dbulk");
 	std::filesystem::path BackupPath = Companion;
 	BackupPath += ".durin-backup";
 	EXPECT_FALSE(std::filesystem::exists(BackupPath));
@@ -7619,7 +7616,7 @@ TEST(FPackageAssetTests, OrdinaryV8PublishesAndLoadsExternalClosure)
 	EXPECT_TRUE(std::ranges::equal(ReloadedPayload->GetBytes(), Payload));
 
 	Durin::FPackagePath LivePath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/V6LiveLoad", LivePath));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/ExternalLiveLoad", LivePath));
 	DPackageAssetForTest* LiveAsset = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(LivePath, LiveAsset));
 	LiveAsset->Value = 73;
@@ -7759,9 +7756,9 @@ TEST(FPackageAssetTests, BundleAndRenamePreserveCurrentFormat)
 	Durin::FPackagePath SourcePath;
 	Durin::FPackagePath DestinationPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-		"/TestAssets/V6MoveSource", SourcePath));
+		"/TestAssets/ExternalMoveSource", SourcePath));
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-		"/TestAssets/V6MoveDestination", DestinationPath));
+		"/TestAssets/ExternalMoveDestination", DestinationPath));
 	DPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(SourcePath, Asset));
 	Asset->Value = 91;
@@ -8064,10 +8061,10 @@ TEST(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossReloca
 	EXPECT_EQ(Header->ObjectCount, 2);
 	EXPECT_EQ(Header->Dependencies, std::vector{TargetPath});
 	EXPECT_GT(Header->BytesRead, 0u);
-	std::vector<FAssetReferenceEdge> References;
-	const auto Fingerprint = ReadAssetPackageReferences(SourceData->PhysicalPath, SourcePath, References);
-	ASSERT_TRUE(Fingerprint);
-	EXPECT_EQ(Fingerprint->ReaderVersion, ObjectPackage::DastFormatVersion);
+	const auto Snapshot = ReadAssetPackageReferences(SourceData->PhysicalPath, SourcePath);
+	ASSERT_TRUE(Snapshot);
+	EXPECT_EQ(Snapshot->Fingerprint.ReaderVersion, ObjectPackage::DastFormatVersion);
+	const auto& References = Snapshot->Edges;
 	ASSERT_EQ(References.size(), 1);
 	EXPECT_EQ(References.front().SourceFingerprint.ContentHash, Context.GetMainDigest());
 	EXPECT_EQ(std::ranges::count(References, MakeFormerMainObjectPath(TargetPath),
@@ -8117,11 +8114,11 @@ TEST(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossReloca
 	const FAssetPackageReferenceMapping Mapping{TargetPath, ReplacementPath};
 	FByteBuffer Rewritten;
 	ASSERT_TRUE(RewriteAssetPackageReferences(Main, Bulk, SourcePath, std::span(&Mapping, 1), 1, Rewritten));
-	References.clear();
+	std::vector<FAssetReferenceEdge> RewrittenEdges;
 	ObjectPackage::FLinkerTables RewrittenTables;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Rewritten, Bulk, SourcePath, RewrittenTables));
-	ASSERT_TRUE(TaggedPackage::ExtractReferences(RewrittenTables, {.ContentHash = FXxHash128::HashBuffer(Rewritten)}, References));
-	EXPECT_EQ(std::ranges::count(References, MakeTopLevelObjectPath(
+	ASSERT_TRUE(TaggedPackage::ExtractReferences(RewrittenTables, {.ContentHash = FXxHash128::HashBuffer(Rewritten)}, RewrittenEdges));
+	EXPECT_EQ(std::ranges::count(RewrittenEdges, MakeTopLevelObjectPath(
 		ReplacementPath, TargetPath.GetPackageName()),
 		&FAssetReferenceEdge::TargetPath), 1);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
@@ -8175,29 +8172,30 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 		},
 		.Rollback = [&] { ++Rollbacks; }, .bRejectImplicitLiveLoads = true};
 	const FSoftObjectPath TargetObjectPath = MakeFormerMainObjectPath(TargetPath);
+	constexpr uint32 OperationCount = 5;
 	for (uint32 Phase = 0; Phase < 2; ++Phase)
 	{
-		for (uint32 Operation = 0; Operation < 4; ++Operation)
+		for (uint32 Operation = 0; Operation < OperationCount; ++Operation)
 		{
 			TSoftObjectPtr<DPackageAssetForTest> Soft(TargetObjectPath);
 			ASSERT_EQ(Soft.Get(), Target);
 			if (Operation == 0) TargetOwner.Reset();
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(TargetPath));
+			ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(TargetPath));
 			uint32 ProbeCalls = 0;
 			auto Probe = [&] {
 				++ProbeCalls;
 				FAssetLoadReport Report;
 				DPackage* Package = nullptr;
 				DPackageAssetForTest* Object = nullptr;
-				if (Operation == 0)
-					{
-						std::optional<Durin::UnifiedError::FError> LoadedValueError;
-						auto LoadedValue = LoadPackage(TargetPath, &Report, &LoadedValueError);
-						Package = LoadedValue;
-						ASSERT_FALSE(LoadedValue);
-						ASSERT_TRUE(LoadedValueError);
-						EXPECT_TRUE(LoadedValueError->Is(AssetLoadErrors::InUse));
-					}
+				if (Operation == 0 || Operation == 4)
+				{
+					std::optional<UnifiedError::FError> Error;
+					auto Attempt = [&] { Package = LoadPackage(TargetPath, &Report, &Error); };
+					if (Operation == 0) Attempt();
+					else std::thread(Attempt).join();
+					ASSERT_TRUE(Error);
+					EXPECT_TRUE(Error->Is(AssetLoadErrors::InUse));
+				}
 				else if (Operation == 1)
 					{
 						std::optional<Durin::UnifiedError::FError> LoadedValueError;
@@ -8224,7 +8222,7 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 			EXPECT_FALSE(Result) << (Result ? std::string{} : Result.error().ToString());
 			EXPECT_EQ(Loaded, nullptr);
 			EXPECT_EQ(ProbeCalls, 1u);
-			EXPECT_EQ(Rollbacks, Phase * 4 + Operation + 1);
+			EXPECT_EQ(Rollbacks, Phase * OperationCount + Operation + 1);
 			{
 				auto LoadedValue = LoadObject<DPackageAssetForTest>(TargetObjectPath, Durin::EObjectLoadFlags::NoWarn);
 				Target = LoadedValue;
@@ -8561,7 +8559,7 @@ TEST(FPackageAssetTests, PreservesExternalPayloadBytesAndPlacement)
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
 	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/V6ExternalPayload", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ExternalPayload", Path));
 	DBulkPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 	Durin::FByteBuffer Payload(
@@ -8679,13 +8677,15 @@ TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 		DPackage* Package;
 		~FCleanup() { MarkObjectHierarchyAsGarbage(Package); CollectGarbage(Durin::EObjectFlags::Standalone); }
 	} Cleanup{Asset->GetPackage()};
-	for (const size_t Size : {size_t{17}, size_t{EditorBulkDataExternalThreshold + 17}})
+	for (const size_t Size : {size_t{EditorBulkDataExternalThreshold - 1}, size_t{EditorBulkDataExternalThreshold},
+		size_t{EditorBulkDataExternalThreshold + 1}})
 	{
 		const FByteBuffer Payload(Size, std::byte{0x6b});
 		ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
 		FAssetPackageEncodedClosure Encoded;
 		const auto Written = EncodeTestPackage(Asset->GetPackage(), Encoded, Durin::EPackageSaveMode::Complete);
 		ASSERT_TRUE(Written) << Written.Message;
+		EXPECT_EQ(Encoded.BulkBytes.empty(), Size <= EditorBulkDataExternalThreshold);
 		FAssetPackageReadContext Context{.PackageBytes = Encoded.PackageBytes, .PackagePath = Path,
 			.PhysicalBulkBytes = Encoded.BulkBytes.size(), .bResourceBackedBulk = true};
 		ObjectPackage::FLinkerTables Tables;
@@ -9071,6 +9071,31 @@ TEST(FPackageAssetTests, CookedArchiveDispatchesImmutableTargetProjection)
 	EXPECT_NE(Durin::Testing::FindTestTag(VersionLinker, "CookedBulk"), nullptr);
 	EXPECT_EQ(Source->NativeValue, 37);
 	EXPECT_EQ(Source->CookedBulk.GetState(), Durin::EBulkDataState::Detached);
+}
+
+TEST(FPackageAssetTests, CookedBulkCanForceInlineAboveTheExternalThreshold)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ForceInline", Path));
+	DAuthoredArchiveAssetForTest* Source = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
+	const FByteBuffer Payload(EditorBulkDataExternalThreshold + 1, std::byte{0x5a});
+	auto Detached = FBulkData::TryCreateDetached(Payload);
+	ASSERT_TRUE(Detached);
+	Source->CookedBulk = std::move(*Detached);
+	Source->CookedStoragePolicy = EArchiveBulkDataStoragePolicy::ForceInline;
+	FByteBuffer Bytes;
+	const auto Saved = SerializeCookedPackageBytes(Source->GetPackage(), Bytes,
+		{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game});
+	ASSERT_TRUE(Saved) << Saved.Diagnostic;
+	ObjectPackage::FLinkerTables Linker;
+	ASSERT_TRUE(ObjectPackage::ReadPackage(Bytes, {}, Path, Linker));
+	const auto* Tag = Testing::FindTestTag(Linker, "CookedBulk");
+	ASSERT_NE(Tag, nullptr);
+	EXPECT_EQ(Tag->Value.BulkStorage, ObjectPackage::EBulkStorageKind::Inline);
+	EXPECT_EQ(Tag->Value.Bytes, Payload);
 }
 
 TEST(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
@@ -10244,14 +10269,14 @@ namespace
 		const auto Main = FFileHelper::LoadFileToArray(File->PhysicalPath);
 		ASSERT_TRUE(Main);
 		ASSERT_TRUE(ObjectPackage::ReadPackage(*Main, {}, Path, Linker));
-		std::vector<FAssetReferenceEdge> External;
-		const auto Fingerprint = ReadAssetPackageReferences(File->PhysicalPath, Path, External);
-		ASSERT_TRUE(Fingerprint);
-		EXPECT_EQ(Fingerprint->ContentHash, FXxHash128::HashBuffer(*Main));
+		const auto External = ReadAssetPackageReferences(File->PhysicalPath, Path);
+		ASSERT_TRUE(External);
+		EXPECT_EQ(External->Fingerprint.ContentHash, FXxHash128::HashBuffer(*Main));
 		const auto Inventory = ReadAssetPackageInventory(File->PhysicalPath, Path);
-		ASSERT_TRUE(Inventory && Inventory->References);
-		EXPECT_EQ(*Inventory->References, External);
-		ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, *Fingerprint, Edges, true));
+		ASSERT_TRUE(Inventory);
+		ASSERT_FALSE(Inventory->ReferenceError);
+		EXPECT_EQ(Inventory->References, External->Edges);
+		ASSERT_TRUE(AssetPrivate::TaggedPackage::ExtractReferences(Linker, External->Fingerprint, Edges, true));
 	}
 }
 
@@ -10268,21 +10293,56 @@ TEST(FPackageAssetTests, ExactReferenceReadsRequireMatchingIdentityAndBothFileLo
 	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
 	const auto File = FindPackageExact(Path);
 	ASSERT_TRUE(File);
-	std::vector<FAssetReferenceEdge> Edges;
-	ASSERT_TRUE(ReadAssetPackageReferences(File->PhysicalPath, Path, Edges));
-	ASSERT_EQ(Edges.size(), 1u);
-	EXPECT_FALSE(ReadAssetPackageReferences(File->PhysicalPath, Other, Edges));
-	EXPECT_TRUE(Edges.empty());
+	const auto Snapshot = ReadAssetPackageReferences(File->PhysicalPath, Path);
+	ASSERT_TRUE(Snapshot);
+	ASSERT_EQ(Snapshot->Edges.size(), 1u);
+	EXPECT_FALSE(ReadAssetPackageReferences(File->PhysicalPath, Other));
 	for (const auto* Extension : {".dasset", ".dbulk"})
 	{
 		const std::array Files{std::filesystem::path(File->PhysicalPath).replace_extension(Extension)};
 		auto Write = FPackageFileAccess::TryAcquire(Files, true);
 		ASSERT_TRUE(Write);
-		auto Read = ReadAssetPackageReferences(File->PhysicalPath, Path, Edges);
+		auto Read = ReadAssetPackageReferences(File->PhysicalPath, Path);
 		ASSERT_FALSE(Read);
 		EXPECT_TRUE(Read.error().Is(AssetLoadErrors::InUse));
-		EXPECT_TRUE(Edges.empty());
 	}
+}
+
+TEST(FPackageAssetTests, InventoryKeepsExportsWhenReferenceBindingFails)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path, Target;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/PartialInventory", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/InventoryTarget", Target));
+	DSoftPackageAssetForTest* Owner = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Owner));
+	Owner->Direct = MakeFormerMainObjectPath(Target);
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	const auto File = FindPackageExact(Path);
+	ASSERT_TRUE(File);
+	const auto Original = ReadAssetPackageInventory(File->PhysicalPath, Path);
+	ASSERT_TRUE(Original);
+	ASSERT_EQ(Original->References.size(), 1u);
+	ASSERT_FALSE(Original->Exports.empty());
+	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](auto& Linker) {
+		auto& Tags = Linker.Exports.front().Properties;
+		ASSERT_FALSE(Tags.empty());
+		Tags.front().DeclaringType = "Tests::MissingOwner";
+	}));
+	const auto Inventory = ReadAssetPackageInventory(File->PhysicalPath, Path);
+	ASSERT_TRUE(Inventory);
+	ASSERT_EQ(Inventory->Exports.size(), Original->Exports.size());
+	for (size_t Index = 0; Index < Original->Exports.size(); ++Index)
+	{
+		EXPECT_EQ(Inventory->Exports[Index].ObjectPath, Original->Exports[Index].ObjectPath);
+		EXPECT_EQ(Inventory->Exports[Index].ClassName, Original->Exports[Index].ClassName);
+		EXPECT_EQ(Inventory->Exports[Index].OuterId, Original->Exports[Index].OuterId);
+	}
+	EXPECT_TRUE(Inventory->References.empty());
+	ASSERT_TRUE(Inventory->ReferenceError);
+	EXPECT_TRUE(Inventory->ReferenceError->Is(AssetLoadErrors::TypeMismatch));
+	EXPECT_FALSE(ReadAssetPackageInventory(File->PhysicalPath, Target));
 }
 
 TEST(FPackageAssetTests, LinkerReferencesPreserveNestedRoutesAndRejectIncompatibleBindings)
@@ -10476,9 +10536,10 @@ TEST(FPackageAssetTests, MissingSoftFieldsProduceNoReferencesAndLoadWithDefaults
 	ASSERT_TRUE(Durin::SavePackage(OldAsset->GetPackage()));
 	const auto OldData = Durin::FindPackageExact(OldPath);
 	ASSERT_NE(OldData, nullptr);
-	std::vector<Durin::FAssetReferenceEdge> References;
-	ASSERT_TRUE(Durin::ReadAssetPackageReferences(OldData->PhysicalPath, OldPath, References));
-	EXPECT_TRUE(References.empty());
+	const auto Original = Durin::ReadAssetPackageReferences(OldData->PhysicalPath, OldPath);
+	ASSERT_TRUE(Original);
+	EXPECT_TRUE(Original->Edges.empty());
+	EXPECT_FALSE(Original->Fingerprint.ContentHash.IsZero());
 
 	Durin::FPackagePath OmittedPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
@@ -10514,8 +10575,9 @@ TEST(FPackageAssetTests, MissingSoftFieldsProduceNoReferencesAndLoadWithDefaults
 	ASSERT_TRUE(Durin::AdmitAssetPackageToCatalog(OmittedPath));
 	const auto OmittedData = Durin::FindPackageExact(OmittedPath);
 	ASSERT_TRUE(OmittedData);
-	ASSERT_TRUE(Durin::ReadAssetPackageReferences(OmittedData->PhysicalPath, OmittedPath, References));
-	EXPECT_TRUE(References.empty());
+	const auto Saved = Durin::ReadAssetPackageReferences(OmittedData->PhysicalPath, OmittedPath);
+	ASSERT_TRUE(Saved);
+	EXPECT_TRUE(Saved->Edges.empty());
 	{
 		auto LoadedValue = Durin::LoadObject<DSoftPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(OmittedPath), Durin::EObjectLoadFlags::NoWarn);
 		Omitted = LoadedValue;
@@ -10555,7 +10617,12 @@ TEST(FPackageAssetTests, SoftCookReachabilityAddsSoftTargetsButRejectsMissingAnd
 
 	Owner->Direct = MakeFormerMainObjectPath(MissingPath);
 	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
-	EXPECT_FALSE(Durin::BuildCookReachability(std::span<const Durin::FPackagePath>(&OwnerPath, 1), Reachable));
+	const auto Missing = Durin::BuildCookReachability(std::span{&OwnerPath, 1}, Reachable);
+	ASSERT_FALSE(Missing);
+	EXPECT_TRUE(Reachable.empty());
+	EXPECT_TRUE(Missing.error().Is(Durin::AssetLoadErrors::NotFound));
+	ASSERT_FALSE(Missing.error().GetContexts().empty());
+	EXPECT_EQ(Missing.error().GetContexts().back().Key, "operation");
 
 	DMathStructAssetForTest* WrongType = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(WrongTypePath, WrongType));
@@ -10724,9 +10791,10 @@ TEST(FPackageAssetTests, CookCanonicalizesRedirectedRootsReferencesAndPublishedB
 	const std::filesystem::path CanonicalFile = OwnerPhysicalPath;
 	WriteTestBytes(CanonicalFile, CanonicalBytes);
 	const auto Canonical = Durin::ReadAssetPackageInventory(CanonicalFile.generic_string(), OwnerPath);
-	ASSERT_TRUE(Canonical && Canonical->References);
+	ASSERT_TRUE(Canonical);
+	ASSERT_FALSE(Canonical->ReferenceError);
 	EXPECT_EQ(Canonical->Header.Dependencies, std::vector{FinalTargetPath});
-	const auto& CanonicalReferences = *Canonical->References;
+	const auto& CanonicalReferences = Canonical->References;
 	ASSERT_EQ(CanonicalReferences.size(), 2u);
 	EXPECT_EQ(std::ranges::count(CanonicalReferences, MakeTopLevelObjectPath(
 		FinalTargetPath, OldTargetPath.GetPackageName()),
@@ -10887,12 +10955,12 @@ TEST(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRou
 	const auto File = FindPackageExact(Source);
 	ASSERT_TRUE(File);
 	const auto Constructions = GSoftPackageConstructionCount;
-	std::vector<FAssetReferenceEdge> Before, After;
-	ASSERT_TRUE(ReadAssetPackageReferences(File->PhysicalPath, Source, Before));
-	ASSERT_EQ(Before.size(), 1u);
-	ASSERT_EQ(Before.front().Route.size(), 1u);
-	EXPECT_FALSE(Before.front().Route.front().MapKeyToken.empty());
-	EXPECT_EQ(Before.front().TargetPath, MakeFormerMainObjectPath(First));
+	const auto Before = ReadAssetPackageReferences(File->PhysicalPath, Source);
+	ASSERT_TRUE(Before);
+	ASSERT_EQ(Before->Edges.size(), 1u);
+	ASSERT_EQ(Before->Edges.front().Route.size(), 1u);
+	EXPECT_FALSE(Before->Edges.front().Route.front().MapKeyToken.empty());
+	EXPECT_EQ(Before->Edges.front().TargetPath, MakeFormerMainObjectPath(First));
 	EXPECT_EQ(ResolvePackagePath(First).RedirectChain, (std::vector{First, Second}));
 	std::vector<FPackagePath> Reachable;
 	ASSERT_TRUE(BuildCookReachability(std::span{&Source, 1}, Reachable));
@@ -10901,11 +10969,12 @@ TEST(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRou
 	ASSERT_TRUE(Fixup.Result) << Fixup.Result.error().ToString();
 	EXPECT_FALSE(FindPackageExact(First));
 	EXPECT_FALSE(FindPackageExact(Second));
-	ASSERT_TRUE(ReadAssetPackageReferences(File->PhysicalPath, Source, After));
-	ASSERT_EQ(After.size(), 1u);
-	EXPECT_EQ(After.front().TargetPath, MakeFormerMainObjectPath(Final));
-	EXPECT_EQ(After.front().Route, Before.front().Route);
-	EXPECT_NE(After.front().SourceFingerprint.ContentHash, Before.front().SourceFingerprint.ContentHash);
+	const auto After = ReadAssetPackageReferences(File->PhysicalPath, Source);
+	ASSERT_TRUE(After);
+	ASSERT_EQ(After->Edges.size(), 1u);
+	EXPECT_EQ(After->Edges.front().TargetPath, MakeFormerMainObjectPath(Final));
+	EXPECT_EQ(After->Edges.front().Route, Before->Edges.front().Route);
+	EXPECT_NE(After->Edges.front().SourceFingerprint.ContentHash, Before->Edges.front().SourceFingerprint.ContentHash);
 	EXPECT_EQ(GSoftPackageConstructionCount, Constructions);
 }
 #endif
@@ -10966,10 +11035,10 @@ TEST(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
 	{
 		const auto File = Durin::FindPackageExact(Path);
 		ASSERT_TRUE(File);
-		std::vector<Durin::FAssetReferenceEdge> Edges;
-		ASSERT_TRUE(Durin::ReadAssetPackageReferences(File->PhysicalPath, Path, Edges));
-		ASSERT_EQ(Edges.size(), 4u);
-		for (const auto& Edge : Edges) EXPECT_EQ(Edge.TargetPath.GetPackagePath(), NewPath);
+		const auto Snapshot = Durin::ReadAssetPackageReferences(File->PhysicalPath, Path);
+		ASSERT_TRUE(Snapshot);
+		ASSERT_EQ(Snapshot->Edges.size(), 4u);
+		for (const auto& Edge : Snapshot->Edges) EXPECT_EQ(Edge.TargetPath.GetPackagePath(), NewPath);
 	}
 	RestartAssetRuntimeForTests();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
@@ -11588,11 +11657,10 @@ TEST(FPackageAssetTests, InventoryListsNestedExportsAndReferenceReadReturnsConte
 	EXPECT_EQ(Inventory->Exports[0].ClassName, "Tests::DPackageAssetForTest");
 	EXPECT_EQ(Inventory->Exports[1].OuterId, 1u);
 	EXPECT_EQ(Inventory->Exports[1].ObjectName, "InspectedChild");
-	std::vector<Durin::FAssetReferenceEdge> Edges;
-	const auto Fingerprint = Durin::ReadAssetPackageReferences(File.generic_string(), Path, Edges);
-	ASSERT_TRUE(Fingerprint);
-	EXPECT_EQ(Fingerprint->FileSize, std::filesystem::file_size(File));
-	EXPECT_FALSE(Fingerprint->ContentHash.IsZero());
+	const auto Snapshot = Durin::ReadAssetPackageReferences(File.generic_string(), Path);
+	ASSERT_TRUE(Snapshot);
+	EXPECT_EQ(Snapshot->Fingerprint.FileSize, std::filesystem::file_size(File));
+	EXPECT_FALSE(Snapshot->Fingerprint.ContentHash.IsZero());
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
@@ -12007,11 +12075,11 @@ TEST(FPackageAssetTests, SequentialPackageSavesPublishEarlierPackagesBeforeLater
 	EXPECT_TRUE(Durin::FindPackageExact(BlockedPath));
 }
 
-TEST(FPackageAssetTests, OrdinaryV8SavesAreDeterministic)
+TEST(FPackageAssetTests, OrdinarySavesAreDeterministic)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/OrdinaryV8Policy", Path));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/OrdinaryPolicy", Path));
 	DPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Asset));
 	Asset->Value = 41;

@@ -499,19 +499,19 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 			static_cast<std::byte>(Slice));
 
 	const FXxHash128 SourceContentId = Imported.Asset->GetSource().GetBulkData().GetPayloadId();
-	const Durin::FByteBuffer V6SourceBytes(
+	const Durin::FByteBuffer OriginalSourceBytes(
 		ImportedVoxels.begin(), ImportedVoxels.end());
 	FPackagePath AssetPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TextureImportTests/ProductionVolume", AssetPath));
 	const FPackageCatalogEntry PackageEntry = FindPackageExact(AssetPath);
 	ASSERT_TRUE(PackageEntry);
 	ASSERT_EQ(PackageEntry->FormatVersion, ObjectPackage::DastFormatVersion);
-	std::vector<FPackageBulkStoragePayload> V6Storage;
-	const auto V6Header = ReadValidatedAssetPackageHeader(PackageEntry->PhysicalPath, PackageEntry->PackagePath, &V6Storage);
-	ASSERT_TRUE(V6Header);
-	EXPECT_EQ(V6Header->BulkSegmentExtent, 0u);
-	ASSERT_EQ(V6Storage.size(), 1u);
-	EXPECT_EQ(V6Storage.front().Descriptor.StorageKind, EPackageBulkStorageKind::Inline);
+	std::vector<FPackageBulkStoragePayload> SavedStorage;
+	const auto SavedHeader = ReadValidatedAssetPackageHeader(PackageEntry->PhysicalPath, PackageEntry->PackagePath, &SavedStorage);
+	ASSERT_TRUE(SavedHeader);
+	EXPECT_EQ(SavedHeader->BulkSegmentExtent, 0u);
+	ASSERT_EQ(SavedStorage.size(), 1u);
+	EXPECT_EQ(SavedStorage.front().Descriptor.StorageKind, EPackageBulkStorageKind::Inline);
 	const std::filesystem::path SourceStoragePath = PackageEntry->PhysicalPath;
 
 	const auto Reimported = RunVolumeReimport(*Imported.Asset);
@@ -527,14 +527,14 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 	ASSERT_TRUE(Durin::PublishCookContext(Cook, CookRoot)) << Error;
 	EXPECT_TRUE(std::filesystem::exists(CookRoot / "Game/ProductionVolume.dasset"));
 	EXPECT_TRUE(std::filesystem::exists(CookRoot / "Game/ProductionVolume.dbulk"));
-	Durin::FByteBuffer V6CookedPackage;
-	Durin::FByteBuffer V6CookedBulk;
-	auto V6CookedPackageRead = FFileHelper::LoadFileToArray(CookRoot / "Game/ProductionVolume.dasset");
-	ASSERT_TRUE(V6CookedPackageRead) << V6CookedPackageRead.error().GetMessage();
-	V6CookedPackage = std::move(*V6CookedPackageRead);
-	auto V6CookedBulkRead = FFileHelper::LoadFileToArray(CookRoot / "Game/ProductionVolume.dbulk");
-	ASSERT_TRUE(V6CookedBulkRead) << V6CookedBulkRead.error().GetMessage();
-	V6CookedBulk = std::move(*V6CookedBulkRead);
+	Durin::FByteBuffer FirstCookedPackage;
+	Durin::FByteBuffer FirstCookedBulk;
+	auto FirstCookedPackageRead = FFileHelper::LoadFileToArray(CookRoot / "Game/ProductionVolume.dasset");
+	ASSERT_TRUE(FirstCookedPackageRead) << FirstCookedPackageRead.error().GetMessage();
+	FirstCookedPackage = std::move(*FirstCookedPackageRead);
+	auto FirstCookedBulkRead = FFileHelper::LoadFileToArray(CookRoot / "Game/ProductionVolume.dbulk");
+	ASSERT_TRUE(FirstCookedBulkRead) << FirstCookedBulkRead.error().GetMessage();
+	FirstCookedBulk = std::move(*FirstCookedBulkRead);
 
 	ASSERT_TRUE(UnloadPackage(AssetPath));
 	Durin::FByteBuffer CompanionBytes;
@@ -561,7 +561,7 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 	const FSharedByteBuffer ReloadedVoxels = ReloadedSource.GetMipData().GetData();
 	EXPECT_EQ(ReloadedVoxels.size(), 128ull * 128 * 128);
 	EXPECT_TRUE(std::ranges::equal(
-		ReloadedVoxels, V6SourceBytes));
+		ReloadedVoxels, OriginalSourceBytes));
 	EXPECT_EQ(Reloaded->GetSource().GetBulkData().GetPayloadId(), SourceContentId);
 	ASSERT_TRUE(SavePackage(Reloaded->GetPackage()));
 	ASSERT_EQ(FindPackageExact(AssetPath)->FormatVersion,
@@ -583,8 +583,8 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 	auto RepeatedCookedBulkRead = FFileHelper::LoadFileToArray(RollbackCookRoot / "Game/ProductionVolume.dbulk");
 	ASSERT_TRUE(RepeatedCookedBulkRead) << RepeatedCookedBulkRead.error().GetMessage();
 	RepeatedCookedBulk = std::move(*RepeatedCookedBulkRead);
-	EXPECT_EQ(RepeatedCookedPackage, V6CookedPackage);
-	EXPECT_EQ(RepeatedCookedBulk, V6CookedBulk);
+	EXPECT_EQ(RepeatedCookedPackage, FirstCookedPackage);
+	EXPECT_EQ(RepeatedCookedBulk, FirstCookedBulk);
 	ASSERT_TRUE(UnloadPackage(AssetPath));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(AssetPath));
 	EXPECT_FALSE(std::filesystem::exists(SourceStoragePath));

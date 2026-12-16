@@ -56,11 +56,21 @@ namespace Durin
 		auto operator==(const FAssetReferenceEdge&) const -> bool = default;
 	};
 
-	// Reads one validated disk snapshot without loading objects. Returns its fingerprint
-	// even for an empty result. Excludes internal exports and clears the output on failure.
-	ENGINE_API auto ReadAssetPackageReferences(std::string_view PhysicalPath,
-		const FPackagePath& PackagePath, std::vector<FAssetReferenceEdge>& OutReferences)
-		-> std::expected<FAssetPackageFingerprint, UnifiedError::FError>;
+	// One validated disk snapshot. An empty edge list still identifies the file.
+	struct FAssetPackageReferences
+	{
+		FAssetPackageFingerprint Fingerprint;
+		std::vector<FAssetReferenceEdge> Edges;
+	};
+
+	// Excludes internal exports. No objects are loaded.
+	ENGINE_API auto ReadAssetPackageReferences(std::string_view PhysicalPath, const FPackagePath& PackagePath)
+		-> std::expected<FAssetPackageReferences, UnifiedError::FError>;
+
+	// Includes internal targets. An unreadable package has no result and blocks deletion.
+	ENGINE_API auto ReadAssetPackageHardTargets(std::string_view PhysicalPath, const FPackagePath& PackagePath,
+		const std::unordered_set<FTopLevelAssetPath>& ExcludedOwners)
+		-> std::optional<std::unordered_set<FTopLevelAssetPath>>;
 
 	ENGINE_API auto BuildCookReachability(
 		std::span<const FPackagePath> Roots,

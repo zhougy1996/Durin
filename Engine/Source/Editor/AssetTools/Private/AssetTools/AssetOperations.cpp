@@ -55,7 +55,7 @@ namespace Durin
 			if (!Data) return true;
 			const auto Occurrences = Facts.GetPackageReferences(*Data);
 			if (!Occurrences) { Reject(Occurrences.error().ToString()); return true; }
-			return std::ranges::any_of(**Occurrences, [&](const auto& Occurrence) {
+			return std::ranges::any_of(*Occurrences, [&](const auto& Occurrence) {
 				return Occurrence.TargetPath.GetAssetPath() == Alias.GetAssetPath();
 			});
 		}
@@ -196,7 +196,7 @@ namespace Durin
 		});
 		const auto Stores = Facts.GetStores();
 		if (!Stores) return Reject(Stores.error().ToString());
-		const bool ExternalStore = std::ranges::any_of((*Stores)->Stores, [&](const auto& Store) { return std::ranges::any_of(Store.Occurrences, [&](const auto& Occurrence) { return Occurrence.TargetPath == OldPackagePath; }); });
+		const bool ExternalStore = std::ranges::any_of(*Stores, [&](const auto& Store) { return std::ranges::any_of(Store.Occurrences, [&](const auto& Occurrence) { return Occurrence.TargetPath == OldPackagePath; }); });
 		Item.bCreateRedirector = !CaseOnly && SourcePackage && (!SourcePackage->IsNewlyCreated() || !References.FindReferencers(OldPackagePath).empty() || !Soft.empty() || ExternalStore);
 		if (SourcePackage && (Object->GetPackage() != SourcePackage || SourcePackage->IsDirty() != bWasDirty)) return Reject("The source changed while rename was preparing.");
 		for (const auto& Rewrite : Soft)
@@ -388,7 +388,7 @@ namespace Durin
 			if (Mode == ERedirectFixupMode::LeaveFixedUpRedirectors) continue;
 			const auto Stores = Facts.GetStores();
 			if (!Stores) { Reject(Stores.error().ToString()); continue; }
-			if (std::ranges::any_of((*Stores)->Stores, [&](const auto& Store) { return std::ranges::any_of(Store.Occurrences, [&](const auto& Occurrence) { return Occurrence.TargetPath == Old.GetPackagePath(); }); }))
+			if (std::ranges::any_of(*Stores, [&](const auto& Store) { return std::ranges::any_of(Store.Occurrences, [&](const auto& Occurrence) { return Occurrence.TargetPath == Old.GetPackagePath(); }); }))
 			{ Reject("A package-valued external store cannot distinguish the selected redirector from its siblings; the alias is retained."); continue; }
 			if (Alias->HasAnyInternalFlags(EObjectInternalFlags::RootSet) || Private::GetStrongObjectReferenceCount(FObjectKey(Alias)) > 1)
 			{ Reject("A selected redirector is retained by a native owner."); continue; }

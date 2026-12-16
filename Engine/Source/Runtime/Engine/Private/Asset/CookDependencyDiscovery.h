@@ -107,7 +107,11 @@ namespace Durin::AssetPrivate
 		auto CaptureSchema(FInput& Input, FCookPackageBuildInputs& Node) -> FCookInputResult;
 		auto Fail(FCookInputFailure Cause) -> FCookInputResult;
 		auto Fail(const FCookInputResult& Result) -> FCookInputResult;
-		auto Fail(const std::expected<void, Durin::UnifiedError::FError>& Result) -> FCookInputResult { if (auto Cancellation = CheckCancellation(); !Cancellation) return Cancellation; return Fail(ToCookInputResult(Result)); }
+		auto Fail(const UnifiedError::FError& Error) -> FCookInputResult
+		{
+			if (auto Cancellation = CheckCancellation(); !Cancellation) return Cancellation;
+			return Fail(ToCookInputResult(Error));
+		}
 		const FCookRequest& Request;
 		const ITargetPlatform* Platform = nullptr;
 		FAssetRegistrySnapshot Registry;

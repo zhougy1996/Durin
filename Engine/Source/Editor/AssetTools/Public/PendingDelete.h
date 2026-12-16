@@ -7,6 +7,7 @@
 
 namespace Durin
 {
+	namespace AssetToolsPrivate { struct FDeleteReferenceScan; }
 	class ASSETTOOLS_API FPendingDelete
 	{
 	public:
@@ -23,6 +24,8 @@ namespace Durin
 		int32 RemainingMemoryReferences = 0;
 	private:
 		friend class FAssetDeleteModel;
+		auto CheckForReferences(std::span<DObject* const> Roots, std::span<const FStrongObjectPtr* const> Owners,
+			AssetToolsPrivate::FDeleteReferenceScan& Scan) -> void;
 		FStrongObjectPtr Object;
 		bool bNativeOwner = false, bInternal = false;
 	};

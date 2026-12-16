@@ -9,6 +9,20 @@
 
 namespace Durin
 {
+	namespace AssetToolsPrivate
+	{
+		// Lives for one scan or one synchronous revalidation, never across a commit boundary.
+		struct FDeleteReferenceScan
+		{
+			explicit FDeleteReferenceScan(std::span<DObject* const> Roots);
+			auto References(const FPackagePath& Source, const FTopLevelAssetPath& Target) -> bool;
+
+			FAssetRegistrySnapshot Snapshot = CaptureAssetRegistrySnapshot();
+			std::unordered_set<FTopLevelAssetPath> ExcludedOwners;
+			std::unordered_map<FPackagePath, std::optional<std::unordered_set<FTopLevelAssetPath>>> Targets;
+		};
+	}
+
 	struct FAssetDeleteModel::FImpl
 	{
 		EState State = EState::Waiting;
@@ -23,6 +37,7 @@ namespace Durin
 		FAssetReferenceStoreCapture Stores;
 		uint64 RegistryRevision = 0;
 		size_t Scanned = 0;
+		std::optional<AssetToolsPrivate::FDeleteReferenceScan> ReferenceScan;
 		int32 Deleted = 0;
 		bool bAllowed = false, bAttempted = false, bDispatching = false;
 		std::string Diagnostic;

@@ -8,8 +8,6 @@
 
 namespace Durin::PackagePrivate
 {
-	inline constexpr uint64 MaximumPackageStringBytes = 1024 * 1024;
-
 	inline auto GetSerializedTypeSignature(FProperty* Property) -> std::string
 	{
 		if (!Property) return "Invalid";

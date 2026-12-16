@@ -34,10 +34,8 @@ namespace Durin
 		auto Succeeded() const -> bool { return Status == ECookInputStatus::None; }
 		explicit operator bool() const { return Succeeded(); }
 	};
-	inline auto ToCookInputResult(const std::expected<void, Durin::UnifiedError::FError>& Result) -> FCookInputResult
+	inline auto ToCookInputResult(const UnifiedError::FError& Error) -> FCookInputResult
 	{
-		if (Result) return {};
-		const auto& Error = Result.error();
 		const auto Status = Error.Is(AssetLoadErrors::Cancelled) ? ECookInputStatus::Cancelled
 			: Error.Is(PackageReadErrors::IoError) || Error.Is({"AssetRegistry", "IoError"})
 				|| Error.Is({"File", "IoError"}) ? ECookInputStatus::IoError

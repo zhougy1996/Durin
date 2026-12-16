@@ -6,7 +6,7 @@
 #include "Asset/Load.h"
 #include "Asset/MutationExtensions.h"
 #include "Asset/PackageEditing.h"
-#include "Asset/PackageInventory.h"
+#include "Asset/References.h"
 #include "Asset/PackageSerialization.h"
 #include "AssetRegistry/Publication.h"
 #include "AssetRegistry/References.h"
@@ -45,6 +45,28 @@ namespace Durin
 		}
 	}
 
+	AssetToolsPrivate::FDeleteReferenceScan::FDeleteReferenceScan(std::span<DObject* const> Roots)
+	{
+		for (auto* Root : Roots)
+		{
+			if (!IsValid(Root) || !Root->GetPackage()) continue;
+			FTopLevelAssetPath Owner;
+			if (FTopLevelAssetPath::TryCreate(Root->GetPackage()->GetPackagePathIdentity(), Root->GetName(), Owner))
+				ExcludedOwners.insert(std::move(Owner));
+		}
+	}
+
+	auto AssetToolsPrivate::FDeleteReferenceScan::References(const FPackagePath& Source,
+		const FTopLevelAssetPath& Target) -> bool
+	{
+		const auto* Entry = Snapshot.Catalog.FindExact(Source);
+		if (!Entry) return false;
+		auto [It, Added] = Targets.try_emplace(Source);
+		if (Added) It->second = ReadAssetPackageHardTargets(Entry->PhysicalPath, Source, ExcludedOwners);
+		// An unreadable package blocks all its candidate targets in this pass.
+		return !It->second || It->second->contains(Target);
+	}
+
 	FPendingDelete::FPendingDelete(DObject* InObject) : Object(InObject) {}
 	auto FPendingDelete::CheckForReferences(std::span<DObject* const> Roots,
 		std::span<const FStrongObjectPtr* const> Owners) -> void
@@ -53,6 +75,13 @@ namespace Durin
 		const std::array<const FStrongObjectPtr*, 1> DefaultOwners{&Object};
 		if (Roots.empty()) Roots = DefaultRoots;
 		if (Owners.empty()) Owners = DefaultOwners;
+		AssetToolsPrivate::FDeleteReferenceScan Scan(Roots);
+		CheckForReferences(Roots, Owners, Scan);
+	}
+
+	auto FPendingDelete::CheckForReferences(std::span<DObject* const> Roots,
+		std::span<const FStrongObjectPtr* const> Owners, AssetToolsPrivate::FDeleteReferenceScan& Scan) -> void
+	{
 		DiskReferences.clear();
 		RemainingDiskReferences = RemainingMemoryReferences = 0;
 		auto* Target = GetObject();
@@ -64,29 +93,12 @@ namespace Durin
 		FTopLevelAssetPath TargetPath;
 		if (!FTopLevelAssetPath::TryCreate(Package->GetPackagePathIdentity(), Target->GetName(), TargetPath))
 		{ bNativeOwner = true; return; }
-		const auto Snapshot = CaptureAssetRegistrySnapshot();
+		const auto& Snapshot = Scan.Snapshot;
 		std::unordered_set<FPackagePath> Sources{Package->GetPackagePathIdentity()};
 		for (const auto& Edge : Snapshot.References.FindReferencers(Package->GetPackagePathIdentity()))
 			if (Edge.Kind != EAssetReferenceKind::SoftObject) Sources.insert(Edge.SourcePackage);
 		for (const auto& Source : Sources)
-		{
-			const auto* Entry = Snapshot.Catalog.FindExact(Source);
-			if (!Entry) continue;
-			const auto Inventory = ReadAssetPackageInventory(Entry->PhysicalPath, Source, true);
-			if (!Inventory || !Inventory->References)
-			{ DiskReferences.push_back(Source); continue; }
-			const bool Referenced = std::ranges::any_of(*Inventory->References, [&](const FAssetReferenceEdge& Edge) {
-				if (Edge.Kind == EAssetReferenceKind::SoftObject || Edge.TargetPath.GetAssetPath() != TargetPath)
-					return false;
-				// A jointly deleted root owns every export beneath it.
-				const auto* Export = &Inventory->Exports.at(Edge.SourceObjectId - 1);
-				while (Export->OuterId) Export = &Inventory->Exports.at(Export->OuterId - 1);
-				return std::ranges::none_of(Roots, [&](auto* Root) {
-					return Root->GetPackage()->GetPackagePathIdentity() == Source && Export->ObjectName == Root->GetName();
-				});
-			});
-			if (Referenced) DiskReferences.push_back(Source);
-		}
+			if (Scan.References(Source, TargetPath)) DiskReferences.push_back(Source);
 		RemainingDiskReferences = static_cast<int32>(DiskReferences.size());
 	}
 
@@ -101,6 +113,7 @@ namespace Durin
 		if (std::ranges::any_of(Impl->Pending, [Object](const auto& P) { return P->GetObject() == Object; })) return;
 		Impl->Pending.push_back(std::make_unique<FPendingDelete>(Object));
 		Impl->Scanned = 0;
+		Impl->ReferenceScan.reset();
 		Impl->bAllowed = false;
 		SetState(EState::Waiting);
 	}
@@ -134,7 +147,8 @@ namespace Durin
 				if (!Package || std::ranges::any_of(S.Shapes, [Package](const auto& Shape) { return Shape.Package.Get() == Package; })) continue;
 				S.Shapes.push_back({FWeakObjectPtr(Package), Package->IsDirty(), {Package->GetTopLevelAssets().begin(), Package->GetTopLevelAssets().end()}});
 			}
-			S.RegistryRevision = GetAssetCatalogRevision();
+			S.ReferenceScan.emplace(S.Roots);
+			S.RegistryRevision = S.ReferenceScan->Snapshot.Revision;
 			S.bAllowed = !S.Pending.empty() && bool(CheckAssetPackageMutationAllowed()) && bool(CaptureAssetReferenceStores(S.Stores));
 			SetState(EState::Scanning); return;
 		}
@@ -143,7 +157,7 @@ namespace Durin
 			if (S.Scanned < S.Pending.size())
 			{
 				auto& Pending = *S.Pending[S.Scanned++];
-				Pending.CheckForReferences(S.Roots, S.Owners);
+				Pending.CheckForReferences(S.Roots, S.Owners, *S.ReferenceScan);
 				auto* Object = Pending.GetObject();
 				S.bAllowed &= IsValid(Object) && !Pending.bNativeOwner && Pending.RemainingMemoryReferences == 0 && Pending.RemainingDiskReferences == 0;
 				if (IsValid(Object))
@@ -158,6 +172,7 @@ namespace Durin
 				}
 				return;
 			}
+			S.ReferenceScan.reset();
 			SetState(EState::UpdateActions); return;
 		}
 		if (S.State == EState::UpdateActions)
@@ -227,9 +242,10 @@ namespace Durin
 		}
 		FAssetReferenceStoreCapture Stores;
 		if (!CheckAssetPackageMutationAllowed() || !CaptureAssetReferenceStores(Stores) || Stores != S.Stores) return false;
+		AssetToolsPrivate::FDeleteReferenceScan CommitScan(S.Roots);
 		for (const auto& Pending : S.Pending)
 		{
-			Pending->CheckForReferences(S.Roots, S.Owners);
+			Pending->CheckForReferences(S.Roots, S.Owners, CommitScan);
 			if (Pending->bNativeOwner || Pending->RemainingDiskReferences || Pending->RemainingMemoryReferences) return false;
 		}
 		for (const auto& [Path, Expected] : S.Bytes)
@@ -287,10 +303,11 @@ namespace Durin
 				&& Package->IsDirty() == Partial.bDirty && !IsPackageLoading(Package->GetPackagePathIdentity());
 			for (const auto& Shape : S.Shapes)
 				if (Shape.Package.Get() == Package) Safe &= std::ranges::equal(Shape.Exports, Package->GetTopLevelAssets());
+			AssetToolsPrivate::FDeleteReferenceScan PartialScan(S.Roots);
 			for (const auto& Pending : S.Pending)
 				if (Pending->GetObject() && Pending->GetObject()->GetPackage() == Package)
 				{
-					Pending->CheckForReferences(S.Roots, S.Owners);
+					Pending->CheckForReferences(S.Roots, S.Owners, PartialScan);
 					Safe &= !Pending->bNativeOwner && !Pending->RemainingDiskReferences && !Pending->RemainingMemoryReferences;
 				}
 			for (const auto& Root : Partial.Objects) Safe &= !HasDeletionBlocker(Root.Get());

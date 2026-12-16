@@ -26,30 +26,32 @@ namespace Durin::AssetToolsPrivate
 		return *Registry;
 	}
 
-	auto FAssetReferenceFixup::GetPackageReferences(const FPackageData& Data) -> std::expected<const std::vector<FAssetReferenceEdge>*, UnifiedError::FError>
+	auto FAssetReferenceFixup::GetPackageReferences(const FPackageData& Data)
+		-> std::expected<std::span<const FAssetReferenceEdge>, UnifiedError::FError>
 	{
 		if (const auto Found = Packages.find(Data.PackagePath); Found != Packages.end())
 		{
-			const auto& Cached = Found->second;
+			const auto& [PhysicalPath, Snapshot] = Found->second;
+			const auto& Fingerprint = Snapshot.Fingerprint;
 			std::error_code Error;
 			const auto Size = std::filesystem::file_size(Data.PhysicalPath, Error);
 			const auto Time = Error ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(Data.PhysicalPath, Error);
-			if (!Error && Cached.PhysicalPath == Data.PhysicalPath && Cached.Fingerprint.ReaderVersion == Data.FormatVersion
-				&& Cached.Fingerprint.FileSize == Size && Cached.Fingerprint.LastWriteTimeTicks == FileTime::ToStableTicks(Time))
+			if (!Error && PhysicalPath == Data.PhysicalPath && Fingerprint.ReaderVersion == Data.FormatVersion
+				&& Fingerprint.FileSize == Size && Fingerprint.LastWriteTimeTicks == FileTime::ToStableTicks(Time))
 			{
 				const auto Hash = FFileHelper::HashFileXx128(Data.PhysicalPath);
 				if (!Hash) return std::unexpected(ToError(Hash.error()));
-				if (*Hash == Cached.Fingerprint.ContentHash) return &Cached.Occurrences;
+				if (*Hash == Fingerprint.ContentHash) return Snapshot.Edges;
 			}
 		}
-		FPackageReferences Facts{Data.PhysicalPath};
-		auto Fingerprint = ReadAssetPackageReferences(Data.PhysicalPath, Data.PackagePath, Facts.Occurrences);
-		if (!Fingerprint) return std::unexpected(std::move(Fingerprint.error()));
-		Facts.Fingerprint = *Fingerprint;
-		return &Packages.insert_or_assign(Data.PackagePath, std::move(Facts)).first->second.Occurrences;
+		auto Read = ReadAssetPackageReferences(Data.PhysicalPath, Data.PackagePath);
+		if (!Read) return std::unexpected(std::move(Read.error()));
+		FPackageReferences Facts{Data.PhysicalPath, std::move(*Read)};
+		return Packages.insert_or_assign(Data.PackagePath, std::move(Facts)).first->second.Snapshot.Edges;
 	}
 
-	auto FAssetReferenceFixup::GetStores() -> std::expected<const FAssetReferenceStoreCapture*, UnifiedError::FError>
+	auto FAssetReferenceFixup::GetStores()
+		-> std::expected<std::span<const FAssetReferenceStoreSnapshot>, UnifiedError::FError>
 	{
 		if (!Stores)
 		{
@@ -59,7 +61,7 @@ namespace Durin::AssetToolsPrivate
 		}
 		if (GetAssetReferenceStoreRevision() != Stores->RegistryRevision)
 			return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Reference store registrations changed after collection."});
-		return &*Stores;
+		return Stores->Stores;
 	}
 
 	auto CollectSoftObjectPathFixups(DPackage* Package, std::span<const FAssetRenameData> Mappings,

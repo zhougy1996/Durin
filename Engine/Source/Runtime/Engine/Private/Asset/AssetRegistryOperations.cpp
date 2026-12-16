@@ -18,9 +18,6 @@ namespace Durin
 {
 	namespace
 	{
-		template<typename TResolution>
-		auto AssetPathResolutionError(const TResolution& Resolution) -> std::expected<void, Durin::UnifiedError::FError>;
-
 		auto ValidateLoadedAssetClass(std::string_view Name, const DClass* Expected,
 			bool bTopLevel) -> EAssetPathResolveState
 		{
@@ -66,7 +63,7 @@ namespace Durin
 	auto ValidateResolvedAssetForOperation(const FAssetRegistrySnapshot& Snapshot,
 		const FPackagePathResolveResult& Resolution, const DClass* ExpectedClass) -> std::expected<void, Durin::UnifiedError::FError>
 	{
-		if (!Resolution) return AssetPathResolutionError(Resolution);
+		if (!Resolution) return std::unexpected(AssetPathResolutionError(Resolution));
 		std::vector<FPackagePath> Paths = Resolution.RedirectChain;
 		Paths.push_back(Resolution.RequestedPath);
 		Paths.push_back(Resolution.FinalPath);
@@ -76,20 +73,22 @@ namespace Durin
 		if (Assets.size() == 1)
 			Checked.State = ValidateLoadedAssetClass(Assets.front().AssetClassName, ExpectedClass, true);
 		else if (ExpectedClass) Checked.State = EAssetPathResolveState::RedirectTypeMismatch;
-		return Checked ? std::expected<void, Durin::UnifiedError::FError>{} : AssetPathResolutionError(Checked);
+		if (!Checked) return std::unexpected(AssetPathResolutionError(Checked));
+		return {};
 	}
 
 	auto ValidateResolvedAssetForOperation(const FAssetRegistrySnapshot& Snapshot,
 		const FObjectPathResolveResult& Resolution, const DClass* ExpectedClass) -> std::expected<void, Durin::UnifiedError::FError>
 	{
-		if (!Resolution) return AssetPathResolutionError(Resolution);
+		if (!Resolution) return std::unexpected(AssetPathResolutionError(Resolution));
 		std::vector<FPackagePath> Paths{Resolution.RequestedPath.GetPackagePath(), Resolution.FinalPath.GetPackagePath()};
 		for (const auto& Alias : Resolution.RedirectChain) Paths.push_back(Alias.GetPackagePath());
 		if (auto Admission = ValidateAdmission(Snapshot, Paths); !Admission) return Admission;
 		auto Checked = Resolution;
 		Checked.State = ValidateLoadedAssetClass(Checked.FinalAssetData->AssetClassName,
 			ExpectedClass, Checked.FinalPath.IsTopLevelAsset());
-		return Checked ? std::expected<void, Durin::UnifiedError::FError>{} : AssetPathResolutionError(Checked);
+		if (!Checked) return std::unexpected(AssetPathResolutionError(Checked));
+		return {};
 	}
 
 	namespace
@@ -106,37 +105,6 @@ namespace Durin
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError>
 		{
 			return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)});
-		}
-
-		template<typename TResolution>
-		auto AssetPathResolutionError(
-			const TResolution& Resolution
-		) -> std::expected<void, Durin::UnifiedError::FError>
-		{
-			switch (Resolution.State)
-			{
-			case EAssetPathResolveState::Resolved:
-				return {};
-			case EAssetPathResolveState::ProjectionPending:
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::ProjectionPending, std::format("Registry projection for package {} is pending synchronization.",
-						Resolution.FinalPath.ToString())});
-			case EAssetPathResolveState::NotFound:
-				return Error(Durin::AssetLoadErrors::NotFound, std::format("Asset {} is not present in the registry.", Resolution.RequestedPath.ToString()));
-			case EAssetPathResolveState::MissingRedirectTarget:
-				return Error(Durin::AssetLoadErrors::NotFound, std::format("Asset redirect {} has a missing target {}.", Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString()));
-			case EAssetPathResolveState::RedirectCycle:
-				return Error(Durin::AssetLoadErrors::CircularDependency, std::format("Asset redirect {} contains a cycle at {}.", Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString()));
-			case EAssetPathResolveState::RedirectDepthExceeded:
-				return Error(Durin::AssetLoadErrors::CircularDependency, std::format("Asset redirect {} exceeds the maximum redirect depth at {}.", Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString()));
-			case EAssetPathResolveState::UnknownTargetClass:
-				return Error(Durin::AssetLoadErrors::UnknownClass, std::format("Asset {} resolves to a target with an unavailable reflected class.", Resolution.RequestedPath.ToString()));
-			case EAssetPathResolveState::RedirectTypeMismatch:
-				return Error(Durin::AssetLoadErrors::TypeMismatch, std::format("Asset {} resolves to a target with an incompatible class.", Resolution.RequestedPath.ToString()));
-			case EAssetPathResolveState::CorruptRedirector:
-				return Error(Durin::PackageReadErrors::CorruptFile, std::format("CorruptRedirector: asset {} traverses invalid redirect metadata at {}.", Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString()));
-			}
-			return Error(Durin::PackageReadErrors::CorruptFile, "Asset resolution returned an unknown state."
-			);
 		}
 	} // namespace
 
@@ -215,8 +183,8 @@ namespace Durin
 			if (!SourceResolution)
 			{
 				auto ResolutionError = AssetPathResolutionError(SourceResolution);
-				ResolutionError.error().PushContext("operation", std::format("CookReachabilityUnresolvedRoot: {} from {}", Requested.Path.ToString(), Requested.Source));
-				return ResolutionError;
+				ResolutionError.PushContext("operation", std::format("CookReachabilityUnresolvedRoot: {} from {}", Requested.Path.ToString(), Requested.Source));
+				return std::unexpected(std::move(ResolutionError));
 			}
 			if (auto Validation = ValidateResolvedAssetForOperation(
 				RegistrySnapshot, SourceResolution, ExpectedClass); !Validation) return Validation;
@@ -234,17 +202,16 @@ namespace Durin
 				if (!Resolution)
 				{
 					auto ResolutionError = AssetPathResolutionError(Resolution);
-					ResolutionError.error().PushContext("operation", std::format("CookReachabilityUnresolvedHardDependency: {} references {}", Source.ToString(), Dependency.ToString()));
-					return ResolutionError;
+					ResolutionError.PushContext("operation", std::format("CookReachabilityUnresolvedHardDependency: {} references {}", Source.ToString(), Dependency.ToString()));
+					return std::unexpected(std::move(ResolutionError));
 				}
 				if (auto Validation = ValidateResolvedAssetForOperation(
 					RegistrySnapshot, Resolution); !Validation) return Validation;
 				Pending.push_back({Dependency, {}, std::format("hard dependency of {}", Source.ToString())});
 			}
-			std::vector<FAssetReferenceEdge> ExactReferences;
-			if (auto Read = ReadAssetPackageReferences(SourceData->PhysicalPath, Source, ExactReferences); !Read)
-				return std::unexpected(std::move(Read.error()));
-			for (const FAssetReferenceEdge& Reference : ExactReferences)
+			const auto References = ReadAssetPackageReferences(SourceData->PhysicalPath, Source);
+			if (!References) return std::unexpected(References.error());
+			for (const auto& Reference : References->Edges)
 			{
 				if (Reference.Kind == EAssetReferenceKind::Redirect) continue;
 				DClass* ReferenceClass = nullptr;
@@ -262,8 +229,8 @@ namespace Durin
 				if (!Resolution)
 				{
 					auto ResolutionError = AssetPathResolutionError(Resolution);
-					ResolutionError.error().PushContext("operation", std::format("CookReachabilityUnresolvedReference: {} references {}", Source.ToString(), Reference.TargetPath.ToString()));
-					return ResolutionError;
+					ResolutionError.PushContext("operation", std::format("CookReachabilityUnresolvedReference: {} references {}", Source.ToString(), Reference.TargetPath.ToString()));
+					return std::unexpected(std::move(ResolutionError));
 				}
 				if (auto Validation = ValidateResolvedAssetForOperation(
 					RegistrySnapshot, Resolution, ReferenceClass); !Validation) return Validation;

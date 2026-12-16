@@ -3,7 +3,7 @@
 #include "Asset/LoadErrors.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
-#include "DObject/PackageValueCodec.h"
+#include "DObject/PackageTypeSignature.h"
 
 namespace Durin::AssetPrivate::LinkerSchema
 {

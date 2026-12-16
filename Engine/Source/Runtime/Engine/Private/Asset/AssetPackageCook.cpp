@@ -3,6 +3,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/RegistryOperations.h"
+#include "AssetRegistryOperationsInternal.h"
 #include "DObject/PackageLinker.h"
 #include "AssetPackageTaggedCodec.h"
 #include "DObject/Class.h"
@@ -13,47 +14,6 @@ namespace Durin
 	namespace
 	{
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError> { return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)}); }
-		auto AssetPathResolutionError(
-			const FPackagePathResolveResult& Resolution) -> std::expected<void, Durin::UnifiedError::FError>
-		{
-			switch (Resolution.State)
-			{
-			case EAssetPathResolveState::Resolved:
-				return {};
-			case EAssetPathResolveState::ProjectionPending:
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::ProjectionPending, std::format("Registry projection for package {} is pending synchronization.",
-						Resolution.FinalPath.ToString())});
-			case EAssetPathResolveState::NotFound:
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::NotFound, std::format(
-					"Asset {} is not present in the registry.",
-					Resolution.RequestedPath.ToString())});
-			case EAssetPathResolveState::MissingRedirectTarget:
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::NotFound, std::format(
-					"Asset redirect {} has a missing target {}.",
-					Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString())});
-			case EAssetPathResolveState::RedirectCycle:
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::CircularDependency, std::format(
-					"Asset redirect {} contains a cycle at {}.",
-					Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString())});
-			case EAssetPathResolveState::RedirectDepthExceeded:
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::CircularDependency, std::format(
-					"Asset redirect {} exceeds the maximum redirect depth at {}.",
-					Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString())});
-			case EAssetPathResolveState::UnknownTargetClass:
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::UnknownClass, std::format(
-					"Asset {} resolves to a target with an unavailable reflected class.",
-					Resolution.RequestedPath.ToString())});
-			case EAssetPathResolveState::RedirectTypeMismatch:
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, std::format(
-					"Asset {} resolves to a target with an incompatible class.",
-					Resolution.RequestedPath.ToString())});
-			case EAssetPathResolveState::CorruptRedirector:
-				return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, std::format(
-					"CorruptRedirector: asset {} traverses invalid redirect metadata at {}.",
-					Resolution.RequestedPath.ToString(), Resolution.FinalPath.ToString())});
-			}
-			return std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Asset resolution returned an unknown state."});
-		}
 	}
 
 	auto CanonicalizeAssetPackageForCook(
@@ -135,8 +95,8 @@ namespace Durin
 			if (!Resolution)
 			{
 				auto ResolutionError = AssetPathResolutionError(Resolution);
-				ResolutionError.error().PushContext("operation", std::format("CookCanonicalizationUnresolvedReference: {} at {}", Path.ToString(), Route));
-				return ResolutionError;
+				ResolutionError.PushContext("operation", std::format("CookCanonicalizationUnresolvedReference: {} at {}", Path.ToString(), Route));
+				return std::unexpected(std::move(ResolutionError));
 			}
 			if (!Resolution.FinalPackageData
 				|| (!Resolution.FinalPackageData->TopLevelAssets.empty() && std::ranges::all_of(Resolution.FinalPackageData->TopLevelAssets, &FAssetData::IsRedirector)))

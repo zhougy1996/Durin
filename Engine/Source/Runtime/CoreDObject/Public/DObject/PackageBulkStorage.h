@@ -2,11 +2,15 @@
 
 #include "CoreMinimal.h"
 
-#include "CoreDObjectAPI.h"
+#include "Hash/XxHash.h"
+#include "Serialization/SharedByteBuffer.h"
 #include "Misc/Guid.h"
 
 namespace Durin
 {
+	inline constexpr uint64 EditorBulkDataExternalThreshold = 256ull * 1024ull;
+	inline constexpr uint32 EditorBulkDataExternalAlignment = 16;
+
 	// Selects whether authored payload bytes accompany their descriptor in DAST or a local companion.
 	enum class EPackageBulkStorageKind : uint8 { Inline, External };
 
@@ -17,7 +21,6 @@ namespace Durin
 		uint64 LogicalByteCount = 0;
 		uint64 StoredByteCount = 0;
 		FXxHash128 ContentHash;
-		FXxHash128 ContainerHash;
 		EPackageBulkStorageKind StorageKind = EPackageBulkStorageKind::Inline;
 		uint64 SegmentOffset = 0;
 		uint32 Alignment = 1;
@@ -25,7 +28,7 @@ namespace Durin
 		auto operator==(const FPackageBulkStorageDescriptor&) const -> bool = default;
 	};
 
-	// Carries verified external authored bytes into package publication.
+	// Inventory shares the validated external slice. Inline entries need no buffer.
 	struct FPackageBulkStoragePayload
 	{
 		FPackageBulkStorageDescriptor Descriptor;

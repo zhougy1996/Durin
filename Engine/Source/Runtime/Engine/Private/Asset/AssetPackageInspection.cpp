@@ -1,4 +1,3 @@
-#include "Asset/PackageInspection.h"
 #include "AssetPackageInspectionInternal.h"
 #include "AssetRuntimeStateInternal.h"
 #include "Misc/UnifiedError.h"
@@ -14,14 +13,10 @@
 
 namespace Durin
 {
-	using AssetPrivate::LoadPackageBulkBytes;
 	namespace
 	{
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError> { return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)}); }
-	}
 
-	namespace AssetPrivate
-	{
 		auto LoadPackageBulkBytes(std::string_view PhysicalPath,
 			FByteBuffer& OutBytes) -> std::expected<void, Durin::UnifiedError::FError>
 		{
@@ -40,6 +35,17 @@ namespace Durin
 			OutBytes = std::move(*Loaded);
 			return {};
 		}
+	}
+
+	auto AssetPrivate::ReadPackageWithCompanion(std::string_view PhysicalPath, const FPackagePath& PackagePath,
+		FByteView Main, ObjectPackage::FLinkerTables& Linker, FSharedByteBuffer* OutSegment)
+		-> std::expected<void, UnifiedError::FError>
+	{
+		FByteBuffer BulkBytes;
+		if (auto Read = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Read) return Read;
+		if (auto Read = TaggedPackage::ReadLinker({Main, BulkBytes, PackagePath}, Linker); !Read) return Read;
+		if (OutSegment) *OutSegment = FSharedByteBuffer::Take(std::move(BulkBytes));
+		return {};
 	}
 
 	auto ValidateAssetPackageBytes(FByteView Bytes,
@@ -68,12 +74,8 @@ namespace Durin
 			const auto MainDigest = FXxHash128::HashBuffer(*Bytes);
 			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(PackagePath, MainDigest); !Valid)
 				return std::unexpected(std::move(Valid.error()));
-			FByteBuffer BulkBytes;
-			if (auto Result = LoadPackageBulkBytes(PhysicalPath, BulkBytes); !Result)
-				return std::unexpected(std::move(Result.error()));
-			if (auto Result = AssetPrivate::TaggedPackage::ReadLinker({*Bytes, BulkBytes, PackagePath}, Linker); !Result)
-				return std::unexpected(std::move(Result.error()));
-			if (OutSegment) *OutSegment = FSharedByteBuffer::Take(std::move(BulkBytes));
+			if (auto Read = AssetPrivate::ReadPackageWithCompanion(PhysicalPath, PackagePath, *Bytes, Linker, OutSegment); !Read)
+				return std::unexpected(std::move(Read.error()));
 			return FAssetPackageFingerprint{.FileSize = Bytes->size(), .LastWriteTimeTicks = *Timestamp,
 				.ContentHash = MainDigest, .ReaderVersion = ObjectPackage::DastFormatVersion};
 		}
@@ -111,8 +113,8 @@ namespace Durin
 		auto Fingerprint = ReadPackageTables(PhysicalPath, PackagePath, Linker);
 		if (!Fingerprint) return std::unexpected(std::move(Fingerprint.error()));
 		FAssetPackageInventory Result;
-		if (auto Read = AssetPrivate::TaggedPackage::ExtractReferences(Linker, *Fingerprint, *Result.References, bIncludeInternal); !Read)
-			Result.References = std::unexpected(std::move(Read.error()));
+		if (auto Read = AssetPrivate::TaggedPackage::ExtractReferences(Linker, *Fingerprint, Result.References, bIncludeInternal); !Read)
+			Result.ReferenceError = std::move(Read.error());
 		Result.Exports.reserve(Linker.Exports.size());
 		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
 		{
@@ -128,15 +130,45 @@ namespace Durin
 		return Result;
 	}
 
-	auto ReadAssetPackageReferences(std::string_view PhysicalPath, const FPackagePath& PackagePath,
-		std::vector<FAssetReferenceEdge>& OutReferences) -> std::expected<FAssetPackageFingerprint, UnifiedError::FError>
+	auto ReadAssetPackageHardTargets(std::string_view PhysicalPath, const FPackagePath& PackagePath,
+		const std::unordered_set<FTopLevelAssetPath>& ExcludedOwners)
+		-> std::optional<std::unordered_set<FTopLevelAssetPath>>
 	{
-		OutReferences.clear();
 		ObjectPackage::FLinkerTables Linker;
 		auto Fingerprint = ReadPackageTables(PhysicalPath, PackagePath, Linker);
-		if (!Fingerprint) return Fingerprint;
-		if (auto Result = AssetPrivate::TaggedPackage::ExtractReferences(Linker, *Fingerprint, OutReferences); !Result)
-			return std::unexpected(std::move(Result.error()));
-		return Fingerprint;
+		if (!Fingerprint) return std::nullopt;
+		std::vector<FAssetReferenceEdge> Edges;
+		if (!AssetPrivate::TaggedPackage::ExtractReferences(Linker, *Fingerprint, Edges, true)) return std::nullopt;
+
+		std::unordered_set<FTopLevelAssetPath> Targets;
+		std::unordered_map<uint64, bool> Excluded;
+		for (const auto& Edge : Edges)
+		{
+			if (Edge.Kind == EAssetReferenceKind::SoftObject) continue;
+			auto [It, Added] = Excluded.try_emplace(Edge.SourceObjectId, false);
+			if (Added)
+			{
+				const auto* Export = &Linker.Exports.at(Edge.SourceObjectId - 1);
+				while (Export->Outer.IsExport()) Export = &Linker.Exports.at(Export->Outer.GetTableIndex());
+				FTopLevelAssetPath Owner;
+				if (!FTopLevelAssetPath::TryCreate(PackagePath, Export->ObjectName, Owner))
+					return std::nullopt;
+				It->second = ExcludedOwners.contains(Owner);
+			}
+			if (!It->second) Targets.insert(Edge.TargetPath.GetAssetPath());
+		}
+		return Targets;
+	}
+
+	auto ReadAssetPackageReferences(std::string_view PhysicalPath, const FPackagePath& PackagePath)
+		-> std::expected<FAssetPackageReferences, UnifiedError::FError>
+	{
+		ObjectPackage::FLinkerTables Linker;
+		auto Fingerprint = ReadPackageTables(PhysicalPath, PackagePath, Linker);
+		if (!Fingerprint) return std::unexpected(std::move(Fingerprint.error()));
+		FAssetPackageReferences Result{*Fingerprint};
+		if (auto Read = AssetPrivate::TaggedPackage::ExtractReferences(Linker, *Fingerprint, Result.Edges); !Read)
+			return std::unexpected(std::move(Read.error()));
+		return Result;
 	}
 }

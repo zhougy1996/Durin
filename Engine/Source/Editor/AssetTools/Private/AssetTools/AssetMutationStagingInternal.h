@@ -2,12 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
-#include "Asset/LoadErrors.h"
 
 #include "AssetRegistry/PackageTypes.h"
 #include "AssetMutationResultInternal.h"
 #include "Misc/Paths.h"
-#include "Misc/MountPaths.h"
 
 namespace Durin::AssetToolsPrivate
 {
@@ -25,7 +23,6 @@ namespace Durin::AssetToolsPrivate
 		FPackagePath RegistryPath;
 		EAssetMutationPublicationRole Role =
 			EAssetMutationPublicationRole::RealAsset;
-		bool bPreExists = false;
 		bool bPostExists = false;
 		FByteView PreBytes;
 		FByteView PostBytes;
@@ -37,7 +34,6 @@ namespace Durin::AssetToolsPrivate
 		FPackagePath RegistryPath;
 		EAssetMutationPublicationRole Role =
 			EAssetMutationPublicationRole::RealAsset;
-		bool bPreExists = false;
 		bool bPostExists = false;
 		std::filesystem::path StagedPostPath;
 		FXxHash128 StagedPostHash;
@@ -71,21 +67,6 @@ namespace Durin::AssetToolsPrivate
 		FAssetMutationStaging& Staging,
 		const FMutationStageRequest& Request,
 		size_t& OutEntryIndex, std::optional<UnifiedError::FError>* OutError = nullptr) -> bool;
-	auto NormalizePhysicalPath(const std::filesystem::path& Path)
-		-> std::filesystem::path;
-	auto LoadRelocationBytes(
-		const std::filesystem::path& Path,
-		FByteBuffer& OutBytes) -> std::expected<void, Durin::UnifiedError::FError>;
-	auto SaveRelocationBytes(
-		const std::filesystem::path& Path,
-		FByteView Bytes, std::optional<UnifiedError::FError>* OutError = nullptr) -> bool;
-	auto FingerprintRelocationFile(
-		const std::filesystem::path& Path,
-		FAssetPackageFingerprint& OutFingerprint) -> std::expected<void, Durin::UnifiedError::FError>;
-	auto IsWritableRelocationPath(
-		const std::filesystem::path& Path,
-		const FMountPoint*& OutMount,
-		std::string& OutError) -> bool;
 	auto PublishRelocationFile(const FAssetMutationStagingEntry& Entry, std::optional<UnifiedError::FError>* OutError = nullptr)
 		-> bool;
 }

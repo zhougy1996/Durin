@@ -35,8 +35,8 @@ namespace Durin
 
 	auto CheckAssetPackageMutationAllowed() -> std::expected<void, UnifiedError::FError>
 	{
-		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("mutation", ""); !Guard)
-			return Guard;
+		if (!AssetPrivate::FAssetLiveLoadGuard::Check())
+			return std::unexpected(AssetPrivate::FAssetLiveLoadGuard::RejectionError("mutation"));
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const auto& Runtime = FAssetRuntimeState::Get();
 		if (auto Admission = Runtime.CheckRequestAdmission(); !Admission)

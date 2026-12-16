@@ -539,26 +539,28 @@ namespace
 			Packages.push_back(std::move(Package));
 		}
 
+		// Keep first-occurrence group numbering even when duplicate pairs interleave.
+		std::unordered_map<FXxHash128, std::vector<FQualificationDescriptor*>> Candidates;
+		for (auto& Package : Packages)
+			for (auto& Item : Package.Descriptors)
+				if (!Item.ExternalBytes.IsEmpty())
+					Candidates[Item.Descriptor.ContentHash].push_back(&Item);
+
 		uint64 NextDuplicateGroup = 1;
-		std::vector<FQualificationDescriptor*> External;
-		for (FPackage& Package : Packages)
-			for (FQualificationDescriptor& Descriptor : Package.Descriptors)
-				if (!Descriptor.ExternalBytes.IsEmpty())
-					External.push_back(&Descriptor);
-		for (size_t LeftIndex = 0; LeftIndex < External.size(); ++LeftIndex)
-		{
-			FQualificationDescriptor& Left = *External[LeftIndex];
-			for (size_t RightIndex = LeftIndex + 1; RightIndex < External.size(); ++RightIndex)
+		for (auto& Package : Packages)
+			for (auto& Item : Package.Descriptors)
 			{
-				FQualificationDescriptor& Right = *External[RightIndex];
-				if (Left.Descriptor.ContentHash != Right.Descriptor.ContentHash
-					|| Left.ExternalBytes.GetSize() != Right.ExternalBytes.GetSize()
-					|| !std::ranges::equal(Left.ExternalBytes.GetBytes(), Right.ExternalBytes.GetBytes()))
-					continue;
-				if (Left.ExactDuplicateGroup == 0) Left.ExactDuplicateGroup = NextDuplicateGroup++;
-				Right.ExactDuplicateGroup = Left.ExactDuplicateGroup;
+				if (Item.ExternalBytes.IsEmpty() || Item.ExactDuplicateGroup) continue;
+				for (auto* Other : Candidates.at(Item.Descriptor.ContentHash))
+				{
+					if (Other == &Item || Other->ExactDuplicateGroup
+						|| Item.ExternalBytes.GetSize() != Other->ExternalBytes.GetSize()
+						|| !std::ranges::equal(Item.ExternalBytes.GetBytes(), Other->ExternalBytes.GetBytes()))
+						continue;
+					if (!Item.ExactDuplicateGroup) Item.ExactDuplicateGroup = NextDuplicateGroup++;
+					Other->ExactDuplicateGroup = Item.ExactDuplicateGroup;
+				}
 			}
-		}
 
 		FJsonDocument Document;
 		FJsonNodeRef Root = Document.GetMutableRoot();
@@ -590,7 +592,8 @@ namespace
 				DescriptorNode.SetChildValue("logicalBytes", Descriptor.LogicalByteCount);
 				DescriptorNode.SetChildValue("storedBytes", Descriptor.StoredByteCount);
 				DescriptorNode.SetChildValue("contentHash", Descriptor.ContentHash.ToString());
-				DescriptorNode.SetChildValue("containerHash", Descriptor.ContainerHash.ToString());
+				// Schema 2 reserves this field. DAST stores a segment digest on the package.
+				DescriptorNode.SetChildValue("containerHash", FXxHash128{}.ToString());
 				DescriptorNode.SetChildValue("storage",
 					Descriptor.StorageKind == EPackageBulkStorageKind::Inline ? "Inline" : "External");
 				DescriptorNode.SetChildValue("companionPath", Item.CompanionPath.generic_string());
@@ -647,23 +650,20 @@ namespace
 				ObjectNode.SetChildValue("path", Object.ObjectPath);
 			}
 
-			const auto& ReferenceResult = Result->References;
+			const auto& ReferenceError = Result->ReferenceError;
 			PackageNode.SetChildValue("referenceInspection",
-				ReferenceResult ? "Ready" : "Failed");
-			PackageNode.SetChildValue("referenceDiagnostic", ReferenceResult ? std::string{} : ReferenceResult.error().ToString());
+				ReferenceError ? "Failed" : "Ready");
+			PackageNode.SetChildValue("referenceDiagnostic", ReferenceError ? ReferenceError->ToString() : std::string{});
 			FJsonNodeRef ReferenceArray = PackageNode.AddArray("references");
-			if (ReferenceResult)
+			for (const FAssetReferenceEdge& Reference : Result->References)
 			{
-				for (const FAssetReferenceEdge& Reference : *ReferenceResult)
-				{
-					FJsonNodeRef ReferenceNode = ReferenceArray.AppendObject();
-					ReferenceNode.SetChildValue("kind",
-						Reference.Kind == EAssetReferenceKind::HardObject ? "Hard"
-						: Reference.Kind == EAssetReferenceKind::SoftObject ? "Soft" : "Redirect");
-					ReferenceNode.SetChildValue("sourceObjectId", Reference.SourceObjectId);
-					ReferenceNode.SetChildValue("route", Reference.DisplayRoute);
-					ReferenceNode.SetChildValue("target", Reference.TargetPath.ToString());
-				}
+				FJsonNodeRef ReferenceNode = ReferenceArray.AppendObject();
+				ReferenceNode.SetChildValue("kind",
+					Reference.Kind == EAssetReferenceKind::HardObject ? "Hard"
+					: Reference.Kind == EAssetReferenceKind::SoftObject ? "Soft" : "Redirect");
+				ReferenceNode.SetChildValue("sourceObjectId", Reference.SourceObjectId);
+				ReferenceNode.SetChildValue("route", Reference.DisplayRoute);
+				ReferenceNode.SetChildValue("target", Reference.TargetPath.ToString());
 			}
 		}
 		return Document.ToString();

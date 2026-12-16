@@ -4,7 +4,7 @@ Summary: Define reflected BulkData values, canonical DAST placement, package-res
 
 Modules: Engine, CoreDObject, AssetRegistry
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 BulkData is a reflected field contract. The field owns bounded logical storage
 facts and optional memory; the package owns physical placement and integrity;
@@ -110,6 +110,12 @@ Releasing a geometry handle/cache never discards canonical memory-backed source
 bytes. The persistent source retains its original reflected type and four wire
 fields; moving their C++ declarations does not rename package declaring identity.
 See [StaticMesh source ownership](../Assets/Families/StaticMeshBuilding.md).
+
+Package capture selects external storage only above 256 KiB and honors
+`ForceInline` at every size. Discovery records descriptors. Emission
+verifies the same placement and content identity, snapshots payload bytes
+once and transfers the captured buffers to Linker values. The package
+writer computes the digest of the assembled external segment.
 
 Package loading, resource preparation and storage inventory collect BulkData
 entries directly from validated Linker values, including nested fields.

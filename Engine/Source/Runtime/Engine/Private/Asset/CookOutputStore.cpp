@@ -2,7 +2,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Misc/FileHelper.h"
-#include "Asset/PackageInspection.h"
+#include "Asset/PackageInventory.h"
 namespace Durin
 {
 	using namespace AssetPrivate;

@@ -18,11 +18,6 @@ namespace Durin::AssetToolsPrivate
 		auto Reject(std::optional<UnifiedError::FError>* OutError, UnifiedError::FError Error) -> bool
 		{ if (OutError) *OutError = std::move(Error); return false; }
 
-		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError>
-		{
-			return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)});
-		}
-
 		auto MakeMutationOperationId() -> std::string
 		{
 			static std::atomic<uint64> Counter = 1;
@@ -79,24 +74,13 @@ namespace Durin::AssetToolsPrivate
 		Staging.OperationId = MakeMutationOperationId();
 	}
 
-	auto NormalizePhysicalPath(const std::filesystem::path& Path)
+	static auto NormalizePhysicalPath(const std::filesystem::path& Path)
 		-> std::filesystem::path
 	{
 		return std::filesystem::absolute(Path).lexically_normal();
 	}
 
-	auto LoadRelocationBytes(
-		const std::filesystem::path& Path,
-		FByteBuffer& OutBytes) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		OutBytes.clear();
-		auto Loaded = FFileHelper::LoadFileToArray(Path);
-		if (!Loaded) return std::unexpected(ToError(Loaded.error()));
-		OutBytes = std::move(*Loaded);
-		return {};
-	}
-
-	auto SaveRelocationBytes(
+	static auto SaveRelocationBytes(
 		const std::filesystem::path& Path,
 		FByteView Bytes, std::optional<UnifiedError::FError>* OutError) -> bool
 	{
@@ -106,18 +90,7 @@ namespace Durin::AssetToolsPrivate
 		return true;
 	}
 
-	auto FingerprintRelocationFile(
-		const std::filesystem::path& Path,
-		FAssetPackageFingerprint& OutFingerprint) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		FByteBuffer Bytes;
-		auto Result = LoadRelocationBytes(Path, Bytes);
-		if (!Result) return Result;
-		return FingerprintAssetPackageBytes(
-			Path.generic_string(), Bytes, OutFingerprint);
-	}
-
-	auto IsWritableRelocationPath(
+	static auto IsWritableRelocationPath(
 		const std::filesystem::path& Path,
 		const FMountPoint*& OutMount,
 		std::string& OutError) -> bool
@@ -177,7 +150,6 @@ namespace Durin::AssetToolsPrivate
 			.PhysicalPath = Normalized,
 			.RegistryPath = Request.RegistryPath,
 			.Role = Request.Role,
-			.bPreExists = Request.bPreExists,
 			.bPostExists = Request.bPostExists};
 		if (Request.bPostExists)
 		{
@@ -188,15 +160,11 @@ namespace Durin::AssetToolsPrivate
 		const FMountPoint* Mount = nullptr;
 		if (!IsWritableRelocationPath(Normalized, Mount, PathError))
 			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, std::move(PathError)});
-		if (Request.bPreExists && IsReadOnlyMutationInput(Normalized))
+		if (IsReadOnlyMutationInput(Normalized))
 			return Reject(OutError, UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, std::format(
 				"Asset mutation input is read-only: {}.", Key)});
-		if (Request.bPreExists)
-		{
-			if (auto Prepared = FingerprintAssetPackageBytes(
-				Key, Request.PreBytes, Entry.ExpectedPreFingerprint); !Prepared)
-				return Reject(OutError, std::move(Prepared.error()));
-		}
+		if (auto Prepared = FingerprintAssetPackageBytes(Key, Request.PreBytes, Entry.ExpectedPreFingerprint); !Prepared)
+			return Reject(OutError, std::move(Prepared.error()));
 
 		if (const auto Existing = Staging.EntryIndices.find(Key);
 			Existing != Staging.EntryIndices.end())
@@ -247,25 +215,11 @@ namespace Durin::AssetToolsPrivate
 			std::filesystem::remove_all(Root, CleanupError);
 			if (!CleanupError) std::erase(Staging.Roots, Root);
 		};
-		if (Request.bPreExists)
+		if (!SaveRelocationBytes(BackupPath, Request.PreBytes, OutError)
+			|| (Request.bPostExists && !SaveRelocationBytes(Entry.StagedPostPath, Request.PostBytes, OutError)))
 		{
-			const bool Result = SaveRelocationBytes(
-				BackupPath, Request.PreBytes, OutError);
-			if (!Result)
-			{
-				CleanupStagedEntry();
-				return Result;
-			}
-		}
-		if (Request.bPostExists)
-		{
-			const bool Result = SaveRelocationBytes(
-				Entry.StagedPostPath, Request.PostBytes, OutError);
-			if (!Result)
-			{
-				CleanupStagedEntry();
-				return Result;
-			}
+			CleanupStagedEntry();
+			return false;
 		}
 		Staging.Entries.push_back(std::move(Entry));
 		Staging.EntryIndices.emplace(Key, Index);
@@ -285,15 +239,14 @@ namespace Durin::AssetToolsPrivate
 				return Reject(OutError, ToError(FFileSystemError{std::format("Failed to remove: {}.", FFilePath(Entry.PhysicalPath).generic_string()), RemoveError}));
 			return true;
 		}
-		FByteBuffer Bytes;
-		if (auto Prepared = LoadRelocationBytes(Entry.StagedPostPath, Bytes); !Prepared)
-			return Reject(OutError, std::move(Prepared.error()));
+		auto Bytes = FFileHelper::LoadFileToArray(Entry.StagedPostPath);
+		if (!Bytes) return Reject(OutError, ToError(Bytes.error()));
 		std::error_code DirectoryError;
 		std::filesystem::create_directories(
 			Entry.PhysicalPath.parent_path(), DirectoryError);
 		if (DirectoryError)
 			return Reject(OutError, ToError(FFileSystemError{std::format("Failed to create parent directories: {}.", (Entry.PhysicalPath.parent_path()).generic_string()), DirectoryError}));
-		return SaveRelocationBytes(Entry.PhysicalPath, Bytes, OutError);
+		return SaveRelocationBytes(Entry.PhysicalPath, *Bytes, OutError);
 	}
 
 }
