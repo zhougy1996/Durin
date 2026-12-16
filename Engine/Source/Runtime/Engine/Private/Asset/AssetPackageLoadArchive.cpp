@@ -8,7 +8,7 @@
 #include "AssetRuntimeStateInternal.h"
 #include "AssetPackageLinkerSchema.h"
 #include "Asset/EditorBulkData.h"
-#include "Asset/EditorBulkDataStorage.h"
+#include "AssetPackageTaggedCodec.h"
 #include "DObject/PackageValueCodec.h"
 
 #include "DObject/Archive.h"
@@ -167,9 +167,7 @@ namespace Durin::AssetPrivate
 					|| (bExternal && (Source.BulkAlignment != EditorBulkDataExternalAlignment
 						|| Source.BulkOffset % Source.BulkAlignment != 0)))
 				{ Invalid("Invalid bulk descriptor metadata or element size."); return; }
-				FGuid Id{static_cast<uint32>(Hash.HashLow), static_cast<uint32>(Hash.HashLow >> 32),
-					static_cast<uint32>(Hash.HashHigh), static_cast<uint32>(Hash.HashHigh >> 32)};
-				if (!Id.IsValid()) Id.A = 1;
+				const auto Id = TaggedPackage::BulkPayloadId(Hash);
 				FArchiveBulkDataValue Loaded{.PayloadId = Id, .LogicalSize = Size, .StoredSize = Size,
 					.ContentHash = Hash, .StorageKind = bExternal ? EArchiveBulkDataStorageKind::External : EArchiveBulkDataStorageKind::Inline,
 					.SegmentOffset = bExternal ? Source.BulkOffset : 0, .Alignment = Source.BulkAlignment};

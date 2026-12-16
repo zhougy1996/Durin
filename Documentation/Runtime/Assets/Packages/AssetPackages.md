@@ -903,19 +903,24 @@ not carry fault callbacks or fault-point enums.
 
 ## Construct-Free Inspection And Mutation
 
-Engine inspection consumes validated linker tables and projects immutable
-objects, fields, recursive values, hard/soft references, and BulkData storage
-descriptors without constructing the inspected classes. It loads no dependency,
-invokes no serializer or `PostLoad`, changes no dirty state, and never publishes
-files. Texture and other asset-family inspectors add semantic interpretation
-outside this package boundary.
+Inspection reads validated linker tables without constructing exports, loading
+dependencies, invoking serializers or changing dirty state. Unlike the bounded
+Registry read, `ReadValidatedAssetPackageHeader` checks the mounted identity,
+exports and required companion bytes before returning metadata. Storage tools
+can request BulkData descriptors and shared external slices from that same read.
+
+`ReadAssetPackageInventory` returns metadata, export identities and exact
+references from one snapshot. Export IDs index the export list starting at
+one. A reference binding error leaves export identities available for audits.
+Callers that require complete references must check both results.
 
 Mutation tools use Registry package edges to select candidates, then open only
 those requiring exact inspection. `ReadAssetPackageReferences` reads the main
 file and companion under shared read access, validates the mounted identity
 and returns the main file fingerprint even when there are no occurrences.
 The ordered results include hard imports, soft paths and redirect destinations.
-Internal export edges stay private to Cook discovery. A failed query clears
+Cook discovery and deletion also request internal export edges.
+A failed reference query clears
 the output. Rewrites operate on detached linkers, preserve
 untouched values, rebuild Registry metadata, validate the exact output closure,
 and enter bounded artifact publication. No persistent occurrence route,

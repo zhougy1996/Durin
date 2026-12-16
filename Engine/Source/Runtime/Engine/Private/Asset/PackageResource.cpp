@@ -5,8 +5,7 @@
 #include "Asset/PackageResource.h"
 
 #include "AssetPackageTaggedCodec.h"
-#include "Asset/EditorBulkDataStorage.h"
-#include "Asset/PackageInspection.h"
+#include "DObject/PackageLinker.h"
 #include "Misc/FileHelper.h"
 #include "Tasks/Task.h"
 
@@ -368,30 +367,15 @@ namespace Durin
 				.PackageBytes = Main, .PackagePath = LogicalPath,
 				.PhysicalBulkBytes = BulkSize,
 				.bResourceBackedBulk = true};
-			FAssetPackageInspection Inspection;
-			if (auto Result = AssetPrivate::TaggedPackage::Inspect(Context, Inspection); !Result)
+			ObjectPackage::FLinkerTables Linker;
+			if (auto Result = AssetPrivate::TaggedPackage::ReadLinker(Context, Linker); !Result)
 				return PreparationFailed(EPreparedStatus::InvalidClosure,
 					std::format("{} Path: {}.", Result.error(), PackagePath.generic_string()));
-			std::vector<FPackageBulkStorageDescriptor> Descriptors;
-			if (auto Storage = InspectEditorBulkDataStorageDescriptors(Inspection); !Storage)
-				return PreparationFailed(EPreparedStatus::InvalidClosure,
-					std::format("{} Path: {}.", FormatEditorBulkDataStorageError(Storage.error()), PackagePath.generic_string()));
-			else { Descriptors = std::move(*Storage); }
-			std::vector<FPackageBulkDataEntry> Entries;
-			Entries.reserve(Descriptors.size());
-			for (const auto& Descriptor : Descriptors)
-				Entries.push_back({.FieldIndex = Entries.size() + 1,
-					.Placement = Descriptor.StorageKind == EPackageBulkStorageKind::External
-						? EPackageBulkDataPlacement::External : EPackageBulkDataPlacement::Inline,
-					.LogicalSize = Descriptor.LogicalByteCount,
-					.StoredSize = Descriptor.StoredByteCount,
-					.SegmentOffset = Descriptor.SegmentOffset,
-					.Alignment = Descriptor.Alignment,
-					.ContentId = Descriptor.ContentHash});
-			return Prepare(PackagePath, FSharedByteBuffer::Take(std::move(Main)),
-				Inspection.Fingerprint.ContentHash,
-				{Inspection.Header.BulkSegmentExtent, Inspection.Header.BulkSegmentDigest}, Entries,
-				MaximumRetainedBytes, IsCancelled);
+			const auto Entries = AssetPrivate::TaggedPackage::CollectBulkEntries(Linker);
+			const auto& Summary = Linker.Metadata.Summary;
+			const auto Digest = Context.GetMainDigest();
+			return Prepare(PackagePath, FSharedByteBuffer::Take(std::move(Main)), Digest,
+				{Summary.BulkDataSize, Summary.BulkDataHash}, Entries, MaximumRetainedBytes, IsCancelled);
 		}
 		catch (const std::bad_alloc&)
 		{

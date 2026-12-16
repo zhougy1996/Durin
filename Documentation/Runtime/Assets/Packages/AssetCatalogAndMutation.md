@@ -414,7 +414,11 @@ without invoking provider code.
 Deletion never rewrites persistent paths. ObjectTools and the native asset delete
 model own exact selected exports, reference analysis and confirmation. The model
 allows selected Dirty loss, preserves unselected siblings and permits an unused
-redirector to be selected alone. Incoming aliases, external persistent/live
+redirector to be selected alone. Disk analysis includes internal export edges
+and compares hard targets by top-level asset path. It follows each source's
+outer chain to exclude jointly selected owners. Soft paths do not block
+deletion. A failed package read or reference binding keeps the candidate
+package in the blocking set. Incoming aliases, external persistent/live
 references, loading state, open levels and rooted/native owners retain their
 normal protection. See [Editor Asset Tools](../../../Editor/Architecture/Assets/AssetTools.md#deletion)
 for the editor-facing model and prompt contract.

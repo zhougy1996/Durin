@@ -3,7 +3,7 @@
 #include "Asset/LoadErrors.h"
 #include "Asset/LoadAudit.h"
 #include "AssetMaintenance/CanonicalResave.h"
-#include "Asset/EditorBulkDataStorage.h"
+#include "Asset/PackageInventory.h"
 #include "Asset/PackageSerialization.h"
 
 #include "DObject/PackageFormat.h"
@@ -517,23 +517,10 @@ namespace Durin
 				return Result;
 			}
 
-			FAssetPackageCompatibilityRecord Verification;
 			const bool bInjectedVerificationFailure = Options.ShouldFail
 				&& Options.ShouldFail(EAssetCanonicalResaveApplyPhase::VerifyPackage, Index);
-			std::expected<void, Durin::UnifiedError::FError> Verify = std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::IoError, "Published package could not be reread."});
-			if (FFileHelper::LoadFileToArray(PackagePlan.PhysicalPath))
-			{
-				FAssetPackageInspection Inspection;
-				Verify = InspectAssetPackage(PackagePlan.PhysicalPath, Inspection);
-				Verification.FormatVersion = Inspection.Header.FormatVersion;
-				Verification.Compatibility = Verify
-					? EAssetPackageCompatibility::Compatible
-					: EAssetPackageCompatibility::Incompatible;
-			}
-			if (bInjectedVerificationFailure || !Verify
-				|| Verification.Compatibility != EAssetPackageCompatibility::Compatible
-				|| !Verification.CanonicalizationEvidence.empty()
-				|| !Verification.DeprecatedRouteEvidence.empty())
+			const auto Verify = ReadValidatedAssetPackageHeader(PackagePlan.PhysicalPath, PackagePlan.PackagePath);
+			if (bInjectedVerificationFailure || !Verify)
 			{
 				const bool bRestored = RestorePriorClosure();
 				Package->SetCanonicalResaveRecommended(true);

@@ -7,6 +7,8 @@
 #include "AssetPackageFingerprintInternal.h"
 #include "Asset/PackageResource.h"
 #include "Asset/References.h"
+#include "Asset/PackageInventory.h"
+#include "Serialization/SharedByteBuffer.h"
 #include "DObject/PackageValueCodec.h"
 #include "DObject/PackagePersistence.h"
 #include "Misc/FileHelper.h"
@@ -226,7 +228,8 @@ namespace Durin
 	namespace
 	{
 		auto ReadPackageTables(std::string_view PhysicalPath, const FPackagePath& PackagePath,
-			ObjectPackage::FLinkerTables& Linker) -> std::expected<FAssetPackageFingerprint, UnifiedError::FError>
+			ObjectPackage::FLinkerTables& Linker, FSharedByteBuffer* OutSegment = nullptr)
+			-> std::expected<FAssetPackageFingerprint, UnifiedError::FError>
 		{
 			const std::filesystem::path File(PhysicalPath);
 			auto ReadAccess = FPackageFileAccess::TryReadPackage(File);
@@ -245,9 +248,59 @@ namespace Durin
 				return std::unexpected(std::move(Result.error()));
 			if (auto Result = AssetPrivate::TaggedPackage::ReadLinker({*Bytes, BulkBytes, PackagePath}, Linker); !Result)
 				return std::unexpected(std::move(Result.error()));
+			if (OutSegment) *OutSegment = FSharedByteBuffer::Take(std::move(BulkBytes));
 			return FAssetPackageFingerprint{.FileSize = Bytes->size(), .LastWriteTimeTicks = *Timestamp,
 				.ContentHash = MainDigest, .ReaderVersion = ObjectPackage::DastFormatVersion};
 		}
+	}
+
+	auto ReadValidatedAssetPackageHeader(std::string_view PhysicalPath, const FPackagePath& PackagePath,
+		std::vector<FPackageBulkStoragePayload>* OutStorage) -> std::expected<FAssetPackageHeader, UnifiedError::FError>
+	{
+		if (OutStorage) OutStorage->clear();
+		ObjectPackage::FLinkerTables Linker;
+		FSharedByteBuffer Segment;
+		if (auto Read = ReadPackageTables(PhysicalPath, PackagePath, Linker, OutStorage ? &Segment : nullptr); !Read)
+			return std::unexpected(std::move(Read.error()));
+		if (OutStorage)
+		{
+			for (const auto& Entry : AssetPrivate::TaggedPackage::CollectBulkEntries(Linker))
+			{
+				const bool External = Entry.Placement == EPackageBulkDataPlacement::External;
+				OutStorage->push_back({.Descriptor = {
+					.PayloadId = AssetPrivate::TaggedPackage::BulkPayloadId(Entry.ContentId),
+					.LogicalByteCount = Entry.LogicalSize, .StoredByteCount = Entry.StoredSize,
+					.ContentHash = Entry.ContentId,
+					.StorageKind = External ? EPackageBulkStorageKind::External : EPackageBulkStorageKind::Inline,
+					.SegmentOffset = Entry.SegmentOffset, .Alignment = Entry.Alignment},
+					.Buffer = External ? Segment.MakeView(Entry.SegmentOffset, Entry.StoredSize) : FSharedByteBuffer{}});
+			}
+		}
+		return FAssetPackageHeader::FromMetadata(std::move(Linker.Metadata));
+	}
+
+	auto ReadAssetPackageInventory(std::string_view PhysicalPath, const FPackagePath& PackagePath, bool bIncludeInternal)
+		-> std::expected<FAssetPackageInventory, UnifiedError::FError>
+	{
+		ObjectPackage::FLinkerTables Linker;
+		auto Fingerprint = ReadPackageTables(PhysicalPath, PackagePath, Linker);
+		if (!Fingerprint) return std::unexpected(std::move(Fingerprint.error()));
+		FAssetPackageInventory Result;
+		if (auto Read = AssetPrivate::TaggedPackage::ExtractReferences(Linker, *Fingerprint, *Result.References, bIncludeInternal); !Read)
+			Result.References = std::unexpected(std::move(Read.error()));
+		Result.Exports.reserve(Linker.Exports.size());
+		for (size_t Index = 0; Index < Linker.Exports.size(); ++Index)
+		{
+			const auto& Export = Linker.Exports[Index];
+			ObjectPackage::FPackageIndex Id;
+			std::string Path;
+			if (!ObjectPackage::FPackageIndex::TryExport(Index, Id) || !Linker.TryResolvePath(Id, Path))
+				return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile, "Invalid export path."});
+			Result.Exports.push_back({Export.Outer.IsExport() ? Export.Outer.GetTableIndex() + 1 : 0,
+				Export.ObjectName, Export.ClassName, std::move(Path)});
+		}
+		Result.Header = FAssetPackageHeader::FromMetadata(std::move(Linker.Metadata));
+		return Result;
 	}
 
 	auto ReadAssetPackageReferences(std::string_view PhysicalPath, const FPackagePath& PackagePath,

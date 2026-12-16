@@ -111,13 +111,13 @@ bytes. The persistent source retains its original reflected type and four wire
 fields; moving their C++ declarations does not rename package declaring identity.
 See [StaticMesh source ownership](../Assets/Families/StaticMeshBuilding.md).
 
-The three Editor Bulk storage-inspection APIs return expected owned vectors of
-`FPackageBulkStorageDescriptor` or `FFilePath`, with `FEditorBulkDataStorageError`.
-Their errors own object identity, nested field names, depth/version and count/size bounds,
-Archive code/path and filesystem path/error as applicable. Descriptor inspection
-exposes a vector only on success; partially collected descriptors and paths
-are not returned on failure. Asset and prepared-resource boundaries format storage
-failures into owning unified errors with domain/code identity and diagnostic context.
+Package loading, resource preparation and storage inventory collect BulkData
+entries directly from validated Linker values, including nested fields.
+Each entry supplies placement, logical and stored sizes, offset, alignment
+and content hash. Inventory uses shared views of the validated external
+segment for exact duplicate comparisons. Inline entries need no companion.
+A missing optional `.dbulk` is normal. Missing or corrupt required bytes
+fail validation before the caller receives storage descriptors.
 
 ## Package-Resource Ownership
 

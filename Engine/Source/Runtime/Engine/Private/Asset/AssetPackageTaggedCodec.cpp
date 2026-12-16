@@ -211,12 +211,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 					: 0;
 				if (bExternal) State.NextExternalOffset = Offset + StoredSize;
 				const FXxHash128 Hash = Value.BulkContentHash;
-				FGuid PayloadId{
-					static_cast<uint32>(Hash.HashLow),
-					static_cast<uint32>(Hash.HashLow >> 32),
-					static_cast<uint32>(Hash.HashHigh),
-					static_cast<uint32>(Hash.HashHigh >> 32)};
-				if (!PayloadId.IsValid()) PayloadId.A = 1;
+				const auto PayloadId = BulkPayloadId(Hash);
 				AppendNative(Out, uint32{1});
 				AppendNative(Out, static_cast<uint8>(bExternal ? 1 : 0));
 				AppendNative(Out, uint8{0});
@@ -463,6 +458,23 @@ namespace Durin::AssetPrivate::TaggedPackage
 		}
 	}
 
+	auto BulkPayloadId(FXxHash128 Hash) -> FGuid
+	{
+		FGuid Id{static_cast<uint32>(Hash.HashLow), static_cast<uint32>(Hash.HashLow >> 32),
+			static_cast<uint32>(Hash.HashHigh), static_cast<uint32>(Hash.HashHigh >> 32)};
+		if (!Id.IsValid()) Id.A = 1;
+		return Id;
+	}
+
+	auto CollectBulkEntries(const ObjectPackage::FLinkerTables& Linker) -> std::vector<FPackageBulkDataEntry>
+	{
+		std::vector<FPackageBulkDataEntry> Entries;
+		for (const auto& Export : Linker.Exports)
+			for (const auto& Property : Export.Properties)
+				CollectLoadBulkEntries(Property.Value, Entries);
+		return Entries;
+	}
+
 	auto Load(const FAssetPackageReadContext& Context, DPackage*& OutPackage,
 		FAssetLoadReport* OutReport,
 		const std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)>& OnSkeletonReady,
@@ -483,10 +495,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 		if (Context.BindBulkResource)
 		{
 			FScopedObjectLoadPhase BulkPhase(Context.PackagePath, EObjectLoadPhase::InspectBulk);
-			std::vector<FPackageBulkDataEntry> Entries;
-			for (const auto& Export : Linker.Exports)
-				for (const auto& Property : Export.Properties)
-					CollectLoadBulkEntries(Property.Value, Entries);
+			const auto Entries = CollectBulkEntries(Linker);
 			if (auto Result = Context.BindBulkResource(
 				{Linker.Metadata.Summary.BulkDataSize, Linker.Metadata.Summary.BulkDataHash}, Entries, BulkResource); !Result) return Result;
 		}

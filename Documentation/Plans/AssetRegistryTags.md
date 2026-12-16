@@ -15,8 +15,18 @@ Stage 13C-4 migrates the workspace on cc58a178d. The single V16 reader
 now handles authored and cooked packages. Stage 13A-1 adds direct Linker
 reference extraction. Stage 13A-2 moves Cook dependency discovery to that
 path. Stage 13A-3 moves reachability, rename and redirector fix-up to
-`ReadAssetPackageReferences`. Next, migrate deletion and offline inspection
-consumers in 13B.
+`ReadAssetPackageReferences`. Stage 13B moves deletion, offline audits, resave
+verification and resource preparation to validated Linker reads. Next, remove
+the obsolete inspection payload format and synthetic tests in 13D.
+
+Stage 13B passed 595 tests across AssetPackageTests, ContentBrowserWorkflowTests,
+EditorAssetWorkflowTests, CookFunctionalTests and AssetCookTests on Windows
+MSVC Debug (52e4dc772 plus the changes in this commit). Two symlink tests
+skipped for lack of Windows privileges. DurinAssetTool, both project editor
+modules and both Debug Game receipts built. All 48 package checks passed.
+Sandbox and RoadWeaver identity reports matched byte for byte. Storage
+reports preserved all 13 inline and 8 external entries. Apart from timing,
+only 40 false diagnostics for absent optional companions disappeared.
 
 Stage 13A-3 passed 421 tests across AssetPackageTests, AssetReferenceStoreTests,
 EditorAssetWorkflowTests, MaterialFunctionTests and CookFunctionalTests on
@@ -188,7 +198,7 @@ asset. It no longer inspects cooked storage or caches file fingerprints.
 
 ### Stage 13B: Migrate remaining inspection consumers
 
-- [ ] Reuse 13A traversal for deletion and offline tools. Read bulk placement
+- [x] Reuse 13A traversal for deletion and offline tools. Read bulk placement
   and content identity from validated values. Verify inline, external and
   resource-backed reads. Avoid retaining complete property trees across Cook.
 

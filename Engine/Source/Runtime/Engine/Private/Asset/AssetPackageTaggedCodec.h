@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
 #include "Hash/XxHash.h"
+#include "Misc/Guid.h"
 #include "Asset/LoadErrors.h"
 #include "AssetRegistry/PackageTypes.h"
 
@@ -66,6 +67,8 @@ namespace Durin::AssetPrivate
 	{
 		auto ReadLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out)
 			-> std::expected<void, UnifiedError::FError>;
+		auto BulkPayloadId(FXxHash128 Hash) -> FGuid;
+		auto CollectBulkEntries(const ObjectPackage::FLinkerTables& Linker) -> std::vector<FPackageBulkDataEntry>;
 		// Requires validated tables. Internal edges and editor-only flags are opt-in for Cook.
 		// Removed imports may also appear in surviving edges to the same package.
 		ENGINE_API auto ExtractReferences(const ObjectPackage::FLinkerTables& Linker, const FAssetPackageFingerprint& Fingerprint,

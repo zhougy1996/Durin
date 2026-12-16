@@ -6,6 +6,7 @@
 #include "Asset/Load.h"
 #include "Asset/MutationExtensions.h"
 #include "Asset/PackageEditing.h"
+#include "Asset/PackageInventory.h"
 #include "Asset/PackageSerialization.h"
 #include "AssetRegistry/Publication.h"
 #include "AssetRegistry/References.h"
@@ -71,40 +72,19 @@ namespace Durin
 		{
 			const auto* Entry = Snapshot.Catalog.FindExact(Source);
 			if (!Entry) continue;
-			FAssetPackageInspection Inspection;
-			if (!InspectAssetPackage(Entry->PhysicalPath, Source, Inspection))
+			const auto Inventory = ReadAssetPackageInventory(Entry->PhysicalPath, Source, true);
+			if (!Inventory || !Inventory->References)
 			{ DiskReferences.push_back(Source); continue; }
-			bool Referenced = false;
-			const auto TopLevel = [&](const FAssetPackageObjectInspection* Record) {
-				for (size_t Depth = 0; Record && Record->OuterId && Depth < Inspection.Objects.size(); ++Depth)
-					Record = Inspection.FindObject(Record->OuterId);
-				return Record;
-			};
-			std::function<void(const FAssetPackageField&)> Visit = [&](const auto& Field) {
-				const auto Check = [&](const FAssetPackageObjectReference& Ref) {
-					if (Ref.Kind == EAssetPackageObjectReferenceKind::External)
-						Referenced |= Ref.ExternalPath.GetAssetPath() == TargetPath;
-					else if (Source == Package->GetPackagePathIdentity() && Ref.Kind == EAssetPackageObjectReferenceKind::Internal)
-						if (const auto* ObjectRecord = TopLevel(Inspection.FindObject(Ref.ObjectId)))
-							Referenced |= ObjectRecord->ObjectName == Target->GetName();
-				};
-				FAssetPackageObjectReference Ref;
-				if (Field.TryReadObjectReference(Ref)) Check(Ref);
-				std::vector<FAssetPackageObjectReference> Refs;
-				if (Field.TryReadObjectReferenceArray(Refs)) for (const auto& Value : Refs) Check(Value);
-				std::vector<FAssetPackageField> Fields;
-				if (Field.TryInspectStructFields(Fields)) for (const auto& Value : Fields) Visit(Value);
-				std::vector<std::vector<FAssetPackageField>> Elements;
-				if (Field.TryInspectStructArray(Elements)) for (const auto& Element : Elements) for (const auto& Value : Element) Visit(Value);
-			};
-			for (const auto& Record : Inspection.Objects)
-			{
-				if (std::ranges::any_of(Roots, [&](auto* Root) {
-					const auto* Export = TopLevel(&Record);
-					return Root->GetPackage()->GetPackagePathIdentity() == Source && Export && Export->ObjectName == Root->GetName();
-				})) continue;
-				for (const auto& Field : Record.Fields) Visit(Field);
-			}
+			const bool Referenced = std::ranges::any_of(*Inventory->References, [&](const FAssetReferenceEdge& Edge) {
+				if (Edge.Kind == EAssetReferenceKind::SoftObject || Edge.TargetPath.GetAssetPath() != TargetPath)
+					return false;
+				// A jointly deleted root owns every export beneath it.
+				const auto* Export = &Inventory->Exports.at(Edge.SourceObjectId - 1);
+				while (Export->OuterId) Export = &Inventory->Exports.at(Export->OuterId - 1);
+				return std::ranges::none_of(Roots, [&](auto* Root) {
+					return Root->GetPackage()->GetPackagePathIdentity() == Source && Export->ObjectName == Root->GetName();
+				});
+			});
 			if (Referenced) DiskReferences.push_back(Source);
 		}
 		RemainingDiskReferences = static_cast<int32>(DiskReferences.size());

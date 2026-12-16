@@ -35,8 +35,10 @@
 #include "Asset/PackageEditing.h"
 #include "Asset/AssetCook.h"
 #include "Asset/References.h"
+#include "Asset/PackageInventory.h"
 #if DURIN_WITH_EDITOR
 	#include "AssetTools/MutationTesting.h"
+	#include "PendingDelete.h"
 	#include "NativeAssetRenameTestSupport.h"
 	#include "PackageTools.h"
 	#include "Editor/EditorEngine.h"
@@ -8679,6 +8681,62 @@ TEST(FPackageAssetTests, PreservesExternalPayloadBytesAndPlacement)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
+TEST(FPackageAssetTests, StorageInventoryMatchesInlineAndAlignedResourceBackedFields)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/StorageInventory", Path));
+	DBulkPackageAssetForTest* First = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, First));
+	auto* Second = NewObject<DBulkPackageAssetForTest>(First->GetPackage(), "Second", EObjectFlags::Public);
+	auto* Third = NewObject<DBulkPackageAssetForTest>(First->GetPackage(), "Third", EObjectFlags::Public);
+	const FByteBuffer Small(17, std::byte{0x12});
+	const FByteBuffer Large(EditorBulkDataExternalThreshold + 3, std::byte{0x34});
+	const FByteBuffer Other(EditorBulkDataExternalThreshold + 7, std::byte{0x56});
+	ASSERT_TRUE(First->Payload.UpdatePayload(Small));
+	ASSERT_TRUE(Second->Payload.UpdatePayload(Large));
+	ASSERT_TRUE(Third->Payload.UpdatePayload(Other));
+	ASSERT_TRUE(SavePackage(First->GetPackage()));
+	const auto File = FindPackageExact(Path);
+	ASSERT_TRUE(File);
+	std::vector<FPackageBulkStoragePayload> Storage;
+	const auto Header = ReadValidatedAssetPackageHeader(File->PhysicalPath, Path, &Storage);
+	ASSERT_TRUE(Header) << Header.error().ToString();
+	ASSERT_EQ(Storage.size(), 3u);
+	auto Prepared = FPreparedPackageResource::Read(Path, File->PhysicalPath, 2 * 1024 * 1024);
+	ASSERT_TRUE(Prepared) << FormatPreparedPackageResourceError(Prepared.error());
+	ASSERT_TRUE(Prepared->GetBulkResource());
+	EXPECT_EQ(Header->BulkSegmentExtent, Prepared->GetBulkResource()->GetSegmentExtent());
+	uint64 End = 0;
+	size_t External = 0;
+	for (const auto& Item : Storage)
+	{
+		const auto& D = Item.Descriptor;
+		EXPECT_TRUE(D.PayloadId.IsValid());
+		EXPECT_EQ(D.LogicalByteCount, D.StoredByteCount);
+		if (D.StorageKind == EPackageBulkStorageKind::Inline)
+		{
+			EXPECT_EQ(D.ContentHash, FXxHash128::HashBuffer(Small));
+			EXPECT_EQ(D.StoredByteCount, Small.size());
+			EXPECT_TRUE(Item.Buffer.IsEmpty());
+			continue;
+		}
+		++External;
+		EXPECT_EQ(D.Alignment, EditorBulkDataExternalAlignment);
+		EXPECT_EQ(D.SegmentOffset, (End + D.Alignment - 1) & ~uint64(D.Alignment - 1));
+		const auto& Expected = D.StoredByteCount == Large.size() ? Large : Other;
+		EXPECT_EQ(D.ContentHash, FXxHash128::HashBuffer(Expected));
+		EXPECT_TRUE(std::ranges::equal(Item.Buffer.GetBytes(), Expected));
+		auto Bytes = Prepared->GetBulkResource()->ReadRange(D.SegmentOffset, D.StoredByteCount);
+		ASSERT_TRUE(Bytes);
+		EXPECT_TRUE(std::ranges::equal(*Bytes, Expected));
+		End = D.SegmentOffset + D.StoredByteCount;
+	}
+	EXPECT_EQ(External, 2u);
+	EXPECT_EQ(End, Header->BulkSegmentExtent);
+}
+
 TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 {
 	using namespace Durin;
@@ -10974,6 +11032,33 @@ TEST(FPackageAssetTests, ReferenceIndexInvalidatesSourceSaveMoveAndDeleteMutatio
 }
 
 #if DURIN_WITH_EDITOR
+TEST(FPackageAssetTests, DeleteAnalysisTracksNestedHardReferencesAndSkipsJointlyDeletedOwners)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DeleteNested", Path));
+	DPackageAssetForTest* Target = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Target));
+	auto* Owner = NewObject<DMathStructAssetForTest>(Target->GetPackage(), "Owner", EObjectFlags::Public);
+	Owner->References.resize(1);
+	Owner->References.front().Reference = Target->DefaultChild;
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	FPendingDelete Pending(Target);
+	Pending.CheckForReferences();
+	EXPECT_EQ(Pending.DiskReferences, std::vector{Path});
+	const std::array<DObject*, 2> Both{Target, Owner};
+	Pending.CheckForReferences(Both);
+	EXPECT_TRUE(Pending.DiskReferences.empty());
+	const auto File = FindPackageExact(Path);
+	ASSERT_TRUE(File);
+	const std::array Files{std::filesystem::path(File->PhysicalPath)};
+	auto Write = FPackageFileAccess::TryAcquire(Files, true);
+	ASSERT_TRUE(Write);
+	Pending.CheckForReferences(Both);
+	EXPECT_EQ(Pending.DiskReferences, std::vector{Path});
+}
+
 TEST(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRoute)
 {
 	using namespace Durin;

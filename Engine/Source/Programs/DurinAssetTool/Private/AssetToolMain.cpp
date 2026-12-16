@@ -28,9 +28,8 @@
 #include "AssetMaintenance/CompatibilityAudit.h"
 #include "Asset/AssetSaveReadiness.h"
 
-#include "Asset/EditorBulkDataStorage.h"
 #include "Asset/AssetCompilingManager.h"
-#include "Asset/PackageInspection.h"
+#include "Asset/PackageInventory.h"
 #include "Asset/References.h"
 #include "Asset/Cook.h"
 
@@ -472,8 +471,6 @@ namespace
 	{
 		Durin::FPackageBulkStorageDescriptor Descriptor;
 		std::filesystem::path CompanionPath;
-		bool bReachable = true;
-		std::string Diagnostic;
 		Durin::FSharedByteBuffer ExternalBytes;
 		uint64 ExactDuplicateGroup = 0;
 	};
@@ -484,11 +481,10 @@ namespace
 		-> std::string
 	{
 		using namespace Durin;
-		using namespace Durin;
 		struct FPackage
 		{
 			const FAssetPackageCompatibilityProbeInput* Input = nullptr;
-			FAssetPackageInspection Inspection;
+			uint32 FormatVersion = 0;
 			std::expected<void, Durin::UnifiedError::FError> Result;
 			std::vector<uint64> InspectionNanoseconds;
 			std::vector<FQualificationDescriptor> Descriptors;
@@ -502,61 +498,42 @@ namespace
 		{
 			FPackage Package;
 			Package.Input = &Input;
+			std::vector<FPackageBulkStoragePayload> Storage;
 			for (size_t Repeat = 0; Repeat < 5; ++Repeat)
 			{
-				FAssetPackageInspection Candidate;
 				const auto Start = std::chrono::steady_clock::now();
-				Package.Result = InspectAssetPackage(Input.PhysicalPath, Candidate);
+				auto Header = ReadValidatedAssetPackageHeader(Input.PhysicalPath, Input.PackagePath, &Storage);
 				const auto End = std::chrono::steady_clock::now();
 				Package.InspectionNanoseconds.push_back(static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(End - Start).count()));
-				if (!Package.Result) break;
-				Package.Inspection = std::move(Candidate);
+				if (!Header)
+				{
+					Package.Result = std::unexpected(std::move(Header.error()));
+					break;
+				}
+				Package.FormatVersion = Header->FormatVersion;
 			}
 			if (Package.Result)
 			{
-				if (auto Storage = InspectEditorBulkDataStorageDescriptors(
-						Package.Inspection); !Storage)
+				std::filesystem::path Companion(Input.PhysicalPath);
+				Companion.replace_extension(".dbulk");
+				bool UsesCompanion = false;
+				for (auto& Payload : Storage)
 				{
-					Package.DescriptorDiagnostic = FormatEditorBulkDataStorageError(Storage.error());
-					Package.Result = std::unexpected(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, Package.DescriptorDiagnostic});
-				}
-				else
-				{
-					for (const FPackageBulkStorageDescriptor& Descriptor : *Storage)
+					FQualificationDescriptor Item{.Descriptor = Payload.Descriptor};
+					if (Payload.Descriptor.StorageKind == EPackageBulkStorageKind::External)
 					{
-						FQualificationDescriptor Item{.Descriptor = Descriptor};
-						if (Descriptor.StorageKind == EPackageBulkStorageKind::External)
-						{
-							Item.CompanionPath = Input.PhysicalPath;
-							Item.CompanionPath.replace_extension(".dbulk");
-							auto Segment = FFileHelper::LoadFileToArray(Item.CompanionPath);
-							if (!Segment
-								|| Descriptor.SegmentOffset > Segment->size()
-								|| Descriptor.StoredByteCount
-									> Segment->size() - Descriptor.SegmentOffset)
-							{
-								Item.Diagnostic = Segment ? "Package bulk field range is invalid." : Segment.error().GetMessage();
-								Item.bReachable = false;
-							}
-							else
-							{
-								const auto Bytes = Durin::FByteView(*Segment).subspan(
-									static_cast<size_t>(Descriptor.SegmentOffset),
-									static_cast<size_t>(Descriptor.StoredByteCount));
-								if (FXxHash128::HashBuffer(Bytes) != Descriptor.ContentHash)
-								{
-									Item.Diagnostic = "Package bulk field content identity is invalid.";
-									Item.bReachable = false;
-								}
-								else
-									Item.ExternalBytes = FSharedByteBuffer::Copy(Bytes);
-							}
-						}
-						Package.Descriptors.push_back(std::move(Item));
+						UsesCompanion = true;
+						Item.CompanionPath = Companion;
+						Item.ExternalBytes = std::move(Payload.Buffer);
 					}
-					if (auto Orphans = InspectOrphanedEditorBulkDataCompanionPaths(Input.PhysicalPath, Package.Inspection); !Orphans)
-						Package.DescriptorDiagnostic = FormatEditorBulkDataStorageError(Orphans.error());
-					else { Package.Orphans = std::move(*Orphans); }
+					Package.Descriptors.push_back(std::move(Item));
+				}
+				if (!UsesCompanion)
+				{
+					std::error_code Error;
+					if (std::filesystem::is_regular_file(Companion, Error)) Package.Orphans.push_back(Companion);
+					if (Error && Error != std::errc::no_such_file_or_directory)
+						Package.DescriptorDiagnostic = "Editor bulk companion could not be inspected.";
 				}
 			}
 			Packages.push_back(std::move(Package));
@@ -566,7 +543,7 @@ namespace
 		std::vector<FQualificationDescriptor*> External;
 		for (FPackage& Package : Packages)
 			for (FQualificationDescriptor& Descriptor : Package.Descriptors)
-				if (Descriptor.bReachable && !Descriptor.ExternalBytes.IsEmpty())
+				if (!Descriptor.ExternalBytes.IsEmpty())
 					External.push_back(&Descriptor);
 		for (size_t LeftIndex = 0; LeftIndex < External.size(); ++LeftIndex)
 		{
@@ -597,7 +574,7 @@ namespace
 			PackageNode.SetChildValue("fileSize", static_cast<uint64>(Package.Input->ExpectedFileSize));
 			PackageNode.SetChildValue("inspection", Package.Result ? "Ready" : "Failed");
 			PackageNode.SetChildValue("diagnostic", (Package.Result ? std::string{} : Package.Result.error().ToString()));
-			PackageNode.SetChildValue("formatVersion", Package.Inspection.Header.FormatVersion);
+			PackageNode.SetChildValue("formatVersion", Package.FormatVersion);
 			PackageNode.SetChildValue("fileBytesRead", static_cast<uint64>(Package.Input->ExpectedFileSize));
 
 			FJsonNodeRef InspectionTimes = PackageNode.AddArray("inspectionNanoseconds");
@@ -617,8 +594,8 @@ namespace
 				DescriptorNode.SetChildValue("storage",
 					Descriptor.StorageKind == EPackageBulkStorageKind::Inline ? "Inline" : "External");
 				DescriptorNode.SetChildValue("companionPath", Item.CompanionPath.generic_string());
-				DescriptorNode.SetChildValue("reachable", Item.bReachable);
-				DescriptorNode.SetChildValue("diagnostic", Item.Diagnostic);
+				DescriptorNode.SetChildValue("reachable", true);
+				DescriptorNode.SetChildValue("diagnostic", std::string{});
 				DescriptorNode.SetChildValue("exactDuplicateGroup", Item.ExactDuplicateGroup);
 			}
 
@@ -644,15 +621,13 @@ namespace
 		{
 			FJsonNodeRef PackageNode = Packages.AppendObject();
 			PackageNode.SetChildValue("packagePath", Input.PackagePath.GetView());
-			FAssetPackageInspection Inspection;
-			const auto Result = InspectAssetPackage(
-				Input.PhysicalPath, Input.PackagePath, Inspection);
+			const auto Result = ReadAssetPackageInventory(Input.PhysicalPath, Input.PackagePath);
 			PackageNode.SetChildValue("inspection", Result ? "Ready" : "Failed");
 			PackageNode.SetChildValue("diagnostic", (Result ? std::string{} : Result.error().ToString()));
 			if (!Result) continue;
-			PackageNode.SetChildValue("formatVersion", Inspection.Header.FormatVersion);
+			PackageNode.SetChildValue("formatVersion", Result->Header.FormatVersion);
 			FJsonNodeRef Assets = PackageNode.AddArray("assets");
-			for (const FAssetData& Asset : Inspection.Header.TopLevelAssets)
+			for (const FAssetData& Asset : Result->Header.TopLevelAssets)
 			{
 				FJsonNodeRef AssetNode = Assets.AppendObject();
 				AssetNode.SetChildValue("path", Asset.AssetPath.ToString());
@@ -661,26 +636,25 @@ namespace
 			}
 
 			FJsonNodeRef Objects = PackageNode.AddArray("objects");
-			for (const FAssetPackageObjectInspection& Object : Inspection.Objects)
+			for (size_t Index = 0; Index < Result->Exports.size(); ++Index)
 			{
+				const auto& Object = Result->Exports[Index];
 				FJsonNodeRef ObjectNode = Objects.AppendObject();
-				ObjectNode.SetChildValue("id", Object.Id);
+				ObjectNode.SetChildValue("id", static_cast<uint64>(Index + 1));
 				ObjectNode.SetChildValue("outerId", Object.OuterId);
 				ObjectNode.SetChildValue("name", Object.ObjectName);
 				ObjectNode.SetChildValue("class", Object.ClassName);
 				ObjectNode.SetChildValue("path", Object.ObjectPath);
 			}
 
-			std::vector<FAssetReferenceEdge> References;
-			const auto ReferenceResult = ExtractAssetReferences(
-				Input.PackagePath, Inspection, References);
+			const auto& ReferenceResult = Result->References;
 			PackageNode.SetChildValue("referenceInspection",
 				ReferenceResult ? "Ready" : "Failed");
 			PackageNode.SetChildValue("referenceDiagnostic", ReferenceResult ? std::string{} : ReferenceResult.error().ToString());
 			FJsonNodeRef ReferenceArray = PackageNode.AddArray("references");
 			if (ReferenceResult)
 			{
-				for (const FAssetReferenceEdge& Reference : References)
+				for (const FAssetReferenceEdge& Reference : *ReferenceResult)
 				{
 					FJsonNodeRef ReferenceNode = ReferenceArray.AppendObject();
 					ReferenceNode.SetChildValue("kind",
@@ -1452,9 +1426,9 @@ int main(int ArgC, char** ArgV)
 		Root.SetChildValue("existingBuiltinDependenciesMatch", bExactDependencies);
 		for (const auto& Package : Inventory.Packages)
 		{
-			Durin::FAssetPackageInspection Inspection;
-			if (!Durin::InspectAssetPackage(Package.PhysicalPath, Package.PackagePath, Inspection)) { bInventoryValid = false; continue; }
-			for (const Durin::FAssetData& Asset : Inspection.Header.TopLevelAssets)
+			const auto Header = Durin::ReadValidatedAssetPackageHeader(Package.PhysicalPath, Package.PackagePath);
+			if (!Header) { bInventoryValid = false; continue; }
+			for (const Durin::FAssetData& Asset : Header->TopLevelAssets)
 			{
 				if (Asset.AssetClassName.find("Material") == std::string::npos) continue;
 				auto Row = Assets.AppendObject();

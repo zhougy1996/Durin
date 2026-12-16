@@ -11,7 +11,6 @@
 #include "Shader/IShaderBuildModule.h"
 #include "Asset/RegistryOperations.h"
 #include "Asset/References.h"
-#include "Asset/EditorBulkDataStorage.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/DObjectGlobals.h"
