@@ -304,26 +304,23 @@ namespace Durin
 		auto ExecuteBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc, ERHIPipeline Pipeline, ERHIPipeline Required) -> void;
 		auto ExecuteEndGPUSubmission(const FRHIGPUSyncPointRef& Signal, ERHIPipeline Pipeline) -> void;
 		auto ActivatePipelines(ERHIPipeline Pipeline) -> void;
-		void BindComputeContext(IRHIComputeContext* Context);
+		auto BindContext(ERHIPipeline Pipeline, IRHICommandContext* Context) -> void;
 		auto GetContext() const -> IRHICommandContext&;
 		auto GetComputeContext() const -> IRHIComputeContext&;
 		auto GetQueueContext() -> IRHICommandContext&;
-		auto GetSubmissionContext() -> IRHICommandContext&;
-
-
-		auto AcquireContext(ERHIPipeline Pipeline) -> IRHICommandContext&;
+		auto ContextSlot(ERHIPipeline Pipeline) -> IRHICommandContext*&;
+		auto ResolveContext(ERHIPipeline Pipeline) -> IRHICommandContext&;
 		auto AttachStorage(IRHIComputeContext& Context) -> void;
 
 		std::shared_ptr<FRHIReplayResources> StorageOwner;
 		IRHICommandContext* SubmissionContext = nullptr;
 		IRHICommandContext* GraphicsContextOverride = nullptr;
 		ERHIPipeline RequiredPipeline = ERHIPipeline::None;
-		FDynamicRHI::FRHIFinalizeContextsArgs Contexts;
+		IRHICommandContext* GraphicsContext = nullptr;
+		IRHICommandContext* AsyncComputeContext = nullptr;
 		const FRHIParallelRenderPassState* ChildPass = nullptr;
 		bool bParallelTranslate = false;
-		IRHICommandContext* AsyncContext = nullptr;
-		IRHICommandContext* GraphicsContext = nullptr;
-		IRHIComputeContext* ComputeContext = nullptr;
+		IRHICommandContext* ActiveContext = nullptr;
 
 		std::unique_ptr<FRHICommandStorage> Storage;
 		std::array<FShaderRHIRef, 2> GraphicsShaders;
@@ -455,9 +452,8 @@ namespace Durin
 			friend class FRHIIndependentSubCommandList;
 			explicit TWriter(T& InList) : List(&InList), Done(InList.DispatchEvent)
 			{
-				require(!InList.bWriterIssued && !Done.IsCompleted());
+				require(!Done.IsCompleted());
 				if constexpr (!std::is_same_v<T, FRHICommandList>) InList.PreparePublication();
-				InList.bWriterIssued = true;
 			}
 			T* List;
 			Tasks::FTask Done;
@@ -486,11 +482,10 @@ namespace Durin
 		friend class FRHISubCommandList;
 		friend class FRHICommandListExecutor;
 		friend class FRHICommandListImmediate;
-		struct FRootPublication;
 		auto GatherPendingRecordings(std::vector<Tasks::FTask>& Out) const -> void;
-		std::unique_ptr<FRootPublication> Root;
-		bool bWriterIssued = false;
+		bool bRootRecording = false;
 		Tasks::FTask DispatchEvent;
+		Tasks::FTask PendingRecordings;
 		RHI_API auto CancelRecording() -> void;
 		auto PublishRecording() -> void;
 		explicit FRHICommandList(FRHIComputeCommandList&& Prefix) noexcept;
@@ -515,6 +510,7 @@ namespace Durin
 		friend class FRHICommandList;
 		template<class> friend class FRHICommandList::TWriter;
 		RHI_API auto PreparePublication() -> void;
+		auto GetPublication() const -> FRHIChildPublication;
 		std::shared_ptr<FRHIChildPublication> Publication;
 		RHI_API FRHISubCommandList(FRHIParallelRenderPassRef Pass, bool bRequireIndependent);
 	};

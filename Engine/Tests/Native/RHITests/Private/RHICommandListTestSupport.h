@@ -133,11 +133,17 @@ namespace Durin::RHICommandListTest
 			if (OnWaitForBufferReadback) OnWaitForBufferReadback(Request);
 		}
 
+		IRHICommandContext* GraphicsQueue = nullptr;
 		IRHICommandContext* SecondaryQueue = nullptr;
 		bool bStorageAttached = false;
 		std::vector<FRHIGPUSyncPointRef> SubmissionWaits;
 		auto RHIGetQueueContext(FRHIQueueId Queue) -> IRHICommandContext* override
-		{ return Queue.Index == 1 ? SecondaryQueue : this; }
+		{
+			if (!GraphicsQueue) return Queue.Index == 1 ? SecondaryQueue : this;
+			EXPECT_EQ(Queue.Index, 0u);
+			Operations.emplace_back("ReturnToGraphics");
+			return GraphicsQueue;
+		}
 		auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override
 		{
 			EXPECT_TRUE(bStorageAttached);
@@ -381,6 +387,11 @@ namespace Durin::RHICommandListTest
 		}
 		auto RHIDispatch(uint32 X, uint32 Y, uint32 Z) -> void override
 		{
+			if (GraphicsQueue)
+			{
+				EXPECT_EQ(GetPipeline(), ERHIPipeline::AsyncCompute);
+				EXPECT_TRUE(bStorageAttached);
+			}
 			Operations.emplace_back("Dispatch");
 			ObservedDispatch = {X, Y, Z};
 		}
