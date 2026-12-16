@@ -2,7 +2,7 @@
 
 Summary: Align context validation, resource state and mutation fences with UE 5.8 so ordinary transitions travel with their consumers through the common RHI executor.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Status: Active
 Completed:
@@ -12,15 +12,22 @@ Completed:
 P17 of the [recording and translation roadmap](../Roadmaps/RHICommandRecordingAndTranslation.md).
 Stages 0 through 4 are complete on Win64. [Stage 4 results](#stage-4-results)
 cover resource-level publication, resolution, validation and the removal
-of temporary transfer parameters. Barrier replay remains serial.
+of temporary transfer parameters.
 [Stage 5](#stage-5-integrate-parallel-translation-and-qualify-the-common-path)
-has completed [validation convergence](#validation-convergence) on Win64.
-Keep existing worker admission until physical ownership and ordered
-acceptance are proven. The [Vulkan shutdown race](#vulkan-shutdown-race)
+has completed [validation convergence](#validation-convergence),
+[5A](#single-queue-results), [5B](#binding-and-child-ownership-results),
+[5C](#raster-composition-results) and [5D](#progress-and-retirement-results)
+on Win64. Exact graphics barriers can travel with stable buffer copies
+or a single raster pass. Primary and child bindings check physical
+ownership at ordered handoff.
+[5E Win64 measurements](#win64-build-and-translation-measurements)
+confirm primary overlap. Automatic translation still costs more than
+forced serial replay on this fixture. Metal qualification remains open.
+The [Vulkan shutdown race](#vulkan-shutdown-race)
 is reproduced independently of Durin. Stability qualification remains open.
 [P16](Archive/2026-12/RHIResourceStatePlanning.md#stage-4-results) established
-serial correctness and value-based encoding. Its proposed barrier-only
-first step is superseded. The range and lifetime tests remain useful.
+serial correctness and value-based encoding. The first parallel slice
+includes a real copy consumer alongside its barriers.
 
 ## Goal
 
@@ -597,13 +604,13 @@ executor. Keep work with unresolved inputs on its ordered owner.
   exact publication masks, retained backing, cancellation, child and
   validation-only results with checks on and off. Record source, test and
   documentation deltas, removals and remaining transitional responsibilities.
-- [ ] Before admitting barriers, prove interleaved transitions and uses on
+- [x] Before admitting copy-list barriers, prove interleaved transitions and uses on
   real production lists. The earlier synthetic deferred batch test did
   not exercise that boundary. Keep split and publication ordered and
   publication fenced. Do not maintain unused deferred operation types.
 - [x] Compare Vulkan ownership replacement conditions with local UE 5.8.
   The source review below identifies the missing proofs.
-- [ ] Before removing physical tracking, prove first claims and uses in
+- [x] Before removing physical tracking, prove first claims and uses in
   accepted order, including independent primaries and children with RHI
   validation disabled. Reject overlapping use between release and acquire,
   mismatched ranges and failed tails without partial claims or publication.
@@ -621,10 +628,10 @@ GPU dependency. A tracked source mask alone cannot select a physical queue.
 Durin currently uses exclusive images and ordinary buffers, with concurrent
 sharing for uniform pages spanning families. It lacks that capability
 query. Keep explicit handoffs where required. RDGExecution.cpp prepares
-separate physical queue transfers and same-queue splits. VulkanContext.cpp
-skips ownership checks for independent primary and inherited contexts.
-Validation replay has no physical family or lifetime authority. No failure
-in a live submission is inferred from this gap.
+separate physical queue transfers and same-queue splits. The original
+review found independent and inherited contexts skipped ownership checks.
+5B moves those checks to ordered acceptance. Keep the Vulkan trackers
+because logical validation has no family or lifetime authority.
 
 - [ ] Before retiring FRHIQueueTransfer, represent both paths with declared
   pipelines and mixed ranges on FRHITransition. Migrate RDG and manual users.
@@ -742,20 +749,277 @@ That unload is unnecessary to trigger the fault.
   with validation on and off on a candidate driver. Keep isolated runs
   separate. Do not mask failures with sleeps, module pinning or retries.
 
+#### Single-queue results
+
+Win64 Debug Editor at `d34a8fad2` plus 5A, NVIDIA RTX 3090, driver
+616.64, Vulkan 1.4.351. The existing executor collects ordinary primary
+chains. Only explicit internal barriers and stable buffer copies on the
+graphics pipeline gain joint eligibility. Manual publication retains its
+mutation fence. No new job, scheduler or resource state database is needed.
+
+- The Vulkan context encodes privately. The payload retains the resources.
+  Each barrier batch carries its preceding optional use checks. Direct
+  submit and enqueue share one replay path. The owner checks every copy
+  and barrier range against the family before any claim. A pending release
+  in a later range rejects the chain even with RHI validation off.
+- `GraphicsPrimariesEncodeInterleavedBarriersAndCopiesInEitherOrder`
+  blocks one list until the other finalizes. Both completion orders, one
+  combined chain and forced serial execution returned the same expected
+  16 bytes inline and threaded. A and B exchange a buffer interval and
+  transition an image in opposite directions. Tracked access stays unchanged.
+- An inline prefix failure discards a finalized barrier without a first
+  family claim or logical update. A tracked destination forces a mixed
+  list back to ordered replay. Worker exceptions and the broader 5D matrix
+  are outside this result.
+- The single-process Vulkan integration suite passed all 125 cases with
+  validation on. With it off, the process exited with `0xc0000005` after
+  the sixth initialization and RHI thread exit, before the new transition
+  tests in registry order. No fault stack was captured. Five CDB repetitions
+  of the first two diagnostics integration cases did not reproduce it.
+  The 17 transition cases together and all 125 cases in separate processes
+  passed with checks off. Neither closes the single-process stability gate.
+  See `Build/p175a-vulkan-off.log`, `Build/p175a-diag-cdb.log`,
+  `Build/p175a-transition-off.log` and `Build/p175a-isolated-off.log`.
+- Command lists (208) and Vulkan queue qualification passed with checks
+  on and off. RHI threads (14), transition validation (10), render contracts
+  (314), RDG qualification, Sandbox gameplay (15) and Road scene integration
+  (9) passed. StaticMeshRenderPreparationVulkanTests built. The shared probe
+  header also selected unrelated asset and editor tests. This slice used
+  the direct consumers and the targets above. Logs are under `Build/p175a-*`.
+  Release Editor, Shipping Game, macOS Metal and tracing remain 5E gates.
+
+#### Binding and child ownership results
+
+Win64 Debug Editor at `e733f9672` plus 5B. Local UE 5.8 finalizes operations
+before releasing contexts and replays them before native forwarding
+(RHIValidation.cpp 612–631, 686–709, 750–785). VulkanContext.cpp 605
+combines secondary payloads at pass end. Durin reuses these handoff points
+in its existing executor. It still needs explicit physical ownership checks.
+
+- Replace the copy-only records with captured buffer tracker intervals
+  and image subresource ranges. Use the recording queue family. Preflight
+  a whole primary chain or all siblings before the first claim. The child
+  releases CPU records at handoff and keeps GPU leases through retirement.
+- Unify draw and dispatch descriptor access checks, including cache hits.
+  Remove the dynamic-uniform/image index list. Two upload fixtures needed
+  an explicit uniform-read transition. Six integration targets exposed
+  that writable storage can bind for raster reads too. Preserve the pass
+  declaration and check physical ownership for both uses. The descriptor
+  has no SRV/UAV distinction. Keep shared uniform pages outside exclusive
+  claims. GPU-selected indices require a conservative bound suffix.
+- `PrimaryAndChildUsesClaimAtHandoffAndRetainUntilRetirement` isolates
+  first use by seeding logical state alone. It uses real primary and
+  secondary contexts, cancels a child, finalizes siblings in reverse,
+  checks exact buffer and image claims at handoff, and drains GPU leases.
+  `RejectedTailPreservesAccessAndOwnership` covers released intervals
+  and image ranges without changing the prefix. No worker admission changed.
+- On RTX 3090, driver 616.64, Vulkan 1.4.351, all ten targets selected by
+  `test affected --report` passed with logical checks enabled, including
+  Vulkan integration, static mesh, thumbnails, water and cloud rendering.
+  The full Vulkan integration suite also passed all 126 cases in one
+  process with `DURIN_RHI_VALIDATION=off`. Vulkan queue qualification
+  passed in both modes. Logs under ignored `Build/` include
+  `p175b-affected-final.log`, `p175b-off.log`, `p175b-queue.log` and
+  `p175b-queue-off.log`. One clean run does not close the independent
+  shutdown investigation. Retain physical tracking and explicit transfers.
+
+#### Raster composition results
+
+Win64 Debug Editor at `a9234a714` plus 5C. Local UE 5.8
+`RHICommandList.h` (471) and `RHICommandList.cpp` (852–874, 909–946)
+separate list eligibility from translation job grouping.
+
+- Exact graphics barriers leave the choice of copy or raster open until
+  the first such command. Barrier-only lists keep copy scope rules at close.
+  Dispatch resolves primary scope once and checks child capability separately.
+  Existing primary chains, Vulkan encoding and ordered replay handle both.
+  Manual transitions and tracked publication retain their mutation fences.
+- Command-list tests cover both capability bits, serial override, diagnostic
+  and graphics submission scopes, ordered prologues and epilogues, copies
+  mixed with a pass and multiple passes.
+- In the Vulkan dynamic offset test, A renders two colors with prepared
+  uniform arrays. B samples A through a texture view. Both lists bracket
+  their passes with exact transitions. Finalization gates force each split
+  order and verify a single combined result. Forced serial replay uses the
+  same lists. All four paths match all 256 immediate readback bytes and
+  reuse descriptors across offset changes. The three uniform variants run
+  inline and threaded with full descriptor validation on and off.
+- The shared pair fixture also drives 5A. Queue ownership, manual transitions,
+  tracked publication, buffer writes and texture updates remain ordered
+  `RecordMutation` callers. [5D](#progress-and-retirement-results) covers
+  delayed retirement and failure.
+- On RTX 3090 with driver 616.64 and Vulkan 1.4.351, all ten targets
+  selected by `test affected --report` passed with logical checks enabled.
+  All 208 command-list tests also passed with checks disabled. After sharing
+  the fixture, all 126 Vulkan integration tests and Vulkan queue qualification
+  passed with `DURIN_RHI_VALIDATION` both on and off. Logs under ignored
+  `Build/` include `p175c-affected-final.log`, `p175c-cmd-off.log` and
+  `p175c-shared*.log`. Stability and tracing remain open for 5E.
+
+#### Progress and retirement results
+
+Win64 Debug Editor at `deffa94b0` plus 5D. Tests only. Local UE 5.8
+`RHICommandList.h` (1207) and `RHICommandList.cpp` (244, 302, 1322–1326,
+1610–1613) gate dispatch on recording and PSO prerequisites and resume
+collection at the first gap. Vulkan waits travel with the payload
+(`VulkanQueue.cpp` 376). Completion releases command and descriptor
+resources (`VulkanSubmission.cpp` 639–649).
+
+- `OrdinaryPrimaryJobsCloseBeforeSerialBoundaries` forces B to finalize
+  before A. The inline owner rejects A at enqueue. Both result leases
+  expire, B never reaches the owner, pending bytes return to zero and the
+  next submission succeeds. Use an explicit submit to close the open chain.
+  The separate `PrimaryWorkerExceptionsAreTerminal` subprocess verifies
+  the fatal worker boundary. It does not attempt recovery across `noexcept`.
+- `CachedAndLateColdPrimariesProgressWithoutBlockingTheRHIThread` observes
+  A retire its CPU list while B still has a writer. B records a pending
+  graphics PSO. Independent RHI work runs while compilation is gated.
+  Only after release can B translate and both primaries reach the owner.
+- `DisjointPrimariesRetainAttachmentsAcrossComputeWait` uses the 5C pair
+  fixture with separate attachments, inline and threaded. An independent
+  same-family compute queue waits on a host-controlled timeline semaphore.
+  The graphics submission waits on compute. Both points remain incomplete
+  and both attachments stay retained through CPU submission in either split
+  order, combined and forced serial replay. After release both points retire,
+  graphics pending submissions drain and both references return to baseline.
+- The existing descriptor test observes two independent worker acquisitions.
+  Vulkan leases a pool per active encoder (`VulkanQueue.cpp` 42–72).
+  Completion returns buffers to the pool under its free-list lock. Only
+  the next borrower resets them (`VulkanCommandBuffer.cpp` 197–201, 290–296).
+  Together with 5B and 5C this covers the admitted primary and child paths.
+- RTX 3090, driver 616.64, Vulkan 1.4.351. With logical checks enabled,
+  `test affected --report` passed both targets (336 cases). With checks
+  disabled, all 209 command-list and 127 Vulkan integration cases passed.
+  All nine Vulkan queue qualification cases passed in both configurations.
+  All three RDG qualification cases passed with checks enabled. Logs under
+  ignored `Build/` include `p175d-affected2.log`, `p175d-cmd-off.log`,
+  `p175d-off.log`, `p175d-queue*.log` and `p175d-rdg.log`.
+  Release, Shipping, Metal, stability and performance gates remain in 5E.
+
+#### Win64 build and translation measurements
+
+5E compared `3c9317da1` with P16 Stage 4 (`9edf85e59`) in a separate
+checkout. Both used Release Editor, Tracy enabled and disconnected for
+timing, threaded Vulkan 1.4.351, eight scheduler workers, i7-12700 and
+RTX 3090 (616.64). Follow the [fixture](../Development/Build/Profiling.md#rendertracing).
+A call includes two renders and readbacks. This measures neither editor
+frame rate nor GPU execution time.
+
+- Current `all` passed for Shipping Game and Release Editor. The first
+  Release cache had Tracy disabled. Restored the preset's AUTO setting,
+  verified `DURIN_WITH_TRACY=1` and rebuilt Release `all`. The Windows
+  worker death test initially hit a scheduler shutdown assertion during
+  CRT exit. Its terminate handler now exits the child process directly.
+  All 209 command-list tests passed in Release and Debug. P16 passed 203
+  in Release. Both revisions retained 16,384 block bytes at the held
+  suffix and zero after drain. Unpaced and paced peaks matched at
+  3,453,376 and 429,624 bytes. The held-buffer control still blocked.
+- Exclude the initial runs from timing. System CPU exceeded 80% during
+  the initial P16 run. Repeat current, P16, P16, current in sequence.
+  Sample total and test-process CPU every 0.5 s. Keep a pair when all
+  samples intersecting its two DRT spans used at most 20% of machine
+  capacity outside the test. This post hoc filter reduces contention,
+  without controlling clock speeds, individual cores or GPU traffic.
+  Each run alternates order within three groups of 120 warmed pairs.
+
+| Median per retained pair, ms unless noted | P16 | Current |
+|---|---:|---:|
+| Pairs retained out of 720 | 614 | 681 |
+| Forced serial call | 6.280 | 5.852 |
+| Automatic call | 7.095 | 6.428 |
+| Automatic minus serial, paired | +0.760 | +0.553 |
+| Automatic wins | 213 | 237 |
+| Automatic primary chains waiting for texture mutations | 7 | 0 |
+| Automatic primary replay active / overlapping | 0.598 / 0 | 0.515 / 0.197 |
+| All replay, interval union, serial / automatic | 0.934 / 1.464 | 1.128 / 1.457 |
+
+Current automatic replay was 10.5% slower by median paired ratio. Its
+paired penalty was 0.562 ms at 15% background CPU and 0.562 ms with no
+filter. The two unfiltered noise medians were +0.084 and +0.022 ms.
+Capture overhead controls gave −0.031 and +0.015 ms. The relative result
+survives these checks. Absolute cross-revision timing also includes
+material, shader and renderer changes since P16.
+
+- All 681 current automatic calls overlapped primary replay, compared
+  with zero of 614 on P16. In the two-render workload the ten eligible
+  primaries still form eight chains. Effective mutation fences fell from
+  21 to 10. Chains now depend on a write or previous close. The default
+  two child chains each contain eight lists and show no child overlap.
+  The 24 forced-split pairs increase primary/child chains to 10/16 and
+  win only 12 times. Keep the 256-command target, also the local UE 5.8
+  default (`RHICommandList.cpp` 80–85, 865–871).
+- Current median replay unions in microseconds, serial then automatic,
+  were 58/253 for four short AO passes per graph, 294/460 for shadow
+  and 326/499 for GBuffer children. These intervals can overlap.
+  The union of finalization-to-handoff intervals grew from 82 to 679 µs.
+  It includes useful work while earlier results are pending. It is not
+  additive stall time. Separate Tracy captures show substantial RDG
+  recording and native fence waits. The current median frame-fence
+  counter delta was 1.19/1.26 ms excluding warmup crossings.
+- Each run verified pixels and GBuffer against its own serial reference.
+  All 1,464 detailed calls per run decoded without loss and handed off
+  in order, with seven native submits. Paired serial/automatic payloads
+  stayed at 7/23. All 24,024 chain rows and 718,872 commands matched
+  grouped by call, role, name and command count. The 2,904 samples
+  matched on descriptor capacity, occupancy and allocation counts.
+  Live bytes fell from 36,789,392 to 36,788,976. The snapshot now has
+  a fifth buffer upload pass. Each two-render automatic call has two
+  more pass events and two more serial list replays/retirements (28 to
+  30 serial, 54 to 56 total). Parallel list counts are unchanged.
+- The reader now resolves a previous-close dependency separately from
+  the recorded barrier list. In the first-ready snapshot both versions
+  matched on 33 non-final texture ranges and 67 uses after joining by
+  pass and resource name. Ten of 14 consumer comparisons intersect.
+  Missing ranges and incompatible access still fail the audit.
+  P18 should first measure moving exact prologues onto their raster
+  lists and grouping compatible short AO work. Preserve readbacks,
+  queue boundaries and ordered publication. No scheduler changes here.
+
+Ignored evidence under `Build/RenderTracing/p175e-3c9317da1/` includes
+build and RHI logs, `current1`, `p161`, `p162`, `current2` (DRT, CSV,
+load samples and reports), `matched.txt`, `*-metrics.txt` and separate
+`current-cpu` and `p16-cpu` Tracy captures. The driver shutdown investigation
+and macOS Metal gate remain open. Keep Stage 5 and P17 active.
+
 #### Parallel translation and qualification
 
-- [ ] Prove stable handles, views, offsets and command pool ownership for
+Deliver the following slices in order. They share the exit gates below.
+Use the existing primary chains, context finalization and ordered collection
+as in local UE 5.8 RHICommandList.cpp (943–946, 1319–1340, 1410).
+Keep lock fences and stop collection at the first unfinished job.
+
+- [x] 5A. On the graphics queue, admit explicit graph-local transitions
+  with stable backing and buffer copies. Encode into the worker's own
+  command buffer. Preserve batch boundaries and interleaved uses at ordered
+  handoff. Gate A and B in both orders, compare GPU bytes and verify
+  cancellation before handoff. Exercise combined chains and serial fallback.
+- [x] 5B. Extend ordered physical checks to remaining bindings and children.
+  Prove first claims, pending transfers, rejected tails and retirement
+  with logical checks disabled before removing any physical tracking.
+- [x] 5C. Compose exact barriers with raster passes and binding-heavy work.
+  Prove stable descriptors, attachments and offsets. Keep unresolved
+  inputs, split, rename, external selection and tracked publication ordered.
+- [x] 5D. Complete the failure, late recording, cold PSO, GPU wait and
+  drain matrix below, including disjoint lists and cross-queue controls.
+- [ ] 5E. Run final build, device, stability and tracing gates. Treat the
+  independent driver reproduction separately from translation correctness.
+  Defer transfer descriptor consolidation until the ownership review
+  conditions above are satisfied. It does not gate single-queue admission.
+
+#### Remaining acceptance gates
+
+- [x] Prove stable handles, views, offsets and command pool ownership for
   each admitted context. Order first family claims and interleaved logical
   transitions and uses before accepting native results. Preserve ordered
   renames, external image selection, queue transfers and publication.
-- [ ] Update command access classification, list eligibility and
+- [x] Update command access classification, list eligibility and
   `RecordMutation` callers together. Keep tracked publication fenced.
   Graph-local barriers with complete inputs must compose with
   eligible raster and copy work on their own lists. Use context recording
   checks where ownership is proven. Preserve immediate restrictions, real
   lock and rename fences, capability limits, parent and child ordering,
   prior close and presentation. Remove superseded restrictions and probes.
-- [ ] Gate two ordinary primary jobs so B finishes before A, then reverse.
+- [x] Gate two ordinary primary jobs so B finishes before A, then reverse.
   Include disjoint work and a GPU producer/consumer pair. Verify no ordinary
   transition fence delays B, ordered validation and enqueue, unchanged
   queue waits, late recording and cold PSO progress, failed A, canceled B,
@@ -770,7 +1034,7 @@ That unload is unnecessary to trigger the fault.
   dependencies on optional checks. For shared changes migrate Engine,
   Sandbox and RoadWeaver consumers and qualify affected Metal behavior on
   macOS. Record unavailable device gates explicitly.
-- [ ] Repeat the [RenderTracing fixture](../Development/Build/Profiling.md#rendertracing)
+- [x] Repeat the [RenderTracing fixture](../Development/Build/Profiling.md#rendertracing)
   separately against P16 Stage 4. Retain Tracy for CPU context. Compare
   pixels, GBuffer, ranges, job prerequisites, handoff order, native submits,
   storage and retained bytes.

@@ -36,14 +36,16 @@ namespace Durin::VulkanRHI
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FOwnershipReadParameters)
 
+		struct FPolicyScope
+		{
+			std::string Previous = std::getenv("DURIN_VULKAN_COMPUTE_QUEUE")
+				? std::getenv("DURIN_VULKAN_COMPUTE_QUEUE") : "";
+			~FPolicyScope() { _putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Previous.c_str()); }
+		};
+
 		auto CheckNativeComputeWait(const char* Policy, bool bSameFamily, std::optional<bool> TransferSync2 = {}, bool bRHITransfer = false, bool bThreaded = false, bool bFinite = false) -> void
 		{
-			struct FPolicyScope
-			{
-				std::string Previous = std::getenv("DURIN_VULKAN_COMPUTE_QUEUE")
-					? std::getenv("DURIN_VULKAN_COMPUTE_QUEUE") : "";
-				~FPolicyScope() { _putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Previous.c_str()); }
-			} PolicyScope;
+			FPolicyScope PolicyScope;
 			_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
 			FScopedVulkanTestDevice Scope;
 			ASSERT_TRUE(Scope.Initialize(bThreaded ? "threaded" : "inline"));
@@ -350,6 +352,84 @@ namespace Durin::VulkanRHI
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			EXPECT_TRUE(bOverlapped);
 		});
+	}
+
+	TEST(FVulkanCompletionIntegrationTests, DisjointPrimariesRetainAttachmentsAcrossComputeWait)
+	{
+		FPolicyScope PolicyScope;
+		_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", "same-family");
+		for (const char* Mode : {"inline", "threaded"})
+		{
+			SCOPED_TRACE(Mode);
+			FScopedVulkanTestDevice Scope;
+			ASSERT_TRUE(Scope.Initialize(Mode));
+			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
+			if (Queues.Compute == Queues.Graphics) GTEST_SKIP() << "Independent compute queue unavailable";
+			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+				auto& Commands = FRHICommandListImmediate::Get();
+				auto& Executor = Commands.GetExecutor();
+				constexpr auto Read = ERHIAccess::GraphicsShaderRead;
+				constexpr auto Color = ERHIAccess::ColorAttachmentReadWrite;
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				std::array<FTextureRHIRef, 2> Targets;
+				for (auto& Target : Targets)
+				{
+					Target = GDynamicRHI->RHICreateTexture(Commands,
+						FRHITextureCreateDesc::Create2D("WaitTarget", 8, 8, EPixelFormat::RGBA8_UNORM)
+							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
+					ASSERT_TRUE(Target);
+					Commands.Transition(std::array{FRHITransitionInfo::Whole(Target, ERHIAccess::Discard, Read)});
+				}
+				auto Drain = [&] {
+					Executor.ExecuteSynchronousOperation(false, [] {
+						WaitForAllVulkanSubmissionsForTesting();
+						EXPECT_EQ(GetVulkanCompletionTestStats().PendingSubmissionCount, 0u);
+					});
+				};
+				Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
+				Drain();
+				auto Record = [&](FRHITexture* Target) {
+					FRHIRenderPassInfo Pass;
+					Pass.RenderTargetLayout.NumColorRenderTargets = 1;
+					auto& Attachment = Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget;
+					Attachment.Format = EPixelFormat::RGBA8_UNORM;
+					Attachment.LoadAction = ERHIRenderTargetLoadAction::Clear;
+					Attachment.StoreAction = ERHIRenderTargetStoreAction::Store;
+					Pass.ColorRenderTargets[0] = Target;
+					FRHICommandList List;
+					List.SwitchPipeline(ERHIPipeline::Graphics);
+					List.TransitionInternal(std::array{FRHITransitionInfo::Whole(Target, Read, Color)});
+					List.BeginRenderPass(Pass, "WaitTarget");
+					List.EndRenderPass();
+					List.TransitionInternal(std::array{FRHITransitionInfo::Whole(Target, Color, Read)});
+					List.FinishRecording();
+					return List;
+				};
+				for (const auto Order : {EPrimaryOrder::Serial, EPrimaryOrder::AFirst, EPrimaryOrder::BFirst, EPrimaryOrder::Combined})
+				{
+					SCOPED_TRACE(int(Order));
+					RunVulkanComputeGateForTesting([&](const auto& Release) {
+						const auto Compute = Commands.BeginGPUSubmission({.Queue = Queues.Compute});
+						Commands.EndGPUSubmission();
+						const auto Graphics = Commands.BeginGPUSubmission({.Queue = Queues.Graphics, .Waits = {Compute}});
+						SubmitPrimaryPair(Record(Targets[0]), Record(Targets[1]), Order);
+						Commands.EndGPUSubmission();
+						Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
+						EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Compute, 0), ERHIGPUWaitResult::Timeout);
+						EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Graphics, 0), ERHIGPUWaitResult::Timeout);
+						EXPECT_FALSE(Graphics.IsRetirementEligible());
+						for (const auto& Target : Targets) EXPECT_GT(Target->GetRefCount(), 1u);
+						Release();
+						EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Graphics, 1'000'000'000), ERHIGPUWaitResult::Complete);
+						EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Compute, 1'000'000'000), ERHIGPUWaitResult::Complete);
+						Drain();
+						EXPECT_TRUE(Compute.IsRetirementEligible());
+						EXPECT_TRUE(Graphics.IsRetirementEligible());
+						for (const auto& Target : Targets) EXPECT_EQ(Target->GetRefCount(), 1u);
+					});
+				}
+			});
+		}
 	}
 
 	TEST(FVulkanCompletionIntegrationTests, SameFamilyComputeQueueWaitsForNativeTimelineSignal)

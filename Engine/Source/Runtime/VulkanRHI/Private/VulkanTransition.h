@@ -26,9 +26,37 @@ namespace Durin::VulkanRHI
 	{
 		std::span<const FRHITransitionInfo> Infos;
 
+		auto ValidateAccess() const -> std::expected<void, std::string>;
+		auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
 		VULKANRHI_API auto Validate(uint32 Family) const -> std::expected<void, std::string>;
 
 		VULKANRHI_API void CommitBarrier(uint32 Family) const;
+	};
+
+	// Replay leases keep the captured physical trackers alive across logical buffer renames.
+	// No release/acquire can occur within an independent chain or a render pass.
+	struct FVulkanRecordedAccess
+	{
+		struct FBarrier
+		{
+			std::vector<RHIValidation::FOperation> PriorUses;
+			std::vector<FRHITransitionInfo> Infos;
+		};
+		struct FBufferRange
+		{
+			FVulkanQueueOwnershipTracker* Owner;
+			uint64 Offset, Size;
+		};
+		struct FImageRange
+		{
+			FVulkanTextureOwnership* Owner;
+			FRHITextureSubresourceRange Range;
+		};
+		std::vector<FBarrier> Barriers;
+		std::vector<FBufferRange> Buffers;
+		std::vector<FImageRange> Images;
+		VULKANRHI_API auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
+		void Replay(uint32 Family, std::vector<RHIValidation::FOperation>& Tail);
 	};
 
 	class FVulkanTransition final : public FRHITransition

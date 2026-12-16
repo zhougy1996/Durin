@@ -156,10 +156,28 @@ requested read bits. A sampled image can combine graphics and compute
 shader reads. Write bindings still require an exact state, and released
 queue ownership prevents use even if the access mask matches.
 
-RHI recording validates transition descriptors. Before encoding, Vulkan
-checks queue ownership across the full batch, including both resource
-types on split fallback. Optional RHI validation checks logical access
-at the same boundary. A rejected tail leaves the batch unrecorded.
+RHI recording validates transition descriptors. The ordered Vulkan context
+checks ownership and optional logical access across the full batch before
+encoding, including both resource types on split fallback.
+[Independent graphics primaries](RHICommandExecution.md) may encode exact
+internal barriers privately. Ordered enqueue or direct submission checks all
+barrier and use ranges in the chain against the recording queue family
+before any claim. The parent checks every child against the pass queue
+before accepting the first child. No queue transfer can occur inside a
+chain or a parallel pass. Each barrier batch
+retains the preceding logical uses so replay checks copies in command order
+even when one context spans several lists. Discarding an unaccepted result
+drops its private commands and leaves shared state unchanged.
+
+An exclusive range can first acquire ownership through a use without a
+barrier. Workers record the physical tracker and byte interval or image
+range. They never use the current owner to infer a dependency. Replay
+leases keep that backing alive. Serial contexts claim directly. Uniform
+pages shared by all active families need no exclusive claim. Draw and
+dispatch check resolved descriptor ranges even on cache hits, including
+dynamic offsets. For GPU-selected indices or indirect arguments the
+ownership check covers the remaining bound vertex or index range. A
+logical access check never infers which elements the GPU will select.
 Exact sources use `MapVulkanResourceState(ExpectedBefore)` directly.
 Ordered replay resolves a tracked source from the published resource
 without changing the original descriptor. Explicit pairs skip that read.
@@ -177,9 +195,8 @@ selects one native representation. Synchronization2 carries stage masks
 per barrier. Legacy calls accumulate them across the operation. Vectors
 reserve only the current batch size and stay local to the operation.
 The same synchronization2 encoder supplies same-queue split events.
-Command lists with transitions still replay serially. Split Begin validates
-without publishing. End checks the logical inputs again before recording
-the wait or full barrier. Successful recording claims queue ownership
+Split Begin validates without publishing. End checks the logical inputs again before recording
+the wait or full barrier. Successful ordered acceptance claims queue ownership
 and advances optional validation state. Only explicit publication changes
 the access read by later unknown sources. Queue transfer, host writes,
 renames and image acquisition keep their own ordered responsibilities.
@@ -189,8 +206,7 @@ for `DrawIndirect` resources. Vulkan maps it to draw-indirect stage and
 indirect-command-read access in both synchronization2 and legacy forms; it is
 not a graphics or compute shader read.
 
-Only the ordered context records barriers. With RHI validation enabled,
-RHI keeps diagnostic byte intervals and per-plane, mip and layer states
+With RHI validation enabled, RHI keeps diagnostic byte intervals and per-plane, mip and layer states
 on demand. A publication batch must match both access and pipeline mask
 on every range before the context writes any entry. Ordinary transitions
 use the executing pipeline and queue transfers advance validation on
@@ -209,7 +225,7 @@ preflight, split markers and publication stay on the ordered owner.
 
 Debug and Release enable diagnostics by default. Set
 `DURIN_RHI_VALIDATION=off` before startup to disable them. Shipping skips
-the same checks. No deferred use records or intermediate validation ranges
+the same checks. No deferred logical uses or intermediate validation ranges
 are created in that mode. Descriptor shape, lifetime, queue ownership,
 source resolution, publication and native Vulkan validation are independent
 of this setting. Preserved image ranges must have a single source layout.
@@ -233,9 +249,8 @@ acquire and present do not imply queue-family ownership transfer.
 ## Boundary and Follow-ups
 
 Vulkan additionally tracks exclusive queue-family ownership by buffer byte
-range and texture aspect/mip/layer range. Ordinary barrier recording first
-validates the entire batch against that ownership and claims unowned ranges
-only after recording succeeds. The ownership state machine can release a
+range and texture aspect/mip/layer range. Ordinary barriers claim unowned
+ranges only after encoding and ownership checks succeed. The ownership state machine can release a
 range set under a transfer identity and acquire only the identical set with
 matching source and destination families. Released ranges reject accesses,
 including discard; unrelated ranges retain their prior ownership. Multi-range

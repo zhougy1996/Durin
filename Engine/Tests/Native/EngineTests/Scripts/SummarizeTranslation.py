@@ -287,7 +287,7 @@ def audit_states(root):
     require(mask == 15, "incomplete state audit")
     counts, detail = analyze(events)
     require(counts["Graph"] == 1, "state audit requires one graph")
-    require(counts["Primary"] and counts["TextureBatch"], "missing texture-gated workload")
+    require(counts["Primary"] and counts["TextureBatch"], "missing primary or texture batch")
     data = defaultdict(list)
     with (root / "states.csv").open() as source:
         for row in csv.DictReader(source):
@@ -295,21 +295,34 @@ def audit_states(root):
             require(entry["call"] == call, "snapshot call mismatch")
             data[entry["kind"], entry["pass"]].append(entry)
     batches = defaultdict(list)
+    sources = {}
+    previous = {}
     for _, _, tag, fields, _ in events:
-        if tag == "TextureBatch":
+        if tag == "Submission":
+            submission, task, _ = fields
+            previous[submission] = task
+        elif tag == "TextureBatch":
             graph, index, cmd, count = fields
+            require((graph, index) not in sources, "ambiguous texture batch")
+            sources[graph, index] = cmd
             batches[cmd].append((graph, index, count))
     with (root / "conflicts.csv").open("w", newline="") as output:
         writer = csv.writer(output)
-        writer.writerow("task ready source_list chain pass consumer batch last resource name before after discard overlaps".split())
+        writer.writerow("task ready source_list chain pass consumer batch last resource name before after discard overlaps effect".split())
         checked = set()
         for values in detail:
             row = dict(zip(CHAIN_FIELDS, (call, *values), strict=True))
             if row["role"] != "Primary":
                 continue
-            require(row["effect"] == "Texture", "unexpected gate in texture audit")
             chain, graph, index, name = row["chain"], row["graph"], row["pass"], row["name"]
             task, ready, cmd = row["task"], row["ready"], row["source_list"]
+            # Without a texture fence the batch still belongs to the RDG pass.
+            # Keep the actual chain prerequisite separate from barrier placement.
+            if row["effect"] == "Boundary":
+                require(task == previous[row["submission"]], "unresolved submission boundary")
+                cmd = sources.get((graph, index))
+            else:
+                require(row["effect"] == "Texture", "unexpected gate in texture audit")
             checked.add(row["list"])
             uses = data["use", index]
             require(batches[cmd] and uses, f"missing state evidence for {name}")
@@ -322,7 +335,7 @@ def audit_states(root):
                         require(entry["after"] & use["before"] == use["before"], "consumer access mismatch")
                     writer.writerow((task, ready, cmd, chain, index, name, batch, int(i + 1 == len(batches[cmd])),
                                      entry["resource"], entry["name"], entry["before"], entry["after"],
-                                     entry["discard"], int(bool(hits))))
+                                     entry["discard"], int(bool(hits)), row["effect"]))
         require(len(checked) == counts["Primary"], "incomplete primary coverage")
 
 

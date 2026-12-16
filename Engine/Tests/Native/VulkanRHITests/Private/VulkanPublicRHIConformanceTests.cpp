@@ -39,7 +39,12 @@ namespace Durin::VulkanRHI
 		const auto Compiled = Compiler.Compile(ShaderPath.string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_TRUE(ValidationConfig.Set("on"));
-		auto CheckVariant = [&](uint32 Variant) {
+		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
+		Options.EntryPoints = {"FragmentMain"};
+		Options.Frequencies = {EShaderFrequency::Fragment};
+		const auto Sample = Compiler.Compile((ShaderPath.parent_path() / "ComputeGraphicsInterop.slang").string(), Options);
+		ASSERT_TRUE(Sample) << FormatShaderCompilerErrors(Sample.Errors);
+		auto CheckVariant = [&](uint32 Variant, std::optional<EPrimaryOrder> Order, FByteBuffer& Baseline) {
 			const bool Deferred = Variant != 0;
 			auto& Commands = FRHICommandListImmediate::Get();
 			uint64 CreationsBefore = 0;
@@ -47,14 +52,13 @@ namespace Durin::VulkanRHI
 				CreationsBefore = GDynamicRHI->RHIGetDiagnosticSnapshot().PipelineCache.DescriptorSnapshots.NativeCreations;
 			});
 			{
-				auto CreateShader = [&](uint32 Index) {
-					const auto& Shader = Compiled.CompiledShaders[Index];
+				auto CreateShader = [](const FShaderCode& Shader) {
 					auto Desc = FRHIShaderCreateDesc::Create(Shader.DebugName.c_str(), Shader.Frequency, Shader.Code, Shader.CodeHash);
 					Desc.SetEntryPoint(Shader.BinaryEntryPoint.c_str());
 					return GDynamicRHI->RHICreateShader(Desc);
 				};
-				auto Vertex = CreateShader(0);
-				auto Fragment = CreateShader(1);
+				auto Vertex = CreateShader(Compiled.CompiledShaders[0]);
+				auto Fragment = CreateShader(Compiled.CompiledShaders[1]);
 				auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 				ASSERT_TRUE(Vertex && Fragment && Declaration);
 				FRHIRenderTargetLayout Layout;
@@ -128,22 +132,73 @@ namespace Durin::VulkanRHI
 					ASSERT_NE(A.Offset, B.Offset);
 				}
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				if (!Deferred)
+					Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer,
+						ERHIAccess::TransferWrite, ERHIAccess::GraphicsUniformRead)});
 				FRHIRenderPassInfo Pass;
 				Pass.RenderTargetLayout = Layout;
 				Pass.ColorRenderTargets[0] = Target;
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
-					ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite)});
-				Commands.BeginRenderPass(Pass, "DynamicOffsetArrays");
-				Commands.SetGraphicsPipelineState(*Pipeline);
-				Commands.SetViewport(0, 0, 0, 4, 8, 1);
-				Commands.SetPreparedShaderParameters(First);
-				Commands.Draw({.VertexCount = 3});
-				Commands.SetViewport(4, 0, 0, 8, 8, 1);
-				Commands.SetPreparedShaderParameters(Second);
-				Commands.Draw({.VertexCount = 3});
-				Commands.SetPreparedShaderParameters(Second);
-				Commands.Draw({.VertexCount = 3});
-				Commands.EndRenderPass();
+				auto DrawColors = [&](FRHICommandList& List) {
+					List.BeginRenderPass(Pass, "DynamicOffsetArrays");
+					List.SetGraphicsPipelineState(*Pipeline);
+					List.SetViewport(0, 0, 0, 4, 8, 1);
+					List.SetPreparedShaderParameters(First);
+					List.Draw({.VertexCount = 3});
+					List.SetViewport(4, 0, 0, 8, 8, 1);
+					List.SetPreparedShaderParameters(Second);
+					List.Draw({.VertexCount = 3});
+					List.SetPreparedShaderParameters(Second);
+					List.Draw({.VertexCount = 3});
+					List.EndRenderPass();
+				};
+				constexpr auto Color = ERHIAccess::ColorAttachmentReadWrite;
+				constexpr auto Read = ERHIAccess::GraphicsShaderRead;
+				if (!Order)
+				{
+					Commands.Transition(std::array{FRHITransitionInfo::Whole(Target, ERHIAccess::Discard, Color)});
+					DrawColors(Commands);
+				}
+				else
+				{
+					// A renders the offset array. B reads A through a view even if B translates first.
+					auto Reader = CreateShader(Sample.CompiledShaders[0]);
+					Initializer.BoundShaders.FragmentShader = Reader;
+					Initializer.PipelineLayout.BindingLayouts.clear();
+					Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
+						EShaderStageFlags::Fragment, 0, ERHIBindingType::Texture);
+					auto ReadPipeline = GDynamicRHI->RHICreateGraphicsPipelineState("SampleDynamicColors", Initializer);
+					auto View = GDynamicRHI->RHICreateTextureView(Target,
+						MakeDefaultTextureViewDesc(*Target, ERHITextureViewUsage::Sampled));
+					auto Output = GDynamicRHI->RHICreateTexture(Commands,
+						FRHITextureCreateDesc::Create2D("SampledColors", 8, 8, EPixelFormat::RGBA8_UNORM)
+							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+					ASSERT_TRUE(Reader && ReadPipeline && View && Output);
+					Commands.Transition(std::array{FRHITransitionInfo::Whole(Target, ERHIAccess::Discard, Read),
+						FRHITransitionInfo::Whole(Output, ERHIAccess::Discard, Read)});
+					Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+
+					FRHICommandList A, B;
+					A.SwitchPipeline(ERHIPipeline::Graphics);
+					A.TransitionInternal(std::array{FRHITransitionInfo::Whole(Target, Read, Color)});
+					DrawColors(A);
+					A.TransitionInternal(std::array{FRHITransitionInfo::Whole(Target, Color, Read)});
+					A.FinishRecording();
+					B.SwitchPipeline(ERHIPipeline::Graphics);
+					B.TransitionInternal(std::array{FRHITransitionInfo::Whole(Output, Read, Color)});
+					Pass.ColorRenderTargets[0] = Output;
+					B.BeginRenderPass(Pass, "ReadDynamicColors");
+					B.SetGraphicsPipelineState(*ReadPipeline);
+					B.SetViewport(0, 0, 0, 8, 8, 1);
+					B.SetShaderParameters(Reader, std::array{FRHIShaderParameterResource{
+						.Resource = View.GetReference(), .Type = ERHIBindingType::Texture}});
+					B.Draw({.VertexCount = 3});
+					B.EndRenderPass();
+					B.TransitionInternal(std::array{FRHITransitionInfo::Whole(Output, Color, Read)});
+					B.FinishRecording();
+
+					SubmitPrimaryPair(std::move(A), std::move(B), *Order);
+					Target = std::move(Output);
+				}
 				// Submitted commands must retain the captured allocations after producer owners release them.
 				First.reset();
 				Second.reset();
@@ -151,6 +206,8 @@ namespace Durin::VulkanRHI
 				FByteBuffer Pixels;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 				ASSERT_EQ(Pixels.size(), 256u);
+				if (!Order) Baseline = Pixels;
+				else EXPECT_EQ(Pixels, Baseline);
 				const size_t Left = (4 * 8 + 1) * 4;
 				const size_t Right = (4 * 8 + 6) * 4;
 				EXPECT_NEAR(std::to_integer<uint8>(Pixels[Left]), 128, 1);
@@ -164,7 +221,8 @@ namespace Durin::VulkanRHI
 					Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot();
 				});
 				// The two sparse empty sets share one descriptor; both color bindings share another.
-				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations - CreationsBefore, 2u);
+				EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations - CreationsBefore,
+					Order ? 3u : 2u);
 			}
 		};
 		for (const bool FullValidation : {false, true})
@@ -179,8 +237,15 @@ namespace Durin::VulkanRHI
 				for (const uint32 Variant : {0u, 1u, 2u})
 				{
 					SCOPED_TRACE(Variant);
-					Scope.RunVariant([&] { CheckVariant(Variant); });
+					FByteBuffer Baseline;
+					Scope.RunVariant([&] { CheckVariant(Variant, std::nullopt, Baseline); });
 					ASSERT_FALSE(HasFatalFailure());
+					for (const auto Order : {EPrimaryOrder::Serial, EPrimaryOrder::AFirst, EPrimaryOrder::BFirst, EPrimaryOrder::Combined})
+					{
+						SCOPED_TRACE(static_cast<int>(Order));
+						Scope.RunVariant([&] { CheckVariant(Variant, Order, Baseline); });
+						ASSERT_FALSE(HasFatalFailure());
+					}
 				}
 			}
 			ExpectVulkanModuleUnloaded();
@@ -271,6 +336,9 @@ namespace Durin::VulkanRHI
 					auto AlternateRed = MakeBatch(AlternateFragment, 1, 2, 7);
 					ASSERT_TRUE(Common && Red && Green && AlternateCommon && AlternateRed);
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
+					for (auto& Buffer : Buffers)
+						Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer,
+							ERHIAccess::TransferWrite, ERHIAccess::GraphicsUniformRead)});
 					FRHIRenderPassInfo Pass;
 					Pass.RenderTargetLayout = Layout;
 					Pass.ColorRenderTargets[0] = Target;

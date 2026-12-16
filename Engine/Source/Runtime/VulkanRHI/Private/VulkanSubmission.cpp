@@ -70,12 +70,19 @@ namespace Durin::VulkanRHI
 		return std::make_unique<FVulkanPlatformCommandBatch>(std::move(Payloads));
 	}
 
+	void FVulkanPlatformCommandBatch::ReplayAccess()
+	{
+		const auto Valid = RecordedAccess.ValidateOwnership(Family);
+		requiref(Valid, "{}", Valid.error());
+		RecordedAccess.Replay(Family, Validation);
+	}
+
 	auto FVulkanSubmissionCoordinator::Submit(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
 	{
 		CheckRHIExecutionThread();
 		if (!Batch) return;
 		auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Batch);
-		RHIValidation::Replay(Native.Validation);
+		Native.ReplayAccess();
 		auto& Payloads = Native.Payloads;
 		std::vector<FVulkanPayload*> Views;
 		for (const auto& Payload : Payloads) Views.push_back(Payload.get());
@@ -259,7 +266,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		auto& Native = static_cast<FVulkanPlatformCommandBatch&>(*Batch);
-		RHIValidation::Replay(Native.Validation);
+		Native.ReplayAccess();
 		for (auto& Payload : Native.Payloads) Append(std::move(Payload));
 	}
 

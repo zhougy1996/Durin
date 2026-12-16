@@ -436,7 +436,7 @@ namespace Durin::RHICommandListTest
 		}
 	}
 
-	TEST_F(FScheduledCommandListTests, SingleCachedGraphicsListClosesBeforeImmediateReplayWithoutBlockingTheRHIThread)
+	TEST_F(FScheduledCommandListTests, CachedAndLateColdPrimariesProgressWithoutBlockingTheRHIThread)
 	{
 		struct FResult final : IRHIPlatformCommandBatch {};
 		struct FOwner final : FRecordingCommandContext, FPipelineCacheTestRHI
@@ -480,13 +480,16 @@ namespace Durin::RHICommandListTest
 		auto& Parent = Executor.GetImmediateCommandList();
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
 		Parent.BeginGPUSubmission({});
-		FRHICommandList List;
-		List.SwitchPipeline(ERHIPipeline::Graphics);
 		const auto Pass = DrawPipeline.MakePass();
-		List.BeginRenderPass(Pass, "Cached");
-		List.SetGraphicsPipelineState(Pipeline);
-		List.EndRenderPass();
-		List.FinishRecording();
+		auto Record = [&](FRHICommandList& Target, const auto& Request) {
+			Target.SwitchPipeline(ERHIPipeline::Graphics);
+			Target.BeginRenderPass(Pass, "Pair");
+			Target.SetGraphicsPipelineState(Request);
+			Target.EndRenderPass();
+			Target.FinishRecording();
+		};
+		FRHICommandList List;
+		Record(List, Pipeline);
 		Parent.QueueCommandList(std::move(List));
 		Parent.EndGPUSubmission();
 		auto Fence = Executor.SubmitFence(ERHISubmitFlags::None);
@@ -499,6 +502,45 @@ namespace Durin::RHICommandListTest
 		Owner.Release.Trigger();
 		Fence.Wait();
 		EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"BeginSubmission", "Primary", "EndSubmission"}));
+
+		// A can translate while B is unpublished. Finishing B discovers a second
+		// dispatch prerequisite, which must not occupy the named RHI thread.
+		FThreadEvent Compiling, FinishCompile, FirstReplayed, Progress;
+		Owner.BeforeCreate = [&] { Compiling.Trigger(); EXPECT_TRUE(FinishCompile.WaitFor(10)); };
+		FTestGraphicsPipeline Cold(3, 4);
+		auto Pending = PipelineStateCache::PrecacheGraphicsPipelineState(Cold.Initializer);
+		EXPECT_TRUE(Compiling.WaitFor(5));
+		Owner.Operations.clear();
+		std::atomic<int> Started = 0;
+		FRHIRenderPassTranslationProbe Pair{.MaxCommandsPerTranslate = -1};
+		Pair.OnPrimary = [&](size_t Index) {
+			++Started;
+			if (Index == 1) EXPECT_TRUE(FinishCompile.IsTriggered());
+		};
+		Pair.OnListRetired = [&](auto Role) {
+			if (Role == FRHIRenderPassTranslationProbe::ERetiredList::Root) FirstReplayed.Trigger();
+		};
+		SetRenderPassTranslationProbe(&Pair);
+		FRHICommandList A;
+		Record(A, Pipeline);
+		auto [B, Writer] = FRHICommandList::CreateRecording();
+		Parent.QueueCommandList(std::move(A));
+		Parent.QueueCommandList(std::move(B));
+		auto Both = Executor.SubmitFence(ERHISubmitFlags::None);
+		EXPECT_TRUE(FirstReplayed.WaitFor(5));
+		EXPECT_EQ(Started.load(), 1);
+		Record(Writer.Get(), Pending);
+		Tasks::Launch("Test.PendingPrimaryPSO", [&] { Progress.Trigger(); },
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
+		EXPECT_TRUE(Progress.WaitFor(5));
+		EXPECT_EQ(Started.load(), 1);
+		EXPECT_FALSE(Both.IsComplete());
+		FinishCompile.Trigger();
+		Both.Wait();
+		SetRenderPassTranslationProbe(nullptr);
+		EXPECT_EQ(Owner.GraphicsCreations.load(), 2u);
+		EXPECT_EQ(Started.load(), 2);
+		EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"Primary", "Primary"}));
 		Thread.Stop();
 	}
 

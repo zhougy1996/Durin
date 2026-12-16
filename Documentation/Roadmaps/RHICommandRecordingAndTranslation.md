@@ -2,7 +2,7 @@
 
 Summary: Align RDG recording, RHI translation and ordered backend submission with UE 5.8 by making resource dependencies explicit.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Status: Active
 Completed:
@@ -21,10 +21,16 @@ are complete on Win64. Manual transitions require whole resources.
 RDG records exact barriers and publishes one access and pipeline mask
 per surviving resource. RHI owns tracked access and optional logical
 validation. Upload and readback interfaces no longer carry source access.
-Vulkan keeps physical ownership and lifetime checks. A sporadic Vulkan
-test process failure has no confirmed cause. Barrier replay stays
-serial until [P17 Stage 5](../Plans/RHIParallelTranslation.md#stage-5-integrate-parallel-translation-and-qualify-the-common-path)
-proves ownership and acceptance order with reversed job completion.
+Vulkan keeps physical ownership and lifetime checks.
+[P17 Stage 5](../Plans/RHIParallelTranslation.md#stage-5-integrate-parallel-translation-and-qualify-the-common-path)
+admits exact internal barriers with either buffer copies or a single
+raster pass on the graphics queue. Primary and child bindings check
+physical ownership at ordered handoff. [5D](../Plans/RHIParallelTranslation.md#progress-and-retirement-results)
+covers late recording, cold PSOs, failed handoff and GPU retirement.
+[Win64 builds and tracing](../Plans/RHIParallelTranslation.md#win64-build-and-translation-measurements)
+show overlapping primary replay and a remaining whole-call penalty.
+Metal and the independently reproduced Vulkan shutdown race still need
+qualification.
 
 ## Outcome
 

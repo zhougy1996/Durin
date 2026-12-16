@@ -7,6 +7,9 @@
 #include "RHI.h"
 #include "Tasks/Task.h"
 #include "Threading/ThreadEvent.h"
+#if defined(_WIN32)
+#include "Windows/WindowsPlatform.h"
+#endif
 
 namespace Durin::RHICommandListTest
 {
@@ -731,8 +734,28 @@ namespace Durin::RHICommandListTest
 				EXPECT_EQ(Context.Backend.Order, (Primary ? std::vector<int>{0, 1, 2} : std::vector<int>{}));
 				Context.Backend.Order.clear();
 			};
+			auto Barrier = [&](FRHICommandList& List) {
+				List.TransitionInternal(std::array{FRHITransitionInfo{Dest, 8, 16,
+					ERHIAccess::TransferWrite, ERHIAccess::TransferWrite}});
+			};
+			auto Wrapped = [&](FRHICommandList& List) { Barrier(List); Raster(List); Barrier(List); };
 			Check("copy", true, Copy);
 			Check("graphics", true, Raster);
+			Check("barrier only", true, Barrier);
+			Check("raster with barriers", true, Wrapped);
+			Check("copy with barriers", true, [&](auto& List) { Barrier(List); Copy(List); Barrier(List); });
+			Check("barrier cannot hide a copy", false, [&](auto& List) { Copy(List); Wrapped(List); });
+			Check("copy after raster", false, [&](auto& List) { Wrapped(List); Copy(List); });
+			Check("barrier cannot hide a second pass", false, [&](auto& List) { Wrapped(List); Raster(List); });
+			Check("ordered prologue", false, [&](auto& List) {
+				List.TransitionInternal(std::array{FRHITransitionInfo::Whole(Dest,
+					ERHIAccess::Discard, ERHIAccess::TransferWrite)});
+				Wrapped(List);
+			});
+			Check("ordered epilogue", false, [&](auto& List) {
+				Wrapped(List);
+				List.SetTrackedAccess(std::array{FRHITrackedAccessInfo{Dest, ERHIAccess::TransferWrite, ERHIPipeline::Graphics}});
+			});
 			Check("mixed", false, [&](auto& List) { Copy(List); Raster(List); });
 			Check("two passes", false, [&](auto& List) { Raster(List); Raster(List); });
 			Check("pre-pass state", false, [&](auto& List) { List.SetViewport(0, 0, 0, 1, 1, 1); Raster(List); });
@@ -753,10 +776,13 @@ namespace Durin::RHICommandListTest
 			});
 			Parent.BeginDiagnosticRegion("Outer");
 			Check("diagnostic", false, Raster);
+			Check("diagnostic with barriers", false, Wrapped);
 			Parent.EndDiagnosticRegion();
 			Parent.BeginGPUSubmission({});
 			Check("scoped copy", false, Copy);
 			Check("scoped graphics", true, Raster);
+			Check("scoped barriers only", false, Barrier);
+			Check("scoped graphics with barriers", true, Wrapped);
 			Parent.EndGPUSubmission();
 			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 			Context.Operations.clear();
@@ -836,6 +862,41 @@ namespace Durin::RHICommandListTest
 			}
 			EXPECT_EQ(Storages.load(), 0);
 		}
+	}
+
+	TEST_F(FScheduledCommandListTests, PrimaryWorkerExceptionsAreTerminal)
+	{
+		struct FOwner final : FRecordingCommandContext, FIndirectTestRHI
+		{
+			auto RHISupportsParallelTranslate() const -> bool override { return true; }
+		};
+		// A Windows CRT exit unloads DLLs while this scheduler worker is still active.
+		// Exit the death-test process directly so teardown cannot replace the result.
+		const auto ExitWorker = [] {
+#if defined(_WIN32)
+			::TerminateProcess(::GetCurrentProcess(), 42);
+#else
+			std::_Exit(42);
+#endif
+		};
+		EXPECT_EXIT(([=] {
+			FOwner Owner;
+			FScopedDynamicRHI Active(Owner);
+			FRHICommandListExecutor Executor(Owner);
+			FScopedTranslateBudget Budget(-1);
+			Budget.Probe.OnPrimary = [=](size_t) {
+				if (!IsInWorkerThread()) std::_Exit(1);
+				std::set_terminate(ExitWorker);
+				throw std::runtime_error("worker translation failed");
+			};
+			FRHICommandList List;
+			List.SwitchPipeline(ERHIPipeline::Graphics);
+			List.BeginRenderPass({}, "WorkerFailure");
+			List.EndRenderPass();
+			List.FinishRecording();
+			Executor.GetImmediateCommandList().QueueCommandList(std::move(List));
+			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+		}()), testing::ExitedWithCode(42), "");
 	}
 
 	TEST_F(FScheduledCommandListTests, InlineFailureRetiresTranslatedListAndDiscardsRemainingSlots)
@@ -3675,6 +3736,7 @@ namespace Durin::RHICommandListTest
 		struct FResult final : IRHIPlatformCommandBatch
 		{
 			std::vector<uint64> Offsets;
+			std::shared_ptr<int> Lease;
 		};
 		struct FOwner final : FRecordingCommandContext, FIndirectTestRHI
 		{
@@ -3714,6 +3776,8 @@ namespace Durin::RHICommandListTest
 			}
 			bool bCheckPrefix = false;
 			bool bEmptyFirst = false;
+			bool bRejectFirst = false;
+			std::weak_ptr<int> Leases[2];
 			bool bExpectOverlap = false;
 			bool bSupported = true;
 			auto RHISupportsParallelTranslate() const -> bool override
@@ -3736,7 +3800,13 @@ namespace Durin::RHICommandListTest
 				auto Result = std::move(Primary.Result);
 				Args.Graphics.reset();
 				if (bEmptyFirst && Result->Offsets.front() == 0) return {};
-				if (bCheckPrefix)
+				if (bRejectFirst)
+				{
+					const auto Index = Result->Offsets.front() / 16;
+					Result->Lease = std::make_shared<int>(Index);
+					Leases[Index] = Result->Lease;
+				}
+				else if (bCheckPrefix)
 				{
 					if (Result->Offsets.front() == 16) EXPECT_TRUE(ReleaseMiddle.WaitFor(5));
 					if (Result->Offsets.front() == 32) LastFinalized.Trigger();
@@ -3759,8 +3829,13 @@ namespace Durin::RHICommandListTest
 			auto Enqueue(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override
 			{
 				const auto& Offsets = static_cast<FResult&>(*Batch).Offsets;
-				EXPECT_EQ(Offsets.size(), bExpectOverlap || bEmptyFirst ? 1u : 2u);
+				EXPECT_EQ(Offsets.size(), bExpectOverlap || bEmptyFirst || bRejectFirst ? 1u : 2u);
 				for (auto Offset : Offsets) Operations.push_back(std::to_string(Offset));
+				if (bRejectFirst)
+				{
+					EXPECT_FALSE(Leases[1].expired());
+					throw std::runtime_error("rejected first primary");
+				}
 				if (bCheckPrefix && Offsets.front() == 0) PrefixEnqueued.Trigger();
 				if (bCheckPrefix && Offsets.front() != 0) EXPECT_TRUE(ReleaseMiddle.IsTriggered());
 			}
@@ -3978,6 +4053,25 @@ namespace Durin::RHICommandListTest
 				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"32"}));
 				EXPECT_EQ(Owner.LocalSeals, 2u);
+
+				// Fail at ordered handoff, after B already owns a native result.
+				Owner.Operations.clear();
+				Owner.bEmptyFirst = false;
+				Owner.bRejectFirst = true;
+				FThreadEvent BReady;
+				Budget.Probe.OnPrimary = [&](size_t Index) { if (!Index) EXPECT_TRUE(BReady.WaitFor(5)); };
+				Budget.Probe.OnPrimaryFinalized = [&](size_t Index) { if (Index == 1) BReady.Trigger(); };
+				Parent.QueueCommandList(Record(0));
+				Parent.QueueCommandList(Record(16));
+				EXPECT_THROW(Executor.Submit(ERHISubmitFlags::SubmitToGPU), std::runtime_error);
+				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"0"}));
+				for (const auto& Lease : Owner.Leases) EXPECT_TRUE(Lease.expired());
+				EXPECT_EQ(Executor.GetStats().PendingPayloadBytes, 0u);
+				Owner.bRejectFirst = false;
+				Owner.bEmptyFirst = true;
+				Parent.QueueCommandList(Record(32));
+				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"0", "32"}));
 			}
 		}
 	}

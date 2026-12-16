@@ -6,6 +6,7 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "NativeRHITestTiming.h"
 #include "RHICommandList.h"
+#include "Threading/ThreadEvent.h"
 #include <gtest/gtest.h>
 
 #include "Application/GenericApplication.h"
@@ -15,6 +16,33 @@
 
 namespace Durin::VulkanRHI
 {
+	auto SubmitPrimaryPair(FRHICommandList&& A, FRHICommandList&& B, EPrimaryOrder Order) -> void
+	{
+		auto& Commands = FRHICommandListImmediate::Get();
+		const bool Serial = Order == EPrimaryOrder::Serial;
+		const bool Combined = Order == EPrimaryOrder::Combined;
+		const size_t Leading = Order == EPrimaryOrder::BFirst ? 1 : 0;
+		FThreadEvent Ready;
+		std::atomic<int> Finalized = 0;
+		FRHIRenderPassTranslationProbe Probe{.bForceSerial = Serial, .MaxCommandsPerTranslate = Combined ? 0 : -1};
+		Probe.OnPrimary = [&](size_t Index) {
+			if (!Combined && Index != Leading) EXPECT_TRUE(Ready.WaitFor(10));
+		};
+		Probe.OnPrimaryFinalized = [&](size_t Index) {
+			if (++Finalized == 1)
+			{
+				EXPECT_EQ(Index, Combined ? 1u : Leading);
+				Ready.Trigger();
+			}
+		};
+		SetRenderPassTranslationProbe(&Probe);
+		Commands.QueueCommandList(std::move(A));
+		Commands.QueueCommandList(std::move(B));
+		Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+		SetRenderPassTranslationProbe(nullptr);
+		EXPECT_EQ(Finalized.load(), Serial ? 0 : Combined ? 1 : 2);
+	}
+
 	namespace
 	{
 		[[maybe_unused]] auto* SchedulerEnvironment =

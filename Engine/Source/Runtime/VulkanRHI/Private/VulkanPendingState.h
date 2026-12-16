@@ -115,7 +115,6 @@ namespace Durin::VulkanRHI
 		FVulkanUniformBufferBindings UniformBindings;
 		bool bPendingResourcesSorted = true;
 		bool bStructureValidated = false;
-		std::vector<size_t> DrawValidationResourceIndices;
 		std::vector<FPendingSet> PendingSets;
 		std::vector<vk::DescriptorSet> ResolvedDescriptorSets;
 		std::vector<uint32> DynamicOffsets;

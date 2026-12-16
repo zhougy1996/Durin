@@ -52,6 +52,8 @@ namespace Durin
 		// Positive deltas on allocation, negative on release. Arm for the full fixture lifetime.
 		std::function<void(int)> OnStorage = {};
 		std::function<void(int64)> OnBlockBytes = {};
+		// Last list index in the finalized primary chain, before ordered collection.
+		std::function<void(size_t)> OnPrimaryFinalized = {};
 	};
 	RHI_API auto SetRenderPassTranslationProbe(const FRHIRenderPassTranslationProbe* Probe) -> void;
 
@@ -240,7 +242,7 @@ namespace Durin
 			CommandType Payload;
 		};
 
-		enum class ECommandAccess : uint8 { Serial, Graphics, Primary, Copy };
+		enum class ECommandAccess : uint8 { Serial, Graphics, Primary, Transfer };
 		RHI_API auto AllocateCommand(size_t Size, size_t Alignment, ECommandAccess Access) -> void*;
 		RHI_API auto CommitCommand(FRHICommandBase& Command, size_t PayloadSize, size_t OwnedPayloadBytes) -> void;
 

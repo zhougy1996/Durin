@@ -352,8 +352,11 @@ remaining owner-only commands. This orders worker access independently of
 GPU completion and the submission's CPU fence. Parent begin has a separate
 dependency scoped to the children of that pass.
 
-Recording classifies each stream as empty, buffer copies, a single raster
-pass, a render-pass child or serial work. Serial is final for that stream.
+Exact internal graphics barriers can precede or follow buffer copies or
+a single raster pass. The first copy or pass determines the primary category.
+At recording close, barrier-only lists follow the copy rules. Mixing copies
+and raster work or recording a second pass makes the stream serial.
+Serial is final for that stream. Render-pass children qualify separately.
 Direct and prepared bindings use the same compatibility check while their
 parameters are available. Immediate segments and split parents stay serial.
 
@@ -425,19 +428,26 @@ queueing a finite list, including asynchronous recordings. Dispatch queries
 `FDynamicRHI::RHISupportsParallelTranslate` as a backend capability. The recorder
 identifies mutable external targets while retaining the pass resources. Dispatch
 does not inspect attachments or the live texture tracker.
-Vulkan accepts buffer copies and single graphics passes with independently
-replayable bindings. Within an open GPU submission only a graphics pass
-on the graphics queue qualifies.
+Vulkan accepts single graphics passes with independently replayable bindings.
+Outside an open GPU submission it also accepts buffer copies and barrier-only
+lists on the graphics queue. Exact transitions in either category require
+stable buffers without CPU write discard, local images, explicit access pairs
+and preserved contents.
+A tracked, unknown, discard or present scope keeps the entire list ordered.
+Within an open GPU submission only a graphics pass on the graphics queue qualifies.
 Waits stay on the owner's earlier payload and the signal follows the ordered
-primary on that same queue. External attachments, queue operations, explicit
-barriers, diagnostic and timing scopes, readbacks, lambdas and unsupported
+primary on that same queue. External attachments, queue operations, manual
+transitions, split and alias barriers, diagnostic and timing scopes, readbacks, lambdas and unsupported
 bindings stay serial. Serial Graphics lists record directly into the default
 context. A finite list has its own active pipeline, while native binding state
 belongs to the shared encoder. Each list must establish the bindings it needs.
 [RDG](../Pipeline/RenderGraph.md) can queue adjacent owned raster lists
-after a common prologue. Barriers stay on the owner and translation still
-joins before the next serial segment. Worker participation alone does not
-prove overlapping replay.
+after a common prologue. Barrier placement remains an RDG decision.
+Translation joins before the next serial segment. In the
+[RenderTracing fixture](../../../Development/Build/Profiling.md#rendertracing),
+distinguish the previous submission close from a mutation fence. The
+barrier list can differ from the prerequisite owner. Compare overlapping
+replay intervals and whole-call time separately.
 
 Workers record [resource use checks](RHIResourceTransitions.md#vulkan-state-authority)
 without consulting shared access trackers. Finalization moves CPU operations
@@ -445,8 +455,11 @@ to the existing platform batch or render-pass child before context release.
 The owner consumes a primary's operations at ordered enqueue or direct
 submission, before forwarding payloads and before a later serial segment.
 Results with checks alone survive finalization without allocating a GPU
-signal. The parent consumes child operations in execution order before
-executing secondary commands. Cancellation drops unconsumed operations.
+signal. Physical ownership checks remain active when RHI validation is
+off. The parent preflights all sibling ranges before consuming children
+in execution order and executing secondary commands. It drops the CPU
+range records while retaining secondary command buffers, resource leases
+and descriptor pools until GPU retirement. Cancellation drops unconsumed operations.
 GPU leases remain independent of these short-lived CPU references.
 Primary and child workers capture
 published uniform allocations at binding time without an owner preparation pass.

@@ -255,7 +255,11 @@ For a batch, before and after are the source and destination masks. For a
 use, they are the declared access and pass-managed result, if present.
 
 The reader joins this pair into `conflicts.csv`. For each primary consumer,
-`last` marks the final RDG texture batch on its gate's source list.
+`effect` identifies the chain prerequisite. For a `Texture` gate,
+`source_list` owns the mutation fence. For a `Boundary` the reader verifies
+the previous submission close and finds the barrier list by graph and
+scheduled pass. Sharing that list does not imply a CPU dependency.
+`last` marks the final RDG texture batch on the identified list.
 `overlaps` requires matching resource ID and intersecting aspects, mips
 and array layers. Inspect earlier batches on that list too. A hit checks
 the requested access against the destination mask. This comparison covers

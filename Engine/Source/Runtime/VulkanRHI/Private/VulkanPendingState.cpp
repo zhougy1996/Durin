@@ -38,6 +38,46 @@ namespace Durin::VulkanRHI
 		return {static_cast<FVulkanTexture*>(View->GetTexture()), View->GetHandle(), View->GetDesc()};
 	}
 
+	// Descriptor cache hits still use resources, including dynamic subranges.
+	static void CheckDescriptorAccess(FVulkanCommandListContext& Context, FVulkanDevice& Device,
+		std::span<const FRHIShaderParameterResource> Resources, std::vector<uint32>& DynamicOffsets, bool Compute)
+	{
+		DynamicOffsets.clear();
+		const auto Read = Compute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
+		const auto Write = Compute ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::GraphicsShaderReadWrite;
+		const auto Uniform = Compute ? ERHIAccess::ComputeUniformRead : ERHIAccess::GraphicsUniformRead;
+		for (const auto& Resource : Resources)
+		{
+			if (Resource.Type == ERHIBindingType::Sampler) continue;
+			if (Resource.Type == ERHIBindingType::Texture || Resource.Type == ERHIBindingType::StorageImage)
+			{
+				const auto Image = GetDescriptorImage(Resource);
+				Context.AssertAccess(Image.Texture, Image.Desc.Range,
+					Resource.Type == ERHIBindingType::Texture ? Read : Write, RHIValidation::EAccessCheck::Binding);
+				continue;
+			}
+			const auto [Backing, Range] = ResolveShaderBufferBinding(Resource);
+			auto* Buffer = FVulkanBuffer::Cast(Backing);
+			uint64 Offset = Range.Offset;
+			if (Resource.Type == ERHIBindingType::UniformBufferDynamic)
+			{
+				const auto Alignment = Device.GetGpuProperties().limits.minUniformBufferOffsetAlignment;
+				checkf(!Alignment || Resource.Offset % Alignment == 0, "Dynamic uniform offset is not device-aligned.");
+				Offset += Resource.Offset;
+				DynamicOffsets.push_back(Resource.Offset);
+			}
+			const bool Storage = Resource.Type == ERHIBindingType::StorageBuffer;
+			const bool Writable = Storage && EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::UnorderedAccess);
+			// Raster SRVs and UAVs share one descriptor type. RDG knows the pass access,
+			// but the descriptor alone cannot distinguish a read from a write.
+			if (!Compute && Writable)
+				Context.UseBufferRange(Buffer, Offset, Range.Size);
+			else
+				Context.AssertAccess(Buffer, Offset, Range.Size, Writable ? Write : Storage ? Read : Uniform,
+					RHIValidation::EAccessCheck::Binding);
+		}
+	}
+
 	static auto ResolveBackBufferBinding(FRHIShaderParameterResource& Parameter,
 		std::vector<FTextureViewRHIRef>& ResolvedViews) -> void
 	{
@@ -302,37 +342,7 @@ namespace Durin::VulkanRHI
 			}
 			return true;
 		};
-		DynamicOffsets.clear();
-		for (const FRHIShaderParameterResource& Resource : PendingResources)
-		{
-			if (Resource.Type == ERHIBindingType::UniformBuffer
-				|| Resource.Type == ERHIBindingType::UniformBufferDynamic
-				|| Resource.Type == ERHIBindingType::StorageBuffer)
-			{
-				const auto [Backing, Range] = ResolveShaderBufferBinding(Resource);
-				const auto* Buffer = FVulkanBuffer::Cast(Backing);
-				const ERHIAccess Expected = Resource.Type == ERHIBindingType::StorageBuffer
-					? (EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::UnorderedAccess)
-						? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::ComputeShaderRead)
-					: ERHIAccess::ComputeUniformRead;
-				const uint64 Offset = Range.Offset
-					+ (Resource.Type == ERHIBindingType::UniformBufferDynamic ? Resource.Offset : 0);
-				checkf(Offset <= Buffer->GetSize() && Range.Size <= Buffer->GetSize() - Offset,
-					"Compute buffer descriptor range exceeds its buffer.");
-				InContext.AssertAccess(Buffer, Offset, Range.Size, Expected, RHIValidation::EAccessCheck::Binding);
-				if (Resource.Type == ERHIBindingType::UniformBufferDynamic)
-					DynamicOffsets.push_back(Resource.Offset);
-			}
-			else if (Resource.Type == ERHIBindingType::Texture
-				|| Resource.Type == ERHIBindingType::StorageImage)
-			{
-				const auto Image = GetDescriptorImage(Resource);
-				const auto* Texture = Image.Texture;
-				const ERHIAccess Expected = Resource.Type == ERHIBindingType::Texture
-					? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite;
-				InContext.AssertAccess(Texture, Image.Desc.Range, Expected, RHIValidation::EAccessCheck::Binding);
-			}
-		}
+		CheckDescriptorAccess(InContext, Device, PendingResources, DynamicOffsets, true);
 
 		auto StatsAccess = Device.AccessPipelineCacheStatistics();
 		auto& Stats = StatsAccess.Get();
@@ -572,7 +582,6 @@ namespace Durin::VulkanRHI
 		UniformBindings.Clear();
 		bPendingResourcesSorted = true;
 		bStructureValidated = false;
-		DrawValidationResourceIndices.clear();
 		PendingSets.clear();
 		ResolvedDescriptorSets.clear();
 		DynamicOffsets.clear();
@@ -637,7 +646,6 @@ namespace Durin::VulkanRHI
 					&& PendingShaderResources[NextResource].SetIndex == SetIndex) ++NextResource;
 				Set.ResourceCount = NextResource - Set.FirstResource;
 			}
-			DrawValidationResourceIndices.clear();
 			uint64 BindingValidationVisits = 0;
 			RHIShaderParameterValidationInternal::VisitOrderedBindingsChecked(
 				*PipelineState.GetKey().PipelineLayout, PendingShaderResources,
@@ -645,9 +653,6 @@ namespace Durin::VulkanRHI
 					const FRHIShaderParameterResource& ResourceRecord) {
 						const FBindingLayoutItem& Binding = *Element.Binding;
 						const FRHIResource* Resource = ResourceRecord.Resource;
-						if (Binding.Type == ERHIBindingType::UniformBufferDynamic
-							|| Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
-							DrawValidationResourceIndices.push_back(static_cast<size_t>(&ResourceRecord - PendingShaderResources.data()));
 						if (Binding.Type == ERHIBindingType::UniformBuffer
 							|| Binding.Type == ERHIBindingType::UniformBufferDynamic
 							|| Binding.Type == ERHIBindingType::StorageBuffer)
@@ -672,33 +677,7 @@ namespace Durin::VulkanRHI
 					}, &BindingValidationVisits);
 			bStructureValidated = true;
 		}
-		DynamicOffsets.clear();
-		DynamicOffsets.reserve(DrawValidationResourceIndices.size());
-		for (const size_t Index : DrawValidationResourceIndices)
-		{
-			const auto& Record = PendingShaderResources[Index];
-			if (Record.Type == ERHIBindingType::UniformBufferDynamic)
-			{
-				const auto [Backing, Range] = ResolveShaderBufferBinding(Record);
-				const uint64 Alignment = Device.GetGpuProperties().limits.minUniformBufferOffsetAlignment;
-				checkf(Alignment == 0 || (Record.Offset % Alignment) == 0,
-					"Dynamic uniform offset is not device-aligned.");
-				const uint64 BufferSize = Backing->GetSize();
-				const uint64 Offset = Range.Offset + static_cast<uint64>(Record.Offset);
-				checkf(Offset <= BufferSize && Range.Size <= BufferSize - Offset,
-					"Dynamic uniform descriptor range exceeds its buffer.");
-				DynamicOffsets.push_back(Record.Offset);
-			}
-			else
-			{
-				const auto Image = GetDescriptorImage(Record);
-				const auto* Texture = Image.Texture;
-				const ERHIAccess ExpectedAccess = Record.Type == ERHIBindingType::Texture
-					? ERHIAccess::GraphicsShaderRead : ERHIAccess::GraphicsShaderReadWrite;
-				InContext.AssertAccess(Texture, Image.Desc.Range, ExpectedAccess,
-					Record.Type == ERHIBindingType::Texture ? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::Exact);
-			}
-		}
+		CheckDescriptorAccess(InContext, Device, PendingShaderResources, DynamicOffsets, false);
 		ResolvedDescriptorSets.resize(LayoutHandles.size());
 		for (uint32 SetIndex = 0; SetIndex < PendingSets.size(); ++SetIndex)
 		{

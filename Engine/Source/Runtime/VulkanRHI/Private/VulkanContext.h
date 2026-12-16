@@ -171,9 +171,10 @@ namespace Durin::VulkanRHI
 		auto AcquireSynchronousReadbackRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 		auto AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
-		VULKANRHI_API void AssertAccess(const FVulkanBuffer* Buffer, uint64 Offset, uint64 Size,
+		void UseBufferRange(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size);
+		VULKANRHI_API void AssertAccess(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size,
 			ERHIAccess Access, RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
-		VULKANRHI_API void AssertAccess(const FVulkanTexture* Texture, FRHITextureSubresourceRange Range,
+		VULKANRHI_API void AssertAccess(FVulkanTexture* Texture, FRHITextureSubresourceRange Range,
 			ERHIAccess Access, RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
 
 	protected:
@@ -190,7 +191,7 @@ namespace Durin::VulkanRHI
 		FRHIGPUSyncPointRef FrameEndSignal;
 		std::unordered_set<std::shared_ptr<void>> SecondaryAllocations;
 		auto ValidateDrawBindings(uint32 VertexCount, uint32 InstanceCount,
-			uint32 FirstVertex, uint32 FirstInstance, bool bIndexed) -> void;
+			uint32 FirstVertex, uint32 FirstInstance, bool bIndexed, bool bIndirect = false) -> void;
 		auto PrepareNewCommandBuffer(FVulkanPayload& InPayload) -> void;
 
 		auto GetPayload() -> FVulkanPayload&;
@@ -203,6 +204,7 @@ namespace Durin::VulkanRHI
 
 		FVulkanCommandBufferPool* Pool = nullptr; // Exclusively borrowed from Queue.
 		bool bIndependentPrimary = false;
+		FVulkanRecordedAccess RecordedAccess;
 
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;

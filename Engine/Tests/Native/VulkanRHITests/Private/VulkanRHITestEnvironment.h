@@ -5,8 +5,15 @@
 #include "RHIGlobals.h"
 #include "RHIInitialization.h"
 
+namespace Durin { class FRHICommandList; }
+
 namespace Durin::VulkanRHI
 {
+	enum class EPrimaryOrder { AFirst, BFirst, Combined, Serial };
+
+	// Always enqueue A then B. Control translation independently of submission order.
+	auto SubmitPrimaryPair(FRHICommandList&& A, FRHICommandList&& B, EPrimaryOrder Order) -> void;
+
 	// Supplies the explicit initialization mode required by Vulkan integration tests.
 	auto GetVulkanTestInitializationContext() -> FRHIInitializationContext;
 

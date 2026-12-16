@@ -105,9 +105,13 @@ scalar to be populated, validates view usage and ranges, and checks dynamic
 uniform alignment. Canonical layout elements and the sorted resource snapshot
 are walked once in set, binding, and array-element order; the same validated
 correspondence validates Vulkan kinds and view usage when bindings change.
-A compact list of dynamic-uniform and image resource indices preserves sorted
-set/binding/array order. Each draw checks dynamic offsets for device alignment
-and buffer bounds and checks current image-view access before descriptor reuse.
+Draw and dispatch check the sorted resources before descriptor reuse.
+Dynamic offsets retain set, binding and array order. Buffer checks include
+the resolved range and dynamic offset. Images use the exact view range.
+Raster storage buffers can bind the same writable allocation for either a
+read or a write. The descriptor does not carry that distinction. Vulkan
+checks ownership for both uses and leaves the specific access to the
+pass declaration and transitions. Allocation flags alone cannot select it.
 Unchanged bindings skip the structural layout walk. Set
 `DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION=on` before RHI initialization to repeat
 the complete structural walk on every draw for diagnosis; access/range checks

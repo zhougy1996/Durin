@@ -393,7 +393,7 @@ namespace Durin
 #endif
 
 	// Each split has one continuation. Only complete passes own begin/end and native results.
-	enum class ERecordedWork : uint8 { Empty, Copies, Raster, Child, Serial };
+	enum class ERecordedWork : uint8 { Empty, Transfers, Raster, Child, Serial, Barriers };
 
 	struct FRHIAttachedPass
 	{
@@ -408,12 +408,10 @@ namespace Durin
 		bool bParallel = false;
 		std::chrono::steady_clock::time_point Start;
 
-		auto GetChildWork() const -> ERecordedWork
+		auto CanTranslateChildren() const -> bool
 		{
 			// Restricted groups can dispatch while Late is still being written.
-			if (ChildCount >= 2 && (bChildrenEligible || (Late && Late->bIndependent)))
-				return ERecordedWork::Child;
-			return ERecordedWork::Serial;
+			return ChildCount >= 2 && (bChildrenEligible || (Late && Late->bIndependent));
 		}
 	};
 
@@ -537,6 +535,12 @@ namespace Durin
 			return {static_cast<T*>(std::memcpy(Data, Source.data(), Source.size_bytes())), Source.size()};
 		}
 
+		// Exact barriers do not choose between copies and a raster pass.
+		auto CanStartPrimary() const -> bool
+		{
+			return Work == ERecordedWork::Empty || Work == ERecordedWork::Barriers;
+		}
+
 		auto TrackCommand(ECommandAccess Access) -> void
 		{
 			if (Work == ERecordedWork::Serial) return;
@@ -545,9 +549,9 @@ namespace Durin
 			case ECommandAccess::Graphics:
 				if (Work == ERecordedWork::Raster || Work == ERecordedWork::Child) return;
 				break;
-			case ECommandAccess::Copy:
-				if (Work == ERecordedWork::Empty) Work = ERecordedWork::Copies;
-				if (Work == ERecordedWork::Copies) return;
+			case ECommandAccess::Transfer:
+				if (CanStartPrimary()) Work = ERecordedWork::Transfers;
+				if (Work == ERecordedWork::Transfers) return;
 				break;
 			case ECommandAccess::Primary:
 				if (Work != ERecordedWork::Child) return;
@@ -1681,21 +1685,24 @@ namespace Durin
 					if (!Child)
 					{
 						Group = Attached->Storage->Suspend;
-						Group->bParallel = CanTranslate(Group->GetChildWork(), Scope);
+						Group->bParallel = AllowParallel && Group->CanTranslateChildren()
+							&& GDynamicRHI->RHISupportsParallelRenderPasses();
 					}
 					const bool Parallel = Child && Group->bParallel;
 					Entries.push_back({FRHICommandList::FOwner(Attached.release()), Parallel});
 				}
-				const bool Parallel = CanTranslate(List.Storage->Work, Scope);
+				const auto Work = List.Storage->Work;
+				const bool Primary = Work == ERecordedWork::Raster || Work == ERecordedWork::Transfers;
+				const bool InScope = Scope == EScope::Unrestricted
+					|| (Scope == EScope::GraphicsSubmission && Work == ERecordedWork::Raster);
+				const bool Parallel = AllowParallel && Primary && InScope && GDynamicRHI->RHISupportsParallelTranslate();
 				DURIN_RENDER_TRACE(RHICmdLists, {
-					const auto Work = List.Storage->Work;
 					auto Reason = List.Storage->Restriction;
 					if (!Parallel && Reason == ERestriction::None)
 					{
 						if (!AllowParallel) Reason = ERestriction::Disabled;
 						else if (Work == ERecordedWork::Empty) Reason = ERestriction::Empty;
-						else if (Scope == EScope::Serial || (Work == ERecordedWork::Copies && Scope != EScope::Unrestricted))
-							Reason = ERestriction::Scope;
+						else if (!InScope) Reason = ERestriction::Scope;
 						else Reason = ERestriction::Unsupported;
 					}
 					Emit(EEvent::Dispatch, {List.Storage->Id(), SubmissionId, static_cast<uint64>(Work),
@@ -1706,22 +1713,6 @@ namespace Durin
 			}
 
 		private:
-			auto CanTranslate(ERecordedWork Work, EScope Scope) const -> bool
-			{
-				if (!AllowParallel) return false;
-				switch (Work)
-				{
-				case ERecordedWork::Child:
-					return GDynamicRHI->RHISupportsParallelRenderPasses();
-				case ERecordedWork::Raster:
-					return Scope != EScope::Serial && GDynamicRHI->RHISupportsParallelTranslate();
-				case ERecordedWork::Copies:
-					return Scope == EScope::Unrestricted && GDynamicRHI->RHISupportsParallelTranslate();
-				default:
-					return false;
-				}
-			}
-
 			struct FTranslateState
 			{
 				FTaskPipe TranslatePipe;
@@ -1821,6 +1812,8 @@ namespace Durin
 					Finalized = GDynamicRHI->RHIFinalizeContexts(std::move(PipelineStates));
 					require(!PipelineStates.Graphics && !PipelineStates.AsyncCompute);
 					require(bool(Finalized.RenderPassChild) == bChild);
+					if (const auto* Probe = GTranslationProbe.load(); !bChild && Probe && Probe->OnPrimaryFinalized)
+						Probe->OnPrimaryFinalized(PrimaryIndex - 1);
 				}
 			};
 
@@ -2715,6 +2708,8 @@ namespace Durin
 			"FinishRecording cannot seal a command list with an open GPU timing query.");
 		checkf(ActiveTransitions.empty(),
 			"FinishRecording cannot seal a command list with an open split transition.");
+		// Barrier-only lists retain the transfer scope restrictions at dispatch.
+		if (Storage->Work == ERecordedWork::Barriers) Storage->Work = ERecordedWork::Transfers;
 		RecordingState = ERecordingState::Finished;
 		PublishRecording();
 	}
@@ -3053,7 +3048,7 @@ namespace Durin
 		checkf(!ActiveRenderPass,
 			"BeginRenderPass cannot be nested while recording.");
 		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(Info, Name);
-		if (Storage->Work == ERecordedWork::Empty && !Pass->HasExternalTargets())
+		if (Storage->CanStartPrimary() && !Pass->HasExternalTargets())
 			Storage->Work = ERecordedWork::Raster;
 		else
 		{
@@ -3190,7 +3185,21 @@ namespace Durin
 		FCommands::CheckAccess(*this, Infos);
 		const auto Valid = ValidateTransitions(Infos);
 		requiref(Valid, "Invalid RHI transition: {}", Valid.error());
-		RecordCommand<FCommands::FTransitionInternalCommand>(Infos);
+		// Only explicit inputs can be encoded without consulting the ordered owner.
+		const bool Independent = ActivePipeline == ERHIPipeline::Graphics && std::ranges::all_of(Infos, [](const auto& Info) {
+			constexpr auto Ordered = ERHIAccess::Tracked | ERHIAccess::Discard | ERHIAccess::Present;
+			return Info.ExpectedBefore != ERHIAccess::None && !Info.bDiscardContents
+				&& !EnumHasAnyFlags(Info.ExpectedBefore | Info.RequiredAfter, Ordered)
+				&& (Info.Buffer ? !EnumHasAnyFlags(Info.Buffer->GetUsage(), EBufferUsageFlags::CPUWriteDiscard)
+					: !Info.Texture->HasExternalBacking());
+		});
+		if (Independent)
+		{
+			if (Storage->Work == ERecordedWork::Empty) Storage->Work = ERecordedWork::Barriers;
+			RecordCommand<FCommands::FTransitionInternalCommand, ECommandAccess::Primary>(Infos);
+		}
+		else
+			RecordCommand<FCommands::FTransitionInternalCommand>(Infos);
 	}
 
 	void FRHIComputeCommandList::SetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos)
@@ -3255,7 +3264,10 @@ namespace Durin
 		checkf(ValidationResult,
 			"Invalid RHI buffer copy batch: {}", ToString(ValidationResult.error()));
 #endif
-		RecordCommand<FCommands::FCopyBufferCommand, ECommandAccess::Copy>(Source, Destination, Regions);
+		if (EnumHasAnyFlags(Source->GetUsage() | Destination->GetUsage(), EBufferUsageFlags::CPUWriteDiscard))
+			RecordCommand<FCommands::FCopyBufferCommand>(Source, Destination, Regions);
+		else
+			RecordCommand<FCommands::FCopyBufferCommand, ECommandAccess::Transfer>(Source, Destination, Regions);
 	}
 
 	auto FRHICommandList::CopyBufferToTexture(FRHIBuffer* Source, FRHITexture* Destination,

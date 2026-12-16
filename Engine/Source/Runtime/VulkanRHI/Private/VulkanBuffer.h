@@ -57,6 +57,8 @@ namespace Durin::VulkanRHI
 		auto CommitMappedWrite(FVulkanCommandListContext& Context,
 			std::shared_ptr<FRHIDynamicBufferWriteRange> Range, uint32 Offset, uint32 Size) -> void;
 		auto GetDebugName() const -> std::string_view { return DebugName; }
+		// Uniform pages are read-only across all active families.
+		auto IsUniformPage() const -> bool { return bUniformBacking; }
 		auto IsAliasable() const -> bool { return bAllowAliasing; }
 		auto SharesBackingAllocationWith(const FVulkanBuffer& Other) const -> bool
 		{ return Allocation.IsValid() && Allocation.Handle == Other.Allocation.Handle; }
