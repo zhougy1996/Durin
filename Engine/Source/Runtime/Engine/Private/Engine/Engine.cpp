@@ -1,4 +1,3 @@
-#include "Misc/RuntimePaths.h"
 #include "Materials/Material.h"
 #include "Engine/Engine.h"
 #include "Threading/RunnableThread.h"
@@ -7,7 +6,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/AssetManager.h"
 #include "Asset/Load.h"
-#include "Project/Project.h"
 #include "Engine/MapChangeHandler.h"
 #include "Client/SceneViewportRendering.h"
 
@@ -251,18 +249,12 @@ namespace Durin
 				return std::unexpected(std::move(Error));
 			}
 		}
-		FAssetManagerSettings Management;
-		if (const auto* Project = GetCurrentProject())
-		{
-			const auto Loaded = FProjectAssetManagerSettingsStore(RuntimePathBinding("ProjectConfig").empty() ? std::filesystem::path(Project->ProjectDir) / "Configs" / "Project.yaml" : std::filesystem::path(RuntimePathBinding("ProjectConfig"))).Load(Management);
-			if (!Loaded) return std::unexpected(Loaded.error());
-		}
-		DClass* ManagerClass = Management.AssetManagerClass.empty() ? DAssetManager::StaticClass()
-			: FindClassByQualifiedName(FName(Management.AssetManagerClass));
-		if (!ManagerClass || !CanConstructObjectOfClass(ManagerClass, DAssetManager::StaticClass()))
-			return std::unexpected("AssetManager.Class must name an exact registered DAssetManager subclass.");
-		AssetManager = Cast<DAssetManager>(NewObject(ManagerClass, this, FName("AssetManager")));
-		if (const auto Initialized = AssetManager->StartInitialLoading(std::move(Management)); !Initialized)
+		const auto& Management = GetAssetManagerSettings();
+		if (!Management) return std::unexpected(Management.error());
+		const auto ManagerClass = Management->ResolveManagerClass();
+		if (!ManagerClass) return std::unexpected(ManagerClass.error());
+		AssetManager = Cast<DAssetManager>(NewObject(*ManagerClass, this, FName("AssetManager")));
+		if (const auto Initialized = AssetManager->StartInitialLoading(*Management); !Initialized)
 			return std::unexpected(Initialized.error());
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::DefaultMaterialBegin);
 		if (!DMaterial::InitDefaultMaterials())

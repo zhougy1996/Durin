@@ -4,7 +4,7 @@
 #include "ProjectsAPI.h"
 #include "Plugins/PluginResolution.h"
 #include "Misc/MountPaths.h"
-#include "Yaml/Yaml.h"
+#include "Misc/AppConfig.h"
 
 namespace Durin
 {
@@ -33,7 +33,9 @@ namespace Durin
     PROJECTS_API auto LoadRuntimeAppConfig(std::string& OutReason) -> bool;
     PROJECTS_API auto LoadRuntimeAppConfig(const std::filesystem::path& Defaults,
         const std::filesystem::path& UserConfig, std::string& OutReason) -> bool;
-    // Reads defaults in dependency order, then the authored project file. Never saves defaults.
-    PROJECTS_API auto LoadProjectConfig(const std::filesystem::path& File,
-        FYamlDocument& OutDocument, std::string& OutReason) -> bool;
+    struct FProjectInfo;
+    PROJECTS_API auto GetProjectConfigPath(const FProjectInfo& Project) -> std::filesystem::path;
+    // Explicit disk read for startup, refresh and offline tools. Writes target only the authored file.
+    PROJECTS_API auto LoadProjectConfig(const std::filesystem::path& File)
+        -> std::expected<std::shared_ptr<const FYamlDocument>, FConfigLoadError>;
 }

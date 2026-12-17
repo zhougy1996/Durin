@@ -1,6 +1,10 @@
 #include "Engine/AssetManagerTypes.h"
-#include "Yaml/Yaml.h"
+#include "Engine/AssetManager.h"
+#include "DObject/Class.h"
+#include "DObject/DObjectGlobals.h"
 #include "Plugins/PluginResources.h"
+#include "Yaml/Yaml.h"
+#include "Engine/RuntimeProjectConfig.h"
 
 namespace Durin
 {
@@ -48,19 +52,40 @@ namespace Durin
 			return true;
 		}
 	}
+	auto FAssetManagerSettings::ResolveManagerClass() const -> std::expected<DClass*, std::string>
+	{
+		DClass* Class = AssetManagerClass.IsNone() ? DAssetManager::StaticClass() : FindClassByQualifiedName(AssetManagerClass);
+		if (!Class || !CanConstructObjectOfClass(Class, DAssetManager::StaticClass()))
+			return std::unexpected("AssetManager.Class must name an exact registered DAssetManager subclass.");
+		return Class;
+	}
+
 	auto FProjectAssetManagerSettingsStore::Load(FAssetManagerSettings& Out) const -> std::expected<void, std::string>
 	{
 		Out = {};
-		FYamlDocument Document;
-        std::string LoadError;
-        if (!LoadProjectConfig(SettingsFile, Document, LoadError)) return std::unexpected(LoadError);
-		auto Invalid = [&]() -> std::expected<void, std::string> {
-			return std::unexpected("Invalid AssetManager settings in '" + SettingsFile.generic_string()
-				+ "'; expected native types, valid IDs/paths, supported rules and redirect pairs.");
+		const auto Config = LoadProjectConfig(SettingsFile);
+		if (!Config) return std::unexpected(Config.error().Message);
+		auto Settings = ParseAssetManagerSettings((*Config)->GetRootView().GetView("AssetManager"), SettingsFile);
+		if (!Settings) return std::unexpected(std::move(Settings.error()));
+		Out = std::move(*Settings);
+		return {};
+	}
+
+	auto ParseAssetManagerSettings(FYamlNodeView Section, const std::filesystem::path& File)
+		-> std::expected<FAssetManagerSettings, std::string>
+	{
+		const auto Invalid = [&] {
+			return std::unexpected("Invalid AssetManager settings in '" + File.generic_string()
+				+ "'. Expected native types, valid IDs/paths, supported rules and redirect pairs.");
 		};
-		if (!Document.GetRootView().IsMap()) return Invalid();
-		const auto Section = Document.GetRootView().GetView("AssetManager");
-		if (!Section.IsValid()) return {};
+		const auto ReadClass = [](FYamlNodeView Field, FName& Out) {
+			if (!Field.IsValid()) return true;
+			std::string Name;
+			if (!Field.GetValue(Name)) return false;
+			Out = FName(Name);
+			return Name.empty() || !Out.IsNone();
+		};
+		if (!Section.IsValid()) return FAssetManagerSettings{};
 		if (!Section.IsMap()) return Invalid();
 		for (const auto Key : {"AcquireMissingChunksOnLoad", "bShouldAcquireMissingChunksOnLoad"})
 			if (const auto Field = Section.GetView(Key); Field.IsValid())
@@ -70,7 +95,7 @@ namespace Durin
 					return std::unexpected(std::string("AssetManager.") + Key + " requires an unsupported chunk/install backend.");
 			}
 		FAssetManagerSettings Settings;
-		if (auto Class = Section.GetView("Class"); Class.IsValid() && !Class.GetValue(Settings.AssetManagerClass)) return Invalid();
+		if (!ReadClass(Section.GetView("Class"), Settings.AssetManagerClass)) return Invalid();
 		FPrimaryAssetRulesOverride DefaultRules;
 		if (!ReadRules(Section.GetView("DefaultRules"), DefaultRules)) return Invalid();
 		DefaultRules.Apply(Settings.DefaultRules);
@@ -85,7 +110,7 @@ namespace Durin
 				FPrimaryAssetTypeInfo Type;
 				Type.PrimaryAssetType = FPrimaryAssetType(FName(Node.GetView("Type").GetString()));
 				if (!Type.PrimaryAssetType.IsValid() || !Seen.insert(Type.PrimaryAssetType).second) return Invalid();
-				if (auto Field = Node.GetView("BaseClass"); Field.IsValid() && !Field.GetValue(Type.AssetBaseClass)) return Invalid();
+				if (!ReadClass(Node.GetView("BaseClass"), Type.AssetBaseClass)) return Invalid();
 				if (auto Field = Node.GetView("BlueprintClasses"); Field.IsValid() && (!Field.GetValue(Type.bHasBlueprintClasses) || Type.bHasBlueprintClasses)) return Invalid();
 				if (auto Field = Node.GetView("EditorOnly"); Field.IsValid() && !Field.GetValue(Type.bIsEditorOnly)) return Invalid();
 				std::vector<std::string> Assets;
@@ -142,7 +167,6 @@ namespace Durin
 				}
 			}
 		}
-		Out = std::move(Settings);
-		return {};
+		return Settings;
 	}
 }

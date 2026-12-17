@@ -410,8 +410,12 @@ Collision:
     Visibility: Overlap
 ```
 
-Editor, game and asset tools read the merged project configuration at startup.
-An omitted custom channel inherits its current project default on load.
+Project configuration validates channel names and response values before
+publishing `GetCollisionSettings().DefaultResponses`. Launch and DurinAssetTool
+call `CollisionProfile::ApplyDefaultResponses()` once before creating bodies
+or loading assets. An omitted custom channel inherits that startup default.
+An editor settings reload updates the typed configuration. Restart the host
+to apply new defaults consistently to loaded bodies and sparse overrides.
 
 The editor collapses `FBodyInstance::CollisionResponses` by default and shows
 the named channels from its transient `ResponseToChannels` table. Editing a

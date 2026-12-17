@@ -4,7 +4,7 @@ Summary: Define metadata-only primary discovery, logical identity redirects, man
 
 Modules: CoreDObject, AssetRegistry, Engine, Launch
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-18
 
 ## Identity And Discovery
 
@@ -38,8 +38,13 @@ fail loading. Redirects do not create asset metadata.
 
 ## Settings And Engine Lifetime
 
-`FProjectAssetManagerSettingsStore` reads the `AssetManager` section of
-`Configs/Project.yaml`. Game settings updates preserve it. With no Types filter,
+Project configuration parses `AssetManager` from `Configs/Project.yaml` after
+mount publication. `GetAssetManagerSettings()` returns the typed settings or
+a section diagnostic. Runtime and Cook resolve the configured class names
+after provider registration and copy settings into each new manager. An
+explicit configuration reload leaves an existing manager's catalog and rules
+intact. `FProjectAssetManagerSettingsStore` supports independent file reads.
+Game settings updates preserve the section. With no Types filter,
 all valid published primary IDs are discoverable. Configured native types
 restrict discovery by type, base-class inheritance, directories and exact assets.
 Blueprint discovery settings are rejected.

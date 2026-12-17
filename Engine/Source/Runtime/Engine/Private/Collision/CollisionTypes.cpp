@@ -1,8 +1,7 @@
 #include "Collision/CollisionTypes.h"
 
 #include "Components/PrimitiveComponent.h"
-#include "Engine/ProjectGameSettings.h"
-#include "Plugins/PluginResources.h"
+#include "Engine/RuntimeProjectConfig.h"
 #include "Yaml/Yaml.h"
 #include "Physics/BodyInstance.h"
 #include "Engine/Actor.h"
@@ -74,39 +73,32 @@ namespace Durin
 		return ProjectResponseDefaults();
 	}
 
-	auto CollisionProfile::LoadDefaultResponses(const FProjectInfo* Project, std::string& Error) -> bool
+	auto CollisionProfile::ApplyDefaultResponses() -> void
 	{
-		FCollisionResponseContainer Defaults;
-		if (Project)
+		ProjectResponseDefaults() = GetCollisionSettings().DefaultResponses;
+	}
+
+	auto ParseCollisionSettings(FYamlNodeView Section, const std::filesystem::path& File)
+		-> std::expected<FCollisionSettings, std::string>
+	{
+		FCollisionSettings Settings;
+		if (!Section.IsValid()) return Settings;
+		const auto Channels = Section.GetView("DefaultResponses");
+		if (!Section.IsMap() || (Channels.IsValid() && !Channels.IsMap()))
+			return std::unexpected("Project.yaml Collision and Collision.DefaultResponses must be maps.");
+		const auto& Names = CollisionChannelNames();
+		for (size_t Index = 0; Index < Channels.Num(); ++Index)
 		{
-			FYamlDocument Document;
-			const auto File = FProjectGameSettingsStore::ForProject(*Project).GetSettingsFile();
-			if (!LoadProjectConfig(File, Document, Error)) return false;
-			const auto Collision = Document.GetRootView().GetView("Collision");
-			const auto Channels = Collision.GetView("DefaultResponses");
-			if ((Collision.IsValid() && !Collision.IsMap()) || (Channels.IsValid() && !Channels.IsMap()))
-			{
-				Error = "Project.yaml Collision and Collision.DefaultResponses must be maps.";
-				return false;
-			}
-			const auto& Names = CollisionChannelNames();
-			for (size_t Index = 0; Index < Channels.Num(); ++Index)
-			{
-				const auto Node = Channels.GetView(Index);
-				const auto Key = Node.GetKey();
-				const auto Channel = std::ranges::find(Names, FName(Key));
-				const auto Value = Node.GetString();
-				if (Channel == Names.end() || (Value != "Ignore" && Value != "Overlap" && Value != "Block"))
-				{
-					Error = std::format("Invalid Collision.DefaultResponses entry '{}: {}' in '{}'.", Key, Value, File.generic_string());
-					return false;
-				}
-				Defaults.Responses[Channel - Names.begin()] = Value == "Ignore" ? ECollisionResponse::Ignore
-					: Value == "Overlap" ? ECollisionResponse::Overlap : ECollisionResponse::Block;
-			}
+			const auto Node = Channels.GetView(Index);
+			const auto Key = Node.GetKey();
+			const auto Channel = std::ranges::find(Names, FName(Key));
+			const auto Value = Node.GetString();
+			if (Channel == Names.end() || (Value != "Ignore" && Value != "Overlap" && Value != "Block"))
+				return std::unexpected(std::format("Invalid Collision.DefaultResponses entry '{}: {}' in '{}'.", Key, Value, File.generic_string()));
+			Settings.DefaultResponses.Responses[Channel - Names.begin()] = Value == "Ignore" ? ECollisionResponse::Ignore
+				: Value == "Overlap" ? ECollisionResponse::Overlap : ECollisionResponse::Block;
 		}
-		ProjectResponseDefaults() = Defaults;
-		return true;
+		return Settings;
 	}
 
 	auto FCollisionResponse::SetResponse(ECollisionChannel Channel, ECollisionResponse Response) -> void

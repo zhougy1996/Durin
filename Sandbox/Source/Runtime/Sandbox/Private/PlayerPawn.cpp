@@ -12,7 +12,6 @@
 #include "StaticMesh/StaticMesh.h"
 #include "PlayerPawnDefaults.h"
 #include "Engine/ProjectGameSettings.h"
-#include "Project/Project.h"
 
 namespace Durin::Sandbox
 {
@@ -43,11 +42,8 @@ namespace Durin::Sandbox
 
 	auto APlayerPawn::BeginPlay() -> void
 	{
-        FProjectGameSettings Settings;
-        const auto* Project = GetCurrentProject();
-        const bool bConfigured = Project && FProjectGameSettingsStore::ForProject(*Project).Load(Settings);
-        FSoftObjectPath DefaultData;
-        auto* Defaults = bConfigured && FSoftObjectPath::TryCreate(Settings.DefaultData, DefaultData) && DefaultData.IsTopLevelAsset()
+        const auto& DefaultData = GetGameSettings().DefaultData;
+        auto* Defaults = DefaultData.IsTopLevelAsset()
             ? LoadObject<DPlayerPawnDefaults>(DefaultData, EObjectLoadFlags::NoWarn) : nullptr;
         if (Defaults && Defaults->Mesh)
         {
@@ -59,7 +55,7 @@ namespace Durin::Sandbox
             VisualComponent->SetStaticMesh(Mesh);
         }
         else
-            DURIN_WARN("Sandbox pawn defaults '{}' could not supply a mesh; the pawn remains playable without a visual.", Settings.DefaultData);
+            DURIN_WARN("Sandbox pawn defaults '{}' could not supply a mesh; the pawn remains playable without a visual.", DefaultData.ToString());
 
 		Super::BeginPlay();
 	}

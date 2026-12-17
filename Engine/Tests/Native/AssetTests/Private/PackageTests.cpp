@@ -8,6 +8,7 @@
 #include "Components/ShapeComponent.h"
 #include "Engine/Level.h"
 #include "Project/Project.h"
+#include "Engine/ProjectConfig.h"
 #include "HAL/PlatformFile.h"
 #include "Logging/Logger.h"
 #include "Asset/Load.h"
@@ -5500,16 +5501,26 @@ TEST_F(FPackageAssetTests, CustomBodyResponsesRoundTripAsNamedDifferences)
 	using namespace Durin::ObjectPackage;
 	InitializeAssetTests();
 	const auto ProjectDir = Testing::CreateTestWorkSubdirectory("CollisionSettings");
-	const FProjectInfo Project{.ProjectDir = ProjectDir.generic_string()};
+	const auto Project = ProjectDir / "Collision.dproject";
+	ASSERT_FALSE(HasCurrentProject());
+	std::ofstream(Project) << R"({"ProjectName":"Collision","BaseModules":[]})";
 	const auto File = ProjectDir / "Configs" / "Project.yaml";
 	std::string Error;
 	struct FRestoreDefaults
 	{
-		~FRestoreDefaults() { std::string Error; CollisionProfile::LoadDefaultResponses(nullptr, Error); }
+		~FRestoreDefaults()
+		{
+			EXPECT_TRUE(InitializeCurrentProject({.bOpenProjectBrowser = true}));
+			std::string Error;
+			EXPECT_TRUE(ReloadProjectConfig(Error)) << Error;
+			CollisionProfile::ApplyDefaultResponses();
+		}
 	} RestoreDefaults;
+	ASSERT_TRUE(InitializeCurrentProject({.RequestedProjectFile = Project.generic_string(), .bRecordInteractiveHistory = false}));
 	constexpr std::string_view Config = "Collision: {DefaultResponses: {Camera: Ignore, Visibility: Overlap}}";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Config)), File));
-	ASSERT_TRUE(CollisionProfile::LoadDefaultResponses(&Project, Error)) << Error;
+	ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
+	CollisionProfile::ApplyDefaultResponses();
 	FCollisionResponse Fresh;
 	EXPECT_TRUE(Fresh.GetResponseArray().empty());
 	EXPECT_EQ(Fresh.GetResponse(ECollisionChannel::Camera), ECollisionResponse::Ignore);
@@ -5519,7 +5530,8 @@ TEST_F(FPackageAssetTests, CustomBodyResponsesRoundTripAsNamedDifferences)
 	EXPECT_TRUE(Fresh.GetResponseArray().empty());
 	constexpr std::string_view Invalid = "Collision: {DefaultResponses: {Camera: Block, Visibility: Invalid}}";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Invalid)), File));
-	EXPECT_FALSE(CollisionProfile::LoadDefaultResponses(&Project, Error));
+	EXPECT_FALSE(ReloadProjectConfig(Error));
+	EXPECT_EQ(GetCollisionSettings().DefaultResponses.GetResponse(ECollisionChannel::Camera), ECollisionResponse::Ignore);
 	EXPECT_EQ(FCollisionResponseContainer::GetDefaultResponseContainer().GetResponse(ECollisionChannel::Camera), ECollisionResponse::Ignore);
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CustomCollisionResponses", Path));
@@ -5581,7 +5593,9 @@ TEST_F(FPackageAssetTests, CustomBodyResponsesRoundTripAsNamedDifferences)
 	// Authored overrides survive a change to matching project defaults.
 	constexpr std::string_view Revised = "Collision: {DefaultResponses: {Camera: Ignore, Channel_31: Overlap}}";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Revised)), File));
-	ASSERT_TRUE(CollisionProfile::LoadDefaultResponses(&Project, Error)) << Error;
+	ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
+	EXPECT_EQ(FCollisionResponseContainer::GetDefaultResponseContainer().GetResponse(ECollisionChannel::Visibility), ECollisionResponse::Overlap);
+	CollisionProfile::ApplyDefaultResponses();
 	const auto Reloaded = ReadPackageExportForTest(*Box, std::span{&*SavedBody, 1}, Resaved, Objects, {});
 	ASSERT_TRUE(Reloaded) << Reloaded.error().ToString();
 	EXPECT_EQ(Body->CollisionResponses.GetResponseArray().size(), 2u);

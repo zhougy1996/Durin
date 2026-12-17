@@ -2,7 +2,7 @@
 
 Summary: Define offline Cook inputs, dependency reuse, typed failures, and transactional output publication.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-18
 
 ## Coordinator and input ownership
 
@@ -133,7 +133,7 @@ fields are stripped. Unknown custom archive fields retain runtime dependencies.
 
 ## Primary asset policy and cooked discovery
 
-The coordinator loads the project's AssetManager settings and constructs the
+The coordinator reads `GetAssetManagerSettings()` and constructs the
 configured native DAssetManager after reflection and authored catalog admission.
 It invokes `ModifyCook` once before dependency discovery and
 `ModifyCookReferences` for each retained runtime package. The latter adds the

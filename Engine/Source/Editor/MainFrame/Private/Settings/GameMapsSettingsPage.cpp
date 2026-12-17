@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "MonaImGui.h"
 #include "Project/Project.h"
+#include "Engine/ProjectConfig.h"
 
 namespace Durin::MainFrame
 {
@@ -57,7 +58,7 @@ namespace Durin::MainFrame
 		})
 	{}
 
-	auto FGameMapsSettingsPage::Reload() -> void
+	auto FGameMapsSettingsPage::Reload(bool bReadDisk) -> void
 	{
 		if (!Draft) Draft = NewObject<DGameMapsSettings>(GetTransientPackage());
 		SavedStartupMap = {};
@@ -65,7 +66,7 @@ namespace Durin::MainFrame
 		LoadError.clear();
 		const auto* Project = GetCurrentProject();
 		ProjectFile = Project ? Project->ProjectFile : std::string{};
-		if (Project)
+		if (Project && (!bReadDisk || ReloadProjectConfig(LoadError)))
 		{
 			std::string GameError;
 			DGameMapsSettings::LoadEditorStartupMap(*Project, SavedStartupMap, LoadError);
@@ -113,7 +114,7 @@ namespace Durin::MainFrame
 		if (ImGui::Button("Apply") && DGameMapsSettings::SaveMaps(*Project,
 			bStartupChanged ? std::optional(StartupMap) : std::nullopt,
 			bDefaultChanged ? std::optional(DefaultMap) : std::nullopt, OutError))
-			Reload();
+			Reload(false);
 		ImGui::EndDisabled();
 		ImGui::EndDisabled();
 	}

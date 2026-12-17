@@ -41,15 +41,15 @@ int main(int Argc, char** Argv)
     if (Mode=="seed-editor" && !Manager.LoadModulesForProject(ELoadingPhase::EditorReady))
     { std::cerr << Manager.GetLastError(); return 7; }
     const auto Finish = [&](int Code) { ShutdownAssetRuntime(); Modules.ShutdownModulesAtExit(); return Code; };
-    FYamlDocument Config;
-    if (!LoadProjectConfig(std::filesystem::path(GetCurrentProject()->ProjectDir) / "Configs/Project.yaml", Config, Error)) return Finish(8);
+    const auto Config = LoadProjectConfig(GetProjectConfigPath(*GetCurrentProject()));
+    if (!Config) return Finish(8);
     FPackagePath ProjectAsset;
     if (!FPackagePath::TryCreate("/Game/PluginTypedAsset", ProjectAsset)) return Finish(9);
     if (Mode == "disabled")
     {
         std::optional<Durin::UnifiedError::FError> FailedError;
         if (!GetActivePluginResources().ContentMounts.empty() || !GetActivePluginResources().ShaderRoots.empty()
-            || Config.GetRootView().GetView("PluginFixture").GetView("BaseOnly").IsValid()) return Finish(10);
+            || (*Config)->GetRootView().GetView("PluginFixture").GetView("BaseOnly").IsValid()) return Finish(10);
         if (FMountPaths::FindMountForVirtualPath("/Plugins/PluginFixtureRuntime/Asset")) return Finish(11);
         const auto Before = FFileHelper::LoadFileToArray(std::filesystem::path(GetCurrentProject()->ContentDir) / "PluginTypedAsset.dasset");
         if (!RefreshAssetRegistry()) return Finish(29);
@@ -62,7 +62,7 @@ int main(int Argc, char** Argv)
         if (!Before || !After || *Before != *After || FindResidentPackage(ProjectAsset)) return Finish(14);
         return Finish(0);
     }
-    const auto Fixture = Config.GetRootView().GetView("PluginFixture");
+    const auto Fixture = (*Config)->GetRootView().GetView("PluginFixture");
     if (Fixture.GetView("Order").GetString() != "project" || Fixture.GetView("BaseOnly").GetString() != "present") return Finish(15);
     if (!FMountPaths::CheckMountDependency("/Game/Test", "/Plugins/PluginFixtureRuntime/Asset")
         || !FMountPaths::CheckMountDependency("/Plugins/PluginFixtureConsumer/Test", "/Plugins/PluginFixtureRuntime/Asset")

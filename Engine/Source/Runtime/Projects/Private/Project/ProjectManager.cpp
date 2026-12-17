@@ -282,26 +282,38 @@ namespace Durin
         return LoadAppConfigLayers(Layers, OutReason);
     }
 
-    auto LoadProjectConfig(const std::filesystem::path& File, FYamlDocument& OutDocument, std::string& OutReason) -> bool
+    auto GetProjectConfigPath(const FProjectInfo& Project) -> std::filesystem::path
+    {
+        const auto Bound = RuntimePathBinding("ProjectConfig");
+        if (!Bound.empty()) return std::filesystem::path(Bound);
+        return std::filesystem::path(Project.ProjectDir) / "Configs" / "Project.yaml";
+    }
+
+    auto LoadProjectConfig(const std::filesystem::path& File)
+        -> std::expected<std::shared_ptr<const FYamlDocument>, FConfigLoadError>
     {
         try
         {
-            if (!RuntimePathBinding("ProjectConfig").empty())
-            {
-                const std::array Files{std::filesystem::path(RuntimePathBinding("ProjectConfig"))};
-                return LoadConfigLayers(Files,OutDocument,OutReason);
-            }
             std::vector<std::filesystem::path> Files;
+            const auto Bound = RuntimePathBinding("ProjectConfig");
             const auto* Project = GetCurrentProject();
-            if (Project && std::filesystem::weakly_canonical(File) == std::filesystem::weakly_canonical(std::filesystem::path(Project->ProjectDir) / "Configs/Project.yaml"))
+            const auto ActiveFile = Project ? GetProjectConfigPath(*Project) : std::filesystem::path{};
+            if (Bound.empty() && Project && (File == ActiveFile
+                || std::filesystem::weakly_canonical(File) == std::filesystem::weakly_canonical(ActiveFile)))
             {
                 Files.emplace_back(std::filesystem::path(FPaths::EngineDir()) / "Configs/Project.yaml");
                 for (const auto& Directory : ActivePluginResources.ConfigDirectories) Files.push_back(Directory / "Project.yaml");
             }
-            Files.push_back(File);
-            return LoadConfigLayers(Files, OutDocument, OutReason);
+            Files.push_back(Bound.empty() ? File : std::filesystem::path(Bound));
+
+            auto Loaded = LoadConfigLayers(Files);
+            if (!Loaded) return std::unexpected(std::move(Loaded.error()));
+            return std::make_shared<FYamlDocument>(std::move(*Loaded));
         }
-        catch (const std::exception& Error) { OutReason = Error.what(); return false; }
+        catch (const std::filesystem::filesystem_error& Error)
+        {
+            return std::unexpected(FConfigLoadError{EConfigLoadError::IoError, Error.what()});
+        }
     }
 
 	auto IProjectManager::Get() -> IProjectManager& { return Manager(); }

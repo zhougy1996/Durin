@@ -24,6 +24,7 @@
 #include "DObject/PackageFormat.h"
 #include "DObject/PackageLinker.h"
 #include "Project/Project.h"
+#include "Engine/ProjectConfig.h"
 #include "Asset/AssetCompilingManager.h"
 #include "AssetRegistry/Scan.h"
 #include "Asset/Load.h"
@@ -174,6 +175,8 @@ namespace
 			EXPECT_TRUE(InitializeCurrentProject({.bOpenProjectBrowser = PreviousProject.empty(), .RequestedProjectFile = PreviousProject,
 				.bRecordInteractiveHistory = false}));
 			EXPECT_TRUE(FPaths::SetProjectFile(PreviousFile));
+			std::string Error;
+			EXPECT_TRUE(ReloadProjectConfig(Error)) << Error;
 		}
 		auto Open(const std::filesystem::path& Root, std::string_view Settings) -> void
 		{
@@ -183,6 +186,8 @@ namespace
 			ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Settings)), Root / "Configs/Project.yaml"));
 			const auto Result = InitializeCurrentProject({.RequestedProjectFile = (Root / "Fixture.dproject").generic_string(), .bRecordInteractiveHistory = false});
 			ASSERT_TRUE(Result) << Result.error().Message;
+			std::string Error;
+			ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
 		}
 	private:
 		std::string PreviousProject, PreviousFile;

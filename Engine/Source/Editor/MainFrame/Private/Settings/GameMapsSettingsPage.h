@@ -21,7 +21,7 @@ namespace Durin::MainFrame
 		explicit FGameMapsSettingsPage(DEditorEngine& Editor);
 
 	private:
-		auto Reload() -> void;
+		auto Reload(bool bReadDisk = true) -> void;
 		auto Draw(std::string& OutError) -> void;
 
 		TWeakObjectPtr<DEditorEngine> Editor;

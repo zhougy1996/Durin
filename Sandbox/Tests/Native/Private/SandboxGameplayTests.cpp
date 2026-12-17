@@ -99,7 +99,7 @@ namespace
 
 	auto ResolveSandboxGameMode() -> Durin::DClass*
 	{
-		Durin::FProjectGameSettings Settings;
+		Durin::FGameSettings Settings;
 		Settings.NativeModule = "Sandbox";
 		Settings.GameModeClass = "Durin::Sandbox::ADefaultGameMode";
 		const Durin::FNativeGameModeResolution Resolution = Durin::ResolveNativeGameMode(Settings);

@@ -7,6 +7,8 @@
 
 namespace Durin
 {
+	class DClass;
+
 	enum class EPrimaryAssetCookRule : uint8 { Unknown, NeverCook, AlwaysCook };
 	struct FPrimaryAssetRules
 	{
@@ -32,7 +34,7 @@ namespace Durin
 	struct FPrimaryAssetTypeInfo
 	{
 		FPrimaryAssetType PrimaryAssetType;
-		std::string AssetBaseClass;
+		FName AssetBaseClass;
 		std::vector<std::string> Directories;
 		std::vector<FTopLevelAssetPath> SpecificAssets;
 		bool bIsEditorOnly = false;
@@ -41,7 +43,9 @@ namespace Durin
 	};
 	struct FAssetManagerSettings
 	{
-		std::string AssetManagerClass;
+		ENGINE_API auto ResolveManagerClass() const -> std::expected<DClass*, std::string>;
+
+		FName AssetManagerClass;
 		FPrimaryAssetRules DefaultRules;
 		std::vector<FPrimaryAssetTypeInfo> PrimaryAssetTypesToScan;
 		std::unordered_map<FPrimaryAssetType, FPrimaryAssetType> PrimaryAssetTypeRedirects;
@@ -55,7 +59,10 @@ namespace Durin
 		int32 Priority = 0;
 		std::string DebugName;
 	};
-	// Reads only AssetManager; Game settings edits preserve this section.
+	// Parsed after mounts are available. Resolve classes only after provider registration.
+	ENGINE_API auto GetAssetManagerSettings() -> const std::expected<FAssetManagerSettings, std::string>&;
+
+	// Standalone file reader for callers outside the active project.
 	class FProjectAssetManagerSettingsStore
 	{
 	public:

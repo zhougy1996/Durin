@@ -1,14 +1,15 @@
-#include "Misc/RuntimePaths.h"
 #include "Engine/ProjectGameSettings.h"
 
+#include "Engine/ProjectConfig.h"
 #include "Actors/GameMode.h"
 #include "Engine/World.h"
 #include "DObject/DObjectGlobals.h"
 #include "Misc/FileHelper.h"
-#include "Project/Project.h"
+#include "Plugins/PluginResources.h"
 #include "Modules/ModuleManager.h"
 #include "Yaml/Yaml.h"
-#include "Plugins/PluginResources.h"
+#include "Engine/RuntimeProjectConfig.h"
+#include "Engine/GameMapsSettings.h"
 
 namespace Durin
 {
@@ -47,6 +48,69 @@ namespace Durin
 			}
 			return Value.GetValue(OutValue);
 		}
+
+		auto ReadGameSection(const FYamlDocument& Config, FProjectGameSettings& OutSettings) -> FProjectGameSettingsResult
+		{
+			const auto Game = Config.GetRootView().GetView("Game");
+			if (!Game.IsValid()) return {};
+			if (!Game.IsMap())
+				return Failure(EProjectGameSettingsError::InvalidGameSection, std::format("{} must be a YAML map.", SettingsRoute));
+			if (!ReadOptionalScalar(Game, "DefaultData", OutSettings.DefaultData)
+				|| !ReadOptionalScalar(Game, "DefaultLevel", OutSettings.DefaultLevel)
+				|| !ReadOptionalScalar(Game, "NativeModule", OutSettings.NativeModule)
+				|| !ReadOptionalScalar(Game, "GameModeClass", OutSettings.GameModeClass))
+			{
+				return Failure(EProjectGameSettingsError::InvalidScalar,
+					std::format("{}.DefaultLevel, {}.NativeModule, and {}.GameModeClass must be YAML scalars; Game.DefaultData must be a YAML scalar.",
+						SettingsRoute, SettingsRoute, SettingsRoute));
+			}
+			if (OutSettings.NativeModule.empty() != OutSettings.GameModeClass.empty())
+			{
+				return Failure(EProjectGameSettingsError::IncompleteNativeGameplayPair,
+					std::format("{} requires both Game.NativeModule and Game.GameModeClass; module='{}', class='{}'.",
+						SettingsRoute, OutSettings.NativeModule, OutSettings.GameModeClass));
+			}
+			return {};
+		}
+
+		auto ReadEditorMap(const FYamlDocument& Config) -> std::expected<FPackagePath, std::string>
+		{
+			const auto Editor = Config.GetRootView().GetView("Editor");
+			if (Editor.IsValid() && !Editor.IsMap())
+				return std::unexpected("Configs/Project.yaml:Editor must be a YAML map.");
+			std::string Path;
+			if (!ReadOptionalScalar(Editor, "StartupMap", Path))
+				return std::unexpected("Configs/Project.yaml:Editor.StartupMap must be a YAML scalar.");
+			FPackagePath Package;
+			if (!Path.empty())
+				if (const auto Parsed = FPackagePath::TryCreateWithDiagnostic(Path, Package); !Parsed)
+					return std::unexpected(std::format("Editor startup map '{}' is invalid: {}", Path, ToString(Parsed.error())));
+			return Package;
+		}
+	}
+
+	auto ParseGameAndMaps(const FYamlDocument& Document, const std::filesystem::path& File) -> FParsedGameSettings
+	{
+		FParsedGameSettings Settings;
+		auto& Source = Settings.Source;
+		Source.SettingsFile = File.generic_string();
+		Settings.Maps.EditorStartupMap = ReadEditorMap(Document);
+		auto& Game = Settings.Game;
+		Game.Result = ReadGameSection(Document, Source);
+		if (!Game.Result)
+		{
+			Settings.Maps.GameDefaultMap = std::unexpected(Game.Result.Message);
+			return Settings;
+		}
+		Game.NativeModule = FName(Source.NativeModule);
+		Game.GameModeClass = FName(Source.GameModeClass);
+		if (!Source.DefaultData.empty())
+			FSoftObjectPath::TryCreate(Source.DefaultData, Game.DefaultData);
+		FPackagePath Level;
+		if (const auto Parsed = DGameMapsSettings::ParseGameDefaultMap(Source, Level); !Parsed)
+			Settings.Maps.GameDefaultMap = std::unexpected(std::format("Invalid Game.DefaultLevel '{}': {}", Source.DefaultLevel, ToString(Parsed.error())));
+		else Settings.Maps.GameDefaultMap = Level;
+		return Settings;
 	}
 
 	FProjectGameSettingsStore::FProjectGameSettingsStore(std::filesystem::path InSettingsFile)
@@ -56,39 +120,41 @@ namespace Durin
 
 	auto FProjectGameSettingsStore::ForProject(const FProjectInfo& Project) -> FProjectGameSettingsStore
 	{
-		return FProjectGameSettingsStore(RuntimePathBinding("ProjectConfig").empty() ? std::filesystem::path(Project.ProjectDir) / "Configs" / "Project.yaml" : std::filesystem::path(RuntimePathBinding("ProjectConfig")));
+		return FProjectGameSettingsStore(GetProjectConfigPath(Project));
+	}
+
+	auto ReadGameMapsSettings(const FProjectInfo& Project) -> std::expected<FGameMapsSettings, std::string>
+	{
+		const auto File = GetProjectConfigPath(Project);
+		if (const auto* Active = FindRuntimeGameSettings(File)) return Active->Maps;
+		const auto Document = LoadProjectConfig(File);
+		if (!Document) return std::unexpected(Document.error().Message);
+		return ParseGameAndMaps(**Document, File).Maps;
 	}
 
 	auto FProjectGameSettingsStore::Load(FProjectGameSettings& OutSettings) const -> FProjectGameSettingsResult
 	{
+		if (const auto* Active = FindRuntimeGameSettings(SettingsFile))
+		{
+			OutSettings = Active->Source;
+			return Active->Game.Result;
+		}
+		return LoadFromDisk(OutSettings);
+	}
+
+	auto FProjectGameSettingsStore::LoadFromDisk(FProjectGameSettings& OutSettings) const -> FProjectGameSettingsResult
+	{
 		OutSettings = {};
 		OutSettings.SettingsFile = SettingsFile.generic_string();
-		FYamlDocument Document;
-		std::string LoadError;
-        FProjectGameSettingsResult Result = LoadDocument(SettingsFile, Document);
-        if (!Result) return Result;
-        if (!LoadProjectConfig(SettingsFile, Document, LoadError)) return Failure(EProjectGameSettingsError::MalformedYaml, LoadError);
-		if (!Result || !Document.IsValid()) return Result;
-		const FYamlNodeView Game = Document.GetRootView().GetView("Game");
-		if (!Game.IsValid()) return {};
-		if (!Game.IsMap())
-			return Failure(EProjectGameSettingsError::InvalidGameSection, std::format("{} must be a YAML map.", SettingsRoute));
-		if (!ReadOptionalScalar(Game, "DefaultData", OutSettings.DefaultData)
-			|| !ReadOptionalScalar(Game, "DefaultLevel", OutSettings.DefaultLevel)
-			|| !ReadOptionalScalar(Game, "NativeModule", OutSettings.NativeModule)
-			|| !ReadOptionalScalar(Game, "GameModeClass", OutSettings.GameModeClass))
+		const auto Config = LoadProjectConfig(SettingsFile);
+		if (!Config)
 		{
-			return Failure(EProjectGameSettingsError::InvalidScalar,
-				std::format("{}.DefaultLevel, {}.NativeModule, and {}.GameModeClass must be YAML scalars; Game.DefaultData must be a YAML scalar.",
-					SettingsRoute, SettingsRoute, SettingsRoute));
+			const auto& Error = Config.error();
+			if (Error.Code == EConfigLoadError::IoError) return Failure(EProjectGameSettingsError::IoError, Error.Message);
+			if (Error.Code == EConfigLoadError::InvalidRoot) return Failure(EProjectGameSettingsError::InvalidRoot, Error.Message);
+			return Failure(EProjectGameSettingsError::MalformedYaml, Error.Message);
 		}
-		if (OutSettings.NativeModule.empty() != OutSettings.GameModeClass.empty())
-		{
-			return Failure(EProjectGameSettingsError::IncompleteNativeGameplayPair,
-				std::format("{} requires both Game.NativeModule and Game.GameModeClass; module='{}', class='{}'.",
-					SettingsRoute, OutSettings.NativeModule, OutSettings.GameModeClass));
-		}
-		return {};
+		return ReadGameSection(**Config, OutSettings);
 	}
 
 	auto FProjectGameSettingsStore::BuildDefaultLevelUpdate(
@@ -171,6 +237,9 @@ namespace Durin
 		{
 			return Failure(EProjectGameSettingsError::IoError, std::format("Could not save project game settings: {}", PublicationError.error().GetMessage()));
 		}
+		std::string Error;
+		if (FindRuntimeGameSettings(SettingsFile) && !ReloadProjectConfig(Error))
+			return Failure(EProjectGameSettingsError::IoError, std::move(Error));
 		return {};
 	}
 
@@ -186,16 +255,12 @@ namespace Durin
 		DClass* Mode = MapClass.IsNone() ? nullptr : FindClassByQualifiedName(MapClass);
 		if (!Mode)
 		{
-			FProjectGameSettings Settings;
-			if (const auto* Project = GetCurrentProject())
-			{
-				if (auto Result = FProjectGameSettingsStore::ForProject(*Project).Load(Settings); !Result)
-					return {std::move(Result), nullptr};
-			}
+			const auto& Settings = GetGameSettings();
+			if (!Settings.Result) return {Settings.Result, nullptr};
 			if (MapClass.IsNone()) return ResolveNativeGameMode(Settings);
-			if (!Settings.NativeModule.empty() && !FModuleManager::Get().LoadModule(FName(Settings.NativeModule)))
+			if (!Settings.NativeModule.IsNone() && !FModuleManager::Get().LoadModule(Settings.NativeModule))
 				return {{EProjectGameSettingsError::ModuleLoadFailed,
-					std::format("Could not load module '{}' for map GameMode '{}'.", Settings.NativeModule, MapClass.ToString())}, nullptr};
+					std::format("Could not load module '{}' for map GameMode '{}'.", Settings.NativeModule.ToString(), MapClass.ToString())}, nullptr};
 			Mode = FindClassByQualifiedName(MapClass);
 		}
 		if (!Mode || !CanConstructObjectOfClass(Mode, AGameMode::StaticClass()))
@@ -204,36 +269,34 @@ namespace Durin
 		return {{}, Mode};
 	}
 
-	auto ResolveNativeGameMode(const FProjectGameSettings& Settings) -> FNativeGameModeResolution
+	auto ResolveNativeGameMode(const FGameSettings& Settings) -> FNativeGameModeResolution
 	{
-		const std::string Route = Settings.SettingsFile.empty()
-			? std::string(SettingsRoute)
-			: std::format("{}:Game", Settings.SettingsFile);
-		if (Settings.NativeModule.empty() && Settings.GameModeClass.empty()) return {};
-		if (Settings.NativeModule.empty() || Settings.GameModeClass.empty())
+		const auto Route = SettingsRoute;
+		if (Settings.NativeModule.IsNone() && Settings.GameModeClass.IsNone()) return {};
+		if (Settings.NativeModule.IsNone() || Settings.GameModeClass.IsNone())
 		{
 			return {{EProjectGameSettingsError::IncompleteNativeGameplayPair,
 				std::format("{} requires a complete native module/class pair; module='{}', class='{}'.",
-					Route, Settings.NativeModule, Settings.GameModeClass)}, nullptr};
+					Route, Settings.NativeModule.ToString(), Settings.GameModeClass.ToString())}, nullptr};
 		}
-		if (!FModuleManager::Get().LoadModule(FName(Settings.NativeModule)))
+		if (!FModuleManager::Get().LoadModule(Settings.NativeModule))
 		{
 			return {{EProjectGameSettingsError::ModuleLoadFailed,
 				std::format("Could not load native gameplay module '{}' for class '{}' from {}.",
-					Settings.NativeModule, Settings.GameModeClass, Route)}, nullptr};
+					Settings.NativeModule.ToString(), Settings.GameModeClass.ToString(), Route)}, nullptr};
 		}
-		DClass* GameModeClass = FindClassByQualifiedName(FName(Settings.GameModeClass));
+		DClass* GameModeClass = FindClassByQualifiedName(Settings.GameModeClass);
 		if (!GameModeClass)
 		{
 			return {{EProjectGameSettingsError::GameModeClassMissing,
 				std::format("Native gameplay class '{}' was not registered after loading module '{}' from {}.",
-					Settings.GameModeClass, Settings.NativeModule, Route)}, nullptr};
+					Settings.GameModeClass.ToString(), Settings.NativeModule.ToString(), Route)}, nullptr};
 		}
 		if (!CanConstructObjectOfClass(GameModeClass, AGameMode::StaticClass()))
 		{
 			return {{EProjectGameSettingsError::InvalidGameModeClass,
 				std::format("Native gameplay class '{}' from module '{}' is not a constructible Durin::AGameMode ({}).",
-					Settings.GameModeClass, Settings.NativeModule, Route)}, nullptr};
+					Settings.GameModeClass.ToString(), Settings.NativeModule.ToString(), Route)}, nullptr};
 		}
 		return {{}, GameModeClass};
 	}

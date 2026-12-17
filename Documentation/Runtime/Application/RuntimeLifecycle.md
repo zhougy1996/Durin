@@ -110,8 +110,32 @@ After project and plugin admission, Launch and DurinAssetTool use
 apply in order from defaults through admitted plugin settings and project
 settings to user overrides. Editor and Game loggers read the same document
 as their modules. DurinAssetTool keeps its own console policy for structured
-reports. Plugin admission validates its own files independently. Project settings in
-`Project.yaml` have a separate lifetime.
+reports. Plugin admission validates its own files independently.
+
+After mount publication, Launch and DurinAssetTool call `ReloadProjectConfig()`
+before collision defaults and project content initialization. Mounts must exist
+before converting configured strings to package paths. The source project layers
+Engine, plugin and project settings in that order. Staged Game uses only its
+published effective file. The Project Browser has empty settings.
+
+`GetGameSettings()` exposes native names and the default data asset path.
+`GetGameMapsSettings()` exposes the editor and game map package paths with
+independent diagnostics. `GetAssetManagerSettings()` exposes typed discovery
+rules and class names or the section diagnostic. `GetCollisionSettings()`
+exposes the default channel responses. The loader releases the merged YAML
+document after conversion. Ordinary reads use game-thread state without file
+probes or a read lock. References remain valid until the next reload.
+Class and World resolution wait for provider and asset registration.
+
+Opening or reverting the Maps settings page explicitly reloads external edits.
+Saving map settings and publishing a default-level reference rewrite refresh
+the active settings. YAML, I/O and collision validation failures leave the last
+published settings intact. Map and asset manager errors remain available to
+the owning reader so an invalid map
+does not prevent the editor from opening. Reloading configuration does not
+replace the running World or restart initialized services. Offline stores can
+read independent files. Reference rewrites check current disk data and editor
+writes preserve the original project's own keys without copying inherited defaults.
 
 The loop publishes coarse crash phases around pre-initialization, engine
 initialization, running, consumer detachment, service and task shutdown, asset

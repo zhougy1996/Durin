@@ -1,7 +1,6 @@
 #include "Engine/GameEngine.h"
 
 #include "CoreGlobals.h"
-#include "Engine/GameMapsSettings.h"
 #include "Engine/MapChange.h"
 #include "Engine/ProjectGameSettings.h"
 #include "Interfaces/IProjectManager.h"
@@ -15,20 +14,20 @@ namespace Durin
 		const auto IsCanceled = [this] { return bShutdownRequested || IsEngineExitRequested(); };
 		if (IsCanceled()) return false;
 		FPackagePath DefaultLevel;
-		if (const FProjectInfo* Project = GetCurrentProject())
+		if (HasCurrentProject())
 		{
-			FProjectGameSettings Settings;
-			if (const auto Result = FProjectGameSettingsStore::ForProject(*Project).Load(Settings); !Result)
-				return FailStartup(Result.Message);
-			if (const auto Validation = DGameMapsSettings::ParseGameDefaultMap(Settings, DefaultLevel); !Validation)
-				return FailStartup(std::format("Invalid Game.DefaultLevel '{}': {}", Settings.DefaultLevel, ToString(Validation.error())));
+			const auto& Settings = GetGameSettings();
+			if (!Settings.Result) return FailStartup(Settings.Result.Message);
+			const auto& Map = GetGameMapsSettings().GameDefaultMap;
+			if (!Map) return FailStartup(Map.error());
+			DefaultLevel = *Map;
 			if (!DefaultLevel.IsValid())
 			{
 				const auto Mode = ResolveNativeGameMode(Settings);
 				if (!Mode) return FailStartup(Mode.Result.Message);
 			}
-			else if (!Settings.NativeModule.empty() && !FModuleManager::Get().LoadModule(FName(Settings.NativeModule)))
-				return FailStartup(std::format("Could not load native gameplay module '{}' from {}.", Settings.NativeModule, Settings.SettingsFile));
+			else if (!Settings.NativeModule.IsNone() && !FModuleManager::Get().LoadModule(Settings.NativeModule))
+				return FailStartup(std::format("Could not load native gameplay module '{}'.", Settings.NativeModule.ToString()));
 		}
 		if (IsCanceled()) return false;
 		if (!IProjectManager::Get().LoadModulesForProject(ELoadingPhase::EngineReady, IsCanceled))

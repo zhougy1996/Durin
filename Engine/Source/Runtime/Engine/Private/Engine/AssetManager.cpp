@@ -51,8 +51,8 @@ namespace Durin
 		{
 			if (!Type.PrimaryAssetType.IsValid() || Type.bHasBlueprintClasses)
 				return std::unexpected("Primary type requires a valid native type; Blueprint discovery is unsupported.");
-			if (!Type.AssetBaseClass.empty() && !FindClassByQualifiedName(FName(Type.AssetBaseClass)))
-				return std::unexpected("Primary type base class is not registered: " + Type.AssetBaseClass);
+			if (!Type.AssetBaseClass.IsNone() && !FindClassByQualifiedName(Type.AssetBaseClass))
+				return std::unexpected("Primary type base class is not registered: " + Type.AssetBaseClass.ToString());
 		}
 		State->Settings = std::move(Settings);
 		State->bActive = true;
@@ -150,10 +150,10 @@ namespace Durin
 			for (const auto& Type : State->Settings.PrimaryAssetTypesToScan)
 			{
 				if (Type.PrimaryAssetType != Id.PrimaryAssetType || (Type.bIsEditorOnly && !DURIN_WITH_EDITOR)) continue;
-				if (!Type.AssetBaseClass.empty())
+				if (!Type.AssetBaseClass.IsNone())
 				{
 					const auto* AssetClass = FindClassByQualifiedName(FName(Asset.AssetClassName));
-					const auto* Base = FindClassByQualifiedName(FName(Type.AssetBaseClass));
+					const auto* Base = FindClassByQualifiedName(Type.AssetBaseClass);
 					if (!AssetClass || !Base || !AssetClass->IsChildOf(Base)) continue;
 				}
 				bool bPath = Type.Directories.empty() && Type.SpecificAssets.empty();

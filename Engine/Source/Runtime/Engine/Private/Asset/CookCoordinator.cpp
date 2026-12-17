@@ -384,7 +384,6 @@ namespace Durin
 		std::vector<FPackagePath> Roots = Request.ExplicitRoots;
 		if (Trace)
 			for (const auto& Root : Roots) Trace->Parents.try_emplace(Root, FPackagePath{}, "request root");
-		FAssetManagerSettings Management;
 		auto PolicyFailure = [&](std::string Message) -> bool {
 			OutResult.InputFailure = {ECookInputStatus::InvalidDependency, std::move(Message)};
 			return Finish(ECookRunStatus::Failed, ECookRunError::InputFailed);
@@ -394,10 +393,10 @@ namespace Durin
             && (!Request.TargetGame || !CapturePluginCookSnapshot(Request.TargetPlatform==ECookTargetPlatform::Win64?"Win64":"MacOS",*Request.TargetGame,PluginSnapshot,OutResult.ShaderDiagnostic)))
             return PolicyFailure(OutResult.ShaderDiagnostic.empty()?"Game Cook requires an admitted target receipt":OutResult.ShaderDiagnostic);
         if (PluginSnapshot.size()>16*1024*1024) return PolicyFailure("Plugin Cook snapshot exceeds 16 MiB");
+		const auto& Management = GetAssetManagerSettings();
+		if (!Management) return PolicyFailure(Management.error());
 		if (const FProjectInfo* Project = GetCurrentProject())
 		{
-			if (const auto Loaded = FProjectAssetManagerSettingsStore(std::filesystem::path(Project->ProjectDir) / "Configs" / "Project.yaml").Load(Management); !Loaded)
-				return PolicyFailure(Loaded.error());
 			FProjectGameSettings Settings;
 			const FProjectGameSettingsResult SettingsResult =
 				FProjectGameSettingsStore::ForProject(*Project).Load(Settings);
@@ -428,12 +427,10 @@ namespace Durin
 				if (Trace) Trace->Parents.try_emplace(Roots.back(), FPackagePath{}, "Game.DefaultLevel");
 			}
 		}
-		DClass* ManagerClass = Management.AssetManagerClass.empty() ? DAssetManager::StaticClass()
-			: FindClassByQualifiedName(FName(Management.AssetManagerClass));
-		if (!ManagerClass || !CanConstructObjectOfClass(ManagerClass, DAssetManager::StaticClass()))
-			return PolicyFailure("AssetManager.Class must name an exact registered DAssetManager subclass.");
-		TStrongObjectPtr<DAssetManager> AssetManager(Cast<DAssetManager>(NewObject(ManagerClass, GetTransientPackage(), NAME_None)));
-		if (const auto Initialized = AssetManager->StartInitialLoading(std::move(Management)); !Initialized)
+		const auto ManagerClass = Management->ResolveManagerClass();
+		if (!ManagerClass) return PolicyFailure(ManagerClass.error());
+		TStrongObjectPtr<DAssetManager> AssetManager(Cast<DAssetManager>(NewObject(*ManagerClass, GetTransientPackage(), NAME_None)));
+		if (const auto Initialized = AssetManager->StartInitialLoading(*Management); !Initialized)
 			return PolicyFailure(Initialized.error());
 		struct FStopManager { DAssetManager& Manager; ~FStopManager() { Manager.Shutdown(); } } StopManager{*AssetManager};
 		std::vector<FPackagePath> NeverCook;

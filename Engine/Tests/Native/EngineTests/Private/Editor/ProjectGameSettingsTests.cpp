@@ -34,7 +34,7 @@ TEST(FProjectGameSettingsTests, MissingFileAndMissingPairSelectLifecycleOnlyPlay
 	EXPECT_TRUE(Settings.DefaultLevel.empty());
 	EXPECT_FALSE(Settings.HasNativeGameplay());
 	const Durin::FNativeGameModeResolution Resolution =
-		Durin::ResolveNativeGameMode(Settings);
+		Durin::ResolveNativeGameMode({});
 	EXPECT_TRUE(Resolution);
 	EXPECT_FALSE(Resolution.HasNativeGameplay());
 }

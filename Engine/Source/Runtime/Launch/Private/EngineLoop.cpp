@@ -33,6 +33,7 @@
 #include "Misc/RuntimePaths.h"
 #include "Misc/MountPaths.h"
 #include "Project/Project.h"
+#include "Engine/ProjectConfig.h"
 #include "Interfaces/IProjectManager.h"
 #include "Plugins/PluginResources.h"
 #include "Collision/CollisionTypes.h"
@@ -129,11 +130,6 @@ namespace Durin
 		DURIN_DEBUG(STR("Engine directory: {}"), FPaths::EngineDir());
 
 		const auto* ActiveProject = GetCurrentProject();
-		if (!CollisionProfile::LoadDefaultResponses(ActiveProject, ConfigError))
-		{
-			DURIN_ERROR("Invalid collision configuration: {}", ConfigError);
-			return false;
-		}
 		DURIN_PROFILE_PROGRAM_IDENTITY(
 			DURIN_RUNTIME_VARIANT,
 			ActiveProject ? std::string_view{ActiveProject->Name} : std::string_view{},
@@ -151,6 +147,12 @@ namespace Durin
 			DURIN_ERROR("Failed to initialize mount registry: {}", MountError);
 			return false;
 		}
+		if (!ReloadProjectConfig(ConfigError))
+		{
+			DURIN_ERROR("Project configuration failed: {}", ConfigError);
+			return false;
+		}
+		CollisionProfile::ApplyDefaultResponses();
 		if (!InitializeTaskScheduler())
 			ExitOnStartupFailure("TaskScheduler", "Could not start the worker scheduler.");
 		if (!InitializeGameThreadTaskExecutor())

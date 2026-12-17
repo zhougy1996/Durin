@@ -37,32 +37,50 @@ namespace Durin
             else Target.SetValue(Source.GetString());
         }
     }
-    auto LoadConfigLayers(std::span<const std::filesystem::path> Files,
-        FYamlDocument& OutDocument, std::string& OutReason) -> bool
+    auto LoadConfigLayers(std::span<const std::filesystem::path> Files)
+        -> std::expected<FYamlDocument, FConfigLoadError>
     {
-        // Merge through owned JSON nodes; JSON is also valid YAML, and scalar
-        // text retains the existing YAML typed-getter conversion semantics.
+        // Normalize even single layers so empty YAML fields remain explicit empty overrides.
         FJsonDocument Merged;
-        if (!Merged.Parse("{}")) { OutReason = "Cannot initialize configuration"; return false; }
+        if (!Merged.Parse("{}"))
+            return std::unexpected(FConfigLoadError{EConfigLoadError::MalformedYaml, "Cannot initialize configuration"});
         for (const auto& File : Files)
         {
             FYamlDocument Layer;
-            const auto Loaded = Layer.LoadFromFile(File);
-            if (!Loaded)
+            if (const auto Loaded = Layer.LoadFromFile(File); !Loaded)
             {
                 const auto* Error = std::get_if<FFileSystemError>(&Loaded.error().Cause);
                 if (Error && Error->NativeError == std::errc::no_such_file_or_directory) continue;
-                OutReason = File.generic_string() + ": " + Loaded.error().ToString(); return false;
+                return std::unexpected(FConfigLoadError{
+                    Error ? EConfigLoadError::IoError : EConfigLoadError::MalformedYaml,
+                    File.generic_string() + ": " + Loaded.error().ToString()});
             }
-            if (!Layer.GetRootView().IsMap()) { OutReason = File.generic_string() + ": configuration root must be a map"; return false; }
+            if (!Layer.GetRootView().IsMap())
+                return std::unexpected(FConfigLoadError{EConfigLoadError::InvalidRoot,
+                    File.generic_string() + ": configuration root must be a map"});
             try { CopyConfigValue(Layer.GetRootView(), Merged.GetMutableRoot(), true); }
-            catch (const std::exception& Error) { OutReason = File.generic_string() + ": " + Error.what(); return false; }
+            catch (const std::exception& Error)
+            {
+                return std::unexpected(FConfigLoadError{EConfigLoadError::MalformedYaml,
+                    File.generic_string() + ": " + Error.what()});
+            }
         }
         FYamlDocument Candidate;
         if (const auto Parsed = Candidate.Parse(Merged.ToString()); !Parsed)
-        { OutReason = Parsed.error().Message; return false; }
-        OutDocument = std::move(Candidate); OutReason.clear(); return true;
+            return std::unexpected(FConfigLoadError{EConfigLoadError::MalformedYaml, Parsed.error().Message});
+        return Candidate;
     }
+
+    auto LoadConfigLayers(std::span<const std::filesystem::path> Files,
+        FYamlDocument& OutDocument, std::string& OutReason) -> bool
+    {
+        auto Loaded = LoadConfigLayers(Files);
+        if (!Loaded) { OutReason = std::move(Loaded.error().Message); return false; }
+        OutDocument = std::move(*Loaded);
+        OutReason.clear();
+        return true;
+    }
+
     auto LoadAppConfigLayers(std::span<const std::filesystem::path> Files, std::string& OutReason) -> bool
     {
         return LoadConfigLayers(Files, GetAppConfigDocument(), OutReason);

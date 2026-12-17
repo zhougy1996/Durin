@@ -3,9 +3,8 @@
 #include "Engine/Level.h"
 #include "Engine/ProjectGameSettings.h"
 #include "Engine/World.h"
-#include "Plugins/PluginResources.h"
+#include "Engine/RuntimeProjectConfig.h"
 #include "Project/Project.h"
-#include "Yaml/Yaml.h"
 
 namespace Durin
 {
@@ -38,33 +37,14 @@ namespace Durin
 	{
 		OutPath = {};
 		OutError.clear();
-		FYamlDocument Document;
-		const auto Store = FProjectGameSettingsStore::ForProject(Project);
-		if (!LoadProjectConfig(Store.GetSettingsFile(), Document, OutError)) return false;
-		const auto Editor = Document.GetRootView().GetView("Editor");
-		if (Editor.IsValid() && !Editor.IsMap())
+		const auto Maps = ReadGameMapsSettings(Project);
+		if (!Maps) { OutError = Maps.error(); return false; }
+		const auto& Package = Maps->EditorStartupMap;
+		if (!Package) { OutError = Package.error(); return false; }
+		if (!Package->IsValid()) return true;
+		if (const auto Result = ResolveLevelPackage(*Package, OutPath); !Result)
 		{
-			OutError = "Configs/Project.yaml:Editor must be a YAML map.";
-			return false;
-		}
-		const auto Value = Editor.GetView("StartupMap");
-		if (!Value.IsValid()) return true;
-		std::string StartupMap;
-		if (!Value.GetValue(StartupMap))
-		{
-			OutError = "Configs/Project.yaml:Editor.StartupMap must be a YAML scalar.";
-			return false;
-		}
-		if (StartupMap.empty()) return true;
-		FPackagePath PackagePath;
-		if (const auto Result = FPackagePath::TryCreateWithDiagnostic(StartupMap, PackagePath); !Result)
-		{
-			OutError = std::format("Editor startup map '{}' is invalid: {}", StartupMap, ToString(Result.error()));
-			return false;
-		}
-		if (const auto Result = ResolveLevelPackage(PackagePath, OutPath); !Result)
-		{
-			OutError = std::format("Editor startup map '{}' is invalid: {}", StartupMap, Result.error());
+			OutError = std::format("Editor startup map '{}' is invalid: {}", Package->GetView(), Result.error());
 			return false;
 		}
 		if (!IsInProjectMount(Project, OutPath.GetPackagePath()))
@@ -88,22 +68,14 @@ namespace Durin
 	{
 		OutPath = {};
 		OutError.clear();
-		FProjectGameSettings Game;
-		if (const auto Loaded = FProjectGameSettingsStore::ForProject(Project).Load(Game); !Loaded)
+		const auto Maps = ReadGameMapsSettings(Project);
+		if (!Maps) { OutError = Maps.error(); return false; }
+		const auto& Package = Maps->GameDefaultMap;
+		if (!Package) { OutError = Package.error(); return false; }
+		if (Package->IsValid())
 		{
-			OutError = Loaded.Message;
-			return false;
-		}
-		FPackagePath Package;
-		if (const auto Parsed = ParseGameDefaultMap(Game, Package); !Parsed)
-		{
-			OutError = std::format("Invalid Game.DefaultLevel '{}': {}", Game.DefaultLevel, ToString(Parsed.error()));
-			return false;
-		}
-		if (Package.IsValid())
-		{
-			if (const auto Resolved = ResolveLevelPackage(Package, OutPath); !Resolved)
-				OutPath = FSoftObjectPath(Package);
+			if (const auto Resolved = ResolveLevelPackage(*Package, OutPath); !Resolved)
+				OutPath = FSoftObjectPath(*Package);
 		}
 		return true;
 	}

@@ -11,7 +11,6 @@
 
 namespace Durin
 {
-	struct FProjectInfo;
 	class AActor;
 	class DPrimitiveComponent;
 
@@ -142,10 +141,17 @@ namespace Durin
 		std::optional<FHitResult> LastBlockingHit;
 	};
 
+	struct FCollisionSettings
+	{
+		FCollisionResponseContainer DefaultResponses;
+	};
+
+	ENGINE_API auto GetCollisionSettings() -> const FCollisionSettings&;
+
 	namespace CollisionProfile
 	{
-		// Publish once at project startup, before any assets or collision settings are constructed.
-		ENGINE_API auto LoadDefaultResponses(const FProjectInfo* Project, std::string& Error) -> bool;
+		// Freeze the loaded defaults before constructing any assets or collision settings.
+		ENGINE_API auto ApplyDefaultResponses() -> void;
 
 		inline const FName NoCollision{"NoCollision"};
 		inline const FName BlockAll{"BlockAll"};

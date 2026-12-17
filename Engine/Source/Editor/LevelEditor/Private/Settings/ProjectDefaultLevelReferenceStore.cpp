@@ -6,11 +6,13 @@
 #include "Hash/XxHash.h"
 #include "DObject/Class.h"
 #include "Engine/Level.h"
+#include "Engine/ProjectConfig.h"
 #include "Engine/ProjectGameSettings.h"
 #include "Engine/GameMapsSettings.h"
 #include "Misc/FileHelper.h"
 #include "HAL/PlatformFile.h"
 #include "Project/Project.h"
+#include "Plugins/PluginResources.h"
 
 namespace Durin::LevelEditor
 {
@@ -82,7 +84,7 @@ namespace Durin::LevelEditor
 			OutState.Bytes = std::move(*Bytes);
 			FProjectGameSettings Settings;
 			const FProjectGameSettingsResult SettingsResult =
-				FProjectGameSettingsStore(OutState.SettingsFile).Load(Settings);
+				FProjectGameSettingsStore(OutState.SettingsFile).LoadFromDisk(Settings);
 			if (!SettingsResult)
 				return StoreError(Durin::PackageReadErrors::CorruptFile, SettingsResult.Message);
 			if (const auto PathValidation = DGameMapsSettings::ParseGameDefaultMap(Settings, OutState.Path); !PathValidation)
@@ -198,6 +200,10 @@ namespace Durin::LevelEditor
 		std::optional<UnifiedError::FError> Error;
 		if (!SaveSettingsBytes(Current.SettingsFile, Prepared.Payload, &Error))
 			return std::unexpected(std::move(*Error));
+		std::string Reason;
+		if (const auto* Project = GetCurrentProject(); Project && Current.SettingsFile == GetProjectConfigPath(*Project)
+			&& !ReloadProjectConfig(Reason))
+			return StoreError(AssetWriteErrors::InvalidData, Reason);
 		return {};
 	}
 }

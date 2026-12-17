@@ -15,6 +15,35 @@
 
 namespace
 {
+    TEST(PluginResolutionTests, ProjectConfigReadsIndependentSnapshotsFromDisk)
+    {
+        using namespace Durin;
+        const auto File = Testing::CreateTestFixtureDirectory("ProjectConfigSnapshots") / "Project.yaml";
+        const auto Save = [&](std::string_view Text) {
+            return FFileHelper::SaveArrayToFileAtomically(std::as_bytes(std::span(Text.data(), Text.size())), File);
+        };
+        const auto Empty = LoadProjectConfig(File);
+        ASSERT_TRUE(Empty);
+        ASSERT_TRUE(Save("Game: {NativeModule: First}\n"));
+        const auto Original = LoadProjectConfig(File);
+        ASSERT_TRUE(Original);
+        EXPECT_NE(*Original, *Empty);
+        const auto Game = (*Original)->GetRootView().GetView("Game");
+        ASSERT_TRUE(Save("[broken"));
+        const auto Broken = LoadProjectConfig(File);
+        ASSERT_FALSE(Broken);
+        EXPECT_EQ(Broken.error().Code, EConfigLoadError::MalformedYaml);
+        ASSERT_TRUE(Save("Game: {NativeModule: Replacement}\n"));
+        const auto Replacement = LoadProjectConfig(File);
+        ASSERT_TRUE(Replacement);
+        EXPECT_EQ((*Replacement)->GetRootView().GetView("Game").GetView("NativeModule").GetString(), "Replacement");
+        EXPECT_EQ(Game.GetView("NativeModule").GetString(), "First");
+        ASSERT_TRUE(std::filesystem::remove(File));
+        const auto Removed = LoadProjectConfig(File);
+        ASSERT_TRUE(Removed);
+        EXPECT_FALSE((*Removed)->GetRootView().GetView("Game").IsValid());
+    }
+
     TEST(PluginResolutionTests, CookedInventoryBindsDetachedSelectionConfigurationAndMounts)
     {
         using namespace Durin;

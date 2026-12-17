@@ -14,6 +14,10 @@
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Client/ViewportClient.h"
 #include "Engine/GameEngine.h"
+#include "Engine/ProjectConfig.h"
+#include "Engine/ProjectGameSettings.h"
+#include "Engine/AssetManagerTypes.h"
+#include "Collision/CollisionTypes.h"
 #include "Engine/MapChange.h"
 #include "Project/Project.h"
 #include "Interfaces/IProjectManager.h"
@@ -105,7 +109,12 @@ namespace
 				Engine.Reset();
 				Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 			}
-			if (bSelectedProject) (void)Durin::InitializeCurrentProject({.bOpenProjectBrowser = true});
+			if (bSelectedProject)
+			{
+				(void)Durin::InitializeCurrentProject({.bOpenProjectBrowser = true});
+				std::string Error;
+				EXPECT_TRUE(Durin::ReloadProjectConfig(Error)) << Error;
+			}
 		}
 		Durin::TStrongObjectPtr<Durin::DGameEngine> Engine;
 		std::shared_ptr<FFocusedTestWindow> Window;
@@ -443,16 +452,75 @@ TEST_F(FGameStartupTests, InvalidSettingsFailBeforeTheFirstFrame)
 		ASSERT_TRUE(Admission) << Admission.error().ToString();
 		bSelectedProject = true;
 		ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
+		std::string Error;
+		ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
 		EXPECT_FALSE(FGameEngineTestAccess::StartGame(*Engine));
 		EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Failed);
 		EXPECT_NE(Engine->GetStartupError().find(Scenario.Diagnostic), std::string::npos) << Engine->GetStartupError();
 		EXPECT_EQ(Engine->GetWorld(), nullptr);
 		EXPECT_FALSE(Engine->IsPreparingMapChange());
 		EXPECT_FALSE(Engine->RequestGameMouseCapture(Window));
-		const auto Error = Engine->GetStartupError();
+		Error = Engine->GetStartupError();
 		Engine->AdvanceStartup();
 		EXPECT_EQ(Engine->GetStartupError(), Error);
 	}
+}
+
+TEST_F(FGameStartupTests, TypedSettingsRefreshOnlyOnReloadOrSave)
+{
+	using namespace Durin;
+	const auto Root = Testing::CreateTestFixtureDirectory("TypedProjectConfig");
+	std::filesystem::create_directories(Root / "Configs");
+	std::filesystem::create_directories(Root / "Content");
+	const auto Project = Root / "Settings.dproject";
+	const auto File = Root / "Configs/Project.yaml";
+	std::ofstream(Project) << R"({"ProjectName":"Settings","BaseModules":[]})";
+	std::ofstream(File) << "Game:\n  NativeModule: Example\n  GameModeClass: Example::Mode\n"
+		"  DefaultData: /Game/Pawn.Pawn\n  DefaultLevel: /Game/First\nEditor:\n  StartupMap: /Game/Editor\n"
+		"AssetManager:\n  Class: Durin::DAssetManager\n  Types: [{Type: Map, BaseClass: 'Durin::DWorld'}]\n"
+		"Collision: {DefaultResponses: {Camera: Ignore}}\n";
+	ASSERT_TRUE(InitializeCurrentProject({.RequestedProjectFile = Project.generic_string(), .bRecordInteractiveHistory = false}));
+	bSelectedProject = true;
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/", true, false);
+	std::string Error;
+	ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
+	const auto& Game = GetGameSettings();
+	ASSERT_TRUE(Game.Result) << Game.Result.Message;
+	EXPECT_EQ(Game.NativeModule, FName("Example"));
+	EXPECT_EQ(Game.GameModeClass, FName("Example::Mode"));
+	EXPECT_EQ(Game.DefaultData.ToString(), "/Game/Pawn.Pawn");
+	ASSERT_TRUE(GetGameMapsSettings().EditorStartupMap);
+	EXPECT_EQ(GetGameMapsSettings().EditorStartupMap->GetView(), "/Game/Editor");
+	const auto& Assets = GetAssetManagerSettings();
+	ASSERT_TRUE(Assets) << Assets.error();
+	EXPECT_EQ(Assets->AssetManagerClass, FName("Durin::DAssetManager"));
+	ASSERT_EQ(Assets->PrimaryAssetTypesToScan.size(), 1u);
+	EXPECT_EQ(Assets->PrimaryAssetTypesToScan.front().AssetBaseClass, FName("Durin::DWorld"));
+	EXPECT_EQ(GetCollisionSettings().DefaultResponses.GetResponse(ECollisionChannel::Camera), ECollisionResponse::Ignore);
+	std::ofstream(File) << "[broken";
+	EXPECT_FALSE(ReloadProjectConfig(Error));
+	EXPECT_FALSE(Error.empty());
+	ASSERT_TRUE(GetGameMapsSettings().GameDefaultMap);
+	EXPECT_EQ(GetGameMapsSettings().GameDefaultMap->GetView(), "/Game/First");
+	std::ofstream(File) << "Game: {DefaultLevel: /Game/Other}\n";
+	EXPECT_EQ(GetGameMapsSettings().GameDefaultMap->GetView(), "/Game/First");
+	ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
+	ASSERT_TRUE(GetGameMapsSettings().GameDefaultMap);
+	EXPECT_EQ(GetGameMapsSettings().GameDefaultMap->GetView(), "/Game/Other");
+	EXPECT_TRUE(GetGameSettings().NativeModule.IsNone());
+	ASSERT_TRUE(GetAssetManagerSettings());
+	EXPECT_TRUE(GetAssetManagerSettings()->PrimaryAssetTypesToScan.empty());
+	EXPECT_EQ(GetCollisionSettings().DefaultResponses.GetResponse(ECollisionChannel::Camera), ECollisionResponse::Block);
+	std::ofstream(File) << "AssetManager: {Types: invalid}\n";
+	ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
+	ASSERT_FALSE(GetAssetManagerSettings());
+	EXPECT_NE(GetAssetManagerSettings().error().find("AssetManager"), std::string::npos);
+	std::ofstream(File) << "Game: {DefaultLevel: /Game/Other}\n";
+	ASSERT_TRUE(FProjectGameSettingsStore(File).SaveDefaultLevel("/Game/Saved"));
+	ASSERT_TRUE(GetAssetManagerSettings());
+	ASSERT_TRUE(GetGameMapsSettings().GameDefaultMap);
+	EXPECT_EQ(GetGameMapsSettings().GameDefaultMap->GetView(), "/Game/Saved");
 }
 
 TEST_F(FGameStartupTests, DefaultMapPackageIsAdmittedBeforeAssetLoading)
@@ -478,6 +546,8 @@ TEST_F(FGameStartupTests, DefaultMapPackageIsAdmittedBeforeAssetLoading)
 	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/", true, false);
 
 	ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
+	std::string Error;
+	ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
 	ASSERT_TRUE(FGameEngineTestAccess::StartGame(*Engine)) << Engine->GetStartupError();
 
 	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending);
