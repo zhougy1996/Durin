@@ -188,27 +188,11 @@ namespace Durin
 		Collector.AddReferencedObject(Manager);
 	}
 
-	auto DEngine::Init(const FEngineInitContext& Context) -> bool
+	auto DEngine::Init(const FEngineInitContext&) -> bool
 	{
-		if (bInitStarted || bShutdownRequested)
-		{
-			DURIN_ERROR("Engine initialization is one-shot.");
-			return false;
-		}
-		bInitStarted = true;
+		if (bShutdownRequested) return false;
+		check(!RendererModule);
 
-		bool bInitialized = InitInternal(Context);
-		if (bShutdownRequested && bInitialized)
-		{
-			DURIN_ERROR("Engine retired during initialization.");
-			bInitialized = false;
-		}
-		if (!bInitialized) RequestShutdown();
-		return bInitialized;
-	}
-
-	auto DEngine::InitInternal(const FEngineInitContext&) -> bool
-	{
 		if (!FModuleManager::Get().LoadModule("Engine"))
 		{
 			DURIN_ERROR("Engine subsystem providers could not start.");
@@ -231,6 +215,7 @@ namespace Durin
 					Viewport->InitializeViewState(RendererModule);
 		}
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::RendererReady);
+		if (bShutdownRequested) return false;
 		Mona::FMonaApplication::Get().SetGameEventHandler(std::make_unique<FEngineInputEventHandler>());
 		return true;
 	}

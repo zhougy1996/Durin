@@ -39,7 +39,6 @@ namespace Durin
 
 	struct FGameEngineTestAccess
 	{
-		static auto StartGame(DGameEngine& Engine) -> bool { return Engine.StartGame(); }
 		static auto KeyDown(DGameEngine& Engine, const std::shared_ptr<FGenericWindow>& Window, EKey Key, bool bRepeat = false) -> bool
 		{
 			return Engine.HandleGameInputKeyDown(Window, Key, bRepeat);
@@ -452,7 +451,7 @@ TEST_F(FGameStartupTests, InvalidSettingsFailBeforeTheFirstFrame)
 		ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
 		std::string Error;
 		ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
-		EXPECT_FALSE(FGameEngineTestAccess::StartGame(*Engine));
+		EXPECT_FALSE(Engine->Start());
 		EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Failed);
 		EXPECT_NE(Engine->GetStartupError().find(Scenario.Diagnostic), std::string::npos) << Engine->GetStartupError();
 		EXPECT_EQ(Engine->GetWorld(), nullptr);
@@ -543,7 +542,7 @@ TEST_F(FGameStartupTests, DefaultMapCancellationFailsStartupAtTheFrameBoundary)
 	ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
 	std::string Error;
 	ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
-	ASSERT_TRUE(FGameEngineTestAccess::StartGame(*Engine)) << Engine->GetStartupError();
+	ASSERT_TRUE(Engine->Start()) << Engine->GetStartupError();
 
 	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending);
 	ASSERT_TRUE(Engine->IsPreparingMapChange());
@@ -562,11 +561,11 @@ TEST_F(FGameStartupTests, ShutdownAndExitPreventGameStartup)
 	using namespace Durin;
 	struct FRestoreExit { bool Previous = GIsRequestingExit; ~FRestoreExit() { GIsRequestingExit = Previous; } } RestoreExit;
 	RequestEngineExit();
-	EXPECT_FALSE(FGameEngineTestAccess::StartGame(*Engine));
+	EXPECT_FALSE(Engine->Start());
 	EXPECT_EQ(Engine->GetWorld(), nullptr);
 	GIsRequestingExit = RestoreExit.Previous;
 	Engine->PreExit();
-	EXPECT_FALSE(FGameEngineTestAccess::StartGame(*Engine));
+	EXPECT_FALSE(Engine->Start());
 	EXPECT_EQ(Engine->GetWorld(), nullptr);
 	EXPECT_FALSE(Engine->IsGameMouseCaptured());
 }

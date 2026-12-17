@@ -195,10 +195,14 @@ Current engine selection is semantic:
 
 Host-specific startup then lives in the concrete engine overrides.
 
-Concrete engine initialization returns `bool` to indicate whether Launch can
-enter the frame loop. Launch supplies the primary window in `FEngineInitContext`.
+Inside `FEngineLoop::Init()`, Launch calls `GEngine->Init()` once with the
+primary window in `FEngineInitContext`. On success it calls `GEngine->Start()`
+to start the game or editor workspace before the first frame. Both calls must
+succeed to enter the frame loop. On failure `FEngineLoop::Exit()` calls
+`PreExit()` to retire partially initialized services. Subsystem and UI callbacks
+can still request shutdown during initialization.
 `GetStartupState()` reports Pending, Ready, or Failed. Editor performs
-project and workspace initialization synchronously inside `Init()` and publishes
+project and workspace initialization synchronously inside `Start()` and publishes
 its terminal service outcome before returning. It has no bootstrap-phase enum
 or per-frame startup override. Service-only fixtures begin in Ready. Game uses the
 initial map completion callback to publish Ready or Failed.
@@ -261,8 +265,8 @@ it after loading its project providers. Material loading, fallback, and render-p
 [Material System](../Rendering/Materials/MaterialSystem.md).
 
 Game `PreInit()` loads provider modules before the renderer freezes its shader
-inventory. `DGameEngine::Init()` creates the viewport and input endpoint, then
-calls `StartGame()` synchronously. This validates settings, loads the configured
+inventory. `DGameEngine::Init()` creates the viewport and input endpoint.
+`DGameEngine::Start()` validates settings, loads the configured
 native module and EngineReady modules, initializes project content and requests
 the default map. A failure returns false to Launch before the first frame.
 A successful map request leaves the host Pending. The regular frame loop
@@ -279,10 +283,11 @@ default-level configuration completes without a map request. Shutdown and proces
 exit stop advancement without reporting readiness or capturing input; an existing
 exit request takes precedence when the process runner selects a startup result.
 
-`DEditorEngine::Init()` constructs MainFrame, initializes project services and
-workspaces in one synchronous operation, and publishes Ready or Failed service
-readiness. Its bool still reports host construction: expected project/workspace
-failures preserve the interactive error/browser UI. Editor loads
+`DEditorEngine::Init()` constructs MainFrame and registers Play commands.
+`DEditorEngine::Start()` initializes project services and workspaces synchronously
+and publishes Ready or Failed. Recoverable project or workspace errors leave
+the shell available, so `Start()` returns true even when the workspace reports
+Failed. Editor loads
 `AssetForgeBuiltins` and project roots before the atomic catalog scan, then
 reconciles subsystems before creating workspace consumers. Project Browser skips
 project and workspace loading. Once Ready, Editor submits the ordinary optional
@@ -552,7 +557,7 @@ depends on how far startup progressed.
   creation. Launch drains saves and shuts down assets, objects, modules and
   workers. Windowing, rendering and RHI have yet to start.
 - Once the host exists, every returning path has initialized the window and
-  rendering services. This includes a failed `GEngine->Init()`. The full sequence
+  rendering services. This includes failure in `GEngine->Init()` or `GEngine->Start()`. The sequence
   below keeps the executors alive until their producers have stopped.
 
 | Step | Boundary |

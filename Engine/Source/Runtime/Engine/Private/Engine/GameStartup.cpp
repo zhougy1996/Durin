@@ -9,7 +9,7 @@
 
 namespace Durin
 {
-	auto DGameEngine::StartGame() -> bool
+	auto DGameEngine::Start() -> bool
 	{
 		const auto IsCanceled = [this] { return bShutdownRequested || IsEngineExitRequested(); };
 		if (IsCanceled()) return false;

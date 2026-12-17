@@ -15,8 +15,8 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit DGameEngine(const FObjectInitializer& ObjectInitializer);
-		ENGINE_API auto Init(const FEngineInitContext& Context)
-			-> bool override;
+		ENGINE_API auto Init(const FEngineInitContext& Context) -> bool override;
+		ENGINE_API auto Start() -> bool override;
 		ENGINE_API auto Tick(float DeltaSeconds, bool bIdleMode) -> void override;
 		auto GetStartupState() const -> EHostStartupState override { return StartupState; }
 		ENGINE_API auto BeginDestroy() -> void override;
@@ -33,7 +33,6 @@ namespace Durin
 		auto HandleGameInputMouseDown(const std::shared_ptr<FGenericWindow>& Window, EMouseButton Button) -> bool override;
 
 	private:
-		auto StartGame() -> bool;
 		auto FailStartup(std::string Error) -> bool;
 		auto CompleteStartup() -> void;
 		EHostStartupState StartupState = EHostStartupState::Ready;

@@ -108,8 +108,8 @@ namespace Durin
 		// Explicit one-shot publication; Init and subsystem initialization require it.
 		DURINED_API auto ActivateEditor() -> bool;
 		auto GetInitialWorldType() const -> EWorldType override { return EWorldType::Editor; }
-		DURINED_API auto Init(const FEngineInitContext& Context)
-			-> bool override;
+		DURINED_API auto Init(const FEngineInitContext& Context) -> bool override;
+		DURINED_API auto Start() -> bool override;
 		DURINED_API auto Tick(float DeltaSeconds, bool bIdleMode) -> void override;
 		auto GetStartupState() const -> EHostStartupState override { return StartupState; }
 		DURINED_API auto QueryAutomationStartup(std::string& OutError) const -> EHostStartupState;
@@ -213,7 +213,7 @@ namespace Durin
 		DURINED_API auto LoadDefaultMapAtStartup() -> void;
 		auto LoadEditorMap(const FSoftObjectPath& Path, std::string& Error, bool bStartupMap,
 			bool* OutReplacementStarted = nullptr) -> bool;
-		auto InitEditorInternal(const FEngineInitContext& Context) -> bool;
+		auto RegisterPlayCommands() -> void;
 		DURINED_API auto RequestSubsystemDeinitialization() -> void override;
 		DURINED_API auto ShutdownHostConsumers() -> void override;
 		FEditorSubsystemCollection EditorSubsystems;

@@ -102,8 +102,9 @@ resizing. These controls continue to share the same state as their settings page
 ## Startup Initialization
 
 `DEditorEngine::Init()` constructs MainFrame through
-`IMainFrameModule::CreateDefaultMainFrame()`, then initializes project services
-and workspaces synchronously. MainFrame applies persisted maximized state while
+`IMainFrameModule::CreateDefaultMainFrame()`. Launch then calls
+`DEditorEngine::Start()` to initialize project services and workspaces synchronously.
+MainFrame applies persisted maximized state while
 the primary native window is hidden and creates its ordinary viewport. No shell
 first-presentation gate, hidden-host bypass, startup-phase transition table, or
 per-frame editor bootstrap pump exists.

@@ -30,11 +30,8 @@ namespace Durin
 
 	auto DGameEngine::Init(const FEngineInitContext& Context) -> bool
 	{
-		if (!DEngine::Init(Context))
-		{
-			if (bShutdownRequested) FailStartup("Game engine services could not initialize.");
-			return false;
-		}
+		if (!Super::Init(Context)) return false;
+		StartupState = EHostStartupState::Pending;
 		const auto& GameWindow = Context.StartupWindow;
 		if (!GameWindow || !GameWindow->GetNativeWindow())
 			return FailStartup("Game initialization requires a native startup window.");
@@ -44,7 +41,7 @@ namespace Durin
 		MonaApp.AddWindow(GameWindow, true);
 		SetMainSceneViewport(FSceneViewport::CreateWindowBacked(nullptr, GameWindow));
 		SetGameInputWindow(GameWindow->GetNativeWindow());
-		return StartGame();
+		return true;
 	}
 
 	auto DGameEngine::Tick(float DeltaSeconds, bool bIdleMode) -> void

@@ -260,6 +260,8 @@ namespace Durin
 
 		if (!GEngine->Init({.StartupWindow = InitializeWindowingAndRendering(),
 			.ProjectAdmissionError = std::move(ProjectAdmissionError)})) return false;
+		if (!GEngine->Start()) return false;
+
 		LastTickTime = FTime::Seconds();
 
 		DURIN_INFO(STR("Engine initialized"));

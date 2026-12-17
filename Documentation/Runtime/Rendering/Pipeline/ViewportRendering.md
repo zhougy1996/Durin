@@ -294,12 +294,13 @@ The game renders directly to the native backbuffer and does not create an
 `MViewport` or UI texture registration. Detached Play windows use the same
 composition.
 
-Project startup advances after `Init`, through ordinary engine frames. If scene
-rendering is still waiting for resources after acquiring a native backbuffer,
+`DGameEngine::Start()` initializes project content and requests the default
+map. Ordinary frames advance the request. Commit enables simulation and input.
+If scene rendering is still waiting for resources after acquiring a native backbuffer,
 Engine clears and presents that buffer so the swapchain image can be reused.
 This loading frame records no scene-output receipt and cannot satisfy
-`QueryPresentation`; Game becomes ready only after the committed scene itself
-has rendered and presented.
+`QueryPresentation()`. Game automation waits for the initial scene to present
+before counting ticks or dispatching startup commands.
 
 Flow:
 
@@ -313,6 +314,9 @@ DGameEngine::Init()
   creates the viewport for the primary window and shows it on success
   calls FSceneViewport::CreateWindowBacked(...)
   sets DEngine::MainSceneViewport
+
+DGameEngine::Start()
+  initializes project content and requests the default map
 
 DEngine::RedrawViewports()
   updates FSceneViewport

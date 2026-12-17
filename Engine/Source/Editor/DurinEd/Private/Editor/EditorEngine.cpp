@@ -162,36 +162,45 @@ namespace Durin
 		StartupState = EHostStartupState::Pending;
 		StartupError = Context.ProjectAdmissionError;
 
-		bool bInitialized = InitEditorInternal(Context);
-		if (bShutdownRequested && bInitialized)
-		{
-			DURIN_ERROR("Editor retired during initialization.");
-			bInitialized = false;
-		}
-		if (!bInitialized) RequestShutdown();
-		return bInitialized;
-	}
-
-	auto DEditorEngine::InitEditorInternal(const FEngineInitContext& InitContext)
-		-> bool
-	{
-		EditorWorld = GetWorld();
-
-		MainFrameModule =
-			&FModuleManager::LoadModuleChecked<IMainFrameModule>("MainFrame");
+		MainFrameModule = &FModuleManager::LoadModuleChecked<IMainFrameModule>("MainFrame");
 		FModuleManager::Get().LoadModuleChecked("DurinMCP");
 		InitializeEditorSubsystems();
 		if (bShutdownRequested) return false;
+
 		Profiling::SetStartupProjectMode(HasCurrentProject());
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::EditorShellBegin);
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Startup.EditorShell");
-			if (!MainFrameModule->CreateDefaultMainFrame(*this, InitContext.StartupWindow)) return false;
-			StartupWindow = InitContext.StartupWindow;
+			if (!MainFrameModule->CreateDefaultMainFrame(*this, Context.StartupWindow) || bShutdownRequested) return false;
+			StartupWindow = Context.StartupWindow;
 		}
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::EditorShellComplete);
 
+		RegisterPlayCommands();
+		return true;
+	}
 
+	auto DEditorEngine::Start() -> bool
+	{
+		CheckGameThread();
+		const bool bWorkspaceReady = InitializeProjectWorkspace();
+		if (bShutdownRequested) return false;
+
+		// Keep the interactive shell available for project and workspace errors.
+		StartupState = bWorkspaceReady ? EHostStartupState::Ready : EHostStartupState::Failed;
+		if (bWorkspaceReady)
+		{
+			Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::HostReady);
+			if (HasCurrentProject()) LoadDefaultMapAtStartup();
+			if (bShutdownRequested) return false;
+		}
+		Profiling::TryLogStartupTimingSummary();
+		DURIN_DEBUG("Editor services initialized");
+		return true;
+	}
+
+	auto DEditorEngine::RegisterPlayCommands() -> void
+	{
 		auto RegisterCommand = [this](FConsoleCommandDesc Desc) {
 			if (const FConsoleCommandHandle Handle = FConsoleCommandRegistry::Get().RegisterCommand(std::move(Desc))) ConsoleCommandHandles.push_back(Handle);
 		};
@@ -206,17 +215,6 @@ namespace Durin
 			GEditor->GetPlayWorld()->SetPhysicsSimulationEnabled(bEnabled);
 			return FConsoleCommandResult::Success(bEnabled ? "Physics enabled." : "Physics disabled.");
 		}});
-		const bool bWorkspaceReady = InitializeProjectWorkspace();
-		if (bShutdownRequested) return false;
-		StartupState = bWorkspaceReady ? EHostStartupState::Ready : EHostStartupState::Failed;
-		if (bWorkspaceReady)
-		{
-			Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::HostReady);
-			if (HasCurrentProject()) LoadDefaultMapAtStartup();
-		}
-		Profiling::TryLogStartupTimingSummary();
-		DURIN_DEBUG("Editor services initialized");
-		return true;
 	}
 
 	auto DEditorEngine::QueryAutomationStartup(std::string& OutError) const -> EHostStartupState
@@ -695,7 +693,7 @@ namespace Durin
 	}
 	auto DEditorEngine::RemoveEditorSubsystems(FName Provider) -> void
 	{
-		// Startup rollback and completed host teardown have no live instances to remove.
+		// A provider may be removed before subsystem registration or after teardown.
 		if (!EditorSubsystems.HasProvider(Provider)) return;
 		CheckEditorSubsystemUpdate();
 

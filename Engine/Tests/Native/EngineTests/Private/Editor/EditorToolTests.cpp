@@ -232,7 +232,7 @@ TEST_F(FEditorToolTests, ShutdownFromToolsOrScriptsStopsTheRemainingEditorFrame)
 	}
 }
 
-TEST_F(FEditorToolTests, SynchronousProjectInitializationRejectsAdmissionFailure)
+TEST_F(FEditorToolTests, StartKeepsTheShellAvailableOnProjectAdmissionFailure)
 {
 	auto* Editor = MakeHost();
 	std::vector<std::string> Events;
@@ -244,9 +244,10 @@ TEST_F(FEditorToolTests, SynchronousProjectInitializationRejectsAdmissionFailure
 		~FRestoreModule() { FEditorEngineTestAccess::BindMainFrameModule(Editor, Previous); }
 	} Restore{*Editor, FEditorEngineTestAccess::BindMainFrameModule(*Editor, &MainFrame)};
 	FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Pending, "project admission failed");
-	EXPECT_FALSE(FEditorEngineTestAccess::InitializeProjectWorkspace(*Editor));
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupState());
+	EXPECT_TRUE(Editor->Start());
+	EXPECT_EQ(EHostStartupState::Failed, Editor->GetStartupState());
 	EXPECT_EQ("project admission failed", Editor->GetStartupError());
+	EXPECT_EQ(0, MainFrame.WorkspaceCalls);
 }
 
 TEST_F(FEditorToolTests, ShutdownStopsProjectInitializationWithoutPresentation)
@@ -254,7 +255,7 @@ TEST_F(FEditorToolTests, ShutdownStopsProjectInitializationWithoutPresentation)
 	auto* Editor = MakeHost();
 	FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Pending);
 	Editor->PreExit();
-	EXPECT_FALSE(FEditorEngineTestAccess::InitializeProjectWorkspace(*Editor));
+	EXPECT_FALSE(Editor->Start());
 	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupState());
 }
 
@@ -270,7 +271,8 @@ TEST_F(FEditorToolTests, ProjectBrowserStartupSkipsProjectWorkWithoutPresentatio
 		IMainFrameModule* Previous;
 		~FRestoreModule() { FEditorEngineTestAccess::BindMainFrameModule(Editor, Previous); }
 	} Restore{*Editor, FEditorEngineTestAccess::BindMainFrameModule(*Editor, &MainFrame)};
-	EXPECT_TRUE(FEditorEngineTestAccess::InitializeProjectWorkspace(*Editor));
+	FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Pending);
+	EXPECT_TRUE(Editor->Start());
 
 	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());
 	EXPECT_EQ(0, MainFrame.WorkspaceCalls);

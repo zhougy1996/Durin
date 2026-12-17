@@ -18,8 +18,26 @@ The current implemented contracts still live in [Runtime lifecycle](../Runtime/A
 [Load preparation](../Runtime/Rendering/Pipeline/LoadPreparation.md), and
 [Subsystems](../Runtime/Engine/Subsystems.md).
 
+Stage 3 startup boundary (2026-12-18). Launch now calls the host's Start
+after successful Init and before the first frame. This keeps project work
+separate from shell creation without adding a frame or a new startup state.
+Win64 Debug Editor and Game built successfully. All ten entries in
+`Build/NativeTestResults/engine-start.xml` passed. Sandbox ran three automated
+ticks with the explicit material root. The existing Cook without that material
+failed during Start and exited with code 1 before ticking.
+
+Stage 2 host initialization refinement (2026-12-18). Engine and Editor now
+return startup failures directly to Launch. The existing owner-driven exit path
+retires partial hosts once. An explicit shutdown request from a callback still
+stops subsequent startup work. Recoverable workspace errors keep the editor
+shell available. Win64 Debug Editor and Game builds and all ten entries in
+`Build/NativeTestResults/engine-init.xml` passed. Sandbox with the default Cook
+reported the missing default material, logged engine exit and returned 1 before
+the frame loop. Adding the explicit material root allowed three automated ticks.
+The broader partial-initialization gate remains open.
+
 Stage 4 Game startup revision (2026-12-18). Launch calls PreInit and Init
-separately. Game PreInit admits providers before renderer startup. Game Init
+separately. Game PreInit admits providers before renderer startup. Game Start
 performs synchronous project setup and requests the default map. Queuing that
 work for the first frame introduced an extra phase without making it asynchronous.
 The initial map completion callback now controls Game readiness. Commit enables
@@ -386,9 +404,10 @@ service registry.
 
 ### 2. One Frame Loop Advances Startup And Normal Work
 
-After minimum host services are ready, `RunApplicationProcess` enters its only
-frame loop. Remove the nested `PumpStartupFrame` loop from `DEditorEngine::Init`.
-Host initialization no longer synchronously opens a project or Level.
+`FEngineLoop::Init()` calls `Init()` to construct host services and `Start()`
+to initialize the project. Editor opens its workspace and optional startup
+map synchronously. Game submits the initial map request. The single process
+frame loop then advances any asynchronous work.
 
 Every frame follows this order:
 
@@ -622,6 +641,7 @@ and no control decision reads profiling milestones.
 Depends on Stage 2. Outcome: startup processes completions and GC safe points
 without nested startup pumping or premature simulation.
 
+- [x] Separate host initialization and project startup with one call to `GEngine->Start()` before the frame loop.
 - [x] Remove `PumpStartupFrame` and the blocking Editor bootstrap loop after migrating their consumers.
 - [ ] Centralize bounded completion/service advancement and phase capability gates; audit PSO/proxy and candidate-World services normally driven by World ticks.
 - [x] Narrow mutation/GC scopes; define startup, running, modal, minimized, and stopping frame semantics and counters.

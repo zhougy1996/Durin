@@ -68,9 +68,10 @@ namespace Durin
 		auto SetBackgroundFrameRateLimit(int32 FPS) -> void { BackgroundFrameRateLimit = std::max(0, FPS); }
 
 		virtual auto GetInitialWorldType() const -> EWorldType { return EWorldType::Game; }
-		// Logs initialization errors locally; Launch owns cancellation and process teardown.
-		ENGINE_API virtual auto Init(const FEngineInitContext& Context)
-			-> bool;
+		// Launch initializes the host, then starts project work before the first frame.
+		ENGINE_API virtual auto Init(const FEngineInitContext& Context) -> bool;
+		// Success admits the frame loop. A requested map may still be loading.
+		virtual auto Start() -> bool { return !bShutdownRequested; }
 
 		// Requests GC at the next admitted host safe point.
 		ENGINE_API auto ForceGarbageCollection(bool bForcePurge = false) -> void;
@@ -157,11 +158,9 @@ namespace Durin
 		auto BindWorld(DWorld& World, EWorldType Type) -> bool;
 		ENGINE_API auto DestroyWorldContext(DWorld* World) -> void;
 		friend class DWorld;
-		auto InitInternal(const FEngineInitContext& Context) -> bool;
 		int32 FrameRateLimit = 0;
 		int32 BackgroundFrameRateLimit = 30;
 		bool bPreparingShutdown = false;
-		bool bInitStarted = false;
 	protected:
 		auto BuildViewportViews(const FSceneViewport* Viewport, uint32 Width, uint32 Height,
 			bool bAllowCameraFallback, FSceneViewFamily& Family) const -> bool;
