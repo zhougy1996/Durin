@@ -236,8 +236,6 @@ alternatives, not a sequence; use the smallest sufficient target or selection:
 ```powershell
 .\DevTool.bat build LevelEditor
 .\DevTool.bat run
-.\DevTool.bat test affected --explain
-.\DevTool.bat test affected --base origin/main --explain
 .\DevTool.bat test CoreConcurrencyTests FTaskSchedulerTests.*
 .\DevTool.bat presets
 .\DevTool.bat status
@@ -253,7 +251,7 @@ alternatives, not a sequence; use the smallest sufficient target or selection:
 Run the affected Python test files explicitly through pytest, for example:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest Tools\DurinDevTool\tests\test_native_test_impact.py
+.\.venv\Scripts\python.exe -m pytest Tools\DurinDevTool\tests\test_build_registry.py
 ```
 
 Expand to the owning suite (`Tools/DurinDevTool/tests` or
@@ -279,8 +277,7 @@ use `call DevTool.bat <arguments>`.
 `build` and `rebuild` default to target `all`; native-test executables and their
 test-only dependencies are excluded from that default target even when the
 selected preset enables `BUILD_TESTING`. `recover` resumes the target recorded
-by an interrupted operation. `test affected` derives a bounded batch from Git
-changes, while `test all` builds the `DurinNativeTests` aggregate and runs every
+by an interrupted operation. `test all` builds the `DurinNativeTests` aggregate and runs every
 ordinary CTest-registered test. The interactive shell accepts the same forms.
 An `all` build remains incremental; it does not discard existing objects.
 Executable test selections build their targets and dependencies before running,

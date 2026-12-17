@@ -7,7 +7,7 @@ from typing import TextIO
 from ..context import CommandIO, RepositoryContext
 
 from .errors import BuildToolError
-from .models import Action, LinkType, ModuleKind, OutputMode, TestMode
+from .models import Action, LinkType, ModuleKind, OutputMode
 from .operations import execute_request
 from .requests import (
     BaseRequest,
@@ -73,42 +73,22 @@ def request_from_namespace(namespace: argparse.Namespace) -> BaseRequest:
     if action is Action.TEST:
         positional_selection = str(namespace_value(namespace, "selection", ""))
         positional_filter = str(namespace_value(namespace, "case_filter", ""))
-        operation = "run"
-        query = ""
-        target = positional_selection
-        test_filter = positional_filter
-        if positional_selection == "list":
-            operation, query, target, test_filter = "list", positional_filter, "", ""
-        elif positional_selection == "explain":
-            raise BuildToolError("test explain was removed; use test <selection> --explain.")
-        elif positional_selection == "affected":
-            if positional_filter:
-                raise BuildToolError("test affected accepts a Git base only through --base <ref>")
-            operation, query, target, test_filter = "affected", "", "affected", ""
-        test_mode = TestMode(str(namespace_value(namespace, "mode", "routine")))
-        if (operation == "list" or namespace_value(namespace, "explain", False)) and namespace_value(namespace, "timeout", None) is not None:
-            raise BuildToolError("--timeout requires test execution; discovery does not run tests.")
-        if namespace_value(namespace, "isolate", False):
-            if operation != "run" or target.casefold() in {"all", "fast-all"}:
-                raise BuildToolError("--isolate requires a named target or @set selection.")
-            if test_mode is not TestMode.ROUTINE:
-                raise BuildToolError("--isolate cannot be combined with --mode.")
-            test_mode = TestMode.ISOLATION
+        listing = positional_selection == "list"
+        if listing and namespace_value(namespace, "timeout", None) is not None:
+            raise BuildToolError("--timeout requires test execution.")
         report_path = namespace_value(namespace, "report", None)
         return NativeTestRequest(
             context=context,
             output=output,
-            target=target,
-            test_filter=test_filter,
-            test_operation=operation,
-            test_query=query,
-            test_mode=test_mode,
+            target="" if listing else positional_selection,
+            test_filter="" if listing else positional_filter,
+            test_operation="list" if listing else "run",
+            test_query=positional_filter if listing else "",
+            test_isolate=bool(namespace_value(namespace, "isolate", False)),
             test_parallel_jobs=namespace_value(namespace, "test_jobs", None),
             test_report_enabled=report_path is not None,
             test_report_path=report_path if isinstance(report_path, Path) else None,
             test_timeout_seconds=int(namespace_value(namespace, "timeout", 300)),
-            test_base=str(namespace_value(namespace, "base", "")),
-            test_explain=bool(namespace_value(namespace, "explain", False)),
         )
     if action is Action.RUN:
         run_arguments = tuple(namespace_value(namespace, "run_arguments", ()) or ())

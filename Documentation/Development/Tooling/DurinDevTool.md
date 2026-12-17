@@ -2,7 +2,7 @@
 
 Summary: Define command output, the interactive shell, repository path discovery, documentation lifecycle commands, and workspace scaffolding interface.
 
-Last reviewed: 2026-10-18
+Last reviewed: 2026-12-17
 
 ## Command Discovery
 
@@ -51,8 +51,8 @@ This rule is identical in direct invocations and the interactive shell.
 | `cook` | Publish a Cook generation | Prepare and report without publishing a generation |
 
 Preview is a per-command capability, not a global switch. Commands without that
-capability reject `--dry-run`; test selection uses its read-only `--explain`
-interface. Read-only discovery commands need neither flag, and bare `asset`
+capability reject `--dry-run`; test discovery uses the read-only `test list`
+interface. Read-only discovery commands need no preview flag, and bare `asset`
 still selects read-only `check`. `--yes` answers purge confirmation and `--force`
 permits discarding worktree changes; neither selects preview or execution.
 
@@ -173,7 +173,7 @@ Representative commands are alternatives, not a sequence:
 .\DevTool.bat status
 .\DevTool.bat build <Target>
 .\DevTool.bat test CoreConcurrencyTests FTaskSchedulerTests.*
-.\DevTool.bat test CoreConcurrencyTests FTaskSchedulerTests.* --explain
+.\DevTool.bat test list CoreConcurrencyTests
 .\DevTool.bat asset
 .\DevTool.bat asset resave /Game/Characters
 .\DevTool.bat asset resave /Game/Characters --dry-run
@@ -192,9 +192,8 @@ Build, run, clean, recovery, output, and ownership behavior is defined by
 [Build and Run](../Build/BuildAndRun.md). Native-test selection and execution
 are defined by [Native Test Execution](../Build/NativeTests.md); target
 construction is defined by [Native Test Authoring](../Build/NativeTestAuthoring.md).
-All test selections use `--explain` for read-only resolution; `test list [query]`
-discovers targets. Explanation preserves the execution selection's mode and
-filter rules.
+Use `test list [query]` to inspect targets and `test list "@viewport"` to
+preview ordinary targets in one domain.
 Asset checking and current-format canonical resave are defined by
 [Build and Run](../Build/BuildAndRun.md#asset-maintenance).
 

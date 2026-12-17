@@ -2,7 +2,7 @@
 
 Summary: Align RHI creation with UE: keep allocation/device failures terminal, allow pipeline compilation failure, and preserve asynchronous scheduling and asset errors.
 
-Last reviewed: 2026-10-31
+Last reviewed: 2026-12-17
 
 Status: Active
 Completed:
@@ -66,7 +66,7 @@ Stage 0 decisions and inventory (2026-10-31, base `74d62a83d`):
 - Validation targets: RHIPipelineCreationTests, RHIResourceViewValidationTests,
   RHICommandListTests, RenderContractTests,
   VulkanRHIIntegrationTests and affected texture/mesh/reload/thumbnail suites.
-  Inspect affected selection after migration. Final all build covers shared
+  Check these targets against migrated consumers. Final all build covers shared
   declarations and workspace consumers. Metal runtime evidence requires macOS;
   this Windows host cannot satisfy that acceptance gate.
 

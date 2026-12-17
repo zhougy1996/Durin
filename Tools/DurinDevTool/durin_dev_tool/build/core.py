@@ -12,7 +12,7 @@ from ..context import RepositoryContext
 
 from .build_context import BuildContext, create_build_context, derive_build_context
 from .errors import BuildToolError
-from .models import Action, EnvironmentProvider, TestMode
+from .models import Action, EnvironmentProvider
 from .requests import ConcreteRequest
 from .selection import preset_build_directory
 from .settings import BuildPaths, default_build_paths
@@ -37,11 +37,7 @@ from .runtime import (
     run_exact_native_test,
     run_selected_native_tests,
 )
-from .native_test_registry import (
-    is_test_set_selection,
-    load_native_test_registry,
-    resolve_selection,
-)
+from .native_test_registry import resolve_configured_selection
 from .toolchain_context import prepare_toolchain_context
 from .dependencies import prepare_configure_dependencies
 
@@ -247,22 +243,9 @@ def execute_context(
     output.context(context)
     request = context.request
     paths = BuildPaths.from_repository(context.repository) if context.repository else default_build_paths()
-    if (
-        request.action is Action.TEST
-        and request.test_operation == "run"
-        and request.target.casefold() != "all"
-        and (is_test_set_selection(request.target) or request.test_mode is not TestMode.ROUTINE)
-    ):
-        registry = load_native_test_registry(context)
-        resolved = resolve_selection(
-            registry,
-            request.target,
-            admit_characterization=request.test_mode is TestMode.CHARACTERIZATION,
-            admit_qualification=request.test_mode is TestMode.QUALIFICATION,
-        )
+    if request.action is Action.TEST and request.target.startswith("@"):
+        resolved = resolve_configured_selection(context)
         context.resolved_test_targets = resolved.names
-        context.test_selection_explanation = resolved.explanation
-        output.info(f"Selection: {request.target} ({resolved.explanation})")
         output.info(f"Resolved targets: {', '.join(resolved.names)}")
     marker_file = interruption_marker_path(context.preset.name, paths.state_directory)
     lock_metadata = operation_metadata(

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from durin_dev_tool.build import models, requests
 from durin_dev_tool.build.handler import request_from_namespace
-from durin_dev_tool.build.models import Action, CreateKind, LinkType, ModuleKind, TestMode
+from durin_dev_tool.build.models import Action, CreateKind, LinkType, ModuleKind
 from durin_dev_tool.build.requests import (
     BuildRequest,
     ConfigureRequest,
@@ -80,7 +80,7 @@ class TestActionOptions:
     filter: str = ""
     operation: str = "run"
     query: str = ""
-    mode: TestMode = TestMode.ROUTINE
+    isolate: bool = False
     report_path: Path | None = None
     timeout_seconds: int = 300
 
@@ -139,7 +139,7 @@ def command_request(
         value = options if isinstance(options, TestActionOptions) else TestActionOptions()
         return NativeTestRequest(
             context, output, value.target, value.filter, value.operation, value.query,
-            value.mode, value.report_path, value.timeout_seconds,
+            value.isolate, value.report_path, value.timeout_seconds,
         )
     if action is Action.RUN:
         value = options if isinstance(options, RunActionOptions) else RunActionOptions()

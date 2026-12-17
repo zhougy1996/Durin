@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 from dataclasses import dataclass
@@ -61,26 +60,6 @@ def load_workspace_manifest(root: Path) -> tuple[WorkspaceProjectEntry, ...]:
     return tuple(entries)
 
 
-def test_graph_fingerprint(root: Path, projects: tuple[WorkspaceProjectEntry, ...]) -> str:
-    """Hash declarations and test file membership, including additions/deletions."""
-    inputs = {root / "Durin.dworkspace"}
-    members = []
-    for project in projects:
-        inputs.add(project.descriptor)
-        if project.test_root and project.test_root.exists():
-            for path in sorted(project.test_root.rglob("*")):
-                if path.is_file():
-                    members.append(path.relative_to(root).as_posix())
-                    if path.name == "CMakeLists.txt" or path.suffix == ".cmake":
-                        inputs.add(path)
-    digest = hashlib.sha256()
-    for path in sorted(inputs):
-        digest.update(path.relative_to(root).as_posix().encode())
-        digest.update(b"\0" + path.read_bytes() + b"\0")
-    digest.update(json.dumps(sorted(members)).encode())
-    return digest.hexdigest()
-
-
 def write_cmake(root: Path, output: Path) -> None:
     projects = load_workspace_manifest(root)
     records = [{"name": p.name, "descriptor": p.descriptor.relative_to(root).as_posix(),
@@ -89,8 +68,7 @@ def write_cmake(root: Path, output: Path) -> None:
     lines = ["set(DURIN_WORKSPACE_PROJECT_FILES"]
     lines += [f'  "{p.descriptor.as_posix()}"' for p in projects]
     lines += [")", "set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DURIN_WORKSPACE_PROJECT_FILES})",
-              f'set_property(GLOBAL PROPERTY DURIN_WORKSPACE_TEST_PROJECTS [==[{json.dumps(records)}]==])',
-              f'set_property(GLOBAL PROPERTY DURIN_TEST_GRAPH_FINGERPRINT "{test_graph_fingerprint(root, projects)}")']
+              f'set_property(GLOBAL PROPERTY DURIN_WORKSPACE_TEST_PROJECTS [==[{json.dumps(records)}]==])']
     output.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

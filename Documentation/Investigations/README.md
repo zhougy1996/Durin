@@ -1,7 +1,7 @@
 # Engineering Investigations
 
 - [Native test selection and granularity](NativeTestSelectionAndGranularity.md) —
-  after affected selection changes, serialized GPU targets still dominate
+  serialized GPU targets still dominate
   the projected cost of recent RHI verification sets.
 - [Rendering fallback contracts](RenderingFallbackContracts.md) — candidate changes in post-process materials, clouds, water reflections, and diagnostic output selection.
 

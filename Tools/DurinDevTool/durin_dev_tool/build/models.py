@@ -54,14 +54,6 @@ class OutputMode(str, Enum):
     FULL = "full"
 
 
-class TestMode(str, Enum):
-    ROUTINE = "routine"
-    ISOLATION = "isolation"
-    STRESS = "stress"
-    CHARACTERIZATION = "characterization"
-    QUALIFICATION = "qualification"
-
-
 @dataclass(frozen=True)
 class EnvironmentSetup:
     script: str = ""

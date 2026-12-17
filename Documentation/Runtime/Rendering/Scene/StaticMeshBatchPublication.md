@@ -323,5 +323,5 @@ were removed after validation.
 Validation passed the incremental `all` build, 149 cases across
 `StaticMeshRenderPreparationVulkanTests`, `RendererSceneContractTests`,
 `SplineTests` and `RendererResourceReloadVulkanTests`, and four cases in
-`DirectionalShadowBaselineVulkanTests --mode qualification`. All 97 baseline
+`DirectionalShadowBaselineVulkanTests`. All 97 baseline
 shadow images and their metrics file remained byte-identical to `e6ee124a0`.

@@ -9,256 +9,9 @@ Completed:
 
 ## Current Status
 
-Stage 0 is complete. All nine batches passed the Windows cleanup gate.
-Stage 1 is ready and has not started. Use the
-[final inventory](#stage-0-target-inventory) for migration and the
-[audit results](#batch-09-evidence) for coverage. The initialization survey
-records the earlier tree at `8ddfe2b2d`. Preserve failures reachable through
-ordinary inputs, configuration or API ordering. Keep production error handling
-independent of test controls.
-
-### Batch 0.1 evidence
-
-Baseline `bf2355671`, Windows MSVC x64, `Win64-Debug-DurinEditor`, direct
-host, default order, one whole-target run per revision. Compare GoogleTest
-XML names and completed results under `Build/NativeTestResults/` using
-`Init`, `Command` and `NativeRuntime` with `Before.xml` and `After.xml`.
-Count successful scheduler startups from `Task scheduler initialized:` in
-the corresponding process logs under `Build/.agent-state/logs/`.
-
-- Keep `EngineViewportHeaderTests` (viewport, Core and Engine). Its sole case
-  passed. The [declaration](../../CMake/Project/NativeTestDeclaration.cmake)
-  has no compile-only selection preserving discovery and affected ownership.
-- The [RHI registrations](../../Engine/Tests/Native/RHITests/CMakeLists.txt)
-  use Core and RHI. `RHIInitializationTests` passed 13 before and 9 after.
-  Drop forced thread-launch failure, ordinary and unknown injected backend
-  exceptions and simulated rollback failure. Presentation now succeeds,
-  exits and checks target identity. Keep invalid overrides and thread misuse.
-  `RHICommandListTests` passed the same 213 names including its pipeline
-  cache consumer. Scheduler starts stayed at one and two respectively.
-  `RHIThreadTests` passed 14 after the change. These are CPU contract runs.
-- The changed test-only initialization signature has exactly two source
-  consumers across Engine, Sandbox and RoadWeaver. The affected query expands
-  to 78 targets through module labels and header inclusion. The two callers,
-  thread tests and rendering contracts bound the changed behavior. No device,
-  platform ABI layout, backend selection or real failure handling changed.
-  No GPU, application-host or qualification execution was selected.
-- Tested inputs are `ef02d7130` plus RDGTests.cpp blob `75bfb5edd`.
-  The combined run preceded the two commits. Only this plan changed after
-  that run. [RenderContractTests](../../Engine/Tests/Native/RenderCoreTests/CMakeLists.txt)
-  links Core, RHI, RenderCore and Engine. It passed 316 before and 306 after.
-  Logs show 67 then 63 scheduler starts. The single-case filter
-  `FRDGTests.BufferUploadSeparatesOwnedRecordingGroups` passed both times
-  with one start each. The viewport header case passed again with no scheduler.
-- Retire ten RDG cases built around synthetic setup and dispatch throws,
-  allocator failure or deliberately missing or incompatible backing, callback
-  exceptions, three throwing recording variants and release failure. This
-  explicitly drops their injected-path assertions, including drain and
-  publication checks. Keep ordinary graph budget failures, missing allocator
-  input, invalid ranges, normal dispatch completion and resource lifetimes.
-  Replace `FRDGTests.ParameterizedCallbacksStayAtomicWhenCulledOrUnavailable`
-  with `FRDGTests.CulledPassCapturesParametersWithoutExecutingCallback` for
-  the surviving culling assertions. Nine local scheduler guards now use
-  the existing scoped helper with a stopped-state precondition.
-- XML comparison found only the fourteen retirements and one rename.
-  Repository search found no active caller of the retired or renamed filters.
-  Target names, domains and registrations stay unchanged. RDGTests.cpp alone
-  resolves to RenderContractTests. Command list cases served as consumer
-  regression coverage only. Review their injected replay failures in 0.3.
-  The remaining candidates below retain their own gates.
-
-### Batch 0.2 evidence
-
-Baseline `8d741535b`, Windows MSVC Debug Editor, direct-host XML and timings
-in `Build/NativeTestResults/S0{Before,After}<Target>.xml` and adjacent timing
-files. The same receipt convention applies to subsequent Windows batches.
-CoreConcurrencyTests passed 370 then 356 (245 then 241 scheduler starts),
-CoreUtilityTests 124 then 123, SlowTaskTests 16 then 15 and
-PlatformProcessContractTests 10 then 9 (zero starts in each). The renamed
-`FTaskCompositionTests.DependentWorkRemainsPendingUntilGateOpens` passed alone.
-Both DLL qualification targets passed, with two then one failure cases and
-two unchanged normal cases. The registration text edit expands affected
-selection globally but changes no graph edge. All changed owners ran.
-
-Retired 18 synthetic callback, iterator, move, allocation and module exception
-cases. Kept nested access, normal scope exit, gated tasks and actual retained
-results or running workers. Four mixed cases were renamed. No external
-selectors referenced the changed names. Preserve real cancellation, exhausted
-capacity, invalid input and shutdown order. FileHelper uses a locked file for
-pending reads, asset fixtures use mount and cache roots for isolation. These
-seams control timing or paths without forcing failure. Worker counts and
-stopped-state assertions remain independent pending Stage 1.
-
-### Batch 0.3 evidence
-
-Baseline `921b1e851`. All four Windows affected targets passed before and
-after. RHICommandListTests 213 to 199, RHIThreadTests 14 to 13,
-RHIPipelineCreationTests 25 to 23, VulkanRHIIntegrationTests 127 to 126.
-Scheduler starts respectively 2/2, 2/2, 24/22 and 1/1. Vulkan device pairs
-109 to 108. `FRHICommandListTests.AlignedCommandsRetireOnceOnReplayAndDiscard`
-also passed alone. The three renamed cases keep normal replay/discard,
-upload ownership and shared compilation. Retire synthetic throws, forced
-null compilation, failed handoff and worker exceptions. The historical
-`PrimaryWorkerExceptionsAreTerminal` and rejected-handoff observations in
-RHIParallelTranslation no longer describe active coverage. Keep timeline
-state inputs, validation errors and real shader or device configuration.
-
-Windows excludes MetalRHIHeadlessTests. Source review removed three
-synthetic cases (fake unavailable module, queue unwind, fabricated completion)
-and drawable failure toggles. Keep real presentation, policy and layer
-ownership. No backend implementation changed. macOS Metal qualification
-was unavailable and remains an unverified platform check.
-
-### Batch 0.4 evidence
-
-Baseline `8a484bb31`. All affected Windows owners passed.
-RendererSceneContractTests 186 to 185, RendererRDGAllocatorTests 9 to 8,
-RenderShaderBuilderTests 43 unchanged. Scheduler starts stayed at 1, 1
-and 4. `FShaderBuilderTests.ConcurrentGeneratedRequestsCompileOnce` passed
-alone. Remove forced buffer growth and allocator failures. Three renamed
-cases check actual serial/parallel results, graph authoring and concurrent
-compilation. Exercise abandoned work by leaving scope. Keep cancellation,
-invalid shader entry points, real cache path failures and bounded waits.
-Shader cache reset and compilation coordination still isolate warm/cold
-data and observe concurrency. Keep independent backend and profiling
-selectors identified in the inventory. No runtime or qualification changes.
-
-### Batch 0.5 evidence
-
-Baseline `36f73ae6c`. Whole affected owners, case counts before/after and
-scheduler starts before/after in parentheses. CoreObjectTests 187/181 (0/0),
-CoreTransactionContractTests 25/23 (0/0), CorePropertyValueSnapshotTests
-30/29 (0/0), DerivedDataBuildTests 104/95 (13/13), DerivedDataCacheTests
-94/93 (7/6), AssetPackageTests 274/266 (5/5), AssetPackageReloadTests
-20/18 (1/1), AsyncTaskPilotLifecycleTests 1/1 (1/1), StaticMeshTests
-196/194 (2/2). No failures. Both cache runs skipped SymlinkEntriesAreNeverRead
-and RefusesLinksBeforeDeletingAnyContent because Windows denied symlink
-creation. `FPackageAssetTests.ExplicitLoadScopeRetainsIndependentDependenciesUntilRelease`
-passed alone with a normal load and unload.
-
-Retire 31 synthetic cases covering construction, reflected calls, serialization,
-callback exceptions, artificial cache responses, reload and mesh failures.
-Ten renamed mixed cases retain valid subpaths. Preserve missing resources,
-corrupt bytes, unsupported versions, capacity, cancellation, actual policy
-rejection and real cache misses. No external selector change was needed.
-Keep async admission limits, cache root isolation, read locks and phase
-coordination for pending work. Editor-specific asset tests follow in 0.7.
-
-### Batch 0.6 evidence
-
-Baseline `fddfbca1c`. Whole owners before/after, with scheduler starts in
-parentheses. HTTPServerLifecycleTests 13/11 (0/0), TextureTests 157/155 (6/6),
-WorldTests 272/254 (1/1), StaticMeshTests 194/194 (2/2), PhysicsSceneTests
-88/86 (1/1). All passed. Focused FWorldStreamingTests repeated placements and
-FPhysicsQueryDiagnosticsTests.ReconcilesRejectedQueriesAndOptionalTiming
-each ran once and passed. No external filters depended on the five renamed cases.
-
-Remove 24 artificial cases and mixed exception, dispatch and allocation
-branches. Delete the physics fault enum, mutable switch, traversal and hit
-corruption paths and diagnostic writes. Keep read-only spatial layout and
-bounds probes, randomized parity, invalid shapes, rejected threads, real HTTP
-limits, bad payloads and streaming ownership. Query-only cases use a local
-scene. Keep full worlds for lifecycle, registration and placement. Shared
-object-state flags still used by transactions are removed with 0.7. Rebuild
-all consumers of the changed scene layout with the 0.9 shared-runner gate.
-
-### Batch 0.7 evidence
-
-Editor baselines taken during 0.6 before the physics layout change, runner and
-tool baselines at `33c261084`. Whole Windows targets before/after, with
-post-edit scheduler starts in parentheses. EditorOperationTests 409/378 (1),
-LevelMutationTests 83/83 (0), EditorHostToolTests 82/73 (38),
-EditorPropertyTests 117/116 (1), ContentBrowserDataTests 81/80 (80),
-ContentBrowserWorkflowTests 184/180 (1), ViewportTests 179/175 (1),
-PythonToolIntegrationTests 38/37 (0), PythonReflectionIntegrationTests 48/48
-(0), NativeTestIsolationProbeTests 7/6 (0), GameExportContractTests 31/31 (0).
-All passed except the same two reparse-point skips in both browser runs.
-FLevelViewportEditModeTests.KeepsInstancesPerManagerAndRepairsUnavailableModes
-also passed alone after clearing its observer before collection. Earlier
-per-target logs rotated. Use the final run for shared-runner comparisons.
-
-Remove forced transaction, provider, editor, viewport and interpreter faults,
-the actor error tag, the path-status override and the last two World fixture
-switches. Keep valid vetoes, stale objects, real locks, malformed values,
-headless viewport adapters, synchronization and successful notifications.
-Keep isolated startup, module registration and interpreter restart. Review of
-Mona, Application, Launch, MCP, program fixtures and CMake found no need for
-a shared engine to test argument parsing or protocol contracts.
-
-Remove runner crash and cleanup flags, the controlled assertion, plugin
-startup throw modes and scaffolding write injection. Keep successful sandbox
-retention and concurrent CTest processes (NativeTestIsolationProbeCharacterization
-passed), invalid roots, abandoned directories and real non-executable tool
-paths. PlatformProcessFixture returns a chosen status to check parent exit
-reporting. Its export dependency is gone. The unregistered plugin sample was
-source-reviewed, not deployed. Catalog tests now include WaterEditor in the
-editor variant only. DevTool, DurinHeaderTool and GameExport pytest combined
-went from 1424 passed, three stale Water expectations failing and five skipped
-to 1387 passed and the same five OS/symlink skips. Retain bad descriptor
-rollback, partial timing files, actual invalid configuration, CLI interruption,
-subprocess status and input fixtures. No external case filters required edits.
-
-### Batch 0.8 evidence
-
-Baseline `2469c85bd` (0.7 inputs). Removed the unreferenced reflected
-ACrossModuleGameModeFixture and descriptor entry. SandboxGameplayTests passed
-15/15 before and after, zero direct scheduler starts. The focused case
-FSandboxGameplayReflectionTests.ResolvesExactConcreteRolesAcrossTheProjectModule
-checks the shipped ADefaultGameMode and concrete roles and passed independently.
-RoadGraphContractTests 14, RoadSceneIntegrationTests 9 and RoadEditorIntegrationTests
-10 passed with 0, 1 and 1 scheduler starts respectively. RecreationFailureCleanupRecoveryAndDetach
-passed alone using an unsupported transform and a missing mesh. No project
-selector or test changes. Keep per-case worlds, placement, input, transaction
-and streaming state. RoadViewportQualificationTests still owns its headless
-backend, two-worker scheduler and rendering thread. Its pixel check is optional
-and unchanged. No project-wide injection hook remains.
-
-### Batch 0.9 evidence
-
-Audit baseline `2867db96e`, with the additional asset and editor baselines
-from 0.7 and 0.8. The [target inventory](#stage-0-target-inventory) maps
-every target, exclusion and supporting suite. No injection-only path remained
-in the reviewed production controls or fixtures. Across Stage 0 the net
-reduction from `bf2355671` is 191 literal native test declarations including
-eight macOS-only declarations, plus 35 Python test functions. This counts
-source declarations before parameter expansion. Renames have zero net effect.
-Search of retired names found only historical plan evidence.
-
-The final pass caught short failure flags, factory modes, callback errors and
-launch options outside the first scan. Remove artificial read errors, a
-swapped mesh builder, false cook completions, synthetic property and
-thumbnail failures, producer errors, manufactured factory products, transaction
-callback failures and a forced readback outcome. Retain bad field types,
-invalid indices, malformed payloads, real cache misses, cancellation, late
-texture retirement, reentrancy, protected assets and missing import paths.
-Final whole-target comparisons (before/after) were AssetPackageTests 266/265,
-CookFunctionalTests 46/43, PackagePersistenceTests 43/41, CookedMeshLoadingTests
-11/11, StaticMeshTests 194/193, TextureTests 155/155, RendererSceneContractTests
-185/185, EditorOperationTests 378/371, EditorPropertyTests 116/116,
-ThumbnailTests 58/57 and DerivedDataBuildTests 95/94.
-
-Remove the process-entry crash fixtures, forced collision, faulting writer,
-dump suppression and test root overrides on both platforms. Keep real crash
-capture and reporting. LaunchArgumentTests 21/20 passed, including a separate
-run of RejectsUnsupportedWindowAndDiagnosticOptions. All three Windows policy
-cases passed both under the previous characterization filter and the new
-WindowsProcessCrashPolicyTests contract. Remove MacOSNativeCrashCharacterizationTests
-and retain MacOSProcessCrashHandlerTests for lifecycle and path checks.
-No external execution selector depended on the removed targets.
-
-Windows MSVC x64, Win64-Debug-DurinEditor. `build all` succeeded. One
-`test all` run with default ordering and 14 scheduling slots passed 135/135
-CTest entries. The 133 ordinary targets all appear in the report alongside
-NativeTestDiscoveryPolicy and NativeTestRuntimeClosure. Direct execution,
-including Vulkan integration, reported 6,004 passed and seven skipped. Windows
-denied symlink creation in CoreFileSystemTests, DerivedDataCacheTests and
-ContentBrowserWorkflowTests. Reports are under ignored
-`Build/NativeTestResults/Stage0Final.xml` and its timing sidecar. The final
-DevTool, DurinHeaderTool and GameExport pytest run passed 1,387 with five
-POSIX or symlink skips. Qualification (24 targets), characterization (two
-targets), opt-in application hosting, macOS and the standalone plugin sample
-are outside this ordinary run. macOS code received source review only.
-No runtime migration is part of this gate.
+Stage 0.11 is complete. Stage 1 has not started. Use the
+[target inventory](#stage-0-target-inventory) for migration. Keep failures
+reachable through ordinary inputs, configuration and API ordering.
 
 ## Goal
 
@@ -268,29 +21,7 @@ test request only the services it consumes. A single filtered case must work
 from a clean process and produce the same result after any compatible sibling.
 Keep pure contracts free of new runtime dependencies.
 
-## Initialization inventory
-
-The three projects in `Durin.dworkspace` each declare `Tests/Native`.
-The scan also includes `Engine/Tests/NativeTestSupport`. Counts are literal
-word-boundary matches of each spelling immediately followed by `(` in
-`.cpp`, `.h` and `.mm` files, including definitions and helper bodies.
-They locate maintenance work. Wrappers nest, branches vary by platform and
-one helper can run many times. Differences between columns do not prove leaks.
-
-| Entry | Matches / files | Exit | Matches / files |
-| --- | ---: | --- | ---: |
-| `InitializeTaskScheduler` | 380 / 67 | `ShutdownTaskScheduler` | 172 / 48 |
-| `RHIInit` | 71 / 18 | `RHIExit` | 70 / 18 |
-| `InitializeTestRHI` | 55 / 17 | `ExitTestRHI` | 39 / 16 |
-| `InitRenderingThread` | 125 / 57 | `ShutdownRenderingThread` | 108 / 53 |
-
-Other entry points include `AddGlobalTestEnvironment` (16 files),
-`RHIInitWithBackendForTests` (2), `InitializeDObjectSystem` (124),
-`InitializeDObjectSystemForTests` (39) and `InitializeAssetSystemForTests` (27).
-Of the direct scheduler matches, five are in RoadWeaver. Sandbox uses the
-asset helper without directly starting the scheduler.
-
-### Paths and owners at initial review
+## Initialization paths and owners
 
 | Entry and source | Startup, dependency and exit behavior |
 | --- | --- |
@@ -301,30 +32,9 @@ asset helper without directly starting the scheduler.
 | [RHI lifecycle](../../Engine/Source/Runtime/RHI/Private/RHIGlobals.cpp), [RHI thread](../../Engine/Source/Runtime/RHI/Private/RHIThread.cpp) and [timing wrappers](../../Engine/Tests/NativeTestSupport/Public/NativeRHITestTiming.h) | Lifecycle entry requires the registered game thread and a stopped rendering thread. Threaded execution starts an RHI thread requiring scheduler workers. Inline skips that start. Exit broadcasts release, flushes, shuts down caches, stops the RHI thread, drains deferred resources and destroys the backend before unloading its owned module. Timing wrappers only measure these calls. |
 | [Vulkan device](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanRHITestEnvironment.cpp) and [transfer arena suite](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) | A global scheduler surrounds scoped devices. The device saves execution mode. Two transfer arena cases already share one inline device. Each variant brackets a frame, waits for GPU idle and flushes resources. Arenas and leases stay local. Other cases still create fresh devices. |
 | [Engine Vulkan admission](../../Engine/Tests/Native/EngineTests/Private/VulkanEngineTestSupport.h) and [editor grid](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) | Windows uses a static ApplicationCore lease, hidden window and GApp with a headless fallback. Other platforms request headless here. The suite loads assets, Engine and ShaderBuild, conditionally starts workers per case and has seven timed init sites including an explicit resize/present path. The target declares an application host. |
-| [Metal headless](../../Engine/Tests/Native/MetalRHITests/Private/MetalRHIHeadlessTests.cpp) and [RHI initialization](../../Engine/Tests/Native/RHITests/Private/RHIInitializationTests.cpp) | Global scheduler environments coexist with deliberate device cycles, backend overrides, injected failures and shutdown assertions. Several cases test the transitions themselves. |
+| [Metal headless](../../Engine/Tests/Native/MetalRHITests/Private/MetalRHIHeadlessTests.cpp) and [RHI initialization](../../Engine/Tests/Native/RHITests/Private/RHIInitializationTests.cpp) | Global scheduler environments coexist with deliberate device cycles, backend overrides and shutdown assertions. Several cases test the transitions themselves. |
 | [Sandbox gameplay](../../Sandbox/Tests/Native/Private/SandboxGameplayTests.cpp) | Cases request assets and construct gameplay state. A global environment shuts down modules at exit. Keep that shutdown under a single owner. |
 | RoadWeaver [scene](../../RoadWeaver/Tests/Native/Private/RoadSceneIntegrationTests.cpp), [editor](../../RoadWeaver/Tests/Native/Private/RoadEditorIntegrationTests.cpp) and [viewport](../../RoadWeaver/Tests/Native/Private/RoadViewportQualificationTests.cpp) | Scene and editor paths call asset and scheduler helpers. Viewport also attaches the game executor, admits asset compilation and creates World, renderer and device state. It shuts down its renderer lifecycle, rendering thread and RHI. Scheduler cleanup can reach the host fallback. |
-
-## Coverage decisions before migration
-
-For each candidate record the observable failure, inputs, assertions, required
-backend, mode, host, target dependencies and any CI or plan selector. Compare
-those facts before comparing setup code. Record the surviving case or the
-retired production contract and the evidence for removal in the stage receipt.
-
-| Candidate | First disposition and proof needed |
-| --- | --- |
-| [EngineViewportHeaderTests](../../Engine/Tests/Native/EngineTests/Private/Viewport/EngineViewportHeaderTests.cpp) | Candidate to drop the runtime invocation. Its only check is a static assertion. Preserve the standalone include and Core/Engine dependency boundary from [registration](../../Engine/Tests/Native/EngineTests/CMake/WorldPhysicsAndViewportTests.cmake) in a build check selected by the same gates. Retain the target if that cannot be guaranteed. |
-| [RDG tests](../../Engine/Tests/Native/RenderCoreTests/Private/RDGTests.cpp), including `BufferUploadSeparatesOwnedRecordingGroups` | Consolidate repeated two-worker guards. Keep distinct upload, ordering and allocator failures independently selectable. Move deterministic checks down to recording contexts when they do not depend on a real device. |
-| [Vulkan scene routes](../../Engine/Tests/Native/EngineTests/Private/VolumetricCloudSceneVulkanTests.cpp) and [Metal scene routes](../../Engine/Tests/Native/MetalRHITests/Private/MetalSceneQualificationTests.cpp) | Both invoke `QualifySceneRenderRoutes(false, true)`. Preserve both backend witnesses. Identical bodies alone would produce a false duplicate here. |
-| [Shadow baseline](../../Engine/Tests/Native/EngineTests/Private/DirectionalShadowBaselineVulkanTests.cpp) | Separate profiling selectors from correctness assertions in the inventory. Preserve the two preparation workloads and cold/warm assumptions. Remove a profile only after checking its consumers and replacement evidence. |
-| Core task lifecycle, RHI shutdown, death and host probes | Retain direct control for real transitions and input errors. A process exit, compilation boundary or child failure can be the assertion. Keep negative paths independent of fixture startup. |
-
-Retire injection-only scenarios without replacing the injection. Delete other
-obsolete contracts or strictly subsumed cases only after verifying the
-survivor catches the same regression. Parameterize genuinely identical behavior
-with named inputs and stable failure attribution. Keep uncertain cases pending
-review. Avoid migrating a case slated for deletion.
 
 ## Sharing and isolation policy
 
@@ -360,71 +70,68 @@ device shutdown by broadcasting global release hooks between cases.
 
 ### Stage 0: Clean up coverage before migration
 
-Inventory all first-party tests and support code in the checkout. Start with
-the native roots in every project in `Durin.dworkspace`. Reconcile tracked
-files with registrations, CI jobs and developer selectors, including tests
-excluded on the current host, standalone probes, build tests and tool suites.
-Assign each suite to one batch by behavior. Split mixed targets by suite and
-record shared fixtures once with all consumers. Track new or unclassified
-tests through 0.9. Keep generated output and third-party suites out of scope.
+- [x] 0.1–0.9 Reviewed Engine, Sandbox, RoadWeaver and supporting tools.
+  Removed invasive fault controls and redundant cases. Preserved distinct
+  backend, lifecycle, compile and real input failure coverage. From
+  `bf2355671` to `d176ee883` the net reduction was 191 literal native test
+  declarations and 35 Python tests. Per-batch evidence is in the plan at
+  `d176ee883`.
+- [x] Windows MSVC x64 `Win64-Debug-DurinEditor` at cleanup close.
+  Full build passed. Default direct run with 14 slots passed 135/135 entries
+  (133 ordinary targets plus discovery and closure), 6,004 cases passed and
+  seven symlink skips. See `Build/NativeTestResults/Stage0Final.xml`.
+  DevTool, DurinHeaderTool and GameExport passed 1,387 Python tests with five
+  POSIX or symlink skips. Qualification, characterization, application hosting
+  and the standalone plugin sample were outside this run. macOS review was static.
 
-#### Review required for each batch
+### Stage 0.10: Simplify test selection and review framework responsibilities
 
-1. Record the starting revision, targets, dependencies, case inventory,
-   filters and outcomes. Identify external selectors and platform gates.
-2. Remove artificial failure injection and its exclusive runtime hooks.
-   Keep failures driven by ordinary inputs, real resource limits, configuration
-   or API order. Check production callers before removing a branch, global,
-   probe or exported interface. Preserve genuine error handling.
-3. Compare observable assertions and environments. Delete obsolete or
-   subsumed coverage with a recorded reason or named equivalent. Consolidate
-   duplicates and reduce unnecessary initialization where existing facilities
-   suffice. Record any remaining setup needs for Stage 1. Defer new runtime
-   abstractions and shared lifetimes until the repository review closes.
-4. Update affected selection, filters and owning documentation with each
-   change. Check discovery deltas, a focused selection and whole affected
-   targets or equivalent tool suites. Record retained exceptions and evidence
-   for unchanged batches. Close a batch only
-   when each removal, rename and retained test-only seam is accounted for.
+- [x] Removed `test affected`, its Git base option, include scan, graph
+  fingerprint and special dispatch. Source ownership still checks exclusions.
+- [x] Reviewed framework responsibilities and unified discovery, set builds
+  and exact execution in [the registry](../../Tools/DurinDevTool/durin_dev_tool/build/native_test_registry.py).
+  Each caller resolves at its original phase. Exact runs check the host
+  after building. Discovery stays read-only.
 
-#### Batches and exit criteria
+| Priority | Candidate and constraint |
+| --- | --- |
+| Stage 1 | Remove unconditional scheduler shutdown from `RunNativeTests` once all owners join workers before logging stops. Keep game-thread registration and death-child refresh in the host. |
+| Later | CMake infers DDC startup from the transitive runtime closure. Separate availability from opt-in startup after checking indirect asset consumers and discovery. Keep dependency staging in CMake. |
+| Later | Move abandoned-run cleanup to DevTool only if direct launches retain safe cleanup. Keep unique case paths, death-child directories and failure artifacts in the host. |
+| Keep | `--report` uses the timing listener for suite and phase samples absent from ordinary XML. Keep it optional. Editor mode helpers serve Engine and RoadWeaver, and package notification helpers serve three test directories. Keep shared helpers until their consumers narrow. |
 
-- [x] 0.1 RDG and RHI initialization. See [first batch evidence](#batch-01-evidence).
-  Retain the viewport header contract.
-- [x] 0.2 Core, task scheduler and concurrency. Review worker configuration,
-  queues, pipes, task shutdown, cancellation and forced scheduling failures.
-  Identify contracts that require a stopped scheduler or a particular worker count.
-- [x] 0.3 Remaining RHI, command lists, Vulkan and Metal. Start with replay
-  and translation failures. Review device selection, cache, submission and
-  presentation coverage separately for each backend and execution mode.
-- [x] 0.4 Remaining RenderCore, Renderer and shaders. Include shader formats,
-  compilation, cooked libraries and Metal qualification. Separate CPU checks
-  from genuine device, image and performance observations.
-- [x] 0.5 CoreDObject, assets, metadata, registry, packages, cooking and DDC.
-  Review malformed inputs, persistence, object lifetime and real resource
-  limits separately from forced I/O, compiler or cache failures.
-- [x] 0.6 Engine, World and gameplay. Include physics, components and scene
-  activation. Identify cases that can avoid full World or Engine startup.
-- [x] 0.7 Editor, Mona, Application, Launch and infrastructure. Cover plugin
-  resolution, host and isolation probes, NativeTestSupport, CMake tests,
-  DevTool, Engine programs and developer tools. Trace intentional child exits
-  to the host contract they verify and check CI discovery and reporting.
-- [x] 0.8 Sandbox and RoadWeaver. Review gameplay, scene, editor and viewport
-  tests, project-specific helpers and consumers of changed Engine interfaces.
-- [x] 0.9 After 0.1 through 0.8, reconcile the final repository inventory
-  against every batch. Require zero unassigned suites and no outstanding
-  injection-only paths. Audit remaining test-only production interfaces,
-  branches and globals across all projects, remove orphaned hooks and
-  document the surviving consumer and purpose of each retained seam.
-  Verify final discovery, selector changes and affected consumer coverage.
-  Confirm all required platform gates with matching evidence and record
-  optional gaps explicitly. Publish the surviving targets, service needs
-  and regression results for Stage 1. Stage 0 does not require scheduler
-  or RHI startup measurements.
+Windows MSVC `Win64-Debug-DurinEditor`, `d176ee883` plus 0.10. DevTool pytest
+passed 707 with three POSIX skips. The regenerated registry retained 159
+targets without the fingerprint. `@viewport` explanation succeeded, the old
+selector and base option failed, and LaunchArgumentTests passed 20/20 with
+XML and timing output. The registry metadata change leaves build edges and
+the native host unchanged. No full native rerun or macOS execution.
 
-Stage 0 closes only after all nine checks pass. An unavailable required
-environment leaves the corresponding gate open. Do not start scheduler
-ownership work or migrate fixtures to NativeTestRuntime while Stage 0 is open.
+Selection follow-up on `a0ef58af4` plus this change, same Windows preset.
+Registry and build action tests passed 137/137. Direct LaunchArgumentTests
+passed `FLaunchArgumentsTests.RejectsUnsupportedWindowAndDiagnosticOptions`.
+The six targets explained for `@domain=launch,kind=contract` passed through
+CTest (42 cases, `Build/NativeTestResults/Stage010Selection.xml`).
+
+### Stage 0.11: Simplify native test selection and execution
+
+- [x] Simplified [selection and execution](../Development/Build/NativeTests.md)
+  to read-only listing, names, one domain and ordinary all. Removed compound
+  selectors, preview flags, modes, stress scheduling and the kind-based
+  fast aggregate. Kept CMake metadata used by search, host routing and locks.
+- [x] Exact names select special registrations. Qualification uses whole
+  targets and characterization uses individual cases. Diagnostic isolation
+  requires an ordinary name. Updated current commands and reproduction steps.
+
+Windows MSVC `Win64-Debug-DurinEditor`, `098a8241a` plus 0.11. DevTool pytest
+passed 677 with three POSIX skips. The ordinary list matched 133 registry
+names and excluded all 26 special targets. LaunchArgumentTests passed
+`FLaunchArgumentsTests.RejectsUnsupportedWindowAndDiagnosticOptions` directly
+and isolated. `@launch` passed 7 targets (46 cases). DynamicDllUnloadQualificationTests
+passed the filtered failed-startup cleanup case. NativeTestIsolationCharacterizationTests
+passed both probes with a unique control directory and two slots. See
+`Build/NativeTestResults/Stage011*.xml`. No full native, GPU or macOS run.
+Runtime ownership remains unchanged.
 
 ### Stage 1: Establish scheduler ownership
 
@@ -461,11 +168,10 @@ ownership work or migrate fixtures to NativeTestRuntime while Stage 0 is open.
   Keep editor resize/present separate. Check Sandbox module teardown and
   RoadWeaver executor ownership. Preserve Metal mode switching and qualification
   isolation. Remove superseded helpers only after searching all three projects.
-- [ ] Compare the same surviving selection before and after reuse. Report
-  startup counts separately from savings due to deletion. Record costs only
+- [ ] Compare the same surviving selection before and after reuse. Record costs only
   with retrievable timing samples. Document supported fixture choices and
   isolation rules in [native test authoring](../Development/Build/NativeTestAuthoring.md).
-- [ ] Close after verifying discovery, affected selection, representative
+- [ ] Close after verifying discovery, explicit selection, representative
   consumer builds and the changed lifecycle paths across supported hosts.
   Record remaining platform gates explicitly. Keep unverified paths isolated.
 

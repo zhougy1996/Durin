@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TypeAlias
 
 from .errors import BuildToolError
-from .models import Action, CreateKind, LinkType, ModuleKind, OutputMode, TestMode
+from .models import Action, CreateKind, LinkType, ModuleKind, OutputMode
 
 @dataclass(frozen=True)
 class RequestContext:
@@ -109,18 +109,16 @@ class NativeTestRequest(BaseRequest):
     test_filter: str = ""
     test_operation: str = "run"
     test_query: str = ""
-    test_mode: TestMode = TestMode.ROUTINE
+    test_isolate: bool = False
     test_report_path: Path | None = None
     test_timeout_seconds: int = 300
-    test_base: str = ""
-    test_explain: bool = False
     action: Action = Action.TEST
     test_parallel_jobs: int | None = None
     test_report_enabled: bool = False
 
     @property
     def requires_toolchain(self) -> bool:
-        return self.test_operation in {"run", "affected"} and not self.test_explain
+        return self.test_operation == "run"
 
 
 @dataclass(frozen=True)

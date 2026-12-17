@@ -2,11 +2,11 @@
 
 Summary: Define GPU environment admission, quiet timing lanes, and Vulkan creation memory measurement policy for explicit native-test qualification.
 
-Last reviewed: 2026-10-18
+Last reviewed: 2026-12-17
 
 Use this document only for hardware, performance, scale, or memory qualification.
 Routine selection follows [Agent Testing Workflow](../../Agents/Testing.md);
-selectors, modes, and reports follow [Native Test Execution](NativeTests.md).
+selection, execution, and reports follow [Native Test Execution](NativeTests.md).
 The rendering measurement catalog, baseline matrix, and comparison protocol are
 owned by [Rendering Performance Baseline](RenderingPerformanceBaseline.md).
 
@@ -26,7 +26,7 @@ failure into a pass.
 ### Native Vulkan Event and Aliasing Qualification
 
 `VulkanQueueQualificationTests` is a headless, authored-shader qualification
-target. Run `./DevTool test VulkanQueueQualificationTests --mode qualification
+target. Run `./DevTool test VulkanQueueQualificationTests
 --report`. The fixture enables `VulkanRHI.Validation`. Native-event cases require
 synchronization2 and native events and fail on unsupported devices rather than
 counting full-barrier fallback as a pass. On MoltenVK, select
@@ -45,20 +45,20 @@ matrix is recorded in the [multi-queue plan](../../Plans/Archive/2026-10/RdgRhiM
 ## Performance Qualification and Concurrent Agents
 
 `TextureCompressionQualificationTests` is an explicit CPU qualification target:
-run `./DevTool test TextureCompressionQualificationTests --mode qualification`.
+run `./DevTool test TextureCompressionQualificationTests`.
 It compares serial and bounded parallel compression of deterministic 1024x1024
 inputs for BC1, BC5 and BC7, with one warm-up and three measured samples per
 mode in alternating order. It reports median compression time without timing
 assertions. Results describe the selected build profile and host; they do not
-measure end-to-end file import. This target is excluded from ordinary affected
-and fast-all runs. Routine texture tests only check output and lifecycle behavior.
+measure end-to-end file import. This target is excluded from ordinary
+domain and `all` runs. Routine texture tests only check output and lifecycle behavior.
 
 Material feature targets retain correctness coverage without repeated latency
-sampling. Run `./DevTool test MaterialQualificationTests --mode qualification --report`
+sampling. Run `./DevTool test MaterialQualificationTests --report`
 explicitly (on Windows, use `.\DevTool.bat` as the launcher) for
 maximum-graph layout median/p95, graph-load timing, cold/warm shader compilation,
 and instance-variant payload sizes. These CPU qualification cases are excluded
-from ordinary `fast-all` and affected-test execution.
+from ordinary domain and `all` runs.
 
 Ordinary correctness builds and tests may run while other agents are active,
 subject to the repository's single-writer and no-overlapping-build rules. GPU

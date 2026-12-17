@@ -4,7 +4,7 @@ Summary: Defines the deterministic volumetric-cloud spatial producer, scene-line
 
 Modules: Renderer
 
-Last reviewed: 2026-09-03
+Last reviewed: 2026-12-17
 
 ## Ownership and input
 
@@ -118,9 +118,9 @@ Run both executor lanes explicitly:
 
 ```powershell
 $env:DURIN_RHI_EXECUTION='inline'
-.\DevTool.bat test VolumetricCloudQualificationTests --mode qualification
+.\DevTool.bat test VolumetricCloudQualificationTests
 $env:DURIN_RHI_EXECUTION='threaded'
-.\DevTool.bat test VolumetricCloudQualificationTests --mode qualification
+.\DevTool.bat test VolumetricCloudQualificationTests
 ```
 
 ## Related documentation

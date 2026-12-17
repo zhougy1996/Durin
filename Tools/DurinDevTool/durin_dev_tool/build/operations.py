@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Sequence
@@ -13,8 +13,8 @@ from rich.text import Text
 
 from .build_context import BuildContext, create_build_context, derive_build_context
 from .errors import BuildToolError
-from .models import Action, TestMode
-from .requests import BaseRequest, ConcreteRequest, SimpleRequest, ConfigureRequest
+from .models import Action
+from .requests import BaseRequest, ConcreteRequest, SimpleRequest
 from .selection import preset_cache_string, resolve_preset_name, tracy_enabled
 from .settings import CMAKE_ENV_VARS, JOBS_ENV_VAR, BuildPaths, default_build_paths
 from .locations import resolve_all_locations, resolve_location
@@ -28,15 +28,10 @@ from .toolchain_context import (
 from .locking import stop_active_operation
 from .output import BuildOutput
 from .native_test_registry import (
-    NativeTestRegistry,
     filter_targets,
-    registry_path,
     load_native_test_registry,
-    resolve_selection,
     target_metadata_text,
 )
-from .native_test_impact import analyze_affected_tests, discover_changed_paths
-from .workspace_manifest import load_workspace_manifest, test_graph_fingerprint
 from .recovery import interruption_marker_path, recoverable_target, recovery_target
 
 CREATE_ACTIONS = {Action.CREATE_MODULE, Action.CREATE_PROJECT}
@@ -408,75 +403,24 @@ def dispatch_request(
     if request.action in {Action.PATH, Action.OPEN}:
         execute_location_request(request, context, output)
         return
-    if request.action is Action.TEST and (
-        request.test_operation == "list"
-        or (request.test_operation == "run" and request.test_explain)
-    ):
+    if request.action is Action.TEST and request.test_operation == "list":
         registry = load_native_test_registry(context)
-        if request.test_operation == "list":
-            targets = filter_targets(registry, request.test_query)
-            private_source_report = request.test_query.casefold() == "private-sources"
-            if not targets and not private_source_report:
-                raise BuildToolError(
-                    f'No configured native-test metadata matched "{request.test_query}".'
-                )
-            if private_source_report:
-                output.info(
-                    f'Native-test private-source report for preset "{registry.preset}": '
-                    f"{len(targets)} owned seam(s)."
-                )
-            else:
-                output.info(f'Configured native tests for preset "{registry.preset}":')
-            for target in targets:
-                output.raw_line(f"{target.name}\t{target_metadata_text(target)}")
-            return
-        resolved = resolve_selection(
-            registry,
-            request.target,
-            admit_characterization=request.test_mode is TestMode.CHARACTERIZATION,
-            admit_qualification=request.test_mode is TestMode.QUALIFICATION,
-        )
-        output.info(f'Selection: {request.target} ({resolved.explanation})')
-        output.info(f"Execution mode: {request.test_mode.value}")
-        if request.test_filter:
-            output.info(f"GoogleTest filter: {request.test_filter}")
-        for target in resolved.targets:
+        targets = filter_targets(registry, request.test_query)
+        private_source_report = request.test_query.casefold() == "private-sources"
+        if not targets and not private_source_report:
+            raise BuildToolError(
+                f'No configured native-test metadata matched "{request.test_query}".'
+            )
+        if private_source_report:
+            output.info(
+                f'Native-test private-source report for preset "{registry.preset}": '
+                f"{len(targets)} owned seam(s)."
+            )
+        else:
+            output.info(f'Configured native tests for preset "{registry.preset}":')
+        for target in targets:
             output.raw_line(f"{target.name}\t{target_metadata_text(target)}")
         return
-    if request.action is Action.TEST and request.test_operation == "affected":
-        changed_paths = discover_changed_paths(repository.root, request.test_base)
-        registry = load_affected_registry(context, output, repository.root)
-        affected = analyze_affected_tests(registry, changed_paths)
-        output.info(
-            f'Affected native-test analysis: {len(changed_paths)} changed path(s)'
-            + (f' from base "{request.test_base}".' if request.test_base else ".")
-        )
-        output.info(f"Reason: {'; '.join(affected.reasons)}")
-        if request.test_explain:
-            for decision in affected.decisions:
-                output.raw_line(decision)
-        if affected.run_all:
-            output.info("Resolved selection: all")
-            if request.test_explain:
-                return
-            # Retain the user's selection name for the default report even when
-            # conservative impact analysis expands execution to the aggregate.
-            report_path = request.test_report_path
-            if request.test_report_enabled and report_path is None:
-                report_path = Path("Build") / "NativeTestResults" / context.preset.name / "affected.xml"
-            context.request = replace(request, target="all", test_operation="run", test_report_path=report_path)
-        elif affected.targets:
-            output.info(f"Resolved targets: {', '.join(affected.names)}")
-            if request.test_explain:
-                return
-            context.request = replace(request, target="affected", test_operation="run")
-            context.resolved_test_targets = affected.names
-            context.test_selection_explanation = "; ".join(affected.reasons)
-        else:
-            output.info("Resolved selection: no native tests required")
-            if request.test_report_enabled or request.test_report_path is not None:
-                output.info("No report written because no tests were selected; any previous report is unchanged.")
-            return
     execute_context(
         context,
         output,
@@ -486,33 +430,6 @@ def dispatch_request(
             all_presets,
         ),
     )
-
-
-def load_affected_registry(context: BuildContext, output: BuildOutput, root: Path) -> NativeTestRegistry:
-    request = context.request
-    manifest = root / "Durin.dworkspace"
-    if not manifest.is_file():
-        return load_native_test_registry(context)
-    projects = load_workspace_manifest(root)
-    fingerprint = test_graph_fingerprint(root, projects)
-    registry = load_native_test_registry(context) if registry_path(context).is_file() else None
-    if registry is not None and registry.test_graph_fingerprint == fingerprint:
-        return registry
-    if request.test_explain:
-        output.warning("Project test graph metadata is stale; run configure to inspect current targets. Affected execution refreshes it automatically.")
-        if registry is None:
-            raise BuildToolError("No configured native-test registry is available for read-only explanation.")
-        return registry
-    output.info("Refreshing project test graph before affected selection.")
-    try:
-        context.request = ConfigureRequest(context=request.context, output=request.output)
-        execute_context(context, output, confirm_purge=lambda *_: False)
-    finally:
-        context.request = request
-    registry = load_native_test_registry(context)
-    if registry.test_graph_fingerprint != fingerprint:
-        raise BuildToolError("Project test graph changed during configuration; rerun test affected.")
-    return registry
 
 
 def execute_request(

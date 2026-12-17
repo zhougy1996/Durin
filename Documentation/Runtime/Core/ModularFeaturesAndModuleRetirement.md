@@ -4,7 +4,7 @@ Summary: Define named feature discovery, scoped provider access, and explicit na
 
 Modules: Core
 
-Last reviewed: 2026-11-20
+Last reviewed: 2026-12-17
 
 ## Feature Contract
 
@@ -251,8 +251,8 @@ then succeed. Unit death tests enforce wrong-thread registry access and mutation
 during dispatch. Feature callbacks never overlap module unload.
 
 The dedicated native targets are `DynamicDllUnloadQualificationTests` and
-`DynamicDllUnloadFailureQualificationTests`; both require explicit
-`--mode qualification` admission and are excluded from ordinary aggregates.
+`DynamicDllUnloadFailureQualificationTests`; both require an exact
+target name and are excluded from ordinary aggregates.
 
 ## Scope of the Guarantees
 

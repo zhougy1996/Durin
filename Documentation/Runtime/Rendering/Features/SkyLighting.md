@@ -4,7 +4,7 @@ Summary: Scene-owned Sky Lights consume ordinary HDR cubes or capture visible sk
 
 Modules: Engine, Renderer, RenderCore, VulkanRHI, MetalRHI, TextureCompressor, DurinEd, Launch
 
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-17
 
 ## Authoring and source selection
 
@@ -162,7 +162,7 @@ completed. No legacy environment asset loader or bake program remains.
 
 ## Qualification
 
-`DevTool test MetalSkyLightingTests --mode qualification --report` validates
+`DevTool test MetalSkyLightingTests --report` validates
 scene-owned captured and specified HDR sources on Metal and Vulkan in inline
 and threaded execution, including all six faces and eight filtering mips,
 nonuniform cube orientation, manual refresh, and retirement. Both backends

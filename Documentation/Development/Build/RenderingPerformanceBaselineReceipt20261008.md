@@ -72,7 +72,7 @@ environment variables above:
 
 ```powershell
 .\DevTool.bat configure --preset Win64-Release-DurinEditor -DDURIN_ENABLE_TRACY=OFF
-.\DevTool.bat test GBufferQualificationTests --mode qualification --preset Win64-Release-DurinEditor --test-jobs 1 --report Build/Baselines/RdgAccess/2026-10-08/Run1.xml
+.\DevTool.bat test GBufferQualificationTests --preset Win64-Release-DurinEditor --test-jobs 1 --report Build/Baselines/RdgAccess/2026-10-08/Run1.xml
 ```
 
 Repeat with `Run2.xml` and `Run3.xml`. After each run preserve

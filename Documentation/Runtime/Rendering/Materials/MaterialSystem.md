@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -349,7 +349,7 @@ stages reject precaching. No case loads ShaderBuild.
 ```powershell
 $env:DURIN_MATERIAL_GAME_CORPUS_DIR = Join-Path $PWD 'Build/MaterialCookGameReplay'
 .\DevTool.bat test MaterialCookTests
-.\DevTool.bat test --preset Win64-Debug-DurinGame MaterialCookGameDrawTests --mode qualification
+.\DevTool.bat test --preset Win64-Debug-DurinGame MaterialCookGameDrawTests
 ```
 
 ## Renderer Boundary

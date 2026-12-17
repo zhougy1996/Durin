@@ -5,20 +5,18 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
 
 from ..context import RepositoryContext
 from .build_context import BuildContext
 from .errors import BuildToolError
-from .models import BuildProfile, ConfigurePreset, TestMode
+from .models import BuildProfile, ConfigurePreset
 from .selection import preset_build_directory, preset_cache_string
 from .settings import BuildPaths, default_build_paths
 from .locations import resolve_location
 from .native_test_timing import native_test_report
-from .native_test_registry import load_native_test_registry, resolve_selection
+from .native_test_registry import resolve_configured_selection
 from .output import BuildOutput
 from .process import run_command
 from .crash import analyze_crash, discover_current_crash, format_crash_summary, format_windows_status
@@ -112,23 +110,20 @@ def run_native_test(context: BuildContext, output: BuildOutput) -> None:
 
 def run_exact_native_test(context: BuildContext, output: BuildOutput) -> None:
     """Execute one configured target through its registry-selected strategy."""
-    registry = load_native_test_registry(context)
-    resolved = resolve_selection(
-        registry,
-        context.target,
-        admit_characterization=False,
-        admit_qualification=False,
-    )
+    resolved = resolve_configured_selection(context)
     if len(resolved.targets) != 1:
         raise BuildToolError(
             f'Exact native-test target "{context.target}" resolved '
             f"{len(resolved.targets)} targets."
         )
-    if resolved.targets[0].resolved_execution_host == "application":
-        context.resolved_test_targets = resolved.names
-        run_selected_native_tests(context, output)
-    else:
+    target = resolved.targets[0]
+    if context.request.test_isolate and not target.ordinary:
+        raise BuildToolError("--isolate requires an ordinary target.")
+    if target.ordinary and not context.request.test_isolate and target.resolved_execution_host == "direct":
         run_native_test(context, output)
+        return
+    context.resolved_test_targets = resolved.names
+    run_selected_native_tests(context, output, special_kind=None if target.ordinary else target.kind)
 
 
 def ctest_command(cmake: str) -> str:
@@ -147,62 +142,13 @@ def _resolved_junit_path(path: Path | None, *, root: Path | None = None) -> Path
     return resolved
 
 
-@dataclass(frozen=True)
-class CTestInvocation:
-    command: list[str]
-    environment: dict[str, str]
+_ORDINARY_LABELS = ["-LE", "native-test-characterization|native-test-qualification"]
 
 
-def _ctest_environment(
-    context: BuildContext,
-    output: BuildOutput,
-    *,
-    gtest_filter: str = "",
-    shuffle: bool = False,
-) -> dict[str, str]:
-    environment = dict(context.environment or os.environ)
-    if output.compact:
-        environment["GTEST_BRIEF"] = "1"
-    if gtest_filter:
-        environment["GTEST_FILTER"] = gtest_filter
-    if not shuffle:
-        return environment
-
-    seed_text = environment.get("GTEST_RANDOM_SEED", "")
-    if seed_text:
-        try:
-            seed = int(seed_text)
-        except ValueError as error:
-            raise BuildToolError(
-                "GTEST_RANDOM_SEED must be an integer from 1 through 99999."
-            ) from error
-        if seed < 1 or seed > 99999:
-            raise BuildToolError(
-                "GTEST_RANDOM_SEED must be an integer from 1 through 99999."
-            )
-    else:
-        seed = secrets.randbelow(99999) + 1
-    environment["GTEST_SHUFFLE"] = "1"
-    environment["GTEST_RANDOM_SEED"] = str(seed)
-    output.info(
-        f"GoogleTest shuffle seed: {seed} "
-        f"(reproduce with GTEST_RANDOM_SEED={seed})"
-    )
-    return environment
-
-
-def _ctest_invocation(
-    context: BuildContext,
-    output: BuildOutput,
-    *,
-    selection_arguments: list[str],
-    junit_path: Path | None,
-    schedule_random: bool = False,
-    shuffle_google_test: bool = False,
-    gtest_filter: str = "",
-) -> CTestInvocation:
+def _run_ctest(context: BuildContext, output: BuildOutput, selection_arguments: list[str]) -> None:
     request = context.request
     paths = _context_paths(context)
+    junit_path = _selected_report_path(context)
     command = [
         ctest_command(context.cmake),
         "--test-dir",
@@ -215,50 +161,17 @@ def _ctest_invocation(
     command.extend(selection_arguments)
     if request.test_timeout_seconds:
         command.extend(["--timeout", str(request.test_timeout_seconds)])
-    if schedule_random:
-        command.append("--schedule-random")
     if junit_path is not None:
         command.extend(["--output-junit", str(junit_path)])
-    return CTestInvocation(
-        command=command,
-        environment=_ctest_environment(
-            context,
-            output,
-            gtest_filter=gtest_filter,
-            shuffle=shuffle_google_test,
-        ),
-    )
-
-
-def _run_all_native_test_phase(
-    context: BuildContext,
-    output: BuildOutput,
-    *,
-    stage_name: str,
-    junit_path: Path | None,
-) -> None:
-    request = context.request
-    paths = _context_paths(context)
-    stress = request.test_mode is TestMode.STRESS
-    invocation = _ctest_invocation(
-        context,
-        output,
-        selection_arguments=[
-            "-L",
-            "native-test-target",
-            "-LE",
-            "native-test-characterization|native-test-qualification",
-        ],
-        junit_path=junit_path,
-        schedule_random=stress,
-        shuffle_google_test=stress,
-    )
-    with output.stage(stage_name), native_test_report(
-        junit_path, invocation.environment, output
-    ) as environment:
+    environment = dict(context.environment or os.environ)
+    if output.compact:
+        environment["GTEST_BRIEF"] = "1"
+    if request.test_filter:
+        environment["GTEST_FILTER"] = request.test_filter
+    with output.stage("Test native targets"), native_test_report(junit_path, environment, output) as env:
         run_command(
-            invocation.command,
-            environment=environment,
+            command,
+            environment=env,
             output=output,
             recovery_required_on_interrupt=False,
             interruption_message="Native test run was interrupted.",
@@ -269,15 +182,8 @@ def _run_all_native_test_phase(
 
 
 def run_all_native_tests(context: BuildContext, output: BuildOutput) -> None:
-    request = context.request
-    junit_path = _selected_report_path(context)
     try:
-        _run_all_native_test_phase(
-            context,
-            output,
-            stage_name="Test native targets",
-            junit_path=junit_path,
-        )
+        _run_ctest(context, output, ["-L", "native-test-target", *_ORDINARY_LABELS])
     except BuildToolError:
         output.warning(
             "Batched native-test failure. Diagnose a reported case with: "
@@ -299,22 +205,15 @@ def _selected_report_path(context: BuildContext) -> Path | None:
     )
 
 
-def run_selected_native_tests(context: BuildContext, output: BuildOutput) -> None:
+def run_selected_native_tests(context: BuildContext, output: BuildOutput, *, special_kind: str | None = None) -> None:
     request = context.request
     names = context.resolved_test_targets
     if not names:
         raise BuildToolError("Native-test selection resolved no targets.")
     escaped_names = "|".join(re.escape(name) for name in names)
-    paths = _context_paths(context)
-    selection_arguments: list[str]
-    if request.test_mode in {TestMode.ISOLATION, TestMode.CHARACTERIZATION}:
-        selection_arguments = ["-L", "native-test-case", "-L", f"^({escaped_names})$"]
-        if request.test_mode is TestMode.CHARACTERIZATION:
-            selection_arguments.extend(["-L", "native-test-characterization"])
-        else:
-            selection_arguments.extend(
-                ["-LE", "native-test-characterization|native-test-qualification"]
-            )
+    labels = ["-L", f"native-test-{special_kind}"] if special_kind else _ORDINARY_LABELS
+    if request.test_isolate or special_kind == "characterization":
+        selection_arguments = ["-L", "native-test-case", "-L", f"^({escaped_names})$", *labels]
         if request.test_filter:
             positive, separator, negative = request.test_filter.partition("-")
             def case_regex(patterns: str) -> str:
@@ -324,48 +223,12 @@ def run_selected_native_tests(context: BuildContext, output: BuildOutput) -> Non
             selection_arguments.extend(["-R", case_regex(positive or "*")])
             if separator and negative:
                 selection_arguments.extend(["-E", case_regex(negative)])
-    elif request.test_mode is TestMode.QUALIFICATION:
-        selection_arguments = [
-            "-L",
-            "native-test-target",
-            "-L",
-            "native-test-qualification",
-            "-R",
-            rf"^Durin\.NativeTestDirect\.({escaped_names})$",
-        ]
     else:
         selection_arguments = [
-            "-L",
-            "native-test-target",
-            "-LE",
-            "native-test-characterization|native-test-qualification",
-            "-R",
-            rf"^Durin\.NativeTestDirect\.({escaped_names})$",
+            "-L", "native-test-target", *labels,
+            "-R", rf"^Durin\.NativeTestDirect\.({escaped_names})$",
         ]
-    junit_path = _selected_report_path(context)
-    stress = request.test_mode is TestMode.STRESS
-    invocation = _ctest_invocation(
-        context,
-        output,
-        selection_arguments=selection_arguments,
-        junit_path=junit_path,
-        schedule_random=stress,
-        shuffle_google_test=stress,
-        gtest_filter=request.test_filter,
-    )
-    with output.stage(f"Test {request.test_mode.value} selection"), native_test_report(
-        junit_path, invocation.environment, output
-    ) as environment:
-        run_command(
-            invocation.command,
-            environment=environment,
-            output=output,
-            recovery_required_on_interrupt=False,
-            interruption_message="Native test run was interrupted.",
-            colorize_test_output=True,
-            cwd=paths.root,
-            state_directory=paths.state_directory,
-        )
+    _run_ctest(context, output, selection_arguments)
 
 
 def run_application(context: BuildContext, output: BuildOutput) -> None:

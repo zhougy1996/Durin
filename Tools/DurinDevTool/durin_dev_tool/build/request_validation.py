@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .errors import BuildToolError
-from .models import Action, ConfigurePreset, TestMode
+from .models import Action, ConfigurePreset
 from .requests import ConcreteRequest
 from .selection import preset_cache_bool, preset_cache_string
 
@@ -71,51 +71,22 @@ def validate_request(request: ConcreteRequest, preset: ConfigurePreset) -> None:
     if request.action is Action.TEST:
         if request.test_operation == "run" and not request.target:
             raise BuildToolError(
-                "test requires a target, @set selector, affected, fast-all, or all.",
+                "test requires a target, @domain, all, or list.",
                 recovery="Run .\\DevTool.bat test list to inspect configured choices.",
             )
-        if request.test_operation not in {"run", "list", "affected"}:
+        if request.test_operation not in {"run", "list"}:
             raise BuildToolError(f'Unknown test operation "{request.test_operation}".')
-        if request.test_operation != "run" and request.test_mode is not TestMode.ROUTINE:
-            raise BuildToolError("test list and affected do not accept --mode.")
-        if request.test_operation == "list" and request.test_explain:
-            raise BuildToolError("test list does not accept --explain; use test <selection> --explain.")
-        if request.test_operation != "affected" and request.test_base:
-            raise BuildToolError("--base is accepted only by test affected.")
-        discovery = request.test_operation == "list" or request.test_explain
-        if discovery and (request.test_report_enabled or request.test_report_path is not None):
-            raise BuildToolError("--report requires test execution; discovery does not produce a report.")
-        if discovery and request.test_parallel_jobs is not None:
-            raise BuildToolError("--test-jobs requires test execution; discovery does not schedule tests.")
+        if request.test_operation == "list":
+            if request.test_report_enabled or request.test_report_path is not None:
+                raise BuildToolError("--report requires test execution.")
+            if request.test_parallel_jobs is not None:
+                raise BuildToolError("--test-jobs requires test execution.")
+        if request.target.casefold() in {"fast-all", "explain"}:
+            raise BuildToolError("Use test list to find a target or @domain.")
+        if request.test_operation == "list" or request.target.startswith("@") or request.target.casefold() == "all":
+            if request.test_isolate or request.test_filter:
+                raise BuildToolError("Case filters and --isolate require a named test target.")
     if request.action is Action.REBUILD and request.target:
         validate_target(request.target, action=request.action)
-    if (
-        request.action is Action.TEST
-        and request.test_operation == "run"
-        and request.target.casefold() in {"all", "fast-all"}
-        and request.test_filter
-    ):
-        raise BuildToolError(
-            "A case filter requires a single native test target and cannot be used with "
-            "aggregate selections (all or fast-all)."
-        )
-    if request.action is Action.TEST and request.test_operation == "run":
-        if request.test_mode is TestMode.ISOLATION:
-            if request.target.casefold() in {"all", "fast-all"}:
-                raise BuildToolError(
-                    "isolation mode requires a named target or @set selection.",
-                    recovery="Run test <target-or-@set> --isolate --test-jobs 4.",
-                )
-        elif request.test_filter and (
-            request.target.startswith("@")
-        ):
-            raise BuildToolError(
-                "A case filter on a set requires --isolate.",
-                recovery=f"Run test {request.target} {request.test_filter} --isolate.",
-            )
-        if request.test_mode in {TestMode.CHARACTERIZATION, TestMode.QUALIFICATION} and request.target.casefold() == "all":
-            raise BuildToolError(
-                f"{request.test_mode.value} mode requires an explicit target or @set."
-            )
     if request.action is Action.TEST and not preset_cache_bool(preset, "BUILD_TESTING"):
         raise BuildToolError(f'Preset "{preset.name}" does not enable BUILD_TESTING.')

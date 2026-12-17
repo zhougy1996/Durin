@@ -25,7 +25,6 @@ class BuildContext:
     jobs: int = 0
     environment: dict[str, str] | None = None
     resolved_test_targets: tuple[str, ...] = ()
-    test_selection_explanation: str = ""
     repository: RepositoryContext | None = None
 
     @property

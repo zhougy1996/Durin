@@ -126,142 +126,55 @@ class TestBuildRegistry:
         request = handler.request_from_namespace(self.parse(["test", "MaterialCompilerTests", *extra, *report_args]))
         assert request.test_report_enabled
         assert request.test_report_path == path
-        assert request.test_mode.value == ("isolation" if parallel else "routine")
+        assert request.test_isolate is parallel
 
     def test_parallel_cases_keep_build_jobs_independent(self) -> None:
         request = handler.request_from_namespace(self.parse(
             ["test", "MaterialCompilerTests", "--isolate", "--test-jobs", "4"]))
-        assert request.test_mode.value == "isolation"
+        assert request.test_isolate
         assert request.test_parallel_jobs == 4
         assert request.test_filter == ""
         assert request.context.jobs is None
 
-    @pytest.mark.parametrize("selection", ["MaterialCompilerTests", "@viewport", "affected", "fast-all", "all"])
+    @pytest.mark.parametrize("selection", ["MaterialCompilerTests", "@viewport", "all"])
     def test_scheduling_and_report_do_not_enable_isolation(self, selection) -> None:
         request = handler.request_from_namespace(self.parse(
             ["test", selection, "--test-jobs", "4", "--report"]))
         preset = request_fixtures.make_preset()
         request_validation.validate_request(request, preset)
-        assert request.test_mode.value == "routine"
+        assert not request.test_isolate
         assert request.test_parallel_jobs == 4
         assert request.context.jobs is None
         assert request.test_report_enabled
 
-    @pytest.mark.parametrize("selection", [["list"], ["@viewport", "--explain"], ["affected", "--explain"]])
-    @pytest.mark.parametrize("option", [["--report"], ["--test-jobs", "4"]])
-    def test_discovery_rejects_execution_options(self, selection, option) -> None:
-        request = handler.request_from_namespace(self.parse(["test", *selection, *option]))
-        with pytest.raises(DevToolError, match="requires test execution"):
-            request_validation.validate_request(request, mock.Mock())
-
-    @pytest.mark.parametrize("selection", [["list"], ["@viewport", "--explain"], ["affected", "--explain"]])
-    def test_discovery_rejects_explicit_timeout(self, selection) -> None:
-        with pytest.raises(DevToolError, match="--timeout requires test execution"):
-            handler.request_from_namespace(self.parse(["test", *selection, "--timeout", "300"]))
-
-    @pytest.mark.parametrize("selection", ["CoreTests", "@viewport", "fast-all", "all", "affected"])
-    def test_explain_is_read_only_for_every_selection(self, selection) -> None:
-        request = handler.request_from_namespace(self.parse(["test", selection, "--explain"]))
-        request_validation.validate_request(request, request_fixtures.make_preset())
-        assert request.test_explain
-        assert not request.requires_toolchain
-        with mock.patch.object(build_operations, 'create_build_context', return_value=mock.Mock()), \
-             mock.patch.object(build_operations, 'prepare_toolchain_context') as prepare:
-            build_operations.acquire_request_context(request, session=None)
-        prepare.assert_not_called()
-
-    @pytest.mark.parametrize("selection", ["CoreTests", "@viewport", "fast-all", "all"])
-    @pytest.mark.parametrize("option", [["--report"], ["--report", "Build/out.xml"], ["--test-jobs", "2"]])
-    def test_explain_rejects_execution_options_for_all_selections(self, selection, option) -> None:
-        request = handler.request_from_namespace(self.parse(["test", selection, "--explain", *option]))
-        with pytest.raises(DevToolError, match="requires test execution"):
+    @pytest.mark.parametrize("extra", [["--report"], ["--test-jobs", "4"], ["--timeout", "2"], ["--isolate"]])
+    def test_list_rejects_execution_options(self, extra):
+        with pytest.raises(DevToolError):
+            request = handler.request_from_namespace(self.parse(["test", "list", "@viewport", *extra]))
             request_validation.validate_request(request, request_fixtures.make_preset())
 
-    def test_removed_explain_verb_and_invalid_explanation_combinations_are_rejected(self) -> None:
-        with pytest.raises(DevToolError, match="test explain was removed"):
-            handler.request_from_namespace(self.parse(["test", "explain", "CoreTests"]))
-        for arguments in (["--explain"], ["list", "--explain"], ["CoreTests", "--base", "HEAD", "--explain"],
-                          ["all", "Suite.Case", "--explain"], ["@viewport", "Suite.Case", "--explain"]):
-            with pytest.raises(DevToolError):
-                request = handler.request_from_namespace(self.parse(["test", *arguments]))
-                request_validation.validate_request(request, request_fixtures.make_preset())
-
-    @pytest.mark.parametrize("arguments", [["CoreTests", "Suite.Case"], ["@viewport", "Suite.*", "--isolate"],
-                                           ["@kind=qualification", "--mode", "qualification"]])
-    def test_explain_preserves_the_execution_selection(self, arguments) -> None:
-        from dataclasses import replace
-        execution = handler.request_from_namespace(self.parse(["test", *arguments]))
-        explanation = handler.request_from_namespace(self.parse(["test", *arguments, "--explain"]))
-        request_validation.validate_request(explanation, request_fixtures.make_preset())
-        assert explanation == replace(execution, test_explain=True)
-
-    @pytest.mark.parametrize('extra', [[], ['--explain']])
-    def test_fast_all_filter_error_does_not_recommend_impossible_isolation(self, extra) -> None:
-        request = handler.request_from_namespace(self.parse(['test', 'fast-all', 'Suite.Case', *extra]))
-        with pytest.raises(DevToolError, match='aggregate selections') as error:
+    @pytest.mark.parametrize("selection", ["all", "@viewport"])
+    @pytest.mark.parametrize("extra", [["Suite.*"], ["--isolate"]])
+    def test_case_options_require_exact_target(self, selection, extra):
+        request = handler.request_from_namespace(self.parse(["test", selection, *extra]))
+        with pytest.raises(DevToolError, match="named test target"):
             request_validation.validate_request(request, request_fixtures.make_preset())
-        assert '--isolate' not in str(error.value)
-
-    @pytest.mark.parametrize("selection", ["MaterialCompilerTests", "@viewport"])
-    @pytest.mark.parametrize("extra,workers", [([], None), (["--test-jobs", "1"], 1)])
-    def test_parallel_cases_allow_default_concurrency(self, selection, extra, workers) -> None:
-        request = handler.request_from_namespace(self.parse(
-            ["test", selection, "Suite.*", "--isolate", *extra]))
-        assert request.test_mode.value == "isolation"
-        assert request.test_parallel_jobs == workers
-        assert request.test_filter == "Suite.*"
-
-    @pytest.mark.parametrize("mode", ["stress", "characterization", "qualification"])
-    def test_parallel_rejects_special_modes(self, mode) -> None:
-        with pytest.raises(DevToolError, match="cannot be combined"):
-            handler.request_from_namespace(self.parse(
-                ["test", "MaterialCompilerTests", "--isolate", "--mode", mode]))
 
     @pytest.mark.parametrize("workers", ["0", "257", "-1"])
     def test_parallel_rejects_invalid_concurrency(self, workers) -> None:
         with pytest.raises(DevToolError):
             self.parse(["test", "MaterialCompilerTests", "--test-jobs", workers])
 
-    @pytest.mark.parametrize("selection", ["all", "fast-all", "affected", "list"])
-    def test_parallel_cases_require_bounded_run(self, selection: str) -> None:
-        with pytest.raises(DevToolError, match="--isolate requires"):
-            handler.request_from_namespace(self.parse(["test", selection, "--isolate", "--test-jobs", "4"]))
+    def test_listing_is_read_only(self):
+        request = handler.request_from_namespace(self.parse(["test", "list", "@viewport"]))
+        assert request.test_query == "@viewport"
+        assert not request.requires_toolchain
 
-    def test_native_test_positional_and_scenario_grammar(self) -> None:
-        request = handler.request_from_namespace(
-            self.parse(["test", "@domain=viewport+world,kind=feature", "--mode", "stress"])
-        )
-        assert request.target == "@domain=viewport+world,kind=feature"
-        assert request.test_mode.value == "stress"
-
-        focused = handler.request_from_namespace(
-            self.parse(["test", "CoreUtilityTests", "Suite.Case"])
-        )
-        assert focused.target == "CoreUtilityTests"
-        assert focused.test_filter == "Suite.Case"
-
-        fast = handler.request_from_namespace(self.parse(["test", "fast-all"]))
-        assert fast.target == "fast-all"
-
-        listing = handler.request_from_namespace(self.parse(["test", "list", "viewport"]))
-        assert listing.test_operation == "list"
-        assert listing.test_query == "viewport"
-
-        explaining = handler.request_from_namespace(
-            self.parse(["test", "@viewport", "--explain"])
-        )
-        assert explaining.test_operation == "run"
-        assert explaining.test_explain
-        assert not explaining.requires_toolchain
-        assert explaining.target == "@viewport"
-
-        affected = handler.request_from_namespace(
-            self.parse(["test", "affected", "--base", "origin/main", "--explain"])
-        )
-        assert affected.test_operation == "affected"
-        assert affected.test_base == "origin/main"
-        assert affected.test_explain
-        assert not affected.requires_toolchain
+    @pytest.mark.parametrize("selection", ["fast-all", "explain"])
+    def test_removed_selections_fail_before_build(self, selection):
+        request = handler.request_from_namespace(self.parse(["test", selection]))
+        with pytest.raises(DevToolError, match="test list"):
+            request_validation.validate_request(request, request_fixtures.make_preset())
 
     def test_stage_zero_location_contract_has_stable_unique_names(self) -> None:
         canonical_names = tuple(name for name, _aliases in EXPECTED_LOCATION_CONTRACT)
@@ -291,6 +204,10 @@ class TestBuildRegistry:
         for command in (
             'open-runtime',
             'test all --include-direct',
+            'test all --explain',
+            'test all --mode stress',
+            'test CoreTests --mode qualification',
+            'test CoreTests --mode characterization',
             'test MaterialCompilerTests --filter Suite.Case',
             'test MaterialCompilerTests --mode report',
             'test MaterialCompilerTests --mode routine',

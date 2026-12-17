@@ -200,7 +200,7 @@ MSVC 14.44.35207, RTX 3090, Tracy off, and Vulkan validation off. The offscreen
 and cache comparison runs used threaded RHI. The disjoint-view commands below
 refer to the frozen probe. Retain work with
 `DURIN_TEST_KEEP_WORK=1` and run
-`.DevTool.bat test StaticMeshRenderPreparationQualificationTests --mode qualification --preset Win64-Release-DurinEditor --test-jobs 1 --report`.
+`.\DevTool.bat test StaticMeshRenderPreparationQualificationTests --preset Win64-Release-DurinEditor --test-jobs 1 --report`.
 
 | Control | Reproduction and recorded result |
 | --- | --- |

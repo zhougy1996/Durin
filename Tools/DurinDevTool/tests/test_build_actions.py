@@ -61,12 +61,20 @@ class TestCore:
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
         resolved = mock.Mock(
             names=('LaunchTests',),
-            targets=(mock.Mock(resolved_execution_host=resolved_host),),
+            targets=(mock.Mock(resolved_execution_host=resolved_host, ordinary=True, kind="feature"),),
         )
-        with mock.patch.object(build_runtime, 'load_native_test_registry', return_value=mock.Mock()), mock.patch.object(build_runtime, 'resolve_selection', return_value=resolved), mock.patch.object(build_runtime, 'run_native_test') as direct, mock.patch.object(build_runtime, 'run_selected_native_tests') as selected:
+        with (
+            mock.patch.object(build_runtime, 'resolve_configured_selection', return_value=resolved) as resolve,
+            mock.patch.object(build_runtime, 'run_native_test') as direct,
+            mock.patch.object(build_runtime, 'run_selected_native_tests') as selected,
+        ):
             build_runtime.run_exact_native_test(context, output)
+        resolve.assert_called_once_with(context)
         runners = {'run_native_test': direct, 'run_selected_native_tests': selected}
-        runners[expected_runner].assert_called_once_with(context, output)
+        if resolved_host == "application":
+            selected.assert_called_once_with(context, output, special_kind=None)
+        else:
+            direct.assert_called_once_with(context, output)
         runners[({'run_native_test', 'run_selected_native_tests'} - {expected_runner}).pop()].assert_not_called()
         assert context.resolved_test_targets == (
             ('LaunchTests',) if resolved_host == 'application' else ()
@@ -174,7 +182,7 @@ class TestCore:
         preset = self.make_preset()
         request = replace(request_fixtures.command_request(models.Action.TEST,
             options=request_fixtures.TestActionOptions(target='MaterialCompilerTests')),
-            test_mode=models.TestMode.ISOLATION, test_parallel_jobs=workers, test_filter=case_filter)
+            test_isolate=True, test_parallel_jobs=workers, test_filter=case_filter)
         request_validation.validate_request(request, preset)
         context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(),
             {'debug': preset}, preset, 'windows', cmake='cmake', jobs=12,
@@ -199,121 +207,36 @@ class TestCore:
 
     def test_all_native_tests_reject_gtest_filter(self) -> None:
         request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='all', filter='Core.*'))
-        with pytest.raises(errors.BuildToolError, match='aggregate selections'):
+        with pytest.raises(errors.BuildToolError, match='named test target'):
             request_validation.validate_request(request, self.make_preset())
-    def test_qualification_mode_selects_only_qualification_registrations(self) -> None:
+    @pytest.mark.parametrize("kind,registration", [
+        ("qualification", "native-test-target"),
+        ("characterization", "native-test-case"),
+    ])
+    def test_special_target_uses_registered_kind(self, kind, registration) -> None:
         preset = self.make_preset()
-        request = request_fixtures.command_request(
-            models.Action.TEST,
-            options=request_fixtures.TestActionOptions(
-                target='@kind=qualification',
-                mode=models.TestMode.QUALIFICATION,
-            ),
-        )
-        context = build_context.BuildContext(
-            request,
-            models.LocalConfig(),
-            self.make_profile(),
-            {'debug': preset},
-            preset,
-            'windows',
-            cmake='cmake',
-            jobs=4,
-            environment={},
-            resolved_test_targets=('RendererQualificationTests',),
-        )
+        request = request_fixtures.command_request(models.Action.TEST,
+            options=request_fixtures.TestActionOptions(target="SpecialTests", filter="Suite.Case"))
+        context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(),
+            {"debug": preset}, preset, "windows", cmake="cmake", jobs=4, environment={})
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        with mock.patch.object(build_runtime, 'run_command') as run:
-            build_runtime.run_selected_native_tests(context, output)
-        command = run.call_args.args[0]
-        assert command[7:13] == [
-            '-L',
-            'native-test-target',
-            '-L',
-            'native-test-qualification',
-            '-R',
-            r'^Durin\.NativeTestDirect\.(RendererQualificationTests)$',
-        ]
-    def test_random_batched_mode_injects_and_reports_gtest_seed(self) -> None:
-        preset = self.make_preset()
-        request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='all', mode=models.TestMode.STRESS))
-        context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(), {'debug': preset}, preset, 'windows', cmake='cmake', jobs=4, environment={'PATH': 'cached'})
-        stdout = io.StringIO()
-        output = BuildOutput(color="never", stdout=stdout, stderr=io.StringIO())
-        with mock.patch.object(build_runtime.secrets, 'randbelow', return_value=40), mock.patch.object(build_runtime, 'run_command') as run:
-            build_runtime.run_all_native_tests(context, output)
-        assert run.call_args.kwargs['environment'] == {
-            'PATH': 'cached',
-            'GTEST_BRIEF': '1',
-            'GTEST_SHUFFLE': '1',
-            'GTEST_RANDOM_SEED': '41',
-        }
-        assert '--schedule-random' in run.call_args.args[0]
-        assert 'GoogleTest shuffle seed: 41' in stdout.getvalue()
-    def test_random_batched_mode_rejects_invalid_environment_seed(self) -> None:
-        preset = self.make_preset()
-        request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='all', mode=models.TestMode.STRESS))
-        context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(), {'debug': preset}, preset, 'windows', cmake='cmake', jobs=4, environment={'GTEST_RANDOM_SEED': 'invalid'})
-        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        with pytest.raises(errors.BuildToolError, match='must be an integer'):
-            build_runtime.run_all_native_tests(context, output)
-    def test_stress_selection_rejects_invalid_environment_seed(self) -> None:
-        preset = self.make_preset()
-        request = request_fixtures.command_request(
-            models.Action.TEST,
-            options=request_fixtures.TestActionOptions(
-                target='@viewport',
-                mode=models.TestMode.STRESS,
-            ),
-        )
-        context = build_context.BuildContext(
-            request,
-            models.LocalConfig(),
-            self.make_profile(),
-            {'debug': preset},
-            preset,
-            'windows',
-            cmake='cmake',
-            jobs=4,
-            environment={'GTEST_RANDOM_SEED': 'invalid'},
-            resolved_test_targets=('ViewportTests',),
-        )
-        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        with pytest.raises(errors.BuildToolError, match='must be an integer'):
-            build_runtime.run_selected_native_tests(context, output)
-    def test_stress_selection_uses_shared_random_invocation(self) -> None:
-        preset = self.make_preset()
-        request = request_fixtures.command_request(
-            models.Action.TEST,
-            options=request_fixtures.TestActionOptions(
-                target='@viewport',
-                mode=models.TestMode.STRESS,
-                timeout_seconds=60,
-            ),
-        )
-        context = build_context.BuildContext(
-            request,
-            models.LocalConfig(),
-            self.make_profile(),
-            {'debug': preset},
-            preset,
-            'windows',
-            cmake='cmake',
-            jobs=4,
-            environment={'GTEST_RANDOM_SEED': '41'},
-            resolved_test_targets=('ViewportTests',),
-        )
-        stdout = io.StringIO()
-        output = BuildOutput(color="never", stdout=stdout, stderr=io.StringIO())
-        with mock.patch.object(build_runtime, 'run_command') as run:
-            build_runtime.run_selected_native_tests(context, output)
-        assert run.call_args.args[0][-3:] == ['--timeout', '60', '--schedule-random']
-        assert run.call_args.kwargs['environment'] == {
-            'GTEST_RANDOM_SEED': '41',
-            'GTEST_BRIEF': '1',
-            'GTEST_SHUFFLE': '1',
-        }
-        assert 'GoogleTest shuffle seed: 41' in stdout.getvalue()
+        target = mock.Mock(ordinary=False, kind=kind, resolved_execution_host="direct")
+        selection = mock.Mock(names=("SpecialTests",), targets=(target,))
+        with (
+            mock.patch.object(build_runtime, "resolve_configured_selection", return_value=selection),
+            mock.patch.object(build_runtime, "run_command") as run,
+        ):
+            build_runtime.run_exact_native_test(context, output)
+            command = run.call_args.args[0]
+            assert registration in command
+            assert f"native-test-{kind}" in command
+            assert any("SpecialTests" in arg for arg in command)
+            assert run.call_args.kwargs["environment"]["GTEST_FILTER"] == "Suite.Case"
+            context.request = replace(request, test_isolate=True)
+            with pytest.raises(errors.BuildToolError, match="ordinary target"):
+                build_runtime.run_exact_native_test(context, output)
+            run.assert_called_once()
+
     def test_configure_preserves_cache_unless_fresh_is_requested(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         preset = self.make_preset()
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())

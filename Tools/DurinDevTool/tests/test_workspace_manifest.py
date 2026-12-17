@@ -1,20 +1,11 @@
-import io
 import json
-from dataclasses import replace
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from durin_dev_tool.build import operations, scaffolding
+from durin_dev_tool.build import scaffolding
 from durin_dev_tool.build.errors import BuildToolError
-from durin_dev_tool.build.native_test_impact import analyze_affected_tests
-from durin_dev_tool.build.native_test_registry import NativeTestProject, NativeTestRegistry
-from durin_dev_tool.build.output import BuildOutput
-from durin_dev_tool.build.requests import NativeTestRequest
-from durin_dev_tool.build.workspace_manifest import load_workspace_manifest, test_graph_fingerprint as fingerprint, write_cmake
+from durin_dev_tool.build.workspace_manifest import load_workspace_manifest, write_cmake
 from durin_dev_tool.json_contract import JsonContractError
-from .test_native_test_impact import target
 from .test_build_scaffolding import TestModuleScaffolding as _ModuleScaffolding
 from .build_request_fixtures import parse_build_request
 
@@ -68,25 +59,6 @@ def test_manifest_rejects_invalid_membership(tmp_path, projects):
         load_workspace_manifest(tmp_path)
 
 
-def test_fingerprint_detects_graph_addition_deletion_and_cmake_but_not_assertion_edit(tmp_path):
-    entries = workspace(tmp_path)
-    original = fingerprint(tmp_path, entries)
-    tests = entries[1].test_root
-    tests.mkdir(parents=True)
-    source = tests / "NewTests.cpp"
-    source.write_text("old assertion")
-    added = fingerprint(tmp_path, entries)
-    assert added != original
-    source.write_text("new assertion")
-    assert fingerprint(tmp_path, entries) == added
-    cmake = tests / "CMakeLists.txt"
-    cmake.write_text("add_durin_test(NewTests NewTests.cpp)")
-    assert fingerprint(tmp_path, entries) != added
-    cmake.unlink()
-    source.unlink()
-    assert fingerprint(tmp_path, entries) == original
-
-
 def test_project_creation_updates_manifest_and_preserves_root_cmake(tmp_path):
     workspace(tmp_path)
     original = (tmp_path / "CMakeLists.txt").read_bytes()
@@ -97,47 +69,3 @@ def test_project_creation_updates_manifest_and_preserves_root_cmake(tmp_path):
     entries = load_workspace_manifest(tmp_path)
     assert entries[-1].name == "MyGame"
     assert entries[-1].test_root == tmp_path / "MyGame/Tests/Native"
-
-
-def owned_registry(tmp_path):
-    return NativeTestRegistry(tmp_path / "registry.json", "debug", (
-        replace(target("EngineTests"), project="Engine"),
-        replace(target("RoadTests"), project="RoadWeaver", sources=("RoadWeaver/Tests/Native/Private/RoadTests.cpp",)),
-        replace(target("RoadSceneTests", kind="integration"), project="RoadWeaver"),
-        replace(target("RoadQualificationTests", kind="qualification"), project="RoadWeaver"),
-    ), (NativeTestProject("RoadWeaver", "RoadWeaver/RoadWeaver.dproject", "RoadWeaver/Tests/Native"),))
-
-
-@pytest.mark.parametrize("path", ["CMakeLists.txt", "CMake/Targets.cmake", "Private/Added.cpp", "Private/Deleted.cpp"])
-def test_project_test_changes_select_only_owner(tmp_path, path):
-    result = analyze_affected_tests(owned_registry(tmp_path), ("RoadWeaver/Tests/Native/" + path,))
-    assert not result.run_all
-    assert result.names == ("RoadTests", "RoadSceneTests")
-
-
-def test_named_case_file_is_bounded_and_prefix_collision_is_not_owned(tmp_path):
-    registry = owned_registry(tmp_path)
-    assert analyze_affected_tests(registry, ("RoadWeaver/Tests/Native/Private/RoadTests.cpp",)).names == ("RoadTests",)
-    assert analyze_affected_tests(registry, ("RoadWeaver/Tests/NativeExtra/CMakeLists.txt",)).run_all
-    assert analyze_affected_tests(registry, ("CMake/Project/ProjectTargets.cmake",)).run_all
-
-
-@pytest.mark.parametrize("explain", [True, False])
-def test_stale_execution_refreshes_before_selection_and_explain_is_read_only(tmp_path, monkeypatch, explain):
-    workspace(tmp_path)
-    old = owned_registry(tmp_path)
-    old.path.touch()
-    fresh = replace(old, test_graph_fingerprint=fingerprint(tmp_path, load_workspace_manifest(tmp_path)))
-    context = SimpleNamespace(request=NativeTestRequest(test_operation="affected", test_explain=explain))
-    initial_request = context.request
-    calls = []
-    monkeypatch.setattr("durin_dev_tool.build.operations.registry_path", lambda _: old.path)
-    monkeypatch.setattr(operations, "load_native_test_registry", lambda _: fresh if calls else old)
-    monkeypatch.setattr(operations, "execute_context", lambda *args, **kwargs: calls.append("configure"))
-    stream = io.StringIO()
-    result = operations.load_affected_registry(context, BuildOutput(color="never", stdout=stream), tmp_path)
-    assert context.request is initial_request
-    assert calls == ([] if explain else ["configure"])
-    assert result == (old if explain else fresh)
-    if explain:
-        assert "stale" in stream.getvalue()

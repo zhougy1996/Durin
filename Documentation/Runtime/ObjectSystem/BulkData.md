@@ -330,7 +330,7 @@ preserves a 4 MiB headerless segment; unload returns the resource count to zero.
 `FPackageBulkQualificationTests.FieldBulkClosureMeetsBoundedLooseFixtureBudgets`
 retains the metadata-load, first-access, and save timing ceilings in the separate
 `PackageBulkQualificationTests` qualification target. Run it explicitly with
-`DevTool test PackageBulkQualificationTests --mode qualification`; routine selections do
+`DevTool test PackageBulkQualificationTests`; routine selections do
 not enforce these machine-load-sensitive timing ceilings.
 
 ## Related Documentation

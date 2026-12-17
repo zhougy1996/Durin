@@ -10,21 +10,14 @@ from typing import Iterable
 
 from .build_context import BuildContext
 from .errors import BuildToolError
+from .requests import NativeTestRequest
 from .selection import preset_build_directory
 from .settings import default_build_paths
 
 
 SCHEMA_VERSION = 6
 REGISTRY_FILE_NAME = "DurinNativeTestRegistry.json"
-SELECTOR_DIMENSIONS = {
-    "kind": "kind",
-    "domain": "domains",
-    "module": "modules",
-    "backend": "backends",
-    "stack": "stacks",
-}
-VALUE_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
-FAST_ALL_TEST_KINDS = frozenset(("contract", "feature", "infrastructure"))
+DOMAIN_PATTERN = re.compile(r"@[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
 
 @dataclass(frozen=True)
@@ -45,12 +38,8 @@ class NativeTestTarget:
     sources: tuple[str, ...] = ()
 
     @property
-    def characterization(self) -> bool:
-        return self.kind == "characterization"
-
-    @property
-    def qualification(self) -> bool:
-        return self.kind == "qualification"
+    def ordinary(self) -> bool:
+        return self.kind not in {"characterization", "qualification"}
 
 
 @dataclass(frozen=True)
@@ -66,9 +55,7 @@ class NativeTestRegistry:
     preset: str
     targets: tuple[NativeTestTarget, ...]
     projects: tuple[NativeTestProject, ...] = ()
-    test_graph_fingerprint: str = ""
     excluded_sources: tuple[str, ...] = ()
-    root: Path | None = None
 
     def target(self, name: str) -> NativeTestTarget | None:
         return next((target for target in self.targets if target.name == name), None)
@@ -76,9 +63,7 @@ class NativeTestRegistry:
 
 @dataclass(frozen=True)
 class ResolvedSelection:
-    expression: str
     targets: tuple[NativeTestTarget, ...]
-    explanation: str
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -203,119 +188,44 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
     owned = {source.casefold() for target in targets for source in target.sources}
     if any(source.casefold() in owned for source in excluded):
         raise BuildToolError("Configured native-test source also listed as excluded.")
-    return NativeTestRegistry(path, context.preset.name, tuple(targets), tuple(projects),
-                              str(document.get("testGraphFingerprint", "")), excluded, root)
+    return NativeTestRegistry(path, context.preset.name, tuple(targets), tuple(projects), excluded)
 
 
-def _parse_selector(expression: str) -> dict[str, set[str]]:
-    body = expression.removeprefix("@")
-    if not body:
-        raise BuildToolError("Native-test set selector '@' is empty.")
-    predicates: dict[str, set[str]] = {}
-    for term in body.split(","):
-        dimension, separator, values_text = term.partition("=")
-        if not separator:
-            dimension, values_text = "domain", dimension
-        if dimension not in SELECTOR_DIMENSIONS:
-            expected = ", ".join(SELECTOR_DIMENSIONS)
-            raise BuildToolError(
-                f'Unknown native-test selector dimension "{dimension}"; expected {expected}.'
-            )
-        values = values_text.split("+")
-        if not values or any(not VALUE_PATTERN.fullmatch(value) for value in values):
-            raise BuildToolError(
-                f'Invalid native-test selector term "{term}"; values must be lowercase slugs.'
-            )
-        if len(values) != len(set(values)):
-            raise BuildToolError(f'Native-test selector term "{term}" contains duplicates.')
-        predicates.setdefault(dimension, set()).update(values)
-    return predicates
+def resolve_configured_selection(context: BuildContext) -> ResolvedSelection:
+    """Read the registry at the caller's discovery, build or execution phase."""
+    request = context.request
+    if not isinstance(request, NativeTestRequest):
+        raise BuildToolError("Native-test selection requires a test request.")
+    return resolve_selection(load_native_test_registry(context), request.target)
 
 
-def is_test_set_selection(expression: str) -> bool:
-    return expression.startswith("@") or expression.casefold() == "fast-all"
-
-
-def resolve_selection(
-    registry: NativeTestRegistry,
-    expression: str,
-    *,
-    admit_characterization: bool = False,
-    admit_qualification: bool = False,
-) -> ResolvedSelection:
-    exact = registry.target(expression)
-    if exact is not None:
-        if exact.characterization and not admit_characterization:
-            raise BuildToolError(
-                f'Native-test target "{expression}" is characterization-only.',
-                recovery=f"Rerun test {expression} --mode characterization.",
-            )
-        if exact.qualification and not admit_qualification:
-            raise BuildToolError(
-                f'Native-test target "{expression}" is qualification-only.',
-                recovery=f"Rerun test {expression} --mode qualification.",
-            )
-        return ResolvedSelection(expression, (exact,), "exact target name")
+def resolve_selection(registry: NativeTestRegistry, expression: str) -> ResolvedSelection:
     if expression.casefold() == "all":
+        matches = tuple(target for target in registry.targets if target.ordinary)
+    elif expression.startswith("@"):
+        if not DOMAIN_PATTERN.fullmatch(expression):
+            raise BuildToolError("Use a single @domain such as @viewport.")
         matches = tuple(
             target for target in registry.targets
-            if not target.characterization and not target.qualification
+            if target.ordinary and expression[1:] in target.domains
         )
-        if not matches:
-            raise BuildToolError('Native-test selection "all" matched no configured targets.')
-        return ResolvedSelection(expression, matches, "all ordinary targets; characterization and qualification excluded")
-    if expression.casefold() == "fast-all":
-        matches = tuple(
-            target
-            for target in registry.targets
-            if target.kind in FAST_ALL_TEST_KINDS
-        )
-        if not matches:
-            raise BuildToolError(
-                'Native-test selection "fast-all" matched no configured targets.',
-                recovery="Run .\\DevTool.bat test list to inspect configured metadata.",
-            )
-        kinds = " + ".join(sorted(FAST_ALL_TEST_KINDS))
-        return ResolvedSelection(
-            expression,
-            matches,
-            f"fast-all profile: kind={kinds}; integration excluded",
-        )
-    if not expression.startswith("@"):
-        raise BuildToolError(
-            f'Unknown native-test target "{expression}".',
-            recovery="Run .\\DevTool.bat test list to inspect configured targets and sets.",
-        )
-    predicates = _parse_selector(expression)
-    matches: list[NativeTestTarget] = []
-    for target in registry.targets:
-        if target.characterization and not admit_characterization:
-            continue
-        if target.qualification and not admit_qualification:
-            continue
-        if all(
-            bool(set(getattr(target, SELECTOR_DIMENSIONS[dimension])) & values)
-            if SELECTOR_DIMENSIONS[dimension] != "kind"
-            else target.kind in values
-            for dimension, values in predicates.items()
-        ):
-            matches.append(target)
+    else:
+        target = registry.target(expression)
+        if target is None:
+            raise BuildToolError(f'Unknown native-test target "{expression}".',
+                                 recovery="Run test list to inspect configured targets.")
+        matches = (target,)
     if not matches:
-        raise BuildToolError(
-            f'Native-test selector "{expression}" matched no configured targets.',
-            recovery="Run .\\DevTool.bat test list to inspect configured metadata.",
-        )
-    explanation = ", ".join(
-        f"{dimension}={' + '.join(sorted(values))}"
-        for dimension, values in predicates.items()
-    )
-    return ResolvedSelection(expression, tuple(matches), explanation)
+        raise BuildToolError(f'Native-test selection "{expression}" matched no ordinary targets.')
+    return ResolvedSelection(matches)
 
 
 def filter_targets(registry: NativeTestRegistry, query: str = "") -> tuple[NativeTestTarget, ...]:
     normalized = query.casefold()
     if not normalized:
         return registry.targets
+    if normalized == "all" or query.startswith("@") or registry.target(query):
+        return resolve_selection(registry, query).targets
     if normalized == "private-sources":
         return tuple(
             target for target in registry.targets if target.private_source_owner

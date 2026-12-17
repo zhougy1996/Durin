@@ -104,13 +104,13 @@ Useful commands below are alternatives, not a validation sequence:
 .\DevTool.bat status
 .\DevTool.bat build LevelEditor
 .\DevTool.bat test CoreConcurrencyTests
-.\DevTool.bat test affected --explain
+.\DevTool.bat test list "@viewport"
 ```
 
 `build` configures automatically when needed and defaults to target `all`.
 Native-test targets are excluded from that default; `test` requires an explicit
 selection, and `test all` builds and runs all ordinary registered native tests.
-Inspect affected selection before execution and follow the
+Choose coverage by behavior and follow the
 [testing workflow](Documentation/Agents/Testing.md) for broad coverage gates.
 Cleaning, fresh configuration, rebuilding, and purging are recovery or diagnosed
 maintenance actions; an incremental `all` build does not clean existing objects.

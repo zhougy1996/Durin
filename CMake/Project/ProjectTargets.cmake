@@ -307,8 +307,7 @@ function(add_durin_test target_name)
 				NORMALIZE
 				OUTPUT_VARIABLE _durin_test_source_absolute)
 		endif()
-		# Record declared, non-generated compilation inputs once for affected
-		# selection. This also includes explicitly compiled production-private seams.
+		# Record source ownership for registry checks, including production-private seams.
 		get_source_file_property(_durin_source_generated "${_durin_test_source}" GENERATED)
 		cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${_durin_test_source_absolute}"
 			NORMALIZE _durin_workspace_source)
@@ -1147,7 +1146,6 @@ function(durin_generate_native_test_registry output_path)
 	get_property(_excluded GLOBAL PROPERTY DURIN_EXCLUDED_NATIVE_TEST_SOURCES)
 	list(SORT _excluded)
 	durin_json_string_array(_excluded_json ${_excluded})
-	get_property(_fingerprint GLOBAL PROPERTY DURIN_TEST_GRAPH_FINGERPRINT)
 	string(CONCAT _durin_registry
 		"{\n"
 		"  \"schemaVersion\": 6,\n"
@@ -1156,7 +1154,6 @@ function(durin_generate_native_test_registry output_path)
 		"\"binaryDir\":\"${_durin_binary_dir_json}\",\"preset\":\"${_durin_preset_json}\","
 		"\"configuration\":\"${_durin_configuration_json}\"},\n"
 		"  \"projects\": ${_projects},\n"
-		"  \"testGraphFingerprint\": \"${_fingerprint}\",\n"
 		"  \"targets\": [\n${_durin_records_json}\n  ]\n"
 		"}\n")
 	get_filename_component(_durin_registry_dir "${output_path}" DIRECTORY)

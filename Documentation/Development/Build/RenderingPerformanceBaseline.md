@@ -2,23 +2,20 @@
 
 Summary: Define the reproducible RHI, RDG, and Renderer performance qualification selection, measurement ownership, authority, and comparison rules.
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-17
 
 ## Selection
 
-The `render-performance` native-test domain is the single discovery and batch
-execution entry point for repository-owned rendering measurements:
+Find the configured qualification targets tagged `render-performance`.
+Run each matching name separately, in sequence, with the same preset and
+a quiet GPU. The final command illustrates one target. Record one report
+per target. CTest locks do not coordinate separate DevTool processes.
 
 ```bash
 ./DevTool configure --preset MacOS-arm64-Release-DurinEditor -DDURIN_ENABLE_TRACY=OFF
-./DevTool test list "render-performance"
-./DevTool test "@domain=render-performance" --mode qualification --preset MacOS-arm64-Release-DurinEditor --test-jobs 1 --report
+./DevTool test list render-performance --preset MacOS-arm64-Release-DurinEditor
+./DevTool test RDGQualificationTests --preset MacOS-arm64-Release-DurinEditor --test-jobs 1 --report
 ```
-
-Keep the targets separate. Each target owns a coherent module/backend lifecycle,
-and the shared `durin-gpu` and `durin-rhi-lifecycle` locks do not make independent
-DevTool invocations or external GPU users quiet. The domain is an execution
-catalog, not a new aggregate test process.
 
 Use an ordinary Release Editor preset for performance comparison. Debug, Tracy,
 validation, sanitizer, capture-tool, and concurrent-machine results remain useful
@@ -57,7 +54,7 @@ publication copies remain inside the measured interval on both revisions. This
 isolates proxy work, not GameThread instance mutation or GPU execution. The
 fixture writes `MaterialProxyBaseline/samples.csv` and prints per-run median/p95.
 
-Run `./DevTool test MaterialCollectionRenderQualificationTests --mode qualification --report`
+Run `./DevTool test MaterialCollectionRenderQualificationTests --report`
 for the three-run, 30-warm-up/120-sample Collection workload. It measures `RenderView` CPU work for
 two masked sections at 192x108, with a fixed world snapshot and Unlit view;
 frame begin/end and readback are outside the interval. The CSV includes command
