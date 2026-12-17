@@ -26,7 +26,6 @@ namespace Durin::TextureEditor
 	TEST(FTextureCubeDetailsTests, ReadsTextureCubeDetailsFromRegistryWithoutPackage)
 	{
 		Durin::Testing::FScopedTaskEnvironment Tasks;
-		InitializeDObjectSystem();
 		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		FModuleManager::Get().LoadModuleChecked("ContentBrowserData");
 		FModuleManager::Get().LoadModuleChecked("ContentBrowserAssetDataSource");
@@ -36,7 +35,7 @@ namespace Durin::TextureEditor
 			TStrongObjectPtr<DEditorEngine> Editor{NewObject<DEditorEngine>()};
 			~FEditorScope() { Editor->PreExit(); }
 		} EditorScope;
-		FEditorEngineTestAccess::StartEditor(*EditorScope.Editor);
+		FEditorEngineTestAccess::StartEditorWithInitializedAssets(*EditorScope.Editor);
 		const std::filesystem::path Root =
 			Testing::GetTestWorkDirectory() / "ContentBrowserTextureCubeDetails";
 		std::error_code Error;

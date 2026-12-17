@@ -1,3 +1,4 @@
+#include "NativeAssetRuntimeTestSupport.h"
 #include "NativeTaskEnvironment.h"
 #include "TextureTestSupport.h"
 #include "NativeAssetBuildTestSupport.h"
@@ -13,7 +14,7 @@ namespace
 		auto SetUp() -> void override
 		{
 			StartTasks();
-			InitializeDObjectSystem();
+			Durin::Testing::InitializeAssetSystemForTests();
 			Durin::InitializeAssetCompilingManager();
 			Durin::Testing::LoadAssetBuildModulesForTests();
 			Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");

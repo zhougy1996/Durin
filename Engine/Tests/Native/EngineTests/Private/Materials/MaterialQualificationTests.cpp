@@ -1,3 +1,4 @@
+#include "NativeAssetRuntimeTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "../../../MaterialTestCompilation.h"
 #include "MaterialGraph.h"
@@ -70,7 +71,6 @@ class FMaterialQualificationTests : public testing::Test
 public:
 	static void SetUpTestSuite()
 	{
-		InitializeDObjectSystem();
 		Durin::InitializeAssetCompilingManager();
 	}
 	static void TearDownTestSuite() { Durin::ShutdownAssetCompilingManager(); }
@@ -142,7 +142,6 @@ TEST_F(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
 	auto* Small = NewObject<DMaterial>();
@@ -232,7 +231,6 @@ TEST_F(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
 	auto& Manager = FShaderCompilingManager::Get();
@@ -295,7 +293,6 @@ TEST_F(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 static void MeasurePublicationWorkloads(bool Async)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
 	const auto Previous = FPaths::DerivedDataCacheDir();
 	struct FRestore { std::string Previous; ~FRestore() { ShaderBuildPrivate::ResetServiceForTests(); FPaths::SetDerivedDataCacheDirForTests(Previous); } } Restore{Previous};
@@ -382,7 +379,6 @@ TEST_F(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
 {
 	using namespace Durin;
 	using ShaderBuildPrivate::EModuleCacheReset;
-	InitializeDObjectSystem();
 	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
 	const auto Previous = FPaths::DerivedDataCacheDir();
 	struct FRestore
@@ -449,7 +445,6 @@ TEST_F(FMaterialQualificationTests, AsyncCaptureToPublicationWorkloads)
 TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Testing::SetStandardMaterialExpressionsForTest(*Material));
@@ -486,7 +481,6 @@ TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 
 TEST_F(FMaterialQualificationTests, MaximumGraphLayoutLatency)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Testing::FTestMaterialExpressionGraph Graph;
@@ -555,7 +549,6 @@ TEST_F(FMaterialQualificationTests, MaximumGraphLayoutLatency)
 
 TEST_F(FMaterialQualificationTests, LargeGraphLoadBaseline)
 {
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::GetTestWorkDirectory() / "GraphWithoutLedger";
 	Testing::RemoveTestWorkDirectory(Root);
@@ -725,7 +718,6 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 TEST_F(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
 	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 	if (!IsRenderingThreadRunning()) RenderQueue.emplace();
@@ -865,7 +857,6 @@ TEST_F(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 
 TEST_F(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 {
-	InitializeDObjectSystem();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	auto* Base = NewObject<DMaterial>();
 	std::vector<DMaterialInterface*> Materials{Base};

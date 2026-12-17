@@ -15,16 +15,10 @@
 #include "Misc/Name.h"
 #include "Modules/ModuleTestSupport.h"
 #include "NativeDObjectTestSupport.h"
-#include "World/WorldServiceTestSupport.h"
 
 inline auto InitializeDObjectSystem() -> void
 {
-	static const bool bInitialized = []() {
-		Durin::Testing::InitializeAssetSystemForTests();
-		RegisterWorldServicesForTests();
-		return true;
-	}();
-	(void)bInitialized;
+	Durin::Testing::InitializeAssetSystemForTests();
 }
 
 // Runtime fixture cleanup uses only the package removal primitives.

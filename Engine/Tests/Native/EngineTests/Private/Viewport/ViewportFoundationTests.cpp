@@ -826,7 +826,6 @@ TEST(FEditorTransactionManagerTests, UndoAfterEvictionRestoresCleanPackage)
 TEST(FLevelDocumentResidencyTests, CloseReleasesWorldAndLoadHandleOwnership)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountFixture;
 	Testing::RegisterMountPointForTests("/Test/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath Path;
@@ -855,7 +854,6 @@ TEST(FLevelDocumentResidencyTests, CloseReleasesWorldAndLoadHandleOwnership)
 TEST(FLevelDocumentResidencyTests, ReactivatedLevelRemainsAliveThroughWorldOwnership)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountFixture;
 	Testing::RegisterMountPointForTests("/Test/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath Path;

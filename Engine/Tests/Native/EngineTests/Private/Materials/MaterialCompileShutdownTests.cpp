@@ -11,7 +11,6 @@
 TEST(FMaterialCompileShutdownTests, ShutdownDrainsFunctionOwnersAndQueuedMaterials)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
 	InitializeAssetCompilingManager();
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());

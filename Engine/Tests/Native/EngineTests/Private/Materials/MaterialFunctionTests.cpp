@@ -42,7 +42,6 @@ TEST(FMaterialFunctionTests, StandardRecipesOwnTypedExpressionsAndPublishIndepen
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	FStandardMaterialFunctions Functions;
 	std::vector<TStrongObjectPtr<DMaterialFunction>> Owners;
@@ -84,7 +83,6 @@ TEST(FMaterialFunctionTests, StandardRecipesOwnTypedExpressionsAndPublishIndepen
 TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParametersWithoutFunctions)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	ASSERT_NE(Material.Get(), nullptr);
@@ -157,7 +155,6 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	std::array<FImportedSurfaceRole, 8> Roles;
 	const FMaterialAttributeValues Defaults;
@@ -211,7 +208,6 @@ TEST(FMaterialFunctionTests, StructuralImportRecipesExposeOnlyRequiredOwners)
 TEST(FMaterialFunctionTests, ExpandedAndFunctionRecipesPreserveCompilationAndIndependentOverrides)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	auto* Frozen = NewObject<DMaterial>();
 	ASSERT_NE(Frozen, nullptr);
@@ -305,7 +301,6 @@ TEST(FMaterialFunctionTests, ExpandedAndFunctionRecipesPreserveCompilationAndInd
 TEST(FMaterialFunctionTests, LiteralDefaultsMatchExplicitConstantsAndValidateTypes)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Constant = NewObject<DMaterialExpressionScalarConstant>();
 	auto* Product = NewObject<DMaterialExpressionMultiply>();
 	auto* Value = NewObject<DMaterialExpressionScalarConstant>();
@@ -333,7 +328,6 @@ TEST(FMaterialFunctionTests, LiteralDefaultsMatchExplicitConstantsAndValidateTyp
 TEST(FMaterialFunctionTests, SamplingDefaultsToMeshUV0AndAcceptsSharedFloat2)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Owner = NewObject<DMaterialExpressionTextureSampleParameter2D>();
 	Owner->Id = FGuid::NewGuid(); Owner->Metadata = {.Id = FGuid::NewGuid(), .Name = "Texture"};
 	auto* Sample = NewObject<DMaterialExpressionTextureSample2D>();
@@ -382,7 +376,6 @@ TEST(FMaterialFunctionTests, SamplingDefaultsToMeshUV0AndAcceptsSharedFloat2)
 TEST(FMaterialFunctionTests, CompactSamplingSharesFetchAndPreservesUVParameterReachability)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>();
 	auto* Channel = NewObject<DMaterialExpressionScalarParameter>();
 	auto* UV = NewObject<DMaterialExpressionTextureCoordinates>();
@@ -427,7 +420,6 @@ TEST(FMaterialFunctionTests, CompactSamplingSharesFetchAndPreservesUVParameterRe
 TEST(FMaterialFunctionTests, NormalRGBDecodesOnceAndRejectsRetiredSelectors)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>();
 	Sample->Id = FGuid::NewGuid();
 	Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "NormalTexture"};
@@ -473,7 +465,6 @@ TEST(FMaterialFunctionTests, NormalRGBDecodesOnceAndRejectsRetiredSelectors)
 TEST(FMaterialFunctionTests, ResourceOutputSkipsOwnerUVAndPreservesIndependentSamples)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	auto* Material = NewObject<DMaterial>(Durin::GetTransientPackage(), "ResourceFanOut");
 	auto* Texture = NewObject<DTexture2D>();
@@ -515,7 +506,6 @@ TEST(FMaterialFunctionTests, ResourceOutputSkipsOwnerUVAndPreservesIndependentSa
 TEST(FMaterialFunctionTests, InlineCallBindingsRespectFunctionDefaultsAndRootOwnership)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>();
 	const auto In = FunctionPort(1, EMaterialProgramValueType::Float, "Value");
 	const auto Out = FunctionPort(2, EMaterialProgramValueType::Float, "Result");
@@ -595,7 +585,6 @@ TEST(FMaterialFunctionTests, DefaultsAreTypedAndInputReferencesRemainStable)
 TEST(FMaterialFunctionTests, GraphValidationRejectsCyclesParametersAndInvalidTerminals)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	auto Graph = CaptureFunctionExpressions(*Function);
 	ASSERT_TRUE(Graph.Validate());
@@ -622,7 +611,6 @@ TEST(FMaterialFunctionTests, GraphValidationRejectsCyclesParametersAndInvalidTer
 TEST(FMaterialFunctionTests, CallBindingsUseGuidAndDiagnoseRemovedRetypedOrRequiredPorts)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FMaterialFunctionSignature Signature;
 	Signature.Inputs = {FunctionPort(1, EMaterialProgramValueType::Float, "Factor"),
 		FunctionPort(2, EMaterialProgramValueType::Texture2D, "Map")};
@@ -654,7 +642,6 @@ TEST(FMaterialFunctionTests, CallBindingsUseGuidAndDiagnoseRemovedRetypedOrRequi
 TEST(FMaterialFunctionTests, CallRefreshRemapsOutputIndicesAndReplacementMatchesNames)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> First(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Second(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -716,7 +703,6 @@ TEST(FMaterialFunctionTests, CallRefreshRemapsOutputIndicesAndReplacementMatches
 TEST(FMaterialFunctionTests, BaseTypedCallsRoundTripAndSnapshotsDoNotRetainOwners)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("MaterialFunctionAssets");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/FunctionTests/", .Owner = EMountOwner::Test,
 		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
@@ -841,7 +827,6 @@ TEST(FMaterialFunctionTests, BaseTypedCallsRoundTripAndSnapshotsDoNotRetainOwner
 TEST(FMaterialFunctionTests, DependencyStampsAreDetachedAndRejectRecursionAndMissingDependencies)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Caller = NewObject<DMaterialFunction>();
 	auto* Callee = NewObject<DMaterialFunction>();
 	ASSERT_NO_FATAL_FAILURE(AddFunctionCall(*Caller, *Callee));
@@ -877,7 +862,6 @@ TEST(FMaterialFunctionTests, DependencyStampsAreDetachedAndRejectRecursionAndMis
 TEST(FMaterialFunctionTests, ClosureBoundsIncludeRepeatedSharedSubtrees)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	std::vector<DMaterialFunction*> Chain;
 	for (uint32 Index = 0; Index <= MaterialFunctionMaxCallDepth; ++Index)
 		Chain.push_back(NewObject<DMaterialFunction>(Durin::GetTransientPackage(), FName(std::format("DepthFunction{}", Index))));
@@ -903,7 +887,6 @@ TEST(FMaterialFunctionTests, ClosureBoundsIncludeRepeatedSharedSubtrees)
 TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsAndEquivalentKeys)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>();
 	FMaterialFunctionSignature Signature;
 	Signature.Inputs = {FunctionPort(1, EMaterialProgramValueType::Float, "Value"),
@@ -981,7 +964,6 @@ TEST(FMaterialFunctionTests, NestedPureMathPreservesCallPathAndGeneratedOperatio
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>());
 	FMaterialFunctionSignature LeafSignature;
 	LeafSignature.Inputs = {FunctionPort(101, Type::Float3, "Vector")};
@@ -1053,7 +1035,6 @@ TEST(FMaterialFunctionTests, ExpandedVertexInterpolatorPreservesStageBoundaryAnd
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	FMaterialFunctionSignature Signature;
 	Signature.Inputs = {FunctionPort(1, Type::Float, "Value")};
@@ -1091,7 +1072,6 @@ TEST(FMaterialFunctionTests, ExpandedVertexInterpolatorPreservesStageBoundaryAnd
 TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Leaf = NewObject<DMaterialFunction>();
 	auto* Wrapper = NewObject<DMaterialFunction>();
 	FFunctionTestExpressions Graph;
@@ -1192,7 +1172,6 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 TEST(FMaterialFunctionTests, RootCallsCommitAtomicallyAndSnapshotThroughInstances)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Material = NewObject<DMaterial>();
 	auto* Instance = NewObject<DMaterialInstanceConstant>();
@@ -1248,7 +1227,6 @@ TEST(FMaterialFunctionTests, RootCallsCommitAtomicallyAndSnapshotThroughInstance
 TEST(FMaterialFunctionTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCompileRevision)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("ImportProvenance");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/ImportProvenance/", .Owner = EMountOwner::Test,
@@ -1312,7 +1290,6 @@ TEST(FMaterialFunctionTests, TypedFieldsRoundtripAndRejectInvalidCoordinateDefau
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("CompactRoundtrip");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/CompactRoundtrip/", .Owner = EMountOwner::Test,
@@ -1403,7 +1380,6 @@ TEST(FMaterialFunctionTests, TypedFieldsRoundtripAndRejectInvalidCoordinateDefau
 TEST(FMaterialFunctionTests, SavedRootCallReopensWithItsFunctionAndOutputBindings)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("RootFunctionAssets");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/RootFunctionTests/", .Owner = EMountOwner::Test,
 		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
@@ -1455,7 +1431,6 @@ TEST(FMaterialFunctionTests, SavedRootCallReopensWithItsFunctionAndOutputBinding
 TEST(FMaterialFunctionTests, NestedSurfaceOverridesAndSelectedOutputsPreserveAttributes)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Leaf = NewObject<DMaterialFunction>();
 	auto* Wrapper = NewObject<DMaterialFunction>();
 	auto Graph = CaptureFunctionExpressions(*Leaf);
@@ -1505,7 +1480,6 @@ TEST(FMaterialFunctionTests, NestedSurfaceOverridesAndSelectedOutputsPreserveAtt
 TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectInvalidBindings)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Base = NewObject<DMaterialExpressionMakeMaterialAttributes>();
 	auto* Set = NewObject<DMaterialExpressionSetMaterialAttributes>();
 	Base->Id = FGuid::NewGuid(); Set->Id = FGuid::NewGuid(); Set->Surface = {Base};
@@ -1560,7 +1534,6 @@ TEST(FMaterialFunctionTests, SurfaceOverridesSupportAllEightAttributesAndRejectI
 TEST(FMaterialFunctionTests, NestedDiagnosticsIdentifyOwningDocumentAndRootInvocation)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Leaf = NewObject<DMaterialFunction>();
 	auto* Wrapper = NewObject<DMaterialFunction>();
 	ASSERT_NO_FATAL_FAILURE(AddFunctionCall(*Wrapper, *Leaf));
@@ -1605,7 +1578,6 @@ TEST(FMaterialFunctionTests, NestedDiagnosticsIdentifyOwningDocumentAndRootInvoc
 TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRefreshAfterLeafEdit)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>()), Wrapper(NewObject<DMaterialFunction>());
 	ASSERT_NO_FATAL_FAILURE(AddFunctionCall(*Wrapper, *Leaf));
@@ -1649,7 +1621,6 @@ TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRef
 TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSourceMaps)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	auto* Leaf = NewObject<DMaterialFunction>();
 	auto* Wrapper = NewObject<DMaterialFunction>();
@@ -1740,7 +1711,6 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsReferences)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("FunctionMutationAssets");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/FunctionMutationTests/", .Owner = EMountOwner::Test,
@@ -1817,7 +1787,6 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 TEST(FMaterialFunctionTests, ExpandedBoundsApplyAfterPruningWithoutRaisingAuthoredBounds)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>();
 	FMaterialFunctionSignature Signature;
 	Signature.Outputs = {FunctionPort(1, EMaterialProgramValueType::Float, "Result")};

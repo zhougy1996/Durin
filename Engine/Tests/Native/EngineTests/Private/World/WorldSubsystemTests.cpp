@@ -127,7 +127,6 @@ namespace
 		{
 			bPreviousEditorMode = GIsEditor;
 			GIsEditor = true;
-			InitializeDObjectSystem();
 			ASSERT_TRUE(CreateSubsystemProbeDefaults());
 			FSubsystemProbeA::InstanceConstructions = 0;
 			FSubsystemProbeA::Support = [](const auto&, EWorldType) { return true; };
@@ -816,18 +815,21 @@ TEST_F(FWorldSubsystemTests, TickRunsAfterTimersAndHonorsTheirRetirementRequests
 
 TEST_F(FWorldSubsystemTests, CollisionStateIsIsolatedAndClearedAcrossDetachShutdownAndDuplication)
 {
+	Durin::FWorldSubsystemRegistration CollisionDebug({.Type = Durin::DCollisionDebugSubsystem::StaticClass()});
 	auto* Editor = MakeWorld();
 	auto* PIE = MakeWorld();
 	auto* Preview = MakeWorld();
 	ASSERT_TRUE(Editor->InitWorld({.Type = EWorldType::Editor}));
 	ASSERT_TRUE(PIE->InitWorld({.Type = EWorldType::PIE}));
 	ASSERT_TRUE(Preview->InitWorld({.Type = EWorldType::EditorPreview}));
-	EXPECT_EQ(Cast<DTickableWorldSubsystem>(Editor->GetSubsystem<DCollisionDebugSubsystem>()), nullptr);
+	auto* Debug = Editor->GetSubsystem<DCollisionDebugSubsystem>();
+	ASSERT_NE(Debug, nullptr);
+	EXPECT_EQ(Cast<DTickableWorldSubsystem>(Debug), nullptr);
 	Editor->SetCollisionDebugDrawEnabled(true);
 	EXPECT_FALSE(PIE->IsCollisionDebugDrawEnabled()); EXPECT_FALSE(Preview->IsCollisionDebugDrawEnabled());
 	ASSERT_TRUE(Editor->ActivatePersistentLevel());
 	FHitResult Hit; Hit.bBlockingHit = true;
-	Editor->GetSubsystem<DCollisionDebugSubsystem>()->RecordHit(Hit);
+	Debug->RecordHit(Hit);
 	EXPECT_TRUE(Editor->CaptureCollisionDebugSnapshot().LastBlockingHit.has_value());
 	ASSERT_TRUE(Editor->DeactivatePersistentLevel());
 	EXPECT_FALSE(Editor->CaptureCollisionDebugSnapshot().LastBlockingHit.has_value());
@@ -1113,7 +1115,7 @@ namespace Durin
 		auto SetEditorWorld(DWorld* World) -> void { EditorWorld = World; SetWorld(World); }
 		auto StartPlay(DLevel* Level) -> bool { return StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, nullptr); }
 		auto StartEngine() -> void { return InitializeEngineSubsystems(); }
-		auto StartEditor() -> void { return FEditorEngineTestAccess::StartEditor(*this); }
+		auto StartEditor() -> void { return FEditorEngineTestAccess::StartEditorWithInitializedAssets(*this); }
 		auto Dispatch(const std::function<void()>& Callback) -> void { Callback(); }
 		auto RequestSubsystemDeinitialization() -> void override
 		{

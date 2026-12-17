@@ -12,7 +12,6 @@
 #include "Engine/ComponentInstanceDataCache.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "EngineTestSupport.h"
 #include <gtest/gtest.h>
 
 namespace Durin::Tests::ObjectState
@@ -133,7 +132,6 @@ namespace Durin::Tests::ObjectState
 	{
 		FTransactionEngineWorld(Durin::EWorldType Type = Durin::EWorldType::Editor)
 		{
-			InitializeDObjectSystem();
 			World = Durin::TStrongObjectPtr<Durin::DWorld>(Durin::NewObject<Durin::DWorld>());
 			EXPECT_TRUE(World->InitWorld({.Type = Type}));
 			EXPECT_TRUE(World->ActivatePersistentLevel());

@@ -48,7 +48,6 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		FMountPoint{.VirtualRoot = "/Game/", .Owner = EMountOwner::ActiveProject, .Root = GameContent}};
 	Testing::FScopedMountRegistryFixture Mounts(Definitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModuleChecked("Water");

@@ -39,7 +39,6 @@
 
 TEST(FTextureCubeFactoryTests, ClassLookupDisambiguatesOverlappingExtensions)
 {
-	InitializeDObjectSystem();
 	const std::vector<const Durin::DFactory*> CubeCandidates =
 		Durin::DFactory::FindFactories(Durin::DTextureCube::StaticClass(), ".PNG");
 	ASSERT_EQ(CubeCandidates.size(), 1u);
@@ -180,9 +179,6 @@ namespace
 
 	auto InitializeCubeMount() -> std::filesystem::path
 	{
-		InitializeDObjectSystem();
-		if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-			Durin::InitializeAssetCompilingManager();
 		const std::filesystem::path Root =
 			Durin::Testing::GetTestWorkDirectory() / "TextureCubeImports";
 		static std::unordered_set<std::filesystem::path> InitializedRoots;
@@ -655,7 +651,6 @@ TEST(FTextureCubeTests, RejectsInvalidFacesBeforeSourceReplacement)
 
 TEST(FTextureCubeTests, SourceLayoutReflectionRetainsSixFaceCompatibilityValue)
 {
-	InitializeDObjectSystem();
 	EXPECT_EQ(static_cast<uint8>(Durin::ETextureCubeSourceLayout::SixFaces), 0u);
 	EXPECT_EQ(static_cast<uint8>(
 		Durin::ETextureCubeSourceLayout::EquirectangularPanorama), 1u);

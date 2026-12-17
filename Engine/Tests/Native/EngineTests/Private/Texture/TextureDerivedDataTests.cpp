@@ -1009,7 +1009,6 @@ TEST(FTexturePlatformSessionTests, CancellationPreservesOperationStatus)
 TEST(FTextureDerivedDataTests, ModuleBuildIdentitiesAreStableAndIndependent)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	const auto* Module = ITextureCompressorModule::Get();
 	ASSERT_NE(Module, nullptr);
 	std::array<uint64, 3> Identities;
@@ -1091,7 +1090,6 @@ TEST(FTextureDerivedDataTests, AdaptersRejectMismatchedBuilderIdentityBeforeRead
 	private:
 		std::vector<FBuildInputReference> Inputs;
 	};
-	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	const auto* Module = ITextureCompressorModule::Get();
 	ASSERT_NE(Module, nullptr);
 	auto Check = [](const auto& Action, const auto& Function) {
@@ -1127,7 +1125,6 @@ TEST(FTextureDerivedDataTests, ProducersRejectWrongSourceVersionsBeforeReadingRe
 	using namespace Durin;
 	using namespace Durin::DerivedData;
 	using namespace Durin::TexturePrivate;
-	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	const auto* Module = ITextureCompressorModule::Get();
 	ASSERT_NE(Module, nullptr);
 

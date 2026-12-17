@@ -36,7 +36,6 @@ namespace
 {
 	auto InitializeSingleAssetImportTests() -> std::filesystem::path
 	{
-		InitializeDObjectSystem();
 		const std::filesystem::path Root =
 			Durin::Testing::GetTestWorkDirectory() / "SingleAssetImportStage2";
 		static const bool Initialized = [&] {

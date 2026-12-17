@@ -60,7 +60,6 @@ namespace
 
 TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndices)
 {
-	InitializeDObjectSystem();
 
 	using Type = EMaterialProgramValueType;
 	using Mode = EMaterialTextureReadMode;
@@ -179,7 +178,6 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 #if DURIN_MATERIAL_GRAPH_WATER_TESTS
 TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 {
-	InitializeDObjectSystem();
 
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -241,7 +239,6 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 TEST(FMaterialGraphOperationsTests,
 	MakeSurfaceCatalogAndAggregateCommandsAreAtomic)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	// This exercises authored graph commands and normalization, not shader publication.
@@ -299,7 +296,6 @@ TEST(FMaterialGraphOperationsTests,
 
 TEST(FMaterialGraphOperationsTests, PaletteSearchFindsAliasesAndHonorsVisibility)
 {
-	InitializeDObjectSystem();
 	const auto Rows = SearchCatalog("");
 	for (const auto& Row : Rows)
 	{
@@ -326,7 +322,6 @@ TEST(FMaterialGraphOperationsTests, PaletteSearchFindsAliasesAndHonorsVisibility
 
 TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptionalSwitchInputs)
 {
-	InitializeDObjectSystem();
 
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -381,7 +376,6 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 
 TEST(FMaterialGraphOperationsTests, PaletteOffersOneActionPerCompatibleExpressionClass)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	const auto Catalog = EnumerateCatalog();
@@ -427,7 +421,6 @@ TEST(FMaterialGraphOperationsTests, PaletteOffersOneActionPerCompatibleExpressio
 
 TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveMath)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -537,7 +530,6 @@ namespace
 
 TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWithRuntimeValidation)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -714,7 +706,6 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 
 TEST(FMaterialGraphOperationsTests, PaletteCreationAddsVisibleDefaultsInOneTransaction)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	const std::vector<FMaterialGraphCatalogEntry> Catalog =
@@ -752,7 +743,6 @@ TEST(FMaterialGraphOperationsTests, PaletteCreationAddsVisibleDefaultsInOneTrans
 TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAndReplaysAtomically)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -811,7 +801,6 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 
 TEST(FMaterialGraphOperationsTests, ConstantPaletteUsesOneEntryAndTypeChangesPreserveValidGraphs)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	auto Entries = SearchCatalog("constant");
@@ -894,7 +883,6 @@ TEST(FMaterialGraphOperationsTests, ClassActionsUseEditedMaskAndTextureOutputsFo
 {
 	using Type = EMaterialProgramValueType;
 	using Dimension = EMaterialTextureDimension;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -936,7 +924,6 @@ TEST(FMaterialGraphOperationsTests, ClassActionsUseEditedMaskAndTextureOutputsFo
 
 TEST(FMaterialGraphOperationsTests, InvalidCreationActionsLeaveGraphAndHistoryUnchanged)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));

@@ -25,7 +25,6 @@
 
 TEST(FMaterialGraphOperationsTests, PresentationWritesPreserveSemanticStateAndDuplicateWithMaterial)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = MakeExpandedGraphMaterial("PresentationResults");
 	ASSERT_NE(Material, nullptr);
 	const auto ProgramRevision = Material->GetMaterialProgramRevision();
@@ -122,7 +121,6 @@ TEST(FMaterialGraphOperationsTests, PresentationSanitizationIsIndependentAndBoun
 
 TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndTransactional)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = MakeExpandedGraphMaterial("MaterialOutputMovement");
 	ASSERT_NE(Material, nullptr);
 	const uint64 Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
@@ -171,7 +169,6 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputMovementIsPresentationOnlyAndT
 
 TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordinates)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	auto* Target = NewObject<DMaterial>();
 
@@ -217,7 +214,6 @@ TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordin
 
 TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependenciesAndPreservesLabels)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Base = NewObject<DMaterialExpressionMakeMaterialAttributes>();
@@ -265,7 +261,6 @@ TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependencie
 
 TEST(FMaterialGraphOperationsTests, MaximumGraphLayoutIsDeterministicAndPresentationOnly)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Testing::FTestMaterialExpressionGraph Graph;
@@ -307,7 +302,6 @@ TEST(FMaterialGraphOperationsTests, MaximumGraphLayoutIsDeterministicAndPresenta
 
 TEST(FMaterialGraphOperationsTests, LayoutReducesDenseCrossingsAndAvoidsSelectedCollisions)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Testing::FTestMaterialExpressionGraph Graph;
@@ -375,7 +369,6 @@ TEST(FMaterialGraphOperationsTests, LayoutReducesDenseCrossingsAndAvoidsSelected
 TEST(FMaterialGraphOperationsTests,
 	ClipboardPasteRemapsIdentityPreservesExternalLinksAndRejectsAtomically)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = MakeExpandedGraphMaterial("ClipboardMaterial");
 	ASSERT_NE(Material, nullptr);
 	auto Constant = Testing::MakeGraphExpression<DMaterialExpressionVector3Constant>();
@@ -483,7 +476,6 @@ TEST(FMaterialGraphOperationsTests,
 
 TEST(FMaterialGraphOperationsTests, CrossGraphPasteUsesExpressionObjectsAndReplaysOutputSlots)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -553,7 +545,6 @@ TEST(FMaterialGraphOperationsTests, CrossGraphPasteUsesExpressionObjectsAndRepla
 
 TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemapsCompleteLinks)
 {
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Source = NewObject<DMaterial>();
 	auto* Target = NewObject<DMaterial>();
@@ -604,7 +595,6 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemap
 
 TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindingsAtomically)
 {
-	InitializeDObjectSystem();
 	auto* Source = NewObject<DMaterialFunction>();
 	auto* Target = NewObject<DMaterialFunction>();
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Source));
@@ -656,7 +646,6 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindin
 
 TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndRejectsConflictsAtomically)
 {
-	InitializeDObjectSystem();
 	DMaterial* Source = NewObject<DMaterial>();
 	DMaterial* Target = NewObject<DMaterial>();
 	FMaterialParameterDefinition Definition;
@@ -735,7 +724,6 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 
 TEST(FMaterialGraphOperationsTests, SameRootClipboardCreatesIndependentSnapshotOwners)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
@@ -765,7 +753,6 @@ TEST(FMaterialGraphOperationsTests, SameRootClipboardCreatesIndependentSnapshotO
 
 TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCollection)
 {
-	InitializeDObjectSystem();
 	DMaterial* Source = NewObject<DMaterial>();
 	DTexture2D* Texture = NewObject<DTexture2D>();
 	TWeakObjectPtr<DTexture2D> WeakTexture(Texture);
@@ -804,7 +791,6 @@ TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCo
 
 TEST(FMaterialGraphOperationsTests, MovePublishesOnlyChangedPositionsAndKeepsTheReplayBaseline)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Moved = Testing::CreateGraphConstant(*Graph, .5f, 40, 80);
@@ -845,7 +831,6 @@ TEST(FMaterialGraphOperationsTests, MovePublishesOnlyChangedPositionsAndKeepsThe
 
 TEST(FMaterialGraphOperationsTests, MoveNodesPreservesIndependentPresentationEdits)
 {
-	InitializeDObjectSystem();
 	for (const bool bFunction : {false, true})
 	{
 		SCOPED_TRACE(bFunction);
@@ -923,7 +908,6 @@ TEST(FMaterialGraphOperationsTests, MoveNodesPreservesIndependentPresentationEdi
 
 TEST(FMaterialGraphOperationsTests, MoveNodesValidatesPositionsAndRestoresFallback)
 {
-	InitializeDObjectSystem();
 	for (const bool bFunction : {false, true})
 	{
 		SCOPED_TRACE(bFunction);
@@ -972,7 +956,6 @@ TEST(FMaterialGraphOperationsTests, MoveNodesValidatesPositionsAndRestoresFallba
 
 TEST(FMaterialGraphOperationsTests, FunctionLayoutUsesPositionHistoryAndPreservesLabels)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function.Get()));
 	const auto First = Testing::CreateGraphConstant(*AuthoringGraph, .5f, 0, 0);
@@ -999,7 +982,6 @@ TEST(FMaterialGraphOperationsTests, FunctionLayoutUsesPositionHistoryAndPreserve
 
 TEST(FMaterialGraphOperationsTests, LayoutRejectionsLeaveAuthoredPositionsUnchanged)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));

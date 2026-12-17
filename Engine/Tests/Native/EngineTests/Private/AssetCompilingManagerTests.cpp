@@ -98,7 +98,6 @@ namespace
 
 TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLifecycle)
 {
-	InitializeDObjectSystem();
 	auto& Aggregate = FAssetCompilingManager::Get();
 	Aggregate.Start();
 	EXPECT_TRUE(Aggregate.IsAcceptingRequests());

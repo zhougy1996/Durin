@@ -19,7 +19,6 @@
 
 TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclarations)
 {
-	InitializeDObjectSystem();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>();
 	Durin::FDetailLayoutBuilder TextureLayout;
@@ -45,7 +44,6 @@ TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclar
 
 TEST(FAssetDetailCustomizationTests, PreservesPreviewCancellationAndAssetUndoRedo)
 {
-	InitializeDObjectSystem();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	// Undo deserializes the authored texture, including its bulk-data identity.
 	auto Image = Durin::Image::FImage::TryCreate({.Width = 2, .Height = 2,
@@ -118,7 +116,6 @@ TEST(FAssetDetailCustomizationTests, DrawsBothLayoutsThroughTheSharedPropertyTab
 			Durin::MaterialEditor::CreateMaterialParameterCollectionDetails();
 	};
 
-	InitializeDObjectSystem();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>();
 	ImGuiContext* ImContext = ImGui::CreateContext();

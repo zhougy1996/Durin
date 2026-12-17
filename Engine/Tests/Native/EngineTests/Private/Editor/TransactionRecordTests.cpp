@@ -4,7 +4,6 @@ using namespace Durin::Tests::ObjectState;
 
 TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndBothObjectFieldKinds)
 {
-	InitializeDObjectSystem();
 	auto* Owner = Durin::NewObject<DTransactionRecordOwner>();
 	Durin::TStrongObjectPtr<Durin::DObject> OwnerRoot(Owner);
 	auto* Outer = Durin::NewObject<Durin::DObject>();
@@ -49,7 +48,6 @@ TEST(FTransactionObjectRecordTests, CollectorTraversalRetainsTargetAndBothObject
 
 TEST(FTransactionObjectRecordTests, MarkedGarbageTargetIsNotRescued)
 {
-	InitializeDObjectSystem();
 	auto* Owner = Durin::NewObject<DTransactionRecordOwner>();
 	Durin::TStrongObjectPtr<Durin::DObject> OwnerRoot(Owner);
 	auto* Target = Durin::NewObject<DTransactionRecordParticipant>();
@@ -64,7 +62,6 @@ TEST(FTransactionObjectRecordTests, MarkedGarbageTargetIsNotRescued)
 TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndCountsAsAChange)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	std::vector<std::string> Trace; Target->CaptureTrace = &Trace;
 	Target->bAnnotationEnabled = true; Target->SupplementalValue = 17;
@@ -79,7 +76,6 @@ TEST(FTransactionObjectRecordTests, AnnotationPrecedesSerializationAndCountsAsAC
 TEST(FTransactionObjectRecordTests, DataSizeCountsOnlyThePrimarySerializedPayload)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true; Target->AnnotationBytes = std::numeric_limits<size_t>::max();
 	const auto Baseline = CaptureSerializedObject(*Target);
@@ -98,7 +94,6 @@ TEST(FTransactionObjectRecordTests, DataSizeCountsOnlyThePrimarySerializedPayloa
 TEST(FTransactionObjectRecordTests, DefaultAnnotationCompletionCallsBaseObjectCompletion)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true;
 	auto Annotation = Target->FindOrCreateTransactionAnnotation();
@@ -111,7 +106,6 @@ TEST(FTransactionObjectRecordTests, DefaultAnnotationCompletionCallsBaseObjectCo
 TEST(FTransactionObjectRecordTests, UndoRedoRestoreTheGeneratedNameAndExactKey)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DObject> Owner(NewObject<DObject>());
 	auto* Child = NewObject<DTransactionRecordParticipant>(Owner.Get(), "Original");
@@ -139,7 +133,6 @@ TEST(FTransactionObjectRecordTests, UndoRedoRestoreTheGeneratedNameAndExactKey)
 TEST(FTransactionObjectRecordTests, UndoOuterMoveDisplacesOccupantAndPreservesBothKeys)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DObject> From(NewObject<DObject>());
 	TStrongObjectPtr<DObject> To(NewObject<DObject>());
@@ -178,7 +171,6 @@ TEST(FTransactionObjectRecordTests, UndoOuterMoveDisplacesOccupantAndPreservesBo
 TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcrossGC)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>());
 	auto* Child = NewObject<DTransactionRecordParticipant>(Owner.Get(), "DeleteChild");
@@ -240,7 +232,6 @@ TEST(FTransactionObjectRecordTests, UndoDeletionRestoresLivenessAndReferencesAcr
 TEST(FTransactionObjectRecordTests, ApplyBeforeCancelRestoresDeletedObjectAndItsOwner)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Owner(NewObject<DTransactionRecordParticipant>());
 	auto* Child = NewObject<DTransactionRecordParticipant>(Owner.Get(), "CancelChild");

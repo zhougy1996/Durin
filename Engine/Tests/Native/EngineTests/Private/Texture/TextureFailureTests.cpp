@@ -45,7 +45,6 @@ namespace
 
 TEST(FTexture2DTests, RejectsUnsupportedSourceWithoutCreatingAsset)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	const std::filesystem::path Source = Durin::Testing::GetTestWorkDirectory() / "UnsupportedTexture.gif";
 	std::ofstream(Source, std::ios::binary | std::ios::trunc) << "not an image";
@@ -61,7 +60,6 @@ TEST(FTexture2DTests, RejectsUnsupportedSourceWithoutCreatingAsset)
 
 TEST(FTexture2DTests, FailureStateRecordsMissingCanonicalDataOnPostLoad)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	Durin::FPackagePath AssetPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/FailureTestMissing", AssetPath));
@@ -79,7 +77,6 @@ TEST(FTexture2DTests, FailureStateRecordsMissingCanonicalDataOnPostLoad)
 
 TEST(FTexture2DTests, FailureState_ReadyAfterSuccessfulPostLoad)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root =
 		Durin::Testing::GetTestWorkDirectory() / "TextureFailureMount";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
@@ -100,7 +97,6 @@ TEST(FTexture2DTests, FailureState_ReadyAfterSuccessfulPostLoad)
 
 TEST(FTexture2DTests, MissingSourceAndCorruptDdcRebuildFromAuthoredPixels)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureInvalidateDerivedDataCache");
 	const std::filesystem::path Root =
@@ -159,7 +155,6 @@ TEST(FTexture2DTests, MissingSourceAndCorruptDdcRebuildFromAuthoredPixels)
 
 TEST(FTexture2DTests, ScheduledReimportPublishesOnce)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureAsyncUnloadCache");
 	const std::filesystem::path Source =
@@ -194,7 +189,6 @@ TEST(FTexture2DTests, ScheduledReimportPublishesOnce)
 TEST(FTexture2DTests, PostEditChangeUsesObjectQueriesAndManagerNotification)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(Testing::GetTestWorkDirectory() / "PostEditTextureCache");
 	const auto Input = Testing::GetTestWorkDirectory() / "PostEdit.png";
 	WriteTextureFixture(Input);
@@ -253,7 +247,6 @@ TEST(FTexture2DTests, PostEditChangeUsesObjectQueriesAndManagerNotification)
 
 TEST(FTexture2DTests, ReimportSaveFailureIsSeparateAndRetainsCommittedData)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "ReimportSaveFailure");
 	const auto Input = Durin::Testing::GetTestWorkDirectory() / "Input.png";
@@ -292,7 +285,6 @@ TEST(FTexture2DTests, ReimportSaveFailureIsSeparateAndRetainsCommittedData)
 
 TEST(FTexture2DTests, ImportedCommitRejectsInvalidMetadataAndRetiresPriorCompilation)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "ImportedSourceCommit");
 	const auto Original = Durin::Testing::GetTestWorkDirectory() / "Original.png";
@@ -342,7 +334,6 @@ TEST(FTexture2DTests, ImportedCommitRejectsInvalidMetadataAndRetiresPriorCompila
 
 TEST(FTexture2DTests, ReimportManagerSavesOnlyWhenRequested)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureImportRollbackDdc");
@@ -460,7 +451,6 @@ namespace
 		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		auto SetUp() -> void override
 		{
-			InitializeDObjectSystem();
 			RenderQueue.emplace();
 		}
 		auto TearDown() -> void override
@@ -569,7 +559,6 @@ TEST_F(FTextureResourceLifetimeTests, QueuedReleaseRetainsResourceUntilInitializ
 
 TEST(FTextureResourceAdmissionTests, MissingPlatformDataDoesNotAdmitWork)
 {
-	InitializeDObjectSystem();
 
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	Texture->UpdateResource();
@@ -579,7 +568,6 @@ TEST(FTextureResourceAdmissionTests, MissingPlatformDataDoesNotAdmitWork)
 
 TEST(FTextureResourceAdmissionTests, MissingRHIRejectsSynchronouslyWithoutTaskExecutor)
 {
-	InitializeDObjectSystem();
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	Texture->SetPlatformData(std::make_unique<Durin::FTexturePlatformData>(MakeSingleMipPlatformData()));

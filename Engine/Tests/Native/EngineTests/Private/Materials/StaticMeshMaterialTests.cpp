@@ -42,7 +42,6 @@ namespace
 
 TEST(FStaticMeshMaterialTests, ImportedStaticMeshBuildsLODSectionsAndMaterialSlots)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "StaticMeshImports";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	Durin::Testing::RegisterMountPointForTests("/MeshImportTests/", Root.generic_string() + "/");
@@ -96,7 +95,6 @@ TEST(FStaticMeshMaterialTests, ImportedStaticMeshBuildsLODSectionsAndMaterialSlo
 
 TEST(FStaticMeshMaterialTests, StaticMeshMaterialSlotDefinitionsRoundTripWithDefaults)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "StaticMeshSlotRoundTrip";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	Durin::Testing::RegisterMountPointForTests("/StaticMeshSlotRoundTrip/", Root.generic_string() + "/");
@@ -172,7 +170,6 @@ TEST(FStaticMeshMaterialTests, StaticMeshMaterialSlotDefinitionsRoundTripWithDef
 
 TEST(FStaticMeshMaterialTests, StaticMeshMaterialSlotReconciliationPreservesStableIndices)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "StaticMeshSlotReimport";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	Durin::Testing::RegisterMountPointForTests("/StaticMeshSlotReimport/", Root.generic_string() + "/");
@@ -400,7 +397,6 @@ namespace
 	template<typename TComponent>
 	auto VerifyComponentOverridesRoundTrip(std::string_view FixtureName) -> void
 	{
-		InitializeDObjectSystem();
 		const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / FixtureName;
 		Durin::Testing::RemoveTestWorkDirectory(Root);
 		Durin::Testing::RegisterMountPointForTests(std::format("/{}/", FixtureName), Root.generic_string() + "/");
@@ -507,7 +503,6 @@ TEST(FStaticMeshMaterialTests, SplineMeshComponentOverridesRoundTripAfterMeshDep
 TEST(FStaticMeshMaterialTests, OverrideValidationRetainsCountsAndIncompatibleObjectContext)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	std::vector<TObjectPtr<DMaterialInterface>> Overrides(MaximumMeshMaterialSlots + 1);
 	const auto Count = ValidateStaticMeshMaterialOverrides(Overrides);
 	EXPECT_EQ(Count.error().Code, EStaticMeshMaterialOverrideError::TooManySlots);

@@ -19,6 +19,7 @@ if(DURIN_WITH_EDITOR)
 endif()
 
 durin_add_native_test(AssetPackageTests
+	ENVIRONMENTS asset
 	KIND feature
 	DOMAINS asset-package
 	${_durin_asset_package_runtime_policy}

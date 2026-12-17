@@ -56,7 +56,7 @@ durin_add_native_test(SceneImportVulkanTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Owns the Vulkan-backed static-model import acceptance lifecycle."
 )
@@ -101,7 +101,7 @@ durin_add_native_test(ThumbnailTests
 	COMPILE_DEFINITIONS CONTENTBROWSER_EXPORTS
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS task authored-shaders asset-build-modules
+	ENVIRONMENTS task authored-shaders asset-build-modules asset
 	HEAVY_RUNTIME_RATIONALE "Exercises renderer-backed editor thumbnail generation and caching."
 )
 
@@ -283,7 +283,7 @@ durin_add_native_test(ThumbnailVulkanTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises thumbnail generation, disk readback, resource revision recovery, and cancellation on Vulkan."

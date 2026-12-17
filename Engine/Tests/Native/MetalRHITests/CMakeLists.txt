@@ -52,7 +52,7 @@ durin_add_native_test(MetalSceneQualificationTests
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
     REQUIRES editor
     REQUIREMENT_RATIONALE "Compiles authored scene shaders for production RDG route qualification."
-    ENVIRONMENTS authored-shaders
+    ENVIRONMENTS authored-shaders asset
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
     HEAVY_RUNTIME_RATIONALE "Exercises headless native Metal graph stages, attachment handoffs, readback and failure propagation."
     TIMEOUT 600
@@ -71,7 +71,7 @@ durin_add_native_test(MetalSkyLightingTests
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
     REQUIRES editor
     REQUIREMENT_RATIONALE "Builds authored HDR cubes and production sky-light shaders."
-    ENVIRONMENTS authored-shaders
+    ENVIRONMENTS authored-shaders asset
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
     HEAVY_RUNTIME_RATIONALE "Exercises headless Metal scene-owned environment filtering and GPU readback."
     TIMEOUT 600
@@ -91,7 +91,7 @@ durin_add_native_test(MetalCookedScenePreparationTests
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
     REQUIRES editor
     REQUIREMENT_RATIONALE "Builds binary material/fixed products before retiring ShaderBuild for cooked runtime qualification."
-    ENVIRONMENTS authored-shaders
+    ENVIRONMENTS authored-shaders asset
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
     HEAVY_RUNTIME_RATIONALE "Exercises compiler-free native Metal scene preparation, first draw and scene release."
     TIMEOUT 300

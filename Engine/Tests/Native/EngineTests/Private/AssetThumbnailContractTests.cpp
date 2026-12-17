@@ -46,7 +46,6 @@ namespace Durin
 
 		auto MakePath(std::string_view Value) -> FPackagePath
 		{
-			InitializeDObjectSystem();
 			const std::filesystem::path Root = Testing::GetTestWorkDirectory() / "AssetThumbnailContracts";
 			static std::unordered_set<std::filesystem::path> RegisteredRoots;
 			if (RegisteredRoots.insert(Root).second)

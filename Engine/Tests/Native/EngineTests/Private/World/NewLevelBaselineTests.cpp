@@ -111,7 +111,6 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 {
 	std::optional<Durin::UnifiedError::FError> LevelLoadError;
 	std::optional<Durin::UnifiedError::FError> MeshLoadError;
-	InitializeDObjectSystem();
 	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
 		Durin::InitializeAssetCompilingManager();
 	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");

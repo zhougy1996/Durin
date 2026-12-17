@@ -7,7 +7,6 @@
 TEST(FReflectedPropertyEditSessionTests,
 	GenericVolumetricCloudPropertyCommitsAndUndoRedoes)
 {
-	InitializeDObjectSystem();
 	auto* Component = Durin::NewObject<Durin::DVolumetricCloudComponent>();
 	auto* Proposal = Durin::NewObject<Durin::DVolumetricCloudComponent>();
 	auto* Priority = Component->GetClass()->FindPropertyByName(
@@ -61,7 +60,6 @@ TEST(FReflectedPropertyEditSessionTests,
 
 TEST(FReflectedPropertyEditSessionTests, GenericHookPipelineAppliesNestedStructField)
 {
-	InitializeDObjectSystem();
 	auto* Camera = Durin::NewObject<Durin::DCameraComponent>();
 	auto* ProposedCamera = Durin::NewObject<Durin::DCameraComponent>();
 	auto* Projection = static_cast<Durin::FStructProperty*>(Camera->GetClass()->FindPropertyByName("ProjectionSettings"));
@@ -90,7 +88,6 @@ TEST(FReflectedPropertyEditSessionTests, GenericHookPipelineAppliesNestedStructF
 
 TEST(FReflectedPropertyEditSessionTests, RelativeTransformHookNormalizesAndRefreshesHierarchyAcrossCancel)
 {
-	InitializeDObjectSystem();
 	auto* Parent = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Child = Durin::NewObject<Durin::DSceneComponent>();
 	auto* ProposalObject = Durin::NewObject<Durin::DSceneComponent>();

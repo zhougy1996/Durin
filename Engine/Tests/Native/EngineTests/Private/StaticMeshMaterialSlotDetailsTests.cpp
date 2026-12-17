@@ -56,7 +56,6 @@ namespace
 
 TEST(FStaticMeshMaterialSlotDetailsTests, BuildsFixedRowsSourcesAndKeepsDormantOverridesHidden)
 {
-	InitializeDObjectSystem();
 	auto* Default = Durin::NewObject<Durin::DMaterial>();
 	auto* Override = Durin::NewObject<Durin::DMaterial>();
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -117,7 +116,6 @@ TEST(FStaticMeshMaterialSlotDetailsTests, BuildsFixedRowsSourcesAndKeepsDormantO
 
 TEST(FStaticMeshMaterialSlotDetailsTests, FiltersMaterialTypesAndUsesIndexScopedRootTransactions)
 {
-	InitializeDObjectSystem();
 	auto* First = Durin::NewObject<Durin::DMaterial>();
 	auto* Second = Durin::NewObject<Durin::DMaterial>();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
@@ -184,7 +182,6 @@ TEST(FStaticMeshMaterialSlotDetailsTests, FiltersMaterialTypesAndUsesIndexScoped
 
 TEST(FStaticMeshMaterialSlotDetailsTests, CustomizationHidesCollectionsAndTransactionsDirtyThePackage)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "StaticMeshSlotDetails";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	Durin::Testing::RegisterMountPointForTests("/StaticMeshSlotDetails/", Root.generic_string() + "/");

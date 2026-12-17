@@ -23,7 +23,6 @@
 #include "Materials/MaterialInstance.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
-#include "EngineTestSupport.h"
 #include "NativeTestSupport.h"
 
 #include <gtest/gtest.h>
@@ -204,18 +203,12 @@ namespace
 	class FManagedEditObserver
 	{
 	private:
-		static auto CreateObject() -> DReflectedTransactionTestObject*
-		{
-			InitializeDObjectSystem();
-			return Durin::NewObject<DReflectedTransactionTestObject>();
-		}
-
 		DReflectedTransactionTestObject* ManagedObject = nullptr;
 		Durin::TStrongObjectPtr<Durin::DObject> StrongObject;
 
 	public:
 		FManagedEditObserver()
-			: ManagedObject(CreateObject())
+			: ManagedObject(Durin::NewObject<DReflectedTransactionTestObject>())
 			, StrongObject(ManagedObject)
 			, Changes(ManagedObject->Changes)
 			, PreChange(ManagedObject->PreChange)
@@ -337,7 +330,6 @@ namespace
 
 	auto MakeReflectedRevisionTestPackage() -> Durin::DPackage*
 	{
-		InitializeDObjectSystem();
 		Durin::Testing::FScopedMountRegistryFixture MountFixture;
 		Durin::Testing::RegisterMountPointForTests(
 			"/ReflectedRevisionTests/",

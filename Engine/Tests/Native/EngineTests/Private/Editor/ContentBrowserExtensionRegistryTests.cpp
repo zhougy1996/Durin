@@ -128,7 +128,6 @@ namespace Durin::ContentBrowser
 
 	TEST(FContentBrowserExtensionRegistryTests, BuiltInFilterShortcutsUseDefinitionCategoryPaths)
 	{
-		InitializeDObjectSystem();
 		using namespace Private;
 		const std::vector<std::pair<EContentBrowserTypeFilter, std::string>> Cases{
 			{EContentBrowserTypeFilter::Levels, "Level"}, {EContentBrowserTypeFilter::StaticMeshes, "Meshes"},
@@ -152,7 +151,6 @@ namespace Durin::ContentBrowser
 
 	TEST(FContentBrowserExtensionRegistryTests, DefinitionsAndExtrasWithdrawIndependently)
 	{
-		InitializeDObjectSystem();
 		auto* Definition = NewObject<FBrowserTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
@@ -174,7 +172,6 @@ namespace Durin::ContentBrowser
 
 	TEST(FContentBrowserExtensionRegistryTests, DefinitionsDriveMetadataAndNestedFiltersWithoutLoadingAssets)
 	{
-		InitializeDObjectSystem();
 		auto* Definition = NewObject<FBrowserTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
@@ -284,7 +281,6 @@ namespace Durin::ContentBrowser
 
 	TEST(FContentBrowserExtensionRegistryTests, AssetCreationDefersPersistenceUntilFinalNameConfirmed)
 	{
-		InitializeDObjectSystem();
 		const auto Root = Testing::CreateTestFixtureDirectory("DeferredAssetCreation");
 		const std::array Definitions{FMountPoint{
 			.VirtualRoot = "/DeferredCreation/", .Owner = EMountOwner::Test,
@@ -372,7 +368,6 @@ namespace Durin::ContentBrowser
 
 	TEST(FContentBrowserExtensionRegistryTests, AssetCreationRejectsInvalidNamesAndAcceptsValidName)
 	{
-		InitializeDObjectSystem();
 		const auto Root = Testing::CreateTestFixtureDirectory("AssetCreationRetry");
 		const std::array Definitions{FMountPoint{
 			.VirtualRoot = "/CreationRetry/", .Owner = EMountOwner::Test,
@@ -576,7 +571,6 @@ namespace Durin::ContentBrowser
 		using namespace Private;
 		std::string Error;
 		int Invocations = 0;
-		InitializeDObjectSystem();
 		auto* Definition = NewObject<FBrowserTestDefinition>();
 		Definition->ClassPath = "Plugin::DNovelAsset"; Definition->DisplayName = "Novel Asset";
 		Definition->Icon = "custom icon"; Definition->Categories = {{"Texture"}};
@@ -724,7 +718,6 @@ namespace Durin::ContentBrowser
 	{
 		using namespace Private;
 		std::string Error;
-		InitializeDObjectSystem();
 		auto* Definition = NewObject<FBrowserTestDefinition>();
 		Definition->ClassPath = "FilterTest::DVolumeTexture"; Definition->DisplayName = "Localized Material label";
 		Definition->Icon = "texture"; Definition->Categories = {{"Texture"}};

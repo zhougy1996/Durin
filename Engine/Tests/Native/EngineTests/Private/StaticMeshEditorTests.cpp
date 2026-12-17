@@ -58,7 +58,6 @@ TEST(FStaticMeshEditorTests, PreviewControllerFramesAndNavigatesDeterministicall
 
 TEST(FStaticMeshEditorTests, ModulePublishesMetadataAndRendererWithoutCreatingASharedToolkit)
 {
-	InitializeDObjectSystem();
 	auto& Thumbnails = Durin::GetDefaultThumbnailManager();
 	Durin::FStaticMeshEditorModule Module;
 	Durin::FModuleTestHarness Harness("StaticMeshEditor");
@@ -117,7 +116,6 @@ TEST(FStaticMeshEditorTests, ThumbnailConflictDoesNotAffectEditorDiscovery)
 
 TEST(FStaticMeshEditorTests, ReusesOneDocumentPerMeshAndSupportsCloseReopen)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "StaticMeshEditorDocuments";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	std::filesystem::create_directories(Root / "Content");

@@ -27,7 +27,6 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
@@ -105,7 +104,6 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 static void VerifyDisabledStaticSwitchDeletion(bool bReflectedEdit)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	auto& Switch = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool},
@@ -187,7 +185,6 @@ TEST(FMaterialPackageTests, ReflectedDisabledSwitchDeletionPreservesInheritedMap
 TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
@@ -224,7 +221,6 @@ TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap
 
 TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "Materials";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	Durin::Testing::RegisterMountPointForTests("/MaterialTests/", Root.generic_string() + "/");
@@ -414,7 +410,6 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRename)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
@@ -443,7 +438,6 @@ TEST(FMaterialPackageTests, StaticOverrideRecoversItsNameOnReparentAndTracksRena
 TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOverride)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Parent(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
@@ -481,7 +475,6 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 {
 	std::optional<Durin::UnifiedError::FError> RejectedError;
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::GetTestWorkDirectory() / "MaterialExpressions";
 	Testing::RemoveTestWorkDirectory(Root);
 	Testing::RegisterMountPointForTests("/MaterialExpressionTests/", Root.generic_string() + "/");
@@ -622,7 +615,6 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 TEST(FMaterialPackageTests, MissingInstanceCustomVersionRejectsInstanceWithoutChangingParent)
 {
 	std::optional<Durin::UnifiedError::FError> BaseLoadError;
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "LegacyMaterials";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	Durin::Testing::RegisterMountPointForTests("/LegacyMaterialTests/", Root.generic_string() + "/");
@@ -690,7 +682,6 @@ TEST(FMaterialPackageTests, MissingInstanceCustomVersionRejectsInstanceWithoutCh
 TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesInstanceDuplication)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::GetTestWorkDirectory() / "MixedMaterialVersions";
 	Testing::RegisterMountPointForTests("/MixedMaterialVersions/", Root.generic_string() + "/");
 	FPackagePath Path;
@@ -764,7 +755,6 @@ TEST(FMaterialPackageTests, MixedPackageRequiresAllVersionDomainsAndPreservesIns
 TEST(FMaterialPackageTests, StandaloneMakeRequiresOutputVersionBeforeBindingItsFields)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture Registry;
 	const auto Root = Testing::CreateTestFixtureDirectory("MakeOutputVersion");
 	Testing::RegisterMountPointForTests("/MakeOutputVersion/", Root.generic_string() + "/");
@@ -823,7 +813,6 @@ TEST(FMaterialPackageTests, StandaloneMakeRequiresOutputVersionBeforeBindingItsF
 TEST(FMaterialPackageTests, StandaloneSetRequiresOutputVersion)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture Registry;
 	const auto Root = Testing::CreateTestFixtureDirectory("SetOutputVersion");
 	Testing::RegisterMountPointForTests("/SetOutputVersion/", Root.generic_string() + "/");
@@ -880,7 +869,6 @@ TEST(FMaterialPackageTests, StandaloneSetRequiresOutputVersion)
 TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDuplicate)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::CreateTestFixtureDirectory("MaterialGraphRestart");
 	Testing::RegisterMountPointForTests("/MaterialGraphRestart/", Root.generic_string() + "/");
@@ -1025,7 +1013,6 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::GetTestWorkDirectory() / "MaterialOutputModes";
 	Testing::RemoveTestWorkDirectory(Root);
 	Testing::RegisterMountPointForTests("/MaterialOutputModes/", Root.generic_string() + "/");

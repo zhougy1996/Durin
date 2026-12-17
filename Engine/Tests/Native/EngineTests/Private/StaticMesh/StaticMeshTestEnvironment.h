@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeAssetRuntimeTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "CoreMinimal.h"
@@ -22,7 +23,7 @@ namespace
 		{
 			Tasks.emplace();
 			Durin::Testing::LoadAssetBuildModulesForTests();
-			InitializeDObjectSystem();
+			Durin::Testing::InitializeAssetSystemForTests();
 			Durin::InitializeAssetCompilingManager();
 			Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 			ASSERT_FALSE(Durin::IsRenderingThreadRunning());

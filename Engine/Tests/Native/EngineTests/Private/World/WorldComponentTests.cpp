@@ -14,7 +14,6 @@
 TEST(FActorComponentTests, TransientRemnantDoesNotDirtyLevelDuringGarbageCollection)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	const auto Root = Testing::CreateTestFixtureDirectory("GeneratedRemnants");
 	Testing::RegisterMountPointForTests("/GeneratedRemnants/", Root.generic_string() + "/");
 	FPackagePath Path;
@@ -93,7 +92,6 @@ TEST(FDirectionalLightTests, SceneDataRemainsDarkUntilPopulatedByAComponent)
 
 TEST(FDirectionalLightTests, LinearColorRoundTripsThroughLevelAssets)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "DirectionalLightLevels";
 	static std::unordered_set<std::filesystem::path> InitializedRoots;
 	if (InitializedRoots.insert(Root).second)
@@ -264,7 +262,6 @@ TEST(FSceneComponentTests, ConvertsWorldAndRelativeTransformsAcrossHierarchy)
 
 TEST(FSceneComponentTests, EqualTransformSettersDoNotDirtyTheOwningPackage)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "SceneComponentLevels";
 	static std::unordered_set<std::filesystem::path> InitializedRoots;
 	if (InitializedRoots.insert(Root).second)

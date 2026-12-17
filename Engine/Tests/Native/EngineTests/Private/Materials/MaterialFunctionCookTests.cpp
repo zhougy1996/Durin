@@ -43,7 +43,6 @@ namespace
 		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		auto SetUp() -> void override
 		{
-			InitializeDObjectSystem();
 			// Full cook emits the fixed shader library as well as material programs.
 			// Register its renderer-owned inventory independently of other test suites.
 			ASSERT_FALSE(Durin::IsRenderingThreadRunning());
@@ -69,7 +68,6 @@ TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("CookStructuralNormal");
 	std::filesystem::create_directories(Root / "Content");
@@ -116,7 +114,6 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAss
 {
 	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("CookStandardMaterialFixture");
 	std::filesystem::create_directories(Root / "Content/Materials/Functions");

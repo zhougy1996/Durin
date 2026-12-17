@@ -140,7 +140,6 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
@@ -251,7 +250,6 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 	using namespace Durin::Tests;
 	using P = EMaterialProperty;
 	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("Water"));
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
@@ -503,7 +501,6 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	using namespace Durin;
 	using namespace Durin::Tests;
 	using P = EMaterialProperty;
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
@@ -793,7 +790,6 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	using namespace Durin;
 	using namespace Durin::Tests;
 	using P = EMaterialProperty;
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();

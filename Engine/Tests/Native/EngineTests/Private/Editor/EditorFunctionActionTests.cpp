@@ -14,7 +14,6 @@
 #include "Components/PointLightComponent.h"
 #include "Rendering/LightSceneProxy.h"
 #include "Editor/EditorTransactionTestSupport.h"
-#include "EngineTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 
@@ -180,15 +179,9 @@ namespace
 		auto* Package = CreatePackage(Path);
 		return Package;
 	}
-
-	class FEditorFunctionTests : public testing::Test
-	{
-	protected:
-		void SetUp() override { InitializeDObjectSystem(); }
-	};
 }
 
-TEST_F(FEditorFunctionTests, InheritedVirtualActionRecordsValuesAndNeverReinvokesOnReplay)
+TEST(FEditorFunctionTests, InheritedVirtualActionRecordsValuesAndNeverReinvokesOnReplay)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
@@ -216,7 +209,7 @@ TEST_F(FEditorFunctionTests, InheritedVirtualActionRecordsValuesAndNeverReinvoke
 	EXPECT_EQ(ValidateFunctionInvocation(Wrong.Get(), Target->GetClass()->FindFunctionByName("Run"), {}), EFunctionInvokeError::WrongClass);
 }
 
-TEST_F(FEditorFunctionTests, AdmissionAndReentrancyPreventNativeMutation)
+TEST(FEditorFunctionTests, AdmissionAndReentrancyPreventNativeMutation)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
@@ -243,7 +236,7 @@ TEST_F(FEditorFunctionTests, AdmissionAndReentrancyPreventNativeMutation)
 	EXPECT_EQ(CanExecuteEditorFunction(Context, OldRequest), EEditorFunctionError::InvalidTarget);
 }
 
-TEST_F(FEditorFunctionTests, OversizedActionRemainsUndoableAndPreservesCheckpoint)
+TEST(FEditorFunctionTests, OversizedActionRemainsUndoableAndPreservesCheckpoint)
 {
 	Tests::FTestEditorTransactorOwner Buffer("OversizedAction", 1);
 	auto* Package = MakeActionPackage();
@@ -263,7 +256,7 @@ TEST_F(FEditorFunctionTests, OversizedActionRemainsUndoableAndPreservesCheckpoin
 	EXPECT_FALSE(Package->IsDirty());
 }
 
-TEST_F(FEditorFunctionTests, LayoutDeduplicatesInheritedActionsAndHonorsHiddenCategories)
+TEST(FEditorFunctionTests, LayoutDeduplicatesInheritedActionsAndHonorsHiddenCategories)
 {
 	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
 	const auto* Function = Target->GetClass()->FindFunctionByName("Run");
@@ -280,7 +273,7 @@ TEST_F(FEditorFunctionTests, LayoutDeduplicatesInheritedActionsAndHonorsHiddenCa
 	EXPECT_EQ(Category.GetVisibleRowCount(), 0u);
 }
 
-TEST_F(FEditorFunctionTests, SearchesGroupedActions)
+TEST(FEditorFunctionTests, SearchesGroupedActions)
 {
 	TStrongObjectPtr<DGroupedFunctionTarget> Target(NewObject<DGroupedFunctionTarget>());
 	FDetailLayoutBuilder Layout;
@@ -301,7 +294,7 @@ TEST_F(FEditorFunctionTests, SearchesGroupedActions)
 	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
 }
 
-TEST_F(FEditorFunctionTests, GeneratedPrivatePointLightActionSupportsUndoAndNoOp)
+TEST(FEditorFunctionTests, GeneratedPrivatePointLightActionSupportsUndoAndNoOp)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	auto* Package = MakeActionPackage();
@@ -335,7 +328,7 @@ TEST_F(FEditorFunctionTests, GeneratedPrivatePointLightActionSupportsUndoAndNoOp
 	EXPECT_EQ(CanExecuteEditorFunction(Context, TemplateRequest), EEditorFunctionError::TemplateTarget);
 }
 
-TEST_F(FEditorFunctionTests, ActivePropertyEditCommitsBeforeIndependentAction)
+TEST(FEditorFunctionTests, ActivePropertyEditCommitsBeforeIndependentAction)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
@@ -357,7 +350,7 @@ TEST_F(FEditorFunctionTests, ActivePropertyEditCommitsBeforeIndependentAction)
 	EXPECT_EQ(Target->Value, 0);
 }
 
-TEST_F(FEditorFunctionTests, DisabledAndMissingEditorScopesRemainInert)
+TEST(FEditorFunctionTests, DisabledAndMissingEditorScopesRemainInert)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	Durin::FScopedTransaction Missing("test", "Missing", nullptr, false);
@@ -368,7 +361,7 @@ TEST_F(FEditorFunctionTests, DisabledAndMissingEditorScopesRemainInert)
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 }
 
-TEST_F(FEditorFunctionTests, DetailsClickExecutesAfterAllRowsAndInvalidatesCachedLayout)
+TEST(FEditorFunctionTests, DetailsClickExecutesAfterAllRowsAndInvalidatesCachedLayout)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
@@ -439,7 +432,7 @@ TEST_F(FEditorFunctionTests, DetailsClickExecutesAfterAllRowsAndInvalidatesCache
 	EXPECT_EQ(Layout->BuildCount, 2);
 }
 
-TEST_F(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEditorActions)
+TEST(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEditorActions)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DParameterizedFunctionTarget> Target(NewObject<DParameterizedFunctionTarget>());
@@ -462,7 +455,7 @@ TEST_F(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEd
 	EXPECT_EQ(Parameters.GetReturnValue<int32>(), 5);
 }
 
-TEST_F(FEditorFunctionTests, EffectiveOverrideCanRemoveTheInheritedEditorButton)
+TEST(FEditorFunctionTests, EffectiveOverrideCanRemoveTheInheritedEditorButton)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DOptOutFunctionTarget> Target(NewObject<DOptOutFunctionTarget>());
@@ -480,7 +473,7 @@ TEST_F(FEditorFunctionTests, EffectiveOverrideCanRemoveTheInheritedEditorButton)
 	EXPECT_EQ(Target->Value, 10);
 }
 
-TEST_F(FEditorFunctionTests, DirtyCallbackCancellationInvokesOnceWithoutUndoHistory)
+TEST(FEditorFunctionTests, DirtyCallbackCancellationInvokesOnceWithoutUndoHistory)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(MakeActionPackage(), "CanceledAction"));
@@ -503,7 +496,7 @@ TEST_F(FEditorFunctionTests, DirtyCallbackCancellationInvokesOnceWithoutUndoHist
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 }
 
-TEST_F(FEditorFunctionTests, InvalidatedActionPreservesDirtyCallbackEdit)
+TEST(FEditorFunctionTests, InvalidatedActionPreservesDirtyCallbackEdit)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(MakeActionPackage(), "RetiredAction"));
@@ -526,7 +519,7 @@ TEST_F(FEditorFunctionTests, InvalidatedActionPreservesDirtyCallbackEdit)
 	EXPECT_EQ(Other->Value, 0);
 }
 
-TEST_F(FEditorFunctionTests, NestedInvocationPublishesWithTheOuterScope)
+TEST(FEditorFunctionTests, NestedInvocationPublishesWithTheOuterScope)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
@@ -548,7 +541,7 @@ TEST_F(FEditorFunctionTests, NestedInvocationPublishesWithTheOuterScope)
 	EXPECT_EQ(Target->Invocations, 1);
 }
 
-TEST_F(FEditorFunctionTests, NonTransactionalTargetStillExecutesNativeAction)
+TEST(FEditorFunctionTests, NonTransactionalTargetStillExecutesNativeAction)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
@@ -562,7 +555,7 @@ TEST_F(FEditorFunctionTests, NonTransactionalTargetStillExecutesNativeAction)
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 }
 
-TEST_F(FEditorFunctionTests, OversizedPropertyEditCompletesBeforeActionAndLatestActionRemainsUndoable)
+TEST(FEditorFunctionTests, OversizedPropertyEditCompletesBeforeActionAndLatestActionRemainsUndoable)
 {
 	Tests::FTestEditorTransactorOwner Buffer("OversizedAction", 1);
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
@@ -583,7 +576,7 @@ TEST_F(FEditorFunctionTests, OversizedPropertyEditCompletesBeforeActionAndLatest
 	EXPECT_FALSE(Buffer->CanUndo());
 }
 
-TEST_F(FEditorFunctionTests, RootIdentityDoesNotDependOnParentDescriptorRegistrationOrder)
+TEST(FEditorFunctionTests, RootIdentityDoesNotDependOnParentDescriptorRegistrationOrder)
 {
 	auto* Base = MakeActionTestClass<DFunctionTarget>("Tests::DLateFunctionBase", DObject::StaticClass());
 	auto* Derived = MakeActionTestClass<DFunctionTarget>("Tests::DEarlyFunctionDerived", Base);
@@ -603,7 +596,7 @@ TEST_F(FEditorFunctionTests, RootIdentityDoesNotDependOnParentDescriptorRegistra
 	EXPECT_EQ(Count, 1u);
 }
 
-TEST_F(FEditorFunctionTests, NativeEnumMetadataResolvesAcrossTheEngineModuleBoundary)
+TEST(FEditorFunctionTests, NativeEnumMetadataResolvesAcrossTheEngineModuleBoundary)
 {
 	const auto* Enum = StaticEnum<ECollisionResponse>();
 	ASSERT_NE(Enum, nullptr);

@@ -7,7 +7,6 @@
 
 TEST(FStaticMeshImportTests, StaticMeshSourceProvenanceLivesOutsideContentAndSurvivesAssetOperations)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root =
 		Durin::Testing::GetTestWorkDirectory() / "StaticMeshSourceProvenance";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
@@ -70,7 +69,6 @@ TEST(FStaticMeshImportTests, StaticMeshImportSettingsValidateDistinctAxes)
 
 TEST(FStaticMeshImportTests, StaticMeshImportSettingsPersistAcrossSourceRebuild)
 {
-	InitializeDObjectSystem();
 	const Durin::DClass* ImportDataClass =
 		Durin::AssetForge::Builtins::DStaticMeshImportData::StaticClass();
 	ASSERT_NE(ImportDataClass->FindPropertyByName("ImportSettings"), nullptr);

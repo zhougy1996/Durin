@@ -37,7 +37,6 @@ TEST(FSourceFileContractTests, TextureLeafIdentityAndPropertyDeclarationsRemainS
 	static_assert(std::is_base_of_v<Durin::DTexture, Durin::DTexture2D>);
 	static_assert(std::is_base_of_v<Durin::DTexture, Durin::DTextureCube>);
 
-	InitializeDObjectSystem();
 	Durin::DClass* TextureClass = Durin::DTexture::StaticClass();
 	Durin::DClass* Texture2DClass = Durin::DTexture2D::StaticClass();
 	Durin::DClass* TextureCubeClass = Durin::DTextureCube::StaticClass();

@@ -39,7 +39,6 @@
 TEST(FMaterialGraphPersistenceTests, CustomDataReadsPreserveComponentCountsAcrossReload)
 {
 	using Type = EMaterialProgramValueType;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture Registry;
 	Testing::RegisterMountPointForTests("/CustomDataWidth/", Testing::GetTestWorkDirectory().generic_string() + "/");
@@ -72,7 +71,6 @@ TEST(FMaterialGraphPersistenceTests, CustomDataReadsPreserveComponentCountsAcros
 
 TEST(FMaterialGraphPersistenceTests, ReopenedExpressionsDeriveWidthsFromStoredDefaultsAndLinks)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture Registry;
@@ -127,7 +125,6 @@ TEST(FMaterialGraphPersistenceTests, ReopenedExpressionsDeriveWidthsFromStoredDe
 
 TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAcrossReload)
 {
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture Registry;
 	Testing::RegisterMountPointForTests("/NormalRoot/", Testing::GetTestWorkDirectory().generic_string() + "/");
@@ -195,7 +192,6 @@ TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAc
 
 TEST(FMaterialGraphPersistenceTests, MixedRootAndExpressionMovementReplaysWithPropertyEditsAndReload)
 {
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture Registry;
 	Testing::RegisterMountPointForTests("/RootMove/", Testing::GetTestWorkDirectory().generic_string() + "/");
@@ -279,7 +275,6 @@ TEST(FMaterialGraphPersistenceTests, MixedRootAndExpressionMovementReplaysWithPr
 
 TEST(FMaterialGraphPersistenceTests, ObjectTransactionsRefreshCompilationAndLeaveRejectedEditsClean)
 {
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture Registry;
 	Testing::RegisterMountPointForTests("/ExpressionUndo/", Testing::GetTestWorkDirectory().generic_string() + "/");
@@ -350,7 +345,6 @@ TEST(FMaterialGraphPersistenceTests, ObjectTransactionsRefreshCompilationAndLeav
 
 TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterialAndFunction)
 {
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture Registry;
 	Testing::RegisterMountPointForTests("/SchemaConnections/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	const auto RoundTrip = []<class T>(const char* Name) {
@@ -454,7 +448,6 @@ TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterial
 
 TEST(FMaterialGraphPersistenceTests, TextureCoordinatesRetainChannelLinkAndDefaultAcrossPackageRoundTrip)
 {
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::GetTestWorkDirectory() / "TextureCoordinatesRoundTrip";
 	Testing::RemoveTestWorkDirectory(Root);
@@ -506,7 +499,6 @@ TEST(FMaterialGraphPersistenceTests, TextureCoordinatesRetainChannelLinkAndDefau
 
 TEST(FMaterialGraphPersistenceTests, CustomDeclarationsPersistAndDuplicateTheirIdentity)
 {
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::GetTestWorkDirectory() / "CustomDeclarations";
 	Testing::RemoveTestWorkDirectory(Root);
@@ -547,7 +539,6 @@ TEST(FMaterialGraphPersistenceTests, CustomDeclarationsPersistAndDuplicateTheirI
 
 TEST(FMaterialGraphPersistenceTests, LargeParameterGraphSurvivesCompleteAndDeltaSaves)
 {
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::GetTestWorkDirectory() / "LargeParameterGraph";
 	Testing::RemoveTestWorkDirectory(Root);
@@ -590,7 +581,6 @@ TEST(FMaterialGraphPersistenceTests, LargeParameterGraphSurvivesCompleteAndDelta
 
 TEST(FMaterialAssetCreationPersistenceTests, BuiltInMaterialsHaveCompletePersistentGraphPresentation)
 {
-	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	const FAssetCatalogRefreshResult Refresh =
 		RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation);
@@ -623,7 +613,6 @@ TEST(FMaterialAssetCreationPersistenceTests, BuiltInMaterialsHaveCompletePersist
 
 TEST(FMaterialGraphPersistenceTests, SecondFunctionOutputRetainsItsIndexAcrossHistoryAndReload)
 {
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture Registry;
 	Testing::RegisterMountPointForTests("/IndexedCall/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath MaterialPath, FunctionPath;
@@ -701,7 +690,6 @@ TEST(FMaterialGraphPersistenceTests, SecondFunctionOutputRetainsItsIndexAcrossHi
 
 TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGraphAfterEditingAndReopen)
 {
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture Registry;
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir(), true, false);
@@ -856,7 +844,6 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 
 TEST(FMaterialGraphPersistenceTests, PackedFunctionAndRetainedIndividualInputsRoundTripThroughInstance)
 {
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture Registry;
 	Testing::RegisterMountPointForTests("/RootBaseline/", Testing::GetTestWorkDirectory().generic_string() + "/");
@@ -964,7 +951,6 @@ TEST(FMaterialGraphPersistenceTests, PackedFunctionAndRetainedIndividualInputsRo
 
 TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDomainChangesAndReload)
 {
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture Registry;
 	Testing::RegisterMountPointForTests("/DomainRoots/", Testing::GetTestWorkDirectory().generic_string() + "/");
@@ -1128,7 +1114,6 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 
 TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperandsRoundTrip)
 {
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::GetTestWorkDirectory() / "TextureSamplingRoundTrip";
 	Testing::RemoveTestWorkDirectory(Root);
@@ -1225,7 +1210,6 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 
 TEST(FMaterialGraphPersistenceTests, SceneInputDomainCoordinatesAndFilteringSurvivePackageReload)
 {
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::GetTestWorkDirectory() / "SceneInputRoundTrip";
@@ -1277,7 +1261,6 @@ TEST(FMaterialGraphPersistenceTests, SceneInputDomainCoordinatesAndFilteringSurv
 
 TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHistoryAndReopen)
 {
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::GetTestWorkDirectory() / "ConfigurationHistory";
@@ -1417,7 +1400,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 
 TEST(FMaterialGraphPersistenceTests, WorkingCopyAppliesDomainAndModelAcrossSaveAndReopen)
 {
-	InitializeDObjectSystem(); FScopedOfflinePreparation Offline;
+	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root=Testing::GetTestWorkDirectory()/"ConfigurationApply";
 	Testing::RemoveTestWorkDirectory(Root); Testing::RegisterMountPointForTests("/Game/",Root.generic_string()+"/");

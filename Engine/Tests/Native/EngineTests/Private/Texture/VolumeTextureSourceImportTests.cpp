@@ -333,9 +333,7 @@ TEST(FVolumeTextureSourceImportTests, RejectsCorruptAndMismatchedAtlas)
 
 TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSource)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	const std::filesystem::path SourceDirectory =
 		Testing::GetTestWorkDirectory() / "TextureImports/Content/VolumeSource";
 	std::filesystem::create_directories(SourceDirectory);
@@ -463,9 +461,7 @@ TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSo
 TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizontal128CubedAtlas)
 {
 	std::optional<Durin::UnifiedError::FError> LoadedError;
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	std::string Error;
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Testing::GetTestWorkDirectory() / "VolumeTextureProductionAtlasDdc");

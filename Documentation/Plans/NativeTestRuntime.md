@@ -4,13 +4,17 @@ Summary: Let native tests select the smallest suitable environment while preserv
 
 Last reviewed: 2026-12-17
 
-Status: Completed
-Completed: 2026-12-17
+Status: Active
+Completed:
 
 ## Current Status
 
-Stages 0–5 are complete. All 178 declarations are covered by the
-[current inventory](#stage-5-target-inventory). Windows Debug Editor
+Stages 6.1–6.4 are complete. Collision debug registration is local to
+five cases. Existing asset owners cover the Stage 6.2 cases. The new
+`EditorObjectTests` target runs 263 cases with Object alone. Asset is now
+available in Editor and Game declarations. Stage 6.5 has not started.
+Stages 0–5 are complete. The [Stage 5 inventory](#stage-5-target-inventory)
+covers the 178 declarations at that point. Windows Debug Editor
 passed 139/139 registrations and Game passed 63/63. The four Editor
 targets touched by the final Game corrections passed again individually.
 See [Stage 5](#stage-5-finish-migration-and-retire-superseded-helpers) for evidence.
@@ -55,7 +59,7 @@ or reference-counted lease system.
 | --- | --- |
 | [Generated main](../../Engine/Tests/NativeTestSupport/Private/NativeTestMain.cpp.in) and [RunNativeTests](../../Engine/Tests/NativeTestSupport/Private/NativeTestSupport.cpp) | Register the game thread, establish profiling and work paths, parse GoogleTest flags and optionally load DDC outside discovery. After the run, shut down the selected DDC module if loaded only. Task owners join workers before GoogleTest returns. Preserve discovery, sandbox and death-child handling. |
 | [Task environment](../../Engine/Tests/NativeTestSupport/Public/NativeTaskEnvironment.h) and [Core scheduler](../../Engine/Source/Runtime/Core/Private/Tasks/TaskScheduler.cpp) | Scoped, suite and target adapters check the same live policy before borrowing. Core ignores duplicate initialization. Only the starter can attach an optional game executor during environment setup and join workers at teardown. |
-| [Object bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeDObjectTestSupport.h), [asset bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeAssetRuntimeTestSupport.h) and [Engine helper](../../Engine/Tests/Native/EngineTests/Private/EngineTestSupport.h) | The object helper refreshes thread identity even after a death-test fork, then initializes names, objects and classes once. The asset helper initializes names and asset runtime once before invoking the object helper. Engine's similarly named helper adds World registration without starting workers. Asset configuration tests can restart the runtime separately. |
+| [Object bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeDObjectTestSupport.h), [asset bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeAssetRuntimeTestSupport.h) and [Engine helper](../../Engine/Tests/Native/EngineTests/Private/EngineTestSupport.h) | The object helper refreshes thread identity even after a death-test fork, then initializes names, objects and classes once. The asset helper initializes names and asset runtime once before invoking the object helper. The legacy Engine helper delegates to the asset helper. Cases own collision debug registration. Asset configuration tests can restart the runtime separately. |
 | [Static mesh environment](../../Engine/Tests/Native/EngineTests/Private/StaticMesh/StaticMeshTestEnvironment.h) and [authored shaders](../../Engine/Tests/NativeTestSupport/Private/AuthoredShaderTestEnvironment.cpp) | Static mesh adds asset compilation, builder modules and a rendering thread to Engine setup, flushes and joins rendering before stopping compilation. The shader environment owns ShaderBuild startup and shutdown. A rendering thread alone does not imply a hardware device. |
 | [RHI lifecycle](../../Engine/Source/Runtime/RHI/Private/RHIGlobals.cpp) and [RHI thread](../../Engine/Source/Runtime/RHI/Private/RHIThread.cpp) | Lifecycle entry requires the registered game thread and a stopped rendering thread. Threaded execution starts an RHI thread requiring scheduler workers. Inline skips that start. Exit broadcasts release, flushes, shuts down caches, stops the RHI thread, drains deferred resources and destroys the backend before unloading its owned module. |
 | [Vulkan device](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanRHITestEnvironment.cpp) and [transfer arena suite](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) | The target owns Task. The [RHI environment](../../Engine/Tests/NativeTestSupport/Public/NativeRHIEnvironment.h) scopes execution and device ownership. On Windows the transfer arena and logical submission suites each share one inline headless device. The viewport case owns its window. |
@@ -74,10 +78,10 @@ after the checks below pass.
 | Maximum reuse | Context | Admission and reset |
 | --- | --- | --- |
 | Process | Host, logging, work root, registered game thread, immutable name/class registrations | Preserve child identity refresh and unique writable case paths. Keep optional DDC and module startup restricted to declaring targets. |
-| Process in uniform targets, otherwise suite | Scheduler, stable asset bootstrap, World service registration, fixed builder modules | Require one owner, matching full worker configuration and unchanged service configuration. Keep game executor attachment explicit. No borrowing across restart, module unload or configuration tests. |
+| Process in uniform targets, otherwise suite | Scheduler, stable asset bootstrap, fixed builder modules | Require one owner, matching full worker configuration and unchanged service configuration. Keep game executor attachment explicit. No borrowing across restart, module unload or configuration tests. |
 | Suite by opt-in | RHI device and its internal RHI thread, stable admission window | Match actual backend, execution mode, shader source/library, admission kind, platform target lifetime, device flags and scheduler. Keep the window alive through device shutdown. Reject unexpected backend or presentation fallback. |
 | Case initially | Rendering thread, renderer, asset compilation requests | Join and drain before releasing dependencies. Promote the rendering thread only after proving queue, frame and callback isolation. Keep renderer state local until its reset is independently verified. |
-| Always case | Worlds, scenes, packages, temporary files, arenas, GPU references, delegates, probes, overrides and mutable display state | Restore previous values, remove owned registrations, drain outstanding work and check against pre-case state. Never reuse a dirty context. |
+| Always case | Worlds, test subsystem registrations, scenes, packages, temporary files, arenas, GPU references, delegates, probes, overrides and mutable display state | Restore previous values, remove owned registrations, drain outstanding work and check against pre-case state. Never reuse a dirty context. |
 | Exclusive lifecycle or fresh process | Scheduler policy and shutdown, backend selection, failed init, device loss, cold caches, resize/present, module restart, death tests and timing qualification | Let the test own the transition. Use a fresh process for irreversible globals or a required cold start. Preserve existing host, locks and qualification conditions. |
 
 Acquire on the registered thread. Check live configuration before borrowing.
@@ -657,6 +661,135 @@ LaunchProcessBoundary (4) directly in default order. All passed. The
 The three isolated package cases passed again. See `Stage5Recheck*.xml`
 and `Stage5IsolatedRecheckAssetPackageTests.xml` under `Build/NativeTestResults`.
 
+### Stage 6.1: Decouple World service registration
+
+- [x] Starting from Stage 5, remove process-wide collision debug registration
+  from Engine bootstrap and ordinary World creation. Register the subsystem
+  before initializing the Worlds in the five cases that observe it.
+- [x] Retire the shared registration helper. Check affected World, physics,
+  spline and property targets together and the debug cases individually.
+  Preserve production subsystem registration and asset initialization.
+
+The five local registrations cover preview lifetime, PIE isolation, World
+subsystem state, physics snapshots and spline mesh queries. The reflected
+property case only needs the property metadata. Win64 Debug Editor, MSVC,
+`208ecf3b5` plus 6.1: all six cases passed in separate processes. The
+same four targets passed in full with 6.2. The three World cases passed
+together twice in shuffled order starting at seed 7.
+
+### Stage 6.2: Remove redundant initialization from existing environments
+
+- [x] After 6.1, remove repeated bootstrap from cases already covered by
+  AssetBuild or a verified target or suite owner. Check shared fixtures across
+  all consumers. Preserve explicit restarts, child setup and cooked transitions.
+- [x] Check isolated selection, repeated execution and affected consumer builds.
+  Exercise the ordinary Editor selection because the common Engine header
+  reaches unrelated targets through shared fixtures. Check Game consumers
+  separately where the environment differs. Keep macOS qualification deferred.
+
+The Engine helper now delegates to the asset bootstrap. Direct call sites
+fell from 920 to 721 across Engine test sources and headers. Five owners
+call the asset bootstrap explicitly. The texture shutdown child retains
+object thread identity refresh. Removed repeated module loads and compiler
+startup checks where the environment already provides them. Shared material
+and thumbnail helpers still used by mixed targets retain their required
+setup. No transaction or reflection suite was reclassified.
+
+MSVC Win64 Debug, `208ecf3b5` plus 6.1–6.2. The Editor ordinary run
+passed the same 139 registrations as Stage 5, once in default order with
+four slots. Ten isolated cases passed across ContentBrowserWorkflow,
+Texture, StaticMesh, MaterialPackage, SceneImport, SkyBox,
+MaterialCompileLifecycle and Thumbnail. Two content browser and four
+texture cases also passed two shuffled iterations starting at seed 7.
+Reports are under `Build/NativeTestResults/Stage6*.xml`. Repeat logs
+under `Build/.agent-state/logs` start with `20261217-201434`,
+`20261217-201437` and `20261217-201440`.
+
+Win64 Debug Game passed direct default-order runs of AssetCompilingManager
+(1), CookedMeshLoading (11), RendererSceneContract (184) and
+VolumetricCloudSceneContract (7). Built the affected qualification targets
+(10 Editor and two Game). No timing or native macOS runs were performed.
+
+### Stage 6.3: Verify object-only transaction and reflection fixtures
+
+- [x] After 6.2, start with transaction records, object events and arrays.
+  Verify class defaults, undo and property edits without asset startup.
+  Keep mixed hosts and asset-dependent siblings separate.
+- [x] Run candidates alone and with siblings before adopting Object more broadly.
+
+The 24 record, object event and array cases passed together and in separate
+processes. Expanded `EditorObjectTests` to 159 transaction cases and 104
+reflection, editor action and property cases. The shared World fixture no
+longer starts Asset. Component lifecycle tests retain that setup in their
+mixed World host. The soft reference save, unload and redirect case moved
+to `FSoftObjectPropertyViewTests` in `EditorPropertyTests`. The two original
+targets retain 212 operation and 12 property cases, preserving all 487.
+
+The first 228-case run revealed automatic DDC startup through Engine.
+The generated main now skips it only for `ENVIRONMENTS object` alone.
+Deployment and other selections are unchanged. AssetEditorDataTests,
+AssetImportDataTests and EngineGarbageCollectionTests passed directly
+without automatic DDC. A temporary teardown check confirmed that the
+263-case target ended with Asset uninitialized and workers stopped.
+Removed the check before isolation and shuffle runs.
+
+MSVC Win64 Debug Editor, `03ccb8b2e` plus 6.3. All 263 cases passed in
+separate processes and in two shared-process iterations (seeds 7 and 8).
+See `Build/NativeTestResults/Stage63*.xml` and the repeat log starting
+with `20261217-203154` under `Build/.agent-state/logs`.
+Ordinary runs with four slots passed 140/140 Editor and 63/63 Game
+registrations. The new Editor-only target brings the source total to 179
+and the Win64 Debug registries to 164 Editor and 74 Game targets.
+Generated mains skip automatic DDC in all 11 Editor and 9 Game Object-only
+targets. Native macOS validation remains deferred.
+
+### Stage 6.4: Select Asset for uniform test targets
+
+- [x] After 6.3, expose the existing Asset environment as `ENVIRONMENTS asset`.
+  Reject conflicting bootstrap choices and keep worker policy explicit.
+- [x] Migrate compatible authored consumers. Verify initialization before
+  class defaults, release order, discovery and both Editor and Game builds.
+
+Asset uses the existing `FAssetEnvironment` to initialize names and the
+authored loader before class defaults. The declaration rejects Object with
+Asset and duplicate owners with AssetBuild. Each combination registers
+Task, Asset and optional builder modules in one translation unit, in that
+order. GoogleTest reverses it for teardown. MaterialRuntime retains
+synchronous publication without automatic compiler startup.
+
+35 Engine targets select Asset, including three Metal-only declarations.
+24 request shared default workers. The other 11 retain local workers or
+need none. RoadSceneIntegrationTests selects Asset in Game and AssetBuild
+in Editor. Removed 521 direct bootstrap calls from migrated cases and
+fixtures. Keep custom host teardown, runtime switches, mixed headers and
+process-specific setup separate until 6.5.
+
+MSVC Win64 Debug, `bda0e55c9` plus 6.4. Default-order ordinary runs
+with four slots passed 140/140 Editor and 63/63 Game registrations,
+including discovery, runtime closure and ordinary Vulkan integration.
+Checked generated links for both presets and the loader-before-classes
+sequence in `FAssetEnvironment`. Built all eight affected Windows Editor
+qualification targets and Game SplineQualificationTests. No qualification
+execution or native macOS build was performed.
+
+Four Editor cases passed individually in fresh processes, one per
+registration variant. The filters were
+`FPackageAssetTests.RedirectorsRoundTripAndResolveWithoutLoading`,
+`FSoftObjectPropertyViewTests.SoftObjectStateInspectionDoesNotLoadUntilRequested`,
+`FTextureCubeDetailsTests.ReadsTextureCubeDetailsFromRegistryWithoutPackage`
+and `FMaterialDependencyTests.ScopedResultsSurviveLaterQueriesAndFilterRetiredMaterials`.
+Reports are under `Build/NativeTestResults/Stage64*.xml`. Logs starting
+with `20261217-205726` and `20261217-205733` under `Build/.agent-state/logs`
+show Asset stopping before the shared scheduler. Suite-local workers
+retain their own scope.
+
+### Stage 6.5: Retire the legacy Engine bootstrap
+
+- [ ] After 6.4, resolve remaining shared header, mixed suite and child
+  dependencies. Remove `InitializeDObjectSystem()` after checking all projects.
+- [ ] Verify ordinary selections, isolated lifecycle cases and conditional
+  consumer builds. Update the authoring guide and record outstanding host gates.
+
 ## Validation and evidence
 
 Follow [build ownership](../Agents/BuildAndRun.md) and
@@ -691,7 +824,7 @@ login session with `DURIN_ENABLE_APPLICATION_TESTS=ON`.
 
 ## Stage 5 target inventory
 
-The final source inventory supersedes the Stage 0 batch table. It covers
+This Stage 5 snapshot supersedes the Stage 0 batch table. It covers
 all 178 distinct `durin_add_native_test` declarations, including conditional
 and qualification targets (Engine 173, Sandbox 1, RoadWeaver 4). The
 Win64 Debug Editor and Game registries contain 163 and 74 targets with

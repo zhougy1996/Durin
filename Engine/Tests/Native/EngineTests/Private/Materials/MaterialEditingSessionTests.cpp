@@ -59,7 +59,6 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			InitializeDObjectSystem();
 			FModuleManager::Get().LoadModule("RenderCore");
 			Testing::RegisterMountPointForTests("/SessionTests/",
 				Testing::GetTestWorkDirectory().generic_string() + "/");
@@ -96,7 +95,6 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			InitializeDObjectSystem();
 			Testing::RegisterMountPointForTests("/MaterialApply/", Testing::GetTestWorkDirectory().generic_string() + "/");
 			ASSERT_TRUE(FPackagePath::TryCreate("/MaterialApply/" + FGuid::NewGuid().ToString(), Path));
 			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));

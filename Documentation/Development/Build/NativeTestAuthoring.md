@@ -151,12 +151,21 @@ no duplicate source list is needed. Other platform admission guards remain
 explicit at the call site. Unknown requirements and environments are errors.
 
 Use `ENVIRONMENTS` for services needed by the whole executable. Each
-registration object is compiled once. Both `task` and `object` are available in
-runtime-only builds.
+registration variant is compiled once. Runtime-only builds support `task`,
+`object` and `asset`.
 
 - `task` owns two workers without a game-thread executor. Omit it when
   selecting `asset-build`, which already owns workers.
-- `object` initializes names and CoreDObject without Engine or workers.
+- `object` initializes names and CoreDObject. Select it alone for in-memory
+  transaction and reflection tests that need no asset loader or workers.
+  The generated main skips automatic DDC startup for this selection even
+  when Engine is linked for reflected types. Other selections retain the
+  automatic DDC startup inferred from their runtime dependencies.
+- `asset` initializes names, the authored asset loader and then CoreDObject
+  classes. Link Engine. Use `ENVIRONMENTS asset` for a shared loader without
+  workers or `ENVIRONMENTS task asset` for shared default workers. Omit
+  `object` and remove case-level asset initialization. Keep mounts, packages,
+  callbacks and World service registration local to their owners.
 - `asset-build` owns default Task workers, authored Asset setup, MeshBuilder,
   TextureCompressor and asynchronous asset compilation. It drains compilation
   and shuts down the manager before releasing assets and workers.
@@ -166,11 +175,14 @@ runtime-only builds.
 - `authored-shaders` starts and stops ShaderBuild and adds its dependencies.
   It can be combined with either builder configuration.
 
-For authored assets without the builders, register `Durin::Testing::FAssetEnvironment`
-from `NativeAssetEnvironment.h` once or derive the target environment from it.
-Start required workers first and stop them after Asset teardown. Asset initializes
-the loader before class defaults, so omit `object`. Keep World registration
-explicit and restore mounts, callbacks and packages in the owning fixture.
+For synchronous editing with builder modules, select
+`ENVIRONMENTS task asset asset-build-modules`. Registration order is fixed
+regardless of list order. GoogleTest starts Task, Asset and then the modules,
+and shuts down the compiler before Asset and the workers. Do not combine
+`asset-build` with `task`, `object`, `asset` or `asset-build-modules`.
+When a custom host must interleave module teardown with the asset lifetime,
+derive its environment from `Durin::Testing::FAssetEnvironment` and omit
+`asset` from the declaration.
 Tests of runtime restart or compiler shutdown retain control over that lifecycle.
 Use `LoadAssetBuildModulesForTests()` directly when the target already owns
 compiler teardown. Including a support header never selects an environment.
@@ -362,13 +374,26 @@ fails setup without reconfiguring the owner. Only the starter shuts down.
 Keep scheduler policy, shutdown and restart tests outside shared Task
 lifetimes. Do not stop or replace a scheduler inside a borrowing scope.
 
-The runner never starts or stops workers. The Engine test helper
-`InitializeDObjectSystem()` establishes assets and World services only.
+The runner never starts or stops workers.
 A death-test child that calls `std::_Exit` must release its own resources
 first. Keep children scheduler-free when the operation allows it.
 If a suite exercises offline behavior, give it exclusive ownership. For
 example, `AssetPackageTests` shares Asset while its async load and save
 suites choose separate workers and executor policies.
+
+## Asset and World initialization
+
+The legacy Engine helper
+`InitializeDObjectSystem()` initializes assets and reflected classes. It
+does not register World subsystems. If a target or suite already owns
+asset startup, use that environment directly. Leave explicit runtime
+restarts and cooked configuration changes with the cases exercising them.
+
+Register a required World subsystem with a local `FWorldSubsystemRegistration`
+after object initialization and before initializing the first affected World.
+Keep the registration alive through World cleanup. Ordinary World and
+physics tests do not require collision debug registration. Avoid registering
+a subsystem twice when its production module already owns the registration.
 
 ## Rendering and editor fixtures
 

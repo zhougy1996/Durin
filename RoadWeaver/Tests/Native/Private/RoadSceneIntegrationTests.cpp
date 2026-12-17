@@ -1,4 +1,3 @@
-#include "NativeAssetEnvironment.h"
 #include "Engine/World.h"
 #include "Tasks/TaskScheduler.h"
 #include "WorldPartition/WorldPartitionCook.h"
@@ -46,11 +45,6 @@ using namespace Durin::RoadNet;
 
 namespace
 {
-#if !DURIN_WITH_EDITOR
-	// Editor builds already own assets through the AssetBuild environment.
-	[[maybe_unused]] auto* Assets = testing::AddGlobalTestEnvironment(new Testing::FAssetEnvironment);
-#endif
-
 	// A persisted actor-to-actor property, registered only in this test executable.
 	class ALinkedMarker final : public APlayerStart
 	{

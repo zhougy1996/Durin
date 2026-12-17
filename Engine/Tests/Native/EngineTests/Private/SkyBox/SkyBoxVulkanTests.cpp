@@ -198,7 +198,6 @@ protected:
 		ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
 		Durin::Testing::LoadAssetBuildModulesForTests();
 		using namespace Durin;
-		InitializeDObjectSystem();
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("RenderCore");
 		Rendering.emplace(ERHIBackend::Vulkan);

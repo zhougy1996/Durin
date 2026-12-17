@@ -137,7 +137,6 @@ namespace
 
 TEST(FLevelViewportEditModeTests, KeepsInstancesPerManagerAndRepairsUnavailableModes)
 {
-	InitializeDObjectSystem();
 	using namespace Durin;
 	DProbeEditMode::bAvailable = true;
 	const std::array<DClass*, 1> Classes{DProbeEditMode::StaticClass()};
@@ -234,7 +233,6 @@ TEST(FTransformProxyTests, SharedFrameRotatesAndScalesAboutTheInitialPivot)
 TEST(FTransformProxyTests, ComponentRegistrationBindsTheSelectionPivotAndOriginalComponents)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DSceneComponent> First(NewObject<DSceneComponent>());
 	TStrongObjectPtr<DSceneComponent> Second(NewObject<DSceneComponent>());
 	Second->SetRelativeLocation(FVector3(4.0, 0.0, 0.0));
@@ -253,7 +251,6 @@ TEST(FTransformProxyTests, RestoreResetsAllTargetsAfterAnOutsideWrite)
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto First = std::make_shared<FProbeTransformTarget>();
 	auto Second = std::make_shared<FProbeTransformTarget>();
 	const auto InitialSecond = Second->GetTransform();
@@ -281,7 +278,6 @@ TEST(FTransformProxyTests, RestoreResetsAllTargetsAfterAnOutsideWrite)
 TEST(FTransformProxyTests, RejectedGestureLeavesTheOwnersRestoreStateIntact)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
 	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	Proxy->AddComponent(Component.Get());
@@ -307,7 +303,6 @@ TEST(FTransformProxyTests, RejectedGestureLeavesTheOwnersRestoreStateIntact)
 TEST(FTransformProxyTests, PivotUpdatesKeepComponentsInPlaceAndCustomBindingsCanSkipModify)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	int PivotEvents = 0, TransformEvents = 0;
@@ -340,7 +335,6 @@ TEST(FTransformProxyTests, PivotUpdatesKeepComponentsInPlaceAndCustomBindingsCan
 TEST(FTransformProxyTests, ChangeSourceBracketsEditsWithoutOwningTransaction)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
 	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	Proxy->AddComponent(Component.Get());
@@ -372,7 +366,6 @@ TEST(FTransformProxyTests, ChangeSourceBracketsEditsWithoutOwningTransaction)
 TEST(FTransformGizmoTests, EndNotificationCanCancelBeforeStateTargetCommits)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 	TStrongObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
 	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>());
@@ -402,7 +395,6 @@ TEST(FTransformGizmoTests, EndNotificationCanCancelBeforeStateTargetCommits)
 TEST(FTransformProxyTests, PerObjectRotationKeepsOffsetsAndRotatesEachComponent)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DSceneComponent> First(NewObject<DSceneComponent>());
 	TStrongObjectPtr<DSceneComponent> Second(NewObject<DSceneComponent>());
 	Second->SetRelativeLocation(FVector3(4.0, 0.0, 0.0));
@@ -422,7 +414,6 @@ TEST(FTransformProxyTests, PerObjectRotationKeepsOffsetsAndRotatesEachComponent)
 
 TEST(FTransformGizmoTests, ManipulatesGenericTargetsAndCommitsWithoutActorKnowledge)
 {
-	InitializeDObjectSystem();
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	Durin::FSceneView View;
 	ASSERT_TRUE(Client.BuildViewMatrices(800, 600, View));
@@ -482,7 +473,6 @@ TEST(FTransformGizmoTests, ManipulatesGenericTargetsAndCommitsWithoutActorKnowle
 
 TEST(FLevelEditorViewportClientTests, SmoothsCombinedFlyNavigationConsistentlyAcrossFrameRates)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -512,7 +502,6 @@ TEST(FLevelEditorViewportClientTests, SmoothsCombinedFlyNavigationConsistentlyAc
 
 TEST(FLevelEditorViewportClientTests, CapsFlyMovementAcrossAnAbnormallyLongFrame)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -618,7 +607,6 @@ TEST(FLevelEditorViewportClientTests, SupportsDirectLocalAndWorldCameraMovement)
 
 TEST(FLevelEditorViewportClientTests, SubmitsVisualizerForActorWithoutStaticMeshAsHitProxies)
 {
-	InitializeDObjectSystem();
 	auto& Registry = Durin::LevelEditor::FLevelEditorCustomizationRegistry::Get();
 	FCustomizationGuard Guard{Registry.RegisterComponentVisualizer(Durin::DCameraComponent::StaticClass(), std::make_shared<FTestComponentVisualizer>())};
 	ASSERT_TRUE(Guard.Handle);
@@ -646,7 +634,6 @@ TEST(FLevelEditorViewportClientTests, SubmitsVisualizerForActorWithoutStaticMesh
 
 TEST(FLevelEditorViewportClientTests, SubmitsPlayerStartActorVisualizerWithoutSceneGeometryAsHitProxies)
 {
-	InitializeDObjectSystem();
 	auto& Registry = Durin::LevelEditor::FLevelEditorCustomizationRegistry::Get();
 	FCustomizationGuard Guard{Registry.RegisterActorVisualizer(
 		Durin::APlayerStart::StaticClass(), Durin::LevelEditor::CreatePlayerStartActorVisualizer())};
@@ -677,7 +664,6 @@ TEST(FLevelEditorViewportClientTests, SubmitsPlayerStartActorVisualizerWithoutSc
 
 TEST(FLevelEditorViewportClientTests, ResetsIndependentViewUnlessSavedStateExists)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -710,7 +696,6 @@ TEST(FLevelEditorViewportClientTests, ResetsIndependentViewUnlessSavedStateExist
 
 TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 {
-	InitializeDObjectSystem();
 	Durin::DPackage* Package = MakeRevisionTestPackage("GizmoPackage");
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(Package, "GizmoWorld");
 	EXPECT_TRUE(World->InitWorld({.Type = Durin::EWorldType::Editor}));
@@ -889,7 +874,6 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 
 TEST(FLevelEditorViewportClientTests, BuildsComponentOrientedSelectionBounds)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -959,7 +943,6 @@ TEST(FLevelEditorViewportClientTests, BuildsComponentOrientedSelectionBounds)
 
 TEST(FViewportSelectionTests, PrefersViewportClientThenControllerTargetThenPrimaryCamera)
 {
-	InitializeDObjectSystem();
 	FTestEngine Engine;
 	FTestViewportClient Client;
 	Client.SetViewSettings({
@@ -1051,7 +1034,6 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenControllerTargetThenPrima
 
 TEST(FViewportSelectionTests, ConstrainedCameraBuildsCenteredContentRect)
 {
-	InitializeDObjectSystem();
 	FTestEngine Engine;
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(&Engine, "ConstrainedViewportWorld");
 	EXPECT_TRUE(World->InitWorld());
@@ -1082,7 +1064,6 @@ TEST(FViewportSelectionTests, ConstrainedCameraBuildsCenteredContentRect)
 
 TEST(FCameraPreviewViewportClientTests, BuildsViewFromAssignedCameraAndRejectsMissingCamera)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -1169,7 +1150,6 @@ TEST(FTransformGizmoTests, DragParametersMatchTheDisplayedHandles)
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	const auto Drag = [](ETransformGizmoMode Mode, size_t ShapeIndex, const FVector3& Start,
 		const FVector3& End, const auto& Check) {
 		FGizmoGestureProbe Probe;
@@ -1212,7 +1192,6 @@ TEST(FTransformGizmoTests, DragParametersMatchTheDisplayedHandles)
 TEST(FTransformGizmoTests, CenterScaleTakesPriorityOverAxisHandles)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Tests::FTestEditorTransactorOwner History;
@@ -1258,7 +1237,6 @@ TEST(FTransformGizmoTests, VisualizerConsumesOrAdjustsEachSnappedViewportDeltaOn
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Tests::FTestEditorTransactorOwner History;
@@ -1313,7 +1291,6 @@ TEST(FTransformGizmoTests, AlternatingVisualizerAndProxyWritesShareOneUndoOrCanc
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	for (bool bRecordComponent : {false, true})
 	for (auto End : {EVisualizerTrackingEnd::Committed, EVisualizerTrackingEnd::CanceledWithReplay,
 		EVisualizerTrackingEnd::CanceledWithoutReplay})
@@ -1370,7 +1347,6 @@ TEST(FTransformGizmoTests, AlternatingVisualizerAndProxyWritesShareOneUndoOrCanc
 TEST(FTransformGizmoTests, ReleaseRecordsOneProxyChangeForTheSelection)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(3));
 	Probe.Objects[2]->Owner = Probe.Objects[0]->Owner;
@@ -1409,7 +1385,6 @@ TEST(FTransformGizmoTests, ReleaseRecordsOneProxyChangeForTheSelection)
 TEST(FTransformGizmoTests, CancelPivotDragRestoresProxyWithoutMovingItsComponent)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Tests::FTestEditorTransactorOwner History;
@@ -1434,7 +1409,6 @@ TEST(FTransformGizmoTests, CancelPivotDragRestoresProxyWithoutMovingItsComponent
 TEST(FTransformGizmoTests, ConsecutiveDragsUseTheRestoredSelectionFrame)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	Tests::FTestEditorTransactorOwner Buffer;
@@ -1478,7 +1452,6 @@ TEST(FTransformGizmoTests, ConsecutiveDragsUseTheRestoredSelectionFrame)
 TEST(FTransformGizmoTests, RebasedDragAfterClampingUndoesThroughEachOriginalProxy)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	Tests::FTestEditorTransactorOwner Buffer;
@@ -1527,7 +1500,6 @@ TEST(FTransformGizmoTests, RebasedDragAfterClampingUndoesThroughEachOriginalProx
 TEST(FTransformGizmoTests, SuccessiveScaleSequencesApplyOnlyTheNewScaleRatio)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	auto* Proxy = Probe.Gizmo.GetActiveTarget();
@@ -1545,7 +1517,6 @@ TEST(FTransformGizmoTests, SuccessiveScaleSequencesApplyOnlyTheNewScaleRatio)
 TEST(FTransformGizmoTests, UndoAfterSelectionChangeDrivesOnlyTheOriginalTargets)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Tests::FTestEditorTransactorOwner Buffer;
@@ -1585,7 +1556,6 @@ TEST(FTransformGizmoTests, UndoAfterSelectionChangeDrivesOnlyTheOriginalTargets)
 TEST(FTransformGizmoTests, RegistersSharedTopologyOnFirstWriteAndOnlyReadsFrameAtRelease)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	static size_t RevisionReads;
@@ -1631,7 +1601,6 @@ TEST(FTransformGizmoTests, RegistersSharedTopologyOnFirstWriteAndOnlyReadsFrameA
 TEST(FTransformGizmoTests, MixedSelectionReplaysComponentsWithAndWithoutSnapshots)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	auto& First = *Probe.Objects[0];
@@ -1664,7 +1633,6 @@ TEST(FTransformGizmoTests, MixedSelectionReplaysComponentsWithAndWithoutSnapshot
 TEST(FTransformGizmoTests, DestroyingAnActiveGizmoCancelsItsRecording)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner Buffer;
 	std::shared_ptr<FProbeTransformTarget> Target;
 	FTransform Initial;
@@ -1687,7 +1655,6 @@ TEST(FTransformGizmoTests, DestroyingAnActiveGizmoCancelsItsRecording)
 TEST(FTransformGizmoTests, TargetInvalidatedDuringWriteCancelsGestureAndRestoresSurvivors)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	Tests::FTestEditorTransactorOwner Buffer;
@@ -1713,7 +1680,6 @@ TEST(FTransformGizmoTests, TargetInvalidatedDuringWriteCancelsGestureAndRestores
 TEST(FTransformGizmoTests, EscapeRestoresTheEntireSelectionIncludingOutsideWrites)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	Tests::FTestEditorTransactorOwner Buffer;
@@ -1763,7 +1729,6 @@ TEST(FTransformGizmoTests, EscapeRestoresTheEntireSelectionIncludingOutsideWrite
 TEST(FTransformGizmoTests, EscapeUsesSnapshotsOnlyForTargetsLeftUnrestoredByReplay)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	Tests::FTestEditorTransactorOwner History;
@@ -1802,7 +1767,6 @@ TEST(FTransformGizmoTests, EscapeUsesSnapshotsOnlyForTargetsLeftUnrestoredByRepl
 TEST(FTransformGizmoTests, CommandSubmissionFailureLeavesGestureAvailableForCancellation)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner History;
 	FTransformGizmoTransactionProvider Provider(History.Get());
 	ASSERT_TRUE(Provider.BeginUndoTransaction("Failed command"));
@@ -1817,7 +1781,6 @@ TEST(FTransformGizmoTests, CommandSubmissionFailureLeavesGestureAvailableForCanc
 TEST(FTransformGizmoTests, EscapeRestoresBeforeAnOutsideWriteThatPrecedesTheFirstPreview)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Tests::FTestEditorTransactorOwner History;
@@ -1840,7 +1803,6 @@ TEST(FTransformGizmoTests, EscapeRestoresBeforeAnOutsideWriteThatPrecedesTheFirs
 
 TEST(FTransformGizmoTests, UndoAndRedoDriveEachTargetThroughItsSetter)
 {
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	Durin::Tests::FTestEditorTransactorOwner Buffer;
@@ -1867,7 +1829,6 @@ class FGizmoReinstancingTests : public testing::TestWithParam<bool> {};
 TEST_P(FGizmoReinstancingTests, ReplacementExpiresOnlyTheGestureInMixedHistory)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	auto& Target = *Probe.Objects.front();
@@ -1930,7 +1891,6 @@ INSTANTIATE_TEST_SUITE_P(FTransformGizmoTests, FGizmoReinstancingTests, testing:
 
 TEST(FTransformGizmoTests, EmptyGestureUndoAndRedoNeverWriteComponents)
 {
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Durin::Tests::FTestEditorTransactorOwner Buffer;
@@ -1947,7 +1907,6 @@ TEST(FTransformGizmoTests, EmptyGestureUndoAndRedoNeverWriteComponents)
 
 TEST(FTransformGizmoTests, ClampedWriteDirtiesPackageAndRecordsFrame)
 {
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Durin::Tests::FTestEditorTransactorOwner Buffer;
@@ -1975,7 +1934,6 @@ TEST(FTransformGizmoTests, ClampedWriteDirtiesPackageAndRecordsFrame)
 
 TEST(FTransformGizmoTests, UndoRestoresPackageCheckpointFromFirstWrite)
 {
-	InitializeDObjectSystem();
 	for (const bool bInitiallyDirty : {false, true})
 	{
 		FGizmoGestureProbe Probe;
@@ -2001,7 +1959,6 @@ TEST(FTransformGizmoTests, UndoRestoresPackageCheckpointFromFirstWrite)
 
 TEST(FTransformGizmoTests, HistoryFreePreviewMarksSharedOwnerOnEachMove)
 {
-	InitializeDObjectSystem();
 	for (const bool bCancel : {false, true})
 	{
 		FGizmoGestureProbe Probe;
@@ -2030,7 +1987,6 @@ TEST(FTransformGizmoTests, HistoryFreePreviewMarksSharedOwnerOnEachMove)
 
 TEST(FTransformGizmoTests, DiscardedHistoryLeavesReleasedTransformAppliedAndDirty)
 {
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Durin::Tests::FTestEditorTransactorOwner Buffer;
@@ -2054,7 +2010,6 @@ TEST(FTransformGizmoTests, DiscardedHistoryLeavesReleasedTransformAppliedAndDirt
 
 TEST(FTransformGizmoTests, RedoUsesReleasedFrameAfterAnOutsideWriteDuringDrag)
 {
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Durin::Tests::FTestEditorTransactorOwner Buffer;
@@ -2074,7 +2029,6 @@ TEST(FTransformGizmoTests, RedoUsesReleasedFrameAfterAnOutsideWriteDuringDrag)
 TEST(FTransformGizmoTests, RedoUsesReleasedFrameAfterAnOutsideWriteBeforeUndo)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Tests::FTestEditorTransactorOwner Buffer;
@@ -2095,7 +2049,6 @@ TEST(FTransformGizmoTests, RedoUsesReleasedFrameAfterAnOutsideWriteBeforeUndo)
 TEST(FTransformGizmoTests, ForeignRecordingDefersRestoreWithoutJoiningItsHistory)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(2));
 	Tests::FTestEditorTransactorOwner Buffer;
@@ -2137,7 +2090,6 @@ TEST(FTransformGizmoTests, ForeignRecordingDefersRestoreWithoutJoiningItsHistory
 TEST(FTransformGizmoTests, ShutdownReleasesDeferredCaptureWithoutWritingIntoReplacement)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner History;
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
@@ -2163,7 +2115,6 @@ TEST(FTransformGizmoTests, ShutdownReleasesDeferredCaptureWithoutWritingIntoRepl
 TEST(FTransformGizmoTests, CancelDuringBindingCaptureAbortsBeforeOpeningTheTransaction)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	auto* Component = Probe.Objects.front()->Owner.Get();
@@ -2203,7 +2154,6 @@ TEST(FTransformGizmoTests, CancelDuringBindingCaptureAbortsBeforeOpeningTheTrans
 TEST(FTransformGizmoTests, CancelFromEditBeginClosesTheSequenceAndDiscardsTheTransaction)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Tests::FTestEditorTransactorOwner History;
@@ -2226,7 +2176,6 @@ TEST(FTransformGizmoTests, CancelFromEditBeginClosesTheSequenceAndDiscardsTheTra
 TEST(FTransformGizmoTests, RejectedTransactionDoesNotStartAnEditSequence)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	Tests::FTestEditorTransactorOwner Buffer;
@@ -2252,7 +2201,6 @@ TEST(FTransformGizmoTests, RejectedTransactionDoesNotStartAnEditSequence)
 
 TEST(FTransformGizmoTests, IdleGizmoYieldsToPropertyRecordingWithoutReportingFailure)
 {
-	InitializeDObjectSystem();
 	FGizmoGestureProbe Probe;
 	ASSERT_TRUE(Probe.Initialize(1));
 	const auto Before = Probe.Objects.front()->GetTransform().Translation;

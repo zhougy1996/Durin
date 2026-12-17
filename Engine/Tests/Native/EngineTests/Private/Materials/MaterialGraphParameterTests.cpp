@@ -26,7 +26,6 @@
 
 TEST(FMaterialGraphOperationsTests, DeclarationAndFloat4ReferenceUndoTogether)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialParameterDefinition Definition;
@@ -63,7 +62,6 @@ TEST(FMaterialGraphOperationsTests, DeclarationAndFloat4ReferenceUndoTogether)
 
 TEST(FMaterialGraphOperationsTests, PromoteInputUsesItsDefaultAndReplaysConnection)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	constexpr auto Setup = false;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -161,7 +159,6 @@ TEST(FMaterialGraphOperationsTests, PromoteInputUsesItsDefaultAndReplaysConnecti
 
 TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclarationsAndUndoAtomically)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -231,7 +228,6 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 TEST(FMaterialGraphOperationsTests,
 	ParameterEditSessionPublishesOnlyCommittedValueWithoutCompiling)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -297,7 +293,6 @@ TEST(FMaterialGraphOperationsTests,
 
 TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShareAtomicHistory)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_TRUE(Material->SetMaterialExpressions({}, {}));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -365,7 +360,6 @@ TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShare
 
 TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -444,7 +438,6 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 
 TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnchanged)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto A = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
@@ -500,7 +493,6 @@ TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnc
 
 TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParameterForRG)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -550,7 +542,6 @@ TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParamet
 
 TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsOnRelease)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Id = FGuid::NewGuid();
@@ -618,7 +609,6 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 
 TEST(FMaterialGraphOperationsTests, PreviewWritePublishesWithBusyOrCanceledHistory)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialParameterDefinition Definition;
@@ -662,7 +652,6 @@ TEST(FMaterialGraphOperationsTests, PreviewWritePublishesWithBusyOrCanceledHisto
 
 TEST(FMaterialGraphOperationsTests, BaseParameterMutationRetainsFailuresBeforePublication)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Invalid = Material->SetParameterValueByInfo({}, FMaterialParameterValue::MakeScalar(.5f));
@@ -693,7 +682,6 @@ TEST(FMaterialGraphOperationsTests, BaseParameterMutationRetainsFailuresBeforePu
 
 TEST(FMaterialGraphOperationsTests, ExpressionParameterWritesMatchByNameAndTypeAndNotifyOnChange)
 {
-	InitializeDObjectSystem();
 	using Flags = EMaterialExpressionSetParameterValueFlags;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -726,7 +714,6 @@ TEST(FMaterialGraphOperationsTests, ExpressionParameterWritesMatchByNameAndTypeA
 
 TEST(FMaterialGraphOperationsTests, ParameterDefinitionFailurePreservesExpressionAndAllowsRetry)
 {
-	InitializeDObjectSystem();
 	auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
 	Parameter->Metadata = {FGuid::NewGuid(), "DefinitionCause"};
 	Parameter->DefaultValue = .25f;
@@ -744,7 +731,6 @@ TEST(FMaterialGraphOperationsTests, ParameterDefinitionFailurePreservesExpressio
 
 TEST(FMaterialGraphOperationsTests, SharedTextureSelectionRecordsPreviewAndDeclarationsAndRetainsTextures)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto* Original = NewObject<DTexture2D>();

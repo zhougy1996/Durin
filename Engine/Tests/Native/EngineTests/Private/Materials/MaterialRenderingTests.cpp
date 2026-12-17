@@ -295,7 +295,6 @@ TEST(FMaterialRenderingTests, StaticPropertyChangesUpdateStaticPropertiesWithout
 
 TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassignedSlots)
 {
-	InitializeDObjectSystem();
 	Durin::ResetMaterialFallbackDiagnosticsForTests();
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
@@ -333,7 +332,6 @@ TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassigne
 
 TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySharedMaterialSlot)
 {
-	InitializeDObjectSystem();
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FRenderSceneHarness Harness;
@@ -408,7 +406,6 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 TEST(FMaterialRenderingTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOverride)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("ReloadMaterialSlots");
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	const auto Defaults = FMountPaths::GetRegisteredMountPoints();
@@ -539,7 +536,6 @@ TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLife
 
 TEST(FMaterialRenderingTests, DebugStaticMeshProvidesCompleteSplitVertexAttributes)
 {
-	InitializeDObjectSystem();
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	const Durin::FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
 	ASSERT_NE(RenderData, nullptr);

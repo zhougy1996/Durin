@@ -6,7 +6,6 @@
 
 TEST(FReflectedPropertyEditSessionTests, CommitsAndUndoRedoesGuidValues)
 {
-	InitializeDObjectSystem();
 	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
 	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(Object);
 	auto* Property = DReflectedTransactionTestObject::FindProperty("GuidValue");
@@ -87,7 +86,6 @@ TEST(FReflectedPropertyEditSessionTests, AppliesInteractiveValuesAndCommitsOnce)
 
 TEST(FReflectedPropertyEditSessionTests, GenericHookRejectsAndNormalizesDetachedProposalsAtomically)
 {
-	InitializeDObjectSystem();
 	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
 	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(Object);
 	auto* Property = DReflectedTransactionTestObject::FindProperty("Value");
@@ -155,7 +153,6 @@ TEST(FReflectedPropertyEditSessionTests, GenericHookRejectsNestedEditOfSameTarge
 
 TEST(FReflectedPropertyEditSessionTests, GeneratesDefaultDescriptionOnlyForValidTargets)
 {
-	Durin::Testing::InitializeAssetSystemForTests();
 	Durin::PropertyEditor::FPropertyEditSession Session;
 	std::string Error;
 	const bool EditResult3 = Session.Begin(Durin::PropertyEditor::MakePropertyHandle({}), false, false, &Error);

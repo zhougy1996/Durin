@@ -6,7 +6,6 @@
 
 TEST(FReflectedPropertyEditSessionTests, PostEditUndoDefaultsToFullObjectChange)
 {
-	InitializeDObjectSystem();
 	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
 	Object->Durin::DObject::PostEditUndo();
 	ASSERT_EQ(Object->Changes.size(), 1u);
@@ -18,7 +17,6 @@ TEST(FReflectedPropertyEditSessionTests, PostEditUndoDefaultsToFullObjectChange)
 
 TEST(FReflectedPropertyEditSessionTests, PostEditUndoRunsOncePerObjectAfterAllFieldsAreRestored)
 {
-	InitializeDObjectSystem();
 	auto* First = Durin::NewObject<DReflectedTransactionTestObject>();
 	auto* Second = Durin::NewObject<DReflectedTransactionTestObject>();
 	FTestTransactorOwner Transactions;
@@ -76,7 +74,6 @@ TEST(FReflectedPropertyEditSessionTests, PostEditUndoRunsOncePerObjectAfterAllFi
 
 TEST(FReflectedPropertyEditSessionTests, PostEditUndoSeesRestoredStateDespiteNewEditRejection)
 {
-	InitializeDObjectSystem();
 	auto* First = Durin::NewObject<DReflectedTransactionTestObject>();
 	auto* Second = Durin::NewObject<DReflectedTransactionTestObject>();
 	FTestTransactorOwner Transactions;
@@ -111,7 +108,6 @@ TEST(FReflectedPropertyEditSessionTests, PostEditUndoSeesRestoredStateDespiteNew
 
 TEST(FReflectedPropertyEditSessionTests, ReplayBypassesProposalValidationForEveryTarget)
 {
-	InitializeDObjectSystem();
 	auto* First = Durin::NewObject<DReflectedTransactionTestObject>();
 	auto* Second = Durin::NewObject<DReflectedTransactionTestObject>();
 	FTestTransactorOwner Transactions;
@@ -150,7 +146,6 @@ TEST(FReflectedPropertyEditSessionTests, ReplayBypassesProposalValidationForEver
 
 TEST(FReflectedPropertyEditSessionTests, KeepsTargetAliveForTheSession)
 {
-	InitializeDObjectSystem();
 	auto Property = MakeValueProperty();
 	FValueContainer Container{4};
 	Durin::DObject* Object = Durin::NewObject<Durin::DObject>(Durin::GetTransientPackage(), Durin::FName("PropertyEditTarget"));
@@ -173,7 +168,6 @@ TEST(FReflectedPropertyEditSessionTests, KeepsTargetAliveForTheSession)
 
 TEST(FReflectedPropertyEditSessionTests, RejectsACollectedTargetBeforeReadingItsSnapshotStorage)
 {
-	InitializeDObjectSystem();
 	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
 	auto* Property = DReflectedTransactionTestObject::FindProperty("Value");
 	const Durin::FPropertyEditTarget Target =
@@ -189,7 +183,6 @@ TEST(FReflectedPropertyEditSessionTests, RejectsACollectedTargetBeforeReadingIts
 
 TEST(FReflectedPropertyEditSessionTests, ContinuousCommitCreatesOneUndoRedoTransaction)
 {
-	InitializeDObjectSystem();
 	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
 	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(Object);
 	auto* Property = DReflectedTransactionTestObject::FindProperty("Value");
@@ -338,7 +331,6 @@ TEST(FReflectedPropertyEditSessionTests, StandaloneWriteReleasesReplacedReferenc
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
-	InitializeDObjectSystem();
 	using FNode = DMaterialExpressionMakeMaterialAttributes;
 	TStrongObjectPtr<FNode> Owner(NewObject<FNode>());
 	TWeakObjectPtr<FNode> Previous(NewObject<FNode>());
@@ -405,7 +397,6 @@ TEST(FReflectedPropertyEditSessionTests, PendingSessionCapturesOnlyOnFirstInput)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
-	InitializeDObjectSystem();
 	FTestTransactorOwner History;
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	const auto Handle = MakePropertyHandle(*Object, "Value");
@@ -462,7 +453,6 @@ TEST(FReflectedPropertyEditSessionTests, ReplacingTheRecordingDuringProposalBloc
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
-	InitializeDObjectSystem();
 	FTestTransactorOwner History;
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	const auto Handle = MakePropertyHandle(*Object, "Value");
@@ -615,7 +605,6 @@ TEST(FReflectedPropertyEditSessionTests, RecordedEditEnrollsOrdinaryTargetAndRes
 TEST(FReflectedPropertyEditSessionTests, HostShutdownKeepsDragValueAndCannotEndReplacementRecording)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	auto* Property = DReflectedTransactionTestObject::FindProperty("Value");
 	Object->Value = 7;
@@ -639,7 +628,6 @@ TEST(FReflectedPropertyEditSessionTests, HostShutdownKeepsDragValueAndCannotEndR
 
 TEST(FReflectedPropertyEditSessionTests, NoOpCreatesNoHistoryAndInterruptedDragIsUndoable)
 {
-	InitializeDObjectSystem();
 	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
 	Durin::TStrongObjectPtr<Durin::DObject> ObjectRoot(Object);
 	auto* Property = DReflectedTransactionTestObject::FindProperty("Value");
@@ -667,7 +655,6 @@ TEST(FReflectedPropertyEditSessionTests, NoOpCreatesNoHistoryAndInterruptedDragI
 
 TEST(FReflectedPropertyEditSessionTests, TransactionHistoryKeepsTargetAlive)
 {
-	InitializeDObjectSystem();
 	auto* Object = Durin::NewObject<DReflectedTransactionTestObject>();
 	auto* Property = DReflectedTransactionTestObject::FindProperty("Value");
 	Object->Value = 4;
@@ -693,7 +680,6 @@ TEST(FReflectedPropertyEditSessionTests, TransactionHistoryKeepsTargetAlive)
 
 TEST(FReflectedPropertyEditSessionTests, TransactionSnapshotsKeepObjectValuesAlive)
 {
-	InitializeDObjectSystem();
 	auto* Owner = Durin::NewObject<DReflectedTransactionTestObject>();
 	auto* Property = DReflectedTransactionTestObject::FindProperty("ObjectValue");
 	Durin::DObject* Before = Durin::NewObject<Durin::DObject>();
@@ -731,7 +717,6 @@ TEST(FReflectedPropertyEditSessionTests, RejectedRecordingKeepsOnlyTransactionSt
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
-	InitializeDObjectSystem();
 	FTestTransactorOwner Transactions;
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	TStrongObjectPtr<DReflectedTransactionTestObject> Other(NewObject<DReflectedTransactionTestObject>());
@@ -782,7 +767,6 @@ TEST(FReflectedPropertyEditSessionTests, FailedPreviewRestoreKeepsReflectedMembe
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
-	InitializeDObjectSystem();
 	FTestTransactorOwner Transactions;
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Object->FindProperty("Value"));
@@ -817,7 +801,6 @@ TEST(FReflectedPropertyEditSessionTests, NestedSessionsShareOneUndoWithoutClosin
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
-	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner History;
 	TStrongObjectPtr<DReflectedTransactionTestObject> A(NewObject<DReflectedTransactionTestObject>());
 	TStrongObjectPtr<DReflectedTransactionTestObject> B(NewObject<DReflectedTransactionTestObject>());
@@ -848,7 +831,6 @@ TEST(FReflectedPropertyEditSessionTests, SessionCannotAdoptARecordingStartedAfte
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
-	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner History;
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	const auto Handle = MakePropertyHandle(*Object, "Value");
@@ -878,7 +860,6 @@ TEST(FReflectedPropertyEditSessionTests, TransactionStartedEditExpiresWhenTheCal
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
-	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner History;
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	FPropertyEditSession Escaped;
@@ -906,7 +887,7 @@ TEST(FReflectedPropertyEditSessionTests, TransactionStartedEditExpiresWhenTheCal
 TEST(FReflectedPropertyEditSessionTests, UnchangedNestedSessionPreservesOuterRecording)
 {
 	using namespace Durin;
-	InitializeDObjectSystem(); FTestTransactorOwner Transactions;
+	FTestTransactorOwner Transactions;
 	TStrongObjectPtr<DReflectedTransactionTestObject> First(NewObject<DReflectedTransactionTestObject>());
 	TStrongObjectPtr<DReflectedTransactionTestObject> Second(NewObject<DReflectedTransactionTestObject>());
 	{
@@ -923,7 +904,6 @@ TEST(FReflectedPropertyEditSessionTests, UnchangedNestedSessionPreservesOuterRec
 TEST(FReflectedPropertyEditSessionTests, CancellingChangedNestedPreviewPreservesOuterUndo)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FTestTransactorOwner Transactions;
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	{
@@ -945,7 +925,6 @@ TEST(FReflectedPropertyEditSessionTests, CancellingChangedNestedPreviewPreserves
 
 TEST(FReflectedPropertyEditSessionTests, DisablingThePropertyScopePreservesOuterRecording)
 {
-	InitializeDObjectSystem();
 	using namespace Durin;
 	TStrongObjectPtr<DReflectedTransactionTestObject> Object(NewObject<DReflectedTransactionTestObject>());
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Object->GetClass()->FindPropertyByName("Value"));

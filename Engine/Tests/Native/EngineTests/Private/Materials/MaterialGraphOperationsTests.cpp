@@ -26,7 +26,6 @@
 
 TEST(FMaterialAssetCreationTests, PrepareNewMaterialPublishesAnEmptyRenderableGraph)
 {
-	InitializeDObjectSystem();
 	for (const bool Seeded : {false, true})
 	{
 		SCOPED_TRACE(Seeded ? "seeded material" : "fresh material");
@@ -56,7 +55,6 @@ TEST(FMaterialAssetCreationTests, PrepareNewMaterialPublishesAnEmptyRenderableGr
 
 TEST(FMaterialGraphOperationsTests, MaskAndAppendRefreshWidthsAndRecoverFromDiagnosticsOnUndo)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -116,7 +114,6 @@ TEST(FMaterialGraphOperationsTests, MaskAndAppendRefreshWidthsAndRecoverFromDiag
 
 TEST(FMaterialGraphOperationsTests, CreationAndReplacementReplayConnectedExpressionsOnBothOwners)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> CalleeGraph(DMaterialGraph::Create(*Callee));
 	FMaterialFunctionPort Port{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Weight"};
@@ -198,7 +195,6 @@ TEST(FMaterialGraphOperationsTests, CreationAndReplacementReplayConnectedExpress
 
 TEST(FMaterialGraphOperationsTests, FunctionNodeEditsRestoreDownstreamWidthsInOneHistoryStep)
 {
-	InitializeDObjectSystem();
 
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
@@ -259,7 +255,6 @@ TEST(FMaterialGraphOperationsTests, FunctionNodeEditsRestoreDownstreamWidthsInOn
 
 TEST(FMaterialGraphOperationsTests, SwitchPreviewAndReflectTrackActiveLinksAcrossHistory)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -300,7 +295,6 @@ TEST(FMaterialGraphOperationsTests, SwitchPreviewAndReflectTrackActiveLinksAcros
 
 TEST(FMaterialGraphOperationsTests, UnaryWidthsFollowVectorConstantNodesAndUndo)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -340,7 +334,6 @@ TEST(FMaterialGraphOperationsTests, UnaryWidthsFollowVectorConstantNodesAndUndo)
 
 TEST(FMaterialGraphOperationsTests, TernaryWidthsTrackAlphaClampModeAndHistory)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -382,7 +375,6 @@ TEST(FMaterialGraphOperationsTests, TernaryWidthsTrackAlphaClampModeAndHistory)
 
 TEST(FMaterialGraphOperationsTests, RewiringPowerPropagatesThroughUnaryAndBinaryConsumers)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -422,7 +414,6 @@ TEST(FMaterialGraphOperationsTests, RewiringPowerPropagatesThroughUnaryAndBinary
 
 TEST(FMaterialGraphOperationsTests, MathWidthsPropagateBroadcastAndUndoAtomically)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	for (const auto Width : {Type::Float2, Type::Float3, Type::Float4})
 	{
@@ -490,7 +481,6 @@ TEST(FMaterialGraphOperationsTests, MathWidthsPropagateBroadcastAndUndoAtomicall
 
 TEST(FMaterialGraphOperationsTests, FixedInputsBroadcastScalarsAndUndoWithoutAuthoredConversionNodes)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -544,7 +534,6 @@ TEST(FMaterialGraphOperationsTests, FixedInputsBroadcastScalarsAndUndoWithoutAut
 
 TEST(FMaterialGraphOperationsTests, FunctionLerpAcceptsVectorAlphaAndTracksItsWidth)
 {
-	InitializeDObjectSystem();
 	using Type = EMaterialProgramValueType;
 	auto* Function = NewObject<DMaterialFunction>();
 
@@ -574,7 +563,6 @@ TEST(FMaterialGraphOperationsTests, FunctionLerpAcceptsVectorAlphaAndTracksItsWi
 
 TEST(FMaterialGraphOperationsTests, CompactInputCommandsPreserveSharingFallbacksAndUndo)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -606,7 +594,6 @@ TEST(FMaterialGraphOperationsTests, CompactInputCommandsPreserveSharingFallbacks
 TEST(FMaterialGraphOperationsTests, RemovalAndInliningReplayDownstreamWidthsOnBothGraphOwners)
 {
 	using Type = EMaterialProgramValueType;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -692,7 +679,6 @@ TEST(FMaterialGraphOperationsTests, RemovalAndInliningReplayDownstreamWidthsOnBo
 
 TEST(FMaterialGraphOperationsTests, ScalarArithmeticDefaultsPreserveVectorsAndUndoTheConnectionTogether)
 {
-	InitializeDObjectSystem();
 	const auto Check = []<class T>(float ExpectedA, float ExpectedB) {
 		auto* Material = NewObject<DMaterial>();
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -740,7 +726,6 @@ TEST(FMaterialGraphOperationsTests, ScalarArithmeticDefaultsPreserveVectorsAndUn
 
 TEST(FMaterialGraphOperationsTests, UniformVectorInliningPreservesAddWidth)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -772,7 +757,6 @@ TEST(FMaterialGraphOperationsTests, UniformVectorInliningPreservesAddWidth)
 
 TEST(FMaterialGraphOperationsTests, TypedInputDefaultsCoverWidthsCoordinatesAndFunctionBindings)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -865,7 +849,6 @@ TEST(FMaterialGraphOperationsTests, TypedInputDefaultsCoverWidthsCoordinatesAndF
 
 TEST(FMaterialGraphOperationsTests, ReplacementDraftCannotMutateOwnerOrHistoryAfterCommit)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material.Get()));
 	const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, 0.25f);
@@ -895,7 +878,6 @@ TEST(FMaterialGraphOperationsTests, ReplacementDraftCannotMutateOwnerOrHistoryAf
 
 TEST(FMaterialGraphOperationsTests, TypedReplacementRejectsRecursiveFunctionTargetsAtomically)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Caller(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -919,7 +901,6 @@ TEST(FMaterialGraphOperationsTests, TypedReplacementRejectsRecursiveFunctionTarg
 
 TEST(FMaterialGraphOperationsTests, TypedReplacementKeepsIndependentHistoryAndMaskWidth)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialExpressionVector4Constant> Constant(NewObject<DMaterialExpressionVector4Constant>());
 	Constant->Id = FGuid::NewGuid();
@@ -956,7 +937,6 @@ TEST(FMaterialGraphOperationsTests, TypedReplacementKeepsIndependentHistoryAndMa
 
 TEST(FMaterialGraphOperationsTests, RootCommandsRespectExtendedPropertiesAndSpatialSemantics)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	using P = EMaterialProperty;
@@ -977,7 +957,6 @@ TEST(FMaterialGraphOperationsTests, RootCommandsRespectExtendedPropertiesAndSpat
 TEST(FMaterialGraphOperationsTests,
 	MaterialOutputPromotionTextureAndDisconnectAreAtomic)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	ASSERT_TRUE(Material->SetMaterialExpressions({}, {}));
@@ -1095,7 +1074,6 @@ TEST(FMaterialGraphOperationsTests,
 
 TEST(FMaterialGraphOperationsTests, DeletingSurfaceOverrideSourceRestoresBaseAndSupportsUndo)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Base(NewObject<DMaterialExpressionMakeMaterialAttributes>());
@@ -1126,7 +1104,6 @@ TEST(FMaterialGraphOperationsTests, DeletingSurfaceOverrideSourceRestoresBaseAnd
 
 TEST(FMaterialGraphOperationsTests, VertexOffsetPinRetainsConnectionsAndDefaultsAcrossAttributesMode)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -1172,7 +1149,6 @@ TEST(FMaterialGraphOperationsTests, VertexOffsetPinRetainsConnectionsAndDefaults
 
 TEST(FMaterialGraphOperationsTests, MaterialOutputUsesStablePinsAndOrdinaryNodeChanges)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -1233,7 +1209,6 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputUsesStablePinsAndOrdinaryNodeC
 
 TEST(FMaterialGraphOperationsTests, InvalidTypesRemainEditableAndUndoRestoresDiagnostics)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -1259,7 +1234,6 @@ TEST(FMaterialGraphOperationsTests, InvalidTypesRemainEditableAndUndoRestoresDia
 
 TEST(FMaterialGraphOperationsTests, AttributeInputsSharePinAdmissionAndUndoStructuralChanges)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -1384,7 +1358,6 @@ TEST(FMaterialGraphOperationsTests, AttributeInputsSharePinAdmissionAndUndoStruc
 
 TEST(FMaterialGraphOperationsTests, ExtractOutputDefaultPreservesMaterialAttributesConnection)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
@@ -1425,7 +1398,6 @@ TEST(FMaterialGraphOperationsTests, ExtractOutputDefaultPreservesMaterialAttribu
 
 TEST(FMaterialGraphOperationsTests, OutputModeKeepsRootPinsAndLinksAcrossUndoRedo)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
@@ -1496,7 +1468,6 @@ TEST(FMaterialGraphOperationsTests, OutputModeKeepsRootPinsAndLinksAcrossUndoRed
 
 TEST(FMaterialGraphOperationsTests, CreationRequestConnectsAndUndoesAsOneEdit)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -1535,7 +1506,6 @@ TEST(FMaterialGraphOperationsTests, CreationRequestConnectsAndUndoesAsOneEdit)
 
 TEST(FMaterialGraphOperationsTests, RejectedExpressionReplacementLeavesTheOriginalAndHistoryIntact)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -1560,7 +1530,6 @@ TEST(FMaterialGraphOperationsTests, RejectedExpressionReplacementLeavesTheOrigin
 
 TEST(FMaterialGraphOperationsTests, NodeValueRejectionsReportFailureAndAllowRetry)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -1586,7 +1555,6 @@ TEST(FMaterialGraphOperationsTests, NodeValueRejectionsReportFailureAndAllowRetr
 
 TEST(FMaterialGraphOperationsTests, RootConnectionsPreserveDefaultsAndRecordOnlyValidChanges)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -1638,7 +1606,6 @@ TEST(FMaterialGraphOperationsTests, RootConnectionsPreserveDefaultsAndRecordOnly
 
 TEST(FMaterialGraphOperationsTests, DocumentStructureRejectionsPreserveState)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -1666,7 +1633,6 @@ TEST(FMaterialGraphOperationsTests, DocumentStructureRejectionsPreserveState)
 
 TEST(FMaterialGraphOperationsTests, CommandStatusAndFailurePresentationAreIndependent)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -1686,7 +1652,6 @@ TEST(FMaterialGraphOperationsTests, CommandStatusAndFailurePresentationAreIndepe
 
 TEST(FMaterialGraphOperationsTests, RootDefaultEditsValidateAndReplayRetainedConstants)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -1744,7 +1709,6 @@ TEST(FMaterialGraphOperationsTests, RootDefaultEditsValidateAndReplayRetainedCon
 
 TEST(FMaterialGraphOperationsTests, TextureSamplingModeUsesSharedUndoAndRetainsInactivePins)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;

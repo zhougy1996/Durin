@@ -15,7 +15,6 @@ TEST(FMaterialFunctionEditingTests, DuplicateUsesGraphOffsetsAndRejectsOutOfRang
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	Tests::FTestEditorTransactorOwner Transactions;
@@ -52,7 +51,6 @@ TEST(FMaterialFunctionEditingTests, PasteRejectsRecursiveDependenciesWithoutPubl
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Donor(NewObject<DMaterialFunction>());
@@ -93,7 +91,6 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditableAndCompileAfter
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
@@ -155,7 +152,6 @@ TEST(FMaterialFunctionEditingTests, CallInsertionBindsRequiredInputsAndAdmitsNew
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -187,7 +183,6 @@ TEST(FMaterialFunctionEditingTests, UnboundCallPinsCreateBothBindingsInOneTransa
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -270,7 +265,6 @@ TEST(FMaterialFunctionEditingTests, SharedDocumentsEditStableCallsAndInterfacesW
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Wrapper = NewObject<DMaterialFunction>();
 	auto* Material = NewObject<DMaterial>();
@@ -324,7 +318,6 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndCompileASelect
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Material = NewObject<DMaterial>();
@@ -403,7 +396,6 @@ TEST(FMaterialFunctionEditingTests, TerminalPortEditsUpdateTheSignatureAndReplay
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Function));

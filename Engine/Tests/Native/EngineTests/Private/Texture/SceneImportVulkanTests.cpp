@@ -136,7 +136,6 @@ protected:
 	{
 		ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
 		Durin::Testing::LoadAssetBuildModulesForTests();
-		InitializeDObjectSystem();
 		Durin::InitializeAssetCompilingManager();
 	}
 

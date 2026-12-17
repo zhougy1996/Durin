@@ -26,7 +26,6 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
 {
     using namespace Durin;
     Testing::FScopedTaskEnvironment Workers({.bGameThreadExecutor = true});
-    InitializeDObjectSystem();
     InitializeAssetCompilingManager();
     ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
     ASSERT_TRUE(RefreshAssetRegistry());

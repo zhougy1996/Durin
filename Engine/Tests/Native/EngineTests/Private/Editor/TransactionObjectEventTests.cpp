@@ -5,7 +5,6 @@ using namespace Durin::Tests::ObjectState;
 TEST(FTransactionObjectEventTests, SequentialCapturesShareAnUndoEntry)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> A(NewObject<DTransactionRecordParticipant>());
 	TStrongObjectPtr<DTransactionRecordParticipant> B(NewObject<DTransactionRecordParticipant>());
@@ -33,7 +32,7 @@ TEST(FTransactionObjectEventTests, SequentialCapturesShareAnUndoEntry)
 TEST(FTransactionObjectEventTests, MixedCommandAndSnapshotShareParticipantNotifications)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true;
 	Target->SupplementalValue = 17;
@@ -66,7 +65,7 @@ TEST(FTransactionObjectEventTests, MixedCommandAndSnapshotShareParticipantNotifi
 TEST(FTransactionObjectEventTests, ChangedTransactionRetainsAnUnchangedObjectBaseline)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	int DomainValue = 1;
 	ASSERT_EQ(Buffer->Begin("test", "Keep complete transaction"), 0);
@@ -86,7 +85,7 @@ TEST(FTransactionObjectEventTests, ChangedTransactionRetainsAnUnchangedObjectBas
 TEST(FTransactionObjectEventTests, SynchronousEventsKeepContextAndRejectRecordingReentry)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	std::vector<FTransactionObjectEvent> Events; std::vector<std::string> Trace;
 	Target->Trace = [&](std::string_view Value) { Trace.emplace_back(Value); };
@@ -122,7 +121,6 @@ TEST(FTransactionObjectEventTests, SynchronousEventsKeepContextAndRejectRecordin
 TEST(FTransactionObjectEventTests, FinalizedNotificationSkipsSnapshotsForExistingAndNewObjects)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> First(NewObject<DTransactionRecordParticipant>());
 	TStrongObjectPtr<DTransactionRecordParticipant> Late(NewObject<DTransactionRecordParticipant>());
@@ -154,7 +152,6 @@ TEST(FTransactionObjectEventTests, FinalizedNotificationSkipsSnapshotsForExistin
 TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutReplacingUndoBaseline)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	const auto* Value = Target->GetClass()->FindPropertyByName("Value");
@@ -218,7 +215,6 @@ TEST(FTransactionObjectEventTests, SnapshotObservesIncrementalChangesWithoutRepl
 TEST(FTransactionObjectEventTests, FinalizedReportsRevertedSnapshotFieldsAndPreservesRedo)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	ASSERT_EQ(Buffer->Begin("test", "Original edit"), 0);
@@ -263,7 +259,6 @@ TEST(FTransactionObjectEventTests, FinalizedReportsRevertedSnapshotFieldsAndPres
 TEST(FTransactionObjectEventTests, RepeatedFinalizeDispatchesRecordedDeltaWithoutRecapturing)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	FTransaction Transaction(42, {.Description = "Finalize twice"});
 	ASSERT_TRUE(Transaction.BeginOperation());
@@ -301,7 +296,7 @@ TEST(FTransactionObjectEventTests, RepeatedFinalizeDispatchesRecordedDeltaWithou
 TEST(FTransactionObjectEventTests, CancelNoOpAndCustomOnlyDoNotInventObjectEvents)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	uint32 Events = 0; Target->TransactionObserver = [&](const auto&) { ++Events; };
 	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "No op"}); ASSERT_TRUE(Target->Modify()); }
@@ -317,7 +312,7 @@ TEST(FTransactionObjectEventTests, CancelNoOpAndCustomOnlyDoNotInventObjectEvent
 TEST(FTransactionObjectEventTests, EachRecordNotifiesOnlyItsTargetInOperationOrder)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> First(NewObject<DTransactionRecordParticipant>());
 	TStrongObjectPtr<DTransactionRecordParticipant> Second(NewObject<DTransactionRecordParticipant>(First.Get(), "AnnotationEventPeer"));
 	First->bAnnotationEnabled = true; First->AnnotationReference = Second.Get();

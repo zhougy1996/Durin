@@ -4,7 +4,6 @@
 TEST(FMeshComponentMaterialTests, CreatesAndReusesDynamicSlotMaterials)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Component = NewObject<DStaticMeshComponent>();
 	Component->SetStaticMesh(DStaticMesh::CreateDebugTriangle());
 	auto* Base = NewObject<DMaterial>();
@@ -37,7 +36,6 @@ TEST(FMeshComponentMaterialTests, UpdatesOnlyMatchingMaterialSlots)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	InitializeDObjectSystem();
 	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_NE(Base, nullptr);
 	auto* Mesh = DStaticMesh::CreateDebugTriangle();
@@ -99,7 +97,6 @@ TEST(FMeshComponentMaterialTests, UpdatesOnlyMatchingMaterialSlots)
 TEST(FMeshComponentMaterialTests, DefaultInstanceIsIsolatedUntilExplicitlyShared)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_NE(Base, nullptr);
 	auto* Default = NewObject<DMaterialInstanceConstant>();
@@ -133,7 +130,6 @@ TEST(FMeshComponentMaterialTests, DefaultInstanceIsIsolatedUntilExplicitlyShared
 TEST(FMeshComponentMaterialTests, InactiveParameterPreservesDefaultBinding)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {};
 	auto* Base = NewObject<DMaterial>();

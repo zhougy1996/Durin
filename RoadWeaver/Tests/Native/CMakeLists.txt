@@ -7,8 +7,10 @@ durin_add_native_test(RoadGraphContractTests
 )
 
 set(_road_scene_editor_libraries)
+set(_road_scene_environment asset)
 set(_road_scene_rationale)
 if(DURIN_WITH_EDITOR)
+	set(_road_scene_environment asset-build)
 	set(_road_scene_editor_libraries MeshBuilder AssetForgeBuiltins TextureCompressor)
 	set(_road_scene_rationale HEAVY_RUNTIME_RATIONALE "Loads the checked-in RoadWeaver level and its editor import metadata.")
 endif()
@@ -17,7 +19,7 @@ durin_add_native_test(RoadSceneIntegrationTests
 	KIND integration
 	DOMAINS road-scene
 	MODULES roadweaver
-	ENVIRONMENTS asset-build
+	ENVIRONMENTS ${_road_scene_environment}
 	SOURCES Private/RoadSceneIntegrationTests.cpp
 	LIBRARIES RoadWeaver Engine ${_road_scene_editor_libraries}
 	${_road_scene_rationale}

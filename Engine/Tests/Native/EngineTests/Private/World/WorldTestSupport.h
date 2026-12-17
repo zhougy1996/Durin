@@ -51,7 +51,6 @@ namespace
 {
 	auto CreateEmptyWorld(Durin::DObject* Outer = nullptr, Durin::EWorldType Type = Durin::EWorldType::Game) -> Durin::DWorld*
 	{
-		InitializeDObjectSystem();
 		auto* World = Outer ? Durin::NewObject<Durin::DWorld>(Outer, "TestWorld") : Durin::NewObject<Durin::DWorld>();
 		EXPECT_TRUE(World->InitWorld({.Type = Type}));
 		return World;

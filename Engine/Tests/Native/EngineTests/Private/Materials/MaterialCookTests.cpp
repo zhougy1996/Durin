@@ -30,7 +30,6 @@
 TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencies)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	ASSERT_TRUE(FModuleManager::Get().LoadModule("TextureCompressor"));
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FRendererModule Renderer;

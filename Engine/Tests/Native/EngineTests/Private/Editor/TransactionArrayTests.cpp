@@ -8,7 +8,6 @@ using namespace Durin::Tests::ObjectState;
 
 TEST(FTransactionArrayTests, SplineComponentMutationsDoNotRecordUndo)
 {
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 	auto Point = *Spline->GetSplinePoint(0);
@@ -26,7 +25,6 @@ TEST(FTransactionArrayTests, SplineComponentMutationsDoNotRecordUndo)
 
 TEST(FSplineTransactionTests, SinglePointEditRecordsComponentAndRebuildsEvaluation)
 {
-	InitializeDObjectSystem();
 	std::optional<size_t> SmallHistorySize;
 	for (const size_t Count : {size_t{8}, size_t{128}})
 	{
@@ -68,7 +66,6 @@ TEST(FSplineTransactionTests, SinglePointEditRecordsComponentAndRebuildsEvaluati
 
 TEST(FSplineTransactionTests, StructuralEditsRecordOneComponentAndRestorePointOrder)
 {
-	InitializeDObjectSystem();
 	using FEdit = bool (*)(DSplineComponent&);
 	constexpr std::array<FEdit, 5> Edits{
 		[](DSplineComponent& Spline) { return Spline.InsertSplinePoint(2, FSplinePoint({2, 3, 0})); },
@@ -130,7 +127,6 @@ TEST(FSplineTransactionTests, StructuralEditsRecordOneComponentAndRestorePointOr
 
 TEST(FSplineTransactionTests, RejectedSplineSplitLeavesEarlierPointEditIntact)
 {
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transactional));
 	const auto Before = Spline->GetSplinePoints();
@@ -156,7 +152,6 @@ TEST(FSplineTransactionTests, RejectedSplineSplitLeavesEarlierPointEditIntact)
 
 TEST(FTransactionArrayTests, WholeObjectCapturesArrayEditAndDeletion)
 {
-	InitializeDObjectSystem();
 	Tests::FTestTransactorOwner Buffer;
 	auto* Object = NewObject<DTransactionRecordParticipant>();
 	Object->Numbers = {1, 2};

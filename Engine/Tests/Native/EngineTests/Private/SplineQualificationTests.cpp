@@ -72,7 +72,6 @@ TEST(FSplineMeshCollisionQualificationTests, FrozenRoadStripMeetsSynchronousBuil
 
 TEST(FSplineMeshActorQualificationTests, FrozenThirtyTwoSegmentEditsMeetCpuAndStructuralMemoryBudgets)
 {
-	InitializeDObjectSystem();
 	auto* World = NewObject<DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel();

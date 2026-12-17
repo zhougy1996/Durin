@@ -87,7 +87,6 @@ using namespace Durin::Testing;
 TEST(FStaticMeshBuildCancellationTests, ReturnsDiagnosticWithoutPublishingCanceledProduct)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto* Module = IMeshBuilderModule::Get();
 	ASSERT_NE(Module, nullptr);
 	FStaticMeshRenderData Product;
@@ -155,7 +154,6 @@ namespace
 
 	auto ImportCacheFixture(std::string_view Name, bool bStandalone = false) -> FStaticMeshCacheFixture
 	{
-		InitializeDObjectSystem();
 		FStaticMeshCacheFixture Fixture;
 		Fixture.Root = Durin::Testing::GetTestWorkDirectory() / std::string(Name);
 		Fixture.CacheRoot = Fixture.Root / "DerivedDataCache";
@@ -439,7 +437,6 @@ TEST(FStaticMeshLODTests, CookedCollisionLODLoadsWithoutEditorSourceAndDrivesRun
 TEST(FStaticMeshAuthoredCompilationTests, BuildRequiresAuthoredSlotsAndPreservesExistingMetadata)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto* Mesh = NewObject<DStaticMesh>();
 	const auto Geometry = MakeResidencyGeometry();
 	EXPECT_FALSE(FStaticMeshTestAccess::BuildCandidate(Mesh, Geometry));
@@ -495,7 +492,6 @@ TEST(FStaticMeshDerivedDataCacheTests, RepairsInvalidRenderAndCollisionProductsO
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto Render = std::make_shared<Testing::FRejectedBuildCache>(GetStaticMeshBuildDescriptor());
 	auto Physics = std::make_shared<Testing::FRejectedBuildCache>(GetPhysicsCookBuildDescriptor());
 	struct FRestore
@@ -1115,7 +1111,6 @@ namespace
 TEST(FStaticMeshBuildModuleTests, ReturnsDetachedCPUStreamsAndDiscardsCancelledProduct)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto Source = std::make_shared<const FMeshDescription>(MakeResidencyGeometry());
 	std::string Error;
 	auto Module = IMeshBuilderModule::Get();
@@ -1156,7 +1151,6 @@ TEST(FStaticMeshBuildModuleTests, ReturnsDetachedCPUStreamsAndDiscardsCancelledP
 TEST(FStaticMeshBuildModuleTests, WorkingSetRejectionPreservesPreviousOutput)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FCacheLogCapture LogSession;
 	FStaticMeshRenderData Product;
 	Product.MaterialSlots.push_back({"Previous", 7});
@@ -1172,7 +1166,6 @@ TEST(FStaticMeshBuildModuleTests, WorkingSetRejectionPreservesPreviousOutput)
 TEST(FStaticMeshBuildModuleTests, ResolvesReorderedMaterialSlotsAndSkipsEmptySections)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto Geometry = MakeResidencyGeometry();
 	Geometry.PolygonGroups.push_back({.Name = "Second", .SourceMaterialIndex = 7});
 	auto Second = Geometry.Sections.front();
@@ -1198,7 +1191,6 @@ TEST(FStaticMeshBuildModuleTests, ResolvesReorderedMaterialSlotsAndSkipsEmptySec
 TEST(FStaticMeshBuildModuleTests, RejectsDuplicateAndMissingSourceMaterialsWithoutChangingOutput)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FCacheLogCapture LogSession;
 	for (uint32 Scenario = 0; Scenario < 3; ++Scenario)
 	{
@@ -1220,7 +1212,6 @@ TEST(FStaticMeshBuildModuleTests, RejectsDuplicateAndMissingSourceMaterialsWitho
 TEST(FStaticMeshSourceResidencyTests, SharesConcurrentReadsAndSurvivesReleaseCopyAndReplacement)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
@@ -1314,7 +1305,6 @@ TEST(FStaticMeshSourceResidencyTests, InvalidCompleteInitializationPreservesIden
 TEST(FStaticMeshSourceResidencyTests, MalformedCanonicalBytesNeverPublishPartialResidency)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
@@ -1436,7 +1426,6 @@ TEST(FStaticMeshSourceVersionTests, AuthoredSourceLoadsAfterRestart)
 {
 	std::optional<Durin::UnifiedError::FError> ResultError;
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const FScopedDerivedDataCacheRestore CacheRestore;
 	auto Fixture = ImportCacheFixture("StaticMeshSourceRestart");
@@ -1469,7 +1458,6 @@ TEST(FStaticMeshSourceVersionTests, AuthoredSourceLoadsAfterRestart)
 TEST(FStaticMeshSourceResidencyTests, ExistingAuthoredPackageAndDuplicateRetainCanonicalSource)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const FScopedDerivedDataCacheRestore CacheRestore;
 	auto Fixture = ImportCacheFixture("StaticMeshSourceDuplicate");
@@ -2064,7 +2052,6 @@ TEST(FStaticMeshAuthoredCompilationTests, FactoryAdmissionRetainsMissingImportDa
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	InitializeDObjectSystem();
 	auto* Factory = NewObject<DStaticMeshFactory>();
 	auto* Empty = NewObject<DStaticMesh>();
 	ASSERT_NE(Empty, nullptr);
@@ -2360,7 +2347,6 @@ TEST(FStaticMeshPayloadInspectionTests, AuthoredAndCookedPackagesExposeTheirOwnB
 TEST(FStaticMeshReplacementTests, CollisionConfigurationCanPrecedeCpuData)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Mesh = NewObject<DStaticMesh>();
 	Mesh->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
@@ -2378,7 +2364,6 @@ TEST(FStaticMeshReplacementTests, CollisionConfigurationCanPrecedeCpuData)
 TEST(FStaticMeshRenderBuildTests, RejectionReturnsMeshIndexAndPreservesOutput)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto Source = std::make_shared<FMeshDescription>(MakeResidencyGeometry());
 	Source->Sections[0].Name = "RejectedMesh";
 	Source->Sections[0].Indices[1] = 99;
@@ -2515,7 +2500,6 @@ TEST(FStaticMeshDerivedDataCacheTests, ColdAndWarmAssemblyRepairFiniteIncorrectB
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto Info = FModuleManager::Get().FindModule("MeshBuilder");
 	struct FRestoreImplementation
 	{
@@ -2570,7 +2554,6 @@ TEST(FStaticMeshAuthoredCompilationTests, CancellationRetainsNativeBuildAndDisca
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	const FScopedDerivedDataCacheRestore CacheRestore;
 	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "NativeBuildCancellationCache").generic_string());
 	struct FGate
@@ -2643,7 +2626,6 @@ TEST(FStaticMeshAuthoredCompilationTests, CancellationRetainsNativeBuildAndDisca
 TEST(FStaticMeshAuthoredCompilationTests, CompleteProductsAndErrorsReportGeometryCounts)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	const FScopedDerivedDataCacheRestore RestoreCache;
 	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "SourceCancellationCache").generic_string());
 	FStaticMeshSource Source;
@@ -2687,8 +2669,6 @@ TEST(FStaticMeshAuthoredCompilationTests, BuildErrorsOwnInputAndRejectedReservat
 TEST(FStaticMeshAuthoredCompilationTests, ApplicationFailurePreservesSourceSlotsAndImportOwnership)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto* Mesh = NewObject<DStaticMesh>();
 	const auto Invalid = CommitStaticMeshBuild(*Mesh, {}, {}, {});
 	ASSERT_FALSE(Invalid);
@@ -2733,7 +2713,6 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousFailureExposesOwnedMessage)
 TEST(FStaticMeshCookedLoadTests, QueuedUpdatesProgressWithoutRepeatedRequests)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	const auto Root = std::filesystem::absolute(Testing::GetTestWorkDirectory() / "MeshAdmissionRetry");
 	std::filesystem::create_directories(Root);
@@ -2997,7 +2976,6 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousBuildRetiresSelectedWorkerW
 {
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto* Mesh = NewObject<DStaticMesh>();
 	auto* Other = NewObject<DStaticMesh>();
 	FStaticMeshSource Source;
@@ -3031,8 +3009,6 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousBuildRetiresSelectedWorkerW
 TEST(FStaticMeshAuthoredCompilationTests, RunningCookAbortFinalizesAfterRetirementAndBeforeNotificationReturns)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	auto* Mesh = NewObject<DStaticMesh>();
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
@@ -3088,7 +3064,6 @@ TEST(FStaticMeshAuthoredCompilationTests, PipelineDiagnosticsStayBounded)
 TEST(FStaticMeshSeparatedBuildTests, CollisionSnapshotOutlivesRenderAndOwnsBudgetFailures)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	const FScopedDerivedDataCacheRestore RestoreCache;
 	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "DetachedCollisionSnapshot").generic_string());
 	FStaticMeshSource Source;
@@ -3556,8 +3531,6 @@ TEST(FPhysicsMeshLifecycleTests, ImmediateFailuresCanReenterWithANewRequest)
 TEST(FPhysicsMeshLifecycleTests, WaitingDDCFreesCpuSlotsAndPhysicsWaitResumesRenderWithoutApplyingIt)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	class FHeldCache final : public DerivedData::ICacheBackend
 	{
@@ -3978,7 +3951,6 @@ TEST(FStaticMeshSourceTests, VertexInstancesRoundTripAndRejectInvalidTopology)
 TEST(FStaticMeshBuildModuleTests, SharedVerticesPreserveInstanceSeamsAndCollisionCoordinates)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto Description = MakeResidencyGeometry();
 	auto& Section = Description.Sections.front();
 	// An unused geometric vertex must affect both projections' normalization identically.
@@ -4013,7 +3985,6 @@ TEST(FStaticMeshBuildModuleTests, SharedVerticesPreserveInstanceSeamsAndCollisio
 TEST(FStaticMeshAuthoredCompilationTests, CurrentSourceBuildUsesExplicitModeAndObjectCompletion)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto* Mesh = NewObject<DStaticMesh>();
 	EXPECT_FALSE(Mesh->Build(EStaticMeshBuildMode::Synchronous));
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
@@ -4030,7 +4001,6 @@ TEST(FStaticMeshAuthoredCompilationTests, CurrentSourceBuildUsesExplicitModeAndO
 TEST(FStaticMeshBuildModuleTests, PositionExpansionRejectsInvalidMappingAndPreservesOutput)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FCacheLogCapture LogSession;
 	auto Geometry = MakeResidencyGeometry();
 	Geometry.Sections.front().VertexInstanceVertices = {0, 1, 99};
@@ -4047,7 +4017,6 @@ TEST(FStaticMeshBuildModuleTests, PositionExpansionRejectsInvalidMappingAndPrese
 TEST(FStaticMeshBuildModuleTests, SectionUVStreamsKeepLocalTangentCoordinatesAndFallbacks)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto Geometry = MakeResidencyGeometry();
 	Geometry.Sections.front().UVChannels[0] = {{0, 0}, {1, 0}, {0, 1}};
 	Geometry.Sections.front().Normals.assign(3, FVector3f(0, 0, 2));
@@ -4090,7 +4059,6 @@ TEST(FStaticMeshBuildModuleTests, SectionUVStreamsKeepLocalTangentCoordinatesAnd
 TEST(FStaticMeshBuildModuleTests, GeneratedNormalsRemainSmoothAcrossUVInstances)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto Description = MakeResidencyGeometry();
 	auto& Section = Description.Sections.front();
 	Section.Positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -4113,7 +4081,6 @@ TEST(FStaticMeshDerivedDataCacheTests, BuildFunctionRejectsMismatchedBuilderIden
 {
 	using namespace Durin;
 	using namespace Durin::DerivedData;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	const auto* Module = IMeshBuilderModule::Get();
 	ASSERT_NE(Module, nullptr);
 	const auto Version = Module->GetBuildVersion();
@@ -4207,10 +4174,7 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 {
 	using namespace Durin;
 	using namespace Durin::DerivedData;
-	InitializeDObjectSystem();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
 	auto Render = BuildRenderForTest({.Source = Source, .bPersistDerivedData = false});
@@ -4319,8 +4283,6 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 TEST(FPhysicsMeshLifecycleTests, QueryAndSimpleEditsPreservePendingCookAndIndependentCaches)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	struct FProvider final : IInterface_CollisionDataProvider
 	{
 		mutable uint32 Captures = 0;
@@ -4388,8 +4350,6 @@ TEST(FPhysicsMeshLifecycleTests, QueryAndSimpleEditsPreservePendingCookAndIndepe
 TEST(FPhysicsMeshLifecycleTests, ExternalPublicationSupersedesSuccessfulAndFailedCooks)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	FTriangleProvider Provider;
 	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
@@ -4421,8 +4381,6 @@ TEST(FPhysicsMeshLifecycleTests, ExternalPublicationSupersedesSuccessfulAndFaile
 TEST(FPhysicsMeshLifecycleTests, BatchedRecipeAndExplicitRequestDoNotScheduleASecondCook)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	struct FProvider final : IInterface_CollisionDataProvider
 	{
 		auto ContainsPhysicsTriMeshData() const -> bool override { return true; }
@@ -4454,8 +4412,6 @@ TEST(FPhysicsMeshLifecycleTests, BatchedRecipeAndExplicitRequestDoNotScheduleASe
 TEST(FPhysicsMeshLifecycleTests, ScopedUpdateToleratesOwnerDestructionFromInlineCompletion)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	struct FUnavailable final : IInterface_CollisionDataProvider
 	{

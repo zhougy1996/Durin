@@ -290,7 +290,6 @@ TEST(FCameraComponentTests, ViewDistanceIsIndependentAndReclampedAgainstFarClip)
 
 TEST(FCameraComponentTests, ProjectionEditsDirtyThePackageAndLookAtOnlyChangesThePose)
 {
-	InitializeDObjectSystem();
 	static const bool bMountRegistered = [] {
 		const std::filesystem::path Root =
 			Durin::Testing::GetTestWorkDirectory() / "CameraComponentAtomicUpdates";
@@ -351,7 +350,6 @@ TEST(FCameraComponentTests, ProjectionEditsDirtyThePackageAndLookAtOnlyChangesTh
 
 TEST(FCameraEditingTests, SharedTransactionsPreserveAtomicProjectionSemanticsAndStablePaths)
 {
-	InitializeDObjectSystem();
 	auto* Camera = Durin::NewObject<Durin::DCameraComponent>();
 	auto* Projection = static_cast<Durin::FStructProperty*>(Camera->GetClass()->FindPropertyByName("ProjectionSettings"));
 	ASSERT_NE(Projection, nullptr);

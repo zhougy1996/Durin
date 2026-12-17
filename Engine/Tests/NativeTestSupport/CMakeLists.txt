@@ -28,11 +28,22 @@ durin_target_apply_common_definitions(ObjectTestEnvironment ObjectTestEnvironmen
 target_link_libraries(ObjectTestEnvironment PRIVATE NativeTestSupport CoreDObject)
 set_target_properties(ObjectTestEnvironment PROPERTIES FOLDER "Tests/Infrastructure")
 
+function(durin_add_asset_test_environment name)
+	add_library(${name} OBJECT Private/AssetTestEnvironment.cpp)
+	durin_target_apply_common_definitions(${name} ${name})
+	target_link_libraries(${name} PRIVATE NativeTestSupport Engine)
+	target_compile_definitions(${name} PRIVATE ${ARGN})
+	set_target_properties(${name} PROPERTIES FOLDER "Tests/Infrastructure")
+endfunction()
+
+durin_add_asset_test_environment(AssetTestEnvironment DURIN_TEST_WITH_ASSET=1)
+durin_add_asset_test_environment(TaskAssetTestEnvironment DURIN_TEST_WITH_TASK=1 DURIN_TEST_WITH_ASSET=1)
+
 if(DURIN_WITH_EDITOR)
-	add_library(AssetBuildModuleEnvironment OBJECT Private/AssetBuildModuleEnvironment.cpp)
-	durin_target_apply_common_definitions(AssetBuildModuleEnvironment AssetBuildModuleEnvironment)
-	target_link_libraries(AssetBuildModuleEnvironment PRIVATE NativeTestSupport Engine)
-	set_target_properties(AssetBuildModuleEnvironment PROPERTIES FOLDER "Tests/Infrastructure")
+	durin_add_asset_test_environment(AssetBuildModuleEnvironment DURIN_TEST_WITH_MODULES=1)
+	durin_add_asset_test_environment(AssetModulesTestEnvironment DURIN_TEST_WITH_ASSET=1 DURIN_TEST_WITH_MODULES=1)
+	durin_add_asset_test_environment(TaskAssetModulesTestEnvironment
+		DURIN_TEST_WITH_TASK=1 DURIN_TEST_WITH_ASSET=1 DURIN_TEST_WITH_MODULES=1)
 
 	add_library(AssetBuildTestEnvironment OBJECT Private/AssetBuildTestEnvironment.cpp)
 	durin_target_apply_common_definitions(AssetBuildTestEnvironment AssetBuildTestEnvironment)

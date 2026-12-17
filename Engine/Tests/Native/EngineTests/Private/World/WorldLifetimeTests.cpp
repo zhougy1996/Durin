@@ -1,3 +1,4 @@
+#include "Collision/CollisionDebugSubsystem.h"
 #include "EndPlayReasonTestSupport.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "DObject/Package.h"
@@ -617,7 +618,6 @@ TEST(FWorldTests, ComponentIdsRemainStableAcrossRenderStateAndRegistrationChange
 
 TEST(FEngineObjectTests, EngineAndWorldHaveReflectedOwnership)
 {
-	InitializeDObjectSystem();
 	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(Engine, "MainWorld");
 	EXPECT_TRUE(World->InitWorld());
@@ -638,7 +638,6 @@ TEST(FEngineObjectTests, EngineAndWorldHaveReflectedOwnership)
 
 TEST(FEngineObjectTests, RootedEngineSurvivesGarbageCollection)
 {
-	InitializeDObjectSystem();
 	Durin::DEngine* Engine = Durin::NewObject<Durin::DEngine>();
 	Durin::TObjectPtr<Durin::DEngine> EnginePtr = Engine;
 
@@ -653,7 +652,6 @@ TEST(FEngineObjectTests, RootedEngineSurvivesGarbageCollection)
 
 TEST(FEngineObjectTests, GameEngineHasConcreteRuntimeClass)
 {
-	InitializeDObjectSystem();
 	Durin::DGameEngine* Engine = Durin::NewObject<Durin::DGameEngine>();
 
 	EXPECT_EQ(Engine->GetClass(), Durin::DGameEngine::StaticClass());
@@ -697,7 +695,7 @@ namespace
 
 TEST(FWorldTests, PreviewHostInitializesAndRetiresServicesWithoutAPlayLifetime)
 {
-	InitializeDObjectSystem();
+	Durin::FWorldSubsystemRegistration CollisionDebug({.Type = Durin::DCollisionDebugSubsystem::StaticClass()});
 	FPreviewLifecycleRenderer Renderer;
 	FPreviewLifecycleEngine Engine(Renderer);
 	auto* PreviousEngine = std::exchange(Durin::GEngine, &Engine);
@@ -803,7 +801,6 @@ TEST(FWorldTests, CanceledMapChangePreservesTheActiveWorldAndCompletesAtTheFrame
 		.Root = std::filesystem::current_path()}};
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	auto* Previous = CreateWorld(Host.Get(), EWorldType::Editor);
 	Host->SetWorld(Previous);
@@ -853,7 +850,6 @@ TEST(FWorldTests, MapChangeCompletionCanStartAnotherChangeWithoutOverwritingItsP
 		.Root = std::filesystem::current_path()}};
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FSoftObjectPath Path;
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/SceneCompletion/Candidate.Candidate", Path));
@@ -882,7 +878,6 @@ TEST(FWorldTests, MapChangeCompletionCanStartAnotherChangeWithoutOverwritingItsP
 TEST(FWaterBodyWorldTests, QueriesOceanLakeAndRiverWithoutRendering)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModuleChecked("Water");
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	const std::shared_ptr<void> Cleanup(nullptr, [&](void*) { World->CleanupWorld(); });
@@ -979,7 +974,6 @@ TEST(FWaterBodyWorldTests, QueriesOceanLakeAndRiverWithoutRendering)
 TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
@@ -1037,7 +1031,6 @@ TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("TravelGameMode");
 	const std::array MountDefinitions{FMountPoint{.VirtualRoot = "/TravelGameMode/", .Owner = EMountOwner::Test, .Root = Root}};
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
@@ -1108,7 +1101,6 @@ TEST(FWorldTests, GameTravelSelectsTheDestinationModeBeforePublishingTheWorld)
 TEST(FWorldTests, TravelPreparesOnlyRequiredPlacementsOnThePublishedWorld)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("StartupTravel");
 	const std::array MountDefinitions{FMountPoint{.VirtualRoot = "/StartupTravel/", .Owner = EMountOwner::Test, .Root = Root}};
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
@@ -1197,7 +1189,6 @@ TEST(FWorldTests, TravelPreparesOnlyRequiredPlacementsOnThePublishedWorld)
 TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("MapChangeWorldQueries");
 	const std::array MountDefinitions{FMountPoint{.VirtualRoot = "/MapChangeWorldQueries/", .Owner = EMountOwner::Test, .Root = Root}};
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
@@ -1312,7 +1303,6 @@ TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::GetTestWorkDirectory() / "MapChangeWithoutView";
 	std::filesystem::create_directories(Root);
 	const std::array MountDefinitions{FMountPoint{.VirtualRoot = "/MapChangeWithoutView/", .Owner = EMountOwner::Test,
@@ -1373,7 +1363,6 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 TEST(FWorldTests, PackageMapChangeFollowsRedirectAndKeepsSourceWorldAcrossCollection)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("PackageMapChange");
 	const std::array Definitions{FMountPoint{.VirtualRoot = "/PackageMapChange/", .Owner = EMountOwner::Test,
 		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
@@ -1453,7 +1442,6 @@ TEST(FWorldTests, PackageMapChangeFollowsRedirectAndKeepsSourceWorldAcrossCollec
 TEST(FWorldTests, PackageMapChangeRejectsWorldWithoutPersistentLevel)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("PackageMapWithoutLevel");
 	const std::array Definitions{FMountPoint{.VirtualRoot = "/PackageMapWithoutLevel/", .Owner = EMountOwner::Test,
 		.Root = Root}};
@@ -1495,7 +1483,6 @@ TEST(FWorldTests, PackageMapChangeRejectsWorldWithoutPersistentLevel)
 TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("PrimaryMapPreload");
 	const std::array Definitions{FMountPoint{.VirtualRoot = "/PrimaryMapPreload/", .Owner = EMountOwner::Test, .Root = Root, .bAutoScan = true, .bContentWritable = true}};
 	Testing::FScopedMountRegistryFixture Mounts(Definitions);
@@ -1592,7 +1579,6 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 TEST(FWorldTests, TravelValidatesBeforeRetirementAndShutdownReleasesPendingLoad)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const std::array Definitions{FMountPoint{.VirtualRoot = "/ShutdownTravel/", .Owner = EMountOwner::Test,
 		.Root = Testing::CreateTestFixtureDirectory("ShutdownTravel"), .bContentWritable = true}};
 	Testing::FScopedMountRegistryFixture Mounts(Definitions);
@@ -1644,7 +1630,6 @@ TEST(FWorldTests, TravelValidatesBeforeRetirementAndShutdownReleasesPendingLoad)
 TEST(FWorldTests, ResourceQueriesDoNotStartPreparationAndTextureFailureStaysOnOwner)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DStaticMesh> Mesh(NewObject<DStaticMesh>(Durin::GetTransientPackage(), "UnpreparedMesh"));
 	EXPECT_EQ(Mesh->GetRenderData(), nullptr);
 	EXPECT_EQ(Mesh->GetRenderDataLoadError().Code, ECookedMeshLoadError::None);
@@ -1660,7 +1645,6 @@ TEST(FWorldTests, ResourceQueriesDoNotStartPreparationAndTextureFailureStaysOnOw
 TEST(FWorldTests, ComponentProxyGatePreservesRequiredFailureAndHonorsProxyStrategy)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FPreviewLifecycleRenderer Renderer;
 	FPreviewLifecycleEngine Host(Renderer);
 	auto* PreviousEngine = std::exchange(GEngine, &Host);
@@ -1681,7 +1665,6 @@ TEST(FWorldTests, AutomaticComponentPSOPolicyUsesHostInsteadOfWorldOrBuildCapabi
 {
 	using namespace Durin;
 	Tests::FScopedComponentPSOPrecacheMode Mode(EComponentPSOPrecacheMode::Automatic);
-	InitializeDObjectSystem();
 	FPreviewLifecycleRenderer Renderer;
 	FPreviewLifecycleEngine GameHost(Renderer);
 	class FEditorHost final : public FPreviewLifecycleEngine
@@ -1723,7 +1706,6 @@ TEST(FWorldTests, DisabledComponentPSOPolicyReleasesFailedObserversWithoutCancel
 {
 	using namespace Durin;
 	Tests::FScopedComponentPSOPrecacheMode Mode(EComponentPSOPrecacheMode::Disabled);
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>());
 	auto Request = FMaterialPSOPrecacheRequestID::Rejected("Required pipeline failed");
 	Component->SetMaterialPSOPrecacheData({Request});
@@ -1739,7 +1721,6 @@ TEST(FWorldStreamingTests, PartitionSourceDemandAndAdmission)
 {
 	using namespace Durin;
 	using ETarget = EStreamingSourceTargetState;
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModuleChecked("Engine");
 	const std::array Definitions{FMountPoint{.VirtualRoot = "/Demand/", .Owner = EMountOwner::Test,
 		.Root = Testing::CreateTestFixtureDirectory("Demand")}};
@@ -1887,7 +1868,6 @@ TEST(FWorldStreamingTests, SingleCellActivationWork)
 {
 	using namespace Durin;
 	using EState = DLevelStreaming::ECurrentState;
-	InitializeDObjectSystem();
 	const std::array Definitions{FMountPoint{.VirtualRoot = "/CellWork/", .Owner = EMountOwner::Test,
 		.Root = Testing::CreateTestFixtureDirectory("CellWork")}};
 	Testing::FScopedMountRegistryFixture Mounts(Definitions);
@@ -2019,7 +1999,6 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 {
 	using namespace Durin;
 	using EState = DLevelStreaming::ECurrentState;
-	InitializeDObjectSystem();
 	const auto Root = Testing::GetTestWorkDirectory() / "StreamedInstances";
 	std::filesystem::create_directories(Root);
 	const std::array Definitions{FMountPoint{.VirtualRoot = "/StreamedInstances/", .Owner = EMountOwner::Test, .Root = Root, .bContentWritable = true}};

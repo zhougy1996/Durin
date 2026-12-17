@@ -8,7 +8,6 @@
 TEST(FMaterialProgramPublicationTests,
 	BasePublishesCompleteProgramAndInstancesReuseDynamicIdentity)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedMaterial("ShaderMapBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));

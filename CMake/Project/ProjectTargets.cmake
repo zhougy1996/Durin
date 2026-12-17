@@ -257,8 +257,10 @@ function(add_durin_test target_name)
 		"${CMAKE_CURRENT_BINARY_DIR}/Generated/$<CONFIG>/NativeTestMain-${_durin_native_test_main_suffix}.cpp")
 	set(DURIN_NATIVE_TEST_WORK_ROOT
 		"$<TARGET_GENEX_EVAL:${target_name},$<TARGET_PROPERTY:${target_name},DURIN_TEST_WORK_DIR>>")
+	# Object-only tests may link Engine for reflected types without using its cache.
+	set(_durin_object_only "$<STREQUAL:$<TARGET_PROPERTY:${target_name},DURIN_TEST_ENVIRONMENTS>,object>")
 	set(DURIN_NATIVE_TEST_USES_DDC
-		"$<IN_LIST:DerivedDataCache,$<TARGET_PROPERTY:${target_name},DURIN_TEST_RUNTIME_VISITED_TARGETS>>")
+		"$<IF:${_durin_object_only},0,$<IN_LIST:DerivedDataCache,$<TARGET_PROPERTY:${target_name},DURIN_TEST_RUNTIME_VISITED_TARGETS>>>")
 	file(READ
 		"${CMAKE_SOURCE_DIR}/Engine/Tests/NativeTestSupport/Private/NativeTestMain.cpp.in"
 		_durin_native_test_main_template)

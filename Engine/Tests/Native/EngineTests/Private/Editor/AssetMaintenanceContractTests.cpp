@@ -196,7 +196,6 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchanged
 {
 	using namespace Durin;
 	Durin::Testing::FScopedTaskEnvironment Tasks;
-	InitializeDObjectSystem();
 	const auto Path = MakePath("/Maintenance/TextureStorage");
 	DTexture2D* Texture = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
@@ -265,7 +264,6 @@ TEST_F(FAssetMaintenanceContractTests, CanonicalResaveRestoresAndRetainsPartiall
 {
 	using namespace Durin;
 	Durin::Testing::FScopedTaskEnvironment Tasks;
-	InitializeDObjectSystem();
 	const auto Path = MakePath("/Maintenance/PartialResidency");
 	DTexture2D* Kept = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Kept));

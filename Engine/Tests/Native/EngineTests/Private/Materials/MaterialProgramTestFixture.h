@@ -44,7 +44,6 @@ namespace
 
 	auto MakeSyntheticMaterialCompilerInput() -> Durin::MIR::FCompilerInput
 	{
-		InitializeDObjectSystem();
 		auto Recipe = Durin::Testing::MakePBRMaterialExpressionsForTest();
 		std::vector<Durin::DMaterialExpression*> Expressions;
 		for (const auto& Expression : Recipe.Expressions) Expressions.push_back(Expression.Get());

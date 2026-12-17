@@ -1,3 +1,4 @@
+#include "NativeAssetRuntimeTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "DObject/Package.h"
 #include "MaterialShaderRegistrationTestFixture.h"
@@ -233,7 +234,6 @@ auto QualifyEditScheduling() -> void
 TEST(FMaterialCompileLifecycleTests, ShaderBuildStartupIsVisibleToLinkedCalls)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	ASSERT_NE(FModuleManager::Get().LoadModule("ShaderBuild"), nullptr);
 	// A second dylib image can start successfully while linked calls still see
 	// an empty mount registry and an uninitialized compiler service.
@@ -247,7 +247,6 @@ TEST(FMaterialCompileLifecycleTests, ShaderBuildStartupIsVisibleToLinkedCalls)
 TEST(FMaterialCompileLifecycleTests, EditQueueBoundsChecksAndRotatesWithoutDuplicates)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Private::FMaterialEditCompileQueue Queue;
 	constexpr uint32 Budget = Private::FMaterialEditCompileQueue::MaxChecks;
 	std::vector<FWeakObjectPtr> Visited;
@@ -288,7 +287,6 @@ TEST(FMaterialCompileLifecycleTests, EditQueueBoundsChecksAndRotatesWithoutDupli
 TEST(FMaterialCompileLifecycleTests, EditQueueRemovesOwnersAndDistinguishesSlotGenerations)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Private::FMaterialEditCompileQueue Queue;
 	Queue.Add({});
 	EXPECT_EQ(Queue.Num(), 0u);
@@ -332,7 +330,6 @@ namespace
 	protected:
 		static auto SetUpTestSuite() -> void
 		{
-			InitializeDObjectSystem();
 			Durin::FModuleManager::Get().LoadModule("RenderCore");
 			Durin::InitializeAssetCompilingManager();
 		}
@@ -1416,7 +1413,6 @@ TEST(FMaterialCompileLifecycleTests,
 	AcceptedProgramStatisticsAndLoadedFamilyQueryAreDetachedAndSideEffectFree)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
 	auto* AbsentOwner = NewObject<DMaterialInstanceConstant>();
 	EXPECT_EQ(GetMaterialProgramStatistics(*AbsentOwner).State,
@@ -1501,7 +1497,6 @@ TEST_F(FMaterialAsyncCompileTests, ShutdownDrainsAcceptedMaterialWithoutCounting
 TEST_F(FMaterialAsyncCompileTests, ShaderCompilerRegistersOnceAndStopsBothRequestEntries)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto& Aggregate = FAssetCompilingManager::Get();
 	struct FResume { ~FResume() { FShaderCompilingManager::Get().Start(); } } Resume;
 	const auto Diagnostics = Aggregate.GetDiagnostics();

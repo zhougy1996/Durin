@@ -37,7 +37,6 @@ TEST(FMaterialFunctionPersistenceTests, WorkspaceSavesAndReloadsFunctionsAcrossO
 	using namespace Durin;
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("FunctionWorkspace");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/FunctionWorkspace/", .Owner = EMountOwner::Test,
 		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
@@ -148,7 +147,6 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			InitializeDObjectSystem();
 			Testing::RegisterMountPointForTests("/FunctionSessions/", (Testing::GetTestWorkDirectory() / "FunctionSessions").generic_string() + "/");
 			FPackagePath Path;
 			ASSERT_TRUE(FPackagePath::TryCreate("/FunctionSessions/" + FGuid::NewGuid().ToString(), Path));

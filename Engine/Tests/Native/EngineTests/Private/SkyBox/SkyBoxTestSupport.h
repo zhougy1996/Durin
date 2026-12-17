@@ -78,10 +78,6 @@ namespace
 
 	auto InitializeSkyBoxAssetMount() -> std::filesystem::path
 	{
-		InitializeDObjectSystem();
-		if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-			Durin::InitializeAssetCompilingManager();
-		Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 		const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "SkyBoxAssets";
 		static std::unordered_set<std::filesystem::path> InitializedRoots;

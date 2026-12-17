@@ -405,7 +405,6 @@ TEST_F(FContentBrowserModelTests, DirectoryNavigationPreservesTreeChildrenSnapsh
 
 TEST_F(FContentBrowserModelTests, RoutesStaticMeshAssetsToThumbnails)
 {
-	InitializeDObjectSystem();
 	FPackagePath AssetPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(
 		"/ContentBrowserTests/ThumbnailMesh", AssetPath));
@@ -590,7 +589,6 @@ TEST_F(FContentBrowserModelTests, RefreshesMountSnapshotAfterRegistryReplacement
 
 TEST_F(FContentBrowserModelTests, RelocationDoesNotEnterEditorUndoHistory)
 {
-	InitializeDObjectSystem();
 	FPackagePath SourcePath;
 	FPackagePath DestinationPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(
@@ -642,7 +640,6 @@ TEST_F(FContentBrowserModelTests, SearchesRecursivelyButBrowsesImmediateChildren
 
 TEST_F(FContentBrowserModelTests, AssetLifecycleNotificationsRefreshCreationSaveRenameAndDiscard)
 {
-	InitializeDObjectSystem();
 	FProviderQueryFixture ModelSource;
 	FContentBrowserModel Model(ModelSource);
 	ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content/A").generic_string()));
@@ -693,7 +690,6 @@ TEST_F(FContentBrowserModelTests, AssetLifecycleNotificationsRefreshCreationSave
 
 TEST_F(FContentBrowserModelTests, ShowsAndRevealsUnsavedAssetsWithoutCreatingDirectories)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Unsaved/Nested/Material", Path));
 	DMaterial* Material = nullptr;
@@ -733,7 +729,6 @@ TEST_F(FContentBrowserModelTests, ShowsAndRevealsUnsavedAssetsWithoutCreatingDir
 
 TEST_F(FContentBrowserModelTests, RevealAssetClearsFiltersAndPublishesTarget)
 {
-	InitializeDObjectSystem();
 	FPackagePath AssetPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(
 		"/ContentBrowserTests/A/RevealTarget", AssetPath));
@@ -769,7 +764,6 @@ TEST_F(FContentBrowserModelTests, RevealAssetClearsFiltersAndPublishesTarget)
 
 TEST_F(FContentBrowserModelTests, SingleAssetPackageUsesPackageNameAfterRelocation)
 {
-	InitializeDObjectSystem();
 	FPackagePath SourcePath;
 	FPackagePath DestinationPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(
@@ -946,7 +940,6 @@ TEST_F(FContentBrowserModelTests, KeepsPublishedChildrenStableWhileDistinctSnaps
 
 TEST_F(FContentBrowserModelTests, AsyncPublishedSnapshotsSurviveTaskResetRefreshAndModelDestruction)
 {
-	InitializeDObjectSystem();
 	const auto Directory = (Root / "Content/Owned").generic_string();
 	std::filesystem::create_directories(std::filesystem::path(Directory) / "Original");
 	FContentBrowserItemRange RetainedItems;
@@ -983,7 +976,6 @@ TEST_F(FContentBrowserModelTests, AsyncPublishedSnapshotsSurviveTaskResetRefresh
 
 TEST_F(FContentBrowserModelTests, AsyncNavigationCancelsAndCoalescesOldRequests)
 {
-	InitializeDObjectSystem();
 	const auto A = Root / "Content/A";
 	const auto B = Root / "Content/B";
 	const auto C = Root / "Content/C";
@@ -1017,7 +1009,6 @@ TEST_F(FContentBrowserModelTests, AsyncNavigationCancelsAndCoalescesOldRequests)
 
 TEST_F(FContentBrowserModelTests, AsyncSearchPublishesUsingLatestQueryWithoutRestartingCapture)
 {
-	InitializeDObjectSystem();
 	const auto A = Root / "Content/A";
 	std::filesystem::create_directories(A / "Nested/Needle");
 	FProviderQueryFixture ModelSource;
@@ -1044,7 +1035,6 @@ TEST_F(FContentBrowserModelTests, AsyncSearchPublishesUsingLatestQueryWithoutRes
 
 TEST_F(FContentBrowserModelTests, AsyncTreeDiscardsResultsInvalidatedDuringEnumeration)
 {
-	InitializeDObjectSystem();
 	const auto A = Root / "Content/A";
 	std::filesystem::create_directory(A / "Old");
 	FProviderQueryFixture ModelSource;
@@ -1075,7 +1065,6 @@ TEST_F(FContentBrowserModelTests, AsyncTreeDiscardsResultsInvalidatedDuringEnume
 
 TEST_F(FContentBrowserModelTests, AsyncRevealReturnsIdentityBeforeDirectoryCaptureCompletes)
 {
-	InitializeDObjectSystem();
 	const auto Folder = Root / "Content/A/Revealed";
 	std::filesystem::create_directory(Folder);
 	FProviderQueryFixture ModelSource;
@@ -1384,7 +1373,6 @@ TEST_F(FContentBrowserModelTests, OperationsRejectCollisionsAndRenameOrdinaryFol
 
 TEST_F(FContentBrowserModelTests, DuplicatesAssetGraphWithFirstAvailableCopyName)
 {
-	InitializeDObjectSystem();
 	FPackagePath SourcePath;
 	FPackagePath DuplicatePath;
 	FPackagePath PastedPath;
@@ -1465,7 +1453,6 @@ TEST_F(FContentBrowserModelTests, DuplicatesAssetGraphWithFirstAvailableCopyName
 
 TEST_F(FContentBrowserModelTests, UnclaimedSameStemFileRenamesIndependently)
 {
-	InitializeDObjectSystem();
 	FPackagePath AssetPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(
 		"/ContentBrowserTests/Independent", AssetPath));
@@ -1504,7 +1491,6 @@ TEST_F(FContentBrowserModelTests, UnclaimedSameStemFileRenamesIndependently)
 
 TEST_F(FContentBrowserModelTests, OwnedCompanionCannotMoveOrRenameIndependently)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Folder = Root / "Content/OwnedFolder";
 	std::filesystem::create_directories(Folder);
 	FPackagePath AssetPath;
@@ -1546,7 +1532,6 @@ TEST_F(FContentBrowserModelTests, OwnedCompanionCannotMoveOrRenameIndependently)
 
 TEST_F(FContentBrowserModelTests, FolderRenameRetainsSourceRedirectorAndWarnsOnCleanup)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Folder = Root / "Content/CleanupSource";
 	std::filesystem::create_directories(Folder);
 	FPackagePath SourcePath;
@@ -1687,7 +1672,6 @@ TEST_F(FContentBrowserModelTests, AllowsOrdinaryMutationsInWritableAutoScanMount
 
 TEST_F(FContentBrowserModelTests, AssetAndMixedMovesShareRenameIdentityAndNotifications)
 {
-	InitializeDObjectSystem();
 	FPackagePath Source;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/SharedMove", Source));
 	DMaterial* Material = nullptr;
@@ -1739,7 +1723,6 @@ TEST_F(FContentBrowserModelTests, AssetMoveRetainsCrossMountSupportWithoutMoving
 			.Root = OtherRoot, .bAutoScan = true, .bContentWritable = true}};
 	Registry = std::make_unique<Testing::FScopedMountRegistryFixture>(Definitions);
 	ASSERT_TRUE(Registry->IsValid()) << Registry->GetError();
-	InitializeDObjectSystem();
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FPackagePath Source, Destination;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/CrossMount", Source));
@@ -1810,7 +1793,6 @@ TEST_F(FContentBrowserModelTests, RejectedMixedMoveDoesNotPublishPlannedChanges)
 
 TEST_F(FContentBrowserModelTests, OperationsRenameDirtyAssets)
 {
-	InitializeDObjectSystem();
 	FPackagePath SourcePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Old", SourcePath));
 	DMaterial* Material = nullptr;
@@ -1843,7 +1825,6 @@ TEST_F(FContentBrowserModelTests, AssetRenameReturnsTheNewPackageAndObjectIdenti
 {
 	FPackagePath OldPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/OldPackage", OldPath));
-	InitializeDObjectSystem();
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OldPath, Material));
 	Material->Rename("AssetObject");
@@ -1939,7 +1920,6 @@ TEST(FObjectToolsFolderTests, RejectsReadOnlyMountBeforeMutation)
 
 TEST_F(FContentBrowserModelTests, BatchAnalysisExcludesInternalReferences)
 {
-	InitializeDObjectSystem();
 	FPackagePath BasePath;
 	FPackagePath InternalPath;
 	FPackagePath ExternalPath;
@@ -1978,7 +1958,6 @@ TEST_F(FContentBrowserModelTests, BatchAnalysisExcludesInternalReferences)
 
 TEST_F(FContentBrowserModelTests, BatchRevalidationDetectsNewExternalReference)
 {
-	InitializeDObjectSystem();
 	FPackagePath BasePath;
 	FPackagePath ExternalPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(
@@ -2010,7 +1989,6 @@ TEST_F(FContentBrowserModelTests, BatchRevalidationDetectsNewExternalReference)
 
 TEST_F(FContentBrowserModelTests, PackageDeletionRequiresPreparationAndExecutesOnce)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/OwnedDeletion", Path));
 	DMaterial* Material = nullptr;
@@ -2034,7 +2012,6 @@ TEST_F(FContentBrowserModelTests, PackageDeletionRequiresPreparationAndExecutesO
 #ifdef _WIN32
 TEST_F(FContentBrowserModelTests, LockedSecondPackageFencesPartialDeletionAndPreventsRetry)
 {
-	InitializeDObjectSystem();
 	FPackagePath First, Second;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DeleteFirst", First));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DeleteSecond", Second));
@@ -2069,7 +2046,6 @@ TEST_F(FContentBrowserModelTests, LockedSecondPackageFencesPartialDeletionAndPre
 
 TEST_F(FContentBrowserModelTests, DeletionBlocksFailedCompanionInspection)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/CorruptDeletion", Path));
 	DMaterial* Material = nullptr;
@@ -2093,7 +2069,6 @@ TEST_F(FContentBrowserModelTests, DeletionBlocksFailedCompanionInspection)
 
 TEST_F(FContentBrowserModelTests, StandardCompanionOwnershipUsesMetadataWithoutValidatingPayload)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/MetadataCompanion", Path));
 	ASSERT_TRUE(SaveTextureWithExternalBulk(Path));
@@ -2151,7 +2126,6 @@ TEST_F(FContentBrowserModelTests, StandardCompanionOwnershipUsesMetadataWithoutV
 
 TEST_F(FContentBrowserModelTests, DeletionPreparationDoesNotLoadPackageDependencies)
 {
-	InitializeDObjectSystem();
 	FPackagePath BasePath, OwnerPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/CompanionBase", BasePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/CompanionOwner", OwnerPath));
@@ -2179,7 +2153,6 @@ TEST_F(FContentBrowserModelTests, DeletionPreparationDoesNotLoadPackageDependenc
 
 TEST_F(FContentBrowserModelTests, UnrelatedStandardPackageDamageDoesNotInvalidateDeletion)
 {
-	InitializeDObjectSystem();
 	FPackagePath SelectedPath, OutsidePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/ScopedDelete", SelectedPath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/UnrelatedDelete", OutsidePath));
@@ -2211,7 +2184,6 @@ TEST_F(FContentBrowserModelTests, UnrelatedStandardPackageDamageDoesNotInvalidat
 
 TEST_F(FContentBrowserModelTests, DeletionRejectsOpenLevelAndAllowsDeletionAfterClose)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/OpenLevelDeletion", Path));
 	DWorld* World = nullptr;
@@ -2242,7 +2214,6 @@ TEST_F(FContentBrowserModelTests, DeletionRejectsOpenLevelAndAllowsDeletionAfter
 
 TEST_F(FContentBrowserModelTests, DeletionRechecksLevelOpenedAfterConfirmation)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/LateOpenLevelDeletion", Path));
 	DWorld* World = nullptr;
@@ -2269,7 +2240,6 @@ TEST_F(FContentBrowserModelTests, DeletionRechecksLevelOpenedAfterConfirmation)
 
 TEST_F(FContentBrowserModelTests, DeletionRevalidatesExternalProviderFingerprint)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/ProviderDeletion", Path));
 	DMaterial* Material = nullptr;
@@ -2339,7 +2309,6 @@ TEST_F(FContentBrowserModelTests, BlocksDirectoryReparseTraversal)
 
 TEST_F(FContentBrowserModelTests, RejectsBulkCompanionReparsePoint)
 {
-	InitializeDObjectSystem();
 	const auto Folder = Root / "Content/ReparseCompanion";
 	const auto Target = Root / "Outside/Texture.dbulk";
 	const auto Companion = Folder / "Texture.dbulk";
@@ -2366,7 +2335,6 @@ TEST_F(FContentBrowserModelTests, RejectsBulkCompanionReparsePoint)
 
 TEST_F(FContentBrowserModelTests, AssetDeleteModelRevalidatesAndDeletesBulkCompanion)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Folder = Root / "Content/Mixed";
 	const std::filesystem::path Nested = Folder / "Nested";
 	const std::filesystem::path OrdinaryFile = Folder / "notes.txt";
@@ -2405,7 +2373,6 @@ TEST_F(FContentBrowserModelTests, AssetDeleteModelRevalidatesAndDeletesBulkCompa
 
 TEST_F(FContentBrowserModelTests, DestructiveDeletionRemovesRegistryAndResidency)
 {
-	InitializeDObjectSystem();
 	FPackagePath AssetPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(
 		"/ContentBrowserTests/DestructiveMaterial", AssetPath));
@@ -2426,7 +2393,6 @@ TEST_F(FContentBrowserModelTests, DestructiveDeletionRemovesRegistryAndResidency
 
 TEST_F(FContentBrowserModelTests, UnusedRedirectorCanBeSelectedAloneAndTargetRequiresIncomingAliases)
 {
-	InitializeDObjectSystem();
 	FPackagePath OldPath;
 	FPackagePath FinalPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(
@@ -2500,7 +2466,6 @@ TEST_F(FContentBrowserModelTests, PartialBatchSaveRefreshesSuccessfulContentOnce
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Saved", Saved));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Failed", Failed));
 	int Publications = 0;
-	InitializeDObjectSystem();
 	DMaterial* SavedAsset = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Saved, SavedAsset));
 	SavedAsset->GetPackage()->MarkDirty();
@@ -2519,7 +2484,6 @@ TEST_F(FContentBrowserModelTests, PartialBatchSaveRefreshesSuccessfulContentOnce
 
 TEST_F(FContentBrowserModelTests, DeletionReconfirmsChangedDirtySelectionThenAllowsExplicitLoss)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DirtyConfirmation", Path));
 	DMaterial* Material = nullptr;
@@ -2543,7 +2507,6 @@ TEST_F(FContentBrowserModelTests, ServiceDoesNotPublishOrChangeIdentityMoves)
 {
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Identity", Path));
-	InitializeDObjectSystem();
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
@@ -2975,7 +2938,6 @@ TEST_F(FContentBrowserModelTests, ScopedServiceNotificationsDescribeCommittedFil
 
 TEST_F(FContentBrowserModelTests, CatalogChangesValidateInFlightScopeWithoutGlobalCancellation)
 {
-	InitializeDObjectSystem();
 	FPackagePath APath, BPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/Asset", APath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/B/Asset", BPath));
@@ -3089,7 +3051,6 @@ TEST_F(FContentBrowserModelTests, SourceThumbnailRequestsUseFileIdentityAndInval
 
 TEST_F(FContentBrowserModelTests, ThumbnailReferencesReleaseCardsOutsideCurrentFrame)
 {
-	InitializeDObjectSystem();
 	FPackagePath BasePath, OwnerPath, OtherPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Base", BasePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Owner", OwnerPath));
@@ -3646,7 +3607,6 @@ TEST_F(FContentBrowserModelTests, FolderValidationIsSilentAndFinalizationRecheck
 
 TEST_F(FContentBrowserModelTests, BulkSaveDeduplicatesItemsSharingPackage)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/SharedSave", Path));
 	DMaterial* First = nullptr;
@@ -3691,7 +3651,6 @@ TEST_F(FContentBrowserModelTests, PreparedDiscoveryOwnsInputsAfterSourceDestruct
 
 TEST_F(FContentBrowserModelTests, DirectoryCapturesPrepareCurrentCatalogWithoutItemRefresh)
 {
-	InitializeDObjectSystem();
 	{
 		const std::string Folder = "Tree";
 		const auto Physical = Root / "Content" / Folder;
@@ -3728,7 +3687,6 @@ TEST_F(FContentBrowserModelTests, DirectoryCapturesPrepareCurrentCatalogWithoutI
 
 TEST_F(FContentBrowserModelTests, SaveCapabilitiesFollowFlagsAndCurrentMountPolicy)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/A/SavePolicy", Path));
 	DMaterial* Asset = nullptr;
@@ -4268,7 +4226,6 @@ TEST_F(FContentBrowserModelTests, SelectedAssetRenamePreservesSiblingAndSupports
 
 TEST_F(FContentBrowserModelTests, DeleteModelAdvancesStatesExcludesOwnRetentionAndNeverForcesCollection)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DeleteModel", Path));
 	DObject* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	const std::array Selection{Object};
@@ -4294,7 +4251,6 @@ TEST_F(FContentBrowserModelTests, DeleteModelAdvancesStatesExcludesOwnRetentionA
 
 TEST_F(FContentBrowserModelTests, SharedDeleteScanHonorsCancellationWithoutExecutingTheModel)
 {
-	InitializeDObjectSystem();
 	for (const bool AllowCancel : {true, false})
 	{
 		FPackagePath Path;
@@ -4324,7 +4280,6 @@ TEST_F(FContentBrowserModelTests, SharedDeleteScanHonorsCancellationWithoutExecu
 
 TEST_F(FContentBrowserModelTests, DeleteModelPreservesExternalStrongOwnersOfTheSameObject)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/NativeOwner", Path));
 	DObject* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	const std::array Selection{Object};
@@ -4349,7 +4304,6 @@ TEST_F(FContentBrowserModelTests, DeleteModelPreservesExternalStrongOwnersOfTheS
 
 TEST_F(FContentBrowserModelTests, DeleteModelPreservesDirtyUnselectedSiblingAndPersistsItsPackage)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DeleteSibling", Path));
 	DObject* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	auto* Package = Object->GetPackage();
@@ -4378,7 +4332,6 @@ TEST_F(FContentBrowserModelTests, DeleteModelPreservesDirtyUnselectedSiblingAndP
 
 TEST_F(FContentBrowserModelTests, DeleteModelRejectsExportsAddedAfterAnalysis)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DeleteExpansion", Path));
 	DObject* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	ASSERT_TRUE(SavePackage(Object->GetPackage()));
@@ -4396,7 +4349,6 @@ TEST_F(FContentBrowserModelTests, DeleteModelRejectsExportsAddedAfterAnalysis)
 
 TEST_F(FContentBrowserModelTests, DeleteReferencerInformationReportsRealOwnersAndProperties)
 {
-	InitializeDObjectSystem();
 	FPackagePath BasePath, RefPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/ReferenceTarget", BasePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/ReferenceOwner", RefPath));
@@ -4416,7 +4368,6 @@ TEST_F(FContentBrowserModelTests, DeleteReferencerInformationReportsRealOwnersAn
 
 TEST_F(FContentBrowserModelTests, ObjectToolsRequiresPromptHostAndSupportsExplicitHeadlessDeletion)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/HeadlessDelete", Path));
 	DObject* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	const std::array Selection{Object};
@@ -4428,7 +4379,6 @@ TEST_F(FContentBrowserModelTests, ObjectToolsRequiresPromptHostAndSupportsExplic
 
 TEST_F(FContentBrowserModelTests, ObjectToolsCancellationAndPromptReentryCannotExpandTheSelection)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/CancelDelete", Path));
 	DObject* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	const std::array Selection{Object};
@@ -4445,7 +4395,6 @@ TEST_F(FContentBrowserModelTests, ObjectToolsCancellationAndPromptReentryCannotE
 
 TEST_F(FContentBrowserModelTests, DeleteAssetsSharesObjectOrchestrationAndRetainsTheExactSelection)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/DeleteAssetSelection", Path));
 	DObject* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	auto* Sibling = NewObject<DObject>(Object->GetPackage(), FName("Sibling"), EObjectFlags::Public | EObjectFlags::Standalone);
@@ -4477,7 +4426,6 @@ TEST_F(FContentBrowserModelTests, DeleteAssetsSharesObjectOrchestrationAndRetain
 
 TEST_F(FContentBrowserModelTests, DeleteItemsReportsObjectsAndFoldersSeparatelyForMixedFolders)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/MixedDelete/Asset", Path));
 	DObject* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	auto* Sibling = NewObject<DObject>(Object->GetPackage(), FName("Sibling"), EObjectFlags::Public);
@@ -4493,7 +4441,6 @@ TEST_F(FContentBrowserModelTests, DeleteItemsReportsObjectsAndFoldersSeparatelyF
 
 TEST_F(FContentBrowserModelTests, DeleteModelIgnoresPersistentReferencesToUnselectedSiblings)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path, RefPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/PartialReferences", Path));
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/SiblingReferencer", RefPath));
@@ -4516,7 +4463,6 @@ TEST_F(FContentBrowserModelTests, DeleteModelIgnoresPersistentReferencesToUnsele
 
 TEST_F(FContentBrowserModelTests, BatchDeletionSharesOneReadButRevalidatesBeforeCommit)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/BatchRead", Path));
 	DMaterial* First = nullptr;
@@ -4552,7 +4498,6 @@ TEST_F(FContentBrowserModelTests, BatchDeletionSharesOneReadButRevalidatesBefore
 
 TEST_F(FContentBrowserModelTests, DeleteModelReportsSamePackageReferencersByObjectGraph)
 {
-	InitializeDObjectSystem();
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/InternalDiskRef", Path));
 	DMaterial* Object = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Object));
 	auto* Sibling = NewObject<DMaterialInstanceConstant>(Object->GetPackage(), FName("Sibling"), EObjectFlags::Public);

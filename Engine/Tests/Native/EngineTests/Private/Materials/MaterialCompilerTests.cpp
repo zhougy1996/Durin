@@ -396,7 +396,6 @@ TEST(FMaterialShaderFunctionTests, SharedCallsAreEmittedOnceAndSourceChangesInva
 TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DInstancedStaticMeshComponent> Component(NewObject<DInstancedStaticMeshComponent>());
 	const std::array<float, 4> Values{1.f, 2.f, 3.f, 4.f};
 	ASSERT_TRUE(Component->SetCustomPrimitiveData(28, Values));
@@ -436,7 +435,6 @@ TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
 TEST(FMaterialCustomDataTests, TypedCrossSlotReadsCompileWithoutMaterialParameters)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input;
 	Input.IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
@@ -476,7 +474,6 @@ TEST(FMaterialCustomDataTests, TypedCrossSlotReadsCompileWithoutMaterialParamete
 TEST(FMaterialShaderStageTests, GeometryPassSelectionProducesExactStageRequests)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	for (uint8 Geometry = 1; Geometry <= 7; ++Geometry)
@@ -523,7 +520,6 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 {
 	using namespace Durin;
 	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	const auto PreviousCache = FPaths::DerivedDataCacheDir();
@@ -713,7 +709,6 @@ TEST(FMaterialProgramCompilerTests, DiagnosticSummaryPreservesOrderAndBoundsPres
 TEST(FMaterialProgramCompilerTests, ExplicitTargetDoesNotFollowHostBackend)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FMaterialCompilerEnvironment First, Second;
 	{
 		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
@@ -764,7 +759,6 @@ namespace
 TEST(FMaterialShaderStageTests, VertexClosureOrderIgnoresPixelReachabilityAndNodeRenumbering)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	auto Add = [&](MIR::FNode Node) {
@@ -847,7 +841,6 @@ TEST(FMaterialProgramOwnershipTests, OrdinaryMaterialReusesShaderMapAcrossWaterP
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input;
 	Input.IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
@@ -868,7 +861,6 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapCacheSharesManagerResultsWithoutOw
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;
-	InitializeDObjectSystem();
 	FMaterialShaderMap::ClearCache();
 	struct FRestore { ~FRestore() { FMaterialShaderMap::ClearCache(); } } Restore;
 	auto Input = std::make_shared<MIR::FCompilerInput>();
@@ -920,7 +912,6 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapCacheSharesManagerResultsWithoutOw
 TEST(FMaterialProgramOwnershipTests, RetainedMapWithMissingCollectionReturnsRequestDiagnostic)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FMaterialShaderMap::ClearCache();
 	struct FRestore { ~FRestore() { FMaterialShaderMap::ClearCache(); } } Restore;
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
@@ -975,7 +966,6 @@ TEST(FMaterialProgramOwnershipTests, SharedProgramSubscriptionsCancelIndependent
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;
-	InitializeDObjectSystem();
 	auto& Manager = FShaderCompilingManager::Get();
 	for (int Canceled = -1; Canceled < 3; ++Canceled) {
 		SCOPED_TRACE(Canceled);
@@ -1078,7 +1068,6 @@ TEST(FMaterialProgramOwnershipTests, FailedShaderRequestsDrainWithoutPublication
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;
-	InitializeDObjectSystem();
 	auto Input = std::make_shared<MIR::FCompilerInput>(); Input->IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
 	auto Dependency = std::ranges::find(Input->Environment.Dependencies, "/Engine/MaterialCompilerEnvironment", &FMaterialCompilerDependency::VirtualPath);
@@ -1107,7 +1096,6 @@ TEST(FMaterialProgramOwnershipTests, CompletedSubmissionProvidesShaderResultsWit
 TEST(FMaterialProgramOwnershipTests, ResidentMapCanBeReusedBeforeFirstResultIsConsumed)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FMaterialShaderMap::ClearCache();
 	struct FRestore { ~FRestore() { FMaterialShaderMap::ClearCache(); } } Restore;
 	auto& Manager = FShaderCompilingManager::Get();
@@ -1148,7 +1136,6 @@ TEST(FMaterialTranslationTests, InvalidSourceCannotBypassValidationOnAuthoredCac
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;
-	InitializeDObjectSystem();
 	auto Input = MakeSyntheticMaterialCompilerInput();
 	Input.Environment.BaseMaterialId = FGuid::NewGuid();
 	const auto First = Testing::CompileMaterial(Input);
@@ -1176,7 +1163,6 @@ TEST(FMaterialTranslationTests, FailedNormalizationNeverConstructsShaderWork)
 TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMismatchedStages)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto Input = MakeSyntheticMaterialCompilerInput();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	const auto Normalized = PrepareMaterialProgram(Input);
@@ -1312,7 +1298,6 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 	using namespace Durin;
 
 	using Type = EMaterialProgramValueType;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input;
 	Input.IR = MakeDefaultMaterialCompilerIR();
 
@@ -1436,7 +1421,6 @@ TEST(FMaterialVertexEvaluationTests, ReachableInterpolatorsHaveABoundedInterface
 	using namespace Durin;
 
 	using Type = EMaterialProgramValueType;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input;
 	Input.IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
@@ -1471,7 +1455,6 @@ TEST(FMaterialVertexEvaluationTests, ReachableInterpolatorsHaveABoundedInterface
 TEST(FMaterialVertexEvaluationTests, LiteralOffsetsParticipateInCanonicalIdentity)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input;
 	Input.IR = MakeDefaultMaterialCompilerIR();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
@@ -1960,7 +1943,6 @@ TEST(FMaterialProgramSchemaTests,
 	TypedExpressionsAreReflectedBoundedAndDeterministicallyValid)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto First = Testing::MakePBRMaterialExpressionsForTest();
 	const auto Second = Testing::MakePBRMaterialExpressionsForTest();
 	ASSERT_EQ(First.Expressions.size(), Second.Expressions.size());
@@ -1997,7 +1979,6 @@ TEST(FMaterialProgramSchemaTests,
 	TypedValidatorRejectsMalformedOwnersLinksAndBoundsDeterministically)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto ExpectFailure = [&](const Testing::FTestMaterialExpressionGraph& Graph, std::string_view Message) {
 		std::vector<DMaterialExpression*> Expressions;
 		for (const auto& Expression : Graph.Expressions) Expressions.push_back(Expression.Get());
@@ -2100,7 +2081,6 @@ TEST(FMaterialProgramSchemaTests,
 	BaseOwnsExpressionsAndInstancesShareWithoutDuplicatingThem)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
@@ -2130,7 +2110,6 @@ TEST(FMaterialProgramSchemaTests,
 TEST(FMaterialProgramNormalizationTests,
 	SnapshotIsDetachedAndExcludesDynamicParameterValues)
 {
-	InitializeDObjectSystem();
 	auto* Material = MakeExpandedMaterial("CompilerSnapshotMaterial");
 	Durin::FMaterialCompilerEnvironment Environment =
 		MakeSyntheticMaterialCompilerInput().Environment;
@@ -2158,7 +2137,6 @@ TEST(FMaterialProgramNormalizationTests,
 TEST(FMaterialProgramNormalizationTests,
 	DefaultProgramUsesLiteralSurfaceRootWithoutOrdinaryNodes)
 {
-	InitializeDObjectSystem();
 	Durin::MIR::FCompilerInput Input = MakeSyntheticMaterialCompilerInput();
 	Durin::MIR::FGraphBuilder Empty(std::span<Durin::DMaterialExpression* const>{});
 	Input.IR = Empty.FinishSurface({}).IR;
@@ -2200,7 +2178,6 @@ TEST(FMaterialProgramNormalizationTests,
 
 TEST(FMaterialProgramSchemaTests, AggregateInputRequiresMaterialAttributesType)
 {
-	InitializeDObjectSystem();
 	auto Graph = Durin::Testing::MakePBRMaterialExpressionsForTest();
 	Graph.Outputs.Attributes = Graph.Outputs.Get(EMaterialProperty::MP_BaseColor).Connection; Graph.Outputs.bUseMaterialAttributes = true;
 	std::vector<Durin::DMaterialExpression*> Expressions;
@@ -2294,7 +2271,6 @@ TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdent
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
 	using P = EMaterialProperty;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	Input.Parameters = {{std::string("tint"), EMaterialParameterType::Vector4}, {std::string("strength"), EMaterialParameterType::Scalar}};
@@ -2385,7 +2361,6 @@ TEST(FMaterialProgramNormalizationTests, DistinctCalculationsAndIndependentReads
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
 	using P = EMaterialProperty;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	Input.Parameters = {{std::string("a"), EMaterialParameterType::Scalar}, {std::string("b"), EMaterialParameterType::Scalar},
@@ -2586,7 +2561,6 @@ TEST(FMaterialProgramNormalizationTests,
 TEST(FMaterialProgramCompilerTests,
 	RenormalizedIRPreservesSourceLayoutAndStageIdentity)
 {
-	InitializeDObjectSystem();
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	Durin::MIR::FCompilerInput Input = MakeSyntheticMaterialCompilerInput();
 
@@ -2805,7 +2779,6 @@ TEST(FMaterialProgramCompilerTests, StaleProducerRequestsRejectBeforeGeneration)
 TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsCompileWithTheirLayouts)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input;
 	Input.IR = MakeDefaultMaterialCompilerIR();
 	std::expected<void, std::string> Error;
@@ -2916,7 +2889,6 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 TEST(FMaterialProgramCompilerTests, ExplicitUVAndSurfaceCompositionUseOnlyAuthoredInputs)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input;
 	Input.IR = MakeDefaultMaterialCompilerIR();
 
@@ -2987,7 +2959,6 @@ TEST(FMaterialProgramSchemaTests, InvalidTypedInstructionDoesNotMutateInput)
 TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParameters)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionWorldPosition> Position(NewObject<DMaterialExpressionWorldPosition>());
@@ -3209,7 +3180,6 @@ TEST(FMaterialTextureReadTests, ModesProduceDistinctIdentitiesAndReflectActiveBi
 
 	using Type = EMaterialProgramValueType;
 	using Mode = EMaterialTextureReadMode;
-	InitializeDObjectSystem();
 	std::set<FXxHash128> Identities;
 	for (const auto Dimension : {EMaterialTextureDimension::Texture2D, EMaterialTextureDimension::TextureCube})
 	for (const auto ReadMode : {Mode::Implicit, Mode::Level, Mode::Bias, Mode::Grad})
@@ -3270,7 +3240,6 @@ TEST(FMaterialSceneTextureTests, PostProcessReadsCompileWithExactSceneBindings)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
-	InitializeDObjectSystem();
 	for (const bool Depth : {false, true})
 	{
 		SCOPED_TRACE(Depth);
@@ -3321,7 +3290,6 @@ TEST(FMaterialSceneTextureTests, PostProcessReadsCompileWithExactSceneBindings)
 TEST(FMaterialSpecularTests, DefaultsAndReachabilityDetermineSpecularCodeAndBindings)
 {
     using namespace Durin;
-    InitializeDObjectSystem();
     MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
     ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget));
     const auto Baseline = Testing::CompileMaterial(Input); ASSERT_TRUE(Baseline);
@@ -3357,7 +3325,6 @@ TEST(FMaterialSpecularTests, DefaultsAndReachabilityDetermineSpecularCodeAndBind
 TEST(FMaterialClearCoatTests, ModelAttributesReachForwardAndGBufferEntries)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget));
 	const auto Default = Testing::CompileMaterial(Input);
@@ -3399,7 +3366,6 @@ TEST(FMaterialSingleLayerWaterTests, SharedVerticesSupplyPrimitiveIdForCustomOut
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
-	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	Input.StaticProperties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget));
@@ -3445,7 +3411,6 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 {
 	using namespace Durin;
 	using P = EMaterialProperty;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionSingleLayerWaterOutput> Water(

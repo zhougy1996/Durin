@@ -227,7 +227,6 @@ TEST(FTextureSourceTests, ZstdFallsBackAndRejectsDamagedFrames)
 TEST(FTextureSourceTests, RejectsUnknownCodecAndCanonicalHashMismatch)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Image::FImage Image;
 	auto ImageResult5 = Image::FImage::TryCreate({.Width = 16, .Height = 16,
 		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(1024, std::byte{31}));
@@ -249,7 +248,6 @@ TEST(FTextureSourceTests, RejectsUnknownCodecAndCanonicalHashMismatch)
 TEST(FTextureSourceTests, StorageOnlyCommitKeepsCookedPixelsAndOwner)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Texture = NewObject<DTexture2D>();
 	Image::FImage Image;
 	auto ImageResult6 = Image::FImage::TryCreate({.Width = 16, .Height = 16,
@@ -285,7 +283,6 @@ TEST(FTextureSourceTests, StorageOnlyCommitKeepsCookedPixelsAndOwner)
 
 TEST(FTextureSourceTests, Texture2DPreservesSuppliedMipChainForBuild)
 {
-	InitializeDObjectSystem();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	std::vector<Durin::Image::FImage> Images(3);
@@ -335,7 +332,6 @@ TEST(FTextureSourceTests, ImageBuildRetainsAlphaPresentOnlyInSuppliedLowerMip)
 
 TEST(FTextureSourceTests, SourcePreparationFailurePreservesInstalledState)
 {
-	InitializeDObjectSystem();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	Durin::Image::FImage ImportedImage;
@@ -389,7 +385,6 @@ TEST(FTextureSourceTests, ResolvesBlockLayerMipOrderingAndRejectsOversizedLayout
 
 TEST(FTextureSourceTests, TextureOwnsSourceAndBuildInputCapturesIdentity)
 {
-	InitializeDObjectSystem();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	EXPECT_EQ(Texture->GetSource().GetOwner(), Texture);
@@ -417,7 +412,6 @@ TEST(FTextureSourceTests, TextureOwnsSourceAndBuildInputCapturesIdentity)
 
 TEST(FTextureSourceTests, ImageBuildInputSurvivesSourceReplacementWithoutPixelCopies)
 {
-	InitializeDObjectSystem();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto ImageResult13 = Durin::Image::FImage::TryCreate({.Width = 2, .Height = 2,
 		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(16, std::byte{17}));
@@ -443,7 +437,6 @@ TEST(FTextureSourceTests, ImageBuildInputSurvivesSourceReplacementWithoutPixelCo
 
 TEST(FTextureSourceTests, RebuildPreservesAuthoredStorageAndRejectsMismatchedReplacement)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "ImagePayloadRebuildDdc");
@@ -488,7 +481,6 @@ TEST(FTextureSourceTests, RebuildPreservesAuthoredStorageAndRejectsMismatchedRep
 
 TEST(FTexture2DTests, CompilationAdmissionRetainsInputCauseWithoutPublishing)
 {
-	InitializeDObjectSystem();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	const auto ObjectPath = Texture->GetObjectPath();
@@ -526,7 +518,6 @@ TEST(FTexture2DTests, CompilationAdmissionRetainsInputCauseWithoutPublishing)
 
 TEST(FTexturePlatformDataTests, EnsureDoesNotBuildMissingAuthoredData)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	auto ExpectMissingAuthoredData = []<typename TTexture>() {
 		auto* Texture = Durin::NewObject<TTexture>();
@@ -546,7 +537,6 @@ TEST(FTexturePlatformDataTests, EnsureDoesNotBuildMissingAuthoredData)
 
 TEST(FTexturePlatformDataTests, SynchronousCacheUsesCurrentSourceWithoutAnAsyncRequest)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "SynchronousTextureSourceCache");
@@ -893,7 +883,6 @@ namespace
 
 TEST(FTexturePlatformDataTests, AsyncCacheSharesCompletionCancellationAndMutationSemantics)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	FScopedDerivedDataCacheRoot CacheRoot(
@@ -919,7 +908,6 @@ TEST(FTexturePlatformDataTests, AsyncCacheSharesCompletionCancellationAndMutatio
 
 TEST(FTexturePlatformDataTests, TeardownDuringRetirementRejectsReplacement)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	FScopedTextureRequestDrain Drain;
 	auto Image = Durin::Image::FImage::TryCreate({.Width = 1, .Height = 1,
@@ -962,7 +950,6 @@ TEST(FTexturePlatformDataTests, TeardownDuringRetirementRejectsReplacement)
 
 TEST(FTexturePlatformDataTests, ObjectDestroyFlagsStillRouteCancellation)
 {
-	InitializeDObjectSystem();
 	auto Image = Durin::Image::FImage::TryCreate({.Width = 1, .Height = 1,
 		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(4));
 	ASSERT_TRUE(Image);
@@ -988,7 +975,7 @@ namespace
 	void CheckTextureCompilerShutdown()
 	{
 		using namespace Durin;
-		InitializeDObjectSystem();
+		Testing::InitializeDObjectSystemForTests();
 		auto Pixels = Image::FImage::TryCreate({.Width = 1, .Height = 1,
 			.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4));
 		ASSERT_TRUE(Pixels);
@@ -1018,7 +1005,6 @@ TEST(FTextureCompilationDeathTest, ShutdownDeliversAcceptedRequestBeforeReturnin
 TEST(FTexture2DBuildModuleTests, RepairsInvalidCachedMipsWithoutChangingTheSource)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	auto ImageData = Image::FImage::TryCreate({.Width = 1, .Height = 1,
 		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4));
 	ASSERT_TRUE(ImageData);
@@ -1061,7 +1047,6 @@ TEST(FTexture2DBuildModuleTests, ReturnsDiagnosticsAndCancelsInsideMipGeneration
 
 TEST(FTexture2DTests, TerminalRequestsRetireObjectRecordsAndBoundDiagnostics)
 {
-	InitializeDObjectSystem();
 	constexpr uint32 PlatformData = 300;
 	uint32 CompletionCount = 0;
 	std::vector<Durin::DTexture2D*> Textures;
@@ -1097,7 +1082,6 @@ TEST(FTexture2DTests, TerminalRequestsRetireObjectRecordsAndBoundDiagnostics)
 
 TEST(FTexture2DTests, BuildStatusReportsApplicationFailureAndClearsOnRetry)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/BuildStatusRetry", Path));
@@ -1136,7 +1120,6 @@ TEST(FTexture2DTests, BuildStatusReportsApplicationFailureAndClearsOnRetry)
 
 TEST(FTexture2DTests, CancellationAfterWorkCompletionDiscardsProductAndNotifiesOnce)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/CanceledCompletedWork", Path));
@@ -1177,7 +1160,6 @@ TEST(FTexture2DTests, CancellationAfterWorkCompletionDiscardsProductAndNotifiesO
 
 TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingOrPumpingCallbacks)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	ASSERT_TRUE(Durin::IsGameThreadAcceptingTasks());
 	Durin::FPackagePath Path;
@@ -1246,7 +1228,6 @@ TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingO
 
 TEST(FTexture2DTests, SourceAndSettingsMutationRetireWorkBeforeChangingInputs)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/MutationBarrier", Path));
@@ -1296,7 +1277,6 @@ TEST(FTexture2DTests, SourceAndSettingsMutationRetireWorkBeforeChangingInputs)
 
 TEST(FTexture2DTests, PlatformCacheIsDeferredIdempotentAndFinishesOnlySelectedTexture)
 {
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	FScopedTextureRequestDrain DrainRequests;
@@ -1351,7 +1331,6 @@ TEST(FTexture2DTests, PlatformCacheIsDeferredIdempotentAndFinishesOnlySelectedTe
 
 TEST(FTexture2DTests, PendingLimitIncludesFinishedComputesUntilDeliveryReturns)
 {
-	InitializeDObjectSystem();
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	constexpr uint32 PendingLimit = 1024;
 	uint32 CompletionCount = 0;
@@ -1407,7 +1386,6 @@ TEST(FTexture2DTests, PendingLimitIncludesFinishedComputesUntilDeliveryReturns)
 
 TEST(FTexture2DTests, SamePathReplacementCannotReceiveDestroyedOwnerCompletion)
 {
-	InitializeDObjectSystem();
 	auto MakeRequest = [](uint64 Hash) {
 		Durin::FByteBuffer SourcePixels = Durin::FByteBuffer(4);
 		SourcePixels[0] = static_cast<std::byte>(Hash);
@@ -1460,8 +1438,6 @@ TEST(FTexture2DTests, SamePathReplacementCannotReceiveDestroyedOwnerCompletion)
 
 TEST(FVolumeTextureTests, RejectsInvalidMipFilterBeforeSourceReplacement)
 {
-	InitializeDObjectSystem();
-	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	Durin::FVolumeTextureSourceData Source{
 		.Width = 1, .Height = 1, .Depth = 1,
 		.Format = Durin::EVolumeTextureFormat::R8_UNORM};
@@ -1484,7 +1460,6 @@ TEST(FVolumeTextureTests, RejectsInvalidMipFilterBeforeSourceReplacement)
 
 TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 {
-	InitializeDObjectSystem();
 	FCacheLogCapture BuildLog("TextureCompressor");
 	Durin::FTextureCubeFaceImages Faces;
 	const Durin::FTextureCubeBuildInput LDRRequest{
@@ -1530,7 +1505,6 @@ TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 
 TEST(FVolumeTextureTests, RecipeReturnsValuesAndOwnedDiagnostics)
 {
-	InitializeDObjectSystem();
 	FCacheLogCapture BuildLog("TextureCompressor");
 	Durin::FVolumeTextureSourceData Source;
 	const auto InvalidSource = Durin::BuildVolumeTexture({.SourceData = std::cref(Source)});
@@ -1739,9 +1713,7 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 {
 	std::optional<Durin::UnifiedError::FError> CookedLoadError;
 	std::optional<Durin::UnifiedError::FError> LoadedError;
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "VolumeTextureAssetDdc");
 	Durin::FVolumeTextureSourceData Source{
@@ -1856,9 +1828,7 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 {
 	std::optional<Durin::UnifiedError::FError> LoadedError;
 	std::optional<Durin::UnifiedError::FError> WarmLoadedError;
-	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "VolumeTextureLargeBlobDdc");
 	Durin::FVolumeTextureSourceData Source;
@@ -2049,7 +2019,6 @@ TEST(FTexture2DTests, StandardTranslationFeedsDetachedNormalizedBuildProduct)
 TEST(FTexture2DTests, DdcStoreFailureKeepsCompleteProductAndReportsDiagnostic)
 {
 	FCacheLogCapture CacheLog;
-	InitializeDObjectSystem();
 	const std::filesystem::path BlockedRoot =
 		Durin::Testing::GetTestWorkDirectory() / "Texture2DBlockedDdcRoot";
 	FScopedDerivedDataCacheRoot CacheRoot(BlockedRoot);
@@ -2096,7 +2065,6 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 {
 	std::optional<Durin::UnifiedError::FError> LoadedError;
 	std::optional<Durin::UnifiedError::FError> WarmLoadedError;
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "Texture2DExternalAuthoredBulkDdc");
 	const std::filesystem::path Source =
@@ -2218,7 +2186,6 @@ TEST(FTexture2DTests, CanonicalImportedPixelsRoundTripThroughExternalAuthoredBul
 
 TEST(FTexture2DTests, CompilationAppliesSerializedNormalizedProduct)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "Texture2DCompilationDdc");
 	const std::filesystem::path Source =
@@ -2261,7 +2228,6 @@ TEST(FTexture2DTests, CompilationAppliesSerializedNormalizedProduct)
 
 TEST(FTexture2DTests, AsyncCompilationRetiresPreviousRequestBeforeReplacement)
 {
-	InitializeDObjectSystem();
 	auto* Unpackaged = Durin::NewObject<Durin::DTexture2D>();
 	const auto RejectedRebuild = Durin::AssetForge::Builtins::RebuildTexture2DFromSource(*Unpackaged, {});
 	EXPECT_FALSE(RejectedRebuild);
@@ -2344,7 +2310,6 @@ TEST(FTexture2DTests, AsyncCompilationRetiresPreviousRequestBeforeReplacement)
 
 TEST(FTexture2DTests, UsagePresetsChooseColorSpaceAndMipFilter)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Source = Durin::Testing::GetTestWorkDirectory() / "UsagePresetSource.png";
 	WriteTextureFixture(Source);
 
@@ -2399,7 +2364,6 @@ TEST(FTexture2DTests, UsagePresetsChooseColorSpaceAndMipFilter)
 
 TEST(FTexture2DTests, BuildsCompleteNpotMipChainWithoutDroppingEdges)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Source = Durin::Testing::GetTestWorkDirectory() / "NpotTextureSource.tga";
 	WriteNpotTextureFixture(Source);
 	Durin::FTexture2DImportSettings Settings;
@@ -2437,7 +2401,6 @@ TEST(FTexture2DTests, BuildsCompleteNpotMipChainWithoutDroppingEdges)
 
 TEST(FTexture2DTests, MaximumResolutionSelectsMipAlignedBaseLevel)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Source = Durin::Testing::GetTestWorkDirectory() / "LimitedTextureSource.tga";
 	WriteNpotTextureFixture(Source);
 	Durin::FTexture2DImportSettings Settings;
@@ -2574,7 +2537,6 @@ TEST(FTexture2DTests, CompressedLayoutsCoverNpotAndTailMips)
 
 TEST(FTexture2DTests, RecipeFailureReturnsDiagnosticWithoutProduct)
 {
-	InitializeDObjectSystem();
 	FCacheLogCapture BuildLog("TextureCompressor");
 	auto Source = Durin::Image::FImage::TryCreate({.Width = 2, .Height = 2,
 		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(16, std::byte{255}));
@@ -2606,7 +2568,6 @@ TEST(FTexture2DTests, RecipeFailureReturnsDiagnosticWithoutProduct)
 
 TEST(FTexture2DTests, SharedSourceSlicesStayImmutableDuringWorkerBuild)
 {
-	InitializeDObjectSystem();
 	using namespace Durin;
 	// Nonzero offsets catch accidental reads from the backing allocation's start.
 	FByteBuffer Bytes(11 + 9 * 7 * 4 + 4 * 3 * 4 + 13, std::byte{37});
@@ -2664,7 +2625,6 @@ TEST(FTexture2DTests, CancellationObservedInsideCompressionDiscardsTheMip)
 
 TEST(FTexture2DTests, ParallelCompressionMatchesSerialBytes)
 {
-	InitializeDObjectSystem();
 	using namespace Durin;
 	for (auto Quality : {ETextureCompressionQuality::Low, ETextureCompressionQuality::Normal,
 		ETextureCompressionQuality::High})
@@ -2715,7 +2675,6 @@ TEST(FTexture2DTests, ParallelCompressionMatchesSerialBytes)
 
 TEST(FTexture2DTests, PreservesLinearBuildSettingAndRebuildsColorSpace)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Source = Durin::Testing::GetTestWorkDirectory() / "LinearTextureSource.png";
 	WriteTextureFixture(Source);
 	Durin::FTexture2DImportSettings Settings;
@@ -2771,7 +2730,6 @@ TEST(FTexture2DTests, PreservesLinearBuildSettingAndRebuildsColorSpace)
 
 TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndoRedo)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Source = Durin::Testing::GetTestWorkDirectory() / "TransactionalTextureSource.png";
 	WriteTextureFixture(Source);
 	Durin::Testing::TFactoryImportResult<Durin::DTexture2D> Result = Durin::AssetForge::Builtins::ImportTexture2DForTest(
@@ -2960,7 +2918,6 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 
 TEST(FTexture2DTests, BuildSettingEditsCommitAndCancelThePreviousBuildBeforeEditing)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Source =
 		Durin::Testing::GetTestWorkDirectory() / "AsyncTransactionalTextureSource.png";
 	WriteTextureFixture(Source);
@@ -3035,7 +2992,6 @@ TEST(FTexture2DTests, BuildSettingEditsCommitAndCancelThePreviousBuildBeforeEdit
 TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPayload)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::GetTestWorkDirectory() / "FailedTextureSettingsBuild";
 	FScopedDerivedDataCacheRoot CacheRoot(Root / "DDC");
 	std::filesystem::create_directories(Root);
@@ -3258,7 +3214,6 @@ TEST(FTexture2DTests, TranslationReturnsOwnedSourceAndRetainsDecodeCause)
 
 TEST(FTexture2DTests, PropertySettersRetainInvalidSettingsAndCompilationCauses)
 {
-	InitializeDObjectSystem();
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	auto* Texture = NewObject<DTexture2D>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
@@ -3289,10 +3244,6 @@ TEST(FTexture2DTests, PropertySettersRetainInvalidSettingsAndCompilationCauses)
 TEST(FTextureSourceTests, ShippedTextureAndMeshSourcesRoundTripThroughSavedPackages)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FScopedOfflinePreparation Offline;
 	Testing::FScopedMountRegistryFixture Mounts;
 	const auto Scratch = Testing::GetTestWorkDirectory() / "SourceEncoding";

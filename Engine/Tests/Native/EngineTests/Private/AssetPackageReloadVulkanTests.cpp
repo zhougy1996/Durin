@@ -137,7 +137,6 @@ auto SaveEvidence(std::string_view Name, const FByteBuffer& Pixels) -> void
 TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFromDisk)
 {
 	Durin::Testing::FScopedTaskEnvironment Tasks({.bGameThreadExecutor = true});
-	InitializeDObjectSystem();
 	InitializeAssetCompilingManager();
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir());

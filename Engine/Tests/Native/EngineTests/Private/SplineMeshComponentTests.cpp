@@ -1,3 +1,4 @@
+#include "Collision/CollisionDebugSubsystem.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMeshTestAccess.h"
@@ -24,7 +25,6 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "World/WorldServiceTestSupport.h"
 #include "EngineTestSupport.h"
 #include "Materials/Material.h"
 #include "Misc/Paths.h"
@@ -1469,7 +1469,7 @@ TEST(FSplineMeshCollisionTests, PrimitiveAndAggregateInputsDeformIdenticallyWith
 
 TEST(FSplineMeshCollisionTests, WorldQueriesDefaultToSimpleAndDebugCapturesPublishedRepresentations)
 {
-	RegisterWorldServicesForTests();
+	Durin::FWorldSubsystemRegistration CollisionDebug({.Type = Durin::DCollisionDebugSubsystem::StaticClass()});
 	auto* World = NewObject<DWorld>(); ASSERT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = Level->SpawnActor<AActor>("Owner");

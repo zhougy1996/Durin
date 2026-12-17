@@ -9,7 +9,6 @@ using namespace Durin::Tests::ObjectState;
 TEST(FTransactionTemplateTests, PublishedClassDefaultUsesModifyAndSurvivesRecreationAndGC)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Class = DTransactionRecordParticipant::StaticClass();
 	const std::array Classes{Class};
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
@@ -77,7 +76,6 @@ TEST(FTransactionTemplateTests, PublishedClassDefaultUsesModifyAndSurvivesRecrea
 TEST(FTransactionTemplateTests, DefaultSubobjectHistoryResolvesRecreatedGraphWithoutActivation)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Class = AStaticMeshActor::StaticClass();
 	const std::array Classes{Class};
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
@@ -118,7 +116,6 @@ TEST(FTransactionTemplateTests, DefaultSubobjectHistoryResolvesRecreatedGraphWit
 TEST(FTransactionTemplateTests, ResurrectionUsesTheOwningClassDefaultSubobject)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Class = AStaticMeshActor::StaticClass();
 	const std::array Classes{Class};
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
@@ -183,7 +180,6 @@ namespace
 		auto SetUp() -> void override
 		{
 			using namespace Durin;
-			InitializeDObjectSystem();
 			Testing::RegisterMountPointForTests("/TransactionReinstance/", Testing::GetTestWorkDirectory().generic_string() + "/");
 			FPackagePath Path;
 			ASSERT_TRUE(FPackagePath::TryCreate("/TransactionReinstance/History", Path));
@@ -223,7 +219,6 @@ namespace
 TEST(FTransactionTemplateTests, OpaqueCustomParticipantsExpireBeforeRecreatedDefaultsCanBeMutated)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Class = DTransactionRecordParticipant::StaticClass();
 	const std::array Classes{Class};
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));

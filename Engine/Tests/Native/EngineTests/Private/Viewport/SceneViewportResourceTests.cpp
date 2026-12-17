@@ -349,7 +349,6 @@ namespace Durin
 				AdoptSceneWorld(NewObject<DWorld>(), RendererModule->CreateScene(), Generation);
 			}
 		};
-		InitializeDObjectSystem();
 		FViewportEngine Engine(Renderer);
 		LevelEditor::FLevelEditorViewportClient Client;
 		auto Viewport = FSceneViewport::CreateOffscreen(&Client);

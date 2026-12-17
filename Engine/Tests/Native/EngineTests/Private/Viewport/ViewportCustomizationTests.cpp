@@ -42,7 +42,6 @@ namespace
 TEST(FVolumetricCloudDetailsCustomizationTests,
 	HidesRawEligibilityAndPreservesFrozenPropertyGroups)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AVolumetricCloudActor>();
 	auto* Component = Actor->GetVolumetricCloudComponent();
 	ASSERT_NE(Component, nullptr);
@@ -73,7 +72,6 @@ TEST(FVolumetricCloudDetailsCustomizationTests,
 
 TEST(FLevelEditorCustomizationRegistryTests, RejectsDuplicatesFindsBaseClassAndUnregisters)
 {
-	InitializeDObjectSystem();
 	auto& Registry = Durin::LevelEditor::FLevelEditorCustomizationRegistry::Get();
 	const auto ActorVisualizer = std::make_shared<FTestActorVisualizer>();
 	FCustomizationGuard ActorVisualizerGuard{Registry.RegisterActorVisualizer(Durin::AActor::StaticClass(), ActorVisualizer)};
@@ -105,7 +103,6 @@ TEST(FLevelEditorCustomizationRegistryTests, RejectsDuplicatesFindsBaseClassAndU
 
 TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsComponentSearch)
 {
-	InitializeDObjectSystem();
 	auto& Registry = Durin::FDetailCustomizationRegistry::Get();
 	FDetailCustomizationGuard ActorGuard{Registry.RegisterDetailCustomization(Durin::AActor::StaticClass(),
 		Durin::LevelEditor::CreateActorDetailsCustomization())};
@@ -136,7 +133,6 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 
 TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndoRedo)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AStaticMeshActor>();
 	auto* Component = Actor->GetStaticMeshComponent();
 	ASSERT_NE(Component, nullptr);
@@ -179,7 +175,6 @@ TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndo
 
 TEST(FActorComponentDetailsTests, SearchesNamedComponentsAndKeepsRootTransformSingle)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Root = Actor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "Root");
 	ASSERT_NE(Root, nullptr);
@@ -326,7 +321,6 @@ TEST(FActorComponentDetailsTests, CachedLayoutTracksComponentDeletionRootAndUndo
 
 TEST(FActorComponentDetailsTests, CombinesReflectedCameraAndCustomizedMeshInActorTable)
 {
-	InitializeDObjectSystem();
 	FDetailCustomizationGuard MeshGuard{Durin::FDetailCustomizationRegistry::Get().RegisterDetailCustomization(Durin::DStaticMeshComponent::StaticClass(),
 		Durin::LevelEditor::CreateStaticMeshComponentDetailsCustomization())};
 	ASSERT_TRUE(MeshGuard.Handle);
@@ -373,7 +367,6 @@ TEST(FActorComponentDetailsTests, CombinesReflectedCameraAndCustomizedMeshInActo
 
 TEST(FActorComponentDetailsTests, ActorCustomizationSelectsOnlyOwnedPrimaryComponents)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Primary = Actor->AddInstanceComponent(Durin::DStaticMeshComponent::StaticClass(), "Primary");
 	ASSERT_NE(Primary, nullptr);
@@ -403,7 +396,6 @@ TEST(FActorComponentDetailsTests, ActorCustomizationSelectsOnlyOwnedPrimaryCompo
 
 TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSegments)
 {
-	InitializeDObjectSystem();
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	auto* Actor = Durin::NewObject<Durin::AActor>();
@@ -429,7 +421,6 @@ TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSeg
 
 TEST(FDetailLayoutBuilderTests, SearchesCategoryLabelsAndMovesPropertiesOutOfDefaultRows)
 {
-	InitializeDObjectSystem();
 	auto* Component = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Property = Component->GetClass()->FindPropertyByName("RelativeLocation");
 	ASSERT_NE(Property, nullptr);
@@ -449,7 +440,6 @@ TEST(FDetailLayoutBuilderTests, SearchesCategoryLabelsAndMovesPropertiesOutOfDef
 
 TEST(FDetailLayoutBuilderTests, BindsCustomizationContextAndRendersCategoryOrder)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
@@ -508,7 +498,6 @@ TEST(FDetailLayoutBuilderTests, BindsCustomizationContextAndRendersCategoryOrder
 
 TEST(FEditorVisualizationCollectorTests, UsesTheSameLinesForRenderingAndPicking)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -562,7 +551,6 @@ TEST(FLevelEditorViewportClientTests, PublishesWorldGridStateToTheSceneView)
 
 TEST(FEditorVisualizationCollectorTests, UsesTheSameIconsForRenderingAndDepthIndependentPicking)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -592,7 +580,6 @@ TEST(FEditorVisualizationCollectorTests, UsesTheSameIconsForRenderingAndDepthInd
 
 TEST(FEditorVisualizationCollectorTests, UsesScreenSizedBoxesForRenderingAndPicking)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -627,7 +614,6 @@ TEST(FEditorVisualizationCollectorTests, UsesScreenSizedBoxesForRenderingAndPick
 
 TEST(FEditorVisualizationCollectorTests, AppliesOptionalHoverColorWithoutRegeneratingPrimitives)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -666,7 +652,6 @@ TEST(FEditorVisualizationCollectorTests, AppliesOptionalHoverColorWithoutRegener
 
 TEST(FEditorVisualizationCollectorTests, PreservesExactComponentAndSubElementHitIdentity)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -695,7 +680,6 @@ TEST(FLevelEditorViewportClientTests, PicksAndHighlightsTheVisualizersSubmittedV
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	class FViewVisualizer final : public IComponentEditorVisualizer
 	{
 	public:
@@ -766,7 +750,6 @@ TEST(FLevelEditorViewportClientTests, PicksAndHighlightsTheVisualizersSubmittedV
 
 TEST(FCameraComponentVisualizerTests, DrawsOnlyAnIconUntilSelected)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -808,7 +791,6 @@ TEST(FCameraComponentVisualizerTests, DrawsOnlyAnIconUntilSelected)
 
 TEST(FCameraComponentVisualizerTests, UsesTheActualFarPlaneAtExtremeFieldOfView)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -839,7 +821,6 @@ TEST(FCameraComponentVisualizerTests, UsesTheActualFarPlaneAtExtremeFieldOfView)
 
 TEST(FDirectionalLightComponentVisualizerTests, DrawsSelectableIconAndSelectedDirectionCue)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -879,7 +860,6 @@ TEST(FDirectionalLightComponentVisualizerTests, DrawsSelectableIconAndSelectedDi
 
 TEST(FPlayerStartActorVisualizerTests, DrawsSelectableSpawnShapeAndFacingCue)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -931,7 +911,6 @@ TEST(FPlayerStartActorVisualizerTests, DrawsSelectableSpawnShapeAndFacingCue)
 
 TEST(FObjectPropertyViewCustomizationTests, ReflectedCameraViewDistanceDragCreatesOneUndoStep)
 {
-	InitializeDObjectSystem();
 	auto* Camera = Durin::NewObject<Durin::DCameraComponent>();
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);

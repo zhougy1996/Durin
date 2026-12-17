@@ -69,7 +69,6 @@ namespace
 
 TEST(FSharedDetailCustomizationTests, ResolvesAssetInheritanceAndRejectsStaleHandles)
 {
-	InitializeDObjectSystem();
 	auto& Registry = Durin::FDetailCustomizationRegistry::Get();
 	auto Base = std::make_shared<FAssetDetails>();
 	auto Derived = std::make_shared<FAssetDetails>();
@@ -92,7 +91,6 @@ TEST(FSharedDetailCustomizationTests, ResolvesAssetInheritanceAndRejectsStaleHan
 TEST(FSharedDetailCustomizationTests, DeduplicatesOnlyThePlacedObjectPropertyAndArrayIndex)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DFixedArrayDetailsTarget> First(NewObject<DFixedArrayDetailsTarget>());
 	TStrongObjectPtr<DFixedArrayDetailsTarget> Second(NewObject<DFixedArrayDetailsTarget>());
 	auto* Values = First->GetClass()->FindPropertyByName("Values");
@@ -126,7 +124,6 @@ TEST(FSharedDetailCustomizationTests, DeduplicatesOnlyThePlacedObjectPropertyAnd
 TEST(FSharedDetailCustomizationTests, PlacesAndHidesWholeFixedArraysOrIndividualElements)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DFixedArrayDetailsTarget> First(NewObject<DFixedArrayDetailsTarget>());
 	TStrongObjectPtr<DFixedArrayDetailsTarget> Second(NewObject<DFixedArrayDetailsTarget>(GetTransientPackage(), "ExternalResponseSource"));
 	FAssetDetails Customization;
@@ -186,7 +183,6 @@ TEST(FSharedDetailCustomizationTests, PlacesAndHidesWholeFixedArraysOrIndividual
 
 TEST(FSharedDetailCustomizationTests, SharedPanelKeepsSearchAndCrossObjectDefaultRows)
 {
-	InitializeDObjectSystem();
 	auto* First = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Second = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Transform = First->GetClass()->FindPropertyByName("RelativeLocation");
@@ -240,7 +236,6 @@ TEST(FSharedDetailCustomizationTests, SharedPanelKeepsSearchAndCrossObjectDefaul
 
 TEST(FSharedDetailCustomizationTests, DefaultsShareCategoriesAndRemainIdempotent)
 {
-	InitializeDObjectSystem();
 	auto* Component = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Transform = Component->GetClass()->FindPropertyByName("RelativeLocation");
 	auto* World = Component->GetClass()->FindPropertyByName("ComponentToWorld");
@@ -386,7 +381,6 @@ TEST(FSharedDetailCustomizationTests, NestedCategoryDrawingKeepsSiblingOrderAndR
 
 TEST(FSharedDetailCustomizationTests, DeferredTargetsPreserveDragReleaseEscapeAndUndoRedo)
 {
-	InitializeDObjectSystem();
 	auto* Light = Durin::NewObject<Durin::DPointLightComponent>();
 	auto* Intensity = Light->GetClass()->FindPropertyByName("Intensity");
 	ASSERT_NE(Intensity, nullptr);
@@ -462,7 +456,6 @@ TEST(FSharedDetailCustomizationTests, DeferredTargetsPreserveDragReleaseEscapeAn
 TEST(FSharedDetailCustomizationTests, ClippedFramedRowsPreserveTableGeometry)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DPointLightComponent> Light(NewObject<DPointLightComponent>());
 	auto* Intensity = Light->GetClass()->FindPropertyByName("Intensity");
 	auto* Location = Light->GetClass()->FindPropertyByName("RelativeLocation");

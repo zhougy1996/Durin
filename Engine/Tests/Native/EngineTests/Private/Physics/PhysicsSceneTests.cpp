@@ -1,9 +1,9 @@
+#include "Collision/CollisionDebugSubsystem.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMeshTestAccess.h"
 #include "../StaticMeshTestAccess.h"
-#include "World/WorldServiceTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Load.h"
@@ -58,7 +58,6 @@ namespace
 
 	auto CreatePhysicsWorld() -> Durin::DWorld*
 	{
-		RegisterWorldServicesForTests();
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_TRUE(World->InitWorld());
 		EXPECT_TRUE(World->ActivatePersistentLevel());
@@ -1157,6 +1156,7 @@ TEST(FPhysicsWorldTests, QueriesRemainAvailableWhenSimulationIsDisabledOrPaused)
 
 TEST(FPhysicsWorldTests, CollisionDebugSnapshotIsBoundedAndDisabledByDefault)
 {
+	Durin::FWorldSubsystemRegistration CollisionDebug({.Type = Durin::DCollisionDebugSubsystem::StaticClass()});
 	Durin::DWorld* World = CreatePhysicsWorld();
 	Durin::DBoxComponent* Box = AddWorldBox(*World, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0});
 	EXPECT_TRUE(World->CaptureCollisionDebugSnapshot().Bodies.empty());

@@ -276,7 +276,6 @@ TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 TEST(FLevelAssetTests, MapsRoundTripRepeatedStreamingPlacements)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Directory = Testing::GetTestWorkDirectory() / "StreamingMaps";
 	Testing::RegisterMountPointForTests("/StreamingMaps/", Directory.generic_string() + "/");
 	FPackagePath HostPath, ChildPath;
@@ -338,7 +337,6 @@ TEST(FLevelAssetTests, MapsRoundTripRepeatedStreamingPlacements)
 
 TEST(FWorldTests, ReflectedClassNamesSeparateIdentityDisplayAndObjectDefaults)
 {
-	InitializeDObjectSystem();
 	Durin::DClass* StaticMeshClass = Durin::AStaticMeshActor::StaticClass();
 	EXPECT_EQ(StaticMeshClass->GetQualifiedName().ToString(), "Durin::AStaticMeshActor");
 	EXPECT_EQ(StaticMeshClass->GetShortName(), "AStaticMeshActor");
@@ -451,7 +449,6 @@ TEST(FNativeConstructionTests, InstanceCreationMethodRemainsPersistentAuthoredSt
 
 TEST(FNativeConstructionTests, ReconstructionPreservesOwnerDirtyStateAndAllowsCrossPackageEdits)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "NativeConstructionLevels";
 	static std::unordered_set<std::filesystem::path> InitializedRoots;
 	if (InitializedRoots.insert(Root).second)
@@ -683,7 +680,6 @@ TEST(FWorldTests, SpawnsActorsAndComponentsFromRuntimeClasses)
 
 TEST(FWorldTests, RuntimeClassConstructionRejectsInvalidClassMetadata)
 {
-	InitializeDObjectSystem();
 	auto ConstructActor = [](const Durin::FObjectInitializer& Initializer) { new (Initializer.GetObj()) Durin::AActor(Initializer); };
 	Durin::DClass AbstractActor(
 		Durin::EC_StaticConstructor, "AbstractActor", sizeof(Durin::AActor), alignof(Durin::AActor), Durin::EObjectFlags::Transient,
@@ -727,7 +723,6 @@ TEST(FWorldTests, MaintainsPrimaryCameraWhenRuntimeActorsChange)
 TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture Mounts;
 	const auto Root = Testing::GetTestWorkDirectory() / "ActorGuids";
 	Testing::RegisterMountPointForTests("/ActorGuids/", Root.generic_string() + "/");
@@ -788,7 +783,6 @@ TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)
 
 TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "Levels";
 	static std::unordered_set<std::filesystem::path> InitializedRoots;
 	if (InitializedRoots.insert(Root).second)
@@ -909,7 +903,6 @@ TEST(FWorldTests, BuiltInActorsOwnTheirDefaultComponents)
 
 TEST(FNativeConstructionTests, SceneOverridesUseSharedCacheAndConstructionAuthoredPoseWins)
 {
-	InitializeDObjectSystem();
 	auto TestClass = MakeNativeConstructionTestClass();
 	auto* World = CreateWorld();
 	auto* Actor = static_cast<FNativeConstructionTestActor*>(World->SpawnActor(TestClass.get(), "InstanceOverrideActor"));
@@ -932,7 +925,6 @@ TEST(FNativeConstructionTests, SceneOverridesUseSharedCacheAndConstructionAuthor
 
 TEST(FNativeConstructionTests, InstanceSourceUsesExactIdentityOwnerKeyAndClass)
 {
-	InitializeDObjectSystem();
 	auto TestClass = MakeNativeConstructionTestClass();
 	auto* World = CreateWorld();
 	auto* Actor = static_cast<FNativeConstructionTestActor*>(World->SpawnActor(TestClass.get(), "InstanceSourceActor"));
@@ -992,7 +984,7 @@ TEST(FNativeConstructionTests, SharedSuspensionCoalescesOrdinaryInputChanges)
 TEST(FNativeConstructionTests, ResetOwnedComponentsUsesNativeGraphAndExcludesAbsentInstances)
 {
 	using namespace Durin;
-	InitializeDObjectSystem(); auto* World = CreateWorld();
+	auto* World = CreateWorld();
 	auto* Actor = World->SpawnActor<ACameraActor>(); ASSERT_NE(Actor, nullptr);
 	TStrongObjectPtr<DSceneComponent> Native(NewObject<DSceneComponent>(Actor, "NativeInner"));
 	TStrongObjectPtr<DActorComponent> Instance(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "AbsentInstance"));

@@ -263,7 +263,6 @@ namespace Durin
 		};
 
 		Durin::Testing::FScopedTaskEnvironment Tasks({.bGameThreadExecutor = true});
-		InitializeDObjectSystem();
 		struct FApplicationScope
 		{
 			bool Started = false;

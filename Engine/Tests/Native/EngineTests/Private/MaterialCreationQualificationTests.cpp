@@ -91,7 +91,6 @@ namespace Durin
 				ASSERT_TRUE(VulkanRHI::PrepareCreationQualificationValidationLayer());
 				ASSERT_TRUE(VulkanRHI::ConfigureCreationQualificationAffinity());
 				ASSERT_TRUE(VulkanRHI::ConfigureCreationQualificationHighQos());
-				InitializeDObjectSystem();
 				InitializeAssetCompilingManager();
 				if (const char* Mode = std::getenv("DURIN_RHI_EXECUTION")) PreviousMode = Mode;
 				_putenv_s("DURIN_RHI_EXECUTION", "threaded");

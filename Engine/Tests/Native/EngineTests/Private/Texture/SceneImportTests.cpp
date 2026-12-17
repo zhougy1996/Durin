@@ -1,3 +1,4 @@
+#include "NativeAssetRuntimeTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "Misc/PackageWriter.h"
@@ -72,7 +73,7 @@ namespace
 		{
 			Tasks.emplace(Durin::Testing::FTaskEnvironmentOptions{.bGameThreadExecutor = true});
 			Durin::Testing::LoadAssetBuildModulesForTests();
-			InitializeDObjectSystem();
+			Durin::Testing::InitializeAssetSystemForTests();
 			Durin::InitializeAssetCompilingManager();
 		}
 		auto TearDown() -> void override
@@ -117,7 +118,6 @@ namespace
 		std::string_view FixturePath = "StaticModelMaterials/RenderedOpaqueDataUri.gltf")
 		-> FSceneFixture
 	{
-		InitializeDObjectSystem();
 		Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		Durin::FModuleManager::Get().LoadModuleChecked("Renderer");
 		auto RenderingThread =
@@ -1679,7 +1679,6 @@ TEST(FSceneImportTests, DirectImportHonorsCancellationBeforePublication)
 
 TEST(FSceneImportTests, RuntimeOutputsDoNotReflectSceneOwnershipState)
 {
-	InitializeDObjectSystem();
 	for (Durin::DClass* Class : {Durin::DStaticMesh::StaticClass(),
 		Durin::DMaterialInstanceConstant::StaticClass(), Durin::DTexture2D::StaticClass()})
 		EXPECT_EQ(Class->FindPropertyByName("ImportOwnership"), nullptr);

@@ -19,7 +19,6 @@
 
 TEST(FDetailsPanelTargetingTests, DefaultsToActorAndPreservesRootlessActorState)
 {
-	InitializeDObjectSystem();
 	auto* RootlessActor = Durin::NewObject<Durin::AActor>();
 	ASSERT_NE(RootlessActor, nullptr);
 	auto* LogicComponent = RootlessActor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "Logic");
@@ -47,7 +46,6 @@ TEST(FDetailsPanelTargetingTests, DefaultsToActorAndPreservesRootlessActorState)
 
 TEST(FDetailsPanelTargetingTests, PreservesExplicitActorSelectionAndRecoversInvalidComponents)
 {
-	InitializeDObjectSystem();
 	auto* RootedActor = Durin::NewObject<Durin::AActor>();
 	auto* RootComponent = Durin::Cast<Durin::DSceneComponent>(
 		RootedActor->AddInstanceComponent(Durin::DSceneComponent::StaticClass(), "Root"));
@@ -71,7 +69,6 @@ TEST(FDetailsPanelTargetingTests, PreservesExplicitActorSelectionAndRecoversInva
 
 TEST(FLevelEditorContextSelectionTests, ActorSelectionDefaultsToActorAndClearsExplicitComponentTarget)
 {
-	InitializeDObjectSystem();
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "SharedSelectionWorld");
 	EXPECT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel();
@@ -108,7 +105,6 @@ TEST(FLevelEditorContextSelectionTests, ActorSelectionDefaultsToActorAndClearsEx
 
 TEST(FLevelEditorContextSelectionTests, SharesComponentAndRepairsTypedSubElementSelection)
 {
-	InitializeDObjectSystem();
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "SharedSelectionWorld");
 	EXPECT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel();
@@ -133,7 +129,6 @@ TEST(FLevelEditorContextSelectionTests, SharesComponentAndRepairsTypedSubElement
 
 TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDeselection)
 {
-	InitializeDObjectSystem();
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "RangeSelectionWorld");
 	World->InitWorld();
 	auto* Level = World->InitializePersistentLevel();

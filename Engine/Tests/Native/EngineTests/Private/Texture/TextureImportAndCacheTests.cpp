@@ -53,7 +53,6 @@ namespace
 
 TEST(FTexture2DTests, ImportsSourceAndBuildsIndependentPlatformData)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureImportDerivedDataCache");
 
@@ -205,7 +204,6 @@ TEST(FTexture2DTests, ImportsSourceAndBuildsIndependentPlatformData)
 
 TEST(FTexture2DTests, RetainsSourceHintWithoutCopying)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureSourceHintCache");
 
@@ -267,7 +265,6 @@ TEST(FTexture2DTests, RetainsSourceHintWithoutCopying)
 
 TEST(FTexture2DTests, VersionedDerivedDataCacheHitsAndRecoversCorruptPayload)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root =
 		Durin::Testing::GetTestWorkDirectory() / "TextureDerivedDataMount";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
@@ -389,7 +386,6 @@ TEST(FTexture2DTests, VersionedDerivedDataCacheHitsAndRecoversCorruptPayload)
 
 TEST(FTexture2DTests, TimestampOnlySourceChangeUsesPersistedIdentityWithoutDirtying)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureTimestampOnlySourceCache");
 	const std::filesystem::path Source =
@@ -434,7 +430,6 @@ TEST(FTexture2DTests, TimestampOnlySourceChangeUsesPersistedIdentityWithoutDirty
 
 TEST(FTexture2DTests, SourceFileCanBeReplacedAndRejectsTraversalMetadata)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureSourceRepairCache");
 	const std::filesystem::path Source =
@@ -496,7 +491,6 @@ TEST(FTexture2DTests, SourceFileCanBeReplacedAndRejectsTraversalMetadata)
 
 TEST(FTexture2DTests, SourceChangesRemainUnobservedUntilExplicitReimport)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureChangedSourceCache");
 	const std::filesystem::path Input =
@@ -525,7 +519,6 @@ TEST(FTexture2DTests, SourceChangesRemainUnobservedUntilExplicitReimport)
 
 TEST(FTexture2DTests, DerivedDataKeyCoversSourceContentAndBuildSettings)
 {
-	InitializeDObjectSystem();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "TextureDerivedDataKeyCache");
 	const std::filesystem::path FirstSource = Durin::Testing::GetTestWorkDirectory() / "DerivedKeyFirst.png";

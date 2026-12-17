@@ -117,7 +117,6 @@ namespace
 		FObservedTextureCompressorModule* Provider = nullptr;
 		auto SetUp() -> void override
 		{
-			InitializeDObjectSystem();
 			PreviousRoot = FPaths::DerivedDataCacheDir();
 			Root = Testing::CreateTestFixtureDirectory("DerivedDataTextureBaseline");
 			Log = std::make_unique<Testing::FQualificationLogSession>((Root / "Logs").generic_string());

@@ -108,7 +108,6 @@ namespace
 
 TEST(FVolumetricCloudSceneContractTests, ReflectedDefaultsAndPersistentIdentityAreStable)
 {
-	InitializeDObjectSystem();
 	const auto* Default = static_cast<const Durin::DVolumetricCloudComponent*>(
 		Durin::DVolumetricCloudComponent::StaticClass()->GetDefaultObject()
 	);
@@ -266,7 +265,6 @@ TEST(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFirst
 	ExpectReason(Durin::EVolumetricCloudEligibilityReason::Ready);
 	EXPECT_TRUE(Durin::AreVolumetricCloudParametersValid(Data));
 
-	InitializeDObjectSystem();
 	auto* StatusProperty = Durin::DVolumetricCloudComponent::StaticClass()
 							   ->FindPropertyByName("EligibilityStatus");
 	ASSERT_NE(StatusProperty, nullptr);
@@ -277,7 +275,6 @@ TEST(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFirst
 
 TEST(FVolumetricCloudSceneContractTests, SceneSelectsPriorityAndStableIdentityAcrossOrderedMutations)
 {
-	InitializeDObjectSystem();
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::FRendererModule Factory;
 	Durin::FScenePtr Owner = Factory.CreateScene();
@@ -322,7 +319,6 @@ TEST(FVolumetricCloudSceneContractTests, SceneSelectsPriorityAndStableIdentityAc
 TEST(FVolumetricCloudSceneContractTests,
 	SceneSelectsCloudWhenStableTextureReferencesBecomeReady)
 {
-	InitializeDObjectSystem();
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::FRendererModule Factory;
 	Durin::FScenePtr Owner = Factory.CreateScene();
@@ -365,7 +361,6 @@ TEST(FVolumetricCloudSceneContractTests,
 
 TEST(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAndPersistentIdentity)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AVolumetricCloudActor>();
 	auto* Component = Actor->GetVolumetricCloudComponent();
 	ASSERT_NE(Component, nullptr);
@@ -391,7 +386,6 @@ TEST(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAn
 
 TEST(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesCompleteIneligibleReplacementAndRemoval)
 {
-	InitializeDObjectSystem();
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::FRendererModule Factory;
 	FCloudContractEngine Engine;

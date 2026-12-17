@@ -21,7 +21,6 @@ namespace Durin
 	{
 		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		Testing::FScopedTaskEnvironment Workers({.bGameThreadExecutor = true});
-		InitializeDObjectSystem();
 		FModuleManager::Get().LoadModule("RenderCore");
 		auto* Source = NewObject<DMaterial>();
 		AddToRoot(Source);

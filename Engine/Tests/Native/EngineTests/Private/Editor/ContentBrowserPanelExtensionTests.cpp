@@ -319,7 +319,6 @@ namespace Durin::ContentBrowser::Private
 		std::vector<TStrongObjectPtr<FPanelProbeSource>> Sources;
 		auto SetUp() -> void override
 		{
-			Testing::InitializeDObjectSystemForTests();
 			ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
 			for (auto Name : {"ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource", "ContentBrowser"}) FModuleManager::Get().LoadModuleChecked(Name);
 			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
@@ -353,7 +352,6 @@ namespace Durin::ContentBrowser::Private
 
 	TEST_F(FContentBrowserPanelExtensionTests, PreferenceSaveFailureLeavesActivePresentationUnchanged)
 	{
-		InitializeDObjectSystem();
 		bool bAllowSave = false;
 		FPresentationSettings Saved;
 		FContentBrowserPanel Panel({}, [&](const FPresentationSettings& Settings) {
@@ -412,7 +410,6 @@ namespace Durin::ContentBrowser::Private
 
 	TEST_F(FContentBrowserPanelExtensionTests, CopiesOrdinarySelectionAcrossPanelsAndInvalidatesReplacedClipboard)
 	{
-		InitializeDObjectSystem();
 		const auto Root = Testing::CreateTestFixtureDirectory("BrowserContentClipboard");
 		std::filesystem::create_directories(Root / "Destination");
 		std::ofstream(Root / "notes.txt") << "notes";
@@ -480,7 +477,6 @@ namespace Durin::ContentBrowser::Private
 
 	TEST_F(FContentBrowserPanelExtensionTests, TemporaryFolderCreatesOnlyAfterConfirmationAndCancelsWithoutWriting)
 	{
-		InitializeDObjectSystem();
 		const auto Root = Testing::CreateTestFixtureDirectory("BrowserDeferredRename");
 		std::filesystem::create_directory(Root / "Other");
 		const std::array Definitions{FMountPoint{
@@ -558,7 +554,6 @@ namespace Durin::ContentBrowser::Private
 
 	TEST_F(FContentBrowserPanelExtensionTests, DrawsRegisteredDetailsAndContextMenuInRealPanel)
 	{
-		InitializeDObjectSystem();
 		const std::string Root = Testing::CreateTestFixtureDirectory("BrowserPanelExtensions").generic_string();
 		ImGuiContext* UI = ImGui::CreateContext();
 		struct FContextCleanup
@@ -688,7 +683,6 @@ namespace Durin::ContentBrowser::Private
 {
 	TEST_F(FContentBrowserPanelExtensionTests, RealMenuQueriesCapabilitiesWithoutLoadingSavedPackage)
 	{
-		InitializeDObjectSystem();
 		const auto Root = Testing::CreateTestFixtureDirectory("BrowserMenuNoLoad");
 		const std::array Definitions{FMountPoint{.VirtualRoot = "/BrowserMenuNoLoad/", .Owner = EMountOwner::Test,
 			.Root = Root, .bAutoScan = true, .bContentWritable = true}};
@@ -742,7 +736,6 @@ namespace Durin::ContentBrowser::Private
 {
 	TEST_F(FContentBrowserPanelExtensionTests, DragPayloadSupportsMixedSelectionAndRetainsAssetCompatibility)
 	{
-		InitializeDObjectSystem();
 		const std::string Root = Testing::CreateTestFixtureDirectory("BrowserDragPayload").generic_string();
 		const std::array Mounts{FMountPoint{.VirtualRoot = "/BrowserDrag/", .Owner = EMountOwner::Test, .Root = Root, .bAutoScan = true, .bContentWritable = true}};
 		Testing::FScopedMountRegistryFixture Registry(Mounts); ASSERT_TRUE(Registry.IsValid());

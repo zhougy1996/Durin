@@ -67,7 +67,6 @@ namespace Durin
 	public:
 		static auto SetUpTestSuite() -> void
 		{
-			Testing::InitializeAssetSystemForTests();
 			// Engine owns the global shader-map release hook for each RHI lifetime.
 			FModuleManager::Get().LoadModuleChecked("Engine");
 			FModuleManager::Get().LoadModuleChecked("RenderCore");

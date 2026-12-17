@@ -48,7 +48,6 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			InitializeDObjectSystem();
 			SubsystemRegistration = std::make_unique<FWorldSubsystemRegistration>(
 				FSubsystemDescriptor{
 					.Type = DMaterialParameterCollectionSubsystem::StaticClass()});
@@ -428,7 +427,6 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture MountRegistry;
-	InitializeDObjectSystem();
 	const auto Root = Testing::GetTestWorkDirectory() / "MaterialCollections";
 	Testing::RemoveTestWorkDirectory(Root);
 	Testing::RegisterMountPointForTests(

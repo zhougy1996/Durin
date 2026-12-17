@@ -50,7 +50,7 @@ durin_add_native_test(SplineTests
 )
 
 durin_add_native_test(SplineQualificationTests
-	ENVIRONMENTS task
+	ENVIRONMENTS task asset
 	KIND qualification
 	DOMAINS spline
 	MODULES engine
@@ -115,7 +115,7 @@ durin_add_native_test(SkyBoxVulkanIntegrationTests
 	DATA_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Owns the Vulkan-backed sky-box integration lifecycle."
 )
@@ -128,7 +128,7 @@ durin_add_native_test(VolumetricCloudSceneContractTests
 	SOURCES Private/VolumetricCloudSceneContractTests.cpp
 	LIBRARIES Core CoreDObject Engine RenderCore Renderer
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-	ENVIRONMENTS task authored-shaders
+	ENVIRONMENTS task authored-shaders asset
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises the renderer-owned scene registry and pure P1 cloud translation without GPU initialization."
 )
@@ -236,7 +236,7 @@ if(WIN32)
 		MODULES engine renderer vulkan-rhi
 		BACKENDS vulkan
 		STACKS renderer
-		ENVIRONMENTS task authored-shaders
+		ENVIRONMENTS task authored-shaders asset
 		TIMEOUT 900
 		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp
 		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
@@ -251,7 +251,7 @@ if(WIN32)
 			MODULES water engine renderer vulkan-rhi
 			BACKENDS vulkan
 			STACKS renderer
-			ENVIRONMENTS task authored-shaders
+			ENVIRONMENTS task authored-shaders asset
 			REQUIRES editor
 			REQUIREMENT_RATIONALE "Qualifies the authored Single Layer Water material before the demo Cook gate."
 			TIMEOUT 900
@@ -407,7 +407,7 @@ durin_add_native_test(StaticMeshRenderPreparationQualificationTests
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Builds material programs for the mixed geometry preparation baseline."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders task asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
 		"Measures repeated preparation of 64 mixed StaticMesh/Spline primitives separately from bounded correctness coverage."
@@ -427,7 +427,7 @@ durin_add_native_test(MaterialCollectionRenderQualificationTests
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Builds the masked material and parameter collection used by the render-view baseline."
-	ENVIRONMENTS task authored-shaders
+	ENVIRONMENTS task authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
 		"Measures repeated material-collection RenderView work separately from world snapshot correctness checks."
@@ -585,7 +585,7 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 
 		REQUIRES editor
 		REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-		ENVIRONMENTS authored-shaders
+		ENVIRONMENTS authored-shaders asset
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		HEAVY_RUNTIME_RATIONALE
 			"Exercises the production editor-grid shader and assistance pass through the Vulkan renderer."
@@ -629,7 +629,7 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 			${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 		REQUIRES editor
 		REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-		ENVIRONMENTS authored-shaders
+		ENVIRONMENTS authored-shaders asset
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		HEAVY_RUNTIME_RATIONALE
 			"Exercises enabled volumetric clouds through SceneRenderer offscreen and window-backed Present routes."
@@ -657,7 +657,7 @@ durin_add_native_test(AssetPackageReloadVulkanTests
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders asset-build-modules
+	ENVIRONMENTS authored-shaders asset-build-modules asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Qualifies saved package discard with production cloud rendering and pixel readback."
 )
@@ -852,7 +852,7 @@ durin_add_native_test(MaterialCreationQualificationTests
 
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS task authored-shaders
+	ENVIRONMENTS task authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Measures a fixed material scene through complete production renderer frames."
 )

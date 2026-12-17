@@ -87,7 +87,6 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 	std::optional<Durin::UnifiedError::FError> Texture2DLoadError;
 	std::optional<Durin::UnifiedError::FError> TextureCubeLoadError;
 	std::optional<Durin::UnifiedError::FError> VolumeLoadError;
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = CopyFixtureTree("CookedPackages");
 	ASSERT_NO_FATAL_FAILURE(ExpectNoAuthoredState(
 		Root / "Game/Texture2D.dasset", "/Game/Texture2D"));
@@ -187,7 +186,6 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 TEST_F(FTextureCookedBaseStateTests, AssetShutdownRetiresDecodesAndPublicationsWithoutPumpingUnrelatedWork)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Testing::FScopedTaskEnvironment Workers;
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(CopyFixtureTree("CookedPackages")));

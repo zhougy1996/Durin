@@ -28,7 +28,6 @@ namespace
 
 TEST(FSplineComponentVisualizerTests, PublishesStableTypedSplineElements)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -57,7 +56,6 @@ TEST(FSplineComponentVisualizerTests, PreviewsRuntimeAttributeCurvesAcrossTheClo
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto* Actor = NewObject<AActor>();
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -99,7 +97,6 @@ TEST(FSplineComponentVisualizerTests, PreviewsRuntimeAttributeCurvesAcrossTheClo
 
 TEST(FSplineDetailsCustomizationTests, PreservesComponentPropertiesAndHidesRawCurve)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -122,7 +119,6 @@ TEST(FSplineDetailsCustomizationTests, PreservesComponentPropertiesAndHidesRawCu
 
 TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 {
-	InitializeDObjectSystem();
 	auto* World = Durin::NewObject<Durin::DWorld>();
 	ASSERT_TRUE(World->InitWorld({.Type = Durin::EWorldType::Editor}));
 	auto* Level = World->InitializePersistentLevel();
@@ -173,7 +169,6 @@ TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 
 TEST(FSplineViewportAuthoringTests, CubicSplitPreservesShapeAtInsertedIndex)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -210,7 +205,6 @@ TEST(FSplineViewportAuthoringTests, CubicSplitPreservesShapeAtInsertedIndex)
 TEST(FSplineViewportAuthoringTests, CubicSplitRestoresNeighborsAndClosedLoopKey)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	for (const bool bClosed : {false, true})
 	{
 		size_t SmallUndoSize = 0, SmallRedoSize = 0;
@@ -271,7 +265,6 @@ TEST(FSplineViewportAuthoringTests, CubicSplitRestoresNeighborsAndClosedLoopKey)
 
 TEST(FSplineViewportAuthoringTests, AppendContinuesTheTailWithoutAFullLengthJump)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -294,7 +287,6 @@ TEST(FSplineViewportAuthoringTests, OpeningLoopDropsClosingSegmentButKeepsLastPo
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto* World = NewObject<DWorld>();
 	World->InitWorld({.Type = EWorldType::Editor});
 	auto* Level = World->InitializePersistentLevel();
@@ -331,7 +323,6 @@ TEST(FSplineViewportAuthoringTests, SwitchingComponentsRecordsOrderedElementSele
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto* World = NewObject<DWorld>();
 	World->InitWorld({.Type = EWorldType::Editor});
 	auto* Level = World->InitializePersistentLevel();
@@ -370,7 +361,6 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto* World = NewObject<DWorld>();
 	ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 	auto* Level = World->InitializePersistentLevel();
@@ -523,7 +513,6 @@ TEST(FSplineViewportAuthoringTests, AltTranslationDragsOneNewPointInTheSameTrans
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto* World = NewObject<DWorld>();
 	World->InitWorld({.Type = EWorldType::Editor});
 	auto* Level = World->InitializePersistentLevel();
@@ -642,7 +631,6 @@ TEST(FSplineViewportAuthoringTests, AltTranslationDragsOneNewPointInTheSameTrans
 
 TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRedo)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld({.Type = Durin::EWorldType::Editor}));
 	Durin::DLevel* Level = World->InitializePersistentLevel();
@@ -761,7 +749,6 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto* World = NewObject<DWorld>();
 	ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 	auto* Level = World->InitializePersistentLevel();
@@ -947,7 +934,6 @@ TEST(FSplineViewportAuthoringTests, TangentEditMakesSavedMapEligibleForSave)
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountFixture;
 	const auto Root = Testing::CreateTestFixtureDirectory("SplineTangentSave");
 	Testing::RegisterMountPointForTests("/SplineTangentSave/", Root.generic_string() + "/");
@@ -985,7 +971,6 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto* World = NewObject<DWorld>();
 	ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 	auto* Level = World->InitializePersistentLevel();
@@ -1074,7 +1059,6 @@ TEST(FSplineViewportAuthoringTests, VisualizerRotatesAndScalesSelectedPointsArou
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto* World = NewObject<DWorld>();
 	World->InitWorld({.Type = EWorldType::Editor});
 	auto* Level = World->InitializePersistentLevel();
@@ -1123,7 +1107,6 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
 	auto* World = NewObject<DWorld>();
 	ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 	auto* Level = World->InitializePersistentLevel();
@@ -1421,7 +1404,6 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 
 TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCancelRestoresOutput)
 {
-	InitializeDObjectSystem();
 	auto* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld({.Type = Durin::EWorldType::Editor}));
 	auto* Level = World->InitializePersistentLevel();

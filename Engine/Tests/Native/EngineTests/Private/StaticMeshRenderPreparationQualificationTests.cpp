@@ -1,5 +1,4 @@
 #include "NativeRenderingEnvironment.h"
-#include "NativeTaskEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "StaticMeshRenderPreparationTestSupport.h"
@@ -27,8 +26,6 @@ using namespace Durin::Tests::Preparation;
 TEST(FStaticMeshRenderPreparationQualificationTests,
 	RecordsMixedGeometryPreparationBaseline)
 {
-	Durin::Testing::FScopedTaskEnvironment Scheduler;
-	Durin::Testing::InitializeAssetSystemForTests();
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
@@ -163,8 +160,6 @@ TEST(FStaticMeshRenderPreparationQualificationTests, ReusesDrawDescriptionsAcros
 	using namespace Durin;
 	constexpr uint32 Extent = 192;
 	constexpr std::array ViewCenters{-128.0, 128.0};
-	Testing::FScopedTaskEnvironment Scheduler;
-	Testing::InitializeAssetSystemForTests();
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);

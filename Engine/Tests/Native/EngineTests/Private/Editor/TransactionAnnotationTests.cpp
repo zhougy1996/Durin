@@ -118,7 +118,7 @@ TEST(FEngineTransactionAnnotationTests, NewGeneratedComponentReportsCreationOnly
 TEST(FTransBufferTests, AnnotationOnlyHistoryRestoresDesiredSideAndFlipsLiveSupplementalState)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true;
 	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Annotation only"}); ASSERT_TRUE(Target->Modify()); Target->SupplementalValue = 9; }
@@ -132,7 +132,7 @@ TEST(FTransBufferTests, AnnotationOnlyHistoryRestoresDesiredSideAndFlipsLiveSupp
 TEST(FTransBufferTests, AnnotationReferencesSurviveCallbackCollectionAndReleaseWithHistory)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true; Target->bRequestCollectionDuringAnnotation = true;
 	Target->AnnotationReference = NewObject<DObject>();
@@ -146,7 +146,7 @@ TEST(FTransBufferTests, AnnotationReferencesSurviveCallbackCollectionAndReleaseW
 TEST(FTransBufferTests, WholeAnnotationKeepsFirstStateThroughRepeatedCapture)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
 	Target->bAnnotationEnabled = true; Target->SupplementalValue = 1;
 	{
@@ -162,7 +162,7 @@ TEST(FTransBufferTests, WholeAnnotationKeepsFirstStateThroughRepeatedCapture)
 TEST(FEngineTransactionAnnotationTests, StandaloneComponentRecordsAuthoredFieldsWithoutLifecycleCheckpoints)
 {
 	using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
+	Tests::FTestTransactorOwner Buffer;
 	TStrongObjectPtr<DTransactionLifecycleScene> Component(NewObject<DTransactionLifecycleScene>());
 	Component->SetFlags(EObjectFlags::Transactional);
 	{

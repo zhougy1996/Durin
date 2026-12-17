@@ -78,7 +78,6 @@ TEST(FMaterialRenderRepresentationTests, DefaultLayoutHasStableIdentityAndPackin
 TEST(FMaterialProgramIdentityTests,
 	CompiledLayoutSeparatesDynamicShaderAndPipelineIdentity)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedMaterial("M5FixedPathBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
@@ -145,7 +144,6 @@ TEST(FMaterialProgramIdentityTests,
 	DualLayerRustFixtureUsesOneCompiledLayoutAcrossIndependentInstances)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto [Definitions, Program] = MakeDualLayerRustFixture();
 	const FGuid RustAmountId = Definitions[5].Id;
 	const auto RustMaskInfo = Definitions[4].GetParameterInfo();
@@ -191,7 +189,6 @@ TEST(FMaterialProgramIdentityTests,
 
 TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 {
-	InitializeDObjectSystem();
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	const Durin::FAssetCatalogRefreshResult Refresh =
@@ -268,7 +265,6 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 
 TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial::ShutdownDefaultMaterials();
 	Durin::FPackagePath DefaultPath;
 	if (Durin::FPackagePath::TryCreate(
@@ -305,7 +301,6 @@ TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 
 TEST(FErrorMaterialTests, MissingStructuralProxyUsesErrorWithoutAssetLookup)
 {
-	InitializeDObjectSystem();
 	Durin::ResetMaterialFallbackDiagnosticsForTests();
 	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
@@ -423,7 +418,6 @@ TEST(FMaterialRenderRepresentationTests, BuilderCompilesValuesIntoCompactSlots)
 
 TEST(FMaterialRenderRepresentationTests, MaterialSnapshotsResolveThroughTheSelectedLayout)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial* Base = MakeExpandedMaterial("RepresentationBase");
 	Durin::FMaterialStaticProperties OpacityProperties = Base->GetStaticProperties();
 	OpacityProperties.BlendMode = Durin::EMaterialBlendMode::Translucent;
@@ -459,7 +453,6 @@ TEST(FMaterialRenderRepresentationTests, MaterialSnapshotsResolveThroughTheSelec
 
 TEST(FMaterialRenderRepresentationTests, CompilationPreservesAuthoredInputsAndRejectsNonFinitePayloads)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial* Material = MakeExpandedMaterial("CanonicalPBRMaterial");
 	ASSERT_TRUE(Material->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(2.0, -1.0, 0.0)));
 	ASSERT_TRUE(Material->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::NormalName(), Durin::FVector3(0.0)));
@@ -552,7 +545,6 @@ TEST(FMaterialRenderRepresentationTests, CompiledLayoutPreservesTypedValuesAndSa
 TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesChangePayloadWithoutRecompiling)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Root = NewObject<DMaterial>();
 	auto* Child = NewObject<DMaterialInstanceConstant>();
 	FMaterialParameterDefinition Definition;

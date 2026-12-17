@@ -55,7 +55,6 @@ namespace
 
 		FPickingFixture()
 		{
-			InitializeDObjectSystem();
 			World = Editor.GetWorld();
 			Level = World->GetCurrentLevel();
 			Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle(Level);

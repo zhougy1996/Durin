@@ -5,7 +5,6 @@
 // Explicit CPU qualification only; no latency assertions in correctness suites.
 TEST(FTextureCompressionQualificationTests, SerialAndParallelCompression)
 {
-	InitializeDObjectSystem();
 	using namespace Durin;
 	FByteBuffer Pixels(1024 * 1024 * 4);
 	uint32 Random = 12345;

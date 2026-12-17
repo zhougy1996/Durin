@@ -1,3 +1,4 @@
+#include "Collision/CollisionDebugSubsystem.h"
 #include "EndPlayReasonTestSupport.h"
 #include "WorldTestSupport.h"
 #include "KeepSimulationChanges.h"
@@ -89,7 +90,6 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			InitializeDObjectSystem();
 			ASSERT_FALSE(Durin::HasCurrentProject());
 			Engine = Durin::NewObject<Durin::DGameEngine>();
 			Window = std::make_shared<FFocusedTestWindow>();
@@ -342,7 +342,6 @@ namespace
 
 TEST(FGameInputAuthorityTests, ReplacementAndExpiryClearHeldInputAndMouseBaseline)
 {
-	InitializeDObjectSystem();
 	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	auto First = std::make_shared<FFocusedTestWindow>();
 	auto Second = std::make_shared<FFocusedTestWindow>();
@@ -374,7 +373,6 @@ TEST(FGameInputAuthorityTests, ReplacementAndExpiryClearHeldInputAndMouseBaselin
 
 TEST(FEditorMouseCaptureTests, EscapeAndFocusLossRestoreWithoutAutomaticRecapture)
 {
-	InitializeDObjectSystem();
 	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	auto Window = std::make_shared<FFocusedTestWindow>();
 	Durin::FEditorEngineTestAccess::ConfigureMouseCapture(*Engine);
@@ -532,7 +530,6 @@ TEST_F(FGameStartupTests, ShutdownAndExitDoNotPublishStartupSuccessOrCaptureInpu
 
 TEST(FGameMouseCaptureTests, StartupEscapeClickFocusAndCloseManageStandaloneCapture)
 {
-	InitializeDObjectSystem();
 	auto* Engine = Durin::NewObject<Durin::DGameEngine>();
 	auto Window = std::make_shared<FFocusedTestWindow>();
 	Engine->SetGameInputWindow(Window);
@@ -574,7 +571,6 @@ TEST(FGameMouseCaptureTests, StartupEscapeClickFocusAndCloseManageStandaloneCapt
 
 TEST(FEditorMouseCaptureTests, NewWindowClickPauseCloseAndRepeatedReleaseAreIdempotent)
 {
-	InitializeDObjectSystem();
 	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	auto Window = std::make_shared<FFocusedTestWindow>();
 	Durin::FEditorEngineTestAccess::ConfigureMouseCapture(*Engine, Durin::EPlayDestination::NewWindow);
@@ -602,7 +598,6 @@ TEST(FEditorMouseCaptureTests, NewWindowClickPauseCloseAndRepeatedReleaseAreIdem
 
 TEST(FNativeGameplayReflectionTests, PublishesExactRootIdentitiesAndInheritance)
 {
-	InitializeDObjectSystem();
 	EXPECT_EQ(Durin::APawn::StaticClass()->GetQualifiedName().ToString(), "Durin::APawn");
 	EXPECT_EQ(Durin::AController::StaticClass()->GetQualifiedName().ToString(), "Durin::AController");
 	EXPECT_EQ(Durin::APlayerController::StaticClass()->GetQualifiedName().ToString(), "Durin::APlayerController");
@@ -1071,7 +1066,6 @@ TEST(FNativeGameplayViewTargetTests, RejectsForeignTargetsAndClearsDestroyedTarg
 
 TEST(FEditorPlayViewportTests, SeedsAndIsolatesNewWindowRenderSettingsPerSession)
 {
-	InitializeDObjectSystem();
 	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	Durin::FViewportClient EditorClient;
 	EditorClient.SetViewSettings({
@@ -1123,7 +1117,6 @@ TEST(FEditorPlayViewportTests, SeedsAndIsolatesNewWindowRenderSettingsPerSession
 TEST(FNativeGameplayPIETests, TimerStopPreservesTheOwnerBoundary)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DEditorEngine> Host(NewObject<DEditorEngine>());
 	auto* Editor = CreateWorld(Host.Get(), EWorldType::Editor);
 	FEditorEngineTestAccess::SetEditorWorld(*Host, Editor);
@@ -1171,7 +1164,6 @@ TEST(FNativeGameplayPIETests, TimerStopPreservesTheOwnerBoundary)
 TEST(FNativeGameplayPIETests, ShutdownConsumesQueuedStopWithoutRestoringEditor)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DEditorEngine> Host(NewObject<DEditorEngine>());
 	auto* Editor = CreateWorld(Host.Get(), EWorldType::Editor);
 	FEditorEngineTestAccess::SetEditorWorld(*Host, Editor);
@@ -1193,7 +1185,6 @@ TEST(FNativeGameplayPIETests, ShutdownConsumesQueuedStopWithoutRestoringEditor)
 TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenceIsRetained)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	class FPlayHistoryChange final : public FCommandChange
 	{
 	public:
@@ -1273,7 +1264,7 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWithoutStaleRoles)
 {
 	using namespace Durin::LevelEditor;
-	InitializeDObjectSystem();
+	Durin::FWorldSubsystemRegistration CollisionDebug({.Type = Durin::DCollisionDebugSubsystem::StaticClass()});
 	auto* Engine = Durin::NewObject<Durin::DEditorEngine>();
 	Durin::TStrongObjectPtr<Durin::DEditorEngine> EngineRoot(Engine);
 	Durin::Testing::RegisterMountPointForTests("/PlayApply/", std::filesystem::temp_directory_path().generic_string() + "/");

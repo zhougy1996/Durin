@@ -90,7 +90,6 @@ namespace Durin::ContentBrowser::Private
 
 	TEST(FContentBrowserItemViewTests, PreservesMixedItemLabelsAndFormatting)
 	{
-		Testing::InitializeDObjectSystemForTests();
 		auto* Definition = NewObject<FBrowserTestDefinition>();
 		Definition->ClassPath = "ItemViewTest::DTextureCube"; Definition->DisplayName = "Texture Cube";
 		Definition->Icon = Icons::Cube; Definition->Categories = {{"Texture"}};

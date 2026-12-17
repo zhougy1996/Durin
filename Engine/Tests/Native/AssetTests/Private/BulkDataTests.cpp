@@ -1,6 +1,5 @@
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeTaskEnvironment.h"
-#include "NativeAssetEnvironment.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
@@ -71,9 +70,6 @@ namespace
 			return FSharedByteBuffer::Take(FByteBuffer(Size, std::byte{0x31}));
 		}
 	};
-
-	[[maybe_unused]] testing::Environment* GPackageEnvironment =
-		testing::AddGlobalTestEnvironment(new Testing::FAssetEnvironment);
 }
 
 using FBulkDataTests = Durin::Testing::FTaskTest;

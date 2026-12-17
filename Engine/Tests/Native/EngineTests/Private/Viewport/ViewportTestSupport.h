@@ -101,7 +101,6 @@ namespace
 
 	auto MakeRevisionTestPackage(std::string_view Label = "Package") -> Durin::DPackage*
 	{
-		InitializeDObjectSystem();
 		Durin::Testing::FScopedMountRegistryFixture MountFixture;
 		Durin::Testing::RegisterMountPointForTests(
 			"/EditorRevisionTests/",

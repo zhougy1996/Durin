@@ -6,7 +6,6 @@
 
 TEST(FLevelEditorViewportClientTests, NavigationDoesNotDirtyTheLevelPackage)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "ViewportLevels";
 	static std::unordered_set<std::filesystem::path> InitializedRoots;
 	if (InitializedRoots.insert(Root).second)
@@ -74,7 +73,6 @@ TEST(FLevelEditorViewportClientTests, RestoresDocumentedViewDistanceDefaults)
 
 TEST(FLevelEditorViewportClientTests, FocusesTheSelectedActorFromViewportInput)
 {
-	InitializeDObjectSystem();
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	Durin::DLevel* Level = World->InitializePersistentLevel();
