@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, TypeVar
 
 from .errors import BuildToolError, BuildToolInterruptedError
 from .models import Action
@@ -71,13 +71,16 @@ def restore_state_file(path: Path, previous_content: bytes | None) -> None:
     os.replace(temporary, path)
 
 
+_Result = TypeVar("_Result")
+
+
 def execute_with_recovery_marker(
     *,
     action: Action,
     marker_file: Path,
     metadata: Mapping[str, Any],
-    operation: Callable[[str | None], None],
-) -> None:
+    operation: Callable[[str | None], _Result],
+) -> _Result:
     try:
         previous_content = marker_file.read_bytes()
     except FileNotFoundError:
@@ -137,7 +140,7 @@ def execute_with_recovery_marker(
         metadata = {**metadata, "target": required_target}
     write_json_state(marker_file, metadata)
     try:
-        operation(target_override)
+        result = operation(target_override)
     except BuildToolInterruptedError:
         raise
     except BuildToolError:
@@ -148,3 +151,4 @@ def execute_with_recovery_marker(
             restore_state_file(marker_file, None)
         else:
             restore_state_file(marker_file, previous_content)
+    return result

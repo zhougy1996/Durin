@@ -114,7 +114,6 @@ must run. Describe coverage with `DOMAINS`, `MODULES`, `BACKENDS` and `STACKS`.
 
 CMake generates one `kind-<kind>` label per registration. `native-test-case`
 marks discovered cases and `native-test-target` marks whole-target entries.
-Use `LABELS` only for additional categories.
 
 Minimal pattern:
 
@@ -239,9 +238,8 @@ targets retain the ordinary output layout below.
 
 Metadata values are lowercase slugs matching
 `[a-z][a-z0-9]*(-[a-z0-9]+)*`; duplicate values are errors and emitted values
-are sorted. The label prefixes `kind-`, `domain-`, `module-`, `backend-`, and
-`stack-` are reserved for generated metadata. Do not add them through
-`DURIN_TEST_LABELS`. Structured declarations cannot compile a production
+are sorted. CMake derives CTest labels from this metadata.
+Structured declarations cannot compile a production
 `Private/*.cpp` directly unless the owning module is named by both
 `PRIVATE_SOURCE_OWNER` and `MODULES` and a reviewed
 `PRIVATE_SOURCE_RATIONALE` explains the same-owner white-box seam. Feature and
@@ -301,14 +299,14 @@ selected without a CMake link edge. Within the declaration, use:
 `RUNTIME_ONLY_FILES` covers genuinely unlinked files. Registration rejects a
 target already present in the ordinary link closure; correct the link edge
 instead. Do not append runtime dependencies after declaration or add manual
-copies for derived dependencies. Target-owned `POST_BUILD` runtime copies are
-rejected.
+copies for derived dependencies. Use the shared deployment helpers for all
+runtime copies.
 
 The declaration links `NativeTestSupport`, generates the harness entry point,
 and provides `DURIN_TEST_DATA_DIR`. Use the declaration for GoogleTest
 discovery so execution and resource policies apply.
 
-Every ordinary target receives one direct target-lifecycle registration and
+Every ordinary target receives one whole-target CTest registration and
 must reset mutable process-global state between tests and release owned
 resources at its target boundary. If suites cannot safely share those
 lifecycles, split them into cohesive targets instead of selecting routine case

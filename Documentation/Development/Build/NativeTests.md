@@ -47,8 +47,11 @@ build target even when `BUILD_TESTING` is enabled.
 
 ## Parameter Contract
 
-DevTool owns selection and execution policy. A positional case filter uses
-GoogleTest syntax; CTest owns scheduling of the registrations DevTool selects.
+For each run, DevTool holds the checkout lock while it prepares the build tree,
+resolves the selection once, builds the selected targets and invokes CTest.
+An existing Ninja tree refreshes its build graph before DevTool reads the
+registry. A new tree is configured first. CTest runs every selection, including
+one named target with a positional GoogleTest filter.
 CMake declarations own `RESOURCE_LOCKS`, `PROCESSORS`, and per-registration
 `TIMEOUT`; these are not additional DevTool CLI flags. DevTool does not pass
 arbitrary CTest arguments through to the scheduler.
@@ -59,7 +62,7 @@ arbitrary CTest arguments through to the scheduler.
 | `[GoogleTestFilter]` | One named target only |
 | `--isolate` | One process per case for an ordinary named target |
 | `--test-jobs N` | CTest scheduling slots, 1–256; independent of isolation and build concurrency |
-| `--report [PATH]` | All executing selections; format follows execution path |
+| `--report [PATH]` | Write CTest JUnit XML for the selected registrations |
 | `--timeout SECONDS` | Execution timeout policy described below; does not limit the build |
 
 Discovery rejects execution options such as reports, isolation, scheduling and timeouts.
@@ -76,7 +79,7 @@ Discovery rejects execution options such as reports, isolation, scheduling and t
 
 | Execution | Process and scheduling contract |
 | --- | --- |
-| Ordinary direct target | One executable runs cases sequentially |
+| Ordinary target | CTest starts one process that runs cases sequentially |
 | Application-hosted target | CTest preserves the platform launcher |
 | Explicit batch | CTest schedules whole targets and individually registered characterization cases. Filters and isolation require a single target. |
 | Domain or `all` | CTest schedules whole targets |
@@ -86,7 +89,7 @@ Discovery rejects execution options such as reports, isolation, scheduling and t
 Default build and CTest concurrency use `build.parallelJobs`, or automatic
 parallelism when unset. `--test-jobs N` overrides only CTest scheduling slots,
 for whole-target and isolated runs alike. It does not change execution granularity
-or build concurrency. A direct exact-target run remains one process. `test` does
+or build concurrency. `test` does
 not accept the build command's `--jobs` option. Resource locks remain
 authoritative; their scope and declaration rules are in
 [Native Test Authoring](NativeTestAuthoring.md#add-a-test-target).
@@ -97,23 +100,19 @@ A positional GoogleTest filter supports `*`, `?`, colon-separated alternatives,
 and exclusions after `-`. Use `--isolate` with an optional filter,
 `--test-jobs` and `--report` for diagnostics on an ordinary target.
 
-`--timeout <seconds>` defaults to 300 and applies after the build. For direct
-runs it limits the executable process; `--timeout 0` removes that limit.
-For CTest runs it sets the scheduler's default timeout, not a total batch budget.
-A registration's CMake `TIMEOUT` property takes precedence; repository tests
-declare that property. `--timeout 0` omits the CLI default and does not disable
-registered timeouts. Change the owning declaration for a longer CTest diagnostic
-run; do not assume the CLI overrides it.
+`--timeout <seconds>` sets the CTest default per registration after the build.
+It defaults to 300 seconds. A registered CMake `TIMEOUT` takes precedence.
+`--timeout 0` omits the CLI default and leaves registered timeouts in force.
+Change the owning declaration for a longer diagnostic run.
 
 `--report` writes `Build/NativeTestResults/<Preset>/<Selection>.xml`.
 Explicit batches use `batch-<hash>.xml` derived from the ordered target names.
 Use `--report <path>` to override the destination. Reporting preserves the
 selected execution granularity.
 
-| Execution | XML result and duration |
-| --- | --- |
-| Direct | GoogleTest records each case, including failures and skips. |
-| CTest | JUnit records each CTest registration. A passing target can contain skipped GoogleTest cases. Use a direct run or `--isolate` for case-level results. |
+CTest JUnit records each registration. One whole-target entry can contain
+multiple GoogleTest cases, including skipped cases. Use `--isolate` on one
+ordinary target for case-level results. Characterization already runs by case.
 
 Check the exit status and process log before reading XML. A crash or
 interruption can leave a missing, partial or stale report. For phase costs,
@@ -129,16 +128,17 @@ or CI log.
 
 ## Failure Diagnosis
 
-Rerun the printed failing target with a narrow case filter; use `--isolate --test-jobs 1`
+For a failure named `Durin.NativeTestDirect.<Target>`, rerun `<Target>` with a
+narrow case filter. Use `--isolate --test-jobs 1`
 when process isolation is needed. Failed assertions, crashes, timeouts, or test
 interruptions do not require `rebuild`: DevTool clears build recovery state before
 test execution. Build failures and lost build-process ownership follow
 [Build And Run](BuildAndRun.md).
 
-On Windows, direct diagnostic executables reside under
+On Windows, registered test executables reside under
 `Engine/Binaries/Win64/Debug/Tests/DurinEditor/Bin/`; CTest state is under
 `Build/Win64-Debug-DurinEditor`. Adapt these paths to the selected profile.
-Direct and filtered runs use the same sandbox harness as CTest.
+Whole-target and isolated runs use the same sandbox harness.
 Set `DURIN_TEST_KEEP_WORK=1` for the process to retain successful work.
 Failures retain their sandbox automatically. Output and cleanup contracts are in
 [Output Layout](NativeTestAuthoring.md#output-layout).

@@ -195,7 +195,7 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
 
 
 def resolve_configured_selection(context: BuildContext) -> ResolvedSelection:
-    """Read the registry at the caller's discovery, build or execution phase."""
+    """Resolve a run once from the configured build tree before building targets."""
     request = context.request
     if not isinstance(request, NativeTestRequest):
         raise BuildToolError("Native-test selection requires a test request.")
@@ -205,7 +205,10 @@ def resolve_configured_selection(context: BuildContext) -> ResolvedSelection:
             resolve_selection(registry, name).targets[0]
             for name in (request.target, *request.additional_targets)
         ))
-    return resolve_selection(registry, request.target)
+    selection = resolve_selection(registry, request.target)
+    if request.test_isolate and not selection.targets[0].ordinary:
+        raise BuildToolError("--isolate requires an ordinary target.")
+    return selection
 
 
 def resolve_selection(registry: NativeTestRegistry, expression: str) -> ResolvedSelection:

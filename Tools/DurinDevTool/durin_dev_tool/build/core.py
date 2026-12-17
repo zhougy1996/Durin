@@ -30,14 +30,10 @@ from .purge import (
 from .recovery import (
     execute_with_recovery_marker,
     interruption_marker_path,
+    write_json_state,
 )
-from .runtime import (
-    run_all_native_tests,
-    run_application,
-    run_exact_native_test,
-    run_selected_native_tests,
-)
-from .native_test_registry import resolve_configured_selection
+from .runtime import run_application, run_native_tests
+from .native_test_registry import ResolvedSelection, resolve_configured_selection
 from .toolchain_context import prepare_toolchain_context
 from .dependencies import prepare_configure_dependencies
 
@@ -114,9 +110,7 @@ def require_english_msvc_ninja_prefix(context: BuildContext, build_directory: Pa
 
 
 def cmake_build_target(context: BuildContext) -> str:
-    if context.resolved_test_targets:
-        return ";".join(context.resolved_test_targets)
-    if context.request.action is Action.TEST and context.target == "all":
+    if context.request.action is Action.TEST and (context.target == "all" or context.target.startswith("@")):
         return ALL_NATIVE_TESTS_TARGET
     if context.request.action in {Action.BUILD, Action.REBUILD, Action.TEST} and context.request.additional_targets:
         return ";".join((context.request.target, *context.request.additional_targets))
@@ -155,7 +149,8 @@ def perform_action(
     output: BuildOutput,
     *,
     target_override: str | None = None,
-) -> None:
+    marker_file: Path | None = None,
+) -> ResolvedSelection | None:
     request = context.request
     paths = BuildPaths.from_repository(context.repository) if context.repository else default_build_paths()
     environment = context.environment or os.environ
@@ -223,10 +218,27 @@ def perform_action(
             # incompatible state.
             fresh=cache_file.exists(),
         )
+    elif request.action is Action.TEST:
+        # Let Ninja refresh stale CMake inputs before reading the generated registry.
+        with output.stage("Refresh test registry"):
+            run_command(
+                [context.cmake, "--build", str(build_directory), "--target", "build.ninja"],
+                environment=environment,
+                output=output,
+                cwd=paths.root,
+                state_directory=paths.state_directory,
+            )
 
-    if request.action is Action.TEST and request.additional_targets:
-        # A fresh tree has its registry only after configuration.
-        context.resolved_test_targets = resolve_configured_selection(context).names
+    selection = None
+    if request.action is Action.TEST:
+        selection = resolve_configured_selection(context)
+        if context.target != "all":
+            target = ";".join(selection.names)
+        if request.target.startswith("@"):
+            output.info(f"Resolved targets: {', '.join(selection.names)}")
+            if marker_file is not None:
+                # Recovery needs concrete build targets, not the domain expression.
+                write_json_state(marker_file, operation_metadata(context, target=target))
 
     with output.stage("Build"):
         targets = target.split(";")
@@ -237,6 +249,7 @@ def perform_action(
             cwd=paths.root,
             state_directory=paths.state_directory,
         )
+    return selection
 
 
 def execute_context(
@@ -249,10 +262,6 @@ def execute_context(
     output.context(context)
     request = context.request
     paths = BuildPaths.from_repository(context.repository) if context.repository else default_build_paths()
-    if request.action is Action.TEST and request.target.startswith("@"):
-        resolved = resolve_configured_selection(context)
-        context.resolved_test_targets = resolved.names
-        output.info(f"Resolved targets: {', '.join(resolved.names)}")
     marker_file = interruption_marker_path(context.preset.name, paths.state_directory)
     lock_metadata = operation_metadata(
         context,
@@ -274,11 +283,8 @@ def execute_context(
         elif context.request.action is Action.RUN:
             run_application(context, output)
         else:
-            metadata = operation_metadata(
-                context,
-                target=cmake_build_target(context),
-            )
-            execute_with_recovery_marker(
+            metadata = operation_metadata(context, target=cmake_build_target(context))
+            selection = execute_with_recovery_marker(
                 action=context.request.action,
                 marker_file=marker_file,
                 metadata=metadata,
@@ -286,17 +292,13 @@ def execute_context(
                     context,
                     output,
                     target_override=target_override,
+                    marker_file=marker_file,
                 ),
             )
             # Native tests only read completed build outputs. Their assertion failures,
             # hangs, and interruptions must not poison incremental build state.
-            if context.request.action is Action.TEST:
-                if context.target == "all":
-                    run_all_native_tests(context, output)
-                elif context.resolved_test_targets:
-                    run_selected_native_tests(context, output)
-                else:
-                    run_exact_native_test(context, output)
+            if selection is not None:
+                run_native_tests(context, output, selection)
     elapsed = perf_counter() - started
     if context.request.action is not Action.PURGE:
         output.success(f"{context.request.action.value} completed in {elapsed:.2f}s.")

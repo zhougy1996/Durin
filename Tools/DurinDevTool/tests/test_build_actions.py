@@ -7,9 +7,15 @@ from types import SimpleNamespace
 from unittest import mock
 from durin_dev_tool.build import build_context, errors, models
 from durin_dev_tool.build import core as build_core
-from durin_dev_tool.build import native_test_registry, request_validation
+from durin_dev_tool.build import native_test_registry, recovery, request_validation
 from durin_dev_tool.build import runtime as build_runtime
 from durin_dev_tool.build.output import BuildOutput
+
+
+def selection(*names):
+    return native_test_registry.ResolvedSelection(tuple(
+        SimpleNamespace(name=name, kind="ordinary", ordinary=True) for name in names
+    ))
 
 
 class TestCore:
@@ -20,65 +26,29 @@ class TestCore:
         request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='CoreTests'))
         with pytest.raises(errors.BuildToolError, match='does not enable BUILD_TESTING'):
             request_validation.validate_request(request, self.make_preset(testing='OFF'))
-    @pytest.mark.parametrize("report_enabled", [False, True])
-    def test_compact_native_test_enables_gtest_brief_output(self, tmp_path_factory: pytest.TempPathFactory, report_enabled: bool) -> None:
+
+    @pytest.mark.parametrize("host", ["direct", "application"])
+    @pytest.mark.parametrize("kind", ["ordinary", "qualification", "characterization"])
+    def test_single_target_uses_ctest_for_filtering_and_junit(self, tmp_path, host, kind):
         preset = self.make_preset()
-        context = build_context.BuildContext(request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='CoreTests', filter='Core.*')), models.LocalConfig(), self.make_profile(), {'debug': preset}, preset, 'windows', environment={})
-        context.request = replace(context.request, test_report_enabled=report_enabled)
-        output = BuildOutput(color="never", output_mode=models.OutputMode.COMPACT, stdout=io.StringIO(), stderr=io.StringIO())
-        directory = tmp_path_factory.mktemp('case')
-        with mock.patch.object(build_runtime, '_context_paths', return_value=mock.Mock(root=directory)), \
-             mock.patch.object(build_runtime, 'test_executable_path', return_value=directory / 'CoreTests.exe') as executable_path, mock.patch.object(build_runtime, 'run_command') as run:
-            executable_path.return_value.touch()
-            build_runtime.run_native_test(context, output)
-        expected = [str(executable_path.return_value), '--gtest_filter=Core.*', '--gtest_brief=1']
-        if report_enabled:
-            expected.append(f'--gtest_output=xml:{directory / "Build/NativeTestResults/debug/CoreTests.xml"}')
-        assert run.call_args.args[0] == expected
-        assert run.call_args.kwargs['colorize_test_output']
-    @pytest.mark.parametrize(
-        ('resolved_host', 'expected_runner'),
-        (('direct', 'run_native_test'), ('application', 'run_selected_native_tests')),
-    )
-    def test_exact_native_test_uses_registry_driven_strategy(
-        self, resolved_host: str, expected_runner: str
-    ) -> None:
-        preset = self.make_preset()
-        context = build_context.BuildContext(
-            request_fixtures.command_request(
-                models.Action.TEST,
-                options=request_fixtures.TestActionOptions(target='LaunchTests'),
-            ),
-            models.LocalConfig(),
-            self.make_profile(),
-            {'debug': preset},
-            preset,
-            'windows',
-            cmake='cmake',
-            jobs=1,
-            environment={},
-        )
+        request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(
+            target="CoreTests", filter="Suite.Case", report_path=tmp_path / "results.xml", timeout_seconds=0))
+        context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(),
+            {"debug": preset}, preset, "windows", cmake="cmake", jobs=4, environment={"PATH": "cached"})
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        resolved = mock.Mock(
-            names=('LaunchTests',),
-            targets=(mock.Mock(resolved_execution_host=resolved_host, ordinary=True, kind="ordinary"),),
-        )
-        with (
-            mock.patch.object(build_runtime, 'resolve_configured_selection', return_value=resolved) as resolve,
-            mock.patch.object(build_runtime, 'run_native_test') as direct,
-            mock.patch.object(build_runtime, 'run_selected_native_tests') as selected,
-        ):
-            build_runtime.run_exact_native_test(context, output)
-        resolve.assert_called_once_with(context)
-        runners = {'run_native_test': direct, 'run_selected_native_tests': selected}
-        if resolved_host == "application":
-            selected.assert_called_once_with(context, output, kind="ordinary")
-        else:
-            direct.assert_called_once_with(context, output)
-        runners[({'run_native_test', 'run_selected_native_tests'} - {expected_runner}).pop()].assert_not_called()
-        assert context.resolved_test_targets == (
-            ('LaunchTests',) if resolved_host == 'application' else ()
-        )
+        target = SimpleNamespace(name="CoreTests", kind=kind, resolved_execution_host=host)
+        with mock.patch.object(build_runtime, "run_command") as run:
+            build_runtime.run_native_tests(context, output, native_test_registry.ResolvedSelection((target,)))
+        command = run.call_args.args[0]
+        assert command[0] == "ctest"
+        assert "^(CoreTests)$" in command
+        assert "^(native-test-target|kind-characterization)$" in command
+        assert ("-R" in command) == (kind == "characterization")
+        assert "--timeout" not in command
+        assert command[-2:] == ["--output-junit", str(tmp_path / "results.xml")]
+        assert run.call_args.kwargs["environment"]["GTEST_FILTER"] == "Suite.Case"
+        assert run.call_args.kwargs["environment"]["GTEST_BRIEF"] == "1"
+
     def test_all_native_tests_use_target_ctest_registration_and_report_mode(self, tmp_path) -> None:
         preset = self.make_preset()
         cmake = 'C:/Tools/CMake/bin/cmake.exe'
@@ -87,7 +57,7 @@ class TestCore:
         build_directory = Path('Build/debug')
         with mock.patch.object(build_runtime, '_context_paths', return_value=mock.Mock(root=tmp_path, state_directory=tmp_path / 'state')), \
              mock.patch.object(build_runtime, 'preset_build_directory', return_value=build_directory), mock.patch.object(build_runtime, 'run_command') as run:
-            build_runtime.run_all_native_tests(context, output)
+            build_runtime.run_native_tests(context, output, selection("CoreTests"))
         run.assert_called_once_with(
             [str(Path(cmake).with_name('ctest.exe')), '--test-dir', str(build_directory), '--output-on-failure', '--no-tests=error', '-j', '4', '-L', '^native-test-target$', '-L', '^kind-ordinary$', '--timeout', '60', '--output-junit', str(tmp_path / 'Build/results.xml')],
             environment={'PATH': 'cached', 'GTEST_BRIEF': '1'},
@@ -118,22 +88,17 @@ class TestCore:
             cmake=r'C:\Tools\CMake\bin\cmake.exe',
             jobs=4,
             environment={'PATH': 'cached'},
-            resolved_test_targets=('MonaViewportTests', 'ViewportTests'),
         )
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
         build_directory = Path('Build/debug')
         with mock.patch.object(build_runtime, '_context_paths', return_value=mock.Mock(root=tmp_path, state_directory=tmp_path / 'state')), \
              mock.patch.object(build_runtime, 'preset_build_directory', return_value=build_directory), mock.patch.object(build_runtime, 'run_command') as run:
-            build_runtime.run_selected_native_tests(context, output)
+            build_runtime.run_native_tests(context, output, selection("MonaViewportTests", "ViewportTests"))
         command = run.call_args.args[0]
         assert command[command.index('-j') + 1] == str(workers or 4)
-        assert command[7:13] == [
-            '-L',
-            '^native-test-target$',
-            '-L',
-            '^kind-ordinary$',
-            '-R',
-            r'^Durin\.NativeTestDirect\.(MonaViewportTests|ViewportTests)$',
+        assert command[7:11] == [
+            "-L", "^(MonaViewportTests|ViewportTests)$",
+            "-L", "^(native-test-target|kind-characterization)$",
         ]
         assert command[-2:] == [
             '--output-junit',
@@ -155,9 +120,10 @@ class TestCore:
              mock.patch.object(build_core, "run_command") as build, \
              mock.patch.object(build_runtime, "run_command") as run:
             assert build_core.cmake_build_target(context) == "FirstTests;GpuTests;ProbeTests"
-            build_core.perform_action(context, output)
-            build_runtime.run_selected_native_tests(context, output)
-            build.assert_called_once()
+            resolved = build_core.perform_action(context, output)
+            build_runtime.run_native_tests(context, output, resolved)
+            assert build.call_count == 2
+            assert build.call_args_list[0].args[0][-1] == "build.ninja"
             assert build.call_args.args[0][3:] == [
                 "--target", "FirstTests", "GpuTests", "ProbeTests", "-j", "4"]
             run.assert_called_once()
@@ -165,10 +131,10 @@ class TestCore:
                 "-j", "2", "-L", "^(FirstTests|GpuTests|ProbeTests)$",
                 "-L", "^(native-test-target|kind-characterization)$"]
             context.request = replace(request, additional_targets=("Missing",))
-            context.resolved_test_targets = ()
             with pytest.raises(errors.BuildToolError, match="Missing"):
                 build_core.perform_action(context, output)
-            build.assert_called_once()
+            assert build.call_count == 3
+            assert build.call_args.args[0][-1] == "build.ninja"
 
     def test_selected_set_builds_only_resolved_cmake_targets(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         preset = self.make_preset()
@@ -186,12 +152,22 @@ class TestCore:
             cmake='cmake',
             jobs=4,
             environment={},
-            resolved_test_targets=('MonaViewportTests', 'ViewportTests'),
         )
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
         build_directory = Path(tmp_path_factory.mktemp('case'))
-        with mock.patch.object(build_core, 'preset_build_directory', return_value=build_directory), mock.patch.object(build_core, 'cache_is_usable', return_value=True), mock.patch.object(build_core, 'run_command') as run:
-            build_core.perform_action(context, output)
+        resolved = selection("MonaViewportTests", "ViewportTests")
+        marker = build_directory / "interrupted.json"
+        events = []
+        with (
+            mock.patch.object(build_core, "preset_build_directory", return_value=build_directory),
+            mock.patch.object(build_core, "configure_build_tree", side_effect=lambda *a, **kw: events.append("configure")),
+            mock.patch.object(build_core, "resolve_configured_selection",
+                              side_effect=lambda c: events.append("resolve") or resolved),
+            mock.patch.object(build_core, "run_command", side_effect=lambda *a, **kw: events.append("build")) as run,
+        ):
+            assert build_core.perform_action(context, output, marker_file=marker) is resolved
+        assert events == ["configure", "resolve", "build"]
+        assert recovery.recoverable_target(marker) == "MonaViewportTests;ViewportTests"
         assert run.call_args.args[0] == [
             'cmake',
             '--build',
@@ -212,13 +188,13 @@ class TestCore:
         request_validation.validate_request(request, preset)
         context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(),
             {'debug': preset}, preset, 'windows', cmake='cmake', jobs=12,
-            environment={}, resolved_test_targets=('MaterialCompilerTests',))
+            environment={})
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
         output.context(context)
         assert 'Build jobs: 12' in output.console.file.getvalue()
         assert f'Test scheduling slots: {expected}' in output.console.file.getvalue()
         with mock.patch.object(build_runtime, 'run_command') as run:
-            build_runtime.run_selected_native_tests(context, output)
+            build_runtime.run_native_tests(context, output, selection("MaterialCompilerTests"))
         command = run.call_args.args[0]
         assert command[command.index('-j') + 1] == str(expected)
         assert context.jobs == 12
@@ -235,33 +211,15 @@ class TestCore:
         request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='all', filter='Core.*'))
         with pytest.raises(errors.BuildToolError, match='named test target'):
             request_validation.validate_request(request, self.make_preset())
-    @pytest.mark.parametrize("kind,registration", [
-        ("qualification", "native-test-target"),
-        ("characterization", "native-test-case"),
-    ])
-    def test_special_target_uses_registered_kind(self, kind, registration) -> None:
-        preset = self.make_preset()
-        request = request_fixtures.command_request(models.Action.TEST,
-            options=request_fixtures.TestActionOptions(target="SpecialTests", filter="Suite.Case"))
-        context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(),
-            {"debug": preset}, preset, "windows", cmake="cmake", jobs=4, environment={})
-        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        target = mock.Mock(ordinary=False, kind=kind, resolved_execution_host="direct")
-        selection = mock.Mock(names=("SpecialTests",), targets=(target,))
-        with (
-            mock.patch.object(build_runtime, "resolve_configured_selection", return_value=selection),
-            mock.patch.object(build_runtime, "run_command") as run,
-        ):
-            build_runtime.run_exact_native_test(context, output)
-            command = run.call_args.args[0]
-            assert f"^{registration}$" in command
-            assert f"^kind-{kind}$" in command
-            assert any("SpecialTests" in arg for arg in command)
-            assert run.call_args.kwargs["environment"]["GTEST_FILTER"] == "Suite.Case"
-            context.request = replace(request, test_isolate=True)
+    @pytest.mark.parametrize("kind", ["qualification", "characterization"])
+    def test_special_target_rejects_isolation_before_build(self, kind):
+        request = replace(request_fixtures.command_request(models.Action.TEST,
+            options=request_fixtures.TestActionOptions(target="SpecialTests")), test_isolate=True)
+        registry = mock.Mock()
+        registry.target.return_value = SimpleNamespace(name="SpecialTests", kind=kind, ordinary=False)
+        with mock.patch.object(native_test_registry, "load_native_test_registry", return_value=registry):
             with pytest.raises(errors.BuildToolError, match="ordinary target"):
-                build_runtime.run_exact_native_test(context, output)
-            run.assert_called_once()
+                native_test_registry.resolve_configured_selection(SimpleNamespace(request=request))
 
     def test_configure_preserves_cache_unless_fresh_is_requested(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         preset = self.make_preset()
@@ -306,7 +264,7 @@ class TestCore:
         (directory / 'CMakeCache.txt').write_text('CMAKE_MAKE_PROGRAM:FILEPATH=ninja\n', encoding='utf-8')
         (directory / 'build.ninja').touch()
         context = build_context.BuildContext(request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='ALL')), models.LocalConfig(), self.make_profile(), {'debug': preset}, preset, 'windows', cmake='cmake', jobs=4, environment={})
-        with mock.patch.object(build_core, 'preset_build_directory', return_value=directory), mock.patch.object(build_core, 'ninja_uses_english_msvc_prefix', return_value=True), mock.patch.object(build_core, 'run_command') as run:
+        with mock.patch.object(build_core, 'preset_build_directory', return_value=directory), mock.patch.object(build_core, 'ninja_uses_english_msvc_prefix', return_value=True), mock.patch.object(build_core, 'run_command') as run, mock.patch.object(build_core, 'resolve_configured_selection', return_value=selection('CoreTests')):
             build_core.perform_action(context, output)
         assert run.call_args.args[0] == ['cmake', '--build', str(directory), '--target', 'DurinNativeTests', '-j', '4']
     def test_failed_generator_cache_is_not_reused(self, tmp_path_factory: pytest.TempPathFactory) -> None:

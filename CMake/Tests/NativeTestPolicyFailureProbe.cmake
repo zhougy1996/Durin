@@ -21,22 +21,6 @@ elseif(DURIN_POLICY_PROBE STREQUAL "unknown-resource")
 	durin_resolve_native_test_resource_locks(probe_locks ProbeTests FALSE "" "unregistered-resource")
 elseif(DURIN_POLICY_PROBE STREQUAL "broad-lock-without-rationale")
 	durin_resolve_native_test_resource_locks(probe_locks ProbeTests TRUE "" "")
-elseif(DURIN_POLICY_PROBE STREQUAL "execution-conflicting-kind")
-	durin_resolve_native_test_execution_policy(
-		probe_case_labels probe_target_labels ProbeTests ordinary kind-characterization "")
-elseif(DURIN_POLICY_PROBE STREQUAL "execution-conflicting-target")
-	durin_resolve_native_test_execution_policy(
-		probe_case_labels probe_target_labels ProbeTests characterization native-test-target "")
-elseif(DURIN_POLICY_PROBE STREQUAL "repository-post-build-runtime-copy")
-	if(NOT DEFINED DURIN_PROBE_ROOT)
-		message(FATAL_ERROR "DURIN_PROBE_ROOT is required.")
-	endif()
-	file(REMOVE_RECURSE "${DURIN_PROBE_ROOT}")
-	file(MAKE_DIRECTORY "${DURIN_PROBE_ROOT}/Probe")
-	file(WRITE "${DURIN_PROBE_ROOT}/Probe/CMakeLists.txt"
-		"add_custom_command(TARGET ProbeTests POST_BUILD\n"
-		"  COMMAND \\${CMAKE_COMMAND} -E copy_if_different source.dll destination.dll)\n")
-	durin_validate_native_test_repository_policy("${DURIN_PROBE_ROOT}")
 else()
 	message(FATAL_ERROR "Unknown DURIN_POLICY_PROBE '${DURIN_POLICY_PROBE}'.")
 endif()

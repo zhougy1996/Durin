@@ -89,8 +89,8 @@ COMMAND_SPECS = (
             argument("selectors", nargs="*", metavar="TARGET_OR_FILTER", help="additional targets, one GoogleTest Suite.Case filter, or one list query"),
             argument("--isolate", action="store_true", help="run each case in a separate process for one ordinary target"),
             argument("--test-jobs", type=int, choices=range(1, 257), default=None, metavar="N", help="CTest scheduling slots; does not change isolation or build jobs (default: configured concurrency)"),
-            argument("--report", nargs="?", const=True, type=Path, default=None, metavar="PATH", help="save GoogleTest or CTest JUnit XML (default: preset result directory)"),
-            argument("--timeout", type=int, choices=range(0, 86401), default=None, metavar="0..86400", help="direct-process limit or CTest default in seconds (default: 300); 0 omits the limit; CTest TIMEOUT properties take precedence"),
+            argument("--report", nargs="?", const=True, type=Path, default=None, metavar="PATH", help="save CTest JUnit XML (default: preset result directory)"),
+            argument("--timeout", type=int, choices=range(0, 86401), default=None, metavar="0..86400", help="CTest default timeout in seconds (default: 300); 0 omits the default; registered TIMEOUT properties take precedence"),
         ),
         usage="%(prog)s SELECTION [TARGET ... | FILTER] [options]",
         epilog=(

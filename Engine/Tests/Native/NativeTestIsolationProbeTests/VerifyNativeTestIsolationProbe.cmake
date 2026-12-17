@@ -1,8 +1,7 @@
 if(NOT DEFINED CTEST_COMMAND OR NOT DEFINED BUILD_DIRECTORY
-	OR NOT DEFINED PROBE_WORK_DIRECTORY
-	OR NOT DEFINED SANDBOX_EXECUTABLE)
+	OR NOT DEFINED PROBE_WORK_DIRECTORY)
 	message(FATAL_ERROR
-		"The isolation probe requires CTest, build, work and sandbox executable paths.")
+		"The isolation probe requires CTest, build and work paths.")
 endif()
 
 set(control_directory "${PROBE_WORK_DIRECTORY}/ProcessIsolationProbeControl")
@@ -27,8 +26,10 @@ if(NOT probe_result EQUAL 0)
 endif()
 
 execute_process(
-	COMMAND "${CMAKE_COMMAND}" -E env DURIN_TEST_KEEP_WORK=1 "${SANDBOX_EXECUTABLE}"
-		--gtest_filter=FNativeTestProcessSandboxTests.ProvidesCanonicalUniqueRunDirectory
+	COMMAND "${CMAKE_COMMAND}" -E env DURIN_TEST_KEEP_WORK=1
+		"${CTEST_COMMAND}" --test-dir "${BUILD_DIRECTORY}" --verbose --no-tests=error
+		-L "^NativeTestIsolationProbeTests$"
+		-R "^FNativeTestProcessSandboxTests\\.ProvidesCanonicalUniqueRunDirectory$"
 	RESULT_VARIABLE keep_result
 	OUTPUT_VARIABLE keep_output
 	ERROR_VARIABLE keep_error

@@ -334,19 +334,10 @@ function(add_durin_test target_name)
 endfunction()
 
 set(DURIN_NATIVE_TEST_KINDS ordinary qualification characterization)
-set(DURIN_NATIVE_TEST_EXECUTION_LABELS native-test-case native-test-target)
 set(DURIN_NATIVE_TEST_EXECUTION_HOSTS
 	direct
 	application
 )
-set(DURIN_NATIVE_TEST_RESERVED_LABEL_PREFIXES
-	kind-
-	domain-
-	module-
-	backend-
-	stack-
-)
-
 function(durin_validate_native_test_metadata_value out_value dimension value)
 	string(TOLOWER "${value}" _durin_value)
 	if(NOT _durin_value MATCHES "^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
@@ -371,21 +362,6 @@ function(durin_normalize_native_test_metadata_list out_values dimension)
 	endforeach()
 	list(SORT _durin_normalized)
 	set(${out_values} "${_durin_normalized}" PARENT_SCOPE)
-endfunction()
-
-function(durin_assert_native_test_labels_not_reserved target_name)
-	foreach(_durin_label IN LISTS ARGN)
-		if(_durin_label IN_LIST DURIN_NATIVE_TEST_EXECUTION_LABELS)
-			message(FATAL_ERROR "${target_name} execution label '${_durin_label}' is derived from KIND.")
-		endif()
-		foreach(_durin_prefix IN LISTS DURIN_NATIVE_TEST_RESERVED_LABEL_PREFIXES)
-			if(_durin_label MATCHES "^${_durin_prefix}")
-				message(FATAL_ERROR
-					"${target_name} label '${_durin_label}' uses reserved native-test "
-					"prefix '${_durin_prefix}'. Declare structured metadata instead.")
-			endif()
-		endforeach()
-	endforeach()
 endfunction()
 
 function(durin_resolve_native_test_execution_host
@@ -577,7 +553,7 @@ function(_durin_register_native_test target_name)
 		"${TEST_SERIAL}" "${TEST_TARGET_LOCK_RATIONALE}" "${TEST_RESOURCE_LOCKS}")
 	durin_resolve_native_test_execution_policy(
 		_durin_case_labels _durin_target_labels "${target_name}"
-		"${_durin_kind}" "${TEST_LABELS}" "${_durin_structured_labels}")
+		"${_durin_kind}" "${_durin_structured_labels}")
 	set_property(TARGET ${target_name} PROPERTY DURIN_TEST_DISCOVERY_RESOURCE_LOCKS "${_durin_resource_locks}")
 	_durin_discover_native_test("${target_name}" "${_durin_resolved_execution_host}"
 		"${_durin_resource_locks}" "${_durin_case_labels}" "${_durin_target_labels}"
@@ -590,7 +566,6 @@ function(durin_add_native_test_aggregate_target target_name)
 	endif()
 
 	get_property(_durin_native_test_targets GLOBAL PROPERTY DURIN_NATIVE_TEST_TARGETS)
-	list(REMOVE_DUPLICATES _durin_native_test_targets)
 	set(_durin_default_native_test_targets)
 	foreach(_durin_native_test_target IN LISTS _durin_native_test_targets)
 		get_target_property(_durin_native_test_kind
@@ -715,21 +690,6 @@ function(durin_validate_native_test_source_ownership native_test_root)
 	endforeach()
 endfunction()
 
-function(durin_validate_native_test_repository_policy native_test_root)
-	file(GLOB_RECURSE _durin_native_test_cmake_files
-		"${native_test_root}/CMakeLists.txt"
-		"${native_test_root}/*.cmake")
-	foreach(_durin_cmake_file IN LISTS _durin_native_test_cmake_files)
-		file(READ "${_durin_cmake_file}" _durin_cmake_content)
-		if(_durin_cmake_content MATCHES
-			"add_custom_command[ \\t\\r\\n]*\\([^)]*TARGET[^)]*POST_BUILD[^)]*(copy|copy_if_different)")
-			message(FATAL_ERROR
-				"${_durin_cmake_file} adds a target-owned POST_BUILD runtime copy. "
-				"Use the shared native-test runtime deployment helpers.")
-		endif()
-	endforeach()
-endfunction()
-
 set(DURIN_NATIVE_TEST_RESOURCE_LOCK_REGISTRY
 	durin-gpu
 	durin-rhi-lifecycle
@@ -766,14 +726,11 @@ function(durin_resolve_native_test_resource_locks
 endfunction()
 
 function(durin_resolve_native_test_execution_policy
-	out_case_labels out_target_labels target_name kind extra_labels structured_labels)
+	out_case_labels out_target_labels target_name kind structured_labels)
 	if(NOT kind IN_LIST DURIN_NATIVE_TEST_KINDS)
 		message(FATAL_ERROR "${target_name} KIND '${kind}' is invalid.")
 	endif()
-	durin_assert_native_test_labels_not_reserved("${target_name}" ${extra_labels})
-	set(_durin_labels native-test "${target_name}" "kind-${kind}" ${structured_labels} ${extra_labels})
-	list(REMOVE_DUPLICATES _durin_labels)
-
+	set(_durin_labels native-test "${target_name}" "kind-${kind}" ${structured_labels})
 	set(${out_case_labels} "${_durin_labels};native-test-case" PARENT_SCOPE)
 	set(_durin_target_labels)
 	if(NOT kind STREQUAL "characterization")
@@ -804,7 +761,6 @@ endfunction()
 
 function(durin_generate_native_test_registry output_path)
 	get_property(_durin_targets GLOBAL PROPERTY DURIN_NATIVE_TEST_TARGETS)
-	list(REMOVE_DUPLICATES _durin_targets)
 	list(SORT _durin_targets)
 	set(_durin_records)
 	foreach(_durin_target IN LISTS _durin_targets)
@@ -837,7 +793,7 @@ function(durin_generate_native_test_registry output_path)
 		durin_json_escape(_durin_private_source_owner_json "${_durin_PRIVATE_SOURCE_OWNER}")
 		durin_json_escape(_durin_private_source_rationale_json "${_durin_PRIVATE_SOURCE_RATIONALE}")
 		string(CONCAT _durin_record
-			"    {\"name\":\"${_durin_name_json}\",\"availability\":\"configured\","
+			"    {\"name\":\"${_durin_name_json}\","
 			"\"project\":\"${_durin_project_json}\",\"kind\":\"${_durin_kind_json}\","
 			"\"domains\":${_durin_DOMAINS_json},\"modules\":${_durin_MODULES_json},"
 			"\"sources\":${_durin_SOURCES_json},"

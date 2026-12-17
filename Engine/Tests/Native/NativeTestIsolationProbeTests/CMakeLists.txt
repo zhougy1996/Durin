@@ -22,7 +22,6 @@ add_custom_target(NativeTestIsolationProbeCharacterization
 		"-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
 		"-DBUILD_DIRECTORY=${CMAKE_BINARY_DIR}"
 		"-DPROBE_WORK_DIRECTORY=${_durin_native_test_isolation_probe_work_dir}"
-		"-DSANDBOX_EXECUTABLE=$<TARGET_FILE:NativeTestIsolationProbeTests>"
 		-P "${CMAKE_CURRENT_SOURCE_DIR}/VerifyNativeTestIsolationProbe.cmake"
 	DEPENDS
 		NativeTestIsolationProbeTests

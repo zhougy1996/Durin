@@ -24,7 +24,6 @@ class BuildContext:
     cmake: str = ""
     jobs: int = 0
     environment: dict[str, str] | None = None
-    resolved_test_targets: tuple[str, ...] = ()
     repository: RepositoryContext | None = None
 
     @property

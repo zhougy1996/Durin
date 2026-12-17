@@ -18,7 +18,7 @@ from .models import BuildProfile, ConfigurePreset
 from .selection import preset_build_directory, preset_cache_string
 from .settings import BuildPaths, default_build_paths
 from .locations import resolve_location
-from .native_test_registry import resolve_configured_selection
+from .native_test_registry import ResolvedSelection
 from .output import BuildOutput
 from .process import run_command
 
@@ -50,79 +50,6 @@ def runtime_executable_path(
         state_directory=repository.config.paths.state_directory,
     ).path
     return directory / f"{runtime_variant}{profile.test_executable_suffix}"
-
-
-def test_executable_path(
-    profile: BuildProfile,
-    preset: ConfigurePreset,
-    target: str,
-    *,
-    root: Path | None = None,
-    repository: RepositoryContext | None = None,
-) -> Path:
-    repository = repository or RepositoryContext.load()
-    root = root or repository.root
-    directory = resolve_location(
-        "tests",
-        profile=profile,
-        preset=preset,
-        root=root,
-        runtime_binaries_directory=repository.config.paths.runtime_binaries_directory,
-        state_directory=repository.config.paths.state_directory,
-    ).path
-    return directory / f"{target}{profile.test_executable_suffix}"
-
-
-def run_native_test(context: BuildContext, output: BuildOutput) -> None:
-    request = context.request
-    paths = _context_paths(context)
-    executable = test_executable_path(
-        context.profile,
-        context.preset,
-        context.target,
-        root=paths.root,
-        repository=context.repository,
-    )
-    if not executable.is_file():
-        raise BuildToolError(f'Test target "{context.target}" did not produce "{executable}".')
-    command = [str(executable)]
-    if request.test_filter:
-        command.append(f"--gtest_filter={request.test_filter}")
-    if output.compact:
-        command.append("--gtest_brief=1")
-    report_path = _selected_report_path(context)
-    if report_path is not None:
-        command.append(f"--gtest_output=xml:{report_path}")
-    with output.stage("Test"):
-        run_command(
-            command,
-            environment=context.environment or os.environ,
-            output=output,
-            recovery_required_on_interrupt=False,
-            interruption_message="Native test run was interrupted.",
-            timeout_seconds=request.test_timeout_seconds or None,
-            colorize_test_output=True,
-            cwd=paths.root,
-            state_directory=paths.state_directory,
-        )
-
-
-def run_exact_native_test(context: BuildContext, output: BuildOutput) -> None:
-    """Execute one configured target through its registry-selected strategy."""
-    resolved = resolve_configured_selection(context)
-    if len(resolved.targets) != 1:
-        raise BuildToolError(
-            f'Exact native-test target "{context.target}" resolved '
-            f"{len(resolved.targets)} targets."
-        )
-    target = resolved.targets[0]
-    if context.request.test_isolate and not target.ordinary:
-        raise BuildToolError("--isolate requires an ordinary target.")
-    if target.ordinary and not context.request.test_isolate and target.resolved_execution_host == "direct":
-        run_native_test(context, output)
-        return
-    context.resolved_test_targets = resolved.names
-    run_selected_native_tests(context, output, kind=target.kind)
 
 
 def ctest_command(cmake: str) -> str:
@@ -177,17 +104,6 @@ def _run_ctest(context: BuildContext, output: BuildOutput, selection_arguments: 
         )
 
 
-def run_all_native_tests(context: BuildContext, output: BuildOutput) -> None:
-    try:
-        _run_ctest(context, output, ["-L", "^native-test-target$", "-L", "^kind-ordinary$"])
-    except BuildToolError:
-        output.warning(
-            "Batched native-test failure. Diagnose a reported case with: "
-            ".\\DevTool.bat test <failed-target> <suite.case>"
-        )
-        raise
-
-
 def _selected_report_path(context: BuildContext) -> Path | None:
     request = context.request
     if not request.test_report_enabled and request.test_report_path is None:
@@ -203,35 +119,27 @@ def _selected_report_path(context: BuildContext) -> Path | None:
     )
 
 
-def run_selected_native_tests(context: BuildContext, output: BuildOutput, *, kind: str = "ordinary") -> None:
+def _case_regex(patterns: str) -> str:
+    alternatives = [re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
+                    for pattern in patterns.split(":")]
+    return "^(" + "|".join(alternatives) + ")$"
+
+
+def run_native_tests(context: BuildContext, output: BuildOutput, selection: ResolvedSelection) -> None:
     request = context.request
-    names = context.resolved_test_targets
-    if not names:
-        raise BuildToolError("Native-test selection resolved no targets.")
-    escaped_names = "|".join(re.escape(name) for name in names)
-    if request.additional_targets:
-        # Select exactly one execution mode per named target in a mixed batch.
-        selection_arguments = [
-            "-L", f"^({escaped_names})$",
-            "-L", "^(native-test-target|kind-characterization)$",
-        ]
-    elif request.test_isolate or kind == "characterization":
-        selection_arguments = ["-L", "^native-test-case$", "-L", f"^({escaped_names})$", "-L", f"^kind-{kind}$"]
-        if request.test_filter:
-            positive, separator, negative = request.test_filter.partition("-")
-            def case_regex(patterns: str) -> str:
-                alternatives = [re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
-                                for pattern in patterns.split(":")]
-                return "^(" + "|".join(alternatives) + ")$"
-            selection_arguments.extend(["-R", case_regex(positive or "*")])
-            if separator and negative:
-                selection_arguments.extend(["-E", case_regex(negative)])
+    if context.target == "all":
+        arguments = ["-L", "^native-test-target$", "-L", "^kind-ordinary$"]
     else:
-        selection_arguments = [
-            "-L", "^native-test-target$", "-L", f"^kind-{kind}$",
-            "-R", rf"^Durin\.NativeTestDirect\.({escaped_names})$",
-        ]
-    _run_ctest(context, output, selection_arguments)
+        names = "|".join(re.escape(name) for name in selection.names)
+        # Characterization has only case entries. Every other kind has one whole-target entry.
+        mode = "^native-test-case$" if request.test_isolate else "^(native-test-target|kind-characterization)$"
+        arguments = ["-L", f"^({names})$", "-L", mode]
+        if request.test_filter and (request.test_isolate or selection.targets[0].kind == "characterization"):
+            positive, _, negative = request.test_filter.partition("-")
+            arguments.extend(["-R", _case_regex(positive or "*")])
+            if negative:
+                arguments.extend(["-E", _case_regex(negative)])
+    _run_ctest(context, output, arguments)
 
 
 def run_application(context: BuildContext, output: BuildOutput) -> None:

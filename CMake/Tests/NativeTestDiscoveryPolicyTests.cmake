@@ -21,7 +21,6 @@ function(assert_policy_rejected probe expected_text)
 		COMMAND "${CMAKE_COMMAND}"
 			"-DDURIN_WORKSPACE_DIR=${DURIN_WORKSPACE_DIR}"
 			"-DDURIN_POLICY_PROBE=${probe}"
-			"-DDURIN_PROBE_ROOT=${DURIN_TEST_BINARY_DIR}/PolicyProbe/${probe}"
 			-P "${DURIN_WORKSPACE_DIR}/CMake/Tests/NativeTestPolicyFailureProbe.cmake"
 		RESULT_VARIABLE probe_result
 		OUTPUT_VARIABLE probe_output
@@ -219,8 +218,8 @@ assert_list_equals(
 )
 foreach(kind ordinary characterization qualification)
 	durin_resolve_native_test_execution_policy(
-		case_labels target_labels ProbeTests "${kind}" "fast;fast" "domain-core;module-core")
-	set(common native-test ProbeTests "kind-${kind}" domain-core module-core fast)
+		case_labels target_labels ProbeTests "${kind}" "domain-core;module-core")
+	set(common native-test ProbeTests "kind-${kind}" domain-core module-core)
 	assert_list_equals("${case_labels}" "${common};native-test-case" "${kind} case labels")
 	if(kind STREQUAL "characterization")
 		assert_list_equals("${target_labels}" "" "${kind} case-only execution")
@@ -255,13 +254,6 @@ if(TARGET UnavailableDeclarationTests OR NOT _excluded_owner MATCHES "^configura
 endif()
 assert_list_equals("${_excluded_sources}" "${_excluded_source}" "exact excluded source ownership")
 assert_policy_rejected("broad-lock-without-rationale" "TARGET_LOCK_RATIONALE")
-assert_policy_rejected("execution-conflicting-kind" "reserved native-test prefix")
-assert_policy_rejected("execution-conflicting-target" "execution label")
-assert_policy_rejected(
-	"repository-post-build-runtime-copy"
-	"target-owned POST_BUILD runtime copy"
-)
-
 configure_metadata_probe("valid" TRUE "\"executionHost\":\"direct\",\"resolvedExecutionHost\":\"direct\"")
 configure_metadata_probe("qualification" TRUE "\"kind\":\"qualification\"")
 configure_metadata_probe("unavailable" TRUE "")
@@ -270,7 +262,6 @@ configure_metadata_probe("missing-domain" FALSE "requires DOMAINS")
 configure_metadata_probe("invalid-kind" FALSE "KIND 'feature' is invalid")
 configure_metadata_probe("invalid-value" FALSE "value 'World_Rendering' is invalid")
 configure_metadata_probe("duplicate" FALSE "duplicate value 'world'")
-configure_metadata_probe("reserved-label" FALSE "reserved native-test prefix")
 configure_metadata_probe("characterization" TRUE "\"kind\":\"characterization\"")
 configure_metadata_probe("private-source" FALSE "compiles production-private source")
 configure_metadata_probe("generated-main" TRUE "")

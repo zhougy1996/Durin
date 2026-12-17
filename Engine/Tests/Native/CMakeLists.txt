@@ -36,7 +36,7 @@ add_test(
 		-P "${DURIN_WORKSPACE_DIR}/CMake/Tests/PlatformSourceSelectionTests.cmake"
 )
 set_tests_properties(Durin.PlatformSourceSelection PROPERTIES
-	LABELS "build;infrastructure;native-test-default"
+	LABELS "build;infrastructure"
 	TIMEOUT 30
 )
 
@@ -47,12 +47,11 @@ add_test(
 		-P "${DURIN_WORKSPACE_DIR}/CMake/Tests/MonaModuleBoundaryTests.cmake"
 )
 set_tests_properties(Durin.MonaModuleBoundary PROPERTIES
-	LABELS "build;infrastructure;module-boundary;native-test-default"
+	LABELS "build;infrastructure;module-boundary"
 	TIMEOUT 30
 )
 
 durin_validate_native_test_source_ownership("${CMAKE_CURRENT_LIST_DIR}")
-durin_validate_native_test_repository_policy("${CMAKE_CURRENT_LIST_DIR}")
 
 add_test(
 	NAME Durin.NativeTestDiscoveryPolicy

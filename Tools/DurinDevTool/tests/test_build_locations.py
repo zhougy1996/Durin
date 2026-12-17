@@ -97,22 +97,13 @@ class TestBuildLocations:
         with pytest.raises(errors.BuildToolError, match="selected build profile"):
             build_locations.resolve_location("output", preset=make_preset())
 
-    def test_runtime_and_test_executable_paths_use_shared_locations(self) -> None:
+    def test_runtime_executable_path_uses_shared_location(self) -> None:
         profile = make_profile()
         preset = make_preset()
         root = Path("repo")
         assert build_runtime.runtime_executable_path(profile, preset, root=root) == (
             root
             / "Engine/Binaries/Win64/Debug/Runtime/DurinEditor/DurinEditor.exe"
-        )
-        assert build_runtime.test_executable_path(
-            profile,
-            preset,
-            "CoreTests",
-            root=root,
-        ) == (
-            root
-            / "Engine/Binaries/Win64/Debug/Tests/DurinEditor/Bin/CoreTests.exe"
         )
 
     def test_windows_opener_uses_startfile_for_existing_directory(
