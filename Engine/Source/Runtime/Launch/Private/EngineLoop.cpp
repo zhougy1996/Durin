@@ -27,7 +27,7 @@
 #include "RenderingThread.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformProcess.h"
-#include "Misc/AppConfig.h"
+#include "Misc/StartupFailure.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/Paths.h"
 #include "Misc/RuntimePaths.h"
@@ -45,7 +45,6 @@
 #include "Engine/EngineGlobals.h"
 #include "EngineFrame.h"
 #include "EngineFramePhases.h"
-#include "RuntimeStorage.h"
 #include "ProcessCrashServices.h"
 #include "Widgets/MWindow.h"
 #include "Window/GenericWindow.h"
@@ -60,7 +59,13 @@
 
 namespace Durin
 {
-	auto FEngineLoop::PreInit(const FEngineStartupParams& Params) -> bool
+	static auto LoadRequiredModule(const char* Name) -> void
+	{
+		if (!FModuleManager::Get().LoadModule(Name))
+			ExitOnStartupFailure(Name, "Required engine module could not start.");
+	}
+
+	auto FEngineLoop::PreInit(const FEngineStartupParams& Params, std::string& ProjectAdmissionError) -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Startup.PreInit");
 		DURIN_PROFILE_THREAD("GameThread");
@@ -69,38 +74,17 @@ namespace Durin
 		FPlatformMisc::EnableUserBinaryDirectoriesSearch();
 		FPlatformMisc::AddRuntimeBinaryDirectory(FPaths::EngineThirdPartyRuntimeBinariesDir().c_str());
 
-		FRuntimeStoragePreparationResult RuntimeStorage = PrepareRuntimeStorage();
-        if (GetRuntimePathContext() && GetRuntimePathContext()->bStaged && !RuntimeStorage.Warnings.empty())
-        { for (const auto& Warning:RuntimeStorage.Warnings) std::fprintf(stderr,"Durin: %s\n",Warning.c_str()); return false; }
 		PublishProcessCrashRoot(FPaths::LaunchSavedDir());
-        if (GetRuntimePathContext() && GetRuntimePathContext()->bStaged)
-        {
-            const std::array Layers{std::filesystem::path(RuntimePathBinding("Defaults")),
-                std::filesystem::path(RuntimePathBinding("AppConfig")),RuntimeStorage.AppConfigPath};
-            std::string Error;
-            if (!LoadAppConfigLayers(Layers,Error)) { std::fprintf(stderr,"Durin: invalid deployment/user configuration: %s\n",Error.c_str()); return false; }
-        }
-        else LoadAppConfig(RuntimeStorage.AppConfigPath.string());
 
 		FNameInit(); // Initialize FName system.
-		LoggerInit();
-		bLoggerStarted = true;
-		for (const std::string& Warning : RuntimeStorage.Warnings) DURIN_WARN("{}", Warning);
-		DURIN_INFO(STR("Engine starting: Durin {}"), GetEngineVersionString());
-#if DURIN_WITH_TRACY
-		if (const char* TracyPort = std::getenv("TRACY_PORT"))
-			DURIN_DEBUG("{}", Profiling::FormatPortOverrideDiagnostic(TracyPort));
-#endif
-		DURIN_DEBUG(STR("Launch directory: {}"), FPaths::LaunchDir());
-		DURIN_DEBUG(STR("Engine directory: {}"), FPaths::EngineDir());
-        auto SelectedProject=Params.ProjectFile.value_or("");
+		auto SelectedProject = Params.ProjectFile.value_or("");
 #if DURIN_WITH_EDITOR
-        if (!Params.bOpenProjectBrowser && SelectedProject.empty())
-        {
-            auto History=MakeDefaultProjectHistory();
-            if (auto Loaded=History.Load(); Loaded) SelectedProject=History.GetRestoreProjectFile();
-            else ProjectAdmissionError=Loaded.error().ToString();
-        }
+		if (!Params.bOpenProjectBrowser && SelectedProject.empty())
+		{
+			auto History = MakeDefaultProjectHistory();
+			if (auto Loaded = History.Load(); Loaded) SelectedProject = History.GetRestoreProjectFile();
+			else ProjectAdmissionError = Loaded.error().ToString();
+		}
 #endif
 		const auto Project = InitializeCurrentProject({
 			.bOpenProjectBrowser = Params.bOpenProjectBrowser,
@@ -123,157 +107,98 @@ namespace Durin
 			DURIN_ERROR("Plugin admission failed: {}", IProjectManager::Get().GetLastError());
 			return false;
 		}
-        // Bootstrap logging consumed only copied settings. Publish final module config
-        // before loading any project/plugin-dependent providers.
-        const auto ConfigName = std::string(DURIN_RUNTIME_VARIANT) + ".yaml";
-        std::vector<std::filesystem::path> ConfigLayers{
-            RuntimePathBinding("Defaults").empty() ? std::filesystem::path(FPaths::LaunchDir()) / "Templates" / ("TP_" + ConfigName) : std::filesystem::path(RuntimePathBinding("Defaults"))};
-        for (const auto& Directory : GetActivePluginResources().ConfigDirectories) ConfigLayers.push_back(Directory / ConfigName);
-        if (const auto* ActiveProject = GetCurrentProject()) ConfigLayers.emplace_back(RuntimePathBinding("AppConfig").empty() ? std::filesystem::path(ActiveProject->ProjectDir) / "Configs" / ConfigName : std::filesystem::path(RuntimePathBinding("AppConfig")));
-        ConfigLayers.push_back(RuntimeStorage.AppConfigPath);
-        std::string ConfigError;
-        if (!LoadAppConfigLayers(ConfigLayers, ConfigError))
-        { DURIN_ERROR("Plugin application configuration failed: {}", ConfigError); return false; }
-		if (!CollisionProfile::LoadDefaultResponses(GetCurrentProject(), ConfigError))
+		// The logger retains early diagnostics until the complete configuration is available.
+		std::string ConfigError;
+		if (!LoadRuntimeAppConfig(ConfigError))
+		{
+			DURIN_ERROR("Application configuration failed: {}", ConfigError);
+			return false;
+		}
+		LoggerInit();
+		DURIN_INFO(STR("Engine starting: Durin {}"), GetEngineVersionString());
+#if DURIN_WITH_TRACY
+		if (const char* TracyPort = std::getenv("TRACY_PORT"))
+			DURIN_DEBUG("{}", Profiling::FormatPortOverrideDiagnostic(TracyPort));
+#endif
+		DURIN_DEBUG(STR("Launch directory: {}"), FPaths::LaunchDir());
+		DURIN_DEBUG(STR("Engine directory: {}"), FPaths::EngineDir());
+
+		const auto* ActiveProject = GetCurrentProject();
+		if (!CollisionProfile::LoadDefaultResponses(ActiveProject, ConfigError))
 		{
 			DURIN_ERROR("Invalid collision configuration: {}", ConfigError);
 			return false;
 		}
 		DURIN_PROFILE_PROGRAM_IDENTITY(
 			DURIN_RUNTIME_VARIANT,
-			GetCurrentProject() ? std::string_view{GetCurrentProject()->Name} : std::string_view{},
+			ActiveProject ? std::string_view{ActiveProject->Name} : std::string_view{},
 			FPlatformProcess::CurrentProcessId()
 		);
 		if (!FPaths::ProjectFile().empty()) DURIN_DEBUG(STR("Project file: {}"), FPaths::ProjectFile());
 		std::string MountError;
 		std::filesystem::path CookedMountRoot;
 #if !DURIN_WITH_EDITOR
-        CookedMountRoot=RuntimePathBinding("Cook").empty() ? std::filesystem::path(FPaths::LaunchDir()).lexically_normal() : std::filesystem::path(RuntimePathBinding("Cook"));
+		CookedMountRoot = RuntimePathBinding("Cook");
+		if (CookedMountRoot.empty()) CookedMountRoot = std::filesystem::path(FPaths::LaunchDir()).lexically_normal();
 #endif
-        if (!FMountPaths::InitDefaultMountPoints(&MountError,true,CookedMountRoot))
+		if (!FMountPaths::InitDefaultMountPoints(&MountError, true, CookedMountRoot))
 		{
 			DURIN_ERROR("Failed to initialize mount registry: {}", MountError);
 			return false;
 		}
 		if (!InitializeTaskScheduler())
-		{
-			DURIN_ERROR("Engine pre-initialization failed because the task scheduler could not start.");
-			return false;
-		}
+			ExitOnStartupFailure("TaskScheduler", "Could not start the worker scheduler.");
 		if (!InitializeGameThreadTaskExecutor())
-		{
-			DURIN_ERROR("Engine pre-initialization failed because the GameThread task executor could not start.");
-			return false;
-		}
+			ExitOnStartupFailure("TaskScheduler", "Could not attach the game thread executor.");
 
-		if (!FModuleManager::Get().LoadModule("RenderCore"))
-		{
-			DURIN_ERROR("Engine pre-initialization failed because RenderCore could not start.");
-			return false;
-		}
+		LoadRequiredModule("RenderCore");
 		InitDObject();
 #if DURIN_WITH_EDITOR
-		if (!FModuleManager::Get().LoadModule("DerivedDataCache"))
-		{
-			DURIN_ERROR("Engine pre-initialization failed because DerivedDataCache could not start.");
-			return false;
-		}
-		if (!FModuleManager::Get().LoadModule("TextureCompressor")
-			|| !FModuleManager::Get().LoadModule("MeshBuilder"))
-		{
-			DURIN_ERROR("Engine pre-initialization failed because asset producer modules could not start.");
-			return false;
-		}
-		if (!FModuleManager::Get().LoadModule("ShaderBuild"))
-		{
-			DURIN_ERROR("Engine pre-initialization failed because ShaderBuild could not start.");
-			return false;
-		}
+		LoadRequiredModule("DerivedDataCache");
+		LoadRequiredModule("TextureCompressor");
+		LoadRequiredModule("MeshBuilder");
+		LoadRequiredModule("ShaderBuild");
 		if (const char* Warmup = std::getenv("DURIN_MATERIAL_SHADER_WARMUP"); Warmup && std::string_view(Warmup) == "1")
 			StartMaterialCompilerEnvironmentWarmup();
 #else
 		const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
-		if (!Backend)
-		{
-			DURIN_ERROR("Engine pre-initialization failed because the RHI backend selection is invalid.");
-			return false;
-		}
+		if (!Backend) ExitOnStartupFailure("RHI", "Invalid DURIN_RHI_BACKEND.");
 		const auto ShaderPlatform = *Backend == ERHIBackend::Metal
 			? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64;
-		FShaderOperationResult ShaderDataError;
-		if (!(ShaderDataError = InitializeShaderData(FShaderDataConfiguration::Cooked(
-				RuntimePathBinding("Cook").empty() ? std::filesystem::path(FPaths::LaunchDir()).lexically_normal() : std::filesystem::path(RuntimePathBinding("Cook")),
-				ShaderPlatform))))
-		{
-			DURIN_ERROR("Engine pre-initialization failed because Cooked Shader data could not start: {}", std::string(ShaderDataError.error()));
-			return false;
-		}
+		if (const auto Result = InitializeShaderData(FShaderDataConfiguration::Cooked(CookedMountRoot, ShaderPlatform)); !Result)
+			ExitOnStartupFailure("Cooked shader data", Result.error().c_str());
 #endif
 		InitializeAssetCompilingManager();
 		// Configure the final package domain before reflected registration creates CDOs.
 		FAssetRuntimeConfiguration AssetConfiguration = FAssetRuntimeConfiguration::Authored();
 #if !DURIN_WITH_EDITOR
-		const auto ConfigurationResult = FAssetRuntimeConfiguration::Cooked(
-			RuntimePathBinding("Cook").empty() ? std::filesystem::path(FPaths::LaunchDir()).lexically_normal() : std::filesystem::path(RuntimePathBinding("Cook")), AssetConfiguration);
-		if (!ConfigurationResult)
-		{
-			DURIN_ERROR("Cooked asset configuration failed: {}", ConfigurationResult.error());
-			return false;
-		}
+		if (const auto Result = FAssetRuntimeConfiguration::Cooked(CookedMountRoot, AssetConfiguration); !Result)
+			ExitOnStartupFailure("Cooked asset configuration", Result.error().ToString().c_str());
 #endif
-		const auto AssetResult = InitializeAssetRuntime(std::move(AssetConfiguration));
-		if (!AssetResult)
-		{
-			DURIN_ERROR("Asset initialization failed: {}", (AssetResult ? std::string{} : AssetResult.error().ToString()));
-			return false;
-		}
+		if (const auto Result = InitializeAssetRuntime(std::move(AssetConfiguration)); !Result)
+			ExitOnStartupFailure("Asset runtime", Result.error().ToString().c_str());
 		InitializeDObjectClasses();
 #if !DURIN_WITH_EDITOR
-        // Native plugin Shader declarations must exist before Mona/Renderer first
-        // opens and freezes the cooked runtime inventory. EngineReady stays later.
-        if (!IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers))
-        {
-            DURIN_ERROR("Cooked Game providers could not start: {}",IProjectManager::Get().GetLastError());
-            return false;
-        }
+		// Register plugin shaders before the renderer freezes the cooked inventory.
+		if (!IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers))
+		{
+			DURIN_ERROR("Cooked Game providers could not start: {}", IProjectManager::Get().GetLastError());
+			return false;
+		}
 #endif
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::PreInitComplete);
 		return true;
 	}
 
-	auto FEngineLoop::Init() -> bool
+	static auto InitializeWindowingAndRendering() -> std::shared_ptr<MWindow>
+	try
 	{
-#if DURIN_WITH_EDITOR
-		GIsEditor = true;
-		GEngine = NewObject<DEditorEngine>();
-#else
-		GIsEditor = false;
-		GEngine = NewObject<DGameEngine>();
-#endif
-		AddToRoot(GEngine);
-#if DURIN_WITH_EDITOR
-		if (!static_cast<DEditorEngine*>(GEngine)->ActivateEditor()) return false;
-#endif
-
 		if (!InitializeApplicationCore())
-		{
-			DURIN_ERROR("Engine initialization stopped because ApplicationCore could not start.");
-			return false;
-		}
-
-		if (!Mona::InitializeApplication())
-		{
-			DURIN_ERROR("Engine initialization stopped because Mona platform services could not start.");
-			return false;
-		}
+			ExitOnStartupFailure("ApplicationCore", "Could not initialize GLFW.");
+		Mona::InitializeApplication();
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Startup.RHIInitialization");
-			if (!RHIInit())
-			{
-				DURIN_ERROR(
-					"Engine initialization stopped because the dynamic RHI could not start.");
-				return false;
-			}
+			RHIInit();
 		}
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::RHIReady);
 
@@ -291,38 +216,46 @@ namespace Durin
 		Mona::FMonaApplication::Get().AddWindow(StartupWindow, false);
 		const std::shared_ptr<FGenericWindow> StartupNativeWindow =
 			StartupWindow->GetNativeWindow();
-		if (!StartupNativeWindow
-			|| !StartupNativeWindow->GetOSNativeWindowHandle())
-		{
-			DURIN_ERROR("Engine initialization stopped because the primary native window could not be created.");
-			return false;
-		}
-		// Command admission must be running before Mona rendering or editor
-		// modules can publish their first render-thread work.
+		if (!StartupNativeWindow || !StartupNativeWindow->GetOSNativeWindowHandle())
+			ExitOnStartupFailure("Mona", "Could not create the primary native window.");
+
+		// Start command admission before UI services publish render-thread work.
 		InitRenderingThread();
-		if (!Mona::InitializeRendering())
-		{
-			DURIN_ERROR("Engine initialization stopped because Mona rendering services could not start.");
-			return false;
-		}
+		Mona::InitializeRendering();
 #if DURIN_WITH_EDITOR
-		if (!MonaImGui::Initialize())
-		{
-			DURIN_ERROR("Engine initialization stopped because the MonaImGui editor backend could not start.");
-			return false;
-		}
+		MonaImGui::Initialize();
+#endif
+		return StartupWindow;
+	}
+	catch (const std::exception& Exception)
+	{
+		ExitOnStartupFailure("Windowing and rendering", Exception.what());
+	}
+	catch (...)
+	{
+		ExitOnStartupFailure("Windowing and rendering", "Unknown startup exception.");
+	}
+
+	auto FEngineLoop::Init(const FEngineStartupParams& Params) -> bool
+	{
+		FEngineInitContext EngineInitContext;
+		if (!PreInit(Params, EngineInitContext.ProjectAdmissionError)) return false;
+
+#if DURIN_WITH_EDITOR
+		GIsEditor = true;
+		GEngine = NewObject<DEditorEngine>();
+#else
+		GIsEditor = false;
+		GEngine = NewObject<DGameEngine>();
+#endif
+		AddToRoot(GEngine);
+#if DURIN_WITH_EDITOR
+		if (!static_cast<DEditorEngine*>(GEngine)->ActivateEditor())
+			ExitOnStartupFailure("Editor", "Could not activate the editor engine.");
 #endif
 
-		FEngineInitContext EngineInitContext;
-		EngineInitContext.StartupWindow = StartupWindow;
-		EngineInitContext.ProjectAdmissionError = ProjectAdmissionError;
-		if (!GEngine->Init(EngineInitContext))
-		{
-			bInitializationCancelled = IsEngineExitRequested();
-			if (bInitializationCancelled)
-				DURIN_INFO("Engine initialization was cancelled.");
-			return false;
-		}
+		EngineInitContext.StartupWindow = InitializeWindowingAndRendering();
+		if (!GEngine->Init(EngineInitContext)) return false;
 		LastTickTime = FTime::Seconds();
 
 		DURIN_INFO(STR("Engine initialized"));
@@ -345,41 +278,33 @@ namespace Durin
 			[this]() { TickPostEventFrame(true); },
 			[]() { return GIsRequestingExit; });
 		// Native/UI callbacks and the complete host frame have now returned.
-		if (GEngine && GEngine->IsShutdownRequested())
+		if (GEngine->IsShutdownRequested())
 		{
 			RequestEngineExit();
 		}
 	}
 
-	auto FEngineLoop::GetStartupState() const -> EHostStartupState
+	auto FEngineLoop::QueryStartupState(bool bWaitForPresentation, std::string& OutError) const -> EHostStartupState
 	{
-		return GEngine ? GEngine->GetStartupState() : EHostStartupState::Failed;
-	}
+		if (bWaitForPresentation) return GEngine->GetStartupCompletion(OutError);
 
-	auto FEngineLoop::GetStartupError() const -> std::string
-	{
-		return GEngine ? GEngine->GetStartupError() : "The engine host is unavailable.";
-	}
-
-	auto FEngineLoop::GetStartupCompletion(std::string& OutError) const -> EHostStartupState
-	{
-		if (GEngine) return GEngine->GetStartupCompletion(OutError);
-		OutError = "The engine host is unavailable.";
-		return EHostStartupState::Failed;
+		const auto State = GEngine->GetStartupState();
+		if (State == EHostStartupState::Failed) OutError = GEngine->GetStartupError();
+		return State;
 	}
 
 	auto FEngineLoop::GetHostFrameState() const -> FHostFrameState
 	{
 		auto& Application = Mona::FMonaApplication::Get();
 		return {
-			.bStartupReady = GetStartupState() == EHostStartupState::Ready,
+			.bStartupReady = GEngine->GetStartupState() == EHostStartupState::Ready,
 			.bEditor = DURIN_WITH_EDITOR != 0,
 			.bMinimized = Application.AreAllWindowsMinimized(),
 			.bFocused = std::ranges::any_of(Application.GetWindows(), [](const auto& Window) {
 				return Window && Window->GetNativeWindow() && Window->GetNativeWindow()->IsFocused();
 			}),
-			.FrameRateLimit = GEngine ? GEngine->GetFrameRateLimit() : 0,
-			.BackgroundFrameRateLimit = GEngine ? GEngine->GetBackgroundFrameRateLimit() : 30,
+			.FrameRateLimit = GEngine->GetFrameRateLimit(),
+			.BackgroundFrameRateLimit = GEngine->GetBackgroundFrameRateLimit(),
 			.bProfilerConnected = Profiling::GetConnectionState().bConnected,
 		};
 	}
@@ -394,7 +319,7 @@ namespace Durin
 		LastTickTime = CurrentTime;
 		// All admitted host work and frame-end GC share one collection identity.
 		++GFrameCounter;
-		if (GetStartupState() == EHostStartupState::Pending || GEngine->IsPreparingMapChange())
+		if (GEngine->GetStartupState() == EHostStartupState::Pending || GEngine->IsPreparingMapChange())
 		{
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
 			ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
@@ -418,7 +343,7 @@ namespace Durin
 		}
 		if (GIsRequestingExit) return;
 		const double EngineTickStarted = FTime::Seconds();
-		if (bAdvanceHost && GetStartupState() == EHostStartupState::Ready)
+		if (bAdvanceHost && GEngine->GetStartupState() == EHostStartupState::Ready)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.GameLogic");
 			GEngine->Tick(DeltaSeconds, false);
@@ -464,11 +389,31 @@ namespace Durin
 			});
 	}
 
+	static auto ShutdownAssetsAndModules() -> void
+	{
+		ShutdownAssetRuntime();
+		FCoreDelegates::OnExit.Broadcast();
+
+		// Modules and executors outlive object destruction.
+		FModuleManager::Get().ShutdownModulesAtExit();
+#if DURIN_WITH_EDITOR
+		DerivedData::LogCacheDiagnostics();
+#endif
+	}
+
+	static auto ShutdownWorkers() -> void
+	{
+		ShutdownAsyncFileIOThreadPool();
+		ShutdownTaskSystem();
+	}
+
 	auto FEngineLoop::Exit() -> void
 	{
-		SetModalLoopTickCallback(nullptr);
-		// Close admission and let feature owners drain while services are live.
 		RequestEngineExit();
+		// Project and configuration errors return before tasks or runtime services start.
+		if (!IsDObjectInitialized()) return;
+
+		SetModalLoopTickCallback(nullptr);
 		PackageSavePrivate::SetAsyncSaveAdmission(false);
 		FCoreDelegates::OnPreExit.Broadcast();
 
@@ -478,49 +423,31 @@ namespace Durin
 		requiref(DPackage::DrainAsyncSaves(&SaveDrainError),
 			"Cannot tear down the engine with pending package saves: {}", SaveDrainError->ToString());
 
-		// Retire the host and asset services before terminating DObject.
-		if (GEngine) GEngine->PreExit();
-		CancelAsyncLoading();
+		// Game providers can fail after object registration but before windowing and RHI.
+		if (!GEngine)
+		{
+			CancelAsyncLoading();
+			ShutdownAssetsAndModules();
+			ShutdownWorkers();
+			return;
+		}
 
+		GEngine->PreExit();
+		CancelAsyncLoading();
 #if DURIN_WITH_EDITOR
 		MonaImGui::Shutdown();
 #endif
-
 		Mona::Shutdown();
-
 		ShutdownCookedMeshLoadManager();
+		RemoveFromRoot(GEngine);
+		MarkObjectHierarchyAsGarbage(GEngine);
+		GEngine = nullptr;
 
-		if (GEngine)
-		{
-			RemoveFromRoot(GEngine);
-			MarkObjectHierarchyAsGarbage(GEngine);
-			GEngine = nullptr;
-		}
-		ShutdownAssetRuntime();
-		FCoreDelegates::OnExit.Broadcast();
-
-		// Modules and executors outlive object destruction.
-		FModuleManager::Get().ShutdownModulesAtExit();
-#if DURIN_WITH_EDITOR
-		DerivedData::LogCacheDiagnostics();
-#endif
-
-		if (GRenderingThread)
-		{
-			ShutdownRenderingThread();
-		}
-		if (GDynamicRHI)
-		{
-			RHIExit();
-		}
-		// Producers have retired through host, object and module shutdown.
-		ShutdownAsyncFileIOThreadPool();
-		ShutdownTaskSystem();
-
+		ShutdownAssetsAndModules();
+		ShutdownRenderingThread();
+		RHIExit();
+		ShutdownWorkers();
 		ShutdownApplicationCore();
-#if DURIN_WITH_EDITOR
-		ReleaseProjectEditOwnership();
-#endif
-		if (bLoggerStarted) DURIN_INFO(STR("Engine exited"));
+		DURIN_INFO(STR("Engine exited"));
 	}
 } // namespace Durin

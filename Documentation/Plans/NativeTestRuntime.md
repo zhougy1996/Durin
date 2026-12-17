@@ -4,20 +4,17 @@ Summary: Let native tests select the smallest suitable environment while preserv
 
 Last reviewed: 2026-12-17
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-17
 
 ## Current Status
 
-Stages 6.1–6.4 are complete. Collision debug registration is local to
-five cases. Existing asset owners cover the Stage 6.2 cases. The new
-`EditorObjectTests` target runs 263 cases with Object alone. Asset is now
-available in Editor and Game declarations. Stage 6.5 has not started.
-Stages 0–5 are complete. The [Stage 5 inventory](#stage-5-target-inventory)
-covers the 178 declarations at that point. Windows Debug Editor
-passed 139/139 registrations and Game passed 63/63. The four Editor
-targets touched by the final Game corrections passed again individually.
-See [Stage 5](#stage-5-finish-migration-and-retire-superseded-helpers) for evidence.
+Stages 0–6.5 are complete. The legacy Engine bootstrap is gone.
+Windows Debug passed 140/140 Editor and 63/63 Game registrations,
+11 isolated cases and all affected qualification builds.
+See [Stage 6.5](#stage-65-retire-the-legacy-engine-bootstrap) for evidence
+and [native test authoring](../Development/Build/NativeTestAuthoring.md#asset-and-world-initialization)
+for environment selection.
 [Native macOS qualification](#deferred-macos-qualification) is deferred until
 a suitable host is available and does not block completion.
 
@@ -785,10 +782,47 @@ retain their own scope.
 
 ### Stage 6.5: Retire the legacy Engine bootstrap
 
-- [ ] After 6.4, resolve remaining shared header, mixed suite and child
+- [x] After 6.4, resolve remaining shared header, mixed suite and child
   dependencies. Remove `InitializeDObjectSystem()` after checking all projects.
-- [ ] Verify ordinary selections, isolated lifecycle cases and conditional
+- [x] Verify ordinary selections, isolated lifecycle cases and conditional
   consumer builds. Update the authoring guide and record outstanding host gates.
+
+Removed the Engine wrapper and checked Engine, Sandbox and RoadWeaver.
+Shared material expressions, scene and preview harnesses and thumbnail
+data builders now use their caller's environment. CookedMeshLoading,
+TextureThumbnail and TextureCookIntegration select Asset. Texture cook
+retains local worker lifetimes. Mesh shader, directional shadow and
+GBuffer environments pair Asset setup with teardown after compilation.
+The mesh cook case retains its explicit runtime switch.
+
+Texture file import starts assets only for import and save paths.
+Material shader reload binds scratch paths before asset startup. The
+texture editor exit child refreshes thread identity and shuts assets
+down before stopping workers and calling `std::_Exit`.
+
+MSVC Win64 Debug, `af95c9bb8` plus 6.5, direct host. Editor discovery
+timed out during parallel linking at 18 jobs. The incremental build
+passed at four jobs without changing the timeout. The default-order
+Editor run passed 140/140 registrations with four test slots, including
+Vulkan mesh preparation, material rendering and mesh PSO precaching.
+Built the ten affected Editor qualification targets.
+Game passed 63/63 registrations in one default-order run with four slots.
+Both Game qualification consumers, CookedWaterBodiesDemoVulkanTests and
+SplineQualificationTests, built successfully. Reports are under
+`Build/NativeTestResults/Stage65*.xml`. Qualification execution and
+native macOS validation were outside this Windows run.
+
+Eleven Editor cases passed once each in separate processes with one slot
+and no skips. Filters within each target were
+
+- TextureThumbnailTests — `FTextureEditorPreExitDeathTest.RetiresImportActionsBeforeModuleShutdown`
+  and `FTextureAssetEditorTests.DefinitionCreatesAndReusesRealTextureEditorsWithSeparateViewIdentity`.
+- TextureCookIntegrationTests — all four cases.
+- TextureImportWorkflowTests — `FTextureImportQueueTests.ShutdownDrainsRetryAfterWriteFailure`
+  and `FTextureFileImportTests.GrayscalePngAndJpegPreserveSourceSamplesAcrossSaveAndLoad`.
+- CookedMeshLoadingTests — `FCookedMeshLoadManagerTests.BlockingRetryRetiresCancelledQueuedAndReadingUpdates`
+  and `FCookedMeshLoadManagerTests.StoppedSchedulerTerminatesUpdateWithoutRetry`.
+- ThumbnailTests — `FAssetThumbnailFixtureTests.CreatesVersionedRenderedAssetFixtures`.
 
 ## Validation and evidence
 
@@ -862,13 +896,13 @@ A target in a mixed row need not start every service in every case.
 | --- | --- |
 | AsyncFileTestSupport, LockForTests, WithLockedAsyncFile | FileHelperTests holds a real file mutex while coordinating cancellation. |
 | ModuleTestSupport and FModuleTestHarness | ModularFeatureTests installs and retires a started module with actual registrations. |
-| MountPathTestSupport, FScopedMountRegistryFixture, RegisterMountPointForTests, SetDerivedDataCacheDirForTests | AssetMetadataQueryTests, PackageRegistryTests and package fixtures isolate writable roots and mount ownership. |
+| MountPathTestSupport, FScopedMountRegistryFixture, RegisterMountPointForTests | AssetMetadataQueryTests, PackageRegistryTests and package fixtures isolate writable roots and mount ownership. Cache overrides use the public FPaths::SetDerivedDataCacheDir. |
 | ReleaseClassDefaultObjectForTests, SetAsyncSaveLimitsForTests | ReflectionTypeTests and viewport modes retire a class default object. PackagePersistenceTests checks operation and byte limits. |
 | ResetCacheDiagnosticsForTests, ResetServiceForTests, ResetShaderCompilerForTests, ResetShaderRuntimeInventoryForTesting | DerivedDataBuildTests, MaterialCompileLifecycleTests and RenderShaderCookedLibraryTests isolate counters, compiler state, module caches and runtime libraries. |
 | RHIInitWithBackendForTests, CompileForTesting, FRDGBuilderTestAccessor | RHIInitializationTests supplies a CPU backend. RDG and GPUScene tests inspect compilation, retirement and resource usage without requiring presentation. |
 | SetAsyncCacheForTests, SetStaticMeshAsyncCacheForTests, SetTextureAsyncCacheForTests | Physics cooking, StaticMeshTests and AsyncTaskPilotLifecycleTests control cache ownership, latency and shutdown. |
 | SetStaticMeshCompilationHooksForTests, SetTexture2DCompilationPhaseHookForTests, GetTexture2DCompilationDiagnosticForTests | StaticMeshTests, TextureTests and AsyncTaskPilotLifecycleTests observe and synchronize build, cache and publication phases. |
-| SetMaterialCompileStartHookForTests, ClearCachedExpressionSourcesForTests, IsSourcePathIndexedForTests, ResetMaterialFallbackDiagnosticsForTests | Material compile, package, reload and representation cases coordinate real compilation and inspect invalidation and fallback reporting. |
+| SetMaterialCompileStartHookForTests, ClearCachedExpressionSourcesForTests, IsSourcePathIndexedForTests | Material compile, package and reload cases coordinate real compilation and inspect invalidation. Rendering tests compare fallback counter snapshots. |
 | SetEntryStatusQueryForTesting, GetAssetReferenceCountForTesting | ContentBrowserModelTests counts visits, gates asynchronous scans and observes reference release. Production capture forwards the query to file discovery. |
 | GetTrackedTaskCountForTesting, WaitForTasksForTesting | SourceImageThumbnailTests and AssetThumbnailContractTests observe and drain outstanding work. |
 | SetPickingBackendForTesting, SetBackendForTesting | SplineViewportTests and ViewportTests route synchronous hit maps through the viewport client to picking. |

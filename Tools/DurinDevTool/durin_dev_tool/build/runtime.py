@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -197,6 +198,8 @@ def _selected_report_path(context: BuildContext) -> Path | None:
     if request.test_report_path is not None:
         return _resolved_junit_path(request.test_report_path, root=_context_paths(context).root)
     selection_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", request.target).strip("-") or "selection"
+    if request.additional_targets:
+        selection_slug = "batch-" + hashlib.sha256(context.target.encode()).hexdigest()[:12]
     return _resolved_junit_path(
         Path("Build") / "NativeTestResults" / context.preset.name / f"{selection_slug}.xml",
         root=_context_paths(context).root,
@@ -210,7 +213,14 @@ def run_selected_native_tests(context: BuildContext, output: BuildOutput, *, spe
         raise BuildToolError("Native-test selection resolved no targets.")
     escaped_names = "|".join(re.escape(name) for name in names)
     labels = ["-L", f"native-test-{special_kind}"] if special_kind else _ORDINARY_LABELS
-    if request.test_isolate or special_kind == "characterization":
+    if request.additional_targets:
+        # Each registration carries the exact target label. Characterization
+        # has only case registrations, all other kinds have a direct entry.
+        selection_arguments = [
+            "-L", f"^({escaped_names})$",
+            "-L", "^(native-test-target|native-test-characterization)$",
+        ]
+    elif request.test_isolate or special_kind == "characterization":
         selection_arguments = ["-L", "native-test-case", "-L", f"^({escaped_names})$", *labels]
         if request.test_filter:
             positive, separator, negative = request.test_filter.partition("-")

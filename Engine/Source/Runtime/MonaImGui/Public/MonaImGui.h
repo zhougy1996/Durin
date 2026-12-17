@@ -20,7 +20,7 @@ namespace Durin
 	namespace MonaImGui
 	{
 		// Called on the game thread after Mona rendering startup.
-		MONAIMGUI_API auto Initialize() -> bool;
+		MONAIMGUI_API auto Initialize() -> void;
 		// Safe before initialization. Call before Mona and rendering services stop.
 		MONAIMGUI_API auto Shutdown() -> void;
 

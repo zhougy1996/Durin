@@ -34,7 +34,7 @@ namespace Durin::VulkanRHI
 			auto SetUp() -> void override
 			{
 				ASSERT_TRUE(ValidationConfig.Set("on"));
-				Device.emplace(ResolveRHIExecutionMode(GetParam()), [] { return RHIInit(ERHIInitializationMode::Headless); });
+				Device.emplace(ResolveRHIExecutionMode(GetParam()), [] { RHIInit(ERHIInitializationMode::Headless); });
 				ASSERT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
 			}
 

@@ -129,16 +129,16 @@ Durin/<ApplicationId>/Saved/Logs/
 Durin/<ApplicationId>/Cache/
 ```
 
-Launch creates a new user override as `{}` rather than copying inherited defaults.
-Before logging, configuration loads frozen engine defaults, frozen effective Game
-configuration and user overrides in that order. Frozen Config files remain inside
-the read-only delivery. Existing overrides survive updates and relocation.
-`--user-data-root=<absolute-directory>` explicitly substitutes the LocalAppData
-base for isolated verification. It must resolve outside the installation.
-`--migrate-user-config=<absolute-file>` optionally copies known legacy user
-configuration only when the destination is absent; it never overwrites edits.
-These arguments are staged-Game only. Source Saved behavior is unchanged.
-Unresolvable/unwritable user storage fails explicitly, without install/cwd fallback.
+Before logging, Game merges frozen engine defaults, frozen effective Game
+configuration and optional user overrides in that order. Startup leaves an
+absent override file absent. Store only changed keys in the user file so other
+settings follow future releases. Existing overrides survive updates and relocation.
+
+`--user-data-root=<absolute-directory>` substitutes the LocalAppData base for
+isolated verification. It must resolve outside the installation. Launch checks
+path containment without creating the directories. Writers create their own
+directories and report failures without falling back to the installation or
+working directory. The user data root override is available only for staged Game.
 The old `ExecutableSaved` manifest policy is rejected.
 
 Cook atomically commits both full `ExportEvidence.json` and reduced schema-v2

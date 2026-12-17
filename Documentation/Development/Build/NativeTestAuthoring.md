@@ -383,11 +383,19 @@ suites choose separate workers and executor policies.
 
 ## Asset and World initialization
 
-The legacy Engine helper
-`InitializeDObjectSystem()` initializes assets and reflected classes. It
-does not register World subsystems. If a target or suite already owns
-asset startup, use that environment directly. Leave explicit runtime
-restarts and cooked configuration changes with the cases exercising them.
+Keep shared data builders and rendering harnesses free of implicit startup.
+Choose `ENVIRONMENTS object` for reflection alone or `ENVIRONMENTS asset`
+when the authored loader must be available before class defaults. Reuse
+the existing owner when starting an editor with initialized assets.
+
+For custom ordering, call `FAssetEnvironment::SetUp()` after starting any
+required workers. Stop compilation before `FAssetEnvironment::TearDown()`
+and release owned workers last. In mixed targets, call
+`Testing::InitializeAssetSystemForTests()` only on paths that need the
+process-wide authored runtime, after binding any custom runtime paths.
+Keep restarts and cooked configuration changes local to their cases.
+A death-test child with initialized assets can refresh thread identity
+with `Testing::InitializeDObjectSystemForTests()`.
 
 Register a required World subsystem with a local `FWorldSubsystemRegistration`
 after object initialization and before initializing the first affected World.

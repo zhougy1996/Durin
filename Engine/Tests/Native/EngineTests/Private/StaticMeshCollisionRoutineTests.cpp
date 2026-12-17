@@ -1111,7 +1111,7 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Sta
 	const std::string PreviousCache = FPaths::DerivedDataCacheDir();
 	const std::filesystem::path Cache = Testing::GetTestWorkDirectory() / "CollisionDDC";
 	Testing::RemoveTestWorkDirectory(Cache);
-	FPaths::SetDerivedDataCacheDirForTests(Cache.generic_string());
+	FPaths::SetDerivedDataCacheDir(Cache.generic_string());
 	DStaticMesh* Mesh = DStaticMesh::CreateDebugTriangle();
 	ASSERT_NE(Mesh, nullptr);
 	std::string Error;
@@ -1176,7 +1176,7 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Sta
 	ASSERT_NE(Mesh->GetCollisionBuildStatus(), Durin::EPhysicsMeshBuildStatus::Failed)
 		<< (Mesh->GetCollisionBuildError() ? *Mesh->GetCollisionBuildError() : std::string{});
 	EXPECT_FALSE(Setup->BuildComplexGeometry(Preserved));
-	FPaths::SetDerivedDataCacheDirForTests(PreviousCache);
+	FPaths::SetDerivedDataCacheDir(PreviousCache);
 	MarkObjectHierarchyAsGarbage(Mesh);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }

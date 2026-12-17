@@ -32,12 +32,12 @@ namespace
 			: PreviousRoot(Durin::FPaths::DerivedDataCacheDir())
 		{
 			Durin::Testing::RemoveTestWorkDirectory(Root);
-			Durin::FPaths::SetDerivedDataCacheDirForTests(Root.generic_string());
+			Durin::FPaths::SetDerivedDataCacheDir(Root.generic_string());
 		}
 
 		~FScopedDerivedDataCacheRoot()
 		{
-			Durin::FPaths::SetDerivedDataCacheDirForTests(PreviousRoot);
+			Durin::FPaths::SetDerivedDataCacheDir(PreviousRoot);
 		}
 
 		std::string PreviousRoot;

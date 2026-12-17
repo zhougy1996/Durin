@@ -141,10 +141,9 @@ namespace
         void SetUp() override
         {
             using namespace Durin;
-            InitializeDObjectSystem();
             if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
             ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-            ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshAssetRegistry());
+            ASSERT_TRUE(RefreshAssetRegistry());
             FModuleManager::Get().LoadModule("RenderCore");
             Rendering.emplace(ERHIBackend::Vulkan);
         }

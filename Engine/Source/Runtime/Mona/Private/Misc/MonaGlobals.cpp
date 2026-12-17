@@ -8,30 +8,23 @@
 
 namespace Durin::Mona
 {
-	auto InitializeApplication() -> bool
+	auto InitializeApplication() -> void
 	{
-		if (FMonaApplication::IsInitialized()) return true;
-		if (!IsApplicationCoreInitialized()) return false;
+		requiref(IsApplicationCoreInitialized(), "ApplicationCore must start before Mona.");
 		FMonaApplication::Create();
 		DURIN_DEBUG(STR("Platform services initialized"));
-		return true;
 	}
 
 	auto Shutdown() -> void
 	{
-		if (!FMonaApplication::IsInitialized()) return;
 		FMonaApplication::Shutdown();
-		DURIN_DEBUG(STR("Application shut down"));
 	}
 
-	auto InitializeRendering() -> bool
+	auto InitializeRendering() -> void
 	{
-		if (!FMonaApplication::IsInitialized() || !GDynamicRHI) return false;
-		if (FMonaApplication::Get().GetRenderer()) return true;
-
+		requiref(FMonaApplication::IsInitialized() && GDynamicRHI, "Mona rendering requires the application and RHI.");
 		FMonaApplication::Get().InitializeRenderer();
 		DURIN_DEBUG(STR("Rendering services initialized"));
-		return true;
 	}
 
 	auto IsRenderingInitialized() -> bool

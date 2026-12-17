@@ -295,13 +295,14 @@ TEST(FMaterialRenderingTests, StaticPropertyChangesUpdateStaticPropertiesWithout
 
 TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassignedSlots)
 {
-	Durin::ResetMaterialFallbackDiagnosticsForTests();
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FRenderSceneHarness Harness;
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	AddDebugMaterialSlot(Mesh, "Second");
 	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("FallbackMeshComponent");
+	constexpr auto Reason = Durin::EMaterialFallbackReason::UnassignedDefault;
+	const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
 	Component->SetStaticMesh(Mesh);
 	Component->RegisterComponent();
 
@@ -317,10 +318,7 @@ TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassigne
 		EXPECT_NE(Snapshot.MaterialProxies[SlotIndex], nullptr);
 	}
 	EXPECT_EQ(Snapshot.MaterialProxies[0], Snapshot.MaterialProxies[1]);
-	EXPECT_EQ(
-		Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(
-			Durin::EMaterialFallbackReason::UnassignedDefault),
-		2u);
+	EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 2u);
 
 	Component->UnregisterComponent();
 	WaitForRenderingThread();

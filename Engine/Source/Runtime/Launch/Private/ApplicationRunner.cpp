@@ -41,13 +41,11 @@ namespace Durin
 				const auto BeforeTick = EngineLoop.GetCompletedRunningTicks();
 				EngineLoop.Tick();
 				std::string StartupError;
-				const auto StartupState = bAutomated && !RunningTickBaseline
-					? EngineLoop.GetStartupCompletion(StartupError) : EngineLoop.GetStartupState();
+				const auto StartupState = EngineLoop.QueryStartupState(bAutomated && !RunningTickBaseline, StartupError);
 				if (!IsEngineExitRequested() && StartupState == EHostStartupState::Failed
 					&& (!DURIN_WITH_EDITOR || bAutomated))
 				{
-					DURIN_ERROR("Requested host startup failed: {}",
-						StartupError.empty() ? EngineLoop.GetStartupError() : StartupError);
+					DURIN_ERROR("Requested host startup failed: {}", StartupError);
 					ProcessResult = 1;
 					RequestEngineExit();
 				}
@@ -135,17 +133,10 @@ namespace Durin
                 auto Context=ReadRuntimePathContext(Manifest,Executable,true,
                     Request.Host.UserDataRoot ? std::filesystem::u8path(*Request.Host.UserDataRoot) : std::filesystem::path{});
                 if (!Context) { std::fprintf(stderr,"Durin: %s\n",Context.error().c_str()); return 2; }
-                if (Request.Host.LegacyUserConfig)
-                {
-                    const auto Legacy=std::filesystem::u8path(*Request.Host.LegacyUserConfig);
-                    if (!Legacy.is_absolute() || !std::filesystem::is_regular_file(Legacy))
-                    { std::fprintf(stderr,"Durin: migration requires an explicit existing user config.\n"); return 2; }
-                    Context->Bindings["LegacyUserConfig"]=std::filesystem::canonical(Legacy).generic_string();
-                }
                 if (!PublishRuntimePathContext(std::move(*Context))) return 2;
             }
         }
-        else if (Request.Host.bSourceGame || Request.Host.RuntimeManifest || Request.Host.UserDataRoot || Request.Host.LegacyUserConfig)
+        else if (Request.Host.bSourceGame || Request.Host.RuntimeManifest || Request.Host.UserDataRoot)
         { std::fprintf(stderr,"Durin: Game path options cannot select an Editor host.\n"); return 2; }
         Profiling::FProcessSession ProfilingSession;
 		Profiling::ConfigureStartupDiagnostics(Request.bStartupDiagnostics);
@@ -172,10 +163,12 @@ namespace Durin
 
 		FEngineLoop EngineLoop;
 		Request.Host.bRecordInteractiveHistory = !Request.Automation.ExitAfterTicks && !StartupCommand.Name;
-		const bool bInitialized = EngineLoop.PreInit(Request.Host) && EngineLoop.Init();
-		int ProcessResult = bInitialized ? RunEngineFrames(EngineLoop, Request.Automation)
-			: (EngineLoop.WasInitializationCancelled() ? 0 : 1);
+		const bool bInitialized = EngineLoop.Init(Request.Host);
+		int ProcessResult = bInitialized ? RunEngineFrames(EngineLoop, Request.Automation) : 1;
 		EngineLoop.Exit();
+#if DURIN_WITH_EDITOR
+		ReleaseProjectEditOwnership();
+#endif
 		if (bInitialized)
 		{
 			if (const auto Relaunch = LaunchPendingEditorRelaunch(Request.ProcessCoordination.RelaunchRequestFile); !Relaunch)
@@ -184,7 +177,7 @@ namespace Durin
 				ProcessResult = 1;
 			}
 		}
-		if (EngineLoop.HasLoggerStarted()) LoggerShutdown();
+		LoggerShutdown();
 		return ProcessResult;
 	}
 }

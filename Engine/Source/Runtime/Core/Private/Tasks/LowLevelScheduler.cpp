@@ -5,6 +5,7 @@
 #include "HAL/PlatformLTS.h"
 #include "LocalTaskQueue.h"
 #include "Misc/AssertionMacros.h"
+#include "Misc/StartupFailure.h"
 #include "Threading/Oversubscription.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
@@ -73,7 +74,9 @@ namespace Durin::LowLevelTasks
 			+ (Worker->Standby ? "Standby-" : "") + std::to_string(Worker->Index);
 		Worker->Thread.reset(FRunnableThread::Create(Worker.get(), Name.c_str(), 0,
 			EThreadPriority::Normal, EThreadRole::WorkerThread));
-		requiref(Worker->Thread, "Failed to create task worker '{}'.", Name);
+		if (!Worker->Thread && !Worker->Standby)
+			ExitOnStartupFailure(Name.c_str(), "Failed to create the task worker thread.");
+		requiref(Worker->Thread, "Failed to create standby task worker '{}'.", Name);
 		++Group.Created;
 	}
 

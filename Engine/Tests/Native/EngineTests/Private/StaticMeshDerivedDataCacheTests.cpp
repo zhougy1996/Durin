@@ -162,7 +162,7 @@ namespace
 		const std::string Mount = std::format("/{}/", Name);
 		Durin::Testing::RegisterMountPointForTests(
 			Mount, (Fixture.Root / "Content").generic_string() + "/");
-		Durin::FPaths::SetDerivedDataCacheDirForTests(Fixture.CacheRoot.generic_string());
+		Durin::FPaths::SetDerivedDataCacheDir(Fixture.CacheRoot.generic_string());
 		EXPECT_TRUE(Durin::FPackagePath::TryCreate(Mount + "Mesh", Fixture.AssetPath));
 		const auto Source = std::filesystem::path(DURIN_TEST_DATA_DIR) / "MultiSection.gltf";
 		Fixture.SourcePath = Fixture.Root / (bStandalone ? "Sources/Mesh.obj" : "Sources/Mesh.gltf");
@@ -568,7 +568,7 @@ TEST(FStaticMeshDerivedDataCacheTests, EngineProviderPathPreservesKeysAndRecover
 	EXPECT_FALSE(std::filesystem::exists(CollisionPath));
 	const auto BlockedRoot = Fixture.Root / "BlockedCollisionCache";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Corrupt, BlockedRoot));
-	FPaths::SetDerivedDataCacheDirForTests(BlockedRoot.generic_string());
+	FPaths::SetDerivedDataCacheDir(BlockedRoot.generic_string());
 	// A read failure remains observable even when no Put is attempted.
 	CollisionLog.Reset();
 	ASSERT_TRUE((Collision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(*Fixture.Mesh->GetRenderData(),
@@ -580,7 +580,7 @@ TEST(FStaticMeshDerivedDataCacheTests, EngineProviderPathPreservesKeysAndRecover
 		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)))) << Error;
 	EXPECT_TRUE(Collision->Complex);
 	EXPECT_LE(CollisionLog.size(), 2u);
-	FPaths::SetDerivedDataCacheDirForTests(Fixture.CacheRoot.generic_string());
+	FPaths::SetDerivedDataCacheDir(Fixture.CacheRoot.generic_string());
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
@@ -660,7 +660,7 @@ TEST(FStaticMeshDerivedDataCacheTests, CorruptionRecoveryIsNonPersistentAndFailu
 
 	const std::filesystem::path BlockedCacheRoot = Fixture.Root / "BlockedCacheRoot";
 	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Corrupt)), BlockedCacheRoot));
-	Durin::FPaths::SetDerivedDataCacheDirForTests(BlockedCacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(BlockedCacheRoot.generic_string());
 	std::string Error;
 	Fixture.Mesh->PostLoad();
 	StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Fixture.Mesh);
@@ -668,7 +668,7 @@ TEST(FStaticMeshDerivedDataCacheTests, CorruptionRecoveryIsNonPersistentAndFailu
 	EXPECT_NE(Fixture.Mesh->GetRenderData(), nullptr);
 	EXPECT_FALSE(Fixture.Mesh->GetPackage()->IsDirty());
 
-	Durin::FPaths::SetDerivedDataCacheDirForTests(Fixture.CacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(Fixture.CacheRoot.generic_string());
 	ASSERT_TRUE(Durin::UnloadPackage(
 		Fixture.AssetPath,
 		Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
@@ -1518,7 +1518,7 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousConstructionCompletesWhileS
 {
 	using namespace Durin;
 	FScopedDerivedDataCacheRestore RestoreCache;
-	FPaths::SetDerivedDataCacheDirForTests(
+	FPaths::SetDerivedDataCacheDir(
 		(Testing::GetTestWorkDirectory() / "AuthoredCancellationCache").generic_string());
 	FMeshDescription Input = MakeResidencyGeometry();
 	auto& Section = Input.Sections.front();
@@ -1646,7 +1646,7 @@ TEST(FStaticMeshAuthoredCompilationTests, CacheWarningsDoNotFailBuild)
 	FScopedDerivedDataCacheRestore RestoreCache;
 	const auto CacheFile = Testing::GetTestWorkDirectory() / "StaticMeshBlockedCache";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer{std::byte{1}}, CacheFile));
-	FPaths::SetDerivedDataCacheDirForTests(CacheFile.generic_string());
+	FPaths::SetDerivedDataCacheDir(CacheFile.generic_string());
 	ASSERT_TRUE((Render = BuildRenderForTest({.Source = Source}, UINT64_MAX, &RenderCacheLog)));
 	EXPECT_NE((*Render), nullptr);
 	EXPECT_TRUE(Error.empty());
@@ -1656,7 +1656,7 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousPayloadConversionAndSeriali
 {
 	using namespace Durin;
 	FScopedDerivedDataCacheRestore RestoreCache;
-	FPaths::SetDerivedDataCacheDirForTests(
+	FPaths::SetDerivedDataCacheDir(
 		(Testing::GetTestWorkDirectory() / "SynchronousPayloadCache").generic_string()
 	);
 	auto Input = MakeResidencyGeometry();
@@ -2184,7 +2184,7 @@ TEST(FStaticMeshAuthoredCompilationTests, DiagnosticsExposeColdWarmAndPersistenc
 	EXPECT_FALSE(Fixture.Mesh->IsCompiling());
 	const auto CacheFile = Fixture.Root / "BlockedManagerCache";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer{std::byte{1}}, CacheFile));
-	FPaths::SetDerivedDataCacheDirForTests(CacheFile.generic_string());
+	FPaths::SetDerivedDataCacheDir(CacheFile.generic_string());
 	Fixture.Mesh->PostLoad();
 	StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Fixture.Mesh);
 	const auto FailedCache = InspectCompilationOperation(*Fixture.Mesh);
@@ -2535,7 +2535,7 @@ TEST(FStaticMeshDerivedDataCacheTests, ColdAndWarmAssemblyRepairFiniteIncorrectB
 	auto& Module = *Implementation;
 	Info->Module = std::move(Implementation);
 	const FScopedDerivedDataCacheRestore CacheRestore;
-	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "IncorrectBoundsCache").generic_string());
+	FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "IncorrectBoundsCache").generic_string());
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
 	for (uint32 Attempt = 0; Attempt < 2; ++Attempt)
@@ -2555,7 +2555,7 @@ TEST(FStaticMeshAuthoredCompilationTests, CancellationRetainsNativeBuildAndDisca
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	const FScopedDerivedDataCacheRestore CacheRestore;
-	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "NativeBuildCancellationCache").generic_string());
+	FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "NativeBuildCancellationCache").generic_string());
 	struct FGate
 	{
 		std::mutex Mutex;
@@ -2627,7 +2627,7 @@ TEST(FStaticMeshAuthoredCompilationTests, CompleteProductsAndErrorsReportGeometr
 {
 	using namespace Durin;
 	const FScopedDerivedDataCacheRestore RestoreCache;
-	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "SourceCancellationCache").generic_string());
+	FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "SourceCancellationCache").generic_string());
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
 	const auto Product = BuildRenderForTest({.Source = Source, .bPersistDerivedData = false});
@@ -3065,7 +3065,7 @@ TEST(FStaticMeshSeparatedBuildTests, CollisionSnapshotOutlivesRenderAndOwnsBudge
 {
 	using namespace Durin;
 	const FScopedDerivedDataCacheRestore RestoreCache;
-	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "DetachedCollisionSnapshot").generic_string());
+	FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "DetachedCollisionSnapshot").generic_string());
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
 	auto Render = BuildRenderForTest({.Source = Source, .bPersistDerivedData = false});
@@ -3101,7 +3101,7 @@ TEST(FPhysicsCookTests, ColdAndWarmCookProduceInstallableCollision)
 	using namespace Durin;
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	const FScopedDerivedDataCacheRestore RestoreCache;
-	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "IndependentPhysicsCook").generic_string());
+	FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "IndependentPhysicsCook").generic_string());
 	struct FDataProvider final : IInterface_CollisionDataProvider
 	{
 		auto ContainsPhysicsTriMeshData() const -> bool override { return true; }
@@ -3193,7 +3193,7 @@ TEST(FStaticMeshSeparatedBuildTests, IndependentCollisionHonorsPersistenceAndPre
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	const FScopedDerivedDataCacheRestore RestoreCache;
 	const auto Cache = Testing::GetTestWorkDirectory() / "IndependentCollisionPersistence";
-	FPaths::SetDerivedDataCacheDirForTests(Cache.generic_string());
+	FPaths::SetDerivedDataCacheDir(Cache.generic_string());
 	auto* Mesh = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName("IndependentCollisionPersistence"));
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	FStaticMeshSource Source;

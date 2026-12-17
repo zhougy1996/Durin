@@ -90,7 +90,7 @@ namespace
 
 TEST(FPathsTests, ResolvesDerivedDataProjectFallbackAndTestOverrideRoots)
 {
-	Durin::FPaths::SetDerivedDataCacheDirForTests({});
+	Durin::FPaths::SetDerivedDataCacheDir({});
 	ASSERT_TRUE(Durin::FPaths::SetProjectFile({}));
 	EXPECT_EQ(NormalizeDirectory(Durin::FPaths::DerivedDataCacheDir()),
 		(std::filesystem::path(Durin::FPaths::EngineDir()) / "DerivedDataCache").lexically_normal());
@@ -107,9 +107,9 @@ TEST(FPathsTests, ResolvesDerivedDataProjectFallbackAndTestOverrideRoots)
 		(ProjectDir / "DerivedDataCache").lexically_normal());
 
 	const std::filesystem::path Override = Durin::Testing::GetTestWorkDirectory() / "IsolatedCache";
-	Durin::FPaths::SetDerivedDataCacheDirForTests(Override.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(Override.generic_string());
 	EXPECT_EQ(NormalizeDirectory(Durin::FPaths::DerivedDataCacheDir()), Override.lexically_normal());
-	Durin::FPaths::SetDerivedDataCacheDirForTests({});
+	Durin::FPaths::SetDerivedDataCacheDir({});
 }
 
 TEST(FPathsTests, RootAndEngineMountAreWorkspaceRelative)

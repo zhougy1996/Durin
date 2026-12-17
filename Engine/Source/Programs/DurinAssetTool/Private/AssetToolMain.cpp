@@ -53,7 +53,6 @@
 #include "Collision/CollisionTypes.h"
 #include "Plugins/PluginCook.h"
 #include "Plugins/PluginManagement.h"
-#include "Misc/AppConfig.h"
 #include "Misc/TargetIdentity.h"
 #include "Modules/ModuleManager.h"
 #include "Materials/Material.h"
@@ -1131,24 +1130,21 @@ int main(int ArgC, char** ArgV)
 	Durin::FPlatformMisc::AddRuntimeBinaryDirectory(
 		Durin::FPaths::EngineThirdPartyRuntimeBinariesDir().c_str()
 	);
-	// Mount discovery logs must not precede the machine-readable report on stdout.
+	// Set the tool's console policy before loading project settings so diagnostics
+	// cannot precede a machine-readable report on stdout.
 	if (Options.Operation != EOperation::Cook)
-	{
 		Durin::LoggerInit();
+	Durin::FLogger::Get().SetConsoleLogLevel(Durin::ELogLevel::Fatal);
+	if (!Durin::IProjectManager::Get().PreparePluginStartup())
+	{
+		std::cerr << "Error: " << Durin::IProjectManager::Get().GetLastError() << '\n';
+		return 1;
 	}
-    Durin::FLogger::Get().SetConsoleLogLevel(Durin::ELogLevel::Fatal);
-    if (!Durin::IProjectManager::Get().PreparePluginStartup())
-    {
-        std::cerr << "Error: " << Durin::IProjectManager::Get().GetLastError() << '\n';
-        return 1;
-    }
-    const auto VariantConfig = std::string(DURIN_RUNTIME_VARIANT) + ".yaml";
-    std::vector<std::filesystem::path> ConfigLayers{
-        std::filesystem::path(Durin::FPaths::LaunchDir()) / "Templates" / ("TP_" + VariantConfig)};
-    for (const auto& Directory : Durin::GetActivePluginResources().ConfigDirectories) ConfigLayers.push_back(Directory / VariantConfig);
-    if (const auto* Project = Durin::GetCurrentProject()) ConfigLayers.emplace_back(std::filesystem::path(Project->ProjectDir) / "Configs" / VariantConfig);
-    ConfigLayers.emplace_back(std::filesystem::path(Durin::FPaths::LaunchConfigsDir()) / VariantConfig);
-    if (!Durin::LoadAppConfigLayers(ConfigLayers, Error)) { std::cerr << "Error: " << Error << '\n'; return 1; }
+	if (!Durin::LoadRuntimeAppConfig(Error))
+	{
+		std::cerr << "Error: " << Error << '\n';
+		return 1;
+	}
 	if (!Durin::CollisionProfile::LoadDefaultResponses(Durin::GetCurrentProject(), Error))
 	{
 		std::cerr << Error << '\n'; return 1;

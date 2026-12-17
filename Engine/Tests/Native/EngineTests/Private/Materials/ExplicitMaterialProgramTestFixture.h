@@ -8,14 +8,12 @@
 #include "Materials/MaterialExpressionVector.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "MaterialExpressionRecipeTestSupport.h"
-#include "EngineTestSupport.h"
 
 // Independent expanded PBR expressions; production assets use the standard recipes.
 namespace Durin::Testing
 {
 	inline auto MakePBRMaterialExpressionsForTest() -> FTestMaterialExpressionGraph
 	{
-		InitializeDObjectSystem();
 		using Role = Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole;
 		const auto& BaseIds = Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Role::BaseColor);
 		const auto& NormalIds = Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Role::Normal);

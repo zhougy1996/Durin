@@ -217,7 +217,6 @@ namespace Durin
 		DURINED_API auto RequestSubsystemDeinitialization() -> void override;
 		DURINED_API auto ShutdownHostConsumers() -> void override;
 		FEditorSubsystemCollection EditorSubsystems;
-		bool bEditorInitStarted = false;
 		std::string StartupError;
 		FSoftObjectPath InitialLevelPath;
 		// Service-only hosts are usable without a shell; Init starts the production bootstrap.

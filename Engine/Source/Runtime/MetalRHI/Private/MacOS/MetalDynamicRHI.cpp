@@ -85,80 +85,72 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
-				try
+				auto Native = CreateMetalCppDeviceAndQueue();
+				Device = std::move(Native.Device);
+				Queue = std::move(Native.Queue);
+				State = std::make_shared<FMetalSubmissionState>();
+				State->Queue = Queue;
+				State->Generation = AllocateRHIDeviceGeneration();
+				State->Timeline = std::make_unique<FRHIGPUQueueTimeline>(
+					State->Generation, FRHIQueueId{0});
+				QueueCapabilities.DeviceGeneration = State->Generation;
+				QueueCapabilities.Queues = {{.Id = {0}, .OwnershipDomain = 0,
+					.bGraphics = true, .bCompute = true, .bCopy = true}};
+				QueueCapabilities.Graphics = {0};
+				QueueCapabilities.Compute = {0};
+				CommandContext->Configure(State);
+				FRHICapabilities Supported;
+				Supported.SupportedTextureDimensions =
+					ERHITextureDimensionFlags::Texture2D | ERHITextureDimensionFlags::TextureCube;
+				Supported.MaxTextureDimension2D = 8192;
+				Supported.MaxTextureDimensionCube = 16384;
+				Supported.MaxTextureArrayLayers = TextureCubeFaceCount;
+				Supported.ColorSampleCounts = ERHISampleCountFlags::Samples1;
+				Supported.DepthSampleCounts = ERHISampleCountFlags::Samples1;
+				Supported.MaxColorAttachments = 4;
+				Supported.MinStorageBufferOffsetAlignment = 16;
+				Supported.MaxStorageBufferRange = 1u << 27;
+				Supported.MaxFragmentSampledImages = 16;
+				Supported.MaxFragmentSamplers = 16;
+				Supported.MaxFragmentUniformBuffers = 16;
+				Supported.MaxFragmentResources = 31;
+				Supported.MaxUniformBufferRange = 65536;
+				Supported.MinUniformBufferOffsetAlignment = 16;
+				Supported.MaxComputeWorkGroupCount = {65535, 65535, 65535};
+				Supported.bSupportsIndirectDraw = true;
+				Supported.bSupportsIndirectDispatch = true;
+				Supported.bSupportsSkyLighting = Device->supports32BitFloatFiltering();
+				if (Device->supportsCounterSampling(MTL::CounterSamplingPointAtStageBoundary))
 				{
-					auto Native = CreateMetalCppDeviceAndQueue();
-					Device = std::move(Native.Device);
-					Queue = std::move(Native.Queue);
-					State = std::make_shared<FMetalSubmissionState>();
-					State->Queue = Queue;
-					State->Generation = AllocateRHIDeviceGeneration();
-					State->Timeline = std::make_unique<FRHIGPUQueueTimeline>(
-						State->Generation, FRHIQueueId{0});
-					QueueCapabilities.DeviceGeneration = State->Generation;
-					QueueCapabilities.Queues = {{.Id = {0}, .OwnershipDomain = 0,
-						.bGraphics = true, .bCompute = true, .bCopy = true}};
-					QueueCapabilities.Graphics = {0};
-					QueueCapabilities.Compute = {0};
-					CommandContext->Configure(State);
-					FRHICapabilities Supported;
-					Supported.SupportedTextureDimensions =
-						ERHITextureDimensionFlags::Texture2D | ERHITextureDimensionFlags::TextureCube;
-					Supported.MaxTextureDimension2D = 8192;
-					Supported.MaxTextureDimensionCube = 16384;
-					Supported.MaxTextureArrayLayers = TextureCubeFaceCount;
-					Supported.ColorSampleCounts = ERHISampleCountFlags::Samples1;
-					Supported.DepthSampleCounts = ERHISampleCountFlags::Samples1;
-					Supported.MaxColorAttachments = 4;
-					Supported.MinStorageBufferOffsetAlignment = 16;
-					Supported.MaxStorageBufferRange = 1u << 27;
-					Supported.MaxFragmentSampledImages = 16;
-					Supported.MaxFragmentSamplers = 16;
-					Supported.MaxFragmentUniformBuffers = 16;
-					Supported.MaxFragmentResources = 31;
-					Supported.MaxUniformBufferRange = 65536;
-					Supported.MinUniformBufferOffsetAlignment = 16;
-					Supported.MaxComputeWorkGroupCount = {65535, 65535, 65535};
-					Supported.bSupportsIndirectDraw = true;
-					Supported.bSupportsIndirectDispatch = true;
-					Supported.bSupportsSkyLighting = Device->supports32BitFloatFiltering();
-					if (Device->supportsCounterSampling(MTL::CounterSamplingPointAtStageBoundary))
+					auto* Sets = Device->counterSets();
+					for (NS::UInteger Index = 0; Sets && Index < Sets->count(); ++Index)
 					{
-						auto* Sets = Device->counterSets();
-						for (NS::UInteger Index = 0; Sets && Index < Sets->count(); ++Index)
-						{
-							auto* Set = Sets->object<MTL::CounterSet>(Index);
-							if (!Set->name()->isEqualToString(MTL::CommonCounterSetTimestamp)) continue;
-							auto Desc = NS::TransferPtr(MTL::CounterSampleBufferDescriptor::alloc()->init());
-							Desc->setCounterSet(Set);
-							Desc->setSampleCount(FMetalGPUTimingPool::Capacity * 2);
-							Desc->setStorageMode(MTL::StorageModeShared);
-							NS::Error* Error = nullptr;
-							auto Buffer = NS::TransferPtr(Device->newCounterSampleBuffer(Desc.get(), &Error));
-							auto Marker = NS::TransferPtr(Device->newBuffer(4, MTL::ResourceStorageModeShared));
-							mach_timebase_info_data_t Timebase{};
-							if (!Buffer || !Marker) RHITerminateOnFailure("Metal timestamp pool", "native allocation failed");
-							if (mach_timebase_info(&Timebase) != KERN_SUCCESS || !Timebase.denom)
-								RHITerminateOnFailure("Metal timestamps", "invalid timebase");
-							State->TimingPool = std::make_shared<FMetalGPUTimingPool>();
-							State->TimingPool->Buffer = std::move(Buffer);
-							State->TimingPool->Marker = std::move(Marker);
-							State->TimingPool->Generation = State->Generation;
-							// The admitted Apple GPUs use the mach_absolute_time clock for counters.
-							State->TimingPool->NanosecondsPerTick = double(Timebase.numer) / Timebase.denom;
-							Supported.bSupportsGPUTimestamps = true;
-							Supported.GPUTimestampNanosecondsPerTick = State->TimingPool->NanosecondsPerTick;
-							break;
-						}
+						auto* Set = Sets->object<MTL::CounterSet>(Index);
+						if (!Set->name()->isEqualToString(MTL::CommonCounterSetTimestamp)) continue;
+						auto Desc = NS::TransferPtr(MTL::CounterSampleBufferDescriptor::alloc()->init());
+						Desc->setCounterSet(Set);
+						Desc->setSampleCount(FMetalGPUTimingPool::Capacity * 2);
+						Desc->setStorageMode(MTL::StorageModeShared);
+						NS::Error* Error = nullptr;
+						auto Buffer = NS::TransferPtr(Device->newCounterSampleBuffer(Desc.get(), &Error));
+						auto Marker = NS::TransferPtr(Device->newBuffer(4, MTL::ResourceStorageModeShared));
+						mach_timebase_info_data_t Timebase{};
+						if (!Buffer || !Marker) RHITerminateOnFailure("Metal timestamp pool", "native allocation failed");
+						if (mach_timebase_info(&Timebase) != KERN_SUCCESS || !Timebase.denom)
+							RHITerminateOnFailure("Metal timestamps", "invalid timebase");
+						State->TimingPool = std::make_shared<FMetalGPUTimingPool>();
+						State->TimingPool->Buffer = std::move(Buffer);
+						State->TimingPool->Marker = std::move(Marker);
+						State->TimingPool->Generation = State->Generation;
+						// The admitted Apple GPUs use the mach_absolute_time clock for counters.
+						State->TimingPool->NanosecondsPerTick = double(Timebase.numer) / Timebase.denom;
+						Supported.bSupportsGPUTimestamps = true;
+						Supported.GPUTimestampNanosecondsPerTick = State->TimingPool->NanosecondsPerTick;
+						break;
 					}
-					PublishCapabilities(std::move(Supported));
-					InitializePipelineStateCache(*RHIGetCapabilities(), CreatePipelineCompileBackend());
 				}
-				catch (...)
-				{
-					ResetDeviceState();
-					throw;
-				}
+				PublishCapabilities(std::move(Supported));
+				InitializePipelineStateCache(*RHIGetCapabilities(), CreatePipelineCompileBackend());
 			}
 			auto RHICreateGPUTimingQuery() noexcept -> FGPUTimingQueryRHIRef override
 			{

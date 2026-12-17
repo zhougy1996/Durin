@@ -29,13 +29,4 @@ namespace Durin
 		}
 		return Result;
 	}
-
-	auto ResetMaterialFallbackDiagnosticsForTests() -> void
-	{
-		for (std::atomic<uint64>& Count : GMaterialFallbackCounts)
-		{
-			Count.store(0, std::memory_order_relaxed);
-		}
-	}
-
 }

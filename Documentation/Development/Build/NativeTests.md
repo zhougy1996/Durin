@@ -27,12 +27,13 @@ source ownership. Listing does not build, enumerate cases or start a host.
 | Selection | Coverage |
 | --- | --- |
 | `<Target> [GoogleTestFilter]` | One registered target, optionally filtered |
+| `<TargetA> <TargetB> ...` | Build distinct named targets together and schedule them in one CTest run |
 | `@viewport` | All ordinary targets in that domain, including integration |
 | `all` | Build `DurinNativeTests` and run ordinary CTest registrations |
 
 Use a single lowercase domain. Unknown or empty selections fail. To narrow
-coverage by backend or kind, find matching names with `list` and run each
-desired target explicitly. Only an exact name admits characterization or
+coverage by backend or kind, find matching names with `list` and pass the
+desired names together. Only an exact name admits characterization or
 qualification. Check hardware and host requirements before execution.
 The isolation characterization probe also needs its paired control directory
 and concurrent cases. Use the `NativeTestIsolationProbeCharacterization`
@@ -54,8 +55,8 @@ arbitrary CTest arguments through to the scheduler.
 
 | Parameter | Scope and meaning |
 | --- | --- |
-| `<selection>` | Named target, `@domain` or `all` |
-| `[GoogleTestFilter]` | Named target only |
+| `<selection>` | One or more exact target names, one `@domain` or `all` |
+| `[GoogleTestFilter]` | One named target only |
 | `--isolate` | One process per case for an ordinary named target |
 | `--test-jobs N` | CTest scheduling slots, 1–256; independent of isolation and build concurrency |
 | `--report [PATH]` | All executing selections; format follows execution path |
@@ -67,6 +68,7 @@ Discovery rejects execution options such as reports, isolation, scheduling and t
 
 ```powershell
 .\DevTool.bat test CoreUtilityTests FJsonDocumentTests.ParseObjectFromString
+.\DevTool.bat test CoreUtilityTests CoreFileSystemTests --test-jobs 2 --report
 .\DevTool.bat test CoreUtilityTests --isolate --test-jobs 4 --report
 .\DevTool.bat test "@viewport" --report
 .\DevTool.bat test LaunchStartupCharacterizationTests FLaunchStartupCharacterizationTests.AutomatedLaunchPreservesInteractiveHistory
@@ -76,6 +78,7 @@ Discovery rejects execution options such as reports, isolation, scheduling and t
 | --- | --- |
 | Ordinary direct target | One executable runs cases sequentially |
 | Application-hosted target | CTest preserves the platform launcher |
+| Explicit batch | CTest schedules whole targets and individually registered characterization cases. Filters and isolation require a single target. |
 | Domain or `all` | CTest schedules whole targets |
 | Qualification | CTest runs the named whole-target registration with its resource locks |
 | Characterization or `--isolate` | CTest schedules individual cases. Use `--test-jobs 1` for serial execution |
@@ -103,6 +106,7 @@ registered timeouts. Change the owning declaration for a longer CTest diagnostic
 run; do not assume the CLI overrides it.
 
 `--report` writes `Build/NativeTestResults/<Preset>/<Selection>.xml`.
+Explicit batches use `batch-<hash>.xml` derived from the ordered target names.
 Use `--report <path>` to override the destination. Reporting preserves the
 selected execution granularity.
 

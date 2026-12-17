@@ -20,17 +20,11 @@ namespace Durin
 		Canceled,
 	};
 
-
-	// Records wall-clock build timing and conservative versus observed retained bytes.
 	struct FTexture2DCompilationMetrics
 	{
-		// Dispatch start to build completion, including asynchronous cache I/O.
-		uint64 BuildElapsedNanoseconds = 0;
-		uint64 CompletionNanoseconds = 0;
 		uint64 EstimatedBytes = 0;
 		uint64 ResultBytes = 0;
 	};
-
 
 	namespace DerivedData
 	{

@@ -76,7 +76,7 @@ namespace StaticMeshBuildTestSupport
 
 		~FScopedDerivedDataCacheRestore()
 		{
-			Durin::FPaths::SetDerivedDataCacheDirForTests(PreviousDirectory);
+			Durin::FPaths::SetDerivedDataCacheDir(PreviousDirectory);
 		}
 
 	private:
@@ -204,7 +204,7 @@ namespace StaticMeshBuildTestSupport
 	{
 		using namespace Durin;
 		FScopedDerivedDataCacheRestore RestoreCache;
-		FPaths::SetDerivedDataCacheDirForTests(
+		FPaths::SetDerivedDataCacheDir(
 			(Testing::GetTestWorkDirectory() / "AuthoredBudgetCache").generic_string());
 		for (const uint32 TriangleCount : {1u, bMeasure ? 100000u : 32u})
 		{
@@ -255,7 +255,7 @@ namespace StaticMeshBuildTestSupport
 	{
 		using namespace Durin;
 		FScopedDerivedDataCacheRestore RestoreCache;
-		FPaths::SetDerivedDataCacheDirForTests(
+		FPaths::SetDerivedDataCacheDir(
 			(Testing::GetTestWorkDirectory() / "RenderPublicationTimingCache").generic_string());
 		FMeshDescription Geometry = MakeResidencyGeometry();
 		auto& Section = Geometry.Sections.front();
@@ -302,7 +302,7 @@ namespace StaticMeshBuildTestSupport
 		using namespace Durin;
 		FAssetCompilingManager::Get().FinishAllCompilation();
 		FScopedDerivedDataCacheRestore RestoreCache;
-		FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "ConcurrentAuthoredQualification").generic_string());
+		FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "ConcurrentAuthoredQualification").generic_string());
 		auto Geometry = MakeResidencyGeometry();
 		auto& Section = Geometry.Sections.front();
 		Section.Positions.clear();

@@ -74,7 +74,7 @@ namespace
 			MaterialHarness = std::make_unique<FModuleTestHarness>("MaterialEditor"); MaterialHarness->Start(MaterialModule);
 			MeshHarness = std::make_unique<FModuleTestHarness>("StaticMeshEditor"); MeshHarness->Start(MeshModule);
 			Host = NewObject<DEditorEngine>();
-			ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
+			ASSERT_NO_THROW(FEditorEngineTestAccess::StartEditorWithInitializedAssets(*Host));
 			AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 		}
 		auto TearDown() -> void override

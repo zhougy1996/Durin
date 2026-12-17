@@ -8,7 +8,7 @@ from .config_io import load_configure_presets, load_local_config, load_profiles
 from .errors import BuildToolError
 from .models import BuildProfile, ConfigurePreset, LocalConfig
 from .request_validation import normalize_run_request, validate_request
-from .requests import BuildRequest, ConcreteRequest, NativeTestRequest, RebuildRequest
+from .requests import BuildRequest, ConcreteRequest, NativeTestRequest, RebuildRequest, request_target
 from .selection import host_name, select_preset, select_profile
 from .settings import BuildPaths
 
@@ -30,9 +30,9 @@ class BuildContext:
     @property
     def target(self) -> str:
         if isinstance(self.request, (BuildRequest, RebuildRequest)):
-            return self.request.target or "all"
+            return request_target(self.request) or "all"
         if isinstance(self.request, NativeTestRequest):
-            return "all" if self.request.target.casefold() == "all" else self.request.target
+            return "all" if self.request.target.casefold() == "all" else request_target(self.request)
         return ""
 
 

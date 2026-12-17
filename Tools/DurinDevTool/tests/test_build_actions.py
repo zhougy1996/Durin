@@ -3,10 +3,11 @@ import pytest
 import io
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from durin_dev_tool.build import build_context, errors, models
 from durin_dev_tool.build import core as build_core
-from durin_dev_tool.build import request_validation
+from durin_dev_tool.build import native_test_registry, request_validation
 from durin_dev_tool.build import runtime as build_runtime
 from durin_dev_tool.build.output import BuildOutput
 
@@ -138,6 +139,37 @@ class TestCore:
             '--output-junit',
             str(tmp_path / 'Build/NativeTestResults/debug/viewport.xml'),
         ]
+    def test_explicit_batch_builds_once_and_selects_whole_targets_or_characterization_cases(self, tmp_path):
+        preset = self.make_preset()
+        request = replace(request_fixtures.command_request(models.Action.TEST,
+            options=request_fixtures.TestActionOptions(target="FirstTests")),
+            additional_targets=("GpuTests", "ProbeTests"), test_parallel_jobs=2)
+        context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(),
+            {"debug": preset}, preset, "windows", cmake="cmake", jobs=4, environment={})
+        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
+        registry = mock.Mock()
+        registry.target.side_effect = lambda name: SimpleNamespace(name=name) if name != "Missing" else None
+        with mock.patch.object(native_test_registry, "load_native_test_registry", return_value=registry), \
+             mock.patch.object(build_core, "preset_build_directory", return_value=tmp_path), \
+             mock.patch.object(build_core, "cache_is_usable", return_value=True), \
+             mock.patch.object(build_core, "run_command") as build, \
+             mock.patch.object(build_runtime, "run_command") as run:
+            assert build_core.cmake_build_target(context) == "FirstTests;GpuTests;ProbeTests"
+            build_core.perform_action(context, output)
+            build_runtime.run_selected_native_tests(context, output)
+            build.assert_called_once()
+            assert build.call_args.args[0][3:] == [
+                "--target", "FirstTests", "GpuTests", "ProbeTests", "-j", "4"]
+            run.assert_called_once()
+            assert run.call_args.args[0][5:11] == [
+                "-j", "2", "-L", "^(FirstTests|GpuTests|ProbeTests)$",
+                "-L", "^(native-test-target|native-test-characterization)$"]
+            context.request = replace(request, additional_targets=("Missing",))
+            context.resolved_test_targets = ()
+            with pytest.raises(errors.BuildToolError, match="Missing"):
+                build_core.perform_action(context, output)
+            build.assert_called_once()
+
     def test_selected_set_builds_only_resolved_cmake_targets(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         preset = self.make_preset()
         request = request_fixtures.command_request(

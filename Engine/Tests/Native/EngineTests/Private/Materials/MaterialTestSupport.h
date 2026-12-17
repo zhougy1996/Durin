@@ -395,7 +395,6 @@ namespace
 	public:
 		FRenderSceneHarness()
 		{
-			InitializeDObjectSystem();
 			if (!Durin::IsRenderingThreadRunning()) RenderingThread.emplace();
 			if (Durin::FMountPaths::FindMountForVirtualPath(
 					Durin::DMaterial::DefaultMaterialPackagePath))
@@ -459,7 +458,6 @@ namespace
 		FMaterialPreviewHarness()
 			: RendererLifecycle("MaterialPreviewRendererTest")
 		{
-			InitializeDObjectSystem();
 			if (!Durin::IsRenderingThreadRunning()) RenderingThread.emplace();
 			if (Durin::FMountPaths::FindMountForVirtualPath(
 					Durin::DMaterial::DefaultMaterialPackagePath))

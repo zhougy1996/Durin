@@ -170,5 +170,4 @@ namespace Durin
 		EMaterialFallbackReason Reason) -> void;
 	ENGINE_API auto GetMaterialFallbackDiagnosticsSnapshot()
 		-> FMaterialFallbackDiagnosticsSnapshot;
-	ENGINE_API auto ResetMaterialFallbackDiagnosticsForTests() -> void;
 }

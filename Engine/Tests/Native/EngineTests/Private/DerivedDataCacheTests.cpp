@@ -65,13 +65,13 @@ namespace
 			, Root(Testing::GetTestWorkDirectory() / Name)
 		{
 			Testing::RemoveTestWorkDirectory(Root);
-			FPaths::SetDerivedDataCacheDirForTests(Root.generic_string());
+			FPaths::SetDerivedDataCacheDir(Root.generic_string());
 		}
 
 		~FScopedCacheDirectory()
 		{
 			Durin::DerivedData::Private::ReleaseCacheStorageOwnership();
-			FPaths::SetDerivedDataCacheDirForTests(Previous);
+			FPaths::SetDerivedDataCacheDir(Previous);
 			Testing::RemoveTestWorkDirectory(Root);
 		}
 
@@ -1055,7 +1055,7 @@ TEST(FCacheStorageTests, GetsAndAtomicallyReplacesCanonicalEntries)
 TEST(FCacheStorageTests, NormalizesRootAndContainsBinaryKeyPaths)
 {
 	FScopedCacheDirectory Directory("CacheNormalizedRoot");
-	FPaths::SetDerivedDataCacheDirForTests(
+	FPaths::SetDerivedDataCacheDir(
 		(Directory.Root / "unused" / "..").generic_string());
 	FCacheStorage& Cache = DerivedData::GetCacheStorage();
 	const FCacheBucket Bucket = FCacheBucket::FromString("Test/Nested/Objects");
@@ -1585,13 +1585,13 @@ TEST(FCacheStorageTests, RecordTransactionsKeepTheirLeasedRootAcrossAllFiles)
 	FScopedCacheDirectory Second("TransactionRootSecond");
 	const auto Key = MakeKey(FCacheBucket::FromString("Ownership"), 'c');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2})), FSharedByteBuffer::Take(Bytes({3, 4}))});
-	FPaths::SetDerivedDataCacheDirForTests(First.Root.generic_string());
+	FPaths::SetDerivedDataCacheDir(First.Root.generic_string());
 	uint32 Checks = 0;
 	// Switch only through a synchronous test callback, after transaction admission.
 	// Production root changes still require drained work.
 	auto SwitchRoot = [&] {
 		if (++Checks == 2) {
-			FPaths::SetDerivedDataCacheDirForTests(Second.Root.generic_string());
+			FPaths::SetDerivedDataCacheDir(Second.Root.generic_string());
 			EXPECT_FALSE(MaintainCacheStorage({.Root = First.Root}));
 		}
 		return false;
@@ -1604,7 +1604,7 @@ TEST(FCacheStorageTests, RecordTransactionsKeepTheirLeasedRootAcrossAllFiles)
 	// The completed transaction released its request lease; changing roots also
 	// replaced the process lease, so maintenance can now acquire the first root.
 	EXPECT_TRUE(MaintainCacheStorage({.Root = First.Root}));
-	FPaths::SetDerivedDataCacheDirForTests(First.Root.generic_string()); Checks = 0;
+	FPaths::SetDerivedDataCacheDir(First.Root.generic_string()); Checks = 0;
 	auto Loaded = GetCacheBackend().Get({.Key = Key, .ShouldCancel = SwitchRoot});
 	ASSERT_TRUE(Loaded); ASSERT_TRUE(*Loaded); EXPECT_GE(Checks, 2u);
 	ASSERT_EQ((**Loaded).GetValues().size(), 2u);

@@ -24,7 +24,8 @@ thread and no live rendering thread. Initialization precedes rendering-thread
 launch and shutdown follows rendering-thread stop and join. Threaded RHI
 requires a running Core task scheduler. The host starts the scheduler before
 `FRHIThread::Start()` and stops it only after `FRHIThread::Stop()` joins the
-owner. Starting without a scheduler returns false before creating the thread.
+owner. Without a scheduler, `FRHIThread::Start()` returns false before creating
+the thread and threaded RHI initialization terminates the process.
 Inline execution does not install a dedicated RHI owner. These entry preconditions
 are checked in every build configuration. Actual ordering comes from the managed
 thread lifecycle, command queues, fences, and joins. Affinity checks do not acquire
@@ -66,13 +67,10 @@ failed-serial state machine. Enqueue transfers ownership of the work and returns
 serial. Submission to a closed queue, invalid work, self-enqueue, impossible
 frame counts, and serial overflow are fatal. Synchronous enqueue returns after
 execution and capture retirement.
-Backend `Init` owns partial-state cleanup before propagating its original
-exception to the initialization operation's handler. The RHI owner
-then destroys the failed backend and releases its module; it does not call
-runtime `Shutdown` on a partially initialized backend. Device/invariant failures
-stay terminal.
-Vulkan startup propagates original enumeration and initialization exceptions
-to that initialization boundary. Ordinary native resource factories use the
+During threaded startup the synchronous initialization command transfers
+backend exceptions to the game thread. Both execution modes report startup
+failures to standard error, attempt to flush the logger and immediately exit
+with a nonzero status. Ordinary native resource factories use the
 required-success contract below. Unpublished buffer, image, and view candidates
 retain scope ownership. Vulkan startup and swapchain configuration may use local
 human-readable reasons; swapchain status handling follows `vk::Result`.
@@ -848,10 +846,10 @@ recorded ownership and executor rules without creating another queue. See
 [Synchronous Compute Pipelines](SynchronousComputePipelines.md).
 
 Executor admission, serial wait, replay-context, queue, device-loss, and
-already-recorded command failures do not become a fallible result. Startup
-instance, device, and allocator creation also stays outside this surface: it
-aborts `RHIInit()`, rolls back the unpublished backend, and publishes one owned
-initialization diagnostic. Frame-critical staging, upload, readback, submission,
+already-recorded command failures do not become a fallible result. Instance,
+device and allocator creation failures during startup terminate the process
+through the [RHI initialization path](RHICapabilitiesAndVulkanStartup.md#startup-presentation-ownership).
+Frame-critical staging, upload, readback, submission,
 presentation, and admitted native-backing allocation remain terminal unless their own
 public contract explicitly permits failure.
 

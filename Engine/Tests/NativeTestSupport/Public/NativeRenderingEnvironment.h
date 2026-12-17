@@ -17,12 +17,15 @@ namespace Durin::Testing
 			ERHIInitializationMode Mode = ERHIInitializationMode::Headless,
 			FTaskEnvironmentOptions TaskOptions = {})
 			: Tasks(TaskOptions), Device(ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")), [=] {
-				if (!Backend) return RHIInit(Mode);
-				if (const char* Requested = std::getenv("DURIN_RHI_BACKEND");
-					Requested && ResolveRHIBackend(Requested) != Backend)
-					throw std::runtime_error("Rendering fixture requires a different RHI backend.");
-				FScopedEnvironmentVariable Override("DURIN_RHI_BACKEND", Backend == ERHIBackend::Vulkan ? "vulkan" : "metal");
-				return RHIInit(Mode);
+				std::optional<FScopedEnvironmentVariable> Override;
+				if (Backend)
+				{
+					if (const char* Requested = std::getenv("DURIN_RHI_BACKEND");
+						Requested && ResolveRHIBackend(Requested) != Backend)
+						throw std::runtime_error("Rendering fixture requires a different RHI backend.");
+					Override.emplace("DURIN_RHI_BACKEND", Backend == ERHIBackend::Vulkan ? "vulkan" : "metal");
+				}
+				RHIInit(Mode);
 			}, TaskOptions)
 		{
 			if (Backend && GetActiveRHIBackend() != Backend)

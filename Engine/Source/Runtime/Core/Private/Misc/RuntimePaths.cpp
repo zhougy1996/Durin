@@ -138,6 +138,14 @@ namespace Durin
             const auto User=ResolveRuntimeUserDataRoot(Text(Root,"ApplicationId"),LocalAppDataOverride);
             const auto Relation=User.lexically_relative(Base);
             if (!Relation.empty() && *Relation.begin()!="..") throw std::runtime_error("User data must be outside the immutable deployment");
+            // Check existing redirects without creating any of the consumers' directories.
+            for (const auto* Relative : {"Saved", "Saved/Configs", "Saved/Logs", "Saved/Crashes", "Cache", "Saved/Configs/DurinGame.yaml"})
+            {
+                std::filesystem::path Resolved;
+                std::error_code Error;
+                if (!FPaths::TryResolveContainedPath(User / Relative, User, Resolved, Error))
+                    throw std::runtime_error("User storage path escapes application data root: " + std::string(Relative));
+            }
             Result.Bindings["Saved"]=(User/"Saved").generic_string()+"/";
             Result.Bindings["Cache"]=(User/"Cache").generic_string()+"/";
             const auto Paths=Root.GetView("Paths");

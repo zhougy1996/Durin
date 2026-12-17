@@ -134,12 +134,12 @@ namespace
 				/ "StaticMeshThumbnailDDC" / Name)
 		{
 			Durin::Testing::RemoveTestWorkDirectory(Root);
-			Durin::FPaths::SetDerivedDataCacheDirForTests(Root.generic_string());
+			Durin::FPaths::SetDerivedDataCacheDir(Root.generic_string());
 		}
 
 		~FScopedThumbnailDerivedDataCache()
 		{
-			Durin::FPaths::SetDerivedDataCacheDirForTests(Previous);
+			Durin::FPaths::SetDerivedDataCacheDir(Previous);
 			Durin::Testing::RemoveTestWorkDirectory(Root);
 		}
 

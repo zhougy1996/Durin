@@ -1,9 +1,7 @@
 #pragma once
 
-#include "NativeAssetRuntimeTestSupport.h"
-#include "Tasks/TaskScheduler.h"
-
 #include "CoreMinimal.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "NativeAssetTestSupport.h"
 
@@ -15,11 +13,6 @@
 #include "Misc/Name.h"
 #include "Modules/ModuleTestSupport.h"
 #include "NativeDObjectTestSupport.h"
-
-inline auto InitializeDObjectSystem() -> void
-{
-	Durin::Testing::InitializeAssetSystemForTests();
-}
 
 // Runtime fixture cleanup uses only the package removal primitives.
 inline auto DeleteAssetClosureForTest(std::initializer_list<Durin::FPackagePath> Paths)

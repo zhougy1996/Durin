@@ -273,7 +273,6 @@ TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 		Durin::UnloadPackage(DefaultPath);
 	}
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::ResetMaterialFallbackDiagnosticsForTests();
 	const std::filesystem::path Root =
 		Durin::Testing::CreateTestFixtureDirectory("MissingDefaultMaterial");
 	const std::array Definitions{
@@ -287,12 +286,11 @@ TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
+	constexpr auto Reason = Durin::EMaterialFallbackReason::DefaultAssetUnavailable;
+	const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
 	EXPECT_FALSE(Durin::DMaterial::InitDefaultMaterials());
 	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
-	EXPECT_EQ(
-		Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(
-			Durin::EMaterialFallbackReason::DefaultAssetUnavailable),
-		1u);
+	EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 1u);
 	const Durin::FMaterialRenderRepresentation Error;
 	const auto Binding = GetMaterialBinding(Error);
 	EXPECT_EQ(Binding.BaseColor, Durin::FVector4f(1.0f, 0.0f, 1.0f, 1.0f));
@@ -301,19 +299,17 @@ TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 
 TEST(FErrorMaterialTests, MissingStructuralProxyUsesErrorWithoutAssetLookup)
 {
-	Durin::ResetMaterialFallbackDiagnosticsForTests();
 	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
+	constexpr auto Reason = Durin::EMaterialFallbackReason::MissingProxy;
+	const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
 	Durin::EnqueueRenderCommand("CaptureMissingProxyError",
 		[](Durin::FRHICommandListImmediate&) {
 			Durin::FStaticMeshBatchCaptureContext Capture;
 			EXPECT_EQ(Capture.ResolveMaterial(nullptr), nullptr);
 		});
 	WaitForRenderingThread();
-	EXPECT_EQ(
-		Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(
-			Durin::EMaterialFallbackReason::MissingProxy),
-		1u);
+	EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 1u);
 	RenderQueue.reset();
 }
 

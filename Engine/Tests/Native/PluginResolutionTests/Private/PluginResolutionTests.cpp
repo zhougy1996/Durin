@@ -454,6 +454,49 @@ namespace
 		}
 	}
 
+	TEST(PluginResolutionTests, ApplicationConfigPublishesMergedLoggingAndModuleSettings)
+	{
+		using namespace Durin;
+		const auto Root = Testing::CreateTestFixtureDirectory("RuntimeConfig");
+		const auto Save = [](const std::filesystem::path& File, std::string_view Text) {
+			std::filesystem::create_directories(File.parent_path());
+			return bool(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Text.data(), Text.size())), File));
+		};
+		const auto Project = Root / "ConfigTest.dproject";
+		const auto Defaults = Root / "Templates/TP_DurinEditor.yaml";
+		const auto User = Root / "Saved/Configs/DurinEditor.yaml";
+		ASSERT_TRUE(Save(Project, R"({"ProjectName":"ConfigTest","BaseModules":[]})"));
+		ASSERT_TRUE(Save(Defaults, "Core: {Logging: {ConsoleLevel: Info, FileLevel: Info, MaxSessions: 4}}\n"));
+		ASSERT_TRUE(Save(Root / "Configs/DurinEditor.yaml",
+			"Core: {Logging: {ConsoleLevel: Debug, FileLevel: Debug}}\nExample: {Enabled: true}\n"));
+		ASSERT_TRUE(IProjectManager::Get().LoadProjectFile(Project.generic_string()));
+		struct FReset
+		{
+			~FReset()
+			{
+				IProjectManager::Get().ClearCurrentProject();
+				std::string Error;
+				LoadAppConfigLayers({}, Error);
+			}
+		} Reset;
+
+		std::string Error;
+		ASSERT_TRUE(LoadRuntimeAppConfig(Defaults, User, Error)) << Error;
+		EXPECT_FALSE(std::filesystem::exists(User.parent_path()));
+		EXPECT_EQ(GetModuleConfig("Core").GetView("Logging").GetView("ConsoleLevel").GetString(), "Debug");
+		ASSERT_TRUE(Save(User, "Core: {Logging: {ConsoleLevel: Warn}}\n"));
+		ASSERT_TRUE(LoadRuntimeAppConfig(Defaults, User, Error)) << Error;
+		const auto Logging = GetModuleConfig("Core").GetView("Logging");
+		EXPECT_EQ(Logging.GetView("ConsoleLevel").GetString(), "Warn");
+		EXPECT_EQ(Logging.GetView("FileLevel").GetString(), "Debug");
+		EXPECT_EQ(Logging.GetView("MaxSessions").GetString(), "4");
+		EXPECT_EQ(GetModuleConfig("Example").GetView("Enabled").GetString(), "true");
+		ASSERT_TRUE(Save(User, "[malformed"));
+		EXPECT_FALSE(LoadRuntimeAppConfig(Defaults, User, Error));
+		EXPECT_NE(Error.find(User.generic_string()), std::string::npos);
+		EXPECT_EQ(GetModuleConfig("Core").GetView("Logging").GetView("ConsoleLevel").GetString(), "Warn");
+	}
+
 	TEST(PluginResolutionTests, FailedAdmissionAndQueriesPreserveActiveSnapshot)
 	{
         std::string Error;

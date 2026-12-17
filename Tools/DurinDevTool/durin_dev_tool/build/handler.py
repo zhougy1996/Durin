@@ -56,22 +56,26 @@ def request_from_namespace(namespace: argparse.Namespace) -> BaseRequest:
             fresh=bool(namespace_value(namespace, "fresh", False)),
             defines=tuple(namespace_value(namespace, "defines", ())),
         )
-    if action is Action.BUILD:
-        return BuildRequest(
+    if action in {Action.BUILD, Action.REBUILD}:
+        request_type = BuildRequest if action is Action.BUILD else RebuildRequest
+        target = str(namespace_value(namespace, "target", "all"))
+        additional = namespace_value(namespace, "additional_targets", ())
+        return request_type(
             context=context,
             output=output,
-            target=str(namespace_value(namespace, "target", "all")),
-        )
-    if action is Action.REBUILD:
-        return RebuildRequest(
-            context=context,
-            output=output,
-            target=str(namespace_value(namespace, "target", "all")),
+            target=target,
+            additional_targets=tuple(name for name in dict.fromkeys(additional) if name != target),
         )
     if action is Action.TEST:
         positional_selection = str(namespace_value(namespace, "selection", ""))
-        positional_filter = str(namespace_value(namespace, "case_filter", ""))
+        selectors = namespace_value(namespace, "selectors", ())
         listing = positional_selection == "list"
+        positional_filter = ""
+        if listing or any(mark in name for name in selectors for mark in ".*?:/"):
+            if len(selectors) > 1:
+                raise BuildToolError("Use one list query or one case filter for a single target.")
+            positional_filter = selectors[0] if selectors else ""
+            selectors = ()
         if listing and namespace_value(namespace, "timeout", None) is not None:
             raise BuildToolError("--timeout requires test execution.")
         report_path = namespace_value(namespace, "report", None)
@@ -79,6 +83,7 @@ def request_from_namespace(namespace: argparse.Namespace) -> BaseRequest:
             context=context,
             output=output,
             target="" if listing else positional_selection,
+            additional_targets=tuple(name for name in dict.fromkeys(selectors) if name != positional_selection),
             test_filter="" if listing else positional_filter,
             test_operation="list" if listing else "run",
             test_query=positional_filter if listing else "",

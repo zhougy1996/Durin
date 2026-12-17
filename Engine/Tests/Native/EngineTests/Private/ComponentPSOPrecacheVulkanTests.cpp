@@ -57,10 +57,8 @@ TEST(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRet
 	Durin::Tests::FScopedComponentPSOPrecacheMode PrecacheMode(Durin::EComponentPSOPrecacheMode::Enabled);
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
@@ -168,9 +166,8 @@ TEST(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateCur
 {
 	Durin::Tests::FScopedComponentPSOPrecacheMode PrecacheMode(Durin::EComponentPSOPrecacheMode::Enabled);
 	using namespace Durin; using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();

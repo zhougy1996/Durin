@@ -37,7 +37,7 @@ namespace Durin::VulkanRHI
 
 		auto StartDevice() -> void
 		{
-			DeviceScope.emplace(ERHIExecutionMode::Threaded, [] { return RHIInit(ERHIInitializationMode::Headless); },
+			DeviceScope.emplace(ERHIExecutionMode::Threaded, [] { RHIInit(ERHIInitializationMode::Headless); },
 				Testing::FTaskEnvironmentOptions{.Workers = 1});
 			ASSERT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
 		}

@@ -14,7 +14,7 @@ def validate_target(target: str, *, action: Action) -> None:
     if not target:
         raise BuildToolError(f"{action.value} requires <target-name>.")
     allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-")
-    if any(character not in allowed for character in target):
+    if target.startswith("-") or any(character not in allowed for character in target):
         raise BuildToolError(f'Build target contains unsupported characters: "{target}"')
 
 
@@ -66,8 +66,12 @@ def normalize_run_request(
 
 
 def validate_request(request: ConcreteRequest, preset: ConfigurePreset) -> None:
-    if request.action is Action.BUILD:
-        validate_target(request.target, action=request.action)
+    if request.action in {Action.BUILD, Action.REBUILD}:
+        targets = (request.target, *request.additional_targets)
+        for name in targets:
+            validate_target(name, action=request.action)
+        if request.additional_targets and any(name in {"all", "clean"} for name in targets):
+            raise BuildToolError("Run all or clean separately from named build targets.")
     if request.action is Action.TEST:
         if request.test_operation == "run" and not request.target:
             raise BuildToolError(
@@ -83,10 +87,14 @@ def validate_request(request: ConcreteRequest, preset: ConfigurePreset) -> None:
                 raise BuildToolError("--test-jobs requires test execution.")
         if request.target.casefold() in {"fast-all", "explain"}:
             raise BuildToolError("Use test list to find a target or @domain.")
-        if request.test_operation == "list" or request.target.startswith("@") or request.target.casefold() == "all":
+        if request.additional_targets:
+            for name in (request.target, *request.additional_targets):
+                if name.startswith("@") or name.casefold() in {"all", "list"}:
+                    raise BuildToolError("Multiple selections require exact native-test target names.")
+                validate_target(name, action=request.action)
+        if (request.additional_targets or request.test_operation == "list"
+                or request.target.startswith("@") or request.target.casefold() == "all"):
             if request.test_isolate or request.test_filter:
-                raise BuildToolError("Case filters and --isolate require a named test target.")
-    if request.action is Action.REBUILD and request.target:
-        validate_target(request.target, action=request.action)
+                raise BuildToolError("Case filters and --isolate require a named test target on its own.")
     if request.action is Action.TEST and not preset_cache_bool(preset, "BUILD_TESTING"):
         raise BuildToolError(f'Preset "{preset.name}" does not enable BUILD_TESTING.')

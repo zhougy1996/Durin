@@ -1,3 +1,4 @@
+#include "NativeAssetRuntimeTestSupport.h"
 #include "EngineTestSupport.h"
 #include "MaterialShaderInventoryTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
@@ -38,7 +39,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	Paths.Bindings = {{"Engine", Scratch.generic_string() + "/"}, {"EngineContent", FPaths::EngineContentDir()},
 		{"ThirdParty", FPaths::EngineThirdPartyRuntimeBinariesDir()}};
 	ASSERT_TRUE(PublishRuntimePathContext(std::move(Paths)));
-	InitializeDObjectSystem();
+	Testing::InitializeAssetSystemForTests();
 	InitializeAssetCompilingManager();
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir(), true, false);

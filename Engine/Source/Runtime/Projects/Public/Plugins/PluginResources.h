@@ -29,6 +29,10 @@ namespace Durin
         FPluginResources& OutResources, std::vector<std::string>& OutDiagnostics, std::string& OutReason) -> bool;
     // Frozen at process admission, independent of pending descriptor edits.
     PROJECTS_API auto GetActivePluginResources() -> const FPluginResources&;
+    // Publish the runtime variant's application settings once after plugin admission.
+    PROJECTS_API auto LoadRuntimeAppConfig(std::string& OutReason) -> bool;
+    PROJECTS_API auto LoadRuntimeAppConfig(const std::filesystem::path& Defaults,
+        const std::filesystem::path& UserConfig, std::string& OutReason) -> bool;
     // Reads defaults in dependency order, then the authored project file. Never saves defaults.
     PROJECTS_API auto LoadProjectConfig(const std::filesystem::path& File,
         FYamlDocument& OutDocument, std::string& OutReason) -> bool;

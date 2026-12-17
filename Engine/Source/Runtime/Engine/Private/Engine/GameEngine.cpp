@@ -36,7 +36,6 @@ namespace Durin
 
 	auto DGameEngine::Init(const FEngineInitContext& Context) -> bool
 	{
-
 		if (!DEngine::Init(Context))
 		{
 			if (bShutdownRequested) FailStartup("Game engine services could not initialize.");
@@ -52,8 +51,6 @@ namespace Durin
 		const auto& GameWindow = Context.StartupWindow;
 		if (!GameWindow || !GameWindow->GetNativeWindow())
 			return FailInitialization("Game initialization requires a native startup window.");
-		if (!Mona::FMonaApplication::IsInitialized() || !Mona::FMonaApplication::Get().GetRenderer())
-			return FailInitialization("Game initialization requires Mona window presentation services.");
 		auto& MonaApp = Mona::FMonaApplication::Get();
 		if (!MonaApp.GetRenderer()->CreateViewport(GameWindow))
 			return FailInitialization("Game viewport creation failed.");

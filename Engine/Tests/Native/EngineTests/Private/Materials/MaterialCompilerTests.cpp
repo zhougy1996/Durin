@@ -523,13 +523,13 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	const auto PreviousCache = FPaths::DerivedDataCacheDir();
-	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "StageProducts").generic_string());
+	FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "StageProducts").generic_string());
 	FMaterialShaderMap::ClearCache();
 	ShaderBuildPrivate::ResetServiceForTests();
 	struct FRestoreStageCache {
 		std::string Path;
 		~FRestoreStageCache() {
-			FPaths::SetDerivedDataCacheDirForTests(Path);
+			FPaths::SetDerivedDataCacheDir(Path);
 			ShaderBuildPrivate::ResetServiceForTests();
 			FMaterialShaderMap::ClearCache();
 		}
@@ -2308,8 +2308,8 @@ TEST(FMaterialProgramNormalizationTests, SharedAndDuplicatedProductsHaveOneIdent
 	const auto Index = B.IR.GetAttribute(P::MP_BaseColor).ExpressionIndex;
 	EXPECT_EQ(Index, B.IR.GetAttribute(P::MP_EmissiveColor).ExpressionIndex);
 	const auto OldCache = FPaths::DerivedDataCacheDir();
-	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "SharedOrigins").generic_string());
-	struct FRestore { std::string Path; ~FRestore() { FPaths::SetDerivedDataCacheDirForTests(Path); } } Restore{OldCache};
+	FPaths::SetDerivedDataCacheDir((Testing::GetTestWorkDirectory() / "SharedOrigins").generic_string());
+	struct FRestore { std::string Path; ~FRestore() { FPaths::SetDerivedDataCacheDir(Path); } } Restore{OldCache};
 
 	const auto Baseline = MaterialBuildPrivate::TranslateMaterialInput(Shared);
 	ASSERT_TRUE(Baseline);

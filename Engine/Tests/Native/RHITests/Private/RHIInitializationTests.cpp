@@ -186,7 +186,7 @@ namespace Durin
 			{
 				const auto Mode = bThreaded ? ERHIExecutionMode::Threaded : ERHIExecutionMode::Inline;
 				Testing::FScopedRHIEnvironment Environment(Mode, [&] {
-					return RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), bThreaded,
+					RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), bThreaded,
 						ERHIInitializationMode::Headless);
 				});
 				EXPECT_EQ(IsTaskSchedulerRunning(), HadTasks || bThreaded);
@@ -241,19 +241,6 @@ namespace Durin
 		}
 	}
 
-	TEST(FRHIInitializationTests, RejectedBackendRestoresExecutionAndTaskOwnership)
-	{
-		const auto Previous = ExecutionOverride();
-		const bool HadTasks = IsTaskSchedulerRunning();
-		EXPECT_THROW(Testing::FScopedRHIEnvironment(ERHIExecutionMode::Threaded, [] {
-			return RHIInitWithBackendForTests(nullptr, true, ERHIInitializationMode::Headless);
-		}), std::runtime_error);
-		EXPECT_EQ(GDynamicRHI, nullptr);
-		EXPECT_EQ(GRHIThread, nullptr);
-		EXPECT_EQ(IsTaskSchedulerRunning(), HadTasks);
-		EXPECT_EQ(Previous, ExecutionOverride());
-	}
-
 	TEST(FRHIInitializationTests, EarlyReturnReleasesOnlyTheOwnedDevice)
 	{
 		Testing::FScopedTaskEnvironment Tasks;
@@ -261,14 +248,13 @@ namespace Durin
 		FInitializationObservation Observation;
 		const auto TryNestedDevice = [&] {
 			Testing::FScopedRHIEnvironment Owner(ERHIExecutionMode::Threaded, [&] {
-				return RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), true,
+				RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), true,
 					ERHIInitializationMode::Headless);
 			});
 			try
 			{
 				Testing::FScopedRHIEnvironment Nested(ERHIExecutionMode::Inline, [] {
 					ADD_FAILURE() << "Nested initialization reached the backend.";
-					return false;
 				});
 			}
 			catch (const std::runtime_error&)
@@ -293,9 +279,9 @@ namespace Durin
 		{
 			EXPECT_DEATH(([](bool bShutdown) {
 				FInitializationObservation Observation;
-				if (bShutdown && !RHIInitWithBackendForTests(
+				if (bShutdown) RHIInitWithBackendForTests(
 					new FTestDynamicRHI(Observation), false,
-					ERHIInitializationMode::Headless)) return;
+					ERHIInitializationMode::Headless);
 				FBlockedRenderer Runnable;
 				std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(
 					&Runnable, "LifecycleExclusionTest", 0,
@@ -327,8 +313,8 @@ namespace Durin
 	TEST(FRHIInitializationTests, WindowedDeviceInitializationNeedsNoWindowHandle)
 	{
 		FInitializationObservation Observation;
-		ASSERT_TRUE(RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), false,
-			ERHIInitializationMode::Windowed));
+		RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), false,
+			ERHIInitializationMode::Windowed);
 		RHIExit();
 		EXPECT_EQ(Observation.InitializationMode, ERHIInitializationMode::Windowed);
 		EXPECT_EQ(Observation.DestructionCount, 1u);

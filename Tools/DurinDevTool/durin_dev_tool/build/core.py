@@ -118,6 +118,8 @@ def cmake_build_target(context: BuildContext) -> str:
         return ";".join(context.resolved_test_targets)
     if context.request.action is Action.TEST and context.target == "all":
         return ALL_NATIVE_TESTS_TARGET
+    if context.request.action in {Action.BUILD, Action.REBUILD, Action.TEST} and context.request.additional_targets:
+        return ";".join((context.request.target, *context.request.additional_targets))
     return context.target
 
 
@@ -221,6 +223,10 @@ def perform_action(
             # incompatible state.
             fresh=cache_file.exists(),
         )
+
+    if request.action is Action.TEST and request.additional_targets:
+        # A fresh tree has its registry only after configuration.
+        context.resolved_test_targets = resolve_configured_selection(context).names
 
     with output.stage("Build"):
         targets = target.split(";")

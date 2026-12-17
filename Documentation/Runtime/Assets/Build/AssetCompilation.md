@@ -4,7 +4,7 @@ Summary: Define the Engine-owned object-aware compilation aggregate, class routi
 
 Modules: Engine, Launch, TextureCompressor, MeshBuilder
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-17
 
 `FAssetCompilingManager` is the one process authority for asynchronous asset
 compilation. Launch starts it after Core task scheduling and pumps it once per
@@ -207,9 +207,9 @@ complete candidate, then commits source/settings/platform data through a private
 member without reopening the public setter mutation barrier.
 Builder identity and target/profile remain at the DDC boundary. Object completion
 carries only the selected source identity and settings needed for application,
-independently of GPU resource readiness. `BuildElapsedNanoseconds` measures wall time from
-worker dispatch start to build completion, including asynchronous cache I/O;
-it is not CPU execution time. Queue wait and owner completion timing are separate.
+independently of GPU resource readiness. Texture diagnostics report queue wait,
+estimated working-set bytes and result bytes. Queue wait ends when the worker
+starts or when the manager records a result for work that never started.
 Working-set estimates read dimensions from captured source metadata. There is no
 preparation timer around the move of that request value. Synchronous platform-data
 builds return a complete product or an error without output parameters. The

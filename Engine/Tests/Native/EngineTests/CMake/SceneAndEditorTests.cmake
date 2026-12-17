@@ -813,7 +813,7 @@ durin_add_native_test(TextureCookIntegrationTests
 
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Owns the renderer and Vulkan cooked-texture lifecycle."
 )

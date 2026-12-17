@@ -171,7 +171,7 @@ durin_add_native_test(TextureThumbnailTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS task authored-shaders asset-build-modules
+	ENVIRONMENTS task authored-shaders asset-build-modules asset
 	HEAVY_RUNTIME_RATIONALE "Exercises the TextureEditor-owned Texture2D and TextureCube thumbnail extensions."
 )
 

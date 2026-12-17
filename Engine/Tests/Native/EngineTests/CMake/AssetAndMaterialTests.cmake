@@ -25,7 +25,7 @@ durin_add_native_test(AssetCompilingManagerTests
 )
 
 durin_add_native_test(CookedMeshLoadingTests
-	ENVIRONMENTS task
+	ENVIRONMENTS task asset
 	KIND contract
 	DOMAINS asset-workflow static-mesh
 	MODULES engine

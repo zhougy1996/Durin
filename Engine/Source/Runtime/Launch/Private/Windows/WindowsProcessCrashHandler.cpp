@@ -350,6 +350,10 @@ namespace Durin
 		Root = Root.lexically_normal();
 		if (!Root.is_absolute()) return false;
 		if (!IsValidWindowsProcessCrashSavedDirectory(std::filesystem::path(SavedDirectory))) return false;
+		// The fault handler can only create the final Crashes directory with CreateDirectoryW.
+		std::error_code Error;
+		std::filesystem::create_directories(Root.parent_path(), Error);
+		if (Error) return false;
 		ApplyWindowsProcessCrashRetention(Root, CrashRetentionCount, CrashRetentionDays, PartialCrashRetentionDays);
 		const std::wstring WideRoot = Root.wstring();
 		const uint32 NextIndex = 1 - GCrashHandler.RootIndex.load(std::memory_order_relaxed);

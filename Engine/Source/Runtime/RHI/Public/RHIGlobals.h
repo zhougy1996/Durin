@@ -29,7 +29,7 @@ namespace Durin
 		Metal
 	};
 
-	// macOS prefers Metal; other platforms prefer Vulkan. Explicit values are strict.
+	// Select one backend. Defaults are Metal on macOS and Vulkan elsewhere.
 	RHI_API auto ResolveRHIBackend(const char* ConfiguredBackend)
 		-> std::optional<ERHIBackend>;
 
@@ -43,7 +43,8 @@ namespace Durin
 	RHI_API auto ResolveRHIExecutionMode(const char* ConfiguredMode)
 		-> ERHIExecutionMode;
 
-	RHI_API auto RHIInit(ERHIInitializationMode Mode = ERHIInitializationMode::Windowed) -> bool;
+	// Returns only after successful startup. Initialization failure terminates the process.
+	RHI_API auto RHIInit(ERHIInitializationMode Mode = ERHIInitializationMode::Windowed) -> void;
 	// Published by successful RHI initialization before the rendering thread starts.
 	RHI_API auto IsRHIInitialized() -> bool;
 	RHI_API auto RHIExit() -> void;
@@ -56,5 +57,5 @@ namespace Durin
 	RHI_API auto RHIInitWithBackendForTests(
 		FDynamicRHI* Backend,
 		bool bThreaded,
-		ERHIInitializationMode Mode) -> bool;
+		ERHIInitializationMode Mode) -> void;
 }

@@ -122,7 +122,7 @@ TEST(FStaticMeshBuildQualificationTests, ColdAndWarmRenderAndCollision)
 	uint64 CollisionBytes = 0;
 	for (uint32 Round = 0; Round < 4; ++Round)
 	{
-		FPaths::SetDerivedDataCacheDirForTests((Root / std::to_string(Round)).generic_string());
+		FPaths::SetDerivedDataCacheDir((Root / std::to_string(Round)).generic_string());
 		for (uint32 Warm = 0; Warm < 2; ++Warm)
 		{
 			const auto Before = Probe->GetReadStats();
@@ -179,7 +179,7 @@ TEST(FStaticMeshBuildQualificationTests, TypedStorageTransferAlternatives)
 	using namespace Durin;
 	FScopedDerivedDataCacheRestore RestoreCache;
 	const auto Root = Testing::CreateTestFixtureDirectory("TypedStorageTransfer");
-	FPaths::SetDerivedDataCacheDirForTests(Root.generic_string());
+	FPaths::SetDerivedDataCacheDir(Root.generic_string());
 	auto Geometry = MakeTransferGeometry(100000);
 	FCookBodySetupInfo CollisionInput{.Mode = EBodySetupCollisionSourceMode::TriangleMeshFromLOD0};
 	CollisionInput.TriangleMeshDesc.Positions = Geometry.Sections.front().Positions;

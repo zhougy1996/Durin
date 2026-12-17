@@ -282,7 +282,7 @@ namespace Durin
 			if (RequestState->PhaseHook) RequestState->PhaseHook(ETexture2DCompilationPhase::Building);
 #if DURIN_WITH_EDITOR
 			auto& Owner = *RequestState->BuildOperation;
-			auto Complete = [Self = shared_from_this(), RequestState, Result = std::move(Result), BuildStart]
+			auto Complete = [Self = shared_from_this(), RequestState, Result = std::move(Result)]
 				(TexturePrivate::FTextureBuildCompletion&& Build) mutable {
 				try
 				{
@@ -299,7 +299,6 @@ namespace Durin
 							Result.Metrics.ResultBytes = PlatformDataBytes(*Result.PlatformData);
 						}
 					}
-					Result.Metrics.BuildElapsedNanoseconds = NowNanoseconds() - BuildStart;
 					Self->UpdateDiagnostic(RequestState, Result);
 				}
 				catch (...) { Result = MakeIssueResult(*RequestState, DerivedData::EStatus::Error, "Texture build task failed."); }
@@ -406,14 +405,9 @@ namespace Durin
 				else if (Result.Status == DerivedData::EStatus::Error && Result.Diagnostic.empty())
 					Result.Diagnostic = "Texture build failed.";
 				UpdateDiagnostic(Ready, Result, false);
-				const uint64 CompletionStart = NowNanoseconds();
 				auto Completion = std::move(Ready->Completion);
 				try { if (Completion) Completion(std::move(Result)); }
 				catch (...) { DURIN_ERROR_CATEGORY("Texture", "Texture2D compilation completion callback threw an exception."); }
-				{
-					std::lock_guard RequestLock(Ready->Progress->Mutex);
-					Ready->Progress->Diagnostic.Metrics.CompletionNanoseconds = NowNanoseconds() - CompletionStart;
-				}
 				{
 					std::lock_guard Lock(Mutex);
 					Ready->Task = {};
@@ -542,9 +536,6 @@ namespace Durin
 		auto Result = Diagnostic;
 		if (Result.Phase == ETexture2DCompilationPhase::Queued)
 			Result.QueuedNanoseconds = NowNanoseconds() - EnqueueNanoseconds;
-		else if (BuildStartNanoseconds != 0
-			&& Result.Phase == ETexture2DCompilationPhase::Building)
-			Result.Metrics.BuildElapsedNanoseconds = NowNanoseconds() - BuildStartNanoseconds;
 		return Result;
 	}
 

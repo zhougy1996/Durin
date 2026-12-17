@@ -1,3 +1,4 @@
+#include "NativeAssetEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "GBufferReadbackTestSupport.h"
@@ -106,13 +107,13 @@ namespace
 		if (!Durin::Tests::GQualificationWarmup && GGraphBatchCounts) GGraphBatchCounts->push_back(SubmissionBatches);
 	}
 
-	class FGBufferQualificationEnvironment final : public testing::Environment
+	class FGBufferQualificationEnvironment final : public Durin::Testing::FAssetEnvironment
 	{
 	public:
 		auto SetUp() -> void override
 		{
 			Tasks.emplace();
-			InitializeDObjectSystem();
+			ASSERT_NO_FATAL_FAILURE(FAssetEnvironment::SetUp());
 			Durin::InitializeAssetCompilingManager();
 			MountRegistry = std::make_unique<
 				Durin::Testing::FScopedMountRegistryFixture>();
@@ -123,6 +124,7 @@ namespace
 		auto TearDown() -> void override
 		{
 			Durin::ShutdownAssetCompilingManager();
+			FAssetEnvironment::TearDown();
 			MountRegistry.reset();
 			Tasks.reset();
 		}

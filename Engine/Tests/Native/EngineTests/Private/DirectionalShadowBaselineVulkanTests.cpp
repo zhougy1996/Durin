@@ -1,3 +1,4 @@
+#include "NativeAssetEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "../../SceneViewWarmup.h"
 #include "Materials/MaterialInterface.h"
@@ -82,13 +83,11 @@ namespace
 	constexpr uint32 CaptureHeight = 257;
 
 	class FDirectionalShadowAssetCompilingEnvironment final
-		: public testing::Environment
+		: public Durin::Testing::FAssetEnvironment
 	{
 	public:
 		auto SetUp() -> void override
 		{
-			Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-			Durin::GIsGameThreadIdInitialized = true;
 			const auto Root = Durin::Testing::CreateTestFixtureDirectory("ShadowDepthQualification");
 			std::filesystem::create_directories(Root / "Source");
 			const auto Source = Durin::Tests::DepthCaptureSource;
@@ -96,7 +95,7 @@ namespace
 				reinterpret_cast<const std::byte*>(Source.data()), Source.size()), Root / "Source/Depth.slang"));
 			Durin::FShaderPaths::RegisterMountPoint("/GeometryQualification/",
 				(Root / "Source").generic_string(), (Root / "Cache").generic_string());
-			InitializeDObjectSystem();
+			ASSERT_NO_FATAL_FAILURE(FAssetEnvironment::SetUp());
 			ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 			ASSERT_TRUE(Durin::RefreshAssetRegistry());
 			Durin::InitializeAssetCompilingManager();
@@ -108,6 +107,7 @@ namespace
 		{
 			Durin::Tests::GeometryDepthCaptureOutput = {};
 			Durin::ShutdownAssetCompilingManager();
+			FAssetEnvironment::TearDown();
 			Durin::FModuleManager::Get().ShutdownModule("ShaderBuild");
 		}
 	};

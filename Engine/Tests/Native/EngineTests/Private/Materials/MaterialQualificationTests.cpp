@@ -160,7 +160,7 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 		~FRestore()
 		{
 			ShaderBuildPrivate::ResetServiceForTests();
-			FPaths::SetDerivedDataCacheDirForTests(Previous);
+			FPaths::SetDerivedDataCacheDir(Previous);
 			for (auto* Owner : Owners) MarkAsGarbage(Owner);
 			CollectGarbage(Durin::EObjectFlags::Standalone);
 		}
@@ -176,7 +176,7 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 		for (uint32 Sample = 0; Sample < 5; ++Sample)
 		{
 			const auto CachePath = Root / std::format("cache-{}-{}", Workload, Sample);
-			FPaths::SetDerivedDataCacheDirForTests(CachePath.generic_string());
+			FPaths::SetDerivedDataCacheDir(CachePath.generic_string());
 			for (uint32 Mode = 0; Mode < 3; ++Mode)
 			{
 				if (Mode < 2) ShaderBuildPrivate::ResetServiceForTests();
@@ -235,14 +235,14 @@ TEST_F(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
 	auto& Manager = FShaderCompilingManager::Get();
 	const auto Previous = FPaths::DerivedDataCacheDir();
-	struct FRestore { std::string Previous; ~FRestore() { FShaderCompilingManager::Get().FinishAllCompilation(); ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); FPaths::SetDerivedDataCacheDirForTests(Previous); } } Restore{Previous};
+	struct FRestore { std::string Previous; ~FRestore() { FShaderCompilingManager::Get().FinishAllCompilation(); ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache(); FPaths::SetDerivedDataCacheDir(Previous); } } Restore{Previous};
 	const auto Root = Testing::GetTestWorkDirectory() / "ParallelProgramCompilation";
 	std::filesystem::create_directories(Root);
 	std::string Csv = "sample,workload,materials,elapsed_us,compilations,ddc_hits,memory_hits,peak_active_shaders,peak_output_reservation_bytes,process_peak_working_set_bytes\n";
 	for (uint32 Sample = 0; Sample < 5; ++Sample) {
 		for (uint32 Workload = 0; Workload < 3; ++Workload) {
 			if (Workload != 2) {
-				FPaths::SetDerivedDataCacheDirForTests((Root / std::format("cache-{}-{}", Sample, Workload)).generic_string());
+				FPaths::SetDerivedDataCacheDir((Root / std::format("cache-{}-{}", Sample, Workload)).generic_string());
 				ShaderBuildPrivate::ResetServiceForTests(); FMaterialShaderMap::ClearCache();
 			}
 			const uint32 Count = Workload == 1 ? 4 : 1;
@@ -295,7 +295,7 @@ static void MeasurePublicationWorkloads(bool Async)
 	using namespace Durin;
 	ASSERT_NE(IShaderBuildModule::Get(), nullptr);
 	const auto Previous = FPaths::DerivedDataCacheDir();
-	struct FRestore { std::string Previous; ~FRestore() { ShaderBuildPrivate::ResetServiceForTests(); FPaths::SetDerivedDataCacheDirForTests(Previous); } } Restore{Previous};
+	struct FRestore { std::string Previous; ~FRestore() { ShaderBuildPrivate::ResetServiceForTests(); FPaths::SetDerivedDataCacheDir(Previous); } } Restore{Previous};
 	const char* Label = Async ? "MaterialAsyncPublication" : "MaterialPublicationBaseline";
 	const auto Root = Testing::GetTestWorkDirectory() / Label;
 	std::filesystem::create_directories(Root);
@@ -305,7 +305,7 @@ static void MeasurePublicationWorkloads(bool Async)
 	for (uint32 Workload = 0; Workload < 3; ++Workload)
 		for (uint32 Sample = 0; Sample < 5; ++Sample)
 		{
-			FPaths::SetDerivedDataCacheDirForTests((Root / std::format("cache-{}-{}", Workload, Sample)).generic_string());
+			FPaths::SetDerivedDataCacheDir((Root / std::format("cache-{}-{}", Workload, Sample)).generic_string());
 			for (uint32 Mode = 0; Mode < 3; ++Mode)
 			{
 				auto* Material = NewObject<DMaterial>();
@@ -384,7 +384,7 @@ TEST_F(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
 	struct FRestore
 	{
 		std::string Previous;
-		~FRestore() { ShaderBuildPrivate::ResetServiceForTests(); FPaths::SetDerivedDataCacheDirForTests(Previous); }
+		~FRestore() { ShaderBuildPrivate::ResetServiceForTests(); FPaths::SetDerivedDataCacheDir(Previous); }
 	} Restore{Previous};
 	const auto Root = Testing::GetTestWorkDirectory() / "MaterialModuleIR";
 	using FHashes = std::map<std::string, FXxHash128>;
@@ -393,7 +393,7 @@ TEST_F(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
 		std::array<FHashes, 5> Products;
 		const auto Run = [&](uint32 Index, EModuleCacheReset Cache, EMaterialShadingModel Model)
 		{
-			FPaths::SetDerivedDataCacheDirForTests((Root / std::format("{}-{}", Sample, Index)).generic_string());
+			FPaths::SetDerivedDataCacheDir((Root / std::format("{}-{}", Sample, Index)).generic_string());
 			ShaderBuildPrivate::ResetServiceForTests({}, Cache);
 			FMaterialShaderMap::ClearCache();
 			auto* Material = NewObject<DMaterial>();

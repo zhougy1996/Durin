@@ -1493,7 +1493,7 @@ namespace
 		const std::filesystem::path DerivedDataRoot =
 			Durin::Testing::GetTestWorkDirectory() / "DerivedDataCache";
 		Durin::Testing::RemoveTestWorkDirectory(DerivedDataRoot);
-		Durin::FPaths::SetDerivedDataCacheDirForTests(
+		Durin::FPaths::SetDerivedDataCacheDir(
 			DerivedDataRoot.generic_string());
 		Durin::Testing::RegisterMountPointForTests(
 			"/TestAssets/", Root.generic_string() + "/");
@@ -11590,7 +11590,7 @@ TEST_F(FPackageAssetTests, PersistentRegistryReconcilesChangesAndRecoversFromInv
 	std::filesystem::copy_file(AlphaFixture, ContentA / "Alpha.dasset");
 	std::filesystem::copy_file(BetaFixture, ContentA / "Beta.dasset");
 	Durin::Testing::RegisterMountPointForTests("/TestAssets/", ContentA.generic_string() + "/");
-	Durin::FPaths::SetDerivedDataCacheDirForTests(CacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(CacheRoot.generic_string());
 	const uint64 RevisionBeforeInitialScan =
 		Durin::GetAssetCatalogRevision();
 	const auto InitialRefresh = Durin::RefreshAssetRegistry(
@@ -11704,7 +11704,7 @@ TEST_F(FPackageAssetTests, PersistentRegistryReconcilesChangesAndRecoversFromInv
 
 	const auto BlockedCacheRoot = WorkRoot / "BlockedCacheRoot";
 	WriteTestBytes(BlockedCacheRoot, CorruptCache);
-	Durin::FPaths::SetDerivedDataCacheDirForTests(BlockedCacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(BlockedCacheRoot.generic_string());
 	const auto BlockedCacheRefresh = Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation);
 	ASSERT_TRUE(BlockedCacheRefresh);
@@ -11753,7 +11753,7 @@ TEST_F(FPackageAssetTests, RegistryDuplicatePathsReadOnlyTheAcceptedReferenceSou
 			.bContentWritable = true}};
 	Durin::Testing::FScopedMountRegistryFixture Mounts(Definitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
-	Durin::FPaths::SetDerivedDataCacheDirForTests(CacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(CacheRoot.generic_string());
 	const Durin::FAssetCatalogSnapshot BeforeRefresh =
 		Durin::CaptureAssetCatalogSnapshot();
 	const Durin::FAssetCatalogRefreshResult Refresh =
@@ -11785,7 +11785,7 @@ TEST_F(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnore
 	Durin::Testing::RemoveTestWorkDirectory(WorkRoot);
 	std::filesystem::create_directories(ContentRoot);
 	Durin::Testing::RegisterMountPointForTests("/TestAssets/", ContentRoot.generic_string() + "/");
-	Durin::FPaths::SetDerivedDataCacheDirForTests(CacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(CacheRoot.generic_string());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 	const uint64 EmptyRegistryRevision = Durin::GetAssetCatalogRevision();
@@ -11848,7 +11848,7 @@ TEST_F(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnore
 	const auto BlockedCacheRoot = WorkRoot / "BlockedCacheRoot";
 	const std::array<std::byte, 3> Blocker = {std::byte{1}, std::byte{2}, std::byte{3}};
 	WriteTestBytes(BlockedCacheRoot, Blocker);
-	Durin::FPaths::SetDerivedDataCacheDirForTests(BlockedCacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(BlockedCacheRoot.generic_string());
 	ImportedAsset = Durin::LoadObject<DPackageAssetForTest>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(ImportedPath));
 	ASSERT_NE(ImportedAsset, nullptr);
 	ImportedAsset->Value = 42;
@@ -11861,7 +11861,7 @@ TEST_F(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnore
 	ASSERT_TRUE(After) << After.error().GetMessage();
 	EXPECT_EQ(*After, *Before);
 
-	Durin::FPaths::SetDerivedDataCacheDirForTests(CacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(CacheRoot.generic_string());
 	RestartAssetRuntimeForTests();
 	const auto Retried = Durin::RefreshAssetRegistry();
 	ASSERT_TRUE(Retried);
@@ -11876,7 +11876,7 @@ TEST_F(FPackageAssetTests, SoftReferenceCacheUsesCheapMetadataAndFullValidationW
 	const auto CacheRoot =
 		Durin::Testing::GetTestWorkDirectory() / "SoftReferenceDerivedDataCache";
 	Durin::Testing::RemoveTestWorkDirectory(CacheRoot);
-	Durin::FPaths::SetDerivedDataCacheDirForTests(CacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(CacheRoot.generic_string());
 
 	Durin::FPackagePath OwnerPath;
 	Durin::FPackagePath TargetAPath;

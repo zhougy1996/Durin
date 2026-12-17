@@ -93,7 +93,7 @@ namespace Durin
 				.bContentWritable = true}};
 		Testing::FScopedMountRegistryFixture Mounts(Definitions);
 		ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
-		FPaths::SetDerivedDataCacheDirForTests(
+		FPaths::SetDerivedDataCacheDir(
 			(Root / "DerivedDataCache").generic_string());
 
 		const std::filesystem::path TextureSource =

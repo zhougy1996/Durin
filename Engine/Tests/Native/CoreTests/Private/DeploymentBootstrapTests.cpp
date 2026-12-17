@@ -89,6 +89,19 @@ namespace Durin
         Manifest.GetMutableRoot().GetRef("UserData").SetChildValue("Policy","ExecutableSaved");
         EXPECT_FALSE(Read());
     }
+    TEST_F(FDeploymentBootstrapTests, RejectsRedirectedUserConfigDirectory)
+    {
+        const auto Data = Root.parent_path() / "RedirectedUser";
+        const auto User = ResolveRuntimeUserDataRoot("org.durin.Sandbox", Data);
+        std::filesystem::create_directories(User / "Saved");
+        std::error_code Error;
+        std::filesystem::create_directory_symlink(Root, User / "Saved/Configs", Error);
+        if (Error) GTEST_SKIP() << Error.message();
+        ASSERT_TRUE(Manifest.SaveToFile((Root/"Runtime.json").generic_string()));
+        EXPECT_FALSE(ReadRuntimePathContext(Root/"Runtime.json", Root/"Binaries/Win64/Sandbox.exe", false, Data));
+        std::filesystem::remove(User / "Saved/Configs");
+    }
+
     TEST_F(FDeploymentBootstrapTests, CachesOnlyVerifiedNativeLibraries)
     {
         std::ofstream(Root/"Binaries/Win64/Fixture.dll")<<"library";

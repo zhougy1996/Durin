@@ -99,7 +99,7 @@ namespace
 		Durin::ShutdownAssetRuntime();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		Durin::InitializeAssetRuntime();
-		Durin::FPaths::SetDerivedDataCacheDirForTests(
+		Durin::FPaths::SetDerivedDataCacheDir(
 			(Scenario.Root / "DerivedDataCache").generic_string());
 		std::vector<Durin::FMountPoint> Mounts = {{
 			.VirtualRoot = "/DefaultLevelTests/",

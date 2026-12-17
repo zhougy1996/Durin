@@ -7,6 +7,8 @@
 #include "HAL/PlatformProcess.h"
 #include "Misc/AppConfig.h"
 #include "Misc/Paths.h"
+#include "Misc/RuntimePaths.h"
+#include "Misc/StartupFailure.h"
 #include "Misc/StringHelper.h"
 #include "Threading/RunnableThread.h"
 #include "spdlog/logger.h"
@@ -561,6 +563,7 @@ namespace Durin
 		{
 			FileFailure = Error.what();
 			Impl->WriteFallbackText(std::format("File logging disabled: {}", FileFailure));
+			if (const auto* Context = GetRuntimePathContext(); Context && Context->bStaged) return false;
 		}
 
 		const auto ErrorHandler = [Impl = Impl.get()](const std::string& Error) {
@@ -730,7 +733,8 @@ namespace Durin
 		}
 
 		FLogger& Logger = FLogger::Get();
-		Logger.Initialize(Settings);
+		if (!Logger.Initialize(Settings))
+			ExitOnStartupFailure("Logger", "Could not initialize runtime logging.");
 		for (const std::string& Invalid : InvalidLevels) DURIN_WARN("Invalid log level {}; using the configured default.", Invalid);
 	}
 

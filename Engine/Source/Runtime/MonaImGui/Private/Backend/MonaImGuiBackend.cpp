@@ -21,7 +21,11 @@ namespace Durin::MonaImGui
 		GMonaImGuiContext = ImGui::CreateContext();
 		ImGui::SetCurrentContext(GMonaImGuiContext);
 		static std::string GImGuiIniPath = FPaths::LaunchConfigsDir() + "imgui.ini";
-		ImGui::GetIO().IniFilename = GImGuiIniPath.c_str();
+		// ImGui writes its own file and expects the parent directory to exist.
+		std::error_code Error;
+		std::filesystem::create_directories(FPaths::LaunchConfigsDir(), Error);
+		if (Error) DURIN_WARN("Cannot create ImGui settings directory: {}", Error.message());
+		ImGui::GetIO().IniFilename = Error ? nullptr : GImGuiIniPath.c_str();
 
 		ImGuiRHIImpl_Init();   // sets RendererHasTextures before InitFonts->Build()
 		ImGuiMonaImpl_Init();

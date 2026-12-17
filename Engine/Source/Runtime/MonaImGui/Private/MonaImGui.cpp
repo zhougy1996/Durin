@@ -3,6 +3,7 @@
 #include "Backend/MonaImGuiBackend.h"
 #include "Widgets/MWindow.h"
 #include "MonaGlobals.h"
+#include "Misc/StartupFailure.h"
 #include "MonaCoreGlobals.h"
 #include "ViewportClosePolicyPrivate.h"
 
@@ -13,37 +14,14 @@ namespace Durin::MonaImGui
 		std::unique_ptr<FMonaImGuiBackend> Backend;
 	}
 
-	auto Initialize() -> bool
+	auto Initialize() -> void
 	{
-		if (Backend) return Mona::GetActiveUIBackend() == Backend.get();
-		if (!Mona::IsRenderingInitialized() || Mona::GetActiveUIBackend()) return false;
-
+		requiref(Mona::IsRenderingInitialized(), "Mona rendering must start before MonaImGui.");
+		requiref(!Backend && !Mona::GetActiveUIBackend(), "A UI backend is already installed.");
 		Backend = std::make_unique<FMonaImGuiBackend>();
-		try
-		{
-			Backend->Initialize();
-		}
-		catch (...)
-		{
-			try
-			{
-				Backend->Shutdown();
-			}
-			catch (...)
-			{
-				Backend.reset();
-				throw;
-			}
-			Backend.reset();
-			throw;
-		}
+		Backend->Initialize();
 		if (!Mona::RegisterUIBackend(*Backend))
-		{
-			Backend->Shutdown();
-			Backend.reset();
-			return false;
-		}
-		return true;
+			ExitOnStartupFailure("MonaImGui", "Could not register the UI backend.");
 	}
 
 	auto Shutdown() -> void

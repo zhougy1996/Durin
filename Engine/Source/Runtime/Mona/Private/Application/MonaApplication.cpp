@@ -56,6 +56,7 @@ namespace Durin::Mona
 
 	auto FMonaApplication::Create() -> void
 	{
+		requiref(!CurrentApplication, "Mona application already initialized.");
 		CurrentApplication = std::shared_ptr<FMonaApplication>(new FMonaApplication());
 		GApp = CurrentApplication;
 	}
@@ -66,6 +67,7 @@ namespace Durin::Mona
 		CurrentApplication->CloseAllWindowsImmediately();
 		CurrentApplication.reset();
 		GApp.reset();
+		DURIN_DEBUG(STR("Application shut down"));
 	}
 
 	auto FMonaApplication::Get() -> FMonaApplication&
@@ -144,7 +146,8 @@ namespace Durin::Mona
 
 	auto FMonaApplication::InitializeRenderer() -> void
 	{
-		if (!Renderer) Renderer = std::make_shared<FMonaRHIRenderer>();
+		requiref(!Renderer, "Mona renderer already initialized.");
+		Renderer = std::make_shared<FMonaRHIRenderer>();
 	}
 
 	auto FMonaApplication::ShutdownRenderer() -> void

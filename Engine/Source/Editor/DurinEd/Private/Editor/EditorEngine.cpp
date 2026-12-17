@@ -152,12 +152,13 @@ namespace Durin
 	auto DEditorEngine::Init(const FEngineInitContext& Context) -> bool
 	{
 		CheckGameThread();
-		if (bEditorInitStarted || GEditor != this || bShutdownRequested || !IsValid(this))
+		if (GEditor != this || !IsValid(this))
 		{
-			DURIN_ERROR("Editor initialization requires the active editor and is one-shot.");
+			DURIN_ERROR("Editor initialization requires the active editor.");
 			return false;
 		}
-		bEditorInitStarted = true;
+		if (!Super::Init(Context)) return false;
+
 		StartupState = EHostStartupState::Pending;
 		StartupError = Context.ProjectAdmissionError;
 
@@ -174,8 +175,6 @@ namespace Durin
 	auto DEditorEngine::InitEditorInternal(const FEngineInitContext& InitContext)
 		-> bool
 	{
-		if (!DEngine::Init(InitContext))
-			return false;
 		EditorWorld = GetWorld();
 
 		MainFrameModule =

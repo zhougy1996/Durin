@@ -196,15 +196,11 @@ Do not derive it from package location, engine build or Debug/Release. Win64
 `LocalAppData` resolves through the platform known-folder API, then
 `Durin/<ApplicationId>/Saved/{Configs,Logs}` and `Durin/<ApplicationId>/Cache`.
 Staged verification supplies `--user-data-root=<absolute-directory>` as an isolated
-LocalAppData base outside delivery. `--migrate-user-config=<absolute-file>` performs
-explicit legacy user-only migration when the destination is absent. The runtime
-rejects the old ExecutableSaved policy; source storage is unchanged.
-Portable storage is not exposed in v1. Failure to resolve/create user storage
-fails explicitly without installation/cwd/source fallback. Existing source Saved
-data is untouched. Migrate known legacy user overrides only with an explicit
-source location and absent destination; never overwrite user edits or seed saved
-config from merged inherited project/plugin defaults. New user config contains
-only user overrides; frozen Config remains immutable.
+LocalAppData base outside delivery. The runtime rejects the old ExecutableSaved
+policy. Each writer creates its directories on demand and reports storage errors
+without an installation, working-directory or source fallback. Application
+configuration reads optional user overrides last. Launch never creates or
+overwrites that file. Frozen Config remains immutable.
 
 [`win64-system-v1`](win64-system-v1.json) targets Windows desktop x64 version
 10.0.19041 or later. It freezes the baseline OS DLL and UCRT API-set allowlist;

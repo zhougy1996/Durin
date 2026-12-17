@@ -131,14 +131,14 @@ namespace
 		auto TearDown() -> void override
 		{
 			if (Provider) Provider->OnRecipeCompleted = {};
-			FPaths::SetDerivedDataCacheDirForTests(PreviousRoot);
+			FPaths::SetDerivedDataCacheDir(PreviousRoot);
 			Log.reset();
 			Testing::RemoveTestWorkDirectory(Root);
 		}
 		auto CheckCancellation(std::string_view Fixture, const DerivedData::FBuildDefinition& Definition,
 			std::shared_ptr<const DerivedData::IBuildInputResolver> Resolver) -> void
 		{
-			FPaths::SetDerivedDataCacheDirForTests((Root / Fixture).generic_string());
+			FPaths::SetDerivedDataCacheDir((Root / Fixture).generic_string());
 			Provider->ResetObservation();
 			DerivedData::FRequestOwner Owner;
 			std::jthread Canceler;
@@ -172,10 +172,10 @@ namespace
 			std::optional<FTextureBaselineValue> Reference;
 			for (uint32 Round = 0; Round < 4; ++Round)
 			{
-				FPaths::SetDerivedDataCacheDirForTests((Root / std::to_string(Round)).generic_string());
+				FPaths::SetDerivedDataCacheDir((Root / std::to_string(Round)).generic_string());
 				for (uint32 Warm = 0; Warm < 3; ++Warm)
 				{
-					if (Warm == 2) FPaths::SetDerivedDataCacheDirForTests((Root / std::to_string(Round) / "NoWrite").generic_string());
+					if (Warm == 2) FPaths::SetDerivedDataCacheDir((Root / std::to_string(Round) / "NoWrite").generic_string());
 					if (Prepare) Prepare();
 					Provider->ResetObservation();
 					Testing::FQualificationAllocationSampler Allocations;
@@ -249,7 +249,7 @@ TEST_F(FDerivedDataTextureQualificationTests, CancellationDiscardsCompletedRecip
 	ASSERT_TRUE(Source);
 	const auto Request = MakeTexture2DBuildRequest(*Source);
 	ASSERT_TRUE(Request);
-	FPaths::SetDerivedDataCacheDirForTests((Root / "CanceledRecipe").generic_string());
+	FPaths::SetDerivedDataCacheDir((Root / "CanceledRecipe").generic_string());
 	Provider->ResetObservation();
 	DerivedData::FRequestOwner Owner;
 	// Cancellation arrives after the synchronous recipe has produced valid data.

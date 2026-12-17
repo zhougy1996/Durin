@@ -158,7 +158,6 @@ namespace
 		{
 			ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
 			Durin::Testing::LoadAssetBuildModulesForTests();
-			InitializeDObjectSystem();
 			Durin::InitializeAssetCompilingManager();
 		}
 
@@ -823,7 +822,6 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 	Durin::Testing::FScopedEnvironmentVariable Mode("DURIN_RHI_EXECUTION", bThreaded ? "threaded" : "inline");
 	constexpr Durin::Testing::FTaskEnvironmentOptions Options{.bGameThreadExecutor = true};
 	std::optional<Durin::Testing::FScopedTaskEnvironment> Workers(std::in_place, Options);
-	InitializeDObjectSystem();
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	std::optional<Durin::Testing::FScopedRHIEnvironment> DeviceScope(
 		std::in_place, Durin::ERHIInitializationMode::Headless);

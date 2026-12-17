@@ -259,6 +259,29 @@ namespace Durin
     { return Manager().SavePluginOverrides(Overrides, ExpectedDisk, ExpectedProjectDisk, OutReason); }
 
     auto GetActivePluginResources() -> const FPluginResources& { return ActivePluginResources; }
+    auto LoadRuntimeAppConfig(std::string& OutReason) -> bool
+    {
+        const std::string Name = DURIN_RUNTIME_VARIANT ".yaml";
+        std::filesystem::path Defaults = RuntimePathBinding("Defaults");
+        if (Defaults.empty()) Defaults = std::filesystem::path(FPaths::LaunchDir()) / "Templates" / ("TP_" + Name);
+        return LoadRuntimeAppConfig(Defaults, std::filesystem::path(FPaths::LaunchConfigsDir()) / Name, OutReason);
+    }
+
+    auto LoadRuntimeAppConfig(const std::filesystem::path& Defaults,
+        const std::filesystem::path& UserConfig, std::string& OutReason) -> bool
+    {
+        const auto Name = UserConfig.filename();
+        std::vector<std::filesystem::path> Layers{Defaults};
+        for (const auto& Directory : ActivePluginResources.ConfigDirectories)
+            Layers.push_back(Directory / Name);
+        const std::filesystem::path Deployed = RuntimePathBinding("AppConfig");
+        if (!Deployed.empty()) Layers.push_back(Deployed);
+        else if (const auto* Project = GetCurrentProject())
+            Layers.push_back(std::filesystem::path(Project->ProjectDir) / "Configs" / Name);
+        Layers.push_back(UserConfig);
+        return LoadAppConfigLayers(Layers, OutReason);
+    }
+
     auto LoadProjectConfig(const std::filesystem::path& File, FYamlDocument& OutDocument, std::string& OutReason) -> bool
     {
         try

@@ -4,6 +4,7 @@
 #include "PipelineStateCache.h"
 #include "RHICommandList.h"
 #include "RHIThread.h"
+#include "Misc/StartupFailure.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 
@@ -39,125 +40,64 @@ namespace Durin
 				== ERHIExecutionMode::Threaded;
 		}
 
-		auto CreateDynamicRHI(ERHIBackend Backend) -> FDynamicRHI*
+		auto CreateDynamicRHI() -> FDynamicRHI*
 		{
+			const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
+			if (!Backend) ExitOnStartupFailure("RHI", "Invalid DURIN_RHI_BACKEND.");
 #if !defined(__APPLE__)
-			if (Backend == ERHIBackend::Metal)
-			{
-				DURIN_ERROR("MetalRHI requires macOS on Apple Silicon.");
-				return nullptr;
-			}
+			if (*Backend == ERHIBackend::Metal)
+				ExitOnStartupFailure("RHI", "MetalRHI requires macOS on Apple Silicon.");
 #endif
-			const char* ModuleName = Backend == ERHIBackend::Metal
-				? "MetalRHI" : "VulkanRHI";
-			IDynamicRHIModule* DynamicRHIModule =
-				FModuleManager::LoadModule<IDynamicRHIModule>(ModuleName);
-			if (!DynamicRHIModule)
-			{
-				DURIN_ERROR("Failed to load selected RHI module '{}'.", ModuleName);
-				return nullptr;
-			}
+			const char* ModuleName = *Backend == ERHIBackend::Metal ? "MetalRHI" : "VulkanRHI";
+			auto* Module = FModuleManager::LoadModule<IDynamicRHIModule>(ModuleName);
+			if (!Module)
+				ExitOnStartupFailure("RHI", std::format("Failed to load {}.", ModuleName).c_str());
 			GOwnedBackendModuleName = ModuleName;
-			return DynamicRHIModule->CreateRHI();
+			return Module->CreateRHI();
 		}
 
-		auto ReleaseFailedInitialization(bool bUnloadBackendModule) -> void
+		auto InitializeRHI(auto CreateBackend, bool bThreaded, ERHIInitializationMode Mode) -> void
+		try
 		{
-			if (RHIThreadOwner)
-			{
-				RHIThreadOwner->Stop();
-				RHIThreadOwner.reset();
-			}
-			delete GDynamicRHI;
-			GDynamicRHI = nullptr;
-			if (bUnloadBackendModule && GOwnedBackendModuleName)
-			{
-				if (!FModuleManager::Get().UnloadModule(GOwnedBackendModuleName))
-					DURIN_ERROR("Failed to unload {} after initialization failure.",
-						GOwnedBackendModuleName);
-			}
-			GOwnedBackendModuleName = nullptr;
-		}
-
-		auto InitializeRHI(
-			FDynamicRHI* Backend,
-			bool bThreaded,
-			bool bOwnsBackendModule,
-			ERHIInitializationMode Mode) -> bool
-		{
-			if (!Backend)
-			{
-				DURIN_ERROR("Failed to create dynamic RHI");
-				if (bOwnsBackendModule && GOwnedBackendModuleName)
-				{
-					if (!FModuleManager::Get().UnloadModule(GOwnedBackendModuleName))
-						DURIN_ERROR("Failed to unload {} after backend creation failure.",
-							GOwnedBackendModuleName);
-					GOwnedBackendModuleName = nullptr;
-				}
-				return false;
-			}
+			requiref(GIsGameThreadIdInitialized && IsInGameThread(),
+				"RHI lifecycle entry requires the registered game thread.");
+			requiref(!GRenderingThread,
+				"Stop and join the rendering thread before entering RHI lifecycle operations.");
 			if (GDynamicRHI || RHIThreadOwner)
-			{
-				DURIN_ERROR("Cannot initialize RHI more than once.");
-				delete Backend;
-				return false;
-			}
+				ExitOnStartupFailure("RHI", "Cannot initialize RHI more than once.");
 
-			GDynamicRHI = Backend;
-			std::exception_ptr InitFailure;
-			auto InitializeBackend = [&] {
-				try { GDynamicRHI->Init(Mode); }
-				catch (...) { InitFailure = std::current_exception(); }
-			};
+			GDynamicRHI = CreateBackend();
+			if (!GDynamicRHI) ExitOnStartupFailure("RHI", "Failed to create dynamic RHI.");
 			if (bThreaded)
 			{
 				RHIThreadOwner = std::make_unique<FRHIThread>();
-				if (!RHIThreadOwner->Start())
-				{
-					DURIN_ERROR("Failed to start RHI thread");
-					ReleaseFailedInitialization(bOwnsBackendModule);
-					return false;
-				}
+				if (!RHIThreadOwner->Start()) ExitOnStartupFailure("RHI", "Failed to start RHI thread.");
+				std::exception_ptr InitFailure;
 				FRHIThreadWork InitWork;
-				InitWork.Execute = InitializeBackend;
+				InitWork.Execute = [&] {
+					try { GDynamicRHI->Init(Mode); }
+					catch (...) { InitFailure = std::current_exception(); }
+				};
 				RHIThreadOwner->EnqueueSynchronous(std::move(InitWork));
-				DURIN_DEBUG("RHI execution mode: threaded");
+				if (InitFailure) std::rethrow_exception(InitFailure);
+				GCommandListExecutor.SetThreadedMode(*RHIThreadOwner);
 			}
 			else
 			{
-				InitializeBackend();
-				DURIN_DEBUG("RHI execution mode: inline");
+				GDynamicRHI->Init(Mode);
 			}
-			if (InitFailure)
-			{
-				try
-				{
-					std::rethrow_exception(InitFailure);
-				}
-				catch (const std::exception& Exception)
-				{
-					DURIN_ERROR(
-						"Failed to initialize dynamic RHI: {}",
-						std::string_view(Exception.what()).substr(0, 4096));
-				}
-				catch (...)
-				{
-					DURIN_ERROR("Failed to initialize dynamic RHI with an unknown exception.");
-				}
-				// Destroy backend-defined exceptions before unloading their module.
-				InitFailure = nullptr;
-				ReleaseFailedInitialization(bOwnsBackendModule);
-				return false;
-			}
-
-			if (bThreaded) GCommandListExecutor.SetThreadedMode(*RHIThreadOwner);
-			// The command list exists before the backend; bind its default pipeline
-			// only after the context is valid.
+			DURIN_DEBUG("RHI execution mode: {}", bThreaded ? "threaded" : "inline");
 			FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::Graphics);
 			GRHIInitialized.store(true, std::memory_order_release);
 			DURIN_DEBUG("RHI initialized");
-			return true;
+		}
+		catch (const std::exception& Exception)
+		{
+			ExitOnStartupFailure("RHI", Exception.what());
+		}
+		catch (...)
+		{
+			ExitOnStartupFailure("RHI", "Unknown backend exception.");
 		}
 	}
 
@@ -211,37 +151,9 @@ namespace Durin
 			? ERHIBackend::Metal : ERHIBackend::Vulkan;
 	}
 
-	auto RHIInit(ERHIInitializationMode Mode) -> bool
+	auto RHIInit(ERHIInitializationMode Mode) -> void
 	{
-		requiref(GIsGameThreadIdInitialized && IsInGameThread(),
-			"RHI lifecycle entry requires the registered game thread.");
-		requiref(!GRenderingThread,
-			"Stop and join the rendering thread before entering RHI lifecycle operations.");
-		if (GDynamicRHI || RHIThreadOwner)
-		{
-			DURIN_ERROR("Cannot initialize RHI more than once.");
-			return false;
-		}
-		const char* ConfiguredBackend = std::getenv("DURIN_RHI_BACKEND");
-		const auto SelectedBackend = ResolveRHIBackend(ConfiguredBackend);
-		if (!SelectedBackend) return false;
-		const auto TryInitialize = [&](ERHIBackend Selection) {
-			FDynamicRHI* Backend = CreateDynamicRHI(Selection);
-			if (!Backend && !GOwnedBackendModuleName) return false;
-			return InitializeRHI(Backend, UseThreadedRHIExecution(),
-				GOwnedBackendModuleName != nullptr, Mode);
-		};
-		if (TryInitialize(*SelectedBackend)) return true;
-#if defined(__APPLE__) && DURIN_WITH_EDITOR
-		// Authored editor shaders can follow the actual backend after rollback.
-		// Cooked runtimes retain their explicit platform/library contract.
-		if (!ConfiguredBackend && *SelectedBackend == ERHIBackend::Metal)
-		{
-			DURIN_WARN("Default MetalRHI initialization failed; retrying with VulkanRHI.");
-			return TryInitialize(ERHIBackend::Vulkan);
-		}
-#endif
-		return false;
+		InitializeRHI(CreateDynamicRHI, UseThreadedRHIExecution(), Mode);
 	}
 
 	auto GetRHIReleaseResourcesDelegate()
@@ -253,15 +165,9 @@ namespace Durin
 	auto RHIInitWithBackendForTests(
 		FDynamicRHI* Backend,
 		bool bThreaded,
-		ERHIInitializationMode Mode) -> bool
+		ERHIInitializationMode Mode) -> void
 	{
-		requiref(GIsGameThreadIdInitialized && IsInGameThread(),
-			"RHI lifecycle entry requires the registered game thread.");
-		requiref(!GRenderingThread,
-			"Stop and join the rendering thread before entering RHI lifecycle operations.");
-		return InitializeRHI(
-			Backend, bThreaded, false,
-			Mode);
+		InitializeRHI([Backend] { return Backend; }, bThreaded, Mode);
 	}
 
 	auto IsRHIInitialized() -> bool

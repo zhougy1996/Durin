@@ -151,7 +151,8 @@ Debug Editor preset on Apple Silicon. For initial setup and a first editor launc
 ./DevTool build all
 ```
 
-For later edits, use `build <Target>` for affected modules and consumers.
+For later edits, pass affected modules and consumers together in one command
+such as `build Core RHI`. Skip targets already covered by a test build.
 Build commands configure automatically; fresh configuration and rebuilding are
 reserved for the diagnosed cases in [recovery](#recovery).
 
@@ -575,8 +576,11 @@ The launcher target is `DurinLauncher`, while the executable name follows the
 active runtime variant. Runtime path discovery assumes the executable remains in
 this repository-relative layout. If editor startup reports a missing DLL, check
 the active runtime directory and the shared configuration-specific `ThirdParty`
-directory. On first startup, Launch copies the active immutable template into
-`Saved/Configs/`; later builds and launches preserve the writable configuration.
+directory. Runtime defaults come from the immutable template. To override a
+setting, put only the changed keys in `Saved/Configs/<RuntimeVariant>.yaml`.
+Launch leaves missing files absent and preserves existing files. If a previous
+version copied the full template, remove unchanged entries to inherit future
+defaults and project settings.
 
 ## Native crash analysis
 

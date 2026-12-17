@@ -86,6 +86,7 @@ class ConfigureRequest(BaseRequest):
 @dataclass(frozen=True)
 class BuildRequest(BaseRequest):
     target: str = "all"
+    additional_targets: tuple[str, ...] = ()
     action: Action = Action.BUILD
 
     @property
@@ -96,6 +97,7 @@ class BuildRequest(BaseRequest):
 @dataclass(frozen=True)
 class RebuildRequest(BaseRequest):
     target: str = "all"
+    additional_targets: tuple[str, ...] = ()
     action: Action = Action.REBUILD
 
     @property
@@ -115,6 +117,7 @@ class NativeTestRequest(BaseRequest):
     action: Action = Action.TEST
     test_parallel_jobs: int | None = None
     test_report_enabled: bool = False
+    additional_targets: tuple[str, ...] = ()
 
     @property
     def requires_toolchain(self) -> bool:
@@ -172,5 +175,5 @@ AnyRequest: TypeAlias = ConcreteRequest
 
 def request_target(request: AnyRequest) -> str:
     if isinstance(request, (BuildRequest, RebuildRequest, NativeTestRequest)):
-        return request.target
+        return " ".join((request.target, *request.additional_targets))
     return ""

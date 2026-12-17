@@ -34,7 +34,7 @@ namespace Durin::Tests
 				std::as_bytes(std::span(DepthCaptureSource)), Root / "Source/Depth.slang"));
 			FShaderPaths::RegisterMountPoint("/GeometryQualification/",
 				(Root / "Source").generic_string(), (Root / "Cache").generic_string());
-			FMeshShaderEnvironment::SetUp();
+			ASSERT_NO_FATAL_FAILURE(FMeshShaderEnvironment::SetUp());
 			ASSERT_TRUE(PrepareGeometryDepthCaptureShadersSync());
 		}
 

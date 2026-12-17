@@ -615,11 +615,6 @@ namespace Durin
 		return Root.lexically_normal().generic_string() + "/";
 	}
 
-	auto FPaths::SetDerivedDataCacheDirForTests(std::string_view Directory) -> void
-	{
-		SetDerivedDataCacheDir(Directory);
-	}
-
 	auto FPaths::SetDerivedDataCacheDir(std::string_view Directory) -> void
 	{
 		DerivedDataCacheOverride = Directory.empty() ? std::filesystem::path{} : std::filesystem::absolute(Directory).lexically_normal();

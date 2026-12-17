@@ -52,11 +52,11 @@ namespace
 			Root(Durin::Testing::GetTestWorkDirectory() / "selected-texture-cache")
 		{
 			Durin::Testing::RemoveTestWorkDirectory(Root);
-			Durin::FPaths::SetDerivedDataCacheDirForTests(Root.generic_string());
+			Durin::FPaths::SetDerivedDataCacheDir(Root.generic_string());
 		}
 		~FScopedSelectedTextureCache()
 		{
-			Durin::FPaths::SetDerivedDataCacheDirForTests(Previous);
+			Durin::FPaths::SetDerivedDataCacheDir(Previous);
 			Durin::Testing::RemoveTestWorkDirectory(Root);
 		}
 		std::string Previous; std::filesystem::path Root;

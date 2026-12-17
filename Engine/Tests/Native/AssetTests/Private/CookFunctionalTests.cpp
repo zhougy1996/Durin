@@ -837,10 +837,10 @@ TEST_F(FCookFunctionalTests, MultipleMeshesProduceIdenticalBytesAcrossAdmissionB
 	struct FRestoreCacheRoot
 	{
 		std::string Previous = FPaths::DerivedDataCacheDir();
-		~FRestoreCacheRoot() { FPaths::SetDerivedDataCacheDirForTests(Previous); }
+		~FRestoreCacheRoot() { FPaths::SetDerivedDataCacheDir(Previous); }
 	} RestoreCacheRoot;
 	const auto CacheRoot = Fixture / "DerivedDataCache";
-	FPaths::SetDerivedDataCacheDirForTests(CacheRoot.generic_string());
+	FPaths::SetDerivedDataCacheDir(CacheRoot.generic_string());
 	const auto Counters = [](std::string_view Name) {
 		for (const auto& Bucket : DerivedData::GetCacheDiagnostics().Buckets)
 			if (Bucket.Bucket == Name) return Bucket.Counters;
@@ -1709,10 +1709,10 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	struct FRestoreCacheRoot
 	{
 		std::string Previous = FPaths::DerivedDataCacheDir();
-		~FRestoreCacheRoot() { FPaths::SetDerivedDataCacheDirForTests(Previous); }
+		~FRestoreCacheRoot() { FPaths::SetDerivedDataCacheDir(Previous); }
 	} RestoreCacheRoot;
 	// This fixture starts with its own empty cache and then exercises warm reuse.
-	FPaths::SetDerivedDataCacheDirForTests((Fixture / "DerivedDataCache").generic_string());
+	FPaths::SetDerivedDataCacheDir((Fixture / "DerivedDataCache").generic_string());
 	const auto Source = Fixture / "Project";
 	std::filesystem::create_directories(Source / "Content");
 	Testing::FScopedMountRegistryFixture Mounts;

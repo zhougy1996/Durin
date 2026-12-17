@@ -13,7 +13,7 @@ namespace Durin::Testing
 	public:
 		explicit FScopedRHIEnvironment(ERHIInitializationMode Mode)
 			: FScopedRHIEnvironment(ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")),
-				[Mode] { return RHIInit(Mode); }) {}
+				[Mode] { RHIInit(Mode); }) {}
 
 		template<typename TStart>
 		FScopedRHIEnvironment(ERHIExecutionMode Mode, TStart&& Start, FTaskEnvironmentOptions TaskOptions = {})
@@ -25,7 +25,7 @@ namespace Durin::Testing
 			const bool bThreaded = Mode == ERHIExecutionMode::Threaded;
 			if (bThreaded) Tasks.emplace(TaskOptions);
 			Execution.emplace("DURIN_RHI_EXECUTION", bThreaded ? "threaded" : "inline");
-			if (!Start()) throw std::runtime_error("RHI initialization failed.");
+			Start();
 			Device = GDynamicRHI;
 			if (!Device || !IsRHIInitialized() || (GRHIThread != nullptr) != bThreaded)
 				throw std::runtime_error("RHI started with an unexpected execution mode.");

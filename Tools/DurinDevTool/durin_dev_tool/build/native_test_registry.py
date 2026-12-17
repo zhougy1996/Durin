@@ -196,7 +196,13 @@ def resolve_configured_selection(context: BuildContext) -> ResolvedSelection:
     request = context.request
     if not isinstance(request, NativeTestRequest):
         raise BuildToolError("Native-test selection requires a test request.")
-    return resolve_selection(load_native_test_registry(context), request.target)
+    registry = load_native_test_registry(context)
+    if request.additional_targets:
+        return ResolvedSelection(tuple(
+            resolve_selection(registry, name).targets[0]
+            for name in (request.target, *request.additional_targets)
+        ))
+    return resolve_selection(registry, request.target)
 
 
 def resolve_selection(registry: NativeTestRegistry, expression: str) -> ResolvedSelection:

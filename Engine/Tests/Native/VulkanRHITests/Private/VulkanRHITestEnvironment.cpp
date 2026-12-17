@@ -55,7 +55,7 @@ namespace Durin::VulkanRHI
 		Environment.emplace(ResolveRHIExecutionMode(ExecutionMode), [&] {
 			// A fixed Vulkan fixture must not follow the host's default Metal selection.
 			Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
-			return RHIInit(InitializationMode);
+			RHIInit(InitializationMode);
 		});
 		if (GetActiveRHIBackend() == ERHIBackend::Vulkan) return true;
 		Environment.reset();

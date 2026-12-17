@@ -368,7 +368,6 @@ namespace Durin::Tests
 		std::string& OutError
 	) -> bool
 	{
-		InitializeDObjectSystem();
 		if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 		const std::filesystem::path Root = GetAssetThumbnailFixtureRoot();
 		static std::unordered_map<std::filesystem::path, FAssetThumbnailFixtureSet> CachedFixtures;

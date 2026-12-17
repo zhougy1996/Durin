@@ -123,6 +123,25 @@ class TestBuildRegistry:
         assert request.test_report_path == path
         assert request.test_isolate is parallel
 
+    @pytest.mark.parametrize("action", ["build", "rebuild", "test"])
+    def test_named_batch_keeps_first_occurrence(self, action):
+        args = ["--test-jobs", "2"] if action == "test" else ["--jobs", "2"]
+        request = handler.request_from_namespace(self.parse(
+            [action, "FirstTests", *args, "OtherTests", "FirstTests", "ThirdTests", "OtherTests"]))
+        request_validation.validate_request(request, request_fixtures.make_preset())
+        assert request.target == "FirstTests"
+        assert request.additional_targets == ("OtherTests", "ThirdTests")
+
+    @pytest.mark.parametrize("command", [
+        "build Core all", "build Core clean", "build Core Bad;Name",
+        "test FirstTests @viewport", "test all OtherTests", "test list query OtherTests",
+        "test FirstTests OtherTests Suite.*", "test FirstTests OtherTests --isolate",
+    ])
+    def test_batch_rejects_mixed_selections(self, command):
+        with pytest.raises(DevToolError):
+            request = handler.request_from_namespace(self.parse(command.split()))
+            request_validation.validate_request(request, request_fixtures.make_preset())
+
     def test_parallel_cases_keep_build_jobs_independent(self) -> None:
         request = handler.request_from_namespace(self.parse(
             ["test", "MaterialCompilerTests", "--isolate", "--test-jobs", "4"]))

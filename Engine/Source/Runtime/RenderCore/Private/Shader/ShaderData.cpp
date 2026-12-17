@@ -131,7 +131,7 @@ namespace Durin
 	auto GetRuntimeShaderTarget() -> FShaderTargetIdentity
 	{
 		const auto& Selection = GetShaderDataSelection();
-		// Authored startup may switch devices after a failed automatic Metal initialization.
+		// An explicit backend can differ from the platform's authored shader default.
 		if (Selection.Domain == EShaderDataDomain::Authored)
 			if (const auto Backend = GetActiveRHIBackend())
 				return *Backend == ERHIBackend::Metal ? MetalShaderTarget : VulkanShaderTarget;

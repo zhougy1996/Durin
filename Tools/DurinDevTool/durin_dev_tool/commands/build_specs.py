@@ -18,6 +18,7 @@ LOG_MODE = argument(
 CHILD_OUTPUT_ARGUMENTS = (COLOR, LOG_MODE)
 TOOL_ARGUMENTS = (PROFILE, PRESET, CMAKE, ENVIRONMENT_SETUP, JOBS, COLOR, LOG_MODE)
 STATUS_ARGUMENTS = (PROFILE, PRESET, CMAKE, ENVIRONMENT_SETUP, JOBS, COLOR)
+MORE_TARGETS = argument("additional_targets", nargs="*", metavar="TARGET", help="additional CMake targets")
 BUILD_TARGET = argument("target", nargs="?", default="all", metavar="TARGET", help="CMake target (default: all)")
 HANDLER = "durin_dev_tool.build.handler:run"
 
@@ -68,8 +69,8 @@ COMMAND_SPECS = (
         ),
     ),
     build_command(
-        "build", "build a CMake target", TOOL_ARGUMENTS + (BUILD_TARGET,),
-        epilog="Examples:\n  DevTool build Core\n  DevTool build LevelEditor --preset Win64-Release-DurinEditor",
+        "build", "build one or more CMake targets", TOOL_ARGUMENTS + (BUILD_TARGET, MORE_TARGETS),
+        epilog="Examples:\n  DevTool build Core RHI\n  DevTool build LevelEditor --preset Win64-Release-DurinEditor",
     ),
     build_command("clean", "clean the selected preset", TOOL_ARGUMENTS),
     build_command("recover", "resume an interrupted build incrementally", TOOL_ARGUMENTS),
@@ -78,24 +79,24 @@ COMMAND_SPECS = (
         CONTEXT_ARGUMENTS + DISPLAY_ARGUMENTS + (argument("--all-presets", action="store_true"), argument("--yes", action="store_true")),
     ),
     build_command(
-        "rebuild", "clean, configure, and build", TOOL_ARGUMENTS + (BUILD_TARGET,),
+        "rebuild", "clean, configure, and build", TOOL_ARGUMENTS + (BUILD_TARGET, MORE_TARGETS),
         epilog="Example:\n  DevTool rebuild Core",
     ),
     build_command(
         "test", "list or run native tests",
         (PROFILE, PRESET, CMAKE, ENVIRONMENT_SETUP, COLOR, LOG_MODE) + (
             argument("selection", nargs="?", default="", metavar="SELECTION", help="target, @domain, all, or list"),
-            argument("case_filter", nargs="?", default="", metavar="FILTER", help="GoogleTest Suite.Case filter; query text for test list"),
+            argument("selectors", nargs="*", metavar="TARGET_OR_FILTER", help="additional targets, one GoogleTest Suite.Case filter, or one list query"),
             argument("--isolate", action="store_true", help="run each case in a separate process for one ordinary target"),
             argument("--test-jobs", type=int, choices=range(1, 257), default=None, metavar="N", help="CTest scheduling slots; does not change isolation or build jobs (default: configured concurrency)"),
             argument("--report", nargs="?", const=True, type=Path, default=None, metavar="PATH", help="save GoogleTest or CTest JUnit XML (default: preset result directory)"),
             argument("--timeout", type=int, choices=range(0, 86401), default=None, metavar="0..86400", help="direct-process limit or CTest default in seconds (default: 300); 0 omits the limit; CTest TIMEOUT properties take precedence"),
         ),
-        usage="%(prog)s SELECTION [FILTER] [options]",
+        usage="%(prog)s SELECTION [TARGET ... | FILTER] [options]",
         epilog=(
             "Common examples:\n"
             "  DevTool test list viewport\n"
-            "  DevTool test CoreUtilityTests\n"
+            "  DevTool test CoreUtilityTests CoreFileSystemTests\n"
             "  DevTool test CoreUtilityTests Suite.Case\n"
             "  DevTool test MaterialCompilerTests --isolate --test-jobs 4 --report\n"
             "  DevTool test \"@viewport\"\n"

@@ -115,10 +115,11 @@ def execute_with_recovery_marker(
         if requested_target != required_target and not (
             requested_target == "all" and all_covers_required_target
         ):
+            rebuild_targets = required_target.replace(";", " ")
             alternatives = (
-                f"Run rebuild {required_target}."
+                f"Run rebuild {rebuild_targets}."
                 if previous_action == Action.TEST.value
-                else f"Run rebuild {required_target}, or rebuild all."
+                else f"Run rebuild {rebuild_targets}, or rebuild all."
             )
             raise BuildToolError(
                 f'Interrupted target "{required_target}" cannot be recovered by rebuilding '

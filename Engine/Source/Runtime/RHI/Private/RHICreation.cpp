@@ -1,4 +1,5 @@
 #include "Backend/RHICreation.h"
+#include "Misc/StartupFailure.h"
 
 #if defined(_WIN32)
 	#include <Windows.h>
@@ -35,12 +36,6 @@ namespace Durin
 	[[noreturn]] auto RHITerminateOnOutOfMemory(const char* Operation, int64 NativeCode) noexcept -> void
 	{
 		ReportFailure(Operation, "out of memory", NativeCode);
-#if defined(_WIN32)
-		// ExitProcess (also used by the CRT's _Exit) runs DLL detach callbacks on
-		// this thread. RHI failure must not enter module/render teardown, especially
-		// when called from a native creator or replay thread.
-		TerminateProcess(GetCurrentProcess(), EXIT_FAILURE);
-#endif
-		std::_Exit(EXIT_FAILURE);
+		ExitProcessImmediately();
 	}
 } // namespace Durin

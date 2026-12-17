@@ -91,7 +91,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 				ASSERT_FALSE(ErrorCode);
 				std::filesystem::create_directories(Root / "Source");
 				std::filesystem::create_directories(Root / "Cache");
-				FPaths::SetDerivedDataCacheDirForTests(
+				FPaths::SetDerivedDataCacheDir(
 					(Root / "DDC").generic_string());
 				FShaderPaths::RegisterMountPoint(
 					"/ShaderBuilderTests/",
@@ -104,7 +104,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			void TearDown() override
 			{
 				Builder.reset();
-				FPaths::SetDerivedDataCacheDirForTests(PreviousDdcRoot);
+				FPaths::SetDerivedDataCacheDir(PreviousDdcRoot);
 			}
 
 			std::unique_ptr<FShaderBuilder> Builder;
@@ -476,7 +476,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			Stream << "not a directory";
 			ASSERT_TRUE(Stream.good());
 		}
-		FPaths::SetDerivedDataCacheDirForTests(BlockedRoot.generic_string());
+		FPaths::SetDerivedDataCacheDir(BlockedRoot.generic_string());
 		Builder = std::make_unique<FShaderBuilder>();
 		const FShaderCompilerOutput Output = Builder->GetOrCompile(
 			"/ShaderBuilderTests/Simple", MakeCompileOptions());

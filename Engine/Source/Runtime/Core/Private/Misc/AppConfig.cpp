@@ -13,11 +13,6 @@ namespace Durin
 			return AppConfigDocument;
 		}
 
-		FYamlNodeView GAppConfigRoot;
-	}
-
-    namespace
-    {
         auto CopyConfigValue(FYamlNodeView Source, FJsonNodeRef Target, bool bMerge) -> void
         {
             if (Source.IsMap())
@@ -70,29 +65,11 @@ namespace Durin
     }
     auto LoadAppConfigLayers(std::span<const std::filesystem::path> Files, std::string& OutReason) -> bool
     {
-        if (!LoadConfigLayers(Files, GetAppConfigDocument(), OutReason)) return false;
-        GAppConfigRoot = GetAppConfigDocument().GetRootView();
-        return true;
+        return LoadConfigLayers(Files, GetAppConfigDocument(), OutReason);
     }
-
-	auto LoadAppConfig(std::string_view ConfigFile) -> bool
-	{
-		FYamlDocument& AppConfigDocument = GetAppConfigDocument();
-		check(!AppConfigDocument.IsValid());
-
-		if (const auto Loaded = AppConfigDocument.LoadFromFile(ConfigFile); !Loaded)
-		{
-			GAppConfigRoot = {};
-			DURIN_ERROR("Failed to load application config file {}: {}", ConfigFile, Loaded.error().ToString());
-			return false;
-		}
-
-		GAppConfigRoot = AppConfigDocument.GetRootView();
-		return true;
-	}
 
 	auto GetModuleConfig(std::string_view ModuleName) -> FYamlNodeView
 	{
-		return GAppConfigRoot.GetView(ModuleName);
+		return GetAppConfigDocument().GetRootView().GetView(ModuleName);
 	}
 }

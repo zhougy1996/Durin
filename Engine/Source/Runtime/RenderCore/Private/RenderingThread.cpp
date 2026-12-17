@@ -1,4 +1,5 @@
 #include "RenderingThread.h"
+#include "Misc/StartupFailure.h"
 
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
@@ -76,28 +77,23 @@ namespace Durin
 			{
 				std::lock_guard Lock(Mutex);
 				require(!GRenderingThread);
-				bStopRequested = false;
 				Queue = Private::FNamedTaskThread::Open(Tasks::ETaskThread::RenderThread);
 				GRenderingThread = FRunnableThread::Create(this, "RenderingThread", 0,
 					EThreadPriority::Normal, EThreadRole::RenderingThread);
-				requiref(GRenderingThread, "Rendering thread creation failed.");
-				bRunning = true;
+				if (!GRenderingThread) ExitOnStartupFailure("RenderCore", "Rendering thread creation failed.");
 			}
 
 			auto Stop() -> void override
 			{
-				{
-					std::lock_guard Lock(Mutex);
-					require(bRunning && !bStopRequested);
-					bStopRequested = true;
-					Queue->CloseAdmission();
-				}
+				std::lock_guard Lock(Mutex);
+				require(Queue && Queue->IsAcceptingTasks());
+				Queue->CloseAdmission();
 			}
 
 			auto IsRunning() -> bool
 			{
 				std::lock_guard Lock(Mutex);
-				return bRunning;
+				return Queue != nullptr;
 			}
 
 			auto Enqueue(const char* Name,
@@ -105,7 +101,7 @@ namespace Durin
 			{
 				std::lock_guard Lock(Mutex);
 				// Accepted commands can enqueue ordered cleanup until the consumer runs out of work.
-				requiref(bRunning && (!bStopRequested || GetCurrentThread() == GRenderingThread),
+				requiref(Queue && (Queue->IsAcceptingTasks() || GetCurrentThread() == GRenderingThread),
 					"Render command '{}' was submitted outside the rendering thread lifetime.", Name);
 				Queue->EnqueueCommand([Name, Command = std::move(Function)]() mutable {
 					DURIN_PROFILE_CPU_ZONE_NAMED("RenderCommand.Execute");
@@ -123,7 +119,7 @@ namespace Durin
 				{
 					const uint64 Observed = Queue->PrepareWait();
 					const size_t MainCount = Queue->MainWorkCount();
-					if (MainCount == 0 && bStopRequested)
+					if (MainCount == 0 && !Queue->IsAcceptingTasks())
 					{
 						Lock.unlock();
 						Queue->ProcessThreadUntilIdle(Tasks::ETaskThread::RenderThread_Local);
@@ -131,7 +127,7 @@ namespace Durin
 						if (Queue->MainWorkCount()) continue;
 						Queue->DetachFromCurrentThread();
 						Queue->Unpublish();
-						bRunning = false;
+						Queue.reset();
 						break;
 					}
 					Lock.unlock();
@@ -151,8 +147,6 @@ namespace Durin
 		private:
 			std::mutex Mutex;
 			std::shared_ptr<Private::FNamedTaskThread> Queue;
-			bool bRunning = false;
-			bool bStopRequested = false;
 		};
 
 		FRenderingThread RenderingThread;

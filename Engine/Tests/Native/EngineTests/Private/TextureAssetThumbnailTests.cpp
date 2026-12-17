@@ -59,7 +59,7 @@ protected:
 		Harness = std::make_unique<Durin::FModuleTestHarness>("TextureEditor");
 		Harness->Start(Module);
 		Host = Durin::NewObject<Durin::DEditorEngine>();
-		ASSERT_NO_THROW(Durin::FEditorEngineTestAccess::StartEditor(*Host));
+		ASSERT_NO_THROW(Durin::FEditorEngineTestAccess::StartEditorWithInitializedAssets(*Host));
 		AssetEditorSubsystem = Host->GetEditorSubsystem<Durin::DAssetEditorSubsystem>();
 		Durin::FPackagePath Path;
 		ASSERT_TRUE(Durin::FPackagePath::TryCreate(Durin::Tests::FAssetThumbnailFixtureSet::ParentTexturePath, Path));
@@ -174,7 +174,6 @@ TEST_F(FTextureAssetEditorTests, RenamePreservesOpenTextureRoutingAndSave)
 
 TEST(FTextureAssetThumbnailTests, ModuleStartupPublishesIndependentRenderersWithoutSharedToolkits)
 {
-	InitializeDObjectSystem();
 	auto& ThumbnailManager = Durin::GetDefaultThumbnailManager();
 	Durin::FTextureEditorModule Module;
 	Durin::FModuleTestHarness Harness("TextureEditor");
@@ -192,7 +191,7 @@ TEST(FTextureEditorPreExitDeathTest, RetiresImportActionsBeforeModuleShutdown)
 	GTEST_FLAG_SET(death_test_style, "threadsafe");
 	EXPECT_EXIT({
 		using namespace Durin;
-		InitializeDObjectSystem();
+		Testing::InitializeDObjectSystemForTests();
 		FTextureEditorModule Module;
 		FModuleTestHarness Harness("TextureEditor");
 		Harness.Start(Module);
@@ -206,6 +205,7 @@ TEST(FTextureEditorPreExitDeathTest, RetiresImportActionsBeforeModuleShutdown)
 		EXPECT_FALSE(HasAction("texture.import-texture"));
 		EXPECT_TRUE(GetDefaultThumbnailManager().Find(DTexture2D::StaticClass()->GetQualifiedName().ToString()));
 		Harness.Shutdown();
+		ShutdownAssetRuntime();
 		ShutdownTaskSystem();
 		std::_Exit(testing::Test::HasFailure() ? 1 : 0);
 	}, testing::ExitedWithCode(0), "");
@@ -300,7 +300,6 @@ TEST(FTextureAssetThumbnailTests, VolumePreviewReadsCanonicalSourceAndRejectsOth
 
 TEST(FTextureAssetThumbnailTests, RendererConflictDoesNotAffectIndependentModuleContributions)
 {
-	InitializeDObjectSystem();
 	Durin::DThumbnailManager ThumbnailManager;
 	std::string Error;
 	auto Existing = ThumbnailManager.RegisterCustomRenderer(Durin::DTextureCube::StaticClass(), Durin::TextureEditor::DTextureCubeThumbnailRenderer::StaticClass());

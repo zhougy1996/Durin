@@ -1,3 +1,4 @@
+#include "NativeAssetRuntimeTestSupport.h"
 #include "NativeTaskEnvironment.h"
 #include "NativePackageNotificationTestSupport.h"
 #include "Texture/Texture2D.h"
@@ -81,7 +82,7 @@ TEST(FTextureFileImportTests, RecognizesNormalVectorsButRespectsExplicitColorAnd
 
 TEST(FTextureFileImportTests, GrayscalePngAndJpegPreserveSourceSamplesAcrossSaveAndLoad)
 {
-	InitializeDObjectSystem();
+	Testing::InitializeAssetSystemForTests();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	Testing::FScopedMountRegistryFixture Mounts;
 	const auto Root = Testing::GetTestWorkDirectory() / "GrayscaleImport";
@@ -151,7 +152,7 @@ TEST(FTextureFileImportTests, GrayscalePngAndJpegPreserveSourceSamplesAcrossSave
 
 TEST(FTextureFileImportTests, ImportsNormalSavesAndChoosesAvailableNames)
 {
-	InitializeDObjectSystem();
+	Testing::InitializeAssetSystemForTests();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	const auto Root = Testing::GetTestWorkDirectory() / "TextureFileImport";
 	std::filesystem::create_directories(Root / "Content");
@@ -269,7 +270,7 @@ namespace
 		}
 		auto SetUp() -> void override
 		{
-			InitializeDObjectSystem();
+			Testing::InitializeAssetSystemForTests();
 
 			PackageSavePrivate::SetAsyncSaveAdmission(true);
 			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();

@@ -358,9 +358,9 @@ those defaults to the active project's settings path; unrelated standalone store
 retain their own inputs. Module application settings merge the deployed immutable
 `Templates/TP_<RuntimeVariant>.yaml`, ordered plugin `<RuntimeVariant>.yaml`
 files, the project's matching config, and the existing saved user application
-config last. Bootstrap logging retains its earlier saved-config initialization;
-subsequent module consumers see the final merged document. Existing command-line
-policies remain with their consumers.
+config last. Launch publishes the merged application configuration once after
+admission and before logger initialization. Logging and module consumers share
+the same settings. Existing command-line policies remain with their consumers.
 
 `LoadConfigLayers` merges maps recursively; a later scalar or sequence replaces
 the earlier value. Empty scalars/sequences are explicit overrides. Missing files

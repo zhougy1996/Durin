@@ -140,7 +140,9 @@ features:
 	{
 		EXPECT_FALSE(Durin::GetModuleConfig("Core").IsValid());
 
-		ASSERT_TRUE(Durin::LoadAppConfig(MakeYamlTestDataPath("TP_DurinEditor.yaml").string()));
+		std::string Error;
+		const std::array Layers{MakeYamlTestDataPath("TP_DurinEditor.yaml")};
+		ASSERT_TRUE(Durin::LoadAppConfigLayers(Layers, Error)) << Error;
 		const Durin::FYamlNodeView CoreConfig = Durin::GetModuleConfig("Core");
 		ASSERT_TRUE(CoreConfig.IsMap());
 		EXPECT_EQ(CoreConfig.GetView("Logging").GetView("ConsoleLevel").GetString(), "Debug");

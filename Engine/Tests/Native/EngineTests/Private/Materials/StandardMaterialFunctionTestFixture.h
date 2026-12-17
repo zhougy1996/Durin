@@ -11,7 +11,6 @@
 #include "DObject/DObjectGlobals.h"
 #include "Materials/Material.h"
 #include "MaterialExpressionRecipeTestSupport.h"
-#include "EngineTestSupport.h"
 
 namespace Durin::Testing
 {
@@ -20,7 +19,6 @@ namespace Durin::Testing
 		using Type = EMaterialProgramValueType;
 
 		using Entry = AssetForge::Builtins::EStandardMaterialFunction;
-		InitializeDObjectSystem();
 		FTestMaterialExpressionGraph Graph;
 		const auto Recipe = Durin::AssetForge::Builtins::MakePBRMaterialParameterDefinitions();
 		auto& Presentation = Graph.Presentation;

@@ -6,7 +6,7 @@ structural candidate rules.
 
 Modules: RHI, VulkanRHI, MetalRHI, ApplicationCore
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-17
 
 ## Public Capability Contract
 
@@ -146,14 +146,14 @@ never published in the immutable `FRHICapabilities` snapshot.
 
 ## Startup Presentation Ownership
 
-`DURIN_RHI_BACKEND` selects `vulkan` or `metal` explicitly. An unset value
-prefers Metal on macOS and selects Vulkan on other platforms. In editor builds,
-failed automatic Metal initialization rolls back before retrying Vulkan; an
-explicit selection never falls back. Cooked runtimes keep the selected backend's
-platform/library contract and fail rather than silently changing it. An invalid
-value fails RHI initialization with a diagnostic. `GetActiveRHIBackend` reports
-the successfully initialized production backend; shader compile defaults and
-material targets follow that identity after an editor fallback.
+`DURIN_RHI_BACKEND` selects `vulkan` or `metal` explicitly. The default is
+Metal on macOS and Vulkan elsewhere. Editor and Game attempt only the selected
+backend. To use Vulkan on macOS, set `DURIN_RHI_BACKEND=vulkan` before launch.
+An invalid value fails selection with a diagnostic. `GetActiveRHIBackend`
+reports the initialized production backend. Authored shader and material
+targets follow that identity. Cooked runtimes use the selected platform's
+shader library.
+
 MetalRHI creates a native device and one physical queue on macOS 27+
 with Apple GPU Family 9+ without inspecting a window or layer.
 ApplicationCore installs the shared presentation layer on the AppKit main
@@ -260,16 +260,12 @@ skips provider discovery. Neither mode creates or retains a surface.
 Each Vulkan viewport creates its own surface. `SetupPresentQueue` validates
 the provisioned queue against the concrete surface before creating a
 swapchain. A rejected target fails that viewport without device reselection.
-The first viewport follows the same path as later windows. Presentation
-failure after device initialization cannot trigger editor backend fallback.
+The first viewport follows the same path as later windows.
 
-Each backend's `Init` releases partial native ownership before propagating a
-failure. Vulkan releases the device candidate, debug messenger,
-and instance in dependency order; Metal detaches the command context and
-releases its submission state, queue and device without
-waiting for runtime work. Capabilities remain unpublished after failed
-initialization. The common RHI owner destroys the failed backend and unloads its
-module without invoking runtime `Shutdown`.
+`RHIInit` returns only after successful startup. A module, thread or backend
+initialization failure produces a diagnostic and terminates the process with
+`EXIT_FAILURE`. RHI skips device rollback, thread shutdown and module unload.
+Only successful startup enters the normal `RHIExit` lifecycle.
 
 ## Complete Structural Candidates
 

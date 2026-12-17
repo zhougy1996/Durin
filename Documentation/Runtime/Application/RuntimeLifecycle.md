@@ -4,7 +4,7 @@ Summary: Define application startup, frame execution, project admission, and shu
 
 Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.
@@ -39,16 +39,14 @@ restores the prior handlers exactly once on every ordinary return. Native fault
 ownership, phase values, and artifact safety are defined by
 [Native Crash Diagnostics](../Core/NativeCrashDiagnostics.md).
 
-`ApplicationRunner.cpp` constructs one private, local `FEngineLoop` and drives
-it through:
-
-- `PreInit()`
-- `Init()`
-- `Tick()`
-- `Exit()`
+`ApplicationRunner.cpp` constructs one local `FEngineLoop` and calls `Init(Params)`.
+The loop runs private `PreInit()` first. Only a successful `Init()` enters the frame
+loop and permits editor relaunch. A false result selects process exit code 1,
+including when a close request arrived during initialization. The runner calls
+`Exit()` once on ordinary returns.
 
 The runner owns process coordination, startup-command dispatch, automated exit,
-editor relaunch, conditional logger finalization, and process result selection.
+project edit lock release, editor relaunch, logger finalization and process result selection.
 Concrete engine selection remains inside `FEngineLoop::Init()`; no global engine
 loop or public engine-loop header exists.
 
@@ -101,11 +99,19 @@ additional readiness state machine. Existing host/asset/task retirement precedes
 module shutdown, and admitted plugin code remains mapped for reflected objects
 and metadata through process exit.
 
-Its private runtime-storage component creates Saved directories
-and, when the writable application configuration is absent, copies it from the
-runtime variant's deployed immutable template. Existing writable configuration
-is never overwritten. `PreInit()` loads the canonical Saved config before logger
-startup and emits pass-local preparation warnings only after the logger is ready.
+Startup reads the optional user override file without copying a template or
+creating an empty file. Existing entries remain explicit overrides. Logging,
+crash capture, ImGui and cache storage prepare their own directories as needed.
+Staged Game validates writable paths against its application data root before
+publishing them. See [Game deployment](GameDeployment.md) for the writable path policy.
+
+After project and plugin admission, Launch and DurinAssetTool use
+`LoadRuntimeAppConfig()` to publish one merged application document. Layers
+apply in order from defaults through admitted plugin settings and project
+settings to user overrides. Editor and Game loggers read the same document
+as their modules. DurinAssetTool keeps its own console policy for structured
+reports. Plugin admission validates its own files independently. Project settings in
+`Project.yaml` have a separate lifetime.
 
 The loop publishes coarse crash phases around pre-initialization, engine
 initialization, running, consumer detachment, service and task shutdown, asset
@@ -116,9 +122,10 @@ shutdown protocol.
 
 Worker-scheduler startup creates the CPU workers. In the editor, `DerivedDataCache`
 starts its I/O workers during module startup, before asset producers start.
-File I/O initializes its shared pool on first use. After startup,
-`PreInit()` attaches the Game named-thread executor. Failure to install either executor aborts
-startup; the engine does not expose a partially initialized task system.
+File I/O initializes its shared pool on first use. During startup,
+`PreInit()` attaches the Game named-thread executor. Launch treats scheduler
+or executor failure as fatal. Standalone callers can still handle rejected
+scheduler configurations through the low-level API.
 
 `FEngineLoop::Init()` handles common runtime startup, including
 `ApplicationCore`, the platform half of `Mona`, `RHI`, the initially hidden
@@ -133,16 +140,22 @@ before showing the window. Failed viewport creation aborts host initialization
 and returns failure to Launch without changing the backend.
 Launch starts the rendering thread after `RHIInit()` and before Mona rendering,
 editor previews, or engine initialization can enqueue work.
-If the selected RHI backend cannot load or initialize, Launch reports the
-backend diagnostic and returns initialization failure before creating a window. Mona uses the ordinary render flush
+Core's `ExitOnStartupFailure()` writes a diagnostic to standard error, attempts
+to flush the log and terminates the process with a failure status. This bypasses
+`EngineLoop.Exit()` and exit delegates. Launch uses this path for required task
+services, ApplicationCore, primary window creation and exceptions during
+windowing and rendering startup. RHI uses it before primary window creation
+if the selected backend cannot start. Render thread creation and editor UI
+backend registration also require success.
+Mona uses the ordinary render flush
 barrier before destroying windows. RenderCore treats a stopped queue as already
 drained, including before RHI startup. Repeated Mona shutdown is safe.
 
 Mona rendering initialization is backend-neutral. In an editor runtime, Launch
 then loads MonaImGui and requires it to install the active backend before
-`GEngine` initialization can submit UI frames. A missing or failed editor
-backend aborts initialization through the ordinary partial-startup unwind. A
-game runtime selects no backend: Mona still owns application, window, input,
+`GEngine` initialization can submit UI frames. Mona application, rendering and editor backend
+initialization are one-shot operations with explicit ordering contracts.
+A game runtime selects no backend. Mona still owns application, window, input,
 resize, and RHI presentation, while its UI `NewFrame` and `Render` calls are
 explicit no-ops.
 
@@ -174,22 +187,16 @@ facts. Presentation receipts do not gate editor capabilities. Map changes keep n
 tools and editing; Play keeps control tools available while closing editor-World
 editing. Domain-specific transaction and document vetoes still apply. Editor
 modules do not depend on Launch internals.
-Editor and Game adopt that same window rather than creating
-a replacement after RHI initialization. The parsed `FEngineStartupParams` is
-passed directly to `FEngineLoop::PreInit()` without an intermediate conversion.
+Editor and Game adopt the primary window that Launch created.
+`Init()` passes any project admission diagnostic to the host through its local
+`FEngineInitContext`. Configuration, project ownership, plugin admission, mount
+and Game provider errors use the handled failure path. Project ownership
+failure ends the launch without opening the Project Browser.
 
-`PreInit()` and `Init()` return false on failure; the process runner calls
-`Exit()` once to unwind partially initialized process services before returning.
-Project edit-ownership failure aborts `PreInit()` rather than replacing the
-requested project with the Project Browser. Required Renderer, MainFrame, and
-DurinMCP modules use checked loading. Startup does not catch unexpected C++
-exceptions to convert them into ordinary initialization or project errors;
-expected failures use the explicit result paths.
-Concrete engines retain their local host-retirement guards. Launch treats an
-exit request present when concrete initialization returns false as cancellation
-and selects a clean process result; otherwise it selects failure. A concurrent
-close request therefore takes precedence over an initialization error for exit
-code selection, while the error remains logged.
+Required engine modules (RenderCore and the editor cache, asset producers
+and ShaderBuild), cooked shader data, the asset runtime and editor activation
+use `ExitOnStartupFailure()` on failure. This path skips ordinary shutdown.
+Required Renderer, MainFrame and DurinMCP modules retain checked loading.
 
 DurinEd owns project-service initialization and workspace activation. MainFrame
 presents the phase/error state, but its first presentation is not an initialization
@@ -447,9 +454,11 @@ isolation and restoration rules in
 
 ## Logging Integration
 
-`PreInit()` loads application configuration before logger startup and emits
-runtime-storage preparation warnings only after the logger is ready. The process runner owns
-conditional finalization after engine exit. Record ordering, bounded admission,
+The logger writes early diagnostics to standard error and buffers them for
+dispatch after `LoggerInit()` reads the merged settings. Failures before logger
+startup have no session log file. The process runner shuts down logging after
+engine exit and any relaunch attempt. Logger shutdown also handles the
+bootstrap state when startup failed before the logging thread started. Record ordering, bounded admission,
 structured history, sink durability, and shutdown behavior are defined by
 [Logging](../Core/Logging.md).
 
@@ -506,11 +515,18 @@ the same ordered exit path after failed initialization.
 Host methods and callback wrappers do not perform cleanup on scope exit.
 
 
-`FEngineLoop::Exit()` orders process shutdown in four stages. It requests exit
-and closes save admission, drains producers and saves, retires the host and
-terminates DObject, then shuts down modules and executors. The selected UI backend
-unregisters its instance before Mona closes its windows and renderer. The stopped
-Mona module remains loaded through process exit.
+`FEngineLoop::Exit()` requests process exit on every ordinary return. Its work
+depends on how far startup progressed.
+
+- Project, configuration and mount errors occur before task startup. The loop
+  skips runtime teardown and exit delegates. The runner still releases editor
+  project ownership and shuts down logging.
+- Game provider admission can fail after object registration and before host
+  creation. Launch drains saves and shuts down assets, objects, modules and
+  workers. Windowing, rendering and RHI have yet to start.
+- Once the host exists, every returning path has initialized the window and
+  rendering services. This includes a failed `GEngine->Init()`. The full sequence
+  below keeps the executors alive until their producers have stopped.
 
 | Step | Boundary |
 | --- | --- |
@@ -527,9 +543,9 @@ Mona module remains loaded through process exit.
 | Stop CPU work | After render/RHI teardown, drain the CPU workers through the process [task system](../Core/TaskSystem.md) in `Drain` mode. |
 | Close the application | Shut down the platform application and publish successful process termination. |
 
-Launch sets the process exit request even on partial startup failure. Game-thread
-producers can check `IsEngineExitRequested()` before accepting new work. Launch
-broadcasts both delegates synchronously on the game thread once per engine loop.
+Terminal service startup errors bypass this sequence. Game-thread producers can
+check `IsEngineExitRequested()` before accepting new work. After object class
+initialization, Launch broadcasts each delegate once on the game thread.
 Bind and remove listeners on that thread and remove bindings before their owner
 retires. `OnPreExit` listeners may use live services and must drain independently
 of callback order. By `OnExit`, the host and asset runtime have retired, and

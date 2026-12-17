@@ -179,7 +179,7 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 	if (!Bulk.empty()) ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(
 		Bulk, ContentRoot / "Owner.dbulk"));
 
-	Durin::FPaths::SetDerivedDataCacheDirForTests(CacheRoot.generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir(CacheRoot.generic_string());
 	const Durin::FPackagePath Owner = Path("/P3/Owner");
 	FenceAssetRegistryProjection(std::span{&Owner, 1});
 	const auto Handle = OnAssetCatalogChanged().AddLambda([&](const FContentChangeBatch&) {
@@ -284,7 +284,7 @@ TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPub
 	std::filesystem::create_directories(ContentRoot);
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Multi/", ContentRoot.generic_string() + "/");
-	Durin::FPaths::SetDerivedDataCacheDirForTests((WorkRoot / "Cache").generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir((WorkRoot / "Cache").generic_string());
 	auto ObjectPath = [](std::string_view Value) {
 		FSoftObjectPath Result;
 		EXPECT_TRUE(FSoftObjectPath::TryCreate(Value, Result));
@@ -430,7 +430,7 @@ TEST(FPackageRegistryContractTests, ProjectionFenceBlocksEveryRedirectHop)
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Fences/",
 		(WorkRoot / "Content").generic_string() + "/");
-	Durin::FPaths::SetDerivedDataCacheDirForTests((WorkRoot / "Cache").generic_string());
+	Durin::FPaths::SetDerivedDataCacheDir((WorkRoot / "Cache").generic_string());
 	auto ObjectPath = [](std::string_view Name) {
 		FSoftObjectPath Result;
 		EXPECT_TRUE(FSoftObjectPath::TryCreate(
@@ -586,7 +586,7 @@ TEST(FPackageRegistryContractTests, AssetsSavedUpdatesCurrentRecordsAndPreserves
 	const auto Root = Testing::CreateTestFixtureDirectory("AssetsSaved");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Saved/", Root.generic_string() + "/");
-	FPaths::SetDerivedDataCacheDirForTests((Root / "Cache").generic_string());
+	FPaths::SetDerivedDataCacheDir((Root / "Cache").generic_string());
 	FByteBuffer Main, Bulk;
 	ASSERT_TRUE(Package::WritePackage(MakeRegistryFixture("/Saved/Original", {}, {}), Main, Bulk));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Main, Root / "Original.dasset"));

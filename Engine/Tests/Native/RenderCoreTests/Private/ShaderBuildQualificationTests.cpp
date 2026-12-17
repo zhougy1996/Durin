@@ -37,7 +37,7 @@ namespace Durin
 			}
 			auto TearDown() -> void override
 			{
-				FPaths::SetDerivedDataCacheDirForTests(PreviousRoot);
+				FPaths::SetDerivedDataCacheDir(PreviousRoot);
 				Log.reset();
 				Testing::RemoveTestWorkDirectory(Root);
 			}
@@ -47,7 +47,7 @@ namespace Durin
 	#if defined(__APPLE__)
 	TEST_F(FShaderBuildQualificationTests, MetalLibraryBuildIsDeterministicAndCached)
 	{
-		FPaths::SetDerivedDataCacheDirForTests((Root / "DDC").generic_string());
+		FPaths::SetDerivedDataCacheDir((Root / "DDC").generic_string());
 		const auto Producer = GetMetalLibraryProducerIdentity();
 		ASSERT_TRUE(Producer) << Producer.error();
 		FShaderCode Shader;
@@ -189,7 +189,7 @@ namespace Durin
 		{
 			const auto RoundRoot = Root / std::to_string(Round);
 			std::filesystem::create_directories(RoundRoot / "Source");
-			FPaths::SetDerivedDataCacheDirForTests((RoundRoot / "DDC").generic_string());
+			FPaths::SetDerivedDataCacheDir((RoundRoot / "DDC").generic_string());
 			const auto Prefix = std::format("/ShaderBuildBaseline{}/", Round);
 			FShaderPaths::RegisterMountPoint(Prefix, (RoundRoot / "Source").generic_string(),
 				(RoundRoot / "Manifest").generic_string());

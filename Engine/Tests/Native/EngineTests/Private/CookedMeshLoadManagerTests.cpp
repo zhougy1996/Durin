@@ -1,3 +1,4 @@
+#include "NativeAssetRuntimeTestSupport.h"
 #include <gtest/gtest.h>
 #include "DObject/Package.h"
 #include <semaphore>
@@ -122,15 +123,6 @@ namespace
 	class FCookedMeshLoadManagerTests : public testing::Test
 	{
 	protected:
-		auto SetUp() -> void override
-		{
-			InitializeDObjectSystem();
-			if (!GIsGameThreadIdInitialized)
-			{
-				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-				GIsGameThreadIdInitialized = true;
-			}
-		}
 		auto TearDown() -> void override
 		{
 			for (auto& Mesh : Meshes)

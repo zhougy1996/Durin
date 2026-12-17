@@ -12,20 +12,6 @@ durin_add_native_test(GameExportContractTests
     LIBRARIES GameExport Engine Projects
     COMPILE_DEFINITIONS "DURIN_EXPORT_SYSTEM_POLICY=\"${CMAKE_SOURCE_DIR}/Engine/Source/Developer/GameExport/Contracts/win64-system-v1.json\"")
 
-durin_add_native_test(LaunchStorageTests
-	KIND contract
-	DOMAINS launch
-	MODULES launch
-	PRIVATE_SOURCE_OWNER Launch
-	PRIVATE_SOURCE_RATIONALE
-		"Launch-owned runtime-storage white-box coverage without exporting private DLL symbols."
-	SOURCES
-		Private/Launch/RuntimeStorageTests.cpp
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/RuntimeStorage.cpp
-	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source
-	LIBRARIES Core
-)
-
 durin_add_native_test(LaunchArgumentTests
 	KIND contract
 	DOMAINS launch

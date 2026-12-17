@@ -15,8 +15,11 @@ Bare command groups without a safe default, such as `create` and `dependency`,
 show the same help in direct invocations and the shell. `help <command-path>`
 supports Tab completion in the shell.
 
-`build [TARGET]` and `rebuild [TARGET]` take one positional CMake target,
-defaulting to `all`. Pass application arguments after `run --`; options before
+`build [TARGET ...]` and `rebuild [TARGET ...]` pass the selected targets to
+one CMake build, defaulting to `all`. Keep `all` and `clean` separate from named
+batches. A rebuild cleans and configures once for the entire selection.
+
+Pass application arguments after `run --`. Options before
 the separator select DevTool context, and everything after it reaches the
 application unchanged.
 

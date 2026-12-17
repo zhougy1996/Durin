@@ -13,7 +13,6 @@ namespace Durin
         std::optional<std::string> RuntimeManifest;
         std::optional<std::string> CookRoot;
         std::optional<std::string> UserDataRoot;
-        std::optional<std::string> LegacyUserConfig;
 		bool bOpenProjectBrowser = false;
 		bool bRecordInteractiveHistory = true;
 	};

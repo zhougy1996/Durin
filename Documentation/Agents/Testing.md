@@ -13,6 +13,7 @@ Use `test list` to inspect a domain before running it.
 
 ```powershell
 .\DevTool.bat test <Target> [Suite.Case]
+.\DevTool.bat test <TargetA> <TargetB> [<TargetC> ...]
 .\DevTool.bat test "@<domain>"
 ```
 
@@ -48,8 +49,10 @@ instead of inferring it from the source tree:
 .\DevTool.bat test list "@<domain>"
 ```
 
-- Iterate and diagnose with a named target or case. Batch whole-target coverage
-  through one domain. For a specific backend, run the matching named targets.
+- Iterate and diagnose with a named target or case. Batch exact target names
+  for the same preset and environment in one invocation. Use a domain when
+  its ordinary targets match the desired coverage. Let CTest honor resource
+  locks and configured parallelism. Use `--test-jobs N` to adjust scheduling.
   Qualification and characterization require exact target names.
 - Reuse passing results for the final code when relevant inputs and environment
   are unchanged and recorded coverage satisfies the task and gates. Record the

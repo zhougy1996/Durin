@@ -165,11 +165,9 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 		InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
@@ -368,11 +366,9 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 		InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
@@ -463,11 +459,9 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 	const bool bProfileReplay = Profile && std::string_view(Profile) == "replay";
 	const bool bProfileDefault = bProfileReplay || (Profile && std::string_view(Profile) == "default");
 	if ((bProfileGrouping || bProfileDefault) && !bProfileReplay) ASSERT_EQ(GetTaskSchedulerWorkerCount(), 8u);
-	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 		InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
@@ -1756,11 +1750,9 @@ TEST(FMaterialParameterCollectionVulkanTests,
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 		InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
@@ -2349,9 +2341,7 @@ TEST(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAndF
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
@@ -2599,9 +2589,7 @@ TEST(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatchesN
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
 	auto& Renderer = Rendering.GetRenderer();
@@ -2731,8 +2719,7 @@ TEST(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDire
 {
     using namespace Durin;
     using namespace Durin::Tests;
-    InitializeDObjectSystem();
-    ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
+    ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
     Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
     auto& Renderer = Rendering.GetRenderer();
     {
@@ -2910,9 +2897,7 @@ TEST(FMaterialRenderingVulkanTests, EmissiveSeedsSceneColorOnceAcrossLightingMas
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
 	auto& Renderer = Rendering.GetRenderer();
@@ -3131,9 +3116,7 @@ TEST(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEnvi
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
 	auto& Renderer = Rendering.GetRenderer();
@@ -3699,8 +3682,7 @@ TEST(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappingA
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	InitializeDObjectSystem();
-	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
 	auto& Renderer = Rendering.GetRenderer();
 	{
