@@ -4,13 +4,13 @@ Summary: Align material PSO request lifetime and collection with UE 5.8 before S
 
 Last reviewed: 2026-12-16
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-16
 
 ## Current Status
 
 All stages passed. P0c on the
-[renderer roadmap](../Roadmaps/UE58RendererArchitecture.md) is complete.
+[renderer roadmap](../../../Roadmaps/UE58RendererArchitecture.md) is complete.
 [Shader Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
 passed the final ownership checks using this lifecycle baseline.
 
@@ -112,9 +112,9 @@ or collector preparation APIs.
   removal, reload, failure, shutdown, default shadows, first draw and
   source-free Game replay. Audit Engine, Sandbox and RoadWeaver for obsolete
   symbols. Keep renderer configuration and device resets scoped to their owners.
-- [x] Confirm the [runtime contract](../Runtime/Rendering/Pipeline/LoadPreparation.md)
-  and release Shader Stage 8 using [build](../Agents/BuildAndRun.md) and
-  [test](../Agents/Testing.md) evidence.
+- [x] Confirm the [runtime contract](../../../Runtime/Rendering/Pipeline/LoadPreparation.md)
+  and release Shader Stage 8 using [build](../../../Agents/BuildAndRun.md) and
+  [test](../../../Agents/Testing.md) evidence.
 
 #### Stage 3 evidence, 2026-12-16
 
@@ -134,7 +134,7 @@ shutdown and independent device, shader and configuration invalidation.
 The shared procedural geometry header also built MaterialCollectionRenderQualificationTests.
 Timing qualification and unrelated Renderer module selections were outside this gate.
 
-[Cook and Game replay](../Runtime/Rendering/Materials/MaterialSystem.md) used
+[Cook and Game replay](../../../Runtime/Rendering/Materials/MaterialSystem.md) used
 a fresh `Build/PSOStage3-Final-132f92be8` corpus. Win64-Debug-DurinGame
 MaterialCookGameDrawTests passed all eight cases in qualification mode.
 Replay exposed two gaps. Cook excludes HitProxy while renderer settings may

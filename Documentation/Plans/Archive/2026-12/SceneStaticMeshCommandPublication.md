@@ -4,16 +4,16 @@ Summary: Build dirty static mesh commands through RDG setup tasks and publish va
 
 Last reviewed: 2026-12-17
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-17
 
 ## Current Status
 
-All stages are complete for P1 of the [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md).
+All stages are complete for P1 of the [renderer roadmap](../../../Roadmaps/UE58RendererArchitecture.md).
 One cache setup task publishes compact per-primitive command indices and
 stable pass decisions before consumers read them. See
 [Stage 4](#stage-4-implementation-and-measurements) for work counts,
-timing limits and validation. The [visibility plan](UE58VisibilityAndInitViews.md)
+timing limits and validation. The [visibility plan](../../UE58VisibilityAndInitViews.md)
 owns the dependency from relevance packets. The separate Sandbox Cook
 issue in [Stage 3](#stage-3-implementation) remains open.
 
@@ -24,10 +24,10 @@ static batches. Publish the same command identities, readiness and retries
 through one producer. Expose a dependency that later relevance tasks can consume
 without waiting for unrelated work.
 
-[UE Static Mesh Command Selection](UEStaticMeshCommandSelection.md)
+[UE Static Mesh Command Selection](../../UEStaticMeshCommandSelection.md)
 owns receiver and caster admission after publication. Preserve its baseline
-and parity gates. [Shadow Preparation Optimization](ShadowPreparationOptimization.md)
-owns cascade-specific work. [UE Render Thread Mechanism Alignment](UERenderThreadMechanismAlignment.md)
+and parity gates. [Shadow Preparation Optimization](../../ShadowPreparationOptimization.md)
+owns cascade-specific work. [UE Render Thread Mechanism Alignment](../../UERenderThreadMechanismAlignment.md)
 owns recording and backend qualification.
 
 ## Selected design
@@ -36,8 +36,8 @@ In local UE 5.8.0 CL 53629095, `RendererScene.cpp` schedules
 `CacheMeshDrawCommandsTask` after static mesh addition. `PrimitiveSceneInfo.cpp`
 partitions command building, and `SceneVisibility.cpp` makes relevance depend
 on cache completion. Use those boundaries with Durin's existing
-[static batch publication](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
-and [GPUScene](../Runtime/Rendering/Scene/GPUScene.md) identity rules.
+[static batch publication](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
+and [GPUScene](../../../Runtime/Rendering/Scene/GPUScene.md) identity rules.
 
 | Boundary | Ownership and result |
 | --- | --- |
@@ -83,11 +83,11 @@ RenderThread and moves ordered installation into the cache task.
 
 | Source anchor | Mutable state and selected thread boundary |
 | --- | --- |
-| [Scene.cpp](../../Engine/Source/Runtime/Renderer/Private/Scene.cpp), `UpdateAllPrimitiveSceneInfos` | RT detaches removals, applies transforms, publishes added static lists and GPUScene CPU data. A validity or determinant-sign change dirties commands. Missing resources or invalid config returns before draining. Generation changes and a global element refresh can requeue the entire scene. RT swaps the dirty vector, clears update indices and refreshes resubmitted batches. |
-| [StaticMeshRenderer.cpp](../../Engine/Source/Runtime/Renderer/Private/Renderers/StaticMeshRenderer.cpp), `ProcessStaticMeshBatch` | RT owns proxy and material capture, factory lookup, material fallback and the attempt scope. Snapshot participation, transforms, persistent IDs, shared list, geometry, declaration, streams and shader references. Workers can validate frozen inputs and compute eligible variants, raster/depth/blend descriptions and command fields in private contexts. Avoid repeated proxy capture per variant. |
+| [Scene.cpp](../../../../Engine/Source/Runtime/Renderer/Private/Scene.cpp), `UpdateAllPrimitiveSceneInfos` | RT detaches removals, applies transforms, publishes added static lists and GPUScene CPU data. A validity or determinant-sign change dirties commands. Missing resources or invalid config returns before draining. Generation changes and a global element refresh can requeue the entire scene. RT swaps the dirty vector, clears update indices and refreshes resubmitted batches. |
+| [StaticMeshRenderer.cpp](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/StaticMeshRenderer.cpp), `ProcessStaticMeshBatch` | RT owns proxy and material capture, factory lookup, material fallback and the attempt scope. Snapshot participation, transforms, persistent IDs, shared list, geometry, declaration, streams and shader references. Workers can validate frozen inputs and compute eligible variants, raster/depth/blend descriptions and command fields in private contexts. Avoid repeated proxy capture per variant. |
 | `GetMaterialGroup` and `ProcessStaticMeshBatch` | Keep collection ranges, expression-cache updates, fallback primitive buffers, samplers, section resources, GBuffer pipelines and surface preparation on RT. Resolve shared resources once per applicable key. Pin returned ranges and bindings. Existing cache hits must be resolved on stable storage before handing misses to workers. |
-| [MeshVertexFactory.cpp](../../Engine/Source/Runtime/Renderer/Private/Renderers/MeshVertexFactory.cpp), `Prepare` | The spline branch creates and uploads a mutable uniform through the immediate list. Split this out on RT. Static binding assembly and fragment parameter packing may run on workers only with frozen inputs and task-local outputs. Do not pass an immediate list through the worker build input. |
-| [MeshPassProcessor.cpp](../../Engine/Source/Runtime/Renderer/Private/Renderers/MeshPassProcessor.cpp), `FinalizeCommand` and `Publish` | Replace direct worker publication with ordered private results. RT alone attaches owners, initializes resources, changes relevance slots, entry/free lists, bucket lookup and reference counts. A pending attempt currently requeues the entire dirty span. Preserve that behavior and deduplication on initial migration. |
+| [MeshVertexFactory.cpp](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/MeshVertexFactory.cpp), `Prepare` | The spline branch creates and uploads a mutable uniform through the immediate list. Split this out on RT. Static binding assembly and fragment parameter packing may run on workers only with frozen inputs and task-local outputs. Do not pass an immediate list through the worker build input. |
+| [MeshPassProcessor.cpp](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/MeshPassProcessor.cpp), `FinalizeCommand` and `Publish` | Replace direct worker publication with ordered private results. RT alone attaches owners, initializes resources, changes relevance slots, entry/free lists, bucket lookup and reference counts. A pending attempt currently requeues the entire dirty span. Preserve that behavior and deduplication on initial migration. |
 
 #### First conflicts and lifetime
 
@@ -95,7 +95,7 @@ RenderThread and moves ordered installation into the cache task.
    Complete an earlier conflicting publication before the next scene mutation.
    The no-resource calls in `RendererModule.cpp` and `HitProxyRenderer.cpp`
    can still detach or replace owners. They must respect this boundary.
-2. [PrepareView_RenderThread](../../Engine/Source/Runtime/Renderer/Private/Renderers/SceneRenderPreparation.cpp)
+2. [PrepareView_RenderThread](../../../../Engine/Source/Runtime/Renderer/Private/Renderers/SceneRenderPreparation.cpp)
    looks up storage and calls `MeshPreparation.BeginSubmission` before
    visibility. It mutates the description cache. Collection reads the static
    **batch list**. Neither operation needs a newly built command slot.
@@ -219,9 +219,9 @@ exit keeps captured data alive until its last task completes.
 #### Stage 1 evidence, 2026-12-15
 
 Tested the Stage 1 source changes on `6e868b706`, Win64-Debug-DurinEditor.
-The [setup contract](../Runtime/Rendering/Pipeline/RenderGraph.md#cpu-setup-tasks)
+The [setup contract](../../../Runtime/Rendering/Pipeline/RenderGraph.md#cpu-setup-tasks)
 defines both wait points, inline behavior, failure handling and graph ownership.
-The [family path](../Runtime/Rendering/Pipeline/RendererFramePreparation.md#ownership-boundary)
+The [family path](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md#ownership-boundary)
 uses the original graph. The no-resource regression observed one dirty entry
 after two updates and an empty queue after explicit consumption.
 
@@ -272,7 +272,7 @@ shared cache writes and matches the reference for eligible inputs.
 Tested changes based on `1d9d476fb` with Win64-Debug-DurinEditor.
 At this checkpoint the render thread prepared material and collection uniforms,
 primitive fallback, vertex factory bindings and pipeline readiness.
-[Resource ownership Stage 4](Archive/2026-12/MeshDrawCommandResourceOwnership.md#stage-4-make-shader-and-vertex-factory-binding-read-only)
+[Resource ownership Stage 4](MeshDrawCommandResourceOwnership.md#stage-4-make-shader-and-vertex-factory-binding-read-only)
 subsequently moved spline uploads to the proxy and factory binding into command construction.
 Each `FCachedPassMeshDrawListContextDeferred` retains up to 32 variants for one
 pass. Its registered processor builds geometry, shader parameters and command
@@ -304,9 +304,9 @@ writes shared buckets. No second producer remains.
 ### Stage 3: Schedule dirty builds and publish before first use
 
 Depends on [P0 Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership),
-[P0b](Archive/2026-12/MaterialResourceArchitectureAlignment.md),
-Stage 2, [resource ownership Stage 5](Archive/2026-12/MeshDrawCommandResourceOwnership.md#stage-5-build-directly-from-dirty-primitive-ranges)
-and [ShaderMap Resource Publication](Archive/2026-12/ShaderMapResourcePublication.md).
+[P0b](MaterialResourceArchitectureAlignment.md),
+Stage 2, [resource ownership Stage 5](MeshDrawCommandResourceOwnership.md#stage-5-build-directly-from-dirty-primitive-ranges)
+and [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
 
 - [x] Carry material and scene resource readiness through static mesh addition
   to the cache task. Dispatch dirty primitive ranges before pass selection.
@@ -427,10 +427,10 @@ Depends on Stage 3.
   total RT time separately. Report warm overhead and investigate regressions
   under comparable conditions. Gate P1 on correctness and work counts.
   Record any remaining owner-only work and why it requires that thread.
-- [x] Update [scene representation](../Runtime/Rendering/Scene/SceneRepresentation.md),
-  [static mesh rendering](../Runtime/Rendering/Scene/StaticMeshRendering.md),
-  [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
-  and [RDG](../Runtime/Rendering/Pipeline/RenderGraph.md) where contracts changed.
+- [x] Update [scene representation](../../../Runtime/Rendering/Scene/SceneRepresentation.md),
+  [static mesh rendering](../../../Runtime/Rendering/Scene/StaticMeshRendering.md),
+  [frame preparation](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
+  and [RDG](../../../Runtime/Rendering/Pipeline/RenderGraph.md) where contracts changed.
   Record the publication dependency for P4 and update the roadmap.
 
 Exit when evidence covers the final inputs, the old producer is absent and
@@ -518,15 +518,15 @@ workspace test result is claimed.
 
 ## Validation and evidence
 
-Use [build selection](../Agents/BuildAndRun.md) and
-[test selection and result reuse](../Agents/Testing.md#choose-execution).
+Use [build selection](../../../Agents/BuildAndRun.md) and
+[test selection and result reuse](../../../Agents/Testing.md#choose-execution).
 Validate RenderCore, Renderer and affected consumers identified in Stage 0.
 Include RDG lifetime tests, scene contracts, static mesh and directional shadow
 Vulkan fixtures and resource recovery. Expand to an all build if shared header
 or ABI impact prevents bounded coverage. Record revision, preset, filters,
 results, failures and remaining gates in Current Status.
 
-Follow the [rendering performance baseline](../Development/Build/RenderingPerformanceBaseline.md).
+Follow the [rendering performance baseline](../../../Development/Build/RenderingPerformanceBaseline.md).
 For P1, record device, driver, CPU load, configuration, warmup and workload
 with each series. Separate different devices and busy runs. Never transfer an
 absolute time threshold between them. Prefer paired Release captures when a

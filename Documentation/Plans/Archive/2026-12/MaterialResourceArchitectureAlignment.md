@@ -13,8 +13,8 @@ Stages 0 through 6 are complete. Win64 Debug verified Editor reload,
 retained drawing, asynchronous teardown and source-free Game replay on
 [final inputs](#stage-6-remove-aggregate-material-render-data).
 P0b is complete on the [renderer roadmap](../../../Roadmaps/UE58RendererArchitecture.md).
-[Shader Stage 8](../../UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
-still gates [P1 Stage 3](../../SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-at-first-use).
+[Shader Stage 8](UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
+still gates [P1 Stage 3](SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-at-first-use).
 
 ## Goal
 

@@ -4,7 +4,7 @@ Summary: Give mesh passes ownership of setup, compacted source ranges and record
 
 Last reviewed: 2026-12-17
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-17
 
 ## Current Status
@@ -17,15 +17,15 @@ dynamic command generation and minimal pipeline preparation into pass
 setup. Both stages passed. Final Win64 Debug validation covered 468 test
 executions across six targets, including the static mesh Vulkan suite
 in both recording modes. The only subsequent edits were documentation.
-The [visibility plan](UE58VisibilityAndInitViews.md) owns the post-P3
+The [visibility plan](../../UE58VisibilityAndInitViews.md) owns the post-P3
 quiet baseline and publication dependency check.
 
 The direct ID stream is shared across passes of one resolved view. Its exact
 size and deferred culling batches are CPU consumers of compaction. The
 family queues dynamic construction for all views before admission and
 dispatches final setup before resolving these consumers. Sky capture
-queues all faces before admitting them and uploading each face's IDs. See the [GPUScene contract](../Runtime/Rendering/Scene/GPUScene.md)
-and [recording contract](../Runtime/Rendering/RHI/RHICommandExecution.md).
+queues all faces before admitting them and uploading each face's IDs. See the [GPUScene contract](../../../Runtime/Rendering/Scene/GPUScene.md)
+and [recording contract](../../../Runtime/Rendering/RHI/RHICommandExecution.md).
 
 ## Goal
 
@@ -34,8 +34,8 @@ Follow local UE 5.8.2 CL 56702186, Renderer/Private/MeshDrawCommands.cpp.
 serves synchronous readers, and `Dispatch` (1798 onward) schedules estimated
 ranges with a prerequisite and reads actual counts on workers.
 Use the existing recording group, instance culling manager and RDG uploads.
-Keep deterministic order and the serial path. See [testing](../Agents/Testing.md)
-and [build](../Agents/BuildAndRun.md).
+Keep deterministic order and the serial path. See [testing](../../../Agents/Testing.md)
+and [build](../../../Agents/BuildAndRun.md).
 
 ## UE comparison
 

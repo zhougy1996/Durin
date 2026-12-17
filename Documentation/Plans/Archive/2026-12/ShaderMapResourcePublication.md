@@ -17,7 +17,7 @@ content, selection and lifecycle. Stage 2 is complete.
 release within one session. Stage 3 is complete. [Validation](#stage-3-validation) covers fixed
 stage completion, direct pass selection and cooked replay.
 [Stage 4](#stage-4-findings) verified first-update publication and removed
-visible-miss retries. The synchronous producer is ready for [P1 Stage 3](../../SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-at-first-use)
+visible-miss retries. The synchronous producer is ready for [P1 Stage 3](SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-at-first-use)
 in the [UE 5.8 roadmap](../../../Roadmaps/UE58RendererArchitecture.md).
 
 ## Goal

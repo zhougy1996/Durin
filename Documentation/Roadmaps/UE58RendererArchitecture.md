@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-P0 [Shader Architecture Alignment](../Plans/UE58ShaderArchitectureAlignment.md)
+P0 [Shader Architecture Alignment](../Plans/Archive/2026-12/UE58ShaderArchitectureAlignment.md)
 has completed constructor migration, type separation, VF-scoped shader map
 content, per-element binding and whole-material fallback. Stage 6 removed
 the fixed owner and Cook requests. Stage 7 moved identity to the selected
@@ -64,27 +64,27 @@ and migrate callers together when existing APIs force earlier waits.
 
 ## Milestones
 
-- [x] P0: [Shader Architecture Alignment](../Plans/UE58ShaderArchitectureAlignment.md).
-  [Stage 8](../Plans/UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
+- [x] P0: [Shader Architecture Alignment](../Plans/Archive/2026-12/UE58ShaderArchitectureAlignment.md).
+  [Stage 8](../Plans/Archive/2026-12/UE58ShaderArchitectureAlignment.md#stage-8-qualify-shader-ownership)
   records final counts, memory accounting, compilation and Cook sizes.
   Fallback, reload, device reset, retained drawing and source-free Game passed.
 - [x] P0b: [Material Resource Architecture Alignment](../Plans/Archive/2026-12/MaterialResourceArchitectureAlignment.md).
   Removed aggregate render data and verified delayed work across map
   replacement and teardown.
-- [x] P0c: [PSO Precache Architecture Alignment](../Plans/PSOPrecacheArchitectureAlignment.md).
+- [x] P0c: [PSO Precache Architecture Alignment](../Plans/Archive/2026-12/PSOPrecacheArchitectureAlignment.md).
   Qualified resource-owned requests and game-thread collection without
   PSO revisions, including cooked Game first use.
-- [x] P1: [Scene Static Mesh Command Publication](../Plans/SceneStaticMeshCommandPublication.md).
+- [x] P1: [Scene Static Mesh Command Publication](../Plans/Archive/2026-12/SceneStaticMeshCommandPublication.md).
   [Resource ownership](../Plans/Archive/2026-12/MeshDrawCommandResourceOwnership.md) and
   [shader publication](../Plans/Archive/2026-12/ShaderMapResourcePublication.md) are complete.
-  [Stage 4](../Plans/SceneStaticMeshCommandPublication.md#stage-4-implementation-and-measurements)
+  [Stage 4](../Plans/Archive/2026-12/SceneStaticMeshCommandPublication.md#stage-4-implementation-and-measurements)
   verified one producer, stable LOD ranges and pass decisions, compact
   command indices and matching inline and threaded membership.
-- [x] P2: [RDG Dispatch Pass and Recording Lifetime](../Plans/RDGDispatchPassAndRecordingLifetime.md).
+- [x] P2: [RDG Dispatch Pass and Recording Lifetime](../Plans/Archive/2026-12/RDGDispatchPassAndRecordingLifetime.md).
   Complete raster callbacks can return with pending child lists. RHI orders
   their replay and RDG drains CPU borrows through success and unwind.
   Render thread alignment Stage 4 retains native qualification.
-- [x] P3: [Parallel Mesh Draw Command Pass Setup](../Plans/ParallelMeshDrawCommandPassSetup.md). After P1 and P2, move dynamic
+- [x] P3: [Parallel Mesh Draw Command Pass Setup](../Plans/Archive/2026-12/ParallelMeshDrawCommandPassSetup.md). After P1 and P2, move dynamic
   command construction, sorting, instancing and CPU culling preparation into
   pass tasks. Accept visible command references and explicit build requests.
   Preserve element masks for compatible multi-element batches so one shared

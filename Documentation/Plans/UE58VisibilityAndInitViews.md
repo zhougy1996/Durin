@@ -22,7 +22,7 @@ exited with an access violation. The verbose run stopped during
 `QualifiesIndependentMultiBatchGeometryAndFactory`, which passed in isolation.
 The cause remains open. No source changes separated these runs.
 
-This structural check does not measure a speedup. [P0](UE58ShaderArchitectureAlignment.md)
+This structural check does not measure a speedup. [P0](Archive/2026-12/UE58ShaderArchitectureAlignment.md)
 has moved layout creation into constructors and gates P1 scheduling.
 Recheck work counts with the final P3 inputs. P1 owns static
 publication, P2 recording lifetime and P3 pass setup and instance demand.
@@ -56,7 +56,7 @@ Local reference `D:/Programs/UE_5.8`, 5.8.2 CL 56702186 from
 | `SceneVisibility.cpp`, `GetViewRelevance`, `FDrawCommandRelevancePacket::AddCommandsForMesh` | Compute view participation once. Emit cached command references and dynamic build requests by pass. |
 | `ProcessRenderThreadTasks`, `FinishGatherDynamicMeshElements`, `SetupMeshPasses`, `Finish` | Service owner-thread work, submit completed dynamic data, schedule setup, then retire borrowed storage at last use. UE also waits at real consumers. |
 
-P1 owns the single [command publisher](SceneStaticMeshCommandPublication.md).
+P1 owns the single [command publisher](Archive/2026-12/SceneStaticMeshCommandPublication.md).
 P2 and P3 own recording joins and pass setup. P4 supplies their inputs. P5 owns
 [receiver command consumption](UEStaticMeshCommandSelection.md) and P6 owns
 remaining pass migration, including [cascade reuse](ShadowPreparationOptimization.md).

@@ -31,7 +31,7 @@ covers late recording, cold PSOs, failed handoff and GPU retirement.
 show overlapping primary replay and a remaining whole-call penalty.
 Metal and the independently reproduced Vulkan shutdown race still need
 qualification.
-[P18](../Plans/RDGParallelPassSets.md#release-comparison) now keeps ordinary
+[P18](../Plans/Archive/2026-12/RDGParallelPassSets.md#release-comparison) now keeps ordinary
 raster transitions with each consumer and groups short fullscreen draws.
 The two-graph sample used five primary lists and three translation chains.
 The paired runs under different CPU loads showed no consistent timing gain.
@@ -98,10 +98,10 @@ distinguish worker participation from overlap and whole-call gain.
   through the common executor. Exit when reversed completion preserves
   ordered validation, submission and cancellation, and publication and
   other CPU mutations still synchronize.
-- [x] P18: [RDG parallel pass sets](../Plans/RDGParallelPassSets.md).
+- [x] P18: [RDG parallel pass sets](../Plans/Archive/2026-12/RDGParallelPassSets.md).
   Win64 verified consumer-local raster barriers and workload grouping
   across compatible passes, including alias, split and queue boundaries.
-  The [paired workload](../Plans/RDGParallelPassSets.md#release-comparison)
+  The [paired workload](../Plans/Archive/2026-12/RDGParallelPassSets.md#release-comparison)
   kept the median translation chain count while reducing list count.
   P17 device qualification remains open.
 

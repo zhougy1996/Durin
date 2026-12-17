@@ -4,7 +4,7 @@ Summary: Publish per-asset tags through DAST V16 and replace inspection payloads
 
 Last reviewed: 2026-12-17
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-17
 
 ## Current Status
@@ -120,7 +120,7 @@ Bulk companions matched byte for byte.
 
 Follow UE 5.8's per-object GetAssetRegistryTags and ordinary save semantics.
 Keep one collection per captured asset and publish the same values through
-the [package](../Runtime/Assets/Packages/AssetPackages.md) Registry and
+the [package](../../../Runtime/Assets/Packages/AssetPackages.md) Registry and
 saved metadata. Keep PrimaryAssetId and bundles typed. Do not introduce a
 provider registry, a tag schema, a global cache or another property encoding.
 
@@ -165,8 +165,8 @@ asset. It no longer inspects cooked storage or caches file fingerprints.
 - [x] Verify deterministic bytes, malformed inputs, multi-asset isolation,
   bounded reads, saved metadata and cache round trips. Strip generic tags
   from Cook including byte inputs. Cover opaque and reused output paths.
-- [x] Follow the [build](../Agents/BuildAndRun.md) and
-  [test](../Agents/Testing.md) workflows. Build editor all and both Game
+- [x] Follow the [build](../../../Agents/BuildAndRun.md) and
+  [test](../../../Agents/Testing.md) workflows. Build editor all and both Game
   receipts for the DObject vtable and shared data layout changes. Exercise
   save, Registry, metadata, Cook and both projects before handoff.
 

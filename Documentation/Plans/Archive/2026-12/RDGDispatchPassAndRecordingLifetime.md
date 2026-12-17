@@ -4,7 +4,7 @@ Summary: Carry complete raster recording through ordered RHI insertion and retir
 
 Last reviewed: 2026-12-17
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-17
 
 ## Current Status
@@ -12,8 +12,8 @@ Completed: 2026-12-17
 P2 completed on top of P1 at `b96df0dba`. The split GBuffer pass hands child lists
 to RHI in range order. RDG retains the same task handles for CPU lifetime
 and publishes observations before feedback or at graph completion.
-See [dispatch recording](../Runtime/Rendering/Pipeline/RenderGraph.md#dispatched-raster-recording)
-and [resource scheduling](../Runtime/Rendering/Pipeline/RenderGraphExecution.md).
+See [dispatch recording](../../../Runtime/Rendering/Pipeline/RenderGraph.md#dispatched-raster-recording)
+and [resource scheduling](../../../Runtime/Rendering/Pipeline/RenderGraphExecution.md).
 The render thread can still wait for explicit multi-view counters. An early
 feedback read joins outstanding dispatches in that graph. Per-pass waits
 would need evidence that unrelated work is blocking a reader.
@@ -35,7 +35,7 @@ Follow UE 5.8.2 CL 56702186 at `D:/Programs/UE_5.8`.
 Use the existing parallel raster callback, recording tasks and RHI child
 publication gates. Keep graph execution synchronous at its outer boundary.
 Keep translation policy and native backend qualification in
-[render thread Stage 4](UERenderThreadMechanismAlignment.md#stage-4-separate-asynchronous-recording-native-translation-and-submission).
+[render thread Stage 4](../../UERenderThreadMechanismAlignment.md#stage-4-separate-asynchronous-recording-native-translation-and-submission).
 
 ## Implementation Stages
 
@@ -48,15 +48,15 @@ Keep translation policy and native backend qualification in
   and open-pass callers synchronous.
 - [x] Gate a recorder across a later pass and verify release, publication,
   ordering, rejection and abandoned work. Run focused RenderCore, RHI,
-  Renderer and Vulkan coverage following [testing](../Agents/Testing.md)
-  and [build](../Agents/BuildAndRun.md).
+  Renderer and Vulkan coverage following [testing](../../../Agents/Testing.md)
+  and [build](../../../Agents/BuildAndRun.md).
 - [x] Update the runtime contracts, roadmap and recording handoff.
 
 ## Acceptance
 
 Win64 Debug DurinEditor, 2026-12-17, `b96df0dba` plus this Stage 1 change.
 The affected selection also included unrelated editor and asset workflows
-through shared headers. Focused [native tests](../Agents/Testing.md) covered
+through shared headers. Focused [native tests](../../../Agents/Testing.md) covered
 the changed producer, consumers, lifetime and replay paths.
 
 - RenderContractTests passed 316. A gated child read its transient after a

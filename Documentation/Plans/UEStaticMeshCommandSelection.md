@@ -23,7 +23,7 @@ on hits. Receivers and cascades now collect material requests while
 computing relevance. Earlier switches and packet descriptions document historical
 experiments only.
 
-The [P1 producer](SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
+The [P1 producer](Archive/2026-12/SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
 publishes LOD section ranges, GPUScene demand, explicit pass exclusions
 and a compact command array per primitive. P3 supplies pass inputs, P4 selects by index,
 and P5 and P6 retire redundant receiver and caster preparation respectively.

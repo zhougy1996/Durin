@@ -11,7 +11,7 @@ Completed: 2026-12-15
 
 Stages 0 through 5 are complete. The Editor build, resource contracts,
 worker lifetime checks and Vulkan draws passed. See the [final evidence](#stage-5-implementation-and-evidence).
-This work follows [P1 Stage 2](../../SceneStaticMeshCommandPublication.md#stage-2-separate-command-building-from-shared-writes)
+This work follows [P1 Stage 2](SceneStaticMeshCommandPublication.md#stage-2-separate-command-building-from-shared-writes)
 in the [UE 5.8 roadmap](../../../Roadmaps/UE58RendererArchitecture.md).
 P1 Stage 3 now owns scheduling and publication waits.
 

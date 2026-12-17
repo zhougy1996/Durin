@@ -4,13 +4,13 @@ Summary: Keep raster barriers with the consuming command list and group compatib
 
 Last reviewed: 2026-12-17
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-17
 
 ## Current Status
 
-P18 of the [recording roadmap](../Roadmaps/RHICommandRecordingAndTranslation.md).
-Win64 completed both stages after [P17's measurements](RHIParallelTranslation.md#win64-build-and-translation-measurements).
+P18 of the [recording roadmap](../../../Roadmaps/RHICommandRecordingAndTranslation.md).
+Win64 completed both stages after [P17's measurements](../../RHIParallelTranslation.md#win64-build-and-translation-measurements).
 Ordinary raster prologues now stay with their consumer. Parallel pass sets
 reuse multi-pass primary lists and preserve submission boundaries. The
 [Release comparison](#release-comparison) shows fewer recording tasks and
@@ -33,9 +33,9 @@ lifetime, alias order and final publication. Grouping is a separate decision.
   restrictions on backing changes, unresolved access and external images.
 - [x] Record ordinary raster transitions on the owning list before the
   pass. Remove speculative prologue movement and shared scratch.
-- [x] Follow the [test workflow](../Agents/Testing.md). Verify pass order,
+- [x] Follow the [test workflow](../../../Agents/Testing.md). Verify pass order,
   GPU bytes, split and queue controls, lifetime and loss-free trace placement.
-  Compare the [Release fixture](../Development/Build/Profiling.md#rendertracing)
+  Compare the [Release fixture](../../../Development/Build/Profiling.md#rendertracing)
   with P17 because the production workload mixes reads and attachment discard.
 
 #### Win64 evidence
@@ -89,7 +89,7 @@ Depends on Stage 1. Preserve submission boundaries, aliasing and early
 prefix progress. Compare grouping against individual lists on the same
 workload. Keep grouping only with pixel, order and timing evidence.
 
-- [x] Compile adjacent passes into [parallel pass sets](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#transition-and-execution-contract).
+- [x] Compile adjacent passes into [parallel pass sets](../../../Runtime/Rendering/Pipeline/RenderGraphExecution.md#transition-and-execution-contract).
   Match the workload and dispatch cuts in local UE 5.8 RenderGraphBuilder.cpp
   (2944–3057). Use a conservative default for unannotated callbacks because
   the workload ranges from 11 commands for a fullscreen draw to 143 for a

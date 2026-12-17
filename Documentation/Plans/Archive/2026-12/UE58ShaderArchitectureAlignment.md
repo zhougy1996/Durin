@@ -4,18 +4,18 @@ Summary: Unify shader construction and material map ownership, remove fixed stag
 
 Last reviewed: 2026-12-17
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-16
 
 ## Current Status
 
-All stages passed. P0 of the [renderer roadmap](../Roadmaps/UE58RendererArchitecture.md)
+All stages passed. P0 of the [renderer roadmap](../../../Roadmaps/UE58RendererArchitecture.md)
 is complete. A single publication supplies the selected stages. With
-[material resources](Archive/2026-12/MaterialResourceArchitectureAlignment.md)
+[material resources](MaterialResourceArchitectureAlignment.md)
 and [PSO alignment](PSOPrecacheArchitectureAlignment.md) qualified,
 [P1 Stage 3](SceneStaticMeshCommandPublication.md#stage-3-schedule-dirty-builds-and-publish-before-first-use)
 can proceed. See [Stage 8](#stage-8-qualify-shader-ownership) for footprint limits.
-Preserve the earlier publication evidence in [ShaderMap Resource Publication](Archive/2026-12/ShaderMapResourcePublication.md).
+Preserve the earlier publication evidence in [ShaderMap Resource Publication](ShaderMapResourcePublication.md).
 
 ## Goal
 
@@ -71,11 +71,11 @@ PSO parity and ready-first-lookup checks when removing the fixed owner.
 
 Win64 Debug DurinEditor on Windows MSVC x64 passed RenderShaderContractTests
 (91), RenderShaderCookIntegrationTests (1) and MaterialShaderReloadTests (1).
-Reuse the same revision's [scene and Vulkan receipt](UE58VisibilityAndInitViews.md#current-status)
+Reuse the same revision's [scene and Vulkan receipt](../../UE58VisibilityAndInitViews.md#current-status)
 for RendererSceneContractTests (186) and StaticMeshRenderPreparationVulkanTests
 (33, GTX 1060, including independent geometry and PSO). Two earlier access
 violations remain unexplained. No timing or Metal claim. Use the
-[test workflow](../Agents/Testing.md) for all selections.
+[test workflow](../../../Agents/Testing.md) for all selections.
 
 ### Stage 1: Construct shaders from admitted parameter maps
 
@@ -116,8 +116,8 @@ It now compiles through the manager and exercises material requests through
 typed selection. This fixture-only change left earlier contract inputs
 unchanged. No old setter, deferred bind hook or legacy constructor remains
 in the three projects. Metal execution and performance were outside this
-stage. See [shader parameters](../Runtime/Rendering/Shaders/ShaderParameters.md#detached-semantic-schemas-and-allocation-candidates)
-and [material binding](../Runtime/Rendering/Materials/MaterialShaderStages.md#logical-bindings-and-runtime-projection).
+stage. See [shader parameters](../../../Runtime/Rendering/Shaders/ShaderParameters.md#detached-semantic-schemas-and-allocation-candidates)
+and [material binding](../../../Runtime/Rendering/Materials/MaterialShaderStages.md#logical-bindings-and-runtime-projection).
 
 ### Stage 2: Separate shader type categories
 
@@ -416,7 +416,7 @@ one thread-appropriate map and VF domain in
 `MaterialShader.cpp` 3562-3578 and 3799-3802 include mesh content in
 the inventory. `RenderCore/Private/ShaderMap.cpp` 662-666 accesses the
 device shader by resource index. Durin checks the same boundaries at
-[admission and selection](../Runtime/Rendering/Materials/MaterialShaderStages.md#atomic-admission).
+[admission and selection](../../../Runtime/Rendering/Materials/MaterialShaderStages.md#atomic-admission).
 
 Repeating the Stage 0 line-start macro scan in Engine source and tests,
 Sandbox and RoadWeaver found 16 ordinary, 64 global, 2 material and 13
