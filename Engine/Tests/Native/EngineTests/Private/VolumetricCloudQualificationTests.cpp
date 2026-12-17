@@ -1,3 +1,5 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "Shader/GlobalShader.h"
 #include "RHITransition.h"
@@ -23,6 +25,12 @@
 #include <vulkan/vulkan.hpp>
 #include "VulkanDynamicRHI.h"
 
+namespace Durin::Testing
+{
+#if DURIN_WITH_EDITOR
+	static TTestEnvironments<FAuthoredShaderEnvironment> Environments;
+#endif
+}
 
 namespace Durin
 {

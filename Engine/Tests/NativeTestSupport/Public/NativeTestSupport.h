@@ -15,9 +15,15 @@ namespace Durin::Testing
 		const std::filesystem::path& Path,
 		std::error_code& ErrorCode) noexcept -> std::uintmax_t;
 
+	// Declare at file scope for targets that link DDC but manage or omit startup.
+	struct FDisableAutomaticDDC
+	{
+		FDisableAutomaticDDC();
+	};
+
 	auto RunNativeTests(
 		int ArgumentCount,
 		char** Arguments,
 		const std::filesystem::path& WorkRoot,
-		bool bUsesDerivedDataCache) -> int;
+		bool bHasDerivedDataCache) -> int;
 }

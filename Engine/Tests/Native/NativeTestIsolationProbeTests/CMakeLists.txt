@@ -1,5 +1,4 @@
 durin_add_native_test(NativeTestIsolationProbeTests
-	KIND infrastructure
 	DOMAINS native-test-harness
 	SOURCES Private/NativeTestProcessIsolationProbeTests.cpp
 	LIBRARIES Core

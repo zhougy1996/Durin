@@ -1,5 +1,4 @@
 #include "NativeAssetRuntimeTestSupport.h"
-#include "NativeTaskEnvironment.h"
 #include "NativePackageNotificationTestSupport.h"
 #include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
@@ -29,9 +28,6 @@
 namespace
 {
 	using namespace Durin;
-
-	[[maybe_unused]] auto* GameTasks = testing::AddGlobalTestEnvironment(
-		new Durin::Testing::FTaskEnvironment({.bGameThreadExecutor = true}));
 
 	using namespace Durin::AssetForge::Builtins;
 

@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "../../MaterialTestCompilation.h"
@@ -34,6 +38,11 @@
 #include "Shader/ShaderData.h"
 #include <gtest/gtest.h>
 #include <glm/gtc/packing.hpp>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 using namespace Durin::Tests::Water;
 

@@ -1,6 +1,6 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeTaskEnvironment.h"
-#include "TextureTestSupport.h"
+#include "Texture/TextureTestSupport.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Modules/ModuleManager.h"

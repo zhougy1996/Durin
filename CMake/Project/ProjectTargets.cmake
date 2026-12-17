@@ -40,52 +40,6 @@ function(durin_target_enable_windows_long_paths target_name)
 	)
 endfunction()
 
-# Requires named libraries in a target's concrete link dependency closure.
-function(durin_assert_target_dependency_closure_includes target_name)
-	set(_durin_required_dependencies ${ARGN})
-	durin_collect_target_dependency_closure(
-		_durin_dependency_closure
-		"${target_name}"
-	)
-
-	foreach(_durin_required_dependency IN LISTS _durin_required_dependencies)
-		if(TARGET "${_durin_required_dependency}")
-			durin_normalize_target_alias(
-				_durin_required_dependency
-				"${_durin_required_dependency}"
-			)
-		endif()
-		if(NOT _durin_required_dependency IN_LIST _durin_dependency_closure)
-			message(FATAL_ERROR
-				"Target ${target_name} dependency closure omits required dependency "
-				"${_durin_required_dependency}.")
-		endif()
-	endforeach()
-endfunction()
-
-# Rejects forbidden libraries anywhere in a target's concrete link dependency closure.
-function(durin_assert_target_dependency_closure_excludes target_name)
-	set(_durin_forbidden_dependencies ${ARGN})
-	durin_collect_target_dependency_closure(
-		_durin_dependency_closure
-		"${target_name}"
-	)
-
-	foreach(_durin_forbidden_dependency IN LISTS _durin_forbidden_dependencies)
-		if(TARGET "${_durin_forbidden_dependency}")
-			durin_normalize_target_alias(
-				_durin_forbidden_dependency
-				"${_durin_forbidden_dependency}"
-			)
-		endif()
-		if(_durin_forbidden_dependency IN_LIST _durin_dependency_closure)
-			message(FATAL_ERROR
-				"Target ${target_name} dependency closure includes "
-				"forbidden dependency ${_durin_forbidden_dependency}.")
-		endif()
-	endforeach()
-endfunction()
-
 function(add_durin_module module_name)
 	durin_module_log(${DURIN_PROJECT_NAME} ${module_name})
 	durin_start("Module_${module_name}")
@@ -257,10 +211,8 @@ function(add_durin_test target_name)
 		"${CMAKE_CURRENT_BINARY_DIR}/Generated/$<CONFIG>/NativeTestMain-${_durin_native_test_main_suffix}.cpp")
 	set(DURIN_NATIVE_TEST_WORK_ROOT
 		"$<TARGET_GENEX_EVAL:${target_name},$<TARGET_PROPERTY:${target_name},DURIN_TEST_WORK_DIR>>")
-	# Object-only tests may link Engine for reflected types without using its cache.
-	set(_durin_object_only "$<STREQUAL:$<TARGET_PROPERTY:${target_name},DURIN_TEST_ENVIRONMENTS>,object>")
-	set(DURIN_NATIVE_TEST_USES_DDC
-		"$<IF:${_durin_object_only},0,$<IN_LIST:DerivedDataCache,$<TARGET_PROPERTY:${target_name},DURIN_TEST_RUNTIME_VISITED_TARGETS>>>")
+	set(DURIN_NATIVE_TEST_HAS_DDC
+		"$<IN_LIST:DerivedDataCache,$<TARGET_PROPERTY:${target_name},DURIN_TEST_RUNTIME_VISITED_TARGETS>>")
 	file(READ
 		"${CMAKE_SOURCE_DIR}/Engine/Tests/NativeTestSupport/Private/NativeTestMain.cpp.in"
 		_durin_native_test_main_template)
@@ -379,17 +331,10 @@ function(add_durin_test target_name)
 
 	set_target_properties(${target_name} PROPERTIES FOLDER "Tests/${target_name}"
 		DURIN_TEST_PROJECT "${DURIN_PROJECT_NAME}")
-	set_property(GLOBAL APPEND PROPERTY DURIN_NATIVE_TEST_TARGETS "${target_name}")
 endfunction()
 
-set(DURIN_NATIVE_TEST_KINDS
-	contract
-	feature
-	integration
-	characterization
-	infrastructure
-	qualification
-)
+set(DURIN_NATIVE_TEST_KINDS ordinary qualification characterization)
+set(DURIN_NATIVE_TEST_EXECUTION_LABELS native-test-case native-test-target)
 set(DURIN_NATIVE_TEST_EXECUTION_HOSTS
 	direct
 	application
@@ -430,6 +375,9 @@ endfunction()
 
 function(durin_assert_native_test_labels_not_reserved target_name)
 	foreach(_durin_label IN LISTS ARGN)
+		if(_durin_label IN_LIST DURIN_NATIVE_TEST_EXECUTION_LABELS)
+			message(FATAL_ERROR "${target_name} execution label '${_durin_label}' is derived from KIND.")
+		endif()
 		foreach(_durin_prefix IN LISTS DURIN_NATIVE_TEST_RESERVED_LABEL_PREFIXES)
 			if(_durin_label MATCHES "^${_durin_prefix}")
 				message(FATAL_ERROR
@@ -499,106 +447,13 @@ function(durin_configure_macos_native_test_application_layout target_name)
 	)
 endfunction()
 
-function(_durin_finalize_native_test target_name)
-	if(NOT TARGET ${target_name})
-		message(FATAL_ERROR
-			"Cannot finalize structured metadata for missing target ${target_name}.")
-	endif()
-	get_target_property(_durin_discovered ${target_name} DURIN_TEST_DISCOVERED)
-	if(_durin_discovered)
-		message(FATAL_ERROR
-			"${target_name} structured metadata must be finalized before registration.")
-	endif()
-
-	set(one_value_args KIND EXECUTION_HOST PRIVATE_SOURCE_OWNER PRIVATE_SOURCE_RATIONALE)
-	set(multi_value_args DOMAINS MODULES BACKENDS STACKS)
-	cmake_parse_arguments(DURIN_METADATA "" "${one_value_args}" "${multi_value_args}" ${ARGN})
-	if(DURIN_METADATA_UNPARSED_ARGUMENTS)
-		message(FATAL_ERROR
-			"Unknown structured native-test metadata for ${target_name}: "
-			"${DURIN_METADATA_UNPARSED_ARGUMENTS}")
-	endif()
-	if(NOT DURIN_METADATA_KIND)
-		message(FATAL_ERROR "${target_name} structured native-test metadata requires KIND.")
-	endif()
-	durin_validate_native_test_metadata_value(_durin_kind kind "${DURIN_METADATA_KIND}")
-	if(NOT _durin_kind IN_LIST DURIN_NATIVE_TEST_KINDS)
-		message(FATAL_ERROR
-			"${target_name} KIND '${_durin_kind}' is invalid; expected one of: "
-			"${DURIN_NATIVE_TEST_KINDS}.")
-	endif()
-	if(NOT DURIN_METADATA_DOMAINS)
-		message(FATAL_ERROR "${target_name} structured native-test metadata requires DOMAINS.")
-	endif()
-	durin_normalize_native_test_metadata_list(
-		_durin_domains domains ${DURIN_METADATA_DOMAINS})
-	durin_normalize_native_test_metadata_list(
-		_durin_modules modules ${DURIN_METADATA_MODULES})
-	durin_normalize_native_test_metadata_list(
-		_durin_backends backends ${DURIN_METADATA_BACKENDS})
-	durin_normalize_native_test_metadata_list(
-		_durin_stacks stacks ${DURIN_METADATA_STACKS})
-
-	if(_durin_kind STREQUAL "characterization")
-		set(_durin_direct_lifecycle FALSE)
-	else()
-		set(_durin_direct_lifecycle TRUE)
-	endif()
-	get_property(_durin_execution_host_property_set TARGET ${target_name}
-		PROPERTY DURIN_TEST_EXECUTION_HOST SET)
-	if(_durin_execution_host_property_set)
-		message(FATAL_ERROR
-			"${target_name} DURIN_TEST_EXECUTION_HOST is finalized metadata; "
-			"declare EXECUTION_HOST in durin_register_native_test instead.")
-	endif()
-	if(EXECUTION_HOST IN_LIST DURIN_METADATA_KEYWORDS_MISSING_VALUES)
-		message(FATAL_ERROR
-			"${target_name} EXECUTION_HOST must name one of: "
-			"${DURIN_NATIVE_TEST_EXECUTION_HOSTS}.")
-	endif()
-	if(DEFINED DURIN_METADATA_EXECUTION_HOST)
-		set(_durin_declared_execution_host "${DURIN_METADATA_EXECUTION_HOST}")
-	else()
-		set(_durin_declared_execution_host direct)
-	endif()
-	if(APPLE)
-		set(_durin_platform_is_apple TRUE)
-	else()
-		set(_durin_platform_is_apple FALSE)
-	endif()
-	durin_resolve_native_test_execution_host(
-		_durin_execution_host _durin_resolved_execution_host
-		"${target_name}" "${_durin_declared_execution_host}" "${_durin_platform_is_apple}")
-	if(_durin_resolved_execution_host STREQUAL "application")
-		if(NOT DURIN_ENABLE_APPLICATION_TESTS)
-			message(FATAL_ERROR
-				"${target_name} requires LaunchServices application hosting, but "
-				"DURIN_ENABLE_APPLICATION_TESTS is OFF. Gate the target declaration "
-				"or configure the designated validation worktree with "
-				"-DDURIN_ENABLE_APPLICATION_TESTS=ON.")
-		endif()
-		durin_configure_macos_native_test_application_layout(${target_name})
-	endif()
-	get_target_property(_durin_labels ${target_name} DURIN_TEST_LABELS)
-	if(_durin_labels MATCHES "-NOTFOUND$")
-		set(_durin_labels)
-	endif()
-	durin_assert_native_test_labels_not_reserved("${target_name}" ${_durin_labels})
-	if(_durin_kind STREQUAL "characterization")
-		list(APPEND _durin_labels native-test-characterization)
-	elseif(native-test-characterization IN_LIST _durin_labels)
-		message(FATAL_ERROR
-			"${target_name} non-characterization KIND cannot use native-test-characterization.")
-	endif()
-	if(_durin_kind STREQUAL "qualification")
-		list(APPEND _durin_labels native-test-qualification)
-	elseif(native-test-qualification IN_LIST _durin_labels)
-		message(FATAL_ERROR
-			"${target_name} non-qualification KIND cannot use native-test-qualification.")
-	endif()
-
+function(_durin_validate_native_test_private_sources target_name modules owner rationale)
 	get_target_property(_durin_sources ${target_name} SOURCES)
 	get_target_property(_durin_generated_main ${target_name} _DURIN_NATIVE_TEST_MAIN)
+	get_target_property(_durin_source_dir ${target_name} SOURCE_DIR)
+	if(DEFINED DURIN_PROJECT_TESTS_DIR)
+		file(REAL_PATH "${DURIN_PROJECT_TESTS_DIR}" _durin_project_tests_canonical)
+	endif()
 	foreach(_durin_source IN LISTS _durin_sources)
 		# The harness entry point is generated after configuration and is not
 		# production source. Keep all other sources in the ownership check,
@@ -612,96 +467,121 @@ function(_durin_finalize_native_test target_name)
 		if(IS_ABSOLUTE "${_durin_source}")
 			cmake_path(NORMAL_PATH _durin_source OUTPUT_VARIABLE _durin_source_absolute)
 		else()
-			get_target_property(_durin_source_dir ${target_name} SOURCE_DIR)
 			cmake_path(ABSOLUTE_PATH _durin_source BASE_DIRECTORY "${_durin_source_dir}"
 				NORMALIZE OUTPUT_VARIABLE _durin_source_absolute)
 		endif()
 		file(REAL_PATH "${_durin_source_absolute}" _durin_source_canonical)
 		set(_durin_is_test_owned_source FALSE)
 		if(DEFINED DURIN_PROJECT_TESTS_DIR)
-			file(REAL_PATH "${DURIN_PROJECT_TESTS_DIR}" _durin_project_tests_canonical)
 			cmake_path(IS_PREFIX _durin_project_tests_canonical "${_durin_source_canonical}"
 				NORMALIZE _durin_is_test_owned_source)
 		endif()
 		if(_durin_is_test_owned_source OR NOT _durin_source_absolute MATCHES "[/\\\\]Private[/\\\\].*\\.(c|cc|cpp|cxx)$")
 			continue()
 		endif()
-		if(NOT DURIN_METADATA_PRIVATE_SOURCE_OWNER OR NOT DURIN_METADATA_PRIVATE_SOURCE_RATIONALE)
+		if(NOT owner OR NOT rationale)
 			message(FATAL_ERROR
 				"${target_name} compiles production-private source ${_durin_source_absolute}. "
 				"Link the production module or declare an owned seam with "
 				"PRIVATE_SOURCE_OWNER and PRIVATE_SOURCE_RATIONALE.")
 		endif()
-		string(TOLOWER "${DURIN_METADATA_PRIVATE_SOURCE_OWNER}" _durin_private_owner)
+		string(TOLOWER "${owner}" _durin_private_owner)
 		string(REGEX REPLACE "([a-z0-9])([A-Z])" "\\1-\\2"
-			_durin_private_owner_slug "${DURIN_METADATA_PRIVATE_SOURCE_OWNER}")
+			_durin_private_owner_slug "${owner}")
 		string(TOLOWER "${_durin_private_owner_slug}" _durin_private_owner_slug)
-		if(NOT _durin_private_owner IN_LIST _durin_modules
-			AND NOT _durin_private_owner_slug IN_LIST _durin_modules)
+		if(NOT _durin_private_owner IN_LIST modules
+			AND NOT _durin_private_owner_slug IN_LIST modules)
 			message(FATAL_ERROR
 				"${target_name} PRIVATE_SOURCE_OWNER must also appear in MODULES.")
 		endif()
-		if(NOT TARGET ${DURIN_METADATA_PRIVATE_SOURCE_OWNER})
+		if(NOT TARGET ${owner})
 			message(FATAL_ERROR
-				"${target_name} PRIVATE_SOURCE_OWNER '${DURIN_METADATA_PRIVATE_SOURCE_OWNER}' "
+				"${target_name} PRIVATE_SOURCE_OWNER '${owner}' "
 				"is not a configured production module target.")
 		endif()
 		get_target_property(_durin_owner_source_dir
-			${DURIN_METADATA_PRIVATE_SOURCE_OWNER} SOURCE_DIR)
+			${owner} SOURCE_DIR)
 		file(REAL_PATH "${_durin_owner_source_dir}/Private" _durin_owner_private_canonical)
 		cmake_path(IS_PREFIX _durin_owner_private_canonical "${_durin_source_canonical}"
 			NORMALIZE _durin_is_owned_private_source)
 		if(NOT _durin_is_owned_private_source)
 			message(FATAL_ERROR
 				"${target_name} production-private source ${_durin_source_absolute} is not "
-				"owned by ${DURIN_METADATA_PRIVATE_SOURCE_OWNER}.")
+				"owned by ${owner}.")
 		endif()
 	endforeach()
+endfunction()
 
-	set(_durin_structured_labels "kind-${_durin_kind}")
+# Called only from durin_add_native_test, after all link and data setup.
+function(_durin_register_native_test target_name)
+	durin_validate_native_test_metadata_value(_durin_kind kind "${TEST_KIND}")
+	durin_normalize_native_test_metadata_list(
+		_durin_domains domains ${TEST_DOMAINS})
+	durin_normalize_native_test_metadata_list(
+		_durin_modules modules ${TEST_MODULES})
+	durin_normalize_native_test_metadata_list(
+		_durin_backends backends ${TEST_BACKENDS})
+	durin_normalize_native_test_metadata_list(
+		_durin_stacks stacks ${TEST_STACKS})
+
+	get_property(_durin_execution_host_property_set TARGET ${target_name}
+		PROPERTY DURIN_TEST_EXECUTION_HOST SET)
+	if(_durin_execution_host_property_set)
+		message(FATAL_ERROR
+			"${target_name} DURIN_TEST_EXECUTION_HOST is finalized metadata; "
+			"declare EXECUTION_HOST in durin_add_native_test instead.")
+	endif()
+	if(APPLE)
+		set(_durin_platform_is_apple TRUE)
+	else()
+		set(_durin_platform_is_apple FALSE)
+	endif()
+	durin_resolve_native_test_execution_host(
+		_durin_execution_host _durin_resolved_execution_host
+		"${target_name}" "${TEST_EXECUTION_HOST}" "${_durin_platform_is_apple}")
+	if(_durin_resolved_execution_host STREQUAL "application")
+		if(NOT DURIN_ENABLE_APPLICATION_TESTS)
+			message(FATAL_ERROR
+				"${target_name} requires LaunchServices application hosting, but "
+				"DURIN_ENABLE_APPLICATION_TESTS is OFF. Gate the target declaration "
+				"or configure the designated validation worktree with "
+				"-DDURIN_ENABLE_APPLICATION_TESTS=ON.")
+		endif()
+		durin_configure_macos_native_test_application_layout(${target_name})
+	endif()
+	_durin_validate_native_test_private_sources("${target_name}" "${_durin_modules}"
+		"${TEST_PRIVATE_SOURCE_OWNER}" "${TEST_PRIVATE_SOURCE_RATIONALE}")
+
+	set(_durin_structured_labels)
 	foreach(_durin_dimension domains modules backends stacks)
 		string(REGEX REPLACE "s$" "" _durin_label_prefix "${_durin_dimension}")
 		foreach(_durin_value IN LISTS _durin_${_durin_dimension})
 			list(APPEND _durin_structured_labels "${_durin_label_prefix}-${_durin_value}")
 		endforeach()
 	endforeach()
-	list(APPEND _durin_labels ${_durin_structured_labels})
-	list(REMOVE_DUPLICATES _durin_labels)
 	set_target_properties(${target_name} PROPERTIES
 		DURIN_TEST_KIND "${_durin_kind}"
 		DURIN_TEST_DOMAINS "${_durin_domains}"
 		DURIN_TEST_MODULES "${_durin_modules}"
 		DURIN_TEST_BACKENDS "${_durin_backends}"
 		DURIN_TEST_STACKS "${_durin_stacks}"
-		DURIN_TEST_LABELS "${_durin_labels}"
-		DURIN_TEST_PRIVATE_SOURCE_OWNER "${DURIN_METADATA_PRIVATE_SOURCE_OWNER}"
-		DURIN_TEST_PRIVATE_SOURCE_RATIONALE "${DURIN_METADATA_PRIVATE_SOURCE_RATIONALE}"
+		DURIN_TEST_HEAVY_RUNTIME_RATIONALE "${TEST_HEAVY_RUNTIME_RATIONALE}"
+		DURIN_TEST_PRIVATE_SOURCE_OWNER "${TEST_PRIVATE_SOURCE_OWNER}"
+		DURIN_TEST_PRIVATE_SOURCE_RATIONALE "${TEST_PRIVATE_SOURCE_RATIONALE}"
 		DURIN_TEST_EXECUTION_HOST "${_durin_execution_host}"
 		DURIN_TEST_RESOLVED_EXECUTION_HOST "${_durin_resolved_execution_host}"
-		DURIN_TEST_FINALIZED_EXECUTION_HOST "${_durin_execution_host}"
-		DURIN_TEST_DIRECT_LIFECYCLE "${_durin_direct_lifecycle}"
 	)
-endfunction()
 
-function(durin_validate_native_test_finalization target_name)
-	if(NOT TARGET ${target_name})
-		message(FATAL_ERROR
-			"Cannot validate native-test finalization for missing target ${target_name}.")
-	endif()
-	get_target_property(_durin_kind ${target_name} DURIN_TEST_KIND)
-	if(_durin_kind MATCHES "-NOTFOUND$" OR NOT _durin_kind)
-		message(FATAL_ERROR
-			"Native-test target ${target_name} must call durin_register_native_test "
-			"with KIND and DOMAINS after completing its target declarations.")
-	endif()
-	get_target_property(_durin_execution_host ${target_name} DURIN_TEST_EXECUTION_HOST)
-	get_target_property(_durin_finalized_execution_host
-		${target_name} DURIN_TEST_FINALIZED_EXECUTION_HOST)
-	if(NOT _durin_execution_host STREQUAL _durin_finalized_execution_host)
-		message(FATAL_ERROR
-			"${target_name} DURIN_TEST_EXECUTION_HOST changed after "
-			"durin_register_native_test; declare execution policy at registration.")
-	endif()
+	durin_resolve_native_test_resource_locks(
+		_durin_resource_locks "${target_name}"
+		"${TEST_SERIAL}" "${TEST_TARGET_LOCK_RATIONALE}" "${TEST_RESOURCE_LOCKS}")
+	durin_resolve_native_test_execution_policy(
+		_durin_case_labels _durin_target_labels "${target_name}"
+		"${_durin_kind}" "${TEST_LABELS}" "${_durin_structured_labels}")
+	set_property(TARGET ${target_name} PROPERTY DURIN_TEST_DISCOVERY_RESOURCE_LOCKS "${_durin_resource_locks}")
+	_durin_discover_native_test("${target_name}" "${_durin_resolved_execution_host}"
+		"${_durin_resource_locks}" "${_durin_case_labels}" "${_durin_target_labels}"
+		"${TEST_TIMEOUT}" "${TEST_PROCESSORS}")
 endfunction()
 
 function(durin_add_native_test_aggregate_target target_name)
@@ -715,8 +595,7 @@ function(durin_add_native_test_aggregate_target target_name)
 	foreach(_durin_native_test_target IN LISTS _durin_native_test_targets)
 		get_target_property(_durin_native_test_kind
 			${_durin_native_test_target} DURIN_TEST_KIND)
-		if(_durin_native_test_kind STREQUAL "characterization"
-			OR _durin_native_test_kind STREQUAL "qualification")
+		if(NOT _durin_native_test_kind STREQUAL "ordinary")
 			continue()
 		endif()
 		list(APPEND _durin_default_native_test_targets
@@ -807,29 +686,13 @@ function(durin_validate_native_test_source_ownership native_test_root)
 	endif()
 
 	list(LENGTH _durin_native_test_sources _durin_native_test_source_count)
-	set_property(GLOBAL PROPERTY DURIN_NATIVE_TEST_SOURCE_COUNT
-		"${_durin_native_test_source_count}")
 	message(STATUS
 		"Validated unique ownership for ${_durin_native_test_source_count} "
 		"native test sources")
 
-	set(_durin_forbidden_catch_all_targets
-		CoreTests
-		CoreDObjectTests
-		AssetTests
-		RenderCoreTests
-		VulkanRHITests
-		EngineTests
-	)
 	get_property(_durin_native_test_targets GLOBAL
 		PROPERTY DURIN_NATIVE_TEST_TARGETS)
 	foreach(_durin_target IN LISTS _durin_native_test_targets)
-		if(_durin_target IN_LIST _durin_forbidden_catch_all_targets)
-			message(FATAL_ERROR
-				"${_durin_target} mirrors a production module and is too broad "
-				"to be a native-test execution domain.")
-		endif()
-
 		get_target_property(_durin_links ${_durin_target} LINK_LIBRARIES)
 		set(_durin_heavy_links)
 		foreach(_durin_link IN LISTS _durin_links)
@@ -850,87 +713,14 @@ function(durin_validate_native_test_source_ownership native_test_root)
 			endif()
 		endif()
 	endforeach()
-
-	foreach(_durin_source IN LISTS _durin_native_test_sources)
-		file(READ "${_durin_source}" _durin_source_content)
-		string(REGEX MATCHALL
-			"(TEST|TEST_F|TEST_P)[ \t\r\n]*\\([ \t\r\n]*[A-Za-z_][A-Za-z0-9_]*[ \t\r\n]*,"
-			_durin_suite_declarations
-			"${_durin_source_content}")
-		get_property(_durin_source_owner GLOBAL
-			PROPERTY "DURIN_NATIVE_TEST_SOURCE_OWNER_${_durin_source}")
-		foreach(_durin_declaration IN LISTS _durin_suite_declarations)
-			string(REGEX REPLACE
-				"^(TEST|TEST_F|TEST_P)[ \t\r\n]*\\([ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]*,$"
-				"\\2"
-				_durin_suite
-				"${_durin_declaration}")
-			get_property(_durin_suite_owner GLOBAL
-				PROPERTY "DURIN_NATIVE_TEST_SUITE_OWNER_${_durin_suite}")
-			if(_durin_suite_owner
-				AND NOT _durin_suite_owner STREQUAL _durin_source_owner)
-				message(FATAL_ERROR
-					"GoogleTest suite ${_durin_suite} is registered by both "
-					"${_durin_suite_owner} and ${_durin_source_owner}.")
-			endif()
-			set_property(GLOBAL
-				PROPERTY "DURIN_NATIVE_TEST_SUITE_OWNER_${_durin_suite}"
-				"${_durin_source_owner}")
-		endforeach()
-	endforeach()
 endfunction()
 
 function(durin_validate_native_test_repository_policy native_test_root)
-	file(GLOB_RECURSE _durin_native_test_policy_files
-		"${native_test_root}/*.cpp"
-		"${native_test_root}/*.mm"
-		"${native_test_root}/*.h")
-	foreach(_durin_policy_file IN LISTS _durin_native_test_policy_files)
-		file(READ "${_durin_policy_file}" _durin_policy_content)
-		if(_durin_policy_content MATCHES "DURIN_TEST_WORK_DIR")
-			message(FATAL_ERROR
-				"${_durin_policy_file} uses the retired DURIN_TEST_WORK_DIR "
-				"macro. Use Durin::Testing sandbox APIs.")
-		endif()
-		if(_durin_policy_content MATCHES
-			"std::filesystem::remove_all[ \t\r\n]*\\(")
-			message(FATAL_ERROR
-				"${_durin_policy_file} calls std::filesystem::remove_all "
-				"directly. Use Durin::Testing::RemoveTestWorkDirectory.")
-		endif()
-		if(_durin_policy_content MATCHES
-			"(std::ofstream|std::fstream|std::filesystem::(create_directories|remove|rename))[^;]*DURIN_TEST_DATA_DIR"
-			OR _durin_policy_content MATCHES
-			"DURIN_TEST_DATA_DIR[^;]*(std::ofstream|std::fstream|std::filesystem::(create_directories|remove|rename))")
-			message(FATAL_ERROR
-				"${_durin_policy_file} appears to mutate checked-in test Data. "
-				"Copy the input into the current process sandbox first.")
-		endif()
-	endforeach()
-
 	file(GLOB_RECURSE _durin_native_test_cmake_files
 		"${native_test_root}/CMakeLists.txt"
 		"${native_test_root}/*.cmake")
 	foreach(_durin_cmake_file IN LISTS _durin_native_test_cmake_files)
 		file(READ "${_durin_cmake_file}" _durin_cmake_content)
-		if(_durin_cmake_content MATCHES
-			"(^|[^A-Za-z0-9_])(add_durin_test|durin_register_native_test)[ \t\r\n]*\\(")
-			message(FATAL_ERROR
-				"${_durin_cmake_file} uses partial native-test declaration primitives. "
-				"Use durin_add_native_test to configure dependencies before registration.")
-		endif()
-		if(_durin_cmake_content MATCHES
-			"(^|[^A-Za-z0-9_])gtest_discover_tests[ \t\r\n]*\\(")
-			message(FATAL_ERROR
-				"${_durin_cmake_file} registers GoogleTest cases directly. "
-				"Use durin_add_native_test so isolation and resource policy apply.")
-		endif()
-		if(_durin_cmake_content MATCHES
-			"(^|[^A-Za-z0-9_])_?durin_(finalize_native_test|discover_(native_)?tests?)[ \t\r\n]*\\(")
-			message(FATAL_ERROR
-				"${_durin_cmake_file} calls a private or retired native-test "
-				"registration phase. Use durin_add_native_test.")
-		endif()
 		if(_durin_cmake_content MATCHES
 			"add_custom_command[ \\t\\r\\n]*\\([^)]*TARGET[^)]*POST_BUILD[^)]*(copy|copy_if_different)")
 			message(FATAL_ERROR
@@ -952,33 +742,9 @@ set(DURIN_NATIVE_TEST_HEAVY_RUNTIME_LIBRARIES
 	MonaImGui
 )
 
-function(durin_resolve_native_test_discovery_policy
-	out_resource_locks
-	out_labels
-	target_name
-	case_parallel_safe
-)
-	set(options)
-	set(one_value_args TARGET_LOCK_RATIONALE)
-	set(multi_value_args RESOURCE_LOCKS LABELS)
-	cmake_parse_arguments(
-		DURIN_TEST_POLICY
-		"${options}"
-		"${one_value_args}"
-		"${multi_value_args}"
-		${ARGN}
-	)
-	if(DURIN_TEST_POLICY_UNPARSED_ARGUMENTS)
-		message(FATAL_ERROR
-			"Unknown native-test discovery policy arguments: ${DURIN_TEST_POLICY_UNPARSED_ARGUMENTS}")
-	endif()
-
-	if(NOT case_parallel_safe STREQUAL "TRUE" AND NOT case_parallel_safe STREQUAL "FALSE")
-		message(FATAL_ERROR
-			"${target_name} DURIN_TEST_CASE_PARALLEL_SAFE must resolve to TRUE or FALSE.")
-	endif()
-
-	set(_durin_resource_locks ${DURIN_TEST_POLICY_RESOURCE_LOCKS})
+function(durin_resolve_native_test_resource_locks
+	out_resource_locks target_name serial target_lock_rationale resource_locks)
+	set(_durin_resource_locks ${resource_locks})
 	foreach(_durin_resource_lock IN LISTS _durin_resource_locks)
 		if(NOT _durin_resource_lock IN_LIST DURIN_NATIVE_TEST_RESOURCE_LOCK_REGISTRY)
 			message(FATAL_ERROR
@@ -986,75 +752,33 @@ function(durin_resolve_native_test_discovery_policy
 				"lock '${_durin_resource_lock}'.")
 		endif()
 	endforeach()
-	if(case_parallel_safe
-		AND "durin-test-target-${target_name}" IN_LIST _durin_resource_locks)
-		message(FATAL_ERROR
-			"${target_name} cannot be case-parallel and explicitly target-serialized.")
-	endif()
-	if(NOT case_parallel_safe)
-		if(NOT DURIN_TEST_POLICY_TARGET_LOCK_RATIONALE)
+	if(serial)
+		if(NOT target_lock_rationale)
 			message(FATAL_ERROR
-				"${target_name} requires DURIN_TEST_TARGET_LOCK_RATIONALE "
+				"${target_name} requires TARGET_LOCK_RATIONALE "
 				"before broad target serialization can be enabled.")
 		endif()
 		list(APPEND _durin_resource_locks "durin-test-target-${target_name}")
 	endif()
 	list(REMOVE_DUPLICATES _durin_resource_locks)
 
-	set(_durin_labels native-test "${target_name}" ${DURIN_TEST_POLICY_LABELS})
-	list(REMOVE_DUPLICATES _durin_labels)
-
 	set(${out_resource_locks} "${_durin_resource_locks}" PARENT_SCOPE)
-	set(${out_labels} "${_durin_labels}" PARENT_SCOPE)
 endfunction()
 
 function(durin_resolve_native_test_execution_policy
-	out_case_labels
-	out_target_labels
-	target_name
-	direct_lifecycle)
-	set(options)
-	set(one_value_args)
-	set(multi_value_args LABELS)
-	cmake_parse_arguments(
-		DURIN_EXECUTION
-		"${options}"
-		"${one_value_args}"
-		"${multi_value_args}"
-		${ARGN}
-	)
-	if(DURIN_EXECUTION_UNPARSED_ARGUMENTS)
-		message(FATAL_ERROR
-			"Unknown native-test execution policy arguments for ${target_name}: "
-			"${DURIN_EXECUTION_UNPARSED_ARGUMENTS}")
+	out_case_labels out_target_labels target_name kind extra_labels structured_labels)
+	if(NOT kind IN_LIST DURIN_NATIVE_TEST_KINDS)
+		message(FATAL_ERROR "${target_name} KIND '${kind}' is invalid.")
 	endif()
+	durin_assert_native_test_labels_not_reserved("${target_name}" ${extra_labels})
+	set(_durin_labels native-test "${target_name}" "kind-${kind}" ${structured_labels} ${extra_labels})
+	list(REMOVE_DUPLICATES _durin_labels)
 
-	set(_durin_case_labels ${DURIN_EXECUTION_LABELS} native-test-case)
-	list(REMOVE_DUPLICATES _durin_case_labels)
+	set(${out_case_labels} "${_durin_labels};native-test-case" PARENT_SCOPE)
 	set(_durin_target_labels)
-	if(native-test-characterization IN_LIST DURIN_EXECUTION_LABELS)
-		if(direct_lifecycle)
-			message(FATAL_ERROR
-				"${target_name} characterization tests cannot register a direct lifecycle.")
-		endif()
-		set(${out_case_labels} "${_durin_case_labels}" PARENT_SCOPE)
-		set(${out_target_labels} "" PARENT_SCOPE)
-		return()
+	if(NOT kind STREQUAL "characterization")
+		set(_durin_target_labels ${_durin_labels} native-test-target)
 	endif()
-
-	if(NOT direct_lifecycle)
-		message(FATAL_ERROR
-			"${target_name} ordinary native tests require a direct lifecycle registration.")
-	endif()
-	set(_durin_target_labels
-		${DURIN_EXECUTION_LABELS}
-		native-test-target
-		native-test-direct
-		native-test-default
-	)
-	list(REMOVE_DUPLICATES _durin_case_labels)
-	list(REMOVE_DUPLICATES _durin_target_labels)
-	set(${out_case_labels} "${_durin_case_labels}" PARENT_SCOPE)
 	set(${out_target_labels} "${_durin_target_labels}" PARENT_SCOPE)
 endfunction()
 
@@ -1084,12 +808,6 @@ function(durin_generate_native_test_registry output_path)
 	list(SORT _durin_targets)
 	set(_durin_records)
 	foreach(_durin_target IN LISTS _durin_targets)
-		get_target_property(_durin_discovered ${_durin_target} DURIN_TEST_DISCOVERED)
-		if(NOT _durin_discovered)
-			message(FATAL_ERROR
-				"Native-test target ${_durin_target} was not registered with "
-				"durin_register_native_test.")
-		endif()
 		foreach(_durin_property
 			PROJECT KIND DOMAINS MODULES BACKENDS STACKS SOURCES
 			EXECUTION_HOST RESOLVED_EXECUTION_HOST DISCOVERY_RESOURCE_LOCKS
@@ -1150,7 +868,7 @@ function(durin_generate_native_test_registry output_path)
 	durin_json_string_array(_excluded_json ${_excluded})
 	string(CONCAT _durin_registry
 		"{\n"
-		"  \"schemaVersion\": 6,\n"
+		"  \"schemaVersion\": 7,\n"
 		"  \"excludedSources\": ${_excluded_json},\n"
 		"  \"identity\": {\"sourceDir\":\"${_durin_source_dir_json}\","
 		"\"binaryDir\":\"${_durin_binary_dir_json}\",\"preset\":\"${_durin_preset_json}\","
@@ -1163,110 +881,20 @@ function(durin_generate_native_test_registry output_path)
 	set(_durin_temp_path "${output_path}.tmp")
 	file(WRITE "${_durin_temp_path}" "${_durin_registry}")
 	file(RENAME "${_durin_temp_path}" "${output_path}")
-	set_property(GLOBAL PROPERTY DURIN_NATIVE_TEST_REGISTRY_PATH "${output_path}")
 	list(LENGTH _durin_targets _durin_target_count)
 	message(STATUS
 		"Generated native-test registry (${_durin_target_count} targets): ${output_path}")
 endfunction()
 
-function(_durin_discover_native_test target_name)
-	if(NOT TARGET ${target_name})
-		message(FATAL_ERROR "Cannot discover tests for missing target ${target_name}.")
-	endif()
-
+function(_durin_discover_native_test target_name execution_host resource_locks case_labels target_labels timeout processors)
 	get_target_property(_durin_work_dir ${target_name} DURIN_TEST_WORK_DIR)
-	if(NOT _durin_work_dir)
-		message(FATAL_ERROR
-			"${target_name} must be created with add_durin_test before discovery.")
-	endif()
-	durin_validate_native_test_finalization(${target_name})
-
 	# Discovery is the first point at which the test's link declarations are
 	# complete. Register its complete deployable runtime closure before
 	# GoogleTest adds the post-link discovery command.
 	durin_test_register_runtime_dependency_closure("${target_name}")
 
-	get_target_property(_durin_case_parallel_safe
-		${target_name} DURIN_TEST_CASE_PARALLEL_SAFE)
-	if(_durin_case_parallel_safe MATCHES "-NOTFOUND$")
-		message(FATAL_ERROR
-			"${target_name} registration did not resolve case parallel policy.")
-	elseif(NOT _durin_case_parallel_safe STREQUAL "TRUE"
-		AND NOT _durin_case_parallel_safe STREQUAL "FALSE")
-		message(FATAL_ERROR
-			"${target_name} DURIN_TEST_CASE_PARALLEL_SAFE must be TRUE or FALSE.")
-	endif()
-
-	get_target_property(_durin_explicit_locks
-		${target_name} DURIN_TEST_RESOURCE_LOCKS)
-	if(_durin_explicit_locks MATCHES "-NOTFOUND$")
-		set(_durin_explicit_locks)
-	endif()
-	get_target_property(_durin_extra_labels ${target_name} DURIN_TEST_LABELS)
-	if(_durin_extra_labels MATCHES "-NOTFOUND$")
-		set(_durin_extra_labels)
-	endif()
-	get_target_property(_durin_timeout ${target_name} DURIN_TEST_TIMEOUT)
-	if(_durin_timeout MATCHES "-NOTFOUND$")
-		set(_durin_timeout 300)
-	endif()
-	get_target_property(_durin_processors ${target_name} DURIN_TEST_PROCESSORS)
-	if(_durin_processors MATCHES "-NOTFOUND$")
-		set(_durin_processors 1)
-	endif()
-	get_target_property(_durin_direct_lifecycle
-		${target_name} DURIN_TEST_DIRECT_LIFECYCLE)
-	if(_durin_direct_lifecycle MATCHES "-NOTFOUND$")
-		set(_durin_direct_lifecycle TRUE)
-	elseif(NOT _durin_direct_lifecycle STREQUAL "TRUE"
-		AND NOT _durin_direct_lifecycle STREQUAL "FALSE")
-		message(FATAL_ERROR
-			"${target_name} DURIN_TEST_DIRECT_LIFECYCLE must be TRUE or FALSE.")
-	endif()
-	get_target_property(_durin_resolved_execution_host
-		${target_name} DURIN_TEST_RESOLVED_EXECUTION_HOST)
-	get_target_property(_durin_target_lock_rationale ${target_name}
-		DURIN_TEST_TARGET_LOCK_RATIONALE)
-	if(_durin_target_lock_rationale MATCHES "-NOTFOUND$")
-		set(_durin_target_lock_rationale)
-	endif()
-	if(NOT _durin_timeout MATCHES "^[1-9][0-9]*$")
-		message(FATAL_ERROR
-			"${target_name} DURIN_TEST_TIMEOUT must be a positive integer.")
-	endif()
-	if(NOT _durin_processors MATCHES "^[1-9][0-9]*$")
-		message(FATAL_ERROR
-			"${target_name} DURIN_TEST_PROCESSORS must be a positive integer.")
-	endif()
-
-	durin_resolve_native_test_discovery_policy(
-		_durin_resource_locks
-		_durin_labels
-		"${target_name}"
-		"${_durin_case_parallel_safe}"
-		RESOURCE_LOCKS ${_durin_explicit_locks}
-		LABELS ${_durin_extra_labels}
-		TARGET_LOCK_RATIONALE "${_durin_target_lock_rationale}"
-	)
-	durin_resolve_native_test_execution_policy(
-		_durin_case_labels
-		_durin_target_labels
-		"${target_name}"
-		"${_durin_direct_lifecycle}"
-		LABELS ${_durin_labels}
-	)
-
-	set_target_properties(${target_name} PROPERTIES
-		DURIN_TEST_DISCOVERY_RESOURCE_LOCKS "${_durin_resource_locks}"
-		DURIN_TEST_DISCOVERY_LABELS "${_durin_case_labels}"
-		DURIN_TEST_DIRECT_LIFECYCLE "${_durin_direct_lifecycle}"
-		DURIN_TEST_PROCESSORS "${_durin_processors}"
-		DURIN_TEST_TIMEOUT "${_durin_timeout}"
-		DURIN_TEST_DISCOVERED TRUE
-	)
-
 	set(_durin_discovery_args)
-	if(_durin_resolved_execution_host STREQUAL "application")
+	if(execution_host STREQUAL "application")
 		if(NOT TARGET DurinNativeTestApplicationController
 			OR NOT TARGET DurinNativeTestApplicationHost)
 			message(FATAL_ERROR
@@ -1275,14 +903,12 @@ function(_durin_discover_native_test target_name)
 		endif()
 		get_target_property(_durin_application_root
 			${target_name} DURIN_TEST_ROOT_DIR)
-		get_target_property(_durin_application_work
-			${target_name} DURIN_TEST_WORK_DIR)
 		set_property(TARGET ${target_name} PROPERTY TEST_LAUNCHER
 			"$<TARGET_FILE:DurinNativeTestApplicationController>"
 			"--host-bundle"
 			"$<TARGET_BUNDLE_DIR:DurinNativeTestApplicationHost>"
 			"--control-root"
-			"${_durin_application_work}/ApplicationHost"
+			"${_durin_work_dir}/ApplicationHost"
 			"--artifact-root"
 			"${_durin_application_root}"
 			"--")
@@ -1296,8 +922,8 @@ function(_durin_discover_native_test target_name)
 		WORKING_DIRECTORY "${_durin_work_dir}"
 		DISCOVERY_TIMEOUT 30
 		PROPERTIES
-			PROCESSORS "${_durin_processors}"
-			TIMEOUT "${_durin_timeout}"
+			PROCESSORS "${processors}"
+			TIMEOUT "${timeout}"
 		${_durin_discovery_args}
 	)
 
@@ -1309,10 +935,10 @@ function(_durin_discover_native_test target_name)
 	string(CONCAT _durin_policy_content
 		"foreach(_durin_discovered_test IN LISTS ${target_name}_TESTS)\n"
 		"  set_tests_properties(\"\${_durin_discovered_test}\" PROPERTIES\n"
-		"    LABELS \"${_durin_case_labels}\"\n")
-	if(_durin_resource_locks)
+		"    LABELS \"${case_labels}\"\n")
+	if(resource_locks)
 		string(APPEND _durin_policy_content
-			"    RESOURCE_LOCK \"${_durin_resource_locks}\"\n")
+			"    RESOURCE_LOCK \"${resource_locks}\"\n")
 	endif()
 	string(APPEND _durin_policy_content
 		"  )\n"
@@ -1324,7 +950,7 @@ function(_durin_discover_native_test target_name)
 	set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
 		"${_durin_policy_file}")
 
-	if(_durin_direct_lifecycle)
+	if(target_labels)
 		add_test(
 			NAME "Durin.NativeTestDirect.${target_name}"
 			COMMAND ${target_name}
@@ -1333,107 +959,16 @@ function(_durin_discover_native_test target_name)
 		set_tests_properties(
 			"Durin.NativeTestDirect.${target_name}"
 			PROPERTIES
-				TIMEOUT "${_durin_timeout}"
-				PROCESSORS "${_durin_processors}"
-				LABELS "${_durin_target_labels}"
+				TIMEOUT "${timeout}"
+				PROCESSORS "${processors}"
+				LABELS "${target_labels}"
 		)
-		if(_durin_resource_locks)
+		if(resource_locks)
 			set_tests_properties(
 				"Durin.NativeTestDirect.${target_name}"
 				PROPERTIES
-					RESOURCE_LOCK "${_durin_resource_locks}"
+					RESOURCE_LOCK "${resource_locks}"
 			)
 		endif()
 	endif()
-endfunction()
-
-function(durin_register_native_test target_name)
-	if(NOT TARGET ${target_name})
-		message(FATAL_ERROR "Cannot register missing native-test target ${target_name}.")
-	endif()
-
-	set(options SERIAL)
-	set(one_value_args
-		KIND TIMEOUT PROCESSORS EXECUTION_HOST PRIVATE_SOURCE_OWNER PRIVATE_SOURCE_RATIONALE)
-	set(multi_value_args DOMAINS MODULES BACKENDS STACKS)
-	cmake_parse_arguments(
-		DURIN_REGISTER
-		"${options}"
-		"${one_value_args}"
-		"${multi_value_args}"
-		${ARGN}
-	)
-	if(DURIN_REGISTER_UNPARSED_ARGUMENTS)
-		message(FATAL_ERROR
-			"Unknown native-test registration arguments for ${target_name}: "
-			"${DURIN_REGISTER_UNPARSED_ARGUMENTS}")
-	endif()
-	if(NOT DURIN_REGISTER_KIND)
-		message(FATAL_ERROR "${target_name} native-test registration requires KIND.")
-	endif()
-	if(NOT DURIN_REGISTER_DOMAINS)
-		message(FATAL_ERROR "${target_name} native-test registration requires DOMAINS.")
-	endif()
-	if(TIMEOUT IN_LIST DURIN_REGISTER_KEYWORDS_MISSING_VALUES)
-		message(FATAL_ERROR "${target_name} TIMEOUT requires a positive integer.")
-	endif()
-	if(PROCESSORS IN_LIST DURIN_REGISTER_KEYWORDS_MISSING_VALUES)
-		message(FATAL_ERROR "${target_name} PROCESSORS requires a positive integer.")
-	endif()
-	if(DEFINED DURIN_REGISTER_TIMEOUT)
-		set(_durin_timeout "${DURIN_REGISTER_TIMEOUT}")
-	else()
-		set(_durin_timeout 300)
-	endif()
-	if(NOT _durin_timeout MATCHES "^[1-9][0-9]*$")
-		message(FATAL_ERROR "${target_name} TIMEOUT must be a positive integer.")
-	endif()
-	if(DEFINED DURIN_REGISTER_PROCESSORS)
-		set(_durin_processors "${DURIN_REGISTER_PROCESSORS}")
-	else()
-		set(_durin_processors 1)
-	endif()
-	if(NOT _durin_processors MATCHES "^[1-9][0-9]*$")
-		message(FATAL_ERROR "${target_name} PROCESSORS must be a positive integer.")
-	endif()
-
-	foreach(_durin_owned_property IN ITEMS
-		DURIN_TEST_CASE_PARALLEL_SAFE DURIN_TEST_DIRECT_LIFECYCLE
-		DURIN_TEST_PROCESSORS DURIN_TEST_TIMEOUT)
-		get_property(_durin_property_set TARGET ${target_name}
-			PROPERTY ${_durin_owned_property} SET)
-		if(_durin_property_set)
-			message(FATAL_ERROR
-				"${target_name} ${_durin_owned_property} is registration-owned; "
-				"use SERIAL, KIND, PROCESSORS, or TIMEOUT on durin_register_native_test.")
-		endif()
-	endforeach()
-
-	set(_durin_metadata_args
-		KIND "${DURIN_REGISTER_KIND}"
-		DOMAINS ${DURIN_REGISTER_DOMAINS}
-		MODULES ${DURIN_REGISTER_MODULES}
-		BACKENDS ${DURIN_REGISTER_BACKENDS}
-		STACKS ${DURIN_REGISTER_STACKS}
-	)
-	foreach(_durin_optional_arg IN ITEMS
-		EXECUTION_HOST PRIVATE_SOURCE_OWNER PRIVATE_SOURCE_RATIONALE)
-		if(DEFINED DURIN_REGISTER_${_durin_optional_arg})
-			list(APPEND _durin_metadata_args
-				${_durin_optional_arg} "${DURIN_REGISTER_${_durin_optional_arg}}")
-		endif()
-	endforeach()
-
-	_durin_finalize_native_test(${target_name} ${_durin_metadata_args})
-	if(DURIN_REGISTER_SERIAL)
-		set(_durin_case_parallel_safe FALSE)
-	else()
-		set(_durin_case_parallel_safe TRUE)
-	endif()
-	set_target_properties(${target_name} PROPERTIES
-		DURIN_TEST_CASE_PARALLEL_SAFE "${_durin_case_parallel_safe}"
-		DURIN_TEST_PROCESSORS "${_durin_processors}"
-		DURIN_TEST_TIMEOUT "${_durin_timeout}"
-	)
-	_durin_discover_native_test(${target_name})
 endfunction()

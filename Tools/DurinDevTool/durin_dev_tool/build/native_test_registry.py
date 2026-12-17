@@ -15,7 +15,7 @@ from .selection import preset_build_directory
 from .settings import default_build_paths
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 REGISTRY_FILE_NAME = "DurinNativeTestRegistry.json"
 DOMAIN_PATTERN = re.compile(r"@[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
@@ -39,7 +39,7 @@ class NativeTestTarget:
 
     @property
     def ordinary(self) -> bool:
-        return self.kind not in {"characterization", "qualification"}
+        return self.kind == "ordinary"
 
 
 @dataclass(frozen=True)
@@ -141,6 +141,9 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
         if not isinstance(record, dict) or not isinstance(record.get("name"), str):
             raise BuildToolError(f'Configured native-test registry "{path}" has an invalid target record.')
         name = str(record["name"])
+        kind = str(record.get("kind", ""))
+        if kind not in {"ordinary", "qualification", "characterization"}:
+            raise BuildToolError(f'Native-test registry target "{name}" has an invalid kind "{kind}".')
         sources = _source_paths(record, "sources", name)
         execution_host = record.get("executionHost")
         resolved_execution_host = record.get("resolvedExecutionHost")
@@ -155,7 +158,7 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
         targets.append(
             NativeTestTarget(
                 name=name,
-                kind=str(record.get("kind", "")),
+                kind=kind,
                 domains=_string_list(record, "domains", target=name),
                 modules=_string_list(record, "modules", target=name),
                 backends=_string_list(record, "backends", target=name),

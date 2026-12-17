@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "QueuedMaterialTestSupport.h"
 #include "MaterialCompileGate.h"
 #include "Materials/MaterialExpression.h"
@@ -5,6 +9,11 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialFunction.h"
 #include "MaterialShaderInventoryTestSupport.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 // Asset compiler shutdown is terminal for the process. Keep it in a dedicated
 // target so ordinary lifecycle cases can run independently and in any order.

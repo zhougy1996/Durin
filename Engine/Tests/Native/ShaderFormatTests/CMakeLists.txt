@@ -1,5 +1,4 @@
 durin_add_native_test(ShaderFormatTests
-	KIND contract
 	DOMAINS shader
 	MODULES shader-format
 	SOURCES Private/ShaderFormatTests.cpp
@@ -7,7 +6,6 @@ durin_add_native_test(ShaderFormatTests
 )
 
 durin_add_native_test(MetalBindingPlanTests
-	KIND contract
 	DOMAINS shader rhi-creation
 	MODULES rhi shader-format
 	SOURCES Private/MetalBindingPlanTests.cpp

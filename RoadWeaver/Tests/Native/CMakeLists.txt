@@ -1,5 +1,4 @@
 durin_add_native_test(RoadGraphContractTests
-	KIND contract
 	DOMAINS road-graph road-surface
 	MODULES roadweaver
 	SOURCES Private/RoadGraphContractTests.cpp
@@ -7,30 +6,24 @@ durin_add_native_test(RoadGraphContractTests
 )
 
 set(_road_scene_editor_libraries)
-set(_road_scene_environment asset)
 set(_road_scene_rationale)
 if(DURIN_WITH_EDITOR)
-	set(_road_scene_environment asset-build)
 	set(_road_scene_editor_libraries MeshBuilder AssetForgeBuiltins TextureCompressor)
 	set(_road_scene_rationale HEAVY_RUNTIME_RATIONALE "Loads the checked-in RoadWeaver level and its editor import metadata.")
 endif()
 
 durin_add_native_test(RoadSceneIntegrationTests
-	KIND integration
 	DOMAINS road-scene
 	MODULES roadweaver
-	ENVIRONMENTS ${_road_scene_environment}
 	SOURCES Private/RoadSceneIntegrationTests.cpp
 	LIBRARIES RoadWeaver Engine ${_road_scene_editor_libraries}
 	${_road_scene_rationale}
 )
 
 durin_add_native_test(RoadEditorIntegrationTests
-	KIND integration
 	DOMAINS road-graph road-scene
 	MODULES roadweaver durin-ed
 	STACKS editor
-	ENVIRONMENTS asset-build
 	SOURCES Private/RoadEditorIntegrationTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Tests/Native/EngineTests/Private/Editor
 	LIBRARIES RoadWeaver Engine DurinEd MeshBuilder AssetForgeBuiltins TextureCompressor
@@ -48,7 +41,9 @@ durin_add_native_test(RoadViewportQualificationTests
 	STACKS editor renderer
 	PRIVATE_SOURCE_OWNER LevelEditor
 	PRIVATE_SOURCE_RATIONALE "Exercises production click selection and GPU picking for generated road previews without exporting private viewport internals."
-	SOURCES Private/RoadViewportQualificationTests.cpp
+	SOURCES
+		Private/RoadViewportQualificationTests/TestEnvironment.cpp
+		Private/RoadViewportQualificationTests.cpp
 	PRIVATE_SOURCES
 		${_road_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_road_level_editor_private}/Viewport/EditorVisualization.cpp
@@ -63,11 +58,10 @@ durin_add_native_test(RoadViewportQualificationTests
 		${_road_level_editor_private}/Customizations/ComponentElementSelection.cpp
 		${_road_level_editor_private}/Workspace/LevelEditorContext.cpp
 		${_road_level_editor_private}/Workspace/LevelEditorSelectionSet.cpp
-	LIBRARIES LevelEditor RoadWeaver Engine DurinEd Renderer MeshBuilder Mona MonaImGui
+	LIBRARIES NativeShaderTestDependencies LevelEditor RoadWeaver Engine DurinEd Renderer MeshBuilder Mona MonaImGui
 	INCLUDE_DIRECTORIES ${_road_level_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
-	ENVIRONMENTS authored-shaders
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor selection, reflected road assets and authored materials."
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle

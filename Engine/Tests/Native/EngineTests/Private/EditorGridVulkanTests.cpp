@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "RHIGlobals.h"
 #include "../../SceneViewWarmup.h"
 #include "RenderGraphAssertionTestSupport.h"
@@ -54,6 +57,11 @@
 #include "VulkanRHIPrivate.h"
 #include "Window/GenericWindow.h"
 #include "Window/GenericWindowDefinition.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 namespace Durin
 {

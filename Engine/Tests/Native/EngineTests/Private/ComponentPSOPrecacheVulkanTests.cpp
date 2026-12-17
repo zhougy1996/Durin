@@ -1,6 +1,6 @@
 #include "NativeRenderingEnvironment.h"
 #include "CoreMinimal.h"
-#include "MeshShaderEnvironment.h"
+#include "Asset/AssetCompilingManager.h"
 #include "ComponentPSOPrecacheTestSupport.h"
 #include "StaticMeshRenderPreparationTestSupport.h"
 #include "StaticMeshTestAccess.h"
@@ -49,7 +49,6 @@
 namespace
 {
 	using namespace Durin::Tests::Preparation;
-	[[maybe_unused]] auto* ShaderEnvironment = testing::AddGlobalTestEnvironment(new Durin::Tests::FMeshShaderEnvironment);
 }
 
 TEST(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRetiresChangedOwnersAndComponents)

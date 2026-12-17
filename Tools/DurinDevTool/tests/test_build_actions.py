@@ -61,7 +61,7 @@ class TestCore:
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
         resolved = mock.Mock(
             names=('LaunchTests',),
-            targets=(mock.Mock(resolved_execution_host=resolved_host, ordinary=True, kind="feature"),),
+            targets=(mock.Mock(resolved_execution_host=resolved_host, ordinary=True, kind="ordinary"),),
         )
         with (
             mock.patch.object(build_runtime, 'resolve_configured_selection', return_value=resolved) as resolve,
@@ -72,7 +72,7 @@ class TestCore:
         resolve.assert_called_once_with(context)
         runners = {'run_native_test': direct, 'run_selected_native_tests': selected}
         if resolved_host == "application":
-            selected.assert_called_once_with(context, output, special_kind=None)
+            selected.assert_called_once_with(context, output, kind="ordinary")
         else:
             direct.assert_called_once_with(context, output)
         runners[({'run_native_test', 'run_selected_native_tests'} - {expected_runner}).pop()].assert_not_called()
@@ -89,7 +89,7 @@ class TestCore:
              mock.patch.object(build_runtime, 'preset_build_directory', return_value=build_directory), mock.patch.object(build_runtime, 'run_command') as run:
             build_runtime.run_all_native_tests(context, output)
         run.assert_called_once_with(
-            [str(Path(cmake).with_name('ctest.exe')), '--test-dir', str(build_directory), '--output-on-failure', '--no-tests=error', '-j', '4', '-L', 'native-test-target', '-LE', 'native-test-characterization|native-test-qualification', '--timeout', '60', '--output-junit', str(tmp_path / 'Build/results.xml')],
+            [str(Path(cmake).with_name('ctest.exe')), '--test-dir', str(build_directory), '--output-on-failure', '--no-tests=error', '-j', '4', '-L', '^native-test-target$', '-L', '^kind-ordinary$', '--timeout', '60', '--output-junit', str(tmp_path / 'Build/results.xml')],
             environment={'PATH': 'cached', 'GTEST_BRIEF': '1'},
             output=output,
             recovery_required_on_interrupt=False,
@@ -129,9 +129,9 @@ class TestCore:
         assert command[command.index('-j') + 1] == str(workers or 4)
         assert command[7:13] == [
             '-L',
-            'native-test-target',
-            '-LE',
-            'native-test-characterization|native-test-qualification',
+            '^native-test-target$',
+            '-L',
+            '^kind-ordinary$',
             '-R',
             r'^Durin\.NativeTestDirect\.(MonaViewportTests|ViewportTests)$',
         ]
@@ -163,7 +163,7 @@ class TestCore:
             run.assert_called_once()
             assert run.call_args.args[0][5:11] == [
                 "-j", "2", "-L", "^(FirstTests|GpuTests|ProbeTests)$",
-                "-L", "^(native-test-target|native-test-characterization)$"]
+                "-L", "^(native-test-target|kind-characterization)$"]
             context.request = replace(request, additional_targets=("Missing",))
             context.resolved_test_targets = ()
             with pytest.raises(errors.BuildToolError, match="Missing"):
@@ -222,7 +222,7 @@ class TestCore:
         command = run.call_args.args[0]
         assert command[command.index('-j') + 1] == str(expected)
         assert context.jobs == 12
-        assert 'native-test-case' in command
+        assert '^native-test-case$' in command
         if case_filter:
             assert command[command.index('-R') + 1] == r'^(Suite\..*|Other\.Case)$'
             assert command[command.index('-E') + 1] == r'^(Suite\.Slow.)$'
@@ -254,8 +254,8 @@ class TestCore:
         ):
             build_runtime.run_exact_native_test(context, output)
             command = run.call_args.args[0]
-            assert registration in command
-            assert f"native-test-{kind}" in command
+            assert f"^{registration}$" in command
+            assert f"^kind-{kind}$" in command
             assert any("SpecialTests" in arg for arg in command)
             assert run.call_args.kwargs["environment"]["GTEST_FILTER"] == "Suite.Case"
             context.request = replace(request, test_isolate=True)

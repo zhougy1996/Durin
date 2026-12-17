@@ -13,7 +13,6 @@ if(APPLE AND DURIN_WITH_EDITOR)
 endif()
 
 durin_add_native_test(RenderShaderCookedLibraryTests
-	KIND contract
 	DOMAINS shader
 	MODULES rendercore
 	SOURCES Private/ShaderCookedLibraryTests.cpp
@@ -23,7 +22,6 @@ durin_add_native_test(RenderShaderCookedLibraryTests
 
 if(DURIN_WITH_EDITOR)
 durin_add_native_test(RenderShaderContractTests
-	KIND contract
 	DOMAINS shader
 	MODULES engine rendercore shaderbuild
 	PRIVATE_SOURCE_RATIONALE
@@ -46,7 +44,6 @@ durin_add_native_test(RenderShaderContractTests
 
 durin_add_native_test(RenderShaderCacheTests
 	${_durin_shader_compiler_options}
-	KIND feature
 	DOMAINS shader
 	MODULES rendercore shaderbuild derived-data-cache
 	PRIVATE_SOURCE_RATIONALE
@@ -68,7 +65,6 @@ durin_add_native_test(RenderShaderCacheTests
 
 durin_add_native_test(RenderShaderBuilderTests
 	${_durin_shader_compiler_options}
-	KIND feature
 	DOMAINS shader
 	MODULES rendercore shaderbuild derived-data-cache
 	PRIVATE_SOURCE_RATIONALE
@@ -118,7 +114,6 @@ durin_add_native_test(ShaderBuildQualificationTests
 )
 
 durin_add_native_test(RenderShaderCookIntegrationTests
-	KIND integration
 	DOMAINS shader asset-cook
 	MODULES engine rendercore renderer shaderbuild
 	SOURCES Private/ShaderCookIntegrationTests.cpp
@@ -133,7 +128,6 @@ durin_add_native_test(RenderShaderCookIntegrationTests
 )
 if(APPLE)
 durin_add_native_test(MetalShaderCookIntegrationTests
-	KIND integration
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Produces native MacOS Cooked shaders using editor-only ShaderBuild and the Metal toolchain."
 	DOMAINS shader asset-cook
@@ -167,7 +161,6 @@ else()
 endif()
 
 durin_add_native_test(RenderContractTests
-	KIND contract
 	DOMAINS renderer
 	MODULES engine rendercore rhi
 	SOURCES

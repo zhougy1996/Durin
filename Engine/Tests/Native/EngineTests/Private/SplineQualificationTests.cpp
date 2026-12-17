@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
 #include "Actors/SplineMeshActor.h"
 #include "Collision/CollisionGeometry.h"
 #include "Components/SplineComponent.h"
@@ -11,6 +14,11 @@
 #include "StaticMesh/StaticMesh.h"
 
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
+}
 
 namespace
 {

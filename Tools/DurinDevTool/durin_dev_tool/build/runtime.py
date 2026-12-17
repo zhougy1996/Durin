@@ -122,7 +122,7 @@ def run_exact_native_test(context: BuildContext, output: BuildOutput) -> None:
         run_native_test(context, output)
         return
     context.resolved_test_targets = resolved.names
-    run_selected_native_tests(context, output, special_kind=None if target.ordinary else target.kind)
+    run_selected_native_tests(context, output, kind=target.kind)
 
 
 def ctest_command(cmake: str) -> str:
@@ -139,9 +139,6 @@ def _resolved_junit_path(path: Path | None, *, root: Path | None = None) -> Path
     resolved = path if path.is_absolute() else (root or default_build_paths().root) / path
     resolved.parent.mkdir(parents=True, exist_ok=True)
     return resolved
-
-
-_ORDINARY_LABELS = ["-LE", "native-test-characterization|native-test-qualification"]
 
 
 def _run_ctest(context: BuildContext, output: BuildOutput, selection_arguments: list[str]) -> None:
@@ -182,7 +179,7 @@ def _run_ctest(context: BuildContext, output: BuildOutput, selection_arguments: 
 
 def run_all_native_tests(context: BuildContext, output: BuildOutput) -> None:
     try:
-        _run_ctest(context, output, ["-L", "native-test-target", *_ORDINARY_LABELS])
+        _run_ctest(context, output, ["-L", "^native-test-target$", "-L", "^kind-ordinary$"])
     except BuildToolError:
         output.warning(
             "Batched native-test failure. Diagnose a reported case with: "
@@ -206,22 +203,20 @@ def _selected_report_path(context: BuildContext) -> Path | None:
     )
 
 
-def run_selected_native_tests(context: BuildContext, output: BuildOutput, *, special_kind: str | None = None) -> None:
+def run_selected_native_tests(context: BuildContext, output: BuildOutput, *, kind: str = "ordinary") -> None:
     request = context.request
     names = context.resolved_test_targets
     if not names:
         raise BuildToolError("Native-test selection resolved no targets.")
     escaped_names = "|".join(re.escape(name) for name in names)
-    labels = ["-L", f"native-test-{special_kind}"] if special_kind else _ORDINARY_LABELS
     if request.additional_targets:
-        # Each registration carries the exact target label. Characterization
-        # has only case registrations, all other kinds have a direct entry.
+        # Select exactly one execution mode per named target in a mixed batch.
         selection_arguments = [
             "-L", f"^({escaped_names})$",
-            "-L", "^(native-test-target|native-test-characterization)$",
+            "-L", "^(native-test-target|kind-characterization)$",
         ]
-    elif request.test_isolate or special_kind == "characterization":
-        selection_arguments = ["-L", "native-test-case", "-L", f"^({escaped_names})$", *labels]
+    elif request.test_isolate or kind == "characterization":
+        selection_arguments = ["-L", "^native-test-case$", "-L", f"^({escaped_names})$", "-L", f"^kind-{kind}$"]
         if request.test_filter:
             positive, separator, negative = request.test_filter.partition("-")
             def case_regex(patterns: str) -> str:
@@ -233,7 +228,7 @@ def run_selected_native_tests(context: BuildContext, output: BuildOutput, *, spe
                 selection_arguments.extend(["-E", case_regex(negative)])
     else:
         selection_arguments = [
-            "-L", "native-test-target", *labels,
+            "-L", "^native-test-target$", "-L", f"^kind-{kind}$",
             "-R", rf"^Durin\.NativeTestDirect\.({escaped_names})$",
         ]
     _run_ctest(context, output, selection_arguments)

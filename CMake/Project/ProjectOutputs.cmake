@@ -123,8 +123,6 @@ function(durin_test_register_runtime_only_dependencies target)
 		DURIN_TEST_RUNTIME_ONLY_TARGETS ${_durin_runtime_only_targets})
 	set_property(TARGET "${target}" APPEND PROPERTY
 		DURIN_TEST_RUNTIME_ONLY_FILES ${_durin_runtime_only_files})
-	set_property(TARGET "${target}" APPEND PROPERTY
-		DURIN_TEST_RUNTIME_ONLY_RATIONALE "${DURIN_RUNTIME_ONLY_RATIONALE}")
 endfunction()
 
 function(durin_test_collect_runtime_dependency_closure
@@ -132,41 +130,26 @@ function(durin_test_collect_runtime_dependency_closure
 	out_targets
 	out_files
 	out_visited
-	out_linked
 )
 	if(NOT TARGET "${target}")
 		message(FATAL_ERROR
 			"Cannot collect native-test runtime closure for missing target ${target}.")
 	endif()
 
-	durin_collect_target_dependency_closure(_durin_linked_targets "${target}")
-	get_target_property(_durin_runtime_only_targets
-		"${target}" DURIN_TEST_RUNTIME_ONLY_TARGETS)
-	if(_durin_runtime_only_targets MATCHES "-NOTFOUND$")
-		set(_durin_runtime_only_targets)
-	endif()
+	durin_collect_target_dependency_closure(_durin_visited_targets "${target}")
+	# Registration has already checked these roots and normalized their aliases.
+	get_property(_durin_runtime_only_targets TARGET "${target}" PROPERTY DURIN_TEST_RUNTIME_ONLY_TARGETS)
 	foreach(_durin_runtime_only_target IN LISTS _durin_runtime_only_targets)
-		if(NOT TARGET "${_durin_runtime_only_target}")
-			message(FATAL_ERROR
-				"${target} names missing runtime-only target "
-				"${_durin_runtime_only_target}.")
-		endif()
-		durin_normalize_target_alias(
-			_durin_runtime_only_target
-			"${_durin_runtime_only_target}"
-		)
-		if(_durin_runtime_only_target IN_LIST _durin_linked_targets)
+		if(_durin_runtime_only_target IN_LIST _durin_visited_targets)
 			message(FATAL_ERROR
 				"${target} lists linked target ${_durin_runtime_only_target} as "
 				"runtime-only. Remove the exception and use the ordinary link closure.")
 		endif()
 	endforeach()
 
-	set(_durin_closure_roots "${target}" ${_durin_runtime_only_targets})
-	durin_collect_target_dependency_closure(
-		_durin_visited_targets
-		${_durin_closure_roots}
-	)
+	if(_durin_runtime_only_targets)
+		durin_extend_target_dependency_closure(_durin_visited_targets ${_durin_runtime_only_targets})
+	endif()
 
 	set(_durin_deploy_targets)
 	set(_durin_deploy_files)
@@ -212,58 +195,39 @@ function(durin_test_collect_runtime_dependency_closure
 	set(${out_targets} "${_durin_deploy_targets}" PARENT_SCOPE)
 	set(${out_files} "${_durin_deploy_files}" PARENT_SCOPE)
 	set(${out_visited} "${_durin_visited_targets}" PARENT_SCOPE)
-	set(${out_linked} "${_durin_linked_targets}" PARENT_SCOPE)
 endfunction()
 
-function(durin_test_audit_runtime_dependency_closure target)
+function(durin_test_register_runtime_dependency_closure target)
 	durin_test_collect_runtime_dependency_closure(
 		"${target}"
 		_durin_derived_targets
 		_durin_derived_files
 		_durin_visited_targets
-		_durin_linked_targets
 	)
+	set_property(TARGET "${target}" PROPERTY DURIN_TEST_RUNTIME_VISITED_TARGETS "${_durin_visited_targets}")
 
-	get_target_property(_durin_manual_targets
-		"${target}" DURIN_TEST_MANUAL_RUNTIME_TARGETS)
-	if(_durin_manual_targets MATCHES "-NOTFOUND$")
-		set(_durin_manual_targets)
-	endif()
-	get_target_property(_durin_manual_files
-		"${target}" DURIN_TEST_MANUAL_RUNTIME_FILES)
-	if(_durin_manual_files MATCHES "-NOTFOUND$")
-		set(_durin_manual_files)
-	endif()
-	list(REMOVE_DUPLICATES _durin_manual_targets)
-	list(SORT _durin_manual_targets)
-	list(REMOVE_DUPLICATES _durin_manual_files)
-	list(SORT _durin_manual_files)
-
-	set(_durin_missing_targets ${_durin_derived_targets})
-	list(REMOVE_ITEM _durin_missing_targets ${_durin_manual_targets})
-	set(_durin_redundant_targets ${_durin_manual_targets})
-	list(FILTER _durin_redundant_targets INCLUDE REGEX ".+")
-	foreach(_durin_manual_target IN LISTS _durin_redundant_targets)
-		if(NOT _durin_manual_target IN_LIST _durin_derived_targets)
-			list(REMOVE_ITEM _durin_redundant_targets "${_durin_manual_target}")
-		endif()
+	get_property(_durin_manual_targets TARGET "${target}" PROPERTY DURIN_TEST_MANUAL_RUNTIME_TARGETS)
+	get_property(_durin_manual_files TARGET "${target}" PROPERTY DURIN_TEST_MANUAL_RUNTIME_FILES)
+	foreach(_kind IN ITEMS targets files)
+		set(_durin_duplicate_${_kind})
+		foreach(_item IN LISTS _durin_manual_${_kind})
+			if(_item IN_LIST _durin_derived_${_kind})
+				list(APPEND _durin_duplicate_${_kind} "${_item}")
+			endif()
+		endforeach()
 	endforeach()
-	set(_durin_extra_targets ${_durin_manual_targets})
-	list(REMOVE_ITEM _durin_extra_targets ${_durin_derived_targets})
-
-	set(_durin_missing_files ${_durin_derived_files})
-	list(REMOVE_ITEM _durin_missing_files ${_durin_manual_files})
-	set(_durin_extra_files ${_durin_manual_files})
-	list(REMOVE_ITEM _durin_extra_files ${_durin_derived_files})
-
-	set_target_properties("${target}" PROPERTIES
-		DURIN_TEST_DERIVED_RUNTIME_TARGETS "${_durin_derived_targets}"
-		DURIN_TEST_DERIVED_RUNTIME_FILES "${_durin_derived_files}"
-		DURIN_TEST_RUNTIME_VISITED_TARGETS "${_durin_visited_targets}"
-		DURIN_TEST_LINKED_TARGETS "${_durin_linked_targets}"
-	)
 
 	if(DEFINED ENV{DURIN_NATIVE_TEST_RUNTIME_CLOSURE_AUDIT})
+		foreach(_kind IN ITEMS targets files)
+			list(REMOVE_DUPLICATES _durin_manual_${_kind})
+			list(SORT _durin_manual_${_kind})
+			set(_durin_missing_${_kind} ${_durin_derived_${_kind}})
+			list(REMOVE_ITEM _durin_missing_${_kind} ${_durin_manual_${_kind}})
+			set(_durin_extra_${_kind} ${_durin_manual_${_kind}})
+			list(REMOVE_ITEM _durin_extra_${_kind} ${_durin_derived_${_kind}})
+		endforeach()
+		list(REMOVE_DUPLICATES _durin_duplicate_targets)
+		list(SORT _durin_duplicate_targets)
 		message(STATUS "[NativeTestRuntimeClosure] ${target}")
 		message(STATUS "  derived-targets=${_durin_derived_targets}")
 		message(STATUS "  derived-files=${_durin_derived_files}")
@@ -271,36 +235,11 @@ function(durin_test_audit_runtime_dependency_closure target)
 		message(STATUS "  manual-files=${_durin_manual_files}")
 		message(STATUS "  missing-targets=${_durin_missing_targets}")
 		message(STATUS "  missing-files=${_durin_missing_files}")
-		message(STATUS "  redundant-targets=${_durin_redundant_targets}")
+		message(STATUS "  redundant-targets=${_durin_duplicate_targets}")
 		message(STATUS "  extra-targets=${_durin_extra_targets}")
 		message(STATUS "  extra-files=${_durin_extra_files}")
 	endif()
-endfunction()
 
-function(durin_test_register_runtime_dependency_closure target)
-	durin_test_audit_runtime_dependency_closure("${target}")
-
-	get_target_property(_durin_derived_targets
-		"${target}" DURIN_TEST_DERIVED_RUNTIME_TARGETS)
-	get_target_property(_durin_derived_files
-		"${target}" DURIN_TEST_DERIVED_RUNTIME_FILES)
-	get_target_property(_durin_manual_targets
-		"${target}" DURIN_TEST_MANUAL_RUNTIME_TARGETS)
-	if(_durin_manual_targets MATCHES "-NOTFOUND$")
-		set(_durin_manual_targets)
-	endif()
-	get_target_property(_durin_manual_files
-		"${target}" DURIN_TEST_MANUAL_RUNTIME_FILES)
-	if(_durin_manual_files MATCHES "-NOTFOUND$")
-		set(_durin_manual_files)
-	endif()
-
-	set(_durin_duplicate_targets ${_durin_manual_targets})
-	foreach(_durin_manual_target IN LISTS _durin_duplicate_targets)
-		if(NOT _durin_manual_target IN_LIST _durin_derived_targets)
-			list(REMOVE_ITEM _durin_duplicate_targets "${_durin_manual_target}")
-		endif()
-	endforeach()
 	if(_durin_duplicate_targets)
 		list(JOIN _durin_duplicate_targets ", " _durin_duplicate_target_text)
 		message(FATAL_ERROR
@@ -309,12 +248,6 @@ function(durin_test_register_runtime_dependency_closure target)
 			"declarations.")
 	endif()
 
-	set(_durin_duplicate_files ${_durin_manual_files})
-	foreach(_durin_manual_file IN LISTS _durin_duplicate_files)
-		if(NOT _durin_manual_file IN_LIST _durin_derived_files)
-			list(REMOVE_ITEM _durin_duplicate_files "${_durin_manual_file}")
-		endif()
-	endforeach()
 	if(_durin_duplicate_files)
 		list(JOIN _durin_duplicate_files ", " _durin_duplicate_file_text)
 		message(FATAL_ERROR

@@ -5,7 +5,6 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "StaticMesh/StaticMeshMaterialBinding.h"
 #include "StaticMesh/StaticMeshDerivedData.h"
-#include "StaticMesh/StaticMeshTestEnvironment.h"
 #include "StaticMeshMaterialTestFixture.h"
 #include "Components/SplineMeshComponent.h"
 #include "StaticMesh/StaticMeshCompilation.h"

@@ -1,7 +1,7 @@
 set(_durin_assertion_fixture_dir
 	"${DURIN_WORKSPACE_DIR}/CMake/Tests/Fixtures/AssertionHeader")
 durin_add_native_test(DeploymentBootstrapTests
-    KIND contract DOMAINS launch MODULES core
+    DOMAINS launch MODULES core
     SOURCES Private/DeploymentBootstrapTests.cpp
     LIBRARIES Core
     COMPILE_DEFINITIONS "DURIN_EXPORT_FIXTURES=\"${DURIN_PROJECT_ROOT_DIR}/Tests/Fixtures/GameExport\"")
@@ -18,7 +18,6 @@ if(APPLE)
 endif()
 
 durin_add_native_test(PlatformLibraryContractTests
-	KIND contract
 	DOMAINS core
 	MODULES core
 	SOURCES Private/PlatformLibraryTests.cpp
@@ -35,7 +34,6 @@ set(_durin_process_fixture_dir "${DURIN_PROJECT_ROOT_DIR}/Tests/Fixtures/Platfor
 add_executable(PlatformProcessFixture "${_durin_process_fixture_dir}/ProcessFixture.cpp")
 durin_target_enable_windows_long_paths(PlatformProcessFixture)
 durin_add_native_test(PlatformProcessContractTests
-	KIND contract
 	DOMAINS core
 	MODULES core
 	STACKS process
@@ -48,7 +46,6 @@ durin_add_native_test(PlatformProcessContractTests
 set_source_files_properties(Private/PlatformProcessTests.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 durin_add_native_test(CoreToolTests
-	KIND contract
 	DOMAINS tools
 	MODULES core
 	SOURCES Private/ToolTests.cpp
@@ -56,7 +53,6 @@ durin_add_native_test(CoreToolTests
 )
 
 durin_add_native_test(SlowTaskTests
-	KIND contract
 	DOMAINS core
 	MODULES core
 	SOURCES Private/SlowTaskTests.cpp
@@ -65,7 +61,6 @@ durin_add_native_test(SlowTaskTests
 set_source_files_properties(Private/SlowTaskTests.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 durin_add_native_test(CoreUtilityTests
-	KIND contract
 	DOMAINS core
 	MODULES core
 	SOURCES
@@ -104,7 +99,6 @@ set_source_files_properties(Private/DisabledProfilingTests.cpp PROPERTIES
 	SKIP_PRECOMPILE_HEADERS ON)
 
 durin_add_native_test(ImageCodecTests
-	KIND contract
 	DOMAINS image-codec
 	MODULES core
 	SOURCES Private/ImageDecoderTests.cpp
@@ -141,7 +135,6 @@ endif()
 set_source_files_properties(Private/FileHelperTests.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 durin_add_native_test(CoreFileSystemTests
-	KIND contract
 	DOMAINS core
 	MODULES core
 	SOURCES
@@ -156,7 +149,6 @@ durin_add_native_test(CoreFileSystemTests
 )
 
 durin_add_native_test(CoreConcurrencyTests
-	KIND contract
 	DOMAINS core
 	MODULES core
 	SOURCES

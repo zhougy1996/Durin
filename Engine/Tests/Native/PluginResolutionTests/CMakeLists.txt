@@ -1,5 +1,4 @@
 durin_add_native_test(PluginResolutionTests
-    KIND contract
     DOMAINS plugins
     MODULES projects core
     SOURCES Private/PluginResolutionTests.cpp

@@ -1,6 +1,14 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
 #include "EngineTestSupport.h"
 #include <gtest/gtest.h>
 #include "Texture/TextureMipBuilder.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
+}
 
 // Explicit CPU qualification only; no latency assertions in correctness suites.
 TEST(FTextureCompressionQualificationTests, SerialAndParallelCompression)

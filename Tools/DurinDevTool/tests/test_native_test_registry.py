@@ -21,7 +21,7 @@ from durin_dev_tool.build.native_test_registry import (
 def target(
     name: str,
     *,
-    kind: str = "feature",
+    kind: str = "ordinary",
     domains: tuple[str, ...] = ("viewport",),
     modules: tuple[str, ...] = ("engine",),
     backends: tuple[str, ...] = (),
@@ -42,6 +42,12 @@ def target(
     )
 
 
+@pytest.mark.parametrize("kind", ["contract", "feature", "integration", "infrastructure", "smoke"])
+def test_unrecognized_kind_is_not_admitted(tmp_path, kind):
+    with pytest.raises(BuildToolError, match="invalid kind"):
+        load_source_registry(tmp_path, ["Private/Probe.cpp"], kind=kind)
+
+
 @pytest.fixture
 def registry(tmp_path: Path) -> NativeTestRegistry:
     return NativeTestRegistry(
@@ -52,7 +58,6 @@ def registry(tmp_path: Path) -> NativeTestRegistry:
             target("MonaViewportTests", modules=("mona",)),
             target(
                 "VulkanViewportTests",
-                kind="integration",
                 backends=("vulkan",),
             ),
             target("LaunchCrashTests", kind="characterization", domains=("launch",)),
@@ -83,7 +88,7 @@ def test_listing_matches_execution_without_building(registry, query):
 
 
 @pytest.mark.parametrize("expression", ["@launch", "@renderer", "@missing", "@", "@viewport+launch",
-                                        "@domain=viewport", "@viewport,kind=feature", "fast-all", "Unknown"])
+                                        "@domain=viewport", "@viewport,kind=ordinary", "fast-all", "Unknown"])
 def test_invalid_or_empty_selection_never_expands(registry, expression):
     with pytest.raises(BuildToolError):
         resolve_selection(registry, expression)
@@ -101,7 +106,7 @@ def test_private_source_report_selects_owned_seams(
     tmp_path: Path,
 ) -> None:
     private_source = replace(
-        target("VulkanTests", kind="integration"),
+        target("VulkanTests"),
         private_source_owner="RenderCore",
         private_source_rationale="Owned shader compiler seam.",
     )
@@ -124,7 +129,7 @@ def test_private_source_report_selects_owned_seams(
 
 def test_registry_loader_rejects_wrong_preset_identity(tmp_path: Path) -> None:
     document = {
-        "schemaVersion": 6,
+        "schemaVersion": 7,
         "identity": {
             "sourceDir": str(REPOSITORY_ROOT),
             "binaryDir": str(tmp_path),
@@ -169,11 +174,11 @@ def test_registry_loader_validates_configuration_exclusions(tmp_path):
         load_source_registry(tmp_path, ["A.cpp"], ["A.cpp"])
 
 
-def load_source_registry(tmp_path, sources, excluded=()):
-    record = dict(name="ProbeTests", kind="feature", domains=["probe"], modules=[],
+def load_source_registry(tmp_path, sources, excluded=(), *, kind="ordinary"):
+    record = dict(name="ProbeTests", kind=kind, domains=["probe"], modules=[],
                   backends=[], stacks=[], resourceLocks=[], executionHost="direct",
                   resolvedExecutionHost="direct", sources=sources)
-    document = dict(schemaVersion=6, excludedSources=excluded, identity=dict(sourceDir=str(tmp_path),
+    document = dict(schemaVersion=7, excludedSources=excluded, identity=dict(sourceDir=str(tmp_path),
                     binaryDir=str(tmp_path), preset="debug"), targets=[record])
     (tmp_path / "DurinNativeTestRegistry.json").write_text(json.dumps(document))
     context = SimpleNamespace(preset=SimpleNamespace(name="debug"),

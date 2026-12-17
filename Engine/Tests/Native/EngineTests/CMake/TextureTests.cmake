@@ -2,13 +2,12 @@ durin_add_native_test(TextureTests
 	REQUIRES editor
 	REQUIREMENT_RATIONALE
 		"Texture processing and scene import require TextureCompressor and AssetForgeBuiltins editor services."
-	KIND feature
 	DOMAINS asset-workflow texture
 	MODULES asset-tools engine texture-compressor static-mesh-build asset-forge-builtins texture-editor
 	STACKS editor
 	TIMEOUT 600
 	SOURCES
-		Private/Texture/TextureTestEnvironment.cpp
+		Private/TextureTests/TestEnvironment.cpp
 		Private/Texture/TextureImportAndCacheTests.cpp
 		Private/Texture/TextureDerivedDataTests.cpp
 		Private/Texture/TextureBuildTests.cpp
@@ -25,7 +24,6 @@ durin_add_native_test(TextureTests
 )
 
 durin_add_native_test(TextureCompressionQualificationTests
-	ENVIRONMENTS task asset
 	KIND qualification
 	DOMAINS texture
 	MODULES texture-compressor
@@ -39,7 +37,6 @@ durin_add_native_test(TextureCompressionQualificationTests
 )
 
 durin_add_native_test(DerivedDataTextureQualificationTests
-	ENVIRONMENTS task asset
 	KIND qualification
 	DOMAINS texture derived-data
 	MODULES engine texture-compressor
@@ -57,7 +54,6 @@ durin_add_native_test(SceneImportTests
 	REQUIRES editor
 	REQUIREMENT_RATIONALE
 		"Texture processing and scene import require TextureCompressor and AssetForgeBuiltins editor services."
-	KIND integration
 	DOMAINS asset-import
 	MODULES engine renderer texture-compressor asset-forge-builtins content-browser
 	STACKS editor

@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
 #include "DerivedDataRequestOwner.h"
 #include "Texture/Texture2DBuildDiagnostics.h"
 #include "EngineTestSupport.h"
@@ -18,6 +21,11 @@
 #include "Runtime/Engine/Private/Texture/TextureBuildInternal.h"
 #include "Runtime/Engine/Private/Texture/TextureDerivedDataBuild.h"
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
+}
 
 namespace
 {

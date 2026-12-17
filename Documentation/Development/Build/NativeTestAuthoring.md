@@ -91,36 +91,35 @@ Durin::Testing::RemoveTestWorkDirectory(Root);
 absolute paths and traversal outside the current process sandbox.
 `RemoveTestWorkDirectory` rejects the sandbox root,
 checked-in `Data`, shared `Work`, and every other outside path. Do not call
-`std::filesystem::remove_all` in native-test code; repository configuration
-checks enforce use of the contained cleanup API.
+`std::filesystem::remove_all` in native-test code. Use `RemoveTestWorkDirectory`
+for recursive cleanup. Treat `DURIN_TEST_DATA_DIR` as read-only and copy any
+inputs that a test needs to modify into its process sandbox first.
 
 ## Add A Test Target
 
-Create a feature/lifecycle target, not a target that mirrors a production
-module. A target should own suites that share a coherent setup and dependency
-stack. Every `.cpp` and every GoogleTest suite has exactly one target owner;
-configuration rejects unowned sources, duplicate source or suite registration,
-and the retired module-wide catch-all target names.
+Group tests by feature or lifecycle when they share setup and dependencies.
+Configuration checks source file ownership. Different targets may use the
+same GoogleTest suite name.
 
 ### Target Classification
 
-Test kinds describe behavior, not expected duration:
+Omit `KIND` for ordinary regression tests. Choose a kind by how the target
+must run. Describe coverage with `DOMAINS`, `MODULES`, `BACKENDS` and `STACKS`.
 
-- `contract`: API, representation, validation, and state-machine boundaries.
-- `feature`: one coherent user-facing or runtime capability.
-- `infrastructure`: native-test discovery, isolation, deployment, or execution.
-- `integration`: real multi-system, runtime-lifecycle, backend, process, or
-  hardware composition.
-- `characterization`: explicitly admitted observation of exceptional or legacy
-  behavior.
-- `qualification`: explicitly admitted performance, scale, memory, or hardware
-  baselines.
+| Kind | Selection | Execution |
+|---|---|---|
+| `ordinary` (default) | `all`, matching domains or explicit names | Whole target, or individual cases with `--isolate` |
+| `qualification` | Explicit names only | Whole target for performance, scale, memory or hardware baselines |
+| `characterization` | Explicit names only | Separate processes for individual cases |
+
+CMake generates one `kind-<kind>` label per registration. `native-test-case`
+marks discovered cases and `native-test-target` marks whole-target entries.
+Use `LABELS` only for additional categories.
 
 Minimal pattern:
 
 ```cmake
 durin_add_native_test(PackageRoundTripTests
-    KIND feature
     DOMAINS asset-package
     MODULES engine
     SOURCES Private/AssetImportTests.cpp
@@ -131,11 +130,9 @@ durin_add_native_test(PackageRoundTripTests
 `durin_add_native_test(...)` is the public declaration boundary. Declare sources,
 links, runtime-only dependencies, data and execution properties in that call;
 it creates the target and finalizes registration only after setup is complete.
-The lower-level `add_durin_test` and `durin_register_native_test` functions are
-build-system primitives, rejected in repository native-test declarations.
-`KIND` is exactly one of the six classifications above; `DOMAINS` contains at
-least one stable selection slice. Optional `MODULES`, `BACKENDS`, and `STACKS`
-aid discovery but never replace real dependencies, locks, or timeouts.
+`DOMAINS` must contain at least one stable selection slice. Optional `MODULES`,
+`BACKENDS`, and `STACKS` aid discovery but never replace real dependencies,
+locks, or timeouts.
 
 Use `LIBRARIES`, `INCLUDE_DIRECTORIES`, `COMPILE_DEFINITIONS`, and `DEPENDENCIES`
 for explicit target requirements. `DATA_DIRECTORIES` and `DATA_FILES` deploy
@@ -148,44 +145,58 @@ Use `REQUIRES editor` with a concrete `REQUIREMENT_RATIONALE` when a target
 requires editor services. In runtime-only configurations the same `SOURCES`
 list is registered as a configuration exclusion before dependency or data setup;
 no duplicate source list is needed. Other platform admission guards remain
-explicit at the call site. Unknown requirements and environments are errors.
+explicit at the call site. Unknown requirements are errors.
 
-Use `ENVIRONMENTS` for services needed by the whole executable. Each
-registration variant is compiled once. Runtime-only builds support `task`,
-`object` and `asset`.
+Register process-wide GoogleTest environments in one C++ source per executable.
+For multi-source targets, list `Private/<TargetName>/TestEnvironment.cpp` in
+`SOURCES` and keep all global registrations and any DDC startup override there.
+Single-source targets can keep registration in the test source.
+Include the corresponding environment headers and
+[NativeTestEnvironments.h](../../../Engine/Tests/NativeTestSupport/Public/NativeTestEnvironments.h).
+For example, synchronous editing with default workers and build modules uses
 
-- `task` owns two workers without a game-thread executor. Omit it when
-  selecting `asset-build`, which already owns workers.
-- `object` initializes names and CoreDObject. Select it alone for in-memory
-  transaction and reflection tests that need no asset loader or workers.
-  The generated main skips automatic DDC startup for this selection even
-  when Engine is linked for reflected types. Other selections retain the
-  automatic DDC startup inferred from their runtime dependencies.
-- `asset` initializes names, the authored asset loader and then CoreDObject
-  classes. Link Engine. Use `ENVIRONMENTS asset` for a shared loader without
-  workers or `ENVIRONMENTS task asset` for shared default workers. Omit
-  `object` and remove case-level asset initialization. Keep mounts, packages,
-  callbacks and World service registration local to their owners.
-- `asset-build` owns default Task workers, authored Asset setup, MeshBuilder,
-  TextureCompressor and asynchronous asset compilation. It drains compilation
-  and shuts down the manager before releasing assets and workers.
-- `asset-build-modules` loads the builders and provides final compiler
-  shutdown. Mixed targets start compilation only where required. Use this
-  for cases requiring synchronous publication or manual worker lifetimes.
-- `authored-shaders` starts and stops ShaderBuild and adds its dependencies.
-  It can be combined with either builder configuration.
+```cpp
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAssetBuildEnvironment.h"
 
-For synchronous editing with builder modules, select
-`ENVIRONMENTS task asset asset-build-modules`. Registration order is fixed
-regardless of list order. GoogleTest starts Task, Asset and then the modules,
-and shuts down the compiler before Asset and the workers. Do not combine
-`asset-build` with `task`, `object`, `asset` or `asset-build-modules`.
-When a custom host must interleave module teardown with the asset lifetime,
-derive its environment from `Durin::Testing::FAssetEnvironment` and omit
-`asset` from the declaration.
-Tests of runtime restart or compiler shutdown retain control over that lifecycle.
-Use `LoadAssetBuildModulesForTests()` directly when the target already owns
-compiler teardown. Including a support header never selects an environment.
+namespace Durin::Testing
+{
+    static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAssetBuildModuleEnvironment> Environments;
+}
+```
+
+GoogleTest sets up in declaration order and tears down in reverse. Put workers
+before assets and modules last so compilation stops before asset and worker
+shutdown. Register custom options with `testing::AddGlobalTestEnvironment`
+in the same file, in the required order.
+
+- `FTaskEnvironment` starts two workers without a game-thread executor.
+- `FObjectEnvironment` initializes names and CoreDObject for reflection.
+- `FAssetEnvironment` initializes names, the authored loader and CoreDObject
+  classes. Link Engine. Omit the separate object owner. Keep mounts, packages,
+  callbacks and World services local to their owners.
+- Editor-only `FAssetBuildEnvironment` owns workers, assets, MeshBuilder,
+  TextureCompressor and asynchronous compilation. It drains compilation before
+  releasing assets and workers. Use it alone for these services.
+- Editor-only `FAssetBuildModuleEnvironment` loads builders and provides final
+  compiler shutdown. Mixed targets start compilation only where required.
+- `FAuthoredShaderEnvironment` starts and stops ShaderBuild. Link
+  `NativeShaderTestDependencies` and guard registration with `DURIN_WITH_EDITOR`
+  when the target also builds without editor support.
+
+The harness starts DDC when the runtime dependency closure includes
+`DerivedDataCache`, except during test discovery. Declare
+`static Durin::Testing::FDisableAutomaticDDC DisableAutomaticDDC;` at file
+scope from `NativeTestSupport.h` when a test links Engine solely for reflected
+types or manages DDC itself. Environment selection has no effect on this policy.
+
+For custom teardown ordering, derive from `Durin::Testing::FAssetEnvironment`
+and omit the separate asset owner. Tests of runtime restart or compiler
+shutdown retain control over that lifecycle. Use
+`LoadAssetBuildModulesForTests()` directly when the target owns compiler
+teardown. Including a support header never selects an environment.
 
 Link `VulkanRHITestSupport` only for the device, timing identity or compute
 gate helpers in `VulkanDeviceTestSupport.h`. Submission, queue and memory
@@ -196,8 +207,6 @@ same target cannot overlap, together with a concrete
 `TARGET_LOCK_RATIONALE`. Use `TIMEOUT <seconds>` to override the
 300-second default. Use `PROCESSORS <slots>` to reserve CTest scheduling
 capacity for a resource-intensive target without blocking unrelated tests.
-Characterization kind automatically suppresses the direct whole-target
-lifecycle registration.
 
 `EXECUTION_HOST` on `durin_add_native_test(...)` declares the process
 lifecycle required by the target and is independent of serialization, labels,
@@ -246,10 +255,11 @@ Configuration writes the deterministic registry to
 `<BuildDir>/DurinNativeTestRegistry.json`. Its schema version and
 source/binary/preset/configuration identity belong to CMake. DurinDevTool
 rejects a missing, unsupported, or identity-mismatched registry and asks for a
-fresh configure rather than selecting from stale metadata.
+fresh configure. Schema 7 records the effective `kind` on every target,
+including `ordinary` when the declaration omits `KIND`.
 The registry also emits sorted, unique workspace-relative `sources` for declared
 non-generated `.cpp` and `.mm` inputs, including explicitly compiled production-private
-sources. Generated harness/environment files and headers are excluded. Schema 6
+sources. Generated harness files and headers are excluded. The registry
 exports the current configuration's explicit source exclusions in the sorted
 `excludedSources` array. Both lists come from existing CMake declarations.
 
@@ -295,8 +305,8 @@ copies for derived dependencies. Target-owned `POST_BUILD` runtime copies are
 rejected.
 
 The declaration links `NativeTestSupport`, generates the harness entry point,
-and provides `DURIN_TEST_DATA_DIR`. Direct `gtest_discover_tests(...)` calls
-bypass repository policy and are rejected.
+and provides `DURIN_TEST_DATA_DIR`. Use the declaration for GoogleTest
+discovery so execution and resource policies apply.
 
 Every ordinary target receives one direct target-lifecycle registration and
 must reset mutable process-global state between tests and release owned
@@ -360,7 +370,7 @@ a configuration.
 
 | Scope | GoogleTest integration |
 | --- | --- |
-| Entire executable | Select `ENVIRONMENTS task`. For a custom worker policy or game executor, register one `Durin::Testing::FTaskEnvironment` in a source file instead. |
+| Entire executable | Register `FTaskEnvironment`. For a custom worker policy or game executor, register one `Durin::Testing::FTaskEnvironment` in a source file instead. |
 | Suite in a mixed target | Use `Durin::Testing::FTaskTest`. Use `TTaskTest<1>` for a single background worker or `TTaskTest<2, true>` for the game-thread executor. |
 | Part of one case | Declare `Durin::Testing::FScopedTaskEnvironment` before its consumers so they finish before worker shutdown. |
 
@@ -384,7 +394,7 @@ suites choose separate workers and executor policies.
 ## Asset and World initialization
 
 Keep shared data builders and rendering harnesses free of implicit startup.
-Choose `ENVIRONMENTS object` for reflection alone or `ENVIRONMENTS asset`
+Choose `FObjectEnvironment` for reflection alone or `FAssetEnvironment`
 when the authored loader must be available before class defaults. Reuse
 the existing owner when starting an editor with initialized assets.
 

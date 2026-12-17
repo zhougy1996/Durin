@@ -10,65 +10,56 @@ add_custom_command(
 	VERBATIM
 )
 durin_add_native_test(CoreTransactionContractTests
-	KIND contract
 	DOMAINS reflection
 	MODULES core core-dobject
-	ENVIRONMENTS object
-	SOURCES Private/TransactionContractTests.cpp Private/TransactionSerializationTests.cpp
+	SOURCES
+		Private/CoreTransactionContractTests/TestEnvironment.cpp
+		Private/TransactionContractTests.cpp Private/TransactionSerializationTests.cpp
 	LIBRARIES Core CoreDObject
 )
 
 durin_add_native_test(CoreObjectTests
-	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject
-	ENVIRONMENTS object
-	SOURCES Private/ReflectionTypeTests.cpp Private/FunctionReflectionTests.cpp Private/ReflectionRegressionTests.cpp
+	SOURCES
+		Private/CoreObjectTests/TestEnvironment.cpp
+		Private/ReflectionTypeTests.cpp Private/FunctionReflectionTests.cpp Private/ReflectionRegressionTests.cpp
 	LIBRARIES Core CoreDObject
 )
 target_sources(CoreObjectTests PRIVATE "${_function_fixture_dir}/FunctionReflectionTestTypes.gen.cpp")
 target_include_directories(CoreObjectTests PRIVATE "${_function_fixture_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 target_compile_definitions(CoreObjectTests PRIVATE FUNCTIONFIXTURE_API=)
 durin_add_native_test(CoreObjectReplacementTests
-	ENVIRONMENTS object
-	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject
 	SOURCES Private/ObjectGraphReplacementTests.cpp
 	LIBRARIES Core CoreDObject
 )
 durin_add_native_test(CorePropertyChangeTests
-	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject
 	SOURCES Private/PropertyChangeTests.cpp
 	LIBRARIES Core CoreDObject
 )
 durin_add_native_test(CorePropertyValueSnapshotTests
-	ENVIRONMENTS object
-	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject
 	SOURCES Private/ZPropertyValueSnapshotTests.cpp
 	LIBRARIES Core CoreDObject
 )
 durin_add_native_test(PackageLinkerContractTests
-	ENVIRONMENTS object
-	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject
 	SOURCES Private/PackageLinkerTests.cpp
 	LIBRARIES Core CoreDObject
 )
 durin_add_native_test(PackageWriterContractTests
-	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject
 	SOURCES Private/PackageWriterTests.cpp
 	LIBRARIES Core CoreDObject
 )
 durin_add_native_test(PackagePersistenceTests
-	KIND feature
 	DOMAINS reflection
 	MODULES core-dobject
 	SOURCES Private/PackagePersistenceTests.cpp

@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "QualificationViewPreparation.h"
 #include "DObject/Package.h"
@@ -21,6 +25,11 @@
 #include "Misc/FileHelper.h"
 #include "DObject/ObjectLifecycle.h"
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 namespace Durin
 {

@@ -100,8 +100,8 @@ function(configure_metadata_probe probe expect_success expected_text)
 		else()
 			string(JSON _version GET "${_durin_first_registry}" schemaVersion)
 			string(JSON _excluded GET "${_durin_first_registry}" excludedSources 0)
-			if(NOT _version EQUAL 6 OR NOT _excluded STREQUAL "Empty.cpp")
-				message(FATAL_ERROR "Metadata probe registry omitted schema 6 exclusions.")
+			if(NOT _version EQUAL 7 OR NOT _excluded STREQUAL "Empty.cpp")
+				message(FATAL_ERROR "Metadata probe registry omitted schema 7 exclusions.")
 			endif()
 		endif()
 		if(_durin_first_registry MATCHES
@@ -204,129 +204,44 @@ function(run_test_launcher_probe)
 	endforeach()
 endfunction()
 
-durin_resolve_native_test_discovery_policy(
-	default_locks
-	default_labels
-	CoreUtilityTests
-	FALSE
-	TARGET_LOCK_RATIONALE "Characterization of the explicit broad-lock policy."
-)
-assert_list_equals(
-	"${default_locks}"
-	"durin-test-target-CoreUtilityTests"
-	"default target serialization"
-)
-assert_list_equals(
-	"${default_labels}"
-	"native-test;CoreUtilityTests"
-	"default labels"
-)
-
-durin_resolve_native_test_discovery_policy(
-	parallel_locks
-	parallel_labels
-	CoreConcurrencyTests
-	TRUE
-	LABELS fast core
-)
+durin_resolve_native_test_resource_locks(
+	default_locks CoreUtilityTests TRUE "Characterization of the explicit broad-lock policy." "")
+assert_list_equals("${default_locks}" "durin-test-target-CoreUtilityTests" "default target serialization")
+durin_resolve_native_test_resource_locks(parallel_locks CoreConcurrencyTests FALSE "" "")
 assert_list_equals("${parallel_locks}" "" "parallel-safe target lock")
-assert_list_equals(
-	"${parallel_labels}"
-	"native-test;CoreConcurrencyTests;fast;core"
-	"parallel-safe labels"
-)
-
-durin_resolve_native_test_discovery_policy(
-	explicit_locks
-	explicit_labels
-	TextureCookIntegrationTests
-	TRUE
-	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-	LABELS integration
-)
-assert_list_equals(
-	"${explicit_locks}"
-	"durin-gpu;durin-rhi-lifecycle"
-	"explicit resource lock"
-)
-assert_list_equals(
-	"${explicit_labels}"
-	"native-test;TextureCookIntegrationTests;integration"
-	"explicit-lock labels"
-)
+durin_resolve_native_test_resource_locks(
+	explicit_locks TextureCookIntegrationTests FALSE "" "durin-gpu;durin-rhi-lifecycle")
+assert_list_equals("${explicit_locks}" "durin-gpu;durin-rhi-lifecycle" "explicit resource lock")
 assert_list_equals(
 	"${DURIN_NATIVE_TEST_RESOURCE_LOCK_REGISTRY}"
 	"durin-gpu;durin-rhi-lifecycle"
 	"documented explicit resource registry"
 )
-durin_resolve_native_test_execution_policy(
-	fallback_case_labels
-	fallback_target_labels
-	FallbackTests
-	TRUE
-	LABELS native-test FallbackTests
-)
-assert_list_equals(
-	"${fallback_case_labels}"
-	"native-test;FallbackTests;native-test-case"
-	"target fallback case labels"
-)
-assert_list_equals(
-	"${fallback_target_labels}"
-	"native-test;FallbackTests;native-test-target;native-test-direct;native-test-default"
-	"target fallback direct labels"
-)
-
-durin_resolve_native_test_execution_policy(
-	target_default_case_labels
-	target_default_target_labels
-	QualifiedTests
-	TRUE
-	LABELS native-test QualifiedTests integration
-)
-assert_list_equals(
-	"${target_default_case_labels}"
-	"native-test;QualifiedTests;integration;native-test-case"
-	"target-default discovered labels"
-)
-assert_list_equals(
-	"${target_default_target_labels}"
-	"native-test;QualifiedTests;integration;native-test-target;native-test-direct;native-test-default"
-	"target-default direct labels"
-)
-
-durin_resolve_native_test_execution_policy(
-	characterization_case_labels
-	characterization_target_labels
-	CharacterizationTests
-	FALSE
-	LABELS native-test CharacterizationTests native-test-characterization
-)
-assert_list_equals(
-	"${characterization_case_labels}"
-	"native-test;CharacterizationTests;native-test-characterization;native-test-case"
-	"characterization discovered labels"
-)
-assert_list_equals(
-	"${characterization_target_labels}"
-	""
-	"characterization direct labels"
-)
+foreach(kind ordinary characterization qualification)
+	durin_resolve_native_test_execution_policy(
+		case_labels target_labels ProbeTests "${kind}" "fast;fast" "domain-core;module-core")
+	set(common native-test ProbeTests "kind-${kind}" domain-core module-core fast)
+	assert_list_equals("${case_labels}" "${common};native-test-case" "${kind} case labels")
+	if(kind STREQUAL "characterization")
+		assert_list_equals("${target_labels}" "" "${kind} case-only execution")
+	else()
+		assert_list_equals("${target_labels}"
+			"${common};native-test-target" "${kind} target labels")
+	endif()
+endforeach()
 
 assert_policy_rejected("unknown-resource" "unregistered native-test resource")
 assert_policy_rejected("declaration-unknown-requirement" "unknown native-test requirement")
-assert_policy_rejected("declaration-unknown-environment" "unknown native-test environment")
 assert_policy_rejected("declaration-unknown-argument" "unknown arguments")
 assert_policy_rejected("declaration-missing-value" "missing values")
 assert_policy_rejected("declaration-missing-rationale" "REQUIRES needs REQUIREMENT_RATIONALE")
-assert_policy_rejected("repository-partial-declaration" "partial native-test declaration primitives")
 
 # Exclusion must happen before target/dependency/data setup. None of the missing
 # capabilities below may be resolved in an unavailable configuration.
 set(DURIN_WITH_EDITOR FALSE)
 set(_excluded_source "${DURIN_WORKSPACE_DIR}/CMake/Tests/Fixtures/NativeTestMetadata/Empty.cpp")
 durin_add_native_test(UnavailableDeclarationTests
-	KIND feature DOMAINS probe REQUIRES editor
+	DOMAINS probe REQUIRES editor
 	REQUIREMENT_RATIONALE "Probe requires editor build services."
 	SOURCES "${_excluded_source}"
 	PRIVATE_SOURCES MissingPrivate.cpp
@@ -340,11 +255,8 @@ if(TARGET UnavailableDeclarationTests OR NOT _excluded_owner MATCHES "^configura
 endif()
 assert_list_equals("${_excluded_sources}" "${_excluded_source}" "exact excluded source ownership")
 assert_policy_rejected("broad-lock-without-rationale" "TARGET_LOCK_RATIONALE")
-assert_policy_rejected("execution-ordinary-without-direct" "require a direct lifecycle")
-assert_policy_rejected("repository-retired-work" "retired DURIN_TEST_WORK_DIR")
-assert_policy_rejected("repository-direct-remove-all" "RemoveTestWorkDirectory")
-assert_policy_rejected("repository-data-write" "mutate checked-in test Data")
-assert_policy_rejected("repository-direct-discovery" "registers GoogleTest cases directly")
+assert_policy_rejected("execution-conflicting-kind" "reserved native-test prefix")
+assert_policy_rejected("execution-conflicting-target" "execution label")
 assert_policy_rejected(
 	"repository-post-build-runtime-copy"
 	"target-owned POST_BUILD runtime copy"
@@ -353,9 +265,9 @@ assert_policy_rejected(
 configure_metadata_probe("valid" TRUE "\"executionHost\":\"direct\",\"resolvedExecutionHost\":\"direct\"")
 configure_metadata_probe("qualification" TRUE "\"kind\":\"qualification\"")
 configure_metadata_probe("unavailable" TRUE "")
-configure_metadata_probe("missing-kind" FALSE "requires KIND")
+configure_metadata_probe("explicit-ordinary" TRUE "\"kind\":\"ordinary\"")
 configure_metadata_probe("missing-domain" FALSE "requires DOMAINS")
-configure_metadata_probe("invalid-kind" FALSE "KIND 'smoke' is invalid")
+configure_metadata_probe("invalid-kind" FALSE "KIND 'feature' is invalid")
 configure_metadata_probe("invalid-value" FALSE "value 'World_Rendering' is invalid")
 configure_metadata_probe("duplicate" FALSE "duplicate value 'world'")
 configure_metadata_probe("reserved-label" FALSE "reserved native-test prefix")
@@ -374,6 +286,8 @@ configure_metadata_probe("application-host" TRUE "\"executionHost\":\"applicatio
 configure_metadata_probe("property-execution-host" FALSE "is finalized metadata")
 configure_metadata_probe("synthetic-platform-resolution" TRUE "\"executionHost\":\"direct\"")
 configure_metadata_probe("invalid-execution-host" FALSE "execution host 'gui' is invalid")
-configure_metadata_probe("empty-execution-host" FALSE "EXECUTION_HOST must name")
-configure_metadata_probe("late-execution-host" FALSE "changed after")
+configure_metadata_probe("empty-execution-host" FALSE "missing values")
+configure_metadata_probe("scheduling" TRUE "durin-test-target-ProbeTests")
+configure_metadata_probe("invalid-timeout" FALSE "TIMEOUT must be a positive integer")
+configure_metadata_probe("invalid-processors" FALSE "PROCESSORS must be a positive integer")
 run_test_launcher_probe()

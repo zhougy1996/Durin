@@ -20,6 +20,7 @@ add_library(debug_shared SHARED "${_durin_empty_source}")
 add_library(release_shared SHARED "${_durin_empty_source}")
 add_library(optional_shared SHARED "${_durin_empty_source}")
 add_library(runtime_module MODULE "${_durin_empty_source}")
+target_link_libraries(runtime_module PRIVATE shared_leaf_alias)
 add_library(static_bridge STATIC "${_durin_empty_source}")
 target_link_libraries(static_bridge PRIVATE shared_leaf_alias)
 add_library(interface_bridge INTERFACE)
@@ -67,7 +68,11 @@ get_filename_component(_durin_runtime_only_dir
 file(MAKE_DIRECTORY "${_durin_runtime_only_dir}")
 file(WRITE "${_durin_runtime_only_file}" "runtime-only data\n")
 
-if(DURIN_CLOSURE_PROBE STREQUAL "missing-runtime-target")
+if(DURIN_CLOSURE_PROBE STREQUAL "missing-required")
+	durin_assert_target_dependency_closure(closure_probe INCLUDES release_shared)
+elseif(DURIN_CLOSURE_PROBE STREQUAL "forbidden-alias")
+	durin_assert_target_dependency_closure(closure_probe EXCLUDES shared_leaf_alias)
+elseif(DURIN_CLOSURE_PROBE STREQUAL "missing-runtime-target")
 	durin_test_register_runtime_only_dependencies(closure_probe
 		RATIONALE "Exercises missing runtime-only target diagnostics."
 		TARGETS missing_runtime_module
@@ -78,12 +83,12 @@ elseif(DURIN_CLOSURE_PROBE STREQUAL "linked-runtime-only")
 		TARGETS shared_leaf
 	)
 	durin_test_collect_runtime_dependency_closure(
-		closure_probe deploy_targets deploy_files visited_targets linked_targets)
+		closure_probe deploy_targets deploy_files visited_targets)
 elseif(DURIN_CLOSURE_PROBE STREQUAL "unknown-expression")
 	target_link_libraries(closure_probe PRIVATE
 		"$<UNKNOWN_TARGET_WRAPPER:shared_leaf>")
 	durin_test_collect_runtime_dependency_closure(
-		closure_probe deploy_targets deploy_files visited_targets linked_targets)
+		closure_probe deploy_targets deploy_files visited_targets)
 elseif(DURIN_CLOSURE_PROBE STREQUAL "destination-collision")
 	set(_durin_collision_a "${CMAKE_CURRENT_BINARY_DIR}/a/runtime.dll")
 	set(_durin_collision_b "${CMAKE_CURRENT_BINARY_DIR}/b/runtime.dll")
@@ -103,18 +108,18 @@ elseif(DURIN_CLOSURE_PROBE STREQUAL "manual-file-duplicate")
 	durin_test_deploy_runtime_files(closure_probe external_runtime)
 	durin_test_register_runtime_dependency_closure(closure_probe)
 elseif(DURIN_CLOSURE_PROBE STREQUAL "success")
+	durin_assert_target_dependency_closure(closure_probe
+		INCLUDES shared_leaf_alias debug_shared
+		EXCLUDES release_shared runtime_module)
+	set(ENV{DURIN_NATIVE_TEST_RUNTIME_CLOSURE_AUDIT} 1)
 	durin_test_register_runtime_only_dependencies(closure_probe
 		RATIONALE "Exercises an unlinked plugin module and data file."
 		TARGETS runtime_module
 		FILES "${_durin_runtime_only_file}"
 	)
 	durin_test_register_runtime_dependency_closure(closure_probe)
-	get_target_property(deploy_targets closure_probe
-		DURIN_TEST_DERIVED_RUNTIME_TARGETS)
-	get_target_property(deploy_files closure_probe
-		DURIN_TEST_DERIVED_RUNTIME_FILES)
-	get_target_property(visited_targets closure_probe
-		DURIN_TEST_RUNTIME_VISITED_TARGETS)
+	durin_test_collect_runtime_dependency_closure(
+		closure_probe deploy_targets deploy_files visited_targets)
 
 	add_executable(closure_probe_two "${_durin_empty_source}")
 	set_target_properties(closure_probe_two PROPERTIES

@@ -42,7 +42,4 @@ namespace
 		std::optional<Durin::Testing::FScopedTaskEnvironment> Tasks;
 		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 	};
-
-	[[maybe_unused]] testing::Environment* GStaticMeshTestEnvironment =
-		testing::AddGlobalTestEnvironment(new FStaticMeshTestEnvironment);
 }

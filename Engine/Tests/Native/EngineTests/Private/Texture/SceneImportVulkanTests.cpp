@@ -1,9 +1,18 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "SceneImportTaskTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionTextureSample.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
+
 using Durin::Testing::FSceneTaskHarness;
 using Durin::Testing::ImportSceneForTest;
 #include "NativeAssetBuildTestSupport.h"

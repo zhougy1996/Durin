@@ -31,7 +31,6 @@
 
 #include "NativeDObjectTestSupport.h"
 
-
 namespace
 {
 	auto ExpectVectorNear(const Durin::FVector3& Actual, const Durin::FVector3& Expected, double Tolerance = 1.e-8) -> void

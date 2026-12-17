@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "Materials/Material.h"
@@ -41,6 +44,11 @@
 #include "AssetForge/Builtins/TextureCubeImport.h"
 #include "Texture/TextureCubeFactoryTestSupport.h"
 #include "Texture/TextureCubeBuilder.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 namespace Durin::Tests
 {

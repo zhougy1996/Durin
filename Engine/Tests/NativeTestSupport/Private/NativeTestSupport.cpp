@@ -14,6 +14,8 @@ namespace Durin::Testing
 {
 	namespace
 	{
+		constinit bool GAutomaticDDC = true;
+
 		auto ProcessWorkDirectory() -> std::filesystem::path&
 		{
 			static std::filesystem::path Directory;
@@ -179,11 +181,16 @@ namespace Durin::Testing
 		}
 	}
 
+	FDisableAutomaticDDC::FDisableAutomaticDDC()
+	{
+		GAutomaticDDC = false;
+	}
+
 	auto RunNativeTests(
 		int ArgumentCount,
 		char** Arguments,
 		const std::filesystem::path& WorkRoot,
-		bool bUsesDerivedDataCache) -> int
+		bool bHasDerivedDataCache) -> int
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
@@ -213,7 +220,7 @@ namespace Durin::Testing
 		std::cout.flush();
 
 		::testing::InitGoogleTest(&ArgumentCount, Arguments);
-		const bool bStartDerivedDataCache = bUsesDerivedDataCache && !GTEST_FLAG_GET(list_tests);
+		const bool bStartDerivedDataCache = GAutomaticDDC && bHasDerivedDataCache && !GTEST_FLAG_GET(list_tests);
 		if (bStartDerivedDataCache && !FModuleManager::Get().LoadModule("DerivedDataCache"))
 			throw std::runtime_error("Could not start the DerivedDataCache test dependency.");
 		const int Result = RUN_ALL_TESTS();

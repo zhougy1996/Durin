@@ -1,3 +1,5 @@
+#include "NativeTestEnvironments.h"
+#include "NativeObjectEnvironment.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -15,6 +17,12 @@
 #include "NativeTestSupport.h"
 
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static FDisableAutomaticDDC DisableAutomaticDDC;
+	static TTestEnvironments<FObjectEnvironment> Environments;
+}
 
 TEST(FExplicitObjectReplacementMapTests, FailedBuildPreservesMapAndCollectedDestinationsCannotRebindSlots)
 {

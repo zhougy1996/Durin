@@ -1,5 +1,4 @@
 durin_add_native_test(RHIPipelineCreationTests
-	KIND contract
 	DOMAINS renderer
 	MODULES rhi
 	SOURCES Private/RHIPipelineCreationTests.cpp
@@ -8,7 +7,6 @@ durin_add_native_test(RHIPipelineCreationTests
 )
 
 durin_add_native_test(RHICommandListTests
-	KIND contract
 	DOMAINS renderer
 	MODULES rhi
 	SOURCES
@@ -20,7 +18,6 @@ durin_add_native_test(RHICommandListTests
 )
 
 durin_add_native_test(RHIThreadTests
-	KIND contract
 	DOMAINS renderer
 	MODULES rhi
 	SOURCES Private/RHIThreadTests.cpp
@@ -29,7 +26,6 @@ durin_add_native_test(RHIThreadTests
 )
 
 durin_add_native_test(RHIInitializationTests
-	KIND contract
 	DOMAINS renderer
 	MODULES rhi
 	SOURCES Private/RHIInitializationTests.cpp
@@ -37,7 +33,6 @@ durin_add_native_test(RHIInitializationTests
 )
 
 durin_add_native_test(RHIResourceTransitionValidationTests
-	KIND contract
 	DOMAINS renderer
 	MODULES rhi
 	SOURCES Private/RHIResourceTransitionValidationTests.cpp
@@ -45,7 +40,6 @@ durin_add_native_test(RHIResourceTransitionValidationTests
 )
 
 durin_add_native_test(RHIResourceViewValidationTests
-	KIND contract
 	DOMAINS renderer
 	MODULES rhi
 	SOURCES Private/RHIResourceViewValidationTests.cpp
@@ -53,7 +47,6 @@ durin_add_native_test(RHIResourceViewValidationTests
 )
 
 durin_add_native_test(RHITransferValidationTests
-	KIND contract
 	DOMAINS renderer
 	MODULES rhi
 	SOURCES Private/RHITransferValidationTests.cpp

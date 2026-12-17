@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "CoreMinimal.h"
@@ -27,6 +31,11 @@
 #include "WaterNormalCapture.h"
 #include "WaterSubsystem.h"
 #include "WaterZone.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 namespace Durin::Tests
 {

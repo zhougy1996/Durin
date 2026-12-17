@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
 #include <gtest/gtest.h>
 
 #include "Asset/AssetCompilingManager.h"
@@ -8,6 +11,11 @@
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureCube.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
+}
 
 namespace
 {

@@ -37,64 +37,36 @@ add_durin_workspace()
 # Runtime values and generic storage are allowed below authoring modules;
 # source translators and offline build tools may not flow in the opposite direction.
 if(TARGET Engine)
-	durin_assert_target_dependency_closure_excludes(Engine
-		MeshBuilder
-		TextureCompressor
-		AssetForgeBuiltins
-		assimp::assimp
+	durin_assert_target_dependency_closure(Engine
+		EXCLUDES MeshBuilder TextureCompressor AssetForgeBuiltins assimp::assimp
 	)
 endif()
 
 if(TARGET TextureCompressor)
-	durin_assert_target_dependency_closure_includes(TextureCompressor
-		DerivedDataCache
-		Engine
-		bc7enc_rdo::bc7enc_rdo
-	)
-	durin_assert_target_dependency_closure_excludes(TextureCompressor
-		MeshBuilder
-		AssetForgeBuiltins
-		assimp::assimp
+	durin_assert_target_dependency_closure(TextureCompressor
+		INCLUDES DerivedDataCache Engine bc7enc_rdo::bc7enc_rdo
+		EXCLUDES MeshBuilder AssetForgeBuiltins assimp::assimp
 	)
 endif()
 
 if(TARGET MeshBuilder)
-	durin_assert_target_dependency_closure_includes(MeshBuilder
-		DerivedDataCache
-		Engine
-	)
-	durin_assert_target_dependency_closure_excludes(MeshBuilder
-		TextureCompressor
-		AssetForgeBuiltins
-		assimp::assimp
-		bc7enc_rdo::bc7enc_rdo
-		rgbcx
+	durin_assert_target_dependency_closure(MeshBuilder
+		INCLUDES DerivedDataCache Engine
+		EXCLUDES TextureCompressor AssetForgeBuiltins assimp::assimp bc7enc_rdo::bc7enc_rdo rgbcx
 	)
 endif()
 
 if(TARGET DerivedDataCache)
-	durin_assert_target_dependency_closure_includes(DerivedDataCache
-		Core
-	)
-	durin_assert_target_dependency_closure_excludes(DerivedDataCache
-		Engine
-		MeshBuilder
-		TextureCompressor
-		DurinEd
-		RHI
-		assimp::assimp
-		bc7enc_rdo::bc7enc_rdo
-		rgbcx
+	durin_assert_target_dependency_closure(DerivedDataCache
+		INCLUDES Core
+		EXCLUDES Engine MeshBuilder TextureCompressor DurinEd RHI assimp::assimp bc7enc_rdo::bc7enc_rdo rgbcx
 	)
 endif()
 
 if(TARGET AssetForgeBuiltins)
-	durin_assert_target_dependency_closure_includes(AssetForgeBuiltins
-		MeshBuilder
-		assimp::assimp
-	)
-	durin_assert_target_dependency_closure_excludes(AssetForgeBuiltins
-		TextureCompressor
+	durin_assert_target_dependency_closure(AssetForgeBuiltins
+		INCLUDES MeshBuilder assimp::assimp
+		EXCLUDES TextureCompressor
 	)
 endif()
 
@@ -105,18 +77,14 @@ if(BUILD_TESTING)
 endif()
 
 if(DURIN_RUNTIME_VARIANT STREQUAL "DurinGame")
-	durin_assert_target_dependency_closure_excludes(DurinLauncher
-		# Authoring frameworks and hosts.
-		AssetImport
-		# Derived builders and offline compressors.
-		MeshBuilder
-		DerivedDataCache
-		TextureCompressor
-		bc7enc_rdo::bc7enc_rdo
-		rgbcx
-		# Concrete source translators and their SDKs.
-		AssetForgeBuiltins
-		assimp::assimp
+	durin_assert_target_dependency_closure(DurinLauncher
+		EXCLUDES
+			# Authoring frameworks and hosts.
+			AssetImport
+			# Derived builders and offline compressors.
+			MeshBuilder DerivedDataCache TextureCompressor bc7enc_rdo::bc7enc_rdo rgbcx
+			# Concrete source translators and their SDKs.
+			AssetForgeBuiltins assimp::assimp
 	)
 endif()
 

@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
@@ -77,6 +80,11 @@
 
 #include <vulkan/vulkan.hpp>
 #include "VulkanRHIPrivate.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 namespace
 {

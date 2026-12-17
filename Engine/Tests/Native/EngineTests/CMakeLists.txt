@@ -11,10 +11,10 @@ set(_durin_main_frame_private
 	"${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MainFrame/Private")
 set(_durin_content_browser_private
 	"${CMAKE_SOURCE_DIR}/Engine/Source/Editor/ContentBrowser/Private")
-# Preserve the existing macOS Vulkan admission policy during declaration migration.
-set(_durin_vulkan_integration_kind integration)
+# Vulkan tests require explicit selection on macOS.
+set(_durin_vulkan_test_options)
 if(APPLE)
-	set(_durin_vulkan_integration_kind qualification)
+	set(_durin_vulkan_test_options KIND qualification)
 endif()
 
 # Keep domain fragments in registration order. Each target remains declared once,

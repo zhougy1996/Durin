@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -20,6 +24,11 @@
 #include "SceneTestAccess.h"
 #include "SceneInfo.h"
 #include "SceneView.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 using namespace Durin::Tests::Preparation;
 

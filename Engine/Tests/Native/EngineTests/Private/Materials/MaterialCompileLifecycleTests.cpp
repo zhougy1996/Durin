@@ -41,7 +41,6 @@
 #include "Modules/ModuleManager.h"
 #include "Threading/ThreadEvent.h"
 
-
 auto QualifyMaterialEditingSessionAsync() -> void;
 auto QualifyMaterialFunctionCompilationAsync() -> void;
 

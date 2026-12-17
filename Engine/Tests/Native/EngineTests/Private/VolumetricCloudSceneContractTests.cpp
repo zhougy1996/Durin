@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "DObject/Package.h"
@@ -20,6 +24,15 @@
 #include "SceneTestAccess.h"
 
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+#if DURIN_WITH_EDITOR
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+#else
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
+#endif
+}
 
 namespace
 {

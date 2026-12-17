@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include <gtest/gtest.h>
 #include "DObject/Package.h"
@@ -22,6 +25,11 @@
 #include "StaticMesh/StaticMeshLoadUpdate.h"
 #include "StaticMeshTestAccess.h"
 #include "Threading/RunnableThread.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
+}
 
 namespace
 {

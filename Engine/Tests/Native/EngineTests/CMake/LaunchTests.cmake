@@ -1,19 +1,17 @@
 durin_add_native_test(EngineFrameTimingTests
-	KIND contract
 	DOMAINS launch
 	MODULES engine launch
 	SOURCES Private/Launch/EngineFrameTimingTests.cpp
 	LIBRARIES Engine
 )
 durin_add_native_test(GameExportContractTests
-    KIND contract DOMAINS tools MODULES gameexport projects core engine
+    DOMAINS tools MODULES gameexport projects core engine
     REQUIRES editor REQUIREMENT_RATIONALE "Engine export service is a tools-only Editor-build component."
     SOURCES Private/Launch/GameExportTests.cpp
     LIBRARIES GameExport Engine Projects
     COMPILE_DEFINITIONS "DURIN_EXPORT_SYSTEM_POLICY=\"${CMAKE_SOURCE_DIR}/Engine/Source/Developer/GameExport/Contracts/win64-system-v1.json\"")
 
 durin_add_native_test(LaunchArgumentTests
-	KIND contract
 	DOMAINS launch
 	MODULES launch
 	PRIVATE_SOURCE_OWNER Launch
@@ -28,7 +26,6 @@ durin_add_native_test(LaunchArgumentTests
 )
 
 durin_add_native_test(NativeWindowModalLoopTests
-	KIND integration
 	DOMAINS window
 	MODULES application-core
 	STACKS native-window
@@ -38,7 +35,6 @@ durin_add_native_test(NativeWindowModalLoopTests
 )
 
 durin_add_native_test(FileDialogContractTests
-	KIND contract
 	DOMAINS launch
 	MODULES application-core
 	SOURCES Private/Launch/FileDialogContractTests.cpp
@@ -46,7 +42,6 @@ durin_add_native_test(FileDialogContractTests
 )
 
 durin_add_native_test(LaunchProcessBoundaryTests
-	KIND integration
 	DOMAINS launch
 	MODULES launch
 	STACKS process
@@ -133,7 +128,6 @@ endif()
 
 if(WIN32)
 	durin_add_native_test(WindowsProcessCrashPolicyTests
-		KIND contract
 		DOMAINS launch
 		MODULES launch
 		PRIVATE_SOURCE_OWNER Launch
@@ -153,7 +147,6 @@ if(WIN32)
 	)
 
 	durin_add_native_test(MacOSProcessCrashHandlerTests
-		KIND contract
 		DOMAINS launch
 		MODULES launch
 		STACKS process

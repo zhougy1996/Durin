@@ -1,4 +1,3 @@
-#include "NativeTaskEnvironment.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
 #include "CoreGlobals.h"
@@ -36,12 +35,6 @@ namespace Durin::VulkanRHI
 		Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 		SetRenderPassTranslationProbe(nullptr);
 		EXPECT_EQ(Finalized.load(), Serial ? 0 : Combined ? 1 : 2);
-	}
-
-	namespace
-	{
-		[[maybe_unused]] auto* SchedulerEnvironment =
-			testing::AddGlobalTestEnvironment(new Testing::FTaskEnvironment);
 	}
 
 	auto FScopedVulkanTestDevice::Initialize(const char* ExecutionMode,

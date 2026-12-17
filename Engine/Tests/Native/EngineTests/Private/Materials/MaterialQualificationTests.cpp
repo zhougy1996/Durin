@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "../../../MaterialTestCompilation.h"
@@ -23,6 +27,12 @@
 #include "Asset/Load.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialShaderMap.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
+
 #ifdef _WIN32
 #include "Windows/WindowsPlatform.h"
 #include <Psapi.h>

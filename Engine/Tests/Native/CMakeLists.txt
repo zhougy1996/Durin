@@ -65,7 +65,7 @@ add_test(
 		-P "${DURIN_WORKSPACE_DIR}/CMake/Tests/NativeTestDiscoveryPolicyTests.cmake"
 )
 set_tests_properties(Durin.NativeTestDiscoveryPolicy PROPERTIES
-	LABELS "native-test;infrastructure;native-test-target;native-test-default"
+	LABELS "native-test;infrastructure;native-test-target;kind-ordinary"
 	TIMEOUT 120
 )
 
@@ -80,6 +80,6 @@ add_test(
 		-P "${DURIN_WORKSPACE_DIR}/CMake/Tests/NativeTestRuntimeClosureTests.cmake"
 )
 set_tests_properties(Durin.NativeTestRuntimeClosure PROPERTIES
-	LABELS "native-test;infrastructure;native-test-target;native-test-default"
+	LABELS "native-test;infrastructure;native-test-target;kind-ordinary"
 	TIMEOUT 120
 )

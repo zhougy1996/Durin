@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTestSupport.h"
+#include "NativeObjectEnvironment.h"
 #include "DObject/Archive.h"
 #include "DObject/PackageSaveOverrides.h"
 #include "DObject/Class.h"
@@ -13,6 +16,11 @@
 
 #include <gtest/gtest.h>
 
+namespace Durin::Testing
+{
+	static FDisableAutomaticDDC DisableAutomaticDDC;
+	static TTestEnvironments<FObjectEnvironment> Environments;
+}
 
 namespace StructConsumerTest
 {

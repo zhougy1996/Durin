@@ -1,5 +1,4 @@
 durin_add_native_test(NativeTestApplicationHostTests
-	KIND infrastructure
 	DOMAINS launch
 	MODULES native-test-support
 	STACKS process

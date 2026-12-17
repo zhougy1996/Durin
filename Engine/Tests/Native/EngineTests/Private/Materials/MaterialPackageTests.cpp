@@ -1,3 +1,5 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "MaterialResourceTestSupport.h"
 #include "MaterialProxyTestAccess.h"
 #include "Texture/Texture.h"
@@ -22,6 +24,11 @@
 #include "Asset/LoadErrors.h"
 #include "Asset/Load.h"
 #include "Materials/MaterialFunction.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FAuthoredShaderEnvironment, FStaticMeshTestEnvironment> Environments;
+}
 
 TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingGraph)
 {

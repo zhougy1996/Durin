@@ -28,7 +28,7 @@ source ownership. Listing does not build, enumerate cases or start a host.
 | --- | --- |
 | `<Target> [GoogleTestFilter]` | One registered target, optionally filtered |
 | `<TargetA> <TargetB> ...` | Build distinct named targets together and schedule them in one CTest run |
-| `@viewport` | All ordinary targets in that domain, including integration |
+| `@viewport` | All ordinary targets in that domain |
 | `all` | Build `DurinNativeTests` and run ordinary CTest registrations |
 
 Use a single lowercase domain. Unknown or empty selections fail. To narrow

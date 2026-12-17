@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAssetBuildEnvironment.h"
 #include "Engine/World.h"
 #include "Tasks/TaskScheduler.h"
 #include "WorldPartition/WorldPartitionCook.h"
@@ -20,6 +23,16 @@
 #include "Actors/GameMode.h"
 #include "Actors/Pawn.h"
 #include "DObject/DurinPropertyTypes.h"
+
+namespace Durin::Testing
+{
+#if DURIN_WITH_EDITOR
+	static TTestEnvironments<FAssetBuildEnvironment> Environments;
+#else
+	static TTestEnvironments<FAssetEnvironment> Environments;
+#endif
+}
+
 #if DURIN_WITH_EDITOR
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Cook.h"

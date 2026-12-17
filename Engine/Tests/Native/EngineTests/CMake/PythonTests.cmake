@@ -1,6 +1,5 @@
 if(TARGET DurinPython AND NOT TARGET DurinCPython)
     durin_add_native_test(PythonRuntimeUnavailableTests
-        KIND contract
         DOMAINS python
         MODULES durin-python
         STACKS editor
@@ -22,7 +21,6 @@ if(NOT TARGET DurinCPython OR NOT TARGET DurinPython)
     return()
 endif()
 durin_add_native_test(PythonScriptPanelTests
-    KIND integration
     DOMAINS python editor-shell
     MODULES main-frame durin-python content-browser
     STACKS editor
@@ -40,7 +38,6 @@ target_compile_definitions(PythonScriptPanelTests PRIVATE
     DURIN_PYTHON_EXAMPLE_PATH="${CMAKE_SOURCE_DIR}/Engine/Content/Scripts/Examples/CreateTestScene.py")
 
 durin_add_native_test(PythonToolIntegrationTests
-    KIND integration
     DOMAINS python editor-tools
     MODULES durin-python durin-ed level-editor
     STACKS editor
@@ -53,7 +50,6 @@ durin_add_native_test(PythonToolIntegrationTests
     HEAVY_RUNTIME_RATIONALE "Qualifies interpreter lifetime and detached endpoint integration without GPU startup."
 )
 durin_add_native_test(MCPPythonJobTests
-    KIND integration
     DOMAINS python mcp
     MODULES durin-python durin-mcp durin-ed level-editor
     STACKS editor
@@ -81,7 +77,6 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/Private/PythonReflectionTestTypes.h" ${_python_fixture_dht_sources}
     VERBATIM)
 durin_add_native_test(PythonReflectionIntegrationTests
-    KIND integration
     DOMAINS python reflection
     MODULES durin-python durin-ed core-dobject
     STACKS editor

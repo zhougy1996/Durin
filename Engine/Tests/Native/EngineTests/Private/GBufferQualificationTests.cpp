@@ -1,3 +1,5 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
@@ -55,6 +57,12 @@
 
 
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FAuthoredShaderEnvironment> Environments;
+}
+
 namespace
 {
 	struct FGBufferCaptureExtension final : Durin::ISceneViewExtension

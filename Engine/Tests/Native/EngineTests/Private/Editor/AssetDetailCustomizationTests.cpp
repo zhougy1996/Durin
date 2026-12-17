@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/DetailPanel.h"
@@ -16,6 +19,11 @@
 #include "Widgets/MonaImGuiPropertyTable.h"
 
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
+}
 
 TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclarations)
 {

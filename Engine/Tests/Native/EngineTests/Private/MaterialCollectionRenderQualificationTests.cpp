@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "QualificationViewPreparation.h"
 #include "CoreMinimal.h"
@@ -27,6 +31,11 @@
 #include "DynamicRHI.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBaseline)
 {

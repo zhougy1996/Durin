@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTestSupport.h"
+#include "NativeObjectEnvironment.h"
+#include "Modules/ModuleManager.h"
 #include <gtest/gtest.h>
 #include "Texture/Texture2D.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -14,6 +18,12 @@
 #include "StaticMesh/StaticMesh.h"
 #include "Texture/TextureCube.h"
 #include "Texture/VolumeTexture.h"
+
+namespace Durin::Testing
+{
+	static FDisableAutomaticDDC DisableAutomaticDDC;
+	static TTestEnvironments<FObjectEnvironment> Environments;
+}
 
 namespace
 {
@@ -65,6 +75,11 @@ namespace
 #endif
 		}
 	}
+}
+
+TEST(FAssetEditorDataTests, ReflectionDoesNotStartDerivedDataCache)
+{
+	EXPECT_FALSE(Durin::FModuleManager::Get().IsModuleLoaded("DerivedDataCache"));
 }
 
 TEST(FAssetEditorDataTests, VariantReflectionMatchesNativeAssetLayout)

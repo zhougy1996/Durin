@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTestSupport.h"
+#include "NativeObjectEnvironment.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "Engine/GarbageCollectionScheduler.h"
@@ -11,6 +14,12 @@
 #include "Misc/Time.h"
 
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static FDisableAutomaticDDC DisableAutomaticDDC;
+	static TTestEnvironments<FObjectEnvironment> Environments;
+}
 
 TEST(FEngineGarbageCollectionTests, RequestsWaitForSafePointAndAreDeduplicatedAcrossHostsWithoutWorlds)
 {

@@ -6,7 +6,6 @@ if(NOT TARGET HTTPServer)
 endif()
 
 durin_add_native_test(HTTPServerLifecycleTests
-	KIND integration
 	DOMAINS http-server
 	MODULES http-server
 	SOURCES Private/HTTPServerLifecycleTests.cpp

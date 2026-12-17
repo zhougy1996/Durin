@@ -1,3 +1,5 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "../../SceneViewWarmup.h"
@@ -70,6 +72,11 @@
 
 #include <complex>
 #include <iomanip>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment> Environments;
+}
 
 namespace Durin::Tests
 {

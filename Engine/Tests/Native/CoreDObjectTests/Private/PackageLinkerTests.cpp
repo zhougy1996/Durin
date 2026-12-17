@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTestSupport.h"
+#include "NativeObjectEnvironment.h"
 #include "DObject/CanonicalMapKey.h"
 #include "DObject/Class.h"
 #include "DObject/AssetPath.h"
@@ -11,6 +14,12 @@
 
 #include <barrier>
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static FDisableAutomaticDDC DisableAutomaticDDC;
+	static TTestEnvironments<FObjectEnvironment> Environments;
+}
 
 namespace
 {

@@ -2,9 +2,7 @@
 #include "LevelEditorModeTestHost.h"
 #include "Tasks/TaskScheduler.h"
 #include "LevelEditorModule.h"
-#include "NativeAssetEnvironment.h"
 #include "NativeRenderingEnvironment.h"
-#include "NativeTaskEnvironment.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -63,37 +61,6 @@ namespace
 			RendererModule = nullptr;
 		}
 	};
-
-	// Compilation shutdown is terminal. Both surfaces use the same executor and compilers.
-	class FRoadViewportEnvironment final : public Testing::FAssetEnvironment
-	{
-	public:
-		auto SetUp() -> void override
-		{
-			ASSERT_FALSE(IsTaskSchedulerRunning());
-			Tasks.emplace(Testing::FTaskEnvironmentOptions{.bGameThreadExecutor = true});
-			ASSERT_NO_FATAL_FAILURE(FAssetEnvironment::SetUp());
-			ASSERT_TRUE(FModuleManager::Get().LoadModule("MeshBuilder"));
-			InitializeAssetCompilingManager();
-			bCompiling = true;
-		}
-
-		auto TearDown() -> void override
-		{
-			if (bCompiling) ShutdownAssetCompilingManager();
-			FAssetEnvironment::TearDown();
-			Tasks.reset();
-			EXPECT_FALSE(IsGameThreadAcceptingTasks());
-			EXPECT_FALSE(IsTaskSchedulerRunning());
-		}
-
-	private:
-		std::optional<Testing::FScopedTaskEnvironment> Tasks;
-		bool bCompiling = false;
-	};
-
-	[[maybe_unused]] auto* RoadEnvironment =
-		testing::AddGlobalTestEnvironment(new FRoadViewportEnvironment);
 
 	class FRoadViewportQualificationTests : public testing::TestWithParam<bool>
 	{

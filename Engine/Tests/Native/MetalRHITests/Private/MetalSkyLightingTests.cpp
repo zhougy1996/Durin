@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "NativeRenderingEnvironment.h"
 #include "EngineTestSupport.h"
@@ -21,6 +24,11 @@
 #include "Texture/TextureSource.h"
 #include <glm/gtc/packing.hpp>
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackends)
 {

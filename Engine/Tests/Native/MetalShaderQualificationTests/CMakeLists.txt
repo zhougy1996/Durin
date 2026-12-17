@@ -1,7 +1,10 @@
 if(NOT APPLE OR NOT DURIN_WITH_EDITOR)
 	durin_exclude_native_test_sources(
 		RATIONALE "Direct Metal shader qualification requires macOS and the editor shader toolchain."
-		SOURCES Private/MetalShaderQualificationTests.mm Private/MetalMaterialQualificationTests.mm
+		SOURCES
+			Private/MetalShaderQualificationTests/TestEnvironment.cpp
+			Private/MetalShaderQualificationTests.mm
+			Private/MetalMaterialQualificationTests.mm
 	)
 	return()
 endif()
@@ -22,10 +25,12 @@ durin_add_native_test(MetalShaderQualificationTests
 	DOMAINS renderer shader material
 	MODULES engine shaderbuild
 	BACKENDS metal
-	SOURCES Private/MetalShaderQualificationTests.mm Private/MetalMaterialQualificationTests.mm
-	LIBRARIES Core CoreDObject Engine RenderCore ShaderBuild Slang_Imported
+	SOURCES
+		Private/MetalShaderQualificationTests/TestEnvironment.cpp
+		Private/MetalShaderQualificationTests.mm
+		Private/MetalMaterialQualificationTests.mm
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine RenderCore ShaderBuild Slang_Imported
 		${METAL_FRAMEWORK} ${FOUNDATION_FRAMEWORK} spirv-cross-c
-	ENVIRONMENTS authored-shaders
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Production material shader compilation uses the authored editor shader environment."
 	DATA_FILES

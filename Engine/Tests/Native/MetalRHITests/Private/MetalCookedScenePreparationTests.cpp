@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "NativeRenderingEnvironment.h"
 #include "../../SceneViewWarmup.h"
@@ -14,6 +17,11 @@
 #include "MetalShaderStatistics.h"
 #include "Misc/FileHelper.h"
 #include "Shader/ShaderData.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 namespace Durin
 {

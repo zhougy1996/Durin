@@ -1,13 +1,12 @@
 durin_add_native_test(SplineTests
-	KIND feature
 	DOMAINS spline
 	MODULES asset-tools engine level-editor static-mesh-build texture-compressor asset-forge-builtins
 	STACKS editor
 	PRIVATE_SOURCE_OWNER LevelEditor
 	PRIVATE_SOURCE_RATIONALE
 		"LevelEditor-owned spline editing white-box coverage avoids exporting private viewport and customization symbols."
-	ENVIRONMENTS asset-build
 	SOURCES
+		Private/SplineTests/TestEnvironment.cpp
 		Private/SplineTests.cpp
 		Private/SplineMeshComponentTests.cpp
 		Private/SplineMeshDeformerTests.cpp
@@ -50,7 +49,6 @@ durin_add_native_test(SplineTests
 )
 
 durin_add_native_test(SplineQualificationTests
-	ENVIRONMENTS task asset
 	KIND qualification
 	DOMAINS spline
 	MODULES engine
@@ -59,7 +57,6 @@ durin_add_native_test(SplineQualificationTests
 )
 
 durin_add_native_test(SkyBoxTests
-	KIND feature
 	DOMAINS sky-box
 	MODULES asset-tools engine static-mesh-build level-editor renderer asset-forge-builtins
 	STACKS editor renderer
@@ -67,12 +64,13 @@ durin_add_native_test(SkyBoxTests
 	PRIVATE_SOURCE_RATIONALE
 		"Sky-box tests exercise private viewport customization."
 	SOURCES
+		Private/SkyBoxTests/TestEnvironment.cpp
 		Private/SkyBox/SkyBoxComponentTests.cpp
 		Private/SkyBox/SkyBoxEditorTests.cpp
 	PRIVATE_SOURCES
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
-	LIBRARIES Core CoreDObject Engine AssetTools MeshBuilder AssetForgeBuiltins RenderCore Renderer DurinEd
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetTools MeshBuilder AssetForgeBuiltins RenderCore Renderer DurinEd
 	DATA_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
@@ -82,12 +80,11 @@ durin_add_native_test(SkyBoxTests
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE "Exercises renderer-backed sky-box editing and rendering contracts."
 )
 
 durin_add_native_test(SkyBoxVulkanIntegrationTests
-	KIND ${_durin_vulkan_integration_kind}
+	${_durin_vulkan_test_options}
 	DOMAINS sky-box
 	MODULES asset-tools engine static-mesh-build texture-compressor renderer asset-forge-builtins
 	BACKENDS vulkan
@@ -97,6 +94,7 @@ durin_add_native_test(SkyBoxVulkanIntegrationTests
 	RUNTIME_ONLY_TARGETS VulkanRHI
 	SOURCES Private/SkyBox/SkyBoxVulkanTests.cpp
 	LIBRARIES
+		NativeShaderTestDependencies
 		Core
 		CoreDObject
 		Engine
@@ -115,26 +113,23 @@ durin_add_native_test(SkyBoxVulkanIntegrationTests
 	DATA_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Owns the Vulkan-backed sky-box integration lifecycle."
 )
 
 durin_add_native_test(VolumetricCloudSceneContractTests
-	KIND contract
 	DOMAINS renderer volumetric-cloud
 	MODULES engine renderer
 	STACKS renderer
 	SOURCES Private/VolumetricCloudSceneContractTests.cpp
-	LIBRARIES Core CoreDObject Engine RenderCore Renderer
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine RenderCore Renderer
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-	ENVIRONMENTS task authored-shaders asset
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises the renderer-owned scene registry and pure P1 cloud translation without GPU initialization."
 )
 
 durin_add_native_test(RendererResourceReloadVulkanTests
-	KIND ${_durin_vulkan_integration_kind}
+	${_durin_vulkan_test_options}
 	DOMAINS renderer shader
 	MODULES engine renderer
 	BACKENDS vulkan
@@ -166,7 +161,7 @@ durin_add_native_test(RendererResourceReloadVulkanTests
 )
 
 durin_add_native_test(PostProcessVulkanTests
-	KIND ${_durin_vulkan_integration_kind}
+	${_durin_vulkan_test_options}
 	DOMAINS renderer shader
 	MODULES engine renderer
 	BACKENDS vulkan
@@ -197,7 +192,7 @@ durin_add_native_test(PostProcessVulkanTests
 )
 
 durin_add_native_test(MaterialSceneTexturesVulkanTests
-	KIND ${_durin_vulkan_integration_kind}
+	${_durin_vulkan_test_options}
 	DOMAINS material renderer shader
 	MODULES engine renderer
 	BACKENDS vulkan
@@ -229,34 +224,30 @@ durin_add_native_test(MaterialSceneTexturesVulkanTests
 
 if(WIN32)
 	durin_add_native_test(WaterSurfaceRenderingVulkanTests
-		KIND integration
 		REQUIRES editor
 		REQUIREMENT_RATIONALE "All water surface cases compile authored material graphs."
 		DOMAINS water renderer
 		MODULES engine renderer vulkan-rhi
 		BACKENDS vulkan
 		STACKS renderer
-		ENVIRONMENTS task authored-shaders asset
 		TIMEOUT 900
 		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		HEAVY_RUNTIME_RATIONALE "Compares finite Gerstner WPO with CPU geometry and exercises Lit rendering and hit proxies."
 	)
 	if(TARGET Water)
 		durin_add_native_test(WaterZoneVulkanTests
-			KIND integration
 			DOMAINS water renderer
 			MODULES water engine renderer vulkan-rhi
 			BACKENDS vulkan
 			STACKS renderer
-			ENVIRONMENTS task authored-shaders asset
 			REQUIRES editor
 			REQUIREMENT_RATIONALE "Qualifies the authored Single Layer Water material before the demo Cook gate."
 			TIMEOUT 900
 			SOURCES Private/WaterZoneVulkanTests.cpp
-			LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Water
+			LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Water
 			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 			HEAVY_RUNTIME_RATIONALE "Samples CPU and Vulkan water height, mixed detail edges, and coverage ownership."
@@ -291,7 +282,6 @@ else()
 endif()
 
 durin_add_native_test(StaticMeshPreparationTests
-	KIND contract
 	DOMAINS static-mesh
 	MODULES engine renderer
 	STACKS renderer
@@ -302,7 +292,7 @@ durin_add_native_test(StaticMeshPreparationTests
 )
 
 durin_add_native_test(StaticMeshRenderPreparationVulkanTests
-	KIND ${_durin_vulkan_integration_kind}
+	${_durin_vulkan_test_options}
 	DOMAINS static-mesh
 	MODULES engine renderer vulkan-rhi
 	BACKENDS vulkan
@@ -325,7 +315,7 @@ durin_add_native_test(StaticMeshRenderPreparationVulkanTests
 )
 
 durin_add_native_test(MaterialRenderingVulkanTests
-	KIND ${_durin_vulkan_integration_kind}
+	${_durin_vulkan_test_options}
 	DOMAINS material renderer
 	MODULES engine renderer vulkan-rhi
 	BACKENDS vulkan
@@ -346,13 +336,15 @@ durin_add_native_test(MaterialRenderingVulkanTests
 )
 
 durin_add_native_test(MeshPSOPrecacheVulkanTests
-	KIND ${_durin_vulkan_integration_kind}
+	${_durin_vulkan_test_options}
 	DOMAINS static-mesh renderer
 	MODULES engine renderer vulkan-rhi
 	BACKENDS vulkan
 	STACKS renderer
 	TIMEOUT 900
-	SOURCES Private/MeshPSOPrecacheVulkanTests.cpp Private/ComponentPSOPrecacheVulkanTests.cpp
+	SOURCES
+		Private/MeshPSOPrecacheVulkanTests/TestEnvironment.cpp
+		Private/MeshPSOPrecacheVulkanTests.cpp Private/ComponentPSOPrecacheVulkanTests.cpp
 	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
@@ -367,7 +359,7 @@ durin_add_native_test(MeshPSOPrecacheVulkanTests
 )
 
 durin_add_native_test(GPUSceneVulkanTests
-	KIND ${_durin_vulkan_integration_kind}
+	${_durin_vulkan_test_options}
 	DOMAINS renderer
 	MODULES engine renderer vulkan-rhi
 	BACKENDS vulkan
@@ -401,13 +393,12 @@ durin_add_native_test(StaticMeshRenderPreparationQualificationTests
 	STACKS renderer
 	TIMEOUT 900
 	SOURCES Private/StaticMeshRenderPreparationQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Builds material programs for the mixed geometry preparation baseline."
-	ENVIRONMENTS authored-shaders task asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
 		"Measures repeated preparation of 64 mixed StaticMesh/Spline primitives separately from bounded correctness coverage."
@@ -421,20 +412,18 @@ durin_add_native_test(MaterialCollectionRenderQualificationTests
 	STACKS renderer
 	TIMEOUT 900
 	SOURCES Private/MaterialCollectionRenderQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Builds the masked material and parameter collection used by the render-view baseline."
-	ENVIRONMENTS task authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
 		"Measures repeated material-collection RenderView work separately from world snapshot correctness checks."
 )
 
 durin_add_native_test(DirectionalShadowBaselineVulkanTests
-	ENVIRONMENTS task
 	KIND qualification
 	DOMAINS render-performance renderer shadow
 	MODULES asset-forge-builtins engine renderer static-mesh-build
@@ -467,12 +456,11 @@ durin_add_native_test(HDRDisplayMappingQualificationTests
 	STACKS renderer
 	TIMEOUT 900
 	SOURCES Private/HDRDisplayMappingQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	DATA_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Data/HDRDisplayMapping
-	ENVIRONMENTS authored-shaders
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
 		"Measures HDR copy and FXAA display routes and applies the frozen 1920x1080 RTX 3090 gate only when the selected Vulkan adapter matches it."
@@ -487,6 +475,7 @@ durin_add_native_test(GBufferQualificationTests
 	TIMEOUT 900
 	SOURCES Private/GBufferQualificationTests.cpp
 	LIBRARIES
+		NativeShaderTestDependencies
 		Core
 		CoreDObject
 		Engine
@@ -502,7 +491,6 @@ durin_add_native_test(GBufferQualificationTests
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
 		"Measures the four-family GBuffer path and applies the frozen 1920x1080 RTX 3090 gate only when the selected Vulkan adapter matches it."
@@ -516,22 +504,21 @@ durin_add_native_test(VolumetricCloudQualificationTests
 	STACKS renderer
 	TIMEOUT 900
 	SOURCES Private/VolumetricCloudQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
-	ENVIRONMENTS authored-shaders
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
 		"Measures the frozen volumetric-cloud compute and fragment routes across the P1 extent matrix."
 )
 
 durin_add_native_test(EditorRenderingTests
-	KIND feature
 	DOMAINS renderer
 	MODULES asset-tools durin-ed engine renderer static-mesh-build texture-compressor asset-forge-builtins
 	STACKS editor renderer
 	SOURCES
+		Private/EditorRenderingTests/TestEnvironment.cpp
 		Private/EditorGridRenderingTests.cpp
 		Private/PrimitiveDrawInterfaceTests.cpp
 		Private/SimpleElementCollectorTests.cpp
@@ -549,6 +536,7 @@ durin_add_native_test(EditorRenderingTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	LIBRARIES
+		NativeShaderTestDependencies
 		Core
 		CoreDObject
 		Engine
@@ -564,28 +552,26 @@ durin_add_native_test(EditorRenderingTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE "Exercises renderer-backed editor assistance and grid rendering."
 )
 
 if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 	durin_add_native_test(EditorGridVulkanTests
 		EXECUTION_HOST application
-		KIND ${_durin_vulkan_integration_kind}
+		${_durin_vulkan_test_options}
 		DOMAINS renderer viewport
 		MODULES engine renderer vulkan-rhi
 		BACKENDS vulkan
 		STACKS editor renderer
 		TIMEOUT 900
 		SOURCES Private/EditorGridVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 		INCLUDE_DIRECTORIES
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 
 		REQUIRES editor
 		REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-		ENVIRONMENTS authored-shaders asset
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		HEAVY_RUNTIME_RATIONALE
 			"Exercises the production editor-grid shader and assistance pass through the Vulkan renderer."
@@ -593,7 +579,7 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 
 	durin_add_native_test(VolumetricCloudVulkanTests
 		EXECUTION_HOST application
-		KIND ${_durin_vulkan_integration_kind}
+		${_durin_vulkan_test_options}
 		DOMAINS renderer
 		MODULES engine renderer vulkan-rhi
 		BACKENDS vulkan
@@ -614,14 +600,14 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 
 	durin_add_native_test(VolumetricCloudSceneVulkanTests
 		EXECUTION_HOST application
-		KIND ${_durin_vulkan_integration_kind}
+		${_durin_vulkan_test_options}
 		DOMAINS renderer viewport
 		MODULES engine renderer vulkan-rhi
 		BACKENDS vulkan
 		STACKS renderer
 		TIMEOUT 900
 		SOURCES Private/VolumetricCloudSceneVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 
 		INCLUDE_DIRECTORIES
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
@@ -629,7 +615,6 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 			${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 		REQUIRES editor
 		REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-		ENVIRONMENTS authored-shaders asset
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		HEAVY_RUNTIME_RATIONALE
 			"Exercises enabled volumetric clouds through SceneRenderer offscreen and window-backed Present routes."
@@ -653,17 +638,15 @@ durin_add_native_test(AssetPackageReloadVulkanTests
 	RUNTIME_ONLY_RATIONALE "RHIInit selects VulkanRHI dynamically for this offscreen test."
 	RUNTIME_ONLY_TARGETS VulkanRHI
 	SOURCES Private/AssetPackageReloadVulkanTests.cpp
-	LIBRARIES Core CoreDObject Engine DurinEd TextureCompressor RenderCore Renderer MeshBuilder
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine DurinEd TextureCompressor RenderCore Renderer MeshBuilder
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders asset-build-modules asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Qualifies saved package discard with production cloud rendering and pixel readback."
 )
 
 durin_add_native_test(AssetPackageReloadTests
-	KIND feature
 	DOMAINS asset-package editor-shell
 	MODULES durin-ed engine renderer texture-compressor shader-build
 	STACKS editor
@@ -678,7 +661,6 @@ durin_add_native_test(AssetPackageReloadTests
 )
 
 durin_add_native_test(EditorShellTests
-	KIND feature
 	DOMAINS editor-shell
 	MODULES durin-ed level-editor
 	STACKS editor
@@ -706,7 +688,6 @@ durin_add_native_test(EditorShellTests
 )
 
 durin_add_native_test(MCPCodecTests
-	KIND contract
 	DOMAINS mcp
 	MODULES durin-mcp durin-ed
 	STACKS editor
@@ -722,7 +703,6 @@ durin_add_native_test(MCPCodecTests
 )
 
 durin_add_native_test(MCPIntegrationTests
-	KIND integration
 	DOMAINS mcp
 	MODULES durin-mcp durin-ed level-editor
 	STACKS editor
@@ -741,7 +721,6 @@ durin_add_native_test(MCPIntegrationTests
 set_source_files_properties(Private/MCPIntegrationTests.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 durin_add_native_test(EditorHostToolTests
-	KIND feature
 	DOMAINS editor-shell
 	MODULES durin-ed main-frame level-editor material-editor asset-tools
 	STACKS editor
@@ -766,7 +745,6 @@ durin_add_native_test(EditorHostToolTests
 )
 
 durin_add_native_test(ExternalToolTests
-	KIND contract
 	DOMAINS editor-shell
 	MODULES durin-ed main-frame
 	STACKS editor
@@ -787,7 +765,7 @@ durin_add_native_test(ExternalToolTests
 
 # Cooked-runtime mode and Renderer/Vulkan teardown are process-global.
 durin_add_native_test(TextureCookIntegrationTests
-	KIND ${_durin_vulkan_integration_kind}
+	${_durin_vulkan_test_options}
 	DOMAINS asset-cook texture
 	MODULES asset-tools engine static-mesh-build renderer asset-forge-builtins vulkan-rhi
 	BACKENDS vulkan
@@ -795,6 +773,7 @@ durin_add_native_test(TextureCookIntegrationTests
 	TIMEOUT 900
 	SOURCES Private/Texture/TextureCookTests.cpp
 	LIBRARIES
+		NativeShaderTestDependencies
 		Core
 		CoreDObject
 		Engine
@@ -813,7 +792,6 @@ durin_add_native_test(TextureCookIntegrationTests
 
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Owns the renderer and Vulkan cooked-texture lifecycle."
 )
@@ -833,6 +811,7 @@ durin_add_native_test(MaterialCreationQualificationTests
 	TIMEOUT 900
 	SOURCES Private/MaterialCreationQualificationTests.cpp
 	LIBRARIES
+		NativeShaderTestDependencies
 		${_durin_material_qualification_platform_libraries}
 		Core
 		CoreDObject
@@ -852,7 +831,6 @@ durin_add_native_test(MaterialCreationQualificationTests
 
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS task authored-shaders asset
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Measures a fixed material scene through complete production renderer frames."
 )

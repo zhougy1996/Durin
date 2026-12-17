@@ -1,3 +1,5 @@
+#include "NativeTestEnvironments.h"
+#include "NativeAssetBuildEnvironment.h"
 #include "EditorEngineTestSupport.h"
 #include "Input/GameInputState.h"
 #include "Components/CameraComponent.h"
@@ -33,6 +35,11 @@
 #include "Misc/MountPathTestSupport.h"
 
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FAssetBuildEnvironment> Environments;
+}
 
 namespace Durin
 {

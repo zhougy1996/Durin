@@ -1,3 +1,5 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "EngineTestSupport.h"
 #include "MaterialShaderInventoryTestSupport.h"
@@ -20,6 +22,11 @@
 #include "Modules/ModuleManager.h"
 #include "Shader/ShaderCompilerCore.h"
 #include "Shader/IShaderBuildModule.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment> Environments;
+}
 
 TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 {

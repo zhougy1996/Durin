@@ -1,8 +1,6 @@
 durin_add_native_test(EngineGarbageCollectionTests
 	PRIVATE_SOURCE_OWNER Engine
 	PRIVATE_SOURCE_RATIONALE "Engine-owned tests verify private GC policy and frame admission."
-	ENVIRONMENTS object
-	KIND contract
 	DOMAINS garbage-collection
 	MODULES core-dobject engine
 	SOURCES Private/Engine/GarbageCollectionTests.cpp
@@ -11,7 +9,6 @@ durin_add_native_test(EngineGarbageCollectionTests
 target_include_directories(EngineGarbageCollectionTests PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private")
 
 durin_add_native_test(InputActionTests
-	KIND contract
 	DOMAINS input gameplay
 	MODULES engine mona mona-core mona-imgui
 	SOURCES Private/Input/InputActionTests.cpp
@@ -35,25 +32,25 @@ set(_durin_world_test_sources
 durin_add_native_test(WorldTests
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "WorldTests requires the DurinEd editor world lifecycle."
-	KIND feature
 	DOMAINS world
 	MODULES engine durin-ed level-editor renderer
 	STACKS editor renderer
-	ENVIRONMENTS task authored-shaders asset
-	SOURCES ${_durin_world_test_sources}
+	SOURCES
+		Private/WorldTests/TestEnvironment.cpp
+		${_durin_world_test_sources}
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
-	LIBRARIES Engine DurinEd LevelEditor AssetForgeBuiltins MeshBuilder TextureCompressor Renderer $<TARGET_NAME_IF_EXISTS:Water>
+	LIBRARIES NativeShaderTestDependencies Engine DurinEd LevelEditor AssetForgeBuiltins MeshBuilder TextureCompressor Renderer $<TARGET_NAME_IF_EXISTS:Water>
 	COMPILE_DEFINITIONS DURIN_WORLD_WATER_TESTS=$<TARGET_EXISTS:Water>
 	HEAVY_RUNTIME_RATIONALE "Exercises DurinEd world editing integration."
 )
 
 durin_add_native_test(PhysicsSceneTests
-	KIND feature
 	DOMAINS physics
 	MODULES physics engine static-mesh-build texture-compressor
 	STACKS editor
-	ENVIRONMENTS asset-build
-	SOURCES Private/Physics/PhysicsSceneTests.cpp Private/Physics/PhysicsQueryObservabilityTests.cpp
+	SOURCES
+		Private/PhysicsSceneTests/TestEnvironment.cpp
+		Private/Physics/PhysicsSceneTests.cpp Private/Physics/PhysicsQueryObservabilityTests.cpp
 	LIBRARIES Core CoreDObject Engine PhysicsCore Physics MeshBuilder TextureCompressor
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 	REQUIRES editor
@@ -71,7 +68,6 @@ durin_add_native_test(PhysicsQualificationTests
 )
 
 durin_add_native_test(MonaCoreBoundaryTests
-	KIND contract
 	DOMAINS viewport
 	MODULES mona-core
 	SOURCES Private/Viewport/MonaCoreBoundaryTests.cpp
@@ -79,7 +75,6 @@ durin_add_native_test(MonaCoreBoundaryTests
 )
 
 durin_add_native_test(MonaViewportTests
-	KIND contract
 	DOMAINS viewport
 	MODULES mona
 	SOURCES Private/Viewport/ViewportDisplaySourceTests.cpp
@@ -89,7 +84,6 @@ durin_add_native_test(MonaViewportTests
 )
 
 durin_add_native_test(EngineViewportHeaderTests
-	KIND contract
 	DOMAINS viewport
 	MODULES engine
 	SOURCES Private/Viewport/EngineViewportHeaderTests.cpp
@@ -97,6 +91,7 @@ durin_add_native_test(EngineViewportHeaderTests
 )
 
 set(_durin_viewport_test_sources
+	Private/ViewportTests/TestEnvironment.cpp
 	Private/Viewport/SceneViewportResourceTests.cpp
 	Private/Viewport/ViewportFoundationTests.cpp
 	Private/Viewport/ViewportProjectionTests.cpp
@@ -132,10 +127,8 @@ set(_durin_viewport_private_sources
 )
 if(DURIN_WITH_EDITOR)
 	durin_add_native_test(ViewportTests
-		KIND feature
 		DOMAINS viewport
 		MODULES engine level-editor mona static-mesh-build renderer
-		ENVIRONMENTS task authored-shaders asset
 		STACKS editor
 		PRIVATE_SOURCE_OWNER LevelEditor
 		PRIVATE_SOURCE_RATIONALE
@@ -150,6 +143,7 @@ if(DURIN_WITH_EDITOR)
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/MonaImGui/Private
 		COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
 		LIBRARIES
+			NativeShaderTestDependencies
 			LevelEditor
 			Core
 			CoreDObject

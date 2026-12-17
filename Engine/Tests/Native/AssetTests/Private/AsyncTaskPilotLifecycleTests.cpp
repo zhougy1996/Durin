@@ -581,9 +581,9 @@ namespace
 		ReleasePressure.Trigger();
 		ShutdownCache->Release.Trigger();
 		ShutdownMeshCache->Release.Trigger();
-		// Exercise native cancellation without relying on a producer body or deferred callback.
-		ShutdownTaskSystem();
+		// Drain DDC callbacks while they can still submit follow-up tasks.
 		ShutdownAssetCompilingManager();
+		ShutdownTaskSystem();
 		EXPECT_EQ(1u, HeldCompleted);
 		EXPECT_FALSE(HeldTexture->HasPlatformData());
 		EXPECT_FALSE(HeldCube->HasPlatformData());

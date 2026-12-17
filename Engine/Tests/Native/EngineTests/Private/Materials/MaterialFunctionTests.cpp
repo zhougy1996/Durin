@@ -1,3 +1,7 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "../../../MaterialTestCompilation.h"
 #include "Asset/SceneAssetImportData.h"
@@ -37,6 +41,11 @@
 #include "FunctionPortTestFixture.h"
 #include "MaterialFunctionTestSupport.h"
 #include "MaterialResourceTestSupport.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+}
 
 TEST(FMaterialFunctionTests, StandardRecipesOwnTypedExpressionsAndPublishIndependentChildren)
 {

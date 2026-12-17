@@ -16,10 +16,9 @@ durin_add_native_test(VulkanQueueQualificationTests
     MODULES engine rhi rendercore vulkan-rhi
     BACKENDS vulkan
     SOURCES Private/VulkanQueueQualificationTests.cpp
-    LIBRARIES Core RHI RenderCore Engine VulkanRHI Vulkan::Vulkan
+    LIBRARIES NativeShaderTestDependencies Core RHI RenderCore Engine VulkanRHI Vulkan::Vulkan
     REQUIRES editor
     REQUIREMENT_RATIONALE "Compiles the authored compute producer for native event qualification."
-    ENVIRONMENTS authored-shaders
     INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private" "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/VulkanRHI/Private"
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
     HEAVY_RUNTIME_RATIONALE "Qualifies native Vulkan events, exact resource ownership and transient aliasing without presentation. Native-event cases require a supporting ICD."
@@ -30,7 +29,8 @@ if(APPLE AND NOT DURIN_ENABLE_APPLICATION_TESTS)
 	durin_exclude_native_test_sources(
 		RATIONALE
 			"macOS Vulkan qualification requires explicitly enabled LaunchServices application tests."
-		SOURCES Private/VulkanRHITestEnvironment.cpp
+		SOURCES Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
+			Private/VulkanRHITestEnvironment.cpp
 			Private/VulkanTestSupport.cpp
 			Private/VulkanCreationQualificationTests.cpp
 			Private/VulkanStartupTests.cpp
@@ -50,7 +50,8 @@ if(NOT DURIN_WITH_EDITOR)
 	durin_exclude_native_test_sources(
 		RATIONALE
 			"This integration fixture compiles authored Slang test shaders and is therefore excluded from the compiler-free Game closure."
-		SOURCES Private/VulkanRHITestEnvironment.cpp
+		SOURCES Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
+			Private/VulkanRHITestEnvironment.cpp
 			Private/VulkanTestSupport.cpp
 			Private/VulkanCreationQualificationTests.cpp
 			Private/VulkanStartupTests.cpp
@@ -66,12 +67,11 @@ if(NOT DURIN_WITH_EDITOR)
 	return()
 endif()
 
-set(_durin_vulkan_rhi_test_kind integration)
+set(_durin_vulkan_rhi_options)
 if(APPLE)
 	# MoltenVK hardware execution is part of the surface-qualified M3 gate. Keep
 	# the target buildable on macOS, but out of the ordinary non-GPU aggregate.
-	set(_durin_vulkan_rhi_test_kind qualification)
-	set(_durin_vulkan_rhi_execution_host EXECUTION_HOST application)
+	set(_durin_vulkan_rhi_options KIND qualification EXECUTION_HOST application)
 endif()
 set(_durin_vulkan_platform_libraries)
 if(WIN32)
@@ -79,8 +79,7 @@ if(WIN32)
 endif()
 
 durin_add_native_test(VulkanRHIIntegrationTests
-	KIND ${_durin_vulkan_rhi_test_kind}
-	${_durin_vulkan_rhi_execution_host}
+	${_durin_vulkan_rhi_options}
 	DOMAINS renderer viewport
 	MODULES rendercore shaderbuild rhi vulkan-rhi
 	BACKENDS vulkan
@@ -90,6 +89,7 @@ durin_add_native_test(VulkanRHIIntegrationTests
 	PRIVATE_SOURCE_OWNER ShaderBuild
 	PRIVATE_SOURCE_RATIONALE "Owns the ShaderBuild compiler white-box seam used by Vulkan integration coverage."
 	SOURCES
+		Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
 		Private/VulkanRHITestEnvironment.cpp
 		Private/VulkanTestSupport.cpp
 		Private/VulkanStartupTests.cpp

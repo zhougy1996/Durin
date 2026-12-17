@@ -1,3 +1,6 @@
+#include "NativeTestEnvironments.h"
+#include "NativeTestSupport.h"
+#include "NativeObjectEnvironment.h"
 #include <gtest/gtest.h>
 
 #include "Asset/AssetImportData.h"
@@ -5,6 +8,12 @@
 #include "Hash/XxHash.h"
 #include "Json/Json.h"
 #include "Misc/Paths.h"
+
+namespace Durin::Testing
+{
+	static FDisableAutomaticDDC DisableAutomaticDDC;
+	static TTestEnvironments<FObjectEnvironment> Environments;
+}
 
 namespace
 {
