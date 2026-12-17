@@ -21,7 +21,6 @@
 #include "Shader/IShaderBuildModule.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "Materials/MaterialExpressionBuild.h"
-#include "NativeRHIBackendTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "FunctionPortTestFixture.h"
 #include "ExplicitMaterialProgramTestFixture.h"

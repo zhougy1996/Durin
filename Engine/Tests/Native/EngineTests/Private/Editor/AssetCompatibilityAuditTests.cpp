@@ -344,7 +344,7 @@ TEST_F(FAssetCompatibilityAuditTests, CrossExecutorShutdownPublishesCurrentTermi
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 
-	Durin::ShutdownTaskSystem();
+	Tasks.reset();
 
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Completed, Model.GetState());
 	EXPECT_EQ(1u, Model.GetProgress().Completed);

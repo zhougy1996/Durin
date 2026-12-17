@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Materials/MaterialProxyTestAccess.h"
 #include "Tasks/TaskScheduler.h"
@@ -70,8 +71,6 @@ namespace
 		explicit FMaterialPSOTestPipelines(bool FailNative = false) : Released(Gate.get_future().share())
 		{
 			using namespace Durin;
-			OwnsScheduler = !IsTaskSchedulerRunning();
-			if (OwnsScheduler) require(InitializeTaskScheduler(1));
 			FRHICapabilities Caps;
 			Caps.MaxComputeWorkGroupCount = {65535, 65535, 65535};
 			FRHIPipelineCompileBackend Backend{
@@ -89,7 +88,6 @@ namespace
 		~FMaterialPSOTestPipelines()
 		{
 			Release(); RHI.reset(); Shader = nullptr;
-			if (OwnsScheduler) Durin::ShutdownTaskScheduler();
 			Durin::RHIFlushDeferredResources();
 		}
 		auto CancelQueuedRequest() -> Durin::FRHIPipelineStateObservation
@@ -145,7 +143,8 @@ namespace
 		std::unordered_map<const Durin::FPipelineState*, Durin::FPSOPrecacheData> Descriptions;
 		std::promise<void> Gate;
 		std::shared_future<void> Released;
-		bool GateReleased = false, OwnsScheduler = false;
+		bool GateReleased = false;
+		Durin::Testing::FScopedTaskEnvironment Workers{Durin::Testing::FTaskEnvironmentOptions{.Workers = 1}};
 		std::unique_ptr<FMaterialPSOTestRHI> RHI;
 		Durin::FShaderRHIRef Shader;
 	};

@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "DObject/Package.h"
 #include "Texture/TextureCube.h"
 #include "Asset/Load.h"
@@ -22,7 +23,7 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 		~FShutdownLogger() { Durin::FLogger::Get().Shutdown(); }
 	} ShutdownLogger;
 	ASSERT_FALSE(Durin::GetAssetRuntimeConfiguration().RequiresCookedPayload());
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
 	Engine.CreateTestScene();
 	Durin::GEngine = &Engine;
@@ -52,7 +53,6 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::MarkObjectHierarchyAsGarbage(Cube);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::ShutdownRenderingThread();
 }
 
 TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfiniteInput)
@@ -82,7 +82,7 @@ TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfinit
 
 TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 {
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
 	auto* Scene = Engine.CreateTestScene();
 	Durin::GEngine = &Engine;
@@ -149,5 +149,4 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	Durin::GEngine = nullptr;
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::ShutdownRenderingThread();
 }

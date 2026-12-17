@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include <gtest/gtest.h>
 #include "RHITransition.h"
 #include "Backend/RHIValidation.h"
@@ -151,23 +152,22 @@ namespace Durin
 					GIsGameThreadIdInitialized = true;
 				}
 				GDynamicRHI = &RHI;
-				if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
+				ASSERT_TRUE(IsTaskSchedulerRunning());
 				FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::Graphics);
-				InitRenderingThread();
-				bRenderingStarted = true;
+				RenderQueue.emplace();
 			}
 			auto TearDown() -> void override
 			{
-				if (!bRenderingStarted) return;
+				if (!RenderQueue) return;
 				FlushRenderingCommands();
-				ShutdownRenderingThread();
+				RenderQueue.reset();
 				auto& Commands = FRHICommandListImmediate::Get();
 				Commands.SwitchPipeline(ERHIPipeline::None);
 				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
 				GDynamicRHI = nullptr;
 			}
 			FViewportTestRHI RHI;
-			bool bRenderingStarted = false;
+			std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		};
 	}
 

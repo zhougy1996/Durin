@@ -2,7 +2,7 @@
 #include "MCPServer.h"
 #include "DurinMCPModule.h"
 #include "MCPServerSubsystem.h"
-#include "Editor/EditorEnvironmentTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "MCPCodec.h"
 #include "Tools/EditorToolSubsystem.h"
 #include "Tools/NativeToolset.h"
@@ -479,8 +479,8 @@ TEST(FMCPEditorSessionTests, EditorSubsystemStartsAndStopsTransportWithoutMainFr
     Testing::InitializeDObjectSystemForTests();
     const auto File = Testing::GetTestWorkDirectory() / "module_token.txt";
     { std::ofstream Stream(File); Stream << Token; ASSERT_TRUE(Stream.good()); }
-    Testing::FScopedEditorEnvironment PortEnvironment("DURIN_MCP_PORT", "0");
-    Testing::FScopedEditorEnvironment TokenEnvironment("DURIN_MCP_TOKEN_FILE", File.string());
+    Testing::FScopedEnvironmentVariable PortEnvironment("DURIN_MCP_PORT", "0");
+    Testing::FScopedEnvironmentVariable TokenEnvironment("DURIN_MCP_TOKEN_FILE", File.string().c_str());
     auto& Module = FModuleManager::LoadModuleChecked<FDurinMCPModule>("DurinMCP");
     TStrongObjectPtr<DEditorEngine> Editor(NewObject<DEditorEngine>());
     struct FCleanup

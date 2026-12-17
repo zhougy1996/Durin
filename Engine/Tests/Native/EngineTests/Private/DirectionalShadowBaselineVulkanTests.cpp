@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "../../SceneViewWarmup.h"
 #include "Materials/MaterialInterface.h"
 #include "RenderGraphAssertionTestSupport.h"
@@ -627,19 +628,10 @@ namespace
 
 TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMotion)
 {
-	if (!Durin::GIsGameThreadIdInitialized)
-	{
-		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-		Durin::GIsGameThreadIdInitialized = true;
-	}
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(Durin::GDynamicRHI, nullptr);
-	Durin::InitRenderingThread();
-	Durin::FRendererModule Renderer;
-	Durin::FModuleTestHarness RendererLifecycle("DirectionalShadowRendererTest");
-	RendererLifecycle.Start(Renderer);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	Durin::SetViewRenderTelemetrySink(CaptureTelemetry);
 
 	auto Quad = MakeQuadRenderData();
@@ -1382,13 +1374,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			  << Q1EntryMotionChangedPixels[1] << '\n';
 
 	Durin::SetViewRenderTelemetrySink(nullptr);
-	RendererLifecycle.Shutdown();
+	Rendering.ReleaseRenderer();
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
 		[&](Durin::FRHICommandListImmediate&) { Box->ReleaseResources(); Quad->ReleaseResources(); }
 	);
 	Durin::FlushRenderingCommands();
-	Durin::ShutdownRenderingThread();
-	Durin::RHIExit();
 }
 
 // Drive the real history ring with explicitly completed RHI requests, independent of GPU timing.
@@ -1529,17 +1519,9 @@ static void CheckOcclusionHistoryBudget(Durin::FRHICommandListImmediate& Command
 TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKeepsShadowCasters)
 {
 	using namespace Durin;
-	if (!GIsGameThreadIdInitialized)
-	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		GIsGameThreadIdInitialized = true;
-	}
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Durin::ERHIInitializationMode::Headless);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("SceneOcclusion");
-	Lifecycle.Start(Renderer);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	SetViewRenderTelemetrySink(CaptureTelemetry);
 	auto Quad = MakeQuadRenderData();
 	auto Wall = MakeQuadRenderData();
@@ -1969,32 +1951,20 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		});
 	}
 	SetViewRenderTelemetrySink(nullptr);
-	Lifecycle.Shutdown();
+	Rendering.ReleaseRenderer();
 	EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) {
 		Wall->ReleaseResources();
 		Quad->ReleaseResources();
 	});
 	FlushRenderingCommands();
-	ShutdownRenderingThread();
-	RHIExit();
 }
 
 static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 {
-	if (!Durin::GIsGameThreadIdInitialized)
-	{
-		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-		Durin::GIsGameThreadIdInitialized = true;
-	}
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(Durin::GDynamicRHI, nullptr);
-	Durin::InitRenderingThread();
-	Durin::FRendererModule Renderer;
-	Durin::FModuleTestHarness RendererLifecycle(
-		"DirectionalShadowPreparationQualification");
-	RendererLifecycle.Start(Renderer);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	Durin::SetViewRenderTelemetrySink(CaptureTelemetry);
 
 	auto Quad = bBoxes ? MakeBoxRenderData() : MakeQuadRenderData();
@@ -2204,12 +2174,10 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 
 	Durin::SetViewRenderTelemetrySink(nullptr);
 	SceneOwner.Reset();
-	RendererLifecycle.Shutdown();
+	Rendering.ReleaseRenderer();
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
 		[&](Durin::FRHICommandListImmediate&) { Quad->ReleaseResources(); });
 	Durin::FlushRenderingCommands();
-	Durin::ShutdownRenderingThread();
-	Durin::RHIExit();
 
 	// Export after both runs so file I/O cannot affect the measured frames.
 	if (testing::Test::HasFailure()) return;
@@ -2237,17 +2205,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 	ASSERT_TRUE(Csv);
 	Csv << "scene,block,enabled,frame,submitted,frustum_visible,culled,prepared,sections,prep_ns,gpu_ns,produced,ready_age_frames\n";
 	const bool Reverse = std::getenv("DURIN_OCCLUSION_REVERSE") != nullptr;
-	if (!GIsGameThreadIdInitialized)
-	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		GIsGameThreadIdInitialized = true;
-	}
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Durin::ERHIInitializationMode::Headless);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("SceneOcclusionTiming");
-	Lifecycle.Start(Renderer);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	SetViewRenderTelemetrySink(CaptureTelemetry);
 	auto Quad = MakeQuadRenderData();
 	EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate& Commands) { ASSERT_TRUE(Quad->InitResources(Commands)); });
@@ -2388,11 +2348,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 		}
 	}
 	SetViewRenderTelemetrySink(nullptr);
-	Lifecycle.Shutdown();
+	Rendering.ReleaseRenderer();
 	EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) { Quad->ReleaseResources(); });
 	FlushRenderingCommands();
-	ShutdownRenderingThread();
-	RHIExit();
 }
 
 TEST(FDirectionalShadowBaselineVulkanTests, ProfilesFrozenHighOverlapPreparationFixture)
@@ -2407,21 +2365,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesFiveBoxesWithPersistentDrawC
 
 TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearFieldBounded)
 {
-	if (!Durin::GIsGameThreadIdInitialized)
-	{
-		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-		Durin::GIsGameThreadIdInitialized = true;
-	}
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(Durin::GDynamicRHI, nullptr);
-	Durin::InitRenderingThread();
-	Durin::FRendererModule Renderer;
-	Durin::FModuleTestHarness RendererLifecycle(
-		"DirectionalContactShadowRendererTest"
-	);
-	RendererLifecycle.Start(Renderer);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 
 	auto Quad = MakeQuadRenderData();
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
@@ -3656,11 +3603,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 
 	Durin::SetViewRenderTelemetrySink(nullptr);
 	SceneOwner.Reset();
-	RendererLifecycle.Shutdown();
+	Rendering.ReleaseRenderer();
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
 		[&](Durin::FRHICommandListImmediate&) { Quad->ReleaseResources(); }
 	);
 	Durin::FlushRenderingCommands();
-	Durin::ShutdownRenderingThread();
-	Durin::RHIExit();
 }

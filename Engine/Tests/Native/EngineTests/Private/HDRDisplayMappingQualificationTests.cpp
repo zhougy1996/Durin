@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "QualificationViewPreparation.h"
 #include "Tasks/TaskScheduler.h"
 #include "Rendering/SceneInterface.h"
@@ -45,22 +46,9 @@ namespace Durin
 
 	TEST(FHDRDisplayMappingQualificationTests, ProfilesCopyAndFXAAAt1080p)
 	{
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
-		const bool OwnScheduler = !IsTaskSchedulerRunning();
-		if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FScopedScheduler
-		{
-			bool Owned;
-			~FScopedScheduler() { if (Owned) ShutdownTaskScheduler(); }
-		} Scheduler{OwnScheduler};
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
+		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 		auto* Vulkan = static_cast<VulkanRHI::IVulkanDynamicRHI*>(GDynamicRHI);
 		vk::PhysicalDeviceProperties DeviceProperties{};
 		Vulkan->RHIExecuteCommandBufferForBackendIntegration(
@@ -72,11 +60,8 @@ namespace Durin
 			&& vk::apiVersionMajor(DeviceProperties.apiVersion) == 1u
 			&& vk::apiVersionMinor(DeviceProperties.apiVersion) == 4u
 			&& vk::apiVersionPatch(DeviceProperties.apiVersion) == 325u;
-		InitRenderingThread();
 
-		FRendererModule Renderer;
-		FModuleTestHarness RendererLifecycle("HDRDisplayMappingQualification");
-		RendererLifecycle.Start(Renderer);
+		auto& Renderer = Rendering.GetRenderer();
 
 		auto Scene = Renderer.CreateScene();
 		ASSERT_TRUE(Scene);
@@ -203,9 +188,5 @@ namespace Durin
 		Scene->Release();
 		Scene.reset();
 		FlushRenderingCommands();
-		RendererLifecycle.Shutdown();
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		RHIExit();
 	}
 } // namespace Durin

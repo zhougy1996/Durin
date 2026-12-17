@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "Async/AsyncFileHandle.h"
 #include "Threading/QueuedThreadPool.h"
 #include <gtest/gtest.h>
@@ -21,13 +22,12 @@ namespace Durin
 	protected:
 		auto SetUp() -> void override
 		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-			ASSERT_TRUE(InitializeTaskScheduler(1));
+			Workers.emplace(Testing::FTaskEnvironmentOptions{.Workers = 1});
 		}
+		std::optional<Testing::FScopedTaskEnvironment> Workers;
 		auto TearDown() -> void override
 		{
-			ShutdownTaskScheduler();
+			Workers.reset();
 			RHIFlushDeferredResources();
 		}
 		static auto Capabilities() -> FRHICapabilities
@@ -316,8 +316,7 @@ namespace Durin
 
 	TEST_F(FRHIPipelineCreationTests, ConcurrentWorkerAdmissionsShareCompilationAndCacheClose)
 	{
-		ShutdownTaskScheduler();
-		ASSERT_TRUE(InitializeTaskScheduler(4));
+		Workers.emplace(Testing::FTaskEnvironmentOptions{.Workers = 4});
 		std::promise<void> Release;
 		auto Released = Release.get_future().share();
 		std::atomic<uint32> Calls = 0;

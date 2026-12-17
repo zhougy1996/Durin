@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeTaskEnvironment.h"
 #include "CoreMinimal.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Modules/ModuleManager.h"
@@ -11,11 +12,22 @@ namespace Durin::Tests
 	class FMeshShaderEnvironment : public ::testing::Environment
 	{
 	public:
-		auto SetUp() -> void override { FModuleManager::Get().LoadModuleChecked("ShaderBuild"); }
+		explicit FMeshShaderEnvironment(Testing::FTaskEnvironmentOptions InOptions = {}) : Options(InOptions) {}
+
+		auto SetUp() -> void override
+		{
+			Tasks.emplace(Options);
+			FModuleManager::Get().LoadModuleChecked("ShaderBuild");
+		}
 		auto TearDown() -> void override
 		{
 			ShutdownAssetCompilingManager();
 			FModuleManager::Get().ShutdownModule("ShaderBuild");
+			Tasks.reset();
 		}
+
+	private:
+		Testing::FTaskEnvironmentOptions Options;
+		std::optional<Testing::FScopedTaskEnvironment> Tasks;
 	};
 }

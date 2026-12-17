@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "Shader/GlobalShader.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
@@ -272,22 +273,9 @@ namespace Durin
 
 	TEST(FVolumetricCloudQualificationTests, ProfilesFrozenExtentAndRouteMatrix)
 	{
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
-		const bool OwnScheduler = !IsTaskSchedulerRunning();
-		if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FScopedScheduler
-		{
-			bool Owned;
-			~FScopedScheduler() { if (Owned) ShutdownTaskScheduler(); }
-		} Scheduler{OwnScheduler};
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
+		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 		auto* Vulkan = static_cast<VulkanRHI::IVulkanDynamicRHI*>(GDynamicRHI);
 		vk::PhysicalDeviceProperties DeviceProperties{};
 		Vulkan->RHIExecuteCommandBufferForBackendIntegration(
@@ -295,7 +283,6 @@ namespace Durin
 				DeviceProperties = Vulkan->RHIGetVkPhysicalDevice().getProperties();
 			}
 		);
-		InitRenderingThread();
 		FModuleManager::Get().LoadModuleChecked("Engine");
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		CompileGlobalShaderMap();
@@ -1063,8 +1050,5 @@ namespace Durin
 			EXPECT_LE(High.Timing.MedianNanoseconds, Reference.Timing.MedianNanoseconds * 4u / 5u);
 		}
 
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		RHIExit();
 	}
 } // namespace Durin

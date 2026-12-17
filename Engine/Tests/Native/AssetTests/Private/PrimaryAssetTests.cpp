@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "Engine/World.h"
 #include "Tasks/TaskScheduler.h"
 #include "Serialization/BinaryFormat.h"
@@ -43,7 +44,7 @@ namespace
 	protected:
 		std::filesystem::path Root;
 		TStrongObjectPtr<DAssetManager> Manager;
-		bool bOwnScheduler = false;
+		std::optional<Durin::Testing::FScopedTaskEnvironment> Workers;
 		auto SetUp() -> void override
 		{
 			Testing::InitializeDObjectSystemForTests();
@@ -52,15 +53,15 @@ namespace
 			Testing::RegisterMountPointForTests("/Primary/", Root.generic_string() + "/");
 			ASSERT_TRUE(InitializeAssetRuntime());
 			ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-			bOwnScheduler = !IsTaskSchedulerRunning();
-			if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
+			Workers.emplace();
 			Manager = TStrongObjectPtr<DAssetManager>(NewObject<DAssetManager>());
 		}
 		auto TearDown() -> void override
 		{
-			Manager->Shutdown(); Manager.Reset();
+			if (Manager) Manager->Shutdown();
+			Manager.Reset();
 			ShutdownAssetRuntime(); CollectGarbage(Durin::EObjectFlags::Standalone);
-			if (bOwnScheduler) ShutdownTaskSystem();
+			Workers.reset();
 		}
 		auto Write(std::string_view Name, FPrimaryAssetId Primary = {}, FAssetBundleData Bundles = {},
 			std::vector<FPackagePath> Dependencies = {}) -> void

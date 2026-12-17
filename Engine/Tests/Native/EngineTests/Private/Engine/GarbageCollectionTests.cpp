@@ -9,14 +9,12 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Engine/Engine.h"
 #include "Misc/Time.h"
-#include "NativeDObjectTestSupport.h"
 
 #include <gtest/gtest.h>
 
 TEST(FEngineGarbageCollectionTests, RequestsWaitForSafePointAndAreDeduplicatedAcrossHostsWithoutWorlds)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ConfigureAutomaticGarbageCollection({.bEnabled = false}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
@@ -48,7 +46,6 @@ TEST(FEngineGarbageCollectionTests, RequestsWaitForSafePointAndAreDeduplicatedAc
 TEST(FEngineGarbageCollectionTests, ConditionalEntryExecutesAutomaticPressurePolicy)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ConfigureAutomaticGarbageCollection({.IntervalSeconds = 0.0,
 		.PendingKillThreshold = 1, .ObjectGrowthThreshold = 0}, FTime::Seconds());
@@ -148,7 +145,6 @@ TEST(FEngineGarbageCollectionTests, ConditionalEntryExecutesAutomaticPressurePol
 TEST(FEngineGarbageCollectionTests, CheckingWithoutCollectionConsumesTheFrameOpportunity)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(EObjectFlags::Standalone);
 	ConfigureAutomaticGarbageCollection({.bEnabled = false}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
@@ -201,7 +197,6 @@ namespace
 TEST(FEngineGarbageCollectionTests, DisabledPolicyStillAdvancesPendingDestructionWithoutScanning)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(EObjectFlags::Standalone);
 	ConfigureAutomaticGarbageCollection({.bEnabled = false}, FTime::Seconds());
 	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
@@ -235,7 +230,6 @@ TEST(FEngineGarbageCollectionTests, DisabledPolicyStillAdvancesPendingDestructio
 TEST(FEngineGarbageCollectionTests, EngineSelectsEditorAndRuntimeKeepFlags)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(EObjectFlags::Standalone);
 	const bool WasEditor = GIsEditor;
 	struct FRestore { bool Editor; ~FRestore() { GIsEditor = Editor; } } Restore{WasEditor};
@@ -257,7 +251,6 @@ TEST(FEngineGarbageCollectionTests, EngineSelectsEditorAndRuntimeKeepFlags)
 TEST(FEngineGarbageCollectionTests, FullRequestDrainsPendingAndCollectsNewGarbageAtTheSameSafePoint)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(EObjectFlags::Standalone);
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	auto* Pending = NewObject<DPendingPurgeTestObject>();
@@ -280,7 +273,6 @@ TEST(FEngineGarbageCollectionTests, FullRequestDrainsPendingAndCollectsNewGarbag
 TEST(FEngineGarbageCollectionTests, EnginePolicyObservesExplicitCollectionsAndRetainsIntervalFallback)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	CollectGarbage(EObjectFlags::Standalone);
 	ConfigureAutomaticGarbageCollection({.IntervalSeconds = 60.0, .MaxIntervalSeconds = 600.0,
 		.PendingKillThreshold = 0, .ObjectGrowthThreshold = 0}, FTime::Seconds());

@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "BulkPackageTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
@@ -35,8 +36,7 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			bOwnsScheduler = !Durin::IsTaskSchedulerRunning();
-			if (bOwnsScheduler) ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
+			Workers.emplace();
 			InitializeBulkQualification();
 		}
 
@@ -44,11 +44,11 @@ namespace
 		{
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			if (bOwnsScheduler) Durin::ShutdownTaskScheduler();
+			Workers.reset();
 		}
 
 	private:
-		bool bOwnsScheduler = false;
+		std::optional<Durin::Testing::FScopedTaskEnvironment> Workers;
 	};
 
 }

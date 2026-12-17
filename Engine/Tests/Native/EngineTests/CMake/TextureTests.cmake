@@ -25,6 +25,7 @@ durin_add_native_test(TextureTests
 )
 
 durin_add_native_test(TextureCompressionQualificationTests
+	ENVIRONMENTS task
 	KIND qualification
 	DOMAINS texture
 	MODULES texture-compressor
@@ -38,6 +39,7 @@ durin_add_native_test(TextureCompressionQualificationTests
 )
 
 durin_add_native_test(DerivedDataTextureQualificationTests
+	ENVIRONMENTS task
 	KIND qualification
 	DOMAINS texture derived-data
 	MODULES engine texture-compressor

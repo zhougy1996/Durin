@@ -1,3 +1,5 @@
+#include "NativeTestEnvironmentVariable.h"
+#include "NativeRHIEnvironment.h"
 #include "VulkanPipelinePrecacheTestSupport.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
@@ -30,20 +32,20 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(PrepareCreationQualificationValidationLayer());
 			ASSERT_TRUE(ConfigureCreationQualificationAffinity());
 			ASSERT_TRUE(ConfigureCreationQualificationHighQos());
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-			ASSERT_TRUE(InitializeTaskScheduler(1));
-			if (const char* Mode = std::getenv("DURIN_RHI_EXECUTION")) PreviousMode = Mode;
-			_putenv_s("DURIN_RHI_EXECUTION", "threaded");
+			Workers.emplace(Testing::FTaskEnvironmentOptions{.Workers = 1});
 		}
-		auto TearDown() -> void override
+
+		auto StartDevice() -> void
 		{
-			if (GDynamicRHI) RHIExit();
-			ShutdownTaskScheduler();
-			_putenv_s("DURIN_RHI_EXECUTION", PreviousMode ? PreviousMode->c_str() : "");
+			DeviceScope.emplace(ERHIExecutionMode::Threaded, [] { return RHIInit(ERHIInitializationMode::Headless); },
+				Testing::FTaskEnvironmentOptions{.Workers = 1});
+			ASSERT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
 		}
-		std::optional<std::string> PreviousMode;
+
+		Testing::FScopedEnvironmentVariable Backend{"DURIN_RHI_BACKEND", "vulkan"};
+		std::optional<Testing::FScopedTaskEnvironment> Workers;
 		FScopedVulkanValidationTestConfig ValidationConfig;
+		std::optional<Testing::FScopedRHIEnvironment> DeviceScope;
 	};
 
 	TEST_F(FVulkanCreationQualificationTests, BindingUpdateAndSubmission)
@@ -59,7 +61,7 @@ namespace Durin::VulkanRHI
 			(std::filesystem::path(DURIN_TEST_DATA_DIR) / "DeferredBufferVersions.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 3u);
-		ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
+		ASSERT_NO_FATAL_FAILURE(StartDevice());
 		auto& Commands = FRHICommandListImmediate::Get();
 		const auto OutputRoot = Testing::CreateTestFixtureDirectory("BindingTiming");
 		std::ofstream Raw(OutputRoot / "samples.csv");
@@ -272,7 +274,7 @@ namespace Durin::VulkanRHI
 		for (uint32 Round = 0; Round < 30; ++Round)
 		{
 			const auto InitStart = VulkanCreationTimestamp();
-			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
+			ASSERT_NO_FATAL_FAILURE(StartDevice());
 			Hardware << "compute=" << bCompute << " scenario=" << Scenario << " round=" << Round << " init_ns=" << VulkanCreationTimestamp() - InitStart << '\n';
 			const auto& Props = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetGpuProperties();
 			if (Round == 0 && Scenario == "cold")
@@ -381,7 +383,7 @@ namespace Durin::VulkanRHI
 			ComputeResults.clear();
 			Declaration = nullptr;
 			Shaders = {};
-			RHIExit();
+			DeviceScope.reset();
 		}
 
 		ASSERT_TRUE(Rounds.good());
@@ -410,7 +412,7 @@ namespace Durin::VulkanRHI
 		WriteCreationHost(Host);
 		for (uint32 Round = 0; Round < 30; ++Round)
 		{
-			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
+			ASSERT_NO_FATAL_FAILURE(StartDevice());
 			if (Round == 0) Host << GetVulkanDeviceDescriptionForTiming();
 			auto& Cmd = FRHICommandListImmediate::Get();
 			std::array<FShaderRHIRef, 64> Shaders;
@@ -474,7 +476,7 @@ namespace Durin::VulkanRHI
 			Rounds << '\n';
 			BufferViews = {}; TextureViews = {}; Shaders = {}; Samplers = {};
 			Buffers = {}; Textures = {}; Declarations = {};
-			RHIExit();
+			DeviceScope.reset();
 		}
 
 		ASSERT_TRUE(Rounds.good());
@@ -500,7 +502,7 @@ namespace Durin::VulkanRHI
 		for (std::string_view Scenario : {"cold", "hot", "duplicate16", "distinct16", "batch64"})
 		for (uint32 Round = 0; Round < 30; ++Round)
 		{
-			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
+			ASSERT_NO_FATAL_FAILURE(StartDevice());
 			if (Round == 0 && Scenario == "cold") Hardware << GetVulkanDeviceDescriptionForTiming();
 			std::array<FShaderRHIRef, 3> Shaders;
 			for (size_t Index = 0; Index < Shaders.size(); ++Index)
@@ -575,7 +577,7 @@ namespace Durin::VulkanRHI
 			WriteCreationMemorySample(Rounds, MemorySample); Rounds << '\n';
 			for (uint32 Index = 0; Index < Count; ++Index) { const auto& R = Records[Index]; Observers << Round << ',' << Scenario << ',' << ComputeKind << ',' << Index << ',' << R.Key << ',' << R.Entry << ',' << R.Returned << ',' << R.Ready << ',' << R.Wait << '\n'; }
 			Records.clear(); Shaders = {}; Declaration = nullptr;
-			RHIExit();
+			DeviceScope.reset();
 		}
 		ASSERT_TRUE(Observers.good() && Rounds.good() && Hardware.good());
 		std::cout << "Async creation timing output: " << Output << std::endl;

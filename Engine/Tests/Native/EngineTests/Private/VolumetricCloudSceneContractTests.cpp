@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "DObject/Package.h"
 #include "Components/VolumetricCloudComponent.h"
@@ -277,7 +278,7 @@ TEST(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFirst
 TEST(FVolumetricCloudSceneContractTests, SceneSelectsPriorityAndStableIdentityAcrossOrderedMutations)
 {
 	InitializeDObjectSystem();
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::FRendererModule Factory;
 	Durin::FScenePtr Owner = Factory.CreateScene();
 	auto& Scene = static_cast<Durin::FScene&>(*Owner);
@@ -316,14 +317,13 @@ TEST(FVolumetricCloudSceneContractTests, SceneSelectsPriorityAndStableIdentityAc
 
 	Durin::FSceneInterfaceTestAccess::ReleaseScene(Owner);
 	Durin::FlushRenderingCommands();
-	Durin::ShutdownRenderingThread();
 }
 
 TEST(FVolumetricCloudSceneContractTests,
 	SceneSelectsCloudWhenStableTextureReferencesBecomeReady)
 {
 	InitializeDObjectSystem();
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::FRendererModule Factory;
 	Durin::FScenePtr Owner = Factory.CreateScene();
 	auto& Scene = static_cast<Durin::FScene&>(*Owner);
@@ -361,7 +361,6 @@ TEST(FVolumetricCloudSceneContractTests,
 	Durin::FlushRenderingCommands();
 	BaseTexture = nullptr;
 	DetailTexture = nullptr;
-	Durin::ShutdownRenderingThread();
 }
 
 TEST(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAndPersistentIdentity)
@@ -393,7 +392,7 @@ TEST(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAn
 TEST(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesCompleteIneligibleReplacementAndRemoval)
 {
 	InitializeDObjectSystem();
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::FRendererModule Factory;
 	FCloudContractEngine Engine;
 	Durin::FScene* Scene = Engine.InstallScene(Factory.CreateScene());
@@ -422,5 +421,4 @@ TEST(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesCompleteI
 	Durin::GEngine = nullptr;
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::ShutdownRenderingThread();
 }

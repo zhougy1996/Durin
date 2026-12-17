@@ -1,3 +1,4 @@
+#include "NativeTestEnvironmentVariable.h"
 #include "SceneRenderQualification.h"
 #include "MetalShaderStatistics.h"
 
@@ -12,23 +13,8 @@ namespace Durin
 		};
 		class FMetalSceneQualificationTests : public ::testing::TestWithParam<FSceneReplay>
 		{
-		protected:
-			auto SetUp() -> void override
-			{
-				if (const char* Value = std::getenv("DURIN_RHI_BACKEND")) Backend = Value;
-				if (const char* Value = std::getenv("DURIN_RHI_EXECUTION")) Execution = Value;
-				setenv("DURIN_RHI_BACKEND", GetParam().Backend, 1);
-				setenv("DURIN_RHI_EXECUTION", GetParam().Mode, 1);
-			}
-			auto TearDown() -> void override
-			{
-				if (Backend) setenv("DURIN_RHI_BACKEND", Backend->c_str(), 1);
-				else unsetenv("DURIN_RHI_BACKEND");
-				if (Execution) setenv("DURIN_RHI_EXECUTION", Execution->c_str(), 1);
-				else unsetenv("DURIN_RHI_EXECUTION");
-			}
-		private:
-			std::optional<std::string> Backend, Execution;
+			Testing::FScopedEnvironmentVariable Backend{"DURIN_RHI_BACKEND", GetParam().Backend};
+			Testing::FScopedEnvironmentVariable Execution{"DURIN_RHI_EXECUTION", GetParam().Mode};
 		};
 	}
 

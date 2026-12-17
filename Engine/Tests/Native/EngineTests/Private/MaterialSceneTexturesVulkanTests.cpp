@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "../../MaterialTestCompilation.h"
 #include "Materials/MaterialCompilationConfiguration.h"
@@ -59,9 +60,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
-	ASSERT_TRUE(InitializeTaskScheduler(2));
-	struct FTasks { ~FTasks() { ShutdownTaskScheduler(); } } Tasks;
-	GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
+	Testing::FScopedTaskEnvironment Workers;
 	FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 	FShaderMapBase VertexMap;
 	const std::array<const FShaderType*,1> VertexTypes{&FMaterialSceneInputVertexShader::StaticType()};
@@ -90,8 +89,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		Programs[Mode] = Compiled;
 	}
 	FModuleManager::Get().ShutdownModule("ShaderBuild"); // GPU execution consumes cooked metadata and code only.
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
-	struct FCleanup { ~FCleanup() { ShutdownRenderingThread(); FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None); Durin::RHIExit(); FModuleManager::Get().ShutdownModule("ShaderBuild"); } } Cleanup;
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	EnqueueRenderCommand("MaterialSceneInputsRDG", [&](FRHICommandListImmediate& Commands) {
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		FRendererResourceCoordinator Coordinator; FRendererRDGAllocator Allocator(Coordinator);

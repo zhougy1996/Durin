@@ -1,7 +1,7 @@
 #include "Tools/EditorToolSubsystem.h"
 #include "Tools/NativeToolset.h"
 #include "Tools/EditorScriptPump.h"
-#include "Editor/EditorEngineTestSupport.h"
+#include "Editor/EditorTestEnvironment.h"
 #include "Editor/IMainFrameModule.h"
 #include "Engine/World.h"
 #include "Engine/Level.h"
@@ -17,7 +17,6 @@
 #include "Widgets/MWindow.h"
 #include "DObject/Class.h"
 #include "DObject/StrongObjectPtr.h"
-#include "NativeDObjectTestSupport.h"
 #include "Transactions/Transactor.h"
 
 #include <gtest/gtest.h>
@@ -77,24 +76,10 @@ namespace
 			return AsyncAction ? AsyncAction(Request, Context) : ReadyToolResult(Action ? Action(Request, Context) : FToolResult{EToolStatus::Succeeded, Request.Arguments});
 		}
 	};
-	class FEditorToolTests : public testing::Test
+	class FEditorToolTests : public Testing::FEditorTestEnvironment
 	{
 	protected:
-		auto SetUp() -> void override { Testing::InitializeDObjectSystemForTests(); }
-		auto TearDown() -> void override
-		{
-			for (auto& Host : Hosts) { Host->PreExit(); MarkObjectHierarchyAsGarbage(Host.Get()); }
-			Hosts.clear(); CollectGarbage(Durin::EObjectFlags::Standalone);
-		}
-		auto MakeHost() -> DEditorEngine*
-		{
-			auto* Host = NewObject<DEditorEngine>();
-			Hosts.emplace_back(Host);
-			EXPECT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host));
-			return Host;
-		}
 		static auto Request(std::string Name = "echo") -> FToolRequest { return {{"tests", std::move(Name)}, 1}; }
-		std::vector<TStrongObjectPtr<DEditorEngine>> Hosts;
 	};
 
 	class FStartupPresentationViewport final : public FRHIViewport
@@ -738,7 +723,7 @@ TEST_F(FEditorToolTests, JoinsRecordingAndKeepsDetachedEndpointSafeAfterShutdown
 	}
 	auto Pending = Endpoint->Submit(Request()); ASSERT_TRUE(Pending);
 	Host->PreExit();
-	Hosts.clear(); MarkObjectHierarchyAsGarbage(Host); CollectGarbage(Durin::EObjectFlags::Standalone);
+	MarkObjectHierarchyAsGarbage(Host); ReleaseHosts();
 	std::thread Worker([&] {
 		EXPECT_TRUE(WithoutBuiltins(Endpoint->GetCatalog()).Toolsets.empty());
 		EXPECT_EQ(EToolInvocationState::Cancelled, Endpoint->GetInvocation(*Pending)->State);
@@ -1061,7 +1046,7 @@ TEST_F(FEditorToolTests, RetainedReceiptAndLateProducerSurviveServiceDestruction
 	auto Receipt = Endpoint->RetainInvocation(*Id); ASSERT_TRUE(Receipt);
 	Tools->TickTools();
 	Host->PreExit();
-	MarkObjectHierarchyAsGarbage(Host); Hosts.clear(); CollectGarbage(Durin::EObjectFlags::Standalone);
+	MarkObjectHierarchyAsGarbage(Host); ReleaseHosts();
 	Endpoint.reset();
 	EXPECT_TRUE(Weak.expired());
 	auto View = Receipt->GetResultShared(); ASSERT_TRUE(View);

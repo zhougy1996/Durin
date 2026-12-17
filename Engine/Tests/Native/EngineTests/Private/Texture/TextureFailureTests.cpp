@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "AssetForge/Builtins/Texture2DFactory.h"
 #include "Texture/Texture2D.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -456,13 +457,15 @@ namespace
 	class FTextureResourceLifetimeTests : public testing::Test
 	{
 	protected:
+		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		auto SetUp() -> void override
 		{
 			InitializeDObjectSystem();
-			Durin::InitRenderingThread();
+			RenderQueue.emplace();
 		}
 		auto TearDown() -> void override
 		{
+			if (!RenderQueue) return;
 			Durin::FlushRenderingCommands();
 			Durin::EnqueueRenderCommand("DrainOwnedTextureTestResources", [](Durin::FRHICommandListImmediate&) {
 				for (;;)
@@ -475,7 +478,7 @@ namespace
 			});
 			Durin::FlushRenderingCommands();
 			EXPECT_EQ(Durin::GetNumInitializedRenderResources(), 0u);
-			Durin::ShutdownRenderingThread();
+			RenderQueue.reset();
 		}
 		auto Start(Durin::FTextureResource& Resource,
 			Durin::FTextureReference& Reference, bool bInitialize = false) -> void

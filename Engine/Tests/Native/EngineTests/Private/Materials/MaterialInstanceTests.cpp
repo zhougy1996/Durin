@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "Asset/AssetImportData.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
@@ -505,7 +506,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesRetainParentAndTextureOnlyWhileRefe
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Base);
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "DynamicLifetimeChild");
@@ -523,7 +524,6 @@ TEST(FMaterialInstanceTests, DynamicInstancesRetainParentAndTextureOnlyWhileRefe
 	EXPECT_FALSE(GDObjectArray.Contains(Dynamic));
 	EXPECT_FALSE(GDObjectArray.Contains(Base));
 	EXPECT_FALSE(GDObjectArray.Contains(Texture));
-	ShutdownRenderingThread();
 }
 
 TEST(FMaterialInstanceTests, BoundMaterialAndParentChangesUpdateProxyInPlace)
@@ -825,9 +825,8 @@ TEST(FMaterialInstanceTests, BoundTextureChangesUpdateProxyResourceSnapshotInPla
 	Harness.Shutdown();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	// DTexture2D destruction enqueues the final release; briefly restart the worker to drain it in render-thread context.
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	WaitForRenderingThread();
-	Durin::ShutdownRenderingThread();
 }
 
 TEST(FMaterialInstanceTests, SceneCommandsPreserveLatestTransformAndReleaseAllProxies)
@@ -1118,7 +1117,7 @@ TEST(FMaterialInstanceTests, NamedOverrideRejectsUnknownAndPreservesVersionOnNoO
 TEST(FMaterialInstanceTests, TextureParametersInheritOverrideAndPreserveExplicitNull)
 {
 	InitializeDObjectSystem();
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -1146,13 +1145,12 @@ TEST(FMaterialInstanceTests, TextureParametersInheritOverrideAndPreserveExplicit
 	Durin::MarkAsGarbage(BaseTexture);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	WaitForRenderingThread();
-	Durin::ShutdownRenderingThread();
 }
 
 TEST(FMaterialInstanceTests, ReflectedTextureParameterKeepsTextureReachable)
 {
 	InitializeDObjectSystem();
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::DMaterial* Material = MakeCompiledPBRMaterialForTest();
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
 	Material->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture);
@@ -1167,13 +1165,12 @@ TEST(FMaterialInstanceTests, ReflectedTextureParameterKeepsTextureReachable)
 	WaitForRenderingThread();
 	EXPECT_FALSE(Durin::GDObjectArray.Contains(Material));
 	EXPECT_FALSE(Durin::GDObjectArray.Contains(Texture));
-	Durin::ShutdownRenderingThread();
 }
 
 TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachable)
 {
 	InitializeDObjectSystem();
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
@@ -1192,7 +1189,6 @@ TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachabl
 	EXPECT_FALSE(Durin::GDObjectArray.Contains(Instance));
 	EXPECT_FALSE(Durin::GDObjectArray.Contains(Base));
 	EXPECT_FALSE(Durin::GDObjectArray.Contains(Texture));
-	Durin::ShutdownRenderingThread();
 }
 
 TEST(FMaterialInstanceTests, DuplicateInstancePreservesParentAndNestedTextureOverride)

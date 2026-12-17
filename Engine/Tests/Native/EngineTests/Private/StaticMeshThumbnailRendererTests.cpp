@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "Thumbnail/AssetThumbnailKey.h"
 #include "Toolkits/ToolkitManager.h"
 #include "ThumbnailManagerTestSupport.h"
@@ -291,8 +292,7 @@ TEST(FStaticMeshThumbnailRendererTests,
 TEST(FStaticMeshThumbnailRendererTests,
 	WarmPersistentHitDoesNotLoadStaticMeshOrCreatePreviewScene)
 {
-	if (!Durin::IsRenderingThreadRunning())
-		Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
 	std::string Error;
 	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error))
@@ -357,8 +357,7 @@ TEST(FStaticMeshThumbnailRendererTests,
 TEST(FStaticMeshThumbnailRendererTests,
 	CorruptPersistentHitIsInvalidatedAndRetriedThroughColdPath)
 {
-	if (!Durin::IsRenderingThreadRunning())
-		Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
 	std::string Error;
 	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error))

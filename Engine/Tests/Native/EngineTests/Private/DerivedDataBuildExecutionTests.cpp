@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "DerivedDataRequestOwner.h"
 #include "Tasks/TaskScheduler.h"
 #include "BuildServiceBackendPrivate.h"
@@ -174,9 +175,7 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 	Run(EStatus::Error, {"begin", "meta", "end", "complete"});
 	Run(EStatus::Canceled, {"begin", "end", "complete"}, true);
 
-	ShutdownTaskScheduler();
-	ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
+	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 	H.Resolver->FailDescribe = false;
 	const auto BuildsBeforeCancel = H.Function->Builds;
 	Scheduler->HoldLocal = true;

@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "../../../MaterialTestCompilation.h"
 #include "Asset/SceneAssetImportData.h"
 #include "Texture/Texture2D.h"
@@ -1675,8 +1676,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	const auto ChildAccepted = Child->GetGameThreadShaderMap();
 	ASSERT_TRUE(ChildAccepted);
 	EXPECT_EQ(ChildAccepted, Accepted);
-	InitRenderingThread();
-	struct FRenderScope { ~FRenderScope() { ShutdownRenderingThread(); } } RenderScope;
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Child);
 	ASSERT_TRUE(Dynamic);
 	EXPECT_NE(Testing::CaptureMaterialRepresentation(*Dynamic).GetRecordId(), 0u);

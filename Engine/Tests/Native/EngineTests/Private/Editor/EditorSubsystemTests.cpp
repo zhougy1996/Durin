@@ -1,6 +1,6 @@
 #include "Interfaces/IProjectManager.h"
 #include "TickableEditorObject.h"
-#include "Editor/EditorEngineTestSupport.h"
+#include "Editor/EditorTestEnvironment.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Editor/EditorSubsystem.h"
 #include "Editor/IMainFrameModule.h"
@@ -16,7 +16,6 @@
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Modules/ModuleTestSupport.h"
-#include "NativeDObjectTestSupport.h"
 #include <gtest/gtest.h>
 
 namespace Durin
@@ -111,12 +110,12 @@ namespace Durin
 namespace
 {
 	using namespace Durin;
-	class FEditorSubsystemTests : public testing::Test
+	class FEditorSubsystemTests : public Testing::FEditorTestEnvironment
 	{
 	protected:
 		auto SetUp() -> void override
 		{
-			Testing::InitializeDObjectSystemForTests();
+			ASSERT_NO_FATAL_FAILURE(FEditorTestEnvironment::SetUp());
 			const std::array Classes{FDynamicEditorA::StaticClass(), FDynamicEditorB::StaticClass(), FDynamicEditorC::StaticClass()};
 			for (auto* Class : Classes) DObjectForceRegistration(Class);
 			ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
@@ -124,17 +123,10 @@ namespace
 		auto TearDown() -> void override
 		{
 			FDynamicEditorA::Init = {}; FDynamicEditorA::Deinit = {}; FDynamicEditorA::Destroy = {}; FDynamicEditorA::Create = {}; FDynamicEditorA::Dependencies.clear();
-			for (auto& Host : Hosts) { Host->PreExit(); MarkObjectHierarchyAsGarbage(Host.Get()); }
-			Hosts.clear(); CollectGarbage(Durin::EObjectFlags::Standalone);
-		}
-		auto NewHost() -> DEditorEngine*
-		{
-			auto* Host = NewObject<DEditorEngine>(); Hosts.emplace_back(Host);
-			EXPECT_NO_THROW(FEditorEngineTestAccess::StartEditor(*Host)); return Host;
+			FEditorTestEnvironment::TearDown();
 		}
 		auto RegisterA() -> std::unique_ptr<FEditorSubsystemRegistration>
 		{ return std::make_unique<FEditorSubsystemRegistration>(FSubsystemDescriptor{.Type = FDynamicEditorA::StaticClass()}); }
-		std::vector<TStrongObjectPtr<DEditorEngine>> Hosts;
 	};
 
 	auto DefinitionTarget(std::string_view Path = "/AssetEditorTests/Package.Asset") -> FAssetOpenTarget
@@ -155,7 +147,7 @@ namespace
 	TEST_F(FEditorSubsystemTests, DefinitionDispatchAttemptsValidInputsAndDeduplicatesSelection)
 	{
 		FDefinitionTestMount Mount;
-		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
+		auto* AssetEditorSubsystem = MakeHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		int Opens = 0;
 		Definition->Open = [&](const FAssetOpenArgs& Args) {
@@ -173,7 +165,7 @@ namespace
 	TEST_F(FEditorSubsystemTests, DefinitionReceivesOneUniqueOrderedBatchAndRejectsMetadataConflicts)
 	{
 		FDefinitionTestMount Mount;
-		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
+		auto* AssetEditorSubsystem = MakeHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		const auto A = DefinitionTarget(), B = DefinitionTarget("/AssetEditorTests/Other.Asset");
 		auto Conflict = A; Conflict.AssetClassName = "Durin::DPackage";
@@ -197,7 +189,7 @@ namespace
 	TEST_F(FEditorSubsystemTests, NestedCommandsRestoreTheOuterDefinitionProviderWithoutResultSlots)
 	{
 		FDefinitionTestMount Mount;
-		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
+		auto* AssetEditorSubsystem = MakeHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		const auto A = DefinitionTarget(), B = DefinitionTarget("/AssetEditorTests/Nested.Asset");
 		int Calls = 0;
@@ -216,7 +208,7 @@ namespace
 	TEST_F(FEditorSubsystemTests, SupportNormalizesRequiredModeAndRejectsExplicitHostBeforeExecution)
 	{
 		FDefinitionTestMount Mount;
-		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
+		auto* AssetEditorSubsystem = MakeHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		Definition->RequiredMode = EToolkitMode::WorldCentric;
 		int Calls = 0;
@@ -242,7 +234,7 @@ namespace
 	TEST_F(FEditorSubsystemTests, IncompatibleRequiredModesRejectAnEntireGroupBeforeExecution)
 	{
 		FDefinitionTestMount Mount;
-		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
+		auto* AssetEditorSubsystem = MakeHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* First = NewObject<FDynamicOpenDefinition>();
 		auto* Second = NewObject<FDynamicOpenDefinition>();
 		First->RequiredMode = EToolkitMode::WorldCentric;
@@ -258,7 +250,7 @@ namespace
 	TEST_F(FEditorSubsystemTests, DefinitionDispatchRejectsRecursionAndUnsupportedViewBeforeExecution)
 	{
 		FDefinitionTestMount Mount;
-		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
+		auto* AssetEditorSubsystem = MakeHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		int Opens = 0;
 		Definition->Open = [&](const FAssetOpenArgs& Args) {
@@ -279,7 +271,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, AddsAndRemovesInstancesWithoutRetiringTheActiveEditor)
 	{
-		auto* First = NewHost();
+		auto* First = MakeHost();
 		FEditorEngineTestAccess::SetStartupState(*First, EHostStartupState::Ready);
 		ASSERT_TRUE(First->GetCapabilities().bTick);
 		auto* Tools = First->GetEditorSubsystem<DEditorToolSubsystem>();
@@ -307,7 +299,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, RemovalReleasesCollectionReferencesWithoutInvalidatingRetainedObjects)
 	{
-		auto* Host = NewHost(); auto Registration = RegisterA();
+		auto* Host = MakeHost(); auto Registration = RegisterA();
 		ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems());
 		TStrongObjectPtr<FDynamicEditorA> Retained(Host->GetEditorSubsystem<FDynamicEditorA>());
 		TWeakObjectPtr<FDynamicEditorA> Weak(Retained.Get());
@@ -328,8 +320,8 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, InitializationRequiresExplicitActivationAndNeverPublishesEditor)
 	{
-		auto* First = NewObject<DEditorEngine>(); Hosts.emplace_back(First);
-		auto* Second = NewObject<DEditorEngine>(); Hosts.emplace_back(Second);
+		auto* First = CreateUnstartedHost();
+		auto* Second = CreateUnstartedHost();
 		EXPECT_EQ(GEditor, nullptr);
 		EXPECT_FALSE(First->Init({}));
 		EXPECT_DEATH(FEditorEngineTestAccess::InitializeServices(*First), "active editor");
@@ -353,7 +345,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, ConstructionCannotReplaceActiveEditorAndActivationIsExclusive)
 	{
-		auto* First = NewHost();
+		auto* First = MakeHost();
 		TStrongObjectPtr<DEditorEngine> Second(NewObject<DEditorEngine>());
 		EXPECT_EQ(GEditor, First);
 		EXPECT_DEATH(FEditorEngineTestAccess::StartEditor(*Second), "Editor activation failed");
@@ -369,7 +361,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, RetirementPreservesRetainedObjectsAndHostOwnsReentrantCleanup)
 	{
-		auto* Host = NewHost(); auto Registration = RegisterA();
+		auto* Host = MakeHost(); auto Registration = RegisterA();
 		Host->AddRegisteredEditorSubsystems();
 		auto* EditorSubsystem = Host->GetEditorSubsystem<FDynamicEditorA>();
 		ASSERT_NE(nullptr, EditorSubsystem);
@@ -396,7 +388,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, CollectionCleanupDuringInitializationIsAContractViolation)
 	{
-		auto* Host = NewHost();
+		auto* Host = MakeHost();
 		FSubsystemCollection Collection(*Host, DEditorSubsystem::StaticClass());
 		FDynamicEditorA::Init = [&](auto&) { Collection.Deinitialize(); };
 		EXPECT_DEATH(Collection.Initialize({{.Type = FDynamicEditorA::StaticClass()}}), "idle collection");
@@ -410,7 +402,7 @@ namespace
 		auto A = RegisterA();
 		auto B = std::make_unique<FEditorSubsystemRegistration>(FSubsystemDescriptor{
 			.Type = FDynamicEditorB::StaticClass()});
-		auto* Host = NewObject<DEditorEngine>(); Hosts.emplace_back(Host);
+		auto* Host = CreateUnstartedHost();
 		int DependenciesObserved = 0;
 		auto CheckDependency = [&](auto& Object) {
 			if (Object.GetClass() != FDynamicEditorB::StaticClass()) return;
@@ -451,7 +443,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, RepeatedAdditionReusesTheInstanceUntilExplicitRemoval)
 	{
-		auto* Host = NewHost(); auto A = RegisterA(); int Initializations = 0, Cleanups = 0;
+		auto* Host = MakeHost(); auto A = RegisterA(); int Initializations = 0, Cleanups = 0;
 		FDynamicEditorA::Init = [&](auto&) { ++Initializations; return; };
 		FDynamicEditorA::Deinit = [&](auto&) { ++Cleanups; };
 		ASSERT_TRUE(Host->AddEditorSubsystem(FDynamicEditorA::StaticClass()));
@@ -472,7 +464,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, RecursiveDependencyIsAContractViolation)
 	{
-		auto* Host = NewHost(); FEditorSubsystemRegistration C({.Type = FDynamicEditorC::StaticClass()});
+		auto* Host = MakeHost(); FEditorSubsystemRegistration C({.Type = FDynamicEditorC::StaticClass()});
 		ASSERT_TRUE(Host->AddEditorSubsystem(FDynamicEditorC::StaticClass()));
 		auto* Existing = Host->GetEditorSubsystem<FDynamicEditorC>();
 		auto A = RegisterA(); FEditorSubsystemRegistration B({.Type = FDynamicEditorB::StaticClass()});
@@ -487,7 +479,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, DefersChangesFromCallbacksAndInitialization)
 	{
-		auto* Host = NewHost(); std::unique_ptr<FEditorSubsystemRegistration> B;
+		auto* Host = MakeHost(); std::unique_ptr<FEditorSubsystemRegistration> B;
 		auto A = RegisterA();
 		FDynamicEditorA::Init = [&](auto& Object) {
 			if (Object.GetClass() == FDynamicEditorA::StaticClass())
@@ -511,7 +503,7 @@ namespace
 	}
 	TEST_F(FEditorSubsystemTests, HostShutdownWaitsForTheBatch)
 	{
-		auto* Host = NewHost(); auto A = RegisterA();
+		auto* Host = MakeHost(); auto A = RegisterA();
 		FEditorSubsystemRegistration B({.Type = FDynamicEditorB::StaticClass()});
 		std::vector<DClass*> Initialized, Cleaned;
 		FDynamicEditorA::Init = [&](auto& Object) {
@@ -530,7 +522,7 @@ namespace
 	}
 	TEST_F(FEditorSubsystemTests, OwnerExecutesRetirementAndGcAfterExternalCallbacks)
 	{
-		auto* Host = NewHost(); auto A = RegisterA(); ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems());
+		auto* Host = MakeHost(); auto A = RegisterA(); ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems());
 		auto* EditorSubsystem = Host->GetEditorSubsystem<FDynamicEditorA>(); ASSERT_NE(nullptr, EditorSubsystem);
 
 		int Cleanups = 0, Destructions = 0;
@@ -553,7 +545,7 @@ namespace
 		EXPECT_TRUE(Host->IsReadyForFinishDestroy());
 		EXPECT_TRUE(EditorSubsystem->IsReadyForFinishDestroy());
 		// Forced garbage invalidates the fixture's strong handle before physical collection.
-		Hosts.clear(); CollectGarbage(Durin::EObjectFlags::Standalone);
+		ReleaseHosts();
 		EXPECT_EQ(1, Cleanups); EXPECT_EQ(1, Destructions);
 
 	}
@@ -585,7 +577,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, ModuleShutdownUnregistersServicesBeforeUnload)
 	{
-		auto* Host = NewHost(); auto Stopped = std::make_shared<int>(0);
+		auto* Host = MakeHost(); auto Stopped = std::make_shared<int>(0);
 		const FName Name("DynamicEditorShutdownTest");
 		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(Name, std::make_unique<FDynamicProvider>(Stopped)));
 		ASSERT_NO_THROW(Host->AddRegisteredEditorSubsystems());
@@ -610,7 +602,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, ModuleShutdownWaitsForRequestedHostShutdownToFinish)
 	{
-		auto* Host = NewHost();
+		auto* Host = MakeHost();
 		const FName Name("EditorModuleDuringHostRetirement");
 		auto Stopped = std::make_shared<int>(0);
 		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(Name, std::make_unique<FDynamicProvider>(Stopped)));
@@ -628,7 +620,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, ModuleLifecycleDoesNotDependOnUnrelatedHistoryOperation)
 	{
-		auto* Host = NewHost();
+		auto* Host = MakeHost();
 		auto& History = *static_cast<DTransBuffer*>(Host->GetTransactor());
 		FTransBufferTestAccess::SetHistoryBusy(History, true);
 		ASSERT_FALSE(History.CanTransact());
@@ -646,7 +638,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, ProviderMustFinishStartupBeforeItsServiceCanBeAdded)
 	{
-		auto* Host = NewHost(); const FName Name("EditorExplicitAddStartupTest");
+		auto* Host = MakeHost(); const FName Name("EditorExplicitAddStartupTest");
 		auto Provider = std::make_unique<FDynamicProvider>(std::make_shared<int>(0));
 		Provider->DuringStartup = [&] {
 			EXPECT_DEATH(Host->AddEditorSubsystem(FDynamicEditorA::StaticClass()), "Subsystem provider must be active");
@@ -674,7 +666,7 @@ namespace
 	TEST_F(FEditorSubsystemTests, WorkspaceStartupInitializesLateModuleServicesBeforeCreatingConsumers)
 	{
 		FWorkspaceProjectTestScope Project;
-		auto* Host = NewHost();
+		auto* Host = MakeHost();
 		ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
 		ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::EngineReady));
 		const FName Name("WorkspaceStartupProviderTest");
@@ -720,7 +712,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, AssetEditorsTrackManyToManyAssociationsAndFocusThePrimary)
 	{
-		auto* Host = NewHost();
+		auto* Host = MakeHost();
 		auto* AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 		ASSERT_NE(nullptr, AssetEditorSubsystem);
 		auto* First = NewObject<DObject>(Host, "FirstAsset");
@@ -750,7 +742,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, AssetEditorCallsRejectWorkersAndCloseOtherEditorsPreservesTheException)
 	{
-		auto* Host = NewHost();
+		auto* Host = MakeHost();
 		auto* AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* Asset = NewObject<DObject>(Host, "Asset");
 		FTestAssetEditorInstance Kept, Closed;
@@ -774,7 +766,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, AssetEditorCloseHonorsVetoAndToleratesRegistryMutation)
 	{
-		auto* Host = NewHost();
+		auto* Host = MakeHost();
 		auto* AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* Asset = NewObject<DObject>(Host, "Asset");
 		FTestAssetEditorInstance First, Second;
@@ -797,7 +789,7 @@ namespace
 
 	TEST_F(FEditorSubsystemTests, AssetEditorCallbacksKeepHostAliveUntilRetirementBoundary)
 	{
-		auto* Host = NewHost();
+		auto* Host = MakeHost();
 		auto* AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* Asset = NewObject<DObject>(Host, "Asset");
 		FTestAssetEditorInstance Instance;
@@ -816,7 +808,7 @@ namespace
 	TEST_F(FEditorSubsystemTests, RejectingDefinitionDoesNotFallBackAndMissingDefinitionsAreUnhandled)
 	{
 		FDefinitionTestMount Mount;
-		auto* AssetEditorSubsystem = NewHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
+		auto* AssetEditorSubsystem = MakeHost()->GetEditorSubsystem<DAssetEditorSubsystem>();
 		auto* Definition = NewObject<FDynamicOpenDefinition>();
 		Definition->Open = [](const FAssetOpenArgs& Args) {
 			return EAssetCommandResult::Unhandled;
@@ -855,8 +847,8 @@ namespace
 }
 TEST_F(FEditorSubsystemTests, EditorTickablesRunWithoutWorldsAndRemainIsolatedByOwner)
 {
-	auto* First = NewHost();
-	auto* Second = NewObject<DEditorEngine>(); Hosts.emplace_back(Second);
+	auto* First = MakeHost();
+	auto* Second = CreateUnstartedHost();
 	FEditorTickCounter A(*First), B(*Second);
 	FEditorEngineTestAccess::SetStartupState(*First, EHostStartupState::Ready);
 	ASSERT_EQ(nullptr, First->GetWorld());
@@ -870,7 +862,7 @@ TEST_F(FEditorSubsystemTests, EditorTickablesRunWithoutWorldsAndRemainIsolatedBy
 }
 TEST_F(FEditorSubsystemTests, EditorTickablesRespectRemovalAndDeferNewRegistrationsDuringDispatch)
 {
-	auto* Host = NewHost();
+	auto* Host = MakeHost();
 	FEditorTickCounter First(*Host);
 	auto Removed = std::make_unique<FEditorTickCounter>(*Host);
 	std::unique_ptr<FEditorTickCounter> Added;

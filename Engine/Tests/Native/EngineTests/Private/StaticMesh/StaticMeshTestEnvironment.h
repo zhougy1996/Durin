@@ -1,5 +1,7 @@
 #pragma once
 
+#include "NativeRenderingThreadEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "CoreMinimal.h"
 
 #include "NativeAssetBuildTestSupport.h"
@@ -18,21 +20,26 @@ namespace
 	public:
 		auto SetUp() -> void override
 		{
+			Tasks.emplace();
 			Durin::Testing::LoadAssetBuildModulesForTests();
 			InitializeDObjectSystem();
 			Durin::InitializeAssetCompilingManager();
 			Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 			ASSERT_FALSE(Durin::IsRenderingThreadRunning());
-			Durin::InitRenderingThread();
+			RenderQueue.emplace();
 		}
 
 		auto TearDown() -> void override
 		{
-			ASSERT_TRUE(Durin::IsRenderingThreadRunning());
-			Durin::FlushRenderingCommands();
-			Durin::ShutdownRenderingThread();
+			if (RenderQueue) Durin::FlushRenderingCommands();
+			RenderQueue.reset();
 			Durin::ShutdownAssetCompilingManager();
+			Tasks.reset();
 		}
+
+	private:
+		std::optional<Durin::Testing::FScopedTaskEnvironment> Tasks;
+		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 	};
 
 	[[maybe_unused]] testing::Environment* GStaticMeshTestEnvironment =

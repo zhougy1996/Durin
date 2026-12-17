@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "ShaderBuilder.h"
 #include "ShaderCore.h"
 #include "Tasks/TaskScheduler.h"
@@ -154,8 +155,7 @@ namespace Durin
 		const auto Reused = Builder.GetOrCompileGenerated(Request);
 		EXPECT_TRUE(Reused) << FormatShaderCompilerErrors(Reused.Errors);
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FStop { ~FStop() { ShutdownTaskScheduler(); } } Stop;
+		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 		{
 			FShaderBuilder AsyncBuilder;
 			std::atomic<uint32> Canceled = 0, Completed = 0;

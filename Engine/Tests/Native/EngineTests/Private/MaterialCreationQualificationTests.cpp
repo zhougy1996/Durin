@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "QualificationViewPreparation.h"
 #include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -57,34 +58,28 @@ namespace Durin
 		class FMaterialMeasurementLifetime
 		{
 		public:
-			FMaterialMeasurementLifetime() : RendererLifecycle("MaterialCreationMeasurement") {}
 			~FMaterialMeasurementLifetime()
 			{
 				Scene.reset();
 				Proxy = {};
 				if (Material) MarkAsGarbage(Material);
 				CollectGarbage(Durin::EObjectFlags::Standalone);
-				if (bRendererStarted) RendererLifecycle.Shutdown();
-				if (bRenderingThreadStarted)
-				{
-					EnqueueRenderCommand("MaterialCreationMeasurement", [this](FRHICommandListImmediate&) {
-						Target = nullptr;
-						if (Mesh) Mesh->ReleaseResources();
-					});
-					FlushRenderingCommands();
-					ShutdownRenderingThread();
-				}
-				if (GDynamicRHI) RHIExit();
+				Rendering.ReleaseRenderer();
+				EnqueueRenderCommand("MaterialCreationMeasurement", [this](FRHICommandListImmediate&) {
+					Target = nullptr;
+					if (Mesh) Mesh->ReleaseResources();
+				});
+				FlushRenderingCommands();
 			}
-			FRendererModule Renderer;
-			FModuleTestHarness RendererLifecycle;
+			Testing::FScopedRenderingEnvironment Rendering{ERHIBackend::Vulkan};
+			FRendererModule& Renderer = Rendering.GetRenderer();
 			std::unique_ptr<FSceneTestOwner> Scene;
 			std::unique_ptr<FStaticMeshRenderData> Mesh;
 			DMaterial* Material = nullptr;
 			FMaterialRenderProxyRef Proxy;
 			FTextureRHIRef Target;
-			bool bRenderingThreadStarted = false;
-			bool bRendererStarted = false;
+
+
 		};
 
 		class FMaterialCreationQualificationTests : public testing::Test
@@ -138,10 +133,10 @@ namespace Durin
 		for (uint32 Round = 0; Round < 30; ++Round)
 		{
 			FMaterialMeasurementLifetime Life;
-			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
+
 			if (Round == 0) Manifest << GetVulkanDeviceDescriptionForTiming();
-			InitRenderingThread(); Life.bRenderingThreadStarted = true;
-			Life.RendererLifecycle.Start(Life.Renderer); Life.bRendererStarted = true;
+
+
 			Life.Mesh = MakeMeasurementMesh();
 			EnqueueRenderCommand("MaterialCreationMeasurement", [&](FRHICommandListImmediate& Cmd) {
 				ASSERT_TRUE(Life.Mesh->InitResources(Cmd));

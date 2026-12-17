@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "MeshDrawCommandTestSupport.h"
 #include "Materials/MaterialInterface.h"
 #include "Tasks/TaskScheduler.h"
@@ -35,27 +36,6 @@ namespace Durin
     struct FInstanceCullingContextTestAccess
     {
         static auto SetDispatched(FInstanceCullingContext& Context, bool Value) -> void { Context.bDispatched = Value; }
-    };
-}
-
-namespace
-{
-    class FMeshPassRenderingThreadScope
-    {
-    public:
-        FMeshPassRenderingThreadScope()
-        {
-            if (!Durin::GIsGameThreadIdInitialized) {
-                Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-                Durin::GIsGameThreadIdInitialized = true;
-            }
-            if (!Durin::IsTaskSchedulerRunning()) require(Durin::InitializeTaskScheduler(2));
-            Durin::InitRenderingThread();
-        }
-        ~FMeshPassRenderingThreadScope()
-        {
-            Durin::ShutdownRenderingThread();
-        }
     };
 }
 
@@ -189,7 +169,7 @@ TEST(FRendererSceneContractTests, MeshPassRegistrationsAreScopedToShadingPath)
 TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrCommands)
 {
     using namespace Durin; using namespace RendererPrivate;
-    FMeshPassRenderingThreadScope RenderingThread;
+    Durin::Testing::FScopedRenderingThread RenderingThread;
     EnqueueRenderCommand("AddMeshBatchFiltering", [](FRHICommandListImmediate& Commands) {
         const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
         ASSERT_TRUE(Factory);
@@ -244,7 +224,7 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
 TEST(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPassesWithoutPublishing)
 {
     using namespace Durin; using namespace RendererPrivate;
-    FMeshPassRenderingThreadScope RenderingThread;
+    Durin::Testing::FScopedRenderingThread RenderingThread;
     EnqueueRenderCommand("PerPassMeshCommandContexts", [](FRHICommandListImmediate& Commands) {
         auto Binding = std::make_shared<FStaticMeshBatchBinding>();
         const auto Factory = FindMeshVertexFactory(Binding->GetFactoryKey()); ASSERT_TRUE(Factory);
@@ -801,7 +781,7 @@ TEST(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageBef
 TEST(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingEnds)
 {
     using namespace Durin; using namespace RendererPrivate;
-    FMeshPassRenderingThreadScope RenderingThread;
+    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner Scene;
     EnqueueRenderCommand("StaticDrawSelection", [&](FRHICommandListImmediate&) {
         constexpr auto Pass = EMeshPipelinePass::Forward;
@@ -836,7 +816,7 @@ TEST(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingE
 TEST(FRendererSceneContractTests, RepublishingStaticMeshesInvalidatesBorrowedBindings)
 {
     using namespace Durin; using namespace RendererPrivate;
-    FMeshPassRenderingThreadScope RenderingThread;
+    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner Scene;
     EnqueueRenderCommand("RepublishStaticMeshes", [&](FRHICommandListImmediate& Commands) {
         auto Source = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene.Get());
@@ -932,7 +912,7 @@ TEST(FRendererSceneContractTests, ShaderBindingsRecordOnlyChangedSlotsAndRespect
 TEST(FRendererSceneContractTests, ResourceFreeSceneUpdatesPreserveDirtyStaticCommands)
 {
     using namespace Durin; using namespace RendererPrivate;
-    FMeshPassRenderingThreadScope RenderingThread;
+    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner Scene;
     FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(9100),
         std::make_unique<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1));
@@ -952,7 +932,7 @@ TEST(FRendererSceneContractTests, ResourceFreeSceneUpdatesPreserveDirtyStaticCom
 TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPrimitivesUsingThatProxy)
 {
     using namespace Durin; using namespace RendererPrivate;
-    FMeshPassRenderingThreadScope RenderingThread;
+    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner Scene;
     FMaterialRenderProxyRef A(new FMaterialRenderProxy), B(new FMaterialRenderProxy);
     FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(9101),
@@ -1014,7 +994,7 @@ TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPr
 TEST(FRendererSceneContractTests, PreparationCacheFollowsSceneAndGenerationLifetime)
 {
     using namespace Durin;
-    FMeshPassRenderingThreadScope RenderingThread;
+    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner SceneA, SceneB;
     const FPrimitiveComponentId Id(19);
     FSceneInterfaceTestAccess::AddPrimitiveProxy(*SceneA, Id,

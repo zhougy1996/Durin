@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "MaterialResourceTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -199,9 +200,8 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	ASSERT_TRUE(Refresh) << (Refresh.Errors.empty()
 		? "Asset catalog refresh failed without a diagnostic."
 		: Durin::FormatAssetRegistryError(Refresh.Errors.front()));
-	const bool bOwnsRenderingThread =
-		!Durin::IsRenderingThreadRunning();
-	if (bOwnsRenderingThread) Durin::InitRenderingThread();
+	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
+	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
 	ASSERT_TRUE(Durin::DMaterial::InitDefaultMaterials());
 	EXPECT_TRUE(Durin::DMaterial::GetDefaultMaterial());
 	Durin::FMaterialRenderProxyRef First =
@@ -263,7 +263,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	ASSERT_TRUE(Durin::UnloadPackage(DefaultPath));
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	WaitForRenderingThread();
-	if (bOwnsRenderingThread) Durin::ShutdownRenderingThread();
+	RenderQueue.reset();
 }
 
 TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
@@ -307,9 +307,8 @@ TEST(FErrorMaterialTests, MissingStructuralProxyUsesErrorWithoutAssetLookup)
 {
 	InitializeDObjectSystem();
 	Durin::ResetMaterialFallbackDiagnosticsForTests();
-	const bool bOwnsRenderingThread =
-		!Durin::IsRenderingThreadRunning();
-	if (bOwnsRenderingThread) Durin::InitRenderingThread();
+	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
+	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
 	Durin::EnqueueRenderCommand("CaptureMissingProxyError",
 		[](Durin::FRHICommandListImmediate&) {
 			Durin::FStaticMeshBatchCaptureContext Capture;
@@ -320,7 +319,7 @@ TEST(FErrorMaterialTests, MissingStructuralProxyUsesErrorWithoutAssetLookup)
 		Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(
 			Durin::EMaterialFallbackReason::MissingProxy),
 		1u);
-	if (bOwnsRenderingThread) Durin::ShutdownRenderingThread();
+	RenderQueue.reset();
 }
 
 TEST(FMaterialRenderRepresentationTests, ValidPayloadIsAcceptedAsOneCompleteRepresentation)

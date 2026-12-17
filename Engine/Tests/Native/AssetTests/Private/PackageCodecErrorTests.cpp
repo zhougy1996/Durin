@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include <gtest/gtest.h>
 #include "Asset/PackageSerialization.h"
 #include "DObject/PackageCapture.h"
@@ -6,7 +7,9 @@
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
 
-TEST(FPackageAssetTests, PackageSerializationFailurePreservesOutputAcrossRetry)
+using FPackageAssetTests = Durin::Testing::TTaskTest<2, true>;
+
+TEST_F(FPackageAssetTests, PackageSerializationFailurePreservesOutputAcrossRetry)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture Mounts;

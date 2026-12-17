@@ -50,6 +50,7 @@ durin_add_native_test(SplineTests
 )
 
 durin_add_native_test(SplineQualificationTests
+	ENVIRONMENTS task
 	KIND qualification
 	DOMAINS spline
 	MODULES engine
@@ -127,7 +128,7 @@ durin_add_native_test(VolumetricCloudSceneContractTests
 	SOURCES Private/VolumetricCloudSceneContractTests.cpp
 	LIBRARIES Core CoreDObject Engine RenderCore Renderer
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises the renderer-owned scene registry and pure P1 cloud translation without GPU initialization."
 )
@@ -229,11 +230,13 @@ durin_add_native_test(MaterialSceneTexturesVulkanTests
 if(WIN32)
 	durin_add_native_test(WaterSurfaceRenderingVulkanTests
 		KIND integration
+		REQUIRES editor
+		REQUIREMENT_RATIONALE "All water surface cases compile authored material graphs."
 		DOMAINS water renderer
 		MODULES engine renderer vulkan-rhi
 		BACKENDS vulkan
 		STACKS renderer
-		ENVIRONMENTS authored-shaders
+		ENVIRONMENTS task authored-shaders
 		TIMEOUT 900
 		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp
 		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
@@ -248,7 +251,7 @@ if(WIN32)
 			MODULES water engine renderer vulkan-rhi
 			BACKENDS vulkan
 			STACKS renderer
-			ENVIRONMENTS authored-shaders
+			ENVIRONMENTS task authored-shaders
 			REQUIRES editor
 			REQUIREMENT_RATIONALE "Qualifies the authored Single Layer Water material before the demo Cook gate."
 			TIMEOUT 900
@@ -424,13 +427,14 @@ durin_add_native_test(MaterialCollectionRenderQualificationTests
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Builds the masked material and parameter collection used by the render-view baseline."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
 		"Measures repeated material-collection RenderView work separately from world snapshot correctness checks."
 )
 
 durin_add_native_test(DirectionalShadowBaselineVulkanTests
+	ENVIRONMENTS task
 	KIND qualification
 	DOMAINS render-performance renderer shadow
 	MODULES asset-forge-builtins engine renderer static-mesh-build
@@ -848,7 +852,7 @@ durin_add_native_test(MaterialCreationQualificationTests
 
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Measures a fixed material scene through complete production renderer frames."
 )

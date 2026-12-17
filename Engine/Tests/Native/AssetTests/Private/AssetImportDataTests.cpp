@@ -5,7 +5,6 @@
 #include "Hash/XxHash.h"
 #include "Json/Json.h"
 #include "Misc/Paths.h"
-#include "NativeDObjectTestSupport.h"
 
 namespace
 {
@@ -33,7 +32,6 @@ namespace
 	protected:
 		void SetUp() override
 		{
-			Durin::Testing::InitializeDObjectSystemForTests();
 			(void)Durin::DAssetImportData::StaticClass();
 		}
 	};

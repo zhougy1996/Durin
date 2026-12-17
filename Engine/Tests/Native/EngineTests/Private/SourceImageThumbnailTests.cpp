@@ -10,11 +10,6 @@ namespace Durin::ContentBrowser::Private
 {
 	namespace
 	{
-		struct FTaskSchedulerShutdown
-		{
-			~FTaskSchedulerShutdown() { ShutdownTaskScheduler(); }
-		};
-
 		auto WriteBinaryFixture(std::string_view Name, Durin::FByteView Bytes) -> std::filesystem::path
 		{
 			const std::filesystem::path Path = Testing::GetTestWorkDirectory() / Name;
@@ -112,9 +107,6 @@ namespace Durin::ContentBrowser::Private
 
 	TEST(FSourceImageThumbnailTests, ShutdownRejectsRequestsAndIsIdempotent)
 	{
-		ShutdownTaskScheduler();
-		FTaskSchedulerShutdown Shutdown;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		const auto Path = WriteBinaryFixture("PendingThumbnail.png", TransparentPngBytes());
 		FSourceImageThumbnailCache Cache;
 		Cache.BeginFrame();
@@ -150,9 +142,6 @@ namespace Durin::ContentBrowser::Private
 
 	TEST(FSourceImageThumbnailTests, CompletedDecodeTasksReleaseTrackedHandles)
 	{
-		ShutdownTaskScheduler();
-		FTaskSchedulerShutdown Shutdown;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		const std::array<uint8, 4> CorruptPng{0, 1, 2, 3};
 		const std::filesystem::path Path = WriteBinaryFixture(
 			"ReleasedThumbnailTask.png", std::as_bytes(std::span{CorruptPng}));

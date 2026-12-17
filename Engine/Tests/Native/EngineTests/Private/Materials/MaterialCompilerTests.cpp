@@ -29,7 +29,7 @@
 #include "Misc/StringConvert.h"
 #include "Threading/ThreadEvent.h"
 #include "Shader/ShaderDiagnostics.h"
-#include "NativeRHIBackendTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Shader/IShaderBuildModule.h"
@@ -522,7 +522,7 @@ TEST(FMaterialShaderStageTests, GeometryPassSelectionProducesExactStageRequests)
 TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmitAtomically)
 {
 	using namespace Durin;
-	Testing::FScopedRHIBackendOverride Backend("vulkan");
+	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	InitializeDObjectSystem();
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
@@ -716,11 +716,11 @@ TEST(FMaterialProgramCompilerTests, ExplicitTargetDoesNotFollowHostBackend)
 	InitializeDObjectSystem();
 	FMaterialCompilerEnvironment First, Second;
 	{
-		Testing::FScopedRHIBackendOverride Backend("vulkan");
+		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(First, VulkanShaderTarget));
 	}
 	{
-		Testing::FScopedRHIBackendOverride Backend("metal");
+		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Second, VulkanShaderTarget));
 	}
 	EXPECT_EQ(First.Target, Second.Target);

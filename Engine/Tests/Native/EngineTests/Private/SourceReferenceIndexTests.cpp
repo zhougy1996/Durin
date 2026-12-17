@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "Source/SourceReferenceIndex.h"
 #include "CoreGlobals.h"
 #include "Templates/GuardValue.h"
@@ -22,6 +23,7 @@ namespace
 
 TEST(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
 {
+	Durin::Testing::FScopedTaskEnvironment Tasks;
 	InitializeDObjectSystem();
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FScopedDerivedDataCacheRoot CacheRoot(
@@ -66,6 +68,7 @@ TEST(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
 
 TEST(FSourceReferenceIndexTests, PublishesOneSharedAsynchronousSnapshot)
 {
+	Durin::Testing::FScopedTaskEnvironment Tasks;
 	InitializeDObjectSystem();
 	Durin::FSourceReferenceIndex First;
 	First.Invalidate();
@@ -88,6 +91,7 @@ TEST(FSourceReferenceIndexTests, PublishesOneSharedAsynchronousSnapshot)
 
 TEST(FSourceReferenceIndexTests, ExitDrainsSharedBuildAndRejectsFurtherRefreshes)
 {
+	Durin::Testing::FScopedTaskEnvironment Tasks;
 	InitializeDObjectSystem();
 	Durin::FSourceReferenceIndex Index;
 	Index.Invalidate();

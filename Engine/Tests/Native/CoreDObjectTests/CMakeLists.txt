@@ -30,6 +30,7 @@ target_sources(CoreObjectTests PRIVATE "${_function_fixture_dir}/FunctionReflect
 target_include_directories(CoreObjectTests PRIVATE "${_function_fixture_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 target_compile_definitions(CoreObjectTests PRIVATE FUNCTIONFIXTURE_API=)
 durin_add_native_test(CoreObjectReplacementTests
+	ENVIRONMENTS object
 	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject
@@ -44,6 +45,7 @@ durin_add_native_test(CorePropertyChangeTests
 	LIBRARIES Core CoreDObject
 )
 durin_add_native_test(CorePropertyValueSnapshotTests
+	ENVIRONMENTS object
 	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject
@@ -51,6 +53,7 @@ durin_add_native_test(CorePropertyValueSnapshotTests
 	LIBRARIES Core CoreDObject
 )
 durin_add_native_test(PackageLinkerContractTests
+	ENVIRONMENTS object
 	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject

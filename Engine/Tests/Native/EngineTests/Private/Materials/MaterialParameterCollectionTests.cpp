@@ -3,7 +3,7 @@
 #include "DObject/Package.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCatalog.h"
-#include "NativeRHIBackendTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialExpressionArithmetic.h"
@@ -277,7 +277,7 @@ TEST_F(FMaterialParameterCollectionTests,
 TEST_F(FMaterialParameterCollectionTests,
 	DefaultEditReusesShaderIdentityAndCookedProgramRetainsFallbackLayout)
 {
-	Durin::Testing::FScopedRHIBackendOverride Backend("vulkan");
+	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	auto* Collection = Make<DMaterialParameterCollection>("CollectionCook");
 	auto Value = MakeDeclaration("Color", EMaterialParameterType::Vector,
 		FVector4(1.0, 0.0, 0.0, 0.0));

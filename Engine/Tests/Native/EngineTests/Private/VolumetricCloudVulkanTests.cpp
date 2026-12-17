@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "Shader/GlobalShader.h"
 #include "RHITransition.h"
@@ -103,14 +104,6 @@ namespace Durin
 
 	TEST(FVolumetricCloudVulkanTests, RoutesRenderAndRecreatesTargetsThroughPublicRHI)
 	{
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
-		const bool OwnScheduler = !IsTaskSchedulerRunning();
-		if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { bool Owned; ~FStopScheduler() { if (Owned) ShutdownTaskScheduler(); } } Stop{OwnScheduler};
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		// ShaderBuild freezes its mounts on startup. Give this test process its own engine shader tree.
 		const auto Engine = Testing::GetTestWorkDirectory() / "Engine";
@@ -123,9 +116,11 @@ namespace Durin
 			{"EngineContent", FPaths::EngineContentDir()}, {"ThirdParty", FPaths::EngineThirdPartyRuntimeBinariesDir()}};
 		ASSERT_TRUE(PublishRuntimePathContext(std::move(Paths)));
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
+		struct FShaderExit
+		{
+			~FShaderExit() { FModuleManager::Get().ShutdownModule("ShaderBuild"); }
+		} ShaderExit;
+		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 		FModuleManager::Get().LoadModuleChecked("Engine");
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		CompileGlobalShaderMap();
@@ -743,9 +738,5 @@ namespace Durin
 			GetGlobalShaderMap().Shutdown_RenderThread();
 		});
 		FlushRenderingCommands();
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::RHIExit();
-		FModuleManager::Get().ShutdownModule("ShaderBuild");
 	}
 } // namespace Durin

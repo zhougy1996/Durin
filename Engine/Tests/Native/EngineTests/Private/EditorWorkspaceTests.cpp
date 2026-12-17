@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "ThumbnailManagerTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -469,10 +470,7 @@ TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAsset
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	const bool bOwnScheduler = !IsTaskSchedulerRunning();
-	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{bOwnScheduler};
-	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+	Durin::Testing::FScopedTaskEnvironment Tasks({.Workers = 1, .bGameThreadExecutor = true});
 	Testing::FScopedMountRegistryFixture MountFixture;
 	Testing::RegisterMountPointForTests("/PickerSameFrame/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath Path;

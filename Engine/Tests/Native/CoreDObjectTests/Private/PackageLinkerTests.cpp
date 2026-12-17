@@ -575,7 +575,6 @@ TEST(FPackageLinkerContractTests, TypedErrorFormattingIsAnExplicitBoundary)
 
 TEST(FPackageLinkerContractTests, LiveReflectedAndDetachedValuesShareCanonicalBytes)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	int32 Integer = -7;
 	Durin::FNumericProperty IntegerProperty(
 		Durin::FFieldVariant(), Durin::FName("Integer"), Durin::EObjectFlags::NoFlags,
@@ -603,7 +602,6 @@ TEST(FPackageLinkerContractTests, LiveReflectedAndDetachedValuesShareCanonicalBy
 
 TEST(FPackageLinkerContractTests, LiveMapKeyErrorsOwnContextAndPreserveOutput)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	using namespace Durin;
 	FByteBuffer Output = Bytes({0xaa});
 	const auto Original = Output;
@@ -638,7 +636,6 @@ TEST(FPackageLinkerContractTests, LiveMapKeyErrorsOwnContextAndPreserveOutput)
 
 TEST(FPackageLinkerContractTests, LiveMapKeyErrorsClassifyUnsupportedDescriptors)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	using namespace Durin;
 	FByteBuffer Output = Bytes({0xbb});
 	const auto Original = Output;
@@ -667,7 +664,6 @@ TEST(FPackageLinkerContractTests, LiveMapKeyErrorsClassifyUnsupportedDescriptors
 
 TEST(FPackageLinkerContractTests, LiveMapKeyErrorsRetainNestedRoutes)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	using namespace Durin;
 	std::expected<void, FReflectedMapKeyError> Built;
 	std::expected<void, FReflectedMapKeyError> Validated;

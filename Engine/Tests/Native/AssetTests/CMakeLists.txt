@@ -101,6 +101,7 @@ if(DURIN_WITH_EDITOR)
 			SOURCES Private/AsyncTaskPilotQualificationTests.cpp)
 	endif()
 	durin_add_native_test(AssetImportDataTests
+		ENVIRONMENTS object
 		KIND contract
 		DOMAINS asset-import
 		MODULES engine

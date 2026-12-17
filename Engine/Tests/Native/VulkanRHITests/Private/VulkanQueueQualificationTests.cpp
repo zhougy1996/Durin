@@ -1,3 +1,5 @@
+#include "NativeTestEnvironmentVariable.h"
+#include "NativeRHIEnvironment.h"
 #include "Backend/RHIValidation.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeRHIExecutionTestSupport.h"
@@ -26,50 +28,21 @@ namespace Durin::VulkanRHI
 {
 	namespace
 	{
-		class FEnvironment final
-		{
-		public:
-			FEnvironment(const char* Name, const char* Value) : Key(Name)
-			{
-				if (const char* Old = std::getenv(Name)) Previous = Old;
-				Set(Value);
-			}
-			~FEnvironment() { Set(Previous ? Previous->c_str() : ""); }
-		private:
-			auto Set(const char* Value) -> void
-			{
-#ifdef _WIN32
-				_putenv_s(Key.c_str(), Value);
-#else
-				if (*Value) setenv(Key.c_str(), Value, 1); else unsetenv(Key.c_str());
-#endif
-			}
-			std::string Key;
-			std::optional<std::string> Previous;
-		};
 		class FVulkanQueueQualificationTests : public ::testing::TestWithParam<const char*>
 		{
 		protected:
-			Durin::Testing::FScopedTaskEnvironment Scheduler;
 			auto SetUp() -> void override
 			{
-				Backend = std::make_unique<FEnvironment>("DURIN_RHI_BACKEND", "vulkan");
-				Execution = std::make_unique<FEnvironment>("DURIN_RHI_EXECUTION", GetParam());
-				Split = std::make_unique<FEnvironment>("DURIN_VULKAN_SPLIT_BARRIERS", "1");
 				ASSERT_TRUE(ValidationConfig.Set("on"));
-				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-				GIsGameThreadIdInitialized = true;
-				ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
-				FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::Graphics);
+				Device.emplace(ResolveRHIExecutionMode(GetParam()), [] { return RHIInit(ERHIInitializationMode::Headless); });
+				ASSERT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
 			}
-			auto TearDown() -> void override
-			{
-				if (GDynamicRHI) RHIExit();
-				Split.reset(); Execution.reset(); Backend.reset();
-			}
+
 		private:
-			std::unique_ptr<FEnvironment> Backend, Execution, Split;
+			Testing::FScopedEnvironmentVariable Backend{"DURIN_RHI_BACKEND", "vulkan"};
+			Testing::FScopedEnvironmentVariable Split{"DURIN_VULKAN_SPLIT_BARRIERS", "1"};
 			FScopedVulkanValidationTestConfig ValidationConfig;
+			std::optional<Testing::FScopedRHIEnvironment> Device;
 		};
 		class FVulkanAliasImageAllocator final : public FRDGResourceAllocator
 		{

@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "CoreMinimal.h"
 #include "Asset/Load.h"
@@ -57,13 +58,8 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment}});
 	ASSERT_TRUE(GeometryDepthCaptureOutput) << FormatShaderCompilerErrors(GeometryDepthCaptureOutput.Errors);
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("WaterZone");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup RenderCleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	InitializeAssetCompilingManager();
 	const std::shared_ptr<void> AssetCleanup(nullptr, [](void*) {
 		ShutdownAssetCompilingManager();

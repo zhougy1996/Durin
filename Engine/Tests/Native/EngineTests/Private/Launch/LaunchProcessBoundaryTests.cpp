@@ -31,14 +31,29 @@ TEST(FLaunchProcessBoundaryTests, ReportsArgumentFailureWithCommandLineStatus)
 	EXPECT_EQ(RunLaunchChild({"--unknown-launch-option"}), 2u);
 }
 
+#if defined(_WIN32) || defined(__APPLE__)
 TEST(FLaunchProcessBoundaryTests, ReportsWaitFailureAsRuntimeFailure)
 {
 #if defined(_WIN32)
-	EXPECT_EQ(RunLaunchChild({"--wait-for-process=4"}), 1u);
-#elif defined(__APPLE__)
-	EXPECT_EQ(RunLaunchChild({"--wait-for-process=4294967295"}), 1u);
+	constexpr auto Wait = "--wait-for-process=4";
+#else
+	constexpr auto Wait = "--wait-for-process=4294967295";
+#endif
+#if DURIN_WITH_EDITOR
+	EXPECT_EQ(RunLaunchChild({Wait}), 1);
+#else
+	// A Game child validates source roots before it attempts the wait.
+	const auto Root = Durin::Testing::CreateTestFixtureDirectory("WaitFailure");
+	const auto Project = Root / "Game.dproject";
+	{ std::ofstream(Root / "Engine.dproject") << R"({"ProjectName":"Engine"})"; }
+	{ std::ofstream{Project} << R"({"ProjectName":"Game"})"; }
+	ASSERT_TRUE(std::filesystem::is_regular_file(Root / "Engine.dproject"));
+	ASSERT_TRUE(std::filesystem::is_regular_file(Project));
+	EXPECT_EQ(RunLaunchChild({Wait, "--source-game", "--engine-root=" + Root.generic_string(),
+		"--project=" + Project.generic_string()}), 1);
 #endif
 }
+#endif
 
 #if DURIN_WITH_EDITOR
 TEST(FLaunchProcessBoundaryTests, OccupiedProjectExitsWithoutFallingBackToInteractiveBrowser)

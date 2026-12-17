@@ -28,6 +28,14 @@
 #include <gtest/gtest.h>
 #include <rgbcx.h>
 
+// This suite needs exclusive admission control while loading cooked packages.
+class FTextureCookedBaseStateTests : public testing::Test
+{
+public:
+	static auto SetUpTestSuite() -> void;
+	static auto TearDownTestSuite() -> void;
+};
+
 inline auto InitializeTextureImportMount() -> void
 {
 	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())

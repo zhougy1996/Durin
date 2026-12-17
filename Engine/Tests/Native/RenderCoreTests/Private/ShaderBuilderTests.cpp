@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "BuildServiceBackendPrivate.h"
 #include "BuildCacheRecordPrivate.h"
 #include "CacheDispatchPrivate.h"
@@ -552,8 +553,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 	TEST_F(FShaderBuilderTests, AsyncCacheWaitReleasesWorkerAndCancellationIsSubscriberScoped)
 	{
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FStop { ~FStop() { ShutdownTaskScheduler(); } } Stop;
+		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 		struct FGateCache final : DerivedData::ICacheBackend
 		{
 			mutable FThreadEvent Entered, Release;
@@ -600,8 +600,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 	{
 		using namespace DerivedData;
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FStop { ~FStop() { ShutdownTaskScheduler(); } } Stop;
+		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 		struct FObservedCache final : ICacheBackend
 		{
 			mutable std::atomic_uint32_t Gets = 0, Puts = 0;
@@ -699,8 +698,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 
 	TEST_F(FShaderBuilderTests, SharedSubscriberWaitDoesNotJoinPeerCallbacks)
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning()); ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FStop { ~FStop() { ShutdownTaskScheduler(); } } Stop;
+		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 		struct FGate final : DerivedData::ICacheBackend
 		{
 			mutable FThreadEvent Entered, Release;
@@ -813,8 +811,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 
 	TEST_F(FShaderBuilderTests, CancellationDuringPreparationAndShutdownRetiresExactlyOnce)
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning()); ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FStop { ~FStop() { ShutdownTaskScheduler(); } } Stop;
+		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 		FThreadEvent Preparing, Resume;
 		Builder = std::make_unique<FShaderBuilder>();
 		FGeneratedShaderCompileRequest Request; Request.VirtualPath = "/Generated/Materials/QueuedCancellation";

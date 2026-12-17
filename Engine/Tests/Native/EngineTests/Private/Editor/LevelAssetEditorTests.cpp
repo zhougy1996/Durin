@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "CoreMinimal.h"
 #include "Tasks/TaskScheduler.h"
 #include "AssetEditorTestQueries.h"
@@ -233,7 +234,7 @@ namespace
 	class FLevelMapLifecycleTests : public testing::Test
 	{
 	protected:
-		bool StartedScheduler = false;
+		std::optional<Testing::FScopedTaskEnvironment> Tasks;
 		std::unique_ptr<Testing::FScopedMountRegistryFixture> Mounts;
 		std::filesystem::path Root;
 		std::optional<FWorldSubsystemRegistration> LifecycleRegistration;
@@ -271,8 +272,7 @@ namespace
 		FScopedFeedbackContext FeedbackScope{Feedback};
 		auto SetUp() -> void override
 		{
-			StartedScheduler = !IsTaskSchedulerRunning();
-			if (StartedScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
+			Tasks.emplace();
 			Testing::InitializeAssetSystemForTests();
 			Mounts = std::make_unique<Testing::FScopedMountRegistryFixture>();
 			Root = Testing::CreateTestFixtureDirectory("LevelDiskReload");
@@ -338,7 +338,7 @@ namespace
 			LifecycleRegistration.reset();
 			CollectGarbage(EObjectFlags::Standalone);
 			Mounts.reset();
-			if (StartedScheduler) ShutdownTaskScheduler();
+			Tasks.reset();
 		}
 	};
 

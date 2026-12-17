@@ -19,7 +19,6 @@
 TEST(FExplicitObjectReplacementMapTests, FailedBuildPreservesMapAndCollectedDestinationsCannotRebindSlots)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DObject> Old(NewObject<DObject>());
 	auto* Replacement = NewObject<DObject>(Durin::GetTransientPackage(), "ExplicitReplacement");
 	const FObjectKey ReplacementKey(Replacement);
@@ -177,7 +176,6 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			Testing::InitializeDObjectSystemForTests();
 			(void)DReplacementOwner::StaticClass();
 			Testing::RegisterMountPointForTests("/ReplacementTests/", Testing::GetTestWorkDirectory().generic_string() + "/");
 			ASSERT_TRUE(FPackagePath::TryCreate("/ReplacementTests/Package", Path));

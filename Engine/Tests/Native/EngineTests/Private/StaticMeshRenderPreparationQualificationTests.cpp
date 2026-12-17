@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -30,9 +31,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests,
 	Durin::Testing::InitializeAssetSystemForTests();
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(Durin::GDynamicRHI, nullptr);
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 
 	auto RenderData = MakeRenderData();
 	const std::vector<Durin::FMaterialRenderProxyRef> Materials{
@@ -143,8 +142,6 @@ TEST(FStaticMeshRenderPreparationQualificationTests,
 	Durin::EnqueueRenderCommand("InitializePreparedStaticMeshResources",
 		[&](Durin::FRHICommandListImmediate&) { RenderData->ReleaseResources(); });
 	Durin::FlushRenderingCommands();
-	Durin::ShutdownRenderingThread();
-	Durin::RHIExit();
 	if (HasFatalFailure()) return;
 
 	const auto Path = Durin::Testing::CreateTestFixtureDirectory("GeometryPreparationBaseline") / "samples.csv";
@@ -170,12 +167,8 @@ TEST(FStaticMeshRenderPreparationQualificationTests, ReusesDrawDescriptionsAcros
 	Testing::InitializeAssetSystemForTests();
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness RendererLifecycle("DisjointViewCacheReuse");
-	RendererLifecycle.Start(Renderer);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 
 	FSceneTestOwner Scene;
 	const std::vector Materials{MakeMaterial(EMaterialBlendMode::Opaque, true)};
@@ -252,11 +245,9 @@ TEST(FStaticMeshRenderPreparationQualificationTests, ReusesDrawDescriptionsAcros
 	}
 	Scene.Reset();
 	FlushRenderingCommands();
-	RendererLifecycle.Shutdown();
+	Rendering.ReleaseRenderer();
 	EnqueueRenderCommand("InitializePreparedStaticMeshResources", [&](FRHICommandListImmediate&) {
 		for (auto& Mesh : Meshes) Mesh->ReleaseResources();
 	});
 	FlushRenderingCommands();
-	ShutdownRenderingThread();
-	RHIExit();
 }

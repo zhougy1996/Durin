@@ -18,6 +18,11 @@ set_target_properties(NativeTestSupport PROPERTIES
 
 # Shared registration object: a static library could discard its initializer
 # because test executables reference no symbols from this translation unit.
+add_library(TaskTestEnvironment OBJECT Private/TaskTestEnvironment.cpp)
+durin_target_apply_common_definitions(TaskTestEnvironment TaskTestEnvironment)
+target_link_libraries(TaskTestEnvironment PRIVATE NativeTestSupport)
+set_target_properties(TaskTestEnvironment PROPERTIES FOLDER "Tests/Infrastructure")
+
 add_library(ObjectTestEnvironment OBJECT Private/ObjectTestEnvironment.cpp)
 durin_target_apply_common_definitions(ObjectTestEnvironment ObjectTestEnvironment)
 target_link_libraries(ObjectTestEnvironment PRIVATE NativeTestSupport CoreDObject)

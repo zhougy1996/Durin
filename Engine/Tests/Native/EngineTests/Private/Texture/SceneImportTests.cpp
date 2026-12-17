@@ -1,3 +1,5 @@
+#include "NativeRenderingThreadEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "Misc/PackageWriter.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Texture/Texture2D.h"
@@ -68,19 +70,24 @@ namespace
 	public:
 		auto SetUp() -> void override
 		{
+			Tasks.emplace(Durin::Testing::FTaskEnvironmentOptions{.bGameThreadExecutor = true});
 			Durin::Testing::LoadAssetBuildModulesForTests();
 			InitializeDObjectSystem();
 			Durin::InitializeAssetCompilingManager();
-			ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 		}
 		auto TearDown() -> void override
 		{
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-			Durin::InitRenderingThread();
-			Durin::FModuleManager::Get().ShutdownModule("Renderer");
-			Durin::ShutdownRenderingThread();
+			{
+				Durin::Testing::FScopedRenderingThread Queue;
+				Durin::FModuleManager::Get().ShutdownModule("Renderer");
+			}
 			Durin::ShutdownAssetCompilingManager();
+			Tasks.reset();
 		}
+
+	private:
+		std::optional<Durin::Testing::FScopedTaskEnvironment> Tasks;
 	};
 	[[maybe_unused]] auto* GSceneImportEnvironment = testing::AddGlobalTestEnvironment(new FSceneImportTestEnvironment);
 
@@ -93,13 +100,7 @@ namespace
 
 	struct FSceneFixture
 	{
-		struct FRenderingThreadScope
-		{
-			FRenderingThreadScope() { Durin::InitRenderingThread(); }
-			~FRenderingThreadScope() { Durin::ShutdownRenderingThread(); }
-		};
-
-		std::unique_ptr<FRenderingThreadScope> RenderingThread;
+		std::unique_ptr<Durin::Testing::FScopedRenderingThread> RenderingThread;
 		std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture> Mounts;
 		std::string Source;
 		Durin::FPackagePath DestinationDirectory;
@@ -120,7 +121,7 @@ namespace
 		Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		Durin::FModuleManager::Get().LoadModuleChecked("Renderer");
 		auto RenderingThread =
-			std::make_unique<FSceneFixture::FRenderingThreadScope>();
+			std::make_unique<Durin::Testing::FScopedRenderingThread>();
 		std::string Error;
 		const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory()
 			/ "SceneAssetForge" / std::string(Name);

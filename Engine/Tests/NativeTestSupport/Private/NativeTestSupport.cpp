@@ -1,5 +1,4 @@
 #include "NativeTestSupport.h"
-#include "Tasks/TaskScheduler.h"
 
 #include "CoreMinimal.h"
 #include "CoreGlobals.h"
@@ -220,11 +219,6 @@ namespace Durin::Testing
 		const int Result = RUN_ALL_TESTS();
 		if (bStartDerivedDataCache && FModuleManager::Get().IsModuleLoaded("DerivedDataCache"))
 			FModuleManager::Get().ShutdownModule("DerivedDataCache");
-
-		// Tests may initialize the process-global scheduler through shared test
-		// support. Stop and join its workers while logging is still alive instead
-		// of relying on cross-translation-unit static destruction order.
-		ShutdownTaskScheduler();
 
 		if (Result != 0 || KeepWork)
 		{

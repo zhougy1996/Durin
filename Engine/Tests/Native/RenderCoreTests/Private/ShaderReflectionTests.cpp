@@ -4,7 +4,7 @@
 #include "MetalShaderFormat.h"
 #include "ShaderOutputTestSupport.h"
 #include <gtest/gtest.h>
-#include "NativeRHIBackendTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 
 #include "Shader/Shader.h"
 #include "Shader/ShaderParameterSchema.h"
@@ -248,7 +248,7 @@ namespace Durin
 	class FShaderReflectionTests : public ::testing::Test
 	{
 	protected:
-		Testing::FScopedRHIBackendOverride Backend{"vulkan"};
+		Testing::FScopedEnvironmentVariable Backend{"DURIN_RHI_BACKEND", "vulkan"};
 	};
 
 	TEST(FShaderSourcePolicyTests, FixedLocationsRequireExactBoundaryExceptions)

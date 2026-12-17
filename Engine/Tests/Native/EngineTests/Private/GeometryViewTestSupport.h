@@ -24,6 +24,8 @@ namespace Durin::Tests
 	class FGeometryDepthEnvironment : public FMeshShaderEnvironment
 	{
 	public:
+		using FMeshShaderEnvironment::FMeshShaderEnvironment;
+
 		auto SetUp() -> void override
 		{
 			const auto Root = Testing::CreateTestFixtureDirectory("GeometryQualification");
@@ -100,22 +102,6 @@ namespace
 		if (State == ERHIGPUReadbackState::Ready) return Counts;
 		return {};
 	}
-
-	class FGeometryRendererCleanup final
-	{
-	public:
-		explicit FGeometryRendererCleanup(Durin::FModuleTestHarness& InLifecycle) : Lifecycle(InLifecycle) {}
-		~FGeometryRendererCleanup()
-		{
-			Durin::FlushRenderingCommands();
-			Lifecycle.Shutdown();
-			Durin::FlushRenderingCommands();
-			Durin::ShutdownRenderingThread();
-			Durin::RHIExit();
-		}
-	private:
-		Durin::FModuleTestHarness& Lifecycle;
-	};
 
 	auto MakeGeometryTestView(const Durin::FSceneViewInitOptions& Options) -> Durin::FSceneView
 	{

@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "../../SceneViewWarmup.h"
 #include <gtest/gtest.h>
@@ -24,13 +25,7 @@ namespace Durin
 
 	TEST(FPostProcessVulkanTests, CopyAndFXAAReusePipelinesAndFollowSuccessfulShaderPublication)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FTaskScope { ~FTaskScope() { ShutdownTaskScheduler(); } } TaskScope;
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
+		Testing::FScopedTaskEnvironment Workers;
 		// ShaderBuild freezes its mounts on startup. Give this test process its own engine shader tree.
 		const auto Engine = Testing::GetTestWorkDirectory() / "Engine";
 		const auto Source = Engine / "Shaders" / "Slang";
@@ -42,16 +37,15 @@ namespace Durin
 			{"EngineContent", FPaths::EngineContentDir()}, {"ThirdParty", FPaths::EngineThirdPartyRuntimeBinariesDir()}};
 		ASSERT_TRUE(PublishRuntimePathContext(std::move(Paths)));
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
-		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
-		FRendererModule Renderer;
-		FModuleTestHarness Lifecycle("PostProcessDemand");
-		Lifecycle.Start(Renderer);
+		struct FShaderExit
+		{
+			~FShaderExit() { FModuleManager::Get().ShutdownModule("ShaderBuild"); }
+		} ShaderExit;
+		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+		auto& Renderer = Rendering.GetRenderer();
 		FScenePtr Scene;
 		struct FCleanup
 		{
-			FModuleTestHarness& Lifecycle;
 			FScenePtr& Scene;
 			~FCleanup()
 			{
@@ -61,13 +55,8 @@ namespace Durin
 					Scene.reset();
 					FlushRenderingCommands();
 				}
-				Lifecycle.Shutdown();
-				ShutdownRenderingThread();
-				FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-				Durin::RHIExit();
-				FModuleManager::Get().ShutdownModule("ShaderBuild");
 			}
-		} Cleanup{Lifecycle, Scene};
+		} Cleanup{Scene};
 		Scene = Renderer.CreateScene();
 		auto Prepare = [&](bool FXAA, EPixelFormat Format, FByteBuffer* Pixels = nullptr,
 			bool Bloom = false, float Brightness = 0.0f, FRDGCapture* Capture = nullptr,

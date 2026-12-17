@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "QualificationViewPreparation.h"
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
@@ -38,12 +39,8 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness RendererLifecycle("MaterialCollectionQualification");
-	RendererLifecycle.Start(Renderer);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		TStrongObjectPtr<DMaterialParameterCollection> Collection(
 			NewObject<DMaterialParameterCollection>());
@@ -190,7 +187,4 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 		GreenWorld.Reset();
 	}
 	FlushRenderingCommands();
-	RendererLifecycle.Shutdown();
-	ShutdownRenderingThread();
-	RHIExit();
 }

@@ -10,7 +10,6 @@
 #include "DObject/ObjectPtr.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
-#include "NativeDObjectTestSupport.h"
 
 #include <gtest/gtest.h>
 
@@ -167,7 +166,6 @@ namespace
 {
 	void EnsureSnapshotTestsInitialized()
 	{
-		Durin::Testing::InitializeDObjectSystemForTests();
 		(void)Durin::Z_Construct_DStruct_FVector3();
 		(void)Durin::Z_Construct_DStruct_FTransform();
 	}
@@ -1239,7 +1237,6 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 TEST(FReflectedStructConsumerTests, TypedStorageFailureOwnsContextAndPreservesLiveStorage)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	std::expected<void, FPropertyValueError> Saved;
 	{
 		FNumericProperty Property({}, "TemporaryValue", EObjectFlags::NoFlags,
@@ -1276,7 +1273,6 @@ TEST(FReflectedStructConsumerTests, TypedStorageFailureOwnsContextAndPreservesLi
 TEST(FPropertyValueSnapshotTests, TypedSnapshotValidationOwnsContextAndPreservesOutputs)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	std::expected<void, FPropertySnapshotError> Saved;
 	{
 		FNumericProperty Property({}, "TemporarySnapshot", EObjectFlags::NoFlags,
@@ -1315,7 +1311,6 @@ TEST(FPropertyValueSnapshotTests, TypedSnapshotValidationOwnsContextAndPreserves
 TEST(FPropertyValueSnapshotTests, SnapshotRestoreFailurePreservesDestination)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	using V = StructConsumerTest::FNoDefault;
 	using M = std::unordered_map<int32, V>;
 	DStruct Struct(EC_StaticConstructor, "Tests::SnapshotNoDefault", "SnapshotNoDefault",
@@ -1349,7 +1344,6 @@ TEST(FPropertyValueSnapshotTests, SnapshotRestoreFailurePreservesDestination)
 TEST(FPropertyValueSnapshotTests, SnapshotRejectsInvalidMapKey)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	using M = std::unordered_map<int32, int32>;
 	FMapProperty Map({}, "UnsupportedKeyMap", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0,
 		sizeof(M), DurinCodeGen::EPropertyGenFlags::Map, nullptr, ResolveMapOps<M>());
@@ -1371,7 +1365,6 @@ TEST(FPropertyValueSnapshotTests, SnapshotRejectsInvalidMapKey)
 TEST(FPropertyValueSnapshotTests, SaveOverrideCopyFailureDoesNotPublishEntry)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	DClass Class(EC_StaticConstructor, "Tests::OverrideCopyOwner", sizeof(DObject), alignof(DObject),
 		EObjectFlags::Transient, EClassFlags::None, EClassCastFlags::DClass, nullptr);
 	FNumericProperty Property(FFieldVariant(&Class), "Value", EObjectFlags::NoFlags,
@@ -1395,7 +1388,6 @@ TEST(FPropertyValueSnapshotTests, SaveOverrideCopyFailureDoesNotPublishEntry)
 TEST(FPropertyValueSnapshotTests, SaveOverrideSnapshotFailureDoesNotPublishEntry)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	struct FUnreflectedValue { int32 Value; };
 	DClass Class(EC_StaticConstructor, "Tests::OverrideSnapshotOwner", sizeof(DObject), alignof(DObject),
 		EObjectFlags::Transient, EClassFlags::None, EClassCastFlags::DClass, nullptr);
@@ -1419,7 +1411,6 @@ TEST(FPropertyValueSnapshotTests, SaveOverrideSnapshotFailureDoesNotPublishEntry
 TEST(FPropertyValueSnapshotTests, ObjectCopyValidationOwnsTypeContext)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	std::expected<void, FObjectPropertyCopyError> Result;
 	{
 		DClass SourceClass(EC_StaticConstructor, "Tests::CopySource", sizeof(DObject), alignof(DObject),
@@ -1444,7 +1435,6 @@ TEST(FPropertyValueSnapshotTests, ObjectCopyValidationOwnsTypeContext)
 TEST(FPropertyValueSnapshotTests, DefaultCopyRejectsUnavailablePropertyLifecycle)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	DClass Class(EC_StaticConstructor, "Tests::DefaultCopyOwner", sizeof(DObject), alignof(DObject),
 		EObjectFlags::Transient, EClassFlags::None, EClassCastFlags::DClass, nullptr);
 	FNumericProperty Property(FFieldVariant(&Class), "Unavailable", EObjectFlags::NoFlags,
@@ -1459,7 +1449,6 @@ TEST(FPropertyValueSnapshotTests, DefaultCopyRejectsUnavailablePropertyLifecycle
 TEST(FPropertyValueSnapshotTests, EditableCopyFailureRollsBackEarlierFields)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	struct FCopyObject : DObject
 	{
 		FCopyObject(DClass* Class, FName Name) : DObject(Class, nullptr, Name) {}

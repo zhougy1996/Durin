@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "Editor/AssetEditorTestHost.h"
 #include "RHITextureReference.h"
 #include "Misc/UnifiedError.h"
@@ -77,7 +78,7 @@ namespace Durin
 		OrdinaryGraphRendersReloadsAndResavesDeterministically)
 	{
 		FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
-		InitRenderingThread();
+		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue(std::in_place);
 		const std::filesystem::path Root =
 			Testing::GetTestWorkDirectory() / "EditorMixedV4Rendering";
 		Durin::Testing::RemoveTestWorkDirectory(Root);
@@ -220,14 +221,14 @@ namespace Durin
 		TestHost.Shutdown();
 		MaterialWorkspace.reset();
 		MaterialEditorHarness.Shutdown();
-		ShutdownRenderingThread();
+		RenderQueue.reset();
 	}
 
 	TEST(FEditorTextureSmokeTests,
 		MaterialSnapshotSurvivesTextureReplacementProxyClosureAndAssetUnload)
 	{
 		FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
-		InitRenderingThread();
+		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue(std::in_place);
 		const std::filesystem::path Root = Testing::GetTestWorkDirectory() / "EditorTextureSmoke";
 		static std::unordered_set<std::filesystem::path> InitializedRoots;
 		if (InitializedRoots.insert(Root).second)
@@ -328,14 +329,14 @@ namespace Durin
 				EXPECT_EQ(Reference.GetReference(), StableTextureReference);
 			});
 		FlushRenderingCommands();
-		ShutdownRenderingThread();
+		RenderQueue.reset();
 		EXPECT_FALSE(IsRenderingThreadRunning());
 	}
 
 	TEST(FEditorTextureSmokeTests,
 		TextureUnloadBehindQueuedCommandReturnsResourceCountsToBaseline)
 	{
-		InitRenderingThread();
+		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue(std::in_place);
 		const size_t InitialRenderResourceCount =
 			GetNumInitializedRenderResources();
 		const size_t InitialDeferredCleanupCount =
@@ -374,6 +375,6 @@ namespace Durin
 		EXPECT_EQ(
 			GetNumPendingRenderResourceCleanup(), InitialDeferredCleanupCount);
 
-		ShutdownRenderingThread();
+		RenderQueue.reset();
 	}
 } // namespace Durin

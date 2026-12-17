@@ -1,3 +1,5 @@
+#include "NativeRenderingThreadEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "DObject/DObjectArray.h"
 #include "Tasks/TaskScheduler.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -91,13 +93,13 @@ namespace
 		return PublishFunctionExpressions(Caller, Body, Caller.GetFunctionSignature());
 	}
 
-	class FAssetPackageReloadTests : public testing::Test
+	class FAssetPackageReloadTests : public Durin::Testing::TTaskTest<2>
 	{
 	protected:
 		static auto SetUpTestSuite() -> void
 		{
 			Durin::Testing::LoadAssetBuildModulesForTests();
-			ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
+			ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
 			Durin::Testing::InitializeAssetSystemForTests();
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -110,13 +112,14 @@ namespace
 		static auto TearDownTestSuite() -> void
 		{
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-			Durin::InitRenderingThread();
-			Durin::FModuleManager::Get().ShutdownModule("Renderer");
-			Durin::ShutdownRenderingThread();
+			{
+				Durin::Testing::FScopedRenderingThread Queue;
+				Durin::FModuleManager::Get().ShutdownModule("Renderer");
+			}
 			Durin::ShutdownAssetCompilingManager();
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			Durin::ShutdownTaskScheduler();
+			TTaskTest::TearDownTestSuite();
 		}
 
 		auto SetUp() -> void override

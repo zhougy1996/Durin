@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeTestEnvironmentVariable.h"
 #include "NativeTaskEnvironment.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
@@ -10,19 +11,20 @@ namespace Durin::Testing
 	class FScopedRHIEnvironment final
 	{
 	public:
+		explicit FScopedRHIEnvironment(ERHIInitializationMode Mode)
+			: FScopedRHIEnvironment(ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")),
+				[Mode] { return RHIInit(Mode); }) {}
+
 		template<typename TStart>
-		FScopedRHIEnvironment(ERHIExecutionMode Mode, TStart&& Start)
+		FScopedRHIEnvironment(ERHIExecutionMode Mode, TStart&& Start, FTaskEnvironmentOptions TaskOptions = {})
 			: FScopedRHIEnvironment() // Also unwind acquired state if startup throws.
 		{
 			if (!GIsGameThreadIdInitialized || !IsInGameThread() || GRenderingThread || GDynamicRHI || GRHIThread)
 				throw std::runtime_error("RHI setup requires the registered game thread and an idle RHI.");
 
 			const bool bThreaded = Mode == ERHIExecutionMode::Threaded;
-			if (bThreaded) Tasks.emplace();
-			const char* Previous = std::getenv("DURIN_RHI_EXECUTION");
-			PreviousMode = Previous ? Previous : "";
-			if (_putenv_s("DURIN_RHI_EXECUTION", bThreaded ? "threaded" : "inline") != 0)
-				throw std::runtime_error("Could not configure RHI execution.");
+			if (bThreaded) Tasks.emplace(TaskOptions);
+			Execution.emplace("DURIN_RHI_EXECUTION", bThreaded ? "threaded" : "inline");
 			if (!Start()) throw std::runtime_error("RHI initialization failed.");
 			Device = GDynamicRHI;
 			if (!Device || !IsRHIInitialized() || (GRHIThread != nullptr) != bThreaded)
@@ -38,7 +40,6 @@ namespace Durin::Testing
 				EXPECT_EQ(GRHIThread, nullptr);
 				EXPECT_EQ(GDynamicRHI, nullptr);
 			}
-			if (PreviousMode) EXPECT_EQ(_putenv_s("DURIN_RHI_EXECUTION", PreviousMode->c_str()), 0);
 		}
 
 		FScopedRHIEnvironment(const FScopedRHIEnvironment&) = delete;
@@ -50,7 +51,7 @@ namespace Durin::Testing
 		FScopedRHIEnvironment() = default;
 
 		std::optional<FScopedTaskEnvironment> Tasks;
-		std::optional<std::string> PreviousMode;
+		std::optional<FScopedEnvironmentVariable> Execution;
 		FDynamicRHI* Device = nullptr;
 	};
 }

@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "NativePackageTestSupport.h"
 #include "../../../MaterialTestCompilation.h"
 #include "Asset/Cook.h"
@@ -31,11 +32,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
 	ASSERT_TRUE(FModuleManager::Get().LoadModule("TextureCompressor"));
-	InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FRendererModule Renderer;
 	FModuleTestHarness Lifecycle("MaterialCook");
 	Lifecycle.Start(Renderer);
-	const std::shared_ptr<void> Cleanup(nullptr, [&](void*) { Lifecycle.Shutdown(); FlushRenderingCommands(); ShutdownRenderingThread(); });
+	const std::shared_ptr<void> Cleanup(nullptr, [&](void*) { Lifecycle.Shutdown(); FlushRenderingCommands(); });
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("MaterialCookVariants");
 	const auto Content = Root / "Authored";

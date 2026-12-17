@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "ContentBrowser/TextureCubeDetails.h"
 #include "ContentBrowserDataSubsystem.h"
@@ -24,6 +25,7 @@ namespace Durin::TextureEditor
 {
 	TEST(FTextureCubeDetailsTests, ReadsTextureCubeDetailsFromRegistryWithoutPackage)
 	{
+		Durin::Testing::FScopedTaskEnvironment Tasks;
 		InitializeDObjectSystem();
 		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		FModuleManager::Get().LoadModuleChecked("ContentBrowserData");

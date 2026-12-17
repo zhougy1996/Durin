@@ -2,7 +2,7 @@
 #include "DurinPythonModule.h"
 #include "PythonEditorSubsystem.h"
 #include "ContentBrowserDataSubsystem.h"
-#include "Editor/EditorEnvironmentTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "Editor/EditorEngineTestSupport.h"
 #include "Tools/EditorToolSubsystem.h"
 #include "Tools/EditorScriptCall.h"
@@ -252,7 +252,7 @@ namespace
 TEST_F(PythonScriptPanelTests, StartupScriptRunsOnceWithoutMainFrameAndPanelsObserveTheExistingJob)
 {
     const auto File = Script("print('startup once')", "startup_owned.py");
-    Testing::FScopedEditorEnvironment Environment("DURIN_PYTHON_SCRIPT", File.string());
+    Testing::FScopedEnvironmentVariable Environment("DURIN_PYTHON_SCRIPT", File.string().c_str());
     RestartHostWithoutPanel();
     ASSERT_NE(Host->GetEditorSubsystem<DPythonEditorSubsystem>(), nullptr);
     const auto Job = Python->GetStartupJob();
@@ -306,7 +306,7 @@ TEST_F(PythonScriptPanelTests, ProviderShutdownStateStillClosesTheEditorSession)
 TEST_F(PythonScriptPanelTests, StartupSubmissionFailureRemainsVisibleWithoutRetryingFromThePanel)
 {
     const auto File = Testing::GetTestWorkDirectory() / "absent_startup_script.py";
-    Testing::FScopedEditorEnvironment Environment("DURIN_PYTHON_SCRIPT", File.string());
+    Testing::FScopedEnvironmentVariable Environment("DURIN_PYTHON_SCRIPT", File.string().c_str());
     RestartHostWithoutPanel();
     EXPECT_EQ(0u, Python->GetStartupJob());
     ASSERT_FALSE(Python->GetStartupError().empty());

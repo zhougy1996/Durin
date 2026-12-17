@@ -1179,7 +1179,7 @@ TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingO
 {
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
+	ASSERT_TRUE(Durin::IsGameThreadAcceptingTasks());
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/BlockingCompilation", Path));
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>(Durin::CreatePackage(Path), "BlockingCompilation");
@@ -1814,8 +1814,7 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 	Durin::Testing::RegisterMountPointForTests(
 		"/Game/", (CookRoot / "Game").generic_string() + "/");
 	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot));
-	ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
-	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
+	ASSERT_TRUE(Durin::IsGameThreadAcceptingTasks());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 	Durin::FPackagePath CookedPath;

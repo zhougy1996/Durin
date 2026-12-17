@@ -1,5 +1,7 @@
 #pragma once
 
+#include "NativeRenderingEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
 #include "Shader/ShaderData.h"
 #include "../../SceneViewWarmup.h"
@@ -260,16 +262,24 @@ namespace Durin
 			std::shared_ptr<FGenericWindow> Window;
 		};
 
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
+		Durin::Testing::FScopedTaskEnvironment Tasks({.bGameThreadExecutor = true});
 		InitializeDObjectSystem();
+		struct FApplicationScope
+		{
+			bool Started = false;
+			std::shared_ptr<FGenericApplication> Previous = GApp;
+			~FApplicationScope()
+			{
+				if (!Started) return;
+				GApp = std::move(Previous);
+				ShutdownApplicationCore();
+			}
+		} Application;
 		std::shared_ptr<FGenericWindow> Window;
 		if (bPresentation)
 		{
-			InitializeApplicationCore();
+			Application.Started = InitializeApplicationCore();
+			ASSERT_TRUE(Application.Started);
 			Window = MakePlatformWindow();
 			auto Definition = std::make_shared<FGenericWindowDefinition>();
 			Definition->XDesiredPositionOnScreen = 0.0f;
@@ -284,13 +294,10 @@ namespace Durin
 
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		ASSERT_TRUE(Durin::RHIInit(bPresentation ? ERHIInitializationMode::Windowed : ERHIInitializationMode::Headless));
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
-		FRendererModule Renderer;
-		FModuleTestHarness RendererLifecycle("VolumetricCloudSceneVulkan");
-		RendererLifecycle.Start(Renderer);
+
+		Testing::FScopedRenderingEnvironment Rendering(std::nullopt,
+			bPresentation ? ERHIInitializationMode::Windowed : ERHIInitializationMode::Headless);
+		auto& Renderer = Rendering.GetRenderer();
 		FSceneCloudTestEngine Engine;
 		FScene* Scene = Engine.InstallScene(Renderer.CreateScene());
 		GEngine = &Engine;
@@ -1913,16 +1920,6 @@ namespace Durin
 		FlushRenderingCommands();
 		EnqueueRenderCommand("SceneCloudRender", [&](FRHICommandListImmediate&) { Geometry->ReleaseResources(); });
 		FlushRenderingCommands();
-		RendererLifecycle.Shutdown();
-		FlushRenderingCommands();
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::RHIExit();
-		if (bPresentation)
-		{
-			GApp = nullptr;
-			Window.reset();
-			ShutdownApplicationCore();
-		}
+
 	}
 } // namespace Durin

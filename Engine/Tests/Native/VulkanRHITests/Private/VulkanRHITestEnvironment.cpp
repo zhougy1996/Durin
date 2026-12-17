@@ -1,5 +1,5 @@
 #include "NativeTaskEnvironment.h"
-#include "NativeRHIBackendTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
@@ -54,7 +54,7 @@ namespace Durin::VulkanRHI
 		if (Mode != "inline" && Mode != "threaded") return false;
 		Environment.emplace(ResolveRHIExecutionMode(ExecutionMode), [&] {
 			// A fixed Vulkan fixture must not follow the host's default Metal selection.
-			Testing::FScopedRHIBackendOverride Backend("vulkan");
+			Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 			return RHIInit(InitializationMode);
 		});
 		if (GetActiveRHIBackend() == ERHIBackend::Vulkan) return true;

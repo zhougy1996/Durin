@@ -2,7 +2,8 @@
 #include "../../SceneViewWarmup.h"
 #include "RenderGraphAssertionTestSupport.h"
 #include "RHITransition.h"
-#include "Tasks/TaskScheduler.h"
+#include "NativeRenderingEnvironment.h"
+#include "Templates/GuardValue.h"
 #include "Shader/GlobalShader.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Materials/MaterialResourceTestSupport.h"
@@ -17,14 +18,12 @@
 #include "Application/GenericApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "DynamicRHI.h"
-#include "HAL/PlatformLTS.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Rendering/PrimitiveDrawInterface.h"
 #include "Modules/ModuleManager.h"
-#include "Modules/ModuleTestSupport.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RHICapabilities.h"
@@ -58,43 +57,59 @@
 
 namespace Durin
 {
+	namespace
+	{
+		std::vector<FGPUTimingQueryRHIRef>* GPostProcessTimingQueries = nullptr;
+	}
+
 	class FEditorGridVulkanTests : public testing::Test
 	{
 	public:
-		auto SetUp() -> void override
-		{
-			if (!GIsGameThreadIdInitialized)
-			{
-				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-				GIsGameThreadIdInitialized = true;
-			}
-			bOwnScheduler = !IsTaskSchedulerRunning();
-			if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-		}
-		auto TearDown() -> void override
-		{
-			if (bOwnScheduler) ShutdownTaskScheduler();
-		}
 		static auto SetUpTestSuite() -> void
 		{
 			Testing::InitializeAssetSystemForTests();
 			// Engine owns the global shader-map release hook for each RHI lifetime.
 			FModuleManager::Get().LoadModuleChecked("Engine");
-			FModuleManager::Get().LoadModuleChecked("ShaderBuild");
+			FModuleManager::Get().LoadModuleChecked("RenderCore");
 		}
+
+		auto TearDown() -> void override
+		{
+			EXPECT_FALSE(IsRenderingThreadRunning());
+			EXPECT_EQ(GRenderFrameCounterRenderThread, InitialFrame);
+			EXPECT_EQ(GPostProcessTimingQueries, nullptr);
+			EXPECT_FALSE(IsViewRenderTelemetryObserved());
+			EXPECT_EQ(GApp, PreviousApplication);
+		}
+
 	private:
-		bool bOwnScheduler = false;
+		const uint64 InitialFrame = GRenderFrameCounterRenderThread;
+		const std::shared_ptr<FGenericApplication> PreviousApplication = GApp;
 	};
 
 	namespace
 	{
-		std::vector<FGPUTimingQueryRHIRef>* GPostProcessTimingQueries = nullptr;
+		struct FGridScene
+		{
+			FScenePtr Scene;
+			~FGridScene() { FSceneInterfaceTestAccess::ReleaseScene(Scene); }
+		};
+
 		FViewRenderTelemetry GLastViewTelemetry;
 
-		auto CaptureViewTelemetry(const FViewRenderTelemetry& Telemetry) -> void
+		struct FScopedViewTelemetry
 		{
-			GLastViewTelemetry = Telemetry;
-		}
+			FScopedViewTelemetry()
+			{
+				GLastViewTelemetry = {};
+				SetViewRenderTelemetrySink([](const FViewRenderTelemetry& Value) { GLastViewTelemetry = Value; });
+			}
+			~FScopedViewTelemetry()
+			{
+				SetViewRenderTelemetrySink(nullptr);
+				GLastViewTelemetry = {};
+			}
+		};
 
 		auto CapturePostProcessTiming(
 			const FGPUTimingQueryRHIRef& Query
@@ -143,10 +158,8 @@ namespace Durin
 			-> ERenderViewResult
 		{
 			Renderer.BeginFrame_RenderThread(Commands);
-			auto* Queries = std::exchange(GPostProcessTimingQueries, nullptr);
-			const auto Result = Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
-			GPostProcessTimingQueries = Queries;
-			return Result;
+			TGuardValue<decltype(GPostProcessTimingQueries)> SkipWarmup(GPostProcessTimingQueries, nullptr);
+			return Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
 		}
 
 		auto RenderPreparedView(FRendererModule& Renderer, FSceneViewFamily Family, FRHITexture* Target,
@@ -335,7 +348,7 @@ namespace Durin
 
     TEST_F(FEditorGridVulkanTests, ImGuiAutomaticBindingsPreserveClippingAndColor)
     {
-        FModuleManager::Get().LoadModuleChecked("ShaderBuild");
+        Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
         FShaderCompileOptions Options(VulkanShaderTarget);
         Options.EntryPoints = {"VertexMain", "FragmentMain"};
         Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -348,11 +361,6 @@ namespace Durin
         FShaderCompilerOutput Compiled{.Status = EShaderBuildStatus::Ok};
         for (uint32 Index = 0; Index < Map.GetCode()->GetNumShaders(); ++Index)
             Compiled.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(Index));
-        ASSERT_TRUE(Durin::RHIInit(Durin::ERHIInitializationMode::Headless));
-        InitRenderingThread();
-        struct FCleanup {
-            ~FCleanup() { ShutdownRenderingThread(); FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None); Durin::RHIExit(); }
-        } Cleanup;
         EnqueueRenderCommand("ImGuiAllocationReadback", [&](FRHICommandListImmediate& Commands) {
             Commands.SwitchPipeline(ERHIPipeline::Graphics);
             const auto Vertex = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Compiled.CompiledShaders[0]));
@@ -497,21 +505,16 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, ReversedZGridRemainsStableAcrossCoplanarRotatedViews)
 	{
-		ASSERT_EQ(GDynamicRHI, nullptr);
-		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
-		FRendererModule Renderer;
-		Durin::FModuleTestHarness RendererLifecycle("EditorGridRendererTest");
-		RendererLifecycle.Start(Renderer);
-		auto Scene = Renderer.CreateScene();
+		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
+		auto& Renderer = Rendering.GetRenderer();
+		FGridScene OwnedScene{Renderer.CreateScene()};
+		auto& Scene = OwnedScene.Scene;
 
 		auto HDRPixels = std::make_shared<Durin::FByteBuffer>();
 		auto DefaultExposurePixels = std::make_shared<Durin::FByteBuffer>();
 		auto LowExposurePixels = std::make_shared<Durin::FByteBuffer>();
 		std::vector<FGPUTimingQueryRHIRef> PostProcessTimingQueries;
-		GPostProcessTimingQueries = &PostProcessTimingQueries;
+		TGuardValue CaptureQueries(GPostProcessTimingQueries, &PostProcessTimingQueries);
 		auto PostProcessSampling = RendererSamples::PostProcess.Observe(CapturePostProcessTiming);
 		EnqueueRenderCommand("CaptureHDRDisplayContract",
 			[HDRPixels](
@@ -665,7 +668,7 @@ namespace Durin
 		const Durin::FByteBuffer MainAfterOtherViews =
 			CaptureViewRoute(ViewRouteCases.front());
 		EXPECT_EQ(MainAfterOtherViews, RoutePixels.front());
-		SetViewRenderTelemetrySink(CaptureViewTelemetry);
+		FScopedViewTelemetry CaptureTelemetry;
 		const std::array<size_t, 5> GBufferRouteOrder{3u, 1u, 2u, 0u, 3u};
 		Durin::FByteBuffer FirstThumbnailDebug;
 		for (size_t OrderIndex = 0;
@@ -701,7 +704,6 @@ namespace Durin
 		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferDebugViews, 0u);
 		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferDebugFailures, 1u);
 		EXPECT_GT(GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
-		SetViewRenderTelemetrySink(nullptr);
 
 		const FVector3 SimpleElementForward{1.0, 1.0, -0.5};
 		uint64 SimpleDraws = 0, GizmoDraws = 0;
@@ -713,21 +715,11 @@ namespace Durin
 		ASSERT_EQ(GizmoPixels.size(), SimpleElementPixels.size());
 		EXPECT_EQ(GizmoDraws, SimpleDraws + 2); // One X-ray draw and one visible draw for the arrow.
 		EXPECT_GT(CountVisiblePixels(GizmoPixels), CountVisiblePixels(SimpleElementPixels));
-
-		FSceneInterfaceTestAccess::ReleaseScene(Scene);
-		RendererLifecycle.Shutdown();
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::RHIExit();
 	}
 
 	TEST_F(FEditorGridVulkanTests, RDGAllocatorDetachesExportsAndReusesTransientDescriptors)
 	{
-		ASSERT_EQ(GDynamicRHI, nullptr);
-		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
+		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 
 		auto Captures = std::make_shared<std::array<FRDGCapture, 7>>();
 		EnqueueRenderCommand("RDGDescriptorReuseContract",
@@ -815,19 +807,11 @@ namespace Durin
 			EXPECT_EQ((*Captures)[Index].AllocationStatistics.RetainedBytes,
 				(*Captures)[0].AllocationStatistics.RetainedBytes);
 		}
-
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::RHIExit();
 	}
 
 	TEST_F(FEditorGridVulkanTests, GBufferPipelinesResolveAcrossInvalidation)
 	{
-		ASSERT_EQ(GDynamicRHI, nullptr);
-		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
+		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 
 		FRendererResourceCoordinator Coordinator;
 		auto* MaterialObject = NewObject<DMaterial>();
@@ -937,18 +921,11 @@ namespace Durin
 			Draws = {};
 		});
 		FlushRenderingCommands();
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::RHIExit();
 	}
 
 	TEST_F(FEditorGridVulkanTests, GroundTruthAmbientOcclusionBuildsFullAndHalfResolutionPasses)
 	{
-		ASSERT_EQ(GDynamicRHI, nullptr);
-		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
+		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 		CompileGlobalShaderMap();
 
 		FRendererResourceCoordinator Coordinator;
@@ -1064,19 +1041,11 @@ namespace Durin
 			Normals = Surface = Depth = nullptr;
 			return true;
 		});
-
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::RHIExit();
 	}
 
 	TEST_F(FEditorGridVulkanTests, DeferredLightingReusesAndRecreatesVolumeResources)
 	{
-		ASSERT_EQ(GDynamicRHI, nullptr);
-		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
+		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 		CompileGlobalShaderMap();
 
 		FFullscreenGeometryResources FullscreenGeometry;
@@ -1108,9 +1077,6 @@ namespace Durin
 		EXPECT_TRUE(PrepareDeferred(true));
 		EXPECT_TRUE(Resources.VolumeVertices && Resources.VolumeIndices && Resources.FallbackShadowSampler);
 		Release();
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::RHIExit();
 	}
 
 	TEST_F(FEditorGridVulkanTests, WindowBackedPresentPreservesDisplaySettingsAcrossResizeAndToggles)
@@ -1135,7 +1101,11 @@ namespace Durin
 			std::shared_ptr<FGenericWindow> Window;
 		};
 
-		InitializeApplicationCore();
+		ASSERT_TRUE(InitializeApplicationCore());
+		struct FApplicationExit
+		{
+			~FApplicationExit() { ShutdownApplicationCore(); }
+		} ApplicationExit;
 		auto Window = MakePlatformWindow();
 		auto Definition = std::make_shared<FGenericWindowDefinition>();
 		Definition->XDesiredPositionOnScreen = 0.0f;
@@ -1145,17 +1115,12 @@ namespace Durin
 		Definition->Title = "HDR display mapping present validation";
 		Window->Initialize(Definition);
 		ASSERT_NE(Window->GetOSNativeWindowHandle(), nullptr);
-		GApp = std::make_shared<FTestApplication>(Window);
+		TGuardValue<std::shared_ptr<FGenericApplication>> Application(GApp, std::make_shared<FTestApplication>(Window));
 
-		ASSERT_EQ(GDynamicRHI, nullptr);
-		FModuleManager::Get().LoadModule("RenderCore");
-		ASSERT_TRUE(Durin::RHIInit());
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
-		FRendererModule Renderer;
-		FModuleTestHarness RendererLifecycle("HDRDisplayMappingPresentTest");
-		RendererLifecycle.Start(Renderer);
-		auto Scene = Renderer.CreateScene();
+		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan, ERHIInitializationMode::Windowed);
+		auto& Renderer = Rendering.GetRenderer();
+		FGridScene OwnedScene{Renderer.CreateScene()};
+		auto& Scene = OwnedScene.Scene;
 		FSceneViewStateOwner ViewStateOwner = Renderer.CreateViewState();
 		ASSERT_TRUE(ViewStateOwner);
 		const FSceneViewStateId ViewStateId = ViewStateOwner.GetId();
@@ -1257,7 +1222,7 @@ namespace Durin
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false, false, "Scene.ProductionDeferred"), ERenderViewResult::Success);
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false, true), ERenderViewResult::Success);
 		const auto WithoutGrid = RecordedDraws;
-		SetViewRenderTelemetrySink(CaptureViewTelemetry);
+		FScopedViewTelemetry CaptureTelemetry;
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, true, true), ERenderViewResult::Success);
 		EXPECT_EQ(RecordedDraws, WithoutGrid + 1);
 		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalEnabledViews, 1u);
@@ -1265,19 +1230,9 @@ namespace Durin
 		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalPassFailures, 0u);
 		EXPECT_GT(GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
 		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferAttachmentBytes, GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes / 8u * GBufferContract::BytesPerPixel);
-		SetViewRenderTelemetrySink(nullptr);
 
 		Viewport = nullptr;
 		ViewStateOwner.Reset();
 		FlushRenderingCommands();
-		FSceneInterfaceTestAccess::ReleaseScene(Scene);
-		RendererLifecycle.Shutdown();
-		FlushRenderingCommands();
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::RHIExit();
-		GApp = nullptr;
-		Window.reset();
-		ShutdownApplicationCore();
 	}
 } // namespace Durin

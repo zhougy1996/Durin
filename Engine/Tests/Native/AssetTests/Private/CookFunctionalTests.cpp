@@ -1,3 +1,5 @@
+#include "NativeRenderingThreadEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "Engine/World.h"
 #include "Tasks/TaskScheduler.h"
 #include "TargetPlatform.h"
@@ -5,7 +7,7 @@
 #include "Texture/Texture2DCompilationTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "NativeRHIBackendTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "RenderingThread.h"
 #include "Asset/Cook.h"
@@ -247,14 +249,14 @@ namespace
 	}
 
 	// Owns type-fixture hooks while each test supplies an isolated content mount.
-	class FCookFunctionalTests : public ::testing::Test
+	class FCookFunctionalTests : public Durin::Testing::TTaskTest<2, true>
 	{
 	protected:
 		static auto SetUpTestSuite() -> void
 		{
 			Durin::Testing::LoadAssetBuildModulesForTests();
 			Testing::InitializeAssetSystemForTests();
-			ASSERT_TRUE(InitializeTaskScheduler(2));
+			ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
 			InitializeAssetCompilingManager();
 			static const FGlobalShaderSetRegistration Shaders("CookFixture", "CookFixture.Minimal",
 				EShaderRequestEligibility::GameAndEditor, {&FCookFixtureShader::StaticType()});
@@ -271,11 +273,12 @@ namespace
 		static auto TearDownTestSuite() -> void
 		{
 			FAssetCompilingManager::Get().FinishAllCompilation();
-			InitRenderingThread();
-			FModuleManager::Get().ShutdownModule("Renderer");
-			ShutdownRenderingThread();
+			{
+				Durin::Testing::FScopedRenderingThread Queue;
+				FModuleManager::Get().ShutdownModule("Renderer");
+			}
 			ShutdownAssetCompilingManager();
-			ShutdownTaskSystem();
+			TTaskTest::TearDownTestSuite();
 		}
 		auto SetUp() -> void override { DCookReferenceFixture::Reset(); DCookSecondaryFixture::SecondarySchema = {}; DCookSecondaryFixture::SecondaryInstance = {}; }
 		auto TearDown() -> void override { DCookReferenceFixture::Reset(); DCookSecondaryFixture::SecondarySchema = {}; DCookSecondaryFixture::SecondaryInstance = {}; }
@@ -1701,7 +1704,7 @@ TEST_F(FCookFunctionalTests, PreservesSourcesAndPriorOutputsOnFailure)
 
 TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 {
-	Durin::Testing::FScopedRHIBackendOverride Backend("vulkan");
+	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	const auto Fixture = Testing::CreateTestFixtureDirectory("CookFamilies");
 	struct FRestoreCacheRoot
 	{
@@ -1875,7 +1878,7 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	EXPECT_EQ(Inventory(Source), Before);
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Output));
-	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+	ASSERT_TRUE(IsGameThreadAcceptingTasks());
 	Testing::RegisterMountPointForTests("/Game/", (Output / "Game").generic_string(), true, false);
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	for (const auto& Path : Paths)

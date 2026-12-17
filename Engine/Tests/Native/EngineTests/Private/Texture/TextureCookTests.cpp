@@ -1,4 +1,7 @@
-#include "Editor/EditorEnvironmentTestSupport.h"
+#include "NativeRenderingThreadEnvironment.h"
+#include "NativeRHIEnvironment.h"
+#include "NativeTaskEnvironment.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "RHITextureReference.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -148,15 +151,14 @@ namespace
 			TextBytes.begin(), TextBytes.end()) != Bytes.end();
 	}
 
-	class FTextureCookTests : public testing::Test
+	class FTextureCookTests : public Durin::Testing::TTaskTest<2, true>
 	{
 	protected:
 		static auto SetUpTestSuite() -> void
 		{
+			ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
 			Durin::Testing::LoadAssetBuildModulesForTests();
 			InitializeDObjectSystem();
-			if (!Durin::IsTaskSchedulerRunning())
-				ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
 			Durin::InitializeAssetCompilingManager();
 		}
 
@@ -164,6 +166,7 @@ namespace
 		{
 			// Retire compilers before the resource-update suite closes task admission.
 			Durin::ShutdownAssetCompilingManager();
+			TTaskTest::TearDownTestSuite();
 		}
 	};
 
@@ -259,8 +262,8 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
+	std::optional<Durin::Testing::FScopedRHIEnvironment> DeviceScope(
+		std::in_place, Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	// Compile the sampling fixture while authored shaders are available.
 	Durin::TStrongObjectPtr<Durin::DMaterial> SampleMaterial(Durin::NewObject<Durin::DMaterial>());
@@ -370,7 +373,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_EQ(CookedAssetData->TopLevelAssets.size(), 1u);
 	const Durin::FTopLevelAssetPath CookedAssetPath =
 		CookedAssetData->TopLevelAssets.front().AssetPath;
-	Durin::InitRenderingThread();
+	std::optional<Durin::Testing::FScopedRenderingThread> QueueScope(std::in_place);
 	Durin::EnqueueRenderCommand("BeginCookedTextureUploadFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {
 			CommandList.SwitchPipeline(Durin::ERHIPipeline::Graphics);
@@ -620,9 +623,9 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::FlushRenderingCommands();
 	RendererLifecycle.Shutdown();
 	Durin::FlushRenderingCommands();
-	Durin::ShutdownRenderingThread();
+	QueueScope.reset();
 	Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
-	Durin::RHIExit();
+	DeviceScope.reset();
 	ASSERT_TRUE(std::filesystem::remove(CookRoot / "Game/CookedTexture.dbulk"));
 	Durin::Testing::RegisterMountPointForTests(
 		"/Game/", (CookRoot / "Game").generic_string() + "/");
@@ -817,12 +820,13 @@ namespace
 
 static void CheckOrderedTextureUpdates(bool bThreaded)
 {
-	Durin::Testing::FScopedEditorEnvironment Mode("DURIN_RHI_EXECUTION", bThreaded ? "threaded" : "inline");
+	Durin::Testing::FScopedEnvironmentVariable Mode("DURIN_RHI_EXECUTION", bThreaded ? "threaded" : "inline");
+	constexpr Durin::Testing::FTaskEnvironmentOptions Options{.bGameThreadExecutor = true};
+	std::optional<Durin::Testing::FScopedTaskEnvironment> Workers(std::in_place, Options);
 	InitializeDObjectSystem();
-	ASSERT_TRUE(Durin::IsTaskSchedulerRunning());
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
+	std::optional<Durin::Testing::FScopedRHIEnvironment> DeviceScope(
+		std::in_place, Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	EXPECT_EQ(Durin::FRHICommandListImmediate::Get().IsRHIThreadEnabled(), bThreaded);
 	Durin::InitRenderingThread();
@@ -866,7 +870,7 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 		Draining->UpdateResource();
 		Draining->UpdateResource();
 		Durin::FlushRenderingCommands();
-		Durin::ShutdownTaskSystem();
+		Workers.reset();
 		EXPECT_FALSE(Draining->HasPendingRenderResourceInitialization());
 		ASSERT_NE(Draining->GetResource(), nullptr);
 		ASSERT_TRUE(Draining->GetResource()->GetTextureRHI_GameThread());
@@ -883,13 +887,12 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		Durin::FlushRenderingCommands();
 
-		ASSERT_TRUE(Durin::InitializeTaskScheduler());
-		ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
+		Workers.emplace(Options);
 		auto* Canceled = Durin::NewObject<Durin::DTexture2D>();
 		Durin::AddToRoot(Canceled);
 		InstallUpdateInput(*Canceled, std::byte{0x66});
 		Canceled->UpdateResource();
-		Durin::ShutdownTaskSystem();
+		Workers.reset();
 		Durin::FlushRenderingCommands();
 		ASSERT_NE(Canceled->GetResource(), nullptr);
 		ASSERT_TRUE(Canceled->GetResource()->GetTextureRHI_GameThread());
@@ -900,8 +903,7 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 		Durin::MarkAsGarbage(Canceled);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		Durin::FlushRenderingCommands();
-		ASSERT_TRUE(Durin::InitializeTaskScheduler());
-		ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
+		Workers.emplace(Options);
 	}
 	Durin::EnqueueRenderCommand("EndOwnedTextureFrame", [](Durin::FRHICommandListImmediate& Commands) {
 		Commands.GetExecutor().SubmitEndFrame();
@@ -917,8 +919,7 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 	Durin::MarkAsGarbage(Rejected);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
-	Durin::RHIExit();
-	Durin::ShutdownTaskSystem();
+	DeviceScope.reset();
 }
 
 TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcrossAllFamiliesWithoutHandoffs)

@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "TextureTestSupport.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
@@ -11,6 +12,7 @@ namespace
 	public:
 		auto SetUp() -> void override
 		{
+			StartTasks();
 			InitializeDObjectSystem();
 			Durin::InitializeAssetCompilingManager();
 			Durin::Testing::LoadAssetBuildModulesForTests();
@@ -22,9 +24,34 @@ namespace
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 			EXPECT_EQ(Durin::FAssetCompilingManager::Get().GetNumRemainingAssets(), 0u);
 			Durin::ShutdownAssetCompilingManager();
+			Tasks.reset();
 		}
+
+		auto StartTasks() -> void
+		{
+			Tasks.emplace(Durin::Testing::FTaskEnvironmentOptions{.bGameThreadExecutor = true});
+		}
+
+		auto StopTasks() -> void
+		{
+			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
+			Tasks.reset();
+		}
+
+	private:
+		std::optional<Durin::Testing::FScopedTaskEnvironment> Tasks;
 	};
 
-	[[maybe_unused]] testing::Environment* GTextureTestEnvironment =
-		testing::AddGlobalTestEnvironment(new FTextureTestEnvironment);
+	auto* GTextureTestEnvironment = new FTextureTestEnvironment;
+	[[maybe_unused]] auto* Registration = testing::AddGlobalTestEnvironment(GTextureTestEnvironment);
+}
+
+auto FTextureCookedBaseStateTests::SetUpTestSuite() -> void
+{
+	GTextureTestEnvironment->StopTasks();
+}
+
+auto FTextureCookedBaseStateTests::TearDownTestSuite() -> void
+{
+	GTextureTestEnvironment->StartTasks();
 }

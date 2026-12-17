@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "CoreMinimal.h"
 #include "Tasks/TaskScheduler.h"
 #include "Asset/CookedMeshLoadManager.h"
@@ -43,17 +44,9 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	const auto ShaderData = InitializeShaderData(FShaderDataConfiguration::Cooked(Cook));
 	ASSERT_TRUE(ShaderData) << (ShaderData ? "" : ShaderData.error());
 	const std::shared_ptr<void> ShaderCleanup(nullptr, [](void*) { ShutdownShaderData(); });
-	const bool OwnScheduler = !IsTaskSchedulerRunning();
-	if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	const std::shared_ptr<void> SchedulerCleanup(nullptr, [OwnScheduler](void*) { if (OwnScheduler) ShutdownTaskScheduler(); });
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("CookedWaterBodiesDemo");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup RenderCleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Cook));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));

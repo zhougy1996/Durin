@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "Misc/PackageWriter.h"
 #include "ObjectTools.h"
 #include "Tasks/TaskScheduler.h"
@@ -229,14 +230,12 @@ namespace
 		std::unique_ptr<Testing::FScopedMountRegistryFixture> Mounts;
 		std::vector<TStrongObjectPtr<DContentBrowserDataSource>> Extras;
 		std::filesystem::path Root;
-		bool OwnScheduler = false;
+		std::optional<Testing::FScopedTaskEnvironment> Tasks;
 		auto SetUp() -> void override
 		{
 			Testing::InitializeDObjectSystemForTests();
 			ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
-			OwnScheduler = !IsTaskSchedulerRunning();
-			if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-			if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+			Tasks.emplace(Testing::FTaskEnvironmentOptions{.bGameThreadExecutor = true});
 			for (auto Name : {"ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource"}) FModuleManager::Get().LoadModuleChecked(Name);
 			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
 			FEditorEngineTestAccess::StartEditor(*Editor);
@@ -263,7 +262,7 @@ namespace
 			Extras.clear();
 			Editor.Reset();
 			Mounts.reset();
-			if (OwnScheduler) ShutdownTaskScheduler();
+			Tasks.reset();
 		}
 		auto Enumerate() -> std::vector<FContentBrowserItem>
 		{

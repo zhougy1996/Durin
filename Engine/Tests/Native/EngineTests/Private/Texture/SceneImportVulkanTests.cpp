@@ -1,3 +1,5 @@
+#include "NativeRenderingEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "SceneImportTaskTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -127,11 +129,12 @@ namespace
 	}
 }
 
-class FSceneImportVulkanTests : public ::testing::Test
+class FSceneImportVulkanTests : public Durin::Testing::TTaskTest<2, true>
 {
 protected:
 	static void SetUpTestSuite()
 	{
+		ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
 		Durin::Testing::LoadAssetBuildModulesForTests();
 		InitializeDObjectSystem();
 		Durin::InitializeAssetCompilingManager();
@@ -140,6 +143,7 @@ protected:
 	static void TearDownTestSuite()
 	{
 		Durin::ShutdownAssetCompilingManager();
+		TTaskTest::TearDownTestSuite();
 	}
 };
 
@@ -148,10 +152,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	std::optional<Durin::UnifiedError::FError> ReloadMeshResultError;
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(Durin::GDynamicRHI, nullptr);
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	Durin::Testing::FScopedMountRegistryFixture SavedMountRegistry;
 	Durin::FMountPaths::InitDefaultMountPoints();
@@ -589,9 +590,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		});
 
 	FSceneImportRenderEngine Engine;
-	Durin::FRendererModule Renderer;
-	Durin::FModuleTestHarness RendererLifecycle("SceneImportRendererTest");
-	RendererLifecycle.Start(Renderer);
+	auto& Renderer = Rendering.GetRenderer();
 	Engine.SetRenderer(&Renderer);
 	Durin::GEngine = &Engine;
 	auto* TextureOnly =
@@ -830,11 +829,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	if (auto* Package = Durin::FindResidentPackage(StudioPath))
 		ASSERT_TRUE(Durin::UnloadPackage(Package));
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	RendererLifecycle.Shutdown();
 	Durin::FlushRenderingCommands();
-	Durin::ShutdownRenderingThread();
-	Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
-	Durin::RHIExit();
 	// NativeTestSupport cleans the run directory after the cache scope and suite have shut down.
 }
 
@@ -843,10 +838,7 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 	using namespace Durin;
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	struct FCleanup
 	{
 		~FCleanup()
@@ -856,9 +848,6 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 			IncrementalPurgeGarbage(false);
 			CollectGarbage(EObjectFlags::NoFlags);
 			FlushRenderingCommands();
-			ShutdownRenderingThread();
-			FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-			Durin::RHIExit();
 		}
 	} Cleanup;
 	auto* Mesh = DStaticMesh::CreateDebugTriangle(nullptr);

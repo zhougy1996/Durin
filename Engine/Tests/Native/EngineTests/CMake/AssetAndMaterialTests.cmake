@@ -1,4 +1,5 @@
 durin_add_native_test(AssetEditorDataTests
+	ENVIRONMENTS object
 	KIND contract
 	DOMAINS asset-workflow
 	MODULES core engine
@@ -15,6 +16,7 @@ durin_add_native_test(AssetSaveReadinessTests
 )
 
 durin_add_native_test(AssetCompilingManagerTests
+	ENVIRONMENTS task
 	KIND contract
 	DOMAINS asset-workflow
 	MODULES engine
@@ -23,6 +25,7 @@ durin_add_native_test(AssetCompilingManagerTests
 )
 
 durin_add_native_test(CookedMeshLoadingTests
+	ENVIRONMENTS task
 	KIND contract
 	DOMAINS asset-workflow static-mesh
 	MODULES engine
@@ -55,6 +58,7 @@ durin_add_native_test(DerivedDataBuildTests
 )
 
 durin_add_native_test(AssetDetailCustomizationTests
+	ENVIRONMENTS task
 	KIND feature
 	DOMAINS property-editor asset-workflow
 	MODULES durin-ed texture-editor material-editor
@@ -68,6 +72,7 @@ durin_add_native_test(AssetDetailCustomizationTests
 )
 
 durin_add_native_test(EditorPropertyTests
+	ENVIRONMENTS task
 	KIND feature
 	DOMAINS property-editor
 	MODULES durin-ed
@@ -210,7 +215,7 @@ durin_add_native_test(ContentBrowserWorkflowTests
 	DOMAINS asset-workflow
 	MODULES content-browser
 	STACKS editor
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS asset-build authored-shaders
 	PRIVATE_SOURCE_OWNER ContentBrowser
 	PRIVATE_SOURCE_RATIONALE
 		"ContentBrowser-owned workflow white-box coverage avoids exporting model and operation implementations."
@@ -356,7 +361,7 @@ durin_add_native_test(MaterialCompilerTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises typed expression validation, detached IR normalization, and complete shader compilation."
 )
@@ -396,7 +401,7 @@ durin_add_native_test(MaterialFunctionTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises authored material-function recipes, expansion, dependencies, and interface contracts."
 )
@@ -451,7 +456,7 @@ durin_add_native_test(MaterialGraphEditingTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises material and function graph commands, inference, and transaction replay."
 )
@@ -582,7 +587,7 @@ durin_add_native_test(MaterialEditingPersistenceTests
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises material editing sessions, workspace documents, and package persistence."
 )
@@ -633,7 +638,7 @@ durin_add_native_test(MaterialRuntimeTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders asset-build-modules
+	ENVIRONMENTS task authored-shaders asset-build-modules
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises material inheritance, publication, render binding, and CPU scene integration."
 )
@@ -687,12 +692,13 @@ durin_add_native_test(MaterialCompileLifecycleTests
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises asynchronous compiler scheduling, owner cancellation, editor apply, and shutdown."
 )
 
 durin_add_native_test(MaterialShaderReloadTests
+	ENVIRONMENTS task
 	KIND integration
 	DOMAINS material material-compilation
 	MODULES engine renderer shader-build
@@ -722,7 +728,7 @@ durin_add_native_test(MaterialCompileShutdownTests
 	LIBRARIES Core CoreDObject Engine RenderCore Renderer ShaderBuild DerivedDataCache
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Exercises terminal shutdown of authored material compilation in its own process."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	HEAVY_RUNTIME_RATIONALE "Imports Renderer Shader registrations for detached material compilation without starting a renderer."
 )
 
@@ -765,7 +771,7 @@ durin_add_native_test(MaterialCookTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises material cooking, function dependency fingerprints, and cooked-only loading."
 )
@@ -788,7 +794,7 @@ if(WIN32 AND NOT DURIN_WITH_EDITOR)
 		DOMAINS material material-cook
 		MODULES engine
 		SOURCES Private/Materials/MaterialGamePreparationTests.cpp
-		LIBRARIES Core CoreDObject Engine
+		LIBRARIES Core CoreDObject Engine RenderCore
 	)
 else()
 	durin_exclude_native_test_sources(
@@ -874,7 +880,7 @@ durin_add_native_test(MaterialQualificationTests
 		MeshBuilder
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	HEAVY_RUNTIME_RATIONALE "Measures CPU material graph loading, layout, and shader compilation baselines."
 )
 

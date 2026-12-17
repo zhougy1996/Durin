@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeRenderingThreadEnvironment.h"
 #include "CoreMinimal.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -13,17 +14,12 @@ namespace Durin::Testing
 	template<class Read>
 	auto ReadMaterialProxy(const DMaterialInterface& Material, Read Inspect)
 	{
-		const bool OwnsThread = !IsRenderingThreadRunning();
-		if (OwnsThread)
+		std::optional<FScopedRenderingThread> Thread;
+		if (!IsRenderingThreadRunning())
 		{
 			FModuleManager::Get().LoadModule("RenderCore");
-			InitRenderingThread();
+			Thread.emplace();
 		}
-		struct FThreadScope
-		{
-			bool Owns;
-			~FThreadScope() { if (Owns) ShutdownRenderingThread(); }
-		} ThreadScope{OwnsThread};
 		const auto Proxy = Material.GetRenderProxy();
 		decltype(Inspect(*Proxy)) Result{};
 		EnqueueRenderCommand("CapturePublishedMaterialResource", [Proxy, &Result, Inspect](FRHICommandListImmediate&) {

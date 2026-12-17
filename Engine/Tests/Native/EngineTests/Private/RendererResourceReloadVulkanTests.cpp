@@ -1,3 +1,5 @@
+#include "NativeTestEnvironmentVariable.h"
+#include "NativeRenderingEnvironment.h"
 #include "RHITransition.h"
 #include "RHIGlobals.h"
 #include "Shader/ShaderMapPreparation.h"
@@ -143,38 +145,17 @@ float4 FragmentMain() : SV_Target
 
 	TEST(FRendererResourceReloadVulkanTests, AsyncPoolReuseWaitsForTheRecordedTerminalJoin)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FTaskScope { ~FTaskScope() { ShutdownTaskScheduler(); } } TaskScope;
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
 		for (const char* Execution : {"inline", "threaded"})
 		for (const char* Policy : {"same-family", "dedicated"})
 		{
 			SCOPED_TRACE(Execution);
 			SCOPED_TRACE(Policy);
-			struct FScope
-			{
-				std::string Previous = std::getenv("DURIN_VULKAN_COMPUTE_QUEUE") ? std::getenv("DURIN_VULKAN_COMPUTE_QUEUE") : "";
-				std::string PreviousExecution = std::getenv("DURIN_RHI_EXECUTION") ? std::getenv("DURIN_RHI_EXECUTION") : "";
-				bool bRendering = false;
-				~FScope()
-				{
-					if (bRendering) ShutdownRenderingThread();
-					if (GDynamicRHI) Durin::RHIExit();
-					_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Previous.c_str());
-					_putenv_s("DURIN_RHI_EXECUTION", PreviousExecution.c_str());
-				}
-			} Scope;
-			_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
-			_putenv_s("DURIN_RHI_EXECUTION", Execution);
+			Testing::FScopedEnvironmentVariable QueuePolicy("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
+			Testing::FScopedEnvironmentVariable ExecutionMode("DURIN_RHI_EXECUTION", Execution);
 			FModuleManager::Get().LoadModule("RenderCore");
-			ASSERT_TRUE(Durin::RHIInit(Durin::ERHIInitializationMode::Headless));
+			Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan,
+				ERHIInitializationMode::Headless, {.Workers = 1});
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute);
-			InitRenderingThread();
-			Scope.bRendering = true;
 			EnqueueRenderCommand("AsyncPoolReuseTest", [](FRHICommandListImmediate& Commands) {
 				FRendererResourceCoordinator Coordinator;
 				FRendererRDGAllocator Allocator(Coordinator);
@@ -226,13 +207,6 @@ float4 FragmentMain() : SV_Target
 	TEST(FRendererResourceReloadVulkanTests,
 		BrokenRefreshExposesNoPipelineAndChangedReloadRecoversInProcess)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FTaskScope { ~FTaskScope() { ShutdownTaskScheduler(); } } TaskScope;
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
 
 		const std::filesystem::path Root =
 			Testing::GetTestWorkDirectory() / "RendererResourceReload";
@@ -248,13 +222,16 @@ float4 FragmentMain() : SV_Target
 			"/RendererReloadTests/",
 			SourceRoot.generic_string(),
 			CacheRoot.generic_string());
+		Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
+		struct FShaderExit
+		{
+			~FShaderExit() { FModuleManager::Get().ShutdownModule("ShaderBuild"); }
+		} ShaderExit;
 
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
+		Durin::Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan, ERHIInitializationMode::Headless, {.Workers = 1});
 
 		EnqueueRenderCommand("BeginReloadValidationFrame",
 			[](FRHICommandListImmediate& CommandList) {
@@ -262,9 +239,7 @@ float4 FragmentMain() : SV_Target
 				CommandList.GetExecutor().SubmitBeginFrame();
 			});
 
-		FRendererModule Renderer;
-		Durin::FModuleTestHarness RendererLifecycle("RendererResourceReloadTest");
-		RendererLifecycle.Start(Renderer);
+		auto& Renderer = Rendering.GetRenderer();
 		TRenderResourceCreationSlot<FReloadTestPayload> Slot{
 			ERenderResourceGenerationDependency::Shader};
 		std::vector<FRenderResourceCreateDiagnostic> Diagnostics;
@@ -615,11 +590,5 @@ float4 FragmentMain() : SV_Target
 		FlushRenderingCommands();
 		InitialPipeline = nullptr;
 		RecoveredPipeline = nullptr;
-		RendererLifecycle.Shutdown();
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(
-			ERHIPipeline::None);
-		Durin::RHIExit();
-		FModuleManager::Get().ShutdownModule("ShaderBuild");
 	}
 } // namespace Durin

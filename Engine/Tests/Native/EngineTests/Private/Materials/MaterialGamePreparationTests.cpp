@@ -1,3 +1,4 @@
+#include "Shader/ShaderData.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -10,7 +11,11 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
 	Testing::FScopedAssetRuntimeForTests Runtime;
-	ASSERT_TRUE(Runtime.RestartCooked(std::filesystem::absolute(Testing::CreateTestFixtureDirectory("MaterialGamePreparation"))));
+	const auto Root = std::filesystem::absolute(Testing::CreateTestFixtureDirectory("MaterialGamePreparation")).lexically_normal();
+	ASSERT_TRUE(Runtime.RestartCooked(Root));
+	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(Root));
+	ASSERT_TRUE(Shaders) << Shaders.error();
+	struct FShaderScope { ~FShaderScope() { ShutdownShaderData(); } } ShaderScope;
 
 	auto* Material = NewObject<DMaterial>();
 	ASSERT_FALSE(Material->GetMaterialResource());

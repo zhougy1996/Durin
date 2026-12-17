@@ -1,6 +1,6 @@
 #include "Materials/MaterialShaderMap.h"
 #include <gtest/gtest.h>
-#include "NativeRHIBackendTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "RenderingThread.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/SplineMeshSceneProxy.h"
@@ -553,7 +553,7 @@ namespace Durin
 	class FShaderFoundationTests : public ::testing::Test
 	{
 	protected:
-		Testing::FScopedRHIBackendOverride Backend{"vulkan"};
+		Testing::FScopedEnvironmentVariable Backend{"DURIN_RHI_BACKEND", "vulkan"};
 	};
 
 	TEST_F(FShaderFoundationTests, MaterialShaderTypesRegisterInTheirOwnCategory)

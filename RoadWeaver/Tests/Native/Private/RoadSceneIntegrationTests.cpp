@@ -1,3 +1,4 @@
+#include "NativeAssetEnvironment.h"
 #include "Engine/World.h"
 #include "Tasks/TaskScheduler.h"
 #include "WorldPartition/WorldPartitionCook.h"
@@ -45,6 +46,11 @@ using namespace Durin::RoadNet;
 
 namespace
 {
+#if !DURIN_WITH_EDITOR
+	// Editor builds already own assets through the AssetBuild environment.
+	[[maybe_unused]] auto* Assets = testing::AddGlobalTestEnvironment(new Testing::FAssetEnvironment);
+#endif
+
 	// A persisted actor-to-actor property, registered only in this test executable.
 	class ALinkedMarker final : public APlayerStart
 	{
@@ -96,10 +102,6 @@ namespace
 #if DURIN_WITH_EDITOR
 TEST(RoadSceneIntegration, LoadedPreviewMeshFinishesCompilationBeforeConstruction)
 {
-	InitializeTaskScheduler(2);
-	Testing::InitializeAssetSystemForTests();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
-		InitializeAssetCompilingManager();
 	auto* Mesh = NewObject<DStaticMesh>();
 	FMeshDescription Geometry;
 	Geometry.PolygonGroups.push_back({.Name = "Default", .SourceMaterialIndex = 0, .SourceName = "Default"});
@@ -142,7 +144,6 @@ TEST(RoadSceneIntegration, LoadedPreviewMeshFinishesCompilationBeforeConstructio
 
 TEST(RoadSceneIntegration, RecreationFailureCleanupRecoveryAndDetach)
 {
-	Testing::InitializeAssetSystemForTests();
 	auto* Asset = NewObject<DRoadNet>();
 	std::string Error;
 	ASSERT_TRUE(Asset->SetDefinition(Definition(), Error)) << Error;
@@ -197,7 +198,6 @@ TEST(RoadSceneIntegration, RecreationFailureCleanupRecoveryAndDetach)
 
 TEST(RoadSceneIntegration, AssetRoundTripPreservesIdsAndRejectedMutationDirtyState)
 {
-	Testing::InitializeAssetSystemForTests();
 	const auto Root = Testing::CreateTestFixtureDirectory("RoadPackages");
 	Testing::RegisterMountPointForTests("/RoadTests/", Root.generic_string() + "/");
 	FPackagePath Path;
@@ -231,7 +231,6 @@ TEST(RoadSceneIntegration, AssetRoundTripPreservesIdsAndRejectedMutationDirtySta
 
 TEST(RoadSceneIntegration, ReflectedDraftRejectsBeforeApplyAndReplayNotifies)
 {
-	Testing::InitializeAssetSystemForTests();
 	auto* Asset = NewObject<DRoadNet>();
 	auto* Draft = NewObject<DRoadNet>();
 	std::string Error;
@@ -273,9 +272,6 @@ TEST(RoadSceneIntegration, ReflectedDraftRejectsBeforeApplyAndReplayNotifies)
 TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 {
 	std::optional<Durin::UnifiedError::FError> ResultError;
-	InitializeTaskScheduler(2);
-	Testing::InitializeAssetSystemForTests();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	const auto Project = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
 	const auto Root = Testing::CreateTestFixtureDirectory("CheckedInRoadContent");
 	std::filesystem::copy(Project / "Content", Root, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
@@ -347,7 +343,6 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 
 TEST(RoadSceneIntegration, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoordinates)
 {
-	Testing::InitializeAssetSystemForTests();
 	const auto Root = Testing::CreateTestFixtureDirectory("WholeActorCells");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/");
@@ -391,7 +386,6 @@ TEST(RoadSceneIntegration, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoo
 
 TEST(RoadSceneIntegration, HardReferencesBundleAcrossCellsAndSurviveStreaming)
 {
-	Testing::InitializeAssetSystemForTests();
 	const auto Root = Testing::CreateTestFixtureDirectory("PartitionActorReferences");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/");
@@ -495,7 +489,6 @@ TEST(RoadSceneIntegration, HardReferencesBundleAcrossCellsAndSurviveStreaming)
 
 TEST(RoadSceneIntegration, MiddleSectionEditChangesOnlyMiddlePartitionCell)
 {
-	Testing::InitializeAssetSystemForTests();
 	Testing::FScopedMountRegistryFixture Mounts;
 	FModuleManager::Get().LoadModuleChecked("RoadWeaver");
 	const auto Project = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
@@ -575,14 +568,6 @@ TEST(RoadSceneIntegration, MiddleSectionEditChangesOnlyMiddlePartitionCell)
 // The fixture cooks its cell packages before switching the runtime to cooked mode.
 TEST(RoadSceneIntegration, ContinuousRoadCellsStreamIndependentlyInCookedRuntime)
 {
-	const bool bOwnScheduler = !IsTaskSchedulerRunning();
-	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	struct FSchedulerScope
-	{
-		bool bOwn;
-		~FSchedulerScope() { if (bOwn) ShutdownTaskSystem(); }
-	} Scheduler{bOwnScheduler};
-	Testing::InitializeAssetSystemForTests();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::CreateTestFixtureDirectory("RoadCellCook");
 	const auto CookRoot = std::filesystem::absolute(Root / "Cook");

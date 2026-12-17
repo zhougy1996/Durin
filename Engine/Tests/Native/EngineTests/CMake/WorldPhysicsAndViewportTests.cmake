@@ -1,6 +1,7 @@
 durin_add_native_test(EngineGarbageCollectionTests
 	PRIVATE_SOURCE_OWNER Engine
 	PRIVATE_SOURCE_RATIONALE "Engine-owned tests verify private GC policy and frame admission."
+	ENVIRONMENTS object
 	KIND contract
 	DOMAINS garbage-collection
 	MODULES core-dobject engine
@@ -38,7 +39,7 @@ durin_add_native_test(WorldTests
 	DOMAINS world
 	MODULES engine durin-ed level-editor renderer
 	STACKS editor renderer
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS task authored-shaders
 	SOURCES ${_durin_world_test_sources}
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 	LIBRARIES Engine DurinEd LevelEditor AssetForgeBuiltins MeshBuilder TextureCompressor Renderer $<TARGET_NAME_IF_EXISTS:Water>
@@ -134,9 +135,8 @@ if(DURIN_WITH_EDITOR)
 		KIND feature
 		DOMAINS viewport
 		MODULES engine level-editor mona static-mesh-build renderer
-		ENVIRONMENTS authored-shaders
+		ENVIRONMENTS task authored-shaders
 		STACKS editor
-		ENVIRONMENTS authored-shaders
 		PRIVATE_SOURCE_OWNER LevelEditor
 		PRIVATE_SOURCE_RATIONALE
 			"LevelEditor-owned viewport white-box coverage without exporting private DLL symbols."

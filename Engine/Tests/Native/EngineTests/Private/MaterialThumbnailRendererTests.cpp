@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "Thumbnail/AssetThumbnailKey.h"
 #include "Toolkits/ToolkitManager.h"
 #include "ThumbnailManagerTestSupport.h"
@@ -182,7 +183,7 @@ TEST(FMaterialThumbnailRendererTests, CacheKeyIncludesTransitiveMaterialPackages
 
 TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanceAndOverrides)
 {
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
 	std::string Error;
 	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error)) << Error;
@@ -247,7 +248,6 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::ShutdownRenderingThread();
 }
 
 TEST(FMaterialThumbnailRendererTests, InvalidInstancePublishesOneStableDiagnostic)

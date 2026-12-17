@@ -1,9 +1,10 @@
 #include "RenderResourceCreation.h"
 #include "LevelEditorModeTestHost.h"
 #include "Tasks/TaskScheduler.h"
-#include "Modules/ModuleManager.h"
 #include "LevelEditorModule.h"
-#include "NativeAssetRuntimeTestSupport.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeRenderingEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -22,7 +23,6 @@
 #include "Materials/Material.h"
 #include "Math/Operations.h"
 #include "Modules/ModuleManager.h"
-#include "Modules/ModuleTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
 #include "RHI.h"
@@ -64,26 +64,47 @@ namespace
 		}
 	};
 
+	// Compilation shutdown is terminal. Both surfaces use the same executor and compilers.
+	class FRoadViewportEnvironment final : public Testing::FAssetEnvironment
+	{
+	public:
+		auto SetUp() -> void override
+		{
+			ASSERT_FALSE(IsTaskSchedulerRunning());
+			Tasks.emplace(Testing::FTaskEnvironmentOptions{.bGameThreadExecutor = true});
+			ASSERT_NO_FATAL_FAILURE(FAssetEnvironment::SetUp());
+			ASSERT_TRUE(FModuleManager::Get().LoadModule("MeshBuilder"));
+			InitializeAssetCompilingManager();
+			bCompiling = true;
+		}
+
+		auto TearDown() -> void override
+		{
+			if (bCompiling) ShutdownAssetCompilingManager();
+			FAssetEnvironment::TearDown();
+			Tasks.reset();
+			EXPECT_FALSE(IsGameThreadAcceptingTasks());
+			EXPECT_FALSE(IsTaskSchedulerRunning());
+		}
+
+	private:
+		std::optional<Testing::FScopedTaskEnvironment> Tasks;
+		bool bCompiling = false;
+	};
+
+	[[maybe_unused]] auto* RoadEnvironment =
+		testing::AddGlobalTestEnvironment(new FRoadViewportEnvironment);
+
 	class FRoadViewportQualificationTests : public testing::TestWithParam<bool>
 	{
 	protected:
 		auto SetUp() -> void override
 		{
-			Testing::InitializeAssetSystemForTests();
-			InitializeTaskScheduler(2);
-			ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-			ASSERT_TRUE(FModuleManager::Get().LoadModule("MeshBuilder"));
-			ASSERT_EQ(GDynamicRHI, nullptr);
-			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
-			InitRenderingThread();
-			bRenderingStarted = true;
-			Renderer = std::make_unique<FRendererModule>();
-			Lifecycle = std::make_unique<FModuleTestHarness>("RoadViewport");
-			Lifecycle->Start(*Renderer);
-			Engine = std::make_unique<FRoadViewportEngine>();
-			Engine->Install(*Renderer);
+			ASSERT_TRUE(IsGameThreadAcceptingTasks());
 			ASSERT_EQ(GEngine, nullptr);
+			Rendering.emplace();
+			Engine = std::make_unique<FRoadViewportEngine>();
+			Engine->Install(Rendering->GetRenderer());
 			GEngine = Engine.get();
 			World = NewObject<DWorld>();
 			AddToRoot(World);
@@ -96,8 +117,12 @@ namespace
 
 		auto TearDown() -> void override
 		{
-			if (Engine) Engine->Reset();
-			GEngine = nullptr;
+			if (Engine)
+			{
+				FAssetCompilingManager::Get().FinishAllCompilation();
+				Engine->Reset();
+				if (GEngine == Engine.get()) GEngine = nullptr;
+			}
 			if (World)
 			{
 				RemoveFromRoot(World);
@@ -105,17 +130,9 @@ namespace
 				CollectGarbage(Durin::EObjectFlags::Standalone);
 			}
 			Engine.reset();
-			if (bRenderingStarted) FlushRenderingCommands();
-			if (Lifecycle) Lifecycle->Shutdown();
-			Lifecycle.reset();
-			Renderer.reset();
-			if (bRenderingStarted)
-			{
-				FlushRenderingCommands();
-				ShutdownRenderingThread();
-				FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-			}
-			if (GDynamicRHI) RHIExit();
+			Rendering.reset();
+			EXPECT_EQ(FAssetCompilingManager::Get().GetNumRemainingAssets(), 0u);
+			EXPECT_TRUE(IsGameThreadAcceptingTasks());
 		}
 
 		auto MakeMaterial(FVector3 Color, const char* Name) -> DMaterial*
@@ -197,6 +214,7 @@ namespace
 		{
 			FByteBuffer Pixels;
 			FSceneViewStatistics Statistics;
+			auto& Renderer = Rendering->GetRenderer();
 			ERenderViewResult Result = ERenderViewResult::RendererResourcesPending;
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
 			do
@@ -211,12 +229,12 @@ namespace
 					ASSERT_TRUE(Target);
 					++GRenderFrameCounterRenderThread;
 					Commands.GetExecutor().SubmitBeginFrame();
-					Renderer->BeginFrame_RenderThread(Commands);
+					Renderer.BeginFrame_RenderThread(Commands);
 					FSceneViewFamily Family(Engine->GetMainScene(), View);
 					Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
 					FRenderResourceAttemptState Attempt;
 					FRenderPipelinePreparationScope Resources(Attempt, {});
-					const auto Outcome = Renderer->RenderViewFamily_RenderThread(Commands, Family, Target);
+					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 					Result = Resources.HasPending() ? ERenderViewResult::RendererResourcesPending : Outcome.Result;
 					if (!Outcome.PerViewStatistics.empty()) Statistics = Outcome.PerViewStatistics.front();
 					Commands.GetExecutor().SubmitEndFrame();
@@ -242,9 +260,7 @@ namespace
 			EXPECT_TRUE(File.good());
 		}
 
-		bool bRenderingStarted = false;
-		std::unique_ptr<FRendererModule> Renderer;
-		std::unique_ptr<FModuleTestHarness> Lifecycle;
+		std::optional<Testing::FScopedRenderingEnvironment> Rendering;
 		std::unique_ptr<FRoadViewportEngine> Engine;
 		DWorld* World = nullptr;
 		DLevel* Level = nullptr;

@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 #include "Texture/Texture2D.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
-#include "NativeDObjectTestSupport.h"
 
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Class.h"
@@ -70,7 +69,6 @@ namespace
 
 TEST(FAssetEditorDataTests, VariantReflectionMatchesNativeAssetLayout)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	ExpectEditorFields(DTexture::StaticClass(), {"Source", "AssetImportData"});
 	ExpectEditorFields(DTexture2D::StaticClass(), {"MaxResolution", "CompressionQuality", "AlphaMipMode", "AlphaCoverageThreshold"});
 	ExpectEditorFields(DTextureCube::StaticClass(), {"SourceLayout", "PanoramaFaceDimension", "PanoramaExposureEV",

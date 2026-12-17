@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeRenderingThreadEnvironment.h"
 #include "CoreMinimal.h"
 #include "Texture/TextureDefines.h"
 #include "RHITextureReference.h"
@@ -395,9 +396,7 @@ namespace
 		FRenderSceneHarness()
 		{
 			InitializeDObjectSystem();
-			bOwnsRenderingThread =
-				!Durin::IsRenderingThreadRunning();
-			if (bOwnsRenderingThread) Durin::InitRenderingThread();
+			if (!Durin::IsRenderingThreadRunning()) RenderingThread.emplace();
 			if (Durin::FMountPaths::FindMountForVirtualPath(
 					Durin::DMaterial::DefaultMaterialPackagePath))
 			{
@@ -432,7 +431,7 @@ namespace
 			}
 			Durin::GEngine = nullptr;
 			Durin::DMaterial::ShutdownDefaultMaterials();
-			if (bOwnsRenderingThread) Durin::ShutdownRenderingThread();
+			RenderingThread.reset();
 			bActive = false;
 		}
 
@@ -451,7 +450,7 @@ namespace
 		Durin::FScene* Scene = nullptr;
 		Durin::TObjectPtr<Durin::DWorld> World;
 		bool bActive = true;
-		bool bOwnsRenderingThread = false;
+		std::optional<Durin::Testing::FScopedRenderingThread> RenderingThread;
 	};
 
 	class FMaterialPreviewHarness
@@ -461,9 +460,7 @@ namespace
 			: RendererLifecycle("MaterialPreviewRendererTest")
 		{
 			InitializeDObjectSystem();
-			bOwnsRenderingThread =
-				!Durin::IsRenderingThreadRunning();
-			if (bOwnsRenderingThread) Durin::InitRenderingThread();
+			if (!Durin::IsRenderingThreadRunning()) RenderingThread.emplace();
 			if (Durin::FMountPaths::FindMountForVirtualPath(
 					Durin::DMaterial::DefaultMaterialPackagePath))
 			{
@@ -480,7 +477,7 @@ namespace
 			ShutdownRenderer();
 			WaitForRenderingThread();
 			Durin::DMaterial::ShutdownDefaultMaterials();
-			if (bOwnsRenderingThread) Durin::ShutdownRenderingThread();
+			RenderingThread.reset();
 		}
 		auto ShutdownRenderer() -> void
 		{
@@ -492,7 +489,7 @@ namespace
 		FMaterialTestEngine Engine;
 		Durin::FRendererModule RendererModule;
 		Durin::FModuleTestHarness RendererLifecycle;
-		bool bOwnsRenderingThread = false;
+		std::optional<Durin::Testing::FScopedRenderingThread> RenderingThread;
 		bool bRendererStarted = true;
 	};
 

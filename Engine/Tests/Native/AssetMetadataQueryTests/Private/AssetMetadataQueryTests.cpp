@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "AssetRegistry/Catalog.h"
 #include "DObject/PackageFormat.h"
 #include "DObject/Package.h"
@@ -82,7 +83,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, SnapshotOwnsExactMetadataWithoutEngine)
 	{
-		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::Testing::FScopedMountRegistryFixture Mounts;
 		Durin::Testing::RegisterMountPointForTests(
 			"/MetadataTests/", "MetadataTests/");
@@ -117,7 +117,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, PublishesWholeStateAgainstExpectedRevision)
 	{
-		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::Testing::FScopedMountRegistryFixture Mounts;
 		Durin::Testing::RegisterMountPointForTests("/MetadataTests/", "MetadataTests/");
 		Durin::FPackagePath Path;
@@ -150,7 +149,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, ConcurrentExpectedRevisionPublishesAtMostOnce)
 	{
-		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::Testing::FScopedMountRegistryFixture Mounts;
 		Durin::Testing::RegisterMountPointForTests("/MetadataTests/", "MetadataTests/");
 		Durin::FPackagePath FirstPath, SecondPath;
@@ -187,7 +185,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, CapturesOnlyRevisionConsistentTransitiveDependencies)
 	{
-		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::Testing::FScopedMountRegistryFixture Mounts;
 		Durin::Testing::RegisterMountPointForTests(
 			"/MetadataTests/", "MetadataTests/");
@@ -222,7 +219,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, PublishesCanonicalPackageLevelDependenciesWithoutEngine)
 	{
-		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::Testing::FScopedMountRegistryFixture Mounts;
 		Durin::Testing::RegisterMountPointForTests(
 			"/MetadataTests/", "MetadataTests/");
@@ -263,7 +259,6 @@ namespace
 {
 	TEST(FAssetMetadataQueryTests, UnsavedAssetQueriesOwnMetadataAndNotifyLifecycle)
 	{
-		Testing::InitializeDObjectSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryLive/", "QueryLive/");
 		FPackagePath Path, Moved;
@@ -322,7 +317,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, LiveMetadataOverridesDiskWithoutInventingPackageMetadata)
 	{
-		Testing::InitializeDObjectSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryOverride/", "QueryOverride/");
 		FPackagePath Path;
@@ -355,7 +349,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, SingleDiskPackageDeltaAddsModifiesAndRemovesMergedRows)
 	{
-		Testing::InitializeDObjectSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryDiskDelta/", "QueryDiskDelta/");
 		FPackagePath Path;
@@ -413,7 +406,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, CoalescedDiskReplacementAndRemovalUseFinalRevision)
 	{
-		Testing::InitializeDObjectSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryPair/", "QueryPair/");
 		FPackagePath First, Second;
@@ -445,7 +437,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, SwitchingSourceForSamePathPublishesOneModifiedEvent)
 	{
-		Testing::InitializeDObjectSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryResidency/", "QueryResidency/");
 		FPackagePath Path;
@@ -475,7 +466,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, RestoredExportIsVisibleDuringPackageNotification)
 	{
-		Testing::InitializeDObjectSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryRestore/", "QueryRestore/");
 		FPackagePath Path;
@@ -500,7 +490,6 @@ namespace
 
 	TEST(FAssetMetadataQueryTests, PrivateCandidatesAppearOnlyAfterGraphApplication)
 	{
-		Testing::InitializeDObjectSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryPrivate/", "QueryPrivate/");
 		FPackagePath Path;
@@ -528,11 +517,7 @@ namespace
 {
 	TEST(FAssetMetadataQueryTests, GameMainWaitPublishesEventsWithoutPollingAQueryRevision)
 	{
-		Testing::InitializeDObjectSystemForTests();
-		const bool OwnScheduler = !IsTaskSchedulerRunning();
-		if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(1));
-		struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{OwnScheduler};
-		if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+		Testing::FScopedTaskEnvironment Workers({.Workers = 1, .bGameThreadExecutor = true});
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryEvents/", "QueryEvents/");
 		FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/QueryEvents/Asset", Path));

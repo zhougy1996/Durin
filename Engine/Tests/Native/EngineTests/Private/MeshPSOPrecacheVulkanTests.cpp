@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "Materials/MaterialInstance.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -135,8 +136,7 @@ namespace
     class FMeshPSOPrecacheVulkanTests : public testing::Test
     {
     protected:
-        Durin::FRendererModule Renderer;
-        Durin::FModuleTestHarness Lifecycle{"MeshPSOCollectionContract"};
+        std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering;
 
         void SetUp() override
         {
@@ -146,19 +146,14 @@ namespace
             ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
             ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshAssetRegistry());
             FModuleManager::Get().LoadModule("RenderCore");
-            Durin::RHIInit(Durin::ERHIInitializationMode::Headless); ASSERT_NE(GDynamicRHI, nullptr);
-            InitRenderingThread();
-            Lifecycle.Start(Renderer);
-        }
-        void TearDown() override
-        {
-            if (Durin::GDynamicRHI) { Lifecycle.Shutdown(); Durin::ShutdownRenderingThread(); Durin::RHIExit(); }
+            Rendering.emplace(ERHIBackend::Vulkan);
         }
     };
 }
 
 TEST_F(FMeshPSOPrecacheVulkanTests, DefaultShadowShadersPreserveRequestedTwoSidedRaster)
 {
+    auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;
     ASSERT_TRUE(DMaterial::InitDefaultMaterials());
     struct FDefaultScope { ~FDefaultScope() { DMaterial::ShutdownDefaultMaterials(); } } DefaultScope;
@@ -198,6 +193,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, DefaultShadowShadersPreserveRequestedTwoSide
 
 TEST_F(FMeshPSOPrecacheVulkanTests, RemovingPermutationRejoinsParentWithoutRetiringSharedRequests)
 {
+    auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;
     const auto Level = FSceneInterface::GetDefaultFeatureLevel();
     const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
@@ -239,6 +235,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, RemovingPermutationRejoinsParentWithoutRetir
 
 TEST_F(FMeshPSOPrecacheVulkanTests, ShaderReloadRetiresStaleCoverage)
 {
+    auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;
     const auto Level = FSceneInterface::GetDefaultFeatureLevel();
     TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -266,6 +263,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, ShaderReloadRetiresStaleCoverage)
 
 TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceBeforeSubmission)
 {
+    auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;
     const auto Config = Renderer.GetSceneRenderPreparationConfig(FSceneInterface::GetDefaultFeatureLevel());
     TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -312,6 +310,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, EmptyAndOptionalOnlyBatchesAreCollectedOnceB
 
 TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticipationAndRequiredRoutes)
 {
+    auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;
 	std::unique_ptr<FMeshPassProcessor> ReusableCollector;
     DeferredProbeCalls = 0; MobileProbeCalls = 0;

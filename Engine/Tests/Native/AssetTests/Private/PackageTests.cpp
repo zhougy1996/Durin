@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "Misc/PackageWriter.h"
 #include "NativePackageNotificationTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -1780,12 +1781,11 @@ namespace
 	class FAsyncAssetLoadTests : public testing::Test
 	{
 	protected:
-		bool bOwnScheduler = false;
+		std::optional<Durin::Testing::FScopedTaskEnvironment> Workers;
 		auto SetUp() -> void override
 		{
 			InitializeAssetTests();
-			bOwnScheduler = !Durin::IsTaskSchedulerRunning();
-			if (bOwnScheduler) ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
+			Workers.emplace();
 		}
 		auto TearDown() -> void override
 		{
@@ -1794,7 +1794,7 @@ namespace
 			GAuthoredPostLoadProbe = {};
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			if (bOwnScheduler) Durin::ShutdownTaskSystem();
+			Workers.reset();
 		}
 		auto SaveAsset(std::string_view Name) -> Durin::FPackagePath
 		{
@@ -2787,7 +2787,10 @@ TEST_F(FAsyncAssetLoadTests, CombinedHandleKeepsFirstReportedAsyncFailure)
 	EXPECT_EQ(Outer->GetError()->GetContexts().front().Value, EarlierFailureTarget.ToString());
 }
 
-TEST(FPackageAssetTests, NullableLoadsResetDiagnosticsAndPreserveResidentObjectsOnTypeRejection)
+using FPackageAssetTests = Durin::Testing::TTaskTest<2, true>;
+using FEditorBulkDataTests = Durin::Testing::FTaskTest;
+
+TEST_F(FPackageAssetTests, NullableLoadsResetDiagnosticsAndPreserveResidentObjectsOnTypeRejection)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -2811,7 +2814,7 @@ TEST(FPackageAssetTests, NullableLoadsResetDiagnosticsAndPreserveResidentObjects
 	EXPECT_FALSE(Error);
 }
 
-TEST(FPackageAssetTests, CookInputPreservesIoCancellationAndProjectionCauses)
+TEST_F(FPackageAssetTests, CookInputPreservesIoCancellationAndProjectionCauses)
 {
 	using namespace Durin;
 	UnifiedError::FError Error(PackageReadErrors::IoError);
@@ -3808,17 +3811,10 @@ TEST_F(FAsyncAssetLoadTests, CatalogChangeRejectsStaleReadBeforePublication)
 TEST_F(FAsyncAssetLoadTests, AsyncFailureWithoutSchedulerIdentifiesRequestedObject)
 {
 	using namespace Durin;
-	if (GetGameThreadTaskQueueDiagnostics().bInstalled)
-		GTEST_SKIP() << "Stopping the scheduler would also stop the host's Game task executor.";
 	const auto Path = SaveAsset("AsyncWithoutScheduler");
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	struct FRestoreScheduler
-	{
-		std::optional<FTaskSchedulerConfig> Config = GetTaskSchedulerConfig();
-		~FRestoreScheduler() { if (Config) EXPECT_TRUE(InitializeTaskScheduler(*Config)); }
-	} RestoreScheduler;
-	ShutdownTaskScheduler();
+	Workers.reset();
 	ASSERT_FALSE(IsTaskSchedulerRunning());
 
 	auto Handle = GetStreamableManager().RequestAsyncLoad(ObjectPath);
@@ -3971,7 +3967,7 @@ TEST_F(FAsyncAssetLoadTests, SynchronousHandleCannotEscapeGuardedConstruction)
 	EXPECT_EQ(FindResidentPackage(Other), nullptr);
 }
 
-TEST(FPackageAssetTests, ObjectPreloadOrdersOutersAndSkipsDuplicates)
+TEST_F(FPackageAssetTests, ObjectPreloadOrdersOutersAndSkipsDuplicates)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -4029,7 +4025,7 @@ TEST(FPackageAssetTests, ObjectPreloadOrdersOutersAndSkipsDuplicates)
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, PackageLoadContextRetainsFirstFailureAndStopsLaterExports)
+TEST_F(FPackageAssetTests, PackageLoadContextRetainsFirstFailureAndStopsLaterExports)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -4059,7 +4055,7 @@ TEST(FPackageAssetTests, PackageLoadContextRetainsFirstFailureAndStopsLaterExpor
 	EXPECT_EQ(Load.GetError().ToString(), Diagnostic);
 }
 
-TEST(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFailedOrFilteredEvidence)
+TEST_F(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFailedOrFilteredEvidence)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -4133,7 +4129,7 @@ TEST(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFaile
 	EXPECT_EQ(FOverridableManager::GetOverriddenProperties(*Fast), Published);
 }
 
-TEST(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormalization)
+TEST_F(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormalization)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -4221,7 +4217,7 @@ TEST(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormaliza
 	EXPECT_EQ(Fast->Fixed[1], Strict->Fixed[1]);
 }
 
-TEST(FPackageAssetTests, RedirectingSharedTypesPreservesOtherLinkerSignatures)
+TEST_F(FPackageAssetTests, RedirectingSharedTypesPreservesOtherLinkerSignatures)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate::LinkerSchema;
@@ -4244,7 +4240,7 @@ TEST(FPackageAssetTests, RedirectingSharedTypesPreservesOtherLinkerSignatures)
 	EXPECT_EQ(Map.GetParameter(1).GetQualifiedName(), "Tests::OldValue");
 }
 
-TEST(FPackageAssetTests, SchemaInspectionRetainsFailedReadEvidence)
+TEST_F(FPackageAssetTests, SchemaInspectionRetainsFailedReadEvidence)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -4267,7 +4263,7 @@ TEST(FPackageAssetTests, SchemaInspectionRetainsFailedReadEvidence)
 }
 
 
-TEST(FPackageAssetTests, ByteSourceClearsOptionalDiagnosticAfterSuccessfulRead)
+TEST_F(FPackageAssetTests, ByteSourceClearsOptionalDiagnosticAfterSuccessfulRead)
 {
 	using namespace Durin;
 	FByteBuffer Bytes(8);
@@ -4282,7 +4278,8 @@ TEST(FPackageAssetTests, ByteSourceClearsOptionalDiagnosticAfterSuccessfulRead)
 	EXPECT_FALSE(Error);
 }
 
-TEST(FPackageAssetTests, CompatibilityAuditRetainsIoCauseWithoutLoadingObjects)
+#if DURIN_WITH_EDITOR
+TEST_F(FPackageAssetTests, CompatibilityAuditRetainsIoCauseWithoutLoadingObjects)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -4307,8 +4304,9 @@ TEST(FPackageAssetTests, CompatibilityAuditRetainsIoCauseWithoutLoadingObjects)
 	EXPECT_EQ(GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates).size(), Before);
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 }
+#endif
 
-TEST(FPackageAssetTests, SaveOmitsTransientSubtreesAndTheirHardReferences)
+TEST_F(FPackageAssetTests, SaveOmitsTransientSubtreesAndTheirHardReferences)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -4348,7 +4346,7 @@ TEST(FPackageAssetTests, SaveOmitsTransientSubtreesAndTheirHardReferences)
 	EXPECT_EQ(Cast<DPackageAssetForTest>(*Found)->ExternalReference, nullptr);
 }
 
-TEST(FPackageAssetTests, RemovedAuthoredFieldsDoNotLoadDependenciesOrRewriteSourceUntilSave)
+TEST_F(FPackageAssetTests, RemovedAuthoredFieldsDoNotLoadDependenciesOrRewriteSourceUntilSave)
 {
 	std::optional<Durin::UnifiedError::FError> ResultError;
 	InitializeAssetTests();
@@ -4420,7 +4418,7 @@ TEST(FPackageAssetTests, RemovedAuthoredFieldsDoNotLoadDependenciesOrRewriteSour
 	EXPECT_FALSE(Loaded->IsCanonicalResaveRecommended());
 }
 
-TEST(FPackageAssetTests, RemovedNestedFieldsInStructArraysAreOmittedFromAuthoredIntent)
+TEST_F(FPackageAssetTests, RemovedNestedFieldsInStructArraysAreOmittedFromAuthoredIntent)
 {
 	std::optional<Durin::UnifiedError::FError> ResultError;
 	InitializeAssetTests();
@@ -4459,7 +4457,7 @@ TEST(FPackageAssetTests, RemovedNestedFieldsInStructArraysAreOmittedFromAuthored
 	EXPECT_EQ(Report.DiscardedFieldCount, 0u);
 }
 
-TEST(FPackageAssetTests, CurrentFieldTypeMismatchIsNotDiscarded)
+TEST_F(FPackageAssetTests, CurrentFieldTypeMismatchIsNotDiscarded)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -4492,7 +4490,7 @@ TEST(FPackageAssetTests, CurrentFieldTypeMismatchIsNotDiscarded)
 	EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
 }
 
-TEST(FPackageAssetTests, HistoricalRoutesStillConvertAndRejectIncompatibleStoredTypes)
+TEST_F(FPackageAssetTests, HistoricalRoutesStillConvertAndRejectIncompatibleStoredTypes)
 {
 	using namespace Durin;
 	for (const bool bWrongType : {false, true})
@@ -4539,7 +4537,7 @@ TEST(FPackageAssetTests, HistoricalRoutesStillConvertAndRejectIncompatibleStored
 	}
 }
 
-TEST(FPackageAssetTests, LegacyFieldNormalizationPreservesCallbackMutationsAndSourceBytes)
+TEST_F(FPackageAssetTests, LegacyFieldNormalizationPreservesCallbackMutationsAndSourceBytes)
 {
 	std::optional<Durin::UnifiedError::FError> LoadedError;
 	std::optional<Durin::UnifiedError::FError> OrdinaryError;
@@ -4590,7 +4588,7 @@ TEST(FPackageAssetTests, LegacyFieldNormalizationPreservesCallbackMutationsAndSo
 	EXPECT_EQ(*Before, *After);
 }
 
-TEST(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
+TEST_F(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 {
 	using namespace Durin;
 	for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
@@ -4633,7 +4631,7 @@ TEST(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 	}
 }
 
-TEST(FPackageAssetTests, CanonicalFieldIdentityCollisionsRejectBeforeSkeletonConstruction)
+TEST_F(FPackageAssetTests, CanonicalFieldIdentityCollisionsRejectBeforeSkeletonConstruction)
 {
 	std::optional<Durin::UnifiedError::FError> LoadedError;
 	InitializeAssetTests();
@@ -4662,7 +4660,7 @@ TEST(FPackageAssetTests, CanonicalFieldIdentityCollisionsRejectBeforeSkeletonCon
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 }
 
-TEST(FPackageAssetTests, PreparedLinkerTablesKeepBatchPropertyRoutesIndependentOfInputLifetime)
+TEST_F(FPackageAssetTests, PreparedLinkerTablesKeepBatchPropertyRoutesIndependentOfInputLifetime)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -4707,7 +4705,7 @@ TEST(FPackageAssetTests, PreparedLinkerTablesKeepBatchPropertyRoutesIndependentO
 	}
 }
 
-TEST(FPackageAssetTests, CurrentNestedFieldTypeMismatchIsNotDiscarded)
+TEST_F(FPackageAssetTests, CurrentNestedFieldTypeMismatchIsNotDiscarded)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -4744,7 +4742,7 @@ TEST(FPackageAssetTests, CurrentNestedFieldTypeMismatchIsNotDiscarded)
 	EXPECT_EQ(Loaded, nullptr);
 }
 
-TEST(FPackageAssetTests, RemovedFieldsDoNotRelaxWireOrCookedConsumptionValidation)
+TEST_F(FPackageAssetTests, RemovedFieldsDoNotRelaxWireOrCookedConsumptionValidation)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -4773,7 +4771,7 @@ TEST(FPackageAssetTests, RemovedFieldsDoNotRelaxWireOrCookedConsumptionValidatio
 	EXPECT_EQ(Loaded, nullptr);
 }
 
-TEST(FEditorBulkDataTests, SharesImmutableBytesAndReplacesTransactionally)
+TEST_F(FEditorBulkDataTests, SharesImmutableBytesAndReplacesTransactionally)
 {
 	const Durin::FGuid PayloadId{1, 2, 3, 4};
 	const std::array Initial{std::byte{1}, std::byte{2}, std::byte{3}};
@@ -4793,7 +4791,7 @@ TEST(FEditorBulkDataTests, SharesImmutableBytesAndReplacesTransactionally)
 	EXPECT_TRUE(std::ranges::equal(Shared.GetPayload().GetResult().value().GetBytes(), Replacement));
 }
 
-TEST(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependenciesForExplicitAbort)
+TEST_F(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependenciesForExplicitAbort)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -4908,7 +4906,7 @@ TEST(FPackageAssetTests, PreparedGraphsLoadScopeRetainsOnlyAttemptDependenciesFo
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(BulkPath));
 }
 
-TEST(FPackageAssetTests, PreparedGraphsRespectTargetAndResidentDependencyProjectionFences)
+TEST_F(FPackageAssetTests, PreparedGraphsRespectTargetAndResidentDependencyProjectionFences)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -4956,7 +4954,7 @@ TEST(FPackageAssetTests, PreparedGraphsRespectTargetAndResidentDependencyProject
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(DependencyPath));
 }
 
-TEST(FPackageAssetTests, ExplicitLoadScopeNeverClaimsPublishedReplacementWhileOldGraphIsAlive)
+TEST_F(FPackageAssetTests, ExplicitLoadScopeNeverClaimsPublishedReplacementWhileOldGraphIsAlive)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -4994,7 +4992,7 @@ TEST(FPackageAssetTests, ExplicitLoadScopeNeverClaimsPublishedReplacementWhileOl
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, ExplicitLoadScopeSavedDependencyExceptionDoesNotFollowReloadedOwner)
+TEST_F(FPackageAssetTests, ExplicitLoadScopeSavedDependencyExceptionDoesNotFollowReloadedOwner)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -5047,7 +5045,7 @@ TEST(FPackageAssetTests, ExplicitLoadScopeSavedDependencyExceptionDoesNotFollowR
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(DependencyPath));
 }
 
-TEST(FPackageAssetTests, ScheduledResidencyReleasePreservesSharedDependencyUntilLastUserCloses)
+TEST_F(FPackageAssetTests, ScheduledResidencyReleasePreservesSharedDependencyUntilLastUserCloses)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -5098,7 +5096,7 @@ TEST(FPackageAssetTests, ScheduledResidencyReleasePreservesSharedDependencyUntil
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(BulkPath));
 }
 
-TEST(FPackageAssetTests, StreamableReleaseKeepsOnlyIndependentOwners)
+TEST_F(FPackageAssetTests, StreamableReleaseKeepsOnlyIndependentOwners)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -5134,7 +5132,7 @@ TEST(FPackageAssetTests, StreamableReleaseKeepsOnlyIndependentOwners)
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, RuntimeDirtyStateDoesNotRetainReleasedDependencies)
+TEST_F(FPackageAssetTests, RuntimeDirtyStateDoesNotRetainReleasedDependencies)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -5161,7 +5159,7 @@ TEST(FPackageAssetTests, RuntimeDirtyStateDoesNotRetainReleasedDependencies)
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(DependencyPath));
 }
 
-TEST(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilRelease)
+TEST_F(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilRelease)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -5203,7 +5201,7 @@ TEST(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilRel
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(BulkPath));
 }
 
-TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
+TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -5267,7 +5265,7 @@ TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 	{ const auto Result = Testing::RemoveAssetPackagesForTests(Paths); EXPECT_TRUE(Result) << Result.error().ToString(); }
 }
 
-TEST(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainComplete)
+TEST_F(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainComplete)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -5387,7 +5385,7 @@ TEST(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainComp
 	{ const auto Removed = Testing::RemoveAssetPackageForTests(Path); ASSERT_TRUE(Removed) << Removed.error().ToString(); }
 }
 
-TEST(FPackageAssetTests, DeltaSavePreservesDynamicOwnedObjectsAndRejectsMissingDefaultChildren)
+TEST_F(FPackageAssetTests, DeltaSavePreservesDynamicOwnedObjectsAndRejectsMissingDefaultChildren)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -5439,7 +5437,7 @@ TEST(FPackageAssetTests, DeltaSavePreservesDynamicOwnedObjectsAndRejectsMissingD
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
+TEST_F(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -5496,7 +5494,7 @@ TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 	}
 }
 
-TEST(FPackageAssetTests, CustomBodyResponsesRoundTripAsNamedDifferences)
+TEST_F(FPackageAssetTests, CustomBodyResponsesRoundTripAsNamedDifferences)
 {
 	using namespace Durin;
 	using namespace Durin::ObjectPackage;
@@ -5593,7 +5591,7 @@ TEST(FPackageAssetTests, CustomBodyResponsesRoundTripAsNamedDifferences)
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
-TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParents)
+TEST_F(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParents)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -5667,7 +5665,7 @@ TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParent
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, PreparedGraphsRestoreSavedBatchCyclesAndContainersWithoutPublishing)
+TEST_F(FPackageAssetTests, PreparedGraphsRestoreSavedBatchCyclesAndContainersWithoutPublishing)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -5748,7 +5746,7 @@ TEST(FPackageAssetTests, PreparedGraphsRestoreSavedBatchCyclesAndContainersWitho
 	for (const auto& Source : Sources) ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Source.PackagePath));
 }
 
-TEST(FPackageAssetTests, PreparedSavedGraphsTransferToReplacementAndSurviveOwnerRelease)
+TEST_F(FPackageAssetTests, PreparedSavedGraphsTransferToReplacementAndSurviveOwnerRelease)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -5827,7 +5825,7 @@ TEST(FPackageAssetTests, PreparedSavedGraphsTransferToReplacementAndSurviveOwner
 	for (const auto& Source : Sources) ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Source.PackagePath));
 }
 
-TEST(FPackageAssetTests, PreparedGraphsRejectWholeBatchAndPreserveExistingOutput)
+TEST_F(FPackageAssetTests, PreparedGraphsRejectWholeBatchAndPreserveExistingOutput)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -5909,7 +5907,7 @@ TEST(FPackageAssetTests, PreparedGraphsRejectWholeBatchAndPreserveExistingOutput
 	for (const auto& Source : Sources) ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Source.PackagePath));
 }
 
-TEST(FPackageAssetTests, PreparedGraphsReuseResidentDependencyAndRejectImplicitLoad)
+TEST_F(FPackageAssetTests, PreparedGraphsReuseResidentDependencyAndRejectImplicitLoad)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -5957,7 +5955,7 @@ TEST(FPackageAssetTests, PreparedGraphsReuseResidentDependencyAndRejectImplicitL
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(DependencyPath));
 }
 
-TEST(FPackageAssetTests, PreparedGraphsRetainSavedLazyBulkWithoutReplacingLiveResource)
+TEST_F(FPackageAssetTests, PreparedGraphsRetainSavedLazyBulkWithoutReplacingLiveResource)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -6015,7 +6013,7 @@ TEST(FPackageAssetTests, PreparedGraphsRetainSavedLazyBulkWithoutReplacingLiveRe
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Source.PackagePath));
 }
 
-TEST(FPackageAssetTests, PackageLoadBindingsResolvePrivateObjectsWithoutLiveFallback)
+TEST_F(FPackageAssetTests, PackageLoadBindingsResolvePrivateObjectsWithoutLiveFallback)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -6091,7 +6089,7 @@ TEST(FPackageAssetTests, PackageLoadBindingsResolvePrivateObjectsWithoutLiveFall
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, StructuredLoadRejectsMalformedContainerConsumption)
+TEST_F(FPackageAssetTests, StructuredLoadRejectsMalformedContainerConsumption)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -6143,7 +6141,7 @@ TEST(FPackageAssetTests, StructuredLoadRejectsMalformedContainerConsumption)
 	EXPECT_EQ(Values, (std::vector<int32>{17, 29}));
 }
 
-TEST(FPackageAssetTests, StructuredLoadKeepsDeprecatedEvidenceInItsOwningScope)
+TEST_F(FPackageAssetTests, StructuredLoadKeepsDeprecatedEvidenceInItsOwningScope)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -6192,7 +6190,7 @@ TEST(FPackageAssetTests, StructuredLoadKeepsDeprecatedEvidenceInItsOwningScope)
 	EXPECT_EQ(Field, Before);
 }
 
-TEST(FPackageAssetTests, StructuredLoadHonorsTextBoundsAndRejectsRawLogicalReads)
+TEST_F(FPackageAssetTests, StructuredLoadHonorsTextBoundsAndRejectsRawLogicalReads)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -6234,7 +6232,7 @@ TEST(FPackageAssetTests, StructuredLoadHonorsTextBoundsAndRejectsRawLogicalReads
 	EXPECT_EQ(Field.Value.Text, "structured");
 }
 
-TEST(FPackageAssetTests, StructuredLoadChecksEnumStorageAndNativeBooleans)
+TEST_F(FPackageAssetTests, StructuredLoadChecksEnumStorageAndNativeBooleans)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -6299,7 +6297,7 @@ TEST(FPackageAssetTests, StructuredLoadChecksEnumStorageAndNativeBooleans)
 	}
 }
 
-TEST(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
+TEST_F(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -6346,7 +6344,7 @@ TEST(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAccess)
+TEST_F(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAccess)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -6483,7 +6481,7 @@ TEST(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAcce
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(IndependentPath));
 }
 
-TEST(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkResource)
+TEST_F(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkResource)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -6554,7 +6552,7 @@ TEST(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkRe
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, PreparedClosureReadsSavedBytesWithoutChangingLivePackage)
+TEST_F(FPackageAssetTests, PreparedClosureReadsSavedBytesWithoutChangingLivePackage)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -6611,7 +6609,7 @@ TEST(FPackageAssetTests, PreparedClosureReadsSavedBytesWithoutChangingLivePackag
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, OrdinarySaveSurvivesUnrelatedRegistryScanFailure)
+TEST_F(FPackageAssetTests, OrdinarySaveSurvivesUnrelatedRegistryScanFailure)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -6631,7 +6629,7 @@ TEST(FPackageAssetTests, OrdinarySaveSurvivesUnrelatedRegistryScanFailure)
 }
 
 #if DURIN_WITH_EDITORONLY_DATA
-TEST(FPackageAssetTests, SavedThumbnailCanBeReadWithoutMakingThePackageResident)
+TEST_F(FPackageAssetTests, SavedThumbnailCanBeReadWithoutMakingThePackageResident)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -6657,19 +6655,20 @@ TEST(FPackageAssetTests, SavedThumbnailCanBeReadWithoutMakingThePackageResident)
 }
 #endif
 
-TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
+namespace
+{
+	struct FAsyncSaveScope
+	{
+		FAsyncSaveScope() { Durin::PackageSavePrivate::SetAsyncSaveAdmission(true); }
+		~FAsyncSaveScope() { (void)Durin::DPackage::DrainAsyncSaves(); }
+	};
+}
+
+TEST_F(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 {
 	using namespace Durin;
 	InitializeAssetTests();
-	const bool bOwnScheduler = !IsTaskSchedulerRunning();
-	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	PackageSavePrivate::SetAsyncSaveAdmission(true);
-	struct FScope
-	{
-		bool bOwn;
-		~FScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); }
-	} Scope{bOwnScheduler};
+	FAsyncSaveScope Saves;
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LazySaveRetry", Path));
 	DBulkPackageAssetForTest* Asset = nullptr;
@@ -6713,19 +6712,11 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	EXPECT_TRUE(std::ranges::equal(SavedPayload->GetBytes(), Payload));
 }
 
-TEST(FPackageAssetTests, AsyncSaveCapturesNestedTagsBeforeContainerEdits)
+TEST_F(FPackageAssetTests, AsyncSaveCapturesNestedTagsBeforeContainerEdits)
 {
 	using namespace Durin;
 	InitializeAssetTests();
-	const bool bOwnScheduler = !IsTaskSchedulerRunning();
-	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	PackageSavePrivate::SetAsyncSaveAdmission(true);
-	struct FSchedulerScope
-	{
-		bool bOwn;
-		~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); }
-	} Scheduler{bOwnScheduler};
+	FAsyncSaveScope Saves;
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncNestedTags", Path));
 	DMathStructAssetForTest* Asset = nullptr;
@@ -6752,19 +6743,11 @@ TEST(FPackageAssetTests, AsyncSaveCapturesNestedTagsBeforeContainerEdits)
 	ASSERT_TRUE(UnloadPackage(Path));
 }
 
-TEST(FPackageAssetTests, AsyncSaveClearsDirtyOnSubmissionUnlessKeepDirtyIsRequested)
+TEST_F(FPackageAssetTests, AsyncSaveClearsDirtyOnSubmissionUnlessKeepDirtyIsRequested)
 {
 	using namespace Durin;
 	InitializeAssetTests();
-	const bool bOwnScheduler = !IsTaskSchedulerRunning();
-	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	PackageSavePrivate::SetAsyncSaveAdmission(true);
-	struct FSchedulerScope
-	{
-		bool bOwn;
-		~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); }
-	} Scheduler{bOwnScheduler};
+	FAsyncSaveScope Saves;
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/EditedDuringSave", Path));
 	DPackageAssetForTest* Asset = nullptr;
@@ -6805,15 +6788,11 @@ TEST(FPackageAssetTests, AsyncSaveClearsDirtyOnSubmissionUnlessKeepDirtyIsReques
 	EXPECT_EQ(Asset->DisplayName, FName("Edited"));
 }
 
-TEST(FPackageAssetTests, AsyncSavePublishesCapturedReferencesAfterCatalogRemoval)
+TEST_F(FPackageAssetTests, AsyncSavePublishesCapturedReferencesAfterCatalogRemoval)
 {
 	using namespace Durin;
 	InitializeAssetTests();
-	const bool bOwnScheduler = !IsTaskSchedulerRunning();
-	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	PackageSavePrivate::SetAsyncSaveAdmission(true);
-	struct FSchedulerScope { bool bOwn; ~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); } } Scheduler{bOwnScheduler};
+	FAsyncSaveScope Saves;
 	FPackagePath SourcePath, HardPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncSource", SourcePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncHard", HardPath));
@@ -6838,15 +6817,11 @@ TEST(FPackageAssetTests, AsyncSavePublishesCapturedReferencesAfterCatalogRemoval
 	EXPECT_TRUE(std::ranges::contains(Saved->Dependencies, HardPath));
 }
 
-TEST(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFiles)
+TEST_F(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFiles)
 {
 	using namespace Durin;
 	InitializeAssetTests();
-	const bool bOwnScheduler = !IsTaskSchedulerRunning();
-	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	PackageSavePrivate::SetAsyncSaveAdmission(true);
-	struct FSchedulerScope { bool bOwn; ~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); } } Scheduler{bOwnScheduler};
+	FAsyncSaveScope Saves;
 	for (bool bStage : {false, true}) for (bool bBulk : {false, true})
 	{
 		SCOPED_TRACE(std::format("stage={}, bulk={}", bStage, bBulk));
@@ -6908,7 +6883,7 @@ TEST(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFiles
 	}
 }
 
-TEST(FPackageAssetTests, BatchFailureKeepsEarlierCommitAndDoesNotAttemptLaterPackages)
+TEST_F(FPackageAssetTests, BatchFailureKeepsEarlierCommitAndDoesNotAttemptLaterPackages)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -6957,7 +6932,7 @@ TEST(FPackageAssetTests, BatchFailureKeepsEarlierCommitAndDoesNotAttemptLaterPac
 	for (const auto& Path : Paths) ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, BatchSaveFreezesInputOrderAcrossSaveCallbacks)
+TEST_F(FPackageAssetTests, BatchSaveFreezesInputOrderAcrossSaveCallbacks)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -6982,7 +6957,7 @@ TEST(FPackageAssetTests, BatchSaveFreezesInputOrderAcrossSaveCallbacks)
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(SecondPath));
 }
 
-TEST(FPackageAssetTests, BatchInvalidLaterPackageKeepsNewlyCreatedFirstPackage)
+TEST_F(FPackageAssetTests, BatchInvalidLaterPackageKeepsNewlyCreatedFirstPackage)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -7000,7 +6975,7 @@ TEST(FPackageAssetTests, BatchInvalidLaterPackageKeepsNewlyCreatedFirstPackage)
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, BackupCleanupFailurePreservesCommittedContentAndPublishedRegistry)
+TEST_F(FPackageAssetTests, BackupCleanupFailurePreservesCommittedContentAndPublishedRegistry)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -7039,7 +7014,7 @@ TEST(FPackageAssetTests, BackupCleanupFailurePreservesCommittedContentAndPublish
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, OrdinaryPublishesAndLoadsExternalClosure)
+TEST_F(FPackageAssetTests, OrdinaryPublishesAndLoadsExternalClosure)
 {
 	std::optional<Durin::UnifiedError::FError> ReloadBulkResultError;
 	InitializeAssetTests();
@@ -7123,7 +7098,7 @@ TEST(FPackageAssetTests, OrdinaryPublishesAndLoadsExternalClosure)
 		Durin::ObjectPackage::DastFormatVersion);
 }
 
-TEST(FPackageAssetTests, InlineSaveRemovesObsoleteCompanion)
+TEST_F(FPackageAssetTests, InlineSaveRemovesObsoleteCompanion)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -7173,7 +7148,7 @@ TEST(FPackageAssetTests, InlineSaveRemovesObsoleteCompanion)
 	}
 }
 
-TEST(FPackageAssetTests, FieldBulkClosurePreservesLazyReadsAndBoundedScratch)
+TEST_F(FPackageAssetTests, FieldBulkClosurePreservesLazyReadsAndBoundedScratch)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -7236,9 +7211,9 @@ TEST(FPackageAssetTests, FieldBulkClosurePreservesLazyReadsAndBoundedScratch)
 	EXPECT_EQ(GetPackageResourceManager().GetRegisteredPackageCount(), 0u);
 }
 
-TEST(FPackageAssetTests, BundleAndRenamePreserveCurrentFormat)
-{
 #if DURIN_WITH_EDITOR
+TEST_F(FPackageAssetTests, BundleAndRenamePreserveCurrentFormat)
+{
 	InitializeAssetTests();
 	Durin::FPackagePath SourcePath;
 	Durin::FPackagePath DestinationPath;
@@ -7272,14 +7247,10 @@ TEST(FPackageAssetTests, BundleAndRenamePreserveCurrentFormat)
 		ASSERT_TRUE(LoadedValue);
 	}
 	EXPECT_EQ(Resolved->Value, 91);
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
 
-TEST(FPackageAssetTests, RenameAndDeletionOwnStableAuthoredCompanion)
+TEST_F(FPackageAssetTests, RenameAndDeletionOwnStableAuthoredCompanion)
 {
-#if DURIN_WITH_EDITOR
 	InitializeAssetTests();
 	Durin::FPackagePath SourcePath;
 	Durin::FPackagePath DestinationPath;
@@ -7309,14 +7280,10 @@ TEST(FPackageAssetTests, RenameAndDeletionOwnStableAuthoredCompanion)
 	EXPECT_TRUE(std::filesystem::is_regular_file(DestinationCompanion));
 	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, DestinationPath}));
 	EXPECT_FALSE(std::filesystem::exists(DestinationCompanion));
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
 
-TEST(FPackageAssetTests, RedirectorFixupRewriteOnlyRetainsAlias)
+TEST_F(FPackageAssetTests, RedirectorFixupRewriteOnlyRetainsAlias)
 {
-#if DURIN_WITH_EDITOR
 	InitializeAssetTests();
 	Durin::FPackagePath OldPath;
 	Durin::FPackagePath NewPath;
@@ -7356,12 +7323,10 @@ TEST(FPackageAssetTests, RedirectorFixupRewriteOnlyRetainsAlias)
 	EXPECT_EQ(ReloadedOwner->Direct.ToSoftObjectPath().GetPackagePath(), NewPath);
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(OwnerPath));
 	ASSERT_TRUE(DeleteAssetClosureForTest({OldPath, NewPath}));
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
+#endif
 
-TEST(FPackageAssetTests, HeaderReaderStopsBeforeLargeObjectPayload)
+TEST_F(FPackageAssetTests, HeaderReaderStopsBeforeLargeObjectPayload)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -7386,7 +7351,7 @@ TEST(FPackageAssetTests, HeaderReaderStopsBeforeLargeObjectPayload)
 	EXPECT_LT(Header.FileBytesRead, std::filesystem::file_size(File));
 }
 
-TEST(FPackageAssetTests, OrdinaryWriterEmitsPackageSummary)
+TEST_F(FPackageAssetTests, OrdinaryWriterEmitsPackageSummary)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -7408,7 +7373,7 @@ TEST(FPackageAssetTests, OrdinaryWriterEmitsPackageSummary)
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(FPackageAssetTests, SchemaInspectionDistinguishesUnsupportedPackagesFromCorruption)
+TEST_F(FPackageAssetTests, SchemaInspectionDistinguishesUnsupportedPackagesFromCorruption)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -7437,7 +7402,7 @@ TEST(FPackageAssetTests, SchemaInspectionDistinguishesUnsupportedPackagesFromCor
 	Check(ObjectPackage::DastFormatVersion, true);
 }
 
-TEST(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossRelocationAndLoad)
+TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossRelocationAndLoad)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -7561,7 +7526,7 @@ TEST(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossReloca
 	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, TargetPath}));
 }
 
-TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
+TEST_F(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -7658,7 +7623,7 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, TargetPath}));
 }
 
-TEST(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
+TEST_F(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -7746,7 +7711,7 @@ TEST(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, TargetPath, UnrelatedPath}));
 }
 
-TEST(FPackageAssetTests, PrivateDependencyCycleUsesOnlyCapturedSkeletons)
+TEST_F(FPackageAssetTests, PrivateDependencyCycleUsesOnlyCapturedSkeletons)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -7809,7 +7774,7 @@ TEST(FPackageAssetTests, PrivateDependencyCycleUsesOnlyCapturedSkeletons)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
+TEST_F(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -7878,7 +7843,7 @@ TEST(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 	EXPECT_TRUE(std::ranges::equal(Read->GetBytes(), Payload));
 }
 
-TEST(FPackageAssetTests, PreservesExternalPayloadBytesAndPlacement)
+TEST_F(FPackageAssetTests, PreservesExternalPayloadBytesAndPlacement)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -7933,7 +7898,7 @@ TEST(FPackageAssetTests, PreservesExternalPayloadBytesAndPlacement)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(FPackageAssetTests, StorageInventoryMatchesInlineAndAlignedResourceBackedFields)
+TEST_F(FPackageAssetTests, StorageInventoryMatchesInlineAndAlignedResourceBackedFields)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -7989,7 +7954,7 @@ TEST(FPackageAssetTests, StorageInventoryMatchesInlineAndAlignedResourceBackedFi
 	EXPECT_EQ(End, Header->BulkSegmentExtent);
 }
 
-TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
+TEST_F(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -8058,7 +8023,7 @@ TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 	}
 }
 
-TEST(FPackageAssetTests, HeaderReaderRejectsMalformedAndUnboundedDeclarations)
+TEST_F(FPackageAssetTests, HeaderReaderRejectsMalformedAndUnboundedDeclarations)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -8107,7 +8072,7 @@ TEST(FPackageAssetTests, HeaderReaderRejectsMalformedAndUnboundedDeclarations)
 
 }
 
-TEST(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
+TEST_F(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath TargetPath, AliasPath, NormalizedAliasPath, MissingPath,
@@ -8275,7 +8240,7 @@ TEST(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 	));
 }
 
-TEST(FPackageAssetTests, AuthoredArchiveFreezesNativeFieldsReferencesAndFailures)
+TEST_F(FPackageAssetTests, AuthoredArchiveFreezesNativeFieldsReferencesAndFailures)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath SourcePath;
@@ -8351,7 +8316,8 @@ TEST(FPackageAssetTests, AuthoredArchiveFreezesNativeFieldsReferencesAndFailures
 		Durin::UnifiedError::FErrorId{"PackageCapture", "UnsupportedVersion"});
 }
 
-TEST(FPackageAssetTests, CookedArchiveDispatchesImmutableTargetProjection)
+#if DURIN_WITH_EDITOR
+TEST_F(FPackageAssetTests, CookedArchiveDispatchesImmutableTargetProjection)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -8398,7 +8364,7 @@ TEST(FPackageAssetTests, CookedArchiveDispatchesImmutableTargetProjection)
 	EXPECT_EQ(Source->CookedBulk.GetState(), Durin::EBulkDataState::Detached);
 }
 
-TEST(FPackageAssetTests, CookedBulkCanForceInlineAboveTheExternalThreshold)
+TEST_F(FPackageAssetTests, CookedBulkCanForceInlineAboveTheExternalThreshold)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -8423,7 +8389,7 @@ TEST(FPackageAssetTests, CookedBulkCanForceInlineAboveTheExternalThreshold)
 	EXPECT_EQ(Tag->Value.Bytes, Payload);
 }
 
-TEST(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
+TEST_F(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 {
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
 	InitializeAssetTests();
@@ -8557,7 +8523,7 @@ TEST(FPackageAssetTests, CookPublishesHeaderlessRawPlatformDataFields)
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 }
 
-TEST(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
+TEST_F(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 {
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
 	InitializeAssetTests();
@@ -8639,8 +8605,9 @@ TEST(FPackageAssetTests, CookedInlineOnlyProjectionLoadsWithoutBulkCompanion)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 }
+#endif
 
-TEST(FPackageAssetTests, PerSaveOverridesOwnValuesOmitFieldsAndPreserveLiveState)
+TEST_F(FPackageAssetTests, PerSaveOverridesOwnValuesOmitFieldsAndPreserveLiveState)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -8765,7 +8732,7 @@ TEST(FPackageAssetTests, PerSaveOverridesOwnValuesOmitFieldsAndPreserveLiveState
 		ForeignPathBytes.begin(), ForeignPathBytes.end()), SoftBytes.end());
 }
 
-TEST(FPackageAssetTests, SavesLoadsContainersReferencesAndRegistryMetadata)
+TEST_F(FPackageAssetTests, SavesLoadsContainersReferencesAndRegistryMetadata)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -8824,7 +8791,7 @@ TEST(FPackageAssetTests, SavesLoadsContainersReferencesAndRegistryMetadata)
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(FPackageAssetTests, PackageAndExactObjectLoadsSelectMultipleTopLevelAssets)
+TEST_F(FPackageAssetTests, PackageAndExactObjectLoadsSelectMultipleTopLevelAssets)
 {
 	std::optional<Durin::UnifiedError::FError> OwnerLoadResultError;
 	InitializeAssetTests();
@@ -8886,7 +8853,7 @@ TEST(FPackageAssetTests, PackageAndExactObjectLoadsSelectMultipleTopLevelAssets)
 	ASSERT_TRUE(DeleteAssetClosureForTest({OwnerPath, PackagePath}));
 }
 
-TEST(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook)
+TEST_F(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook)
 {
 	InitializeAssetTests();
 	Durin::TStrongObjectPtr<DImportMetadataOwnerForTest> LoadedOwnerRoot;
@@ -8948,6 +8915,7 @@ TEST(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook)
 	EXPECT_EQ(LoadedImportData->Translator, "Tests.EditorOnlyTranslator");
 	EXPECT_EQ(LoadedImportData->Fingerprint, 0x123456789abcdef0ull);
 
+#if DURIN_WITH_EDITOR
 	Durin::FCookPackagePreparationOptions CookOptions;
 	CookOptions.TargetPlatform = Durin::ECookTargetPlatform::Win64;
 	CookOptions.TargetProfile = Durin::ECookTargetProfile::Game;
@@ -8970,7 +8938,7 @@ TEST(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook)
 	EXPECT_FALSE(ContainsText("Tests.EditorOnlyTranslator"));
 	EXPECT_FALSE(ContainsText("/TestSources/EditorOnlyInnerObject.png"));
 	EXPECT_FALSE(ContainsText("SchemaVersion"));
-
+#endif
 	Durin::TWeakObjectPtr<DImportMetadataForTest> WeakImportData = LoadedImportData;
 	LoadedOwner->AssetImportData = nullptr;
 	LoadedImportData = nullptr;
@@ -8984,7 +8952,7 @@ TEST(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook)
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(FPackageAssetTests, LoadedGraphValidationSeesChildValuesAndRejectsBeforePostLoad)
+TEST_F(FPackageAssetTests, LoadedGraphValidationSeesChildValuesAndRejectsBeforePostLoad)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -9043,7 +9011,7 @@ TEST(FPackageAssetTests, LoadedGraphValidationSeesChildValuesAndRejectsBeforePos
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FPackageAssetTests, PreparedBatchPreloadRoutesCyclesWithoutLivePublication)
+TEST_F(FPackageAssetTests, PreparedBatchPreloadRoutesCyclesWithoutLivePublication)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -9088,7 +9056,7 @@ TEST(FPackageAssetTests, PreparedBatchPreloadRoutesCyclesWithoutLivePublication)
 	EXPECT_EQ(Live[0]->Value, 100);
 }
 
-TEST(FPackageAssetTests, PreparedGraphValidationWaitsForBatchValuesAndPreservesOutputOnFailure)
+TEST_F(FPackageAssetTests, PreparedGraphValidationWaitsForBatchValuesAndPreservesOutputOnFailure)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -9159,7 +9127,7 @@ TEST(FPackageAssetTests, PreparedGraphValidationWaitsForBatchValuesAndPreservesO
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDescendants)
+TEST_F(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDescendants)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -9225,6 +9193,7 @@ TEST(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDescend
 	EXPECT_EQ(Cast<DReplayImportMetadataForTest>(Owner->Graph[1].Get())->Fingerprint, 99u);
 	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
 
+#if DURIN_WITH_EDITOR
 	FCookPackagePreparationOptions Options;
 	Options.TargetPlatform = ECookTargetPlatform::Win64;
 	Options.TargetProfile = ECookTargetProfile::Game;
@@ -9236,12 +9205,13 @@ TEST(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDescend
 	EXPECT_TRUE(std::ranges::none_of(Linker.Exports.front().Properties, [&](const auto& Property) {
 		return Property.FieldName == "Graph";
 	}));
+#endif
 	LoadedOwnerRoot.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	ASSERT_TRUE(DeleteAssetClosureForTest({Path}));
 }
 
-TEST(FPackageAssetTests, DetachedEditorGraphChildIsExcludedBeforeCollectionAndRestorable)
+TEST_F(FPackageAssetTests, DetachedEditorGraphChildIsExcludedBeforeCollectionAndRestorable)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -9289,7 +9259,7 @@ TEST(FPackageAssetTests, DetachedEditorGraphChildIsExcludedBeforeCollectionAndRe
 	ASSERT_TRUE(DeleteAssetClosureForTest({Path}));
 }
 
-TEST(FPackageAssetTests, CoreRegisteredPackageIsResidentWithoutAssetLayerAdoption)
+TEST_F(FPackageAssetTests, CoreRegisteredPackageIsResidentWithoutAssetLayerAdoption)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -9304,7 +9274,7 @@ TEST(FPackageAssetTests, CoreRegisteredPackageIsResidentWithoutAssetLayerAdoptio
 	EXPECT_EQ(Durin::FindPackage(Path.GetView()), nullptr);
 }
 
-TEST(FPackageAssetTests, SoftObjectGetAndLoadSynchronousPreserveAuthoredPath)
+TEST_F(FPackageAssetTests, SoftObjectGetAndLoadSynchronousPreserveAuthoredPath)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path, AliasPath;
@@ -9429,7 +9399,7 @@ TEST(FPackageAssetTests, SoftObjectGetAndLoadSynchronousPreserveAuthoredPath)
 	ASSERT_TRUE(DeleteAssetClosureForTest({AliasPath, Path}));
 }
 
-TEST(FPackageAssetTests, ResidentUnloadRequiresExplicitUnsavedDiscard)
+TEST_F(FPackageAssetTests, ResidentUnloadRequiresExplicitUnsavedDiscard)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath NewlyCreatedPath;
@@ -9477,7 +9447,7 @@ TEST(FPackageAssetTests, ResidentUnloadRequiresExplicitUnsavedDiscard)
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(PublishedPath));
 }
 
-TEST(FPackageAssetTests, SoftObjectNullAndMissingPathsReturnNullWithoutChangingIdentity)
+TEST_F(FPackageAssetTests, SoftObjectNullAndMissingPathsReturnNullWithoutChangingIdentity)
 {
 	InitializeAssetTests();
 	Durin::TSoftObjectPtr<DPackageAssetForTest> NullReference;
@@ -9496,7 +9466,7 @@ TEST(FPackageAssetTests, SoftObjectNullAndMissingPathsReturnNullWithoutChangingI
 	EXPECT_TRUE(MissingReference.IsPending());
 }
 
-TEST(FPackageAssetTests, SoftArchiveUsesBoundedPathOnlyPayloadsTransactionally)
+TEST_F(FPackageAssetTests, SoftArchiveUsesBoundedPathOnlyPayloadsTransactionally)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath OwnerPath;
@@ -9570,7 +9540,7 @@ namespace
 	}
 }
 
-TEST(FPackageAssetTests, ExactReferenceReadsRequireMatchingIdentityAndBothFileLocks)
+TEST_F(FPackageAssetTests, ExactReferenceReadsRequireMatchingIdentityAndBothFileLocks)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -9598,7 +9568,7 @@ TEST(FPackageAssetTests, ExactReferenceReadsRequireMatchingIdentityAndBothFileLo
 	}
 }
 
-TEST(FPackageAssetTests, InventoryKeepsExportsWhenReferenceBindingFails)
+TEST_F(FPackageAssetTests, InventoryKeepsExportsWhenReferenceBindingFails)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -9635,7 +9605,7 @@ TEST(FPackageAssetTests, InventoryKeepsExportsWhenReferenceBindingFails)
 	EXPECT_FALSE(ReadAssetPackageInventory(File->PhysicalPath, Target));
 }
 
-TEST(FPackageAssetTests, LinkerReferencesPreserveNestedRoutesAndRejectIncompatibleBindings)
+TEST_F(FPackageAssetTests, LinkerReferencesPreserveNestedRoutesAndRejectIncompatibleBindings)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -9686,7 +9656,7 @@ TEST(FPackageAssetTests, LinkerReferencesPreserveNestedRoutesAndRejectIncompatib
 	EXPECT_EQ(Edges.front().Kind, EAssetReferenceKind::Redirect);
 }
 
-TEST(FPackageAssetTests, LinkerReferencesInheritEditorOnlyOnInternalArrayElements)
+TEST_F(FPackageAssetTests, LinkerReferencesInheritEditorOnlyOnInternalArrayElements)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -9706,7 +9676,7 @@ TEST(FPackageAssetTests, LinkerReferencesInheritEditorOnlyOnInternalArrayElement
 	EXPECT_TRUE(Edges.empty());
 }
 
-TEST(FPackageAssetTests, DastSoftFieldsRoundTripWithoutHardDependenciesOrTargetLoads)
+TEST_F(FPackageAssetTests, DastSoftFieldsRoundTripWithoutHardDependenciesOrTargetLoads)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath OwnerPath;
@@ -9816,7 +9786,7 @@ TEST(FPackageAssetTests, DastSoftFieldsRoundTripWithoutHardDependenciesOrTargetL
 	EXPECT_EQ(Missing, nullptr);
 }
 
-TEST(FPackageAssetTests, MissingSoftFieldsProduceNoReferencesAndLoadWithDefaults)
+TEST_F(FPackageAssetTests, MissingSoftFieldsProduceNoReferencesAndLoadWithDefaults)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath OldPath;
@@ -9880,7 +9850,7 @@ TEST(FPackageAssetTests, MissingSoftFieldsProduceNoReferencesAndLoadWithDefaults
 	EXPECT_TRUE(Omitted->Map.empty());
 }
 
-TEST(FPackageAssetTests, SoftCookReachabilityAddsSoftTargetsButRejectsMissingAndWrongTypes)
+TEST_F(FPackageAssetTests, SoftCookReachabilityAddsSoftTargetsButRejectsMissingAndWrongTypes)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath TargetPath;
@@ -9937,7 +9907,7 @@ TEST(FPackageAssetTests, SoftCookReachabilityAddsSoftTargetsButRejectsMissingAnd
 	EXPECT_EQ(Reachable, (std::vector<Durin::FPackagePath>{CyclePath, OwnerPath}));
 }
 
-TEST(FPackageAssetTests, ExternalRootCaptureRejectsReentrantRegistrationChanges)
+TEST_F(FPackageAssetTests, ExternalRootCaptureRejectsReentrantRegistrationChanges)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -9960,7 +9930,7 @@ TEST(FPackageAssetTests, ExternalRootCaptureRejectsReentrantRegistrationChanges)
 	EXPECT_EQ(Later->CaptureCount, 0u);
 }
 
-TEST(FPackageAssetTests, ExternalRootCapturePinsSelfRetiringProvider)
+TEST_F(FPackageAssetTests, ExternalRootCapturePinsSelfRetiringProvider)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -9982,7 +9952,7 @@ TEST(FPackageAssetTests, ExternalRootCapturePinsSelfRetiringProvider)
 	Durin::UnregisterAssetReferenceStore(Handle);
 }
 
-TEST(FPackageAssetTests, CookReachabilityUsesOwnedExternalRootsAfterProviderRetirement)
+TEST_F(FPackageAssetTests, CookReachabilityUsesOwnedExternalRootsAfterProviderRetirement)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -10005,9 +9975,9 @@ TEST(FPackageAssetTests, CookReachabilityUsesOwnedExternalRootsAfterProviderReti
 	EXPECT_TRUE(Reachable.empty());
 }
 
-TEST(FPackageAssetTests, CookCanonicalizesRedirectedRootsReferencesAndPublishedBytes)
-{
 #if DURIN_WITH_EDITOR
+TEST_F(FPackageAssetTests, CookCanonicalizesRedirectedRootsReferencesAndPublishedBytes)
+{
 	InitializeAssetTests();
 	Durin::FPackagePath OwnerPath;
 	Durin::FPackagePath OldTargetPath;
@@ -10150,14 +10120,10 @@ TEST(FPackageAssetTests, CookCanonicalizesRedirectedRootsReferencesAndPublishedB
 	EXPECT_FALSE(std::filesystem::exists(
 		RedirectorRoot / "CookManifest.bin"
 	));
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
 
-TEST(FPackageAssetTests, ReferenceIndexInvalidatesSourceSaveMoveAndDeleteMutations)
+TEST_F(FPackageAssetTests, ReferenceIndexInvalidatesSourceSaveMoveAndDeleteMutations)
 {
-#if DURIN_WITH_EDITOR
 	InitializeAssetTests();
 	Durin::FPackagePath TargetPath;
 	Durin::FPackagePath SourcePath;
@@ -10185,13 +10151,9 @@ TEST(FPackageAssetTests, ReferenceIndexInvalidatesSourceSaveMoveAndDeleteMutatio
 	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, MovedSourcePath}));
 	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindTargets(MovedSourcePath).empty());
 	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindReferencers(TargetPath).empty());
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
 
-#if DURIN_WITH_EDITOR
-TEST(FPackageAssetTests, DeleteAnalysisTracksNestedHardReferencesAndSkipsJointlyDeletedOwners)
+TEST_F(FPackageAssetTests, DeleteAnalysisTracksNestedHardReferencesAndSkipsJointlyDeletedOwners)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -10218,7 +10180,7 @@ TEST(FPackageAssetTests, DeleteAnalysisTracksNestedHardReferencesAndSkipsJointly
 	EXPECT_EQ(Pending.DiskReferences, std::vector{Path});
 }
 
-TEST(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRoute)
+TEST_F(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRoute)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -10268,11 +10230,9 @@ TEST(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapRou
 	EXPECT_EQ(After->Edges.front().Route, Before->Edges.front().Route);
 	EXPECT_NE(After->Edges.front().SourceFingerprint.ContentHash, Before->Edges.front().SourceFingerprint.ContentHash);
 }
-#endif
 
-TEST(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
+TEST_F(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
 {
-#if DURIN_WITH_EDITOR
 	InitializeAssetTests();
 	Durin::FPackagePath OldPath;
 	Durin::FPackagePath NewPath;
@@ -10345,16 +10305,14 @@ TEST(FPackageAssetTests, RenameRepairsLoadedAndUnloadedSoftAuthoredPaths)
 	ASSERT_EQ(ReloadedOwner->Array.size(), 1u);
 	EXPECT_EQ(ReloadedOwner->Array[0].ToSoftObjectPath().GetPackagePath(), NewPath);
 	EXPECT_EQ(ReloadedOwner->Map.at("unloaded").ToSoftObjectPath().GetPackagePath(), NewPath);
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
+#endif
 
 
 
-TEST(FPackageAssetTests, RenamePreservesAliasWhenReferencerCannotLoad)
-{
 #if DURIN_WITH_EDITOR
+TEST_F(FPackageAssetTests, RenamePreservesAliasWhenReferencerCannotLoad)
+{
 	InitializeAssetTests();
 	Durin::FPackagePath OldPath;
 	Durin::FPackagePath NewPath;
@@ -10394,14 +10352,10 @@ TEST(FPackageAssetTests, RenamePreservesAliasWhenReferencerCannotLoad)
 	EXPECT_TRUE(Durin::FindPackageExact(OldPath)->TopLevelAssets.front().IsRedirector());
 	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(OwnerPath),
 		(std::vector<Durin::FPackagePath>{OldPath}));
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
 
-TEST(FPackageAssetTests, RenamePreservesExternalAuthoredPathsAndRejectsRealCollision)
+TEST_F(FPackageAssetTests, RenamePreservesExternalAuthoredPathsAndRejectsRealCollision)
 {
-#if DURIN_WITH_EDITOR
 	InitializeAssetTests();
 	Durin::FPackagePath OldPath;
 	Durin::FPackagePath NewPath;
@@ -10426,13 +10380,9 @@ TEST(FPackageAssetTests, RenamePreservesExternalAuthoredPathsAndRejectsRealColli
 	ASSERT_NE(Durin::FindPackageExact(OldPath), nullptr);
 	EXPECT_TRUE(Durin::FindPackageExact(OldPath)->TopLevelAssets.front().IsRedirector());
 	EXPECT_NE(Durin::FindPackageExact(NewPath), nullptr);
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
 
-#if DURIN_WITH_EDITOR
-TEST(FPackageAssetTests, RedirectorFixupRewritesHardSoftAndExternalOccurrencesBeforeDeletion)
+TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardSoftAndExternalOccurrencesBeforeDeletion)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath OldPath;
@@ -10499,7 +10449,7 @@ TEST(FPackageAssetTests, RedirectorFixupRewritesHardSoftAndExternalOccurrencesBe
 }
 #endif
 
-TEST(FPackageAssetTests, SoftReferencedTargetDeletionLeavesDanglingPathWithoutBlockingDeletion)
+TEST_F(FPackageAssetTests, SoftReferencedTargetDeletionLeavesDanglingPathWithoutBlockingDeletion)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath TargetPath;
@@ -10525,7 +10475,7 @@ TEST(FPackageAssetTests, SoftReferencedTargetDeletionLeavesDanglingPathWithoutBl
 	EXPECT_FALSE(Durin::BuildCookReachability(std::span<const Durin::FPackagePath>(&OwnerPath, 1), Reachable));
 }
 
-TEST(FPackageAssetTests, DastMapBytesAreCanonicalAcrossInsertionAndBucketHistory)
+TEST_F(FPackageAssetTests, DastMapBytesAreCanonicalAcrossInsertionAndBucketHistory)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -10561,7 +10511,7 @@ TEST(FPackageAssetTests, DastMapBytesAreCanonicalAcrossInsertionAndBucketHistory
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(FPackageAssetTests, MathStructRegistrationPreservesDirectAndNestedSchemaIdentity)
+TEST_F(FPackageAssetTests, MathStructRegistrationPreservesDirectAndNestedSchemaIdentity)
 {
 	InitializeAssetTests();
 	Durin::DClass* Class = DMathStructAssetForTest::StaticClass();
@@ -10632,7 +10582,7 @@ TEST(FPackageAssetTests, MathStructRegistrationPreservesDirectAndNestedSchemaIde
 	EXPECT_TRUE(FloatMatrixStruct->HasCompleteAuthoredFields());
 }
 
-TEST(FPackageAssetTests, PrecisionSpecificMathStructsRoundTripThroughPackageLinker)
+TEST_F(FPackageAssetTests, PrecisionSpecificMathStructsRoundTripThroughPackageLinker)
 {
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
 	InitializeAssetTests();
@@ -10660,7 +10610,7 @@ TEST(FPackageAssetTests, PrecisionSpecificMathStructsRoundTripThroughPackageLink
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(FPackageAssetTests, WriterUsesTypedPropertyTagsForLogicalEncodings)
+TEST_F(FPackageAssetTests, WriterUsesTypedPropertyTagsForLogicalEncodings)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -10689,7 +10639,7 @@ TEST(FPackageAssetTests, WriterUsesTypedPropertyTagsForLogicalEncodings)
 	CheckType("NamedScores", K::Map, {K::String, K::I32});
 }
 
-TEST(FPackageAssetTests, InventoryListsNestedExportsAndReferenceReadReturnsContentFingerprint)
+TEST_F(FPackageAssetTests, InventoryListsNestedExportsAndReferenceReadReturnsContentFingerprint)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -10717,7 +10667,7 @@ TEST(FPackageAssetTests, InventoryListsNestedExportsAndReferenceReadReturnsConte
 }
 
 #if DURIN_WITH_EDITOR
-TEST(FPackageAssetTests, MountedPackageSnapshotIsDeterministicHashedAndReadOnly)
+TEST_F(FPackageAssetTests, MountedPackageSnapshotIsDeterministicHashedAndReadOnly)
 {
 	const std::filesystem::path Root =
 		Durin::Testing::GetTestWorkDirectory() / "AssetPackageSnapshot";
@@ -10789,7 +10739,7 @@ TEST(FPackageAssetTests, MountedPackageSnapshotIsDeterministicHashedAndReadOnly)
 
 #endif
 
-TEST(FPackageAssetTests, PackageSavesRejectReadOnlyContentMounts)
+TEST_F(FPackageAssetTests, PackageSavesRejectReadOnlyContentMounts)
 {
 	InitializeAssetTests();
 	const std::filesystem::path Root =
@@ -10828,7 +10778,7 @@ TEST(FPackageAssetTests, PackageSavesRejectReadOnlyContentMounts)
 		Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
-TEST(FPackageAssetTests, ExplicitObjectLoadScopePreservesExistingResidency)
+TEST_F(FPackageAssetTests, ExplicitObjectLoadScopePreservesExistingResidency)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath ExistingPath;
@@ -10862,7 +10812,7 @@ TEST(FPackageAssetTests, ExplicitObjectLoadScopePreservesExistingResidency)
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(ExistingPath));
 }
 
-TEST(FPackageAssetTests, ExplicitLoadScopePreservesTransientReferencesAndRetriesAsBatch)
+TEST_F(FPackageAssetTests, ExplicitLoadScopePreservesTransientReferencesAndRetriesAsBatch)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath OwnerPath, TargetPath, PeerPath, FreePath;
@@ -10921,7 +10871,7 @@ TEST(FPackageAssetTests, ExplicitLoadScopePreservesTransientReferencesAndRetries
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
-TEST(FPackageAssetTests, ExplicitSoftLoadScopeTransfersSuccessAndReleasesOnAbort)
+TEST_F(FPackageAssetTests, ExplicitSoftLoadScopeTransfersSuccessAndReleasesOnAbort)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -10957,7 +10907,7 @@ TEST(FPackageAssetTests, ExplicitSoftLoadScopeTransfersSuccessAndReleasesOnAbort
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
-TEST(FPackageAssetTests, ExplicitLoadScopeOwnsOnlyItsLoadClosureAndKeepsReplacementIdentity)
+TEST_F(FPackageAssetTests, ExplicitLoadScopeOwnsOnlyItsLoadClosureAndKeepsReplacementIdentity)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath RootPath, DependencyPath, OtherPath;
@@ -11037,7 +10987,7 @@ TEST(FPackageAssetTests, ExplicitLoadScopeOwnsOnlyItsLoadClosureAndKeepsReplacem
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(OtherPath));
 }
 
-TEST(FPackageAssetTests, RejectsInvalidPaths)
+TEST_F(FPackageAssetTests, RejectsInvalidPaths)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -11047,7 +10997,7 @@ TEST(FPackageAssetTests, RejectsInvalidPaths)
 	EXPECT_FALSE(Durin::FPackagePath::TryCreate("/TestAssets/With.dasset", Path));
 }
 
-TEST(FPackageAssetTests, InvalidPackagesAreRejectedBeforeWriting)
+TEST_F(FPackageAssetTests, InvalidPackagesAreRejectedBeforeWriting)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -11062,7 +11012,7 @@ TEST(FPackageAssetTests, InvalidPackagesAreRejectedBeforeWriting)
 	}
 }
 
-TEST(FPackageAssetTests, OnlyPersistentSaveBroadcastsPackageSaved)
+TEST_F(FPackageAssetTests, OnlyPersistentSaveBroadcastsPackageSaved)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -11081,7 +11031,7 @@ TEST(FPackageAssetTests, OnlyPersistentSaveBroadcastsPackageSaved)
 	EXPECT_FALSE(Package->IsDirty());
 }
 
-TEST(FPackageAssetTests, SequentialPackageSavesPublishEarlierPackagesBeforeLaterFailure)
+TEST_F(FPackageAssetTests, SequentialPackageSavesPublishEarlierPackagesBeforeLaterFailure)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath FirstPath;
@@ -11127,7 +11077,7 @@ TEST(FPackageAssetTests, SequentialPackageSavesPublishEarlierPackagesBeforeLater
 	EXPECT_TRUE(Durin::FindPackageExact(BlockedPath));
 }
 
-TEST(FPackageAssetTests, OrdinarySavesAreDeterministic)
+TEST_F(FPackageAssetTests, OrdinarySavesAreDeterministic)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -11161,7 +11111,7 @@ TEST(FPackageAssetTests, OrdinarySavesAreDeterministic)
 
 }
 
-TEST(FPackageAssetTests, LoadsExternalDependenciesAndPreventsPrematureUnload)
+TEST_F(FPackageAssetTests, LoadsExternalDependenciesAndPreventsPrematureUnload)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath DependencyPath;
@@ -11199,7 +11149,7 @@ TEST(FPackageAssetTests, LoadsExternalDependenciesAndPreventsPrematureUnload)
 	EXPECT_TRUE(Durin::FindPackageExact(DependencyPath));
 }
 
-TEST(FPackageAssetTests, RuntimeStrongReferencePreventsUnloadAndRestoresResidency)
+TEST_F(FPackageAssetTests, RuntimeStrongReferencePreventsUnloadAndRestoresResidency)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath TargetPath, OwnerPath;
@@ -11232,7 +11182,7 @@ TEST(FPackageAssetTests, RuntimeStrongReferencePreventsUnloadAndRestoresResidenc
 	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(TargetPath));
 }
 
-TEST(FPackageAssetTests, RejectsTruncatedPackagesWithoutCachingPartialObjects)
+TEST_F(FPackageAssetTests, RejectsTruncatedPackagesWithoutCachingPartialObjects)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -11253,9 +11203,9 @@ TEST(FPackageAssetTests, RejectsTruncatedPackagesWithoutCachingPartialObjects)
 	EXPECT_EQ(Durin::FindResidentPackage(Path), nullptr);
 }
 
-TEST(FPackageAssetTests, RepeatedRenameKeepsSavedAliasesResolvable)
-{
 #if DURIN_WITH_EDITOR
+TEST_F(FPackageAssetTests, RepeatedRenameKeepsSavedAliasesResolvable)
+{
 	InitializeAssetTests();
 	Durin::FPackagePath First, Second, Third;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/RepeatedA", First));
@@ -11270,14 +11220,10 @@ TEST(FPackageAssetTests, RepeatedRenameKeepsSavedAliasesResolvable)
 	EXPECT_EQ(Durin::ResolvePackagePathForOperation(Second).FinalPath, Third);
 	EXPECT_EQ(Asset->GetPackage()->GetPackagePathIdentity(), Third);
 	EXPECT_EQ(Asset->GetName(), Third.GetPackageName());
-#else
-	GTEST_SKIP() << "Object rename requires Editor AssetTools.";
-#endif
 }
 
-TEST(FPackageAssetTests, RenameSavesMountedReferencersToNewIdentity)
+TEST_F(FPackageAssetTests, RenameSavesMountedReferencersToNewIdentity)
 {
-#if DURIN_WITH_EDITOR
 	InitializeAssetTests();
 	Durin::FPackagePath OldPath, NewPath, OwnerPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/MoveDependency", OldPath));
@@ -11297,12 +11243,10 @@ TEST(FPackageAssetTests, RenameSavesMountedReferencersToNewIdentity)
 	EXPECT_NE(std::ranges::find(OwnerData->Dependencies, NewPath), OwnerData->Dependencies.end());
 	EXPECT_EQ(std::ranges::find(OwnerData->Dependencies, OldPath), OwnerData->Dependencies.end());
 	EXPECT_EQ(Dependency->GetName(), NewPath.GetPackageName());
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
+#endif
 
-TEST(FPackageAssetTests, PackageRemovalValidatesEveryResidentBeforeRetiringAny)
+TEST_F(FPackageAssetTests, PackageRemovalValidatesEveryResidentBeforeRetiringAny)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath FirstPath, SecondPath;
@@ -11329,7 +11273,7 @@ TEST(FPackageAssetTests, PackageRemovalValidatesEveryResidentBeforeRetiringAny)
 	EXPECT_TRUE(std::filesystem::exists(Packages.back().PhysicalPath));
 }
 
-TEST(FPackageAssetTests, PackageRemovalRejectsNativeAndUnsavedLiveReferencesBeforeRetiringBatch)
+TEST_F(FPackageAssetTests, PackageRemovalRejectsNativeAndUnsavedLiveReferencesBeforeRetiringBatch)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -11371,7 +11315,7 @@ TEST(FPackageAssetTests, PackageRemovalRejectsNativeAndUnsavedLiveReferencesBefo
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(SecondPath));
 }
 
-TEST(FPackageAssetTests, PackageRemovalReleasesInternalReferencesAndPublishesOnlyAbsentFiles)
+TEST_F(FPackageAssetTests, PackageRemovalReleasesInternalReferencesAndPublishesOnlyAbsentFiles)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath TargetPath, OwnerPath;
@@ -11413,7 +11357,7 @@ TEST(FPackageAssetTests, PackageRemovalReleasesInternalReferencesAndPublishesOnl
 	EXPECT_EQ(Durin::FindPackageExact(OwnerPath), nullptr);
 }
 
-TEST(FPackageAssetTests, DeletesUnreferencedAssetAndRegistryEntry)
+TEST_F(FPackageAssetTests, DeletesUnreferencedAssetAndRegistryEntry)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -11432,7 +11376,7 @@ TEST(FPackageAssetTests, DeletesUnreferencedAssetAndRegistryEntry)
 	EXPECT_EQ(Durin::FindResidentPackage(Path), nullptr);
 }
 
-TEST(FPackageAssetTests, UnloadsAndDeletesLoadedUnreferencedAsset)
+TEST_F(FPackageAssetTests, UnloadsAndDeletesLoadedUnreferencedAsset)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -11450,7 +11394,7 @@ TEST(FPackageAssetTests, UnloadsAndDeletesLoadedUnreferencedAsset)
 	));
 }
 
-TEST(FPackageAssetTests, RejectsDeletingReferencedAssetWithoutChangingDisk)
+TEST_F(FPackageAssetTests, RejectsDeletingReferencedAssetWithoutChangingDisk)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath DependencyPath, OwnerPath;
@@ -11479,7 +11423,7 @@ TEST(FPackageAssetTests, RejectsDeletingReferencedAssetWithoutChangingDisk)
 	));
 }
 
-TEST(FPackageAssetTests, PackageInspectionDoesNotLeaveTemporaryDependenciesLoaded)
+TEST_F(FPackageAssetTests, PackageInspectionDoesNotLeaveTemporaryDependenciesLoaded)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath DependencyPath, OwnerPath;
@@ -11502,7 +11446,7 @@ TEST(FPackageAssetTests, PackageInspectionDoesNotLeaveTemporaryDependenciesLoade
 	EXPECT_EQ(Durin::FindResidentPackage(DependencyPath), nullptr);
 }
 
-TEST(FPackageAssetTests, LegacyPackageIsExplicitlyUnsupportedWithoutCatalogMutation)
+TEST_F(FPackageAssetTests, LegacyPackageIsExplicitlyUnsupportedWithoutCatalogMutation)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath Path;
@@ -11549,7 +11493,7 @@ TEST(FPackageAssetTests, LegacyPackageIsExplicitlyUnsupportedWithoutCatalogMutat
 	));
 }
 
-TEST(FPackageAssetTests, ManualScanMountsRequireExplicitAdmissionBeforeLoading)
+TEST_F(FPackageAssetTests, ManualScanMountsRequireExplicitAdmissionBeforeLoading)
 {
 	InitializeAssetTests();
 	const std::filesystem::path Root =
@@ -11619,7 +11563,7 @@ TEST(FPackageAssetTests, ManualScanMountsRequireExplicitAdmissionBeforeLoading)
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, PersistentRegistryReconcilesChangesAndRecoversFromInvalidCache)
+TEST_F(FPackageAssetTests, PersistentRegistryReconcilesChangesAndRecoversFromInvalidCache)
 {
 	InitializeAssetTests();
 	const auto WorkRoot = Durin::Testing::GetTestWorkDirectory() / "RegistryReconciliation";
@@ -11768,7 +11712,7 @@ TEST(FPackageAssetTests, PersistentRegistryReconcilesChangesAndRecoversFromInval
 	EXPECT_FALSE(BlockedCacheRefresh.CatalogCacheWarning.empty());
 }
 
-TEST(FPackageAssetTests, RegistryDuplicatePathsReadOnlyTheAcceptedReferenceSource)
+TEST_F(FPackageAssetTests, RegistryDuplicatePathsReadOnlyTheAcceptedReferenceSource)
 {
 	InitializeAssetTests();
 	const auto WorkRoot =
@@ -11831,9 +11775,9 @@ TEST(FPackageAssetTests, RegistryDuplicatePathsReadOnlyTheAcceptedReferenceSourc
 		}));
 }
 
-TEST(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnoresWriteFailures)
-{
 #if DURIN_WITH_EDITOR
+TEST_F(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnoresWriteFailures)
+{
 	InitializeAssetTests();
 	const auto WorkRoot = Durin::Testing::GetTestWorkDirectory() / "RegistryMutationLifecycle";
 	const auto ContentRoot = WorkRoot / "Content";
@@ -11923,12 +11867,10 @@ TEST(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnoresW
 	ASSERT_TRUE(Retried);
 	EXPECT_EQ(Retried.CatalogStats.Reused, 1u);
 	EXPECT_EQ(Retried.CatalogStats.Reparsed, 0u);
-#else
-	GTEST_SKIP() << "Asset relocation and redirector repair require Editor AssetTools.";
-#endif
 }
+#endif
 
-TEST(FPackageAssetTests, SoftReferenceCacheUsesCheapMetadataAndFullValidationWithoutLoadingTargets)
+TEST_F(FPackageAssetTests, SoftReferenceCacheUsesCheapMetadataAndFullValidationWithoutLoadingTargets)
 {
 	InitializeAssetTests();
 	const auto CacheRoot =
@@ -12020,6 +11962,7 @@ TEST(FPackageAssetTests, SoftReferenceCacheUsesCheapMetadataAndFullValidationWit
 	EXPECT_NE(RecoveredCache, Durin::FByteBuffer(CorruptCache.begin(), CorruptCache.end()));
 }
 
+#if DURIN_WITH_EDITOR
 namespace
 {
 	class FCookShaderStub final : public Durin::IShaderBuildModule
@@ -12090,7 +12033,7 @@ namespace
 	};
 }
 
-TEST(FPackageAssetTests, CookPropagatesShaderCompletionWithoutPollingForClassification)
+TEST_F(FPackageAssetTests, CookPropagatesShaderCompletionWithoutPollingForClassification)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -12127,7 +12070,7 @@ TEST(FPackageAssetTests, CookPropagatesShaderCompletionWithoutPollingForClassifi
 	EXPECT_EQ(Result.ShaderDiagnostic, "shader library failed");
 }
 
-TEST(FPackageAssetTests, CookReusesDeclaredInputsAndLoadsOrdinaryPackages)
+TEST_F(FPackageAssetTests, CookReusesDeclaredInputsAndLoadsOrdinaryPackages)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -12305,7 +12248,7 @@ TEST(FPackageAssetTests, CookReusesDeclaredInputsAndLoadsOrdinaryPackages)
 	}
 }
 
-TEST(FPackageAssetTests, CookDeclaredFilesValuesAndBuildOnlyPackagesControlReuse)
+TEST_F(FPackageAssetTests, CookDeclaredFilesValuesAndBuildOnlyPackagesControlReuse)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -12405,7 +12348,7 @@ TEST(FPackageAssetTests, CookDeclaredFilesValuesAndBuildOnlyPackagesControlReuse
 	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "TestAssets/BuildInput2.dasset"));
 }
 
-TEST(FPackageAssetTests, CookReadsOrdinaryLazyBulk)
+TEST_F(FPackageAssetTests, CookReadsOrdinaryLazyBulk)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -12437,7 +12380,7 @@ TEST(FPackageAssetTests, CookReadsOrdinaryLazyBulk)
 	EXPECT_EQ(Result.InputFailure.Status, ECookInputStatus::IoError);
 }
 
-TEST(FPackageAssetTests, CookResolvesAliasesAndDiscoversExternalRoots)
+TEST_F(FPackageAssetTests, CookResolvesAliasesAndDiscoversExternalRoots)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -12476,7 +12419,7 @@ TEST(FPackageAssetTests, CookResolvesAliasesAndDiscoversExternalRoots)
 	EXPECT_EQ(Result.Packages.front().PackagePath, B);
 }
 
-TEST(FPackageAssetTests, CookOfflineMeshPreparationDoesNotScheduleEditorCompilation)
+TEST_F(FPackageAssetTests, CookOfflineMeshPreparationDoesNotScheduleEditorCompilation)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -12516,8 +12459,9 @@ TEST(FPackageAssetTests, CookOfflineMeshPreparationDoesNotScheduleEditorCompilat
 	for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished))
 		if (auto* Package = Object->GetPackage()) EXPECT_NE(Package->GetPackagePath(), Path.ToString());
 }
+#endif
 
-TEST(FPackageAssetTests, CustomVersionsPersistAndValidateBeforeConstruction)
+TEST_F(FPackageAssetTests, CustomVersionsPersistAndValidateBeforeConstruction)
 {
 	struct FRequirementScope
 	{
@@ -12564,7 +12508,7 @@ TEST(FPackageAssetTests, CustomVersionsPersistAndValidateBeforeConstruction)
 		EXPECT_FALSE(Object->GetLoadedCustomVersion(ArchiveCustomVersionGuid).has_value());
 }
 
-TEST(FPackageAssetTests, CustomVersionDeclarationsSurviveDefaultOmissionAndRejectPassDrift)
+TEST_F(FPackageAssetTests, CustomVersionDeclarationsSurviveDefaultOmissionAndRejectPassDrift)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -12594,19 +12538,11 @@ TEST(FPackageAssetTests, CustomVersionDeclarationsSurviveDefaultOmissionAndRejec
 	EXPECT_EQ(Bytes, Before);
 }
 
-TEST(FPackageAssetTests, ClosingSaveAdmissionStillPublishesSubmittedPackage)
+TEST_F(FPackageAssetTests, ClosingSaveAdmissionStillPublishesSubmittedPackage)
 {
 	using namespace Durin;
 	InitializeAssetTests();
-	const bool bOwnScheduler = !IsTaskSchedulerRunning();
-	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	PackageSavePrivate::SetAsyncSaveAdmission(true);
-	struct FSchedulerScope
-	{
-		bool bOwn;
-		~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); }
-	} Scheduler{bOwnScheduler};
+	FAsyncSaveScope Saves;
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/SubmittedProtectedSave", Path));
 	DObject* Asset = nullptr;

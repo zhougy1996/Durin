@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
 #include "GPUScene.h"
@@ -115,10 +116,7 @@ namespace Durin
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_EQ(GDynamicRHI, nullptr);
-		Durin::Testing::FScopedTaskEnvironment Scheduler;
-		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
+		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 		{
 			EnqueueRenderCommand("CheckPartialBufferCopy", CheckPartialBufferCopy);
 			FlushRenderingCommands();
@@ -273,7 +271,5 @@ namespace Durin
 			Scene.Reset();
 			FlushRenderingCommands();
 		}
-		ShutdownRenderingThread();
-		Durin::RHIExit();
 	}
 }

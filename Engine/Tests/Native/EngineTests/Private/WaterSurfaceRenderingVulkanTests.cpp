@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "../../MaterialTestCompilation.h"
 #include "PreDisplayReadbackTestSupport.h"
@@ -40,7 +41,6 @@ namespace
 {
 	// The UV stream retains the undisplaced XY position.
 	// Keep the proof independent of plugin code and renderer extensions.
-#if DURIN_WITH_EDITOR
 	auto MakeWaterPathInput(bool Displace) -> Durin::MIR::FCompilerInput
 	{
 		using namespace Durin;
@@ -90,7 +90,6 @@ namespace
 		Input.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).ExpressionIndex = Offset;
 		return Input;
 	}
-#endif
 
 	auto MakeWaterPathGrid(std::optional<double> Time = {}) -> std::unique_ptr<Durin::FStaticMeshRenderData>
 	{
@@ -137,20 +136,14 @@ namespace
 	}
 }
 
-#if DURIN_WITH_EDITOR
 TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelectable)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("WaterRenderingPath");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		auto AnimatedInput = MakeWaterPathInput(true), ReferenceInput = MakeWaterPathInput(false);
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(AnimatedInput.Environment));
@@ -220,7 +213,6 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 			}
 			EXPECT_LT(Different, 192u * 108u / 100u) << "CPU/GPU displaced grid differs at time " << Times[I];
 			EXPECT_GT(Visible, 4000u);
-#if DURIN_WITH_EDITOR
 			FHitProxyRenderRequest Selection;
 			Selection.View = FSceneView(View);
 			Selection.View.SetViewRectangle(View.UnconstrainedViewRect);
@@ -241,7 +233,6 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 			FHitProxyPixel Center;
 			ASSERT_TRUE(Map->ReadPixel(96, 54, Center));
 			EXPECT_EQ(Center.Id.Value, 740u);
-#endif
 		}
 		EXPECT_NE(Pixels[0], Pixels[1]);
 		View.MaterialTimeSeconds = Times.front();
@@ -262,13 +253,8 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("Water"));
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("SingleLayerWater");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 
 	FMaterialCompilerEnvironment Environment;
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment, VulkanShaderTarget));
@@ -519,13 +505,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	using P = EMaterialProperty;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("WaterVolume");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 
 	FMaterialCompilerEnvironment Environment;
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment, VulkanShaderTarget));
@@ -814,13 +795,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	using P = EMaterialProperty;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("WaterReflection");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	TStrongObjectPtr<DTextureCube> Cube(NewObject<DTextureCube>());
 	auto CubeData = std::make_unique<FTextureCubePlatformData>();
 	CubeData->PixelFormat = EPixelFormat::RGBA32_FLOAT;
@@ -1035,4 +1011,3 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 		EXPECT_EQ(Center(Foreground, Channel), Center(ForegroundDisabled, Channel));
 	EXPECT_NE(Foreground.HDR, ForegroundDisabled.HDR);
 }
-#endif

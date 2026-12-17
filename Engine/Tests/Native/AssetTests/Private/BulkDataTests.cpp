@@ -1,3 +1,5 @@
+#include "NativeRenderingThreadEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
@@ -51,23 +53,6 @@ namespace
 		}
 	};
 
-	class FPackageEnvironment final : public Testing::FAssetEnvironment
-	{
-	public:
-		auto SetUp() -> void override
-		{
-			// Package policy tests intentionally stop and restart these workers.
-			ASSERT_TRUE(InitializeTaskScheduler(2));
-			FAssetEnvironment::SetUp();
-		}
-
-		auto TearDown() -> void override
-		{
-			FAssetEnvironment::TearDown();
-			ShutdownTaskScheduler();
-		}
-	};
-
 	// Holds a read open until explicitly released; the timeout keeps failure
 	// cleanup bounded even if an assertion exits before explicit release.
 	class FBlockedPackageResource final : public FPackageResource
@@ -88,10 +73,21 @@ namespace
 	};
 
 	[[maybe_unused]] testing::Environment* GPackageEnvironment =
-		testing::AddGlobalTestEnvironment(new FPackageEnvironment);
+		testing::AddGlobalTestEnvironment(new Testing::FAssetEnvironment);
 }
 
-TEST(FBulkDataTests, DefaultValueIsEmpty)
+using FBulkDataTests = Durin::Testing::FTaskTest;
+using FEditorBulkDataTests = Durin::Testing::FTaskTest;
+using FPackageResourceRangeTests = Durin::Testing::FTaskTest;
+using FRuntimeBulkDataTests = Durin::Testing::FTaskTest;
+
+class FPackageResourceTests : public testing::Test
+{
+protected:
+	std::optional<Durin::Testing::FScopedTaskEnvironment> Workers{std::in_place};
+};
+
+TEST_F(FBulkDataTests, DefaultValueIsEmpty)
 {
 	FBulkData Value;
 	EXPECT_EQ(Value.GetState(), EBulkDataState::Empty);
@@ -100,7 +96,7 @@ TEST(FBulkDataTests, DefaultValueIsEmpty)
 	EXPECT_EQ(Value.AcquireRead().error().Code, EBulkReadError::Empty);
 }
 
-TEST(FBulkDataTests, DetachedLocksResizeAndCopyOnWrite)
+TEST_F(FBulkDataTests, DetachedLocksResizeAndCopyOnWrite)
 {
 	const Durin::FByteBuffer Bytes = MakeBytes({1, 2, 3, 4});
 	FBulkData First;
@@ -140,7 +136,7 @@ TEST(FBulkDataTests, DetachedLocksResizeAndCopyOnWrite)
 	EXPECT_EQ(Second.TryUnload(), EBulkUnloadResult::NotResident);
 }
 
-TEST(FPackageResourceTests, LoadsUnloadsAndRetiresAttachedBulkData)
+TEST_F(FPackageResourceTests, LoadsUnloadsAndRetiresAttachedBulkData)
 {
 	const uint64 Size = EditorBulkDataExternalThreshold + 1;
 	Durin::FByteBuffer Segment(static_cast<size_t>(Size), std::byte{0x6a});
@@ -197,7 +193,7 @@ TEST(FPackageResourceTests, LoadsUnloadsAndRetiresAttachedBulkData)
 	EXPECT_EQ(Value.GetState(), EBulkDataState::Retired);
 }
 
-TEST(FPackageResourceTests, OwnedCaptureDetachesLazyReadsFromCallerStorage)
+TEST_F(FPackageResourceTests, OwnedCaptureDetachesLazyReadsFromCallerStorage)
 {
 	const uint64 Size = EditorBulkDataExternalThreshold + 1;
 	FByteBuffer Segment(static_cast<size_t>(Size), std::byte{0x6a});
@@ -251,7 +247,7 @@ TEST(FPackageResourceTests, OwnedCaptureDetachesLazyReadsFromCallerStorage)
 		[](std::byte Byte) { return Byte == std::byte{0x6a}; }));
 }
 
-TEST(FPackageResourceTests, OwnedCaptureRejectsMismatchedGenerationWithoutAValue)
+TEST_F(FPackageResourceTests, OwnedCaptureRejectsMismatchedGenerationWithoutAValue)
 {
 	const uint64 Size = EditorBulkDataExternalThreshold + 1;
 	FByteBuffer Segment(static_cast<size_t>(Size), std::byte{0x6a});
@@ -301,7 +297,7 @@ TEST(FPackageResourceTests, OwnedCaptureRejectsMismatchedGenerationWithoutAValue
 	EXPECT_TRUE(Handle);
 }
 
-TEST(FPackageResourceTests, AdmissionValidatesEachRangeAndPaddingInOnePass)
+TEST_F(FPackageResourceTests, AdmissionValidatesEachRangeAndPaddingInOnePass)
 {
 	const uint64 FirstSize = EditorBulkDataExternalThreshold + 1;
 	const uint64 SecondOffset = (FirstSize + EditorBulkDataExternalAlignment - 1)
@@ -384,7 +380,7 @@ TEST(FPackageResourceTests, AdmissionValidatesEachRangeAndPaddingInOnePass)
 
 namespace
 {
-	class FPreparedPackageResourceTests : public testing::Test
+	class FPreparedPackageResourceTests : public Testing::FTaskTest
 	{
 	protected:
 		auto SetUp() -> void override
@@ -584,7 +580,7 @@ TEST_F(FPreparedPackageResourceTests, RejectsMainReplacementDuringBulkCapture)
 	EXPECT_EQ(Prepared.GetBulkResource(), Original);
 }
 
-TEST(FPackageResourceTests, AsyncCancellationAndRetirementConserveTerminalResults)
+TEST_F(FPackageResourceTests, AsyncCancellationAndRetirementConserveTerminalResults)
 {
 	auto Resource = std::make_shared<FTestPackageResource>(true);
 	FPackageResourceRequest Cancelled = Resource->ReadRangeAsync(0, 4);
@@ -603,7 +599,7 @@ TEST(FPackageResourceTests, AsyncCancellationAndRetirementConserveTerminalResult
 		EPackageResourceReadStatus::Retired);
 }
 
-TEST(FPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTerminalOutcomes)
+TEST_F(FPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTerminalOutcomes)
 {
 	auto FirstResource = std::make_shared<FBlockedPackageResource>();
 	auto SecondResource = std::make_shared<FBlockedPackageResource>();
@@ -662,7 +658,7 @@ TEST(FPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTerm
 	EXPECT_TRUE(Recovery.GetResult());
 }
 
-TEST(FPackageResourceTests, PollingACompletedErrorPreservesItsReadResult)
+TEST_F(FPackageResourceTests, PollingACompletedErrorPreservesItsReadResult)
 {
 	const auto Request = FPackageResourceRequest::Completed(std::unexpected(FPackageResourceReadError{
 		.Status = EPackageResourceReadStatus::InvalidRange, .Message = "Requested bytes exceed the segment."}));
@@ -676,7 +672,7 @@ TEST(FPackageResourceTests, PollingACompletedErrorPreservesItsReadResult)
 	}
 }
 
-TEST(FPackageResourceTests, IllegalWaitsRaiseContractDiagnostics)
+TEST_F(FPackageResourceTests, IllegalWaitsRaiseContractDiagnostics)
 {
 	EXPECT_DEATH({
 		auto Ready = FPackageResourceRequest::Completed(FSharedByteBuffer{});
@@ -696,7 +692,7 @@ TEST(FPackageResourceTests, IllegalWaitsRaiseContractDiagnostics)
 	}, "");
 }
 
-TEST(FPackageResourceTests, ReadAndTransformErrorsKeepTheirOriginalDiagnostics)
+TEST_F(FPackageResourceTests, ReadAndTransformErrorsKeepTheirOriginalDiagnostics)
 {
 	class FUnavailableResource final : public FPackageResource
 	{
@@ -732,9 +728,9 @@ TEST(FPackageResourceTests, ReadAndTransformErrorsKeepTheirOriginalDiagnostics)
 	}
 }
 
-TEST(FPackageResourceTests, FileReadsRemainAvailableAfterCpuSchedulerClosure)
+TEST_F(FPackageResourceTests, FileReadsRemainAvailableAfterCpuSchedulerClosure)
 {
-	ShutdownTaskScheduler();
+	Workers.reset();
 	auto Resource = std::make_shared<FTestPackageResource>();
 	EXPECT_TRUE(Resource->ReadRangeAsync(0, 4).GetResult());
 	EXPECT_DEATH({
@@ -742,17 +738,11 @@ TEST(FPackageResourceTests, FileReadsRemainAvailableAfterCpuSchedulerClosure)
 			FPackageResourceRequest::Completed(FSharedByteBuffer{}),
 			[](FPackageResourceReadResult Result) { return Result; });
 	}, "");
-	EXPECT_TRUE(InitializeTaskScheduler(2));
 }
 
-TEST(FPackageResourceTests, RenderingThreadWaitsForPackageReadsAndTheirTransformsInOrder)
+TEST_F(FPackageResourceTests, RenderingThreadWaitsForPackageReadsAndTheirTransformsInOrder)
 {
-	if (!GIsGameThreadIdInitialized)
-	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		GIsGameThreadIdInitialized = true;
-	}
-	InitRenderingThread();
+	Testing::FScopedRenderingThread Queue;
 	for (const bool bTransform : {false, true})
 	{
 		SCOPED_TRACE(bTransform ? "Worker transform" : "Direct read");
@@ -787,10 +777,9 @@ TEST(FPackageResourceTests, RenderingThreadWaitsForPackageReadsAndTheirTransform
 		EXPECT_TRUE(LaterCommandFinished.WaitFor(10.0));
 		FlushRenderingCommands();
 	}
-	ShutdownRenderingThread();
 }
 
-TEST(FEditorBulkDataTests, SeparatesInstanceAndContentIdentityWithoutForcedLoad)
+TEST_F(FEditorBulkDataTests, SeparatesInstanceAndContentIdentityWithoutForcedLoad)
 {
 	const std::array Bytes{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
 	FEditorBulkData First(FGuid{1, 2, 3, 4});
@@ -825,7 +814,7 @@ TEST(FEditorBulkDataTests, SeparatesInstanceAndContentIdentityWithoutForcedLoad)
 	EXPECT_EQ(PackageBacked.GetPayload().GetResult().error().Status, EPackageResourceReadStatus::Retired);
 }
 
-TEST(FEditorBulkDataTests, ConcurrentCopiesObserveOneCoherentSnapshot)
+TEST_F(FEditorBulkDataTests, ConcurrentCopiesObserveOneCoherentSnapshot)
 {
 	const std::array Initial{std::byte{1}, std::byte{2}, std::byte{3}};
 	const std::array Replacement{std::byte{9}, std::byte{8}, std::byte{7}, std::byte{6}};
@@ -856,7 +845,7 @@ TEST(FEditorBulkDataTests, ConcurrentCopiesObserveOneCoherentSnapshot)
 	EXPECT_TRUE(Coherent.load(std::memory_order_acquire));
 }
 
-TEST(FEditorBulkDataTests, RejectedPackageSourceRetainsIdentityCauseAndOriginalPayload)
+TEST_F(FEditorBulkDataTests, RejectedPackageSourceRetainsIdentityCauseAndOriginalPayload)
 {
 	FEditorBulkData Value(FGuid{1, 2, 3, 4});
 	const auto Bytes = MakeBytes({9, 8});
@@ -897,7 +886,7 @@ TEST(FEditorBulkDataTests, RejectedPackageSourceRetainsIdentityCauseAndOriginalP
 	EXPECT_TRUE(std::ranges::equal(Value.GetPayload().GetResult()->GetBytes(), Bytes));
 }
 
-TEST(FEditorBulkDataTests, RequestsAndFailedReplacementConserveCapturedState)
+TEST_F(FEditorBulkDataTests, RequestsAndFailedReplacementConserveCapturedState)
 {
 	auto Resource = std::make_shared<FTestPackageResource>(true);
 	FEditorBulkData Value;
@@ -927,7 +916,7 @@ TEST(FEditorBulkDataTests, RequestsAndFailedReplacementConserveCapturedState)
 	EXPECT_TRUE(std::ranges::equal(Value.GetPayload().GetResult()->GetBytes(), Replacement));
 }
 
-TEST(FPackageResourceRangeTests, SharesBoundedStorageFactsAcrossEditorAndRuntimeBulk)
+TEST_F(FPackageResourceRangeTests, SharesBoundedStorageFactsAcrossEditorAndRuntimeBulk)
 {
 	auto Resource = std::make_shared<FTestPackageResource>();
 	const FPackageResourceRange Range{.Resource = Resource, .StoredSize = 4};
@@ -955,7 +944,7 @@ TEST(FPackageResourceRangeTests, SharesBoundedStorageFactsAcrossEditorAndRuntime
 	EXPECT_FALSE(Editor.IsMemoryResident());
 }
 
-TEST(FPackageResourceRangeTests, FailuresOwnRangeFactsAndDistinguishBounds)
+TEST_F(FPackageResourceRangeTests, FailuresOwnRangeFactsAndDistinguishBounds)
 {
 	auto Resource = std::make_shared<FTestPackageResource>();
 	FPackageResourceRange Range{.Resource = Resource, .StoredSize = 4};
@@ -988,7 +977,7 @@ TEST(FPackageResourceRangeTests, FailuresOwnRangeFactsAndDistinguishBounds)
 	EXPECT_EQ(Bounds.error().SegmentExtent, 4u);
 }
 
-TEST(FBulkDataTests, FailedAttachmentRetainsCauseAndExistingDetachedPayload)
+TEST_F(FBulkDataTests, FailedAttachmentRetainsCauseAndExistingDetachedPayload)
 {
 	FBulkData Value;
 	const auto Bytes = MakeBytes({5, 6});
@@ -1025,7 +1014,7 @@ TEST(FBulkDataTests, FailedAttachmentRetainsCauseAndExistingDetachedPayload)
 	EXPECT_TRUE(std::ranges::equal(Read->GetBytes(), Bytes));
 }
 
-TEST(FBulkDataTests, ScopedLocksReleaseOnReturnAndRetainReplacedStorage)
+TEST_F(FBulkDataTests, ScopedLocksReleaseOnReturnAndRetainReplacedStorage)
 {
 	FBulkData Value;
 	{
@@ -1061,7 +1050,7 @@ TEST(FBulkDataTests, ScopedLocksReleaseOnReturnAndRetainReplacedStorage)
 	Moved.Reset();
 }
 
-TEST(FPackageResourceTests, RegistrationRejectsEmptySegmentsWithOwnedDiagnostics)
+TEST_F(FPackageResourceTests, RegistrationRejectsEmptySegmentsWithOwnedDiagnostics)
 {
 	FPackageResourceManager Manager;
 	const auto Empty = Manager.RegisterLoosePackage("/Tests/Empty", "Empty.dasset", {}, {});
@@ -1070,7 +1059,7 @@ TEST(FPackageResourceTests, RegistrationRejectsEmptySegmentsWithOwnedDiagnostics
 	EXPECT_TRUE(Empty.error().Message.contains("Empty.dasset"));
 }
 
-TEST(FPackageResourceTests, BulkMetadataFailuresRetainOwnedFieldContext)
+TEST_F(FPackageResourceTests, BulkMetadataFailuresRetainOwnedFieldContext)
 {
 	FPackageBulkDataEntry Entry{.FieldIndex = 3, .ContentId = {1, 2}};
 	auto Invalid = ValidatePackageBulkDataMetadata({}, std::span{&Entry, 1});
@@ -1095,7 +1084,7 @@ TEST(FPackageResourceTests, BulkMetadataFailuresRetainOwnedFieldContext)
 	EXPECT_TRUE(Registered.error().Message.contains("unsupported flags"));
 }
 
-TEST(FPackageResourceTests, BulkPaddingFailureRetainsExactOffsetAfterSegmentDigestValidation)
+TEST_F(FPackageResourceTests, BulkPaddingFailureRetainsExactOffsetAfterSegmentDigestValidation)
 {
 	const uint64 Size = EditorBulkDataExternalThreshold + 1;
 	const uint64 Offset = (Size + EditorBulkDataExternalAlignment - 1) & ~uint64(EditorBulkDataExternalAlignment - 1);
@@ -1121,7 +1110,7 @@ TEST(FPackageResourceTests, BulkPaddingFailureRetainsExactOffsetAfterSegmentDige
 	EXPECT_TRUE(ValidatePackageBulkDataSegment({.Extent = Bytes.size(), .Digest = FXxHash128::HashBuffer(Bytes)}, Entries, Bytes));
 }
 
-TEST(FPackageResourceTests, GenerationFailurePreservesUnownedBackupAndOwnsCause)
+TEST_F(FPackageResourceTests, GenerationFailurePreservesUnownedBackupAndOwnsCause)
 {
 	const auto Root = Durin::Testing::GetTestWorkDirectory() / "TypedResourceRecovery";
 	std::filesystem::create_directories(Root);
@@ -1180,7 +1169,7 @@ TEST(FPackageResourceTests, GenerationFailurePreservesUnownedBackupAndOwnsCause)
 	EXPECT_TRUE(Changed.error().Message.contains("Size: 4"));
 }
 
-TEST(FPackageResourceTests, RejectedReadOwnsRequestedBoundsWithoutAdmittingIo)
+TEST_F(FPackageResourceTests, RejectedReadOwnsRequestedBoundsWithoutAdmittingIo)
 {
 	auto Resource = std::make_shared<FTestPackageResource>();
 	const auto Read = Resource->ReadRange(3, 2);
@@ -1196,7 +1185,7 @@ TEST(FPackageResourceTests, RejectedReadOwnsRequestedBoundsWithoutAdmittingIo)
 	EXPECT_TRUE(Invalid.error().Message.contains("request is invalid"));
 }
 
-TEST(FRuntimeBulkDataTests, ContentRevisionRejectsReplacementAndWritesWithoutReadChurn)
+TEST_F(FRuntimeBulkDataTests, ContentRevisionRejectsReplacementAndWritesWithoutReadChurn)
 {
 	using namespace Durin;
 	const auto Bytes = MakeBytes({1, 2, 3, 4});

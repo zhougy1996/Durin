@@ -2,7 +2,7 @@
 
 #include "HAL/PlatformLibrary.h"
 #include "HAL/PlatformProcess.h"
-#include "NativeRHIBackendTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "Shader/IShaderBuildModule.h"
 
 #include "Modules/ModuleManager.h"
@@ -25,7 +25,7 @@ namespace Durin
 {
 	static auto QualifyCompleteGameLibrary(bool Metal) -> void
 	{
-	Durin::Testing::FScopedRHIBackendOverride Backend(Metal ? "metal" : "vulkan");
+	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", Metal ? "metal" : "vulkan");
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 		FShaderOperationResult Error;

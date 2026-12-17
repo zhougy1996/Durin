@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHITransition.h"
 #include "ShaderCore.h"
@@ -91,11 +92,7 @@ namespace Durin::VulkanRHI
 		const FRHIPresentationTarget Target{.PlatformTarget = Window->GetPresentationTarget()};
 		ASSERT_TRUE(Target.IsValid());
 		std::atomic<bool> PrefixReplayed = false;
-		struct FRenderingScope
-		{
-			FRenderingScope() { InitRenderingThread(); }
-			~FRenderingScope() { ShutdownRenderingThread(); }
-		} RenderingScope;
+		Durin::Testing::FScopedRenderingThread RenderingScope;
 		EXPECT_FALSE(IsInRHIExecutionThread());
 		ENQUEUE_RENDER_COMMAND(RecordViewportPrefix)([&](FRHICommandListImmediate& Commands) {
 			Commands.EnqueueLambda([&] { PrefixReplayed = true; });
@@ -497,11 +494,7 @@ namespace Durin::VulkanRHI
 			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 			GIsGameThreadIdInitialized = true;
 		}
-		struct FRenderingThreadScope
-		{
-			FRenderingThreadScope() { InitRenderingThread(); }
-			~FRenderingThreadScope() { ShutdownRenderingThread(); }
-		} RenderingThreadScope;
+		Durin::Testing::FScopedRenderingThread RenderingThreadScope;
 
 		FRHICommandListImmediate& RHICmdList =
 			FRHICommandListImmediate::Get();

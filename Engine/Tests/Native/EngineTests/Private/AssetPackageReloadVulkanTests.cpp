@@ -1,3 +1,5 @@
+#include "NativeRenderingEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "Modules/ModuleManager.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
@@ -134,6 +136,7 @@ auto SaveEvidence(std::string_view Name, const FByteBuffer& Pixels) -> void
 
 TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFromDisk)
 {
+	Durin::Testing::FScopedTaskEnvironment Tasks({.bGameThreadExecutor = true});
 	InitializeDObjectSystem();
 	InitializeAssetCompilingManager();
 	Testing::FScopedMountRegistryFixture Mounts;
@@ -142,13 +145,9 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	Testing::RegisterMountPointForTests("/ReloadScene/", Root.generic_string() + "/");
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness RendererLifecycle("AssetPackageReloadVulkan");
-	RendererLifecycle.Start(Renderer);
+
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	FReloadSceneEngine Engine;
 	FScene* Scene = Engine.InstallScene(Renderer.CreateScene());
 	GEngine = &Engine;
@@ -278,12 +277,6 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(VolumePath));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	FlushRenderingCommands();
-	RendererLifecycle.Shutdown();
 	FlushRenderingCommands();
-	ShutdownRenderingThread();
-	FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-	RHIExit();
-	ShutdownAssetCompilingManager();
-	ShutdownTaskScheduler();
 }
 }

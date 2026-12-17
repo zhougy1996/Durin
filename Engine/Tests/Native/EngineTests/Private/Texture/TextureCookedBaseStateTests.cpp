@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "NativePackageTestSupport.h"
 #include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
@@ -81,7 +82,7 @@ namespace
 	}
 }
 
-TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentities)
+TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentities)
 {
 	std::optional<Durin::UnifiedError::FError> Texture2DLoadError;
 	std::optional<Durin::UnifiedError::FError> TextureCubeLoadError;
@@ -107,18 +108,7 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 
 	Durin::Testing::FScopedAssetRuntimeForTests AssetRuntime;
 	ASSERT_TRUE(AssetRuntime.RestartCooked(Root));
-	struct FRestoreTaskRuntime
-	{
-		bool bGameTasksWereAccepting = Durin::IsGameThreadAcceptingTasks();
-		~FRestoreTaskRuntime()
-		{
-			EXPECT_TRUE(Durin::InitializeTaskScheduler(2));
-			if (bGameTasksWereAccepting) EXPECT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-		}
-	} RestoreTasks;
-	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	Durin::ShutdownTaskSystem();
-	ASSERT_TRUE(Durin::InitializeTaskScheduler(2)); // Package-object loading uses the existing asset IO runtime.
+	std::optional<Durin::Testing::FScopedTaskEnvironment> Workers(std::in_place);
 	ASSERT_FALSE(Durin::IsGameThreadAcceptingTasks());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
@@ -161,7 +151,7 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 	EXPECT_FALSE(Volume->HasAnyObjectFlags(Durin::EObjectFlags::Standalone));
 	EXPECT_FALSE(Volume->GetSource().IsValid());
 	EXPECT_EQ(Volume->GetAssetImportData(), nullptr);
-	Durin::ShutdownTaskSystem();
+	Workers.reset();
 	ASSERT_FALSE(Durin::IsTaskSchedulerRunning());
 	ASSERT_NO_FATAL_FAILURE(ExpectLazyCookedInstall(*Texture2D));
 	ASSERT_TRUE(Texture2D->GetPlatformData()->IsValid());
@@ -182,7 +172,7 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 	EXPECT_FALSE(Durin::IsTaskSchedulerRunning());
 	EXPECT_FALSE(Durin::IsGameThreadAcceptingTasks());
 	// Background work can also finish without installing a Game task executor.
-	ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
+	Workers.emplace();
 	const auto AsyncReload = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Texture2DPath), Durin::EObjectLoadFlags::NoWarn);
 	ASSERT_TRUE(AsyncReload);
 	EXPECT_FALSE(AsyncReload->HasPlatformData());
@@ -194,24 +184,11 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 	ASSERT_TRUE(Durin::UnloadPackage(Texture2DPath));
 }
 
-TEST(FTextureCookedBaseStateTests, AssetShutdownRetiresDecodesAndPublicationsWithoutPumpingUnrelatedWork)
+TEST_F(FTextureCookedBaseStateTests, AssetShutdownRetiresDecodesAndPublicationsWithoutPumpingUnrelatedWork)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	struct FRestoreTasks
-	{
-		std::optional<FTaskSchedulerConfig> Config = GetTaskSchedulerConfig();
-		bool bGame = IsGameThreadAcceptingTasks();
-		~FRestoreTasks()
-		{
-			ShutdownTaskSystem();
-			if (Config) EXPECT_TRUE(InitializeTaskScheduler(*Config));
-			if (bGame) EXPECT_TRUE(InitializeGameThreadTaskExecutor());
-		}
-	} Restore;
-	ShutdownTaskSystem();
-	ASSERT_TRUE(InitializeTaskScheduler(2));
+	Testing::FScopedTaskEnvironment Workers;
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(CopyFixtureTree("CookedPackages")));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));

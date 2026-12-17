@@ -1,3 +1,5 @@
+#include "NativeRenderingEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "Materials/Material.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "Modules/ModuleManager.h"
@@ -187,29 +189,27 @@ namespace
 static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::DTextureCube& SpecifiedCube,
     const std::filesystem::path& CaptureDirectory);
 
-class FSkyBoxVulkanTests : public testing::Test
+class FSkyBoxVulkanTests : public Durin::Testing::TTaskTest<2, true>
 {
 protected:
+	inline static std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering;
 	static void SetUpTestSuite()
 	{
+		ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
 		Durin::Testing::LoadAssetBuildModulesForTests();
 		using namespace Durin;
 		InitializeDObjectSystem();
-		if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("RenderCore");
-		ASSERT_TRUE(Durin::RHIInit(Durin::ERHIInitializationMode::Headless));
-		InitRenderingThread();
+		Rendering.emplace(ERHIBackend::Vulkan);
 	}
 
 	static void TearDownTestSuite()
 	{
 		using namespace Durin;
 		ShutdownAssetCompilingManager();
-		ShutdownRenderingThread();
-		Durin::RHIExit();
-		ShutdownTaskSystem();
+		Rendering.reset();
+		TTaskTest::TearDownTestSuite();
 	}
 };
 

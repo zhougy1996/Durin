@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "CoreMinimal.h"
 #include "MeshShaderEnvironment.h"
 #include "ComponentPSOPrecacheTestSupport.h"
@@ -62,12 +63,8 @@ TEST(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRet
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("MaterialPSOPrecacheIntegration");
-	Lifecycle.Start(Renderer);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	std::vector<FMaterialPSOPrecacheRequestID> SurvivingRequests;
 	{
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -163,9 +160,8 @@ TEST(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRet
 		EXPECT_NE(SurvivingRequests[0].GetValue(), Root[0].GetValue());
 		PumpUntilFinished(SurvivingRequests);
 	}
-	Lifecycle.Shutdown();
+	Rendering.ReleaseRenderer();
 	for (const auto& Request : SurvivingRequests) EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-	ShutdownRenderingThread(); Durin::RHIExit();
 }
 
 TEST(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateCurrentProxyBatch)
@@ -176,13 +172,8 @@ TEST(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateCur
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
-	FRendererModule Renderer; FModuleTestHarness Lifecycle("ComponentPSOPrecacheIntegration"); Lifecycle.Start(Renderer);
-	struct FRendererCleanup
-	{
-		FModuleTestHarness& Lifecycle;
-		~FRendererCleanup() { Lifecycle.Shutdown(); ShutdownRenderingThread(); Durin::RHIExit(); }
-	} RendererCleanup{Lifecycle};
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	ASSERT_TRUE(DMaterial::InitDefaultMaterials());
 	struct FDefaultMaterialCleanup
 	{

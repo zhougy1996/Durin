@@ -1,3 +1,5 @@
+#include "NativeRenderingEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "GBufferReadbackTestSupport.h"
 #include "RHITransition.h"
 #include "SceneViewExtension.h"
@@ -109,6 +111,7 @@ namespace
 	public:
 		auto SetUp() -> void override
 		{
+			Tasks.emplace();
 			InitializeDObjectSystem();
 			Durin::InitializeAssetCompilingManager();
 			MountRegistry = std::make_unique<
@@ -121,11 +124,15 @@ namespace
 		{
 			Durin::ShutdownAssetCompilingManager();
 			MountRegistry.reset();
+			Tasks.reset();
 		}
 
 	private:
 		std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture>
 			MountRegistry;
+
+	private:
+		std::optional<Durin::Testing::FScopedTaskEnvironment> Tasks;
 	};
 
 	[[maybe_unused]] testing::Environment* GGBufferQualificationEnvironment =
@@ -425,15 +432,9 @@ namespace
 
 TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndMemoryGates)
 {
-	if (!Durin::GIsGameThreadIdInitialized)
-	{
-		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-		Durin::GIsGameThreadIdInitialized = true;
-	}
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(Durin::GDynamicRHI, nullptr);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto* Vulkan = static_cast<Durin::VulkanRHI::IVulkanDynamicRHI*>(
 		Durin::GDynamicRHI);
 	vk::PhysicalDeviceProperties DeviceProperties{};
@@ -446,10 +447,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		&& vk::apiVersionMajor(DeviceProperties.apiVersion) == 1u
 		&& vk::apiVersionMinor(DeviceProperties.apiVersion) == 4u
 		&& vk::apiVersionPatch(DeviceProperties.apiVersion) == 325u;
-	Durin::InitRenderingThread();
-	Durin::FRendererModule Renderer;
-	Durin::FModuleTestHarness RendererLifecycle("GBufferQualificationTest");
-	RendererLifecycle.Start(Renderer);
+	auto& Renderer = Rendering.GetRenderer();
 	Durin::SetViewRenderTelemetrySink(CaptureTelemetry);
 
 	auto StaticQuad = MakeStaticQuad();
@@ -2129,10 +2127,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	Durin::FlushRenderingCommands();
 	SpecularAASceneOwner.Reset();
 	SceneOwner.Reset();
-	RendererLifecycle.Shutdown();
 	Durin::SetViewRenderTelemetrySink(nullptr);
-	Durin::ShutdownRenderingThread();
-	Durin::RHIExit();
 }
 
 TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
@@ -2141,12 +2136,8 @@ TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 	GIsGameThreadIdInitialized = true;
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("BloomCameraTrack");
-	Lifecycle.Start(Renderer);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 
 	auto Quad = MakeStaticQuad();
 	FSceneTestOwner Scene;
@@ -2154,7 +2145,6 @@ TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
 	{
 		FSceneTestOwner& Scene;
 		FStaticMeshRenderData& Quad;
-		FModuleTestHarness& Lifecycle;
 		~FCleanup()
 		{
 			Scene.Reset();
@@ -2162,12 +2152,8 @@ TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
 				Quad.ReleaseResources();
 			});
 			FlushRenderingCommands();
-			Lifecycle.Shutdown();
-			ShutdownRenderingThread();
-			FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-			RHIExit();
 		}
-	} Cleanup{Scene, *Quad, Lifecycle};
+	} Cleanup{Scene, *Quad};
 	EnqueueRenderCommand("GBufferQualification", [&](FRHICommandListImmediate& Commands) {
 		ASSERT_TRUE(Quad->InitResources(Commands));
 	});

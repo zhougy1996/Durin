@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "NativePackageNotificationTestSupport.h"
 #include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
@@ -19,7 +20,6 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"
-#include "Threading/RunnableThread.h"
 #include "Texture/TexturePlatformDataTestFixtures.h"
 #include "Threading/RunnableThread.h"
 
@@ -28,6 +28,10 @@
 namespace
 {
 	using namespace Durin;
+
+	[[maybe_unused]] auto* GameTasks = testing::AddGlobalTestEnvironment(
+		new Durin::Testing::FTaskEnvironment({.bGameThreadExecutor = true}));
+
 	using namespace Durin::AssetForge::Builtins;
 
 	auto MakeNormalPixels(bool bVaried) -> FByteBuffer
@@ -266,7 +270,7 @@ namespace
 		auto SetUp() -> void override
 		{
 			InitializeDObjectSystem();
-			if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+
 			PackageSavePrivate::SetAsyncSaveAdmission(true);
 			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 			const std::string TestName = testing::UnitTest::GetInstance()->current_test_info()->name();

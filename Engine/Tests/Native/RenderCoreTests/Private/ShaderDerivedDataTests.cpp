@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "BuildCacheRecordPrivate.h"
 #include "MetalShaderFormat.h"
 #include "Shader/ShaderCompilerCore.h"
@@ -259,8 +260,7 @@ namespace Durin
 	{
 		using namespace DerivedData;
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 2});
 		class FBlockedCache final : public ICacheBackend
 		{
 		public:

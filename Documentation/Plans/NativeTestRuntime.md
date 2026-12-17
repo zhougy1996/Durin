@@ -4,19 +4,18 @@ Summary: Let native tests select the smallest suitable environment while preserv
 
 Last reviewed: 2026-12-17
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-17
 
 ## Current Status
 
-Stage 3, including Stages 3.1 through 3.4, is complete. Stage 4 has not started.
+Stages 0–5 are complete. All 178 declarations are covered by the
+[current inventory](#stage-5-target-inventory). Windows Debug Editor
+passed 139/139 registrations and Game passed 63/63. The four Editor
+targets touched by the final Game corrections passed again individually.
+See [Stage 5](#stage-5-finish-migration-and-retire-superseded-helpers) for evidence.
 [Native macOS qualification](#deferred-macos-qualification) is deferred until
-a suitable host is available and does not block Stage 3 completion.
-
-Migrate by the environment a test needs so each
-batch removes setup from real consumers and verifies isolation. Scheduler
-ownership is part of Task setup. Use the [inventory](#stage-0-target-inventory)
-as a starting point and confirm current declarations before each batch.
+a suitable host is available and does not block completion.
 
 ## Goal
 
@@ -32,7 +31,7 @@ Use a target-wide GoogleTest environment only when every suite has compatible
 requirements. For mixed targets, use a fixture or a scoped helper. Compose
 typed C++ scopes with RAII and existing GoogleTest hooks. Extend CMake
 `ENVIRONMENTS` only for proven target-wide uses. The names below describe
-planned choices, not new command-line flags or required CMake keywords.
+capabilities. See the authoring guide for the supported CMake keywords.
 
 | Environment | What the test gets |
 | --- | --- |
@@ -54,16 +53,17 @@ or reference-counted lease system.
 
 | Entry and source | Startup, dependency and exit behavior |
 | --- | --- |
-| [Generated main](../../Engine/Tests/NativeTestSupport/Private/NativeTestMain.cpp.in) and [RunNativeTests](../../Engine/Tests/NativeTestSupport/Private/NativeTestSupport.cpp) | Register the game thread, establish profiling and work paths, parse GoogleTest flags and optionally load DDC outside discovery. After the run, shut down the selected DDC module if loaded and stop remaining scheduler workers. Callers start workers. Preserve discovery, sandbox and death-child handling. |
+| [Generated main](../../Engine/Tests/NativeTestSupport/Private/NativeTestMain.cpp.in) and [RunNativeTests](../../Engine/Tests/NativeTestSupport/Private/NativeTestSupport.cpp) | Register the game thread, establish profiling and work paths, parse GoogleTest flags and optionally load DDC outside discovery. After the run, shut down the selected DDC module if loaded only. Task owners join workers before GoogleTest returns. Preserve discovery, sandbox and death-child handling. |
 | [Task environment](../../Engine/Tests/NativeTestSupport/Public/NativeTaskEnvironment.h) and [Core scheduler](../../Engine/Source/Runtime/Core/Private/Tasks/TaskScheduler.cpp) | Scoped, suite and target adapters check the same live policy before borrowing. Core ignores duplicate initialization. Only the starter can attach an optional game executor during environment setup and join workers at teardown. |
-| [Object bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeDObjectTestSupport.h), [asset bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeAssetRuntimeTestSupport.h) and [Engine helper](../../Engine/Tests/Native/EngineTests/Private/EngineTestSupport.h) | The object helper refreshes thread identity even after a death-test fork, then initializes names, objects and classes once. The asset helper initializes names and asset runtime once before invoking the object helper. Engine's similarly named helper starts two workers when stopped and registers World services once. Asset configuration tests can restart the runtime separately. |
+| [Object bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeDObjectTestSupport.h), [asset bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeAssetRuntimeTestSupport.h) and [Engine helper](../../Engine/Tests/Native/EngineTests/Private/EngineTestSupport.h) | The object helper refreshes thread identity even after a death-test fork, then initializes names, objects and classes once. The asset helper initializes names and asset runtime once before invoking the object helper. Engine's similarly named helper adds World registration without starting workers. Asset configuration tests can restart the runtime separately. |
 | [Static mesh environment](../../Engine/Tests/Native/EngineTests/Private/StaticMesh/StaticMeshTestEnvironment.h) and [authored shaders](../../Engine/Tests/NativeTestSupport/Private/AuthoredShaderTestEnvironment.cpp) | Static mesh adds asset compilation, builder modules and a rendering thread to Engine setup, flushes and joins rendering before stopping compilation. The shader environment owns ShaderBuild startup and shutdown. A rendering thread alone does not imply a hardware device. |
 | [RHI lifecycle](../../Engine/Source/Runtime/RHI/Private/RHIGlobals.cpp) and [RHI thread](../../Engine/Source/Runtime/RHI/Private/RHIThread.cpp) | Lifecycle entry requires the registered game thread and a stopped rendering thread. Threaded execution starts an RHI thread requiring scheduler workers. Inline skips that start. Exit broadcasts release, flushes, shuts down caches, stops the RHI thread, drains deferred resources and destroys the backend before unloading its owned module. |
 | [Vulkan device](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanRHITestEnvironment.cpp) and [transfer arena suite](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) | The target owns Task. The [RHI environment](../../Engine/Tests/NativeTestSupport/Public/NativeRHIEnvironment.h) scopes execution and device ownership. On Windows the transfer arena and logical submission suites each share one inline headless device. The viewport case owns its window. |
-| [Editor grid](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) | Offscreen engine tests request headless devices. Only presentation cases create a window, register it with ApplicationCore and pass its target at viewport creation. |
+| [Editor grid](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) | The [Rendering environment](../../Engine/Tests/NativeTestSupport/Public/NativeRenderingEnvironment.h) scopes Task, RHI and the render thread per case. Only tests that request a renderer start one. The presentation case owns ApplicationCore and the window through device exit. |
+| [Editor services](../../Engine/Tests/Native/EngineTests/Private/Editor/EditorTestEnvironment.h) | Tool and subsystem cases initialize objects and start editor hosts on demand with assets. They release hosts and collect garbage without opening a window or starting RHI. |
 | [Metal headless](../../Engine/Tests/Native/MetalRHITests/Private/MetalRHIHeadlessTests.cpp) and [RHI initialization](../../Engine/Tests/Native/RHITests/Private/RHIInitializationTests.cpp) | Metal retains platform-specific overrides and shutdown assertions. CPU initialization tests use the RHI environment for scoped lifecycle checks and direct calls for exclusive entry contracts. |
 | [Sandbox gameplay](../../Sandbox/Tests/Native/Private/SandboxGameplayTests.cpp) | Cases request assets and construct gameplay state. A global environment shuts down modules at exit. Keep that shutdown under a single owner. |
-| RoadWeaver [scene](../../RoadWeaver/Tests/Native/Private/RoadSceneIntegrationTests.cpp), [editor](../../RoadWeaver/Tests/Native/Private/RoadEditorIntegrationTests.cpp) and [viewport](../../RoadWeaver/Tests/Native/Private/RoadViewportQualificationTests.cpp) | Scene and editor paths call asset and scheduler helpers. Viewport also attaches the game executor, admits asset compilation and creates World, renderer and device state. It shuts down its renderer lifecycle, rendering thread and RHI. Scheduler cleanup can reach the host fallback. |
+| RoadWeaver [scene](../../RoadWeaver/Tests/Native/Private/RoadSceneIntegrationTests.cpp), [editor](../../RoadWeaver/Tests/Native/Private/RoadEditorIntegrationTests.cpp) and [viewport](../../RoadWeaver/Tests/Native/Private/RoadViewportQualificationTests.cpp) | Editor builds use AssetBuild for scene and editor paths. Game scene tests use Asset alone. The viewport target owns Task with the game executor, Asset and compilation until process teardown. Each case drains compilation and releases its World and Rendering environment before the next case. |
 
 ## Sharing and isolation policy
 
@@ -240,8 +240,8 @@ suites select `FTaskTest` and leave scheduler details inside the environment.
 Share one scoped owner across the adapters. A nested request must match the effective
 worker split and oversubscription ratio. It cannot install a missing game
 executor because Core can only detach it by closing the task system.
-Legacy Engine bootstrap accepts an explicitly managed scheduler and starts
-the bounded default only when stopped. The runner remains its fallback.
+Stage 1 temporarily kept automatic Engine startup and runner cleanup.
+Stage 5 retired both after migrating the remaining owners.
 
 - [x] After Stage 0, keep Core as the default and use a pure Core case as
   the control. Migrate representative RDG guards to demonstrate Task
@@ -532,34 +532,130 @@ built both Game-only consumers, `MaterialCookGameDrawTests` and
 
 ### Stage 4: Introduce Rendering and Editor environments
 
-- [ ] Compose Stages 1–3 as required. Migrate a rendering fixture and an
+- [x] Compose Stages 1–3 as required. Migrate a rendering fixture and an
   editor workflow. Keep non-rendering editor cases GPU-free. Preserve
   application-host admission and separate resize and presentation tests.
-- [ ] Keep rendering threads, renderer instances and mutable scene state
+- [x] Keep rendering threads, renderer instances and mutable scene state
   local to each case initially. Drain commands and GPU work, release
   resources and join rendering before releasing the device. Remove local
   setup now covered by the environments.
-- [ ] Verify filtered, reordered and repeated runs restore frame, queue,
+- [x] Verify filtered, reordered and repeated runs restore frame, queue,
   callback and editor state. Check RoadWeaver executor ownership, Sandbox
   module teardown and Metal mode switching on the applicable hosts.
   Preserve qualification isolation.
 
+Rendering flushes scene work, shuts down the optional renderer, drains GPU
+work and deferred resources, joins the render thread and restores the render
+frame counter before device exit. EditorGrid checks frame, application and
+callback state at teardown. RoadWeaver checks executor availability between
+cases and shutdown after the terminal compiler shutdown. Editor tool and
+subsystem fixtures share host ownership code and check `GEditor` at both
+boundaries. Startup and destruction tests still control those transitions.
+
+Win64 Debug MSVC `Win64-Debug-DurinEditor`, GTX 1060, `078120796` plus Stage 4.
+Direct default-order runs passed `EditorOperationTests` (371),
+`RoadEditorIntegrationTests` (10) and `SandboxGameplayTests` (15) once.
+Sandbox logs confirm Engine, Sandbox and DDC shutdown. The following
+selections passed three shuffled iterations in one process per target,
+starting at GoogleTest seed 7. Both hardware targets used threaded Vulkan.
+
+- Direct `EditorOperationTests` with `FEditorToolTests.*:FEditorSubsystemTests.*`
+  (73 per iteration, no device initialization).
+- Direct `EditorGridVulkanTests` (seven per iteration).
+- Whole-target CTest qualification `RoadViewportQualificationTests` (two
+  per iteration with the original resource locks).
+
+Fresh direct processes also passed each of these filters once in default
+order. The two rendering cases used inline Vulkan.
+
+- `FEditorGridVulkanTests.WindowBackedPresentPreservesDisplaySettingsAcrossResizeAndToggles`
+- `FEditorGridVulkanTests.ReversedZGridRemainsStableAcrossCoplanarRotatedViews`
+- `FEditorToolTests.ServiceOnlyHostStartsReadyAndKeepsToolsAvailableDuringPlay`
+- `FEditorSubsystemTests.ConstructionCannotReplaceActiveEditorAndActivationIsExclusive`
+
+Reports are under `Build/NativeTestResults/Stage4*.xml`. Native Metal mode
+switching was reviewed statically and remains in the deferred host checks.
+
 ### Stage 5: Finish migration and retire superseded helpers
 
-- [ ] After Stages 1–4, reconcile the inventory with current Engine, Sandbox
+- [x] After Stages 1–4, reconcile the inventory with current Engine, Sandbox
   and RoadWeaver registrations. Record each remaining target's environment
   or reason for manual isolation. Migrate compatible consumers and remove
   unused helpers after checking all three projects.
-- [ ] Remove the runner's fallback scheduler shutdown only after every
+- [x] Remove the runner's fallback scheduler shutdown only after every
   owner joins workers before logging stops. Verify normal exit, skipped
   cases, failed setup and death-test children. Confirm pure Core targets
   still acquire no optional services.
-- [ ] Compare the same surviving selection before and after migration.
+- [x] Compare the same surviving selection before and after migration.
   Record costs only with retrievable samples. Verify discovery, explicit
   selection, consumer builds and changed lifecycle paths across supported
   hosts. Record outstanding platform gates and keep unverified paths isolated.
   Document proven choices and isolation rules in
   [native test authoring](../Development/Build/NativeTestAuthoring.md).
+
+Task ownership moved from implicit Engine startup and runner shutdown to
+target registrations, suite fixtures and case scopes. Object-only targets
+use the object registration. CPU queues and hardware rendering have
+separate scopes. One scoped variable override replaces both editor and
+backend helpers. The renderer owner also replaces geometry cleanup guards.
+No production hooks or new execution modes were introduced.
+
+During exit validation, the texture-reference fixture left workers running.
+Its CPU queue now owns them. Starting workers for every EditorOperation
+child interfered with two import shutdown contracts, so these children stay
+scheduler-free. AssetPackage retains shared assets but separates load workers
+from saves with a game executor. Texture yields its target workers to the
+offline cooked suite. Both preserve real failure and shutdown checks.
+
+Windows MSVC Debug, `d98169291` plus Stage 5, GTX 1060. The Editor
+baseline and final `test all --test-jobs 4` both passed the same 139
+CTest registrations once in default order (137 ordinary targets plus
+discovery policy and runtime closure). Compared sorted registration names
+in `Build/NativeTestResults/Stage5Before.xml` and `Stage5Final.xml`.
+CTest wall times were 260.68 s and 268.40 s respectively, excluding build.
+These are single observations, insufficient to establish a performance
+change. The corresponding logs under `Build/.agent-state/logs` are
+`20261217-185910-839313-37528-ctest.log` and
+`20261217-193903-568702-35312-ctest.log`.
+
+A temporary CoreConcurrency fixture acquired workers and then either
+skipped or requested zero workers in setup. The latter produced the
+expected setup exception. Both teardowns and a following case observed
+a stopped scheduler (`Stage5Probe.xml`). Removed the probe and the
+temporary exit diagnostic. Direct EditorOperation (371) and RenderContract
+(305) runs passed with the diagnostic, including import shutdown children.
+Direct AssetPackage (265), Texture (155) and TextureCookIntegration (4)
+runs passed after separating their worker lifetimes.
+
+Direct CoreUtility passed 123 cases without optional service startup.
+Isolated package cases passed for scheduler-free async load failure, file
+reads after shutdown and async save capture (`Stage5Isolate.xml`). Direct
+Texture cooked-base and resource-lifetime suites passed two shuffled
+iterations of four cases starting at seed 7. RoadViewport passed as a
+whole-target Vulkan qualification (`Stage5Road.xml`). No timing
+qualification was run.
+
+Game compilation exposed editor-only inputs. Compatibility audit,
+offline mesh authoring and the GPU Scene material compilation check
+now require Editor. WaterSurfaceRenderingVulkan uses authored material
+compilation in all four cases, so the declaration excludes Game instead
+of registering an empty executable. Package cook preparation needs the
+Editor target platform and ShaderBuild. Keep the shared object checks in
+Game while limiting cook steps and editor-only registration to Editor.
+The Game material case selects cooked shader data in an empty fixture
+directory to exercise a missing program. The launch wait test supplies
+valid source Game roots before testing an invalid process wait.
+
+Win64 Debug Game `test all --test-jobs 4` passed all 63 registrations
+once in default order (`Stage5Game.xml`), including both framework gates,
+Sandbox and RoadWeaver. Built all qualification and characterization
+targets separately (26 Editor and 13 Game). After the Game corrections,
+reused the unchanged Editor results and reran AssetPackage (265),
+RendererSceneContract (185), WaterSurfaceRenderingVulkan (4) and
+LaunchProcessBoundary (4) directly in default order. All passed. The
+265 Editor package case names matched before and after the Game guards.
+The three isolated package cases passed again. See `Stage5Recheck*.xml`
+and `Stage5IsolatedRecheckAssetPackageTests.xml` under `Build/NativeTestResults`.
 
 ## Validation and evidence
 
@@ -583,102 +679,49 @@ isolated under the existing sharing policy. When a Mac is available, use the
 login session with `DURIN_ENABLE_APPLICATION_TESTS=ON`.
 
 - [ ] Build and run `MetalRHIHeadlessTests`, `MacOSWindowLifecycleTests` and
-  `VulkanRHIIntegrationTests`. Verify headless startup for Metal and Vulkan.
+  `VulkanRHIIntegrationTests`. Verify headless startup for Metal and Vulkan
+  and the inline/threaded transition in
+  `FMetalRHIHeadlessTests.DeviceAndSingleQueueInitializeInBothExecutionModes`.
 - [ ] Verify primary and detached window presentation, resize and shutdown
   with both backends on macOS. Include real Cocoa windows because standalone
   layer tests cannot verify window integration.
+- [ ] Rebuild the Apple-only async pilot and Metal qualification targets.
+  Exercise the scoped backend and execution overrides, pending readback
+  shutdown, cooked scene preparation, sky lighting and scene rendering.
 
-## Stage 0 target inventory
+## Stage 5 target inventory
 
-The 0.9 Windows Debug Editor snapshot contained 159 targets and 412 distinct
-sources, including shared implementation files. All 334 configured native
-test sources and 18 explicitly excluded sources have owners. A scan found
-6,088 configured and 108 excluded literal GoogleTest declarations before
-parameter expansion. No duplicate literal suite/case pair or unassigned
-native test file remains. Registration determines execution. The three
-application declarations (EditorGridVulkanTests, VolumetricCloudSceneVulkanTests
-and VolumetricCloudVulkanTests) resolve to direct execution here.
+The final source inventory supersedes the Stage 0 batch table. It covers
+all 178 distinct `durin_add_native_test` declarations, including conditional
+and qualification targets (Engine 173, Sandbox 1, RoadWeaver 4). The
+Win64 Debug Editor and Game registries contain 163 and 74 targets with
+166 distinct names. The remaining declarations depend on platform, host or
+Python configuration. CTest discovery and closure checks are separate gates.
 
-The table assigns each target to one primary review batch. Startup references
-come from registered test sources and recursively included test headers with
-unique basenames. They indicate where to inspect ownership. A helper may be
-unused or hide a dependency in another translation unit. Check suite setup,
-runtime logs and the [sharing rules](#sharing-and-isolation-policy) before
-borrowing any service. GPU, qualification and characterization come from
-the registry. RHI includes test backends. All GPU entries here select Vulkan
-or allow it alongside Metal.
+Each row gives the primary environment or isolation reason. Optional DDC,
+authored shaders and host admission still follow the target declaration.
+A target in a mixed row need not start every service in every case.
 
-| Batch | Startup references and selection | Target |
-| --- | --- | --- |
-| 0.1 | scheduler, RHI | RHIInitializationTests |
-| 0.1 | scheduler, game executor, render thread | RenderContractTests |
-| 0.2 | No direct match | CoreFileSystemTests, CoreToolTests, CoreUtilityTests, ExternalToolTests, FileDialogContractTests, PlatformLibraryContractTests, PlatformProcessContractTests, SlowTaskTests |
-| 0.2 | scheduler, game executor | CoreConcurrencyTests |
-| 0.2 | scheduler, game executor, qualification | CoreConcurrencyQualificationTests, DynamicDllUnloadFailureQualificationTests, DynamicDllUnloadQualificationTests |
-| 0.3 | No direct match | MetalBindingPlanTests, RHIResourceTransitionValidationTests, RHIResourceViewValidationTests, RHITransferValidationTests |
-| 0.3 | scheduler | RHIPipelineCreationTests, RHIThreadTests |
-| 0.3 | scheduler, RHI | RHICommandListTests |
-| 0.3 | scheduler, RHI, GPU, qualification | VulkanCreationQualificationTests, VulkanQueueQualificationTests |
-| 0.3 | scheduler, render thread, RHI, GPU | VulkanRHIIntegrationTests |
-| 0.4 | No direct match | RenderShaderCookIntegrationTests, RenderShaderCookedLibraryTests, RendererRDGAllocatorTests, ShaderFormatTests |
-| 0.4 | qualification | RDGQualificationTests |
-| 0.4 | scheduler | RenderShaderBuilderTests, RenderShaderCacheTests, RenderShaderContractTests |
-| 0.4 | scheduler, game executor, objects, assets, render thread, RHI, GPU | SkyBoxVulkanIntegrationTests, VolumetricCloudSceneVulkanTests |
-| 0.4 | scheduler, objects, assets | MaterialCompileShutdownTests, MaterialShaderReloadTests |
-| 0.4 | scheduler, objects, assets, render thread | MaterialCompileLifecycleTests, MaterialCompilerTests, MaterialRuntimeTests, RendererSceneContractTests, SkyBoxTests, VolumetricCloudSceneContractTests |
-| 0.4 | scheduler, objects, assets, render thread, RHI, GPU | StaticMeshRenderPreparationVulkanTests, WaterSurfaceRenderingVulkanTests, WaterZoneVulkanTests |
-| 0.4 | scheduler, objects, assets, render thread, RHI, GPU, qualification | DirectionalShadowBaselineVulkanTests, GBufferQualificationTests, MaterialCollectionRenderQualificationTests, StaticMeshRenderPreparationQualificationTests |
-| 0.4 | scheduler, objects, assets, render thread, qualification | MaterialQualificationTests |
-| 0.4 | scheduler, qualification | ShaderBuildQualificationTests |
-| 0.4 | scheduler, render thread, RHI, GPU | MaterialSceneTexturesVulkanTests, PostProcessVulkanTests, RendererResourceReloadVulkanTests, VolumetricCloudVulkanTests |
-| 0.4 | scheduler, render thread, RHI, GPU, qualification | HDRDisplayMappingQualificationTests, VolumetricCloudQualificationTests |
-| 0.5 | No direct match | AssetBulkContainerTests, AssetImportTests, AssetSaveReadinessTests, CorePropertyChangeTests, PackageWriterContractTests |
-| 0.5 | objects | AssetImportDataTests, CoreObjectReplacementTests, CoreObjectTests, CorePropertyValueSnapshotTests, CoreTransactionContractTests, PackageLinkerContractTests, PackageRegistryContractTests |
-| 0.5 | objects, assets | AssetCookTests, AssetReferenceStoreTests, AssetRuntimeLifecycleTests |
-| 0.5 | scheduler | DerivedDataBuildTests, DerivedDataCacheTests |
-| 0.5 | scheduler, game executor, objects | AssetMetadataQueryTests, PackagePersistenceTests |
-| 0.5 | scheduler, game executor, objects, assets | AsyncTaskPilotLifecycleTests |
-| 0.5 | scheduler, game executor, objects, assets, render thread | AssetPackageTests, CookFunctionalTests, SceneImportTests |
-| 0.5 | scheduler, game executor, objects, assets, render thread, RHI, GPU | SceneImportVulkanTests |
-| 0.5 | scheduler, game executor, objects, assets, render thread, RHI, GPU, qualification | AssetPackageReloadVulkanTests |
-| 0.5 | scheduler, objects, assets | AssetCompilingManagerTests, CookedMeshLoadingTests, PrimaryAssetTests |
-| 0.5 | scheduler, objects, assets, qualification | DerivedDataTextureQualificationTests, PackageBulkQualificationTests |
-| 0.5 | scheduler, objects, assets, render thread | AssetPackageReloadTests, MaterialCookTests, MaterialFunctionTests, MaterialPackageTests, StaticMeshTests |
-| 0.5 | scheduler, objects, assets, render thread, RHI, GPU, qualification | MaterialCreationQualificationTests |
-| 0.5 | scheduler, objects, assets, render thread, qualification | StaticMeshBuildQualificationTests |
-| 0.6 | No direct match | HTTPServerLifecycleTests, ImageCodecTests, TargetPlatformTests |
-| 0.6 | objects | EngineGarbageCollectionTests |
-| 0.6 | qualification | PhysicsQualificationTests |
-| 0.6 | scheduler, game executor, objects, assets, render thread | TextureTests |
-| 0.6 | scheduler, game executor, objects, assets, render thread, RHI, GPU | TextureCookIntegrationTests |
-| 0.6 | scheduler, objects, assets | PhysicsSceneTests, SplineTests, WorldTests |
-| 0.6 | scheduler, objects, assets, qualification | SplineQualificationTests, TextureCompressionQualificationTests |
-| 0.6 | scheduler, objects, assets, render thread | StaticMeshMaterialTests |
-| 0.7 | No direct match | DeploymentBootstrapTests, EditorHierarchyTests, EngineFrameTimingTests, EngineViewportHeaderTests, GameExportContractTests, InputActionTests, LaunchArgumentTests, LaunchProcessBoundaryTests, LaunchStorageTests, MCPCodecTests, MonaCoreBoundaryTests, MonaViewportTests, NativeTestIsolationProbeTests, NativeWindowModalLoopTests, PluginResolutionTests, WindowsProcessCrashPolicyTests |
-| 0.7 | characterization | LaunchStartupCharacterizationTests, NativeTestIsolationCharacterizationTests |
-| 0.7 | objects | AssetEditorDataTests |
-| 0.7 | objects, assets | LevelMutationTests, MCPIntegrationTests, MCPPythonJobTests, PythonReflectionIntegrationTests, PythonScriptPanelTests, PythonToolIntegrationTests |
-| 0.7 | scheduler, game executor, objects, assets | ContentBrowserDataTests, EditorAssetWorkflowTests, EditorHostToolTests, EditorShellTests, TextureImportWorkflowTests |
-| 0.7 | scheduler, game executor, objects, assets, render thread, RHI, GPU | ThumbnailVulkanTests |
-| 0.7 | scheduler, game executor, qualification | AssetCompatibilityAuditQualificationTests |
-| 0.7 | scheduler, objects, assets | AssetDetailCustomizationTests, AssetEditorFamilyTests, ContentBrowserWorkflowTests, EditorOperationTests, EditorPropertyTests, TextureThumbnailTests, ThumbnailTests |
-| 0.7 | scheduler, objects, assets, render thread | EditorRenderingTests, MaterialEditingPersistenceTests, MaterialEditorInteractionTests, MaterialGraphEditingTests, MaterialThumbnailTests, StaticMeshThumbnailTests, ViewportTests |
-| 0.7 | scheduler, objects, assets, render thread, RHI, GPU | EditorGridVulkanTests |
-| 0.8 | No direct match | RoadGraphContractTests |
-| 0.8 | objects, assets | SandboxGameplayTests |
-| 0.8 | scheduler, game executor, objects, assets, render thread, RHI, GPU, qualification | RoadViewportQualificationTests |
-| 0.8 | scheduler, objects, assets | RoadEditorIntegrationTests, RoadSceneIntegrationTests |
-
-The 18 exclusions cover async qualification (0.5), cooked water and game
-materials (0.4), macOS handlers, windows, Python availability and application
-hosting (0.7), Metal headless and resources (0.3), Metal scene, sky and
-shader work (0.4). Keep the two shadow preparation profiles and the Vulkan
-and Metal scene route witnesses separate. A common helper does not establish
-equivalent backend behavior. CMake configuration probes use genuine invalid
-declarations, platform paths and dependency boundaries. The tooling suites,
-fixture generators, MCP clients, timing summaries and unregistered plugin
-sample belong to 0.7. Dynamic unload and platform process children belong
-to 0.2. Generated and third-party code are outside this inventory.
+| Environment or isolation | Targets |
+| --- | --- |
+| Object (child processes refresh identity locally) | AssetEditorDataTests, AssetImportDataTests, AssetMetadataQueryTests, CoreObjectReplacementTests, CoreObjectTests, CorePropertyValueSnapshotTests, CoreTransactionContractTests, EngineGarbageCollectionTests, PackageLinkerContractTests, PackageRegistryContractTests |
+| AssetBuild (RoadScene uses Asset in Game) | AssetEditorFamilyTests, ContentBrowserWorkflowTests, EditorRenderingTests, MaterialEditorInteractionTests, MaterialThumbnailTests, PhysicsSceneTests, RoadEditorIntegrationTests, RoadSceneIntegrationTests, SkyBoxTests, SplineTests, StaticMeshThumbnailTests |
+| Task with Engine or Editor services, selective builders and CPU queues | AssetCompilingManagerTests, AssetDetailCustomizationTests, CookedMeshLoadingTests, DerivedDataTextureQualificationTests, EditorPropertyTests, MaterialCompileLifecycleTests, MaterialCompileShutdownTests, MaterialCompilerTests, MaterialCookTests, MaterialEditingPersistenceTests, MaterialFunctionTests, MaterialGraphEditingTests, MaterialQualificationTests, MaterialRuntimeTests, MaterialShaderReloadTests, SplineQualificationTests, TextureCompressionQualificationTests, TextureThumbnailTests, ThumbnailTests, ViewportTests, VolumetricCloudSceneContractTests, WorldTests |
+| Asset and scoped cooked configuration or module teardown | AssetCookTests, AssetReferenceStoreTests, MaterialGamePreparationTests, SandboxGameplayTests |
+| Asset runtime restart, catalog or publication isolation | AssetRuntimeLifecycleTests, PackageBulkQualificationTests, PrimaryAssetTests |
+| Task, scoped or suite, with optional Asset or compiler | AssetCompatibilityAuditQualificationTests, AssetPackageReloadTests, AsyncTaskPilotQualificationTests, CookFunctionalTests, DerivedDataCacheTests, MaterialPackageTests, RenderShaderBuilderTests, RenderShaderCacheTests, SceneImportTests, ShaderBuildQualificationTests, StaticMeshBuildQualificationTests, StaticMeshMaterialTests, StaticMeshPreparationTests, StaticMeshTests, TextureImportWorkflowTests |
+| Mixed Asset and Task, separate offline or shutdown cases | AssetPackageTests, TextureTests |
+| Manual worker policy, shutdown, persistence or unload | AsyncTaskPilotLifecycleTests, CoreConcurrencyQualificationTests, CoreConcurrencyTests, DerivedDataBuildTests, DynamicDllUnloadFailureQualificationTests, DynamicDllUnloadQualificationTests, PackagePersistenceTests |
+| CPU render queue or doubles, local worker and shutdown checks | RHICommandListTests, RHIPipelineCreationTests, RHIThreadTests, RenderContractTests, RendererSceneContractTests |
+| RHI entry, queue or device lifetime, exclusive except qualified suites | MetalRHIHeadlessTests, RHIInitializationTests, VulkanCreationQualificationTests, VulkanQueueQualificationTests, VulkanRHIIntegrationTests |
+| Rendering with explicit Task owner | DirectionalShadowBaselineVulkanTests, MaterialCollectionRenderQualificationTests, MaterialCreationQualificationTests, RoadViewportQualificationTests, WaterSurfaceRenderingVulkanTests, WaterZoneVulkanTests |
+| Rendering with separate device, queue and Task transitions | TextureCookIntegrationTests |
+| Scoped Rendering and case-local scene or presentation | AssetPackageReloadVulkanTests, CookedWaterBodiesDemoVulkanTests, EditorGridVulkanTests, GBufferQualificationTests, GPUSceneVulkanTests, HDRDisplayMappingQualificationTests, MaterialCookGameDrawTests, MaterialRenderingVulkanTests, MaterialSceneTexturesVulkanTests, MeshPSOPrecacheVulkanTests, MetalCookedScenePreparationTests, MetalSceneQualificationTests, MetalSkyLightingTests, PostProcessVulkanTests, RendererResourceReloadVulkanTests, SceneImportVulkanTests, SkyBoxVulkanIntegrationTests, StaticMeshRenderPreparationQualificationTests, StaticMeshRenderPreparationVulkanTests, ThumbnailVulkanTests, VolumetricCloudQualificationTests, VolumetricCloudSceneVulkanTests, VolumetricCloudVulkanTests |
+| Editor, Asset and local host or child process as needed | ContentBrowserDataTests, EditorAssetWorkflowTests, EditorHostToolTests, EditorOperationTests, EditorShellTests, LevelMutationTests, MCPIntegrationTests, MCPPythonJobTests, PythonReflectionIntegrationTests, PythonRuntimeUnavailableTests, PythonScriptPanelTests, PythonToolIntegrationTests |
+| Dedicated process, host, window or runner protocol | DeploymentBootstrapTests, LaunchProcessBoundaryTests, LaunchStartupCharacterizationTests, MacOSProcessCrashHandlerTests, MacOSWindowLifecycleTests, NativeTestApplicationExecutionTests, NativeTestApplicationHostTests, NativeTestIsolationCharacterizationTests, NativeTestIsolationProbeTests, NativeWindowModalLoopTests, PlatformProcessContractTests, WindowsProcessCrashPolicyTests |
+| Native Metal device for compiler checks without engine RHI | MetalShaderQualificationTests |
+| Shader modules, library or cook only | MetalShaderCookIntegrationTests, RenderShaderContractTests, RenderShaderCookIntegrationTests, RenderShaderCookedLibraryTests, ShaderFormatTests |
+| Core host and local module fixtures | AssetBulkContainerTests, AssetImportTests, AssetSaveReadinessTests, CoreFileSystemTests, CorePropertyChangeTests, CoreToolTests, CoreUtilityTests, EditorHierarchyTests, EngineFrameTimingTests, EngineViewportHeaderTests, ExternalToolTests, FileDialogContractTests, GameExportContractTests, HTTPServerLifecycleTests, ImageCodecTests, InputActionTests, LaunchArgumentTests, LaunchStorageTests, MCPCodecTests, MetalBindingPlanTests, MonaCoreBoundaryTests, MonaViewportTests, PackageWriterContractTests, PhysicsQualificationTests, PlatformLibraryContractTests, PluginResolutionTests, RDGQualificationTests, RHIResourceTransitionValidationTests, RHIResourceViewValidationTests, RHITransferValidationTests, RendererRDGAllocatorTests, RoadGraphContractTests, SlowTaskTests, TargetPlatformTests |
 
 ### Retained test access
 

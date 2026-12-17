@@ -19,11 +19,6 @@
 
 inline auto InitializeDObjectSystem() -> void
 {
-	// Registration is permanent, but a previous fixture may have stopped its workers.
-	// Respect manually configured schedulers. The runner joins the legacy default.
-	if (!Durin::IsTaskSchedulerRunning() && !Durin::InitializeTaskScheduler(2))
-		throw std::runtime_error("Could not start the Engine test scheduler.");
-
 	static const bool bInitialized = []() {
 		Durin::Testing::InitializeAssetSystemForTests();
 		RegisterWorldServicesForTests();

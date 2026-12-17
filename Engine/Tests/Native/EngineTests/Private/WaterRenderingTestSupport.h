@@ -50,22 +50,6 @@ namespace Durin::Tests::Water
 		Durin::FRHICommandListImmediate& Commands;
 	};
 
-	class FGeometryRendererCleanup final
-	{
-	public:
-		explicit FGeometryRendererCleanup(Durin::FModuleTestHarness& InLifecycle) : Lifecycle(InLifecycle) {}
-		~FGeometryRendererCleanup()
-		{
-			Durin::FlushRenderingCommands();
-			Lifecycle.Shutdown();
-			Durin::FlushRenderingCommands();
-			Durin::ShutdownRenderingThread();
-			Durin::RHIExit();
-		}
-	private:
-		Durin::FModuleTestHarness& Lifecycle;
-	};
-
 	inline auto RenderPreparedGeometryView(Durin::FRendererModule& Renderer, Durin::FSceneInterface& Scene,
 		const Durin::FSceneViewInitOptions& View, const Durin::FRHITextureCreateDesc& TargetDesc,
 		const std::function<void()>& BeforeDraw = {},

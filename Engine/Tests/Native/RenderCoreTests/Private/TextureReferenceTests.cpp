@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include <gtest/gtest.h>
 #include "RHITextureReference.h"
 #include "Tasks/TaskScheduler.h"
@@ -105,16 +106,7 @@ namespace Durin
 		class FTextureReferenceTests : public testing::Test
 		{
 		protected:
-			void SetUp() override
-			{
-				if (!GIsGameThreadIdInitialized)
-				{
-					GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-					GIsGameThreadIdInitialized = true;
-				}
-				if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
-				InitRenderingThread();
-			}
+			Durin::Testing::FScopedRenderingThread Rendering;
 
 			void TearDown() override
 			{
@@ -122,7 +114,6 @@ namespace Durin
 				DrainDeferredRHIResources();
 				EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
 				EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
-				ShutdownRenderingThread();
 			}
 		};
 	}

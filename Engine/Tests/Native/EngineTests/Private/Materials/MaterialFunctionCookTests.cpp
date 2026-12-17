@@ -1,4 +1,5 @@
-#include "NativeRHIBackendTestSupport.h"
+#include "NativeRenderingThreadEnvironment.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "Asset/Load.h"
 #include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
@@ -39,21 +40,23 @@ namespace
 	class FMaterialFunctionCookTests : public testing::Test
 	{
 	protected:
+		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		auto SetUp() -> void override
 		{
 			InitializeDObjectSystem();
 			// Full cook emits the fixed shader library as well as material programs.
 			// Register its renderer-owned inventory independently of other test suites.
 			ASSERT_FALSE(Durin::IsRenderingThreadRunning());
-			Durin::InitRenderingThread();
+			RenderQueue.emplace();
 			RendererLifecycle.Start(RendererModule);
 		}
 
 		auto TearDown() -> void override
 		{
+			if (!RenderQueue) return;
 			RendererLifecycle.Shutdown();
 			Durin::FlushRenderingCommands();
-			Durin::ShutdownRenderingThread();
+			RenderQueue.reset();
 		}
 
 		Durin::FRendererModule RendererModule;
@@ -63,7 +66,7 @@ namespace
 
 TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 {
-	Durin::Testing::FScopedRHIBackendOverride Backend("vulkan");
+	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	InitializeDObjectSystem();
@@ -111,7 +114,7 @@ TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 
 TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAssets)
 {
-	Durin::Testing::FScopedRHIBackendOverride Backend("vulkan");
+	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	using namespace Durin;
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
@@ -174,7 +177,7 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAss
 TEST_F(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 {
 	using namespace Durin;
-	Testing::FScopedRHIBackendOverride Backend("vulkan");
+	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("UVTransformCaller");
 	const auto Content = Root / "Content";
@@ -342,7 +345,7 @@ TEST_F(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
 {
 	using namespace Durin;
-	Testing::FScopedRHIBackendOverride Backend("vulkan");
+	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	FScopedOfflinePreparation Offline;
 	ASSERT_NE(FModuleManager::Get().LoadModule("TextureCompressor"), nullptr);
 	const auto Root = Testing::CreateTestFixtureDirectory("CubeSkySubtract");
@@ -389,7 +392,7 @@ TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentit
 TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 {
 	using namespace Durin;
-	Testing::FScopedRHIBackendOverride Backend("vulkan");
+	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("WaterFunctionCook");
 	const auto Content = Root / "Content";

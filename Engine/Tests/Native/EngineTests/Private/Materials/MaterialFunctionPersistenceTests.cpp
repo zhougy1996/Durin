@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "MaterialProxyTestAccess.h"
 #include "MaterialResourceTestSupport.h"
@@ -241,9 +242,8 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 	ASSERT_TRUE(Base->CompileEdits());
 	auto& Manager = FAssetCompilingManager::Get();
 	Manager.FinishAllCompilation();
-	const bool StartThread = !IsRenderingThreadRunning();
-	if (StartThread) InitRenderingThread();
-	struct FRenderScope { bool Owns; ~FRenderScope() { if (Owns) ShutdownRenderingThread(); } } RenderScope{StartThread};
+	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
+	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
 	const auto Proxy = Inherited->GetRenderProxy();
 	ASSERT_TRUE(Proxy);
 	ASSERT_NE(Proxy, Static->GetRenderProxy());

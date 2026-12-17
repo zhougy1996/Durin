@@ -111,21 +111,6 @@ namespace
 		return testing::AssertionSuccess();
 	}
 
-	// The compiling aggregate is a process authority and cannot restart between cases.
-	class FContentBrowserCompilationEnvironment final : public testing::Environment
-	{
-	public:
-		auto SetUp() -> void override
-		{
-			Durin::Testing::LoadAssetBuildModulesForTests();
-			InitializeDObjectSystem();
-			InitializeAssetCompilingManager();
-		}
-		auto TearDown() -> void override { ShutdownAssetCompilingManager(); }
-	};
-	[[maybe_unused]] testing::Environment* GContentBrowserCompilationEnvironment =
-		testing::AddGlobalTestEnvironment(new FContentBrowserCompilationEnvironment);
-
 	class FContentBrowserModelTests : public testing::Test
 	{
 	protected:

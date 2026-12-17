@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeTaskEnvironment.h"
 #include "CoreMinimal.h"
 #include "Tasks/TaskScheduler.h"
 
@@ -71,11 +72,6 @@ namespace
 	protected:
 		void SetUp() override
 		{
-			if (!Durin::GIsGameThreadIdInitialized)
-			{
-				Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-				Durin::GIsGameThreadIdInitialized = true;
-			}
 			Root = Durin::Testing::GetTestWorkDirectory() / "AssetCompatibilityAudit";
 			std::filesystem::create_directories(Root);
 			const std::array Definitions{
@@ -86,31 +82,17 @@ namespace
 					.bAutoScan = true}};
 			Mounts = std::make_unique<Durin::Testing::FScopedMountRegistryFixture>(Definitions);
 			ASSERT_TRUE(Mounts->IsValid()) << Mounts->GetError();
-			PreviousConfig = Durin::GetTaskSchedulerConfig();
-			bRestoreGameTaskExecutor =
-				Durin::IsGameThreadAcceptingTasks();
-			Durin::ShutdownTaskScheduler();
-			ASSERT_TRUE(Durin::InitializeTaskScheduler(1));
-			ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
+			Tasks.emplace(Durin::Testing::FTaskEnvironmentOptions{.Workers = 1, .bGameThreadExecutor = true});
 		}
 
 		void TearDown() override
 		{
-			Durin::ShutdownTaskScheduler();
-			if (PreviousConfig && !Durin::InitializeTaskScheduler(*PreviousConfig))
-			{
-				ADD_FAILURE() << "Failed to restore the native-test task scheduler.";
-			}
-			if (bRestoreGameTaskExecutor && !Durin::InitializeGameThreadTaskExecutor())
-			{
-				ADD_FAILURE() << "Failed to restore the native-test Game task executor.";
-			}
+			Tasks.reset();
 			Mounts.reset();
 		}
 
+		std::optional<Durin::Testing::FScopedTaskEnvironment> Tasks;
 		std::filesystem::path Root;
 		std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture> Mounts;
-		std::optional<Durin::FTaskSchedulerConfig> PreviousConfig;
-		bool bRestoreGameTaskExecutor = false;
 	};
 }

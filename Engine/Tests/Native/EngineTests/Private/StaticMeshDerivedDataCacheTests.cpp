@@ -2734,9 +2734,6 @@ TEST(FStaticMeshCookedLoadTests, QueuedUpdatesProgressWithoutRepeatedRequests)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	const bool bOwnsScheduler = !IsTaskSchedulerRunning();
-	if (bOwnsScheduler) ASSERT_TRUE(InitializeTaskScheduler(4));
-	struct FSchedulerCleanup { bool Owns; ~FSchedulerCleanup() { if (Owns) ShutdownTaskScheduler(); } } SchedulerCleanup{bOwnsScheduler};
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	const auto Root = std::filesystem::absolute(Testing::GetTestWorkDirectory() / "MeshAdmissionRetry");
 	std::filesystem::create_directories(Root);

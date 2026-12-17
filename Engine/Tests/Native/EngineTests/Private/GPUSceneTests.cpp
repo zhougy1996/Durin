@@ -1,4 +1,8 @@
+#include "NativeRenderingThreadEnvironment.h"
+#include "NativeTaskEnvironment.h"
+#if DURIN_WITH_EDITOR
 #include "../../MaterialTestCompilation.h"
+#endif
 #include "MeshDrawCommandTestSupport.h"
 #include "RHITransition.h"
 #include "Backend/RHIValidation.h"
@@ -257,26 +261,28 @@ namespace
 		FRendererRDGAllocator Allocator{Coordinator};
 		FRHICommandListExecutor Executor{Backend};
 		std::unique_ptr<FSceneTestOwner> Scene;
-		bool bStartedScheduler = false;
+		std::optional<Durin::Testing::FScopedTaskEnvironment> Workers;
+		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		auto SetUp() -> void override
 		{
 			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 			GIsGameThreadIdInitialized = true;
-			if (!IsTaskSchedulerRunning()) { ASSERT_TRUE(InitializeTaskScheduler(2)); bStartedScheduler = true; }
-			InitRenderingThread();
+			Workers.emplace();
+			RenderQueue.emplace();
 			GDynamicRHI = &RHI;
 			Scene = std::make_unique<FSceneTestOwner>();
 		}
 		auto TearDown() -> void override
 		{
+			if (!RenderQueue) return;
 			Scene.reset();
 			EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) { Allocator.Release_RenderThread(); RHIFlushDeferredResources(); });
 			FlushRenderingCommands();
 			EXPECT_EQ(Backend.RasterOperations, ExpectedRasterOperations);
 			GDynamicRHI = Previous;
-			ShutdownRenderingThread();
+			RenderQueue.reset();
 			if (auto* Cache = RHI.RHIGetPipelineStateCache()) Cache->Shutdown();
-			if (bStartedScheduler) ShutdownTaskScheduler();
+			Workers.reset();
 		}
 		auto Add(uint64 Id, std::shared_ptr<const FInstanceSceneDataBuffers> Source = {}) -> FSnapshotProxy*
 		{
@@ -354,6 +360,7 @@ namespace
 		}
 	};
 
+#if DURIN_WITH_EDITOR
 	TEST_F(FGPUSceneTests, MeshPassDefersDeviceShadersUntilPipelineConstruction)
 	{
 		using namespace RendererPrivate;
@@ -402,6 +409,7 @@ namespace
 		});
 		FlushRenderingCommands();
 	}
+#endif
 
 	TEST_F(FGPUSceneTests, PacksSemanticParametersWithSplitOriginAndTypedIds)
 	{

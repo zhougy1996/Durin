@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "../../../MaterialTestCompilation.h"
 #include "MaterialGraph.h"
 #include "MaterialFunctionTestSupport.h"
@@ -79,9 +80,8 @@ TEST_F(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 {
 	using namespace Durin;
 	FModuleManager::Get().LoadModule("RenderCore");
-	const bool OwnsThread = !IsRenderingThreadRunning();
-	if (OwnsThread) InitRenderingThread();
-	struct FShutdown { bool Owns; ~FShutdown() { if (Owns) ShutdownRenderingThread(); } } Shutdown{OwnsThread};
+	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
+	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
 	const auto Root = Testing::CreateTestFixtureDirectory("MaterialProxyBaseline");
 	std::string Csv = "parameters,proxies,run,sample,publication_resolve_ns,cached_resolve_ns\n";
 	for (const uint32 Count : {8u, 32u, 128u})
@@ -727,12 +727,8 @@ TEST_F(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 	using namespace Durin;
 	InitializeDObjectSystem();
 	FModuleManager::Get().LoadModule("RenderCore");
-	struct FScopedRenderingThread
-	{
-		bool bOwns = !IsRenderingThreadRunning();
-		FScopedRenderingThread() { if (bOwns) InitRenderingThread(); }
-		~FScopedRenderingThread() { if (bOwns) ShutdownRenderingThread(); }
-	} RenderingThread;
+	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
+	if (!IsRenderingThreadRunning()) RenderQueue.emplace();
 	auto* Base = NewObject<DMaterial>();
 	{
 		FScopedOfflinePreparation Offline;

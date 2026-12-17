@@ -151,9 +151,11 @@ no duplicate source list is needed. Other platform admission guards remain
 explicit at the call site. Unknown requirements and environments are errors.
 
 Use `ENVIRONMENTS` for services needed by the whole executable. Each
-registration object is compiled once. Only `object` is available in
+registration object is compiled once. Both `task` and `object` are available in
 runtime-only builds.
 
+- `task` owns two workers without a game-thread executor. Omit it when
+  selecting `asset-build`, which already owns workers.
 - `object` initializes names and CoreDObject without Engine or workers.
 - `asset-build` owns default Task workers, authored Asset setup, MeshBuilder,
   TextureCompressor and asynchronous asset compilation. It drains compilation
@@ -346,7 +348,7 @@ a configuration.
 
 | Scope | GoogleTest integration |
 | --- | --- |
-| Entire executable | Register one `Durin::Testing::FTaskEnvironment` with `testing::AddGlobalTestEnvironment` in one source file. |
+| Entire executable | Select `ENVIRONMENTS task`. For a custom worker policy or game executor, register one `Durin::Testing::FTaskEnvironment` in a source file instead. |
 | Suite in a mixed target | Use `Durin::Testing::FTaskTest`. Use `TTaskTest<1>` for a single background worker or `TTaskTest<2, true>` for the game-thread executor. |
 | Part of one case | Declare `Durin::Testing::FScopedTaskEnvironment` before its consumers so they finish before worker shutdown. |
 
@@ -359,6 +361,36 @@ fails setup without reconfiguring the owner. Only the starter shuts down.
 
 Keep scheduler policy, shutdown and restart tests outside shared Task
 lifetimes. Do not stop or replace a scheduler inside a borrowing scope.
+
+The runner never starts or stops workers. The Engine test helper
+`InitializeDObjectSystem()` establishes assets and World services only.
+A death-test child that calls `std::_Exit` must release its own resources
+first. Keep children scheduler-free when the operation allows it.
+If a suite exercises offline behavior, give it exclusive ownership. For
+example, `AssetPackageTests` shares Asset while its async load and save
+suites choose separate workers and executor policies.
+
+## Rendering and editor fixtures
+
+- Use `FScopedRenderingThread` from `NativeRenderingThreadEnvironment.h`
+  for a CPU command queue with default workers. It joins the queue and
+  restores the render frame counter. A CPU double needs no device.
+- Use `FScopedRHIEnvironment` from `NativeRHIEnvironment.h` for an
+  exclusive device. The initialization-mode constructor respects the
+  configured execution mode. Use the startup callback for backend or
+  presentation admission. Only threaded RHI requires workers here.
+- Use `FScopedRenderingEnvironment` from `NativeRenderingEnvironment.h`
+  for hardware drawing. It owns workers even for inline RHI. Pass matching
+  task options if an outer fixture selected a custom policy. Request
+  `GetRenderer()` only for scenes that need it. Release scene resources
+  before the environment drains the GPU and joins rendering. Call
+  `ReleaseRenderer()` only to observe renderer shutdown with a live device.
+- Keep host windows alive through device exit. Keep mutable scenes, editor
+  hosts, callbacks and globals local to each case. Use `EditorTestEnvironment.h`
+  for editor tools and subsystems. Select rendering separately for previews.
+  Keep native presentation and irreversible shutdown cases isolated.
+- Use `FScopedEnvironmentVariable` from `NativeTestEnvironmentVariable.h`
+  for case-local overrides. It restores the prior value or absence.
 
 ## Related Docs
 

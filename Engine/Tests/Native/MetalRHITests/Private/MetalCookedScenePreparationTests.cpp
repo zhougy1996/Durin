@@ -1,3 +1,5 @@
+#include "NativeTestEnvironmentVariable.h"
+#include "NativeRenderingEnvironment.h"
 #include "../../SceneViewWarmup.h"
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "Tasks/TaskScheduler.h"
@@ -17,11 +19,10 @@ namespace Durin
 {
 	TEST(FMetalCookedScenePreparationTests, CookedScenePreparationAndDrawRunWithoutCompiler)
 	{
-		setenv("DURIN_RHI_BACKEND", "metal", 1);
-		if (!GIsGameThreadIdInitialized) { GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true; }
+		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+		Testing::FScopedTaskEnvironment Workers({.bGameThreadExecutor = true});
 		InitializeDObjectSystem();
 		FModuleManager::Get().LoadModule("RenderCore");
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		auto* Source = NewObject<DMaterial>();
 		AddToRoot(Source);
 		auto CompileProgram = [](DMaterialInterface& Material, FMaterialStaticProperties& Properties) -> std::shared_ptr<const FMaterialShaderMap> {
@@ -53,14 +54,10 @@ namespace Durin
 		ASSERT_EQ(IShaderBuildModule::Get(), nullptr);
 		ShutdownShaderData();
 		ASSERT_TRUE(InitializeShaderData(FShaderDataConfiguration::Cooked(Root, EShaderTargetPlatform::MacOS)));
-		setenv("DURIN_RHI_EXECUTION", "threaded", 1);
+		Testing::FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
 		{
-			RHIInit(ERHIInitializationMode::Headless);
-			ASSERT_NE(GDynamicRHI, nullptr);
-			InitRenderingThread();
-			FRendererModule Renderer;
-			FModuleTestHarness Lifecycle("CookedScenePreparation");
-			Lifecycle.Start(Renderer);
+			Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Metal);
+			auto& Renderer = Rendering.GetRenderer();
 			auto Scene = Renderer.CreateScene();
 			auto Geometry = std::make_unique<FStaticMeshRenderData>();
 			Geometry->MaterialSlots = {{"Prepared", 0}};
@@ -163,8 +160,7 @@ namespace Durin
 			FlushRenderingCommands();
 			Scene->Release(); Scene.reset(); FlushRenderingCommands();
 			EnqueueRenderCommand("ReleaseCookedSceneResources", [&](FRHICommandListImmediate&) { Geometry->ReleaseResources(); Material = nullptr; MaskedMaterial = nullptr; InstanceMaterial = nullptr; });
-			FlushRenderingCommands(); Lifecycle.Shutdown(); FlushRenderingCommands();
-			ShutdownRenderingThread(); FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None); RHIExit();
+
 		}
 		ShutdownShaderData();
 	}

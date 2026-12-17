@@ -1,3 +1,4 @@
+#include "NativeRenderingEnvironment.h"
 #include "Asset/Load.h"
 #include "Texture/Texture.h"
 #include "Tasks/TaskScheduler.h"
@@ -89,17 +90,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(FaultLibrary ? Output.parent_path() / FaultLibrary : Output));
 	ASSERT_TRUE(Shaders) << Shaders.error();
 	const std::shared_ptr<void> ShaderScope(nullptr, [](void*) { ShutdownShaderData(); });
-	const bool OwnScheduler = !IsTaskSchedulerRunning();
-	if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	const std::shared_ptr<void> SchedulerScope(nullptr, [OwnScheduler](void*) { if (OwnScheduler) ShutdownTaskScheduler(); });
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("MaterialCookGameDraw");
-	Lifecycle.Start(Renderer);
-	Water::FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	auto& Renderer = Rendering.GetRenderer();
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Output));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));

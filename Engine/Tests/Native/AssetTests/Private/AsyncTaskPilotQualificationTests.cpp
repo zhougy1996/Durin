@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
@@ -97,7 +98,6 @@ namespace
 		{
 			GCountAllocations.store(false);
 			ShutdownAssetCompilingManager();
-			ShutdownTaskSystem();
 		}
 	};
 
@@ -206,8 +206,8 @@ namespace
 		Testing::InitializeAssetSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
+		Testing::FScopedTaskEnvironment Workers;
 		FQualificationLifetime Lifetime;
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		InitializeAssetCompilingManager();
 
 		(void)StartMeasurement();

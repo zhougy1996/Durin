@@ -1,3 +1,5 @@
+#include "NativeTestEnvironmentVariable.h"
+#include "NativeRenderingEnvironment.h"
 #include "EngineTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "SkyMeshTestSupport.h"
@@ -20,36 +22,12 @@
 #include <glm/gtc/packing.hpp>
 #include <gtest/gtest.h>
 
-namespace
-{
-    class FMetalSkyEnvironment
-    {
-    public:
-        FMetalSkyEnvironment(const char* BackendName,const char* Mode)
-        {
-            if (const char* Value = std::getenv("DURIN_RHI_BACKEND")) Backend = Value;
-            if (const char* Value = std::getenv("DURIN_RHI_EXECUTION")) Execution = Value;
-            setenv("DURIN_RHI_BACKEND", BackendName, 1);
-            setenv("DURIN_RHI_EXECUTION", Mode, 1);
-        }
-        ~FMetalSkyEnvironment()
-        {
-            if (Backend) setenv("DURIN_RHI_BACKEND", Backend->c_str(), 1);
-            else unsetenv("DURIN_RHI_BACKEND");
-            if (Execution) setenv("DURIN_RHI_EXECUTION", Execution->c_str(), 1);
-            else unsetenv("DURIN_RHI_EXECUTION");
-        }
-    private:
-        std::optional<std::string> Backend, Execution;
-    };
-}
-
 TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackends)
 {
     using namespace Durin;
+    Testing::FScopedTaskEnvironment Workers({.bGameThreadExecutor = true});
     InitializeDObjectSystem();
     InitializeAssetCompilingManager();
-    ASSERT_TRUE(InitializeGameThreadTaskExecutor());
     ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
     ASSERT_TRUE(RefreshAssetRegistry());
     ASSERT_TRUE(FModuleManager::Get().LoadModule("TextureCompressor"));
@@ -59,14 +37,12 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
     {
         SCOPED_TRACE(BackendName);
         SCOPED_TRACE(Mode);
-        FMetalSkyEnvironment Environment(BackendName,Mode);
-        ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
+        Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", BackendName);
+        Testing::FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
+        Testing::FScopedRenderingEnvironment Rendering(ResolveRHIBackend(BackendName));
         ASSERT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsSkyLighting);
         EXPECT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps);
-        InitRenderingThread();
-        FRendererModule Renderer;
-        FModuleTestHarness Lifecycle("MetalSkyRenderer");
-        Lifecycle.Start(Renderer);
+        auto& Renderer = Rendering.GetRenderer();
         auto SceneOwner = Renderer.CreateScene();
         auto& Scene = static_cast<FScene&>(*SceneOwner);
         auto* World = NewObject<DWorld>();
@@ -245,11 +221,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         CollectGarbage(Durin::EObjectFlags::Standalone);
         FSceneInterfaceTestAccess::ReleaseScene(SceneOwner);
         FlushRenderingCommands();
-        Lifecycle.Shutdown();
-        FlushRenderingCommands();
-        ShutdownRenderingThread();
-        RHIExit();
+
     }
     ShutdownAssetCompilingManager();
-    ShutdownTaskSystem();
 }

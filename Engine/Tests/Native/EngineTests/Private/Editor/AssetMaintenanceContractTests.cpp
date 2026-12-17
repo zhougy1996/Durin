@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include <gtest/gtest.h>
 #include "NativePackageUnloadTestSupport.h"
 
@@ -194,6 +195,7 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionSelectsCurrentPackagesAndHon
 TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchangedAndApplyIsIdempotent)
 {
 	using namespace Durin;
+	Durin::Testing::FScopedTaskEnvironment Tasks;
 	InitializeDObjectSystem();
 	const auto Path = MakePath("/Maintenance/TextureStorage");
 	DTexture2D* Texture = nullptr;
@@ -262,6 +264,7 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchanged
 TEST_F(FAssetMaintenanceContractTests, CanonicalResaveRestoresAndRetainsPartiallyResidentExports)
 {
 	using namespace Durin;
+	Durin::Testing::FScopedTaskEnvironment Tasks;
 	InitializeDObjectSystem();
 	const auto Path = MakePath("/Maintenance/PartialResidency");
 	DTexture2D* Kept = nullptr;

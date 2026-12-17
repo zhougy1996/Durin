@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Asset/Load.h"
 #include "AssetRegistry/Catalog.h"
@@ -33,7 +34,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	InitializeSkyBoxAssetMount();
 	Durin::Testing::RegisterMountPointForTests("/Engine/", Durin::FPaths::EngineContentDir());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
 	Durin::FScene* Scene = Engine.CreateTestScene();
 	Durin::GEngine = &Engine;
@@ -158,7 +159,6 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(LevelPath));
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(MaterialPath));
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(CubePath));
-	Durin::ShutdownRenderingThread();
 }
 
 TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcrossLevelReload)
@@ -166,7 +166,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	InitializeSkyBoxAssetMount();
 	Durin::Testing::RegisterMountPointForTests("/Engine/", Durin::FPaths::EngineContentDir());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::InitRenderingThread();
+	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
 	Durin::FScene* Scene = Engine.CreateTestScene();
 	Durin::GEngine = &Engine;
@@ -276,5 +276,4 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(LevelPath));
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(MaterialPath));
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(CubePath));
-	Durin::ShutdownRenderingThread();
 }

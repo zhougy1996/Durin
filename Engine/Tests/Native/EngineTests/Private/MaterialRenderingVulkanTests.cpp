@@ -1,3 +1,5 @@
+#include "NativeRenderingEnvironment.h"
+#include "Threading/QueuedThreadPool.h"
 #include "RenderTracing.h"
 #include <iomanip>
 #include "RHIGlobals.h"
@@ -119,7 +121,18 @@ namespace Durin::Tests
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureVertexShader);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureFragmentShader);
 
-	[[maybe_unused]] auto* DepthEnvironment = testing::AddGlobalTestEnvironment(new FGeometryDepthEnvironment);
+	auto MaterialTaskOptions() -> Durin::Testing::FTaskEnvironmentOptions
+	{
+		const char* Profile = std::getenv("DURIN_PROFILE_GBUFFER_TRANSLATION");
+		if (!Profile) return {};
+		const std::string_view Mode(Profile);
+		if (Mode == "replay") return {.Workers = std::max(2u, GetDefaultThreadPoolThreadCount())};
+		if (Mode == "trace" || Mode == "grouping" || Mode == "default") return {.Workers = 8};
+		return {};
+	}
+
+	[[maybe_unused]] auto* DepthEnvironment = testing::AddGlobalTestEnvironment(
+		new FGeometryDepthEnvironment(MaterialTaskOptions()));
 }
 
 namespace
@@ -159,13 +172,8 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("EarlyMeshCommands");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Sample(
@@ -367,13 +375,8 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness RendererLifecycle("MaterialTimeQualification");
-	RendererLifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(RendererLifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>());
@@ -457,18 +460,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 	const char* Profile = std::getenv("DURIN_PROFILE_GBUFFER_TRANSLATION");
 	const bool bTraceTranslation = Profile && std::string_view(Profile) == "trace";
 	const bool bProfileGrouping = bTraceTranslation || (Profile && std::string_view(Profile) == "grouping");
-	struct FScopedScheduler
-	{
-		bool Owned = false;
-		~FScopedScheduler() { if (Owned) ShutdownTaskScheduler(); }
-	} Scheduler;
 	const bool bProfileReplay = Profile && std::string_view(Profile) == "replay";
 	const bool bProfileDefault = bProfileReplay || (Profile && std::string_view(Profile) == "default");
-	if ((bProfileGrouping || bProfileDefault) && !IsTaskSchedulerRunning())
-	{
-		ASSERT_TRUE(InitializeTaskScheduler(bProfileReplay ? 0 : 8));
-		Scheduler.Owned = true;
-	}
 	if ((bProfileGrouping || bProfileDefault) && !bProfileReplay) ASSERT_EQ(GetTaskSchedulerWorkerCount(), 8u);
 	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
@@ -477,13 +470,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("PrimitiveInstanceData");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		TStrongObjectPtr<DMaterial> Custom(NewObject<DMaterial>()), Reference(NewObject<DMaterial>());
 		TStrongObjectPtr<DMaterialExpressionInstanceCustomData> Color(NewObject<DMaterialExpressionInstanceCustomData>()),
@@ -1775,13 +1763,8 @@ TEST(FMaterialParameterCollectionVulkanTests,
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness RendererLifecycle("MaterialCollectionQualification");
-	RendererLifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(RendererLifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		TStrongObjectPtr<DMaterialParameterCollection> Collection(
 			NewObject<DMaterialParameterCollection>());
@@ -2371,12 +2354,8 @@ TEST(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAndF
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("CubeMaterialContract"); Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		constexpr std::array<std::array<uint8,3>, 6> FaceColors{{{255,0,0},{0,255,0},{0,0,255},{255,255,0},{255,0,255},{0,255,255}}};
 		const std::array<FVector4,6> Directions{FVector4(1,0,0,0), FVector4(-1,0,0,0), FVector4(0,1,0,0), FVector4(0,-1,0,0), FVector4(0,0,1,0), FVector4(0,0,-1,0)};
@@ -2624,12 +2603,8 @@ TEST(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatchesN
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("TextureLODVertexContract"); Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		// The identity view/projection maps world z directly to device depth.
 		// Mip 0 supplies (0,0,1), mip 1 supplies zero, independently of UV/face.
@@ -2758,9 +2733,8 @@ TEST(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDire
     using namespace Durin::Tests;
     InitializeDObjectSystem();
     ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
-    Durin::RHIInit(Durin::ERHIInitializationMode::Headless); ASSERT_NE(GDynamicRHI,nullptr); InitRenderingThread();
-    FRendererModule Renderer; FModuleTestHarness Lifecycle("DefaultLitSpecular"); Lifecycle.Start(Renderer);
-    FGeometryRendererCleanup Cleanup(Lifecycle);
+    Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+    auto& Renderer = Rendering.GetRenderer();
     {
         std::array<TStrongObjectPtr<DMaterial>,3> Materials;
         for (uint32 Variant=0; Variant<Materials.size(); ++Variant)
@@ -2940,13 +2914,8 @@ TEST(FMaterialRenderingVulkanTests, EmissiveSeedsSceneColorOnceAcrossLightingMas
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("EmissiveSceneColor");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		std::array<TStrongObjectPtr<DMaterial>, 4> Materials;
 		std::array<TStrongObjectPtr<DMaterialInstance>, 4> Instances;
@@ -3166,13 +3135,8 @@ TEST(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEnvi
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
-	ASSERT_NE(GDynamicRHI, nullptr);
-	InitRenderingThread();
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("ClearCoatLayer");
-	Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		std::array<TStrongObjectPtr<DMaterial>, 3> Materials;
 		for (uint32 Variant = 0; Variant < Materials.size(); ++Variant)
@@ -3737,9 +3701,8 @@ TEST(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappingA
 	using namespace Durin::Tests;
 	InitializeDObjectSystem();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::RHIInit(Durin::ERHIInitializationMode::Headless); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
-	FRendererModule Renderer; FModuleTestHarness Lifecycle("PostProcessMaterials"); Lifecycle.Start(Renderer);
-	FGeometryRendererCleanup Cleanup(Lifecycle);
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	auto& Renderer = Rendering.GetRenderer();
 	{
 		std::array<std::shared_ptr<const FMaterialShaderMap>, 3> Programs;
 		for (uint32 Mode = 0; Mode < 3; ++Mode)

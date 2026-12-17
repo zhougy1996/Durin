@@ -1,3 +1,4 @@
+#include "NativeRenderingThreadEnvironment.h"
 #include "RHIBufferUploadData.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -542,11 +543,7 @@ namespace Durin
 			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 			GIsGameThreadIdInitialized = true;
 		}
-		struct FRenderingThreadScope
-		{
-			FRenderingThreadScope() { InitRenderingThread(); }
-			~FRenderingThreadScope() { ShutdownRenderingThread(); }
-		} RenderingThreadScope;
+		Durin::Testing::FScopedRenderingThread RenderingThreadScope;
 		const uint64 InitialFrameNumber =
 			GCommandListExecutor.GetFrameNumber();
 		auto BeginFrame = []() {
