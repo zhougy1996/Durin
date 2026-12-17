@@ -112,7 +112,7 @@ namespace Durin
 			-> bool override;
 		DURINED_API auto Tick(float DeltaSeconds, bool bIdleMode) -> void override;
 		auto GetStartupState() const -> EHostStartupState override { return StartupState; }
-		DURINED_API auto GetStartupCompletion(std::string& OutError) const -> EHostStartupState override;
+		DURINED_API auto QueryAutomationStartup(std::string& OutError) const -> EHostStartupState;
 		DURINED_API auto GetCapabilities() const -> FEditorCapabilities;
 		auto GetStartupError() const -> const std::string& override { return StartupError; }
 		DURINED_API auto PreExit() -> void override;

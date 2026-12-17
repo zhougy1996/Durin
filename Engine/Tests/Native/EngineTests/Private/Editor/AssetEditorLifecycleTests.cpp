@@ -679,16 +679,16 @@ namespace
 		FEditorEngineTestAccess::SetInitialLevelPath(*Host, Path);
 		FEditorEngineTestAccess::SetStartupState(*Host, EHostStartupState::Ready);
 		std::string Error;
-		EXPECT_EQ(EHostStartupState::Failed, Host->GetStartupCompletion(Error));
+		EXPECT_EQ(EHostStartupState::Failed, Host->QueryAutomationStartup(Error));
 		EXPECT_FALSE(Error.empty());
 		World->InitWorld({.Type = EWorldType::Editor, .Host = Host.Get()});
 		ASSERT_TRUE(World->ActivatePersistentLevel());
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		// Loading succeeded; first-frame presentation remains a separate startup gate.
-		EXPECT_EQ(EHostStartupState::Pending, Host->GetStartupCompletion(Error));
+		EXPECT_EQ(EHostStartupState::Pending, Host->QueryAutomationStartup(Error));
 		EXPECT_TRUE(Error.empty());
 		ASSERT_TRUE(World->DeactivatePersistentLevel());
-		EXPECT_EQ(EHostStartupState::Failed, Host->GetStartupCompletion(Error));
+		EXPECT_EQ(EHostStartupState::Failed, Host->QueryAutomationStartup(Error));
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, ConfiguredEditorInitializationAndSharedHostHaveOneOwner)

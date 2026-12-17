@@ -35,6 +35,10 @@ durin_add_native_test(WorldTests
 	DOMAINS world
 	MODULES engine durin-ed level-editor renderer
 	STACKS editor renderer
+	PRIVATE_SOURCE_OWNER Engine
+	PRIVATE_SOURCE_RATIONALE "Exercise synchronous Game project startup without exporting private entry points or creating a native window."
+	PRIVATE_SOURCES
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private/Engine/GameStartup.cpp
 	SOURCES
 		Private/WorldTests/TestEnvironment.cpp
 		${_durin_world_test_sources}

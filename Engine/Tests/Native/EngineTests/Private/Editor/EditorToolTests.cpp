@@ -133,7 +133,7 @@ TEST_F(FEditorToolTests, PresentationDoesNotGateEditorCapabilities)
 	EXPECT_TRUE(Editor->CanTransact());
 	EXPECT_FALSE(Editor->ShouldDrawStartupScene());
 	std::string Error;
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	EXPECT_TRUE(Error.empty());
 	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());
 }
@@ -327,11 +327,11 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	auto* Info = new Mona::FMonaViewportInfo();
 	Info->ViewportRHI = Primary;
 	Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Auxiliary->RecordSuccessfulPresentation();
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Primary->RecordSuccessfulPresentation();
-	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Ready, Editor->QueryAutomationStartup(Error));
 	auto* World = NewObject<DWorld>(Editor, "StartupWorld");
 	ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
 	ASSERT_TRUE(World->ActivatePersistentLevel());
@@ -339,24 +339,24 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	const auto Receipt = SceneViewport->GetOutputReceipt();
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 17);
 	Receipt->RecordProduced(17);
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Receipt->RecordPresented(17, Auxiliary);
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Receipt->RecordPresented(16, Primary);
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Receipt->RecordPresented(17, Primary);
 	Info->ViewportRHI = Replacement;
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Receipt->RecordPresented(17, Replacement);
 	Renderer.OnWindowDestroyed(Window);
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	Info = new Mona::FMonaViewportInfo();
 	Info->ViewportRHI = Replacement;
 	Renderer.WindowToViewportInfoMap.emplace(Window.get(), Info);
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 0);
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 17);
-	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Ready, Editor->QueryAutomationStartup(Error));
 	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());
 	EXPECT_EQ(1, MainFrame.WorkspaceCalls);
 	EXPECT_TRUE(Error.empty());
@@ -373,7 +373,7 @@ TEST_F(FEditorToolTests, ShutdownPreventsStartupCompletion)
 	std::string Error;
 	FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Ready);
 	Editor->PreExit();
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 }
 
 TEST_F(FEditorToolTests, ServiceReadinessDoesNotBypassThePresentationRequirement)
@@ -383,7 +383,7 @@ TEST_F(FEditorToolTests, ServiceReadinessDoesNotBypassThePresentationRequirement
 	std::string Error;
 	FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Ready);
 	EXPECT_EQ(EHostStartupState::Ready, Editor->GetStartupState());
-	EXPECT_EQ(EHostStartupState::Pending, Editor->GetStartupCompletion(Error));
+	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	EXPECT_TRUE(Error.empty());
 }
 

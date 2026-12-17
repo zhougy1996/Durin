@@ -15,12 +15,7 @@
 #include "CoreGlobals.h"
 #include "Engine/Level.h"
 #include "Engine/Actor.h"
-#include "Engine/ProjectGameSettings.h"
-#include "Engine/GameMapsSettings.h"
 #include "Engine/World.h"
-#include "Project/Project.h"
-#include "Interfaces/IProjectManager.h"
-#include "Modules/ModuleManager.h"
 #include "Application/MonaApplication.h"
 #include "Client/SceneViewport.h"
 #include "Rendering/MonaRenderer.h"
@@ -41,98 +36,29 @@ namespace Durin
 			if (bShutdownRequested) FailStartup("Game engine services could not initialize.");
 			return false;
 		}
-		StartupPhase = EStartupPhase::StartProject;
-		StartupError = Context.ProjectAdmissionError;
-		auto FailInitialization = [&](std::string Error) {
-			FailStartup(std::move(Error));
-			RequestShutdown();
-			return false;
-		};
+		StartupState = EHostStartupState::Pending;
 		const auto& GameWindow = Context.StartupWindow;
 		if (!GameWindow || !GameWindow->GetNativeWindow())
-			return FailInitialization("Game initialization requires a native startup window.");
+			return FailStartup("Game initialization requires a native startup window.");
 		auto& MonaApp = Mona::FMonaApplication::Get();
 		if (!MonaApp.GetRenderer()->CreateViewport(GameWindow))
-			return FailInitialization("Game viewport creation failed.");
+			return FailStartup("Game viewport creation failed.");
 		MonaApp.AddWindow(GameWindow, true);
 		SetMainSceneViewport(FSceneViewport::CreateWindowBacked(nullptr, GameWindow));
 		SetGameInputWindow(GameWindow->GetNativeWindow());
-		if (bShutdownRequested || IsEngineExitRequested())
-		{
-			RequestShutdown();
-			return false;
-		}
-		return true;
-	}
-
-	auto DGameEngine::StartGame() -> std::expected<void, std::string>
-	{
-		if (!StartupError.empty()) return std::unexpected(StartupError);
-		FPackagePath DefaultLevel;
-		if (const FProjectInfo* Project = GetCurrentProject())
-		{
-            if (auto Modules=IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers, [&] { return bShutdownRequested || IsEngineExitRequested(); }); !Modules)
-                return std::unexpected(IProjectManager::Get().GetLastError());
-			FProjectGameSettings Settings;
-			if (const auto Result = FProjectGameSettingsStore::ForProject(*Project).Load(Settings); !Result)
-				return std::unexpected(Result.Message);
-			if (const auto Validation = DGameMapsSettings::ParseGameDefaultMap(Settings, DefaultLevel); !Validation)
-				return std::unexpected(std::format("Invalid Game.DefaultLevel '{}': {}", Settings.DefaultLevel, ToString(Validation.error())));
-			if (!DefaultLevel.IsValid())
-			{
-				const auto Mode = ResolveNativeGameMode(Settings);
-				if (!Mode) return std::unexpected(Mode.Result.Message);
-			}
-			else if (!Settings.NativeModule.empty() && !FModuleManager::Get().LoadModule(FName(Settings.NativeModule)))
-				return std::unexpected(std::format("Could not load native gameplay module '{}' from {}.", Settings.NativeModule, Settings.SettingsFile));
-		}
-		if (bShutdownRequested || IsEngineExitRequested()) return std::unexpected("Game startup was canceled.");
-		if (!IProjectManager::Get().LoadModulesForProject(ELoadingPhase::EngineReady, [&] { return bShutdownRequested || IsEngineExitRequested(); }))
-			return std::unexpected(IProjectManager::Get().GetLastError());
-		if (const auto Content = InitializeProjectContent(); !Content) return std::unexpected(Content.error());
-		if (bShutdownRequested || IsEngineExitRequested()) return std::unexpected("Game startup was canceled.");
-		if (DefaultLevel.IsValid())
-		{
-			if (!OpenLevel({.Path = FSoftObjectPath(DefaultLevel), .bStartPlay = true}))
-				return std::unexpected("Could not start the default map change.");
-		}
-		return {};
-	}
-
-	auto DGameEngine::FailStartup(std::string Error) -> void
-	{
-		StartupError = Error.empty() ? "Game startup failed without a diagnostic." : std::move(Error);
-		StartupPhase = EStartupPhase::Failed;
-		DURIN_ERROR("Game startup failed: {}", StartupError);
-	}
-
-	auto DGameEngine::CompleteStartup() -> void
-	{
-		if (bShutdownRequested || IsEngineExitRequested()) return;
-		StartupPhase = EStartupPhase::Ready;
-		StartupError.clear();
-		if (const auto Window = GameInputWindow.lock()) RequestGameMouseCapture(Window);
+		return StartGame();
 	}
 
 	auto DGameEngine::ShouldDrawStartupScene() const -> bool
 	{
 		const auto Progress = GetMapChangeProgress();
-		return StartupPhase == EStartupPhase::AwaitingScene && Progress && Progress->Phase == EMapChangePhase::Committed;
+		return StartupState == EHostStartupState::Pending && Progress && Progress->Phase == EMapChangePhase::Committed;
 	}
 
 	auto DGameEngine::AdvanceStartup() -> void
 	{
 		if (bShutdownRequested || IsEngineExitRequested() || GetStartupState() != EHostStartupState::Pending) return;
 
-		if (StartupPhase == EStartupPhase::StartProject)
-		{
-			auto Started = StartGame();
-			if (bShutdownRequested || IsEngineExitRequested()) return;
-			if (!Started) { FailStartup(std::move(Started.error())); return; }
-			if (IsPreparingMapChange()) StartupPhase = EStartupPhase::AwaitingScene;
-			else CompleteStartup();
-			return;
-		}
 		const auto Progress = GetMapChangeProgress();
 		if (!Progress) { FailStartup("The default map change is no longer available."); return; }
 		if (Progress->Phase == EMapChangePhase::Committed)

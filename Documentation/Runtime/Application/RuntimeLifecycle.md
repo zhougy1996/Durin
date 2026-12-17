@@ -4,7 +4,7 @@ Summary: Define application startup, frame execution, project admission, and shu
 
 Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-18
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.
@@ -39,8 +39,8 @@ restores the prior handlers exactly once on every ordinary return. Native fault
 ownership, phase values, and artifact safety are defined by
 [Native Crash Diagnostics](../Core/NativeCrashDiagnostics.md).
 
-`ApplicationRunner.cpp` constructs one local `FEngineLoop` and calls `Init(Params)`.
-The loop runs private `PreInit()` first. Only a successful `Init()` enters the frame
+`ApplicationRunner.cpp` constructs one local `FEngineLoop` and calls `PreInit(Params)`.
+Success allows `Init()` to run. Only a successful `Init()` enters the frame
 loop and permits editor relaunch. A false result selects process exit code 1,
 including when a close request arrived during initialization. The runner calls
 `Exit()` once on ordinary returns.
@@ -171,16 +171,14 @@ Current engine selection is semantic:
 
 Host-specific startup then lives in the concrete engine overrides.
 
-Concrete engine initialization returns `bool` for service construction and logs
-errors where they occur. Launch supplies an `FEngineInitContext` with the primary
-startup window and any initial project-admission error. Host startup readiness is
-separate: `GetStartupState()` reports Pending, Ready, or Failed. Editor performs
+Concrete engine initialization returns `bool` to indicate whether Launch can
+enter the frame loop. Launch supplies the primary window in `FEngineInitContext`.
+`GetStartupState()` reports Pending, Ready, or Failed. Editor performs
 project and workspace initialization synchronously inside `Init()` and publishes
 its terminal service outcome before returning. It has no bootstrap-phase enum
-or per-frame startup override. Service-only fixtures begin in Ready. Game retains
-its ordinary-frame `AdvanceStartup()` for queued project startup and scene
-presentation. Both hosts observe callback-driven shutdown before admitting later
-initialization work.
+or per-frame startup override. Service-only fixtures begin in Ready. Game uses
+`AdvanceStartup()` to observe asynchronous map loading and presentation.
+Both hosts observe callback-driven shutdown before admitting later initialization work.
 `GetCapabilities()` derives normal-tick, tool, World-editing and workspace-display
 admission from service readiness and the current shutdown, map-change and Play
 facts. Presentation receipts do not gate editor capabilities. Map changes keep normal frame services available but close
@@ -188,9 +186,9 @@ tools and editing; Play keeps control tools available while closing editor-World
 editing. Domain-specific transaction and document vetoes still apply. Editor
 modules do not depend on Launch internals.
 Editor and Game adopt the primary window that Launch created.
-`Init()` passes any project admission diagnostic to the host through its local
-`FEngineInitContext`. Configuration, project ownership, plugin admission, mount
-and Game provider errors use the handled failure path. Project ownership
+Game project admission failure ends `PreInit()`. For Editor, the loop carries
+the diagnostic into `Init()` and passes it through `FEngineInitContext`.
+Configuration, project ownership, plugin admission, mount and Game provider errors use the handled failure path. Project ownership
 failure ends the launch without opening the Project Browser.
 
 Required engine modules (RenderCore and the editor cache, asset producers
@@ -208,7 +206,9 @@ retire the usable workspace. The engine remembers only the configured Level path
 there is no generic asset-open outcome or request-history cache. An empty default
 Level setting starts no load.
 
-Automation has a separate `GetStartupCompletion(OutError)` observation boundary.
+The interactive runner advances frames until exit. Game startup failure returns
+an error. The interactive editor can keep its error UI open. Only the automated
+runner calls `DEditorEngine::QueryAutomationStartup(OutError)`.
 It verifies that the actual editor World contains the configured Level. Load
 failure or replacing the initial map cannot be masked by a previously successful
 request receipt; closing a toolkit does not unload the World.
@@ -220,10 +220,11 @@ removed window mapping cannot satisfy it. Without a scene, automation observes
 Mona's read-only current-window first-presentation check. Service-only fixtures
 remain service-ready but must supply presentation endpoints for automation
 completion, just like production hosts. Game retains its presentation-based host readiness.
-The process runner records a baseline in the EngineLoop running-tick counter
-once automation startup completes. Tick counts are derived from that baseline;
-there is no second advancing counter or separate completion flag. Later ordinary
-document changes do not reenter the initial presentation gate. None of these checks read profiling.
+The automated runner owns the running-tick count. `FEngineLoop::Tick()` reports
+whether the running host advanced. The first such tick that satisfies startup
+checks counts as tick one and allows startup-command dispatch. Early input
+wakeups and modal continuations do not count. Later document changes do not
+repeat the initial presentation check. These checks are independent of profiling.
 
 `DEngine::Init()` constructs minimum runtime/renderer services without admitting
 project content or creating the initial World. After schema providers are active,
@@ -233,15 +234,14 @@ sets and initial World. Editor invokes this during project initialization; Game 
 it after loading its project providers. Material loading, fallback, and render-proxy semantics are defined by
 [Material System](../Rendering/Materials/MaterialSystem.md).
 
-`DGameEngine::Init()` constructs base services, its window/scene viewport and
-input endpoint, then queues project startup. Its bool reports only service
-construction. The first ordinary `AdvanceStartup()` frame runs `StartGame()`;
-it loads every enabled project root module before project classes are used.
-Module, settings, content, map and presentation failures all become the same
-explicit Failed host outcome with their original diagnostic. Game readiness is
-derived from its queued-start, awaiting-scene and terminal phases, not from error
-string emptiness. Startup validates the project settings and loads the configured native module before
-content construction. Standalone startup, travel from a playing World, and PIE
+Game `PreInit()` loads provider modules before the renderer freezes its shader
+inventory. `DGameEngine::Init()` creates the viewport and input endpoint, then
+calls `StartGame()` synchronously. This validates settings, loads the configured
+native module and EngineReady modules, initializes project content and requests
+the default map. A failure returns false to Launch before the first frame.
+A successful map request leaves the host Pending. The regular frame loop
+advances the map change and observes presentation until Ready or Failed.
+Standalone startup, travel from a playing World, and PIE
 select the explicit play request class first, then the root map's serialized
 `DWorld::DefaultGameMode` (a fully qualified native class name), then
 `Game.GameModeClass`. A selected class must be constructible as an `AGameMode`.

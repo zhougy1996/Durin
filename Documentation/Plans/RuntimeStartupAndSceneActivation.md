@@ -2,7 +2,7 @@
 
 Summary: Separate process service startup from project and scene opening, keep one responsive frame loop, and make activation, rendering readiness, and recovery explicit.
 
-Last reviewed: 2026-11-10
+Last reviewed: 2026-12-18
 
 Status: Active
 Completed:
@@ -18,15 +18,18 @@ The current implemented contracts still live in [Runtime lifecycle](../Runtime/A
 [Load preparation](../Runtime/Rendering/Pipeline/LoadPreparation.md), and
 [Subsystems](../Runtime/Engine/Subsystems.md).
 
-Stage 4 Game startup refinement (2026-11-09): Game Init constructs only base
-services, the primary window/viewport and input endpoint. Its bool reports
-service construction exclusively. The first ordinary AdvanceStartup frame runs
-project admission through one expected result: required modules, settings/native
-gameplay validation, project content and the initial map request. Explicit Game
-phases distinguish queued project startup, awaiting scene presentation, Ready and
-Failed; errors are diagnostics rather than a second readiness source. Validate
-settings before constructing project content, retain the shared presentation gate,
-and keep shutdown/exit cancellation from admitting simulation or mouse capture.
+Stage 4 Game startup revision (2026-12-18). Launch calls PreInit and Init
+separately. Game PreInit admits providers before renderer startup. Game Init
+performs synchronous project setup and requests the default map. Queuing that
+work for the first frame introduced an extra phase without making it asynchronous.
+Only map loading and presentation still need frame advancement. Keep the
+simulation and input gate until the committed scene has presented.
+
+Win64 Debug validation passed WorldTests and all seven launch characterization
+cases. The source Sandbox Game exited successfully after three running ticks.
+Its default Cook omitted the required default surface material and failed at
+synchronous startup. The successful run added `/Engine/Materials/DefaultMaterial`
+as an explicit Cook root. Automatic inclusion remains unresolved.
 
 The cooked Game success-path check exposed direct-window Pending frames retaining
 an acquired swapchain image without presentation. Direct-window resource-pending
@@ -631,7 +634,7 @@ owned scene operation, with previous-document preservation and typed outcomes.
 - [x] Route the Editor default Level through ordinary asset-editor document opening and remove startup-only workspace callbacks.
 - [ ] Migrate Editor initial/default/open-Level paths and all active-World consumers; retain dirty-document and transaction policy at the document boundary.
 - [x] Migrate authored and cooked Game startup; separate registration, BeginPlay, initial-view preparation, and simulation/input enablement.
-- [x] Restrict Game Init to service construction and route project startup failures through one explicit startup result and phase boundary.
+- [x] Complete synchronous Game project initialization and submit the default map request before entering the frame loop. Keep map and presentation failures observable during frame advancement.
 - [ ] Cover explicit empty documents, required failure, stale completion, commit cancellation, scene changes, and exactly-once BeginPlay/retirement.
 
 ### Stage 5: Prepare and render each view once

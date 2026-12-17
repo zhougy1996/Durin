@@ -3,6 +3,10 @@
 #include "CoreGlobals.h"
 #include "Diagnostics/ProcessCrashContext.h"
 #include "EngineLoop.h"
+#include "Engine/Engine.h"
+#if DURIN_WITH_EDITOR
+	#include "Editor/EditorEngine.h"
+#endif
 #include "HAL/PlatformProcess.h"
 #include "LaunchArguments.h"
 #include "Project/Project.h"
@@ -31,53 +35,59 @@ namespace Durin
 				Error.Option.c_str(), Error.Message.c_str());
 		}
 
-		auto RunEngineFrames(FEngineLoop& EngineLoop, const FLaunchAutomationRequest& Automation) -> int
+		auto RunEngineFrames(FEngineLoop& EngineLoop) -> int
 		{
-			int ProcessResult = 0;
-			std::optional<uint64> RunningTickBaseline;
-			const bool bAutomated = Automation.ExitAfterTicks || Automation.StartupCommand.Name;
 			while (!IsEngineExitRequested())
 			{
-				const auto BeforeTick = EngineLoop.GetCompletedRunningTicks();
 				EngineLoop.Tick();
-				std::string StartupError;
-				const auto StartupState = EngineLoop.QueryStartupState(bAutomated && !RunningTickBaseline, StartupError);
-				if (!IsEngineExitRequested() && StartupState == EHostStartupState::Failed
-					&& (!DURIN_WITH_EDITOR || bAutomated))
+#if !DURIN_WITH_EDITOR
+				if (GEngine->GetStartupState() == EHostStartupState::Failed) return 1;
+#endif
+			}
+			return 0;
+		}
+
+		auto RunAutomatedFrames(FEngineLoop& EngineLoop, const FLaunchAutomationRequest& Automation) -> int
+		{
+			uint64 CompletedTicks = 0;
+			while (!IsEngineExitRequested())
+			{
+				const bool bTicked = EngineLoop.Tick();
+				if (IsEngineExitRequested()) break;
+#if DURIN_WITH_EDITOR
+				if (!CompletedTicks)
 				{
-					DURIN_ERROR("Requested host startup failed: {}", StartupError);
-					ProcessResult = 1;
-					RequestEngineExit();
+					std::string Error;
+					const auto State = GEditor->QueryAutomationStartup(Error);
+					if (State == EHostStartupState::Pending) continue;
+					if (State == EHostStartupState::Failed)
+					{
+						DURIN_ERROR("Requested host startup failed: {}", Error);
+						return 1;
+					}
 				}
-				if (IsEngineExitRequested() || StartupState != EHostStartupState::Ready
-					|| EngineLoop.GetCompletedRunningTicks() == BeforeTick) continue;
-				if (!RunningTickBaseline) RunningTickBaseline = BeforeTick;
-				const uint64 CompletedTicks = EngineLoop.GetCompletedRunningTicks() - *RunningTickBaseline;
+#else
+				if (GEngine->GetStartupState() == EHostStartupState::Failed) return 1;
+#endif
+				if (!bTicked) continue;
+				++CompletedTicks;
 				if (HasPendingStartupCommand())
 				{
 					const auto Result = DispatchStartupCommand(true);
 					if (!Result)
 					{
-						ProcessResult = 2;
 						DURIN_ERROR("{}", Result.error().ToString());
-						RequestEngineExit();
+						return 2;
 					}
-					else if (Result->has_value())
-					{
-						ProcessResult = **Result;
-						RequestEngineExit();
-					}
+					if (Result->has_value()) return **Result;
 				}
-				if (!IsEngineExitRequested() && Automation.ExitAfterTicks
-					&& CompletedTicks >= *Automation.ExitAfterTicks)
+				if (!IsEngineExitRequested() && Automation.ExitAfterTicks && CompletedTicks >= *Automation.ExitAfterTicks)
 				{
 					DURIN_INFO("Engine exit requested: automated | completed ticks={}", CompletedTicks);
-					RequestEngineExit();
+					return 0;
 				}
 			}
-
-			if (bAutomated && !RunningTickBaseline && ProcessResult == 0) return 1;
-			return ProcessResult;
+			return CompletedTicks ? 0 : 1;
 		}
 	}
 
@@ -162,9 +172,12 @@ namespace Durin
 		}
 
 		FEngineLoop EngineLoop;
-		Request.Host.bRecordInteractiveHistory = !Request.Automation.ExitAfterTicks && !StartupCommand.Name;
-		const bool bInitialized = EngineLoop.Init(Request.Host);
-		int ProcessResult = bInitialized ? RunEngineFrames(EngineLoop, Request.Automation) : 1;
+		const bool bAutomated = Request.Automation.ExitAfterTicks || StartupCommand.Name;
+		Request.Host.bRecordInteractiveHistory = !bAutomated;
+		const bool bInitialized = EngineLoop.PreInit(Request.Host) && EngineLoop.Init();
+		int ProcessResult = 1;
+		if (bInitialized)
+			ProcessResult = bAutomated ? RunAutomatedFrames(EngineLoop, Request.Automation) : RunEngineFrames(EngineLoop);
 		EngineLoop.Exit();
 #if DURIN_WITH_EDITOR
 		ReleaseProjectEditOwnership();

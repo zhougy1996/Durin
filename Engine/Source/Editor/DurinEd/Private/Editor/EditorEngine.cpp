@@ -219,7 +219,7 @@ namespace Durin
 		return true;
 	}
 
-	auto DEditorEngine::GetStartupCompletion(std::string& OutError) const -> EHostStartupState
+	auto DEditorEngine::QueryAutomationStartup(std::string& OutError) const -> EHostStartupState
 	{
 		OutError = StartupError;
 		if (bShutdownRequested) return EHostStartupState::Pending;

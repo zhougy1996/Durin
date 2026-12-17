@@ -8,7 +8,7 @@
 
 namespace Durin
 {
-	// Constructs game services, then starts project content through the ordinary frame loop.
+	// Starts project services synchronously and advances the default map through ordinary frames.
 	DCLASS(NoClassDefaultObject)
 	class DGameEngine : public DEngine
 	{
@@ -20,11 +20,7 @@ namespace Durin
 		ENGINE_API auto Tick(float DeltaSeconds, bool bIdleMode) -> void override;
 		ENGINE_API auto AdvanceStartup() -> void override;
 		ENGINE_API auto ShouldDrawStartupScene() const -> bool override;
-		auto GetStartupState() const -> EHostStartupState override
-		{
-			return StartupPhase == EStartupPhase::Failed ? EHostStartupState::Failed
-				: StartupPhase == EStartupPhase::Ready ? EHostStartupState::Ready : EHostStartupState::Pending;
-		}
+		auto GetStartupState() const -> EHostStartupState override { return StartupState; }
 		ENGINE_API auto BeginDestroy() -> void override;
 		ENGINE_API auto RequestGameMouseCapture(const std::shared_ptr<FGenericWindow>& Window) -> bool;
 		ENGINE_API auto ReleaseGameMouseCapture() -> void;
@@ -39,12 +35,10 @@ namespace Durin
 		auto HandleGameInputMouseDown(const std::shared_ptr<FGenericWindow>& Window, EMouseButton Button) -> bool override;
 
 	private:
-		enum class EStartupPhase : uint8 { Ready, StartProject, AwaitingScene, Failed };
-		auto StartGame() -> std::expected<void, std::string>;
-		auto FailStartup(std::string Error) -> void;
+		auto StartGame() -> bool;
+		auto FailStartup(std::string Error) -> bool;
 		auto CompleteStartup() -> void;
-		// Service-only hosts remain usable; successful Init queues production startup.
-		EStartupPhase StartupPhase = EStartupPhase::Ready;
+		EHostStartupState StartupState = EHostStartupState::Ready;
 		std::string StartupError;
 		std::weak_ptr<FGenericWindow> CapturedMouseWindow;
 

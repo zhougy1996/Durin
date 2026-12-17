@@ -16,6 +16,7 @@
 #include "Engine/GameEngine.h"
 #include "Engine/MapChange.h"
 #include "Project/Project.h"
+#include "Interfaces/IProjectManager.h"
 #include "Gameplay/PawnControlIntent.h"
 #include "Input/GameInputState.h"
 #include "Window/GenericWindow.h"
@@ -33,10 +34,9 @@ namespace Durin
 
 	struct FGameEngineTestAccess
 	{
-		static auto QueueStartup(DGameEngine& Engine, std::string Error = {}) -> void
-		{ Engine.StartupError = std::move(Error); Engine.StartupPhase = DGameEngine::EStartupPhase::StartProject; }
+		static auto StartGame(DGameEngine& Engine) -> bool { return Engine.StartGame(); }
 		static auto AwaitStartupScene(DGameEngine& Engine) -> void
-		{ Engine.StartupPhase = DGameEngine::EStartupPhase::AwaitingScene; }
+		{ Engine.StartupState = EHostStartupState::Pending; }
 		static auto KeyDown(DGameEngine& Engine, const std::shared_ptr<FGenericWindow>& Window, EKey Key, bool bRepeat = false) -> bool
 		{
 			return Engine.HandleGameInputKeyDown(Window, Key, bRepeat);
@@ -94,7 +94,7 @@ namespace
 			Engine = Durin::NewObject<Durin::DGameEngine>();
 			Window = std::make_shared<FFocusedTestWindow>();
 			Engine->SetGameInputWindow(Window);
-			Durin::FGameEngineTestAccess::QueueStartup(*Engine);
+			Durin::FGameEngineTestAccess::AwaitStartupScene(*Engine);
 		}
 		auto TearDown() -> void override
 		{
@@ -400,33 +400,30 @@ TEST(FEditorMouseCaptureTests, EscapeAndFocusLossRestoreWithoutAutomaticRecaptur
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FGameStartupTests, AdmissionErrorWaitsForStartupAndBecomesOneTerminalFailure)
+TEST_F(FGameStartupTests, ProviderFailureStopsBeforeGameStartup)
 {
 	using namespace Durin;
-	FGameEngineTestAccess::QueueStartup(*Engine, "project admission failed");
-	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending);
-	EXPECT_FALSE(Engine->RequestGameMouseCapture(Window));
-	EXPECT_EQ(Engine->GetWorld(), nullptr);
-	Engine->AdvanceStartup();
-	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Failed);
-	EXPECT_EQ(Engine->GetStartupError(), "project admission failed");
-	Engine->AdvanceStartup();
-	Engine->Tick(0.1f, false);
-	EXPECT_EQ(Engine->GetStartupError(), "project admission failed");
-	EXPECT_EQ(Engine->GetWorld(), nullptr);
-	EXPECT_FALSE(Engine->IsPreparingMapChange());
-	EXPECT_FALSE(Engine->RequestGameMouseCapture(Window));
+	const auto Root = Testing::CreateTestFixtureDirectory("GameStartupMissingModule");
+	const auto Project = Root / "Startup.dproject";
+	{
+		std::ofstream Descriptor(Project);
+		Descriptor << R"({"ProjectName":"StartupTest","ModuleDirs":{"MissingGameStartupModule":"Source/MissingGameStartupModule"},"BaseModules":["MissingGameStartupModule"]})";
+		ASSERT_TRUE(Descriptor.good());
+	}
+	ASSERT_TRUE(InitializeCurrentProject({.RequestedProjectFile = Project.generic_string(), .bRecordInteractiveHistory = false}));
+	bSelectedProject = true;
+	EXPECT_FALSE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
+	EXPECT_NE(IProjectManager::Get().GetLastError().find("MissingGameStartupModule"), std::string::npos);
 }
 
-TEST_F(FGameStartupTests, ModuleSettingsAndPathErrorsShareTheStartupFailureBoundary)
+TEST_F(FGameStartupTests, InvalidSettingsFailBeforeTheFirstFrame)
 {
 	using namespace Durin;
-	struct FScenario { const char* Name; const char* Modules; const char* Settings; const char* Diagnostic; };
+	struct FScenario { const char* Name; const char* Settings; const char* Diagnostic; };
 	const std::array Scenarios{
-		FScenario{"MissingModule", "[\"MissingGameStartupModule\"]", "Game: {}\n", "MissingGameStartupModule"},
-		FScenario{"InvalidSettings", "[]", "Game: invalid\n", "must be a YAML map"},
-		FScenario{"PartialGameplay", "[]", "Game:\n  NativeModule: MissingGameStartupModule\n", "requires both"},
-		FScenario{"InvalidLevel", "[]", "Game:\n  DefaultLevel: invalid-path\n", "Invalid Game.DefaultLevel"}};
+		FScenario{"InvalidSettings", "Game: invalid\n", "must be a YAML map"},
+		FScenario{"PartialGameplay", "Game:\n  NativeModule: MissingGameStartupModule\n", "requires both"},
+		FScenario{"InvalidLevel", "Game:\n  DefaultLevel: invalid-path\n", "Invalid Game.DefaultLevel"}};
 	for (const auto& Scenario : Scenarios)
 	{
 		SCOPED_TRACE(Scenario.Name);
@@ -435,20 +432,18 @@ TEST_F(FGameStartupTests, ModuleSettingsAndPathErrorsShareTheStartupFailureBound
 		const auto Project = Root / "Startup.dproject";
 		{
 			std::ofstream Descriptor(Project);
-			Descriptor << "{\"ProjectName\":\"StartupTest\",\"ModuleDirs\":{\"MissingGameStartupModule\":\"Source/MissingGameStartupModule\"},\"BaseModules\":" << Scenario.Modules << "}";
+			Descriptor << R"({"ProjectName":"StartupTest","BaseModules":[]})";
 			ASSERT_TRUE(Descriptor.good());
 			std::ofstream Settings(Root / "Configs" / "Project.yaml");
 			Settings << Scenario.Settings;
 			ASSERT_TRUE(Settings.good());
 		}
-		// A failed module startup closes project switching until the test retires its project.
 		ASSERT_TRUE(InitializeCurrentProject({.bOpenProjectBrowser = true}));
 		const auto Admission = InitializeCurrentProject({.RequestedProjectFile = Project.generic_string(), .bRecordInteractiveHistory = false});
 		ASSERT_TRUE(Admission) << Admission.error().ToString();
 		bSelectedProject = true;
-		FGameEngineTestAccess::QueueStartup(*Engine);
-		EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending);
-		Engine->AdvanceStartup();
+		ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
+		EXPECT_FALSE(FGameEngineTestAccess::StartGame(*Engine));
 		EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Failed);
 		EXPECT_NE(Engine->GetStartupError().find(Scenario.Diagnostic), std::string::npos) << Engine->GetStartupError();
 		EXPECT_EQ(Engine->GetWorld(), nullptr);
@@ -482,9 +477,10 @@ TEST_F(FGameStartupTests, DefaultMapPackageIsAdmittedBeforeAssetLoading)
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir(), true, false);
 	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/", true, false);
 
-	Engine->AdvanceStartup();
+	ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
+	ASSERT_TRUE(FGameEngineTestAccess::StartGame(*Engine)) << Engine->GetStartupError();
 
-	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending) << Engine->GetStartupError();
+	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending);
 	ASSERT_TRUE(Engine->IsPreparingMapChange());
 	EXPECT_EQ(Engine->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
 	Engine->CancelPendingMapChange();
@@ -493,7 +489,6 @@ TEST_F(FGameStartupTests, DefaultMapPackageIsAdmittedBeforeAssetLoading)
 TEST_F(FGameStartupTests, CanceledOrLostInitialMapCannotBecomeReady)
 {
 	using namespace Durin;
-	FGameEngineTestAccess::AwaitStartupScene(*Engine);
 	ASSERT_TRUE(Engine->OpenLevel(FMapChangeRequest{}));
 	Engine->CancelPendingMapChange();
 	Engine->AdvanceStartup();
@@ -506,7 +501,6 @@ TEST_F(FGameStartupTests, CanceledOrLostInitialMapCannotBecomeReady)
 TEST_F(FGameStartupTests, MissingInitialMapIsATerminalFailure)
 {
 	using namespace Durin;
-	FGameEngineTestAccess::AwaitStartupScene(*Engine);
 	Engine->AdvanceStartup();
 	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Failed);
 	EXPECT_NE(Engine->GetStartupError().find("no longer available"), std::string::npos);

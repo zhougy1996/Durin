@@ -65,7 +65,7 @@ namespace Durin
 			ExitOnStartupFailure(Name, "Required engine module could not start.");
 	}
 
-	auto FEngineLoop::PreInit(const FEngineStartupParams& Params, std::string& ProjectAdmissionError) -> bool
+	auto FEngineLoop::PreInit(const FEngineStartupParams& Params) -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Startup.PreInit");
 		DURIN_PROFILE_THREAD("GameThread");
@@ -92,8 +92,13 @@ namespace Durin
 			.bRecordInteractiveHistory = Params.bRecordInteractiveHistory});
 		if (!Project)
 		{
+#if DURIN_WITH_EDITOR
 			ProjectAdmissionError = Project.error().ToString();
 			DURIN_WARN("{}", ProjectAdmissionError);
+#else
+			DURIN_ERROR("Game project admission failed: {}", Project.error().ToString());
+			return false;
+#endif
 		}
 #if DURIN_WITH_EDITOR
 		if (const auto Ownership = AcquireProjectEditOwnership(); !Ownership)
@@ -236,11 +241,8 @@ namespace Durin
 		ExitOnStartupFailure("Windowing and rendering", "Unknown startup exception.");
 	}
 
-	auto FEngineLoop::Init(const FEngineStartupParams& Params) -> bool
+	auto FEngineLoop::Init() -> bool
 	{
-		FEngineInitContext EngineInitContext;
-		if (!PreInit(Params, EngineInitContext.ProjectAdmissionError)) return false;
-
 #if DURIN_WITH_EDITOR
 		GIsEditor = true;
 		GEngine = NewObject<DEditorEngine>();
@@ -254,8 +256,8 @@ namespace Durin
 			ExitOnStartupFailure("Editor", "Could not activate the editor engine.");
 #endif
 
-		EngineInitContext.StartupWindow = InitializeWindowingAndRendering();
-		if (!GEngine->Init(EngineInitContext)) return false;
+		if (!GEngine->Init({.StartupWindow = InitializeWindowingAndRendering(),
+			.ProjectAdmissionError = std::move(ProjectAdmissionError)})) return false;
 		LastTickTime = FTime::Seconds();
 
 		DURIN_INFO(STR("Engine initialized"));
@@ -263,11 +265,12 @@ namespace Durin
 		return true;
 	}
 
-	auto FEngineLoop::Tick() -> void
+	auto FEngineLoop::Tick() -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.Tick");
 		auto& Application = Mona::FMonaApplication::Get();
 		const double WaitTimeout = GetHostFrameWaitTimeout(GetHostFrameState(), LastTickTime, FTime::Seconds());
+		bool bTicked = false;
 		RunInteractiveFramePhases(
 			bAllowModalContinuation,
 			WaitTimeout,
@@ -275,22 +278,14 @@ namespace Durin
 				DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.PlatformInput");
 				Application.PumpPlatformEvents(PlatformWaitTimeout);
 			},
-			[this]() { TickPostEventFrame(true); },
+			[this, &bTicked]() { bTicked = TickPostEventFrame(true); },
 			[]() { return GIsRequestingExit; });
 		// Native/UI callbacks and the complete host frame have now returned.
 		if (GEngine->IsShutdownRequested())
 		{
 			RequestEngineExit();
 		}
-	}
-
-	auto FEngineLoop::QueryStartupState(bool bWaitForPresentation, std::string& OutError) const -> EHostStartupState
-	{
-		if (bWaitForPresentation) return GEngine->GetStartupCompletion(OutError);
-
-		const auto State = GEngine->GetStartupState();
-		if (State == EHostStartupState::Failed) OutError = GEngine->GetStartupError();
-		return State;
+		return bTicked;
 	}
 
 	auto FEngineLoop::GetHostFrameState() const -> FHostFrameState
@@ -309,12 +304,12 @@ namespace Durin
 		};
 	}
 
-	auto FEngineLoop::TickPostEventFrame(bool bAdvanceHost) -> void
+	auto FEngineLoop::TickPostEventFrame(bool bAdvanceHost) -> bool
 	{
 		const double CurrentTime = FTime::Seconds();
 		auto& Application = Mona::FMonaApplication::Get();
 		// Input can change the pacing policy or wake earlier than the frame deadline.
-		if (GetHostFrameWaitTimeout(GetHostFrameState(), LastTickTime, CurrentTime) > 0.0) return;
+		if (GetHostFrameWaitTimeout(GetHostFrameState(), LastTickTime, CurrentTime) > 0.0) return false;
 		const float DeltaSeconds = static_cast<float>(std::clamp(CurrentTime - LastTickTime, 0.0, 0.1));
 		LastTickTime = CurrentTime;
 		// All admitted host work and frame-end GC share one collection identity.
@@ -341,13 +336,13 @@ namespace Durin
 			GEngine->TickMapChange();
 			GEngine->AdvanceStartup();
 		}
-		if (GIsRequestingExit) return;
+		if (GIsRequestingExit) return false;
 		const double EngineTickStarted = FTime::Seconds();
-		if (bAdvanceHost && GEngine->GetStartupState() == EHostStartupState::Ready)
+		const bool bTickHost = bAdvanceHost && GEngine->GetStartupState() == EHostStartupState::Ready;
+		if (bTickHost)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.GameLogic");
 			GEngine->Tick(DeltaSeconds, false);
-			++CompletedRunningTicks;
 		}
 		else
 		{
@@ -358,7 +353,7 @@ namespace Durin
 			(FTime::Seconds() - EngineTickStarted) * 1000.0);
 
 		RecordEngineFrameTickTiming(EngineTickMilliseconds);
-		if (GIsRequestingExit) return;
+		if (GIsRequestingExit) return false;
 
 		const bool bAllWindowsMinimized = Application.AreAllWindowsMinimized();
 		if (!bAllWindowsMinimized)
@@ -373,6 +368,7 @@ namespace Durin
 
 		CalculateFPSTimings();
 		DURIN_PROFILE_FRAME_MARK();
+		return bTickHost;
 	}
 
 	auto FEngineLoop::TickModalContinuation() -> void
