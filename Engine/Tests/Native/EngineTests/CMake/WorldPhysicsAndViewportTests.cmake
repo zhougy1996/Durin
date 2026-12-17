@@ -51,6 +51,7 @@ durin_add_native_test(PhysicsSceneTests
 	DOMAINS physics
 	MODULES physics engine static-mesh-build texture-compressor
 	STACKS editor
+	ENVIRONMENTS asset-build
 	SOURCES Private/Physics/PhysicsSceneTests.cpp Private/Physics/PhysicsQueryObservabilityTests.cpp
 	LIBRARIES Core CoreDObject Engine PhysicsCore Physics MeshBuilder TextureCompressor
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private

@@ -25,7 +25,6 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Misc/MountPathTestSupport.h"
-#include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
 #include "RenderingThread.h"
 #include "StaticMesh/StaticMesh.h"
@@ -305,7 +304,6 @@ TEST(FMaterialThumbnailRendererTests,
 	RendererUsesCurrentMaterialWhileWaitingForSphereCompilation)
 {
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
-	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	InitializeDObjectSystem();
 	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
 		Durin::InitializeAssetCompilingManager();

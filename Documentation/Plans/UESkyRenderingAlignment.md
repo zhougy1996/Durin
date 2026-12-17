@@ -2,7 +2,7 @@
 
 Summary: Move visible SkyBox and Procedural Sky to material-backed backgrounds while preserving scene-owned Sky Light capture and existing levels.
 
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-17
 Status: Active
 Completed:
 
@@ -136,8 +136,10 @@ Raw samples and images from both sky runs are under
 At 17×17, four warm-up pairs and 32 alternating measured pairs gave incremental
 cube draw median/p95 values of 6.016/6.848 and 6.400/6.944 microseconds.
 Two warm-up captures and 16 measured updates per run gave median/p95 values of
-0.705/1.261 and 0.709/2.175 milliseconds. Use the same fixture size and paired
-subtraction for comparisons. These figures characterize this GPU and workload.
+0.705/1.261 and 0.709/2.175 milliseconds. The historical sampling loop is
+preserved in test revision `53a409369`. Current work-directory retention
+only preserves artifacts. Use the same fixture size and paired subtraction
+for comparisons. These figures characterize this GPU and workload.
 
 ## Goal
 

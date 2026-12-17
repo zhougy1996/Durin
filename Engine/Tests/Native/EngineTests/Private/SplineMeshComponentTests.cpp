@@ -1,4 +1,3 @@
-#include "NativeAssetBuildTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMeshTestAccess.h"
@@ -435,7 +434,6 @@ TEST(FSplineMeshComponentTests, BuiltInSplineBoxProvidesLongitudinalDeformationS
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	FMountPaths::InitDefaultMountPoints();
 	ASSERT_TRUE(RefreshAssetRegistry());
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/Engine/Models/SplineBox", Path));

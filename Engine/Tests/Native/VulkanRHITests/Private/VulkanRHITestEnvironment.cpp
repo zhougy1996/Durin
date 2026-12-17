@@ -4,7 +4,7 @@
 #include "HAL/PlatformLTS.h"
 #include "DynamicRHI.h"
 #include "NativeRHIExecutionTestSupport.h"
-#include "NativeRHITestTiming.h"
+#include "RHIGlobals.h"
 #include "RHICommandList.h"
 #include "Threading/ThreadEvent.h"
 #include <gtest/gtest.h>
@@ -136,7 +136,7 @@ namespace Durin::VulkanRHI
 		const char* Previous = std::getenv("DURIN_RHI_EXECUTION");
 		PreviousMode = Previous ? Previous : "";
 		if (_putenv_s("DURIN_RHI_EXECUTION", ExecutionMode) != 0) return false;
-		if (!Testing::InitializeTestRHI(std::move(Context))) return false;
+		if (!Durin::RHIInit(std::move(Context))) return false;
 		Device = GDynamicRHI;
 		return Device && (GRHIThread != nullptr) == (std::string_view(ExecutionMode) == "threaded");
 	}
@@ -151,7 +151,7 @@ namespace Durin::VulkanRHI
 		if (Device)
 		{
 			EXPECT_EQ(GDynamicRHI, Device);
-			if (GDynamicRHI == Device) Testing::ExitTestRHI();
+			if (GDynamicRHI == Device) Durin::RHIExit();
 			Device = nullptr;
 		}
 		if (PreviousMode)

@@ -14,7 +14,6 @@ namespace Durin::Testing
 	auto RemoveTestWorkDirectory(
 		const std::filesystem::path& Path,
 		std::error_code& ErrorCode) noexcept -> std::uintmax_t;
-	[[nodiscard]] auto IsTestWorkDirectoryKept() -> bool;
 
 	auto RunNativeTests(
 		int ArgumentCount,

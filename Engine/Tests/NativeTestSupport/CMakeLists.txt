@@ -19,6 +19,11 @@ set_target_properties(NativeTestSupport PROPERTIES
 # Shared registration object: a static library could discard its initializer
 # because test executables reference no symbols from this translation unit.
 if(DURIN_WITH_EDITOR)
+	add_library(AssetBuildTestEnvironment OBJECT Private/AssetBuildTestEnvironment.cpp)
+	durin_target_apply_common_definitions(AssetBuildTestEnvironment AssetBuildTestEnvironment)
+	target_link_libraries(AssetBuildTestEnvironment PRIVATE NativeTestSupport Engine)
+	set_target_properties(AssetBuildTestEnvironment PROPERTIES FOLDER "Tests/Infrastructure")
+
 	add_library(AuthoredShaderTestEnvironment OBJECT
 		Private/AuthoredShaderTestEnvironment.cpp
 	)
@@ -71,14 +76,3 @@ if(APPLE AND DURIN_ENABLE_APPLICATION_TESTS)
 		MACOSX_BUNDLE_GUI_IDENTIFIER "com.durin.tests.application-host"
 	)
 endif()
-
-add_library(VulkanRHITestSupport STATIC EXCLUDE_FROM_ALL
-	Private/VulkanTestSupport.cpp
-)
-durin_target_apply_common_definitions(VulkanRHITestSupport VulkanRHITestSupport)
-target_include_directories(VulkanRHITestSupport PUBLIC
-	"${CMAKE_CURRENT_SOURCE_DIR}/Public"
-	"${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/VulkanRHI/Private"
-)
-target_link_libraries(VulkanRHITestSupport PUBLIC Core RHI RenderCore VulkanRHI Vulkan::Vulkan)
-set_target_properties(VulkanRHITestSupport PROPERTIES FOLDER "Tests/Infrastructure")

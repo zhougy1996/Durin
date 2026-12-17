@@ -1,25 +1,15 @@
 #include <gtest/gtest.h>
 
 #include "NativeTestSupport.h"
-#include "NativeTestSupportInternal.h"
 
-#include <chrono>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <regex>
-#include <string_view>
+#include <stdexcept>
 
 #if defined(__APPLE__)
 #include <crt_externs.h>
-#endif
 
-namespace
-{
-	using namespace std::chrono_literals;
-}
-
-#if defined(__APPLE__)
 TEST(FNativeTestProcessSandboxTests, PreservesProcessArgumentsAfterFlagParsing)
 {
 	const int Count = *_NSGetArgc();
@@ -98,71 +88,4 @@ TEST(FNativeTestProcessSandboxTests, RecreatesAndSafelyRemovesNamedFixtureDirect
 	EXPECT_TRUE(std::filesystem::is_directory(Fixture));
 	EXPECT_GT(Durin::Testing::RemoveTestWorkDirectory(Fixture), 0u);
 	EXPECT_FALSE(std::filesystem::exists(Fixture));
-}
-
-TEST(FNativeTestProcessSandboxTests, RetriesWhenAReusedProcessIdCollides)
-{
-	const std::filesystem::path WorkRoot =
-		Durin::Testing::CreateTestWorkSubdirectory("ProcessIdReuse");
-	constexpr std::uint32_t ReusedProcessId = 4242;
-	const std::string OccupiedNonce(32, 'a');
-	const std::string AvailableNonce(32, 'b');
-	const std::filesystem::path OccupiedDirectory =
-		WorkRoot / "Runs" / ("run-p4242-" + OccupiedNonce);
-	std::filesystem::create_directories(OccupiedDirectory);
-
-	int NonceRequestCount = 0;
-	const std::filesystem::path AllocatedDirectory =
-		Durin::Testing::Private::CreateUniqueRunDirectory(
-			WorkRoot,
-			ReusedProcessId,
-			[&]() {
-				return NonceRequestCount++ == 0 ? OccupiedNonce : AvailableNonce;
-			});
-
-	EXPECT_EQ(NonceRequestCount, 2);
-	EXPECT_EQ(
-		AllocatedDirectory.filename(),
-		std::filesystem::path("run-p4242-" + AvailableNonce));
-	EXPECT_TRUE(std::filesystem::is_directory(OccupiedDirectory));
-}
-
-TEST(FNativeTestProcessSandboxTests, CleansOnlyAbandonedSuccessfulRuns)
-{
-	const std::filesystem::path CleanupRoot =
-		Durin::Testing::CreateTestFixtureDirectory("AbandonedRunCleanup");
-	const std::filesystem::path RunsRoot = CleanupRoot / "Runs";
-	const std::filesystem::path Abandoned =
-		RunsRoot / "run-p111-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-	const std::filesystem::path Live =
-		RunsRoot / "run-p222-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-	const std::filesystem::path Current =
-		RunsRoot / "run-p333-cccccccccccccccccccccccccccccccc";
-	for (const std::filesystem::path& Run : {Abandoned, Live, Current})
-	{
-		std::filesystem::create_directories(Run);
-		std::ofstream(Run / ".durin-success") << "completed\n";
-	}
-
-	const auto CurrentTime = std::filesystem::file_time_type::clock::now();
-	for (const std::filesystem::path& Run : {Abandoned, Live, Current})
-	{
-		std::filesystem::last_write_time(
-			Run / ".durin-success",
-			CurrentTime - 48h);
-	}
-
-	EXPECT_GT(
-		Durin::Testing::Private::CleanupAbandonedSuccessfulRunDirectories(
-			CleanupRoot,
-			333,
-			CurrentTime,
-			24h,
-			[](const std::uint32_t ProcessId) {
-				return ProcessId == 222;
-			}),
-		0u);
-	EXPECT_FALSE(std::filesystem::exists(Abandoned));
-	EXPECT_TRUE(std::filesystem::exists(Live));
-	EXPECT_TRUE(std::filesystem::exists(Current));
 }

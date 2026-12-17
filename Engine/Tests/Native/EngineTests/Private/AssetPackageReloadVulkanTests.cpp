@@ -1,4 +1,4 @@
-#include "NativeAssetBuildTestSupport.h"
+#include "Modules/ModuleManager.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/Load.h"
@@ -137,7 +137,6 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 {
 	InitializeDObjectSystem();
 	InitializeAssetCompilingManager();
-	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir());
 	const auto Root = Testing::CreateTestFixtureDirectory("ReloadSceneAssets");

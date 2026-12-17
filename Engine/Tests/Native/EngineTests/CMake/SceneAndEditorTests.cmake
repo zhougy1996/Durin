@@ -6,6 +6,7 @@ durin_add_native_test(SplineTests
 	PRIVATE_SOURCE_OWNER LevelEditor
 	PRIVATE_SOURCE_RATIONALE
 		"LevelEditor-owned spline editing white-box coverage avoids exporting private viewport and customization symbols."
+	ENVIRONMENTS asset-build
 	SOURCES
 		Private/SplineTests.cpp
 		Private/SplineMeshComponentTests.cpp
@@ -80,7 +81,7 @@ durin_add_native_test(SkyBoxTests
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE "Exercises renderer-backed sky-box editing and rendering contracts."
 )
 
@@ -182,7 +183,6 @@ durin_add_native_test(PostProcessVulkanTests
 		ShaderBuild
 		Slang_Imported
 		VulkanRHI
-		VulkanRHITestSupport
 		Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
@@ -214,7 +214,6 @@ durin_add_native_test(MaterialSceneTexturesVulkanTests
 		ShaderBuild
 		Slang_Imported
 		VulkanRHI
-		VulkanRHITestSupport
 		Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
@@ -237,7 +236,7 @@ if(WIN32)
 		ENVIRONMENTS authored-shaders
 		TIMEOUT 900
 		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		HEAVY_RUNTIME_RATIONALE "Compares finite Gerstner WPO with CPU geometry and exercises Lit rendering and hit proxies."
@@ -254,7 +253,7 @@ if(WIN32)
 			REQUIREMENT_RATIONALE "Qualifies the authored Single Layer Water material before the demo Cook gate."
 			TIMEOUT 900
 			SOURCES Private/WaterZoneVulkanTests.cpp
-			LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan Water
+			LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Water
 			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 			HEAVY_RUNTIME_RATIONALE "Samples CPU and Vulkan water height, mixed detail edges, and coverage ownership."
@@ -278,7 +277,7 @@ if(WIN32 AND NOT DURIN_WITH_EDITOR AND TARGET Water)
 		BACKENDS vulkan
 		STACKS renderer
 		SOURCES Private/CookedWaterBodiesDemoVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan Water
+		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Water
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		HEAVY_RUNTIME_RATIONALE "Loads a Sandbox Cook in the Game runtime and compares rendered water against world gameplay samples."
@@ -296,7 +295,7 @@ durin_add_native_test(StaticMeshRenderPreparationVulkanTests
 	STACKS renderer
 	TIMEOUT 900
 	SOURCES Private/StaticMeshRenderPreparationVulkanTests.cpp Private/MeshPSOPrecacheVulkanTests.cpp Private/GPUSceneVulkanTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
@@ -324,7 +323,7 @@ durin_add_native_test(StaticMeshRenderPreparationQualificationTests
 	STACKS renderer
 	TIMEOUT 900
 	SOURCES Private/StaticMeshRenderPreparationQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
@@ -344,7 +343,7 @@ durin_add_native_test(MaterialCollectionRenderQualificationTests
 	STACKS renderer
 	TIMEOUT 900
 	SOURCES Private/MaterialCollectionRenderQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
@@ -389,7 +388,7 @@ durin_add_native_test(HDRDisplayMappingQualificationTests
 	STACKS renderer
 	TIMEOUT 900
 	SOURCES Private/HDRDisplayMappingQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
@@ -417,7 +416,6 @@ durin_add_native_test(GBufferQualificationTests
 		RenderCore
 		Renderer
 		VulkanRHI
-		VulkanRHITestSupport
 		Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
@@ -439,7 +437,7 @@ durin_add_native_test(VolumetricCloudQualificationTests
 	STACKS renderer
 	TIMEOUT 900
 	SOURCES Private/VolumetricCloudQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
@@ -501,7 +499,7 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 		STACKS editor renderer
 		TIMEOUT 900
 		SOURCES Private/EditorGridVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 		INCLUDE_DIRECTORIES
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
@@ -523,7 +521,7 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 		STACKS renderer
 		TIMEOUT 900
 		SOURCES Private/VolumetricCloudVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore DerivedDataCache ShaderBuild Slang_Imported RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+		LIBRARIES Core CoreDObject Engine ApplicationCore DerivedDataCache ShaderBuild Slang_Imported RenderCore Renderer VulkanRHI Vulkan::Vulkan
 		INCLUDE_DIRECTORIES
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
@@ -544,7 +542,7 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 		STACKS renderer
 		TIMEOUT 900
 		SOURCES Private/VolumetricCloudSceneVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
 
 		INCLUDE_DIRECTORIES
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
@@ -580,7 +578,7 @@ durin_add_native_test(AssetPackageReloadVulkanTests
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Qualifies saved package discard with production cloud rendering and pixel readback."
 )
@@ -728,7 +726,6 @@ durin_add_native_test(TextureCookIntegrationTests
 		RenderCore
 		Renderer
 		VulkanRHI
-		VulkanRHITestSupport
 		Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private

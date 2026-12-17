@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "Texture/Texture2DData.h"
 
-#include "NativeAssetBuildTestSupport.h"
 #include "AssetTools/IAssetTools.h"
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/Class.h"
@@ -42,15 +41,6 @@ inline auto InitializeTextureImportMount() -> void
 		Durin::Testing::RegisterMountPointForTests(
 			"/TextureImportTests/", (Root / "Content").generic_string() + "/");
 	}
-}
-
-inline auto EnsureTextureCompilingManager() -> bool
-{
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
-	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	return true;
 }
 
 namespace

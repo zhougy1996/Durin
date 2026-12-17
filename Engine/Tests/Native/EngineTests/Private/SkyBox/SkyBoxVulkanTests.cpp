@@ -1,6 +1,6 @@
-#include "NativeRHITestTiming.h"
 #include "Materials/Material.h"
 #include "NativeAssetBuildTestSupport.h"
+#include "Modules/ModuleManager.h"
 #include "Texture/TextureCube.h"
 #include "Tasks/TaskScheduler.h"
 #include "SceneViewProjection.h"
@@ -111,7 +111,6 @@ namespace
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		do
 		{
-			Durin::Testing::FScopedTestPhase Attempt("SkyView");
 			ProcessThreadUntilIdle();
 			EnqueueRenderCommand("PrepareSkyValidationView", [&](FRHICommandListImmediate& Commands) {
 				FSkyValidationFrame Frame(Commands);
@@ -130,7 +129,6 @@ namespace
 			});
 			FlushRenderingCommands();
 			if (Result != ERenderViewResult::RendererResourcesPending || testing::Test::HasFatalFailure()) break;
-			Attempt.SetName("RendererResourcesPending");
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (std::chrono::steady_clock::now() < Deadline);
 		return Result;
@@ -163,7 +161,6 @@ namespace
 		std::string& OutError
 	) -> bool
 	{
-		Durin::Testing::FScopedTestPhase Phase("PanoramaPreparation");
 		auto EncodedBytes = Durin::FFileHelper::LoadFileToArray(Path);
 		if (!EncodedBytes)
 		{
@@ -196,13 +193,14 @@ class FSkyBoxVulkanTests : public testing::Test
 protected:
 	static void SetUpTestSuite()
 	{
+		Durin::Testing::LoadAssetBuildModulesForTests();
 		using namespace Durin;
 		InitializeDObjectSystem();
 		if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("RenderCore");
-		ASSERT_TRUE(Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext()));
+		ASSERT_TRUE(Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext()));
 		InitRenderingThread();
 	}
 
@@ -211,7 +209,7 @@ protected:
 		using namespace Durin;
 		ShutdownAssetCompilingManager();
 		ShutdownRenderingThread();
-		Durin::Testing::ExitTestRHI();
+		Durin::RHIExit();
 		ShutdownTaskSystem();
 	}
 };
@@ -231,7 +229,6 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	MountDefinitions.push_back({.VirtualRoot = "/SkyBoxAssetTests/", .Owner = Durin::EMountOwner::Test, .Root = AssetRoot, .bAutoScan = true, .bContentWritable = true});
 	Durin::Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
-	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 
 	Durin::FRendererModule Renderer;
@@ -1583,25 +1580,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         EXPECT_GT(Revision,FirstRevision);
         EXPECT_GE(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
         std::cout << "Measured sky capture update: " << Light->GetUpdateStatus()->UpdateMilliseconds.load() << " ms\n";
-        if (Testing::IsTestWorkDirectoryKept())
-        {
-            std::string Samples = "round,capture_ms\n";
-            for (int Round = -2; Round < 16; ++Round)
-            {
-                const auto PreviousRequest = PublishedRequest;
-                Light->Recapture();
-                for (int Poll = 0; Poll < 100 && PreviousRequest == PublishedRequest; ++Poll)
-                {
-                    Pump(false);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
-                EXPECT_GT(PublishedRequest, PreviousRequest);
-                const double Milliseconds = Light->GetUpdateStatus()->UpdateMilliseconds.load();
-                EXPECT_GE(Milliseconds, 0.0);
-                if (Round >= 0) Samples += std::format("{},{}\n", Round, Milliseconds);
-            }
-            EXPECT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Samples)), CaptureDirectory / "capture.csv"));
-        }
         Pump(true);
         EXPECT_TRUE(FFileHelper::SaveArrayToFile(After, CaptureDirectory / "capture-positive-z.rgba16f"));
         EXPECT_NE(Before,After);

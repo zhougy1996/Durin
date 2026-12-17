@@ -1,4 +1,4 @@
-#include "NativeRHITestTiming.h"
+#include "RHIGlobals.h"
 #include "CoreMinimal.h"
 #include "Asset/Load.h"
 #include "AssetRegistry/Scan.h"
@@ -58,7 +58,7 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment}});
 	ASSERT_TRUE(GeometryDepthCaptureOutput) << FormatShaderCompilerErrors(GeometryDepthCaptureOutput.Errors);
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	Durin::Testing::InitializeTestRHI(GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;

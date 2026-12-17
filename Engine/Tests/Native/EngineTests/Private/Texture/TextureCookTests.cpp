@@ -1,4 +1,3 @@
-#include "NativeRHITestTiming.h"
 #include "Editor/EditorEnvironmentTestSupport.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "RHITextureReference.h"
@@ -155,10 +154,10 @@ namespace
 	protected:
 		static auto SetUpTestSuite() -> void
 		{
+			Durin::Testing::LoadAssetBuildModulesForTests();
 			InitializeDObjectSystem();
 			if (!Durin::IsTaskSchedulerRunning())
 				ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
-			Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 			Durin::InitializeAssetCompilingManager();
 		}
 
@@ -262,7 +261,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	// Compile the sampling fixture while authored shaders are available.
 	Durin::TStrongObjectPtr<Durin::DMaterial> SampleMaterial(Durin::NewObject<Durin::DMaterial>());
@@ -624,7 +623,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::FlushRenderingCommands();
 	Durin::ShutdownRenderingThread();
 	Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
-	Durin::Testing::ExitTestRHI();
+	Durin::RHIExit();
 	ASSERT_TRUE(std::filesystem::remove(CookRoot / "Game/CookedTexture.dbulk"));
 	Durin::Testing::RegisterMountPointForTests(
 		"/Game/", (CookRoot / "Game").generic_string() + "/");
@@ -824,7 +823,7 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 	ASSERT_TRUE(Durin::InitializeTaskScheduler());
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	EXPECT_EQ(Durin::FRHICommandListImmediate::Get().IsRHIThreadEnabled(), bThreaded);
 	Durin::InitRenderingThread();
@@ -919,7 +918,7 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 	Durin::MarkAsGarbage(Rejected);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
-	Durin::Testing::ExitTestRHI();
+	Durin::RHIExit();
 	Durin::ShutdownTaskSystem();
 }
 

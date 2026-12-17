@@ -7,7 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "AssetForge/Builtins/StaticMeshImportData.h"
-#include "NativeAssetBuildTestSupport.h"
+#include "Asset/AssetCompilingManager.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "Misc/FileHelper.h"

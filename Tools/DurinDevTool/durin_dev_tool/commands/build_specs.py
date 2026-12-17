@@ -121,7 +121,7 @@ COMMAND_SPECS = (
             argument("case_filter", nargs="?", default="", metavar="FILTER", help="GoogleTest Suite.Case filter; query text for test list"),
             argument("--isolate", action="store_true", help="run each case in a separate process for one ordinary target"),
             argument("--test-jobs", type=int, choices=range(1, 257), default=None, metavar="N", help="CTest scheduling slots; does not change isolation or build jobs (default: configured concurrency)"),
-            argument("--report", nargs="?", const=True, type=Path, default=None, metavar="PATH", help="save GoogleTest or CTest JUnit XML and per-case timings in PATH.timings.json (default: preset result directory)"),
+            argument("--report", nargs="?", const=True, type=Path, default=None, metavar="PATH", help="save GoogleTest or CTest JUnit XML (default: preset result directory)"),
             argument("--timeout", type=int, choices=range(0, 86401), default=None, metavar="0..86400", help="direct-process limit or CTest default in seconds (default: 300); 0 omits the limit; CTest TIMEOUT properties take precedence"),
         ),
         usage="%(prog)s SELECTION [FILTER] [options]",

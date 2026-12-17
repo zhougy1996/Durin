@@ -1,4 +1,3 @@
-#include "NativeRHITestTiming.h"
 #include "SceneImportTaskTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -134,6 +133,7 @@ class FSceneImportVulkanTests : public ::testing::Test
 protected:
 	static void SetUpTestSuite()
 	{
+		Durin::Testing::LoadAssetBuildModulesForTests();
 		InitializeDObjectSystem();
 		Durin::InitializeAssetCompilingManager();
 	}
@@ -150,11 +150,9 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
-	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	Durin::Testing::FScopedMountRegistryFixture SavedMountRegistry;
 	Durin::FMountPaths::InitDefaultMountPoints();
@@ -220,7 +218,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		std::filesystem::copy_options::overwrite_existing);
 	Durin::FAssetImportReport Executed;
 	{
-		Durin::Testing::FScopedTestPhase PhaseTimer("SceneImport");
 		using namespace Durin::AssetForge::Builtins;
 		using Durin::EAssetImportPhase;
 		FSceneTaskHarness Session(MountedScene.generic_string(), DestinationDirectory,
@@ -635,7 +632,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			bool bForceLOD0 = false,
 			bool ExpectedState =
 				true) {
-			Durin::Testing::FScopedTestPhase CapturePhase("PreviewCapture");
 			Durin::FByteBuffer Pixels;
 			Pool.SetForceLOD0(bForceLOD0);
 			EXPECT_TRUE(Pool.SetMaterial(
@@ -654,7 +650,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			do
 			{
-				Durin::Testing::FScopedTestPhase PreparePhase("PreviewPSOPreparation");
 				Durin::EnqueueRenderCommand("PrepareSceneImportPreview",
 					[&](Durin::FRHICommandListImmediate& Commands) { Renderer.BeginFrame_RenderThread(Commands); });
 				Durin::FlushRenderingCommands();
@@ -737,7 +732,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		}
 		// Retain the actual importer output for packed source channels, independent
 		// derived textures, transformed UV1, normal strength and masked rendering.
-		Durin::Testing::FScopedTestPhase PbrPhase("PbrBaseline");
 		auto PbrImport = Durin::Testing::ImportSceneForTest((std::filesystem::path(DURIN_TEST_DATA_DIR)
 				/ "StaticModelMaterials/ImportedPbrContract.gltf").generic_string(),
 			MakeAssetPath("/SceneImportVulkan/Imports/PbrBaseline"), Durin::FStaticMeshImportSettings::MakeDurin(),
@@ -841,7 +835,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Durin::FlushRenderingCommands();
 	Durin::ShutdownRenderingThread();
 	Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
-	Durin::Testing::ExitTestRHI();
+	Durin::RHIExit();
 	// NativeTestSupport cleans the run directory after the cache scope and suite have shut down.
 }
 
@@ -851,7 +845,7 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	struct FCleanup
@@ -865,7 +859,7 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 			FlushRenderingCommands();
 			ShutdownRenderingThread();
 			FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-			Durin::Testing::ExitTestRHI();
+			Durin::RHIExit();
 		}
 	} Cleanup;
 	auto* Mesh = DStaticMesh::CreateDebugTriangle(nullptr);

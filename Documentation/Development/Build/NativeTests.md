@@ -101,40 +101,20 @@ A registration's CMake `TIMEOUT` property takes precedence; repository tests
 declare that property. `--timeout 0` omits the CLI default and does not disable
 registered timeouts. Change the owning declaration for a longer CTest diagnostic
 run; do not assume the CLI overrides it.
-`--report` writes `Build/NativeTestResults/<Preset>/<Selection>.xml`;
-`--report <path>` overrides the destination. Direct runs produce GoogleTest XML;
-CTest runs produce JUnit XML. Reporting does not change execution granularity.
 
-### Case Timings
+`--report` writes `Build/NativeTestResults/<Preset>/<Selection>.xml`.
+Use `--report <path>` to override the destination. Reporting preserves the
+selected execution granularity.
 
-The same `--report` run writes `<xml-path>.timings.json` and prints the five
-longest completed cases and phase totals. For example, run
-`.\DevTool.bat test VulkanRHIIntegrationTests --report` on Windows.
-There is no second run or per-case process requirement.
+| Execution | XML result and duration |
+| --- | --- |
+| Direct | GoogleTest records each case, including failures and skips. |
+| CTest | JUnit records each CTest registration. A passing target can contain skipped GoogleTest cases. Use a direct run or `--isolate` for case-level results. |
 
-The native harness records the target and GoogleTest name at case start.
-The `cases` array retains repeated executions and reports `passed`, `failed`,
-`skipped` or `incomplete`. An unfinished case has no duration. A process
-failure before the first case or after the last one may leave no active case.
-Use the command result and XML for pass/fail decisions. Discovery and GoogleTest
-death-test children do not publish independent case events.
-
-`us` measures wall time in microseconds between case callbacks, including
-fixture setup and teardown. `phases` contains call counts and exclusive times
-for instrumented scopes. `other_us` is the remaining case time. The `suites`
-array separately records instrumented phases in shared suite setup and
-teardown. Global environments, process startup and scheduling are outside
-these callbacks. Top-level phase totals sum both arrays and can overlap
-across processes.
-These are host measurements and do not measure GPU execution time.
-
-Use `Durin::Testing::FScopedTestPhase` from `NativeTestTiming.h` on the test
-thread for bounded operations. Nested scopes pause the parent. Use stable
-phase names without tabs or newlines. The test RHI helpers in
-`NativeRHITestTiming.h` measure the existing `RHIInit` and `RHIExit` calls
-without changing their lifetime. `RendererResourcesPending` measures a
-retry attempt including the existing yield. Successful view attempts can
-include resource preparation, drawing, readback and synchronization.
+Check the exit status and process log before reading XML. A crash or
+interruption can leave a missing, partial or stale report. For phase costs,
+use dedicated profiling or qualification runs. Ordinary runs produce no
+separate timing files.
 
 Scheduled/nightly validation owns the ordinary aggregate. Release qualification
 adds explicit qualification and its required platform/backend matrix. Local
@@ -155,8 +135,8 @@ On Windows, direct diagnostic executables reside under
 `Engine/Binaries/Win64/Debug/Tests/DurinEditor/Bin/`; CTest state is under
 `Build/Win64-Debug-DurinEditor`. Adapt these paths to the selected profile.
 Direct and filtered runs use the same sandbox harness as CTest.
-`--durin-keep-test-work` or `DURIN_TEST_KEEP_WORK=1` retains successful work;
-failures print their retained sandbox. Output and cleanup contracts are in
+Set `DURIN_TEST_KEEP_WORK=1` for the process to retain successful work.
+Failures retain their sandbox automatically. Output and cleanup contracts are in
 [Output Layout](NativeTestAuthoring.md#output-layout).
 See [Native Crash Diagnostics](../../Runtime/Core/NativeCrashDiagnostics.md)
 for crash policy tests and artifact handling.

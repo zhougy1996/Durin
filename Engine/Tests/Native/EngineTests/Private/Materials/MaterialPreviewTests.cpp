@@ -1,4 +1,5 @@
-#include "NativeAssetBuildTestSupport.h"
+#include "Asset/AssetCompilingManager.h"
+#include "Modules/ModuleManager.h"
 #include "Materials/Material.h"
 #include "MaterialRenderingTestFixture.h"
 #include "FMaterialEditor.h"
@@ -27,8 +28,6 @@ TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 {
 	InitializeDObjectSystem();
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
-	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests()) Durin::InitializeAssetCompilingManager();
 	FMaterialPreviewHarness Harness;
@@ -78,8 +77,6 @@ TEST(FMaterialPreviewTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageColl
 	InitializeDObjectSystem();
 	FScopedPreviewMeshCompiler MeshCompiler;
 	ASSERT_TRUE(Durin::GetStaticMeshCompilationManagerDiagnostics().bAcceptingRequests);
-	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FMaterialPreviewHarness Harness;
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
@@ -132,7 +129,6 @@ TEST(FMaterialPreviewTests, PostProcessUsesStudioInputAndDomainSwitchRebindsTheS
 {
 	using namespace Durin;
 	InitializeDObjectSystem(); FScopedPreviewMeshCompiler Compiler;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	FMountPaths::InitDefaultMountPoints(); ASSERT_TRUE(RefreshAssetRegistry());

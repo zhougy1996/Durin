@@ -23,7 +23,6 @@
 #if DURIN_WITH_EDITOR
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Cook.h"
-#include "NativeAssetBuildTestSupport.h"
 #include "AssetForge/Builtins/StaticMeshImportData.h"
 #include "Modules/ModuleManager.h"
 #include "Physics/BodySetup.h"
@@ -101,7 +100,6 @@ TEST(RoadSceneIntegration, LoadedPreviewMeshFinishesCompilationBeforeConstructio
 	Testing::InitializeAssetSystemForTests();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 		InitializeAssetCompilingManager();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto* Mesh = NewObject<DStaticMesh>();
 	FMeshDescription Geometry;
 	Geometry.PolygonGroups.push_back({.Name = "Default", .SourceMaterialIndex = 0, .SourceName = "Default"});
@@ -278,7 +276,6 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 	InitializeTaskScheduler(2);
 	Testing::InitializeAssetSystemForTests();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	const auto Project = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
 	const auto Root = Testing::CreateTestFixtureDirectory("CheckedInRoadContent");
 	std::filesystem::copy(Project / "Content", Root, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
@@ -501,7 +498,6 @@ TEST(RoadSceneIntegration, MiddleSectionEditChangesOnlyMiddlePartitionCell)
 	Testing::InitializeAssetSystemForTests();
 	Testing::FScopedMountRegistryFixture Mounts;
 	FModuleManager::Get().LoadModuleChecked("RoadWeaver");
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	const auto Project = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
 	const auto Root = Testing::CreateTestFixtureDirectory("PartitionIncremental");
 	const auto Content = Root / "Content";

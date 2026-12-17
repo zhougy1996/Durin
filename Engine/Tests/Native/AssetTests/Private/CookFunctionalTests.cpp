@@ -252,11 +252,10 @@ namespace
 	protected:
 		static auto SetUpTestSuite() -> void
 		{
+			Durin::Testing::LoadAssetBuildModulesForTests();
 			Testing::InitializeAssetSystemForTests();
 			ASSERT_TRUE(InitializeTaskScheduler(2));
 			InitializeAssetCompilingManager();
-			FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-			FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 			static const FGlobalShaderSetRegistration Shaders("CookFixture", "CookFixture.Minimal",
 				EShaderRequestEligibility::GameAndEditor, {&FCookFixtureShader::StaticType()});
 			ASSERT_TRUE(Shaders.IsValid());

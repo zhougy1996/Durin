@@ -1,7 +1,6 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
-#include "NativeAssetBuildTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMeshTestAccess.h"
 #include "../StaticMeshTestAccess.h"
@@ -23,7 +22,6 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Math/Operations.h"
-#include "Modules/ModuleManager.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
@@ -1220,7 +1218,6 @@ TEST(FPhysicsWorldTests, CollisionDebugSnapshotIsBoundedAndDisabledByDefault)
 
 TEST(FPhysicsWorldTests, StaticMeshCollisionPolicyRepublishesSharedSceneGeometry)
 {
-	Durin::FModuleManager::Get().LoadModule("MeshBuilder");
 	Durin::DWorld* FirstWorld = CreatePhysicsWorld();
 	Durin::DWorld* SecondWorld = CreatePhysicsWorld();
 	if (!Durin::IsTaskSchedulerRunning()) ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
@@ -2278,7 +2275,6 @@ TEST(FPhysicsCollisionGeometryStage2Tests, ProductionSweepAndOverlapMatchReferen
 TEST(FPhysicsWorldTests, QualifiedBoxUsesGeometryNotificationsAndRenderPublicationPreservesBody)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	auto* World = CreatePhysicsWorld();
 	FPackagePath Path;
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Test,

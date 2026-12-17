@@ -30,31 +30,6 @@ namespace Durin::VulkanRHI
 		{
 			return GetVulkanDeviceForTest(RHI);
 		}
-
-		using FTestDispatcher = std::remove_cvref_t<decltype(VULKAN_HPP_DEFAULT_DISPATCHER)>;
-		auto GetTestDispatcher() -> FTestDispatcher
-		{
-			auto& RHI = *static_cast<IVulkanDynamicRHI*>(GDynamicRHI);
-			FTestDispatcher Dispatcher;
-			Dispatcher.init(::vkGetInstanceProcAddr);
-			Dispatcher.init(RHI.RHIGetVkInstance());
-			Dispatcher.init(RHI.RHIGetVkDevice());
-			return Dispatcher;
-		}
-
-	}
-	auto GetVulkanDeviceForTest(FVulkanDynamicRHI& RHI) -> FVulkanDevice*
-	{
-		FVulkanDevice* Device = nullptr;
-		auto ReadDevice = [&] {
-			auto* Context = static_cast<FVulkanCommandListContext*>(
-				static_cast<FDynamicRHI&>(RHI).RHIGetDefaultContext());
-			Device = Context ? &Context->GetQueue()->GetDevice() : nullptr;
-		};
-		if (GRHIThread && !IsInRHIThread())
-			GCommandListExecutor.ExecuteSynchronousOperation(false, ReadDevice);
-		else ReadDevice();
-		return Device;
 	}
 
 	auto TestVulkanUniformBufferAdmission() -> bool
@@ -103,40 +78,6 @@ namespace Durin::VulkanRHI
 		require(Device);
 		return Device->GetUniformBufferPool().Reserve(Size);
 	}
-	auto GetVulkanDeviceDescriptionForTiming() -> std::string
-	{
-		const auto& Props = GetTestDevice()->GetGpuProperties();
-		FRHIDiagnosticAvailability Availability;
-		auto CaptureAvailability = [&] { Availability = GDynamicRHI->RHIGetDiagnosticSnapshot().Availability; };
-		if (GRHIThread && !IsInRHIThread())
-			GCommandListExecutor.ExecuteSynchronousOperation(false, CaptureAvailability);
-		else CaptureAvailability();
-		return std::format("gpu={}\nvendor={}\ndevice={}\ndriver={}\napi={}\nvalidation_active={}\ndebug_utils_active={}\n",
-			Props.deviceName.data(), Props.vendorID, Props.deviceID, Props.driverVersion, Props.apiVersion,
-			Availability.bValidationLayerActive, Availability.bDebugUtilsActive);
-	}
-	auto GetVulkanDeviceLuidForTiming() -> std::optional<std::array<std::byte, 8>>
-	{
-		if (GRHIThread && !IsInRHIThread())
-		{
-			std::optional<std::array<std::byte, 8>> Result;
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				Result = GetVulkanDeviceLuidForTiming();
-			});
-			return Result;
-		}
-		const auto* Device = GetTestDevice();
-		if (!Device) return std::nullopt;
-		const auto Properties = Device->GetGpu().getProperties2<vk::PhysicalDeviceProperties2,
-			vk::PhysicalDeviceIDProperties>(GetTestDispatcher());
-		const auto& Id = Properties.get<vk::PhysicalDeviceIDProperties>();
-		if (!Id.deviceLUIDValid) return std::nullopt;
-		std::array<std::byte, 8> Result;
-		static_assert(Result.size() == VK_LUID_SIZE);
-		std::memcpy(Result.data(), Id.deviceLUID.data(), Result.size());
-		return Result;
-	}
-
 	auto RunVulkanQueueTransferForTesting(bool bSynchronization2) -> FVulkanQueueTransferTestResult
 	{
 		CheckRHIExecutionThread();
@@ -167,9 +108,9 @@ namespace Durin::VulkanRHI
 		const std::array InitializeTexture{FRHITransitionInfo{Texture.GetReference(), Range, ERHIAccess::None, ERHIAccess::TransferWrite}};
 		static_cast<IRHICommandContext&>(Graphics).RHITransition(InitializeBuffer);
 		static_cast<IRHICommandContext&>(Graphics).RHITransition(InitializeTexture);
-		Graphics.GetCommandBuffer()->GetHandle().fillBuffer(Shared->GetHandle(), 0, 64, 0x12345678, GetTestDispatcher());
+		Graphics.GetCommandBuffer()->GetHandle().fillBuffer(Shared->GetHandle(), 0, 64, 0x12345678, GetVulkanTestDispatcher());
 		Graphics.GetCommandBuffer()->GetHandle().clearColorImage(Texture->Image, vk::ImageLayout::eTransferDstOptimal,
-			vk::ClearColorValue(std::array<float, 4>{1, 0, 0, 1}), vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 1, 1, 0, 1), GetTestDispatcher());
+			vk::ClearColorValue(std::array<float, 4>{1, 0, 0, 1}), vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 1, 1, 0, 1), GetVulkanTestDispatcher());
 		const std::array BufferTransitions{FRHITransitionInfo{Shared.GetReference(), 16, 16, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}};
 		const std::array TextureTransitions{FRHITransitionInfo{Texture.GetReference(), Range, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}};
 		FRHIQueueTransferDesc Desc{.Source = SourceQueue.GetId(), .Destination = DestinationQueue.GetId()};
@@ -186,9 +127,9 @@ namespace Durin::VulkanRHI
 		Compute.AcquireQueueOwnership(Transfer);
 		const std::array InitializeReadback{FRHITransitionInfo{Readback.GetReference(), 0, 64, ERHIAccess::None, ERHIAccess::TransferWrite}};
 		static_cast<IRHICommandContext&>(Compute).RHITransition(InitializeReadback);
-		Compute.GetCommandBuffer()->GetHandle().copyBuffer(Shared->GetHandle(), Readback->GetHandle(), vk::BufferCopy(16, 0, 16), GetTestDispatcher());
+		Compute.GetCommandBuffer()->GetHandle().copyBuffer(Shared->GetHandle(), Readback->GetHandle(), vk::BufferCopy(16, 0, 16), GetVulkanTestDispatcher());
 		const vk::BufferImageCopy ImageCopy(16, 0, 0, {vk::ImageAspectFlagBits::eColor, 1, 0, 1}, {0, 0, 0}, {2, 2, 1});
-		Compute.GetCommandBuffer()->GetHandle().copyImageToBuffer(Texture->Image, vk::ImageLayout::eTransferSrcOptimal, Readback->GetHandle(), ImageCopy, GetTestDispatcher());
+		Compute.GetCommandBuffer()->GetHandle().copyImageToBuffer(Texture->Image, vk::ImageLayout::eTransferSrcOptimal, Readback->GetHandle(), ImageCopy, GetVulkanTestDispatcher());
 		const std::array HostRead{FRHITransitionInfo{Readback.GetReference(), 0, 64, ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
 		static_cast<IRHICommandContext&>(Compute).RHITransition(HostRead);
 		// Seal consumer first; the coordinator orders its still-unsubmitted release.
@@ -210,60 +151,6 @@ namespace Durin::VulkanRHI
 		return Result;
 	}
 
-	auto RunVulkanComputeGateForTesting(
-		const std::function<void(const std::function<void()>&)>& Test) -> void
-	{
-		auto& Device = *GetTestDevice();
-		require(Device.GetComputeQueue());
-		auto& Compute = *Device.GetComputeQueue();
-		require(&Compute != Device.GetGraphicsQueue() && Device.SupportsTimelineSemaphores());
-		vk::Semaphore Gate;
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-			CheckRHIExecutionThread();
-			vk::SemaphoreTypeCreateInfo Type(vk::SemaphoreType::eTimeline, 0);
-			vk::SemaphoreCreateInfo Info;
-			Info.setPNext(&Type);
-			Gate = Device.GetHandle().createSemaphore(Info, nullptr, GetTestDispatcher());
-		});
-		bool bReleased = false;
-		const std::function<void()> Release = [&] {
-			if (bReleased) return;
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				const vk::SemaphoreSignalInfo Signal(Gate, 1);
-				if (Device.GetGpuProperties().apiVersion >= VK_API_VERSION_1_2)
-					Device.GetHandle().signalSemaphore(Signal, GetTestDispatcher());
-				else Device.GetHandle().signalSemaphoreKHR(Signal, GetTestDispatcher());
-			});
-			bReleased = true;
-		};
-		auto Cleanup = [&] {
-			Release();
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				Compute.GetHandle().waitIdle(GetTestDispatcher());
-				Device.GetHandle().destroySemaphore(Gate, nullptr, GetTestDispatcher());
-			});
-		};
-		try
-		{
-			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-				const uint64 Value = 1;
-				const vk::PipelineStageFlags Stage = vk::PipelineStageFlagBits::eAllCommands;
-				vk::TimelineSemaphoreSubmitInfo Timeline;
-				Timeline.setWaitSemaphoreValues(Value);
-				vk::SubmitInfo Submit;
-				Submit.setPNext(&Timeline).setWaitSemaphores(Gate).setWaitDstStageMask(Stage);
-				Compute.GetHandle().submit(Submit, {}, GetTestDispatcher());
-			});
-			Test(Release);
-		}
-		catch (...)
-		{
-			Cleanup();
-			throw;
-		}
-		Cleanup();
-	}
-
 	auto RunVulkanCrossQueueWaitForTesting() -> FVulkanCrossQueueWaitTestResult
 	{
 		CheckRHIExecutionThread();
@@ -275,14 +162,14 @@ namespace Durin::VulkanRHI
 		vk::SemaphoreTypeCreateInfo GateType(vk::SemaphoreType::eTimeline, 0);
 		vk::SemaphoreCreateInfo GateInfo;
 		GateInfo.setPNext(&GateType);
-		const auto Gate = Device.GetHandle().createSemaphore(GateInfo, nullptr, GetTestDispatcher());
+		const auto Gate = Device.GetHandle().createSemaphore(GateInfo, nullptr, GetVulkanTestDispatcher());
 		bool bGateReleased = false;
 		auto ReleaseGate = [&] {
 			if (bGateReleased) return;
 			const vk::SemaphoreSignalInfo Signal(Gate, 1);
 			if (Device.GetGpuProperties().apiVersion >= VK_API_VERSION_1_2)
-				Device.GetHandle().signalSemaphore(Signal, GetTestDispatcher());
-			else Device.GetHandle().signalSemaphoreKHR(Signal, GetTestDispatcher());
+				Device.GetHandle().signalSemaphore(Signal, GetVulkanTestDispatcher());
+			else Device.GetHandle().signalSemaphoreKHR(Signal, GetVulkanTestDispatcher());
 			bGateReleased = true;
 		};
 		FVulkanTransferArena TestTransfers(Device, {
@@ -330,12 +217,12 @@ namespace Durin::VulkanRHI
 		try
 		{
 			const vk::DescriptorSetLayoutBinding Binding(0, vk::DescriptorType::eSampler, 1, vk::ShaderStageFlagBits::eCompute);
-			const auto Layout = Device.GetHandle().createDescriptorSetLayout(vk::DescriptorSetLayoutCreateInfo().setBindings(Binding), nullptr, GetTestDispatcher());
+			const auto Layout = Device.GetHandle().createDescriptorSetLayout(vk::DescriptorSetLayoutCreateInfo().setBindings(Binding), nullptr, GetVulkanTestDispatcher());
 			struct FLayoutOwner
 			{
 				FVulkanDevice& Device;
 				vk::DescriptorSetLayout Layout;
-				~FLayoutOwner() { Device.GetHandle().destroyDescriptorSetLayout(Layout, nullptr, GetTestDispatcher()); }
+				~FLayoutOwner() { Device.GetHandle().destroyDescriptorSetLayout(Layout, nullptr, GetVulkanTestDispatcher()); }
 			} LayoutOwner{Device, Layout};
 			const std::array Layouts{Layout};
 			FVulkanDescriptorRequirements Requirements;
@@ -349,7 +236,7 @@ namespace Durin::VulkanRHI
 			GateTimeline.setWaitSemaphoreValues(GateValue);
 			vk::SubmitInfo GateSubmit;
 			GateSubmit.setPNext(&GateTimeline).setWaitSemaphores(Gate).setWaitDstStageMask(Stage);
-			Compute.GetHandle().submit(GateSubmit, {}, GetTestDispatcher());
+			Compute.GetHandle().submit(GateSubmit, {}, GetVulkanTestDispatcher());
 			const auto Producer = Submit(Compute, {}, TestPools.GetAllocationOwner(), Timing.GetReference());
 			// A graphics frame can pace independently while compute still owns resources.
 			auto& FrameContext = *static_cast<IRHICommandContext*>(Device.GetImmediateContext());
@@ -467,10 +354,10 @@ namespace Durin::VulkanRHI
 		{
 			ReleaseGate();
 			Device.WaitUtilIdle();
-			Device.GetHandle().destroySemaphore(Gate, nullptr, GetTestDispatcher());
+			Device.GetHandle().destroySemaphore(Gate, nullptr, GetVulkanTestDispatcher());
 			throw;
 		}
-		Device.GetHandle().destroySemaphore(Gate, nullptr, GetTestDispatcher());
+		Device.GetHandle().destroySemaphore(Gate, nullptr, GetVulkanTestDispatcher());
 		return Result;
 	}
 

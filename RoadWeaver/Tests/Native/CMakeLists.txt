@@ -17,6 +17,7 @@ durin_add_native_test(RoadSceneIntegrationTests
 	KIND integration
 	DOMAINS road-scene
 	MODULES roadweaver
+	ENVIRONMENTS asset-build
 	SOURCES Private/RoadSceneIntegrationTests.cpp
 	LIBRARIES RoadWeaver Engine ${_road_scene_editor_libraries}
 	${_road_scene_rationale}
@@ -27,6 +28,7 @@ durin_add_native_test(RoadEditorIntegrationTests
 	DOMAINS road-graph road-scene
 	MODULES roadweaver durin-ed
 	STACKS editor
+	ENVIRONMENTS asset-build
 	SOURCES Private/RoadEditorIntegrationTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Tests/Native/EngineTests/Private/Editor
 	LIBRARIES RoadWeaver Engine DurinEd MeshBuilder AssetForgeBuiltins TextureCompressor

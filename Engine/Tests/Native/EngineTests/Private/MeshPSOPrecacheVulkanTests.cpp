@@ -1,4 +1,4 @@
-#include "NativeRHITestTiming.h"
+#include "RHIGlobals.h"
 #include "Materials/MaterialInstance.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Shader/MaterialShader.h"
@@ -148,13 +148,13 @@ namespace
             ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
             ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshAssetRegistry());
             FModuleManager::Get().LoadModule("RenderCore");
-            Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr);
+            Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr);
             InitRenderingThread();
             Lifecycle.Start(Renderer);
         }
         void TearDown() override
         {
-            if (Durin::GDynamicRHI) { Lifecycle.Shutdown(); Durin::ShutdownRenderingThread(); Durin::Testing::ExitTestRHI(); }
+            if (Durin::GDynamicRHI) { Lifecycle.Shutdown(); Durin::ShutdownRenderingThread(); Durin::RHIExit(); }
         }
     };
 }

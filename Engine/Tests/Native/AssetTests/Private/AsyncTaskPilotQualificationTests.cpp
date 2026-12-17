@@ -7,7 +7,6 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/PackageResource.h"
 #include "DObject/DObjectGlobals.h"
-#include "Modules/ModuleManager.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
@@ -203,13 +202,13 @@ namespace
 
 	TEST(FAsyncTaskPilotQualificationTests, MeasuresPackageTransformAndTextureCommit)
 	{
+		Durin::Testing::LoadAssetBuildModulesForTests();
 		Testing::InitializeAssetSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 		FQualificationLifetime Lifetime;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		InitializeAssetCompilingManager();
-		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 
 		(void)StartMeasurement();
 		void* CounterProbe = ::operator new(129);

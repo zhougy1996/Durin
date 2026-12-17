@@ -5,7 +5,6 @@
 #include "NativeAssetBuildTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "EngineTestSupport.h"
-#include "Modules/ModuleManager.h"
 
 #include <gtest/gtest.h>
 
@@ -16,9 +15,9 @@ namespace Durin::Testing
 	public:
 		auto SetUp() -> void override
 		{
+			Durin::Testing::LoadAssetBuildModulesForTests();
 			InitializeDObjectSystem();
 			InitializeAssetCompilingManager();
-			FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		}
 
 		auto TearDown() -> void override

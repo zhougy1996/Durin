@@ -1,3 +1,14 @@
+add_library(VulkanRHITestSupport STATIC EXCLUDE_FROM_ALL
+	"${CMAKE_SOURCE_DIR}/Engine/Tests/VulkanRHITestSupport/VulkanDeviceTestSupport.cpp"
+)
+durin_target_apply_common_definitions(VulkanRHITestSupport VulkanRHITestSupport)
+target_include_directories(VulkanRHITestSupport PUBLIC
+	"${CMAKE_SOURCE_DIR}/Engine/Tests/VulkanRHITestSupport"
+	PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/VulkanRHI/Private"
+)
+target_link_libraries(VulkanRHITestSupport PRIVATE Core RHI RenderCore VulkanRHI Vulkan::Vulkan)
+set_target_properties(VulkanRHITestSupport PROPERTIES FOLDER "Tests/Infrastructure")
+
 # Headless RHI/RDG correctness does not require the window/application fixture.
 durin_add_native_test(VulkanQueueQualificationTests
     KIND qualification
@@ -20,6 +31,7 @@ if(APPLE AND NOT DURIN_ENABLE_APPLICATION_TESTS)
 		RATIONALE
 			"macOS Vulkan qualification requires explicitly enabled LaunchServices application tests."
 		SOURCES Private/VulkanRHITestEnvironment.cpp
+			Private/VulkanTestSupport.cpp
 			Private/VulkanCreationQualificationTests.cpp
 			Private/VulkanStartupTests.cpp
 			Private/VulkanDiagnosticsTests.cpp
@@ -39,6 +51,7 @@ if(NOT DURIN_WITH_EDITOR)
 		RATIONALE
 			"This integration fixture compiles authored Slang test shaders and is therefore excluded from the compiler-free Game closure."
 		SOURCES Private/VulkanRHITestEnvironment.cpp
+			Private/VulkanTestSupport.cpp
 			Private/VulkanCreationQualificationTests.cpp
 			Private/VulkanStartupTests.cpp
 			Private/VulkanDiagnosticsTests.cpp
@@ -78,6 +91,7 @@ durin_add_native_test(VulkanRHIIntegrationTests
 	PRIVATE_SOURCE_RATIONALE "Owns the ShaderBuild compiler white-box seam used by Vulkan integration coverage."
 	SOURCES
 		Private/VulkanRHITestEnvironment.cpp
+		Private/VulkanTestSupport.cpp
 		Private/VulkanStartupTests.cpp
 		Private/VulkanDiagnosticsTests.cpp
 		Private/VulkanResourceCreationTests.cpp

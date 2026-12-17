@@ -15,7 +15,6 @@ from .models import BuildProfile, ConfigurePreset
 from .selection import preset_build_directory, preset_cache_string
 from .settings import BuildPaths, default_build_paths
 from .locations import resolve_location
-from .native_test_timing import native_test_report
 from .native_test_registry import resolve_configured_selection
 from .output import BuildOutput
 from .process import run_command
@@ -92,12 +91,10 @@ def run_native_test(context: BuildContext, output: BuildOutput) -> None:
     report_path = _selected_report_path(context)
     if report_path is not None:
         command.append(f"--gtest_output=xml:{report_path}")
-    with output.stage("Test"), native_test_report(
-        report_path, context.environment or os.environ, output
-    ) as environment:
+    with output.stage("Test"):
         run_command(
             command,
-            environment=environment,
+            environment=context.environment or os.environ,
             output=output,
             recovery_required_on_interrupt=False,
             interruption_message="Native test run was interrupted.",
@@ -168,10 +165,10 @@ def _run_ctest(context: BuildContext, output: BuildOutput, selection_arguments: 
         environment["GTEST_BRIEF"] = "1"
     if request.test_filter:
         environment["GTEST_FILTER"] = request.test_filter
-    with output.stage("Test native targets"), native_test_report(junit_path, environment, output) as env:
+    with output.stage("Test native targets"):
         run_command(
             command,
-            environment=env,
+            environment=environment,
             output=output,
             recovery_required_on_interrupt=False,
             interruption_message="Native test run was interrupted.",

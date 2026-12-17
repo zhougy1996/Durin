@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-Stage 0.11 is complete. Stage 1 has not started. Use the
+Stage 0.14 is complete. Stage 1 has not started. Use the
 [target inventory](#stage-0-target-inventory) for migration. Keep failures
 reachable through ordinary inputs, configuration and API ordering.
 
@@ -25,13 +25,13 @@ Keep pure contracts free of new runtime dependencies.
 
 | Entry and source | Startup, dependency and exit behavior |
 | --- | --- |
-| [Generated main](../../Engine/Tests/NativeTestSupport/Private/NativeTestMain.cpp.in) and [RunNativeTests](../../Engine/Tests/NativeTestSupport/Private/NativeTestSupport.cpp) | Register the game thread, establish profiling and work paths, parse GoogleTest flags and optionally load DDC outside discovery. After the run, shut down the selected DDC module if loaded and stop remaining scheduler workers. The host comment suggests scheduler startup, but the body leaves startup to callers. Preserve discovery, sandbox, timing and death-child handling. |
+| [Generated main](../../Engine/Tests/NativeTestSupport/Private/NativeTestMain.cpp.in) and [RunNativeTests](../../Engine/Tests/NativeTestSupport/Private/NativeTestSupport.cpp) | Register the game thread, establish profiling and work paths, parse GoogleTest flags and optionally load DDC outside discovery. After the run, shut down the selected DDC module if loaded and stop remaining scheduler workers. Callers start workers. Preserve discovery, sandbox and death-child handling. |
 | [Scheduler helpers](../../Engine/Tests/NativeTestSupport/Public/NativeTaskScheduler.h) and [Core scheduler](../../Engine/Source/Runtime/Core/Private/Tasks/TaskScheduler.cpp) | The scoped helper borrows any running scheduler. The global environment starts two workers and stops them at teardown. The suite template requires a stopped scheduler. Core returns success on duplicate initialization without applying a new configuration. The game-thread executor is a separate opt-in requiring a running scheduler. |
 | [Object bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeDObjectTestSupport.h), [asset bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeAssetRuntimeTestSupport.h) and [Engine helper](../../Engine/Tests/Native/EngineTests/Private/EngineTestSupport.h) | The object helper refreshes thread identity even after a death-test fork, then initializes names, objects and classes once. The asset helper initializes names and asset runtime once before invoking the object helper. Engine's similarly named helper also starts two workers and registers World services once. Its static guard cannot reestablish a subsequently stopped scheduler. Asset configuration tests can restart the runtime separately. |
 | [Static mesh environment](../../Engine/Tests/Native/EngineTests/Private/StaticMesh/StaticMeshTestEnvironment.h) and [authored shaders](../../Engine/Tests/NativeTestSupport/Private/AuthoredShaderTestEnvironment.cpp) | Static mesh adds asset compilation, builder modules and a rendering thread to Engine setup, flushes and joins rendering before stopping compilation. The shader environment owns ShaderBuild startup and shutdown. A rendering thread alone does not imply a hardware device. |
-| [RHI lifecycle](../../Engine/Source/Runtime/RHI/Private/RHIGlobals.cpp), [RHI thread](../../Engine/Source/Runtime/RHI/Private/RHIThread.cpp) and [timing wrappers](../../Engine/Tests/NativeTestSupport/Public/NativeRHITestTiming.h) | Lifecycle entry requires the registered game thread and a stopped rendering thread. Threaded execution starts an RHI thread requiring scheduler workers. Inline skips that start. Exit broadcasts release, flushes, shuts down caches, stops the RHI thread, drains deferred resources and destroys the backend before unloading its owned module. Timing wrappers only measure these calls. |
+| [RHI lifecycle](../../Engine/Source/Runtime/RHI/Private/RHIGlobals.cpp) and [RHI thread](../../Engine/Source/Runtime/RHI/Private/RHIThread.cpp) | Lifecycle entry requires the registered game thread and a stopped rendering thread. Threaded execution starts an RHI thread requiring scheduler workers. Inline skips that start. Exit broadcasts release, flushes, shuts down caches, stops the RHI thread, drains deferred resources and destroys the backend before unloading its owned module. |
 | [Vulkan device](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanRHITestEnvironment.cpp) and [transfer arena suite](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) | A global scheduler surrounds scoped devices. The device saves execution mode. Two transfer arena cases already share one inline device. Each variant brackets a frame, waits for GPU idle and flushes resources. Arenas and leases stay local. Other cases still create fresh devices. |
-| [Engine Vulkan admission](../../Engine/Tests/Native/EngineTests/Private/VulkanEngineTestSupport.h) and [editor grid](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) | Windows uses a static ApplicationCore lease, hidden window and GApp with a headless fallback. Other platforms request headless here. The suite loads assets, Engine and ShaderBuild, conditionally starts workers per case and has seven timed init sites including an explicit resize/present path. The target declares an application host. |
+| [Engine Vulkan admission](../../Engine/Tests/Native/EngineTests/Private/VulkanEngineTestSupport.h) and [editor grid](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) | Windows uses a static ApplicationCore lease, hidden window and GApp with a headless fallback. Other platforms request headless here. The suite loads assets, Engine and ShaderBuild, conditionally starts workers per case and has seven init sites including an explicit resize/present path. The target declares an application host. |
 | [Metal headless](../../Engine/Tests/Native/MetalRHITests/Private/MetalRHIHeadlessTests.cpp) and [RHI initialization](../../Engine/Tests/Native/RHITests/Private/RHIInitializationTests.cpp) | Global scheduler environments coexist with deliberate device cycles, backend overrides and shutdown assertions. Several cases test the transitions themselves. |
 | [Sandbox gameplay](../../Sandbox/Tests/Native/Private/SandboxGameplayTests.cpp) | Cases request assets and construct gameplay state. A global environment shuts down modules at exit. Keep that shutdown under a single owner. |
 | RoadWeaver [scene](../../RoadWeaver/Tests/Native/Private/RoadSceneIntegrationTests.cpp), [editor](../../RoadWeaver/Tests/Native/Private/RoadEditorIntegrationTests.cpp) and [viewport](../../RoadWeaver/Tests/Native/Private/RoadViewportQualificationTests.cpp) | Scene and editor paths call asset and scheduler helpers. Viewport also attaches the game executor, admits asset compilation and creates World, renderer and device state. It shuts down its renderer lifecycle, rendering thread and RHI. Scheduler cleanup can reach the host fallback. |
@@ -97,8 +97,7 @@ device shutdown by broadcasting global release hooks between cases.
 | --- | --- |
 | Stage 1 | Remove unconditional scheduler shutdown from `RunNativeTests` once all owners join workers before logging stops. Keep game-thread registration and death-child refresh in the host. |
 | Later | CMake infers DDC startup from the transitive runtime closure. Separate availability from opt-in startup after checking indirect asset consumers and discovery. Keep dependency staging in CMake. |
-| Later | Move abandoned-run cleanup to DevTool only if direct launches retain safe cleanup. Keep unique case paths, death-child directories and failure artifacts in the host. |
-| Keep | `--report` uses the timing listener for suite and phase samples absent from ordinary XML. Keep it optional. Editor mode helpers serve Engine and RoadWeaver, and package notification helpers serve three test directories. Keep shared helpers until their consumers narrow. |
+| Keep | Editor mode helpers serve Engine and RoadWeaver, and package notification helpers serve three test directories. Keep shared helpers until their consumers narrow. |
 
 Windows MSVC `Win64-Debug-DurinEditor`, `d176ee883` plus 0.10. DevTool pytest
 passed 707 with three POSIX skips. The regenerated registry retained 159
@@ -133,6 +132,79 @@ passed both probes with a unique control directory and two slots. See
 `Build/NativeTestResults/Stage011*.xml`. No full native, GPU or macOS run.
 Runtime ownership remains unchanged.
 
+### Stage 0.12: Simplify native test work directories
+
+- [x] Give the runner one cleanup decision after service teardown, including
+  discovery. Retain failed runs and honor `DURIN_TEST_KEEP_WORK=1`. Stop
+  scanning sibling runs. Residual directories belong to external maintenance.
+- [x] Keep unique process and death-child roots, contained fixture operations
+  and concurrent isolation checks. Retire marker/PID recovery and synthetic
+  nonce tests with their private hooks. Remove the completed sky baseline's
+  optional capture loop so artifact retention cannot change the workload.
+- [x] Check success, retention, failure, discovery and parallel probes. Run
+  ordinary coverage because every native harness shares the new cleanup path.
+
+Windows MSVC `Win64-Debug-DurinEditor`, `4b8c05cf8` plus 0.12. The
+concurrent probe and keep-work control passed. All four Windows sandbox
+cases passed. Discovery and normal success removed their own directories.
+At 14 slots, 134/135 entries passed. ContentBrowserWorkflowTests timed out
+waiting five seconds for scan start in
+`CatalogChangesValidateInFlightScopeWithoutGlobalCancellation`. The whole
+target passed alone (178 passed, two link privilege skips). The successful
+retry left the failed directory intact. No test timeout or assertion changed.
+
+With four slots the same ordinary selection passed 135/135 entries,
+including SkyBoxVulkanIntegrationTests, with 6,002 cases passed and seven
+link-related skips. The first timeout remains unexplained. Reports are
+`Build/NativeTestResults/Stage012{Sandbox,All,Browser,Final}.xml`.
+No macOS, qualification or application-hosted run.
+
+### Stage 0.13: Simplify native timing and reports
+
+- [x] Remove the listener, scoped phase timers, RHI timing wrappers, TSV
+  collector, JSON sidecar and collector-only tests. No workspace consumer
+  needs these samples. Keep phase analysis in dedicated qualification or
+  profiling runs.
+- [x] Document [XML results and durations](../Development/Build/NativeTests.md#execution-and-reports)
+  per GoogleTest case or CTest registration. Diagnose interrupted runs from
+  process status and logs.
+- [x] Verify both report paths, including failure, skip and interruption.
+
+Windows MSVC `Win64-Debug-DurinEditor`, `fd5efd771` plus 0.13. All 135
+ordinary CTest registrations passed with four slots. After removing two
+remaining forwarding helpers, StaticMeshRenderPreparationVulkanTests passed
+36/36. StaticMeshRenderPreparationQualificationTests built only. No macOS run.
+
+GoogleTest and isolated CTest XML each recorded one pass and one symlink
+privilege skip in ContentBrowserWorkflowTests. Both captured the expected
+missing-control failure of the isolation probe. The configured concurrent
+probe passed. See `Build/NativeTestResults/Stage013*.xml`. Simulated command
+interruptions propagated without synthetic results. DevTool passed 673 tests
+with three POSIX skips.
+
+### Stage 0.14: Narrow shared test helpers
+
+- [x] Replace registration on header inclusion with explicit
+  [environment selection](../Development/Build/NativeTestAuthoring.md#add-a-test-target).
+  Fourteen targets select `asset-build`. Seventeen use their own setup
+  and teardown, including the macOS async qualification. Remove repeated
+  module loads and the always-successful texture setup assertion.
+- [x] Move submission, memory and queue probes into VulkanRHIIntegrationTests.
+  Share device support only with the renderer reload and two creation
+  targets. Keep the cross-project editor, package, asset and RHI helpers.
+  Retain smoke and isolation cases that exercise reload, resource lifetime
+  or concurrent work directories.
+- [x] Verify discovery, module boundaries and affected target builds.
+
+Windows MSVC `Win64-Debug-DurinEditor`, `811ccdaab` plus 0.14. Checked the
+159 registered executable link rules against the declarations. Only the 14
+opt-ins link the asset environment and only four targets link Vulkan test
+support. NativeTestSupport has no Vulkan dependency. The final four-slot
+run passed all 135 ordinary registrations, including discovery policy,
+runtime closure, Sandbox and RoadWeaver. The selection matches 0.13.
+See `Build/NativeTestResults/Stage014Final.xml`. Nine affected Windows
+qualification targets compiled without execution. No macOS or Game run.
+
 ### Stage 1: Establish scheduler ownership
 
 - [ ] Use the accepted 0.9 inventory to unify scoped, environment and suite ownership checks.
@@ -146,7 +218,7 @@ Runtime ownership remains unchanged.
 
 - [ ] With Stage 1 ownership established, extract device acquisition and
   rollback from the scoped Vulkan helper while keeping presentation and
-  backend-specific behavior in adapters. Retain phase timing and overrides.
+  backend-specific behavior in adapters. Retain lifecycle overrides.
 - [ ] Test inline and threaded paths, partial startup, early return and teardown
   order. Verify the next isolated case sees the original environment and no
   live device. Keep low-level lifecycle tests independent as controls.
@@ -191,7 +263,7 @@ Reuse results only when relevant inputs still match the final state.
 
 ## Stage 0 target inventory
 
-The Windows Debug Editor registry contains 159 targets and 412 distinct
+The 0.9 Windows Debug Editor snapshot contained 159 targets and 412 distinct
 sources, including shared implementation files. All 334 configured native
 test sources and 18 explicitly excluded sources have owners. A scan found
 6,088 configured and 108 excluded literal GoogleTest declarations before

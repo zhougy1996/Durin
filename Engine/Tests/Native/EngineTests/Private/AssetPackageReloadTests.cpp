@@ -96,12 +96,12 @@ namespace
 	protected:
 		static auto SetUpTestSuite() -> void
 		{
+			Durin::Testing::LoadAssetBuildModulesForTests();
 			ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
 			Durin::Testing::InitializeAssetSystemForTests();
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 			ASSERT_TRUE(Durin::InitializeAssetRuntime(Durin::FAssetRuntimeConfiguration::Authored()));
-			Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 			Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 			Durin::FModuleManager::Get().LoadModuleChecked("Renderer");
 			Durin::InitializeAssetCompilingManager();

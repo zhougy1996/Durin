@@ -17,6 +17,7 @@
 #include "Editor/ContentBrowserTransferTestSupport.h"
 #include "Editor/ContentBrowserItemTestSupport.h"
 #include "NativeAssetBuildTestSupport.h"
+#include "Modules/ModuleManager.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Actors/ActorChange.h"
 #include "NativeAssetRenameTestSupport.h"
@@ -116,6 +117,7 @@ namespace
 	public:
 		auto SetUp() -> void override
 		{
+			Durin::Testing::LoadAssetBuildModulesForTests();
 			InitializeDObjectSystem();
 			InitializeAssetCompilingManager();
 		}
@@ -2998,11 +3000,13 @@ TEST_F(FContentBrowserModelTests, CatalogChangesValidateInFlightScopeWithoutGlob
 	ASSERT_TRUE(SavePackage(AAsset->GetPackage()));
 	ASSERT_TRUE(SavePackage(BAsset->GetPackage()));
 	std::filesystem::create_directory(Root / "Content/A/Gate");
-	auto Gate = std::make_shared<FBrowserScanGate>();
 	FProviderQueryFixture ModelSource;
 	FContentBrowserModel Model(ModelSource);
 	ModelSource.GetServiceForTesting()->Tick(0.0f);
-	Model.PumpPendingSnapshots();
+	// Retire the initial source refresh before blocking the scan of A.
+	FContentBrowserModelFixtureAccess::Wait(Model);
+
+	auto Gate = std::make_shared<FBrowserScanGate>();
 	FBrowserScanRelease Release{Gate};
 	Model.SetEntryStatusQueryForTesting([Gate](const auto& Entry, auto& Error) {
 		Gate->Pause();
@@ -3010,31 +3014,44 @@ TEST_F(FContentBrowserModelTests, CatalogChangesValidateInFlightScopeWithoutGlob
 	});
 	ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content/A").generic_string()));
 	ASSERT_TRUE(Gate->WaitUntilStarted());
-	const auto Requests = Durin::ContentBrowser::Private::FContentBrowserModelFixtureAccess::Request(Model);
+	const auto ScanA = FContentBrowserModelFixtureAccess::Request(Model);
+	ASSERT_TRUE(ScanA);
+
+	// Deliver each catalog delta directly. Ticking the file source here can also
+	// deliver a full refresh when its initial directory scan completes.
 	const auto Revision = GetAssetCatalogRevision();
 	auto Publication = CaptureAssetRegistryPublication();
 	Publication.Assets.at(BPath).SearchableNames = {"ChangedOutsideScope"};
 	ASSERT_TRUE(PublishAssetRegistryPublication(Publication));
-	const auto Changes = CaptureAssetCatalogChanges(Revision);
-	ASSERT_FALSE(Changes.bFullRefresh);
-	ASSERT_EQ(Changes.Changes.size(), 1u);
-	EXPECT_EQ(TestKind(Changes.Changes[0]), EContentChangeKind::Modified);
-	EXPECT_EQ(Changes.Changes[0].NewAssetPath, BPath.ToString());
-	EXPECT_FALSE(Model.PumpPendingSnapshots());
-	EXPECT_EQ(Durin::ContentBrowser::Private::FContentBrowserModelFixtureAccess::Request(Model), Requests);
+	const auto OutsideChanges = CaptureAssetCatalogChanges(Revision);
+	ASSERT_FALSE(OutsideChanges.bFullRefresh);
+	ASSERT_EQ(OutsideChanges.Changes.size(), 1u);
+	EXPECT_EQ(TestKind(OutsideChanges.Changes[0]), EContentChangeKind::Modified);
+	EXPECT_EQ(OutsideChanges.Changes[0].NewAssetPath, BPath.ToString());
+	EXPECT_FALSE(Model.ApplyContentChanges(OutsideChanges));
+	EXPECT_EQ(FContentBrowserModelFixtureAccess::Request(Model), ScanA);
+
 	const auto CommittedRevision = GetAssetCatalogRevision();
 	EXPECT_FALSE(PublishAssetRegistryPublication(Publication));
 	EXPECT_EQ(GetAssetCatalogRevision(), CommittedRevision);
 	EXPECT_TRUE(CaptureAssetCatalogChanges(CommittedRevision).Changes.empty());
+
 	Publication = CaptureAssetRegistryPublication();
 	Publication.Assets.at(APath).SearchableNames = {"ChangedInsideScope"};
 	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
-	(void)CaptureAssetQuerySnapshot();
-	ModelSource.GetServiceForTesting()->Tick(0.0f);
-	EXPECT_FALSE(Model.PumpPendingSnapshots());
-	EXPECT_NE(Durin::ContentBrowser::Private::FContentBrowserModelFixtureAccess::Request(Model), Requests);
+	const auto InsideChanges = CaptureAssetCatalogChanges(CommittedRevision);
+	ASSERT_FALSE(InsideChanges.bFullRefresh);
+	ASSERT_EQ(InsideChanges.Changes.size(), 1u);
+	EXPECT_EQ(TestKind(InsideChanges.Changes[0]), EContentChangeKind::Modified);
+	EXPECT_EQ(InsideChanges.Changes[0].NewAssetPath, APath.ToString());
+	EXPECT_TRUE(Model.ApplyContentChanges(InsideChanges));
+	const auto Replacement = FContentBrowserModelFixtureAccess::Request(Model);
+	ASSERT_TRUE(Replacement);
+	EXPECT_NE(Replacement, ScanA);
+
 	Gate->Release();
 	FContentBrowserModelFixtureAccess::Wait(Model);
+	EXPECT_EQ(FContentBrowserModelFixtureAccess::Request(Model), Replacement);
 	EXPECT_FALSE(Model.IsLoading());
 	EXPECT_EQ(Model.GetCurrentPhysicalPath(), (Root / "Content/A").generic_string());
 }

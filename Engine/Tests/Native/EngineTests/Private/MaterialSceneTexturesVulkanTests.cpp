@@ -1,4 +1,4 @@
-#include "NativeRHITestTiming.h"
+#include "RHIGlobals.h"
 #include "../../MaterialTestCompilation.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Tasks/TaskScheduler.h"
@@ -91,8 +91,8 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		Programs[Mode] = Compiled;
 	}
 	FModuleManager::Get().ShutdownModule("ShaderBuild"); // GPU execution consumes cooked metadata and code only.
-	Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
-	struct FCleanup { ~FCleanup() { ShutdownRenderingThread(); FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None); Durin::Testing::ExitTestRHI(); FModuleManager::Get().ShutdownModule("ShaderBuild"); } } Cleanup;
+	Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
+	struct FCleanup { ~FCleanup() { ShutdownRenderingThread(); FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None); Durin::RHIExit(); FModuleManager::Get().ShutdownModule("ShaderBuild"); } } Cleanup;
 	EnqueueRenderCommand("MaterialSceneInputsRDG", [&](FRHICommandListImmediate& Commands) {
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		FRendererResourceCoordinator Coordinator; FRendererRDGAllocator Allocator(Coordinator);

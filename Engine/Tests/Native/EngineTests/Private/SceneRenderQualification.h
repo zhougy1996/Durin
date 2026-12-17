@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NativeRHITestTiming.h"
+#include "RHIGlobals.h"
 #include "Shader/ShaderData.h"
 #include "../../SceneViewWarmup.h"
 #include "RenderGraphAssertionTestSupport.h"
@@ -285,7 +285,7 @@ namespace Durin
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		Durin::Testing::InitializeTestRHI(bPresentation ? FRHIInitializationContext::Presentation({
+		Durin::RHIInit(bPresentation ? FRHIInitializationContext::Presentation({
 			.PlatformTarget = Window->GetPresentationTarget()}) : FRHIInitializationContext::Headless());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
@@ -347,7 +347,6 @@ namespace Durin
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 			do
 			{
-			Durin::Testing::FScopedTestPhase Attempt("CloudView");
 			EnqueueRenderCommand("SceneCloudRender",
 				[&GraphCaptures, bDetailed, OutStatistics, bCaptureGraph, OutCulling, &Renderer, Scene, Pixels, Result, bForceFragment, bAmbientOcclusion, AOQuality, RenderMode, RasterMode,
 					Width, Height, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw](
@@ -440,7 +439,6 @@ namespace Durin
 			);
 			FlushRenderingCommands();
 				if (*Result != ERenderViewResult::RendererResourcesPending) break;
-				Attempt.SetName("RendererResourcesPending");
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			} while (std::chrono::steady_clock::now() < Deadline);
 			EXPECT_EQ(*Result, ERenderViewResult::Success);
@@ -1900,7 +1898,6 @@ namespace Durin
 		Component->UnregisterComponent();
 		Engine.SetWorld(nullptr);
 		Engine.ResetScene();
-		Durin::Testing::FScopedTestPhase CleanupPhase("SceneCleanup");
 		GEngine = nullptr;
 		RemoveFromRoot(LitMaterial);
 		RemoveFromRoot(UnlitMaterial);
@@ -1921,7 +1918,7 @@ namespace Durin
 		FlushRenderingCommands();
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::Testing::ExitTestRHI();
+		Durin::RHIExit();
 		if (bPresentation)
 		{
 			GApp = nullptr;

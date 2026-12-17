@@ -13,12 +13,10 @@ historical workloads. Use explicit selections for new comparisons.
 
 ## Timing Follow-up
 
-Use the [case timing report](../Development/Build/NativeTests.md#case-timings)
-from the ordinary Vulkan integration selection. The
-[GoogleTest listener](../../Engine/Tests/NativeTestSupport/Private/NativeTestSupport.cpp)
-records host wall time and the [DevTool collector](../../Tools/DurinDevTool/durin_dev_tool/build/native_test_timing.py)
-retains each case and separate suite samples. The same-process runs below
-used Win64 Debug DurinEditor with the existing resource locks.
+The historical Win64 Debug DurinEditor runs below used the former GoogleTest
+listener and DevTool collector to measure host wall time for cases, suites
+and phases under the existing resource locks. Current [XML reports](../Development/Build/NativeTests.md#execution-and-reports)
+provide durations at the selected execution granularity.
 
 Two runs of `@backend=vulkan,kind=integration` passed the same 200 cases
 in 14 targets. CTest wall times were 158.18 s and 152.52 s, excluding builds.

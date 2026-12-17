@@ -18,10 +18,9 @@ namespace
 	public:
 		auto SetUp() -> void override
 		{
+			Durin::Testing::LoadAssetBuildModulesForTests();
 			InitializeDObjectSystem();
 			Durin::InitializeAssetCompilingManager();
-			Durin::FModuleManager::Get().LoadModule("MeshBuilder");
-			Durin::FModuleManager::Get().LoadModule("TextureCompressor");
 			Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 			ASSERT_FALSE(Durin::IsRenderingThreadRunning());
 			Durin::InitRenderingThread();

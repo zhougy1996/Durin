@@ -1,6 +1,6 @@
 # Native Test Authoring
 
-Last reviewed: 2026-10-18
+Last reviewed: 2026-12-17
 
 This document defines native-test source ownership, target declarations,
 deployment, writable sandboxes, lifecycle isolation, and resource policy.
@@ -63,12 +63,12 @@ directly beneath it. Every process receives a canonical unique directory under
 fixture names may repeat across processes because they resolve below different
 sandboxes.
 
-Successful runs delete their sandbox. Failed runs and runs using
-`--durin-keep-test-work` print and retain it for diagnosis. The harness
-periodically removes successful directories left behind by cleanup failures
-after 24 hours, but skips the current process and every PID that may still be
-alive. Crash directories and intentionally retained directories have no
-success marker and are never removed by this periodic cleanup.
+After GoogleTest returns and services shut down, the runner removes only
+its own sandbox on success. Discovery uses the same cleanup path. Failed
+runs and runs with `DURIN_TEST_KEEP_WORK=1` print and retain their directory.
+Use the startup path to find artifacts after a crash. Cleanup errors leave a
+diagnostic. Later runs never scan or delete older directories. Remove unwanted
+residue separately after checking that no running test owns it.
 
 GoogleTest death-test children allocate a unique nested directory below their
 parent run. A successful parent removes those child directories; a failed
@@ -86,8 +86,10 @@ const std::filesystem::path Root =
 Durin::Testing::RemoveTestWorkDirectory(Root);
 ```
 
-`CreateTestFixtureDirectory` rejects absolute paths and traversal outside the
-current process sandbox. `RemoveTestWorkDirectory` rejects the sandbox root,
+`CreateTestWorkSubdirectory` preserves existing contents.
+`CreateTestFixtureDirectory` recreates the directory empty. Both reject
+absolute paths and traversal outside the current process sandbox.
+`RemoveTestWorkDirectory` rejects the sandbox root,
 checked-in `Data`, shared `Work`, and every other outside path. Do not call
 `std::filesystem::remove_all` in native-test code; repository configuration
 checks enforce use of the contained cleanup API.
@@ -148,13 +150,24 @@ list is registered as a configuration exclusion before dependency or data setup;
 no duplicate source list is needed. Other platform admission guards remain
 explicit at the call site. Unknown requirements and environments are errors.
 
-`ENVIRONMENTS authored-shaders` adds the shared ShaderBuild initialization and
-shutdown environment, plus its dependencies, in editor configurations. Its
-registration source is compiled once as an object library and linked into each
-requesting executable, preserving the global initializer without target-specific
-generated copies or filenames. It has no work in runtime-only configurations. Linking Renderer alone does not select
-this environment. There are no target-name exceptions or implicit editor
-include directories in the declaration helper.
+Use `ENVIRONMENTS` to opt a target into editor-only GoogleTest environments.
+Each registration object is compiled once and linked into requesting executables.
+Runtime-only configurations skip both environments.
+
+- `authored-shaders` starts and stops ShaderBuild and adds its dependencies.
+- `asset-build` loads TextureCompressor and MeshBuilder and shuts down the
+  asset compiling manager at teardown. Fixtures still initialize the manager
+  when needed. If a target already owns compilation teardown, call
+  `Durin::Testing::LoadAssetBuildModulesForTests()` in its setup instead.
+  Including `NativeAssetBuildTestSupport.h` has no registration side effects.
+
+A target needing both can declare `ENVIRONMENTS authored-shaders asset-build`.
+Keep setup that requires a particular order in one fixture. Linking Renderer
+does not select an environment.
+
+Link `VulkanRHITestSupport` only for the device, timing identity or compute
+gate helpers in `VulkanDeviceTestSupport.h`. Submission, queue and memory
+probes in `VulkanTestSupport.h` are private to VulkanRHIIntegrationTests.
 
 Targets are case-parallel by default. Add `SERIAL` only when cases from the
 same target cannot overlap, together with a concrete

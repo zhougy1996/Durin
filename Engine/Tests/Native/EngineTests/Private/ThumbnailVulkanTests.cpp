@@ -1,4 +1,4 @@
-#include "NativeRHITestTiming.h"
+#include "RHIGlobals.h"
 #include "Materials/Material.h"
 #include "AssetRegistry/Publication.h"
 #include "Texture/TextureCube.h"
@@ -187,6 +187,7 @@ namespace
 	public:
 		static auto SetUpTestSuite() -> void
 		{
+			Durin::Testing::LoadAssetBuildModulesForTests();
 			InitializeDObjectSystem();
 			ASSERT_TRUE(Durin::InitializeTaskScheduler());
 			ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
@@ -203,10 +204,6 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			Durin::Testing::FScopedTestPhase Phase("FixtureSetup");
-			Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-			Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-			InitializeDObjectSystem();
 			Durin::FMountPaths::InitDefaultMountPoints();
 			const auto Root = Durin::Testing::CreateTestFixtureDirectory("ThumbnailVulkan");
 			std::vector<Durin::FMountPoint> Mounts(
@@ -223,7 +220,7 @@ namespace
 			Durin::FlushRenderingCommands();
 			Durin::ShutdownRenderingThread();
 			Durin::FModuleManager::Get().LoadModule("RenderCore");
-			Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
+			Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
 			ASSERT_NE(Durin::GDynamicRHI, nullptr);
 			Durin::InitRenderingThread();
 			bStarted = true;
@@ -241,7 +238,6 @@ namespace
 
 		auto TearDown() -> void override
 		{
-			Durin::Testing::FScopedTestPhase Phase("FixtureTeardown");
 			if (!bStarted) return;
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 			// Collect retired thumbnail renderers before unloading their preview assets.
@@ -274,7 +270,7 @@ namespace
 			Durin::FlushRenderingCommands();
 			Durin::ShutdownRenderingThread();
 			Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
-			Durin::Testing::ExitTestRHI();
+			Durin::RHIExit();
 		}
 
 		auto Package(const char* Name) -> Durin::FPackagePath
@@ -286,7 +282,6 @@ namespace
 		}
 		auto ImportTexture() -> Durin::DTexture2D*
 		{
-			Durin::Testing::FScopedTestPhase Phase("TextureImport");
 			const auto Source = Durin::Testing::GetTestWorkDirectory() / "Preview.png";
 			WriteMaterialTextureFixture(Source);
 			const auto Result = Durin::AssetForge::Builtins::ImportTexture2DForTest(
@@ -297,7 +292,6 @@ namespace
 		}
 		auto ImportCube() -> Durin::DTextureCube*
 		{
-			Durin::Testing::FScopedTestPhase Phase("TextureImport");
 			const auto Result = Durin::AssetForge::Builtins::ImportTextureCubeFacesForTest(
 				Durin::Tests::GetThumbnailDirectionalCubeFaces(), Package("TC_Preview").ToString()
 			);

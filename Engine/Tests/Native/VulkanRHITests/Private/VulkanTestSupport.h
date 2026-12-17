@@ -1,18 +1,15 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "VulkanPlatform.h"
+#include "VulkanDeviceTestSupport.h"
 #include "VulkanGPUTiming.h"
 #include "RHIDefinitions.h"
 #include "Backend/RHICompletionBackend.h"
 
 namespace Durin::VulkanRHI
 {
-	auto GetVulkanDeviceForTest(FVulkanDynamicRHI& RHI) -> FVulkanDevice*;
 	auto PollVulkanGPUTimingForTest(FVulkanDynamicRHI& RHI) -> void;
 	auto GetVulkanGPUTimingStatisticsForTest(FVulkanDynamicRHI& RHI) -> FVulkanGPUTimingStatistics;
-	auto GetVulkanDeviceDescriptionForTiming() -> std::string;
-	auto GetVulkanDeviceLuidForTiming() -> std::optional<std::array<std::byte, 8>>;
 	struct FVulkanCompletionTestStats
 	{
 		uint64 LastSubmittedToken = 0;
@@ -70,10 +67,6 @@ namespace Durin::VulkanRHI
 		FRHIGPUCompletionPoint Consumer;
 	};
 	auto RunVulkanCrossQueueWaitForTesting() -> FVulkanCrossQueueWaitTestResult;
-	// Holds compute progress while Test runs on its calling thread. Native gate
-	// operations execute through the RHI executor; Release is synchronous.
-	auto RunVulkanComputeGateForTesting(
-		const std::function<void(const std::function<void()>&)>& Test) -> void;
 	struct FVulkanQueueTransferTestResult
 	{
 		bool bBufferMatched = false;

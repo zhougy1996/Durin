@@ -1,4 +1,4 @@
-#include "NativeRHITestTiming.h"
+#include "RHIGlobals.h"
 #include "Shader/GlobalShader.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
@@ -124,7 +124,7 @@ namespace Durin
 			{"EngineContent", FPaths::EngineContentDir()}, {"ThirdParty", FPaths::EngineThirdPartyRuntimeBinariesDir()}};
 		ASSERT_TRUE(PublishRuntimePathContext(std::move(Paths)));
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::Testing::InitializeTestRHI(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		FModuleManager::Get().LoadModuleChecked("Engine");
@@ -746,7 +746,7 @@ namespace Durin
 		FlushRenderingCommands();
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		Durin::Testing::ExitTestRHI();
+		Durin::RHIExit();
 		FModuleManager::Get().ShutdownModule("ShaderBuild");
 	}
 } // namespace Durin

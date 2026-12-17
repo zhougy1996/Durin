@@ -177,6 +177,7 @@ durin_add_native_test(TextureImportWorkflowTests
 	STACKS editor
 	PRIVATE_SOURCE_OWNER TextureEditor
 	PRIVATE_SOURCE_RATIONALE "Exercises the private import queue, persistence retry, and async teardown lifecycle."
+	ENVIRONMENTS asset-build
 	SOURCES Private/Editor/TextureFileImportTests.cpp
 	PRIVATE_SOURCES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/TextureEditor/Private/Import/TextureFileImport.cpp
@@ -471,7 +472,7 @@ durin_add_native_test(AssetEditorFamilyTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Exercises reflected editor definitions and real feature session lifetimes."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE "Creates deterministic material, texture and mesh assets without requiring a window or GPU."
 )
 
@@ -529,7 +530,7 @@ durin_add_native_test(MaterialEditorInteractionTests
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises material editor canvas, property panels, and preview interaction."
 )
@@ -631,7 +632,7 @@ durin_add_native_test(MaterialRuntimeTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises material inheritance, publication, render binding, and CPU scene integration."
 )

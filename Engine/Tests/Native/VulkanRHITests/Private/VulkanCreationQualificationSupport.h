@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "VulkanTestSupport.h"
+#include "VulkanDeviceTestSupport.h"
 #include "PCH.VulkanRHI.h"
 #include "VulkanExtensions.h"
 #include "VulkanValidationTestConfig.h"

@@ -7,7 +7,6 @@
 #include <gtest/gtest.h>
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/DObjectGlobals.h"
-#include "Modules/ModuleManager.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
@@ -366,6 +365,7 @@ namespace
 
 	TEST(FAsyncTaskPilotLifecycleTests, LargeCommitAndCancellationWithDeferredWorkPreserveCompletion)
 	{
+		Durin::Testing::LoadAssetBuildModulesForTests();
 		Testing::InitializeAssetSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		ASSERT_TRUE(Mounts.IsValid());
@@ -373,7 +373,6 @@ namespace
 		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1}));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		InitializeAssetCompilingManager();
-		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		auto Root = Durin::Tasks::FTask(Tasks::Launch("TextureSaturationRoot", [] {}));
 		ASSERT_TRUE(Root.Wait());
 		auto Deferred = Durin::Tasks::FTask(Tasks::Launch(DURIN_SOURCE_LOCATION, [Root](){}, Root, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri));

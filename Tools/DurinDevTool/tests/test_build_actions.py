@@ -34,7 +34,6 @@ class TestCore:
         if report_enabled:
             expected.append(f'--gtest_output=xml:{directory / "Build/NativeTestResults/debug/CoreTests.xml"}')
         assert run.call_args.args[0] == expected
-        assert ('DURIN_TEST_TIMING_DIRECTORY' in run.call_args.kwargs['environment']) == report_enabled
         assert run.call_args.kwargs['colorize_test_output']
     @pytest.mark.parametrize(
         ('resolved_host', 'expected_runner'),
@@ -88,13 +87,9 @@ class TestCore:
         with mock.patch.object(build_runtime, '_context_paths', return_value=mock.Mock(root=tmp_path, state_directory=tmp_path / 'state')), \
              mock.patch.object(build_runtime, 'preset_build_directory', return_value=build_directory), mock.patch.object(build_runtime, 'run_command') as run:
             build_runtime.run_all_native_tests(context, output)
-        timing_directory = Path(run.call_args.kwargs['environment']['DURIN_TEST_TIMING_DIRECTORY'])
-        assert timing_directory.parent == tmp_path / 'Build'
-        assert not timing_directory.exists()
-        assert (tmp_path / 'Build/results.xml.timings.json').is_file()
         run.assert_called_once_with(
             [str(Path(cmake).with_name('ctest.exe')), '--test-dir', str(build_directory), '--output-on-failure', '--no-tests=error', '-j', '4', '-L', 'native-test-target', '-LE', 'native-test-characterization|native-test-qualification', '--timeout', '60', '--output-junit', str(tmp_path / 'Build/results.xml')],
-            environment={'PATH': 'cached', 'GTEST_BRIEF': '1', 'DURIN_TEST_TIMING_DIRECTORY': str(timing_directory)},
+            environment={'PATH': 'cached', 'GTEST_BRIEF': '1'},
             output=output,
             recovery_required_on_interrupt=False,
             interruption_message='Native test run was interrupted.',
@@ -129,7 +124,6 @@ class TestCore:
         with mock.patch.object(build_runtime, '_context_paths', return_value=mock.Mock(root=tmp_path, state_directory=tmp_path / 'state')), \
              mock.patch.object(build_runtime, 'preset_build_directory', return_value=build_directory), mock.patch.object(build_runtime, 'run_command') as run:
             build_runtime.run_selected_native_tests(context, output)
-        assert (tmp_path / 'Build/NativeTestResults/debug/viewport.xml.timings.json').is_file()
         command = run.call_args.args[0]
         assert command[command.index('-j') + 1] == str(workers or 4)
         assert command[7:13] == [

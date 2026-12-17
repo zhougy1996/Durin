@@ -1,4 +1,6 @@
 #include "TextureTestSupport.h"
+#include "NativeAssetBuildTestSupport.h"
+#include "Asset/AssetCompilingManager.h"
 #include "Modules/ModuleManager.h"
 
 namespace
@@ -10,7 +12,8 @@ namespace
 		auto SetUp() -> void override
 		{
 			InitializeDObjectSystem();
-			ASSERT_TRUE(EnsureTextureCompilingManager());
+			Durin::InitializeAssetCompilingManager();
+			Durin::Testing::LoadAssetBuildModulesForTests();
 			Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 		}
 

@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "NativeAssetBuildTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Mutation.h"

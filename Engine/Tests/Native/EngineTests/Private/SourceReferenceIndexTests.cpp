@@ -33,7 +33,6 @@ TEST(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
 {
 	InitializeDObjectSystem();
 	FScopedTextureCompilingManager CompilingManager;
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "SourceReferenceIndexCache");

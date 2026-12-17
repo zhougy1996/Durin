@@ -68,6 +68,7 @@ namespace
 	public:
 		auto SetUp() -> void override
 		{
+			Durin::Testing::LoadAssetBuildModulesForTests();
 			InitializeDObjectSystem();
 			Durin::InitializeAssetCompilingManager();
 			ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
@@ -116,10 +117,8 @@ namespace
 		-> FSceneFixture
 	{
 		InitializeDObjectSystem();
-		Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		Durin::FModuleManager::Get().LoadModuleChecked("Renderer");
-		Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 		auto RenderingThread =
 			std::make_unique<FSceneFixture::FRenderingThreadScope>();
 		std::string Error;

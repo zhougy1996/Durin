@@ -1,7 +1,7 @@
 #include "VulkanPipelinePrecacheTestSupport.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
-#include "VulkanTestSupport.h"
+#include "VulkanDeviceTestSupport.h"
 #include <gtest/gtest.h>
 #include <barrier>
 #include "CoreGlobals.h"

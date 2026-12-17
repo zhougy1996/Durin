@@ -42,7 +42,6 @@ durin_add_native_test(SceneImportVulkanTests
 		DurinEd
 		TextureEditor
 		VulkanRHI
-		VulkanRHITestSupport
 		Vulkan::Vulkan
 		bc7enc_rdo::bc7enc_rdo
 	INCLUDE_DIRECTORIES
@@ -102,7 +101,7 @@ durin_add_native_test(ThumbnailTests
 	COMPILE_DEFINITIONS CONTENTBROWSER_EXPORTS
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE "Exercises renderer-backed editor thumbnail generation and caching."
 )
 
@@ -139,7 +138,7 @@ durin_add_native_test(MaterialThumbnailTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE
 		"Exercises the MaterialEditor-owned Material and MaterialInstance thumbnail extensions."
 )
@@ -172,7 +171,7 @@ durin_add_native_test(TextureThumbnailTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE "Exercises the TextureEditor-owned Texture2D and TextureCube thumbnail extensions."
 )
 
@@ -218,7 +217,7 @@ durin_add_native_test(StaticMeshThumbnailTests
 	COMPILE_DEFINITIONS CONTENTBROWSER_EXPORTS
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE "Exercises the StaticMeshEditor-owned thumbnail extension and cache lifecycle."
 )
 
@@ -264,7 +263,6 @@ durin_add_native_test(ThumbnailVulkanTests
 		CoreDObject
 		Engine
 		VulkanRHI
-		VulkanRHITestSupport
 		Vulkan::Vulkan
 		ApplicationCore
 		RenderCore

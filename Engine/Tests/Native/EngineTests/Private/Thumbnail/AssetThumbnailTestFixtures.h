@@ -1,4 +1,3 @@
-#include "NativeAssetBuildTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "StaticMeshTestAccess.h"

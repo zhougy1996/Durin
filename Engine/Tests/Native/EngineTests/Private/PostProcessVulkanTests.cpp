@@ -1,4 +1,4 @@
-#include "NativeRHITestTiming.h"
+#include "RHIGlobals.h"
 #include "../../SceneViewWarmup.h"
 #include <gtest/gtest.h>
 #include "Tasks/TaskScheduler.h"
@@ -43,7 +43,7 @@ namespace Durin
 			{"EngineContent", FPaths::EngineContentDir()}, {"ThirdParty", FPaths::EngineThirdPartyRuntimeBinariesDir()}};
 		ASSERT_TRUE(PublishRuntimePathContext(std::move(Paths)));
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
-		Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		FRendererModule Renderer;
@@ -65,7 +65,7 @@ namespace Durin
 				Lifecycle.Shutdown();
 				ShutdownRenderingThread();
 				FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-				Durin::Testing::ExitTestRHI();
+				Durin::RHIExit();
 				FModuleManager::Get().ShutdownModule("ShaderBuild");
 			}
 		} Cleanup{Lifecycle, Scene};
@@ -73,7 +73,6 @@ namespace Durin
 		auto Prepare = [&](bool FXAA, EPixelFormat Format, FByteBuffer* Pixels = nullptr,
 			bool Bloom = false, float Brightness = 0.0f, FRDGCapture* Capture = nullptr,
 			EBloomResolution BloomResolution = EBloomResolution::Half) {
-			Durin::Testing::FScopedTestPhase PreparePhase("PostProcessPreparation");
 			FTextureRHIRef Output;
 			auto State = ERenderViewResult::RendererResourcesPending;
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -104,7 +103,6 @@ namespace Durin
 			EXPECT_EQ(State, ERenderViewResult::Success);
 			if (Pixels)
 			{
-				Durin::Testing::FScopedTestPhase DrawPhase("PostProcessDrawReadback");
 				EnqueueRenderCommand("DrawPostProcess", [&](FRHICommandListImmediate& Commands) {
 					++GRenderFrameCounterRenderThread;
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -229,7 +227,6 @@ namespace Durin
 		Code.replace(FXAA, Alpha.size(), "0.75 * " + Alpha);
 		Code.replace(Copy, Alpha.size(), "0.25 * " + Alpha);
 		auto Reload = [&](const std::string& Text) {
-			Durin::Testing::FScopedTestPhase ReloadPhase("ShaderReload");
 			std::ofstream Output(Path, std::ios::binary | std::ios::trunc);
 			Output << Text;
 			Output.close();

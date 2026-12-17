@@ -9,7 +9,7 @@
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "DObject/PropertyChange.h"
-#include "NativeAssetBuildTestSupport.h"
+#include "Asset/AssetCompilingManager.h"
 #include "../DerivedDataBuildTestSupport.h"
 #include "../RejectedBuildCacheTestSupport.h"
 #include "Texture/TextureDerivedDataBuild.h"
@@ -489,7 +489,6 @@ TEST(FTextureSourceTests, RebuildPreservesAuthoredStorageAndRejectsMismatchedRep
 TEST(FTexture2DTests, CompilationAdmissionRetainsInputCauseWithoutPublishing)
 {
 	InitializeDObjectSystem();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(Texture, nullptr);
 	const auto ObjectPath = Texture->GetObjectPath();
@@ -549,7 +548,6 @@ TEST(FTexturePlatformDataTests, SynchronousCacheUsesCurrentSourceWithoutAnAsyncR
 {
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "SynchronousTextureSourceCache");
 	auto Image = Durin::Image::FImage::TryCreate({.Width = 4, .Height = 4,
@@ -897,7 +895,6 @@ TEST(FTexturePlatformDataTests, AsyncCacheSharesCompletionCancellationAndMutatio
 {
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "SharedAsyncTextureCache");
@@ -924,7 +921,6 @@ TEST(FTexturePlatformDataTests, TeardownDuringRetirementRejectsReplacement)
 {
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	FScopedTextureRequestDrain Drain;
 	auto Image = Durin::Image::FImage::TryCreate({.Width = 1, .Height = 1,
 		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(4));
@@ -967,7 +963,6 @@ TEST(FTexturePlatformDataTests, TeardownDuringRetirementRejectsReplacement)
 TEST(FTexturePlatformDataTests, ObjectDestroyFlagsStillRouteCancellation)
 {
 	InitializeDObjectSystem();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	auto Image = Durin::Image::FImage::TryCreate({.Width = 1, .Height = 1,
 		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(4));
 	ASSERT_TRUE(Image);
@@ -994,7 +989,6 @@ namespace
 	{
 		using namespace Durin;
 		InitializeDObjectSystem();
-		ASSERT_TRUE(EnsureTextureCompilingManager());
 		auto Pixels = Image::FImage::TryCreate({.Width = 1, .Height = 1,
 			.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4));
 		ASSERT_TRUE(Pixels);
@@ -1068,7 +1062,6 @@ TEST(FTexture2DBuildModuleTests, ReturnsDiagnosticsAndCancelsInsideMipGeneration
 TEST(FTexture2DTests, TerminalRequestsRetireObjectRecordsAndBoundDiagnostics)
 {
 	InitializeDObjectSystem();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	constexpr uint32 PlatformData = 300;
 	uint32 CompletionCount = 0;
 	std::vector<Durin::DTexture2D*> Textures;
@@ -1106,7 +1099,6 @@ TEST(FTexture2DTests, BuildStatusReportsApplicationFailureAndClearsOnRetry)
 {
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/BuildStatusRetry", Path));
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>(
@@ -1146,7 +1138,6 @@ TEST(FTexture2DTests, CancellationAfterWorkCompletionDiscardsProductAndNotifiesO
 {
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/CanceledCompletedWork", Path));
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>(
@@ -1188,7 +1179,6 @@ TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingO
 {
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/BlockingCompilation", Path));
@@ -1258,7 +1248,6 @@ TEST(FTexture2DTests, SourceAndSettingsMutationRetireWorkBeforeChangingInputs)
 {
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/MutationBarrier", Path));
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>(Durin::CreatePackage(Path), "MutationBarrier");
@@ -1309,7 +1298,6 @@ TEST(FTexture2DTests, PlatformCacheIsDeferredIdempotentAndFinishesOnlySelectedTe
 {
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	FScopedTextureRequestDrain DrainRequests;
 	auto MakeTexture = [](const char* Name, uint32 Width) {
@@ -1364,7 +1352,6 @@ TEST(FTexture2DTests, PlatformCacheIsDeferredIdempotentAndFinishesOnlySelectedTe
 TEST(FTexture2DTests, PendingLimitIncludesFinishedComputesUntilDeliveryReturns)
 {
 	InitializeDObjectSystem();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	constexpr uint32 PendingLimit = 1024;
 	uint32 CompletionCount = 0;
@@ -1421,7 +1408,6 @@ TEST(FTexture2DTests, PendingLimitIncludesFinishedComputesUntilDeliveryReturns)
 TEST(FTexture2DTests, SamePathReplacementCannotReceiveDestroyedOwnerCompletion)
 {
 	InitializeDObjectSystem();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	auto MakeRequest = [](uint64 Hash) {
 		Durin::FByteBuffer SourcePixels = Durin::FByteBuffer(4);
 		SourcePixels[0] = static_cast<std::byte>(Hash);
@@ -2084,7 +2070,6 @@ TEST(FTexture2DTests, DdcStoreFailureKeepsCompleteProductAndReportsDiagnostic)
 	EXPECT_TRUE(BuildResult->IsValid());
 	EXPECT_EQ(CacheLog.size(), 2u);
 	CacheLog.Reset();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	InitializeTextureImportMount();
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/CacheWarningCompletion", Path));
@@ -3002,7 +2987,6 @@ TEST(FTexture2DTests, BuildSettingEditsCommitAndCancelThePreviousBuildBeforeEdit
 			},
 			false);
 	};
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	const auto Preview = Texture->GetPlatformDataShared();
 	ASSERT_TRUE(Preview);
 	FTextureBuildGate Gate;

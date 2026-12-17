@@ -1,4 +1,3 @@
-#include "NativeAssetBuildTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "NativeAssetTestSupport.h"
@@ -337,7 +336,6 @@ TEST(FVolumeTextureSourceImportTests, ImportsReimportsRepairsAndDisplaysDirectSo
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	const std::filesystem::path SourceDirectory =
 		Testing::GetTestWorkDirectory() / "TextureImports/Content/VolumeSource";
 	std::filesystem::create_directories(SourceDirectory);
@@ -468,7 +466,6 @@ TEST(FVolumeTextureSourceImportTests, ImportsSavesReloadsReimportsAndCooksHorizo
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-	ASSERT_TRUE(EnsureTextureCompilingManager());
 	std::string Error;
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Testing::GetTestWorkDirectory() / "VolumeTextureProductionAtlasDdc");

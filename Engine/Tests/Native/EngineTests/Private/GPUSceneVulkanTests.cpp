@@ -1,5 +1,5 @@
 #include "NativeTaskScheduler.h"
-#include "NativeRHITestTiming.h"
+#include "RHIGlobals.h"
 #include "GPUScene.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "RDG/RDGParameterStruct.h"
@@ -121,7 +121,7 @@ namespace Durin
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		Durin::Testing::FScopedTestTaskScheduler Scheduler;
-		Durin::Testing::InitializeTestRHI(Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		{
@@ -281,6 +281,6 @@ namespace Durin
 			FlushRenderingCommands();
 		}
 		ShutdownRenderingThread();
-		Durin::Testing::ExitTestRHI();
+		Durin::RHIExit();
 	}
 }
