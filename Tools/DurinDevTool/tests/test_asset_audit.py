@@ -135,11 +135,11 @@ def test_asset_production_path_uses_runtime_program_service(tmp_path: Path) -> N
         "output_format": "json",
         "baseline": False,
     })()
-    selection = asset.select_runtime(REPOSITORY)
-    with mock.patch.object(asset, "select_runtime", return_value=selection) as select, mock.patch.object(
-        asset, "locate_executable", return_value=executable
+    selection = asset.client.select_runtime(REPOSITORY)
+    with mock.patch.object(asset.client, "select_runtime", return_value=selection) as select, mock.patch.object(
+        asset.client, "locate_executable", return_value=executable
     ) as locate, mock.patch.object(
-        asset, "invoke_runtime_program", return_value=report()
+        asset.client, "invoke_runtime_program", return_value=report()
     ) as invoke, mock.patch.object(
         RepositoryContext,
         "load",
@@ -153,7 +153,7 @@ def test_asset_production_path_uses_runtime_program_service(tmp_path: Path) -> N
             stderr=io.StringIO(),
         ) == 0
     select.assert_called_once_with(REPOSITORY, profile_name="", preset_name="")
-    locate.assert_called_once_with(selection, asset.ASSET_EXECUTABLE)
+    locate.assert_called_once_with(selection, asset.client.ASSET_EXECUTABLE)
     assert invoke.call_args.args[2] == ["check", f"--project={project.resolve()}", "--json"]
 
 
@@ -170,7 +170,7 @@ def test_asset_direct_call_loads_only_the_explicit_repository_root(tmp_path: Pat
     })()
     with mock.patch.object(
         RepositoryContext, "load", return_value=REPOSITORY
-    ) as load, mock.patch.object(asset, "invoke_runtime_program", return_value=report()):
+    ) as load, mock.patch.object(asset.client, "invoke_runtime_program", return_value=report()):
         assert asset.run(
             namespace,
             repository_root=tmp_path,

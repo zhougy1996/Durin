@@ -1,13 +1,14 @@
 import json
+from collections import Counter
+from pathlib import Path
 
 import pytest
 
-from durin_dev_tool.build import scaffolding
-from durin_dev_tool.build.errors import BuildToolError
-from durin_dev_tool.build.workspace_manifest import load_workspace_manifest, write_cmake
+from durin_dev_tool.scaffolding import planning, transaction
+from durin_dev_tool.errors import DevToolError
+from durin_dev_tool.workspace.manifest import load_workspace_manifest, write_cmake
 from durin_dev_tool.json_contract import JsonContractError
-from .test_build_scaffolding import TestModuleScaffolding as _ModuleScaffolding
-from .build_request_fixtures import parse_build_request
+from .test_scaffolding import TestModuleScaffolding as _ModuleScaffolding, parse_create_request
 
 
 def workspace(root):
@@ -29,7 +30,7 @@ def test_manifest_is_authoritative_and_preserves_empty_test_project(tmp_path):
     ignored.mkdir()
     (ignored / "Bad.dproject").write_text("invalid")
     assert [p.name for p in load_workspace_manifest(tmp_path)] == ["Engine", "Sandbox"]
-    assert entries[1].test_root == tmp_path / "Sandbox/Tests/Native"
+    assert entries[1].native_test_root == tmp_path / "Sandbox/Tests/Native"
     write_cmake(tmp_path, tmp_path / "generated.cmake")
     generated = (tmp_path / "generated.cmake").read_text()
     assert '"name": "Sandbox"' in generated
@@ -43,7 +44,7 @@ def test_test_root_rejects_unbounded_paths(tmp_path, value):
     data = json.loads(path.read_text())
     data["Tests"]["Native"]["Root"] = value
     path.write_text(json.dumps(data))
-    with pytest.raises(BuildToolError, match="Tests.Native.Root"):
+    with pytest.raises(DevToolError, match="Tests.Native.Root"):
         load_workspace_manifest(tmp_path)
 
 
@@ -55,17 +56,70 @@ def test_test_root_rejects_unbounded_paths(tmp_path, value):
 def test_manifest_rejects_invalid_membership(tmp_path, projects):
     workspace(tmp_path)
     (tmp_path / "Durin.dworkspace").write_text(json.dumps({"Projects": projects}))
-    with pytest.raises((BuildToolError, JsonContractError)):
+    with pytest.raises((DevToolError, JsonContractError)):
         load_workspace_manifest(tmp_path)
 
 
 def test_project_creation_updates_manifest_and_preserves_root_cmake(tmp_path):
     workspace(tmp_path)
     original = (tmp_path / "CMakeLists.txt").read_bytes()
-    request = parse_build_request(["create", "project", "MyGame", "--path", "MyGame"])
-    plan = scaffolding.plan_project_creation(request, tmp_path)
-    scaffolding.execute_plan(plan)
+    request = parse_create_request(["create", "project", "MyGame", "--path", "MyGame"])
+    plan = planning.plan_project_creation(request, tmp_path)
+    transaction.execute_plan(plan)
     assert (tmp_path / "CMakeLists.txt").read_bytes() == original
     entries = load_workspace_manifest(tmp_path)
     assert entries[-1].name == "MyGame"
-    assert entries[-1].test_root == tmp_path / "MyGame/Tests/Native"
+    assert entries[-1].native_test_root == tmp_path / "MyGame/Tests/Native"
+
+
+
+@pytest.mark.parametrize("with_manifest", [True, False])
+@pytest.mark.parametrize("kind", ["module", "project"])
+def test_each_project_is_read_once_per_phase(tmp_path, monkeypatch, with_manifest, kind):
+    if with_manifest:
+        workspace(tmp_path)
+    else:
+        _ModuleScaffolding.create_workspace(tmp_path)
+    sandbox = tmp_path / "Sandbox/Sandbox.dproject"
+    text = json.dumps(json.loads(sandbox.read_bytes()), indent=2)
+    sandbox.write_bytes(text.replace("\n", "\r\n").encode())
+    expected = Counter([tmp_path / "Engine/Engine.dproject", sandbox])
+    reads = Counter()
+    original_open = Path.open
+
+    def track_open(path, mode="r", *args, **kwargs):
+        if path.suffix == ".dproject" and "r" in mode:
+            reads[path] += 1
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", track_open)
+    if kind == "module":
+        request = parse_create_request(["create", "module", "Gameplay", "--project", "Sandbox/Sandbox.dproject"])
+        plan = planning.plan_module_creation(request, tmp_path)
+    else:
+        request = parse_create_request(["create", "project", "MyGame", "--path", "MyGame"])
+        plan = planning.plan_project_creation(request, tmp_path)
+    assert reads == expected
+
+    reads.clear()
+    if kind == "project":
+        expected[tmp_path / "MyGame/MyGame.dproject"] += 1
+    transaction.execute_plan(plan)
+    assert reads == expected
+    if kind == "module":
+        updated = sandbox.read_bytes()
+        assert b'\r\n  "ModuleDirs"' in updated
+        assert "Gameplay" in json.loads(updated)["ModuleDirs"]
+
+
+def test_final_validation_reads_current_descriptors_and_rolls_back(tmp_path):
+    workspace(tmp_path)
+    request = parse_create_request(["create", "module", "Gameplay", "--project", "Sandbox/Sandbox.dproject"])
+    plan = planning.plan_module_creation(request, tmp_path)
+    sandbox = tmp_path / "Sandbox/Sandbox.dproject"
+    original = sandbox.read_bytes()
+    (tmp_path / "Engine/Engine.dproject").write_text("{}")
+    with pytest.raises(DevToolError, match="ProjectName"):
+        transaction.execute_plan(plan)
+    assert sandbox.read_bytes() == original
+    assert not (tmp_path / "Sandbox/Source/Runtime/Gameplay").exists()

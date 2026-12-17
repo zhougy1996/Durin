@@ -10,7 +10,7 @@ Last reviewed: 2026-11-14
 
 Projects depends only on Core and exposes the value-only `ResolvePlugins`
 query. DHT provides `config.plugin_config.resolve_plugins`; DevTool exposes the
-same Python implementation through `build.plugins.resolve_plugins`. Neither
+same Python implementation through `workspace.plugins.resolve_plugins`. Neither
 resolver builds, loads native code, registers types, or publishes mounts.
 
 Projects now owns project admission, the current-project context, history

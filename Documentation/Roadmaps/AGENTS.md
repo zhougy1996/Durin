@@ -66,8 +66,8 @@ they clarify the roadmap. Do not add empty headings for completeness.
 - Set `Status: Completed` and `Completed: YYYY-MM-DD` when those conditions are
   met. Completed roadmaps remain in place temporarily but disappear from the
   default active-roadmap listing.
-- Run `.\DevTool.bat doc roadmap validate --scope all` when a roadmap is
-  added, renamed, completed, archived, or removed. A successful DurinDevTool
+- Run `.\DocTool.bat validate --kind roadmap --include-archive` when a roadmap is
+  added, renamed, completed, archived, or removed. A successful DocTool
   document mutation already reports this validation receipt; do not rerun it
   unless the roadmap changes afterward.
 
@@ -77,11 +77,10 @@ Completion and physical archival are separate operations. Periodically batch
 completed roadmaps by completion month:
 
 1. Inspect the pending queue with
-   `.\DevTool.bat doc roadmap list --scope completed`.
-2. Archive the batch with `.\DevTool.bat doc roadmap archive YYYY-MM`; use
+   `.\DocTool.bat roadmap list --scope completed`.
+2. Archive the batch with `.\DocTool.bat roadmap archive YYYY-MM`; use
    `--dry-run` only when a preview is needed.
-3. The command applies the transaction immediately. The former `--apply`
-   spelling remains accepted for compatibility but is unnecessary.
+3. Review the transaction result and validation receipt.
 
 The tool moves matching roadmaps to `Archive/YYYY-MM/`, changes their status to
 `Archived`, repairs direct Markdown links and repository-relative paths, and
@@ -90,7 +89,7 @@ the generated diff, especially the reported referencing files.
 
 The transaction rejects new broken links introduced by the move but tolerates
 pre-existing missing targets in older archives. An explicit
-`doc validate --include-archive` audit reports those historical targets as
+`.\DocTool.bat validate --include-archive` audit reports those historical targets as
 warnings.
 
 The completion date owns the archive month and is never changed by later

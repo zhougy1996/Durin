@@ -6,6 +6,7 @@ from unittest import mock
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 from durin_dev_tool.bootstrap import agent_config, application as bootstrap_application, handler, manifests as dependency_manifests, preflight, setup, toolchain_selection
 from durin_dev_tool.context import CommandIO, RepositoryContext
+from durin_dev_tool.errors import DevToolError
 from durin_dev_tool.registry import CommandRegistry
 from durin_dev_tool.worktree import application as worktree_application
 from durin_dev_tool.worktree import git as worktree_git
@@ -43,12 +44,9 @@ class TestWorktreeTool:
             command_io=mock.ANY,
         )
 
-    def test_unified_worktree_family_uses_explicit_leaf_commands(self) -> None:
-        registry = CommandRegistry()
-        specification, namespace = registry.parse(['worktree', 'open', '--dry-run'])
-        assert specification.name == 'open'
-        assert namespace.worktree_action == 'open'
-        assert namespace.dry_run
+    def test_worktree_open_is_not_a_devtool_command(self) -> None:
+        with pytest.raises(DevToolError, match="open"):
+            CommandRegistry().parse(["worktree", "open"])
 
     def test_worktree_family_defaults_to_list(self) -> None:
         registry = CommandRegistry()
@@ -56,10 +54,10 @@ class TestWorktreeTool:
         assert specification.name == 'list'
         assert namespace.worktree_action == 'list'
 
-    def test_registry_owns_exactly_five_worktree_commands(self) -> None:
+    def test_registry_owns_exactly_four_worktree_commands(self) -> None:
         registry = CommandRegistry()
         family = next((specification for specification in registry.specifications if specification.name == 'worktree'))
-        assert tuple((child.name for child in family.subcommands)) == ('open', 'list', 'add', 'prepare', 'remove')
+        assert tuple((child.name for child in family.subcommands)) == ('list', 'add', 'prepare', 'remove')
         assert family.default_subcommand == 'list'
         assert 'list' in family.summary
         assert 'inspect' not in family.summary

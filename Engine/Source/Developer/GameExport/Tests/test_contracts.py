@@ -104,6 +104,20 @@ def test_clients_submit_equivalent_requests_except_correlation():
     assert requests[0] == requests[1] == requests[2]
 
 
+@pytest.mark.parametrize("operation", ["stage", "preview"])
+def test_only_named_stage_products_can_infer_configuration(operation):
+    request = load(FIXTURES / "protocol/devtool-request.json")
+    request.update(Operation=operation, Backend="source", CookDirectory="/inputs/Cook",
+                   Verify=False, Preset="Custom", AllowedPresets=["Custom"])
+    del request["Configuration"]
+    schema = validator("request-v1.schema.json")
+    schema.validate(request)
+    assert not schema.is_valid(dict(request, Operation="export"))
+    assert not schema.is_valid(dict(request, AllowedPresets=[]))
+    del request["Preset"]
+    assert not schema.is_valid(request)
+
+
 def test_stage_request_cannot_request_implicit_build_or_cook():
     request = load(FIXTURES / "protocol/direct-request.json")
     request.update(Operation="stage", Receipt="/inputs/receipt.json", CookDirectory="/inputs/Cook")

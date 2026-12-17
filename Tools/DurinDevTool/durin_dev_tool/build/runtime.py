@@ -8,6 +8,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from CrashTool.artifacts import artifact_paths, discover_current_crash, format_windows_status, is_windows_exception
+
 from ..context import RepositoryContext
 from .build_context import BuildContext
 from .errors import BuildToolError
@@ -18,7 +20,6 @@ from .locations import resolve_location
 from .native_test_registry import resolve_configured_selection
 from .output import BuildOutput
 from .process import run_command
-from .crash import analyze_crash, discover_current_crash, format_crash_summary, format_windows_status
 
 
 def _context_paths(context: BuildContext) -> BuildPaths:
@@ -275,33 +276,28 @@ def run_application(context: BuildContext, output: BuildOutput) -> None:
                         raise BuildToolError("Editor relaunch request must contain an array of arguments.")
                     request_file.unlink()
         except BuildToolError as error:
-            executable = runtime_executable_path(
-                context.profile,
-                context.preset,
-                root=paths.root,
-                repository=repository,
-            )
-            artifact = discover_current_crash(
-                executable,
-                runtime_variant,
-                error.process_id,
-                error.started_at_utc,
-                error.ended_at_utc,
-            )
-            if artifact is None:
+            if error.exit_code is None or not error.command:
                 raise
-            analysis = analyze_crash(
-                artifact,
-                executable.parent,
-                state_dir=paths.state_directory,
+            artifact = discover_current_crash(
+                Path(error.command[0]), runtime_variant, error.process_id,
+                error.started_at_utc, error.ended_at_utc,
             )
-            summary = format_crash_summary(artifact, analysis)
-            excerpt = "\n".join(filter(None, (error.output_excerpt, summary)))
+            windows = context.profile.host == "windows"
+            if artifact is None and not (windows and is_windows_exception(error.exit_code)):
+                raise
+            status = format_windows_status(error.exit_code) if windows else str(error.exit_code)
+            excerpt = error.output_excerpt
+            recovery = error.recovery
+            if artifact is not None:
+                excerpt = "\n".join(filter(None, (excerpt, artifact_paths(artifact))))
+                recovery = "Inspect the crash context reported above."
+                if windows and artifact.dump_path:
+                    recovery = f'For offline analysis run python Tools/CrashTool "{artifact.directory}"'
             raise BuildToolError(
-                f"Runtime terminated with {format_windows_status(error.exit_code or 0)}.",
+                f"Runtime terminated with {status}.",
                 command=error.command,
                 exit_code=error.exit_code,
-                recovery="Inspect the crash context and analysis paths reported above.",
+                recovery=recovery,
                 output_excerpt=excerpt,
                 log_path=error.log_path,
                 process_id=error.process_id,

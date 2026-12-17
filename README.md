@@ -186,12 +186,13 @@ linked-worktree lifecycle:
 .\DevTool.bat worktree add ..\Durin-feature -b feature-branch
 .\DevTool.bat worktree prepare ..\Durin-feature
 .\DevTool.bat worktree list
-.\DevTool.bat worktree open
 .\DevTool.bat worktree remove ..\Durin-feature
 ```
 
 The same commands are available on macOS through `./DevTool`, using POSIX
-paths.
+paths. To open one terminal tab per worktree, run
+`python Tools/OpenWorktrees.py` on Windows or `python3 Tools/OpenWorktrees.py`
+on macOS. Add `--dry-run` to preview the layout.
 
 `add` creates and prepares a worktree. `prepare` initializes or repairs an
 existing one by linking `.agents`, `.vscode`, `.venv`, and `Engine/External`

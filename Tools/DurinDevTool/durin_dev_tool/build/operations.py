@@ -34,8 +34,6 @@ from .native_test_registry import (
 )
 from .recovery import interruption_marker_path, recoverable_target, recovery_target
 
-CREATE_ACTIONS = {Action.CREATE_MODULE, Action.CREATE_PROJECT}
-
 
 def shell_request(request: BaseRequest) -> SimpleRequest:
     return SimpleRequest(context=request.context, output=request.output, action=Action.SHELL)
@@ -58,53 +56,6 @@ class BuildSession:
     context: BuildContext | None = None
     preset: str = ""
 
-
-def execute_create_request(
-    request: ConcreteRequest,
-    output: BuildOutput,
-    *,
-    repository: RepositoryContext | None = None,
-    root: Path | None = None,
-) -> None:
-    from .scaffolding import execute_plan, plan_module_creation, plan_project_creation
-    from .descriptors import descriptor_schema_directory
-    from .scaffolding_templates import TemplateRenderer
-
-    repository = repository or RepositoryContext.load()
-    workspace_root = root.resolve() if root is not None else repository.root
-    renderer = TemplateRenderer(
-        repository.resolve(repository.config.paths.scaffolding_templates)
-    )
-    schema_directory = descriptor_schema_directory(repository)
-    plan = (
-        plan_project_creation(
-            request,
-            workspace_root,
-            renderer=renderer,
-            schema_directory=schema_directory,
-        )
-        if request.action is Action.CREATE_PROJECT
-        else plan_module_creation(
-            request,
-            workspace_root,
-            renderer=renderer,
-            schema_directory=schema_directory,
-        )
-    )
-    if request.dry_run:
-        output.info(plan.format(plain=output.plain))
-        return
-    execute_plan(plan)
-    if request.action is Action.CREATE_PROJECT:
-        output.success(
-            f'Created project "{request.create_name}" at '
-            f'"{request.destination_path}".'
-        )
-    else:
-        output.success(
-            f'Created module "{request.create_name}" in '
-            f'"{request.project_path}".'
-        )
 
 def confirm_purge(output: BuildOutput, paths: Sequence[Path], all_presets: bool) -> bool:
     scope = "all registered presets" if all_presets else "the current preset"
@@ -279,7 +230,7 @@ def acquire_request_context(
     session: BuildSession | None,
     repository_context: RepositoryContext | None = None,
 ) -> AcquiredRequest:
-    if request.action in {Action.SHELL, Action.STOP, *CREATE_ACTIONS}:
+    if request.action in {Action.SHELL, Action.STOP}:
         return AcquiredRequest(request, None)
     if session is None:
         if request.action is Action.PRESET:
@@ -382,9 +333,6 @@ def dispatch_request(
             output.success("Stopped the active DurinDevTool build operation.")
         else:
             output.info("No active DurinDevTool build operation was found.")
-        return
-    if request.action in CREATE_ACTIONS:
-        execute_create_request(request, output, repository=repository)
         return
     if context is None:
         raise BuildToolError(

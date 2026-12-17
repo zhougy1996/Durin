@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from durin_dev_tool import stage
+from durin_dev_tool import export_client
 from durin_dev_tool.errors import DevToolError
 
 
@@ -34,8 +34,8 @@ def process(events, code=0):
 def test_dispatch_keeps_pipe_owned_until_result():
     child = process([terminal()])
     request = dict(ProtocolVersion=1, Kind="request", RequestId="Client1")
-    with mock.patch.object(stage.subprocess, "Popen", return_value=child) as launch:
-        result = stage.dispatch_worker(Path("worker.exe"), request, stdout=io.StringIO(), stderr=io.StringIO())
+    with mock.patch.object(export_client.subprocess, "Popen", return_value=child) as launch:
+        result = export_client.dispatch_worker(Path("worker.exe"), request, stderr=io.StringIO())
     assert json.loads(child.stdin.sent) == request
     assert launch.call_args.args[0] == ["worker.exe", "--protocol=1"]
     assert result["Output"] == "/out"
@@ -43,6 +43,7 @@ def test_dispatch_keeps_pipe_owned_until_result():
 
 
 @pytest.mark.parametrize("events,code", [
+    ([terminal(Status="failed")], 0), ([terminal(Sequence="bad")], 0),
     ([], 0), ([terminal(ExitCode=8)], 0), ([terminal(ChildrenRetired=False)], 0),
     ([terminal(ProtocolVersion=2)], 0), ([terminal(RequestId="Wrong")], 0),
     ([terminal(), terminal(Sequence=1)], 0),
@@ -50,9 +51,9 @@ def test_dispatch_keeps_pipe_owned_until_result():
 ])
 def test_invalid_or_failed_worker_cannot_be_reported_as_success(events, code):
     child = process(events, code)
-    with mock.patch.object(stage.subprocess, "Popen", return_value=child):
+    with mock.patch.object(export_client.subprocess, "Popen", return_value=child):
         with pytest.raises(DevToolError):
-            stage.dispatch_worker(Path("worker.exe"), dict(RequestId="Client1"), stdout=io.StringIO(), stderr=io.StringIO())
+            export_client.dispatch_worker(Path("worker.exe"), dict(RequestId="Client1"), stderr=io.StringIO())
 
 
 def test_interrupt_sends_cancel_and_waits_for_terminal_cleanup():
@@ -64,9 +65,9 @@ def test_interrupt_sends_cancel_and_waits_for_terminal_cleanup():
             if self.count == 1: raise KeyboardInterrupt
             return iter([json.dumps(terminal(Status="cancelled", ExitCode=130, Category="cancelled", Message="cancelled"))+"\n"])
     child.stdout = InterruptedOutput()
-    with mock.patch.object(stage.subprocess, "Popen", return_value=child):
+    with mock.patch.object(export_client.subprocess, "Popen", return_value=child):
         with pytest.raises(DevToolError, match="cancelled"):
-            stage.dispatch_worker(Path("worker.exe"), dict(RequestId="Client1"), stdout=io.StringIO(), stderr=io.StringIO())
+            export_client.dispatch_worker(Path("worker.exe"), dict(RequestId="Client1"), stderr=io.StringIO())
     frames = [json.loads(line) for line in child.stdin.sent.splitlines()]
     assert frames[-1] == dict(ProtocolVersion=1, Kind="cancel", RequestId="Client1")
     child.wait.assert_called_once_with(timeout=30)

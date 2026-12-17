@@ -1,8 +1,10 @@
 # DurinDevTool Command Interface
 
-Summary: Define command output, the interactive shell, repository path discovery, documentation lifecycle commands, and workspace scaffolding interface.
+Summary: Define command output, the interactive shell, repository path discovery, and workspace scaffolding.
 
 Last reviewed: 2026-12-17
+
+For documentation and lifecycle commands, see [DocTool](DocTool.md).
 
 ## Command Discovery
 
@@ -45,9 +47,7 @@ This rule is identical in direct invocations and the interactive shell.
 | `asset material-foundation` | Recreate DefaultMaterial and UVTransform/SampleNormal/SampleORM from current typed recipes at their Engine paths | List the four assets without writing |
 | `asset material-rust --project Sandbox/Sandbox.dproject` | Recreate the four-map Sandbox metal sample at its existing path with current attributes and canonical parameter IDs | Report the fixed destination without writing |
 | `create module`, `create project` | Create and register the requested item | Validate and show the creation plan |
-| `doc move`, `doc task remove`, `doc plan archive`, `doc roadmap archive` | Apply and validate the transactional change | Show the change without applying it |
 | `worktree prepare`, `worktree remove` | Prepare links or remove the selected worktree | Show the operation without modifying the worktree |
-| `worktree open` | Launch worktree terminals | List planned terminal launches |
 | `cook` | Publish a Cook generation | Prepare and report without publishing a generation |
 
 Preview is a per-command capability, not a global switch. Commands without that
@@ -70,8 +70,7 @@ Output options have separate meanings:
 | `--log-mode auto\|compact\|progress\|full` | Child-process log presentation for configure, build, clean, recover, rebuild, test, and run |
 | `--output-dir PATH` | Cook output directory; independent of stdout format |
 | `--format terminal\|json` | Cook and asset check/resave result format |
-| `--format terminal\|markdown\|json` | Documentation results, limited to each command's supported formats |
-| `--color auto\|always\|never` | Styled build, setup/dependency, scaffolding, location, and plan/roadmap listing output |
+| `--color auto\|always\|never` | Styled build, setup/dependency, scaffolding, and location output |
 
 Long options must be spelled in full. `test --report [PATH]` selects the XML
 report file; it does not select stdout format or log presentation. Commands that
@@ -137,34 +136,24 @@ interactive shell. Direct invocation and interactive commands use the same
 parser and execution pipeline; the shell adds session-local preset selection,
 readable terminal output, history, and completion.
 
-Opening the shell loads repository configuration and registered presets but
-does not initialize CMake or the compiler toolchain. The first mutating build or
-test command resolves that environment; later commands and preset switches
-reuse it. Read-only and artifact commands remain available when the toolchain is
-unavailable.
+Opening the shell loads repository configuration. The first command that
+needs the compiler toolchain resolves it. Later build commands can reuse it.
 
-The prompt displays the selected preset. `presets` lists full CMake preset names
-and numbered entries. Both `preset <selector>` and direct `--preset <selector>`
-accept a full name (case-insensitive) or a displayed number. Numbers follow the
-selected profile's list order; use full names in scripts and documentation.
-Inside the shell, `preset <selector>`
-selects the preset for later commands. Direct `preset <selector>` inspects that
-selection for the current invocation; direct operations use `--preset`.
-`preset` alone inspects the current selection.
+Run `presets` to list full CMake preset names and their numbers in profile
+order. Use `preset` to inspect the current selection and `preset <selector>`
+to change it for the rest of the session. A selector can be a full name
+(case-insensitive) or a displayed number. In direct commands, `--preset`
+selects a preset for one invocation. Prefer full names in scripts.
 
-Tab completes command and `help` paths, option names (including `--help`), and
-option choices. Preset values complete full names and displayed
-numbers after `preset`, `--preset`, or `--preset=`; candidates follow the shell's
-current profile or an explicit `--profile`. Dependency lists such as
-`--deps Core En` complete registered workspace modules at every list position;
-the next option ends the list. Completion uses current repository metadata
-without initializing the build toolchain. Application arguments after `run --`
-are left to the application.
+Tab completes command and `help` paths, options and fixed option values from
+the command registry, including forms such as `--log-mode=c`. Enter profile
+names, preset selectors and module dependencies manually. Completion reads no
+workspace files and stops at `--` so application arguments pass through unchanged.
 
 A bare group with a safe read-only default executes that default; groups without
 one show help. `exit` and `quit` leave the shell.
-`doc`, `doc task`, `doc plan`, `doc roadmap`, and `worktree` default to `list`
-in both direct invocations and the shell; `asset` defaults to read-only `check`.
+`worktree` defaults to `list` in both direct invocations and the shell.
+`asset` defaults to read-only `check`.
 
 Representative commands are alternatives, not a sequence:
 
@@ -217,11 +206,12 @@ selected host build profile's platform. An unsupported platform requires an
 explicit target. Cook uses the `game` runtime profile.
 `--configuration Debug|Release` selects the target Game configuration independently
 of `--preset`, which selects the Cook host (default target configuration: host
-configuration). DevTool reads the exact Game receipt location from the selected tool-host build's
-CMake-generated ExportBackend.json product set;
-`--target-receipt <path>` selects one explicitly. Missing receipts require an explicit
-GameReceipt build. The native tool receives `--target-receipt=<absolute-path>` and
-validates host/target compatibility before discovery. No Game DLL is loaded into
+configuration). DevTool forwards the host build's generated `ExportBackend.json`
+path, target configuration and permitted presets to `DurinAssetTool`. Cook and
+Stage use the same native Game product selector. Passing `--target-receipt <path>`
+bypasses catalog selection. Missing receipts require an explicit GameReceipt
+build. The native tool validates host/target compatibility before discovery.
+No Game DLL is loaded into
 the host. For example, a Debug host can cook for Release:
 
 ```powershell
@@ -370,46 +360,6 @@ existing directory and reports the command expected to create it when absent.
 Neither command initializes the toolchain or acquires the checkout build lock;
 only `open` launches an external process. Arbitrary filesystem paths are not
 accepted.
-
-## Documentation Commands
-
-Discovery excludes plan and roadmap archives unless `--include-archive` is
-explicit:
-
-```powershell
-.\DevTool.bat doc list --under Documentation\Runtime
-.\DevTool.bat doc find "asset package" --kind contract
-.\DevTool.bat doc refs Documentation\Runtime\Assets\Packages\AssetPackages.md
-.\DevTool.bat doc plan context ComputeRendererIntegration
-.\DevTool.bat doc validate --scope changed
-```
-
-`list`, `find`, `refs`, and `validate` support terminal, Markdown, and
-schema-versioned JSON output. Validation checks mechanical repository rules;
-it does not replace ownership review against `Documentation/AGENTS.md`.
-
-Create specialized documentation files directly from the minimal template in
-the nearest `AGENTS.md`, then run the applicable validator. Structural
-mutations apply and validate transactionally by default; pass `--dry-run` to
-preview without writing:
-
-```powershell
-.\DevTool.bat doc move Documentation\Runtime\Old.md Documentation\Runtime\New.md
-.\DevTool.bat doc move Documentation\Runtime\Old.md Documentation\Runtime\New.md --dry-run
-```
-
-Each mutation verifies current fingerprints, writes atomically, repairs
-Markdown references where required, validates repository documentation plus
-plan and roadmap lifecycle metadata, and rolls back on failure. Its success
-output is the validation receipt; do not immediately repeat an equivalent
-validator. Omit `--dry-run` to execute the change.
-
-`doc plan context <query>` resolves exactly one plan and emits its metadata,
-current status, per-stage task counts, the first stage with open tasks, the
-immediately preceding handoff when present, and Related Code. Use `--scope` for
-completed or archived plans and `--format json` for structured consumption.
-Task, plan, and roadmap lifecycle commands follow their nearest authoring rules.
-The concise Agent workflow is [Agent Documentation Workflow](../../Agents/Documentation.md).
 
 ## Create A Module
 

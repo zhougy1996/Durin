@@ -171,7 +171,7 @@ changes were removed; the instrumentation patch remains only in the ignored
 local evidence directory. No production drawable-count policy was changed.
 The complete runtime build passed after restoration (receipt
 `Build/.agent-state/logs/20261005-153223-843815-63030-cmake.log`).
-`./DevTool doc validate --scope changed` and `git diff --check` passed.
+Changed-document validation and `git diff --check` passed.
 The user's pre-existing scene asset edit remains outside this change.
 
 

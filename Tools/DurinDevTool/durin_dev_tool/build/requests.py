@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TypeAlias
 
 from .errors import BuildToolError
-from .models import Action, CreateKind, LinkType, ModuleKind, OutputMode
+from .models import Action, OutputMode
 
 @dataclass(frozen=True)
 class RequestContext:
@@ -155,33 +155,6 @@ class LocationRequest(BaseRequest):
             raise BuildToolError("location requests require path or open action.")
 
 
-@dataclass(frozen=True)
-class ModuleCreationRequest(BaseRequest):
-    create_name: str = ""
-    project_path: Path | None = None
-    destination_path: Path | None = None
-    module_kind: ModuleKind = ModuleKind.RUNTIME
-    link_type: LinkType = LinkType.SHARED
-    pch: str = ""
-    public_dependencies: tuple[str, ...] = ()
-    private_dependencies: tuple[str, ...] = ()
-    optional_public_dependencies: tuple[str, ...] = ()
-    optional_private_dependencies: tuple[str, ...] = ()
-    enablements: tuple[str, ...] | None = None
-    dry_run: bool = False
-    action: Action = Action.CREATE_MODULE
-    create_kind: CreateKind = CreateKind.MODULE
-
-
-@dataclass(frozen=True)
-class ProjectCreationRequest(BaseRequest):
-    create_name: str = ""
-    destination_path: Path | None = None
-    dry_run: bool = False
-    action: Action = Action.CREATE_PROJECT
-    create_kind: CreateKind = CreateKind.PROJECT
-
-
 ConcreteRequest: TypeAlias = (
     SimpleRequest
     | ConfigureRequest
@@ -191,8 +164,6 @@ ConcreteRequest: TypeAlias = (
     | RunRequest
     | PurgeRequest
     | LocationRequest
-    | ModuleCreationRequest
-    | ProjectCreationRequest
 )
 
 

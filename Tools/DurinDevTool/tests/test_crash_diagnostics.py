@@ -3,7 +3,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from durin_dev_tool.build import crash
+import io
+import pytest
+
+from . import build_request_fixtures as fixtures
+from durin_dev_tool import runtime_program
+from durin_dev_tool.build import build_context, models, runtime
+from durin_dev_tool.build.errors import BuildToolError
+from durin_dev_tool.build.output import BuildOutput
+from CrashTool import analysis, artifacts as crash
+from CrashTool.__main__ import main
 
 
 def write_artifact(
@@ -132,7 +141,8 @@ def test_discovery_rejects_dump_path_outside_crash_directory(tmp_path: Path) -> 
 
 def test_missing_debugger_is_actionable_and_nonfatal(tmp_path: Path) -> None:
     artifact = write_artifact(tmp_path, timestamp=datetime.now(timezone.utc))
-    result = crash.analyze_crash(artifact, tmp_path, environment={"ProgramFiles(x86)": str(tmp_path / "missing")})
+    result = analysis.analyze_crash(artifact, tmp_path, log_directory=tmp_path / "logs",
+                                    environment={"ProgramFiles(x86)": str(tmp_path / "missing")})
     assert result.log_path is None
     assert "Manual command" in result.diagnostic
     assert str(artifact.dump_path) in result.diagnostic
@@ -144,8 +154,10 @@ def test_fake_debugger_output_is_logged_bounded_and_mismatch_is_distinguished(tm
     cdb.write_bytes(b"fake")
     output = "EXCEPTION_CODE: c0000005\n" + "DurinEditor!Frame\n" * 100 + "PDB does not match image\n"
     completed = mock.Mock(returncode=0, stdout=output)
-    with mock.patch.object(crash.subprocess, "run", return_value=completed):
-        result = crash.analyze_crash(artifact, tmp_path, cdb=cdb, state_dir=tmp_path / "state")
+    with mock.patch.object(analysis.subprocess, "run", return_value=completed) as debugger:
+        result = analysis.analyze_crash(artifact, tmp_path, cdb=cdb, log_directory=tmp_path / "logs",
+                                        environment={"_NT_SYMBOL_PATH": "external", "_NT_ALT_SYMBOL_PATH": "external"})
+    assert debugger.call_args.kwargs["env"] == {}
     assert result.log_path is not None and result.log_path.read_text(encoding="utf-8") == output
     assert "mismatched PDBs" in result.diagnostic
     assert len(result.excerpt.splitlines()) <= 50
@@ -153,8 +165,65 @@ def test_fake_debugger_output_is_logged_bounded_and_mismatch_is_distinguished(tm
 
 def test_summary_reports_thread_and_artifact_paths(tmp_path: Path) -> None:
     artifact = write_artifact(tmp_path, timestamp=datetime.now(timezone.utc))
-    summary = crash.format_crash_summary(artifact)
+    summary = analysis.format_crash_summary(artifact)
     assert "EXCEPTION_ACCESS_VIOLATION" in summary
     assert "Phase:" not in summary
     assert "Faulting thread: 99" in summary
     assert str(artifact.context_path) in summary
+
+
+def test_context_only_reads_a_copied_directory_without_debugging(tmp_path, capsys):
+    artifact = write_artifact(tmp_path, timestamp=datetime.now(timezone.utc))
+    copied = artifact.directory.rename(tmp_path / "copied crash")
+    with mock.patch.object(analysis.subprocess, "run") as debugger:
+        assert main([str(copied), "--context-only"]) == 0
+    debugger.assert_not_called()
+    report = capsys.readouterr().out
+    assert "Faulting thread: 99" in report
+    assert str(copied / artifact.dump_path.name) in report
+
+
+def test_standalone_uses_original_runtime_symbols_for_context_file(tmp_path, capsys):
+    artifact = write_artifact(tmp_path / "Saved" / "Crashes", timestamp=datetime.now(timezone.utc))
+    with mock.patch("CrashTool.__main__.analyze_crash", return_value=analysis.CrashAnalysis(
+        None, "frame", "analysis completed", exit_code=0,
+    )) as analyze:
+        assert main([str(artifact.context_path)]) == 0
+    assert analyze.call_args.args == (artifact, tmp_path)
+    assert "frame" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("with_artifact", [True, False])
+def test_run_only_reports_the_matching_artifacts(tmp_path, with_artifact):
+    preset = fixtures.make_preset()
+    request = fixtures.command_request(models.Action.RUN, options=fixtures.RunActionOptions())
+    context = build_context.BuildContext(request, models.LocalConfig(), fixtures.make_profile(),
+                                         {"debug": preset}, preset, "windows")
+    output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
+    now = datetime.now(timezone.utc)
+    executable = tmp_path / "DurinEditor.exe"
+    executable.touch()
+    artifact = write_artifact(tmp_path / "Saved" / "Crashes", timestamp=now) if with_artifact else None
+    failure = BuildToolError("failed", command=[str(executable)], exit_code=-1073741819,
+                             process_id=42, started_at_utc=now, ended_at_utc=now,
+                             log_path=tmp_path / "child.log", output_excerpt="last runtime line")
+    with (mock.patch.object(runtime_program, "runtime_executable_path", return_value=executable),
+          mock.patch.object(runtime_program, "run_command", side_effect=failure),
+          mock.patch.object(analysis, "discover_cdb") as discover,
+          mock.patch.object(analysis.subprocess, "run") as debugger,
+          pytest.raises(BuildToolError, match="EXCEPTION_ACCESS_VIOLATION") as raised):
+        runtime.run_application(context, output)
+    discover.assert_not_called()
+    debugger.assert_not_called()
+    result = raised.value
+    assert result.exit_code == failure.exit_code and result.log_path == failure.log_path
+    assert "last runtime line" in result.output_excerpt
+    if artifact is None:
+        assert result.output_excerpt == failure.output_excerpt
+        assert "CrashTool" not in result.recovery
+        return
+    assert str(artifact.context_path) in result.output_excerpt
+    assert str(artifact.dump_path) in result.output_excerpt
+    assert "Faulting thread" not in result.output_excerpt
+    assert "Analysis" not in result.output_excerpt
+    assert "Tools/CrashTool" in result.recovery

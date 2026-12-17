@@ -142,7 +142,10 @@ namespace Durin
         }
         Write(Root/"backend.json",B.ToString());
         EXPECT_EQ(Execute(),3); EXPECT_FALSE(std::filesystem::exists(Output));
-        Request.GetMutableRoot().SetChildValue("Preset","Alternate"); ASSERT_EQ(Execute(),0) << Events.back();
+        Request.GetMutableRoot().AddArray("AllowedPresets").AppendValue("Alternate");
+        ASSERT_EQ(Execute(),0) << Events.back();
+        Request.GetMutableRoot().SetChildValue("Preset","Default"); EXPECT_EQ(ExecuteFresh(),3);
+        Request.GetMutableRoot().SetChildValue("Preset","Alternate"); ASSERT_EQ(ExecuteFresh(),0) << Events.back();
         Request.GetMutableRoot().SetChildValue("Preset","Foreign"); EXPECT_EQ(ExecuteFresh(),3);
     }
     TEST_F(FGameExportTests, PreviewChecksConfigurationWithoutAdmittingCookProducts)

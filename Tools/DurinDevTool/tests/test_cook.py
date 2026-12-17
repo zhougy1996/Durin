@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 
 from durin_dev_tool import cook
+from durin_dev_tool.build.errors import BuildToolError
 from durin_dev_tool.context import RepositoryContext
 from durin_dev_tool.errors import DevToolError
 from durin_dev_tool.registry import CommandRegistry
@@ -16,6 +17,26 @@ from durin_dev_tool.registry import CommandRegistry
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 REPOSITORY = RepositoryContext.load(REPOSITORY_ROOT)
+
+
+@pytest.mark.parametrize("structured", [False, True])
+def test_native_failure_preserves_report_or_startup_diagnostic(tmp_path, structured):
+    log = tmp_path / "cook.log"
+    text = '{"status":"failed"}' if structured else "Error: stale plugin build input"
+    log.write_text(text, encoding="utf-8")
+    stderr = io.StringIO()
+    failure = BuildToolError("command failed", exit_code=1, log_path=log)
+    with mock.patch.object(cook.client, "invoke_runtime_program", side_effect=failure):
+        def capture():
+            return cook.client.capture(None, cook.client.ASSET_EXECUTABLE, ["cook"], stderr=stderr,
+                                       interruption_message="cancelled", report_on_failure=True)
+
+        if structured:
+            assert capture() == text
+        else:
+            with pytest.raises(BuildToolError):
+                capture()
+            assert text in stderr.getvalue()
 
 
 def report(*, status: str = "succeeded", target: str = "win64") -> str:
@@ -115,11 +136,11 @@ def test_cook_defaults_use_selected_profile_and_forward_game(
     _, namespace = CommandRegistry().parse(arguments)
     namespace.target_receipt = tmp_path / "TargetReceipt.json"
     repository = REPOSITORY.at_root(tmp_path)
-    selection = cook.select_runtime(REPOSITORY)
+    selection = cook.client.select_runtime(REPOSITORY)
     selection = replace(selection, repository=repository, profile=replace(selection.profile, platform=platform))
     runner = mock.Mock(return_value=report(target=expected or "win64"))
     resolver = mock.Mock(return_value=tmp_path / "DurinAssetTool")
-    with mock.patch.object(cook, "select_runtime", return_value=selection):
+    with mock.patch.object(cook.client, "select_runtime", return_value=selection):
         keywords = dict(repository_root=tmp_path, repository_context=repository,
                         stdout=io.StringIO(), stderr=io.StringIO(),
                         command_runner=runner, executable_resolver=resolver)
@@ -189,12 +210,12 @@ def test_cook_maps_stable_native_contract_and_renders_json(tmp_path: Path) -> No
 
     output = io.StringIO()
     repository = REPOSITORY.at_root(tmp_path)
-    selection = replace(cook.select_runtime(REPOSITORY), repository=repository)
+    selection = replace(cook.client.select_runtime(REPOSITORY), repository=repository)
     with mock.patch.object(
         RepositoryContext,
         "load",
         side_effect=AssertionError("repository context was rediscovered"),
-    ), mock.patch.object(cook, "select_runtime", return_value=selection) as select:
+    ), mock.patch.object(cook.client, "select_runtime", return_value=selection) as select:
         assert cook.run(
             namespace,
             repository_root=tmp_path,
@@ -254,4 +275,6 @@ def test_target_game_configuration_is_independent_of_host(configuration):
         stdout=output, stderr=io.StringIO(), command_runner=runner,
         executable_resolver=lambda *_:REPOSITORY_ROOT/'tool.exe')==0
     arguments=runner.call_args.args[0]
-    assert any('TargetReceipts' in arg and '/Sandbox/' in arg.replace('\\','/') and configuration in arg for arg in arguments if arg.startswith('--target-receipt='))
+    assert f"--configuration={configuration}" in arguments
+    assert any(arg.endswith("ExportBackend.json") for arg in arguments if arg.startswith("--backend-metadata="))
+    assert not any(arg.startswith("--target-receipt=") for arg in arguments)

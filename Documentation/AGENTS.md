@@ -27,8 +27,6 @@ paths, and quoted source text.
 - `Editor/Design`: visual language, tokens, layout, interaction, and themes.
 - `Editor/Guides`: user-facing editor workflows.
 - `Workspace`: cross-cutting workspace, project, module, and profile ownership.
-- `Tasks`: bounded implementation work; their local rules own completion and
-  deletion.
 - `Roadmaps`: cross-plan outcomes, milestones, dependencies, and plan boundaries;
   child plans own implementation checklists, handoffs, and acceptance gates.
 - `Plans`: selected paths, stages, and acceptance gates; `Plans/Archive`
@@ -84,7 +82,7 @@ the object and package substrate belongs to `Runtime/ObjectSystem`.
 ### Growth Reviews
 
 Apply these checks to long-lived `Development`, `Runtime`, `Editor`, and
-`Workspace` documents. Plans, roadmaps, tasks, investigations, and archives
+`Workspace` documents. Plans, roadmaps, investigations, and archives
 follow their own lifecycle rules.
 
 - Before expanding a document, check existing domain authority and link rather

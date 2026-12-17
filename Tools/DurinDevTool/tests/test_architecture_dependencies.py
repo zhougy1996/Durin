@@ -43,7 +43,7 @@ def test_domain_models_do_not_depend_on_adapters_or_infrastructure() -> None:
             "bootstrap/models.py",
             "build/models.py",
             "build/requests.py",
-            "documentation/model.py",
+            "../../DocTool/model.py",
             "worktree/models.py",
         ),
         (
@@ -68,7 +68,7 @@ def test_infrastructure_modules_do_not_depend_on_command_adapters() -> None:
             "build/process.py",
             "worktree/git.py",
             "worktree/links.py",
-            "worktree/terminal.py",
+            "../../OpenWorktrees.py",
         ),
         ("handler", "application"),
     )
@@ -80,9 +80,25 @@ def test_application_services_do_not_import_command_handlers() -> None:
             "bootstrap/application.py",
             "bootstrap/dependency_service.py",
             "build/core.py",
-            "documentation/service.py",
             "worktree/application.py",
             "worktree/transactions.py",
         ),
         ("handler",),
     )
+
+
+def test_document_validation_is_independent_of_commands_and_writes() -> None:
+    assert_avoids(
+        ("../../DocTool/validation.py",),
+        ("handler", "commands", "changes", "archive"),
+    )
+    assert_avoids(("../../DocTool/catalog.py",), ("validation",))
+
+
+def test_workspace_and_scaffolding_do_not_import_build() -> None:
+    for package in ("workspace", "scaffolding"):
+        paths = tuple(
+            path.relative_to(PACKAGE_ROOT).as_posix()
+            for path in (PACKAGE_ROOT / package).rglob("*.py")
+        )
+        assert_avoids(paths, ("build",))

@@ -7,17 +7,15 @@ from typing import TextIO
 from ..context import CommandIO, RepositoryContext
 
 from .errors import BuildToolError
-from .models import Action, LinkType, ModuleKind, OutputMode
+from .models import Action, OutputMode
 from .operations import execute_request
 from .requests import (
     BaseRequest,
     BuildRequest,
     ConfigureRequest,
     LocationRequest,
-    ModuleCreationRequest,
     NativeTestRequest,
     OutputOptions,
-    ProjectCreationRequest,
     PurgeRequest,
     RebuildRequest,
     RequestContext,
@@ -118,44 +116,6 @@ def request_from_namespace(namespace: argparse.Namespace) -> BaseRequest:
             all_locations=bool(
                 namespace_value(namespace, "all_locations", False)
             ),
-        )
-    if action is Action.CREATE_MODULE:
-        enablements = namespace_value(namespace, "enablements", None)
-        return ModuleCreationRequest(
-            context=context,
-            output=output,
-            create_name=str(namespace_value(namespace, "create_name", "")),
-            project_path=namespace_value(namespace, "project_path", None),
-            destination_path=namespace_value(namespace, "destination_path", None),
-            module_kind=ModuleKind(
-                namespace_value(namespace, "module_kind", ModuleKind.RUNTIME)
-            ),
-            link_type=LinkType(
-                namespace_value(namespace, "link_type", LinkType.SHARED)
-            ),
-            pch=str(namespace_value(namespace, "pch", "")),
-            public_dependencies=tuple(
-                namespace_value(namespace, "public_dependencies", ()) or ()
-            ),
-            private_dependencies=tuple(
-                namespace_value(namespace, "private_dependencies", ()) or ()
-            ),
-            optional_public_dependencies=tuple(
-                namespace_value(namespace, "optional_public_dependencies", ()) or ()
-            ),
-            optional_private_dependencies=tuple(
-                namespace_value(namespace, "optional_private_dependencies", ()) or ()
-            ),
-            enablements=None if enablements is None else tuple(enablements),
-            dry_run=bool(namespace_value(namespace, "dry_run", False)),
-        )
-    if action is Action.CREATE_PROJECT:
-        return ProjectCreationRequest(
-            context=context,
-            output=output,
-            create_name=str(namespace_value(namespace, "create_name", "")),
-            destination_path=namespace_value(namespace, "destination_path", None),
-            dry_run=bool(namespace_value(namespace, "dry_run", False)),
         )
     return SimpleRequest(context=context, output=output, action=action)
 

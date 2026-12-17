@@ -8,16 +8,9 @@ HANDLER = "durin_dev_tool.worktree.handler:run"
 
 COMMAND_SPEC = CommandSpec(
     "worktree",
-    "create, prepare, list, open, and remove worktrees",
+    "create, prepare, list, and remove worktrees",
     help_group="Workspace",
     subcommands=(
-        CommandSpec(
-            "open",
-            "open a terminal tab for every worktree",
-            HANDLER,
-            arguments=(DRY_RUN,),
-            defaults=(("worktree_action", "open"),),
-        ),
         CommandSpec(
             "list",
             "list registered worktrees",

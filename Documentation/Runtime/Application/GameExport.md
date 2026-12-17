@@ -1,8 +1,8 @@
 # Game Export Service And Clients
 
 Summary: Define engine-owned Game export orchestration, isolated completion, source/prebuilt components, and shared worker clients.
-Modules: GameExport, Core, MainFrame, DurinEd
-Last reviewed: 2026-11-15
+Modules: GameExport, Projects, Core, MainFrame, DurinEd
+Last reviewed: 2026-12-17
 
 ## Invocation and completion
 
@@ -42,9 +42,11 @@ completion marking does not undo success.
 
 CMake generates ExportBackend.json from resolved visible Game presets and actual
 binaryDir values, with platform/project/configuration product sets. DevTool Cook
-and Stage read this file from the selected tool-host build; Export uses the same
-product sets in the published component backend. Clients do not construct receipt
-paths or generate temporary product catalogs.
+and Stage pass the selected tool-host build's catalog path and allowed presets
+to the native tools. Cook and GameExport share the Projects module's Game product
+selector. It requires a unique match within those presets. A Stage or preview
+request with an explicit `Preset` may omit `Configuration` to use the matched
+product's configuration. Export uses the published component backend.
 
 The CMake ExportComponent target builds the worker, Cook host and declared provider
 DLLs and publishes a hashed ExportComponent.json beside the worker. Its file set

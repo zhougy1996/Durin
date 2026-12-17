@@ -192,32 +192,33 @@ current boundary in the [macOS Platform Enablement Roadmap](../../Roadmaps/Archi
 
 ## macOS Worktree Terminals
 
-Install iTerm2 in Applications, then run `./DevTool worktree open` to open all
+Install iTerm2 in Applications, then run `python3 Tools/OpenWorktrees.py` to open all
 registered worktrees in a new iTerm2 window with one tab per worktree. Each tab
 uses the default iTerm2 profile, enters its worktree directory, and uses the
 directory name as its session title. macOS may request permission for the calling
 terminal to control iTerm2; allow it under System Settings > Privacy & Security >
-Automation. `./DevTool worktree open --dry-run` lists the worktrees without
+Automation. `python3 Tools/OpenWorktrees.py --dry-run` lists the worktrees without
 launching iTerm2. Windows environment setup scripts are not used on macOS.
 
 ## Windows Workflow
 
 A checkout has one source/build writer at a time. An Agent may own the current checkout; a separate worktree is needed only for concurrent Agents, branches, or human editing/build workflows. An IDE may observe and debug an Agent-owned checkout, but it must not build it.
 
-Use the DurinDevTool worktree commands to create, inspect, open, and remove
+Use the DurinDevTool worktree commands to create, prepare, inspect, and remove
 linked worktrees:
 
 ```powershell
 .\DevTool.bat worktree add ..\Durin-feature -b feature-branch
 .\DevTool.bat worktree prepare ..\Durin-feature
 .\DevTool.bat worktree list
-.\DevTool.bat worktree open
 .\DevTool.bat worktree remove ..\Durin-feature
 ```
 
-`worktree open` opens all registered worktrees in a maximized Windows Terminal
-window, with one tab per worktree, titled with its directory name. `add`
-creates and prepares a worktree. `prepare` is idempotent and can initialize
+`python Tools/OpenWorktrees.py` opens all registered worktrees in a maximized
+Windows Terminal window, with one tab per worktree titled with its directory
+name. Add `--dry-run` to preview the layout without launching Windows Terminal.
+
+`add` creates and prepares a worktree. `prepare` is idempotent and can initialize
 manually created worktrees or repair their shared links; omit its path to target
 the current checkout, pass `--source` for a non-default prepared worktree, or
 pass `--dry-run` to preview the operation. `remove` is the required deletion
@@ -228,7 +229,7 @@ invoking Git. Do not recursively delete a prepared worktree or call
 junction can erase the corresponding directory in the main worktree. Use
 `remove --dry-run` to inspect the operation, and pass `--force` only to discard
 modified or untracked files. `DevTool worktree` without a leaf command uses the
-safe `list` default; opening terminals always requires `worktree open`.
+safe `list` default.
 
 Use the root wrapper for routine builds and tests. These examples are
 alternatives, not a sequence; use the smallest sufficient target or selection:
@@ -579,26 +580,29 @@ directory. On first startup, Launch copies the active immutable template into
 
 ## Native crash analysis
 
-On a recognized Windows native crash, `DevTool run` formats the unsigned status
-and stable exception name, then searches only the launched runtime variant,
-process id, and launch interval. It reports whether the matching directory is
-complete, plus the context, dump, process phase, and faulting thread. Older or
-unrelated directories are not attached to the run.
+After an abnormal exit, `DevTool run` reports the exit status and locates
+crash artifacts by runtime variant, process ID and launch interval. It prints
+the matching directory, completion state, context and available dump path.
+It never starts a debugger. Known Windows exception codes are shown in hex
+with their names even when no crash directory was found.
 
-If CDB exists at `DURIN_CDB_PATH` or in the x64 Windows SDK Debuggers directory,
-DurinDevTool analyzes the dump after the process exits. Its symbol path starts
-with only the exact runtime directory and adjacent PDBs; it does not silently
-contact a symbol server. Complete debugger output is stored in the DurinDevTool
-command-log directory and a bounded Durin stack excerpt appears in the failure
-summary. Missing CDB or a missing dump is non-fatal to context reporting and
-prints an equivalent manual command.
-
-Manual offline analysis uses the exact binaries and PDBs from the crashing
-build:
+For offline analysis, pass the reported directory or context file to
+[CrashTool](../../../Tools/CrashTool/). Run from the checkout root with
+Python 3.10 or later.
 
 ```powershell
-& $env:DURIN_CDB_PATH -z <Crash.dmp> -y <RuntimeBinaryDirectory> -c ".lines -e; .ecxr; .exr -1; ln @rip; kpn 40; !analyze -v; q"
+python Tools/CrashTool "<CrashDirectory>" --context-only
+python Tools/CrashTool "<CrashDirectory>"
+python Tools/CrashTool "<CopiedCrashDirectory>" --symbols "<OriginalRuntimeDirectory>"
 ```
+
+`--context-only` displays the reason, faulting thread and paths without CDB.
+For Windows minidumps the tool looks for `DURIN_CDB_PATH` or the x64 Windows
+SDK debugger. It uses the runtime directory above `Saved/Crashes` or `Crashes`
+for local symbols. Supply `--symbols` for copied artifacts. CrashTool prints a
+bounded excerpt and retains the latest 40 debugger logs in `Build/CrashAnalysis`.
+Missing dumps or debuggers leave context details visible and return a nonzero
+analysis status. A missing debugger also prints the manual CDB command.
 
 Do not replace adjacent PDBs with a later build. A module-offset-only trace is
 not a source-symbolized result. Crash directories are local sensitive data: a

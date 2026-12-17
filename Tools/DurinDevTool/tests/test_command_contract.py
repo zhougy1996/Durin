@@ -58,24 +58,8 @@ COMMAND_CASES = (
         "create module Sample --project Sandbox/Sandbox.dproject",
     ),
     (("create", "project"), "create project Sample --path Examples/Sample"),
-    (("doc", "list"), "doc list"),
-    (("doc", "find"), 'doc find "build tools"'),
-    (("doc", "refs"), "doc refs Documentation/README.md"),
-    (("doc", "validate"), "doc validate"),
-    (("doc", "move"), "doc move Documentation/A.md Documentation/B.md"),
-    (("doc", "task", "list"), "doc task list"),
-    (("doc", "task", "validate"), "doc task validate"),
-    (("doc", "task", "remove"), "doc task remove Documentation/Tasks/Test.md"),
-    (("doc", "plan", "list"), "doc plan list"),
-    (("doc", "plan", "context"), "doc plan context Test"),
-    (("doc", "plan", "validate"), "doc plan validate"),
-    (("doc", "plan", "archive"), "doc plan archive 2026-08"),
-    (("doc", "roadmap", "list"), "doc roadmap list"),
-    (("doc", "roadmap", "validate"), "doc roadmap validate"),
-    (("doc", "roadmap", "archive"), "doc roadmap archive 2026-08"),
     (("dependency", "prepare"), "dependency prepare"),
     (("dependency", "validate"), "dependency validate"),
-    (("worktree", "open"), "worktree open"),
     (("worktree", "list"), "worktree list"),
     (("worktree", "add"), "worktree add ../Durin-worker"),
     (("worktree", "prepare"), "worktree prepare"),
@@ -117,30 +101,10 @@ EXPECTED_COMMAND_PATHS = {
     ("create",),
     ("create", "module"),
     ("create", "project"),
-    ("doc",),
-    ("doc", "list"),
-    ("doc", "find"),
-    ("doc", "refs"),
-    ("doc", "validate"),
-    ("doc", "move"),
-    ("doc", "task"),
-    ("doc", "task", "list"),
-    ("doc", "task", "validate"),
-    ("doc", "task", "remove"),
-    ("doc", "plan"),
-    ("doc", "plan", "list"),
-    ("doc", "plan", "context"),
-    ("doc", "plan", "validate"),
-    ("doc", "plan", "archive"),
-    ("doc", "roadmap"),
-    ("doc", "roadmap", "list"),
-    ("doc", "roadmap", "validate"),
-    ("doc", "roadmap", "archive"),
     ("dependency",),
     ("dependency", "prepare"),
     ("dependency", "validate"),
     ("worktree",),
-    ("worktree", "open"),
     ("worktree", "list"),
     ("worktree", "add"),
     ("worktree", "prepare"),
@@ -208,7 +172,7 @@ class TestCommandGrammarContract:
         assert not failures, '\n'.join(failures[:5])
 
     def test_module_dependency_lists_are_concise_and_preserve_categories(self) -> None:
-        from durin_dev_tool.build.handler import request_from_namespace
+        from durin_dev_tool.scaffolding.handler import request_from_namespace
         _, namespace = CommandRegistry().parse([
             'create', 'module', 'Gameplay', '--project', 'Sandbox/Sandbox.dproject',
             '--deps', 'Core', 'Engine', '--deps', 'InputCore',
@@ -302,12 +266,11 @@ class TestCommandGrammarContract:
             ('asset', 'resave'), ('asset', 'material-functions'), ('asset', 'material-template'),
             ('asset', 'material-rust'), ('asset', 'material-foundation'),
             ('create', 'module'), ('create', 'project'), ('cook',),
-            ('doc', 'move'), ('doc', 'task', 'remove'), ('doc', 'plan', 'archive'), ('doc', 'roadmap', 'archive'),
-            ('worktree', 'open'), ('worktree', 'prepare'), ('worktree', 'remove'),
+            ('worktree', 'prepare'), ('worktree', 'remove'),
         }
 
     @pytest.mark.parametrize('arguments', [
-        ['asset', 'check'], ['asset', 'identity-audit'], ['doc', 'list'],
+        ['asset', 'check'], ['asset', 'identity-audit'],
         ['test', 'CoreTests'], ['build', 'Core'], ['worktree', 'add', '../example'],
     ])
     def test_nonpreviewable_commands_reject_mutation_mode_flags(self, arguments) -> None:
@@ -376,7 +339,7 @@ class TestCommandGrammarContract:
         with pytest.raises(BuildToolError, match="after 'run --'"):
             request_from_namespace(namespace)
 
-    @pytest.mark.parametrize("path", [("doc",), ("doc", "task"), ("doc", "plan"), ("doc", "roadmap"), ("worktree",)])
+    @pytest.mark.parametrize("path", [("worktree",)])
     def test_read_only_groups_default_to_list(self, path: tuple[str, ...]) -> None:
         registry = CommandRegistry()
         spec, default = registry.parse(path)
@@ -384,15 +347,11 @@ class TestCommandGrammarContract:
         assert spec is explicit_spec
         assert comparable_namespace(default) == comparable_namespace(explicit)
 
-    def test_implicit_plan_list_options_and_group_help(self, capsys) -> None:
+    def test_documentation_is_not_a_devtool_command(self):
         registry = CommandRegistry()
-        spec, namespace = registry.parse(["doc", "plan", "--scope", "completed"])
-        assert spec.name == "list"
-        assert namespace.scope == "completed"
-        with pytest.raises(SystemExit) as result:
-            registry.parse(["doc", "plan", "--help"])
-        assert result.value.code == 0
-        assert "manage implementation-plan lifecycle" in capsys.readouterr().out
+        assert "doc" not in {spec.name for spec in registry.specifications}
+        with pytest.raises(DevToolError):
+            registry.parse(["doc", "list"])
 
     def test_help_groups_cover_all_commands_and_keep_advanced_options(self) -> None:
         registry = CommandRegistry()
@@ -416,14 +375,15 @@ class TestCommandGrammarContract:
                     "import durin_dev_tool.commands.asset_specs; "
                     "import durin_dev_tool.commands.bootstrap_specs; "
                     "import durin_dev_tool.commands.build_specs; "
+                    "import durin_dev_tool.commands.scaffolding_specs; "
                     "import durin_dev_tool.commands.cook_specs; "
-                    "import durin_dev_tool.commands.documentation_specs; "
                     "import durin_dev_tool.commands.worktree_specs; "
                     "assert 'durin_dev_tool.asset' not in sys.modules; "
                     "assert 'durin_dev_tool.bootstrap.handler' not in sys.modules; "
                     "assert 'durin_dev_tool.build.handler' not in sys.modules; "
+                    "assert 'durin_dev_tool.scaffolding.handler' not in sys.modules; "
                     "assert 'durin_dev_tool.cook' not in sys.modules; "
-                    "assert 'durin_dev_tool.documentation.handler' not in sys.modules; "
+                    "assert 'DocTool' not in sys.modules; "
                     "assert 'durin_dev_tool.worktree.handler' not in sys.modules"
                 ),
             ],

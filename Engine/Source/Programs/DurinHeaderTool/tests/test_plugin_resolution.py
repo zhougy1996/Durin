@@ -11,8 +11,8 @@ sys.path.insert(0, str(ROOT / "Tools/DurinDevTool"))
 
 from durin_header_tool.config.plugin_config import canonical, resolve_plugins
 from durin_header_tool.config.project_config import DurinProjectConfig
-from durin_dev_tool.build.descriptors import load_project_descriptor
-from durin_dev_tool.build.plugins import resolve_plugins as resolve_devtool
+from durin_dev_tool.workspace.descriptors import load_project_descriptor
+from durin_dev_tool.workspace.plugins import resolve_plugins as resolve_devtool
 
 CASES = json.loads((ROOT / "Engine/Tests/Native/PluginResolutionTests/Data/Cases.json").read_text(encoding="utf-8"))["Cases"]
 SCHEMAS = ROOT / "Engine/Source/Programs/DurinHeaderTool/schemas"
@@ -129,8 +129,8 @@ def test_shared_project_descriptor_contract(case, tmp_path):
     if not case['Valid']:
         with pytest.raises(ValueError):
             DurinProjectConfig.from_file(path)
-        from durin_dev_tool.build.errors import BuildToolError
-        with pytest.raises(BuildToolError):
+        from durin_dev_tool.errors import DevToolError
+        with pytest.raises(DevToolError):
             load_project_descriptor(path, schema_directory=SCHEMAS)
     else:
         project=DurinProjectConfig.from_file(path)

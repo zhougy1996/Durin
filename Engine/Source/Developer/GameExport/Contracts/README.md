@@ -310,8 +310,12 @@ prebuilt-stage backend requires its hashed component and compatible committed Co
 with no build or new offline-Cook capability. See
 [implemented export ownership](../../../../../Documentation/Runtime/Application/GameExport.md).
 
-The optional request Preset selects a named generated Game product set (direct
-CLI --game-preset and DevTool stage --game-preset). Games records optionally carry
+The optional request `Preset` selects a named generated Game product set
+(`--game-preset`). Stage and preview may omit `Configuration` with an explicit
+preset. The worker takes the configuration from the unique matching product.
+An optional nonempty `AllowedPresets` array restricts selection to the caller's
+host profile. An explicit preset must also meet that restriction.
+Games records optionally carry
 Platform; legacy single-platform metadata remains readable. Native target
 resolution filters platform/project/configuration/preset once and passes resolved
 paths to Stage. Source metadata is generated from declared resolved CMake presets;

@@ -5,13 +5,12 @@ These instructions apply under `Documentation/Plans/`.
 ## Purpose and Reading Policy
 
 - Active plans turn selected decisions into executable stages and acceptance gates.
-- Select work with `.\DevTool.bat doc plan list`; do not bulk-read unrelated plans.
-- Continue a stage with `.\DevTool.bat doc plan context "<title-or-filename>"`.
+- Select work with `.\DocTool.bat plan list`; do not bulk-read unrelated plans.
+- Continue a stage with `.\DocTool.bat plan context "<title-or-filename>"`.
   Follow required references and read additional sections only to resolve scope,
   dependencies, acceptance conditions, or conflicts with code.
 - Find historical plans with
-  `.\DevTool.bat doc plan list --scope archive --query "<title-or-filename>"`.
-  Unfiltered `--all-results` is only for user-requested archive browsing or audits.
+  `.\DocTool.bat plan list --scope archive --query "<title-or-filename>"`.
 
 ## Minimal Template
 
@@ -70,9 +69,9 @@ Add other sections only when needed for execution or review; omit empty headings
 - Record a changed decision and rationale before continuing when implementation diverges from the plan.
 - Move implemented long-lived rules to the owning documentation domain rather
   than leaving the plan as a competing specification.
-- Run `.\DevTool.bat doc plan validate --scope all`
+- Run `.\DocTool.bat validate --kind plan --include-archive`
   when a plan is added, renamed, completed, archived, or removed; CI must run
-  the same validation. A successful DurinDevTool document mutation already
+  the same validation. A successful DocTool document mutation already
   reports this validation receipt; rerun only after later edits or for an
   explicit audit.
 
@@ -91,7 +90,7 @@ acceptance gate is satisfied:
 Periodically batch completed plans by completion month:
 
 1. Archive the batch with
-   `.\DevTool.bat doc plan archive YYYY-MM`; use `--dry-run` only when a preview
+   `.\DocTool.bat plan archive YYYY-MM`; use `--dry-run` only when a preview
    is needed.
 2. It immediately moves matching plans to `Archive/YYYY-MM/`, sets `Archived`,
    repairs references, and validates transactionally.
@@ -100,7 +99,7 @@ Periodically batch completed plans by completion month:
 
 Archive validation follows [Documentation Rules](../AGENTS.md#maintenance).
 
-Use `.\DevTool.bat doc plan list --scope completed` to inspect the
+Use `.\DocTool.bat plan list --scope completed` to inspect the
 pending archive queue. The completion date, not the batch date, owns the archive
 month and is never changed by later maintenance. Do not maintain a shared
 archive index; listings remain generated.

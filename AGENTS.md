@@ -6,8 +6,8 @@ when it changes or needed context is unavailable.
 ## Task Routing
 
 - Start from the task and affected code. If guidance is unknown, search matching
-  rows in `Documentation/README.md` or run `doc find "<task terms>" --limit 5`
-  through the host DevTool launcher; do not print the full routing table.
+  rows in `Documentation/README.md` or run `.\DocTool.bat find "<task terms>" --limit 5`
+  with the host DocTool launcher. Do not print the full routing table.
 - If module ownership is unclear, search matching rows in
   `Documentation/Workspace/CodeModules.md` and search only those source roots.
 - For reference documents, locate headings or symbols before reading the needed
@@ -27,8 +27,9 @@ when it changes or needed context is unavailable.
 
 ## Repository Rules
 
-- Use `.\DevTool.bat` on Windows or `./DevTool` on macOS/Linux; translate
-  documented commands to the host launcher.
+- Use `.\DevTool.bat` for development and `.\DocTool.bat` for documentation on
+  Windows. On macOS/Linux use `./DevTool` and `./DocTool` respectively.
+  Translate documented commands to the host launcher.
 - Each checkout has one source/build writer; use separate worktrees for concurrency.
 - Run Git operations with the checkout's absolute path supplied command-locally,
   for example `git -c safe.directory=<absolute-checkout-path> status`; do not

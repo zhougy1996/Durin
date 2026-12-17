@@ -21,24 +21,6 @@ class Action(str, Enum):
     TEST = "test"
     PURGE = "purge"
     RUN = "run"
-    CREATE_MODULE = "create-module"
-    CREATE_PROJECT = "create-project"
-
-
-class CreateKind(str, Enum):
-    MODULE = "module"
-    PROJECT = "project"
-
-
-class ModuleKind(str, Enum):
-    RUNTIME = "runtime"
-    EDITOR = "editor"
-    DEVELOPER = "developer"
-
-
-class LinkType(str, Enum):
-    SHARED = "shared"
-    STATIC = "static"
 
 
 class EnvironmentProvider(str, Enum):

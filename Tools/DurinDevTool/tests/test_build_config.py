@@ -54,7 +54,9 @@ from durin_dev_tool.context import RepositoryContext
 def fail(cls, repository_root=None):
     raise RuntimeError("repository context loaded during import")
 RepositoryContext.load = classmethod(fail)
-from durin_dev_tool.build import core, crash, locations, locking, settings
+from durin_dev_tool.build import core, locations, locking, settings
+from durin_dev_tool.scaffolding import handler
+from CrashTool import artifacts
 from durin_dev_tool.build import native_test_registry, opener, operations, process
 from durin_dev_tool.build import purge, recovery, runtime
 '''

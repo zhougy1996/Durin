@@ -22,8 +22,8 @@ DEV_TOOL_ROOT = WORKSPACE_ROOT / "Tools" / "DurinDevTool"
 if str(DEV_TOOL_ROOT) not in sys.path:
     sys.path.insert(0, str(DEV_TOOL_ROOT))
 
-from durin_dev_tool.build.errors import BuildToolError
-from durin_dev_tool.build.descriptors import load_module_descriptor, load_project_descriptor
+from durin_dev_tool.errors import DevToolError
+from durin_dev_tool.workspace.descriptors import load_module_descriptor, load_project_descriptor
 
 
 def _write_json(path: Path, value: object) -> Path:
@@ -141,7 +141,7 @@ def test_invalid_module_descriptor_reports_json_path(
     path = _write_json(tmp_path / "Invalid.dmodule", descriptor)
     with pytest.raises(ValueError, match=re.escape(expected_path)):
         load_json_descriptor(path, MODULE_SCHEMA)
-    with pytest.raises(BuildToolError, match=re.escape(expected_path)):
+    with pytest.raises(DevToolError, match=re.escape(expected_path)):
         load_module_descriptor(path, "Example")
 
 
@@ -155,7 +155,7 @@ def test_unknown_nested_project_field_reports_json_path(tmp_path: Path):
     )
     with pytest.raises(ValueError, match=r"\$\.ExtraModules\.DurinEditor"):
         load_json_descriptor(path, PROJECT_SCHEMA)
-    with pytest.raises(BuildToolError, match=r"\$\.ExtraModules\.DurinEditor"):
+    with pytest.raises(DevToolError, match=r"\$\.ExtraModules\.DurinEditor"):
         load_project_descriptor(path)
 
 
@@ -166,7 +166,7 @@ def test_dht_and_devtool_reject_the_same_module_structure(tmp_path: Path):
     )
     with pytest.raises(ValueError, match="PrivateDependecies"):
         load_json_descriptor(path, MODULE_SCHEMA)
-    with pytest.raises(BuildToolError, match="PrivateDependecies"):
+    with pytest.raises(DevToolError, match="PrivateDependecies"):
         load_module_descriptor(path, "Example")
 
 
@@ -175,7 +175,7 @@ def test_duplicate_json_field_is_rejected(tmp_path: Path):
     path.write_text('{"ModuleName":"First","ModuleName":"Second"}', encoding="utf-8")
     with pytest.raises(ValueError, match='duplicate field "ModuleName"'):
         load_json_descriptor(path, MODULE_SCHEMA)
-    with pytest.raises(BuildToolError, match='duplicate field "ModuleName"'):
+    with pytest.raises(DevToolError, match='duplicate field "ModuleName"'):
         load_module_descriptor(path, "Example")
 
 

@@ -7,9 +7,9 @@ plan link when implementation work begins.
 Use the generated lifecycle listings rather than maintaining a separate index:
 
 ```powershell
-.\DevTool.bat doc roadmap list
-.\DevTool.bat doc roadmap list --scope completed
-.\DevTool.bat doc roadmap list --scope archive --query "<title-or-filename>"
+.\DocTool.bat roadmap list
+.\DocTool.bat roadmap list --scope completed
+.\DocTool.bat roadmap list --scope archive --query "<title-or-filename>"
 ```
 
 Authoring and archival rules are in [AGENTS.md](AGENTS.md).

@@ -3,6 +3,7 @@
 #include "ExportComponent.h"
 #include "HAL/PlatformProcess.h"
 #include "Json/Json.h"
+#include "Project/GameProduct.h"
 #include "Misc/FileHelper.h"
 #include "Misc/RuntimePaths.h"
 
@@ -70,7 +71,7 @@ namespace Durin
             const auto RequestedId=Text(V,"RequestId"); const auto Letter=[](char C){return (C>='A' && C<='Z') || (C>='a' && C<='z');};
             Need(RequestedId.size()<=128 && Letter(RequestedId.front()) && std::ranges::all_of(RequestedId,[&](char C){return Letter(C) || (C>='0' && C<='9') || C=='_';}),"Invalid request ID"); Id=RequestedId;
             Need(V.GetView("ProtocolVersion").IsInt() && V.GetView("ProtocolVersion").GetInt()==1 && Text(V,"Kind")=="request","Unsupported request protocol");
-            const std::set<std::string> Fields{"ProtocolVersion","Kind","RequestId","Operation","ProjectFile","Platform","Configuration","Output","EngineRoot","Backend","BackendMetadata","Build","Cook","Verify","Archive","CookDirectory","Receipt","Preview","Preset"};
+            const std::set<std::string> Fields{"ProtocolVersion","Kind","RequestId","Operation","ProjectFile","Platform","Configuration","Output","EngineRoot","Backend","BackendMetadata","Build","Cook","Verify","Archive","CookDirectory","Receipt","Preview","Preset","AllowedPresets"};
             std::set<std::string> Seen; V.ForEachObjectMember([&](std::string_view K,FJsonNodeView){Need(Fields.contains(std::string(K)) && Seen.insert(std::string(K)).second,"Unknown/duplicate export field");});
             Need(V.GetView("Verify").IsBool() && V.GetView("Archive").IsBool() && (!V.GetView("Preview").IsValid() || V.GetView("Preview").IsBool()),"Verify/Archive/Preview must be boolean");
             Need(!V.GetView("Preset").IsValid() || (V.GetView("Preset").IsString() && !V.GetView("Preset").GetString().empty()),"Preset must be a non-empty string");
@@ -82,7 +83,22 @@ namespace Durin
                 && Text(V,"Build")=="reuse" && Text(V,"Cook")=="reuse"),"Stage only supports reuse without verification/archive");
             Category="request";
             const auto Project=Absolute(Text(V,"ProjectFile")), Output=Absolute(Text(V,"Output")), Engine=Absolute(Text(V,"EngineRoot"));
-            Need(Text(V,"Platform")=="Win64" && (Text(V,"Configuration")=="Debug" || Text(V,"Configuration")=="Release"),"Unsupported export target");
+            const auto Preset = V.GetView("Preset").GetString();
+            const bool InferConfiguration = !Export && !Preset.empty() && !V.GetView("Configuration").IsValid();
+            auto Configuration = InferConfiguration ? std::string{} : Text(V,"Configuration");
+            Need(Text(V,"Platform")=="Win64" && (InferConfiguration || Configuration=="Debug" || Configuration=="Release"),"Unsupported export target");
+            std::vector<std::string> AllowedPresets;
+            const auto Allowed = V.GetView("AllowedPresets");
+            if (Allowed.IsValid())
+            {
+                Need(Allowed.IsArray() && Allowed.Num() > 0, "AllowedPresets must be a non-empty array");
+                for (size_t Index = 0; Index < Allowed.Num(); ++Index)
+                {
+                    const auto Name = Allowed.GetView(Index).GetString();
+                    Need(!Name.empty(), "Invalid allowed preset");
+                    AllowedPresets.push_back(Name);
+                }
+            }
             Need(Text(V,"Build")=="auto" || Text(V,"Build")=="reuse","Invalid Build policy"); Need(Text(V,"Cook")=="auto" || Text(V,"Cook")=="reuse","Invalid Cook policy");
             const auto Overlaps=[](const Path& A,const Path& B) {const auto X=A.lexically_relative(B); return !X.empty() && *X.begin()!="..";};
             for(const auto& Input:{Project.parent_path(),Engine}) Need(!Overlaps(Output,Input) && !Overlaps(Input,Output),"Export output overlaps input");
@@ -92,10 +108,13 @@ namespace Durin
             if(B.GetView("Component").IsString()) (void)ReadExportComponent(Resolve(Metadata,Text(B,"Component")));
             Need(B.GetView("SchemaVersion").GetInt()==1 && (Text(B,"Kind")=="source-stage" || Text(B,"Kind")=="prebuilt-stage"),"Unsupported export backend metadata");
             auto Game=B; const auto Games=B.GetView("Games"); auto Descriptor=Read(Project); const auto ProjectName=Text(Descriptor.GetRootView(),"ProjectName");
-            if(Games.IsArray()) {
-                size_t Matches=0;
-                for(size_t I=0;I<Games.Num();++I) { auto G=Games.GetView(I); if(Text(G,"Configuration")==Text(V,"Configuration") && G.GetView("Project").GetString(ProjectName)==ProjectName && G.GetView("Platform").GetString(Text(V,"Platform"))==Text(V,"Platform") && (V.GetView("Preset").GetString().empty() || Text(G,"Name")==V.GetView("Preset").GetString()) && (B.GetView("SelectedPreset").GetString().empty() || Text(G,"Name")==B.GetView("SelectedPreset").GetString())) {Game=G; ++Matches;} }
-                Need(Matches==1,"Backend requires one matching Game product set");
+            if (Games.IsValid() || InferConfiguration || !AllowedPresets.empty())
+            {
+                const auto Product = SelectGameProduct(B, ProjectName, Text(V,"Platform"), Configuration, Preset, AllowedPresets);
+                if (!Product) throw std::runtime_error(Product.error());
+                Game = *Product;
+                Configuration = Text(Game,"Configuration");
+                Need(Configuration=="Debug" || Configuration=="Release", "Unsupported Game configuration");
             }
             const auto Receipt=Resolve(Metadata,Text(Game,"TargetReceipt"));
             if(V.GetView("Receipt").IsValid()) Need(std::filesystem::equivalent(Absolute(Text(V,"Receipt")),Receipt),"Requested receipt conflicts with backend selection");
@@ -105,11 +124,11 @@ namespace Durin
             FExportTarget Target;
             Target.Engine=Engine; Target.Project=Project; Target.Cook=Cook; Target.Output=Export?Output/"Delivery":Output;
             Target.Receipt=Receipt; Target.Artifacts=Resolve(Metadata,Text(Game,"ArtifactsRoot")); Target.Dependencies=Resolve(Metadata,Text(Game,"DependenciesRoot"));
-            Target.ProjectName=ProjectName; Target.Configuration=Text(V,"Configuration"); Target.Platform=Text(V,"Platform");
+            Target.ProjectName=ProjectName; Target.Configuration=Configuration; Target.Platform=Text(V,"Platform");
             Target.BackendJson=Backend.ToString(); Target.ProjectDescriptorJson=Descriptor.ToString(EJsonFormat::Compact);
             Target.Policy=B.GetView("PolicyFile").IsString()?Resolve(Metadata,Text(B,"PolicyFile")):Engine/"Source/Developer/GameExport/Contracts/win64-system-v1.json";
             if(B.GetView("ProjectProductsRoot").IsString()) Target.ProjectProducts=ResolveDeploymentPath(Metadata.parent_path(),Text(B,"ProjectProductsRoot"));
-            Fingerprint=Hash(ProjectName+":"+Text(V,"Configuration")+":"+Text(V,"Build")+":"+Text(V,"Cook")+":"+FileSha256(Metadata));
+            Fingerprint=Hash(ProjectName+":"+Configuration+":"+Text(V,"Build")+":"+Text(V,"Cook")+":"+FileSha256(Metadata));
             Category="capability"; const auto BackendKind=Text(V,"Backend"); Need(BackendKind=="source" || BackendKind=="prebuilt","Unsupported backend");
             Need((BackendKind=="prebuilt")== (Text(B,"Kind")=="prebuilt-stage"),"Backend capability/metadata mismatch");
             Need(BackendKind!="prebuilt" || Text(V,"Build")=="reuse","Prebuilt backend cannot build native products; select reuse");

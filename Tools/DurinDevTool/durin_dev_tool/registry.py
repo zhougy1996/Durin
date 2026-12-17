@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from typing import Sequence, TextIO
 
+from durin_cli.parser import configure_parser, normalize_subcommands
+
 from .context import CommandIO, RepositoryContext
 from .configuration import RepositoryConfigError
 from .errors import DevToolError
@@ -16,13 +18,13 @@ from .python_environment import (
 )
 from .commands.asset_specs import COMMAND_SPEC as ASSET_COMMAND_SPEC
 from .commands.bootstrap_specs import DEPENDENCY_COMMAND_SPEC, SETUP_COMMAND_SPEC
-from .commands.build_specs import COMMAND_SPECS as BUILD_COMMAND_SPECS, SCAFFOLDING_COMMAND_SPEC
+from .commands.build_specs import COMMAND_SPECS as BUILD_COMMAND_SPECS
+from .commands.scaffolding_specs import COMMAND_SPEC as SCAFFOLDING_COMMAND_SPEC
 from .commands.core_specs import COMMAND_SPECS as CORE_COMMAND_SPECS
 from .commands.cache_specs import COMMAND_SPEC as CACHE_COMMAND_SPEC
 from .commands.cook_specs import COMMAND_SPEC as COOK_COMMAND_SPEC
 from .commands.stage_specs import COMMAND_SPEC as STAGE_COMMAND_SPEC
 from .commands.export_specs import COMMAND_SPEC as EXPORT_COMMAND_SPEC
-from .commands.documentation_specs import COMMAND_SPEC as DOCUMENTATION_COMMAND_SPEC
 from .commands.mcp_specs import COMMAND_SPEC as MCP_COMMAND_SPEC
 from .commands.specification import CommandSpec
 from .commands.worktree_specs import COMMAND_SPEC as WORKTREE_COMMAND_SPEC
@@ -39,7 +41,6 @@ COMMAND_SPECS = (
     CACHE_COMMAND_SPEC,
     ASSET_COMMAND_SPEC,
     SCAFFOLDING_COMMAND_SPEC,
-    DOCUMENTATION_COMMAND_SPEC,
     DEPENDENCY_COMMAND_SPEC,
     WORKTREE_COMMAND_SPEC,
 )
@@ -84,46 +85,8 @@ class CommandRegistry:
                 epilog=spec.epilog or None,
                 formatter_class=argparse.RawDescriptionHelpFormatter,
             )
-            self._configure_parser(command_parser, spec, path=(spec.name,))
+            configure_parser(command_parser, spec, intermixed=self._intermixed_parsers, path=(spec.name,))
         return parser
-
-    def _configure_parser(
-        self,
-        parser: argparse.ArgumentParser,
-        spec: CommandSpec,
-        *,
-        path: tuple[str, ...] = (),
-    ) -> None:
-        parser.set_defaults(_command_spec=spec, **dict(spec.defaults))
-        if spec.usage:
-            parser.usage = spec.usage
-        groups: dict[str, argparse._ArgumentGroup] = {}
-        for argument in spec.arguments:
-            target = parser
-            if argument.group:
-                if argument.group not in groups:
-                    groups[argument.group] = parser.add_argument_group(argument.group)
-                target = groups[argument.group]
-            target.add_argument(*argument.flags, **argument.kwargs)
-        if path and not spec.subcommands and any(
-            argument.kwargs.get("nargs") == "*" for argument in spec.arguments
-        ):
-            self._intermixed_parsers[id(spec)] = (len(path), parser)
-        if spec.subcommands:
-            subparsers = parser.add_subparsers(
-                dest=f"{spec.name}_command",
-                metavar="COMMAND",
-                required=True,
-            )
-            for child in spec.subcommands:
-                child_parser = subparsers.add_parser(
-                    child.name,
-                    help=child.summary,
-                    description=child.summary,
-                    epilog=child.epilog or None,
-                    formatter_class=argparse.RawDescriptionHelpFormatter,
-                )
-                self._configure_parser(child_parser, child, path=(*path, child.name) if path else ())
 
     def parse(self, arguments: Sequence[str]) -> tuple[CommandSpec, argparse.Namespace]:
         if not arguments:
@@ -136,39 +99,8 @@ class CommandRegistry:
             current = self._by_name.get(command)
             if current is not None:
                 normalized[0] = command
-                index = 1
-                while current.subcommands:
-                    if len(normalized) == index:
-                        if not current.default_subcommand:
-                            return self.parse(["help", *normalized])
-                        normalized.append(current.default_subcommand)
-                    child_name = normalized[index].removeprefix("/").lower()
-                    child = next(
-                        (
-                            candidate
-                            for candidate in current.subcommands
-                            if candidate.name == child_name
-                        ),
-                        None,
-                    )
-                    if (
-                        child is None
-                        and current.default_subcommand
-                        and normalized[index].startswith("-")
-                        and normalized[index] not in {"-h", "--help"}
-                    ):
-                        normalized.insert(index, current.default_subcommand)
-                        child_name = current.default_subcommand
-                        child = next(
-                            candidate
-                            for candidate in current.subcommands
-                            if candidate.name == child_name
-                        )
-                    if child is None:
-                        break
-                    normalized[index] = child_name
-                    current = child
-                    index += 1
+                if not normalize_subcommands(current, normalized, start=1):
+                    return self.parse(["help", *normalized])
         namespace, unknown = self.parser().parse_known_args(normalized)
         intermixed = self._intermixed_parsers.get(id(namespace._command_spec))
         if intermixed is not None:
@@ -196,7 +128,6 @@ class CommandRegistry:
                 "  DevTool build Core",
                 "  DevTool test CoreUtilityTests",
                 "  DevTool run -- --exit-after-ticks=3",
-                "  DevTool doc plan",
                 "",
                 "Run 'DevTool COMMAND --help' for command-specific options.",
                 "Run DevTool without arguments to open the interactive shell.",
@@ -242,13 +173,8 @@ class CommandRegistry:
             epilog=spec.epilog or None,
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
-        self._configure_parser(parser, spec)
+        configure_parser(parser, spec)
         return parser.format_help().rstrip()
-
-    def group_without_default(self, command: str) -> bool:
-        normalized = command.removeprefix("/").casefold()
-        spec = self._by_name.get(normalized)
-        return bool(spec and spec.subcommands and not spec.default_subcommand)
 
     def execute(
         self,

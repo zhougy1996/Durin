@@ -195,7 +195,7 @@ class TestBootstrapRegistry:
         self.registry = CommandRegistry()
 
     def test_bootstrap_commands_are_available_without_prepared_environment(self) -> None:
-        commands = (['setup'], ['dependency', 'prepare', 'tracy'], ['dependency', 'validate'], ['worktree', 'open', '--dry-run'], ['worktree', 'list'], ['worktree', 'add', 'feature'], ['worktree', 'prepare'], ['worktree', 'remove', 'feature'])
+        commands = (['setup'], ['dependency', 'prepare', 'tracy'], ['dependency', 'validate'], ['worktree', 'list'], ['worktree', 'add', 'feature'], ['worktree', 'prepare'], ['worktree', 'remove', 'feature'])
         for arguments in commands:
             specification, _ = self.registry.parse(arguments)
             assert not specification.required_modules

@@ -7,7 +7,7 @@ from unittest import mock
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 from durin_dev_tool.build import handler, request_validation
 from durin_dev_tool.build import operations as build_operations
-from durin_dev_tool.build.models import Action, CreateKind, LinkType, LocalConfig, ModuleKind, OutputMode
+from durin_dev_tool.build.models import Action, LocalConfig, OutputMode
 from durin_dev_tool.build.requests import ConcreteRequest, OutputOptions, RequestContext
 from durin_dev_tool.errors import DevToolError
 from durin_dev_tool.registry import CommandRegistry
@@ -60,19 +60,14 @@ class TestBuildRegistry:
         return context
 
     def test_every_build_command_uses_the_build_handler(self) -> None:
-        expected = {'stop', 'presets', 'preset', 'status', 'path', 'open', 'configure', 'build', 'clean', 'recover', 'purge', 'rebuild', 'test', 'run', 'create'}
+        expected = {'stop', 'presets', 'preset', 'status', 'path', 'open', 'configure', 'build', 'clean', 'recover', 'purge', 'rebuild', 'test', 'run'}
         specifications = {specification.name: specification for specification in self.registry.specifications if specification.name in expected}
         assert set(specifications) == expected
-        for name, specification in specifications.items():
-            if name == 'create':
-                assert specification.subcommands
-                assert all((child.handler == 'durin_dev_tool.build.handler:run' for child in specification.subcommands))
-            else:
-                assert specification.handler == 'durin_dev_tool.build.handler:run'
-
+        for specification in specifications.values():
+            assert specification.handler == 'durin_dev_tool.build.handler:run'
 
     def test_direct_and_shell_entry_paths_dispatch_identical_requests(self) -> None:
-        commands = ('stop --color never', 'presets --profile windows-msvc-x64 --preset win-msvc-x64-debug', 'preset win-msvc-x64-release --color never', 'status --jobs 8', 'path runtime --preset win-msvc-x64-debug', 'open runtime --preset win-msvc-x64-debug', 'configure --fresh -DFEATURE=ON --define LIMIT=4 --jobs 8', 'build Core --log-mode compact', 'clean --color never', 'recover --cmake cmake', 'purge --all-presets --yes', 'rebuild all', 'test CoreTests Core.* --timeout 45', 'test all --report Build/results.xml', 'run --project "Examples/Sandbox/Sandbox.dproject" -- --scene Sample', 'create module Sample --project Examples/Sandbox/Sandbox.dproject --kind editor --link static --public-deps Core --enable base --dry-run', 'create project Sample --path Examples/Sample --dry-run')
+        commands = ('stop --color never', 'presets --profile windows-msvc-x64 --preset win-msvc-x64-debug', 'preset win-msvc-x64-release --color never', 'status --jobs 8', 'path runtime --preset win-msvc-x64-debug', 'open runtime --preset win-msvc-x64-debug', 'configure --fresh -DFEATURE=ON --define LIMIT=4 --jobs 8', 'build Core --log-mode compact', 'clean --color never', 'recover --cmake cmake', 'purge --all-presets --yes', 'rebuild all', 'test CoreTests Core.* --timeout 45', 'test all --report Build/results.xml', 'run --project "Examples/Sandbox/Sandbox.dproject" -- --scene Sample')
         stdout = io.StringIO()
         stderr = io.StringIO()
 
@@ -259,25 +254,6 @@ class TestBuildRegistry:
         assert canonical == vars(self.parse(['BUILD', 'Core']))
         assert canonical == vars(self.parse(['/build', 'Core']))
 
-
-    def test_build_namespace_constructs_typed_request_without_reparsing(self) -> None:
-        spec, namespace = self.registry.parse(['create', 'module', 'Sample', '--project', 'Examples/Sandbox/Sandbox.dproject', '--kind', 'editor', '--link', 'static', '--enable', 'base', '--dry-run'])
-        captured = []
-        with mock.patch.object(handler, 'execute_request', side_effect=lambda request, **_kwargs: captured.append(request) or 0):
-            result = handler.run(namespace, registry=self.registry, repository_root=REPOSITORY_ROOT, stdout=io.StringIO(), stderr=io.StringIO())
-        assert result == 0
-        request = captured[0]
-        assert request.action is Action.CREATE_MODULE
-        assert request.create_kind is CreateKind.MODULE
-        assert request.module_kind is ModuleKind.EDITOR
-        assert request.link_type is LinkType.STATIC
-        assert request.output_mode is OutputMode.AUTO
-        assert request.enablements == ('base',)
-
-    def test_developer_module_kind_is_typed(self) -> None:
-        _spec, namespace = self.registry.parse(['create', 'module', 'Recipes', '--project', 'Engine/Engine.dproject', '--kind', 'developer', '--dry-run'])
-        request = handler.request_from_namespace(namespace)
-        assert request.module_kind is ModuleKind.DEVELOPER
 
     def test_build_output_options_do_not_need_agent_preset(self) -> None:
         request = handler.request_from_namespace(self.parse(['build']))

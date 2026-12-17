@@ -3,54 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import io
-import json
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, TextIO
 
-from .build.selection import preset_cache_string
-from .game_targets import read_backend, select_game
-from .build.errors import BuildToolError
-from .build.models import OutputMode
-from .build.output import BuildOutput
+from . import native_client as client
 from .context import RepositoryContext
 from .errors import DevToolError
-from .json_contract import JsonContractError, parse_json_contract
-from .runtime_program import (
-    ExecutableDescription,
-    RuntimeProcessPolicy,
-    invoke_runtime_program,
-    locate_executable,
-    resolve_project,
-    select_runtime,
-)
-
-SCHEMA_DIRECTORY = Path(__file__).resolve().parents[1] / "schemas"
-COOK_EXECUTABLE = ExecutableDescription(
-    "Project Cook",
-    "DurinAssetTool",
-    "DurinAssetTool",
-)
+from .game_targets import backend_path, game_configuration
 
 
 def _read_report(output: str) -> dict[str, Any]:
-    try:
-        value = parse_json_contract(
-            output,
-            label="Cook run report",
-            source="from DurinAssetTool",
-            schema_path=SCHEMA_DIRECTORY / "cook-run-v2.schema.json",
-        )
-    except JsonContractError as exc:
-        raise DevToolError(str(exc)) from exc
-    assert isinstance(value, dict)
-    previous = ""
-    for package in value["packages"]:
-        path = package["packagePath"]
-        if path < previous:
-            raise DevToolError("Cook package report order is not deterministic.")
-        previous = path
-    return value
+    return client.package_report(output, label="Cook run report", schema="cook-run-v2.schema.json")
 
 
 def _render_human(report: Mapping[str, Any], stdout: TextIO) -> None:
@@ -98,45 +61,23 @@ def run(
     **_kwargs: object,
 ) -> int:
     repository = repository_context
-    selection = select_runtime(
-        repository,
-        profile_name=str(getattr(namespace, "profile", "") or ""),
-        preset_name=str(getattr(namespace, "preset", "") or ""),
-    )
+    selection = client.select_host(namespace, repository)
     target = namespace.target or selection.profile.platform.casefold()
     if target not in {"win64", "macos"}:
         raise DevToolError(
             f'Cannot infer a Cook target from build platform "{selection.profile.platform}". '
             "Select --target win64 or --target macos."
         )
-    executable = (
-        executable_resolver(namespace, repository.root)
-        if executable_resolver
-        else locate_executable(selection, COOK_EXECUTABLE)
-    )
-    project_value = getattr(namespace, "project_path", None)
-    if project_value is None:
-        project_value = repository.config.paths.default_game_project
-    project = resolve_project(repository, Path(project_value))
-    output_value = Path(namespace.output_path)
-    output = (output_value if output_value.is_absolute() else repository_root / output_value).resolve()
-    target_receipt = getattr(namespace, "target_receipt", None)
-    if target_receipt is None:
-        configuration = getattr(namespace, "configuration", None) or preset_cache_string(selection.preset, "CMAKE_BUILD_TYPE")
-        backend_path, backend = read_backend(selection)
-        game = select_game(backend, project=project, platform=target, configuration=configuration,
-                           allowed=selection.profile.presets)
-        target_receipt = backend_path.parent / game["TargetReceipt"]
-    target_receipt = (repository.root / target_receipt).resolve()
-    arguments = [
-        "cook",
-        f"--project={project}",
-        f"--output={output}",
-        f"--target={target}",
-        "--profile=game",
-        f"--target-receipt={target_receipt}",
-        "--json",
-    ]
+    executable, project = client.asset_inputs(namespace, selection, executable_resolver)
+    output = (repository_root / namespace.output_path).resolve()
+    arguments = ["cook", f"--project={project}", f"--output={output}", f"--target={target}", "--profile=game"]
+    if receipt := getattr(namespace, "target_receipt", None):
+        arguments.append(f"--target-receipt={(repository.root / receipt).resolve()}")
+    else:
+        configuration = game_configuration(selection, namespace.configuration)
+        arguments.extend([f"--backend-metadata={backend_path(selection)}", f"--configuration={configuration}"])
+        arguments.extend(f"--allowed-preset={name}" for name in selection.profile.presets)
+    arguments.append("--json")
     arguments.extend(f"--root={root}" for root in namespace.roots)
     if package := getattr(namespace, "explain_package", None):
         arguments.append(f"--explain-package={package}")
@@ -145,40 +86,15 @@ def run(
     if namespace.dry_run:
         arguments.append("--dry-run")
 
-    process_output = BuildOutput(
-        color="never",
-        output_mode=OutputMode.COMPACT,
-        stdout=io.StringIO(),
-        stderr=stderr,
+    native_output = client.capture(
+        selection, client.ASSET_EXECUTABLE, arguments, executable=executable, stderr=stderr,
+        interruption_message="Project Cook cancelled.", command_runner=command_runner, report_on_failure=True,
     )
-    try:
-        native_output = invoke_runtime_program(
-            selection,
-            COOK_EXECUTABLE,
-            arguments,
-            output=process_output,
-            policy=RuntimeProcessPolicy(
-                interruption_message="Project Cook cancelled.",
-                show_heartbeat=True,
-                capture_output=True,
-            ),
-            executable_override=executable,
-            command_runner=command_runner,
-        )
-    except BuildToolError as error:
-        if error.exit_code == 130:
-            print("Project Cook cancelled.", file=stderr)
-            return 130
-        if error.log_path is not None and error.log_path.is_file():
-            native_output = error.log_path.read_text(encoding="utf-8")
-        elif error.output_excerpt.strip():
-            native_output = error.output_excerpt
-        else:
-            raise
-
+    if native_output is None:
+        return 130
     report = _read_report(native_output)
     if namespace.output_format == "json":
-        print(json.dumps(report, separators=(",", ":"), ensure_ascii=False), file=stdout)
+        client.print_json(report, stdout)
     else:
         _render_human(report, stdout)
     if report["status"] == "cancelled":

@@ -50,8 +50,7 @@ same dependency service.
 - By default, linked Git worktrees pull those links from the main worktree root.
 - Use `--source` when the prepared dependency worktree is not the main worktree root.
 - `DevTool setup` initializes only the main checkout and reports an error when invoked from a linked worktree.
-- `DevTool worktree add` creates and prepares a linked worktree;
-  `DevTool worktree open` opens terminals for every registered worktree.
+- `DevTool worktree add` creates and prepares a linked worktree.
 - `DevTool worktree remove` is the required Windows removal path. It refuses the
   main worktree, locked worktrees, and unexpected directory links, then detaches
   the three shared junctions before invoking Git. Direct recursive deletion can

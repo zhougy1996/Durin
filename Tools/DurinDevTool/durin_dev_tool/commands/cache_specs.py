@@ -10,10 +10,10 @@ def _operation(name: str, summary: str) -> CommandSpec:
         name, summary, "durin_dev_tool.cache:run", required_modules=("rich", "jsonschema"),
         arguments=CONTEXT_ARGUMENTS + (
             argument("--root", type=Path, required=True, help="explicit local DDC root (absolute or repository-relative)"),
-            argument("--max-entries", type=int, default=100000, help="scan entry limit, at most 1000000"),
-            argument("--max-file-bytes", type=int, default=256 * 1024 * 1024, help="maximum verification input allocation"),
-            argument("--max-read-bytes", type=int, default=1024 * 1024 * 1024, help="total verification read limit"),
-            argument("--max-working-bytes", type=int, default=512 * 1024 * 1024, help="retained verification payload/codec limit"),
+            argument("--max-entries", type=int, help="scan entry limit, at most 1000000"),
+            argument("--max-file-bytes", type=int, help="maximum verification input allocation"),
+            argument("--max-read-bytes", type=int, help="total verification read limit"),
+            argument("--max-working-bytes", type=int, help="retained verification payload/codec limit"),
             REPORT_FORMAT,
         ), defaults=(("operation", name),),
     )

@@ -2,7 +2,7 @@
 
 Use this file only when the task needs repository-specific guidance and the
 owning document is not already known. Search task terms in the table rather than
-printing it in full, or run `.\DevTool.bat doc find "<task terms>" --limit 5`.
+printing it in full, or run `.\DocTool.bat find "<task terms>" --limit 5`.
 Add coding standards, domain contracts, and validation guidance as the task
 requires; do not read unrelated topics or scan an entire directory.
 
@@ -24,7 +24,8 @@ requires; do not read unrelated topics or scan an entire directory.
 | Runtime variants or build presets | [Runtime variants](Development/Build/RuntimeVariants.md) |
 | Tracy or CPU profiling | [CPU profiling](Development/Build/Profiling.md) |
 | IDE code model or debugging | [IDE code model](Development/Tooling/IDECodeModel.md) |
-| DurinDevTool shell, path discovery, documentation commands, or scaffolding | [DurinDevTool command interface](Development/Tooling/DurinDevTool.md) |
+| DurinDevTool shell, path discovery, or scaffolding | [DurinDevTool command interface](Development/Tooling/DurinDevTool.md) |
+| Documentation commands or DocTool launchers | [DocTool command interface](Development/Tooling/DocTool.md) |
 | Toolset definitions, explicit native bindings, tool schemas, or exact tool invocation | [Toolset contracts](Runtime/Core/Tools.md) |
 | Slow tasks, nested work progress, feedback contexts, delayed dialogs, or cooperative cancel feedback | [Slow task feedback](Runtime/Core/SlowTasks.md) |
 | Editor toolset catalog, queued invocation, cancellation, detached endpoints, or external adapter seam | [Editor tool service](Editor/Architecture/Tools/EditorTools.md) |
@@ -132,17 +133,16 @@ requires; do not read unrelated topics or scan an entire directory.
 | Editor transactor, scoped recording, bounded history, structural Undo/Redo, or transaction buffer ownership | [Editor transactor core](Editor/Architecture/Transactions/Transactors.md) |
 | Transaction system complexity, UE 5.8 alignment divergences, or history and diff cost review | [Transaction system complexity](Investigations/TransactionSystemComplexity.md) |
 | Material-system long-term status, sequencing, or future milestones | [Material system roadmap](Roadmaps/MaterialSystem.md) |
-| Bounded implementation task or task selection | Run `.\DevTool.bat doc task list`, then open only the selected task |
-| Active implementation plan | Humans run `.\DevTool.bat` for the interactive shell; agents run `.\DevTool.bat doc plan list` to select work, then `.\DevTool.bat doc plan context "<title-or-filename>"` for compact execution context |
-| Cross-plan engineering roadmap | Run `.\DevTool.bat doc roadmap list`, then open only the matching roadmap |
-| Completed roadmaps awaiting monthly archive | Run `.\DevTool.bat doc roadmap list --scope completed` |
-| Named historical roadmap or required provenance | Run `.\DevTool.bat doc roadmap list --scope archive --query "<title-or-filename>"`, then open only the selected archived roadmap |
-| Completed plans awaiting monthly archive | Run `.\DevTool.bat doc plan list --scope completed` |
-| Named historical plan or required provenance | Run `.\DevTool.bat doc plan list --scope archive --query "<title-or-filename>"`, then open only the selected archived plan |
+| Active implementation plan | Run `.\DocTool.bat plan list` to select work, then `.\DocTool.bat plan context "<title-or-filename>"` for compact execution context |
+| Cross-plan engineering roadmap | Run `.\DocTool.bat roadmap list`, then open only the matching roadmap |
+| Completed roadmaps awaiting monthly archive | Run `.\DocTool.bat roadmap list --scope completed` |
+| Named historical roadmap or required provenance | Run `.\DocTool.bat roadmap list --scope archive --query "<title-or-filename>"`, then open only the selected archived roadmap |
+| Completed plans awaiting monthly archive | Run `.\DocTool.bat plan list --scope completed` |
+| Named historical plan or required provenance | Run `.\DocTool.bat plan list --scope archive --query "<title-or-filename>"`, then open only the selected archived plan |
 | Verified unresolved engineering problem | [Open investigations](Investigations/README.md) |
 
 If routing leaves the owning document unclear, run
-`.\DevTool.bat doc find "<task terms>" --limit 5`; its ranked result includes
+`.\DocTool.bat find "<task terms>" --limit 5`; its ranked result includes
 available summaries and owning modules without printing document bodies. Fall
 back to `rg --files Documentation` or a targeted `rg` content query only when
 the compact search has no useful result. Start with the closest document and

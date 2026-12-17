@@ -10,7 +10,7 @@ from ..context import CommandIO, RepositoryContext
 from ..errors import DevToolError
 from ..python_environment import prepared_python_path, restart_prepared_shell
 from . import git as worktree_git
-from . import terminal
+from .display import display_worktrees
 from .models import WorktreeToolError
 from . import transactions
 from . import application
@@ -19,13 +19,9 @@ from . import application
 WorktreeAction = Callable[[argparse.Namespace, RepositoryContext, CommandIO], None]
 
 
-def _open(namespace: argparse.Namespace, repository: RepositoryContext, io: CommandIO) -> None:
-    terminal.open_worktree_terminals(repository, io, dry_run=namespace.dry_run)
-
-
 def _list(namespace: argparse.Namespace, repository: RepositoryContext, io: CommandIO) -> None:
     del namespace
-    terminal.display_worktrees(worktree_git.get_worktrees(repository, io), command_io=io)
+    display_worktrees(worktree_git.get_worktrees(repository, io), command_io=io)
 
 
 def _add(namespace: argparse.Namespace, repository: RepositoryContext, io: CommandIO) -> None:
@@ -66,7 +62,6 @@ def _remove(namespace: argparse.Namespace, repository: RepositoryContext, io: Co
 
 
 _ACTIONS: dict[str, WorktreeAction] = {
-    "open": _open,
     "list": _list,
     "add": _add,
     "prepare": _prepare,

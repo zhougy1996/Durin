@@ -108,17 +108,20 @@ def parse_json_contract(
     )
 
 
-def load_json_contract(path: Path, *, label: str, schema_path: Path) -> Any:
+def read_json_text(path: Path, *, label: str) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_bytes().decode("utf-8")
     except FileNotFoundError as exc:
         raise JsonContractError(f'{label} was not found: "{path}"') from exc
     except UnicodeError as exc:
         raise JsonContractError(f'{label} is not valid UTF-8: "{path}": {exc}') from exc
     except OSError as exc:
         raise JsonContractError(f'Could not read {label.lower()} "{path}": {exc}') from exc
+
+
+def load_json_contract(path: Path, *, label: str, schema_path: Path) -> Any:
     return parse_json_contract(
-        text,
+        read_json_text(path, label=label),
         label=label,
         source=f'"{path}"',
         schema_path=schema_path,

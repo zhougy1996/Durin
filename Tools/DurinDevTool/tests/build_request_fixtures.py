@@ -5,15 +5,13 @@ from pathlib import Path
 
 from durin_dev_tool.build import models, requests
 from durin_dev_tool.build.handler import request_from_namespace
-from durin_dev_tool.build.models import Action, CreateKind, LinkType, ModuleKind
+from durin_dev_tool.build.models import Action
 from durin_dev_tool.build.requests import (
     BuildRequest,
     ConfigureRequest,
     LocationRequest,
-    ModuleCreationRequest,
     NativeTestRequest,
     OutputOptions,
-    ProjectCreationRequest,
     PurgeRequest,
     RebuildRequest,
     RequestContext,
@@ -103,23 +101,6 @@ class LocationActionOptions:
     all_locations: bool = False
 
 
-@dataclass(frozen=True)
-class CreateActionOptions:
-    kind: CreateKind
-    name: str = ""
-    project_path: Path | None = None
-    destination_path: Path | None = None
-    module_kind: ModuleKind = ModuleKind.RUNTIME
-    link_type: LinkType = LinkType.SHARED
-    pch: str = ""
-    public_dependencies: tuple[str, ...] = ()
-    private_dependencies: tuple[str, ...] = ()
-    optional_public_dependencies: tuple[str, ...] = ()
-    optional_private_dependencies: tuple[str, ...] = ()
-    enablements: tuple[str, ...] | None = None
-    dry_run: bool = False
-
-
 def command_request(
     action: Action,
     context: RequestContext = RequestContext(),
@@ -150,17 +131,6 @@ def command_request(
     if action in {Action.PATH, Action.OPEN}:
         value = options if isinstance(options, LocationActionOptions) else LocationActionOptions()
         return LocationRequest(context, output, action, value.location, value.all_locations)
-    if action is Action.CREATE_MODULE:
-        assert isinstance(options, CreateActionOptions)
-        return ModuleCreationRequest(
-            context, output, options.name, options.project_path, options.destination_path,
-            options.module_kind, options.link_type, options.pch, options.public_dependencies,
-            options.private_dependencies, options.optional_public_dependencies,
-            options.optional_private_dependencies, options.enablements, options.dry_run,
-        )
-    if action is Action.CREATE_PROJECT:
-        assert isinstance(options, CreateActionOptions)
-        return ProjectCreationRequest(context, output, options.name, options.destination_path, options.dry_run)
     if options is not None:
         raise ValueError(f"{action.value} does not accept options")
     return SimpleRequest(context, output, action)
