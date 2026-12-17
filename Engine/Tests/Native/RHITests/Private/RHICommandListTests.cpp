@@ -911,7 +911,7 @@ namespace Durin::RHICommandListTest
 			"Draw1", "Draw6", "Draw5", "Draw2", "EndRenderPass"}));
 	}
 
-	TEST_F(FScheduledCommandListTests, DefaultTranslationBudgetKeepsExactFitAndOversizedListsIntact)
+	TEST_F(FScheduledCommandListTests, TranslationBudgetKeepsExactFitAndOversizedListsIntact)
 	{
 		FParallelTestContext Context;
 		FScopedDynamicRHI ScopedRHI(Context);
@@ -920,20 +920,29 @@ namespace Durin::RHICommandListTest
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
 		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Budget");
 		FRHICommandList::FChildren Children;
+		constexpr uint32 Limit = 4;
+		FScopedTranslateBudget Budget(Limit);
+		std::vector<std::string> Expected{"BeginRenderPass"};
 		uint32 Id = 3;
-		for (const uint32 Commands : {100u, 156u, 257u, 1u})
+		for (const uint32 Commands : {1u, Limit - 1, Limit + 1, 1u})
 		{
 			auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
-			for (uint32 Index = 0; Index < Commands; ++Index) Child.Draw({.VertexCount = Id});
+			for (uint32 Index = 0; Index < Commands; ++Index)
+			{
+				Child.Draw({.VertexCount = Id});
+				Expected.push_back(std::format("Draw{}", Id));
+			}
 			Child.FinishRecording();
 			ASSERT_EQ(Child.WaitAndGetNumRecordedCommands(), Commands);
 			++Id;
 		}
 		Parent.InsertParallelRenderPass(Pass, std::move(Children));
 		Executor.Submit(ERHISubmitFlags::FlushRHIThread);
+		// Each finalized context reports its last draw. Only the first two lists fit together.
 		std::ranges::sort(Context.Finalized);
 		EXPECT_EQ(Context.Finalized, (std::vector<uint32>{4, 5, 6}));
-		EXPECT_EQ(Context.Operations.size(), 516u);
+		Expected.emplace_back("EndRenderPass");
+		EXPECT_EQ(Context.Operations, Expected);
 	}
 
 	template<typename T>
@@ -3627,8 +3636,7 @@ namespace Durin::RHICommandListTest
 		FBufferRHIRef Destination = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"Destination", 64, 4, EBufferUsageFlags::DestinationCopy));
 		struct FCase { int32 Budget; bool bSupported = true; };
-		for (const auto& Case : {FCase{-1}, FCase{1}, FCase{3}, FCase{4}, FCase{0}, FCase{DefaultMaxCommandsPerTranslate},
-			FCase{-1, false}})
+		for (const auto& Case : {FCase{-1}, FCase{1}, FCase{3}, FCase{4}, FCase{0}, FCase{-1, false}})
 		{
 			SCOPED_TRACE(Case.Budget);
 			FOwner Owner;

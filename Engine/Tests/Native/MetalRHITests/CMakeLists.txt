@@ -77,7 +77,6 @@ durin_add_native_test(MetalSkyLightingTests
     TIMEOUT 600
 )
 
-# Cook once, retire the producer, then exercise two real device lifetimes.
 durin_add_native_test(MetalCookedScenePreparationTests
     KIND qualification
     DOMAINS renderer shader asset-cook
@@ -94,6 +93,6 @@ durin_add_native_test(MetalCookedScenePreparationTests
     REQUIREMENT_RATIONALE "Builds binary material/fixed products before retiring ShaderBuild for cooked runtime qualification."
     ENVIRONMENTS authored-shaders
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-    HEAVY_RUNTIME_RATIONALE "Exercises compiler-free native Metal scene preparation, first draw, scene release and device recreation."
+    HEAVY_RUNTIME_RATIONALE "Exercises compiler-free native Metal scene preparation, first draw and scene release."
     TIMEOUT 300
 )

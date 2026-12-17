@@ -631,7 +631,7 @@ namespace Durin
 								 );
 				TemporalState.GetVolumetricCloudHistory().Abort();
 				TemporalState.Invalidate(
-					ESceneViewDiscontinuity::DeviceInvalidation
+					ESceneViewDiscontinuity::ExplicitCameraCut
 				);
 				(*Results)[27] = TemporalState.GetVolumetricCloudHistory()
 									 .GetRetainedBytes()

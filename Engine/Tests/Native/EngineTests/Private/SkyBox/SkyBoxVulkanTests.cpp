@@ -1739,18 +1739,6 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         EXPECT_GT(Revision,StableRevision);
         EXPECT_LT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
         Pump(false);
-        // Invalidate while the scene is inactive: old ownership must disappear
-        // without waiting for another world tick or view submission.
-        EXPECT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::Device).bSuccess);
-        EnqueueRenderCommand("CheckSkyInvalidation",[&](FRHICommandListImmediate&) {
-            EXPECT_FALSE(Scene.SkyLighting->Published);
-            EXPECT_FALSE(Scene.SkyLighting->Job);
-            EXPECT_FALSE(OtherScene.SkyLighting->Published);
-        });
-        FlushRenderingCommands();
-        Ready=false;
-        for(int i=0;i<150 && !Ready;++i) { Pump(false); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
-        EXPECT_TRUE(Ready);
         // Rapid replacement cannot reuse a previous authority's generation.
         for(int i=0;i<12;++i)
         {

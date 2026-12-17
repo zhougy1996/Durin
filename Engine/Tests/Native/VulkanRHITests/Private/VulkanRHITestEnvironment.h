@@ -28,7 +28,6 @@ namespace Durin::VulkanRHI
 
 		[[nodiscard]] auto Initialize(const char* ExecutionMode,
 			FRHIInitializationContext Context = GetVulkanTestInitializationContext()) -> bool;
-		auto Shutdown() -> void;
 		auto RunVariant(const std::function<void()>& Body) const -> void;
 
 	private:

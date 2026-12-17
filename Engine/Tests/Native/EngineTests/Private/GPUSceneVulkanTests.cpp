@@ -111,7 +111,7 @@ namespace Durin
 		}
 	}
 
-	TEST(FGPUSceneVulkanTests, UploadsPatchesGrowthAndRecoveryMatchMirrorBytes)
+	TEST(FGPUSceneVulkanTests, UploadsPatchesAndGrowthMatchMirrorBytes)
 	{
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 		FModuleManager::Get().LoadModule("RenderCore");
@@ -141,13 +141,12 @@ namespace Durin
 					Math::TranslationMatrix(FVector3(1e12 + Id, 0.0, 0.0)), false);
 			};
 			std::array<FRHIGPUBufferReadback, 3> BufferReadbacks;
-			auto Run = [&](bool ExpectUpload, bool Recover = false, bool Reject = false, bool CancelReadbacks = false,
+			auto Run = [&](bool ExpectUpload, bool Reject = false, bool CancelReadbacks = false,
 				FGPUSceneDynamicAllocation* Recycle = nullptr) {
 				EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate& Commands) {
 					FRendererResourceCoordinator Coordinator;
 					FRendererRDGAllocator Allocator(Coordinator);
 					Scene->UpdateAllPrimitiveSceneInfos();
-					if (Recover) Scene->GPUScene->ReleaseRHI();
 					FRDGBuilder Graph;
 					Graph.Configure({.bEnablePassCulling = true});
 					auto Update = Scene->GPUScene->Update(Graph);
@@ -157,7 +156,6 @@ namespace Durin
 						return;
 					}
 					EXPECT_EQ(Update.UploadBytes != 0, ExpectUpload);
-					if (Recover) EXPECT_EQ(Update.BufferRebuilds, 3u);
 					const auto SceneParameters = Scene->GPUScene->GetShaderParameters(Graph);
 					const std::array Buffers{SceneParameters.GPUScenePrimitiveSceneData,
 						SceneParameters.GPUSceneInstanceSceneData, SceneParameters.GPUSceneInstancePayloadData};
@@ -250,7 +248,7 @@ namespace Durin
 				});
 				FlushRenderingCommands();
 			};
-			Add(1); Run(true, false, true); Run(true); Run(false); Run(false, false, false, true); Run(false);
+			Add(1); Run(true, true); Run(true); Run(false); Run(false, false, true); Run(false);
 			FPrimitiveCustomData Custom; Custom.Values[4] = 42.f;
 			Scene->UpdatePrimitiveCustomData(FPrimitiveComponentId{1}, Custom);
 			Run(true); Run(false);
@@ -259,7 +257,7 @@ namespace Durin
 			Instances->push_back({10, Math::TranslationMatrix(FVector3(7.0, 0.0, 0.0)), Custom});
 			Instances->push_back({20, FMatrix(1.0), {}});
 			Scene->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, Instances);
-			Run(true); Run(false); Run(true, true); Run(false);
+			Run(true); Run(false);
             FGPUSceneDynamicAllocation Dynamic;
             EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate&) {
                 Dynamic = Scene->GPUScene->AllocateDynamicPrimitiveRange(4);
@@ -269,7 +267,7 @@ namespace Durin
                         Math::TranslationMatrix(FVector3(1e12 + 13.0 + Index, 0.0, 0.0)), RenderData.LocalBounds, PrimitiveData, InstanceData));
                 }
             });
-            FlushRenderingCommands(); Run(true, false, false, false, &Dynamic); Run(false);
+			FlushRenderingCommands(); Run(true, false, false, &Dynamic); Run(false);
             EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate&) { Scene->GPUScene->ReleaseDynamicPrimitiveRange(Dynamic); });
             FlushRenderingCommands(); Run(false);
             Add(4); Run(true); Run(false);

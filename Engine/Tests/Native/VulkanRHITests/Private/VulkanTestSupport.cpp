@@ -61,17 +61,6 @@ namespace Durin::VulkanRHI
 		auto& Device = *GetTestDevice(RHI);
 		Device.PollQueues();
 	}
-	auto GetVulkanGPUTimingStatisticsForTest(FVulkanDynamicRHI& RHI)
-		-> FVulkanGPUTimingStatistics
-	{
-		if (IsInRHIThread())
-			return GetTestDevice(RHI)->GetGPUTimingManager().Snapshot();
-		FVulkanGPUTimingStatistics Result;
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [&]() {
-			Result = GetTestDevice(RHI)->GetGPUTimingManager().Snapshot();
-		});
-		return Result;
-	}
 	auto ReserveVulkanUniformBufferBackingForTest(uint32 Size) -> std::shared_ptr<void>
 	{
 		auto* Device = GetTestDevice();

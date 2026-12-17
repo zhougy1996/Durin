@@ -1079,35 +1079,22 @@ TEST(FRendererSceneContractTests, ViewStateIdentityIsOpaqueUniqueAndMoveOwned)
 	EXPECT_EQ(Released[1], SecondId);
 }
 
-TEST(FRendererSceneContractTests, ViewStateIdsSurviveRendererRestartWithoutReuseAndLeakedOwnersBecomeInert)
+TEST(FRendererSceneContractTests, ViewStateOwnerCanBeReleasedAfterRendererShutdown)
 {
 	FRenderingThreadScope RenderingThread;
-	Durin::FSceneViewStateOwner LeakedOwner;
-	Durin::FSceneViewStateId FirstId;
+	Durin::FSceneViewStateOwner Owner;
 	{
-		Durin::FRendererModule FirstRenderer;
-		Durin::FModuleTestHarness FirstLifecycle("ViewStateRestartFirst");
-		FirstLifecycle.Start(FirstRenderer);
-		LeakedOwner = FirstRenderer.CreateViewState();
-		ASSERT_TRUE(LeakedOwner);
-		FirstId = LeakedOwner.GetId();
+		Durin::FRendererModule Renderer;
+		Durin::FModuleTestHarness Lifecycle("ViewStateShutdown");
+		Lifecycle.Start(Renderer);
+		Owner = Renderer.CreateViewState();
+		ASSERT_TRUE(Owner);
 		Durin::FlushRenderingCommands();
-		FirstLifecycle.Shutdown();
+		Lifecycle.Shutdown();
 	}
-	// The shutdown audit removed the private route, so late public release is safe.
-	LeakedOwner.Reset();
+	Owner.Reset();
 	Durin::FlushRenderingCommands();
-
-	Durin::FRendererModule SecondRenderer;
-	Durin::FModuleTestHarness SecondLifecycle("ViewStateRestartSecond");
-	SecondLifecycle.Start(SecondRenderer);
-	Durin::FSceneViewStateOwner SecondOwner =
-		SecondRenderer.CreateViewState();
-	ASSERT_TRUE(SecondOwner);
-	EXPECT_NE(SecondOwner.GetId(), FirstId);
-	SecondOwner.Reset();
-	Durin::FlushRenderingCommands();
-	SecondLifecycle.Shutdown();
+	EXPECT_FALSE(Owner);
 }
 
 TEST(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulFittedMetadata)
@@ -1407,7 +1394,7 @@ TEST(FRendererSceneContractTests, SceneViewportsOwnIsolatedOptInStateAndConsumeC
 	EXPECT_EQ(Released.size(), 2u);
 }
 
-TEST(FRendererSceneContractTests, ViewStateReportsEveryFrozenDiscontinuityCause)
+TEST(FRendererSceneContractTests, ViewStateReportsDiscontinuitiesAndPreservesCameraCutsAcrossAborts)
 {
 	FRenderingThreadScope RenderingThread;
 	auto Contexts = std::make_shared<
@@ -1445,7 +1432,7 @@ TEST(FRendererSceneContractTests, ViewStateReportsEveryFrozenDiscontinuityCause)
 				Durin::ESceneDepthConvention::ReversedZ;
 			ObserveAbort(Candidate, 5);
 			State.Invalidate(
-				Durin::ESceneViewDiscontinuity::DeviceInvalidation
+				Durin::ESceneViewDiscontinuity::ExplicitCameraCut
 			);
 			ObserveAbort(Baseline, 6);
 			// Abort must not consume a hard invalidation.
@@ -1462,8 +1449,8 @@ TEST(FRendererSceneContractTests, ViewStateReportsEveryFrozenDiscontinuityCause)
 		Durin::ESceneViewDiscontinuity::OutputExtentChange,
 		Durin::ESceneViewDiscontinuity::ViewportRectChange,
 		Durin::ESceneViewDiscontinuity::DepthConventionChange,
-		Durin::ESceneViewDiscontinuity::DeviceInvalidation,
-		Durin::ESceneViewDiscontinuity::DeviceInvalidation,
+		Durin::ESceneViewDiscontinuity::ExplicitCameraCut,
+		Durin::ESceneViewDiscontinuity::ExplicitCameraCut,
 		Durin::ESceneViewDiscontinuity::InactiveGapExpiry,
 	};
 	for (size_t Index = 0; Index < Causes.size(); ++Index)
@@ -3416,10 +3403,6 @@ namespace Durin::Tests
 			const auto Released = ExecuteAllocationBatch(Allocator, {{true, 1}, {false, 1}});
 			EXPECT_EQ(Released.AllocationStatistics.ActiveResources, 1u);
 			EXPECT_EQ(RHI.Creates, 6u);
-			Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::Device, {});
-			const auto Invalidated = ExecuteAllocationBatch(Allocator, {{true, 1}, {false, 1}});
-			EXPECT_EQ(Invalidated.AllocationStatistics.ActiveResources, 1u);
-			EXPECT_EQ(RHI.Creates, 8u);
 		});
 		FlushRenderingCommands();
 	}

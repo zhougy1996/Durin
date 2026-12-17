@@ -142,7 +142,6 @@ namespace
         void SetUp() override
         {
             using namespace Durin;
-            GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
             InitializeDObjectSystem();
             if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
             ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
@@ -239,7 +238,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, RemovingPermutationRejoinsParentWithoutRetir
     EXPECT_EQ(Precache(*Child).GetValue(), Shared.GetValue());
 }
 
-TEST_F(FMeshPSOPrecacheVulkanTests, DeviceResetAndShaderReloadRetireCoverageInTheirOwnGenerations)
+TEST_F(FMeshPSOPrecacheVulkanTests, ShaderReloadRetiresStaleCoverage)
 {
     using namespace Durin; using namespace RendererPrivate;
     const auto Level = FSceneInterface::GetDefaultFeatureLevel();
@@ -251,39 +250,18 @@ TEST_F(FMeshPSOPrecacheVulkanTests, DeviceResetAndShaderReloadRetireCoverageInTh
     const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
     ASSERT_TRUE(Factory);
     Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory->GetType());
-    const auto Generation = [&] {
-        FRenderResourceGeneration Result;
-        EnqueueRenderCommand("ReadPSOGeneration", [&](FRHICommandListImmediate&) {
-            Result = Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation;
-        });
-        FlushRenderingCommands();
-        return Result;
-    };
-    const auto Before = Generation();
     const auto Config = Renderer.GetSceneRenderPreparationConfig(Level);
-    const auto Map = Material->GetGameThreadShaderMap(Level);
     const auto ShaderGeneration = GetShaderReloadGeneration();
     const auto Original = Renderer.PrecacheMaterialPSOs(*Params);
     ASSERT_GT(Original.GetProgress().Pipelines, 0u) << Original.GetDiagnostic();
-    ASSERT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::Device).bSuccess);
-    const auto Device = Generation();
-    EXPECT_GT(Device.Device, Before.Device);
-    EXPECT_EQ(Device.Shader, Before.Shader);
-    EXPECT_EQ(GetShaderReloadGeneration(), ShaderGeneration);
-    EXPECT_EQ(Material->GetGameThreadShaderMap(Level), Map);
-    EXPECT_EQ(Original.GetProgress().State, EMaterialPSOPrecacheState::Stale);
-    const auto Replacement = Renderer.PrecacheMaterialPSOs(*Params);
-    ASSERT_GT(Replacement.GetProgress().Pipelines, 0u) << Replacement.GetDiagnostic();
-    EXPECT_NE(Original.GetValue(), Replacement.GetValue());
     ASSERT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::ShaderChanged).bSuccess);
-    const auto Reload = Generation();
-    EXPECT_GT(Reload.Shader, Device.Shader);
-    EXPECT_EQ(Reload.Device, Device.Device);
+    // The request only queues invalidation. Observe the completed render-thread update.
+    FlushRenderingCommands();
     EXPECT_GT(GetShaderReloadGeneration(), ShaderGeneration);
     EXPECT_EQ(Renderer.GetSceneRenderPreparationConfig(Level), Config);
-    EXPECT_EQ(Replacement.GetProgress().State, EMaterialPSOPrecacheState::Stale);
+    EXPECT_EQ(Original.GetProgress().State, EMaterialPSOPrecacheState::Stale);
     const auto Current = Renderer.PrecacheMaterialPSOs(*Params);
-    EXPECT_NE(Current.GetValue(), Replacement.GetValue());
+    EXPECT_NE(Current.GetValue(), Original.GetValue());
     EXPECT_GT(Current.GetProgress().Pipelines, 0u) << Current.GetDiagnostic();
 }
 

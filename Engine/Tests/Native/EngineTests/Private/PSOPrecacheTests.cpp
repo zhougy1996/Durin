@@ -640,13 +640,13 @@ TEST(FPSOPrecacheTests, SharedMapResourcesCollectIndependentlyAndReleaseAfterCan
 	EXPECT_EQ(Manager.GetPendingRequestCount(), 0u);
 }
 
-TEST(FPSOPrecacheTests, DeviceInvalidationDuringCollectionDiscardsTheBatch)
+TEST(FPSOPrecacheTests, InvalidationDuringCollectionDiscardsTheBatch)
 {
 	using namespace Durin;
 	FMaterialPSORequestManager Manager;
 	const auto Request = Manager.PrecachePSOs(MaterialPSOTestParams(), [&](const auto& Input, auto& Items) -> FPSOCollectorResult {
-		std::thread DeviceReset([&] { Manager.Invalidate(); });
-		DeviceReset.join();
+		std::thread InvalidateRequests([&] { Manager.Invalidate(); });
+		InvalidateRequests.join();
 		EXPECT_TRUE(Input.Material);
 		Items.emplace_back();
 		return {};

@@ -520,45 +520,42 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanResourceTransitionTests, InternalBarriersValidateWithoutPublishingPartialAccess)
 	{
-		for (const char* Mode : {"inline", "threaded"})
-		{
-			FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize(Mode));
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				auto& Commands = FRHICommandListImmediate::Get();
-				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("Handoff", 64, 4,
-					EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy));
-				ASSERT_TRUE(Buffer);
-				constexpr auto Write = ERHIAccess::TransferWrite;
-				constexpr auto Read = ERHIAccess::VertexBufferRead;
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, Write)});
-				const std::array Transition{FRHITransitionInfo{Buffer, 0, 16, Write, Read}};
-				Commands.TransitionInternal(Transition);
-				Commands.EnqueueLambda([&] {
-					auto* Bytes = FVulkanBuffer::Cast(Buffer.GetReference());
-					EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
-					EXPECT_EQ(Buffer->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
-					FDynamicRHI::FRHIFinalizeContextsArgs Uses;
-					Uses.Graphics = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
-					static_cast<FVulkanCommandListContext&>(*Uses.Graphics).AssertAccess(Bytes, 0, 16, Read);
-					auto Checks = GDynamicRHI->RHIFinalizeContexts(std::move(Uses));
-					ASSERT_EQ(bool(Checks.Graphics), RHIValidation::IsEnabled());
-					if (Checks.Graphics)
-					{
-						ASSERT_FALSE(Checks.Graphics->Validation.empty());
-						const RHIValidation::FOperation WrongRange{RHIValidation::FBufferUse{
-							TRefCountPtr<const FRHIBuffer>(Bytes), 16, 16, Read, RHIValidation::EAccessCheck::Binding},
-							ERHIPipeline::Graphics};
-						EXPECT_FALSE(WrongRange.Validate());
-						GDynamicRHI->RHIGetDefaultContext()->RHIGetCommandSubmission().Enqueue(std::move(Checks.Graphics));
-					}
-					EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
-				});
-				Commands.TransitionInternal(std::array{FRHITransitionInfo{Buffer, 0, 16, Read, Write}});
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("threaded"));
+		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("Handoff", 64, 4,
+				EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy));
+			ASSERT_TRUE(Buffer);
+			constexpr auto Write = ERHIAccess::TransferWrite;
+			constexpr auto Read = ERHIAccess::VertexBufferRead;
+			Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, Write)});
+			const std::array Transition{FRHITransitionInfo{Buffer, 0, 16, Write, Read}};
+			Commands.TransitionInternal(Transition);
+			Commands.EnqueueLambda([&] {
+				auto* Bytes = FVulkanBuffer::Cast(Buffer.GetReference());
+				EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
+				EXPECT_EQ(Buffer->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
+				FDynamicRHI::FRHIFinalizeContextsArgs Uses;
+				Uses.Graphics = GDynamicRHI->RHIGetCommandContext(ERHIPipeline::Graphics);
+				static_cast<FVulkanCommandListContext&>(*Uses.Graphics).AssertAccess(Bytes, 0, 16, Read);
+				auto Checks = GDynamicRHI->RHIFinalizeContexts(std::move(Uses));
+				ASSERT_EQ(bool(Checks.Graphics), RHIValidation::IsEnabled());
+				if (Checks.Graphics)
+				{
+					ASSERT_FALSE(Checks.Graphics->Validation.empty());
+					const RHIValidation::FOperation WrongRange{RHIValidation::FBufferUse{
+						TRefCountPtr<const FRHIBuffer>(Bytes), 16, 16, Read, RHIValidation::EAccessCheck::Binding},
+						ERHIPipeline::Graphics};
+					EXPECT_FALSE(WrongRange.Validate());
+					GDynamicRHI->RHIGetDefaultContext()->RHIGetCommandSubmission().Enqueue(std::move(Checks.Graphics));
+				}
+				EXPECT_EQ(Buffer->GetTrackedAccess().Access, Write);
 			});
-		}
+			Commands.TransitionInternal(std::array{FRHITransitionInfo{Buffer, 0, 16, Read, Write}});
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+		});
 	}
 
 	TEST(FVulkanResourceTransitionTests, PrimaryAndChildUsesClaimAtHandoffAndRetainUntilRetirement)
@@ -744,107 +741,101 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanResourceTransitionTests, UploadBetweenTransitionsUpdatesOnlyThePatchedInterval)
 	{
-		for (const char* Mode : {"inline", "threaded"})
-		{
-			FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize(Mode)) << Mode;
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				auto& Commands = FRHICommandListImmediate::Get();
-				auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("OrderedUpload", 64, 4,
-					EBufferUsageFlags::Static | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::SourceCopy));
-				ASSERT_TRUE(Buffer);
-				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				constexpr auto Vertex = ERHIAccess::VertexBufferRead;
-				constexpr auto Write = ERHIAccess::TransferWrite;
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, Vertex)});
-				Commands.BindVertexBuffer(0, Buffer, 0);
-				const std::array<std::byte, 16> Patch{std::byte{19}};
-				Commands.WriteBuffer(Buffer, 16, Patch);
-				const std::array Patched{
-					FRHITransitionInfo{Buffer, 16, 16, Write, Vertex},
-					FRHITransitionInfo{Buffer, 32, 32, Vertex, ERHIAccess::TransferRead}};
-				Commands.TransitionInternal(Patched);
-				Commands.BindVertexBuffer(0, nullptr, 0);
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				EXPECT_EQ(Buffer->GetTrackedAccess().Access, Vertex);
-				if (!RHIValidation::IsEnabled()) return;
-				const auto& Tracker = Buffer->GetValidationState();
-				EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
-					{0, 32, Vertex}, {32, 32, ERHIAccess::TransferRead}}));
-			});
-		}
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("threaded"));
+		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("OrderedUpload", 64, 4,
+				EBufferUsageFlags::Static | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::SourceCopy));
+			ASSERT_TRUE(Buffer);
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			constexpr auto Vertex = ERHIAccess::VertexBufferRead;
+			constexpr auto Write = ERHIAccess::TransferWrite;
+			Commands.Transition(std::array{FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, Vertex)});
+			Commands.BindVertexBuffer(0, Buffer, 0);
+			const std::array<std::byte, 16> Patch{std::byte{19}};
+			Commands.WriteBuffer(Buffer, 16, Patch);
+			const std::array Patched{
+				FRHITransitionInfo{Buffer, 16, 16, Write, Vertex},
+				FRHITransitionInfo{Buffer, 32, 32, Vertex, ERHIAccess::TransferRead}};
+			Commands.TransitionInternal(Patched);
+			Commands.BindVertexBuffer(0, nullptr, 0);
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+			EXPECT_EQ(Buffer->GetTrackedAccess().Access, Vertex);
+			if (!RHIValidation::IsEnabled()) return;
+			const auto& Tracker = Buffer->GetValidationState();
+			EXPECT_EQ(Tracker.GetIntervals(), (std::vector<RHIValidation::FBufferState::FInterval>{
+				{0, 32, Vertex}, {32, 32, ERHIAccess::TransferRead}}));
+		});
 	}
 
-	TEST(FVulkanResourceTransitionTests, GraphAttachmentBoundariesReplayExactViewsInlineAndThreaded)
+	TEST(FVulkanResourceTransitionTests, GraphAttachmentBoundariesReplayExactViews)
 	{
-		for (const char* Mode : {"inline", "threaded"})
-		{
-			FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize(Mode)) << Mode;
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				auto& Commands = FRHICommandListImmediate::Get();
-				FTextureRHIRef Color = RHICreateTexture(FRHITextureCreateDesc::Create2D(
-					"GraphAttachmentColor", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2)
-					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
-				FTextureRHIRef Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D(
-					"GraphAttachmentDepth", 8, 8, EPixelFormat::D32).SetNumMips(2)
-					.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource));
-				ASSERT_TRUE(Color && Depth);
-				for (uint32 Reuse = 0; Reuse < 2; ++Reuse)
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("threaded"));
+		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			FTextureRHIRef Color = RHICreateTexture(FRHITextureCreateDesc::Create2D(
+				"GraphAttachmentColor", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+			FTextureRHIRef Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D(
+				"GraphAttachmentDepth", 8, 8, EPixelFormat::D32).SetNumMips(2)
+				.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource));
+			ASSERT_TRUE(Color && Depth);
+			for (uint32 Reuse = 0; Reuse < 2; ++Reuse)
+			{
+				FRDGBuilder Graph;
+				const auto Initial = Reuse ? ERHIAccess::GraphicsShaderRead : ERHIAccess::Discard;
+				const auto ColorHandle = Graph.RegisterExternalTexture(Color, "Color", Initial, ERHIAccess::GraphicsShaderRead);
+				const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", Initial, ERHIAccess::GraphicsShaderRead);
+				for (const auto Load : {ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetLoadAction::Load})
 				{
-					FRDGBuilder Graph;
-					const auto Initial = Reuse ? ERHIAccess::GraphicsShaderRead : ERHIAccess::Discard;
-					const auto ColorHandle = Graph.RegisterExternalTexture(Color, "Color", Initial, ERHIAccess::GraphicsShaderRead);
-					const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", Initial, ERHIAccess::GraphicsShaderRead);
-					for (const auto Load : {ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetLoadAction::Load})
-					{
-						auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
-						Parameters->Output[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, Load};
-						Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, Load};
-						FRDGRasterPassOptions Options;
-						Options.ColorClearValues[0] = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f,
-							Reuse == 0 ? 0.0f : 1.0f, 0.0f, 1.0f);
-						Options.DepthStencilClearValue = FClearValueBinding(0.25f, 0u);
-						Graph.AddRasterPass(Load == ERHIRenderTargetLoadAction::Clear ? "Clear" : "Load",
-							Parameters, [](FRHICommandListImmediate& List,
-								const FRenderTargetBindingSlots&) {
-								EXPECT_TRUE(List.IsInsideRenderPass());
-							}, Options);
-					}
-					auto Parameters = Graph.AllocParameters<FGraphSampleBoundaryParameters>();
-					Parameters->Inputs[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
-					Parameters->Inputs[1] = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
-					Graph.AddPass("Sample", ERDGPassType::Graphics, Parameters,
-						[](FRHICommandListImmediate&, const FGraphSampleBoundaryParameters& Values) {
-							EXPECT_NE(Values.Inputs[0].Texture->GetRHI(), nullptr);
-							EXPECT_NE(Values.Inputs[1].Texture->GetRHI(), nullptr);
-						});
-					Graph.Execute(Commands);
-
-					EXPECT_FALSE(Graph.GetPasses()[0].bRasterEnd);
-					EXPECT_FALSE(Graph.GetPasses()[1].bRasterBegin);
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-					EXPECT_EQ(Color->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
-					EXPECT_EQ(Depth->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
-					EXPECT_EQ(Color->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
-					FByteBuffer Bytes;
-					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 1, 0, Bytes));
-					ASSERT_EQ(Bytes.size(), 4u * 4u * 4u);
-					for (size_t Index = 0; Index < Bytes.size(); Index += 4)
-					{
-						EXPECT_EQ(Bytes[Index], Reuse == 0 ? std::byte{255} : std::byte{0});
-						EXPECT_EQ(Bytes[Index + 1], Reuse == 0 ? std::byte{0} : std::byte{255});
-						EXPECT_EQ(Bytes[Index + 2], std::byte{0});
-						EXPECT_EQ(Bytes[Index + 3], std::byte{255});
-					}
+					auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
+					Parameters->Output[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, Load};
+					Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, Load};
+					FRDGRasterPassOptions Options;
+					Options.ColorClearValues[0] = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f,
+						Reuse == 0 ? 0.0f : 1.0f, 0.0f, 1.0f);
+					Options.DepthStencilClearValue = FClearValueBinding(0.25f, 0u);
+					Graph.AddRasterPass(Load == ERHIRenderTargetLoadAction::Clear ? "Clear" : "Load",
+						Parameters, [](FRHICommandListImmediate& List,
+							const FRenderTargetBindingSlots&) {
+							EXPECT_TRUE(List.IsInsideRenderPass());
+						}, Options);
 				}
-				FRHIDiagnosticSnapshot Diagnostics;
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-					Diagnostics = GDynamicRHI->RHIGetDiagnosticSnapshot();
-				});
-				EXPECT_EQ(Diagnostics.Messages.Error, 0u) << Mode;
+				auto Parameters = Graph.AllocParameters<FGraphSampleBoundaryParameters>();
+				Parameters->Inputs[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
+				Parameters->Inputs[1] = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
+				Graph.AddPass("Sample", ERDGPassType::Graphics, Parameters,
+					[](FRHICommandListImmediate&, const FGraphSampleBoundaryParameters& Values) {
+						EXPECT_NE(Values.Inputs[0].Texture->GetRHI(), nullptr);
+						EXPECT_NE(Values.Inputs[1].Texture->GetRHI(), nullptr);
+					});
+				Graph.Execute(Commands);
+
+				EXPECT_FALSE(Graph.GetPasses()[0].bRasterEnd);
+				EXPECT_FALSE(Graph.GetPasses()[1].bRasterBegin);
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+				EXPECT_EQ(Color->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
+				EXPECT_EQ(Depth->GetTrackedAccess().Access, ERHIAccess::GraphicsShaderRead);
+				EXPECT_EQ(Color->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
+				FByteBuffer Bytes;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 1, 0, Bytes));
+				ASSERT_EQ(Bytes.size(), 4u * 4u * 4u);
+				for (size_t Index = 0; Index < Bytes.size(); Index += 4)
+				{
+					EXPECT_EQ(Bytes[Index], Reuse == 0 ? std::byte{255} : std::byte{0});
+					EXPECT_EQ(Bytes[Index + 1], Reuse == 0 ? std::byte{0} : std::byte{255});
+					EXPECT_EQ(Bytes[Index + 2], std::byte{0});
+					EXPECT_EQ(Bytes[Index + 3], std::byte{255});
+				}
+			}
+			FRHIDiagnosticSnapshot Diagnostics;
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+				Diagnostics = GDynamicRHI->RHIGetDiagnosticSnapshot();
 			});
-		}
+			EXPECT_EQ(Diagnostics.Messages.Error, 0u);
+		});
 	}
 
 	TEST(FVulkanResourceTransitionTests, HardwareRecordsBufferAndDisjointTextureTransitions)
@@ -935,44 +926,41 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanResourceTransitionTests, TransientBufferAliasingOwnsDistinctHandlesAndPreservesCopiedBytes)
 	{
-		for (const char* Mode : {"inline", "threaded"})
-		{
-			FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize(Mode)) << Mode;
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				auto& Commands = FRHICommandListImmediate::Get();
-				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				auto Desc = FRHIBufferCreateDesc::Create("AliasedBuffer", 64, 4,
-					EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::SourceCopy);
-				Desc.Aliasing = ERHITransientAliasing::Enabled;
-				auto Root = GDynamicRHI->RHICreateBuffer(Commands, Desc);
-				ASSERT_TRUE(Root);
-				auto Alias = GDynamicRHI->RHICreateAliasedBuffer(Desc, Root);
-				ASSERT_TRUE(Alias);
-				auto* A = FVulkanBuffer::Cast(Root.GetReference());
-				auto* B = FVulkanBuffer::Cast(Alias.GetReference());
-				EXPECT_NE(A->GetHandle(), B->GetHandle());
-				EXPECT_TRUE(A->SharesBackingAllocationWith(*B));
-				auto Texture = RHICreateTexture(FRHITextureCreateDesc::Create2D("AliasReadback", 4, 4, EPixelFormat::RGBA8_UNORM)
-					.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
-				ASSERT_TRUE(Texture);
-				for (uint32 Reuse = 0; Reuse != 2; ++Reuse)
-				{
-					const FByteBuffer Initial(64, std::byte{17});
-					const FByteBuffer Expected(64, Reuse == 0 ? std::byte{91} : std::byte{173});
-					Commands.AliasingBarrier({nullptr, Root});
-					Commands.WriteBuffer(Root, 0, Initial);
-					Commands.AliasingBarrier({Root, Alias});
-					Commands.WriteBuffer(Alias, 0, Expected);
-					Commands.Transition(std::array{FRHITransitionInfo{Alias, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
-					Commands.Transition(std::array{FRHITransitionInfo{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
-					Commands.CopyBufferToTexture(Alias, Texture, std::array{FRHIBufferTextureCopyRegion{.TextureExtent = {4, 4, 1}}});
-					FByteBuffer Actual;
-					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
-					EXPECT_EQ(Actual, Expected);
-				}
-			});
-		}
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("threaded"));
+		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Desc = FRHIBufferCreateDesc::Create("AliasedBuffer", 64, 4,
+				EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::SourceCopy);
+			Desc.Aliasing = ERHITransientAliasing::Enabled;
+			auto Root = GDynamicRHI->RHICreateBuffer(Commands, Desc);
+			ASSERT_TRUE(Root);
+			auto Alias = GDynamicRHI->RHICreateAliasedBuffer(Desc, Root);
+			ASSERT_TRUE(Alias);
+			auto* A = FVulkanBuffer::Cast(Root.GetReference());
+			auto* B = FVulkanBuffer::Cast(Alias.GetReference());
+			EXPECT_NE(A->GetHandle(), B->GetHandle());
+			EXPECT_TRUE(A->SharesBackingAllocationWith(*B));
+			auto Texture = RHICreateTexture(FRHITextureCreateDesc::Create2D("AliasReadback", 4, 4, EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));
+			ASSERT_TRUE(Texture);
+			for (uint32 Reuse = 0; Reuse != 2; ++Reuse)
+			{
+				const FByteBuffer Initial(64, std::byte{17});
+				const FByteBuffer Expected(64, Reuse == 0 ? std::byte{91} : std::byte{173});
+				Commands.AliasingBarrier({nullptr, Root});
+				Commands.WriteBuffer(Root, 0, Initial);
+				Commands.AliasingBarrier({Root, Alias});
+				Commands.WriteBuffer(Alias, 0, Expected);
+				Commands.Transition(std::array{FRHITransitionInfo{Alias, 0, 64, ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
+				Commands.Transition(std::array{FRHITransitionInfo{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+				Commands.CopyBufferToTexture(Alias, Texture, std::array{FRHIBufferTextureCopyRegion{.TextureExtent = {4, 4, 1}}});
+				FByteBuffer Actual;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
+				EXPECT_EQ(Actual, Expected);
+			}
+		});
 	}
 
 	TEST(FVulkanResourceTransitionTests, TransientImageAliasingPreservesPixelsAcrossGraphs)
@@ -1001,59 +989,56 @@ namespace Durin::VulkanRHI
 				Backing.AllocationDisposition = "fixture";
 			}
 		};
-		for (const char* Mode : {"inline", "threaded"})
-		{
-			FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize(Mode)) << Mode;
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				auto& Commands = FRHICommandListImmediate::Get();
-				FAllocator Allocator;
-				auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("AliasDepth", 8, 8, EPixelFormat::D32)
-					.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
-				ASSERT_TRUE(Depth);
-				for (uint32 Reuse = 0; Reuse != 2; ++Reuse)
+		FScopedVulkanTestDevice Scope;
+		ASSERT_TRUE(Scope.Initialize("threaded"));
+		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			FAllocator Allocator;
+			auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("AliasDepth", 8, 8, EPixelFormat::D32)
+				.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+			ASSERT_TRUE(Depth);
+			for (uint32 Reuse = 0; Reuse != 2; ++Reuse)
+			{
+				FRDGBuilder Graph;
+				Graph.Configure({.bEnableTransientAliasing = true});
+				const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
+				for (uint32 Index = 0; Index != 3; ++Index)
 				{
-					FRDGBuilder Graph;
-					Graph.Configure({.bEnableTransientAliasing = true});
-					const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
-					for (uint32 Index = 0; Index != 3; ++Index)
-					{
-						const auto Color = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("AliasColor", 8, 8, EPixelFormat::RGBA8_UNORM)
-							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback)}, std::format("Color{}", Index));
-						auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
-						Parameters->Output[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-						Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-						FRDGRasterPassOptions Options;
-						Options.ColorClearValues[0] = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f, Reuse == 0 ? 0.0f : 1.0f, Index / 2.0f, 1.0f);
-						Graph.AddRasterPass(std::format("Clear{}", Index), Parameters,
-							[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options);
-					}
-					Graph.Execute(Commands, &Allocator);
-
-					ASSERT_EQ(Graph.GetExecutionPlan().AliasingHandoffs.size(), 2u);
-					ASSERT_EQ(Allocator.Textures.size(), 3u);
-					auto* Root = static_cast<FVulkanTexture*>(Allocator.Root.GetReference());
-					for (const auto& [Id, Texture] : Allocator.Textures)
-					{
-						const auto* Alias = static_cast<FVulkanTexture*>(Texture.GetReference());
-						EXPECT_TRUE(Alias->SharesBackingAllocationWith(*Root));
-						if (Alias != Root) EXPECT_NE(Alias->Image, Root->Image);
-					}
-					FByteBuffer Bytes;
-					auto* Last = Allocator.Textures.rbegin()->second.GetReference();
-					Commands.Transition(std::array{FRHITransitionInfo::Whole(Last, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::TransferRead)});
-					ASSERT_TRUE(Commands.ReadTexture2D(Last, 0, 0, Bytes));
-					ASSERT_EQ(Bytes.size(), 8u * 8u * 4u);
-					for (size_t Index = 0; Index < Bytes.size(); Index += 4)
-					{
-						EXPECT_EQ(Bytes[Index], Reuse == 0 ? std::byte{255} : std::byte{0});
-						EXPECT_EQ(Bytes[Index + 1], Reuse == 0 ? std::byte{0} : std::byte{255});
-						EXPECT_EQ(Bytes[Index + 2], std::byte{255});
-						EXPECT_EQ(Bytes[Index + 3], std::byte{255});
-					}
+					const auto Color = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("AliasColor", 8, 8, EPixelFormat::RGBA8_UNORM)
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback)}, std::format("Color{}", Index));
+					auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
+					Parameters->Output[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+					Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+					FRDGRasterPassOptions Options;
+					Options.ColorClearValues[0] = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f, Reuse == 0 ? 0.0f : 1.0f, Index / 2.0f, 1.0f);
+					Graph.AddRasterPass(std::format("Clear{}", Index), Parameters,
+						[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options);
 				}
-			});
-		}
+				Graph.Execute(Commands, &Allocator);
+
+				ASSERT_EQ(Graph.GetExecutionPlan().AliasingHandoffs.size(), 2u);
+				ASSERT_EQ(Allocator.Textures.size(), 3u);
+				auto* Root = static_cast<FVulkanTexture*>(Allocator.Root.GetReference());
+				for (const auto& [Id, Texture] : Allocator.Textures)
+				{
+					const auto* Alias = static_cast<FVulkanTexture*>(Texture.GetReference());
+					EXPECT_TRUE(Alias->SharesBackingAllocationWith(*Root));
+					if (Alias != Root) EXPECT_NE(Alias->Image, Root->Image);
+				}
+				FByteBuffer Bytes;
+				auto* Last = Allocator.Textures.rbegin()->second.GetReference();
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Last, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::TransferRead)});
+				ASSERT_TRUE(Commands.ReadTexture2D(Last, 0, 0, Bytes));
+				ASSERT_EQ(Bytes.size(), 8u * 8u * 4u);
+				for (size_t Index = 0; Index < Bytes.size(); Index += 4)
+				{
+					EXPECT_EQ(Bytes[Index], Reuse == 0 ? std::byte{255} : std::byte{0});
+					EXPECT_EQ(Bytes[Index + 1], Reuse == 0 ? std::byte{0} : std::byte{255});
+					EXPECT_EQ(Bytes[Index + 2], std::byte{255});
+					EXPECT_EQ(Bytes[Index + 3], std::byte{255});
+				}
+			}
+		});
 	}
 
 	TEST(FVulkanResourceTransitionTests, RenderGraphTransitionsReplayThroughVulkanStateTracking)

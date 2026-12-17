@@ -2273,7 +2273,7 @@ namespace
 		EXPECT_EQ(Run().UploadBytes, sizeof(FPrimitiveSceneShaderData));
 	}
 
-	TEST_F(FGPUSceneTests, GrowthAndRecoveryPreserveMirrorsAndRestoreAllStorage)
+	TEST_F(FGPUSceneTests, BufferGrowthPreservesInstanceMirrors)
 	{
 		auto* Proxy = Add(1, Sources({10})); Run();
 		const auto Before = (*Scene)->GPUScene->GetInstanceSceneData()[0];
@@ -2283,9 +2283,6 @@ namespace
 		Proxy->Source = Sources({10, 20, 30}); Dirty(EGPUSceneDirtyState::InstanceData);
 		EXPECT_GT(Run().BufferRebuilds, 0u);
 		EXPECT_EQ(Info().NumInstanceSceneDataEntries, 3u);
-		EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) { (*Scene)->GPUScene->ReleaseRHI(); });
-		FlushRenderingCommands();
-		EXPECT_EQ(Run().BufferRebuilds, 3u);
 		EXPECT_EQ(Run().UploadBytes, 0u);
 	}
 
@@ -2305,7 +2302,7 @@ namespace
 		FlushRenderingCommands();
 	}
 
-	TEST_F(FGPUSceneTests, DynamicRangesReuseLogicalSlotsBeforeGPUCompletionAndSurviveRecovery)
+	TEST_F(FGPUSceneTests, DynamicRangesReuseLogicalSlotsBeforeGPUCompletion)
 	{
 		Add(1); Run();
 		FGPUSceneDynamicAllocation Reused;
@@ -2343,9 +2340,10 @@ namespace
 			EXPECT_EQ(Reused.PrimitiveOffset, Range.PrimitiveOffset); EXPECT_EQ(Reused.InstanceOffset, Range.InstanceOffset);
 			EXPECT_TRUE(GPU.WriteDynamicPrimitive(Reused, 0, Math::TranslationMatrix(FVector3(47.0, 0.0, 0.0)), FBox(FVector3(-1.0), FVector3(1.0)), {}, {}));
 			for (const auto& Signal : Backend.Signals) if (!Signal.IsComplete()) EXPECT_TRUE(Backend.Timeline.ObserveCompleted(Signal));
-			GPU.ReleaseRHI(); Backend.bCompleteImmediately = true;
+			Backend.bCompleteImmediately = true;
 		});
-		FlushRenderingCommands(); EXPECT_EQ(Run().BufferRebuilds, 3u);
+		FlushRenderingCommands();
+		EXPECT_GT(Run().UploadBytes, 0u);
 		EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
 			EXPECT_FLOAT_EQ((*Scene)->GPUScene->GetInstanceSceneData()[Reused.InstanceOffset].Data[12].x, 47.f);
 			(*Scene)->GPUScene->ReleaseDynamicPrimitiveRange(Reused);

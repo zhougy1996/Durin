@@ -586,7 +586,6 @@ TEST(FMetalRHIHeadlessTests, FrameEndSubmitsPendingGPUWorkInBothExecutionModes)
 					Durin::ERHIGPUWaitResult::Complete);
 			}
 		});
-		Durin::RHIExit();
 	}
 }
 
@@ -700,7 +699,6 @@ TEST(FMetalRHIHeadlessTests, ShaderCreationValidatesTargetEntryAndNativeBindingM
 			EXPECT_TRUE(Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc)));
 		}
 	});
-	Durin::RHIExit();
 }
 
 TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecutionModes)
@@ -1370,249 +1368,238 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 				}
 			}
 		});
-		Durin::RHIExit();
 	}
 }
 
 TEST(FMetalRHIHeadlessTests, SparseDynamicArraysFanOutAcrossGraphicsStages)
 {
 	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
-	for (const char* Mode : {"inline", "threaded"})
-	{
-		SCOPED_TRACE(Mode);
-		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
-		ASSERT_TRUE(Durin::RHIInit(Durin::FRHIInitializationContext::Headless()));
-		FScopedRHIExit Exit;
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			auto& Commands = Durin::FRHICommandListImmediate::Get();
-			const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\n"
-				"struct V { float4 position [[position]]; float2 value; };\n"
-				"vertex V vertexMain(uint id [[vertex_id]], constant float4& a [[buffer(16)]], "
-				"constant float4& b [[buffer(17)]]) { "
-				"float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)}; "
-				"V o; o.position=float4(p[id],0,1); o.value=float2(a.x,b.y); return o; }\n"
-				"fragment float4 fragmentMain(V in [[stage_in]], constant float4& a [[buffer(0)]], "
-				"constant float4& b [[buffer(1)]]) { return float4(in.value.x,a.y,in.value.y*b.z,1); }\n";
-			Durin::FByteBuffer Code;
-			for (char Character : Source) Code.push_back(std::byte(Character));
-			auto MakeShader = [&](const char* Entry, Durin::EShaderFrequency Frequency, uint32_t Slot) {
-				auto Desc = Durin::FMetalShaderFixture::Create(Entry, Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
-				Desc.Target = Durin::MetalShaderTarget;
-				Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
-				Desc.SetEntryPoint(Entry);
-				Desc.Bindings = {{7, 65000, Durin::ERHIBindingType::UniformBuffer, Slot, 2}};
-				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(Frequency, Desc.Bindings, Desc.PushSlot);
-				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
-			};
-			auto Vertex = MakeShader("vertexMain", Durin::EShaderFrequency::Vertex, 16);
-			auto Fragment = MakeShader("fragmentMain", Durin::EShaderFrequency::Fragment, 0);
-			ASSERT_TRUE(Vertex);
-			ASSERT_TRUE(Fragment);
-			auto Declaration = Durin::GDynamicRHI->RHICreateVertexDeclaration({});
-			ASSERT_TRUE(Declaration);
-			std::array<float, 256> Values{};
-			// Red, cyan and blue at three distinct aligned dynamic offsets.
-			Values[64] = 1.0f;
-			Values[129] = 1.0f;
-			Values[130] = 1.0f;
-			Values[194] = 1.0f;
-			auto UniformDesc = Durin::FRHIBufferCreateDesc::Create("Shared sparse colors", sizeof(Values), 0,
-				Durin::EBufferUsageFlags::UniformBuffer);
-			UniformDesc.InitialData = {.Data = Values.data(), .Size = sizeof(Values)};
-			auto Uniform = Durin::GDynamicRHI->RHICreateBuffer(Commands, UniformDesc);
-			ASSERT_TRUE(Uniform);
-			auto View = Durin::GDynamicRHI->RHICreateBufferView(Uniform.GetReference(),
-				{.Offset = 0, .Size = 16, .Type = Durin::ERHIBufferViewType::Uniform});
-			ASSERT_TRUE(View);
-			std::array<Durin::FRHIShaderParameterResource, 2> Parameters{{
-				{.Resource = View.GetReference(), .SetIndex = 7, .BindingIndex = 65000, .ArrayElement = 0,
-					.Type = Durin::ERHIBindingType::UniformBufferDynamic, .Offset = 256, .Size = 16},
-				{.Resource = View.GetReference(), .SetIndex = 7, .BindingIndex = 65000, .ArrayElement = 1,
-					.Type = Durin::ERHIBindingType::UniformBufferDynamic, .Offset = 512, .Size = 16}}};
-			auto ColorDesc = Durin::FRHITextureCreateDesc::Create2D("Shared sparse pixels", 3, 1, Durin::EPixelFormat::RGBA8_UNORM);
-			ColorDesc.SetFlags(Durin::ETextureCreateFlags::RenderTargetable | Durin::ETextureCreateFlags::CPUReadback);
-			auto Color = Durin::GDynamicRHI->RHICreateTexture(Commands, ColorDesc);
-			ASSERT_TRUE(Color);
-			Durin::FRHIRenderPassInfo Pass;
-			Pass.RenderTargetLayout.NumColorRenderTargets = 1;
-			Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = Durin::EPixelFormat::RGBA8_UNORM;
-			Pass.ColorRenderTargets[0] = Color.GetReference();
-			Pass.ColorClearValues[0] = Durin::FClearValueBinding(0, 0, 0, 1);
-			Durin::FGraphicsPipelineStateInitializer Initializer;
-			Initializer.VertexDeclaration = Declaration.GetReference();
-			Initializer.BoundShaders = {Vertex.GetReference(), Fragment.GetReference()};
-			Initializer.RenderTargetLayout = Pass.RenderTargetLayout;
-			Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = Durin::ERHICullMode::None});
-			Initializer.PipelineLayout.BindingLayouts.resize(8);
-			Initializer.PipelineLayout.BindingLayouts[7].BindingLayouts = {{
-				Durin::EShaderStageFlags::Vertex | Durin::EShaderStageFlags::Fragment,
-				65000, Durin::ERHIBindingType::UniformBufferDynamic, 2}};
-			auto Pipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState("Sparse stage fanout", Initializer);
-			ASSERT_TRUE(Pipeline);
-			const auto Signal = Commands.BeginGPUSubmission(
-				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-			Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
-				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
-			Commands.BeginRenderPass(Pass, "SparseStageFanout");
-			Commands.SetGraphicsPipelineState(*Pipeline);
-			// A single vertex-stage update must reach both stages at their different native slots.
-			Commands.SetShaderParameters(Vertex.GetReference(), Parameters);
-			Commands.SetViewport(0, 0, 0, 1, 1, 1);
-			Commands.Draw({.VertexCount = 3});
-			Parameters[1].Offset = 768;
-			Commands.SetShaderParameters(Fragment.GetReference(), std::span(Parameters).subspan(1, 1));
-			Commands.SetViewport(1, 0, 0, 2, 1, 1);
-			Commands.Draw({.VertexCount = 3});
-			Commands.EndRenderPass();
-			Commands.EndGPUSubmission();
-			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread, Durin::ERHISubmitFlags::SubmitToGPU);
-			ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000), Durin::ERHIGPUWaitResult::Complete);
-			Durin::FByteBuffer Pixels;
-			ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(Commands, Color.GetReference(), 0, 0, Pixels));
-			ASSERT_EQ(Pixels.size(), 12u);
-			const std::array<uint8_t, 12> Expected{255, 0, 255, 255, 255, 0, 0, 255, 0, 0, 0, 255};
-			for (size_t Byte = 0; Byte < Expected.size(); ++Byte)
-				EXPECT_EQ(std::to_integer<uint8_t>(Pixels[Byte]), Expected[Byte]) << Byte;
-		});
-		Durin::RHIExit();
-	}
+	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
+	ASSERT_TRUE(Durin::RHIInit(Durin::FRHIInitializationContext::Headless()));
+	FScopedRHIExit Exit;
+	::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		auto& Commands = Durin::FRHICommandListImmediate::Get();
+		const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\n"
+			"struct V { float4 position [[position]]; float2 value; };\n"
+			"vertex V vertexMain(uint id [[vertex_id]], constant float4& a [[buffer(16)]], "
+			"constant float4& b [[buffer(17)]]) { "
+			"float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)}; "
+			"V o; o.position=float4(p[id],0,1); o.value=float2(a.x,b.y); return o; }\n"
+			"fragment float4 fragmentMain(V in [[stage_in]], constant float4& a [[buffer(0)]], "
+			"constant float4& b [[buffer(1)]]) { return float4(in.value.x,a.y,in.value.y*b.z,1); }\n";
+		Durin::FByteBuffer Code;
+		for (char Character : Source) Code.push_back(std::byte(Character));
+		auto MakeShader = [&](const char* Entry, Durin::EShaderFrequency Frequency, uint32_t Slot) {
+			auto Desc = Durin::FMetalShaderFixture::Create(Entry, Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
+			Desc.Target = Durin::MetalShaderTarget;
+			Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			Desc.SetEntryPoint(Entry);
+			Desc.Bindings = {{7, 65000, Durin::ERHIBindingType::UniformBuffer, Slot, 2}};
+			Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(Frequency, Desc.Bindings, Desc.PushSlot);
+			return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
+		};
+		auto Vertex = MakeShader("vertexMain", Durin::EShaderFrequency::Vertex, 16);
+		auto Fragment = MakeShader("fragmentMain", Durin::EShaderFrequency::Fragment, 0);
+		ASSERT_TRUE(Vertex);
+		ASSERT_TRUE(Fragment);
+		auto Declaration = Durin::GDynamicRHI->RHICreateVertexDeclaration({});
+		ASSERT_TRUE(Declaration);
+		std::array<float, 256> Values{};
+		// Red, cyan and blue at three distinct aligned dynamic offsets.
+		Values[64] = 1.0f;
+		Values[129] = 1.0f;
+		Values[130] = 1.0f;
+		Values[194] = 1.0f;
+		auto UniformDesc = Durin::FRHIBufferCreateDesc::Create("Shared sparse colors", sizeof(Values), 0,
+			Durin::EBufferUsageFlags::UniformBuffer);
+		UniformDesc.InitialData = {.Data = Values.data(), .Size = sizeof(Values)};
+		auto Uniform = Durin::GDynamicRHI->RHICreateBuffer(Commands, UniformDesc);
+		ASSERT_TRUE(Uniform);
+		auto View = Durin::GDynamicRHI->RHICreateBufferView(Uniform.GetReference(),
+			{.Offset = 0, .Size = 16, .Type = Durin::ERHIBufferViewType::Uniform});
+		ASSERT_TRUE(View);
+		std::array<Durin::FRHIShaderParameterResource, 2> Parameters{{
+			{.Resource = View.GetReference(), .SetIndex = 7, .BindingIndex = 65000, .ArrayElement = 0,
+				.Type = Durin::ERHIBindingType::UniformBufferDynamic, .Offset = 256, .Size = 16},
+			{.Resource = View.GetReference(), .SetIndex = 7, .BindingIndex = 65000, .ArrayElement = 1,
+				.Type = Durin::ERHIBindingType::UniformBufferDynamic, .Offset = 512, .Size = 16}}};
+		auto ColorDesc = Durin::FRHITextureCreateDesc::Create2D("Shared sparse pixels", 3, 1, Durin::EPixelFormat::RGBA8_UNORM);
+		ColorDesc.SetFlags(Durin::ETextureCreateFlags::RenderTargetable | Durin::ETextureCreateFlags::CPUReadback);
+		auto Color = Durin::GDynamicRHI->RHICreateTexture(Commands, ColorDesc);
+		ASSERT_TRUE(Color);
+		Durin::FRHIRenderPassInfo Pass;
+		Pass.RenderTargetLayout.NumColorRenderTargets = 1;
+		Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = Durin::EPixelFormat::RGBA8_UNORM;
+		Pass.ColorRenderTargets[0] = Color.GetReference();
+		Pass.ColorClearValues[0] = Durin::FClearValueBinding(0, 0, 0, 1);
+		Durin::FGraphicsPipelineStateInitializer Initializer;
+		Initializer.VertexDeclaration = Declaration.GetReference();
+		Initializer.BoundShaders = {Vertex.GetReference(), Fragment.GetReference()};
+		Initializer.RenderTargetLayout = Pass.RenderTargetLayout;
+		Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = Durin::ERHICullMode::None});
+		Initializer.PipelineLayout.BindingLayouts.resize(8);
+		Initializer.PipelineLayout.BindingLayouts[7].BindingLayouts = {{
+			Durin::EShaderStageFlags::Vertex | Durin::EShaderStageFlags::Fragment,
+			65000, Durin::ERHIBindingType::UniformBufferDynamic, 2}};
+		auto Pipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState("Sparse stage fanout", Initializer);
+		ASSERT_TRUE(Pipeline);
+		const auto Signal = Commands.BeginGPUSubmission(
+			{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+		Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+		Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
+			Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
+		Commands.BeginRenderPass(Pass, "SparseStageFanout");
+		Commands.SetGraphicsPipelineState(*Pipeline);
+		// A single vertex-stage update must reach both stages at their different native slots.
+		Commands.SetShaderParameters(Vertex.GetReference(), Parameters);
+		Commands.SetViewport(0, 0, 0, 1, 1, 1);
+		Commands.Draw({.VertexCount = 3});
+		Parameters[1].Offset = 768;
+		Commands.SetShaderParameters(Fragment.GetReference(), std::span(Parameters).subspan(1, 1));
+		Commands.SetViewport(1, 0, 0, 2, 1, 1);
+		Commands.Draw({.VertexCount = 3});
+		Commands.EndRenderPass();
+		Commands.EndGPUSubmission();
+		Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread, Durin::ERHISubmitFlags::SubmitToGPU);
+		ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000), Durin::ERHIGPUWaitResult::Complete);
+		Durin::FByteBuffer Pixels;
+		ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(Commands, Color.GetReference(), 0, 0, Pixels));
+		ASSERT_EQ(Pixels.size(), 12u);
+		const std::array<uint8_t, 12> Expected{255, 0, 255, 255, 255, 0, 0, 255, 0, 0, 0, 255};
+		for (size_t Byte = 0; Byte < Expected.size(); ++Byte)
+			EXPECT_EQ(std::to_integer<uint8_t>(Pixels[Byte]), Expected[Byte]) << Byte;
+	});
 }
 
-TEST(FMetalRHIHeadlessTests, D32DepthRejectsFarDrawInBothExecutionModes)
+TEST(FMetalRHIHeadlessTests, D32DepthRejectsFarDraw)
 {
 	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
-	for (const char* Mode : {"inline", "threaded"})
-	{
-		SCOPED_TRACE(Mode);
-		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
-		ASSERT_TRUE(Durin::RHIInit(Durin::FRHIInitializationContext::Headless()));
-		FScopedRHIExit Exit;
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			auto& Commands = Durin::FRHICommandListImmediate::Get();
-			const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\n"
-				"vertex float4 nearMain(uint id [[vertex_id]]) { "
-				"float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)}; "
-				"return float4(p[id],0.25,1); }\n"
-				"vertex float4 farMain(uint id [[vertex_id]]) { "
-				"float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)}; "
-				"return float4(p[id],0.75,1); }\n"
-				"fragment float4 greenMain() { return float4(0,1,0,1); }\n"
-				"fragment float4 redMain() { return float4(1,0,0,1); }\n";
-			Durin::FByteBuffer Code;
-			for (char Character : Source) Code.push_back(std::byte(Character));
-			auto MakeShader = [&](const char* Entry,
-				Durin::EShaderFrequency Frequency) {
-				auto Desc = Durin::FMetalShaderFixture::Create(Entry,
-					Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
-				Desc.Target = Durin::MetalShaderTarget;
-				Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
-				Desc.SetEntryPoint(Entry);
-				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-					Frequency, Desc.Bindings,
-					Desc.PushSlot);
-				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
-			};
-			auto Near = MakeShader("nearMain", Durin::EShaderFrequency::Vertex);
-			auto Far = MakeShader("farMain", Durin::EShaderFrequency::Vertex);
-			auto Green = MakeShader("greenMain", Durin::EShaderFrequency::Fragment);
-			auto Red = MakeShader("redMain", Durin::EShaderFrequency::Fragment);
-			ASSERT_TRUE(Near);
-			ASSERT_TRUE(Far);
-			ASSERT_TRUE(Green);
-			ASSERT_TRUE(Red);
-			auto Declaration = Durin::GDynamicRHI->RHICreateVertexDeclaration({});
-			ASSERT_TRUE(Declaration);
-			auto ColorDesc = Durin::FRHITextureCreateDesc::Create2D(
-				"Metal depth color", 8, 8, Durin::EPixelFormat::RGBA8_UNORM);
-			ColorDesc.SetFlags(Durin::ETextureCreateFlags::RenderTargetable
-				| Durin::ETextureCreateFlags::CPUReadback);
-			auto DepthDesc = Durin::FRHITextureCreateDesc::Create2D(
-				"Metal D32 depth", 8, 8, Durin::EPixelFormat::D32);
-			DepthDesc.SetFlags(Durin::ETextureCreateFlags::DepthStencilTargetable
-				| Durin::ETextureCreateFlags::CPUReadback);
-			ASSERT_TRUE(Durin::GDynamicRHI->RHIIsTextureSupported(DepthDesc));
-			auto ColorResult = Durin::GDynamicRHI->RHICreateTexture(
-				Commands, ColorDesc);
-			auto DepthResult = Durin::GDynamicRHI->RHICreateTexture(
-				Commands, DepthDesc);
-			ASSERT_TRUE(ColorResult);
-			ASSERT_TRUE(DepthResult);
-			auto Color = std::move(ColorResult);
-			auto Depth = std::move(DepthResult);
-			Durin::FRHIRenderPassInfo Pass;
-			Pass.RenderTargetLayout.NumColorRenderTargets = 1;
-			Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format =
-				Durin::EPixelFormat::RGBA8_UNORM;
-			Pass.RenderTargetLayout.bHasDepthStencil = true;
-			Pass.RenderTargetLayout.DepthStencilAttachment.Format =
-				Durin::EPixelFormat::D32;
-			Pass.ColorRenderTargets[0] = Color.GetReference();
-			Pass.DepthStencilRenderTarget = Depth.GetReference();
-			Pass.ColorClearValues[0] = Durin::FClearValueBinding(0, 0, 0, 1);
-			Pass.DepthStencilClearValue = Durin::FClearValueBinding(1.0f, 0u);
-			ASSERT_TRUE(Pass.RenderTargetLayout.IsValid());
-			Durin::FGraphicsPipelineStateInitializer Initializer;
-			Initializer.VertexDeclaration = Declaration.GetReference();
-			Initializer.RenderTargetLayout = Pass.RenderTargetLayout;
-			Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = Durin::ERHICullMode::None});
-			{
-				auto StateDesc = Initializer.DepthStencilState->GetInitializer();
-				StateDesc.bEnableTest = true;
-				StateDesc.bEnableWrite = true;
-				StateDesc.CompareOp = Durin::ERHIDepthCompareOp::Less;
-				Initializer.DepthStencilState = Durin::RHICreateDepthStencilState(StateDesc);
-			}
-			Initializer.BoundShaders = {Near.GetReference(), Green.GetReference()};
-			auto NearPipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState(
-				"MetalNearDepth", Initializer);
-			Initializer.BoundShaders = {Far.GetReference(), Red.GetReference()};
-			auto FarPipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState(
-				"MetalFarDepth", Initializer);
-			ASSERT_TRUE(NearPipeline);
-			ASSERT_TRUE(FarPipeline);
-			const auto Signal = Commands.BeginGPUSubmission(
-				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-			Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
-				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
-			Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.DepthStencilRenderTarget,
-				Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
-			Commands.BeginRenderPass(Pass, "MetalD32Occlusion");
-			Commands.SetGraphicsPipelineState(*NearPipeline);
-			Commands.Draw({.VertexCount = 3});
-			Commands.SetGraphicsPipelineState(*FarPipeline);
-			Commands.Draw({.VertexCount = 3});
-			Commands.EndRenderPass();
-			Commands.EndGPUSubmission();
-			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
-				Durin::ERHISubmitFlags::SubmitToGPU);
-			ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000),
-				Durin::ERHIGPUWaitResult::Complete);
-			Durin::FByteBuffer Pixels;
-			ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-				Commands, Color.GetReference(), 0, 0, Pixels));
-			ASSERT_EQ(Pixels.size(), 8u * 8u * 4u);
-			for (size_t Index = 0; Index < Pixels.size(); Index += 4)
-			{
-				EXPECT_EQ(Pixels[Index], std::byte{0});
-				EXPECT_EQ(Pixels[Index + 1], std::byte{255});
-				EXPECT_EQ(Pixels[Index + 2], std::byte{0});
-				EXPECT_EQ(Pixels[Index + 3], std::byte{255});
-			}
-			Durin::FByteBuffer DepthBytes;
-			ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-				Commands, Depth.GetReference(), 0, 0, DepthBytes));
-			ASSERT_EQ(DepthBytes.size(), 8u * 8u * sizeof(float));
-			for (size_t Offset = 0; Offset < DepthBytes.size(); Offset += sizeof(float))
-			{
-				float Value = 0;
-				std::memcpy(&Value, DepthBytes.data() + Offset, sizeof(Value));
-				EXPECT_FLOAT_EQ(Value, 0.25f);
-			}
-		});
-		Durin::RHIExit();
-	}
+	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
+	ASSERT_TRUE(Durin::RHIInit(Durin::FRHIInitializationContext::Headless()));
+	FScopedRHIExit Exit;
+	::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		auto& Commands = Durin::FRHICommandListImmediate::Get();
+		const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\n"
+			"vertex float4 nearMain(uint id [[vertex_id]]) { "
+			"float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)}; "
+			"return float4(p[id],0.25,1); }\n"
+			"vertex float4 farMain(uint id [[vertex_id]]) { "
+			"float2 p[3]={float2(-1,-1),float2(3,-1),float2(-1,3)}; "
+			"return float4(p[id],0.75,1); }\n"
+			"fragment float4 greenMain() { return float4(0,1,0,1); }\n"
+			"fragment float4 redMain() { return float4(1,0,0,1); }\n";
+		Durin::FByteBuffer Code;
+		for (char Character : Source) Code.push_back(std::byte(Character));
+		auto MakeShader = [&](const char* Entry,
+			Durin::EShaderFrequency Frequency) {
+			auto Desc = Durin::FMetalShaderFixture::Create(Entry,
+				Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
+			Desc.Target = Durin::MetalShaderTarget;
+			Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			Desc.SetEntryPoint(Entry);
+			Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
+				Frequency, Desc.Bindings,
+				Desc.PushSlot);
+			return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
+		};
+		auto Near = MakeShader("nearMain", Durin::EShaderFrequency::Vertex);
+		auto Far = MakeShader("farMain", Durin::EShaderFrequency::Vertex);
+		auto Green = MakeShader("greenMain", Durin::EShaderFrequency::Fragment);
+		auto Red = MakeShader("redMain", Durin::EShaderFrequency::Fragment);
+		ASSERT_TRUE(Near);
+		ASSERT_TRUE(Far);
+		ASSERT_TRUE(Green);
+		ASSERT_TRUE(Red);
+		auto Declaration = Durin::GDynamicRHI->RHICreateVertexDeclaration({});
+		ASSERT_TRUE(Declaration);
+		auto ColorDesc = Durin::FRHITextureCreateDesc::Create2D(
+			"Metal depth color", 8, 8, Durin::EPixelFormat::RGBA8_UNORM);
+		ColorDesc.SetFlags(Durin::ETextureCreateFlags::RenderTargetable
+			| Durin::ETextureCreateFlags::CPUReadback);
+		auto DepthDesc = Durin::FRHITextureCreateDesc::Create2D(
+			"Metal D32 depth", 8, 8, Durin::EPixelFormat::D32);
+		DepthDesc.SetFlags(Durin::ETextureCreateFlags::DepthStencilTargetable
+			| Durin::ETextureCreateFlags::CPUReadback);
+		ASSERT_TRUE(Durin::GDynamicRHI->RHIIsTextureSupported(DepthDesc));
+		auto ColorResult = Durin::GDynamicRHI->RHICreateTexture(
+			Commands, ColorDesc);
+		auto DepthResult = Durin::GDynamicRHI->RHICreateTexture(
+			Commands, DepthDesc);
+		ASSERT_TRUE(ColorResult);
+		ASSERT_TRUE(DepthResult);
+		auto Color = std::move(ColorResult);
+		auto Depth = std::move(DepthResult);
+		Durin::FRHIRenderPassInfo Pass;
+		Pass.RenderTargetLayout.NumColorRenderTargets = 1;
+		Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format =
+			Durin::EPixelFormat::RGBA8_UNORM;
+		Pass.RenderTargetLayout.bHasDepthStencil = true;
+		Pass.RenderTargetLayout.DepthStencilAttachment.Format =
+			Durin::EPixelFormat::D32;
+		Pass.ColorRenderTargets[0] = Color.GetReference();
+		Pass.DepthStencilRenderTarget = Depth.GetReference();
+		Pass.ColorClearValues[0] = Durin::FClearValueBinding(0, 0, 0, 1);
+		Pass.DepthStencilClearValue = Durin::FClearValueBinding(1.0f, 0u);
+		ASSERT_TRUE(Pass.RenderTargetLayout.IsValid());
+		Durin::FGraphicsPipelineStateInitializer Initializer;
+		Initializer.VertexDeclaration = Declaration.GetReference();
+		Initializer.RenderTargetLayout = Pass.RenderTargetLayout;
+		Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = Durin::ERHICullMode::None});
+		{
+			auto StateDesc = Initializer.DepthStencilState->GetInitializer();
+			StateDesc.bEnableTest = true;
+			StateDesc.bEnableWrite = true;
+			StateDesc.CompareOp = Durin::ERHIDepthCompareOp::Less;
+			Initializer.DepthStencilState = Durin::RHICreateDepthStencilState(StateDesc);
+		}
+		Initializer.BoundShaders = {Near.GetReference(), Green.GetReference()};
+		auto NearPipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState(
+			"MetalNearDepth", Initializer);
+		Initializer.BoundShaders = {Far.GetReference(), Red.GetReference()};
+		auto FarPipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState(
+			"MetalFarDepth", Initializer);
+		ASSERT_TRUE(NearPipeline);
+		ASSERT_TRUE(FarPipeline);
+		const auto Signal = Commands.BeginGPUSubmission(
+			{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+		Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+		Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.ColorRenderTargets[0],
+			Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite)});
+		Commands.Transition(std::array{Durin::FRHITransitionInfo::Whole(Pass.DepthStencilRenderTarget,
+			Durin::ERHIAccess::Discard, Durin::ERHIAccess::DepthStencilReadWrite)});
+		Commands.BeginRenderPass(Pass, "MetalD32Occlusion");
+		Commands.SetGraphicsPipelineState(*NearPipeline);
+		Commands.Draw({.VertexCount = 3});
+		Commands.SetGraphicsPipelineState(*FarPipeline);
+		Commands.Draw({.VertexCount = 3});
+		Commands.EndRenderPass();
+		Commands.EndGPUSubmission();
+		Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
+			Durin::ERHISubmitFlags::SubmitToGPU);
+		ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000),
+			Durin::ERHIGPUWaitResult::Complete);
+		Durin::FByteBuffer Pixels;
+		ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
+			Commands, Color.GetReference(), 0, 0, Pixels));
+		ASSERT_EQ(Pixels.size(), 8u * 8u * 4u);
+		for (size_t Index = 0; Index < Pixels.size(); Index += 4)
+		{
+			EXPECT_EQ(Pixels[Index], std::byte{0});
+			EXPECT_EQ(Pixels[Index + 1], std::byte{255});
+			EXPECT_EQ(Pixels[Index + 2], std::byte{0});
+			EXPECT_EQ(Pixels[Index + 3], std::byte{255});
+		}
+		Durin::FByteBuffer DepthBytes;
+		ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
+			Commands, Depth.GetReference(), 0, 0, DepthBytes));
+		ASSERT_EQ(DepthBytes.size(), 8u * 8u * sizeof(float));
+		for (size_t Offset = 0; Offset < DepthBytes.size(); Offset += sizeof(float))
+		{
+			float Value = 0;
+			std::memcpy(&Value, DepthBytes.data() + Offset, sizeof(Value));
+			EXPECT_FLOAT_EQ(Value, 0.25f);
+		}
+	});
 }
 
 TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndCancelsAtShutdown)
@@ -1673,20 +1660,16 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndCancelsAtShu
 	}
 }
 
-TEST(FMetalRHIHeadlessTests, UnsetBackendDefaultsToMetalInBothExecutionModes)
+TEST(FMetalRHIHeadlessTests, UnsetBackendDefaultsToMetal)
 {
 	using namespace Durin;
 	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", nullptr);
-	for (const char* Mode : {"inline", "threaded"})
-	{
-		SCOPED_TRACE(Mode);
-		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
-		ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
-		FScopedRHIExit Exit;
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			EXPECT_EQ(GetActiveRHIBackend(), ERHIBackend::Metal);
-		});
-		RHIExit();
-		EXPECT_FALSE(GetActiveRHIBackend());
-	}
+	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
+	ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
+	FScopedRHIExit Exit;
+	::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		EXPECT_EQ(GetActiveRHIBackend(), ERHIBackend::Metal);
+	});
+	RHIExit();
+	EXPECT_FALSE(GetActiveRHIBackend());
 }

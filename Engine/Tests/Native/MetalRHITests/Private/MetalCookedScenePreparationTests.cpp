@@ -15,7 +15,7 @@
 
 namespace Durin
 {
-	TEST(FMetalCookedScenePreparationTests, CompilerFreePreparationSurvivesActivationAndDeviceRecreation)
+	TEST(FMetalCookedScenePreparationTests, CookedScenePreparationAndDrawRunWithoutCompiler)
 	{
 		setenv("DURIN_RHI_BACKEND", "metal", 1);
 		if (!GIsGameThreadIdInitialized) { GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true; }
@@ -53,9 +53,8 @@ namespace Durin
 		ASSERT_EQ(IShaderBuildModule::Get(), nullptr);
 		ShutdownShaderData();
 		ASSERT_TRUE(InitializeShaderData(FShaderDataConfiguration::Cooked(Root, EShaderTargetPlatform::MacOS)));
-		for (const char* Mode : {"inline", "threaded"})
+		setenv("DURIN_RHI_EXECUTION", "threaded", 1);
 		{
-			setenv("DURIN_RHI_EXECUTION", Mode, 1);
 			RHIInit(FRHIInitializationContext::Headless());
 			ASSERT_NE(GDynamicRHI, nullptr);
 			InitRenderingThread();
@@ -160,11 +159,6 @@ namespace Durin
 				EXPECT_EQ(GetMetalShaderCreationStatistics().FunctionsCreated, Drawn.FunctionsCreated);
 				EXPECT_EQ(GetMetalShaderCreationStatistics().GraphicsPipelinesCreated, Drawn.GraphicsPipelinesCreated);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			});
-			FlushRenderingCommands();
-			EnqueueRenderCommand("InvalidatePreparedShaderGeneration", [&](FRHICommandListImmediate& Commands) {
-				AdvanceShaderReloadGeneration();
-				Renderer.BeginFrame_RenderThread(Commands);
 			});
 			FlushRenderingCommands();
 			Scene->Release(); Scene.reset(); FlushRenderingCommands();

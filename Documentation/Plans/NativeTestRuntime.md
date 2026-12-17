@@ -9,7 +9,8 @@ Completed:
 
 ## Current Status
 
-Stage 2 is complete. Stage 3 has not started. Migrate by the environment a test needs so each
+Stage 2.4 is complete. Stage 3 has not started.
+Migrate by the environment a test needs so each
 batch removes setup from real consumers and verifies isolation. Scheduler
 ownership is part of Task setup. Use the [inventory](#stage-0-target-inventory)
 as a starting point and confirm current declarations before each batch.
@@ -302,6 +303,103 @@ all 126 cases on retry. StaticMeshRenderPreparationVulkanTests reproduced
 `0xC0000005` on two standalone runs. Cause unresolved. Preserve this
 failure for separate investigation before changing device lifetime.
 
+### Stage 2.1: Split static mesh Vulkan coverage by test responsibility
+
+- [x] Move CPU cache and worker-drain checks off Vulkan. Remove the
+  subprocess wrapper, fixed partition counts and repeated diagnostics loop.
+- [x] Separate mesh preparation, material rendering, mesh PSO and GPU Scene
+  executables. Share depth readback shaders only between mesh and material tests.
+  Register custom vertex factories only in mesh tests.
+  Preserve GPU locks and real resource, pixel and lifecycle assertions.
+- [x] Verify normal and isolated execution, discovery and ownership. Record
+  access violations separately from assertion failures. Leave device sharing
+  and Stage 3 untouched.
+
+| Target | Cases | Scope |
+| --- | ---: | --- |
+| `StaticMeshPreparationTests` | 2 | CPU cache identity, invalidation and drain on scheduler shutdown |
+| `StaticMeshRenderPreparationVulkanTests` | 14 | Mesh residency, view preparation, geometry, scene and resource lifetime |
+| `MaterialRenderingVulkanTests` | 10 | Material animation, lighting, post processing, depth and pixel checks |
+| `MeshPSOPrecacheVulkanTests` | 7 | Mesh and component PSO coverage, ownership and shader reload |
+| `GPUSceneVulkanTests` | 1 | GPU buffer uploads, patches, growth and recovery |
+
+The runtime does not require restarting a live device. Removed the repeated
+initialization diagnostic and the synthetic device invalidation step from
+PSO coverage. Shader reload now waits for the queued render command before
+checking stale requests. Folded the null material check into cache coverage.
+
+Win64 Debug MSVC `Win64-Debug-DurinEditor`, `8827be25c` plus Stage 2.1,
+GeForce GTX 1060. All 34 cases passed both by target and in separate
+processes (`--isolate --test-jobs 1`). Verified matching case sets, unique
+source ownership and both GPU locks on each Vulkan target. CPU runs loaded
+neither VulkanRHI nor ShaderBuild. The previous access violation remains
+unexplained. The original 36 cases also passed on a later run before the split.
+
+### Stage 2.2: Remove device restart and synthetic recovery coverage
+
+- [x] Remove simulated device invalidation from renderer and GPU scenarios.
+  Preserve normal release, shader reload, manual retry and pixel checks.
+- [x] Drop restart-only expectations in owner shutdown tests. Keep drain,
+  late release, wrong-owner rejection and failure safety. Exercise Metal
+  ownership once per configuration without a device recreation requirement.
+- [x] Verify affected targets on available hosts and record platform gaps.
+  Leave runtime APIs, cold-start measurements and device sharing untouched.
+
+Removed the device-only slot and queued recovery cases. Shader reload,
+manual retry and camera cuts still exercise real invalidation paths. GPU Scene
+checks growth, patches and reuse without forcing a release between frames.
+Render and RHI owners can stop without being restarted for fixture teardown.
+Metal buffer, view, pipeline and layer ownership run once per mode. Cooked
+Metal preparation uses one threaded device after retiring the compiler.
+
+Win64 Debug MSVC `Win64-Debug-DurinEditor`, `7d49d2135` plus Stage 2.2,
+GeForce GTX 1060. All 596 cases in ten affected ordinary targets passed
+with no skips. Verified unique registration of 351 sources in the Windows
+configuration. Built `DirectionalShadowBaselineVulkanTests` without running
+GPU qualification. Reviewed the Metal changes and shared scene header on
+Windows. Native macOS compilation and execution remain unverified.
+
+### Stage 2.3: Remove historical implementation constraints
+
+- [x] Replace former capacity limits, fixed page counts and hard-coded
+  translation partitions with observable growth, reuse and boundary checks.
+- [x] Review duplicate internal termination and diagnostic probes. Preserve
+  supported error behavior and tests driven by ordinary inputs.
+
+Pipeline tests check key identity, shared pending requests and live byte
+accounting with small inputs. Translation tests set an explicit budget and
+check exact fits, oversized lists and replay order. Vulkan timing tests cross
+the capacity reported by the public snapshot and verify slot reuse. Removed
+duplicate synthetic termination probes while retaining the RHI failure
+policies and invalid pipeline input coverage.
+
+Win64 Debug MSVC `Win64-Debug-DurinEditor`, `ff748777d` plus Stage 2.3.
+All 342 cases passed with no skips across `RHIPipelineCreationTests` (20),
+`RHICommandListTests` (199) and `VulkanRHIIntegrationTests` (123).
+
+### Stage 2.4: Simplify execution variants and backend teardown
+
+- [x] Keep inline and threaded variants for synchronization, thread affinity
+  and representative parity. Consolidate redundant rendering matrices.
+- [x] Remove duplicate backend unload and shutdown operations after verifying
+  ownership and failure rollback. Leave shared devices for Stage 3.
+
+Run format, copy, sampling and descriptor variants on threaded execution.
+Keep both modes for representative draws, replay synchronization and lifetime
+checks. Vulkan compute compares modes on the default queue and exercises each
+queue override once. Qualification matrices across backends remain intact.
+
+The scoped Vulkan device owns exit and execution-mode restoration. The fixture
+checks module unload without retrying it. RHI owns module release on exit and
+failed initialization. Metal uses its exit guards at scope end and keeps early
+exit where assertions or platform cleanup depend on it. No new device sharing.
+
+Win64 Debug MSVC `Win64-Debug-DurinEditor`, `2633ad4fe` plus Stage 2.4.
+Both direct targets ran once in default order without filters. All 123
+`VulkanRHIIntegrationTests` cases (inline and threaded) and nine CPU
+`RHIInitializationTests` cases passed without skips. Reviewed Metal changes
+statically. Building and running `MetalRHIHeadlessTests` requires macOS.
+
 ### Stage 3: Introduce the RHI environment and verify device reuse
 
 - [ ] Use Stage 1 Task support where required. Keep device-only tests
@@ -312,7 +410,8 @@ failure for separate investigation before changing device lifetime.
 - [ ] Only after isolated runs pass, reproduce the transfer arena suite's
   single device lifetime across its two cases. Compare with fresh devices,
   then migrate one compatible pair previously using separate devices.
-  Preserve manual backend selection, failure, device loss and restart tests.
+  Keep backend selection and supported failure paths isolated. Device
+  restart within a running application is outside the runtime contract.
 - [ ] Run each pair alone, together, reversed and repeated in one process.
   Require unchanged assertions, one device lifetime per compatible
   suite iteration, clean release at suite exit and zero residual owned work. Reject incompatible

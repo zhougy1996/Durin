@@ -1705,9 +1705,9 @@ namespace Durin
 			bObserveTelemetry = true;
 			Reads.PostRenderBasePass = CaptureAttachments;
 			for (const auto Cause : {ERendererResourceInvalidationCause::ShaderChanged,
-				ERendererResourceInvalidationCause::Device, ERendererResourceInvalidationCause::ManualRetry})
+				ERendererResourceInvalidationCause::ManualRetry})
 			{
-				Renderer.RequestResourceInvalidation(Cause);
+				ASSERT_TRUE(Renderer.RequestResourceInvalidation(Cause).bSuccess);
 				FlushRenderingCommands();
 				EXPECT_EQ(*Reference, *RenderOffscreen(false, false));
 				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);

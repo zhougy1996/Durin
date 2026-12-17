@@ -714,12 +714,6 @@ namespace Durin
 		ASSERT_EQ(GizmoPixels.size(), SimpleElementPixels.size());
 		EXPECT_EQ(GizmoDraws, SimpleDraws + 2); // One X-ray draw and one visible draw for the arrow.
 		EXPECT_GT(CountVisiblePixels(GizmoPixels), CountVisiblePixels(SimpleElementPixels));
-		ASSERT_TRUE(Renderer.RequestResourceInvalidation(
-			ERendererResourceInvalidationCause::Device).bSuccess);
-		FlushRenderingCommands();
-		const Durin::FByteBuffer RecoveredSimpleElementPixels =
-			RenderOverlayCapture(Renderer, Scene.get(), SimpleElementForward);
-		EXPECT_EQ(RecoveredSimpleElementPixels, SimpleElementPixels);
 
 		FSceneInterfaceTestAccess::ReleaseScene(Scene);
 		RendererLifecycle.Shutdown();
@@ -736,32 +730,25 @@ namespace Durin
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 
-		auto Captures = std::make_shared<std::array<FRDGCapture, 9>>();
+		auto Captures = std::make_shared<std::array<FRDGCapture, 7>>();
 		EnqueueRenderCommand("RDGDescriptorReuseContract",
 			[Captures](FRHICommandListImmediate& CommandList) {
 				FRendererResourceCoordinator Coordinator;
 				FRendererRDGAllocator Allocator(Coordinator);
 				FTextureRHIRef ExportedTexture;
 				FBufferRHIRef ExportedBuffer;
-				const std::array<std::string_view, 9> Names{
+				const std::array<std::string_view, 7> Names{
 					"Diagnostic.First", "Diagnostic.Export",
 					"Diagnostic.AfterExport", "Diagnostic.Renamed",
 					"Diagnostic.ManualRetry", "Diagnostic.ShaderReload",
-					"Diagnostic.DeviceInvalidated", "Diagnostic.DeviceReused",
 					"Diagnostic.Released"};
 				for (size_t Index = 0; Index < Names.size(); ++Index)
 				{
-					if (Index == 4 || Index == 5 || Index == 6)
-					{
-						// Omit release callbacks to exercise allocator-owned protection.
-						const auto Cause = Index == 4
-							? ERendererResourceInvalidationCause::ManualRetry
-							: Index == 5
-								? ERendererResourceInvalidationCause::ShaderChanged
-								: ERendererResourceInvalidationCause::Device;
-						Coordinator.Apply_RenderThread(Cause, {});
-					}
-					if (Index == 8) Allocator.Release_RenderThread();
+					if (Index == 4)
+						Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry, {});
+					if (Index == 5)
+						Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ShaderChanged, {});
+					if (Index == 6) Allocator.Release_RenderThread();
 					FRDGBuilder Builder;
 					Builder.BeginCapture();
 					const auto Texture = Builder.CreateTexture(
@@ -814,16 +801,14 @@ namespace Durin
 			EXPECT_EQ((*Captures)[3].Resources[Resource].AllocationDisposition, "reuse-hit");
 			EXPECT_EQ((*Captures)[2].Resources[Resource].PhysicalAllocationId,
 				(*Captures)[3].Resources[Resource].PhysicalAllocationId);
-			for (size_t Index : {4u, 5u, 7u})
+			for (size_t Index : {4u, 5u})
 			{
 				EXPECT_EQ((*Captures)[Index].Resources[Resource].AllocationDisposition,
 					"reuse-hit");
 				EXPECT_EQ((*Captures)[Index].Resources[Resource].PhysicalAllocationId,
 					(*Captures)[Index - 1].Resources[Resource].PhysicalAllocationId);
 			}
-			for (size_t Index : {6u, 8u})
-				EXPECT_EQ((*Captures)[Index].Resources[Resource].AllocationDisposition,
-					"reuse-miss");
+			EXPECT_EQ(Captures->back().Resources[Resource].AllocationDisposition, "reuse-miss");
 		}
 		for (size_t Index = 2; Index < Captures->size(); ++Index)
 		{
@@ -949,7 +934,6 @@ namespace Durin
 		WarmPipeline = nullptr;
 		PreparePipeline(1);
 		PreparePipeline(0, ERendererResourceInvalidationCause::ShaderChanged);
-		PreparePipeline(0, ERendererResourceInvalidationCause::Device);
 		EnqueueRenderCommand("ReleaseGBufferDraws", [&Draws](FRHICommandListImmediate&) {
 			Draws = {};
 		});

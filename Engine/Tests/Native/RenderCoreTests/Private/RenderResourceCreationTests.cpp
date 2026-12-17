@@ -411,31 +411,6 @@ namespace Durin
 
 		TEST(
 			FRenderResourceCreationTests,
-			DeviceGenerationClearsPayloadBeforeRetry)
-		{
-			FSlot Slot(EDependency::Shader | EDependency::Device);
-			FRenderResourceGeneration Generation;
-			int Attempts = 0;
-			auto Reporter = [](const FRenderResourceCreateDiagnostic&) {};
-			auto Factory = [&]() {
-				++Attempts;
-				return Attempts == 1
-					? FResult::Success(9)
-					: FResult::Failure(MakeError(EDependency::Device));
-			};
-
-			ASSERT_NE(Slot.Resolve(Generation, Factory, Reporter), nullptr);
-			++Generation.Device;
-			EXPECT_EQ(Slot.Resolve(Generation, Factory, Reporter), nullptr);
-			EXPECT_EQ(Slot.GetPayload(), nullptr);
-			EXPECT_EQ(
-				Slot.GetAvailability(),
-				ERenderResourceAvailability::Failed);
-			ASSERT_NE(Slot.GetFailure(), nullptr);
-		}
-
-		TEST(
-			FRenderResourceCreationTests,
 			ReentrantResolveDoesNotInvokeFactoryTwiceOrExposePartialPayload)
 		{
 			FSlot Slot(EDependency::Shader);

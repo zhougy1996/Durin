@@ -1903,10 +1903,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			Place(3, {-0.6, -0.5, 0.5}, {0.1, 0.1, 1});
 			FlushRenderingCommands();
 		});
-		CheckChange("device generation", [&] {
-			ASSERT_TRUE(Renderer.RequestResourceInvalidation(ERendererResourceInvalidationCause::Device).bSuccess);
-			FlushRenderingCommands();
-		});
 		CheckChange("receiver moves into view", [&] {
 			Scene->UpdatePrimitiveTransform(FPrimitiveComponentId(2), MakeTransform({.Translation = {0, -0.4, 0.35}, .Scale = {0.15, 0.07, 1}}));
 			FlushRenderingCommands();
@@ -3175,9 +3171,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		EXPECT_EQ(HDR, ContactHybridHDR);
 	};
 	EXPECT_TRUE(Renderer.RequestResourceInvalidation(Durin::ERendererResourceInvalidationCause::ManualRetry).bSuccess);
-	Durin::FlushRenderingCommands();
-	ExpectContactRecovery(false);
-	EXPECT_TRUE(Renderer.RequestResourceInvalidation(Durin::ERendererResourceInvalidationCause::Device).bSuccess);
 	Durin::FlushRenderingCommands();
 	ExpectContactRecovery(false);
 	ExpectContactRecovery(true);

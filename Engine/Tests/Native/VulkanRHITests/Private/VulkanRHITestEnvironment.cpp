@@ -143,21 +143,14 @@ namespace Durin::VulkanRHI
 
 	FScopedVulkanTestDevice::~FScopedVulkanTestDevice()
 	{
-		Shutdown();
-	}
-
-	auto FScopedVulkanTestDevice::Shutdown() -> void
-	{
 		if (Device)
 		{
 			EXPECT_EQ(GDynamicRHI, Device);
 			if (GDynamicRHI == Device) Durin::RHIExit();
-			Device = nullptr;
 		}
 		if (PreviousMode)
 		{
 			EXPECT_EQ(_putenv_s("DURIN_RHI_EXECUTION", PreviousMode->c_str()), 0);
-			PreviousMode.reset();
 		}
 	}
 

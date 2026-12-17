@@ -9,12 +9,6 @@
 
 namespace Durin::VulkanRHI
 {
-	inline auto ExpectVulkanModuleUnloaded() -> void
-	{
-		if (FModuleManager::Get().IsModuleLoaded("VulkanRHI"))
-			EXPECT_TRUE(FModuleManager::Get().UnloadModule("VulkanRHI"));
-	}
-
 	class FVulkanIntegrationTest : public testing::Test
 	{
 	protected:
@@ -29,7 +23,7 @@ namespace Durin::VulkanRHI
 		auto TearDown() -> void override
 		{
 			EXPECT_EQ(GDynamicRHI, nullptr);
-			ExpectVulkanModuleUnloaded();
+			EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("VulkanRHI"));
 			_putenv_s("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION",
 				PreviousDescriptorValidationMode ? PreviousDescriptorValidationMode->c_str() : "");
 		}

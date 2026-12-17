@@ -287,6 +287,17 @@ else()
 		SOURCES Private/CookedWaterBodiesDemoVulkanTests.cpp)
 endif()
 
+durin_add_native_test(StaticMeshPreparationTests
+	KIND contract
+	DOMAINS static-mesh
+	MODULES engine renderer
+	STACKS renderer
+	SOURCES Private/StaticMeshPreparationTests.cpp
+	LIBRARIES Core CoreDObject Engine RenderCore Renderer
+	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+	HEAVY_RUNTIME_RATIONALE "Checks renderer preparation caches and drains admitted CPU work during scheduler shutdown."
+)
+
 durin_add_native_test(StaticMeshRenderPreparationVulkanTests
 	KIND ${_durin_vulkan_integration_kind}
 	DOMAINS static-mesh
@@ -294,7 +305,7 @@ durin_add_native_test(StaticMeshRenderPreparationVulkanTests
 	BACKENDS vulkan
 	STACKS renderer
 	TIMEOUT 900
-	SOURCES Private/StaticMeshRenderPreparationVulkanTests.cpp Private/MeshPSOPrecacheVulkanTests.cpp Private/GPUSceneVulkanTests.cpp
+	SOURCES Private/StaticMeshRenderPreparationVulkanTests.cpp
 	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
@@ -305,14 +316,78 @@ durin_add_native_test(StaticMeshRenderPreparationVulkanTests
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE
-		"Exercises view-local StaticMesh material preparation against initialized render resources."
+		"Checks mesh residency, proxy publication and prepared views with live render resources."
 	RUNTIME_ONLY_TARGETS MeshBuilder AssetForgeBuiltins
 	RUNTIME_ONLY_RATIONALE "Authored LOD and level fixtures load MeshBuilder and AssetForgeBuiltins through FModuleManager."
+)
+
+durin_add_native_test(MaterialRenderingVulkanTests
+	KIND ${_durin_vulkan_integration_kind}
+	DOMAINS material renderer
+	MODULES engine renderer vulkan-rhi
+	BACKENDS vulkan
+	STACKS renderer
+	TIMEOUT 900
+	SOURCES Private/MaterialRenderingVulkanTests.cpp
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+	INCLUDE_DIRECTORIES
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
+
+	REQUIRES editor
+	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
+	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+	HEAVY_RUNTIME_RATIONALE
+		"Compares rendered material, lighting, depth and post-process outputs."
+)
+
+durin_add_native_test(MeshPSOPrecacheVulkanTests
+	KIND ${_durin_vulkan_integration_kind}
+	DOMAINS static-mesh renderer
+	MODULES engine renderer vulkan-rhi
+	BACKENDS vulkan
+	STACKS renderer
+	TIMEOUT 900
+	SOURCES Private/MeshPSOPrecacheVulkanTests.cpp Private/ComponentPSOPrecacheVulkanTests.cpp
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+	INCLUDE_DIRECTORIES
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
+
+	REQUIRES editor
+	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
+	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+	HEAVY_RUNTIME_RATIONALE
+		"Validates mesh PSO coverage and ownership against native pipelines."
+)
+
+durin_add_native_test(GPUSceneVulkanTests
+	KIND ${_durin_vulkan_integration_kind}
+	DOMAINS renderer
+	MODULES engine renderer vulkan-rhi
+	BACKENDS vulkan
+	STACKS renderer
+	TIMEOUT 900
+	SOURCES Private/GPUSceneVulkanTests.cpp
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
+	INCLUDE_DIRECTORIES
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
+
+	REQUIRES editor
+	REQUIREMENT_RATIONALE "Uses the editor Vulkan integration fixture."
+	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+	HEAVY_RUNTIME_RATIONALE
+		"Compares GPU scene buffers with the CPU mirror after uploads and recovery."
 )
 
 if(MSVC AND TARGET StaticMeshRenderPreparationVulkanTests)
 	# The large scene fixtures instantiate enough material/container code to exceed standard COFF limits.
 	target_compile_options(StaticMeshRenderPreparationVulkanTests PRIVATE /bigobj)
+	target_compile_options(MaterialRenderingVulkanTests PRIVATE /bigobj)
 endif()
 
 durin_add_native_test(StaticMeshRenderPreparationQualificationTests

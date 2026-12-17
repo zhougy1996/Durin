@@ -97,11 +97,11 @@ namespace Durin
 
 			void TearDown() override
 			{
-				FlushRenderingCommands();
+				if (IsRenderingThreadRunning()) FlushRenderingCommands();
 				EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
 				EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
-				ShutdownRenderingThread();
-				ShutdownTaskScheduler();
+				if (IsRenderingThreadRunning()) ShutdownRenderingThread();
+				if (IsTaskSchedulerRunning()) ShutdownTaskScheduler();
 			}
 		};
 	}
@@ -175,33 +175,19 @@ namespace Durin
 		EXPECT_TRUE(Replayed.load());
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, RHIMainRequiresDedicatedOwnerAcrossRestarts)
+	TEST_F(FRenderResourceLifecycleTests, RHIMainRequiresDedicatedOwner)
 	{
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		FRHIThread First;
-		ASSERT_TRUE(First.Start());
-		auto Release = Tasks::Launch("Release at RHI stop", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		auto Dedicated = Tasks::Launch("Draining RHI", [] { return IsInRHIThread(); }, Release, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
-		ASSERT_TRUE(Release.Wait());
-		ASSERT_TRUE(Dedicated.Wait());
-		First.BeginDrain();
-		First.Stop();
-		EXPECT_TRUE(Dedicated.IsCompleted());
-		EXPECT_TRUE(Dedicated.GetResult());
-
-		Tasks::FTaskEvent Gate("Restart RHI");
-		EXPECT_DEATH(Tasks::Launch("RHI without owner", [] {}, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri),
+		FRHIThread Thread;
+		ASSERT_TRUE(Thread.Start());
+		auto Work = Tasks::Launch("Dedicated RHI", [] { return IsInRHIThread(); },
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
+		ASSERT_TRUE(Work.Wait(5));
+		EXPECT_TRUE(Work.GetResult());
+		Thread.BeginDrain();
+		Thread.Stop();
+		EXPECT_DEATH(Tasks::Launch("RHI without owner", [] {},
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri),
 			"requires an installed named thread owner");
-		auto OnRender = Tasks::Launch("Explicit Render", [] { return IsInRenderingThread(); }, Gate,
-			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
-		FRHIThread Next;
-		ASSERT_TRUE(Next.Start());
-		Gate.Trigger();
-
-		EXPECT_TRUE(OnRender.GetResult());
-		auto Reopened = Tasks::Launch("Reopened RHI", [] { return IsInRHIThread(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
-		EXPECT_TRUE(Reopened.GetResult());
-		Next.Stop();
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, RenderMainOrdersReadyTasksWithCommandsAndFences)
@@ -365,30 +351,16 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(5));
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, RenderMainDrainsAndRebindsAcrossOwnerGenerations)
+	TEST_F(FRenderResourceLifecycleTests, RenderMainRequiresActiveOwner)
 	{
-		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		auto Gate = Tasks::Launch("Release at drain", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		auto Old = Tasks::Launch("Old render generation", [] { return IsInRenderingThread(); },
-			Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
-		ASSERT_TRUE(Gate.Wait());
-		ASSERT_TRUE(Old.Wait());
-		ShutdownRenderingThread();
-		EXPECT_TRUE(Old.IsCompleted());
-		EXPECT_TRUE(Old.GetResult());
-		Tasks::FTaskEvent Reopen("Open next generation");
-		EXPECT_DEATH(Tasks::Launch("Render without owner", [] {}, Reopen, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri),
-			"requires an installed named thread owner");
-		auto OnGame = Tasks::Launch("Explicit Game", [] { return IsInGameThread(); },
-			Reopen, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadHiPri);
-		InitRenderingThread();
-		Reopen.Trigger();
-
-		EXPECT_TRUE(OnGame.GetResult());
-		auto New = Tasks::Launch("New render generation", [] { return IsInRenderingThread(); },
+		auto Work = Tasks::Launch("Dedicated render", [] { return IsInRenderingThread(); },
 			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
-		ASSERT_TRUE(New.Wait(5));
-		EXPECT_TRUE(New.GetResult());
+		ASSERT_TRUE(Work.Wait(5));
+		EXPECT_TRUE(Work.GetResult());
+		ShutdownRenderingThread();
+		EXPECT_DEATH(Tasks::Launch("Render without owner", [] {},
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri),
+			"requires an installed named thread owner");
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, RenderShutdownRejectsOutstandingOwnerTasks)
@@ -707,7 +679,6 @@ namespace Durin
 		EXPECT_TRUE(OldTask.IsCompleted());
 		EXPECT_EQ(Runs.load(), 1u);
 		EXPECT_DEATH({ (void)Tasks::Launch("Closed local queue", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue); }, "");
-		InitRenderingThread();
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, ShutdownDrainsDeferredSourceAndChildResources)
@@ -730,7 +701,6 @@ namespace Durin
 		EXPECT_TRUE(Events->bDestroyedOnRenderingThread);
 		EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
 		EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
-		InitRenderingThread();
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, SharedSourceReleaseUsesOrderedCleanup)
@@ -819,7 +789,7 @@ namespace Durin
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,
-		ShutdownDrainsAcceptedWorkAndRestarts)
+		ShutdownDrainsAcceptedWork)
 	{
 		std::atomic<bool> bAcceptedCommandExecuted = false;
 		EnqueueRenderCommand("AcceptedBeforeShutdown",
@@ -832,10 +802,6 @@ namespace Durin
 		EXPECT_TRUE(bAcceptedCommandExecuted.load(
 			std::memory_order_acquire));
 		EXPECT_FALSE(IsRenderingThreadRunning());
-		FlushRenderingCommands();
-
-		InitRenderingThread();
-		EXPECT_TRUE(IsRenderingThreadRunning());
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,
@@ -873,9 +839,6 @@ namespace Durin
 		ShutdownTaskScheduler();
 		EXPECT_FALSE(IsTaskSchedulerRunning());
 		EXPECT_EQ(0u, GetTrackedTaskCount());
-
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		InitRenderingThread();
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,
@@ -964,8 +927,6 @@ namespace Durin
 		EXPECT_TRUE(bDestroyed.load(std::memory_order_acquire));
 		EXPECT_EQ(FRHIResource::GetNumPendingDeletes(), 0u);
 		EXPECT_FALSE(IsRenderingThreadRunning());
-
-		InitRenderingThread();
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,
@@ -1054,8 +1015,6 @@ namespace Durin
 		EXPECT_TRUE(Fence.IsFenceComplete());
 		Fence.Wait();
 		AfterShutdown.Wait();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		InitRenderingThread();
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,

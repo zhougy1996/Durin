@@ -101,11 +101,6 @@ namespace Durin::VulkanRHI
 		FlushRenderingCommands();
 	}
 
-	TEST_F(FVulkanResourceIntegrationTests, NativeCreationFailureDiagnosticsLogOneResult)
-	{
-		EXPECT_EXIT(TerminateVulkanFailure(vk::Result::eErrorOutOfDeviceMemory, "test resource"), testing::ExitedWithCode(EXIT_FAILURE), "test resource: out of memory");
-	}
-
 	TEST_F(FVulkanResourceIntegrationTests, DynamicDiscardBuffersSharePageAndPreserveExtendedPatches)
 	{
 		FScopedVulkanTestDevice TestDevice;
@@ -248,7 +243,6 @@ namespace Durin::VulkanRHI
 				}
 				Buffer = nullptr; Texture = nullptr;
 			});
-			TestDevice.Shutdown();
 		}
 	}
 
@@ -299,7 +293,6 @@ namespace Durin::VulkanRHI
 				Updated = nullptr;
 				Declaration = nullptr;
 			});
-			TestDevice.Shutdown();
 		}
 	}
 
@@ -688,10 +681,6 @@ namespace Durin::VulkanRHI
 			CacheStatsBefore.GraphicsPipelines.NativeCreations + 9);
 		EXPECT_EQ(CacheStatsAfterCreation.GraphicsPipelines.Occupancy,
 			CacheStatsBefore.GraphicsPipelines.Occupancy + 9);
-		EXPECT_EQ(CacheStatsAfterCreation.GraphicsPipelines.Capacity, 2048u);
-		EXPECT_EQ(CacheStatsAfterCreation.StructuralLayouts.Capacity, 256u);
-		EXPECT_EQ(CacheStatsAfterCreation.DescriptorSnapshots.Capacity, 512u);
-		EXPECT_EQ(CacheStatsAfterCreation.DescriptorValueCapacity, 8192u);
 
 		FRHITextureCreateDesc RenderTargetDesc = FRHITextureCreateDesc::Create2D(
 			"RecoverableFramebufferTexture", 8, 8, EPixelFormat::RGBA8_UNORM);

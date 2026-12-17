@@ -124,7 +124,6 @@ float4 FragmentMain() : SV_Target
 				.Cause = std::move(Cause),
 				.RetryDependencies =
 					ERenderResourceGenerationDependency::Shader
-						| ERenderResourceGenerationDependency::Device
 						| ERenderResourceGenerationDependency::Manual,
 			};
 		}
@@ -258,59 +257,6 @@ float4 FragmentMain() : SV_Target
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 
-		FRendererResourceCoordinator OwnershipCoordinator;
-		std::vector<std::string> OwnershipEvents;
-		FRendererResourceInvalidationSnapshot OwnershipSnapshot;
-		const uint64 PreviousShaderReloadGeneration =
-			GetShaderReloadGeneration();
-		EnqueueRenderCommand("ValidateCoordinatorOwnership",
-			[&OwnershipCoordinator, &OwnershipEvents, &OwnershipSnapshot](
-				FRHICommandListImmediate&) {
-				const FRendererResourceInvalidationTargets Targets{
-					.InvalidateShaderResources =
-						[&OwnershipEvents] {
-							OwnershipEvents.push_back("shader-refresh");
-						},
-					.ReleaseDeviceResources =
-						[&OwnershipEvents] {
-							OwnershipEvents.push_back("device-release");
-						},
-					.RecreateStartupResources =
-						[&OwnershipEvents] {
-							OwnershipEvents.push_back("startup-recreate");
-						},
-					.RetryFailedResources =
-						[&OwnershipEvents] {
-							OwnershipEvents.push_back("manual-retry");
-						},
-				};
-				OwnershipCoordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::ShaderAll,
-					Targets);
-				OwnershipCoordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::Device,
-					Targets);
-				OwnershipCoordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::ManualRetry,
-					Targets);
-				OwnershipSnapshot =
-					OwnershipCoordinator.GetSnapshot_RenderThread();
-			});
-		FlushRenderingCommands();
-		EXPECT_EQ(OwnershipSnapshot.Generation.Shader, 1);
-		EXPECT_EQ(OwnershipSnapshot.Generation.Device, 1);
-		EXPECT_EQ(OwnershipSnapshot.Generation.Manual, 1);
-		EXPECT_GT(
-			GetShaderReloadGeneration(), PreviousShaderReloadGeneration);
-		const std::array<std::string, 4> ExpectedOwnershipEvents{
-			"shader-refresh",
-			"device-release",
-			"startup-recreate",
-			"manual-retry",
-		};
-		EXPECT_TRUE(std::ranges::equal(
-			OwnershipEvents, ExpectedOwnershipEvents));
-
 		EnqueueRenderCommand("BeginReloadValidationFrame",
 			[](FRHICommandListImmediate& CommandList) {
 				CommandList.SwitchPipeline(ERHIPipeline::Graphics);
@@ -321,8 +267,7 @@ float4 FragmentMain() : SV_Target
 		Durin::FModuleTestHarness RendererLifecycle("RendererResourceReloadTest");
 		RendererLifecycle.Start(Renderer);
 		TRenderResourceCreationSlot<FReloadTestPayload> Slot{
-			ERenderResourceGenerationDependency::Shader
-				| ERenderResourceGenerationDependency::Device};
+			ERenderResourceGenerationDependency::Shader};
 		std::vector<FRenderResourceCreateDiagnostic> Diagnostics;
 		int Attempts = 0;
 

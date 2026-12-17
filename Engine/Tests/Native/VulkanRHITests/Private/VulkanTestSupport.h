@@ -2,14 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "VulkanDeviceTestSupport.h"
-#include "VulkanGPUTiming.h"
 #include "RHIDefinitions.h"
 #include "Backend/RHICompletionBackend.h"
 
 namespace Durin::VulkanRHI
 {
 	auto PollVulkanGPUTimingForTest(FVulkanDynamicRHI& RHI) -> void;
-	auto GetVulkanGPUTimingStatisticsForTest(FVulkanDynamicRHI& RHI) -> FVulkanGPUTimingStatistics;
 	struct FVulkanCompletionTestStats
 	{
 		uint64 LastSubmittedToken = 0;

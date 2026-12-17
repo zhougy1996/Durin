@@ -59,7 +59,7 @@ for the three-run, 30-warm-up/120-sample Collection workload. It measures `Rende
 two masked sections at 192x108, with a fixed world snapshot and Unlit view;
 frame begin/end and readback are outside the interval. The CSV includes command
 hits/misses, surface preparation and binding-batch counts. It is not GPU frame
-time. `StaticMeshRenderPreparationVulkanTests` retains the world-snapshot correctness
+time. `MaterialRenderingVulkanTests` retains the world-snapshot correctness
 checks without repeated sampling or an environment-variable benchmark mode.
 Retain work with `DURIN_TEST_KEEP_WORK=1` and record the exact revision, command,
 build/Tracy settings and log/XML alongside each CSV. Debug or nonexclusive runs
