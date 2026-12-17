@@ -24,14 +24,12 @@ namespace Durin::Mona
 		DURIN_DEBUG(STR("Application shut down"));
 	}
 
-	auto InitializeRendering(
-		bool bAdoptInitializationPresentationCandidate) -> bool
+	auto InitializeRendering() -> bool
 	{
 		if (!FMonaApplication::IsInitialized() || !GDynamicRHI) return false;
 		if (FMonaApplication::Get().GetRenderer()) return true;
 
-		FMonaApplication::Get().Initialize(
-			bAdoptInitializationPresentationCandidate);
+		FMonaApplication::Get().InitializeRenderer();
 		DURIN_DEBUG(STR("Rendering services initialized"));
 		return true;
 	}

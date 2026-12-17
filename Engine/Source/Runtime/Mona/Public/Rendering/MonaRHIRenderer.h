@@ -45,11 +45,9 @@ namespace Durin::Mona
 	class FMonaRHIRenderer : public FMonaRenderer
 	{
 	public:
-		MONA_API explicit FMonaRHIRenderer(
-			bool bAdoptInitializationPresentationCandidate);
 		MONA_API ~FMonaRHIRenderer() override;
 
-		MONA_API auto CreateViewport(const std::shared_ptr<MWindow>& Window) -> void override;
+		MONA_API auto CreateViewport(const std::shared_ptr<MWindow>& Window) -> bool override;
 		MONA_API auto RequestResize(const std::shared_ptr<MWindow>& Window, uint32 Width, uint32 Height) -> void override;
 		MONA_API auto OnWindowDestroyed(const std::shared_ptr<MWindow>& Window) -> void override;
 
@@ -60,8 +58,5 @@ namespace Durin::Mona
 
 		// Window keys are non-owning; this renderer owns every mapped viewport record.
 		std::unordered_map<const MWindow*, FMonaViewportInfo*> WindowToViewportInfoMap;
-
-	private:
-		bool bAdoptInitializationPresentationCandidate = false;
 	};
 }

@@ -23,7 +23,6 @@
 #include "SceneInfo.h"
 #include "SceneTestAccess.h"
 #include "SceneView.h"
-#include "VulkanEngineTestSupport.h"
 #include "DynamicRHI.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
@@ -39,7 +38,7 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;

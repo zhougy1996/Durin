@@ -535,7 +535,7 @@ namespace Durin::RHICommandListTest
 			Entered.Trigger();
 			EXPECT_TRUE(Release.WaitFor(5.0));
 		};
-		ASSERT_TRUE(RHIInitWithBackendForTests(Backend, true, FRHIInitializationContext::Headless()));
+		ASSERT_TRUE(RHIInitWithBackendForTests(Backend, true, ERHIInitializationMode::Headless));
 		auto& Commands = FRHICommandListImmediate::Get();
 		{
 			FTestGraphicsPipeline DrawPipeline;

@@ -20,7 +20,6 @@
 #include "../../../SceneViewWarmup.h"
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
-#include "VulkanEngineTestSupport.h"
 #include "SkyBoxTestSupport.h"
 #include "../LightSceneTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
@@ -200,7 +199,7 @@ protected:
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("RenderCore");
-		ASSERT_TRUE(Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext()));
+		ASSERT_TRUE(Durin::RHIInit(Durin::ERHIInitializationMode::Headless));
 		InitRenderingThread();
 	}
 

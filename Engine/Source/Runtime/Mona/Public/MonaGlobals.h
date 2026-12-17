@@ -14,8 +14,7 @@ namespace Durin::Mona
 
 	// Completes the RHI-dependent half of Mona startup after the platform
 	// application and its primary native window are available.
-	MONA_API auto InitializeRendering(
-		bool bAdoptInitializationPresentationCandidate) -> bool;
+	MONA_API auto InitializeRendering() -> bool;
 	MONA_API auto IsRenderingInitialized() -> bool;
 
 	// Initializes the UI frame. The caller draws application windows before Render().

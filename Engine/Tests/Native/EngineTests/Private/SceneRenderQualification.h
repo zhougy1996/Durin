@@ -285,8 +285,7 @@ namespace Durin
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		Durin::RHIInit(bPresentation ? FRHIInitializationContext::Presentation({
-			.PlatformTarget = Window->GetPresentationTarget()}) : FRHIInitializationContext::Headless());
+		ASSERT_TRUE(Durin::RHIInit(bPresentation ? ERHIInitializationMode::Windowed : ERHIInitializationMode::Headless));
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		FRendererModule Renderer;

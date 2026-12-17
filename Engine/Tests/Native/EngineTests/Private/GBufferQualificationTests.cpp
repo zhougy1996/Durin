@@ -7,7 +7,6 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/StandardMaterialFunctionTestFixture.h"
 #include "CoreGlobals.h"
-#include "VulkanEngineTestSupport.h"
 #include "DynamicRHI.h"
 #include "Asset/AssetCompilingManager.h"
 #include "AssetRegistry/Catalog.h"
@@ -433,7 +432,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	}
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	auto* Vulkan = static_cast<Durin::VulkanRHI::IVulkanDynamicRHI*>(
 		Durin::GDynamicRHI);
@@ -2142,7 +2141,7 @@ TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 	GIsGameThreadIdInitialized = true;
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;

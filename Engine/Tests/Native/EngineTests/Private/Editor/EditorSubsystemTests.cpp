@@ -664,7 +664,7 @@ namespace
 	public:
 		std::function<bool()> LoadModules;
 		std::function<void()> CreateWorkspace;
-		auto CreateDefaultMainFrame(DEditorEngine&, std::shared_ptr<MWindow>) -> void override {}
+		auto CreateDefaultMainFrame(DEditorEngine&, std::shared_ptr<MWindow>) -> bool override { return true; }
 		auto DestroyMainFrame() -> void override {}
 		auto LoadWorkspaceModules() -> bool override { return LoadModules(); }
 		auto InitializeWorkspaces(std::string&) -> bool override { CreateWorkspace(); return true; }

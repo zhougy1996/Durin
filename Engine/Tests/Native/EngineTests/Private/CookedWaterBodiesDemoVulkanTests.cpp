@@ -17,7 +17,6 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Shader/ShaderData.h"
 #include "Texture/Texture2D.h"
-#include "VulkanEngineTestSupport.h"
 #include "WaterBodyActor.h"
 #include "WaterRenderingTestSupport.h"
 #include "WaterNormalCapture.h"
@@ -48,7 +47,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
 	const std::shared_ptr<void> SchedulerCleanup(nullptr, [OwnScheduler](void*) { if (OwnScheduler) ShutdownTaskScheduler(); });
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;

@@ -88,8 +88,7 @@ namespace Durin::VulkanRHI
 		FVulkanViewport(FVulkanDevice& InDevice, void* InWindowHandle,
 			uint32 InSizeX, uint32 InSizeY, bool bInIsFullScreen,
 			EPixelFormat InPreferredPixelFormat,
-			EViewportPresentationPolicy InPresentationPolicy,
-			vk::SurfaceKHR InPresentationSurface = VK_NULL_HANDLE);
+			EViewportPresentationPolicy InPresentationPolicy);
 
 		~FVulkanViewport() override;
 

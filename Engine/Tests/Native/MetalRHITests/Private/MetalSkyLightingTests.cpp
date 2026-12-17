@@ -60,7 +60,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         SCOPED_TRACE(BackendName);
         SCOPED_TRACE(Mode);
         FMetalSkyEnvironment Environment(BackendName,Mode);
-        ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
+        ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
         ASSERT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsSkyLighting);
         EXPECT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps);
         InitRenderingThread();

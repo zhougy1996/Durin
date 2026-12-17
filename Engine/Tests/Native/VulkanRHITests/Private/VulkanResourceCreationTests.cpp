@@ -18,20 +18,78 @@
 #include "VulkanViewport.h"
 #include "VulkanContext.h"
 #include "VulkanRHIPrivate.h"
+#include "Application/GenericApplication.h"
+#include "ApplicationCoreGlobals.h"
+#include "Window/GenericWindow.h"
+#include "Window/GenericWindowDefinition.h"
 #include <gtest/gtest.h>
 
 namespace Durin::VulkanRHI
 {
+	namespace
+	{
+		class FVulkanTestApplication final : public FGenericApplication
+		{
+		public:
+			static auto MakeTestWindow() -> std::shared_ptr<FGenericWindow>
+			{
+				auto Window = MakePlatformWindow();
+				if (!Window) return {};
+				auto Definition = std::make_shared<FGenericWindowDefinition>();
+				Definition->WidthDesiredOnScreen = 64.0f;
+				Definition->HeightDesiredOnScreen = 64.0f;
+				Definition->Title = "Vulkan viewport test";
+				Window->Initialize(Definition);
+				if (!Window->GetOSNativeWindowHandle()) return {};
+				return Window;
+			}
+
+			auto Register(const std::shared_ptr<FGenericWindow>& Window) -> void
+			{
+				Windows.push_back(Window);
+			}
+
+			auto FindWindowByNativeWindowHandle(void* Handle) -> std::shared_ptr<FGenericWindow> override
+			{
+				for (const auto& Window : Windows)
+					if (Window->GetOSNativeWindowHandle() == Handle) return Window;
+				return nullptr;
+			}
+
+		private:
+			std::vector<std::shared_ptr<FGenericWindow>> Windows;
+		};
+
+		struct FScopedVulkanTestApplication
+		{
+			std::shared_ptr<FGenericApplication> PreviousApp = GApp;
+			bool bInitialized = InitializeApplicationCore();
+
+			~FScopedVulkanTestApplication()
+			{
+				GApp = PreviousApp;
+				if (bInitialized) ShutdownApplicationCore();
+			}
+		};
+	}
+
 	class FVulkanResourceIntegrationTests : public FVulkanIntegrationTest
 	{
 	};
 
 	TEST_F(FVulkanResourceIntegrationTests, InlineViewportGameThreadEntryDispatchesNativeWorkToRenderingThread)
 	{
-		const auto Context = GetVulkanTestInitializationContext();
-		ASSERT_TRUE(Context.GetPresentationTarget());
+		FScopedVulkanTestApplication Platform;
+		ASSERT_TRUE(Platform.bInitialized);
+		auto Application = std::make_shared<FVulkanTestApplication>();
+		GApp = Application;
 		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("inline", Context));
+		ASSERT_TRUE(TestDevice.Initialize("inline", ERHIInitializationMode::Windowed));
+		const auto Window = FVulkanTestApplication::MakeTestWindow();
+		ASSERT_TRUE(Window);
+		Application->Register(Window);
+		const FRHIPresentationTarget Target{.PlatformTarget = Window->GetPresentationTarget()};
+		ASSERT_TRUE(Target.IsValid());
 		std::atomic<bool> PrefixReplayed = false;
 		struct FRenderingScope
 		{
@@ -43,9 +101,8 @@ namespace Durin::VulkanRHI
 			Commands.EnqueueLambda([&] { PrefixReplayed = true; });
 		});
 		auto Viewport = GDynamicRHI->RHICreateViewport({
-			.PresentationTarget = *Context.GetPresentationTarget(),
-			.SizeX = 64, .SizeY = 64,
-			.bAdoptInitializationPresentationCandidate = true});
+			.PresentationTarget = Target,
+			.SizeX = 64, .SizeY = 64});
 		ASSERT_TRUE(Viewport);
 		EXPECT_FALSE(PrefixReplayed.load());
 		GDynamicRHI->RHIResizeViewport(Viewport, 32, 48, false);
@@ -99,6 +156,38 @@ namespace Durin::VulkanRHI
 		EXPECT_GT(Extent.y, 0);
 		Viewport = nullptr;
 		FlushRenderingCommands();
+	}
+
+	TEST_F(FVulkanResourceIntegrationTests, DetachedWindowUsesTheExistingDeviceAndLeavesPrimaryUsable)
+	{
+		FScopedVulkanTestApplication Platform;
+		ASSERT_TRUE(Platform.bInitialized);
+		auto Application = std::make_shared<FVulkanTestApplication>();
+		GApp = Application;
+		FScopedVulkanTestDevice TestDevice;
+		ASSERT_TRUE(TestDevice.Initialize("threaded", ERHIInitializationMode::Windowed));
+		const auto PrimaryWindow = FVulkanTestApplication::MakeTestWindow();
+		ASSERT_TRUE(PrimaryWindow);
+		Application->Register(PrimaryWindow);
+		const FRHIPresentationTarget Primary{.PlatformTarget = PrimaryWindow->GetPresentationTarget()};
+		ASSERT_TRUE(Primary.IsValid());
+		auto First = GDynamicRHI->RHICreateViewport({.PresentationTarget = Primary, .SizeX = 64, .SizeY = 64});
+		ASSERT_TRUE(First);
+		const auto DetachedWindow = FVulkanTestApplication::MakeTestWindow();
+		ASSERT_TRUE(DetachedWindow);
+		const FRHIPresentationTarget Detached{.PlatformTarget = DetachedWindow->GetPresentationTarget()};
+		ASSERT_TRUE(Detached.IsValid());
+		const FRHIViewportCreateInfo Info{.PresentationTarget = Detached, .SizeX = 64, .SizeY = 64};
+		EXPECT_FALSE(GDynamicRHI->RHICreateViewport(Info));
+		EXPECT_NE(First->GetPresentMode(), EViewportPresentMode::Unavailable);
+		Application->Register(DetachedWindow);
+		auto Second = GDynamicRHI->RHICreateViewport(Info);
+		ASSERT_TRUE(Second);
+		EXPECT_NE(First.GetReference(), Second.GetReference());
+		Second = nullptr;
+		auto& Commands = FRHICommandListImmediate::Get();
+		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
+		EXPECT_NE(First->GetPresentMode(), EViewportPresentMode::Unavailable);
 	}
 
 	TEST_F(FVulkanResourceIntegrationTests, DynamicDiscardBuffersSharePageAndPreserveExtendedPatches)

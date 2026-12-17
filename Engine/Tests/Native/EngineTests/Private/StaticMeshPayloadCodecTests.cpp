@@ -1670,7 +1670,7 @@ namespace
 		~FPositionBufferTestRHI() override { RHIFlushDeferredResources(); GDynamicRHI = Previous; }
 		uint32 Creates = 0;
 		std::vector<std::byte> Uploaded;
-		auto Init(const FRHIInitializationContext&) -> void override {}
+		auto Init(ERHIInitializationMode) -> void override {}
 		auto Shutdown() -> void override {}
 		auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
 		auto RHIEndFrame() -> void override {}

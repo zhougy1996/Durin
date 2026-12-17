@@ -55,7 +55,8 @@ namespace Durin
 		if (!Mona::FMonaApplication::IsInitialized() || !Mona::FMonaApplication::Get().GetRenderer())
 			return FailInitialization("Game initialization requires Mona window presentation services.");
 		auto& MonaApp = Mona::FMonaApplication::Get();
-		MonaApp.GetRenderer()->CreateViewport(GameWindow);
+		if (!MonaApp.GetRenderer()->CreateViewport(GameWindow))
+			return FailInitialization("Game viewport creation failed.");
 		MonaApp.AddWindow(GameWindow, true);
 		SetMainSceneViewport(FSceneViewport::CreateWindowBacked(nullptr, GameWindow));
 		SetGameInputWindow(GameWindow->GetNativeWindow());

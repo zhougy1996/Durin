@@ -21,36 +21,10 @@ namespace Durin
 		}
 	};
 
-	// Carries exactly one explicit headless or presentation-aware startup mode.
-	class FRHIInitializationContext
+	// Windowed startup enables platform presentation before any window exists.
+	enum class ERHIInitializationMode
 	{
-	public:
-		static auto Headless() -> FRHIInitializationContext
-		{
-			return FRHIInitializationContext();
-		}
-
-		static auto Presentation(FRHIPresentationTarget Target)
-			-> FRHIInitializationContext
-		{
-			require(Target.IsValid());
-			FRHIInitializationContext Context;
-			Context.PresentationTarget = Target;
-			return Context;
-		}
-
-		auto IsHeadless() const -> bool
-		{
-			return !PresentationTarget.has_value();
-		}
-
-		auto GetPresentationTarget() const
-			-> const std::optional<FRHIPresentationTarget>&
-		{
-			return PresentationTarget;
-		}
-
-	private:
-		std::optional<FRHIPresentationTarget> PresentationTarget;
+		Headless,
+		Windowed
 	};
 }

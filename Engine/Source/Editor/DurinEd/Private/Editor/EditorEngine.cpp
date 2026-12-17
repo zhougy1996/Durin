@@ -187,7 +187,7 @@ namespace Durin
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::EditorShellBegin);
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Startup.EditorShell");
-			MainFrameModule->CreateDefaultMainFrame(*this, InitContext.StartupWindow);
+			if (!MainFrameModule->CreateDefaultMainFrame(*this, InitContext.StartupWindow)) return false;
 			StartupWindow = InitContext.StartupWindow;
 		}
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::EditorShellComplete);
@@ -934,8 +934,14 @@ namespace Durin
 			PlayWindow = std::make_shared<MWindow>();
 			PlayWindow->SetTitle("Durin Play");
 			PlayWindow->ReshapeWindow({160.0f, 160.0f}, {1280.0f, 720.0f});
-			Mona::FMonaApplication::Get().AddWindow(PlayWindow, true);
-			Mona::FMonaApplication::Get().GetRenderer()->CreateViewport(PlayWindow);
+			auto& Application = Mona::FMonaApplication::Get();
+			Application.AddWindow(PlayWindow, false);
+			if (!Application.GetRenderer()->CreateViewport(PlayWindow))
+			{
+				if (OutError) *OutError = "Play viewport creation failed.";
+				return false;
+			}
+			Application.AddWindow(PlayWindow, true);
 			PlayWindowViewport = FSceneViewport::CreateWindowBacked(
 				PlayWindowViewportClient.get(), PlayWindow);
 			SetMainSceneViewport(PlayWindowViewport);

@@ -1205,7 +1205,7 @@ namespace Durin
 	}
 
 	auto FMainFrameModule::CreateDefaultMainFrame(
-		DEditorEngine& Editor, std::shared_ptr<MWindow> StartupWindow) -> void
+		DEditorEngine& Editor, std::shared_ptr<MWindow> StartupWindow) -> bool
 	{
 		check(MainFrameContext == nullptr);
 		check(StartupWindow != nullptr);
@@ -1376,12 +1376,16 @@ namespace Durin
 		}
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Startup.NativeViewport");
-			Mona::FMonaApplication::Get().GetRenderer()->CreateViewport(
-				Context.RootWindow);
+			if (!Mona::FMonaApplication::Get().GetRenderer()->CreateViewport(Context.RootWindow))
+			{
+				DURIN_ERROR("Editor viewport creation failed.");
+				return false;
+			}
 		}
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::NativeViewportReady);
 		Profiling::ArmEditorShellFirstPresent();
 		Context.RootWindow->ShowWindow();
+		return true;
 	}
 
 	auto FMainFrameModule::DestroyMainFrame() -> void

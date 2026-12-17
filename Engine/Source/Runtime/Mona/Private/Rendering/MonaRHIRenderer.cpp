@@ -8,13 +8,6 @@
 
 namespace Durin::Mona
 {
-	FMonaRHIRenderer::FMonaRHIRenderer(
-		bool bInAdoptInitializationPresentationCandidate)
-		: bAdoptInitializationPresentationCandidate(
-			bInAdoptInitializationPresentationCandidate)
-	{
-	}
-
 	constexpr int32 MIN_VIEWPORT_SIZE = 8;
 
 	namespace
@@ -69,50 +62,35 @@ namespace Durin::Mona
 		WindowToViewportInfoMap.clear();
 	}
 
-	auto FMonaRHIRenderer::CreateViewport(const std::shared_ptr<MWindow>& Window) -> void
+	auto FMonaRHIRenderer::CreateViewport(const std::shared_ptr<MWindow>& Window) -> bool
 	{
-		if (WindowToViewportInfoMap.contains(Window.get()))
-		{
-			return;
-		}
+		if (!Window) return false;
+		if (WindowToViewportInfoMap.contains(Window.get())) return true;
+		const auto PlatformWindow = Window->GetNativeWindow();
+		if (!PlatformWindow) return false;
 
-		FVector2f ViewportSize = Window->GetViewportSize();
-
-		int32 Width = FMath::Max(MIN_VIEWPORT_SIZE, FMath::CeilToInt(ViewportSize.x));
-		int32 Height = FMath::Max(MIN_VIEWPORT_SIZE, FMath::CeilToInt(ViewportSize.y));
-
-		std::shared_ptr<FGenericWindow> PlatformWindow = Window->GetNativeWindow();
-		check(PlatformWindow != nullptr);
-
-		bool bFullScreen = false;
-
-		if (Window->GetWindowMode() == EWindowMode::Fullscreen)
-		{
-			bFullScreen = true;
-		}
-
-		auto* ViewportInfo = new FMonaViewportInfo();
-		FRHIViewportCreateInfo CreateInfo{
+		const FVector2f Size = Window->GetViewportSize();
+		const int32 Width = FMath::Max(MIN_VIEWPORT_SIZE, FMath::CeilToInt(Size.x));
+		const int32 Height = FMath::Max(MIN_VIEWPORT_SIZE, FMath::CeilToInt(Size.y));
+		const FRHIViewportCreateInfo CreateInfo{
 			.PresentationTarget = {.PlatformTarget = PlatformWindow->GetPresentationTarget()},
 			.SizeX = static_cast<uint32>(Width),
 			.SizeY = static_cast<uint32>(Height),
-			.bIsFullscreen = bFullScreen,
+			.bIsFullscreen = Window->GetWindowMode() == EWindowMode::Fullscreen,
 			.PreferredPixelFormat = EPixelFormat::SRGBA8_UNORM,
-			.PresentationPolicy = GetPresentationPolicyOverride().value_or(Window->GetViewportPresentationPolicy()),
-			.bAdoptInitializationPresentationCandidate =
-				bAdoptInitializationPresentationCandidate};
+			.PresentationPolicy = GetPresentationPolicyOverride().value_or(Window->GetViewportPresentationPolicy())};
+		if (!CreateInfo.PresentationTarget.IsValid()) return false;
+		auto Info = std::make_unique<FMonaViewportInfo>();
 		ExecuteViewportOperation([&] {
-			ViewportInfo->ViewportRHI = GDynamicRHI->RHICreateViewport(CreateInfo);
+			Info->ViewportRHI = GDynamicRHI->RHICreateViewport(CreateInfo);
 		});
-		if (ViewportInfo->ViewportRHI
-			&& CreateInfo.bAdoptInitializationPresentationCandidate)
-		{
-			bAdoptInitializationPresentationCandidate = false;
-		}
-		ViewportInfo->bFullScreen = bFullScreen;
-		ViewportInfo->PresentationPolicy = CreateInfo.PresentationPolicy;
-		ViewportInfo->SubmittedExtent = {Width, Height};
-		WindowToViewportInfoMap.emplace(Window.get(), ViewportInfo);
+		if (!Info->ViewportRHI) return false;
+		Info->bFullScreen = CreateInfo.bIsFullscreen;
+		Info->PresentationPolicy = CreateInfo.PresentationPolicy;
+		Info->SubmittedExtent = {Width, Height};
+		WindowToViewportInfoMap.emplace(Window.get(), Info.get());
+		Info.release();
+		return true;
 	}
 
 	auto FMonaRHIRenderer::RequestResize(const std::shared_ptr<MWindow>& Window, uint32 Width, uint32 Height) -> void

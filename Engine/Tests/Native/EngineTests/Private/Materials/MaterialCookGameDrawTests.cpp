@@ -25,7 +25,6 @@
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
-#include "VulkanEngineTestSupport.h"
 #include "SceneTestAccess.h"
 #include "GeometrySubmissionTestSupport.h"
 #include "LightSceneTestSupport.h"
@@ -94,7 +93,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
 	const std::shared_ptr<void> SchedulerScope(nullptr, [OwnScheduler](void*) { if (OwnScheduler) ShutdownTaskScheduler(); });
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(GetVulkanEngineTestInitializationContext());
+	RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;

@@ -4,7 +4,6 @@
 #include "Asset/Load.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "EngineTestSupport.h"
-#include "VulkanEngineTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "Actors/DirectionalLightActor.h"
@@ -144,7 +143,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
 	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;

@@ -21,7 +21,6 @@
 #include "Misc/MountPaths.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
-#include "VulkanEngineTestSupport.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "DynamicRHI.h"
@@ -147,7 +146,7 @@ namespace
             ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
             ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(RefreshAssetRegistry());
             FModuleManager::Get().LoadModule("RenderCore");
-            Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr);
+            Durin::RHIInit(Durin::ERHIInitializationMode::Headless); ASSERT_NE(GDynamicRHI, nullptr);
             InitRenderingThread();
             Lifecycle.Start(Renderer);
         }

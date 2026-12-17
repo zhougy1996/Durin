@@ -22,7 +22,7 @@ namespace Durin::VulkanRHI
 	{
 		vk::QueueFlags Flags;
 		uint32 QueueCount = 0;
-		bool bSupportsPresentation = false;
+		bool bSupportsPlatformPresentation = false;
 	};
 
 	enum class EVulkanComputeQueuePolicy : uint8 { Disabled, Automatic, SameFamily, DedicatedFamily };

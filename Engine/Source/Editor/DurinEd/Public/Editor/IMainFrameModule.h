@@ -12,7 +12,7 @@ namespace Durin
 	{
 	public:
 		virtual auto CreateDefaultMainFrame(
-			DEditorEngine& Editor, std::shared_ptr<MWindow> StartupWindow) -> void = 0;
+			DEditorEngine& Editor, std::shared_ptr<MWindow> StartupWindow) -> bool = 0;
 		virtual auto DestroyMainFrame() -> void = 0;
 		// Starts workspace providers, logging failures; the host then synchronizes services.
 		virtual auto LoadWorkspaceModules() -> bool = 0;

@@ -183,12 +183,22 @@ TEST(FMonaWindowGeometryTests, KeepsActualClientSizeAfterResize)
 	EXPECT_EQ(Window.GetViewportSize(), Durin::FVector2f(3248.0f, 2128.0f));
 }
 
+TEST(FViewportPresentationTests, MissingNativeTargetDoesNotRegisterAViewport)
+{
+	auto Window = std::make_shared<Durin::MWindow>();
+	Durin::Mona::FMonaRHIRenderer Renderer;
+	EXPECT_FALSE(Renderer.CreateViewport(Window));
+	Window->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
+	EXPECT_FALSE(Renderer.CreateViewport(Window));
+	EXPECT_TRUE(Renderer.WindowToViewportInfoMap.empty());
+}
+
 TEST(FViewportPresentationTests, WindowPresentationQueryUsesOnlyTheCurrentWindowViewport)
 {
 	using namespace Durin;
 	MWindow Window;
 	MWindow OtherWindow;
-	Mona::FMonaRHIRenderer Renderer(false);
+	Mona::FMonaRHIRenderer Renderer;
 	const Mona::FMonaRenderer& Query = Renderer;
 	EXPECT_FALSE(Query.IsWindowPresented(Window));
 	auto Primary = MakeRefCount<FTestPresentationViewport>();
@@ -276,7 +286,7 @@ TEST(FViewportDisplaySourceTests, AppliesGlobalPresentationOverrideWithoutReport
 {
 	Durin::MWindow Window;
 	Window.SetViewportPresentationPolicy(Durin::EViewportPresentationPolicy::BestEffort);
-	Durin::Mona::FMonaRHIRenderer Renderer(false);
+	Durin::Mona::FMonaRHIRenderer Renderer;
 	auto Viewport = Durin::MakeRefCount<FTestPresentationViewport>();
 	auto* Info = new Durin::Mona::FMonaViewportInfo();
 	Info->ViewportRHI = Viewport;
@@ -471,7 +481,7 @@ TEST(FViewportDisplaySourceTests, WindowOutputQueryIsReadOnlyAndValidatesWindowG
 	using namespace Durin;
 	auto Window = std::make_shared<MWindow>();
 	MWindow OtherWindow;
-	Mona::FMonaRHIRenderer Renderer(false);
+	Mona::FMonaRHIRenderer Renderer;
 	const Mona::FMonaRenderer& Query = Renderer;
 	FViewportOutputReceipt Receipt;
 	Receipt.RecordProduced(17);

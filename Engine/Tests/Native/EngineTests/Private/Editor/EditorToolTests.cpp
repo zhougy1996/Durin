@@ -113,7 +113,7 @@ namespace
 		int WorkspaceCalls = 0;
 		std::string WorkspaceError;
 		explicit FRecordingMainFrameModule(std::vector<std::string>& InEvents) : Events(InEvents) {}
-		auto CreateDefaultMainFrame(DEditorEngine&, std::shared_ptr<MWindow>) -> void override {}
+		auto CreateDefaultMainFrame(DEditorEngine&, std::shared_ptr<MWindow>) -> bool override { return true; }
 		auto DestroyMainFrame() -> void override {}
 		auto LoadWorkspaceModules() -> bool override { return true; }
 		auto InitializeWorkspaces(std::string& OutError) -> bool override
@@ -334,7 +334,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	} RestoreApplication;
 	Mona::FMonaApplication::Create();
 	// Renderer initialization alone creates no native windows or RHI viewports.
-	Mona::FMonaApplication::Get().InitializeRenderer(false);
+	Mona::FMonaApplication::Get().InitializeRenderer();
 	auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*Mona::FMonaApplication::Get().GetRenderer());
 	const auto Primary = MakeRefCount<FStartupPresentationViewport>();
 	const auto Auxiliary = MakeRefCount<FStartupPresentationViewport>();

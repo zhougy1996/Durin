@@ -12,7 +12,6 @@
 
 namespace Durin::VulkanRHI
 {
-	class FVulkanPresentationCandidate;
 	class FVulkanDevice;
 	class FVulkanViewport;
 	class FVulkanCommandListContext;
@@ -43,7 +42,7 @@ namespace Durin::VulkanRHI
 		auto RHICreateUniformBuffer(const FRHIUniformBufferLayout& Layout,
 			ERHIBufferLifetimeUsage Usage, FByteView InitialData,
 			std::span<FRHIResource* const> References) -> TRefCountPtr<FRHIUniformBuffer> override;
-		auto Init(const FRHIInitializationContext& Context) -> void override;
+		auto Init(ERHIInitializationMode Mode) -> void override;
 		auto Shutdown() -> void override;
 		auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override;
 		auto RHICreateQueueTransfer(const FRHIQueueTransferDesc& Desc) -> std::shared_ptr<FRHIQueueTransfer> override;
@@ -137,9 +136,7 @@ namespace Durin::VulkanRHI
 			std::span<const std::string> SurfaceProviderRequiredExtensions) -> void;
 		auto CreateDebugMessenger() -> void;
 		auto DestroyDebugMessenger() -> void;
-		auto SelectDevice(
-			vk::SurfaceKHR PresentationSurface,
-			bool bRequirePresentation) -> void;
+		auto SelectDevice(bool bRequirePresentation) -> void;
 
 	private:
 		// Releases native ownership after failed initialization or normal shutdown.
@@ -157,8 +154,6 @@ namespace Durin::VulkanRHI
 		FVulkanDebugUtils DebugUtils;
 
 		FVulkanDevice* Device = nullptr;
-		std::unique_ptr<FVulkanPresentationCandidate>
-			InitializationPresentationCandidate;
 	};
 
 	extern FVulkanDynamicRHI* GVulkanRHI;

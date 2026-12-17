@@ -59,7 +59,7 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(ValidationConfig.Set("on"));
 				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 				GIsGameThreadIdInitialized = true;
-				ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
+				ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
 				FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::Graphics);
 			}
 			auto TearDown() -> void override

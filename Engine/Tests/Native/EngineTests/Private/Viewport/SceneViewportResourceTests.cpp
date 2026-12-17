@@ -55,7 +55,7 @@ namespace Durin
 		class FViewportTestRHI final : public FDynamicRHI, public IRHICommandContext, public IRHICommandSubmission
 		{
 		public:
-			auto Init(const FRHIInitializationContext&) -> void override {}
+			auto Init(ERHIInitializationMode) -> void override {}
 			auto Shutdown() -> void override {}
 			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
 			auto RHIEndFrame() -> void override {}
@@ -189,7 +189,7 @@ namespace Durin
 			~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
 		} Restore{PreviousApplication};
 		EXPECT_EQ(Direct->QueryPresentation(17), EScenePresentationState::Pending);
-		Mona::FMonaApplication::Get().InitializeRenderer(false);
+		Mona::FMonaApplication::Get().InitializeRenderer();
 		auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*Mona::FMonaApplication::Get().GetRenderer());
 		const auto Primary = MakeRefCount<FPresentationTestViewport>();
 		const auto Auxiliary = MakeRefCount<FPresentationTestViewport>();
@@ -447,7 +447,7 @@ namespace Durin
 			auto GetFormat() const -> EPixelFormat override { return EPixelFormat::SRGBA8_UNORM; }
 		};
 		MWindow Window;
-		Mona::FMonaRHIRenderer Renderer(false);
+		Mona::FMonaRHIRenderer Renderer;
 		auto* Info = new Mona::FMonaViewportInfo();
 		Info->ViewportRHI = new FWindowViewport();
 		Info->SubmittedExtent = {1000, 680};

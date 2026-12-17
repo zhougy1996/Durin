@@ -4,7 +4,6 @@
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
-#include "VulkanEngineTestSupport.h"
 
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -124,7 +123,7 @@ namespace Durin
 			{"EngineContent", FPaths::EngineContentDir()}, {"ThirdParty", FPaths::EngineThirdPartyRuntimeBinariesDir()}};
 		ASSERT_TRUE(PublishRuntimePathContext(std::move(Paths)));
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		FModuleManager::Get().LoadModuleChecked("Engine");

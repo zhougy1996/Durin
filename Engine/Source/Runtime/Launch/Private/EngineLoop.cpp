@@ -266,6 +266,17 @@ namespace Durin
 			DURIN_ERROR("Engine initialization stopped because Mona platform services could not start.");
 			return false;
 		}
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Startup.RHIInitialization");
+			if (!RHIInit())
+			{
+				DURIN_ERROR(
+					"Engine initialization stopped because the dynamic RHI could not start.");
+				return false;
+			}
+		}
+		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::RHIReady);
+
 		const auto StartupWindow = std::make_shared<MWindow>();
 #if DURIN_WITH_EDITOR
 		StartupWindow->SetWindowDecorationMode(EWindowDecorationMode::CustomTitleBar);
@@ -286,23 +297,10 @@ namespace Durin
 			DURIN_ERROR("Engine initialization stopped because the primary native window could not be created.");
 			return false;
 		}
-		const FRHIPresentationTarget PresentationTarget{
-			.PlatformTarget = StartupNativeWindow->GetPresentationTarget()};
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Startup.RHIInitialization");
-			if (!RHIInit(FRHIInitializationContext::Presentation(
-					PresentationTarget)))
-			{
-				DURIN_ERROR(
-					"Engine initialization stopped because the dynamic RHI could not start.");
-				return false;
-			}
-		}
-		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::RHIReady);
 		// Command admission must be running before Mona rendering or editor
 		// modules can publish their first render-thread work.
 		InitRenderingThread();
-		if (!Mona::InitializeRendering(true))
+		if (!Mona::InitializeRendering())
 		{
 			DURIN_ERROR("Engine initialization stopped because Mona rendering services could not start.");
 			return false;

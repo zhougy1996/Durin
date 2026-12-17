@@ -43,7 +43,7 @@ namespace Durin
 	RHI_API auto ResolveRHIExecutionMode(const char* ConfiguredMode)
 		-> ERHIExecutionMode;
 
-	RHI_API auto RHIInit(FRHIInitializationContext Context) -> bool;
+	RHI_API auto RHIInit(ERHIInitializationMode Mode = ERHIInitializationMode::Windowed) -> bool;
 	// Published by successful RHI initialization before the rendering thread starts.
 	RHI_API auto IsRHIInitialized() -> bool;
 	RHI_API auto RHIExit() -> void;
@@ -56,5 +56,5 @@ namespace Durin
 	RHI_API auto RHIInitWithBackendForTests(
 		FDynamicRHI* Backend,
 		bool bThreaded,
-		FRHIInitializationContext Context) -> bool;
+		ERHIInitializationMode Mode) -> bool;
 }

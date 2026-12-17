@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 #include "Tasks/TaskScheduler.h"
 
-#include "VulkanEngineTestSupport.h"
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
 #include "HAL/PlatformLTS.h"
@@ -43,7 +42,7 @@ namespace Durin
 			{"EngineContent", FPaths::EngineContentDir()}, {"ThirdParty", FPaths::EngineThirdPartyRuntimeBinariesDir()}};
 		ASSERT_TRUE(PublishRuntimePathContext(std::move(Paths)));
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
-		Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		FRendererModule Renderer;

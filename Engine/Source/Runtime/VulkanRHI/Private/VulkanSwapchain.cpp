@@ -202,6 +202,11 @@ namespace Durin::VulkanRHI
 		// close as possible to native swapchain creation.
 		vk::SurfaceCapabilitiesKHR Capabilities = Gpu.getSurfaceCapabilitiesKHR(Surface);
 
+		// A minimized window can temporarily have no drawable extent.
+		const auto Available = ChooseSwapExtent(Capabilities, Width, Height);
+		if (!Available.width || !Available.height)
+			throw vk::SystemError(vk::make_error_code(vk::Result::eErrorOutOfDateKHR),
+				"Vulkan surface has no drawable extent");
 		const auto Selection = SelectVulkanSwapchainConfiguration({
 				.Capabilities = Capabilities,
 				.Formats = std::move(Formats),

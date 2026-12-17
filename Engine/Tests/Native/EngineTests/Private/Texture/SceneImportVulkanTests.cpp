@@ -14,7 +14,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "NativeAssetTestSupport.h"
 #include "Asset/Load.h"
-#include "VulkanEngineTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/AssetRetention.h"
 #include "DObject/ObjectLifecycle.h"
@@ -150,7 +149,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
@@ -845,7 +844,7 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-	Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	struct FCleanup

@@ -2,13 +2,8 @@
 
 namespace Durin::VulkanRHI
 {
-	auto QueryNativeVulkanPresentationSupport(
-		vk::PhysicalDevice Gpu,
-		uint32 QueueFamilyIndex,
-		vk::SurfaceKHR PresentationSurface) -> bool
+	auto SupportsPlatformPresentation(vk::PhysicalDevice Gpu, uint32 QueueFamilyIndex) -> bool
 	{
-		if (!PresentationSurface) return false;
-		return Gpu.getSurfaceSupportKHR(
-			QueueFamilyIndex, PresentationSurface) == vk::True;
+		return Gpu.getWin32PresentationSupportKHR(QueueFamilyIndex) == vk::True;
 	}
 }

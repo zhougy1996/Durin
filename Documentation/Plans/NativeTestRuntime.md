@@ -9,7 +9,10 @@ Completed:
 
 ## Current Status
 
-Stage 2.4 is complete. Stage 3 has not started.
+Stage 3, including Stages 3.1 through 3.4, is complete. Stage 4 has not started.
+[Native macOS qualification](#deferred-macos-qualification) is deferred until
+a suitable host is available and does not block Stage 3 completion.
+
 Migrate by the environment a test needs so each
 batch removes setup from real consumers and verifies isolation. Scheduler
 ownership is part of Task setup. Use the [inventory](#stage-0-target-inventory)
@@ -56,9 +59,9 @@ or reference-counted lease system.
 | [Object bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeDObjectTestSupport.h), [asset bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeAssetRuntimeTestSupport.h) and [Engine helper](../../Engine/Tests/Native/EngineTests/Private/EngineTestSupport.h) | The object helper refreshes thread identity even after a death-test fork, then initializes names, objects and classes once. The asset helper initializes names and asset runtime once before invoking the object helper. Engine's similarly named helper starts two workers when stopped and registers World services once. Asset configuration tests can restart the runtime separately. |
 | [Static mesh environment](../../Engine/Tests/Native/EngineTests/Private/StaticMesh/StaticMeshTestEnvironment.h) and [authored shaders](../../Engine/Tests/NativeTestSupport/Private/AuthoredShaderTestEnvironment.cpp) | Static mesh adds asset compilation, builder modules and a rendering thread to Engine setup, flushes and joins rendering before stopping compilation. The shader environment owns ShaderBuild startup and shutdown. A rendering thread alone does not imply a hardware device. |
 | [RHI lifecycle](../../Engine/Source/Runtime/RHI/Private/RHIGlobals.cpp) and [RHI thread](../../Engine/Source/Runtime/RHI/Private/RHIThread.cpp) | Lifecycle entry requires the registered game thread and a stopped rendering thread. Threaded execution starts an RHI thread requiring scheduler workers. Inline skips that start. Exit broadcasts release, flushes, shuts down caches, stops the RHI thread, drains deferred resources and destroys the backend before unloading its owned module. |
-| [Vulkan device](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanRHITestEnvironment.cpp) and [transfer arena suite](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) | A global scheduler surrounds scoped devices. The device saves execution mode. Two transfer arena cases already share one inline device. Each variant brackets a frame, waits for GPU idle and flushes resources. Arenas and leases stay local. Other cases still create fresh devices. |
-| [Engine Vulkan admission](../../Engine/Tests/Native/EngineTests/Private/VulkanEngineTestSupport.h) and [editor grid](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) | Windows uses a static ApplicationCore lease, hidden window and GApp with a headless fallback. Other platforms request headless here. The suite loads assets, Engine and ShaderBuild, conditionally starts workers per case and has seven init sites including an explicit resize/present path. The target declares an application host. |
-| [Metal headless](../../Engine/Tests/Native/MetalRHITests/Private/MetalRHIHeadlessTests.cpp) and [RHI initialization](../../Engine/Tests/Native/RHITests/Private/RHIInitializationTests.cpp) | Global scheduler environments coexist with deliberate device cycles, backend overrides and shutdown assertions. Several cases test the transitions themselves. |
+| [Vulkan device](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanRHITestEnvironment.cpp) and [transfer arena suite](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) | The target owns Task. The [RHI environment](../../Engine/Tests/NativeTestSupport/Public/NativeRHIEnvironment.h) scopes execution and device ownership. On Windows the transfer arena and logical submission suites each share one inline headless device. The viewport case owns its window. |
+| [Editor grid](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) | Offscreen engine tests request headless devices. Only presentation cases create a window, register it with ApplicationCore and pass its target at viewport creation. |
+| [Metal headless](../../Engine/Tests/Native/MetalRHITests/Private/MetalRHIHeadlessTests.cpp) and [RHI initialization](../../Engine/Tests/Native/RHITests/Private/RHIInitializationTests.cpp) | Metal retains platform-specific overrides and shutdown assertions. CPU initialization tests use the RHI environment for scoped lifecycle checks and direct calls for exclusive entry contracts. |
 | [Sandbox gameplay](../../Sandbox/Tests/Native/Private/SandboxGameplayTests.cpp) | Cases request assets and construct gameplay state. A global environment shuts down modules at exit. Keep that shutdown under a single owner. |
 | RoadWeaver [scene](../../RoadWeaver/Tests/Native/Private/RoadSceneIntegrationTests.cpp), [editor](../../RoadWeaver/Tests/Native/Private/RoadEditorIntegrationTests.cpp) and [viewport](../../RoadWeaver/Tests/Native/Private/RoadViewportQualificationTests.cpp) | Scene and editor paths call asset and scheduler helpers. Viewport also attaches the game executor, admits asset compilation and creates World, renderer and device state. It shuts down its renderer lifecycle, rendering thread and RHI. Scheduler cleanup can reach the host fallback. |
 
@@ -402,20 +405,130 @@ statically. Building and running `MetalRHIHeadlessTests` requires macOS.
 
 ### Stage 3: Introduce the RHI environment and verify device reuse
 
-- [ ] Use Stage 1 Task support where required. Keep device-only tests
+- [x] Use Stage 1 Task support where required. Keep device-only tests
   independent of Stage 2 asset services. Extract isolated acquisition and
   rollback from the scoped Vulkan helper. Keep backend and presentation
   admission in adapters. Verify inline and threaded operation, partial
   startup, early return, teardown order and restoration in the next case.
-- [ ] Only after isolated runs pass, reproduce the transfer arena suite's
+- [x] Only after isolated runs pass, reproduce the transfer arena suite's
   single device lifetime across its two cases. Compare with fresh devices,
   then migrate one compatible pair previously using separate devices.
   Keep backend selection and supported failure paths isolated. Device
   restart within a running application is outside the runtime contract.
-- [ ] Run each pair alone, together, reversed and repeated in one process.
+- [x] Run each pair alone, together, reversed and repeated in one process.
   Require unchanged assertions, one device lifetime per compatible
   suite iteration, clean release at suite exit and zero residual owned work. Reject incompatible
   requests before mutation. Keep unverified configurations isolated.
+
+The scoped owner acquires Task for threaded execution, restores the prior
+execution override and releases the device before owned workers. Nested
+acquisition fails before startup. The Vulkan adapter checks the selected
+backend. Only the viewport test acquires a presentation window and restores
+the previous application after RHI exit. Production startup is unchanged.
+
+Windows sharing is restricted to two fixed inline, headless suites without
+shader inputs. Each suite iteration owns its own device. A failed case
+retires the scope. Waiting for idle alone left two queued deletions and a
+64-byte upload range. After frame completion and reference release, reclaim
+completed ranges and collect deferred deletes. Require completed submissions,
+zero pending retirement and no live arena bytes before reuse.
+
+Win64 Debug MSVC `Win64-Debug-DurinEditor`, GeForce GTX 1060, direct host,
+`e09f03f85` plus Stage 3. Fresh devices passed the full 123-case Vulkan
+target before enabling reuse. Final default-order runs passed all 11 CPU
+`RHIInitializationTests` and 123 `VulkanRHIIntegrationTests` cases once
+without skips, covering inline and threaded execution. Each case in
+`FVulkanTransferArenaIntegrationTests.*` and `FVulkanLogicalSubmissionTests.*`
+also passed individually and each suite passed alone. Both suites passed
+together in one process with GoogleTest shuffle seed 7 and repeat 3. Logs
+confirmed both orders for each pair. Other hosts retain per-case ownership.
+Native macOS compilation and execution remain unverified.
+
+### Stage 3.1: Decouple Vulkan device selection from the startup surface
+
+- [x] Select the device and graphics queue using platform presentation
+  support without a surface. Keep headless selection independent of WSI
+  queries and retain Vulkan on macOS, including MoltenVK.
+- [x] Preserve real surface validation after selection and at swapchain
+  creation. Keep startup failure rollback and viewport adoption intact.
+  Exercise candidate selection, headless and windowed Vulkan, and bounded
+  application startup and shutdown. Record unavailable host coverage.
+
+Windows queries Win32 support before a surface exists. macOS uses the
+Vulkan WSI guarantee for Metal layers. The selected queue must still pass
+the real surface check before capability publication. An incompatible
+surface fails startup without a second device selection. The startup
+candidate remains until Stage 3.3 can propagate viewport failure.
+
+Win64 Debug MSVC `Win64-Debug-DurinEditor`, GeForce GTX 1060,
+`16cfe5e20` plus Stage 3.1. All 123 `VulkanRHIIntegrationTests` cases
+passed once in default order on the direct host, including inline
+presentation and headless execution. The isolated threaded Vulkan
+`FLaunchStartupCharacterizationTests.BoundedTickExitUsesNormalApplicationShutdown`
+case passed once with normal module shutdown and unload. No skips.
+Reviewed macOS Vulkan statically. Native macOS build and presentation
+validation remain outstanding.
+
+### Stage 3.2: Move Metal layer ownership to viewports
+
+- [x] Create the Metal device and queue independently of the startup window.
+  Acquire and validate the layer when creating the viewport. Keep AppKit
+  layer installation on the main thread and share the platform target with
+  Vulkan. Remove Metal startup layer and window identity state.
+- [x] Preserve explicit backend selection and cooked shader library constraints.
+
+Metal now obtains a typed layer only during viewport creation. The Cocoa
+window installs one presentation layer for Metal and Vulkan. Metal viewport
+tests initialize the device before creating the layer and retain invalid
+target, resize, recreation and release coverage.
+
+Win64 Debug MSVC `Win64-Debug-DurinEditor`, `e4ce343bf` plus Stage 3.2.
+All 123 direct `VulkanRHIIntegrationTests` cases passed in default order
+once (inline and threaded). The isolated threaded Vulkan
+`FLaunchStartupCharacterizationTests.BoundedTickExitUsesNormalApplicationShutdown`
+passed once. Reviewed both macOS paths statically. Native Metal and macOS
+Vulkan build, presentation, resize and shutdown remain unverified.
+
+### Stage 3.3: Unify viewport creation and propagate presentation failures
+
+- [x] Create the first and later Vulkan surfaces through the same viewport
+  path. Validate the provisioned queue against each surface. Distinguish a
+  permanent rejection from a temporarily unavailable drawable or extent.
+- [x] Propagate primary viewport failure through Mona to Launch. Avoid
+  registering a failed viewport or disturbing existing views. Remove the
+  startup candidate and adoption flags. Do not restart a live device or
+  switch backends after device publication.
+
+Each Vulkan viewport creates its own surface. Mona publishes a viewport only
+after successful creation. Launch receives primary failures. A threaded
+two-window test rejects an unregistered target, then creates the detached
+view on the existing device and checks that the primary view still works.
+
+### Stage 3.4: Simplify RHI startup and migrate callers
+
+- [x] Remove concrete window arguments from device startup across RHI,
+  Launch, backends and tests. Retain the platform extension requirements
+  for windowed Vulkan and a window-independent headless path. Keep automatic
+  macOS editor fallback confined to device initialization.
+- [x] Migrate all workspace consumers, remove obsolete setup and update
+  contracts. Validate the shared API build, CPU lifecycle, headless,
+  primary and detached viewports, and normal application shutdown on Win64.
+
+`RHIInit()` defaults to windowed startup before window creation. Headless
+callers select `ERHIInitializationMode::Headless` without a hidden window.
+Stages 3.3 and 3.4 migrated the shared API and its consumers together.
+
+Win64 Debug MSVC `Win64-Debug-DurinEditor`, GTX 1060, `8ed1ff4bd` plus
+Stages 3.3 and 3.4. The `all` build and 139 ordinary test targets passed
+once in default order with four test jobs. After the final presentation
+error handling and dual-window changes, the build and direct runs passed
+once in default order, covering 124 `VulkanRHIIntegrationTests` cases
+(inline and threaded), seven `EditorGridVulkanTests` cases and the isolated
+threaded `FLaunchStartupCharacterizationTests.BoundedTickExitUsesNormalApplicationShutdown`.
+Eleven additional targets including RoadWeaver compiled without running
+qualification workloads. At `8a762f97f`, `Win64-Debug-DurinGame` also
+built both Game-only consumers, `MaterialCookGameDrawTests` and
+`CookedWaterBodiesDemoVulkanTests`. Neither cooked workload was run.
 
 ### Stage 4: Introduce Rendering and Editor environments
 
@@ -461,6 +574,19 @@ For each batch record revision, platform, configuration, target and filters,
 host, backend, execution mode, order, repetitions, results and unresolved gates.
 Keep raw inventories, phase samples and logs under ignored `Build/` or in CI.
 Reuse results only when relevant inputs still match the final state.
+
+## Deferred macOS qualification
+
+Only static review was possible on Windows. Keep unverified configurations
+isolated under the existing sharing policy. When a Mac is available, use the
+[application host workflow](../Development/Build/NativeTests.md) in a graphical
+login session with `DURIN_ENABLE_APPLICATION_TESTS=ON`.
+
+- [ ] Build and run `MetalRHIHeadlessTests`, `MacOSWindowLifecycleTests` and
+  `VulkanRHIIntegrationTests`. Verify headless startup for Metal and Vulkan.
+- [ ] Verify primary and detached window presentation, resize and shutdown
+  with both backends on macOS. Include real Cocoa windows because standalone
+  layer tests cannot verify window integration.
 
 ## Stage 0 target inventory
 

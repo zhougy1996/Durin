@@ -10,7 +10,6 @@
 
 #include "RDG/RDG.h"
 #include <gtest/gtest.h>
-#include "VulkanEngineTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 
 #include "CoreGlobals.h"
@@ -349,7 +348,7 @@ namespace Durin
         FShaderCompilerOutput Compiled{.Status = EShaderBuildStatus::Ok};
         for (uint32 Index = 0; Index < Map.GetCode()->GetNumShaders(); ++Index)
             Compiled.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(Index));
-        ASSERT_TRUE(Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext()));
+        ASSERT_TRUE(Durin::RHIInit(Durin::ERHIInitializationMode::Headless));
         InitRenderingThread();
         struct FCleanup {
             ~FCleanup() { ShutdownRenderingThread(); FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None); Durin::RHIExit(); }
@@ -500,7 +499,7 @@ namespace Durin
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		FRendererModule Renderer;
@@ -726,7 +725,7 @@ namespace Durin
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 
@@ -826,7 +825,7 @@ namespace Durin
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 
@@ -947,7 +946,7 @@ namespace Durin
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		CompileGlobalShaderMap();
@@ -1075,7 +1074,7 @@ namespace Durin
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		CompileGlobalShaderMap();
@@ -1150,8 +1149,7 @@ namespace Durin
 
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(FRHIInitializationContext::Presentation({
-			.PlatformTarget = Window->GetPresentationTarget()}));
+		ASSERT_TRUE(Durin::RHIInit());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		FRendererModule Renderer;

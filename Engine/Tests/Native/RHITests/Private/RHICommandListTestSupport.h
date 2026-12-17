@@ -86,7 +86,7 @@ namespace Durin::RHICommandListTest
 			PublishCapabilities(Capabilities);
 		}
 		~FIndirectTestRHI() override { ClearCapabilities(); }
-		auto Init(const FRHIInitializationContext&) -> void override {}
+		auto Init(ERHIInitializationMode) -> void override {}
 		auto Shutdown() -> void override { ClearCapabilities(); }
 		auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
 		auto RHIEndFrame() -> void override {}

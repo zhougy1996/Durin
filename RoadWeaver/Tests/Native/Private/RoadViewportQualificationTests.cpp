@@ -75,7 +75,7 @@ namespace
 			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 			ASSERT_TRUE(FModuleManager::Get().LoadModule("MeshBuilder"));
 			ASSERT_EQ(GDynamicRHI, nullptr);
-			ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
+			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
 			InitRenderingThread();
 			bRenderingStarted = true;
 			Renderer = std::make_unique<FRendererModule>();

@@ -75,7 +75,7 @@ optional feature, optional diagnostic, or promoted core.
 
 The surface provider's required extension names and the backend portability
 policy are combined and deduplicated in stable input order before negotiation.
-An empty surface-provider requirement set fails before negotiation. On Win64,
+Windowed startup requires a nonempty provider result. On Win64,
 `VK_KHR_surface` and `VK_KHR_win32_surface` are platform requirements. A
 portability-enumeration policy additionally requires
 `VK_KHR_portability_enumeration` and enables the matching instance-create flag.
@@ -100,13 +100,13 @@ Every physical device is evaluated locally before ranking. Hard requirements
 are Vulkan 1.1, `VK_KHR_swapchain`, `fillModeNonSolid`,
 nonzero 2D/3D/cube limits, at least six array layers,
 positive storage-buffer alignment/range and direct-dispatch group-count limits,
-and one queue family with queue
-zero, graphics and compute flags, and presentation support. In presentation
-mode Vulkan creates the real startup surface first and calls
-`getSurfaceSupportKHR` for that exact surface on both Windows and macOS.
-Headless mode creates no surface and selects the lowest graphics/compute family
-without publishing a presentation claim. Rejected devices never receive a
-ranking position.
+and a nonempty queue family supporting graphics and compute. Windowed
+startup also requires platform presentation support. Windows checks
+[`vkGetPhysicalDeviceWin32PresentationSupportKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPhysicalDeviceWin32PresentationSupportKHR.html)
+before surface creation. On macOS the [Vulkan WSI Metal platform guarantee](https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html)
+covers every queue family, including the MoltenVK path. Headless startup
+skips the platform query and makes no presentation claim. Both paths select
+the lowest eligible family. Rejected devices do not participate in ranking.
 
 `shaderDrawParameters` is optional for direct graphics and compute. The device
 enables it only when supported and conservatively publishes indirect graphics
@@ -154,10 +154,11 @@ platform/library contract and fail rather than silently changing it. An invalid
 value fails RHI initialization with a diagnostic. `GetActiveRHIBackend` reports
 the successfully initialized production backend; shader compile defaults and
 material targets follow that identity after an editor fallback.
-MetalRHI admits headless or `CAMetalLayer` presentation startup on macOS 27+
-with Apple GPU Family 9+. It creates a native device and one physical queue.
-The Cocoa window installs the layer before RHI startup; Metal retains it during
-viewport use, renders to an owned offscreen back buffer, then blits to an
+MetalRHI creates a native device and one physical queue on macOS 27+
+with Apple GPU Family 9+ without inspecting a window or layer.
+ApplicationCore installs the shared presentation layer on the AppKit main
+thread. Each Metal viewport validates and retains its own layer reference,
+renders to an owned offscreen back buffer, then blits to an
 available drawable and presents. The headless layer qualification covers clear,
 present, resize, and viewport recreation in inline and threaded modes. Bounded
 real-window startup, visible presentation and normal shutdown are verified on
@@ -242,40 +243,33 @@ untyped layer pointers cannot be passed directly to its constructor. MetalRHI
 checks the platform target type and acquires its own `NS::RetainPtr` reference.
 A missing or incompatible platform target is rejected before layer access.
 Native boundary casts remain the producer's responsibility. Vulkan uses the same
-presentation target's window identity to create and adopt its native surface.
-RHI startup and viewports own their required backend references; the platform
-continues to own the window. MetalRHI has no Objective-C++ adapter or runtime
+presentation target's window identity to create its native surface.
+The platform owns the window. An invalid Metal target fails viewport creation
+without changing the active device or selecting another backend. MetalRHI has no Objective-C++ adapter or runtime
 Cocoa class check.
 Layer configuration, drawable acquisition, resize and present use QuartzCore/Metal
 C++ wrappers. A missing drawable returns without committing presentation work;
 the next present attempt can recover. The MetalRHI module compiles entirely as C++.
 
 
-Windowed startup supplies an explicit `FRHIInitializationContext` with the
-primary platform presentation target. On macOS ApplicationCore installs the `CAMetalLayer` on
-the AppKit main thread before RHI initialization; surface creation remains an
-RHI-thread operation on both platforms. `FVulkanPresentationCandidate` owns the
-surface across instance creation, device admission, and logical-device setup.
-ApplicationCore discovers GLFW Vulkan instance extensions only when the Vulkan
-presentation device requests them; ApplicationCore startup and headless RHI
-initialization do not depend on that query.
-If initialization or shutdown occurs before adoption, that RAII owner destroys
-the surface before the instance.
+`RHIInit()` defaults to `ERHIInitializationMode::Windowed`. Vulkan obtains
+the provider extension list from ApplicationCore before creating its
+instance. It selects a device without a window. Explicit `Headless` startup
+skips provider discovery. Neither mode creates or retains a surface.
+
+Each Vulkan viewport creates its own surface. `SetupPresentQueue` validates
+the provisioned queue against the concrete surface before creating a
+swapchain. A rejected target fails that viewport without device reselection.
+The first viewport follows the same path as later windows. Presentation
+failure after device initialization cannot trigger editor backend fallback.
 
 Each backend's `Init` releases partial native ownership before propagating a
-failure. Vulkan releases the device candidate, startup surface, debug messenger,
+failure. Vulkan releases the device candidate, debug messenger,
 and instance in dependency order; Metal detaches the command context and
-releases its submission state, queue, device, and presentation references without
+releases its submission state, queue and device without
 waiting for runtime work. Capabilities remain unpublished after failed
 initialization. The common RHI owner destroys the failed backend and unloads its
 module without invoking runtime `Shutdown`.
-
-The startup viewport requests the one allowed transfer with
-`FRHIViewportCreateInfo::bAdoptInitializationPresentationCandidate`. The stored
-native handle rejects an accidental wrong-window adoption but is not a generic
-window identity and does not drive consumption. Mismatch and duplicate adoption
-fail deterministically without replacement-surface fallback. Ordinary later
-viewports create and own independent surfaces.
 
 ## Complete Structural Candidates
 

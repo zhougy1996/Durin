@@ -18,7 +18,6 @@
 #include "Asset/PackageSerialization.h"
 #include "Asset/Load.h"
 #include "AssetRegistry/Catalog.h"
-#include "VulkanEngineTestSupport.h"
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
 #include "Asset/AssetCompilingManager.h"
@@ -261,7 +260,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	// Compile the sampling fixture while authored shaders are available.
 	Durin::TStrongObjectPtr<Durin::DMaterial> SampleMaterial(Durin::NewObject<Durin::DMaterial>());
@@ -823,7 +822,7 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 	ASSERT_TRUE(Durin::IsTaskSchedulerRunning());
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	EXPECT_EQ(Durin::FRHICommandListImmediate::Get().IsRHIThreadEnabled(), bThreaded);
 	Durin::InitRenderingThread();

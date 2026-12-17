@@ -194,8 +194,8 @@ namespace Durin::VulkanRHI
 			FCase{"InvalidComputeWorkGroupCount", [](auto& Input) {
 				Input.MaxComputeWorkGroupCount[1] = 0;
 			}},
-			FCase{"MissingPresentationQueue", [](auto& Input) {
-				Input.QueueFamilies[0].bSupportsPresentation = false;
+			FCase{"MissingPlatformPresentationQueue", [](auto& Input) {
+				Input.QueueFamilies[0].bSupportsPlatformPresentation = false;
 			}},
 		};
 		for (const FCase& Case : Cases)
@@ -269,6 +269,10 @@ namespace Durin::VulkanRHI
 			EvaluateVulkanPhysicalDeviceCandidate(Input);
 		ASSERT_TRUE(Result.IsSuitable());
 		EXPECT_EQ(Result.GraphicsPresentQueueFamilyIndex, 1);
+		Input.bRequirePresentation = false;
+		const auto Headless = EvaluateVulkanPhysicalDeviceCandidate(Input);
+		ASSERT_TRUE(Headless.IsSuitable());
+		EXPECT_EQ(Headless.GraphicsPresentQueueFamilyIndex, 0);
 		EXPECT_TRUE(Result.bEnableSynchronization2);
 		EXPECT_TRUE(Result.bEnableEvents);
 		EXPECT_TRUE(Result.bEnableSwapchainMaintenance1);
@@ -296,7 +300,7 @@ namespace Durin::VulkanRHI
 		FVulkanPhysicalDeviceCandidateInput Input =
 			MakePhysicalDeviceCandidateInput();
 		Input.bRequirePresentation = false;
-		Input.QueueFamilies[0].bSupportsPresentation = false;
+		Input.QueueFamilies[0].bSupportsPlatformPresentation = false;
 
 		const FVulkanPhysicalDeviceCandidateEvaluation Result =
 			EvaluateVulkanPhysicalDeviceCandidate(Input);

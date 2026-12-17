@@ -4,7 +4,6 @@
 #include "StaticMeshRenderPreparationTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
-#include "VulkanEngineTestSupport.h"
 #include "QualificationViewPreparation.h"
 #include "CoreGlobals.h"
 #include "Misc/FileHelper.h"
@@ -31,7 +30,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests,
 	Durin::Testing::InitializeAssetSystemForTests();
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 
@@ -171,7 +170,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, ReusesDrawDescriptionsAcros
 	Testing::InitializeAssetSystemForTests();
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;

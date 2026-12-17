@@ -1,4 +1,4 @@
-#include "NativeTaskEnvironment.h"
+#include "NativeRHIEnvironment.h"
 #include <gtest/gtest.h>
 #include "RHITransition.h"
 
@@ -19,8 +19,11 @@ namespace Durin
 
 	namespace
 	{
-		[[maybe_unused]] auto* LifecycleTestEnvironment =
-			testing::AddGlobalTestEnvironment(new Durin::Testing::FTaskEnvironment);
+		auto ExecutionOverride() -> std::optional<std::string>
+		{
+			if (const char* Value = std::getenv("DURIN_RHI_EXECUTION")) return Value;
+			return std::nullopt;
+		}
 
 		class FBlockedRenderer final : public FRunnable
 		{
@@ -83,8 +86,8 @@ namespace Durin
 			bool bShutdownExecutionAllowed = false;
 			bool bDestructionExecutionAllowed = false;
 			bool bCapabilitiesClearedAtShutdown = false;
-			FRHIInitializationContext InitializationContext =
-				FRHIInitializationContext::Headless();
+			ERHIInitializationMode InitializationMode =
+				ERHIInitializationMode::Headless;
 		};
 
 		class FTestDynamicRHI final : public FDynamicRHI
@@ -102,11 +105,11 @@ namespace Durin
 				++Observation.DestructionCount;
 			}
 
-			auto Init(const FRHIInitializationContext& Context) -> void override
+			auto Init(ERHIInitializationMode Mode) -> void override
 			{
 				Observation.bInitExecutionAllowed = IsInRHIExecutionThread();
 				++Observation.InitCount;
-				Observation.InitializationContext = Context;
+				Observation.InitializationMode = Mode;
 				Observation.bInitOnRHIThread = IsInRHIThread();
 				FRHICapabilities Capabilities;
 				Capabilities.SupportedTextureDimensions =
@@ -177,48 +180,57 @@ namespace Durin
 		{
 			FInitializationObservation Observation;
 			EXPECT_TRUE(IsInRHIExecutionThread());
-			ASSERT_TRUE(RHIInitWithBackendForTests(
-				new FTestDynamicRHI(Observation), bThreaded,
-				FRHIInitializationContext::Headless()));
-			EXPECT_TRUE(IsRHIInitialized());
-			EXPECT_TRUE(Observation.bInitExecutionAllowed);
-			EXPECT_EQ(Observation.bInitOnRHIThread, bThreaded);
-			EXPECT_EQ(Observation.InitCount, 1u);
-			EXPECT_EQ(IsInRHIExecutionThread(), !bThreaded);
-			bool bExecuted = false;
-			Testing::RunOnRHIRenderingThreadForTests([&] {
-				GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-					CheckRHIExecutionThread();
-					bExecuted = true;
-				});
-			});
-			EXPECT_TRUE(bExecuted);
-			EXPECT_EQ(GRenderingThread, nullptr);
-			EXPECT_EQ(IsInRHIExecutionThread(), !bThreaded);
-			struct FFinalResource final : FRHIResource
-			{
-				explicit FFinalResource(FInitializationObservation& InObservation, uint32& InDeleted)
-					: FRHIResource(ERHIResourceType::Buffer), Observation(InObservation), Deleted(InDeleted) {}
-				~FFinalResource() override
-				{
-					EXPECT_TRUE(IsInGameThread());
-					EXPECT_TRUE(IsInRHIExecutionThread());
-					EXPECT_EQ(GRHIThread, nullptr);
-					EXPECT_EQ(Observation.ShutdownCount, 0u);
-					++Deleted;
-				}
-				FInitializationObservation& Observation;
-				uint32& Deleted;
-				TRefCountPtr<FFinalResource> Child;
-			};
 			uint32 Deleted = 0;
-			auto Resource = MakeRefCount<FFinalResource>(Observation, Deleted);
-			Resource->Child = MakeRefCount<FFinalResource>(Observation, Deleted);
-			FRHICommandListImmediate::Get().EnqueueLambda([Held = std::move(Resource), bThreaded] {
-				EXPECT_EQ(IsInRHIThread(), bThreaded);
-				EXPECT_TRUE(Held);
-			}, 0);
-			RHIExit();
+			const bool HadTasks = IsTaskSchedulerRunning();
+			const auto Previous = ExecutionOverride();
+			{
+				const auto Mode = bThreaded ? ERHIExecutionMode::Threaded : ERHIExecutionMode::Inline;
+				Testing::FScopedRHIEnvironment Environment(Mode, [&] {
+					return RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), bThreaded,
+						ERHIInitializationMode::Headless);
+				});
+				EXPECT_EQ(IsTaskSchedulerRunning(), HadTasks || bThreaded);
+				EXPECT_EQ(ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")), Mode);
+				EXPECT_TRUE(IsRHIInitialized());
+				EXPECT_TRUE(Observation.bInitExecutionAllowed);
+				EXPECT_EQ(Observation.bInitOnRHIThread, bThreaded);
+				EXPECT_EQ(Observation.InitCount, 1u);
+				EXPECT_EQ(IsInRHIExecutionThread(), !bThreaded);
+				bool bExecuted = false;
+				Testing::RunOnRHIRenderingThreadForTests([&] {
+					GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+						CheckRHIExecutionThread();
+						bExecuted = true;
+					});
+				});
+				EXPECT_TRUE(bExecuted);
+				EXPECT_EQ(GRenderingThread, nullptr);
+				EXPECT_EQ(IsInRHIExecutionThread(), !bThreaded);
+				struct FFinalResource final : FRHIResource
+				{
+					explicit FFinalResource(FInitializationObservation& InObservation, uint32& InDeleted)
+						: FRHIResource(ERHIResourceType::Buffer), Observation(InObservation), Deleted(InDeleted) {}
+					~FFinalResource() override
+					{
+						EXPECT_TRUE(IsInGameThread());
+						EXPECT_TRUE(IsInRHIExecutionThread());
+						EXPECT_EQ(GRHIThread, nullptr);
+						EXPECT_EQ(Observation.ShutdownCount, 0u);
+						++Deleted;
+					}
+					FInitializationObservation& Observation;
+					uint32& Deleted;
+					TRefCountPtr<FFinalResource> Child;
+				};
+				auto Resource = MakeRefCount<FFinalResource>(Observation, Deleted);
+				Resource->Child = MakeRefCount<FFinalResource>(Observation, Deleted);
+				FRHICommandListImmediate::Get().EnqueueLambda([Held = std::move(Resource), bThreaded] {
+					EXPECT_EQ(IsInRHIThread(), bThreaded);
+					EXPECT_TRUE(Held);
+				}, 0);
+			}
+			EXPECT_EQ(IsTaskSchedulerRunning(), HadTasks);
+			EXPECT_EQ(Previous, ExecutionOverride());
 			EXPECT_FALSE(IsRHIInitialized());
 			EXPECT_EQ(Deleted, 2u);
 			EXPECT_EQ(Observation.ShutdownCount, 1u);
@@ -229,6 +241,52 @@ namespace Durin
 		}
 	}
 
+	TEST(FRHIInitializationTests, RejectedBackendRestoresExecutionAndTaskOwnership)
+	{
+		const auto Previous = ExecutionOverride();
+		const bool HadTasks = IsTaskSchedulerRunning();
+		EXPECT_THROW(Testing::FScopedRHIEnvironment(ERHIExecutionMode::Threaded, [] {
+			return RHIInitWithBackendForTests(nullptr, true, ERHIInitializationMode::Headless);
+		}), std::runtime_error);
+		EXPECT_EQ(GDynamicRHI, nullptr);
+		EXPECT_EQ(GRHIThread, nullptr);
+		EXPECT_EQ(IsTaskSchedulerRunning(), HadTasks);
+		EXPECT_EQ(Previous, ExecutionOverride());
+	}
+
+	TEST(FRHIInitializationTests, EarlyReturnReleasesOnlyTheOwnedDevice)
+	{
+		Testing::FScopedTaskEnvironment Tasks;
+		const auto Previous = ExecutionOverride();
+		FInitializationObservation Observation;
+		const auto TryNestedDevice = [&] {
+			Testing::FScopedRHIEnvironment Owner(ERHIExecutionMode::Threaded, [&] {
+				return RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), true,
+					ERHIInitializationMode::Headless);
+			});
+			try
+			{
+				Testing::FScopedRHIEnvironment Nested(ERHIExecutionMode::Inline, [] {
+					ADD_FAILURE() << "Nested initialization reached the backend.";
+					return false;
+				});
+			}
+			catch (const std::runtime_error&)
+			{
+				EXPECT_TRUE(Owner.IsCurrent());
+				EXPECT_STREQ(std::getenv("DURIN_RHI_EXECUTION"), "threaded");
+				return;
+			}
+			FAIL() << "Accepted a second device.";
+		};
+		TryNestedDevice();
+		EXPECT_EQ(Observation.DestructionCount, 1u);
+		EXPECT_EQ(GDynamicRHI, nullptr);
+		EXPECT_EQ(GRHIThread, nullptr);
+		EXPECT_TRUE(IsTaskSchedulerRunning());
+		EXPECT_EQ(Previous, ExecutionOverride());
+	}
+
 	TEST(FRHILifecycleDeathTest, LifecycleRequiresRenderingThreadStopAndJoin)
 	{
 		for (const bool bShutdown : {false, true})
@@ -237,7 +295,7 @@ namespace Durin
 				FInitializationObservation Observation;
 				if (bShutdown && !RHIInitWithBackendForTests(
 					new FTestDynamicRHI(Observation), false,
-					FRHIInitializationContext::Headless())) return;
+					ERHIInitializationMode::Headless)) return;
 				FBlockedRenderer Runnable;
 				std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(
 					&Runnable, "LifecycleExclusionTest", 0,
@@ -247,7 +305,7 @@ namespace Durin
 				Runnable.Ready.Wait();
 				if (bShutdown) RHIExit();
 				else RHIInitWithBackendForTests(nullptr, false,
-					FRHIInitializationContext::Headless());
+					ERHIInitializationMode::Headless);
 				Runnable.Release.Trigger();
 				Thread->WaitForCompletion();
 				GRenderingThread = nullptr;
@@ -260,30 +318,19 @@ namespace Durin
 		EXPECT_DEATH(([] {
 			std::thread Worker([] {
 				RHIInitWithBackendForTests(nullptr, false,
-					FRHIInitializationContext::Headless());
+					ERHIInitializationMode::Headless);
 			});
 			Worker.join();
 		}()), "requires the registered game thread");
 	}
 
-	TEST(FRHIInitializationTests,
-		PresentationContextIsDeliveredToBackendInitialization)
+	TEST(FRHIInitializationTests, WindowedDeviceInitializationNeedsNoWindowHandle)
 	{
 		FInitializationObservation Observation;
-		auto* Backend = new FTestDynamicRHI(Observation);
-		void* const WindowHandle = reinterpret_cast<void*>(uintptr_t{0x1234});
-		const auto PlatformTarget = std::make_shared<FNativePresentationTarget>(WindowHandle);
-		const FRHIPresentationTarget Target{.PlatformTarget = PlatformTarget};
-		ASSERT_TRUE(RHIInitWithBackendForTests(
-			Backend, false,
-			FRHIInitializationContext::Presentation(Target)));
+		ASSERT_TRUE(RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), false,
+			ERHIInitializationMode::Windowed));
 		RHIExit();
-
-		ASSERT_TRUE(Observation.InitializationContext.GetPresentationTarget());
-		EXPECT_EQ(Observation.InitializationContext.GetPresentationTarget()
-			->GetNativeWindowHandle(), WindowHandle);
-		EXPECT_EQ(Observation.InitializationContext.GetPresentationTarget()
-			->PlatformTarget, PlatformTarget);
+		EXPECT_EQ(Observation.InitializationMode, ERHIInitializationMode::Windowed);
 		EXPECT_EQ(Observation.DestructionCount, 1u);
 	}
 
@@ -315,7 +362,7 @@ namespace Durin
 		FInitializationObservation Observation;
 		auto* Backend = new FTestDynamicRHI(Observation);
 		EXPECT_EQ(Backend->RHIGetCapabilities(), nullptr);
-		Backend->Init(FRHIInitializationContext::Headless());
+		Backend->Init(ERHIInitializationMode::Headless);
 		const FRHICapabilities* Capabilities = Backend->RHIGetCapabilities();
 		ASSERT_NE(Capabilities, nullptr);
 		EXPECT_EQ(Capabilities->FeatureLevel, ERHIFeatureLevel::ES3_1);

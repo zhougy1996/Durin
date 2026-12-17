@@ -43,11 +43,7 @@ namespace Durin::Mona
 
 		MONA_API auto AddWindow(std::shared_ptr<MWindow> InMonaWindow, bool bShowImmediately) -> std::shared_ptr<MWindow>;
 
-		MONA_API auto Initialize(
-			bool bAdoptInitializationPresentationCandidate) -> void;
-
-		MONA_API auto InitializeRenderer(
-			bool bAdoptInitializationPresentationCandidate) -> void;
+		MONA_API auto InitializeRenderer() -> void;
 		MONA_API auto ShutdownRenderer() -> void;
 
 		MONA_API auto RequestDestroyWindow(std::shared_ptr<MWindow> InWindow) -> void;

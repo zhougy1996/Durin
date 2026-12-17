@@ -30,7 +30,7 @@ namespace
 			Previous = std::exchange(GDynamicRHI, this);
 		}
 		~FMaterialPSOTestRHI() override { GDynamicRHI = Previous; }
-		auto Init(const FRHIInitializationContext&) -> void override {}
+		auto Init(ERHIInitializationMode) -> void override {}
 		auto Shutdown() -> void override {}
 		auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
 		auto RHIEndFrame() -> void override {}

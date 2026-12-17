@@ -22,7 +22,7 @@ namespace Durin
 		auto StartupModule() -> void override;
 		auto ShutdownModule() -> void override;
 		auto CreateDefaultMainFrame(
-			DEditorEngine& Editor, std::shared_ptr<MWindow> StartupWindow) -> void override;
+			DEditorEngine& Editor, std::shared_ptr<MWindow> StartupWindow) -> bool override;
 		auto DestroyMainFrame() -> void override;
 		auto LoadWorkspaceModules() -> bool override;
 		auto InitializeWorkspaces(std::string& OutError) -> bool override;

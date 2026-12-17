@@ -55,7 +55,7 @@ namespace Durin
 		ASSERT_TRUE(InitializeShaderData(FShaderDataConfiguration::Cooked(Root, EShaderTargetPlatform::MacOS)));
 		setenv("DURIN_RHI_EXECUTION", "threaded", 1);
 		{
-			RHIInit(FRHIInitializationContext::Headless());
+			RHIInit(ERHIInitializationMode::Headless);
 			ASSERT_NE(GDynamicRHI, nullptr);
 			InitRenderingThread();
 			FRendererModule Renderer;

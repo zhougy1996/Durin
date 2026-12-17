@@ -2,13 +2,10 @@
 
 namespace Durin::VulkanRHI
 {
-	auto QueryNativeVulkanPresentationSupport(
-		vk::PhysicalDevice Gpu,
-		uint32 QueueFamilyIndex,
-		vk::SurfaceKHR PresentationSurface) -> bool
+	auto SupportsPlatformPresentation(vk::PhysicalDevice, uint32) -> bool
 	{
-		if (!PresentationSurface) return false;
-		return Gpu.getSurfaceSupportKHR(
-			QueueFamilyIndex, PresentationSurface) == vk::True;
+		// Vulkan WSI guarantees presentation to any layer for every queue family
+		// on Apple platforms with Metal support.
+		return true;
 	}
 }

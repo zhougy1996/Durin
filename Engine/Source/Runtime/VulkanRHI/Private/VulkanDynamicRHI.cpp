@@ -4,10 +4,8 @@
 #include "Backend/RHIValidation.h"
 #include "Backend/RHICompletionBackend.h"
 #include "VulkanPresentationSupport.h"
-#include "VulkanPresentationCandidate.h"
 
 #include "VulkanContext.h"
-#include "VulkanGenericPlatform.h"
 #include "VulkanCompletion.h"
 #include "VulkanQueueTransfer.h"
 #include "VulkanExtensions.h"
@@ -48,15 +46,14 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanDynamicRHI::Init(const FRHIInitializationContext& Context) -> void
+	auto FVulkanDynamicRHI::Init(ERHIInitializationMode Mode) -> void
 	{
 		try
 		{
 			CheckRHIExecutionThread();
-			const std::optional<FRHIPresentationTarget>& PresentationTarget =
-				Context.GetPresentationTarget();
+			const bool bWindowed = Mode == ERHIInitializationMode::Windowed;
 			FVulkanSurfaceRequirementsResult SurfaceRequirements;
-			if (PresentationTarget)
+			if (bWindowed)
 			{
 				SurfaceRequirements = GetVulkanSurfaceRequirements();
 				if (!SurfaceRequirements.Succeeded())
@@ -71,23 +68,7 @@ namespace Durin::VulkanRHI
 			CreateDebugMessenger();
 			DebugUtils.SetExtensionActive(
 				DiagnosticAvailability.bDebugUtilsActive);
-			if (const std::optional<FRHIPresentationTarget>& Target =
-				Context.GetPresentationTarget())
-			{
-				const vk::SurfaceKHR Surface = FVulkanGenericPlatform::CreateSurface(
-					Target->GetNativeWindowHandle(), Instance);
-				if (!Surface)
-					throw std::runtime_error(
-						"Vulkan initialization failed to create the startup presentation surface.");
-				InitializationPresentationCandidate =
-					std::make_unique<FVulkanPresentationCandidate>(
-						Instance, *Target, Surface);
-			}
-			SelectDevice(
-				InitializationPresentationCandidate
-					? InitializationPresentationCandidate->GetSurfaceForAdmission()
-					: VK_NULL_HANDLE,
-				!Context.IsHeadless());
+			SelectDevice(bWindowed);
 			DebugUtils.NameObject(Instance, "Durin.Instance");
 			VULKAN_HPP_DEFAULT_DISPATCHER.init(Device->GetHandle());
 
@@ -193,7 +174,6 @@ namespace Durin::VulkanRHI
 		ClearCapabilities();
 		delete Device;
 		Device = nullptr;
-		InitializationPresentationCandidate.reset();
 		DebugUtils.ResetDevice();
 		DestroyDebugMessenger();
 		if (Instance)
@@ -590,12 +570,9 @@ namespace Durin::VulkanRHI
 		DiagnosticAvailability.bMessengerActive = false;
 	}
 
-	auto FVulkanDynamicRHI::SelectDevice(
-		vk::SurfaceKHR PresentationSurface,
-		bool bRequirePresentation) -> void
+	auto FVulkanDynamicRHI::SelectDevice(bool bRequirePresentation) -> void
 	{
 		CheckRHIExecutionThread();
-		require(!bRequirePresentation || PresentationSurface);
 		std::vector<vk::PhysicalDevice> Gpus = Instance.enumeratePhysicalDevices();
 
 		if (Gpus.empty())
@@ -699,9 +676,8 @@ namespace Durin::VulkanRHI
 				FVulkanQueueFamilyCandidate& Queue = Candidate.Input.QueueFamilies.emplace_back();
 				Queue.Flags = QueueFamilies[QueueIndex].queueFlags;
 				Queue.QueueCount = QueueFamilies[QueueIndex].queueCount;
-				Queue.bSupportsPresentation = bRequirePresentation
-					&& QueryNativeVulkanPresentationSupport(
-						Gpu, QueueIndex, PresentationSurface);
+				Queue.bSupportsPlatformPresentation = bRequirePresentation
+					&& SupportsPlatformPresentation(Gpu, QueueIndex);
 			}
 			Candidate.Evaluation = EvaluateVulkanPhysicalDeviceCandidate(Candidate.Input);
 			Candidates.push_back(std::move(Candidate));

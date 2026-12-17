@@ -22,7 +22,6 @@
 #include "Modules/ModuleTestSupport.h"
 #include "RendererModule.h"
 #include "RenderingThread.h"
-#include "VulkanEngineTestSupport.h"
 #include "RHIGlobals.h"
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
@@ -63,7 +62,7 @@ TEST(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRet
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;
@@ -177,7 +176,7 @@ TEST(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateCur
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(InitializeAssetRuntime()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();
 	FRendererModule Renderer; FModuleTestHarness Lifecycle("ComponentPSOPrecacheIntegration"); Lifecycle.Start(Renderer);
 	struct FRendererCleanup
 	{

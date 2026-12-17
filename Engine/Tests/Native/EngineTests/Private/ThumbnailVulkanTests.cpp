@@ -32,7 +32,6 @@
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"
-#include "VulkanEngineTestSupport.h"
 #include "Materials/MaterialTestSupport.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Texture/TextureFactoryTestSupport.h"
@@ -220,7 +219,7 @@ namespace
 			Durin::FlushRenderingCommands();
 			Durin::ShutdownRenderingThread();
 			Durin::FModuleManager::Get().LoadModule("RenderCore");
-			Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+			Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 			ASSERT_NE(Durin::GDynamicRHI, nullptr);
 			Durin::InitRenderingThread();
 			bStarted = true;

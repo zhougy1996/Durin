@@ -10,7 +10,6 @@
 #include "StaticMesh/StaticMeshResources.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RendererResourceCoordinator.h"
-#include "VulkanEngineTestSupport.h"
 #include "Modules/ModuleManager.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -117,7 +116,7 @@ namespace Durin
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		Durin::Testing::FScopedTaskEnvironment Scheduler;
-		Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		{

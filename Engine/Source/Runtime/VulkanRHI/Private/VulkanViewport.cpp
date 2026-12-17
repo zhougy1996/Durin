@@ -2,7 +2,6 @@
 #include "VulkanViewport.h"
 
 #include "VulkanSubmission.h"
-#include "VulkanPresentationCandidate.h"
 
 #include "RHICommandList.h"
 #include "VulkanCommon.h"
@@ -139,8 +138,7 @@ namespace Durin::VulkanRHI
 	FVulkanViewport::FVulkanViewport(FVulkanDevice& InDevice,
 		void* InWindowHandle, uint32 InSizeX, uint32 InSizeY,
 		bool bInIsFullScreen, EPixelFormat InPreferredPixelFormat,
-		EViewportPresentationPolicy InPresentationPolicy,
-		vk::SurfaceKHR InPresentationSurface)
+		EViewportPresentationPolicy InPresentationPolicy)
 		: Device(InDevice)
 		, SizeX(InSizeX)
 		, SizeY(InSizeY)
@@ -151,10 +149,9 @@ namespace Durin::VulkanRHI
 		, RequestedPresentationPolicy(InPresentationPolicy)
 	{
 		CheckRHIExecutionThread();
-		Surface = InPresentationSurface
-			? InPresentationSurface
-			: FVulkanGenericPlatform::CreateSurface(
-				InWindowHandle, FVulkanDynamicRHI::Get().RHIGetVkInstance());
+		Surface = FVulkanGenericPlatform::CreateSurface(
+			InWindowHandle, FVulkanDynamicRHI::Get().RHIGetVkInstance());
+		if (!Surface) throw std::runtime_error("Vulkan window surface creation failed.");
 		try
 		{
 			Device.GetRHI().GetDebugUtils().NameObjectLazy(Surface,
@@ -162,6 +159,8 @@ namespace Durin::VulkanRHI
 			bSwapchainNeedsRecreate = true;
 			bSwapchainRetryEligible = true;
 			PrepareSwapchain();
+			if (!Swapchain && !bSwapchainRetryEligible)
+				throw std::runtime_error("Vulkan could not allocate the initial swapchain.");
 		}
 		catch (...)
 		{
@@ -507,6 +506,8 @@ namespace Durin::VulkanRHI
 			{
 				throw;
 			}
+			if (Result == vk::Result::eErrorOutOfDateKHR)
+				bSwapchainRetryEligible = true;
 			if (!bSwapchainFailureReported)
 			{
 				DURIN_ERROR("Failed to build Vulkan viewport output candidate: result={}, extent={}x{}, policy={}, nativeSwapchainCreated={}, error={}",
@@ -786,28 +787,28 @@ namespace Durin::VulkanRHI
 			DURIN_ERROR("Cannot create a Vulkan viewport from an invalid presentation target or zero extent.");
 			return {};
 		}
-		vk::SurfaceKHR PresentationSurface = VK_NULL_HANDLE;
-		if (CreateInfo.bAdoptInitializationPresentationCandidate)
-		{
-			if (!InitializationPresentationCandidate)
-			{
-				DURIN_ERROR("Vulkan startup presentation candidate adoption was requested after no candidate was available.");
-				return {};
-			}
-			PresentationSurface =
-				InitializationPresentationCandidate->TakeForNativeWindow(
-					CreateInfo.PresentationTarget.GetNativeWindowHandle());
-			if (!PresentationSurface)
-			{
-				DURIN_ERROR("Vulkan startup presentation candidate is mismatched or already consumed.");
-				return {};
-			}
-		}
 		TRefCountPtr<FRHIViewport> Result;
-		auto Create = [this, CreateInfo, PresentationSurface, &Result] {
-			Result = MakeRefCount<FVulkanViewport>(*Device, CreateInfo.PresentationTarget.GetNativeWindowHandle(),
-				CreateInfo.SizeX, CreateInfo.SizeY, CreateInfo.bIsFullscreen, CreateInfo.PreferredPixelFormat,
-				CreateInfo.PresentationPolicy, PresentationSurface);
+		auto Create = [this, CreateInfo, &Result] {
+			try
+			{
+				Result = MakeRefCount<FVulkanViewport>(*Device, CreateInfo.PresentationTarget.GetNativeWindowHandle(),
+					CreateInfo.SizeX, CreateInfo.SizeY, CreateInfo.bIsFullscreen, CreateInfo.PreferredPixelFormat,
+					CreateInfo.PresentationPolicy);
+			}
+			catch (const vk::SystemError& Error)
+			{
+				const auto Status = static_cast<vk::Result>(Error.code().value());
+				if (Status != vk::Result::eErrorSurfaceLostKHR
+					&& Status != vk::Result::eErrorNativeWindowInUseKHR
+					&& Status != vk::Result::eErrorInitializationFailed
+					&& Status != vk::Result::eErrorFormatNotSupported)
+					throw;
+				DURIN_ERROR("Vulkan viewport rejected its presentation target: {}", Error.what());
+			}
+			catch (const std::runtime_error& Error)
+			{
+				DURIN_ERROR("Vulkan viewport creation failed: {}", Error.what());
+			}
 		};
 		if (GRHIThread || IsInRHIExecutionThread())
 		{

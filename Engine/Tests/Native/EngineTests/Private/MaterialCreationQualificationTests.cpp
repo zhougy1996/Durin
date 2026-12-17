@@ -138,7 +138,7 @@ namespace Durin
 		for (uint32 Round = 0; Round < 30; ++Round)
 		{
 			FMaterialMeasurementLifetime Life;
-			ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
+			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
 			if (Round == 0) Manifest << GetVulkanDeviceDescriptionForTiming();
 			InitRenderingThread(); Life.bRenderingThreadStarted = true;
 			Life.RendererLifecycle.Start(Life.Renderer); Life.bRendererStarted = true;

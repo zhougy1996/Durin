@@ -8,9 +8,6 @@
 
 namespace Durin::VulkanRHI
 {
-	// Queries presentation admission through the active platform adapter.
-	auto QueryNativeVulkanPresentationSupport(
-		vk::PhysicalDevice Gpu,
-		uint32 QueueFamilyIndex,
-		vk::SurfaceKHR PresentationSurface) -> bool;
+	// Platform eligibility only. Validate each actual surface with SetupPresentQueue.
+	auto SupportsPlatformPresentation(vk::PhysicalDevice Gpu, uint32 QueueFamilyIndex) -> bool;
 }

@@ -121,22 +121,20 @@ File I/O initializes its shared pool on first use. After startup,
 startup; the engine does not expose a partially initialized task system.
 
 `FEngineLoop::Init()` handles common runtime startup, including
-`ApplicationCore`, the platform half of `Mona`, the initially hidden primary window,
-`RHI`, the rendering thread, Mona rendering, and `GEngine`. Launch creates the
-final primary `MWindow` and its native window before `RHIInit()`. Launch retains
-that window only during initialization; Mona and the concrete host own its running
-lifetime and ordinary shutdown. Launch then passes an
-explicit presentation `FRHIInitializationContext` containing the native handle.
-Vulkan creates and owns a startup presentation candidate before device
-selection. Launch carries one explicit adoption intent into Mona rendering, and
-the startup viewport transfers that candidate exactly once; later viewports
-create their own surfaces. Explicit RHI-only Headless initialization creates
-no surface; normal engine startup always uses the presentation context.
+`ApplicationCore`, the platform half of `Mona`, `RHI`, the initially hidden
+primary window, the rendering thread, Mona rendering, and `GEngine`.
+Launch calls `RHIInit()` in windowed mode before creating the primary
+`MWindow`. Device selection can require platform presentation capabilities
+without knowing a window handle. RHI-only workloads use
+`ERHIInitializationMode::Headless` to avoid window system discovery.
+Launch retains the window during initialization. Mona and the concrete host
+own its running lifetime and shutdown. The host creates the primary viewport
+before showing the window. Failed viewport creation aborts host initialization
+and returns failure to Launch without changing the backend.
 Launch starts the rendering thread after `RHIInit()` and before Mona rendering,
 editor previews, or engine initialization can enqueue work.
 If the selected RHI backend cannot load or initialize, Launch reports the
-backend diagnostic, returns initialization failure and unwinds the hidden startup
-window without entering project startup. Mona uses the ordinary render flush
+backend diagnostic and returns initialization failure before creating a window. Mona uses the ordinary render flush
 barrier before destroying windows. RenderCore treats a stopped queue as already
 drained, including before RHI startup. Repeated Mona shutdown is safe.
 

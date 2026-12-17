@@ -83,7 +83,7 @@ namespace Durin
 			FDynamicRHI* Backend,
 			bool bThreaded,
 			bool bOwnsBackendModule,
-			FRHIInitializationContext Context) -> bool
+			ERHIInitializationMode Mode) -> bool
 		{
 			if (!Backend)
 			{
@@ -107,7 +107,7 @@ namespace Durin
 			GDynamicRHI = Backend;
 			std::exception_ptr InitFailure;
 			auto InitializeBackend = [&] {
-				try { GDynamicRHI->Init(Context); }
+				try { GDynamicRHI->Init(Mode); }
 				catch (...) { InitFailure = std::current_exception(); }
 			};
 			if (bThreaded)
@@ -211,7 +211,7 @@ namespace Durin
 			? ERHIBackend::Metal : ERHIBackend::Vulkan;
 	}
 
-	auto RHIInit(FRHIInitializationContext Context) -> bool
+	auto RHIInit(ERHIInitializationMode Mode) -> bool
 	{
 		requiref(GIsGameThreadIdInitialized && IsInGameThread(),
 			"RHI lifecycle entry requires the registered game thread.");
@@ -229,7 +229,7 @@ namespace Durin
 			FDynamicRHI* Backend = CreateDynamicRHI(Selection);
 			if (!Backend && !GOwnedBackendModuleName) return false;
 			return InitializeRHI(Backend, UseThreadedRHIExecution(),
-				GOwnedBackendModuleName != nullptr, Context);
+				GOwnedBackendModuleName != nullptr, Mode);
 		};
 		if (TryInitialize(*SelectedBackend)) return true;
 #if defined(__APPLE__) && DURIN_WITH_EDITOR
@@ -253,7 +253,7 @@ namespace Durin
 	auto RHIInitWithBackendForTests(
 		FDynamicRHI* Backend,
 		bool bThreaded,
-		FRHIInitializationContext Context) -> bool
+		ERHIInitializationMode Mode) -> bool
 	{
 		requiref(GIsGameThreadIdInitialized && IsInGameThread(),
 			"RHI lifecycle entry requires the registered game thread.");
@@ -261,7 +261,7 @@ namespace Durin
 			"Stop and join the rendering thread before entering RHI lifecycle operations.");
 		return InitializeRHI(
 			Backend, bThreaded, false,
-			std::move(Context));
+			Mode);
 	}
 
 	auto IsRHIInitialized() -> bool

@@ -441,7 +441,7 @@ namespace Durin
 				PublishCapabilities(Capabilities);
 			}
 			~FSplitBarrierTestRHI() override { ClearCapabilities(); }
-			auto Init(const FRHIInitializationContext&) -> void override {}
+			auto Init(ERHIInitializationMode) -> void override {}
 			auto Shutdown() -> void override {}
 			auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities& override { return Queues; }
 			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}

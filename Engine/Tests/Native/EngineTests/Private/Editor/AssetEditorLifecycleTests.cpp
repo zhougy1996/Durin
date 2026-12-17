@@ -1409,7 +1409,7 @@ namespace
 		{
 		public:
 			std::function<void()> Observe;
-			auto CreateDefaultMainFrame(DEditorEngine&, std::shared_ptr<MWindow>) -> void override {}
+			auto CreateDefaultMainFrame(DEditorEngine&, std::shared_ptr<MWindow>) -> bool override { return true; }
 			auto DestroyMainFrame() -> void override {}
 			auto LoadWorkspaceModules() -> bool override { return true; }
 			auto InitializeWorkspaces(std::string&) -> bool override { return true; }

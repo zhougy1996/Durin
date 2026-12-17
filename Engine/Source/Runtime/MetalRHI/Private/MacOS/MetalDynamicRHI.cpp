@@ -77,25 +77,16 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				CommandContext.reset();
 				State.reset();
-				StartupLayer.reset();
 				Queue.reset();
 				Device.reset();
 			}
 			auto GetSubmissionQueue() const -> MTL::CommandQueue* { return Queue.get(); }
-			auto Init(const FRHIInitializationContext& Context) -> void override
+			auto Init(ERHIInitializationMode) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
 				try
 				{
-					if (const auto& Target = Context.GetPresentationTarget())
-					{
-						const auto* NativeTarget = dynamic_cast<const FMacOSPresentationTarget*>(Target->PlatformTarget.get());
-						StartupLayer = NativeTarget ? NS::RetainPtr(NativeTarget->GetMetalLayer()) : nullptr;
-						if (!StartupLayer)
-							throw std::runtime_error("Metal presentation requires a CAMetalLayer.");
-						StartupWindow = Target->GetNativeWindowHandle();
-					}
 					auto Native = CreateMetalCppDeviceAndQueue();
 					Device = std::move(Native.Device);
 					Queue = std::move(Native.Queue);
@@ -302,11 +293,6 @@ namespace Durin
 				if (!NativeTarget) return nullptr;
 				auto Layer = NS::RetainPtr(NativeTarget->GetMetalLayer());
 				if (!Layer) return nullptr;
-				if (Info.bAdoptInitializationPresentationCandidate)
-				{
-					if (!StartupLayer || Layer.get() != StartupLayer.get()
-						|| Info.PresentationTarget.GetNativeWindowHandle() != StartupWindow) return nullptr;
-				}
 				const auto Format = Info.PreferredPixelFormat
 											== EPixelFormat::RGBA16_FLOAT ?
 										EPixelFormat::RGBA16_FLOAT :
@@ -318,11 +304,6 @@ namespace Durin
 					Device, std::move(Layer), Info.SizeX, Info.SizeY, Format, Info.PresentationPolicy
 				);
 				if (!Viewport->SnapshotBackBuffer()) return nullptr;
-				if (Info.bAdoptInitializationPresentationCandidate)
-				{
-					StartupLayer.reset();
-					StartupWindow = nullptr;
-				}
 				return Viewport;
 			}
 			auto RHIResizeViewport(FRHIViewport* Viewport,
@@ -545,14 +526,10 @@ namespace Durin
 				QueueCapabilities = {};
 				Queue.reset();
 				Device.reset();
-				StartupLayer.reset();
-				StartupWindow = nullptr;
 			}
 
 			NS::SharedPtr<MTL::Device> Device;
 			NS::SharedPtr<MTL::CommandQueue> Queue;
-			NS::SharedPtr<CA::MetalLayer> StartupLayer;
-			void* StartupWindow = nullptr;
 			std::shared_ptr<FMetalSubmissionState> State;
 			FRHIQueueCapabilities QueueCapabilities;
 			std::unique_ptr<FMetalCommandContext> CommandContext = CreateMetalCommandContext();

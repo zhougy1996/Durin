@@ -142,18 +142,9 @@ namespace Durin::Mona
 		return InMonaWindow;
 	}
 
-	auto FMonaApplication::Initialize(
-		bool bAdoptInitializationPresentationCandidate) -> void
+	auto FMonaApplication::InitializeRenderer() -> void
 	{
-		InitializeRenderer(bAdoptInitializationPresentationCandidate);
-	}
-
-	auto FMonaApplication::InitializeRenderer(
-		bool bAdoptInitializationPresentationCandidate) -> void
-	{
-		if (Renderer) return;
-		Renderer = std::make_shared<FMonaRHIRenderer>(
-			bAdoptInitializationPresentationCandidate);
+		if (!Renderer) Renderer = std::make_shared<FMonaRHIRenderer>();
 	}
 
 	auto FMonaApplication::ShutdownRenderer() -> void

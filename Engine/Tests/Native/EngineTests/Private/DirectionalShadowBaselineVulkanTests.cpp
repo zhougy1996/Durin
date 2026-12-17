@@ -19,7 +19,6 @@
 #include "Engine/World.h"
 #include "Engine/Level.h"
 #include "Rendering/SkyLightSceneProxy.h"
-#include "VulkanEngineTestSupport.h"
 #include "DynamicRHI.h"
 #include "Asset/AssetCompilingManager.h"
 #include "EngineTestSupport.h"
@@ -635,7 +634,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	}
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 	Durin::FRendererModule Renderer;
@@ -1536,7 +1535,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		GIsGameThreadIdInitialized = true;
 	}
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	RHIInit(Durin::ERHIInitializationMode::Headless);
 	InitRenderingThread();
 	FRendererModule Renderer;
 	FModuleTestHarness Lifecycle("SceneOcclusion");
@@ -1989,7 +1988,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 	}
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 	Durin::FRendererModule Renderer;
@@ -2244,7 +2243,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 		GIsGameThreadIdInitialized = true;
 	}
 	FModuleManager::Get().LoadModule("RenderCore");
-	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
+	RHIInit(Durin::ERHIInitializationMode::Headless);
 	InitRenderingThread();
 	FRendererModule Renderer;
 	FModuleTestHarness Lifecycle("SceneOcclusionTiming");
@@ -2415,7 +2414,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	}
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
 	Durin::FRendererModule Renderer;

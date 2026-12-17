@@ -286,14 +286,13 @@ transitions to `Present` for windows or `ShaderReadOnly` offscreen.
 
 ## Game Window Path
 
-Device/queue qualification and startup-surface adoption are defined by
-[RHI Capabilities and Vulkan Startup](../RHI/RHICapabilitiesAndVulkanStartup.md).
-
-Launch creates the hidden primary `MWindow` and native platform window before
-RHI initialization. `DGameEngine::Init()` adopts and shows that window, then
-creates a window-backed `FSceneViewport`. The game renders directly to the
-native backbuffer and does not create an `MViewport` or UI texture registration.
-Detached Play windows use the same composition.
+[RHI Capabilities and Vulkan Startup](../RHI/RHICapabilitiesAndVulkanStartup.md)
+defines device and queue selection. Launch initializes RHI, then creates the
+hidden primary `MWindow`. `DGameEngine::Init()` creates the native viewport
+before showing the window and creating a window-backed `FSceneViewport`.
+The game renders directly to the native backbuffer and does not create an
+`MViewport` or UI texture registration. Detached Play windows use the same
+composition.
 
 Project startup advances after `Init`, through ordinary engine frames. If scene
 rendering is still waiting for resources after acquiring a native backbuffer,
@@ -306,13 +305,12 @@ Flow:
 
 ```text
 FEngineLoop::Init()
+  initializes the platform and calls RHIInit()
   creates the hidden primary MWindow and native window
-  passes a presentation initialization context to RHIInit()
-  creates and qualifies the startup surface on the RHI thread
+  starts the rendering thread and Mona rendering
 
 DGameEngine::Init()
-  adopts and shows the primary MWindow
-  explicitly adopts the initialization surface into its native RHI viewport
+  creates the viewport for the primary window and shows it on success
   calls FSceneViewport::CreateWindowBacked(...)
   sets DEngine::MainSceneViewport
 
@@ -323,23 +321,17 @@ DEngine::RedrawViewports()
   presents through the RHI viewport
 ```
 
-Windowed startup passes an explicit `FRHIInitializationContext` containing the
-primary native handle. Vulkan creates the real startup surface on the RHI
-thread before selecting a device and queue family, and both Windows and macOS
-qualify presentation support against that exact surface. On macOS,
-ApplicationCore first installs the primary window's `CAMetalLayer` while window
-creation is still on the AppKit main thread; Windows needs no equivalent
-platform preparation.
+Mona passes a platform target to `RHICreateViewport` for every window.
+On macOS ApplicationCore installs the shared `CAMetalLayer` on the AppKit
+main thread. Vulkan creates a surface on the RHI execution thread and
+checks the provisioned graphics queue against that surface. Metal validates
+the native target and retains the layer for the lifetime of the viewport.
 
-The surface remains in a move-only `FVulkanPresentationCandidate` until the
-startup viewport explicitly sets
-`FRHIViewportCreateInfo::bAdoptInitializationPresentationCandidate`. Adoption
-transfers ownership exactly once. The candidate's native handle is only a
-defensive wrong-window check: `FGenericWindow` has no presentation identity or
-token. A mismatched or duplicate adoption fails without silently creating a
-replacement surface. Detached and later viewports do not request adoption and
-create independent surfaces. Explicit RHI Headless initialization creates no
-presentation candidate; the normal engine launch path uses presentation startup.
+Mona registers a viewport only after successful creation. Permanent failure
+of the main viewport fails game or editor initialization. Failure to open
+a Play window leaves the existing viewport selected. A temporarily empty
+Vulkan surface extent can retry on a subsequent draw. A missing Metal
+drawable skips presentation without invalidating the viewport.
 
 ## Editor Viewport Path
 

@@ -59,7 +59,7 @@ namespace Durin::VulkanRHI
 			(std::filesystem::path(DURIN_TEST_DATA_DIR) / "DeferredBufferVersions.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 3u);
-		ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
+		ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
 		auto& Commands = FRHICommandListImmediate::Get();
 		const auto OutputRoot = Testing::CreateTestFixtureDirectory("BindingTiming");
 		std::ofstream Raw(OutputRoot / "samples.csv");
@@ -272,7 +272,7 @@ namespace Durin::VulkanRHI
 		for (uint32 Round = 0; Round < 30; ++Round)
 		{
 			const auto InitStart = VulkanCreationTimestamp();
-			ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
+			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
 			Hardware << "compute=" << bCompute << " scenario=" << Scenario << " round=" << Round << " init_ns=" << VulkanCreationTimestamp() - InitStart << '\n';
 			const auto& Props = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->GetGpuProperties();
 			if (Round == 0 && Scenario == "cold")
@@ -410,7 +410,7 @@ namespace Durin::VulkanRHI
 		WriteCreationHost(Host);
 		for (uint32 Round = 0; Round < 30; ++Round)
 		{
-			ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
+			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
 			if (Round == 0) Host << GetVulkanDeviceDescriptionForTiming();
 			auto& Cmd = FRHICommandListImmediate::Get();
 			std::array<FShaderRHIRef, 64> Shaders;
@@ -500,7 +500,7 @@ namespace Durin::VulkanRHI
 		for (std::string_view Scenario : {"cold", "hot", "duplicate16", "distinct16", "batch64"})
 		for (uint32 Round = 0; Round < 30; ++Round)
 		{
-			ASSERT_TRUE(RHIInit(FRHIInitializationContext::Headless()));
+			ASSERT_TRUE(RHIInit(ERHIInitializationMode::Headless));
 			if (Round == 0 && Scenario == "cold") Hardware << GetVulkanDeviceDescriptionForTiming();
 			std::array<FShaderRHIRef, 3> Shaders;
 			for (size_t Index = 0; Index < Shaders.size(); ++Index)

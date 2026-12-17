@@ -132,7 +132,7 @@ namespace Durin
 		auto InstallWindowsMessageBridge() -> bool;
 		auto RemoveWindowsMessageBridge() -> void;
 		auto ApplyWindowsCustomFrame() -> bool;
-		auto PrepareVulkanSurfaceLayer() -> bool;
+		auto PreparePresentationLayer() -> bool;
 
 		GLFWwindow* GlfwWindow = nullptr;
 		FWindowTitleBarLayout TitleBarLayout;
@@ -152,7 +152,7 @@ namespace Durin
 
 		// Non-owning. The Cocoa content view retains the layer for the lifetime of
 		// the native window; Vulkan surface creation only consumes the pointer.
-		CA::MetalLayer* VulkanSurfaceLayer = nullptr;
+		CA::MetalLayer* PresentationLayer = nullptr;
 #endif
 	};
 

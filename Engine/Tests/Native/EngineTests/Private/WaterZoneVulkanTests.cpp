@@ -21,7 +21,6 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Rendering/WaterSceneData.h"
 #include "Shader/ShaderCompilingManager.h"
-#include "VulkanEngineTestSupport.h"
 #include "WaterBodyActor.h"
 #include "WaterRenderingTestSupport.h"
 #include "WaterNormalCapture.h"
@@ -58,7 +57,7 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment}});
 	ASSERT_TRUE(GeometryDepthCaptureOutput) << FormatShaderCompilerErrors(GeometryDepthCaptureOutput.Errors);
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	Durin::RHIInit(GetVulkanEngineTestInitializationContext());
+	Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
 	FRendererModule Renderer;

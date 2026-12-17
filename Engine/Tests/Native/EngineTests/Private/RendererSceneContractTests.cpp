@@ -3019,7 +3019,7 @@ namespace Durin::Tests
 				++AliasCreates;
 				return MakeRefCount<TAlias<FRHIBuffer>>(Desc, Source);
 			}
-			auto Init(const FRHIInitializationContext&) -> void override {}
+			auto Init(ERHIInitializationMode) -> void override {}
 			auto Shutdown() -> void override {}
 			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
 			auto RHIEndFrame() -> void override {}

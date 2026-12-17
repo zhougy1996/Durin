@@ -10,7 +10,7 @@ namespace Durin::VulkanRHI
 {
 	auto FVulkanGenericPlatform::CreateSurface(void* InWindowHandle, vk::Instance Instance) -> vk::SurfaceKHR
 	{
-		auto Window = GApp->FindWindowByNativeWindowHandle(InWindowHandle);
+		auto Window = GApp ? GApp->FindWindowByNativeWindowHandle(InWindowHandle) : nullptr;
 		if (!Window)
 		{
 			DURIN_ERROR(

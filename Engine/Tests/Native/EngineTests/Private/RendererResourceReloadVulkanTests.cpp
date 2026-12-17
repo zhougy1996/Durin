@@ -9,7 +9,6 @@
 #include "RDG/RDGParameterStruct.h"
 #include "../../RDGTestAccess.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "VulkanEngineTestSupport.h"
 #include <vulkan/vulkan.hpp>
 #include "VulkanRHIPrivate.h"
 
@@ -172,7 +171,7 @@ float4 FragmentMain() : SV_Target
 			_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
 			_putenv_s("DURIN_RHI_EXECUTION", Execution);
 			FModuleManager::Get().LoadModule("RenderCore");
-			ASSERT_TRUE(Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext()));
+			ASSERT_TRUE(Durin::RHIInit(Durin::ERHIInitializationMode::Headless));
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute);
 			InitRenderingThread();
 			Scope.bRendering = true;
@@ -253,7 +252,7 @@ float4 FragmentMain() : SV_Target
 
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
+		Durin::RHIInit(Durin::ERHIInitializationMode::Headless);
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 

@@ -1,18 +1,13 @@
 #include "NativeTaskEnvironment.h"
+#include "NativeRHIBackendTestSupport.h"
 #include "VulkanRHITestEnvironment.h"
 #include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 #include "DynamicRHI.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "RHIGlobals.h"
 #include "RHICommandList.h"
 #include "Threading/ThreadEvent.h"
 #include <gtest/gtest.h>
-
-#include "Application/GenericApplication.h"
-#include "ApplicationCoreGlobals.h"
-#include "Window/GenericWindow.h"
-#include "Window/GenericWindowDefinition.h"
 
 namespace Durin::VulkanRHI
 {
@@ -47,142 +42,42 @@ namespace Durin::VulkanRHI
 	{
 		[[maybe_unused]] auto* SchedulerEnvironment =
 			testing::AddGlobalTestEnvironment(new Testing::FTaskEnvironment);
-
-		// Publishes the fixture window through the production surface lookup boundary.
-		class FVulkanTestApplication final : public FGenericApplication
-		{
-		public:
-			explicit FVulkanTestApplication(
-				std::shared_ptr<FGenericWindow> InWindow)
-				: Window(std::move(InWindow))
-			{
-			}
-
-			auto FindWindowByNativeWindowHandle(void* InNativeWindowHandle)
-				-> std::shared_ptr<FGenericWindow> override
-			{
-				if (Window
-					&& Window->GetOSNativeWindowHandle() == InNativeWindowHandle)
-				{
-					return Window;
-				}
-				return nullptr;
-			}
-
-		private:
-			std::shared_ptr<FGenericWindow> Window;
-		};
-
-		// Owns one hidden platform window and its reference-counted ApplicationCore lease.
-		class FVulkanTestPresentationWindow
-		{
-		public:
-			FVulkanTestPresentationWindow()
-			{
-				if (!InitializeApplicationCore()) return;
-				bApplicationCoreInitialized = true;
-				Window = MakePlatformWindow();
-				auto Definition = std::make_shared<FGenericWindowDefinition>();
-				Definition->XDesiredPositionOnScreen = 0.0f;
-				Definition->YDesiredPositionOnScreen = 0.0f;
-				Definition->WidthDesiredOnScreen = 64.0f;
-				Definition->HeightDesiredOnScreen = 64.0f;
-				Definition->Title = "Vulkan RHI integration test admission";
-				Window->Initialize(Definition);
-				if (!Window->GetOSNativeWindowHandle()) return;
-				Application = std::make_shared<FVulkanTestApplication>(Window);
-				GApp = Application;
-			}
-
-			~FVulkanTestPresentationWindow()
-			{
-				if (GApp == Application) GApp = nullptr;
-				Application.reset();
-				Window.reset();
-				if (bApplicationCoreInitialized) ShutdownApplicationCore();
-			}
-
-			auto GetNativeHandle() -> void*
-			{
-				void* Handle = Window ? Window->GetOSNativeWindowHandle() : nullptr;
-				if (Handle && (!GApp
-					|| !GApp->FindWindowByNativeWindowHandle(Handle)))
-				{
-					GApp = Application;
-				}
-				return Handle;
-			}
-
-			auto GetInitializationContext() -> FRHIInitializationContext
-			{
-				void* Handle = GetNativeHandle();
-				if (!Handle || !Window)
-					return FRHIInitializationContext::Headless();
-				return FRHIInitializationContext::Presentation({
-					.PlatformTarget = Window->GetPresentationTarget()});
-			}
-
-		private:
-			bool bApplicationCoreInitialized = false;
-			std::shared_ptr<FGenericWindow> Window;
-			std::shared_ptr<FVulkanTestApplication> Application;
-		};
 	}
 
 	auto FScopedVulkanTestDevice::Initialize(const char* ExecutionMode,
-		FRHIInitializationContext Context) -> bool
+		ERHIInitializationMode InitializationMode) -> bool
 	{
-		if (PreviousMode || GDynamicRHI) return false;
-		const char* Previous = std::getenv("DURIN_RHI_EXECUTION");
-		PreviousMode = Previous ? Previous : "";
-		if (_putenv_s("DURIN_RHI_EXECUTION", ExecutionMode) != 0) return false;
-		if (!Durin::RHIInit(std::move(Context))) return false;
-		Device = GDynamicRHI;
-		return Device && (GRHIThread != nullptr) == (std::string_view(ExecutionMode) == "threaded");
-	}
-
-	FScopedVulkanTestDevice::~FScopedVulkanTestDevice()
-	{
-		if (Device)
-		{
-			EXPECT_EQ(GDynamicRHI, Device);
-			if (GDynamicRHI == Device) Durin::RHIExit();
-		}
-		if (PreviousMode)
-		{
-			EXPECT_EQ(_putenv_s("DURIN_RHI_EXECUTION", PreviousMode->c_str()), 0);
-		}
+		if (Environment || !ExecutionMode || GDynamicRHI) return false;
+		if (const char* Backend = std::getenv("DURIN_RHI_BACKEND");
+			Backend && ResolveRHIBackend(Backend) != ERHIBackend::Vulkan) return false;
+		const std::string_view Mode(ExecutionMode);
+		if (Mode != "inline" && Mode != "threaded") return false;
+		Environment.emplace(ResolveRHIExecutionMode(ExecutionMode), [&] {
+			// A fixed Vulkan fixture must not follow the host's default Metal selection.
+			Testing::FScopedRHIBackendOverride Backend("vulkan");
+			return RHIInit(InitializationMode);
+		});
+		if (GetActiveRHIBackend() == ERHIBackend::Vulkan) return true;
+		Environment.reset();
+		return false;
 	}
 
 	auto FScopedVulkanTestDevice::RunVariant(const std::function<void()>& Body) const -> void
 	{
-		ASSERT_NE(Device, nullptr);
-		ASSERT_EQ(GDynamicRHI, Device);
+		ASSERT_TRUE(Environment && Environment->IsCurrent());
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			// A real frame boundary retires cached descriptors from the previous variant.
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			Commands.GetExecutor().SubmitBeginFrame();
-			Body();
+			std::exception_ptr Failure;
+			try { Body(); }
+			catch (...) { Failure = std::current_exception(); }
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			Commands.GetExecutor().SubmitEndFrame();
 			Commands.BlockUntilGPUIdle();
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
+			if (Failure) std::rethrow_exception(Failure);
 		});
-	}
-
-	auto GetVulkanTestInitializationContext() -> FRHIInitializationContext
-	{
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
-	#if defined(_WIN32) || defined(__APPLE__)
-		static FVulkanTestPresentationWindow PresentationWindow;
-		return PresentationWindow.GetInitializationContext();
-	#else
-		return FRHIInitializationContext::Headless();
-	#endif
 	}
 }

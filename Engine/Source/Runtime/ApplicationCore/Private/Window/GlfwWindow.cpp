@@ -739,7 +739,7 @@ namespace Durin
 				DURIN_DEBUG("Activated macOS custom title bar.");
 			}
 		}
-		if (!PrepareVulkanSurfaceLayer())
+		if (!PreparePresentationLayer())
 		{
 			DURIN_ERROR("Failed to prepare the Cocoa Metal presentation layer.");
 			DestroyMacOSCustomTitleBarBridge(MacOSCustomTitleBarBridge);
@@ -1008,15 +1008,15 @@ namespace Durin
 	auto FGlfwWindow::GetPresentationTarget() const -> std::shared_ptr<const FNativePresentationTarget>
 	{
 #if defined(__APPLE__)
-		if (!OSNativeWindowHandle || !VulkanSurfaceLayer) return {};
+		if (!OSNativeWindowHandle || !PresentationLayer) return {};
 		return std::make_shared<FMacOSPresentationTarget>(OSNativeWindowHandle,
-			VulkanSurfaceLayer);
+			PresentationLayer);
 #else
 		return FGenericWindow::GetPresentationTarget();
 #endif
 	}
 
-	auto FGlfwWindow::PrepareVulkanSurfaceLayer() -> bool
+	auto FGlfwWindow::PreparePresentationLayer() -> bool
 	{
 #if defined(__APPLE__)
 		if (pthread_main_np() == 0)
@@ -1025,7 +1025,7 @@ namespace Durin
 				"Cocoa Metal presentation layers must be installed on the main thread.");
 			return false;
 		}
-		if (VulkanSurfaceLayer != nullptr)
+		if (PresentationLayer != nullptr)
 		{
 			return true;
 		}
@@ -1052,7 +1052,7 @@ namespace Durin
 		SendObjectiveCMessage<void>(ContentView, "setLayer:", Layer);
 		SendObjectiveCMessage<void>(ContentView, "setWantsLayer:", true);
 		SendObjectiveCMessage<void>(Layer, "release");
-		VulkanSurfaceLayer = Layer;
+		PresentationLayer = Layer;
 		return true;
 #else
 		return true;
@@ -1064,7 +1064,7 @@ namespace Durin
 		VkSurfaceKHR Surface;
 		auto VulkanInstance = static_cast<VkInstance>(InInstance);
 #if defined(__APPLE__)
-		if (VulkanSurfaceLayer == nullptr)
+		if (PresentationLayer == nullptr)
 		{
 			DURIN_ERROR(
 				"Cannot create a macOS Vulkan surface before its Metal layer is prepared on the main thread.");
@@ -1082,7 +1082,7 @@ namespace Durin
 			.Type = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
 			.Next = nullptr,
 			.Flags = 0,
-			.Layer = VulkanSurfaceLayer};
+			.Layer = PresentationLayer};
 		if (CreateMetalSurface(
 				VulkanInstance, &SurfaceInfo, nullptr, &Surface) != VK_SUCCESS)
 #else

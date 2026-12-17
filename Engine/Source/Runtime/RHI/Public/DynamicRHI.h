@@ -187,7 +187,7 @@ namespace Durin
 	RHI_API auto FormatRHIDiagnosticSnapshot(
 		const FRHIDiagnosticSnapshot& Snapshot) -> std::string;
 
-	// Describes one window-backed viewport and an optional startup-surface adoption.
+	// Describes one window-backed viewport.
 	struct FRHIViewportCreateInfo
 	{
 		FRHIPresentationTarget PresentationTarget;
@@ -197,7 +197,6 @@ namespace Durin
 		EPixelFormat PreferredPixelFormat = EPixelFormat::SRGBA8_UNORM;
 		EViewportPresentationPolicy PresentationPolicy =
 			EViewportPresentationPolicy::FramePaced;
-		bool bAdoptInitializationPresentationCandidate = false;
 	};
 
 	// Defines the backend-neutral device interface used to create resources and submit frame work.
@@ -208,10 +207,10 @@ namespace Durin
 
 		RHI_API virtual ~FDynamicRHI();
 
-		// Initializes the backend from one complete context on the RHI execution thread.
+		// Initializes the backend without a concrete window on the RHI execution thread.
 		// On failure the backend releases partial state before propagating the exception.
 		// The RHI owner destroys failed backends without calling runtime Shutdown.
-		virtual auto Init(const FRHIInitializationContext& Context) -> void = 0;
+		virtual auto Init(ERHIInitializationMode Mode) -> void = 0;
 		virtual auto Shutdown() -> void = 0;
 		RHI_API virtual auto RHIGetQueueCapabilities() const -> const FRHIQueueCapabilities&;
 		// Creates owning metadata without a native submission or an RHI-thread wait.

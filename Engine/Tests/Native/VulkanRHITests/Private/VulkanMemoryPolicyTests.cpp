@@ -647,24 +647,70 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	// The cases own their individual arenas and leases. Only the inline device
-	// survives a case, with all submitted work drained before the next one.
-	class FVulkanTransferArenaIntegrationTests : public testing::Test
+	// Only these shader-free, headless suites opt in. Each suite owns its device
+	// from SetUpTestSuite through TearDownTestSuite, never across iterations.
+	class FInlineVulkanMemoryTest : public testing::Test
 	{
 	protected:
+		// Keep unverified hosts isolated until both orders have passed there.
+#if defined(_WIN32)
+		static constexpr bool ShareDevice = true;
+#else
+		static constexpr bool ShareDevice = false;
+#endif
+
 		static void SetUpTestSuite()
 		{
-			ASSERT_TRUE(DeviceScope.emplace().Initialize("inline"));
+			ASSERT_FALSE(DeviceScope);
+			if constexpr (ShareDevice) ASSERT_TRUE(DeviceScope.emplace().Initialize("inline"));
 		}
 
 		static void TearDownTestSuite()
 		{
 			DeviceScope.reset();
 			EXPECT_EQ(GDynamicRHI, nullptr);
+			EXPECT_EQ(GRHIThread, nullptr);
+		}
+
+		void SetUp() override
+		{
+			if constexpr (!ShareDevice) ASSERT_TRUE(DeviceScope.emplace().Initialize("inline"));
+			ASSERT_TRUE(DeviceScope);
+			ASSERT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
+			ASSERT_EQ(GRHIThread, nullptr);
+			ASSERT_EQ(GRenderingThread, nullptr);
+			ASSERT_STREQ(std::getenv("DURIN_RHI_EXECUTION"), "inline");
+			ASSERT_TRUE(IsTaskSchedulerRunning());
+		}
+
+		void TearDown() override
+		{
+			if (DeviceScope && !HasFailure())
+			{
+				Testing::RunOnRHIRenderingThreadForTests([] {
+					// The idle wait completes work. Retired ranges are normally
+					// reclaimed lazily on the next allocation, after references drop.
+					auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+					ASSERT_NE(Device, nullptr);
+					Device->GetUploadArena().ReclaimCompleted();
+					Device->GetReadbackArena().ReclaimCompleted();
+					GDynamicRHI->RHICollectCompletedResources();
+					const auto Completion = GetVulkanCompletionTestStats();
+					EXPECT_EQ(Completion.PendingSubmissionCount, 0u);
+					EXPECT_EQ(Completion.CompletedToken, Completion.LastSubmittedToken);
+					const auto Memory = GDynamicRHI->RHIGetMemoryStatistics();
+					EXPECT_EQ(Memory.RetirementPendingCount, 0u);
+					for (const auto& Class : Memory.Classes) EXPECT_EQ(Class.ArenaLiveBytes, 0u);
+				});
+			}
+			if (!ShareDevice || HasFailure()) DeviceScope.reset();
 		}
 
 		inline static std::optional<FScopedVulkanTestDevice> DeviceScope;
 	};
+
+	class FVulkanTransferArenaIntegrationTests : public FInlineVulkanMemoryTest {};
+	class FVulkanLogicalSubmissionTests : public FInlineVulkanMemoryTest {};
 
 	TEST_F(FVulkanTransferArenaIntegrationTests, BindingPagesBoundCapacityAndRetainExactLeases)
 	{
@@ -1005,11 +1051,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanCompletionIntegrationTests, EarlyNativeRetirementDoesNotCancelAnOpenLogicalBatch)
+	TEST_F(FVulkanLogicalSubmissionTests, EarlyNativeRetirementDoesNotCancelAnOpenLogicalBatch)
 	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("inline"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		DeviceScope->RunVariant([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto Signal = Commands.BeginGPUSubmission(
 				{.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
@@ -1026,11 +1070,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanCompletionIntegrationTests, LogicalBatchesCoalesceAcrossCPUReplaySegments)
+	TEST_F(FVulkanLogicalSubmissionTests, LogicalBatchesCoalesceAcrossCPUReplaySegments)
 	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("inline"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		DeviceScope->RunVariant([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics;
 			const auto First = Commands.BeginGPUSubmission({.Queue = Queue});
