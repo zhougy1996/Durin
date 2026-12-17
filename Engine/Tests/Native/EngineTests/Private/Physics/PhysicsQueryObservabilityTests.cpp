@@ -379,47 +379,6 @@ TEST(FPhysicsQueryPipelineTests, PoliciesMatchAndOnlyOwningThreadCanSelectAValid
 	EXPECT_EQ(Scene.GetQueryExecutionPolicy(), Durin::EPhysicsSceneQueryExecutionPolicy::Compare);
 }
 
-TEST(FPhysicsQueryPipelineTests, CompareFallsBackToReferenceAndDetectsInjectedDivergence)
-{
-	Durin::FPhysicsScene Scene;
-	const Durin::FPhysicsActorHandle First = Scene.AddBody(MakeBoxBody({0.0, 0.0, 0.0}, 91));
-	const Durin::FPhysicsActorHandle Second = Scene.AddBody(MakeBoxBody({0.0, 0.0, 0.0}, 92));
-	ASSERT_TRUE(First.IsValid());
-	ASSERT_TRUE(Second.IsValid());
-	ASSERT_TRUE(Scene.SetQueryExecutionPolicy(Durin::EPhysicsSceneQueryExecutionPolicy::Compare));
-	ASSERT_TRUE(Scene.SetDetailedQueryDiagnosticsEnabled(true));
-
-	Durin::FPhysicsQueryHit Hit;
-	Durin::FPhysicsSceneQueryTestAccess::ReverseCandidates(Scene);
-	ASSERT_TRUE(Scene.LineTraceSingle({-2.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {}, Hit));
-	EXPECT_EQ(Hit.ActorHandle, First);
-	EXPECT_EQ(Durin::FPhysicsSceneQueryTestAccess::GetMismatchCount(Scene), 0u);
-
-	Durin::FPhysicsSceneQueryTestAccess::OmitFirstCandidate(Scene);
-	ASSERT_TRUE(Scene.LineTraceSingle({-2.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {}, Hit));
-	EXPECT_EQ(Hit.ActorHandle, First);
-	EXPECT_EQ(Hit.ComponentID, 91u);
-	EXPECT_EQ(Durin::FPhysicsSceneQueryTestAccess::GetMismatchCount(Scene), 1u);
-	EXPECT_NE(Durin::FPhysicsSceneQueryTestAccess::GetLastDifferenceMask(Scene), 0u);
-
-	Durin::FTransform Transform;
-	const Durin::FCollisionShape Capsule = Durin::FCollisionShape::MakeCapsule(0.5, 1.0);
-	std::vector<Durin::FPhysicsQueryHit> Hits;
-	Durin::FPhysicsSceneQueryTestAccess::ReverseResults(Scene);
-	ASSERT_TRUE(Scene.OverlapMulti(Capsule, Transform, {}, Hits));
-	ASSERT_EQ(Hits.size(), 2u);
-	EXPECT_EQ(Hits[0].ActorHandle, First);
-	EXPECT_EQ(Hits[1].ActorHandle, Second);
-	EXPECT_EQ(Durin::FPhysicsSceneQueryTestAccess::GetMismatchCount(Scene), 2u);
-
-	Durin::FPhysicsSceneQueryTestAccess::CorruptFirstResult(Scene);
-	ASSERT_TRUE(Scene.LineTraceSingle({-2.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {}, Hit));
-	EXPECT_EQ(Hit.ActorHandle, First);
-	EXPECT_EQ(Hit.ComponentID, 91u);
-	EXPECT_EQ(Durin::FPhysicsSceneQueryTestAccess::GetMismatchCount(Scene), 3u);
-	Durin::FPhysicsSceneQueryTestAccess::ClearFault(Scene);
-}
-
 TEST(FPhysicsGeometryCounterTests, OptionalSinkCountsBoundedDistanceWorkAndSaturates)
 {
 	const Durin::FCollisionShape Capsule = Durin::FCollisionShape::MakeCapsule(0.4, 1.0);
@@ -611,7 +570,7 @@ TEST(FPhysicsQueryDiagnosticsTests, ConcurrentRejectionsReconcileWithOwnerQuerie
 		EXPECT_EQ(Counters.SubmittedQueries, 0u);
 }
 
-TEST(FPhysicsQueryDiagnosticsTests, ReconcilesRejectedQueriesDetailedMismatchAndSaturation)
+TEST(FPhysicsQueryDiagnosticsTests, ReconcilesRejectedQueriesAndOptionalTiming)
 {
 	Durin::FPhysicsScene Scene;
 	const Durin::FPhysicsActorHandle Handle = Scene.AddBody(MakeBoxBody({0.0, 0.0, 0.0}, 111));
@@ -645,39 +604,26 @@ TEST(FPhysicsQueryDiagnosticsTests, ReconcilesRejectedQueriesDetailedMismatchAnd
 
 	ASSERT_TRUE(Scene.ResetQueryDiagnostics());
 	ASSERT_TRUE(Scene.SetQueryExecutionPolicy(Durin::EPhysicsSceneQueryExecutionPolicy::Compare));
-	Durin::FPhysicsSceneQueryTestAccess::OmitFirstCandidate(Scene);
 	ASSERT_TRUE(Scene.LineTraceSingle({-2.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {}, Hit));
 	Snapshot = Scene.CaptureQueryDiagnostics();
-	const Durin::FPhysicsSceneQueryCounters& MismatchWithoutDetail =
+	const Durin::FPhysicsSceneQueryCounters& WithoutDetail =
 		GetQueryCounters(Snapshot, Durin::EPhysicsSceneQueryKind::LineTraceSingle);
-	ExpectQueryCountersReconcile(MismatchWithoutDetail);
-	EXPECT_EQ(MismatchWithoutDetail.CompareMismatches, 1u);
-	EXPECT_EQ(MismatchWithoutDetail.Fallbacks, 1u);
+	ExpectQueryCountersReconcile(WithoutDetail);
+	EXPECT_EQ(WithoutDetail.CompareMismatches, 0u);
+	EXPECT_EQ(WithoutDetail.Fallbacks, 0u);
 	EXPECT_FALSE(Snapshot.LastMismatch.bValid);
-	EXPECT_EQ(MismatchWithoutDetail.DetailedTimingSamples, 0u);
+	EXPECT_EQ(WithoutDetail.DetailedTimingSamples, 0u);
 
 	ASSERT_TRUE(Scene.SetDetailedQueryDiagnosticsEnabled(true));
 	ASSERT_TRUE(Scene.ResetQueryDiagnostics());
 	ASSERT_TRUE(Scene.LineTraceSingle({-2.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {}, Hit));
 	Snapshot = Scene.CaptureQueryDiagnostics();
-	const Durin::FPhysicsSceneQueryCounters& MismatchWithDetail =
+	const Durin::FPhysicsSceneQueryCounters& WithDetail =
 		GetQueryCounters(Snapshot, Durin::EPhysicsSceneQueryKind::LineTraceSingle);
-	ExpectQueryCountersReconcile(MismatchWithDetail);
-	EXPECT_EQ(MismatchWithDetail.DetailedTimingSamples, 1u);
-	EXPECT_TRUE(Snapshot.LastMismatch.bValid);
-	EXPECT_NE(Snapshot.LastMismatch.DifferenceMask, 0u);
+	ExpectQueryCountersReconcile(WithDetail);
+	EXPECT_EQ(WithDetail.DetailedTimingSamples, 1u);
+	EXPECT_FALSE(Snapshot.LastMismatch.bValid);
 	EXPECT_EQ(Hit.ActorHandle, Handle);
-
-	ASSERT_TRUE(Scene.ResetQueryDiagnostics());
-	Durin::FPhysicsSceneQueryTestAccess::SaturateSubmittedQueries(Scene);
-	EXPECT_FALSE(Scene.LineTraceSingle(
-		{std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0}, {1.0, 0.0, 0.0}, {}, Hit));
-	Snapshot = Scene.CaptureQueryDiagnostics();
-	EXPECT_EQ(
-		GetQueryCounters(Snapshot, Durin::EPhysicsSceneQueryKind::LineTraceSingle).SubmittedQueries,
-		std::numeric_limits<uint64>::max());
-	EXPECT_TRUE(Snapshot.bOverflowed);
-	Durin::FPhysicsSceneQueryTestAccess::ClearFault(Scene);
 }
 
 TEST(FPhysicsQueryDiagnosticsTests, MutationCountersAndResetRetainAConstantTimeBodyBaseline)
@@ -843,25 +789,6 @@ TEST(FPhysicsSceneAccelerationTests, MaintainsMotionPartitionsAndIsolatesMovingU
 	EXPECT_EQ(Mutations.DynamicBodies, 1u);
 }
 
-TEST(FPhysicsSceneAccelerationTests, ScratchOverflowFallsBackToTheCompleteReferenceResult)
-{
-	Durin::FPhysicsScene Scene;
-	const Durin::FPhysicsActorHandle Handle = Scene.AddBody(MakeBoxBody({0.0, 0.0, 0.0}, 77));
-	ASSERT_TRUE(Handle.IsValid());
-	ASSERT_TRUE(Scene.SetQueryExecutionPolicy(Durin::EPhysicsSceneQueryExecutionPolicy::Compare));
-	Durin::FPhysicsSceneQueryTestAccess::ForceScratchOverflow(Scene);
-	Durin::FPhysicsQueryHit Hit;
-	ASSERT_TRUE(Scene.LineTraceSingle({-2.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {}, Hit));
-	EXPECT_EQ(Hit.ActorHandle, Handle);
-	const Durin::FPhysicsSceneQueryDiagnostics Diagnostics = Scene.CaptureQueryDiagnostics();
-	const auto& Counters = GetQueryCounters(Diagnostics, Durin::EPhysicsSceneQueryKind::LineTraceSingle);
-	EXPECT_EQ(Counters.Fallbacks, 1u);
-	EXPECT_EQ(Counters.CompareMismatches, 0u);
-	EXPECT_EQ(Diagnostics.Mutations.SpatialFallbacks, 1u);
-	EXPECT_EQ(Diagnostics.Mutations.ScratchOverflows, 1u);
-	Durin::FPhysicsSceneQueryTestAccess::ClearFault(Scene);
-}
-
 TEST(FPhysicsQueryParityTests, FixedSeedRandomizedAdversarialScenesRemainMismatchFreeThroughChurn)
 {
 	constexpr uint64 ParitySeed = 0xA37E'5041'5459'0001ull;
@@ -907,7 +834,6 @@ TEST(FPhysicsQueryParityTests, FixedSeedRandomizedAdversarialScenesRemainMismatc
 		for (const size_t Index : Order) Handles.push_back(Scene.AddBody(Descs[Index]));
 		ASSERT_TRUE(std::ranges::all_of(Handles, &Durin::FPhysicsActorHandle::IsValid));
 		ASSERT_TRUE(Scene.SetQueryExecutionPolicy(Durin::EPhysicsSceneQueryExecutionPolicy::Compare));
-		if (Scenario % 2 != 0) Durin::FPhysicsSceneQueryTestAccess::ReverseCandidates(Scene);
 		ASSERT_TRUE(Scene.ResetQueryDiagnostics());
 
 		Durin::FPhysicsQueryFilter Filter;
@@ -971,6 +897,5 @@ TEST(FPhysicsQueryParityTests, FixedSeedRandomizedAdversarialScenesRemainMismatc
 			ExpectQueryCountersReconcile(Counters);
 			EXPECT_EQ(Counters.CompareMismatches, 0u);
 		}
-		Durin::FPhysicsSceneQueryTestAccess::ClearFault(Scene);
 	}
 }

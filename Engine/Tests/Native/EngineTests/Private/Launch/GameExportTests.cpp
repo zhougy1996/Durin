@@ -218,14 +218,16 @@ namespace Durin
         }),11);
         EXPECT_FALSE(std::filesystem::is_regular_file(Output/"ExportComplete.json"));
     }
-    TEST_F(FGameExportTests, BuildCookAndArchiveChildrenFailWithoutCompletionOrRollback)
+    TEST_F(FGameExportTests, NonExecutableBuildCookAndArchiveToolsLeaveExportIncomplete)
     {
         FJsonDocument B; ASSERT_TRUE(B.LoadFromFile(Root/"backend.json")); auto V=B.GetMutableRoot();
-        V.SetChildValue("CMake",DURIN_EXPORT_FAILURE_FIXTURE); V.SetChildValue("AssetTool",DURIN_EXPORT_FAILURE_FIXTURE);
+        // A regular file passes path validation but cannot be launched as a tool.
+        const auto InvalidTool = (Root/"backend.json").generic_string();
+        V.SetChildValue("CMake", InvalidTool);
+        V.SetChildValue("AssetTool", InvalidTool);
         V.SetChildValue("WorkingDirectory",Root.generic_string());
         auto Game=V.AddArray("Games").AppendObject(); Game.SetChildValue("Name","Fixture"); Game.SetChildValue("Project","Example"); Game.SetChildValue("Configuration","Debug");
         Game.SetChildValue("TargetReceipt",(Root/"build/TargetReceipt.json").generic_string()); Game.SetChildValue("ArtifactsRoot",(Root/"build").generic_string()); Game.SetChildValue("DependenciesRoot",Engine.generic_string());
-        V.AddObject("Environment").SetChildValue("DURIN_PROCESS_PROBE_EXIT","17");
         ASSERT_TRUE(B.SaveToFile((Root/"backend.json").generic_string())); Request.GetMutableRoot().SetChildValue("Operation","export");
         Request.GetMutableRoot().SetChildValue("Build","auto"); EXPECT_EQ(Execute(),6);
         EXPECT_FALSE(std::filesystem::exists(Output/"ExportComplete.json")); Testing::RemoveTestWorkDirectory(Output);

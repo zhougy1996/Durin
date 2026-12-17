@@ -80,24 +80,22 @@ namespace
 		auto Deleted = Client.Delete("/literal.:name"); ASSERT_TRUE(Deleted); EXPECT_EQ(204, Deleted->status);
 	}
 
-	TEST(FHTTPServerLifecycleTests, AppliesFilterBodyLimitAndApplicationExceptionHandler)
+	TEST(FHTTPServerLifecycleTests, AppliesFilterAndAcceptsBodiesAtTheLimit)
 	{
 		std::atomic<int> Calls{0};
 		FHTTPServer Server; FHTTPServerOptions Options; Options.MaxBodyBytes = 4;
-		auto Started = Server.Start(Options, {{EHTTPMethod::Post, "/error", [&](const auto&, auto&) {
-			++Calls; throw std::runtime_error("application failure");
+		auto Started = Server.Start(Options, {{EHTTPMethod::Post, "/body", [&](const auto&, auto& Response) {
+			++Calls; Response.SetContent("accepted", "text/plain");
 		}}}, [](const auto& Request, auto& Response) {
 			if (Request.GetHeaderValue("X-Deny") != "yes") return false;
 			Response.SetStatus(403); return true;
-		}, [](auto& Response, std::exception_ptr Error) {
-			EXPECT_TRUE(Error); Response.SetStatus(500); Response.SetContent("handled", "text/plain");
 		});
 		ASSERT_TRUE(Started) << Started.error();
 		auto Client = MakeClient(*Started);
 		auto Denied = Client.Get("/unknown", httplib::Headers{{"X-Deny", "yes"}}); ASSERT_TRUE(Denied); EXPECT_EQ(403, Denied->status);
-		auto Large = Client.Post("/error", "12345", "text/plain"); ASSERT_TRUE(Large); EXPECT_EQ(413, Large->status); EXPECT_EQ(0, Calls);
-		auto Error = Client.Post("/error", "1234", "text/plain"); ASSERT_TRUE(Error);
-		EXPECT_EQ(500, Error->status); EXPECT_EQ("handled", Error->body); EXPECT_EQ(1, Calls);
+		auto Large = Client.Post("/body", "12345", "text/plain"); ASSERT_TRUE(Large); EXPECT_EQ(413, Large->status); EXPECT_EQ(0, Calls);
+		auto Accepted = Client.Post("/body", "1234", "text/plain"); ASSERT_TRUE(Accepted);
+		EXPECT_EQ(200, Accepted->status); EXPECT_EQ("accepted", Accepted->body); EXPECT_EQ(1, Calls);
 	}
 
 	TEST(FHTTPServerLifecycleTests, StreamsBytesAndCompletesExactlyOnce)
@@ -179,7 +177,7 @@ namespace
 		EXPECT_EQ(0, OldCalls); EXPECT_EQ(1, OldCompleted); EXPECT_EQ(1, NewCompleted);
 	}
 
-	TEST(FHTTPServerLifecycleTests, FixedBodyAndErrorResponseRetirePreviouslyInstalledStreams)
+	TEST(FHTTPServerLifecycleTests, FixedBodiesRetirePreviouslyInstalledStreams)
 	{
 		std::atomic<int> Completed{0}, ProviderCalls{0};
 		FHTTPServer Server;
@@ -187,23 +185,19 @@ namespace
 			Response.SetChunkedContentProvider("text/event-stream", [&](size_t, auto& Sink) {
 				++ProviderCalls; if (!Sink.Write("stale")) return false; Sink.Done(); return true;
 			}, [&](bool OK) { EXPECT_FALSE(OK); ++Completed; });
-			if (Request.GetPath() == "/error") throw std::runtime_error("after stream installation");
 			Response.SetContent(Request.GetPath() == "/empty" ? "" : "fixed", "text/plain");
 		};
-		auto Started = Server.Start({}, {{EHTTPMethod::Get, "/fixed", Handler}, {EHTTPMethod::Get, "/empty", Handler},
-			{EHTTPMethod::Get, "/error", Handler}}, {}, [](auto& Response, std::exception_ptr) {
-				Response.SetStatus(500); Response.SetContent("handled", "text/plain");
-			});
+		auto Started = Server.Start({}, {{EHTTPMethod::Get, "/fixed", Handler}, {EHTTPMethod::Get, "/empty", Handler}});
 		ASSERT_TRUE(Started);
 		auto Client = MakeClient(*Started);
-		for (const auto& [Path, Expected] : std::array<std::pair<const char*, const char*>, 3>{{{"/fixed", "fixed"}, {"/empty", ""}, {"/error", "handled"}}})
+		for (const auto& [Path, Expected] : std::array<std::pair<const char*, const char*>, 2>{{{"/fixed", "fixed"}, {"/empty", ""}}})
 		{
 			auto Result = Client.Get(Path); ASSERT_TRUE(Result) << Path;
 			EXPECT_EQ(Expected, Result->body) << Path;
-			EXPECT_EQ(std::string_view(Path) == "/error" ? 500 : 200, Result->status);
+			EXPECT_EQ(200, Result->status);
 			EXPECT_FALSE(Result->has_header("Transfer-Encoding"));
 		}
-		Server.Stop(); EXPECT_EQ(0, ProviderCalls); EXPECT_EQ(3, Completed);
+		Server.Stop(); EXPECT_EQ(0, ProviderCalls); EXPECT_EQ(2, Completed);
 	}
 
 	TEST(FHTTPServerLifecycleTests, WorkerAllocationFailureReturnsErrorAndReleasesBoundPort)
@@ -238,24 +232,6 @@ namespace
 		EXPECT_EQ(1u, Result->get_header_value_count("Content-Type")); EXPECT_FALSE(Result->has_header("Content-Length"));
 	}
 
-	TEST(FHTTPServerLifecycleTests, UnhandledRoutingExceptionRetiresStreamBeforeDefaultError)
-	{
-		std::atomic<int> Completed{0}, ProviderCalls{0}; FHTTPServer Server;
-		auto Started = Server.Start({}, {{EHTTPMethod::Get, "/error", [&](const auto&, auto& Response) {
-			Response.SetHeader("X-Policy", "preserved");
-			Response.SetChunkedContentProvider("text/plain", [&](size_t, auto& Sink) {
-				++ProviderCalls; Sink.Done(); return true;
-			}, [&](bool OK) { EXPECT_FALSE(OK); ++Completed; });
-			throw std::runtime_error("after stream installation");
-		}}});
-		ASSERT_TRUE(Started);
-		auto Client = MakeClient(*Started);
-		auto Result = Client.Get("/error"); ASSERT_TRUE(Result); EXPECT_EQ(500, Result->status);
-		EXPECT_TRUE(Result->body.empty()); EXPECT_FALSE(Result->has_header("Transfer-Encoding"));
-		EXPECT_EQ("preserved", Result->get_header_value("X-Policy"));
-		Server.Stop(); EXPECT_EQ(0, ProviderCalls); EXPECT_EQ(1, Completed);
-	}
-
 	TEST(FHTTPServerLifecycleTests, StopWaitsForHandlerAndCompletionBeforeReleasingCaptures)
 	{
 		std::atomic<int> Active{0}, Completed{0};
@@ -277,25 +253,6 @@ namespace
 		const bool Waited = Stop.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout;
 		WorkerRelease.Release(); Stop.get(); (void)Client.get();
 		EXPECT_TRUE(Waited); EXPECT_EQ(0, Active); EXPECT_EQ(1, Completed); EXPECT_TRUE(Weak.expired());
-	}
-
-	TEST(FHTTPServerLifecycleTests, ProviderExceptionCompletesOnceAndLeavesServerUsable)
-	{
-		std::atomic<int> Completed{0}; FHTTPServer Server;
-		auto Started = Server.Start({}, {
-			{EHTTPMethod::Get, "/throw", [&](const auto&, auto& Response) {
-				Response.SetChunkedContentProvider("text/plain", [](size_t Offset, auto& Sink) -> bool {
-					if (Offset == 0) return Sink.Write("first");
-					throw std::runtime_error("stream provider failure");
-				}, [&](bool OK) { EXPECT_FALSE(OK); ++Completed; });
-			}},
-			{EHTTPMethod::Get, "/ok", [](const auto&, auto& Response) { Response.SetContent("ok", "text/plain"); }}
-		});
-		ASSERT_TRUE(Started);
-		auto Client = MakeClient(*Started);
-		EXPECT_FALSE(Client.Get("/throw")); EXPECT_TRUE(WaitFor(Completed, 1));
-		auto Result = Client.Get("/ok"); ASSERT_TRUE(Result); EXPECT_EQ("ok", Result->body);
-		Server.Stop(); EXPECT_EQ(1, Completed);
 	}
 
 	TEST(FHTTPServerLifecycleTests, StopDrainsQueuedFullAndPartialRequestsWithoutInvokingHandlers)

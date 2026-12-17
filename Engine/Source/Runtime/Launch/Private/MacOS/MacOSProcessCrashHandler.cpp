@@ -37,10 +37,6 @@ namespace Durin
 			std::array<std::array<char, PATH_MAX>, 2> RootSlots{};
 			std::atomic<uint32> ActiveRootSlot{0};
 			std::string ExecutablePath;
-			std::atomic<bool> bDisableDump{false};
-			std::atomic<bool> bForceCollision{false};
-			std::atomic<bool> bExplicitRootOverride{false};
-			std::atomic<bool> bFaultCrashWriter{false};
 			bool bInstalled = false;
 		};
 
@@ -141,8 +137,6 @@ namespace Durin
 				return {};
 			}
 
-			if (GCrashHandler.bForceCollision.load(std::memory_order_relaxed))
-				std::filesystem::create_directory(Root / OutCrashId, Error);
 			for (uint32 Collision = 0; Collision < CrashDirectoryCollisionLimit; ++Collision)
 			{
 				const std::string CandidateId = Collision == 0
@@ -166,7 +160,6 @@ namespace Durin
 
 		auto WriteCrashArtifacts(const FCrashEvent& Event) -> void
 		{
-			if (GCrashHandler.bFaultCrashWriter.load(std::memory_order_relaxed)) return;
 			const FProcessCrashContextSnapshot Snapshot = ReadProcessCrashContext();
 			const std::string Timestamp = MakeTimestamp();
 			std::string CrashId = std::format("{}-{}-{}",
@@ -207,8 +200,7 @@ namespace Durin
 				<< "LastProcessedLogSequence=" << Snapshot.LastProcessedLogSequence << '\n'
 				<< "LastDurableLogSequence=" << Snapshot.LastDurableLogSequence << '\n'
 				<< "DumpPath=SystemDiagnosticReports\n"
-				<< "DumpResult=" << (GCrashHandler.bDisableDump.load(std::memory_order_relaxed)
-					? "Disabled" : "SystemManaged") << '\n'
+				<< "DumpResult=SystemManaged\n"
 				<< "DirectoryError=" << DirectoryError << '\n'
 				<< "ContextError=0\n"
 				<< "DumpError=0\n";
@@ -322,20 +314,13 @@ namespace Durin
 		return true;
 	}
 
-	auto PublishMacOSProcessCrashRoot(
-		std::string_view SavedDirectory,
-		bool bExplicitDiagnosticOverride) -> bool
+	auto PublishMacOSProcessCrashRoot(std::string_view SavedDirectory) -> bool
 	{
 		std::scoped_lock Lock(GCrashHandler.Mutex);
 		if (!GCrashHandler.bInstalled) return false;
-		if (!bExplicitDiagnosticOverride
-			&& GCrashHandler.bExplicitRootOverride.load(std::memory_order_acquire))
-			return true;
 		const std::filesystem::path Saved = std::filesystem::path(SavedDirectory).lexically_normal();
 		if (!Saved.is_absolute()) return false;
 		if (!PublishRootValue(Saved / "Crashes")) return false;
-		if (bExplicitDiagnosticOverride)
-			GCrashHandler.bExplicitRootOverride.store(true, std::memory_order_release);
 		return true;
 	}
 
@@ -353,74 +338,6 @@ namespace Durin
 		GAcknowledgementRead = -1;
 		ClosePipe(GCrashHandler.Events);
 		ClosePipe(GCrashHandler.Acknowledgements);
-		GCrashHandler.bExplicitRootOverride.store(false, std::memory_order_release);
 		GCrashHandler.bInstalled = false;
-	}
-
-	auto ConfigureMacOSProcessCrashTestOptions(
-		bool bDisableDump,
-		bool bForceCollision,
-		bool bFaultCrashWriter) -> void
-	{
-#if DURIN_BUILD_SHIPPING
-		(void)bDisableDump;
-		(void)bForceCollision;
-		(void)bFaultCrashWriter;
-#else
-		GCrashHandler.bDisableDump.store(bDisableDump, std::memory_order_relaxed);
-		GCrashHandler.bForceCollision.store(bForceCollision, std::memory_order_relaxed);
-		GCrashHandler.bFaultCrashWriter.store(bFaultCrashWriter, std::memory_order_relaxed);
-#endif
-	}
-
-	auto RunMacOSProcessCrashFixture(std::string_view Fixture) -> bool
-	{
-#if DURIN_BUILD_SHIPPING
-		(void)Fixture;
-		return false;
-#else
-		if (Fixture == "access-read")
-		{
-			const volatile uint32 Value = *reinterpret_cast<volatile uint32*>(static_cast<uintptr_t>(1));
-			(void)Value;
-			return true;
-		}
-		if (Fixture == "access-write")
-		{
-			*reinterpret_cast<volatile uint32*>(static_cast<uintptr_t>(1)) = 7;
-			return true;
-		}
-		if (Fixture == "access-execute")
-		{
-			reinterpret_cast<void(*)()>(static_cast<uintptr_t>(1))();
-			return true;
-		}
-		if (Fixture == "terminate") std::terminate();
-		if (Fixture == "worker-access-read")
-		{
-			std::jthread Worker([] {
-				const volatile uint32 Value = *reinterpret_cast<volatile uint32*>(static_cast<uintptr_t>(1));
-				(void)Value;
-			});
-			Worker.join();
-			return true;
-		}
-		if (Fixture == "simultaneous-access")
-		{
-			std::atomic<uint32> Ready{0};
-			const auto Fault = [&Ready] {
-				Ready.fetch_add(1, std::memory_order_release);
-				while (Ready.load(std::memory_order_acquire) != 2) std::this_thread::yield();
-				const volatile uint32 Value = *reinterpret_cast<volatile uint32*>(static_cast<uintptr_t>(1));
-				(void)Value;
-			};
-			std::jthread First(Fault);
-			std::jthread Second(Fault);
-			First.join();
-			Second.join();
-			return true;
-		}
-		return false;
-#endif
 	}
 }

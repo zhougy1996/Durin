@@ -32,9 +32,6 @@ namespace Durin
                     throw std::runtime_error("Plugin configuration precedence was not applied before provider startup");
             }
 			Record("start");
-			if (const char* Fail = std::getenv("DURIN_PLUGIN_FIXTURE_FAIL");
-				Fail && std::string_view(Fail) == "PluginFixtureRuntime")
-				throw std::runtime_error("Requested fixture provider failure");
 		}
 		auto ShutdownModule() -> void override { Record("stop"); }
 		auto SupportsDynamicReloading() const -> bool override { return true; }

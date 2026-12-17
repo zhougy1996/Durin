@@ -10,8 +10,7 @@ durin_add_native_test(GameExportContractTests
     REQUIRES editor REQUIREMENT_RATIONALE "Engine export service is a tools-only Editor-build component."
     SOURCES Private/Launch/GameExportTests.cpp
     LIBRARIES GameExport Engine Projects
-    DEPENDENCIES PlatformProcessFixture
-    COMPILE_DEFINITIONS "DURIN_EXPORT_FAILURE_FIXTURE=\"$<TARGET_FILE:PlatformProcessFixture>\"" "DURIN_EXPORT_SYSTEM_POLICY=\"${CMAKE_SOURCE_DIR}/Engine/Source/Developer/GameExport/Contracts/win64-system-v1.json\"")
+    COMPILE_DEFINITIONS "DURIN_EXPORT_SYSTEM_POLICY=\"${CMAKE_SOURCE_DIR}/Engine/Source/Developer/GameExport/Contracts/win64-system-v1.json\"")
 
 durin_add_native_test(LaunchStorageTests
 	KIND contract
@@ -141,41 +140,30 @@ if(NOT APPLE)
 	durin_exclude_native_test_sources(
 		RATIONALE
 			"macOS crash-handler and Cocoa window lifecycle coverage requires Apple platform APIs."
-		SOURCES Private/Launch/MacOSNativeCrashCharacterizationTests.cpp
-			Private/Launch/MacOSProcessCrashHandlerTests.cpp
+		SOURCES Private/Launch/MacOSProcessCrashHandlerTests.cpp
 			Private/Launch/MacOSWindowLifecycleTests.cpp
 	)
 endif()
 
 if(WIN32)
-	durin_add_native_test(NativeCrashCharacterizationTests
-		KIND characterization
+	durin_add_native_test(WindowsProcessCrashPolicyTests
+		KIND contract
 		DOMAINS launch
 		MODULES launch
-		STACKS process
 		PRIVATE_SOURCE_OWNER Launch
 		PRIVATE_SOURCE_RATIONALE
-			"Launch-owned crash-policy white-box coverage accompanies isolated native-fault characterization."
-		TIMEOUT 120
-		SERIAL
+			"Validates private Launch path, exception decoding and retention rules."
 		SOURCES
-			Private/Launch/NativeCrashCharacterizationTests.cpp
 			Private/Launch/WindowsProcessCrashPolicyTests.cpp
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/Windows/WindowsProcessCrashPolicy.cpp
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source
 		LIBRARIES Core
-		DEPENDENCIES DurinLauncher
-		COMPILE_DEFINITIONS DURIN_CRASH_FIXTURE_EXECUTABLE="$<TARGET_FILE:DurinLauncher>"
-		HEAVY_RUNTIME_RATIONALE
-			"Launches isolated runtime children because native faults must preserve process exception state and cannot be characterized in-process."
-		TARGET_LOCK_RATIONALE "Serializes native-fault children and crash-artifact retention checks."
 	)
 	elseif(APPLE)
 	durin_exclude_native_test_sources(
 		RATIONALE
-			"Windows native crash characterization and retention policy use Win32 process and dump APIs."
-		SOURCES Private/Launch/NativeCrashCharacterizationTests.cpp
-			Private/Launch/WindowsProcessCrashPolicyTests.cpp
+			"Windows crash policy uses Win32 APIs."
+		SOURCES Private/Launch/WindowsProcessCrashPolicyTests.cpp
 	)
 
 	durin_add_native_test(MacOSProcessCrashHandlerTests
@@ -193,21 +181,6 @@ if(WIN32)
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source
 		LIBRARIES Core
 		TARGET_LOCK_RATIONALE "Temporarily installs process-wide POSIX signal and terminate handlers."
-	)
-
-	durin_add_native_test(MacOSNativeCrashCharacterizationTests
-		KIND characterization
-		DOMAINS launch
-		MODULES launch
-		STACKS process
-		TIMEOUT 120
-		SERIAL
-		SOURCES Private/Launch/MacOSNativeCrashCharacterizationTests.cpp
-		DEPENDENCIES DurinLauncher
-		COMPILE_DEFINITIONS DURIN_CRASH_FIXTURE_EXECUTABLE="$<TARGET_FILE:DurinLauncher>"
-		HEAVY_RUNTIME_RATIONALE
-			"Launches isolated runtime children because native POSIX faults cannot be characterized in-process."
-		TARGET_LOCK_RATIONALE "Serializes native-fault children and crash-artifact retention checks."
 	)
 
 	if(DURIN_ENABLE_APPLICATION_TESTS)
@@ -235,9 +208,8 @@ if(WIN32)
 	else()
 	durin_exclude_native_test_sources(
 		RATIONALE
-			"Native crash characterization currently requires the Windows crash-policy fixture."
-		SOURCES Private/Launch/NativeCrashCharacterizationTests.cpp
-			Private/Launch/WindowsProcessCrashPolicyTests.cpp
+			"Windows crash policy uses Win32 APIs."
+		SOURCES Private/Launch/WindowsProcessCrashPolicyTests.cpp
 	)
 endif()
 

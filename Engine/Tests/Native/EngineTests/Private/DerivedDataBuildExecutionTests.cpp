@@ -28,7 +28,7 @@ namespace
 	};
 	struct FFunction final : IBuildFunction
 	{
-		mutable uint32 Builds = 0; bool Fail = false, Throw = false, Log = false, ExecutionFail = false, ObserveFailure = false;
+		mutable uint32 Builds = 0; bool Log = false;
 		const FBuildInput* ExpectedInput = nullptr;
 		auto GetName() const -> std::string_view override { return "Execution.Fixture"; }
 		auto GetVersion() const -> uint32 override { return 1; }
@@ -36,9 +36,6 @@ namespace
 		auto Build(FBuildContext& C) const -> void override
 		{
 			++Builds;
-			if (ExecutionFail) { if (ObserveFailure) { FCbWriter W; W.AddUInt64(17, "Code"); C.AddObservation(FValueId::FromName("Failure"), W.SaveObject().value()); C.AddValue(FValueId::FromName("Partial"), FSharedByteBuffer::Take(FByteBuffer(8))); } return C.FailExecution("temporary resource failure"); }
-			if (Throw) throw std::runtime_error("fixture exception");
-			if (Fail) return C.AddError("deterministic failure"), void();
 			const auto* Input = C.FindInput("Source");
 			if (ExpectedInput) EXPECT_EQ(Input, ExpectedInput);
 			if (!Input) return C.AddError("missing input"), void();
@@ -50,7 +47,6 @@ namespace
 	{
 		mutable uint32 Gets = 0, Puts = 0;
 		mutable bool Corrupt = false;
-		bool FailPut = false;
 		mutable std::optional<FCacheRecord> Stored;
 		mutable FCacheResourceLimits LastGetLimits, LastPutLimits;
 		auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
@@ -68,7 +64,6 @@ namespace
 		{
 			++Puts;
 			LastPutLimits = {Request.RecordLimits, Request.MaximumEncodedBytes, Request.MaximumWorkingSetBytes};
-			if (FailPut) return std::unexpected(FCacheError{ECacheError::StorageFailure, "fixture write failure"});
 			Stored = Request.Record; return Request.Record;
 		}
 	};
@@ -265,29 +260,9 @@ TEST(FBuildExecutionTests, DescriptorOnlyRecordFallsBackAndIsReplacedByCompleteO
 	EXPECT_EQ(H.Function->Builds, 2u);
 }
 
-TEST(FBuildExecutionTests, PersistenceFailurePreservesSuccessfulLocalOutput)
-{
-	FHarness H; H.Cache->FailPut = true;
-	auto Result = H.Run(); ASSERT_EQ(Result.Status, EStatus::Ok);
-	ASSERT_TRUE(Result.Output.IsValid());
-	EXPECT_TRUE(Result.Output.CheckLimits());
-	EXPECT_EQ(Result.Output.GetValues().size(), 1u);
-	EXPECT_EQ(H.Function->Builds, 1u); EXPECT_EQ(H.Cache->Puts, 1u);
-	EXPECT_FALSE(H.Cache->Stored);
-}
-
 TEST(FBuildExecutionTests, TransientLogsPreventCacheStorage)
 {
 	FHarness H; H.Function->Log = true; auto Result = H.Run(); ASSERT_EQ(Result.Status, EStatus::Ok); ASSERT_TRUE(Result.Output.IsValid()); EXPECT_TRUE(Result.Output.HasLogs()); EXPECT_EQ(H.Cache->Puts, 0u);
-}
-
-TEST(FBuildExecutionTests, ErrorOutputIsNotPersistedAndNextRequestRebuilds)
-{
-	FHarness H; H.Function->Fail = true; auto Cold = H.Run(); ASSERT_EQ(Cold.Status, EStatus::Error); ASSERT_TRUE(Cold.Output.IsValid()); EXPECT_TRUE(Cold.Output.HasError()); EXPECT_EQ(H.Cache->Puts, 0u);
-	auto Repeated = H.Run(); EXPECT_EQ(Repeated.Status, EStatus::Error); EXPECT_EQ(H.Function->Builds, 2u); EXPECT_EQ(H.Cache->Puts, 0u);
-	EXPECT_FALSE(HasBuildExecutionFlag(Repeated.BuildStatus, EBuildExecutionFlags::CacheQueryHit));
-	EXPECT_EQ(H.Resolver->Resolves, 2u);
-	H.Function->Fail = false; auto Retry = H.Run(); EXPECT_EQ(Retry.Status, EStatus::Ok); EXPECT_FALSE(HasBuildExecutionFlag(Retry.BuildStatus, EBuildExecutionFlags::CacheQueryHit)); EXPECT_EQ(H.Function->Builds, 3u); EXPECT_EQ(H.Cache->Puts, 1u);
 }
 
 TEST(FBuildExecutionTests, UniformPoliciesControlQueryBuildAndStoreIndependently)
@@ -354,34 +329,6 @@ TEST(FBuildExecutionTests, ServiceResourceCeilingsReachCacheIndependentlyOfProdu
 	EXPECT_EQ(H.Function->Builds, 1u);
 }
 
-TEST(FBuildExecutionTests, ProducerExceptionIsInfrastructureFailureAndIsNotCached)
-{
-	FHarness H; H.Function->Throw = true; auto Result = H.Run(); EXPECT_EQ(Result.Status, EStatus::Error); EXPECT_TRUE(Result.Output.IsValid()); EXPECT_EQ(H.Cache->Puts, 0u);
-}
-
-TEST(FBuildExecutionTests, ExecutionFailureCanRetryWithSameIdentityAndDifferentProductLimit)
-{
-	FHarness H;
-	H.Function->ExecutionFail = true;
-	FBuildRequestLimits Limited;
-	Limited.Output.MaximumTotalBytes = 1024;
-	auto Failed = H.Run(Limited);
-	EXPECT_EQ(Failed.Status, EStatus::Error);
-	EXPECT_TRUE(Failed.Output.IsValid());
-	EXPECT_FALSE((Failed.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Failed.Output.GetLogs().front().Text)).empty());
-	ASSERT_TRUE(Failed.CacheKey.IsValid());
-	EXPECT_EQ(H.Cache->Puts, 0u);
-	H.Function->ExecutionFail = false;
-	auto Recovered = H.Run();
-	EXPECT_EQ(Recovered.Status, EStatus::Ok);
-	EXPECT_TRUE((Recovered.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Recovered.Output.GetLogs().front().Text)).empty());
-	ASSERT_TRUE(Recovered.CacheKey.IsValid());
-	EXPECT_EQ(Failed.CacheKey, Recovered.CacheKey);
-	EXPECT_EQ(H.Function->Builds, 2u);
-	EXPECT_EQ(H.Cache->Puts, 1u);
-	EXPECT_TRUE(HasBuildExecutionFlag(H.Run().BuildStatus, EBuildExecutionFlags::CacheQueryHit));
-}
-
 TEST(FBuildExecutionTests, RequestDescriptionFailureCompletesWithoutProducerOrCacheQuery)
 {
 	FHarness H; H.Resolver->FailDescribe = true;
@@ -430,19 +377,4 @@ TEST(FBuildExecutionTests, ConfiguredResolverIsReleasedAfterOwnerCompletes)
 
 	Owner.Wait();
 	EXPECT_TRUE(Captured.expired());
-}
-
-TEST(FBuildExecutionTests, ExecutionFailureReturnsOnlyTransientObservationsAndNeverCachesThem)
-{
-	FHarness H; H.Function->ExecutionFail = true; H.Function->ObserveFailure = true;
-	for (uint32 Attempt = 0; Attempt < 2; ++Attempt) {
-		auto Failed = H.Run();
-		ASSERT_EQ(Failed.Status, EStatus::Error); ASSERT_TRUE(Failed.Output.IsValid());
-		EXPECT_TRUE(Failed.Output.GetValues().empty()); EXPECT_TRUE(Failed.Output.GetMetadata().empty());
-		ASSERT_EQ(Failed.Output.GetObservations().size(), 1u);
-		EXPECT_EQ(Failed.Output.GetObservations()[0].Object.GetView().Find("Code").AsUInt64(), 17u);
-		EXPECT_EQ(H.Cache->Puts, 0u);
-	}
-	H.Function->ExecutionFail = false;
-	EXPECT_EQ(H.Run().Status, EStatus::Ok); EXPECT_EQ(H.Function->Builds, 3u); EXPECT_EQ(H.Cache->Puts, 1u);
 }

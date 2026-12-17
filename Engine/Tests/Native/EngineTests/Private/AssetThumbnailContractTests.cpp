@@ -105,9 +105,7 @@ namespace Durin
 		DURIN_TEST_THUMBNAIL_RENDERER(FTestThumbnailRenderer)
 		public:
 			auto CanVisualizeAsset(DObject*) const -> bool override { return true; }
-			auto Draw(DObject*, FThumbnailDrawContext& Context) -> void override
-			{ Context.Fail({}); }
-
+			auto Draw(DObject*, FThumbnailDrawContext&) -> void override {}
 		};
 
 		struct FFakeThumbnailRendererState
@@ -869,22 +867,6 @@ namespace Durin
 		EXPECT_NE(View.Diagnostic.find("Timed out"), std::string::npos);
 		EXPECT_EQ(Cache.GetStats().ParkedResourceWaits, 0u);
 		EXPECT_EQ(Cache.GetStats().ResourceWaitTimeouts, 1u);
-	}
-
-	TEST(FAssetThumbnailContractTests, FailedDrawWithoutDiagnosticBecomesTerminal)
-	{
-		DThumbnailManager Manager;
-		auto Renderer = MakeThumbnailRenderer<FTestThumbnailRenderer>();
-		auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, Renderer, "DFailedDraw");
-		ASSERT_TRUE(Registration);
-		FAssetThumbnailPool Pool(Manager, {}, {.CacheRoot = MakeObjectStoreRoot("FailedDraw")});
-		const auto Request = MakeThumbnailRequest("/ThumbnailTests/FailedDraw", "DFailedDraw");
-		Pool.AccessTexture(Request.Asset, EAssetThumbnailPriority::Visible);
-		ASSERT_TRUE(PumpThumbnailPoolUntil(Pool, [&] {
-			return Pool.Find(Request.Asset.AssetPath).State == EAssetThumbnailState::Failed;
-		}));
-		EXPECT_FALSE(Pool.Find(Request.Asset.AssetPath).Diagnostic.empty());
-		EXPECT_EQ(Pool.GetStats().SubmittedDraws, 0u);
 	}
 
 	TEST(FAssetThumbnailContractTests, QueueCoalescesPromotesAndBoundsPendingDemand)

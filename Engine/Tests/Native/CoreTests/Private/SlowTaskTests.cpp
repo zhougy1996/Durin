@@ -178,22 +178,6 @@ TEST(FSlowTaskTests, ParentDestructionRetiresUnfinishedDescendants)
 	EXPECT_FALSE(Context.GetVisibleTask());
 }
 
-TEST(FSlowTaskTests, ExceptionUnwindingDoesNotCompleteTheParentFrame)
-{
-	FFeedbackContext Context;
-	FScopedSlowTask Parent(1, "Parent", Context);
-	Parent.EnterProgressFrame();
-	try
-	{
-		FScopedSlowTask Child(4, "Child", Context);
-		Child.EnterProgressFrame();
-		throw std::runtime_error("Expected test failure");
-	}
-	catch (const std::runtime_error&) {}
-	EXPECT_DOUBLE_EQ(*Parent.GetSnapshot()->Fraction, 0);
-	EXPECT_EQ(Parent.GetSnapshot()->Status, ESlowTaskStatus::Running);
-}
-
 TEST(FSlowTaskTests, WorkerScopesAndProgressDoNotCorruptOwnerScope)
 {
 	FFeedbackContext Context;

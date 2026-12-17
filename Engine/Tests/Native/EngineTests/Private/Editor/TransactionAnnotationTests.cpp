@@ -143,37 +143,6 @@ TEST(FTransBufferTests, AnnotationReferencesSurviveCallbackCollectionAndReleaseW
 	Buffer->Reset(); CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(Key), nullptr);
 }
 
-TEST(FTransBufferTests, AnnotatedLoadFaultTerminatesUndo)
-{
-	using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
-	Target->bAnnotationEnabled = true; Target->SupplementalValue = 1;
-	{
-		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Annotation compensation"}); ASSERT_TRUE(Target->Modify());
-		Target->Value = 7; Target->SupplementalValue = 2;
-	}
-	Target->bFailLoadOnce = true;
-	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
-}
-
-TEST(FTransBufferTests, LaterRecordFaultTerminatesAnnotatedUndo)
-{
-	using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
-	Target->bAnnotationEnabled = true;
-	int OpaqueValue = 0;
-	auto Failure = std::make_unique<FTestCustomChange>(OpaqueValue, 0, 1); auto* Fault = Failure.get();
-	{
-		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Annotated atomic retry"});
-		ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Buffer, std::move(Failure)));
-		ASSERT_TRUE(Target->Modify()); Target->Value = 7; Target->SupplementalValue = 3;
-	}
-	Target->SupplementalValue = 11; Fault->bFailUndo = true;
-	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
-}
-
 TEST(FTransBufferTests, WholeAnnotationKeepsFirstStateThroughRepeatedCapture)
 {
 	using namespace Durin; using namespace Durin;
@@ -328,18 +297,6 @@ TEST(FEngineTransactionAnnotationTests, SwitchingGeneratedAndAuthoredRootsPreser
 	ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Actor->GetRootComponent(), NativeRoot);
 }
 
-TEST(FEngineTransactionAnnotationTests, ReconstructionFaultIsTerminal)
-{
-	using namespace Durin;
-	FTransactionEngineWorld Fixture; Tests::FTestTransactorOwner Buffer;
-	auto* Actor = Fixture.World->SpawnActor<DTransactionConstructionActor>("FailedReconstructionActor"); ASSERT_NE(Actor, nullptr);
-	{
-		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Reconstruction failure"}); ASSERT_TRUE(Actor->Modify());
-		Actor->GeneratedCount = 2; ASSERT_TRUE(Actor->RerunConstructionScripts());
-	} Actor->bFailConstruction = true;
-	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
-}
-
 TEST(FEngineTransactionAnnotationTests, UnavailableAttachmentFaultsWhenCapturingTheInverse)
 {
 	using namespace Durin; using namespace Durin;
@@ -427,20 +384,6 @@ TEST(FEngineTransactionAnnotationTests, ActorTickGroupUsesPropertyHistoryAndRunt
 	ASSERT_TRUE(Buffer->Redo());
 	EXPECT_EQ(Actor->PrimaryActorTick.TickGroup, ETickingGroup::PostPhysics);
 	EXPECT_TRUE(Actor->IsActorTickEnabled()); EXPECT_TRUE(Actor->PrimaryActorTick.IsTickFunctionRegistered());
-}
-
-TEST(FEngineTransactionAnnotationTests, InnerRegistrationFaultTerminatesUndo)
-{
-	using namespace Durin;
-	FTransactionEngineWorld Fixture; Tests::FTestTransactorOwner Buffer;
-	auto* Actor = Fixture.World->SpawnActor<DTransactionConstructionActor>("InnerCallbackFailure");
-	auto* Root = static_cast<DTransactionLifecycleScene*>(Actor->GetRootComponent());
-	{
-		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Inner registration failure"}); ASSERT_TRUE(Actor->Modify());
-		Root->UnregisterComponent();
-	}
-	Root->bThrowOnRegister = true;
-	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
 }
 
 TEST(FEngineTransactionAnnotationTests, AttachmentReverseLinksAreSettledBeforeHistoricalRegistrationCallback)

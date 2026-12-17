@@ -462,7 +462,6 @@ TEST_F(FTransactionReinstancingTests, ExplicitMapRebindsWeakSlotsAndCommandsWith
 	const auto ObserverLoads = Observer->SerializationLoads;
 	const auto HardSaves = HardOwner->SerializationSaves;
 	const auto HardLoads = HardOwner->SerializationLoads;
-	Peer->bFailSave = true;
 	FObjectReplacementMap Map;
 	const FObjectReplacementMap::FEntry Entry{Old, Replacement.Get()};
 	ASSERT_TRUE(Map.BuildFromObjects(std::span(&Entry, 1)));
@@ -473,7 +472,6 @@ TEST_F(FTransactionReinstancingTests, ExplicitMapRebindsWeakSlotsAndCommandsWith
 	EXPECT_EQ(HardOwner->SerializationSaves, HardSaves);
 	EXPECT_EQ(HardOwner->SerializationLoads, HardLoads);
 	EXPECT_EQ(Peer->Value, 15);
-	Peer->bFailSave = false;
 	ASSERT_EQ(Buffer->GetUndoContext().TransactionId, Id);
 	ASSERT_TRUE(Buffer->Undo());
 	EXPECT_EQ(Observer->Weak.Get(), Replacement.Get());

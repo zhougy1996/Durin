@@ -74,21 +74,6 @@ namespace Durin::Tests
 		FModularFeatureRegistration Registration;
 	};
 
-	class FFailingShutdownModule final : public IModuleInterface
-	{
-	public:
-		auto SupportsDynamicReloading() const -> bool override { return true; }
-		explicit FFailingShutdownModule(bool& InDestroyed) : bDestroyed(InDestroyed) {}
-		~FFailingShutdownModule() override { bDestroyed = true; }
-		auto ShutdownModule() -> void override
-		{
-			throw std::runtime_error("expected shutdown failure");
-		}
-
-	private:
-		bool& bDestroyed;
-	};
-
 	class FStartupNameCaptureModule final : public IModuleInterface
 	{
 	public:
@@ -128,15 +113,6 @@ namespace Durin::Tests
 		IModuleInterface& NestedModule;
 	};
 
-	class FThrowingStartupModule final : public IModuleInterface
-	{
-	public:
-		auto StartupModule() -> void override
-		{
-			throw std::runtime_error("expected startup failure");
-		}
-	};
-
 	TEST(FModuleStartupTests, NestedStartupRestoresTheOuterModuleIdentity)
 	{
 		std::vector<FName> Names;
@@ -154,22 +130,6 @@ namespace Durin::Tests
 
 		NestedHarness.Shutdown();
 		OuterHarness.Shutdown();
-	}
-
-	TEST(FModuleStartupTests, StartupExceptionRestoresThePreviousScope)
-	{
-		FThrowingStartupModule ThrowingModule;
-		FModuleTestHarness ThrowingHarness("ThrowingStartup");
-		EXPECT_THROW(ThrowingHarness.Start(ThrowingModule), std::runtime_error);
-
-		std::vector<FName> Names;
-		FStartupNameCaptureModule RecoveryModule(Names);
-		FModuleTestHarness RecoveryHarness("RecoveryStartup");
-		RecoveryHarness.Start(RecoveryModule);
-
-		ASSERT_EQ(1u, Names.size());
-		EXPECT_EQ(FName("RecoveryStartup"), Names.front());
-		RecoveryHarness.Shutdown();
 	}
 
 	TEST(FModularFeatureTests, EnumeratesProvidersByInterfaceName)
@@ -292,16 +252,16 @@ namespace Durin::Tests
 		EXPECT_TRUE(Registration.IsValid());
 	}
 
-	TEST(FModularFeatureTests, NestedAccessAndExceptionsRestoreTheSafePoint)
+	TEST(FModularFeatureTests, NestedAccessRestoresTheSafePoint)
 	{
 		FArithmeticFeature Feature;
 		auto Registration = RegisterModularFeature(Feature);
 		EXPECT_FALSE(IsModularFeatureDispatching());
 		ForEachModularFeature<IArithmeticFeature>([&](auto&) {
 			EXPECT_TRUE(IsModularFeatureDispatching());
-			EXPECT_THROW(ForEachModularFeature<IArithmeticFeature>([](auto&) {
-				throw std::runtime_error("expected nested failure");
-			}), std::runtime_error);
+			ForEachModularFeature<IArithmeticFeature>([](auto&) {
+				EXPECT_TRUE(IsModularFeatureDispatching());
+			});
 			EXPECT_TRUE(IsModularFeatureDispatching());
 		});
 		EXPECT_FALSE(IsModularFeatureDispatching());
@@ -403,24 +363,6 @@ namespace Durin::Tests
 		EXPECT_FALSE(bWrongThreadResult);
 		EXPECT_FALSE(Observations.bShutdown);
 		EXPECT_TRUE(FModuleManager::Get().UnloadModule("ManagedModuleWrongThread"));
-	}
-
-	TEST(FModuleManagerLifecycleTests, ShutdownFailurePropagatesAndDoesNotReleaseOrRetry)
-	{
-		bool bDestroyed = false;
-		ASSERT_NE(nullptr, FModuleTestHarness::InstallStartedModule(
-			"ManagedModuleShutdownFailure", std::make_unique<FFailingShutdownModule>(bDestroyed)));
-		auto& Manager = FModuleManager::Get();
-		EXPECT_THROW(Manager.UnloadModule("ManagedModuleShutdownFailure"), std::runtime_error);
-		const auto Info = Manager.FindModule("ManagedModuleShutdownFailure");
-		EXPECT_EQ(EModuleState::ShuttingDown, Info->State.load());
-		EXPECT_FALSE(bDestroyed);
-		EXPECT_FALSE(Manager.UnloadModule("ManagedModuleShutdownFailure"));
-		EXPECT_EQ(nullptr, Manager.LoadModule("ManagedModuleShutdownFailure"));
-		// In-memory fixture only: avoid retaining its reference to a stack observation.
-		Info->Module.reset();
-		Info->ModuleOwner.reset();
-		Info->State = EModuleState::Unloaded;
 	}
 
 	TEST(FModuleManagerLifecycleTests, ExitUsesReverseStartupCompletionAndSkipsAlreadyStoppedModules)

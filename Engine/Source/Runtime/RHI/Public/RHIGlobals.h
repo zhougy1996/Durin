@@ -52,11 +52,9 @@ namespace Durin
 	RHI_API auto GetRHIReleaseResourcesDelegate()
 		-> FRHIReleaseResourcesDelegate&;
 
-	// Takes ownership of Backend. Intended only for isolated initialization
-	// failure tests that must not load a platform RHI module.
+	// Takes ownership of Backend for lifecycle tests without a platform RHI module.
 	RHI_API auto RHIInitWithBackendForTests(
 		FDynamicRHI* Backend,
 		bool bThreaded,
-		bool bForceThreadLaunchFailure,
 		FRHIInitializationContext Context) -> bool;
 }

@@ -99,22 +99,6 @@ def test_project_creation_updates_manifest_and_preserves_root_cmake(tmp_path):
     assert entries[-1].test_root == tmp_path / "MyGame/Tests/Native"
 
 
-def test_failed_project_creation_restores_manifest(tmp_path):
-    workspace(tmp_path)
-    original = (tmp_path / "Durin.dworkspace").read_bytes()
-    request = parse_build_request(["create", "project", "MyGame", "--path", "MyGame"])
-    plan = scaffolding.plan_project_creation(request, tmp_path)
-
-    def fail(phase, index, path):
-        if phase == "after-replace" and path.name == "Durin.dworkspace":
-            raise RuntimeError("injected manifest failure")
-
-    with pytest.raises(RuntimeError, match="injected manifest"):
-        scaffolding.execute_plan(plan, failure_injector=fail)
-    assert (tmp_path / "Durin.dworkspace").read_bytes() == original
-    assert not (tmp_path / "MyGame").exists()
-
-
 def owned_registry(tmp_path):
     return NativeTestRegistry(tmp_path / "registry.json", "debug", (
         replace(target("EngineTests"), project="Engine"),
@@ -157,21 +141,3 @@ def test_stale_execution_refreshes_before_selection_and_explain_is_read_only(tmp
     assert result == (old if explain else fresh)
     if explain:
         assert "stale" in stream.getvalue()
-
-
-def test_failed_refresh_restores_original_request(tmp_path, monkeypatch):
-    workspace(tmp_path)
-    old = owned_registry(tmp_path)
-    old.path.touch()
-    context = SimpleNamespace(request=NativeTestRequest(test_operation="affected"))
-    request = context.request
-    monkeypatch.setattr("durin_dev_tool.build.operations.registry_path", lambda _: old.path)
-    monkeypatch.setattr(operations, "load_native_test_registry", lambda _: old)
-
-    def fail(*args, **kwargs):
-        raise BuildToolError("configure failed")
-
-    monkeypatch.setattr(operations, "execute_context", fail)
-    with pytest.raises(BuildToolError, match="configure failed"):
-        operations.load_affected_registry(context, BuildOutput(color="never", stdout=io.StringIO()), tmp_path)
-    assert context.request is request

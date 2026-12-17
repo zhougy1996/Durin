@@ -1077,7 +1077,6 @@ namespace Durin
 			OutHit = {};
 			return ExecuteReferenceLineTrace(Start, End, Filter, OutHit, Work);
 		}
-		if (ProductionTestFault == EProductionTestFault::CorruptFirstResult && OutHit.IsHit()) ++OutHit.ComponentID;
 		return OutHit.IsHit();
 	}
 
@@ -1198,7 +1197,6 @@ namespace Durin
 			OutHit = {};
 			return ExecuteReferenceSweep(Shape, StartTransform, Delta, Filter, OutHit, Work);
 		}
-		if (ProductionTestFault == EProductionTestFault::CorruptFirstResult && OutHit.IsHit()) ++OutHit.ComponentID;
 		return OutHit.IsHit();
 	}
 
@@ -1300,9 +1298,6 @@ namespace Durin
 			return ExecuteReferenceOverlap(Shape, Transform, Filter, OutHits, Work);
 		}
 		SortMultiResults(OutHits);
-		if (ProductionTestFault == EProductionTestFault::ReverseResults) std::ranges::reverse(OutHits);
-		if (ProductionTestFault == EProductionTestFault::CorruptFirstResult && !OutHits.empty())
-			++OutHits.front().ComponentID;
 		return !OutHits.empty();
 	}
 

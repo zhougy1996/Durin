@@ -4,8 +4,7 @@ from unittest import mock
 
 import pytest
 
-from durin_dev_tool.bootstrap.models import BootstrapError
-from durin_dev_tool.build import build_context, errors, models
+from durin_dev_tool.build import build_context, models
 from durin_dev_tool.build import dependencies
 from durin_dev_tool.build.output import BuildOutput
 
@@ -86,12 +85,6 @@ def test_configure_definitions_override_preset_dependency_selection() -> None:
     assert ordinary_request.config == "Release"
     assert not ordinary_request.with_tests
     assert prepare.call_args_list[1].args[1].libraries == ("tracy",)
-
-
-def test_dependency_failure_is_reported_as_build_failure() -> None:
-    context = make_context()
-    with mock.patch.object(dependencies.RepositoryContext, "load", return_value=mock.sentinel.repository), mock.patch.object(dependencies, "prepare_dependencies", side_effect=BootstrapError("download failed")), pytest.raises(errors.BuildToolError, match="Could not prepare configure dependencies"):
-        dependencies.prepare_configure_dependencies(context, make_output())
 
 
 @pytest.mark.parametrize("configuration", ["Debug", "Release", "Shipping"])

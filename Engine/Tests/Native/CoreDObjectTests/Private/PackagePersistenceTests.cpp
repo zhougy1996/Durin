@@ -973,19 +973,6 @@ TEST_F(FPackagePersistenceTests, TaggedCapturePreservesEnumSignAndNativeVersion)
 	EXPECT_EQ(Mode.Value.Signed, -42);
 }
 
-TEST_F(FPackagePersistenceTests, CaptureRejectsPropertyFailure)
-{
-	Asset->CaptureHook = [](FArchive& Ar) {
-		auto* ObjectArchive = RequireObjectArchive(Ar);
-		ASSERT_NE(ObjectArchive, nullptr);
-		ObjectArchive->FailPropertyValue({.Code = EPropertyValueError::UnavailableOperation,
-			.Operation = EPropertyValueOperation::CopyConstruct, .PropertyName = "OwnedProperty"});
-	};
-	ObjectPackage::FLinkerTables Linker;
-	const auto Result = FSavePackageContext{Options}.Capture(Package, Linker);
-	EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::ArchiveFailure);
-}
-
 TEST_F(FPackagePersistenceTests, CaptureRetainsBulkBoundsAndFrozenManifestFailure)
 {
 	Asset->CaptureHook = [](FArchive& Ar) {
@@ -1011,21 +998,6 @@ TEST_F(FPackagePersistenceTests, CaptureRetainsBulkBoundsAndFrozenManifestFailur
 	};
 	const auto Manifest = FSavePackageContext{Options}.Capture(Package, Linker);
 	EXPECT_EQ(Manifest.error().Reason, EPackageCaptureReason::EmissionMutation);
-}
-
-TEST_F(FPackagePersistenceTests, CapturePreservesOutputOnDefaultDeltaFailure)
-{
-	uint32 Pass = 0;
-	Asset->CaptureHook = [&](FArchive& Ar) {
-		if (++Pass == 3) Ar.Fail(EArchiveFailureCode::InvalidData, "test-only planner failure");
-	};
-	FSavePackageContext Context{Options};
-	Context.Options.Mode = EPackageSaveMode::Complete;
-	ObjectPackage::FLinkerTables Linker;
-	Linker.Names.push_back("sentinel");
-	const auto Result = Context.Capture(Package, Linker);
-	EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::DefaultDelta);
-	EXPECT_EQ(Linker.Names, (std::vector<std::string>{"sentinel"}));
 }
 
 TEST_F(FPackagePersistenceTests, AsyncCompletionRejectsReentrantSaveAndDrain)

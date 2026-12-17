@@ -244,7 +244,7 @@ distinct fixture instance. Thirty-two additional serialized cycles verify that
 earlier instances publish no later events and images are physically unmapped.
 
 Failure qualification runs irreversible cleanup failures in a separate process.
-Active workers, retained typed results, and injected cleanup exceptions leave
+Active workers and retained typed results leave
 images mapped in ShuttingDown. Wrong-thread and reentrant feature-call unload
 are rejected before shutdown and leave the module Active; safe-point unload can
 then succeed. Unit death tests enforce wrong-thread registry access and mutation

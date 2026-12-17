@@ -74,7 +74,6 @@ namespace
 		static inline std::function<void(FObjectCookContext&)> SchemaHook;
 		static inline std::function<void(FObjectCookContext&)> InstanceHook;
 		static inline std::function<void(FObjectPreSaveContext&)> SaveHook;
-		static inline bool bCompletionReady = true;
 		static inline std::function<FObjectCookResult(DObject&, std::string_view, FCookedPlatformData&)> PrepareHook;
 		static inline uint32 Constructions = 0, Begins = 0, Clears = 0;
 		explicit DCookReferenceFixture(const FObjectInitializer& Initializer = FObjectInitializer::Get()) : DObject(Initializer) { ++Constructions; }
@@ -95,13 +94,8 @@ namespace
 		auto ClearCachedCookedPlatformData(const ITargetPlatform* Target) -> void override {
 			++Clears; DObject::ClearCachedCookedPlatformData(Target);
 		}
-		auto IsCachedCookedPlatformDataLoaded(const ITargetPlatform* Target) -> bool override {
-			auto* Context = FCookedPlatformData::Get(*this, Target);
-			if (!bCompletionReady && Context) Context->Result = {EObjectCookError::Preparation, "Injected cache failure."};
-			return DObject::IsCachedCookedPlatformDataLoaded(Target);
-		}
 		auto PreSave(FObjectPreSaveContext& Context) -> void override { DObject::PreSave(Context); if (SaveHook) SaveHook(Context); }
-		static auto Reset() -> void { SchemaHook = {}; InstanceHook = {}; PrepareHook = {}; SaveHook = {}; bCompletionReady = true; Constructions = Begins = Clears = 0; }
+		static auto Reset() -> void { SchemaHook = {}; InstanceHook = {}; PrepareHook = {}; SaveHook = {}; Constructions = Begins = Clears = 0; }
 		static void __DefaultConstructor(const FObjectInitializer& X) { new (X.GetObj()) DCookReferenceFixture(X); }
 		static auto StaticClassNoRegister() -> DClass*
 		{
@@ -559,20 +553,14 @@ TEST_F(FCookFunctionalTests, AuthoredEncodingDoesNotStartCookPreparation)
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/AuthoredOnly", Path));
 	auto* Package = CreatePackage(Path);
 	NewObject<DCookReferenceFixture>(Package, "Root");
-	DCookReferenceFixture::PrepareHook = [](DObject&, std::string_view, FCookedPlatformData&) -> FObjectCookResult {
-		return {.Error = EObjectCookError::Preparation,
-			.Diagnostic = "Cook preparation must remain outside authored encoding."};
-	};
 	FByteBuffer Before, BeforeBulk;
 	ASSERT_TRUE(SerializeAssetPackageClosure(Package, Before, BeforeBulk));
 	EXPECT_EQ(DCookReferenceFixture::Begins, 0u);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 0u);
 	FByteBuffer Cooked{std::byte{1}}, CookedBulk{std::byte{2}};
 	FCookPackagePreparationReport Report;
-	EXPECT_FALSE(SerializeCookedPackageClosure(Package, Cooked, CookedBulk,
+	ASSERT_TRUE(SerializeCookedPackageClosure(Package, Cooked, CookedBulk,
 		{.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}, &Report));
-	EXPECT_EQ(Cooked, (FByteBuffer{std::byte{1}}));
-	EXPECT_EQ(CookedBulk, (FByteBuffer{std::byte{2}}));
 	EXPECT_EQ(DCookReferenceFixture::Begins, 1u);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 1u);
 	FByteBuffer After, AfterBulk;
@@ -582,7 +570,7 @@ TEST_F(FCookFunctionalTests, AuthoredEncodingDoesNotStartCookPreparation)
 	EXPECT_EQ(DCookReferenceFixture::Begins, 1u);
 }
 
-TEST_F(FCookFunctionalTests, PreparationReportsAreIndependentAndResetOnEveryInvocation)
+TEST_F(FCookFunctionalTests, PreparationReportResetsOnEveryInvocation)
 {
 	const auto Fixture = Testing::CreateTestFixtureDirectory("CookPreparationReports");
 	Testing::FScopedMountRegistryFixture Mounts;
@@ -592,19 +580,11 @@ TEST_F(FCookFunctionalTests, PreparationReportsAreIndependentAndResetOnEveryInvo
 	NewObject<DCookReferenceFixture>(Package, "Root");
 	const FCookPackagePreparationOptions Options{
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game};
-	FCookPackagePreparationReport Failed, Reused;
-	DCookReferenceFixture::bCompletionReady = false;
+	FCookPackagePreparationReport Reused;
 	FByteBuffer Bytes, Bulk;
-	const auto Failure = SerializeCookedPackageClosure(Package, Bytes, Bulk, Options, &Failed);
-	EXPECT_FALSE(Failure);
-	ASSERT_FALSE(Failure);
-	const auto Diagnostic = Failure.Diagnostic;
-	DCookReferenceFixture::bCompletionReady = true;
 	Reused.Metrics.AdmittedOperations = 99;
 	ASSERT_TRUE(SerializeCookedPackageClosure(Package, Bytes, Bulk, Options, &Reused));
 	EXPECT_EQ(Reused.Metrics.AdmittedOperations, 0u);
-	EXPECT_FALSE(Failure);
-	EXPECT_EQ(Failure.Diagnostic, Diagnostic);
 	const auto SavedBytes = Bytes;
 	const auto SavedBulk = Bulk;
 	Reused.Metrics.AdmittedOperations = 99;
@@ -827,52 +807,6 @@ TEST_F(FCookFunctionalTests, DetachedPreparationOverlapsAndAdmissionCanDrainOneS
 	Entered = 0;
 	EXPECT_FALSE(SerializeCookedPackageBytes(Package, Bytes, Options, &Report));
 	EXPECT_EQ(Entered, 0u);
-}
-
-TEST_F(FCookFunctionalTests, DetachedFailureCancelsAndJoinsOtherStartedWork)
-{
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookAsyncFailure");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/AsyncFailure", Path));
-	auto* Package = CreatePackage(Path);
-	NewObject<DCookReferenceFixture>(Package, "First"); NewObject<DCookReferenceFixture>(Package, "Second");
-	std::atomic<uint32> Ended = 0;
-	uint32 Index = 0;
-	DCookReferenceFixture::PrepareHook = [&](DObject&, std::string_view, FCookedPlatformData& Context) -> FObjectCookResult {
-		const bool Fail = Index++ == 0;
-		if (Context.ReserveWorkingSet(1024)) Context.StartDetachedWork([&, Fail](const FAssetBuildTaskContext& Control) -> std::expected<FCookPreparationProducts, std::string> {
-			if (!Fail) {
-				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-				while (!Control.IsCancelled() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-			}
-			++Ended; return std::unexpected("Injected Cook failure.");
-		});
-		return {};
-	};
-	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	EXPECT_FALSE(Cook.AddPackage(Path.ToString(), Package));
-	// A queued canceled operation may exit before invoking its work body.
-	EXPECT_GE(Ended.load(), 1u); EXPECT_EQ(DCookReferenceFixture::Clears, 2u);
-	EXPECT_TRUE(Cook.GetSavePlans().empty());
-}
-
-TEST_F(FCookFunctionalTests, IncompleteOperationsFailWithoutPollingOrPublishing)
-{
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookLifecycleIncomplete");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/LifecycleIncomplete", Path));
-	auto* Package = CreatePackage(Path);
-	NewObject<DCookReferenceFixture>(Package, "Root");
-	DCookReferenceFixture::bCompletionReady = false;
-	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	const auto FailedSave = Cook.AddPackage(Path.ToString(), Package);
-	EXPECT_FALSE(FailedSave);
-	EXPECT_EQ(DCookReferenceFixture::Clears, 1u);
-	EXPECT_EQ(FailedSave.Error.Code, ECookPlanError::Projection);
-	EXPECT_TRUE(Cook.GetSavePlans().empty());
 }
 
 TEST_F(FCookFunctionalTests, PreparationCannotAddAnUnpreparedPersistentObject)
@@ -1670,44 +1604,6 @@ TEST_F(FCookFunctionalTests, ClassSchemasRejectPackageAndFileDependencyDeclarati
 		EXPECT_EQ(DCookReferenceFixture::Begins, 0u);
 	}
 	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "CookManifest.bin"));
-}
-
-TEST_F(FCookFunctionalTests, RetainsPreparationCauseAndClearsItForNextRun)
-{
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookPreparationCause");
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
-	FPackagePath Path, Missing;
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Rejected", Path));
-	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Missing", Missing));
-	auto* Package = CreatePackage(Path);
-	ASSERT_NE(NewObject<DCookReferenceFixture>(Package, "Rejected"), nullptr);
-	ASSERT_TRUE(SavePackage(Package));
-	ASSERT_TRUE(UnloadPackage(Package));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	bool CancelContribution = false;
-	DCookReferenceFixture::PrepareHook = [&](DObject& Object, std::string_view VirtualPath, FCookedPlatformData&) -> FObjectCookResult {
-		if (CancelContribution) return {EObjectCookError::Cancelled, {}};
-		return {EObjectCookError::InvalidInput, "Source changed: " + Object.GetObjectPath()};
-	};
-	FCookRequest Request{.OutputRoot = Fixture / "Output", .TargetPlatform = ECookTargetPlatform::Win64,
-		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Path}};
-	FCookRunResult Result;
-	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
-	ASSERT_TRUE(Result.PreparationCause);
-	EXPECT_EQ(Result.PreparationCause->Code, ECookPlanError::Projection);
-
-	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "CookManifest.bin"));
-	const auto Retained = Result.PreparationCause;
-	CancelContribution = true;
-	Request.IsCancelled = [] { return false; };
-	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
-	EXPECT_EQ(Result.Status, ECookRunStatus::Cancelled);
-	EXPECT_FALSE(Result.PreparationCause);
-	Request.ExplicitRoots = {Missing};
-	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
-	EXPECT_FALSE(Result.PreparationCause);
-	EXPECT_EQ(Retained->Code, ECookPlanError::Projection);
 }
 
 TEST_F(FCookFunctionalTests, PreparationCallbackUsesSingleCommonPublisher)

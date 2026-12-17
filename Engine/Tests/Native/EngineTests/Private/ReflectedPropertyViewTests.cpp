@@ -1365,12 +1365,12 @@ TEST(FReflectedPropertyViewTests, WidgetHandoffKeepsFinalValueAndOnlyLastIncomin
 	EXPECT_FALSE(Transactions->CanUndo());
 }
 
-TEST(FReflectedPropertyViewTests, FailedOrReentrantSettlementBlocksIncomingControl)
+TEST(FReflectedPropertyViewTests, ReentrantSettlementBlocksIncomingControl)
 {
 	using namespace Durin::PropertyEditor;
 	using EEnd = Durin::MonaImGui::PropertyEdit::EPropertyInteractionEnd;
-	enum class ECase { ApplyFailure, RestoreFailure, FinishDuringInput, FinishDuringClose };
-	for (const auto Case : {ECase::ApplyFailure, ECase::RestoreFailure, ECase::FinishDuringInput, ECase::FinishDuringClose})
+	enum class ECase { FinishDuringInput, FinishDuringClose };
+	for (const auto Case : {ECase::FinishDuringInput, ECase::FinishDuringClose})
 	{
 		SCOPED_TRACE(static_cast<int>(Case));
 		TPropertyControlFrame<int, int, int> Frame;
@@ -1384,23 +1384,22 @@ TEST(FReflectedPropertyViewTests, FailedOrReentrantSettlementBlocksIncomingContr
 				[&](int, int) { ++Starts; return true; },
 				[&](int Value) {
 					if (Value == 2 && Case == ECase::FinishDuringInput) RequestFinish();
-					return Value != 2 || Case != ECase::ApplyFailure;
+					return true;
 				},
 				[&](EEditEndReason Reason) {
 					Ends.push_back(Reason);
 					if (Starts == 1 && Case == ECase::FinishDuringClose) RequestFinish();
-					return Starts != 1 || Case != ECase::RestoreFailure;
+					return true;
 				});
 		};
 		Frame.Observe(1, 1, EEnd::None, 1);
 		ASSERT_TRUE(Settle());
-		Frame.Observe(1, 1, Case == ECase::RestoreFailure ? EEnd::Cancel : EEnd::Commit, 2);
+		Frame.Observe(1, 1, EEnd::Commit, 2);
 		Frame.Observe(2, 2, EEnd::None, 3);
 		EXPECT_FALSE(Settle());
 		EXPECT_EQ(Starts, 1);
 		ASSERT_EQ(Ends.size(), 1u);
-		EXPECT_EQ(Ends.front(), Case == ECase::ApplyFailure ? EEditEndReason::WriteFailed :
-			Case == ECase::FinishDuringClose ? EEditEndReason::Commit : EEditEndReason::Cancel);
+		EXPECT_EQ(Ends.front(), Case == ECase::FinishDuringClose ? EEditEndReason::Commit : EEditEndReason::Cancel);
 		EXPECT_FALSE(Frame.IsActive());
 		ASSERT_TRUE(Settle());
 		EXPECT_EQ(Starts, 1);

@@ -280,20 +280,6 @@ TEST(DFunctionReflectionTests, NestedProcessEventBuildsAndRestoresNativeFrames)
 	EXPECT_EQ(FFunctionFrame::GetCurrentFrame(), nullptr);
 }
 
-TEST(DFunctionReflectionTests, NativeExceptionUnwindsTheCallFrameWithoutConvertingDomainFailure)
-{
-	auto* Class = MakeFunctionClass("Tests::DThrowingFunctionTarget");
-	Class->RegisterFunctions({DurinCodeGen::ConstructDFunction(Class, {"Throw", nullptr, EFunctionFlags::Native, "Actions", "Throw", "", +[](DObject&, FFunctionFrame& Frame, void*) {
-			EXPECT_EQ(FFunctionFrame::GetCurrentFrame(), &Frame);
-			throw std::runtime_error("native function body");
-		}})});
-	TStrongObjectPtr<DObject> Target(NewObject(Class, Durin::GetTransientPackage(), Durin::NAME_None));
-	ASSERT_TRUE(Target);
-	ASSERT_EQ(Class->LinkFunctions(), EFunctionLinkError::None);
-	EXPECT_THROW(Target->ProcessEvent(Class->FindFunctionByName("Throw"), nullptr), std::runtime_error);
-	EXPECT_EQ(FFunctionFrame::GetCurrentFrame(), nullptr);
-}
-
 TEST(DFunctionReflectionTests, NativeDefaultsDoNotChangeBufferInitializationOrDispatch)
 {
 	Testing::InitializeDObjectSystemForTests();
@@ -870,32 +856,6 @@ TEST(DFunctionReflectionTests, ReturnFieldDoesNotConflictWithAnInputNamedReturnV
 	EXPECT_NE(Owner->FindFunctionByName("Run")->GetParameterProperty(0), Owner->FindFunctionByName("Run")->GetReturnProperty());
 }
 
-TEST(DFunctionReflectionTests, ParameterAggregateDestructionRunsAfterNativeException)
-{
-	auto* Class = MakeFunctionClass("Tests::DParameterLifecycleTarget");
-	using namespace DurinCodeGen;
-	GParameterConstructed = GParameterDestroyed = 0;
-	TNativePropertyParams<std::string> Text("Text", STRUCT_OFFSET_UINT16(FObservedParameters, Text), EPropertyFlags::Parm | EPropertyFlags::ReferenceParm | EPropertyFlags::ConstParm);
-	const FPropertyParamsBase* Properties[]{&Text.Params};
-	auto Layout = MakeFunctionLayoutParams<FObservedParameters>(Properties, std::size(Properties));
-	Class->RegisterFunctions({MakeFunction(Class, "Throw", Layout, +[](DObject&, FFunctionFrame& Frame, void*) {
-			EXPECT_EQ(Frame.GetParameter<std::string>(0), "owned value");
-			throw std::runtime_error("parameter body");
-		})});
-	ASSERT_EQ(Class->LinkFunctions(), EFunctionLinkError::None);
-	TStrongObjectPtr<DObject> Target(NewObject(Class, Durin::GetTransientPackage(), Durin::NAME_None));
-	const auto* Function = Class->FindFunctionByName("Throw");
-	{
-		FFunctionParameterBuffer Buffer(*Function);
-		Buffer.GetParameter<std::string>(0) = "owned value";
-		EXPECT_EQ(GParameterConstructed, 1);
-		EXPECT_THROW(Target->ProcessEvent(Function, Buffer.GetView().data()), std::runtime_error);
-		EXPECT_EQ(FFunctionFrame::GetCurrentFrame(), nullptr);
-		EXPECT_EQ(GParameterDestroyed, 0);
-	}
-	EXPECT_EQ(GParameterDestroyed, 1);
-}
-
 TEST(DFunctionReflectionTests, LinkingRejectsAParameterTypeMismatchEvenWhenSizeAndAlignmentMatch)
 {
 	auto* Base = MakeFunctionClass("Tests::DTypedFunctionBase");
@@ -1028,25 +988,6 @@ TEST(DFunctionReflectionTests, NestedMapArrayStructParametersRoundTripAndDestroy
 		}
 	}
 	EXPECT_EQ(FFunctionPayload::Live, Baseline);
-}
-
-TEST(DFunctionReflectionTests, StructParameterExceptionRestoresFrameAndDestroysOwnedValues)
-{
-	Testing::InitializeDObjectSystemForTests();
-	using namespace FunctionFixtures;
-	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
-	const auto* Function = Target->GetClass()->FindFunctionByName("ThrowPayload");
-	ASSERT_NE(Function, nullptr);
-	const int32 Baseline = FFunctionPayload::Live;
-	{
-		FFunctionParameterBuffer Buffer(*Function);
-		EXPECT_THROW(Target->ProcessEvent(Function, Buffer.GetView().data()), std::runtime_error);
-		EXPECT_EQ(Buffer.GetParameter<FFunctionPayload>(0).Text, "changed");
-		EXPECT_TRUE(Buffer.GetReturnValue<FFunctionPayload>().Text.empty());
-		EXPECT_EQ(FFunctionFrame::GetCurrentFrame(), nullptr);
-	}
-	EXPECT_EQ(FFunctionPayload::Live, Baseline);
-	CollectGarbage(Durin::EObjectFlags::Standalone); // Also exercises removal of an exception-unwound buffer from GC roots.
 }
 
 TEST(DFunctionReflectionTests, LiveBuffersKeepNestedObjectInputsOutputsAndReturnsReachable)

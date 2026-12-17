@@ -9,30 +9,13 @@ namespace Durin
 		return InstallWindowsProcessCrashHandler();
 	}
 
-	auto PublishProcessCrashRoot(
-		std::string_view SavedDirectory,
-		bool bExplicitDiagnosticOverride) -> bool
+	auto PublishProcessCrashRoot(std::string_view SavedDirectory) -> bool
 	{
-		return PublishWindowsProcessCrashRoot(
-			SavedDirectory, bExplicitDiagnosticOverride);
+		return PublishWindowsProcessCrashRoot(SavedDirectory);
 	}
 
 	auto UninstallProcessCrashHandler() -> void
 	{
 		UninstallWindowsProcessCrashHandler();
-	}
-
-	auto ConfigureProcessCrashTestOptions(
-		bool bDisableDump,
-		bool bForceCollision,
-		bool bFaultCrashWriter) -> void
-	{
-		ConfigureWindowsProcessCrashTestOptions(
-			bDisableDump, bForceCollision, bFaultCrashWriter);
-	}
-
-	auto RunProcessCrashFixture(std::string_view Fixture) -> bool
-	{
-		return RunWindowsProcessCrashFixture(Fixture);
 	}
 }

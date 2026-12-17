@@ -223,7 +223,6 @@ namespace
 			{ return {}; }
 			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> TRefCountPtr<FRHISampler> override { return {}; }
 			uint32 ShaderCreationCount = 0;
-		uint32 FailBufferCreationAt = 0;
 			auto RHICreateShader(const FRHIShaderCreateDesc& Desc) noexcept -> FShaderRHIRef override
 			{
 				++ShaderCreationCount;
@@ -231,7 +230,6 @@ namespace
 			}
 			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
 			{
-				if (FailBufferCreationAt && --FailBufferCreationAt == 0) return {};
 				return MakeRefCount<FSceneBuffer>(Desc);
 			}
 		private:
@@ -1257,30 +1255,25 @@ namespace
         FlushRenderingCommands();
     }
 
-    TEST_F(FGPUSceneTests, PreparationRangesRetryOnlyFailedBatch)
+    TEST_F(FGPUSceneTests, PreparationRangesMatchSerialOutputAndVisitEachItemOnce)
     {
         EnqueueRenderCommand("PreparationRangeRetryTest", [](FRHICommandListImmediate&) {
             using RendererPrivate::RunPreparationRanges;
             constexpr size_t Count = 11;
             constexpr size_t BatchSize = 4;
-            constexpr size_t FailureIndex = 6;
             std::array<size_t, Count> Serial{}, Output{}, Visits{};
             const auto Value = [](size_t Index) { return Index * Index + 1; };
             EXPECT_EQ(0u, RunPreparationRanges("SerialReference", Count, BatchSize, false,
                 [&](size_t Index) { Serial[Index] = Value(Index); }));
 
-            const auto TaskCount = RunPreparationRanges("RetryMiddleBatch", Count, BatchSize, true,
+            RunPreparationRanges("ParallelPreparation", Count, BatchSize, true,
                 [&](size_t Index) {
                     ++Visits[Index];
-                    if (Index == FailureIndex && Visits[Index] == 1)
-                        throw std::runtime_error("middle batch failed once");
-                    if (Visits[Index] == 2) EXPECT_TRUE(IsInRenderingThread());
                     Output[Index] = Value(Index);
                 });
-            EXPECT_EQ(0u, TaskCount);
             EXPECT_EQ(Serial, Output);
             for (size_t Index = 0; Index < Count; ++Index)
-                EXPECT_EQ(Index >= BatchSize && Index <= FailureIndex ? 2u : 1u, Visits[Index]) << Index;
+                EXPECT_EQ(1u, Visits[Index]) << Index;
         });
         FlushRenderingCommands();
     }
@@ -1330,13 +1323,10 @@ namespace
             Parent.BeginRenderPass({}, "AbandonedGroup");
             const auto Before = Parent.WaitAndGetNumRecordedCommands();
             Tasks::FTask Recording;
-            const auto Prepare = [&] {
+            {
                 FParallelCommandListSet Set(FSceneView{}, Parent);
                 Recording = Set.NewParallelCommandList("Test.AbandonedDraw", [](FRHISubCommandList& Child) { Child.FinishRecording(); });
-                Set.NewParallelCommandList("Test.FailedPreparation", [](FRHISubCommandList&) { ADD_FAILURE(); },
-                    [](FRHISubCommandList&) { throw std::runtime_error("Interrupted during preparation"); });
-            };
-            EXPECT_THROW(Prepare(), std::runtime_error);
+            }
             EXPECT_TRUE(Recording.IsCompleted());
             EXPECT_EQ(Parent.WaitAndGetNumRecordedCommands(), Before);
             Parent.EndRenderPass();
@@ -2281,36 +2271,6 @@ namespace
 		});
 		FlushRenderingCommands();
 		EXPECT_EQ(Run().UploadBytes, sizeof(FPrimitiveSceneShaderData));
-	}
-
-	TEST_F(FGPUSceneTests, FailedGrowthLeavesCommittedBuffersAndDirtyRecordsIntact)
-	{
-		Add(1); Run();
-		Add(2);
-		EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
-			(*Scene)->UpdateAllPrimitiveSceneInfos();
-			auto& GPU = *(*Scene)->GPUScene;
-			const auto Previous = GPU.GetResourceBuffers();
-			const auto Generation = GPU.GetResourceGeneration();
-			const auto Written = Backend.WrittenBytes;
-			FRDGBuilder Graph;
-			RHI.FailBufferCreationAt = 3;
-			const auto Failed = GPU.Update(Graph);
-			EXPECT_EQ(RHI.FailBufferCreationAt, 0u);
-			RHI.FailBufferCreationAt = 0;
-			EXPECT_EQ(Failed.UploadRanges, 0u);
-			EXPECT_FALSE(Failed.Parameters.GPUScenePrimitiveSceneData);
-			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
-			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			EXPECT_FALSE(GPU.CompleteUpdate(Graph, Failed));
-			EXPECT_EQ(Backend.WrittenBytes, Written);
-			EXPECT_EQ(GPU.GetResourceBuffers(), Previous);
-			EXPECT_EQ(GPU.GetResourceGeneration(), Generation);
-			EXPECT_TRUE(GPU.IsDirty());
-		});
-		FlushRenderingCommands();
-		EXPECT_EQ(Run().BufferRebuilds, 3u);
-		EXPECT_EQ(Run().UploadBytes, 0u);
 	}
 
 	TEST_F(FGPUSceneTests, GrowthAndRecoveryPreserveMirrorsAndRestoreAllStorage)

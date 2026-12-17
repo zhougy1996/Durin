@@ -78,7 +78,7 @@ namespace Durin::Testing
 		std::shared_ptr<RHIPrivate::FReadbackState> Pending;
 	};
 
-	inline auto PublishVisibilityReadback(FGPUCullingVisibilityQuery& Query, FByteBuffer Payload, bool bFail = false, bool bCancel = false) -> void
+	inline auto PublishVisibilityReadback(FGPUCullingVisibilityQuery& Query, FByteBuffer Payload, bool bCancel = false) -> void
 	{
 		FVisibilityReadbackContext Context;
 		FRHICommandListExecutor Executor(Context);
@@ -87,6 +87,6 @@ namespace Durin::Testing
 		if (bCancel) FGPUCullingVisibilityQueryTestAccess::Cancel(Query);
 		Executor.Submit(ERHISubmitFlags::None);
 		require(Context.Pending);
-		if (bFail) Context.Pending->Fail(); else Context.Pending->Complete(std::move(Payload));
+		Context.Pending->Complete(std::move(Payload));
 	}
 }

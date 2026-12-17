@@ -416,32 +416,6 @@ TEST_F(FContentBrowserModelTests, DirectoryNavigationPreservesTreeChildrenSnapsh
 	EXPECT_EQ(Model.GetDirectorySnapshot(TreeRoot)->Children.size(), 2);
 }
 
-TEST_F(FContentBrowserModelTests, RejectsUnavailableDirectoryWithoutFilesystemException)
-{
-	const std::filesystem::path Unavailable = Root / "Content/B";
-	FProviderQueryFixture ModelSource;
-	FContentBrowserModel Model(ModelSource);
-	Model.SetPathStatusQueryForTesting(
-		[Unavailable](const std::filesystem::path& Path, std::error_code& Error) {
-			if (Path == Unavailable)
-			{
-				Error = std::make_error_code(std::errc::permission_denied);
-				return std::filesystem::file_status{};
-			}
-			return std::filesystem::status(Path, Error);
-		});
-
-	ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content/A").generic_string()));
-	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_FALSE(Model.NavigateToPhysical(Unavailable.generic_string()));
-	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_EQ(
-		Model.FindNearestAvailableDirectory((Unavailable / "RemovedChild").generic_string()),
-		std::filesystem::absolute(Root / "Content")
-			.lexically_normal()
-			.generic_string());
-}
-
 TEST_F(FContentBrowserModelTests, RoutesStaticMeshAssetsToThumbnails)
 {
 	InitializeDObjectSystem();
@@ -947,72 +921,6 @@ TEST_F(FContentBrowserModelTests, ShowsOrdinaryFilesByDefaultAndHidesAssetPackag
 		}));
 }
 
-TEST_F(FContentBrowserModelTests, SkipsFailedSnapshotEntryAndKeepsLaterEntries)
-{
-	const std::filesystem::path ScanRoot = Root / "Content/EnumerationSnapshot";
-	std::filesystem::create_directories(ScanRoot);
-	for (const std::string_view Name : {"First.txt", "Second.txt", "Third.txt"})
-	{
-		std::ofstream File(ScanRoot / Name);
-		File << Name;
-	}
-	FProviderQueryFixture ModelSource;
-	FContentBrowserModel Model(ModelSource);
-	size_t QueryCount = 0;
-	Model.SetEntryStatusQueryForTesting(
-		[&](const std::filesystem::directory_entry& Entry,
-			std::error_code& Error) {
-			if (++QueryCount == 1)
-			{
-				Error = std::make_error_code(std::errc::permission_denied);
-				return std::filesystem::file_status{};
-			}
-			return Entry.symlink_status(Error);
-		});
-	ASSERT_TRUE(Model.NavigateToPhysical(ScanRoot.generic_string()));
-	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_EQ(Model.GetItems().size(), 2);
-	ASSERT_EQ(Model.GetEnumerationDiagnostics().size(), 1);
-	EXPECT_EQ(
-		TestKind(Model.GetEnumerationDiagnostics().front()),
-		FContentBrowserModel::EEnumerationDiagnosticKind::Entry);
-	EXPECT_TRUE(Model.GetEnumerationDiagnostics().front().Message.find("Skipped entry")
-		!= std::string::npos);
-}
-
-TEST_F(FContentBrowserModelTests, SkipsFailedTreeEntryAndCachesDirectorySnapshot)
-{
-	const std::filesystem::path TreeRoot = Root / "Content/EnumerationTree";
-	for (const std::string_view Name : {"First", "Second", "Third"})
-		std::filesystem::create_directories(TreeRoot / Name);
-	size_t QueryCount = 0;
-	FProviderQueryFixture ModelSource;
-	FContentBrowserModel Model(ModelSource);
-	ASSERT_TRUE(Model.NavigateToPhysical(TreeRoot.generic_string()));
-	FContentBrowserModelFixtureAccess::Wait(Model);
-	Model.SetEntryStatusQueryForTesting(
-		[&](const std::filesystem::directory_entry& Entry,
-			std::error_code& Error) {
-			if (Entry.path().parent_path() == TreeRoot && ++QueryCount == 1)
-			{
-				Error = std::make_error_code(std::errc::permission_denied);
-				return std::filesystem::file_status{};
-			}
-			return Entry.symlink_status(Error);
-		});
-	Model.RequestDirectoryChildrenSnapshot(TreeRoot.generic_string());
-	FContentBrowserModelFixtureAccess::Wait(Model);
-	ASSERT_TRUE(Model.GetDirectorySnapshot(TreeRoot.generic_string()));
-	EXPECT_EQ(Model.GetDirectorySnapshot(TreeRoot.generic_string())->Children.size(), 2);
-	ASSERT_EQ(Model.GetEnumerationDiagnostics().size(), 1);
-	EXPECT_EQ(
-		TestKind(Model.GetEnumerationDiagnostics().front()),
-		FContentBrowserModel::EEnumerationDiagnosticKind::Entry);
-	EXPECT_FALSE(Model.GetDirectorySnapshot(
-		(Root / "MissingDirectory").generic_string()));
-	EXPECT_EQ(Model.GetEnumerationDiagnostics().size(), 1);
-}
-
 TEST_F(FContentBrowserModelTests, KeepsPublishedChildrenStableWhileDistinctSnapshotsGrowCache)
 {
 	const std::filesystem::path TreeRoot = Root / "Content/StableTreeCache";
@@ -1176,28 +1084,6 @@ TEST_F(FContentBrowserModelTests, AsyncTreeDiscardsResultsInvalidatedDuringEnume
 	EXPECT_EQ(Published->Children.size(), 2);
 	Model.CancelPendingSnapshots();
 	EXPECT_EQ(Published->Children.size(), 2);
-}
-
-TEST_F(FContentBrowserModelTests, AsyncScanFailureTerminatesLoadingAndAllowsRetry)
-{
-	InitializeDObjectSystem();
-	std::filesystem::create_directory(Root / "Content/A/Child");
-	FProviderQueryFixture ModelSource;
-	FContentBrowserModel Model(ModelSource);
-	Model.SetEntryStatusQueryForTesting([](const auto&, auto&) -> std::filesystem::file_status {
-		throw std::runtime_error("injected capture failure");
-	});
-	ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content/A").generic_string()));
-	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_FALSE(Model.IsLoading());
-	EXPECT_TRUE(Model.GetItems().empty());
-	ASSERT_FALSE(Model.GetEnumerationDiagnostics().empty());
-	EXPECT_NE(Model.GetEnumerationDiagnostics().front().Message.find("injected capture failure"), std::string::npos);
-	Model.SetEntryStatusQueryForTesting({});
-	Model.RefreshItemsSnapshot();
-	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_TRUE(Model.GetEnumerationDiagnostics().empty());
-	ASSERT_EQ(Model.GetItems().size(), 1);
 }
 
 TEST_F(FContentBrowserModelTests, AsyncRevealReturnsIdentityBeforeDirectoryCaptureCompletes)

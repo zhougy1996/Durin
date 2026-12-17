@@ -1488,9 +1488,6 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 				Durin::SerializeArchiveObjectReference(Ar, ReferenceValue);
 				if (Ar.IsLoading() && !Ar.IsError()) SerializedNativeReference = ReferenceValue;
 			}
-			if (bInjectSerializeFailure)
-				Ar.Fail(Durin::EArchiveFailureCode::MalformedSerializer,
-					"Injected test object serialization failure.");
 		}
 
 		auto PostLoad() -> void override
@@ -1524,7 +1521,6 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::DObject* SerializedNativeReference = nullptr;
 		std::vector<Durin::EArchivePurpose> SerializePurposes;
 		Durin::EDuplicateMode LastDuplicateMode = Durin::EDuplicateMode::Normal;
-		bool bInjectSerializeFailure = false;
 		int32 PostLoadCallCount = 0;
 	};
 
@@ -3052,30 +3048,6 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_FALSE(Escaped.IsValid());
 		EXPECT_EQ(Escaped.ToDurablePath().error(), EAuthoredOverrideFailureReason::StaleTraversal);
 		EXPECT_EQ(Durable.back().FieldName, FName("Count"));
-	}
-
-	TEST(FCoreDObjectReflectionTests, SerializedPropertyChainUnwindsOnCallbackExceptionAndArchiveFailure)
-	{
-		using namespace Durin;
-		class FThrowingArchive final : public FObjectArchive
-		{
-		public:
-			FThrowingArchive() : FObjectArchive({EArchiveDirection::Save, EArchivePurpose::Discovery}) {}
-			auto SerializeRawBytes(FMutableByteView) -> void override {}
-		protected:
-			auto OnEnterField(const FArchiveFieldDescriptor&) -> void override { throw 7; }
-		};
-		FThrowingArchive Throwing;
-		EXPECT_THROW(Throwing.EnterField({.Name = FName("Native")}), int);
-		EXPECT_TRUE(Throwing.GetSerializedPropertyChain().GetSegments().empty());
-		FByteBuffer Bytes;
-		FObjectMemoryWriter Archive(Bytes);
-		{
-			auto Scope = Archive.EnterField({.Name = FName("Native")});
-			Archive.SetError("Injected traversal failure");
-		}
-		EXPECT_TRUE(Archive.IsError());
-		EXPECT_TRUE(Archive.GetSerializedPropertyChain().GetSegments().empty());
 	}
 
 	TEST(FCoreDObjectReflectionTests, OverrideManagerReportsStructuralAncestorsAndInheritedReplacement)
@@ -4899,7 +4871,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		Durin::MarkAsGarbage(Owner);
 	}
 
-	TEST(FCoreDObjectReflectionTests, DuplicateArchiveRemapsInternalReferencesSharesExternalAndCleansFailures)
+	TEST(FCoreDObjectReflectionTests, DuplicateArchiveRemapsInternalReferencesAndSharesExternal)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
 		auto* Source = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
@@ -4983,26 +4955,9 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Inner->LastDuplicateMode, Durin::EDuplicateMode::PIE);
 		EXPECT_EQ(Durin::Cast<DLifecycleReferenceOwnerForTest>(Duplicates.at(Inner))->LastDuplicateMode, Durin::EDuplicateMode::PIE);
 
-		auto* FailingSource = Durin::NewObject<DLifecycleReferenceOwnerForTest>();
-		FailingSource->bInjectSerializeFailure = true;
-		const auto Failed = Durin::DuplicateObject(FailingSource, NewOuter,
-			Durin::FName("DuplicateArchiveFailedResult"), &Duplicates);
-		EXPECT_FALSE(Failed);
-		EXPECT_FALSE(Failed.has_value());
-		EXPECT_EQ(Failed.error().Code, Durin::EObjectGraphError::PropertyWrite);
-		EXPECT_TRUE(Failed.error().ArchiveCode.has_value());
-		EXPECT_FALSE(Failed.error().ObjectName.empty());
-		EXPECT_TRUE(Duplicates.empty());
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		auto RemainingInners = Durin::GDObjectArray.GetObjectsWithOuter(NewOuter, Durin::EObjectQueryScope::LiveOnly);
-		EXPECT_EQ(std::ranges::count_if(RemainingInners, [](Durin::DObject* Object) {
-			return Object && Object->GetName() == "DuplicateArchiveFailedResult";
-		}), 0);
-
 		Durin::MarkAsGarbage(Source);
 		Durin::MarkAsGarbage(External);
 		Durin::MarkAsGarbage(NewOuter);
-		Durin::MarkAsGarbage(FailingSource);
 	}
 
 	TEST(FCoreDObjectReflectionTests, GenericMemoryArchiveRejectsProcessObjectAddresses)

@@ -51,9 +51,8 @@ int main(int Argc, char** Argv)
 	if (!Load(ELoadingPhase::Providers))
 	{
 		Modules.ShutdownModulesAtExit();
-		return Mode == "provider-failure" ? 0 : 8;
+		return 8;
 	}
-	if (Mode == "provider-failure") return 9;
 	if (!Modules.IsModuleLoaded("PluginFixtureRuntime") || Modules.IsModuleLoaded("PluginFixtureConsumer")) return 10;
 	if (!FindClassByQualifiedName("Durin::PluginFixture::DFixtureAsset")) return 11;
 	std::string Error;

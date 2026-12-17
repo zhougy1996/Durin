@@ -233,7 +233,7 @@ if(WIN32 OR APPLE)
 		INCLUDE_DIRECTORIES "${_durin_dynamic_unload_fixture_dir}"
 		LIBRARIES Core
 		RUNTIME_ONLY_RATIONALE
-			"The production module manager delay-loads the real failure-injection fixture DLL by module name."
+			"The module manager loads the fixture DLL to check unload with live tasks and unsafe callers."
 		RUNTIME_ONLY_TARGETS DynamicUnloadFixture
 	)
 else()

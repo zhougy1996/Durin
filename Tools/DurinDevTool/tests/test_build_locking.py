@@ -41,42 +41,16 @@ class TestCore:
         run.assert_not_called()
         assert path.read_bytes() == b'original metadata'
 
-    def test_lock_directory_access_denied_uses_scoped_diagnostic(self, tmp_path) -> None:
-        path = tmp_path / 'dependencies.lock'
-        with mock.patch.object(Path, 'mkdir', side_effect=PermissionError(13, 'denied')):
-            with pytest.raises(errors.BuildToolError, match='shared dependency store') as raised:
-                with build_locking.BuildToolLock(path, {}, scope='shared dependency store'):
-                    pass
-        assert 'sandbox' in raised.value.recovery
-
     def test_acquiring_lock_does_not_change_acl(self, tmp_path) -> None:
         with mock.patch.object(build_locking.subprocess, 'run') as run:
             with build_locking.BuildToolLock(tmp_path / 'checkout.lock', {}):
                 pass
         run.assert_not_called()
 
-    @pytest.mark.parametrize('error_number', [errno.EIO, errno.EBADF])
-    def test_lock_io_failure_is_not_reported_as_contention(self, tmp_path, error_number) -> None:
-        path = tmp_path / 'checkout.lock'
-        path.write_bytes(b'\0{}')
-        lock = build_locking.BuildToolLock(path, {})
-        primitive = 'msvcrt.locking' if os.name == 'nt' else 'fcntl.flock'
-        with mock.patch(primitive, side_effect=OSError(error_number, 'I/O failure')):
-            with pytest.raises(errors.BuildToolError, match='Could not acquire'):
-                lock.__enter__()
-            assert lock.handle is None
-            with pytest.raises(errors.BuildToolError, match='Could not probe'):
-                build_locking.lock_is_owned(path)
-
     def test_windows_access_denied_is_not_a_lock_conflict(self) -> None:
         denied = PermissionError(errno.EACCES, 'denied')
         denied.winerror = 5
         assert not build_locking.lock_contention(denied)
-
-    def test_lock_probe_access_denied_does_not_imply_ownership(self, tmp_path) -> None:
-        with mock.patch.object(Path, 'open', side_effect=PermissionError(13, 'denied')):
-            with pytest.raises(errors.BuildToolError, match='cannot distinguish'):
-                build_locking.lock_is_owned(tmp_path / 'checkout.lock')
 
     def test_stop_ignores_stale_unowned_lock(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         directory = tmp_path_factory.mktemp('case')

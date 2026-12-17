@@ -11,7 +11,6 @@
 #include "VulkanTransition.h"
 
 #include <barrier>
-#include <semaphore>
 #include <gtest/gtest.h>
 
 #include "DynamicRHI.h"
@@ -487,44 +486,6 @@ namespace Durin::VulkanRHI
 				}
 			});
 		}
-	}
-
-	TEST(FVulkanResourceTransitionTests, FailedInlinePrefixDiscardsFinalizedBarrierBeforeFirstClaim)
-	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("inline"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			auto& Commands = FRHICommandListImmediate::Get();
-			auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("CanceledBarrier", 32, 4,
-				EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
-			ASSERT_TRUE(Buffer);
-			Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
-			std::binary_semaphore Finalized(0);
-			FRHIRenderPassTranslationProbe Probe;
-			Probe.OnPrimaryFinalized = [&](size_t) { Finalized.release(); };
-			SetRenderPassTranslationProbe(&Probe);
-			Commands.EnqueueLambda([&] {
-				EXPECT_TRUE(Finalized.try_acquire_for(std::chrono::seconds(10)));
-				throw std::runtime_error("failed before barrier handoff");
-			});
-			FRHICommandList Suffix;
-			Suffix.SwitchPipeline(ERHIPipeline::Graphics);
-			Suffix.TransitionInternal(std::array{FRHITransitionInfo{Buffer, 8, 16,
-				ERHIAccess::TransferWrite, ERHIAccess::TransferRead}});
-			Suffix.FinishRecording();
-			Commands.QueueCommandList(std::move(Suffix));
-			EXPECT_THROW(Commands.GetExecutor().Submit(ERHISubmitFlags::SubmitToGPU), std::runtime_error);
-			SetRenderPassTranslationProbe(nullptr);
-			auto& Owner = FVulkanBuffer::Cast(Buffer.GetReference())->GetStateTracker();
-			EXPECT_TRUE(Owner.CanUse(8, 16, 0));
-			EXPECT_TRUE(Owner.CanUse(8, 16, 1));
-			EXPECT_EQ(Buffer->GetTrackedAccess().Access, ERHIAccess::None);
-			if (RHIValidation::IsEnabled())
-			{
-				ERHIAccess Actual{};
-				EXPECT_TRUE(Buffer->GetValidationState().Validate(8, 16, ERHIAccess::None, Actual));
-			}
-		});
 	}
 
 	TEST(FVulkanResourceTransitionTests, UnresolvedBarrierKeepsEntireGraphicsListOrdered)

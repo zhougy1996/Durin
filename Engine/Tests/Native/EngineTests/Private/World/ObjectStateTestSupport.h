@@ -63,7 +63,6 @@ namespace Durin::Tests::ObjectState
 			DSceneComponent::OnRegister(); ++Registered;
 			if (RegistrationCallback) RegistrationCallback();
 			if (bRequestCollectionOnRegister) Durin::RequestGarbageCollection();
-			if (bThrowOnRegister) throw std::runtime_error("Injected registration callback failure.");
 			if (bDestroyOnRegister) DestroyComponent();
 		}
 		auto OnUnregister() -> void override { DSceneComponent::OnUnregister(); ++Unregistered; }
@@ -79,7 +78,7 @@ namespace Durin::Tests::ObjectState
 		}
 		uint32 Created = 0, Destroyed = 0, Registered = 0, Unregistered = 0, Initialized = 0, Uninitialized = 0, Begun = 0, Ended = 0;
 		Durin::FVector3 CreatedLocation{0.0};
-		bool bRequestCollectionOnRegister = false, bDestroyOnRegister = false, bThrowOnRegister = false;
+		bool bRequestCollectionOnRegister = false, bDestroyOnRegister = false;
 		bool bUnsupportedInstanceData = false, bTypedInstanceData = false;
 		std::function<void()> RegistrationCallback;
 		auto PostTransacted(const Durin::FTransactionObjectEvent& Event) -> void override { if (TransactionObserver) TransactionObserver(*this, Event); }
@@ -104,7 +103,7 @@ namespace Durin::Tests::ObjectState
 		}
 		int32 GeneratedCount = 1;
 		uint32 ConstructionCalls = 0;
-		bool bFailConstruction = false, bRequestCollectionDuringConstruction = false;
+		bool bRequestCollectionDuringConstruction = false;
 		std::optional<Durin::FVector3> ConstructionLocation;
 		auto PostTransacted(const Durin::FTransactionObjectEvent& Event) -> void override
 		{
@@ -126,7 +125,6 @@ namespace Durin::Tests::ObjectState
 				static_cast<DTransactionLifecycleScene*>(Component)->TransactionObserver = GeneratedTransactionObserver;
 			}
 			if (bRequestCollectionDuringConstruction) Durin::RequestGarbageCollection();
-			if (bFailConstruction) throw std::runtime_error("Injected transaction reconstruction failure.");
 
 		}
 	};

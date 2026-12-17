@@ -3,7 +3,6 @@
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Transactions/Transactor.h"
 #include "Editor/EditorEngine.h"
-#include "Actors/ActorChange.h"
 #include "PropertyEditor/PropertyEditing.h"
 
 #include "DObject/Class.h"
@@ -266,7 +265,6 @@ namespace Durin::Tests::ObjectState
 		}
 		auto Serialize(Durin::FArchive& Archive) -> void override
 		{
-			if (bFailSave && Archive.IsSaving() && Archive.IsTransacting()) { Archive.SetError("Injected capture failure."); return; }
 			if (CaptureTrace && Archive.IsSaving() && Archive.IsTransacting()) CaptureTrace->push_back("serialize");
 			DObject::Serialize(Archive);
 			if (Archive.IsSaving() && Archive.IsTransacting()) ++SerializationSaves;
@@ -275,28 +273,16 @@ namespace Durin::Tests::ObjectState
 			Type.NativeFieldVersion = NativeFieldVersion;
 			auto Field = Durin::EnterArchiveField(Archive, {StaticClass()->GetQualifiedName(), "NativeValue", Type, 1});
 			Archive << NativeValue;
-			if (Archive.IsLoading() && bFailLoadOnce)
-			{
-				bFailLoadOnce = false;
-				Archive.SetError("Injected transaction object load failure.");
-			}
-			if (Archive.IsLoading() && bThrowLoadOnce)
-			{ bThrowLoadOnce = false; throw std::runtime_error("Injected native transaction load exception."); }
 		}
 		uint32 NativeFieldVersion = 1;
 		int32 NativeValue = 0;
 		int32 SerializationSaves = 0;
 		int32 SerializationLoads = 0;
-		bool bFailSave = false;
-		bool bFailLoadOnce = false;
-		bool bThrowLoadOnce = false;
 		bool bRejectNewEdits = false;
 		int32 PropertyNotifications = 0;
-		bool bThrowPropertyNotification = false;
 		auto PostEditChangeProperty(const Durin::FPropertyChangedEvent& Event) -> void override
 		{
 			++PropertyNotifications;
-			if (bThrowPropertyNotification) throw std::runtime_error("Injected property observer failure.");
 			DObject::PostEditChangeProperty(Event);
 		}
 		auto PreEditUndo() -> void override { ++UndoBegins; if (Trace) Trace("pre"); }
@@ -426,23 +412,13 @@ namespace Durin::Tests::ObjectState
 		auto Revert(Durin::DObject*) -> void override
 		{
 			if (ReplayProbe) ReplayProbe();
-			if (bFailUndo) { throw std::runtime_error(Durin::FormatActorChangeError({.Code = Durin::EActorChangeError::InjectedMutation})); }
 			Value = Before;
-			bOverflowed = false;
 		}
 		auto Apply(Durin::DObject*) -> void override
 		{
 			if (ReplayProbe) ReplayProbe();
-			if (bFailRedo)
-			{
-				throw std::runtime_error(Durin::FormatActorChangeError({.Code = Durin::EActorChangeError::InjectedMutation,
-					.CleanupCause = bFailCleanup ? std::make_shared<Durin::FActorChangeError>(
-						Durin::FActorChangeError{.Code = Durin::EActorChangeError::RollbackIncomplete}) : nullptr}));
-			}
 			if (bGrowOnRedo) Payload.resize(8192, 'x');
-			bOverflowed = bOverflowOnRedo;
 			Value = After;
-			if (bThrowRedo) throw std::runtime_error("replay exception fixture");
 		}
 		auto AddReferencedObjects(Durin::FReferenceCollector& Collector) -> void override
 		{
@@ -452,7 +428,7 @@ namespace Durin::Tests::ObjectState
 		}
 		auto GetSize() const -> size_t override
 		{
-			return bOverflowed ? std::numeric_limits<size_t>::max() : Payload.capacity();
+			return Payload.capacity();
 		}
 
 		int& Value;
@@ -460,12 +436,7 @@ namespace Durin::Tests::ObjectState
 		int After = 0;
 		Durin::TObjectPtr<Durin::DObject> Reference;
 		std::string Payload;
-		bool bFailUndo = false;
-		bool bFailRedo = false;
-		bool bFailCleanup = false;
 		bool bGrowOnRedo = false;
-		bool bOverflowOnRedo = false, bOverflowed = false;
-		bool bThrowRedo = false;
 		std::function<void()> ReplayProbe;
 	};
 

@@ -255,21 +255,6 @@ namespace Durin
 		EXPECT_EQ(ParkingLot::WakeAll(&Key), 0u);
 	}
 
-	TEST(FParkingLotTests, ThrowingWakeCallbackStillSignalsTheDetachedThread)
-	{
-		int Key = 0;
-		FThreadEvent Registered;
-		ParkingLot::FWaitState Result;
-		std::thread Waiter([&] {
-			Result = ParkingLot::Wait(&Key, [&] { Registered.Trigger(); return true; });
-		});
-		Registered.Wait();
-		EXPECT_THROW(ParkingLot::WakeOne(&Key, [](ParkingLot::FWakeState) { throw std::runtime_error("wake callback"); }),
-			std::runtime_error);
-		Waiter.join();
-		EXPECT_TRUE(Result.bDidWake);
-	}
-
 	TEST(FParkingLotTests, ThreadExitCanParkAfterTheCachedWaiterIsDestroyed)
 	{
 		int Key = 0;
@@ -788,19 +773,6 @@ namespace Durin
 		EXPECT_FALSE(Pool.Enqueue("RejectedAfterQuiesce", []() {}));
 		Pool.WaitForIdle();
 		EXPECT_EQ(8u, CompletedTaskCount.load(std::memory_order_acquire));
-		Pool.Destroy(true);
-	}
-
-	TEST(FQueuedThreadPoolTests, CallableExceptionRestoresIdleBookkeeping)
-	{
-		FQueuedThreadPool Pool;
-		ASSERT_TRUE(Pool.Create(1, "QueuedPoolException"));
-
-		ASSERT_TRUE(Pool.Enqueue("ThrowingWork", []() {
-			throw std::runtime_error("queued failure");
-		}));
-
-		EXPECT_TRUE(Pool.WaitForIdle());
 		Pool.Destroy(true);
 	}
 

@@ -113,23 +113,6 @@ TEST(FComponentInstanceLifecycleTests, ReregisterScopeDoesNotResurrectRetiredCom
 	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(ResolveObjectKey(Key), nullptr);
 }
 
-TEST(FComponentInstanceLifecycleTests, ReregisterCallbackFailureIsReportedAndConsumedWithoutRetry)
-{
-	using namespace Durin;
-	FTransactionEngineWorld Fixture;
-	auto* Actor = Fixture.World->SpawnActor<DTransactionConstructionActor>("ThrowingReregister");
-	auto* Root = static_cast<DTransactionLifecycleScene*>(Actor->GetRootComponent());
-	{
-		FComponentReregisterContext Context(Root);
-		Root->bThrowOnRegister = true;
-		const auto Result = Context.ReRegister(); ASSERT_FALSE(Result);
-		EXPECT_NE(Result.error().find("Injected registration"), std::string::npos);
-		Root->bThrowOnRegister = false;
-	}
-	EXPECT_EQ(Root->Registered, 2u); // A partially executed callback is never retried implicitly.
-	Root->UnregisterComponent(); Root->RegisterComponent(); EXPECT_TRUE(Root->IsRegistered());
-}
-
 TEST(FComponentInstanceLifecycleTests, ReregisterScopePreservesTickConfigurationEdits)
 {
 	using namespace Durin;

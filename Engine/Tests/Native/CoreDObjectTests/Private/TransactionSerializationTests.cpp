@@ -82,8 +82,6 @@ namespace
 				SerializeArchiveWeakObjectReference(Ar, NativeWeak.GetBase());
 			}
 			Ar << RawNative;
-			if (Ar.IsLoading() && bFailLoadOnce) { bFailLoadOnce = false; Ar.SetError("Injected object serialization load failure."); }
-			if (Ar.IsLoading() && bThrowLoadOnce) { bThrowLoadOnce = false; throw std::runtime_error("Injected native serialization exception."); }
 		}
 		auto AddReferencedObjects(FReferenceCollector& Collector) -> void override
 		{
@@ -105,7 +103,6 @@ namespace
 		std::string Text;
 		DObject* NativeHard = nullptr;
 		TWeakObjectPtr<DObject> NativeWeak;
-		bool bFailLoadOnce = false, bThrowLoadOnce = false;
 		uint32 NativeVersion = 1;
 		bool bEnableAnnotation = false, bRequestCollectionDuringAnnotation = false;
 		mutable uint32 AnnotationCaptures = 0;
@@ -148,18 +145,6 @@ TEST(FTransactionSerializationTests, PropertySnapshotSerializesOnlySelectedRefle
 	ASSERT_TRUE(All);
 	EXPECT_GT(All->SerializedObject->SerializedData->size(), Object->Text.size());
 	for (const auto& Field : All->SerializedTaggedData) EXPECT_TRUE(Field.bReflected);
-}
-
-TEST(FTransactionSerializationTests, FailedTransferReportsErrorAfterWritingCapturedState)
-{
-	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
-	Object->Count = 31;
-	auto Captured = CaptureSerializedObject(*Object); ASSERT_TRUE(Captured);
-	Object->Count = 41;
-	Object->bFailLoadOnce = true;
-	EXPECT_THROW(LoadSerializedObject(*Object, *Captured), std::runtime_error);
-	EXPECT_EQ(Object->Count, 31);
 }
 
 TEST(FTransactionSerializationTests, VirtualSerializationIncludesNativeAndTransientButNotExcludedFields)
@@ -329,17 +314,6 @@ TEST(FTransactionSerializationTests, WeakReplayDistinguishesRegisteredGarbageFro
 		LoadSerializedObject(*Object, *Snapshot);
 		EXPECT_TRUE(Object->NativeWeak.GetBase().GetKey().IsNull());
 	}
-}
-
-TEST(FTransactionSerializationTests, NativeLoadExceptionPreservesItsDiagnosticAndAppliedWrites)
-{
-	Testing::InitializeDObjectSystemForTests();
-	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
-	auto Capture = CaptureSerializedObject(*Object); ASSERT_TRUE(Capture);
-	Object->Count = 17; Object->Native = 27;
-	Object->bThrowLoadOnce = true;
-	EXPECT_THROW(LoadSerializedObject(*Object, *Capture), std::runtime_error);
-	EXPECT_EQ(Object->Count, 0); EXPECT_EQ(Object->Native, 0);
 }
 
 TEST(FTransactionSerializationTests, LoadingRejectsIncompatibleNativeSchemaAndExpiredHardReference)

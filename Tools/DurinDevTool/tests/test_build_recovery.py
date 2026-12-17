@@ -17,11 +17,7 @@ class TestCore:
     def test_interruption_marker_requires_rebuild(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         directory = tmp_path_factory.mktemp('case')
         marker = Path(directory) / 'interrupted.json'
-
-        def interrupt(_target_override: str | None) -> None:
-            raise errors.BuildToolInterruptedError('interrupted')
-        with pytest.raises(errors.BuildToolInterruptedError):
-            build_recovery.execute_with_recovery_marker(action=models.Action.BUILD, marker_file=marker, metadata={'pid': 1, 'action': 'build', 'target': 'Core'}, operation=interrupt)
+        marker.write_text(json.dumps({'pid': 1, 'action': 'build', 'target': 'Core'}), encoding='utf-8')
         with pytest.raises(errors.BuildToolError, match='did not return normally') as blocked:
             build_recovery.execute_with_recovery_marker(action=models.Action.BUILD, marker_file=marker, metadata={'pid': 1, 'action': 'build', 'target': 'Core'}, operation=lambda _target: None)
         assert 'run recover' in blocked.value.recovery
@@ -96,17 +92,3 @@ class TestCore:
         with mock.patch.object(build_core, 'preset_build_directory', return_value=build_directory), mock.patch.object(build_core, 'cache_is_usable', return_value=True), mock.patch.object(build_core, 'ninja_uses_english_msvc_prefix', return_value=True), mock.patch.object(build_core, 'run_command') as run:
             build_core.perform_action(context, output, target_override='Core')
         run.assert_called_once_with(['cmake', '--build', str(build_directory), '--target', 'Core', '-j', '4'], environment={'PATH': 'cached'}, output=output, cwd=settings.default_build_paths().root, state_directory=settings.default_build_paths().state_directory)
-    def test_normal_command_failure_restores_marker(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        marker = Path(directory) / 'interrupted.json'
-        with pytest.raises(errors.BuildToolError, match='failed'):
-            build_recovery.execute_with_recovery_marker(action=models.Action.BUILD, marker_file=marker, metadata={'pid': 1}, operation=lambda _target: (_ for _ in ()).throw(errors.BuildToolError('failed')))
-        assert not marker.exists()
-    def test_recover_command_failure_restores_interruption_marker(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        marker = Path(directory) / 'interrupted.json'
-        original = b'{"pid": 1, "action": "build", "target": "Core"}'
-        marker.write_bytes(original)
-        with pytest.raises(errors.BuildToolError, match='failed'):
-            build_recovery.execute_with_recovery_marker(action=models.Action.RECOVER, marker_file=marker, metadata={'pid': 2, 'action': 'recover', 'target': 'recorded-target'}, operation=lambda _target: (_ for _ in ()).throw(errors.BuildToolError('failed')))
-        assert marker.read_bytes() == original

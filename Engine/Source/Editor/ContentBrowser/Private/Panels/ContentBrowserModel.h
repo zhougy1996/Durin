@@ -33,10 +33,6 @@ namespace Durin::ContentBrowser::Private
 		using FEnumerationDiagnostic = Private::FEnumerationDiagnostic;
 		using FEntryStatusQuery = Private::FEntryStatusQuery;
 
-		using FPathStatusQuery = std::function<std::filesystem::file_status(
-			const std::filesystem::path&,
-			std::error_code&)>;
-
 		using FMountSnapshot = ContentStorage::FContentMountPaths::FMountSnapshot;
 		using FMountPath = ContentStorage::FContentMountPaths::FMountPath;
 		auto RefreshMountSnapshot() -> void;
@@ -100,10 +96,6 @@ namespace Durin::ContentBrowser::Private
 		{
 			EntryStatusQuery = std::move(Query);
 		}
-		auto SetPathStatusQueryForTesting(FPathStatusQuery Query) -> void
-		{
-			PathStatusQuery = std::move(Query);
-		}
 
 	private:
 		auto ApplyItemUpdates(std::span<const FContentBrowserItemDataUpdate> Updates,
@@ -116,9 +108,6 @@ namespace Durin::ContentBrowser::Private
 			FContentBrowserDirectorySnapshot Snapshot) -> void;
 		auto InvalidateDirectoryTree() -> void;
 		auto ReportTaskFailure(std::string Message) -> void;
-		auto QueryPathStatus(
-			const std::filesystem::path& Path,
-			std::error_code& Error) const -> std::filesystem::file_status;
 		auto IsDirectoryAvailable(const std::filesystem::path& Path) const -> bool;
 
 		FContentBrowserSession Session;
@@ -159,6 +148,5 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserItemRange Items;
 		std::vector<FEnumerationDiagnostic> EnumerationDiagnostics;
 		size_t SuppressedEnumerationDiagnosticCount = 0;
-		FPathStatusQuery PathStatusQuery;
 	};
 } // namespace Durin::ContentBrowser::Private

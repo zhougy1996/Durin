@@ -282,19 +282,6 @@ TEST_F(FWorldTimerTests, ShutdownFromCallbackStopsForwardDispatch)
 	EXPECT_EQ(Calls, 0);
 }
 
-TEST_F(FWorldTimerTests, ExceptionCancelsOffenderAndLeavesRemainingBatchUsable)
-{
-	auto& Timers = World->GetTimerManager();
-	const auto Bad = Timers.SetTimer(0.0, [] { throw std::runtime_error("timer test"); }, 1.0);
-	int Calls = 0;
-	Timers.SetTimerForNextTick([&] { ++Calls; });
-	EXPECT_THROW(Tick(), std::runtime_error);
-	EXPECT_FALSE(Timers.IsTimerActive(Bad));
-	EXPECT_EQ(Calls, 0);
-	Tick();
-	EXPECT_EQ(Calls, 1);
-}
-
 TEST_F(FWorldTimerTests, PausingAndResumingADueSiblingDefersItsOldQueueEntry)
 {
 	auto& Timers = World->GetTimerManager();

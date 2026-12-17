@@ -82,7 +82,6 @@ namespace Durin
 		auto InitializeRHI(
 			FDynamicRHI* Backend,
 			bool bThreaded,
-			bool bForceThreadLaunchFailure,
 			bool bOwnsBackendModule,
 			FRHIInitializationContext Context) -> bool
 		{
@@ -114,7 +113,7 @@ namespace Durin
 			if (bThreaded)
 			{
 				RHIThreadOwner = std::make_unique<FRHIThread>();
-				if (bForceThreadLaunchFailure || !RHIThreadOwner->Start())
+				if (!RHIThreadOwner->Start())
 				{
 					DURIN_ERROR("Failed to start RHI thread");
 					ReleaseFailedInitialization(bOwnsBackendModule);
@@ -229,7 +228,7 @@ namespace Durin
 		const auto TryInitialize = [&](ERHIBackend Selection) {
 			FDynamicRHI* Backend = CreateDynamicRHI(Selection);
 			if (!Backend && !GOwnedBackendModuleName) return false;
-			return InitializeRHI(Backend, UseThreadedRHIExecution(), false,
+			return InitializeRHI(Backend, UseThreadedRHIExecution(),
 				GOwnedBackendModuleName != nullptr, Context);
 		};
 		if (TryInitialize(*SelectedBackend)) return true;
@@ -254,7 +253,6 @@ namespace Durin
 	auto RHIInitWithBackendForTests(
 		FDynamicRHI* Backend,
 		bool bThreaded,
-		bool bForceThreadLaunchFailure,
 		FRHIInitializationContext Context) -> bool
 	{
 		requiref(GIsGameThreadIdInitialized && IsInGameThread(),
@@ -262,7 +260,7 @@ namespace Durin
 		requiref(!GRenderingThread,
 			"Stop and join the rendering thread before entering RHI lifecycle operations.");
 		return InitializeRHI(
-			Backend, bThreaded, bForceThreadLaunchFailure, false,
+			Backend, bThreaded, false,
 			std::move(Context));
 	}
 

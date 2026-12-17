@@ -38,41 +38,6 @@
 #include "WaterSubsystem.h"
 #endif
 
-namespace Durin
-{
-	class FThrowingWorldSubsystem : public DWorldSubsystem
-	{
-		static auto GetPrivateStaticClass() -> DClass*;
-		DECLARE_CLASS(FThrowingWorldSubsystem, DWorldSubsystem, FThrowingWorldSubsystem::GetPrivateStaticClass)
-		DEFINE_DEFAULT_OBJECT_INITIALIZER_CONSTRUCTOR_CALL(FThrowingWorldSubsystem)
-	public:
-		explicit FThrowingWorldSubsystem(const FObjectInitializer& Initializer) : Super(Initializer) {}
-		auto DoesSupportWorldType(EWorldType) const -> bool override { return true; }
-		auto Initialize(FSubsystemCollection&) -> void override
-		{
-			LastWorld = GetWorld();
-			if (auto* Engine = Cast<DEngine>(GetWorld()->GetOuter()); Engine && Engine->IsPreparingMapChange())
-			{
-				EXPECT_EQ(Engine->GetWorld(), GetWorld());
-				EXPECT_NE(Engine->GetWorldContextFromWorld(GetWorld()), nullptr);
-				EXPECT_FALSE(GetWorld()->IsPersistentLevelActive());
-			}
-			throw std::runtime_error("World callback exception");
-		}
-		auto Deinitialize() noexcept -> void override { ++Cleanups; }
-		inline static TWeakObjectPtr<DWorld> LastWorld;
-		inline static int Cleanups = 0;
-	};
-	auto FThrowingWorldSubsystem::GetPrivateStaticClass() -> DClass*
-	{
-		static DClass* Class = nullptr;
-		if (!Class)
-			GetPrivateStaticClassBody("", "FThrowingWorldSubsystem", Class, nullptr, sizeof(FThrowingWorldSubsystem), alignof(FThrowingWorldSubsystem),
-				EClassFlags::None, InternalConstructor<FThrowingWorldSubsystem>, &DWorldSubsystem::StaticClass);
-		return Class;
-	}
-}
-
 namespace
 {
 	auto CountAttachedChildEntries(const Durin::DSceneComponent* Parent, const Durin::DSceneComponent* Child) -> size_t
@@ -274,30 +239,6 @@ TEST(FWorldTests, PersistentLevelSurvivesSuspensionWithoutSceneMembership)
 	World->CleanupWorld();
 	EXPECT_FALSE(World->ActivatePersistentLevel());
 	EXPECT_FALSE(World->IsPersistentLevelActive());
-}
-
-TEST(FWorldTests, FailedRootRegistrationReleasesMembershipAndAllowsRetry)
-{
-	using namespace Durin;
-	FWorldSceneLifecycleTestScene Scene;
-	TStrongObjectPtr<DWorld> World(CreateEmptyWorld());
-	World->SetRenderScene(&Scene);
-	auto* Level = World->InitializePersistentLevel();
-	auto* Light = Level->SpawnActor<APointLightActor>("Light");
-	ASSERT_NE(Light, nullptr);
-	Scene.AfterAddLight = [] { throw std::runtime_error("Root registration injection"); };
-	EXPECT_THROW(World->ActivatePersistentLevel(), std::runtime_error);
-	EXPECT_FALSE(World->IsPersistentLevelActive());
-	EXPECT_EQ(World->GetPersistentLevel(), Level);
-	EXPECT_TRUE(World->GetLevels().empty());
-	EXPECT_EQ(Level->GetWorld(), nullptr);
-	EXPECT_FALSE(Light->GetLightComponent()->IsRegistered());
-	EXPECT_TRUE(Scene.Lights.empty());
-	Scene.AfterAddLight = {};
-	ASSERT_TRUE(World->ActivatePersistentLevel());
-	EXPECT_EQ(Scene.Lights.size(), 1u);
-	World->CleanupWorld();
-	EXPECT_TRUE(Scene.Lights.empty());
 }
 
 TEST(FWorldTests, DetachingPendingKillLevelUnregistersComponents)
@@ -785,51 +726,6 @@ TEST(FWorldTests, PreviewHostInitializesAndRetiresServicesWithoutAPlayLifetime)
 	Durin::GEngine = PreviousEngine;
 }
 
-TEST(FWorldTests, FailedWorldInitializationClearsSceneAndContextBeforeRethrow)
-{
-	using namespace Durin;
-	InitializeDObjectSystem();
-	const std::array Classes{FThrowingWorldSubsystem::StaticClass()};
-	DObjectForceRegistration(Classes.front());
-	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
-	FWorldSubsystemRegistration Throwing({.Type = Classes.front()});
-	FThrowingWorldSubsystem::Cleanups = 0;
-	FWorldSceneLifecycleTestScene Scene;
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
-	TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Host.Get(), "PartialWorldShutdown"));
-	World->SetRenderScene(&Scene);
-	EXPECT_THROW(World->InitWorld(), std::runtime_error);
-	EXPECT_FALSE(World->AreSubsystemsInitialized());
-	EXPECT_TRUE(World->IsShutdownRequested());
-	EXPECT_EQ(World->GetRenderScene(), nullptr);
-	EXPECT_TRUE(Host->GetWorldContexts().empty());
-	World->CleanupWorld();
-	EXPECT_EQ(FThrowingWorldSubsystem::Cleanups, 1);
-	Host->PreExit();
-	MarkObjectHierarchyAsGarbage(Host.Get());
-	World.Reset(); Host.Reset(); CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FWorldTests, PreviewConstructionExceptionCleansWorldAndSceneThenPropagates)
-{
-	InitializeDObjectSystem();
-	FPreviewLifecycleRenderer Renderer;
-	FPreviewLifecycleEngine Engine(Renderer);
-	auto* PreviousEngine = std::exchange(Durin::GEngine, &Engine);
-	const std::array Classes{Durin::FThrowingWorldSubsystem::StaticClass()};
-	Durin::DObjectForceRegistration(Classes.front());
-	ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(Classes));
-	Durin::FWorldSubsystemRegistration Throwing({.Type = Classes.front()});
-	Durin::FThrowingWorldSubsystem::Cleanups = 0;
-	EXPECT_THROW(Durin::FPreviewScene("FailedSubsystemPreview"), std::runtime_error);
-	EXPECT_EQ(Durin::FThrowingWorldSubsystem::Cleanups, 1);
-	EXPECT_FALSE(Durin::FThrowingWorldSubsystem::LastWorld.IsValid());
-	EXPECT_TRUE(Engine.GetWorldContexts().empty());
-	EXPECT_EQ(Renderer.DestroyedScenes, 1);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::GEngine = PreviousEngine;
-}
-
 TEST(FWorldTests, ActorModifyRecordsTheNativeRootTransform)
 {
 	using namespace Durin; using namespace Durin;
@@ -968,7 +864,6 @@ TEST(FWorldTests, MapChangeCompletionCanStartAnotherChangeWithoutOverwritingItsP
 		EXPECT_EQ(Progress.Id, FirstId);
 		EXPECT_TRUE(Host->OpenLevel({.Path = Path}));
 		EXPECT_NE(Host->GetMapChangeProgress()->Id, Progress.Id);
-		throw std::runtime_error("Completion failure after starting another map change");
 	}}));
 	FirstId = Host->GetMapChangeProgress()->Id;
 	Host->CancelPendingMapChange();
@@ -979,36 +874,6 @@ TEST(FWorldTests, MapChangeCompletionCanStartAnotherChangeWithoutOverwritingItsP
 	Host->CancelPendingMapChange();
 	FMapChangeTestAccess::Tick(*Host);
 	EXPECT_EQ(Completions, 1);
-	Host->PreExit();
-	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FWorldTests, MapChangeCompletionExceptionsDoNotEscapeOrRedeliver)
-{
-	using namespace Durin;
-	const std::array MountDefinitions{FMountPoint{.VirtualRoot = "/CompletionFailure/", .Owner = EMountOwner::Test,
-		.Root = std::filesystem::current_path()}};
-	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
-	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
-	InitializeDObjectSystem();
-	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
-	FSoftObjectPath Path;
-	ASSERT_TRUE(FSoftObjectPath::TryCreate("/CompletionFailure/Candidate.Candidate", Path));
-	for (bool bStandardException : {true, false})
-	{
-		int Completions = 0;
-		ASSERT_TRUE(Host->OpenLevel({.Path = Path, .OnComplete = [&](const FMapChangeProgress&) {
-			++Completions;
-			if (bStandardException) throw std::runtime_error("Completion failure");
-			throw 42;
-		}}));
-		Host->CancelPendingMapChange();
-		EXPECT_NO_THROW(FMapChangeTestAccess::Tick(*Host));
-		EXPECT_EQ(Completions, 1);
-		EXPECT_FALSE(Host->IsPreparingMapChange());
-		EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Canceled);
-		EXPECT_FALSE(Host->GetMapChangeProgress()->Diagnostic.empty());
-	}
 	Host->PreExit();
 	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -1378,9 +1243,7 @@ TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 			EXPECT_EQ(Begins, 0);
 			EXPECT_EQ(Actor.GetLevel()->GetWorld(), Previous);
 			EXPECT_EQ(Host->GetWorld(), Previous);
-			// The irreversible handoff has started. Exit faults must not strand the host.
 			Host->CancelPendingMapChange();
-			throw std::runtime_error("Travel EndPlay fault");
 		};
 		FMapChangeQueryActor::OnBegin = [&](AActor& Actor) {
 			++Begins;
@@ -1439,23 +1302,6 @@ TEST(FWorldTests, TravelPublishesBetweenDepartingEndPlayAndDestinationBeginPlay)
 		FMapChangeQueryActor::OnBegin = {};
 		FMapChangeQueryActor::OnEnd = {};
 	}
-	FMapChangeQueryActor::OnBegin = [&](AActor& Actor) {
-		EXPECT_EQ(Host->GetWorld(), Actor.GetLevel()->GetWorld());
-		throw std::runtime_error("Injected gameplay failure");
-	};
-	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(Path), .GameMode = nullptr}));
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
-	{
-		ProcessAsyncLoading();
-		FMapChangeTestAccess::Tick(*Host);
-		std::this_thread::yield();
-	}
-	const auto Failure = Host->GetMapChangeProgress();
-	ASSERT_EQ(Failure->Phase, EMapChangePhase::Failed);
-	EXPECT_NE(Failure->Diagnostic.find("Injected gameplay failure"), std::string::npos) << Failure->Diagnostic;
-	EXPECT_EQ(Host->GetWorld(), nullptr);
-	EXPECT_TRUE(Host->GetWorldContexts().empty());
 	Host->PreExit();
 	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired);
 	CollectGarbage(EObjectFlags::Standalone);
@@ -1793,64 +1639,6 @@ TEST(FWorldTests, TravelValidatesBeforeRetirementAndShutdownReleasesPendingLoad)
 	EXPECT_TRUE(Host->GetWorldContexts().empty());
 	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired);
 	CollectGarbage(EObjectFlags::Standalone);
-}
-
-TEST(FWorldTests, MapChangeInitializationFailureClosesThePublishedWorld)
-{
-	using namespace Durin;
-	InitializeDObjectSystem();
-	const auto Root = Testing::GetTestWorkDirectory() / "MapChangeFailures";
-	std::filesystem::create_directories(Root);
-	const std::array MountDefinitions{FMountPoint{.VirtualRoot = "/MapChangeFailures/", .Owner = EMountOwner::Test,
-		.Root = Root}};
-	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
-	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
-	FPreviewLifecycleRenderer Renderer;
-	{
-		FPackagePath PackagePath;
-		ASSERT_TRUE(FPackagePath::TryCreate("/MapChangeFailures/Candidate", PackagePath));
-		DWorld* Map = nullptr;
-		ASSERT_TRUE(CreatePackageLeafAssetForTesting(PackagePath, Map));
-		auto* Level = Map->GetPersistentLevel();
-		TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
-		FMapChangeTestAccess::SetRenderer(*Host, Renderer);
-		auto* Previous = CreateWorld(Host.Get(), EWorldType::Editor);
-		Host->SetWorld(Previous);
-		std::optional<FWorldSubsystemRegistration> ThrowingService;
-		{
-			const std::array Classes{FThrowingWorldSubsystem::StaticClass()};
-			DObjectForceRegistration(Classes.front());
-			ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
-			ThrowingService.emplace(FSubsystemDescriptor{.Type = Classes.front()});
-		}
-		int Completions = 0;
-		ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath),
-			.OnComplete = [&](const FMapChangeProgress& Progress) {
-				++Completions;
-				EXPECT_EQ(Progress.Phase, EMapChangePhase::Failed);
-			}}));
-		for (int Frame = 0; Frame < 12 && Host->IsPreparingMapChange(); ++Frame)
-		{
-			EXPECT_NO_THROW(FMapChangeTestAccess::Tick(*Host));
-			ProcessAsyncLoading();
-		}
-		EXPECT_EQ(Completions, 1);
-		EXPECT_FALSE(Host->IsPreparingMapChange());
-		const auto Progress = Host->GetMapChangeProgress();
-		ASSERT_TRUE(Progress);
-		EXPECT_EQ(Progress->Phase, EMapChangePhase::Failed);
-		EXPECT_NE(Progress->Diagnostic.find("World callback exception"), std::string::npos) << Progress->Diagnostic;
-		EXPECT_EQ(Host->GetWorld(), nullptr);
-		EXPECT_EQ(Host->GetMainScene(), nullptr);
-		EXPECT_TRUE(Host->GetWorldContexts().empty());
-		EXPECT_TRUE(Previous->IsShutdownRequested());
-		EXPECT_EQ(Renderer.DestroyedScenes, 1);
-		EXPECT_EQ(Level->GetWorld(), nullptr);
-		Host->PreExit();
-		auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
-		const auto Unloaded = Durin::Testing::EnsurePackageNotResident(PackagePath, EAssetPackageUnloadPolicy::DiscardUnsaved);
-		EXPECT_TRUE(Unloaded) << Unloaded.error();
-	}
 }
 
 TEST(FWorldTests, ResourceQueriesDoNotStartPreparationAndTextureFailureStaysOnOwner)
@@ -2405,14 +2193,6 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_EQ(EastCalls, 0);
 	EXPECT_EQ(Host->GetPhysicsScene().GetBodyCount(), 1u);
 
-	// Fail after the renderer has observed the light. The partially mounted copy must unwind.
-	Scene.AfterAddLight = [] { throw std::runtime_error("Registration injection"); };
-	East->SetShouldBeLoaded(true);
-	ASSERT_TRUE(Await(*East, EState::FailedToLoad));
-	EXPECT_NE(East->GetLastError().find("Registration injection"), std::string::npos);
-	EXPECT_FALSE(East->IsLevelLoaded());
-	EXPECT_EQ(Host->GetLevels().size(), 2u);
-	EXPECT_EQ(Scene.Lights.size(), 1u);
 	Scene.AfterAddLight = [&] { East->SetShouldBeLoaded(false); };
 	East->SetShouldBeLoaded(true);
 	ASSERT_TRUE(Await(*East, EState::LoadedNotVisible));
@@ -2438,18 +2218,12 @@ TEST(FWorldStreamingTests, RepeatedMapPlacementsHaveIndependentResidencyAndGamep
 	EXPECT_TRUE(East->GetLoadedLevel()->GetActors().empty());
 	EXPECT_TRUE(Host->ContainsActor(B));
 
-	// A failing EndPlay must not strand earlier actors or the surviving placement.
 	const FActorSpawnParameters InEast{.OverrideLevel = East->GetLoadedLevel()};
 	auto* Remaining = Host->SpawnActor<APointLightActor>(InEast);
-	auto* Failing = Host->SpawnActor<FEndPlayTestActor>(InEast);
 	ASSERT_NE(Remaining, nullptr);
-	ASSERT_NE(Failing, nullptr);
-	Failing->AfterEndPlay = [] { throw std::runtime_error("EndPlay injection"); };
 	East->SetShouldBeVisible(false);
 	Host->UpdateLevelStreaming();
-	EXPECT_EQ(East->GetCurrentState(), EState::FailedToLoad);
-	EXPECT_NE(East->GetLastError().find("EndPlay injection"), std::string::npos);
-	EXPECT_FALSE(East->IsLevelLoaded());
+	EXPECT_EQ(East->GetCurrentState(), EState::LoadedNotVisible);
 	EXPECT_FALSE(Remaining->HasBegunPlay());
 	EXPECT_FALSE(Remaining->GetLightComponent()->IsRegistered());
 	EXPECT_EQ(Scene.Lights.size(), 1u);

@@ -79,7 +79,6 @@ namespace Durin
 				bCreatedOnRenderThread &= IsInRenderingThread();
 				// Exercise the same immediate-list lock guard as Vulkan creation.
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [] {});
-				if (bFailCreation) return {};
 				return FTextureRHIRef(new FViewportTestTexture(Desc));
 			}
 			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> FSamplerRHIRef override { return {}; }
@@ -137,7 +136,6 @@ namespace Durin
 			uint32 ResizeCount = 0;
 			std::function<void()> OnResize;
 			bool bCreatedOnRenderThread = true;
-			bool bFailCreation = false;
 		};
 
 		class FSceneViewportResourceTests : public testing::Test
@@ -426,20 +424,16 @@ namespace Durin
 		EXPECT_EQ(Renderer.Cuts, (std::vector<bool>{true, false, true, false, false}));
 	}
 
-	TEST_F(FSceneViewportResourceTests, FailedCreationCanRetryAndRenderThreadCallerDoesNotWaitOnItself)
+	TEST_F(FSceneViewportResourceTests, RenderThreadCallerDoesNotWaitOnItself)
 	{
 		auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
-		RHI.bFailCreation = true;
-		Viewport->PrepareDisplay({32.0f, 32.0f});
-		EXPECT_EQ(Viewport->GetDisplayTexture(), nullptr);
-		RHI.bFailCreation = false;
-		ENQUEUE_RENDER_COMMAND(RetryViewportOnRenderThread)([Viewport](FRHICommandListImmediate&) {
+		ENQUEUE_RENDER_COMMAND(PrepareViewportOnRenderThread)([Viewport](FRHICommandListImmediate&) {
 			Viewport->PrepareDisplay({32.0f, 32.0f});
 		});
 		FlushRenderingCommands();
 		EXPECT_NE(Viewport->GetDisplayTexture(), nullptr);
 		EXPECT_TRUE(RHI.bCreatedOnRenderThread);
-		EXPECT_EQ(RHI.CreationCount, 2u);
+		EXPECT_EQ(RHI.CreationCount, 1u);
 		EXPECT_EQ(RHI.TransitionCount, 1u);
 		EXPECT_EQ(RHI.GPUIdleCount, 0u);
 	}

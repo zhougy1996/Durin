@@ -39,23 +39,12 @@ namespace Durin
 		FLaunchStartupCommandRequest StartupCommand;
 	};
 
-	// Owns isolated process-entry crash qualification configuration.
-	struct FLaunchCrashTestRequest
-	{
-		std::optional<std::string> NativeCrashFixture;
-		std::optional<std::string> NativeCrashSavedRoot;
-		bool bDisableNativeCrashDump = false;
-		bool bForceNativeCrashCollision = false;
-		bool bFaultNativeCrashWriter = false;
-	};
-
 	// Owns the complete validated process request without retaining argv storage.
 	struct FLaunchRequest
 	{
 		FLaunchProcessCoordinationRequest ProcessCoordination;
 		FEngineStartupParams Host;
 		FLaunchAutomationRequest Automation;
-		FLaunchCrashTestRequest CrashTest;
 		bool bStartupDiagnostics = false;
 	};
 

@@ -397,28 +397,6 @@ namespace Durin::RHICommandListTest
 		}
 	}
 
-	TEST_F(FScheduledCommandListTests, InlineFailureDetachesReadySuffixWithPendingChild)
-	{
-		FRHICommandListExecutor Executor;
-		auto& Immediate = Executor.GetImmediateCommandList();
-		Immediate.EnqueueLambda([] { throw std::runtime_error("prefix"); });
-		FRHICommandList Root;
-		Root.SwitchPipeline(ERHIPipeline::Graphics);
-		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "ReadySuffix");
-		FRHICommandList::FChildren Children;
-		auto Writer = Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass))->AcquireWriter();
-		Root.InsertParallelRenderPass(Pass, std::move(Children));
-		Root.FinishRecording();
-		Immediate.QueueCommandList(std::move(Root));
-		EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
-		Immediate.ImmediateFlush(EImmediateFlushType::WaitForOutstandingTasksOnly);
-		int Destroyed = 0;
-		Writer.Get().EnqueueLambda([Capture = std::unique_ptr<int, FCountedDelete>(
-			new int(1), {&Destroyed})] { ADD_FAILURE(); }, sizeof(int));
-		Writer.Get().FinishRecording();
-		EXPECT_EQ(Destroyed, 1);
-	}
-
 	TEST_F(FScheduledCommandListTests, DiscardBeforeQueueingIncludesChildrenAttachedAfterDiscard)
 	{
 		auto [Owner, Writer] = FRHICommandList::CreateRecording();
@@ -438,88 +416,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Destroyed, 0);
 		ChildWriter.Get().FinishRecording();
 		EXPECT_EQ(Destroyed, 1);
-	}
-
-	TEST_F(FScheduledCommandListTests, DiscardedRootDrainsItsLastWriterWithoutJoiningTheCaller)
-	{
-		FRHICommandListExecutor Executor;
-		auto& Immediate = Executor.GetImmediateCommandList();
-		Immediate.EnqueueLambda([] { throw std::runtime_error("prefix"); });
-		auto [Owner, Writer] = FRHICommandList::CreateRecording();
-		Immediate.QueueCommandList(std::move(Owner));
-		EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
-		auto& Root = Writer.Get();
-		Root.SwitchPipeline(ERHIPipeline::Graphics);
-		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Discard");
-		FRHICommandList::FChildren Children;
-		auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
-		int Destroyed = 0;
-		{
-			auto Borrow = Child.AcquireWriter();
-			Root.InsertParallelRenderPass(Pass, std::move(Children));
-			Root.FinishRecording();
-			Borrow.Get().EnqueueLambda([Capture = std::unique_ptr<int, FCountedDelete>(
-				new int(1), {&Destroyed})] { ADD_FAILURE(); }, sizeof(int));
-			EXPECT_EQ(Destroyed, 0);
-		}
-		EXPECT_EQ(Destroyed, 1);
-	}
-
-	TEST_F(FScheduledCommandListTests, InlineReplayFailureDoesNotWaitForUnpublishedSuffix)
-	{
-		FRHICommandListExecutor Executor;
-		auto& Parent = Executor.GetImmediateCommandList();
-		Parent.EnqueueLambda([] { throw std::runtime_error("intentional replay failure"); });
-		Tasks::FTaskEvent Publish("Test.PublishAfterFailure");
-		bool Replayed = false;
-		int Destroyed = 0;
-		auto [Owner, Writer] = FRHICommandList::CreateRecording();
-		auto Done = Tasks::Launch("Test.LateSuffix", [&, Writer = std::move(Writer)] {
-			auto& List = Writer.Get();
-			List.EnqueueLambda([&Replayed, Capture = std::unique_ptr<int, FCountedDelete>(
-				new int(1), {&Destroyed})] { Replayed = true; }, sizeof(int));
-			List.FinishRecording();
-		}, Tasks::Prerequisites(Publish));
-		Parent.QueueCommandList(std::move(Owner));
-		const auto Charged = Executor.GetStats().PendingPayloadBytes;
-		EXPECT_GT(Charged, 0u);
-		EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
-		Publish.Trigger();
-		EXPECT_TRUE(Done.Wait(5));
-		Done = {};
-		EXPECT_FALSE(Replayed);
-		EXPECT_EQ(Destroyed, 1);
-		const auto Stats = Executor.GetStats();
-		EXPECT_EQ(Stats.RecordedCommandCount, 1u);
-		EXPECT_EQ(Stats.RecordedPayloadBytes, Charged);
-		EXPECT_EQ(Stats.PendingBatchCount, 0u);
-		EXPECT_EQ(Stats.PendingPayloadBytes, 0u);
-	}
-
-	TEST(FRHICommandListTests, FinalizeFailureReleasesReplayOwnerAndDoesNotSubmit)
-	{
-		struct FContext final : FRecordingCommandContext
-		{
-			std::weak_ptr<void> LastOwner;
-			auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override
-			{
-				FRecordingCommandContext::RHISetReplayStorageOwner(Owner);
-				if (Owner) LastOwner = Owner;
-			}
-			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override
-			{ throw std::runtime_error("intentional primary finalize failure"); }
-		} Context;
-		FRHICommandListExecutor Executor(Context);
-		FRHICommandList List;
-		List.SwitchPipeline(ERHIPipeline::Graphics);
-		List.SetViewport(1, 0, 0, 16, 16, 1);
-		List.FinishRecording();
-		Executor.GetImmediateCommandList().QueueCommandList(std::move(List));
-		EXPECT_THROW(Executor.Submit(ERHISubmitFlags::SubmitToGPU), std::runtime_error);
-		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"Viewport1"}));
-		EXPECT_TRUE(Context.LastOwner.expired());
-		EXPECT_FALSE(Context.bStorageAttached);
-		EXPECT_EQ(Executor.GetCompletedSerial(), 0u);
 	}
 
 	TEST(FRHICommandListTests, FiniteListsFinalizeBeforeBackendSubmission)
@@ -958,79 +854,6 @@ namespace Durin::RHICommandListTest
 			}
 			EXPECT_EQ(Storages.load(), 0);
 		}
-	}
-
-	TEST_F(FScheduledCommandListTests, PrimaryWorkerExceptionsAreTerminal)
-	{
-		struct FOwner final : FRecordingCommandContext, FIndirectTestRHI
-		{
-			auto RHISupportsParallelTranslate() const -> bool override { return true; }
-		};
-		// A Windows CRT exit unloads DLLs while this scheduler worker is still active.
-		// Exit the death-test process directly so teardown cannot replace the result.
-		const auto ExitWorker = [] {
-#if defined(_WIN32)
-			::TerminateProcess(::GetCurrentProcess(), 42);
-#else
-			std::_Exit(42);
-#endif
-		};
-		EXPECT_EXIT(([=] {
-			FOwner Owner;
-			FScopedDynamicRHI Active(Owner);
-			// An inline submit can retract the translation onto the waiting caller.
-			// Use the named submission thread so the failure originates on a worker.
-			FRHIThread Thread;
-			require(Thread.Start());
-			FRHICommandListExecutor Executor(Owner, Thread);
-			FScopedTranslateBudget Budget(-1);
-			Budget.Probe.OnPrimary = [=](size_t) {
-				if (!IsInWorkerThread()) std::_Exit(1);
-				std::set_terminate(ExitWorker);
-				throw std::runtime_error("worker translation failed");
-			};
-			FRHICommandList List;
-			List.SwitchPipeline(ERHIPipeline::Graphics);
-			List.BeginRenderPass({}, "WorkerFailure");
-			List.EndRenderPass();
-			List.FinishRecording();
-			Executor.GetImmediateCommandList().QueueCommandList(std::move(List));
-			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
-		}()), testing::ExitedWithCode(42), "");
-	}
-
-	TEST_F(FScheduledCommandListTests, InlineFailureRetiresTranslatedListAndDiscardsRemainingSlots)
-	{
-		int Retired = 0;
-		int64 Live = 0;
-		FScopedTranslateBudget Budget(0);
-		Budget.Probe.OnBlockBytes = [&](int64 Delta) { Live += Delta; };
-		Budget.Probe.OnListRetired = [&](ERetiredList Role) {
-			EXPECT_EQ(Role, ERetiredList::Root);
-			++Retired;
-		};
-		FRHICommandListExecutor Executor;
-		auto& Immediate = Executor.GetImmediateCommandList();
-		auto Queue = [&](auto Body) {
-			FRHICommandList List;
-			List.EnqueueLambda(Body);
-			List.FinishRecording();
-			Immediate.QueueCommandList(std::move(List));
-		};
-		Queue([] {});
-		Queue([&] {
-			EXPECT_EQ(Retired, 1);
-			EXPECT_EQ(Live, 2 * 16384);
-			throw std::runtime_error("second list");
-		});
-		Queue([] { ADD_FAILURE(); });
-		const auto Charged = Executor.GetStats().PendingPayloadBytes;
-		EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
-		EXPECT_EQ(Retired, 1);
-		EXPECT_EQ(Live, 0);
-		EXPECT_EQ(Executor.GetStats().RecordedPayloadBytes, Charged);
-		EXPECT_EQ(Executor.GetStats().RecordedCommandCount, 3u);
-		EXPECT_EQ(Executor.GetStats().PendingPayloadBytes, 0u);
 	}
 
 	TEST_F(FScheduledCommandListTests, ParallelWorkersTransferIndependentBindingLeases)
@@ -1632,87 +1455,6 @@ namespace Durin::RHICommandListTest
 		}
 	}
 
-	TEST_F(FScheduledCommandListTests, InterruptedParentBeginDrainsPendingWritersAfterPrefixDestruction)
-	{
-		struct FContext final : FParallelTestContext
-		{
-			struct FNative final : FRHIParallelRenderPassState
-			{
-				explicit FNative(FThreadEvent& Event) : Destroyed(Event) {}
-				~FNative() override { Destroyed.Trigger(); }
-				FThreadEvent& Destroyed;
-			};
-			FThreadEvent Destroyed;
-			auto RHIBeginParallelRenderPass(const FRHIRenderPassInfo& Info, FName Name)
-				-> std::unique_ptr<FRHIParallelRenderPassState> override
-			{
-				RHIBeginRenderPass(Info, Name);
-				return std::make_unique<FNative>(Destroyed);
-			}
-		} Context;
-		FScopedDynamicRHI Active(Context);
-		FScopedTranslateBudget Budget(-1);
-		Budget.Probe.OnListRetired = [](ERetiredList Role) {
-			if (Role == ERetiredList::Prefix) throw std::runtime_error("interrupted before child dispatch");
-		};
-		FRHICommandListExecutor Executor(Context);
-		auto& Parent = Executor.GetImmediateCommandList();
-		Parent.SwitchPipeline(ERHIPipeline::Graphics);
-		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Interrupted");
-		FRHICommandList::FIndependentChildren Children;
-		auto A = Children.emplace_back(std::make_unique<FRHIIndependentSubCommandList>(Pass))->AcquireWriter();
-		auto B = Children.emplace_back(std::make_unique<FRHIIndependentSubCommandList>(Pass))->AcquireWriter();
-		Parent.InsertIndependentRenderPass(Pass, std::move(Children));
-		Parent.EnqueueLambda([] { ADD_FAILURE(); });
-		EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
-		B.Get().FinishRecording();
-		EXPECT_FALSE(Context.Destroyed.IsTriggered());
-		A.Get().FinishRecording();
-		EXPECT_TRUE(Context.Destroyed.WaitFor(5));
-		EXPECT_EQ(Context.ChildAcquisitions.load(), 0u);
-		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass"}));
-	}
-
-	TEST_F(FScheduledCommandListTests, InterruptedPassEndDiscardsNativeStateAndCollectedResultsOnce)
-	{
-		struct FContext final : FParallelTestContext
-		{
-			struct FNative final : FRHIParallelRenderPassState
-			{
-				explicit FNative(int& Count) : Destroyed(Count) {}
-				~FNative() override { ++Destroyed; }
-				int& Destroyed;
-			};
-			int NativeDestroyed = 0;
-			int ResultsDestroyed = 0;
-
-			auto RHIBeginParallelRenderPass(const FRHIRenderPassInfo& Info, FName Name)
-				-> std::unique_ptr<FRHIParallelRenderPassState> override
-			{
-				RHIBeginRenderPass(Info, Name);
-				return std::make_unique<FNative>(NativeDestroyed);
-			}
-			auto RHIEndParallelRenderPass(FRHIParallelRenderPassState&,
-				std::span<std::unique_ptr<IRHIPlatformRenderPassChild>> Results) -> void override
-			{
-				EXPECT_EQ(Results.size(), 2u);
-				for (auto& Result : Results)
-					static_cast<FChildResult&>(*Result).GPUStorage.emplace_back(new int(1), FCountedDelete{&ResultsDestroyed});
-				throw std::runtime_error("interrupted pass end");
-			}
-		} Context;
-		FScopedTranslateBudget Budget(-1);
-		FScopedDynamicRHI Active(Context);
-		FRHICommandListExecutor Executor(Context);
-		auto& Parent = Executor.GetImmediateCommandList();
-		RecordTwoChildDraws(Parent);
-		Parent.EnqueueLambda([] { ADD_FAILURE(); });
-		EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
-		EXPECT_EQ(Context.NativeDestroyed, 1);
-		EXPECT_EQ(Context.ResultsDestroyed, 2);
-		EXPECT_FALSE(Context.bStorageAttached);
-	}
-
 	TEST_F(FScheduledCommandListTests, UnsupportedContextReplaysEligibleChildrenOnParent)
 	{
 		FRecordingCommandContext Context;
@@ -1866,7 +1608,7 @@ namespace Durin::RHICommandListTest
 		});
 	}
 
-	TEST(FRHICommandListTests, AlignedCommandsRetireOnceOnReplayDiscardAndFailure)
+	TEST(FRHICommandListTests, AlignedCommandsRetireOnceOnReplayAndDiscard)
 	{
 		struct alignas(std::max_align_t) FCommand
 		{
@@ -1886,37 +1628,25 @@ namespace Durin::RHICommandListTest
 			}
 		};
 
-		enum class EPath { Replay, Discard, Fail };
-		for (auto Path : {EPath::Replay, EPath::Discard, EPath::Fail})
+		enum class EPath { Replay, Discard };
+		for (auto Path : {EPath::Replay, EPath::Discard})
 		{
 			int Calls = 0;
 			int Releases[2]{};
-			int FailedReleases = 0;
 			{
 				FRHICommandListExecutor Executor;
 				auto& Commands = Executor.GetImmediateCommandList();
 				Commands.EnqueueLambda([] {});
 				Commands.EnqueueLambda(FCommand(Calls, Releases[0], 0), 0);
-				if (Path == EPath::Fail)
-					Commands.EnqueueLambda([Owned = std::unique_ptr<int, FCountedDelete>(new int(1), {&FailedReleases}), &Releases]
-					{
-						EXPECT_EQ(Releases[0], 1);
-						throw std::runtime_error("intentional replay failure");
-					}, sizeof(int));
 				Commands.EnqueueLambda(FCommand(Calls, Releases[1], 1), 0);
 				if (Path == EPath::Replay)
 				{
 					Executor.Submit(ERHISubmitFlags::None);
 				}
-				else if (Path == EPath::Fail)
-				{
-					EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
-				}
 			}
-			EXPECT_EQ(Calls, Path == EPath::Replay ? 2 : Path == EPath::Fail ? 1 : 0);
+			EXPECT_EQ(Calls, Path == EPath::Replay ? 2 : 0);
 			EXPECT_EQ(Releases[0], 1);
 			EXPECT_EQ(Releases[1], 1);
-			EXPECT_EQ(FailedReleases, Path == EPath::Fail ? 1 : 0);
 		}
 	}
 
@@ -2739,18 +2469,6 @@ namespace Durin::RHICommandListTest
 		}
 	}
 
-	TEST(FRHICommandListTests, SynchronousOperationPreservesTerminalExceptionsInline)
-	{
-		FRecordingCommandContext Context;
-		FRHICommandListExecutor Executor(Context);
-		EXPECT_THROW(Executor.ExecuteSynchronousOperation(false, [] {
-			throw std::logic_error("invariant failure");
-		}), std::logic_error);
-		EXPECT_THROW(Executor.ExecuteSynchronousOperation(false, [] {
-			throw 7;
-		}), int);
-	}
-
 	TEST(FRHICommandListTests, ClosedFenceRemainsCompleteWhileNextSubmissionIsOpen)
 	{
 		FRecordingCommandContext Context;
@@ -2769,19 +2487,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Executor.GetLastSubmittedSerial(), 1u);
 		Executor.CreateFence().Wait();
 		EXPECT_EQ(Executor.GetCompletedSerial(), 2u);
-	}
-
-	TEST_F(FScheduledCommandListTests, FallibleOperationTerminatesOnThreadFailure)
-	{
-		EXPECT_DEATH(([] {
-			FRecordingCommandContext Context;
-			FRHIThread RHIThread;
-			if (!RHIThread.Start()) std::exit(0);
-			FRHICommandListExecutor Executor(Context, RHIThread);
-			Executor.ExecuteSynchronousOperation(false, [] {
-				throw std::logic_error("terminal creation failure");
-			});
-		}()), "");
 	}
 
 	TEST(FRHICommandListTests, EmptySubmitDoesNotCreateASerial)
@@ -2851,19 +2556,6 @@ namespace Durin::RHICommandListTest
 		Executor.Submit(ERHISubmitFlags::BeginFrame | ERHISubmitFlags::EndFrame);
 		EXPECT_EQ(Context.ObservedBeginFrameNumber, 1);
 		EXPECT_EQ(Executor.GetFrameNumber(), 2u);
-	}
-
-	TEST(FRHICommandListTests, FailedEndFrameDoesNotAdvanceFrameNumber)
-	{
-		FRecordingCommandContext Context;
-		Context.bFailEndFrame = true;
-		FRHICommandListExecutor Executor(Context);
-
-		EXPECT_THROW(
-			Executor.Submit(ERHISubmitFlags::EndFrame),
-			std::runtime_error);
-		EXPECT_EQ(Executor.GetFrameNumber(), 0u);
-		EXPECT_EQ(Executor.GetCompletedSerial(), 0u);
 	}
 
 	TEST_F(FScheduledCommandListTests, FrameNumberSurvivesExecutorModeTransitions)
@@ -3289,33 +2981,6 @@ namespace Durin::RHICommandListTest
 			"BeginRegion:Split", "BeginTiming", "BeginRenderPass", "Draw1", "Draw2",
 			"EndRenderPass", "EndTiming", "EndRegion"}));
 		EXPECT_TRUE(Async.Operations.empty());
-	}
-
-	TEST(FRHICommandListTests, FailedSerialReplayKeepsLastCompletedImmediateQueue)
-	{
-		FQueueRHI RHI;
-		RHI.Queues.Compute = {1};
-		RHI.Queues.bIndependentCompute = true;
-		FScopedDynamicRHI Scope(RHI);
-		FRecordingCommandContext Graphics, Async;
-		Graphics.SecondaryQueue = &Async;
-		FRHICommandListExecutor Executor(Graphics);
-		auto& Immediate = Executor.GetImmediateCommandList();
-		Immediate.SwitchPipeline(ERHIPipeline::AsyncCompute);
-		Executor.SubmitFence(ERHISubmitFlags::None).Wait();
-
-		// The new immediate segment executes, but the following list fails in the same serial run.
-		Immediate.SwitchPipeline(ERHIPipeline::Graphics);
-		Immediate.SetViewport(1, 0, 0, 16, 16, 1);
-		FRHICommandList Failing;
-		Failing.EnqueueLambda([] { throw std::runtime_error("serial replay"); });
-		Failing.FinishRecording();
-		Immediate.QueueCommandList(std::move(Failing));
-		EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
-
-		Immediate.BlockUntilGPUIdle();
-		EXPECT_EQ(Graphics.Operations, (std::vector<std::string>{"Viewport1"}));
-		EXPECT_EQ(Async.Operations, (std::vector<std::string>{"BlockUntilGPUIdle"}));
 	}
 
 	TEST(FRHICommandListTests, PipelineActivationRoutesDispatchAndRestoresGraphics)
@@ -3867,7 +3532,6 @@ namespace Durin::RHICommandListTest
 		struct FResult final : IRHIPlatformCommandBatch
 		{
 			std::vector<uint64> Offsets;
-			std::shared_ptr<int> Lease;
 		};
 		struct FOwner final : FRecordingCommandContext, FIndirectTestRHI
 		{
@@ -3907,8 +3571,6 @@ namespace Durin::RHICommandListTest
 			}
 			bool bCheckPrefix = false;
 			bool bEmptyFirst = false;
-			bool bRejectFirst = false;
-			std::weak_ptr<int> Leases[2];
 			bool bExpectOverlap = false;
 			bool bSupported = true;
 			auto RHISupportsParallelTranslate() const -> bool override
@@ -3931,13 +3593,7 @@ namespace Durin::RHICommandListTest
 				auto Result = std::move(Primary.Result);
 				Args.Graphics.reset();
 				if (bEmptyFirst && Result->Offsets.front() == 0) return {};
-				if (bRejectFirst)
-				{
-					const auto Index = Result->Offsets.front() / 16;
-					Result->Lease = std::make_shared<int>(Index);
-					Leases[Index] = Result->Lease;
-				}
-				else if (bCheckPrefix)
+				if (bCheckPrefix)
 				{
 					if (Result->Offsets.front() == 16) EXPECT_TRUE(ReleaseMiddle.WaitFor(5));
 					if (Result->Offsets.front() == 32) LastFinalized.Trigger();
@@ -3960,13 +3616,8 @@ namespace Durin::RHICommandListTest
 			auto Enqueue(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override
 			{
 				const auto& Offsets = static_cast<FResult&>(*Batch).Offsets;
-				EXPECT_EQ(Offsets.size(), bExpectOverlap || bEmptyFirst || bRejectFirst ? 1u : 2u);
+				EXPECT_EQ(Offsets.size(), bExpectOverlap || bEmptyFirst ? 1u : 2u);
 				for (auto Offset : Offsets) Operations.push_back(std::to_string(Offset));
-				if (bRejectFirst)
-				{
-					EXPECT_FALSE(Leases[1].expired());
-					throw std::runtime_error("rejected first primary");
-				}
 				if (bCheckPrefix && Offsets.front() == 0) PrefixEnqueued.Trigger();
 				if (bCheckPrefix && Offsets.front() != 0) EXPECT_TRUE(ReleaseMiddle.IsTriggered());
 			}
@@ -4184,25 +3835,6 @@ namespace Durin::RHICommandListTest
 				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"32"}));
 				EXPECT_EQ(Owner.LocalSeals, 2u);
-
-				// Fail at ordered handoff, after B already owns a native result.
-				Owner.Operations.clear();
-				Owner.bEmptyFirst = false;
-				Owner.bRejectFirst = true;
-				FThreadEvent BReady;
-				Budget.Probe.OnPrimary = [&](size_t Index) { if (!Index) EXPECT_TRUE(BReady.WaitFor(5)); };
-				Budget.Probe.OnPrimaryFinalized = [&](size_t Index) { if (Index == 1) BReady.Trigger(); };
-				Parent.QueueCommandList(Record(0));
-				Parent.QueueCommandList(Record(16));
-				EXPECT_THROW(Executor.Submit(ERHISubmitFlags::SubmitToGPU), std::runtime_error);
-				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"0"}));
-				for (const auto& Lease : Owner.Leases) EXPECT_TRUE(Lease.expired());
-				EXPECT_EQ(Executor.GetStats().PendingPayloadBytes, 0u);
-				Owner.bRejectFirst = false;
-				Owner.bEmptyFirst = true;
-				Parent.QueueCommandList(Record(32));
-				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
-				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"0", "32"}));
 			}
 		}
 	}

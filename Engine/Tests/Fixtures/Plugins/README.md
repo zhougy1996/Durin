@@ -25,12 +25,11 @@ The startup probe exercises the frozen source-plugin admission path. Build
 configuration after Core changes. Deploy the probe with its ordinary dependency
 closure; it deliberately does not link a plugin DLL. Run with the fixture's
 absolute project file and one mode: `success`, `browser`, `reject`,
-`provider-failure`, `save-disable`, or `disabled`. Each invocation needs a fresh
+`save-disable`, or `disabled`. Each invocation needs a fresh
 process because admission is immutable.
 
 Set `DURIN_PLUGIN_FIXTURE_TRACE` to a writable log path to observe start/stop
-ordering. For provider failure, set `DURIN_PLUGIN_FIXTURE_FAIL` to
-`PluginFixtureRuntime`; its startup throws and its shutdown records rollback.
+ordering.
 The dependent Runtime module uses EngineReady, the base uses Providers, and the
 Editor companion uses EditorReady. The probe checks reflection after each
 Runtime phase, rejects early plugin loads, verifies edits leave admitted modules

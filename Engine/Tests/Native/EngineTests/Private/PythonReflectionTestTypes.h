@@ -219,8 +219,6 @@ namespace Durin::PythonFixtures
         DFUNCTION(ScriptCallable)
         auto Reject() -> int32 { FScopedEditorScriptCall::Current()->Reject("fixture rejection"); return 0; }
         DFUNCTION(ScriptCallable)
-        auto Throw(const FReflectionValue& Value) -> void { ++Calls; throw std::runtime_error("fixture failure"); }
-        DFUNCTION(ScriptCallable)
         auto Unsupported(Durin::TSoftObjectPtr<Durin::DObject> Value) -> void { ++Calls; }
     };
     DCLASS(ScriptType)

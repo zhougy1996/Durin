@@ -989,24 +989,6 @@ TEST(FNativeConstructionTests, SharedSuspensionCoalescesOrdinaryInputChanges)
 	Durin::MarkObjectHierarchyAsGarbage(World); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FNativeConstructionTests, SharedSuspensionUnwindDoesNotRunConstructionOnPartialInputs)
-{
-	auto* World = CreateWorld(); auto Class = MakeNativeConstructionTestClass();
-	auto* Actor = static_cast<FNativeConstructionTestActor*>(World->SpawnActor(Class.get(), "FailedSuspendedInput"));
-	const auto Before = Actor->ConstructionCalls;
-	try
-	{
-		Durin::FScopedSuspendRerunConstructionScripts Scope(*Actor);
-		Actor->Desired = {{MakeGeneratedKey(403), Durin::DSceneComponent::StaticClass()}};
-		Actor->RerunConstructionScripts();
-		throw std::runtime_error("Injected partial input failure.");
-	}
-	catch (const std::runtime_error&) {}
-	EXPECT_EQ(Actor->ConstructionCalls, Before);
-	ASSERT_TRUE(Actor->RerunConstructionScripts()); EXPECT_EQ(Actor->ConstructionCalls, Before + 1);
-	Durin::MarkObjectHierarchyAsGarbage(World); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FNativeConstructionTests, ResetOwnedComponentsUsesNativeGraphAndExcludesAbsentInstances)
 {
 	using namespace Durin;

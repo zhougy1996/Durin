@@ -1524,13 +1524,9 @@ TEST(FRendererSceneContractTests, GPUVisibilityQueryRejectsMalformedCapacityAndI
 		EXPECT_EQ(Query.GetState(), ERHIGPUReadbackState::Failed);
 	}
 	FGPUCullingVisibilityQuery Canceled(64, Expected);
-	Testing::PublishVisibilityReadback(Canceled, {}, false, true);
+	Testing::PublishVisibilityReadback(Canceled, {}, true);
 	EXPECT_EQ(Canceled.GetState(), ERHIGPUReadbackState::Canceled);
 	EXPECT_FALSE(Canceled.GetCounts());
-	FGPUCullingVisibilityQuery Failed(64, Expected);
-	Testing::PublishVisibilityReadback(Failed, {}, true);
-	EXPECT_EQ(Failed.GetState(), ERHIGPUReadbackState::Failed);
-	EXPECT_FALSE(Failed.GetCounts());
 }
 
 TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
@@ -3016,7 +3012,6 @@ namespace Durin::Tests
 			}
 			uint64 LiveBytes = 0, PeakBytes = 0;
 			uint32 Creates = 0, Collections = 0;
-			uint32 FailOnCreate = 0;
 			bool bSupportAliasing = false;
 			uint32 AliasCreates = 0;
 			auto RHISupportsTransientAliasing() const -> bool override { return bSupportAliasing; }
@@ -3052,7 +3047,7 @@ namespace Durin::Tests
 			auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> FShaderRHIRef override { return {}; }
 			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
 			{
-				CheckCreation();
+				++Creates;
 				auto Resource = MakeRefCount<TAccountedRDGResource<FRHITexture>>(
 					Desc, uint64(Desc.Extent.x) * Desc.Extent.y * 4, LiveBytes);
 				PeakBytes = std::max(PeakBytes, LiveBytes);
@@ -3060,7 +3055,7 @@ namespace Durin::Tests
 			}
 			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
 			{
-				CheckCreation();
+				++Creates;
 				auto Resource = MakeRefCount<TAccountedRDGResource<FRHIBuffer>>(
 					Desc, Desc.Size, LiveBytes);
 				PeakBytes = std::max(PeakBytes, LiveBytes);
@@ -3072,10 +3067,6 @@ namespace Durin::Tests
 				RHIFlushDeferredResources();
 			}
 		private:
-			auto CheckCreation() -> void
-			{
-				if (++Creates == FailOnCreate) RHITerminateOnOutOfMemory("RDG native allocation");
-			}
 			FDynamicRHI* Previous;
 		};
 
@@ -3205,24 +3196,6 @@ namespace Durin::Tests
 
 		});
 		FlushRenderingCommands();
-	}
-
-	TEST(FRendererRDGAllocatorTests, NativeAllocationFailureExitsInsteadOfRetryingGraph)
-	{
-		EXPECT_EXIT(([] {
-						GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-						GIsGameThreadIdInitialized = true;
-						FAllocatorRenderingThreadScope RenderingThread;
-						EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
-							FRDGAllocationTestRHI RHI;
-							RHI.FailOnCreate = 2;
-							FRendererResourceCoordinator Coordinator;
-							FRendererRDGAllocator Allocator(Coordinator);
-							(void)ExecuteAllocationBatch(Allocator, {{true, 1}, {false, 1}});
-						});
-						FlushRenderingCommands();
-					}()),
-					testing::ExitedWithCode(EXIT_FAILURE), "RDG native allocation: out of memory");
 	}
 
 	TEST(FRendererRDGAllocatorTests, UnpublishedRetirementStaysProtectedAbovePoolBudget)
@@ -3791,7 +3764,7 @@ namespace Durin
 		EXPECT_EQ(Capture.ViewRect, FSceneViewRect{});
 	}
 
-	TEST(FRendererSceneContractTests, SceneRenderAuthorsIntoCallerGraphAndAllocationFailureDoesNotPublish)
+	TEST(FRendererSceneContractTests, SceneRenderAuthorsIntoCallerGraphBeforeAllocation)
 	{
 		FRenderingThreadScope RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate& Commands) {

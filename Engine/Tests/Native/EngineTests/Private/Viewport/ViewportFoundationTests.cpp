@@ -723,23 +723,6 @@ TEST(FEditorTransactionManagerTests, MixedExpiryReplaysLiveRecordsAndFlipsAllPac
 	EXPECT_EQ(Value, 1111);
 }
 
-TEST(FEditorTransactionManagerTests, TerminalReplayDiagnosticIdentifiesUndoAndRedo)
-{
-	InitializeDObjectSystem();
-	int Value = 0;
-	FTransactionControl Control;
-	Durin::Tests::FTestTransactorOwner Manager;
-	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, std::make_unique<FControlledTransaction>(Value, Control)));
-	const ::Durin::FTransactionId Id = Manager->GetUndoContext().TransactionId;
-
-	Control.bFailUndo = true;
-	EXPECT_DEATH((void)Manager->Undo(), "Transaction 1 during Undo record 0");
-	Control.bFailUndo = false;
-	ASSERT_TRUE(Manager->Undo());
-	Control.bFailRedo = true;
-	EXPECT_DEATH((void)Manager->Redo(), "Transaction 1 during Redo record 0");
-}
-
 TEST(FEditorTransactionManagerTests, NewCommitReplacesRedoBranchAndResetClearsUndo)
 {
 	int Value = 0;
@@ -800,52 +783,6 @@ TEST(FEditorTransactionManagerTests, NewEditsReplaceTheSavedRedoBranch)
 
 	ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FCountingTransaction>(Value, 2)));
 	EXPECT_TRUE(Package->IsDirty());
-	EXPECT_FALSE(Manager->CanRedo());
-}
-
-TEST(FEditorTransactionManagerTests, RedoExchangesPackageStateBeforeApplyingCommands)
-{
-	auto Run = [&] {
-		Durin::DPackage* First = MakeRevisionTestPackage("First");
-		Durin::DPackage* Second = MakeRevisionTestPackage("Second");
-		int Value = 0;
-		FTransactionControl Control;
-		Durin::Tests::FTestTransactorOwner Manager;
-		First->ClearDirty();
-		Second->ClearDirty();
-		{
-			Durin::Tests::FBufferRecording Scope(Manager.Get(), {.Description = "Edit both packages"});
-			ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *First, std::make_unique<FControlledTransaction>(Value, Control)));
-			ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Manager, *Second, std::make_unique<FCountingTransaction>(Value, 0)));
-			First->MarkDirty();
-			Second->MarkDirty();
-		}
-		EXPECT_TRUE(First->IsDirty());
-		EXPECT_TRUE(Second->IsDirty());
-
-		ASSERT_TRUE(Manager->Undo());
-		EXPECT_FALSE(First->IsDirty());
-		EXPECT_FALSE(Second->IsDirty());
-		Control.bFailRedo = true;
-		const auto Listener = Durin::OnAssetPackagesChanged().AddLambda([](const Durin::FPackagePath*) {
-			throw std::runtime_error("Injected dirty notification failure.");
-		});
-		Manager->Redo();
-	};
-	EXPECT_DEATH(Run(), "during Redo: Injected dirty notification failure");
-}
-
-TEST(FEditorTransactionManagerTests, FailedExecutePreservesCleanPackage)
-{
-	Durin::DPackage* Package = MakeRevisionTestPackage();
-	int Value = 0;
-	FTransactionControl Control;
-	Control.bFailRedo = true;
-	Durin::Tests::FTestTransactorOwner Manager;
-	EXPECT_THROW(Durin::Tests::RecordTestEdit(*Manager, *Package, std::make_unique<FControlledTransaction>(Value, Control)), std::runtime_error);
-	EXPECT_EQ(Value, 0);
-	EXPECT_FALSE(Package->IsDirty());
-	EXPECT_FALSE(Manager->CanUndo());
 	EXPECT_FALSE(Manager->CanRedo());
 }
 

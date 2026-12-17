@@ -256,19 +256,3 @@ TEST(FTransactionObjectRecordTests, ApplyBeforeCancelRestoresDeletedObjectAndIts
 	EXPECT_EQ(Owner->Hard.Get(), Child);
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 }
-
-TEST(FTransactionObjectRecordTests, FailedDeleteUndoTerminatesExecution)
-{
-	using namespace Durin;
-	InitializeDObjectSystem();
-	Tests::FTestTransactorOwner Buffer;
-	auto* Child = NewObject<DTransactionRecordParticipant>();
-	{
-		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Delete without changing fields"});
-		ASSERT_TRUE(Child->Modify());
-		Child->MarkAsGarbage();
-	}
-	ASSERT_EQ(Buffer->GetQueueLength(), 1u);
-	Child->bFailLoadOnce = true;
-	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
-}

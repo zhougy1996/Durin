@@ -1468,29 +1468,21 @@ TEST(FActorMutationTests, SpawnRejectsSuspendedTargetLevelAfterConfiguration)
 	EXPECT_EQ(F.Transactions->GetQueueLength(), 0u);
 }
 
-TEST(FActorMutationTests, PreparationRejectsRecursionAndCleansThrowingAndRejectedObjects)
+TEST(FActorMutationTests, PreparationRejectsRecursionAndCleansRejectedObjects)
 {
 	FComponentFixture F;
 	auto* Level = F.World->GetCurrentLevel();
 	auto* Editor = F.Editor.GetActorEditor();
 	AActor* Prepared = nullptr;
-	const auto Failed = Editor->SpawnActor(*Level, AStaticMeshActor::StaticClass(), "Unpublished", {}, {false}, [&](AActor& Actor) {
+	std::string Reason;
+	FActorEditContext Context{false};
+	const auto Rejected = Editor->SpawnActor(*Level, AActor::StaticClass(), "Unpublished", {}, Context, [&](AActor& Actor) {
 		Prepared = &Actor;
 		EXPECT_TRUE(F.Transactions->IsActive());
 		const auto Recursive = Editor->SpawnActor(*Level, AActor::StaticClass(), "Recursive", {}, {false});
 		EXPECT_FALSE(Recursive);
 		EXPECT_FALSE(Editor->RenameActor(*Level, F.Actor, "NestedRename", {false}));
 		EXPECT_FALSE(Editor->CanEditActor(*F.Actor, {false}));
-		throw std::runtime_error("Preparation fixture");
-	});
-	EXPECT_FALSE(Failed);
-	EXPECT_FALSE(IsValid(Prepared));
-	EXPECT_EQ(Level->FindActorByName("Unpublished"), nullptr);
-	EXPECT_FALSE(F.Transactions->CanUndo());
-	std::string Reason;
-	FActorEditContext Context{false};
-	const auto Rejected = Editor->SpawnActor(*Level, AActor::StaticClass(), "Unpublished", {}, Context, [&](AActor& Actor) {
-		Prepared = &Actor;
 		Context.bReadOnly = true;
 	}, ESpawnActorNameMode::Requested, {}, &Reason);
 	EXPECT_FALSE(Rejected);

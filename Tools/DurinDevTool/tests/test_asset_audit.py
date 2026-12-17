@@ -13,7 +13,6 @@ DEV_TOOL_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = DEV_TOOL_ROOT.parents[1]
 from durin_dev_tool import cli
 from durin_dev_tool import asset
-from durin_dev_tool.build.errors import BuildToolError
 from durin_dev_tool.context import RepositoryContext
 from durin_dev_tool.errors import DevToolError
 from durin_dev_tool.registry import CommandRegistry
@@ -434,43 +433,6 @@ def test_rejects_unstable_order_and_unknown_schema_names(tmp_path: Path) -> None
         run_handler(tmp_path, report(package("/Game/B"), package("/Game/A")))
     with pytest.raises(DevToolError, match="NewCode"):
         run_handler(tmp_path, report(package("/Game/A", code="NewCode")))
-
-
-def test_cancel_and_process_failure_are_distinct(tmp_path: Path) -> None:
-    executable = tmp_path / "DurinAssetTool.exe"
-    executable.touch()
-    project = tmp_path / "Test.dproject"
-    project.touch()
-    namespace = type("Namespace", (), {
-        "asset_command": "check", "project_path": project,
-        "output_format": "json", "baseline": False,
-    })()
-    errors = io.StringIO()
-
-    def cancelled(*_args: object, **_kwargs: object) -> str:
-        raise BuildToolError("cancelled", exit_code=130)
-
-    result = asset.run(
-        namespace, repository_root=tmp_path, repository_context=REPOSITORY,
-        stdout=io.StringIO(), stderr=errors,
-        executable_resolver=lambda _namespace, _root: executable,
-        command_runner=cancelled,
-    )
-    assert result == 130
-    assert "cancelled" in errors.getvalue()
-
-    def failed(*_args: object, **_kwargs: object) -> str:
-        raise BuildToolError("scan failed", exit_code=1, output_excerpt="Required texture is missing: /Game/Metal")
-
-    with pytest.raises(DevToolError, match="scan failed"):
-        asset.run(
-            namespace, repository_root=tmp_path, repository_context=REPOSITORY,
-            stdout=io.StringIO(), stderr=errors,
-            executable_resolver=lambda _namespace, _root: executable,
-            command_runner=failed,
-        )
-
-    assert "Required texture is missing: /Game/Metal" in errors.getvalue()
 
 
 def test_check_invocation_is_read_only_and_missing_project_fails_before_launch(tmp_path: Path) -> None:

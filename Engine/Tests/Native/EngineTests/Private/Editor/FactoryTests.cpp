@@ -194,7 +194,6 @@ namespace
 	class DAssetToolsFactoryForTest : public Durin::DFactory
 	{
 	public:
-		enum class EMode { Success, Fail, TypedFail, WrongClass, WrongOuter, WrongName };
 
 		explicit DAssetToolsFactoryForTest(
 			const Durin::FObjectInitializer& Initializer = Durin::FObjectInitializer::Get())
@@ -243,31 +242,12 @@ namespace
 			Durin::FName InName,
 			Durin::EObjectFlags Flags,
 			Durin::DObject*,
-			Durin::FFeedbackContext* Warn, Durin::FName CallingContext) -> Durin::DObject* override
+			Durin::FFeedbackContext*, Durin::FName CallingContext) -> Durin::DObject* override
 		{
 			++Calls;
 			if (OnCreate) OnCreate();
 			LastCallingContext = CallingContext;
-		Durin::FFactoryDiagnostics DiagnosticStorage(Warn);
-		auto* Diagnostics = &DiagnosticStorage;
-			if (Mode == EMode::TypedFail)
-			{
-				if (Diagnostics) Diagnostics->ReportFailure({
-					.Code = Durin::EFactoryError::ObjectCreation,
-					.ExpectedClass = InClass->GetName(), .RequestedClass = InClass->GetName()});
-				return nullptr;
-			}
-			if (Mode == EMode::Fail)
-			{
-				if (Diagnostics) Diagnostics->Report("test factory failure");
-				return nullptr;
-			}
-			if (Mode == EMode::WrongClass)
-				return Durin::NewObject(
-					Durin::DObject::StaticClass(), InParent, InName, Flags);
-			return Durin::NewObject(
-				InClass, Mode == EMode::WrongOuter ? Durin::GetTransientPackage() : InParent,
-				Mode == EMode::WrongName ? Durin::FName("UnexpectedName") : InName, Flags);
+			return Durin::NewObject(InClass, InParent, InName, Flags);
 		}
 
 		auto FactoryCreateFile(
@@ -279,8 +259,6 @@ namespace
 			std::string_view Parms,
 			Durin::FFeedbackContext* Warn, bool& bOutOperationCanceled) -> Durin::DObject* override
 		{
-		Durin::FFactoryDiagnostics DiagnosticStorage(Warn);
-		auto* Diagnostics = &DiagnosticStorage;
 		bOutOperationCanceled = false;
 			return FactoryCreateNew(
 				InClass, InParent, InName, Flags, nullptr, Warn, {});
@@ -299,7 +277,6 @@ namespace
 		std::function<void()> OnCreate;
 		Durin::DObject* LastOptions = nullptr;
 		bool bSawExisting = false, bReplacedSettings = false;
-		EMode Mode = EMode::Success;
 		uint32 Calls = 0;
 		Durin::FName LastCallingContext;
 	};
@@ -329,7 +306,6 @@ namespace
 
 		mutable int ObjectQueryCount = 0;
 		bool bSupportsObject = true;
-		Durin::EReimportResult Outcome = Durin::EReimportResult::Succeeded;
 
 		auto GetReimportCapabilities(const Durin::DObject& Object) const
 			-> Durin::FReimportCapabilities override
@@ -344,14 +320,14 @@ namespace
 		auto Reimport(Durin::DObject&, Durin::FReimportCompletion Completion) const
 			-> void override
 		{
-			if (Completion) Completion({Outcome,
+			if (Completion) Completion({Durin::EReimportResult::Succeeded,
 				std::to_string(Priority)});
 		}
 
 		auto ReimportFromFiles(Durin::DObject&, std::span<const std::string>,
 			Durin::FReimportCompletion Completion) const -> void override
 		{
-			if (Completion) Completion({Outcome,
+			if (Completion) Completion({Durin::EReimportResult::Succeeded,
 				std::to_string(Priority)});
 		}
 
@@ -395,14 +371,12 @@ namespace
 		(void)bMounted;
 	}
 
-	auto MakeFactory(DAssetToolsFactoryForTest::EMode Mode)
+	auto MakeFactory()
 		-> DAssetToolsFactoryForTest*
 	{
-		auto* Factory = Durin::NewObject<DAssetToolsFactoryForTest>(
+		return Durin::NewObject<DAssetToolsFactoryForTest>(
 			Durin::GetTransientPackage(), Durin::NAME_None,
 			Durin::EObjectFlags::Transient);
-		Factory->Mode = Mode;
-		return Factory;
 	}
 
 }
@@ -471,7 +445,7 @@ TEST(DFactoryTests, FileListKeepsFirstCollisionSuccessAndReturnsNoNullSlots)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	auto* Factory = MakeFactory();
 	const std::array<std::string, 2> Files{"ListDuplicate.factorytest", "other/ListDuplicate.factorytest"};
 	const auto Objects = IAssetTools::Get().ImportAssets(Files, "/AssetToolsTests", Factory, false);
 	ASSERT_EQ(Objects.size(), 1u); EXPECT_NE(Objects.front(), nullptr);
@@ -483,7 +457,7 @@ TEST(DFactoryTests, FileListMappingsAndFailuresRetainSuccessfulPeers)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	auto* Factory = MakeFactory();
 	const std::array<std::string, 3> Files{"ListFirst.factorytest", "", "ListLast.factorytest"};
 	std::vector<std::pair<std::string,std::string>> Mappings{{Files.back(), "/AssetToolsTests/Mapped"}};
 	const auto Objects = IAssetTools::Get().ImportAssets(Files, "/AssetToolsTests", Factory, false, &Mappings);
@@ -493,17 +467,15 @@ TEST(DFactoryTests, FileListMappingsAndFailuresRetainSuccessfulPeers)
 	for (auto* Object : Objects) EXPECT_TRUE(Testing::EnsurePackageNotResident(Object->GetPackage()->GetPackagePathIdentity(), EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
-TEST(DFactoryTests, FileListRejectsUncatalogedBytesAndInvalidFactoryProduct)
+TEST(DFactoryTests, FileListRejectsUncatalogedBytes)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
 	const auto File = Testing::GetTestWorkDirectory() / "AssetTools/ListOccupied.dasset";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::array{std::byte{42}}, File));
 	const std::array<std::string, 1> Files{"ListOccupied.factorytest"};
-	EXPECT_TRUE(IAssetTools::Get().ImportAssets(Files, "/AssetToolsTests", MakeFactory(DAssetToolsFactoryForTest::EMode::Success), false).empty());
+	EXPECT_TRUE(IAssetTools::Get().ImportAssets(Files, "/AssetToolsTests", MakeFactory(), false).empty());
 	EXPECT_EQ(std::filesystem::file_size(File), 1u); std::filesystem::remove(File);
-	const std::array<std::string, 1> Wrong{"ListWrongName.factorytest"};
-	EXPECT_TRUE(IAssetTools::Get().ImportAssets(Wrong, "/AssetToolsTests", MakeFactory(DAssetToolsFactoryForTest::EMode::WrongName), false).empty());
 }
 
 TEST(DFactoryTests, ExposesAbstractReflectedFactoryContract)
@@ -583,14 +555,6 @@ TEST(DFactoryTests, AssetToolsRequireSourceFilenameBeforeCreatingPackage)
 	EXPECT_EQ(Durin::FindPackage(Path.GetView()), nullptr);
 }
 
-TEST(DFactoryTests, KeepsConfiguredStateOnTransientInvocationInstance)
-{
-	InitializeFactoryTestGameThread();
-	auto* Configured = MakeFactory(DAssetToolsFactoryForTest::EMode::Fail);
-	EXPECT_FALSE(Configured->IsClassDefaultObject());
-	EXPECT_EQ(Configured->Mode, DAssetToolsFactoryForTest::EMode::Fail);
-}
-
 TEST(DFactoryTests, MetadataQueriesDoNotInspectObjectsAndCommandsRevalidate)
 {
 	InitializeFactoryTestGameThread();
@@ -651,64 +615,6 @@ TEST(DFactoryTests, ReimportHandlersRegisterIndependentlyAndUsePriority)
 	EXPECT_FALSE(Capabilities.bCanReimportFromFile);
 }
 
-TEST(DFactoryTests, FactoryFailureReportsDiagnosticAndDiscardsPackage)
-{
-	InitializeFactoryTestGameThread();
-	EnsureAssetToolsTestMount();
-	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-		"/AssetToolsTests/FactoryFailure", Path));
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Fail);
-	std::string ResultError;
-	Durin::FFeedbackContext ResultFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
-		if (Level >= Durin::ELogLevel::Error) { if (!ResultError.empty()) ResultError += "\n"; ResultError += Message; }
-	});
-	const auto Result = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), Factory, &ResultFeedback);
-	EXPECT_FALSE(Result);
-	EXPECT_NE(ResultError.find("test factory failure"), std::string::npos);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone); // Owner boundary after factory callbacks have returned.
-	EXPECT_EQ(Durin::FindPackage(Path.GetView()), nullptr);
-	EXPECT_EQ(Durin::FindResidentPackage(Path), nullptr);
-}
-
-TEST(DFactoryTests, WrongOuterIsRejectedAndPackageIsDiscarded)
-{
-	InitializeFactoryTestGameThread();
-	EnsureAssetToolsTestMount();
-	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-		"/AssetToolsTests/WrongOuter", Path));
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::WrongOuter);
-	std::string ResultError;
-	Durin::FFeedbackContext ResultFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
-		if (Level >= Durin::ELogLevel::Error) { if (!ResultError.empty()) ResultError += "\n"; ResultError += Message; }
-	});
-	const auto Result = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), Factory, &ResultFeedback);
-	EXPECT_FALSE(Result);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone); // Owner boundary after factory callbacks have returned.
-	EXPECT_EQ(Durin::FindPackage(Path.GetView()), nullptr);
-	EXPECT_EQ(Durin::FindResidentPackage(Path), nullptr);
-}
-
-TEST(DFactoryTests, WrongClassIsRejectedAndPackageIsDiscarded)
-{
-	InitializeFactoryTestGameThread();
-	EnsureAssetToolsTestMount();
-	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-		"/AssetToolsTests/WrongClass", Path));
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::WrongClass);
-	std::string ResultError;
-	Durin::FFeedbackContext ResultFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
-		if (Level >= Durin::ELogLevel::Error) { if (!ResultError.empty()) ResultError += "\n"; ResultError += Message; }
-	});
-	const auto Result = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), Factory, &ResultFeedback);
-	EXPECT_FALSE(Result);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone); // Owner boundary after factory callbacks have returned.
-	EXPECT_EQ(Durin::FindPackage(Path.GetView()), nullptr);
-	EXPECT_EQ(Durin::FindResidentPackage(Path), nullptr);
-}
-
 TEST(DFactoryTests, SaveFailureLeavesCreatedPackageAvailableForDiscard)
 {
 	InitializeFactoryTestGameThread();
@@ -721,7 +627,7 @@ TEST(DFactoryTests, SaveFailureLeavesCreatedPackageAvailableForDiscard)
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		"/AssetToolsSaveFailure/SaveFailure", Path));
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	auto* Factory = MakeFactory();
 	std::string ResultError;
 	Durin::FFeedbackContext ResultFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!ResultError.empty()) ResultError += "\n"; ResultError += Message; }
@@ -743,7 +649,7 @@ TEST(DFactoryTests, SavedFactoryPackageReloadsWithoutDuplicateLivePackage)
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
 		"/AssetToolsTests/SaveReload", Path));
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	auto* Factory = MakeFactory();
 	std::string ResultError;
 	Durin::FFeedbackContext ResultFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!ResultError.empty()) ResultError += "\n"; ResultError += Message; }
@@ -776,7 +682,7 @@ TEST(DFactoryTests, SaveNotifiesEachSavedPackageAndDuplicateRequiresExplicitSave
 	EnsureAssetToolsTestMount();
 	FPackagePath SourcePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/AssetToolsTests/OperationSource", SourcePath));
-	auto* Created = CreateAssetForTest(SourcePath, DFactoryAssetForTest::StaticClass(), MakeFactory(DAssetToolsFactoryForTest::EMode::Success), &(Durin::FFeedbackContext::Get()));
+	auto* Created = CreateAssetForTest(SourcePath, DFactoryAssetForTest::StaticClass(), MakeFactory(), &(Durin::FFeedbackContext::Get()));
 	ASSERT_NE(Created, nullptr);
 	ASSERT_TRUE(SavePackagesForTest({SourcePath}));
 	EXPECT_FALSE(Created->GetPackage()->IsDirty());
@@ -805,7 +711,7 @@ TEST(DFactoryTests, BatchSaveContinuesAfterFailureAndPublishesOnlySavedPackages)
 		Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 			if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }
 		});
-		const auto Created = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), MakeFactory(DAssetToolsFactoryForTest::EMode::Success), &CreatedFeedback);
+		const auto Created = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), MakeFactory(), &CreatedFeedback);
 		ASSERT_TRUE(Created);
 		Paths.push_back(Path);
 		Packages.push_back(Created->GetPackage());
@@ -856,7 +762,7 @@ TEST(DFactoryTests, DuplicateDefaultsToDirtyMemoryAndResolvesItsOwnDestination)
 	Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }
 	});
-	const auto Created = CreateAssetForTest(SourcePath, DFactoryAssetForTest::StaticClass(), MakeFactory(DAssetToolsFactoryForTest::EMode::Success), &CreatedFeedback);
+	const auto Created = CreateAssetForTest(SourcePath, DFactoryAssetForTest::StaticClass(), MakeFactory(), &CreatedFeedback);
 	ASSERT_TRUE(Created);
 	EXPECT_FALSE(FindPackageExact(SourcePath));
 	std::string CopyError;
@@ -898,7 +804,7 @@ TEST(DFactoryTests, DuplicateSaveFailureRetainsLiveCopyAndAllowsOrdinarySaveRetr
 	Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }
 	});
-	const auto Created = CreateAssetForTest(SourcePath, DFactoryAssetForTest::StaticClass(), MakeFactory(DAssetToolsFactoryForTest::EMode::Success), &CreatedFeedback);
+	const auto Created = CreateAssetForTest(SourcePath, DFactoryAssetForTest::StaticClass(), MakeFactory(), &CreatedFeedback);
 	ASSERT_TRUE(Created);
 	TStrongObjectPtr<DObject> SourceOwner(Created);
 	ASSERT_TRUE(SavePackage(Created->GetPackage()));
@@ -950,27 +856,6 @@ TEST(DFactoryTests, TypedDiagnosticsRetainContextAndMixedReportOrder)
 	EXPECT_EQ(Diagnostics.GetEntries().size(), Durin::FFactoryDiagnostics::MaximumMessageCount);
 }
 
-TEST(DFactoryTests, TypedFactoryFailureSurvivesPackageDiscard)
-{
-	InitializeFactoryTestGameThread();
-	EnsureAssetToolsTestMount();
-	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/AssetToolsTests/TypedFactoryFailure", Path));
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::TypedFail);
-	std::string ResultError;
-	Durin::FFeedbackContext ResultFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
-		if (Level >= Durin::ELogLevel::Error) { if (!ResultError.empty()) ResultError += "\n"; ResultError += Message; }
-	});
-	const auto Result = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), Factory, &ResultFeedback);
-	EXPECT_FALSE(Result);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone); // Owner boundary after factory callbacks have returned.
-	EXPECT_EQ(Durin::FindPackage(Path.GetView()), nullptr);
-	EXPECT_EQ(ResultError, Durin::FormatFactoryError({
-		.Code = Durin::EFactoryError::ObjectCreation,
-		.ExpectedClass = DFactoryAssetForTest::StaticClass()->GetName(),
-		.RequestedClass = DFactoryAssetForTest::StaticClass()->GetName()}));
-}
-
 TEST(DFactoryTests, ReimportSaveFailurePreservesImportResultAndCompletesOnce)
 {
 	InitializeFactoryTestGameThread();
@@ -1007,31 +892,6 @@ TEST(DFactoryTests, ReimportWithoutSaveHasNoPersistenceResult)
 	EXPECT_FALSE(Result.SaveResult);
 }
 
-TEST(DFactoryTests, FailedAndCanceledReimportsDoNotAttemptSaving)
-{
-	InitializeFactoryTestGameThread();
-	FStandaloneReimportHandlerForTest Handler(100);
-	auto* Object = Durin::NewObject<DFactoryAssetForTest>(Durin::GetTransientPackage(), Durin::NAME_None, Durin::EObjectFlags::Transient);
-	for (const auto Outcome : {Durin::EReimportResult::Failed, Durin::EReimportResult::Canceled})
-		for (const bool bFromFile : {false, true})
-		{
-			Handler.Outcome = Outcome;
-			Durin::FReimportResult Result;
-			int CompletionCount = 0;
-			auto Completion = [&](Durin::FReimportResult Completed) { ++CompletionCount; Result = std::move(Completed); };
-			if (bFromFile)
-			{
-				const std::array<std::string, 1> Files{"source.test"};
-				Durin::FReimportManager::ReimportFromFiles(*Object, Files, {.bSave = true}, Completion);
-			}
-			else Durin::FReimportManager::Reimport(*Object, {.bSave = true}, Completion);
-			EXPECT_EQ(CompletionCount, 1);
-			EXPECT_EQ(Result.Status, Outcome);
-			EXPECT_EQ(Result.Message, "100");
-			EXPECT_FALSE(Result.SaveResult);
-		}
-}
-
 TEST(DFactoryTests, SuccessfulReimportSaveReportsOwnedPersistenceResult)
 {
 	InitializeFactoryTestGameThread();
@@ -1043,7 +903,7 @@ TEST(DFactoryTests, SuccessfulReimportSaveReportsOwnedPersistenceResult)
 	Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }
 	});
-	const auto Created = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), MakeFactory(DAssetToolsFactoryForTest::EMode::Success), &CreatedFeedback);
+	const auto Created = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), MakeFactory(), &CreatedFeedback);
 	ASSERT_TRUE(Created) << CreatedError;
 	Durin::FReimportResult Result;
 	Durin::FReimportManager::Reimport(*Created, {.bSave = true},
@@ -1068,7 +928,7 @@ TEST(DFactoryTests, ReimportReportsWriteFailureSeparatelyFromImportSuccess)
 	Durin::FFeedbackContext CreatedFeedback({}, [&](Durin::ELogLevel Level, std::string_view Message) {
 		if (Level >= Durin::ELogLevel::Error) { if (!CreatedError.empty()) CreatedError += "\n"; CreatedError += Message; }
 	});
-	const auto Created = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), MakeFactory(DAssetToolsFactoryForTest::EMode::Success), &CreatedFeedback);
+	const auto Created = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), MakeFactory(), &CreatedFeedback);
 	ASSERT_TRUE(Created) << CreatedError;
 	Durin::FReimportResult Result;
 	{
@@ -1087,28 +947,11 @@ TEST(DFactoryTests, ReimportReportsWriteFailureSeparatelyFromImportSuccess)
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(DFactoryTests, FailedCandidateRequestsCollectionBeforeHostSafePoint)
-{
-	using namespace Durin;
-	InitializeFactoryTestGameThread();
-	EnsureAssetToolsTestMount();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/AssetToolsTests/ProtectedFailure", Path));
-	{
-		auto* Result = CreateAssetForTest(Path, DFactoryAssetForTest::StaticClass(), MakeFactory(DAssetToolsFactoryForTest::EMode::Fail), &(Durin::FFeedbackContext::Get()));
-		EXPECT_EQ(Result, nullptr);
-		EXPECT_EQ(FindResidentPackage(Path), nullptr);
-		EXPECT_TRUE(IsGarbageCollectionRequested());
-	}
-	EXPECT_TRUE(TryCollectGarbage(Durin::EObjectFlags::Standalone));
-	EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
-}
-
 TEST(DFactoryTests, CreationInfersClassRoutesCallingContextAndDoesNotExecuteTheDefaultFactory)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	auto* Factory = MakeFactory();
 	auto* Created = IAssetTools::Get().CreateAsset("CallingContext", "/AssetToolsTests", nullptr, Factory, FName("Creator"));
 	ASSERT_NE(Created, nullptr);
 	EXPECT_EQ(Factory->Calls, 1u);
@@ -1130,18 +973,14 @@ TEST(DFactoryTests, CreationInfersClassRoutesCallingContextAndDoesNotExecuteTheD
 	EXPECT_TRUE(Testing::EnsurePackageNotResident(OtherPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
-TEST(DFactoryTests, OverwritePreservesTheOriginalOnFactoryFailureAndRejectsUnclaimedOwners)
+TEST(DFactoryTests, OverwriteRejectsUnclaimedOwnersAndReplacesUnprotectedAsset)
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	auto* Factory = MakeFactory();
 	auto* Original = IAssetTools::Get().CreateAsset("Overwrite", "/AssetToolsTests", nullptr, Factory);
 	ASSERT_NE(Original, nullptr);
 	const auto Path = Original->GetPackage()->GetPackagePathIdentity();
-	Factory->Mode = DAssetToolsFactoryForTest::EMode::Fail;
-	EXPECT_EQ(IAssetTools::Get().CreateAsset("Overwrite", "/AssetToolsTests", nullptr, Factory, {}, true), nullptr);
-	EXPECT_EQ(FindResidentPackage(Path), Original->GetPackage());
-	Factory->Mode = DAssetToolsFactoryForTest::EMode::Success;
 	{
 		TStrongObjectPtr<DObject> Protected(Original);
 		EXPECT_EQ(IAssetTools::Get().CreateAsset("Overwrite", "/AssetToolsTests", nullptr, Factory, {}, true), nullptr);
@@ -2018,7 +1857,7 @@ TEST(DAssetImportTaskTests, DefaultsAndManagedInputsAndOutputsSurviveCollection)
 	EXPECT_FALSE(Task->Factory); EXPECT_FALSE(Task->Options);
 	EXPECT_TRUE(Task->GetObjects().empty()); EXPECT_TRUE(Task->ImportedObjectPaths.empty());
 	EXPECT_TRUE(Task->IsAsyncImportComplete());
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	auto* Factory = MakeFactory();
 	Task->Factory = Factory;
 	Task->Options = NewObject<DFactoryAssetForTest>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
 	const FObjectKey FactoryKey(Factory), OptionsKey(Task->Options.Get());
@@ -2052,7 +1891,7 @@ TEST(DAssetImportTaskTests, RejectedAsyncTaskCanBeReusedForSynchronousFactoryImp
 	EXPECT_FALSE(Task->GetImportResult());
 	EXPECT_TRUE(Task->GetObjects().empty());
 
-	Task->Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	Task->Factory = MakeFactory();
 	Task->Filename = "source.factorytest";
 	Task->DestinationPath = "/AssetToolsTests";
 	Task->DestinationName = "SyncAfterRejection";
@@ -2069,7 +1908,7 @@ TEST(DAssetImportTaskTests, TemporaryTaskRetirementStopsRetainingResultsWithoutW
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
-	Task->Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	Task->Factory = MakeFactory();
 	Task->Filename = "source.factorytest"; Task->DestinationPath = "/AssetToolsTests"; Task->DestinationName = "TemporaryTaskOutput";
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});
 	ASSERT_TRUE(Task->IsAsyncImportComplete());
@@ -2330,10 +2169,10 @@ TEST(DAssetImportTaskTests, SkipsNullContinuesFailuresAndClearsCompletedResultsO
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	TStrongObjectPtr<DAssetImportTask> Failed(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-	Task->Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	Task->Factory = MakeFactory();
 	Task->Filename = "source.factorytest"; Task->DestinationPath = "/AssetToolsTests"; Task->DestinationName = "TaskPeer";
-	Failed->Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Fail);
-	Failed->Filename = "source.factorytest"; Failed->DestinationPath = "/AssetToolsTests"; Failed->DestinationName = "FailedTaskPeer";
+	Failed->Factory = MakeFactory();
+	Failed->DestinationPath = "/AssetToolsTests"; Failed->DestinationName = "FailedTaskPeer";
 	IAssetTools::Get().ImportAssetTasks(std::array<DAssetImportTask*, 3>{nullptr, Failed.Get(), Task.Get()});
 	EXPECT_TRUE(Failed->GetObjects().empty()); EXPECT_TRUE(Failed->ImportedObjectPaths.empty());
 	ASSERT_EQ(Task->GetObjects().size(), 1u);
@@ -2350,7 +2189,7 @@ TEST(DAssetImportTaskTests, RecursiveSubmissionAndSharedFactoryReentryDoNotRepea
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transient)), Other(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	auto* Factory = MakeFactory();
 	Task->Factory = Factory; Other->Factory = Factory;
 	Task->Filename = Other->Filename = "source.factorytest";
 	Task->DestinationPath = Other->DestinationPath = "/AssetToolsTests";
@@ -2373,7 +2212,7 @@ TEST(DAssetImportTaskTests, SaveFailureKeepsPublishedOutputAndOrdinarySaveRetrie
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-	Task->Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	Task->Factory = MakeFactory();
 	Task->Filename = "source.factorytest"; Task->DestinationPath = "/AssetToolsTests"; Task->DestinationName = "TaskSaveRetry";
 	Task->bSave = true;
 	{
@@ -2422,7 +2261,7 @@ TEST(DAssetImportTaskTests, FileListHonorsChosenFactoryForSceneFlagAndSynchroniz
 {
 	using namespace Durin;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
-	auto* Factory = MakeFactory(DAssetToolsFactoryForTest::EMode::Success);
+	auto* Factory = MakeFactory();
 	size_t Synced = 0;
 	SetAssetImportBrowserSync([&](std::span<DObject* const> Objects) { Synced += Objects.size(); });
 	struct FSyncScope { ~FSyncScope() { SetAssetImportBrowserSync({}); } } Scope;

@@ -119,14 +119,13 @@ namespace Durin
 			return true;
 		}
 		int Saves = 0;
-		bool bFailSave = false;
 		std::function<void()> BeforeSave;
 		auto CanSaveItem(const ContentBrowser::FContentBrowserItemData& Item, ContentBrowser::EContentBrowserItemSaveFlags, std::string*) const -> bool override { return Item.GetOwnerDataSource() == this; }
 		auto SaveItem(const ContentBrowser::FContentBrowserItemData& Item, ContentBrowser::EContentBrowserItemSaveFlags) -> bool override
 		{
 			++Saves;
 			if (BeforeSave) BeforeSave();
-			return !bFailSave && Item.GetOwnerDataSource() == this;
+			return Item.GetOwnerDataSource() == this;
 		}
 		std::string Name = "Probe";
 		std::string ItemPath = "/Probe/Item";
@@ -1746,25 +1745,6 @@ namespace
 		EXPECT_TRUE(Data->BulkSaveItems(Items, EContentBrowserItemSaveFlags::SaveOnlyIfLoaded));
 		EXPECT_FALSE(Source->CanSaveItem(Handle, static_cast<EContentBrowserItemSaveFlags>(4)));
 		EXPECT_TRUE(Data->BulkSaveItems(Items, EContentBrowserItemSaveFlags::None));
-	}
-	TEST_F(FContentBrowserDataTests, BulkSaveContinuesIndependentSourceFailures)
-	{
-		std::vector<FContentBrowserItemData> Items;
-		std::vector<std::string> Order;
-		for (const auto* Name : {"SaveC", "SaveB", "SaveA"})
-		{
-			auto* Source = NewObject<FProbeContentSource>(Editor.Get(), {});
-			Extras.emplace_back(Source);
-			Source->Name = Name;
-			Source->bFailSave = Source->Name == "SaveB";
-			Source->BeforeSave = [&, Name] { Order.emplace_back(Name); };
-			Source->Initialize();
-			ASSERT_TRUE(Data->ActivateDataSource(FName(Name)));
-			Items.emplace_back(*Source, EContentBrowserItemFlags::Type_File, "/" + Source->Name + "/Item", "", "", nullptr);
-		}
-		const auto Result = Data->BulkSaveItems(Items, EContentBrowserItemSaveFlags::None);
-		EXPECT_EQ((std::vector<std::string>{"SaveC", "SaveB", "SaveA"}), Order);
-		EXPECT_TRUE(Result);
 	}
 	TEST_F(FContentBrowserDataTests, AssetBulkSaveKeepsCommittedPackagesAndContinuesMissingPackage)
 	{

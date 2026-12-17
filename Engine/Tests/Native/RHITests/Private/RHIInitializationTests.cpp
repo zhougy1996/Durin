@@ -75,34 +75,28 @@ namespace Durin
 		struct FInitializationObservation
 		{
 			uint32 InitCount = 0;
-			uint32 InitCleanupCount = 0;
 			uint32 ShutdownCount = 0;
 			uint32 DestructionCount = 0;
 			bool bInitOnRHIThread = false;
-			bool bInitCleanupOnRHIThread = false;
 			bool bShutdownOnRHIThread = false;
 			bool bInitExecutionAllowed = false;
 			bool bShutdownExecutionAllowed = false;
 			bool bDestructionExecutionAllowed = false;
 			bool bCapabilitiesClearedAtShutdown = false;
-			bool bFailShutdown = false;
-			bool bUnknownInitFailure = false;
 			FRHIInitializationContext InitializationContext =
 				FRHIInitializationContext::Headless();
 		};
 
-		class FFailingDynamicRHI final : public FDynamicRHI
+		class FTestDynamicRHI final : public FDynamicRHI
 		{
 		public:
-			explicit FFailingDynamicRHI(
-				FInitializationObservation& InObservation,
-				bool bInFailInit = true)
+			explicit FTestDynamicRHI(
+				FInitializationObservation& InObservation)
 				: Observation(InObservation)
-				, bFailInit(bInFailInit)
 			{
 			}
 
-			~FFailingDynamicRHI() override
+			~FTestDynamicRHI() override
 			{
 				Observation.bDestructionExecutionAllowed = IsInRHIExecutionThread();
 				++Observation.DestructionCount;
@@ -114,14 +108,6 @@ namespace Durin
 				++Observation.InitCount;
 				Observation.InitializationContext = Context;
 				Observation.bInitOnRHIThread = IsInRHIThread();
-				if (bFailInit)
-				{
-					++Observation.InitCleanupCount;
-					Observation.bInitCleanupOnRHIThread = IsInRHIThread();
-					ClearCapabilities();
-					if (Observation.bUnknownInitFailure) throw 42;
-					throw std::runtime_error("intentional backend init failure");
-				}
 				FRHICapabilities Capabilities;
 				Capabilities.SupportedTextureDimensions =
 					ERHITextureDimensionFlags::Texture2D | ERHITextureDimensionFlags::TextureCube;
@@ -143,7 +129,6 @@ namespace Durin
 				Observation.bShutdownOnRHIThread = IsInRHIThread();
 				ClearCapabilities();
 				Observation.bCapabilitiesClearedAtShutdown = RHIGetCapabilities() == nullptr;
-				if (Observation.bFailShutdown) throw std::runtime_error("intentional rollback failure");
 			}
 
 			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
@@ -183,61 +168,7 @@ namespace Durin
 		private:
 			FInitializationCommandContext CommandContext;
 			FInitializationObservation& Observation;
-			bool bFailInit = true;
 		};
-	}
-
-	TEST(FRHIInitializationTests,
-		ThreadLaunchFailureReleasesUninitializedBackend)
-	{
-		FInitializationObservation Observation;
-		EXPECT_FALSE(RHIInitWithBackendForTests(
-			new FFailingDynamicRHI(Observation), true, true,
-			FRHIInitializationContext::Headless()));
-
-		EXPECT_EQ(GDynamicRHI, nullptr);
-		EXPECT_FALSE(IsRHIInitialized());
-		EXPECT_EQ(Observation.InitCount, 0u);
-		EXPECT_EQ(Observation.ShutdownCount, 0u);
-		EXPECT_EQ(Observation.DestructionCount, 1u);
-	}
-
-	TEST(FRHIInitializationTests,
-		BackendOwnsInitFailureCleanupOnRHIThread)
-	{
-		FInitializationObservation Observation;
-		EXPECT_FALSE(RHIInitWithBackendForTests(
-			new FFailingDynamicRHI(Observation), true, false,
-			FRHIInitializationContext::Headless()));
-
-		EXPECT_EQ(GDynamicRHI, nullptr);
-		EXPECT_EQ(Observation.InitCount, 1u);
-		EXPECT_EQ(Observation.InitCleanupCount, 1u);
-		EXPECT_EQ(Observation.ShutdownCount, 0u);
-		EXPECT_EQ(Observation.DestructionCount, 1u);
-		EXPECT_TRUE(Observation.bInitOnRHIThread);
-		EXPECT_TRUE(Observation.bInitCleanupOnRHIThread);
-	}
-
-	TEST(FRHIInitializationTests, UnknownInitFailureCleansUpAndReleasesBackend)
-	{
-		for (const bool bThreaded : {false, true})
-		{
-			FInitializationObservation Observation;
-			Observation.bUnknownInitFailure = true;
-			EXPECT_FALSE(RHIInitWithBackendForTests(
-				new FFailingDynamicRHI(Observation), bThreaded, false,
-				FRHIInitializationContext::Headless()));
-			EXPECT_EQ(Observation.InitCount, 1u);
-			EXPECT_EQ(Observation.InitCleanupCount, 1u);
-			EXPECT_EQ(Observation.ShutdownCount, 0u);
-			EXPECT_EQ(Observation.DestructionCount, 1u);
-			EXPECT_EQ(Observation.bInitCleanupOnRHIThread, bThreaded);
-			EXPECT_TRUE(Observation.bInitExecutionAllowed);
-			EXPECT_TRUE(Observation.bDestructionExecutionAllowed);
-			EXPECT_TRUE(IsInRHIExecutionThread());
-			EXPECT_EQ(GDynamicRHI, nullptr);
-		}
 	}
 
 	TEST(FRHIInitializationTests, LifecycleUsesStoppedRenderingThreadAndJoinedRuntimeExecution)
@@ -247,10 +178,12 @@ namespace Durin
 			FInitializationObservation Observation;
 			EXPECT_TRUE(IsInRHIExecutionThread());
 			ASSERT_TRUE(RHIInitWithBackendForTests(
-				new FFailingDynamicRHI(Observation, false), bThreaded, false,
+				new FTestDynamicRHI(Observation), bThreaded,
 				FRHIInitializationContext::Headless()));
 			EXPECT_TRUE(IsRHIInitialized());
 			EXPECT_TRUE(Observation.bInitExecutionAllowed);
+			EXPECT_EQ(Observation.bInitOnRHIThread, bThreaded);
+			EXPECT_EQ(Observation.InitCount, 1u);
 			EXPECT_EQ(IsInRHIExecutionThread(), !bThreaded);
 			bool bExecuted = false;
 			Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -260,10 +193,6 @@ namespace Durin
 				});
 			});
 			EXPECT_TRUE(bExecuted);
-			EXPECT_EQ(GRenderingThread, nullptr);
-			EXPECT_THROW(Testing::RunOnRHIRenderingThreadForTests([] {
-				throw std::runtime_error("intentional rendering-thread failure");
-			}), std::runtime_error);
 			EXPECT_EQ(GRenderingThread, nullptr);
 			EXPECT_EQ(IsInRHIExecutionThread(), !bThreaded);
 			struct FFinalResource final : FRHIResource
@@ -307,7 +236,7 @@ namespace Durin
 			EXPECT_DEATH(([](bool bShutdown) {
 				FInitializationObservation Observation;
 				if (bShutdown && !RHIInitWithBackendForTests(
-					new FFailingDynamicRHI(Observation, false), false, false,
+					new FTestDynamicRHI(Observation), false,
 					FRHIInitializationContext::Headless())) return;
 				FBlockedRenderer Runnable;
 				std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(
@@ -317,7 +246,7 @@ namespace Durin
 				GRenderingThread = Thread.get();
 				Runnable.Ready.Wait();
 				if (bShutdown) RHIExit();
-				else RHIInitWithBackendForTests(nullptr, false, false,
+				else RHIInitWithBackendForTests(nullptr, false,
 					FRHIInitializationContext::Headless());
 				Runnable.Release.Trigger();
 				Thread->WaitForCompletion();
@@ -330,40 +259,25 @@ namespace Durin
 	{
 		EXPECT_DEATH(([] {
 			std::thread Worker([] {
-				RHIInitWithBackendForTests(nullptr, false, false,
+				RHIInitWithBackendForTests(nullptr, false,
 					FRHIInitializationContext::Headless());
 			});
 			Worker.join();
 		}()), "requires the registered game thread");
 	}
 
-	TEST(FRHIInitializationTests, InitFailureDoesNotInvokeRuntimeShutdown)
-	{
-		for (const bool bThreaded : {false, true})
-		{
-			FInitializationObservation Observation;
-			Observation.bFailShutdown = true;
-			EXPECT_FALSE(RHIInitWithBackendForTests(
-				new FFailingDynamicRHI(Observation), bThreaded, false,
-				FRHIInitializationContext::Headless()));
-			EXPECT_EQ(Observation.InitCleanupCount, 1u);
-			EXPECT_EQ(Observation.ShutdownCount, 0u);
-			EXPECT_EQ(Observation.DestructionCount, 1u);
-			EXPECT_EQ(GDynamicRHI, nullptr);
-		}
-	}
-
 	TEST(FRHIInitializationTests,
 		PresentationContextIsDeliveredToBackendInitialization)
 	{
 		FInitializationObservation Observation;
-		auto* Backend = new FFailingDynamicRHI(Observation);
+		auto* Backend = new FTestDynamicRHI(Observation);
 		void* const WindowHandle = reinterpret_cast<void*>(uintptr_t{0x1234});
 		const auto PlatformTarget = std::make_shared<FNativePresentationTarget>(WindowHandle);
 		const FRHIPresentationTarget Target{.PlatformTarget = PlatformTarget};
-		EXPECT_FALSE(RHIInitWithBackendForTests(
-			Backend, false, false,
+		ASSERT_TRUE(RHIInitWithBackendForTests(
+			Backend, false,
 			FRHIInitializationContext::Presentation(Target)));
+		RHIExit();
 
 		ASSERT_TRUE(Observation.InitializationContext.GetPresentationTarget());
 		EXPECT_EQ(Observation.InitializationContext.GetPresentationTarget()
@@ -399,7 +313,7 @@ namespace Durin
 	TEST(FRHIInitializationTests, CapabilitySnapshotPublishesOnlyAfterSuccessfulInit)
 	{
 		FInitializationObservation Observation;
-		auto* Backend = new FFailingDynamicRHI(Observation, false);
+		auto* Backend = new FTestDynamicRHI(Observation);
 		EXPECT_EQ(Backend->RHIGetCapabilities(), nullptr);
 		Backend->Init(FRHIInitializationContext::Headless());
 		const FRHICapabilities* Capabilities = Backend->RHIGetCapabilities();

@@ -144,24 +144,9 @@ namespace Durin::Testing
 			Marker << "completed\n";
 		}
 
-		auto CleanupSuccessfulRun(
-			const std::filesystem::path& WorkDirectory,
-			const bool bReportForcedFailure) -> void
+		auto CleanupSuccessfulRun(const std::filesystem::path& WorkDirectory) -> void
 		{
 			MarkRunSuccessful(WorkDirectory);
-			const char* ForceCleanupFailure =
-				std::getenv("DURIN_TEST_FORCE_CLEANUP_FAILURE");
-			if (ForceCleanupFailure != nullptr
-				&& std::string_view(ForceCleanupFailure) == "1")
-			{
-				if (bReportForcedFailure)
-				{
-					std::cerr << "[ DURIN   ] Failed to clean test work directory "
-						<< WorkDirectory.string() << ": forced cleanup failure\n";
-				}
-				return;
-			}
-
 			std::error_code ErrorCode;
 			std::filesystem::remove_all(WorkDirectory, ErrorCode);
 			if (ErrorCode)
@@ -276,7 +261,7 @@ namespace Durin::Testing
 					return;
 				}
 
-				CleanupSuccessfulRun(WorkDirectory, true);
+				CleanupSuccessfulRun(WorkDirectory);
 			}
 
 		private:
@@ -493,8 +478,6 @@ namespace Durin::Testing
 			IsGoogleTestDeathChild(ArgumentCount, Arguments);
 		const bool KeepWorkArgument =
 			ConsumeFlag(ArgumentCount, Arguments, "--durin-keep-test-work");
-		const bool CrashProbe =
-			ConsumeFlag(ArgumentCount, Arguments, "--durin-crash-after-sandbox-create");
 		const char* KeepWorkEnvironment = std::getenv("DURIN_TEST_KEEP_WORK");
 		const bool KeepWork =
 			KeepWorkArgument
@@ -543,12 +526,6 @@ namespace Durin::Testing
 		std::cout << "[ DURIN   ] Test work directory: "
 			<< WorkDirectory.string() << '\n';
 		std::cout.flush();
-		if (CrashProbe)
-		{
-			// Model a crash by bypassing stack unwinding and listeners without
-			// invoking the interactive Debug CRT abort dialog on Windows.
-			std::_Exit(3);
-		}
 
 		::testing::InitGoogleTest(&ArgumentCount, Arguments);
 		const bool bStartDerivedDataCache = bUsesDerivedDataCache && !GTEST_FLAG_GET(list_tests);
@@ -589,7 +566,7 @@ namespace Durin::Testing
 			&& !KeepWork
 			&& std::filesystem::exists(WorkDirectory))
 		{
-			CleanupSuccessfulRun(WorkDirectory, false);
+			CleanupSuccessfulRun(WorkDirectory);
 		}
 		return Result;
 	}

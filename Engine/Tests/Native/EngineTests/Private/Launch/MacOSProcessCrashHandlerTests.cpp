@@ -43,13 +43,6 @@ TEST(FMacOSProcessCrashHandlerTests, RootPublicationRequiresInstallAndAbsoluteSa
 	ASSERT_TRUE(Durin::InstallMacOSProcessCrashHandler());
 	EXPECT_FALSE(Durin::PublishMacOSProcessCrashRoot("relative/path"));
 	EXPECT_TRUE(Durin::PublishMacOSProcessCrashRoot(
-		Durin::Testing::GetTestWorkDirectory().string(), true));
-	EXPECT_TRUE(Durin::PublishMacOSProcessCrashRoot("relative/path", false));
+		Durin::Testing::GetTestWorkDirectory().string()));
 	Durin::UninstallMacOSProcessCrashHandler();
-}
-
-TEST(FMacOSProcessCrashHandlerTests, UnsupportedFixtureReturnsWithoutFaulting)
-{
-	EXPECT_FALSE(Durin::RunMacOSProcessCrashFixture(""));
-	EXPECT_FALSE(Durin::RunMacOSProcessCrashFixture("unknown"));
 }

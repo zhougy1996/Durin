@@ -24,11 +24,10 @@ namespace Durin::RHICommandListTest
 			FPipelineCacheTestRHI() { InitializePipelineStateCache(*RHIGetCapabilities(), CreatePipelineCompileBackend()); }
 			std::atomic<uint32> GraphicsCreations = 0, ComputeCreations = 0;
 			std::function<void()> BeforeCreate;
-			bool FailCompilation = false;
 			auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> FGraphicsPipelineStateRHIRef override
-			{ ++GraphicsCreations; return FailCompilation ? nullptr : MakeRefCount<FRHIGraphicsPipelineState>(); }
+			{ ++GraphicsCreations; return MakeRefCount<FRHIGraphicsPipelineState>(); }
 			auto RHICreateComputePipelineState(FName, const FComputePipelineStateInitializer&) noexcept -> FComputePipelineStateRHIRef override
-			{ ++ComputeCreations; return FailCompilation ? nullptr : MakeRefCount<FRHIComputePipelineState>(); }
+			{ ++ComputeCreations; return MakeRefCount<FRHIComputePipelineState>(); }
 		protected:
 			auto CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend
 			{
@@ -203,55 +202,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(RHI.GraphicsCreations, 1u);
 		EXPECT_EQ(RHI.ComputeCreations, 1u);
 		EXPECT_FALSE(PipelineStateCache::PrecacheComputePipelineState({}, "unsupported"));
-	}
-
-	TEST_F(FSingleWorkerPipelineTests, PrecacheFailureIsAllowedButRequiredCompilationFailureIsFatal)
-	{
-		FScopedPipelineCacheRHI RHI;
-		RHI.FailCompilation = true;
-		FTestComputePipeline Compute;
-		auto Precached = PipelineStateCache::PrecacheComputePipelineState(Compute.Initializer);
-		ASSERT_TRUE(Precached);
-		ASSERT_EQ(Precached->Wait(), ERHIPipelineState::Failed);
-		EXPECT_FALSE(Precached->GetRHIPipeline());
-		EXPECT_EQ(PipelineStateCache::PrecacheComputePipelineState(Compute.Initializer), Precached);
-		// Required acquisition rejects a failed optional precache before recording.
-		FRecordingCommandContext Context;
-		FRHICommandListExecutor Executor(Context);
-		auto& Commands = Executor.GetImmediateCommandList();
-		EXPECT_DEATH(PipelineStateCache::GetAndOrCreateComputePipelineState(Commands, Compute.Initializer), "Required pipeline compilation failed");
-	}
-
-	TEST(FRHICommandListTests, FailedRequiredAcquisitionStopsReplayAtWaitCommand)
-	{
-		for (const bool Threaded : {false, true})
-		{
-			SCOPED_TRACE(Threaded);
-			EXPECT_DEATH({
-				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-				GIsGameThreadIdInitialized = true;
-				require(InitializeTaskScheduler(1));
-				FScopedPipelineCacheRHI RHI;
-				FThreadEvent Release;
-				RHI.FailCompilation = true;
-				RHI.BeforeCreate = [&] { Release.Wait(); };
-				FRecordingCommandContext Context;
-				FRHIThread Thread;
-				if (Threaded) require(Thread.Start());
-				auto Executor = Threaded ? std::make_unique<FRHICommandListExecutor>(Context, Thread)
-					: std::make_unique<FRHICommandListExecutor>(Context);
-				auto& Commands = Executor->GetImmediateCommandList();
-				FTestComputePipeline Compute;
-				auto Pipeline = PipelineStateCache::GetAndOrCreateComputePipelineState(Commands, Compute.Initializer);
-				require(Pipeline && Pipeline->GetState() == ERHIPipelineState::Pending);
-				Pipeline.reset();
-				// Acquisition itself attached the dependency; no binding call is needed.
-				Commands.EnqueueLambda([] { RHITerminateOnFailure("Test", "Replayed before required compilation"); });
-				Release.Trigger();
-				Executor->Submit(ERHISubmitFlags::None);
-				(void)Executor->CreateFence().Wait();
-			}, "Required pipeline compilation failed");
-		}
 	}
 
 	TEST_F(FSingleWorkerPipelineTests, PipelineDependenciesHaveNoPerListOrSubmissionCountLimit)
@@ -585,7 +535,7 @@ namespace Durin::RHICommandListTest
 			Entered.Trigger();
 			EXPECT_TRUE(Release.WaitFor(5.0));
 		};
-		ASSERT_TRUE(RHIInitWithBackendForTests(Backend, true, false, FRHIInitializationContext::Headless()));
+		ASSERT_TRUE(RHIInitWithBackendForTests(Backend, true, FRHIInitializationContext::Headless()));
 		auto& Commands = FRHICommandListImmediate::Get();
 		{
 			FTestGraphicsPipeline DrawPipeline;

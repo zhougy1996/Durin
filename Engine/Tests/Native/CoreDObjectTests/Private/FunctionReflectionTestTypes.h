@@ -31,7 +31,6 @@ namespace Durin::FunctionFixtures
 	{
 		GENERATED_BODY()
 	public:
-		inline static bool bThrowOnConstruction = false;
 		inline static bool bConstructorWasAligned = false;
 		inline static uint32 Destroyed = 0;
 		inline static uint32 Deallocated = 0;
@@ -39,7 +38,6 @@ namespace Durin::FunctionFixtures
 		explicit DAlignedAllocationTarget(const Durin::FObjectInitializer& Initializer) : DObject(Initializer)
 		{
 			bConstructorWasAligned = reinterpret_cast<uintptr_t>(this) % alignof(DAlignedAllocationTarget) == 0;
-			if (bThrowOnConstruction) throw std::runtime_error("aligned construction failure");
 		}
 		~DAlignedAllocationTarget() override { ++Destroyed; }
 		static auto operator delete(void* Storage, std::align_val_t Alignment) noexcept -> void
@@ -168,9 +166,6 @@ namespace Durin::FunctionFixtures
 			std::unordered_map<std::string, std::vector<FFunctionPayload>>& Output)
 			-> std::unordered_map<std::string, std::vector<FFunctionPayload>>
 		{ Output = Input; Output["result"] = Input.at("input"); return Output; }
-		DFUNCTION()
-		auto ThrowPayload(FFunctionPayload& Output) -> FFunctionPayload
-		{ Output.Text = "changed"; throw std::runtime_error("native payload error"); }
 		DFUNCTION()
 		auto RequestCollectionDuringCall(std::vector<Durin::DObject*> Values) -> std::vector<Durin::DObject*>
 		{ Durin::RequestGarbageCollection(); return Values; }

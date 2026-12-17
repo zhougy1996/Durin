@@ -1,7 +1,5 @@
 #include "LaunchArguments.h"
 
-#include "Misc/Build.h"
-
 namespace Durin
 {
 	namespace
@@ -45,16 +43,6 @@ namespace Durin
 			if (Error != std::errc{} || End != Text.data() + Text.size() || OutValue == 0)
 				return Failure(Option, "requires a positive integer without trailing text");
 			return {.Request = FLaunchRequest{}};
-		}
-
-		auto IsSupportedNativeCrashFixture(std::string_view Fixture) -> bool
-		{
-			return Fixture == "access-read"
-				|| Fixture == "access-write"
-				|| Fixture == "access-execute"
-				|| Fixture == "terminate"
-				|| Fixture == "worker-access-read"
-				|| Fixture == "simultaneous-access";
 		}
 
 		auto ParseSyntax(std::span<const std::string_view> Arguments)
@@ -117,13 +105,6 @@ namespace Durin
 				}
 				else if (Option == "--startup-command" && Equals != std::string_view::npos)
 					Parsed.Request.Automation.StartupCommand.Name = std::string(Value);
-				else if (Option == "--native-crash-fixture" && Equals != std::string_view::npos)
-					Parsed.Request.CrashTest.NativeCrashFixture = std::string(Value);
-				else if (Option == "--native-crash-saved" && Equals != std::string_view::npos)
-					Parsed.Request.CrashTest.NativeCrashSavedRoot = std::string(Value);
-				else if (Argument == "--native-crash-disable-dump") Parsed.Request.CrashTest.bDisableNativeCrashDump = true;
-				else if (Argument == "--native-crash-force-collision") Parsed.Request.CrashTest.bForceNativeCrashCollision = true;
-				else if (Argument == "--native-crash-fault-writer") Parsed.Request.CrashTest.bFaultNativeCrashWriter = true;
 				else return FLaunchArgumentError{2, std::string(Argument), "is not a recognized Launch option"};
 			}
 			return Parsed;
@@ -158,22 +139,6 @@ namespace Durin
 				&& (Request.Automation.ExitAfterTicks || Request.Host.bOpenProjectBrowser))
 				return Failure("--startup-command", "conflicts with tick-exit and project-browser modes");
 
-			FLaunchCrashTestRequest& CrashTest = Request.CrashTest;
-			if (CrashTest.NativeCrashFixture && CrashTest.NativeCrashFixture->empty())
-				return Failure("--native-crash-fixture", "requires a non-empty fixture name");
-			if (CrashTest.NativeCrashFixture
-				&& !IsSupportedNativeCrashFixture(*CrashTest.NativeCrashFixture))
-				return Failure("--native-crash-fixture", "has an unsupported fixture name");
-			if (CrashTest.NativeCrashSavedRoot && CrashTest.NativeCrashSavedRoot->empty())
-				return Failure("--native-crash-saved", "requires a non-empty path");
-#if DURIN_BUILD_SHIPPING
-			if (CrashTest.NativeCrashFixture
-				|| CrashTest.NativeCrashSavedRoot
-				|| CrashTest.bDisableNativeCrashDump
-				|| CrashTest.bForceNativeCrashCollision
-				|| CrashTest.bFaultNativeCrashWriter)
-				return Failure("diagnostic option", "is unavailable in Shipping builds");
-#endif
 			return {.Request = std::move(Request)};
 		}
 	}

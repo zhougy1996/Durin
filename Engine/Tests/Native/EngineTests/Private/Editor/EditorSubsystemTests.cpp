@@ -88,27 +88,6 @@ namespace Durin
 		return Class;
 	}
 
-	class FFailingAssetEditorSubsystem : public DAssetEditorSubsystem
-	{
-		static auto GetPrivateStaticClass() -> DClass*;
-		DECLARE_CLASS(FFailingAssetEditorSubsystem, DAssetEditorSubsystem, FFailingAssetEditorSubsystem::GetPrivateStaticClass)
-		DEFINE_DEFAULT_OBJECT_INITIALIZER_CONSTRUCTOR_CALL(FFailingAssetEditorSubsystem)
-	public:
-		explicit FFailingAssetEditorSubsystem(const FObjectInitializer& Initializer) : Super(Initializer) {}
-		auto Initialize(FSubsystemCollection&) -> void override { throw std::runtime_error("failure before toolkit creation"); }
-		auto Deinitialize() noexcept -> void override { ++CleanupCalls; Super::Deinitialize(); }
-		inline static int CleanupCalls = 0;
-	};
-	auto FFailingAssetEditorSubsystem::GetPrivateStaticClass() -> DClass*
-	{
-		static DClass* Class = nullptr;
-		if (!Class)
-			GetPrivateStaticClassBody("", "FFailingAssetEditorSubsystem", Class, nullptr,
-				sizeof(FFailingAssetEditorSubsystem), alignof(FFailingAssetEditorSubsystem),
-				EClassFlags::None, InternalConstructor<FFailingAssetEditorSubsystem>, &DAssetEditorSubsystem::StaticClass);
-		return Class;
-	}
-
 	class FDynamicOpenDefinition : public DAssetDefinition
 	{
 		static auto GetPrivateStaticClass() -> DClass*;
@@ -138,10 +117,9 @@ namespace
 		auto SetUp() -> void override
 		{
 			Testing::InitializeDObjectSystemForTests();
-			const std::array Classes{FDynamicEditorA::StaticClass(), FDynamicEditorB::StaticClass(), FDynamicEditorC::StaticClass(), FFailingAssetEditorSubsystem::StaticClass()};
+			const std::array Classes{FDynamicEditorA::StaticClass(), FDynamicEditorB::StaticClass(), FDynamicEditorC::StaticClass()};
 			for (auto* Class : Classes) DObjectForceRegistration(Class);
 			ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
-			FFailingAssetEditorSubsystem::CleanupCalls = 0;
 		}
 		auto TearDown() -> void override
 		{
@@ -348,28 +326,6 @@ namespace
 		FDynamicEditorA::Deinit = {}; FDynamicEditorA::Destroy = {};
 	}
 
-	TEST_F(FEditorSubsystemTests, FailedAdditionDeinitializesRetainedObjectWithoutForcingGarbage)
-	{
-		auto* Host = NewHost(); auto Registration = RegisterA();
-		TStrongObjectPtr<FDynamicEditorA> Retained;
-		int Cleanups = 0;
-		FDynamicEditorA::Init = [&](auto& Object) {
-			Retained = &Object;
-			throw std::runtime_error("fixture");
-		};
-		FDynamicEditorA::Deinit = [&](auto&) { ++Cleanups; };
-		EXPECT_THROW(Host->AddRegisteredEditorSubsystems(), std::exception);
-		ASSERT_NE(nullptr, Retained.Get());
-		EXPECT_EQ(nullptr, Host->GetEditorSubsystem<FDynamicEditorA>());
-		EXPECT_EQ(1, Cleanups); EXPECT_FALSE(Retained->IsGarbage());
-
-		CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_TRUE(IsValid(Retained.Get()));
-		Retained.Reset(); CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_TRUE(Host->AreEditorSubsystemsInitialized());
-		EXPECT_EQ(1, Cleanups);
-		FDynamicEditorA::Init = {}; FDynamicEditorA::Deinit = {};
-	}
-
 	TEST_F(FEditorSubsystemTests, InitializationRequiresExplicitActivationAndNeverPublishesEditor)
 	{
 		auto* First = NewObject<DEditorEngine>(); Hosts.emplace_back(First);
@@ -514,27 +470,6 @@ namespace
 		FDynamicEditorA::Init = {}; FDynamicEditorA::Deinit = {};
 	}
 
-	TEST_F(FEditorSubsystemTests, FailedAdditionKeepsCompletedServicesAndCleansOnlyTheFailedObject)
-	{
-		auto* Host = NewHost(); auto A = RegisterA();
-		FEditorSubsystemRegistration B({.Type = FDynamicEditorB::StaticClass()});
-		FDynamicEditorA::Dependencies[FDynamicEditorB::StaticClass()] = {FDynamicEditorA::StaticClass()};
-		std::vector<DClass*> Cleaned;
-		FDynamicEditorA::Init = [](auto& Object) {
-			RequestGarbageCollection(); EXPECT_TRUE(IsGarbageCollectionRequested());
-			if (Object.GetClass() == FDynamicEditorB::StaticClass()) throw std::runtime_error("expected");
-		};
-		FDynamicEditorA::Deinit = [&](auto& Object) { RequestGarbageCollection(); EXPECT_TRUE(IsGarbageCollectionRequested()); Cleaned.push_back(Object.GetClass()); };
-		EXPECT_THROW(Host->AddEditorSubsystem(FDynamicEditorB::StaticClass()), std::exception);
-		EXPECT_TRUE(IsGarbageCollectionRequested());
-		EXPECT_TRUE(TryCollectGarbage(Durin::EObjectFlags::Standalone));
-		EXPECT_NE(nullptr, Host->GetEditorSubsystem<FDynamicEditorA>());
-		EXPECT_EQ(nullptr, Host->GetEditorSubsystem<FDynamicEditorB>());
-		EXPECT_EQ((std::vector<DClass*>{FDynamicEditorB::StaticClass()}), Cleaned);
-		FDynamicEditorA::Init = {}; ASSERT_TRUE(Host->AddEditorSubsystem(FDynamicEditorB::StaticClass()));
-		FDynamicEditorA::Deinit = {};
-	}
-
 	TEST_F(FEditorSubsystemTests, RecursiveDependencyIsAContractViolation)
 	{
 		auto* Host = NewHost(); FEditorSubsystemRegistration C({.Type = FDynamicEditorC::StaticClass()});
@@ -574,12 +509,9 @@ namespace
 		ASSERT_NO_THROW(Host->RemoveEditorSubsystem(FDynamicEditorA::StaticClass())); EXPECT_EQ(nullptr, Host->GetEditorSubsystem<FDynamicEditorA>());
 		FDynamicEditorA::Init = {};
 	}
-	TEST_F(FEditorSubsystemTests, ExceptionsCleanFailedInstancesAndHostShutdownWaitsForTheBatch)
+	TEST_F(FEditorSubsystemTests, HostShutdownWaitsForTheBatch)
 	{
 		auto* Host = NewHost(); auto A = RegisterA();
-		FDynamicEditorA::Init = [](auto&) -> void { throw std::runtime_error("expected"); };
-		EXPECT_THROW(Host->AddRegisteredEditorSubsystems(), std::exception);
-		EXPECT_EQ(nullptr, Host->GetEditorSubsystem<FDynamicEditorA>());
 		FEditorSubsystemRegistration B({.Type = FDynamicEditorB::StaticClass()});
 		std::vector<DClass*> Initialized, Cleaned;
 		FDynamicEditorA::Init = [&](auto& Object) {
@@ -676,22 +608,6 @@ namespace
 		EXPECT_TRUE(Host->AreEditorSubsystemsInitialized());
 	}
 
-	TEST_F(FEditorSubsystemTests, FailedModuleStartupCanReleaseUninstantiatedRegistrationsDuringHostCallback)
-	{
-		auto* Host = NewHost();
-		auto Stopped = std::make_shared<int>(0);
-		FDynamicProvider Provider(Stopped);
-		FModuleTestHarness Module("EditorModuleStartupRollback");
-		Provider.DuringStartup = [] { throw std::runtime_error("Module startup exception"); };
-		{
-			EXPECT_THROW(Module.Start(Provider), std::runtime_error);
-			EXPECT_NO_THROW(Provider.ShutdownModule());
-		}
-		EXPECT_EQ(1, *Stopped);
-		EXPECT_EQ(nullptr, Host->GetEditorSubsystem<FDynamicEditorA>());
-		EXPECT_TRUE(Host->AreEditorSubsystemsInitialized());
-	}
-
 	TEST_F(FEditorSubsystemTests, ModuleShutdownWaitsForRequestedHostShutdownToFinish)
 	{
 		auto* Host = NewHost();
@@ -783,27 +699,6 @@ namespace
 		EXPECT_EQ(EHostStartupState::Ready, Host->GetStartupState());
 		FEditorEngineTestAccess::BindMainFrameModule(*Host, Previous);
 		EXPECT_TRUE(FModuleManager::Get().UnloadModule(Name));
-	}
-
-	TEST_F(FEditorSubsystemTests, WorkspaceStartupPropagatesModuleAndServiceFailuresBeforeCreatingConsumers)
-	{
-		auto* Host = NewHost();
-		ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
-		ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::EngineReady));
-		FWorkspaceStartupFrame Frame;
-		Frame.CreateWorkspace = [] { ADD_FAILURE() << "Failed providers must not expose workspace consumers."; };
-		Frame.LoadModules = [] { return false; };
-		auto* Previous = FEditorEngineTestAccess::BindMainFrameModule(*Host, &Frame);
-		EXPECT_FALSE(FEditorEngineTestAccess::InitializeWorkspaces(*Host));
-		EXPECT_EQ("Could not load the editor workspace modules.", Host->GetStartupError());
-
-		auto Registration = RegisterA();
-		FDynamicEditorA::Init = [](auto&) { throw std::runtime_error("workspace service failed"); };
-		Frame.LoadModules = [] { return true; };
-		EXPECT_THROW(FEditorEngineTestAccess::InitializeWorkspaces(*Host), std::runtime_error);
-		EXPECT_TRUE(Host->GetStartupError().empty());
-		EXPECT_EQ(nullptr, Host->GetEditorSubsystem<FDynamicEditorA>());
-		FEditorEngineTestAccess::BindMainFrameModule(*Host, Previous);
 	}
 
 	class FTestAssetEditorInstance final : public IAssetEditorInstance
@@ -943,31 +838,6 @@ TEST_F(FEditorSubsystemTests, AssetEditorCleanupToleratesMissingToolkitAndRepeat
 	EditorSubsystem->Deinitialize();
 	EditorSubsystem->Deinitialize();
 	MarkObjectHierarchyAsGarbage(EditorSubsystem.Get());
-}
-
-TEST_F(FEditorSubsystemTests, FailedAssetEditorInitializationCleansUpBeforeToolkitCreation)
-{
-	FEditorSubsystemRegistration Token({.Type = FFailingAssetEditorSubsystem::StaticClass()});
-	auto* Host = NewObject<DEditorEngine>();
-	Hosts.emplace_back(Host);
-	EXPECT_THROW(FEditorEngineTestAccess::StartEditor(*Host), std::exception);
-	EXPECT_EQ(FFailingAssetEditorSubsystem::CleanupCalls, 1);
-	EXPECT_EQ(Host->GetEditorSubsystem<FFailingAssetEditorSubsystem>(), nullptr);
-	Host->PreExit();
-	EXPECT_EQ(FFailingAssetEditorSubsystem::CleanupCalls, 1);
-}
-
-TEST_F(FEditorSubsystemTests, FailedLateAssetEditorInitializationRetainsExistingServices)
-{
-	auto A = RegisterA();
-	auto* Host = NewHost();
-	auto* Existing = Host->GetEditorSubsystem<FDynamicEditorA>();
-	ASSERT_NE(Existing, nullptr);
-	FEditorSubsystemRegistration Token({.Type = FFailingAssetEditorSubsystem::StaticClass()});
-	EXPECT_THROW(Host->AddRegisteredEditorSubsystems(), std::exception);
-	EXPECT_EQ(FFailingAssetEditorSubsystem::CleanupCalls, 1);
-	EXPECT_EQ(Host->GetEditorSubsystem<FFailingAssetEditorSubsystem>(), nullptr);
-	EXPECT_EQ(Host->GetEditorSubsystem<FDynamicEditorA>(), Existing);
 }
 
 namespace

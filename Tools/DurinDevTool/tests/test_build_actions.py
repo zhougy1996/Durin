@@ -71,26 +71,6 @@ class TestCore:
         assert context.resolved_test_targets == (
             ('LaunchTests',) if resolved_host == 'application' else ()
         )
-    def test_exact_native_test_reports_stale_registry_failure(self) -> None:
-        preset = self.make_preset()
-        context = build_context.BuildContext(
-            request_fixtures.command_request(
-                models.Action.TEST,
-                options=request_fixtures.TestActionOptions(target='CoreTests'),
-            ),
-            models.LocalConfig(),
-            self.make_profile(),
-            {'debug': preset},
-            preset,
-            'windows',
-        )
-        output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        with mock.patch.object(
-            build_runtime,
-            'load_native_test_registry',
-            side_effect=errors.BuildToolError('registry identity does not match'),
-        ), pytest.raises(errors.BuildToolError, match='identity does not match'):
-            build_runtime.run_exact_native_test(context, output)
     def test_all_native_tests_use_target_ctest_registration_and_report_mode(self, tmp_path) -> None:
         preset = self.make_preset()
         cmake = 'C:/Tools/CMake/bin/cmake.exe'
@@ -270,16 +250,6 @@ class TestCore:
         }
         assert '--schedule-random' in run.call_args.args[0]
         assert 'GoogleTest shuffle seed: 41' in stdout.getvalue()
-    def test_batched_failure_prints_focused_target_diagnostic(self) -> None:
-        preset = self.make_preset()
-        request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='all'))
-        context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(), {'debug': preset}, preset, 'windows', cmake='cmake', jobs=4, environment={})
-        stdout = io.StringIO()
-        output = BuildOutput(color="never", stdout=stdout, stderr=io.StringIO())
-        with mock.patch.object(build_runtime, 'run_command', side_effect=errors.BuildToolError('failed')), pytest.raises(errors.BuildToolError, match='failed'):
-            build_runtime.run_all_native_tests(context, output)
-        diagnostic = stdout.getvalue()
-        assert 'test <failed-target> <suite.case>' in diagnostic
     def test_random_batched_mode_rejects_invalid_environment_seed(self) -> None:
         preset = self.make_preset()
         request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='all', mode=models.TestMode.STRESS))

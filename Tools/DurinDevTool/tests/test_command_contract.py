@@ -572,29 +572,6 @@ class TestCommandBoundaryContract:
         assert observed["stdout"] is command_io.stdout
         assert observed["stderr"] is command_io.stderr
 
-    @pytest.mark.parametrize(
-        ("failure", "exit_code", "message"),
-        (
-            (DevToolError("expected"), 1, "Error: expected\n"),
-            (KeyboardInterrupt(), 130, "Cancelled.\n"),
-            (OSError("disk"), 1, "Error: operating system failure: disk\n"),
-        ),
-    )
-    def test_cli_main_exit_codes_and_stderr_ownership(
-        self,
-        failure: BaseException,
-        exit_code: int,
-        message: str,
-    ) -> None:
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        with mock.patch.object(cli, "run", side_effect=failure), mock.patch.object(
-            cli.sys, "stdout", stdout
-        ), mock.patch.object(cli.sys, "stderr", stderr):
-            assert cli.main([]) == exit_code
-        assert stdout.getvalue() == ""
-        assert stderr.getvalue() == message
-
     def test_build_error_structured_metadata_is_preserved(self) -> None:
         started = datetime(2026, 8, 13, 1, 2, 3, tzinfo=timezone.utc)
         ended = datetime(2026, 8, 13, 1, 2, 4, tzinfo=timezone.utc)

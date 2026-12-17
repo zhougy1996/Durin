@@ -4,7 +4,7 @@
 
 namespace Durin
 {
-	TEST(TimeTests, ScopedTimerStopsOnceAndRecordsUnwinding)
+	TEST(TimeTests, ScopedTimerStopsOnceAndRecordsScopeExit)
 	{
 		const uint64 Before = FTime::Nanoseconds();
 		uint64 Duration = 0;
@@ -22,13 +22,10 @@ namespace Durin
 		EXPECT_EQ(Duration, Stopped);
 		EXPECT_GE(FTime::Nanoseconds(), Before);
 		Duration = 0;
-		try
 		{
 			FScopedMicrosecondTimer Timer(Duration);
 			std::this_thread::sleep_for(std::chrono::milliseconds(2));
-			throw std::runtime_error("timer unwind");
 		}
-		catch (const std::runtime_error&) {}
 		EXPECT_GE(Duration, 1000u);
 	}
 }

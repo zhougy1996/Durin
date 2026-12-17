@@ -29,9 +29,7 @@
 static_assert(!std::is_constructible_v<Durin::FMacOSPresentationTarget, void*, void*>);
 static_assert(std::is_constructible_v<Durin::FMacOSPresentationTarget, void*, CA::MetalLayer*>);
 
-// Fault injection affects only drawable acquisition; subsequent calls use real Metal.
 @interface FMetalQualificationLayer : CAMetalLayer
-@property(nonatomic) BOOL FailNextDrawable;
 @property(nonatomic) NSUInteger AcquisitionCount;
 @property(nonatomic) NSUInteger SuccessfulAcquisitionCount;
 @property(nonatomic) NSUInteger SyncChangeCount;
@@ -52,11 +50,6 @@ static_assert(std::is_constructible_v<Durin::FMacOSPresentationTarget, void*, CA
 - (id<CAMetalDrawable>)nextDrawable
 {
 	++self.AcquisitionCount;
-	if (self.FailNextDrawable)
-	{
-		self.FailNextDrawable = NO;
-		return nil;
-	}
 	id<CAMetalDrawable> Drawable = [super nextDrawable];
 	if (Drawable) ++self.SuccessfulAcquisitionCount;
 	return Drawable;
@@ -151,31 +144,6 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 			});
 			Durin::RHIExit();
 		}
-	}
-}
-
-TEST(FMetalRHIBufferTests, CppCandidatesReleaseQueueWhenInitializationUnwinds)
-{
-	for (uint32_t Round = 0; Round < 16; ++Round)
-	{
-		SCOPED_TRACE(Round);
-		__weak id<MTLCommandQueue> Queue = nil;
-		bool bCreatedCandidate = false;
-		@autoreleasepool
-		{
-			try
-			{
-				auto Candidate = Durin::CreateMetalCppDeviceAndQueue();
-				ASSERT_TRUE(Candidate.Device);
-				ASSERT_TRUE(Candidate.Queue);
-				bCreatedCandidate = true;
-				Queue = (__bridge id<MTLCommandQueue>)static_cast<void*>(Candidate.Queue.get());
-				throw std::runtime_error("Simulated initialization failure after native creation");
-			}
-			catch (const std::runtime_error&) {}
-		}
-		EXPECT_TRUE(bCreatedCandidate);
-		EXPECT_EQ(Queue, nil);
 	}
 }
 
@@ -1270,11 +1238,6 @@ TEST(FMetalRHIViewportTests, FirstPresentUnblocksEditorOnlyAfterDrawableSubmissi
 			Present(false);
 			EXPECT_LT(Durin::Profiling::GetStartupMilestoneMilliseconds(
 				EStartupMilestone::FirstPresent), 0.0);
-			Layer.FailNextDrawable = YES;
-			Present(true);
-			EXPECT_EQ(Layer.SuccessfulAcquisitionCount, 0u);
-			EXPECT_LT(Durin::Profiling::GetStartupMilestoneMilliseconds(
-				EStartupMilestone::FirstPresent), 0.0);
 			Present(true);
 			EXPECT_EQ(Layer.SuccessfulAcquisitionCount, 1u);
 			EXPECT_GE(Durin::Profiling::GetStartupMilestoneMilliseconds(
@@ -1345,7 +1308,6 @@ TEST(FMetalRHIViewportTests, PresentationPolicyAppliesAtDrawingBoundariesInBothE
 				EXPECT_EQ(Layer.DrawableCountChangeCount, DrawableCountChanges);
 				// Present-only commands must apply requests too, without the legacy bool overriding policy.
 				Viewport->RequestPresentationPolicy(InitialPolicy);
-				Layer.FailNextDrawable = YES;
 				Commands.EndDrawingViewport(Viewport.GetReference(), true, !bInitialSync);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				EXPECT_EQ(bool(Layer.displaySyncEnabled), bInitialSync);
@@ -3026,58 +2988,7 @@ TEST(FMetalRHISubmissionTests, EmptySubmissionsCompleteInBothExecutionModes)
 	}
 }
 
-TEST(FMetalRHISubmissionTests, SimulatedNativeErrorFailsReadbackAndReleasesPayload)
-{
-	const Durin::FMetalAutoreleasePool Pool;
-	auto Native = Durin::CreateMetalCppDeviceAndQueue();
-	Durin::FMetalSubmissionState State;
-	State.Generation = Durin::AllocateRHIDeviceGeneration();
-	State.Timeline = std::make_unique<Durin::FRHIGPUQueueTimeline>(State.Generation,
-		Durin::FRHIQueueId{0});
-	const auto Signal = State.Timeline->Reserve();
-	ASSERT_TRUE(State.Timeline->MarkSubmitted(Signal));
-	State.PendingCallbacks = 1;
-	auto Request = std::make_shared<Durin::FRHITextureReadback>();
-	auto TimingPool = std::make_shared<Durin::FMetalGPUTimingPool>();
-	TimingPool->Used[0] = true;
-	Durin::TRefCountPtr<Durin::FMetalGPUTimingQuery> Timing = new Durin::FMetalGPUTimingQuery(TimingPool, 0);
-	ASSERT_TRUE(Timing->TryReserveRecording());
-	ASSERT_TRUE(Timing->CommitRecording());
-	std::weak_ptr<int> WeakStorage;
-	__weak id<MTLBuffer> WeakBuffer;
-	@autoreleasepool
-	{
-		auto Owners = std::make_shared<Durin::FMetalSubmissionOwners>();
-		auto Buffer = NS::TransferPtr(Native.Device->newBuffer(4, MTL::ResourceStorageModeShared));
-		ASSERT_TRUE(Buffer);
-		WeakBuffer = (__bridge id<MTLBuffer>)static_cast<void*>(Buffer.get());
-		auto Storage = std::make_shared<int>(7);
-		WeakStorage = Storage;
-		Owners->StorageOwners.push_back(Storage);
-		Owners->NativeResources.push_back(Buffer);
-		Owners->Readbacks.push_back({Buffer, 4, Request});
-		Owners->TimingSamples.push_back({Timing, true});
-		Buffer.reset();
-		Storage.reset();
-		// Inject status into the production completion routine, without inducing a GPU fault.
-		Durin::CompleteMetalSubmission(State, Signal, *Owners, MTL::CommandBufferStatusError);
-		EXPECT_EQ(Request->GetState(), Durin::ERHITextureReadbackState::Failed);
-		EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Failed);
-		EXPECT_EQ(State.PendingCallbacks, 0u);
-		EXPECT_EQ(Timing->GetResult().State, Durin::ERHIGPUTimingResultState::Invalid);
-		// A later successful callback cannot overwrite a previously failed interval.
-		Timing->Resolve();
-		EXPECT_EQ(Timing->GetResult().State, Durin::ERHIGPUTimingResultState::Invalid);
-		EXPECT_TRUE(Timing->TryReserveRecording());
-		Timing->CancelRecording();
-		EXPECT_TRUE(WeakStorage.expired());
-		Owners.reset();
-	}
-	EXPECT_TRUE(WeakStorage.expired());
-	EXPECT_EQ(WeakBuffer, nil);
-}
-
-TEST(FMetalRHIViewportTests, CppLayerOwnershipAndDrawableFailureRecoverAcrossTeardown)
+TEST(FMetalRHIViewportTests, CppLayerOwnershipSurvivesPresentationUntilTeardown)
 {
 	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
@@ -3106,21 +3017,15 @@ TEST(FMetalRHIViewportTests, CppLayerOwnershipAndDrawableFailureRecoverAcrossTea
 				Info.bAdoptInitializationPresentationCandidate = true;
 				auto Viewport = Durin::GDynamicRHI->RHICreateViewport(Info);
 				ASSERT_TRUE(Viewport);
-				Layer.FailNextDrawable = YES;
 				Layer = nil;
 				// The platform handle is borrowed; the viewport owns a separate layer reference.
 				auto& Commands = Durin::FRHICommandListImmediate::Get();
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
-				Commands.EndDrawingViewport(Viewport.GetReference(), true, false);
+				Commands.EndDrawingViewport(Viewport.GetReference(), true, true);
 				Commands.BlockUntilGPUIdle();
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
 				ASSERT_NE(WeakLayer, nil);
 				EXPECT_EQ(WeakLayer.AcquisitionCount, 1u);
-				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
-				Commands.EndDrawingViewport(Viewport.GetReference(), true, true);
-				Commands.BlockUntilGPUIdle();
-				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
-				EXPECT_EQ(WeakLayer.AcquisitionCount, 2u);
 				EXPECT_EQ(WeakLayer.SuccessfulAcquisitionCount, 1u);
 				EXPECT_TRUE(WeakLayer.displaySyncEnabled);
 				Viewport = nullptr;

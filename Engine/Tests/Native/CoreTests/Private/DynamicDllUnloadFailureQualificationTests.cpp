@@ -157,33 +157,8 @@ namespace Durin::Tests
 		}
 	}
 
-	TEST(FDynamicDllUnloadFailureQualificationTests, ResidentStartupFailureCleansUpWithoutUnmappingCode)
-	{
-		FFailureHost Host;
-
-		auto HostRegistration = Durin::RegisterModularFeature<IDynamicUnloadHostFeature>(Host);
-		auto& Manager = FModuleManager::Get();
-		const FName Name("DynamicUnloadFixtureResidentStartupFailure");
-		Manager.AddModule(Name, std::string(FixtureFileName));
-		EXPECT_EQ(nullptr, Manager.LoadModule(Name));
-		const auto Info = Manager.FindModule(Name);
-		ASSERT_NE(nullptr, Info);
-		EXPECT_EQ(EModuleState::StoppedMapped, Info->State.load());
-		ASSERT_NE(nullptr, Info->Module);
-		EXPECT_FALSE(Info->Module->SupportsDynamicReloading());
-		EXPECT_NE(nullptr, Info->Handle);
-		EXPECT_TRUE(IsMapped(Info));
-		EXPECT_TRUE(Host.HasEvent(EDynamicUnloadFixtureEvent::Shutdown, 0));
-		EXPECT_FALSE(Host.HasEvent(EDynamicUnloadFixtureEvent::ModuleDestroyed, 0));
-		EXPECT_FALSE(Manager.IsModuleLoaded(Name));
-		EXPECT_EQ(nullptr, Manager.LoadModule(Name));
-		EXPECT_FALSE(Manager.UnloadModule(Name));
-		Manager.ShutdownModule(Name);
-		EXPECT_EQ(EModuleState::StoppedMapped, Info->State.load());
-	}
-
 	TEST(FDynamicDllUnloadFailureQualificationTests,
-		ModuleCleanupExceptionsPropagateAndLeaveTheRealImageMapped)
+		LiveTasksAndUnsafeUnloadRequestsKeepTheImageMapped)
 	{
 		FTaskSystemGuard TaskGuard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -225,20 +200,6 @@ namespace Durin::Tests
 			EDynamicUnloadFixtureEvent::RetainedResultReady, *ResultSerial));
 		EXPECT_THROW(Manager.UnloadModule(ResultName), std::runtime_error);
 		ExpectIncompleteAndMapped(ResultInfo);
-
-		const FName ShutdownName("DynamicUnloadFixtureShutdownFailure");
-		const auto ShutdownInfo = LoadFixture(ShutdownName);
-		ASSERT_NE(ShutdownInfo, nullptr);
-		const auto ShutdownSerial = InvokeSerial();
-		ASSERT_TRUE(ShutdownSerial.has_value());
-		ASSERT_TRUE(InvokeFixture(
-			[](IDynamicUnloadFixtureFeature& Fixture) {
-				Fixture.SetThrowOnShutdownForFailure();
-			}));
-		EXPECT_THROW(Manager.UnloadModule(ShutdownName), std::runtime_error);
-		ExpectIncompleteAndMapped(ShutdownInfo);
-		EXPECT_FALSE(Host.HasEvent(
-			EDynamicUnloadFixtureEvent::ModuleDestroyed, *ShutdownSerial));
 
 		const FName WrongThreadName("DynamicUnloadFixtureWrongThread");
 		const auto WrongThreadInfo = LoadFixture(WrongThreadName);

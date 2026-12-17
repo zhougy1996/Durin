@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest import mock
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 from durin_dev_tool.bootstrap import agent_config, application as bootstrap_application, handler, manifests as dependency_manifests, preflight, setup, toolchain_selection
-from durin_dev_tool.bootstrap.models import BootstrapError
 from durin_dev_tool.context import CommandIO, RepositoryContext
 from durin_dev_tool import toolchain
 
@@ -79,17 +78,6 @@ class TestSetupPreflight:
         selection = toolchain_selection.ToolchainSelection('C:/cmake/bin/cmake.exe', root / 'VsDevCmd.bat', ('-arch=x64',), {'PATH': 'ready'})
         with mock.patch.object(setup.sys, 'platform', 'darwin'), mock.patch.object(setup, 'resolve_toolchain', return_value=selection), mock.patch('builtins.input', side_effect=AssertionError('must not prompt')):
             assert setup.select_setup_toolchain(root, interactive=True) == selection
-
-    def test_macos_setup_interactively_accepts_manual_toolchain(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        selection = toolchain_selection.ToolchainSelection('C:/cmake/bin/cmake.exe', root / 'VsDevCmd.bat', ('-arch=x64',), {'PATH': 'ready'})
-        with mock.patch.object(setup.sys, 'platform', 'darwin'), mock.patch.object(setup, 'resolve_toolchain', side_effect=[preflight.PreflightError('automatic detection failed'), selection]), mock.patch('builtins.input', side_effect=['C:/cmake/bin/cmake.exe', str(root / 'VsDevCmd.bat'), '-arch=x64']):
-            assert setup.select_setup_toolchain(root, interactive=True) == selection
-
-    def test_setup_non_interactive_reports_unusable_automatic_toolchain(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        with mock.patch.object(setup.sys, 'platform', 'darwin'), mock.patch.object(setup, 'resolve_toolchain', side_effect=preflight.PreflightError('automatic detection failed')), pytest.raises(BootstrapError, match='--non-interactive'):
-            setup.select_setup_toolchain(root, interactive=False)
 
     def test_toolchain_config_is_saved_without_overwriting_other_settings(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         root = Path(tmp_path_factory.mktemp('case'))

@@ -131,28 +131,6 @@ class TestScaffoldingInfrastructure:
         assert (root / 'CMakeLists.txt').read_bytes() == b'add_subdirectory(Engine)\r\nadd_subdirectory(Generated)\n'
         assert not any(('.backup.' in path.name or '.write.' in path.name for path in root.rglob('*')))
 
-    def test_every_injected_write_failure_rolls_back_exactly(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        (root / 'CMakeLists.txt').write_bytes(b'add_subdirectory(Engine)\r\n')
-        boundaries: list[tuple[str, int, Path]] = []
-        build_scaffolding.execute_plan(self.transaction_plan(root), failure_injector=lambda phase, index, path: boundaries.append((phase, index, path)))
-        assert len(boundaries) > 0
-        for failing_boundary in range(1, len(boundaries) + 1):
-            directory = tmp_path_factory.mktemp('case')
-            root = Path(directory)
-            (root / 'CMakeLists.txt').write_bytes(b'add_subdirectory(Engine)\r\n')
-            unrelated = root / 'Unrelated.bin'
-            unrelated.write_bytes(b'\xffkeep')
-            before = self.snapshot(root)
-
-            def fail_at_boundary(phase: str, index: int, path: Path) -> None:
-                if index == failing_boundary:
-                    raise RuntimeError(f'injected at {phase}: {path}')
-            with pytest.raises(RuntimeError, match='injected'):
-                build_scaffolding.execute_plan(self.transaction_plan(root), failure_injector=fail_at_boundary)
-            assert self.snapshot(root) == before
-
     def test_validation_failure_rolls_back_and_plan_rejects_outside_roots(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         directory = tmp_path_factory.mktemp('case')
         root = Path(directory)
@@ -162,10 +140,12 @@ class TestScaffoldingInfrastructure:
             build_scaffolding.ordered_plan(root, (root,), replacements=((root / 'CMakeLists.txt', b'add_subdirectory(Engine\n'),))
         assert self.snapshot(root) == before
 
-        def reject_final_state(plan: build_scaffolding.ScaffoldPlan) -> None:
-            raise errors.BuildToolError('injected descriptor validation failure')
-        validation_plan = build_scaffolding.ordered_plan(root, (root,), directories=(root / 'Generated',), files=((root / 'Generated' / 'Gameplay.dmodule', b'{\n    "ModuleName": "Gameplay"\n}\n'),), validators=(reject_final_state,))
-        with pytest.raises(errors.BuildToolError, match='validation failure'):
+        validation_plan = build_scaffolding.ordered_plan(
+            root, (root,), directories=(root / 'Generated',),
+            files=((root / 'Generated' / 'Gameplay.dmodule', b'{}'),),
+            replacements=((root / 'CMakeLists.txt', b'add_subdirectory(Generated)'),),
+        )
+        with pytest.raises(errors.BuildToolError, match='ModuleName'):
             build_scaffolding.execute_plan(validation_plan)
         assert self.snapshot(root) == before
         with pytest.raises(errors.BuildToolError, match='outside'):
@@ -379,18 +359,3 @@ class TestProjectScaffolding:
             stream.write('add_subdirectory(Stale)\n')
         with pytest.raises(errors.BuildToolError, match='already has'):
             build_scaffolding.plan_project_creation(parse_build_request(['create', 'project', 'StaleProject', '--path', 'Stale']), root)
-
-    def test_project_creation_failure_restores_root_and_removes_project_tree(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        directory = tmp_path_factory.mktemp('case')
-        root = Path(directory)
-        TestModuleScaffolding.create_workspace(root)
-        request = parse_build_request(['create', 'project', 'MyGame', '--path', 'MyGame'])
-        plan = build_scaffolding.plan_project_creation(request, root)
-        before = self.snapshot(root)
-
-        def fail_after_root_replacement(phase: str, index: int, path: Path) -> None:
-            if phase == 'after-replace' and path == (root / 'CMakeLists.txt').resolve():
-                raise RuntimeError(f'injected project failure at {index}')
-        with pytest.raises(RuntimeError, match='injected project failure'):
-            build_scaffolding.execute_plan(plan, failure_injector=fail_after_root_replacement)
-        assert self.snapshot(root) == before

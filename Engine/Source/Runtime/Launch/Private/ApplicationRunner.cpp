@@ -150,24 +150,6 @@ namespace Durin
         Profiling::FProcessSession ProfilingSession;
 		Profiling::ConfigureStartupDiagnostics(Request.bStartupDiagnostics);
 
-		FLaunchCrashTestRequest& CrashTest = Request.CrashTest;
-		ConfigureProcessCrashTestOptions(
-			CrashTest.bDisableNativeCrashDump,
-			CrashTest.bForceNativeCrashCollision,
-			CrashTest.bFaultNativeCrashWriter);
-		if (CrashTest.NativeCrashSavedRoot
-			&& !PublishProcessCrashRoot(*CrashTest.NativeCrashSavedRoot, true))
-		{
-			std::fprintf(stderr, "Durin: --native-crash-saved could not publish the requested crash root.\n");
-			return 1;
-		}
-		if (CrashTest.NativeCrashFixture)
-		{
-			if (RunProcessCrashFixture(*CrashTest.NativeCrashFixture)) return 1;
-			std::fprintf(stderr, "Durin: native crash fixture was not supported by this platform.\n");
-			return 2;
-		}
-
 		if (Request.ProcessCoordination.WaitForProcessId
 			&& !FPlatformProcess::WaitForProcessExit(
 				*Request.ProcessCoordination.WaitForProcessId))

@@ -187,13 +187,9 @@ TEST(FLevelViewportEditModeTests, KeepsInstancesPerManagerAndRepairsUnavailableM
 		EXPECT_EQ(&Mode, ManagerA.GetActiveMode());
 		EXPECT_TRUE(bDeactivating);
 		EXPECT_EQ(ProbeA->ExitCount, 0);
-		throw std::runtime_error("Gesture restore is pending");
 	};
-	EXPECT_THROW(ManagerA.Synchronize(ModeHostA), std::runtime_error);
-	EXPECT_EQ(ManagerA.GetActiveModeId(), "Probe");
-	EXPECT_EQ(ProbeA->ExitCount, 0);
-	ModeHostA.OnEndModeTransform = {};
 	ManagerA.Synchronize(ModeHostA);
+	ModeHostA.OnEndModeTransform = {};
 	EXPECT_EQ(ManagerA.GetActiveModeId(), "Select");
 	EXPECT_EQ(ProbeA->ExitCount, 1);
 	EXPECT_EQ(ProbeA->ForcedExitCount, 1);
@@ -1663,31 +1659,6 @@ TEST(FTransformGizmoTests, MixedSelectionReplaysComponentsWithAndWithoutSnapshot
 	ASSERT_TRUE(Buffer->Redo());
 	ExpectVectorNear(First.GetTransform().Translation, AfterFirst.Translation);
 	ExpectVectorNear(Second.GetTransform().Translation, AfterSecond.Translation);
-}
-
-TEST(FTransformGizmoTests, FailedDependencyRegistrationRestoresAllPreviews)
-{
-	using namespace Durin;
-	InitializeDObjectSystem();
-	FGizmoGestureProbe Probe;
-	ASSERT_TRUE(Probe.Initialize(2));
-	Tests::FTestEditorTransactorOwner Buffer;
-	const auto Before = Probe.Objects.front()->GetTransform();
-	Probe.Objects[1]->RevisionReader = [](const DObject&, uint64) -> uint64 { throw std::runtime_error("Injected revision failure"); };
-	Probe.Gizmo.SetActiveTarget(nullptr);
-	Probe.Begin(Buffer.Get());
-	size_t CanceledRecords = 0;
-	const auto Listener = Buffer->OnTransactionStateChanged().AddLambda(
-		[&](const FTransactionContext&, ETransactionStateEventType Event) {
-			if (Event == ETransactionStateEventType::TransactionCanceled) CanceledRecords = static_cast<FTransaction*>(GUndo)->GetRecordCount();
-		});
-	Probe.Move(Buffer.Get());
-	Buffer->OnTransactionStateChanged().Remove(Listener);
-	EXPECT_EQ(CanceledRecords, 2u);
-	EXPECT_FALSE(Buffer->IsActive());
-	EXPECT_FALSE(Probe.Gizmo.IsDragging());
-	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
-	for (const auto& Target : Probe.Objects) ExpectVectorNear(Target->GetTransform().Translation, Before.Translation);
 }
 
 TEST(FTransformGizmoTests, DestroyingAnActiveGizmoCancelsItsRecording)

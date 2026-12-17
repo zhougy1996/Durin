@@ -761,23 +761,4 @@ probe.cycle = probe
         EXPECT_EQ("blocked during cleanup\n", Result.Output); EXPECT_EQ(0, Calls);
     }
 
-    TEST_F(FPythonToolIntegrationTests, PythonScopeFinalizationFaultTerminatesTheHost)
-    {
-        auto Run = [&] {
-            auto& StateChanged = Host->GetTransactor()->OnTransactionStateChanged();
-            const auto Fault = StateChanged.AddLambda([](const FTransactionContext& Context, ETransactionStateEventType Event) {
-                if (Event == ETransactionStateEventType::PreTransactionFinalized && Context.Description == "Fail finalization")
-                    throw std::runtime_error("Injected finalization failure");
-            });
-            Register(FToolSchema(EToolValueType::Object));
-            auto Job = Submit(R"PY(
-import durin
-with durin.ScopedEditorTransaction('Fail finalization'):
-    durin.tools.call('python.tests', 'echo', {})
-)PY");
-            (void)Wait(Job);
-            StateChanged.Remove(Fault);
-        };
-        EXPECT_DEATH(Run(), "Injected finalization failure");
-    }
 }

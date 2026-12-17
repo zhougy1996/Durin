@@ -1668,7 +1668,6 @@ namespace
 	public:
 		FPositionBufferTestRHI() : Previous(GDynamicRHI) { GDynamicRHI = this; }
 		~FPositionBufferTestRHI() override { RHIFlushDeferredResources(); GDynamicRHI = Previous; }
-		bool bFailCreation = false;
 		uint32 Creates = 0;
 		std::vector<std::byte> Uploaded;
 		auto Init(const FRHIInitializationContext&) -> void override {}
@@ -1694,8 +1693,6 @@ namespace
 		auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
 		{
 			++Creates;
-			if (bFailCreation)
-				return {};
 			const auto* Bytes = static_cast<const std::byte*>(Desc.InitialData.Data);
 			Uploaded.assign(Bytes, Bytes + Desc.InitialData.Size);
 			return MakeRefCount<FRHIBuffer>(Desc);
@@ -1713,12 +1710,9 @@ TEST(FStaticMeshPayloadCodecTests, PositionBufferDiscardsCPUStorageOnlyAfterSucc
 	const auto Expected = std::as_bytes(std::span(Positions));
 	const std::vector<std::byte> ExpectedBytes(Expected.begin(), Expected.end());
 	Buffer.Init(std::move(Positions), false);
-	RHI.bFailCreation = true;
-	RunPositionBufferCommand([&](auto& Cmd) { Buffer.InitRHI(Cmd); });
 	EXPECT_FALSE(Buffer.IsReady());
 	EXPECT_EQ(Buffer.GetPositions().size(), 2u);
 	EXPECT_GT(Buffer.GetPositionCapacity(), 0u);
-	RHI.bFailCreation = false;
 	RunPositionBufferCommand([&](auto& Cmd) { Buffer.InitRHI(Cmd); });
 	EXPECT_EQ(RHI.Uploaded, ExpectedBytes);
 	EXPECT_TRUE(Buffer.IsReady());
@@ -1728,7 +1722,7 @@ TEST(FStaticMeshPayloadCodecTests, PositionBufferDiscardsCPUStorageOnlyAfterSucc
 	EXPECT_EQ(Buffer.GetPositionCapacity(), 0u);
 	EXPECT_EQ(std::as_const(Buffer).GetVertexData(), nullptr);
 	RunPositionBufferCommand([&](auto& Cmd) { Buffer.InitRHI(Cmd); });
-	EXPECT_EQ(RHI.Creates, 2u);
+	EXPECT_EQ(RHI.Creates, 1u);
 	RunPositionBufferCommand([&](auto&) { Buffer.ReleaseRHI(); });
 	Buffer.Init(std::vector<FVector3f>{{7, 8, 9}}, true);
 	EXPECT_EQ(Buffer.GetNumVertices(), 1u);

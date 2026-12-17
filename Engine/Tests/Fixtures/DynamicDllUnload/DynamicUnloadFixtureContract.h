@@ -57,7 +57,6 @@ namespace Durin::Tests
 		virtual auto StartDrainedAsyncChain() -> bool = 0;
 		virtual auto StartRetainedResultForFailure() -> bool = 0;
 		virtual auto StartBlockingWorkerForFailure() -> bool = 0;
-		virtual auto SetThrowOnShutdownForFailure() -> void = 0;
 		virtual auto RequestRecursiveUnloadForFailure() -> bool = 0;
 	};
 

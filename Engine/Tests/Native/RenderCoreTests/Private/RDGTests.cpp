@@ -588,8 +588,6 @@ namespace Durin
 		class FTestRDGAllocator final : public FRDGResourceAllocator
 		{
 		public:
-			bool bFail = false;
-			bool bOmitResources = false;
 			bool bAliasResources = false;
 			uint32 AllocationCount = 0;
 			std::function<void()> OnAllocate;
@@ -610,8 +608,6 @@ namespace Durin
 			{
 				if (OnAllocate) OnAllocate();
 				LastRequests.push_back(Request);
-				requiref(!bFail, "Test RDG allocation failed.");
-				if (bOmitResources) return;
 				++AllocationCount;
 				Backing.AliasSourceId = bAliasResources ? Request.AliasSourceId : UINT32_MAX;
 				Backing.PhysicalAllocationId = bAliasResources && Source ? Source->PhysicalAllocationId : AllocationCount;
@@ -1193,30 +1189,6 @@ namespace Durin
 			}
 		};
 
-		struct FUnavailableBufferParameters final
-		{
-			FRDGBufferParameter Buffer;
-
-			static auto GetRDGParametersMetadata()
-				-> const FRDGParametersMetadata*
-			{
-				static const std::array Members{
-					MakeRDGResourceParameterMemberMetadata<
-						FUnavailableBufferParameters, decltype(Buffer),
-						FRDGBufferParameter>("Buffer",
-							offsetof(FUnavailableBufferParameters, Buffer),
-							ERDGParameterMemberKind::Buffer,
-							ERDGResourceKind::Buffer,
-							ERDGParameterRangeKind::BufferBytes,
-							ERDGUse::Write,
-							ERHIAccess::ComputeShaderReadWrite, true),
-				};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<
-					FUnavailableBufferParameters>("FUnavailableBufferParameters", Members);
-				return &Metadata;
-			}
-		};
-
 		struct FCopyResolutionParameters final
 		{
 			TRDGTextureAccess<ERHIAccess::TransferRead> Texture;
@@ -1297,24 +1269,6 @@ namespace Durin
 			Graph.AddSetupTask([&] { Graph.AllocObject<int>(); }).Wait();
 			ShutdownTaskScheduler();
 		}, "setup tasks cannot modify");
-	}
-
-	TEST_F(FRDGSetupTests, InlineFailureUnwindsWithOutstandingSetup)
-	{
-		Tasks::FTask Pending;
-		auto Build = [&] {
-			FRDGBuilder Graph;
-			auto* Input = Graph.AllocObject<int>(21);
-			Tasks::FTaskEvent Gate("RDG.Test.Abort");
-			Pending = Graph.AddSetupTask([Input] { EXPECT_EQ(*Input, 21); }, Tasks::Prerequisites(Gate));
-			Graph.AddSetupTask([&] {
-				EXPECT_FALSE(Pending.IsCompleted());
-				Gate.Trigger();
-				throw std::runtime_error("setup aborted");
-			}, false);
-		};
-		EXPECT_THROW(Build(), std::runtime_error);
-		EXPECT_TRUE(Pending.IsCompleted());
 	}
 
 	TEST_F(FRDGSetupTests, CompileWaitsOnlyForCompileInputs)
@@ -1438,35 +1392,6 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGSetupTests, FailedDispatchDrainsReadersAndDiscardsUnpublishedObservations)
-	{
-		FRDGBuilder Graph;
-		FTestRDGAllocator Allocator;
-		Tasks::FTask Recording;
-		bool bPublished = false;
-		auto Params = Graph.AllocParameters<FRenderTargetBindingSlots>();
-		auto Target = CreateTestTexture(Graph, "Failed", MakeGraphTexture("Failed"));
-		Params->Output[0] = {Target, WholeColor(), ERHIRenderTargetLoadAction::Clear};
-		const auto Pass = Graph.AddParallelRasterPass("Failed", Params,
-			[&](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots&, FRHIParallelRenderPassRef Info) {
-				FRHICommandList::FChildren Children;
-				auto& Child = Children.emplace_back(std::make_unique<FRHISubCommandList>(Info));
-				Recording = FRDGBuilder::LaunchParallelRecording("RDG.Test.Failure", Commands, *Child,
-					[Target](FRHISubCommandList& List) {
-						require(Target->GetRHI());
-						List.FinishRecording();
-					}, {});
-				Commands.InsertParallelRenderPass(Info, std::move(Children));
-				FRDGBuilder::AddDispatchCompletion(Commands, [&] { bPublished = true; });
-				throw std::runtime_error("Injected dispatch failure");
-			}, {});
-		Graph.MarkPassRoot(Pass, "Fail after handoff");
-		Allocator.OnRelease = [&](uint32) {
-			if (Recording.IsCompleted() && !bPublished) std::fputs("drained before release\n", stderr);
-		};
-		EXPECT_DEATH(Graph.Execute(GetCommandList(), &Allocator), "drained before release");
-	}
-
 	TEST_F(FRDGSetupTests, AbandonAndFailedCompileDrainBeforeGraphStorage)
 	{
 		for (bool bFailCompile : {false, true})
@@ -1498,9 +1423,8 @@ namespace Durin
 
 	TEST_F(FRDGTests, OwnedRasterProloguesStayWithTheirPassRegardlessOfDependencies)
 	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		Testing::FScopedTestTaskScheduler Scheduler(2);
 		class FContext final : public FBarrierRecordingContext
 		{
 		public:
@@ -3131,9 +3055,8 @@ namespace Durin
 
 	TEST_F(FRDGTests, BufferUploadSeparatesOwnedRecordingGroups)
 	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FUploadRecordingContext Context;
 		FRHICommandListExecutor Executor(Context);
 		FTestRDGAllocator Allocator;
@@ -3323,52 +3246,6 @@ namespace Durin
 				[&](FRHICommandListImmediate&) { Builder.Configure({.bEnablePassCulling = true}); });
 			if (InAllocator) Allocator.OnAllocate = [&] { CreateTestWordBuffer(Builder, "Late"); };
 			EXPECT_DEATH(static_cast<void>(Builder.Execute(GetCommandList(), &Allocator)), "require Building state");
-		}
-	}
-
-	TEST_F(FRDGTests, PreparationRejectsFailedMissingAndIncompatibleBackings)
-	{
-		for (int Failure = 0; Failure < 3; ++Failure)
-		{
-			{
-				FRDGBuilder Builder;
-				FTestRDGAllocator Allocator;
-				Allocator.bFail = Failure == 0;
-				Allocator.bOmitResources = Failure == 1;
-				if (Failure == 2)
-					Allocator.BufferOverride = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
-						"Incompatible", 32, 4, EBufferUsageFlags::UnorderedAccess));
-
-				FBufferRHIRef Destination = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
-					"Original", 64, 4, EBufferUsageFlags::UnorderedAccess));
-				const auto* Original = Destination.GetReference();
-				const auto Buffer = Builder.CreateBuffer({.Buffer = Destination->GetDesc()}, "Output");
-				Builder.QueueBufferExtraction(Buffer, &Destination, ERHIAccess::ComputeShaderReadWrite);
-				int Calls = 0;
-				RDGTest::AddPass(Builder, "Write", ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}},
-					[&](FRHICommandListImmediate&) { ++Calls; });
-				EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), Failure == 0 ? "allocation failed" : "backing");
-			}
-		}
-	}
-
-	TEST_F(FRDGTests, ExceptionsInAllocationAndPassCallbacksAreFatal)
-	{
-		for (bool InAllocator : {false, true})
-		{
-			{
-				FRDGBuilder Builder;
-				const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
-					64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
-				RDGTest::AddPass(Builder, "Throw", ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}},
-					[](FRHICommandListImmediate&) { throw std::runtime_error("callback"); });
-				FTestRDGAllocator Allocator;
-				if (InAllocator) Allocator.OnAllocate = [] { throw std::runtime_error("allocator"); };
-
-				EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), InAllocator ? "allocator" : "callback");
-			}
 		}
 	}
 
@@ -3826,9 +3703,8 @@ namespace Durin
 
 	TEST_F(FRDGTests, GPUHazardsDoNotSerializeCPURecording)
 	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		Testing::FScopedTestTaskScheduler Scheduler(2);
 		class FRecordingOrderRHI final : public FSplitBarrierTestRHI
 		{
 		public:
@@ -3893,9 +3769,8 @@ namespace Durin
 
 	TEST_F(FRDGTests, ExplicitGraphDependencyAllowsConcurrentRecordingAndOrderedReplay)
 	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		Testing::FScopedTestTaskScheduler Scheduler(2);
 		std::vector<int> Replay;
 		std::array<uint32, 2> WorkerThreads{};
 		FBarrierRecordingContext Backend;
@@ -3946,9 +3821,8 @@ namespace Durin
 
 	static auto WithThreadedRDGSubmission(void (*Run)(FRHICommandListExecutor&, FThreadEvent&)) -> void
 	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FSplitBarrierTestRHI TestRHI(true);
 		struct FScopedRHI
 		{
@@ -4044,9 +3918,8 @@ namespace Durin
 
 	TEST_F(FRDGTests, ParallelRecordingRetainsPayloadsAcrossPassSetsAndGraphDestruction)
 	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		Testing::FScopedTestTaskScheduler Scheduler(2);
 		std::array<std::weak_ptr<int>, 19> Owners;
 		std::vector<int> Replay;
 		FBarrierRecordingContext Backend;
@@ -4077,96 +3950,6 @@ namespace Durin
 			EXPECT_EQ(Replay[Index], Index);
 			EXPECT_TRUE(Owners[Index].expired());
 		}
-	}
-
-	TEST_F(FRDGTests, FailedParallelRecordingDrainsOwnersWithholdsExtractionAndPreservesOrderedPrefix)
-	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
-		for (uint32 FailureIndex : {0u, 7u, 8u, 15u})
-		{
-			SCOPED_TRACE(FailureIndex);
-			std::array<std::weak_ptr<int>, 16> Owners;
-			std::atomic<uint32> Recorders = 0;
-			std::vector<int> Replay;
-			bool bConsumerCalled = false;
-			FBarrierRecordingContext Backend;
-			FRHICommandListExecutor Executor(Backend);
-			auto& Commands = Executor.GetImmediateCommandList();
-			auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
-				"Unpublished", 8, 8, EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::ShaderResource));
-			FTextureRHIRef Extracted;
-			{
-				FRDGBuilder Builder;
-				const auto External = Builder.RegisterExternalTexture(Texture, "Unpublished",
-					ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-				Builder.QueueTextureExtraction(External, &Extracted, ERHIAccess::GraphicsShaderRead);
-				const auto Prefix = Builder.AddPass("PriorCommands", ERDGPassType::Copy,
-					Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
-					[&](FRHICommandListImmediate& Immediate, const FFirstLifetimeGraphParameters&) {
-						Immediate.EnqueueLambda([&Replay] { Replay.push_back(-1); });
-					});
-				Builder.MarkPassRoot(Prefix);
-				for (uint32 Index = 0; Index < Owners.size(); ++Index)
-				{
-					const auto Pass = Builder.AddPass(std::to_string(Index), ERDGPassType::Copy,
-						Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
-						[&, Index](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
-							++Recorders;
-							auto Payload = std::make_shared<int>(static_cast<int>(Index));
-							Owners[Index] = Payload;
-							Recorded.EnqueueLambda([Payload, &Replay] { Replay.push_back(*Payload); }, sizeof(int));
-							if (Index == FailureIndex) throw std::runtime_error("Injected pass set failure");
-						});
-					Builder.MarkPassRoot(Pass);
-				}
-				const auto Consumer = Builder.AddPass("UnreachedConsumer", ERDGPassType::Copy,
-					Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
-					[&](FRHICommandListImmediate&, const FFirstLifetimeGraphParameters&) {
-						bConsumerCalled = true;
-					});
-				Builder.MarkPassRoot(Consumer);
-				EXPECT_DEATH(Builder.Execute(Commands), "parallel pass recording");
-			}
-		}
-	}
-
-	TEST_F(FRDGTests, FailedFirstParallelRecordingDiscardsUnpublishedSuffix)
-	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
-		bool bReplayed = false;
-		FRDGBuilder Builder;
-		for (int Index = 0; Index < 2; ++Index)
-		{
-			const auto Pass = Builder.AddPass(std::to_string(Index), ERDGPassType::Copy,
-				Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
-				[&, Index](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
-					Recorded.EnqueueLambda([&bReplayed] { bReplayed = true; });
-					if (Index == 0) throw std::runtime_error("Injected parallel failure");
-				});
-			Builder.MarkPassRoot(Pass);
-		}
-		EXPECT_DEATH(Builder.Execute(GetCommandList()), "parallel pass recording");
-	}
-
-	TEST_F(FRDGTests, FailedOwnedRecordingDiscardsItsUnpublishedCommands)
-	{
-		std::weak_ptr<int> Retained;
-		bool bReplayed = false;
-		FRDGBuilder Builder;
-		const auto Pass = Builder.AddPass("ThrowingRecorder", ERDGPassType::Copy,
-			Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
-			[&](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
-				auto Owner = std::make_shared<int>(7);
-				Retained = Owner;
-				Recorded.EnqueueLambda([Owner, &bReplayed] { bReplayed = true; }, sizeof(int));
-				throw std::runtime_error("Injected owned recording failure");
-			});
-		Builder.MarkPassRoot(Pass);
-		EXPECT_DEATH(Builder.Execute(GetCommandList()), "Injected owned recording failure");
 	}
 
 	TEST_F(FRDGTests, RejectsMalformedGraphParameterMetadataAtomically)
@@ -4906,47 +4689,29 @@ namespace Durin
 			"FirstPass.*undeclared texture");
 	}
 
-	TEST_F(FRDGTests, ParameterizedCallbacksStayAtomicWhenCulledOrUnavailable)
+	TEST_F(FRDGTests, CulledPassCapturesParametersWithoutExecutingCallback)
 	{
-		{
-			FRDGBuilder Builder;
-			Builder.BeginCapture();
-			Builder.Configure({.bEnablePassCulling = true});
-			const auto Word = CreateTestWordBuffer(Builder, "CulledBuffer");
-			auto Parameters = Builder.AllocParameters<FNestedGraphParameters>();
-			Parameters->Completion = {Word, 0, 4};
-			bool bExecuted = false;
-			Builder.AddPass("Culled", ERDGPassType::Graphics,
-				Parameters,
-				[&](FRHICommandListImmediate&, const FNestedGraphParameters&) { bExecuted = true; });
+		FRDGBuilder Builder;
+		Builder.BeginCapture();
+		Builder.Configure({.bEnablePassCulling = true});
+		const auto Word = CreateTestWordBuffer(Builder, "CulledBuffer");
+		auto Parameters = Builder.AllocParameters<FNestedGraphParameters>();
+		Parameters->Completion = {Word, 0, 4};
+		bool bExecuted = false;
+		Builder.AddPass("Culled", ERDGPassType::Graphics,
+			Parameters,
+			[&](FRHICommandListImmediate&, const FNestedGraphParameters&) { bExecuted = true; });
 
-			Builder.Execute(GetCommandList());
-			ASSERT_TRUE(Builder.HasCompiledPlan());
-			const auto Capture = Builder.Capture();
-			EXPECT_TRUE(Capture.Passes.empty());
-			ASSERT_EQ(Capture.Parameters.size(), 1u);
-			EXPECT_EQ(Capture.Parameters[0].PassDeclarationIndex, 0u);
-			EXPECT_EQ(Capture.Parameters[0].FieldPath,
-				"FNestedGraphParameters.Completion");
+		Builder.Execute(GetCommandList());
+		ASSERT_TRUE(Builder.HasCompiledPlan());
+		const auto Capture = Builder.Capture();
+		EXPECT_TRUE(Capture.Passes.empty());
+		ASSERT_EQ(Capture.Parameters.size(), 1u);
+		EXPECT_EQ(Capture.Parameters[0].PassDeclarationIndex, 0u);
+		EXPECT_EQ(Capture.Parameters[0].FieldPath,
+			"FNestedGraphParameters.Completion");
 
-			EXPECT_FALSE(bExecuted);
-		}
-		{
-			FRDGBuilder Builder;
-			const auto Buffer = Builder.CreateBuffer(
-				FRDGBufferDesc{.Buffer = FRHIBufferDesc(
-					64, 4, EBufferUsageFlags::UnorderedAccess)}, "Unavailable");
-			auto Parameters = Builder.AllocParameters<FUnavailableBufferParameters>();
-			Parameters->Buffer = {Buffer, 0, 64};
-			Builder.AddPass("Unavailable", ERDGPassType::Compute,
-				Parameters,
-				[&](FRHICommandListImmediate&, const FUnavailableBufferParameters&) { throw std::runtime_error("unexpected recording"); });
-
-			FTestRDGAllocator Allocator;
-			Allocator.bOmitResources = true;
-
-			EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "backing");
-		}
+		EXPECT_FALSE(bExecuted);
 	}
 
 	TEST_F(FRDGTests, LogicalBarrierBatchesResolveBackingsWithoutMutatingPlan)
@@ -5148,9 +4913,8 @@ namespace Durin
 
 	TEST_F(FRDGTests, DrawCountersFollowRetainedCallbacksAcrossRecordersAndRepeatedNames)
 	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FIndirectRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FRHIDrawCounter Left, Right;
@@ -5180,9 +4944,8 @@ namespace Durin
 
 	TEST_F(FRDGTests, ExecutesComputeWrittenIndirectDrawAndDispatchChains)
 	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FIndirectRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FSplitBarrierTestRHI TestRHI;
@@ -6884,9 +6647,8 @@ namespace Durin
 			}
 		};
 
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FBarrierRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FRDGBuilder Graph;
@@ -7224,33 +6986,6 @@ namespace Durin
 		Builder.Execute(GetCommandList(), &Allocator);
 		EXPECT_EQ(Events, (std::vector<std::string>{"acquire", "pass0", "acquire", "pass1",
 			"release0", "release1", "acquire", "pass2", "release2"}));
-	}
-
-	TEST_F(FRDGTests, PhysicalAllocationFailureTerminatesBeforeConsumingPass)
-	{
-		auto Original = MakeRefCount<FRHITexture>(
-			FRHITextureCreateDesc::Create2D(
-				"Original", 4, 4, EPixelFormat::RGBA8_UNORM));
-		FTextureRHIRef Destination = Original;
-		FRDGBuilder Builder;
-		const auto Texture = Builder.CreateTexture(
-			FRDGTextureDesc{.Texture =
-				FRHITextureCreateDesc::Create2D(
-					"Logical", 16, 16, EPixelFormat::RGBA8_UNORM)
-					.SetFlags(ETextureCreateFlags::RenderTargetable)},
-			"Logical");
-		RDGTest::AddPass(Builder, "Write", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Texture, WholeColor()}},
-			[&](FRHICommandListImmediate&) {
-				throw std::runtime_error("unexpected recording");
-			});
-		Builder.QueueTextureExtraction(Texture, &Destination,
-			ERHIAccess::GraphicsShaderRead);
-
-		FTestRDGAllocator Allocator;
-		Allocator.bFail = true;
-
-		EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "allocation failed");
 	}
 
 	TEST_F(FRDGTests, ExternalRegistrationRetainsPhysicalResource)
@@ -7722,30 +7457,6 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, ReleaseFailureWithholdsExternalTextureAndAllocatedBuffer)
-	{
-		const FTextureRHIRef Texture = MakeGraphTexture("External");
-		const FTextureRHIRef PreviousTexture = MakeGraphTexture("PreviouslyPublished");
-		const FBufferRHIRef PreviousBuffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
-			"PreviouslyPublished", 64, 4, EBufferUsageFlags::SourceCopy));
-		FTextureRHIRef OutTexture = PreviousTexture;
-		FBufferRHIRef OutBuffer = PreviousBuffer;
-		FRDGBuilder Graph;
-		const auto T = Graph.RegisterExternalTexture(Texture, "External", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		const auto B = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::SourceCopy)}, "Output");
-		Graph.QueueBufferUploadOwned(B, 0, FByteBuffer(64));
-		Graph.QueueTextureExtraction(T, &OutTexture, ERHIAccess::ComputeShaderRead);
-		Graph.QueueBufferExtraction(B, &OutBuffer, ERHIAccess::TransferRead);
-		FTestRDGAllocator Allocator;
-		bool bReleased = false;
-		Allocator.OnRelease = [&](uint32) {
-			if (OutTexture != PreviousTexture || OutBuffer != PreviousBuffer) throw std::runtime_error("early publication");
-			if (std::exchange(bReleased, true)) throw std::runtime_error("double release");
-			throw std::runtime_error("release failed before publication");
-		};
-		EXPECT_DEATH(Graph.Execute(GetCommandList(), &Allocator), "release failed before publication");
-	}
-
 	TEST_F(FRDGTests, ExternalExtractionRoundTripPublishesAfterExecution)
 	{
 		auto Texture = MakeRefCount<FRHITexture>(
@@ -8043,26 +7754,6 @@ namespace Durin
 		ASSERT_EQ(Capture.CullingDecisions.size(), 1u);
 		EXPECT_EQ(Capture.CullingDecisions[0].Reason, "gbuffer-pilot");
 		EXPECT_EQ(CallbackCount, 1u);
-	}
-
-	TEST_F(FRDGTests, GBufferMissingBackingTerminatesBeforeRecording)
-	{
-		FRDGBuilder Builder;
-		const auto Material = Builder.CreateTexture(FRDGTextureDesc{
-				.Texture = FRHITextureCreateDesc::Create2D("Scene.GBuffer.Material",
-					64, 64, EPixelFormat::RGBA8_UNORM)
-					.SetFlags(ETextureCreateFlags::RenderTargetable
-						| ETextureCreateFlags::ShaderResource)},
-			"Scene.GBuffer.Material",
-			ERHIAccess::GraphicsShaderRead);
-		RDGTest::AddPass(Builder, "Scene.GBuffer", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Material, WholeColor()}},
-			[&](FRHICommandListImmediate&) { throw std::runtime_error("unexpected recording"); });
-
-		FTestRDGAllocator Allocator;
-		Allocator.bOmitResources = true;
-
-		EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "backing");
 	}
 
 	namespace

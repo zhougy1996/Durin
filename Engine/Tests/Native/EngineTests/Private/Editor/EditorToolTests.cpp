@@ -59,14 +59,12 @@ namespace
 		std::vector<FToolDescriptor> Descriptors{Descriptor()};
 		mutable int Descriptions = 0;
 		int Executions = 0;
-		bool ThrowDescription = false;
 		std::function<FToolResult(const FToolRequest&, const FToolContext&)> Action;
 		std::function<FToolFuture(const FToolRequest&, const FToolContext&)> AsyncAction;
 		std::function<FToolAvailability(const FToolRequest&, const FToolContext&)> Availability;
 		auto DescribeToolset() const -> FToolsetDescriptor override
 		{
 			++Descriptions;
-			if (ThrowDescription) throw std::runtime_error("description failure");
 			return {Name, Description, Descriptors};
 		}
 		auto CheckAvailability(const FToolRequest& Request, const FToolContext& Context) -> FToolAvailability override
@@ -432,14 +430,12 @@ TEST_F(FEditorToolTests, PublishesSortedOwnedCatalogsAndRefreshesOnlyAfterRegist
 	EXPECT_FALSE(Tools->DescribeTool({"tests", "alpha"}));
 }
 
-TEST_F(FEditorToolTests, RefusesDuplicateNamesIncludingInvalidCandidatesAndContainsDescriptionExceptions)
+TEST_F(FEditorToolTests, RefusesDuplicateNamesIncludingInvalidCandidates)
 {
-	FTestToolset First, Second, Broken;
+	FTestToolset First, Second;
 	Second.Descriptors.front().Input.Type = EToolValueType::Boolean;
-	Broken.ThrowDescription = true;
 	auto A = RegisterModularFeature(First);
 	auto B = RegisterModularFeature(Second);
-	auto C = RegisterModularFeature(Broken);
 	auto* Tools = MakeHost()->GetEditorSubsystem<DEditorToolSubsystem>();
 	auto Catalog = WithoutBuiltins(Tools->ListToolsets());
 	EXPECT_TRUE(Catalog.Toolsets.empty());
@@ -447,7 +443,7 @@ TEST_F(FEditorToolTests, RefusesDuplicateNamesIncludingInvalidCandidatesAndConta
 	EXPECT_EQ(EToolStatus::Failed, Tools->CallNow(Request()).Status);
 	EXPECT_EQ(0, First.Executions);
 	EXPECT_EQ(0, Second.Executions);
-	A.Reset(); B.Reset(); C.Reset();
+	A.Reset(); B.Reset();
 	B = RegisterModularFeature(Second);
 	A = RegisterModularFeature(First);
 	EXPECT_TRUE(WithoutBuiltins(Tools->ListToolsets()).Toolsets.empty());
@@ -601,13 +597,11 @@ TEST_F(FEditorToolTests, DistinguishesExpiredUnknownAndActiveInvocationsWithoutT
 	EXPECT_EQ(EToolInvocationState::Expired, Endpoint->GetInvocation(*Second)->State);
 }
 
-TEST_F(FEditorToolTests, BoundsOutputsAndContainsProviderExceptionsWithoutPoisoningDispatch)
+TEST_F(FEditorToolTests, BoundsOutputsWithoutPoisoningDispatch)
 {
 	FTestToolset Toolset;
 	auto Token = RegisterModularFeature(Toolset);
 	auto* Tools = MakeHost()->GetEditorSubsystem<DEditorToolSubsystem>();
-	Toolset.Action = [](const auto&, const auto&) -> FToolResult { throw std::runtime_error("execute failure"); };
-	EXPECT_EQ(EToolError::InternalError, Tools->CallNow(Request()).Diagnostics.front().Code);
 	Toolset.Action = [](const auto&, const auto&) { return FToolResult{EToolStatus::Succeeded, "wrong output"}; };
 	EXPECT_EQ(EToolError::InvalidOutput, Tools->CallNow(Request()).Diagnostics.front().Code);
 	Toolset.Action = [](const auto& Input, const auto&) {

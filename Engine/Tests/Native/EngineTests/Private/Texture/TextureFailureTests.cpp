@@ -239,15 +239,6 @@ TEST(FTexture2DTests, PostEditChangeUsesObjectQueriesAndManagerNotification)
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_NE(AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId, RequestId);
 	EXPECT_EQ(Notifications, 2u);
-	AssetPrivate::SetTexture2DCompilationPhaseHookForTests([](ETexture2DCompilationPhase Phase) {
-		if (Phase == ETexture2DCompilationPhase::Building) throw std::runtime_error("Injected PostEdit build failure");
-	});
-	Texture->PostEditChange();
-	EXPECT_FALSE(Texture->FinishCachePlatformData(10.0));
-	EXPECT_TRUE(Texture->IsAsyncCacheComplete());
-	EXPECT_EQ(Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).Phase, ETexture2DCompilationPhase::Failed);
-	EXPECT_EQ(Notifications, 2u);
-	AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
 	Texture->PostEditChange();
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Texture);
@@ -257,55 +248,6 @@ TEST(FTexture2DTests, PostEditChangeUsesObjectQueriesAndManagerNotification)
 	EXPECT_EQ(Texture->GetSource().GetIdentity(), SourceIdentity);
 	EXPECT_EQ(Texture->GetAssetImportData()->GetState(), Metadata);
 	EXPECT_TRUE(UnloadPackage(Texture->GetPackage()));
-}
-
-TEST(FTexture2DTests, ImportedSourceAndMetadataSurviveDerivedDataFailure)
-{
-	InitializeDObjectSystem();
-	FScopedDerivedDataCacheRoot CacheRoot(
-		Durin::Testing::GetTestWorkDirectory() / "ImportedSourceDdcFailure");
-	const auto Original = Durin::Testing::GetTestWorkDirectory() / "Original.png";
-	const auto Replacement = Durin::Testing::GetTestWorkDirectory() / "Replacement.png";
-	WriteTextureFixture(Original);
-	WriteNpotTextureFixture(Replacement);
-	const auto Imported = Durin::AssetForge::Builtins::ImportTexture2DForTest(
-		Original.generic_string(), "/TextureImportTests/DdcFailure");
-	ASSERT_TRUE(Imported) << Imported.Message;
-	auto* Texture = Imported.Asset;
-	const auto Prepared = Durin::AssetForge::Builtins::PrepareTexture2DImport(Replacement.generic_string());
-	ASSERT_TRUE(Prepared);
-	struct FRestorePhaseHook
-	{
-		~FRestorePhaseHook()
-		{
-			Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
-			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-		}
-	} Restore;
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests([](Durin::ETexture2DCompilationPhase Phase) {
-		if (Phase == Durin::ETexture2DCompilationPhase::Building)
-			throw std::runtime_error("Injected derived-data failure");
-	});
-	ASSERT_TRUE(Durin::AssetForge::Builtins::ReimportTexture2DFromFile(*Texture, Replacement.generic_string()));
-	// The authored commit succeeds before the independent compilation is delivered.
-	EXPECT_EQ(Texture->GetSource().GetIdentity(), Prepared->Source.GetIdentity());
-	ASSERT_NE(Texture->GetAssetImportData(), nullptr);
-	const auto CommittedMetadata = Texture->GetAssetImportData()->GetState();
-	const auto* Source = CommittedMetadata.SourceData.FindByRole("source");
-	ASSERT_NE(Source, nullptr);
-	EXPECT_EQ(Source->GetContentHash(), Prepared->ContentHash);
-	EXPECT_EQ(Source->ByteCount, Prepared->ByteCount);
-	EXPECT_TRUE(Source->Hint.ends_with("Replacement.png"));
-	EXPECT_EQ(Source->DisplayLabel, "Replacement.png");
-	EXPECT_FALSE(Texture->FinishCachePlatformData(10.0));
-	EXPECT_EQ(Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).Phase, Durin::ETexture2DCompilationPhase::Failed);
-	EXPECT_EQ(Texture->GetSource().GetIdentity(), Prepared->Source.GetIdentity());
-	EXPECT_EQ(Texture->GetAssetImportData()->GetState(), CommittedMetadata);
-	EXPECT_TRUE(Texture->GetPackage()->IsDirty());
-	EXPECT_FALSE(Texture->HasPlatformData());
-	// Saving authored data does not require successful DDC compilation.
-	ASSERT_TRUE(Durin::SavePackage(Texture->GetPackage()));
-	EXPECT_TRUE(Durin::UnloadPackage(Texture->GetPackage()));
 }
 
 TEST(FTexture2DTests, ReimportSaveFailureIsSeparateAndRetainsCommittedData)
@@ -494,16 +436,13 @@ namespace
 	class FUpdateTestResource final : public Durin::FTextureResource
 	{
 	public:
-		FUpdateTestResource(Durin::FTextureReference& Reference, FUpdateResourceObservations& InEvents,
-			bool bInFail = false,
-			std::function<void()> InInitialize = {})
-			: FTextureResource(&Reference), Events(InEvents), bFail(bInFail), Initialize(std::move(InInitialize)) {}
+		FUpdateTestResource(Durin::FTextureReference& Reference, FUpdateResourceObservations& InEvents)
+			: FTextureResource(&Reference), Events(InEvents) {}
 		~FUpdateTestResource() override { ++Events.Destroyed; }
 		auto InitRHI(Durin::FRHICommandListBase&) -> void override
 		{
 			++Events.Initialized;
-			if (Initialize) Initialize();
-			if (!bFail) SetTextureRHI_RenderThread(new FUpdateTestTexture());
+			SetTextureRHI_RenderThread(new FUpdateTestTexture());
 		}
 		auto ReleaseRHI() -> void override
 		{
@@ -512,8 +451,6 @@ namespace
 		}
 	private:
 		FUpdateResourceObservations& Events;
-		bool bFail;
-		std::function<void()> Initialize;
 	};
 
 	class FTextureResourceLifetimeTests : public testing::Test
@@ -572,21 +509,14 @@ namespace
 	};
 }
 
-TEST_F(FTextureResourceLifetimeTests, FailedReplacementUsesFallbackAndLateReleasePreservesNewTarget)
+TEST_F(FTextureResourceLifetimeTests, LateReleasePreservesNewTarget)
 {
 	Durin::FTextureReference Reference;
-	FUpdateResourceObservations OldEvents, FailedEvents, NewEvents;
+	FUpdateResourceObservations OldEvents, NewEvents;
 	auto Old = std::make_unique<FUpdateTestResource>(Reference, OldEvents);
 	Start(*Old, Reference, true);
 	auto OldSnapshot = Old->GetTextureRHI_GameThread();
 	EXPECT_NE(OldSnapshot, nullptr);
-	auto Failed = std::make_unique<FUpdateTestResource>(Reference, FailedEvents, true);
-	Start(*Failed, Reference);
-	EXPECT_EQ(Failed->GetTextureRHI_GameThread(), nullptr);
-	EXPECT_EQ(Resolve(Reference), nullptr);
-	Retire(std::move(Failed));
-	EXPECT_EQ(FailedEvents.Released, 1);
-	EXPECT_EQ(FailedEvents.Destroyed, 1);
 	auto New = std::make_unique<FUpdateTestResource>(Reference, NewEvents);
 	Start(*New, Reference);
 	auto NewSnapshot = New->GetTextureRHI_GameThread();

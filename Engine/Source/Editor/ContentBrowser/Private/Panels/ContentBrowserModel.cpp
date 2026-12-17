@@ -351,7 +351,7 @@ namespace Durin::ContentBrowser::Private
 		if (IsLoading())
 		{
 			std::error_code Error;
-			const auto Status = QueryPathStatus(PhysicalPath, Error);
+			const auto Status = std::filesystem::status(PhysicalPath, Error);
 			if ((Error || !std::filesystem::exists(Status)) && !DataQuery.IsProviderDirectory(PhysicalToVirtualDirectory(std::filesystem::path(PhysicalPath).parent_path().generic_string()))) return {};
 			const bool Folder = std::filesystem::is_directory(Status);
 			return {Folder ? EContentBrowserItemFlags::Type_Folder : EContentBrowserItemFlags::Type_File,
@@ -734,20 +734,11 @@ namespace Durin::ContentBrowser::Private
 		return Directory.generic_string();
 	}
 
-	auto FContentBrowserModel::QueryPathStatus(
-		const std::filesystem::path& Path,
-		std::error_code& Error) const -> std::filesystem::file_status
-	{
-		return PathStatusQuery
-			? PathStatusQuery(Path, Error)
-			: std::filesystem::status(Path, Error);
-	}
-
 	auto FContentBrowserModel::IsDirectoryAvailable(
 		const std::filesystem::path& Path) const -> bool
 	{
 		std::error_code Error;
-		const std::filesystem::file_status Status = QueryPathStatus(Path, Error);
+		const std::filesystem::file_status Status = std::filesystem::status(Path, Error);
 		if (!Error && std::filesystem::is_directory(Status)) return true;
 		if (Error && Error != std::errc::no_such_file_or_directory) return false;
 		return DataQuery.IsProviderDirectory(PhysicalToVirtualDirectory(Path.generic_string()));

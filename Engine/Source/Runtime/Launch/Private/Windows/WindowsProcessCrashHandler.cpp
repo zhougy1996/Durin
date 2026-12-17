@@ -2,7 +2,6 @@
 #include "WindowsProcessCrashPolicy.h"
 
 #include "Diagnostics/ProcessCrashContext.h"
-#include "HAL/PlatformProcess.h"
 #include "Misc/Build.h"
 
 #include <DbgHelp.h>
@@ -59,10 +58,6 @@ namespace Durin
 		{
 			std::atomic<uint32> Writer{0};
 			std::atomic<uint32> RootIndex{0};
-			std::atomic<bool> bDisableDump{false};
-			std::atomic<bool> bForceCollision{false};
-			std::atomic<bool> bExplicitRootOverride{false};
-			std::atomic<bool> bFaultCrashWriter{false};
 			std::array<wchar_t, 32768> Roots[2]{};
 			std::array<wchar_t, 32768> ExecutablePath{};
 			std::array<char, ProcessCrashPathCapacity> ExecutablePathUtf8{};
@@ -145,12 +140,6 @@ namespace Durin
 				WriteFallback("Durin crash capture skipped on a second faulting thread.\r\n");
 				TerminateProcess(GetCurrentProcess(), ReasonCode);
 			}
-			if (GCrashHandler.bFaultCrashWriter.load(std::memory_order_relaxed))
-			{
-				const volatile uint32 Value = *reinterpret_cast<volatile uint32*>(static_cast<uintptr_t>(1));
-				(void)Value;
-			}
-
 			const FProcessCrashContextSnapshot Snapshot = ReadProcessCrashContext();
 			const uint32 ProcessId = GetCurrentProcessId();
 			const uint32 ThreadId = GetCurrentThreadId();
@@ -179,11 +168,6 @@ namespace Durin
 			bool bDirectoryReady = false;
 			if (DirectoryError == 0)
 			{
-				if (GCrashHandler.bForceCollision.load(std::memory_order_relaxed))
-				{
-					std::array<wchar_t, 32768> Occupied = GCrashHandler.Roots[RootIndex];
-					if (AppendWidePath(Occupied, WideCrashId.data())) CreateDirectoryW(Occupied.data(), nullptr);
-				}
 				for (uint32 Collision = 0; Collision < CrashDirectoryCollisionLimit; ++Collision)
 				{
 					CrashDirectory = GCrashHandler.Roots[RootIndex];
@@ -271,7 +255,7 @@ namespace Durin
 
 			DWORD DumpError = 0;
 			bool bDumpWritten = false;
-			if (bDirectoryReady && !GCrashHandler.bDisableDump.load(std::memory_order_relaxed))
+			if (bDirectoryReady)
 			{
 				const HANDLE DumpFile = CreateFileW(DumpPath.data(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
 					FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
@@ -289,7 +273,6 @@ namespace Durin
 				}
 				else DumpError = GetLastError();
 			}
-			else if (GCrashHandler.bDisableDump.load(std::memory_order_relaxed)) DumpError = ERROR_MOD_NOT_FOUND;
 
 			FFixedTextBuilder Results;
 			Results.Key("DumpResult", bDumpWritten ? "Written" : "Failed");
@@ -360,10 +343,9 @@ namespace Durin
 		return true;
 	}
 
-	auto PublishWindowsProcessCrashRoot(std::string_view SavedDirectory, bool bExplicitDiagnosticOverride) -> bool
+	auto PublishWindowsProcessCrashRoot(std::string_view SavedDirectory) -> bool
 	{
 		if (!GCrashHandler.bInstalled) return false;
-		if (!bExplicitDiagnosticOverride && GCrashHandler.bExplicitRootOverride.load(std::memory_order_acquire)) return true;
 		std::filesystem::path Root = std::filesystem::path(SavedDirectory) / "Crashes";
 		Root = Root.lexically_normal();
 		if (!Root.is_absolute()) return false;
@@ -373,7 +355,6 @@ namespace Durin
 		const uint32 NextIndex = 1 - GCrashHandler.RootIndex.load(std::memory_order_relaxed);
 		if (!CopyWide(WideRoot, GCrashHandler.Roots[NextIndex].data(), GCrashHandler.Roots[NextIndex].size())) return false;
 		GCrashHandler.RootIndex.store(NextIndex, std::memory_order_release);
-		if (bExplicitDiagnosticOverride) GCrashHandler.bExplicitRootOverride.store(true, std::memory_order_release);
 		return true;
 	}
 
@@ -383,72 +364,5 @@ namespace Durin
 		SetUnhandledExceptionFilter(GCrashHandler.PreviousFilter);
 		std::set_terminate(GCrashHandler.PreviousTerminate);
 		GCrashHandler.bInstalled = false;
-	}
-
-	auto ConfigureWindowsProcessCrashTestOptions(bool bDisableDump, bool bForceCollision, bool bFaultCrashWriter) -> void
-	{
-#if DURIN_BUILD_SHIPPING
-		(void)bDisableDump;
-		(void)bForceCollision;
-		(void)bFaultCrashWriter;
-#else
-		GCrashHandler.bDisableDump.store(bDisableDump, std::memory_order_relaxed);
-		GCrashHandler.bForceCollision.store(bForceCollision, std::memory_order_relaxed);
-		GCrashHandler.bFaultCrashWriter.store(bFaultCrashWriter, std::memory_order_relaxed);
-#endif
-	}
-
-	auto RunWindowsProcessCrashFixture(std::string_view Fixture) -> bool
-	{
-#if DURIN_BUILD_SHIPPING
-		(void)Fixture;
-		return false;
-#else
-		if (Fixture == "access-read")
-		{
-			const volatile uint32 Value = *reinterpret_cast<volatile uint32*>(static_cast<uintptr_t>(1));
-			(void)Value;
-			return true;
-		}
-		if (Fixture == "access-write")
-		{
-			*reinterpret_cast<volatile uint32*>(static_cast<uintptr_t>(1)) = 7;
-			return true;
-		}
-		if (Fixture == "access-execute")
-		{
-			reinterpret_cast<void(*)()>(static_cast<uintptr_t>(1))();
-			return true;
-		}
-		if (Fixture == "terminate")
-		{
-			std::terminate();
-		}
-		if (Fixture == "worker-access-read")
-		{
-			std::jthread Worker([] {
-				const volatile uint32 Value = *reinterpret_cast<volatile uint32*>(static_cast<uintptr_t>(1));
-				(void)Value;
-			});
-			Worker.join();
-			return true;
-		}
-		if (Fixture == "simultaneous-access")
-		{
-			std::atomic<uint32> Ready{0};
-			const auto Fault = [&Ready] {
-				Ready.fetch_add(1, std::memory_order_release);
-				while (Ready.load(std::memory_order_acquire) != 2) YieldProcessor();
-				const volatile uint32 Value = *reinterpret_cast<volatile uint32*>(static_cast<uintptr_t>(1));
-				(void)Value;
-			};
-			std::jthread First(Fault);
-			std::jthread Second(Fault);
-			First.join();
-			Second.join();
-			return true;
-		}
-		return false;
-#endif
 	}
 }

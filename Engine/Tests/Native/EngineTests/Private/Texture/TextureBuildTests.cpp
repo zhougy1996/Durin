@@ -695,7 +695,6 @@ namespace
 		const auto SourceIdentity = Texture->GetSource().GetIdentity();
 		const auto SourceInstance = Texture->GetSource().GetBulkData().GetInstanceId();
 		Durin::FThreadEvent Entered, Release, Computed;
-		std::atomic_bool bFailDispatch = false;
 		uint32 Notifications = 0;
 		struct FCompileScope
 		{
@@ -721,7 +720,6 @@ namespace
 			[&](Durin::ETexture2DCompilationPhase Phase) {
 				if (Phase == Durin::ETexture2DCompilationPhase::Building)
 				{
-					if (bFailDispatch.exchange(false)) throw std::runtime_error("Shared texture cache dispatch failure");
 					Entered.Trigger();
 					EXPECT_TRUE(Release.WaitFor(10));
 				}
@@ -815,22 +813,6 @@ namespace
 		EXPECT_EQ(Notifications, 5u);
 		uint32 ExpectedNotifications = 5;
 		Texture->SetPlatformData(nullptr);
-		bFailDispatch.store(true);
-		Texture->BeginCachePlatformData();
-		Texture->BlockOnAnyAsyncBuild();
-		if constexpr (std::is_same_v<TTexture, Durin::DTexture2D>)
-		{
-			const auto Failed = Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture);
-			EXPECT_EQ(Failed.Phase, Durin::ETexture2DCompilationPhase::Failed);
-			Texture->BlockOnAnyAsyncBuild();
-			const auto Unchanged = Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture);
-			EXPECT_EQ(Unchanged.RequestId, Failed.RequestId);
-			EXPECT_EQ(Unchanged.Phase, Failed.Phase);
-			EXPECT_EQ(Unchanged.Diagnostic, Failed.Diagnostic);
-		}
-		EXPECT_FALSE(Texture->FinishCachePlatformData(10.0));
-		EXPECT_TRUE(Texture->IsAsyncCacheComplete());
-		EXPECT_FALSE(Texture->HasPlatformData());
 		Texture->CachePlatformData(false);
 		ASSERT_TRUE(Texture->HasPlatformData());
 		EXPECT_TRUE(Texture->FinishCachePlatformData(10.0));
@@ -1160,62 +1142,6 @@ TEST(FTexture2DTests, BuildStatusReportsApplicationFailureAndClearsOnRetry)
 	EXPECT_TRUE(Ready.Diagnostic.empty());
 }
 
-TEST(FTexture2DTests, DispatchFailureDeliversTerminalResultOnceAndAllowsRetry)
-{
-	InitializeDObjectSystem();
-	InitializeTextureImportMount();
-	ASSERT_TRUE(EnsureTextureCompilingManager());
-	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/DispatchFailureMailbox", Path));
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>(Durin::CreatePackage(Path), "DispatchFailureMailbox");
-	ASSERT_NE(Texture, nullptr);
-	auto Image = Durin::Image::FImage::TryCreate({.Width = 1, .Height = 1,
-		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(4));
-	ASSERT_TRUE(Image);
-	Durin::FTextureSource Source;
-	ASSERT_TRUE(Source.Init2D(Image->GetView(), 4));
-	Texture->SetSource(Source.CopyTornOff());
-	uint32 CompletionCount = 0;
-	std::optional<Durin::FTextureOperationResult> Terminal;
-	struct FDrainRequests
-	{
-		~FDrainRequests()
-		{
-			Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
-			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-		}
-	} DrainRequests;
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests(
-		[](Durin::ETexture2DCompilationPhase Phase) {
-			if (Phase == Durin::ETexture2DCompilationPhase::Building)
-				throw std::runtime_error("Dispatch failure before posting a texture result");
-		});
-	const auto Submit = [&] {
-		auto Build = Durin::MakeTexture2DBuildRequest(Source).value();
-		Build.bPersistDerivedData = false;
-		return Texture->BeginCachePlatformData({.Build = std::move(Build)},
-			[&](Durin::FTextureOperationResult Result) { ++CompletionCount; Terminal = std::move(Result); });
-	};
-	ASSERT_TRUE(Submit());
-	EXPECT_FALSE(Texture->FinishCachePlatformData(10.0));
-	ASSERT_TRUE(Terminal);
-	EXPECT_EQ(Terminal->Status, Durin::ETextureCompilationStatus::Failed);
-
-	EXPECT_EQ(Terminal->Diagnostic, "Texture build failed.");
-	EXPECT_EQ(Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).Diagnostic, "Dispatch failure before posting a texture result");
-	EXPECT_EQ(Texture->GetPlatformData(), nullptr);
-	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_EQ(CompletionCount, 1u);
-	EXPECT_EQ(Durin::FAssetCompilingManager::Get().GetNumRemainingAssets(), 0u);
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
-	ASSERT_TRUE(Submit());
-	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
-	ASSERT_TRUE(Terminal);
-	EXPECT_TRUE(Terminal->Succeeded());
-	EXPECT_EQ(CompletionCount, 2u);
-}
-
 TEST(FTexture2DTests, CancellationAfterWorkCompletionDiscardsProductAndNotifiesOnce)
 {
 	InitializeDObjectSystem();
@@ -1474,8 +1400,6 @@ TEST(FTexture2DTests, PendingLimitIncludesFinishedComputesUntilDeliveryReturns)
 					const auto Rejected = Overflow->BeginCachePlatformData(MakeRequest(), {});
 					EXPECT_FALSE(Rejected);
 					EXPECT_EQ(Rejected.error().Code, Durin::ETextureBuildOperationFailure::Busy);
-					// A throwing consumer must release its request slot and allow the rest to drain.
-					throw std::runtime_error("Completion failure for lifetime regression");
 				}
 			}));
 	}

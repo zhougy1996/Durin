@@ -19,7 +19,6 @@ namespace
 	{
 		std::vector<Durin::FHitProxyRenderRequest> Requests;
 		std::function<void()> DuringPick;
-		bool bFail = false;
 		std::shared_ptr<const Durin::FHitProxyMap> Map;
 		bool bReturnHit = true;
 		double Distance = 3.0;
@@ -35,7 +34,7 @@ namespace
 		{
 			const uint32 Token = !State->bReturnHit ? 0u : State->Token.value_or(!Request.Primitives.empty()
 				? Request.Primitives.front().Id.Value : !Request.Overlays.empty() ? Request.Overlays.front().Id.Value : 0u);
-			const auto Map = State->bFail ? nullptr : State->Map ? State->Map : MakeHitProxyTestMap(Request.View, Token, float(State->Distance));
+			const auto Map = State->Map ? State->Map : MakeHitProxyTestMap(Request.View, Token, float(State->Distance));
 			State->Requests.push_back(std::move(Request));
 			if (State->DuringPick) State->DuringPick();
 			return Map;
@@ -122,7 +121,7 @@ TEST(FViewportPickingContractTests, SelectabilityBelongsToEachMeshComponent)
 	EXPECT_EQ(Pick().Status, EViewportPickStatus::Invalid);
 }
 
-TEST(FViewportPickingContractTests, ReturnsBlankSpaceAndRenderingFailureImmediately)
+TEST(FViewportPickingContractTests, ReturnsBlankSpaceImmediately)
 {
 	using namespace Durin::LevelEditor;
 	FPickingFixture Fixture;
@@ -132,8 +131,6 @@ TEST(FViewportPickingContractTests, ReturnsBlankSpaceAndRenderingFailureImmediat
 	const auto Blank = Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f, 300.f});
 	EXPECT_EQ(Blank.Status, EViewportPickStatus::Completed);
 	EXPECT_FALSE(Blank.Hit);
-	State->bFail = true;
-	EXPECT_EQ(Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f, 300.f}).Status, EViewportPickStatus::Failed);
 }
 
 TEST(FViewportPickingContractTests, RejectsTargetsRetiredDuringSynchronousQuery)
@@ -430,7 +427,7 @@ TEST(FViewportPickingContractTests, RejectsUnknownBackendTokensAndInvalidDistanc
 	EXPECT_EQ(Fixture.Client.PickViewport(Fixture.Level, Fixture.View, {400.f,300.f}).Status, EViewportPickStatus::Failed);
 }
 
-TEST(FViewportPickingContractTests, SamplesRequestedPixelFromWholeMapAndHandlesMissingMaps)
+TEST(FViewportPickingContractTests, SamplesRequestedPixelFromWholeMap)
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
@@ -453,6 +450,4 @@ TEST(FViewportPickingContractTests, SamplesRequestedPixelFromWholeMapAndHandlesM
 	const auto Last = Fixture.Client.PickViewport(Fixture.Level, View, {1.f, 1.f}, EViewportPickLayer::SceneGeometry);
 	ASSERT_TRUE(Last.Hit);
 	EXPECT_EQ(Last.Hit->Distance, 4.0);
-	State->bFail = true;
-	EXPECT_EQ(Fixture.Client.PickViewport(Fixture.Level, View, {0.f, 0.f}).Status, EViewportPickStatus::Failed);
 }

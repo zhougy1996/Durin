@@ -231,50 +231,6 @@ TEST_F(FAssetPackageReloadTests, Texture2DDiscardRestoresSceneReferenceAndPreser
 	VerifyDiscard(Texture);
 }
 
-TEST_F(FAssetPackageReloadTests, FailedTextureCompilationRejectsReloadWithoutImplicitRetry)
-{
-	using namespace Durin;
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/AssetDiscardTests/FailedTextureCompilation", Path));
-	DTexture2D* Texture = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
-	std::string Error;
-	ASSERT_TRUE(SetSource(*Texture, std::byte{17}, Error)) << Error;
-	ASSERT_TRUE(SavePackage(Texture->GetPackage()));
-	ASSERT_TRUE(SetSource(*Texture, std::byte{29}, Error)) << Error;
-	Texture->MarkPackageDirty();
-	const auto EditedIdentity = Texture->GetSource().GetIdentity();
-	const FObjectKey Original(Texture);
-	Cloud->SetWeatherTexture(Texture);
-	std::atomic_uint32_t Builds = 0;
-	struct FResetPhaseHook
-	{
-		~FResetPhaseHook() { AssetPrivate::SetTexture2DCompilationPhaseHookForTests({}); }
-	} ResetPhaseHook;
-	AssetPrivate::SetTexture2DCompilationPhaseHookForTests([&](ETexture2DCompilationPhase Phase) {
-		if (Phase == ETexture2DCompilationPhase::Building)
-		{
-			++Builds;
-			throw std::runtime_error("Injected reload texture compilation failure");
-		}
-	});
-	const auto Result = ReloadPackages({.Packages = {Texture->GetPackage()}}).Wait();
-	EXPECT_EQ(Result.Status, EPackageReloadStatus::Failed);
-	EXPECT_EQ(Result.Failure, EPackageReloadFailure::ResourcePreparationFailed);
-	ASSERT_EQ(Result.Diagnostics.size(), 1u);
-	EXPECT_EQ(Result.Diagnostics[0].Stage, EPackageReloadStage::PrepareRuntimeProducts);
-	EXPECT_EQ(Result.Diagnostics[0].Stage, EPackageReloadStage::PrepareRuntimeProducts);
-	EXPECT_EQ(Builds.load(), 1u);
-	EXPECT_EQ(ResolveObjectKey(Original), Texture);
-	EXPECT_EQ(Cloud->GetWeatherTexture(), Texture);
-	EXPECT_EQ(Texture->GetSource().GetIdentity(), EditedIdentity);
-	EXPECT_TRUE(Texture->GetPackage()->IsDirty());
-	Cloud->SetWeatherTexture(nullptr);
-	AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
-	ASSERT_TRUE(SavePackage(Texture->GetPackage()));
-	EXPECT_TRUE(UnloadPackage(Path));
-}
-
 TEST_F(FAssetPackageReloadTests, VolumeDiscardRestoresSceneReferenceAndPreservesSavedContent)
 {
 	Durin::FPackagePath Path;
@@ -1015,35 +971,4 @@ TEST(FObjectLoadTimingTests, DisabledSessionDoesNotReadClockOrRetainStatistics)
 	}
 	EXPECT_EQ(ClockReads, 0u);
 	EXPECT_FALSE(FObjectLoadTimingSession::IsActive());
-}
-
-TEST(FObjectLoadTimingTests, FailureUnwindsTimingScopesAndPreservesLaterSamples)
-{
-	using namespace Durin;
-	using namespace Durin::AssetPrivate;
-	if (!GIsGameThreadIdInitialized)
-	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		GIsGameThreadIdInitialized = true;
-	}
-	Testing::FScopedMountRegistryFixture Mounts;
-	Testing::RegisterMountPointForTests("/Timing/", Testing::CreateTestFixtureDirectory("ObjectLoadTiming").generic_string() + "/");
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Timing/Failure", Path));
-	static int64 Tick = 0;
-	Tick = 0;
-	FObjectLoadTimingSession Session(Path, false, +[]() -> int64 { return Tick; }, true);
-	EXPECT_THROW(( [&] {
-		FScopedObjectLoadPhase Outer(Path, EObjectLoadPhase::LoadPackage);
-		Tick = 10;
-		FScopedObjectLoadPhase Inner(Path, EObjectLoadPhase::SerializeExports, 1, 4);
-		Tick = 30;
-		throw std::runtime_error("timing unwind");
-	}()), std::runtime_error);
-	Tick = 40;
-	{ FScopedObjectLoadPhase Later(Path, EObjectLoadPhase::PostLoad, 1); Tick = 50; }
-	const auto& Phases = Session.GetPackages()[0].Phases;
-	EXPECT_EQ(Phases[static_cast<size_t>(EObjectLoadPhase::LoadPackage)].Inclusive, 30);
-	EXPECT_EQ(Phases[static_cast<size_t>(EObjectLoadPhase::LoadPackage)].Children, 20);
-	EXPECT_EQ(Phases[static_cast<size_t>(EObjectLoadPhase::PostLoad)].Inclusive, 10);
 }

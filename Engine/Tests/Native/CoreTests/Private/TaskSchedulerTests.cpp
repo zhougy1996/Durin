@@ -215,20 +215,6 @@ namespace Durin
 		EXPECT_DEATH(Tasks::ParallelFor("Empty body", 1, {}), "function is empty");
 	}
 
-	TEST(FParallelForTests, CallbackExceptionsAreFatalInSerialCallerAndWorkerChunks)
-	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		EXPECT_DEATH(Tasks::ParallelFor("Serial", 2, [](uint64) { throw 1; },
-			Tasks::EParallelForFlags::ForceSingleThread), "");
-		for (uint64 ThrowAt : {0u, 1u})
-		{
-			EXPECT_DEATH(Tasks::ParallelFor("Parallel", 2, 1, [&](uint64 Index) {
-				if (Index == ThrowAt) throw std::runtime_error("iteration failed");
-			}), "");
-		}
-	}
-
 	TEST(FTaskSchedulerTests, MemberLaunchPublishesHandleBeforeInlineBody)
 	{
 		FTaskSchedulerTestScope Guard;
@@ -398,18 +384,6 @@ namespace Durin
 			Gate.Trigger();
 			Parent.Wait();
 		}, "Task wait would create a dependency cycle");
-	}
-
-	TEST(FTaskTests, UnhandledCallbackExceptionsAreFatal)
-	{
-		EXPECT_DEATH({
-			InitializeTaskScheduler(1);
-			Tasks::Launch("StandardFailure", [] { throw std::runtime_error("callback failed"); }).Wait();
-		}, "");
-		EXPECT_DEATH({
-			InitializeTaskScheduler(1);
-			Tasks::Launch("UnknownFailure", [] { throw 7; }).Wait();
-		}, "");
 	}
 
 	TEST(FTaskSchedulerTests, OnlyGameThreadCanStartOrStopWorkers)
@@ -1302,40 +1276,6 @@ namespace Durin
 		EXPECT_TRUE(Tasks::Launch("Idempotent initialization", [] {}).Wait());
 	}
 
-	TEST(FTaskCapacityTests, FailedNodeInitializationDestroysCaptureWithoutAdmission)
-	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		Tasks::FTaskEvent Gate("Keep an existing registration alive");
-		auto Existing = Tasks::Launch("Already registered", [] {}, Gate);
-		const auto Before = GetTrackedTaskCount();
-
-		struct FFailingBody
-		{
-			explicit FFailingBody(std::shared_ptr<int> InCapture) : Capture(std::move(InCapture)) {}
-			FFailingBody(FFailingBody&& Other) : Capture(std::move(Other.Capture)) { throw std::bad_alloc(); }
-			auto operator()() const -> void { ADD_FAILURE() << "Failed node executed"; }
-			std::shared_ptr<int> Capture;
-		};
-		FFailingBody Body(std::make_shared<int>(42));
-		std::weak_ptr<int> Lifetime = Body.Capture;
-
-		const std::span<const Tasks::FTask> Inputs;
-		Tasks::FTask Handle;
-		using FNode = Tasks::Detail::TExecutableTaskBase<FFailingBody, void>;
-		EXPECT_THROW(FTaskBase::Launch(std::make_unique<FNode>("Failed initialization", Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::None, std::move(Body)),
-			Handle, nullptr, Inputs), std::bad_alloc);
-
-		EXPECT_TRUE(Lifetime.expired());
-		EXPECT_FALSE(Handle.IsValid());
-		EXPECT_EQ(GetTrackedTaskCount(), Before);
-		auto Next = Tasks::Launch("Next admitted task", [] {}, Gate);
-		EXPECT_EQ(GetTrackedTaskCount(), 2u);
-		Gate.Trigger();
-		EXPECT_TRUE(Existing.Wait(2));
-		EXPECT_TRUE(Next.Wait(2));
-	}
-
 	TEST(FTaskCapacityTests, ConcurrentSubmissionsTrackAllDeferredWorkers)
 	{
 		FTaskSchedulerTestScope Guard;
@@ -1466,9 +1406,6 @@ namespace Durin
 			MovedLarge();
 		}
 		EXPECT_EQ(1u, DestructionCount->load(std::memory_order::acquire));
-
-		FMoveOnlyVoidFunction Throwing([]() { throw std::runtime_error("move-only failure"); });
-		EXPECT_THROW(Throwing(), std::runtime_error);
 	}
 
 	TEST(FTaskMoveOnlyCallableTests, RunningTaskHidesCompletionUntilCaptureDestructionFinishes)

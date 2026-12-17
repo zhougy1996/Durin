@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Actors/ActorChange.h"
 
 #include "CoreMinimal.h"
 #include "EditorModeManager.h"
@@ -74,31 +73,6 @@ namespace
 	private:
 		int& Value;
 		int Delta;
-	};
-	struct FTransactionControl
-	{
-		bool bFailUndo = false;
-		bool bFailRedo = false;
-	};
-	class FControlledTransaction final : public Durin::FCommandChange
-	{
-	public:
-
-		FControlledTransaction(int& InValue, FTransactionControl& InControl) : Value(InValue), Control(InControl) {}
-		auto ToString() const -> std::string override { return "Controlled"; }
-		auto Revert(Durin::DObject*) -> void override
-		{
-			if (Control.bFailUndo) throw std::runtime_error(Durin::FormatActorChangeError({.Code = Durin::EActorChangeError::InjectedMutation}));
-			--Value;
-		}
-		auto Apply(Durin::DObject*) -> void override
-		{
-			if (Control.bFailRedo) throw std::runtime_error(Durin::FormatActorChangeError({.Code = Durin::EActorChangeError::InjectedMutation}));
-			++Value;
-		}
-	private:
-		int& Value;
-		FTransactionControl& Control;
 	};
 
 	class FExpiringCountingTransaction final : public Durin::FCommandChange

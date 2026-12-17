@@ -33,7 +33,6 @@ class PlanOperation:
 
 
 PlanValidator = Callable[["ScaffoldPlan"], None]
-FailureInjector = Callable[[str, int, Path], None]
 
 
 @dataclass(frozen=True)
@@ -146,23 +145,12 @@ def _validate_affected_files(plan: ScaffoldPlan) -> None:
             check_balanced_cmake(content, path)
 
 
-def execute_plan(
-    plan: ScaffoldPlan,
-    *,
-    failure_injector: FailureInjector | None = None,
-) -> None:
+def execute_plan(plan: ScaffoldPlan) -> None:
     plan.validate()
     created_files: list[Path] = []
     created_directories: list[Path] = []
     backups: list[tuple[Path, Path, int]] = []
     temporary_paths: list[Path] = []
-    boundary = 0
-
-    def inject(phase: str, path: Path) -> None:
-        nonlocal boundary
-        boundary += 1
-        if failure_injector is not None:
-            failure_injector(phase, boundary, path)
 
     def temporary_sibling(path: Path, purpose: str) -> Path:
         return path.with_name(f".{path.name}.{purpose}.{uuid.uuid4().hex}.tmp")
@@ -170,7 +158,6 @@ def execute_plan(
     try:
         for operation in plan.operations:
             path = operation.path.resolve()
-            inject("before-operation", path)
             if operation.kind is PlanOperationKind.CREATE_DIRECTORY:
                 path.mkdir()
                 created_directories.append(path)
@@ -181,7 +168,6 @@ def execute_plan(
                     shutil.copy2(path, backup)
                     backups.append((path, backup, stat.S_IMODE(path.stat().st_mode)))
                     temporary_paths.append(backup)
-                    inject("after-backup", path)
                 temporary = temporary_sibling(path, "write")
                 temporary_paths.append(temporary)
                 with temporary.open("xb") as stream:
@@ -190,18 +176,14 @@ def execute_plan(
                     os.fsync(stream.fileno())
                 if operation.kind is PlanOperationKind.REPLACE_FILE:
                     temporary.chmod(backups[-1][2])
-                inject("after-temporary-write", path)
                 os.replace(temporary, path)
                 temporary_paths.remove(temporary)
                 if operation.kind is PlanOperationKind.CREATE_FILE:
                     created_files.append(path)
-                inject("after-replace", path)
-            inject("after-operation", path)
 
         _validate_affected_files(plan)
         for validator in plan.validators:
             validator(plan)
-        inject("after-validation", plan.root.resolve())
     except BaseException:
         for path in reversed(created_files):
             try:

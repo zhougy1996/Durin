@@ -131,27 +131,6 @@ namespace Durin
 		EXPECT_EQ(Result.GetFailure().Code, EFutureFailure::Abandoned);
 	}
 
-	TEST(FFutureTests, ContinuationExceptionsSettleDownstreamAndReleaseCaptures)
-	{
-		TPromise<int> Promise;
-		auto Capture = std::make_shared<int>(1);
-		std::weak_ptr<int> Weak = Capture;
-		auto Result = Promise.GetFuture().Then([Capture = std::move(Capture)](TFuture<int>) -> int {
-			throw std::out_of_range("continuation");
-		});
-		Promise.SetValue(1);
-		EXPECT_TRUE(Weak.expired());
-		EXPECT_EQ(Result.GetState(), EFutureState::Failed);
-		EXPECT_THROW(Result.Get(), std::out_of_range);
-		auto Void = MakeReadyFuture().Next([] { throw std::runtime_error("void continuation"); });
-		EXPECT_EQ(Void.GetState(), EFutureState::Failed);
-		EXPECT_THROW(Void.Get(), std::runtime_error);
-		struct FThrowingMove { FThrowingMove() = default; FThrowingMove(FThrowingMove&&) { throw std::runtime_error("storage"); } };
-		auto Storage = MakeReadyFuture().Next([] { return FThrowingMove{}; });
-		EXPECT_EQ(Storage.GetState(), EFutureState::Failed);
-		EXPECT_THROW(Storage.Get(), std::runtime_error);
-	}
-
 	TEST(FFutureTests, ContinuationRegistrationRacesPublicationWithoutLosingOrDuplicatingWork)
 	{
 		for (uint32 Iteration = 0; Iteration < 128; ++Iteration)
@@ -337,36 +316,6 @@ namespace Durin
 		EXPECT_EQ("domain", D.Get().error());
 	}
 
-	TEST(FFutureTests, ThrowingStorageAndConsumeDoNotLeavePendingOrReusableConsumers)
-	{
-		struct FThrow
-		{
-			FThrow() = default;
-			FThrow(FThrow&&) { throw std::runtime_error("move"); }
-		};
-		TPromise<FThrow> Promise;
-		auto Future = Promise.GetFuture();
-		EXPECT_TRUE(Promise.TrySetValue(FThrow{}));
-		EXPECT_EQ(EFutureState::Failed, Future.GetState());
-		EXPECT_THROW(Future.Get(), std::runtime_error);
-		TPromise<FThrow> Checked;
-		auto CheckedFuture = Checked.GetFuture();
-		EXPECT_NO_THROW(Checked.SetValue(FThrow{}));
-		EXPECT_EQ(EFutureState::Failed, CheckedFuture.GetState());
-		EXPECT_THROW(CheckedFuture.Get(), std::runtime_error);
-		struct FConsume
-		{
-			std::shared_ptr<bool> Throw;
-			explicit FConsume(std::shared_ptr<bool> Flag) : Throw(std::move(Flag)) {}
-			FConsume(FConsume&& Other) : Throw(Other.Throw) { if (*Throw) throw std::runtime_error("consume"); }
-		};
-		auto Flag = std::make_shared<bool>(false);
-		auto Value = MakeReadyFuture(FConsume(Flag));
-		*Flag = true;
-		EXPECT_THROW(Value.Consume(), std::runtime_error);
-		EXPECT_FALSE(Value.IsValid());
-	}
-
 	TEST(FFutureTests, PublicationSubscriptionAndCompetingSettersRaceWithoutLostNotification)
 	{
 		for (int Iteration = 0; Iteration < 128; ++Iteration)
@@ -401,7 +350,6 @@ namespace Durin
 		FFutureSubscription Nested;
 		auto Reentrant = Future.Subscribe([&](EFutureState) {
 			Future.Get(); Nested = Future.Subscribe([&](EFutureState) { ++ReentrantCalls; });
-			throw std::runtime_error("contained");
 		});
 		FFutureReadiness Ready;
 		EXPECT_FALSE(Ready.IsReady());

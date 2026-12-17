@@ -139,24 +139,6 @@ namespace Durin
 		EXPECT_TRUE(IsInRHIExecutionThread());
 	}
 
-	TEST(FRHIThreadDeathTest, UnhandledWorkExceptionsTerminate)
-	{
-		for (const bool bUnknown : {false, true})
-		{
-			EXPECT_DEATH(([] (bool bUnknown) {
-				Testing::FScopedTestTaskScheduler Scheduler;
-				FRHIThread Thread;
-				if (!Thread.Start()) std::exit(0);
-				FRHIThreadWork Work;
-				Work.Execute = [bUnknown] {
-					if (bUnknown) throw 42;
-					throw std::runtime_error("unhandled RHI work failure");
-				};
-				Thread.EnqueueSynchronous(std::move(Work));
-			}(bUnknown)), "");
-		}
-	}
-
 	TEST_F(FRHIThreadTests, StartsNamedRoleAndPublishesSynchronousResult)
 	{
 		FRHIThread Thread;

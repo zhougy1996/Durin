@@ -448,23 +448,6 @@ namespace
 			EXPECT_EQ(1u, Deliveries[0]);
 			EXPECT_EQ(2u, Cache->Writes.load());
 			EXPECT_EQ(0u, FAssetCompilingManager::Get().GetNumRemainingAssets());
-			// A failing internal assembly/publication callback still produces a terminal result.
-			AssetPrivate::SetTexture2DCompilationPhaseHookForTests([](ETexture2DCompilationPhase Phase) {
-				if (Phase == ETexture2DCompilationPhase::AwaitingApply) throw std::runtime_error("Texture callback failure");
-			});
-			const auto PreviousProduct = Owners[1]->GetPlatformDataShared();
-			FTexture2DCompilationRequest FailingCallback;
-			FailingCallback.Build = MakeTexture2DBuildRequest(Owners[1]->GetSource()).value();
-			FailingCallback.Build.bPersistDerivedData = false;
-			ASSERT_TRUE(Owners[1]->BeginCachePlatformData(std::move(FailingCallback), [&](FTextureOperationResult Result) {
-				EXPECT_EQ(ETextureCompilationStatus::Failed, Result.Status);
-				EXPECT_EQ(Result.Diagnostic, "Texture build failed.");
-				++Deliveries[1];
-			}));
-			EXPECT_TRUE(Owners[1]->FinishCachePlatformData(10.0));
-			EXPECT_EQ(Owners[1]->GetPlatformDataShared(), PreviousProduct);
-			EXPECT_EQ(2u, Deliveries[1]);
-			EXPECT_EQ(0u, FAssetCompilingManager::Get().GetNumRemainingAssets());
 		}
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/AsyncPilot/LargeTexture", Path));

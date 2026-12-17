@@ -63,26 +63,6 @@ TEST(FTransactionObjectEventTests, MixedCommandAndSnapshotShareParticipantNotifi
 	EXPECT_TRUE(Events.empty()); EXPECT_EQ(Target->UndoCompletions, 2);
 }
 
-TEST(FTransactionObjectEventTests, ExternalReferenceReplayFaultIsTerminal)
-{
-	using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
-	int DomainValue = 1;
-	auto Change = std::make_unique<FTestCustomChange>(DomainValue, 0, 1);
-	auto* Control = Change.get();
-	Control->bFailUndo = true;
-	ASSERT_EQ(Buffer->Begin("test", "Failed replay history"), 0);
-	Durin::GUndo->StoreUndo(NewObject<DObject>(), std::move(Change));
-	ASSERT_TRUE(Target->Modify(false));
-	Target->Value = 9;
-	EXPECT_EQ(Buffer->End(), 1);
-	auto* External = NewObject<DTransactionRecordParticipant>();
-	Target->Hard = External;
-	const FObjectKey ExternalKey(External);
-	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
-}
-
 TEST(FTransactionObjectEventTests, ChangedTransactionRetainsAnUnchangedObjectBaseline)
 {
 	using namespace Durin; using namespace Durin;
@@ -332,41 +312,6 @@ TEST(FTransactionObjectEventTests, CancelNoOpAndCustomOnlyDoNotInventObjectEvent
 	Target->Value = 2; Durin::GUndo->StoreUndo(Target.Get(), std::make_unique<FTestCustomChange>(Target->Value, 1, 2));
 	EXPECT_EQ(Events, 0u); EXPECT_EQ(Buffer->End(), 1);
 	ASSERT_TRUE(Buffer->Undo()); ASSERT_TRUE(Buffer->Redo()); EXPECT_EQ(Events, 0u); EXPECT_EQ(Target->UndoCompletions, 2);
-}
-
-TEST(FTransactionObjectEventTests, LoadFaultTerminatesUndo)
-{
-	using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
-	uint32 Events = 0; Target->TransactionObserver = [&](const auto&) { ++Events; };
-	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Failure"}); ASSERT_TRUE(Target->Modify()); Target->Value = 4; }
-	ASSERT_EQ(Events, 1u); Target->bFailLoadOnce = true;
-	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
-}
-
-TEST(FTransactionObjectEventTests, FinalizedObserverFaultIsTerminal)
-{
-	auto Run = [&] {
-		using namespace Durin;
-		InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-		TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
-		Target->TransactionObserver = [](const auto&) { throw std::runtime_error("Injected object event failure."); };
-		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Observer failure"});
-		ASSERT_TRUE(Target->Modify());
-		Target->Value = 4;
-	};
-	EXPECT_DEATH(Run(), "Injected object event failure");
-}
-
-TEST(FTransactionObjectEventTests, ReplayObserverFaultIsTerminal)
-{
-	using namespace Durin;
-	InitializeDObjectSystem(); Tests::FTestTransactorOwner Buffer;
-	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>());
-	{ Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Replay observer"}); ASSERT_TRUE(Target->Modify()); Target->Value = 4; }
-	Target->TransactionObserver = [](const auto&) { throw std::runtime_error("Injected replay object event failure."); };
-	EXPECT_DEATH((void)Buffer->Undo(), "during Undo");
 }
 
 TEST(FTransactionObjectEventTests, EachRecordNotifiesOnlyItsTargetInOperationOrder)

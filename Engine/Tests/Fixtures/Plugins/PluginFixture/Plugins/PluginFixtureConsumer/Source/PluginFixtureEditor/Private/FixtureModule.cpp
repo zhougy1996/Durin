@@ -16,9 +16,6 @@ namespace Durin
 		auto StartupModule() -> void override
 		{
 			Record("start");
-			if (const char* Fail = std::getenv("DURIN_PLUGIN_FIXTURE_FAIL");
-				Fail && std::string_view(Fail) == "PluginFixtureEditor")
-				throw std::runtime_error("Requested fixture provider failure");
 		}
 		auto ShutdownModule() -> void override { Record("stop"); }
 		auto SupportsDynamicReloading() const -> bool override { return true; }

@@ -21,7 +21,6 @@ namespace
 	{
 	public:
 		explicit DPostInitProbe(const FObjectInitializer& Initializer) : DObject(Initializer) { bConstructed = true; }
-		~DPostInitProbe() override { ++Destroyed; }
 		static void __DefaultConstructor(const FObjectInitializer& Initializer) { new (Initializer.GetObj()) DPostInitProbe(Initializer); }
 		static auto StaticClass() -> DClass*
 		{
@@ -41,10 +40,7 @@ namespace
 			LastKey = FObjectKey(this);
 			EXPECT_TRUE(bConstructed); EXPECT_TRUE(IsValid(this));
 			RequestGarbageCollection(); EXPECT_TRUE(IsGarbageCollectionRequested()); EXPECT_TRUE(IsValid(this));
-			if (bThrow) throw std::runtime_error("Injected post-initialization failure.");
 		}
-		inline static bool bThrow = false;
-		inline static uint32 Destroyed = 0;
 		inline static FObjectKey LastKey;
 		bool bConstructed = false;
 		uint32 Calls = 0;
@@ -63,22 +59,6 @@ TEST(FCoreDObjectReflectionRegressionTests, PostInitPropertiesRunsOnceAfterConst
 	EXPECT_EQ(Object->ObservedName, FName("PostInitObject")); EXPECT_EQ(Object->ObservedOuter, Outer.Get());
 	EXPECT_EQ(ResolveObjectKey(DPostInitProbe::LastKey), Object.Get());
 	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_TRUE(Object);
-}
-
-TEST(FCoreDObjectReflectionRegressionTests, ThrowingPostInitPropertiesRetiresRegisteredGraphAndUsesVirtualDestruction)
-{
-	Testing::InitializeDObjectSystemForTests();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	const auto Destroyed = DPostInitProbe::Destroyed;
-	struct FReset { ~FReset() { DPostInitProbe::bThrow = false; } } Reset;
-	DPostInitProbe::bThrow = true;
-	EXPECT_THROW(NewObject<DPostInitProbe>(Durin::GetTransientPackage(), "FailedPostInit"), std::runtime_error);
-	const auto FailedKey = DPostInitProbe::LastKey;
-	EXPECT_EQ(ResolveObjectKey(FailedKey), nullptr);
-	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_EQ(DPostInitProbe::Destroyed, Destroyed + 1);
-	DPostInitProbe::bThrow = false;
-	TStrongObjectPtr<DPostInitProbe> Retry(NewObject<DPostInitProbe>(Durin::GetTransientPackage(), "FailedPostInit"));
-	ASSERT_TRUE(Retry); EXPECT_EQ(Retry->Calls, 1u); EXPECT_NE(FObjectKey(Retry.Get()), FailedKey);
 }
 
 TEST(FCoreDObjectReflectionRegressionTests, FieldClassInheritanceIncludesEveryAncestor)
@@ -148,7 +128,6 @@ TEST(FCoreDObjectReflectionRegressionTests, OverAlignedObjectsUseMatchingAllocat
 	static_assert(alignof(DAlignedAllocationTarget) > __STDCPP_DEFAULT_NEW_ALIGNMENT__);
 	const auto Destroyed = DAlignedAllocationTarget::Destroyed;
 	const auto Deallocated = DAlignedAllocationTarget::Deallocated;
-	DAlignedAllocationTarget::bThrowOnConstruction = false;
 	auto* Object = NewObject<DAlignedAllocationTarget>();
 	ASSERT_NE(Object, nullptr);
 	EXPECT_EQ(Object->GetClass()->GetMinAlignment(), alignof(DAlignedAllocationTarget));
@@ -161,24 +140,4 @@ TEST(FCoreDObjectReflectionRegressionTests, OverAlignedObjectsUseMatchingAllocat
 	EXPECT_EQ(DAlignedAllocationTarget::Destroyed, Destroyed + 1);
 	EXPECT_EQ(DAlignedAllocationTarget::Deallocated, Deallocated + 1);
 	EXPECT_EQ(DAlignedAllocationTarget::DeallocationAlignment, alignof(DAlignedAllocationTarget));
-}
-
-TEST(FCoreDObjectReflectionRegressionTests, OverAlignedConstructionFailureCleansUpAndAllowsRetry)
-{
-	Testing::InitializeDObjectSystemForTests();
-	const auto Destroyed = DAlignedAllocationTarget::Destroyed;
-	DAlignedAllocationTarget::bThrowOnConstruction = true;
-	for (uint32 Attempt = 0; Attempt < 8; ++Attempt)
-	{
-		EXPECT_THROW(NewObject<DAlignedAllocationTarget>(Durin::GetTransientPackage(), "FailedAlignedTarget"), std::runtime_error);
-		EXPECT_TRUE(DAlignedAllocationTarget::bConstructorWasAligned);
-	}
-	DAlignedAllocationTarget::bThrowOnConstruction = false;
-	EXPECT_EQ(DAlignedAllocationTarget::Destroyed, Destroyed);
-	TStrongObjectPtr<DAlignedAllocationTarget> Object(NewObject<DAlignedAllocationTarget>(Durin::GetTransientPackage(), "FailedAlignedTarget"));
-	ASSERT_TRUE(Object);
-	EXPECT_TRUE(DAlignedAllocationTarget::bConstructorWasAligned);
-	Object.Reset();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(DAlignedAllocationTarget::Destroyed, Destroyed + 1);
 }

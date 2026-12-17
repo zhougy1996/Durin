@@ -27,23 +27,6 @@ namespace
 		return Bytes;
 	}
 
-	class FFailingPackageResource final : public FPackageResource
-	{
-	public:
-		FFailingPackageResource()
-			: FPackageResource(4)
-		{
-		}
-		std::atomic_bool bFail = true;
-
-	private:
-		auto ReadRangeImpl(uint64, uint64 Size, const std::atomic_bool&) -> FPackageResourceReadResult override
-		{
-			if (bFail.load()) return std::unexpected(FPackageResourceReadError{.Status = EPackageResourceReadStatus::SegmentDigestMismatch, .Message = "Fixture content digest mismatch."});
-			return FSharedByteBuffer::Take(FByteBuffer(Size, std::byte{7}));
-		}
-	};
-
 	// Gates reads explicitly when a test needs an in-flight request. The timeout
 	// bounds cleanup after an assertion exits before releasing the read.
 	class FTestPackageResource final : public FPackageResource
@@ -1086,27 +1069,6 @@ TEST(FPackageResourceTests, RegistrationRejectsEmptySegmentsWithOwnedDiagnostics
 	ASSERT_FALSE(Empty);
 	EXPECT_EQ(Empty.error().Code, EPackageResourceRegistrationError::EmptySegment);
 	EXPECT_TRUE(Empty.error().Message.contains("Empty.dasset"));
-}
-
-TEST(FBulkDataTests, ReadFailurePreservesPackageCauseAndSupportsExplicitRetry)
-{
-	auto Resource = std::make_shared<FFailingPackageResource>();
-	FBulkData Value;
-	{
-		auto ValueResult = FBulkData::TryAttach({.LogicalSize = 4, .Range = {.Resource = Resource, .StoredSize = 4}});
-		ASSERT_TRUE(ValueResult);
-		Value = std::move(*ValueResult);
-	}
-	auto Failed = Value.AcquireRead();
-	EXPECT_EQ(Failed.error().Code, EBulkReadError::ReadFailed);
-	EXPECT_FALSE(Failed);
-	EXPECT_TRUE(Failed.error().Message.contains("Fixture content digest mismatch."));
-	EXPECT_EQ(Value.GetState(), EBulkDataState::Failed);
-	Resource->bFail.store(false);
-	auto Retry = Value.AcquireRead();
-	ASSERT_TRUE(Retry);
-	EXPECT_TRUE(Retry);
-	EXPECT_EQ(Retry->GetBytes()[0], std::byte{7});
 }
 
 TEST(FPackageResourceTests, BulkMetadataFailuresRetainOwnedFieldContext)

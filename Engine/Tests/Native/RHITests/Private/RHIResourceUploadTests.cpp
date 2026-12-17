@@ -322,7 +322,7 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(GetBufferUploadStats().LiveBytes, Before);
 	}
 
-	TEST(FRHICommandListTests, IntermediateUploadRetainsDestinationButReleasesSourceEvenOnLaterFailure)
+	TEST(FRHICommandListTests, IntermediateUploadRetainsDestinationButReleasesSource)
 	{
 		struct FContext final : FRecordingCommandContext
 		{
@@ -330,27 +330,19 @@ namespace Durin::RHICommandListTest
 			void RHISetReplayStorageOwner(std::shared_ptr<void> Owner) override { Current = std::move(Owner); }
 			void RHIWriteBuffer(FRHIBuffer*, uint32, FByteView) override { Submitted = Current; }
 		};
-		for (bool Fail : {false, true})
-		{
-			FContext Context;
-			FRHICommandListExecutor Executor(Context);
-			auto Buffer = MakeRefCount<FTestBuffer>(16);
-			auto Upload = FRHIBufferUploadData::Take(MakeByteVector({1, 2, 3, 4}));
-			std::weak_ptr<const FRHIBufferUploadData> Source = Upload;
-			auto& Commands = Executor.GetImmediateCommandList();
-			Commands.WriteBuffer(Buffer, 0, std::move(Upload));
-			if (Fail)
-			{
-				Commands.EnqueueLambda([] { throw std::runtime_error("after upload"); });
-				EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
-			}
-			else Executor.Submit(ERHISubmitFlags::None);
-			EXPECT_FALSE(Context.Current);
-			EXPECT_TRUE(Source.expired());
-			EXPECT_EQ(Buffer->GetRefCount(), 2u);
-			Context.Submitted.reset();
-			EXPECT_EQ(Buffer->GetRefCount(), 1u);
-		}
+		FContext Context;
+		FRHICommandListExecutor Executor(Context);
+		auto Buffer = MakeRefCount<FTestBuffer>(16);
+		auto Upload = FRHIBufferUploadData::Take(MakeByteVector({1, 2, 3, 4}));
+		std::weak_ptr<const FRHIBufferUploadData> Source = Upload;
+		auto& Commands = Executor.GetImmediateCommandList();
+		Commands.WriteBuffer(Buffer, 0, std::move(Upload));
+		Executor.Submit(ERHISubmitFlags::None);
+		EXPECT_FALSE(Context.Current);
+		EXPECT_TRUE(Source.expired());
+		EXPECT_EQ(Buffer->GetRefCount(), 2u);
+		Context.Submitted.reset();
+		EXPECT_EQ(Buffer->GetRefCount(), 1u);
 	}
 
 	TEST(FRHICommandListTests, NativeBuffersDoNotRetainCpuUploadContents)

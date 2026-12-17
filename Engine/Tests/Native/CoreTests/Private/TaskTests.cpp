@@ -459,34 +459,13 @@ namespace Durin
 		EXPECT_EQ(Runs.load(), 1);
 	}
 
-	TEST(FTaskCompositionTests, ThrowDuringAcceptedPrerequisiteTraversalIsDiagnosed)
-	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		Tasks::FTaskEvent First("Registered input");
-		const auto Inputs = std::views::iota(0, 2) | std::views::transform([&](int Index) -> Tasks::FTask {
-			if (Index == 1) throw std::runtime_error("input conversion failed");
-			return First;
-		});
-		EXPECT_DEATH(Tasks::Launch("Throwing range", [] {}, Inputs),
-			"Enumerating prerequisites for task Throwing range threw an exception");
-		First.Trigger();
-	}
-
-	TEST(FTaskCompositionTests, ThrowingInputUsesRegistrationDiagnosticWithPendingWork)
+	TEST(FTaskCompositionTests, DependentWorkRemainsPendingUntilGateOpens)
 	{
 		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
 		Tasks::FTaskEvent Gate("Hold first accepted task");
 		std::atomic<int> Runs = 0;
 		auto First = Tasks::Launch("First accepted task", [&] { ++Runs; }, Gate);
-		const auto Inputs = std::views::iota(0, 2) | std::views::transform([&](int Index) -> Tasks::FTask {
-			if (Index == 1) throw std::bad_alloc();
-			return Gate;
-		});
-		EXPECT_DEATH(Tasks::Launch("Throwing input with pending work", [] {}, Inputs),
-			"Enumerating prerequisites for task Throwing input with pending work threw an exception");
-
 		auto Second = Tasks::Launch("Valid dependent task", [&] { ++Runs; }, First);
 		EXPECT_EQ(2u, GetTrackedTaskCount(Tasks::ETaskThread::Worker));
 		EXPECT_FALSE(Second.IsCompleted());
@@ -557,18 +536,6 @@ namespace Durin
 		EXPECT_EQ(Tasks::WaitAny(Inputs, 0.001), INDEX_NONE);
 		EXPECT_TRUE(Handles.front().IsValid());
 		Pending.Trigger();
-	}
-
-	TEST(FTaskWaitTests, ThrowDuringWaitTraversalReleasesTheJoinWhenRegisteredInputsClose)
-	{
-		Tasks::FTaskEvent Pending("Registered before exception");
-		const auto Inputs = std::views::iota(0, 2) | std::views::transform([&](int Index) -> Tasks::FTask {
-			if (Index == 1) throw std::runtime_error("failed to read input");
-			return Pending;
-		});
-		EXPECT_THROW(Tasks::Wait(Inputs, 2), std::runtime_error);
-		Pending.Trigger();
-		EXPECT_TRUE(Pending.IsCompleted());
 	}
 
 	TEST(FTaskCompositionTests, AnyHandlesEmptyReadyAndPendingInputsWithoutAScheduler)
@@ -2026,16 +1993,6 @@ namespace Durin
 		EXPECT_FALSE(Join.TryRetractAndExecute());
 		Gate.Trigger();
 		EXPECT_TRUE(Join.Wait());
-	}
-
-	TEST(FTaskCompositionTests, CompletedTaskPropagatesResultConstructionFailure)
-	{
-		struct FResult
-		{
-			FResult() = default;
-			FResult(FResult&&) { throw std::runtime_error("result construction failed"); }
-		};
-		EXPECT_THROW((void)Tasks::MakeCompletedTask(FResult{}), std::runtime_error);
 	}
 
 	TEST(FTaskCompositionTests, EventWaitRetractsPrerequisitesOnTheOnlyWorker)

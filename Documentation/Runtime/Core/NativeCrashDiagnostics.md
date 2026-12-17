@@ -44,11 +44,12 @@ capture never tries to close that gap.
 
 ## Artifact contract
 
-Windows x64 and macOS arm64 runtime variants install local capture. Intentional
-`--native-crash-*` fixtures are unavailable in Shipping and run only at process
-entry. Lifecycle injection (`--native-crash-at`) and logger-gap injection
-(`--native-crash-log-gap`) have been removed with the engine-loop diagnostics.
-The first qualified layout is:
+Windows x64 and macOS arm64 runtime variants install local capture. Launch
+rejects the retired `--native-crash-*` options in all configurations. The
+WindowsProcessCrashPolicyTests target covers path validation, exception
+decoding and retention. MacOSProcessCrashHandlerTests covers handler
+installation, root publication and teardown. The following example shows
+the first qualified layout.
 
 ```text
 Saved/Crashes/DurinEditor-20260811T135903.427Z-36740/

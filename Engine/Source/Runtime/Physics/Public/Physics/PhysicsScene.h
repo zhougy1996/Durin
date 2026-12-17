@@ -196,16 +196,6 @@ namespace Durin
 			std::vector<FPhysicsQueryHit>& OutHits) const -> bool;
 
 	private:
-		enum class EProductionTestFault : uint8
-		{
-			None,
-			OmitFirstCandidate,
-			ReverseCandidates,
-			ReverseResults,
-			CorruptFirstResult,
-			ForceScratchOverflow
-		};
-
 		// Dense body payload retaining the owning slot and exact outward-rounded bound.
 		struct FBodyRecord
 		{
@@ -343,7 +333,6 @@ namespace Durin
 			constexpr uint32 Invalid = std::numeric_limits<uint32>::max();
 			constexpr uint32 LeafBit = 1u << 31;
 			if (!RebuildStaticTree()) return false;
-			if (ProductionTestFault == EProductionTestFault::ForceScratchOverflow) return false;
 			std::array<std::pair<bool, uint32>, 128> Stack{};
 			size_t StackSize = 0;
 			auto Push = [&](bool bMoving, uint32 Reference) -> bool
@@ -355,7 +344,6 @@ namespace Durin
 				return true;
 			};
 			if (!Push(false, StaticRoot) || !Push(true, MovingRoot)) return false;
-			bool bSkippedFaultCandidate = false;
 			while (StackSize)
 			{
 				const auto [bMoving, Reference] = Stack[--StackSize];
@@ -412,19 +400,13 @@ namespace Durin
 				}
 				if (Body)
 				{
-					if (ProductionTestFault == EProductionTestFault::OmitFirstCandidate && !bSkippedFaultCandidate)
-					{
-						bSkippedFaultCandidate = true;
-						continue;
-					}
 					Visit(*Body);
 					continue;
 				}
 				SaturatingAdd(Work.NodeTests, 1);
 				const FSpatialNode& Node = (bMoving ? MovingNodes : StaticNodes)[Reference];
-				const bool bReverse = ProductionTestFault == EProductionTestFault::ReverseCandidates;
-				if (!Push(bMoving, bReverse ? Node.Left : Node.Right)
-					|| !Push(bMoving, bReverse ? Node.Right : Node.Left)) return false;
+				if (!Push(bMoving, Node.Right)
+					|| !Push(bMoving, Node.Left)) return false;
 			}
 			return true;
 		}
@@ -441,7 +423,6 @@ namespace Durin
 		mutable uint32 StaticRoot = std::numeric_limits<uint32>::max();
 		mutable bool bStaticTreeDirty = false;
 		EPhysicsSceneQueryExecutionPolicy QueryExecutionPolicy = EPhysicsSceneQueryExecutionPolicy::Production;
-		EProductionTestFault ProductionTestFault = EProductionTestFault::None;
 		mutable FPhysicsSceneQueryDiagnostics Diagnostics;
 		// Rejected calls never access owner-thread diagnostics. Only the owner drains these counts.
 		mutable std::mutex OffThreadQueryMutex;

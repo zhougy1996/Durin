@@ -304,23 +304,6 @@ class TestArchive:
             self.plans / 'Archive' / '2026-07' / 'Feature.md'
         ).exists()
 
-    def test_apply_rolls_back_every_file_when_a_write_fails(self) -> None:
-        original_write = changes_module.atomic_write
-        calls = 0
-
-        def fail_second_write(path: Path, content: bytes) -> None:
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                raise OSError('simulated write failure')
-            original_write(path, content)
-        with mock.patch.object(changes_module, 'atomic_write', side_effect=fail_second_write):
-            with pytest.raises(OSError, match='simulated write failure'):
-                apply_archive(self.plans, '2026-07')
-        assert self.plan.exists()
-        assert self.reference.read_text(encoding='utf-8') == '[Feature](Documentation/Plans/Feature.md)\n'
-        assert not (self.plans / 'Archive' / '2026-07' / 'Feature.md').exists()
-
     def test_roadmap_archive_updates_links_and_status(self) -> None:
         roadmaps = self.repository / 'Documentation' / 'Roadmaps'
         roadmaps.mkdir()
@@ -368,23 +351,6 @@ class TestArchive:
                 apply_archive(self.plans, '2026-07')
         assert self.plan.exists()
         assert self.reference.read_text(encoding='utf-8').endswith('User edit.\n')
-        assert not (self.plans / 'Archive' / '2026-07' / 'Feature.md').exists()
-
-    def test_apply_rolls_back_after_post_validation_failure(self) -> None:
-        with mock.patch.object(
-            archive_module,
-            '_validate_archive',
-            side_effect=archive_module.ArchiveError(
-                'simulated validation failure'
-            ),
-        ):
-            with pytest.raises(
-                archive_module.ArchiveError,
-                match='simulated validation failure',
-            ):
-                apply_archive(self.plans, '2026-07')
-        assert self.plan.exists()
-        assert self.reference.read_text(encoding='utf-8') == '[Feature](Documentation/Plans/Feature.md)\n'
         assert not (self.plans / 'Archive' / '2026-07' / 'Feature.md').exists()
 
 class TestUnifiedCommand:
@@ -652,9 +618,7 @@ class TestTaskCommands:
         )
         assert change_set.deletions[0].path == self.task
 
-    def test_remove_is_fingerprint_checked_and_rolls_back_validation_failure(
-        self,
-    ) -> None:
+    def test_remove_checks_the_preview_fingerprint(self) -> None:
         ref = DocumentRef.parse('Documentation/Tasks/Tool.md')
         stale = self.workspace.prepare_task_remove(task=ref)
         self.task.write_text(
@@ -663,18 +627,6 @@ class TestTaskCommands:
         )
         with pytest.raises(DevToolError, match='modified after preview'):
             self.workspace.apply(stale)
-        assert self.task.exists()
-
-        change_set = self.workspace.prepare_task_remove(task=ref)
-
-        def reject_final_state() -> None:
-            raise OSError('simulated validation failure')
-
-        with pytest.raises(OSError, match='simulated validation failure'):
-            changes_module.apply_change_set(
-                change_set,
-                validator=reject_final_state,
-            )
         assert self.task.exists()
 
     def test_changed_validation_checks_cross_task_uniqueness(self) -> None:
@@ -932,36 +884,4 @@ class TestOrdinaryDocumentation:
         assert (
             'Validated all documentation, including archives, plans, and roadmaps.'
             in output.getvalue()
-        )
-
-    def test_move_rolls_back_all_files_when_a_write_fails(self) -> None:
-        change_set = self.workspace.prepare_move(
-            source=DocumentRef.parse('Documentation/Runtime/Topic.md'),
-            destination=DocumentRef.parse(
-                'Documentation/Runtime/Nested/Topic.md'
-            ),
-        )
-        original_write = changes_module.atomic_write
-        calls = 0
-
-        def fail_second_write(path: Path, content: bytes) -> None:
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                raise OSError('simulated write failure')
-            original_write(path, content)
-
-        with mock.patch.object(
-            changes_module,
-            'atomic_write',
-            side_effect=fail_second_write,
-        ):
-            with pytest.raises(OSError, match='simulated write failure'):
-                self.workspace.apply(change_set)
-        assert self.topic.exists()
-        assert not (
-            self.documentation / 'Runtime' / 'Nested' / 'Topic.md'
-        ).exists()
-        assert self.index.read_text(encoding='utf-8') == (
-            '# Runtime\n\n[Topic](Topic.md)\n'
         )

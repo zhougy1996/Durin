@@ -230,8 +230,8 @@ Direct and filtered runs use the same sandbox harness as CTest.
 `--durin-keep-test-work` or `DURIN_TEST_KEEP_WORK=1` retains successful work;
 failures print their retained sandbox. Output and cleanup contracts are in
 [Output Layout](NativeTestAuthoring.md#output-layout).
-Native crash fixtures and supported fault coverage belong to
-[Native Crash Diagnostics](../../Runtime/Core/NativeCrashDiagnostics.md).
+See [Native Crash Diagnostics](../../Runtime/Core/NativeCrashDiagnostics.md)
+for crash policy tests and artifact handling.
 
 ## Application-Hosted Tests
 

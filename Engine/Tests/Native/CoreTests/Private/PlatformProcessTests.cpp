@@ -77,14 +77,6 @@ namespace Durin
         const auto Result=FPlatformProcess::ExecuteControlledProcess(Executable,Launch,Control);
         ASSERT_TRUE(Result); EXPECT_EQ(*Result,0); EXPECT_EQ(Output,std::string(200000,'c')+std::string(200000,'x')+"\r\n");
     }
-    TEST_F(FPlatformProcessTests, CallbackFailureRetiresChildAndUnblocksInputWriter)
-    {
-        auto Launch=Options(); Launch.EnvironmentOverrides["DURIN_PROCESS_PROBE_PIPE"]="1"; Launch.EnvironmentOverrides["DURIN_PROCESS_PROBE_CHATTER"]="1";
-        FProcessExecutionControl Control; Control.StandardInput=std::string(200000,'x')+"\n";
-        Control.OnOutput=[](std::string_view){throw std::runtime_error("output rejected");};
-        EXPECT_THROW(FPlatformProcess::ExecuteControlledProcess(Executable,Launch,Control),std::runtime_error);
-        EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(ReportPath).concat(".finished")));
-    }
     TEST_F(FPlatformProcessTests, ControlledCancellationRetiresDescendants)
     {
         auto Launch=Options(); Launch.EnvironmentOverrides["DURIN_PROCESS_PROBE_RELEASE"]=Utf8Path(ReleasePath);

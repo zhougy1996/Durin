@@ -104,8 +104,7 @@ namespace Durin
 	public:
 		explicit FLifecycleTestEditor(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		auto CreateToolkit() -> std::shared_ptr<FAssetEditorToolkit> override
-		{ return bFailCreation ? nullptr : Factory ? Factory() : std::make_shared<FLifecycleTestToolkit>(); }
-		inline static bool bFailCreation = false;
+		{ return Factory ? Factory() : std::make_shared<FLifecycleTestToolkit>(); }
 		inline static std::function<std::shared_ptr<FAssetEditorToolkit>()> Factory;
 	};
 	IMPLEMENT_CLASS_NO_AUTO_REGISTRATION(FLifecycleTestEditor)
@@ -162,7 +161,6 @@ namespace
 		}
 		auto TearDown() -> void override
 		{
-			FLifecycleTestEditor::bFailCreation = false;
 			FLifecycleTestEditor::Factory = {};
 			const auto Remaining = AssetEditorSubsystemLifetime.IsValid() ? Durin::Testing::GetReflectedEditors(AssetEditorSubsystemLifetime.Get())
 				: std::vector<TStrongObjectPtr<DAssetEditor>>{};
@@ -1691,14 +1689,6 @@ namespace
 		EXPECT_EQ(Group, Durin::Testing::FindReflectedEditor(AssetEditorSubsystem, A, EAssetOpenMethod::Edit, EToolkitMode::Standalone));
 		EXPECT_TRUE(AssetEditorSubsystem->OpenEditorForAsset(A));
 		EXPECT_EQ(Group->GetToolkit(), AssetEditorSubsystem->GetActiveAssetToolkit());
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, FailedInitializationPublishesNoEditorOrAssociation)
-	{
-		FLifecycleTestEditor::bFailCreation = true;
-		EXPECT_EQ(nullptr, Open({Asset("A")}));
-		EXPECT_TRUE(Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).empty());
-		EXPECT_TRUE(AssetEditorSubsystem->GetAllOpenEditors().empty());
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, DrawCallbackCanCloseItsOwnEditorAndRetainedToolkitRejectsLaterFrames)

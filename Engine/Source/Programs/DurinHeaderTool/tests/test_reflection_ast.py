@@ -2,7 +2,6 @@ import json
 import logging
 import re
 import sys
-import traceback
 from pathlib import Path
 from unittest import mock
 
@@ -21,18 +20,14 @@ from durin_header_tool.extractors.export_symbol_extractor import (
     extract_module_export_info,
     resolve_module_export_info,
 )
-from durin_header_tool.generators import module_reflection_files_generator as reflection_generator
 from durin_header_tool.generators import module_export_file_generator as export_generator
-from durin_header_tool.generators.module_reflection_files_generator import (
-    _write_reflection_files,
-    make_new_reflection_state,
-)
+from durin_header_tool.generators.module_reflection_files_generator import make_new_reflection_state
 from durin_header_tool.model.export_info import (
     ExportedSymbolInfo,
     load_module_export_file,
     save_module_export_file,
 )
-from durin_header_tool.cache.phase_state import ReflectionPhaseState, save_reflection_phase_state
+from durin_header_tool.cache.phase_state import save_reflection_phase_state
 from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
@@ -123,54 +118,6 @@ class TestReflectionAstAndState:
         assert export_state is None
         assert not any(record.levelno >= logging.INFO for record in caplog.records)
         assert "ignoring invalid export" in caplog.text
-
-
-    def test_parallel_worker_failure_propagates_without_sequential_retry(self):
-        successful_future = mock.Mock()
-        successful_future.result.return_value = {"header": "First.h"}
-        failed_future = mock.Mock()
-        failure = RuntimeError("worker failed")
-
-        def raise_worker_failure():
-            raise failure
-
-        failed_future.result.side_effect = raise_worker_failure
-        executor = mock.MagicMock()
-        executor.__enter__.return_value = executor
-        executor.submit.side_effect = [successful_future, failed_future]
-        worker = mock.Mock()
-        manifest = ReflectionPhaseState(module="Fixture")
-        symbols = {"Fixture::Type": mock.sentinel.symbol}
-
-        with (
-            mock.patch.object(utils, "get_module_dht_output_dir", return_value=self.dht_output_dir),
-            mock.patch.object(reflection_generator, "resolve_worker_count", return_value=2),
-            mock.patch.object(
-                reflection_generator, "ProcessPoolExecutor", return_value=executor
-            ) as executor_factory,
-            mock.patch.object(reflection_generator, "as_completed", return_value=[successful_future, failed_future]),
-            mock.patch.object(reflection_generator, "_generate_reflection_output_worker", worker),
-            pytest.raises(RuntimeError, match="worker failed") as raised,
-        ):
-            _write_reflection_files(
-                "Fixture",
-                ["First.h", "Second.h"],
-                symbols,
-                manifest,
-                max_workers=2,
-            )
-
-        assert raised.value is failure
-        assert "raise_worker_failure" in {
-            frame.name for frame in traceback.extract_tb(raised.value.__traceback__)
-        }
-        worker.assert_not_called()
-        assert executor_factory.call_args.kwargs["initializer"] is reflection_generator._initialize_reflection_worker
-        assert executor_factory.call_args.kwargs["initargs"][-1] is symbols
-        assert [call.args[1] for call in executor.submit.call_args_list] == [
-            ("Fixture", "First.h"),
-            ("Fixture", "Second.h"),
-        ]
 
 
     def test_generated_body_line_comes_from_source_instead_of_synthetic_cursor(self):

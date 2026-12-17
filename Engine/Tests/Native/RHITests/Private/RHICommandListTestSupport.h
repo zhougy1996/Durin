@@ -184,10 +184,6 @@ namespace Durin::RHICommandListTest
 		auto RHIEndFrame() -> void override
 		{
 			Operations.emplace_back("EndFrame");
-			if (bFailEndFrame)
-			{
-				throw std::runtime_error("intentional EndFrame failure");
-			}
 			if (ResourceDestroyed)
 			{
 				ObservedResourceAliveAtEndFrame = !*ResourceDestroyed;
@@ -445,7 +441,6 @@ namespace Durin::RHICommandListTest
 		bool ObservedResourceAliveAtEndFrame = false;
 		bool ObservedPresent = false;
 		bool ObservedLockToVsync = false;
-		bool bFailEndFrame = false;
 	};
 
 	template<typename ContextType = FRecordingCommandContext, typename F>

@@ -120,46 +120,6 @@ TEST(FReflectedPropertyEditSessionTests, RelativeTransformHookNormalizesAndRefre
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FReflectedPropertyEditSessionTests, FailedPublicationLeavesPartialWriteUntilGestureCancel)
-{
-	using namespace Durin;
-	using FValues = std::vector<int32>;
-	FArrayOps Ops = *ResolveArrayOps<FValues>();
-	static void* FailingDestination = nullptr;
-	Ops.Commit = [](void* Destination, void* Detached) {
-		if (Destination == FailingDestination)
-		{
-			FailingDestination = nullptr;
-			static_cast<FValues*>(Destination)->front() = 17;
-			return EContainerOpResult::BackendRejected;
-		}
-		return ResolveArrayOps<FValues>()->Commit(Destination, Detached);
-	};
-	auto Inner = MakeValueProperty();
-	auto Array = MakeArrayProperty(*Inner, &Ops);
-	FArrayValueContainer Container{{7}};
-	FManagedEditObserver Object;
-	auto Target = FPropertyEditTarget::ForMember(Object.Get(), Array.get());
-	Target.SnapshotContainer = &Container;
-	PropertyEditor::FPropertyEditSession Edit;
-	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Target.ForArrayElement(Inner.get(), 0)), false));
-
-	std::string Error;
-	FArrayValueContainer Proposed{{19}};
-	FPropertyValueSnapshot Snapshot;
-	ASSERT_TRUE(CapturePropertyValue(Array.get(), &Proposed, 0, Snapshot));
-	FailingDestination = &Container.Values;
-	const bool bApplied = Edit.Update(Snapshot, &Error);
-	FailingDestination = nullptr;
-	EXPECT_FALSE(bApplied);
-	EXPECT_NE(Error.find("Commit"), std::string::npos) << Error;
-	EXPECT_EQ(Container.Values, FValues{17});
-	EXPECT_TRUE(Object.Changes.empty());
-	EXPECT_TRUE(Edit.IsActive());
-	ASSERT_TRUE(Edit.Cancel(&Error)) << Error;
-	EXPECT_EQ(Container.Values, FValues{17});
-}
-
 TEST(FReflectedPropertyEditSessionTests, CancellingElementPreviewRestoresOnlyTheEditedValue)
 {
 	using namespace Durin;

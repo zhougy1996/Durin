@@ -110,17 +110,9 @@ TEST(FLaunchArgumentsTests, RejectsUnsupportedWindowAndDiagnosticOptions)
 		"--task-scheduler-lifecycle-smoke", "--editor-pie-lifecycle-smoke",
 		"--native-gameplay-lifecycle-smoke", "--renderer-contact-runtime-smoke",
 		"--sky-lighting-runtime-smoke", "--native-crash-at=running",
-		"--native-crash-log-gap"})
+		"--native-crash-log-gap", "--native-crash-fixture=access-read", "--native-crash-saved=Saved",
+		"--native-crash-disable-dump", "--native-crash-force-collision", "--native-crash-fault-writer"})
 	{
 		ExpectRejected({Option}, Option);
 	}
-}
-
-TEST(FLaunchArgumentsTests, PreservesProcessEntryCrashQualification)
-{
-	auto Result = Parse({"--native-crash-fixture=access-read", "--native-crash-saved=D:/Saved"});
-	ASSERT_TRUE(Result);
-	EXPECT_EQ(Result.Request->CrashTest.NativeCrashFixture, "access-read");
-	EXPECT_EQ(Result.Request->CrashTest.NativeCrashSavedRoot, "D:/Saved");
-	ExpectRejected({"--native-crash-fixture=unknown"}, "--native-crash-fixture");
 }

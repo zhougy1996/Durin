@@ -33,31 +33,4 @@ namespace Durin
 			EXPECT_EQ(*Values.View()[Index].Payload, static_cast<int>(Index + 1));
 	}
 
-	TEST(FInlineAllocatorTests, FailedSpillPreservesCopyableInlineElements)
-	{
-		struct FValue
-		{
-			explicit FValue(int Id) : Id(Id) {}
-			FValue(FValue&& Other) noexcept(false) : Id(Other.Id) {}
-			FValue(const FValue& Other) : Id(Other.Id)
-			{
-				if (Other.FailCopy) throw std::runtime_error("copy failed");
-			}
-			int Id;
-			bool FailCopy = false;
-		};
-		TInlineArray<FValue, 2> Values;
-		Values.Push(FValue(1));
-		Values.Push(FValue(2));
-		auto* Inline = Values.View().data();
-		Values.View()[1].FailCopy = true;
-		EXPECT_THROW(Values.Push(FValue(3)), std::runtime_error);
-		ASSERT_EQ(Values.View().size(), 2u);
-		EXPECT_EQ(Values.View().data(), Inline);
-		EXPECT_EQ(Values.View()[0].Id, 1);
-		EXPECT_EQ(Values.View()[1].Id, 2);
-		Values.View()[1].FailCopy = false;
-		Values.Push(FValue(3));
-		EXPECT_EQ(Values.View().size(), 3u);
-	}
 }

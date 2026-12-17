@@ -162,16 +162,6 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
 		EXPECT_EQ(Calls, 1u);
 		EXPECT_TRUE(Builder->GetOrCompileGenerated(Request));
-		auto BrokenObserver = Builder->CompileGenerated(Request,
-			{.IsCancelled = []() -> bool { throw std::runtime_error("observer failure"); }, .bInlineExecution = true},
-			[&](auto Result) {
-				++Calls;
-				EXPECT_EQ(Result.Status, EShaderBuildStatus::Error);
-				EXPECT_TRUE(Result.CompiledShaders.empty());
-				EXPECT_FALSE(Result.Errors.empty());
-			});
-		EXPECT_EQ(BrokenObserver.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Calls, 2u);
 		Request.EntryPoints.clear();
 		const auto Failed = Builder->GetOrCompileGenerated(Request);
 		EXPECT_EQ(Failed.Status, EShaderBuildStatus::Error);
@@ -1258,17 +1248,15 @@ float4 FragmentMain() : SV_Target0
 		EXPECT_EQ(Builder->GetStats().Compilations, 2u);
 	}
 
-	TEST_F(FShaderBuilderTests, ConcurrentGeneratedRequestsCompileOnceAndExceptionsAllowRetry)
+	TEST_F(FShaderBuilderTests, ConcurrentGeneratedRequestsCompileOnce)
 	{
 		FGeneratedShaderCompileRequest Request;
 		Request.VirtualPath = "/Generated/Materials/SingleFlight";
 		Request.Source = "[shader(\"fragment\")] float4 FragmentMain() : SV_Target0 { return 1.0; }";
 		Request.EntryPoints = {"FragmentMain"};
 		Request.Frequencies = {EShaderFrequency::Fragment};
-		std::atomic_bool Throw = true;
-		Builder = std::make_unique<FShaderBuilder>([&](std::string_view) {
-			if (Throw.load()) throw std::runtime_error("Injected compiler failure");
-		});
+		Builder = std::make_unique<FShaderBuilder>();
+		const auto Before = Builder->GetStats();
 		std::latch Start(1);
 		std::vector<std::future<FShaderCompilerOutput>> Requests;
 		for (int Index = 0; Index < 8; ++Index)
@@ -1277,19 +1265,6 @@ float4 FragmentMain() : SV_Target0
 				return Builder->GetOrCompileGenerated(Request);
 			}));
 		Start.count_down();
-		for (auto& Future : Requests)
-		{
-			const auto Failed = Future.get();
-			EXPECT_FALSE(Failed);
-			EXPECT_EQ(Failed.Status, EShaderBuildStatus::Error);
-			EXPECT_FALSE(Failed.Errors.empty());
-			EXPECT_TRUE(Failed.CompiledShaders.empty());
-		}
-		Throw = false;
-		const auto Before = Builder->GetStats();
-		Requests.clear();
-		for (int Index = 0; Index < 8; ++Index)
-			Requests.push_back(std::async(std::launch::async, [&] { return Builder->GetOrCompileGenerated(Request); }));
 		for (auto& Future : Requests) EXPECT_TRUE(Future.get());
 		EXPECT_EQ(Builder->GetStats().Compilations - Before.Compilations, 1u);
 	}

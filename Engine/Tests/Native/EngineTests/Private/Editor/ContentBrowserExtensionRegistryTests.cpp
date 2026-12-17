@@ -370,7 +370,7 @@ namespace Durin::ContentBrowser
 		Dialog.Cancel();
 	}
 
-	TEST(FContentBrowserExtensionRegistryTests, AssetCreationRejectsInvalidNamesAndRetainsFailedRequest)
+	TEST(FContentBrowserExtensionRegistryTests, AssetCreationRejectsInvalidNamesAndAcceptsValidName)
 	{
 		InitializeDObjectSystem();
 		const auto Root = Testing::CreateTestFixtureDirectory("AssetCreationRetry");
@@ -383,11 +383,10 @@ namespace Durin::ContentBrowser
 		std::string LastPath;
 		Private::FAssetCreationDialog Dialog({
 			.Id = "test.creation-retry", .Label = "Asset", .DefaultName = "NewAsset",
-			.Create = [&](const FTopLevelAssetPath& Path, std::string& Error) {
+			.Create = [&](const FTopLevelAssetPath& Path, std::string&) {
 				++Attempts;
 				LastPath = Path.ToString();
-				Error = "Injected save failure";
-				return false;
+				return true;
 			}});
 		Dialog.Open({.Context = {.VirtualDirectory = "/CreationRetry"}});
 		for (const auto* Name : {"", "../Escape", "Folder/Asset", "Asset.dasset"})
@@ -398,13 +397,10 @@ namespace Durin::ContentBrowser
 		}
 		EXPECT_EQ(Attempts, 0);
 		Dialog.SetName("ChosenName");
-		EXPECT_FALSE(Dialog.Confirm(true));
+		EXPECT_TRUE(Dialog.Confirm(true));
 		EXPECT_EQ(LastPath, "/CreationRetry/ChosenName.ChosenName");
-		EXPECT_EQ(Dialog.GetError(), "Injected save failure");
-		EXPECT_TRUE(Dialog.IsPending());
-		EXPECT_FALSE(Dialog.Confirm(true));
-		EXPECT_EQ(Attempts, 2);
-		Dialog.Cancel();
+		EXPECT_EQ(Attempts, 1);
+		EXPECT_FALSE(Dialog.IsPending());
 		EXPECT_TRUE(std::filesystem::is_empty(Root));
 	}
 

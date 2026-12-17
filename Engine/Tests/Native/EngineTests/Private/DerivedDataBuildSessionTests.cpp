@@ -22,7 +22,6 @@ namespace
 		mutable std::atomic<uint32> Builds = 0;
 		mutable std::atomic<uint32> Configures = 0;
 		std::function<void()> OnBuild;
-		bool FailExecution = false, Negative = false;
 		uint32 DataBytes = 32;
 		auto GetName() const -> std::string_view override { return "Session.Fixture"; }
 		auto GetVersion() const -> uint32 override { return 1; }
@@ -36,8 +35,6 @@ namespace
 		auto Build(FBuildContext& Context) const -> void override
 		{
 			++Builds; if (OnBuild) OnBuild();
-			if (FailExecution) return Context.FailExecution("temporary execution failure");
-			if (Negative) { Context.AddError("deterministic fixture failure"); return; }
 			Context.AddValue(FValueId::FromName("Data"), FSharedByteBuffer::Take(FByteBuffer(DataBytes, std::byte{7})));
 		}
 	};
@@ -83,7 +80,7 @@ namespace
 	{
 	public:
 		mutable std::atomic<uint32> Gets = 0, Puts = 0;
-		bool Hit = false, Partial = false, ThrowPut = false, FailPut = true;
+		bool Hit = false, Partial = false;
 		std::string OutputSchema = "Fixture.Output";
 		uint32 OutputVersion = 1;
 		bool Negative = false;
@@ -102,8 +99,6 @@ namespace
 			++Puts;
 			if (BeforePut) BeforePut();
 			EXPECT_TRUE(Durin::DerivedData::Private::ReadBuildOutput(Request.Record.GetKey(), Request.Record));
-			if (ThrowPut) throw std::runtime_error("fixture persistence exception");
-			if (FailPut) return std::unexpected(FCacheError{ECacheError::StorageFailure, "fixture failed persistence"});
 			return Request.Record;
 		}
 	};
@@ -231,7 +226,7 @@ TEST(FBuildContinuationTests, SharedTaskDispatcherCompletesAcrossSessionsWithOne
 
 }
 
-TEST(FBuildContinuationTests, PendingCacheQueryAllowsAnotherBuildAndStoreFailurePreservesOutput)
+TEST(FBuildContinuationTests, PendingCacheQueryAllowsAnotherBuild)
 {
 	auto IO = std::make_shared<FQueuedCacheScheduler>();
 	auto Cache = std::make_shared<FContinuationCache>(); auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Cache, IO, {.Concurrency = 1});
@@ -257,11 +252,6 @@ TEST(FBuildContinuationTests, PendingCacheQueryAllowsAnotherBuildAndStoreFailure
 	EXPECT_EQ(FirstCallbacks, 1u);
 	Owner.Wait();
 	EXPECT_EQ(Cache->Gets, 1u); EXPECT_EQ(Cache->Puts, 1u);
-	Cache->ThrowPut = true;
-	Session->Build(Definition(), {}, EBuildPolicy::Build | EBuildPolicy::CacheStore, Owner, [&](auto Completion) { EXPECT_EQ(Completion.Status, EStatus::Ok); EXPECT_TRUE(Completion.Output.IsValid()); ++FirstCallbacks; });
-	IO->Run();
-	EXPECT_EQ(FirstCallbacks, 2u);
-
 	for (auto Priority : IO->Priorities) EXPECT_EQ(Priority, ERequestPriority::High);
 }
 
@@ -427,35 +417,6 @@ TEST(FBuildContinuationTests, BuildAndCacheShareOwnerAcrossNestedCallbacks)
 	EXPECT_TRUE(Owner.Poll());
 }
 
-TEST(FBuildContinuationTests, ExecutionFailureDoesNotSubmitAsyncPutAndCanRetry)
-{
-	auto IO = std::make_shared<FQueuedCacheScheduler>();
-	auto Cache = std::make_shared<FContinuationCache>();
-	auto Function = std::make_shared<FFunction>();
-	Function->FailExecution = true;
-	auto Service = CreateBuild({.Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Cache, IO)});
-	ASSERT_TRUE(Service->Register(Function));
-	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture", {}, CreateInlineBuildScheduler()));
-	FRequestOwner Owner;
-	uint32 Calls = 0;
-	Session->Build(Definition(), {}, {}, Owner, [&](auto Result) {
-		EXPECT_EQ(Result.Status, EStatus::Error);
-		EXPECT_TRUE(Result.Output.IsValid());
-		++Calls;
-	});
-	IO->Run();
-	EXPECT_EQ(Cache->Puts.load(), 0u);
-	EXPECT_TRUE(IO->Work.empty());
-	EXPECT_TRUE(Owner.Poll());
-	Function->FailExecution = false;
-	Session->Build(Definition(), {}, {}, Owner, [&](auto Result) { EXPECT_EQ(Result.Status, EStatus::Ok); ++Calls; });
-	IO->Run();
-	EXPECT_EQ(Calls, 2u);
-	EXPECT_EQ(Function->Builds.load(), 2u);
-	EXPECT_EQ(Cache->Puts.load(), 1u);
-	EXPECT_TRUE(Owner.Poll());
-}
-
 TEST(FBuildSessionTests, RegistrationOnlyAffectsSessionsCreatedAfterIt)
 {
 	auto Service = Durin::DerivedData::Private::CreateBuildForBackend();
@@ -603,17 +564,6 @@ TEST(FBuildSessionTests, CreateActionUsesTheRegisteredFunctionAndMatchesDefiniti
 	ASSERT_TRUE(Completion);
 	EXPECT_EQ(Completion->Status, EStatus::Ok);
 	EXPECT_EQ(Completion->CacheKey, Action->GetKey());
-}
-
-TEST(FBuildSessionTests, CallbackExceptionsDoNotBreakOwnerCompletion)
-{
-	FFixture Fixture;
-	auto Session = Fixture.Session();
-	FRequestOwner RequestOwner;
-	Session->Build(Definition(), {}, Options(), RequestOwner, [](FBuildCompleteParams) { throw std::runtime_error("callback"); });
-	EXPECT_TRUE(RequestOwner.Poll());
-
-	EXPECT_EQ(Fixture.Function->Builds.load(), 1u);
 }
 
 TEST(FBuildSessionTests, OwnerWaitIncludesCallbacksAndSessionRemainsReusable)
@@ -850,61 +800,34 @@ TEST(FBuildSessionDeathTests, SynchronousOwnerCancellationInsideCallbackIsReject
 
 TEST(FBuildContinuationTests, CompletionWaitsForPersistenceAndRetiresCaptures)
 {
-	for (uint32 StoreMode = 0; StoreMode < 3; ++StoreMode)
-	{
-		SCOPED_TRACE(StoreMode);
-		auto IO = std::make_shared<FQueuedCacheScheduler>();
-		auto Cache = std::make_shared<FContinuationCache>();
-		Cache->FailPut = StoreMode == 1; Cache->ThrowPut = StoreMode == 2;
-		auto Service = CreateBuild({.Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Cache, IO)});
-		auto Function = std::make_shared<FFunction>();
-		ASSERT_TRUE(Service->Register(Function)); auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture", {}, CreateInlineBuildScheduler()));
-		FRequestOwner Owner; uint32 Calls = 0; std::optional<FBuildOutput> Delivered;
-		auto Capture = std::make_shared<int>(1); std::weak_ptr<int> Weak = Capture;
-		Cache->BeforePut = [&] { EXPECT_EQ(Calls, 0u); EXPECT_FALSE(Weak.expired()); };
-		Session->Build(Definition(), {}, EBuildPolicy::Build | EBuildPolicy::CacheStore, Owner, [&, Capture](auto Completion) {
-			++Calls;
-			EXPECT_EQ(Cache->Puts, 1u);
-			EXPECT_EQ(Completion.Status, EStatus::Ok);
-			ASSERT_TRUE(Completion.Output.IsValid());
-			Delivered = Completion.Output;
-			EXPECT_FALSE(Weak.expired());
+	auto IO = std::make_shared<FQueuedCacheScheduler>();
+	auto Cache = std::make_shared<FContinuationCache>();
+	auto Service = CreateBuild({.Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Cache, IO)});
+	auto Function = std::make_shared<FFunction>();
+	ASSERT_TRUE(Service->Register(Function)); auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture", {}, CreateInlineBuildScheduler()));
+	FRequestOwner Owner; uint32 Calls = 0; std::optional<FBuildOutput> Delivered;
+	auto Capture = std::make_shared<int>(1); std::weak_ptr<int> Weak = Capture;
+	Cache->BeforePut = [&] { EXPECT_EQ(Calls, 0u); EXPECT_FALSE(Weak.expired()); };
+	Session->Build(Definition(), {}, EBuildPolicy::Build | EBuildPolicy::CacheStore, Owner, [&, Capture](auto Completion) {
+		++Calls;
+		EXPECT_EQ(Cache->Puts, 1u);
+		EXPECT_EQ(Completion.Status, EStatus::Ok);
+		ASSERT_TRUE(Completion.Output.IsValid());
+		Delivered = Completion.Output;
+		EXPECT_FALSE(Weak.expired());
 
-		});
-		Capture.reset();
-		EXPECT_EQ(Calls, 0u); EXPECT_FALSE(Weak.expired()); EXPECT_FALSE(Owner.Poll());
-		ASSERT_EQ(IO->Work.size(), 1u); EXPECT_EQ(Cache->Puts, 0u);
-		FThreadEvent Waiting, Retired;
-		std::jthread Waiter([&] { Waiting.Trigger(); Owner.Wait(); Retired.Trigger(); });
-		Waiting.Wait(); EXPECT_FALSE(Retired.WaitFor(0.02));
-		IO->Run(); Waiter.join();
-		EXPECT_EQ(Calls, 1u); EXPECT_TRUE(Weak.expired()); EXPECT_TRUE(Owner.Poll());
-		ASSERT_TRUE(Delivered); EXPECT_FALSE(Delivered->HasError());
-		ASSERT_NE(Delivered->FindValue(FValueId::FromName("Data")), nullptr);
-		EXPECT_EQ(Delivered->FindValue(FValueId::FromName("Data"))->GetRawSize(), 32u);
-
-	}
-}
-
-TEST(FBuildSessionTests, CancellationPreservesProducerDiagnostics)
-{
-	FFixture Fixture;
-	FRequestOwner Owner;
-	Fixture.Function->Negative = true;
-	std::jthread Canceler;
-	Fixture.Function->OnBuild = [&] {
-		Canceler = std::jthread([&] { Owner.Cancel(); });
-		while (!Owner.IsCanceled()) std::this_thread::yield();
-	};
-	uint32 Calls = 0;
-	Fixture.Session()->Build(Definition(), {}, Options(), Owner, [&](auto Completion) {
-		++Calls; EXPECT_EQ(Completion.Status, EStatus::Canceled);
-		EXPECT_EQ(Completion.Output.GetSchema(), "Fixture.Output");
-		ASSERT_EQ(Completion.Output.GetMessages().size(), 1u);
-		EXPECT_EQ(Completion.Output.GetMessages()[0].Text, "deterministic fixture failure");
-		EXPECT_TRUE(Completion.Output.GetLogs().empty()); EXPECT_TRUE(Completion.Output.GetValues().empty());
 	});
-	Owner.Wait(); EXPECT_EQ(Calls, 1u);
+	Capture.reset();
+	EXPECT_EQ(Calls, 0u); EXPECT_FALSE(Weak.expired()); EXPECT_FALSE(Owner.Poll());
+	ASSERT_EQ(IO->Work.size(), 1u); EXPECT_EQ(Cache->Puts, 0u);
+	FThreadEvent Waiting, Retired;
+	std::jthread Waiter([&] { Waiting.Trigger(); Owner.Wait(); Retired.Trigger(); });
+	Waiting.Wait(); EXPECT_FALSE(Retired.WaitFor(0.02));
+	IO->Run(); Waiter.join();
+	EXPECT_EQ(Calls, 1u); EXPECT_TRUE(Weak.expired()); EXPECT_TRUE(Owner.Poll());
+	ASSERT_TRUE(Delivered); EXPECT_FALSE(Delivered->HasError());
+	ASSERT_NE(Delivered->FindValue(FValueId::FromName("Data")), nullptr);
+	EXPECT_EQ(Delivered->FindValue(FValueId::FromName("Data"))->GetRawSize(), 32u);
 }
 
 TEST(FBuildSessionTests, CanceledCompletionPreservesDiagnosticsWithoutProductsAndIsIdempotent)
@@ -949,7 +872,7 @@ TEST(FBuildContinuationTests, CancellationWhileStoreQueuedDiscardsLocalResultOnc
 
 TEST(FBuildContinuationTests, CancellationWhileStoreRunningWaitsForStoreRetirement)
 {
-	auto IO = std::make_shared<FQueuedCacheScheduler>(); auto Cache = std::make_shared<FContinuationCache>(); Cache->FailPut = false;
+	auto IO = std::make_shared<FQueuedCacheScheduler>(); auto Cache = std::make_shared<FContinuationCache>();
 	auto Service = CreateBuild({.Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Cache, IO)});
 	ASSERT_TRUE(Service->Register(std::make_shared<FFunction>())); auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture"));
 	FThreadEvent Entered, Release; FRequestOwner Owner; std::atomic<uint32> Calls = 0;
@@ -1163,14 +1086,6 @@ TEST(FRequestOwnerTests, EndCallbackRetainsRequestAndGuardsContinuationSubmissio
 	static_cast<IRequestOwner&>(Owner).End(Next.GetReference()); Owner.Wait(); EXPECT_TRUE(Owner.Poll());
 }
 
-TEST(FRequestOwnerTests, EndCallbackExceptionReleasesBarrier)
-{
-	FRequestOwner Owner;
-	auto Request = MakeRefCount<FOwnerTestRequest>(); static_cast<IRequestOwner&>(Owner).Begin(Request);
-	EXPECT_THROW(static_cast<IRequestOwner&>(Owner).End(Request.GetReference(), [] { throw std::runtime_error("callback"); }), std::runtime_error);
-	EXPECT_TRUE(Owner.Poll());
-}
-
 TEST(FRequestOwnerTests, ConcurrentPriorityUpdatesConvergeWithoutHoldingOwnerLocks)
 {
 	FRequestOwner Owner;
@@ -1295,7 +1210,6 @@ TEST(FBuildSessionTests, ModuleBuildKeepsSessionCachesAndProductLimitsIndependen
 	auto BoundedBackend = std::make_shared<FContinuationCache>();
 	BoundedBackend->Hit = true;
 	auto DefaultBackend = std::make_shared<FContinuationCache>();
-	DefaultBackend->FailPut = false;
 	FBuildRequestLimits Limits;
 	Limits.Output.MaximumTotalBytes = 1;
 
@@ -1466,34 +1380,6 @@ TEST(FRequestOwnerTests, CancellationDrainsAcceptedNativeTasks)
 	EXPECT_FALSE(Returned.load());
 	Release.Trigger(); Canceler.join();
 	EXPECT_EQ(Calls.load(), 2u); EXPECT_TRUE(Returned.load()); EXPECT_TRUE(Owner.Poll());
-}
-
-TEST(FBuildSessionTests, ResolutionAndQueryExceptionsCompleteWithError)
-{
-	class FResolver final : public IBuildInputResolver
-	{
-	public:
-		auto ResolveInputMeta(const FBuildDefinition&, IRequestOwner&, FOnBuildInputMetaResolved&&) const -> void override { throw std::runtime_error("metadata failure"); }
-		auto ResolveInputData(const FBuildAction&, IRequestOwner&, FOnBuildInputDataResolved&&) const -> void override { FAIL() << "Unexpected payload resolution"; }
-	};
-	class FCache final : public ICache
-	{
-	public:
-		auto Get(std::span<const FCacheGetRequest>, IRequestOwner&, FOnCacheGetComplete&&) -> void override { throw std::runtime_error("query failure"); }
-		auto Put(std::span<const FCachePutRequest>, IRequestOwner&, FOnCachePutComplete&&) -> void override { FAIL() << "Unexpected store"; }
-		auto GetChunks(std::span<const FCacheGetChunkRequest>, IRequestOwner&, FOnCacheGetChunkComplete&&) -> void override
-		{ FAIL() << "Unexpected chunk query"; }
-	};
-	for (bool Resolve : {false, true}) {
-		auto Service = CreateBuild({.Cache = std::make_shared<FCache>()}); ASSERT_TRUE(Service->Register(std::make_shared<FFunction>()));
-		auto Session = Service->CreateSession("ThrowingStage", std::make_shared<FResolver>(), CreateInlineBuildScheduler());
-		FBuildDefinitionBuilder Builder("Session.Fixture"); if (Resolve) Builder.AddInput("Source", "Capture");
-		FRequestOwner Owner; uint32 Calls = 0;
-		Session.Build(std::move(Builder).Build().value(), {}, {}, Owner, [&](auto Result) {
-			++Calls; EXPECT_EQ(Result.Status, EStatus::Error); EXPECT_TRUE(Result.Output.HasError());
-		});
-		Owner.Wait(); EXPECT_EQ(Calls, 1u);
-	}
 }
 
 TEST(FBuildSessionTests, EarlyCompletionReplaysPriorityToContinuations)

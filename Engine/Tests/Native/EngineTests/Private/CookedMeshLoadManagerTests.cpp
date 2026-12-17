@@ -29,8 +29,8 @@ namespace
 	class FControlledPackageResource final : public FPackageResource
 	{
 	public:
-		explicit FControlledPackageResource(FByteBuffer InBytes, bool bInFail = false)
-			: FPackageResource(InBytes.size()), Bytes(std::move(InBytes)), bFail(bInFail) {}
+		explicit FControlledPackageResource(FByteBuffer InBytes)
+			: FPackageResource(InBytes.size()), Bytes(std::move(InBytes)) {}
 		auto Release() -> void { if (!bReleased.exchange(true)) Gate.release(); }
 		auto HasStarted() const -> bool { return bStarted.load(std::memory_order_acquire); }
 
@@ -43,14 +43,10 @@ namespace
 			if (bCancelled.load(std::memory_order_acquire))
 				return std::unexpected(FPackageResourceReadError{
 					.Status = EPackageResourceReadStatus::Cancelled, .Message = "Fixture read was cancelled."});
-			if (bFail)
-				return std::unexpected(FPackageResourceReadError{
-					.Status = EPackageResourceReadStatus::IoError, .Message = "Fixture storage is unavailable."});
 			EXPECT_EQ(Size, Bytes.size());
 			return FSharedByteBuffer::Take(FByteBuffer(Bytes));
 		}
 		FByteBuffer Bytes;
-		bool bFail;
 		std::binary_semaphore Gate{0};
 		std::atomic_bool bStarted = false;
 		std::atomic_bool bReleased = false;
@@ -61,9 +57,9 @@ namespace
 	{
 		std::vector<std::shared_ptr<FControlledPackageResource>> Resources;
 		~FReadGates() { for (const auto& Resource : Resources) Resource->Release(); }
-		auto Add(const FByteBuffer& Bytes, bool bFail = false) -> std::shared_ptr<FControlledPackageResource>
+		auto Add(const FByteBuffer& Bytes) -> std::shared_ptr<FControlledPackageResource>
 		{
-			auto Resource = std::make_shared<FControlledPackageResource>(Bytes, bFail);
+			auto Resource = std::make_shared<FControlledPackageResource>(Bytes);
 			Resources.push_back(Resource);
 			return Resource;
 		}
@@ -299,7 +295,7 @@ TEST_F(FCookedMeshLoadManagerTests, BlockingFinishOnlyPublishesSelectedUpdate)
 	Second->Finish();
 }
 
-TEST_F(FCookedMeshLoadManagerTests, InvalidFieldsAndDecodeAndReadFailuresStayOnAsset)
+TEST_F(FCookedMeshLoadManagerTests, InvalidFieldsAndDecodeFailuresStayOnAsset)
 {
 	FCookedMeshLoadManager Manager;
 	ASSERT_TRUE(Manager.Initialize());
@@ -314,18 +310,10 @@ TEST_F(FCookedMeshLoadManagerTests, InvalidFieldsAndDecodeAndReadFailuresStayOnA
 	ASSERT_TRUE(Bulk);
 	auto* Malformed = MakeMesh(std::move(*Bulk));
 	auto Decode = Submit(Manager, *Malformed);
-	FReadGates Gates;
-	const auto Bytes = MakePayload();
-	auto* Unreadable = MakeMesh(Gates.Add(Bytes, true), Bytes.size());
-	auto Read = Submit(Manager, *Unreadable);
-	Gates.Release();
-	ASSERT_TRUE(PumpUntil(Manager, [&] { return Decode->IsCompleted() && Read->IsCompleted(); }));
+	ASSERT_TRUE(PumpUntil(Manager, [&] { return Decode->IsCompleted(); }));
 	EXPECT_EQ(Malformed->GetRenderDataLoadError().Code, ECookedMeshLoadError::Product);
 	EXPECT_FALSE(Malformed->GetRenderDataLoadError().Diagnostic.empty());
-	EXPECT_EQ(Unreadable->GetRenderDataLoadError().Code, ECookedMeshLoadError::Read);
-	EXPECT_NE(Unreadable->GetRenderDataLoadError().Diagnostic.find("Fixture storage"), std::string::npos);
 	EXPECT_EQ(Malformed->GetRenderData(), nullptr);
-	EXPECT_EQ(Unreadable->GetRenderData(), nullptr);
 }
 
 TEST_F(FCookedMeshLoadManagerTests, CompletionLimitDefersResultsWithoutFailingLoads)

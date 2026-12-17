@@ -82,9 +82,10 @@ def test_engine_water_plugin_is_explicitly_selected(tmp_path, variant, enabled):
     selection, locations = resolve_plugins(ROOT / "Engine", project, **options)
     catalog, _ = enumerate_plugin_build(ROOT / "Engine", project, **options)
     expected = ["Water"] if enabled else []
+    modules = ["Water", "WaterEditor"] if variant == "DurinEditor" else ["Water"]
     assert [item["Id"] for item in selection["Plugins"]] == expected
-    assert [item["Name"] for item in selection["Modules"]] == expected
-    assert [item["Name"] for item in catalog["Modules"]] == ["Water"]
+    assert [item["Name"] for item in selection["Modules"]] == (modules if enabled else [])
+    assert [item["Name"] for item in catalog["Modules"]] == modules
     assert locations["Plugin/Water"] == ROOT / "Engine/Plugins/Water/Water.dplugin"
     if enabled:
         assert selection["Modules"][0]["Host"] == "Runtime"

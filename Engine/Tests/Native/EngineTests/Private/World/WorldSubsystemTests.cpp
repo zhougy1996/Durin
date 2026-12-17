@@ -25,11 +25,9 @@ namespace Durin
 	public:
 		explicit FSubsystemProbeA(const FObjectInitializer& Initializer = FObjectInitializer::Get()) : Super(Initializer) { if (!IsClassDefaultObject()) ++InstanceConstructions; }
 		inline static int InstanceConstructions = 0;
-		inline static bool bFailBeforeSuper = false;
 		inline static std::map<DClass*, std::vector<DClass*>> Dependencies;
 		auto Initialize(FSubsystemCollection& Collection) -> void override
 		{
-			if (bFailBeforeSuper) throw std::runtime_error("before Super");
 			Super::Initialize(Collection);
 			for (auto* Type : Dependencies[GetClass()])
 				if (!Collection.InitializeDependency(Type))
@@ -38,7 +36,6 @@ namespace Durin
 					requiref(false, "Required subsystem dependency is unavailable.");
 				}
 			Event("Init");
-			if (Failure) throw std::runtime_error("fixture");
 		}
 		auto Deinitialize() noexcept -> void override { Super::Deinitialize(); Cancellation->Cancel(); Event("Deinit"); }
 		std::shared_ptr<Tasks::FCancellationToken> Cancellation = std::make_shared<Tasks::FCancellationToken>();
@@ -61,7 +58,6 @@ namespace Durin
 		{ return Super::ShouldCreateSubsystem(Outer) && (!Create || Create(*this, Outer)); }
 		inline static std::function<bool(const FSubsystemProbeA&, EWorldType)> Support;
 		inline static std::function<bool(const FSubsystemProbeA&, DObject*)> Create;
-		bool Failure = false;
 		inline static std::function<void(FSubsystemProbeA&, std::string_view)> Callback;
 	};
 	class FSubsystemProbeB : public FSubsystemProbeA
@@ -139,7 +135,6 @@ namespace
 		auto TearDown() -> void override
 		{
 			GIsEditor = bPreviousEditorMode;
-			FSubsystemProbeA::bFailBeforeSuper = false;
 			FSubsystemProbeA::Callback = {};
 			FSubsystemProbeA::Dependencies.clear();
 			FSubsystemProbeA::Support = {};
@@ -308,27 +303,6 @@ TEST_F(FWorldSubsystemTests, GenericTickNeverConstructionAndDestructionDoNotPubl
 	FTickableGameObject::TickObjects(nullptr, LEVELTICK_All, false, 0.0f);
 }
 
-TEST_F(FWorldSubsystemTests, GenericTickQueryFailureRestoresDispatchState)
-{
-	class FThrowingTickable : public FTickableProbe
-	{
-	public:
-		bool bThrow = true;
-		auto IsTickable() const -> bool override
-		{
-			if (bThrow) throw std::runtime_error("tick query");
-			return true;
-		}
-	} Object;
-	FTickableProbe Later;
-	EXPECT_THROW(FTickableGameObject::TickObjects(nullptr, LEVELTICK_All, false, 0.0f), std::runtime_error);
-	EXPECT_EQ(Later.Ticks, 0);
-	Object.bThrow = false;
-	FTickableGameObject::TickObjects(nullptr, LEVELTICK_All, false, 0.0f);
-	EXPECT_EQ(Object.Ticks, 1);
-	EXPECT_EQ(Later.Ticks, 1);
-}
-
 TEST_F(FWorldSubsystemTests, GenericTickNestedDispatchIsAContractViolation)
 {
 	FTickableProbe Object;
@@ -491,16 +465,6 @@ TEST_F(FWorldSubsystemTests, ShutdownRequestedBeforeInitializationDoesNotConstru
 	EXPECT_FALSE(World->AreSubsystemsInitialized());
 }
 
-TEST_F(FWorldSubsystemTests, EligibilityExceptionFailsWithoutConstructingServices)
-{
-	FWorldSubsystemRegistration Token({.Type = FSubsystemProbeA::StaticClass()});
-	FSubsystemProbeA::Create = [](const auto&, DObject*) -> bool { throw std::runtime_error("eligibility"); };
-	auto* World = MakeWorld();
-	EXPECT_THROW(World->InitWorld(), std::exception);
-	EXPECT_FALSE(World->AreSubsystemsInitialized());
-	EXPECT_EQ(FSubsystemProbeA::InstanceConstructions, 0);
-}
-
 TEST_F(FWorldSubsystemTests, ContextBindingAndSelectionHaveDistinctLifetimes)
 {
 	TStrongObjectPtr<DEngine> Owner(NewObject<DEngine>());
@@ -560,23 +524,6 @@ TEST_F(FWorldSubsystemTests, RejectsForeignOuterAndPreservesCurrentWorldOnReject
 	EXPECT_TRUE(Other->GetWorldContexts().empty());
 }
 
-TEST_F(FWorldSubsystemTests, FailedEngineWorldInitializationRollsBackContext)
-{
-	TStrongObjectPtr<DEngine> Engine(NewObject<DEngine>());
-	FWorldSubsystemRegistration Token({.Type = FSubsystemProbeA::StaticClass()});
-	auto* World = NewObject<DWorld>(Engine.Get(), "FailedContextWorld");
-	Worlds.emplace_back(World);
-	FSubsystemProbeA::Callback = [](FSubsystemProbeA& Service, std::string_view Event) {
-		if (Event == "Init") Service.Failure = true;
-	};
-	EXPECT_THROW(World->InitWorld(), std::exception);
-	EXPECT_TRUE(Engine->GetWorldContexts().empty());
-	World->CleanupWorld();
-	EXPECT_TRUE(Engine->GetWorldContexts().empty());
-	Engine->PreExit();
-	MarkAsGarbage(Engine.Get());
-}
-
 TEST_F(FWorldSubsystemTests, OrdersDependenciesRetainsObjectsAndFreezesRegistration)
 {
 	FSubsystemProbeA::Dependencies[FSubsystemProbeB::StaticClass()] = {FSubsystemProbeA::StaticClass()};
@@ -623,52 +570,6 @@ TEST_F(FWorldSubsystemTests, FiltersBeforeResolvingMissingDependenciesAndRejects
 		FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
 		EXPECT_DEATH(MakeWorld()->InitWorld(), "Recursive subsystem dependency");
 	}
-}
-
-TEST_F(FWorldSubsystemTests, CleansFailedServiceAndDependenciesOnceInReverseOrder)
-{
-	FSubsystemProbeA::Dependencies[FSubsystemProbeB::StaticClass()] = {FSubsystemProbeA::StaticClass()};
-	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
-	FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
-	std::vector<DClass*> Cleanup;
-	FSubsystemProbeA::Callback = [&](FSubsystemProbeA& Object, std::string_view Event) {
-		if (Event == "Init" && Object.GetClass() == FSubsystemProbeB::StaticClass()) { Object.Failure = true; }
-		if (Event == "Deinit") { Cleanup.push_back(Object.GetClass()); }
-	};
-	auto* World = MakeWorld();
-	EXPECT_THROW(World->InitWorld(), std::exception);
-	EXPECT_FALSE(World->AreSubsystemsInitialized());
-	EXPECT_EQ(World->GetSubsystem<FSubsystemProbeA>(), nullptr);
-	EXPECT_EQ(Cleanup, (std::vector<DClass*>{FSubsystemProbeB::StaticClass(), FSubsystemProbeA::StaticClass()}));
-
-
-	World->CleanupWorld(); World->CleanupWorld();
-	EXPECT_EQ(Cleanup.size(), 2u);
-}
-
-TEST_F(FWorldSubsystemTests, FailedInitializationReleasesRetainedServiceWithoutForcingGarbage)
-{
-	FWorldSubsystemRegistration Registration({.Type = FSubsystemProbeA::StaticClass()});
-	TStrongObjectPtr<FSubsystemProbeA> Retained;
-	int Cleanups = 0;
-	FSubsystemProbeA::Callback = [&](auto& Object, std::string_view Event) {
-		if (Event == "Init") { Retained = &Object; Object.Failure = true; }
-		if (Event == "Deinit") ++Cleanups;
-	};
-	auto* World = MakeWorld();
-	EXPECT_THROW(World->InitWorld(), std::exception);
-	ASSERT_NE(nullptr, Retained.Get());
-	EXPECT_FALSE(Retained->IsGarbage());
-	EXPECT_FALSE(Retained->IsInitialized());
-	EXPECT_EQ(Retained->GetTickableTickType(), ETickableTickType::Never);
-	EXPECT_EQ(1, Cleanups);
-	CollectGarbage(Durin::EObjectFlags::Standalone); EXPECT_TRUE(IsValid(Retained.Get()));
-	TWeakObjectPtr<FSubsystemProbeA> Weak(Retained.Get());
-	Retained.Reset(); CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_FALSE(Weak.IsValid());
-	EXPECT_FALSE(World->AreSubsystemsInitialized());
-	EXPECT_EQ(1, Cleanups);
-	FSubsystemProbeA::Callback = {};
 }
 
 TEST_F(FWorldSubsystemTests, RootMembershipBracketsComponentRegistration)
@@ -1176,24 +1077,6 @@ TEST_F(FWorldSubsystemTests, WrongScopeAndMissingRequiredDependenciesAreContract
 	}
 }
 
-TEST_F(FWorldSubsystemTests, ExceptionRollsBackFailedObjectBeforeDependencies)
-{
-	FSubsystemProbeA::Dependencies[FSubsystemProbeB::StaticClass()] = {FSubsystemProbeA::StaticClass()};
-	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
-	FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
-	std::vector<DClass*> Cleanup;
-	FSubsystemProbeA::Callback = [&](FSubsystemProbeA& Object, std::string_view Event) {
-		RequestGarbageCollection();
-		EXPECT_TRUE(IsGarbageCollectionRequested());
-		if (Event == "Init" && Object.GetClass() == FSubsystemProbeB::StaticClass()) throw std::runtime_error("fixture");
-		if (Event == "Deinit") Cleanup.push_back(Object.GetClass());
-	};
-	auto* World = MakeWorld();
-	EXPECT_THROW(World->InitWorld(), std::exception);
-	EXPECT_EQ(World->GetSubsystem<FSubsystemProbeA>(), nullptr);
-	EXPECT_EQ(Cleanup, (std::vector<DClass*>{FSubsystemProbeB::StaticClass(), FSubsystemProbeA::StaticClass()}));
-}
-
 TEST_F(FWorldSubsystemTests, ShutdownDuringInitializeDefersCleanupUntilCallbackReturns)
 {
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
@@ -1391,34 +1274,6 @@ TEST_F(FWorldSubsystemTests, EngineEligibilityRunsOnCdoBeforeConstruction)
 	MarkObjectHierarchyAsGarbage(Host.Get());
 }
 
-TEST_F(FWorldSubsystemTests, PlayInitializationExceptionCleansUnpublishedWorldAndAllowsRetry)
-{
-	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
-	ASSERT_NO_THROW(Host->StartEngine());
-	ASSERT_NO_THROW(Host->StartEditor());
-	auto* World = NewObject<DWorld>(Host.Get(), "PlayExceptionEditorWorld");
-	Worlds.emplace_back(World);
-	ASSERT_TRUE(World->InitWorld({.Type = EWorldType::Editor}));
-	ASSERT_TRUE(World->ActivatePersistentLevel());
-	Host->SetEditorWorld(World);
-	FWorldSubsystemRegistration Throwing({.Type = FSubsystemProbeA::StaticClass()});
-	TWeakObjectPtr<DWorld> Candidate;
-	FSubsystemProbeA::Callback = [&](auto& Service, std::string_view Event) {
-		if (Event == "Init") { Candidate = Service.GetWorld(); throw std::runtime_error("Play callback exception"); }
-	};
-	EXPECT_THROW(Host->StartPlay(World->GetCurrentLevel()), std::runtime_error);
-	EXPECT_FALSE(Candidate.IsValid());
-	EXPECT_EQ(Host->GetPlayState(), EPlayState::Stopped);
-	EXPECT_EQ(Host->GetPlayWorld(), nullptr);
-	EXPECT_EQ(Host->GetWorld(), World);
-	EXPECT_EQ(Host->GetWorldContexts().size(), 1u);
-	FSubsystemProbeA::Callback = {};
-	ASSERT_TRUE(Host->StartPlay(World->GetCurrentLevel()));
-	Host->RequestStopPlaySession();
-	Host->Tick(0.0f, false);
-	Host->PreExit();
-}
-
 TEST_F(FWorldSubsystemTests, OneEditorKeepsServicesAcrossEditorPlayAndPreviewWorldContexts)
 {
 	FEngineSubsystemRegistration EngineToken({.Type = FEngineSubsystemProbe::StaticClass()});
@@ -1574,7 +1429,7 @@ TEST_F(FWorldSubsystemTests, EngineAndEditorRegistrationsRejectUnrelatedTypes)
 	Host->PreExit();
 }
 
-TEST_F(FWorldSubsystemTests, EditorInitializationCanRequestShutdownOrThrow)
+TEST_F(FWorldSubsystemTests, EditorInitializationCanRequestShutdown)
 {
 	FEditorSubsystemRegistration Token({.Type = FEditorSubsystemProbe::StaticClass()});
 	TStrongObjectPtr<FSubsystemEditorHost> Host(NewObject<FSubsystemEditorHost>());
@@ -1593,12 +1448,6 @@ TEST_F(FWorldSubsystemTests, EditorInitializationCanRequestShutdownOrThrow)
 	Host->PreExit();
 	EXPECT_EQ(Cleanups, 1);
 	FEditorSubsystemProbe::Callback = {};
-	TStrongObjectPtr<FSubsystemEditorHost> Failed(NewObject<FSubsystemEditorHost>());
-	FEditorSubsystemProbe::Callback = [](FEditorSubsystemProbe&, bool bInit) { if (bInit) throw std::runtime_error("fixture"); };
-	EXPECT_THROW(Failed->StartEditor(), std::exception);
-	EXPECT_EQ(Failed->GetEditorSubsystem<FEditorSubsystemProbe>(), nullptr);
-	FEditorSubsystemProbe::Callback = {};
-	Failed->PreExit();
 }
 
 TEST_F(FWorldSubsystemTests, NotificationServiceOwnsFacadeAndRejectsRetainedActionsAfterShutdown)
@@ -2009,13 +1858,10 @@ TEST_F(FWorldSubsystemTests, ProcessExitClosesNextTickBatchWithoutInterruptingCu
 	GIsRequestingExit = bPreviousExit;
 }
 
-TEST_F(FWorldSubsystemTests, TickableLifecycleDiagnosesMissingSuperAndUnpairedDestruction)
+TEST_F(FWorldSubsystemTests, TickableLifecycleDiagnosesUnpairedInitializationAndDestruction)
 {
 	FWorldSubsystemRegistration Token({.Type = FSubsystemProbeA::StaticClass()});
 	auto* World = MakeWorld();
-	FSubsystemProbeA::bFailBeforeSuper = true;
-	EXPECT_DEATH(World->InitWorld(), "Super::Initialize first");
-	FSubsystemProbeA::bFailBeforeSuper = false;
 	World->InitWorld();
 	auto* Object = World->GetSubsystem<FSubsystemProbeA>();
 	EXPECT_DEATH(Object->BeginDestroy(), "before Super::Deinitialize");

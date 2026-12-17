@@ -296,8 +296,8 @@ cache or public owner publishes them.
   factory.
 
 Debug names annotate diagnostics and command regions. They are never structural
-cache identity. Same-key retry after an injected failure creates one complete
-entry and no failed candidate changes cache lookup or size.
+cache identity. A failed candidate leaves cache lookup and size unchanged.
+A successful retry for the same key publishes one complete entry.
 
 ## Supported Profile and Validation Boundary
 

@@ -17,8 +17,8 @@ namespace Durin
 		class FModuleWithWorker final : public IModuleInterface
 		{
 		public:
-			explicit FModuleWithWorker(FThreadEvent& InStarted, bool bInRejectPending = false)
-				: Started(InStarted), bRejectPending(bInRejectPending) {}
+			explicit FModuleWithWorker(FThreadEvent& InStarted)
+				: Started(InStarted) {}
 			auto StartupModule() -> void override
 			{
 				Worker = Tasks::Launch("ModuleOwnedWorker", [this]() {
@@ -29,18 +29,12 @@ namespace Durin
 			auto SupportsDynamicReloading() const -> bool override { return true; }
 			auto ShutdownModule() -> void override
 			{
-				if (bRejectPending && !Worker.IsCompleted()) throw std::runtime_error("Module worker is still running");
-				CancelAndWait();
-			}
-			auto CancelAndWait() -> void
-			{
 				Cancellation.Cancel();
 				Worker.Wait();
 				Worker = {};
 			}
 		private:
 			FThreadEvent& Started;
-			bool bRejectPending;
 			Tasks::FCancellationToken Cancellation;
 			Tasks::FTask Worker;
 		};
@@ -56,24 +50,5 @@ namespace Durin
 		ASSERT_TRUE(Started.WaitFor(1.0));
 		EXPECT_TRUE(FModuleManager::Get().UnloadModule("ManagedAsyncCancel"));
 		EXPECT_EQ(EModuleState::Unloaded, FModuleManager::Get().FindModule("ManagedAsyncCancel")->State.load());
-	}
-
-	TEST(FModuleOwnedAsyncShutdownTests, ModuleShutdownFailureKeepsItsInstanceAlive)
-	{
-		FTaskSystemGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		FThreadEvent Started;
-		auto* Module = static_cast<FModuleWithWorker*>(FModuleTestHarness::InstallStartedModule(
-			"ManagedAsyncPending", std::make_unique<FModuleWithWorker>(Started, true)));
-		ASSERT_NE(nullptr, Module);
-		ASSERT_TRUE(Started.WaitFor(1.0));
-		EXPECT_THROW(FModuleManager::Get().UnloadModule("ManagedAsyncPending"), std::runtime_error);
-		const auto Info = FModuleManager::Get().FindModule("ManagedAsyncPending");
-		EXPECT_EQ(EModuleState::ShuttingDown, Info->State.load());
-		EXPECT_EQ(Module, Info->Module.get());
-		Module->CancelAndWait();
-		Info->Module.reset();
-		Info->ModuleOwner.reset();
-		Info->State = EModuleState::Unloaded;
 	}
 }

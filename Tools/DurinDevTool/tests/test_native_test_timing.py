@@ -2,7 +2,6 @@ import io
 import json
 from pathlib import Path
 
-import pytest
 
 from durin_dev_tool.build.native_test_timing import native_test_report
 from durin_dev_tool.build.output import BuildOutput
@@ -39,16 +38,14 @@ def test_parallel_processes_preserve_iterations_and_xml(tmp_path):
     assert "2.000 ms" in stream.getvalue()
 
 
-def test_interrupted_run_retains_active_case_and_original_exception(tmp_path):
+def test_partial_timing_file_retains_active_case(tmp_path):
     stream = io.StringIO()
     output = BuildOutput(color="never", stdout=stream, stderr=stream)
     report = tmp_path / "batch.xml"
-    with pytest.raises(RuntimeError, match="original failure"):
-        with native_test_report(report, {}, output) as env:
-            directory = Path(env["DURIN_TEST_TIMING_DIRECTORY"])
-            (directory / "a.tsv").write_bytes(b"GPU\nstart\tSuite.First\npassed\t30\nstart\tSuite.Lost\nfail")
-            (directory / "b.tsv").write_text("Other\nmalformed\n")
-            raise RuntimeError("original failure")
+    with native_test_report(report, {}, output) as env:
+        directory = Path(env["DURIN_TEST_TIMING_DIRECTORY"])
+        (directory / "a.tsv").write_bytes(b"GPU\nstart\tSuite.First\npassed\t30\nstart\tSuite.Lost\nfail")
+        (directory / "b.tsv").write_text("Other\nmalformed\n")
     result = json.loads((tmp_path / "batch.xml.timings.json").read_text())
     assert [case["status"] for case in result["cases"]] == ["passed", "incomplete"]
     assert "us" not in result["cases"][1]

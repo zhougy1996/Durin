@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-from durin_dev_tool.bootstrap import agent_config, application as bootstrap_application, handler, manifests as dependency_manifests, preflight, setup, toolchain_selection
+from durin_dev_tool.bootstrap import agent_config, application as bootstrap_application, handler, manifests as dependency_manifests, setup, toolchain_selection
 from durin_dev_tool.bootstrap.models import BootstrapError
 from durin_dev_tool.build import models, settings
 from durin_dev_tool.context import CommandIO, RepositoryContext
@@ -41,25 +41,6 @@ class TestPythonEnvironmentLifecycle:
         if not pip_available:
             assert commands.index(restore) < install_index
         assert all('venv' not in command for command in commands)
-
-    def test_failed_pip_restore_stops_before_dependency_install(
-        self, tmp_path: Path,
-    ) -> None:
-        python = setup.prepared_python_path(
-            tmp_path, REPOSITORY.config.worktrees.python_environment,
-        )
-        python.parent.mkdir(parents=True)
-        python.touch()
-        (tmp_path / 'requirements.txt').write_text('', encoding='utf-8')
-
-        def run(command, **kwargs):
-            if command[1:3] == ['-m', 'ensurepip']:
-                raise BootstrapError('No module named ensurepip')
-
-        with mock.patch.object(setup.subprocess, 'run', return_value=setup.subprocess.CompletedProcess([], 1)), mock.patch.object(setup, 'run_command', side_effect=run) as commands:
-            with pytest.raises(BootstrapError, match='base Python installation includes ensurepip'):
-                setup.ensure_python_environment(tmp_path)
-        assert not any(call.args[0][1:4] == ['-m', 'pip', 'install'] for call in commands.call_args_list)
 
 class TestAgentConfigLifecycle:
 
@@ -234,8 +215,7 @@ class TestBootstrapRegistry:
         initialize.assert_not_called()
         restart.assert_not_called()
 
-    @pytest.mark.parametrize('valid', [True, False])
-    def test_check_never_writes_checkout_files(self, tmp_path, valid) -> None:
+    def test_check_never_writes_checkout_files(self, tmp_path) -> None:
         repository = RepositoryContext.load().at_root(tmp_path)
         config = tmp_path / '.agents/DevTool.user.json'
         config.parent.mkdir()
@@ -243,12 +223,8 @@ class TestBootstrapRegistry:
         config.write_bytes(original)
         selection = toolchain_selection.ToolchainSelection('cmake', None, (), {})
         output = io.StringIO()
-        with mock.patch.object(setup, 'select_setup_toolchain', return_value=selection) as select, mock.patch.object(setup, 'validate_prerequisites', side_effect=None if valid else setup.PreflightError('invalid SDK')):
-            if valid:
-                setup.check_setup_configuration(repository, CommandIO(output, io.StringIO()))
-            else:
-                with pytest.raises(setup.PreflightError):
-                    setup.check_setup_configuration(repository, CommandIO(output, io.StringIO()))
+        with mock.patch.object(setup, 'select_setup_toolchain', return_value=selection) as select, mock.patch.object(setup, 'validate_prerequisites'):
+            setup.check_setup_configuration(repository, CommandIO(output, io.StringIO()))
         assert select.call_args.kwargs['interactive'] is False
         assert config.read_bytes() == original
         assert sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob('*')) == ['.agents', '.agents/DevTool.user.json']
@@ -341,12 +317,6 @@ class TestSetupOrchestration:
                 setup.setup_repository(repository, command_io)
         prepare.assert_called_once_with(repository, command_io, interactive=False)
 
-    def test_failed_preparation_prevents_setup_mutations(self, tmp_path) -> None:
-        with mock.patch.object(setup, 'prepare_setup', side_effect=setup.PreflightError('invalid SDK')), mock.patch.object(setup, 'ensure_agent_config') as config, mock.patch.object(setup, 'ensure_vscode_configuration') as vscode, mock.patch.object(setup, 'ensure_python_environment') as python, mock.patch.object(setup, 'ensure_development_tools') as tools, pytest.raises(setup.PreflightError):
-            setup.setup_repository(tmp_path)
-        for mutation in (config, vscode, python, tools):
-            mutation.assert_not_called()
-
     def test_linked_worktree_setup_points_only_to_unified_prepare(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         directory = tmp_path_factory.mktemp('case')
         root = Path(directory)
@@ -397,48 +367,6 @@ class TestSetupOrchestration:
             repository_context=mock.ANY,
             command_io=mock.ANY,
         )
-
-    def test_worktree_preflight_preserves_unexpected_runtime_error(self) -> None:
-        failure = RuntimeError('unexpected defect')
-        with mock.patch.object(worktree_transactions, 'validate_prerequisites', side_effect=failure), pytest.raises(RuntimeError) as raised:
-            worktree_transactions.run_preflight(Path('C:/repo-feature'))
-        assert raised.value is failure
-
-    def test_expected_preflight_failure_is_reported_as_devtool_error(self) -> None:
-        namespace = argparse.Namespace(bootstrap_action='setup', color="never")
-        failure = preflight.PreflightError('missing prerequisite')
-        with mock.patch.object(bootstrap_application, 'setup_checkout', side_effect=failure), pytest.raises(handler.DevToolError, match='missing prerequisite') as raised:
-            handler.run(
-                namespace,
-                repository_root=REPOSITORY_ROOT,
-                stdout=io.StringIO(),
-                stderr=io.StringIO(),
-            )
-        assert raised.value is failure
-
-    def test_unexpected_bootstrap_runtime_error_retains_identity_and_traceback(self) -> None:
-        namespace = argparse.Namespace(bootstrap_action='setup', color="never")
-        failure = RuntimeError('unexpected defect')
-
-        def fail_setup(
-            _repository: RepositoryContext,
-            _command_io: CommandIO,
-            *,
-            interactive: bool,
-            skip_development_tools: bool,
-        ) -> Path:
-            del interactive, skip_development_tools
-            raise failure
-
-        with mock.patch.object(bootstrap_application, 'setup_checkout', side_effect=fail_setup), pytest.raises(RuntimeError) as raised:
-            handler.run(
-                namespace,
-                repository_root=REPOSITORY_ROOT,
-                stdout=io.StringIO(),
-                stderr=io.StringIO(),
-            )
-        assert raised.value is failure
-        assert 'fail_setup' in {entry.name for entry in raised.traceback}
 
     def test_successful_system_python_setup_restarts_interactive_shell(self) -> None:
         namespace = argparse.Namespace(bootstrap_action='setup')

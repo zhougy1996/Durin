@@ -67,11 +67,6 @@ namespace Durin
 		auto StartupModule() -> void override
 		{
 			ModuleName = FModuleStartup::GetModuleName();
-			if (ModuleName == FName("DynamicUnloadFixtureResidentStartupFailure"))
-			{
-				bDynamicReloading = false;
-				throw std::runtime_error("Injected process-resident startup failure.");
-			}
 			const auto Serial = Tests::VisitOnlyUnloadFeature<Tests::IDynamicUnloadHostFeature>(
 					[](Tests::IDynamicUnloadHostFeature& Host) {
 						return Host.AllocateInstanceSerial();
@@ -97,7 +92,7 @@ namespace Durin
 				InstanceSerial);
 		}
 
-		auto SupportsDynamicReloading() const -> bool override { return bDynamicReloading; }
+		auto SupportsDynamicReloading() const -> bool override { return true; }
 
 		auto ShutdownModule() -> void override
 		{
@@ -105,18 +100,15 @@ namespace Durin
 			RecordHostEvent(
 				Tests::EDynamicUnloadFixtureEvent::Shutdown,
 				InstanceSerial);
-			if (bThrowOnShutdown) throw std::runtime_error(
-				"Injected dynamic unload fixture shutdown failure.");
 			FConsoleCommandRegistry::Get().UnregisterCommand(ConsoleCommand);
 			ConsoleCommand = 0;
-			if (bRetainResult || (BlockingWorker.IsValid() && !BlockingWorker.IsCompleted()))
+			if (RetainedResult.IsValid() || (BlockingWorker.IsValid() && !BlockingWorker.IsCompleted()))
 				throw std::runtime_error("Fixture asynchronous cleanup failed");
 			if (Worker.IsValid()) require(Worker.Wait());
 			if (Publisher.IsValid()) require(Publisher.Wait());
 			Publisher = {};
 			Worker = {};
 			BlockingWorker = {};
-			if (!bRetainResult) RetainedResult = {};
 		}
 
 		auto GetInstanceSerial() const -> uint64 override
@@ -188,8 +180,7 @@ namespace Durin
 					Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::RetainedResultReady, Serial});
 					return Serial;
 				});
-			bRetainResult = RetainedResult.IsValid();
-			return bRetainResult;
+			return RetainedResult.IsValid();
 		}
 
 		auto StartBlockingWorkerForFailure() -> bool override
@@ -204,18 +195,12 @@ namespace Durin
 			return BlockingWorker.IsValid();
 		}
 
-		auto SetThrowOnShutdownForFailure() -> void override
-		{
-			bThrowOnShutdown = true;
-		}
-
 		auto RequestRecursiveUnloadForFailure() -> bool override
 		{
 			return FModuleManager::Get().UnloadModule(ModuleName);
 		}
 
 	private:
-		bool bDynamicReloading = true;
 		Tests::FDynamicUnloadWorkerCallbacks WorkerCallbacks;
 		uint64 InstanceSerial = 0;
 		FConsoleCommandHandle ConsoleCommand = 0;
@@ -226,8 +211,6 @@ namespace Durin
 		Tasks::FTask Publisher;
 		Tasks::TTask<uint64> RetainedResult;
 		Tasks::FTask BlockingWorker;
-		bool bRetainResult = false;
-		bool bThrowOnShutdown = false;
 	};
 
 	IMPLEMENT_MODULE(FDynamicUnloadFixtureModule, DynamicUnloadFixture)

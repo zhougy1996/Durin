@@ -1079,14 +1079,12 @@ a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionServi
 assert a.Multi('text', 2) == (42, 'text!', 3)
 assert a.TryValue(True, 0) == 9
 assert a.TryValue(False, 0) is None
-for operation, expected in ((a.Reject, durin.ScriptAccessError),
-                            (lambda: a.Throw(durin.types.Durin.PythonFixtures.FReflectionValue(Text='temporary')), RuntimeError)):
-    try:
-        operation()
-    except expected:
-        pass
-    else:
-        raise AssertionError('native error lost')
+try:
+    a.Reject()
+except durin.ScriptAccessError:
+    pass
+else:
+    raise AssertionError('native error lost')
 assert a.Add(1) == 6
 before = a.Calls
 try:

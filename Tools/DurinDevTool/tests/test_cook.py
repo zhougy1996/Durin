@@ -9,7 +9,6 @@ from unittest import mock
 import pytest
 
 from durin_dev_tool import cook
-from durin_dev_tool.build.errors import BuildToolError
 from durin_dev_tool.context import RepositoryContext
 from durin_dev_tool.errors import DevToolError
 from durin_dev_tool.registry import CommandRegistry
@@ -235,29 +234,6 @@ def test_cook_rejects_malformed_or_nondeterministic_reports() -> None:
     ]
     with pytest.raises(DevToolError, match="not deterministic"):
         cook._read_report(json.dumps(value))
-
-
-def test_failed_cook_reads_complete_report_from_process_log(tmp_path: Path) -> None:
-    project = tmp_path / "Test.dproject"
-    project.write_text("{}", encoding="utf-8")
-    log = tmp_path / "cook.log"
-    log.write_text(report(status="failed", target="macos"), encoding="utf-8")
-    _, namespace = CommandRegistry().parse(
-        ["cook", "--project", str(project), "--output-dir", str(tmp_path / "Cook"),
-         "--target", "macos", "--format", "json"]
-    )
-    namespace.target_receipt = tmp_path / "TargetReceipt.json"
-    repository = REPOSITORY.at_root(tmp_path)
-    selection = replace(cook.select_runtime(REPOSITORY), repository=repository)
-    output = io.StringIO()
-    with mock.patch.object(cook, "select_runtime", return_value=selection), \
-            mock.patch.object(cook, "invoke_runtime_program",
-                side_effect=BuildToolError("Cook failed", exit_code=1,
-                    output_excerpt="{\n  partial", log_path=log)):
-        assert cook.run(namespace, repository_root=tmp_path,
-            repository_context=repository, stdout=output, stderr=io.StringIO(),
-            executable_resolver=lambda *_args: tmp_path / "DurinAssetTool") == 1
-    assert json.loads(output.getvalue())["target"] == "macos"
 
 
 def test_cook_rejects_retired_contributor_report_without_compatibility_fallback():

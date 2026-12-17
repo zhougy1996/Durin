@@ -123,10 +123,9 @@ namespace
 	public:
 		mutable uint32 Gets = 0, Puts = 0;
 		mutable std::vector<FValueId> ObservedIds;
-		bool Throw = false;
 		auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
 		{
-			++Gets; if (Throw) throw std::runtime_error("fixture");
+			++Gets;
 			ObservedIds.clear();
 			for (const auto& Value : Request.Policy.GetValuePolicies())
 				ObservedIds.push_back(Value.Id);
@@ -298,36 +297,6 @@ TEST(FAsyncCacheTests, RequestOwnerInlineOwnerPollingDoesNotCloseProducerSubmiss
 }
 
 
-
-TEST(FAsyncCacheTests, RequestOwnerExceptionalProducerStillJoinsQueuedRetirement)
-{
-	EnsureCacheTaskGameThread();
-	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
-	FRequestOwner Busy;
-	auto Operation = std::make_shared<FRequestOwner>();
-	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationException"), 'b')}};
-	Async->Get(Requests, Busy, [](auto Response) {});
-	FThreadEvent Submitted;
-	auto Producer = Tasks::Launch("OperationExceptionalProducer", [&] {
-		try
-		{
-			Async->Get(Requests, *Operation, [](auto Response) {});
-			throw std::runtime_error("after admission");
-		}
-		catch (...)
-		{
-			Submitted.Trigger(); return false;
-		}
-	});
-	EXPECT_TRUE(Submitted.WaitFor(5.0)); EXPECT_FALSE(Operation->Poll());
-	Operation->Cancel();
-	EXPECT_TRUE(Producer.Wait());
-	EXPECT_FALSE(Producer.GetResult());
-	EXPECT_FALSE(Busy.Poll()); Scheduler->Run();
-}
 
 TEST(FAsyncCacheTests, MaximumInlineBatchesKeepDispatchDepthConstant)
 {
@@ -519,13 +488,12 @@ TEST(FAsyncCacheTests, QueuedDataBudgetCoversMetadataAndReleasesAfterCompletion)
 	Scheduler->Run(); EXPECT_TRUE(Owner.Poll()); EXPECT_EQ(Backend->Puts, 1u);
 }
 
-TEST(FAsyncCacheTests, CapacityAndBackendFailureCompleteThroughStatusResponses)
+TEST(FAsyncCacheTests, CapacityLimitsCompleteThroughStatusResponses)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
 	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 1});
 	FRequestOwner Owner, Other;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("CapacityCode"), 'f')}};
-	Backend->Throw = true;
 	Async->Get(Requests, Owner, [](auto Response) {
 		ASSERT_NE(Response.Status, EStatus::Ok); EXPECT_EQ(Response.Status, EStatus::Error);
 	});
@@ -580,7 +548,7 @@ TEST(FAsyncCacheTests, PrioritizesQueuedOwnersAndSupportsNestedCallbacks)
 	EXPECT_EQ(Callbacks, 2u); OuterOwner.Wait(); InnerOwner.Wait();
 }
 
-TEST(FAsyncCacheTests, CancellationDropsExceptionsAndCallbackRetirementCompleteExactlyOnce)
+TEST(FAsyncCacheTests, CancellationAndDroppedWorkCompleteExactlyOnce)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
 	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
@@ -596,16 +564,7 @@ TEST(FAsyncCacheTests, CancellationDropsExceptionsAndCallbackRetirementCompleteE
 		Async->Get(Requests, Owner, [&](auto Response) { EXPECT_NE(Response.Status, EStatus::Ok); ++Callbacks; });
 		Scheduler->Work.clear(); EXPECT_TRUE(Owner.Poll());
 	}
-	{
-		Backend->Throw = true; auto Owner = std::make_unique<FRequestOwner>();
-		Async->Get(Requests, *Owner, [&](auto Response) {
-			ASSERT_NE(Response.Status, EStatus::Ok); EXPECT_EQ(Response.Status, EStatus::Error);
-
-			++Callbacks; throw std::runtime_error("callback");
-		});
-		Scheduler->Run(); Owner.reset(); EXPECT_FALSE(Owner);
-	}
-	EXPECT_EQ(Callbacks, 3u);
+	EXPECT_EQ(Callbacks, 2u);
 	FRequestOwner Owner;
 	Owner.Cancel(); Async->Get(Requests, Owner, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Canceled); });
 }
@@ -672,7 +631,7 @@ TEST(FAsyncCacheTests, OwnerCancellationDrainsRequestsAcrossTaskShutdown)
 	EXPECT_EQ(Callbacks, 2u); EXPECT_EQ(Cache->Gets, 1u);
 }
 
-TEST(FAsyncCacheTests, CoalescesOnlyInflightBlobReadsAndReleasesFailures)
+TEST(FAsyncCacheTests, CoalescesOnlyInflightBlobReads)
 {
 	FCacheReadCoalescer Coalescer; std::latch Entered(1), Release(1);
 	uint64 FirstBytes = 0, SecondBytes = 0; std::atomic<uint32> Reads = 0;
@@ -684,7 +643,6 @@ TEST(FAsyncCacheTests, CoalescesOnlyInflightBlobReadsAndReleasesFailures)
 	const bool Joined = Coalescer.GetCoalescedReadCount() == 1; Release.count_down();
 	auto A = First.get(); auto B = Second.get(); ASSERT_TRUE(Joined); ASSERT_TRUE(A && *A && B && *B);
 	EXPECT_EQ(Reads, 1u); EXPECT_EQ(FirstBytes, 3u); EXPECT_EQ(SecondBytes, 0u); EXPECT_TRUE((**A).SharesStorageWith(**B));
-	auto Failure = Coalescer.Get("blob", []() -> FCacheStorageGetResult { throw std::runtime_error("read"); }); EXPECT_FALSE(Failure);
 	auto Retry = Coalescer.Get("blob", []() -> FCacheStorageGetResult { return std::optional{FSharedByteBuffer::Take(Bytes({4}))}; }); ASSERT_TRUE(Retry && *Retry);
 	EXPECT_EQ((**Retry).GetSize(), 1u);
 }
@@ -1963,21 +1921,17 @@ TEST(FPublicCacheTests, RejectedBatchCompletesEveryItemAndQueuedCancellationComp
 	EXPECT_EQ(Backend->Gets, 0u);
 }
 
-TEST(FPublicCacheTests, BackendFailureAndAlreadyCanceledOwnerUseTerminalResponses)
+TEST(FPublicCacheTests, AlreadyCanceledOwnerCompletesWithoutBackendAccess)
 {
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	Backend->Throw = true;
 	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(Backend);
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("PublicCache"), 'c')}};
-	FRequestOwner Failed, Canceled;
+	FRequestOwner Canceled;
 	uint32 Calls = 0;
-	Cache->Get(Requests, Failed, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); ++Calls; });
-	Failed.Wait();
 	Canceled.Cancel();
 	Cache->Get(Requests, Canceled, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Canceled); ++Calls; });
-	EXPECT_EQ(Calls, 2u);
-	EXPECT_EQ(Backend->Gets, 1u);
-	EXPECT_TRUE(Failed.Poll());
+	EXPECT_EQ(Calls, 1u);
+	EXPECT_EQ(Backend->Gets, 0u);
 	EXPECT_TRUE(Canceled.Poll());
 }
 

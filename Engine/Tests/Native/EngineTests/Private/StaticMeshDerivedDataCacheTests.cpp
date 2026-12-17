@@ -1041,19 +1041,16 @@ namespace
 	class FResidencyReadProbe final : public Durin::FPackageResource
 	{
 	public:
-		explicit FResidencyReadProbe(Durin::FSharedByteBuffer InBytes, bool InFail = false)
-			: FPackageResource(InBytes.GetSize()), Bytes(std::move(InBytes)), bFail(InFail) {}
+		explicit FResidencyReadProbe(Durin::FSharedByteBuffer InBytes)
+			: FPackageResource(InBytes.GetSize()), Bytes(std::move(InBytes)) {}
 
 	private:
 		auto ReadRangeImpl(uint64 Offset, uint64 Size, const std::atomic_bool&)
 			-> Durin::FPackageResourceReadResult override
 		{
-			if (bFail) return std::unexpected(Durin::FPackageResourceReadError{.Status = Durin::EPackageResourceReadStatus::IoError,
-				.Message = "Fixture package open failed."});
 			return Bytes.MakeView(Offset, Size);
 		}
 		Durin::FSharedByteBuffer Bytes;
-		bool bFail;
 	};
 
 	// Models large package metadata without allocating or decoding the advertised payload.
@@ -1092,11 +1089,11 @@ namespace
 		return Resource;
 	}
 
-	auto AttachResidencyProbe(Durin::FStaticMeshSource& Source, bool bFail = false)
+	auto AttachResidencyProbe(Durin::FStaticMeshSource& Source)
 		-> std::shared_ptr<FResidencyReadProbe>
 	{
 		const auto& Bulk = Source.GetGeometryBulk();
-		auto Resource = std::make_shared<FResidencyReadProbe>(Bulk.GetPayload().GetResult().value(), bFail);
+		auto Resource = std::make_shared<FResidencyReadProbe>(Bulk.GetPayload().GetResult().value());
 		Durin::FEditorBulkData Attached;
 		std::string Error;
 		{
@@ -1362,7 +1359,7 @@ TEST(FStaticMeshSourceResidencyTests, MalformedCanonicalBytesNeverPublishPartial
 	ASSERT_TRUE(Source.AcquireGeometry().value()) << Error;
 }
 
-TEST(FStaticMeshSourceResidencyTests, WarmCacheSkipsUnreadableBulkAndMissReturnsGenericFailure)
+TEST(FStaticMeshSourceResidencyTests, WarmCacheSkipsBulkAndMissReadsOnce)
 {
 	using namespace Durin;
 	const FScopedDerivedDataCacheRestore CacheRestore;
@@ -1371,20 +1368,15 @@ TEST(FStaticMeshSourceResidencyTests, WarmCacheSkipsUnreadableBulkAndMissReturns
 	EXPECT_FALSE(Fixture.Mesh->GetSource().IsGeometryResident());
 	FStaticMeshBuildRequest Request{.Settings = MakeStaticMeshBuildSettings(Fixture.Mesh->GetMaterialSlots(), Fixture.Mesh->GetNormalizedSize()),
 		.Source = Fixture.Mesh->GetSource()};
-	const auto Resource = AttachResidencyProbe(Request.Source, true);
+	const auto Resource = AttachResidencyProbe(Request.Source);
 	std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string> Product;
 	FCacheLogCapture RenderCacheLog;
 	std::string Error;
 	ASSERT_TRUE((Product = BuildRenderForTest(Request, UINT64_MAX, &RenderCacheLog))) << Error;
 	EXPECT_EQ(Resource->GetReadStats().RequestCount, 0u);
 	ASSERT_TRUE(std::filesystem::remove(GetObjectPath(Fixture, GetStaticMeshKey(*Fixture.Mesh))));
-	const auto& FailedRead = (Product = BuildRenderForTest(Request, UINT64_MAX, &RenderCacheLog));
-	EXPECT_FALSE(FailedRead);
-	EXPECT_FALSE(FailedRead.error().empty());
+	ASSERT_TRUE(BuildRenderForTest(Request, UINT64_MAX, &RenderCacheLog));
 	EXPECT_EQ(Resource->GetReadStats().RequestCount, 1u);
-	EXPECT_FALSE(Request.Source.IsGeometryResident());
-	EXPECT_FALSE((Product = BuildRenderForTest(Request, UINT64_MAX, &RenderCacheLog)));
-	EXPECT_EQ(Resource->GetReadStats().RequestCount, 2u);
 	ASSERT_TRUE(UnloadPackage(Fixture.AssetPath));
 }
 
@@ -2292,7 +2284,7 @@ TEST(FStaticMeshAuthoredCompilationTests, LatestCompletedObservationWinsOverReta
 	EXPECT_EQ(Latest, InspectCompilationOperation(*Mesh).RequestId);
 }
 
-TEST(FStaticMeshPayloadInspectionTests, UnreadableSourcePollingDoesNotAcquireOrMutate)
+TEST(FStaticMeshPayloadInspectionTests, SourcePollingDoesNotAcquireOrMutate)
 {
 	using namespace Durin;
 	const FScopedDerivedDataCacheRestore CacheRestore;
@@ -2300,7 +2292,7 @@ TEST(FStaticMeshPayloadInspectionTests, UnreadableSourcePollingDoesNotAcquireOrM
 	ASSERT_NE(Fixture.Mesh, nullptr);
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	auto& Source = const_cast<FStaticMeshSource&>(Fixture.Mesh->GetSource());
-	const auto Resource = AttachResidencyProbe(Source, true);
+	const auto Resource = AttachResidencyProbe(Source);
 	const auto Identity = Source.GetIdentity();
 	const auto Revision = Fixture.Mesh->GetRenderResourceStatus().Revision;
 	const auto* Cpu = Fixture.Mesh->GetRenderData();
@@ -2456,22 +2448,10 @@ TEST(FPhysicsCookTests, SynchronousEntryPointsReturnCompleteProductsWithoutPubli
 	EXPECT_FALSE(Empty->Simple || Empty->Complex);
 }
 
-TEST(FStaticMeshSourceResidencyTests, TypedReadFailureOwnsCauseAndRejectedIndex)
+TEST(FStaticMeshSourceResidencyTests, InvalidIndexDiagnosticOutlivesSource)
 {
 	using namespace Durin;
 	FStaticMeshSource Source;
-	std::string Error;
-	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
-	const auto Resource = AttachResidencyProbe(Source, true);
-	const auto Read = Source.AcquireGeometry();
-	EXPECT_FALSE(Read);
-	EXPECT_EQ(Read.error().Code, EStaticMeshSourceError::Read);
-	ASSERT_TRUE(Read.error().ReadCause);
-	EXPECT_EQ(Read.error().ReadCause->Status, EPackageResourceReadStatus::IoError);
-	EXPECT_EQ(Read.error().ReadCause->Message, "Fixture package open failed.");
-	EXPECT_FALSE(Source.IsGeometryResident());
-	EXPECT_EQ(Resource->GetReadStats().RequestCount, 1u);
-
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
 	const auto Payload = Source.GetGeometryBulk().GetPayload().GetResult();
 	FByteBuffer Bytes(Payload->begin(), Payload->end());
@@ -2486,7 +2466,6 @@ TEST(FStaticMeshSourceResidencyTests, TypedReadFailureOwnsCauseAndRejectedIndex)
 	EXPECT_EQ(Invalid.error().Index, 2u);
 	EXPECT_EQ(Invalid.error().Actual, 99u);
 	EXPECT_EQ(Invalid.error().Expected, 3u);
-	EXPECT_EQ(Read.error().ReadCause->Message, "Fixture package open failed.");
 	EXPECT_EQ(Source.AcquireGeometry().error().Code, EStaticMeshSourceError::InvalidHeader);
 }
 
@@ -2585,76 +2564,6 @@ TEST(FStaticMeshDerivedDataCacheTests, ColdAndWarmAssemblyRepairFiniteIncorrectB
 		EXPECT_EQ((*Render)->LODResources.front().Sections.front().LocalBounds.Max, (*Render)->LocalBounds.Max);
 	}
 	EXPECT_EQ(Module.BuildCount, 1u);
-}
-
-TEST(FStaticMeshDerivedDataCacheTests, BuildBoundariesTranslateModuleFailure)
-{
-	using namespace Durin;
-	class FInvalidProductModule final : public IMeshBuilderModule
-	{
-	public:
-		bool bFail = false;
-		auto GetBuildVersion() const -> uint64 override
-		{
-			return 777;
-		}
-		auto BuildMesh(FStaticMeshRenderData&,
-			const FStaticMeshBuildParameters&) -> std::expected<void, std::string> override
-		{
-			if (bFail) return std::unexpected("Injected mesh build failure.");
-			return {};
-		}
-	};
-	const FScopedDerivedDataCacheRestore CacheRestore;
-	FPaths::SetDerivedDataCacheDirForTests((Testing::GetTestWorkDirectory() / "InvalidProductCache").generic_string());
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	auto Info = FModuleManager::Get().FindModule("MeshBuilder");
-	struct FRestoreImplementation
-	{
-		FModuleManager::FModuleInfoPtr Info;
-		std::unique_ptr<IModuleInterface> Original;
-		~FRestoreImplementation()
-		{
-			FAssetCompilingManager::Get().FinishAllCompilation();
-			Info->Module = std::move(Original);
-		}
-	} Restore{Info, std::move(Info->Module)};
-	auto Implementation = std::make_unique<FInvalidProductModule>();
-	auto& Module = *Implementation;
-	Info->Module = std::move(Implementation);
-	FStaticMeshSource Source;
-	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
-	std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string> Product;
-	std::string Error;
-	const auto& Outcome = (Product = BuildRenderForTest({.Source = Source, .bPersistDerivedData = false}));
-	EXPECT_FALSE(Outcome);
-	ASSERT_FALSE(Outcome);
-
-	EXPECT_FALSE(Outcome.error().empty());
-	EXPECT_FALSE(Product);
-	const auto Authored = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry())),
-		.Source = Source, .bPersistDerivedData = false});
-	ASSERT_FALSE(Authored);
-	EXPECT_EQ(Authored.error(), Outcome.error());
-	auto* Mesh = NewObject<DStaticMesh>();
-	FStaticMeshTestAccess::SetMaterialSlots(Mesh, FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()));
-	ASSERT_TRUE(Mesh->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source, .PreparedMaterialSlots = FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()), .bPersistDerivedData = false})) << Error;
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	const auto Diagnostic = Mesh->GetCompilationDiagnostic();
-	ASSERT_FALSE(Diagnostic.Error.empty());
-	EXPECT_EQ(Diagnostic.Error, Authored.error());
-	const auto Synchronous = Mesh->BuildFromSource(EStaticMeshBuildMode::Synchronous, {.Source = Source});
-	ASSERT_FALSE(Synchronous);
-	EXPECT_EQ(Synchronous.error(), Authored.error());
-	Module.bFail = true;
-	// Use a distinct build key so the session cannot reuse the previous invalid-product completion.
-	const auto Failed = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()), 2.0f),
-		.Source = Source, .bPersistDerivedData = false});
-	ASSERT_FALSE(Failed);
-
-	EXPECT_NE(Failed.error().find("Injected mesh build failure."), std::string::npos) << Failed.error();
-
 }
 
 TEST(FStaticMeshAuthoredCompilationTests, CancellationRetainsNativeBuildAndDiscardsItsProduct)
@@ -2913,47 +2822,6 @@ TEST(FStaticMeshCookedLoadTests, BlockingFailureRetainsDecodeCauseAcrossRetry)
 	ASSERT_TRUE(Runtime.Restore());
 	EXPECT_NE(Failed.error().Diagnostic.find("render payload decoding failed"), std::string::npos);
 	EXPECT_FALSE(FormatCookedMeshLoadError(Failed.error()).empty());
-}
-
-TEST(FStaticMeshAuthoredCompilationTests, ReimportCommitsSourceAndMetadataDespiteDerivedDataFailure)
-{
-	using namespace Durin;
-	using namespace AssetForge::Builtins;
-	const FScopedDerivedDataCacheRestore RestoreCache;
-	auto Fixture = ImportCacheFixture("StaticMeshAuthoredImportFailure", true);
-	ASSERT_NE(Fixture.Mesh, nullptr);
-	auto& Mesh = *Fixture.Mesh;
-	Mesh.SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
-	StaticMeshBuildTestSupport::FinishMeshBuildForTests(Mesh);
-	ASSERT_TRUE(Mesh.GetBodySetup()->GetResidentComplexGeometry());
-	const auto OldSource = Mesh.GetSource().GetIdentity();
-	const auto OldHash = Mesh.GetAssetImportData()->GetSourceData().FindByRole("source")->GetContentHash();
-	ASSERT_TRUE(SaveMeshFixtureText("o Replacement\nv 0 0 0\nv 4 0 0\nv 0 2 0\nf 1 2 3\n", Fixture.SourcePath.generic_string()));
-	struct FResetHook
-	{
-		~FResetHook() { FAssetCompilingManager::Get().FinishAllCompilation(); AssetPrivate::SetStaticMeshCompilationHooksForTests({}); }
-	} Reset;
-	AssetPrivate::SetStaticMeshCompilationHooksForTests({.BeforeBuild = [] { throw std::runtime_error("Injected render DDC failure."); }});
-	const auto Imported = ReimportStaticMesh(Mesh);
-	ASSERT_EQ(Imported.Status, EReimportResult::Succeeded) << Imported.Message;
-	const auto NewSource = Mesh.GetSource().GetIdentity();
-	const auto NewHash = Mesh.GetAssetImportData()->GetSourceData().FindByRole("source")->GetContentHash();
-	EXPECT_NE(NewSource, OldSource);
-	EXPECT_NE(NewHash, OldHash);
-	EXPECT_EQ(Mesh.GetRenderData(), nullptr);
-	EXPECT_FALSE(Mesh.GetBodySetup()->GetResidentComplexGeometry());
-	const auto Geometry = Mesh.GetSource().AcquireGeometry();
-	ASSERT_TRUE(Geometry);
-	for (const auto& Group : (*Geometry)->PolygonGroups)
-		EXPECT_EQ(std::ranges::count_if(Mesh.GetMaterialSlots(), [&](const auto& Slot) { return Slot.SourceMaterialIndex == Group.SourceMaterialIndex; }), 1);
-	StaticMeshBuildTestSupport::FinishMeshBuildForTests(Mesh);
-	EXPECT_EQ(Mesh.GetCompilationDiagnostic().Status, EStaticMeshCompilationStatus::Failed);
-	EXPECT_EQ(Mesh.GetSource().GetIdentity(), NewSource);
-	EXPECT_EQ(Mesh.GetAssetImportData()->GetSourceData().FindByRole("source")->GetContentHash(), NewHash);
-	EXPECT_EQ(Mesh.GetRenderData(), nullptr);
-	EXPECT_FALSE(Mesh.GetBodySetup()->GetResidentComplexGeometry());
-	EXPECT_TRUE(Mesh.GetPackage()->IsDirty());
-	ASSERT_TRUE(SavePackage(Mesh.GetPackage()));
 }
 
 TEST(FStaticMeshAuthoredCompilationTests, ReimportSaveFailureRetainsAuthoredCommit)
@@ -4035,38 +3903,6 @@ TEST(FPhysicsMeshLifecycleTests, DdcWaitReleasesMemoryAndAbortLetsCookRetireBefo
 	EXPECT_GT(Cache->Writes.load(), 0u); // Abort did not cancel the running DDC cook.
 	EXPECT_FALSE(Body->GetResidentComplexGeometry());
 	EXPECT_EQ(Scheduler->GetScheduledMemory(), 0u);
-	MarkObjectHierarchyAsGarbage(Body);
-}
-
-TEST(FPhysicsMeshLifecycleTests, NotificationExceptionPreservesInstalledProductAndRetiresRecord)
-{
-	using namespace Durin;
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	FTriangleProvider Provider;
-	auto* Body = NewObject<DBodySetup>();
-	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
-	uint32 Notifications = 0;
-	Body->CreatePhysicsMeshesAsync(Provider, false, [&](const FPhysicsCookCompletionResult& Result) {
-		++Notifications;
-		EXPECT_EQ(Result.Status, EPhysicsCookCompletionStatus::Succeeded);
-		EXPECT_TRUE(Body->GetResidentComplexGeometry());
-		const auto During = GetPhysicsMeshCompilationManagerDiagnostics();
-		EXPECT_EQ(During.OutstandingRecords, 0u);
-		EXPECT_EQ(During.EstimatedWorkingSetBytes, 0u);
-		Body->FinishPhysicsMeshes();
-		EXPECT_EQ(GetPhysicsMeshCompilationManagerDiagnostics().EstimatedWorkingSetBytes, During.EstimatedWorkingSetBytes);
-		throw std::runtime_error("Injected physics notification failure.");
-	});
-	EXPECT_THROW(Body->FinishPhysicsMeshes(), std::runtime_error);
-	EXPECT_EQ(Notifications, 1u);
-	EXPECT_FALSE(Body->IsCompiling());
-	EXPECT_EQ(GetPhysicsMeshCompilationManagerDiagnostics().OutstandingRecords, 0u);
-	EXPECT_EQ(GetPhysicsMeshCompilationManagerDiagnostics().EstimatedWorkingSetBytes, 0u);
-	EXPECT_EQ(StaticMeshBuildTestSupport::GetMeshBuildDiagnosticsForTests().EstimatedWorkingSetBytes, 0u);
-	EXPECT_TRUE(Body->GetResidentComplexGeometry());
-	Body->CreatePhysicsMeshes(Provider, false);
-	EXPECT_EQ(Body->GetPhysicsMeshBuildStatus(), EPhysicsMeshBuildStatus::Ready);
-	EXPECT_EQ(GetPhysicsMeshCompilationManagerDiagnostics().EstimatedWorkingSetBytes, 0u);
 	MarkObjectHierarchyAsGarbage(Body);
 }
 

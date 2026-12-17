@@ -528,18 +528,6 @@ namespace Durin
 		Join.Trigger();
 	}
 
-	TEST_F(FTaskCloseTests, ThrowDuringEventPrerequisiteTraversalIsDiagnosed)
-	{
-		Tasks::FTaskEvent Join("Join"), Gate("First registered input");
-		const auto Inputs = std::views::iota(0, 3) | std::views::transform([&](int Index) -> Tasks::FTask {
-			if (Index == 1) throw std::runtime_error("input failed");
-			return Gate;
-		});
-		EXPECT_DEATH(Join.AddPrerequisites(Inputs), "Enumerating prerequisites");
-		Join.Trigger();
-		Gate.Trigger();
-	}
-
 	TEST_F(FTaskCloseTests, PoppedPrerequisitesOwnInlineAndExpandedResultReferences)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));

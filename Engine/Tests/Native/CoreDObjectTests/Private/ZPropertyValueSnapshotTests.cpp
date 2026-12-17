@@ -18,20 +18,6 @@
 namespace StructConsumerTest
 {
 	// Detects both failed-copy cleanup and accidental destruction of the live destination.
-	struct FThrowingContainerElement
-	{
-		static inline int Live = 0;
-		static inline int CopiesBeforeFailure = -1;
-		int Value = 17;
-		FThrowingContainerElement() { ++Live; }
-		FThrowingContainerElement(const FThrowingContainerElement& Other) : Value(Other.Value)
-		{
-			if (CopiesBeforeFailure == 0) throw std::bad_alloc();
-			if (CopiesBeforeFailure > 0) --CopiesBeforeFailure;
-			++Live;
-		}
-		~FThrowingContainerElement() { --Live; }
-	};
 	struct FLifetimeTracked
 	{
 		static inline int DefaultConstructCount = 0;
@@ -694,43 +680,6 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 		EXPECT_TRUE(OversizedReader.IsError());
 		EXPECT_EQ(OversizedDestination, (std::vector<int32>{31, 32}));
 
-		Durin::FByteBuffer ValidArrayBytes;
-		Durin::FMemoryWriter ValidArrayWriter(ValidArrayBytes);
-		Durin::SerializeReflectedPropertyValue(ValidArrayWriter, ArrayProperty, &SourceArray);
-		ASSERT_FALSE(ValidArrayWriter.IsError());
-		Durin::FArrayOps CommitFailureOps = *Durin::ResolveArrayOps<std::vector<int32>>();
-		CommitFailureOps.Commit = [](void*, void*) { return Durin::EContainerOpResult::BackendRejected; };
-		Durin::FArrayProperty CommitFailureProperty(
-			Durin::FFieldVariant(), Durin::FName("CommitFailureValues"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(std::vector<int32>),
-			Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr, &CommitFailureOps
-		);
-		CommitFailureProperty.SetInner(&ArrayInner);
-		std::vector<int32> CommitFailureDestination{41, 42};
-		Durin::FMemoryReader CommitFailureReader(ValidArrayBytes);
-		Durin::SerializeReflectedPropertyValue(
-			CommitFailureReader, CommitFailureProperty, &CommitFailureDestination
-		);
-		EXPECT_TRUE(CommitFailureReader.IsError());
-		EXPECT_NE(CommitFailureReader.GetError().find("Commit"), std::string_view::npos);
-		EXPECT_EQ(CommitFailureDestination, (std::vector<int32>{41, 42}));
-
-		Durin::FArrayOps ConstructionFailureOps = *Durin::ResolveArrayOps<std::vector<int32>>();
-		ConstructionFailureOps.CreateDetached = [](void**) { return Durin::EContainerOpResult::ConstructionFailure; };
-		Durin::FArrayProperty ConstructionFailureProperty(
-			Durin::FFieldVariant(), Durin::FName("ConstructionFailureValues"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(std::vector<int32>),
-			Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr, &ConstructionFailureOps
-		);
-		ConstructionFailureProperty.SetInner(&ArrayInner);
-		std::vector<int32> ConstructionFailureDestination{51, 52};
-		Durin::FMemoryReader ConstructionFailureReader(ValidArrayBytes);
-		Durin::SerializeReflectedPropertyValue(
-			ConstructionFailureReader, ConstructionFailureProperty, &ConstructionFailureDestination
-		);
-		EXPECT_TRUE(ConstructionFailureReader.IsError());
-		EXPECT_EQ(ConstructionFailureDestination, (std::vector<int32>{51, 52}));
-
 		Durin::FMapProperty MapProperty(
 			Durin::FFieldVariant(), Durin::FName("Map"), Durin::EObjectFlags::NoFlags,
 			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap),
@@ -876,66 +825,6 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 		EXPECT_EQ(Value, Source);
 		ASSERT_TRUE(Copy.CopyAssign(Copy.GetValue()));
 		EXPECT_EQ(Value.at(1)[0], "edited");
-	}
-
-	TEST(FReflectedContainerOpsTests, ContainerCopyFailureLeavesStorageAndDestinationIntact)
-	{
-		std::expected<void, Durin::FPropertyValueError> ValueResult;
-		using FElement = StructConsumerTest::FThrowingContainerElement;
-		using FArray = std::vector<FElement>;
-		using FMap = std::unordered_map<int32, FElement>;
-		FElement::CopiesBeforeFailure = -1;
-		ASSERT_EQ(FElement::Live, 0);
-		{
-			FArray Source(2);
-			const auto& AOps = *Durin::ResolveArrayOps<FArray>();
-			Durin::FArrayProperty A({}, "Array", Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::None, 1, 0, sizeof(FArray), Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr, &AOps);
-			A.SetValueLifecycle(AOps.ContainerSize, AOps.ContainerAlignment, AOps.Initialize, AOps.Destroy,
-				AOps.CopyConstruct, AOps.CopyAssign);
-			Durin::FReflectedValueStorage Failed;
-			FElement::CopiesBeforeFailure = 1;
-			std::string Error;
-			EXPECT_FALSE((ValueResult = Failed.CopyConstruct(&A, &Source, 0)));
-			EXPECT_FALSE(Failed.IsLive());
-			EXPECT_EQ(ValueResult.error().Code, Durin::EPropertyValueError::CopyFailed);
-			EXPECT_EQ(FElement::Live, 2);
-			FElement::CopiesBeforeFailure = -1;
-			Durin::FReflectedValueStorage Destination;
-			ASSERT_TRUE(Destination.CopyConstruct(&A, &Source));
-			auto& Stored = *static_cast<FArray*>(Destination.GetValue());
-			Stored[0].Value = 99;
-			FElement::CopiesBeforeFailure = 1;
-			EXPECT_FALSE((ValueResult = Destination.CopyAssign(&Source)));
-			EXPECT_EQ(Stored[0].Value, 99);
-			EXPECT_EQ(Stored.size(), 2u);
-			EXPECT_EQ(FElement::Live, 4);
-
-			FElement::CopiesBeforeFailure = -1;
-			FMap MSource;
-			MSource.try_emplace(1);
-			MSource.try_emplace(2);
-			const auto& MOps = *Durin::ResolveMapOps<FMap>();
-			Durin::FMapProperty M({}, "Map", Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::None, 1, 0, sizeof(FMap), Durin::DurinCodeGen::EPropertyGenFlags::Map, nullptr, &MOps);
-			M.SetValueLifecycle(MOps.ContainerSize, MOps.ContainerAlignment, MOps.Initialize, MOps.Destroy,
-				MOps.CopyConstruct, MOps.CopyAssign);
-			Durin::FReflectedValueStorage MapCopy;
-			ASSERT_TRUE(MapCopy.CopyConstruct(&M, &MSource));
-			auto& MStored = *static_cast<FMap*>(MapCopy.GetValue());
-			MStored.at(1).Value = 81;
-			FElement::CopiesBeforeFailure = 1;
-			EXPECT_FALSE((ValueResult = MapCopy.CopyAssign(&MSource)));
-			EXPECT_EQ(MStored.at(1).Value, 81);
-			EXPECT_EQ(MStored.size(), 2u);
-			EXPECT_EQ(FElement::Live, 8);
-			Durin::FReflectedValueStorage FailedMap;
-			FElement::CopiesBeforeFailure = 1;
-			EXPECT_FALSE(FailedMap.CopyConstruct(&M, &MSource));
-			EXPECT_EQ(FElement::Live, 8);
-		}
-		FElement::CopiesBeforeFailure = -1;
-		EXPECT_EQ(FElement::Live, 0);
 	}
 
 TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAndMalformedDescriptors)

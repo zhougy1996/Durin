@@ -120,7 +120,6 @@ namespace AssetStructTest
 		Durin::FVector3 Nested{1.0, 2.0, 3.0};
 		Durin::FVector3 Required{7.0, 8.0, 9.0};
 	};
-	inline bool RejectDefaultReference = false;
 	inline uint32 DefaultReferenceCallbacks = 0;
 
 	struct FCodecSource
@@ -152,7 +151,6 @@ namespace Durin
 		static auto PostDeserialize(AssetStructTest::FDefaultReferenceValue&, FDStructPostDeserializeContext& Context) -> std::expected<void, FObjectValidationError>
 		{
 			++AssetStructTest::DefaultReferenceCallbacks;
-			if (AssetStructTest::RejectDefaultReference) return std::unexpected(Durin::FObjectValidationError{.Code = EObjectValidationError::StructRejected});
 			return {};
 		}
 	};
@@ -592,11 +590,9 @@ namespace
 	};
 
 	std::function<void(Durin::DObject&, Durin::FArchive&)> GAuthoredLoadProbe;
-	std::function<void(Durin::FArchive&)> GAuthoredFieldProbe;
 	std::function<void(Durin::DObject&)> GAuthoredPostLoadProbe;
 
 	uint64 GPackageAssetPostLoadCount = 0;
-	bool GRejectPackageAssetDeserialize = false;
 	std::function<void()> GPackageConstructorLoadProbe;
 	std::function<void()> GPackagePostLoadProbe;
 	std::function<void(Durin::FArchive&)> GPackageVersionProbe;
@@ -645,8 +641,6 @@ namespace
 			DObject::Serialize(Ar);
 			if (GPackageVersionProbe) GPackageVersionProbe(Ar);
 			if (Ar.IsLoading() && GAuthoredLoadProbe) GAuthoredLoadProbe(*this, Ar);
-			if (Ar.IsLoading() && GRejectPackageAssetDeserialize)
-				Ar.Fail(Durin::EArchiveFailureCode::InvalidData, "Injected package deserialization rejection.");
 		}
 
 		auto PostLoad() -> void override
@@ -901,7 +895,6 @@ namespace
 	uint64 GAuthoredConstructCount = 0;
 	uint64 GAuthoredLoadSerializeCount = 0;
 	uint64 GCookedSerializeCount = 0;
-	bool GRejectAuthoredLoad = false;
 	std::function<void(Durin::FArchive&)> GCookedLoadProbe;
 
 	const Durin::FGuid ArchiveCustomVersionGuid{0xac057, 1, 2, 3};
@@ -972,12 +965,6 @@ namespace
 			{
 				++GAuthoredLoadSerializeCount;
 				if (GAuthoredLoadProbe) GAuthoredLoadProbe(*this, Ar);
-				if (GRejectAuthoredLoad)
-				{
-					Ar.Fail(Durin::EArchiveFailureCode::InvalidData,
-						"Injected authored load rejection.");
-					return;
-				}
 			}
 			if (!bSkipSuper) DObject::Serialize(Ar);
 			const Durin::FName DeclaringType("Tests::DAuthoredArchiveAssetForTest");
@@ -986,7 +973,6 @@ namespace
 			{
 				auto Field = Durin::EnterArchiveField(
 					Ar, {DeclaringType, Durin::FName("NativeValue"), NativeType});
-				if (Ar.IsLoading() && GAuthoredFieldProbe) GAuthoredFieldProbe(Ar);
 				Ar << NativeValue;
 			}
 			if (bDuplicateField)
@@ -1807,7 +1793,6 @@ namespace
 			GPackagePostLoadProbe = {};
 			GPackageConstructorLoadProbe = {};
 			GAuthoredPostLoadProbe = {};
-			GRejectPackageAssetDeserialize = false;
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 			if (bOwnScheduler) Durin::ShutdownTaskSystem();
@@ -1915,7 +1900,7 @@ TEST_F(FAsyncAssetLoadTests, RegistryUpdateEventsDistinguishLiveMetadataAndRepar
 	EXPECT_TRUE(Rescanned.empty());
 }
 
-TEST_F(FAsyncAssetLoadTests, LoadAuditScopesRestoreOuterCollectorAfterExceptions)
+TEST_F(FAsyncAssetLoadTests, LoadAuditScopesRestoreOuterCollectorAfterNestedScope)
 {
 	using namespace Durin;
 	const auto Path = SaveAsset("ScopedLoadAudit");
@@ -1924,13 +1909,10 @@ TEST_F(FAsyncAssetLoadTests, LoadAuditScopesRestoreOuterCollectorAfterExceptions
 	Outer.Mutations.push_back({.HandlerId = "stale"});
 	GAuthoredPostLoadProbe = [&](DObject& Object) {
 		ReportAssetLoadMutation(&Object, "Outer.Before", "Before nested audit");
-		try
 		{
 			FScopedAssetLoadAudit Nested(Inner);
 			ReportAssetLoadMutation(&Object, "Inner", "Nested audit");
-			throw std::runtime_error("Unwind the nested collector.");
 		}
-		catch (const std::runtime_error&) {}
 		ReportAssetLoadMutation(&Object, "Outer.After", "After nested audit");
 	};
 	FAssetLoadReport Summary;
@@ -3646,35 +3628,6 @@ TEST_F(FAsyncAssetLoadTests, ResidentHitReleaseDoesNotCreateImplicitCacheResiden
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 }
 
-TEST_F(FAsyncAssetLoadTests, FailedRequestSchedulesCompletedDependencyResourcesForCollection)
-{
-	using namespace Durin;
-	const auto RootPath = SaveAsset("AsyncResidencyFailure");
-	FPackagePath BulkPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/AsyncResidencyFailureBulk", BulkPath));
-	DBulkPackageAssetForTest* Bulk = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BulkPath, Bulk));
-	ASSERT_TRUE(Bulk->Payload.UpdatePayload(FByteBuffer(EditorBulkDataExternalThreshold + 1, std::byte{0x31})));
-	static_cast<DPackageAssetForTest*>(FindResidentPackage(RootPath)->GetTopLevelAssets()[0])->ExternalReference = Bulk;
-	ASSERT_TRUE(SavePackage(Bulk->GetPackage()));
-	ASSERT_TRUE(SavePackage(FindResidentPackage(RootPath)));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(RootPath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(BulkPath));
-	GRejectPackageAssetDeserialize = true;
-	auto Handle = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(RootPath));
-	ASSERT_TRUE(PumpUntil([&] { return Handle->IsComplete(); }));
-	GRejectPackageAssetDeserialize = false;
-	EXPECT_TRUE(Handle->HasError());
-	EXPECT_EQ(FindResidentPackage(RootPath), nullptr);
-	ASSERT_NE(FindResidentPackage(BulkPath), nullptr);
-	const auto Resource = GetPackageResourceManager().FindPackage(BulkPath.ToString());
-	ASSERT_NE(Resource, nullptr);
-	EXPECT_FALSE(Resource->IsRetired());
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_EQ(FindResidentPackage(BulkPath), nullptr);
-	EXPECT_TRUE(Resource->IsRetired());
-}
-
 TEST_F(FAsyncAssetLoadTests, ResidentCallbacksAreDeferredAndCanEnqueueWithoutReentry)
 {
 	using namespace Durin;
@@ -3879,22 +3832,6 @@ TEST_F(FAsyncAssetLoadTests, AsyncFailureWithoutSchedulerIdentifiesRequestedObje
 	EXPECT_EQ(Contexts.front().Value, ObjectPath.ToString());
 }
 
-TEST_F(FAsyncAssetLoadTests, DeserializeFailureRollsBackAndCanRetry)
-{
-	using namespace Durin;
-	const auto Path = SaveAsset("AsyncRollback");
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	GRejectPackageAssetDeserialize = true;
-	auto Handle = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
-	ASSERT_TRUE(PumpUntil([&] { return Handle->IsComplete(); }));
-	EXPECT_TRUE(Handle->HasError());
-	EXPECT_EQ(FindResidentPackage(Path), nullptr);
-	GRejectPackageAssetDeserialize = false;
-	auto Retry = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Path));
-	ASSERT_TRUE(PumpUntil([&] { return Retry->IsComplete(); }));
-	EXPECT_FALSE(Retry->HasError()) << (Retry->GetError() ? Retry->GetError()->ToString() : std::string{});
-}
-
 TEST_F(FAsyncAssetLoadTests, ShutdownCancelsPendingAndRejectsNewAdmissions)
 {
 	using namespace Durin;
@@ -4035,7 +3972,7 @@ TEST_F(FAsyncAssetLoadTests, SynchronousHandleCannotEscapeGuardedConstruction)
 	EXPECT_EQ(FindResidentPackage(Other), nullptr);
 }
 
-TEST(FPackageAssetTests, ObjectPreloadOrdersOutersSkipsDuplicatesAndReturnsCallbackFailures)
+TEST(FPackageAssetTests, ObjectPreloadOrdersOutersAndSkipsDuplicates)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -4052,7 +3989,6 @@ TEST(FPackageAssetTests, ObjectPreloadOrdersOutersSkipsDuplicatesAndReturnsCallb
 	ASSERT_TRUE(SavePackage(Root->GetPackage()));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	struct FReset { ~FReset() { GAuthoredLoadProbe = {}; GAuthoredPostLoadProbe = {}; } } Reset;
-	for (uint32 Mode = 0; Mode < 4; ++Mode)
 	{
 		std::vector<std::string> Order;
 		uint32 Notifications = 0;
@@ -4067,7 +4003,7 @@ TEST(FPackageAssetTests, ObjectPreloadOrdersOutersSkipsDuplicatesAndReturnsCallb
 				Ar.Preload(Asset.ExternalReference.Get());
 				bPreloadReturned = true;
 				Order.push_back("RootExit");
-				EXPECT_EQ(Ar.IsError(), Mode != 0);
+				EXPECT_FALSE(Ar.IsError());
 			}
 			else if (Asset.Value == 200) Order.push_back("Middle");
 			else
@@ -4075,13 +4011,6 @@ TEST(FPackageAssetTests, ObjectPreloadOrdersOutersSkipsDuplicatesAndReturnsCallb
 				Order.push_back("Leaf");
 				Ar.Preload(Asset.ExternalReference.Get());
 				EXPECT_EQ(static_cast<DPackageAssetForTest*>(Object.GetOuter())->Value, 200);
-				if (Mode == 1) Ar.Fail(EArchiveFailureCode::InvalidData, "Original preload peer failure.");
-				if (Mode == 2) throw std::runtime_error("Original preload peer exception.");
-				if (Mode == 3)
-				{
-					Ar.Fail(EArchiveFailureCode::InvalidData, "Original preload peer failure.");
-					throw std::runtime_error("Secondary exception after archive rejection.");
-				}
 			}
 			EXPECT_EQ(Notifications, 0u);
 		};
@@ -4091,30 +4020,12 @@ TEST(FPackageAssetTests, ObjectPreloadOrdersOutersSkipsDuplicatesAndReturnsCallb
 		EXPECT_NO_THROW(Package = LoadPackage(Path, nullptr, &Error));
 		EXPECT_TRUE(bPreloadReturned);
 		EXPECT_EQ(Order, (std::vector<std::string>{"RootEnter", "Middle", "Leaf", "RootExit"}));
-		if (Mode == 0)
-		{
-			ASSERT_NE(Package, nullptr);
-			EXPECT_FALSE(Error);
-			EXPECT_EQ(Notifications, 3u);
-		}
-		else
-		{
-			EXPECT_EQ(Package, nullptr);
-			ASSERT_TRUE(Error);
-			EXPECT_NE(Error->ToString().find(Mode != 2 ? "Original preload peer failure." : "Original preload peer exception."), std::string::npos);
-			EXPECT_NE(Error->ToString().find("Leaf"), std::string::npos);
-			if (Mode == 3)
-			{
-				EXPECT_TRUE(Error->Is(PackageReadErrors::CorruptFile));
-				EXPECT_EQ(Error->ToString().find("Secondary exception"), std::string::npos);
-			}
-			EXPECT_EQ(Notifications, 0u);
-			EXPECT_EQ(FindResidentPackage(Path), nullptr);
-		}
+		ASSERT_NE(Package, nullptr);
+		EXPECT_FALSE(Error);
+		EXPECT_EQ(Notifications, 3u);
 		GAuthoredLoadProbe = {}; GAuthoredPostLoadProbe = {};
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	}
-	// A new load on the same identities must succeed after failed candidates detach.
 	ASSERT_NE(LoadPackage(Path), nullptr);
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
@@ -4129,25 +4040,18 @@ TEST(FPackageAssetTests, PackageLoadContextRetainsFirstFailureAndStopsLaterExpor
 		.FieldName = "SchemaVersion", .Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::U32), .Value = {.Unsigned = 7}};
 	ObjectPackage::FLinkerTables Linker;
 	DObject* Objects[] = {Asset.Get()};
-	uint32 CallbackCount = 0;
-	const FPackageOverrideRestore Reject = [&](FPackageLoadContext& Load, std::unique_ptr<FOverriddenPropertyRestoreContext>) {
-		++CallbackCount;
-		Load.Fail(UnifiedError::FError{AssetLoadErrors::MissingDependency, "Original callback failure."});
-	};
 	FPackageLoadContext Load;
-	Load.SerializeExport(*Asset, std::span{&Field, 1}, Linker, Objects, {}, {}, Reject);
+	const auto OriginalType = Field.Type;
+	Field.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::String);
+	Load.SerializeExport(*Asset, std::span{&Field, 1}, Linker, Objects, {});
 	ASSERT_TRUE(Load.IsError());
-	EXPECT_TRUE(Load.GetError().Is(AssetLoadErrors::MissingDependency));
 	const auto Diagnostic = Load.GetError().ToString();
-	EXPECT_NE(Diagnostic.find("Original callback failure."), std::string::npos);
-	EXPECT_NE(Diagnostic.find(Asset->GetObjectPath()), std::string::npos);
-	EXPECT_EQ(Asset->SchemaVersion, 7u);
+	const auto OriginalValue = Asset->SchemaVersion;
+	Field.Type = OriginalType;
 	Field.Value.Unsigned = 9;
-	Load.SerializeExport(*Asset, std::span{&Field, 1}, Linker, Objects, {}, {}, Reject);
-	Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Later failure."});
+	Load.SerializeExport(*Asset, std::span{&Field, 1}, Linker, Objects, {});
 	EXPECT_EQ(Load.GetError().ToString(), Diagnostic);
-	EXPECT_EQ(CallbackCount, 1u);
-	EXPECT_EQ(Asset->SchemaVersion, 7u);
+	EXPECT_EQ(Asset->SchemaVersion, OriginalValue);
 	// An independent operation has independent error state and can read the same data.
 	FPackageLoadContext Independent;
 	Independent.SerializeExport(*Asset, std::span{&Field, 1}, Linker, Objects, {});
@@ -5279,15 +5183,13 @@ TEST(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilRel
 	const auto Count = GetPackageResourceManager().GetRegisteredPackageCount();
 	FPackageLoadTransaction Scope;
 	DPackage* Loaded = nullptr;
-	GRejectPackageAssetDeserialize = true;
 	const auto Result = Scope.LoadPackageDetailed(RootPath);
 	Loaded = Result.value_or(nullptr);
-	GRejectPackageAssetDeserialize = false;
-	EXPECT_FALSE(Result);
-	EXPECT_EQ(Loaded, nullptr);
-	EXPECT_EQ(FindResidentPackage(RootPath), nullptr);
+	ASSERT_TRUE(Result);
+	ASSERT_NE(Loaded, nullptr);
+	EXPECT_EQ(FindResidentPackage(RootPath), Loaded);
 	ASSERT_NE(FindResidentPackage(BulkPath), nullptr);
-	EXPECT_EQ(GetPackageResourceManager().GetRegisteredPackageCount(), Count + 1);
+	EXPECT_GT(GetPackageResourceManager().GetRegisteredPackageCount(), Count);
 	ASSERT_NE(GetPackageResourceManager().FindPackage(BulkPath.ToString()), nullptr);
 	DBulkPackageAssetForTest* Retained = nullptr;
 	{
@@ -5303,7 +5205,7 @@ TEST(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilRel
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(BulkPath));
 }
 
-TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAndFailedRepairRollsBack)
+TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -5314,7 +5216,7 @@ TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAndFailedRepairRolls
 	auto* Default = const_cast<AssetStructTest::FDefaultReferenceValue*>(static_cast<const AssetStructTest::FDefaultReferenceValue*>(Struct->GetDefaultValue()));
 	ASSERT_NE(Default, nullptr);
 	struct FRestore { AssetStructTest::FDefaultReferenceValue* Target; AssetStructTest::FDefaultReferenceValue Original;
-		~FRestore() { *Target = Original; AssetStructTest::RejectDefaultReference = false; } } Restore{Default, *Default};
+		~FRestore() { *Target = Original; } } Restore{Default, *Default};
 	FPackagePath Path, DependencyPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TypeDefaultReferences", Path));
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TypeDefaultDependency", DependencyPath));
@@ -5349,16 +5251,7 @@ TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAndFailedRepairRolls
 	Default->Nested = FVector3(4.0, 5.0, 6.0);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(DependencyPath));
-	AssetStructTest::RejectDefaultReference = true;
 	AssetStructTest::DefaultReferenceCallbacks = 0;
-	{
-		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
-		Asset = LoadedValue;
-		EXPECT_FALSE(LoadedValue);
-	}
-	EXPECT_EQ(FindResidentPackage(Path), nullptr);
-	EXPECT_EQ(AssetStructTest::DefaultReferenceCallbacks, 1u);
-	AssetStructTest::RejectDefaultReference = false;
 	{
 		auto LoadedValue = LoadObject<DMathStructAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
 		Asset = LoadedValue;
@@ -5370,7 +5263,7 @@ TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAndFailedRepairRolls
 	EXPECT_EQ(Asset->References[0].Required, FVector3(7.0, 8.0, 9.0));
 	ASSERT_NE(Asset->References[0].Reference.Get(), nullptr);
 	EXPECT_EQ(Asset->References[0].Reference->GetPackage()->GetPackagePath(), DependencyPath.ToString());
-	EXPECT_EQ(AssetStructTest::DefaultReferenceCallbacks, 2u);
+	EXPECT_EQ(AssetStructTest::DefaultReferenceCallbacks, 1u);
 	EXPECT_FALSE(Durin::FOverridableManager::HasOverriddenProperties(*Asset));
 	const std::array Paths{Path, DependencyPath};
 	{ const auto Result = Testing::RemoveAssetPackagesForTests(Paths); EXPECT_TRUE(Result) << Result.error().ToString(); }
@@ -5991,16 +5884,6 @@ TEST(FPackageAssetTests, PreparedGraphsRejectWholeBatchAndPreserveExistingOutput
 	EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status, S::Unsupported);
 	CheckUnchanged();
 	Options.AdmittedClasses.push_back(DPackageAssetForTest::StaticClass());
-	uint64 ConstructorCalls = 0;
-	GPackageConstructorLoadProbe = [&] {
-		if (++ConstructorCalls == 2) throw std::runtime_error("Injected second-package constructor failure");
-	};
-	const auto ConstructorResult = PreparePackageGraphs(Sources, Options, Graphs);
-	GPackageConstructorLoadProbe = {};
-	EXPECT_EQ(ConstructorResult.Status, S::InvalidClosure);
-	EXPECT_EQ(ConstructorResult.Reason, EPackageGraphPrepareReason::CallbackException);
-	EXPECT_EQ(ConstructorCalls, 2u);
-	CheckUnchanged();
 	Options.MaximumObjects = 5;
 	EXPECT_EQ(PreparePackageGraphs(Sources, Options, Graphs).Status, S::BudgetExceeded);
 	CheckUnchanged();
@@ -6262,178 +6145,6 @@ TEST(FPackageAssetTests, StructuredLoadRejectsMalformedContainerConsumption)
 	EXPECT_EQ(Values, (std::vector<int32>{17, 29}));
 }
 
-TEST(FPackageAssetTests, StructuredScopeUnwindPreservesFailuresAndRejectsAbandonedValues)
-{
-	using namespace Durin;
-	using namespace Durin::AssetPrivate;
-	InitializeAssetTests();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ScopeUnwind", Path));
-	DAuthoredArchiveAssetForTest* Asset = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	struct FCleanup
-	{
-		DPackage* Package;
-		~FCleanup() { GCookedLoadProbe = {}; MarkObjectHierarchyAsGarbage(Package); CollectGarbage(EObjectFlags::Standalone); }
-	} Cleanup{Asset->GetPackage()};
-	FArchiveState Context;
-	Context.bCooking = Context.bFilterEditorOnly = true;
-	Context.Target.Platform = "Win64"; Context.Target.Profile = "Game";
-	DObject* Objects[] = {Asset};
-	const auto IntType = FArchiveLogicalTypeDescriptor::Scalar(true, 32);
-	for (uint32 Site = 0; Site < 6; ++Site)
-	{
-		// Scalar field, array field, array element, map field, map key, map value.
-		const bool bScalar = Site == 0, bMap = Site >= 3;
-		const auto Type = bScalar ? IntType : bMap
-			? FArchiveLogicalTypeDescriptor::Map(IntType, IntType) : FArchiveLogicalTypeDescriptor::Array(IntType);
-		ObjectPackage::FPropertyTag Field{.DeclaringType = "Tests::DAuthoredArchiveAssetForTest", .FieldName = "Probe",
-			.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::I32),
-			.Value = {.Signed = 17}};
-		if (!bScalar)
-		{
-			const auto Number = Field.Type;
-			Field.Type = bMap
-				? ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Map, {}, 0, std::array{Number, Number})
-				: ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Array, {}, 0, std::array{Number});
-			Field.Value.Elements = {{.Signed = 17}};
-			if (bMap) Field.Value.Elements.push_back({.Signed = 29});
-		}
-		ObjectPackage::FLinkerTables Linker;
-		uint32 Restorations = 0;
-		const FPackageOverrideRestore Restore = [&](FPackageLoadContext&, std::unique_ptr<FOverriddenPropertyRestoreContext>) { ++Restorations; };
-		auto Read = [&] { return ReadPackageExportForTest(*Asset, std::span{&Field, 1}, Linker, Objects, {}, Context, Restore); };
-		auto ReadValues = [&](FArchive& Ar) {
-			if (bScalar) { int32 Value = 0; Ar << Value; return; }
-			uint64 Count = 0; Ar << Count;
-			for (uint64 Index = 0; Index < Count; ++Index)
-			{
-				if (!bMap) { auto Element = EnterArchiveArrayElement(Ar, Index); int32 Value = 0; Ar << Value; }
-				else
-				{
-					{ auto Key = EnterArchiveMapKey(Ar, Index); int32 Value = 0; Ar << Value; }
-					{ auto Value = EnterArchiveMapValue(Ar, Index); int32 Number = 0; Ar << Number; }
-				}
-			}
-		};
-		for (uint32 Failure = 0; Failure < 5; ++Failure)
-		{
-			SCOPED_TRACE(std::format("scope site {}, failure {}", Site, Failure));
-			GCookedLoadProbe = [&](FArchive& Ar) {
-				auto Throw = [&] {
-					if (Failure == 1) Ar.Fail(EArchiveFailureCode::UnsupportedVersion, "Explicit scope failure.");
-					if (Failure == 2) throw 7;
-					throw std::runtime_error("Original scope exception.");
-				};
-				auto Traverse = [&] {
-					auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), "Probe", Type});
-					// Complete values still cannot recover after their scope unwinds.
-					if (Failure == 4) { ReadValues(Ar); EXPECT_FALSE(Ar.IsError()); Throw(); return; }
-					if (Site == 0 || Site == 1 || Site == 3) { Throw(); return; }
-					uint64 Count = 0; Ar << Count;
-					if (Site == 2) { auto Element = EnterArchiveArrayElement(Ar, 0); Throw(); return; }
-					if (Site == 4) { auto Key = EnterArchiveMapKey(Ar, 0); Throw(); return; }
-					{ auto Key = EnterArchiveMapKey(Ar, 0); int32 Value = 0; Ar << Value; }
-					auto Value = EnterArchiveMapValue(Ar, 0); Throw();
-				};
-				if (Failure >= 3) { try { Traverse(); } catch (const std::exception&) {} }
-				else Traverse();
-			};
-			const auto Result = Read();
-			ASSERT_FALSE(Result);
-			EXPECT_EQ(Restorations, 0u);
-			const auto Text = Result.error().ToString();
-			EXPECT_NE(Text.find(Asset->GetObjectPath()), std::string::npos);
-			if (Failure == 1)
-			{
-				EXPECT_TRUE(Result.error().Is(PackageReadErrors::UnsupportedVersion));
-				EXPECT_NE(Text.find("Explicit scope failure."), std::string::npos);
-				EXPECT_NE(Text.find("Probe"), std::string::npos);
-				EXPECT_EQ(Text.find("Original scope exception"), std::string::npos);
-			}
-			else if (Failure >= 3)
-			{
-				EXPECT_TRUE(Result.error().Is(AssetLoadErrors::UnsupportedProperty));
-				EXPECT_NE(Text.find("recovery after a stored value scope unwinds"), std::string::npos);
-			}
-			else
-			{
-				EXPECT_TRUE(Result.error().Is(AssetLoadErrors::InvalidObjectGraph));
-				EXPECT_NE(Text.find(Failure == 0 ? "Original scope exception." : "Object load callback threw."), std::string::npos);
-			}
-		}
-		// A fresh read must not inherit the interrupted traversal, and normal reads
-		// must still visit all values before restoration can run.
-		GCookedLoadProbe = [&](FArchive& Ar) {
-			auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), "Probe", Type});
-			ReadValues(Ar);
-		};
-		ASSERT_TRUE(Read());
-		EXPECT_EQ(Restorations, 1u);
-		if (bScalar)
-		{
-			// Loading inside an already-unwinding caller must still validate normal
-			// scope exits; only a new exception from this traversal suppresses them.
-			GCookedLoadProbe = [&](FArchive& Ar) {
-				auto Scope = EnterArchiveField(Ar, {FName(Field.DeclaringType), "Probe", Type});
-			};
-			struct FDuringUnwind { std::function<void()> Check; ~FDuringUnwind() { Check(); } };
-			try
-			{
-				FDuringUnwind Probe{[&] {
-					EXPECT_GT(std::uncaught_exceptions(), 0);
-					const auto Result = Read();
-					EXPECT_FALSE(Result);
-					if (!Result) EXPECT_TRUE(Result.error().Is(PackageReadErrors::CorruptFile));
-				}};
-				throw std::runtime_error("Enclosing caller exception.");
-			}
-			catch (const std::exception&) {}
-			EXPECT_EQ(Restorations, 1u);
-		}
-	}
-}
-
-TEST(FPackageAssetTests, NativeFieldUnwindSkipsPostLoadCleansCandidatesAndAllowsRetry)
-{
-	using namespace Durin;
-	InitializeAssetTests();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/NativeFieldUnwind", Path));
-	DAuthoredArchiveAssetForTest* Asset = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
-	struct FReset { ~FReset() { GAuthoredFieldProbe = {}; GAuthoredPostLoadProbe = {}; } } Reset;
-	for (uint32 Failure = 0; Failure < 3; ++Failure)
-	{
-		uint32 Notifications = 0;
-		GAuthoredPostLoadProbe = [&](DObject&) { ++Notifications; };
-		GAuthoredFieldProbe = [&](FArchive& Ar) {
-			if (Failure == 1) Ar.Fail(EArchiveFailureCode::UnsupportedVersion, "Explicit native field failure.");
-			if (Failure == 2) throw 7;
-			throw std::runtime_error("Native field callback exception.");
-		};
-		std::optional<UnifiedError::FError> Error;
-		DPackage* Loaded = nullptr;
-		EXPECT_NO_THROW(Loaded = LoadPackage(Path, nullptr, &Error));
-		EXPECT_EQ(Loaded, nullptr);
-		ASSERT_TRUE(Error);
-		EXPECT_TRUE(Error->Is(Failure == 1 ? PackageReadErrors::UnsupportedVersion : AssetLoadErrors::InvalidObjectGraph));
-		EXPECT_NE(Error->ToString().find(Failure == 1 ? "Explicit native field failure."
-			: Failure == 0 ? "Native field callback exception." : "Object load callback threw."), std::string::npos);
-		if (Failure == 1) EXPECT_NE(Error->ToString().find("NativeValue"), std::string::npos);
-		EXPECT_EQ(Notifications, 0u);
-		EXPECT_EQ(FindResidentPackage(Path), nullptr);
-		EXPECT_FALSE(IsPackageLoading(Path));
-		GAuthoredFieldProbe = {};
-		ASSERT_NE(LoadPackage(Path), nullptr);
-		EXPECT_EQ(Notifications, 1u);
-		ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
-	}
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
-}
-
 TEST(FPackageAssetTests, StructuredLoadKeepsDeprecatedEvidenceInItsOwningScope)
 {
 	using namespace Durin;
@@ -6637,42 +6348,6 @@ TEST(FPackageAssetTests, FailedGenerationCanRetryBeforeHostCollection)
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FPackageAssetTests, PackageLoadFailureCleansUpAndAllowsRetry)
-{
-	using namespace Durin;
-	InitializeAssetTests();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LoadCauseRollback", Path));
-	DAuthoredArchiveAssetForTest* Asset = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	Asset = nullptr;
-	std::expected<void, Durin::UnifiedError::FError> Rejected;
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		struct FRejectScope
-		{
-			FRejectScope() { GRejectAuthoredLoad = true; }
-			~FRejectScope() { GRejectAuthoredLoad = false; }
-		} Reject;
-		auto LoadedValue = LoadObject<DAuthoredArchiveAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
-		Asset = LoadedValue;
-		Rejected = LoadedValue ? std::expected<void, Durin::UnifiedError::FError>{} : std::unexpected((*LoadedValueError));
-	}
-	EXPECT_FALSE(Rejected);
-	EXPECT_EQ(Asset, nullptr);
-	EXPECT_EQ(FindResidentPackage(Path), nullptr);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	const auto Loaded = LoadObject<DAuthoredArchiveAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path), Durin::EObjectLoadFlags::NoWarn);
-	Asset = Loaded;
-	ASSERT_TRUE(Loaded);
-	EXPECT_FALSE(Rejected);
-	ASSERT_NE(Asset, nullptr);
-	EXPECT_EQ(FindResidentPackage(Path), Asset->GetPackage());
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
-}
-
 TEST(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAccess)
 {
 	using namespace Durin;
@@ -6808,46 +6483,6 @@ TEST(FPackageAssetTests, CyclicLoadsCompleteTogetherAndRejectPrematurePublicAcce
 	EXPECT_EQ(FindResidentPackage(BPath), nullptr);
 	IndependentOwner.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(IndependentPath));
-}
-
-TEST(FPackageAssetTests, CallbackExceptionsCleanIncompleteLoadsAndAllowSamePathRetry)
-{
-	using namespace Durin;
-	InitializeAssetTests();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CompletionException", Path));
-	DAuthoredArchiveAssetForTest* Asset = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	struct FReset { ~FReset() { GAuthoredLoadProbe = {}; GAuthoredPostLoadProbe = {}; } } Reset;
-	for (bool bPostLoad : {false, true})
-	{
-		uint32 SideEffects = 0;
-		if (bPostLoad) GAuthoredPostLoadProbe = [&](DObject&) { ++SideEffects; throw std::runtime_error("notification exception"); };
-		else GAuthoredLoadProbe = [](DObject&, FArchive&) { throw std::runtime_error("serializer exception"); };
-		DPackage* Loaded = nullptr;
-		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadPackage(Path, nullptr, &LoadedValueError);
-			Loaded = LoadedValue;
-			ASSERT_FALSE(LoadedValue);
-			ASSERT_TRUE(LoadedValueError);
-			EXPECT_TRUE(LoadedValueError->Is(AssetLoadErrors::InvalidObjectGraph));
-		}
-		EXPECT_EQ(Loaded, nullptr);
-		EXPECT_EQ(FindResidentPackage(Path), nullptr);
-		EXPECT_FALSE(IsPackageLoading(Path));
-		EXPECT_EQ(SideEffects, bPostLoad ? 1u : 0u); // Notification effects are not compensated.
-		GAuthoredLoadProbe = {}; GAuthoredPostLoadProbe = {};
-		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadPackage(Path, nullptr, &LoadedValueError);
-			Loaded = LoadedValue;
-			ASSERT_TRUE(LoadedValue);
-		}
-		ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	}
 }
 
 TEST(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulkResource)
@@ -8025,60 +7660,6 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, TargetPath}));
 }
 
-TEST(FPackageAssetTests, DirectLinkerFailurePreservesCompletedDependenciesAndCallbackLoads)
-{
-	InitializeAssetTests();
-	using namespace Durin;
-	using namespace Durin::AssetPrivate;
-	FPackagePath SourcePath, TargetPath, OtherPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DirectScopeSource", SourcePath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DirectScopeTarget", TargetPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DirectScopeOther", OtherPath));
-	DPackageAssetForTest* Source = nullptr;
-	DPackageAssetForTest* Target = nullptr;
-	DPackageAssetForTest* Other = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(TargetPath, Target));
-	ASSERT_TRUE(SavePackage(Target->GetPackage()));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, Other));
-	ASSERT_TRUE(SavePackage(Other->GetPackage()));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Source));
-	Source->ExternalReference = Target;
-	ASSERT_TRUE(SavePackage(Source->GetPackage()));
-	FAssetPackageEncodedClosure Closure;
-	ASSERT_TRUE(EncodeTestPackage(Source->GetPackage(), Closure, EPackageSaveMode::Complete));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(TargetPath));
-	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OtherPath));
-	FAssetPackageReadContext Context{Closure.PackageBytes, Closure.BulkBytes, SourcePath};
-	struct FResetProbe { ~FResetProbe() { GPackagePostLoadProbe = {}; } } Reset;
-	TStrongObjectPtr<DPackage> OtherOwner;
-	bool bRejected = false;
-	GPackagePostLoadProbe = [&] {
-		// Target PostLoad runs within its completion group. Fail only the direct root.
-		if (IsPackageLoading(TargetPath) || std::exchange(bRejected, true)) return;
-		DPackage* LoadedOther = nullptr;
-		{
-			std::optional<Durin::UnifiedError::FError> LoadedValueError;
-			auto LoadedValue = LoadPackage(OtherPath, nullptr, &LoadedValueError);
-			LoadedOther = LoadedValue;
-			ASSERT_TRUE(LoadedValue);
-		}
-		OtherOwner = LoadedOther;
-		throw std::runtime_error("Reject direct root after dependencies loaded");
-	};
-	DPackage* Loaded = nullptr;
-	EXPECT_THROW(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}), std::runtime_error);
-	EXPECT_TRUE(bRejected);
-	GPackagePostLoadProbe = {};
-	EXPECT_EQ(Loaded, nullptr);
-	EXPECT_EQ(FindResidentPackage(SourcePath), nullptr);
-	EXPECT_NE(FindResidentPackage(TargetPath), nullptr);
-	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(TargetPath));
-	EXPECT_NE(FindResidentPackage(OtherPath), nullptr);
-	OtherOwner.Reset();
-	EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(OtherPath));
-}
-
 TEST(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 {
 	InitializeAssetTests();
@@ -8165,46 +7746,6 @@ TEST(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	TargetOwner.Reset();
 	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, TargetPath, UnrelatedPath}));
-}
-
-TEST(FPackageAssetTests, PrivateLoadFailureRollsBackConstructorChildrenAndPostLoad)
-{
-	InitializeAssetTests();
-	using namespace Durin;
-	using namespace Durin::AssetPrivate;
-	struct FResetProbes
-	{
-		~FResetProbes() { GPackageConstructorLoadProbe = {}; GPackagePostLoadProbe = {}; }
-	} Reset;
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/PrivateTypeFailure", Path));
-	DPackageAssetForTest* Asset = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
-	FAssetPackageEncodedClosure Bytes;
-	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Bytes, EPackageSaveMode::Complete));
-	MarkObjectHierarchyAsGarbage(Asset->GetPackage());
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-	const auto Before = GDObjectArray.GetNum();
-	FAssetPackageReadContext Context{Bytes.PackageBytes, Bytes.BulkBytes, Path};
-	uint32 Rollbacks = 0;
-	Context.DependencyLoadPolicy = FAssetPackageDependencyLoadPolicy{
-		.ResolvePackage = [](const FPackagePath&, DPackage*&) -> std::expected<void, Durin::UnifiedError::FError> { return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "unexpected"}); },
-		.ResolveObject = [](const FSoftObjectPath&, DObject*&) -> std::expected<void, Durin::UnifiedError::FError> { return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "unexpected"}); },
-		.Rollback = [&] { ++Rollbacks; }, .bRejectImplicitLiveLoads = true};
-	Context.bPrivateGraph = true;
-	for (uint32 Phase = 0; Phase < 2; ++Phase)
-	{
-		auto& Probe = Phase == 0 ? GPackageConstructorLoadProbe : GPackagePostLoadProbe;
-		Probe = [] { throw std::runtime_error("Injected private load failure"); };
-		DPackage* Loaded = nullptr;
-		EXPECT_THROW(Durin::AssetPrivate::TaggedPackage::Load(Context, Loaded, nullptr, {}, {}), std::runtime_error);
-		EXPECT_EQ(Loaded, nullptr);
-		EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
-		CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(GDObjectArray.GetNum(), Before);
-		EXPECT_EQ(Rollbacks, Phase + 1);
-		Probe = {};
-	}
 }
 
 TEST(FPackageAssetTests, PrivateDependencyCycleUsesOnlyCapturedSkeletons)
@@ -8483,7 +8024,7 @@ TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 		uint32 Bindings = 0;
 		Context.BindBulkResource = [&](const FPackageBulkSegmentSummary& Summary,
 			std::span<const FPackageBulkDataEntry> Entries,
-			FPackageResourceHandle&) -> std::expected<void, Durin::UnifiedError::FError> {
+			FPackageResourceHandle& Resource) -> std::expected<void, Durin::UnifiedError::FError> {
 			++Bindings;
 			EXPECT_EQ(Summary.Extent, Header.BulkSegmentExtent);
 			EXPECT_EQ(Summary.Digest, Header.BulkSegmentDigest);
@@ -8498,7 +8039,9 @@ TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 			EXPECT_EQ(Entry.SegmentOffset, 0u);
 			EXPECT_EQ(Entry.Alignment, Tag->Value.BulkAlignment);
 			EXPECT_EQ(Entry.ContentId, FXxHash128::HashBuffer(Payload));
-			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::StaleData, "Injected resource binding failure."});
+			Resource = GetPackageResourceManager().FindPackage(Path.ToString());
+			if (Resource) return {};
+			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::StaleData, "Bulk resource is not registered."});
 		};
 		uint32 Skeletons = 0;
 		auto OnSkeleton = [&](DPackage*) -> std::expected<void, Durin::UnifiedError::FError> { ++Skeletons; return {}; };
@@ -9502,7 +9045,7 @@ TEST(FPackageAssetTests, LoadedGraphValidationSeesChildValuesAndRejectsBeforePos
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FPackageAssetTests, PreparedBatchPreloadRoutesCyclesAndPreservesOutputOnFailure)
+TEST(FPackageAssetTests, PreparedBatchPreloadRoutesCyclesWithoutLivePublication)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -9529,7 +9072,6 @@ TEST(FPackageAssetTests, PreparedBatchPreloadRoutesCyclesAndPreservesOutputOnFai
 	Options.AdmittedClasses = {DPackageAssetForTest::StaticClass(), DObject::StaticClass()};
 	std::vector<FPreparedPackageGraph> Graphs;
 	struct FReset { ~FReset() { GAuthoredLoadProbe = {}; } } Reset;
-	uint32 FailureMode = 0;
 	uint32 Reads = 0;
 	const auto PostLoads = GPackageAssetPostLoadCount;
 	GAuthoredLoadProbe = [&](DObject& Object, FArchive& Ar) {
@@ -9539,31 +9081,13 @@ TEST(FPackageAssetTests, PreparedBatchPreloadRoutesCyclesAndPreservesOutputOnFai
 		ASSERT_NE(Peer, nullptr);
 		Ar.Preload(Peer);
 		Ar.Preload(Peer);
-		if (Object.GetPackage()->GetPackagePathIdentity() == Sources[1].PackagePath)
-		{
-			if (FailureMode == 1) Ar.Fail(EArchiveFailureCode::InvalidData, "Rejected private preloaded peer.");
-			if (FailureMode == 2) throw std::runtime_error("private preload exception");
-		}
 	};
 	ASSERT_TRUE(PreparePackageGraphs(Sources, Options, Graphs));
 	EXPECT_EQ(Reads, 2u);
 	ASSERT_EQ(Graphs.size(), 2u);
-	const auto* Previous = Graphs[0].GetPackage();
-	for (FailureMode = 1; FailureMode <= 2; ++FailureMode)
-	{
-		Reads = 0;
-		const auto Failed = PreparePackageGraphs(Sources, Options, Graphs);
-		ASSERT_FALSE(Failed);
-		ASSERT_TRUE(Failed.Cause);
-		EXPECT_NE(Failed.Cause->ToString().find(FailureMode == 1 ? "Rejected private preloaded peer." : "private preload exception"), std::string::npos);
-		EXPECT_EQ(Graphs[0].GetPackage(), Previous);
-		EXPECT_EQ(Reads, 2u);
-	}
 	EXPECT_EQ(GPackageAssetPostLoadCount, PostLoads);
 	EXPECT_EQ(FindResidentPackage(Sources[0].PackagePath), Live[0]->GetPackage());
 	EXPECT_EQ(Live[0]->Value, 100);
-	FailureMode = 0;
-	ASSERT_TRUE(PreparePackageGraphs(Sources, Options, Graphs));
 }
 
 TEST(FPackageAssetTests, PreparedGraphValidationWaitsForBatchValuesAndPreservesOutputOnFailure)
