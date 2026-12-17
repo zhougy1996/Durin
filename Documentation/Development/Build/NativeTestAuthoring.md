@@ -249,17 +249,15 @@ test-linkable. A small module-owned test target may compile the specific
 private implementation it exercises when exporting a DLL symbol or inventing
 a production component would distort the production architecture.
 
-Configuration writes the deterministic registry to
-`<BuildDir>/DurinNativeTestRegistry.json`. Its schema version and
-source/binary/preset/configuration identity belong to CMake. DurinDevTool
-rejects a missing, unsupported, or identity-mismatched registry and asks for a
-fresh configure. Schema 7 records the effective `kind` on every target,
-including `ordinary` when the declaration omits `KIND`.
-The registry also emits sorted, unique workspace-relative `sources` for declared
-non-generated `.cpp` and `.mm` inputs, including explicitly compiled production-private
-sources. Generated harness files and headers are excluded. The registry
-exports the current configuration's explicit source exclusions in the sorted
-`excludedSources` array. Both lists come from existing CMake declarations.
+CMake writes `<BuildDir>/DurinNativeTestRegistry.json` for DevTool selection
+and listing. Schema 8 identifies the source directory, binary directory and
+preset. Each target records its name, effective kind, domains, modules,
+backends, stacks, resource locks, heavy runtime flag and private source owner
+and rationale. DevTool rejects a missing, unsupported or mismatched registry.
+
+CMake checks source ownership and explicit exclusions during configuration.
+Source paths, project descriptors and exclusion lists stay out of the registry.
+CMake resolves the execution host when registering tests with CTest.
 
 Keep the complete target setup in `durin_add_native_test(...)`. Its internal
 registration is the runtime-closure

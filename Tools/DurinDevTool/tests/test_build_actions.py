@@ -27,16 +27,15 @@ class TestCore:
         with pytest.raises(errors.BuildToolError, match='does not enable BUILD_TESTING'):
             request_validation.validate_request(request, self.make_preset(testing='OFF'))
 
-    @pytest.mark.parametrize("host", ["direct", "application"])
     @pytest.mark.parametrize("kind", ["ordinary", "qualification", "characterization"])
-    def test_single_target_uses_ctest_for_filtering_and_junit(self, tmp_path, host, kind):
+    def test_single_target_uses_ctest_for_filtering_and_junit(self, tmp_path, kind):
         preset = self.make_preset()
         request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(
             target="CoreTests", filter="Suite.Case", report_path=tmp_path / "results.xml", timeout_seconds=0))
         context = build_context.BuildContext(request, models.LocalConfig(), self.make_profile(),
             {"debug": preset}, preset, "windows", cmake="cmake", jobs=4, environment={"PATH": "cached"})
         output = BuildOutput(color="never", stdout=io.StringIO(), stderr=io.StringIO())
-        target = SimpleNamespace(name="CoreTests", kind=kind, resolved_execution_host=host)
+        target = SimpleNamespace(name="CoreTests", kind=kind)
         with mock.patch.object(build_runtime, "run_command") as run:
             build_runtime.run_native_tests(context, output, native_test_registry.ResolvedSelection((target,)))
         command = run.call_args.args[0]

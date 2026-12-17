@@ -261,18 +261,6 @@ function(add_durin_test target_name)
 				NORMALIZE
 				OUTPUT_VARIABLE _durin_test_source_absolute)
 		endif()
-		# Record source ownership for registry checks, including production-private seams.
-		get_source_file_property(_durin_source_generated "${_durin_test_source}" GENERATED)
-		cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${_durin_test_source_absolute}"
-			NORMALIZE _durin_workspace_source)
-		if(_durin_workspace_source AND NOT _durin_source_generated
-			AND NOT _durin_test_source MATCHES "\\$<"
-			AND _durin_test_source_absolute MATCHES "\\.(cpp|mm)$")
-			file(RELATIVE_PATH _durin_source_relative "${CMAKE_SOURCE_DIR}"
-				"${_durin_test_source_absolute}")
-			set_property(TARGET ${target_name} APPEND PROPERTY
-				DURIN_TEST_SOURCES "${_durin_source_relative}")
-		endif()
 		cmake_path(IS_PREFIX _durin_native_test_root
 			"${_durin_test_source_absolute}"
 			NORMALIZE
@@ -329,8 +317,7 @@ function(add_durin_test target_name)
 		VERBATIM
 	)
 
-	set_target_properties(${target_name} PROPERTIES FOLDER "Tests/${target_name}"
-		DURIN_TEST_PROJECT "${DURIN_PROJECT_NAME}")
+	set_target_properties(${target_name} PROPERTIES FOLDER "Tests/${target_name}")
 endfunction()
 
 set(DURIN_NATIVE_TEST_KINDS ordinary qualification characterization)
@@ -365,7 +352,7 @@ function(durin_normalize_native_test_metadata_list out_values dimension)
 endfunction()
 
 function(durin_resolve_native_test_execution_host
-		out_execution_host out_resolved_execution_host target_name execution_host platform_is_apple)
+		out_resolved_execution_host target_name execution_host platform_is_apple)
 	if(NOT execution_host)
 		message(FATAL_ERROR
 			"${target_name} execution host must not be empty; expected one of: "
@@ -387,7 +374,6 @@ function(durin_resolve_native_test_execution_host
 	else()
 		set(_durin_resolved_execution_host direct)
 	endif()
-	set(${out_execution_host} "${_durin_execution_host}" PARENT_SCOPE)
 	set(${out_resolved_execution_host}
 		"${_durin_resolved_execution_host}" PARENT_SCOPE)
 endfunction()
@@ -504,7 +490,7 @@ function(_durin_register_native_test target_name)
 		PROPERTY DURIN_TEST_EXECUTION_HOST SET)
 	if(_durin_execution_host_property_set)
 		message(FATAL_ERROR
-			"${target_name} DURIN_TEST_EXECUTION_HOST is finalized metadata; "
+			"${target_name} DURIN_TEST_EXECUTION_HOST cannot be set directly; "
 			"declare EXECUTION_HOST in durin_add_native_test instead.")
 	endif()
 	if(APPLE)
@@ -513,7 +499,7 @@ function(_durin_register_native_test target_name)
 		set(_durin_platform_is_apple FALSE)
 	endif()
 	durin_resolve_native_test_execution_host(
-		_durin_execution_host _durin_resolved_execution_host
+		_durin_resolved_execution_host
 		"${target_name}" "${TEST_EXECUTION_HOST}" "${_durin_platform_is_apple}")
 	if(_durin_resolved_execution_host STREQUAL "application")
 		if(NOT DURIN_ENABLE_APPLICATION_TESTS)
@@ -544,8 +530,6 @@ function(_durin_register_native_test target_name)
 		DURIN_TEST_HEAVY_RUNTIME_RATIONALE "${TEST_HEAVY_RUNTIME_RATIONALE}"
 		DURIN_TEST_PRIVATE_SOURCE_OWNER "${TEST_PRIVATE_SOURCE_OWNER}"
 		DURIN_TEST_PRIVATE_SOURCE_RATIONALE "${TEST_PRIVATE_SOURCE_RATIONALE}"
-		DURIN_TEST_EXECUTION_HOST "${_durin_execution_host}"
-		DURIN_TEST_RESOLVED_EXECUTION_HOST "${_durin_resolved_execution_host}"
 	)
 
 	durin_resolve_native_test_resource_locks(
@@ -622,8 +606,6 @@ function(durin_exclude_native_test_sources)
 				"Native-test source ${_durin_test_source_absolute} is already owned by "
 				"${_durin_existing_owner}.")
 		endif()
-		file(RELATIVE_PATH _excluded_relative "${CMAKE_SOURCE_DIR}" "${_durin_test_source_absolute}")
-		set_property(GLOBAL APPEND PROPERTY DURIN_EXCLUDED_NATIVE_TEST_SOURCES "${_excluded_relative}")
 		set_property(GLOBAL APPEND PROPERTY DURIN_OWNED_NATIVE_TEST_SOURCES
 			"${_durin_test_source_absolute}")
 		set_property(GLOBAL
@@ -765,8 +747,7 @@ function(durin_generate_native_test_registry output_path)
 	set(_durin_records)
 	foreach(_durin_target IN LISTS _durin_targets)
 		foreach(_durin_property
-			PROJECT KIND DOMAINS MODULES BACKENDS STACKS SOURCES
-			EXECUTION_HOST RESOLVED_EXECUTION_HOST DISCOVERY_RESOURCE_LOCKS
+			KIND DOMAINS MODULES BACKENDS STACKS DISCOVERY_RESOURCE_LOCKS
 			HEAVY_RUNTIME_RATIONALE PRIVATE_SOURCE_OWNER PRIVATE_SOURCE_RATIONALE)
 			get_target_property(_durin_${_durin_property}
 				${_durin_target} DURIN_TEST_${_durin_property})
@@ -774,9 +755,7 @@ function(durin_generate_native_test_registry output_path)
 				set(_durin_${_durin_property})
 			endif()
 		endforeach()
-		list(REMOVE_DUPLICATES _durin_SOURCES)
-		list(SORT _durin_SOURCES)
-		foreach(_durin_list DOMAINS MODULES BACKENDS STACKS SOURCES DISCOVERY_RESOURCE_LOCKS)
+		foreach(_durin_list DOMAINS MODULES BACKENDS STACKS DISCOVERY_RESOURCE_LOCKS)
 			durin_json_string_array(_durin_${_durin_list}_json ${_durin_${_durin_list}})
 		endforeach()
 		if(_durin_HEAVY_RUNTIME_RATIONALE)
@@ -784,22 +763,15 @@ function(durin_generate_native_test_registry output_path)
 		else()
 			set(_durin_heavy_json false)
 		endif()
-		durin_json_escape(_durin_project_json "${_durin_PROJECT}")
 		durin_json_escape(_durin_name_json "${_durin_target}")
 		durin_json_escape(_durin_kind_json "${_durin_KIND}")
-		durin_json_escape(_durin_execution_host_json "${_durin_EXECUTION_HOST}")
-		durin_json_escape(_durin_resolved_execution_host_json
-			"${_durin_RESOLVED_EXECUTION_HOST}")
 		durin_json_escape(_durin_private_source_owner_json "${_durin_PRIVATE_SOURCE_OWNER}")
 		durin_json_escape(_durin_private_source_rationale_json "${_durin_PRIVATE_SOURCE_RATIONALE}")
 		string(CONCAT _durin_record
 			"    {\"name\":\"${_durin_name_json}\","
-			"\"project\":\"${_durin_project_json}\",\"kind\":\"${_durin_kind_json}\","
+			"\"kind\":\"${_durin_kind_json}\","
 			"\"domains\":${_durin_DOMAINS_json},\"modules\":${_durin_MODULES_json},"
-			"\"sources\":${_durin_SOURCES_json},"
 			"\"backends\":${_durin_BACKENDS_json},\"stacks\":${_durin_STACKS_json},"
-			"\"executionHost\":\"${_durin_execution_host_json}\","
-			"\"resolvedExecutionHost\":\"${_durin_resolved_execution_host_json}\","
 			"\"resourceLocks\":${_durin_DISCOVERY_RESOURCE_LOCKS_json},"
 			"\"heavyRuntime\":${_durin_heavy_json},"
 			"\"privateSourceOwner\":\"${_durin_private_source_owner_json}\","
@@ -814,22 +786,11 @@ function(durin_generate_native_test_registry output_path)
 		get_filename_component(_durin_registry_preset "${CMAKE_BINARY_DIR}" NAME)
 	endif()
 	durin_json_escape(_durin_preset_json "${_durin_registry_preset}")
-	durin_json_escape(_durin_configuration_json "${CMAKE_BUILD_TYPE}")
-	get_property(_projects GLOBAL PROPERTY DURIN_WORKSPACE_TEST_PROJECTS)
-	if(NOT _projects)
-		set(_projects "[]")
-	endif()
-	get_property(_excluded GLOBAL PROPERTY DURIN_EXCLUDED_NATIVE_TEST_SOURCES)
-	list(SORT _excluded)
-	durin_json_string_array(_excluded_json ${_excluded})
 	string(CONCAT _durin_registry
 		"{\n"
-		"  \"schemaVersion\": 7,\n"
-		"  \"excludedSources\": ${_excluded_json},\n"
+		"  \"schemaVersion\": 8,\n"
 		"  \"identity\": {\"sourceDir\":\"${_durin_source_dir_json}\","
-		"\"binaryDir\":\"${_durin_binary_dir_json}\",\"preset\":\"${_durin_preset_json}\","
-		"\"configuration\":\"${_durin_configuration_json}\"},\n"
-		"  \"projects\": ${_projects},\n"
+		"\"binaryDir\":\"${_durin_binary_dir_json}\",\"preset\":\"${_durin_preset_json}\"},\n"
 		"  \"targets\": [\n${_durin_records_json}\n  ]\n"
 		"}\n")
 	get_filename_component(_durin_registry_dir "${output_path}" DIRECTORY)

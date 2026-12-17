@@ -33,7 +33,7 @@ def test_manifest_is_authoritative_and_preserves_empty_test_project(tmp_path):
     assert entries[1].native_test_root == tmp_path / "Sandbox/Tests/Native"
     write_cmake(tmp_path, tmp_path / "generated.cmake")
     generated = (tmp_path / "generated.cmake").read_text()
-    assert '"name": "Sandbox"' in generated
+    assert entries[1].path.as_posix() in generated
     assert "DURIN_WORKSPACE_PROJECT_FILES" in generated
 
 

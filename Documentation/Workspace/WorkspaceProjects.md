@@ -68,8 +68,8 @@ A declared directory may not exist yet, so empty projects retain ownership
 when their first tests are added. Target sources and link dependencies remain
 in the test directory's CMake files. Those files own project tests only;
 shared test infrastructure belongs in the workspace's shared build/support
-directories. The configured native-test registry records project roots and
-target owners separately from the modules each test covers.
+directories. Project descriptors define test roots. CMake declarations assign
+sources to targets and identify the modules each target covers.
 
 ### Descriptor Schemas And Validation
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Iterable
 
 from .build_context import BuildContext
@@ -15,7 +15,7 @@ from .selection import preset_build_directory
 from .settings import default_build_paths
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 REGISTRY_FILE_NAME = "DurinNativeTestRegistry.json"
 DOMAIN_PATTERN = re.compile(r"@[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
@@ -28,14 +28,10 @@ class NativeTestTarget:
     modules: tuple[str, ...]
     backends: tuple[str, ...]
     stacks: tuple[str, ...]
-    execution_host: str
-    resolved_execution_host: str
     resource_locks: tuple[str, ...]
     heavy_runtime: bool
     private_source_owner: str
     private_source_rationale: str
-    project: str = ""
-    sources: tuple[str, ...] = ()
 
     @property
     def ordinary(self) -> bool:
@@ -43,19 +39,9 @@ class NativeTestTarget:
 
 
 @dataclass(frozen=True)
-class NativeTestProject:
-    name: str
-    descriptor: str
-    test_root: str
-
-
-@dataclass(frozen=True)
 class NativeTestRegistry:
-    path: Path
     preset: str
     targets: tuple[NativeTestTarget, ...]
-    projects: tuple[NativeTestProject, ...] = ()
-    excluded_sources: tuple[str, ...] = ()
 
     def target(self, name: str) -> NativeTestTarget | None:
         return next((target for target in self.targets if target.name == name), None)
@@ -85,20 +71,6 @@ def _string_list(record: dict[str, object], key: str, *, target: str) -> tuple[s
     return tuple(value)
 
 
-def _source_paths(record: dict[str, object], key: str, name: str) -> tuple[str, ...]:
-    sources = _string_list(record, key, target=name)
-    if list(sources) != sorted(set(sources)) or any(
-        not source or "\\" in source or ":" in source
-        or PurePosixPath(source).is_absolute()
-        or ".." in PurePosixPath(source).parts
-        or str(PurePosixPath(source)) != source
-        or not source.endswith((".cpp", ".mm"))
-        for source in sources
-    ):
-        raise BuildToolError(f'Native-test registry target "{name}" has invalid source paths.')
-    return sources
-
-
 def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
     path = registry_path(context)
     try:
@@ -121,7 +93,7 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
     identity = document.get("identity")
     repository = getattr(context, "repository", None)
     root = repository.root if repository else default_build_paths().root
-    expected_binary = str(preset_build_directory(context.preset, root=root).resolve()).casefold()
+    expected_binary = str(path.parent.resolve()).casefold()
     if not isinstance(identity, dict) or (
         str(Path(str(identity.get("sourceDir", ""))).resolve()).casefold()
         != str(root.resolve()).casefold()
@@ -144,17 +116,6 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
         kind = str(record.get("kind", ""))
         if kind not in {"ordinary", "qualification", "characterization"}:
             raise BuildToolError(f'Native-test registry target "{name}" has an invalid kind "{kind}".')
-        sources = _source_paths(record, "sources", name)
-        execution_host = record.get("executionHost")
-        resolved_execution_host = record.get("resolvedExecutionHost")
-        if execution_host not in {"direct", "application"}:
-            raise BuildToolError(
-                f'Native-test registry target "{name}" has an invalid executionHost.'
-            )
-        if resolved_execution_host not in {"direct", "application"}:
-            raise BuildToolError(
-                f'Native-test registry target "{name}" has an invalid resolvedExecutionHost.'
-            )
         targets.append(
             NativeTestTarget(
                 name=name,
@@ -163,35 +124,16 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
                 modules=_string_list(record, "modules", target=name),
                 backends=_string_list(record, "backends", target=name),
                 stacks=_string_list(record, "stacks", target=name),
-                execution_host=execution_host,
-                resolved_execution_host=resolved_execution_host,
                 resource_locks=_string_list(record, "resourceLocks", target=name),
                 heavy_runtime=record.get("heavyRuntime") is True,
                 private_source_owner=str(record.get("privateSourceOwner", "")),
                 private_source_rationale=str(record.get("privateSourceRationale", "")),
-                project=str(record.get("project", "")),
-                sources=sources,
             )
         )
     names = [target.name for target in targets]
     if names != sorted(names) or len(names) != len(set(names)):
         raise BuildToolError(f'Configured native-test registry "{path}" is not deterministic.')
-    projects = []
-    for record in document.get("projects", []):
-        if not isinstance(record, dict) or any(
-            not isinstance(record.get(key), str) for key in ("name", "descriptor", "testRoot")
-        ):
-            raise BuildToolError(f'Invalid native-test project ownership in "{path}".')
-        for key in ("descriptor", "testRoot"):
-            value = record[key]
-            if value and (Path(value).is_absolute() or ".." in Path(value).parts):
-                raise BuildToolError(f'Invalid native-test project path in "{path}": {value}')
-        projects.append(NativeTestProject(record["name"], record["descriptor"], record["testRoot"]))
-    excluded = _source_paths(document, "excludedSources", "configuration")
-    owned = {source.casefold() for target in targets for source in target.sources}
-    if any(source.casefold() in owned for source in excluded):
-        raise BuildToolError("Configured native-test source also listed as excluded.")
-    return NativeTestRegistry(path, context.preset.name, tuple(targets), tuple(projects), excluded)
+    return NativeTestRegistry(context.preset.name, tuple(targets))
 
 
 def resolve_configured_selection(context: BuildContext) -> ResolvedSelection:
@@ -268,12 +210,6 @@ def target_metadata_text(target: NativeTestTarget) -> str:
         f"modules={'+'.join(target.modules)}" if target.modules else "",
         f"backends={'+'.join(target.backends)}" if target.backends else "",
         f"stacks={'+'.join(target.stacks)}" if target.stacks else "",
-        f"host={target.execution_host}",
-        (
-            f"resolved-host={target.resolved_execution_host}"
-            if target.resolved_execution_host != target.execution_host
-            else ""
-        ),
         f"locks={'+'.join(target.resource_locks)}" if target.resource_locks else "",
         "heavy" if target.heavy_runtime else "",
         (

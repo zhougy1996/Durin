@@ -1,8 +1,7 @@
-"""Workspace membership and project test ownership shared by CMake and DevTool."""
+"""Workspace membership shared by CMake and DevTool."""
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -56,13 +55,9 @@ def load_workspace_manifest(
 
 def write_cmake(root: Path, output: Path) -> None:
     projects = load_workspace_manifest(root)
-    records = [{"name": p.name, "descriptor": p.path.relative_to(root).as_posix(),
-                "testRoot": p.native_test_root.relative_to(root).as_posix() if p.native_test_root else ""}
-               for p in projects]
     lines = ["set(DURIN_WORKSPACE_PROJECT_FILES"]
     lines += [f'  "{p.path.as_posix()}"' for p in projects]
-    lines += [")", "set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DURIN_WORKSPACE_PROJECT_FILES})",
-              f'set_property(GLOBAL PROPERTY DURIN_WORKSPACE_TEST_PROJECTS [==[{json.dumps(records)}]==])']
+    lines += [")", "set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${DURIN_WORKSPACE_PROJECT_FILES})"]
     output.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
