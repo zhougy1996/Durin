@@ -30,14 +30,16 @@ namespace Durin
 			StartupError = "Project admission requires AssetForgeBuiltins.";
 			return false;
 		}
-        if (auto Modules=IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers, [&] { return bShutdownRequested; }); !Modules)
-        { StartupError=IProjectManager::Get().GetLastError(); return false; }
-		if (bShutdownRequested) return false;
-		if (!IProjectManager::Get().LoadModulesForProject(ELoadingPhase::EngineReady, [&] { return bShutdownRequested; }))
-		{ StartupError=IProjectManager::Get().GetLastError(); return false; }
-		if (const auto Content = IProjectManager::Get().AreProjectModulesAvailable() ? InitializeProjectContent() : std::expected<void, std::string>{}; !Content)
+		auto& Projects = IProjectManager::Get();
+		if (!Projects.LoadModulesForProject(ELoadingPhase::Providers, [this] { return bShutdownRequested; }))
 		{
-			StartupError = Content.error();
+			StartupError = Projects.GetLastError();
+			return false;
+		}
+		if (bShutdownRequested) return false;
+		if (const auto Project = InitializeProject(); !Project)
+		{
+			StartupError = Project.error();
 			return false;
 		}
 		if (bShutdownRequested) return false;

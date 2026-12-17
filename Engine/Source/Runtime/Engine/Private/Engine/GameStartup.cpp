@@ -3,9 +3,6 @@
 #include "CoreGlobals.h"
 #include "Engine/MapChange.h"
 #include "Engine/ProjectGameSettings.h"
-#include "Interfaces/IProjectManager.h"
-#include "Modules/ModuleManager.h"
-#include "Project/Project.h"
 
 namespace Durin
 {
@@ -14,31 +11,16 @@ namespace Durin
 		const auto IsCanceled = [this] { return bShutdownRequested || IsEngineExitRequested(); };
 		if (IsCanceled()) return false;
 		StartupState = EHostStartupState::Pending;
-		FPackagePath DefaultLevel;
-		if (HasCurrentProject())
+		const auto DefaultLevel = GetGameMapsSettings().GameDefaultMap;
+		if (!DefaultLevel) return FailStartup(DefaultLevel.error());
+
+		const auto Project = InitializeProject();
+		if (IsCanceled()) return false;
+		if (!Project) return FailStartup(Project.error());
+
+		if (DefaultLevel->IsValid())
 		{
-			const auto& Settings = GetGameSettings();
-			if (!Settings.Result) return FailStartup(Settings.Result.Message);
-			const auto& Map = GetGameMapsSettings().GameDefaultMap;
-			if (!Map) return FailStartup(Map.error());
-			DefaultLevel = *Map;
-			if (!DefaultLevel.IsValid())
-			{
-				const auto Mode = ResolveNativeGameMode(Settings);
-				if (!Mode) return FailStartup(Mode.Result.Message);
-			}
-			else if (!Settings.NativeModule.IsNone() && !FModuleManager::Get().LoadModule(Settings.NativeModule))
-				return FailStartup(std::format("Could not load native gameplay module '{}'.", Settings.NativeModule.ToString()));
-		}
-		if (IsCanceled()) return false;
-		if (!IProjectManager::Get().LoadModulesForProject(ELoadingPhase::EngineReady, IsCanceled))
-			return FailStartup(IProjectManager::Get().GetLastError());
-		if (IsCanceled()) return false;
-		if (const auto Content = InitializeProjectContent(); !Content) return FailStartup(Content.error());
-		if (IsCanceled()) return false;
-		if (DefaultLevel.IsValid())
-		{
-			if (!OpenLevel({.Path = FSoftObjectPath(DefaultLevel), .bStartPlay = true,
+			if (!OpenLevel({.Path = FSoftObjectPath(*DefaultLevel), .bStartPlay = true,
 				.OnComplete = [this](const FMapChangeProgress& Progress)
 				{
 					if (bShutdownRequested || IsEngineExitRequested()) return;

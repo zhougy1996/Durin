@@ -33,7 +33,6 @@ namespace Durin
 		InvalidGameSection,
 		InvalidScalar,
 		IncompleteNativeGameplayPair,
-		ModuleLoadFailed,
 		GameModeClassMissing,
 		InvalidGameModeClass
 	};
@@ -102,6 +101,6 @@ namespace Durin
 
 	ENGINE_API auto ResolveWorldGameMode(const DWorld& World, std::optional<DClass*> Override = {}) -> FNativeGameModeResolution;
 
-	// Loads the configured logical module and resolves only the exact qualified AGameMode class.
+	// Looks up the exact qualified class among types registered during project startup.
 	ENGINE_API auto ResolveNativeGameMode(const FGameSettings& Settings) -> FNativeGameModeResolution;
 }

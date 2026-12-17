@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Editor/EditorEngine.h"
+#include "Engine/ProjectConfig.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Project/Project.h"
@@ -22,7 +23,12 @@ namespace Durin
 			{ std::ofstream File(Root / "Configs" / "Project.yaml"); File << "Game:\n  DefaultLevel: ''\n"; }
 			requiref(InitializeCurrentProject({.RequestedProjectFile = Project.string(), .bRecordInteractiveHistory = false}), "Workspace fixture project admission failed.");
 		}
-		~FWorkspaceProjectTestScope() { (void)InitializeCurrentProject({.bOpenProjectBrowser = true}); }
+		~FWorkspaceProjectTestScope()
+		{
+			(void)InitializeCurrentProject({.bOpenProjectBrowser = true});
+			std::string Error;
+			EXPECT_TRUE(ReloadProjectConfig(Error)) << Error;
+		}
 	};
 
 	// Shared native-test access; production editor startup remains explicit.

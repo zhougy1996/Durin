@@ -171,11 +171,12 @@ dependency-ordered phases:
 
 | Phase | Editor insertion point | Game insertion point |
 | --- | --- | --- |
-| Providers | Synchronous editor Init, before project roots and InitializeProjectContent | StartGame, before project roots and native gameplay settings resolution |
-| EngineReady | Synchronous editor Init, after provider/project registration and before InitializeProjectContent | StartGame, after provider/project registration and before InitializeProjectContent |
+| Providers | `DEditorEngine::Start()` after AssetForgeBuiltins, before project roots | `FEngineLoop::PreInit()` after object class registration, before renderer startup |
+| EngineReady | `DEngine::InitializeProject()` after native gameplay module loading, before the content scan | `DEngine::InitializeProject()` after native gameplay module loading, before content initialization |
 | EditorReady | Synchronous workspace initialization, after LoadWorkspaceModules, before AddRegisteredEditorSubsystems/InitializeWorkspaces | Not admitted |
 
-Engine services already exist at these host admission points. Modules supplying
+Game Providers run before the engine host exists. EngineReady modules can use
+initialized host services in both builds. Modules supplying
 types/subsystems needed earlier must choose Providers. Consumers cannot depend
 on later-phase plugin providers, including through intermediate modules.
 Existing project roots are Providers consumers for this check.

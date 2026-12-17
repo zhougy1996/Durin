@@ -64,8 +64,13 @@ TEST(FLaunchStartupCharacterizationTests, UnavailablePluginKeepsEditorAvailable)
             ? R"({"ProjectName":"PluginRecovery","BaseModules":[],"PluginDependencies":["UnavailableTestPlugin"]})"
             : R"({"ProjectName":"PluginRecovery","BaseModules":[]})"); }
         { std::ofstream File(Root / "Configs/Plugins.json"); File << R"({"Plugins":{"UnavailableTestPlugin":true}})"; }
-        { std::ofstream File(Root / "Configs/Project.yaml"); File << "Game:\n  DefaultLevel: ''\n"; }
+        const auto Config = Root / "Configs/Project.yaml";
+        { std::ofstream File(Config); File << "Game:\n  DefaultLevel: ''\n"; }
         EXPECT_EQ(RunLaunchChild({"--project=" + Project.generic_string(), "--exit-after-ticks=2"}), 0u);
+
+        // Only a missing required plugin prevents the editor from starting project content.
+        { std::ofstream File(Config, std::ios::app); File << "AssetManager: {Types: invalid}\n"; }
+        EXPECT_EQ(RunLaunchChild({"--project=" + Project.generic_string(), "--exit-after-ticks=2"}), Required ? 0 : 1);
     }
 }
 

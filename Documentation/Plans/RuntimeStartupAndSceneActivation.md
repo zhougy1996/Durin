@@ -36,6 +36,22 @@ reported the missing default material, logged engine exit and returned 1 before
 the frame loop. Adding the explicit material root allowed three automated ticks.
 The broader partial-initialization gate remains open.
 
+Stage 4 native gameplay refinement (2026-12-18). Project startup now owns
+gameplay module loading for Game and Editor. World activation and PIE only
+select and validate registered classes. The map can override the project
+default without first resolving the unused default class. Win64 Debug passed
+all 13 entries in `Build/NativeTestResults/native-game-mode.xml`, including
+World, PIE, Sandbox gameplay and RoadWeaver scene coverage. Missing modules
+and invalid standalone defaults without a map fail before World creation.
+
+Stage 4 project startup refinement (2026-12-18). Game and Editor share the
+EngineReady phase and project content initialization. Provider timing stays
+host-specific because Game must register shaders before renderer startup.
+All ten Win64 Debug entries in `Build/NativeTestResults/project-initialization.xml`
+passed, including Editor content loading with unavailable optional and required
+plugins. Sandbox completed three automated ticks with the explicit default
+material root. The Cook without that material still failed with exit code 1.
+
 Stage 4 Game startup revision (2026-12-18). Launch calls PreInit and Init
 separately. Game PreInit admits providers before renderer startup. Game Start
 performs synchronous project setup and requests the default map. Queuing that
@@ -657,6 +673,8 @@ owned scene operation, with previous-document preservation and typed outcomes.
 - [x] Route the Editor default Level through ordinary asset-editor document opening and remove startup-only workspace callbacks.
 - [ ] Migrate Editor initial/default/open-Level paths and all active-World consumers; retain dirty-document and transaction policy at the document boundary.
 - [x] Migrate authored and cooked Game startup; separate registration, BeginPlay, initial-view preparation, and simulation/input enablement.
+- [x] Share EngineReady module loading and project content initialization between Game and Editor while retaining Editor recovery when required modules are unavailable.
+- [x] Load the configured gameplay module during project startup and resolve registered GameMode classes for World activation and PIE.
 - [x] Complete synchronous Game project initialization and submit the default map request before entering the frame loop. Report map failures through the completion callback and presentation failures through automation.
 - [ ] Cover explicit empty documents, required failure, stale completion, commit cancellation, scene changes, and exactly-once BeginPlay/retirement.
 

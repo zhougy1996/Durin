@@ -5,6 +5,7 @@
 #include "GarbageCollectionScheduler.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/AssetManager.h"
+#include "Engine/ProjectGameSettings.h"
 #include "Asset/Load.h"
 #include "Engine/MapChangeHandler.h"
 #include "Client/SceneViewportRendering.h"
@@ -25,6 +26,7 @@
 #include "SceneViewExtension.h"
 #include "Client/SceneViewport.h"
 #include "Modules/ModuleManager.h"
+#include "Interfaces/IProjectManager.h"
 #include "Components/PrimitiveComponent.h"
 #include "Profiling/Profiling.h"
 #include "Application/MonaApplication.h"
@@ -220,8 +222,40 @@ namespace Durin
 		return true;
 	}
 
-	auto DEngine::InitializeProjectContent() -> std::expected<void, std::string>
+	auto DEngine::InitializeProject() -> std::expected<void, std::string>
 	{
+		auto& Projects = IProjectManager::Get();
+		const auto IsStopping = [this] { return bShutdownRequested || IsEngineExitRequested(); };
+		// Providers usually loaded this module as a project root.
+		const FName NativeModule = GetGameSettings().NativeModule;
+		if (Projects.AreProjectModulesAvailable() && !NativeModule.IsNone())
+		{
+			auto& Modules = FModuleManager::Get();
+			if (!Modules.IsModuleLoaded(NativeModule) && !Modules.LoadModule(NativeModule))
+				return std::unexpected(std::format("Could not load native gameplay module '{}' from Configs/Project.yaml:Game.NativeModule.",
+					NativeModule.ToString()));
+			if (IsStopping()) return std::unexpected("Engine stopped during native gameplay startup.");
+
+			// Only a standalone game without a map has no possible GameMode override.
+			const auto& Map = GetGameMapsSettings().GameDefaultMap;
+			if (GetInitialWorldType() == EWorldType::Game && Map && !Map->IsValid())
+			{
+				if (const auto Mode = ResolveNativeGameMode(GetGameSettings()); !Mode)
+					return std::unexpected(Mode.Result.Message);
+			}
+		}
+
+		if (!Projects.LoadModulesForProject(ELoadingPhase::EngineReady, IsStopping))
+			return std::unexpected(Projects.GetLastError());
+		if (IsStopping()) return std::unexpected("Engine stopped during project module startup.");
+
+		// A missing required provider leaves the editor shell usable without project content.
+		if (!Projects.AreProjectModulesAvailable())
+		{
+			if (GetInitialWorldType() == EWorldType::Editor) return {};
+			return std::unexpected("Required project modules are unavailable.");
+		}
+
 		if (GetAssetRuntimeConfiguration().IsAuthored())
 		{
 			Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::RegistryScanBegin);

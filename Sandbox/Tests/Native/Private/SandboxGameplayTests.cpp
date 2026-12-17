@@ -65,6 +65,14 @@ namespace
 	class FSandboxGameplayEnvironment final : public Durin::Testing::FAssetEnvironment
 	{
 	public:
+		auto SetUp() -> void override
+		{
+			ASSERT_NO_FATAL_FAILURE(FAssetEnvironment::SetUp());
+			auto& Modules = Durin::FModuleManager::Get();
+			ASSERT_NE(Modules.LoadModule("Engine"), nullptr);
+			ASSERT_NE(Modules.LoadModule("Sandbox"), nullptr);
+		}
+
 		auto TearDown() -> void override
 		{
 			FAssetEnvironment::TearDown();
@@ -109,8 +117,6 @@ namespace
 
 	auto CreateGameplayWorld(bool bAddFloor = true) -> Durin::DWorld*
 	{
-		ResolveSandboxGameMode();
-		EXPECT_NE(Durin::FModuleManager::Get().LoadModule("Engine"), nullptr);
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_TRUE(World->InitWorld());
 		auto* Level = World->InitializePersistentLevel();
@@ -176,7 +182,6 @@ TEST(FSandboxGameplayReflectionTests, ResolvesExactConcreteRolesAcrossTheProject
 
 TEST(FSandboxGameplayInputTests, MapsDigitalCancellationJumpEdgesAndMouseDelta)
 {
-	ResolveSandboxGameMode();
 	Durin::Sandbox::ADefaultPlayerController Controller(Durin::FObjectInitializer::Get());
 	Durin::FGameInputState Input;
 	Durin::FGameInputStateTestAccess::EnableAndFocus(Input);
@@ -200,7 +205,6 @@ TEST(FSandboxGameplayInputTests, MapsDigitalCancellationJumpEdgesAndMouseDelta)
 TEST(FSandboxGameplayInputTests, ReboundMovementAndInteractUseActions)
 {
 	using namespace Durin;
-	ResolveSandboxGameMode();
 	Sandbox::ADefaultPlayerController Controller(FObjectInitializer::Get());
 	FGameInputState Input;
 	FGameInputStateTestAccess::EnableAndFocus(Input);
@@ -227,7 +231,6 @@ TEST(FSandboxGameplayInputTests, ReboundMovementAndInteractUseActions)
 
 TEST(FSandboxGameplayInputTests, SuppressesOnlyMinorAxisMouseCrosstalk)
 {
-	ResolveSandboxGameMode();
 	auto BuildLook = [](const Durin::FVector2d& Delta) {
 		Durin::Sandbox::ADefaultPlayerController Controller(Durin::FObjectInitializer::Get());
 		Durin::FGameInputState Input;

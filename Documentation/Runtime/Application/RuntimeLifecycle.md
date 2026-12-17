@@ -87,7 +87,8 @@ inventory. Enabling an unbuilt plugin requires a build before restart. Admission
 immutable content/shader roots and ordered config inputs before their consumers.
 The no-project
 Browser admits ordinary modules only. Providers run before ordinary project
-roots; EngineReady runs before InitializeProjectContent; EditorReady runs after
+roots. Both hosts load EngineReady in `DEngine::InitializeProject()` before
+admitting project content. EditorReady runs after
 workspace module loading and before final editor subsystem/workspace admission.
 Game runs Providers after object/asset-domain initialization and before Mona's
 first rendering consumer, so native plugin Shader declarations exist before
@@ -257,18 +258,24 @@ wakeups and modal continuations do not count. Later document changes do not
 repeat the initial presentation check. These checks are independent of profiling.
 
 `DEngine::Init()` constructs minimum runtime/renderer services without admitting
-project content or creating the initial World. After schema providers are active,
-`InitializeProjectContent()` requires a successful catalog refresh, initializes
-the default-material service, then constructs the complete Engine/World subsystem
-sets and initial World. Editor invokes this during project initialization; Game invokes
-it after loading its project providers. Material loading, fallback, and render-proxy semantics are defined by
+project content or creating the initial World. After Providers, Game and Editor
+call `DEngine::InitializeProject()`. When project modules are available, it
+loads `Game.NativeModule` if Providers did not already activate it. It then
+loads EngineReady modules and rechecks project module availability. If required modules are unavailable, Editor skips
+project content and continues to workspace setup. Game startup requires those
+modules. An unavailable optional plugin alone does not suppress content loading.
+
+For available projects the shared path refreshes the authored asset catalog,
+starts the configured AssetManager, loads default materials and initializes
+Engine subsystems before creating the initial World and its subsystems.
+Material loading, fallback, and render-proxy semantics are defined by
 [Material System](../Rendering/Materials/MaterialSystem.md).
 
 Game `PreInit()` loads provider modules before the renderer freezes its shader
 inventory. `DGameEngine::Init()` creates the viewport and input endpoint.
-`DGameEngine::Start()` validates settings, loads the configured
-native module and EngineReady modules, initializes project content and requests
-the default map. A failure returns false to Launch before the first frame.
+`DGameEngine::Start()` validates the default map setting, calls
+`InitializeProject()` and requests the default map. A failure returns false
+to Launch before the first frame.
 A successful map request leaves the host Pending. The regular frame loop
 advances the map change. Commit publishes Ready and requests mouse capture
 on the focused game window. Failure or cancellation publishes Failed with
@@ -276,10 +283,12 @@ the map diagnostic.
 Standalone startup, travel from a playing World, and PIE
 select the explicit play request class first, then the root map's serialized
 `DWorld::DefaultGameMode` (a fully qualified native class name), then
-`Game.GameModeClass`. A selected class must be constructible as an `AGameMode`.
+`Game.GameModeClass`. Resolution only looks up registered classes. An invalid
+selected class fails without loading modules or trying a lower priority class.
+A selected class must be constructible as an `AGameMode`.
 An explicit null class or an empty map and project selection starts lifecycle-only play. The default map request then owns
 BeginPlay. Simulation and input may start on the commit frame. Empty
-default-level configuration completes without a map request. Shutdown and process
+default-level configuration validates the project GameMode without a map request. Shutdown and process
 exit stop advancement without reporting readiness or capturing input; an existing
 exit request takes precedence when the process runner selects a startup result.
 

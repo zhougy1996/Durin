@@ -6,7 +6,6 @@
 #include "DObject/DObjectGlobals.h"
 #include "Misc/FileHelper.h"
 #include "Plugins/PluginResources.h"
-#include "Modules/ModuleManager.h"
 #include "Yaml/Yaml.h"
 #include "Engine/RuntimeProjectConfig.h"
 #include "Engine/GameMapsSettings.h"
@@ -243,6 +242,21 @@ namespace Durin
 		return {};
 	}
 
+	namespace
+	{
+		auto ResolveRegisteredGameMode(FName Name, std::string_view Source) -> FNativeGameModeResolution
+		{
+			DClass* Mode = FindClassByQualifiedName(Name);
+			if (!Mode)
+				return {{EProjectGameSettingsError::GameModeClassMissing,
+					std::format("{} '{}' is not a registered class.", Source, Name.ToString())}, nullptr};
+			if (!CanConstructObjectOfClass(Mode, AGameMode::StaticClass()))
+				return {{EProjectGameSettingsError::InvalidGameModeClass,
+					std::format("{} '{}' is not a constructible Durin::AGameMode.", Source, Name.ToString())}, nullptr};
+			return {{}, Mode};
+		}
+	}
+
 	auto ResolveWorldGameMode(const DWorld& World, std::optional<DClass*> Override) -> FNativeGameModeResolution
 	{
 		if (Override)
@@ -251,53 +265,21 @@ namespace Durin
 				return {{EProjectGameSettingsError::InvalidGameModeClass, "GameMode override must be a constructible AGameMode."}, nullptr};
 			return {{}, *Override};
 		}
-		const FName MapClass = World.DefaultGameMode;
-		DClass* Mode = MapClass.IsNone() ? nullptr : FindClassByQualifiedName(MapClass);
-		if (!Mode)
-		{
-			const auto& Settings = GetGameSettings();
-			if (!Settings.Result) return {Settings.Result, nullptr};
-			if (MapClass.IsNone()) return ResolveNativeGameMode(Settings);
-			if (!Settings.NativeModule.IsNone() && !FModuleManager::Get().LoadModule(Settings.NativeModule))
-				return {{EProjectGameSettingsError::ModuleLoadFailed,
-					std::format("Could not load module '{}' for map GameMode '{}'.", Settings.NativeModule.ToString(), MapClass.ToString())}, nullptr};
-			Mode = FindClassByQualifiedName(MapClass);
-		}
-		if (!Mode || !CanConstructObjectOfClass(Mode, AGameMode::StaticClass()))
-			return {{Mode ? EProjectGameSettingsError::InvalidGameModeClass : EProjectGameSettingsError::GameModeClassMissing,
-				std::format("Map GameMode '{}' must name a registered, constructible AGameMode.", MapClass.ToString())}, nullptr};
-		return {{}, Mode};
+		if (!World.DefaultGameMode.IsNone())
+			return ResolveRegisteredGameMode(World.DefaultGameMode, "Map GameMode");
+		return ResolveNativeGameMode(GetGameSettings());
 	}
 
 	auto ResolveNativeGameMode(const FGameSettings& Settings) -> FNativeGameModeResolution
 	{
-		const auto Route = SettingsRoute;
-		if (Settings.NativeModule.IsNone() && Settings.GameModeClass.IsNone()) return {};
-		if (Settings.NativeModule.IsNone() || Settings.GameModeClass.IsNone())
-		{
+		if (!Settings.Result) return {Settings.Result, nullptr};
+		if (Settings.NativeModule.IsNone() != Settings.GameModeClass.IsNone())
 			return {{EProjectGameSettingsError::IncompleteNativeGameplayPair,
-				std::format("{} requires a complete native module/class pair; module='{}', class='{}'.",
-					Route, Settings.NativeModule.ToString(), Settings.GameModeClass.ToString())}, nullptr};
-		}
-		if (!FModuleManager::Get().LoadModule(Settings.NativeModule))
-		{
-			return {{EProjectGameSettingsError::ModuleLoadFailed,
-				std::format("Could not load native gameplay module '{}' for class '{}' from {}.",
-					Settings.NativeModule.ToString(), Settings.GameModeClass.ToString(), Route)}, nullptr};
-		}
-		DClass* GameModeClass = FindClassByQualifiedName(Settings.GameModeClass);
-		if (!GameModeClass)
-		{
-			return {{EProjectGameSettingsError::GameModeClassMissing,
-				std::format("Native gameplay class '{}' was not registered after loading module '{}' from {}.",
-					Settings.GameModeClass.ToString(), Settings.NativeModule.ToString(), Route)}, nullptr};
-		}
-		if (!CanConstructObjectOfClass(GameModeClass, AGameMode::StaticClass()))
-		{
-			return {{EProjectGameSettingsError::InvalidGameModeClass,
-				std::format("Native gameplay class '{}' from module '{}' is not a constructible Durin::AGameMode ({}).",
-					Settings.GameModeClass.ToString(), Settings.NativeModule.ToString(), Route)}, nullptr};
-		}
-		return {{}, GameModeClass};
+				std::format("{} requires both Game.NativeModule and Game.GameModeClass.", SettingsRoute)}, nullptr};
+		if (Settings.GameModeClass.IsNone()) return {};
+
+		auto Mode = ResolveRegisteredGameMode(Settings.GameModeClass, "Configs/Project.yaml:Game.GameModeClass");
+		if (!Mode) Mode.Result.Message += std::format(" Configured module '{}'.", Settings.NativeModule.ToString());
+		return Mode;
 	}
 }

@@ -16,6 +16,8 @@
 #include "Client/ViewportClient.h"
 #include "Engine/GameEngine.h"
 #include "Engine/ProjectConfig.h"
+#include "Actors/GameMode.h"
+#include "Modules/ModuleManager.h"
 #include "Engine/ProjectGameSettings.h"
 #include "Engine/AssetManagerTypes.h"
 #include "Collision/CollisionTypes.h"
@@ -429,6 +431,8 @@ TEST_F(FGameStartupTests, InvalidSettingsFailBeforeTheFirstFrame)
 	const std::array Scenarios{
 		FScenario{"InvalidSettings", "Game: invalid\n", "must be a YAML map"},
 		FScenario{"PartialGameplay", "Game:\n  NativeModule: MissingGameStartupModule\n", "requires both"},
+		FScenario{"MissingNativeModule", "Game:\n  NativeModule: MissingGameplayProvider\n  GameModeClass: Durin::AGameMode\n", "MissingGameplayProvider"},
+		FScenario{"MissingModeWithoutMap", "Game:\n  NativeModule: Engine\n  GameModeClass: Missing::DefaultMode\n", "Missing::DefaultMode"},
 		FScenario{"InvalidLevel", "Game:\n  DefaultLevel: invalid-path\n", "Invalid Game.DefaultLevel"}};
 	for (const auto& Scenario : Scenarios)
 	{
@@ -458,6 +462,37 @@ TEST_F(FGameStartupTests, InvalidSettingsFailBeforeTheFirstFrame)
 		EXPECT_FALSE(Engine->IsPreparingMapChange());
 		EXPECT_FALSE(Engine->RequestGameMouseCapture(Window));
 	}
+}
+
+TEST_F(FGameStartupTests, WorldGameModeSelectionNeverLoadsModules)
+{
+	using namespace Durin;
+	const auto Root = Testing::CreateTestFixtureDirectory("WorldGameModeSelection");
+	std::filesystem::create_directories(Root / "Configs");
+	const auto Project = Root / "Selection.dproject";
+	std::ofstream(Project) << R"({"ProjectName":"Selection","BaseModules":[]})";
+	std::ofstream(Root / "Configs/Project.yaml") << "Game:\n  NativeModule: UnloadedSelectionModule\n  GameModeClass: Missing::Mode\n";
+	ASSERT_TRUE(InitializeCurrentProject({.RequestedProjectFile = Project.generic_string(), .bRecordInteractiveHistory = false}));
+	bSelectedProject = true;
+	std::string Error;
+	ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
+	auto& Modules = FModuleManager::Get();
+	const auto Module = GetGameSettings().NativeModule;
+	ASSERT_FALSE(Modules.FindModule(Module));
+
+	auto* World = NewObject<DWorld>();
+	EXPECT_EQ(ResolveWorldGameMode(*World).Result.Error, EProjectGameSettingsError::GameModeClassMissing);
+	World->DefaultGameMode = AGameMode::StaticClass()->GetQualifiedName();
+	EXPECT_EQ(ResolveWorldGameMode(*World).GameModeClass, AGameMode::StaticClass());
+	World->DefaultGameMode = "Missing::MapMode";
+	const auto Missing = ResolveWorldGameMode(*World);
+	EXPECT_EQ(Missing.Result.Error, EProjectGameSettingsError::GameModeClassMissing);
+	EXPECT_NE(Missing.Result.Message.find("Missing::MapMode"), std::string::npos);
+	EXPECT_EQ(ResolveWorldGameMode(*World, AGameMode::StaticClass()).GameModeClass, AGameMode::StaticClass());
+	const auto LifecycleOnly = ResolveWorldGameMode(*World, nullptr);
+	EXPECT_TRUE(LifecycleOnly);
+	EXPECT_EQ(LifecycleOnly.GameModeClass, nullptr);
+	EXPECT_FALSE(Modules.FindModule(Module));
 }
 
 TEST_F(FGameStartupTests, TypedSettingsRefreshOnlyOnReloadOrSave)

@@ -225,13 +225,15 @@ or additional asset list. The settings reader requires a scalar; path, existence
 and type checks run after asset-domain admission. Default-level updates preserve
 this field. See [Cook input ownership](../Runtime/Assets/Build/Cooking.md#coordinator-and-input-ownership).
 
-`NativeModule` is the logical name passed to `FModuleManager` after reflected
-object initialization. `GameModeClass` must be the exact fully qualified
-reflection identity of a constructible `AGameMode` derived class registered by
-that module. Resolution never searches short names, loads every project module,
-or falls back after a configured error. PIE and standalone surface the same
-module/class/settings-route diagnostic and leave the World stopped if
-resolution or gameplay bootstrap fails.
+Game and Editor ensure that `NativeModule` is active during project startup,
+after Providers and before EngineReady. A project root already loaded by
+Providers needs no further loading. Changing the module requires a restart.
+Reloading settings, starting PIE and changing Worlds never load gameplay modules.
+
+`GameModeClass` names a registered, constructible `AGameMode` class by exact
+qualified reflection identity. An explicit play override wins over the map
+default, which wins over the project default. A failed lookup or an invalid
+selected class stops play without trying a lower priority choice.
 
 Most new gameplay or editor work should start as a module, not a new project.
 

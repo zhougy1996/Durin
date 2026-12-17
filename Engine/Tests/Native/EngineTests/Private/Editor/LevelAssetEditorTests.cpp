@@ -48,6 +48,7 @@
 #include "Asset/StreamableHandle.h"
 #include "Engine/Level.h"
 #include "Engine/MapChange.h"
+#include "Engine/ProjectConfig.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Redirector.h"
 #include "DObject/Package.h"
@@ -782,12 +783,14 @@ namespace
 	{
 		FWorkspaceProjectTestScope Project;
 		const auto SettingsPath = std::filesystem::path(GetCurrentProject()->ProjectDir) / "Configs" / "Project.yaml";
+		std::string Error;
 		auto SetProjectMode = [&](std::string_view ClassName) {
 			std::ofstream Settings(SettingsPath);
 			Settings << "Game:\n  NativeModule: Engine\n  GameModeClass: " << ClassName << "\n";
-			return Settings.good();
+			Settings.close();
+			return Settings.good() && ReloadProjectConfig(Error);
 		};
-		ASSERT_TRUE(SetProjectMode("Missing::ProjectMode"));
+		ASSERT_TRUE(SetProjectMode("Missing::ProjectMode")) << Error;
 		World->DefaultGameMode = AGameMode::StaticClass()->GetQualifiedName();
 		ASSERT_NE(Level->SpawnActor<APlayerStart>("Start"), nullptr);
 		ASSERT_TRUE(SavePackage(World->GetPackage()));
@@ -798,7 +801,6 @@ namespace
 		ASSERT_NE(Inherited->GetPersistentLevel()->SpawnActor<APlayerStart>("Start"), nullptr);
 		ASSERT_TRUE(SavePackage(Inherited->GetPackage()));
 		const auto OtherMap = Inherited->GetObjectPath();
-		std::string Error;
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(OtherMap)) << Diagnostic;
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
 		auto* Root = Host->GetEditorWorld()->GetPersistentLevel();
@@ -815,7 +817,7 @@ namespace
 		Root = Host->GetEditorWorld()->GetPersistentLevel();
 		ASSERT_FALSE(Host->StartPlaySession(Root, &Error));
 		EXPECT_NE(Error.find("Missing::ProjectMode"), std::string::npos) << Error;
-		ASSERT_TRUE(SetProjectMode("Durin::AGameMode"));
+		ASSERT_TRUE(SetProjectMode("Durin::AGameMode")) << Error;
 		ASSERT_TRUE(Host->StartPlaySession(Root, &Error)) << Error;
 		ASSERT_NE(Host->GetPlayWorld()->GetGameMode(), nullptr);
 		EXPECT_EQ(Host->GetPlayWorld()->GetGameMode()->GetClass(), AGameMode::StaticClass());
@@ -1432,6 +1434,8 @@ namespace
 			Settings.close();
 			ASSERT_TRUE(Settings.good());
 		}
+		std::string Error;
+		ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
 		auto& Notifications = Host->GetNotificationManager();
 		Notifications.Tick(0.0f);
 		const auto PreviousNotifications = Notifications.GetHistory().size();

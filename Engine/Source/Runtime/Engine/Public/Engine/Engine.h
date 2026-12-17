@@ -134,8 +134,8 @@ namespace Durin
 	protected:
 		ENGINE_API auto BuildWorldSceneView(const DWorld& World, uint32 Width, uint32 Height) const -> FSceneView;
 		ENGINE_API virtual auto AdoptSceneWorld(DWorld* World, FScenePtr Scene, uint64 Generation) -> void;
-		// Content admission runs after host services exist and schema providers load.
-		ENGINE_API auto InitializeProjectContent() -> std::expected<void, std::string>;
+		// Both hosts load Providers first. EngineReady must finish before the content scan.
+		ENGINE_API auto InitializeProject() -> std::expected<void, std::string>;
 		ENGINE_API virtual auto RequestSubsystemDeinitialization() -> void;
 		virtual auto ShutdownHostConsumers() -> void {}
 		ENGINE_API virtual auto AreHostConsumersIdle() -> bool;
