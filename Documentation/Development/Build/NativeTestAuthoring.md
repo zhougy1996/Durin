@@ -150,20 +150,28 @@ list is registered as a configuration exclusion before dependency or data setup;
 no duplicate source list is needed. Other platform admission guards remain
 explicit at the call site. Unknown requirements and environments are errors.
 
-Use `ENVIRONMENTS` to opt a target into editor-only GoogleTest environments.
-Each registration object is compiled once and linked into requesting executables.
-Runtime-only configurations skip both environments.
+Use `ENVIRONMENTS` for services needed by the whole executable. Each
+registration object is compiled once. Only `object` is available in
+runtime-only builds.
 
+- `object` initializes names and CoreDObject without Engine or workers.
+- `asset-build` owns default Task workers, authored Asset setup, MeshBuilder,
+  TextureCompressor and asynchronous asset compilation. It drains compilation
+  and shuts down the manager before releasing assets and workers.
+- `asset-build-modules` loads the builders and provides final compiler
+  shutdown. Mixed targets start compilation only where required. Use this
+  for cases requiring synchronous publication or manual worker lifetimes.
 - `authored-shaders` starts and stops ShaderBuild and adds its dependencies.
-- `asset-build` loads TextureCompressor and MeshBuilder and shuts down the
-  asset compiling manager at teardown. Fixtures still initialize the manager
-  when needed. If a target already owns compilation teardown, call
-  `Durin::Testing::LoadAssetBuildModulesForTests()` in its setup instead.
-  Including `NativeAssetBuildTestSupport.h` has no registration side effects.
+  It can be combined with either builder configuration.
 
-A target needing both can declare `ENVIRONMENTS authored-shaders asset-build`.
-Keep setup that requires a particular order in one fixture. Linking Renderer
-does not select an environment.
+For authored assets without the builders, register `Durin::Testing::FAssetEnvironment`
+from `NativeAssetEnvironment.h` once or derive the target environment from it.
+Start required workers first and stop them after Asset teardown. Asset initializes
+the loader before class defaults, so omit `object`. Keep World registration
+explicit and restore mounts, callbacks and packages in the owning fixture.
+Tests of runtime restart or compiler shutdown retain control over that lifecycle.
+Use `LoadAssetBuildModulesForTests()` directly when the target already owns
+compiler teardown. Including a support header never selects an environment.
 
 Link `VulkanRHITestSupport` only for the device, timing identity or compute
 gate helpers in `VulkanDeviceTestSupport.h`. Submission, queue and memory
@@ -327,6 +335,30 @@ CPU-only work.
 Tests should avoid editor startup or real window creation unless that behavior
 is under test. When it is, keep the target scoped to that lifecycle and declare
 the corresponding rationale and resource ownership explicitly.
+
+## Core and Task environments
+
+The default Core host registers the game thread and prepares the work
+directory. Ordinary Core tests need no fixture to opt out of scheduling.
+Include [NativeTaskEnvironment.h](../../../Engine/Tests/NativeTestSupport/Public/NativeTaskEnvironment.h)
+when a test needs workers. Use the smallest lifetime that can safely share
+a configuration.
+
+| Scope | GoogleTest integration |
+| --- | --- |
+| Entire executable | Register one `Durin::Testing::FTaskEnvironment` with `testing::AddGlobalTestEnvironment` in one source file. |
+| Suite in a mixed target | Use `Durin::Testing::FTaskTest`. Use `TTaskTest<1>` for a single background worker or `TTaskTest<2, true>` for the game-thread executor. |
+| Part of one case | Declare `Durin::Testing::FScopedTaskEnvironment` before its consumers so they finish before worker shutdown. |
+
+The default is two workers with no automatic game-thread executor.
+Set `FTaskEnvironmentOptions::bGameThreadExecutor` on the owning scope or
+target environment when required. An inner scope can use a running scheduler
+only if its foreground and background counts and oversubscription ratio
+match, and any requested executor is already accepting tasks. A mismatch
+fails setup without reconfiguring the owner. Only the starter shuts down.
+
+Keep scheduler policy, shutdown and restart tests outside shared Task
+lifetimes. Do not stop or replace a scheduler inside a borrowing scope.
 
 ## Related Docs
 

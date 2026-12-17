@@ -11,7 +11,7 @@
 
 namespace Durin::RHICommandListTest
 {
-	class FSingleWorkerPipelineTests : public Testing::TTaskSchedulerTest<1>
+	class FSingleWorkerPipelineTests : public Testing::TTaskTest<1>
 	{
 		auto TearDown() -> void override { RHIFlushDeferredResources(); }
 	};

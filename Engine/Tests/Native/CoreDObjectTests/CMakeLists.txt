@@ -13,6 +13,7 @@ durin_add_native_test(CoreTransactionContractTests
 	KIND contract
 	DOMAINS reflection
 	MODULES core core-dobject
+	ENVIRONMENTS object
 	SOURCES Private/TransactionContractTests.cpp Private/TransactionSerializationTests.cpp
 	LIBRARIES Core CoreDObject
 )
@@ -21,6 +22,7 @@ durin_add_native_test(CoreObjectTests
 	KIND contract
 	DOMAINS reflection
 	MODULES core-dobject
+	ENVIRONMENTS object
 	SOURCES Private/ReflectionTypeTests.cpp Private/FunctionReflectionTests.cpp Private/ReflectionRegressionTests.cpp
 	LIBRARIES Core CoreDObject
 )

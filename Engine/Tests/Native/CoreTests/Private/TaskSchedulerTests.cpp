@@ -1,3 +1,4 @@
+#include "NativeTaskEnvironment.h"
 #include "TaskLifecycleTestSupport.h"
 #include "Threading/ParkingLot.h"
 #include <gtest/gtest.h>
@@ -19,6 +20,55 @@
 
 namespace Durin
 {
+	TEST(FNativeTaskEnvironmentTests, CoreHostLeavesTaskServicesStopped)
+	{
+		EXPECT_TRUE(IsInGameThread());
+		EXPECT_FALSE(GetTaskSchedulerConfig());
+		EXPECT_FALSE(GetGameThreadTaskQueueDiagnostics().bInstalled);
+	}
+
+	TEST(FNativeTaskEnvironmentTests, NestedScopesRespectOwnerConfigurationAndExecutor)
+	{
+		using Testing::FScopedTaskEnvironment;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		{
+			FScopedTaskEnvironment Owner;
+			ASSERT_EQ(GetTaskSchedulerWorkerCount(), 2u);
+			{ FScopedTaskEnvironment Borrower; }
+			EXPECT_THROW((FScopedTaskEnvironment{ {.Workers = 1} }), std::runtime_error);
+			EXPECT_THROW((FScopedTaskEnvironment{ {.bGameThreadExecutor = true} }), std::runtime_error);
+			EXPECT_EQ(GetTaskSchedulerWorkerCount(), 2u);
+			EXPECT_FALSE(GetGameThreadTaskQueueDiagnostics().bInstalled);
+		}
+		EXPECT_FALSE(IsTaskSchedulerRunning());
+
+		{
+			Testing::FTaskEnvironmentOptions Options{.Workers = 1, .bGameThreadExecutor = true};
+			FScopedTaskEnvironment Owner(Options);
+			ASSERT_EQ(GetTaskSchedulerWorkerCount(), 1u);
+			{ FScopedTaskEnvironment Borrower(Options); }
+			EXPECT_TRUE(IsGameThreadAcceptingTasks());
+		}
+		EXPECT_FALSE(IsTaskSchedulerRunning());
+		EXPECT_FALSE(GetGameThreadTaskQueueDiagnostics().bInstalled);
+	}
+
+	TEST(FNativeTaskEnvironmentTests, RejectsInvalidStartupAndSameCountWithDifferentWorkerPolicy)
+	{
+		using Testing::FScopedTaskEnvironment;
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		EXPECT_THROW((FScopedTaskEnvironment{ {.Workers = 0} }), std::invalid_argument);
+		EXPECT_FALSE(IsTaskSchedulerRunning());
+		for (const auto Config : {FTaskSchedulerConfig{.NumBackgroundWorkers = 2},
+			FTaskSchedulerConfig{.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}})
+		{
+			ASSERT_TRUE(InitializeTaskScheduler(Config));
+			EXPECT_THROW((FScopedTaskEnvironment{}), std::runtime_error);
+			EXPECT_EQ(GetTaskSchedulerWorkerCount(), 2u);
+			ShutdownTaskScheduler();
+		}
+	}
+
 	namespace LowLevelTasks
 	{
 		// Split queue submission from consumption to control both handoff orders.

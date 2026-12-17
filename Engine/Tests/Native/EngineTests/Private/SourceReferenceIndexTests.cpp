@@ -18,21 +18,11 @@ namespace
 		return ImportData
 			? ImportData->GetSourceData().FindByRole("source") : nullptr;
 	}
-
-	class FScopedTextureCompilingManager final
-	{
-	public:
-		~FScopedTextureCompilingManager()
-		{
-			Durin::ShutdownAssetCompilingManager();
-		}
-	};
 }
 
 TEST(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
 {
 	InitializeDObjectSystem();
-	FScopedTextureCompilingManager CompilingManager;
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "SourceReferenceIndexCache");
@@ -113,5 +103,3 @@ TEST(FSourceReferenceIndexTests, ExitDrainsSharedBuildAndRejectsFurtherRefreshes
 	EXPECT_FALSE(Late.IsCurrent());
 	EXPECT_EQ(0u, Late.GetRegistryRevision());
 }
-
-#include "TextureAssetTestEnvironment.h"

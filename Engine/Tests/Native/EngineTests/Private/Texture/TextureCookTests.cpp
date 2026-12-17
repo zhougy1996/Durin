@@ -820,7 +820,7 @@ static void CheckOrderedTextureUpdates(bool bThreaded)
 {
 	Durin::Testing::FScopedEditorEnvironment Mode("DURIN_RHI_EXECUTION", bThreaded ? "threaded" : "inline");
 	InitializeDObjectSystem();
-	ASSERT_TRUE(Durin::InitializeTaskScheduler());
+	ASSERT_TRUE(Durin::IsTaskSchedulerRunning());
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());

@@ -18,7 +18,17 @@ set_target_properties(NativeTestSupport PROPERTIES
 
 # Shared registration object: a static library could discard its initializer
 # because test executables reference no symbols from this translation unit.
+add_library(ObjectTestEnvironment OBJECT Private/ObjectTestEnvironment.cpp)
+durin_target_apply_common_definitions(ObjectTestEnvironment ObjectTestEnvironment)
+target_link_libraries(ObjectTestEnvironment PRIVATE NativeTestSupport CoreDObject)
+set_target_properties(ObjectTestEnvironment PROPERTIES FOLDER "Tests/Infrastructure")
+
 if(DURIN_WITH_EDITOR)
+	add_library(AssetBuildModuleEnvironment OBJECT Private/AssetBuildModuleEnvironment.cpp)
+	durin_target_apply_common_definitions(AssetBuildModuleEnvironment AssetBuildModuleEnvironment)
+	target_link_libraries(AssetBuildModuleEnvironment PRIVATE NativeTestSupport Engine)
+	set_target_properties(AssetBuildModuleEnvironment PROPERTIES FOLDER "Tests/Infrastructure")
+
 	add_library(AssetBuildTestEnvironment OBJECT Private/AssetBuildTestEnvironment.cpp)
 	durin_target_apply_common_definitions(AssetBuildTestEnvironment AssetBuildTestEnvironment)
 	target_link_libraries(AssetBuildTestEnvironment PRIVATE NativeTestSupport Engine)

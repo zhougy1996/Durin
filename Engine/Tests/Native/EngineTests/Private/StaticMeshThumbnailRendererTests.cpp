@@ -152,9 +152,6 @@ TEST(FStaticMeshThumbnailRendererTests,
 	MissingDerivedDataRebuildsBeforeThumbnailReadiness)
 {
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
 	Durin::FMountPaths::InitDefaultMountPoints();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
@@ -481,9 +478,6 @@ TEST(FStaticMeshThumbnailRendererTests,
 TEST(FStaticMeshThumbnailRendererTests,
 	MixedEditorModulesUnloadQueuedThumbnailsWithoutCrossModuleLoss)
 {
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
 	std::string Error;
 	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error))

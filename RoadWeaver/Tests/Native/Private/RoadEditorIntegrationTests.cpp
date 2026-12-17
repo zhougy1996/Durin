@@ -1,5 +1,4 @@
 #include "EditorEngineTestSupport.h"
-#include "Tasks/TaskScheduler.h"
 #include "Input/GameInputState.h"
 #include "Components/CameraComponent.h"
 #include "RoadWalk.h"
@@ -7,7 +6,6 @@
 #include "Components/StaticMeshComponent.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "AssetForge/Builtins/StaticMeshImportData.h"
-#include "Asset/AssetCompilingManager.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "Misc/FileHelper.h"
@@ -18,7 +16,6 @@
 #include "Modules/ModuleManager.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #include "PropertyEditor/PropertyEditSession.h"
-#include "NativeAssetRuntimeTestSupport.h"
 #include "RoadNet/RoadNetActor.h"
 #include "RoadNet/RoadNetBuilder.h"
 #include "Editor/EditorEngine.h"
@@ -57,7 +54,6 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			Testing::InitializeAssetSystemForTests();
 			Mounts.emplace();
 			Testing::RegisterMountPointForTests("/RoadEditor/",
 				Testing::CreateTestFixtureDirectory("RoadEditor").generic_string() + "/");
@@ -180,10 +176,7 @@ namespace
 		std::filesystem::path Content;
 		void SetUp() override
 		{
-			Testing::InitializeAssetSystemForTests();
 			Mounts.emplace();
-			InitializeTaskScheduler(2);
-			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 			FModuleManager::Get().LoadModuleChecked("Engine");
 			AssetForge::Builtins::DStaticMeshImportData::StaticClass();
 			FModuleManager::Get().LoadModuleChecked("RoadWeaver");

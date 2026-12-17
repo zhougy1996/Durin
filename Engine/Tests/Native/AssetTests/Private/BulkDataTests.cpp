@@ -1,3 +1,4 @@
+#include "NativeAssetEnvironment.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
@@ -16,7 +17,6 @@
 
 namespace
 {
-	using namespace Durin;
 	using namespace Durin;
 
 	auto MakeBytes(std::initializer_list<uint8> Values) -> Durin::FByteBuffer
@@ -51,22 +51,21 @@ namespace
 		}
 	};
 
-	class FPackageTaskEnvironment final : public testing::Environment
+	class FPackageEnvironment final : public Testing::FAssetEnvironment
 	{
 	public:
 		auto SetUp() -> void override
 		{
-			bOwnsScheduler = !IsTaskSchedulerRunning();
-			if (bOwnsScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
+			// Package policy tests intentionally stop and restart these workers.
+			ASSERT_TRUE(InitializeTaskScheduler(2));
+			FAssetEnvironment::SetUp();
 		}
 
 		auto TearDown() -> void override
 		{
-			if (bOwnsScheduler) ShutdownTaskScheduler();
+			FAssetEnvironment::TearDown();
+			ShutdownTaskScheduler();
 		}
-
-	private:
-		bool bOwnsScheduler = false;
 	};
 
 	// Holds a read open until explicitly released; the timeout keeps failure
@@ -88,8 +87,8 @@ namespace
 		}
 	};
 
-	[[maybe_unused]] testing::Environment* GPackageTaskEnvironment =
-		testing::AddGlobalTestEnvironment(new FPackageTaskEnvironment());
+	[[maybe_unused]] testing::Environment* GPackageEnvironment =
+		testing::AddGlobalTestEnvironment(new FPackageEnvironment);
 }
 
 TEST(FBulkDataTests, DefaultValueIsEmpty)

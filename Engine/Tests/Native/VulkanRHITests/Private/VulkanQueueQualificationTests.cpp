@@ -1,5 +1,5 @@
 #include "Backend/RHIValidation.h"
-#include "NativeTaskScheduler.h"
+#include "NativeTaskEnvironment.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "../../RDGTestParameters.h"
 #include "CoreMinimal.h"
@@ -50,7 +50,7 @@ namespace Durin::VulkanRHI
 		class FVulkanQueueQualificationTests : public ::testing::TestWithParam<const char*>
 		{
 		protected:
-			Durin::Testing::FScopedTestTaskScheduler Scheduler;
+			Durin::Testing::FScopedTaskEnvironment Scheduler;
 			auto SetUp() -> void override
 			{
 				Backend = std::make_unique<FEnvironment>("DURIN_RHI_BACKEND", "vulkan");

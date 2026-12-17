@@ -1,4 +1,4 @@
-#include "NativeTaskScheduler.h"
+#include "NativeTaskEnvironment.h"
 #include "RDGParameterTestSupport.h"
 #include "RHIResources.h"
 #include "RHITransition.h"
@@ -527,7 +527,8 @@ namespace Durin
 			}
 		};
 
-		class FRDGTests : public testing::Test
+		template<class Base>
+		class TRDGTests : public Base
 		{
 		protected:
 			auto GetCommandList() -> FRHICommandListImmediate&
@@ -1208,16 +1209,8 @@ namespace Durin
 
 	} // namespace
 
-	class FRDGSetupTests : public FRDGTests
-	{
-	protected:
-		void SetUp() override
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			ASSERT_TRUE(InitializeTaskScheduler(2));
-		}
-		void TearDown() override { ShutdownTaskScheduler(); }
-	};
+	using FRDGTests = TRDGTests<testing::Test>;
+	using FScheduledRDGTests = TRDGTests<Testing::FTaskTest>;
 
 	TEST_F(FRDGTests, SetupWithoutSchedulerCompletesInlineAndCannotAuthor)
 	{
@@ -1235,7 +1228,7 @@ namespace Durin
 		EXPECT_DEATH(Graph.AddSetupTask([] {}), "Building state");
 	}
 
-	TEST_F(FRDGSetupTests, PrerequisitesOverlapAuthoringAndFeedInlineWork)
+	TEST_F(FScheduledRDGTests, PrerequisitesOverlapAuthoringAndFeedInlineWork)
 	{
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent Gate("RDG.Test.Input");
@@ -1271,7 +1264,7 @@ namespace Durin
 		}, "setup tasks cannot modify");
 	}
 
-	TEST_F(FRDGSetupTests, CompileWaitsOnlyForCompileInputs)
+	TEST_F(FScheduledRDGTests, CompileWaitsOnlyForCompileInputs)
 	{
 		FThreadEvent Started, Release;
 		FRDGBuilder Graph;
@@ -1289,7 +1282,7 @@ namespace Durin
 		Release.Trigger();
 	}
 
-	TEST_F(FRDGSetupTests, ExecutionConsumesSetupBeforeRecording)
+	TEST_F(FScheduledRDGTests, ExecutionConsumesSetupBeforeRecording)
 	{
 		FRDGBuilder Graph;
 		auto* Value = Graph.AllocObject<int>(0);
@@ -1306,7 +1299,7 @@ namespace Durin
 		EXPECT_TRUE(bRecorded);
 	}
 
-	TEST_F(FRDGSetupTests, DispatchedRasterRetainsTransientUntilReaderOrEpilogue)
+	TEST_F(FScheduledRDGTests, DispatchedRasterRetainsTransientUntilReaderOrEpilogue)
 	{
 		class FContext final : public FBarrierRecordingContext
 		{
@@ -1392,7 +1385,7 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGSetupTests, AbandonAndFailedCompileDrainBeforeGraphStorage)
+	TEST_F(FScheduledRDGTests, AbandonAndFailedCompileDrainBeforeGraphStorage)
 	{
 		for (bool bFailCompile : {false, true})
 		{
@@ -1421,10 +1414,8 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, OwnedRasterProloguesStayWithTheirPassRegardlessOfDependencies)
+	TEST_F(FScheduledRDGTests, OwnedRasterProloguesStayWithTheirPassRegardlessOfDependencies)
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Testing::FScopedTestTaskScheduler Scheduler(2);
 		class FContext final : public FBarrierRecordingContext
 		{
 		public:
@@ -2960,9 +2951,8 @@ namespace Durin
 		EXPECT_EQ(GetBufferUploadStats().LiveBytes, 0u);
 	}
 
-	TEST_F(FRDGTests, QueuedUploadsBatchWithinBoundsAndOwnReplayData)
+	TEST_F(FScheduledRDGTests, QueuedUploadsBatchWithinBoundsAndOwnReplayData)
 	{
-		Testing::FScopedTestTaskScheduler Scheduler;
 		const std::array<std::vector<uint32>, 3> Cases{
 			std::vector<uint32>{16, 16, 16}, std::vector<uint32>(65, 16),
 			std::vector<uint32>{9 * 1024 * 1024, 8 * 1024 * 1024}};
@@ -3053,10 +3043,8 @@ namespace Durin
 			EXPECT_EQ(Context.Uploads[Index].Data.front(), static_cast<std::byte>(Index + 1));
 	}
 
-	TEST_F(FRDGTests, BufferUploadSeparatesOwnedRecordingGroups)
+	TEST_F(FScheduledRDGTests, BufferUploadSeparatesOwnedRecordingGroups)
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FUploadRecordingContext Context;
 		FRHICommandListExecutor Executor(Context);
 		FTestRDGAllocator Allocator;
@@ -3701,10 +3689,8 @@ namespace Durin
 
 	DEFINE_RDG_PARAMETERS(FCullingBufferParameters)
 
-	TEST_F(FRDGTests, GPUHazardsDoNotSerializeCPURecording)
+	TEST_F(FScheduledRDGTests, GPUHazardsDoNotSerializeCPURecording)
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Testing::FScopedTestTaskScheduler Scheduler(2);
 		class FRecordingOrderRHI final : public FSplitBarrierTestRHI
 		{
 		public:
@@ -3767,10 +3753,8 @@ namespace Durin
 		EXPECT_EQ(Replay, (std::vector<uint32>{0, 1}));
 	}
 
-	TEST_F(FRDGTests, ExplicitGraphDependencyAllowsConcurrentRecordingAndOrderedReplay)
+	TEST_F(FScheduledRDGTests, ExplicitGraphDependencyAllowsConcurrentRecordingAndOrderedReplay)
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Testing::FScopedTestTaskScheduler Scheduler(2);
 		std::vector<int> Replay;
 		std::array<uint32, 2> WorkerThreads{};
 		FBarrierRecordingContext Backend;
@@ -3821,8 +3805,6 @@ namespace Durin
 
 	static auto WithThreadedRDGSubmission(void (*Run)(FRHICommandListExecutor&, FThreadEvent&)) -> void
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FSplitBarrierTestRHI TestRHI(true);
 		struct FScopedRHI
 		{
@@ -3845,7 +3827,7 @@ namespace Durin
 		Thread.Stop();
 	}
 
-	TEST_F(FRDGTests, DispatchesOwnedMiddleBatchBeforeRecordingSerialTail)
+	TEST_F(FScheduledRDGTests, DispatchesOwnedMiddleBatchBeforeRecordingSerialTail)
 	{
 		WithThreadedRDGSubmission([](FRHICommandListExecutor& Executor, FThreadEvent&) {
 			FRDGBuilder Builder;
@@ -3880,7 +3862,7 @@ namespace Durin
 		});
 	}
 
-	TEST_F(FRDGTests, ParallelRecordingDispatchesPrefixBeforeBlockedLaterRecorder)
+	TEST_F(FScheduledRDGTests, ParallelRecordingDispatchesPrefixBeforeBlockedLaterRecorder)
 	{
 		WithThreadedRDGSubmission([](FRHICommandListExecutor& Executor, FThreadEvent& Began) {
 			FThreadEvent ReleaseFirst, PrefixReplayed, LaterStarted, ReleaseLater;
@@ -3916,10 +3898,8 @@ namespace Durin
 		});
 	}
 
-	TEST_F(FRDGTests, ParallelRecordingRetainsPayloadsAcrossPassSetsAndGraphDestruction)
+	TEST_F(FScheduledRDGTests, ParallelRecordingRetainsPayloadsAcrossPassSetsAndGraphDestruction)
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Testing::FScopedTestTaskScheduler Scheduler(2);
 		std::array<std::weak_ptr<int>, 19> Owners;
 		std::vector<int> Replay;
 		FBarrierRecordingContext Backend;
@@ -4911,10 +4891,8 @@ namespace Durin
 		EXPECT_TRUE(Draw.bPresent);
 	}
 
-	TEST_F(FRDGTests, DrawCountersFollowRetainedCallbacksAcrossRecordersAndRepeatedNames)
+	TEST_F(FScheduledRDGTests, DrawCountersFollowRetainedCallbacksAcrossRecordersAndRepeatedNames)
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FIndirectRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FRHIDrawCounter Left, Right;
@@ -4942,10 +4920,8 @@ namespace Durin
 		EXPECT_EQ(std::ranges::count(Backend.Operations, "Draw"), 5);
 	}
 
-	TEST_F(FRDGTests, ExecutesComputeWrittenIndirectDrawAndDispatchChains)
+	TEST_F(FScheduledRDGTests, ExecutesComputeWrittenIndirectDrawAndDispatchChains)
 	{
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FIndirectRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FSplitBarrierTestRHI TestRHI;
@@ -6633,7 +6609,7 @@ namespace Durin
 		EXPECT_EQ(Transitions[0].RequiredAfter, ERHIAccess::ComputeShaderRead);
 	}
 
-	TEST_F(FRDGTests, TextureViewsArePreparedOnlyForRetainedPassesAndScopedToEachRecorder)
+	TEST_F(FScheduledRDGTests, TextureViewsArePreparedOnlyForRetainedPassesAndScopedToEachRecorder)
 	{
 		struct FInputs
 		{
@@ -6647,8 +6623,6 @@ namespace Durin
 			}
 		};
 
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Testing::FScopedTestTaskScheduler Scheduler(2);
 		FBarrierRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FRDGBuilder Graph;

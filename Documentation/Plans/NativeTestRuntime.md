@@ -1,6 +1,6 @@
 # NativeTestRuntime Plan
 
-Summary: Complete repository-wide test cleanup before introducing shared native runtime ownership and verified case isolation.
+Summary: Let native tests select the smallest suitable environment while preserving case isolation and explicit lifecycle tests.
 
 Last reviewed: 2026-12-17
 
@@ -9,25 +9,50 @@ Completed:
 
 ## Current Status
 
-Stage 0.14 is complete. Stage 1 has not started. Use the
-[target inventory](#stage-0-target-inventory) for migration. Keep failures
-reachable through ordinary inputs, configuration and API ordering.
+Stage 2 is complete. Stage 3 has not started. Migrate by the environment a test needs so each
+batch removes setup from real consumers and verifies isolation. Scheduler
+ownership is part of Task setup. Use the [inventory](#stage-0-target-inventory)
+as a starting point and confirm current declarations before each batch.
 
 ## Goal
 
-Keep GoogleTest, DevTool selection, existing host boundaries and production
-lifecycle APIs. Reduce the number of expensive tests first. Make a surviving
-test request only the services it consumes. A single filtered case must work
-from a clean process and produce the same result after any compatible sibling.
-Keep pure contracts free of new runtime dependencies.
+An ordinary test selects an environment and exercises behavior. It must
+pass alone in a clean process and after compatible siblings. Preserve
+GoogleTest, DevTool selection, existing host boundaries and production APIs.
+Keep failure coverage reachable through normal inputs, configuration and
+API ordering.
+
+## Environment selection
+
+Use a target-wide GoogleTest environment only when every suite has compatible
+requirements. For mixed targets, use a fixture or a scoped helper. Compose
+typed C++ scopes with RAII and existing GoogleTest hooks. Extend CMake
+`ENVIRONMENTS` only for proven target-wide uses. The names below describe
+planned choices, not new command-line flags or required CMake keywords.
+
+| Environment | What the test gets |
+| --- | --- |
+| Core | Existing host, registered game thread and work directory. No additional services. |
+| Task | Core plus a scheduler with explicit worker configuration. Attach the game-thread executor only on request. |
+| Object | Core plus names, object system and class registration. Pure object tests need no Engine dependency. |
+| Asset | Object capabilities with asset runtime initialized in the required bootstrap order. Add Task only when needed. |
+| AssetBuild | Asset and Task with the required builders and compilation lifetime. Select DDC and authored shaders according to actual dependencies. |
+| RHI | Core and a device with explicit backend, mode and admission requirements. Threaded RHI requires Task. Preserve scheduler-free inline paths where supported. |
+| Rendering | RHI for hardware rendering, plus rendering thread and required renderer services. Keep CPU-only RDG tests on lighter environments. |
+| Editor | Compose only the asset, rendering, editor and host services the workflow uses. |
+| Manual lifecycle | The test owns the service transitions under test. Keep unrelated prerequisites explicit and use a fresh process for irreversible changes. |
+
+These choices describe capabilities, not a class hierarchy. Keep composition
+local to the fixtures. Avoid a service container, dependency graph resolver
+or reference-counted lease system.
 
 ## Initialization paths and owners
 
 | Entry and source | Startup, dependency and exit behavior |
 | --- | --- |
 | [Generated main](../../Engine/Tests/NativeTestSupport/Private/NativeTestMain.cpp.in) and [RunNativeTests](../../Engine/Tests/NativeTestSupport/Private/NativeTestSupport.cpp) | Register the game thread, establish profiling and work paths, parse GoogleTest flags and optionally load DDC outside discovery. After the run, shut down the selected DDC module if loaded and stop remaining scheduler workers. Callers start workers. Preserve discovery, sandbox and death-child handling. |
-| [Scheduler helpers](../../Engine/Tests/NativeTestSupport/Public/NativeTaskScheduler.h) and [Core scheduler](../../Engine/Source/Runtime/Core/Private/Tasks/TaskScheduler.cpp) | The scoped helper borrows any running scheduler. The global environment starts two workers and stops them at teardown. The suite template requires a stopped scheduler. Core returns success on duplicate initialization without applying a new configuration. The game-thread executor is a separate opt-in requiring a running scheduler. |
-| [Object bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeDObjectTestSupport.h), [asset bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeAssetRuntimeTestSupport.h) and [Engine helper](../../Engine/Tests/Native/EngineTests/Private/EngineTestSupport.h) | The object helper refreshes thread identity even after a death-test fork, then initializes names, objects and classes once. The asset helper initializes names and asset runtime once before invoking the object helper. Engine's similarly named helper also starts two workers and registers World services once. Its static guard cannot reestablish a subsequently stopped scheduler. Asset configuration tests can restart the runtime separately. |
+| [Task environment](../../Engine/Tests/NativeTestSupport/Public/NativeTaskEnvironment.h) and [Core scheduler](../../Engine/Source/Runtime/Core/Private/Tasks/TaskScheduler.cpp) | Scoped, suite and target adapters check the same live policy before borrowing. Core ignores duplicate initialization. Only the starter can attach an optional game executor during environment setup and join workers at teardown. |
+| [Object bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeDObjectTestSupport.h), [asset bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeAssetRuntimeTestSupport.h) and [Engine helper](../../Engine/Tests/Native/EngineTests/Private/EngineTestSupport.h) | The object helper refreshes thread identity even after a death-test fork, then initializes names, objects and classes once. The asset helper initializes names and asset runtime once before invoking the object helper. Engine's similarly named helper starts two workers when stopped and registers World services once. Asset configuration tests can restart the runtime separately. |
 | [Static mesh environment](../../Engine/Tests/Native/EngineTests/Private/StaticMesh/StaticMeshTestEnvironment.h) and [authored shaders](../../Engine/Tests/NativeTestSupport/Private/AuthoredShaderTestEnvironment.cpp) | Static mesh adds asset compilation, builder modules and a rendering thread to Engine setup, flushes and joins rendering before stopping compilation. The shader environment owns ShaderBuild startup and shutdown. A rendering thread alone does not imply a hardware device. |
 | [RHI lifecycle](../../Engine/Source/Runtime/RHI/Private/RHIGlobals.cpp) and [RHI thread](../../Engine/Source/Runtime/RHI/Private/RHIThread.cpp) | Lifecycle entry requires the registered game thread and a stopped rendering thread. Threaded execution starts an RHI thread requiring scheduler workers. Inline skips that start. Exit broadcasts release, flushes, shuts down caches, stops the RHI thread, drains deferred resources and destroys the backend before unloading its owned module. |
 | [Vulkan device](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanRHITestEnvironment.cpp) and [transfer arena suite](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) | A global scheduler surrounds scoped devices. The device saves execution mode. Two transfer arena cases already share one inline device. Each variant brackets a frame, waits for GPU idle and flushes resources. Arenas and leases stay local. Other cases still create fresh devices. |
@@ -38,10 +63,9 @@ Keep pure contracts free of new runtime dependencies.
 
 ## Sharing and isolation policy
 
-Start with explicit, typed scopes in optional support layers. Compose existing
-helpers and GoogleTest suite hooks. Keep the base runner independent of RHI,
-RenderCore and Engine. No cross-target pooling. Default to fresh state and
-promote one service at a time.
+Keep the base runner independent of RHI, RenderCore and Engine. Never pool
+across targets. Start fresh and expand sharing one service at a time only
+after the checks below pass.
 
 | Maximum reuse | Context | Admission and reset |
 | --- | --- | --- |
@@ -95,8 +119,8 @@ device shutdown by broadcasting global release hooks between cases.
 
 | Priority | Candidate and constraint |
 | --- | --- |
-| Stage 1 | Remove unconditional scheduler shutdown from `RunNativeTests` once all owners join workers before logging stops. Keep game-thread registration and death-child refresh in the host. |
-| Later | CMake infers DDC startup from the transitive runtime closure. Separate availability from opt-in startup after checking indirect asset consumers and discovery. Keep dependency staging in CMake. |
+| Stage 5 | Remove unconditional scheduler shutdown from `RunNativeTests` once all owners join workers before logging stops. Keep game-thread registration and death-child refresh in the host. |
+| Stage 2 | CMake infers DDC startup from the transitive runtime closure. Keep closure-based startup outside discovery. Texture and static mesh builds request DDC indirectly. An explicit opt-in needs to cover those paths first. |
 | Keep | Editor mode helpers serve Engine and RoadWeaver, and package notification helpers serve three test directories. Keep shared helpers until their consumers narrow. |
 
 Windows MSVC `Win64-Debug-DurinEditor`, `d176ee883` plus 0.10. DevTool pytest
@@ -186,7 +210,7 @@ with three POSIX skips.
 
 - [x] Replace registration on header inclusion with explicit
   [environment selection](../Development/Build/NativeTestAuthoring.md#add-a-test-target).
-  Fourteen targets select `asset-build`. Seventeen use their own setup
+  At Stage 0.14, fourteen targets selected `asset-build`. Seventeen use their own setup
   and teardown, including the macOS async qualification. Remove repeated
   module loads and the always-successful texture setup assertion.
 - [x] Move submission, memory and queue probes into VulkanRHIIntegrationTests.
@@ -205,47 +229,125 @@ runtime closure, Sandbox and RoadWeaver. The selection matches 0.13.
 See `Build/NativeTestResults/Stage014Final.xml`. Nine affected Windows
 qualification targets compiled without execution. No macOS or Game run.
 
-### Stage 1: Establish scheduler ownership
+### Stage 1: Introduce Core and Task environments
 
-- [ ] Use the accepted 0.9 inventory to unify scoped, environment and suite ownership checks.
-  Separate one-time Engine registration from renewable scheduler acquisition.
-  Reuse the host's thread registration and preserve death-child refresh.
-- [ ] Pilot surviving RDG guards. Verify nested borrowing, one versus two
-  workers, mismatched configurations, executor opt-in, failed setup and
-  restart after shutdown. Prove a pure Core case starts no extra services.
+Use the existing host as Core and GoogleTest hooks for Task. Ordinary
+suites select `FTaskTest` and leave scheduler details inside the environment.
+Share one scoped owner across the adapters. A nested request must match the effective
+worker split and oversubscription ratio. It cannot install a missing game
+executor because Core can only detach it by closing the task system.
+Legacy Engine bootstrap accepts an explicitly managed scheduler and starts
+the bounded default only when stopped. The runner remains its fallback.
 
-### Stage 2: Centralize isolated device lifetime
+- [x] After Stage 0, keep Core as the default and use a pure Core case as
+  the control. Migrate representative RDG guards to demonstrate Task
+  selection in uniform and mixed targets. Remove redundant setup from the migrated tests.
+- [x] Give Task one ownership rule across scoped, suite and target use.
+  Separate renewable acquisition from one-time Engine registration. Preserve
+  host thread identity and death-child refresh. Keep the runner fallback
+  until the remaining owners are verified in Stage 5.
+- [x] Verify a filtered Core case starts no extra services. Check one and
+  two workers, nested borrowing, incompatible configurations, executor
+  opt-in, failed setup and restart. A borrower must leave its owner running.
+  Keep scheduler policy and shutdown tests manual.
 
-- [ ] With Stage 1 ownership established, extract device acquisition and
-  rollback from the scoped Vulkan helper while keeping presentation and
-  backend-specific behavior in adapters. Retain lifecycle overrides.
-- [ ] Test inline and threaded paths, partial startup, early return and teardown
-  order. Verify the next isolated case sees the original environment and no
-  live device. Keep low-level lifecycle tests independent as controls.
+Windows MSVC `Win64-Debug-DurinEditor`, `03d8d4459` plus Stage 1.
+The four-slot ordinary selection passed 135/135 registrations, including
+the Engine texture update cases that close and reacquire workers. After
+the final fixture and header changes, all eight affected ordinary targets
+passed again (1,137 cases). Other ordinary targets retained the same
+inputs. The filtered Core control saw no workers or game executor. All
+16 `FScheduledRDGTests` and two scheduler-free controls passed separately
+and within RenderContractTests. Twelve affected Windows qualification
+targets compiled without execution. No macOS, Metal or Game runs. See `Build/NativeTestResults/Stage1*.xml`.
 
-### Stage 3: Verify bounded suite reuse
+### Stage 2: Introduce Object, Asset and AssetBuild environments
 
-- [ ] After Stage 2 reproduce the existing transfer arena suite's one device
-  lifetime for two cases. Compare against fresh-device runs. Add a compatible
-  pair previously using separate devices only after checking each invariant.
-- [ ] Run each case alone, together, reversed and repeated in one process.
-  Exercise incompatible configurations through normal requests and verify
-  the next case cannot inherit dirty state.
-  Require unchanged assertions, zero residual owned work and one successful
-  init/exit pair per compatible suite iteration. Keep incompatible cases fresh.
+The three `object` targets use CoreDObject without Engine or DDC. AssetPackageTests
+and SandboxGameplayTests compose `FAssetEnvironment` with their own worker
+or module lifetime. Nine `asset-build` targets share Task, authored assets,
+builders and compiler teardown. Seven `asset-build-modules` targets keep
+control of compiler startup. In particular, MaterialRuntimeTests requires
+synchronous publication for material edits. Starting all compilers there
+changed the snapshots observed by render proxies and instances.
 
-### Stage 4: Migrate surviving consumers and close
+Removed the implicit texture environment, the preview-only mesh compiler
+registration and the source-index case's global shutdown. Keep DDC closure
+startup for indirect texture and mesh requests. World subsystem registration
+stays local to its consumers.
 
-- [ ] After Stage 3 migrate compatible Engine rendering and asset fixtures.
-  Keep editor resize/present separate. Check Sandbox module teardown and
-  RoadWeaver executor ownership. Preserve Metal mode switching and qualification
-  isolation. Remove superseded helpers only after searching all three projects.
-- [ ] Compare the same surviving selection before and after reuse. Record costs only
-  with retrievable timing samples. Document supported fixture choices and
-  isolation rules in [native test authoring](../Development/Build/NativeTestAuthoring.md).
-- [ ] Close after verifying discovery, explicit selection, representative
-  consumer builds and the changed lifecycle paths across supported hosts.
-  Record remaining platform gates explicitly. Keep unverified paths isolated.
+- [x] Build on Stage 1. Migrate representative object, package and authored
+  texture or mesh tests. Keep CoreDObject independent of Engine. Preserve
+  asset bootstrap before class default object creation and keep World
+  registration separate from renewable worker setup.
+- [x] Reuse the explicit Stage 0.14 builder setup. Give compilation one
+  teardown owner and drain work before workers stop. Check indirect DDC
+  consumers before changing startup. Keep deployment and discovery intact.
+- [x] Verify object-only runs need no asset services. Run asset cases alone
+  and together, checking mounts, packages, callbacks and pending compilation.
+  Keep runtime restart, cold cache and compiler shutdown tests manual.
+  Remove replaced bootstrap helpers after checking all consumers.
+
+Windows MSVC `Win64-Debug-DurinEditor`, `7fb09c62f` plus Stage 2.
+The first ordinary run passed 132/135 registrations. After narrowing
+MaterialRuntimeTests to builder modules and removing residual setup,
+all eight revised targets passed (407 cases). Six filtered cases also
+passed alone, covering reflection, package retry, async shutdown, mesh
+rebuild, thumbnail cancellation and source-index refresh. Built
+AssetPackageReloadVulkanTests. Checked the generated executable link rules.
+
+Two Vulkan executables built before Stage 2 crashed during the ordinary
+run. Neither links the new environments. VulkanRHIIntegrationTests passed
+all 126 cases on retry. StaticMeshRenderPreparationVulkanTests reproduced
+`0xC0000005` on two standalone runs. Cause unresolved. Preserve this
+failure for separate investigation before changing device lifetime.
+
+### Stage 3: Introduce the RHI environment and verify device reuse
+
+- [ ] Use Stage 1 Task support where required. Keep device-only tests
+  independent of Stage 2 asset services. Extract isolated acquisition and
+  rollback from the scoped Vulkan helper. Keep backend and presentation
+  admission in adapters. Verify inline and threaded operation, partial
+  startup, early return, teardown order and restoration in the next case.
+- [ ] Only after isolated runs pass, reproduce the transfer arena suite's
+  single device lifetime across its two cases. Compare with fresh devices,
+  then migrate one compatible pair previously using separate devices.
+  Preserve manual backend selection, failure, device loss and restart tests.
+- [ ] Run each pair alone, together, reversed and repeated in one process.
+  Require unchanged assertions, one device lifetime per compatible
+  suite iteration, clean release at suite exit and zero residual owned work. Reject incompatible
+  requests before mutation. Keep unverified configurations isolated.
+
+### Stage 4: Introduce Rendering and Editor environments
+
+- [ ] Compose Stages 1–3 as required. Migrate a rendering fixture and an
+  editor workflow. Keep non-rendering editor cases GPU-free. Preserve
+  application-host admission and separate resize and presentation tests.
+- [ ] Keep rendering threads, renderer instances and mutable scene state
+  local to each case initially. Drain commands and GPU work, release
+  resources and join rendering before releasing the device. Remove local
+  setup now covered by the environments.
+- [ ] Verify filtered, reordered and repeated runs restore frame, queue,
+  callback and editor state. Check RoadWeaver executor ownership, Sandbox
+  module teardown and Metal mode switching on the applicable hosts.
+  Preserve qualification isolation.
+
+### Stage 5: Finish migration and retire superseded helpers
+
+- [ ] After Stages 1–4, reconcile the inventory with current Engine, Sandbox
+  and RoadWeaver registrations. Record each remaining target's environment
+  or reason for manual isolation. Migrate compatible consumers and remove
+  unused helpers after checking all three projects.
+- [ ] Remove the runner's fallback scheduler shutdown only after every
+  owner joins workers before logging stops. Verify normal exit, skipped
+  cases, failed setup and death-test children. Confirm pure Core targets
+  still acquire no optional services.
+- [ ] Compare the same surviving selection before and after migration.
+  Record costs only with retrievable samples. Verify discovery, explicit
+  selection, consumer builds and changed lifecycle paths across supported
+  hosts. Record outstanding platform gates and keep unverified paths isolated.
+  Document proven choices and isolation rules in
+  [native test authoring](../Development/Build/NativeTestAuthoring.md).
 
 ## Validation and evidence
 

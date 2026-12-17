@@ -1,4 +1,4 @@
-#include "NativeTaskScheduler.h"
+#include "NativeTaskEnvironment.h"
 #include "NativeRHIExecutionTestSupport.h"
 #include "ShaderFormat.h"
 #include "RHITransition.h"
@@ -23,7 +23,7 @@
 namespace
 {
 	[[maybe_unused]] auto* MetalRHIThreadEnvironment =
-		testing::AddGlobalTestEnvironment(new Durin::Testing::FTaskSchedulerEnvironment);
+		testing::AddGlobalTestEnvironment(new Durin::Testing::FTaskEnvironment);
 
 	class FScopedEnvironmentVariable
 	{

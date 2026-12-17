@@ -1,4 +1,4 @@
-#include "NativeTaskScheduler.h"
+#include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
 #include "GPUScene.h"
 #include "RDG/RDGBufferTransfer.h"
@@ -15,8 +15,6 @@
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 #include "Misc/MountPaths.h"
 #include <gtest/gtest.h>
 
@@ -115,12 +113,10 @@ namespace Durin
 
 	TEST(FGPUSceneVulkanTests, UploadsPatchesGrowthAndRecoveryMatchMirrorBytes)
 	{
-		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-		GIsGameThreadIdInitialized = true;
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_EQ(GDynamicRHI, nullptr);
-		Durin::Testing::FScopedTestTaskScheduler Scheduler;
+		Durin::Testing::FScopedTaskEnvironment Scheduler;
 		Durin::RHIInit(Tests::GetVulkanEngineTestInitializationContext());
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();

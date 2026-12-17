@@ -5,7 +5,6 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/ExplicitMaterialProgramTestFixture.h"
-#include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 #include <gtest/gtest.h>
 
@@ -77,9 +76,6 @@ namespace Durin
 	TEST(FEditorTextureSmokeTests,
 		OrdinaryGraphRendersReloadsAndResavesDeterministically)
 	{
-		InitializeDObjectSystem();
-		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-		FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 		FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 		InitRenderingThread();
 		const std::filesystem::path Root =
@@ -230,9 +226,6 @@ namespace Durin
 	TEST(FEditorTextureSmokeTests,
 		MaterialSnapshotSurvivesTextureReplacementProxyClosureAndAssetUnload)
 	{
-		InitializeDObjectSystem();
-		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-		FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 		FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 		InitRenderingThread();
 		const std::filesystem::path Root = Testing::GetTestWorkDirectory() / "EditorTextureSmoke";
@@ -342,8 +335,6 @@ namespace Durin
 	TEST(FEditorTextureSmokeTests,
 		TextureUnloadBehindQueuedCommandReturnsResourceCountsToBaseline)
 	{
-		InitializeDObjectSystem();
-		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		InitRenderingThread();
 		const size_t InitialRenderResourceCount =
 			GetNumInitializedRenderResources();
@@ -386,4 +377,3 @@ namespace Durin
 		ShutdownRenderingThread();
 	}
 } // namespace Durin
-#include "TextureAssetTestEnvironment.h"

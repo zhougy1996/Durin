@@ -11,7 +11,6 @@ TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWi
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Preview = NewObject<DMaterial>(DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient);
@@ -73,7 +72,6 @@ TEST(FMaterialFunctionInteractionTests, PreviewInvalidationTracksTransitiveEdits
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Root(NewObject<DMaterialFunction>());

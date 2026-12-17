@@ -19,11 +19,12 @@
 
 inline auto InitializeDObjectSystem() -> void
 {
+	// Registration is permanent, but a previous fixture may have stopped its workers.
+	// Respect manually configured schedulers. The runner joins the legacy default.
+	if (!Durin::IsTaskSchedulerRunning() && !Durin::InitializeTaskScheduler(2))
+		throw std::runtime_error("Could not start the Engine test scheduler.");
+
 	static const bool bInitialized = []() {
-		// CTest already parallelizes whole test processes. Keep each process's
-		// scheduler bounded so a 14-job aggregate does not multiply the host's
-		// hardware thread count across every Engine test executable.
-		Durin::InitializeTaskScheduler(2);
 		Durin::Testing::InitializeAssetSystemForTests();
 		RegisterWorldServicesForTests();
 		return true;

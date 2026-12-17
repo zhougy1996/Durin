@@ -485,7 +485,7 @@ durin_add_native_test(EditorRenderingTests
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders
+	ENVIRONMENTS authored-shaders asset-build
 	HEAVY_RUNTIME_RATIONALE "Exercises renderer-backed editor assistance and grid rendering."
 )
 
@@ -578,7 +578,7 @@ durin_add_native_test(AssetPackageReloadVulkanTests
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	ENVIRONMENTS authored-shaders asset-build
+	ENVIRONMENTS authored-shaders asset-build-modules
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	HEAVY_RUNTIME_RATIONALE "Qualifies saved package discard with production cloud rendering and pixel readback."
 )

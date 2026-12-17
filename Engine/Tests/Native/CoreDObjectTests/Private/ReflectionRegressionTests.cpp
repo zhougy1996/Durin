@@ -52,7 +52,6 @@ namespace
 
 TEST(FCoreDObjectReflectionRegressionTests, PostInitPropertiesRunsOnceAfterConstructionAndIdentityRegistration)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
 	TStrongObjectPtr<DPostInitProbe> Object(NewObject<DPostInitProbe>(Outer.Get(), "PostInitObject"));
 	ASSERT_TRUE(Object); EXPECT_EQ(Object->Calls, 1u); EXPECT_EQ(Object->ObservedValue, 37);
@@ -63,7 +62,6 @@ TEST(FCoreDObjectReflectionRegressionTests, PostInitPropertiesRunsOnceAfterConst
 
 TEST(FCoreDObjectReflectionRegressionTests, FieldClassInheritanceIncludesEveryAncestor)
 {
-	Testing::InitializeDObjectSystemForTests();
 	const auto* Numeric = FNumericProperty::StaticClass();
 	EXPECT_TRUE(Numeric->IsChildOf(Numeric));
 	EXPECT_TRUE(Numeric->IsChildOf(FProperty::StaticClass()));
@@ -74,7 +72,6 @@ TEST(FCoreDObjectReflectionRegressionTests, FieldClassInheritanceIncludesEveryAn
 
 TEST(FCoreDObjectReflectionRegressionTests, FieldClassNameRegistryRetainsRegistration)
 {
-	Testing::InitializeDObjectSystemForTests();
 	auto* Numeric = FNumericProperty::StaticClass();
 	auto* String = FStringProperty::StaticClass();
 	const auto& Types = FFieldClass::GetNameToFieldClassMap();
@@ -86,7 +83,6 @@ TEST(FCoreDObjectReflectionRegressionTests, FieldClassNameRegistryRetainsRegistr
 
 TEST(FCoreDObjectReflectionRegressionTests, GeneratedPropertiesBeyond64KiBAddressNativeMembersAndRetainReferences)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DLargePropertyTarget> Target(NewObject<DLargePropertyTarget>());
 	ASSERT_TRUE(Target);
 	auto* Value = Target->GetClass()->FindPropertyByName("Value");
@@ -124,7 +120,6 @@ TEST(FCoreDObjectReflectionRegressionTests, GeneratedPropertiesBeyond64KiBAddres
 
 TEST(FCoreDObjectReflectionRegressionTests, OverAlignedObjectsUseMatchingAllocationAndVirtualDeletion)
 {
-	Testing::InitializeDObjectSystemForTests();
 	static_assert(alignof(DAlignedAllocationTarget) > __STDCPP_DEFAULT_NEW_ALIGNMENT__);
 	const auto Destroyed = DAlignedAllocationTarget::Destroyed;
 	const auto Deallocated = DAlignedAllocationTarget::Deallocated;

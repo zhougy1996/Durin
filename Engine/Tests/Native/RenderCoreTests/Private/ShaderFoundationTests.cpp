@@ -1,7 +1,6 @@
 #include "Materials/MaterialShaderMap.h"
 #include <gtest/gtest.h>
 #include "NativeRHIBackendTestSupport.h"
-#include "NativeTaskScheduler.h"
 #include "RenderingThread.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/SplineMeshSceneProxy.h"

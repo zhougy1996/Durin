@@ -36,7 +36,6 @@
 
 TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscapeAndDisappearance)
 {
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	Testing::RegisterMountPointForTests("/ParameterGestures/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	for (const auto Presentation : {EMaterialParameterPresentation::Drag, EMaterialParameterPresentation::Default})
@@ -143,7 +142,6 @@ TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscape
 
 TEST(FMaterialGraphInteractionTests, ColorPopupGroupsDragsAndRestoresOriginalOnCancel)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialParameterDefinition Definition;
@@ -403,7 +401,6 @@ namespace Durin::MaterialEditor
 
 TEST(FMaterialGraphInteractionTests, RegeneratingPreviewParametersRetiresOnlyThatCollectionsHandles)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Id = FGuid::NewGuid();
@@ -450,7 +447,6 @@ TEST(FMaterialGraphInteractionTests, RegeneratingPreviewParametersRetiresOnlyTha
 
 TEST(FMaterialGraphInteractionTests, PreviewBindingRejectsWrongTypesAndStaleSources)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialGraphCanvas Canvas(*DMaterialGraph::Create(*Material));
@@ -521,7 +517,6 @@ TEST(FMaterialGraphInteractionTests, PreviewBindingRejectsWrongTypesAndStaleSour
 
 TEST(FMaterialGraphInteractionTests, ReplacementCanvasRestoresRootAndSurvivingExpressionsByAddress)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Expression = Testing::CreateGraphConstant(*Graph, .25f);
@@ -547,7 +542,6 @@ TEST(FMaterialGraphInteractionTests, ReplacementCanvasRestoresRootAndSurvivingEx
 
 TEST(FMaterialGraphInteractionTests, RemovedDragEndpointClearsGestureAndKeepsSurvivingSelection)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Source = Testing::CreateGraphConstant(*AuthoringGraph, .25f);
@@ -567,7 +561,6 @@ TEST(FMaterialGraphInteractionTests, RemovedDragEndpointClearsGestureAndKeepsSur
 TEST(FMaterialGraphInteractionTests, ParameterHandoffHasTheSameHistoryInBothDrawOrders)
 {
 	using EEnd = MonaImGui::PropertyEdit::EPropertyInteractionEnd;
-	InitializeDObjectSystem();
 	for (bool bDrawIncomingFirst : {false, true})
 	{
 		SCOPED_TRACE(bDrawIncomingFirst);
@@ -646,7 +639,6 @@ TEST(FMaterialGraphInteractionTests, ParameterHandoffHasTheSameHistoryInBothDraw
 TEST(FMaterialGraphInteractionTests, DeactivateCommitsParameterDragAndAllowsReloadAndClose)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("GraphCancelLifecycle");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/GraphCancelLifecycle/", .Owner = EMountOwner::Test,
 		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
@@ -714,7 +706,6 @@ TEST(FMaterialGraphInteractionTests, DeactivateCommitsParameterDragAndAllowsRelo
 
 TEST(FMaterialGraphInteractionTests, DuplicateMixedOutputSelectionPreservesCopiedNodePositions)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(MakeExpandedGraphMaterial("MixedDuplicate"));
 	ASSERT_NE(Material.Get(), nullptr);
 	Tests::FTestEditorTransactorOwner Transactions;
@@ -756,7 +747,6 @@ TEST(FMaterialGraphInteractionTests, DuplicateMixedOutputSelectionPreservesCopie
 
 TEST(FMaterialGraphInteractionTests, FunctionNodesCanBeCreatedFromSearchBeforeWiring)
 {
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("FunctionMenu");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/FunctionMenu/", .Owner = EMountOwner::Test,
 		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
@@ -914,7 +904,6 @@ TEST(FMaterialGraphInteractionTests, CanvasGeometryUsesStableMetricsAndZoomHyste
 
 TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
 	const auto Property = EMaterialProperty::MP_Roughness;
@@ -999,7 +988,6 @@ TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 
 TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedComponentsAndUndo)
 {
-	InitializeDObjectSystem();
 	struct FCase { const char* Name; EMaterialProgramValueType Type; FMaterialProgramLiteral Default; };
 	const std::array Cases{
 		FCase{"Scale", EMaterialProgramValueType::Float2, {1, 1}},
@@ -1071,7 +1059,6 @@ TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedCom
 
 TEST(FMaterialGraphInteractionTests, HiddenAdvancedPinsRetainStableIdentitiesAndRevealBindings)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto* Function = NewObject<DMaterialFunction>();
@@ -1119,7 +1106,6 @@ TEST(FMaterialGraphInteractionTests, HiddenAdvancedPinsRetainStableIdentitiesAnd
 
 TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithoutEditing)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
@@ -1178,7 +1164,6 @@ TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithout
 
 TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithoutChangingLinks)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Added = MaterialEditing::AddTextureToSurfaceOutput(*Material, {}, false);
@@ -1227,7 +1212,6 @@ TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithout
 
 TEST(FMaterialGraphInteractionTests, CanvasFramesExplicitScopeWithMaterialOutputIdentity)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	const auto Created = Testing::CreateGraphConstant(*Graph, 0.5f);
@@ -1280,7 +1264,6 @@ TEST(FMaterialGraphInteractionTests, CanvasFramesExplicitScopeWithMaterialOutput
 
 TEST(FMaterialGraphInteractionTests, DiagnosticNavigationIsLocatedAndDocumentLocal)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> FirstMaterial(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterial> SecondMaterial(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> FirstGraph(DMaterialGraph::Create(*FirstMaterial));
@@ -1356,7 +1339,6 @@ TEST(FMaterialGraphInteractionTests, DiagnosticNavigationIsLocatedAndDocumentLoc
 
 TEST(FMaterialGraphInteractionTests, CanvasPositionRefreshPreservesTopologyStorage)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	FMaterialParameterDefinition Definition;
 	Definition.Id = FGuid::NewGuid();
@@ -1413,7 +1395,6 @@ TEST(FMaterialGraphInteractionTests, CanvasPositionRefreshPreservesTopologyStora
 TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo)
 {
 	FScopedGraphClipboard Clipboard;
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>();
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
@@ -1549,7 +1530,6 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo
 
 TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefreshesItsInterface)
 {
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>(GetTransientPackage(), "CanvasMultiOutputFunction");
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -1667,7 +1647,6 @@ TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefre
 
 TEST(FMaterialGraphInteractionTests, ParameterCanvasDragMovesNodeWithoutEditingItsValue)
 {
-	InitializeDObjectSystem();
 	for (const auto Type : {EMaterialProgramValueType::Float, EMaterialProgramValueType::Float4})
 	{
 		auto* Material = NewObject<DMaterial>();
@@ -1738,7 +1717,6 @@ TEST(FMaterialGraphInteractionTests, ParameterCanvasDragMovesNodeWithoutEditingI
 
 TEST(FMaterialGraphInteractionTests, CanvasLinkReleaseEndsGestureAcrossFrames)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	const FGuid Source = FGuid::NewGuid();
 	const FGuid Destination = FGuid::NewGuid();
@@ -1843,7 +1821,6 @@ TEST(FMaterialGraphInteractionTests, CanvasLinkReleaseEndsGestureAcrossFrames)
 
 TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscapeEndsTheDrag)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -1927,7 +1904,6 @@ TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscape
 
 TEST(FMaterialGraphInteractionTests, ParameterTextCommitsOnFocusLossOrEnterAndCancelsOnEscape)
 {
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialParameterDefinition First{.Id = FGuid::NewGuid(), .Name = "FirstTextParameter",
@@ -1999,7 +1975,6 @@ TEST(FMaterialGraphInteractionTests, ParameterTextCommitsOnFocusLossOrEnterAndCa
 
 TEST(FMaterialGraphInteractionTests, NumericNodeDisplayTracksValuesAndUndo)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
@@ -2042,7 +2017,6 @@ TEST(FMaterialGraphInteractionTests, NumericNodeDisplayTracksValuesAndUndo)
 
 TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUndo)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	ImGuiContext* Context = ImGui::CreateContext();
 	auto& IO = ImGui::GetIO();
@@ -2132,7 +2106,6 @@ TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUn
 
 TEST(FMaterialGraphInteractionTests, CanvasMenusDoNotInterruptMoveAndKeepSearchRanking)
 {
-	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
@@ -2193,7 +2166,6 @@ TEST(FMaterialGraphInteractionTests, CanvasMenusDoNotInterruptMoveAndKeepSearchR
 
 TEST(FMaterialGraphInteractionTests, FunctionCanvasCacheTracksPositionsAndDependencies)
 {
-	InitializeDObjectSystem();
 	auto* Function = NewObject<DMaterialFunction>();
 	auto* Dependency = NewObject<DMaterialFunction>();
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
@@ -2234,7 +2206,6 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasCacheTracksPositionsAndDepend
 
 TEST(FMaterialGraphInteractionTests, CanvasProducesValidDrawDataAcrossZoomAndGraphSizes)
 {
-	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -2403,7 +2374,6 @@ class FMaterialGraphCanvasInteractionTests : public ::testing::TestWithParam<boo
 TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKeyboardAgree)
 {
 	FScopedGraphClipboard Clipboard;
-	InitializeDObjectSystem();
 	const bool bFunction = GetParam();
 	DObject* Owner = bFunction ? static_cast<DObject*>(NewObject<DMaterialFunction>())
 		: static_cast<DObject*>(NewObject<DMaterial>());
@@ -2600,7 +2570,6 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 
 TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndUndo)
 {
-	InitializeDObjectSystem();
 	DObject* Owner = GetParam() ? static_cast<DObject*>(NewObject<DMaterialFunction>())
 		: static_cast<DObject*>(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Owner));
@@ -2697,7 +2666,6 @@ INSTANTIATE_TEST_SUITE_P(MaterialAndFunction, FMaterialGraphCanvasInteractionTes
 
 TEST(FMaterialGraphInteractionTests, FunctionPortDetailsCommitValidEditsAndSupportUndoRedo)
 {
-	InitializeDObjectSystem();
 	const TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	const TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Function));
 	const FMaterialFunctionPort Original{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Gain",
@@ -2763,7 +2731,6 @@ TEST(FMaterialGraphInteractionTests, FunctionPortDetailsCommitValidEditsAndSuppo
 
 TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAndPortIdentity)
 {
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("CreationActions");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/CreationActions/", .Owner = EMountOwner::Test,
 		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
@@ -2862,7 +2829,6 @@ TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAn
 TEST(FMaterialLayoutSettingsTests, SharedProfileMergesResourceWritesAndKeepsNewerPreferences)
 {
 	using Durin::MaterialEditor::FMaterialEditorProfileSettings;
-	InitializeDObjectSystem();
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/LayoutSettings/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	const auto File = "MaterialEditor/Profiles/Test." + FGuid::NewGuid().ToString() + ".yaml";

@@ -1,4 +1,3 @@
-#include "NativeAssetRuntimeTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -59,7 +58,6 @@ namespace
 
 	auto CreatePhysicsWorld() -> Durin::DWorld*
 	{
-		Durin::Testing::InitializeAssetSystemForTests();
 		RegisterWorldServicesForTests();
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_TRUE(World->InitWorld());
@@ -85,7 +83,6 @@ namespace
 
 TEST(FPrimitiveComponentCollisionEditingTests, DirectFilterEditsLeaveThePreviousProfile)
 {
-	Durin::Testing::InitializeAssetSystemForTests();
 	auto* Actor = Durin::NewObject<Durin::ACameraActor>();
 	auto* Component = Durin::Cast<Durin::DBoxComponent>(
 		Actor->AddInstanceComponent(Durin::DBoxComponent::StaticClass(), "Collision"));
@@ -118,7 +115,6 @@ TEST(FPrimitiveComponentCollisionEditingTests, DirectFilterEditsLeaveThePrevious
 TEST(FPrimitiveComponentCollisionEditingTests, RepeatedCustomFilterValuesKeepPackageClean)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/CollisionFilter/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath Path;
@@ -153,7 +149,6 @@ TEST(FPrimitiveComponentCollisionEditingTests, RepeatedCustomFilterValuesKeepPac
 TEST(FPrimitiveComponentCollisionEditingTests, RestoringSettingsDoesNotConvertPresetsToCustom)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	auto* Box = NewObject<DBoxComponent>();
 	auto* Property = Box->GetClass()->FindPropertyByName("BodyInstance");
 	ASSERT_NE(Property, nullptr);
@@ -237,7 +232,6 @@ TEST(FPrimitiveComponentCollisionEditingTests, CollisionArchivesPreserveCustomRe
 TEST(FPrimitiveComponentCollisionEditingTests, SparseResponsesTrackOnlyCustomChannelDifferences)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	auto* Box = NewObject<DBoxComponent>();
 	auto* Property = Box->GetClass()->FindPropertyByName("BodyInstance");
 	ASSERT_NE(Property, nullptr);
@@ -263,7 +257,6 @@ TEST(FPrimitiveComponentCollisionEditingTests, SparseResponsesTrackOnlyCustomCha
 TEST(FPrimitiveComponentCollisionEditingTests, ProfileArchivesResolvePresetAndRejectUnknownNames)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	auto* Box = NewObject<DBoxComponent>();
 	auto* Property = Box->GetClass()->FindPropertyByName("BodyInstance");
 	ASSERT_NE(Property, nullptr);
@@ -306,7 +299,6 @@ TEST(FPrimitiveComponentCollisionEditingTests, ProfileArchivesResolvePresetAndRe
 TEST(FPrimitiveComponentCollisionEditingTests, LevelPackageAndDuplicatePreserveCollisionSettings)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	const auto Root = Testing::GetTestWorkDirectory() / "CollisionPersistence";
 	Testing::RegisterMountPointForTests("/CollisionPersistence/", Root.generic_string() + "/");
 	FPackagePath Path;
@@ -372,7 +364,6 @@ TEST(FPhysicsPublicContractTests, FreezesCompleteNamesAndReflectionIdentities)
 	static_assert(requires(Durin::DWorld& World, Durin::FHitResult& Hit) {
 		World.LineTraceSingleByChannel(Hit, Durin::FVector3(0.0), Durin::FVector3(1.0), Durin::ECollisionChannel::Visibility);
 	});
-	Durin::Testing::InitializeAssetSystemForTests();
 	EXPECT_EQ(Durin::DBodySetup::StaticClass()->GetQualifiedName().ToString(), "Durin::DBodySetup");
 	EXPECT_EQ(Durin::DShapeComponent::StaticClass()->GetQualifiedName().ToString(), "Durin::DShapeComponent");
 	EXPECT_EQ(Durin::DBoxComponent::StaticClass()->GetQualifiedName().ToString(), "Durin::DBoxComponent");
@@ -1220,9 +1211,6 @@ TEST(FPhysicsWorldTests, StaticMeshCollisionPolicyRepublishesSharedSceneGeometry
 {
 	Durin::DWorld* FirstWorld = CreatePhysicsWorld();
 	Durin::DWorld* SecondWorld = CreatePhysicsWorld();
-	if (!Durin::IsTaskSchedulerRunning()) ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	std::string Error;
 	Durin::DStaticMesh* Mesh = Durin::NewObject<Durin::DStaticMesh>(FirstWorld, "SceneCollisionMesh");
 	Durin::FMeshDescription Imported;
@@ -1409,7 +1397,6 @@ TEST(FPhysicsCollisionGeometryResourceTests, ValidatesIdentityBoundsChildrenAndR
 
 TEST(FPhysicsBodySetupTests, CachesOneGeometryIdentityPerAuthoredRevision)
 {
-	Durin::Testing::InitializeAssetSystemForTests();
 	auto* Setup = Durin::NewObject<Durin::DBodySetup>();
 	ASSERT_TRUE(Setup->SetCapsule(0.5, 1.5, {1.0, 2.0, 3.0}));
 	Durin::FCollisionGeometryRef First;
@@ -2416,7 +2403,6 @@ TEST(FPhysicsSimpleComplexTests, MixedAggregatePreservesGapsAndRejectsNestedOrMe
 TEST(FPhysicsBodySetupTests, AggregateArchivesReconstructRuntimeGeometryAndRejectInvalidEdits)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	auto* Source = NewObject<DBodySetup>();
 	FSimpleCollisionElement Box; Box.Type = EBodySetupShapeType::Box; Box.Dimensions = {1, 2, 3}; Box.Transform.Translation = {2, 3, 4};
 	FSimpleCollisionElement Convex; Convex.Type = EBodySetupShapeType::Convex;
@@ -2450,8 +2436,6 @@ TEST(FPhysicsWorldTests, StaticMeshPrefersAuthoredSimpleAndExposesBothRepresenta
 {
 	using namespace Durin;
 	auto* World = CreatePhysicsWorld();
-	if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	auto* Actor = World->SpawnActor<ACameraActor>("DualMeshOwner");
 	auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass(), "DualMesh"));
 	auto* Mesh = DStaticMesh::CreateDebugTriangle(World);
@@ -2480,7 +2464,6 @@ TEST(FPhysicsWorldTests, StaticMeshPrefersAuthoredSimpleAndExposesBothRepresenta
 TEST(FPhysicsBodySetupTests, ExplicitQueriesRespectAvailabilityAndRejectInvalidSelections)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	auto* Body = NewObject<DBodySetup>(); ASSERT_TRUE(Body->SetBox(FVector3(1)));
 	Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 	FPhysicsBodyDesc Desc; EXPECT_FALSE(Body->PopulateCollisionGeometry(Desc, FTransform()));
@@ -2514,7 +2497,6 @@ TEST(FPhysicsBodySetupTests, ExplicitQueriesRespectAvailabilityAndRejectInvalidS
 TEST(FPhysicsBodySetupTests, PrimitiveSettersUseOneAggregateAndClearWithoutHiddenFallback)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	auto* Body = NewObject<DBodySetup>();
 	for (const auto Type : {EBodySetupShapeType::Box, EBodySetupShapeType::Sphere, EBodySetupShapeType::Capsule})
 	{
@@ -2554,7 +2536,6 @@ TEST(FPhysicsBodySetupTests, PrimitiveSettersUseOneAggregateAndClearWithoutHidde
 TEST(FPhysicsBodySetupTests, StaticMeshPublishesCompleteAggregateWithOneWorldTransform)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	auto* Mesh = NewObject<DStaticMesh>();
 	auto* Body = NewObject<DBodySetup>(Mesh, "BodySetup");
 	FSimpleCollisionElement Box;
@@ -2595,7 +2576,6 @@ TEST(FPhysicsBodySetupTests, StaticMeshPublishesCompleteAggregateWithOneWorldTra
 TEST(FPhysicsBodySetupTests, UnifiedPrimitiveQueriesApplyElementAndWorldTransformsOnce)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	auto* Body = NewObject<DBodySetup>();
 	for (const auto Type : {EBodySetupShapeType::Box, EBodySetupShapeType::Sphere, EBodySetupShapeType::Capsule})
 	{
@@ -2640,7 +2620,6 @@ TEST(FPhysicsBodySetupTests, UnifiedPrimitiveQueriesApplyElementAndWorldTransfor
 TEST(FPhysicsBodySetupTests, CollisionPolicyEditsLeavePackageDirtyingToTheCaller)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/CollisionPolicy/", .Owner = EMountOwner::Test,
 		.Root = Testing::GetTestWorkDirectory() / "CollisionPolicy", .bContentWritable = true}};
 	Testing::FScopedMountRegistryFixture MountFixture(Mounts);
@@ -2668,7 +2647,6 @@ TEST(FPhysicsBodySetupTests, CollisionPolicyEditsLeavePackageDirtyingToTheCaller
 TEST(FPhysicsBodySetupTests, PrimitiveAggregatePackagesAndDuplicatesPreserveGeometry)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	const auto Root = Testing::GetTestWorkDirectory() / "UnifiedSimplePackages";
 	Testing::RegisterMountPointForTests("/UnifiedSimplePackages/", Root.generic_string() + "/");
 	for (uint32 Kind = 0; Kind < 4; ++Kind)
@@ -2703,7 +2681,6 @@ TEST(FPhysicsBodySetupTests, PrimitiveAggregatePackagesAndDuplicatesPreserveGeom
 TEST(FPhysicsBodySetupTests, AuthoringEntriesShareSelectionAndDoNotRepublishIdenticalData)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	for (const auto Mode : {EBodySetupCollisionSourceMode::ConvexHullFromLOD0, EBodySetupCollisionSourceMode::TriangleMeshFromLOD0})
 	{
 		auto* Body = NewObject<DBodySetup>();
@@ -2739,7 +2716,6 @@ TEST(FPhysicsBodySetupTests, AuthoringEntriesShareSelectionAndDoNotRepublishIden
 TEST(FPhysicsBodySetupTests, UnifiedPrimitiveArchivesReconstructGeometryAndTraceMode)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	auto* Source = NewObject<DBodySetup>();
 	for (const bool bAggregateAuthoring : {false, true})
 	{

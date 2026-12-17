@@ -23,25 +23,3 @@
 #include "Thumbnail/TextureCubeThumbnailRenderer.h"
 #include "Texture/TextureCubeRenderResource.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
-
-
-namespace
-{
-	class FScopedPreviewMeshCompiler
-	{
-	public:
-		FScopedPreviewMeshCompiler()
-		{
-			InitializeDObjectSystem();
-			if (Durin::GetStaticMeshCompilationManagerDiagnostics().bAcceptingRequests) return;
-			auto& Aggregate = Durin::FAssetCompilingManager::Get();
-			Aggregate.Start();
-			Registration = Aggregate.RegisterCompiler({
-				.Name = Durin::FName("Durin.StaticMesh"),
-				.AssetClasses = {Durin::DStaticMesh::StaticClass()},
-				.Manager = Durin::AssetPrivate::CreateStaticMeshCompilingManager()}).Handle;
-		}
-	private:
-		Durin::FAssetCompilerRegistrationHandle Registration;
-	};
-}

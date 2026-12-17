@@ -9,7 +9,6 @@
 TEST(FPackageAssetTests, PackageSerializationFailurePreservesOutputAcrossRetry)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	Testing::FScopedMountRegistryFixture Mounts;
 	ASSERT_TRUE(Mounts.IsValid());
 	Testing::RegisterMountPointForTests("/CodecCauseTests/",

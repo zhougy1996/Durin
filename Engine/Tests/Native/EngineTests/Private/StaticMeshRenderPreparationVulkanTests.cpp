@@ -1,6 +1,6 @@
 #include "RenderTracing.h"
 #include <iomanip>
-#include "NativeTaskScheduler.h"
+#include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
 #include "../../MaterialTestCompilation.h"
 #include "PreDisplayReadbackTestSupport.h"
@@ -552,21 +552,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 
 TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecomputesPerViewFacts)
 {
-	if (!Durin::GIsGameThreadIdInitialized)
-	{
-		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-		Durin::GIsGameThreadIdInitialized = true;
-	}
-	struct FScopedScheduler
-	{
-		bool bOwned = false;
-		~FScopedScheduler() { if (bOwned) Durin::ShutdownTaskScheduler(); }
-	} Scheduler;
-	if (!Durin::IsTaskSchedulerRunning())
-	{
-		ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
-		Scheduler.bOwned = true;
-	}
+	Durin::Testing::FScopedTaskEnvironment Scheduler;
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
@@ -6200,7 +6186,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, RepeatedVulkanInitializationPreser
 {
 	using namespace Durin;
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedTestTaskScheduler Scheduler;
+	Durin::Testing::FScopedTaskEnvironment Scheduler;
 	std::optional<bool> ValidationActive;
 	for (uint32 Cycle = 0; Cycle < 8; ++Cycle)
 	{
@@ -6294,9 +6280,8 @@ namespace
 TEST(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLODsBeforeVisibility)
 {
 	using namespace Durin;
-	Durin::Testing::FScopedTestTaskScheduler Scheduler;
+	Durin::Testing::FScopedTaskEnvironment Scheduler;
 	Tests::FScopedComponentPSOPrecacheMode PrecacheMode(EComponentPSOPrecacheMode::Disabled);
-	GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
 	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
@@ -6636,7 +6621,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ColdShaderPublicationSurvivesMapRe
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	Durin::Testing::FScopedTestTaskScheduler Scheduler;
+	Durin::Testing::FScopedTaskEnvironment Scheduler;
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::RHIInit(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);

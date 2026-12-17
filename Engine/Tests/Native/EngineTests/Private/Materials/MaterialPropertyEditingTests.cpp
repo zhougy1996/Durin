@@ -18,7 +18,6 @@
 TEST(FMaterialPropertyEditingTests, OwnedParametersShareIdentityAndRejectConflictingNamesAtomically)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionScalarParameter> Owner(NewObject<DMaterialExpressionScalarParameter>());
@@ -49,7 +48,6 @@ TEST(FMaterialPropertyEditingTests, OwnedParametersShareIdentityAndRejectConflic
 
 TEST(FMaterialPropertyEditingTests, CustomDeclarationOverridesRetainOrphansAndRejectRetyping)
 {
-	InitializeDObjectSystem();
 	auto* Root = Durin::NewObject<Durin::DMaterial>();
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -135,7 +133,6 @@ TEST(FMaterialPropertyEditingTests, CustomDeclarationValidationIsBoundedAndCheck
 
 TEST(FMaterialPropertyEditingTests, StaticMeshUsesReflectedMaterialSlotSchema)
 {
-	InitializeDObjectSystem();
 	const auto GetMaterialSlotStruct = [](Durin::DClass* MeshClass) {
 		auto* Slots = static_cast<Durin::FArrayProperty*>(
 			MeshClass->FindPropertyByName("MaterialSlots"));
@@ -154,7 +151,6 @@ TEST(FMaterialPropertyEditingTests, StaticMeshUsesReflectedMaterialSlotSchema)
 
 TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanceInheritance)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial* Base = Durin::NewObject<Durin::DMaterial>();
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -223,7 +219,6 @@ TEST(FMaterialPropertyEditingTests, StaticPropertiesHaveStableDefaultsAndInstanc
 
 TEST(FMaterialPropertyEditingTests, BuiltinRecipeHasStableIdentityOrderAndMetadata)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial* Material = MakeExpandedMaterial("SchemaMaterial");
 	const std::span Definitions = Material->GetParameterDefinitions();
 	ASSERT_EQ(Definitions.size(), 48u);
@@ -382,7 +377,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedPositionalMaterialOverrideUsesShare
 
 TEST(FMaterialPropertyEditingTests, PositionalMaterialOverridesResolveDefaultsAndSurviveMeshSwitches)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial* First = MakeExpandedMaterial("FirstReflectedSlotMaterial");
 	Durin::DMaterial* Second = MakeExpandedMaterial("SecondReflectedSlotMaterial");
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle(nullptr);
@@ -450,7 +444,6 @@ TEST(FMaterialPropertyEditingTests, PositionalMaterialOverridesResolveDefaultsAn
 
 TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverrides)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial* Material = Durin::NewObject<Durin::DMaterial>();
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	Durin::DStaticMeshComponent* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
@@ -498,7 +491,6 @@ TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverri
 TEST(FMaterialPropertyEditingTests, ReflectedConstantDragSubmitsFinalValueOnceOnRelease)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Prototype(NewObject<DMaterialExpressionScalarConstant>());
@@ -556,7 +548,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantDragSubmitsFinalValueOnceOn
 TEST(FMaterialPropertyEditingTests, ReflectedConstantValueEditPreservesExpressionIdentityAcrossUndoRedo)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Prototype(
@@ -595,7 +586,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantValueEditPreservesExpressio
 
 TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidatesRenderDataAcrossUndoRedo)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial* Material = MakeExpandedMaterial("TransactionalMaterial");
 	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::Opacity).Value, Durin::FName("ScalarValue"));
 	ASSERT_TRUE(Target.has_value());
@@ -633,7 +623,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidate
 
 TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksPresentedOwnerSeparatelyFromEditTarget)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterialInstance* Owner = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DMaterial* Material = MakeExpandedMaterial("PropertyViewTarget");
 	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetBuiltinParameterIds(Durin::AssetForge::Builtins::MaterialParameters::EMaterialBuiltinParameterRole::Opacity).Value, Durin::FName("ScalarValue"));
@@ -672,7 +661,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksPresentedOwnerSep
 
 TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideStructureInSharedHistory)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial* Base = MakeExpandedMaterial("TransactionalOverrideBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
@@ -706,7 +694,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideS
 TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestoreIndependentIntent)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedMaterial("ReflectedPropertyBase");
 	ASSERT_NE(Base, nullptr);
 	auto* Instance = NewObject<DMaterialInstanceConstant>();
@@ -757,7 +744,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestore
 
 TEST(FMaterialPropertyEditingTests, UnknownAndMismatchedSettersDoNotInvalidateRenderState)
 {
-	InitializeDObjectSystem();
 	Durin::DMaterial* Material = Durin::NewObject<Durin::DMaterial>();
 	const uint64 Version = Material->GetRenderChangeCount();
 	EXPECT_FALSE(Material->SetScalarParameterValue(Durin::FName("UnknownParameter"), 0.25f));
@@ -769,7 +755,6 @@ TEST(FMaterialPropertyEditingTests, UnknownAndMismatchedSettersDoNotInvalidateRe
 
 TEST(FMaterialPropertyEditingTests, ParentHookRejectsCyclesWithoutCreatingHistory)
 {
-	InitializeDObjectSystem();
 	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DMaterialInstance* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(First->SetParentEditorOnly(Second));
@@ -885,7 +870,6 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonical
 
 TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObjectGraphs)
 {
-	InitializeDObjectSystem();
 	(void)Durin::Z_Construct_DStruct_FVector4();
 	uint32 ProductionStructCount = 0;
 	for (auto* Struct : Durin::GDObjectArray.GetObjectsOfClass<Durin::DStruct>(Durin::EObjectQueryScope::IncludeTemplates))

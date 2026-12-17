@@ -61,7 +61,6 @@ namespace
 
 TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMetadata)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Game/", ".");
 	Durin::FByteBuffer Main;
@@ -98,7 +97,6 @@ TEST(FPackageRegistryContractTests, FrontMatterProjectsPackageAndTopLevelAssetMe
 
 TEST(FPackageRegistryContractTests, ProjectionRequiresIdentityAndExactBulkExtent)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Game/", ".");
 	Durin::FByteBuffer Main;
@@ -128,7 +126,6 @@ TEST(FPackageRegistryContractTests, ProjectionRequiresIdentityAndExactBulkExtent
 
 TEST(FPackageRegistryContractTests, ProductionProjectionRejectsRetiredV7)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Game/", ".");
 	Durin::FByteBuffer Retired, Bulk;
@@ -145,7 +142,6 @@ TEST(FPackageRegistryContractTests, ProductionProjectionRejectsRetiredV7)
 
 TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetadataCache)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	const std::filesystem::path WorkRoot =
 		Durin::Testing::GetTestWorkDirectory() / "PackageLevelRegistry";
 	const std::filesystem::path ContentRoot = WorkRoot / "Content";
@@ -282,7 +278,6 @@ TEST(FPackageRegistryContractTests, RefreshUsesOnlyFrontMatterAndOnePackageMetad
 
 TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPublications)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	const auto WorkRoot = Durin::Testing::GetTestWorkDirectory() / "MultiAssetRedirects";
 	Durin::Testing::RemoveTestWorkDirectory(WorkRoot);
 	const auto ContentRoot = WorkRoot / "Content";
@@ -429,7 +424,6 @@ TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPub
 
 TEST(FPackageRegistryContractTests, ProjectionFenceBlocksEveryRedirectHop)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	const auto WorkRoot = Durin::Testing::GetTestWorkDirectory() / "ProjectionFences";
 	Durin::Testing::RemoveTestWorkDirectory(WorkRoot);
 	std::filesystem::create_directories(WorkRoot / "Content");
@@ -510,7 +504,6 @@ TEST(FPackageRegistryContractTests, ProjectionFenceBlocksEveryRedirectHop)
 
 TEST(FPackageRegistryContractTests, SingleAssetPackageWithInvalidAssetPathReturnsNotFound)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Owned/", ".");
 	const auto PackagePath = Path("/Owned/InvalidAsset");
@@ -539,7 +532,6 @@ TEST(FPackageRegistryContractTests, SingleAssetPackageWithInvalidAssetPathReturn
 
 TEST(FPackageRegistryContractTests, OwnedQueriesResolveUnloadedTypesAndExactRedirectSuffixes)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	Durin::Testing::FScopedMountRegistryFixture Mounts;
 	Durin::Testing::RegisterMountPointForTests("/Owned/", ".");
 	auto Object = [](std::string_view Value) {
@@ -591,7 +583,6 @@ TEST(FPackageRegistryContractTests, OwnedQueriesResolveUnloadedTypesAndExactRedi
 
 TEST(FPackageRegistryContractTests, AssetsSavedUpdatesCurrentRecordsAndPreservesUnrelatedReferences)
 {
-	Testing::InitializeDObjectSystemForTests();
 	const auto Root = Testing::CreateTestFixtureDirectory("AssetsSaved");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Saved/", Root.generic_string() + "/");

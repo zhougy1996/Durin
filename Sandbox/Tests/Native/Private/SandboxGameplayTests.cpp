@@ -1,4 +1,4 @@
-#include "NativeAssetRuntimeTestSupport.h"
+#include "NativeAssetEnvironment.h"
 #include "Actors/PlayerStart.h"
 #include "Actors/CameraActor.h"
 #include "Components/CameraComponent.h"
@@ -62,11 +62,12 @@ namespace Durin::Sandbox
 
 namespace
 {
-	class FSandboxGameplayEnvironment final : public testing::Environment
+	class FSandboxGameplayEnvironment final : public Durin::Testing::FAssetEnvironment
 	{
 	public:
 		auto TearDown() -> void override
 		{
+			FAssetEnvironment::TearDown();
 			// Worlds are retired by the cases. Release module-owned registrations
 			// while their registries are alive, before process-static destruction.
 			Durin::FModuleManager::Get().ShutdownModulesAtExit();
@@ -108,7 +109,6 @@ namespace
 
 	auto CreateGameplayWorld(bool bAddFloor = true) -> Durin::DWorld*
 	{
-		Durin::Testing::InitializeAssetSystemForTests();
 		ResolveSandboxGameMode();
 		EXPECT_NE(Durin::FModuleManager::Get().LoadModule("Engine"), nullptr);
 		auto* World = Durin::NewObject<Durin::DWorld>();
@@ -162,7 +162,6 @@ namespace
 
 TEST(FSandboxGameplayReflectionTests, ResolvesExactConcreteRolesAcrossTheProjectModule)
 {
-	Durin::Testing::InitializeAssetSystemForTests();
 	Durin::DClass* GameModeClass = ResolveSandboxGameMode();
 	ASSERT_NE(GameModeClass, nullptr);
 	EXPECT_EQ(GameModeClass->GetQualifiedName().ToString(), "Durin::Sandbox::ADefaultGameMode");
@@ -177,7 +176,6 @@ TEST(FSandboxGameplayReflectionTests, ResolvesExactConcreteRolesAcrossTheProject
 
 TEST(FSandboxGameplayInputTests, MapsDigitalCancellationJumpEdgesAndMouseDelta)
 {
-	Durin::Testing::InitializeAssetSystemForTests();
 	ResolveSandboxGameMode();
 	Durin::Sandbox::ADefaultPlayerController Controller(Durin::FObjectInitializer::Get());
 	Durin::FGameInputState Input;
@@ -202,7 +200,6 @@ TEST(FSandboxGameplayInputTests, MapsDigitalCancellationJumpEdgesAndMouseDelta)
 TEST(FSandboxGameplayInputTests, ReboundMovementAndInteractUseActions)
 {
 	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
 	ResolveSandboxGameMode();
 	Sandbox::ADefaultPlayerController Controller(FObjectInitializer::Get());
 	FGameInputState Input;
@@ -230,7 +227,6 @@ TEST(FSandboxGameplayInputTests, ReboundMovementAndInteractUseActions)
 
 TEST(FSandboxGameplayInputTests, SuppressesOnlyMinorAxisMouseCrosstalk)
 {
-	Durin::Testing::InitializeAssetSystemForTests();
 	ResolveSandboxGameMode();
 	auto BuildLook = [](const Durin::FVector2d& Delta) {
 		Durin::Sandbox::ADefaultPlayerController Controller(Durin::FObjectInitializer::Get());

@@ -364,7 +364,6 @@ TEST(FSplineCurveTests, ImmutableSnapshotSupportsConcurrentReads)
 
 TEST(FSplineComponentTests, PublishesWorldSpaceSamplesAndChangeFlags)
 {
-	InitializeDObjectSystem();
 	auto* Spline = Durin::NewObject<Durin::DSplineComponent>(Durin::GetTransientPackage(), "Spline");
 	int Notifications = 0;
 	const auto Listener = Spline->AddSplineMutationListener([&](auto, auto) { ++Notifications; });
@@ -398,7 +397,6 @@ TEST(FSplineComponentTests, PublishesWorldSpaceSamplesAndChangeFlags)
 TEST(FSplineComponentTests, RejectsInvalidBulkCandidatesWithoutChangingPublishedState)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	const auto Root = Testing::CreateTestFixtureDirectory("AtomicSplinePackages");
 	Testing::RegisterMountPointForTests("/AtomicSplineTests/", Root.generic_string() + "/");
 	FPackagePath Path;
@@ -469,7 +467,6 @@ TEST(FSplineComponentTests, RejectsInvalidBulkCandidatesWithoutChangingPublished
 TEST(FSplineEditingTests, ComponentHistoryRestoresPointsAcrossRecordedReorder)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	Tests::FTestEditorTransactorOwner History;
 	const auto Original = Spline->GetSplinePoints();
@@ -502,7 +499,6 @@ TEST(FSplineEditingTests, ComponentHistoryRestoresPointsAcrossRecordedReorder)
 TEST(FSplineEditingTests, ReplayPublishesEachSplineOnceAfterBothCurvesAreRestored)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner History;
 	TStrongObjectPtr<DSplineComponent> First(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	TStrongObjectPtr<DSplineComponent> Second(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
@@ -540,7 +536,6 @@ TEST(FSplineEditingTests, ReplayPublishesEachSplineOnceAfterBothCurvesAreRestore
 TEST(FSplineEditingTests, WholeCurveUndoAndRedoAcrossUnrecordedReorder)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	Tests::FTestEditorTransactorOwner History;
 	const auto Original = Spline->GetSplinePoints();
@@ -562,7 +557,6 @@ TEST(FSplineEditingTests, WholeCurveUndoAndRedoAcrossUnrecordedReorder)
 
 TEST(FSplineComponentTests, DuplicateObjectPreservesPointsAndPublishesSnapshot)
 {
-	InitializeDObjectSystem();
 	auto* Source = Durin::NewObject<Durin::DSplineComponent>();
 	Durin::FSplinePoint First = MakePoint({2.0, 3.0, 4.0}, Durin::ESplineSegmentInterpolation::Cubic,
 		Durin::ESplineTangentMode::ManualBroken);
@@ -588,7 +582,6 @@ TEST(FSplineComponentTests, DuplicateObjectPreservesPointsAndPublishesSnapshot)
 
 TEST(FSplineEditingTests, SharedTransactionsPublishSnapshotsAndPreserveStablePaths)
 {
-	InitializeDObjectSystem();
 	auto* Spline = Durin::NewObject<Durin::DSplineComponent>();
 	Spline->SetSplinePoints({MakePoint({0.0, 0.0, 0.0}, Durin::ESplineSegmentInterpolation::Linear),
 		MakePoint({10.0, 0.0, 0.0}, Durin::ESplineSegmentInterpolation::Linear)});
@@ -632,7 +625,6 @@ TEST(FSplineEditingTests, SharedTransactionsPublishSnapshotsAndPreserveStablePat
 TEST(FSplineEditingTests, StructuralUndoAndRedoRestoreOrderAndInvalidateOldIndices)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DSplineComponent> Spline(NewObject<DSplineComponent>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transactional));
 	const auto Before = Spline->GetSplinePoints();
@@ -653,7 +645,6 @@ TEST(FSplineEditingTests, StructuralUndoAndRedoRestoreOrderAndInvalidateOldIndic
 
 TEST(FSplineMeshActorEditingTests, InterruptedDragUndoAndRedoRecreateSegmentsWithStableSourceKeys)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "SplineMeshActorEditing";
 	static std::unordered_set<std::filesystem::path> InitializedRoots;
 	if (InitializedRoots.insert(Root).second)
@@ -720,7 +711,6 @@ TEST(FSplineMeshActorEditingTests, InterruptedDragUndoAndRedoRecreateSegmentsWit
 
 TEST(FSplineComponentTests, LevelPackageRoundTripsControlPointsAndLoopKey)
 {
-	InitializeDObjectSystem();
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "SplineLevels";
 	static std::unordered_set<std::filesystem::path> InitializedRoots;
 	if (InitializedRoots.insert(Root).second)
@@ -812,7 +802,6 @@ TEST(FSplineCurveTests, DistanceTableResolvesNonuniformCollinearAndInflectedCubi
 TEST(FSplineMeshActorEditingTests, ActorModifyRestoresInputsAfterGeneratedComponentsRetire)
 {
 	using namespace Durin; using namespace Durin;
-	InitializeDObjectSystem();
 	auto* Level = NewObject<DLevel>();
 	TStrongObjectPtr<DLevel> Root(Level);
 	auto* Actor = Level->SpawnActor<ASplineMeshActor>("GeneratedTransactionActor");

@@ -17,7 +17,7 @@ durin_add_native_test(RoadSceneIntegrationTests
 	KIND integration
 	DOMAINS road-scene
 	MODULES roadweaver
-	ENVIRONMENTS asset-build
+	ENVIRONMENTS asset-build-modules
 	SOURCES Private/RoadSceneIntegrationTests.cpp
 	LIBRARIES RoadWeaver Engine ${_road_scene_editor_libraries}
 	${_road_scene_rationale}

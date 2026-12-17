@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DynamicRHI.h"
-#include "NativeTaskScheduler.h"
+#include "NativeTaskEnvironment.h"
 #include "RHICapabilities.h"
 #include "RHICommandList.h"
 #include "RHICompletion.h"
@@ -19,7 +19,7 @@
 
 namespace Durin::RHICommandListTest
 {
-	using FScheduledCommandListTests = Testing::TTaskSchedulerTest<2>;
+	using FScheduledCommandListTests = Testing::FTaskTest;
 
 	inline auto MakeByteVector(std::initializer_list<uint8> Values) -> FByteBuffer
 	{

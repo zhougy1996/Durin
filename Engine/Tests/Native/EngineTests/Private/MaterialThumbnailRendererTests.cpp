@@ -63,7 +63,6 @@ namespace
 
 TEST(FMaterialThumbnailRendererTests, ReflectedRegistrationOwnsRendererUntilWithdrawalAndGarbageCollection)
 {
-	InitializeDObjectSystem();
 	Durin::DThumbnailManager Manager;
 	auto Registered = Manager.RegisterCustomRenderer(Durin::DMaterial::StaticClass(),
 		Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
@@ -84,7 +83,6 @@ TEST(FMaterialThumbnailRendererTests, ReflectedRegistrationOwnsRendererUntilWith
 
 TEST(FMaterialThumbnailRendererTests, ReflectedRegistrationRejectsAbstractAndUnrelatedClasses)
 {
-	InitializeDObjectSystem();
 	Durin::DThumbnailManager Manager;
 	EXPECT_FALSE(Manager.RegisterCustomRenderer(nullptr, Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass()));
 	EXPECT_FALSE(Manager.RegisterCustomRenderer(Durin::DMaterial::StaticClass(), nullptr));
@@ -95,7 +93,6 @@ TEST(FMaterialThumbnailRendererTests, ReflectedRegistrationRejectsAbstractAndUnr
 
 TEST(FMaterialThumbnailRendererTests, ModuleStartupPublishesIndependentRenderersWithoutSharedToolkits)
 {
-	InitializeDObjectSystem();
 	auto& ThumbnailManager = Durin::GetDefaultThumbnailManager();
 	Durin::FMaterialEditorModule Module;
 	Durin::FModuleTestHarness Harness("MaterialEditor");
@@ -110,9 +107,6 @@ TEST(FMaterialThumbnailRendererTests, ModuleStartupPublishesIndependentRenderers
 
 TEST(FMaterialThumbnailRendererTests, RendererConflictDoesNotAffectIndependentModuleContributions)
 {
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	Durin::DThumbnailManager ThumbnailManager;
 	std::string Error;
 	auto Existing = ThumbnailManager.RegisterCustomRenderer(Durin::DMaterialInstanceConstant::StaticClass(), Durin::MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
@@ -304,12 +298,6 @@ TEST(FMaterialThumbnailRendererTests,
 	RendererUsesCurrentMaterialWhileWaitingForSphereCompilation)
 {
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
-	if (!Durin::IsMaterialCompilationAcceptingRequests())
-		if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	Durin::Testing::FScopedMountRegistryFixture SavedMountRegistry;
 	Durin::FMountPaths::InitDefaultMountPoints();
 	std::string Error;

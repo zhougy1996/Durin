@@ -80,7 +80,6 @@ namespace
 	template<typename T = DObject>
 	auto MakeFunctionClass(const char* Name, DClass* Base = nullptr) -> DClass*
 	{
-		Testing::InitializeDObjectSystemForTests();
 		auto* Class = new DClass(EC_StaticConstructor, Name, sizeof(T), alignof(T),
 			EObjectFlags::NoFlags, EClassFlags::NoClassDefaultObject, EClassCastFlags::DClass,
 			&InternalConstructor<T>);
@@ -282,7 +281,6 @@ TEST(DFunctionReflectionTests, NestedProcessEventBuildsAndRestoresNativeFrames)
 
 TEST(DFunctionReflectionTests, NativeDefaultsDoNotChangeBufferInitializationOrDispatch)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<FunctionFixtures::DParameterTarget> Target(NewObject<FunctionFixtures::DParameterTarget>());
 	EXPECT_EQ(Target->NativeDefault(), 17);
 	const auto* Function = Target->GetClass()->FindFunctionByName("NativeDefault");
@@ -298,7 +296,6 @@ TEST(DFunctionReflectionTests, NativeDefaultsDoNotChangeBufferInitializationOrDi
 
 TEST(DFunctionReflectionTests, GeneratedMethodSelectionIgnoresOrdinaryOverloads)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<FunctionFixtures::DParameterTarget> Target(NewObject<FunctionFixtures::DParameterTarget>());
 	const auto* Function = Target->GetClass()->FindFunctionByName("Overloaded");
 	ASSERT_NE(Function, nullptr);
@@ -311,7 +308,6 @@ TEST(DFunctionReflectionTests, GeneratedMethodSelectionIgnoresOrdinaryOverloads)
 TEST(DFunctionReflectionTests, ReflectedLiteralDefaultsAreTypedOwnedAndExplicit)
 {
 	using namespace FunctionFixtures;
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>(Durin::GetTransientPackage(), "LiteralDefaults"));
 	const auto* Function = Target->GetClass()->FindFunctionByName("LiteralDefaults");
 	ASSERT_NE(Function, nullptr);
@@ -351,7 +347,6 @@ TEST(DFunctionReflectionTests, ReflectedLiteralDefaultsAreTypedOwnedAndExplicit)
 
 TEST(DFunctionReflectionTests, DefaultRequestsPreflightAllIndexesWithoutPartialWrites)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<FunctionFixtures::DParameterTarget> Target(NewObject<FunctionFixtures::DParameterTarget>());
 	const auto* Function = Target->GetClass()->FindFunctionByName("PartialDefault");
 	ASSERT_NE(Function, nullptr);
@@ -405,7 +400,6 @@ TEST(DFunctionReflectionTests, DefaultRequestsPreflightAllIndexesWithoutPartialW
 TEST(DFunctionReflectionTests, DefaultsFollowEffectiveDescriptorsRatherThanNativeOverrideDeclarations)
 {
 	using namespace FunctionFixtures;
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DParameterDerived> Annotated(NewObject<DParameterDerived>());
 	const auto* Function = Annotated->GetClass()->FindFunctionByName("NativeDefault");
 	ASSERT_NE(Function, nullptr);
@@ -485,7 +479,6 @@ TEST(DFunctionReflectionTests, DefaultLinkValidationChecksRolesEnumsAndNullObjec
 
 TEST(DFunctionReflectionTests, GeneratedStringArgumentsReferenceOutputAndReturnUseInitializedStorage)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<FunctionFixtures::DParameterTarget> Target(NewObject<FunctionFixtures::DParameterTarget>());
 	const auto* Function = Target->GetClass()->FindFunctionByName("Combine");
 	ASSERT_NE(Function, nullptr);
@@ -516,7 +509,6 @@ TEST(DFunctionReflectionTests, GeneratedStringArgumentsReferenceOutputAndReturnU
 
 TEST(DFunctionReflectionTests, GeneratedThunkAcceptsBorrowedCompilerLaidOutParameterAggregate)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<FunctionFixtures::DParameterTarget> Target(NewObject<FunctionFixtures::DParameterTarget>());
 	const auto* Function = Target->GetClass()->FindFunctionByName("Combine");
 	ASSERT_NE(Function, nullptr);
@@ -530,7 +522,6 @@ TEST(DFunctionReflectionTests, GeneratedThunkAcceptsBorrowedCompilerLaidOutParam
 
 TEST(DFunctionReflectionTests, GeneratedReturnOnlyReferenceOnlyAndMixedAlignmentSignaturesDispatch)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<FunctionFixtures::DParameterTarget> Target(NewObject<FunctionFixtures::DParameterTarget>());
 	const auto* Read = Target->GetClass()->FindFunctionByName("ReadValue");
 	ASSERT_NE(Read, nullptr);
@@ -557,7 +548,6 @@ TEST(DFunctionReflectionTests, GeneratedReturnOnlyReferenceOnlyAndMixedAlignment
 
 TEST(DFunctionReflectionTests, GeneratedNameAndGuidValuesRoundTrip)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<FunctionFixtures::DParameterTarget> Target(NewObject<FunctionFixtures::DParameterTarget>());
 	const auto* GuidFunction = Target->GetClass()->FindFunctionByName("EchoGuid");
 	ASSERT_NE(GuidFunction, nullptr);
@@ -576,7 +566,6 @@ TEST(DFunctionReflectionTests, GeneratedNameAndGuidValuesRoundTrip)
 
 TEST(DFunctionReflectionTests, ParameterizedVirtualOverridePreservesSlotAndIgnoresParameterNames)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<FunctionFixtures::DParameterDerived> Target(NewObject<FunctionFixtures::DParameterDerived>());
 	const auto* Base = FunctionFixtures::DParameterTarget::StaticClass()->FindFunctionByName("Scale");
 	const auto* Derived = Target->GetClass()->FindFunctionByName("Scale");
@@ -681,7 +670,6 @@ TEST(DFunctionReflectionTests, FailedOverrideBatchDoesNotAdmitEarlierLocalFuncti
 #if GTEST_HAS_DEATH_TEST
 TEST(DFunctionReflectionTests, LinkedMetadataRejectsLayoutChainFlagsAndValueOperationMutation)
 {
-	Testing::InitializeDObjectSystemForTests();
 	auto* Function = const_cast<DFunction*>(FunctionFixtures::DParameterTarget::StaticClass()->FindFunctionByName("Combine"));
 	auto* Property = const_cast<FProperty*>(Function->GetParameterProperty(0));
 	EXPECT_DEATH(Function->SetStructureLayout(1, 1), "linked and cannot be modified");
@@ -892,7 +880,6 @@ TEST(DFunctionReflectionTests, ParameterBufferRejectsTypedAccessWithTheWrongRefl
 
 TEST(DFunctionReflectionTests, GeneratedObjectParametersAndReturnsPreserveIdentityAndNull)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
 	TStrongObjectPtr<DParameterDerived> Value(NewObject<DParameterDerived>());
@@ -917,7 +904,6 @@ TEST(DFunctionReflectionTests, GeneratedObjectParametersAndReturnsPreserveIdenti
 
 TEST(DFunctionReflectionTests, GeneratedStructReferencesReturnAndVirtualDispatchUseNativeValueSemantics)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	TStrongObjectPtr<DParameterDerived> Target(NewObject<DParameterDerived>());
 	const auto* Base = DParameterTarget::StaticClass()->FindFunctionByName("Transform");
@@ -943,7 +929,6 @@ TEST(DFunctionReflectionTests, GeneratedStructReferencesReturnAndVirtualDispatch
 
 TEST(DFunctionReflectionTests, ObjectInputOutputReferencesAndIntrinsicStructReturnsUseTypedStorage)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
 	TStrongObjectPtr<DObject> Previous(NewObject<DObject>());
@@ -965,7 +950,6 @@ TEST(DFunctionReflectionTests, ObjectInputOutputReferencesAndIntrinsicStructRetu
 
 TEST(DFunctionReflectionTests, NestedMapArrayStructParametersRoundTripAndDestroyEveryElement)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	using FPayloadMap = std::unordered_map<std::string, std::vector<FFunctionPayload>>;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
@@ -992,7 +976,6 @@ TEST(DFunctionReflectionTests, NestedMapArrayStructParametersRoundTripAndDestroy
 
 TEST(DFunctionReflectionTests, LiveBuffersKeepNestedObjectInputsOutputsAndReturnsReachable)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	using FPayloadMap = std::unordered_map<std::string, std::vector<FFunctionPayload>>;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
@@ -1090,7 +1073,6 @@ TEST(DFunctionReflectionTests, CachedReturnSchemaRunsNativeStructCollectorsWitho
 
 TEST(DFunctionReflectionTests, BorrowedObjectCallRequestsCollectionAndOwnedReturnSurvivesSafePoint)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
 	const auto* Function = Target->GetClass()->FindFunctionByName("RequestCollectionDuringCall");
@@ -1115,7 +1097,6 @@ TEST(DFunctionReflectionTests, BorrowedObjectCallRequestsCollectionAndOwnedRetur
 
 TEST(DFunctionReflectionTests, CompositeSignatureCompatibilityComparesRecursiveIdentities)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace DurinCodeGen;
 	using namespace FunctionFixtures;
 	auto Signature = []<typename T>() {
@@ -1156,7 +1137,6 @@ TEST(DFunctionReflectionTests, TypedCompositeAccessRejectsSameSizeDifferentEleme
 
 TEST(DFunctionReflectionTests, GeneratedEnumCallsPreserveEveryUnderlyingWidthAndSignedness)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
 	auto Check = [&]<typename T>(const char* Name, T Value) {
@@ -1185,7 +1165,6 @@ TEST(DFunctionReflectionTests, GeneratedEnumCallsPreserveEveryUnderlyingWidthAnd
 
 TEST(DFunctionReflectionTests, NativeEnumRegistryRemovesRetiredResolvers)
 {
-	Testing::InitializeDObjectSystemForTests();
 	enum class ETemporaryNativeEnum : uint8 { Value };
 	EXPECT_EQ(StaticEnum<ETemporaryNativeEnum>(), nullptr);
 	{
@@ -1197,7 +1176,6 @@ TEST(DFunctionReflectionTests, NativeEnumRegistryRemovesRetiredResolvers)
 
 TEST(DFunctionReflectionTests, SoftReferenceCallsPreservePendingAndNullPathsWithoutLoading)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	using FSoft = TSoftObjectPtr<DObject>;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
@@ -1224,7 +1202,6 @@ TEST(DFunctionReflectionTests, SoftReferenceCallsPreservePendingAndNullPathsWith
 
 TEST(DFunctionReflectionTests, LoadedSoftReferencesInEnumMapsDoNotKeepAssetsAlive)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	using FSoftMap = std::unordered_map<EFunctionState, std::vector<TSoftObjectPtr<DObject>>>;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
@@ -1253,7 +1230,6 @@ TEST(DFunctionReflectionTests, LoadedSoftReferencesInEnumMapsDoNotKeepAssetsAliv
 
 TEST(DFunctionReflectionTests, WeakReferenceInputsOutputsAndReturnsRemainNonowningAndPreserveStaleKeys)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	using FWeak = TWeakObjectPtr<DObject>;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
@@ -1285,7 +1261,6 @@ TEST(DFunctionReflectionTests, WeakReferenceInputsOutputsAndReturnsRemainNonowni
 
 TEST(DFunctionReflectionTests, WeakArrayReturnDoesNotBecomeAStrongReference)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	using FWeakArray = std::vector<TWeakObjectPtr<DObject>>;
 	TStrongObjectPtr<DParameterTarget> Target(NewObject<DParameterTarget>());
@@ -1305,7 +1280,6 @@ TEST(DFunctionReflectionTests, WeakArrayReturnDoesNotBecomeAStrongReference)
 
 TEST(DFunctionReflectionTests, EnumAndNonowningReferenceOverridesPreserveSlotsAndNativeDispatch)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	TStrongObjectPtr<DParameterDerived> Target(NewObject<DParameterDerived>());
 	for (const char* Name : {"EchoState", "EchoSoft", "EchoWeak"})
@@ -1334,7 +1308,6 @@ TEST(DFunctionReflectionTests, EnumAndNonowningReferenceOverridesPreserveSlotsAn
 
 TEST(DFunctionReflectionTests, EnumAndReferenceSchemasRejectIdentityAndStorageMismatches)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace FunctionFixtures;
 	using namespace DurinCodeGen;
 	auto Signature = []<typename T>() {
@@ -1382,7 +1355,6 @@ TEST(DFunctionReflectionTests, TypedEnumAndReferenceAccessRejectsWrongNativeIden
 
 TEST(DFunctionReflectionTests, SharedPropertyTypeIdentityIgnoresFieldNamesAndOffsets)
 {
-	Testing::InitializeDObjectSystemForTests();
 	using namespace DurinCodeGen;
 	const auto First = DurinCodeGen::ConstructProperty(FFieldVariant(nullptr), DurinCodeGen::TNativePropertyParams<std::vector<int32>>("First", 0).Params);
 	const auto Renamed = DurinCodeGen::ConstructProperty(FFieldVariant(nullptr), DurinCodeGen::TNativePropertyParams<std::vector<int32>>("Renamed", 16).Params);
@@ -1404,7 +1376,6 @@ TEST(DFunctionReflectionTests, SharedPropertyTypeIdentityIgnoresFieldNamesAndOff
 TEST(DFunctionReflectionTests, NestedPropertyTreeOutlivesGeneratedRecordsWithoutAnOwnershipCycle)
 {
 	using namespace Durin::FunctionFixtures;
-	Testing::InitializeDObjectSystemForTests();
 	using FValues = std::unordered_map<std::string, std::vector<FFunctionPayload>>;
 	struct FArguments { FValues Values; };
 	std::shared_ptr<const FProperty> Retained;
@@ -1435,7 +1406,6 @@ TEST(DFunctionReflectionTests, NestedPropertyTreeOutlivesGeneratedRecordsWithout
 TEST(DFunctionReflectionTests, FunctionMetadataIsAStructBaseWithLocallyOwnedParameterFields)
 {
 	using namespace Durin::FunctionFixtures;
-	Testing::InitializeDObjectSystemForTests();
 	static_assert(std::is_base_of_v<DStructBase, DFunction>);
 	const auto* Function = DParameterTarget::StaticClass()->FindFunctionByName("Combine");
 	ASSERT_NE(Function, nullptr);
@@ -1462,7 +1432,6 @@ TEST(DFunctionReflectionTests, FunctionMetadataIsAStructBaseWithLocallyOwnedPara
 #if GTEST_HAS_DEATH_TEST
 TEST(DFunctionReflectionTests, OwnedPropertyCannotBeReparentedToAnotherMetadataScope)
 {
-	Testing::InitializeDObjectSystemForTests();
 	auto* First = MakeFunctionClass("Tests::DFirstPropertyScope");
 	auto* Second = MakeFunctionClass("Tests::DSecondPropertyScope");
 	auto Property = DurinCodeGen::ConstructProperty(FFieldVariant(nullptr), DurinCodeGen::TNativePropertyParams<int32>("Value", 0).Params);

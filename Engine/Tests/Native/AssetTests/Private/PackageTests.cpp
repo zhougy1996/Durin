@@ -1469,7 +1469,6 @@ namespace
 	auto InitializeAssetTests() -> void
 	{
 		static const bool Initialized = [] {
-			Durin::Testing::InitializeDObjectSystemForTests();
 			(void)DImportMetadataForTest::StaticClass();
 			(void)DReplayImportMetadataForTest::StaticClass();
 			(void)DImportMetadataOwnerForTest::StaticClass();
@@ -4228,7 +4227,6 @@ TEST(FPackageAssetTests, RedirectingSharedTypesPreservesOtherLinkerSignatures)
 	using namespace Durin::AssetPrivate::LinkerSchema;
 	using K = ObjectPackage::EValueKind;
 	using T = ObjectPackage::FPropertyTypeName;
-	Testing::InitializeDObjectSystemForTests();
 	const auto Key = T::TryIntern(K::Name);
 	const auto Old = T::TryIntern(K::Struct, "Tests::OldValue");
 	const auto Map = T::TryIntern(K::Map, {}, 0, std::array{Key, Old});

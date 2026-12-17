@@ -68,7 +68,6 @@ namespace
 
 TEST(FMaterialParameterPanelModelTests, BuildsControlsAndResolvedSourceFromRuntimeSchema)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelSchemaBase");
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -110,7 +109,6 @@ TEST(FMaterialParameterPanelModelTests, BuildsControlsAndResolvedSourceFromRunti
 
 TEST(FMaterialParameterPanelModelTests, IntegerPresentationCanonicalizesSubmittedValues)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelIntegerMaterial");
 	auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Material->SetParentEditorOnly(Base));
@@ -144,7 +142,6 @@ TEST(FMaterialParameterPanelModelTests, IntegerPresentationCanonicalizesSubmitte
 
 TEST(FMaterialParameterPanelModelTests, GuidRootEditsSurviveIndexChangesAndCoalesceOrCancel)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelEditBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
@@ -210,7 +207,6 @@ TEST(FMaterialParameterPanelModelTests, GuidRootEditsSurviveIndexChangesAndCoale
 
 TEST(FMaterialParameterPanelModelTests, ResetAndOrphanRemovalAreTransactional)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelOrphanBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
@@ -284,7 +280,6 @@ TEST(FMaterialParameterPanelModelTests, ResetAndOrphanRemovalAreTransactional)
 
 TEST(FMaterialParameterPanelModelTests, BaseAndTexturePickerValuesUseSharedUndoHistory)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelValueBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
@@ -371,7 +366,6 @@ TEST(FMaterialParameterPanelModelTests, ColorPopupCoalescesReflectedOverridesAnd
 	using namespace Durin::MaterialEditor;
 	using namespace MonaImGui::PropertyEdit;
 	using namespace AssetForge::Builtins::MaterialParameters;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("ColorPopupBase"));
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
@@ -479,7 +473,6 @@ TEST(FMaterialParameterPanelModelTests, ContinuousScalarAndVectorCommitOnEscapeA
 	using namespace Durin::MaterialEditor;
 	using namespace MonaImGui::PropertyEdit;
 	using namespace AssetForge::Builtins::MaterialParameters;
-	InitializeDObjectSystem();
 	for (const auto Role : {EMaterialBuiltinParameterRole::Opacity, EMaterialBuiltinParameterRole::BaseColor})
 	{
 		TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("ContinuousBase"));
@@ -548,7 +541,6 @@ TEST(FMaterialParameterPanelModelTests, QueuedOverrideRejectsRemovedAndReplacedR
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 	using namespace AssetForge::Builtins::MaterialParameters;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("StaleRowBase"));
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
@@ -590,7 +582,6 @@ TEST(FMaterialParameterPanelModelTests, SwitchingOverrideCommitsEachParameterSep
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 	using namespace AssetForge::Builtins::MaterialParameters;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("SwitchOverridesBase"));
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
@@ -630,7 +621,6 @@ TEST(FMaterialParameterPanelModelTests, SwitchingOverrideCommitsEachParameterSep
 
 TEST(FMaterialParameterPanelModelTests, GraphDefaultSessionsRemainParameterScoped)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelIdentityBase");
 	FPropertyTransactionHarness Transactions;
 	Durin::FPropertyView PropertyView;
@@ -680,7 +670,6 @@ TEST(FMaterialParameterPanelModelTests, GraphDefaultSessionsRemainParameterScope
 
 TEST(FMaterialParameterPanelModelTests, RowsFollowParentOverridesAndGraphChanges)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelCacheBase");
 	auto* OtherBase = MakeExpandedBase("PanelCacheOtherBase");
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -726,7 +715,6 @@ TEST(FMaterialParameterPanelModelTests, RowsFollowParentOverridesAndGraphChanges
 
 TEST(FMaterialParameterPanelModelTests, ReflectedDefaultEditsUpdateInheritedValuesAndUndo)
 {
-	InitializeDObjectSystem();
 	auto* Base = MakeExpandedBase("PanelDefaultCacheBase");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
@@ -762,7 +750,6 @@ TEST(FMaterialParameterPanelModelTests, ReflectedDefaultEditsUpdateInheritedValu
 
 TEST(FMaterialParameterPanelModelTests, RootPanelIncludesUnreachableCustomDefaults)
 {
-	InitializeDObjectSystem();
 	auto* Material = Durin::NewObject<Durin::DMaterial>();
 	Durin::FMaterialParameterDefinition Definition;
 	Definition.Id = Durin::FGuid::NewGuid();
@@ -787,7 +774,6 @@ TEST(FMaterialParameterPanelModelTests, RootPanelIncludesUnreachableCustomDefaul
 TEST(FMaterialParameterPanelModelTests, TypedResourceOutputsSkipUnusedUVDependencies)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -823,7 +809,6 @@ TEST(FMaterialParameterPanelModelTests, TypedResourceOutputsSkipUnusedUVDependen
 TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysisAndTracksTransitiveEdits)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Sibling(NewObject<DMaterialInstanceConstant>());
@@ -928,7 +913,6 @@ TEST(FMaterialParameterPanelModelTests, MetadataNotificationsReachEachObserverAc
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("PanelMetadataNotifications"));
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
@@ -958,7 +942,6 @@ TEST(FMaterialParameterPanelModelTests, MetadataNotificationsReachEachObserverAc
 TEST(FMaterialParameterPanelModelTests, ParentPackageReplacementInvalidatesRetainedRows)
 {
 	using namespace Durin;
-	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("ParameterPanelReload");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/ParameterPanelReload/", .Owner = EMountOwner::Test,

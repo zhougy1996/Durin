@@ -26,10 +26,8 @@ namespace Durin::MaterialEditor
 
 TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPreviewsBeforeDestruction)
 {
-	InitializeDObjectSystem();
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests()) Durin::InitializeAssetCompilingManager();
 	FMaterialPreviewHarness Harness;
 	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
 	std::string Error;
@@ -74,8 +72,6 @@ TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 
 TEST(FMaterialPreviewTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageCollectionAndTeardown)
 {
-	InitializeDObjectSystem();
-	FScopedPreviewMeshCompiler MeshCompiler;
 	ASSERT_TRUE(Durin::GetStaticMeshCompilationManagerDiagnostics().bAcceptingRequests);
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FMaterialPreviewHarness Harness;
@@ -128,7 +124,6 @@ TEST(FMaterialPreviewTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageColl
 TEST(FMaterialPreviewTests, PostProcessUsesStudioInputAndDomainSwitchRebindsTheSameMaterial)
 {
 	using namespace Durin;
-	InitializeDObjectSystem(); FScopedPreviewMeshCompiler Compiler;
 	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	FMountPaths::InitDefaultMountPoints(); ASSERT_TRUE(RefreshAssetRegistry());

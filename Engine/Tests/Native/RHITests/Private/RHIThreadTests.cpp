@@ -1,4 +1,4 @@
-#include "NativeTaskScheduler.h"
+#include "NativeTaskEnvironment.h"
 #include <gtest/gtest.h>
 
 #include "CoreGlobals.h"
@@ -52,7 +52,7 @@ namespace Durin
 		};
 	}
 
-	using FRHIThreadTests = Testing::TTaskSchedulerTest<2>;
+	using FRHIThreadTests = Testing::FTaskTest;
 
 	TEST(FRHIThreadLifecycleTests, InlineExecutionUsesRenderingThreadOrStoppedRenderingGameThread)
 	{
@@ -94,7 +94,7 @@ namespace Durin
 		EXPECT_FALSE(Thread.Start());
 		EXPECT_EQ(GRHIThread, nullptr);
 		EXPECT_EQ(Thread.GetStats().AdmissionState, ERHIThreadAdmissionState::Stopped);
-		Testing::FScopedTestTaskScheduler Scheduler;
+		Testing::FScopedTaskEnvironment Scheduler;
 		ASSERT_TRUE(Thread.Start());
 		Thread.Stop();
 	}
@@ -102,7 +102,7 @@ namespace Durin
 	TEST(FRHIThreadDeathTest, SchedulerShutdownRejectsActiveRHIThread)
 	{
 		EXPECT_DEATH(([] {
-			Testing::FScopedTestTaskScheduler Scheduler;
+			Testing::FScopedTaskEnvironment Scheduler;
 			FRHIThread Thread;
 			require(Thread.Start());
 			Thread.BeginDrain();

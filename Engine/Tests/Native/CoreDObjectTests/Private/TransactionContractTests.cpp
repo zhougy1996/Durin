@@ -30,7 +30,6 @@ namespace
 
 TEST(FRuntimeTransactionContractTests, RuntimeChangeAndObjectContractsNeedNoEditor)
 {
-	Testing::InitializeDObjectSystemForTests();
 	TStrongObjectPtr<DObject> Object(NewObject<DObject>());
 	int Value = 0;
 	std::unique_ptr<FChange> Change = std::make_unique<FRuntimeChange>(Object.Get(), Value);
@@ -55,7 +54,6 @@ TEST(FRuntimeTransactionContractTests, OperationIdentitiesRemainDistinctAcrossDo
 TEST(FRuntimeTransactionContractTests, RenameAndOuterChangeRespectLiveSiblingNames)
 {
 	using namespace Durin;
-	Testing::InitializeDObjectSystemForTests();
 	auto* First = NewObject<DObject>();
 	auto* Second = NewObject<DObject>();
 	auto* Target = NewObject<DObject>(First, "Movable");
@@ -72,7 +70,6 @@ TEST(FRuntimeTransactionContractTests, RenameAndOuterChangeRespectLiveSiblingNam
 
 TEST(FRuntimeTransactionContractTests, ExactReferencePreservesIdentityAndRejectsGarbageAndSlotReuse)
 {
-	Durin::Testing::InitializeDObjectSystemForTests();
 	auto* FirstOuter = Durin::NewObject<Durin::DObject>();
 	auto* SecondOuter = Durin::NewObject<Durin::DObject>();
 	auto* Object = Durin::NewObject<Durin::DObject>(FirstOuter, Durin::FName("PersistentObject"));

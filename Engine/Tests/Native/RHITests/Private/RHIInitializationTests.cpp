@@ -1,4 +1,4 @@
-#include "NativeTaskScheduler.h"
+#include "NativeTaskEnvironment.h"
 #include <gtest/gtest.h>
 #include "RHITransition.h"
 
@@ -20,7 +20,7 @@ namespace Durin
 	namespace
 	{
 		[[maybe_unused]] auto* LifecycleTestEnvironment =
-			testing::AddGlobalTestEnvironment(new Durin::Testing::FTaskSchedulerEnvironment);
+			testing::AddGlobalTestEnvironment(new Durin::Testing::FTaskEnvironment);
 
 		class FBlockedRenderer final : public FRunnable
 		{

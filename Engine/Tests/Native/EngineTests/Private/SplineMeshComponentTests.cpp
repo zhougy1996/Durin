@@ -24,6 +24,7 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
+#include "World/WorldServiceTestSupport.h"
 #include "EngineTestSupport.h"
 #include "Materials/Material.h"
 #include "Misc/Paths.h"
@@ -78,9 +79,6 @@ namespace
 
 	auto MakeComponentWithMesh() -> std::pair<DSplineMeshComponent*, DStaticMesh*>
 	{
-		InitializeDObjectSystem();
-		if (!FAssetCompilingManager::Get().IsAcceptingRequests())
-			InitializeAssetCompilingManager();
 		auto* Component = NewObject<DSplineMeshComponent>();
 		auto* Mesh = DStaticMesh::CreateDebugTriangle();
 		EXPECT_NE(Component, nullptr);
@@ -391,7 +389,6 @@ TEST(FSplineMeshCollisionTests, PrimaryNormalizationChangesRemapProxyAndMirrored
 
 TEST(FSplineMeshComponentTests, ReflectedMeshEditReplacesInitialDiagnosticState)
 {
-	InitializeDObjectSystem();
 	auto* Component = NewObject<DSplineMeshComponent>();
 	ASSERT_NE(Component, nullptr);
 	const auto State = Component->GetDerivedState();
@@ -415,7 +412,6 @@ TEST(FSplineMeshComponentTests, ReflectedMeshEditReplacesInitialDiagnosticState)
 
 TEST(FSplineMeshComponentTests, PlanarStaticMeshPublishesZeroThicknessLocalBounds)
 {
-	InitializeDObjectSystem();
 	DStaticMesh* Mesh = DStaticMesh::CreateDebugTriangle();
 	ASSERT_NE(Mesh, nullptr);
 	const std::optional<FBox> Bounds = Mesh->GetLOD0LocalBounds();
@@ -428,9 +424,6 @@ TEST(FSplineMeshComponentTests, PlanarStaticMeshPublishesZeroThicknessLocalBound
 TEST(FSplineMeshComponentTests, BuiltInSplineBoxProvidesLongitudinalDeformationSections)
 {
 	std::optional<Durin::UnifiedError::FError> LoadResultError;
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	FMountPaths::InitDefaultMountPoints();
 	ASSERT_TRUE(RefreshAssetRegistry());
@@ -640,9 +633,6 @@ TEST(FSplineMeshComponentTests, ExactGeometryFailureKeepsRenderStateAndCanRetry)
 
 TEST(FSplineMeshComponentTests, SourcePublicationRecoversUnavailableState)
 {
-	InitializeDObjectSystem();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
-		InitializeAssetCompilingManager();
 	auto* World = NewObject<DWorld>();
 	ASSERT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel();
@@ -673,7 +663,6 @@ TEST(FSplineMeshComponentTests, SourcePublicationRecoversUnavailableState)
 
 TEST(FSplineMeshComponentTests, ReflectedInvalidDraftIsRejectedBeforeMutation)
 {
-	InitializeDObjectSystem();
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	auto* Draft = NewObject<DSplineMeshComponent>();
 	DClass* Class = DSplineMeshComponent::StaticClass();
@@ -929,9 +918,6 @@ TEST(FSplineMeshCollisionTests, AppliedDeformationRejectsPriorBodyGeneration)
 
 TEST(FSplineMeshCollisionTests, RegisteredMutationReplacesBodiesWithoutStaleHandles)
 {
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	auto* World = NewObject<DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel();
@@ -996,9 +982,6 @@ TEST(FSplineMeshCollisionTests, RegisteredMutationReplacesBodiesWithoutStaleHand
 
 TEST(FSplineMeshComponentTests, LevelPackageRoundTripsAuthoredFieldsAndRebuildsDerivedState)
 {
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	const std::filesystem::path Root = Testing::GetTestWorkDirectory() / "SplineMeshComponentAssets";
 	static std::unordered_set<std::filesystem::path> InitializedRoots;
 	if (InitializedRoots.insert(Root).second)
@@ -1057,9 +1040,6 @@ TEST(FSplineMeshComponentTests, LevelPackageRoundTripsAuthoredFieldsAndRebuildsD
 
 TEST(FSplineMeshActorTests, RebuildsIndexedSegmentsFromSplineMutations)
 {
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	const std::filesystem::path Root = Testing::GetTestWorkDirectory() / "SplineMeshActorAssets";
 	static std::unordered_set<std::filesystem::path> InitializedRoots;
 	if (InitializedRoots.insert(Root).second)
@@ -1171,9 +1151,6 @@ TEST(FSplineMeshActorTests, RebuildsIndexedSegmentsFromSplineMutations)
 
 TEST(FSplineMeshActorTests, ClosedLoopReorderRebuildsIndexedSegments)
 {
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	auto* World = NewObject<DWorld>();
 	EXPECT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel();
@@ -1217,9 +1194,6 @@ TEST(FSplineMeshActorTests, ClosedLoopReorderRebuildsIndexedSegments)
 
 TEST(FSplineComponentMutationTests, ListenerRemovalDuringPublicationIsSafe)
 {
-	InitializeDObjectSystem();
-	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
-		Durin::InitializeAssetCompilingManager();
 	auto* Spline = NewObject<DSplineComponent>();
 	uint32 FirstCalls = 0;
 	uint32 RemovedCalls = 0;
@@ -1302,8 +1276,6 @@ TEST(FSplineMeshCollisionTests, SphereAndCapsuleUseSliceScaleAndCylinderLengthIn
 
 TEST(FSplineMeshCollisionTests, CombinedCollisionRoutesWorldQueriesAndRefreshesSourceSettings)
 {
-	InitializeDObjectSystem();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	auto* World = NewObject<DWorld>(); ASSERT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = Level->SpawnActor<AActor>("Owner");
@@ -1365,8 +1337,6 @@ TEST(FSplineMeshCollisionTests, CapsulePreservesSourceScaleConventionAndCanColla
 
 TEST(FSplineMeshCollisionTests, DomainUpdatesPublishOnceAndReuseUnaffectedGeometry)
 {
-	InitializeDObjectSystem();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	auto* World = NewObject<DWorld>(); ASSERT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Mesh = DStaticMesh::CreateDebugTriangle(Level);
@@ -1499,8 +1469,7 @@ TEST(FSplineMeshCollisionTests, PrimitiveAndAggregateInputsDeformIdenticallyWith
 
 TEST(FSplineMeshCollisionTests, WorldQueriesDefaultToSimpleAndDebugCapturesPublishedRepresentations)
 {
-	InitializeDObjectSystem();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+	RegisterWorldServicesForTests();
 	auto* World = NewObject<DWorld>(); ASSERT_TRUE(World->InitWorld());
 	auto* Level = World->InitializePersistentLevel(); ASSERT_TRUE(World->ActivatePersistentLevel());
 	auto* Actor = Level->SpawnActor<AActor>("Owner");

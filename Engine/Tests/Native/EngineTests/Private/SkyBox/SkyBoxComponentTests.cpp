@@ -21,7 +21,6 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	{
 		~FShutdownLogger() { Durin::FLogger::Get().Shutdown(); }
 	} ShutdownLogger;
-	InitializeDObjectSystem();
 	ASSERT_FALSE(Durin::GetAssetRuntimeConfiguration().RequiresCookedPayload());
 	Durin::InitRenderingThread();
 	FSkyBoxTestEngine Engine;
@@ -58,7 +57,6 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 
 TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfiniteInput)
 {
-	InitializeDObjectSystem();
 	auto* Actor = Durin::NewObject<Durin::ASkyLightActor>();
 	auto* Component = Actor->GetSkyLightComponent();
 	ASSERT_NE(Component, nullptr);
@@ -84,7 +82,6 @@ TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfinit
 
 TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 {
-	InitializeDObjectSystem();
 	Durin::InitRenderingThread();
 	FSkyBoxTestEngine Engine;
 	auto* Scene = Engine.CreateTestScene();

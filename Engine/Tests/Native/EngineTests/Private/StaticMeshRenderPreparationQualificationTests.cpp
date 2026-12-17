@@ -1,4 +1,4 @@
-#include "NativeTaskScheduler.h"
+#include "NativeTaskEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "StaticMeshRenderPreparationTestSupport.h"
@@ -7,7 +7,6 @@
 #include "VulkanEngineTestSupport.h"
 #include "QualificationViewPreparation.h"
 #include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 #include "Misc/FileHelper.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
@@ -28,12 +27,7 @@ using namespace Durin::Tests::Preparation;
 TEST(FStaticMeshRenderPreparationQualificationTests,
 	RecordsMixedGeometryPreparationBaseline)
 {
-	if (!Durin::GIsGameThreadIdInitialized)
-	{
-		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-		Durin::GIsGameThreadIdInitialized = true;
-	}
-	Durin::Testing::FScopedTestTaskScheduler Scheduler;
+	Durin::Testing::FScopedTaskEnvironment Scheduler;
 	Durin::Testing::InitializeAssetSystemForTests();
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
@@ -173,7 +167,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, ReusesDrawDescriptionsAcros
 	using namespace Durin;
 	constexpr uint32 Extent = 192;
 	constexpr std::array ViewCenters{-128.0, 128.0};
-	ASSERT_TRUE(IsTaskSchedulerRunning() || InitializeTaskScheduler(2));
+	Testing::FScopedTaskEnvironment Scheduler;
 	Testing::InitializeAssetSystemForTests();
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
