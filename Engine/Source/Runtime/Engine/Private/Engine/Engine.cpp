@@ -397,7 +397,7 @@ namespace Durin
 
 	auto DEngine::RedrawViewports() -> void
 	{
-		if (bShutdownRequested || (GetStartupState() != EHostStartupState::Ready && !ShouldDrawStartupScene())) return;
+		if (bShutdownRequested || GetStartupState() != EHostStartupState::Ready) return;
 		auto SubmitViewport = [this](const std::shared_ptr<FSceneViewport>& Viewport, bool bMain) {
 			if (!Viewport || !RendererModule) return;
 			// A Game viewport has no scene while loading, or after a failed handoff.

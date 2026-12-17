@@ -13,6 +13,7 @@ namespace Durin
 	{
 		const auto IsCanceled = [this] { return bShutdownRequested || IsEngineExitRequested(); };
 		if (IsCanceled()) return false;
+		StartupState = EHostStartupState::Pending;
 		FPackagePath DefaultLevel;
 		if (HasCurrentProject())
 		{
@@ -37,7 +38,13 @@ namespace Durin
 		if (IsCanceled()) return false;
 		if (DefaultLevel.IsValid())
 		{
-			if (!OpenLevel({.Path = FSoftObjectPath(DefaultLevel), .bStartPlay = true}))
+			if (!OpenLevel({.Path = FSoftObjectPath(DefaultLevel), .bStartPlay = true,
+				.OnComplete = [this](const FMapChangeProgress& Progress)
+				{
+					if (bShutdownRequested || IsEngineExitRequested()) return;
+					if (Progress.Phase == EMapChangePhase::Committed) CompleteStartup();
+					else FailStartup(Progress.Diagnostic);
+				}}))
 				return FailStartup("Could not start the default map change.");
 		}
 		else CompleteStartup();
@@ -54,7 +61,6 @@ namespace Durin
 
 	auto DGameEngine::CompleteStartup() -> void
 	{
-		if (bShutdownRequested || IsEngineExitRequested()) return;
 		StartupState = EHostStartupState::Ready;
 		StartupError.clear();
 		if (const auto Window = GameInputWindow.lock()) RequestGameMouseCapture(Window);

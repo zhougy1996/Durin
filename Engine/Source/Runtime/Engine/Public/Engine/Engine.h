@@ -79,10 +79,7 @@ namespace Durin
 		ENGINE_API auto ConditionalCollectGarbage() -> void;
 
 		ENGINE_API virtual auto Tick(float DeltaSeconds, bool bIdleMode) -> void;
-		// Called once from the ordinary owner frame, outside simulation and UI callbacks.
-		virtual auto AdvanceStartup() -> void {}
 		virtual auto GetStartupState() const -> EHostStartupState { return EHostStartupState::Ready; }
-		virtual auto ShouldDrawStartupScene() const -> bool { return false; }
 		ENGINE_API virtual auto GetStartupError() const -> const std::string&;
 		// Closes admission without destroying resources; safe to call from host callbacks.
 		ENGINE_API auto RequestShutdown() -> void;

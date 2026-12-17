@@ -6,6 +6,9 @@
 #include "Engine/Engine.h"
 #if DURIN_WITH_EDITOR
 	#include "Editor/EditorEngine.h"
+#else
+	#include "Client/SceneViewport.h"
+	#include "Engine/MapChange.h"
 #endif
 #include "HAL/PlatformProcess.h"
 #include "LaunchArguments.h"
@@ -47,18 +50,53 @@ namespace Durin
 			return 0;
 		}
 
+#if !DURIN_WITH_EDITOR
+		auto QueryGameAutomationStartup(const std::optional<FMapChangeProgress>& InitialMap,
+			std::string& OutError) -> EHostStartupState
+		{
+			const auto State = GEngine->GetStartupState();
+			if (State == EHostStartupState::Failed) OutError = GEngine->GetStartupError();
+			if (State != EHostStartupState::Ready) return State;
+
+			if (!InitialMap) return EHostStartupState::Ready;
+			if (GEngine->GetSceneGeneration() != InitialMap->Id)
+			{
+				OutError = "The initial game scene was replaced before presentation.";
+				return EHostStartupState::Failed;
+			}
+			const auto& Viewport = GEngine->GetMainSceneViewport();
+			if (!Viewport)
+			{
+				OutError = "The game scene viewport is unavailable.";
+				return EHostStartupState::Failed;
+			}
+			const auto Presentation = Viewport->QueryPresentation(InitialMap->Id);
+			if (Presentation == EScenePresentationState::Presented) return EHostStartupState::Ready;
+			if (Presentation == EScenePresentationState::Pending) return EHostStartupState::Pending;
+			OutError = "The committed game scene could not render for presentation.";
+			return EHostStartupState::Failed;
+		}
+#endif
+
 		auto RunAutomatedFrames(FEngineLoop& EngineLoop, const FLaunchAutomationRequest& Automation) -> int
 		{
+#if !DURIN_WITH_EDITOR
+			// Simulation can request another map before the first presentation.
+			const auto InitialMap = GEngine->GetMapChangeProgress();
+#endif
 			uint64 CompletedTicks = 0;
 			while (!IsEngineExitRequested())
 			{
 				const bool bTicked = EngineLoop.Tick();
 				if (IsEngineExitRequested()) break;
-#if DURIN_WITH_EDITOR
 				if (!CompletedTicks)
 				{
 					std::string Error;
+#if DURIN_WITH_EDITOR
 					const auto State = GEditor->QueryAutomationStartup(Error);
+#else
+					const auto State = QueryGameAutomationStartup(InitialMap, Error);
+#endif
 					if (State == EHostStartupState::Pending) continue;
 					if (State == EHostStartupState::Failed)
 					{
@@ -66,9 +104,6 @@ namespace Durin
 						return 1;
 					}
 				}
-#else
-				if (GEngine->GetStartupState() == EHostStartupState::Failed) return 1;
-#endif
 				if (!bTicked) continue;
 				++CompletedTicks;
 				if (HasPendingStartupCommand())

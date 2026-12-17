@@ -22,11 +22,14 @@ Stage 4 Game startup revision (2026-12-18). Launch calls PreInit and Init
 separately. Game PreInit admits providers before renderer startup. Game Init
 performs synchronous project setup and requests the default map. Queuing that
 work for the first frame introduced an extra phase without making it asynchronous.
-Only map loading and presentation still need frame advancement. Keep the
-simulation and input gate until the committed scene has presented.
+The initial map completion callback now controls Game readiness. Commit enables
+simulation and input even when a minimized window cannot present. Only automation
+waits for presentation before counting ticks or dispatching a startup command.
 
-Win64 Debug validation passed WorldTests and all seven launch characterization
-cases. The source Sandbox Game exited successfully after three running ticks.
+Win64 Debug Editor and Game builds passed along with WorldTests,
+EditorOperationTests, SandboxGameplayTests and all seven launch characterization
+cases. The source Sandbox Game committed its initial map and exited after
+three automated ticks gated on that map's presentation.
 Its default Cook omitted the required default surface material and failed at
 synchronous startup. The successful run added `/Engine/Materials/DefaultMaterial`
 as an explicit Cook root. Automatic inclusion remains unresolved.
@@ -441,7 +444,7 @@ worker alone is not a responsiveness guarantee.
 | `RequiredResourcesReady` | Required geometry, programs, publications, and the actual view's rendering routes are usable for one current request. |
 | `DocumentCommitted` | Editor has atomically bound the candidate World, document, history, selection, and viewport state. |
 | `FirstScenePresented` | A successful primary presentation consumed scene output from the committed operation's generation. |
-| `GameplayReady` | Game BeginPlay succeeded and the post-BeginPlay initial scene passed its required view/presentation gate; simulation/input may start. |
+| `GameplayReady` | Game BeginPlay succeeded and the initial map committed. Simulation and input may start independently of presentation. |
 
 These are owned operation facts, not independent global booleans or profiling
 timestamps. Store operation identity, generation, phase, typed terminal outcome,
@@ -499,7 +502,7 @@ after pre-play required resources are admitted, then prepare the actual initial
 view again if BeginPlay spawned or changed content. BeginPlay is a side-effect
 boundary, not a transaction that promises general rollback. On failure stop and
 retire that play session; do not rerun BeginPlay on a partially started World.
-Enable simulation/input only after the selected gameplay-ready gate. Future
+Enable simulation and input on map commit. Future
 streamed or gameplay-generated content remains ordinary asynchronous demand.
 
 Game supplies its own presentation/loading policy without MainFrame, LevelEditor,
@@ -634,7 +637,7 @@ owned scene operation, with previous-document preservation and typed outcomes.
 - [x] Route the Editor default Level through ordinary asset-editor document opening and remove startup-only workspace callbacks.
 - [ ] Migrate Editor initial/default/open-Level paths and all active-World consumers; retain dirty-document and transaction policy at the document boundary.
 - [x] Migrate authored and cooked Game startup; separate registration, BeginPlay, initial-view preparation, and simulation/input enablement.
-- [x] Complete synchronous Game project initialization and submit the default map request before entering the frame loop. Keep map and presentation failures observable during frame advancement.
+- [x] Complete synchronous Game project initialization and submit the default map request before entering the frame loop. Report map failures through the completion callback and presentation failures through automation.
 - [ ] Cover explicit empty documents, required failure, stale completion, commit cancellation, scene changes, and exactly-once BeginPlay/retirement.
 
 ### Stage 5: Prepare and render each view once
@@ -644,7 +647,7 @@ second complete resource-preparation traversal on steady frames.
 
 - [x] Separate preparation observation/ownership from PrepareOnly execution mode; continue from a ready prepared frame directly into drawing.
 - [x] Produce operation/generation-scoped successful scene-output and primary-composition receipts.
-- [x] Encapsulate scene presentation validation in one viewport query shared by Editor and Game startup.
+- [x] Encapsulate scene presentation validation in one viewport query shared by Editor and Game automation.
 - [ ] Preserve pending/failure visibility, scoped invalidation, retention limits, component gates, and tools/thumbnail/hit-proxy coverage.
 - [ ] Capture cold/warm, resized, camera/feature/material-changed, device-invalidated, and two-view workloads; verify one preparation traversal per actual view invocation.
 

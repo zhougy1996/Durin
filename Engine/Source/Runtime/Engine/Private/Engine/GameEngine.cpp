@@ -1,6 +1,5 @@
 #include "Tickable.h"
 #include "Engine/GameEngine.h"
-#include "Engine/MapChange.h"
 
 #include "Asset/Asset.h"
 #include "Asset/CookedMeshLoadManager.h"
@@ -36,7 +35,6 @@ namespace Durin
 			if (bShutdownRequested) FailStartup("Game engine services could not initialize.");
 			return false;
 		}
-		StartupState = EHostStartupState::Pending;
 		const auto& GameWindow = Context.StartupWindow;
 		if (!GameWindow || !GameWindow->GetNativeWindow())
 			return FailStartup("Game initialization requires a native startup window.");
@@ -49,29 +47,6 @@ namespace Durin
 		return StartGame();
 	}
 
-	auto DGameEngine::ShouldDrawStartupScene() const -> bool
-	{
-		const auto Progress = GetMapChangeProgress();
-		return StartupState == EHostStartupState::Pending && Progress && Progress->Phase == EMapChangePhase::Committed;
-	}
-
-	auto DGameEngine::AdvanceStartup() -> void
-	{
-		if (bShutdownRequested || IsEngineExitRequested() || GetStartupState() != EHostStartupState::Pending) return;
-
-		const auto Progress = GetMapChangeProgress();
-		if (!Progress) { FailStartup("The default map change is no longer available."); return; }
-		if (Progress->Phase == EMapChangePhase::Committed)
-		{
-			const auto& Viewport = GetMainSceneViewport();
-			if (!Viewport) { FailStartup("The game startup scene viewport is no longer available."); return; }
-			const auto Presentation = Viewport->QueryPresentation(GetSceneGeneration());
-			if (Presentation == EScenePresentationState::Failed) { FailStartup("The committed game scene could not render for presentation."); return; }
-			if (Presentation == EScenePresentationState::Presented) CompleteStartup();
-		}
-		else if (Progress->Phase == EMapChangePhase::Failed || Progress->Phase == EMapChangePhase::Canceled)
-			FailStartup(Progress->Diagnostic);
-	}
 	auto DGameEngine::Tick(float DeltaSeconds, bool bIdleMode) -> void
 	{
 		if (bShutdownRequested || !std::isfinite(DeltaSeconds) || DeltaSeconds < 0.0f

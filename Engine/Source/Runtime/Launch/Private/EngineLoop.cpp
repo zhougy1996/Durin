@@ -316,7 +316,7 @@ namespace Durin
 		LastTickTime = CurrentTime;
 		// All admitted host work and frame-end GC share one collection identity.
 		++GFrameCounter;
-		if (GEngine->GetStartupState() == EHostStartupState::Pending || GEngine->IsPreparingMapChange())
+		if (GEngine->IsPreparingMapChange())
 		{
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
 			ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
@@ -333,11 +333,7 @@ namespace Durin
 			ProcessAsyncLoadingForFrame(GFrameCounter);
 			FAssetCompilingManager::Get().ProcessAsyncTasks(true);
 		}
-		if (bAdvanceHost && !GIsRequestingExit)
-		{
-			GEngine->TickMapChange();
-			GEngine->AdvanceStartup();
-		}
+		if (bAdvanceHost && !GIsRequestingExit) GEngine->TickMapChange();
 		if (GIsRequestingExit) return false;
 		const double EngineTickStarted = FTime::Seconds();
 		const bool bTickHost = bAdvanceHost && GEngine->GetStartupState() == EHostStartupState::Ready;

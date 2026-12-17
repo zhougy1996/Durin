@@ -200,8 +200,8 @@ enter the frame loop. Launch supplies the primary window in `FEngineInitContext`
 `GetStartupState()` reports Pending, Ready, or Failed. Editor performs
 project and workspace initialization synchronously inside `Init()` and publishes
 its terminal service outcome before returning. It has no bootstrap-phase enum
-or per-frame startup override. Service-only fixtures begin in Ready. Game uses
-`AdvanceStartup()` to observe asynchronous map loading and presentation.
+or per-frame startup override. Service-only fixtures begin in Ready. Game uses the
+initial map completion callback to publish Ready or Failed.
 Both hosts observe callback-driven shutdown before admitting later initialization work.
 `GetCapabilities()` derives normal-tick, tool, World-editing and workspace-display
 admission from service readiness and the current shutdown, map-change and Play
@@ -232,7 +232,7 @@ Level setting starts no load.
 
 The interactive runner advances frames until exit. Game startup failure returns
 an error. The interactive editor can keep its error UI open. Only the automated
-runner calls `DEditorEngine::QueryAutomationStartup(OutError)`.
+runner checks presentation. For Editor it calls `DEditorEngine::QueryAutomationStartup(OutError)`.
 It verifies that the actual editor World contains the configured Level. Load
 failure or replacing the initial map cannot be masked by a previously successful
 request receipt; closing a toolkit does not unload the World.
@@ -243,7 +243,9 @@ receipt matching to Mona. An auxiliary viewport, old generation, or replaced or
 removed window mapping cannot satisfy it. Without a scene, automation observes
 Mona's read-only current-window first-presentation check. Service-only fixtures
 remain service-ready but must supply presentation endpoints for automation
-completion, just like production hosts. Game retains its presentation-based host readiness.
+completion, just like production hosts. Game automation checks the initial map generation
+on the game window and fails if a later map replaces it before confirmation.
+A Game with no default map has no scene to check.
 The automated runner owns the running-tick count. `FEngineLoop::Tick()` reports
 whether the running host advanced. The first such tick that satisfies startup
 checks counts as tick one and allows startup-command dispatch. Early input
@@ -264,13 +266,15 @@ calls `StartGame()` synchronously. This validates settings, loads the configured
 native module and EngineReady modules, initializes project content and requests
 the default map. A failure returns false to Launch before the first frame.
 A successful map request leaves the host Pending. The regular frame loop
-advances the map change and observes presentation until Ready or Failed.
+advances the map change. Commit publishes Ready and requests mouse capture
+on the focused game window. Failure or cancellation publishes Failed with
+the map diagnostic.
 Standalone startup, travel from a playing World, and PIE
 select the explicit play request class first, then the root map's serialized
 `DWorld::DefaultGameMode` (a fully qualified native class name), then
 `Game.GameModeClass`. A selected class must be constructible as an `AGameMode`.
 An explicit null class or an empty map and project selection starts lifecycle-only play. The default map request then owns
-BeginPlay, while simulation/input wait for successful scene presentation. Empty
+BeginPlay. Simulation and input may start on the commit frame. Empty
 default-level configuration completes without a map request. Shutdown and process
 exit stop advancement without reporting readiness or capturing input; an existing
 exit request takes precedence when the process runner selects a startup result.
@@ -332,8 +336,7 @@ Travel completion requires no offscreen render, render receipt or retries.
 Components with pending required PSOs appear after their normal owner notification
 creates the proxy. Failed required requests keep that component withheld and
 diagnosable without failing travel. View-dependent renderer preparation runs
-through the committed viewport. Game startup and editor automation still
-wait for its actual presentation receipt.
+through the committed viewport. Only automation waits for a presentation receipt.
 
 Editor map opening has a separate editor-owned destructive lifecycle, matching
 UE's `Map_Load`: an admitted owner call validates the map, resets transactions,
@@ -379,7 +382,7 @@ or retirement.
 Native World initialization/registration callbacks
 and package object application remain atomic owner-thread work. Game BeginPlay
 runs once on the published World. Spawned resources use the same owner preparation paths.
-Simulation and input wait until the committed generation has actually presented.
+Simulation and input can proceed even if a minimized window delays presentation.
 
 Automated running-tick counts and startup-command dispatch begin only after startup
 completion, including document and presentation checks. Required startup failure

@@ -1,6 +1,7 @@
 #include "Collision/CollisionDebugSubsystem.h"
 #include "EndPlayReasonTestSupport.h"
 #include "WorldTestSupport.h"
+#include "MapChangeTestAccess.h"
 #include "KeepSimulationChanges.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"
@@ -39,8 +40,6 @@ namespace Durin
 	struct FGameEngineTestAccess
 	{
 		static auto StartGame(DGameEngine& Engine) -> bool { return Engine.StartGame(); }
-		static auto AwaitStartupScene(DGameEngine& Engine) -> void
-		{ Engine.StartupState = EHostStartupState::Pending; }
 		static auto KeyDown(DGameEngine& Engine, const std::shared_ptr<FGenericWindow>& Window, EKey Key, bool bRepeat = false) -> bool
 		{
 			return Engine.HandleGameInputKeyDown(Window, Key, bRepeat);
@@ -98,7 +97,6 @@ namespace
 			Engine = Durin::NewObject<Durin::DGameEngine>();
 			Window = std::make_shared<FFocusedTestWindow>();
 			Engine->SetGameInputWindow(Window);
-			Durin::FGameEngineTestAccess::AwaitStartupScene(*Engine);
 		}
 		auto TearDown() -> void override
 		{
@@ -460,9 +458,6 @@ TEST_F(FGameStartupTests, InvalidSettingsFailBeforeTheFirstFrame)
 		EXPECT_EQ(Engine->GetWorld(), nullptr);
 		EXPECT_FALSE(Engine->IsPreparingMapChange());
 		EXPECT_FALSE(Engine->RequestGameMouseCapture(Window));
-		Error = Engine->GetStartupError();
-		Engine->AdvanceStartup();
-		EXPECT_EQ(Engine->GetStartupError(), Error);
 	}
 }
 
@@ -523,7 +518,7 @@ TEST_F(FGameStartupTests, TypedSettingsRefreshOnlyOnReloadOrSave)
 	EXPECT_EQ(GetGameMapsSettings().GameDefaultMap->GetView(), "/Game/Saved");
 }
 
-TEST_F(FGameStartupTests, DefaultMapPackageIsAdmittedBeforeAssetLoading)
+TEST_F(FGameStartupTests, DefaultMapCancellationFailsStartupAtTheFrameBoundary)
 {
 	using namespace Durin;
 	const auto Root = Testing::CreateTestFixtureDirectory("DefaultMapPackageStartup");
@@ -553,43 +548,27 @@ TEST_F(FGameStartupTests, DefaultMapPackageIsAdmittedBeforeAssetLoading)
 	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending);
 	ASSERT_TRUE(Engine->IsPreparingMapChange());
 	EXPECT_EQ(Engine->GetMapChangeProgress()->Phase, EMapChangePhase::Preflight);
-	Engine->CancelPendingMapChange();
-}
-
-TEST_F(FGameStartupTests, CanceledOrLostInitialMapCannotBecomeReady)
-{
-	using namespace Durin;
-	ASSERT_TRUE(Engine->OpenLevel(FMapChangeRequest{}));
-	Engine->CancelPendingMapChange();
-	Engine->AdvanceStartup();
-	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Failed);
-	EXPECT_FALSE(Engine->GetStartupError().empty());
 	EXPECT_FALSE(Engine->RequestGameMouseCapture(Window));
-	Engine->PreExit();
-}
-
-TEST_F(FGameStartupTests, MissingInitialMapIsATerminalFailure)
-{
-	using namespace Durin;
-	Engine->AdvanceStartup();
+	Engine->CancelPendingMapChange();
+	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending);
+	FMapChangeTestAccess::Tick(*Engine);
 	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Failed);
-	EXPECT_NE(Engine->GetStartupError().find("no longer available"), std::string::npos);
+	EXPECT_EQ(Engine->GetStartupError(), "Map change canceled.");
+	EXPECT_FALSE(Engine->IsGameMouseCaptured());
 }
 
-TEST_F(FGameStartupTests, ShutdownAndExitDoNotPublishStartupSuccessOrCaptureInput)
+TEST_F(FGameStartupTests, ShutdownAndExitPreventGameStartup)
 {
 	using namespace Durin;
 	struct FRestoreExit { bool Previous = GIsRequestingExit; ~FRestoreExit() { GIsRequestingExit = Previous; } } RestoreExit;
 	RequestEngineExit();
-	Engine->AdvanceStartup();
-	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending);
+	EXPECT_FALSE(FGameEngineTestAccess::StartGame(*Engine));
 	EXPECT_EQ(Engine->GetWorld(), nullptr);
 	GIsRequestingExit = RestoreExit.Previous;
 	Engine->PreExit();
-	Engine->AdvanceStartup();
-	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending);
+	EXPECT_FALSE(FGameEngineTestAccess::StartGame(*Engine));
 	EXPECT_EQ(Engine->GetWorld(), nullptr);
-	EXPECT_FALSE(Engine->RequestGameMouseCapture(Window));
+	EXPECT_FALSE(Engine->IsGameMouseCaptured());
 }
 
 TEST(FGameMouseCaptureTests, StartupEscapeClickFocusAndCloseManageStandaloneCapture)

@@ -131,7 +131,6 @@ TEST_F(FEditorToolTests, PresentationDoesNotGateEditorCapabilities)
 	EXPECT_TRUE(Editor->GetCapabilities().bPresentWorkspace);
 	EXPECT_TRUE(Editor->GetCapabilities().bTick);
 	EXPECT_TRUE(Editor->CanTransact());
-	EXPECT_FALSE(Editor->ShouldDrawStartupScene());
 	std::string Error;
 	EXPECT_EQ(EHostStartupState::Pending, Editor->QueryAutomationStartup(Error));
 	EXPECT_TRUE(Error.empty());

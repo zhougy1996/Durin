@@ -18,8 +18,6 @@ namespace Durin
 		ENGINE_API auto Init(const FEngineInitContext& Context)
 			-> bool override;
 		ENGINE_API auto Tick(float DeltaSeconds, bool bIdleMode) -> void override;
-		ENGINE_API auto AdvanceStartup() -> void override;
-		ENGINE_API auto ShouldDrawStartupScene() const -> bool override;
 		auto GetStartupState() const -> EHostStartupState override { return StartupState; }
 		ENGINE_API auto BeginDestroy() -> void override;
 		ENGINE_API auto RequestGameMouseCapture(const std::shared_ptr<FGenericWindow>& Window) -> bool;

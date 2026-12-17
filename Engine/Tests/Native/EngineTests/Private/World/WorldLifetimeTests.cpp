@@ -6,6 +6,7 @@
 #include "WorldTestSupport.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #include "WorldLevelTestAccess.h"
+#include "MapChangeTestAccess.h"
 #include "Logging/LogMacros.h"
 #include "Components/ShapeComponent.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -785,13 +786,6 @@ namespace Durin
 		inline static std::function<void(AActor&)> OnBegin, OnEnd;
 	};
 	IMPLEMENT_CLASS_NO_AUTO_REGISTRATION(FMapChangeQueryActor)
-
-	struct FMapChangeTestAccess
-	{
-		static auto Tick(DEngine& Engine) -> void { Engine.TickMapChange(); }
-		static auto SetRenderer(DEngine& Engine, IRendererModule& Renderer) -> void { Engine.RendererModule = &Renderer; }
-		static auto SetAssetManager(DEngine& Engine, DAssetManager* Manager) -> void { Engine.AssetManager = Manager; }
-	};
 }
 
 TEST(FWorldTests, CanceledMapChangePreservesTheActiveWorldAndCompletesAtTheFrameBoundary)
