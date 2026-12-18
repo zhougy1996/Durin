@@ -6,6 +6,19 @@
 
 using FAssetCompatibilityAuditTests = FAssetCompatibilityAuditFixture;
 
+namespace
+{
+	// Leave publication queued so the test can cancel or shut down before it runs.
+	auto WaitForQueuedPublication() -> void
+	{
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth == 0
+			&& std::chrono::steady_clock::now() < Deadline)
+			std::this_thread::yield();
+		ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
+	}
+}
+
 TEST_F(FAssetCompatibilityAuditTests, RemainsIdleUntilAnExplicitRunAndSortsPresentationByPath)
 {
 	std::atomic_uint32_t ProbeCount = 0;
@@ -276,13 +289,7 @@ TEST_F(FAssetCompatibilityAuditTests, ProjectChangeIgnoresQueuedTerminalPublicat
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-	while (Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth == 0
-		&& std::chrono::steady_clock::now() < Deadline)
-	{
-		std::this_thread::yield();
-	}
-	ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
+	ASSERT_NO_FATAL_FAILURE(WaitForQueuedPublication());
 	const uint64 Serial = Model.GetRequestSerial();
 	Model.ProjectChanged();
 	Durin::ProcessThreadUntilIdle();
@@ -299,10 +306,7 @@ TEST_F(FAssetCompatibilityAuditTests, ShutdownCompletesTerminalPublicationWithou
 	const auto Data = MakeData("/AuditTests/ShutdownQueuedTerminal");
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-	while (Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth == 0
-		&& std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-	ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
+	ASSERT_NO_FATAL_FAILURE(WaitForQueuedPublication());
 	const uint64 Serial = Model.GetRequestSerial();
 	uint32 UnrelatedRuns = 0;
 	auto Unrelated = Durin::Tasks::Launch("Unrelated Game task", [&] { ++UnrelatedRuns; },
@@ -325,10 +329,7 @@ TEST_F(FAssetCompatibilityAuditTests, CancellationAfterWorkerCompletionIsHonored
 	const auto Data = MakeData("/AuditTests/CancelPublication");
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-	while (Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth == 0
-		&& std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-	ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
+	ASSERT_NO_FATAL_FAILURE(WaitForQueuedPublication());
 	ASSERT_TRUE(Model.Cancel());
 	Durin::Tasks::FTaskEvent Done("Game main serviced");
 	auto Marker = Durin::Tasks::Launch("After audit publication", [&] { Done.Trigger(); }, Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);

@@ -1,3 +1,4 @@
+#include <gtest/gtest.h>
 #include "AssetForgeBuiltinsEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeDerivedDataCacheEnvironment.h"
@@ -2134,7 +2135,7 @@ TEST(FSceneImportTests, EditorTickFinishesImportAfterTheHostReleasesAllHandles)
 	EXPECT_TRUE(Package->IsDirty());
 }
 
-TEST(FSceneImportTests, ProviderShutdownCancelsAndDrainsActiveTaskBeforeRetiringAdapter)
+static auto CheckSceneImportProviderShutdown() -> void
 {
 	using namespace Durin;
 	const auto Fixture = InitializeFixture("TaskProviderShutdown");
@@ -2148,4 +2149,15 @@ TEST(FSceneImportTests, ProviderShutdownCancelsAndDrainsActiveTaskBeforeRetiring
 	EXPECT_TRUE(Task->IsAsyncImportComplete()); EXPECT_TRUE(Task->GetObjects().empty());
 	const std::array<std::string, 1> Files{Fixture.Source};
 	EXPECT_TRUE(IAssetTools::Get().ImportAssets(Files, Fixture.DestinationDirectory.ToString(), nullptr, false, nullptr, false, true).empty());
+}
+
+TEST(FSceneImportTests, ProviderShutdownCancelsAndDrainsActiveTaskBeforeRetiringAdapter)
+{
+	// Shutdown leaves the provider stopped for the lifetime of the process.
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
+	EXPECT_EXIT({
+		CheckSceneImportProviderShutdown();
+		Durin::ShutdownTaskSystem();
+		std::_Exit(testing::Test::HasFailure() ? 1 : 0);
+	}, testing::ExitedWithCode(0), "");
 }
