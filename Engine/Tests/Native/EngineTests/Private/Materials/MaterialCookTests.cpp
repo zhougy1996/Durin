@@ -1,9 +1,10 @@
-#include "NativeRenderingThreadEnvironment.h"
 #include "NativePackageTestSupport.h"
 #include "../../../MaterialTestCompilation.h"
 #include "Asset/Cook.h"
 #include "Asset/Asset.h"
 #include "Asset/OfflinePreparation.h"
+#include "Asset/Load.h"
+#include "Asset/PackageCollection.h"
 #include "DObject/Package.h"
 #include "Image/Image.h"
 #include "Texture/Texture2D.h"
@@ -21,21 +22,12 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
-#include "Modules/ModuleTestSupport.h"
-#include "RendererModule.h"
-#include "RenderingThread.h"
 #include "AssetRegistry/Scan.h"
 #include <gtest/gtest.h>
 
 TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencies)
 {
 	using namespace Durin;
-	ASSERT_TRUE(FModuleManager::Get().LoadModule("TextureCompressor"));
-	Durin::Testing::FScopedRenderingThread RenderQueue;
-	FRendererModule Renderer;
-	FModuleTestHarness Lifecycle("MaterialCook");
-	Lifecycle.Start(Renderer);
-	const std::shared_ptr<void> Cleanup(nullptr, [&](void*) { Lifecycle.Shutdown(); FlushRenderingCommands(); });
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("MaterialCookVariants");
 	const auto Content = Root / "Authored";
@@ -394,4 +386,12 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(DefaultPath, true));
 	std::cout << "[MaterialCook] default_program_bytes=" << StoredSizes.back() << "\n";
 	ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(nullptr));
+
+	Graph.Expressions.clear();
+	std::vector<TWeakObjectPtr<DPackage>> Packages;
+	for (const auto& Entry : Result.Packages)
+		Packages.emplace_back(FindResidentPackage(Entry.PackagePath));
+	const auto Cleanup = CollectPackageExports(Packages);
+	ASSERT_TRUE(Cleanup.Admission);
+	EXPECT_TRUE(Cleanup.ReferencedPackages.empty());
 }

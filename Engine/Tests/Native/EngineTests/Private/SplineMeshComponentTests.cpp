@@ -30,7 +30,6 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Misc/MountPathTestSupport.h"
-#include "Modules/ModuleManager.h"
 #include "Physics/BodySetup.h"
 #include "Spline/SplineMeshDeformer.h"
 #include "Physics/PhysicsMeshInputTask.h"
@@ -427,7 +426,6 @@ TEST(FSplineMeshComponentTests, BuiltInSplineBoxProvidesLongitudinalDeformationS
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	FMountPaths::InitDefaultMountPoints();
 	ASSERT_TRUE(RefreshAssetRegistry());
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/Engine/Models/SplineBox", Path));
 	DStaticMesh* Mesh = nullptr;

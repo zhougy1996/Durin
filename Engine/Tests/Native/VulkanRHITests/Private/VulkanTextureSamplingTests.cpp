@@ -298,8 +298,7 @@ namespace Durin
 	}
 
 	using FVulkanInlineTextureSamplingTests = VulkanRHI::TVulkanRHITest<ERHIExecutionMode::Inline>;
-	using FVulkanUniformOverflowTests = VulkanRHI::TVulkanRHITest<ERHIExecutionMode::Threaded>;
-	using FVulkanTextureValidationTests = VulkanRHI::TFreshVulkanRHITest<ERHIExecutionMode::Threaded, true>;
+	using VulkanRHI::FVulkanValidationTests;
 
 	TEST_F(FVulkanInlineTextureSamplingTests,
 		InlineNativeComputeUploadsAndSamplesEveryMipWithKnownColorSpaceValues)
@@ -534,8 +533,10 @@ namespace Durin
 #endif
 	}
 
-	TEST_F(FVulkanUniformOverflowTests, ThreadedUniformOverflowAllocatesWithoutSynchronousReplay)
+	TEST(FVulkanUniformOverflowTests, ThreadedUniformOverflowAllocatesWithoutSynchronousReplay)
 	{
+		// The allocation counts below require empty upload and readback arenas.
+		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
 		VulkanRHI::ResetVulkanMemoryBaselineStatistics();
 		ASSERT_NE(GRHIThread, nullptr);
 		if (!GIsGameThreadIdInitialized)
@@ -1384,18 +1385,6 @@ namespace Durin
 			EXPECT_EQ(SliceActual, (Durin::FByteBuffer(
 				ExpectedVolumeBytes.begin() + 16,
 				ExpectedVolumeBytes.begin() + 32)));
-			SourceTexture = nullptr;
-			MiddleTexture = nullptr;
-			FinalTexture = nullptr;
-			FirstBuffer = nullptr;
-			SecondBuffer = nullptr;
-			SourceCube = nullptr;
-			DestinationCube = nullptr;
-			CompressedSource = nullptr;
-			CompressedDestination = nullptr;
-			Volume = nullptr;
-			Slice = nullptr;
-			RHICmdList.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 		});
 	}
 
@@ -1833,17 +1822,6 @@ namespace Durin
 			const FRHIMemoryStatistics MemoryAfter =
 				GDynamicRHI->RHIGetMemoryStatistics();
 			EXPECT_GE(MemoryAfter.UploadBytes - MemoryBefore.UploadBytes, Source.size());
-			Input = nullptr;
-			Storage = nullptr;
-			Output = nullptr;
-			StorageReadback = nullptr;
-			InputView = nullptr;
-			StorageView = nullptr;
-			OutputView = nullptr;
-			Sampler = nullptr;
-			Pipeline = nullptr;
-			Shader = nullptr;
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 		});
 	}
 
@@ -2011,24 +1989,10 @@ namespace Durin
 			EXPECT_EQ(Actual, (Durin::FByteBuffer{
 				std::byte{123}, std::byte{213}, std::byte{255}, std::byte{255},
 				std::byte{91}, std::byte{69}, std::byte{95}, std::byte{255}}));
-
-			Base = nullptr;
-			Detail = nullptr;
-			Weather = nullptr;
-			Output = nullptr;
-			BaseView = nullptr;
-			DetailView = nullptr;
-			WeatherView = nullptr;
-			OutputView = nullptr;
-			Sampler = nullptr;
-			Pipeline = nullptr;
-			Shader = nullptr;
-			Commands.ImmediateFlush(
-				EImmediateFlushType::FlushRHIThreadFlushResources);
 		});
 	}
 
-	TEST_F(FVulkanTextureValidationTests, DualUseTextureBindsStorageThenSampled)
+	TEST_F(FVulkanValidationTests, DualUseTextureBindsStorageThenSampled)
 	{
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"VertexMain", "StorageMain", "SampleMain", "StoreWordMain", "ReadWordMain"};
@@ -2040,7 +2004,7 @@ namespace Durin
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 5u);
 
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		VulkanRHI::RunVulkanTestFrame([&] {
 			const auto& Backend = VulkanRHI::FVulkanDynamicRHI::Get();
 			ASSERT_TRUE(Backend.GetDiagnosticAvailability().bValidationLayerActive);
 			ASSERT_TRUE(Backend.GetDiagnosticAvailability().bMessengerActive);
@@ -2303,8 +2267,7 @@ namespace Durin
 					EXPECT_EQ(Pixels[Offset + 3], std::byte{255});
 				}
 			}
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
-			EXPECT_EQ(Backend.GetDebugMessageStatistics().ErrorCount, 0u);
 		});
+		EXPECT_EQ(VulkanRHI::FVulkanDynamicRHI::Get().GetDebugMessageStatistics().ErrorCount, 0u);
 	}
 }

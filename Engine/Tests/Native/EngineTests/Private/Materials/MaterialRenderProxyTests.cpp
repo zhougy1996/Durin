@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+#include "RenderingThread.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Shader/ShaderData.h"
 #include "Texture/Texture.h"
@@ -107,7 +109,6 @@ namespace
 TEST(FMaterialRenderProxyTests, PendingProgramDoesNotBecomeInvalidMaterial)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModule("RenderCore");
 	FRenderSceneHarness Harness;
 	FMaterialRenderProxyRef Proxy = new FMaterialRenderProxy;
 	Durin::Testing::FMaterialTestState Pending;
@@ -128,62 +129,59 @@ TEST(FMaterialRenderProxyTests, PendingProgramDoesNotBecomeInvalidMaterial)
 	EXPECT_EQ(GetMaterialFallbackDiagnosticsSnapshot().Get(EMaterialFallbackReason::MaterialDataInvalid),
 		Before.Get(EMaterialFallbackReason::MaterialDataInvalid));
 	ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, ResourcePublishesWithoutAProxyAndRetiresInCommandOrder)
 {
 	using namespace Durin;
-	FRenderSceneHarness Harness;
-	auto* Asset = MakeExpandedMaterial(nullptr, "ResourceLifetime");
-	ASSERT_TRUE(Asset);
-	const auto Level = Harness.Scene->GetFeatureLevel();
-	constexpr auto Low = EMaterialQualityLevel::Low;
-	Asset->CacheResourceShadersForRendering(Level, Low, EMaterialShaderPrecompileMode::Synchronous);
-	const auto* Configured = Asset->GetMaterialResource(Level, Low);
-	ASSERT_TRUE(Configured);
-	auto Resource = Configured->shared_from_this();
-	const auto Map = Resource->GetGameThreadShaderMap();
-	ASSERT_TRUE(Map);
-	EnqueueRenderCommand("CheckUnboundMaterialResource", [Resource, Map](FRHICommandListImmediate&) {
-		EXPECT_EQ(Resource->GetRenderingThreadShaderMap(), Map);
-		EXPECT_TRUE(Resource->IsRenderingThreadShaderMapComplete());
-	});
-	auto Proxy = Asset->GetRenderProxy(Level, Low);
-	EnqueueRenderCommand("CheckQueuedMaterialBeforeRelease", [Resource, Proxy, Map](FRHICommandListImmediate&) {
-		const auto* Data = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
-		ASSERT_TRUE(Data);
-		EXPECT_EQ(Data->GetRenderingThreadShaderMap(), Map);
-		EXPECT_EQ(Resource->GetRenderingThreadShaderMap(), Map);
-	});
-	MarkAsGarbage(Asset);
-	CollectGarbage(EObjectFlags::Standalone);
-	EXPECT_FALSE(Resource->GetMaterialInterface());
-	EXPECT_FALSE(Resource->GetGameThreadShaderMap());
-	const std::weak_ptr<const FMaterial> Retained = Resource;
-	Resource.reset();
-	EnqueueRenderCommand("CheckDetachedMaterialResource", [Retained, Proxy, Map](FRHICommandListImmediate&) {
-		const auto Live = Retained.lock();
-		ASSERT_TRUE(Live);
-		EXPECT_EQ(Live->GetRenderingThreadShaderMap(), Map);
-		EXPECT_TRUE(Live->IsRenderingThreadShaderMapComplete());
-		const auto* Data = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
-		ASSERT_TRUE(Data);
-		EXPECT_EQ(Data->GetRenderingThreadShaderMap(), Map);
-	});
-	ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	CollectGarbage(EObjectFlags::Standalone);
+	std::weak_ptr<const FMaterial> Retained;
+	{
+		FRenderSceneHarness Harness;
+		auto* Asset = MakeExpandedMaterial(nullptr, "ResourceLifetime");
+		ASSERT_TRUE(Asset);
+		const auto Level = Harness.Scene->GetFeatureLevel();
+		constexpr auto Low = EMaterialQualityLevel::Low;
+		Asset->CacheResourceShadersForRendering(Level, Low, EMaterialShaderPrecompileMode::Synchronous);
+		const auto* Configured = Asset->GetMaterialResource(Level, Low);
+		ASSERT_TRUE(Configured);
+		auto Resource = Configured->shared_from_this();
+		const auto Map = Resource->GetGameThreadShaderMap();
+		ASSERT_TRUE(Map);
+		EnqueueRenderCommand("CheckUnboundMaterialResource", [Resource, Map](FRHICommandListImmediate&) {
+			EXPECT_EQ(Resource->GetRenderingThreadShaderMap(), Map);
+			EXPECT_TRUE(Resource->IsRenderingThreadShaderMapComplete());
+		});
+		auto Proxy = Asset->GetRenderProxy(Level, Low);
+		EnqueueRenderCommand("CheckQueuedMaterialBeforeRelease", [Resource, Proxy, Map](FRHICommandListImmediate&) {
+			const auto* Data = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
+			ASSERT_TRUE(Data);
+			EXPECT_EQ(Data->GetRenderingThreadShaderMap(), Map);
+			EXPECT_EQ(Resource->GetRenderingThreadShaderMap(), Map);
+		});
+		MarkAsGarbage(Asset);
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_FALSE(Resource->GetMaterialInterface());
+		EXPECT_FALSE(Resource->GetGameThreadShaderMap());
+		Retained = Resource;
+		Resource.reset();
+		EnqueueRenderCommand("CheckDetachedMaterialResource", [Retained, Proxy, Map](FRHICommandListImmediate&) {
+			const auto Live = Retained.lock();
+			ASSERT_TRUE(Live);
+			EXPECT_EQ(Live->GetRenderingThreadShaderMap(), Map);
+			EXPECT_TRUE(Live->IsRenderingThreadShaderMapComplete());
+			const auto* Data = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
+			ASSERT_TRUE(Data);
+			EXPECT_EQ(Data->GetRenderingThreadShaderMap(), Map);
+		});
+		ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
+		WaitForRenderingThread();
+	}
 	EXPECT_TRUE(Retained.expired());
 }
 
 TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutReplacement)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModule("RenderCore");
 	FRenderSceneHarness Harness;
 	Durin::Testing::FMaterialTestState Layer;
 	Layer.Parameters = {
@@ -273,9 +271,6 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 	});
 	FlushRenderingCommands();
 	Proxy = {};
-	// Retire World children while their stack-owned Engine outer is still alive.
-	Harness.Shutdown();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBeforeReuse)
@@ -375,8 +370,6 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	MarkAsGarbage(Mesh);
 	MarkAsGarbage(Child);
 	MarkAsGarbage(Parent);
-	Harness.Shutdown();
-	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedField)
@@ -423,8 +416,6 @@ TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedF
 	ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
 	MarkAsGarbage(Dynamic);
 	MarkAsGarbage(Parent);
-	Harness.Shutdown();
-	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, ParentProgramChangesReevaluateDormantOverrides)
@@ -457,8 +448,6 @@ TEST(FMaterialRenderProxyTests, ParentProgramChangesReevaluateDormantOverrides)
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, StableIdentityAppliesSnapshotsInCommandOrder)
@@ -537,9 +526,6 @@ TEST(FMaterialRenderProxyTests, StableIdentityAppliesSnapshotsInCommandOrder)
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
 	Durin::ReleaseMaterialRenderProxy_GameThread(
 		std::move(SameProxy));
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, AuthoredValuesMatchDirectCompilationForBasesAndInstances)
@@ -776,9 +762,6 @@ TEST(FMaterialRenderProxyTests, AuthoredValuesMatchDirectCompilationForBasesAndI
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(InstanceProxy));
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(BaseProxy));
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, TemplateIdentitiesDoNotOverrideEditedDeclarations)
@@ -818,9 +801,6 @@ TEST(FMaterialRenderProxyTests, TemplateIdentitiesDoNotOverrideEditedDeclaration
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
 	Durin::MarkAsGarbage(Base);
 	Durin::MarkAsGarbage(Texture);
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, NonFinitePublicationUsesGenericValidation)
@@ -848,9 +828,6 @@ TEST(FMaterialRenderProxyTests, NonFinitePublicationUsesGenericValidation)
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, QueuedParameterUpdatesPreserveIntermediateValues)
@@ -900,9 +877,6 @@ TEST(FMaterialRenderProxyTests, QueuedParameterUpdatesPreserveIntermediateValues
 	Durin::MarkAsGarbage(Root);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, DescendantsResolveParentChangesLazilyAcrossMultipleGenerations)
@@ -990,9 +964,6 @@ TEST(FMaterialRenderProxyTests, DescendantsResolveParentChangesLazilyAcrossMulti
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::ReleaseMaterialRenderProxy_GameThread(
 		std::move(LeafProxy));
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, PublishedStateOutlivesOwnersAndPostLoadDuplication)
@@ -1038,9 +1009,6 @@ TEST(FMaterialRenderProxyTests, PublishedStateOutlivesOwnersAndPostLoadDuplicati
 
 	Durin::ReleaseMaterialRenderProxy_GameThread(
 		std::move(DuplicateProxy));
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, SharedUsersAndSlotsPreserveInterleavedPublicationAndDestruction)
@@ -1272,9 +1240,6 @@ TEST(FMaterialRenderProxyTests, SharedUsersAndSlotsPreserveInterleavedPublicatio
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(QueuedDestructionProxy));
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(SharedProxy));
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(LeafProxy));
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEachOwner)
@@ -1327,9 +1292,6 @@ TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEac
 	}
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Root);
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialResourceTests, DetachedSnapshotsSurviveOwnerRetirement)
@@ -1359,8 +1321,6 @@ TEST(FMaterialResourceTests, DetachedSnapshotsSurviveOwnerRetirement)
 	EXPECT_EQ(Snapshot.ShaderMap, Program);
 	EXPECT_TRUE(Snapshot.StaticProperties);
 	EXPECT_EQ(Scalar->Value.GetScalar(), Original + 1.f);
-	Harness.Shutdown();
-	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, DynamicInstanceSwitchesFromAssetToExternalTextureAndBack)
@@ -1398,10 +1358,6 @@ TEST(FMaterialRenderProxyTests, DynamicInstanceSwitchesFromAssetToExternalTextur
 	MarkAsGarbage(Root);
 	MarkAsGarbage(Asset);
 	MarkAsGarbage(External);
-	CollectGarbage(EObjectFlags::Standalone);
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, ClassifiedTextureValuesSeparateAuthoringFromPublication)
@@ -1460,8 +1416,4 @@ TEST(FMaterialRenderProxyTests, ClassifiedTextureValuesSeparateAuthoringFromPubl
 	MarkAsGarbage(Instance);
 	MarkAsGarbage(Root);
 	MarkAsGarbage(Texture);
-	CollectGarbage(EObjectFlags::Standalone);
-	WaitForRenderingThread();
-	Harness.Shutdown();
-	CollectGarbage(EObjectFlags::Standalone);
 }

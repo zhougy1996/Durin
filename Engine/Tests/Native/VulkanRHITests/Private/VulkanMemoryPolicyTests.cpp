@@ -553,12 +553,34 @@ namespace Durin::VulkanRHI
 		EXPECT_EQ(Whole.Size, 872u);
 	}
 
-	using FVulkanAllocationClassIntegrationTests = TVulkanRHITest<ERHIExecutionMode::Inline>;
+	class FInlineVulkanMemoryTest : public TVulkanRHITest<ERHIExecutionMode::Inline>
+	{
+	protected:
+		void TearDown() override
+		{
+			if (HasFailure()) return;
+			Testing::RunOnRHIRenderingThreadForTests([] {
+				// The idle wait completes work. Retired ranges are normally
+				// reclaimed lazily on the next allocation, after references drop.
+				auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
+				ASSERT_NE(Device, nullptr);
+				Device->GetUploadArena().ReclaimCompleted();
+				Device->GetReadbackArena().ReclaimCompleted();
+				GDynamicRHI->RHICollectCompletedResources();
+				const auto Completion = GetVulkanCompletionTestStats();
+				EXPECT_EQ(Completion.PendingSubmissionCount, 0u);
+				EXPECT_EQ(Completion.CompletedToken, Completion.LastSubmittedToken);
+				const auto Memory = GDynamicRHI->RHIGetMemoryStatistics();
+				EXPECT_EQ(Memory.RetirementPendingCount, 0u);
+				for (const auto& Class : Memory.Classes) EXPECT_EQ(Class.ArenaLiveBytes, 0u);
+			});
+		}
+	};
 
-	TEST_F(FVulkanAllocationClassIntegrationTests,
+	TEST_F(FInlineVulkanMemoryTest,
 		SelectsExplicitPropertiesAndPreservesLiveStatisticsAcrossReset)
 	{
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			GDynamicRHI->RHIResetMemoryStatistics();
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			auto CreateBuffer = [&Commands](const char* Name, EBufferUsageFlags Usage) {
@@ -627,34 +649,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	class FInlineVulkanMemoryTest : public TVulkanRHITest<ERHIExecutionMode::Inline>
-	{
-	protected:
-		void TearDown() override
-		{
-			if (HasFailure()) return;
-			Testing::RunOnRHIRenderingThreadForTests([] {
-				// The idle wait completes work. Retired ranges are normally
-				// reclaimed lazily on the next allocation, after references drop.
-				auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
-				ASSERT_NE(Device, nullptr);
-				Device->GetUploadArena().ReclaimCompleted();
-				Device->GetReadbackArena().ReclaimCompleted();
-				GDynamicRHI->RHICollectCompletedResources();
-				const auto Completion = GetVulkanCompletionTestStats();
-				EXPECT_EQ(Completion.PendingSubmissionCount, 0u);
-				EXPECT_EQ(Completion.CompletedToken, Completion.LastSubmittedToken);
-				const auto Memory = GDynamicRHI->RHIGetMemoryStatistics();
-				EXPECT_EQ(Memory.RetirementPendingCount, 0u);
-				for (const auto& Class : Memory.Classes) EXPECT_EQ(Class.ArenaLiveBytes, 0u);
-			});
-		}
-	};
-
-	class FVulkanTransferArenaIntegrationTests : public FInlineVulkanMemoryTest {};
-	class FVulkanLogicalSubmissionTests : public FInlineVulkanMemoryTest {};
-
-	TEST_F(FVulkanTransferArenaIntegrationTests, BindingPagesBoundCapacityAndRetainExactLeases)
+	TEST_F(FInlineVulkanMemoryTest, BindingPagesBoundCapacityAndRetainExactLeases)
 	{
 		RunVulkanTestFrame([&] {
 			auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
@@ -701,7 +696,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanTransferArenaIntegrationTests,
+	TEST_F(FInlineVulkanMemoryTest,
 		ReusesBoundedPagesHandlesFragmentationOversizeAndExactWaits)
 	{
 		RunVulkanTestFrame([&] {
@@ -985,7 +980,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanLogicalSubmissionTests, EarlyNativeRetirementDoesNotCancelAnOpenLogicalBatch)
+	TEST_F(FInlineVulkanMemoryTest, EarlyNativeRetirementDoesNotCancelAnOpenLogicalBatch)
 	{
 		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
@@ -1004,7 +999,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanLogicalSubmissionTests, LogicalBatchesCoalesceAcrossCPUReplaySegments)
+	TEST_F(FInlineVulkanMemoryTest, LogicalBatchesCoalesceAcrossCPUReplaySegments)
 	{
 		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();

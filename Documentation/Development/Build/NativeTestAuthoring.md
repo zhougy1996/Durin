@@ -400,6 +400,16 @@ a subsystem twice when its production module already owns the registration.
 - Use `FScopedRenderingThread` from `NativeRenderingThreadEnvironment.h`
   for a CPU command queue with shared or default workers. It joins the queue and
   restores the render frame counter. A CPU double needs no device.
+  In EngineTests, register `FRenderingThreadEnvironment` from `RenderingThreadTest.h`
+  after task and shader environments when the whole target can share a queue.
+  Use plain `TEST` cases in these targets. The environment registers a GoogleTest
+  listener that flushes the shared queue after each case, including fixture teardown.
+  In mixed targets, use `FRenderingThreadTest` to start and stop a queue per
+  suite and flush it after each case. Keep stopped-queue cases separate.
+  Finish commands that borrow stack data before the data expires. Fixture
+  teardown and the listener run after test-body locals are destroyed.
+  Clear any immediate-list pipeline bound to a case-local recording context
+  and flush while that context is still alive.
 - Use `FScopedRHIEnvironment` from `NativeRHIEnvironment.h` for an
   exclusive device. Pass the initialization mode to use host settings, or
   specify the backend and execution mode directly. Reserve the startup
@@ -407,17 +417,48 @@ a subsystem twice when its production module already owns the registration.
   or start one for the device lifetime. For custom workers, declare a task
   scope before the device or rendering environment.
 - For headless Vulkan RHI cases with fixed settings, use `TVulkanRHITest`
-  and `RunVulkanTestFrame` to share a device and drain each frame. Keep the
-  environment local when switching device settings within a case.
+  and `RunVulkanTestFrame` to share a device and drain each frame. Let local
+  RHI references fall out of scope when the callback returns. The helper
+  ends the frame, waits for GPU completion and flushes released resources.
+  Wait inside the callback when a check depends on replay or completion.
+  Raw Vulkan handles must survive their last GPU use.
+  Use a local environment when switching device settings within a case or when
+  a single case requires cold allocation counters. Use `FVulkanValidationTests`
+  for a fresh threaded device with validation forced on in every build.
 - Use `FScopedRenderingEnvironment` from `NativeRenderingEnvironment.h`
   for hardware drawing. Request `GetRenderer()` only for scenes that need it.
-  Release scene resources before the environment drains the GPU and joins
-  rendering. Call
-  `ReleaseRenderer()` only to observe renderer shutdown with a live device.
+  In EngineTests, `FVulkanRenderingTest` keeps the renderer for the suite
+  and flushes queued scene releases after each case. Restore any changed
+  preparation settings before the next case. Call `ReleaseRenderer()` to
+  observe shutdown with a live device or before a test releases device
+  resources shared by all shader maps. The next `GetRenderer()` starts a
+  fresh renderer. Release scenes before the environment drains the GPU and
+  joins rendering.
+- In EngineTests, declare `Testing::FEngineTestEnvironment` from
+  `EngineTestEnvironment.h` after the renderer and before case-owned scenes.
+  Once engine content is mounted, use `ASSERT_TRUE(EngineEnv.InitForRendering(Renderer))`
+  to bind a test engine and prepare default materials. The host follows the
+  build's automatic component PSO policy. Pass an explicit world type when
+  testing a different host.
+- For a custom host, pass its pointer to the environment constructor.
+  Pass `nullptr` to temporarily clear `GEngine`. Call `InitDefaultMaterials()`
+  separately only when needed. Scope exit restores the previous engine and
+  releases only defaults initialized by that environment. Use `Reset()`
+  before an earlier package unload or renderer shutdown.
+- Keep the render queue running across material publication and inspection.
+  `ReadMaterialProxy` submits the read and waits for its result. For CPU
+  scenes and previews, `EngineEnv.InitForMaterialTests()` loads default
+  materials only when their content is mounted. Release scenes and shut
+  down preview renderers before resetting the environment.
 - Keep host windows alive through device exit. Keep mutable scenes, editor
   hosts, callbacks and globals local to each case. Use `EditorTestEnvironment.h`
   for editor tools and subsystems. Select rendering separately for previews.
   Keep native presentation and irreversible shutdown cases isolated.
+- In thumbnail tests, guard the previous `GEngine` value and track frame
+  admission independently. Teardown must end an admitted frame even after
+  partial setup. Finish compilation and collect retired renderers before
+  unloading case-owned packages. Use nonfatal checks so cleanup continues
+  through frame completion, global restoration and the final render flush.
 - Use `FScopedEnvironmentVariable` from `NativeTestEnvironmentVariable.h`
   for case-local overrides. It restores the prior value or absence.
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NativeRenderingThreadEnvironment.h"
+#include "EngineTestEnvironment.h"
 #include "CoreMinimal.h"
 #include "Texture/TextureDefines.h"
 #include "RHITextureReference.h"
@@ -42,7 +42,6 @@
 #include "Materials/MaterialInstance.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "Misc/MountPaths.h"
 #include "Modules/ModuleTestSupport.h"
 #include "RenderingThread.h"
 #include "MaterialShaderInventoryTestSupport.h"
@@ -210,7 +209,6 @@ namespace
 		}
 
 		auto ResetTestScene() -> void { Durin::FSceneInterfaceTestAccess::ReleaseScene(MainScene); }
-		auto SetTestRendererModule(Durin::IRendererModule* InRendererModule) -> void { RendererModule = InRendererModule; }
 	};
 
 	auto WaitForRenderingThread() -> void
@@ -395,14 +393,9 @@ namespace
 	public:
 		FRenderSceneHarness()
 		{
-			if (!Durin::IsRenderingThreadRunning()) RenderingThread.emplace();
-			if (Durin::FMountPaths::FindMountForVirtualPath(
-					Durin::DMaterial::DefaultMaterialPackagePath))
-			{
-				Durin::DMaterial::InitDefaultMaterials();
-			}
+			EXPECT_TRUE(EngineEnv.InitForMaterialTests());
 			Scene = Engine.CreateTestScene();
-			Durin::GEngine = &Engine;
+			EngineEnv.SetEngine(&Engine);
 			World = Durin::NewObject<Durin::DWorld>(&Engine, "MaterialTestWorld");
 			EXPECT_TRUE(World->InitWorld());
 			Durin::AddToRoot(World.Get());
@@ -410,11 +403,8 @@ namespace
 			Engine.SetWorld(World.Get());
 		}
 
-		~FRenderSceneHarness() { Shutdown(); }
-
-		auto Shutdown() -> void
+		~FRenderSceneHarness()
 		{
-			if (!bActive) return;
 			Engine.SetWorld(nullptr);
 			if (Scene != nullptr)
 			{
@@ -428,10 +418,9 @@ namespace
 				Durin::MarkObjectHierarchyAsGarbage(World.Get());
 				World = nullptr;
 			}
-			Durin::GEngine = nullptr;
-			Durin::DMaterial::ShutdownDefaultMaterials();
-			RenderingThread.reset();
-			bActive = false;
+			EngineEnv.Reset();
+			// Retire world children while their stack-owned engine outer is still alive.
+			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		}
 
 		auto CreateStaticMeshComponent(Durin::FName Name)
@@ -448,8 +437,7 @@ namespace
 		FMaterialTestEngine Engine;
 		Durin::FScene* Scene = nullptr;
 		Durin::TObjectPtr<Durin::DWorld> World;
-		bool bActive = true;
-		std::optional<Durin::Testing::FScopedRenderingThread> RenderingThread;
+		Durin::Testing::FEngineTestEnvironment EngineEnv;
 	};
 
 	class FMaterialPreviewHarness
@@ -458,24 +446,16 @@ namespace
 		FMaterialPreviewHarness()
 			: RendererLifecycle("MaterialPreviewRendererTest")
 		{
-			if (!Durin::IsRenderingThreadRunning()) RenderingThread.emplace();
-			if (Durin::FMountPaths::FindMountForVirtualPath(
-					Durin::DMaterial::DefaultMaterialPackagePath))
-			{
-				Durin::DMaterial::InitDefaultMaterials();
-			}
+			EXPECT_TRUE(EngineEnv.InitForMaterialTests());
 			RendererLifecycle.Start(RendererModule);
-			Engine.SetTestRendererModule(&RendererModule);
-			Durin::GEngine = &Engine;
+			EngineEnv.SetEngine(&Engine);
 		}
 
 		~FMaterialPreviewHarness()
 		{
-			Durin::GEngine = nullptr;
+			EngineEnv.RestoreEngine();
 			ShutdownRenderer();
 			WaitForRenderingThread();
-			Durin::DMaterial::ShutdownDefaultMaterials();
-			RenderingThread.reset();
 		}
 		auto ShutdownRenderer() -> void
 		{
@@ -484,10 +464,10 @@ namespace
 			bRendererStarted = false;
 		}
 
-		FMaterialTestEngine Engine;
 		Durin::FRendererModule RendererModule;
+		Durin::Testing::FRenderTestEngine Engine{RendererModule, Durin::EWorldType::Game};
 		Durin::FModuleTestHarness RendererLifecycle;
-		std::optional<Durin::Testing::FScopedRenderingThread> RenderingThread;
+		Durin::Testing::FEngineTestEnvironment EngineEnv;
 		bool bRendererStarted = true;
 	};
 

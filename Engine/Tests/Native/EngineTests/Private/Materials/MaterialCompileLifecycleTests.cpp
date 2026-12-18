@@ -327,12 +327,6 @@ namespace
 	{
 		std::vector<Durin::DObject*> Objects;
 	protected:
-		static auto SetUpTestSuite() -> void
-		{
-			Durin::FModuleManager::Get().LoadModule("RenderCore");
-			Durin::InitializeAssetCompilingManager();
-		}
-
 		auto TearDown() -> void override
 		{
 			for (auto* Object : Objects) Durin::MarkAsGarbage(Object);
@@ -1412,7 +1406,6 @@ TEST(FMaterialCompileLifecycleTests,
 	AcceptedProgramStatisticsAndLoadedFamilyQueryAreDetachedAndSideEffectFree)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModule("RenderCore");
 	auto* AbsentOwner = NewObject<DMaterialInstanceConstant>();
 	EXPECT_EQ(GetMaterialProgramStatistics(*AbsentOwner).State,
 		EMaterialProgramStatisticsState::Absent);

@@ -1,16 +1,10 @@
-#include "NativeDerivedDataCacheEnvironment.h"
-#include "NativeTestEnvironments.h"
-#include "NativeAuthoredShaderEnvironment.h"
 #include "StaticMesh/StaticMeshBuildTestSupport.h"
 #include "StaticMesh/StaticMeshTestEnvironment.h"
 #include "DerivedDataBuildTestSupport.h"
 #include "NativeQualificationSupport.h"
 #include "StaticMesh/IMeshBuilderModule.h"
 
-namespace Durin::Testing
-{
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FAuthoredShaderEnvironment, FStaticMeshTestEnvironment> Environments;
-}
+static Durin::Testing::FStaticMeshTestEnvironments Environments;
 
 using namespace StaticMeshBuildTestSupport;
 

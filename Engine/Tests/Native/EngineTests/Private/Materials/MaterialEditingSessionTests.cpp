@@ -30,7 +30,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialFunction.h"
-#include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
 #include "Misc/FileHelper.h"
 #include "NativeDObjectTestSupport.h"
@@ -62,7 +61,6 @@ namespace
 	protected:
 		auto SetUp() -> void override
 		{
-			FModuleManager::Get().LoadModule("RenderCore");
 			Testing::RegisterMountPointForTests("/SessionTests/",
 				Testing::GetTestWorkDirectory().generic_string() + "/");
 			FPackagePath Path;

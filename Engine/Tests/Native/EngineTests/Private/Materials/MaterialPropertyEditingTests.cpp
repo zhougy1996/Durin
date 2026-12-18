@@ -5,7 +5,6 @@
 #include "Engine/Actor.h"
 #include "Engine/LevelStreaming.h"
 #include "DObject/Package.h"
-#include "MaterialResourceTestSupport.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -366,13 +365,10 @@ TEST(FMaterialPropertyEditingTests, ReflectedPositionalMaterialOverrideUsesShare
 	Transactions->Reset();
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Second);
 	Durin::MarkAsGarbage(First);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialPropertyEditingTests, PositionalMaterialOverridesResolveDefaultsAndSurviveMeshSwitches)
@@ -858,14 +854,11 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonical
 	Transactions->Reset();
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(SecondParent);
 	Durin::MarkAsGarbage(FirstParent);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObjectGraphs)

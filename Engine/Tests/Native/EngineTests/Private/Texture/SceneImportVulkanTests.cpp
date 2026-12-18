@@ -1,3 +1,5 @@
+#include "AssetForgeBuiltinsEnvironment.h"
+#include "EngineTestEnvironment.h"
 #include "DObject/Class.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
@@ -10,7 +12,7 @@
 
 namespace Durin::Testing
 {
-	static TAssetBuildTestEnvironments<FGameThreadTaskEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TAssetBuildTestEnvironments<FGameThreadTaskEnvironment, FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment> Environments;
 }
 
 using Durin::Testing::FSceneTaskHarness;
@@ -45,7 +47,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "Materials/MaterialProgramCompiler.h"
 #include "Image/ImageEncoder.h"
 #include "Misc/FileHelper.h"
-#include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
@@ -117,21 +118,6 @@ namespace
 		}
 	};
 
-	class FSceneImportRenderEngine final : public Durin::DEngine
-	{
-	public:
-		auto GetInitialWorldType() const -> Durin::EWorldType override { return Durin::EWorldType::Editor; }
-		FSceneImportRenderEngine()
-			: DEngine(Durin::FObjectInitializer::Get())
-		{
-		}
-
-		auto SetRenderer(Durin::IRendererModule* InRenderer) -> void
-		{
-			RendererModule = InRenderer;
-		}
-	};
-
 	auto MakeAssetPath(std::string_view Value) -> Durin::FPackagePath
 	{
 		Durin::FPackagePath Result;
@@ -145,7 +131,6 @@ using FSceneImportVulkanTests = Durin::Testing::FVulkanRenderingTest;
 TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 {
 	std::optional<Durin::UnifiedError::FError> ReloadMeshResultError;
-	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	Durin::Testing::FScopedMountRegistryFixture SavedMountRegistry;
 	Durin::FMountPaths::InitDefaultMountPoints();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
@@ -581,10 +566,9 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			CommandList.GetExecutor().SubmitBeginFrame();
 		});
 
-	FSceneImportRenderEngine Engine;
 	auto& Renderer = Rendering->GetRenderer();
-	Engine.SetRenderer(&Renderer);
-	Durin::GEngine = &Engine;
+	Durin::Testing::FRenderTestEngine Engine(Renderer, Durin::EWorldType::Editor);
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* TextureOnly =
 		Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* FactorOnly =
@@ -790,7 +774,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		Durin::FlushRenderingCommands();
 	}
 
-	Durin::GEngine = nullptr;
+	EngineEnv.Reset();
 	auto* Sphere = Durin::Cast<Durin::DStaticMesh>(PreloadedSphere.Get());
 	ASSERT_NE(Sphere, nullptr);
 	EXPECT_GT(

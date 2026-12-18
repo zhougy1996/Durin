@@ -1,10 +1,10 @@
+#include "AssetForgeBuiltinsEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeTaskEnvironment.h"
 #include "Texture/TextureTestSupport.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
-#include "Modules/ModuleManager.h"
 
 namespace
 {
@@ -18,7 +18,6 @@ namespace
 			Durin::Testing::InitializeAssetSystemForTests();
 			Durin::InitializeAssetCompilingManager();
 			Durin::Testing::LoadAssetBuildModulesForTests();
-			Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 		}
 
 		auto TearDown() -> void override
@@ -48,6 +47,7 @@ namespace
 	[[maybe_unused]] auto* Cache = testing::AddGlobalTestEnvironment(
 		new Durin::Testing::FDerivedDataCacheEnvironment);
 	[[maybe_unused]] auto* Registration = testing::AddGlobalTestEnvironment(GTextureTestEnvironment);
+	[[maybe_unused]] auto* Builtins = testing::AddGlobalTestEnvironment(new Durin::Testing::FAssetForgeBuiltinsEnvironment);
 }
 
 auto FTextureCookedBaseStateTests::SetUpTestSuite() -> void

@@ -1,9 +1,10 @@
+#include "EngineTestEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "NativeRenderingThreadEnvironment.h"
+#include "RenderingThreadTest.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "DObject/Package.h"
 #include "Components/VolumetricCloudComponent.h"
@@ -120,7 +121,9 @@ namespace
 	}
 } // namespace
 
-TEST(FVolumetricCloudSceneContractTests, ReflectedDefaultsAndPersistentIdentityAreStable)
+using FVolumetricCloudSceneContractTests = Durin::Testing::FRenderingThreadTest;
+
+TEST_F(FVolumetricCloudSceneContractTests, ReflectedDefaultsAndPersistentIdentityAreStable)
 {
 	const auto* Default = static_cast<const Durin::DVolumetricCloudComponent*>(
 		Durin::DVolumetricCloudComponent::StaticClass()->GetDefaultObject()
@@ -188,7 +191,7 @@ TEST(FVolumetricCloudSceneContractTests, ReflectedDefaultsAndPersistentIdentityA
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FVolumetricCloudSceneContractTests, ValidationAndP1TranslationPreserveTheFrozenBoundary)
+TEST_F(FVolumetricCloudSceneContractTests, ValidationAndP1TranslationPreserveTheFrozenBoundary)
 {
 	Durin::FVolumetricCloudSceneData Data = MakeCandidate(
 		3, 2, Durin::FGuid(1, 2, 3, 4), "Cloud"
@@ -237,7 +240,7 @@ TEST(FVolumetricCloudSceneContractTests, ValidationAndP1TranslationPreserveTheFr
 	EXPECT_EQ(Durin::CalculateVolumetricCloudLightingKey(nullptr), 0u);
 }
 
-TEST(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFirstFailureOrder)
+TEST_F(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFirstFailureOrder)
 {
 	Durin::FVolumetricCloudSceneData Data = MakeCandidate(
 		3, 2, Durin::FGuid(1, 2, 3, 4), "Cloud"
@@ -287,9 +290,8 @@ TEST(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFirst
 	EXPECT_TRUE(StatusProperty->HasAnyPropertyFlags(Durin::EPropertyFlags::Transient));
 }
 
-TEST(FVolumetricCloudSceneContractTests, SceneSelectsPriorityAndStableIdentityAcrossOrderedMutations)
+TEST_F(FVolumetricCloudSceneContractTests, SceneSelectsPriorityAndStableIdentityAcrossOrderedMutations)
 {
-	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::FRendererModule Factory;
 	Durin::FScenePtr Owner = Factory.CreateScene();
 	auto& Scene = static_cast<Durin::FScene&>(*Owner);
@@ -330,10 +332,9 @@ TEST(FVolumetricCloudSceneContractTests, SceneSelectsPriorityAndStableIdentityAc
 	Durin::FlushRenderingCommands();
 }
 
-TEST(FVolumetricCloudSceneContractTests,
+TEST_F(FVolumetricCloudSceneContractTests,
 	SceneSelectsCloudWhenStableTextureReferencesBecomeReady)
 {
-	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::FRendererModule Factory;
 	Durin::FScenePtr Owner = Factory.CreateScene();
 	auto& Scene = static_cast<Durin::FScene&>(*Owner);
@@ -373,7 +374,7 @@ TEST(FVolumetricCloudSceneContractTests,
 	DetailTexture = nullptr;
 }
 
-TEST(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAndPersistentIdentity)
+TEST_F(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAndPersistentIdentity)
 {
 	auto* Actor = Durin::NewObject<Durin::AVolumetricCloudActor>();
 	auto* Component = Actor->GetVolumetricCloudComponent();
@@ -398,13 +399,12 @@ TEST(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAn
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesCompleteIneligibleReplacementAndRemoval)
+TEST_F(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesCompleteIneligibleReplacementAndRemoval)
 {
-	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::FRendererModule Factory;
 	FCloudContractEngine Engine;
 	Durin::FScene* Scene = Engine.InstallScene(Factory.CreateScene());
-	Durin::GEngine = &Engine;
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "CloudContractWorld");
 	EXPECT_TRUE(World->InitWorld());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
@@ -426,7 +426,7 @@ TEST(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesCompleteI
 	Engine.SetWorld(nullptr);
 	Engine.ResetScene();
 	Durin::FlushRenderingCommands();
-	Durin::GEngine = nullptr;
+	EngineEnv.Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

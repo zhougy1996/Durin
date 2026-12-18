@@ -1,3 +1,4 @@
+#include "EngineTestEnvironment.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Asset/Load.h"
@@ -37,7 +38,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
 	Durin::FScene* Scene = Engine.CreateTestScene();
-	Durin::GEngine = &Engine;
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 
 	Durin::AssetForge::Builtins::FTextureCubeImportValidation Validation = Durin::AssetForge::Builtins::ValidateTextureCubeFaces(
 		GetSkyBoxConventionFaces());
@@ -150,7 +151,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	World->CleanupWorld();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Engine.ResetTestScene();
-	Durin::GEngine = nullptr;
+	EngineEnv.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(
 		LevelPath,
 		Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
@@ -169,7 +170,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
 	Durin::FScene* Scene = Engine.CreateTestScene();
-	Durin::GEngine = &Engine;
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 
 	const std::filesystem::path Panorama = std::filesystem::path(DURIN_TEST_DATA_DIR) /
 		"EquirectangularPanorama" / "AnalyticalHDR.hdr";
@@ -269,7 +270,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	World->CleanupWorld();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Engine.ResetTestScene();
-	Durin::GEngine = nullptr;
+	EngineEnv.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(LevelPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(MaterialPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(CubePath));

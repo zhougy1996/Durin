@@ -1,3 +1,4 @@
+#include "EngineTestEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "VulkanRenderingTest.h"
 #include "Threading/QueuedThreadPool.h"
@@ -3286,8 +3287,8 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 		EXPECT_EQ(DefaultOnly.Telemetry.GBuffer.GBufferAttachmentBytes, 96u * 96u * 12u);
 		const auto DefaultProxy = Materials[2]->GetRenderProxy();
 		const auto CoatProxy = Instances[0]->GetRenderProxy();
-		ASSERT_TRUE(DMaterial::InitDefaultMaterials());
-		struct FDefaultCleanup { ~FDefaultCleanup() { DMaterial::ShutdownDefaultMaterials(); } } DefaultCleanup;
+		Durin::Testing::FEngineTestEnvironment EngineEnv;
+		ASSERT_TRUE(EngineEnv.InitForRendering(Renderer));
 		EnqueueRenderCommand("CheckPerViewGBufferLayouts", [&](FRHICommandListImmediate& Commands) {
 			const FPrimitiveComponentId CoatId(8099);
 			constexpr double CoatX = 8.0;

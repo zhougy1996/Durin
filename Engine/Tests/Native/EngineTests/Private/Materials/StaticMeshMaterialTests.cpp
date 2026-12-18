@@ -285,17 +285,6 @@ TEST(FStaticMeshMaterialTests, StaticMeshMaterialSlotReconciliationPreservesStab
 TEST(FStaticMeshMaterialTests, FixedRowAssignmentRoundTripsByIndex)
 {
 	FRenderSceneHarness Harness;
-	struct FSceneCleanup
-	{
-		FRenderSceneHarness& Harness;
-		~FSceneCleanup()
-		{
-			Harness.Shutdown();
-			// Collect world children while their stack-allocated engine outer is alive,
-			// including when a fatal assertion exits this test early.
-			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		}
-	} Cleanup{Harness};
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "StaticMeshSlotEndToEnd";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
 	Durin::Testing::RegisterMountPointForTests("/StaticMeshSlotEndToEnd/", Root.generic_string() + "/");

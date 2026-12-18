@@ -3,11 +3,12 @@
 #include "CoreMinimal.h"
 #include "NativeRenderingEnvironment.h"
 #include "Modules/ModuleManager.h"
+#include "RenderingThread.h"
 #include <gtest/gtest.h>
 
 namespace Durin::Testing
 {
-	// Share a headless device within one suite. Scenes and renderer state stay case-local.
+	// Share the headless device and lazy renderer. Finish each case's queued scene releases.
 	class FVulkanRenderingTest : public testing::Test
 	{
 	protected:
@@ -17,7 +18,7 @@ namespace Durin::Testing
 			Rendering.emplace(ERHIBackend::Vulkan);
 		}
 
-		auto TearDown() -> void override { Rendering->ReleaseRenderer(); }
+		auto TearDown() -> void override { FlushRenderingCommands(); }
 		static auto TearDownTestSuite() -> void { Rendering.reset(); }
 
 		inline static std::optional<FScopedRenderingEnvironment> Rendering;

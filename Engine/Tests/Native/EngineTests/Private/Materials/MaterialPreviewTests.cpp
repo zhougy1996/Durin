@@ -1,5 +1,6 @@
+#include <gtest/gtest.h>
+#include "RenderingThread.h"
 #include "Asset/AssetCompilingManager.h"
-#include "Modules/ModuleManager.h"
 #include "Materials/Material.h"
 #include "MaterialRenderingTestFixture.h"
 #include "FMaterialEditor.h"
@@ -27,7 +28,6 @@ namespace Durin::MaterialEditor
 TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPreviewsBeforeDestruction)
 {
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
-	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FMaterialPreviewHarness Harness;
 	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
 	std::string Error;
@@ -73,7 +73,6 @@ TEST(FMaterialPreviewTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 TEST(FMaterialPreviewTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageCollectionAndTeardown)
 {
 	ASSERT_TRUE(Durin::GetStaticMeshCompilationManagerDiagnostics().bAcceptingRequests);
-	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FMaterialPreviewHarness Harness;
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
 	Durin::FMountPaths::InitDefaultMountPoints();
@@ -124,7 +123,6 @@ TEST(FMaterialPreviewTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageColl
 TEST(FMaterialPreviewTests, PostProcessUsesStudioInputAndDomainSwitchRebindsTheSameMaterial)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	FMountPaths::InitDefaultMountPoints(); ASSERT_TRUE(RefreshAssetRegistry());
 	FMaterialPreviewHarness Harness;

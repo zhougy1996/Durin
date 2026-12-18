@@ -1,8 +1,9 @@
+#include "AssetForgeBuiltinsEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 
 namespace Durin::Testing
 {
-	static TAssetBuildTestEnvironments<FTaskEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TAssetBuildTestEnvironments<FTaskEnvironment, FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment> Environments;
 }

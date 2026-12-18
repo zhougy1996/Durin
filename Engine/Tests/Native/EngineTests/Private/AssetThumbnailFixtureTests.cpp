@@ -1,4 +1,5 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "Misc/MountPathTestSupport.h"
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 
 #include <gtest/gtest.h>
@@ -46,6 +47,18 @@ TEST(FAssetThumbnailFixtureTests, CreatesVersionedRenderedAssetFixtures)
 	EXPECT_TRUE(Fixtures.DirectionalCube->HasPlatformData());
 	EXPECT_TRUE(Fixtures.DirectionalCube->HasPlatformData());
 	EXPECT_TRUE(Fixtures.StaticMesh->GetLOD0LocalBounds().has_value());
+}
+
+TEST(FAssetThumbnailFixtureTests, CachedAssetsResolveInFreshMountRegistry)
+{
+	Durin::Tests::FAssetThumbnailFixtureSet Original;
+	std::string Error;
+	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Original, Error)) << Error;
+
+	Durin::Testing::FScopedMountRegistryFixture FreshRegistry;
+	Durin::Tests::FAssetThumbnailFixtureSet Cached;
+	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Cached, Error)) << Error;
+	EXPECT_EQ(Cached.StaticMesh, Original.StaticMesh);
 }
 
 TEST(FAssetThumbnailFixtureTests, RecordsDirectAndTransitiveDependencyInputs)

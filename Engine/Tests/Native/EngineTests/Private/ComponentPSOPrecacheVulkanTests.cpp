@@ -1,3 +1,4 @@
+#include "EngineTestEnvironment.h"
 #include "VulkanRenderingTest.h"
 #include "CoreMinimal.h"
 #include "Asset/AssetCompilingManager.h"
@@ -170,11 +171,8 @@ TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateC
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	auto& Renderer = Rendering->GetRenderer();
-	ASSERT_TRUE(DMaterial::InitDefaultMaterials());
-	struct FDefaultMaterialCleanup
-	{
-		~FDefaultMaterialCleanup() { DMaterial::ShutdownDefaultMaterials(); }
-	} DefaultMaterialCleanup;
+	Durin::Testing::FEngineTestEnvironment EngineEnv;
+	ASSERT_TRUE(EngineEnv.InitForRendering(Renderer));
 	const auto DefaultMaterialProxy = DMaterial::GetDefaultMaterial()->GetRenderProxy();
 	{
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());

@@ -18,7 +18,6 @@
 #include "Materials/Material.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
-#include "Modules/ModuleManager.h"
 #include "NativeTestSupport.h"
 #include "RendererModule.h"
 #include "Renderers/DisplayMapping.h"
@@ -77,7 +76,6 @@ namespace
 
 	auto InitializeSkyBoxAssetMount() -> std::filesystem::path
 	{
-		Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 		const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "SkyBoxAssets";
 		static std::unordered_set<std::filesystem::path> InitializedRoots;
 		if (InitializedRoots.insert(Root).second)

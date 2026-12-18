@@ -1,3 +1,6 @@
+#include "AssetForgeBuiltinsEnvironment.h"
+#include "NativeTestEnvironments.h"
+#include "EngineTestEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "VulkanRenderingTest.h"
@@ -153,9 +156,8 @@ namespace Durin::Tests
 		}
 	};
 
-	[[maybe_unused]] auto* Cache = testing::AddGlobalTestEnvironment(
-		new Durin::Testing::FDerivedDataCacheEnvironment);
-	[[maybe_unused]] auto* GeometryEnvironment = testing::AddGlobalTestEnvironment(new FGeometryQualificationEnvironment);
+	static Durin::Testing::TTestEnvironments<Durin::Testing::FDerivedDataCacheEnvironment,
+		FGeometryQualificationEnvironment, Durin::Testing::FAssetForgeBuiltinsEnvironment> Environments;
 }
 
 namespace
@@ -527,7 +529,6 @@ TEST(FStaticMeshStartupVulkanTests,
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::FlushRenderingCommands();
 	SceneOwner.Reset();
-	Durin::FlushRenderingCommands();
 	Rendering.reset();
 	Durin::ShutdownAssetRuntime();
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -1701,8 +1702,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 
 	auto& Renderer = Rendering->GetRenderer();
-	ASSERT_TRUE(DMaterial::InitDefaultMaterials());
-	struct FDefaultCleanup { ~FDefaultCleanup() { DMaterial::ShutdownDefaultMaterials(); } } DefaultCleanup;
+	Durin::Testing::FEngineTestEnvironment EngineEnv;
+	ASSERT_TRUE(EngineEnv.InitForRendering(Renderer));
 	FSceneTestOwner Owner;
 	auto& Scene = *Owner;
 	const auto Opaque = MakeMaterial(EMaterialBlendMode::Opaque, true);
@@ -2673,6 +2674,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransfor
 		auto Data = MakeRenderData();
 		Data->LODResources[0].Sections.resize(1);
 		Data->RecalculateBounds();
+		FReleaseMesh ReleaseMesh{*Data};
 		EnqueueRenderCommand("InitializePreparedStaticMeshResources", [&](FRHICommandListImmediate& Commands) {
 			ASSERT_TRUE(Data->InitResources(Commands));
 		});
@@ -2846,10 +2848,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransfor
 				EXPECT_GT(Covered, 100u);
 			}
 		EXPECT_GT(FlippedNormalPixels, 0u);
-		Reference.Reset();
-		Spline.Reset();
-		EnqueueRenderCommand("InitializePreparedStaticMeshResources", [&](FRHICommandListImmediate&) { Data->ReleaseResources(); });
-		FlushRenderingCommands();
 	}
 }
 
@@ -2859,6 +2857,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	auto& Renderer = Rendering->GetRenderer();
 	auto Data = MakeMultiLODRenderData();
 	const auto Material = MakeMaterial(EMaterialBlendMode::Opaque, true);
+	FReleaseMesh ReleaseMesh{*Data};
 	FSceneTestOwner Owner;
 	auto& Scene = *Owner;
 	EnqueueRenderCommand("InitializePreparedStaticMeshResources", [&](FRHICommandListImmediate& Commands) {
@@ -3097,10 +3096,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	FHitProxyPixel RetiredPixel;
 	ASSERT_TRUE(BeforeInvalidMap->ReadPixel(32, 32, RetiredPixel));
 	EXPECT_EQ(RetiredPixel.Id.Value, 0xabcdef12u);
-	Owner.Reset();
-	EnqueueRenderCommand("InitializePreparedStaticMeshResources", [&](FRHICommandListImmediate&) { Data->ReleaseResources(); });
-	FlushRenderingCommands();
-	FlushRenderingCommands();
 }
 
 TEST_F(FStaticMeshRenderPreparationVulkanTests, AuthoredLODsInitializeAllResourcesAndCollisionSelectionPreservesGeometryRecords)
@@ -3175,8 +3170,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	auto& Renderer = Rendering->GetRenderer();
-	ASSERT_TRUE(DMaterial::InitDefaultMaterials());
-	struct FDefaultCleanup { ~FDefaultCleanup() { DMaterial::ShutdownDefaultMaterials(); } } DefaultCleanup;
+	Durin::Testing::FEngineTestEnvironment EngineEnv;
+	ASSERT_TRUE(EngineEnv.InitForRendering(Renderer));
 	TStrongObjectPtr<DMaterial> Single(NewObject<DMaterial>()), Double(NewObject<DMaterial>());
 	for (auto* Source : {Single.Get(), Double.Get()})
 	{
@@ -3501,6 +3496,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ColdShaderPublicationSurvivesMap
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
+	// This case releases every shader map's device resources, including those of a live renderer.
+	Rendering->ReleaseRenderer();
 	const std::array<const FShaderType*, 2> Types{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
 	auto Map = std::make_shared<FShaderMapBase>();
 	ASSERT_TRUE(Map->Initialize(Types, GeometryDepthCaptureOutput));
@@ -3642,13 +3639,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	ASSERT_EQ(LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs().size(), 1u);
 	EXPECT_EQ(Repeated[0].GetValue(), LowComponent->GetPSOPrecacheComponentData().GetMaterialPSOPrecacheRequestIDs()[0].GetValue());
 	{
-		class FPrecacheHost final : public DEngine
-		{
-		public:
-			explicit FPrecacheHost(IRendererModule& Module) : DEngine(FObjectInitializer::Get()) { RendererModule = &Module; }
-		} Host(Renderer);
-		auto* PreviousEngine = std::exchange(GEngine, &Host);
-		struct FRestoreHost { DEngine* Previous; ~FRestoreHost() { GEngine = Previous; } } RestoreHost{PreviousEngine};
+		Testing::FRenderTestEngine Host(Renderer, EWorldType::Game);
+		Testing::FEngineTestEnvironment EngineEnv(&Host);
 		std::vector<FMaterialPSOPrecacheRequestID> ViaHost;
 		ASSERT_TRUE(Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost));
 		ASSERT_EQ(ViaHost.size(), 1u);
@@ -3660,7 +3652,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 			EXPECT_NE(ViaHost[0].GetValue(), HighRequests[0].GetValue());
 		}
 		// Rejection must preserve the caller's existing observations.
-		GEngine = nullptr;
+		EngineEnv.SetEngine(nullptr);
 		EXPECT_FALSE(Material->PrecachePSOs(ERHIFeatureLevel::ES3_1, Factories, {}, EPSOPrecachePriority::Medium, ViaHost));
 		ASSERT_EQ(ViaHost.size(), 1u);
 		EXPECT_EQ(ViaHost[0].GetValue(), Repeated[0].GetValue());
@@ -4163,8 +4155,15 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 	FScopedRenderThreadBlocker ConfigUpdateBlocker;
 	struct FConfigUpdateDrain {
 		FScopedRenderThreadBlocker& Blocker;
-		~FConfigUpdateDrain() { Blocker.Release(); FlushRenderingCommands(); }
-	} ConfigUpdateDrain{ConfigUpdateBlocker};
+		IRendererModule& Renderer;
+		FRendererPreparationSettings OriginalSettings;
+		~FConfigUpdateDrain()
+		{
+			Blocker.Release();
+			EXPECT_TRUE(Renderer.SetPreparationSettings(OriginalSettings));
+			FlushRenderingCommands();
+		}
+	} ConfigUpdateDrain{ConfigUpdateBlocker, Renderer, InitialConfig.Settings};
 	// This frame is queued before the policy update but sees the future admission.
 	EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 		FGeometryQualificationFrame Frame(Commands);
@@ -4230,14 +4229,13 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	Testing::FScopedMountRegistryFixture Sandbox(Mounts);
 	ASSERT_TRUE(Sandbox.IsValid()) << Sandbox.GetError();
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
-	ASSERT_TRUE(DMaterial::InitDefaultMaterials());
-	struct FDefaultCleanup { ~FDefaultCleanup() { DMaterial::ShutdownDefaultMaterials(); } } DefaultCleanup;
+	Durin::Testing::FEngineTestEnvironment EngineEnv;
+	ASSERT_TRUE(EngineEnv.InitForRendering(Renderer));
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/Game/Levels/GPUInstanceCulling64", Path));
 	std::optional<UnifiedError::FError> Error;

@@ -114,7 +114,6 @@ TEST(FLevelAssetTests, ReconstructsIsolatedStaticMeshLevelAndDependencies)
 	if (!Durin::FAssetCompilingManager::Get().IsAcceptingRequests())
 		Durin::InitializeAssetCompilingManager();
 	Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");
-	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	const std::filesystem::path Root =
 		Durin::Testing::GetTestWorkDirectory() / "LevelReconstruction";
 	Durin::Testing::RemoveTestWorkDirectory(Root);

@@ -1,6 +1,6 @@
+#include <gtest/gtest.h>
 #include "NativeDObjectTestSupport.h"
-#include "Modules/ModuleTestSupport.h"
-#include "NativeRenderingThreadEnvironment.h"
+#include "Asset/OfflinePreparation.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "Asset/Load.h"
 #include "DObject/Package.h"
@@ -38,34 +38,9 @@ namespace
 					Node->A.OutputIndex, Node->B.OutputIndex, Node->ConstA, Node->ConstB});
 		return Result;
 	}
-
-	class FMaterialFunctionCookTests : public testing::Test
-	{
-	protected:
-		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
-		auto SetUp() -> void override
-		{
-			// Full cook emits the fixed shader library as well as material programs.
-			// Register its renderer-owned inventory independently of other test suites.
-			ASSERT_FALSE(Durin::IsRenderingThreadRunning());
-			RenderQueue.emplace();
-			RendererLifecycle.Start(RendererModule);
-		}
-
-		auto TearDown() -> void override
-		{
-			if (!RenderQueue) return;
-			RendererLifecycle.Shutdown();
-			Durin::FlushRenderingCommands();
-			RenderQueue.reset();
-		}
-
-		Durin::FRendererModule RendererModule;
-		Durin::FModuleTestHarness RendererLifecycle{"MaterialCookRenderer"};
-	};
 }
 
-TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
+TEST(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 {
 	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	using namespace Durin;
@@ -112,7 +87,7 @@ TEST_F(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 
 }
 
-TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAssets)
+TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAssets)
 {
 	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	using namespace Durin;
@@ -173,7 +148,7 @@ TEST_F(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAss
 	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), ExpectedIdentity);
 }
 
-TEST_F(FMaterialFunctionCookTests, ReopensUVTransformCaller)
+TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 {
 	using namespace Durin;
 	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
@@ -339,14 +314,14 @@ TEST_F(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 	EXPECT_EQ(ReopenedSmooth->ConstMax, .75f);
 	EXPECT_EQ(ReopenedSmooth->ConstValue, .25f);
 	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
+	ASSERT_NO_FATAL_FAILURE(UnloadGraph());
 }
 
-TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
+TEST(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
 {
 	using namespace Durin;
 	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	FScopedOfflinePreparation Offline;
-	ASSERT_NE(FModuleManager::Get().LoadModule("TextureCompressor"), nullptr);
 	const auto Root = Testing::CreateTestFixtureDirectory("CubeSkySubtract");
 	const auto Content = Root / "Content";
 	const std::filesystem::path EngineContent = FPaths::EngineContentDir();
@@ -388,7 +363,7 @@ TEST_F(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentit
 }
 
 #if DURIN_MATERIAL_WATER_TESTS
-TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
+TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 {
 	using namespace Durin;
 	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");

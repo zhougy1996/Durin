@@ -1,3 +1,4 @@
+#include "EngineTestEnvironment.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "DObject/Package.h"
 #include "Texture/TextureCube.h"
@@ -26,7 +27,7 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
 	Engine.CreateTestScene();
-	Durin::GEngine = &Engine;
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "PendingCubeWorld");
 	ASSERT_TRUE(World->InitWorld());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
@@ -49,7 +50,7 @@ TEST(FSkyLightTests, PendingAuthoredCubeDoesNotReportMissingPlatformData)
 	Engine.SetWorld(nullptr);
 	Engine.ResetTestScene();
 	Durin::FlushRenderingCommands();
-	Durin::GEngine = nullptr;
+	EngineEnv.Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::MarkObjectHierarchyAsGarbage(Cube);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -85,7 +86,7 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	Durin::Testing::FScopedRenderingThread RenderQueue;
 	FSkyBoxTestEngine Engine;
 	auto* Scene = Engine.CreateTestScene();
-	Durin::GEngine = &Engine;
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "SkyLightWorld");
 	ASSERT_TRUE(World->InitWorld());
 	ASSERT_TRUE(World->ActivatePersistentLevel());
@@ -146,7 +147,7 @@ TEST(FSkyLightTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 	Engine.SetWorld(nullptr);
 	Engine.ResetTestScene();
 	Durin::FlushRenderingCommands();
-	Durin::GEngine = nullptr;
+	EngineEnv.Reset();
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }

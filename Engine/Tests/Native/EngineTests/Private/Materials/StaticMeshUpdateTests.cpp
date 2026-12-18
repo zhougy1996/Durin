@@ -1,3 +1,4 @@
+#include "EngineTestEnvironment.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "DObject/ObjectHandle.h"
 #include "DObject/Package.h"
@@ -124,12 +125,10 @@ TEST(FObjectCacheContextTests, ReusesTypedCandidatesForMeshesAndEffectiveMateria
 		ExpectMembers(Fresh.GetPrimitivesAffectedByMaterial(Base), {Overridden, Dynamic});
 		ExpectMembers(Fresh.GetPrimitivesAffectedByMaterial(Other), {});
 	}
-	Harness.Shutdown();
 	MarkAsGarbage(Mesh);
 	MarkAsGarbage(Second);
 	MarkAsGarbage(Base);
 	MarkAsGarbage(Other);
-	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FStaticMeshRenderStateRecreateContextTests, UsesRetainedWorldSceneWithoutGlobalEngine)
@@ -140,8 +139,7 @@ TEST(FStaticMeshRenderStateRecreateContextTests, UsesRetainedWorldSceneWithoutGl
 	Component->SetStaticMesh(Mesh);
 	ASSERT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
 
-	Durin::DEngine* SavedEngine = Durin::GEngine;
-	Durin::GEngine = nullptr;
+	Durin::Testing::FEngineTestEnvironment NoEngine(nullptr);
 	const auto RecreateStart = std::chrono::steady_clock::now();
 	{
 		Durin::FStaticMeshRenderStateRecreateContext Context(Mesh);
@@ -156,13 +154,11 @@ TEST(FStaticMeshRenderStateRecreateContextTests, UsesRetainedWorldSceneWithoutGl
 		<< "[StaticMeshRenderStateMetric] detach_recreate_us="
 		<< RecreateMicroseconds
 		<< " proxies_before=1 proxies_during=0 proxies_after=1\n";
-	Durin::GEngine = SavedEngine;
+	NoEngine.Reset();
 
 	Component->UnregisterComponent();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FStaticMeshRenderStateRecreateContextTests, SkipsUnregisteredReassignedAndGarbageComponents)
@@ -191,8 +187,6 @@ TEST(FStaticMeshRenderStateRecreateContextTests, SkipsUnregisteredReassignedAndG
 	Durin::MarkAsGarbage(Registered);
 	Durin::MarkAsGarbage(SecondMesh);
 	Durin::MarkAsGarbage(FirstMesh);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGeneration)
@@ -224,10 +218,8 @@ TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGenerati
 	}
 	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, BeforeRestore.HitProxyRevision);
 
-	Harness.Shutdown();
 	Durin::RemoveFromRoot(Mesh);
 	Durin::MarkAsGarbage(Mesh);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentScans)
@@ -277,14 +269,11 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	EXPECT_EQ(CurrentMeshUpdate.RenderData, SecondMesh->GetRenderData());
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(SecondMesh);
 	Durin::MarkAsGarbage(FirstMesh);
 	Durin::MarkAsGarbage(Second);
 	Durin::MarkAsGarbage(First);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FStaticMeshUpdateTests, DefaultMaterialChangesPreserveSplineGeometryAndPendingEdits)
@@ -342,10 +331,8 @@ TEST(FStaticMeshUpdateTests, DefaultMaterialChangesPreserveSplineGeometryAndPend
 	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, Overridden.HitProxyRevision);
 
 	Spline->UnregisterComponent();
-	Harness.Shutdown();
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Material);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FStaticMeshUpdateTests, LoadedComponentScanSkipsGarbageObjects)
@@ -363,10 +350,7 @@ TEST(FStaticMeshUpdateTests, LoadedComponentScanSkipsGarbageObjects)
 	EXPECT_EQ(AfterUpdate.Proxy, Initial.Proxy);
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Mesh);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FStaticMeshUpdateTests, LaterScansResolveReusedObjectSlotsByGenerationAndCurrentMesh)
@@ -403,14 +387,11 @@ TEST(FStaticMeshUpdateTests, LaterScansResolveReusedObjectSlotsByGenerationAndCu
 	EXPECT_EQ(CurrentMeshUpdate.RenderData, SecondMesh->GetRenderData());
 
 	Replacement->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::RemoveFromRoot(SecondMesh);
 	Durin::RemoveFromRoot(FirstMesh);
 	Durin::MarkAsGarbage(Replacement);
 	Durin::MarkAsGarbage(SecondMesh);
 	Durin::MarkAsGarbage(FirstMesh);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FStaticMeshUpdateTests, NoRHIStaticMeshDestructionNeedsNoRenderFenceSubmission)

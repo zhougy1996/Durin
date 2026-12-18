@@ -1,25 +1,16 @@
 #pragma once
 
-#include "NativeRenderingThreadEnvironment.h"
 #include "CoreMinimal.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "Modules/ModuleManager.h"
 #include "RenderingThread.h"
 
 namespace Durin::Testing
 {
-	// Inspect the actual published proxy, never a second GameThread representation
-	// builder. CPU-only tests own a temporary rendering thread when necessary.
+	// The caller keeps the render queue alive across publication and inspection.
 	template<class Read>
 	auto ReadMaterialProxy(const DMaterialInterface& Material, Read Inspect)
 	{
-		std::optional<FScopedRenderingThread> Thread;
-		if (!IsRenderingThreadRunning())
-		{
-			FModuleManager::Get().LoadModule("RenderCore");
-			Thread.emplace();
-		}
 		const auto Proxy = Material.GetRenderProxy();
 		decltype(Inspect(*Proxy)) Result{};
 		EnqueueRenderCommand("CapturePublishedMaterialResource", [Proxy, &Result, Inspect](FRHICommandListImmediate&) {

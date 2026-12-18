@@ -1,3 +1,4 @@
+#include "EngineTestEnvironment.h"
 #include "Collision/CollisionDebugSubsystem.h"
 #include "EndPlayReasonTestSupport.h"
 #include "PropertyEditor/PropertyEditSession.h"
@@ -699,7 +700,7 @@ TEST(FWorldTests, PreviewHostInitializesAndRetiresServicesWithoutAPlayLifetime)
 	Durin::FWorldSubsystemRegistration CollisionDebug({.Type = Durin::DCollisionDebugSubsystem::StaticClass()});
 	FPreviewLifecycleRenderer Renderer;
 	FPreviewLifecycleEngine Engine(Renderer);
-	auto* PreviousEngine = std::exchange(Durin::GEngine, &Engine);
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	Durin::DCollisionDebugSubsystem* Service = nullptr;
 	bool bRetired = false;
 	Durin::FObjectReferencePurgeRegistration Observer([&](Durin::DObject& Object) {
@@ -722,7 +723,6 @@ TEST(FWorldTests, PreviewHostInitializesAndRetiresServicesWithoutAPlayLifetime)
 	}
 	EXPECT_TRUE(bRetired);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	Durin::GEngine = PreviousEngine;
 }
 
 TEST(FWorldTests, ActorModifyRecordsTheNativeRootTransform)
@@ -971,7 +971,6 @@ TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Game/", FPaths::RootDir() + "Sandbox/Content/", true, false);
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir(), true, false);
@@ -1311,8 +1310,7 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 	FPreviewLifecycleRenderer Renderer;
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
-	auto* PreviousEngine = std::exchange(GEngine, Host.Get());
-	struct FRestoreEngine { DEngine* Previous; ~FRestoreEngine() { GEngine = Previous; } } Restore{PreviousEngine};
+	Durin::Testing::FEngineTestEnvironment EngineEnv(Host.Get());
 	auto* Previous = CreateWorld(Host.Get(), EWorldType::Editor);
 	Host->SetWorld(Previous);
 	int Completions = 0;
@@ -1505,8 +1503,7 @@ TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)
 	FPreviewLifecycleRenderer Renderer;
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
-	auto* PreviousEngine = std::exchange(GEngine, Host.Get());
-	struct FRestore { DEngine* Previous; ~FRestore() { GEngine = Previous; } } Restore{PreviousEngine};
+	Durin::Testing::FEngineTestEnvironment EngineEnv(Host.Get());
 	Host->SetWorld(CreateWorld(Host.Get(), EWorldType::Editor));
 	ASSERT_TRUE(Host->OpenLevel({.Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath), .Preload = Preload}));
 	FMapChangeTestAccess::Tick(*Host);
@@ -1641,8 +1638,7 @@ TEST(FWorldTests, ComponentProxyGatePreservesRequiredFailureAndHonorsProxyStrate
 	using namespace Durin;
 	FPreviewLifecycleRenderer Renderer;
 	FPreviewLifecycleEngine Host(Renderer);
-	auto* PreviousEngine = std::exchange(GEngine, &Host);
-	struct FRestoreEngine { DEngine* Previous; ~FRestoreEngine() { GEngine = Previous; } } Restore{PreviousEngine};
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Host);
 	auto* World = CreateWorld(&Host, EWorldType::Editor);
 	Host.SetWorld(World);
 	auto* Actor = World->SpawnActor<AStaticMeshActor>("PSOReadinessActor");
@@ -1667,12 +1663,11 @@ TEST(FWorldTests, AutomaticComponentPSOPolicyUsesHostInsteadOfWorldOrBuildCapabi
 		using FPreviewLifecycleEngine::FPreviewLifecycleEngine;
 		auto GetInitialWorldType() const -> EWorldType override { return EWorldType::Editor; }
 	} EditorHost(Renderer);
-	auto* PreviousEngine = std::exchange(GEngine, nullptr);
-	struct FRestoreEngine { DEngine* Previous; ~FRestoreEngine() { GEngine = Previous; } } Restore{PreviousEngine};
+	Durin::Testing::FEngineTestEnvironment EngineEnv(nullptr);
 	EXPECT_EQ(IsComponentPSOPrecachingEnabled(), !DURIN_WITH_EDITOR);
-	GEngine = &GameHost;
+	EngineEnv.SetEngine(&GameHost);
 	EXPECT_TRUE(IsComponentPSOPrecachingEnabled());
-	GEngine = &EditorHost;
+	EngineEnv.SetEngine(&EditorHost);
 	for (const auto Type : {EWorldType::Editor, EWorldType::EditorPreview, EWorldType::PIE, EWorldType::Game})
 	{
 		auto* World = CreateWorld(&EditorHost, Type);
@@ -1691,7 +1686,7 @@ TEST(FWorldTests, AutomaticComponentPSOPolicyUsesHostInsteadOfWorldOrBuildCapabi
 		EditorHost.SetWorld(nullptr);
 		MarkObjectHierarchyAsGarbage(World); CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
-	GEngine = &GameHost;
+	EngineEnv.SetEngine(&GameHost);
 	SetComponentPSOPrecacheMode(EComponentPSOPrecacheMode::Disabled);
 	EXPECT_FALSE(IsComponentPSOPrecachingEnabled());
 }

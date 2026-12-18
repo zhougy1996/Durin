@@ -35,7 +35,6 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Misc/MountPathTestSupport.h"
-#include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
 #include "NativeTestSupport.h"
 #include "RenderResource.h"
@@ -78,7 +77,6 @@ namespace Durin
 	TEST(FEditorTextureSmokeTests,
 		OrdinaryGraphRendersReloadsAndResavesDeterministically)
 	{
-		FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue(std::in_place);
 		const std::filesystem::path Root =
 			Testing::GetTestWorkDirectory() / "EditorMixedV4Rendering";
@@ -228,7 +226,6 @@ namespace Durin
 	TEST(FEditorTextureSmokeTests,
 		MaterialSnapshotSurvivesTextureReplacementProxyClosureAndAssetUnload)
 	{
-		FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue(std::in_place);
 		const std::filesystem::path Root = Testing::GetTestWorkDirectory() / "EditorTextureSmoke";
 		static std::unordered_set<std::filesystem::path> InitializedRoots;

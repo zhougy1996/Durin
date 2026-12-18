@@ -39,9 +39,6 @@ namespace Durin::Testing
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 			});
 			ShutdownRenderingThread();
-			EXPECT_FALSE(IsRenderingThreadRunning());
-			EXPECT_EQ(GRenderingThread, nullptr);
-			FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
 			GRenderFrameCounterRenderThread = PreviousFrame;
 		}
 

@@ -249,8 +249,6 @@ TEST_F(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSel
 		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Water, View, Target, {},
 			[&](FRHICommandListImmediate& C, FRHITexture* T) { ReadWaterPixels(C, T, Replay); }), ERenderViewResult::Success);
 		EXPECT_EQ(Pixels[0], Replay);
-		Water.Reset();
-		FlushRenderingCommands();
 	}
 }
 

@@ -6,7 +6,6 @@
 #include "Texture/TextureTestSupport.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "Misc/Paths.h"
-#include "Modules/ModuleManager.h"
 #include "NativeTestSupport.h"
 
 namespace
@@ -25,7 +24,6 @@ namespace
 
 TEST_F(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
 {
-	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "SourceReferenceIndexCache");
 	const std::filesystem::path Input =

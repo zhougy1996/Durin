@@ -1,7 +1,4 @@
 #include "NativeDObjectTestSupport.h"
-#include "NativeDerivedDataCacheEnvironment.h"
-#include "NativeTestEnvironments.h"
-#include "NativeAuthoredShaderEnvironment.h"
 #include "MaterialResourceTestSupport.h"
 #include "MaterialProxyTestAccess.h"
 #include "Texture/Texture.h"
@@ -24,13 +21,11 @@
 #include "StaticMeshMaterialTestFixture.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "Asset/LoadErrors.h"
+#include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 #include "Materials/MaterialFunction.h"
 
-namespace Durin::Testing
-{
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FAuthoredShaderEnvironment, FStaticMeshTestEnvironment> Environments;
-}
+static Durin::Testing::FStaticMeshTestEnvironments Environments;
 
 TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingGraph)
 {

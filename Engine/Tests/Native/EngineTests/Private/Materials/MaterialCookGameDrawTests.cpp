@@ -1,3 +1,4 @@
+#include "EngineTestEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "Asset/Load.h"
 #include "Texture/Texture.h"
@@ -96,9 +97,10 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Output));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	Testing::FEngineTestEnvironment EngineEnv;
 	if (bBootDefault)
 	{
-		ASSERT_TRUE(DMaterial::InitDefaultMaterials());
+		ASSERT_TRUE(EngineEnv.InitDefaultMaterials());
 		EnqueueRenderCommand("CheckCookedDefaultMaterial", [](FRHICommandListImmediate&) {
 			FStaticMeshBatchCaptureContext Capture;
 			const auto* Proxy = Capture.ResolveMaterial(nullptr);
@@ -110,7 +112,6 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		});
 		FlushRenderingCommands();
 	}
-	const std::shared_ptr<void> DefaultScope(nullptr, [](void*) { DMaterial::ShutdownDefaultMaterials(); });
 	FSceneTestOwner Scene;
 	std::array<std::shared_ptr<const FMaterialShaderMap>, 4> Maps;
 	std::array<FMaterialRenderProxyRef, 4> Proxies;

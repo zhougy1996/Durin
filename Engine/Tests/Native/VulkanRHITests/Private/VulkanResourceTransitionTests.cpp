@@ -902,11 +902,6 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(VulkanTexture->GetValidationState().Get(ERHITextureAspect::Color, 1, 0), ERHIAccess::GraphicsShaderRead);
 				EXPECT_EQ(VulkanTexture->GetValidationState().Get(ERHITextureAspect::Color, 0, 0), ERHIAccess::None);
 			}
-
-			Buffer = nullptr;
-			BurstBuffer = nullptr;
-			Texture = nullptr;
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 		});
 	}
 
@@ -1116,9 +1111,6 @@ namespace Durin::VulkanRHI
 					ERHISubmitFlags::SubmitToGPU);
 				EXPECT_EQ(VulkanBuffer->GetTrackedAccess().Access, ERHIAccess::TransferWrite);
 			}
-			Buffer = nullptr;
-			Texture = nullptr;
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 		});
 	}
 } // namespace Durin::VulkanRHI

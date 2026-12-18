@@ -18,8 +18,6 @@
 namespace Durin::VulkanRHI
 {
 	using FVulkanDiagnosticsIntegrationTests = FVulkanIntegrationTest;
-	using FVulkanValidationTests = TFreshVulkanRHITest<ERHIExecutionMode::Threaded, true>;
-	using FVulkanTimingQueryTests = TFreshVulkanRHITest<ERHIExecutionMode::Threaded>;
 
 	namespace
 	{
@@ -280,13 +278,10 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	class FVulkanSameFamilyQueueTests : public TFreshVulkanRHITest<ERHIExecutionMode::Threaded>
+	TEST_F(FVulkanDiagnosticsIntegrationTests, OpenRegionsStillRejectPhysicalQueueChanges)
 	{
 		Testing::FScopedEnvironmentVariable QueueOverride{"DURIN_VULKAN_COMPUTE_QUEUE", "same-family"};
-	};
-
-	TEST_F(FVulkanSameFamilyQueueTests, OpenRegionsStillRejectPhysicalQueueChanges)
-	{
+		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
 		const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 		if (Queues.Compute == Queues.Graphics) GTEST_SKIP() << "Independent physical compute queue unavailable.";
 		EXPECT_DEATH(GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
@@ -432,8 +427,9 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST_F(FVulkanTimingQueryTests, TimingQueryPoolGrowsOnDemandAndReusesReleasedSlots)
+	TEST_F(FVulkanDiagnosticsIntegrationTests, TimingQueryPoolGrowsOnDemandAndReusesReleasedSlots)
 	{
+		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			std::vector<FGPUTimingQueryRHIRef> Queries;
 			Queries.push_back(GDynamicRHI->RHICreateGPUTimingQuery());

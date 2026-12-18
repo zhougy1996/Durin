@@ -27,7 +27,6 @@
 namespace Durin::VulkanRHI
 {
 	using FVulkanPublicRHIConformanceTests = FVulkanIntegrationTest;
-	using FVulkanDescriptorReuseTests = TFreshVulkanRHITest<ERHIExecutionMode::Threaded, true>;
 
 	TEST_F(FVulkanPublicRHIConformanceTests, DynamicOffsetsReuseSparseArrayDescriptorsAndSelectCorrectPixels)
 	{
@@ -257,7 +256,7 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST_F(FVulkanDescriptorReuseTests, DescriptorSetsReuseCommonStateAcrossMaterialAndCompatiblePipelineChanges)
+	TEST_F(FVulkanValidationTests, DescriptorSetsReuseCommonStateAcrossMaterialAndCompatiblePipelineChanges)
 	{
 		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
 		const auto ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "RecoverableResourceFactories.slang";
@@ -630,7 +629,7 @@ namespace Durin::VulkanRHI
 		{
 			SCOPED_TRACE(Modes[ModeIndex]);
 			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Modes[ModeIndex]));
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+			RunVulkanTestFrame([&] {
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 
 				auto MakeShaderDesc = [](const FShaderCode& Shader) {
@@ -789,18 +788,6 @@ namespace Durin::VulkanRHI
 				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorSnapshots.Occupancy, 512u);
 				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorValueOccupancy, 1536u);
 				EXPECT_EQ(StatisticsReset.PipelineCache.DescriptorSnapshots.Hits, 0u);
-
-				Replacement = nullptr;
-				Timing = nullptr;
-				Pipeline = nullptr;
-				Sampler = nullptr;
-				SampledView = nullptr;
-				Sampled = nullptr;
-				FragmentShader = nullptr;
-				VertexShader = nullptr;
-				VertexDeclaration = nullptr;
-				Commands.ImmediateFlush(
-					EImmediateFlushType::FlushRHIThreadFlushResources);
 			});
 		}
 

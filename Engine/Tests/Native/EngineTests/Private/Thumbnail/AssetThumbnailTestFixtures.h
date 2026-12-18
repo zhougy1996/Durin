@@ -30,6 +30,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Misc/Paths.h"
+#include "Misc/MountPaths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Math/Operations.h"
 #include "Modules/ModuleManager.h"
@@ -339,15 +340,6 @@ namespace Durin::Tests
 			/ "AssetThumbnailFixtures";
 	}
 
-	inline auto RegisterAssetThumbnailFixtureMount() -> std::filesystem::path
-	{
-		const std::filesystem::path Root = GetAssetThumbnailFixtureRoot();
-		Testing::RegisterMountPointForTests(
-			FAssetThumbnailFixtureSet::MountPoint,
-			Root.generic_string() + "/");
-		return Root;
-	}
-
 	inline auto GetThumbnailDirectionalCubeFaces()
 		-> std::array<std::string, TextureCubeFaceCount>
 	{
@@ -367,10 +359,17 @@ namespace Durin::Tests
 		std::string& OutError
 	) -> bool
 	{
-		if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 		const std::filesystem::path Root = GetAssetThumbnailFixtureRoot();
 		static std::unordered_map<std::filesystem::path, FAssetThumbnailFixtureSet> CachedFixtures;
-		if (auto It = CachedFixtures.find(Root); It != CachedFixtures.end())
+		const auto It = CachedFixtures.find(Root);
+		if (It == CachedFixtures.end()) Testing::RemoveTestWorkDirectory(Root);
+
+		// Cached assets outlive the scoped mount registry used by individual tests.
+		const auto Lookup = FMountPaths::FindMountForVirtualPath(FAssetThumbnailFixtureSet::StaticMeshPath);
+		if (!Lookup || Lookup->Mount->Root != Root)
+			Testing::RegisterMountPointForTests(FAssetThumbnailFixtureSet::MountPoint, Root.generic_string() + "/");
+
+		if (It != CachedFixtures.end())
 		{
 			FPackagePath StaticMeshPath;
 			if (!MakeThumbnailFixturePath(
@@ -400,8 +399,6 @@ namespace Durin::Tests
 			OutError.clear();
 			return true;
 		}
-		Durin::Testing::RemoveTestWorkDirectory(Root);
-		RegisterAssetThumbnailFixtureMount();
 
 		auto Fail = [&OutError](std::string Message) {
 			OutError = std::move(Message);

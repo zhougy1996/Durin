@@ -1,5 +1,5 @@
 #include "NativeDObjectTestSupport.h"
-#include "NativeRenderingThreadEnvironment.h"
+#include <gtest/gtest.h>
 #include "Asset/AssetImportData.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
@@ -406,8 +406,6 @@ TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndPr
 	MarkAsGarbage(Dynamic);
 	MarkAsGarbage(Asset);
 	MarkAsGarbage(Base);
-	Harness.Shutdown();
-	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollbackFailures)
@@ -499,7 +497,6 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 TEST(FMaterialInstanceTests, DynamicInstancesRetainParentAndTextureOnlyWhileReferenced)
 {
 	using namespace Durin;
-	Durin::Testing::FScopedRenderingThread RenderQueue;
 	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Base);
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "DynamicLifetimeChild");
@@ -554,14 +551,11 @@ TEST(FMaterialInstanceTests, BoundMaterialAndParentChangesUpdateProxyInPlace)
 	ExpectColorNear(GetMaterialBinding(Final.Material).BaseColor, Durin::FVector4f(0.9f, 0.1f, 0.3f, 1.0f));
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Base->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.5f);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParentCode)
@@ -597,8 +591,6 @@ TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParent
 
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAcrossParents)
@@ -699,6 +691,7 @@ TEST(FMaterialInstanceTests, PropertyResolutionRejectsDepthOverflowAndCorruptCyc
 TEST(FMaterialInstanceTests, PerFieldOverridesRoundTrip)
 {
 	using namespace Durin;
+	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Directory = Testing::GetTestWorkDirectory() / "PropertyOverridePackages";
 	Testing::RemoveTestWorkDirectory(Directory);
 	Testing::RegisterMountPointForTests("/PropertyOverridePackages/", Directory.generic_string() + "/");
@@ -762,14 +755,11 @@ TEST(FMaterialInstanceTests, PositionalOverrideTransfersAcrossMeshSwitch)
 		Durin::FVector4f(0.8f, 0.1f, 0.3f, 1.0f));
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(OtherMesh);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Orphan);
 	Durin::MarkAsGarbage(Default);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialInstanceTests, BoundTextureChangesUpdateProxyResourceSnapshotInPlace)
@@ -805,18 +795,12 @@ TEST(FMaterialInstanceTests, BoundTextureChangesUpdateProxyResourceSnapshotInPla
 	Inherited.Material = {};
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);
 	Durin::MarkAsGarbage(OverrideTexture);
 	Durin::MarkAsGarbage(BaseTexture);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	// DTexture2D destruction enqueues the final release; briefly restart the worker to drain it in render-thread context.
-	Durin::Testing::FScopedRenderingThread RenderQueue;
-	WaitForRenderingThread();
 }
 
 TEST(FMaterialInstanceTests, SceneCommandsPreserveLatestTransformAndReleaseAllProxies)
@@ -834,13 +818,10 @@ TEST(FMaterialInstanceTests, SceneCommandsPreserveLatestTransformAndReleaseAllPr
 	EXPECT_NEAR(Updated.Transform[3][2], 6.0, 1.e-6);
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	EXPECT_EQ(CaptureScene(Harness.Scene).ProxyCount, 0);
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
 
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialInstanceTests, InstancesInheritOverrideAndRejectParentCycles)
@@ -1099,7 +1080,6 @@ TEST(FMaterialInstanceTests, NamedOverrideRejectsUnknownAndPreservesVersionOnNoO
 
 TEST(FMaterialInstanceTests, TextureParametersInheritOverrideAndPreserveExplicitNull)
 {
-	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -1126,12 +1106,10 @@ TEST(FMaterialInstanceTests, TextureParametersInheritOverrideAndPreserveExplicit
 	Durin::MarkAsGarbage(OverrideTexture);
 	Durin::MarkAsGarbage(BaseTexture);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	WaitForRenderingThread();
 }
 
 TEST(FMaterialInstanceTests, ReflectedTextureParameterKeepsTextureReachable)
 {
-	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::DMaterial* Material = MakeCompiledPBRMaterialForTest();
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
 	Material->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture);
@@ -1150,7 +1128,6 @@ TEST(FMaterialInstanceTests, ReflectedTextureParameterKeepsTextureReachable)
 
 TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachable)
 {
-	Durin::Testing::FScopedRenderingThread RenderQueue;
 	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();

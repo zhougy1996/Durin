@@ -10,7 +10,6 @@
 #include "Templates/GuardValue.h"
 #include "Shader/GlobalShader.h"
 #include "NativeAssetRuntimeTestSupport.h"
-#include "Materials/MaterialResourceTestSupport.h"
 #include "../../RDGTestParameters.h"
 
 #include "RDG/RDG.h"
@@ -80,7 +79,6 @@ namespace Durin
 			FModuleManager::Get().LoadModuleChecked("Engine");
 			FModuleManager::Get().LoadModuleChecked("RenderCore");
 			ASSERT_TRUE(InitializeApplicationCore());
-			InitialFrame = GRenderFrameCounterRenderThread;
 			Rendering.emplace(ERHIBackend::Vulkan, ERHIInitializationMode::Windowed);
 		}
 
@@ -89,8 +87,6 @@ namespace Durin
 			Rendering.reset();
 			Window.reset();
 			ShutdownApplicationCore();
-			EXPECT_FALSE(IsRenderingThreadRunning());
-			EXPECT_EQ(GRenderFrameCounterRenderThread, InitialFrame);
 		}
 
 		auto TearDown() -> void override
@@ -102,7 +98,6 @@ namespace Durin
 		}
 
 	protected:
-		inline static uint64 InitialFrame = 0;
 		inline static std::shared_ptr<FGenericWindow> Window;
 		inline static std::optional<Testing::FScopedRenderingEnvironment> Rendering;
 		const std::shared_ptr<FGenericApplication> PreviousApplication = GApp;
@@ -183,12 +178,24 @@ namespace Durin
 			return Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
 		}
 
-		auto RenderPreparedView(FRendererModule& Renderer, FSceneViewFamily Family, FRHITexture* Target,
-			const std::function<void(FRHICommandListImmediate&)>& AfterDraw,
+		auto RenderPreparedView(FRendererModule& Renderer, FSceneViewFamily Family,
+			const char* Name, uint32 Width, uint32 Height, FByteBuffer& Pixels,
 			uint64* RecordedDraws = nullptr, const char* ExpectedPass = nullptr) -> ERenderViewResult
 		{
 			auto Result = ERenderViewResult::RendererResourcesPending;
+			FTextureRHIRef Target;
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
+				if (!Target)
+				{
+					Target = GDynamicRHI->RHICreateTexture(Commands,
+						FRHITextureCreateDesc::Create2D(Name, Width, Height, EPixelFormat::SRGBA8_UNORM)
+							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+					if (!Target)
+					{
+						Result = ERenderViewResult::InvalidOutput;
+						return true;
+					}
+				}
 				const auto State = PrepareValidationView(Renderer, Commands, Family, Target);
 				if (State == ERenderViewResult::RendererResourcesPending) return false;
 				if (State != ERenderViewResult::Success)
@@ -197,7 +204,7 @@ namespace Durin
 					Result = ERenderViewResult::RendererResourcesUnavailable;
 					return true;
 				}
-				const uint64 Before = Commands.WaitAndGetNumRecordedDrawCommands();
+				const uint64 Before = RecordedDraws ? Commands.WaitAndGetNumRecordedDrawCommands() : 0;
 				Family.bCaptureGraph = ExpectedPass != nullptr;
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 				Result = Outcome.Result;
@@ -207,7 +214,10 @@ namespace Durin
 					if (Outcome.GraphCapture) Tests::ExpectLivePass(*Outcome.GraphCapture, ExpectedPass);
 				}
 				if (RecordedDraws) *RecordedDraws = Commands.WaitAndGetNumRecordedDrawCommands() - Before;
-				if (Result == ERenderViewResult::Success) AfterDraw(Commands);
+				if (Result == ERenderViewResult::Success)
+				{
+					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+				}
 				return true;
 			});
 			return Result;
@@ -318,52 +328,31 @@ namespace Durin
 			bool bDrawGizmo = false, uint64* RecordedDraws = nullptr
 		) -> Durin::FByteBuffer
 		{
-			auto Pixels = std::make_shared<Durin::FByteBuffer>();
-			FTextureRHIRef Target;
-			FSceneViewInitOptions View;
-			EnqueueRenderCommand("RenderEditorGridCapture",
-				[Forward, &Target, &View, bDrawGizmo](
-					FRHICommandListImmediate& CommandList
-				) {
-					FValidationFrame Frame(CommandList);
-					const auto Desc = FRHITextureCreateDesc::Create2D(
-										  "EditorGridValidationColor", 129, 129,
-										  EPixelFormat::SRGBA8_UNORM
-					)
-										  .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback);
-					Target =
-						GDynamicRHI->RHICreateTexture(CommandList, Desc);
-					ASSERT_NE(Target, nullptr);
-
-					View = MakeGridView(Forward);
-					View.EditorGrid.bVisible = false;
-					const FVector3 Center = View.ViewLocation
-						+ Math::Normalize(Forward) * 5.0;
-					FViewPrimitiveDrawInterface PDI(View);
-					PDI.DrawPoint(Center, {1.0f, 0.0f, 0.0f, 1.0f}, 18.0f,
-						ESceneDepthPriorityGroup::Foreground);
-					PDI.DrawLine(Center - FVector3(0.5, 0.0, 0.0),
-						Center + FVector3(0.5, 0.0, 0.0),
-						{0.0f, 1.0f, 0.0f, 1.0f},
-						ESceneDepthPriorityGroup::World,
-						{.WidthPixels = 4.0f});
-					PDI.DrawSprite(Center + FVector3(0.0, 0.0, 0.75),
-						FVector2f(24.0f), FSimpleElementTexture::EditorIconAtlas(),
-						{0.0f, 0.0f}, {1.0f / 3.0f, 1.0f}, FVector4f(1.0f),
-						ESceneDepthPriorityGroup::Foreground);
-					if (bDrawGizmo)
-						View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow,
-							Math::TranslationMatrix(Center + FVector3(0, 0, -0.75)), FVector4f(0, 0, 1, 1)});
-				}
-			);
-			FlushRenderingCommands();
+			FByteBuffer Pixels;
+			auto View = MakeGridView(Forward);
+			View.EditorGrid.bVisible = false;
+			const FVector3 Center = View.ViewLocation
+				+ Math::Normalize(Forward) * 5.0;
+			FViewPrimitiveDrawInterface PDI(View);
+			PDI.DrawPoint(Center, {1.0f, 0.0f, 0.0f, 1.0f}, 18.0f,
+				ESceneDepthPriorityGroup::Foreground);
+			PDI.DrawLine(Center - FVector3(0.5, 0.0, 0.0),
+				Center + FVector3(0.5, 0.0, 0.0),
+				{0.0f, 1.0f, 0.0f, 1.0f},
+				ESceneDepthPriorityGroup::World,
+				{.WidthPixels = 4.0f});
+			PDI.DrawSprite(Center + FVector3(0.0, 0.0, 0.75),
+				FVector2f(24.0f), FSimpleElementTexture::EditorIconAtlas(),
+				{0.0f, 0.0f}, {1.0f / 3.0f, 1.0f}, FVector4f(1.0f),
+				ESceneDepthPriorityGroup::Foreground);
+			if (bDrawGizmo)
+				View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow,
+					Math::TranslationMatrix(Center + FVector3(0, 0, -0.75)), FVector4f(0, 0, 1, 1)});
 			FSceneViewFamily Family(Scene, View);
-			EXPECT_EQ(RenderPreparedView(Renderer, Family, Target,
-				[&](FRHICommandListImmediate& Commands) {
-					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, *Pixels));
-				}, RecordedDraws), ERenderViewResult::Success);
+			EXPECT_EQ(RenderPreparedView(Renderer, Family, "EditorGridValidationColor", 129, 129, Pixels, RecordedDraws),
+				ERenderViewResult::Success);
 			EXPECT_FALSE(Family.GetViews().front().SimpleElements.IsSealed());
-			return std::move(*Pixels);
+			return Pixels;
 		}
 	} // namespace
 
@@ -565,23 +554,12 @@ namespace Durin
 		);
 		FlushRenderingCommands();
 		auto CaptureDisplay = [&](const char* Name, float ExposureEV, FByteBuffer& Pixels) {
-			FTextureRHIRef Output;
-			EnqueueRenderCommand("CreateDisplayValidationOutput", [&](FRHICommandListImmediate& Cmd) {
-				FValidationFrame Frame(Cmd);
-				Output = GDynamicRHI->RHICreateTexture(Cmd,
-					FRHITextureCreateDesc::Create2D(Name, 1, 1, EPixelFormat::SRGBA8_UNORM)
-					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
-			});
-			FlushRenderingCommands();
-			ASSERT_NE(Output, nullptr);
 			FSceneViewInitOptions View;
 			View.ClearColor = {4.0f, 2.0f, 0.5f, 0.5f};
 			View.Settings.PostProcess.bEnableFXAA = false;
 			View.Settings.PostProcess.ExposureEV = ExposureEV;
-			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View), Output,
-				[&](FRHICommandListImmediate& Cmd) {
-					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
-				}), ERenderViewResult::Success);
+			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View), Name, 1, 1, Pixels),
+				ERenderViewResult::Success);
 		};
 		CaptureDisplay("DefaultExposureValidation", 0.0f, *DefaultExposurePixels);
 		CaptureDisplay("LowExposureValidation", -2.0f, *LowExposurePixels);
@@ -647,15 +625,7 @@ namespace Durin
 			FViewRouteCase{"AssetThumbnail", 96, 96, 0.0f, true}
 		};
 		auto CaptureViewRoute = [&Renderer, &Scene](const FViewRouteCase& Route, EGBufferDebugMode Mode = EGBufferDebugMode::Disabled, const char* ExpectedPass = nullptr) {
-			FTextureRHIRef Output;
 			FByteBuffer Pixels;
-			EnqueueRenderCommand("CreateViewRouteOutput", [&](FRHICommandListImmediate& Cmd) {
-				FValidationFrame Frame(Cmd);
-				Output = GDynamicRHI->RHICreateTexture(Cmd,
-					FRHITextureCreateDesc::Create2D(Route.Name, Route.Width, Route.Height, EPixelFormat::SRGBA8_UNORM)
-					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
-			});
-			FlushRenderingCommands();
 			FSceneViewInitOptions View;
 			View.UnconstrainedViewRect.Width = Route.Width;
 			View.UnconstrainedViewRect.Height = Route.Height;
@@ -665,10 +635,8 @@ namespace Durin
 			FSceneViewRenderOptions Options;
 			Options.GBufferDebugMode = Mode;
 			if (Mode != EGBufferDebugMode::Disabled) Options.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Final;
-			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View, Options), Output,
-				[&](FRHICommandListImmediate& Cmd) {
-					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
-				}, nullptr, ExpectedPass), ERenderViewResult::Success);
+			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View, Options),
+				Route.Name, Route.Width, Route.Height, Pixels, nullptr, ExpectedPass), ERenderViewResult::Success);
 			return Pixels;
 		};
 		std::array<Durin::FByteBuffer, 4> RoutePixels;

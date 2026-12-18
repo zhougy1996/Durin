@@ -1,11 +1,6 @@
 #include "NativeDObjectTestSupport.h"
-#include "NativeDerivedDataCacheEnvironment.h"
-#include "NativeTestEnvironments.h"
-#include "NativeTaskEnvironment.h"
-#include "NativeAssetEnvironment.h"
-#include "NativeAuthoredShaderEnvironment.h"
-#include "NativeAssetRuntimeTestSupport.h"
-#include "NativeRenderingThreadEnvironment.h"
+#include "MaterialCompileTestEnvironment.h"
+#include <gtest/gtest.h>
 #include "../../../MaterialTestCompilation.h"
 #include "MaterialGraph.h"
 #include "MaterialFunctionTestSupport.h"
@@ -29,11 +24,6 @@
 #include "Asset/Load.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialShaderMap.h"
-
-namespace Durin::Testing
-{
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
-}
 
 #ifdef _WIN32
 #include "Windows/WindowsPlatform.h"
@@ -60,6 +50,7 @@ namespace Durin::Testing
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
 
+static Durin::Testing::FMaterialCompileTestEnvironments Environments;
 
 namespace
 {
@@ -78,22 +69,9 @@ namespace
 
 }
 
-class FMaterialQualificationTests : public testing::Test
-{
-public:
-	static void SetUpTestSuite()
-	{
-		Durin::InitializeAssetCompilingManager();
-	}
-	static void TearDownTestSuite() { Durin::ShutdownAssetCompilingManager(); }
-};
-
-TEST_F(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
+TEST(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModule("RenderCore");
-	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
-	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
 	const auto Root = Testing::CreateTestFixtureDirectory("MaterialProxyBaseline");
 	std::string Csv = "parameters,proxies,run,sample,publication_resolve_ns,cached_resolve_ns\n";
 	for (const uint32 Count : {8u, 32u, 128u})
@@ -151,7 +129,7 @@ TEST_F(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 	std::cout << "[MaterialProxyBaseline] csv=" << (Root / "samples.csv").generic_string() << '\n';
 }
 
-TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
+TEST(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 {
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
@@ -239,7 +217,7 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 	std::cout << "[MaterialStagedBaseline] csv=" << (Root / "samples.csv").generic_string() << '\n';
 }
 
-TEST_F(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
+TEST(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;
@@ -381,13 +359,13 @@ static void MeasurePublicationWorkloads(bool Async)
 	std::cout << "[" << Label << "] csv=" << (Root / "publication.csv").generic_string() << '\n';
 }
 
-TEST_F(FMaterialQualificationTests, RequestToPublicationWorkloads)
+TEST(FMaterialQualificationTests, RequestToPublicationWorkloads)
 {
 	Durin::FScopedOfflinePreparation Offline;
 	MeasurePublicationWorkloads(false);
 }
 
-TEST_F(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
+TEST(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
 {
 	using namespace Durin;
 	using ShaderBuildPrivate::EModuleCacheReset;
@@ -449,12 +427,12 @@ TEST_F(FMaterialQualificationTests, ColdStagePublicationWithSharedModuleIR)
 	}
 }
 
-TEST_F(FMaterialQualificationTests, AsyncCaptureToPublicationWorkloads)
+TEST(FMaterialQualificationTests, AsyncCaptureToPublicationWorkloads)
 {
 	MeasurePublicationWorkloads(true);
 }
 
-TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
+TEST(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 {
 	using namespace Durin;
 	auto* Material = NewObject<DMaterial>();
@@ -491,7 +469,7 @@ TEST_F(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST_F(FMaterialQualificationTests, MaximumGraphLayoutLatency)
+TEST(FMaterialQualificationTests, MaximumGraphLayoutLatency)
 {
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
@@ -559,7 +537,7 @@ TEST_F(FMaterialQualificationTests, MaximumGraphLayoutLatency)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FMaterialQualificationTests, LargeGraphLoadBaseline)
+TEST(FMaterialQualificationTests, LargeGraphLoadBaseline)
 {
 	Testing::FScopedMountRegistryFixture MountRegistry;
 	const auto Root = Testing::GetTestWorkDirectory() / "GraphWithoutLedger";
@@ -615,11 +593,10 @@ TEST_F(FMaterialQualificationTests, LargeGraphLoadBaseline)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
+TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
-	FModuleManager::Get().LoadModule("RenderCore");
 	for (const uint32 DeclarationCount : {1u, 4u, 8u})
 	{
 		Testing::FTestMaterialExpressionGraph Graph;
@@ -727,12 +704,9 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 	}
 }
 
-TEST_F(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
+TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 {
 	using namespace Durin;
-	FModuleManager::Get().LoadModule("RenderCore");
-	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
-	if (!IsRenderingThreadRunning()) RenderQueue.emplace();
 	auto* Base = NewObject<DMaterial>();
 	{
 		FScopedOfflinePreparation Offline;
@@ -867,7 +841,7 @@ TEST_F(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
+TEST(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 {
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	auto* Base = NewObject<DMaterial>();
@@ -936,7 +910,7 @@ TEST_F(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FMaterialQualificationTests, WarmInputTiming)
+TEST(FMaterialQualificationTests, WarmInputTiming)
 {
 	using namespace Durin;
 	using namespace MaterialBuildPrivate;

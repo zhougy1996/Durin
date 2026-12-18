@@ -1,4 +1,4 @@
-#include "NativeRenderingThreadEnvironment.h"
+#include "RenderingThreadTest.h"
 #include "Backend/RHICreation.h"
 #include "Materials/MaterialInterface.h"
 #include "RHIResources.h"
@@ -110,7 +110,9 @@ namespace
 
 } // namespace
 
-TEST(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPassStatesWithoutNativeResources)
+using FRendererSceneContractTests = Durin::Testing::FRenderingThreadTest;
+
+TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPassStatesWithoutNativeResources)
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
@@ -169,7 +171,7 @@ TEST(FRendererSceneContractTests, MeshPipelineDescriptionsCollectAllMaterialPass
 		}
 }
 
-TEST(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdentityAndPreserveMirroredCulling)
+TEST_F(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdentityAndPreserveMirroredCulling)
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
@@ -197,7 +199,7 @@ TEST(FRendererSceneContractTests, MeshPipelineDescriptionsNormalizeShadowIdentit
 	EXPECT_EQ(HitProxy.Depth.CompareOp, ERHIDepthCompareOp::LessOrEqual);
 }
 
-TEST(FRendererSceneContractTests, MeshSortKeyGroupsByEffectiveRasterState)
+TEST_F(FRendererSceneContractTests, MeshSortKeyGroupsByEffectiveRasterState)
 {
 	Durin::FEffectiveMeshPipelineKey FirstPipeline;
 	FirstPipeline.Rasterizer.CullMode = Durin::ERHICullMode::None;
@@ -224,7 +226,7 @@ static_assert(!std::is_copy_assignable_v<Durin::FSceneViewStateOwner>);
 static_assert(std::is_move_constructible_v<Durin::FSceneViewStateOwner>);
 static_assert(std::is_move_assignable_v<Durin::FSceneViewStateOwner>);
 
-TEST(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptionalInputs)
+TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptionalInputs)
 {
 	using namespace Durin;
 	for (const auto [bPartialCube, bOptionalProducers] : {std::pair{false, false}, std::pair{false, true},
@@ -365,7 +367,7 @@ TEST(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptionalI
 	}
 }
 
-TEST(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutingPass)
+TEST_F(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutingPass)
 {
 	using namespace Durin;
 	FShaderParameterMap Map;
@@ -404,7 +406,7 @@ TEST(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutingP
 	}
 }
 
-TEST(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRange)
+TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRange)
 {
 	using namespace Durin;
 	constexpr uint32 Stride = sizeof(FForwardLocalLightUniform);
@@ -464,7 +466,7 @@ namespace Durin
 	}
 }
 
-TEST(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV)
+TEST_F(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV)
 {
 	using namespace Durin;
 	const auto MakeBuffer = [](const char* Name) {
@@ -505,7 +507,7 @@ TEST(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV)
 	EXPECT_EQ(Bound.Size, 32u);
 }
 
-TEST(FRendererSceneContractTests, ContactShadowPilotsComposeExactGraphicsAndComputeShaderAuthority)
+TEST_F(FRendererSceneContractTests, ContactShadowPilotsComposeExactGraphicsAndComputeShaderAuthority)
 {
 	using ERoute = Durin::ContactShadow::ERoute;
 	const auto* Graphics = Durin::GetContactShadowRDGParametersMetadata(ERoute::Fragment);
@@ -542,7 +544,7 @@ TEST(FRendererSceneContractTests, ContactShadowPilotsComposeExactGraphicsAndComp
 	EXPECT_EQ(Compute->Members.back().Use, Durin::ERDGUse::Write);
 }
 
-TEST(FRendererSceneContractTests, AmbientOcclusionRequestCarriesQualityAndRequiresDeferredInputs)
+TEST_F(FRendererSceneContractTests, AmbientOcclusionRequestCarriesQualityAndRequiresDeferredInputs)
 {
 	using namespace Durin;
 	FSceneView View;
@@ -568,7 +570,7 @@ TEST(FRendererSceneContractTests, AmbientOcclusionRequestCarriesQualityAndRequir
 	EXPECT_TRUE(BuildSceneViewRequirements(View, Options).bIsolatedDeferred);
 }
 
-TEST(FRendererSceneContractTests, FamilyGBufferLayoutTracksFirstWritersPerAttachment)
+TEST_F(FRendererSceneContractTests, FamilyGBufferLayoutTracksFirstWritersPerAttachment)
 {
 	using namespace Durin;
 	FGBufferFamilyLayout Layout;
@@ -603,7 +605,7 @@ TEST(FRendererSceneContractTests, FamilyGBufferLayoutTracksFirstWritersPerAttach
 	EXPECT_EQ(LaterModelData.Textures.ModelData, ModelData);
 }
 
-TEST(FRendererSceneContractTests, IsolatedDeferredOutputIsIndependentOfSceneColorRoute)
+TEST_F(FRendererSceneContractTests, IsolatedDeferredOutputIsIndependentOfSceneColorRoute)
 {
 	Durin::FSceneView View;
 	View.Settings.Mode.RasterMode = Durin::ERasterMode::Solid;
@@ -620,7 +622,7 @@ TEST(FRendererSceneContractTests, IsolatedDeferredOutputIsIndependentOfSceneColo
 	}
 }
 
-TEST(FRendererSceneContractTests, ContactShadowRequestRequiresAnEnabledDirectionalShadow)
+TEST_F(FRendererSceneContractTests, ContactShadowRequestRequiresAnEnabledDirectionalShadow)
 {
 	using namespace Durin;
 	FSceneView View;
@@ -639,7 +641,7 @@ TEST(FRendererSceneContractTests, ContactShadowRequestRequiresAnEnabledDirection
 	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, true));
 }
 
-TEST(FRendererSceneContractTests, FeatureScheduleOrderIsStableAndUnique)
+TEST_F(FRendererSceneContractTests, FeatureScheduleOrderIsStableAndUnique)
 {
 	const std::array<std::string_view, 12> Names{
 		Durin::DirectionalShadowPassName,
@@ -662,7 +664,7 @@ TEST(FRendererSceneContractTests, FeatureScheduleOrderIsStableAndUnique)
 			EXPECT_NE(Names[Index], Names[Other]);
 }
 
-TEST(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneReads)
+TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneReads)
 {
 	using namespace Durin;
 	FRDGBuilder Graph;
@@ -720,7 +722,7 @@ TEST(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRead
 	}
 }
 
-TEST(FRendererSceneContractTests, ErrorMaterialUsesCompiledBindingWithoutRoleResources)
+TEST_F(FRendererSceneContractTests, ErrorMaterialUsesCompiledBindingWithoutRoleResources)
 {
 	const Durin::FMaterialRenderRepresentation Error;
 	EXPECT_EQ(Error.GetLayout().Identity, Durin::MakeErrorMaterialRenderLayout().Identity);
@@ -842,10 +844,9 @@ namespace
 	}
 } // namespace
 
-TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNeeds)
+TEST_F(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNeeds)
 {
 	using namespace Durin;
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	EnqueueRenderCommand("CheckCloudInitialization", [](FRHICommandListImmediate& Commands) {
 		FFullscreenGeometryResources Geometry;
 		FVolumetricCloudRenderer Renderer(Geometry);
@@ -879,9 +880,8 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 	FlushRenderingCommands();
 }
 
-TEST(FRendererSceneContractTests, OwningScenePointerDefersDeletionBehindQueuedCommands)
+TEST_F(FRendererSceneContractTests, OwningScenePointerDefersDeletionBehindQueuedCommands)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	struct FBlockedRenderCommandState
 	{
 		std::mutex Mutex;
@@ -950,9 +950,8 @@ TEST(FRendererSceneContractTests, OwningScenePointerDefersDeletionBehindQueuedCo
 	);
 }
 
-TEST(FRendererSceneContractTests, SceneReleaseRejectsMutationAndSecondRelease)
+TEST_F(FRendererSceneContractTests, SceneReleaseRejectsMutationAndSecondRelease)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	EXPECT_DEATH_IF_SUPPORTED({
 		auto Scene = Durin::FSceneInterfaceTestAccess::CreateScene();
 		Scene->Release();
@@ -963,24 +962,22 @@ TEST(FRendererSceneContractTests, SceneReleaseRejectsMutationAndSecondRelease)
 		Scene->Release(); }, "");
 }
 
-TEST(FRendererSceneContractTests, SceneOwnerRequiresExplicitRelease)
+TEST_F(FRendererSceneContractTests, SceneOwnerRequiresExplicitRelease)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	EXPECT_DEATH_IF_SUPPORTED({
 		auto Scene = Durin::FSceneInterfaceTestAccess::CreateScene();
 		Scene.reset(); }, "");
 }
 
-TEST(FRendererSceneContractTests, RendererShutdownRejectsAnActiveScene)
+TEST_F(FRendererSceneContractTests, RendererShutdownRejectsAnActiveScene)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	Durin::FRendererModule Renderer;
 	auto Scene = Renderer.CreateScene();
 	EXPECT_DEATH_IF_SUPPORTED(Renderer.ShutdownModule(), "");
 	Durin::FSceneInterfaceTestAccess::ReleaseScene(Scene);
 }
 
-TEST(FRendererSceneContractTests, OcclusionRequiresStrictDepthOnEveryCoveredTile)
+TEST_F(FRendererSceneContractTests, OcclusionRequiresStrictDepthOnEveryCoveredTile)
 {
 	using namespace Durin;
 	FSceneView View;
@@ -1003,7 +1000,7 @@ TEST(FRendererSceneContractTests, OcclusionRequiresStrictDepthOnEveryCoveredTile
 	EXPECT_FALSE(IsOccludedByDepthTiles(View, Bounds, 64, 64, {}));
 }
 
-TEST(FRendererSceneContractTests, PerspectiveOcclusionKeepsThinExposedAndNearClippedBounds)
+TEST_F(FRendererSceneContractTests, PerspectiveOcclusionKeepsThinExposedAndNearClippedBounds)
 {
 	using namespace Durin;
 	FSceneView View;
@@ -1030,7 +1027,7 @@ TEST(FRendererSceneContractTests, PerspectiveOcclusionKeepsThinExposedAndNearCli
 	}
 }
 
-TEST(FRendererSceneContractTests, ViewStateIdentityIsOpaqueUniqueAndMoveOwned)
+TEST_F(FRendererSceneContractTests, ViewStateIdentityIsOpaqueUniqueAndMoveOwned)
 {
 	std::vector<Durin::FSceneViewStateId> Released;
 	GReleasedViewStateIds = &Released;
@@ -1060,9 +1057,8 @@ TEST(FRendererSceneContractTests, ViewStateIdentityIsOpaqueUniqueAndMoveOwned)
 	EXPECT_EQ(Released[1], SecondId);
 }
 
-TEST(FRendererSceneContractTests, ViewStateOwnerCanBeReleasedAfterRendererShutdown)
+TEST_F(FRendererSceneContractTests, ViewStateOwnerCanBeReleasedAfterRendererShutdown)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	Durin::FSceneViewStateOwner Owner;
 	{
 		Durin::FRendererModule Renderer;
@@ -1078,9 +1074,8 @@ TEST(FRendererSceneContractTests, ViewStateOwnerCanBeReleasedAfterRendererShutdo
 	EXPECT_FALSE(Owner);
 }
 
-TEST(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulFittedMetadata)
+TEST_F(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulFittedMetadata)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	auto Result = std::make_shared<std::vector<Durin::FSceneViewTemporalContext>>();
 	auto HistoryPolicies = std::make_shared<std::vector<uint64>>();
 	Durin::EnqueueRenderCommand("ExerciseViewStateTransactions",
@@ -1186,9 +1181,8 @@ TEST(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulFit
 	EXPECT_EQ((*HistoryPolicies)[3], 33u);
 }
 
-TEST(FRendererSceneContractTests, VolumetricCloudHistoryPublishesIndependentlyAndAbortsOnlyUnfinishedCandidates)
+TEST_F(FRendererSceneContractTests, VolumetricCloudHistoryPublishesIndependentlyAndAbortsOnlyUnfinishedCandidates)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	auto Observed = std::make_shared<std::vector<uint64>>();
 	Durin::EnqueueRenderCommand("ExerciseCloudHistoryTransactions",
 		[Observed](Durin::FRHICommandListImmediate&) {
@@ -1236,9 +1230,8 @@ TEST(FRendererSceneContractTests, VolumetricCloudHistoryPublishesIndependentlyAn
 	EXPECT_EQ(*Observed, (std::vector<uint64>{11, 11, 101, 33, 303, 33, 303, 0, 0, 0}));
 }
 
-TEST(FRendererSceneContractTests, CloudHistoryKeepsPublishedCameraAfterOuterFailureAndUsesRenderFrameAge)
+TEST_F(FRendererSceneContractTests, CloudHistoryKeepsPublishedCameraAfterOuterFailureAndUsesRenderFrameAge)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	Durin::EnqueueRenderCommand("ExerciseCloudHistoryAge",
 		[](Durin::FRHICommandListImmediate&) {
 			Durin::FVolumetricCloudViewHistory History;
@@ -1283,10 +1276,9 @@ TEST(FRendererSceneContractTests, CloudHistoryKeepsPublishedCameraAfterOuterFail
 	Durin::FlushRenderingCommands();
 }
 
-TEST(FRendererSceneContractTests, ViewExtensionsSelectOnceAndRetainOnlySubmittedFamilies)
+TEST_F(FRendererSceneContractTests, ViewExtensionsSelectOnceAndRetainOnlySubmittedFamilies)
 {
 	using namespace Durin;
-	Durin::Testing::FScopedRenderingThread Threads;
 	auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
 	struct FProbe final : ISceneViewExtension
 	{
@@ -1350,7 +1342,7 @@ TEST(FRendererSceneContractTests, ViewExtensionsSelectOnceAndRetainOnlySubmitted
 	EXPECT_TRUE(Pending.expired());
 }
 
-TEST(FRendererSceneContractTests, SceneViewportsOwnIsolatedOptInStateAndConsumeCutsOnce)
+TEST_F(FRendererSceneContractTests, SceneViewportsOwnIsolatedOptInStateAndConsumeCutsOnce)
 {
 	std::vector<Durin::FSceneViewStateId> Released;
 	GReleasedViewStateIds = &Released;
@@ -1375,9 +1367,8 @@ TEST(FRendererSceneContractTests, SceneViewportsOwnIsolatedOptInStateAndConsumeC
 	EXPECT_EQ(Released.size(), 2u);
 }
 
-TEST(FRendererSceneContractTests, ViewStateReportsDiscontinuitiesAndPreservesCameraCutsAcrossAborts)
+TEST_F(FRendererSceneContractTests, ViewStateReportsDiscontinuitiesAndPreservesCameraCutsAcrossAborts)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	auto Contexts = std::make_shared<
 		std::vector<Durin::FSceneViewTemporalContext>>();
 	Durin::EnqueueRenderCommand("ExerciseViewStateDiscontinuities",
@@ -1443,7 +1434,7 @@ TEST(FRendererSceneContractTests, ViewStateReportsDiscontinuitiesAndPreservesCam
 	}
 }
 
-TEST(FRendererSceneContractTests, GPUVisibilityQueryRetainsCompletedCountsForMultipleObservers)
+TEST_F(FRendererSceneContractTests, GPUVisibilityQueryRetainsCompletedCountsForMultipleObservers)
 {
 	using namespace Durin;
 	const std::array Expected{FRHIDrawIndexedIndirectArguments{6, 0, 3, -2, 0},
@@ -1472,7 +1463,7 @@ TEST(FRendererSceneContractTests, GPUVisibilityQueryRetainsCompletedCountsForMul
 	EXPECT_EQ(Zero.GetCounts()->Culled, 128u);
 }
 
-TEST(FRendererSceneContractTests, GPUVisibilityQueryRejectsMalformedCapacityAndIdentityWithoutPublishingCounts)
+TEST_F(FRendererSceneContractTests, GPUVisibilityQueryRejectsMalformedCapacityAndIdentityWithoutPublishingCounts)
 {
 	using namespace Durin;
 	const std::array Expected{FRHIDrawIndexedIndirectArguments{6, 0, 3, -2, 0}};
@@ -1497,7 +1488,7 @@ TEST(FRendererSceneContractTests, GPUVisibilityQueryRejectsMalformedCapacityAndI
 	EXPECT_FALSE(Canceled.GetCounts());
 }
 
-TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
+TEST_F(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 {
 	using namespace Durin;
 	FSceneRenderPlan Prepared;
@@ -1543,7 +1534,7 @@ TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 		}
 }
 
-TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnapshot)
+TEST_F(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnapshot)
 {
 	Durin::FRDGCapture Snapshot;
 	{
@@ -1572,7 +1563,7 @@ TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnaps
 	EXPECT_EQ(Snapshot.CullingDecisions[0].Reason, "offscreen-output");
 }
 
-TEST(FRendererSceneContractTests, ViewSettingsDefaultToProductionVisibilityAndLOD)
+TEST_F(FRendererSceneContractTests, ViewSettingsDefaultToProductionVisibilityAndLOD)
 {
 	const Durin::FSceneViewSettings Settings;
 	EXPECT_EQ(Settings.Mode.VisibilityMode, Durin::EViewVisibilityMode::Normal);
@@ -1585,23 +1576,10 @@ TEST(FRendererSceneContractTests, ViewSettingsDefaultToProductionVisibilityAndLO
 	EXPECT_EQ(Settings.VolumetricCloud.DebugMode, Durin::EVolumetricCloudDebugMode::Lit);
 }
 
-TEST(FRendererSceneContractTests, ViewRenderOptionsDefaultToSafeProductionScheduling)
+TEST_F(FRendererSceneContractTests, ViewRenderOptionsDefaultToSafeProductionScheduling)
 {
 	const Durin::FSceneViewRenderOptions Options;
 	EXPECT_FALSE(Options.bEnableAsyncCompute);
-}
-
-TEST(FRendererSceneContractTests, ViewStatisticsDefaultToAnEmptyBoundedSummary)
-{
-	const Durin::FSceneViewStatistics Statistics;
-	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 0u);
-	EXPECT_EQ(Statistics.Visibility.VisiblePrimitives, 0u);
-	EXPECT_EQ(Statistics.Summary.Triangles, 0u);
-	EXPECT_EQ(Statistics.Summary.DrawCalls, 0u);
-	EXPECT_FALSE(Statistics.Shadow.bEnabled);
-	EXPECT_EQ(Statistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::None);
-	EXPECT_EQ(Statistics.VolumetricCloud.Quality, Durin::EVolumetricCloudQuality::High);
-	EXPECT_EQ(Statistics.VolumetricCloud.Route, Durin::EVolumetricCloudExecutionRoute::None);
 }
 
 static auto AddAlternatingLocalLights(Durin::FSortedLightSetSceneInfo& Lights, uint32 Count)
@@ -1622,7 +1600,7 @@ static auto AddAlternatingLocalLights(Durin::FSortedLightSetSceneInfo& Lights, u
 	return Owners;
 }
 
-TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
+TEST_F(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 {
 	Durin::FSceneRenderTelemetry SceneTelemetry;
 	auto& Telemetry = SceneTelemetry.View;
@@ -1706,9 +1684,8 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	EXPECT_EQ(FragmentStatistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::Fragment);
 }
 
-TEST(FRendererSceneContractTests, SceneViewportStatisticsAreCoherentAndIsolated)
+TEST_F(FRendererSceneContractTests, SceneViewportStatisticsAreCoherentAndIsolated)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	const std::shared_ptr<Durin::FSceneViewport> Main =
 		Durin::FSceneViewport::CreateOffscreen(nullptr);
 	const std::shared_ptr<Durin::FSceneViewport> Auxiliary =
@@ -1767,9 +1744,8 @@ TEST(FRendererSceneContractTests, SceneViewportStatisticsAreCoherentAndIsolated)
 	EXPECT_EQ(Auxiliary->GetRenderStatisticsSnapshot(), AuxiliarySnapshot);
 }
 
-TEST(FRendererSceneContractTests, SceneViewportStatisticsPublishDuringConcurrentReads)
+TEST_F(FRendererSceneContractTests, SceneViewportStatisticsPublishDuringConcurrentReads)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	auto Viewport = Durin::FSceneViewport::CreateOffscreen(nullptr);
 	std::atomic<bool> bReaderReady = false;
 	std::atomic<bool> bStopReader = false;
@@ -1822,9 +1798,8 @@ TEST(FRendererSceneContractTests, SceneViewportStatisticsPublishDuringConcurrent
 	EXPECT_TRUE(WeakViewport.expired());
 }
 
-TEST(FRendererSceneContractTests, SceneViewportRenderGraphCaptureIsExplicitAndIsolated)
+TEST_F(FRendererSceneContractTests, SceneViewportRenderGraphCaptureIsExplicitAndIsolated)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	const std::shared_ptr<Durin::FSceneViewport> Main =
 		Durin::FSceneViewport::CreateOffscreen(nullptr);
 	const std::shared_ptr<Durin::FSceneViewport> Auxiliary =
@@ -1868,12 +1843,28 @@ TEST(FRendererSceneContractTests, SceneViewportRenderGraphCaptureIsExplicitAndIs
 	EXPECT_EQ(MainSnapshot.Capture, Capture);
 }
 
-TEST(FRendererSceneContractTests, DirectionalShadowCandidatesStartFromSceneAndKeepRelevantOffCameraCasters)
+namespace
 {
-	Durin::FStaticMeshRenderData RenderData;
-	Durin::Testing::FScopedRenderingThread RenderingThread;
-	Durin::FSceneTestOwner SceneOwner;
-	Durin::FScene& Scene = *SceneOwner;
+	// Scene release and proxy destruction are queued. Both must finish before
+	// the borrowed mesh data goes out of scope, including on assertion failure.
+	struct FMeshTestScene
+	{
+		Durin::FStaticMeshRenderData RenderData;
+		Durin::FSceneTestOwner Owner;
+
+		~FMeshTestScene()
+		{
+			Owner.Reset();
+			Durin::FlushRenderingCommands();
+		}
+	};
+}
+
+TEST_F(FRendererSceneContractTests, DirectionalShadowCandidatesStartFromSceneAndKeepRelevantOffCameraCasters)
+{
+	FMeshTestScene Mesh;
+	auto& RenderData = Mesh.RenderData;
+	auto& Scene = *Mesh.Owner;
 	RenderData.LocalBounds = Durin::FBox(
 		Durin::FVector3(-0.25), Durin::FVector3(0.25)
 	);
@@ -1923,12 +1914,11 @@ TEST(FRendererSceneContractTests, DirectionalShadowCandidatesStartFromSceneAndKe
 	EXPECT_EQ(Table.MembershipPopcount, 2u);
 }
 
-TEST(FRendererSceneContractTests, DirectionalShadowCasterTableBuildsZeroThroughAllCascadeMasksOnce)
+TEST_F(FRendererSceneContractTests, DirectionalShadowCasterTableBuildsZeroThroughAllCascadeMasksOnce)
 {
-	Durin::FStaticMeshRenderData RenderData;
-	Durin::Testing::FScopedRenderingThread RenderingThread;
-	Durin::FSceneTestOwner SceneOwner;
-	Durin::FScene& Scene = *SceneOwner;
+	FMeshTestScene Mesh;
+	auto& RenderData = Mesh.RenderData;
+	auto& Scene = *Mesh.Owner;
 	RenderData.LocalBounds = Durin::FBox(
 		Durin::FVector3(-0.05), Durin::FVector3(0.05)
 	);
@@ -1985,12 +1975,11 @@ TEST(FRendererSceneContractTests, DirectionalShadowCasterTableBuildsZeroThroughA
 	EXPECT_EQ(Table.Cascades[2].SceneInfos.size(), 3u);
 }
 
-TEST(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAndFifoLifetime)
+TEST_F(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAndFifoLifetime)
 {
-	Durin::FStaticMeshRenderData RenderData;
-	Durin::Testing::FScopedRenderingThread RenderingThread;
-	Durin::FSceneTestOwner SceneOwner;
-	Durin::FScene& Scene = *SceneOwner;
+	FMeshTestScene Mesh;
+	auto& RenderData = Mesh.RenderData;
+	auto& Scene = *Mesh.Owner;
 	RenderData.LocalBounds = Durin::FBox(
 		Durin::FVector3(-1.0, -2.0, -3.0),
 		Durin::FVector3(1.0, 2.0, 3.0)
@@ -2044,13 +2033,13 @@ TEST(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAnd
 	EXPECT_EQ(Scene.GetPrimitiveSceneInfos().size(), 1u);
 }
 
-TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisible)
+TEST_F(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisible)
 {
-	Durin::FStaticMeshRenderData ValidRenderData, InvalidBoundsRenderData;
-	Durin::Testing::FScopedRenderingThread RenderingThread;
-	Durin::FSceneTestOwner SceneOwner;
-	Durin::FScene& Scene = *SceneOwner;
-	ValidRenderData.LocalBounds = Durin::FBox(
+	Durin::FStaticMeshRenderData InvalidBoundsRenderData;
+	FMeshTestScene Mesh;
+	auto& RenderData = Mesh.RenderData;
+	auto& Scene = *Mesh.Owner;
+	RenderData.LocalBounds = Durin::FBox(
 		Durin::FVector3(-0.5), Durin::FVector3(0.5)
 	);
 
@@ -2058,9 +2047,9 @@ TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 							 bool bVisible, const Durin::FStaticMeshRenderData* RenderData) {
 		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(Id), std::make_unique<Durin::FStaticMeshSceneProxy>(RenderData, std::vector<Durin::FMaterialRenderProxyRef>{}), Durin::Math::TranslationMatrix(Location), bVisible);
 	};
-	AddStaticMesh(1, {3.0, 0.0, 0.0}, true, &ValidRenderData);
-	AddStaticMesh(2, {3.0, 0.0, 0.0}, false, &ValidRenderData);
-	AddStaticMesh(3, {3.0, 20.0, 0.0}, true, &ValidRenderData);
+	AddStaticMesh(1, {3.0, 0.0, 0.0}, true, &RenderData);
+	AddStaticMesh(2, {3.0, 0.0, 0.0}, false, &RenderData);
+	AddStaticMesh(3, {3.0, 20.0, 0.0}, true, &RenderData);
 	AddStaticMesh(4, {3.0, 0.0, 0.0}, true, &InvalidBoundsRenderData);
 	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
@@ -2156,12 +2145,11 @@ TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	EXPECT_FALSE(Scene.GetPrimitiveFlagsCompact()[1].bVisible);
 }
 
-TEST(FRendererSceneContractTests, VisibilityPolicyAndSequentialViewsAreIndependent)
+TEST_F(FRendererSceneContractTests, VisibilityPolicyAndSequentialViewsAreIndependent)
 {
-	Durin::FStaticMeshRenderData RenderData;
-	Durin::Testing::FScopedRenderingThread RenderingThread;
-	Durin::FSceneTestOwner SceneOwner;
-	Durin::FScene& Scene = *SceneOwner;
+	FMeshTestScene Mesh;
+	auto& RenderData = Mesh.RenderData;
+	auto& Scene = *Mesh.Owner;
 	RenderData.LocalBounds = Durin::FBox(
 		Durin::FVector3(-0.5), Durin::FVector3(0.5)
 	);
@@ -2226,9 +2214,8 @@ TEST(FRendererSceneContractTests, VisibilityPolicyAndSequentialViewsAreIndepende
 	);
 }
 
-TEST(FRendererSceneContractTests, DirectionalLightProxyOutlivesPublisherAndUsesFifoRetirement)
+TEST_F(FRendererSceneContractTests, DirectionalLightProxyOutlivesPublisherAndUsesFifoRetirement)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	Durin::FSceneTestOwner SceneOwner;
 	Durin::FScene& Scene = *SceneOwner;
 	const Durin::FLightComponentId Id(7);
@@ -2265,7 +2252,7 @@ TEST(FRendererSceneContractTests, DirectionalLightProxyOutlivesPublisherAndUsesF
 	EXPECT_EQ(Observed.Data.Intensity, 5.0f);
 }
 
-TEST(FRendererSceneContractTests, ComponentPublicationRequiresCommandAdmission)
+TEST(FStoppedRenderQueueTests, ComponentPublicationRequiresCommandAdmission)
 {
 	ASSERT_FALSE(Durin::IsRenderingThreadRunning());
 	EXPECT_DEATH_IF_SUPPORTED({
@@ -2278,9 +2265,8 @@ TEST(FRendererSceneContractTests, ComponentPublicationRequiresCommandAdmission)
 		Level->SpawnActor<Durin::ADirectionalLightActor>("RejectedScenePublicationLight"); }, "");
 }
 
-TEST(FRendererSceneContractTests, LightRemovalCompactsSceneIndicesAndPreservesComponentIdentity)
+TEST_F(FRendererSceneContractTests, LightRemovalCompactsSceneIndicesAndPreservesComponentIdentity)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	Durin::FSceneTestOwner SceneOwner;
 	Durin::FScene& Scene = *SceneOwner;
 	Durin::FPointLightSceneData Point;
@@ -2312,7 +2298,7 @@ TEST(FRendererSceneContractTests, LightRemovalCompactsSceneIndicesAndPreservesCo
 	EXPECT_EQ(Lights.front()->GetSceneIndex(), 0u);
 }
 
-TEST(FRendererSceneContractTests, LocalLightConsumersFollowViewAndOutput)
+TEST_F(FRendererSceneContractTests, LocalLightConsumersFollowViewAndOutput)
 {
 	using namespace Durin;
 	FSceneView View;
@@ -2352,9 +2338,8 @@ static auto PrepareLightsForContract(Durin::FScene& Scene, const Durin::FSceneVi
 	return FSceneRendererTestAccess::GatherLights(Renderer);
 }
 
-TEST(FRendererSceneContractTests, PreparedLightsKeepStableTypeAndIdOrder)
+TEST_F(FRendererSceneContractTests, PreparedLightsKeepStableTypeAndIdOrder)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	for (const bool bReverse : {false, true})
 	{
 		Durin::FSceneTestOwner SceneOwner;
@@ -2420,7 +2405,7 @@ TEST(FRendererSceneContractTests, PreparedLightsKeepStableTypeAndIdOrder)
 	}
 }
 
-TEST(FRendererSceneContractTests, ClusteredDeferredBoundaryFollowsVisibleRecords)
+TEST_F(FRendererSceneContractTests, ClusteredDeferredBoundaryFollowsVisibleRecords)
 {
 	using namespace Durin;
 	FSortedLightSetSceneInfo Lights;
@@ -2486,7 +2471,7 @@ TEST(FRendererSceneContractTests, ClusteredDeferredBoundaryFollowsVisibleRecords
 	}
 }
 
-TEST(FRendererSceneContractTests, ForwardDirectionalSelectionPrefersPriorityThenBrightnessAndFiltersHiddenLights)
+TEST_F(FRendererSceneContractTests, ForwardDirectionalSelectionPrefersPriorityThenBrightnessAndFiltersHiddenLights)
 {
 	using namespace Durin;
 	FViewInfo View;
@@ -2527,7 +2512,7 @@ TEST(FRendererSceneContractTests, ForwardDirectionalSelectionPrefersPriorityThen
 	EXPECT_EQ(BuildViewLightingUniform(View.GetMainDirectionalLight(), View).HasDirectionalLight, 0u);
 }
 
-TEST(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonorsDeviceCapacity)
+TEST_F(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonorsDeviceCapacity)
 {
 	using namespace Durin;
 	FViewInfo View;
@@ -2593,9 +2578,8 @@ TEST(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonors
 	EXPECT_TRUE(SpotInfo.ShouldRenderLight(View));
 }
 
-TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBounds)
+TEST_F(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBounds)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
 	Durin::FSceneTestOwner SceneOwner;
 	Durin::FScene& Scene = *SceneOwner;
 	auto AddPoint = [&](uint64 Id, const Durin::FVector3& Position) {
@@ -2637,12 +2621,11 @@ TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBou
 	EXPECT_EQ(Gather(0, true), (std::vector<uint64>{1, 3}));
 }
 
-TEST(FRendererSceneContractTests, SplineDeformationAndBoundsUpdateAtomicallyInTypedMembership)
+TEST_F(FRendererSceneContractTests, SplineDeformationAndBoundsUpdateAtomicallyInTypedMembership)
 {
-	Durin::Testing::FScopedRenderingThread RenderingThread;
-	Durin::FSceneTestOwner SceneOwner;
-	Durin::FScene& Scene = *SceneOwner;
-	Durin::FStaticMeshRenderData RenderData;
+	FMeshTestScene Mesh;
+	auto& RenderData = Mesh.RenderData;
+	auto& Scene = *Mesh.Owner;
 	Durin::FSplineMeshRenderDynamicData First{
 		.Params = {},
 		.LocalBounds = Durin::FBox({0.0, -1.0, -1.0}, {10.0, 1.0, 1.0})
@@ -2697,7 +2680,7 @@ TEST(FRendererSceneContractTests, SplineDeformationAndBoundsUpdateAtomicallyInTy
 
 }
 
-TEST(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransactionally)
+TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransactionally)
 {
 	using namespace Durin;
 	class alignas(64) FTestBinding final : public FVertexFactoryBinding
@@ -2817,7 +2800,7 @@ namespace
 	};
 }
 
-TEST(FRendererSceneContractTests, GeometryPublicationRejectsInvalidRangesInputsAndDuplicateIds)
+TEST_F(FRendererSceneContractTests, GeometryPublicationRejectsInvalidRangesInputsAndDuplicateIds)
 {
 	using namespace Durin;
 	FGeometryPublicationFixture Fixture;
@@ -2849,7 +2832,7 @@ TEST(FRendererSceneContractTests, GeometryPublicationRejectsInvalidRangesInputsA
 	EXPECT_EQ((*Published)->GetElements()[0].ElementId, Fixture.Element.ElementId);
 }
 
-TEST(FRendererSceneContractTests, PublishedGeometryAdmissionRejectsMixedOrMismatchedSnapshots)
+TEST_F(FRendererSceneContractTests, PublishedGeometryAdmissionRejectsMixedOrMismatchedSnapshots)
 {
 	using namespace Durin;
 	FGeometryPublicationFixture Fixture;
@@ -2884,7 +2867,7 @@ TEST(FRendererSceneContractTests, PublishedGeometryAdmissionRejectsMixedOrMismat
 	EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
 }
 
-TEST(FRendererSceneContractTests, GeometryRebindingSharesStorageAndRetainsPriorRevision)
+TEST_F(FRendererSceneContractTests, GeometryRebindingSharesStorageAndRetainsPriorRevision)
 {
 	using namespace Durin;
 	FGeometryPublicationFixture Fixture;
@@ -2909,7 +2892,7 @@ TEST(FRendererSceneContractTests, GeometryRebindingSharesStorageAndRetainsPriorR
 	EXPECT_TRUE((*Rebound)->GetElements()[0].Vertices.IsValid());
 }
 
-TEST(FRendererSceneContractTests, PrimitiveCollectionHasAnEmptyDefault)
+TEST_F(FRendererSceneContractTests, PrimitiveCollectionHasAnEmptyDefault)
 {
 	using namespace Durin;
 	class FEmptyProxy final : public FPrimitiveSceneProxy
@@ -3111,9 +3094,10 @@ namespace Durin::Tests
 
 #if defined(DURIN_RENDERER_RDG_ALLOCATOR_TESTS)
 
-	TEST(FRendererRDGAllocatorTests, GraphAliasingSharesOnePoolEntryAcrossExecutions)
+	using FRendererRDGAllocatorTests = Durin::Testing::FRenderingThreadTest;
+
+	TEST_F(FRendererRDGAllocatorTests, GraphAliasingSharesOnePoolEntryAcrossExecutions)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			RHI.bSupportAliasing = true;
@@ -3151,9 +3135,8 @@ namespace Durin::Tests
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, UnpublishedRetirementStaysProtectedAbovePoolBudget)
+	TEST_F(FRendererRDGAllocatorTests, UnpublishedRetirementStaysProtectedAbovePoolBudget)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			FRendererResourceCoordinator Coordinator;
@@ -3177,9 +3160,8 @@ namespace Durin::Tests
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, FailedSubmissionRemainsQuarantinedUnderPoolPressure)
+	TEST_F(FRendererRDGAllocatorTests, FailedSubmissionRemainsQuarantinedUnderPoolPressure)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			FRendererResourceCoordinator Coordinator;
@@ -3231,9 +3213,8 @@ namespace Durin::Tests
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, DepthClearKeyReusesAcrossFramesIgnoringInactiveBytes)
+	TEST_F(FRendererRDGAllocatorTests, DepthClearKeyReusesAcrossFramesIgnoringInactiveBytes)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			FRendererResourceCoordinator Coordinator;
@@ -3270,9 +3251,8 @@ namespace Durin::Tests
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, DisjointLifetimesReuseOneEntryPerDescriptor)
+	TEST_F(FRendererRDGAllocatorTests, DisjointLifetimesReuseOneEntryPerDescriptor)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			FRendererResourceCoordinator Coordinator;
@@ -3311,9 +3291,8 @@ namespace Durin::Tests
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, PressureEvictsOldestIdleEntriesAcrossKinds)
+	TEST_F(FRendererRDGAllocatorTests, PressureEvictsOldestIdleEntriesAcrossKinds)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			FRendererResourceCoordinator Coordinator;
@@ -3346,9 +3325,8 @@ namespace Durin::Tests
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, ExportCompactionRemovesIdsAndPreservesBucketOrder)
+	TEST_F(FRendererRDGAllocatorTests, ExportCompactionRemovesIdsAndPreservesBucketOrder)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			FRendererResourceCoordinator Coordinator;
@@ -3373,9 +3351,8 @@ namespace Durin::Tests
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, NonOverlappingRequestsUsePeakLiveBytes)
+	TEST_F(FRendererRDGAllocatorTests, NonOverlappingRequestsUsePeakLiveBytes)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			FRendererResourceCoordinator Coordinator;
@@ -3401,7 +3378,7 @@ namespace Durin::Tests
 }
 
 #if !defined(DURIN_RENDERER_RDG_ALLOCATOR_TESTS)
-TEST(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContracts)
+TEST_F(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContracts)
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
@@ -3440,7 +3417,7 @@ TEST(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContrac
 	}
 }
 
-TEST(FRendererSceneContractTests, CommandDescriptionsInvalidatePolicyAndRetainUnseenEntries)
+TEST_F(FRendererSceneContractTests, CommandDescriptionsInvalidatePolicyAndRetainUnseenEntries)
 {
 	using namespace Durin;
 	FMeshDrawDescriptionCache Cache;
@@ -3478,7 +3455,7 @@ TEST(FRendererSceneContractTests, CommandDescriptionsInvalidatePolicyAndRetainUn
 	EXPECT_TRUE(Weak.expired());
 }
 
-TEST(FRendererSceneContractTests, PreparationCacheBoundsRetentionAndAgesIdleEntries)
+TEST_F(FRendererSceneContractTests, PreparationCacheBoundsRetentionAndAgesIdleEntries)
 {
 	using namespace Durin;
 	FMeshDrawDescriptionCache Cache;
@@ -3512,7 +3489,7 @@ TEST(FRendererSceneContractTests, PreparationCacheBoundsRetentionAndAgesIdleEntr
 	EXPECT_EQ(Cache.Num(), 0u);
 }
 
-TEST(FRendererSceneContractTests, CompactOrderingMatchesFullKeysAndRetainsTemplateStorage)
+TEST_F(FRendererSceneContractTests, CompactOrderingMatchesFullKeysAndRetainsTemplateStorage)
 {
 	using namespace Durin;
 	FMeshDrawSortKey Original;
@@ -3555,7 +3532,7 @@ TEST(FRendererSceneContractTests, CompactOrderingMatchesFullKeysAndRetainsTempla
 	EXPECT_EQ(Shared.GetState().VertexFactory.data(), Visible.GetState().VertexFactory.data());
 }
 
-TEST(FRendererSceneContractTests, ResolvesRegisteredMeshFactoriesWithoutFamilyDispatch)
+TEST_F(FRendererSceneContractTests, ResolvesRegisteredMeshFactoriesWithoutFamilyDispatch)
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
@@ -3589,9 +3566,8 @@ namespace Durin
 {
 
 
-	TEST(FRendererSceneContractTests, FamilyPipelineStateCapturesOutputLayoutAndGraphPolicy)
+	TEST_F(FRendererSceneContractTests, FamilyPipelineStateCapturesOutputLayoutAndGraphPolicy)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("FamilyPipelineStateTest", [](FRHICommandListImmediate&) {
 			Tests::FRDGAllocationTestRHI RHI;
 			FRendererResources SharedResources;
@@ -3630,9 +3606,8 @@ namespace Durin
 	}
 
 
-	TEST(FRendererSceneContractTests, ViewSubmissionGuardsOcclusionBeforeAndAfterCloudPublication)
+	TEST_F(FRendererSceneContractTests, ViewSubmissionGuardsOcclusionBeforeAndAfterCloudPublication)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("ViewSubmissionGuard", [](FRHICommandListImmediate&) {
 			FSceneViewState State;
 			auto& Cloud = State.GetVolumetricCloudHistory();
@@ -3658,9 +3633,8 @@ namespace Durin
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererSceneContractTests, CloudSamplingSequenceAdvancesOnlyOnPublication)
+	TEST_F(FRendererSceneContractTests, CloudSamplingSequenceAdvancesOnlyOnPublication)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FSceneViewState State;
 			EXPECT_EQ(State.GetVolumetricCloudHistory().GetSuccessfulSequence(), 0u);
@@ -3681,7 +3655,7 @@ namespace Durin
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererSceneContractTests, InitOptionsAssignCameraToFamilyAndLeaveViewRectForInitViews)
+	TEST_F(FRendererSceneContractTests, InitOptionsAssignCameraToFamilyAndLeaveViewRectForInitViews)
 	{
 		FSceneViewFamily Left, Right;
 		FSceneViewInitOptions Options(Right);
@@ -3713,9 +3687,8 @@ namespace Durin
 		EXPECT_EQ(Capture.ViewRect, FSceneViewRect{});
 	}
 
-	TEST(FRendererSceneContractTests, SceneRenderAuthorsIntoCallerGraphBeforeAllocation)
+	TEST_F(FRendererSceneContractTests, SceneRenderAuthorsIntoCallerGraphBeforeAllocation)
 	{
-		Durin::Testing::FScopedRenderingThread RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate& Commands) {
 			Tests::FRDGAllocationTestRHI RHI;
 			FRendererResources SharedResources;
@@ -3764,7 +3737,7 @@ namespace Durin
 #endif
 
 #if !defined(DURIN_RENDERER_RDG_ALLOCATOR_TESTS)
-TEST(FRendererSceneContractTests, SkyLightingDependencyPollingDoesNotDelayFirstOrFinalCapture)
+TEST_F(FRendererSceneContractTests, SkyLightingDependencyPollingDoesNotDelayFirstOrFinalCapture)
 {
     using namespace Durin;
     FSkyLightingCaptureSchedule Schedule;
@@ -3785,7 +3758,7 @@ TEST(FRendererSceneContractTests, SkyLightingDependencyPollingDoesNotDelayFirstO
     EXPECT_TRUE(Schedule.CanAttempt(Request, 60.048, false, 60.0));
 }
 
-TEST(FRendererSceneContractTests, SkyLightingFailureBackoffDoesNotBlockNewCaptureRequests)
+TEST_F(FRendererSceneContractTests, SkyLightingFailureBackoffDoesNotBlockNewCaptureRequests)
 {
     using namespace Durin;
     FSkyLightingCaptureSchedule Schedule;
@@ -3803,7 +3776,7 @@ TEST(FRendererSceneContractTests, SkyLightingFailureBackoffDoesNotBlockNewCaptur
     EXPECT_FALSE(Schedule.CanAttempt(Failed, 11.016, false, 1.0));
 }
 
-TEST(FRendererSceneContractTests, SkyLightingPublishesOnlyCompletedJobs)
+TEST_F(FRendererSceneContractTests, SkyLightingPublishesOnlyCompletedJobs)
 {
     using namespace Durin;
     const auto Device = AllocateRHIDeviceGeneration();
@@ -3836,7 +3809,7 @@ TEST(FRendererSceneContractTests, SkyLightingPublishesOnlyCompletedJobs)
     EXPECT_EQ(Status->CompletedUpdates.load(), 1u);
 }
 
-TEST(FRendererSceneContractTests, SkyLightingUntimedUpdateClearsPreviousMeasurementAndStillPublishes)
+TEST_F(FRendererSceneContractTests, SkyLightingUntimedUpdateClearsPreviousMeasurementAndStillPublishes)
 {
     using namespace Durin;
     FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
@@ -3856,7 +3829,7 @@ TEST(FRendererSceneContractTests, SkyLightingUntimedUpdateClearsPreviousMeasurem
     EXPECT_LT(Status->UpdateMilliseconds.load(), 0);
 }
 
-TEST(FRendererSceneContractTests, SkyLightingFailuresReleaseSchedulingButPreserveResultAndRetirementLease)
+TEST_F(FRendererSceneContractTests, SkyLightingFailuresReleaseSchedulingButPreserveResultAndRetirementLease)
 {
     using namespace Durin;
     for (const auto Failure : {ERHIGPUSubmissionState::Canceled, ERHIGPUSubmissionState::Failed, ERHIGPUSubmissionState::DeviceLost})
@@ -3889,7 +3862,7 @@ TEST(FRendererSceneContractTests, SkyLightingFailuresReleaseSchedulingButPreserv
     }
 }
 
-TEST(FRendererSceneContractTests, SkyLightingChangedAuthorityNeverPublishesCompletedOldJob)
+TEST_F(FRendererSceneContractTests, SkyLightingChangedAuthorityNeverPublishesCompletedOldJob)
 {
     using namespace Durin;
     FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
@@ -3907,7 +3880,7 @@ TEST(FRendererSceneContractTests, SkyLightingChangedAuthorityNeverPublishesCompl
     EXPECT_EQ(Status->State.load(), ESkyLightUpdateState::Pending);
 }
 
-TEST(FRendererSceneContractTests, RetirementReleasesCompletedWorkDuringCollection)
+TEST_F(FRendererSceneContractTests, RetirementReleasesCompletedWorkDuringCollection)
 {
     using namespace Durin;
     FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
@@ -3924,10 +3897,9 @@ TEST(FRendererSceneContractTests, RetirementReleasesCompletedWorkDuringCollectio
     EXPECT_TRUE(Lease.expired());
 }
 
-TEST(FRendererSceneContractTests, HitProxyCacheRetainsTextureIdentityUntilInvalidation)
+TEST_F(FRendererSceneContractTests, HitProxyCacheRetainsTextureIdentityUntilInvalidation)
 {
     using namespace Durin;
-    Durin::Testing::FScopedRenderingThread RenderingThread;
     EnqueueRenderCommand("RetainHitProxyTextureIdentity", [](FRHICommandListImmediate&) {
         class FTrackedTexture final : public FRHITexture
         {
@@ -3953,7 +3925,7 @@ TEST(FRendererSceneContractTests, HitProxyCacheRetainsTextureIdentityUntilInvali
     FlushRenderingCommands();
 }
 
-TEST(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasingFailedLeases)
+TEST_F(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasingFailedLeases)
 {
     using namespace Durin;
     Testing::FVisibilityReadbackContext Context;
@@ -3976,7 +3948,7 @@ TEST(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasingF
     EXPECT_EQ(Context.GPUIdleWaits, 1u);
 }
 
-TEST(FRendererSceneContractTests, RetirementNeedsNeitherSceneNorNewWorkAndHonorsCanceledPrefix)
+TEST_F(FRendererSceneContractTests, RetirementNeedsNeitherSceneNorNewWorkAndHonorsCanceledPrefix)
 {
     using namespace Durin;
     FRHIGPUQueueTimeline Timeline(AllocateRHIDeviceGeneration(), {0});
@@ -3998,10 +3970,9 @@ TEST(FRendererSceneContractTests, RetirementNeedsNeitherSceneNorNewWorkAndHonors
     EXPECT_TRUE(Lease.expired());
 }
 
-TEST(FRendererSceneContractTests, CollectionSnapshotsDoNotMergeAcrossConsumersOrRemoval)
+TEST_F(FRendererSceneContractTests, CollectionSnapshotsDoNotMergeAcrossConsumersOrRemoval)
 {
     using namespace Durin;
-    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner SceneOwner;
     auto& Scene = *SceneOwner;
     const FGuid Id(5, 6, 7, 8);
@@ -4037,7 +4008,7 @@ TEST(FRendererSceneContractTests, CollectionSnapshotsDoNotMergeAcrossConsumersOr
     EXPECT_EQ(Final, First);
 }
 
-TEST(FRendererSceneContractTests, OnlyTheUnreadyBatchIsExcludedAcrossPassBuckets)
+TEST_F(FRendererSceneContractTests, OnlyTheUnreadyBatchIsExcludedAcrossPassBuckets)
 {
     using namespace Durin;
     FPreparedStaticMeshView Receiver;
@@ -4075,7 +4046,7 @@ TEST(FRendererSceneContractTests, OnlyTheUnreadyBatchIsExcludedAcrossPassBuckets
 }
 
 
-TEST(FRendererSceneContractTests, ShadowOnlyPendingComponentIsExcludedFromItsOwnCascade)
+TEST_F(FRendererSceneContractTests, ShadowOnlyPendingComponentIsExcludedFromItsOwnCascade)
 {
     using namespace Durin;
     FPreparedStaticMeshView Receiver;

@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+#include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -247,12 +249,9 @@ TEST(FMaterialRenderingTests, StaticMeshProxyCapturesAssignedMaterialRenderData)
 	ExpectColorNear(GetMaterialBinding(Snapshot.Materials[0]).BaseColor, Durin::FVector4f(0.25f, 0.5f, 0.75f, 1.0f));
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Material);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderingTests, StaticPropertyChangesUpdateStaticPropertiesWithoutRecreatingProxy)
@@ -286,16 +285,14 @@ TEST(FMaterialRenderingTests, StaticPropertyChangesUpdateStaticPropertiesWithout
 		Initial.Properties[0]);
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Material);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassignedSlots)
 {
+	Durin::Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FRenderSceneHarness Harness;
@@ -322,15 +319,13 @@ TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassigne
 	EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 2u);
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySharedMaterialSlot)
 {
+	Durin::Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FRenderSceneHarness Harness;
@@ -392,20 +387,18 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 		Durin::FVector4f(0.8f, 0.7f, 0.6f, 1.0f));
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(SmallerMesh);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Override);
 	Durin::MarkAsGarbage(Shared);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderingTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOverride)
 {
 	using namespace Durin;
 	const auto Root = Testing::CreateTestFixtureDirectory("ReloadMaterialSlots");
+	Durin::Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	const auto Defaults = FMountPaths::GetRegisteredMountPoints();
 	std::vector<FMountPoint> Mounts(Defaults.begin(), Defaults.end());
@@ -453,12 +446,9 @@ TEST(FMaterialRenderingTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOver
 	EXPECT_EQ(After.MaterialProxies[1], Expected.GetReference());
 	EXPECT_EQ(After.MaterialProxies[2], Before.MaterialProxies[2]);
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	MarkAsGarbage(Component);
 	MarkAsGarbage(Mesh);
 	MarkAsGarbage(Other);
-	Harness.Shutdown();
-	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLifetimes)
@@ -523,14 +513,11 @@ TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLife
 		Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
 
 	Component->UnregisterComponent();
-	WaitForRenderingThread();
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Replacement);
 	Durin::MarkAsGarbage(Second);
 	Durin::MarkAsGarbage(First);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderingTests, DebugStaticMeshProvidesCompleteSplitVertexAttributes)

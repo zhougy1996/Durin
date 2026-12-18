@@ -5,7 +5,7 @@
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "NativeRenderingThreadEnvironment.h"
+#include "RenderingThreadTest.h"
 #include "../../../MaterialTestCompilation.h"
 #include "Asset/SceneAssetImportData.h"
 #include "Texture/Texture2D.h"
@@ -47,7 +47,8 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment,
+		FAuthoredShaderEnvironment, FRenderingThreadEnvironment> Environments;
 }
 
 TEST(FMaterialFunctionTests, StandardRecipesOwnTypedExpressionsAndPublishIndependentChildren)
@@ -1167,7 +1168,6 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 	ASSERT_TRUE(Built);
 	MIR::FCompilerInput Input;
 	Input.IR = std::move(Built.IR); Input.Parameters = std::move(Built.Parameters); Input.Sources = std::move(Built.Sources);
-	FModuleManager::Get().LoadModule("RenderCore");
 
 	const auto CompilerEnvironmentResult = BuildDefaultMaterialCompilerEnvironment(Input.Environment);
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
@@ -1659,7 +1659,6 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	const auto ChildAccepted = Child->GetGameThreadShaderMap();
 	ASSERT_TRUE(ChildAccepted);
 	EXPECT_EQ(ChildAccepted, Accepted);
-	Durin::Testing::FScopedRenderingThread RenderQueue;
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Child);
 	ASSERT_TRUE(Dynamic);
 	EXPECT_NE(Testing::CaptureMaterialRepresentation(*Dynamic).GetRecordId(), 0u);

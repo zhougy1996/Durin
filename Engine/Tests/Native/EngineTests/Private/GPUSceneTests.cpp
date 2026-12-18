@@ -1,4 +1,4 @@
-#include "NativeRenderingThreadEnvironment.h"
+#include "RenderingThreadTest.h"
 #if DURIN_WITH_EDITOR
 #include "../../MaterialTestCompilation.h"
 #endif
@@ -248,7 +248,7 @@ namespace
 		auto GetInstanceSceneDataBuffers() const -> std::shared_ptr<const FInstanceSceneDataBuffers> override { return Source; }
 	};
 
-	class FGPUSceneTests : public ::testing::Test
+	class FGPUSceneTests : public Durin::Testing::FRenderingThreadTest
 	{
 	protected:
 		FGPUSceneRecordingContext Backend;
@@ -259,22 +259,23 @@ namespace
 		FRendererRDGAllocator Allocator{Coordinator};
 		FRHICommandListExecutor Executor{Backend};
 		std::unique_ptr<FSceneTestOwner> Scene;
-		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		auto SetUp() -> void override
 		{
-			RenderQueue.emplace();
 			GDynamicRHI = &RHI;
 			Scene = std::make_unique<FSceneTestOwner>();
 		}
 		auto TearDown() -> void override
 		{
-			if (!RenderQueue) return;
 			Scene.reset();
-			EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) { Allocator.Release_RenderThread(); RHIFlushDeferredResources(); });
+			EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate& Commands) {
+				// The immediate list outlives this case's recording context.
+				Commands.SwitchPipeline(ERHIPipeline::None);
+				Allocator.Release_RenderThread();
+				RHIFlushDeferredResources();
+			});
 			FlushRenderingCommands();
 			EXPECT_EQ(Backend.RasterOperations, ExpectedRasterOperations);
 			GDynamicRHI = Previous;
-			RenderQueue.reset();
 			if (auto* Cache = RHI.RHIGetPipelineStateCache()) Cache->Shutdown();
 		}
 		auto Add(uint64 Id, std::shared_ptr<const FInstanceSceneDataBuffers> Source = {}) -> FSnapshotProxy*

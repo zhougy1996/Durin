@@ -253,6 +253,7 @@ namespace Durin
 				RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), true,
 					ERHIInitializationMode::Headless);
 			});
+			auto* const OriginalDevice = GDynamicRHI;
 			try
 			{
 				Testing::FScopedRHIEnvironment Nested(ERHIExecutionMode::Inline, [] {
@@ -261,7 +262,8 @@ namespace Durin
 			}
 			catch (const std::runtime_error&)
 			{
-				EXPECT_TRUE(Owner.IsCurrent());
+				EXPECT_EQ(GDynamicRHI, OriginalDevice);
+				EXPECT_TRUE(IsRHIInitialized());
 				EXPECT_STREQ(std::getenv("DURIN_RHI_EXECUTION"), "threaded");
 				return;
 			}

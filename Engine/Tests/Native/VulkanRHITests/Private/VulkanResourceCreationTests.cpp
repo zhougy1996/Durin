@@ -91,7 +91,6 @@ namespace Durin::VulkanRHI
 
 	using FVulkanResourceIntegrationTests = FVulkanIntegrationTest;
 	using FVulkanInlineResourceTests = TFreshVulkanRHITest<ERHIExecutionMode::Inline>;
-	using FVulkanResourceFactoryTests = TFreshVulkanRHITest<ERHIExecutionMode::Threaded>;
 
 	using FVulkanInlineViewportTests = TVulkanViewportTest<ERHIExecutionMode::Inline>;
 
@@ -483,9 +482,10 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanResourceFactoryTests,
+	TEST_F(FVulkanResourceIntegrationTests,
 		RuntimeFactoriesCreateAndReuseResourcesOnTheSameRHIThread)
 	{
+		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
 		ResetVulkanMemoryBaselineStatistics();
 		ASSERT_NE(GRHIThread, nullptr);
 		if (!GIsGameThreadIdInitialized)

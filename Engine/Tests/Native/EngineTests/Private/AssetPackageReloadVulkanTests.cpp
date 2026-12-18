@@ -1,3 +1,4 @@
+#include "EngineTestEnvironment.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
@@ -158,7 +159,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	auto& Renderer = Rendering.GetRenderer();
 	FReloadSceneEngine Engine;
 	FScene* Scene = Engine.InstallScene(Renderer.CreateScene());
-	GEngine = &Engine;
+	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 	auto* World = NewObject<DWorld>(&Engine, "ReloadWorld");
 	TStrongObjectPtr<DWorld> WorldRoot(World);
 	ASSERT_TRUE(World->InitWorld());
@@ -260,7 +261,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	Cloud->UnregisterComponent();
 	Engine.SetWorld(nullptr);
 	Engine.ResetScene();
-	GEngine = nullptr;
+	EngineEnv.Reset();
 	WorldRoot.Reset();
 	MarkObjectHierarchyAsGarbage(World);
 	MarkAsGarbage(Detail);
@@ -284,7 +285,6 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(WeatherPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(VolumePath));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	FlushRenderingCommands();
 	FlushRenderingCommands();
 }
 }

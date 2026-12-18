@@ -1,4 +1,5 @@
-#include "NativeRenderingThreadEnvironment.h"
+#include "Misc/MountPathTestSupport.h"
+#include "RenderingThread.h"
 #include "MaterialResourceTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -12,6 +13,7 @@
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Rendering/SceneInterface.h"
 #include "MaterialRenderRepresentationTestFixture.h"
+#include "EngineTestEnvironment.h"
 #include "Rendering/StaticMeshBatchCollection.h"
 
 TEST(FMaterialRenderRepresentationTests, SelectedMaterialOutlivesPublicationAndFailedReplacement)
@@ -189,18 +191,29 @@ TEST(FMaterialProgramIdentityTests,
 
 TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 {
+	Durin::Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
-	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	const Durin::FAssetCatalogRefreshResult Refresh =
 		Durin::RefreshAssetRegistry(
 			Durin::EAssetRegistryScanMode::FullValidation);
 	ASSERT_TRUE(Refresh) << (Refresh.Errors.empty()
 		? "Asset catalog refresh failed without a diagnostic."
 		: Durin::FormatAssetRegistryError(Refresh.Errors.front()));
-	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
-	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
-	ASSERT_TRUE(Durin::DMaterial::InitDefaultMaterials());
-	EXPECT_TRUE(Durin::DMaterial::GetDefaultMaterial());
+	Durin::Testing::FEngineTestEnvironment Defaults;
+	ASSERT_TRUE(Defaults.InitDefaultMaterials());
+	auto* Default = Durin::DMaterial::GetDefaultMaterial();
+	ASSERT_NE(Default, nullptr);
+	{
+		FMaterialTestEngine Host;
+		Durin::Testing::FEngineTestEnvironment Outer(&Host);
+		{
+			Durin::Testing::FEngineTestEnvironment Inner(nullptr);
+			EXPECT_EQ(Durin::GEngine, nullptr);
+			ASSERT_TRUE(Inner.InitDefaultMaterials());
+		}
+		EXPECT_EQ(Durin::GEngine, &Host);
+		ASSERT_EQ(Durin::DMaterial::GetDefaultMaterial(), Default);
+	}
 	Durin::FMaterialRenderProxyRef First =
 		Durin::DMaterial::GetDefaultMaterial()->GetRenderProxy();
 	Durin::FMaterialRenderProxyRef Second =
@@ -250,7 +263,7 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	EXPECT_EQ(Binding.Emissive, Durin::FVector3f(0.0f));
 	EXPECT_NE(Resolved.GetRecordId(), 0u);
 
-	Durin::DMaterial::ShutdownDefaultMaterials();
+	Defaults.Reset();
 	EXPECT_FALSE(Durin::DMaterial::GetDefaultMaterial());
 	First = {};
 	Second = {};
@@ -260,7 +273,6 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 	ASSERT_TRUE(Durin::UnloadPackage(DefaultPath));
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	WaitForRenderingThread();
-	RenderQueue.reset();
 }
 
 TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
@@ -299,8 +311,6 @@ TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 
 TEST(FErrorMaterialTests, MissingStructuralProxyUsesErrorWithoutAssetLookup)
 {
-	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
-	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
 	constexpr auto Reason = Durin::EMaterialFallbackReason::MissingProxy;
 	const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
 	Durin::EnqueueRenderCommand("CaptureMissingProxyError",
@@ -310,7 +320,6 @@ TEST(FErrorMaterialTests, MissingStructuralProxyUsesErrorWithoutAssetLookup)
 		});
 	WaitForRenderingThread();
 	EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 1u);
-	RenderQueue.reset();
 }
 
 TEST(FMaterialRenderRepresentationTests, ValidPayloadIsAcceptedAsOneCompleteRepresentation)

@@ -1,7 +1,10 @@
+#include "EngineTestEnvironment.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "VulkanRenderingTest.h"
+#include "Engine/Engine.h"
+#include "DObject/AssetPath.h"
 #include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
 #include "Materials/Material.h"
@@ -202,52 +205,49 @@ namespace
 				Durin::FMountPaths::GetRegisteredMountPoints().end()
 			);
 			Mounts.push_back({.VirtualRoot = "/ThumbnailVulkan/", .Owner = Durin::EMountOwner::Test, .Root = Root, .bAutoScan = true, .bContentWritable = true});
-			MountRegistry = std::make_unique<Durin::Testing::FScopedMountRegistryFixture>(Mounts);
+			MountRegistry.emplace(Mounts);
 			ASSERT_TRUE(MountRegistry->IsValid()) << MountRegistry->GetError();
 			ASSERT_TRUE(Durin::RefreshAssetRegistry());
-			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			auto& Renderer = Rendering->GetRenderer();
-			ASSERT_TRUE(Durin::DMaterial::InitDefaultMaterials());
-			Engine.SetTestRendererModule(&Renderer);
-			Durin::GEngine = &Engine;
+			for (const auto Name : {Durin::FThumbnailVisualContract::SphereAssetPath, Durin::PreviewMeshPaths::BoxAssetPath, Contract.EnvironmentCubePath})
+			{
+				Durin::FSoftObjectPath Path;
+				ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate(Name, Path)) << Name;
+				if (!Durin::FindResidentPackage(Path.GetPackagePath()))
+					PreviewPackages.push_back(Path.GetPackagePath());
+			}
+			ASSERT_TRUE(EngineEnv.InitForRendering(Rendering->GetRenderer(), Durin::EWorldType::Game));
 			Durin::EnqueueRenderCommand("BeginThumbnailFrame", [](Durin::FRHICommandListImmediate& List) {
 				List.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 				List.GetExecutor().SubmitBeginFrame();
 			});
+			bFrameStarted = true;
 			Contract.Output.Width = 64;
 			Contract.Output.Height = 64;
 		}
 
 		auto TearDown() -> void override
 		{
-			if (Durin::GEngine != &Engine) return;
-			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-			// Collect retired thumbnail renderers before unloading their preview assets.
-			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			for (const auto& Path : Packages)
+			using namespace Durin;
+			FAssetCompilingManager::Get().FinishAllCompilation();
+			if (bFrameStarted)
 			{
-				EXPECT_TRUE(Durin::Testing::EnsurePackageNotResident(Path, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
-				EXPECT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Path));
+				// Retired renderers can still hold the preview assets until GC.
+				CollectGarbage(EObjectFlags::Standalone);
+				for (const auto& Path : Packages)
+				{
+					EXPECT_TRUE(Testing::EnsurePackageNotResident(Path, EAssetPackageUnloadPolicy::DiscardUnsaved)) << Path.ToString();
+					EXPECT_TRUE(Testing::RemoveAssetPackageForTests(Path));
+				}
+				for (const auto& Path : PreviewPackages)
+					EXPECT_TRUE(Testing::EnsurePackageNotResident(Path, EAssetPackageUnloadPolicy::DiscardUnsaved)) << Path.ToString();
+				EnqueueRenderCommand("EndThumbnailFrame", [](FRHICommandListImmediate& List) {
+					List.GetExecutor().SubmitEndFrame();
+				});
+				FlushRenderingCommands();
+				FTexturePreview::ReleaseSharedResources();
 			}
-			for (const auto Name : {Durin::FThumbnailVisualContract::SphereAssetPath, Durin::PreviewMeshPaths::BoxAssetPath})
-			{
-				Durin::FSoftObjectPath Path;
-				if (Durin::FSoftObjectPath::TryCreate(Name, Path))
-					(void)Durin::UnloadPackage(Path.GetPackagePath(), Durin::EAssetPackageUnloadPolicy::DiscardUnsaved);
-			}
-			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			Durin::FPackagePath Studio;
-			ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Engine/Renderer/ThumbnailStudioCube", Studio));
-			(void)Durin::UnloadPackage(Studio, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved);
-			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			Durin::EnqueueRenderCommand("EndThumbnailFrame", [](Durin::FRHICommandListImmediate& List) {
-				List.GetExecutor().SubmitEndFrame();
-			});
-			Durin::FlushRenderingCommands();
-			Durin::GEngine = nullptr;
-			Durin::FTexturePreview::ReleaseSharedResources();
-			Durin::DMaterial::ShutdownDefaultMaterials();
-			Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
+			EngineEnv.Reset();
+			CollectGarbage(EObjectFlags::NoFlags);
 			FVulkanRenderingTest::TearDown();
 		}
 
@@ -310,9 +310,11 @@ namespace
 			}));
 		}
 		Durin::Testing::FScopedMountRegistryFixture SavedMountRegistry;
-		std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture> MountRegistry;
+		std::optional<Durin::Testing::FScopedMountRegistryFixture> MountRegistry;
 		std::vector<Durin::FPackagePath> Packages;
-		FMaterialTestEngine Engine;
+		std::vector<Durin::FPackagePath> PreviewPackages;
+		Durin::Testing::FEngineTestEnvironment EngineEnv;
+		bool bFrameStarted = false;
 		Durin::FThumbnailVisualContract Contract;
 		std::string Error;
 	};
@@ -823,7 +825,7 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	for (int Frame = 0; Frame < 3; ++Frame)
 	{
 		EXPECT_EQ(Extension.PrepareDraw(Mesh, *Context), false);
-		Engine.Tick(1.0f / 60.0f, false);
+		GEngine->Tick(1.0f / 60.0f, false);
 		Tests::BeginThumbnailTestFrame();
 		FlushRenderingCommands();
 		EXPECT_FALSE(Material->GetGameThreadShaderMap());

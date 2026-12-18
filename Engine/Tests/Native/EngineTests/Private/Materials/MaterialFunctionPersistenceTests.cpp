@@ -1,6 +1,5 @@
 #include "NativeDObjectTestSupport.h"
 #include "Modules/ModuleTestSupport.h"
-#include "NativeRenderingThreadEnvironment.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "MaterialProxyTestAccess.h"
 #include "MaterialResourceTestSupport.h"
@@ -199,7 +198,6 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	auto* Leaf = Source.Get();
 	auto& Session = Document();
 	std::string Error;
@@ -242,8 +240,6 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 	ASSERT_TRUE(Base->CompileEdits());
 	auto& Manager = FAssetCompilingManager::Get();
 	Manager.FinishAllCompilation();
-	std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
-	if (!Durin::IsRenderingThreadRunning()) RenderQueue.emplace();
 	const auto Proxy = Inherited->GetRenderProxy();
 	ASSERT_TRUE(Proxy);
 	ASSERT_NE(Proxy, Static->GetRenderProxy());
@@ -350,7 +346,6 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 
 TEST_F(FMaterialFunctionDocumentTests, PreviewRequestsRetireOnGraphEditAndDocumentClose)
 {
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	auto& Session = Document();
 	TStrongObjectPtr<DMaterial> Preview(FMaterialFunctionPreviewTestAccess::GetMaterial(Session.Preview));
 	ASSERT_TRUE(Preview);

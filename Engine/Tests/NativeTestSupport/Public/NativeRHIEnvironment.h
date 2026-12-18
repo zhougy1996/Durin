@@ -61,8 +61,6 @@ namespace Durin::Testing
 		FScopedRHIEnvironment(const FScopedRHIEnvironment&) = delete;
 		auto operator=(const FScopedRHIEnvironment&) -> FScopedRHIEnvironment& = delete;
 
-		[[nodiscard]] auto IsCurrent() const -> bool { return Device && Device == GDynamicRHI; }
-
 	private:
 		FScopedRHIEnvironment() = default;
 

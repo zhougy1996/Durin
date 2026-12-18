@@ -1,3 +1,5 @@
+#include "AssetForgeBuiltinsEnvironment.h"
+#include "NativeTestEnvironments.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
@@ -91,9 +93,8 @@ namespace
 	private:
 		std::optional<Durin::Testing::FScopedTaskEnvironment> Tasks;
 	};
-	[[maybe_unused]] auto* Cache = testing::AddGlobalTestEnvironment(
-		new Durin::Testing::FDerivedDataCacheEnvironment);
-	[[maybe_unused]] auto* GSceneImportEnvironment = testing::AddGlobalTestEnvironment(new FSceneImportTestEnvironment);
+	static Durin::Testing::TTestEnvironments<Durin::Testing::FDerivedDataCacheEnvironment,
+		FSceneImportTestEnvironment, Durin::Testing::FAssetForgeBuiltinsEnvironment> Environments;
 
 	auto MakeAssetPath(std::string_view Value) -> Durin::FPackagePath
 	{
@@ -190,7 +191,6 @@ namespace
 
 TEST(FSceneImportTests, GltfImportExtensionDoesNotRequireLevelEditorWorkspace)
 {
-	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	const auto Extensions = Durin::ContentBrowser::CaptureExtensions(Durin::ContentBrowser::EExtensionCategory::Import);
 	const auto Extension = std::ranges::find(Extensions, std::string("gltf.import-assets"),
 		&Durin::ContentBrowser::FExtensionDescriptor::Id);
@@ -1837,7 +1837,6 @@ TEST(FSceneImportTests, AsyncTasksPollWithoutAdvancingAndGetObjectsWaitsForMulti
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("TaskAsyncManaged");
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 	Task->Filename = Fixture.Source; Task->DestinationPath = Fixture.DestinationDirectory.ToString(); Task->bAsync = true;
 	Task->Options = NewObject<DSceneImportOptions>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient);
@@ -1858,7 +1857,6 @@ TEST(FSceneImportTests, FileListSceneAdapterReturnsAllOutputsAndSupportsExplicit
 {
 	using namespace Durin;
 	const auto Fixture = InitializeFixture("TaskFileList");
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	const std::array<std::string, 1> Files{Fixture.Source};
 	const auto Objects = IAssetTools::Get().ImportAssets(Files, Fixture.DestinationDirectory.ToString(), nullptr, false, nullptr, true, true);
 	ASSERT_GT(Objects.size(), 1u);
@@ -1926,7 +1924,6 @@ TEST(FSceneImportTests, PreparedTaskUsesCapturedCoordinatesAndResourceSelection)
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("TaskPreparedOptions");
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FSceneImportPreview Preview(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(),
 		{.bCreateMaterials = false, .bCreateTextures = false});
 	ASSERT_TRUE(AdvanceSceneSession(Preview, EAssetImportPhase::Ready));
@@ -1979,7 +1976,6 @@ TEST(FSceneImportTests, ConfiguredSelectionsOutlivePreviewAndHaveIndependentExec
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("DetachedSelections");
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	const auto Other = MakeAssetPath(Fixture.DestinationDirectory.ToString() + "/Other");
 	TStrongObjectPtr<DAssetImportTask> Mesh(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	TStrongObjectPtr<DAssetImportTask> All(NewObject<DAssetImportTask>(GetTransientPackage(), NAME_None, EObjectFlags::Transient));
@@ -2018,7 +2014,6 @@ TEST(FSceneImportTests, SharedOptionsKeepTheSnapshotAndGiveEachTaskItsOwnResults
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("SharedTaskOptions");
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FSceneImportPreview Preview(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(),
 		{.bCreateMaterials = false, .bCreateTextures = false});
 	ASSERT_TRUE(AdvanceSceneSession(Preview, EAssetImportPhase::Ready));
@@ -2107,7 +2102,6 @@ TEST(FSceneImportTests, EditorTickFinishesImportAfterTheHostReleasesAllHandles)
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("BackgroundImport");
 	Testing::FSceneImportTickHost Editor;
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FPackagePath MeshPath;
 	{
 		FSceneImportPreview Preview(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(),
@@ -2145,7 +2139,6 @@ TEST(FSceneImportTests, ProviderShutdownCancelsAndDrainsActiveTaskBeforeRetiring
 	using namespace Durin;
 	const auto Fixture = InitializeFixture("TaskProviderShutdown");
 	Testing::FSceneImportTickHost TickHost;
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	TStrongObjectPtr<DAssetImportTask> Task(NewObject<DAssetImportTask>(Durin::GetTransientPackage(), Durin::NAME_None, EObjectFlags::Transient));
 	Task->Filename = Fixture.Source; Task->DestinationPath = Fixture.DestinationDirectory.ToString(); Task->bAsync = true;
 	IAssetTools::Get().ImportAssetTasks(std::array{Task.Get()});

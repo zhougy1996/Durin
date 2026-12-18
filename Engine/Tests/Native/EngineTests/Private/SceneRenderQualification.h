@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EngineTestEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
@@ -299,7 +300,7 @@ namespace Durin
 		auto& Renderer = Rendering.GetRenderer();
 		FSceneCloudTestEngine Engine;
 		FScene* Scene = Engine.InstallScene(Renderer.CreateScene());
-		GEngine = &Engine;
+		Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
 		auto* World = NewObject<DWorld>(&Engine, "VolumetricCloudSceneWorld");
 		EXPECT_TRUE(World->InitWorld());
 		ASSERT_TRUE(World->ActivatePersistentLevel());
@@ -1903,7 +1904,7 @@ namespace Durin
 		Component->UnregisterComponent();
 		Engine.SetWorld(nullptr);
 		Engine.ResetScene();
-		GEngine = nullptr;
+		EngineEnv.Reset();
 		RemoveFromRoot(LitMaterial);
 		RemoveFromRoot(UnlitMaterial);
 		RemoveFromRoot(MaskedMaterial);

@@ -1,3 +1,4 @@
+#include "EngineTestEnvironment.h"
 #include "VulkanRenderingTest.h"
 #include "RHIGlobals.h"
 #include "Materials/MaterialInstance.h"
@@ -149,8 +150,8 @@ TEST_F(FMeshPSOPrecacheVulkanTests, DefaultShadowShadersPreserveRequestedTwoSide
 {
     auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;
-    ASSERT_TRUE(DMaterial::InitDefaultMaterials());
-    struct FDefaultScope { ~FDefaultScope() { DMaterial::ShutdownDefaultMaterials(); } } DefaultScope;
+    Durin::Testing::FEngineTestEnvironment EngineEnv;
+    ASSERT_TRUE(EngineEnv.InitForRendering(Renderer));
     const auto Level = FSceneInterface::GetDefaultFeatureLevel();
     TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
     FMaterialStaticProperties Properties;

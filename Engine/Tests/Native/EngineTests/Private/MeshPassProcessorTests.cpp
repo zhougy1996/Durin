@@ -1,4 +1,4 @@
-#include "NativeRenderingThreadEnvironment.h"
+#include "RenderingThreadTest.h"
 #include "MeshDrawCommandTestSupport.h"
 #include "Materials/MaterialInterface.h"
 #include "Tasks/TaskScheduler.h"
@@ -39,7 +39,9 @@ namespace Durin
     };
 }
 
-TEST(FRendererSceneContractTests, MeshPassProcessorsSelectPassShaders)
+using FRendererSceneContractTests = Durin::Testing::FRenderingThreadTest;
+
+TEST_F(FRendererSceneContractTests, MeshPassProcessorsSelectPassShaders)
 {
 	using namespace Durin; using namespace RendererPrivate;
 	std::unordered_set<uint8> Registered;
@@ -80,7 +82,7 @@ TEST(FRendererSceneContractTests, MeshPassProcessorsSelectPassShaders)
 	EXPECT_FALSE(EnumHasAnyFlags(Pipeline.ColorBlends[0].ColorWriteMask, ERHIColorWriteMask::Alpha));
 }
 
-TEST(FRendererSceneContractTests, MeshPassCollectorsCoverEffectiveDrawRasterStates)
+TEST_F(FRendererSceneContractTests, MeshPassCollectorsCoverEffectiveDrawRasterStates)
 {
 	using namespace Durin; using namespace RendererPrivate;
 	FSceneRenderPreparationConfig Config;
@@ -107,7 +109,7 @@ TEST(FRendererSceneContractTests, MeshPassCollectorsCoverEffectiveDrawRasterStat
 			}
 }
 
-TEST(FRendererSceneContractTests, PassProcessorRegistrationRejectsInvalidFactoriesWithoutReplacingLivePasses)
+TEST_F(FRendererSceneContractTests, PassProcessorRegistrationRejectsInvalidFactoriesWithoutReplacingLivePasses)
 {
 	using namespace Durin; using namespace RendererPrivate;
 	const auto Pass = EMeshPipelinePass::Forward;
@@ -140,7 +142,7 @@ TEST(FRendererSceneContractTests, PassProcessorRegistrationRejectsInvalidFactori
 	EXPECT_FALSE(FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Invalid));
 }
 
-TEST(FRendererSceneContractTests, MeshPassRegistrationsAreScopedToShadingPath)
+TEST_F(FRendererSceneContractTests, MeshPassRegistrationsAreScopedToShadingPath)
 {
 	using namespace Durin; using namespace RendererPrivate;
 	constexpr auto Pass = EMeshPipelinePass::HitProxy;
@@ -166,10 +168,9 @@ TEST(FRendererSceneContractTests, MeshPassRegistrationsAreScopedToShadingPath)
 	EXPECT_EQ(FPassProcessorManager::GetPSOCollectorIndex(EShadingPath::Deferred, Pass), DesktopIndex);
 }
 
-TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrCommands)
+TEST_F(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrCommands)
 {
     using namespace Durin; using namespace RendererPrivate;
-    Durin::Testing::FScopedRenderingThread RenderingThread;
     EnqueueRenderCommand("AddMeshBatchFiltering", [](FRHICommandListImmediate& Commands) {
         const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
         ASSERT_TRUE(Factory);
@@ -221,10 +222,9 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
     FlushRenderingCommands();
 }
 
-TEST(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPassesWithoutPublishing)
+TEST_F(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPassesWithoutPublishing)
 {
     using namespace Durin; using namespace RendererPrivate;
-    Durin::Testing::FScopedRenderingThread RenderingThread;
     EnqueueRenderCommand("PerPassMeshCommandContexts", [](FRHICommandListImmediate& Commands) {
         auto Binding = std::make_shared<FStaticMeshBatchBinding>();
         const auto Factory = FindMeshVertexFactory(Binding->GetFactoryKey()); ASSERT_TRUE(Factory);
@@ -302,7 +302,7 @@ namespace
     }
 }
 
-TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments)
+TEST_F(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments)
 {
 	using namespace Durin;
 	FPreparedStaticMeshView Prepared;
@@ -565,7 +565,7 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
 
 }
 
-TEST(FRendererSceneContractTests, VertexLayoutSeparatesFactorySlotsAndReusesMaterialMetadata)
+TEST_F(FRendererSceneContractTests, VertexLayoutSeparatesFactorySlotsAndReusesMaterialMetadata)
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
@@ -637,7 +637,7 @@ TEST(FRendererSceneContractTests, VertexLayoutSeparatesFactorySlotsAndReusesMate
 	EXPECT_EQ(Fields.front().BindingIndex, 3u);
 }
 
-TEST(FRendererSceneContractTests, PreparedSurfaceBindingsClearPreviousPayloadOnFailure)
+TEST_F(FRendererSceneContractTests, PreparedSurfaceBindingsClearPreviousPayloadOnFailure)
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
@@ -701,7 +701,7 @@ namespace
         }
     };
 }
-TEST(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedVariants)
+TEST_F(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedVariants)
 {
     using namespace Durin; using namespace RendererPrivate;
     using EPass = EMeshPipelinePass;
@@ -726,7 +726,7 @@ TEST(FRendererSceneContractTests, StaticCommandMaskRanksOnlyPublishedVariants)
     EXPECT_EQ(Relevance.GetStaticMeshCommandInfoIndex({EPass::SingleLayerWaterDepth, true}), INDEX_NONE);
 }
 
-TEST(FRendererSceneContractTests, WaterPassesKeepEnumOrderWhenDepthIsPreparedFirst)
+TEST_F(FRendererSceneContractTests, WaterPassesKeepEnumOrderWhenDepthIsPreparedFirst)
 {
     using namespace Durin; using namespace RendererPrivate;
     FResolvedMeshDrawRecord Record;
@@ -739,7 +739,7 @@ TEST(FRendererSceneContractTests, WaterPassesKeepEnumOrderWhenDepthIsPreparedFir
     EXPECT_FALSE(Record.HasPass(EMeshPipelinePass::GBuffer));
 }
 
-TEST(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageBeforePublication)
+TEST_F(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageBeforePublication)
 {
     using namespace Durin; using namespace RendererPrivate;
     constexpr auto PassType = EMeshPipelinePass::Forward;
@@ -778,10 +778,9 @@ TEST(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageBef
     EXPECT_EQ(Visible.PrimitiveIdBufferOffset, 17u);
     EXPECT_EQ(Stored->DepthBias, (std::array<float, 3>{1.f, 2.f, 3.f}));
 }
-TEST(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingEnds)
+TEST_F(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingEnds)
 {
     using namespace Durin; using namespace RendererPrivate;
-    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner Scene;
     EnqueueRenderCommand("StaticDrawSelection", [&](FRHICommandListImmediate&) {
         constexpr auto Pass = EMeshPipelinePass::Forward;
@@ -813,10 +812,9 @@ TEST(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingE
     });
     FlushRenderingCommands();
 }
-TEST(FRendererSceneContractTests, RepublishingStaticMeshesInvalidatesBorrowedBindings)
+TEST_F(FRendererSceneContractTests, RepublishingStaticMeshesInvalidatesBorrowedBindings)
 {
     using namespace Durin; using namespace RendererPrivate;
-    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner Scene;
     EnqueueRenderCommand("RepublishStaticMeshes", [&](FRHICommandListImmediate& Commands) {
         auto Source = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene.Get());
@@ -843,7 +841,7 @@ TEST(FRendererSceneContractTests, RepublishingStaticMeshesInvalidatesBorrowedBin
     FlushRenderingCommands();
 }
 
-TEST(FRendererSceneContractTests, BasePassPermutationsShareResourceIndicesAcrossDescriptorLayouts)
+TEST_F(FRendererSceneContractTests, BasePassPermutationsShareResourceIndicesAcrossDescriptorLayouts)
 {
     using namespace Durin;
     using namespace RendererPrivate;
@@ -869,7 +867,7 @@ TEST(FRendererSceneContractTests, BasePassPermutationsShareResourceIndicesAcross
     EXPECT_NE(A.GetEntries()[1].StaticResourceIndex, A.GetEntries()[2].StaticResourceIndex);
 }
 
-TEST(FRendererSceneContractTests, ShaderBindingsRecordOnlyChangedSlotsAndRespectCacheReset)
+TEST_F(FRendererSceneContractTests, ShaderBindingsRecordOnlyChangedSlotsAndRespectCacheReset)
 {
     using namespace Durin; using namespace RendererPrivate;
     FRHICommandList Commands;
@@ -909,10 +907,9 @@ TEST(FRendererSceneContractTests, ShaderBindingsRecordOnlyChangedSlotsAndRespect
     EXPECT_EQ(State.Changed[0].BindingIndex, 1u);
 }
 
-TEST(FRendererSceneContractTests, ResourceFreeSceneUpdatesPreserveDirtyStaticCommands)
+TEST_F(FRendererSceneContractTests, ResourceFreeSceneUpdatesPreserveDirtyStaticCommands)
 {
     using namespace Durin; using namespace RendererPrivate;
-    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner Scene;
     FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(9100),
         std::make_unique<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1));
@@ -929,10 +926,9 @@ TEST(FRendererSceneContractTests, ResourceFreeSceneUpdatesPreserveDirtyStaticCom
     FlushRenderingCommands();
 }
 
-TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPrimitivesUsingThatProxy)
+TEST_F(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPrimitivesUsingThatProxy)
 {
     using namespace Durin; using namespace RendererPrivate;
-    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner Scene;
     FMaterialRenderProxyRef A(new FMaterialRenderProxy), B(new FMaterialRenderProxy);
     FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(9101),
@@ -991,10 +987,9 @@ TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPr
     FlushRenderingCommands();
 }
 
-TEST(FRendererSceneContractTests, PreparationCacheFollowsSceneAndGenerationLifetime)
+TEST_F(FRendererSceneContractTests, PreparationCacheFollowsSceneAndGenerationLifetime)
 {
     using namespace Durin;
-    Durin::Testing::FScopedRenderingThread RenderingThread;
     FSceneTestOwner SceneA, SceneB;
     const FPrimitiveComponentId Id(19);
     FSceneInterfaceTestAccess::AddPrimitiveProxy(*SceneA, Id,
