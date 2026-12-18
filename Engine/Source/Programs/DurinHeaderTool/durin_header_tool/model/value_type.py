@@ -32,17 +32,15 @@ class ValueType:
     def cpp_target(self):
         return self.target if "::" in self.target else "::" + self.target
 
-    def cpp(self, *, parser=False, field=False):
+    def cpp(self, *, field=False):
         if self.kind in CPP_TYPES:
             cpp = CPP_TYPES[self.kind]
-            if parser and cpp.startswith(("::int", "::uint")):
-                return "::Durin" + cpp
             return cpp[2:] if field and cpp.startswith("::Durin::") else cpp
         if self.kind == "Named":
             raise ValueError("Unresolved function type cannot be emitted")
         if self.arguments:
             template = CONTAINER_TEMPLATES[self.kind]
-            return template + "<" + ", ".join(a.cpp(parser=parser, field=field) for a in self.arguments) + ">"
+            return template + "<" + ", ".join(a.cpp(field=field) for a in self.arguments) + ">"
         target = self.cpp_target if field else "::" + self.target
         if self.kind in WRAPPERS:
             prefix = "Durin::" if field else "::Durin::"
@@ -57,7 +55,7 @@ class ValueType:
         if not self.target:
             return self
         kinds = {"Named": ("struct", "enum"), "Struct": ("struct",), "Enum": ("enum",)}.get(self.kind, ("class",))
-        # Fields already classified by the AST can carry an exact global key.
+        # Resolved fields can carry an exact global key.
         if classified and self.target in symbols and symbols[self.target].Kind in kinds:
             return self
         resolution = resolve_symbol(self.target, symbols, declaring_namespace=namespace, kinds=kinds)

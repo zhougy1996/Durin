@@ -4,7 +4,7 @@ Summary: Define reflected property authoring, registration, value access, contai
 
 Modules: CoreDObject
 
-Last reviewed: 2026-11-10
+Last reviewed: 2026-12-19
 
 For type ownership and registration, see [Reflection system](ReflectionSystem.md).
 Struct value capabilities are defined by [Reflected struct operations](StructOperations.md).
@@ -164,9 +164,10 @@ Generated leaf records do not emit element-size expressions. Plain aliases own
 their exact C++ value type, Enum records resolve their underlying type, and
 Object/SoftObject factories instantiate their declared storage type. Reflected
 struct properties likewise emit no element-size expression because their
-resolved `DStruct` owns size and alignment. This keeps ABI ownership with the
-compiler-built descriptor and prevents synthetic parser declarations or host
-STL contents from changing runtime property sizes.
+resolved `DStruct` owns size and alignment. The target compiler determines
+the storage layout. For fixed arrays whose extent requires evaluation, the
+generated descriptor reads the dimension from the declared member type.
+See [Reflection Generation](../../Development/Tooling/ReflectionGeneration.md#parsing-scope-and-generated-file-naming).
 
 ## Struct Property Registration
 

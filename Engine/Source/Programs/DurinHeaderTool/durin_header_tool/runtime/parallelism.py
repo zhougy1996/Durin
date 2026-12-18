@@ -6,7 +6,7 @@ LARGE_PARALLEL_TASKS = 32
 def resolve_worker_count(task_count: int, max_workers: int) -> int:
     if max_workers < 1:
         raise ValueError("max_workers must be at least 1")
-    # Process startup and libclang initialization cost more than they save for
+    # Process startup costs more than it saves for
     # the small reflected modules that Ninja can already schedule in parallel.
     if task_count < MIN_PARALLEL_TASKS:
         return 1

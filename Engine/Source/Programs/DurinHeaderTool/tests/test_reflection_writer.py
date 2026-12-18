@@ -6,7 +6,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-import clang.cindex
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,12 +34,7 @@ from durin_header_tool.model.reflection_info import (
     ReflectedEnumValueInfo,
     make_generated_symbol,
 )
-from durin_header_tool.parser.reflection_parser import (
-    _parse_translation_unit,
-    _scan_generated_body_line,
-    make_dht_parse_source,
-    parse_reflection_header,
-)
+from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.parser import property_parser, reflection_parser
 from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
@@ -67,15 +61,15 @@ class TestReflectionSourceWriter:
             header="Value.h",
             api="CORE_API",
             values=[
-                ReflectedEnumValueInfo(name="Negative", value=-1),
-                ReflectedEnumValueInfo(name="High", value=(1 << 64) - 1),
+                ReflectedEnumValueInfo(name="Negative"),
+                ReflectedEnumValueInfo(name="High"),
             ],
         )
 
         content = _enum_definitions(enum_info, "/Cpp/Core")
 
-        assert '{ "Negative", static_cast<::uint64>(-1), nullptr },' in content
-        assert '{ "High", static_cast<::uint64>(18446744073709551615), nullptr },' in content
+        assert '{ "Negative", static_cast<::uint64>(::Durin::EValue::Negative), nullptr },' in content
+        assert '{ "High", static_cast<::uint64>(::Durin::EValue::High), nullptr },' in content
         assert "static_cast<::uint16>(sizeof(Durin::EValue))," in content
         assert "NativeEnumUnderlyingType<Durin::EValue>()" in content
 
@@ -88,16 +82,16 @@ class TestReflectionSourceWriter:
             api="CORE_API",
             display_name='Editor "Mode"',
             values=[
-                ReflectedEnumValueInfo(name="Path", value=1, display_name=r"C:\Mode"),
-                ReflectedEnumValueInfo(name="DefaultValue", value=2),
+                ReflectedEnumValueInfo(name="Path", display_name=r"C:\Mode"),
+                ReflectedEnumValueInfo(name="DefaultValue"),
             ],
         )
 
         content = _enum_definitions(enum_info, "/Cpp/Core")
 
         assert r'"Editor \"Mode\"",' in content
-        assert r'{ "Path", static_cast<::uint64>(1), "C:\\Mode" },' in content
-        assert '{ "DefaultValue", static_cast<::uint64>(2), nullptr },' in content
+        assert r'{ "Path", static_cast<::uint64>(::Durin::EMode::Path), "C:\\Mode" },' in content
+        assert '{ "DefaultValue", static_cast<::uint64>(::Durin::EMode::DefaultValue), nullptr },' in content
 
 
 @pytest.mark.usefixtures("reflection_fixture")
@@ -228,19 +222,19 @@ class TestReflectionWriterIntegration:
         assert fixture_mode.is_scoped
         assert fixture_mode.display_name == "Fixture Mode"
         assert [
-            (value.name, value.value, value.display_name) for value in fixture_mode.values
+            (value.name, value.display_name) for value in fixture_mode.values
         ] == [
-            ("Disabled", -1, "Not Enabled"),
-            ("URLValue", 0, ""),
-            ("FinalValue", 7, "Final (Ready)"),
+            ("Disabled", "Not Enabled"),
+            ("URLValue", ""),
+            ("FinalValue", "Final (Ready)"),
         ]
 
         legacy_mode = next(enum for enum in self.header_info.enums if enum.short_name == "ELegacyMode")
         assert not legacy_mode.is_scoped
         assert legacy_mode.display_name == ""
         assert [
-            (value.name, value.value, value.display_name) for value in legacy_mode.values
+            (value.name, value.display_name) for value in legacy_mode.values
         ] == [
-            ("LegacyFirst", 0, ""),
-            ("LegacySecond", 4, ""),
+            ("LegacyFirst", ""),
+            ("LegacySecond", ""),
         ]

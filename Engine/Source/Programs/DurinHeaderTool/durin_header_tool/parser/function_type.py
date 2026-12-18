@@ -1,4 +1,4 @@
-"""Function value types shared by declaration extraction and Clang parsing."""
+"""Function value types shared by Export and Reflection."""
 import re
 
 from durin_header_tool.model.function_signature import valid_function_type

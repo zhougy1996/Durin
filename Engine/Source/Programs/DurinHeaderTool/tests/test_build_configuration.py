@@ -329,13 +329,13 @@ class TestIntermediateLayout:
         args = parser.parse_args(["--tool-fingerprint", "abc123"])
         assert args.tool_fingerprint == "abc123"
 
-    def test_cli_accepts_precomputed_libclang_fingerprint(self):
+    @pytest.mark.parametrize("command", ["generate_module_export_file", "generate_reflection_files"])
+    def test_cli_uses_only_the_tool_fingerprint(self, command):
         parser = argparse.ArgumentParser()
         setup_parser(parser)
-        args = parser.parse_args(["generate_reflection_files", "-m", "Fixture", "--native-libclang-fingerprint", "def456"])
-        assert args.native_libclang_fingerprint == "def456"
-        export = parser.parse_args(["generate_module_export_file", "-m", "Fixture"])
-        assert not hasattr(export, "native_libclang_fingerprint")
+        args = parser.parse_args([command, "-m", "Fixture", "--tool-fingerprint", "abc123"])
+        assert args.tool_fingerprint == "abc123"
+        assert not hasattr(args, "native_libclang_fingerprint")
 
     def test_cli_accepts_bounded_worker_count(self):
         parser = argparse.ArgumentParser()
@@ -497,13 +497,11 @@ class TestIntermediateLayout:
 
         assert "DURIN_DHT_TOOL_FINGERPRINT_FILE" in project_setup
         assert "--tool-fingerprint ${DURIN_DHT_TOOL_FINGERPRINT}" in project_setup
-        assert "file(SHA256 \"${DURIN_NATIVE_LIBCLANG_PATH}\" DURIN_NATIVE_LIBCLANG_FINGERPRINT)" in project_setup
-        assert "--native-libclang-fingerprint ${DURIN_NATIVE_LIBCLANG_FINGERPRINT}" in project_setup
-        assert "import clang" not in project_setup
-        assert "DURIN_DHT_REFLECTION_ARGS" in next(
-            line for line in project_targets.splitlines() if "generate_reflection_files" in line)
-        assert "DURIN_DHT_REFLECTION_ARGS" not in next(
-            line for line in project_targets.splitlines() if "generate_module_export_file" in line)
+        assert "libclang" not in project_setup.lower()
+        for command in ("generate_reflection_files", "generate_module_export_file"):
+            line = next(line for line in project_targets.splitlines() if command in line)
+            assert "DURIN_DHT_CONTEXT_ARGS" in line
+            assert "DURIN_DHT_REFLECTION_ARGS" not in line
         assert project_targets.count("\n\t\t\tBYPRODUCTS ") == 2
         assert "GLOB_RECURSE module_public_srcs CONFIGURE_DEPENDS" in project_targets
         assert "GLOB_RECURSE module_private_srcs CONFIGURE_DEPENDS" in project_targets

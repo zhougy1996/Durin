@@ -2,7 +2,7 @@
 
 Summary: Define how build presets select independent runtime module closures and outputs.
 
-Last reviewed: 2026-09-30
+Last reviewed: 2026-12-19
 
 This document explains runtime variants, how presets select them, which compile
 definitions they expose, and what must be updated when adding one.
@@ -51,8 +51,8 @@ DurinHeaderTool emits configuration-independent metadata under
 Shipping presets for the same runtime variant intentionally share this
 metadata within a worktree, including each module's persistent `DHTState`.
 Phase-state records still validate their platform, runtime variant, DHT fingerprint,
-schema, parser/generator context and semantic inputs before reuse. Reflection
-also checks the native libclang fingerprint. Preset sharing therefore reuses only compatible entries,
+schema, parser/generator context and semantic inputs before reuse.
+Preset sharing therefore reuses only compatible entries,
 and all presets remain subject to the checkout/module single-writer locks.
 
 ## Derived Build Behavior

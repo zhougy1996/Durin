@@ -5,7 +5,6 @@ import traceback
 from pathlib import Path
 from unittest import mock
 
-import clang.cindex
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,12 +33,7 @@ from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
 )
-from durin_header_tool.parser.reflection_parser import (
-    _parse_translation_unit,
-    _scan_generated_body_line,
-    make_dht_parse_source,
-    parse_reflection_header,
-)
+from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.parser import property_parser, reflection_parser
 from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,

@@ -1,5 +1,6 @@
 """Profile serial DHT export and isolated module generation from the checkout root."""
 import argparse
+from dataclasses import asdict
 import hashlib
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from durin_header_tool import config, io
 from durin_header_tool.cache.phase_state import (
-    canonical_json_bytes, export_state_path, fingerprint_native_libclang, load_export_phase_state,
+    canonical_json_bytes, export_state_path, load_export_phase_state, reflection_state_path,
 )
 from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols
 from durin_header_tool.generators.module_export_file_generator import generate_module_export_file
@@ -198,6 +199,7 @@ def diagnostics(root):
     path = cfg.module_dir / child
     path.write_text("DCLASS() class AChild : public ABase { GENERATED_BODY() };", encoding="utf-8")
     generate_module_export_file(module)
+    generate_reflection_files(module)
 
     def published():
         return io.get_module_export_file_path(module).read_bytes(), export_state_path(module).read_bytes()
@@ -205,7 +207,7 @@ def diagnostics(root):
     previous = published()
     errors = {}
     fixtures = {
-        "macro": "#if UNKNOWN_SWITCH\n#endif",
+        "macro": "#if UNKNOWN_SWITCH\nDCLASS() class AChild {};\n#endif",
         "base": "DCLASS() class AChild : public AMissing { GENERATED_BODY() };",
         "override": "DCLASS() class AChild : public ABase {\nGENERATED_BODY()\npublic:\nDFUNCTION()\nvoid Run() override;\n};",
     }
@@ -224,25 +226,45 @@ def diagnostics(root):
     generate_module_export_file(module)
     duplicate = load_module_export_file(io.get_module_export_file_path(module))
     errors["duplicate_owner"] = duplicate.Symbols["ABase"].Header
-    for case, field in {
-        "metadata": "DPROPERTY(InvalidFlag)\nint32 Value;",
-        "reflection": "DPROPERTY()\nIncludedAlias Value;",
+    def reflection_outputs():
+        output = io.get_module_dht_output_dir(module)
+        return reflection_state_path(module).read_bytes(), {
+            path.relative_to(output): path.read_bytes()
+            for path in output.rglob("*") if path.is_file() and path.suffix in (".cpp", ".h")
+        }
+
+    previous_reflection = reflection_outputs()
+    if not previous_reflection[1]:
+        raise ValueError("Expected a successful Reflection publication")
+    for case, (source, expected) in {
+        "metadata": ("DSTRUCT() struct FData {\nGENERATED_BODY()\nDPROPERTY(InvalidFlag)\nint32 Value;\n};",
+                     "InvalidFlag"),
+        "reflection": ("DSTRUCT() struct FData {\nGENERATED_BODY()\nDPROPERTY()\nIncludedAlias Value;\n};",
+                       "IncludedAlias"),
+        "hiding": ("DCLASS() class AChild : public ABase {\nGENERATED_BODY()\nvoid Run(int Value);\n};",
+                   "hides reflected ancestor"),
+        "script": ("DCLASS() class AChild {\nGENERATED_BODY()\nDPROPERTY(ScriptReadWrite) int32 Value;\n};",
+                   "requires Edit"),
+        "enumerator": ("DENUM() enum class EMode {\nReady DMETA(BadFlag)\n};", "BadFlag"),
     }.items():
-        path.write_text("DSTRUCT() struct FData {\nGENERATED_BODY()\n" + field + "\n};", encoding="utf-8")
+        path.write_text(source, encoding="utf-8")
         generate_module_export_file(module)
         try:
             generate_reflection_files(module)
         except ValueError as exc:
+            if expected not in str(exc):
+                raise
             errors[case] = str(exc)
         else:
             raise ValueError(f"Expected Reflection to reject {case}")
+        if reflection_outputs() != previous_reflection:
+            raise ValueError(f"Reflection outputs or state changed after {case}")
     (root / "diagnostics.json").write_bytes(canonical_json_bytes(errors))
 
 
 def workspace(root, variant):
-    from durin_header_tool.generators.module_reflection_files_generator import generate_reflection_files
-
-    """Run every active reflected module serially, redirecting all generated state."""
+    """Capture cold serial models, then verify cache reuse and stable publication."""
+    from durin_header_tool.generators import module_reflection_files_generator as reflection
     from graphlib import TopologicalSorter
     import json
     from durin_header_tool.config.project_config import PROJECT_CONFIGS
@@ -258,14 +280,41 @@ def workspace(root, variant):
         if config.get_module_config(module).has_export_file():
             graph[module] = set(config.collect_all_dependent_module_with_export_file(module)) - {module}
     modules = list(TopologicalSorter(graph).static_order())
-    with patch.object(path_helper, "get_project_intermediate_dir", lambda project: root / project):
-        for module in modules:
-            if not io.get_module_intermediate_build_dir(module).resolve().is_relative_to(root):
-                raise ValueError(f"Unexpected output for {module}")
-            generate_module_export_file(module)
-            generate_reflection_files(module)
-        files = snapshot(root / "outputs", modules)
-    count = sum(len(config.get_module_config(module).reflect_headers) for module in modules)
+    inputs = {}
+    for module in modules:
+        cfg = config.get_module_config(module)
+        for header in cfg.reflect_headers:
+            source = (cfg.module_dir / header).read_bytes()
+            inputs[f"{module}/{header}"] = hashlib.sha256(source).hexdigest()
+    models = {}
+    samples = {}
+    resolve = reflection._resolve_reflection_header
+    def capture(module_name, header, symbols):
+        key = f"{module_name}/{header}"
+        start = time.perf_counter()
+        info = resolve(module_name, header, symbols)
+        samples[key] = {"resolve_s": time.perf_counter() - start}
+        if key in models:
+            raise ValueError(f"Repeated parse of {key}")
+        models[key] = asdict(info)
+        return info
+
+    with (
+        patch.object(path_helper, "get_project_intermediate_dir", lambda project: root / project),
+        patch.object(reflection, "_resolve_reflection_header", capture),
+    ):
+        for run in ("cold", "warm"):
+            for module in modules:
+                if not io.get_module_intermediate_build_dir(module).resolve().is_relative_to(root):
+                    raise ValueError(f"Unexpected output for {module}")
+                generate_module_export_file(module)
+                reflection.generate_reflection_files(module)
+            if models.keys() != inputs.keys():
+                raise ValueError(f"Unexpected {run} header set: {models.keys() ^ inputs.keys()}")
+            files = snapshot(root / "outputs", modules)
+    for name, values in (("inputs", inputs), ("models", models), ("samples", samples)):
+        check_snapshot(root / f"{name}.json", canonical_json_bytes(values))
+    count = len(inputs)
     print(variant, len(modules), "modules", count, "headers", len(files), "files")
 
 
@@ -282,9 +331,7 @@ def main():
     if args.rounds < 1 or not root.is_relative_to((config.DURIN_ROOT_DIR / "Build").resolve()):
         parser.error("Use positive rounds and a fresh directory under Build/")
     root.mkdir(parents=True)
-    if args.mode != "serial":
-        config.NATIVE_LIBCLANG_FINGERPRINT = fingerprint_native_libclang()
-    print(platform.platform(), sys.version, config.NATIVE_LIBCLANG_FINGERPRINT, flush=True)
+    print(platform.platform(), sys.version, flush=True)
     if args.mode == "workspace":
         workspace(root, args.variant)
     elif args.mode == "diagnostics":

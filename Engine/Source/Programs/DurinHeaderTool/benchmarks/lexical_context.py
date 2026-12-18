@@ -18,7 +18,7 @@ from durin_header_tool.generators.module_reflection_files_generator import (
     _resolve_reflection_header,
 )
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
-from durin_header_tool.parser import annotation_rewriter, clang_context, property_parser, reflection_ast_helpers
+from durin_header_tool.parser import property_parser
 from durin_header_tool.parser.source_context import HeaderSourceContext
 from durin_header_tool.resolver.reflection_resolver import load_available_symbols
 from reflection_snapshots import resolved_symbol_dependencies_for_header
@@ -82,9 +82,8 @@ def main():
             with ExitStack() as patches:
                 patches.enter_context(mock.patch.object(CppSourceScanner, "__init__", counted))
                 patches.enter_context(mock.patch.object(HeaderSourceContext, "__post_init__", counted_context_init))
-                for module in (annotation_rewriter, clang_context, property_parser, reflection_ast_helpers):
-                    patches.enter_context(mock.patch.object(module, "source_context_for",
-                        count_checks(module.source_context_for)))
+                patches.enter_context(mock.patch.object(property_parser, "source_context_for",
+                    count_checks(property_parser.source_context_for)))
                 start = time.perf_counter()
                 info = _resolve_reflection_header(args.module, header, symbols)
                 result = _render_reflection_output(info, symbols)

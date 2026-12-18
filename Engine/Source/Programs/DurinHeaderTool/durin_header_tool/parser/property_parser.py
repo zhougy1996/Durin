@@ -1,47 +1,36 @@
-from durin_header_tool.parser.script_exposure import script_exposure
-
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from functools import lru_cache
 import math
 import re
 import struct
 from typing import TypeAlias
 
-import clang.cindex
-
-from durin_header_tool import config as configs
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.reflection_info import (
-    ReflectedClassInfo,
-    ReflectedEnumInfo,
-    ReflectedEnumValueInfo,
-    ReflectedHeaderInfo,
     ReflectedPropertyInfo,
     ReflectedPropertyDeprecationInfo,
     ReflectedPropertyMetadataInfo,
-    ReflectedStructInfo,
 )
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
+from durin_header_tool.parser.script_exposure import script_exposure
 from durin_header_tool.parser.source_context import HeaderSourceContext, source_context_for
 from durin_header_tool.resolver.reflection_resolver import (
     resolve_symbol,
-    resolve_property_symbol,
+    resolve_symbol_name,
     symbol_resolution_diagnostic,
 )
 
-from durin_header_tool.parser.reflection_ast_helpers import (
-    _get_annotation,
-    _qualified_name,
-)
-from durin_header_tool.parser.annotation_rewriter import _annotation_payload, _unescape_string_literal, annotation_fields
+from durin_header_tool.parser.declaration_reader import Declaration
+from durin_header_tool.parser.annotation_parser import _unescape_string_literal, annotation_entries
 
 from durin_header_tool.model.value_type import CONTAINERS, CPP_TYPES, MAX_DEPTH, VALUE_KINDS, ValueType
 from durin_header_tool.parser.value_spelling import _normalize_type_spelling, _template_parts, _QUALIFIED_TYPE
 
 ExportedSymbols: TypeAlias = dict[str, ExportedSymbolInfo]
-_RECORD_TOKEN = re.compile(r"\{|\bDPROPERTY\s*\(")
+_ALIAS_NAME = re.compile(r"(?:::)?[A-Za-z_]\w*(?:::\w+)*")
+_USING = re.compile(r"using\s+(\w+)\s*=\s*([^;{}]+);")
+_TYPEDEF = re.compile(r"typedef\s+([^;{}]+?)\s+(\w+)\s*;")
 _BYTE_BUFFER_TYPE_SPELLINGS = frozenset(("FByteBuffer", "Durin::FByteBuffer", "::Durin::FByteBuffer"))
 
 
@@ -66,7 +55,7 @@ _OBJECT_WRAPPER_POLICIES = (_SOFT_OBJECT_POLICY, _WEAK_OBJECT_POLICY)
 @dataclass(frozen=True)
 class HeaderPropertyContext:
     source_context: HeaderSourceContext
-    wrapper_aliases: tuple[tuple[_ObjectWrapperPolicy, frozenset[str]], ...]
+    aliases: dict[str, tuple[int, str]] = field(default_factory=dict)
 
     @property
     def source(self) -> str:
@@ -78,13 +67,64 @@ class HeaderPropertyContext:
 
     @classmethod
     def from_source(cls, source: str, *, source_context: HeaderSourceContext | None = None) -> "HeaderPropertyContext":
-        return cls(
-            source_context=source_context_for(source, source_context),
-            wrapper_aliases=tuple(
-                (policy, frozenset(_object_wrapper_alias_names(source, policy)))
-                for policy in _OBJECT_WRAPPER_POLICIES
-            ),
-        )
+        return cls(source_context_for(source, source_context))
+
+    def record_alias(self, token: re.Match, scope: str) -> None:
+        """Only direct using/typedef declarations reach this hook from the shared reader."""
+        if token.group() == "using":
+            match = _USING.match(self.source, token.start())
+            if not match:
+                return
+            name, target = match.groups()
+        else:
+            match = _TYPEDEF.match(self.source, token.start())
+            if not match:
+                return
+            target, name = match.groups()
+        key = f"{scope}::{name}" if scope else name
+        start, end = match.span(2 if token.group() == "using" else 1)
+        if "/" in target:
+            target = "".join(" " if self.scanner.is_comment_position(i) else self.source[i] for i in range(start, end))
+        self.aliases[key] = (token.start(), target.strip())
+
+    def expand_aliases(
+        self, spelling: str, scope: str, position: int, location: str,
+        symbols: ExportedSymbols | None, *, in_alias: bool = False,
+    ) -> str:
+        if not self.aliases:
+            return spelling
+
+        def expand(match):
+            name = match[0]
+            if name in _PROPERTY_KIND_BY_TYPE or name in _BYTE_BUFFER_TYPE_SPELLINGS:
+                return name
+            prefix = "" if name.startswith("::") else scope
+            while True:
+                key = f"{prefix}::{name}" if prefix else name.removeprefix("::")
+                alias = self.aliases.get(key)
+                if alias and alias[0] < position:
+                    start, target = alias
+                    target = self.expand_aliases(
+                        target, key.rpartition("::")[0], start, location, symbols, in_alias=True,
+                    )
+                    for policy in _OBJECT_WRAPPER_POLICIES:
+                        if _template_parts(target)[0] == policy.template_name:
+                            raise ValueError(
+                                f"[DHT-{policy.diagnostic_tag}002] {location}: aliases of "
+                                f"{policy.template_name}<T> are unsupported; spell the template directly"
+                            )
+                    return target
+                if not prefix:
+                    # Bind names in an alias at its declaration, before substituting at the use site.
+                    if in_alias and symbols:
+                        resolved = resolve_symbol_name(name, symbols, declaring_namespace=scope)
+                        if resolved:
+                            return "::" + resolved
+                    return name
+                prefix = prefix.rpartition("::")[0]
+
+        return _ALIAS_NAME.sub(expand, spelling)
+
 
 _PROPERTY_KIND_BY_TYPE = {name: kind for name, kind in VALUE_KINDS.items() if kind not in ("Void", "Blob")}
 _PROPERTY_KIND_BY_TYPE.update({cpp: kind for kind, cpp in CPP_TYPES.items() if cpp.startswith(("::int", "::uint"))})
@@ -115,25 +155,16 @@ _INTEGER_RANGES = {
     "UInt32": (0, (1 << 32) - 1), "UInt64": (0, (1 << 64) - 1),
 }
 
-@lru_cache(maxsize=512)
-def _annotation_entries(annotation: str) -> tuple[tuple[str, str | None], ...]:
-    _, separator, payload = annotation.partition(",")
-    if not separator:
-        return ()
-    scanner = CppSourceScanner(_unescape_string_literal(payload))
-    return annotation_fields(scanner.split_macro_arguments())
-
-
 def _property_flags_from_annotation(annotation: str) -> str:
     return " | ".join(
         f"Durin::EPropertyFlags::{key}"
-        for key, _ in _annotation_entries(annotation) if key in _PROPERTY_FLAGS
+        for key, _ in annotation_entries(annotation) if key in _PROPERTY_FLAGS
     ) or "None"
 
 
 def _validate_property_specifiers(annotation: str, location: str) -> None:
     seen: set[str] = set()
-    for specifier, value in _annotation_entries(annotation):
+    for specifier, value in annotation_entries(annotation):
         if value is not None:
             continue
         if specifier not in _PROPERTY_FLAGS:
@@ -151,14 +182,14 @@ _QUOTED_VALUE = re.compile(r'"((?:\\.|[^"\\])*)"')
 
 
 def _string_metadata_from_annotation(annotation: str, key: str) -> str:
-    for name, value in _annotation_entries(annotation):
+    for name, value in annotation_entries(annotation):
         if name == key and value is not None and (match := _QUOTED_VALUE.fullmatch(value)):
             return _unescape_string_literal(match.group(1))
     return ""
 
 
 def _string_list_metadata_from_annotation(annotation: str, key: str) -> list[str]:
-    for name, value in _annotation_entries(annotation):
+    for name, value in annotation_entries(annotation):
         if name == key and value is not None:
             match = _QUOTED_VALUE.fullmatch(value)
             if not match:
@@ -170,7 +201,7 @@ def _string_list_metadata_from_annotation(annotation: str, key: str) -> list[str
 def _property_metadata_from_annotation(annotation: str) -> list[tuple[str, str]]:
     payload = _string_metadata_from_annotation(annotation, "MetaData")
     if not payload:
-        for key, value in _annotation_entries(annotation):
+        for key, value in annotation_entries(annotation):
             if key == "MetaData" and value and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
                 payload = value
                 break
@@ -252,7 +283,7 @@ def _typed_metadata_from_annotation(
     prop: ReflectedPropertyInfo, annotation: str, location: str
 ) -> ReflectedPropertyMetadataInfo | None:
     values: dict[str, str] = {}
-    for key, raw_value in _annotation_entries(annotation):
+    for key, raw_value in annotation_entries(annotation):
         if key not in _TYPED_METADATA_KEYS:
             continue
         if key in values:
@@ -328,7 +359,7 @@ def _deprecation_from_annotation(
 ) -> ReflectedPropertyDeprecationInfo | None:
     deprecated = False
     removed_keys = {"CustomVersion", "DeprecatedBefore", "DeprecatedName", "MigratesTo"}
-    for key, value in _annotation_entries(annotation):
+    for key, value in annotation_entries(annotation):
         if key == "Deprecated" and value is None:
             deprecated = True
         if key in removed_keys:
@@ -351,7 +382,7 @@ def _apply_property_annotation(
 ) -> None:
     _validate_property_specifiers(annotation, location)
     script = script_exposure(
-        _annotation_entries(annotation), {"ScriptReadOnly", "ScriptReadWrite", "ScriptName", "ScriptNoExport"}, location,
+        annotation_entries(annotation), {"ScriptReadOnly", "ScriptReadWrite", "ScriptName", "ScriptNoExport"}, location,
     )
     if script.get("ScriptReadWrite") and (prop.has_flag("ReadOnly") or prop.has_flag("NonTransactional")):
         raise ValueError(f"{location}: ScriptReadWrite conflicts with ReadOnly/NonTransactional")
@@ -367,81 +398,75 @@ def _apply_property_annotation(
         )
 
 
-def _array_dim(field_cursor: clang.cindex.Cursor) -> int:
-    field_type = field_cursor.type
-    if field_type.kind == clang.cindex.TypeKind.CONSTANTARRAY:
-        return int(field_type.element_count)
-    return 1
-
-
-def _element_type(field_cursor: clang.cindex.Cursor) -> clang.cindex.Type:
-    field_type = field_cursor.type
-    if field_type.kind == clang.cindex.TypeKind.CONSTANTARRAY:
-        return field_type.element_type
-    return field_type
-
-
 @dataclass(frozen=True)
 class _FieldDeclaration:
     name: str
     line: int
     annotation: str
     spelling: str
-    array_dim: int | None = 1
-    cursor: clang.cindex.Cursor | None = None
+    array_dim: int | None
 
     @property
     def location(self) -> str:
-        return f"DPROPERTY '{self.name or '<unknown>'}' at line {self.line}"
+        return f"DPROPERTY '{self.name}' at line {self.line}"
+
+
+_FIELD = re.compile(
+    r"\s*(?:(?:public|private|protected)\s*:\s*)?(.+?)(?:\s+|(?<=\*))([A-Za-z_]\w*)"
+    r"(?:\s*\[\s*([^\]]+)\s*\])?\s*(?:=.*|\{.*\})?", re.DOTALL,
+)
+
+
+def _field_end(scanner: CppSourceScanner, start: int, limit: int, line: int) -> int:
+    # Skip balanced initializers, including lambdas with internal semicolons.
+    stop = start
+    initializer = False
+    while stop < limit:
+        ch = scanner.source[stop]
+        if scanner.is_code_position(stop):
+            if ch == ";":
+                return stop
+            if ch in "({[":
+                close = scanner.find_matching_delimiter(stop)
+                if close is None or close >= limit:
+                    raise ValueError(f"DPROPERTY at line {line}: unbalanced field declaration")
+                stop = close
+            elif ch == "=":
+                initializer = True
+            elif initializer and ch == ",":
+                raise ValueError(f"DPROPERTY at line {line}: expected a single named field")
+        stop += 1
+    raise ValueError(f"DPROPERTY at line {line}: missing field terminator")
 
 
 def _source_fields(
-    context: HeaderPropertyContext, bounds: tuple[int, int] | None,
+    context: HeaderPropertyContext, declaration: Declaration, symbols: ExportedSymbols | None,
 ) -> Iterator[_FieldDeclaration]:
-    scanner, source = context.scanner, context.source
-    if bounds is None:
-        return
-
-    opening, closing = bounds
-    pos = opening + 1
-    while pos < closing:
-        match = _RECORD_TOKEN.search(source, pos, closing)
+    source, scanner = context.source, context.scanner
+    for index, member in enumerate(declaration.members):
+        if member.token.group() != "DPROPERTY":
+            continue
+        following = index + 1
+        limit = (declaration.members[following].token.start()
+                 if following < len(declaration.members) else declaration.bounds[1])
+        line = scanner.line_number(member.token.start())
+        start = member.end
+        stop = _field_end(scanner, start, limit, line)
+        text = "".join(" " if scanner.is_comment_position(i) else source[i] for i in range(start, stop))
+        match = _FIELD.fullmatch(text)
         if not match:
-            break
-        pos = match.end()
-        if not scanner.is_code_position(match.start()):
-            continue
-        if match.group() == "{":
-            # A local declaration or nested type belongs to a different scope.
-            end = scanner.find_matching_brace(match.start())
-            if end is None:
-                break
-            pos = end + 1
-            continue
-        close = scanner.find_matching_parenthesis(pos - 1)
-        if close is None or close >= closing:
-            raise ValueError(f"DPROPERTY at line {scanner.line_number(match.start())}: missing closing ')'")
-        annotation = _annotation_payload("DPROPERTY", source[pos:close])
-        stop = scanner.find_next_code_position(";", close + 1, closing)
-        if stop is None:
-            break
-        pos = stop + 1
-        # Keep offsets intact for multiline declarations and intervening comments.
-        text = "".join(" " if scanner.is_comment_position(i) else source[i] for i in range(close + 1, stop))
-        declaration = re.fullmatch(
-            r"\s*(?:(?:public|private|protected)\s*:\s*)?(.+?)\s+(\w+)"
-            r"(?:\s*\[\s*([^\]]+)\s*\])?\s*(?:=.*|\{.*\})?", text, re.DOTALL,
+            raise ValueError(f"DPROPERTY at line {line}: expected a single named field")
+        spelling, name, dimension = match.groups()
+        line = scanner.line_number(start + match.start(2))
+        location = f"DPROPERTY '{name}' at line {line}"
+        spelling = context.expand_aliases(
+            spelling.strip(), declaration.symbol.QualifiedName, start, location, symbols,
         )
-        if not declaration:
-            yield _FieldDeclaration("", scanner.line_number(stop), annotation, text.strip())
-            continue
-        spelling, name, dimension = declaration.groups()
-        # A nonliteral extent needs Clang evidence. Never recover it as a scalar.
+        opening = source.index("(", member.token.end())
+        annotation = "DPROPERTY," + source[opening + 1:start - 1].strip()
         extent = (dimension or "1").strip()
-        yield _FieldDeclaration(
-            name, scanner.line_number(close + 1 + declaration.start(2)), annotation,
-            spelling.strip(), int(extent) if extent.isdecimal() else None,
-        )
+        dimension = int(extent) if re.fullmatch(r"0|[1-9][0-9]*", extent) else None
+        yield _FieldDeclaration(name, line, annotation, spelling, dimension)
 
 
 def _report_unsupported_field(field: _FieldDeclaration, symbols: ExportedSymbols | None,
@@ -473,36 +498,6 @@ def _reflected_reference_spellings(type_spelling: str) -> tuple[str, ...]:
     return (normalized,)
 
 
-def _object_wrapper_alias_names(source: str, policy: _ObjectWrapperPolicy) -> set[str]:
-    template = re.escape(policy.template_name)
-    aliases = {
-        match.group(1)
-        for match in re.finditer(
-            rf"\busing\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"
-            rf"(?:::)?(?:Durin::)?{template}\s*<[^;]+>;",
-            source,
-        )
-    }
-    aliases.update(
-        match.group(1)
-        for match in re.finditer(
-            rf"\btypedef\s+(?:::)?(?:Durin::)?{template}\s*<[^;]+>\s+"
-            r"([A-Za-z_][A-Za-z0-9_]*)\s*;",
-            source,
-        )
-    )
-    return aliases
-
-
-def _reject_wrapper_alias(field: _FieldDeclaration, policy: _ObjectWrapperPolicy) -> None:
-    raise ValueError(
-        f"[DHT-{policy.diagnostic_tag}002] {field.location}: aliases of {policy.template_name}<T> are unsupported; "
-        "spell the template directly"
-    )
-
-
-# Temporary type evidence has no field metadata or layout. Only the selected
-# spelling is materialized into a property and its generated children.
 def _classify_wrapper(
     raw: str, name: str, args: tuple[str, ...], policy: _ObjectWrapperPolicy,
     symbols: ExportedSymbols | None, namespace: str, location: str, map_key: bool,
@@ -541,15 +536,15 @@ def _classify_wrapper(
                 "must be an unqualified object class"
             )
     pointee = _normalize_type_spelling(args[0])
-    target = resolve_property_symbol(
-        (pointee,), symbols, kinds=("class",), declaring_namespace=namespace,
+    target = resolve_symbol_name(
+        pointee, symbols, kinds=("class",), declaring_namespace=namespace,
     ) if symbols else pointee
     if target:
         return ValueType(policy.property_kind, target)
     if not location:
         return None
-    non_object = resolve_property_symbol(
-        (pointee,), symbols, kinds=("struct", "enum"), declaring_namespace=namespace,
+    non_object = resolve_symbol_name(
+        pointee, symbols, kinds=("struct", "enum"), declaring_namespace=namespace,
     )
     code = "004" if non_object else "005"
     reason = "is not an object class" if non_object else "could not be resolved"
@@ -558,7 +553,7 @@ def _classify_wrapper(
 
 def _classify_container(
     kind: str, args: tuple[str, ...], symbols: ExportedSymbols | None,
-    namespace: str, depth: int, location: str, *, explicit: bool,
+    namespace: str, depth: int, location: str,
 ) -> ValueType | None:
     array = kind == "Array"
     arity = 1 if array else 2
@@ -569,7 +564,7 @@ def _classify_container(
                 f"depth of {MAX_DEPTH}"
             )
         return None
-    if len(args) < arity or (explicit and len(args) != arity):
+    if len(args) != arity:
         if not location:
             return None
         if array:
@@ -589,7 +584,7 @@ def _classify_container(
             )
         return None
     children = []
-    for index, arg in enumerate(args[:arity]):
+    for index, arg in enumerate(args):
         child = _classify_type(
             arg, symbols, namespace, location=location, depth=depth + 1, map_key=not array and index == 0,
         )
@@ -602,11 +597,8 @@ def _classify_container(
 
 def _classify_type(
     spelling: str, symbols: ExportedSymbols | None, namespace: str,
-    *, canonical: str = "", enum_name: str = "", enum_short_name: str = "",
-    depth: int = 0, map_key: bool = False, location: str = "",
+    *, depth: int = 0, map_key: bool = False, location: str = "",
 ) -> ValueType | None:
-    # Only source declarations carry a location. Clang evidence can include
-    # implicit template defaults and must not issue source-form diagnostics.
     raw = spelling.strip()
     name, args = _template_parts(raw)
     spelling = _normalize_type_spelling(raw)
@@ -617,126 +609,51 @@ def _classify_type(
                 return _classify_wrapper(raw, name, args, policy, symbols, namespace, location, map_key)
     if container and not map_key:
         return _classify_container(
-            CONTAINERS[name], args, symbols, namespace, depth, location, explicit=True,
+            CONTAINERS[name], args, symbols, namespace, depth, location,
         )
     if location and map_key and (container or name == "TObjectPtr" or spelling.endswith("*")):
         raise ValueError(f"[DHT-CONT004] {location}: Map key type '{spelling}' is unsupported")
-    canonical = _normalize_type_spelling(canonical)
     if spelling in _BYTE_BUFFER_TYPE_SPELLINGS:
         return ValueType("Blob") if depth == 0 else None
-    kind = _PROPERTY_KIND_BY_TYPE.get(spelling) or _PROPERTY_KIND_BY_TYPE.get(canonical)
+    kind = _PROPERTY_KIND_BY_TYPE.get(spelling)
     if kind:
         return ValueType(kind)
-    if spelling == "std::string" or canonical.startswith("std::basic_string<"):
-        return ValueType("String")
-
-    struct = resolve_property_symbol(
-        (spelling, canonical), symbols, kinds=("struct",), declaring_namespace=namespace,
-    )
-    if struct:
-        return ValueType("Struct", struct)
-    enum = resolve_property_symbol(
-        (enum_name, canonical, spelling, enum_short_name), symbols,
-        kinds=("enum",), declaring_namespace=namespace,
-    ) if symbols else enum_name
-    if enum:
-        return ValueType("Enum", enum)
+    if symbols:
+        target = resolve_symbol_name(spelling, symbols, kinds=("struct", "enum"), declaring_namespace=namespace)
+        if target:
+            return ValueType(symbols[target].Kind.capitalize(), target)
     if map_key:
         return None
 
-    canonical_name, defaults = _template_parts(canonical)
-    if canonical_name in CONTAINERS:
-        return _classify_container(
-            CONTAINERS[canonical_name], defaults, symbols, namespace, depth, "", explicit=False,
-        )
-
     if spelling.endswith("*"):
         pointee = spelling[:-1].strip()
-    elif name == "TObjectPtr" and args:
+    elif name == "TObjectPtr" and len(args) == 1:
         pointee = _normalize_type_spelling(args[0])
     else:
         return None
-    target = resolve_property_symbol(
-        (pointee,), symbols, kinds=("class",), declaring_namespace=namespace,
+    target = resolve_symbol_name(
+        pointee, symbols, kinds=("class",), declaring_namespace=namespace,
     ) if symbols else pointee
     return ValueType("ObjectPtr" if name == "TObjectPtr" else "Object", target) if target else None
 
 
-def _classify_ast_type(type_info: clang.cindex.Type, symbols: ExportedSymbols | None,
-                       namespace: str) -> ValueType | None:
-    declaration = type_info.get_declaration()
-    is_enum = declaration.kind == clang.cindex.CursorKind.ENUM_DECL and declaration.spelling
-    return _classify_type(
-        type_info.spelling, symbols, namespace, canonical=type_info.get_canonical().spelling,
-        enum_name=_qualified_name(declaration) if is_enum else "",
-        enum_short_name=declaration.spelling if is_enum else "",
-    )
-
-
-def _make_property(
-    field: _FieldDeclaration, symbols: ExportedSymbols | None,
-    context: HeaderPropertyContext, namespace: str,
-) -> ReflectedPropertyInfo | None:
-    spelling = field.spelling
-    template, _ = _template_parts(spelling)
-    source = None
-    if spelling:
-        # Both alias checks precede any spelling diagnostics.
-        for policy, aliases in context.wrapper_aliases:
-            if any(re.search(rf"\b{re.escape(alias)}\b", spelling) for alias in aliases):
-                _reject_wrapper_alias(field, policy)
-        source = _classify_type(spelling, symbols, namespace, location=field.location)
-
-    element = _element_type(field.cursor) if field.cursor is not None else None
-    ast = _classify_ast_type(element, symbols, namespace) if element is not None else None
-    if source and ast and source != ast:
-        raise ValueError(
-            f"{field.location}: AST/source reflected type disagreement: "
-            f"source={source.cpp(field=True)}, AST={ast.cpp(field=True)}"
-        )
-
-    # Explicit containers keep their source shape even when Clang recovers
-    # a different type. Otherwise prefer the AST when available.
-    selected = source if template in CONTAINERS or not ast else ast
-    if not selected or not field.name or field.array_dim is None:
-        _validate_property_specifiers(field.annotation, field.location)
-        return None
-    if spelling and selected is ast:
-        for policy in _OBJECT_WRAPPER_POLICIES:
-            if selected.kind == policy.property_kind and template != policy.template_name:
-                _reject_wrapper_alias(field, policy)
-    flags = _property_flags_from_annotation(field.annotation)
-    prop = ReflectedPropertyInfo(field.name, selected, array_dim=field.array_dim, flags=flags)
-    _apply_property_annotation(prop, field.annotation, field.location)
-    return prop
-
-
 def _record_properties(
-    record: clang.cindex.Cursor, members: list[clang.cindex.Cursor],
-    context: HeaderPropertyContext, bounds: tuple[int, int] | None,
-    symbols: ExportedSymbols | None, namespace: str,
+    context: HeaderPropertyContext, declaration: Declaration, symbols: ExportedSymbols | None,
 ) -> Iterator[ReflectedPropertyInfo]:
-    pending = {(field.line, field.name): field for field in _source_fields(context, bounds)}
-    fields = []
-    for member in members:
-        annotation = _get_annotation(member)
-        if annotation.startswith("DPROPERTY"):
-            name, line = member.spelling, member.location.line
-            source = pending.pop((line, name), None)
-            fields.append(_FieldDeclaration(
-                name, line, annotation, source.spelling if source else "", _array_dim(member), member,
-            ))
-
-    # Preserve AST order, followed by source-only fields in declaration order.
-    known = set()
-    for field in (*fields, *pending.values()):
-        if field.name in known:
-            continue
-        prop = _make_property(field, symbols, context, namespace)
-        if prop:
-            known.add(field.name)
-            yield prop
-        elif field.array_dim is None:
-            raise ValueError(f"{field.location}: cannot recover array extent without Clang")
-        elif field.spelling:
-            _report_unsupported_field(field, symbols, namespace, str(record.location.file or "<unknown>"))
+    owner = declaration.symbol
+    seen = set()
+    for field in _source_fields(context, declaration, symbols):
+        if field.name in seen:
+            raise ValueError(f"{field.location}: duplicate reflected field")
+        seen.add(field.name)
+        selected = _classify_type(field.spelling, symbols, owner.Namespace, location=field.location)
+        if not selected:
+            _validate_property_specifiers(field.annotation, field.location)
+            _report_unsupported_field(field, symbols, owner.Namespace, owner.Header)
+        dimension = field.array_dim
+        if dimension is not None and not 1 <= dimension <= 65535:
+            raise ValueError(f"{field.location}: expected positive array extent fitting uint16")
+        flags = _property_flags_from_annotation(field.annotation)
+        prop = ReflectedPropertyInfo(field.name, selected, array_dim=dimension, flags=flags)
+        _apply_property_annotation(prop, field.annotation, field.location)
+        yield prop

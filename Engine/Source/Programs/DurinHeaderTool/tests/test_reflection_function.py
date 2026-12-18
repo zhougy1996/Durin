@@ -12,6 +12,7 @@ from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.value_type import ValueType
 from durin_header_tool.model.function_signature import FunctionSignature, decode_type, encode_type
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
+from durin_header_tool.writers.reflection_header_writer import generate_header_content
 from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
 from reflection_snapshots import resolved_symbol_dependencies_for_header
 
@@ -89,6 +90,7 @@ def test_private_virtual_noexcept_function_generation(tmp_path):
 
 
 @pytest.mark.parametrize("method", [
+    "DFUNCTION() void Run(const int);", "DFUNCTION() void Run(int const);",
     "DFUNCTION() void Run(int = 0);", "DFUNCTION() static void Run();",
     "DFUNCTION() void Run() &;", "DFUNCTION() virtual void Run() = 0;",
     "DFUNCTION() void Run(...);", "DFUNCTION() template<class T> void Run();",
@@ -292,6 +294,8 @@ def test_export_rejects_invalid_signature_and_final_fields(key, value):
 
 
 @pytest.mark.parametrize("cpp,kind", [
+    ("signed int", "Int32"), ("unsigned int", "UInt32"), ("short", "Int16"),
+    ("unsigned short", "UInt16"), ("signed char", "Int8"), ("unsigned char", "UInt8"),
     ("bool", "Bool"), ("Durin::int8", "Int8"), ("Durin::int16", "Int16"),
     ("Durin::int32", "Int32"), ("Durin::int64", "Int64"),
     ("Durin::uint8", "UInt8"), ("Durin::uint16", "UInt16"),
@@ -634,3 +638,80 @@ def test_field_and_function_share_value_identity(tmp_path, cpp):
     assert FunctionSignature.from_json(function.signature.to_json()) == function.signature
     if cpp == "std::vector<::AActions*>":
         assert field.arguments[0].target == "AActions"
+
+
+@pytest.mark.parametrize(("members", "expected"), [
+    ("", (False, False, False)),
+    ("DEdMode() = default; virtual ~DEdMode() = default;", (True, False, True)),
+    ("explicit DEdMode(const Durin::FObjectInitializer&);", (False, True, False)),
+    ("FIXTURE_API explicit DEdMode(const FObjectInitializer& Init = FObjectInitializer::Get());",
+     (False, True, False)),
+    ("DEdMode(const FObjectInitializer& Init, FEditorModeInfo Info) : Super(Init) {}",
+     (False, False, False)),
+    ("DEdMode(const FObjectInitializer& Init, int Flags = 0);", (False, False, False)),
+    ("DEdMode(const FObjectInitializerExtra& Init);", (False, False, False)),
+    ("void Test() { DEdMode(); } struct Nested { ~Nested(); };", (False, False, False)),
+])
+def test_direct_special_member_decisions(tmp_path, members, expected):
+    info = parse(tmp_path, "DCLASS() class DEdMode { GENERATED_BODY() public: " + members + " };")
+    owner, = info.classes
+    assert (owner.has_default_constructor, owner.has_object_initializer_constructor,
+            owner.has_destructor) == expected
+    header = generate_header_content(info)
+    assert ("~DEdMode() override = default;" in header) == (not expected[2])
+    assert ("DEdMode(const Durin::FObjectInitializer& ObjectInitializer);" in header) == (not any(expected[:2]))
+
+
+def test_abstract_implicit_members_and_method_qualifiers(tmp_path):
+    info = parse(tmp_path, """
+        DCLASS(Abstract) class AActions {
+            GENERATED_BODY()
+            DFUNCTION(ScriptCallable, ScriptName="Read")
+            virtual auto Run(int Count = -2) const noexcept -> int final;
+        };
+    """)
+    owner, = info.classes
+    assert owner.is_abstract
+    assert "AActions(const Durin::FObjectInitializer& ObjectInitializer);" not in generate_header_content(info)
+    method, = owner.functions
+    assert method.is_virtual and method.is_const and method.is_final
+    assert method.script == {"ScriptCallable": True, "ScriptName": "Read"}
+    assert method.parameters[0].default_value == "-2LL"
+
+
+@pytest.mark.parametrize("method", [
+    "void Run();", "void Run() final;", "void Run() override;", "void Run() { Other(); }",
+    "void Unrelated() { Run(42); }", "int Count = Run(3);", "struct Inner { int Run; };",
+])
+def test_implicit_and_explicit_overrides_share_the_inherited_slot(tmp_path, method):
+    source = "DCLASS() class AActions : public ABase { GENERATED_BODY() " + method + " };"
+    assert not parse(tmp_path, source, {"ABase": base_symbol()}).classes[0].functions
+
+
+@pytest.mark.parametrize("member", ["int Run;", "static void Run();", "void Run(int);", "int Run();"])
+def test_same_header_hiding_is_diagnosed_without_external_exports(tmp_path, member):
+    source = """namespace Test {
+        DCLASS() class ABase { GENERATED_BODY() DFUNCTION() virtual void Run(); };
+        DCLASS() class AActions : public ABase { GENERATED_BODY() """ + member + " }; }"
+    with pytest.raises(ValueError, match=r"AActions::Run hides reflected ancestor Test::ABase::Run"):
+        parse(tmp_path, source)
+
+
+def test_implicit_override_with_unnamed_parameter(tmp_path):
+    base = base_symbol()
+    base.Functions[0]["Signature"] = FunctionSignature(False, ValueType("Void"), ((ValueType("Int32"), "Value"),))
+    info = parse(tmp_path, "DCLASS() class AActions : public ABase { GENERATED_BODY() void Run(int); };",
+                 {"ABase": base})
+    assert not info.classes[0].functions
+
+
+def test_source_method_keeps_name_line_and_default_tokens(tmp_path):
+    info = parse(tmp_path, """DCLASS() class AActions {
+        GENERATED_BODY()
+        DFUNCTION() /* first
+          second */ int Run(int Count = -1, double Scale = 1e-2, std::string Label = "a,b");
+    };""")
+    method, = info.classes[0].functions
+    assert method.source_line == 4
+    assert [p.default_expression for p in method.parameters] == ["- 1", "1e-2", '"a,b"']
+    assert [p.default_value for p in method.parameters] == ["-1LL", "1e-2", '"a,b"']

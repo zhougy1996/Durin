@@ -5,7 +5,6 @@ import traceback
 from pathlib import Path
 from unittest import mock
 
-import clang.cindex
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,14 +33,12 @@ from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
 )
-from durin_header_tool.parser.reflection_parser import (
-    _parse_translation_unit,
-    _scan_generated_body_line,
-    make_dht_parse_source,
-    parse_reflection_header,
-)
+from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.parser import property_parser, reflection_parser
-from durin_header_tool.parser.clang_context import _file_id_for_header
+from durin_header_tool.parser.reflection_parser import _file_id_for_header
+from durin_header_tool.parser.annotation_parser import validate_annotations
+from durin_header_tool.parser.source_context import HeaderSourceContext
+from durin_header_tool.parser.preprocessor import parser_definitions
 from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
@@ -83,7 +80,7 @@ class TestReflectionAnnotation:
     )
     def test_invalid_property_legacy_names_have_deterministic_diagnostics(self, source, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            make_dht_parse_source(source)
+            validate_annotations(HeaderSourceContext(source))
 
     @pytest.mark.parametrize(
         ("source", "diagnostic"),
@@ -139,7 +136,7 @@ class TestReflectionAnnotation:
     )
     def test_invalid_enum_metadata_has_deterministic_diagnostics(self, source, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            make_dht_parse_source(source)
+            validate_annotations(HeaderSourceContext(source))
 
 
     @pytest.mark.parametrize(
@@ -163,7 +160,7 @@ class TestReflectionAnnotation:
     )
     def test_invalid_class_specifiers_have_deterministic_diagnostics(self, source, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            make_dht_parse_source(source)
+            validate_annotations(HeaderSourceContext(source))
 
 
     def test_annotation_names_in_comments_and_strings_are_ignored(self):
@@ -171,7 +168,7 @@ class TestReflectionAnnotation:
 const char* Text = "DMETA(Unknown = \\"string\\")";
 /* DMETA(DisplayName = Bare) */
 '''
-        assert make_dht_parse_source(source) == source
+        assert not validate_annotations(HeaderSourceContext(source)).metadata
 
 
     def test_multiline_property_annotations_preserve_later_source_lines(self):
@@ -179,8 +176,11 @@ const char* Text = "DMETA(Unknown = \\"string\\")";
 struct FFirst
 {
     GENERATED_BODY()
-    DPROPERTY(Deprecated)
-    int Value;
+    DPROPERTY(
+        Edit,
+        DisplayName="First"
+    )
+    int32 Value;
 };
 DSTRUCT()
 struct FSecond
@@ -188,41 +188,13 @@ struct FSecond
     GENERATED_BODY()
 };
 '''
-        parsed = make_dht_parse_source(source)
-        assert parsed.count("\n") == source.count("\n")
-        assert parsed[:parsed.index("struct FSecond")].count("\n") == (
-            source[:source.index("struct FSecond")].count("\n")
-        )
-
-
-    def test_translation_unit_skips_function_bodies(self):
-        index = mock.Mock()
-        index.parse.return_value = mock.sentinel.translation_unit
-        with (
-            mock.patch.object(clang.cindex.Index, "create", return_value=index),
-            mock.patch("durin_header_tool.parser.clang_context._clang_args", return_value=[]),
-        ):
-            translation_unit, uses = _parse_translation_unit(
-                "Fixture",
-                "Public/FixtureTypes.h",
-                Path("FixtureTypes.h"),
-                '#include "Ordinary.h"\nDCLASS() class FItem {};\n',
-            )
-
-        assert translation_unit is mock.sentinel.translation_unit
-        assert not uses.metadata and not uses.function_lines
-        parse_args = index.parse.call_args.kwargs["args"]
-        assert not any(argument.startswith("-I") for argument in parse_args)
-        unsaved_files = index.parse.call_args.kwargs["unsaved_files"]
-        assert len(unsaved_files) == 2
-        assert "Ordinary.h" not in unsaved_files[0][1]
-        assert unsaved_files[0][1].count("\n") == 2
-        assert (
-            index.parse.call_args.kwargs["options"]
-            == (clang.cindex.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES
-                | clang.cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD)
-        )
-
+        header = "Public/Multiline.h"
+        (self.module_dir / header).write_text(source, encoding="utf-8")
+        config = DurinModuleConfig(module_name="Fixture", module_dir=self.module_dir, reflect_headers=[header])
+        with mock.patch.object(configs, "get_module_config", return_value=config):
+            first, second = parse_reflection_header("Fixture", header).structs
+        assert first.properties[0].typed_metadata.display_name == "First"
+        assert second.generated_body_line == 14
 
     def test_ordinary_include_content_is_not_a_semantic_input(self):
         header = "Public/Hermetic.h"
@@ -314,7 +286,7 @@ namespace Fixture
         )
         with (
             mock.patch.object(configs, "get_module_config", return_value=config),
-            pytest.raises(ValueError, match="unsupported non-hermetic macro dependency 'INCLUDED_FEATURE'"),
+            pytest.raises(ValueError, match="INCLUDED_FEATURE.*controls DCLASS"),
         ):
             parse_reflection_header("Fixture", header)
 
@@ -356,62 +328,23 @@ class FConditional {
         assert [p.name for p in info.classes[0].properties] == ["Value"]
         assert [f.name for f in info.classes[0].functions] == ["Run"]
 
-    def test_target_predefines_are_truthful_and_non_overlapping(self):
-        from durin_header_tool.parser.clang_context import _clang_args
-
-        config = DurinModuleConfig(module_name="Fixture", module_dir=self.module_dir)
-        with (
-            mock.patch.object(configs, "get_module_config", return_value=config),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
-            mock.patch.object(configs, "ARCH", "Win64"),
-        ):
-            win64 = _clang_args("Fixture")
-        with (
-            mock.patch.object(configs, "get_module_config", return_value=config),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
-            mock.patch.object(configs, "ARCH", "MacOS"),
-        ):
-            macos = _clang_args("Fixture")
-
-        assert "-D_WIN32=1" in win64
-        assert "-DDURIN_WITH_EDITORONLY_DATA=1" in win64
-        assert "-D_MSC_VER=1930" in win64
-        assert "--target=x86_64-pc-windows-msvc" in win64
-        assert "-D__APPLE__=1" not in win64
-        assert "-D__APPLE__=1" in macos
-        assert "-D__arm64__=1" in macos
-        assert "--target=arm64-apple-macos" in macos
-        assert "-D_WIN32=1" not in macos
-        assert "-D_MSC_VER=1930" not in macos
+    def test_platform_does_not_change_dht_definitions(self):
+        with mock.patch.object(configs, "ARCH", "Win64"):
+            win64 = parser_definitions()
+        with mock.patch.object(configs, "ARCH", "MacOS"):
+            assert parser_definitions() == win64
 
     def test_game_parser_defines_editor_only_data_as_zero(self):
-        from durin_header_tool.parser.clang_context import _clang_args
-
-        config = DurinModuleConfig(module_name="Fixture", module_dir=self.module_dir)
-        with (
-            mock.patch.object(configs, "get_module_config", return_value=config),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
-            mock.patch.object(configs, "ARCH", "Win64"),
-            mock.patch.object(configs, "RUNTIME_VARIANT", "DurinGame"),
-        ):
-            game = _clang_args("Fixture")
-
-        assert "-DDURIN_WITH_EDITOR=0" in game
-        assert "-DDURIN_WITH_EDITORONLY_DATA=0" in game
+        with mock.patch.object(configs, "RUNTIME_VARIANT", "DurinGame"):
+            game = parser_definitions()
+        assert game["DURIN_WITH_EDITOR"] == game["DURIN_WITH_EDITORONLY_DATA"] == 0
 
     def test_parser_can_retain_data_without_editor_behavior(self):
-        from durin_header_tool.parser.clang_context import _clang_args
-
-        config = DurinModuleConfig(module_name="Fixture", module_dir=self.module_dir)
         variant = configs.DurinRuntimeVariantConfig("DataOnlyFixture", False, True, "Engine")
-        with (
-            mock.patch.object(configs, "get_module_config", return_value=config),
-            mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
-            mock.patch.object(configs, "get_runtime_variant_config", return_value=variant),
-        ):
-            args = _clang_args("Fixture")
-        assert "-DDURIN_WITH_EDITOR=0" in args
-        assert "-DDURIN_WITH_EDITORONLY_DATA=1" in args
+        with mock.patch.object(configs, "get_runtime_variant_config", return_value=variant):
+            flags = parser_definitions()
+        assert flags["DURIN_WITH_EDITOR"] == 0
+        assert flags["DURIN_WITH_EDITORONLY_DATA"] == 1
 
     @pytest.mark.parametrize("variant, has_source", [("DurinEditor", True), ("DurinGame", False)])
     def test_editor_only_data_controls_reflected_layout(self, variant, has_source):
@@ -458,7 +391,7 @@ namespace Fixture {
 
         assert forward_slashes == backslashes
 
-    def test_macos_target_selects_apple_platform_branch(self):
+    def test_macos_target_rejects_platform_specific_reflection(self):
         header = "Public/MacOnly.h"
         (self.module_dir / header).write_text(
             "#if defined(__APPLE__) && !defined(_WIN32)\n"
@@ -474,9 +407,8 @@ namespace Fixture {
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
             mock.patch.object(configs, "ARCH", "MacOS"),
         ):
-            result = parse_reflection_header("Fixture", header)
-
-        assert [item.short_name for item in result.classes] == ["FMacOnly"]
+            with pytest.raises(ValueError, match="__APPLE__.*controls DCLASS"):
+                parse_reflection_header("Fixture", header)
 
 
     def test_dmeta_outside_reflected_enum_is_rejected(self):
@@ -505,12 +437,7 @@ namespace Fixture {
         ):
             with pytest.raises(ValueError, match="DMETA at line 5, column 15: "
                 "annotation is only valid on an enumerator in a reflected enum"):
-                with mock.patch(
-                    "clang.cindex.Cursor.walk_preorder",
-                    side_effect=AssertionError("DMETA validation must not walk the entire translation unit"),
-                ):
-                    parse_reflection_header("Fixture", header)
-
+                parse_reflection_header("Fixture", header)
 
     def test_dmeta_usage_is_matched_by_source_occurrence(self):
         header = "Public/MixedMetadata.h"

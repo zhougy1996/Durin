@@ -20,7 +20,6 @@ from durin_header_tool.cache.phase_state import (
     ReflectionPhaseState,
     canonical_json_bytes,
     export_state_path,
-    fingerprint_native_libclang,
     load_export_phase_state,
     load_reflection_phase_state,
     reflection_state_path,
@@ -85,12 +84,6 @@ def test_file_fingerprint_codec_uses_sha256_and_ignores_fast_path_metadata():
     assert original == touched
     assert FileFingerprint.from_json(original.to_json()) == original
     assert set(original.to_json()) == {"Timestamp", "FileSize", "SHA256"}
-
-
-def test_precomputed_libclang_fingerprint_avoids_reading_the_library():
-    with mock.patch.object(utils, "calc_sha256") as calc_sha256:
-        assert fingerprint_native_libclang(DIGEST) == DIGEST
-    calc_sha256.assert_not_called()
 
 
 def test_legacy_md5_fingerprint_is_a_stale_migration_input():
@@ -161,7 +154,6 @@ def test_reflection_phase_bundle_round_trips_generated_content(isolated_state_di
     state = ReflectionPhaseState(
         module="Fixture",
         tool_fingerprint="tool",
-        native_libclang_fingerprint=DIGEST,
         platform="Win64",
         runtime_variant="DurinEditor",
         context_digest=DIGEST,
@@ -233,7 +225,6 @@ def test_invalid_reflection_header_record_only_invalidates_that_record(isolated_
     state = ReflectionPhaseState(
         module="Fixture",
         tool_fingerprint="tool",
-        native_libclang_fingerprint=DIGEST,
         platform="Win64",
         runtime_variant="DurinEditor",
         context_digest=DIGEST,
@@ -255,9 +246,10 @@ def test_invalid_reflection_header_record_only_invalidates_that_record(isolated_
     assert "Ignoring invalid reflection phase record" in caplog.text
 
 
-def test_v2_reflection_results_miss_but_preserve_output_ownership(isolated_state_dir):
+@pytest.mark.parametrize("version", [2, 3])
+def test_legacy_reflection_results_miss_but_preserve_output_ownership(isolated_state_dir, version):
     state = ReflectionPhaseState(
-        module="Fixture", tool_fingerprint="tool", native_libclang_fingerprint=DIGEST,
+        module="Fixture", tool_fingerprint="tool",
         platform="Win64", runtime_variant="DurinEditor", context_digest=DIGEST,
         reflect_headers={HEADER: _fingerprint()}, results_by_header={HEADER: _result()},
         generated_outputs=["Actor.gen.h"], pending_cleanup_outputs=["Old.gen.cpp"],
@@ -266,8 +258,10 @@ def test_v2_reflection_results_miss_but_preserve_output_ownership(isolated_state
     path = reflection_state_path("Fixture")
     envelope = json.loads(path.read_bytes())
     payload = envelope["Payload"]
-    payload["SchemaVersion"] = 2
-    payload["ResultsByHeader"][HEADER]["ResolvedSymbolDependencies"] = {}
+    payload["SchemaVersion"] = version
+    payload["NativeLibClangFingerprint"] = DIGEST
+    if version == 2:
+        payload["ResultsByHeader"][HEADER]["ResolvedSymbolDependencies"] = {}
     envelope["PayloadDigest"] = sha256_bytes(canonical_json_bytes(payload))
     path.write_bytes(canonical_json_bytes(envelope))
 
@@ -490,3 +484,93 @@ def test_nearer_export_changes_lookup_and_invalidates_entire_module(reflection_m
         reflection.generate_reflection_files("Fixture")
         assert [call.args[1] for call in parse.call_args_list] == module.reflect_headers
     assert nearer.generated_symbol.helper_reference in source.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("invalid", "error"), [
+    ("DCLASS() class A { GENERATED_BODY() GENERATED_BODY() };", "duplicate GENERATED_BODY"),
+    ("DPROPERTY() int32 Value;", "DPROPERTY requires a reflected record"),
+    ("DCLASS() class A { GENERATED_BODY() DFUNCTION() void Run(; };", "unbalanced"),
+    ("DCLASS() class A { GENERATED_BODY() DFUNCTION(BadFlag) void Run(); };", "BadFlag"),
+    ("DENUM() enum class E { One = 1 DMETA() };", "only valid on an enumerator"),
+    ("DSTRUCT() struct S { GENERATED_BODY() DPROPERTY() int32 Missing };", "missing field terminator"),
+])
+def test_malformed_marker_preserves_published_reflection(single_header_module, invalid, error):
+    single_header_module.write_text("DCLASS() class A { GENERATED_BODY() };", encoding="utf-8")
+    export.generate_module_export_file("Fixture")
+    reflection.generate_reflection_files("Fixture")
+    output = utils.get_module_dht_output_dir("Fixture")
+
+    def snapshot():
+        return reflection_state_path("Fixture").read_bytes(), {
+            path.name: path.read_bytes() for path in output.glob("*.gen.*")
+        }
+
+    before = snapshot()
+    assert before[1]
+    single_header_module.write_text(invalid, encoding="utf-8")
+    with pytest.raises(ValueError, match=error):
+        reflection.generate_reflection_files("Fixture")
+    assert snapshot() == before
+
+
+def test_upgrade_retries_interrupted_cleanup_without_reparsing(reflection_module):
+    module, _ = reflection_module
+    reflection.generate_reflection_files("Fixture")
+    output = utils.get_module_dht_output_dir("Fixture")
+    stale = output / "Removed.gen.cpp"
+    pending = output / "Previous.gen.h"
+    for path in (stale, pending):
+        path.write_text("old", encoding="utf-8")
+    state_path = reflection_state_path("Fixture")
+    envelope = json.loads(state_path.read_bytes())
+    payload = envelope["Payload"]
+    payload["SchemaVersion"] = 3
+    payload["NativeLibClangFingerprint"] = DIGEST
+    payload["GeneratedOutputs"].append(stale.name)
+    payload["PendingCleanupOutputs"] = [pending.name, "Actor.gen.h"]
+    envelope["PayloadDigest"] = sha256_bytes(canonical_json_bytes(payload))
+    state_path.write_bytes(canonical_json_bytes(envelope))
+
+    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+        with mock.patch.object(reflection, "_cleanup_stale_generated_outputs", side_effect=OSError("interrupted")):
+            with pytest.raises(OSError, match="interrupted"):
+                reflection.generate_reflection_files("Fixture")
+        assert [call.args[1] for call in parse.call_args_list] == module.reflect_headers
+        upgraded = load_reflection_phase_state("Fixture")
+        assert upgraded.schema_version == 4
+        assert upgraded.pending_cleanup_outputs == sorted([stale.name, pending.name])
+        parse.reset_mock()
+        reflection.generate_reflection_files("Fixture")
+        parse.assert_not_called()
+    assert not stale.exists() and not pending.exists()
+    assert (output / "Actor.gen.h").is_file()
+    assert not load_reflection_phase_state("Fixture").pending_cleanup_outputs
+
+
+def test_interrupted_state_replace_keeps_previous_bundle(reflection_module):
+    module, _ = reflection_module
+    reflection.generate_reflection_files("Fixture")
+    path = reflection_state_path("Fixture")
+    previous = path.read_bytes()
+    state = load_reflection_phase_state("Fixture")
+    state.tool_fingerprint = "changed"
+    with mock.patch("os.replace", side_effect=OSError("interrupted")):
+        with pytest.raises(OSError, match="interrupted"):
+            save_reflection_phase_state(state)
+    assert path.read_bytes() == previous
+    assert not list(path.parent.glob(f".{path.name}.*.tmp"))
+    assert load_reflection_phase_state("Fixture").tool_fingerprint != "changed"
+
+    path.write_bytes(previous[:len(previous) // 2])
+    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+        reflection.generate_reflection_files("Fixture")
+        assert [call.args[1] for call in parse.call_args_list] == module.reflect_headers
+    assert set(load_reflection_phase_state("Fixture").results_by_header) == set(module.reflect_headers)
+
+
+@pytest.mark.parametrize("name", ["../outside.gen.cpp", "C:outside.gen.h", "notes.txt"])
+def test_legacy_cleanup_rejects_invalid_output_names(name):
+    with pytest.raises(ValueError, match="invalid output name"):
+        ReflectionPhaseState.from_json({
+            "SchemaVersion": 3, "Module": "Fixture", "GeneratedOutputs": [name], "PendingCleanupOutputs": [],
+        })

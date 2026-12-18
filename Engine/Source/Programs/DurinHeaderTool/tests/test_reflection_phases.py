@@ -3,7 +3,6 @@ from pathlib import Path
 import sys
 from unittest.mock import Mock
 
-from clang.cindex import Cursor, CursorKind, Type
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -15,6 +14,7 @@ from durin_header_tool.extractors.export_symbol_extractor import (
     resolve_module_export_info,
 )
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
+from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
 
 
 @pytest.fixture
@@ -36,8 +36,9 @@ def header(tmp_path, monkeypatch):
 @pytest.mark.parametrize("record", [
     "DCLASS()\nclass ARecord", "DSTRUCT()\nstruct FRecord",
     "DCLASS() class ARecord", "DSTRUCT() struct FRecord",
+    "DCLASS() class alignas(64) ARecord",
 ])
-def test_source_recovery_appends_missing_field_after_ast_fields(header, monkeypatch, record):
+def test_source_field_order(header, record):
     name = header(record + """
 {
     GENERATED_BODY()
@@ -49,26 +50,12 @@ def test_source_recovery_appends_missing_field_after_ast_fields(header, monkeypa
     bool Last;
 };
 """)
-    # Simulate incomplete Clang recovery without depending on a particular
-    # version's treatment of malformed C++ or patching the property parser.
-    children = Cursor.get_children
-    omitted = []
-
-    def without_middle(cursor):
-        for child in children(cursor):
-            if child.kind == CursorKind.FIELD_DECL and child.spelling == "Missing":
-                omitted.append(child.location.line)
-                continue
-            yield child
-
-    monkeypatch.setattr(Cursor, "get_children", without_middle)
     info = parse_reflection_header("Fixture", name)
-    assert omitted and set(omitted) == {7 + record.count("\n")}
     owner, = info.classes + info.structs
     assert owner.generated_body_line == 3 + record.count("\n")
-    assert owner.properties[-1].array_dim == 3
+    assert owner.properties[1].array_dim == 3
     assert [(prop.name, prop.kind) for prop in owner.properties] == [
-        ("First", "Int32"), ("Last", "Bool"), ("Missing", "Float"),
+        ("First", "Int32"), ("Missing", "Float"), ("Last", "Bool"),
     ]
 
 
@@ -143,30 +130,63 @@ def test_same_line_records_build_and_annotate_each_field_once(header, monkeypatc
     assert second.kind == "Float" and second.array_dim == 2 and not second.has_flag("Edit")
 
 
-def test_type_disagreement_precedes_metadata(header, monkeypatch):
-    name = header("""DSTRUCT()
-struct FRecord {
-    GENERATED_BODY()
-    DPROPERTY(InvalidFlag)
-    int32 Value;
-};
-""")
-    # Keep real source and location information but supply contradictory AST evidence.
-    original = property_parser._element_type
+def test_property_type_and_metadata_from_source(header):
+    name = header("""DSTRUCT() struct FRecord {
+        GENERATED_BODY()
+        DPROPERTY(Edit, DisplayName="Source") int32 Value[2];
+    };""")
+    info = parse_reflection_header("Fixture", name)
+    prop, = info.structs[0].properties
+    assert (prop.kind, prop.array_dim, prop.typed_metadata.display_name) == ("Int32", 2, "Source")
+    assert prop.has_flag("Edit")
 
-    def float_type(cursor):
-        return Mock(wraps=original(cursor), spelling="float")
 
-    monkeypatch.setattr(property_parser, "_element_type", float_type)
-    with pytest.raises(ValueError) as error:
+def test_enum_names_and_metadata_do_not_require_constant_evaluation(header):
+    name = header("""namespace Outer {
+        DENUM() enum class EFlags : int {
+            First = -1, Next, // ignored, comment
+            Text DMETA(DisplayName="A, B", ScriptName="Shown") = ',',
+            Combined = (First | Next), External = UnknownFunction(1, 2),
+        };
+    }""")
+    info = parse_reflection_header("Fixture", name)
+    values = info.enums[0].values
+    assert [v.name for v in values] == ["First", "Next", "Text", "Combined", "External"]
+    assert values[2].display_name == "A, B"
+    assert "Shown" in values[2].script.values()
+    cpp = generate_cpp_content(info, {})
+    assert "static_cast<::uint64>(::Outer::EFlags::External)" in cpp
+    assert "UnknownFunction" not in cpp
+
+
+@pytest.mark.parametrize(("body", "error"), [
+    ("A = , B", "empty enum initializer"),
+    ("A,, B", "expected enumerator"),
+    ("A B", "expected ',' after A"),
+    ('A = 1 DMETA(DisplayName="Bad")', "only valid on an enumerator"),
+])
+def test_invalid_enum_declaration(header, body, error):
+    name = header("DENUM() enum class EMode : int { " + body + " };")
+    with pytest.raises(ValueError, match=error):
         parse_reflection_header("Fixture", name)
-    assert str(error.value) == (
-        "DPROPERTY 'Value' at line 5: AST/source reflected type disagreement: "
-        "source=::int32, AST=float"
-    )
 
 
-def test_recovery_stays_in_direct_record_scope(header):
+def test_expression_extent_uses_member_type(header):
+    name = header("""DSTRUCT() struct FRecord {
+        GENERATED_BODY()
+        static constexpr int Count = 2;
+        DPROPERTY() float Values[Count + 1];
+        DPROPERTY() float Octal[010];
+    };""")
+    info = parse_reflection_header("Fixture", name)
+    assert [p.array_dim for p in info.structs[0].properties] == [None, None]
+    cpp = generate_cpp_content(info, {})
+    for member in ("Values", "Octal"):
+        assert f"ArrayDim_{member}{{std::extent_v<decltype(::FRecord::{member})>}}" in cpp
+        assert f"static_assert(ArrayDim_{member} > 0);" in cpp
+
+
+def test_source_fields_stay_in_direct_record_scope(header):
     name = header("""DSTRUCT() struct FRecord {
     GENERATED_BODY()
     struct FNested { DPROPERTY() int32 Nested; };
@@ -189,7 +209,7 @@ def test_same_short_name_on_one_line_uses_own_source(header):
     ]
 
 
-def test_source_recovery_rejects_unknown_array_extent(header, monkeypatch):
+def test_unknown_array_extent_cannot_become_a_scalar(header):
     name = header("""DSTRUCT()
 struct FRecord {
     GENERATED_BODY()
@@ -197,18 +217,17 @@ struct FRecord {
     float Values[Count];
 };
 """)
-    monkeypatch.setattr(property_parser, "_get_annotation", lambda _: "")
-    with pytest.raises(ValueError, match="DPROPERTY 'Values' at line 5: cannot recover array extent"):
-        parse_reflection_header("Fixture", name)
+    info = parse_reflection_header("Fixture", name)
+    assert info.structs[0].properties[0].array_dim is None
+    assert "std::extent_v<decltype(::FRecord::Values)>" in generate_cpp_content(info, {})
 
 
-def test_property_parsing_never_queries_clang_layout(header, monkeypatch):
+def test_exported_record_preserves_scalar_and_array_dimensions(header):
     name = header("""DSTRUCT() struct FData {
         GENERATED_BODY()
         DPROPERTY() int32 Count;
         DPROPERTY() float Values[3];
     };""")
-    monkeypatch.setattr(Type, "get_size", Mock(side_effect=AssertionError("field layout")))
     symbols = extract_header_export_symbols("Fixture", name)
     info = parse_reflection_header("Fixture", name, exported_symbols=symbols)
     assert [(prop.kind, prop.array_dim) for prop in info.structs[0].properties] == [
@@ -303,3 +322,77 @@ def test_nested_templates_are_split_once_per_spelling(header, monkeypatch):
     parse_reflection_header("Fixture", name)
     arguments = [call.args[0] for call in split.call_args_list]
     assert arguments.count("std::vector<float>") == arguments.count("float") == 1
+
+
+def test_aliases_respect_scope_lexical_order_and_inactive_text(header):
+    name = header("""
+namespace A {
+    using Values = std::vector<float>;
+    DSTRUCT() struct Owner {
+        void Method() { using Values = bool; }
+        DPROPERTY() Values Outer;
+        typedef int32 Count;
+        DPROPERTY() std::vector<Count> Numbers;
+    };
+}
+namespace B {
+    using Values = bool;
+    // using Values = float;
+    const char* Noise = "using Values = double;";
+#if 0
+    using Values = double;
+#endif
+    DSTRUCT() struct Owner { DPROPERTY() Values Flag; };
+}
+""")
+    a, b = parse_reflection_header("Fixture", name).structs
+    assert [p.value_type.arguments[0].kind for p in a.properties] == ["Float", "Int32"]
+    assert b.properties[0].kind == "Bool"
+
+
+@pytest.mark.parametrize("field, error", [
+    ("DPROPERTY() int32 Value", "missing field terminator"),
+    ("DPROPERTY() int32 Missing DPROPERTY() bool Next;", "missing field terminator"),
+    ("DPROPERTY() int32 Value; DPROPERTY() bool Value;", "duplicate reflected field"),
+    ("DPROPERTY() int32 Values[];", "single named field"),
+    ("DPROPERTY() float Values[65536];", "positive array extent"),
+    ("DPROPERTY() float Values[0];", "positive array extent"),
+    ("DPROPERTY() float A = 1, B = 2;", "single named field"),
+    ("DPROPERTY() Late Value; using Late = float;", "Late"),
+    ("DPROPERTY() int32 Values[2][3];", "single named field"),
+])
+def test_invalid_source_field_cannot_disappear(header, field, error):
+    name = header("DSTRUCT() struct Owner { GENERATED_BODY() " + field + " };")
+    with pytest.raises(ValueError, match=error):
+        parse_reflection_header("Fixture", name)
+
+
+def test_qualified_alias_binds_in_its_defining_namespace(header):
+    name = header("""
+namespace A {
+    DSTRUCT() struct Item {};
+    using Items = std::vector</* element */ Item>;
+}
+namespace B {
+    DSTRUCT() struct Item {};
+    DSTRUCT() struct Owner {
+        using Local = A::Items;
+        DPROPERTY() Local Values;
+    };
+}
+""")
+    symbols = extract_header_export_symbols("Fixture", name)
+    info = parse_reflection_header("Fixture", name, exported_symbols=symbols)
+    prop, = info.structs[-1].properties
+    assert prop.value_type.arguments[0].target == "A::Item"
+
+
+def test_initializer_and_escaped_metadata_keep_the_next_field(header):
+    name = header(r'''DSTRUCT() struct FExample {
+        GENERATED_BODY()
+        DPROPERTY(Edit, DisplayName="Say \"Hi\"") int32 Count = [] { return 3; }();
+        DPROPERTY() float Next;
+    };''')
+    first, second = parse_reflection_header("Fixture", name).structs[0].properties
+    assert first.typed_metadata.display_name == 'Say "Hi"'
+    assert second.name == "Next"

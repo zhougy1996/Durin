@@ -135,7 +135,10 @@ def _property_definition(class_info, name: str, value: ValueType, symbols: Expor
     param_type = PROPERTY_PARAM_BY_KIND[value.kind]
     flags = prop.flags if prop and prop.flags != "None" else "Durin::EPropertyFlags::None"
     offset = f"static_cast<::uint32>(STRUCT_OFFSET({class_info.qualified_name}, {name}))" if prop else "0"
-    args = f'"{name}", {flags}, {prop.array_dim if prop else 1}, {offset}'
+    dimension = prop.array_dim if prop else 1
+    if dimension is None:
+        dimension = f"{class_info.generated_statics_name}::ArrayDim_{name}"
+    args = f'"{name}", {flags}, {dimension}, {offset}'
     symbol = symbols.get(value.target)
     helper = symbol.generated_symbol.helper_reference if symbol else "nullptr"
     child = f"&{class_info.generated_statics_name}::NewProp_{name}_"

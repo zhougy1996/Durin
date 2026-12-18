@@ -49,6 +49,30 @@ namespace Durin::FunctionFixtures
 	};
 
 	DENUM()
+	enum class EGeneratedFlags : uint64
+	{
+		None,
+		First,
+		High = 1ULL << 63,
+		Both DMETA(DisplayName = "First and high") = High | First,
+	};
+
+	DSTRUCT()
+	struct FGeneratedExtents
+	{
+		GENERATED_BODY()
+		static constexpr int32 Count = 2;
+		DPROPERTY()
+		int32 Scalar = 0;
+		DPROPERTY()
+		int32 Literal[3]{};
+		DPROPERTY()
+		int32 Expression[Count + 2]{};
+		DPROPERTY()
+		int32 Octal[010]{};
+	};
+
+	DENUM()
 	enum class EFunctionState : uint8 { Idle = 0, Ready = 7, High = 255 };
 	DENUM()
 	enum class EOtherFunctionState : uint8 { Other = 7 };

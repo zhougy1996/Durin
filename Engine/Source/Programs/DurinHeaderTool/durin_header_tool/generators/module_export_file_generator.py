@@ -18,7 +18,7 @@ from durin_header_tool.model.export_info import (
     save_module_export_file,
 )
 from durin_header_tool.model.reflection_info import SYMBOL_NAME_SCHEME, TOOL_VERSION
-from durin_header_tool.extractors.declaration_reader import EXPORT_GRAMMAR_VERSION, read_declarations
+from durin_header_tool.extractors.declaration_reader import EXPORT_GRAMMAR_VERSION, read_export_symbols
 from durin_header_tool import io as utils
 from durin_header_tool.runtime.worker_context import initialize_worker_config
 from durin_header_tool.runtime.parallelism import resolve_worker_count
@@ -69,7 +69,7 @@ def _parse_header_export_worker(args):
     module_name, header = args
 
     start_time = time.perf_counter()
-    symbols = read_declarations(module_name, header)
+    symbols = read_export_symbols(module_name, header)
     elapsed_ms = (time.perf_counter() - start_time) * 1000.0
     return header, symbols, elapsed_ms
 

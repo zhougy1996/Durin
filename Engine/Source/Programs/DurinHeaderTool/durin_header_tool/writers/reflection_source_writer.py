@@ -4,7 +4,6 @@ from durin_header_tool.model.reflection_info import (
     ReflectedClassInfo,
     ReflectedEnumInfo,
     ReflectedHeaderInfo,
-    ReflectedPropertyInfo,
     ReflectedStructInfo,
 )
 from durin_header_tool.writers.reflection_function_writer import function_declarations, function_record
@@ -95,10 +94,14 @@ def _legacy_names(builder: list[str], info: ReflectedClassInfo | ReflectedStruct
     return table
 
 
-def _property_declarations(builder: list[str], properties: list[ReflectedPropertyInfo]) -> None:
-    for prop in properties:
+def _property_declarations(builder: list[str], record: ReflectedClassInfo | ReflectedStructInfo) -> None:
+    for prop in record.properties:
+        if prop.array_dim is None:
+            member = f"::{record.qualified_name}::{prop.name}"
+            _append_line(builder, f"static constexpr ::uint16 ArrayDim_{prop.name}{{std::extent_v<decltype({member})>}};", 1)
+            _append_line(builder, f"static_assert(ArrayDim_{prop.name} > 0);", 1)
         builder.extend(_property_decls(prop))
-    if properties:
+    if record.properties:
         _append_line(builder, "static const Durin::DurinCodeGen::FPropertyParamsBase* const PropertyParams[];", 1)
 
 
@@ -138,7 +141,7 @@ def _enum_definitions(enum_info: ReflectedEnumInfo, package_path: str) -> str:
             display_name = _cpp_string_literal(value_info.display_name) if value_info.display_name else "nullptr"
             _append_line(
                 builder,
-                f"{{ {_cpp_string_literal(value_info.name)}, static_cast<::uint64>({value_info.value}), {display_name}" + (f", {script_record(value_info)}" if value_info.script else "") + " },",
+                f"{{ {_cpp_string_literal(value_info.name)}, static_cast<::uint64>(::{enum_info.qualified_name}::{value_info.name}), {display_name}" + (f", {script_record(value_info)}" if value_info.script else "") + " },",
                 1,
             )
         builder.append("};\n\n")
@@ -214,19 +217,18 @@ def _enum_definitions(enum_info: ReflectedEnumInfo, package_path: str) -> str:
 def _struct_definitions(struct_info: ReflectedStructInfo, symbols: ExportedSymbols, package_path: str) -> str:
     builder: list[str] = []
     statics = struct_info.generated_statics_name
-    properties = struct_info.properties
     builder.append(f"struct {statics}\n{{\n")
     builder.append("\tstatic const Durin::DurinCodeGen::FStructParams StructParams;\n")
     if struct_info.legacy_names:
         builder.append("\tstatic const char* const LegacyNames[];\n")
-    _property_declarations(builder, properties)
+    _property_declarations(builder, struct_info)
     builder.append("};\n\n")
     prop_ref = _property_table(builder, struct_info, symbols)
     legacy_names = _legacy_names(builder, struct_info)
     builder.append(
         f"const Durin::DurinCodeGen::FStructParams {statics}::StructParams = {{ "
         f"{struct_info.generated_helper_no_register_name}, \"{struct_info.qualified_name}\", \"{struct_info.short_name}\", "
-        f"sizeof({struct_info.qualified_name}), alignof({struct_info.qualified_name}), {prop_ref}, {len(properties)}, "
+        f"sizeof({struct_info.qualified_name}), alignof({struct_info.qualified_name}), {prop_ref}, {len(struct_info.properties)}, "
         f"&Durin::GetDStructOps<{struct_info.qualified_name}>(), {legacy_names}, {len(struct_info.legacy_names)}, {script_record(struct_info, package_path.removeprefix('/Cpp/'))} }};\n\n"
     )
     builder.append(
@@ -246,7 +248,6 @@ def _struct_definitions(struct_info: ReflectedStructInfo, symbols: ExportedSymbo
 
 def _class_definitions(class_info: ReflectedClassInfo, symbols: ExportedSymbols, package_path: str) -> str:
     builder: list[str] = []
-    properties = class_info.properties
     generated_statics_name = class_info.generated_statics_name
     constructor_mode = _constructor_mode(class_info)
     class_flags = []
@@ -302,7 +303,7 @@ def _class_definitions(class_info: ReflectedClassInfo, symbols: ExportedSymbols,
         _append_line(builder, "static const Durin::DurinCodeGen::FFunctionParams Functions[];", 1)
         for function in class_info.functions:
             builder.append(function_declarations(function, class_info.qualified_name))
-    _property_declarations(builder, properties)
+    _property_declarations(builder, class_info)
     builder.append("};\n\n")
     property_params = _property_table(builder, class_info, symbols)
 
@@ -311,7 +312,7 @@ def _class_definitions(class_info: ReflectedClassInfo, symbols: ExportedSymbols,
         for function in class_info.functions:
             _append_line(builder, function_record(function, generated_statics_name), 1)
         builder.append("};\n\n")
-    property_count = len(properties)
+    property_count = len(class_info.properties)
     display_name = _cpp_string_literal(class_info.display_name) if class_info.display_name else "nullptr"
     default_object_name = _cpp_string_literal(class_info.default_object_name) if class_info.default_object_name else "nullptr"
     legacy_names = _legacy_names(builder, class_info)

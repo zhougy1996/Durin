@@ -2,46 +2,47 @@
 
 Summary: Define DurinHeaderTool parsing, symbol exports, and generated C++ contracts.
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-19
 
 ## Parsing Scope And Generated-File Naming
 
-DurinHeaderTool is a reflection metadata extractor, not a standalone C++ compiler
-or a complete semantic analyzer. Full Reflection has a hermetic semantic boundary:
-the current configured reflected header, the versioned DHT built-in prelude, and
-canonical reflected-symbol exports. DHT blanks every ordinary `#include`
-directive before invoking libclang while retaining its newline, so an included
-project, third-party, generated, or system header cannot change extraction or
-source locations.
+DurinHeaderTool reads reflection markers directly from each configured
+header. It uses the active source snapshot, built-in type spellings, DHT
+flags and reflected-symbol exports. It skips ordinary includes without
+opening project, third-party, generated or system headers. Each reflected
+header owns its declarations and diagnostics.
 
-Reflection marker ownership follows the physical source file. Each configured
-reflected header is responsible for markers written directly in that header;
-ordinary included headers are neither semantic inputs nor diagnostic targets. A
-reflected header is checked by its own DHT parse. Reflection markers must be
-written directly in that configured header rather than introduced indirectly by
-another macro. DHT hot-path AST traversal preserves this boundary and does not
-recursively lint another physical file.
+Write markers directly in the configured header. DHT masks macro definitions
+and does not expand calls to discover markers. A base, alias or reflected
+field type that requires an ordinary included header for resolution produces
+a diagnostic. Cross-header references use the exported symbol table.
 
-The built-in prelude owns fundamental Durin aliases, supported parser macros,
-container declarations, and intrinsic parser types. Reflected exports provide
-synthetic class, struct, and enum declarations for cross-header references. A
-type alias, conditional macro, base class, or `DPROPERTY()` type whose required
-meaning exists only in an ordinary included header is rejected with a stable
-non-hermetic-dependency diagnostic. Meanings declared directly in the current
-header remain valid.
+Export and Reflection share the same declaration reader and branch selection.
+For the same inputs and runtime variant, DHT does not select reflected
+declarations by host or target platform. Module selection, output paths and
+cache identity still depend on the build target.
 
-Preprocessor dependency checks use lexical code positions. Directive examples in
-comments or string literals do not affect conditional validation or the set of
-locally defined macros. Comments surrounding real directives or inside their
-conditions are whitespace, and diagnostics retain original source line numbers.
+- DHT recognizes `0`, `1`, a DHT flag or `defined(NAME)` with optional
+  leading `!`. It supports nested `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`
+  and `#endif`. Zero-valued flags are defined. Known names are `_DHT_PARSER`,
+  `NDEBUG`, `DURIN_WITH_EDITOR`, `DURIN_WITH_EDITORONLY_DATA` and
+  `_DHT_EXPORTS_PARSER`. Only Export defines the last flag.
+- Platform macros, local macro conditions and compound expressions are opaque.
+  When such a condition determines which branch runs, DHT skips all remaining
+  alternatives in that group, including `#else`. A reflection marker there
+  raises a diagnostic identifying the condition and the marker line. Move
+  the reflected declaration outside the conditional and guard native code
+  separately. A known inactive branch such as `#if 0` contributes no markers.
+- Comments and string literals cannot introduce directives or markers.
+  Masking preserves source offsets and line numbers. Line continuations
+  in code and changes to DHT flags are unsupported.
 
 For a `DCLASS` with bases, only the first declared base participates in
 reflection. Its name must resolve to an exported class. Later bases supply
 native C++ behavior only, even when they also have reflected declarations.
-They contribute no inherited reflected functions. If Clang omits an unknown
-first base during error recovery, DHT keeps the original spelling for lookup
-and diagnostics. A native base of a `DSTRUCT` does not create a reflected
-class relationship.
+They contribute no inherited reflected functions. DHT resolves the first
+base from its source spelling and the declaring namespace. A native base
+of a `DSTRUCT` does not create a reflected class relationship.
 
 Reflected base and property type lookup follows a deterministic subset of C++
 namespace lookup. An unqualified spelling is tried in the declaring namespace,
@@ -60,23 +61,29 @@ source spelling, declaring namespace, allowed kinds, complete lexical candidate
 chain, and sorted exported candidates; export-map insertion and worker order do
 not affect the result.
 
-When libclang provides a declaration identity, DHT verifies it against the
-available reflected exports and required kind. Source spelling remains
-authoritative for explicit container shape and intrinsic Durin math aliases.
-A `using` declaration written in the
-reflected header can therefore participate through libclang, while an alias or
-namespace import supplied only by a stripped ordinary include remains outside
-the hermetic boundary and is rejected.
+DHT resolves property types from their declared spelling and reflected
+exports. Intrinsic spellings, including Durin math aliases, keep their
+registered meaning. The shared reader collects simple `using Name = Type;`
+and `typedef Type Name;` aliases in active namespaces and reflected records.
+Lookup starts at the field owner and walks outward. Only earlier aliases
+participate. Reflected names inside an alias bind in its defining scope.
+Aliases of soft and weak object wrappers are rejected even inside containers.
+Spell these wrappers directly. Include-only aliases, namespace imports and
+arbitrary C++ type deduction are outside the property grammar.
 
 Property template names may be separated from `<` by whitespace or comments.
 DHT checks the original arguments at each container level before stripping
 qualifiers. Soft and weak object properties require unqualified class targets
 both directly and inside vectors or map values.
 
-Clang translation units are parsed without function bodies. Reflection consumes
-declaration signatures, fields, constructor and destructor declarations, enum
-constants, and annotation attributes; inline implementation bodies are outside
-the reflection model and must not be made an extraction dependency.
+The shared reader identifies direct member declarations up to a semicolon
+or opening body brace. It skips nested bodies
+and separates access labels, generated-body markers and standalone macros.
+Only a zero-parameter constructor or a single `FObjectInitializer` parameter
+selects the corresponding constructor path. A default expression on that
+parameter preserves its identity. Additional parameters disqualify the
+initializer constructor even if they have defaults. An explicit destructor
+suppresses the generated destructor. Abstract classes omit construction glue.
 
 Source scanning recognizes digit separators inside numeric preprocessing tokens,
 including decimal, hexadecimal, binary, octal, and floating-point spellings.
@@ -85,33 +92,42 @@ reflection markers. Numeric value validity remains the native compiler's concern
 character literals and their encoding prefixes retain their own lexical state.
 
 Each header parse owns a `HeaderSourceContext` for its immutable source snapshot.
-Preprocessor validation, property recovery, type-range queries, generated-body
-lookup, base-declaration lookup, and function-marker admission share its scanner
-and a lazily created line table. Scope bounds and generated-body lines are computed
-once on demand. Unchanged masking results retain the original source object so
-per-type context checks use identity rather than repeated whole-text comparisons.
+The shared reader records namespace segments, type markers, the primary base,
+record bounds, direct member markers and generated-body lines. Reflection
+matches definitions by qualified name and uses those exact source ranges,
+including when multiple records share a line. A missing definition is an error.
 
-Annotation rewriting collects include removals and reflection markers in one
-scan of the original snapshot. It validates marker families in the order
-`DMETA`, `DCLASS`, `DSTRUCT`, `DENUM`, `DPROPERTY`, `DFUNCTION` and
-`GENERATED_BODY`, preserving source order within each family. Replacements
-retain line counts. Marker diagnostics and synthetic names use original
-columns even when earlier markers share a line. DHT records `DMETA` locations
-and `DFUNCTION` lines during this scan and filters them using Clang's skipped
-ranges before checking marker ownership.
+DHT validates active marker payloads in the order `DMETA`, `DCLASS`,
+`DSTRUCT`, `DENUM`, `DPROPERTY`, `DFUNCTION` and `GENERATED_BODY`, preserving
+source order within each family. It matches metadata to the declaration by
+source offset, so diagnostics retain original columns even on a shared line.
+Validation and model construction share a bounded cache of immutable
+key/value pairs for identical marker payloads. It preserves duplicate keys
+and distinguishes a bare flag from an empty assigned value. Marker ownership,
+source locations and validation rules remain specific to each occurrence.
+An unattached function or enumerator annotation, a namespace-scope property
+or a duplicate direct `GENERATED_BODY` fails before Reflection publishes
+generated files or updates its state.
 
 Conditional-branch masking creates a new context only when its text differs.
 Each context belongs to one header, parse call, target and runtime variant.
 Explicit reuse with different source text is rejected.
 
-For each reflected class or struct, DHT matches direct `DPROPERTY` declarations
-to Clang fields by declaration line and name within the original record scope.
-Marker expansion can shift columns on the same line. Nested types and method
-bodies do not contribute fields to the enclosing record. DHT keeps Clang
-field order, then appends missing fields in source order. Source recovery
-accepts literal array extents and requires Clang to evaluate other extents.
-When both paths identify a reflected type, their identities must agree before
-DHT constructs the property and applies its annotation.
+Each direct `DPROPERTY` marker in a reflected record introduces one named
+field. The reader uses the marker payload, declared type and field name in
+source order. It skips nested scopes and balanced initializers. The next
+direct marker or closing record brace bounds the search for a terminator.
+Missing terminators, duplicate names, unsupported declarations and empty
+array bounds stop generation. Keep commas in initializers inside parentheses,
+brackets or braces. Use one declarator and at most one fixed array dimension.
+
+DHT emits dimension one for scalars and reads positive decimal array lengths
+directly. For other extents, including octal literals and constant expressions,
+generated C++ reads `std::extent_v<decltype(::Owner::Member)>` in the owner's
+friend registration code. List initialization checks that the dimension fits
+`uint16` and a static assertion rejects zero. The target compiler diagnoses
+unresolved expressions. An unknown extent cannot become a scalar. Ordinary
+field types, order and metadata require no field cursor or canonical type.
 
 Before emission, the resolver visits child properties first and builds each
 container's C++ spelling from its resolved arguments. A referenced class,
@@ -131,15 +147,8 @@ One reflected entry may coexist with ordinary same-class C++ overloads. Generate
 statics select an exact typed member pointer and call through it; multiple
 annotated overloads and hiding of inherited reflected names remain rejected.
 
-The parser may therefore use a partial Clang translation unit that contains
-diagnostics unrelated to the reflection declarations being extracted. Such
-diagnostics do not by themselves make reflection generation invalid, and
-reflection generation does not require a diagnostic-free translation unit,
-source locations for referenced types, or canonical fully qualified spellings
-for every referenced type. DHT's contract is to extract the supported reflection
-markers and the declaration information required by the generated metadata. A
-failure is relevant when that required information cannot be extracted, not
-merely when Clang cannot completely compile the surrounding header.
+The native compiler checks ordinary C++ semantics. DHT checks the supported
+declarations and metadata needed by generated code.
 
 Generated reflection files are intentionally flat within each module's DHT
 output directory. A reflected header named `Actor.h` generates `Actor.gen.h` and
@@ -264,14 +273,15 @@ After resolving exports DHT rejects repeated annotations, including transitive
 and cross-module declarations. Remove the derived annotation for a compatible
 virtual override. An unrelated action needs a distinct name. Ordinary overloads
 in the declaring class remain legal. A native method with no reflected ancestor
-can introduce reflection. DHT uses one native-signature validator for annotated declarations and unannotated overrides;
-it rejects incompatible hiding and overrides of reflected final declarations
+can introduce reflection. DHT checks annotated methods and unmarked members
+with inherited names against the same signature. A matching virtual slot
+accepts an implicit override without a repeated `virtual` or `override`.
+DHT rejects incompatible hiding and overrides of reflected final declarations
 across header/module boundaries. Tests and benchmarks use
 [`reflection_snapshots.py`](../../../Engine/Source/Programs/DurinHeaderTool/reflection_snapshots.py)
 to collect diagnostic dependencies from a resolved header and available symbols.
-Production generation uses module export digests for invalidation. The hermetic synthetic
-prelude exposes supported ancestor method declarations; ordinary includes and
-method bodies remain outside extraction. Generated invokers live inside the
+Production generation uses module export digests for invalidation. Ordinary
+includes and method bodies remain outside extraction. Generated invokers live inside the
 existing friended class statics helper and call selected typed member pointers. See
 [Native function reflection](../../Runtime/ObjectSystem/FunctionReflection.md) for the
 supported signatures, metadata, and runtime registration contract. Generated
@@ -291,17 +301,14 @@ DHT uses one immutable ValueType for field, argument and result identity,
 including raw pointers, object wrappers and ordered container children.
 Fields retain their own annotations and fixed array dimensions. Function
 signatures keep passing modes and method constness separate. Only the private
-export pass can defer named type resolution. Synthetic declarations and native
-writers derive C++ spellings from the resolved types.
+export pass can defer named type resolution. Native writers derive C++ spellings from the resolved types.
 
 Function `Signature` is a strict object containing `Const`, `Return` (a canonical
 supported value type, including `Void`), and ordered `Parameters` entries with
 `Type` and `Passing` (`Value`, `ConstReference`, or `Reference`). Parameter names
-are presentation details rather than override identity. Synthetic ancestor
-declarations reproduce these types and qualifiers, so cross-header implicit
-virtual overrides and incremental dependencies include the complete signature.
-Physical offsets and size are computed by the target compiler, never exported
-from the hermetic parser's synthetic type sizes.
+are presentation details. The resolved primary base chain supplies the
+signatures for cross-header override checks and incremental dependencies.
+The target compiler computes physical offsets and sizes.
 
 Primitive function types remain canonical kind strings. Composite types are
 strict recursive objects: `Struct`/`Enum`/`Object`/`ObjectPtr`/`SoftObject`/`WeakObject` contain a fully qualified
@@ -309,19 +316,22 @@ strict recursive objects: `Struct`/`Enum`/`Object`/`ObjectPtr`/`SoftObject`/`Wea
 resolution resolves names across the complete module/dependency symbol set;
 unreflected or wrong-kind references fail before generation. Function-only type
 dependencies include nested and return types in these diagnostic snapshots.
-The hermetic prelude declares all referenced identities before ancestor methods.
 
 Private export-phase state v5
 retains unresolved bare names as `Named` until the complete symbol set resolves
 them to `Struct` or `Enum`, including map keys. Resolved exports reject `Named`
-and unsupported map keys. Tool identity v38 invalidates previous generated
+and unsupported map keys. Tool identity v39 invalidates previous generated
 sources and cached parse models. Primitive spellings, object
 wrappers, and reference qualifiers share the same function type definitions
-between parsing, synthetic ancestor declarations, and generated thunks.
+between parsing and generated thunks.
 
-Export and Reflection share the function type parser for nested arrays,
-maps, object wrappers, depth, arity and qualifiers. Empty template arguments
-are invalid. Export balances template brackets when splitting parameters,
+Export and Reflection share the method signature reader, including trailing
+return types, nested arrays, maps, object wrappers, depth, arity and
+qualifiers. The same primitive spellings work in both phases, including
+`signed char`, `unsigned char`, `short`, `unsigned short`, `signed int` and
+`unsigned int`. Reflected parameters require names. An unmarked override may
+omit parameter names. Empty template arguments are invalid.
+Both phases balance template brackets when splitting parameters,
 including template calls in defaults. Comparisons or shifts with unmatched
 angle brackets in defaults are outside this grammar.
 
@@ -344,16 +354,19 @@ Export generation reparses only changed headers, reusing raw symbol projections
 
 ### Export declaration grammar
 
-Export reads source directly. Its CLI, workers and private state require
-neither the Clang bindings nor the native library. Full Reflection still uses
-Clang. The public export schema remains v13. Change the Export grammar version
+Export and Reflection use the shared Python source reader. The CLI and
+workers need no Clang bindings, native parser library or library fingerprint.
+Reflection state v4 invalidates older parsed results while retaining output
+ownership for cleanup.
+The public export schema remains v13. Change the Export grammar version
 when changing the raw projection or its interpretation.
 
 - Write markers directly in global scope or named namespaces. Nested and
   inline namespaces contribute to the qualified name. Each qualified name
   must be unique. An anonymous scope cannot own a reflected type.
 - Mark a class or struct with `DCLASS`, a struct with `DSTRUCT`, or an enum
-  with `DENUM`. The optional module API macro precedes the name. A record
+  with `DENUM`. A record can specify `alignas(64)` or another decimal
+  alignment before the optional module API macro and the name. A record
   may be `final`. Only the first named `DCLASS` base contributes to reflection.
   Additional bases and native struct bases contribute no symbols. Scoped enums
   default to `int`. Explicit underlying types include `int`, `unsigned char`
@@ -367,13 +380,7 @@ when changing the raw projection or its interpretation.
   tracks delimiters, comments and literals so they cannot consume the next
   marker. Macros must not wrap reflected declarations or change their scope.
   Export never expands macros or follows includes.
-- Conditions accept `0`, `1`, a DHT flag or target macro, or `defined(NAME)`
-  with optional leading `!`. Use `#ifdef`, `#ifndef`, nested blocks, `#elif`
-  and `#else` for alternatives. Zero-valued flags remain defined. The active
-  definitions include `_DHT_PARSER`, `_DHT_EXPORTS_PARSER`, `NDEBUG`, the two
-  runtime variant flags and target predefines. Compound expressions, local
-  macro conditions and line continuations are unsupported. DHT checks
-  non-hermetic dependencies even inside inactive blocks.
+- Both phases follow the [shared conditional rules](#parsing-scope-and-generated-file-naming).
 
 An unsupported marked declaration, ambiguous conditional or broken delimiter
 stops the export before publication. Only a complete scan can produce an empty
@@ -471,7 +478,11 @@ initializer. `DMETA` is valid only there; duplicate or unknown keys, malformed
 strings, and annotations outside a reflected enum are DHT errors. DurinHeaderTool
 exports reflected enums as `Kind: "enum"` symbols, records scoped/unscoped form
 and underlying type metadata, and emits `Z_Construct_DEnum_*` helpers plus
-generated value tables. Reflected enum fields also generate `FEnumProperty`
+generated value tables. DHT reads names and metadata in declaration order.
+Each entry uses `static_cast<::uint64>(::Namespace::Enum::Item)`, so the
+target compiler evaluates implicit values and initializers. Parenthesize
+initializers containing commas outside parentheses, brackets or braces,
+including commas between template arguments. Reflected enum fields also generate `FEnumProperty`
 metadata that points at the corresponding `DEnum`.
 Generated enum sources additionally install an `FNativeEnumRegistration` keyed
 by the actual C++ enum RTTI identity. `StaticEnum<T>()` uses this resolver without

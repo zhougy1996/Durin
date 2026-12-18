@@ -5,7 +5,7 @@ from durin_header_tool.model.function_signature import FunctionSignature
 
 
 SYMBOL_NAME_SCHEME = "namespace-scoped-v2"
-TOOL_VERSION = "38"
+TOOL_VERSION = "39"
 
 
 @dataclass(frozen=True, order=True)
@@ -91,7 +91,6 @@ def make_generated_symbol(
 @dataclass
 class ReflectedEnumValueInfo:
     name: str
-    value: int
     display_name: str = ""
     script: dict = field(default_factory=dict)
 
@@ -181,7 +180,7 @@ class ReflectedPropertyInfo:
     typed_metadata: ReflectedPropertyMetadataInfo | None = None
     deprecation: ReflectedPropertyDeprecationInfo | None = None
     legacy_names: list[str] = field(default_factory=list)
-    array_dim: int = 1
+    array_dim: int | None = 1  # None requests the native member extent.
 
     @property
     def kind(self):

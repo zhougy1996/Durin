@@ -1160,6 +1160,48 @@ TEST(DFunctionReflectionTests, TypedCompositeAccessRejectsSameSizeDifferentEleme
 }
 #endif
 
+TEST(DFunctionReflectionTests, GeneratedEnumRecordsUseNativeValuesAndDeclarationOrder)
+{
+	using namespace FunctionFixtures;
+	const auto* Enum = StaticEnum<EGeneratedFlags>();
+	ASSERT_NE(Enum, nullptr);
+	const auto& Values = Enum->GetValues();
+	ASSERT_EQ(Values.size(), 4u);
+	EXPECT_EQ(Values[0].Name, FName("None"));
+	EXPECT_EQ(Values[0].Value, 0u);
+	EXPECT_EQ(Values[1].Name, FName("First"));
+	EXPECT_EQ(Values[1].Value, 1u);
+	EXPECT_EQ(Values[2].Name, FName("High"));
+	EXPECT_EQ(Values[2].Value, 1ULL << 63);
+	EXPECT_EQ(Values[3].Name, FName("Both"));
+	EXPECT_EQ(Values[3].Value, (1ULL << 63) | 1ULL);
+	EXPECT_EQ(Values[3].DisplayName, "First and high");
+
+	const auto* Signed = StaticEnum<EFunctionI64>();
+	ASSERT_NE(Signed, nullptr);
+	ASSERT_EQ(Signed->GetValues().size(), 1u);
+	EXPECT_EQ(Signed->GetValues()[0].Value, static_cast<uint64>(EFunctionI64::Low));
+	const auto* Plain = StaticEnum<EFunctionPlain>();
+	ASSERT_NE(Plain, nullptr);
+	ASSERT_EQ(Plain->GetValues().size(), 2u);
+	EXPECT_EQ(Plain->GetValues()[1].Value, 7u);
+}
+
+TEST(DFunctionReflectionTests, GeneratedFieldDimensionsUseNativeMemberExtents)
+{
+	auto* Record = FunctionFixtures::FGeneratedExtents::StaticStruct();
+	ASSERT_NE(Record, nullptr);
+	auto Check = [Record](const char* Name, uint32 Expected) {
+		const auto* Field = Record->FindPropertyByName(Name);
+		ASSERT_NE(Field, nullptr);
+		EXPECT_EQ(Field->GetArrayDim(), Expected);
+	};
+	Check("Scalar", 1);
+	Check("Literal", 3);
+	Check("Expression", 4);
+	Check("Octal", 8);
+}
+
 TEST(DFunctionReflectionTests, GeneratedEnumCallsPreserveEveryUnderlyingWidthAndSignedness)
 {
 	using namespace FunctionFixtures;

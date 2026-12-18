@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-import clang.cindex
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,12 +29,7 @@ from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
 )
-from durin_header_tool.parser.reflection_parser import (
-    _parse_translation_unit,
-    _scan_generated_body_line,
-    make_dht_parse_source,
-    parse_reflection_header,
-)
+from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.parser import property_parser, reflection_parser
 from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
@@ -109,27 +103,6 @@ class TestReflectionAstAndState:
         assert "ignoring invalid export" in caplog.text
 
 
-    def test_generated_body_line_comes_from_source_instead_of_synthetic_cursor(self):
-        source = '''namespace Fixture
-{
-    class FItem
-    {
-        GENERATED_BODY()
-    };
-}
-'''
-        class_cursor = mock.Mock()
-        class_cursor.extent.start.line = 3
-        class_cursor.extent.start.column = 5
-        class_cursor.extent.end.line = 3
-        synthetic_member = mock.Mock()
-        synthetic_member.spelling = "DHT_GENERATED_BODY"
-        synthetic_member.location.line = 3
-        class_cursor.get_children.return_value = [synthetic_member]
-
-        assert _scan_generated_body_line(source, class_cursor) == 5
-
-
     def test_available_symbols_load_current_module_export_once(self):
         dependency_export = self.temp_root / "Dependency.export"
         current_export = self.temp_root / "Fixture.export"
@@ -185,7 +158,8 @@ class TestReflectionAstAndState:
             content = save_reflection_phase_state(state)
         data = json.loads(content)["Payload"]
 
-        assert data["SchemaVersion"] == 3
+        assert data["SchemaVersion"] == 4
+        assert "NativeLibClangFingerprint" not in data
         assert data["ToolFingerprint"] == "fixture-fingerprint"
         assert data["Module"] == "Fixture"
         assert data["RuntimeVariant"] == "DurinEditor"

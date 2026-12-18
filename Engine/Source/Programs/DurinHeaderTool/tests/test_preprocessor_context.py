@@ -7,7 +7,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from durin_header_tool.parser.preprocessor import validate_preprocessor_context
+from durin_header_tool.parser.preprocessor import active_source
+from durin_header_tool.parser.source_context import HeaderSourceContext
+
+
+def selected(source):
+    return active_source(HeaderSourceContext(source), for_export=False)[0].source
 
 
 @pytest.mark.parametrize("source", [
@@ -17,7 +22,7 @@ from durin_header_tool.parser.preprocessor import validate_preprocessor_context
     'const char* Text = "example\\\n#if EXAMPLE_FLAG\\\n";\n',
 ])
 def test_non_code_directives_do_not_require_macro_dependencies(source):
-    validate_preprocessor_context(source)
+    assert selected(source) == source
 
 
 @pytest.mark.parametrize("wrapper", [
@@ -25,9 +30,9 @@ def test_non_code_directives_do_not_require_macro_dependencies(source):
     'const char* Text = R"sample(\n{}\n)sample";\n',
 ])
 def test_non_code_define_cannot_whitelist_a_real_unknown_condition(wrapper):
-    source = wrapper.format("#define INCLUDED_FEATURE 1") + "#if INCLUDED_FEATURE\n#endif\n"
-    with pytest.raises(ValueError, match="unsupported non-hermetic macro dependency 'INCLUDED_FEATURE'"):
-        validate_preprocessor_context(source)
+    source = wrapper.format("#define INCLUDED_FEATURE 1") + "#if INCLUDED_FEATURE\nDCLASS() class Item {};\n#endif\n"
+    with pytest.raises(ValueError, match="INCLUDED_FEATURE.*controls DCLASS"):
+        selected(source)
 
 
 @pytest.mark.parametrize("wrapper", [
@@ -36,7 +41,7 @@ def test_non_code_define_cannot_whitelist_a_real_unknown_condition(wrapper):
 ])
 def test_non_code_undef_does_not_remove_a_real_local_definition(wrapper):
     source = "#define LOCAL_FEATURE 1\n" + wrapper.format("#undef LOCAL_FEATURE")
-    validate_preprocessor_context(source + "#if LOCAL_FEATURE\n#endif\n")
+    assert active_source(HeaderSourceContext(source), for_export=False)[1] == {"LOCAL_FEATURE"}
 
 
 @pytest.mark.parametrize("condition", [
@@ -48,15 +53,46 @@ def test_non_code_undef_does_not_remove_a_real_local_definition(wrapper):
     "#if 'a' == 97 // character constants are not macro names",
 ])
 def test_real_conditions_ignore_comment_and_literal_contents(condition):
-    validate_preprocessor_context(condition + "\n#endif\n")
+    assert selected(condition + "\n#endif\n").count("\n") == 2
 
 
 def test_real_unknown_condition_keeps_original_line_diagnostic():
-    source = "/*\n#if DOCUMENTATION_ONLY\n*/\n/* leading comment */ #if INCLUDED_FEATURE\n#endif\n"
-    with pytest.raises(ValueError, match="line 4: unsupported non-hermetic macro dependency 'INCLUDED_FEATURE'"):
-        validate_preprocessor_context(source)
+    source = "/*\n#if DOCUMENTATION_ONLY\n*/\n/* leading comment */ #if INCLUDED_FEATURE\nDCLASS() class Item {};\n#endif\n"
+    with pytest.raises(ValueError, match="line 4: #if INCLUDED_FEATURE.*controls DCLASS at line 5"):
+        selected(source)
 
 
-def test_real_undef_still_removes_a_local_definition():
-    with pytest.raises(ValueError, match="macro dependency 'LOCAL_FEATURE'"):
-        validate_preprocessor_context("#define LOCAL_FEATURE 1\n#undef LOCAL_FEATURE\n#if LOCAL_FEATURE\n#endif\n")
+def test_undefined_local_cannot_control_reflection():
+    with pytest.raises(ValueError, match="LOCAL_FEATURE.*controls DCLASS"):
+        selected("#define LOCAL_FEATURE 1\n#undef LOCAL_FEATURE\n#if LOCAL_FEATURE\nDCLASS() class A {};\n#endif\n")
+
+@pytest.mark.parametrize("branch", ["", "#elif 1\n", "#else\n", "#if 1\n"])
+def test_unknown_branch_cannot_hide_markers(branch):
+    source = "#if defined(__APPLE__) && !defined(_WIN32)\n" + branch + "DPROPERTY() int Value;\n#endif\n"
+    if branch.startswith("#if"):
+        source += "#endif\n"
+    with pytest.raises(ValueError, match="__APPLE__.*controls DPROPERTY"):
+        selected(source)
+
+
+def test_unknown_native_branches_are_skipped_together():
+    source = """#ifdef _WIN32
+// DCLASS() class Ignored {};
+void WinOnly();
+#elif defined(__APPLE__)
+const char* text = "DPROPERTY()";
+#else
+void Other();
+#endif
+#if 0
+void Hidden();
+#elif 1
+void Active();
+#else
+void Inactive();
+#endif
+"""
+    text = selected(source)
+    assert len(text) == len(source)
+    assert [line.strip() for line in text.splitlines() if "void" in line] == ["void Active();"]
+    assert "DPROPERTY" not in text

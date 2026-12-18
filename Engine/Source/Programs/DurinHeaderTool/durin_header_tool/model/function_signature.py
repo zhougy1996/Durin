@@ -94,12 +94,3 @@ class FunctionSignature:
         if not signature.valid(unresolved):
             raise ValueError("Invalid exported function signature")
         return signature
-
-
-def synthetic_function_declaration(function: dict) -> str:
-    signature = function["Signature"]
-    arguments = [f"{t.cpp(parser=True)}{PASSING[passing]} p{index}"
-                 for index, (t, passing) in enumerate(signature.parameters)]
-    return (("virtual " if function["Virtual"] else "") + signature.result.cpp(parser=True)
-            + f" {function['Name']}({', '.join(arguments)})"
-            + (" const" if signature.is_const else "") + (" final" if function["Final"] else "") + ";")

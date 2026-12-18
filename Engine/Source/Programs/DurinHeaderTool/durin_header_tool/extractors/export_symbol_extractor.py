@@ -2,7 +2,7 @@ import logging
 import time
 from dataclasses import replace
 
-from durin_header_tool.extractors.declaration_reader import read_declarations
+from durin_header_tool.extractors.declaration_reader import read_export_symbols
 
 from durin_header_tool.model.export_info import (
     ExportedSymbolInfo, ModuleExportInfo, repeated_function_error, visible_functions,
@@ -19,7 +19,7 @@ def extract_header_export_symbols(
 ) -> dict[str, ExportedSymbolInfo]:
     header_start_time = time.perf_counter()
     logging.debug("[DHT] Export %s: parsing %s", module_name, header)
-    symbols = read_declarations(module_name, header)
+    symbols = read_export_symbols(module_name, header)
     elapsed_ms = (time.perf_counter() - header_start_time) * 1000.0
     logging.debug(
         "[DHT] Export %s: scanned %s (%d symbols) in %.0f ms",

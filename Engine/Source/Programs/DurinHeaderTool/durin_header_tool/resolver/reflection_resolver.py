@@ -104,28 +104,6 @@ def resolve_header_symbols(header: ReflectedHeaderInfo, symbols: ExportedSymbols
             resolve_property_types(prop, symbols, owner.namespace, header.header, owner.qualified_name)
 
 
-def resolve_property_symbol(
-    spellings: tuple[str, ...],
-    exported_symbols: ExportedSymbols | None,
-    *,
-    kinds: tuple[str, ...],
-    declaring_namespace: str = "",
-) -> str | None:
-    if not exported_symbols:
-        return None
-    ordered_spellings = (
-        *(spelling for spelling in spellings if "::" in spelling),
-        *(spelling for spelling in spellings if "::" not in spelling),
-    )
-    for spelling in dict.fromkeys(ordered_spellings):
-        if resolved := resolve_symbol_name(
-            spelling, exported_symbols,
-            declaring_namespace=declaring_namespace, kinds=kinds,
-        ):
-            return resolved
-    return None
-
-
 def resolve_symbol_name(
     short_or_qualified_name: str,
     symbols: ExportedSymbols,

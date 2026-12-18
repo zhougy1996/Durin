@@ -15,7 +15,7 @@ from durin_header_tool.model.reflection_generation import ReflectionHeaderGenera
 
 PHASE_STATE_ENVELOPE_SCHEMA_VERSION = 2
 EXPORT_PHASE_STATE_SCHEMA_VERSION = 5
-REFLECTION_PHASE_STATE_SCHEMA_VERSION = 3
+REFLECTION_PHASE_STATE_SCHEMA_VERSION = 4
 
 
 def canonical_json_bytes(value: object) -> bytes:
@@ -30,13 +30,6 @@ def canonical_json_bytes(value: object) -> bytes:
 
 def sha256_bytes(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
-
-
-def fingerprint_native_libclang(precomputed_fingerprint: str = "") -> str:
-    if precomputed_fingerprint:
-        return precomputed_fingerprint
-    import clang.cindex
-    return utils.calc_sha256(Path(clang.cindex.conf.get_filename()))
 
 
 @dataclass
@@ -127,7 +120,6 @@ class ReflectionPhaseState:
     module: str
     schema_version: int = REFLECTION_PHASE_STATE_SCHEMA_VERSION
     tool_fingerprint: str = ""
-    native_libclang_fingerprint: str = ""
     platform: str = ""
     runtime_variant: str = ""
     context_digest: str = ""
@@ -142,7 +134,6 @@ class ReflectionPhaseState:
         return {
             "SchemaVersion": self.schema_version,
             "ToolFingerprint": self.tool_fingerprint,
-            "NativeLibClangFingerprint": self.native_libclang_fingerprint,
             "Platform": self.platform,
             "RuntimeVariant": self.runtime_variant,
             "ContextDigest": self.context_digest,
@@ -163,8 +154,19 @@ class ReflectionPhaseState:
 
     @classmethod
     def from_json(cls, data: object) -> "ReflectionPhaseState":
+        if not isinstance(data, dict):
+            raise ValueError("Reflection phase payload must be an object.")
+        version = _integer(data, "SchemaVersion")
+        # Only output ownership survives migration. Never decode obsolete parser records.
+        if version != REFLECTION_PHASE_STATE_SCHEMA_VERSION:
+            return cls(
+                module=_string(data, "Module"),
+                schema_version=version,
+                generated_outputs=_output_names(data["GeneratedOutputs"], "GeneratedOutputs"),
+                pending_cleanup_outputs=_output_names(data["PendingCleanupOutputs"], "PendingCleanupOutputs"),
+            )
         expected = {
-            "SchemaVersion", "ToolFingerprint", "NativeLibClangFingerprint",
+            "SchemaVersion", "ToolFingerprint",
             "Platform", "RuntimeVariant", "ContextDigest", "Module",
             "DependencyExports", "ReflectHeaders", "ResultsByHeader",
             "GeneratedOutputs", "GeneratedOutputDigests", "PendingCleanupOutputs",
@@ -172,9 +174,8 @@ class ReflectionPhaseState:
         _require_exact_fields(data, expected, "reflection phase state")
         state = cls(
             module=_string(data, "Module"),
-            schema_version=_integer(data, "SchemaVersion"),
+            schema_version=version,
             tool_fingerprint=_string(data, "ToolFingerprint"),
-            native_libclang_fingerprint=_string(data, "NativeLibClangFingerprint"),
             platform=_string(data, "Platform"),
             runtime_variant=_string(data, "RuntimeVariant"),
             context_digest=_string(data, "ContextDigest"),
@@ -190,10 +191,6 @@ class ReflectionPhaseState:
             _nonempty_key(header, "ReflectHeaders"): FileFingerprint.from_json(raw)
             for header, raw in raw_fingerprints.items()
         }
-        # Keep output ownership for stale-file cleanup across schema changes.
-        # The generator rejects all cached work when the schema differs.
-        if state.schema_version != REFLECTION_PHASE_STATE_SCHEMA_VERSION:
-            return state
         raw_results = data["ResultsByHeader"]
         if not isinstance(raw_results, dict):
             raise ValueError("Reflection phase ResultsByHeader must be an object.")
@@ -224,7 +221,8 @@ def load_export_phase_state(module_name: str) -> ExportPhaseState | None:
 
 
 def load_reflection_phase_state(module_name: str) -> ReflectionPhaseState | None:
-    return _load_phase_state(reflection_state_path(module_name), "reflection", ReflectionPhaseState.from_json)
+    state = _load_phase_state(reflection_state_path(module_name), "reflection", ReflectionPhaseState.from_json)
+    return state if state and state.module == module_name else None
 
 
 def save_export_phase_state(state: ExportPhaseState) -> str:
@@ -311,7 +309,8 @@ def _output_names(value: object, field_name: str) -> list[str]:
         raise ValueError(f"Phase-state field '{field_name}' must be an array.")
     outputs: list[str] = []
     for output in value:
-        if not isinstance(output, str) or not output or "/" in output or "\\" in output:
+        if (not isinstance(output, str) or not output.endswith((".gen.h", ".gen.cpp"))
+                or any(c in output for c in ("/", "\\", ":", "\0"))):
             raise ValueError(f"Phase-state field '{field_name}' contains an invalid output name.")
         outputs.append(output)
     return sorted(set(outputs))

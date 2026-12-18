@@ -165,7 +165,6 @@ def test_workspace_preparation_loads_once_and_cleans_only_owned_variant(workspac
     for directory in [stale, *retained]:
         directory.mkdir(parents=True)
     monkeypatch.setattr(configs, "TOOL_FINGERPRINT", "")
-    monkeypatch.setattr(configs, "NATIVE_LIBCLANG_FINGERPRINT", "")
     monkeypatch.setattr(sys, "argv", [
         "DurinHeaderTool", "prepare_workspace_build",
         "--project-file", str(game), "--project-file", str(other),

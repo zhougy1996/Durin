@@ -94,7 +94,7 @@ def test_invalid_marker_stops_export(compare, tail):
 
 
 @pytest.mark.parametrize("source, error", [
-    ("#if NO_SUCH_MACRO\n#endif", "NO_SUCH_MACRO"),
+    ("#if NO_SUCH_MACRO\nDCLASS() class A {};\n#endif", "NO_SUCH_MACRO"),
     ("namespace { DSTRUCT() struct Hidden {}; }", "anonymous namespace"),
     ("DCLASS() class A { template<class T> DFUNCTION() void Run(T Value); };", "unsupported native"),
     ("DCLASS() class A { static DFUNCTION() void Run(); };", "unsupported native"),
@@ -141,26 +141,27 @@ def test_method_contract(compare):
     compare("DCLASS() class A { DFUNCTION() static void Run(); };", error="unsupported native")
 
 
-@pytest.mark.parametrize("target,variant,expected", [
-    ("Win64", "DurinEditor", "Editor"),
-    ("Win64", "DurinGame", "Game"),
-    ("Linux", "DurinGame", "LinuxType"),
-    ("MacOS", "DurinEditor", "MacType"),
-])
-def test_target_conditions_use_target_flags(compare, monkeypatch, target, variant, expected):
+@pytest.mark.parametrize("target", ["Win64", "MacOS", "Linux"])
+@pytest.mark.parametrize("variant,expected", [("DurinEditor", "Editor"), ("DurinGame", "Game")])
+def test_platform_independent_reflection(compare, monkeypatch, target, variant, expected):
     monkeypatch.setattr(config, "ARCH", target)
     monkeypatch.setattr(config, "RUNTIME_VARIANT", variant)
     result = compare("""
 #if defined(__linux__)
-DSTRUCT() struct LinuxType {};
+struct LinuxOnly {};
 #elif defined(__APPLE__)
-DSTRUCT() struct MacType {};
-#elif DURIN_WITH_EDITOR
+struct MacOnly {};
+#else
+struct Other {};
+#endif
+#if DURIN_WITH_EDITOR
 DSTRUCT() struct Editor {};
 #else
 DSTRUCT() struct Game {};
 #endif
 """)
+    info = parse_reflection_header("Fixture", "Public/Types.h")
+    assert [item.qualified_name for item in info.structs] == [expected]
     assert list(result) == [expected]
 
 
@@ -228,14 +229,14 @@ DCLASS() class Visible {
     assert list(result) == ["Visible"]
     assert [(f["Name"], f["Line"]) for f in result["Visible"].Functions] == [("Run", 17)]
     assert compare("#if 0\nDSTRUCT() struct Hidden {};\n#endif") == {}
-    compare("#if 0\n#if UNKNOWN\n#endif\n#endif", error="UNKNOWN")
+    assert compare("#if 0\n#if UNKNOWN\nDCLASS() class Hidden {};\n#endif\n#endif") == {}
 
 
 @pytest.mark.parametrize("tail", [
     "#if 0\n#elifdef _DHT_PARSER\n#endif", "#if 0\n#elifndef _WIN32\n#endif",
     "#if 1", "#endif", "#else", "#if 1\n#else\n#else\n#endif",
     "#if 1\n#endif extra", "#undef _DHT_PARSER",
-    "#if 1 \\\n && 1\n#endif", "#if 1 /* comment */ && 0\n#endif",
+    "#if 1 \\\n && 1\n#endif", "#if 1 /* comment */ && 0\nDCLASS() class B {};\n#endif",
 ])
 def test_unsupported_directives_discard_partial_results(compare, tail):
     compare("DSTRUCT() struct First {};\n" + tail, error="line|continuation")
@@ -505,3 +506,48 @@ DCLASS() class Owner {
 };
 """)
     assert [f["Name"] for f in raw["Owner"].Functions] == ["Run"]
+
+
+def test_mirror_declarations_exist_only_in_export(compare):
+    path = config.DURIN_ENGINE_PROJECT_DIR / "Source/Runtime/CoreDObject/Public/DObject/MirrorExportTypes.h"
+    raw = compare(path.read_text(encoding="utf-8"))
+    assert raw["Durin::DClass"].BaseQualifiedName == "DStructBase"
+    assert "Durin::DObject" in raw
+    info = parse_reflection_header("Fixture", "Public/Types.h")
+    assert not (info.classes or info.enums or info.structs)
+
+
+def test_same_line_owners_share_active_scopes_and_marker_positions(compare):
+    raw = compare("""
+namespace Root { inline namespace V1 {
+DSTRUCT() struct First {}; DSTRUCT() struct Second { GENERATED_BODY()
+#if 0
+    DPROPERTY(BadFlag) int Hidden;
+#endif
+    NATIVE_MACRO(Noise)
+    DPROPERTY() int32 Value;
+};
+} }
+""")
+    info = parse_reflection_header("Fixture", "Public/Types.h")
+    assert list(raw) == [item.qualified_name for item in info.structs]
+    first, second = info.structs
+    assert first.generated_body_line == 0 and second.generated_body_line == 3
+    assert second.namespace_path == raw["Root::V1::Second"].NamespacePath
+    assert second.namespace_path[-1].is_inline
+    assert [p.name for p in second.properties] == ["Value"]
+
+
+@pytest.mark.parametrize("marker", ["DCLASS()", "DPROPERTY()", "DFUNCTION()", "GENERATED_BODY()", "DMETA()"])
+def test_platform_condition_has_same_diagnostic_in_both_phases(compare, marker):
+    source = f"#ifdef _WIN32\n#else\n{marker}\n#endif"
+    compare(source, error="line 1: #ifdef _WIN32.*at line 3")
+    with pytest.raises(ValueError, match="line 1: #ifdef _WIN32.*at line 3"):
+        parse_reflection_header("Fixture", "Public/Types.h")
+
+
+def test_named_intrinsic_spellings_share_the_reflection_signature(compare):
+    raw = compare("DCLASS() class Owner { DFUNCTION() unsigned int Read(signed char Input); };")
+    signature = raw["Owner"].Functions[0]["Signature"]
+    assert signature.result.kind == "UInt32"
+    assert signature.parameters[0][0].kind == "Int8"

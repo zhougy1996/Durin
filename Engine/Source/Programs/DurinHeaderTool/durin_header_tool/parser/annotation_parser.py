@@ -1,17 +1,18 @@
-from collections.abc import Iterable
+"""Validate reflection annotations directly against the active source snapshot."""
+from functools import lru_cache
 from dataclasses import dataclass
 import re
 
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.script_exposure import script_exposure
-from durin_header_tool.parser.source_context import HeaderSourceContext, source_context_for
+from durin_header_tool.parser.source_context import HeaderSourceContext
 
 # Marker order determines which invalid annotation is diagnosed first.
 _MARKERS = ("DMETA", "DCLASS", "DSTRUCT", "DENUM", "DPROPERTY", "DFUNCTION", "GENERATED_BODY")
 _MARKER = r"\b(" + "|".join(_MARKERS) + r")\b"
 # Uppercase names can have mixed-case suffixes, e.g. parameter counts.
 MACRO_CALL = r"\b(?P<call>[A-Z][A-Z0-9]*_\w+|[A-Z][A-Z0-9]+)\b(?=\s*(?:\(|/[/*]))"
-_EDIT = re.compile(r"^[ \t]*#[ \t]*include\b[^\r\n]*|" + _MARKER + r"\s*\(|" + MACRO_CALL, re.M)
+_CALL = re.compile(_MARKER + r"\s*\(")
 _EMBEDDED = re.compile(_MARKER + r"|#")
 
 
@@ -56,23 +57,25 @@ class _ClassSpecifiers:
     legacy_names: tuple[str, ...] = ()
 
 
-def _annotation_payload(prefix: str, payload: str) -> str:
-    payload = payload.strip().replace("\\", "\\\\").replace('"', '\\"')
-    return f'{prefix},{payload}' if payload else prefix
-
-
-def annotation_fields(entries: Iterable[str]) -> tuple[tuple[str, str | None], ...]:
-    # Preserve duplicates and distinguish bare flags from explicitly empty values.
+@lru_cache(maxsize=512)
+def _payload_fields(payload: str) -> tuple[tuple[str, str | None], ...]:
+    # Validation and model construction share immutable fields, never source locations.
+    if not payload:
+        return ()
     fields = []
-    for entry in entries:
+    for entry in CppSourceScanner(payload).split_macro_arguments():
         key, sep, value = entry.partition("=")
         fields.append((key.strip(), value.strip() if sep else None))
     return tuple(fields)
 
 
-def _macro_arguments(payload: str, location: str) -> list[str]:
+def annotation_entries(annotation: str) -> tuple[tuple[str, str | None], ...]:
+    return _payload_fields(annotation.partition(",")[2].strip())
+
+
+def _validated_fields(payload: str, location: str) -> tuple[tuple[str, str | None], ...]:
     try:
-        return CppSourceScanner(payload).split_macro_arguments()
+        return _payload_fields(payload.strip())
     except ValueError as error:
         raise ValueError(f"{location}: {error}") from None
 
@@ -114,19 +117,16 @@ def _property_name_list(raw_value: str, key: str, location: str) -> list[str]:
 
 def _validate_property_payload(payload: str, line: int, column: int) -> None:
     location = f"DPROPERTY at line {line}, column {column}"
-    seen_keys: set[str] = set()
-    for raw_entry in _macro_arguments(payload, location):
-        key, separator, raw_value = raw_entry.strip().partition("=")
-        key = key.strip()
+    seen_legacy_names = False
+    for key, value in _validated_fields(payload, location):
         if key != "LegacyNames":
             continue
-        if not separator:
+        if value is None:
             raise ValueError(f"{location}: {key} requires a value")
-        if key in seen_keys:
+        if seen_legacy_names:
             raise ValueError(f"{location}: duplicate {key} metadata")
-        seen_keys.add(key)
-        if key == "LegacyNames":
-            _property_name_list(raw_value, key, location)
+        seen_legacy_names = True
+        _property_name_list(value, key, location)
 
 
 def _display_name_from_payload(payload: str, macro_name: str, line: int, column: int) -> str:
@@ -134,7 +134,7 @@ def _display_name_from_payload(payload: str, macro_name: str, line: int, column:
     if not payload.strip():
         return ""
 
-    fields = annotation_fields(_macro_arguments(payload, location))
+    fields = _validated_fields(payload, location)
 
     display_name = ""
     seen_keys: set[str] = set()
@@ -180,22 +180,17 @@ def _class_specifiers_from_payload(
     if not payload.strip():
         return _ClassSpecifiers()
 
-    entries = _macro_arguments(payload, location)
-
     is_abstract = False
     no_class_default_object = False
     metadata: dict[str, str] = {}
     legacy_names: list[str] = []
     seen_metadata: set[str] = set()
-    for raw_entry in entries:
-        entry = raw_entry.strip()
-        if not entry:
+    for key, raw_value in _validated_fields(payload, location):
+        if not key and raw_value is None:
             raise ValueError(f"{location}: empty class specifier")
-        key, separator, raw_value = entry.partition("=")
-        key = key.strip()
         if key.startswith("Script"):
             continue  # validated and retained by script_exposure
-        if not separator:
+        if raw_value is None:
             if key not in ("Abstract", "NoClassDefaultObject"):
                 raise ValueError(f"{location}: unsupported class specifier '{key}'")
             if key == "Abstract":
@@ -216,7 +211,6 @@ def _class_specifiers_from_payload(
         if key == "LegacyNames":
             legacy_names = _qualified_name_list(raw_value, key, location)
             continue
-        raw_value = raw_value.strip()
         match = re.fullmatch(r'"((?:\\.|[^"\\])*)"', raw_value)
         if not match:
             raise ValueError(f"{location}: {key} requires a quoted string")
@@ -231,96 +225,65 @@ def _class_specifiers_from_payload(
     )
 
 
+def function_metadata(payload: str, location: str) -> dict:
+    fields = _validated_fields(payload, location)
+    result = script_exposure(fields, {"ScriptCallable", "ScriptName", "ScriptNoExport"}, location)
+    for key, value in fields:
+        if key.startswith("Script"):
+            continue
+        if key in result:
+            raise ValueError(f"{location}: duplicate {key}")
+        if key == "CallInEditor" and value is None:
+            result[key] = True
+        elif key in ("Category", "DisplayName", "ToolTip") and value is not None:
+            match = re.fullmatch(r'"((?:\\.|[^"\\])*)"', value)
+            if not match:
+                raise ValueError(f"{location}: {key} requires a quoted string")
+            result[key] = CppSourceScanner.unescape_string_literal(match.group(1))
+        else:
+            raise ValueError(f"{location}: unsupported function specifier '{key}'")
+    return result
+
+
 @dataclass
-class _AnnotationUses:
+class AnnotationUses:
+    classes: dict[int, _ClassSpecifiers]
     metadata: dict[int, _DMetaUse]
-    function_lines: list[int]
+    functions: dict[int, dict]
 
 
-def _replacement(macro: str, payload: str, line: int, column: int, uses: _AnnotationUses) -> str:
-    if macro == "GENERATED_BODY":
-        return "void DHT_GENERATED_BODY();"
-
-    prefix = macro
-    if macro == "DCLASS":
-        _class_specifiers_from_payload(payload, line, column)
-    elif macro == "DPROPERTY":
-        _validate_property_payload(payload, line, column)
-    elif macro == "DFUNCTION":
-        from durin_header_tool.parser.function_parser import function_metadata
-        function_metadata(payload, f"DFUNCTION at line {line}, column {column}")
-    else:
-        _display_name_from_payload(payload, macro, line, column)
-        if macro == "DMETA":
-            use_id = len(uses.metadata)
-            uses.metadata[use_id] = _DMetaUse(line, column)
-            prefix = f"DMETA:{use_id}"
-
-    if macro == "DFUNCTION":
-        uses.function_lines.append(line)
-    annotation = f'__attribute__((annotate("{_annotation_payload(prefix, payload)}")))'
-    if macro in ("DCLASS", "DSTRUCT", "DENUM"):
-        return f"{annotation} void DHT_{macro[1:]}_{line}_{column}();"
-    return annotation
-
-
-def _make_dht_parse_source(source: str, *, context: HeaderSourceContext | None = None,
-                           local_macros=()) -> tuple[str, _AnnotationUses]:
-    context = source_context_for(source, context)
+def validate_annotations(context: HeaderSourceContext) -> AnnotationUses:
+    """Validate active marker payloads in diagnostic priority order, keyed by source offset."""
     source, scanner = context.source, context.scanner
-    uses = _AnnotationUses({}, [])
-    pieces = []
+    uses = AnnotationUses({}, {}, {})
     pending = {name: [] for name in _MARKERS}
-    search = copied = 0
-    while match := _EDIT.search(source, search):
+    search = 0
+    while match := _CALL.search(source, search):
         search = match.end()
         if not scanner.is_code_position(match.start()):
-            continue
-        if match["call"]:
-            # A raw call without a semicolon can swallow Clang's next annotation.
-            end = standalone_macro_end(context, match)
-            if end is not None:
-                search = end
-                next_token = skip_trivia(context, end)
-                if match["call"] not in local_macros and _EMBEDDED.match(source, next_token):
-                    pieces.append(source[copied:end] + ";")
-                    copied = end
-            continue
-        macro = match[1]
-        if macro is None:
-            # Drop the include, leaving the original newline in the next slice.
-            pieces.append(source[copied:match.start()])
-            copied = search
             continue
         line, column = scanner.line_column(match.start())
         if source[match.start() - column + 1:match.start()].lstrip().startswith("#"):
             continue
         close = scanner.find_matching_parenthesis(match.end() - 1)
-        pieces.append(source[copied:match.start()])
-        pending[macro].append((len(pieces), match, close, line, column))
-        pieces.append("")
+        pending[match[1]].append((match, close, line, column))
         if close is not None:
-            search = copied = close + 1
+            search = close + 1
 
-    # Fill the reserved slots in validation order without rescanning edited text.
     for macro, calls in pending.items():
-        for slot, match, close, line, column in calls:
+        for match, close, line, column in calls:
             if close is None:
                 raise ValueError(f"{macro} at line {line}, column {column}: missing closing ')'")
             payload = source[match.end():close]
-            text = _replacement(macro, payload, line, column, uses)
-            text = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
-            pieces[slot] = text + "\n" * source.count("\n", match.start(), close)
-    if not pieces:
-        return source, uses
-    pieces.append(source[copied:])
-    return "".join(pieces), uses
-
-
-def make_dht_parse_source(source: str) -> str:
-    return _make_dht_parse_source(source)[0]
-
-
-def _dmeta_use_id(annotation: str) -> int | None:
-    match = re.match(r"^DMETA:(\d+)(?:,|$)", annotation)
-    return int(match.group(1)) if match else None
+            offset = match.start()
+            if macro == "DCLASS":
+                uses.classes[offset] = _class_specifiers_from_payload(payload, line, column)
+            elif macro == "DPROPERTY":
+                _validate_property_payload(payload, line, column)
+            elif macro == "DFUNCTION":
+                uses.functions[offset] = function_metadata(payload, f"DFUNCTION at line {line}, column {column}")
+            elif macro != "GENERATED_BODY":
+                _display_name_from_payload(payload, macro, line, column)
+                if macro == "DMETA":
+                    uses.metadata[offset] = _DMetaUse(line, column)
+    return uses

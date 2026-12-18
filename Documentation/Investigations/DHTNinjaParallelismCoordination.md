@@ -1,13 +1,13 @@
 # DHT And Ninja Parallelism Coordination
 
 **Status:** Open  
-**Last reviewed:** 2026-07-27
+**Last reviewed:** 2026-12-19
 
 ## Scope And Verdict
 
 DurinHeaderTool and Ninja currently make parallelism decisions independently.
 Ninja counts one module-level DHT custom command as one job, while that Python
-process can create several libclang parser processes that Ninja cannot see.
+process can create several Python parser workers that Ninja cannot see.
 The `durin_dht` pool limits how many parent commands may coexist, but it neither
 charges their parser children against Ninja's global budget nor lends unused DHT
 capacity back to compilation.
@@ -79,11 +79,13 @@ idle compiler slots.
 **Impact:** changing only `DURIN_DHT_JOB_POOL_SIZE`, `DURIN_DHT_WORKERS`, or the
 DurinDevTool job count may improve one workload snapshot while regressing another.
 
-### P2 — Engine exposes enough parse work to benefit from dynamic borrowing
+### P2 — The benefit of dynamic borrowing needs remeasurement
 
-The Engine module currently declares 25 reflected headers. Its full export and
-reflection commands each parse those headers independently and select four
-workers under the current threshold policy.
+The July 2026 measurements below predate the
+[shared source reader](../Development/Tooling/ReflectionGeneration.md).
+The measured Engine module had 25 reflected headers and used four workers
+for each phase. Repeat the comparison with the current parser before using
+these figures to choose a scheduling policy.
 
 Two recorded full-generation samples from the existing Ninja log were:
 
@@ -166,7 +168,7 @@ Ninja graph:
 Each parser process then consumes one ordinary Ninja job, making the existing
 DurinDevTool job count the single CPU budget. Header edges provide the best
 incremental granularity and enough ready work for Engine to fill the machine.
-Fixed shards can reduce Python/libclang startup cost, but need per-header cache
+Fixed shards can reduce Python startup cost, but need per-header cache
 checks inside each shard and expose less scheduling flexibility.
 
 This direction requires a larger DHT/CMake refactor than a shared jobserver. It
@@ -200,7 +202,7 @@ Ninja toolchain must remain unchanged.
   combines Ninja edge timings with isolated parser measurements.
 - Peak memory and memory-bandwidth behavior at higher parser concurrency have
   not been measured.
-- Python startup, libclang loading, and configuration loading costs for
+- Python startup and configuration loading costs for
   per-header Ninja edges have not been measured.
 - Jobserver fairness between ready Ninja compilation edges and waiting DHT
   parser children needs a prototype; CPU utilization alone does not prove a

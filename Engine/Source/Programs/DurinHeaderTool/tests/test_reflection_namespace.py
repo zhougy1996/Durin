@@ -5,7 +5,6 @@ import traceback
 from pathlib import Path
 from unittest import mock
 
-import clang.cindex
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,12 +32,7 @@ from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
 )
-from durin_header_tool.parser.reflection_parser import (
-    _parse_translation_unit,
-    _scan_generated_body_line,
-    make_dht_parse_source,
-    parse_reflection_header,
-)
+from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.parser import property_parser, reflection_parser
 from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
@@ -351,7 +345,6 @@ namespace Beta
             mock.patch.object(configs, "get_module_config", return_value=config),
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
             mock.patch.object(utils, "get_module_dht_output_dir", return_value=self.dht_output_dir),
-            mock.patch("durin_header_tool.parser.property_parser._get_annotation", return_value=""),
         ):
             header_info = parse_reflection_header("Fixture", header)
 

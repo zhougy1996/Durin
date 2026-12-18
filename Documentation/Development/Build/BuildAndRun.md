@@ -90,8 +90,8 @@ uses a standard-library-only fallback until the prepared environment is ready.
 `setup --color never` and `NO_COLOR` disable that styling as usual.
 
 In a normal checkout, `DevTool setup` creates `.venv` and installs the pinned
-Python dependencies from `requirements.txt` (including the `clang.cindex`
-bindings and native `libclang` library). It then installs the pinned Tracy
+Python dependencies from `requirements.txt`. DHT reads source directly and
+requires no LLVM installation. Setup then installs the pinned Tracy
 profiler and capture tool package on supported platforms (currently Windows).
 Existing matching tools are reused; unsupported platforms report a skip. Use
 `DevTool setup --non-interactive --skip-development-tools` for CI or build-only
@@ -460,7 +460,7 @@ In particular, clean removes CMake-owned DHT exports, generated sources/headers,
 and stamps, but preserves each module's versioned phase state under
 `<Project>/Intermediate/Build/<Platform>/<RuntimeVariant>/<Module>/DHTState/`. An
 unchanged `rebuild all` can therefore reconstruct those outputs from
-validated state records without invoking libclang. DHT's INFO summaries report
+validated state records without reparsing headers. DHT's INFO summaries report
 parsed and rematerialized header counts; an unchanged warm reconstruction should
 report zero parses.
 

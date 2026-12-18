@@ -9,7 +9,6 @@ from durin_header_tool import io as utils
 from durin_header_tool.cache.phase_state import (
     ReflectionPhaseState,
     canonical_json_bytes,
-    fingerprint_native_libclang,
     load_reflection_phase_state,
     save_reflection_phase_state,
     sha256_bytes,
@@ -123,7 +122,6 @@ def _reflection_state_contract_changed(
     return (
         old_state.schema_version != new_state.schema_version
         or old_state.tool_fingerprint != new_state.tool_fingerprint
-        or old_state.native_libclang_fingerprint != new_state.native_libclang_fingerprint
         or old_state.module != new_state.module
         or old_state.runtime_variant != new_state.runtime_variant
         or old_state.platform != new_state.platform
@@ -141,9 +139,6 @@ def make_new_reflection_state(
         runtime_variant=configs.RUNTIME_VARIANT,
         platform=configs.ARCH,
         tool_fingerprint=configs.TOOL_FINGERPRINT or TOOL_VERSION,
-        native_libclang_fingerprint=fingerprint_native_libclang(
-            configs.NATIVE_LIBCLANG_FINGERPRINT
-        ),
         context_digest=_reflection_cache_context_digest(),
         generated_outputs=sorted(generated_output_names(module_name, module_config.reflect_headers)),
     )

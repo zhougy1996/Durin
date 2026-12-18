@@ -38,6 +38,7 @@ class TestPythonEnvironmentLifecycle:
         restore = [str(python), '-m', 'ensurepip', '--upgrade']
         assert (restore in commands) == (not pip_available)
         install_index = next(index for index, command in enumerate(commands) if command[1:4] == ['-m', 'pip', 'install'])
+        assert install_index == len(commands) - 1
         if not pip_available:
             assert commands.index(restore) < install_index
         assert all('venv' not in command for command in commands)

@@ -1,6 +1,5 @@
 import json
 import multiprocessing
-import os
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -79,13 +78,21 @@ namespace SpawnWorker
         encoding="utf-8",
     )
 
-    # Exercise the actual CLI and its spawned interpreters without the Python bindings.
-    (tmp_path / "clang.py").write_text("raise AssertionError('Export imported clang')", encoding="utf-8")
+    # Exercise the real CLI and spawned workers with the same project configuration.
     for name in (producer, module_name):
         subprocess.run(
             [sys.executable, "-m", "durin_header_tool", "generate_module_export_file",
-             "-m", name, "--project-file", str(project_file), "--workers", "2", "--tool-fingerprint", "cli-without-clang"],
-            cwd=ROOT, env={**os.environ, "PYTHONPATH": str(tmp_path)}, check=True,
+             "-m", name, "--project-file", str(project_file), "--workers", "2", "--tool-fingerprint", "cli-export"],
+            cwd=ROOT, check=True,
+        )
+
+    # Force a fresh parse in each mode.
+    for workers in ("1", "2"):
+        subprocess.run(
+            [sys.executable, "-m", "durin_header_tool", "generate_reflection_files",
+             "-m", module_name, "--project-file", str(project_file), "--workers", workers,
+             "--tool-fingerprint", "cli-reflection-" + workers],
+            cwd=ROOT, check=True,
         )
 
     previous_projects = dict(configs.project_config.PROJECT_CONFIGS)

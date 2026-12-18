@@ -55,11 +55,11 @@ Current SDK releases include Vulkan Memory Allocator. With an older SDK, update
 it or place VulkanMemoryAllocator's `vk_mem_alloc.h` under the SDK's
 `Include/vma` directory, then rerun setup.
 
-### The virtual environment or libclang is missing or inconsistent
+### The virtual environment is missing or inconsistent
 
-Rerun setup first. The root `requirements.txt` pins both the `clang.cindex`
-bindings and the matching native `libclang` package. Do not install unrelated
-system site-packages into `.venv`.
+Rerun setup in the main checkout to install the packages pinned in
+`requirements.txt`. DHT uses its own source reader. An older environment
+may still contain libclang. Its presence does not affect DHT generation.
 
 If `.venv` was created by an unsupported Python version and setup cannot repair
 it, remove only that repository-local `.venv` after confirming no process is

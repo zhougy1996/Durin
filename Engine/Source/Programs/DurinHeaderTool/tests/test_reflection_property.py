@@ -5,7 +5,6 @@ import traceback
 from pathlib import Path
 from unittest import mock
 
-import clang.cindex
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,13 +35,11 @@ from durin_header_tool.model.reflection_info import (
     ReflectedPropertyInfo,
 )
 from durin_header_tool.parser.reflection_parser import (
-    _parse_translation_unit,
-    _scan_generated_body_line,
     _validate_property_legacy_names,
-    make_dht_parse_source,
     parse_reflection_header,
 )
 from durin_header_tool.parser import property_parser, reflection_parser
+from durin_header_tool.parser.annotation_parser import annotation_entries
 from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
@@ -67,31 +64,23 @@ class TestReflectionProperties:
         assert len(definitions) == 1, f"Expected one property definition for {marker}"
         return definitions[0]
 
-    def test_header_property_context_scans_wrapper_aliases_once(self):
+    def test_aliases_are_collected_once_at_their_declaration_scope(self):
+        context = property_parser.HeaderPropertyContext
         with (
-            mock.patch.object(
-                property_parser,
-                "_object_wrapper_alias_names",
-                wraps=property_parser._object_wrapper_alias_names,
-            ) as aliases,
+            mock.patch.object(context, "record_alias", autospec=True, side_effect=context.record_alias) as aliases,
             mock.patch.object(configs, "get_module_config", return_value=self.module_config),
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
         ):
             parse_reflection_header("Fixture", self.header, exported_symbols=self.symbols)
+        assert [call.args[2] for call in aliases.call_args_list] == ["Durin", "Fixture"]
 
-        assert [call.args[1].template_name for call in aliases.call_args_list] == [
-            "TSoftObjectPtr", "TWeakObjectPtr",
-        ]
-
-    def test_property_annotation_entries_are_parsed_once(self):
+    def test_property_annotation_entries_keep_flags_and_values(self):
         annotation = 'DPROPERTY, Edit, DisplayName = "Value"'
-        property_parser._annotation_entries.cache_clear()
 
         prop = ReflectedPropertyInfo("Value", ValueType("Float"))
         property_parser._apply_property_annotation(prop, annotation)
 
-        assert property_parser._annotation_entries(annotation) == (("Edit", None), ("DisplayName", '"Value"'))
-        assert property_parser._annotation_entries.cache_info().misses == 1
+        assert annotation_entries(annotation) == (("Edit", None), ("DisplayName", '"Value"'))
 
     def test_metadata_keeps_quoted_delimiters_and_extension_order(self):
         annotation = (
@@ -201,7 +190,7 @@ class TestReflectionProperties:
         )
 
 
-    def test_ast_and_source_properties_share_qualified_symbol_policy(self):
+    def test_source_properties_resolve_in_their_declaring_namespace(self):
         struct_symbol = ExportedSymbolInfo(
             Kind="struct",
             ShortName="FData",
@@ -223,38 +212,10 @@ class TestReflectionProperties:
             enum_symbol.QualifiedName: enum_symbol,
         }
 
-        struct_type = mock.Mock()
-        struct_type.spelling = "FData"
-        struct_type.get_canonical.return_value.spelling = "Alpha::FData"
-        struct_type.get_declaration.return_value.kind = clang.cindex.CursorKind.STRUCT_DECL
-        struct_type.get_size.return_value = 16
-        ast_struct = property_parser._classify_ast_type(struct_type, symbols, "")
-        source_struct = _make_property_from_spelling("Data", "Alpha::FData", symbols)
-
-        enum_type = mock.Mock()
-        enum_type.spelling = "EMode"
-        enum_type.get_canonical.return_value.spelling = "EMode"
-        enum_declaration = enum_type.get_declaration.return_value
-        enum_declaration.kind = clang.cindex.CursorKind.ENUM_DECL
-        enum_declaration.spelling = "EMode"
-        enum_type.get_size.return_value = 4
-        with mock.patch.object(
-            property_parser,
-            "_qualified_name",
-            return_value="Alpha::EMode",
-        ):
-            ast_enum = property_parser._classify_ast_type(enum_type, symbols, "")
-        source_enum = _make_property_from_spelling("Mode", "Alpha::EMode", symbols)
-
-        assert (ast_struct.kind, ast_struct.target) == (
-            source_struct.kind,
-            source_struct.referenced_type,
-        )
-        assert (ast_enum.kind, ast_enum.target) == (
-            source_enum.kind,
-            source_enum.referenced_type,
-        )
-
+        for name, kind in (("FData", "Struct"), ("EMode", "Enum")):
+            local = _make_property_from_spelling("Value", name, symbols, declaring_namespace="Alpha")
+            explicit = _make_property_from_spelling("Value", f"Alpha::{name}", symbols)
+            assert local.value_type == explicit.value_type == ValueType(kind, f"Alpha::{name}")
 
     def test_property_flags_metadata_and_typed_struct_registration_are_generated(self):
         assert (

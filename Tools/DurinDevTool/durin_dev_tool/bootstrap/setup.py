@@ -161,22 +161,6 @@ def ensure_python_environment(
         cwd=repository_root,
         command_io=command_io,
     )
-    run_command(
-        [
-            str(python),
-            "-c",
-            (
-                "import clang.cindex, sys; from clang import native; "
-                "from pathlib import Path; "
-                "names = {'win32': ('libclang.dll',), "
-                "'darwin': ('libclang.dylib',)}.get(sys.platform, ('libclang.so',)); "
-                "raise SystemExit(0 if "
-                "any((Path(native.__file__).parent / name).is_file() for name in names) else 1)"
-            ),
-        ],
-        cwd=repository_root,
-        command_io=command_io,
-    )
     command_io.out(f'Python environment is ready: "{python}"')
     return python
 

@@ -90,20 +90,20 @@ Reflected modules also keep two persistent phase-state bundles under
 checksummed canonical JSON records. Their
 identity includes the DHT SHA-256 fingerprint, platform, runtime
 variant, module, normalized logical header, current header content, and the
-phase-specific parser/generator context. Only Reflection tracks the native
-libclang fingerprint. Reflection state v3 stores export file
-digests once per module. Each header record holds generated text and counts.
-Older reflection results are regenerated while the output inventory remains
+phase-specific parser/generator context. Reflection state v4 stores export
+file digests once per module. Each header record holds generated text and
+counts. On a schema mismatch, DHT retains only the module identity and the
+validated lists of generated and pending output names. These lists remain
 available for stale-file cleanup. Ordinary included-header
 contents are intentionally absent because DHT parses each reflected header
-against its hermetic prelude and exported-symbol model.
+using its own source snapshot and exported-symbol model.
 
 The phase state is reconstruction data, not a generated compiler input. CMake
 owns the public export, generated source, generated header, and command-stamp
 outputs, but does not list `DHTState` as an output, byproduct, or dependency. Consequently,
 `clean` and `rebuild` may delete every generated DHT output while retaining
-valid bundle records; DHT rematerializes missing outputs without libclang
-parses. DurinDevTool project `purge` owns the enclosing runtime-variant
+valid bundle records; DHT rematerializes missing outputs without reparsing
+headers. DurinDevTool project `purge` owns the enclosing runtime-variant
 intermediate root and removes the cache, so the next generation is deliberately
 cold.
 
@@ -172,24 +172,18 @@ During configuration, CMake hashes the tracked DHT Python package together with
 and export/reflection build commands depend on the resulting fingerprint. The
 fingerprint is also passed into DHT's persistent phase bundles,
 so a tool implementation change invalidates both CMake's build edge and DHT's
-internal cache. When the bundled libclang is available, CMake hashes it once
-per configuration and passes its fingerprint only to Reflection. Without a
-precomputed fingerprint, Reflection hashes the library locally. Export works
-without libclang installed. Changes to schema, parser/generator context,
-platform, runtime variant, and current-header content cause cache misses
+internal cache. Both phases use the same tool fingerprint. Changes to schema,
+parser/generator context, platform, runtime variant and header content cause cache misses
 deterministically. A change to the set or digest of any tracked export,
 including the module's own export, invalidates every reflected header in that
 module. A newly exported name can shadow an earlier unqualified lookup even
 when the previous target is unchanged. With stable exports and generation
 context, an isolated header edit only requires parsing that header.
 
-DHT's hermetic parser context also derives predefined platform/compiler macros
-from its declared target. Win64 defines the repository's MSVC/Win32 parser
-assumptions; MacOS defines Apple, Mach, and arm64 identities without defining
-Win32 or MSVC. Each context also supplies an explicit Clang target triple so
-host built-ins cannot leak into synthetic target parsing. The parser-context
-version and phase-state platform identity
-invalidate cached parses when this contract changes.
+Export and Reflection use the same platform-independent source reader.
+DHT flags select editor and editor-only data for the runtime variant.
+Platform conditions cannot select reflection markers. The target platform
+still participates in module selection, output paths and cache identity.
 
 ## Game deployment declarations and completed receipts
 
