@@ -671,7 +671,7 @@ Baseline gaps (recorded before implementation; current progress is owned by the 
 | Deployment selection is partly inferred from existing DLLs | Stage globs engine DLLs and supplements plugin inventories with PE imports | Complete target receipts, including dynamically loaded modules and runtime files |
 | Native explicit loads require operator knowledge | Sandbox PlayerPawn loads `GrayboxPawn` by string; exports needed an extra `--root` | Persisted project Cook rules or tracked asset references |
 | Target configuration follows the Cook host | [PluginCook.cpp](../../Engine/Source/Runtime/Projects/Private/PluginCook.cpp) captures host configuration | Separate tool-host identity, Game build identity and Cook target policy |
-| User output is beside the executable | [RuntimeStorage.cpp](../../Engine/Source/Runtime/Launch/Private/RuntimeStorage.cpp) | Writable per-user data independent of installation location |
+| User output is beside the executable | `RuntimeStorage.cpp` used [FPaths::LaunchSavedDir](../../Engine/Source/Runtime/Core/Private/Misc/Paths.cpp), which defaults to `Saved/` beside the executable | Writable per-user data independent of installation location |
 | Product staging logic is implemented in a source-development wrapper | `durin_dev_tool/stage.py` owns selection/copy/publication policy; current export scripts select targets manually | Engine-owned service/worker with shared request/result contracts and thin clients |
 
 ## Goal And Scope
