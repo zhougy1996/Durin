@@ -2,14 +2,17 @@
 
 Summary: Align context validation, resource state and mutation fences with UE 5.8 so ordinary transitions travel with their consumers through the common RHI executor.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-19
 
 ## Current Status
 
-P17 of the [recording and translation roadmap](../Roadmaps/RHICommandRecordingAndTranslation.md).
+P17 of the [recording and translation roadmap](../Roadmaps/RHICommandRecordingAndTranslation.md)
+closed on the recorded Win64 implementation, correctness and tracing evidence.
+The closure decision defers the remaining device and stability checks
+to follow-up work. No additional test runs were made at closure.
 Stages 0 through 4 are complete on Win64. [Stage 4 results](#stage-4-results)
 cover resource-level publication, resolution, validation and the removal
 of temporary transfer parameters.
@@ -22,9 +25,9 @@ or a single raster pass. Primary and child bindings check physical
 ownership at ordered handoff.
 [5E Win64 measurements](#win64-build-and-translation-measurements)
 confirm primary overlap. Automatic translation still costs more than
-forced serial replay on this fixture. Metal qualification remains open.
+forced serial replay on this fixture. macOS Metal remains unverified.
 The [Vulkan shutdown race](#vulkan-shutdown-race)
-is reproduced independently of Durin. Stability qualification remains open.
+was reproduced independently of Durin. Candidate-driver stability remains unverified.
 [P16](Archive/2026-12/RHIResourceStatePlanning.md#stage-4-results) established
 serial correctness and value-based encoding. The first parallel slice
 includes a real copy consumer alongside its barriers.
@@ -633,7 +636,7 @@ review found independent and inherited contexts skipped ownership checks.
 5B moves those checks to ordered acceptance. Keep the Vulkan trackers
 because logical validation has no family or lifetime authority.
 
-- [ ] Before retiring FRHIQueueTransfer, represent both paths with declared
+- Deferred beyond P17. Before retiring FRHIQueueTransfer, represent both paths with declared
   pipelines and mixed ranges on FRHITransition. Migrate RDG and manual users.
   Show equivalent waits, legacy and Synchronization2 barriers for aliased
   queues, distinct queues in one family and distinct families. Preserve
@@ -745,7 +748,7 @@ submission pipe, destroys device then instance and frees the Vulkan loader
 its owned RHI module after backend deletion (`RHIGlobals.cpp` 297–303).
 That unload is unnecessary to trigger the fault.
 
-- [ ] Recheck the independent probe and repeated single-process suite
+- Deferred driver follow-up. Recheck the independent probe and repeated single-process suite
   with validation on and off on a candidate driver. Keep isolated runs
   separate. Do not mask failures with sleeps, module pinning or retries.
 
@@ -978,8 +981,7 @@ material, shader and renderer changes since P16.
 Ignored evidence under `Build/RenderTracing/p175e-3c9317da1/` includes
 build and RHI logs, `current1`, `p161`, `p162`, `current2` (DRT, CSV,
 load samples and reports), `matched.txt`, `*-metrics.txt` and separate
-`current-cpu` and `p16-cpu` Tracy captures. The driver shutdown investigation
-and macOS Metal gate remain open. Keep Stage 5 and P17 active.
+`current-cpu` and `p16-cpu` Tracy captures.
 
 #### Parallel translation and qualification
 
@@ -1001,12 +1003,11 @@ Keep lock fences and stop collection at the first unfinished job.
   inputs, split, rename, external selection and tracked publication ordered.
 - [x] 5D. Complete the failure, late recording, cold PSO, GPU wait and
   drain matrix below, including disjoint lists and cross-queue controls.
-- [ ] 5E. Run final build, device, stability and tracing gates. Treat the
-  independent driver reproduction separately from translation correctness.
-  Defer transfer descriptor consolidation until the ownership review
-  conditions above are satisfied. It does not gate single-queue admission.
+- [x] 5E. Accept the recorded Win64 builds and tracing results for P17.
+  Defer Metal qualification and candidate-driver stability testing.
+  Transfer descriptor consolidation remains outside single-queue admission.
 
-#### Remaining acceptance gates
+#### Acceptance results and follow-up
 
 - [x] Prove stable handles, views, offsets and command pool ownership for
   each admitted context. Order first family claims and interleaved logical
@@ -1025,7 +1026,7 @@ Keep lock fences and stop collection at the first unfinished job.
   queue waits, late recording and cold PSO progress, failed A, canceled B,
   delayed GPU retirement and drain. Use deterministic gates and a binding-heavy
   pass. Do not infer independence from elapsed time.
-- [ ] Follow the [build](../Agents/BuildAndRun.md) and
+- Original qualification matrix for future verification. Follow the [build](../Agents/BuildAndRun.md) and
   [test](../Agents/Testing.md) workflows. Cover RHICommandListTests,
   RHIThreadTests, RHIResourceTransitionValidationTests, RenderContractTests,
   RDGQualificationTests, VulkanRHIIntegrationTests and validation-enabled

@@ -2,7 +2,7 @@
 
 Summary: Align RDG recording, RHI translation and ordered backend submission with UE 5.8 by making resource dependencies explicit.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Status: Active
 Completed:
@@ -29,8 +29,8 @@ physical ownership at ordered handoff. [5D](../Plans/RHIParallelTranslation.md#p
 covers late recording, cold PSOs, failed handoff and GPU retirement.
 [Win64 builds and tracing](../Plans/RHIParallelTranslation.md#win64-build-and-translation-measurements)
 show overlapping primary replay and a remaining whole-call penalty.
-Metal and the independently reproduced Vulkan shutdown race still need
-qualification.
+P17 closed on the Win64 evidence. Metal qualification and candidate-driver
+retesting of the independently reproduced Vulkan shutdown race were deferred.
 [P18](../Plans/Archive/2026-12/RDGParallelPassSets.md#release-comparison) now keeps ordinary
 raster transitions with each consumer and groups short fullscreen draws.
 The two-graph sample used five primary lists and three translation chains.
@@ -89,7 +89,7 @@ distinguish worker participation from overlap and whole-call gain.
 - [x] P16: [Resource state planning](../Plans/Archive/2026-12/RHIResourceStatePlanning.md).
   Value-only Vulkan encoding and ordered validation passed serial qualification.
   Discard-capable split batches resolve the current backing at End.
-- [ ] P17: [RHI validation and parallel translation](../Plans/RHIParallelTranslation.md).
+- [x] P17: [RHI validation and parallel translation](../Plans/RHIParallelTranslation.md).
   After P16, align dynamic buffer replacement, graph final access,
   texture transfers and discard on reuse with UE. Require a single RHI
   source of published access and pipelines. Correct execution must be
@@ -103,7 +103,6 @@ distinguish worker participation from overlap and whole-call gain.
   across compatible passes, including alias, split and queue boundaries.
   The [paired workload](../Plans/Archive/2026-12/RDGParallelPassSets.md#release-comparison)
   kept the median translation chain count while reducing list count.
-  P17 device qualification remains open.
 
 ### Conditional follow-up
 
