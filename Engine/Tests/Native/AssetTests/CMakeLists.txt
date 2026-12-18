@@ -9,17 +9,13 @@ durin_add_native_test(AssetRuntimeLifecycleTests
 
 set(_durin_asset_package_modules engine)
 set(_durin_asset_package_libraries)
-set(_durin_asset_package_runtime_policy)
 if(DURIN_WITH_EDITOR)
 	list(APPEND _durin_asset_package_modules asset-maintenance asset-tools durin-ed)
 	list(APPEND _durin_asset_package_libraries AssetMaintenance AssetTools DurinEd)
-	set(_durin_asset_package_runtime_policy HEAVY_RUNTIME_RATIONALE
-		"Editor package unload options exercise transaction-buffer retention and reset through a headless editor context.")
 endif()
 
 durin_add_native_test(AssetPackageTests
 	DOMAINS asset-package
-	${_durin_asset_package_runtime_policy}
 	MODULES ${_durin_asset_package_modules}
 	LIBRARIES Core CoreDObject Engine ${_durin_asset_package_libraries}
 	SOURCES
@@ -66,8 +62,9 @@ if(DURIN_WITH_EDITOR)
 	)
 else()
 	durin_exclude_native_test_sources(
-		RATIONALE "Cook family fixtures require authored editor asset preparation."
-		SOURCES Private/CookFunctionalTests.cpp Private/TargetPlatformTests.cpp)
+		Private/CookFunctionalTests.cpp
+		Private/TargetPlatformTests.cpp
+	)
 endif()
 
 if(DURIN_WITH_EDITOR)
@@ -91,9 +88,8 @@ if(DURIN_WITH_EDITOR)
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 		)
 	else()
-		durin_exclude_native_test_sources(
-			RATIONALE "The pilot allocation probe currently qualifies Mach-O C++ allocation interposition only."
-			SOURCES Private/AsyncTaskPilotQualificationTests.cpp)
+		# The allocation probe relies on Mach-O interposition.
+		durin_exclude_native_test_sources(Private/AsyncTaskPilotQualificationTests.cpp)
 	endif()
 	durin_add_native_test(AssetImportDataTests
 		DOMAINS asset-import
@@ -113,11 +109,10 @@ if(DURIN_WITH_EDITOR)
 
 else()
 	durin_exclude_native_test_sources(
-		RATIONALE "Asset import services and their test fixtures are editor-only."
-		SOURCES Private/AsyncTaskPilotLifecycleTests.cpp
-			Private/AsyncTaskPilotQualificationTests.cpp
-			Private/AssetImportDataTests.cpp
-			Private/AssetImportTests.cpp
+		Private/AsyncTaskPilotLifecycleTests.cpp
+		Private/AsyncTaskPilotQualificationTests.cpp
+		Private/AssetImportDataTests.cpp
+		Private/AssetImportTests.cpp
 	)
 endif()
 

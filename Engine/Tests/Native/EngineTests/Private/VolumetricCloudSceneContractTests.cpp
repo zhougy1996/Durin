@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -15,7 +16,7 @@
 #include "Engine/Engine.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "NativeDObjectTestSupport.h"
 #include "RendererModule.h"
 #include "RenderResource.h"
@@ -28,7 +29,7 @@
 namespace Durin::Testing
 {
 #if DURIN_WITH_EDITOR
-	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 #else
 	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
 #endif

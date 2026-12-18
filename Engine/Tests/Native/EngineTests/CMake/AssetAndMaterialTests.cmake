@@ -32,38 +32,32 @@ durin_add_native_test(DerivedDataCacheTests
 	MODULES derived-data-cache
 	SOURCES Private/DerivedDataCacheTests.cpp
 	LIBRARIES Core CoreDObject Engine DerivedDataCache
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises the Developer-only derived-data cache contract."
+	EDITOR_ONLY
 	INCLUDE_DIRECTORIES "${DURIN_PROJECT_SOURCE_DIR}/Developer/DerivedDataCache/Private"
 )
 
 durin_add_native_test(DerivedDataBuildTests
 	DOMAINS derived-data
 	MODULES derived-data-cache
-	SOURCES Private/DerivedDataBuildTests.cpp Private/DerivedDataBuildOutputTests.cpp Private/DerivedDataBuildFunctionTests.cpp Private/DerivedDataBuildExecutionTests.cpp Private/DerivedDataBuildSessionTests.cpp
+	SOURCES Private/DerivedDataBuildTests/TestEnvironment.cpp
+		Private/DerivedDataBuildTests.cpp Private/DerivedDataBuildOutputTests.cpp Private/DerivedDataBuildFunctionTests.cpp Private/DerivedDataBuildExecutionTests.cpp Private/DerivedDataBuildSessionTests.cpp
 	LIBRARIES Core DerivedDataCache
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Exercises authoring-only build definitions and cache execution without Engine."
+	EDITOR_ONLY
 	INCLUDE_DIRECTORIES "${DURIN_PROJECT_SOURCE_DIR}/Developer/DerivedDataCache/Private"
 )
 
 durin_add_native_test(AssetDetailCustomizationTests
 	DOMAINS property-editor asset-workflow
 	MODULES durin-ed texture-editor material-editor
-	STACKS editor
 	SOURCES Private/Editor/AssetDetailCustomizationTests.cpp
 	LIBRARIES Core CoreDObject Engine DurinEd TextureEditor MaterialEditor
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Exercises registered asset layouts through the shared editor property and transaction services."
-	HEAVY_RUNTIME_RATIONALE "Links concrete asset editors to verify their shared layouts and undo behavior."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(EditorPropertyTests
 	DOMAINS property-editor
 	MODULES durin-ed
-	STACKS editor
 	SOURCES
 		Private/EditorPropertyTests/TestEnvironment.cpp
 		Private/Editor/SoftObjectPropertyViewTests.cpp
@@ -72,15 +66,12 @@ durin_add_native_test(EditorPropertyTests
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/DurinEd/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises DurinEd property customization behavior."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(EditorObjectTests
 	DOMAINS editor-operation property-editor
 	MODULES durin-ed
-	STACKS editor
 	SOURCES
 		Private/EditorObjectTests/TestEnvironment.cpp
 		Private/Editor/TransactionRecordTests.cpp
@@ -98,17 +89,13 @@ durin_add_native_test(EditorObjectTests
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/DurinEd/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses DurinEd transaction buffers and property editing."
-	HEAVY_RUNTIME_RATIONALE "Links DurinEd for object transactions without starting asset or shader services."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(EditorOperationTests
 	DOMAINS editor-operation tools
 	MODULES asset-tools durin-ed mona
-	STACKS editor
 	PRIVATE_SOURCE_OWNER DurinEd
-	PRIVATE_SOURCE_RATIONALE "Exercises synchronous initialization through its owning module without exporting private startup controls."
 	PRIVATE_SOURCES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/DurinEd/Private/Editor/EditorInitialization.cpp
 	SOURCES
@@ -120,19 +107,13 @@ durin_add_native_test(EditorOperationTests
 		Private/Editor/FactoryTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetTools DurinEd Mona
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises editor asset operations, subsystem lifetimes and tool invocation without an application host."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(EditorAssetWorkflowTests
 	DOMAINS asset-workflow
 	MODULES asset-maintenance asset-tools content-browser durin-ed main-frame texture-editor
-	STACKS editor
 	PRIVATE_SOURCE_OWNER TextureEditor
-	PRIVATE_SOURCE_RATIONALE
-		"Exercise the private TextureEditor details provider through Content Browser selection."
 	SOURCES
 		Private/EditorAssetWorkflowTests/TestEnvironment.cpp
 		Private/Editor/AssetMaintenanceContractTests.cpp
@@ -171,9 +152,7 @@ durin_add_native_test(EditorAssetWorkflowTests
 		bc7enc_rdo::bc7enc_rdo
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	COMPILE_DEFINITIONS TEXTUREEDITOR_EXPORTS
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises editor asset workflows across DurinEd and Mona UI models."
+	EDITOR_ONLY
 )
 
 # Async import owns a process separate from compatibility audit tests, which
@@ -181,9 +160,7 @@ durin_add_native_test(EditorAssetWorkflowTests
 durin_add_native_test(TextureImportWorkflowTests
 	DOMAINS asset-workflow texture
 	MODULES texture-editor asset-forge-builtins
-	STACKS editor
 	PRIVATE_SOURCE_OWNER TextureEditor
-	PRIVATE_SOURCE_RATIONALE "Exercises the private import queue, persistence retry, and async teardown lifecycle."
 	SOURCES
 		Private/TextureImportWorkflowTests/TestEnvironment.cpp
 		Private/Editor/TextureFileImportTests.cpp
@@ -194,30 +171,22 @@ durin_add_native_test(TextureImportWorkflowTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/TextureEditor/Private
 	LIBRARIES Core CoreDObject Engine AssetTools AssetForgeBuiltins DurinEd TextureCompressor MeshBuilder
 		bc7enc_rdo::bc7enc_rdo
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Exercises editor-only texture factories and import policy."
-	HEAVY_RUNTIME_RATIONALE "Uses native texture compilation and editor asset persistence without an application host."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(ContentBrowserDataTests
  DOMAINS asset-workflow
  MODULES asset-tools content-browser-data content-browser-asset-data-source content-browser-file-data-source durin-ed
- STACKS editor
  SOURCES Private/Editor/ContentBrowserDataTests.cpp
  LIBRARIES Core CoreDObject Engine DurinEd ContentBrowserData ContentBrowserAssetDataSource ContentBrowserFileDataSource AssetTools
  INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
- REQUIRES editor
- REQUIREMENT_RATIONALE "Exercises reflected editor data providers and real mounted file mutations."
- HEAVY_RUNTIME_RATIONALE "Uses the editor service and asset runtime lifetime."
+ EDITOR_ONLY
 )
 
 durin_add_native_test(ContentBrowserWorkflowTests
 	DOMAINS asset-workflow
 	MODULES content-browser
-	STACKS editor
 	PRIVATE_SOURCE_OWNER ContentBrowser
-	PRIVATE_SOURCE_RATIONALE
-		"ContentBrowser-owned workflow white-box coverage avoids exporting model and operation implementations."
 	SOURCES
 		Private/ContentBrowserWorkflowTests/TestEnvironment.cpp
 		Private/Editor/ContentBrowserExtensionRegistryTests.cpp
@@ -263,52 +232,38 @@ durin_add_native_test(ContentBrowserWorkflowTests
 		${_durin_content_browser_private}
 		${DURIN_PROJECT_ROOT_DIR}/Source/Editor/AssetTools/Private
 	COMPILE_DEFINITIONS CONTENTBROWSER_EXPORTS
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises ContentBrowser asset workflows across Engine Asset, DurinEd, and Mona UI models."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(AssetReferenceStoreTests
 	DOMAINS asset-reference
 	MODULES durin-ed level-editor
-	STACKS editor
 	PRIVATE_SOURCE_OWNER LevelEditor
-	PRIVATE_SOURCE_RATIONALE
-		"LevelEditor-owned project reference-store white-box coverage avoids exporting private settings symbols."
 	SOURCES Private/Editor/ProjectDefaultLevelReferenceStoreTests.cpp Private/Editor/ProjectGameSettingsTests.cpp
 	PRIVATE_SOURCES ${_durin_level_editor_private}/Settings/ProjectDefaultLevelReferenceStore.cpp
 	INCLUDE_DIRECTORIES
 		${_durin_level_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises production external asset-reference stores."
+	EDITOR_ONLY
 	LIBRARIES Core CoreDObject Engine AssetTools DurinEd
 )
 
 durin_add_native_test(EditorHierarchyTests
 	DOMAINS hierarchy
 	MODULES level-editor
-	STACKS editor
 	PRIVATE_SOURCE_OWNER LevelEditor
-	PRIVATE_SOURCE_RATIONALE
-		"LevelEditor-owned hierarchy model white-box coverage avoids exporting its private model implementation."
 	SOURCES Private/Editor/WorldOutlinerHierarchyModelTests.cpp
 	PRIVATE_SOURCES ${_durin_level_editor_private}/Panels/WorldOutlinerHierarchyModel.cpp
 	INCLUDE_DIRECTORIES ${_durin_level_editor_private}
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises the deterministic Level Editor hierarchy model without editor startup."
+	EDITOR_ONLY
 	LIBRARIES Core CoreDObject Engine
 )
 
 durin_add_native_test(LevelMutationTests
 	DOMAINS world
 	MODULES durin-ed
-	STACKS editor
 	SOURCES
 		Private/LevelMutationTests/TestEnvironment.cpp
 		Private/Editor/EditorActorAttachmentTests.cpp
@@ -316,16 +271,13 @@ durin_add_native_test(LevelMutationTests
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine DurinEd
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/DurinEd/Private
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises transaction-backed Actor and Component structural mutations."
+	EDITOR_ONLY
 )
 
 # Shared material domains select whole targets; each suite and native source has one owner.
 durin_add_native_test(MaterialCompilerTests
 	DOMAINS material material-compiler
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	STACKS editor renderer
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialCompilerTests/TestEnvironment.cpp
@@ -360,16 +312,12 @@ durin_add_native_test(MaterialCompilerTests
 		TextureEditor
 		MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises typed expression validation, detached IR normalization, and complete shader compilation."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialFunctionTests
 	DOMAINS material material-function
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	STACKS editor renderer
 	TIMEOUT 300
 	SOURCES Private/Materials/MaterialFunctionTests.cpp
 	INCLUDE_DIRECTORIES
@@ -399,10 +347,7 @@ durin_add_native_test(MaterialFunctionTests
 		TextureEditor
 		MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises authored material-function recipes, expansion, dependencies, and interface contracts."
+	EDITOR_ONLY
 )
 
 set(_material_graph_water_libraries)
@@ -414,7 +359,6 @@ endif()
 durin_add_native_test(MaterialGraphEditingTests
 	DOMAINS material material-editing material-graph-editing
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	STACKS editor renderer
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialGraphEditingTests/TestEnvironment.cpp
@@ -454,10 +398,7 @@ durin_add_native_test(MaterialGraphEditingTests
 		${_material_graph_water_libraries}
 	COMPILE_DEFINITIONS ${_material_graph_water_definitions}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises material and function graph commands, inference, and transaction replay."
+	EDITOR_ONLY
 )
 unset(_material_graph_water_libraries)
 unset(_material_graph_water_definitions)
@@ -465,28 +406,21 @@ unset(_material_graph_water_definitions)
 durin_add_native_test(AssetEditorFamilyTests
 	DOMAINS asset-workflow material texture static-mesh
 	MODULES durin-ed material-editor texture-editor static-mesh-editor asset-tools
-	STACKS editor renderer
 	PRIVATE_SOURCE_OWNER TextureEditor
-	PRIVATE_SOURCE_RATIONALE "Checks per-document 2D/volume preview selection across shared-controller reload and reset without exporting test APIs."
 	SOURCES Private/Editor/AssetEditorFamilyTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/TextureEditor/Private
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MonaCore Mona MonaImGui
 		DurinEd AssetTools AssetForgeBuiltins MaterialEditor TextureEditor StaticMeshEditor MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Exercises reflected editor definitions and real feature session lifetimes."
-	HEAVY_RUNTIME_RATIONALE "Creates deterministic material, texture and mesh assets without requiring a window or GPU."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialEditorInteractionTests
 	RUNTIME_ONLY_TARGETS TextureCompressor
-	RUNTIME_ONLY_RATIONALE "Material preview fixtures load TextureCompressor dynamically for texture and cube builds."
 	DOMAINS material material-editing material-editor-interaction
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	STACKS editor renderer
 	PRIVATE_SOURCE_OWNER MaterialEditor
-	PRIVATE_SOURCE_RATIONALE "Exercises MaterialEditor-owned private widgets without exporting test-only APIs."
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialEditorInteractionTests/TestEnvironment.cpp
@@ -532,18 +466,13 @@ durin_add_native_test(MaterialEditorInteractionTests
 		MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises material editor canvas, property panels, and preview interaction."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialEditingPersistenceTests
 	DOMAINS material material-editing material-editing-persistence
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	STACKS editor renderer
 	PRIVATE_SOURCE_OWNER MaterialEditor
-	PRIVATE_SOURCE_RATIONALE "Exercises MaterialEditor-owned private widgets without exporting test-only APIs."
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialEditingPersistenceTests/TestEnvironment.cpp
@@ -583,16 +512,12 @@ durin_add_native_test(MaterialEditingPersistenceTests
 		$<TARGET_NAME_IF_EXISTS:Water>
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises material editing sessions, workspace documents, and package persistence."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialRuntimeTests
 	DOMAINS material material-runtime
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	STACKS editor renderer
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialRuntimeTests/TestEnvironment.cpp
@@ -605,7 +530,6 @@ durin_add_native_test(MaterialRuntimeTests
 		Private/Materials/MaterialProgramPublicationTests.cpp
 		Private/Materials/MaterialParameterCollectionTests.cpp
 	RUNTIME_ONLY_TARGETS TextureCompressor
-	RUNTIME_ONLY_RATIONALE "Material texture/import fixtures load TextureCompressor dynamically."
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_level_editor_private}
@@ -634,18 +558,13 @@ durin_add_native_test(MaterialRuntimeTests
 		TextureEditor
 		MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises material inheritance, publication, render binding, and CPU scene integration."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialCompileLifecycleTests
 	DOMAINS material material-compilation
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	STACKS editor renderer
 	PRIVATE_SOURCE_OWNER MaterialEditor
-	PRIVATE_SOURCE_RATIONALE "Exercises MaterialEditor-owned private widgets without exporting test-only APIs."
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialCompileLifecycleTests/TestEnvironment.cpp
@@ -688,10 +607,7 @@ durin_add_native_test(MaterialCompileLifecycleTests
 		MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	COMPILE_DEFINITIONS MATERIALEDITOR_EXPORTS
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises asynchronous compiler scheduling, owner cancellation, editor apply, and shutdown."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialShaderReloadTests
@@ -699,16 +615,13 @@ durin_add_native_test(MaterialShaderReloadTests
 	MODULES engine renderer shader-build
 	SOURCES Private/Materials/MaterialShaderReloadTests.cpp
 	RUNTIME_ONLY_TARGETS TextureCompressor
-	RUNTIME_ONLY_RATIONALE "Water material loading builds the detail normal texture in the isolated reload fixture."
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Developer/DerivedDataCache/Private
 	LIBRARIES Core CoreDObject Engine RenderCore Renderer ShaderBuild DerivedDataCache $<TARGET_NAME_IF_EXISTS:Water>
 	COMPILE_DEFINITIONS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Reloads authored shaders against installed material resources."
-	HEAVY_RUNTIME_RATIONALE "Uses an isolated process to bind a writable shader tree before shader mounts freeze."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialCompileShutdownTests
@@ -720,15 +633,12 @@ durin_add_native_test(MaterialCompileShutdownTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Developer/ShaderBuild/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine RenderCore Renderer ShaderBuild DerivedDataCache
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Exercises terminal shutdown of authored material compilation in its own process."
-	HEAVY_RUNTIME_RATIONALE "Imports Renderer Shader registrations for detached material compilation without starting a renderer."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialCookTests
 	DOMAINS material material-cook
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	STACKS editor renderer
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialCookTests/TestEnvironment.cpp
@@ -761,13 +671,9 @@ durin_add_native_test(MaterialCookTests
 		MeshBuilder
 		$<TARGET_NAME_IF_EXISTS:Water>
 	RUNTIME_ONLY_TARGETS TextureCompressor
-	RUNTIME_ONLY_RATIONALE "Cook loads the texture build provider for material parameter assets."
 	COMPILE_DEFINITIONS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises material cooking, function dependency fingerprints, and cooked-only loading."
+	EDITOR_ONLY
 )
 
 if(WIN32 AND NOT DURIN_WITH_EDITOR)
@@ -776,12 +682,10 @@ if(WIN32 AND NOT DURIN_WITH_EDITOR)
 		DOMAINS material material-cook
 		MODULES engine renderer vulkan-rhi
 		BACKENDS vulkan
-		STACKS renderer
 		SOURCES Private/Materials/MaterialCookGameDrawTests.cpp
 		INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-		HEAVY_RUNTIME_RATIONALE "Replays an Editor Cook corpus in a runtime-only Vulkan process and verifies both material draws by readback."
 	)
 	durin_add_native_test(MaterialGamePreparationTests
 		DOMAINS material material-cook
@@ -791,14 +695,14 @@ if(WIN32 AND NOT DURIN_WITH_EDITOR)
 	)
 else()
 	durin_exclude_native_test_sources(
-		RATIONALE "Exercises cooked-only preparation and drawing in a Win64 Game process."
-		SOURCES Private/Materials/MaterialGamePreparationTests.cpp Private/Materials/MaterialCookGameDrawTests.cpp)
+		Private/Materials/MaterialGamePreparationTests.cpp
+		Private/Materials/MaterialCookGameDrawTests.cpp
+	)
 endif()
 
 durin_add_native_test(MaterialPackageTests
 	DOMAINS material material-package
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
-	STACKS editor renderer
 	TIMEOUT 300
 	SOURCES Private/Materials/MaterialPackageTests.cpp
 	INCLUDE_DIRECTORIES
@@ -829,17 +733,13 @@ durin_add_native_test(MaterialPackageTests
 		MeshBuilder
 		TextureCompressor
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises authored material package persistence, texture dependencies, and schema rejection."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialQualificationTests
 	KIND qualification
 	DOMAINS material render-performance
 	MODULES engine material-editor renderer
-	STACKS editor renderer
 	TIMEOUT 900
 	SOURCES Private/Materials/MaterialQualificationTests.cpp
 	INCLUDE_DIRECTORIES
@@ -871,15 +771,12 @@ durin_add_native_test(MaterialQualificationTests
 		StaticMeshEditor
 		TextureEditor
 		MeshBuilder
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Measures CPU material graph loading, layout, and shader compilation baselines."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(StaticMeshTests
 	DOMAINS static-mesh
 	MODULES asset-tools engine static-mesh-build level-editor static-mesh-editor
-	STACKS editor renderer
 	TIMEOUT 600
 	SOURCES
 		Private/Materials/StaticMeshImportTests.cpp
@@ -916,18 +813,13 @@ durin_add_native_test(StaticMeshTests
 		${CMAKE_SOURCE_DIR}/Engine/Source
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises renderer-backed static-mesh editing and derived data."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(StaticMeshMaterialTests
 	DOMAINS material material-binding static-mesh
 	MODULES asset-tools engine static-mesh-build level-editor static-mesh-editor
-	STACKS editor renderer
 	PRIVATE_SOURCE_OWNER LevelEditor
-	PRIVATE_SOURCE_RATIONALE
-		"Exercises LevelEditor-owned material slot customization without exporting private symbols."
 	TIMEOUT 300
 	SOURCES
 		Private/StaticMeshMaterialTests/TestEnvironment.cpp
@@ -959,27 +851,20 @@ durin_add_native_test(StaticMeshMaterialTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises imported mesh material slots, component bindings, and material slot editing."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(StaticMeshBuildQualificationTests
 	KIND qualification
 	DOMAINS static-mesh
 	MODULES engine static-mesh-build
-	STACKS renderer
 	TIMEOUT 600
 	SOURCES Private/StaticMeshBuildQualificationTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine MeshBuilder TextureCompressor AssetForgeBuiltins RenderCore Renderer
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Measures large authored static-mesh build, publication, cancellation, and residency costs."
+	EDITOR_ONLY
 )
 
 set(_durin_texture_test_include_directories
@@ -1007,10 +892,8 @@ durin_add_native_test(AssetCompatibilityAuditQualificationTests
 	KIND qualification
 	DOMAINS asset-workflow
 	MODULES asset-maintenance main-frame
-	STACKS editor
 	SOURCES Private/Editor/AssetCompatibilityAuditQualificationTests.cpp
 	INCLUDE_DIRECTORIES "${_durin_main_frame_private}"
 	LIBRARIES Core Engine AssetMaintenance MainFrame
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Measures the editor compatibility audit worker and presentation mailbox."
+	EDITOR_ONLY
 )

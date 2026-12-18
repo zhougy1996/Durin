@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -11,7 +12,8 @@
 #include <gtest/gtest.h>
 #include "GeometrySubmissionTestSupport.h"
 #include "LightSceneTestSupport.h"
-#include "EngineTestSupport.h"
+#include "AssetRegistry/Scan.h"
+#include "DObject/DObjectGlobals.h"
 #include "NativeTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
@@ -34,7 +36,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBaseline)

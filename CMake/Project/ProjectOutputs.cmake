@@ -62,84 +62,14 @@ function(durin_test_get_sandbox_dir target property_name out_var)
 	set(${out_var} "${sandbox_dir}" PARENT_SCOPE)
 endfunction()
 
-function(durin_test_register_runtime_only_dependencies target)
-	set(options)
-	set(one_value_args RATIONALE)
-	set(multi_value_args TARGETS FILES)
-	cmake_parse_arguments(
-		DURIN_RUNTIME_ONLY
-		"${options}"
-		"${one_value_args}"
-		"${multi_value_args}"
-		${ARGN}
-	)
-	if(DURIN_RUNTIME_ONLY_UNPARSED_ARGUMENTS)
-		message(FATAL_ERROR
-			"Unknown runtime-only dependency arguments for ${target}: "
-			"${DURIN_RUNTIME_ONLY_UNPARSED_ARGUMENTS}")
-	endif()
-	if(NOT TARGET "${target}")
-		message(FATAL_ERROR
-			"Cannot register runtime-only dependencies for missing target ${target}.")
-	endif()
-	if(NOT DURIN_RUNTIME_ONLY_TARGETS AND NOT DURIN_RUNTIME_ONLY_FILES)
-		message(FATAL_ERROR
-			"${target} runtime-only dependency registration requires TARGETS or FILES.")
-	endif()
-	if(NOT DURIN_RUNTIME_ONLY_RATIONALE)
-		message(FATAL_ERROR
-			"${target} runtime-only dependencies require a non-empty RATIONALE.")
-	endif()
-
-	set(_durin_runtime_only_targets)
-	foreach(_durin_runtime_only_target IN LISTS DURIN_RUNTIME_ONLY_TARGETS)
-		if(NOT TARGET "${_durin_runtime_only_target}")
-			message(FATAL_ERROR
-				"${target} names missing runtime-only target "
-				"${_durin_runtime_only_target}.")
-		endif()
-		durin_normalize_target_alias(
-			_durin_runtime_only_target
-			"${_durin_runtime_only_target}"
-		)
-		list(APPEND _durin_runtime_only_targets
-			"${_durin_runtime_only_target}")
-	endforeach()
-
-	set(_durin_runtime_only_files)
-	foreach(_durin_runtime_only_file IN LISTS DURIN_RUNTIME_ONLY_FILES)
-		if(_durin_runtime_only_file MATCHES "\\$<")
-			message(FATAL_ERROR
-				"${target} runtime-only file '${_durin_runtime_only_file}' uses "
-				"an unsupported generator expression.")
-		endif()
-		get_filename_component(_durin_runtime_only_file
-			"${_durin_runtime_only_file}" ABSOLUTE)
-		cmake_path(NORMAL_PATH _durin_runtime_only_file)
-		list(APPEND _durin_runtime_only_files "${_durin_runtime_only_file}")
-	endforeach()
-
-	set_property(TARGET "${target}" APPEND PROPERTY
-		DURIN_TEST_RUNTIME_ONLY_TARGETS ${_durin_runtime_only_targets})
-	set_property(TARGET "${target}" APPEND PROPERTY
-		DURIN_TEST_RUNTIME_ONLY_FILES ${_durin_runtime_only_files})
-endfunction()
-
-function(durin_test_collect_runtime_dependency_closure
-	target
-	out_targets
-	out_files
-	out_visited
-)
-	if(NOT TARGET "${target}")
-		message(FATAL_ERROR
-			"Cannot collect native-test runtime closure for missing target ${target}.")
-	endif()
-
+# Extra targets are modules loaded without an ordinary link edge.
+function(durin_test_collect_runtime_dependency_closure target out_targets out_files)
 	durin_collect_target_dependency_closure(_durin_visited_targets "${target}")
-	# Registration has already checked these roots and normalized their aliases.
-	get_property(_durin_runtime_only_targets TARGET "${target}" PROPERTY DURIN_TEST_RUNTIME_ONLY_TARGETS)
-	foreach(_durin_runtime_only_target IN LISTS _durin_runtime_only_targets)
+	foreach(_durin_runtime_only_target IN LISTS ARGN)
+		if(NOT TARGET "${_durin_runtime_only_target}")
+			message(FATAL_ERROR "${target} names missing runtime-only target ${_durin_runtime_only_target}.")
+		endif()
+		durin_normalize_target_alias(_durin_runtime_only_target "${_durin_runtime_only_target}")
 		if(_durin_runtime_only_target IN_LIST _durin_visited_targets)
 			message(FATAL_ERROR
 				"${target} lists linked target ${_durin_runtime_only_target} as "
@@ -147,8 +77,8 @@ function(durin_test_collect_runtime_dependency_closure
 		endif()
 	endforeach()
 
-	if(_durin_runtime_only_targets)
-		durin_extend_target_dependency_closure(_durin_visited_targets ${_durin_runtime_only_targets})
+	if(ARGN)
+		durin_extend_target_dependency_closure(_durin_visited_targets ${ARGN})
 	endif()
 
 	set(_durin_deploy_targets)
@@ -182,80 +112,17 @@ function(durin_test_collect_runtime_dependency_closure
 		endif()
 	endforeach()
 
-	get_target_property(_durin_runtime_only_files
-		"${target}" DURIN_TEST_RUNTIME_ONLY_FILES)
-	if(NOT _durin_runtime_only_files MATCHES "-NOTFOUND$")
-		list(APPEND _durin_deploy_files ${_durin_runtime_only_files})
-	endif()
-
 	list(REMOVE_DUPLICATES _durin_deploy_targets)
 	list(SORT _durin_deploy_targets)
 	list(REMOVE_DUPLICATES _durin_deploy_files)
 	list(SORT _durin_deploy_files)
 	set(${out_targets} "${_durin_deploy_targets}" PARENT_SCOPE)
 	set(${out_files} "${_durin_deploy_files}" PARENT_SCOPE)
-	set(${out_visited} "${_durin_visited_targets}" PARENT_SCOPE)
 endfunction()
 
 function(durin_test_register_runtime_dependency_closure target)
 	durin_test_collect_runtime_dependency_closure(
-		"${target}"
-		_durin_derived_targets
-		_durin_derived_files
-		_durin_visited_targets
-	)
-	set_property(TARGET "${target}" PROPERTY DURIN_TEST_RUNTIME_VISITED_TARGETS "${_durin_visited_targets}")
-
-	get_property(_durin_manual_targets TARGET "${target}" PROPERTY DURIN_TEST_MANUAL_RUNTIME_TARGETS)
-	get_property(_durin_manual_files TARGET "${target}" PROPERTY DURIN_TEST_MANUAL_RUNTIME_FILES)
-	foreach(_kind IN ITEMS targets files)
-		set(_durin_duplicate_${_kind})
-		foreach(_item IN LISTS _durin_manual_${_kind})
-			if(_item IN_LIST _durin_derived_${_kind})
-				list(APPEND _durin_duplicate_${_kind} "${_item}")
-			endif()
-		endforeach()
-	endforeach()
-
-	if(DEFINED ENV{DURIN_NATIVE_TEST_RUNTIME_CLOSURE_AUDIT})
-		foreach(_kind IN ITEMS targets files)
-			list(REMOVE_DUPLICATES _durin_manual_${_kind})
-			list(SORT _durin_manual_${_kind})
-			set(_durin_missing_${_kind} ${_durin_derived_${_kind}})
-			list(REMOVE_ITEM _durin_missing_${_kind} ${_durin_manual_${_kind}})
-			set(_durin_extra_${_kind} ${_durin_manual_${_kind}})
-			list(REMOVE_ITEM _durin_extra_${_kind} ${_durin_derived_${_kind}})
-		endforeach()
-		list(REMOVE_DUPLICATES _durin_duplicate_targets)
-		list(SORT _durin_duplicate_targets)
-		message(STATUS "[NativeTestRuntimeClosure] ${target}")
-		message(STATUS "  derived-targets=${_durin_derived_targets}")
-		message(STATUS "  derived-files=${_durin_derived_files}")
-		message(STATUS "  manual-targets=${_durin_manual_targets}")
-		message(STATUS "  manual-files=${_durin_manual_files}")
-		message(STATUS "  missing-targets=${_durin_missing_targets}")
-		message(STATUS "  missing-files=${_durin_missing_files}")
-		message(STATUS "  redundant-targets=${_durin_duplicate_targets}")
-		message(STATUS "  extra-targets=${_durin_extra_targets}")
-		message(STATUS "  extra-files=${_durin_extra_files}")
-	endif()
-
-	if(_durin_duplicate_targets)
-		list(JOIN _durin_duplicate_targets ", " _durin_duplicate_target_text)
-		message(FATAL_ERROR
-			"${target} manually deploys targets already provided by its derived "
-			"runtime closure: ${_durin_duplicate_target_text}. Remove the manual "
-			"declarations.")
-	endif()
-
-	if(_durin_duplicate_files)
-		list(JOIN _durin_duplicate_files ", " _durin_duplicate_file_text)
-		message(FATAL_ERROR
-			"${target} manually deploys files already provided by its derived "
-			"runtime closure: ${_durin_duplicate_file_text}. Remove the manual "
-			"declarations.")
-	endif()
-
+		"${target}" _durin_derived_targets _durin_derived_files ${ARGN})
 	durin_test_get_sandbox_dir("${target}" DURIN_TEST_BIN_DIR _durin_test_bin_dir)
 	foreach(_durin_deploy_target IN LISTS _durin_derived_targets)
 		durin_test_get_target_binary_deployment(
@@ -381,44 +248,6 @@ function(durin_test_get_runtime_file_deployment file_path test_bin_dir out_var)
 	endif()
 
 	set(${out_var} "${deployment_target}" PARENT_SCOPE)
-endfunction()
-
-function(durin_test_deploy_target_binary target dependent_target)
-	durin_normalize_target_alias(_durin_dependent_target "${dependent_target}")
-	set_property(TARGET "${target}" APPEND PROPERTY
-		DURIN_TEST_MANUAL_RUNTIME_TARGETS "${_durin_dependent_target}")
-	durin_test_get_sandbox_dir(${target} DURIN_TEST_BIN_DIR test_bin_dir)
-	durin_test_get_target_binary_deployment(
-		${dependent_target}
-		"${test_bin_dir}"
-		deployment_target
-	)
-	add_dependencies(${target} ${deployment_target})
-endfunction()
-
-function(durin_test_deploy_files_to_bin target file_list)
-	durin_test_get_sandbox_dir(${target} DURIN_TEST_BIN_DIR test_bin_dir)
-	foreach(file_path ${file_list})
-		get_filename_component(_durin_runtime_file "${file_path}" ABSOLUTE)
-		cmake_path(NORMAL_PATH _durin_runtime_file)
-		set_property(TARGET "${target}" APPEND PROPERTY
-			DURIN_TEST_MANUAL_RUNTIME_FILES "${_durin_runtime_file}")
-		durin_test_get_runtime_file_deployment(
-			"${file_path}"
-			"${test_bin_dir}"
-			deployment_target
-		)
-		add_dependencies(${target} ${deployment_target})
-	endforeach()
-endfunction()
-
-function(durin_test_deploy_runtime_files target dependent_target)
-	get_target_property(runtime_files ${dependent_target} DURIN_RUNTIME_DEPLOY_FILES)
-	if(NOT runtime_files OR runtime_files STREQUAL "runtime_files-NOTFOUND")
-		return()
-	endif()
-
-	durin_test_deploy_files_to_bin(${target} "${runtime_files}")
 endfunction()
 
 function(durin_test_deploy_files_to_data target file_list)

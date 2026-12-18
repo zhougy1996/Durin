@@ -8,6 +8,7 @@ namespace Durin::Testing
 {
 	class FObjectEnvironment final : public testing::Environment
 	{
+	public:
 		auto SetUp() -> void override { InitializeDObjectSystemForTests(); }
 	};
 }

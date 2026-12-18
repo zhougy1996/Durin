@@ -7,7 +7,8 @@
 #include "Physics/PhysicsCookHelper.h"
 #include "Physics/PhysicsMeshCompilation.h"
 
-#include "EngineTestSupport.h"
+#include "CoreGlobals.h"
+#include "DObject/DObjectGlobals.h"
 #include "StaticMeshTestAccess.h"
 #include "Asset/AssetCompilingManager.h"
 #include "StaticMesh/StaticMeshCompilation.h"

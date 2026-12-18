@@ -9,7 +9,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "EngineTestSupport.h"
 #include "Spline/SplineMeshDeformer.h"
 #include "StaticMesh/StaticMesh.h"
 

@@ -6,7 +6,6 @@
 #include "CoreMinimal.h"
 
 #include "NativeAssetBuildTestSupport.h"
-#include "EngineTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Modules/ModuleManager.h"
 #include "RenderingThread.h"

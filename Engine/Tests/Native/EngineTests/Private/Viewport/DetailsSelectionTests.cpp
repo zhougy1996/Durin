@@ -13,7 +13,7 @@
 #include "Engine/World.h"
 #include "MonaImGui.h"
 #include "Workspace/LevelEditorContext.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 
 #include <gtest/gtest.h>
 

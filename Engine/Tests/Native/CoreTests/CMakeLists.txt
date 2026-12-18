@@ -36,7 +36,6 @@ durin_target_enable_windows_long_paths(PlatformProcessFixture)
 durin_add_native_test(PlatformProcessContractTests
 	DOMAINS core
 	MODULES core
-	STACKS process
 	SOURCES Private/PlatformProcessTests.cpp
 	LIBRARIES Core
 	DEPENDENCIES PlatformProcessFixture
@@ -207,12 +206,9 @@ if(WIN32 OR APPLE)
 		KIND qualification
 		DOMAINS core
 		MODULES core
-		STACKS process
 		SOURCES Private/DynamicDllUnloadQualificationTests.cpp
 		INCLUDE_DIRECTORIES "${_durin_dynamic_unload_fixture_dir}"
 		LIBRARIES Core
-		RUNTIME_ONLY_RATIONALE
-			"The production module manager delay-loads the real unload fixture DLL by module name."
 		RUNTIME_ONLY_TARGETS DynamicUnloadFixture
 	)
 
@@ -220,19 +216,14 @@ if(WIN32 OR APPLE)
 		KIND qualification
 		DOMAINS core
 		MODULES core
-		STACKS process
 		SOURCES Private/DynamicDllUnloadFailureQualificationTests.cpp
 		INCLUDE_DIRECTORIES "${_durin_dynamic_unload_fixture_dir}"
 		LIBRARIES Core
-		RUNTIME_ONLY_RATIONALE
-			"The module manager loads the fixture DLL to check unload with live tasks and unsafe callers."
 		RUNTIME_ONLY_TARGETS DynamicUnloadFixture
 	)
 else()
 	durin_exclude_native_test_sources(
-		RATIONALE
-			"Physical dynamic-library unload qualification currently requires the Windows DLL fixture."
-		SOURCES Private/DynamicDllUnloadQualificationTests.cpp
-			Private/DynamicDllUnloadFailureQualificationTests.cpp
+		Private/DynamicDllUnloadQualificationTests.cpp
+		Private/DynamicDllUnloadFailureQualificationTests.cpp
 	)
 endif()

@@ -210,7 +210,7 @@ $directory = Join-Path 'Build/RenderTracing' (Get-Date -Format 'yyyyMMdd-HHmmss'
 $env:DURIN_RENDER_TRACE_DIR = (New-Item -ItemType Directory -Path $directory).FullName
 $env:DURIN_PROFILE_GBUFFER_TRANSLATION = 'trace'
 try {
-    .\DevTool.bat test MaterialRenderingVulkanTests FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping --preset Win64-Release-DurinEditor --timeout 1200 --report
+    .\DevTool.bat test MaterialRenderingVulkanTests FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping --preset Win64-Release-DurinEditor --report
     if ($LASTEXITCODE) { throw $LASTEXITCODE }
     python Engine/Tests/Native/EngineTests/Scripts/SummarizeTranslation.py $directory
     if ($LASTEXITCODE) { throw $LASTEXITCODE }

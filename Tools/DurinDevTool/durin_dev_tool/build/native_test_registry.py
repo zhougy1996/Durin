@@ -15,7 +15,7 @@ from .selection import preset_build_directory
 from .settings import default_build_paths
 
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 10
 REGISTRY_FILE_NAME = "DurinNativeTestRegistry.json"
 DOMAIN_PATTERN = re.compile(r"@[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
@@ -27,11 +27,8 @@ class NativeTestTarget:
     domains: tuple[str, ...]
     modules: tuple[str, ...]
     backends: tuple[str, ...]
-    stacks: tuple[str, ...]
     resource_locks: tuple[str, ...]
-    heavy_runtime: bool
     private_source_owner: str
-    private_source_rationale: str
 
     @property
     def ordinary(self) -> bool:
@@ -45,15 +42,6 @@ class NativeTestRegistry:
 
     def target(self, name: str) -> NativeTestTarget | None:
         return next((target for target in self.targets if target.name == name), None)
-
-
-@dataclass(frozen=True)
-class ResolvedSelection:
-    targets: tuple[NativeTestTarget, ...]
-
-    @property
-    def names(self) -> tuple[str, ...]:
-        return tuple(target.name for target in self.targets)
 
 
 def registry_path(context: BuildContext) -> Path:
@@ -123,11 +111,8 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
                 domains=_string_list(record, "domains", target=name),
                 modules=_string_list(record, "modules", target=name),
                 backends=_string_list(record, "backends", target=name),
-                stacks=_string_list(record, "stacks", target=name),
                 resource_locks=_string_list(record, "resourceLocks", target=name),
-                heavy_runtime=record.get("heavyRuntime") is True,
                 private_source_owner=str(record.get("privateSourceOwner", "")),
-                private_source_rationale=str(record.get("privateSourceRationale", "")),
             )
         )
     names = [target.name for target in targets]
@@ -136,50 +121,50 @@ def load_native_test_registry(context: BuildContext) -> NativeTestRegistry:
     return NativeTestRegistry(context.preset.name, tuple(targets))
 
 
-def resolve_configured_selection(context: BuildContext) -> ResolvedSelection:
-    """Resolve a run once from the configured build tree before building targets."""
+def resolve_configured_selection(context: BuildContext) -> tuple[NativeTestTarget, ...]:
     request = context.request
     if not isinstance(request, NativeTestRequest):
         raise BuildToolError("Native-test selection requires a test request.")
-    registry = load_native_test_registry(context)
-    if request.additional_targets:
-        return ResolvedSelection(tuple(
-            resolve_selection(registry, name).targets[0]
-            for name in (request.target, *request.additional_targets)
-        ))
-    selection = resolve_selection(registry, request.target)
-    if request.test_isolate and not selection.targets[0].ordinary:
+    targets = resolve_selection(load_native_test_registry(context), request.targets)
+    if request.test_isolate and not targets[0].ordinary:
         raise BuildToolError("--isolate requires an ordinary target.")
-    return selection
+    return targets
 
 
-def resolve_selection(registry: NativeTestRegistry, expression: str) -> ResolvedSelection:
-    if expression.casefold() == "all":
-        matches = tuple(target for target in registry.targets if target.ordinary)
-    elif expression.startswith("@"):
-        if not DOMAIN_PATTERN.fullmatch(expression):
-            raise BuildToolError("Use a single @domain such as @viewport.")
+def resolve_selection(registry: NativeTestRegistry, names: tuple[str, ...]) -> tuple[NativeTestTarget, ...]:
+    expression = names[0]
+    if expression.casefold() == "all" or expression.startswith("@"):
+        domain = None
+        if expression.startswith("@"):
+            if not DOMAIN_PATTERN.fullmatch(expression):
+                raise BuildToolError("Use a single @domain such as @viewport.")
+            domain = expression[1:]
         matches = tuple(
             target for target in registry.targets
-            if target.ordinary and expression[1:] in target.domains
+            if target.ordinary and (domain is None or domain in target.domains)
         )
-    else:
-        target = registry.target(expression)
+        if not matches:
+            raise BuildToolError(f'Native-test selection "{expression}" matched no ordinary targets.')
+        return matches
+
+    selected = []
+    for name in names:
+        target = registry.target(name)
         if target is None:
-            raise BuildToolError(f'Unknown native-test target "{expression}".',
+            raise BuildToolError(f'Unknown native-test target "{name}".',
                                  recovery="Run test list to inspect configured targets.")
-        matches = (target,)
-    if not matches:
-        raise BuildToolError(f'Native-test selection "{expression}" matched no ordinary targets.')
-    return ResolvedSelection(matches)
+        selected.append(target)
+    return tuple(selected)
 
 
 def filter_targets(registry: NativeTestRegistry, query: str = "") -> tuple[NativeTestTarget, ...]:
     normalized = query.casefold()
     if not normalized:
         return registry.targets
-    if normalized == "all" or query.startswith("@") or registry.target(query):
-        return resolve_selection(registry, query).targets
+    if normalized == "all" or query.startswith("@"):
+        return resolve_selection(registry, (query,))
+    if target := registry.target(query):
+        return (target,)
     if normalized == "private-sources":
         return tuple(
             target for target in registry.targets if target.private_source_owner
@@ -195,9 +180,7 @@ def filter_targets(registry: NativeTestRegistry, query: str = "") -> tuple[Nativ
                 *target.domains,
                 *target.modules,
                 *target.backends,
-                *target.stacks,
                 target.private_source_owner,
-                target.private_source_rationale,
             )
         ).casefold()
     )
@@ -209,9 +192,7 @@ def target_metadata_text(target: NativeTestTarget) -> str:
         f"domains={'+'.join(target.domains)}" if target.domains else "",
         f"modules={'+'.join(target.modules)}" if target.modules else "",
         f"backends={'+'.join(target.backends)}" if target.backends else "",
-        f"stacks={'+'.join(target.stacks)}" if target.stacks else "",
         f"locks={'+'.join(target.resource_locks)}" if target.resource_locks else "",
-        "heavy" if target.heavy_runtime else "",
         (
             f"private-source-owner={target.private_source_owner}"
             if target.private_source_owner

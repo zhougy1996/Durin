@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TypeAlias
+from typing import Literal, TypeAlias
 
 from .errors import BuildToolError
 from .models import Action, OutputMode
@@ -107,21 +107,17 @@ class RebuildRequest(BaseRequest):
 
 @dataclass(frozen=True)
 class NativeTestRequest(BaseRequest):
-    target: str = ""
+    targets: tuple[str, ...] = ()
     test_filter: str = ""
-    test_operation: str = "run"
-    test_query: str = ""
+    test_query: str | None = None
     test_isolate: bool = False
-    test_report_path: Path | None = None
-    test_timeout_seconds: int = 300
-    action: Action = Action.TEST
+    test_report: Path | Literal[True] | None = None
     test_parallel_jobs: int | None = None
-    test_report_enabled: bool = False
-    additional_targets: tuple[str, ...] = ()
+    action: Action = Action.TEST
 
     @property
     def requires_toolchain(self) -> bool:
-        return self.test_operation == "run"
+        return self.test_query is None
 
 
 @dataclass(frozen=True)
@@ -174,6 +170,8 @@ AnyRequest: TypeAlias = ConcreteRequest
 
 
 def request_target(request: AnyRequest) -> str:
-    if isinstance(request, (BuildRequest, RebuildRequest, NativeTestRequest)):
+    if isinstance(request, NativeTestRequest):
+        return " ".join(request.targets)
+    if isinstance(request, (BuildRequest, RebuildRequest)):
         return " ".join((request.target, *request.additional_targets))
     return ""

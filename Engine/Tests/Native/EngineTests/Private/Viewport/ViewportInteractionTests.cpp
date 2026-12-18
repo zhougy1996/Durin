@@ -3,6 +3,7 @@
 #include "NativeDObjectTestSupport.h"
 #include "LevelEditorTransformTargets.h"
 #include "Viewport/TransformProxy.h"
+#include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "Viewport/TransformGizmoStateTarget.h"

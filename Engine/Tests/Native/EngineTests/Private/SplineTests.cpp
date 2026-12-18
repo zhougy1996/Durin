@@ -17,7 +17,6 @@
 #include "DObject/Package.h"
 #include "Transactions/Transaction.h"
 #include "PropertyEditor/PropertyView.h"
-#include "EngineTestSupport.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Misc/Paths.h"

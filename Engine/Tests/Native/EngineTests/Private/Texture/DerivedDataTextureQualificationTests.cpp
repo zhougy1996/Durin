@@ -1,9 +1,11 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "DerivedDataRequestOwner.h"
 #include "Texture/Texture2DBuildDiagnostics.h"
-#include "EngineTestSupport.h"
+#include "Modules/ModuleTestSupport.h"
+#include "Modules/ModuleManager.h"
 #include "Misc/Paths.h"
 #include "NativeTestSupport.h"
 #include "NativeQualificationSupport.h"
@@ -24,7 +26,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment> Environments;
 }
 
 namespace

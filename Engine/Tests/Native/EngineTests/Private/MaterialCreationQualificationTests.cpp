@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -8,7 +9,9 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/ExplicitMaterialProgramTestFixture.h"
-#include "EngineTestSupport.h"
+#include "NativeTestSupport.h"
+#include "Modules/ModuleManager.h"
+#include "DObject/DObjectGlobals.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -28,7 +31,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 namespace Durin

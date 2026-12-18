@@ -6,7 +6,7 @@
 #include "Asset/AssetCook.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "Json/Json.h"
 #include "Misc/Paths.h"
 #include "NativeTestSupport.h"

@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeTaskEnvironment.h"
@@ -90,6 +91,8 @@ namespace
 	private:
 		std::optional<Durin::Testing::FScopedTaskEnvironment> Tasks;
 	};
+	[[maybe_unused]] auto* Cache = testing::AddGlobalTestEnvironment(
+		new Durin::Testing::FDerivedDataCacheEnvironment);
 	[[maybe_unused]] auto* GSceneImportEnvironment = testing::AddGlobalTestEnvironment(new FSceneImportTestEnvironment);
 
 	auto MakeAssetPath(std::string_view Value) -> Durin::FPackagePath

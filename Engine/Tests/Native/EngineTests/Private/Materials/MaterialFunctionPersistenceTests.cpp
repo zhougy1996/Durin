@@ -1,3 +1,5 @@
+#include "NativeDObjectTestSupport.h"
+#include "Modules/ModuleTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "MaterialProxyTestAccess.h"

@@ -11,6 +11,8 @@
 
 namespace
 {
+	using FSourceReferenceIndexTests = Durin::Testing::FTaskTest;
+
 	auto FindImportedSource(const Durin::DTexture2D& Texture)
 		-> const Durin::FSourceFile*
 	{
@@ -21,9 +23,8 @@ namespace
 	}
 }
 
-TEST(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
+TEST_F(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
 {
-	Durin::Testing::FScopedTaskEnvironment Tasks;
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	FScopedDerivedDataCacheRoot CacheRoot(
 		Durin::Testing::GetTestWorkDirectory() / "SourceReferenceIndexCache");
@@ -65,9 +66,8 @@ TEST(FSourceReferenceIndexTests, TracksSharedSourceFilesAcrossRegistryRevisions)
 	EXPECT_EQ(Index.FindReferences(SourceVirtualPath).size(), 3u);
 }
 
-TEST(FSourceReferenceIndexTests, PublishesOneSharedAsynchronousSnapshot)
+TEST_F(FSourceReferenceIndexTests, PublishesOneSharedAsynchronousSnapshot)
 {
-	Durin::Testing::FScopedTaskEnvironment Tasks;
 	Durin::FSourceReferenceIndex First;
 	First.Invalidate();
 	First.RequestRefresh();
@@ -87,9 +87,8 @@ TEST(FSourceReferenceIndexTests, PublishesOneSharedAsynchronousSnapshot)
 	EXPECT_EQ(Second.GetRegistryRevision(), First.GetRegistryRevision());
 }
 
-TEST(FSourceReferenceIndexTests, ExitDrainsSharedBuildAndRejectsFurtherRefreshes)
+TEST_F(FSourceReferenceIndexTests, ExitDrainsSharedBuildAndRejectsFurtherRefreshes)
 {
-	Durin::Testing::FScopedTaskEnvironment Tasks;
 	Durin::FSourceReferenceIndex Index;
 	Index.Invalidate();
 	Index.RequestRefresh();

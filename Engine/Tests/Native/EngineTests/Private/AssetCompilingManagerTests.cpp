@@ -1,3 +1,4 @@
+#include "DObject/Class.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -5,7 +6,6 @@
 
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/DObjectGlobals.h"
-#include "EngineTestSupport.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Texture/Texture.h"

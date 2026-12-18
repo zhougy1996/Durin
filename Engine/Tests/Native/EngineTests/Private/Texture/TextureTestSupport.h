@@ -11,7 +11,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Transactions/Transaction.h"
 #include "PropertyEditor/PropertyView.h"
-#include "EngineTestSupport.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"

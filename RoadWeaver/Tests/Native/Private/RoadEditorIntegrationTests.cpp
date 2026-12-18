@@ -1,4 +1,3 @@
-#include "NativeTestEnvironments.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "EditorEngineTestSupport.h"
 #include "Input/GameInputState.h"
@@ -38,7 +37,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FAssetBuildEnvironment> Environments;
+	static TAssetBuildTestEnvironments<> Environments;
 }
 
 namespace Durin

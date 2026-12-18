@@ -8,7 +8,6 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
-#include "EngineTestSupport.h"
 #include "PSOPrecacheMaterial.h"
 #include "PipelineStateCache.h"
 #include "Materials/Material.h"

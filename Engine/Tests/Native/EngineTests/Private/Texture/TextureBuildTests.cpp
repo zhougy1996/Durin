@@ -1,3 +1,4 @@
+#include "Asset/Cook.h"
 #include "NativePackageTestSupport.h"
 #include "Asset/PackageInventory.h"
 #include "PropertyEditor/PropertyEditSession.h"

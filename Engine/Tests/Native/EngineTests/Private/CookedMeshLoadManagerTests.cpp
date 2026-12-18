@@ -13,7 +13,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "EngineTestSupport.h"
 #include "HAL/PlatformLTS.h"
 #include "NativeTestSupport.h"
 #include "Physics/BodySetup.h"

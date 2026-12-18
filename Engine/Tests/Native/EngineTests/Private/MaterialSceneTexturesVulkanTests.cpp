@@ -1,3 +1,5 @@
+#include "NativeDerivedDataCacheEnvironment.h"
+#include "NativeTestEnvironments.h"
 #include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "../../MaterialTestCompilation.h"
@@ -29,6 +31,11 @@
 #include "RenderingThread.h"
 #include "RendererModule.h"
 #include "Rendering/SceneInterface.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+}
 
 namespace Durin
 {

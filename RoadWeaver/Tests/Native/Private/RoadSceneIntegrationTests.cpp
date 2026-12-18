@@ -27,7 +27,7 @@
 namespace Durin::Testing
 {
 #if DURIN_WITH_EDITOR
-	static TTestEnvironments<FAssetBuildEnvironment> Environments;
+	static TAssetBuildTestEnvironments<> Environments;
 #else
 	static TTestEnvironments<FAssetEnvironment> Environments;
 #endif

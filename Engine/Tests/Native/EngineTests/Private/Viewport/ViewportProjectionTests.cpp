@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "ViewportTestSupport.h"

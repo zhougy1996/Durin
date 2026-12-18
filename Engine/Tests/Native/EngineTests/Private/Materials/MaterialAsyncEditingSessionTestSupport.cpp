@@ -8,7 +8,8 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialFunction.h"
 #include "NativeDObjectTestSupport.h"
-#include "EngineTestSupport.h"
+#include "NativeTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "Misc/MountPathTestSupport.h"
 
 #include <gtest/gtest.h>

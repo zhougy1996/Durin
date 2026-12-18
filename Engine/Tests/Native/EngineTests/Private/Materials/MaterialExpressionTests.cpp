@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "../../../MaterialTestCompilation.h"
 #include "DObject/PackagePersistence.h"
 #include "DObject/Package.h"

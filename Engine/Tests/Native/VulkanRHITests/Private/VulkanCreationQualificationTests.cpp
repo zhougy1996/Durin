@@ -1,5 +1,6 @@
 #include "NativeTestEnvironmentVariable.h"
 #include "NativeRHIEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "VulkanPipelinePrecacheTestSupport.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
@@ -37,8 +38,7 @@ namespace Durin::VulkanRHI
 
 		auto StartDevice() -> void
 		{
-			DeviceScope.emplace(ERHIExecutionMode::Threaded, [] { RHIInit(ERHIInitializationMode::Headless); },
-				Testing::FTaskEnvironmentOptions{.Workers = 1});
+			DeviceScope.emplace(ERHIExecutionMode::Threaded, [] { RHIInit(ERHIInitializationMode::Headless); });
 			ASSERT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
 		}
 

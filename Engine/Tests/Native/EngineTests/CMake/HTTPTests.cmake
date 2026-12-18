@@ -1,7 +1,5 @@
 if(NOT TARGET HTTPServer)
-	durin_exclude_native_test_sources(
-		RATIONALE "HTTPServer is opt-in and is not selected by this runtime's module dependencies."
-		SOURCES Private/HTTPServerLifecycleTests.cpp)
+	durin_exclude_native_test_sources(Private/HTTPServerLifecycleTests.cpp)
 	return()
 endif()
 

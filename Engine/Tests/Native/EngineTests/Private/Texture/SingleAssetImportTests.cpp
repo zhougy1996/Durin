@@ -13,7 +13,7 @@
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
 #include "Import/EditorReimportHandler.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"

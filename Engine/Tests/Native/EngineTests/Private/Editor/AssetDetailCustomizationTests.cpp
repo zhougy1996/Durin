@@ -14,7 +14,7 @@
 #include "DObject/Property.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Editor/EditorTransactionTestSupport.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "MonaImGui.h"
 #include "Widgets/MonaImGuiPropertyTable.h"
 

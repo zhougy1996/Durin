@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"

@@ -18,7 +18,7 @@ from .models import BuildProfile, ConfigurePreset
 from .selection import preset_build_directory, preset_cache_string
 from .settings import BuildPaths, default_build_paths
 from .locations import resolve_location
-from .native_test_registry import ResolvedSelection
+from .native_test_registry import NativeTestTarget
 from .output import BuildOutput
 from .process import run_command
 
@@ -82,13 +82,12 @@ def _run_ctest(context: BuildContext, output: BuildOutput, selection_arguments: 
         str(request.test_parallel_jobs or context.jobs),
     ]
     command.extend(selection_arguments)
-    if request.test_timeout_seconds:
-        command.extend(["--timeout", str(request.test_timeout_seconds)])
     if junit_path is not None:
         command.extend(["--output-junit", str(junit_path)])
     environment = dict(context.environment or os.environ)
     if output.compact:
         environment["GTEST_BRIEF"] = "1"
+    environment.pop("GTEST_FILTER", None)
     if request.test_filter:
         environment["GTEST_FILTER"] = request.test_filter
     with output.stage("Test native targets"):
@@ -106,13 +105,14 @@ def _run_ctest(context: BuildContext, output: BuildOutput, selection_arguments: 
 
 def _selected_report_path(context: BuildContext) -> Path | None:
     request = context.request
-    if not request.test_report_enabled and request.test_report_path is None:
+    if request.test_report is None:
         return None
-    if request.test_report_path is not None:
-        return _resolved_junit_path(request.test_report_path, root=_context_paths(context).root)
-    selection_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", request.target).strip("-") or "selection"
-    if request.additional_targets:
+    if isinstance(request.test_report, Path):
+        return _resolved_junit_path(request.test_report, root=_context_paths(context).root)
+    if len(request.targets) > 1:
         selection_slug = "batch-" + hashlib.sha256(context.target.encode()).hexdigest()[:12]
+    else:
+        selection_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", request.targets[0]).strip("-") or "selection"
     return _resolved_junit_path(
         Path("Build") / "NativeTestResults" / context.preset.name / f"{selection_slug}.xml",
         root=_context_paths(context).root,
@@ -122,23 +122,23 @@ def _selected_report_path(context: BuildContext) -> Path | None:
 def _case_regex(patterns: str) -> str:
     alternatives = [re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
                     for pattern in patterns.split(":")]
-    return "^(" + "|".join(alternatives) + ")$"
+    return "^gtest-(" + "|".join(alternatives) + ")$"
 
 
-def run_native_tests(context: BuildContext, output: BuildOutput, selection: ResolvedSelection) -> None:
+def run_native_tests(context: BuildContext, output: BuildOutput, selection: tuple[NativeTestTarget, ...]) -> None:
     request = context.request
-    if context.target == "all":
+    if request.targets[0].casefold() == "all":
         arguments = ["-L", "^native-test-target$", "-L", "^kind-ordinary$"]
     else:
-        names = "|".join(re.escape(name) for name in selection.names)
+        names = "|".join(re.escape(target.name) for target in selection)
         # Characterization has only case entries. Every other kind has one whole-target entry.
         mode = "^native-test-case$" if request.test_isolate else "^(native-test-target|kind-characterization)$"
         arguments = ["-L", f"^({names})$", "-L", mode]
-        if request.test_filter and (request.test_isolate or selection.targets[0].kind == "characterization"):
+        if request.test_filter and (request.test_isolate or selection[0].kind == "characterization"):
             positive, _, negative = request.test_filter.partition("-")
-            arguments.extend(["-R", _case_regex(positive or "*")])
+            arguments.extend(["-L", _case_regex(positive or "*")])
             if negative:
-                arguments.extend(["-E", _case_regex(negative)])
+                arguments.extend(["-LE", _case_regex(negative)])
     _run_ctest(context, output, arguments)
 
 

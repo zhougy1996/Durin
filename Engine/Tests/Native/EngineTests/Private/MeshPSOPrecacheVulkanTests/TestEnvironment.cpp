@@ -1,7 +1,8 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "../MeshShaderEnvironment.h"
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<Tests::FMeshShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, Tests::FMeshShaderEnvironment> Environments;
 }

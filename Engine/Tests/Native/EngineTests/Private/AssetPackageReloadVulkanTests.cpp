@@ -1,5 +1,3 @@
-#include "NativeTestEnvironments.h"
-#include "NativeAssetEnvironment.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
@@ -9,7 +7,11 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/Load.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "EngineTestSupport.h"
+#include "Asset/PackageSerialization.h"
+#include "AssetRegistry/Scan.h"
+#include "NativeDObjectTestSupport.h"
+#include "NativeTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "Actors/DirectionalLightActor.h"
@@ -38,7 +40,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FAssetEnvironment, FAssetBuildModuleEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TAssetBuildTestEnvironments<FGameThreadTaskEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 namespace Durin
@@ -145,8 +147,6 @@ auto SaveEvidence(std::string_view Name, const FByteBuffer& Pixels) -> void
 
 TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFromDisk)
 {
-	Durin::Testing::FScopedTaskEnvironment Tasks({.bGameThreadExecutor = true});
-	InitializeAssetCompilingManager();
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir());
 	const auto Root = Testing::CreateTestFixtureDirectory("ReloadSceneAssets");

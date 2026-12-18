@@ -1,3 +1,5 @@
+#include "NativeDerivedDataCacheEnvironment.h"
+#include "NativeTestEnvironments.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "DObject/DObjectArray.h"
@@ -48,6 +50,11 @@
 #include "Texture/VolumeTexture.h"
 
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+}
 
 namespace
 {

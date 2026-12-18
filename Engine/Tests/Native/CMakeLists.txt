@@ -16,12 +16,9 @@ if(APPLE AND DURIN_ENABLE_APPLICATION_TESTS)
 	add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/NativeTestApplicationExecutionTests)
 else()
 	durin_exclude_native_test_sources(
-		RATIONALE
-			"LaunchServices application-host infrastructure is available only on macOS and runs only in an explicitly enabled validation configuration."
-		SOURCES
-			${CMAKE_CURRENT_LIST_DIR}/NativeTestApplicationHostTests/Private/NativeTestApplicationProtocolTests.cpp
-			${CMAKE_CURRENT_LIST_DIR}/NativeTestApplicationHostTests/Private/NativeTestApplicationControllerTests.cpp
-			${CMAKE_CURRENT_LIST_DIR}/NativeTestApplicationExecutionTests/Private/NativeTestApplicationExecutionTests.cpp
+		NativeTestApplicationHostTests/Private/NativeTestApplicationProtocolTests.cpp
+		NativeTestApplicationHostTests/Private/NativeTestApplicationControllerTests.cpp
+		NativeTestApplicationExecutionTests/Private/NativeTestApplicationExecutionTests.cpp
 	)
 endif()
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/VulkanRHITests)

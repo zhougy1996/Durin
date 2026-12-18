@@ -5,6 +5,7 @@
 #include "NativeAssetTestSupport.h"
 #include "AssetRegistry/Scan.h"
 #include "Components/StaticMeshComponent.h"
+#include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "EditorSupportDelegates.h"
 #include "Factories/ActorFactory.h"

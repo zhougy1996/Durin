@@ -2,7 +2,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
 #include "ShaderBuildTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"

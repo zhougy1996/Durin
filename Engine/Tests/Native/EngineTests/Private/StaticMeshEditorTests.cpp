@@ -1,3 +1,4 @@
+#include "DObject/Class.h"
 #include "ThumbnailManagerTestSupport.h"
 #include "Toolkits/ToolkitManager.h"
 #include "Editor/AssetEditorTestQueries.h"
@@ -6,7 +7,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
-#include "EngineTestSupport.h"
+#include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialTestSupport.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"

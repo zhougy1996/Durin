@@ -11,7 +11,8 @@
 
 #include "NativeDObjectTestSupport.h"
 
-#include "EngineTestSupport.h"
+#include "AssetRegistry/Catalog.h"
+#include "DObject/DObjectGlobals.h"
 #include "Materials/MaterialTestSupport.h"
 #include "Texture/TextureFactoryTestSupport.h"
 #include "Texture/Texture2DCompilationTestSupport.h"

@@ -2,6 +2,7 @@
 
 #include "NativeTestEnvironmentVariable.h"
 #include "NativeTaskEnvironment.h"
+#include "Tasks/TaskScheduler.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
 
@@ -16,14 +17,14 @@ namespace Durin::Testing
 				[Mode] { RHIInit(Mode); }) {}
 
 		template<typename TStart>
-		FScopedRHIEnvironment(ERHIExecutionMode Mode, TStart&& Start, FTaskEnvironmentOptions TaskOptions = {})
+		FScopedRHIEnvironment(ERHIExecutionMode Mode, TStart&& Start)
 			: FScopedRHIEnvironment() // Also unwind acquired state if startup throws.
 		{
 			if (!GIsGameThreadIdInitialized || !IsInGameThread() || GRenderingThread || GDynamicRHI || GRHIThread)
 				throw std::runtime_error("RHI setup requires the registered game thread and an idle RHI.");
 
 			const bool bThreaded = Mode == ERHIExecutionMode::Threaded;
-			if (bThreaded) Tasks.emplace(TaskOptions);
+			if (!IsTaskSchedulerRunning()) Tasks.emplace();
 			Execution.emplace("DURIN_RHI_EXECUTION", bThreaded ? "threaded" : "inline");
 			Start();
 			Device = GDynamicRHI;

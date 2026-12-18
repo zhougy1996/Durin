@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -36,5 +37,5 @@ namespace Durin::Testing
 		bool bCompiling = false;
 	};
 
-	static TTestEnvironments<FAuthoredShaderEnvironment, FRoadViewportEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FAuthoredShaderEnvironment, FRoadViewportEnvironment> Environments;
 }

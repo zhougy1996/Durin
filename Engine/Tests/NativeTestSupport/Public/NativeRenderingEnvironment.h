@@ -14,9 +14,8 @@ namespace Durin::Testing
 	{
 	public:
 		explicit FScopedRenderingEnvironment(std::optional<ERHIBackend> Backend = std::nullopt,
-			ERHIInitializationMode Mode = ERHIInitializationMode::Headless,
-			FTaskEnvironmentOptions TaskOptions = {})
-			: Tasks(TaskOptions), Device(ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")), [=] {
+			ERHIInitializationMode Mode = ERHIInitializationMode::Headless)
+			: Device(ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")), [Backend, Mode] {
 				std::optional<FScopedEnvironmentVariable> Override;
 				if (Backend)
 				{
@@ -26,7 +25,7 @@ namespace Durin::Testing
 					Override.emplace("DURIN_RHI_BACKEND", Backend == ERHIBackend::Vulkan ? "vulkan" : "metal");
 				}
 				RHIInit(Mode);
-			}, TaskOptions)
+			})
 		{
 			if (Backend && GetActiveRHIBackend() != Backend)
 				throw std::runtime_error("Rendering fixture started an unexpected backend.");
@@ -69,7 +68,6 @@ namespace Durin::Testing
 			~FRendererOwner() { Lifecycle.Shutdown(); }
 		};
 
-		FScopedTaskEnvironment Tasks;
 		FScopedRHIEnvironment Device;
 		const uint64 PreviousFrame = GRenderFrameCounterRenderThread;
 		std::optional<FRendererOwner> Renderer;

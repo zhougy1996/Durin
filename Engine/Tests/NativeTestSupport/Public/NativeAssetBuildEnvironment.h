@@ -5,20 +5,25 @@
 #if DURIN_WITH_EDITOR
 #include "NativeAssetBuildTestSupport.h"
 #include "NativeAssetEnvironment.h"
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTaskEnvironment.h"
+#include "NativeTestEnvironments.h"
 
 #include "Asset/AssetCompilingManager.h"
 
 namespace Durin::Testing
 {
-	class FAssetBuildEnvironment final : public FAssetEnvironment
+	class FAssetBuildModuleEnvironment final : public testing::Environment
+	{
+	public:
+		auto SetUp() -> void override { LoadAssetBuildModulesForTests(); }
+	};
+
+	class FAssetCompilingEnvironment final : public testing::Environment
 	{
 	public:
 		auto SetUp() -> void override
 		{
-			Tasks.emplace();
-			ASSERT_NO_FATAL_FAILURE(FAssetEnvironment::SetUp());
-			LoadAssetBuildModulesForTests();
 			InitializeAssetCompilingManager();
 			bCompiling = true;
 		}
@@ -33,20 +38,15 @@ namespace Durin::Testing
 				ShutdownAssetCompilingManager();
 				bCompiling = false;
 			}
-			FAssetEnvironment::TearDown();
-			Tasks.reset();
 		}
 
 	private:
-		std::optional<FScopedTaskEnvironment> Tasks;
 		bool bCompiling = false;
 	};
 
-	class FAssetBuildModuleEnvironment final : public testing::Environment
-	{
-	public:
-		auto SetUp() -> void override { LoadAssetBuildModulesForTests(); }
-		auto TearDown() -> void override { ShutdownAssetCompilingManager(); }
-	};
+	// Drain compilation while shader providers, assets, workers and cache I/O are still available.
+	template<class Tasks = FTaskEnvironment, class... Providers>
+	using TAssetBuildTestEnvironments = TTestEnvironments<FDerivedDataCacheEnvironment,
+		Tasks, FAssetEnvironment, FAssetBuildModuleEnvironment, Providers..., FAssetCompilingEnvironment>;
 }
 #endif

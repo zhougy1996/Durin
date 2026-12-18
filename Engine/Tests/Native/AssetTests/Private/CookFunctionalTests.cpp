@@ -1,3 +1,5 @@
+#include "NativeDerivedDataCacheEnvironment.h"
+#include "NativeTestEnvironments.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "Engine/World.h"
@@ -66,6 +68,11 @@
 #include <gtest/gtest.h>
 #include "../../../../Source/Runtime/Engine/Private/Materials/MaterialTranslation.h"
 #include "Shader/ShaderCompilingManager.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+}
 
 namespace
 {

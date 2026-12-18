@@ -32,11 +32,8 @@ def target(
         domains=domains,
         modules=modules,
         backends=backends,
-        stacks=(),
         resource_locks=(),
-        heavy_runtime=False,
         private_source_owner="",
-        private_source_rationale="",
     )
 
 
@@ -72,8 +69,8 @@ def test_listing_matches_execution_without_building(registry, query):
 
     ordinary = ("EngineViewportTests", "MonaViewportTests", "VulkanViewportTests")
     expected = ordinary if query in ("@viewport", "all") else (query,)
-    assert resolve_selection(registry, query).names == expected
-    request = NativeTestRequest(test_operation="list", test_query=query)
+    assert tuple(item.name for item in resolve_selection(registry, (query,))) == expected
+    request = NativeTestRequest(test_query=query)
     acquired = SimpleNamespace(request=request, context=SimpleNamespace(request=request))
     stream = io.StringIO()
     with mock.patch.object(operations, "load_native_test_registry", return_value=registry), mock.patch.object(
@@ -85,10 +82,10 @@ def test_listing_matches_execution_without_building(registry, query):
 
 
 @pytest.mark.parametrize("expression", ["@launch", "@renderer", "@missing", "@", "@viewport+launch",
-                                        "@domain=viewport", "@viewport,kind=ordinary", "fast-all", "Unknown"])
+                                        "@domain=viewport", "@viewport,kind=ordinary", "Unknown"])
 def test_invalid_or_empty_selection_never_expands(registry, expression):
     with pytest.raises(BuildToolError):
-        resolve_selection(registry, expression)
+        resolve_selection(registry, (expression,))
 
 
 def test_list_search_preserves_metadata_and_special_discovery(registry):
@@ -103,7 +100,6 @@ def test_private_source_report_selects_owned_seams() -> None:
     private_source = replace(
         target("VulkanTests"),
         private_source_owner="RenderCore",
-        private_source_rationale="Owned shader compiler seam.",
     )
     private_source_registry = NativeTestRegistry(
         "debug",
@@ -123,7 +119,7 @@ def test_private_source_report_selects_owned_seams() -> None:
 
 def test_registry_loader_rejects_wrong_preset_identity(tmp_path: Path) -> None:
     document = {
-        "schemaVersion": 8,
+        "schemaVersion": 10,
         "identity": {
             "sourceDir": str(REPOSITORY_ROOT),
             "binaryDir": str(tmp_path),
@@ -150,12 +146,12 @@ def test_registry_loader_reads_selection_and_listing_metadata(tmp_path):
 
 def test_registry_loader_rejects_old_schema(tmp_path):
     with pytest.raises(BuildToolError, match="unsupported schema"):
-        load_registry(tmp_path, version=7)
+        load_registry(tmp_path, version=9)
 
 
-def load_registry(tmp_path, *, kind="ordinary", version=8):
+def load_registry(tmp_path, *, kind="ordinary", version=10):
     record = dict(name="ProbeTests", kind=kind, domains=["probe"], modules=[],
-                  backends=[], stacks=[], resourceLocks=[])
+                  backends=[], resourceLocks=[])
     document = dict(schemaVersion=version, identity=dict(sourceDir=str(tmp_path),
                     binaryDir=str(tmp_path), preset="debug"), targets=[record])
     (tmp_path / "DurinNativeTestRegistry.json").write_text(json.dumps(document))

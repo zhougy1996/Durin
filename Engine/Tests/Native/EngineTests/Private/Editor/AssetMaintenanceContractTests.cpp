@@ -20,7 +20,8 @@
 #include "NativeAssetTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
-#include "EngineTestSupport.h"
+#include "AssetRegistry/Catalog.h"
+#include "DObject/DObjectGlobals.h"
 #include "Texture/Texture2D.h"
 #include "Asset/PackageSerialization.h"
 #include "Misc/FileTime.h"
@@ -46,7 +47,7 @@ namespace
 			.Compatibility = Durin::EAssetPackageCompatibility::Compatible}};
 	}
 
-	class FAssetMaintenanceContractTests : public testing::Test
+	class FAssetMaintenanceContractTests : public Durin::Testing::FTaskTest
 	{
 	protected:
 		void SetUp() override
@@ -195,7 +196,6 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionSelectsCurrentPackagesAndHon
 TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchangedAndApplyIsIdempotent)
 {
 	using namespace Durin;
-	Durin::Testing::FScopedTaskEnvironment Tasks;
 	const auto Path = MakePath("/Maintenance/TextureStorage");
 	DTexture2D* Texture = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
@@ -263,7 +263,6 @@ TEST_F(FAssetMaintenanceContractTests, RecompressionPreviewLeavesSourceUnchanged
 TEST_F(FAssetMaintenanceContractTests, CanonicalResaveRestoresAndRetainsPartiallyResidentExports)
 {
 	using namespace Durin;
-	Durin::Testing::FScopedTaskEnvironment Tasks;
 	const auto Path = MakePath("/Maintenance/PartialResidency");
 	DTexture2D* Kept = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Kept));

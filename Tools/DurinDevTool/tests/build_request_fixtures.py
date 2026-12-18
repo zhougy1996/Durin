@@ -76,11 +76,8 @@ class BuildActionOptions:
 class TestActionOptions:
     target: str = ""
     filter: str = ""
-    operation: str = "run"
-    query: str = ""
     isolate: bool = False
     report_path: Path | None = None
-    timeout_seconds: int = 300
 
 
 @dataclass(frozen=True)
@@ -119,8 +116,8 @@ def command_request(
     if action is Action.TEST:
         value = options if isinstance(options, TestActionOptions) else TestActionOptions()
         return NativeTestRequest(
-            context, output, value.target, value.filter, value.operation, value.query,
-            value.isolate, value.report_path, value.timeout_seconds,
+            context, output, targets=(value.target,), test_filter=value.filter,
+            test_isolate=value.isolate, test_report=value.report_path,
         )
     if action is Action.RUN:
         value = options if isinstance(options, RunActionOptions) else RunActionOptions()

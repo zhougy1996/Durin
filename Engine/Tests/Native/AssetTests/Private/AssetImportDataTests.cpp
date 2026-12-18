@@ -1,5 +1,4 @@
 #include "NativeTestEnvironments.h"
-#include "NativeTestSupport.h"
 #include "NativeObjectEnvironment.h"
 #include <gtest/gtest.h>
 
@@ -11,7 +10,6 @@
 
 namespace Durin::Testing
 {
-	static FDisableAutomaticDDC DisableAutomaticDDC;
 	static TTestEnvironments<FObjectEnvironment> Environments;
 }
 

@@ -11,8 +11,7 @@ namespace Durin::Testing
 	public:
 		auto SetUp() -> void override
 		{
-			if (!IsFNameInitialized()) FNameInit();
-			const auto Result = InitializeAssetRuntime();
+			const auto Result = StartAuthoredAssetRuntimeForTests();
 			ASSERT_TRUE(Result) << Result.error().ToString();
 			bStarted = true;
 			InitializeDObjectSystemForTests();

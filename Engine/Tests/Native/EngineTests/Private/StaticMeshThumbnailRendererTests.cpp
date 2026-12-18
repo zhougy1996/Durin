@@ -1,3 +1,4 @@
+#include "Modules/ModuleTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "Thumbnail/AssetThumbnailKey.h"
 #include "Toolkits/ToolkitManager.h"

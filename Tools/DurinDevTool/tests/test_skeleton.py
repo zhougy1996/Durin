@@ -143,7 +143,8 @@ class TestCommandRegistry:
     def test_shell_completion_ignores_large_numeric_choice_ranges(self) -> None:
         from durin_dev_tool.shell import shell_completion_candidates
 
-        assert shell_completion_candidates(CommandRegistry(), 'test --timeout ') == ()
+        assert shell_completion_candidates(CommandRegistry(), 'test --test-jobs ') == ()
+
 
 class TestLauncher:
 

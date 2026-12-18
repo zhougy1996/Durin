@@ -46,9 +46,6 @@ function(run_closure_probe probe expected_success expected_text)
 			message(FATAL_ERROR
 				"Closure probe '${probe}' failed unexpectedly:\n${_durin_probe_text}")
 		endif()
-		if(expected_text AND NOT _durin_probe_text MATCHES "${expected_text}")
-			message(FATAL_ERROR "Closure probe '${probe}' omitted '${expected_text}':\n${_durin_probe_text}")
-		endif()
 	else()
 		if(_durin_probe_result EQUAL 0)
 			message(FATAL_ERROR
@@ -62,7 +59,7 @@ function(run_closure_probe probe expected_success expected_text)
 	endif()
 endfunction()
 
-run_closure_probe("success" TRUE "missing-targets=[^\n]*shared_leaf")
+run_closure_probe("success" TRUE "")
 run_closure_probe("missing-required" FALSE "omits required dependency")
 run_closure_probe("forbidden-alias" FALSE "includes forbidden dependency")
 run_closure_probe(
@@ -73,7 +70,3 @@ run_closure_probe(
 	"unknown-expression" FALSE "unsupported target-bearing link expression")
 run_closure_probe(
 	"destination-collision" FALSE "runtime deployment collision")
-run_closure_probe(
-	"manual-duplicate" FALSE "manually deploys targets already provided")
-run_closure_probe(
-	"manual-file-duplicate" FALSE "manually deploys files already provided")

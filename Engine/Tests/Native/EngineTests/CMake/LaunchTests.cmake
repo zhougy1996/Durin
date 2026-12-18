@@ -6,7 +6,7 @@ durin_add_native_test(EngineFrameTimingTests
 )
 durin_add_native_test(GameExportContractTests
     DOMAINS tools MODULES gameexport projects core engine
-    REQUIRES editor REQUIREMENT_RATIONALE "Engine export service is a tools-only Editor-build component."
+    EDITOR_ONLY
     SOURCES Private/Launch/GameExportTests.cpp
     LIBRARIES GameExport Engine Projects
     COMPILE_DEFINITIONS "DURIN_EXPORT_SYSTEM_POLICY=\"${CMAKE_SOURCE_DIR}/Engine/Source/Developer/GameExport/Contracts/win64-system-v1.json\"")
@@ -15,8 +15,6 @@ durin_add_native_test(LaunchArgumentTests
 	DOMAINS launch
 	MODULES launch
 	PRIVATE_SOURCE_OWNER Launch
-	PRIVATE_SOURCE_RATIONALE
-		"Launch-owned argument parser white-box coverage without exporting private DLL symbols."
 	SOURCES
 		Private/Launch/LaunchArgumentsTests.cpp
 		Private/Launch/EngineFramePhaseTests.cpp
@@ -28,7 +26,6 @@ durin_add_native_test(LaunchArgumentTests
 durin_add_native_test(NativeWindowModalLoopTests
 	DOMAINS window
 	MODULES application-core
-	STACKS native-window
 	SOURCES Private/Application/NativeWindowModalLoopTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source
 	LIBRARIES Core ApplicationCore
@@ -44,7 +41,6 @@ durin_add_native_test(FileDialogContractTests
 durin_add_native_test(LaunchProcessBoundaryTests
 	DOMAINS launch
 	MODULES launch
-	STACKS process
 	TIMEOUT 90
 	SERIAL
 	SOURCES Private/Launch/LaunchProcessBoundaryTests.cpp
@@ -52,8 +48,6 @@ durin_add_native_test(LaunchProcessBoundaryTests
 	DEPENDENCIES DurinLauncher
 	COMPILE_DEFINITIONS
 		DURIN_LAUNCH_EXECUTABLE="$<TARGET_FILE:DurinLauncher>"
-	HEAVY_RUNTIME_RATIONALE "Launches isolated runtime children to verify argument, wait, and project-ownership failures before RHI startup."
-	TARGET_LOCK_RATIONALE "Serializes child processes that share the configured launcher binary."
 )
 
 function(_durin_collect_launch_startup_dependencies out_var)
@@ -98,7 +92,6 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 		KIND characterization
 		DOMAINS launch
 		MODULES launch
-		STACKS process
 		TIMEOUT 90
 		SERIAL
 		SOURCES Private/Launch/LaunchStartupCharacterizationTests.cpp
@@ -106,24 +99,10 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 		COMPILE_DEFINITIONS
 			DURIN_LAUNCH_EXECUTABLE="$<TARGET_FILE:DurinLauncher>"
 			DURIN_LAUNCH_TEST_PROJECT="${DURIN_WORKSPACE_DIR}/Sandbox/Sandbox.dproject"
-		HEAVY_RUNTIME_RATIONALE "Characterizes full runtime startup, normal bounded exit, and terminal startup-command failures in isolated children."
 		RESOURCE_LOCKS "durin-gpu;durin-rhi-lifecycle"
-		TARGET_LOCK_RATIONALE "Serializes child processes that share the configured launcher binary."
 	)
 else()
-	durin_exclude_native_test_sources(
-		RATIONALE "Full macOS startup characterization requires explicit application-test admission."
-		SOURCES Private/Launch/LaunchStartupCharacterizationTests.cpp
-	)
-endif()
-
-if(NOT APPLE)
-	durin_exclude_native_test_sources(
-		RATIONALE
-			"macOS crash-handler and Cocoa window lifecycle coverage requires Apple platform APIs."
-		SOURCES Private/Launch/MacOSProcessCrashHandlerTests.cpp
-			Private/Launch/MacOSWindowLifecycleTests.cpp
-	)
+	durin_exclude_native_test_sources(Private/Launch/LaunchStartupCharacterizationTests.cpp)
 endif()
 
 if(WIN32)
@@ -131,35 +110,27 @@ if(WIN32)
 		DOMAINS launch
 		MODULES launch
 		PRIVATE_SOURCE_OWNER Launch
-		PRIVATE_SOURCE_RATIONALE
-			"Validates private Launch path, exception decoding and retention rules."
 		SOURCES
 			Private/Launch/WindowsProcessCrashPolicyTests.cpp
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/Windows/WindowsProcessCrashPolicy.cpp
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source
 		LIBRARIES Core
 	)
-	elseif(APPLE)
-	durin_exclude_native_test_sources(
-		RATIONALE
-			"Windows crash policy uses Win32 APIs."
-		SOURCES Private/Launch/WindowsProcessCrashPolicyTests.cpp
-	)
+else()
+	durin_exclude_native_test_sources(Private/Launch/WindowsProcessCrashPolicyTests.cpp)
+endif()
 
+if(APPLE)
 	durin_add_native_test(MacOSProcessCrashHandlerTests
 		DOMAINS launch
 		MODULES launch
-		STACKS process
 		PRIVATE_SOURCE_OWNER Launch
-		PRIVATE_SOURCE_RATIONALE
-			"Launch-owned macOS crash-handler lifecycle coverage avoids exporting private adapter symbols."
 		SERIAL
 		SOURCES
 			Private/Launch/MacOSProcessCrashHandlerTests.cpp
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/MacOS/MacOSProcessCrashHandler.cpp
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source
 		LIBRARIES Core
-		TARGET_LOCK_RATIONALE "Temporarily installs process-wide POSIX signal and terminate handlers."
 	)
 
 	if(DURIN_ENABLE_APPLICATION_TESTS)
@@ -168,27 +139,18 @@ if(WIN32)
 			EXECUTION_HOST application
 			DOMAINS launch
 			MODULES application-core
-			STACKS window
 			SERIAL
 			SOURCES Private/Launch/MacOSWindowLifecycleTests.cpp
 			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/ApplicationCore/Private
 			LIBRARIES ApplicationCore "-framework Cocoa"
-			HEAVY_RUNTIME_RATIONALE
-				"Creates real hidden Cocoa windows and exercises the host monitor and event services."
-			TARGET_LOCK_RATIONALE "Serializes access to the process-global GLFW Cocoa lifecycle."
 		)
 	else()
-		durin_exclude_native_test_sources(
-			RATIONALE
-				"Cocoa window qualification runs only when application tests are explicitly enabled."
-			SOURCES Private/Launch/MacOSWindowLifecycleTests.cpp
-		)
+		durin_exclude_native_test_sources(Private/Launch/MacOSWindowLifecycleTests.cpp)
 	endif()
-	else()
+else()
 	durin_exclude_native_test_sources(
-		RATIONALE
-			"Windows crash policy uses Win32 APIs."
-		SOURCES Private/Launch/WindowsProcessCrashPolicyTests.cpp
+		Private/Launch/MacOSProcessCrashHandlerTests.cpp
+		Private/Launch/MacOSWindowLifecycleTests.cpp
 	)
 endif()
 

@@ -25,7 +25,7 @@
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Rendering/LightSceneProxy.h"
 #include "Actors/DirectionalLightActor.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "LightSceneTestSupport.h"
 #include "CoreGlobals.h"
 #include "Client/SceneViewport.h"

@@ -1,9 +1,12 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "NativeRenderingEnvironment.h"
-#include "EngineTestSupport.h"
+#include "Modules/ModuleManager.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
 #include "Tasks/TaskScheduler.h"
 #include "SkyMeshTestSupport.h"
 #include "Actors/SkyLightActor.h"
@@ -27,7 +30,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackends)

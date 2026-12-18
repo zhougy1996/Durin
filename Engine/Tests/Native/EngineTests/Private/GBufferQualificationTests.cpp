@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -15,7 +16,8 @@
 #include "DynamicRHI.h"
 #include "Asset/AssetCompilingManager.h"
 #include "AssetRegistry/Catalog.h"
-#include "EngineTestSupport.h"
+#include "AssetRegistry/Scan.h"
+#include "DObject/DObjectGlobals.h"
 #include "LightSceneTestSupport.h"
 #include "LightSceneTestSupport.h"
 #include "Rendering/LightSceneProxy.h"
@@ -60,7 +62,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 namespace

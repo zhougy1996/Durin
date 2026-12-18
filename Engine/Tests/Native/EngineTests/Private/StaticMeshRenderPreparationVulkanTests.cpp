@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "RenderTracing.h"
 #include <iomanip>
@@ -89,7 +90,10 @@
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DynamicRHI.h"
-#include "EngineTestSupport.h"
+#include "Asset/Cook.h"
+#include "AssetRegistry/Catalog.h"
+#include "AssetRegistry/Scan.h"
+#include "DObject/DObjectGlobals.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
@@ -148,6 +152,8 @@ namespace Durin::Tests
 		}
 	};
 
+	[[maybe_unused]] auto* Cache = testing::AddGlobalTestEnvironment(
+		new Durin::Testing::FDerivedDataCacheEnvironment);
 	[[maybe_unused]] auto* GeometryEnvironment = testing::AddGlobalTestEnvironment(new FGeometryQualificationEnvironment);
 }
 

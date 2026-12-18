@@ -18,6 +18,13 @@ The main build entrypoints are:
 - `CMake/Project/ProjectSetup.cmake`
 - `CMake/Project/ProjectTargets.cmake`
 
+[NativeTestDeclaration.cmake](../../../CMake/Project/NativeTestDeclaration.cmake)
+creates test executables and normalizes declaration arguments.
+[NativeTestRegistration.cmake](../../../CMake/Project/NativeTestRegistration.cmake)
+owns execution hosts, resource locks and CTest registration.
+[NativeTestRegistry.cmake](../../../CMake/Project/NativeTestRegistry.cmake)
+checks source ownership and emits the target inventory used by DevTool.
+
 ## Build Configurations
 
 Durin keeps the standard public configuration names `Debug`, `Release`, and

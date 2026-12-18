@@ -1,4 +1,6 @@
 #include "NativeRHIEnvironment.h"
+#include "NativeTaskEnvironment.h"
+#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 #include "RHITransition.h"
 
@@ -189,7 +191,7 @@ namespace Durin
 					RHIInitWithBackendForTests(new FTestDynamicRHI(Observation), bThreaded,
 						ERHIInitializationMode::Headless);
 				});
-				EXPECT_EQ(IsTaskSchedulerRunning(), HadTasks || bThreaded);
+				EXPECT_TRUE(IsTaskSchedulerRunning());
 				EXPECT_EQ(ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")), Mode);
 				EXPECT_TRUE(IsRHIInitialized());
 				EXPECT_TRUE(Observation.bInitExecutionAllowed);
@@ -243,7 +245,7 @@ namespace Durin
 
 	TEST(FRHIInitializationTests, EarlyReturnReleasesOnlyTheOwnedDevice)
 	{
-		Testing::FScopedTaskEnvironment Tasks;
+		Testing::FScopedTaskEnvironment Tasks({.Workers = 1});
 		const auto Previous = ExecutionOverride();
 		FInitializationObservation Observation;
 		const auto TryNestedDevice = [&] {
@@ -269,7 +271,7 @@ namespace Durin
 		EXPECT_EQ(Observation.DestructionCount, 1u);
 		EXPECT_EQ(GDynamicRHI, nullptr);
 		EXPECT_EQ(GRHIThread, nullptr);
-		EXPECT_TRUE(IsTaskSchedulerRunning());
+		EXPECT_EQ(GetTaskSchedulerWorkerCount(), 1u);
 		EXPECT_EQ(Previous, ExecutionOverride());
 	}
 

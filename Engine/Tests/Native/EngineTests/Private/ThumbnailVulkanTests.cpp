@@ -1,5 +1,5 @@
-#include "NativeTestEnvironments.h"
-#include "NativeAssetEnvironment.h"
+#include "NativeDObjectTestSupport.h"
+#include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeRenderingEnvironment.h"
@@ -24,7 +24,6 @@
 #include "Thumbnail/ThumbnailManager.h"
 #include "ComponentPSOPrecacheTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "NativeAssetBuildTestSupport.h"
 #include "RenderResource.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/Actor.h"
@@ -83,7 +82,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TAssetBuildTestEnvironments<FGameThreadTaskEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 namespace
@@ -192,23 +191,8 @@ namespace
 		ASSERT_TRUE(FThumbnailManagerTestAccess::Validate(Context));
 	}
 
-	class FThumbnailVulkanTests : public Durin::Testing::TTaskTest<2, true>
+	class FThumbnailVulkanTests : public testing::Test
 	{
-	public:
-		static auto SetUpTestSuite() -> void
-		{
-			ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
-			Durin::Testing::LoadAssetBuildModulesForTests();
-			Durin::InitializeAssetCompilingManager();
-		}
-
-		static auto TearDownTestSuite() -> void
-		{
-			// Compiler shutdown is terminal; keep its scheduler alive across cases.
-			Durin::ShutdownAssetCompilingManager();
-			TTaskTest::TearDownTestSuite();
-		}
-
 	protected:
 		auto SetUp() -> void override
 		{

@@ -24,9 +24,8 @@ if(DURIN_WITH_EDITOR)
 durin_add_native_test(RenderShaderContractTests
 	DOMAINS shader
 	MODULES engine rendercore shaderbuild
-	PRIVATE_SOURCE_RATIONALE
-		"RenderCore-owned shader compiler white-box coverage avoids exporting private compiler implementation symbols."
-	SOURCES Private/ShaderFoundationTests.cpp Private/ShaderReflectionTests.cpp
+	SOURCES Private/RenderShaderContractTests/TestEnvironment.cpp
+		Private/ShaderFoundationTests.cpp Private/ShaderReflectionTests.cpp
 	PRIVATE_SOURCES
 		${_durin_shader_build_private_dir}/SlangSessionEnvironment.cpp
 		${_durin_shader_build_private_dir}/SlangShaderCompiler.cpp
@@ -46,8 +45,6 @@ durin_add_native_test(RenderShaderCacheTests
 	${_durin_shader_compiler_options}
 	DOMAINS shader
 	MODULES rendercore shaderbuild derived-data-cache
-	PRIVATE_SOURCE_RATIONALE
-		"RenderCore-owned shader cache white-box coverage avoids exporting private cache implementation symbols."
 	SOURCES Private/ShaderDerivedDataTests.cpp
 	PRIVATE_SOURCES
 		${_durin_shader_build_private_dir}/SlangSessionEnvironment.cpp
@@ -67,8 +64,6 @@ durin_add_native_test(RenderShaderBuilderTests
 	${_durin_shader_compiler_options}
 	DOMAINS shader
 	MODULES rendercore shaderbuild derived-data-cache
-	PRIVATE_SOURCE_RATIONALE
-		"RenderCore-owned shader builder white-box coverage avoids exporting private builder implementation symbols."
 	SOURCES Private/ShaderBuilderTests.cpp
 	PRIVATE_SOURCES
 		${_durin_shader_build_private_dir}/SlangSessionEnvironment.cpp
@@ -93,8 +88,6 @@ durin_add_native_test(ShaderBuildQualificationTests
 	KIND qualification
 	DOMAINS shader derived-data
 	MODULES rendercore shaderbuild derived-data-cache
-	PRIVATE_SOURCE_RATIONALE
-		"Measures ShaderBuild-owned compiler, DDC and LRU lifetimes independently without exporting the private builder."
 	SOURCES Private/ShaderBuildQualificationTests.cpp
 	PRIVATE_SOURCES
 		${_durin_shader_build_private_dir}/SlangSessionEnvironment.cpp
@@ -122,14 +115,10 @@ durin_add_native_test(RenderShaderCookIntegrationTests
 	DATA_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/Data"
 	TIMEOUT 600
 	RUNTIME_ONLY_TARGETS Renderer
-	RUNTIME_ONLY_RATIONALE
-		"Loads Renderer by production module name before invoking Cook. ShaderBuild is linked."
-	HEAVY_RUNTIME_RATIONALE "Loads Renderer so Cook can freeze the runtime Global Shader request inventory."
 )
 if(APPLE)
 durin_add_native_test(MetalShaderCookIntegrationTests
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Produces native MacOS Cooked shaders using editor-only ShaderBuild and the Metal toolchain."
+	EDITOR_ONLY
 	DOMAINS shader asset-cook
 	MODULES engine rendercore renderer shaderbuild
 	BACKENDS metal
@@ -139,24 +128,20 @@ durin_add_native_test(MetalShaderCookIntegrationTests
 	DATA_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/Data"
 	TIMEOUT 600
 	RUNTIME_ONLY_TARGETS Renderer
-	RUNTIME_ONLY_RATIONALE "Loads Renderer to freeze and load the complete binary MacOS Shader inventory."
-	HEAVY_RUNTIME_RATIONALE "Runs the native Metal toolchain and verifies source-free Cooked Shader loading after irreversible producer shutdown."
 )
 else()
-	durin_exclude_native_test_sources(
-		RATIONALE "Native metallib production requires the macOS Metal toolchain."
-		SOURCES Private/MetalShaderCookIntegrationTests.cpp)
+	durin_exclude_native_test_sources(Private/MetalShaderCookIntegrationTests.cpp)
 endif()
 else()
 	durin_exclude_native_test_sources(
-		RATIONALE "Authoring-only Shader compiler, cache, and builder coverage is excluded from the runtime-only Game closure."
-		SOURCES Private/ShaderFoundationTests.cpp
-			Private/ShaderReflectionTests.cpp
-			Private/ShaderDerivedDataTests.cpp
-			Private/ShaderBuilderTests.cpp
-			Private/ShaderBuildQualificationTests.cpp
-			Private/ShaderCookIntegrationTests.cpp
-			Private/MetalShaderCookIntegrationTests.cpp
+		Private/RenderShaderContractTests/TestEnvironment.cpp
+		Private/ShaderFoundationTests.cpp
+		Private/ShaderReflectionTests.cpp
+		Private/ShaderDerivedDataTests.cpp
+		Private/ShaderBuilderTests.cpp
+		Private/ShaderBuildQualificationTests.cpp
+		Private/ShaderCookIntegrationTests.cpp
+		Private/MetalShaderCookIntegrationTests.cpp
 	)
 endif()
 

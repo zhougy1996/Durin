@@ -1,3 +1,4 @@
+#include "Asset/Cook.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "NativeAssetTestSupport.h"

@@ -26,7 +26,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Actor.h"
 #include "Engine/World.h"
-#include "EngineTestSupport.h"
 #include "Texture/TextureFactoryTestSupport.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"

@@ -229,7 +229,7 @@ output directory in place of `Build/P15/final`. The fixture replaces
 ```powershell
 $env:DURIN_PROFILE_GBUFFER_TRANSLATION = 'trace'
 $env:DURIN_P15_OUTPUT = (Resolve-Path 'Build/P15/final').Path
-.\DevTool.bat test StaticMeshRenderPreparationVulkanTests FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping --preset Win64-Release-DurinEditor --timeout 1200 --report
+.\DevTool.bat test StaticMeshRenderPreparationVulkanTests FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping --preset Win64-Release-DurinEditor --report
 if ($LASTEXITCODE) { throw $LASTEXITCODE }
 python Engine/Tests/Native/EngineTests/Scripts/SummarizeTranslation.py Build/P15/final
 if ($LASTEXITCODE) { throw $LASTEXITCODE }

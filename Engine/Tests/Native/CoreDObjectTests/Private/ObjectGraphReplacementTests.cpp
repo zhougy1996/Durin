@@ -20,7 +20,6 @@
 
 namespace Durin::Testing
 {
-	static FDisableAutomaticDDC DisableAutomaticDDC;
 	static TTestEnvironments<FObjectEnvironment> Environments;
 }
 

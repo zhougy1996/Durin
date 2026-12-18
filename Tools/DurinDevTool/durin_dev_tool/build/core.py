@@ -33,7 +33,7 @@ from .recovery import (
     write_json_state,
 )
 from .runtime import run_application, run_native_tests
-from .native_test_registry import ResolvedSelection, resolve_configured_selection
+from .native_test_registry import NativeTestTarget, resolve_configured_selection
 from .toolchain_context import prepare_toolchain_context
 from .dependencies import prepare_configure_dependencies
 
@@ -109,12 +109,15 @@ def require_english_msvc_ninja_prefix(context: BuildContext, build_directory: Pa
         )
 
 
-def cmake_build_target(context: BuildContext) -> str:
-    if context.request.action is Action.TEST and (context.target == "all" or context.target.startswith("@")):
-        return ALL_NATIVE_TESTS_TARGET
-    if context.request.action in {Action.BUILD, Action.REBUILD, Action.TEST} and context.request.additional_targets:
-        return ";".join((context.request.target, *context.request.additional_targets))
-    return context.target
+def cmake_build_targets(context: BuildContext) -> tuple[str, ...]:
+    request = context.request
+    if request.action is Action.TEST:
+        if request.targets[0].casefold() == "all" or request.targets[0].startswith("@"):
+            return (ALL_NATIVE_TESTS_TARGET,)
+        return request.targets
+    if request.action in {Action.BUILD, Action.REBUILD}:
+        return (request.target, *request.additional_targets)
+    return (context.target,)
 
 
 def configure_build_tree(
@@ -150,7 +153,7 @@ def perform_action(
     *,
     target_override: str | None = None,
     marker_file: Path | None = None,
-) -> ResolvedSelection | None:
+) -> tuple[NativeTestTarget, ...] | None:
     request = context.request
     paths = BuildPaths.from_repository(context.repository) if context.repository else default_build_paths()
     environment = context.environment or os.environ
@@ -182,7 +185,6 @@ def perform_action(
             )
         return
 
-    target = target_override or cmake_build_target(context)
     if request.action is Action.REBUILD:
         if cache_is_usable(cache_file):
             with output.stage("Clean"):
@@ -229,19 +231,18 @@ def perform_action(
                 state_directory=paths.state_directory,
             )
 
+    targets = tuple(target_override.split(";")) if target_override else cmake_build_targets(context)
     selection = None
     if request.action is Action.TEST:
         selection = resolve_configured_selection(context)
-        if context.target != "all":
-            target = ";".join(selection.names)
-        if request.target.startswith("@"):
-            output.info(f"Resolved targets: {', '.join(selection.names)}")
+        if request.targets[0].startswith("@"):
+            targets = tuple(target.name for target in selection)
+            output.info(f"Resolved targets: {', '.join(targets)}")
             if marker_file is not None:
                 # Recovery needs concrete build targets, not the domain expression.
-                write_json_state(marker_file, operation_metadata(context, target=target))
+                write_json_state(marker_file, operation_metadata(context, target=";".join(targets)))
 
     with output.stage("Build"):
-        targets = target.split(";")
         run_command(
             [context.cmake, "--build", str(build_directory), "--target", *targets, "-j", str(context.jobs)],
             environment=environment,
@@ -283,7 +284,7 @@ def execute_context(
         elif context.request.action is Action.RUN:
             run_application(context, output)
         else:
-            metadata = operation_metadata(context, target=cmake_build_target(context))
+            metadata = operation_metadata(context, target=";".join(cmake_build_targets(context)))
             selection = execute_with_recovery_marker(
                 action=context.request.action,
                 marker_file=marker_file,

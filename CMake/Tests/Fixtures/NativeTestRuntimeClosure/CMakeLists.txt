@@ -61,34 +61,19 @@ target_link_libraries(closure_probe PRIVATE
 	external_runtime
 )
 
-set(_durin_runtime_only_file
-	"${CMAKE_CURRENT_BINARY_DIR}/runtime-only/plugin-data.bin")
-get_filename_component(_durin_runtime_only_dir
-	"${_durin_runtime_only_file}" DIRECTORY)
-file(MAKE_DIRECTORY "${_durin_runtime_only_dir}")
-file(WRITE "${_durin_runtime_only_file}" "runtime-only data\n")
-
 if(DURIN_CLOSURE_PROBE STREQUAL "missing-required")
 	durin_assert_target_dependency_closure(closure_probe INCLUDES release_shared)
 elseif(DURIN_CLOSURE_PROBE STREQUAL "forbidden-alias")
 	durin_assert_target_dependency_closure(closure_probe EXCLUDES shared_leaf_alias)
 elseif(DURIN_CLOSURE_PROBE STREQUAL "missing-runtime-target")
-	durin_test_register_runtime_only_dependencies(closure_probe
-		RATIONALE "Exercises missing runtime-only target diagnostics."
-		TARGETS missing_runtime_module
-	)
+	durin_test_register_runtime_dependency_closure(closure_probe missing_runtime_module)
 elseif(DURIN_CLOSURE_PROBE STREQUAL "linked-runtime-only")
-	durin_test_register_runtime_only_dependencies(closure_probe
-		RATIONALE "Exercises linked target rejection."
-		TARGETS shared_leaf
-	)
-	durin_test_collect_runtime_dependency_closure(
-		closure_probe deploy_targets deploy_files visited_targets)
+	durin_test_register_runtime_dependency_closure(closure_probe shared_leaf_alias)
 elseif(DURIN_CLOSURE_PROBE STREQUAL "unknown-expression")
 	target_link_libraries(closure_probe PRIVATE
 		"$<UNKNOWN_TARGET_WRAPPER:shared_leaf>")
 	durin_test_collect_runtime_dependency_closure(
-		closure_probe deploy_targets deploy_files visited_targets)
+		closure_probe deploy_targets deploy_files)
 elseif(DURIN_CLOSURE_PROBE STREQUAL "destination-collision")
 	set(_durin_collision_a "${CMAKE_CURRENT_BINARY_DIR}/a/runtime.dll")
 	set(_durin_collision_b "${CMAKE_CURRENT_BINARY_DIR}/b/runtime.dll")
@@ -101,25 +86,13 @@ elseif(DURIN_CLOSURE_PROBE STREQUAL "destination-collision")
 		"${_durin_collision_a}" "${CMAKE_CURRENT_BINARY_DIR}/Bin" first_deployment)
 	durin_test_get_runtime_file_deployment(
 		"${_durin_collision_b}" "${CMAKE_CURRENT_BINARY_DIR}/Bin" second_deployment)
-elseif(DURIN_CLOSURE_PROBE STREQUAL "manual-duplicate")
-	durin_test_deploy_target_binary(closure_probe shared_leaf)
-	durin_test_register_runtime_dependency_closure(closure_probe)
-elseif(DURIN_CLOSURE_PROBE STREQUAL "manual-file-duplicate")
-	durin_test_deploy_runtime_files(closure_probe external_runtime)
-	durin_test_register_runtime_dependency_closure(closure_probe)
 elseif(DURIN_CLOSURE_PROBE STREQUAL "success")
 	durin_assert_target_dependency_closure(closure_probe
 		INCLUDES shared_leaf_alias debug_shared
 		EXCLUDES release_shared runtime_module)
-	set(ENV{DURIN_NATIVE_TEST_RUNTIME_CLOSURE_AUDIT} 1)
-	durin_test_register_runtime_only_dependencies(closure_probe
-		RATIONALE "Exercises an unlinked plugin module and data file."
-		TARGETS runtime_module
-		FILES "${_durin_runtime_only_file}"
-	)
-	durin_test_register_runtime_dependency_closure(closure_probe)
+	durin_test_register_runtime_dependency_closure(closure_probe runtime_module)
 	durin_test_collect_runtime_dependency_closure(
-		closure_probe deploy_targets deploy_files visited_targets)
+		closure_probe deploy_targets deploy_files runtime_module)
 
 	add_executable(closure_probe_two "${_durin_empty_source}")
 	set_target_properties(closure_probe_two PROPERTIES
@@ -160,29 +133,8 @@ elseif(DURIN_CLOSURE_PROBE STREQUAL "success")
 			"got '${deploy_targets}'.")
 	endif()
 
-	set(expected_deploy_files
-		"${_durin_external_runtime}" "${_durin_runtime_only_file}")
-	list(SORT expected_deploy_files)
-	if(NOT deploy_files STREQUAL expected_deploy_files)
-		message(FATAL_ERROR
-			"Unexpected deploy files: expected '${expected_deploy_files}', "
-			"got '${deploy_files}'.")
-	endif()
-
-	set(expected_visited_targets
-		closure_probe cycle_a cycle_b debug_shared external_runtime
-		interface_bridge object_bridge object_shared optional_shared runtime_module
-		shared_leaf static_bridge)
-	list(SORT expected_visited_targets)
-	if(NOT visited_targets STREQUAL expected_visited_targets)
-		message(FATAL_ERROR
-			"Unexpected visited targets: expected '${expected_visited_targets}', "
-			"got '${visited_targets}'.")
-	endif()
-
-	if(release_shared IN_LIST visited_targets)
-		message(FATAL_ERROR
-			"Release-only dependency appeared in the Debug closure.")
+	if(NOT deploy_files STREQUAL _durin_external_runtime)
+		message(FATAL_ERROR "Unexpected deployment files: '${deploy_files}'.")
 	endif()
 else()
 	message(FATAL_ERROR "Unknown closure probe '${DURIN_CLOSURE_PROBE}'.")

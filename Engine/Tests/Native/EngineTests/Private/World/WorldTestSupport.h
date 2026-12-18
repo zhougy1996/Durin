@@ -37,7 +37,6 @@
 #include "Engine/GameEngine.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "EngineTestSupport.h"
 #include "Rendering/SceneInterface.h"
 #include "Math/Color.h"
 #include "Misc/Paths.h"

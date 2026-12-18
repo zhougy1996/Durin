@@ -1,3 +1,4 @@
+#include "DObject/Class.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "Graph/MaterialGraphCommands.h"
@@ -33,7 +34,9 @@
 #include "Modules/ModuleTestSupport.h"
 #include "Misc/FileHelper.h"
 #include "NativeDObjectTestSupport.h"
-#include "EngineTestSupport.h"
+#include "Asset/PackageSerialization.h"
+#include "NativeTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "Misc/MountPathTestSupport.h"
 
 #include <gtest/gtest.h>

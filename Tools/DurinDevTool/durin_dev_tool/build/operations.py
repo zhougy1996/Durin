@@ -351,7 +351,7 @@ def dispatch_request(
     if request.action in {Action.PATH, Action.OPEN}:
         execute_location_request(request, context, output)
         return
-    if request.action is Action.TEST and request.test_operation == "list":
+    if request.action is Action.TEST and request.test_query is not None:
         registry = load_native_test_registry(context)
         targets = filter_targets(registry, request.test_query)
         private_source_report = request.test_query.casefold() == "private-sources"

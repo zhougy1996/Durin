@@ -1,10 +1,7 @@
 durin_add_native_test(TextureTests
-	REQUIRES editor
-	REQUIREMENT_RATIONALE
-		"Texture processing and scene import require TextureCompressor and AssetForgeBuiltins editor services."
+	EDITOR_ONLY
 	DOMAINS asset-workflow texture
 	MODULES asset-tools engine texture-compressor static-mesh-build asset-forge-builtins texture-editor
-	STACKS editor
 	TIMEOUT 600
 	SOURCES
 		Private/TextureTests/TestEnvironment.cpp
@@ -19,7 +16,6 @@ durin_add_native_test(TextureTests
 		Private/TextureCubeTests.cpp
 	INCLUDE_DIRECTORIES "${DURIN_PROJECT_SOURCE_DIR}/Developer/DerivedDataCache/Private" ${_durin_texture_test_include_directories}
 	LIBRARIES ${_durin_texture_test_libraries} DerivedDataCache bc7enc_rdo::bc7enc_rdo
-	HEAVY_RUNTIME_RATIONALE "Exercises editor texture import, build, cache, and render-resource contracts."
 	DATA_DIRECTORIES "${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport" "${CMAKE_CURRENT_SOURCE_DIR}/Data"
 )
 
@@ -27,12 +23,10 @@ durin_add_native_test(TextureCompressionQualificationTests
 	KIND qualification
 	DOMAINS texture
 	MODULES texture-compressor
-	STACKS editor
 	SOURCES Private/Texture/TextureCompressionQualificationTests.cpp
 	INCLUDE_DIRECTORIES ${_durin_texture_test_include_directories}
 	LIBRARIES Core CoreDObject Engine TextureCompressor
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Measures the editor-only CPU texture compression provider."
+	EDITOR_ONLY
 	TIMEOUT 600
 )
 
@@ -45,24 +39,18 @@ durin_add_native_test(DerivedDataTextureQualificationTests
 	INCLUDE_DIRECTORIES ${_durin_texture_test_include_directories}
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/Engine/Private
 	LIBRARIES Core CoreDObject Engine TextureCompressor MeshBuilder DerivedDataCache
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Measures cold and warm authored texture build boundaries using isolated caches."
+	EDITOR_ONLY
 	TIMEOUT 600
 )
 
 durin_add_native_test(SceneImportTests
-	REQUIRES editor
-	REQUIREMENT_RATIONALE
-		"Texture processing and scene import require TextureCompressor and AssetForgeBuiltins editor services."
+	EDITOR_ONLY
 	DOMAINS asset-import
 	MODULES engine renderer texture-compressor asset-forge-builtins content-browser
-	STACKS editor
 	TIMEOUT 600
 	SOURCES Private/Texture/SceneImportTests.cpp
 	DEPENDENCIES Renderer
 	INCLUDE_DIRECTORIES ${_durin_texture_test_include_directories}
 	LIBRARIES ShaderBuild ${_durin_texture_test_libraries} TextureCompressor ContentBrowser bc7enc_rdo::bc7enc_rdo
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises editor scene-import publication and rollback across runtime asset families."
 	DATA_DIRECTORIES "${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport"
 )

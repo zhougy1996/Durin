@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "AssetForge/Builtins/Texture2DFactory.h"
 #include "Texture/Texture2D.h"

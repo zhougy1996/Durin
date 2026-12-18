@@ -1,3 +1,5 @@
+#include "NativeDerivedDataCacheEnvironment.h"
+#include "NativeTestEnvironments.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Texture/Texture2D.h"
 #include "CacheDispatchPrivate.h"
@@ -21,6 +23,11 @@
 #include "Physics/PhysicsMeshCompilation.h"
 #include "StaticMesh/StaticMeshCompilationTestSupport.h"
 #include "../../EngineTests/Private/DerivedDataBuildTestSupport.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+}
 
 namespace
 {

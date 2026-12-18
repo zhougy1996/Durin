@@ -67,7 +67,7 @@ class TestBuildRegistry:
             assert specification.handler == 'durin_dev_tool.build.handler:run'
 
     def test_direct_and_shell_entry_paths_dispatch_identical_requests(self) -> None:
-        commands = ('stop --color never', 'presets --profile windows-msvc-x64 --preset win-msvc-x64-debug', 'preset win-msvc-x64-release --color never', 'status --jobs 8', 'path runtime --preset win-msvc-x64-debug', 'open runtime --preset win-msvc-x64-debug', 'configure --fresh -DFEATURE=ON --define LIMIT=4 --jobs 8', 'build Core --log-mode compact', 'clean --color never', 'recover --cmake cmake', 'purge --all-presets --yes', 'rebuild all', 'test CoreTests Core.* --timeout 45', 'test all --report Build/results.xml', 'run --project "Examples/Sandbox/Sandbox.dproject" -- --scene Sample')
+        commands = ('stop --color never', 'presets --profile windows-msvc-x64 --preset win-msvc-x64-debug', 'preset win-msvc-x64-release --color never', 'status --jobs 8', 'path runtime --preset win-msvc-x64-debug', 'open runtime --preset win-msvc-x64-debug', 'configure --fresh -DFEATURE=ON --define LIMIT=4 --jobs 8', 'build Core --log-mode compact', 'clean --color never', 'recover --cmake cmake', 'purge --all-presets --yes', 'rebuild all', 'test CoreTests Core.*', 'test all --report Build/results.xml', 'run --project "Examples/Sandbox/Sandbox.dproject" -- --scene Sample')
         stdout = io.StringIO()
         stderr = io.StringIO()
 
@@ -116,11 +116,10 @@ class TestBuildRegistry:
         assert direct_requests == shell_requests
 
     @pytest.mark.parametrize("extra,parallel", [([], False), (["--isolate"], True), (["--isolate", "--test-jobs", "4"], True)])
-    @pytest.mark.parametrize("report_args,path", [(["--report"], None), (["--report", "Build/out.xml"], Path("Build/out.xml"))])
+    @pytest.mark.parametrize("report_args,path", [(["--report"], True), (["--report", "Build/out.xml"], Path("Build/out.xml"))])
     def test_report_does_not_change_execution(self, extra, parallel, report_args, path) -> None:
         request = handler.request_from_namespace(self.parse(["test", "MaterialCompilerTests", *extra, *report_args]))
-        assert request.test_report_enabled
-        assert request.test_report_path == path
+        assert request.test_report == path
         assert request.test_isolate is parallel
 
     @pytest.mark.parametrize("action", ["build", "rebuild", "test"])
@@ -129,8 +128,8 @@ class TestBuildRegistry:
         request = handler.request_from_namespace(self.parse(
             [action, "FirstTests", *args, "OtherTests", "FirstTests", "ThirdTests", "OtherTests"]))
         request_validation.validate_request(request, request_fixtures.make_preset())
-        assert request.target == "FirstTests"
-        assert request.additional_targets == ("OtherTests", "ThirdTests")
+        targets = request.targets if action == "test" else (request.target, *request.additional_targets)
+        assert targets == ("FirstTests", "OtherTests", "ThirdTests")
 
     @pytest.mark.parametrize("command", [
         "build Core all", "build Core clean", "build Core Bad;Name",
@@ -159,9 +158,9 @@ class TestBuildRegistry:
         assert not request.test_isolate
         assert request.test_parallel_jobs == 4
         assert request.context.jobs is None
-        assert request.test_report_enabled
+        assert request.test_report is True
 
-    @pytest.mark.parametrize("extra", [["--report"], ["--test-jobs", "4"], ["--timeout", "2"], ["--isolate"]])
+    @pytest.mark.parametrize("extra", [["--report"], ["--test-jobs", "4"], ["--isolate"]])
     def test_list_rejects_execution_options(self, extra):
         with pytest.raises(DevToolError):
             request = handler.request_from_namespace(self.parse(["test", "list", "@viewport", *extra]))
@@ -179,16 +178,11 @@ class TestBuildRegistry:
         with pytest.raises(DevToolError):
             self.parse(["test", "MaterialCompilerTests", "--test-jobs", workers])
 
-    def test_listing_is_read_only(self):
-        request = handler.request_from_namespace(self.parse(["test", "list", "@viewport"]))
-        assert request.test_query == "@viewport"
+    @pytest.mark.parametrize("query", ["", "@viewport"])
+    def test_listing_is_read_only(self, query):
+        request = handler.request_from_namespace(self.parse(["test", "list", *query.split()]))
+        assert request.test_query == query
         assert not request.requires_toolchain
-
-    @pytest.mark.parametrize("selection", ["fast-all", "explain"])
-    def test_removed_selections_fail_before_build(self, selection):
-        request = handler.request_from_namespace(self.parse(["test", selection]))
-        with pytest.raises(DevToolError, match="test list"):
-            request_validation.validate_request(request, request_fixtures.make_preset())
 
     def test_stage_zero_location_contract_has_stable_unique_names(self) -> None:
         canonical_names = tuple(name for name, _aliases in EXPECTED_LOCATION_CONTRACT)
@@ -217,6 +211,7 @@ class TestBuildRegistry:
     def test_removed_compatibility_inputs_are_rejected(self) -> None:
         for command in (
             'open-runtime',
+            'test CoreTests --timeout 45',
             'test all --include-direct',
             'test all --explain',
             'test all --mode stress',

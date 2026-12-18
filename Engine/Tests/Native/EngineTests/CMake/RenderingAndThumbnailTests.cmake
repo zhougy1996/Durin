@@ -1,23 +1,19 @@
 durin_add_native_test(RendererSceneContractTests
 	DOMAINS renderer
 	MODULES engine renderer
-	STACKS renderer
 	SOURCES
 		Private/RendererSceneContractTests/TestEnvironment.cpp
 		Private/RendererSceneContractTests.cpp Private/MeshPassProcessorTests.cpp Private/PSOPrecacheTests.cpp Private/GPUSceneTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine RenderCore Renderer
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-	HEAVY_RUNTIME_RATIONALE "Exercises renderer-owned SceneProxy and SceneInfo lifetime contracts."
 )
 
 durin_add_native_test(RendererRDGAllocatorTests
 	DOMAINS renderer
 	MODULES renderer
-	STACKS renderer
 	SOURCES Private/RendererRDGAllocatorTests.cpp
 	LIBRARIES Core CoreDObject Engine RenderCore Renderer
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-	HEAVY_RUNTIME_RATIONALE "Exercises renderer-owned RDG allocation and retirement through the rendering thread."
 )
 
 durin_add_native_test(SceneImportVulkanTests
@@ -25,7 +21,6 @@ durin_add_native_test(SceneImportVulkanTests
 	DOMAINS asset-import
 	MODULES asset-tools engine renderer asset-forge-builtins vulkan-rhi
 	BACKENDS vulkan
-	STACKS editor renderer
 	TIMEOUT 900
 	SOURCES Private/Texture/SceneImportVulkanTests.cpp
 	LIBRARIES
@@ -54,18 +49,13 @@ durin_add_native_test(SceneImportVulkanTests
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
+	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-	HEAVY_RUNTIME_RATIONALE "Owns the Vulkan-backed static-model import acceptance lifecycle."
 )
 durin_add_native_test(ThumbnailTests
 	DOMAINS thumbnail
 	MODULES engine content-browser durin-ed
-	STACKS editor renderer
 	PRIVATE_SOURCE_OWNER ContentBrowser
-	PRIVATE_SOURCE_RATIONALE
-		"ContentBrowser-owned thumbnail cache white-box coverage avoids exporting private cache implementations."
 	TIMEOUT 600
 	SOURCES
 		Private/ThumbnailTests/TestEnvironment.cpp
@@ -99,15 +89,12 @@ durin_add_native_test(ThumbnailTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
 		${_durin_content_browser_private}
 	COMPILE_DEFINITIONS CONTENTBROWSER_EXPORTS
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises renderer-backed editor thumbnail generation and caching."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(MaterialThumbnailTests
 	DOMAINS material thumbnail
 	MODULES engine material-editor durin-ed
-	STACKS editor renderer
 	TIMEOUT 600
 	SOURCES Private/MaterialThumbnailRendererTests.cpp
 	INCLUDE_DIRECTORIES
@@ -135,16 +122,12 @@ durin_add_native_test(MaterialThumbnailTests
 		MaterialEditor
 		TextureEditor
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises the MaterialEditor-owned Material and MaterialInstance thumbnail extensions."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(TextureThumbnailTests
 	DOMAINS texture thumbnail
 	MODULES engine texture-compressor texture-editor durin-ed asset-tools
-	STACKS editor renderer
 	TIMEOUT 600
 	SOURCES Private/TextureAssetThumbnailTests.cpp
 	LIBRARIES
@@ -167,18 +150,13 @@ durin_add_native_test(TextureThumbnailTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/DurinEd/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises the TextureEditor-owned Texture2D and TextureCube thumbnail extensions."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(StaticMeshThumbnailTests
 	DOMAINS static-mesh thumbnail
 	MODULES engine content-browser static-mesh-editor durin-ed
-	STACKS editor renderer
 	PRIVATE_SOURCE_OWNER ContentBrowser
-	PRIVATE_SOURCE_RATIONALE
-		"ContentBrowser-owned thumbnail cache white-box coverage accompanies the StaticMeshEditor extension without exporting private symbols."
 	TIMEOUT 600
 	SOURCES
 		Private/StaticMeshThumbnailTests/TestEnvironment.cpp
@@ -214,9 +192,7 @@ durin_add_native_test(StaticMeshThumbnailTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
 		${_durin_content_browser_private}
 	COMPILE_DEFINITIONS CONTENTBROWSER_EXPORTS
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE "Exercises the StaticMeshEditor-owned thumbnail extension and cache lifecycle."
+	EDITOR_ONLY
 )
 
 set(_thumbnail_water_test_library)
@@ -241,7 +217,6 @@ durin_add_native_test(ThumbnailVulkanTests
 		texture-editor
 		vulkan-rhi
 	BACKENDS vulkan
-	STACKS editor renderer
 	TIMEOUT 900
 	SOURCES Private/ThumbnailVulkanTests.cpp
 	INCLUDE_DIRECTORIES
@@ -280,11 +255,8 @@ durin_add_native_test(ThumbnailVulkanTests
 		${_thumbnail_water_test_library}
 	COMPILE_DEFINITIONS ${_thumbnail_water_test_definition}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
+	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises thumbnail generation, disk readback, resource revision recovery, and cancellation on Vulkan."
 )
 unset(_thumbnail_water_test_library)
 unset(_thumbnail_water_test_definition)

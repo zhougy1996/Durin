@@ -1,3 +1,5 @@
+#include "NativeDerivedDataCacheEnvironment.h"
+#include "NativeTestEnvironments.h"
 #include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "Shader/GlobalShader.h"
@@ -30,6 +32,11 @@
 #include "SceneViewProjection.h"
 #include <vulkan/vulkan.hpp>
 #include "VulkanRHIPrivate.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+}
 
 namespace Durin
 {

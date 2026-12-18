@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "MaterialRenderingTestFixture.h"

@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeTaskEnvironment.h"
 #include "Texture/TextureTestSupport.h"
@@ -44,6 +45,8 @@ namespace
 	};
 
 	auto* GTextureTestEnvironment = new FTextureTestEnvironment;
+	[[maybe_unused]] auto* Cache = testing::AddGlobalTestEnvironment(
+		new Durin::Testing::FDerivedDataCacheEnvironment);
 	[[maybe_unused]] auto* Registration = testing::AddGlobalTestEnvironment(GTextureTestEnvironment);
 }
 

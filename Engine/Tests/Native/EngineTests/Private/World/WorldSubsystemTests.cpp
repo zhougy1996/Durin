@@ -1,3 +1,4 @@
+#include "Modules/ModuleTestSupport.h"
 #include "Tasks/Task.h"
 #include "DObject/Package.h"
 #include "WorldTestSupport.h"

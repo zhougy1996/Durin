@@ -25,7 +25,7 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "EngineTestSupport.h"
+#include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"

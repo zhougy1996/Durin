@@ -1,3 +1,5 @@
+#include "NativeDObjectTestSupport.h"
+#include "NativeAssetTestSupport.h"
 #include "Asset/PackageInventory.h"
 #include "StaticMeshMaterialTestFixture.h"
 #include "Asset/Load.h"
@@ -48,7 +50,7 @@ TEST(FStaticMeshImportTests, StaticMeshSourceProvenanceLivesOutsideContentAndSur
 	const auto Header = Durin::ReadValidatedAssetPackageHeader(Data->PhysicalPath, NewPath);
 	ASSERT_TRUE(Header);
 	EXPECT_EQ(Header->BulkSegmentExtent, 0u);
-	ASSERT_TRUE(DeleteAssetClosureForTest({OldPath, NewPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{OldPath, NewPath}));
 	EXPECT_TRUE(std::filesystem::is_regular_file(StoredSource));
 }
 

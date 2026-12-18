@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "MaterialProxyTestAccess.h"
 #include "DObject/Package.h"

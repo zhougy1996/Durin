@@ -2,7 +2,7 @@
 
 Summary: Define native-test discovery, target selection, execution granularity, reports, and failure diagnosis.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-18
 
 Routine validation decisions belong to [Agent Testing Workflow](../../Agents/Testing.md).
 Target registration, classification, deployment, and resource-lock declarations
@@ -63,9 +63,8 @@ arbitrary CTest arguments through to the scheduler.
 | `--isolate` | One process per case for an ordinary named target |
 | `--test-jobs N` | CTest scheduling slots, 1–256; independent of isolation and build concurrency |
 | `--report [PATH]` | Write CTest JUnit XML for the selected registrations |
-| `--timeout SECONDS` | Execution timeout policy described below; does not limit the build |
 
-Discovery rejects execution options such as reports, isolation, scheduling and timeouts.
+Discovery rejects execution options such as reports, isolation, and scheduling.
 
 ## Execution and Reports
 
@@ -100,10 +99,13 @@ A positional GoogleTest filter supports `*`, `?`, colon-separated alternatives,
 and exclusions after `-`. Use `--isolate` with an optional filter,
 `--test-jobs` and `--report` for diagnostics on an ordinary target.
 
-`--timeout <seconds>` sets the CTest default per registration after the build.
-It defaults to 300 seconds. A registered CMake `TIMEOUT` takes precedence.
-`--timeout 0` omits the CLI default and leaves registered timeouts in force.
-Change the owning declaration for a longer diagnostic run.
+Use the GoogleTest name for both modes, including the type index in
+`Suite/0.Case` or the parameter suffix in `Prefix/Suite.Case/Value`.
+CTest may display the type index as `Suite.Case<0>`. A filter that matches
+no cases fails the run.
+
+Each native target declaration sets the CTest timeout per registration.
+The default is 300 seconds. Set `TIMEOUT` on the target to change it.
 
 `--report` writes `Build/NativeTestResults/<Preset>/<Selection>.xml`.
 Explicit batches use `batch-<hash>.xml` derived from the ordered target names.

@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "Customizations/SplineEditorOperations.h"
 #include "LevelEditorModeTestHost.h"
 #include "ViewportTestSupport.h"

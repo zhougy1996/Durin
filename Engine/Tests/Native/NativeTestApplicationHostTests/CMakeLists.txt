@@ -1,7 +1,6 @@
 durin_add_native_test(NativeTestApplicationHostTests
 	DOMAINS launch
 	MODULES native-test-support
-	STACKS process
 	SOURCES Private/NativeTestApplicationProtocolTests.cpp Private/NativeTestApplicationControllerTests.cpp
 	LIBRARIES DurinNativeTestApplicationProtocol
 	COMPILE_DEFINITIONS

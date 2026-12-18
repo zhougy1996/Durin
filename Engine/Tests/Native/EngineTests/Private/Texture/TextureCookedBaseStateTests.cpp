@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "NativeTaskEnvironment.h"
 #include "NativePackageTestSupport.h"
 #include "Texture/Texture2D.h"

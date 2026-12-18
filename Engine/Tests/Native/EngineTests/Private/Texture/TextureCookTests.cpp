@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
@@ -34,7 +35,9 @@
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/Package.h"
 #include "DynamicRHI.h"
-#include "EngineTestSupport.h"
+#include "Asset/Cook.h"
+#include "AssetRegistry/Scan.h"
+#include "DObject/DObjectGlobals.h"
 #include "Texture/TextureFactoryTestSupport.h"
 #include "Hash/XxHash.h"
 #include "Materials/Material.h"
@@ -74,7 +77,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 namespace Durin

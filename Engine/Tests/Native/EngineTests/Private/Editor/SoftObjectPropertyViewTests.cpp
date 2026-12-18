@@ -3,7 +3,7 @@
 #include "Asset/PackageSerialization.h"
 #include "Asset/Load.h"
 #include "Asset/Mutation.h"
-#include "EngineTestSupport.h"
+#include "Asset/Redirector.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetTestSupport.h"
@@ -110,5 +110,5 @@ TEST(FSoftObjectPropertyViewTests, SoftObjectStateInspectionDoesNotLoadUntilRequ
 	EXPECT_EQ(Object.SoftValues[0].ToSoftObjectPath(), AliasSoftPath);
 	EXPECT_EQ(Durin::FindResidentPackage(AliasPath), nullptr);
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
-	ASSERT_TRUE(DeleteAssetClosureForTest({AliasPath, AssetPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{AliasPath, AssetPath}));
 }

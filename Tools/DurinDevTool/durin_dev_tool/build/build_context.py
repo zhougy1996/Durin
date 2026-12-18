@@ -31,7 +31,8 @@ class BuildContext:
         if isinstance(self.request, (BuildRequest, RebuildRequest)):
             return request_target(self.request) or "all"
         if isinstance(self.request, NativeTestRequest):
-            return "all" if self.request.target.casefold() == "all" else request_target(self.request)
+            target = request_target(self.request)
+            return "all" if target.casefold() == "all" else target
         return ""
 
 

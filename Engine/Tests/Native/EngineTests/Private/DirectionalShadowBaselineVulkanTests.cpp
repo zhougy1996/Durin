@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -25,7 +26,8 @@
 #include "Rendering/SkyLightSceneProxy.h"
 #include "DynamicRHI.h"
 #include "Asset/AssetCompilingManager.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectLifecycle.h"
 #include "LightSceneTestSupport.h"
 #include "LightSceneTestSupport.h"
 #include "Rendering/StaticMeshSceneProxy.h"
@@ -75,7 +77,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FTaskEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment> Environments;
 }
 
 namespace Durin::Tests

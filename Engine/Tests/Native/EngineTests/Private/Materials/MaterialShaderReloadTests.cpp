@@ -1,7 +1,11 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetRuntimeTestSupport.h"
-#include "EngineTestSupport.h"
+#include "AssetRegistry/Catalog.h"
+#include "AssetRegistry/Scan.h"
+#include "NativeDObjectTestSupport.h"
+#include "NativeTestSupport.h"
 #include "MaterialShaderInventoryTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
@@ -25,7 +29,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FTaskEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment> Environments;
 }
 
 TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)

@@ -1,5 +1,8 @@
+#include "NativeDerivedDataCacheEnvironment.h"
+#include "NativeTestEnvironments.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "NativeRenderingEnvironment.h"
+#include "NativeTaskEnvironment.h"
 #include "RHITransition.h"
 #include "RHIGlobals.h"
 #include "Shader/ShaderMapPreparation.h"
@@ -29,6 +32,11 @@
 #include "Shader/Shader.h"
 #include "Shader/ShaderCompilerCore.h"
 #include "ShaderBuild/ShaderPaths.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+}
 
 namespace Durin
 {
@@ -153,8 +161,8 @@ float4 FragmentMain() : SV_Target
 			Testing::FScopedEnvironmentVariable QueuePolicy("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
 			Testing::FScopedEnvironmentVariable ExecutionMode("DURIN_RHI_EXECUTION", Execution);
 			FModuleManager::Get().LoadModule("RenderCore");
-			Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan,
-				ERHIInitializationMode::Headless, {.Workers = 1});
+			Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+			Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute);
 			EnqueueRenderCommand("AsyncPoolReuseTest", [](FRHICommandListImmediate& Commands) {
 				FRendererResourceCoordinator Coordinator;
@@ -231,7 +239,7 @@ float4 FragmentMain() : SV_Target
 
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan, ERHIInitializationMode::Headless, {.Workers = 1});
+		Durin::Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 
 		EnqueueRenderCommand("BeginReloadValidationFrame",
 			[](FRHICommandListImmediate& CommandList) {

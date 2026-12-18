@@ -1,3 +1,5 @@
+#include "NativeDerivedDataCacheEnvironment.h"
+#include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "ShaderBuilder.h"
 #include "ShaderCore.h"
@@ -12,6 +14,11 @@
 #include "NativeTestSupport.h"
 #include "NativeQualificationSupport.h"
 #include <gtest/gtest.h>
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+}
 
 namespace Durin
 {

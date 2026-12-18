@@ -1,5 +1,5 @@
-#include "NativeTestEnvironments.h"
-#include "NativeAssetEnvironment.h"
+#include "DObject/Class.h"
+#include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
@@ -10,12 +10,11 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TAssetBuildTestEnvironments<FGameThreadTaskEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 using Durin::Testing::FSceneTaskHarness;
 using Durin::Testing::ImportSceneForTest;
-#include "NativeAssetBuildTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "RenderResource.h"
@@ -37,7 +36,10 @@ using Durin::Testing::ImportSceneForTest;
 #include "Engine/Actor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Rendering/PrimitiveSceneProxy.h"
-#include "EngineTestSupport.h"
+#include "Asset/PackageSerialization.h"
+#include "AssetRegistry/Catalog.h"
+#include "AssetRegistry/Scan.h"
+#include "DObject/DObjectGlobals.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -138,24 +140,7 @@ namespace
 	}
 }
 
-class FSceneImportVulkanTests : public Durin::Testing::TTaskTest<2, true>
-{
-protected:
-	static void SetUpTestSuite()
-	{
-		ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
-		Durin::Testing::LoadAssetBuildModulesForTests();
-		Durin::InitializeAssetCompilingManager();
-	}
-
-	static void TearDownTestSuite()
-	{
-		Durin::ShutdownAssetCompilingManager();
-		TTaskTest::TearDownTestSuite();
-	}
-};
-
-TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
+TEST(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 {
 	std::optional<Durin::UnifiedError::FError> ReloadMeshResultError;
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
@@ -841,7 +826,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	// NativeTestSupport cleans the run directory after the cache scope and suite have shut down.
 }
 
-TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWithoutAnotherMark)
+TEST(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWithoutAnotherMark)
 {
 	using namespace Durin;
 	ASSERT_EQ(GDynamicRHI, nullptr);

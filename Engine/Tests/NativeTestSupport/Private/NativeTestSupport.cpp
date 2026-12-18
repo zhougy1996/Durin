@@ -5,7 +5,6 @@
 #include "HAL/PlatformLTS.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/Guid.h"
-#include "Modules/ModuleManager.h"
 #include "Profiling/Profiling.h"
 
 #include <gtest/gtest.h>
@@ -14,8 +13,6 @@ namespace Durin::Testing
 {
 	namespace
 	{
-		constinit bool GAutomaticDDC = true;
-
 		auto ProcessWorkDirectory() -> std::filesystem::path&
 		{
 			static std::filesystem::path Directory;
@@ -181,16 +178,10 @@ namespace Durin::Testing
 		}
 	}
 
-	FDisableAutomaticDDC::FDisableAutomaticDDC()
-	{
-		GAutomaticDDC = false;
-	}
-
 	auto RunNativeTests(
 		int ArgumentCount,
 		char** Arguments,
-		const std::filesystem::path& WorkRoot,
-		bool bHasDerivedDataCache) -> int
+		const std::filesystem::path& WorkRoot) -> int
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
@@ -205,7 +196,7 @@ namespace Durin::Testing
 		const char* KeepWorkEnvironment = std::getenv("DURIN_TEST_KEEP_WORK");
 		const bool KeepWork = KeepWorkEnvironment && std::string_view(KeepWorkEnvironment) == "1";
 
-		// The generated main publishes the directory before any test workers start.
+		// Publish the directory before any test workers start.
 		const char* ParentWork = DeathTestChild ? std::getenv(DeathTestParentWorkEnvironment.data()) : nullptr;
 		auto& WorkDirectory = ProcessWorkDirectory();
 		WorkDirectory = CreateUniqueRunDirectory(
@@ -220,12 +211,14 @@ namespace Durin::Testing
 		std::cout.flush();
 
 		::testing::InitGoogleTest(&ArgumentCount, Arguments);
-		const bool bStartDerivedDataCache = GAutomaticDDC && bHasDerivedDataCache && !GTEST_FLAG_GET(list_tests);
-		if (bStartDerivedDataCache && !FModuleManager::Get().LoadModule("DerivedDataCache"))
-			throw std::runtime_error("Could not start the DerivedDataCache test dependency.");
-		const int Result = RUN_ALL_TESTS();
-		if (bStartDerivedDataCache && FModuleManager::Get().IsModuleLoaded("DerivedDataCache"))
-			FModuleManager::Get().ShutdownModule("DerivedDataCache");
+		int Result = RUN_ALL_TESTS();
+		// Match CTest's --no-tests=error when a whole-target filter selects nothing.
+		if (!GTEST_FLAG_GET(list_tests) && !DeathTestChild && GTEST_FLAG_GET(filter) != "*"
+			&& ::testing::UnitTest::GetInstance()->test_to_run_count() == 0)
+		{
+			std::cerr << "[ DURIN   ] No runnable tests matched " << GTEST_FLAG_GET(filter) << '\n';
+			Result = 1;
+		}
 
 		if (Result != 0 || KeepWork)
 		{

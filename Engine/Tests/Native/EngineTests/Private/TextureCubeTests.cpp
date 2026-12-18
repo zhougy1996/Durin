@@ -18,7 +18,10 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "DObject/Property.h"
-#include "EngineTestSupport.h"
+#include "Asset/Cook.h"
+#include "AssetRegistry/Catalog.h"
+#include "AssetRegistry/Scan.h"
+#include "DObject/DObjectGlobals.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
@@ -268,7 +271,7 @@ TEST(FTextureCubeTests, ImportsReloadsMovesAndDeletesSixFaceAsset)
 	// Object rename keeps a live redirector; release its destination reference before unloading.
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(AssetPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(RenamedPath));
-	ASSERT_TRUE(DeleteAssetClosureForTest({AssetPath, RenamedPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{AssetPath, RenamedPath}));
 	for (const std::string& Face : Faces)
 		EXPECT_TRUE(std::filesystem::is_regular_file(Face));
 }
@@ -540,7 +543,7 @@ TEST(FTextureCubeTests, ImportsReloadsMovesAndDeletesPanoramaAsset)
 	// Object rename keeps a live redirector; release its destination reference before unloading.
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(AssetPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(RenamedPath));
-	ASSERT_TRUE(DeleteAssetClosureForTest({AssetPath, RenamedPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{AssetPath, RenamedPath}));
 	EXPECT_TRUE(std::filesystem::is_regular_file(Panorama));
 }
 

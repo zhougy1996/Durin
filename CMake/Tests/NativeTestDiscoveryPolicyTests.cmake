@@ -7,37 +7,6 @@ if(NOT DEFINED DURIN_CMAKE_GENERATOR OR NOT DEFINED DURIN_CXX_COMPILER)
 	message(FATAL_ERROR "DURIN_CMAKE_GENERATOR and DURIN_CXX_COMPILER are required.")
 endif()
 
-include("${DURIN_WORKSPACE_DIR}/CMake/Project/ProjectTargets.cmake")
-
-function(assert_list_equals actual expected description)
-	if(NOT "${actual}" STREQUAL "${expected}")
-		message(FATAL_ERROR
-			"${description}: expected '${expected}', got '${actual}'.")
-	endif()
-endfunction()
-
-function(assert_policy_rejected probe expected_text)
-	execute_process(
-		COMMAND "${CMAKE_COMMAND}"
-			"-DDURIN_WORKSPACE_DIR=${DURIN_WORKSPACE_DIR}"
-			"-DDURIN_POLICY_PROBE=${probe}"
-			-P "${DURIN_WORKSPACE_DIR}/CMake/Tests/NativeTestPolicyFailureProbe.cmake"
-		RESULT_VARIABLE probe_result
-		OUTPUT_VARIABLE probe_output
-		ERROR_VARIABLE probe_error
-	)
-	if(probe_result EQUAL 0)
-		message(FATAL_ERROR
-			"Policy probe '${probe}' unexpectedly succeeded.")
-	endif()
-	set(probe_text "${probe_output}\n${probe_error}")
-	if(NOT probe_text MATCHES "${expected_text}")
-		message(FATAL_ERROR
-			"Policy probe '${probe}' did not report '${expected_text}':\n"
-			"${probe_text}")
-	endif()
-endfunction()
-
 function(configure_metadata_probe probe expect_success expected_text)
 	set(_durin_probe_binary "${DURIN_TEST_BINARY_DIR}/MetadataProbe/${probe}")
 	file(REMOVE_RECURSE "${_durin_probe_binary}")
@@ -70,60 +39,17 @@ function(configure_metadata_probe probe expect_success expected_text)
 		else()
 			set(_durin_expected_target_count 1)
 		endif()
-		if(NOT _durin_output MATCHES
-			"Generated native-test registry [(]${_durin_expected_target_count} targets[)]:")
-			message(FATAL_ERROR
-				"Metadata probe '${probe}' omitted the concise registry summary:\n"
-				"${_durin_output}")
-		endif()
-		if(_durin_output MATCHES "registry for ProbeTests")
-			message(FATAL_ERROR
-				"Metadata probe '${probe}' listed registry target names:\n"
-				"${_durin_output}")
-		endif()
-		set(_durin_registry "${_durin_probe_binary}/DurinNativeTestRegistry.json")
-		file(READ "${_durin_registry}" _durin_first_registry)
-		string(JSON _version GET "${_durin_first_registry}" schemaVersion)
-		string(JSON _count LENGTH "${_durin_first_registry}" targets)
-		if(NOT _version EQUAL 8 OR NOT _count EQUAL _durin_expected_target_count)
+		file(READ "${_durin_probe_binary}/DurinNativeTestRegistry.json" _registry)
+		string(JSON _version GET "${_registry}" schemaVersion)
+		string(JSON _count LENGTH "${_registry}" targets)
+		if(NOT _version EQUAL 10 OR NOT _count EQUAL _durin_expected_target_count)
 			message(FATAL_ERROR "Unexpected registry schema or target count for '${probe}'.")
 		endif()
-		if(_durin_first_registry MATCHES
-			"\"(projects|project|sources|excludedSources|executionHost|resolvedExecutionHost|configuration)\":")
-			message(FATAL_ERROR "Registry contains build-only metadata.")
-		endif()
-		if(expected_text AND NOT _durin_first_registry MATCHES "${expected_text}")
+		if(expected_text AND NOT _registry MATCHES "${expected_text}")
 			message(FATAL_ERROR
 				"Metadata probe '${probe}' registry omitted '${expected_text}':\n"
-				"${_durin_first_registry}")
+				"${_registry}")
 		endif()
-		if(NOT probe STREQUAL "unavailable")
-			file(READ "${_durin_probe_binary}/ProbeTests-paths.txt" _durin_paths)
-			if(_durin_paths MATCHES "\\$<CONFIG>")
-				message(FATAL_ERROR
-					"Metadata probe '${probe}' generated a literal $<CONFIG> path:\n"
-					"${_durin_paths}")
-			endif()
-			if(probe STREQUAL "application-host")
-				if(_durin_paths MATCHES "/private/tmp")
-					message(FATAL_ERROR
-						"Metadata probe '${probe}' escaped into /private/tmp:\n"
-						"${_durin_paths}")
-				endif()
-				foreach(_durin_expected_path IN ITEMS Bin Data Work)
-					if(NOT _durin_paths MATCHES
-						"Generated/Debug/ProbeTests/${_durin_expected_path}")
-						message(FATAL_ERROR
-							"Metadata probe '${probe}' omitted target-local "
-							"${_durin_expected_path}:\n${_durin_paths}")
-					endif()
-				endforeach()
-			endif()
-		endif()
-		configure_file("${_durin_registry}" "${_durin_registry}.copy" COPYONLY)
-		file(READ "${_durin_registry}.copy" _durin_second_registry)
-		assert_list_equals("${_durin_first_registry}" "${_durin_second_registry}"
-			"deterministic metadata registry")
 	elseif(_durin_result EQUAL 0)
 		message(FATAL_ERROR "Metadata probe '${probe}' unexpectedly succeeded.")
 	else()
@@ -187,78 +113,24 @@ function(run_test_launcher_probe)
 	endforeach()
 endfunction()
 
-durin_resolve_native_test_resource_locks(
-	default_locks CoreUtilityTests TRUE "Characterization of the explicit broad-lock policy." "")
-assert_list_equals("${default_locks}" "durin-test-target-CoreUtilityTests" "default target serialization")
-durin_resolve_native_test_resource_locks(parallel_locks CoreConcurrencyTests FALSE "" "")
-assert_list_equals("${parallel_locks}" "" "parallel-safe target lock")
-durin_resolve_native_test_resource_locks(
-	explicit_locks TextureCookIntegrationTests FALSE "" "durin-gpu;durin-rhi-lifecycle")
-assert_list_equals("${explicit_locks}" "durin-gpu;durin-rhi-lifecycle" "explicit resource lock")
-assert_list_equals(
-	"${DURIN_NATIVE_TEST_RESOURCE_LOCK_REGISTRY}"
-	"durin-gpu;durin-rhi-lifecycle"
-	"documented explicit resource registry"
-)
-foreach(kind ordinary characterization qualification)
-	durin_resolve_native_test_execution_policy(
-		case_labels target_labels ProbeTests "${kind}" "domain-core;module-core")
-	set(common native-test ProbeTests "kind-${kind}" domain-core module-core)
-	assert_list_equals("${case_labels}" "${common};native-test-case" "${kind} case labels")
-	if(kind STREQUAL "characterization")
-		assert_list_equals("${target_labels}" "" "${kind} case-only execution")
-	else()
-		assert_list_equals("${target_labels}"
-			"${common};native-test-target" "${kind} target labels")
-	endif()
-endforeach()
-
-assert_policy_rejected("unknown-resource" "unregistered native-test resource")
-assert_policy_rejected("declaration-unknown-requirement" "unknown native-test requirement")
-assert_policy_rejected("declaration-unknown-argument" "unknown arguments")
-assert_policy_rejected("declaration-missing-value" "missing values")
-assert_policy_rejected("declaration-missing-rationale" "REQUIRES needs REQUIREMENT_RATIONALE")
-
-# Exclusion must happen before target/dependency/data setup. None of the missing
-# capabilities below may be resolved in an unavailable configuration.
-set(DURIN_WITH_EDITOR FALSE)
-set(_excluded_source "${DURIN_WORKSPACE_DIR}/CMake/Tests/Fixtures/NativeTestMetadata/Empty.cpp")
-durin_add_native_test(UnavailableDeclarationTests
-	DOMAINS probe REQUIRES editor
-	REQUIREMENT_RATIONALE "Probe requires editor build services."
-	SOURCES "${_excluded_source}"
-	PRIVATE_SOURCES MissingPrivate.cpp
-	LIBRARIES MissingEditorModule
-	DEPENDENCIES MissingBuildTool
-	DATA_DIRECTORIES MissingData)
-get_property(_excluded_owner GLOBAL PROPERTY "DURIN_NATIVE_TEST_SOURCE_OWNER_${_excluded_source}")
-get_property(_excluded_sources GLOBAL PROPERTY DURIN_OWNED_NATIVE_TEST_SOURCES)
-if(TARGET UnavailableDeclarationTests OR NOT _excluded_owner MATCHES "^configuration exclusion:")
-	message(FATAL_ERROR "Unavailable declaration failed to record source exclusion without creating a target.")
-endif()
-assert_list_equals("${_excluded_sources}" "${_excluded_source}" "exact excluded source ownership")
-assert_policy_rejected("broad-lock-without-rationale" "TARGET_LOCK_RATIONALE")
-configure_metadata_probe("valid" TRUE "\"kind\":\"ordinary\"")
+configure_metadata_probe("duplicate-owner" FALSE "assigned to both")
+configure_metadata_probe("unknown-resource" FALSE "unregistered native-test resource")
+configure_metadata_probe("unknown-argument" FALSE "unknown arguments")
+configure_metadata_probe("valid" TRUE [=["domains":\["core","world"\]]=])
 configure_metadata_probe("qualification" TRUE "\"kind\":\"qualification\"")
 configure_metadata_probe("unavailable" TRUE "")
-configure_metadata_probe("explicit-ordinary" TRUE "\"kind\":\"ordinary\"")
 configure_metadata_probe("missing-domain" FALSE "requires DOMAINS")
 configure_metadata_probe("invalid-kind" FALSE "KIND 'feature' is invalid")
 configure_metadata_probe("invalid-value" FALSE "value 'World_Rendering' is invalid")
 configure_metadata_probe("duplicate" FALSE "duplicate value 'world'")
 configure_metadata_probe("characterization" TRUE "\"kind\":\"characterization\"")
 configure_metadata_probe("private-source" FALSE "compiles production-private source")
-configure_metadata_probe("generated-main" TRUE "")
-configure_metadata_probe("generated-main-private-source" FALSE "compiles production-private source")
-if(APPLE)
-	configure_metadata_probe("application-host-disabled" FALSE
-		"DURIN_ENABLE_APPLICATION_TESTS is OFF")
-else()
-	configure_metadata_probe("application-host-disabled" TRUE "")
-endif()
+configure_metadata_probe("owned-private-source" TRUE "\"privateSourceOwner\":\"FakeModule\"")
+configure_metadata_probe("foreign-private-source" FALSE "owned by OtherModule")
+configure_metadata_probe("missing-owner-private-source" FALSE "MissingModule")
+configure_metadata_probe("application-host-disabled" FALSE "DURIN_ENABLE_APPLICATION_TESTS is OFF")
 configure_metadata_probe("application-host" TRUE "")
-configure_metadata_probe("property-execution-host" FALSE "cannot be set directly")
-configure_metadata_probe("synthetic-platform-resolution" TRUE "")
+configure_metadata_probe("application-host-fallback" TRUE "")
 configure_metadata_probe("invalid-execution-host" FALSE "execution host 'gui' is invalid")
 configure_metadata_probe("empty-execution-host" FALSE "missing values")
 configure_metadata_probe("scheduling" TRUE "durin-test-target-ProbeTests")

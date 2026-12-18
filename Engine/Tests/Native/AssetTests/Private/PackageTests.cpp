@@ -247,13 +247,6 @@ namespace
 	{ return Durin::Testing::RenamePackageLeafAssetForTesting(Source, Destination); }
 #endif
 
-	// Runtime fixture cleanup uses only the package removal primitives.
-	inline auto DeleteAssetClosureForTest(std::initializer_list<Durin::FPackagePath> Paths)
-		-> std::expected<void, Durin::UnifiedError::FError>
-	{
-		return Durin::Testing::RemoveAssetPackagesForTests(std::span{Paths.begin(), Paths.size()});
-	}
-
 	template<typename T>
 	auto VectorNum(const void* Container) -> uint64 { return static_cast<const std::vector<T>*>(Container)->size(); }
 	template<typename T>
@@ -7292,7 +7285,7 @@ TEST_F(FPackageAssetTests, RenameAndDeletionOwnStableAuthoredCompanion)
 	ASSERT_TRUE(Relocated);
 	EXPECT_FALSE(std::filesystem::exists(SourceCompanion));
 	EXPECT_TRUE(std::filesystem::is_regular_file(DestinationCompanion));
-	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, DestinationPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{SourcePath, DestinationPath}));
 	EXPECT_FALSE(std::filesystem::exists(DestinationCompanion));
 }
 
@@ -7336,7 +7329,7 @@ TEST_F(FPackageAssetTests, RedirectorFixupRewriteOnlyRetainsAlias)
 	}
 	EXPECT_EQ(ReloadedOwner->Direct.ToSoftObjectPath().GetPackagePath(), NewPath);
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(OwnerPath));
-	ASSERT_TRUE(DeleteAssetClosureForTest({OldPath, NewPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{OldPath, NewPath}));
 }
 #endif
 
@@ -7537,7 +7530,7 @@ TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossRelo
 	MarkObjectHierarchyAsGarbage(Loaded);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	TargetOwner.Reset();
-	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, TargetPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{SourcePath, TargetPath}));
 }
 
 TEST_F(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
@@ -7634,7 +7627,7 @@ TEST_F(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 	ASSERT_NE(Loaded, nullptr);
 	MarkObjectHierarchyAsGarbage(Loaded);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, TargetPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{SourcePath, TargetPath}));
 }
 
 TEST_F(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
@@ -7722,7 +7715,7 @@ TEST_F(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 	MarkObjectHierarchyAsGarbage(Loaded);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	TargetOwner.Reset();
-	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, TargetPath, UnrelatedPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{SourcePath, TargetPath, UnrelatedPath}));
 }
 
 TEST_F(FPackageAssetTests, PrivateDependencyCycleUsesOnlyCapturedSkeletons)
@@ -8249,8 +8242,8 @@ TEST_F(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 	EXPECT_EQ(WrongTypeReport.FinalPath, TargetPath);
 	EXPECT_EQ(WrongTypeReport.ObjectRedirectChain, RedirectedReport.ObjectRedirectChain);
 
-	ASSERT_TRUE(DeleteAssetClosureForTest(
-		{NormalizedAliasPath, AliasPath, TargetPath}
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(
+		std::array{NormalizedAliasPath, AliasPath, TargetPath}
 	));
 }
 
@@ -8864,7 +8857,7 @@ TEST_F(FPackageAssetTests, PackageAndExactObjectLoadsSelectMultipleTopLevelAsset
 	EXPECT_EQ(LoadedSecondary->Value, 29);
 	EXPECT_EQ(LoadedSecondary->GetFName(), Durin::FName("Secondary"));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(PackagePath));
-	ASSERT_TRUE(DeleteAssetClosureForTest({OwnerPath, PackagePath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{OwnerPath, PackagePath}));
 }
 
 TEST_F(FPackageAssetTests, EditorOnlyInnerObjectPersistsInspectsAndPrunesForCook)
@@ -9222,7 +9215,7 @@ TEST_F(FPackageAssetTests, PolymorphicEditorGraphDuplicatesAppliesAndStripsDesce
 #endif
 	LoadedOwnerRoot.Reset();
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	ASSERT_TRUE(DeleteAssetClosureForTest({Path}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Path));
 }
 
 TEST_F(FPackageAssetTests, DetachedEditorGraphChildIsExcludedBeforeCollectionAndRestorable)
@@ -9270,7 +9263,7 @@ TEST_F(FPackageAssetTests, DetachedEditorGraphChildIsExcludedBeforeCollectionAnd
 	EXPECT_FALSE(Weak.IsValid());
 	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
-	ASSERT_TRUE(DeleteAssetClosureForTest({Path}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Path));
 }
 
 TEST_F(FPackageAssetTests, CoreRegisteredPackageIsResidentWithoutAssetLayerAdoption)
@@ -9410,7 +9403,7 @@ TEST_F(FPackageAssetTests, SoftObjectGetAndLoadSynchronousPreserveAuthoredPath)
 	EXPECT_EQ(Durin::FindResidentPackage(Path), nullptr);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OwnerPath));
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(OwnerPath));
-	ASSERT_TRUE(DeleteAssetClosureForTest({AliasPath, Path}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{AliasPath, Path}));
 }
 
 TEST_F(FPackageAssetTests, ResidentUnloadRequiresExplicitUnsavedDiscard)
@@ -10162,7 +10155,7 @@ TEST_F(FPackageAssetTests, ReferenceIndexInvalidatesSourceSaveMoveAndDeleteMutat
 	ASSERT_TRUE(RenameAssetForTest(SourcePath, MovedSourcePath));
 	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(SourcePath), (std::vector<Durin::FPackagePath>{MovedSourcePath}));
 	EXPECT_EQ(Durin::CaptureAssetReferenceIndex().FindTargets(MovedSourcePath), (std::vector<Durin::FPackagePath>{TargetPath}));
-	ASSERT_TRUE(DeleteAssetClosureForTest({SourcePath, MovedSourcePath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{SourcePath, MovedSourcePath}));
 	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindTargets(MovedSourcePath).empty());
 	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindReferencers(TargetPath).empty());
 }
@@ -11851,7 +11844,7 @@ TEST_F(FPackageAssetTests, PersistentRegistryFlushesSuccessfulMutationsAndIgnore
 	EXPECT_EQ(ImportedRefresh.CatalogStats.Reused, 3u);
 	EXPECT_EQ(ImportedRefresh.CatalogStats.Reparsed, 0u);
 
-	ASSERT_TRUE(DeleteAssetClosureForTest({FirstPath, MovedPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{FirstPath, MovedPath}));
 	RestartAssetRuntimeForTests();
 	const auto DeletedRefresh = Durin::RefreshAssetRegistry();
 	ASSERT_TRUE(DeletedRefresh);

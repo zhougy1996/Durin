@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
@@ -33,7 +34,7 @@
 #include "RenderingThread.h"
 #include "LightSceneTestSupport.h"
 #include "NativeDObjectTestSupport.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/ShaderData.h"
 #include <gtest/gtest.h>
@@ -41,7 +42,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 
 using namespace Durin::Tests::Water;

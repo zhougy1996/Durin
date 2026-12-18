@@ -4,7 +4,7 @@ Summary: Scene-owned Sky Lights consume ordinary HDR cubes or capture visible sk
 
 Modules: Engine, Renderer, RenderCore, VulkanRHI, MetalRHI, TextureCompressor, DurinEd, Launch
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-18
 
 ## Authoring and source selection
 
@@ -168,7 +168,7 @@ and threaded execution, including all six faces and eight filtering mips,
 nonuniform cube orientation, manual refresh, and retirement. Both backends
 report GPU timing diagnostics when timestamp sampling is available.
 
-`DevTool test SkyBoxVulkanIntegrationTests --timeout 600` exercises real GPU
+`DevTool test SkyBoxVulkanIntegrationTests` exercises real GPU
 capture/filter readback alongside HDR cube face/mip and display sampling. On
 macOS, run the same headless fixture with `DURIN_RHI_BACKEND=metal` to select
 Metal explicitly and `DURIN_TEST_KEEP_WORK=1` to retain its SkyParity buffers.

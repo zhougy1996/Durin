@@ -26,7 +26,7 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/PackageFormat.h"
 #include "DObject/ObjectLifecycle.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "SceneInfo.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Engine/Actor.h"

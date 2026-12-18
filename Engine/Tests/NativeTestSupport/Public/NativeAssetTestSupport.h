@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CoreMinimal.h"
+
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 #include "Misc/UnifiedError.h"

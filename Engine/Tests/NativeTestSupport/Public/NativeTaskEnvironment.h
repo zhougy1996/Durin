@@ -68,7 +68,7 @@ namespace Durin::Testing
 		bool bOwned = false;
 	};
 
-	class FTaskEnvironment final : public ::testing::Environment
+	class FTaskEnvironment : public ::testing::Environment
 	{
 	public:
 		explicit FTaskEnvironment(FTaskEnvironmentOptions InOptions = {}) : Options(InOptions) {}
@@ -79,6 +79,12 @@ namespace Durin::Testing
 	private:
 		FTaskEnvironmentOptions Options;
 		std::optional<FScopedTaskEnvironment> Scheduler;
+	};
+
+	class FGameThreadTaskEnvironment final : public FTaskEnvironment
+	{
+	public:
+		FGameThreadTaskEnvironment() : FTaskEnvironment({.bGameThreadExecutor = true}) {}
 	};
 
 	// Mixed targets keep scheduler-free suites on the default Core host.

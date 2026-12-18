@@ -1,6 +1,5 @@
 durin_add_native_test(EngineGarbageCollectionTests
 	PRIVATE_SOURCE_OWNER Engine
-	PRIVATE_SOURCE_RATIONALE "Engine-owned tests verify private GC policy and frame admission."
 	DOMAINS garbage-collection
 	MODULES core-dobject engine
 	SOURCES Private/Engine/GarbageCollectionTests.cpp
@@ -30,13 +29,10 @@ set(_durin_world_test_sources
 	Private/World/NativeGameplayCoreTests.cpp
 )
 durin_add_native_test(WorldTests
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "WorldTests requires the DurinEd editor world lifecycle."
+	EDITOR_ONLY
 	DOMAINS world
 	MODULES engine durin-ed level-editor renderer
-	STACKS editor renderer
 	PRIVATE_SOURCE_OWNER Engine
-	PRIVATE_SOURCE_RATIONALE "Exercise synchronous Game project startup without exporting private entry points or creating a native window."
 	PRIVATE_SOURCES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private/Engine/GameStartup.cpp
 	SOURCES
@@ -45,22 +41,17 @@ durin_add_native_test(WorldTests
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 	LIBRARIES NativeShaderTestDependencies Engine DurinEd LevelEditor AssetForgeBuiltins MeshBuilder TextureCompressor Renderer $<TARGET_NAME_IF_EXISTS:Water>
 	COMPILE_DEFINITIONS DURIN_WORLD_WATER_TESTS=$<TARGET_EXISTS:Water>
-	HEAVY_RUNTIME_RATIONALE "Exercises DurinEd world editing integration."
 )
 
 durin_add_native_test(PhysicsSceneTests
 	DOMAINS physics
 	MODULES physics engine static-mesh-build texture-compressor
-	STACKS editor
 	SOURCES
 		Private/PhysicsSceneTests/TestEnvironment.cpp
 		Private/Physics/PhysicsSceneTests.cpp Private/Physics/PhysicsQueryObservabilityTests.cpp
 	LIBRARIES Core CoreDObject Engine PhysicsCore Physics MeshBuilder TextureCompressor
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
-	REQUIRES editor
-	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
-	HEAVY_RUNTIME_RATIONALE
-		"Exercises editor-only StaticMesh collision-build registration through MeshBuilder."
+	EDITOR_ONLY
 )
 
 durin_add_native_test(PhysicsQualificationTests
@@ -84,7 +75,6 @@ durin_add_native_test(MonaViewportTests
 	SOURCES Private/Viewport/ViewportDisplaySourceTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 	LIBRARIES Core RHI MonaCore Mona
-	HEAVY_RUNTIME_RATIONALE "Exercises the Mona display-source consumer without Engine linkage."
 )
 
 durin_add_native_test(EngineViewportHeaderTests
@@ -133,10 +123,7 @@ if(DURIN_WITH_EDITOR)
 	durin_add_native_test(ViewportTests
 		DOMAINS viewport
 		MODULES engine level-editor mona static-mesh-build renderer
-		STACKS editor
 		PRIVATE_SOURCE_OWNER LevelEditor
-		PRIVATE_SOURCE_RATIONALE
-			"LevelEditor-owned viewport white-box coverage without exporting private DLL symbols."
 		TIMEOUT 600
 		SOURCES ${_durin_viewport_test_sources} ${_durin_viewport_private_sources}
 		INCLUDE_DIRECTORIES
@@ -162,13 +149,9 @@ if(DURIN_WITH_EDITOR)
 			AssetForgeBuiltins
 			MeshBuilder
 			DurinEd
-		HEAVY_RUNTIME_RATIONALE "Exercises DurinEd and Mona viewport interaction behavior."
 	)
 
 
 else()
-	durin_exclude_native_test_sources(
-		RATIONALE "ViewportTests requires LevelEditor composition and DurinEd."
-		SOURCES ${_durin_viewport_test_sources}
-	)
+	durin_exclude_native_test_sources(${_durin_viewport_test_sources})
 endif()

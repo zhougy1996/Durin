@@ -1,6 +1,6 @@
 # Native Test Authoring
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-18
 
 This document defines native-test source ownership, target declarations,
 deployment, writable sandboxes, lifecycle isolation, and resource policy.
@@ -104,7 +104,7 @@ same GoogleTest suite name.
 ### Target Classification
 
 Omit `KIND` for ordinary regression tests. Choose a kind by how the target
-must run. Describe coverage with `DOMAINS`, `MODULES`, `BACKENDS` and `STACKS`.
+must run. Describe coverage with `DOMAINS`, `MODULES`, and `BACKENDS`.
 
 | Kind | Selection | Execution |
 |---|---|---|
@@ -114,6 +114,8 @@ must run. Describe coverage with `DOMAINS`, `MODULES`, `BACKENDS` and `STACKS`.
 
 CMake generates one `kind-<kind>` label per registration. `native-test-case`
 marks discovered cases and `native-test-target` marks whole-target entries.
+Only ordinary and characterization targets discover cases. Qualification
+targets register just the whole executable and retain its launcher and locks.
 
 Minimal pattern:
 
@@ -129,40 +131,39 @@ durin_add_native_test(PackageRoundTripTests
 `durin_add_native_test(...)` is the public declaration boundary. Declare sources,
 links, runtime-only dependencies, data and execution properties in that call;
 it creates the target and finalizes registration only after setup is complete.
-`DOMAINS` must contain at least one stable selection slice. Optional `MODULES`,
-`BACKENDS`, and `STACKS` aid discovery but never replace real dependencies,
+`DOMAINS` must contain at least one stable selection slice. Optional `MODULES` and
+`BACKENDS` aid discovery but never replace real dependencies,
 locks, or timeouts.
 
 Use `LIBRARIES`, `INCLUDE_DIRECTORIES`, `COMPILE_DEFINITIONS`, and `DEPENDENCIES`
 for explicit target requirements. `DATA_DIRECTORIES` and `DATA_FILES` deploy
-checked-in inputs. `RESOURCE_LOCKS`, `HEAVY_RUNTIME_RATIONALE`, and
-`TARGET_LOCK_RATIONALE` set the corresponding validated execution properties.
-`PRIVATE_SOURCES` uses the same private-source owner/rationale policy as below;
+checked-in inputs. Use `RESOURCE_LOCKS` for shared resources.
+`PRIVATE_SOURCES` follows the ownership rules below;
 any required owner export definition must be explicit in `COMPILE_DEFINITIONS`.
 
-Use `REQUIRES editor` with a concrete `REQUIREMENT_RATIONALE` when a target
+Use `EDITOR_ONLY` when a target
 requires editor services. In runtime-only configurations the same `SOURCES`
 list is registered as a configuration exclusion before dependency or data setup;
 no duplicate source list is needed. Other platform admission guards remain
-explicit at the call site. Unknown requirements are errors.
+explicit at the call site.
 
 Register process-wide GoogleTest environments in one C++ source per executable.
 For multi-source targets, list `Private/<TargetName>/TestEnvironment.cpp` in
-`SOURCES` and keep all global registrations and any DDC startup override there.
+`SOURCES` and keep all global registrations there.
 Single-source targets can keep registration in the test source.
 Include the corresponding environment headers and
 [NativeTestEnvironments.h](../../../Engine/Tests/NativeTestSupport/Public/NativeTestEnvironments.h).
-For example, synchronous editing with default workers and build modules uses
+For example, a target that builds assets with authored shaders can register
+the standard build environment with a shader provider.
 
 ```cpp
-#include "NativeTestEnvironments.h"
-#include "NativeTaskEnvironment.h"
-#include "NativeAssetEnvironment.h"
 #include "NativeAssetBuildEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
+#include "NativeTaskEnvironment.h"
 
 namespace Durin::Testing
 {
-    static TTestEnvironments<FTaskEnvironment, FAssetEnvironment, FAssetBuildModuleEnvironment> Environments;
+    static TAssetBuildTestEnvironments<FTaskEnvironment, FAuthoredShaderEnvironment> Environments;
 }
 ```
 
@@ -176,20 +177,23 @@ in the same file, in the required order.
 - `FAssetEnvironment` initializes names, the authored loader and CoreDObject
   classes. Link Engine. Omit the separate object owner. Keep mounts, packages,
   callbacks and World services local to their owners.
-- Editor-only `FAssetBuildEnvironment` owns workers, assets, MeshBuilder,
-  TextureCompressor and asynchronous compilation. It drains compilation before
-  releasing assets and workers. Use it alone for these services.
-- Editor-only `FAssetBuildModuleEnvironment` loads builders and provides final
-  compiler shutdown. Mixed targets start compilation only where required.
+- Editor-only `TAssetBuildTestEnvironments<>` registers DDC, default workers,
+  assets, build modules, any listed providers, and `FAssetCompilingEnvironment`
+  in that order. Compilation drains before providers shut down. Use
+  `FGameThreadTaskEnvironment` as the first argument when tasks need the
+  game-thread executor.
+- For synchronous paths such as material proxy publication, register
+  `FAssetBuildModuleEnvironment` with the required workers and assets.
+  It loads MeshBuilder and TextureCompressor without starting compilation.
 - `FAuthoredShaderEnvironment` starts and stops ShaderBuild. Link
   `NativeShaderTestDependencies` and guard registration with `DURIN_WITH_EDITOR`
   when the target also builds without editor support.
 
-The harness starts DDC when the runtime dependency closure includes
-`DerivedDataCache`, except during test discovery. Declare
-`static Durin::Testing::FDisableAutomaticDDC DisableAutomaticDDC;` at file
-scope from `NativeTestSupport.h` when a test links Engine solely for reflected
-types or manages DDC itself. Environment selection has no effect on this policy.
+For cache I/O outside the standard build environment, include
+`NativeDerivedDataCacheEnvironment.h` and register `FDerivedDataCacheEnvironment`
+before cache users. This includes indirect texture, mesh and shader builds.
+DDC owns its own I/O pool. Linking a module only makes it available.
+Discovery and reflection-only tests require no cache startup or opt-out.
 
 For custom teardown ordering, derive from `Durin::Testing::FAssetEnvironment`
 and omit the separate asset owner. Tests of runtime restart or compiler
@@ -202,8 +206,7 @@ gate helpers in `VulkanDeviceTestSupport.h`. Submission, queue and memory
 probes in `VulkanTestSupport.h` are private to VulkanRHIIntegrationTests.
 
 Targets are case-parallel by default. Add `SERIAL` only when cases from the
-same target cannot overlap, together with a concrete
-`TARGET_LOCK_RATIONALE`. Use `TIMEOUT <seconds>` to override the
+same target cannot overlap. Use `TIMEOUT <seconds>` to override the
 300-second default. Use `PROCESSORS <slots>` to reserve CTest scheduling
 capacity for a resource-intensive target without blocking unrelated tests.
 
@@ -213,7 +216,7 @@ and locks. Omit it for the `direct` default; use
 `EXECUTION_HOST application` when a target initializes Cocoa, AppKit, a GLFW
 Cocoa window, a Metal layer, or native presentation. On macOS, CMake resolves
 `application` to the repository LaunchServices host and uses `TEST_LAUNCHER`
-for both `PRE_TEST` GoogleTest discovery and execution. Platforms where an
+for execution and any `PRE_TEST` GoogleTest discovery. Platforms where an
 ordinary process already owns the required application lifecycle may resolve
 the same declaration to direct execution. Do not create target-local `.app`
 wrappers or call `open` manually.
@@ -238,11 +241,10 @@ targets retain the ordinary output layout below.
 
 Metadata values are lowercase slugs matching
 `[a-z][a-z0-9]*(-[a-z0-9]+)*`; duplicate values are errors and emitted values
-are sorted. CMake derives CTest labels from this metadata.
-Structured declarations cannot compile a production
-`Private/*.cpp` directly unless the owning module is named by both
-`PRIVATE_SOURCE_OWNER` and `MODULES` and a reviewed
-`PRIVATE_SOURCE_RATIONALE` explains the same-owner white-box seam. Feature and
+are sorted. Domain, module and backend values appear only in the registry.
+When compiling production-private sources directly, declare the owning target
+with `PRIVATE_SOURCE_OWNER`. CMake checks every such file against that target's
+`Private` directory. `MODULES` is optional discovery metadata. Feature and
 integration targets should normally link the production boundary instead.
 Do not aggregate unrelated production logic into a library solely to make it
 test-linkable. A small module-owned test target may compile the specific
@@ -250,10 +252,10 @@ private implementation it exercises when exporting a DLL symbol or inventing
 a production component would distort the production architecture.
 
 CMake writes `<BuildDir>/DurinNativeTestRegistry.json` for DevTool selection
-and listing. Schema 8 identifies the source directory, binary directory and
+and listing. Schema 10 identifies the source directory, binary directory and
 preset. Each target records its name, effective kind, domains, modules,
-backends, stacks, resource locks, heavy runtime flag and private source owner
-and rationale. DevTool rejects a missing, unsupported or mismatched registry.
+backends, resource locks and private source owner. DevTool rejects a missing,
+unsupported or mismatched registry.
 
 CMake checks source ownership and explicit exclusions during configuration.
 Source paths, project descriptors and exclusion lists stay out of the registry.
@@ -263,9 +265,8 @@ Keep the complete target setup in `durin_add_native_test(...)`. Its internal
 registration is the runtime-closure
 finalization point as well as the test-policy and discovery point. Configuration
 fails when a target-bearing link expression cannot be resolved for the active
-preset, a referenced runtime target is missing, two external files claim the
-same destination name from different sources, or a manual deployment repeats
-an ordinary derived dependency.
+preset, a referenced runtime target is missing, or two external files claim the
+same destination name from different sources.
 
 Register a test target only in configurations that provide every capability it
 exercises. In particular, targets that link editor-only modules or consume
@@ -277,30 +278,20 @@ Guard that case's editor-only headers, helper implementations, and link edges
 with the same capability condition so the runtime target does not acquire an
 authoring or Build dependency merely to compile a skipped case.
 
-Use `REQUIRES editor` for prerequisites such as source decoding or offline
+Use `EDITOR_ONLY` for prerequisites such as source decoding or offline
 cooking, including when no editor-module link edge represents that requirement.
 
-The source-ownership validator still covers configuration-excluded `.cpp`
-files. In the unavailable branch, register each exact source through
-`durin_exclude_native_test_sources(RATIONALE ... SOURCES ...)`; directory or
-pattern exclusions are unsupported, and the rationale must name the missing
-configuration capability.
+The source-ownership validator also covers excluded `.cpp` and `.mm` files.
+In the unavailable branch, pass exact paths to
+`durin_exclude_native_test_sources(Private/ExampleTests.cpp ...)`.
+Directory and pattern exclusions are unsupported.
 
-Use a runtime-only exception only for a plugin, delay-loaded module, or file
-selected without a CMake link edge. Within the declaration, use:
+Use `RUNTIME_ONLY_TARGETS VulkanRHI` for a module loaded dynamically without
+a CMake link edge. Registration rejects targets already in the link closure.
+Publish external runtime files on the dependency via `DURIN_RUNTIME_DEPLOY_FILES`.
+Use `DATA_FILES` for test inputs.
 
-```cmake
-    RUNTIME_ONLY_TARGETS VulkanRHI
-    RUNTIME_ONLY_RATIONALE "RHIInit selects Vulkan dynamically at runtime."
-```
-
-`RUNTIME_ONLY_FILES` covers genuinely unlinked files. Registration rejects a
-target already present in the ordinary link closure; correct the link edge
-instead. Do not append runtime dependencies after declaration or add manual
-copies for derived dependencies. Use the shared deployment helpers for all
-runtime copies.
-
-The declaration links `NativeTestSupport`, generates the harness entry point,
+The declaration links `NativeTestSupport`, compiles the shared harness entry point,
 and provides `DURIN_TEST_DATA_DIR`. Use the declaration for GoogleTest
 discovery so execution and resource policies apply.
 
@@ -324,11 +315,9 @@ Keep that process-lifetime reference in the owning fixture; do not move this
 measurement policy into engine shutdown or weaken validation to reduce memory.
 
 Case-level parallel safety is the default for explicit case diagnostic mode. If
-a target cannot run cases concurrently, add `SERIAL` to its registration and
-provide a concrete reviewed `TARGET_LOCK_RATIONALE`. Broad
-`durin-test-target-*` locks without that rationale are rejected. Explicit
-shared resources must come from the central registry in
-`CMake/Project/ProjectTargets.cmake`:
+a target cannot run cases concurrently, add `SERIAL` to its registration. Explicit
+shared resources must come from the lock registry in
+[NativeTestRegistration.cmake](../../../CMake/Project/NativeTestRegistration.cmake).
 
 - `durin-gpu`: exclusive ownership of the physical GPU/device lifecycle.
 - `durin-rhi-lifecycle`: exclusive ownership of real RHI backend startup,
@@ -337,10 +326,7 @@ shared resources must come from the central registry in
 Use `RESOURCE_LOCKS durin-gpu` only when a target owns that physical
 resource. Add `durin-rhi-lifecycle` when it initializes or shuts down a real RHI
 backend. These locks still allow unrelated CPU-only tests to run concurrently.
-Do not invent lock names. Targets that directly link `Renderer`,
-`VulkanRHI`, `DurinEd`, `Mona`, or `MonaImGui` must also provide a
-`HEAVY_RUNTIME_RATIONALE`; this keeps feature targets narrow and
-makes their dependency cost reviewable.
+Do not invent lock names.
 
 `SERIAL` does not create a quiet machine lane: it only prevents discovered
 cases from the same target from overlapping. Named CTest resource locks also
@@ -354,15 +340,15 @@ CPU-only work.
 
 Tests should avoid editor startup or real window creation unless that behavior
 is under test. When it is, keep the target scoped to that lifecycle and declare
-the corresponding rationale and resource ownership explicitly.
+resource ownership explicitly.
 
 ## Core and Task environments
 
 The default Core host registers the game thread and prepares the work
 directory. Ordinary Core tests need no fixture to opt out of scheduling.
 Include [NativeTaskEnvironment.h](../../../Engine/Tests/NativeTestSupport/Public/NativeTaskEnvironment.h)
-when a test needs workers. Use the smallest lifetime that can safely share
-a configuration.
+when a test needs workers. Share a target-wide scheduler when all suites can
+use the same configuration, even if some cases do not use workers.
 
 | Scope | GoogleTest integration |
 | --- | --- |
@@ -417,12 +403,13 @@ a subsystem twice when its production module already owns the registration.
 - Use `FScopedRHIEnvironment` from `NativeRHIEnvironment.h` for an
   exclusive device. The initialization-mode constructor respects the
   configured execution mode. Use the startup callback for backend or
-  presentation admission. Only threaded RHI requires workers here.
+  presentation admission. Both inline and threaded RHI reuse a
+  running scheduler or start one for the device lifetime. For custom
+  workers, declare a task scope before the device or rendering environment.
 - Use `FScopedRenderingEnvironment` from `NativeRenderingEnvironment.h`
-  for hardware drawing. It owns workers even for inline RHI. Pass matching
-  task options if an outer fixture selected a custom policy. Request
-  `GetRenderer()` only for scenes that need it. Release scene resources
-  before the environment drains the GPU and joins rendering. Call
+  for hardware drawing. Request `GetRenderer()` only for scenes that need it.
+  Release scene resources before the environment drains the GPU and joins
+  rendering. Call
   `ReleaseRenderer()` only to observe renderer shutdown with a live device.
 - Keep host windows alive through device exit. Keep mutable scenes, editor
   hosts, callbacks and globals local to each case. Use `EditorTestEnvironment.h`

@@ -2,7 +2,8 @@
 #include "DObject/PrimaryAssetId.h"
 #include <gtest/gtest.h>
 
-#include "EngineTestSupport.h"
+#include "AssetRegistry/Catalog.h"
+#include "DObject/ObjectLifecycle.h"
 #include "Image/ImageDecoder.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"

@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionTextureCoordinates.h"
 #include "PropertyEditor/PropertyEditSession.h"

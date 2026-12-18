@@ -1,3 +1,5 @@
+#include "NativeDerivedDataCacheEnvironment.h"
+#include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "InlineCacheTestScheduler.h"
 #include "BuildServiceBackendPrivate.h"
@@ -31,6 +33,11 @@
 #if defined(_WIN32)
 #include "Windows/WindowsPlatform.h"
 #endif
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+}
 
 namespace
 {

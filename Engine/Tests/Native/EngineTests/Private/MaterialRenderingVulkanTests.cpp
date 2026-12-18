@@ -1,3 +1,4 @@
+#include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "Threading/QueuedThreadPool.h"
 #include "RenderTracing.h"
@@ -80,7 +81,8 @@
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DynamicRHI.h"
-#include "EngineTestSupport.h"
+#include "AssetRegistry/Scan.h"
+#include "DObject/DObjectGlobals.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "Rendering/MeshBatch.h"
@@ -131,6 +133,8 @@ namespace Durin::Tests
 		return {};
 	}
 
+	[[maybe_unused]] auto* Cache = testing::AddGlobalTestEnvironment(
+		new Durin::Testing::FDerivedDataCacheEnvironment);
 	[[maybe_unused]] auto* DepthEnvironment = testing::AddGlobalTestEnvironment(
 		new FGeometryDepthEnvironment(MaterialTaskOptions()));
 }
@@ -170,7 +174,7 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -371,7 +375,7 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -464,7 +468,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		TStrongObjectPtr<DMaterial> Custom(NewObject<DMaterial>()), Reference(NewObject<DMaterial>());
@@ -1755,7 +1759,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		TStrongObjectPtr<DMaterialParameterCollection> Collection(
@@ -2344,7 +2348,7 @@ TEST(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAndF
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		constexpr std::array<std::array<uint8,3>, 6> FaceColors{{{255,0,0},{0,255,0},{0,0,255},{255,255,0},{255,0,255},{0,255,255}}};
@@ -2591,7 +2595,7 @@ TEST(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatchesN
 	using namespace Durin::Tests;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		// The identity view/projection maps world z directly to device depth.
@@ -2720,7 +2724,7 @@ TEST(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDire
     using namespace Durin;
     using namespace Durin::Tests;
     ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
-    Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+    Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
     auto& Renderer = Rendering.GetRenderer();
     {
         std::array<TStrongObjectPtr<DMaterial>,3> Materials;
@@ -2899,7 +2903,7 @@ TEST(FMaterialRenderingVulkanTests, EmissiveSeedsSceneColorOnceAcrossLightingMas
 	using namespace Durin::Tests;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		std::array<TStrongObjectPtr<DMaterial>, 4> Materials;
@@ -3118,7 +3122,7 @@ TEST(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEnvi
 	using namespace Durin::Tests;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		std::array<TStrongObjectPtr<DMaterial>, 3> Materials;
@@ -3683,7 +3687,7 @@ TEST(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappingA
 	using namespace Durin;
 	using namespace Durin::Tests;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan, Durin::ERHIInitializationMode::Headless, Durin::Tests::MaterialTaskOptions());
+	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		std::array<std::shared_ptr<const FMaterialShaderMap>, 3> Programs;

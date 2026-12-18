@@ -69,12 +69,6 @@ endfunction()
 # intentionally resolve to an empty list.
 function(durin_resolve_target_link_item out_var owning_target link_item)
 	set(_durin_resolved_targets)
-	if(link_item MATCHES "^\\$<")
-		set_property(GLOBAL APPEND PROPERTY
-			DURIN_TARGET_DEPENDENCY_EXPRESSIONS
-			"${owning_target}|${link_item}")
-	endif()
-
 	if(NOT link_item OR link_item MATCHES "-NOTFOUND$")
 		set(${out_var} "" PARENT_SCOPE)
 		return()
@@ -192,17 +186,6 @@ function(durin_resolve_target_link_item out_var owning_target link_item)
 	list(REMOVE_DUPLICATES _durin_resolved_targets)
 	list(SORT _durin_resolved_targets)
 	set(${out_var} "${_durin_resolved_targets}" PARENT_SCOPE)
-endfunction()
-
-function(durin_report_target_dependency_expression_audit)
-	get_property(_durin_dependency_expressions GLOBAL PROPERTY
-		DURIN_TARGET_DEPENDENCY_EXPRESSIONS)
-	list(REMOVE_DUPLICATES _durin_dependency_expressions)
-	list(SORT _durin_dependency_expressions)
-	message(STATUS "[TargetDependencyExpressions]")
-	foreach(_durin_dependency_expression IN LISTS _durin_dependency_expressions)
-		message(STATUS "  ${_durin_dependency_expression}")
-	endforeach()
 endfunction()
 
 # Resolve concrete direct links once for closure traversal and receipt generation.

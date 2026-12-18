@@ -1,0 +1,9 @@
+foreach(_case IN LISTS @target_name@_TESTS)
+	set(_labels "@case_labels@")
+	if(DEFINED ENV{GTEST_FILTER})
+		# NO_PRETTY_TYPES still displays Suite/0.Case as Suite.Case<0>.
+		string(REGEX REPLACE "^([^.]+)([.].+)<([0-9]+)>$" "\\1/\\3\\2" _id "${_case}")
+		list(APPEND _labels "gtest-${_id}")
+	endif()
+	set_tests_properties("${_case}" PROPERTIES LABELS "${_labels}" RESOURCE_LOCK "@resource_locks@")
+endforeach()

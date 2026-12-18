@@ -76,22 +76,15 @@ def request_from_namespace(namespace: argparse.Namespace) -> BaseRequest:
                 raise BuildToolError("Use one list query or one case filter for a single target.")
             positional_filter = selectors[0] if selectors else ""
             selectors = ()
-        if listing and namespace_value(namespace, "timeout", None) is not None:
-            raise BuildToolError("--timeout requires test execution.")
-        report_path = namespace_value(namespace, "report", None)
         return NativeTestRequest(
             context=context,
             output=output,
-            target="" if listing else positional_selection,
-            additional_targets=tuple(name for name in dict.fromkeys(selectors) if name != positional_selection),
+            targets=() if listing else tuple(dict.fromkeys((positional_selection, *selectors))),
             test_filter="" if listing else positional_filter,
-            test_operation="list" if listing else "run",
-            test_query=positional_filter if listing else "",
+            test_query=positional_filter if listing else None,
             test_isolate=bool(namespace_value(namespace, "isolate", False)),
             test_parallel_jobs=namespace_value(namespace, "test_jobs", None),
-            test_report_enabled=report_path is not None,
-            test_report_path=report_path if isinstance(report_path, Path) else None,
-            test_timeout_seconds=int(namespace_value(namespace, "timeout", 300)),
+            test_report=namespace_value(namespace, "report", None),
         )
     if action is Action.RUN:
         run_arguments = tuple(namespace_value(namespace, "run_arguments", ()) or ())

@@ -5,7 +5,6 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Texture/Texture2D.h"
-#include "EngineTestSupport.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "Components/SceneComponent.h"
 #include "Components/PointLightComponent.h"

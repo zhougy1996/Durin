@@ -1,16 +1,23 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Asset/Load.h"
+#include "CoreGlobals.h"
+#include "HAL/PlatformLTS.h"
+#include "Misc/Name.h"
 #include "DObject/ObjectLifecycle.h"
 #include "NativeDObjectTestSupport.h"
 
 #include <gtest/gtest.h>
 
-#include <filesystem>
-#include <utility>
-
 namespace Durin::Testing
 {
+	inline auto StartAuthoredAssetRuntimeForTests()
+	{
+		if (!IsFNameInitialized()) FNameInit();
+		return InitializeAssetRuntime();
+	}
+
 	// Engine-backed hosts explicitly establish the asset domain before CDO creation.
 	// Keep the CoreDObject-only helper independent of Engine.
 	inline auto InitializeAssetSystemForTests() -> void
@@ -18,8 +25,7 @@ namespace Durin::Testing
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 		static const bool bInitialized = [] {
-			if (!IsFNameInitialized()) FNameInit();
-			const auto Result = InitializeAssetRuntime();
+			const auto Result = StartAuthoredAssetRuntimeForTests();
 			requiref(Result, "Failed to initialize test asset runtime: {}", (Result ? std::string{} : Result.error().ToString()));
 			return true;
 		}();
@@ -67,7 +73,7 @@ namespace Durin::Testing
 			ShutdownAssetRuntime();
 			CollectGarbage(Durin::EObjectFlags::Standalone);
 			const auto Result = InitializeAssetRuntime(std::move(Configuration));
-			if (!Result) return ::testing::AssertionFailure() << (Result ? std::string{} : Result.error().ToString());
+			if (!Result) return ::testing::AssertionFailure() << Result.error().ToString();
 			return ::testing::AssertionSuccess();
 		}
 

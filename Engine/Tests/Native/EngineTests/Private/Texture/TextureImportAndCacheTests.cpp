@@ -1,3 +1,4 @@
+#include "DObject/Class.h"
 #include "NativePackageTestSupport.h"
 #include "Asset/PackageInventory.h"
 #include "Json/Json.h"
@@ -198,7 +199,7 @@ TEST(FTexture2DTests, ImportsSourceAndBuildsIndependentPlatformData)
 	const auto Header = Durin::ReadValidatedAssetPackageHeader(Data->PhysicalPath, RenamedPath);
 	ASSERT_TRUE(Header);
 	EXPECT_EQ(Header->BulkSegmentExtent, 0u);
-	ASSERT_TRUE(DeleteAssetClosureForTest({AssetPath, RenamedPath}));
+	ASSERT_TRUE(Durin::Testing::RemoveAssetPackagesForTests(std::array{AssetPath, RenamedPath}));
 	EXPECT_TRUE(std::filesystem::is_regular_file(Source));
 }
 

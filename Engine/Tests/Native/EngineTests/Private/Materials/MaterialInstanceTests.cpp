@@ -1,3 +1,4 @@
+#include "NativeDObjectTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "Asset/AssetImportData.h"
 #include "Texture/Texture.h"

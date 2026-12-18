@@ -1,13 +1,12 @@
 if(NOT APPLE)
 	durin_exclude_native_test_sources(
-		RATIONALE "Native Metal device admission requires macOS."
-		SOURCES
-			Private/MetalRHIHeadlessTests/TestEnvironment.cpp
-			Private/MetalRHIHeadlessTests.cpp
-			Private/MetalRHIResourceTests.mm
-			Private/MetalSkyLightingTests.cpp
-			Private/MetalSceneQualificationTests.cpp
-			Private/MetalCookedScenePreparationTests.cpp)
+		Private/MetalRHIHeadlessTests/TestEnvironment.cpp
+		Private/MetalRHIHeadlessTests.cpp
+		Private/MetalRHIResourceTests.mm
+		Private/MetalSkyLightingTests.cpp
+		Private/MetalSceneQualificationTests.cpp
+		Private/MetalCookedScenePreparationTests.cpp
+	)
 	return()
 endif()
 
@@ -51,17 +50,14 @@ durin_add_native_test(MetalSceneQualificationTests
     DOMAINS renderer
     MODULES renderer engine
     BACKENDS metal vulkan
-    STACKS renderer
     SOURCES Private/MetalSceneQualificationTests.cpp
     LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MetalRHI VulkanRHI
     INCLUDE_DIRECTORIES
         "${CMAKE_SOURCE_DIR}/Engine/Tests/Native/EngineTests/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
-    REQUIRES editor
-    REQUIREMENT_RATIONALE "Compiles authored scene shaders for production RDG route qualification."
+    EDITOR_ONLY
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-    HEAVY_RUNTIME_RATIONALE "Exercises headless native Metal graph stages, attachment handoffs, readback and failure propagation."
     TIMEOUT 600
 )
 
@@ -70,16 +66,13 @@ durin_add_native_test(MetalSkyLightingTests
     DOMAINS renderer sky-box
     MODULES renderer engine static-mesh-build texture-compressor
     BACKENDS metal vulkan
-    STACKS editor renderer
     SOURCES Private/MetalSkyLightingTests.cpp
     LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine MeshBuilder RenderCore Renderer TextureCompressor AssetTools MetalRHI VulkanRHI
     INCLUDE_DIRECTORIES
         "${CMAKE_SOURCE_DIR}/Engine/Tests/Native/EngineTests/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
-    REQUIRES editor
-    REQUIREMENT_RATIONALE "Builds authored HDR cubes and production sky-light shaders."
+    EDITOR_ONLY
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-    HEAVY_RUNTIME_RATIONALE "Exercises headless Metal scene-owned environment filtering and GPU readback."
     TIMEOUT 600
 )
 
@@ -88,16 +81,13 @@ durin_add_native_test(MetalCookedScenePreparationTests
     DOMAINS renderer shader asset-cook
     MODULES renderer engine rendercore shaderbuild
     BACKENDS metal
-    STACKS renderer
     SOURCES Private/MetalCookedScenePreparationTests.cpp
     LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MetalRHI
     INCLUDE_DIRECTORIES
         "${CMAKE_SOURCE_DIR}/Engine/Tests/Native/EngineTests/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
-    REQUIRES editor
-    REQUIREMENT_RATIONALE "Builds binary material/fixed products before retiring ShaderBuild for cooked runtime qualification."
+    EDITOR_ONLY
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-    HEAVY_RUNTIME_RATIONALE "Exercises compiler-free native Metal scene preparation, first draw and scene release."
     TIMEOUT 300
 )

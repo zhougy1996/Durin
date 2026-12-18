@@ -17,52 +17,31 @@ durin_add_native_test(VulkanQueueQualificationTests
     BACKENDS vulkan
     SOURCES Private/VulkanQueueQualificationTests.cpp
     LIBRARIES NativeShaderTestDependencies Core RHI RenderCore Engine VulkanRHI Vulkan::Vulkan
-    REQUIRES editor
-    REQUIREMENT_RATIONALE "Compiles the authored compute producer for native event qualification."
+    EDITOR_ONLY
     INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private" "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/VulkanRHI/Private"
     RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-    HEAVY_RUNTIME_RATIONALE "Qualifies native Vulkan events, exact resource ownership and transient aliasing without presentation. Native-event cases require a supporting ICD."
     TIMEOUT 600
 )
 
-if(APPLE AND NOT DURIN_ENABLE_APPLICATION_TESTS)
+set(_vulkan_integration_sources
+	Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
+	Private/VulkanRHITestEnvironment.cpp
+	Private/VulkanTestSupport.cpp
+	Private/VulkanStartupTests.cpp
+	Private/VulkanDiagnosticsTests.cpp
+	Private/VulkanResourceCreationTests.cpp
+	Private/VulkanPipelineCacheTests.cpp
+	Private/VulkanPublicRHIConformanceTests.cpp
+	Private/VulkanMemoryPolicyTests.cpp
+	Private/VulkanTextureSamplingTests.cpp
+	Private/VulkanResourceTransitionTests.cpp
+	Private/VulkanSwapchainSelectionTests.cpp
+)
+# These fixtures compile authored shaders and need an application host on macOS.
+if(NOT DURIN_WITH_EDITOR OR (APPLE AND NOT DURIN_ENABLE_APPLICATION_TESTS))
 	durin_exclude_native_test_sources(
-		RATIONALE
-			"macOS Vulkan qualification requires explicitly enabled LaunchServices application tests."
-		SOURCES Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
-			Private/VulkanRHITestEnvironment.cpp
-			Private/VulkanTestSupport.cpp
-			Private/VulkanCreationQualificationTests.cpp
-			Private/VulkanStartupTests.cpp
-			Private/VulkanDiagnosticsTests.cpp
-			Private/VulkanResourceCreationTests.cpp
-			Private/VulkanPipelineCacheTests.cpp
-			Private/VulkanPublicRHIConformanceTests.cpp
-			Private/VulkanMemoryPolicyTests.cpp
-			Private/VulkanTextureSamplingTests.cpp
-			Private/VulkanResourceTransitionTests.cpp
-			Private/VulkanSwapchainSelectionTests.cpp
-	)
-	return()
-endif()
-
-if(NOT DURIN_WITH_EDITOR)
-	durin_exclude_native_test_sources(
-		RATIONALE
-			"This integration fixture compiles authored Slang test shaders and is therefore excluded from the compiler-free Game closure."
-		SOURCES Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
-			Private/VulkanRHITestEnvironment.cpp
-			Private/VulkanTestSupport.cpp
-			Private/VulkanCreationQualificationTests.cpp
-			Private/VulkanStartupTests.cpp
-			Private/VulkanDiagnosticsTests.cpp
-			Private/VulkanResourceCreationTests.cpp
-			Private/VulkanPipelineCacheTests.cpp
-			Private/VulkanPublicRHIConformanceTests.cpp
-			Private/VulkanMemoryPolicyTests.cpp
-			Private/VulkanTextureSamplingTests.cpp
-			Private/VulkanResourceTransitionTests.cpp
-			Private/VulkanSwapchainSelectionTests.cpp
+		${_vulkan_integration_sources}
+		Private/VulkanCreationQualificationTests.cpp
 	)
 	return()
 endif()
@@ -83,24 +62,11 @@ durin_add_native_test(VulkanRHIIntegrationTests
 	DOMAINS renderer viewport
 	MODULES rendercore shaderbuild rhi vulkan-rhi
 	BACKENDS vulkan
-	STACKS renderer
 	PROCESSORS 8
 	TIMEOUT 900
 	PRIVATE_SOURCE_OWNER ShaderBuild
-	PRIVATE_SOURCE_RATIONALE "Owns the ShaderBuild compiler white-box seam used by Vulkan integration coverage."
 	SOURCES
-		Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
-		Private/VulkanRHITestEnvironment.cpp
-		Private/VulkanTestSupport.cpp
-		Private/VulkanStartupTests.cpp
-		Private/VulkanDiagnosticsTests.cpp
-		Private/VulkanResourceCreationTests.cpp
-		Private/VulkanPipelineCacheTests.cpp
-		Private/VulkanPublicRHIConformanceTests.cpp
-		Private/VulkanMemoryPolicyTests.cpp
-		Private/VulkanTextureSamplingTests.cpp
-		Private/VulkanResourceTransitionTests.cpp
-		Private/VulkanSwapchainSelectionTests.cpp
+		${_vulkan_integration_sources}
 		${DURIN_PROJECT_SOURCE_DIR}/Developer/ShaderBuild/Private/SlangSessionEnvironment.cpp
 		${DURIN_PROJECT_SOURCE_DIR}/Developer/ShaderBuild/Private/SlangShaderCompiler.cpp
 		${DURIN_PROJECT_SOURCE_DIR}/Developer/ShaderBuild/Private/SlangModuleCache.cpp
@@ -125,7 +91,6 @@ durin_add_native_test(VulkanRHIIntegrationTests
 		Slang_Imported
 		TextureCompressor
 	RESOURCE_LOCKS "durin-gpu;durin-rhi-lifecycle"
-	HEAVY_RUNTIME_RATIONALE "Exercises real Vulkan resource lifetimes, diagnostics, pipeline caches, and rendered output under serialized RHI ownership."
 	DATA_DIRECTORIES
 		"${CMAKE_CURRENT_SOURCE_DIR}/Data"
 		"${DURIN_PROJECT_ROOT_DIR}/Tests/Data/MetalShaderQualification"
@@ -139,7 +104,6 @@ durin_add_native_test(VulkanCreationQualificationTests
 	PROCESSORS 8
 	TIMEOUT 900
 	PRIVATE_SOURCE_OWNER ShaderBuild
-	PRIVATE_SOURCE_RATIONALE "Compiles fixed qualification shader inputs before timed device lifetimes."
 	SOURCES
 		Private/VulkanCreationQualificationTests.cpp
 		${DURIN_PROJECT_SOURCE_DIR}/Developer/ShaderBuild/Private/SlangSessionEnvironment.cpp
@@ -161,7 +125,6 @@ durin_add_native_test(VulkanCreationQualificationTests
 		Slang_Imported
 		${_durin_vulkan_platform_libraries}
 	RESOURCE_LOCKS "durin-gpu;durin-rhi-lifecycle"
-	HEAVY_RUNTIME_RATIONALE "Measures public Vulkan creation calls and frame workloads on an exclusive GPU lane."
 	DATA_DIRECTORIES
 		"${CMAKE_CURRENT_SOURCE_DIR}/Data"
 		"${DURIN_PROJECT_ROOT_DIR}/Tests/Data/MetalShaderQualification"

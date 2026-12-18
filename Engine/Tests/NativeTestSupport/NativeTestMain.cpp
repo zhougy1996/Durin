@@ -11,8 +11,7 @@ auto main(int ArgumentCount, char** Arguments) -> int
 		return Durin::Testing::RunNativeTests(
 			ArgumentCount,
 			Arguments,
-			std::filesystem::path(R"durin(@DURIN_NATIVE_TEST_WORK_ROOT@)durin"),
-			@DURIN_NATIVE_TEST_HAS_DDC@);
+			std::filesystem::path(DURIN_TEST_WORK_DIR));
 	}
 	catch (const std::exception& Exception)
 	{

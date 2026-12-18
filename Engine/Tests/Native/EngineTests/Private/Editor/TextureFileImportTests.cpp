@@ -1,4 +1,3 @@
-#include "NativeAssetRuntimeTestSupport.h"
 #include "NativePackageNotificationTestSupport.h"
 #include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
@@ -14,7 +13,9 @@
 #include "AssetRegistry/Publication.h"
 #include "AssetRegistry/Scan.h"
 #include "AssetTools/IAssetTools.h"
-#include "EngineTestSupport.h"
+#include "AssetRegistry/Catalog.h"
+#include "NativeDObjectTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageWriter.h"
 #include "Misc/Paths.h"
@@ -78,8 +79,6 @@ TEST(FTextureFileImportTests, RecognizesNormalVectorsButRespectsExplicitColorAnd
 
 TEST(FTextureFileImportTests, GrayscalePngAndJpegPreserveSourceSamplesAcrossSaveAndLoad)
 {
-	Testing::InitializeAssetSystemForTests();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	Testing::FScopedMountRegistryFixture Mounts;
 	const auto Root = Testing::GetTestWorkDirectory() / "GrayscaleImport";
 	std::filesystem::create_directories(Root / "Content");
@@ -148,8 +147,6 @@ TEST(FTextureFileImportTests, GrayscalePngAndJpegPreserveSourceSamplesAcrossSave
 
 TEST(FTextureFileImportTests, ImportsNormalSavesAndChoosesAvailableNames)
 {
-	Testing::InitializeAssetSystemForTests();
-	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	const auto Root = Testing::GetTestWorkDirectory() / "TextureFileImport";
 	std::filesystem::create_directories(Root / "Content");
 	Testing::RegisterMountPointForTests("/TextureFileImport/", (Root / "Content").generic_string() + "/");
@@ -266,10 +263,7 @@ namespace
 		}
 		auto SetUp() -> void override
 		{
-			Testing::InitializeAssetSystemForTests();
-
 			PackageSavePrivate::SetAsyncSaveAdmission(true);
-			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 			const std::string TestName = testing::UnitTest::GetInstance()->current_test_info()->name();
 			Root = Testing::CreateTestFixtureDirectory(TestName);
 			Destination = "/" + TestName + "/";

@@ -31,7 +31,7 @@
 #include "Engine/Engine.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "LightSceneTestSupport.h"
 #include "HAL/PlatformLTS.h"
 #include "Modules/ModuleManager.h"

@@ -7,7 +7,7 @@
 #include "Client/SceneViewport.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
-#include "EngineTestSupport.h"
+#include "DObject/DObjectGlobals.h"
 #include "MonaTestFixtures.h"
 #include "Widgets/MViewport.h"
 #include "Viewport/LevelEditorViewportClient.h"
