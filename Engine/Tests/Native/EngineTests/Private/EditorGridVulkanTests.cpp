@@ -76,22 +76,35 @@ namespace Durin
 	public:
 		static auto SetUpTestSuite() -> void
 		{
-			// Engine owns the global shader-map release hook for each RHI lifetime.
+			// Enable presentation once, even when the window test runs last.
 			FModuleManager::Get().LoadModuleChecked("Engine");
 			FModuleManager::Get().LoadModuleChecked("RenderCore");
+			ASSERT_TRUE(InitializeApplicationCore());
+			InitialFrame = GRenderFrameCounterRenderThread;
+			Rendering.emplace(ERHIBackend::Vulkan, ERHIInitializationMode::Windowed);
+		}
+
+		static auto TearDownTestSuite() -> void
+		{
+			Rendering.reset();
+			Window.reset();
+			ShutdownApplicationCore();
+			EXPECT_FALSE(IsRenderingThreadRunning());
+			EXPECT_EQ(GRenderFrameCounterRenderThread, InitialFrame);
 		}
 
 		auto TearDown() -> void override
 		{
-			EXPECT_FALSE(IsRenderingThreadRunning());
-			EXPECT_EQ(GRenderFrameCounterRenderThread, InitialFrame);
+			FlushRenderingCommands();
 			EXPECT_EQ(GPostProcessTimingQueries, nullptr);
 			EXPECT_FALSE(IsViewRenderTelemetryObserved());
 			EXPECT_EQ(GApp, PreviousApplication);
 		}
 
-	private:
-		const uint64 InitialFrame = GRenderFrameCounterRenderThread;
+	protected:
+		inline static uint64 InitialFrame = 0;
+		inline static std::shared_ptr<FGenericWindow> Window;
+		inline static std::optional<Testing::FScopedRenderingEnvironment> Rendering;
 		const std::shared_ptr<FGenericApplication> PreviousApplication = GApp;
 	};
 
@@ -356,7 +369,6 @@ namespace Durin
 
     TEST_F(FEditorGridVulkanTests, ImGuiAutomaticBindingsPreserveClippingAndColor)
     {
-        Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
         FShaderCompileOptions Options(VulkanShaderTarget);
         Options.EntryPoints = {"VertexMain", "FragmentMain"};
         Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
@@ -370,7 +382,7 @@ namespace Durin
         for (uint32 Index = 0; Index < Map.GetCode()->GetNumShaders(); ++Index)
             Compiled.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(Index));
         EnqueueRenderCommand("ImGuiAllocationReadback", [&](FRHICommandListImmediate& Commands) {
-            Commands.SwitchPipeline(ERHIPipeline::Graphics);
+            FValidationFrame Frame(Commands);
             const auto Vertex = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Compiled.CompiledShaders[0]));
             const auto Fragment = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Compiled.CompiledShaders[1]));
             ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
@@ -513,8 +525,7 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, ReversedZGridRemainsStableAcrossCoplanarRotatedViews)
 	{
-		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
-		auto& Renderer = Rendering.GetRenderer();
+		auto& Renderer = Rendering->GetRenderer();
 		FGridScene OwnedScene{Renderer.CreateScene()};
 		auto& Scene = OwnedScene.Scene;
 
@@ -727,8 +738,6 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, RDGAllocatorDetachesExportsAndReusesTransientDescriptors)
 	{
-		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
-
 		auto Captures = std::make_shared<std::array<FRDGCapture, 7>>();
 		EnqueueRenderCommand("RDGDescriptorReuseContract",
 			[Captures](FRHICommandListImmediate& CommandList) {
@@ -819,8 +828,6 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, GBufferPipelinesResolveAcrossInvalidation)
 	{
-		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
-
 		FRendererResourceCoordinator Coordinator;
 		auto* MaterialObject = NewObject<DMaterial>();
 		ASSERT_TRUE(RequestMaterialRecompile(*MaterialObject));
@@ -933,7 +940,6 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, GroundTruthAmbientOcclusionBuildsFullAndHalfResolutionPasses)
 	{
-		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 		CompileGlobalShaderMap();
 
 		FRendererResourceCoordinator Coordinator;
@@ -1053,7 +1059,6 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, DeferredLightingReusesAndRecreatesVolumeResources)
 	{
-		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 		CompileGlobalShaderMap();
 
 		FFullscreenGeometryResources FullscreenGeometry;
@@ -1109,12 +1114,7 @@ namespace Durin
 			std::shared_ptr<FGenericWindow> Window;
 		};
 
-		ASSERT_TRUE(InitializeApplicationCore());
-		struct FApplicationExit
-		{
-			~FApplicationExit() { ShutdownApplicationCore(); }
-		} ApplicationExit;
-		auto Window = MakePlatformWindow();
+		Window = MakePlatformWindow();
 		auto Definition = std::make_shared<FGenericWindowDefinition>();
 		Definition->XDesiredPositionOnScreen = 0.0f;
 		Definition->YDesiredPositionOnScreen = 0.0f;
@@ -1125,8 +1125,7 @@ namespace Durin
 		ASSERT_NE(Window->GetOSNativeWindowHandle(), nullptr);
 		TGuardValue<std::shared_ptr<FGenericApplication>> Application(GApp, std::make_shared<FTestApplication>(Window));
 
-		Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan, ERHIInitializationMode::Windowed);
-		auto& Renderer = Rendering.GetRenderer();
+		auto& Renderer = Rendering->GetRenderer();
 		FGridScene OwnedScene{Renderer.CreateScene()};
 		auto& Scene = OwnedScene.Scene;
 		FSceneViewStateOwner ViewStateOwner = Renderer.CreateViewState();
