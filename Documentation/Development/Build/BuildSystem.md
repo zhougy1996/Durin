@@ -107,19 +107,16 @@ headers. DurinDevTool project `purge` owns the enclosing runtime-variant
 intermediate root and removes the cache, so the next generation is deliberately
 cold.
 
-Ninja schedules build-time DHT commands through the `durin_dht` job pool. Each
-command receives an explicit parser-worker limit, and module-internal parallelism
-scales with the number of headers requiring parsing: fewer than 8 uses one worker,
-8-15 uses at most two, 16-31 uses at most four, and larger sets may use the
-configured limit. The defaults balance large-module incremental builds with
-Ninja-level module and compiler scheduling: at most two DHT commands run at once,
-and each uses at most four parser workers. `DURIN_DHT_JOB_POOL_SIZE` and
-`DURIN_DHT_WORKERS` are cache settings intended for measured preset or CI tuning;
-worker count is constrained to 1-8.
+Ninja schedules each module's Export and Reflection commands alongside
+compiler jobs under the global `-j` limit. Each command occupies one job slot
+and processes headers in module declaration order in a single Python process.
+Independent module phases can run concurrently once their dependencies are
+ready. Reflection waits for the module's own export and required dependency
+exports.
 
 DHT emits one INFO state summary per module export/reflection command with hit,
 miss, materialized-output, and parser counts plus aggregated miss reasons.
-Per-header timing, dependency-loading, and worker details are DEBUG-only. A
+Per-header timing and dependency loading details are DEBUG-only. A
 malformed, truncated, checksum-invalid, or incompatible bundle is an ordinary
 miss; diagnostics for discarded bundles, per-header records, and previous export
 files are DEBUG-only because DHT rebuilds them automatically. An invalid

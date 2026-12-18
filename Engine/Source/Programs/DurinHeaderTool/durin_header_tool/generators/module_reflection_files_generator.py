@@ -1,6 +1,5 @@
 from dataclasses import replace
 from pathlib import Path
-from concurrent.futures import ProcessPoolExecutor, as_completed
 import logging
 import time
 
@@ -31,13 +30,10 @@ from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
 )
-from durin_header_tool.runtime.worker_context import initialize_worker_config
-from durin_header_tool.runtime.parallelism import resolve_worker_count
 from durin_header_tool.writers.reflection_source_writer import generate_cpp_content, generate_header_content
 
 
 _GENERATOR_OPTIONS_HASH = "cpp-packages-namespace-scoped-v2"
-_WORKER_SYMBOLS: dict[str, ExportedSymbolInfo] | None = None
 
 
 def _reflection_cache_context_digest() -> str:
@@ -206,28 +202,6 @@ def _render_reflection_output(
     )
 
 
-def _initialize_reflection_worker(
-    arch: str,
-    runtime_variant: str,
-    project_files: tuple[Path, ...],
-    symbols: dict[str, ExportedSymbolInfo],
-) -> None:
-    global _WORKER_SYMBOLS
-    initialize_worker_config(arch, runtime_variant, project_files)
-    _WORKER_SYMBOLS = symbols
-
-
-def _generate_reflection_output_worker(args):
-    module_name, header = args
-    if _WORKER_SYMBOLS is None:
-        raise RuntimeError("reflection worker symbol context was not initialized")
-
-    start_time = time.perf_counter()
-    header_info = _resolve_reflection_header(module_name, header, _WORKER_SYMBOLS)
-    result = _render_reflection_output(header_info, _WORKER_SYMBOLS)
-    return replace(result, elapsed_ms=(time.perf_counter() - start_time) * 1000.0)
-
-
 def _write_reflection_output(
     module_name: str,
     result: ReflectionHeaderGenerationResult,
@@ -262,60 +236,26 @@ def _write_reflection_files(
     headers_to_regenerate: list[str],
     symbols: dict[str, ExportedSymbolInfo],
     state: ReflectionPhaseState,
-    max_workers: int,
 ) -> tuple[int, int]:
     output_dir = utils.get_module_dht_output_dir(module_name)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    results_by_header: dict[str, ReflectionHeaderGenerationResult] = {}
-    headers_to_parse: list[str] = []
-    if headers_to_regenerate:
-        for header in headers_to_regenerate:
-            if header in state.results_by_header:
-                results_by_header[header] = state.results_by_header[header]
-            else:
-                headers_to_parse.append(header)
+    # Finish parsing the whole batch before publishing any header output.
+    pending = set(headers_to_regenerate)
+    results = []
+    for header in state.reflect_headers:
+        if header not in pending:
+            continue
+        result = state.results_by_header.get(header)
+        if result is None:
+            start_time = time.perf_counter()
+            header_info = _resolve_reflection_header(module_name, header, symbols)
+            result = _render_reflection_output(header_info, symbols)
+            result = replace(result, elapsed_ms=(time.perf_counter() - start_time) * 1000.0)
+        results.append(result)
 
-        worker_count = resolve_worker_count(len(headers_to_parse), max_workers)
-        if worker_count > 1:
-            logging.debug(
-                "[DHT] Reflection %s: parsing %d headers with %d workers",
-                module_name,
-                len(headers_to_parse),
-                worker_count,
-            )
-        worker_args = [(module_name, header) for header in headers_to_parse]
-        parsed_results: list[ReflectionHeaderGenerationResult] = []
-        if worker_count == 1:
-            global _WORKER_SYMBOLS
-            _WORKER_SYMBOLS = symbols
-            parsed_results = [_generate_reflection_output_worker(args) for args in worker_args]
-        elif worker_count > 1:
-            with ProcessPoolExecutor(
-                max_workers=worker_count,
-                initializer=_initialize_reflection_worker,
-                initargs=(
-                    configs.ARCH,
-                    configs.RUNTIME_VARIANT,
-                    configs.get_loaded_project_files(),
-                    symbols,
-                ),
-            ) as executor:
-                futures = [executor.submit(_generate_reflection_output_worker, args) for args in worker_args]
-                parsed_results = [future.result() for future in as_completed(futures)]
-
-        for result in parsed_results:
-            results_by_header[result.header] = result
-
-        header_order = {header: index for index, header in enumerate(configs.get_module_config(module_name).reflect_headers)}
-        ordered_results = sorted(results_by_header.values(), key=lambda item: header_order[item.header])
-        for result in ordered_results:
-            _write_reflection_output(module_name, result, state)
-    else:
-        logging.debug(
-            "[DHT] Reflection %s: no headers require regeneration",
-            module_name,
-        )
+    for result in results:
+        _write_reflection_output(module_name, result, state)
 
     module_source = (
         "// Generated module reflection source.\n\n"
@@ -332,12 +272,12 @@ def _write_reflection_files(
     utils.generate_file(module_source_path, module_source)
     state.generated_output_digests[module_source_name] = utils.calc_sha256(module_source_path)
     return (
-        sum(result.class_count for result in results_by_header.values()),
-        sum(result.property_count for result in results_by_header.values()),
+        sum(result.class_count for result in results),
+        sum(result.property_count for result in results),
     )
 
 
-def generate_reflection_files(module_name: str, max_workers: int = 1) -> None:
+def generate_reflection_files(module_name: str) -> None:
     start_time = time.perf_counter()
     logging.debug("[DHT] Reflection %s: preparing phase state", module_name)
     old_state = _load_previous_state(module_name)
@@ -395,7 +335,6 @@ def generate_reflection_files(module_name: str, max_workers: int = 1) -> None:
         headers_to_regenerate,
         symbols,
         new_state,
-        max_workers,
     )
     old_outputs = set(old_state.generated_outputs) if old_state else set()
     old_pending_cleanup = set(old_state.pending_cleanup_outputs) if old_state else set()

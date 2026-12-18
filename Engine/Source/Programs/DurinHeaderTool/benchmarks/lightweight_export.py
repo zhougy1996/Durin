@@ -2,7 +2,6 @@
 import argparse
 from dataclasses import asdict
 import hashlib
-import os
 from pathlib import Path
 import platform
 import re
@@ -22,10 +21,6 @@ from durin_header_tool.extractors.export_symbol_extractor import extract_header_
 from durin_header_tool.generators.module_export_file_generator import generate_module_export_file
 from durin_header_tool.model.export_info import load_module_export_file
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
-
-# Windows process pools import the main script before running the DHT initializer.
-if __name__ == "__mp_main__":
-    config.environment.DURIN_ENGINE_PROJECT_DIR = Path(os.environ["DHT_BENCH_ENGINE"])
 
 MODULES = ("CoreDObject", "Engine", "DurinEd")
 
@@ -113,7 +108,6 @@ def prepare_project(engine):
             for header in module.reflect_headers:
                 copy(module.module_dir / header)
     config.environment.DURIN_ENGINE_PROJECT_DIR = engine
-    os.environ["DHT_BENCH_ENGINE"] = str(engine)
     config.init_configs()
     if config.get_project_config("Engine").project_dir != engine:
         raise ValueError("Benchmark must use the isolated project")
@@ -126,7 +120,7 @@ def generate():
     for module in MODULES:
         for phase in (generate_module_export_file, generate_reflection_files):
             start = time.perf_counter()
-            phase(module, max_workers=4)
+            phase(module)
             times[f"{module}/{phase.__name__}"] = time.perf_counter() - start
     return times
 

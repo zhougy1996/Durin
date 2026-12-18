@@ -32,10 +32,6 @@
   the current three-icon procedural viewport atlas is deterministic and adequate;
   an offline source-art and packing pipeline needs a larger scheduled icon set
   or an explicit visual-design requirement before implementation is justified.
-- [DHT and Ninja parallelism coordination](DHTNinjaParallelismCoordination.md) —
-  Ninja cannot account for parser processes hidden inside module-level DHT
-  commands, so fixed worker and pool limits cannot both avoid oversubscription
-  and lend idle compiler capacity to critical-path reflection generation.
 - [Metal unsynchronized drawable pacing](MetalUnsynchronizedDrawablePacing.md) —
   native controls isolate a titled/opaque/three-drawable display-path throttle;
   title-bit and opacity transitions reverse it, and traces confirm direct-display

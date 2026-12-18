@@ -28,8 +28,6 @@ from durin_header_tool.cli.command import (
 from durin_header_tool.cli.main import _get_output_lock_paths, init_logging
 from durin_header_tool.generators import module_cmake_file_generator
 from durin_header_tool.generators import project_cmake_file_generator
-from durin_header_tool.runtime.parallelism import resolve_worker_count
-from durin_header_tool.runtime.worker_context import initialize_worker_config
 
 
 @pytest.fixture(scope="module")
@@ -337,12 +335,11 @@ class TestIntermediateLayout:
         assert args.tool_fingerprint == "abc123"
         assert not hasattr(args, "native_libclang_fingerprint")
 
-    def test_cli_accepts_bounded_worker_count(self):
+    def test_cli_rejects_removed_worker_option(self):
         parser = argparse.ArgumentParser()
         add_common_arguments(parser)
-        assert parser.parse_args(["--workers", "2"]).workers == 2
         with pytest.raises(SystemExit):
-            parser.parse_args(["--workers", "9"])
+            parser.parse_args(["--workers", "2"])
 
     def test_cli_quiet_mode_overrides_info_log_level(self):
         parser = argparse.ArgumentParser()
@@ -370,35 +367,6 @@ class TestIntermediateLayout:
         setup_parser(parser)
 
         assert parser.parse_args(arguments).execute is expected_function
-
-    @pytest.mark.parametrize(
-        ("task_count", "worker_limit", "expected"),
-        [
-            (7, 8, 1),
-            (8, 2, 2),
-            (15, 8, 2),
-            (16, 8, 4),
-            (31, 8, 4),
-            (32, 8, 8),
-            (32, 4, 4),
-        ],
-    )
-    def test_worker_parallelism_requires_a_large_task_set(
-        self,
-        task_count,
-        worker_limit,
-        expected,
-    ):
-        assert resolve_worker_count(task_count, worker_limit) == expected
-
-    def test_worker_receives_build_context(self):
-        with mock.patch.object(configs, "init_configs") as init_configs:
-            project_files = (Path("External.dproject"),)
-            initialize_worker_config("Win64", "DurinEditor", project_files)
-
-        assert configs.ARCH == "Win64"
-        assert configs.RUNTIME_VARIANT == "DurinEditor"
-        init_configs.assert_called_once_with(project_files)
 
     def test_generated_project_metadata_uses_shared_build_path(self):
         with mock.patch.object(project_cmake_file_generator.utils, "generate_file") as generate_file:
@@ -498,19 +466,22 @@ class TestIntermediateLayout:
         assert "DURIN_DHT_TOOL_FINGERPRINT_FILE" in project_setup
         assert "--tool-fingerprint ${DURIN_DHT_TOOL_FINGERPRINT}" in project_setup
         assert "libclang" not in project_setup.lower()
+        commands = [part.split(")", 1)[0] for part in project_targets.split("add_custom_command(")[1:]]
         for command in ("generate_reflection_files", "generate_module_export_file"):
-            line = next(line for line in project_targets.splitlines() if command in line)
-            assert "DURIN_DHT_CONTEXT_ARGS" in line
-            assert "DURIN_DHT_REFLECTION_ARGS" not in line
+            block = next(block for block in commands if command in block)
+            assert "JOB_POOL" not in block
+            assert "DURIN_DHT_CONTEXT_ARGS" in block
+            assert "DURIN_DHT_REFLECTION_ARGS" not in block
         assert project_targets.count("\n\t\t\tBYPRODUCTS ") == 2
         assert "GLOB_RECURSE module_public_srcs CONFIGURE_DEPENDS" in project_targets
         assert "GLOB_RECURSE module_private_srcs CONFIGURE_DEPENDS" in project_targets
         assert ".export.stamp" in project_targets
         assert ".reflection.stamp" in project_targets
         assert project_targets.count("${module_export_dependencies}") == 1
-        assert "JOB_POOLS durin_dht=${DURIN_DHT_JOB_POOL_SIZE}" in build_options
-        assert project_targets.count("JOB_POOL durin_dht") == 2
-        assert project_targets.count("--workers ${DURIN_DHT_WORKERS}") == 2
+        assert "DURIN_DHT_JOB_POOL_SIZE" not in build_options
+        assert "durin_dht" not in build_options
+        assert "--workers" not in project_targets
+        assert "DURIN_DHT_WORKERS" not in build_options
         assert "set(DURIN_DHT_LOG_LEVEL INFO CACHE STRING" in build_options
         assert project_targets.count("--log ${DURIN_DHT_LOG_LEVEL}") == 2
 

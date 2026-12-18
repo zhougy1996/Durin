@@ -3,16 +3,6 @@ from contextlib import ExitStack
 from pathlib import Path
 
 
-def parse_worker_count(value: str) -> int:
-    try:
-        worker_count = int(value)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError("workers must be an integer from 1 to 8") from error
-    if not 1 <= worker_count <= 8:
-        raise argparse.ArgumentTypeError("workers must be an integer from 1 to 8")
-    return worker_count
-
-
 def add_common_arguments(parser: argparse.ArgumentParser, *, require_project_files: bool = False):
     from durin_header_tool.model.reflection_info import TOOL_VERSION
 
@@ -22,12 +12,6 @@ def add_common_arguments(parser: argparse.ArgumentParser, *, require_project_fil
         "--tool-fingerprint",
         help="Fingerprint of the DHT implementation used to invalidate generated caches.",
         default=TOOL_VERSION,
-    )
-    parser.add_argument(
-        "--workers",
-        help="Maximum parser workers; parallelism is used only for sufficiently large header sets.",
-        default=1,
-        type=parse_worker_count,
     )
     parser.add_argument("-l", "--log", help="Set the logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL).", default="INFO", required=False, choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"])
     parser.add_argument(
@@ -81,13 +65,13 @@ def prepare_workspace_build(args):
 def generate_module_export_file(args):
     from durin_header_tool.generators.module_export_file_generator import generate_module_export_file as generate
 
-    generate(args.module, args.workers)
+    generate(args.module)
 
 
 def generate_reflection_files(args):
     from durin_header_tool.generators.module_reflection_files_generator import generate_reflection_files as generate
 
-    generate(args.module, args.workers)
+    generate(args.module)
 
 
 def setup_parser(parser: argparse.ArgumentParser):

@@ -1,4 +1,3 @@
-from concurrent.futures import ProcessPoolExecutor, as_completed
 import hashlib
 import logging
 import time
@@ -20,8 +19,6 @@ from durin_header_tool.model.export_info import (
 from durin_header_tool.model.reflection_info import SYMBOL_NAME_SCHEME, TOOL_VERSION
 from durin_header_tool.extractors.declaration_reader import EXPORT_GRAMMAR_VERSION, read_export_symbols
 from durin_header_tool import io as utils
-from durin_header_tool.runtime.worker_context import initialize_worker_config
-from durin_header_tool.runtime.parallelism import resolve_worker_count
 from durin_header_tool.resolver.reflection_resolver import load_dependency_symbols
 from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
 
@@ -63,15 +60,6 @@ def _load_previous_export(module_name: str) -> tuple[ModuleExportInfo | None, Ex
             )
 
     return old_export_info, load_export_phase_state(module_name)
-
-
-def _parse_header_export_worker(args):
-    module_name, header = args
-
-    start_time = time.perf_counter()
-    symbols = read_export_symbols(module_name, header)
-    elapsed_ms = (time.perf_counter() - start_time) * 1000.0
-    return header, symbols, elapsed_ms
 
 
 def _make_current_export_state(module_name: str, old_state: ExportPhaseState = None) -> ExportPhaseState:
@@ -133,12 +121,12 @@ def _is_header_current(old_state: ExportPhaseState, new_state: ExportPhaseState,
     )
 
 
-def _load_or_parse_header_export(
+def _load_cached_header_export(
     module_name: str,
     header: str,
     old_state: ExportPhaseState,
     new_state: ExportPhaseState,
-) -> dict:
+) -> dict | None:
     if _is_header_current(old_state, new_state, header):
         symbols = old_state.raw_symbols_by_header.get(header)
         if symbols is not None:
@@ -158,73 +146,28 @@ def _build_module_export_from_state(
     module_name: str,
     old_state: ExportPhaseState,
     new_state: ExportPhaseState,
-    max_workers: int,
 ) -> tuple[dict[str, dict], int]:
     module_config = configs.get_module_config(module_name)
     raw_symbols_by_header: dict[str, dict] = {}
-    headers_to_parse: list[str] = []
-
+    parsed_count = 0
     for header in module_config.reflect_headers:
-        symbols = _load_or_parse_header_export(module_name, header, old_state, new_state)
+        symbols = _load_cached_header_export(module_name, header, old_state, new_state)
         if symbols is None:
-            headers_to_parse.append(header)
-
-        if symbols is not None:
-            raw_symbols_by_header[header] = symbols
-
-    if headers_to_parse:
-        worker_count = resolve_worker_count(len(headers_to_parse), max_workers)
-        logging.debug(
-            "[DHT] Export %s: parsing %d headers with %d workers",
-            module_name,
-            len(headers_to_parse),
-            worker_count,
-        )
-        parsed_symbols_by_header = {}
-        worker_args = [
-            (
-                module_name,
-                header,
-            )
-            for header in headers_to_parse
-        ]
-        if worker_count == 1:
-            results = [_parse_header_export_worker(args) for args in worker_args]
-        else:
-            with ProcessPoolExecutor(
-                max_workers=worker_count,
-                initializer=initialize_worker_config,
-                initargs=(
-                    configs.ARCH,
-                    configs.RUNTIME_VARIANT,
-                    configs.get_loaded_project_files(),
-                ),
-            ) as executor:
-                futures = [executor.submit(_parse_header_export_worker, args) for args in worker_args]
-                results = [future.result() for future in as_completed(futures)]
-
-        for header, symbols, elapsed_ms in sorted(results, key=lambda result: module_config.reflect_headers.index(result[0])):
-            parsed_symbols_by_header[header] = symbols
+            start_time = time.perf_counter()
+            symbols = read_export_symbols(module_name, header)
+            parsed_count += 1
             logging.debug(
                 "[DHT] Export %s: scanned %s (%d symbols) in %.0f ms",
                 module_name,
                 header,
                 len(symbols),
-                elapsed_ms,
+                (time.perf_counter() - start_time) * 1000.0,
             )
-
-        for header in module_config.reflect_headers:
-            if header in parsed_symbols_by_header:
-                raw_symbols_by_header[header] = parsed_symbols_by_header[header]
-
-    ordered_symbols_by_header = {
-        header: raw_symbols_by_header[header]
-        for header in module_config.reflect_headers
-    }
-    return ordered_symbols_by_header, len(headers_to_parse)
+        raw_symbols_by_header[header] = symbols
+    return raw_symbols_by_header, parsed_count
 
 
-def generate_module_export_file(module_name: str, max_workers: int = 1) -> None:
+def generate_module_export_file(module_name: str) -> None:
     start_time = time.perf_counter()
     export_file_path = utils.get_module_export_file_path(module_name)
     old_export_info, old_state = _load_previous_export(module_name)
@@ -245,7 +188,6 @@ def generate_module_export_file(module_name: str, max_workers: int = 1) -> None:
         module_name,
         old_state,
         new_state,
-        max_workers,
     )
     dependency_symbols = load_dependency_symbols(module_name)
     export_info = resolve_module_export_info(

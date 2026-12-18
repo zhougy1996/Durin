@@ -294,7 +294,6 @@ struct F{Path(name).stem} {{
     monkeypatch.setattr(configs, "collect_all_dependent_module_with_export_file", lambda _: ["Types"])
     monkeypatch.setattr(utils, "get_module_dht_output_dir", lambda _: tmp_path / "DHT")
     monkeypatch.setattr(utils, "get_module_export_file_path", lambda _: tmp_path / "Types.export")
-    monkeypatch.setattr(reflection, "_WORKER_SYMBOLS", None)
     symbol = ExportedSymbolInfo("struct", "FItem", "Game", "Game::FItem", "Item.h", "TYPES_API")
     exports = ModuleExportInfo(Module="Types", Symbols={symbol.QualifiedName: symbol})
     save_module_export_file(exports)
@@ -329,6 +328,16 @@ def test_cold_warm_repair_and_isolated_header_edit(reflection_module):
         assert header.read_bytes() != expected[0]
 
 
+def test_late_parse_error_prevents_earlier_header_publication(reflection_module):
+    module, _ = reflection_module
+    last = module.module_dir / module.reflect_headers[-1]
+    last.write_text("DPROPERTY() int32 Value;", encoding="utf-8")
+    with pytest.raises(ValueError, match="DPROPERTY requires a reflected record"):
+        reflection.generate_reflection_files("Fixture")
+    assert not list(utils.get_module_dht_output_dir("Fixture").glob("*.gen.*"))
+    assert not reflection_state_path("Fixture").exists()
+
+
 def test_mixed_cached_and_fresh_exports_preserve_consumer_cache(reflection_module, monkeypatch):
     consumer, _ = reflection_module
     producer = DurinModuleConfig(
@@ -354,9 +363,9 @@ def test_mixed_cached_and_fresh_exports_preserve_consumer_cache(reflection_modul
     # The unchanged function summary now comes from the sorted phase bundle.
     with item.open("a", encoding="utf-8") as stream:
         stream.write("\n")
-    with mock.patch.object(export, "_parse_header_export_worker", wraps=export._parse_header_export_worker) as parse:
+    with mock.patch.object(export, "read_export_symbols", wraps=export.read_export_symbols) as parse:
         export.generate_module_export_file("Types")
-        parse.assert_called_once_with(("Types", "Public/Item.h"))
+        parse.assert_called_once_with("Types", "Public/Item.h")
     assert path.read_bytes() == original
     assert path.stat().st_mtime_ns == modified
     with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
@@ -377,7 +386,6 @@ def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_p
     monkeypatch.setattr(utils, "get_module_dht_state_dir", lambda name: tmp_path / name / "State")
     monkeypatch.setattr(utils, "get_module_dht_output_dir", lambda name: tmp_path / name / "DHT")
     monkeypatch.setattr(utils, "get_module_export_file_path", lambda name: tmp_path / name / f"{name}.export")
-    monkeypatch.setattr(reflection, "_WORKER_SYMBOLS", None)
     (tmp_path / "Derived/Public/Derived.h").write_text(
         "DCLASS() class AChild : public ABase { GENERATED_BODY() void Run(int Renamed) override; };", encoding="utf-8",
     )
@@ -423,7 +431,6 @@ def single_header_module(tmp_path, monkeypatch):
     monkeypatch.setattr(utils, "get_module_dht_state_dir", lambda _: tmp_path / "State")
     monkeypatch.setattr(utils, "get_module_dht_output_dir", lambda _: tmp_path / "DHT")
     monkeypatch.setattr(utils, "get_module_export_file_path", lambda _: tmp_path / "Fixture.export")
-    monkeypatch.setattr(reflection, "_WORKER_SYMBOLS", None)
     path = tmp_path / HEADER
     path.parent.mkdir(parents=True)
 

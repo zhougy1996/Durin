@@ -58,8 +58,8 @@ The declaring namespace is retained recursively for raw object pointers,
 `std::unordered_map` key/value properties. Successful lookup is immediately
 stored as the fully qualified reflected identity. Failed lookup reports the
 source spelling, declaring namespace, allowed kinds, complete lexical candidate
-chain, and sorted exported candidates; export-map insertion and worker order do
-not affect the result.
+chain, and sorted exported candidates. Export-map insertion order does not
+affect the result.
 
 DHT resolves property types from their declared spelling and reflected
 exports. Intrinsic spellings, including Durin math aliases, keep their
@@ -165,7 +165,7 @@ directories in generated output.
 Reflected modules run a public-symbol export command before reflection
 generation so dependencies can resolve qualified reflected identities without
 reparsing their headers. CMake stamps and byproducts, persistent DHT phase
-state, parser-worker scheduling, cache invalidation, output repair, and logging
+state, module scheduling, cache invalidation, output repair, and logging
 are build-system responsibilities defined by
 [Build System](../Build/BuildSystem.md). They do not alter the
 runtime [reflection contracts](../../Runtime/ObjectSystem/ReflectionSystem.md).
@@ -354,8 +354,8 @@ Export generation reparses only changed headers, reusing raw symbol projections
 
 ### Export declaration grammar
 
-Export and Reflection use the shared Python source reader. The CLI and
-workers need no Clang bindings, native parser library or library fingerprint.
+Export and Reflection use the shared Python source reader. The CLI
+needs no Clang bindings, native parser library or library fingerprint.
 Reflection state v4 invalidates older parsed results while retaining output
 ownership for cleanup.
 The public export schema remains v13. Change the Export grammar version
