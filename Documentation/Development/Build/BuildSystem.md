@@ -88,9 +88,10 @@ Reflected modules also keep two persistent phase-state bundles under
 `<Project>/Intermediate/Build/<Platform>/<RuntimeVariant>/<Module>/DHTState/`:
 `export-state.json` and `reflection-state.json`. They are separate, versioned,
 checksummed canonical JSON records. Their
-identity includes the DHT and native-libclang SHA-256 fingerprints, platform, runtime
+identity includes the DHT SHA-256 fingerprint, platform, runtime
 variant, module, normalized logical header, current header content, and the
-phase-specific parser/generator context. Reflection state v3 stores export file
+phase-specific parser/generator context. Only Reflection tracks the native
+libclang fingerprint. Reflection state v3 stores export file
 digests once per module. Each header record holds generated text and counts.
 Older reflection results are regenerated while the output inventory remains
 available for stale-file cleanup. Ordinary included-header
@@ -171,11 +172,11 @@ During configuration, CMake hashes the tracked DHT Python package together with
 and export/reflection build commands depend on the resulting fingerprint. The
 fingerprint is also passed into DHT's persistent phase bundles,
 so a tool implementation change invalidates both CMake's build edge and DHT's
-internal cache. CMake also resolves and hashes the active native libclang once
-per configuration and passes that fingerprint to every export/reflection command;
-direct DHT invocations fall back to hashing the library locally. Schema,
-parser/generator context, native-libclang content,
-platform, runtime variant, and current-header content changes likewise miss
+internal cache. When the bundled libclang is available, CMake hashes it once
+per configuration and passes its fingerprint only to Reflection. Without a
+precomputed fingerprint, Reflection hashes the library locally. Export works
+without libclang installed. Changes to schema, parser/generator context,
+platform, runtime variant, and current-header content cause cache misses
 deterministically. A change to the set or digest of any tracked export,
 including the module's own export, invalidates every reflected header in that
 module. A newly exported name can shadow an earlier unqualified lookup even

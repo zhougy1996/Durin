@@ -10,133 +10,41 @@ from durin_header_tool import config as configs
 from durin_header_tool.model.export_info import ExportedSymbolInfo, visible_functions
 from durin_header_tool.model.function_signature import synthetic_function_declaration
 from durin_header_tool.parser.annotation_rewriter import _AnnotationUses, _make_dht_parse_source
+from durin_header_tool.parser.preprocessor import parser_definitions, validate_preprocessor_context
 from durin_header_tool.parser.source_context import HeaderSourceContext, source_context_for
 
 ExportedSymbols: TypeAlias = dict[str, ExportedSymbolInfo]
-PARSER_CONTEXT_VERSION = "target-predefines-v22-declaration-only-export"
+PARSER_CONTEXT_VERSION = "target-predefines-v26-function-types"
 _FILE_ID_READABLE_PREFIX_LENGTH = 48
 _TYPE_DECLARATION_PATTERN = re.compile(r"\b(?:class|struct|enum(?:\s+class)?)\s+([A-Za-z_]\w*)")
 
 
-def _target_predefined_macros(target: str) -> list[str]:
-    if target == "Win64":
-        return [
-            "--target=x86_64-pc-windows-msvc",
-            "-D_MSC_VER=1930",
-            "-D_WIN32=1",
-            "-D_WIN64=1",
-        ]
-    if target == "MacOS":
-        return [
-            "--target=arm64-apple-macos",
-            "-D__APPLE__=1",
-            "-D__MACH__=1",
-            "-D__arm64__=1",
-            "-D__aarch64__=1",
-        ]
-    if target == "Linux":
-        return ["--target=x86_64-unknown-linux-gnu", "-D__linux__=1", "-D__x86_64__=1"]
-    raise ValueError(f"unsupported DHT target architecture '{target}'")
+_TRIPLES = {
+    "Win64": "x86_64-pc-windows-msvc",
+    "MacOS": "arm64-apple-macos",
+    "Linux": "x86_64-unknown-linux-gnu",
+}
 
 
-def _clang_args(module_name: str, export_mode: bool) -> list[str]:
+def _clang_args(module_name: str) -> list[str]:
     module_config = configs.get_module_config(module_name)
     deps = configs.collect_all_dependent_modules(module_name)
     modules = [module_name, *sorted(deps)]
-    variant = configs.get_runtime_variant_config("Engine", configs.RUNTIME_VARIANT)
-    if variant is None:
-        raise ValueError(f"unsupported runtime variant '{configs.RUNTIME_VARIANT}'")
-
     args = [
         "-x", "c++",
         "-std=c++23",
         "-ferror-limit=0",
         "-w",
-        "-D_DHT_PARSER=1",
-        "-DNDEBUG",
+        *(f"-D{name}={value}" for name, value in parser_definitions().items()),
+        f"--target={_TRIPLES[configs.ARCH]}",
         "-DFORCEINLINE=inline",
-        f"-DDURIN_WITH_EDITOR={int(variant.with_editor)}",
-        f"-DDURIN_WITH_EDITORONLY_DATA={int(variant.with_editor_only_data)}",
     ]
-    args.extend(_target_predefined_macros(configs.ARCH))
-    if export_mode:
-        args.append("-D_DHT_EXPORTS_PARSER=1")
 
     for dep_module_name in modules:
         dep_config = configs.get_module_config(dep_module_name)
         args.append(f"-D{dep_config.api_macro}=")
     args.append(f"-D{module_config.api_macro}=")
     return args
-
-
-def _validate_preprocessor_context(source: str, *, context: HeaderSourceContext | None = None) -> None:
-    known_macros = {
-        "_DHT_PARSER",
-        "_DHT_EXPORTS_PARSER",
-        "DURIN_WITH_EDITOR",
-        "DURIN_WITH_EDITORONLY_DATA",
-        "NDEBUG",
-        "_MSC_VER",
-        "_WIN32",
-        "_WIN64",
-        "__APPLE__",
-        "__MACH__",
-        "__arm64__",
-        "__aarch64__",
-        "__linux__",
-        "__x86_64__",
-    }
-    locally_defined: set[str] = set()
-    scanner = source_context_for(source, context).scanner
-    offset = 0
-    for line_number, line in enumerate(source.splitlines(keepends=True), start=1):
-        line_start = offset
-        offset += len(line)
-        if "#" not in line:
-            continue
-        # Comments are whitespace before a directive as well as inside its
-        # condition. Keep offsets intact so the original lexical states also
-        # exclude apparent directives inside multiline string literals.
-        uncommented = "".join(
-            " " if scanner.is_comment_position(line_start + index) else character
-            for index, character in enumerate(line)
-        )
-        directive = re.match(r"\s*(#)\s*(define|undef|ifdef|ifndef|if|elif)\b(.*)", uncommented)
-        if not directive or not scanner.is_code_position(line_start + directive.start(1)):
-            continue
-        kind = directive.group(2)
-        payload_start = line_start + directive.start(3)
-        payload = "".join(
-            character if scanner.is_code_position(payload_start + index) else " "
-            for index, character in enumerate(directive.group(3))
-        ).strip()
-        if kind == "define":
-            name = re.match(r"([A-Za-z_]\w*)", payload)
-            if name:
-                locally_defined.add(name.group(1))
-            continue
-        if kind == "undef":
-            name = re.match(r"([A-Za-z_]\w*)", payload)
-            if name:
-                locally_defined.discard(name.group(1))
-            continue
-        if kind in ("ifdef", "ifndef"):
-            identifiers = [payload]
-        else:
-            expression = re.sub(r"defined\s*(?:\(\s*([A-Za-z_]\w*)\s*\)|\s+([A-Za-z_]\w*))", r"\1\2", payload)
-            identifiers = re.findall(r"\b[A-Za-z_]\w*\b", expression)
-        unknown = sorted({
-            identifier
-            for identifier in identifiers
-            if identifier not in known_macros
-            and identifier not in locally_defined
-            and identifier not in {"true", "false"}
-        })
-        if unknown:
-            raise ValueError(
-                f"preprocessor condition at line {line_number}: unsupported non-hermetic "
-                f"macro dependency '{unknown[0]}'"
-            )
 
 
 def _synthetic_declaration(symbol: ExportedSymbolInfo, symbols=None) -> str:
@@ -217,13 +125,19 @@ def _parse_translation_unit(
     header: str,
     header_path: Path,
     source: str,
-    export_mode: bool,
     exported_symbols: ExportedSymbols | None = None,
     *,
     context: HeaderSourceContext | None = None,
 ) -> tuple[clang.cindex.TranslationUnit, _AnnotationUses]:
+    context = source_context_for(source, context)
+    directives = validate_preprocessor_context(source, context=context)
+    # A locally defined macro can expand to a declaration prefix such as static.
+    local_macros = {name[0] for _, _, kind, payload in directives
+                    if kind == "define" and (name := re.match(r"\w+", payload))}
+    parsed_source, uses = _make_dht_parse_source(
+        source, context=context, local_macros=local_macros,
+    )
     index = clang.cindex.Index.create()
-    parsed_source, uses = _make_dht_parse_source(source, context=context, export_mode=export_mode)
     prelude_path = header_path.parent / f".__dht_prelude_{header_path.stem}.h"
     unsaved_files = [
         (str(header_path), parsed_source),
@@ -231,7 +145,7 @@ def _parse_translation_unit(
     ]
     translation_unit = index.parse(
         str(header_path),
-        args=[*_clang_args(module_name, export_mode), "-include", str(prelude_path)],
+        args=[*_clang_args(module_name), "-include", str(prelude_path)],
         unsaved_files=unsaved_files,
         options=(clang.cindex.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES
                  | clang.cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD),

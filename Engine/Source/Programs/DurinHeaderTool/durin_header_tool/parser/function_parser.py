@@ -9,15 +9,9 @@ from durin_header_tool.model.export_info import repeated_function_error, visible
 from durin_header_tool.model.reflection_info import ReflectedFunctionInfo, ReflectedFunctionParameterInfo
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.reflection_ast_helpers import _get_annotation
-from durin_header_tool.model.function_signature import FunctionSignature, valid_function_type
-from durin_header_tool.model.value_type import CONTAINERS, WRAPPERS, VALUE_KINDS, MAX_DEPTH, ValueType
 from durin_header_tool.model.function_defaults import reflected_default
-from durin_header_tool.parser.value_spelling import _template_parts
-
-
-_FUNCTION_KINDS = {**VALUE_KINDS, "int": "Int32", "signed int": "Int32", "unsigned int": "UInt32",
-                   "short": "Int16", "unsigned short": "UInt16", "signed char": "Int8", "unsigned char": "UInt8"}
-_WRAPPER_KINDS = {name: kind for kind, name in WRAPPERS.items()}
+from durin_header_tool.model.function_signature import FunctionSignature
+from durin_header_tool.parser.function_type import parse_function_type
 
 
 def function_metadata(payload: str, location: str) -> dict:
@@ -51,59 +45,7 @@ def _declaration_tokens(member) -> list[str]:
     return result
 
 
-def _value_type(tokens: list[str], *, allow_reference: bool, symbols=None, namespace="", allow_unknown=False):
-    if not tokens or any(token in tokens for token in ("&&", "[", "]", "=", "volatile")):
-        return None
-    passing = "Value"
-    if "&" in tokens:
-        if not allow_reference or tokens[-1] != "&" or tokens.count("&") != 1:
-            return None
-        passing = "ConstReference" if "const" in tokens else "Reference"
-        tokens = tokens[:-1]
-    # Only top-level const is a passing qualifier. Const pointees and nested const
-    # values are different types and cannot be erased from the reflected schema.
-    if tokens and tokens[-1] == "const":
-        tokens = tokens[:-1]
-    if tokens and tokens[0] == "const":
-        if tokens[-1] == "*":
-            return None
-        tokens = tokens[1:]
-    if "const" in tokens:
-        return None
-    spelling = " ".join(tokens).replace(" :: ", "::").replace(":: ", "::")
-    value = _parse_value_spelling(spelling, allow_unknown=allow_unknown or bool(symbols))
-    if not value or not valid_function_type(value, unresolved=True):
-        return None
-    if symbols is not None and not allow_unknown:
-        try:
-            value = value.resolve(symbols, namespace, "DFUNCTION", "function value type")
-        except ValueError:
-            return None
-        if not valid_function_type(value):
-            return None
-    return value, passing
-
-
-def _parse_value_spelling(spelling, *, allow_unknown, depth=0):
-    spelling = re.sub(r"\s*([<>,*])\s*", r"\1", spelling).strip()
-    primitive = _FUNCTION_KINDS.get(spelling.removeprefix("::").removeprefix("Durin::"))
-    if primitive:
-        return ValueType(primitive)
-    name, args = _template_parts(spelling)
-    if name in CONTAINERS:
-        kind = CONTAINERS[name]
-        if depth >= MAX_DEPTH or len(args) != (1 if kind == "Array" else 2):
-            return None
-        children = tuple(_parse_value_spelling(a, allow_unknown=allow_unknown, depth=depth + 1) for a in args)
-        return ValueType(kind, arguments=children) if all(children) else None
-    if allow_unknown:
-        if name in _WRAPPER_KINDS:
-            return ValueType(_WRAPPER_KINDS[name], args[0]) if len(args) == 1 else None
-        return ValueType("Object" if spelling.endswith("*") else "Named", spelling.removesuffix("*").strip())
-    return None
-
-
-def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace="", export_mode=False):
+def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=""):
     """One signature contract for annotations and unannotated inherited methods."""
     if member.kind != clang.CursorKind.CXX_METHOD:
         return None
@@ -154,8 +96,8 @@ def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=
             if token in (";", "override", "final", "noexcept", "="):
                 break
             prefix.append(token)
-    context = dict(symbols=symbols, namespace=namespace, allow_unknown=export_mode)
-    result = _value_type(prefix, allow_reference=False, **context)
+    context = dict(symbols=symbols, namespace=namespace)
+    result = parse_function_type(prefix, allow_reference=False, **context)
     if not result:
         return None
     parameters = []
@@ -175,7 +117,7 @@ def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=
         if "=" in parameter_tokens:
             equals = parameter_tokens.index("=")
             # Exports and override checks need only the declaration before '='.
-            if require_concrete and not export_mode:
+            if require_concrete:
                 default_expression = " ".join(parameter_tokens[equals + 1:])
             parameter_tokens = parameter_tokens[:equals]
         if argument.spelling:
@@ -184,7 +126,7 @@ def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=
             parameter_tokens = parameter_tokens[:-1]
         elif require_concrete:
             return None
-        value = _value_type(parameter_tokens, allow_reference=True, **context)
+        value = parse_function_type(parameter_tokens, allow_reference=True, **context)
         if not value or value[0].kind == "Void":
             return None
         parameter = ReflectedFunctionParameterInfo(argument.spelling or f"p{index}", *value,
@@ -195,7 +137,7 @@ def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=
     return result[0], parameters, member.is_const_method()
 
 
-def parse_functions(cursor, header: str, symbols=None, namespace="", export_mode=False) -> list[ReflectedFunctionInfo]:
+def parse_functions(cursor, header: str, symbols=None, namespace="") -> list[ReflectedFunctionInfo]:
     members = list(cursor.get_children())
     functions = []
     for member in members:
@@ -203,7 +145,7 @@ def parse_functions(cursor, header: str, symbols=None, namespace="", export_mode
         if not annotation.startswith("DFUNCTION"):
             continue
         location = f"{header}:{member.location.line}: DFUNCTION {cursor.spelling}::{member.spelling}"
-        parts = _signature_parts(member, require_concrete=True, symbols=symbols, namespace=namespace, export_mode=export_mode)
+        parts = _signature_parts(member, require_concrete=True, symbols=symbols, namespace=namespace)
         if parts is None:
             raise ValueError(f"{location}: unsupported native function signature or parameter/default argument")
         return_type, parameters, is_const = parts
@@ -212,7 +154,7 @@ def parse_functions(cursor, header: str, symbols=None, namespace="", export_mode
                 or any(m.kind not in (clang.CursorKind.CXX_METHOD, clang.CursorKind.FUNCTION_TEMPLATE)
                        for m in same_name)):
             raise ValueError(f"{location}: reflected overloads are unsupported")
-        metadata = {} if export_mode else function_metadata(annotation.partition(",")[2], location)
+        metadata = function_metadata(annotation.partition(",")[2], location)
         # An override can be semantically unresolved in the hermetic export parse.
         declaration_tokens = _declaration_tokens(member)
         is_override = "override" in declaration_tokens or "final" in declaration_tokens

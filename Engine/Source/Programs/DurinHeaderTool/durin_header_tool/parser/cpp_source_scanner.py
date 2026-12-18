@@ -193,20 +193,28 @@ class CppSourceScanner:
         return self.find_matching_delimiter(opening_position)
 
     def split_macro_arguments(self) -> list[str]:
+        return self._split_arguments(parameters=False)
+
+    def split_function_parameters(self) -> list[str]:
+        return self._split_arguments(parameters=True)
+
+    def _split_arguments(self, *, parameters: bool) -> list[str]:
         if not self.source.strip():
             return []
         if self._has_unterminated_string:
             raise ValueError("unterminated quoted string")
 
+        pairs = {**self._OPEN_TO_CLOSE, "<": ">"} if parameters else self._OPEN_TO_CLOSE
+        closers = pairs.values()
         entries: list[str] = []
         entry_start = 0
         stack: list[str] = []
         for position, character in enumerate(self.source):
             if self._states[position] != self._CODE:
                 continue
-            if character in self._OPEN_TO_CLOSE:
-                stack.append(self._OPEN_TO_CLOSE[character])
-            elif character in self._CLOSE_TO_OPEN:
+            if character in pairs:
+                stack.append(pairs[character])
+            elif character in closers:
                 if not stack or character != stack[-1]:
                     raise ValueError("unbalanced macro argument delimiters")
                 stack.pop()

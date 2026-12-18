@@ -8,9 +8,37 @@ from durin_header_tool.parser.source_context import HeaderSourceContext, source_
 
 # Marker order determines which invalid annotation is diagnosed first.
 _MARKERS = ("DMETA", "DCLASS", "DSTRUCT", "DENUM", "DPROPERTY", "DFUNCTION", "GENERATED_BODY")
-_EDIT = re.compile(
-    r"^[ \t]*#[ \t]*include\b[^\r\n]*|\b(" + "|".join(_MARKERS) + r")\s*\(", re.MULTILINE,
-)
+_MARKER = r"\b(" + "|".join(_MARKERS) + r")\b"
+# Uppercase names can have mixed-case suffixes, e.g. parameter counts.
+MACRO_CALL = r"\b(?P<call>[A-Z][A-Z0-9]*_\w+|[A-Z][A-Z0-9]+)\b(?=\s*(?:\(|/[/*]))"
+_EDIT = re.compile(r"^[ \t]*#[ \t]*include\b[^\r\n]*|" + _MARKER + r"\s*\(|" + MACRO_CALL, re.M)
+_EMBEDDED = re.compile(_MARKER + r"|#")
+
+
+def skip_trivia(context: HeaderSourceContext, start: int) -> int:
+    source = context.source
+    while start < len(source) and (source[start].isspace() or context.scanner.is_comment_position(start)):
+        start += 1
+    return start
+
+
+def standalone_macro_end(context: HeaderSourceContext, token: re.Match) -> int | None:
+    """Accept a complete call on its own line, never a wrapper around reflection."""
+    source, scanner = context.source, context.scanner
+    start = source.rfind("\n", 0, token.start()) + 1
+    if token.group() in _MARKERS or skip_trivia(context, start) != token.start():
+        return None
+    opening = skip_trivia(context, token.end())
+    close = scanner.find_matching_parenthesis(opening)
+    if close is None or any(scanner.is_code_position(m.start()) for m in _EMBEDDED.finditer(source, opening, close)):
+        return None
+    end = close + 1
+    pos = skip_trivia(context, end)
+    if pos < len(source) and source[pos] == ";":
+        pos = skip_trivia(context, pos + 1)
+    if pos < len(source) and "\n" not in source[end:pos]:
+        return None
+    return end
 
 
 @dataclass(frozen=True)
@@ -209,18 +237,12 @@ class _AnnotationUses:
     function_lines: list[int]
 
 
-def _replacement(macro: str, payload: str, line: int, column: int, uses: _AnnotationUses,
-                 export_mode: bool) -> str:
+def _replacement(macro: str, payload: str, line: int, column: int, uses: _AnnotationUses) -> str:
     if macro == "GENERATED_BODY":
         return "void DHT_GENERATED_BODY();"
 
     prefix = macro
-    if export_mode:
-        # Only the declaration markers are needed to identify exported cursors.
-        if macro in ("DPROPERTY", "DMETA"):
-            return " "
-        payload = ""
-    elif macro == "DCLASS":
+    if macro == "DCLASS":
         _class_specifiers_from_payload(payload, line, column)
     elif macro == "DPROPERTY":
         _validate_property_payload(payload, line, column)
@@ -243,7 +265,7 @@ def _replacement(macro: str, payload: str, line: int, column: int, uses: _Annota
 
 
 def _make_dht_parse_source(source: str, *, context: HeaderSourceContext | None = None,
-                           export_mode: bool = False) -> tuple[str, _AnnotationUses]:
+                           local_macros=()) -> tuple[str, _AnnotationUses]:
     context = source_context_for(source, context)
     source, scanner = context.source, context.scanner
     uses = _AnnotationUses({}, [])
@@ -253,6 +275,16 @@ def _make_dht_parse_source(source: str, *, context: HeaderSourceContext | None =
     while match := _EDIT.search(source, search):
         search = match.end()
         if not scanner.is_code_position(match.start()):
+            continue
+        if match["call"]:
+            # A raw call without a semicolon can swallow Clang's next annotation.
+            end = standalone_macro_end(context, match)
+            if end is not None:
+                search = end
+                next_token = skip_trivia(context, end)
+                if match["call"] not in local_macros and _EMBEDDED.match(source, next_token):
+                    pieces.append(source[copied:end] + ";")
+                    copied = end
             continue
         macro = match[1]
         if macro is None:
@@ -276,7 +308,7 @@ def _make_dht_parse_source(source: str, *, context: HeaderSourceContext | None =
             if close is None:
                 raise ValueError(f"{macro} at line {line}, column {column}: missing closing ')'")
             payload = source[match.end():close]
-            text = _replacement(macro, payload, line, column, uses, export_mode)
+            text = _replacement(macro, payload, line, column, uses)
             text = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
             pieces[slot] = text + "\n" * source.count("\n", match.start(), close)
     if not pieces:

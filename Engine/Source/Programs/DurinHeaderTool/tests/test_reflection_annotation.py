@@ -16,7 +16,7 @@ from durin_header_tool import config as configs
 from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
-    _extract_header_export_symbols_impl,
+    extract_header_export_symbols,
     resolve_module_export_info,
 )
 from durin_header_tool.generators import module_reflection_files_generator as reflection_generator
@@ -207,7 +207,6 @@ struct FSecond
                 "Public/FixtureTypes.h",
                 Path("FixtureTypes.h"),
                 '#include "Ordinary.h"\nDCLASS() class FItem {};\n',
-                export_mode=False,
             )
 
         assert translation_unit is mock.sentinel.translation_unit
@@ -254,7 +253,7 @@ namespace Fixture
         def extract_outputs():
             header_info = parse_reflection_header("Fixture", header, exported_symbols=self.symbols)
             return (
-                _extract_header_export_symbols_impl("Fixture", header),
+                extract_header_export_symbols("Fixture", header),
                 generate_header_content(header_info),
                 generate_cpp_content(header_info, self.symbols),
             )
@@ -347,13 +346,14 @@ class FConditional {
             mock.patch.object(configs, "get_module_config", return_value=config),
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
         ):
-            info = parse_reflection_header("Fixture", header, export_mode=export_mode)
+            if export_mode:
+                symbols = extract_header_export_symbols("Fixture", header)
+                assert [f["Name"] for f in next(iter(symbols.values())).Functions] == ["Run"]
+                return
+            info = parse_reflection_header("Fixture", header)
         assert [c.short_name for c in info.classes] == ["FConditional"]
-        if export_mode:
-            assert info.classes[0].properties == []
-        else:
-            assert info.classes[0].generated_body_line > 0
-            assert [p.name for p in info.classes[0].properties] == ["Value"]
+        assert info.classes[0].generated_body_line > 0
+        assert [p.name for p in info.classes[0].properties] == ["Value"]
         assert [f.name for f in info.classes[0].functions] == ["Run"]
 
     def test_target_predefines_are_truthful_and_non_overlapping(self):
@@ -365,13 +365,13 @@ class FConditional {
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
             mock.patch.object(configs, "ARCH", "Win64"),
         ):
-            win64 = _clang_args("Fixture", False)
+            win64 = _clang_args("Fixture")
         with (
             mock.patch.object(configs, "get_module_config", return_value=config),
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
             mock.patch.object(configs, "ARCH", "MacOS"),
         ):
-            macos = _clang_args("Fixture", False)
+            macos = _clang_args("Fixture")
 
         assert "-D_WIN32=1" in win64
         assert "-DDURIN_WITH_EDITORONLY_DATA=1" in win64
@@ -394,7 +394,7 @@ class FConditional {
             mock.patch.object(configs, "ARCH", "Win64"),
             mock.patch.object(configs, "RUNTIME_VARIANT", "DurinGame"),
         ):
-            game = _clang_args("Fixture", False)
+            game = _clang_args("Fixture")
 
         assert "-DDURIN_WITH_EDITOR=0" in game
         assert "-DDURIN_WITH_EDITORONLY_DATA=0" in game
@@ -409,7 +409,7 @@ class FConditional {
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
             mock.patch.object(configs, "get_runtime_variant_config", return_value=variant),
         ):
-            args = _clang_args("Fixture", False)
+            args = _clang_args("Fixture")
         assert "-DDURIN_WITH_EDITOR=0" in args
         assert "-DDURIN_WITH_EDITORONLY_DATA=1" in args
 

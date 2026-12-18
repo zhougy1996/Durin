@@ -4,18 +4,20 @@ Summary: Reduce DHT Export parsing cost through direct declaration extraction, s
 
 Last reviewed: 2026-12-18
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-18
 
 ## Current Status
 
-Stages 0–4 completed on 2026-12-18. Stage 5 is next. Stages 5–8 extend the
-original plan after the validation change in `2958c3f68`. That change moved
-field and metadata checks to Reflection and reduced Clang fallbacks from
-76 to 64 in DurinEditor and from 67 to 56 in DurinGame. Both variants still
-send the same 46 headers to Clang because of preprocessor directives.
-Stage 5 has an exploratory simulation only. Stage 8 will decide whether
-the remaining Export fallback can be removed safely.
+Stages 0–8 completed on 2026-12-18. The default Export reader handled
+all 178 Win64 Editor and 127 Game headers without a Clang parse. Keep
+whole-header fallback for supported overloads, platform conditions and
+diagnostics outside the current workspace. Full Reflection still uses
+Clang. The shared function type parser can run without Clang bindings.
+
+On 2026-12-18 the project owner made timings advisory because hardware
+and CPU load vary. Stage 0 thresholds describe the historical rollout.
+Final acceptance required parity, safe fallback and cache isolation.
 
 ## Goal
 
@@ -397,26 +399,26 @@ estimates for the reviewed inputs. Actual routing and timing remain open.
 
 #### Implementation and acceptance
 
-- [ ] Share effective macro values with Clang argument construction. Read
+- [x] Share effective macro values with Clang argument construction. Read
   editor and editor-only-data flags independently from the runtime variant.
   Keep the parser and Export-only definitions phase-specific. Distinguish
   a defined macro with value zero from an undefined macro.
-- [ ] Recognize the four observed forms, literal `#if 0` and `#if 1`, and
+- [x] Recognize the four observed forms, literal `#if 0` and `#if 1`, and
   exact `#ifdef` and `#ifndef` tests on those known names. Match the whole
   condition after handling comments. Use a small stack for parent activity,
   one optional `#else` and matching `#endif`. Ignore directive-like text in
   comments, strings and raw literals. Preserve offsets and newlines when
   masking directives and inactive text.
-- [ ] Preserve the unknown-dependency error on the original source. Send
+- [x] Preserve the unknown-dependency error on the original source. Send
   unsupported expressions, `#elif`, local `#define` or `#undef`, continuations
   and malformed stacks through the existing whole-header Clang path. Never
   publish provisional symbols or mistake a failed read for an empty export.
-- [ ] Add differential tests for the five variant-sensitive headers, intrinsic
+- [x] Add differential tests for the five variant-sensitive headers, intrinsic
   mirrors, `LightComponent.h`'s parser branch, nested inactive parents,
   zero-valued flags, conditional DFUNCTION line numbers, valid empty exports,
   malformed input and late fallback. Verify zero Clang parses on direct reads
   and one on fallback when preprocessing validation succeeds.
-- [ ] Run the DHT suite and the Stage 4 workspace comparison for both variants,
+- [x] Run the DHT suite and the Stage 4 workspace comparison for both variants,
   default and `--clang-only`. Require identical raw projections, export bytes,
   generated files and applicable diagnostics. Verify cache isolation across
   variants and review parser context versioning. Record actual route counts,
@@ -424,52 +426,248 @@ estimates for the reviewed inputs. Actual routing and timing remain open.
   `Build/`. Compare paired cold, warm and edit timings against the current
   default using the Stage 0 procedure before enabling the change.
 
+#### Stage 5 evidence
+
+Tested on `2a060576d` plus Stage 5, Win64, Core i7-12700, Python 3.13.7,
+same libclang digest as Stage 0. The reader uses the dependency validator's
+directive spans instead of a second regex to reject conditional headers.
+It selects branches using the same definitions as Clang and preserves the
+original source for diagnostics and fallback. Parser context v23 invalidates
+earlier phase state. A shared-directory Editor → Game → Editor test verifies
+empty and populated projections across variant switches.
+
+| Workspace | Default before | Default after | Remaining Clang reasons | Files |
+| --- | ---: | ---: | --- | ---: |
+| DurinEditor | 114 / 64 | 155 / 23 | 13 declaration, 8 macro, 1 struct, 1 function | 392 |
+| DurinGame | 71 / 56 | 113 / 14 | 6 declaration, 7 macro, 1 struct | 264 |
+
+Counts are direct / Clang and match the simulation. The five Editor and four
+Game headers still falling back among the 46 have other unsupported syntax.
+The Stage 4 workspace procedure matched raw symbols and SHA-256 manifests
+against `--clang-only`. Diagnostics matched byte for byte. The DHT Python
+suite passed 692 tests with two Windows directory symlink privilege skips.
+Raw reports under `Build/DHT5/` include `releaseE`, `releaseG`, `refE`,
+`refG`, `releaseDiag`, `refdiag` and `release.txt`.
+
+For timing, use the Stage 0 pipeline with one round per invocation and
+alternate order over five pairs. The local `run.py` put the baseline
+`declaration_reader.py` and `clang_context.py` first on their package paths
+in parent and workers. In the initial `pairs/` run baseline cold times
+ranged from 8.74 to 47.07 s. After adding fallback for C++23 conditional
+alternatives, `final/` started with the new reader. Median paired savings
+were 3.40% cold (four wins), 9.08% for cold Export alone, 6.42% warm,
+−1.85% for a property edit and 0.84% for a signature edit. All three
+snapshots matched within each pair. CPU load varied and was not controlled.
+These samples describe this machine only. Enable selection based on parity
+and the removal of redundant Clang work from 41 and 42 headers respectively.
+
 ### Stage 6: Skip verified non-reflection macros
 
 Depends on the Stage 5 route inventory. The probe still hit
 `ENUM_CLASS_FLAGS` in `Package.h`, `MaterialTypes.h` and the editor branch of
 `MaterialExpression.h`, plus `DECLARE_MULTICAST_DELEGATE` in `MaterialInterface.h`.
 
-- [ ] Inspect definitions and all remaining call sites. Admit only exact
+- [x] Inspect definitions and all remaining call sites. Admit only exact
   macro names and invocation shapes proven to leave exported declarations,
   scopes and marker ownership unchanged. Reuse balanced delimiter scanning.
-- [ ] Test lookalike names, nested arguments, comments, missing delimiters,
+- [x] Test lookalike names, nested arguments, comments, missing delimiters,
   embedded markers and declarations following a skipped call. Keep fallback
   for unknown or ambiguous calls. Avoid a general macro expansion mechanism.
-- [ ] Repeat both workspace comparisons and record incremental coverage,
-  time and newly exposed blockers. Drop exceptions that add complexity
-  without measurable benefit.
+- [x] Repeat both workspace comparisons and record incremental coverage,
+  time and newly exposed blockers. Keep only exceptions that simplify
+  declaration handling and preserve parity.
+
+#### Stage 6 evidence
+
+Reviewed the operators in `Misc/EnumClassFlags.h` and the alias emitted
+through `DURIN_DECLARE_MULTICAST_DELEGATE` in `Delegates/Delegate.h`.
+All eight Stage 5 macro fallbacks in Editor and seven in Game use one
+identifier. Six Editor and five Game headers now read directly. Keep
+`BodySetupTypes.h` and `MaterialInterface.h` on Clang because the calls
+omit semicolons. A differential fixture showed that an unterminated call
+immediately before a reflected class can lose its method annotation.
+
+The old uppercase token pattern overlooked the mixed-case suffix of
+`DECLARE_MULTICAST_DELEGATE_OneParam`. This now triggers fallback in
+`MaterialFunctionInterface.h` and inside the editor's `MaterialGraph.h`.
+The net gain is four direct reads in each workspace. See
+[Reflection generation](../Development/Tooling/ReflectionGeneration.md#export-files)
+for the supported forms.
+
+Validated Win64 at `b0259a14e` plus Stage 6. The DHT suite passed 712 tests
+with two directory symlink permission skips. The Stage 4 workspace procedure
+matched Stage 5's unchanged Clang-only reference for raw projections,
+392 Editor and 264 Game file hashes, and diagnostics. Direct / fallback
+counts were 159 / 19 and 117 / 10. Reports live under `Build/DHT6/` in
+`finalE`, `finalG`, `finalDiag` and `suite.txt`.
+
+For advisory timing, `times.py` measured serial uncached extraction of
+the Stage 5 macro fallbacks plus newly routed headers. After warming each
+reader once, five alternating pairs compared the saved Stage 5 reader
+with Stage 6 and checked symbol equality. Median times fell from 326 to
+190 ms for ten Editor headers and from 304 to 159 ms for eight Game
+headers (`E-times.json`, `G-times.json`). These samples exclude Reflection
+and worker startup.
 
 ### Stage 7: Review remaining declaration fallbacks
 
 Depends on Stage 6. Begin with `StaticMesh.h` and its reflected base plus
 collision interface, then classify all remaining blockers in both variants.
 
-- [ ] Separate genuine grammar requirements from incidental reader limits.
+- [x] Separate genuine grammar requirements from incidental reader limits.
   Compare the raw base spelling, resolved ancestry and function summaries
-  with Clang for each proposed extension. Do not assume the first base is
-  always the reflected one.
-- [ ] Support only unambiguous forms that reuse existing lookup and signature
+  with Clang for each proposed extension. Per the 2026-12-18 project decision,
+  only the first declared base participates in reflection. Require it to
+  resolve as a reflected class and never search subsequent bases.
+- [x] Support only unambiguous forms that reuse existing lookup and signature
   rules. Test qualified bases, multiple candidate bases, aliases, templates
   and unsupported methods. Retain fallback when correctness requires semantics
   the reader cannot establish.
-- [ ] Report the accepted changes or a documented no-change decision, paired
+- [x] Report the accepted changes or a documented no-change decision, paired
   measurements, parity results and remaining fallback reasons by variant.
+
+#### Stage 7 evidence
+
+At `358dbb12f` plus Stage 7, twelve Editor and five Game headers used
+multiple class bases. Source lookup now uses the record boundary instead
+of a six-line window. Clang can omit an unresolved first base during error
+recovery. Preserve its written name so the resolver diagnoses it even if
+a later base is reflected. Parser context v24 invalidates older projections.
+See [Reflection generation](../Development/Tooling/ReflectionGeneration.md#export-files).
+
+`StaticMesh.h` also needed the balanced body of `GetNormalizedSize`.
+The reader reuses member scanning for inline definitions. It skips comments
+before declarations in `VolumetricCloudComponent.h` and accepts the native
+struct base in `TickFunction.h` without exporting a class ancestor.
+
+| Win64 workspace | Direct / Clang before | Direct / Clang after | Files |
+| --- | ---: | ---: | ---: |
+| DurinEditor | 159 / 19 | 173 / 5 | 392 |
+| DurinGame | 117 / 10 | 124 / 3 | 264 |
+
+Both retain Stage 6 macro fallbacks in `MaterialFunctionInterface.h`,
+`MaterialInterface.h` and `BodySetupTypes.h`. Editor also retains the
+nested delegate in `MaterialGraph.h` and the container return signatures
+in `EditorActorSubsystem.h`. Keep template and virtual base syntax,
+unsupported methods and ambiguous macros on Clang.
+
+The DHT suite passed 723 tests with two directory symlink permission skips.
+Stage 4 workspace and diagnostic comparisons matched both Stage 6 and fresh
+`--clang-only` runs byte for byte, including raw symbols, resolved exports
+and generated files. Reports live in `Build/DHT7/` under `finalE`, `finalG`,
+`finalrefE`, `finalrefG`, `finaldiag`, `finalrefDiag` and `suite.txt`.
+
+For advisory timings, `times.py` launched a fresh process per reader,
+using the Stage 6 copies of changed parser and reader modules for the
+baseline. Each process warmed the affected headers once and compared
+uncached serial projections with Stage 6. Over five alternating pairs,
+median extraction time fell from 436 to 35 ms for the 14 Editor headers
+and 220 to 22 ms for the seven Game headers (`times.json`). These samples
+exclude worker startup and Reflection.
 
 ### Stage 8: Decide whether to retire Clang Export
 
 Depends on the Stage 7 inventory. Removal applies only to Export. Clang
 remains responsible for full Reflection.
 
-- [ ] Audit the supported input contract, target-specific fixtures, negative
+On 2026-12-18 the project owner replaced the Stage 6 name allowlist with
+a general rule for standalone non-reflection calls. Use balanced arguments
+and preserve explicit marker ownership. Align the Clang boundary before
+a marker when the preceding call omits its semicolon. This supersedes the
+Stage 6 recovery behavior for those calls.
+
+- [x] Verify generic macro handling in both workspaces and against negative
+  fixtures before reassessing the remaining Clang dependency.
+- [x] Audit the supported input contract, target-specific fixtures, negative
   tests and workspace coverage. Zero observed fallbacks alone cannot establish
   that every supported header and diagnostic is covered.
-- [ ] Retain whole-header fallback if any supported case needs it. Otherwise
+- [x] Retain whole-header fallback if any supported case needs it. Otherwise
   remove the production Clang Export entry point and obsolete `export_mode`
   branches, keeping a test reference where needed. Preserve intrinsic
   mirrors and standalone Export diagnostics. Record the decision and reasons.
-- [ ] Run the DHT suite, lexical benchmark, both workspace variants and paired
+- [x] Run the DHT suite, lexical benchmark, both workspace variants and paired
   timing matrix on final inputs. Verify serial and parallel determinism,
   safe cache behavior on failure and downstream invalidation. Summarize net
   benefits and limitations, update [Reflection generation](../Development/Tooling/ReflectionGeneration.md)
   and close the plan after the applicable gates pass.
+
+#### Standalone macro verification
+
+At `1f4959043` plus the generic macro change, the Stage 4 workspace
+procedure matched both Stage 7 and fresh Clang-only runs for raw projections,
+392 Editor and 264 Game file hashes, and the diagnostic corpus. Direct reads
+increased from 173 to 177 of 178 Editor headers and from 124 to 127 of 127
+Game headers. All four Stage 7 macro blockers now use the same rule.
+Parser context v25 invalidates earlier state. In particular, an otherwise
+standalone semicolonless call before a reflected declaration now preserves
+the annotation on both paths. Local macro prefixes still use Clang.
+
+The DHT suite passed 722 tests with two Windows directory symlink permission
+skips. Three lexical rounds on the five default headers matched all output
+and dependency digests. Both lexical runs used the isolated Stage 7 Editor
+exports because the checkout's default intermediate directory held schema
+v12. Reports under `Build/DHTMacros/` include `before.json`, `release.json`,
+`release.txt`, `releaseE`, `releaseG`, `releaserefE`, `releaserefG`,
+`releasediag` and `releaserefDiag`.
+
+#### Function types and retirement decision
+
+At `2d2a5ddec` plus the shared function type reader, direct Export parsed
+all 11 methods in `EditorActorSubsystem.h`. Nested object arrays in return
+types and const-reference parameters use the same representation as
+Clang. The shared parser rejects trailing empty template arguments that
+the previous template splitter silently discarded. The v26 parser context
+invalidates prior state without changing the export schema.
+
+Keep the whole-header fallback. Workspace coverage excludes valid
+declarations such as ordinary overloads of a reflected method, `noexcept`
+qualifiers and template calls in parameter defaults. Target fixtures for
+Win64, Linux and macOS rely on Clang for `defined` and `#elif`. Negative
+fixtures require specific diagnostics for static methods, templates,
+anonymous namespaces and unattached annotations. Removing Clang would
+narrow the supported contract. The standalone generator still imports
+Clang bindings and uses the native library fingerprint in its cache.
+[Reflection generation](../Development/Tooling/ReflectionGeneration.md#export-files)
+owns the implemented rules.
+
+The final Win64 DHT Python suite passed 739 tests with two Windows
+directory symlink privilege skips. Diagnostics matched the prior revision
+and the Clang-only reference. Failed macro, base and override fixtures
+preserved both published files. Cache tests covered cross-variant isolation,
+owner-only default changes and dependent revalidation. Three lexical rounds
+using the same isolated exports as the macro check matched the five
+generated header, source and dependency digests.
+
+| Win64 workspace | Headers | Direct | Clang | Export and generated files |
+| --- | ---: | ---: | ---: | ---: |
+| DurinEditor | 178 | 178 | 0 | 392 |
+| DurinGame | 127 | 127 | 0 | 264 |
+
+Both workspaces matched every raw projection and file digest from the
+previous revision and fresh `--clang-only` runs. Only the route for
+`EditorActorSubsystem.h` changed. Local reports under `Build/DHTTypes/`
+include `final.txt`, `final.json`, `finalE`, `finalG`, `finalrefE`, `finalrefG`,
+`finaldiag` and `finalrefDiag`. No native rebuild was required because the
+generated bytes, runtime and public schema did not change.
+
+#### Final paired pipeline
+
+On the Stage 5 host, run the Stage 0 three-module pipeline at the final
+revision with one round per process. Alternate which extractor runs first
+over five pairs, beginning with `--clang-only`. Under `Build/DHTTypes/final/`,
+each numbered directory contains `old` (Clang-only) and `new` (default)
+reports. All ten runs matched each other for cold, property and signature
+snapshots. Each cold parallel result matched the serial workspace subset
+of 124 headers and 254 files. Warm generation and restoration after the
+property edit reproduced the cold snapshot.
+
+| Scenario | Clang-only median (s) | Default median (s) | Median paired savings |
+| --- | ---: | ---: | ---: |
+| Cold pipeline | 9.370 | 7.955 | 16.02% |
+| Cold Export phases | 2.985 | 1.581 | 47.90% |
+| Warm no-op | 0.342 | 0.332 | 4.34% |
+| Property edit | 0.503 | 0.471 | 14.81% |
+| Signature edit | 5.442 | 5.330 | 3.56% |
+
+These samples compare the complete lightweight path with Clang-only Export.
+They do not isolate the last header or predict performance on another host.

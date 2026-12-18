@@ -99,14 +99,26 @@ def _base_qualified_name(class_cursor: clang.cindex.Cursor) -> str:
     return ""
 
 
-def _source_base_name(source: str, class_cursor: clang.cindex.Cursor, *,
-                      context: HeaderSourceContext | None = None) -> str:
-    lines = source_context_for(source, context).lines
-    start = max(class_cursor.location.line - 1, 0)
-    declaration = " ".join(lines[start:min(start + 6, len(lines))])
-    match = re.search(
-        rf"\b(?:class|struct)\s+(?:[A-Za-z_]\w*_API\s+)?{re.escape(class_cursor.spelling)}"
-        r"\s*(?:final\s*)?:\s*(?:(?:public|protected|private)\s+)?([A-Za-z_]\w*(?:::\w+)*)",
-        declaration,
+def _class_base_names(
+    context: HeaderSourceContext, start: tuple[int, int], cursor: clang.cindex.Cursor,
+) -> tuple[str, str]:
+    """Return the written primary base and its AST identity when unambiguous."""
+    bounds = context.scope_bounds(*start)
+    if not bounds:
+        return "", _base_qualified_name(cursor)
+    position = context.scanner.position_from_line_column(*start) + len(cursor.spelling)
+    declaration = "".join(
+        " " if context.scanner.is_comment_position(i) else context.source[i]
+        for i in range(position, bounds[0])
     )
-    return match.group(1) if match else ""
+    match = re.match(
+        r"\s*(?:final\s*)?:\s*(?:(?:public|protected|private|virtual)\s+)*"
+        r"((?:::)?[A-Za-z_]\w*(?:::\w+)*)", declaration,
+    )
+    # Clang recovery may omit an unknown primary and present a secondary
+    # base as the first AST child. Never substitute that child for the primary.
+    if "," in declaration:
+        if not match:
+            raise ValueError(f"Cannot identify the first base of reflected class '{cursor.spelling}'")
+        return match[1], ""
+    return match[1] if match else "", _base_qualified_name(cursor)

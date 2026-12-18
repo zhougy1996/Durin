@@ -129,7 +129,6 @@ def test_export_phase_bundle_round_trips_canonical_checked_state(isolated_state_
     state = ExportPhaseState(
         module="Fixture",
         tool_fingerprint="tool",
-        native_libclang_fingerprint=DIGEST,
         platform="Win64",
         runtime_variant="DurinEditor",
         context_digest=DIGEST,
@@ -142,14 +141,15 @@ def test_export_phase_bundle_round_trips_canonical_checked_state(isolated_state_
     content = save_export_phase_state(state)
     loaded = load_export_phase_state("Fixture")
 
+    assert "NativeLibClangFingerprint" not in json.loads(content)["Payload"]
     assert export_state_path("Fixture") == isolated_state_dir / "export-state.json"
     assert loaded == state
     assert content.encode("utf-8") == canonical_json_bytes(json.loads(content))
 
 
-def test_v3_raw_export_cache_is_a_miss(isolated_state_dir):
+def test_v4_raw_export_cache_is_a_miss(isolated_state_dir):
     state = ExportPhaseState(
-        schema_version=3, module="Fixture", tool_fingerprint="tool", native_libclang_fingerprint=DIGEST,
+        schema_version=4, module="Fixture", tool_fingerprint="tool",
         platform="Win64", runtime_variant="DurinEditor", context_digest=DIGEST,
     )
     save_export_phase_state(state)
@@ -370,13 +370,7 @@ def test_mixed_cached_and_fresh_exports_preserve_consumer_cache(reflection_modul
         parse.assert_not_called()
 
 
-@pytest.mark.parametrize("direct", [False, True])
-def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_path, monkeypatch, direct):
-    if not direct:
-        from durin_header_tool.extractors import export_symbol_extractor
-        monkeypatch.setattr(export_symbol_extractor, "_extract_header_export_symbols_impl",
-                            export_symbol_extractor._extract_with_clang)
-
+def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_path, monkeypatch):
     modules = {}
     for name in ("Base", "Derived"):
         root = tmp_path / name
@@ -426,8 +420,8 @@ def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_p
         assert [call.args[0] for call in parse.call_args_list] == ["Base", "Derived"]
 
 
-@pytest.mark.parametrize("conditional", [False, True])
-def test_cached_export_cannot_hide_invalid_property_metadata(tmp_path, monkeypatch, conditional):
+@pytest.fixture
+def single_header_module(tmp_path, monkeypatch):
     module = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=[HEADER])
     monkeypatch.setattr(configs, "get_module_config", lambda _: module)
     monkeypatch.setattr(configs, "collect_all_dependent_modules", lambda _: set())
@@ -439,11 +433,30 @@ def test_cached_export_cannot_hide_invalid_property_metadata(tmp_path, monkeypat
     path = tmp_path / HEADER
     path.parent.mkdir(parents=True)
 
+    return path
+
+
+def test_export_cache_switches_runtime_variant(single_header_module, monkeypatch):
+    single_header_module.write_text(
+        """#if DURIN_WITH_EDITORONLY_DATA
+DSTRUCT() struct FData {};
+#endif
+""", encoding="utf-8")
+    for variant in ("DurinEditor", "DurinGame", "DurinEditor"):
+        monkeypatch.setattr(configs, "RUNTIME_VARIANT", variant)
+        export.generate_module_export_file("Fixture")
+        state = load_export_phase_state("Fixture")
+        assert state.runtime_variant == variant
+        assert list(state.raw_symbols_by_header[HEADER]) == (["FData"] if variant == "DurinEditor" else [])
+
+
+@pytest.mark.parametrize("conditional", [False, True])
+def test_cached_export_cannot_hide_invalid_property_metadata(single_header_module, conditional):
     def publish(payload):
         source = f"DSTRUCT() struct FData {{ GENERATED_BODY()\nDPROPERTY({payload}) int32 Value;\n}};"
         if conditional:
             source = "#if 1\n" + source + "\n#endif\n"
-        path.write_text(source, encoding="utf-8")
+        single_header_module.write_text(source, encoding="utf-8")
         export.generate_module_export_file("Fixture")
 
     publish("Edit")

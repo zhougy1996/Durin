@@ -7,7 +7,6 @@ from durin_header_tool import config as configs
 from durin_header_tool.cache.phase_state import (
     ExportPhaseState,
     canonical_json_bytes,
-    fingerprint_native_libclang,
     load_export_phase_state,
     save_export_phase_state,
     sha256_bytes,
@@ -19,7 +18,7 @@ from durin_header_tool.model.export_info import (
     save_module_export_file,
 )
 from durin_header_tool.model.reflection_info import SYMBOL_NAME_SCHEME, TOOL_VERSION
-from durin_header_tool.parser.reflection_parser import PARSER_CONTEXT_VERSION
+from durin_header_tool.extractors.declaration_reader import EXPORT_GRAMMAR_VERSION, read_declarations
 from durin_header_tool import io as utils
 from durin_header_tool.runtime.worker_context import initialize_worker_config
 from durin_header_tool.runtime.parallelism import resolve_worker_count
@@ -33,7 +32,7 @@ def _export_cache_context_digest() -> str:
         canonical_json_bytes(
             {
                 "GeneratorOptionsHash": _GENERATOR_OPTIONS_HASH,
-                "ParserContextVersion": PARSER_CONTEXT_VERSION,
+                "ExportGrammarVersion": EXPORT_GRAMMAR_VERSION,
                 "SymbolNameScheme": SYMBOL_NAME_SCHEME,
             }
         )
@@ -69,10 +68,8 @@ def _load_previous_export(module_name: str) -> tuple[ModuleExportInfo | None, Ex
 def _parse_header_export_worker(args):
     module_name, header = args
 
-    from durin_header_tool.extractors.export_symbol_extractor import _extract_header_export_symbols_impl as worker_extract
-
     start_time = time.perf_counter()
-    symbols = worker_extract(module_name, header)
+    symbols = read_declarations(module_name, header)
     elapsed_ms = (time.perf_counter() - start_time) * 1000.0
     return header, symbols, elapsed_ms
 
@@ -84,9 +81,6 @@ def _make_current_export_state(module_name: str, old_state: ExportPhaseState = N
         runtime_variant=configs.RUNTIME_VARIANT,
         platform=configs.ARCH,
         tool_fingerprint=configs.TOOL_FINGERPRINT or TOOL_VERSION,
-        native_libclang_fingerprint=fingerprint_native_libclang(
-            configs.NATIVE_LIBCLANG_FINGERPRINT
-        ),
         context_digest=_export_cache_context_digest(),
     )
     for dep_module in configs.collect_all_dependent_module_with_export_file(module_name):
@@ -125,7 +119,6 @@ def _is_state_contract_compatible(old_state: ExportPhaseState, new_state: Export
     return (
         old_state.schema_version == new_state.schema_version
         and old_state.tool_fingerprint == new_state.tool_fingerprint
-        and old_state.native_libclang_fingerprint == new_state.native_libclang_fingerprint
         and old_state.module == new_state.module
         and old_state.runtime_variant == new_state.runtime_variant
         and old_state.platform == new_state.platform

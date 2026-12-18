@@ -587,7 +587,7 @@ def test_unresolved_named_types_are_private_to_export_phase_cache():
     symbol = base_symbol()
     symbol.Functions[0]["Signature"] = FunctionSignature(False, decode_type({
         "Kind": "Map", "Key": {"Kind": "Named", "Name": "EMode"}, "Value": "Int32"}))
-    state = ExportPhaseState(module="Fixture", tool_fingerprint="tool", native_libclang_fingerprint="clang",
+    state = ExportPhaseState(module="Fixture", tool_fingerprint="tool",
                             platform="Win64", runtime_variant="DurinEditor", context_digest="context",
                             raw_symbols_by_header={"Public/Base.h": {symbol.QualifiedName: symbol}})
     assert ExportPhaseState.from_json(state.to_json()) == state

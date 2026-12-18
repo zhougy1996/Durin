@@ -16,7 +16,6 @@ from durin_header_tool import config as configs
 from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
-    _extract_header_export_symbols_impl,
     resolve_module_export_info,
 )
 from durin_header_tool.generators import module_export_file_generator as export_generator

@@ -50,9 +50,9 @@ DurinHeaderTool emits configuration-independent metadata under
 `Engine/Intermediate/Build/<Platform>/<RuntimeVariant>/`. Debug, Release, and
 Shipping presets for the same runtime variant intentionally share this
 metadata within a worktree, including each module's persistent `DHTState`.
-Phase-state records still validate their platform, runtime variant, DHT and
-native-libclang fingerprints, schema, parser/generator context, and semantic
-inputs before reuse. Preset sharing therefore reuses only compatible entries,
+Phase-state records still validate their platform, runtime variant, DHT fingerprint,
+schema, parser/generator context and semantic inputs before reuse. Reflection
+also checks the native libclang fingerprint. Preset sharing therefore reuses only compatible entries,
 and all presets remain subject to the checkout/module single-writer locks.
 
 ## Derived Build Behavior

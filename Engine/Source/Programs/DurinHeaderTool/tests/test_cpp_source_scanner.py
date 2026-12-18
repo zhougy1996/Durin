@@ -22,6 +22,21 @@ def test_split_macro_arguments_ignores_quoted_commas_and_nested_delimiters():
     ]
 
 
+def test_template_commas_are_protected_only_in_parameter_types():
+    source = 'int Count = 1, std::unordered_map<int, std::vector<int>> Data, std::string Text = "<,>"'
+    scanner = CppSourceScanner(source)
+    assert scanner.split_function_parameters() == [
+        "int Count = 1", " std::unordered_map<int, std::vector<int>> Data", ' std::string Text = "<,>"',
+    ]
+    assert CppSourceScanner("A < B, C > D").split_macro_arguments() == ["A < B", " C > D"]
+
+
+@pytest.mark.parametrize("source", ["std::vector<int Value", "int> Value", "bool Flag = A < B"])
+def test_ambiguous_parameter_boundaries_require_fallback(source):
+    with pytest.raises(ValueError):
+        CppSourceScanner(source).split_function_parameters()
+
+
 def test_scanner_unescapes_supported_cpp_string_escapes():
     assert CppSourceScanner.unescape_string_literal(r'Editor \"Mode\" and \\ path') == (
         'Editor "Mode" and \\ path'

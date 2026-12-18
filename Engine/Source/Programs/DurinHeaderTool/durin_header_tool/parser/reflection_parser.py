@@ -32,7 +32,7 @@ from durin_header_tool.parser.annotation_rewriter import (
     make_dht_parse_source,
 )
 from durin_header_tool.parser.reflection_ast_helpers import (
-    _base_qualified_name,
+    _class_base_names,
     _cursor_source_line_range,
     _get_annotation,
     _is_default_constructor,
@@ -41,7 +41,6 @@ from durin_header_tool.parser.reflection_ast_helpers import (
     _scan_generated_body_line,
     _semantic_namespace,
     _semantic_namespace_path,
-    _source_base_name,
 )
 from durin_header_tool.parser.property_parser import (
     HeaderPropertyContext,
@@ -55,7 +54,6 @@ from durin_header_tool.parser.clang_context import (
     _file_id_for_header,
     _include_path_for_header,
     _parse_translation_unit,
-    _validate_preprocessor_context,
     _skipped_source_lines,
 )
 
@@ -70,7 +68,6 @@ def _make_enum(
     header: str,
     annotation: str,
     consumed_dmeta_uses: set[int],
-    *, export_mode: bool,
 ) -> ReflectedEnumInfo:
     result = ReflectedEnumInfo(
         short_name=enum_cursor.spelling,
@@ -82,8 +79,6 @@ def _make_enum(
         is_scoped=_is_scoped_enum(enum_cursor),
         underlying_type=_normalize_type_spelling(enum_cursor.enum_type.spelling),
     )
-    if export_mode:
-        return result
 
     for child in enum_cursor.get_children():
         if child.kind != clang.cindex.CursorKind.ENUM_CONSTANT_DECL:
@@ -189,19 +184,16 @@ def parse_reflection_header(
     module_name: str,
     header: str,
     exported_symbols: ExportedSymbols | None = None,
-    export_mode: bool = False,
 ) -> ReflectedHeaderInfo:
     module_config = configs.get_module_config(module_name)
     header_path = (module_config.module_dir / header).resolve()
     source = header_path.read_text(encoding="utf-8")
     source_context = HeaderSourceContext(source)
-    _validate_preprocessor_context(source, context=source_context)
     tu, uses = _parse_translation_unit(
         module_name,
         header,
         header_path,
         source,
-        export_mode,
         exported_symbols,
         context=source_context,
     )
@@ -217,7 +209,7 @@ def parse_reflection_header(
         source_context = HeaderSourceContext(source)
     # Masking may produce an equal copy; keep subsequent checks identity-only.
     source = source_context.source
-    property_context = None if export_mode else HeaderPropertyContext.from_source(source, source_context=source_context)
+    property_context = HeaderPropertyContext.from_source(source, source_context=source_context)
 
     classes: list[ReflectedClassInfo] = []
     enums: list[ReflectedEnumInfo] = []
@@ -278,17 +270,15 @@ def parse_reflection_header(
                     api=module_config.api_macro,
                     namespace_path=namespace_path,
                 )
-                if property_context is not None:
-                    reflected_struct.script = _type_script(pending_dstruct_annotation, header)
-                    reflected_struct.legacy_names = _string_list_metadata_from_annotation(
-                        pending_dstruct_annotation, "LegacyNames"
-                    )
-                if parse_functions(child, header, export_mode=export_mode):
+                reflected_struct.script = _type_script(pending_dstruct_annotation, header)
+                reflected_struct.legacy_names = _string_list_metadata_from_annotation(
+                    pending_dstruct_annotation, "LegacyNames"
+                )
+                if parse_functions(child, header):
                     raise ValueError(f"{header}: DFUNCTION is not supported on DSTRUCT")
-                if property_context is not None:
-                    _collect_record_members(
-                        reflected_struct, child, property_context, exported_symbols, record_start(child),
-                    )
+                _collect_record_members(
+                    reflected_struct, child, property_context, exported_symbols, record_start(child),
+                )
                 structs.append(reflected_struct)
                 pending_dstruct_annotation = ""
                 continue
@@ -297,8 +287,8 @@ def parse_reflection_header(
                 qualified_name = _qualified_name(child)
                 declaring_namespace = _semantic_namespace(child)
                 namespace_path = _semantic_namespace_path(child)
-                source_base_name = _source_base_name(source, child, context=source_context)
-                ast_base_name = _base_qualified_name(child)
+                class_start = record_start(child)
+                source_base_name, ast_base_name = _class_base_names(source_context, class_start, child)
                 base_qualified_name = source_base_name or ast_base_name
                 if exported_symbols and base_qualified_name:
                     source_base_identity = resolve_symbol_name(
@@ -328,19 +318,18 @@ def parse_reflection_header(
                     namespace_path=namespace_path,
                     base_qualified_name=base_qualified_name,
                 )
-                if property_context is not None:
-                    specifiers = _class_specifiers_from_payload(
-                        pending_dclass_annotation.partition(",")[2], child.location.line, child.location.column
-                    )
-                    reflected_class.script = _type_script(pending_dclass_annotation, header)
-                    reflected_class.is_abstract = specifiers.is_abstract
-                    reflected_class.no_class_default_object = specifiers.no_class_default_object
-                    reflected_class.display_name = specifiers.display_name
-                    reflected_class.default_object_name = specifiers.default_object_name
-                    reflected_class.legacy_names = list(specifiers.legacy_names)
-                    _collect_record_members(
-                        reflected_class, child, property_context, exported_symbols, record_start(child),
-                    )
+                specifiers = _class_specifiers_from_payload(
+                    pending_dclass_annotation.partition(",")[2], child.location.line, child.location.column
+                )
+                reflected_class.script = _type_script(pending_dclass_annotation, header)
+                reflected_class.is_abstract = specifiers.is_abstract
+                reflected_class.no_class_default_object = specifiers.no_class_default_object
+                reflected_class.display_name = specifiers.display_name
+                reflected_class.default_object_name = specifiers.default_object_name
+                reflected_class.legacy_names = list(specifiers.legacy_names)
+                _collect_record_members(
+                    reflected_class, child, property_context, exported_symbols, class_start,
+                )
                 function_symbols = dict(exported_symbols or {})
                 for local in [*structs, *enums, *classes, reflected_class]:
                     function_symbols[local.qualified_name] = ExportedSymbolInfo(
@@ -348,8 +337,8 @@ def parse_reflection_header(
                         ShortName=local.short_name, Namespace=local.namespace, QualifiedName=local.qualified_name,
                         Header=local.header, API=local.api, IsScoped=getattr(local, "is_scoped", False))
                 reflected_class.functions = parse_functions(child, header, function_symbols,
-                                                            declaring_namespace, export_mode=export_mode)
-                if exported_symbols and not export_mode:
+                                                            declaring_namespace)
+                if exported_symbols:
                     validate_function_inheritance(child, reflected_class, header, exported_symbols)
                 classes.append(reflected_class)
                 pending_dclass_annotation = ""
@@ -362,7 +351,7 @@ def parse_reflection_header(
                         module_config,
                         header,
                         pending_denum_annotation,
-                        consumed_dmeta_uses, export_mode=export_mode,
+                        consumed_dmeta_uses,
                     )
                 )
                 pending_denum_annotation = ""

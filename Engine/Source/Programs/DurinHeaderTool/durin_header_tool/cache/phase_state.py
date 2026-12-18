@@ -6,7 +6,6 @@ import json
 import logging
 from pathlib import Path
 
-import clang.cindex
 
 from durin_header_tool import io as utils
 from durin_header_tool.io import FileFingerprint
@@ -15,7 +14,7 @@ from durin_header_tool.model.reflection_generation import ReflectionHeaderGenera
 
 
 PHASE_STATE_ENVELOPE_SCHEMA_VERSION = 2
-EXPORT_PHASE_STATE_SCHEMA_VERSION = 4
+EXPORT_PHASE_STATE_SCHEMA_VERSION = 5
 REFLECTION_PHASE_STATE_SCHEMA_VERSION = 3
 
 
@@ -36,6 +35,7 @@ def sha256_bytes(content: bytes) -> str:
 def fingerprint_native_libclang(precomputed_fingerprint: str = "") -> str:
     if precomputed_fingerprint:
         return precomputed_fingerprint
+    import clang.cindex
     return utils.calc_sha256(Path(clang.cindex.conf.get_filename()))
 
 
@@ -44,7 +44,6 @@ class ExportPhaseState:
     module: str
     schema_version: int = EXPORT_PHASE_STATE_SCHEMA_VERSION
     tool_fingerprint: str = ""
-    native_libclang_fingerprint: str = ""
     platform: str = ""
     runtime_variant: str = ""
     context_digest: str = ""
@@ -57,7 +56,6 @@ class ExportPhaseState:
         return {
             "SchemaVersion": self.schema_version,
             "ToolFingerprint": self.tool_fingerprint,
-            "NativeLibClangFingerprint": self.native_libclang_fingerprint,
             "Platform": self.platform,
             "RuntimeVariant": self.runtime_variant,
             "ContextDigest": self.context_digest,
@@ -80,7 +78,7 @@ class ExportPhaseState:
     @classmethod
     def from_json(cls, data: object) -> "ExportPhaseState":
         expected = {
-            "SchemaVersion", "ToolFingerprint", "NativeLibClangFingerprint",
+            "SchemaVersion", "ToolFingerprint",
             "Platform", "RuntimeVariant", "ContextDigest", "Module",
             "DependencyExports", "ReflectHeaders", "RawSymbolsByHeader",
             "ResolvedExportDigest",
@@ -91,7 +89,6 @@ class ExportPhaseState:
         state = cls(
             module=_string(data, "Module"),
             tool_fingerprint=_string(data, "ToolFingerprint"),
-            native_libclang_fingerprint=_string(data, "NativeLibClangFingerprint"),
             platform=_string(data, "Platform"),
             runtime_variant=_string(data, "RuntimeVariant"),
             context_digest=_string(data, "ContextDigest"),

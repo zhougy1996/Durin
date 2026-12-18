@@ -1,6 +1,5 @@
 """Profile serial DHT export and isolated module generation from the checkout root."""
 import argparse
-from collections import Counter
 import hashlib
 import os
 from pathlib import Path
@@ -11,7 +10,6 @@ import sys
 import time
 from unittest.mock import patch
 
-from clang.cindex import Index
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -21,9 +19,7 @@ from durin_header_tool.cache.phase_state import (
 )
 from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols
 from durin_header_tool.generators.module_export_file_generator import generate_module_export_file
-from durin_header_tool.generators.module_reflection_files_generator import generate_reflection_files
 from durin_header_tool.model.export_info import load_module_export_file
-from durin_header_tool.parser import clang_context
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 
 # Windows process pools import the main script before running the DHT initializer.
@@ -31,32 +27,6 @@ if __name__ == "__mp_main__":
     config.environment.DURIN_ENGINE_PROJECT_DIR = Path(os.environ["DHT_BENCH_ENGINE"])
 
 MODULES = ("CoreDObject", "Engine", "DurinEd")
-ROUTES = {}
-
-
-def configure_extractor(clang_only, trace):
-    from durin_header_tool.extractors import export_symbol_extractor as extractor
-
-    if clang_only:
-        extractor._extract_header_export_symbols_impl = extractor._extract_with_clang
-    elif trace:
-        read = extractor.read_declarations
-
-        def measured(module, header):
-            key = f"{module}/{header}"
-            try:
-                result = read(module, header)
-            except extractor.UnsupportedDeclaration as exc:
-                ROUTES[key] = str(exc)
-                raise
-            ROUTES[key] = "direct"
-            return result
-
-        extractor.read_declarations = measured
-
-
-if __name__ == "__mp_main__" and os.environ.get("DHT_BENCH_CLANG_ONLY"):
-    configure_extractor(True, False)
 
 
 def classify(source):
@@ -101,30 +71,18 @@ def serial(root, rounds):
     for module, header in list(headers.values())[:4]:
         extract_header_export_symbols(module, header)
 
-    def timed(fn, label):
-        def sample(*args, **kwargs):
+    for index in range(rounds):
+        samples = {}
+        raw = {}
+        for key, (module, header) in headers.items():
             start = time.perf_counter()
-            result = fn(*args, **kwargs)
-            times[label] += time.perf_counter() - start
-            return result
-        return sample
-
-    with patch.object(Index, "parse", timed(Index.parse, "clang")), patch.object(
-        clang_context, "_make_dht_parse_source", timed(clang_context._make_dht_parse_source, "rewrite")
-    ):
-        for index in range(rounds):
-            samples = {}
-            raw = {}
-            for key, (module, header) in headers.items():
-                times = Counter()
-                start = time.perf_counter()
-                symbols = extract_header_export_symbols(module, header)
-                elapsed = time.perf_counter() - start
-                samples[key] = [times["rewrite"], times["clang"], elapsed - sum(times.values())]
-                raw[key] = {name: symbol.to_json() for name, symbol in symbols.items()}
-            check_snapshot(root / "raw.json", canonical_json_bytes(raw))
-            (root / f"serial-{index}.json").write_bytes(canonical_json_bytes(samples))
-            print("serial", index, list(map(sum, zip(*samples.values()))), flush=True)
+            symbols = extract_header_export_symbols(module, header)
+            elapsed = time.perf_counter() - start
+            samples[key] = elapsed
+            raw[key] = {name: symbol.to_json() for name, symbol in symbols.items()}
+        check_snapshot(root / "raw.json", canonical_json_bytes(raw))
+        (root / f"serial-{index}.json").write_bytes(canonical_json_bytes(samples))
+        print("serial", index, sum(samples.values()), flush=True)
 
 
 def check_snapshot(path, data):
@@ -161,6 +119,8 @@ def prepare_project(engine):
 
 
 def generate():
+    from durin_header_tool.generators.module_reflection_files_generator import generate_reflection_files
+
     times = {}
     for module in MODULES:
         for phase in (generate_module_export_file, generate_reflection_files):
@@ -221,8 +181,9 @@ def pipeline(root, rounds):
         (engine / "Intermediate").rename(root / f"cache-{index}")
 
 
-
 def diagnostics(root):
+    from durin_header_tool.generators.module_reflection_files_generator import generate_reflection_files
+
     """Run real phase publishers with two synthetic headers and a known good cache."""
     prepare_project(root / "Engine")
     module = "CoreDObject"
@@ -278,8 +239,9 @@ def diagnostics(root):
     (root / "diagnostics.json").write_bytes(canonical_json_bytes(errors))
 
 
-
 def workspace(root, variant):
+    from durin_header_tool.generators.module_reflection_files_generator import generate_reflection_files
+
     """Run every active reflected module serially, redirecting all generated state."""
     from graphlib import TopologicalSorter
     import json
@@ -305,11 +267,6 @@ def workspace(root, variant):
         files = snapshot(root / "outputs", modules)
     count = sum(len(config.get_module_config(module).reflect_headers) for module in modules)
     print(variant, len(modules), "modules", count, "headers", len(files), "files")
-    if ROUTES:
-        if len(ROUTES) != count:
-            raise ValueError("Incomplete workspace coverage")
-        (root / "routes.json").write_bytes(canonical_json_bytes(ROUTES))
-        print(Counter(ROUTES.values()))
 
 
 def main():
@@ -317,7 +274,6 @@ def main():
     parser.add_argument("mode", choices=["serial", "pipeline", "diagnostics", "workspace"])
     parser.add_argument("output", type=Path)
     parser.add_argument("--rounds", type=int, default=3)
-    parser.add_argument("--clang-only", action="store_true")
     parser.add_argument("--variant", choices=["DurinEditor", "DurinGame"])
     args = parser.parse_args()
     if (args.mode == "workspace") != bool(args.variant):
@@ -326,10 +282,8 @@ def main():
     if args.rounds < 1 or not root.is_relative_to((config.DURIN_ROOT_DIR / "Build").resolve()):
         parser.error("Use positive rounds and a fresh directory under Build/")
     root.mkdir(parents=True)
-    if args.clang_only:
-        os.environ["DHT_BENCH_CLANG_ONLY"] = "1"
-    configure_extractor(args.clang_only, args.mode in ("serial", "workspace"))
-    config.NATIVE_LIBCLANG_FINGERPRINT = fingerprint_native_libclang()
+    if args.mode != "serial":
+        config.NATIVE_LIBCLANG_FINGERPRINT = fingerprint_native_libclang()
     print(platform.platform(), sys.version, config.NATIVE_LIBCLANG_FINGERPRINT, flush=True)
     if args.mode == "workspace":
         workspace(root, args.variant)
@@ -339,9 +293,6 @@ def main():
         serial(root, args.rounds)
     else:
         pipeline(root, args.rounds)
-    if args.mode == "serial" and not args.clang_only:
-        (root / "routes.json").write_bytes(canonical_json_bytes(ROUTES))
-        print(Counter(ROUTES.values()))
 
 
 if __name__ == "__main__":

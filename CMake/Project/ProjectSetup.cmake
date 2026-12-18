@@ -32,22 +32,22 @@ file(CONFIGURE
 )
 
 execute_process(
-	COMMAND ${Python_EXECUTABLE} -c "import clang.cindex; print(clang.cindex.conf.get_filename())"
+	COMMAND ${Python_EXECUTABLE} -c "from importlib.metadata import files; print(next(f.locate() for f in files('libclang') if f.name in ('libclang.dll', 'libclang.so', 'libclang.dylib')))"
+	ERROR_QUIET
 	RESULT_VARIABLE _durin_libclang_path_result
 	OUTPUT_VARIABLE DURIN_NATIVE_LIBCLANG_PATH
 	OUTPUT_STRIP_TRAILING_WHITESPACE
 )
-if(NOT _durin_libclang_path_result EQUAL 0 OR NOT EXISTS "${DURIN_NATIVE_LIBCLANG_PATH}")
-	message(FATAL_ERROR "Failed to locate the native libclang library used by DurinHeaderTool.")
+if(_durin_libclang_path_result EQUAL 0 AND EXISTS "${DURIN_NATIVE_LIBCLANG_PATH}")
+	file(SHA256 "${DURIN_NATIVE_LIBCLANG_PATH}" DURIN_NATIVE_LIBCLANG_FINGERPRINT)
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DURIN_NATIVE_LIBCLANG_PATH}")
+	set(DURIN_DHT_REFLECTION_ARGS --native-libclang-fingerprint ${DURIN_NATIVE_LIBCLANG_FINGERPRINT})
 endif()
-file(SHA256 "${DURIN_NATIVE_LIBCLANG_PATH}" DURIN_NATIVE_LIBCLANG_FINGERPRINT)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DURIN_NATIVE_LIBCLANG_PATH}")
 
 set(DURIN_DHT_CONTEXT_ARGS
 	-a ${DURIN_TARGET_PLATFORM}
 	--runtime-variant ${DURIN_RUNTIME_VARIANT}
 	--tool-fingerprint ${DURIN_DHT_TOOL_FINGERPRINT}
-	--native-libclang-fingerprint ${DURIN_NATIVE_LIBCLANG_FINGERPRINT}
 )
 
 function(durin_project_log project_name)

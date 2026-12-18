@@ -268,13 +268,11 @@ DCLASS() class AOwner {
     ("DPROPERTY(Transient) std::unordered_map<int32, std::vector<const Durin::TWeakObjectPtr<Durin::DObject>>> Value;", "DHT-WEAK003"),
     ("DPROPERTY() std::vector <bool> Value;", "DHT-CONT002"),
 ])
-def test_both_export_paths_defer_field_diagnostics(header, fields, error):
-    from durin_header_tool.extractors.export_symbol_extractor import _extract_with_clang
-
+def test_export_defers_field_diagnostics(header, fields, error):
     name = header("namespace Durin { DCLASS() class DObject {}; }\n"
                   "DCLASS() class AOwner { GENERATED_BODY() " + fields + " };")
     symbols = extract_header_export_symbols("Fixture", name)
-    assert symbols == _extract_with_clang("Fixture", name)
+    assert set(symbols) == {"Durin::DObject", "AOwner"}
     with pytest.raises(ValueError, match=error):
         parse_reflection_header("Fixture", name, exported_symbols=symbols)
 

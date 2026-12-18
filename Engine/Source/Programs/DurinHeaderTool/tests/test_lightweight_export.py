@@ -1,14 +1,13 @@
-"""Differential checks against the Clang extractor, including fallback counts."""
+"""Export grammar and consistency with full Reflection."""
 from pathlib import Path
 import sys
 
-from clang.cindex import Index
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from durin_header_tool import config
-from durin_header_tool.extractors.export_symbol_extractor import _extract_with_clang, extract_header_export_symbols
+from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
 
 
@@ -20,30 +19,15 @@ def compare(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "collect_all_dependent_modules", lambda name: set())
     path = tmp_path / header
     path.parent.mkdir()
-    parses = []
-    original = Index.parse
 
-    def counted(*args, **kwargs):
-        parses.append(1)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(Index, "parse", counted)
-
-    def check(source, expected_parses, *, error=None, reflection_error=None):
+    def check(source, *, error=None, reflection_error=None):
         path.write_text(source, encoding="utf-8")
         if error:
-            with pytest.raises(ValueError, match=error) as reference:
-                _extract_with_clang("Fixture", header)
-            parses.clear()
-            with pytest.raises(ValueError) as actual:
+            with pytest.raises(ValueError, match=error) as caught:
                 extract_header_export_symbols("Fixture", header)
-            assert str(actual.value) == str(reference.value)
-        else:
-            reference = _extract_with_clang("Fixture", header)
-            parses.clear()
-            actual = extract_header_export_symbols("Fixture", header)
-            assert actual == reference
-        assert len(parses) == expected_parses
+            assert header in str(caught.value)
+            return
+        actual = extract_header_export_symbols("Fixture", header)
         if reflection_error:
             with pytest.raises(ValueError, match=reflection_error):
                 parse_reflection_header("Fixture", header, exported_symbols=actual)
@@ -70,7 +54,7 @@ DENUM() enum EPlain : int { C };
 }
 namespace Nested::Types { DENUM() enum class EOther { D }; }
 DCLASS() struct Global { GENERATED_BODY() };
-''', 0)
+''')
     assert len(result) == 6
     child = result["Durin::V1::AChild"]
     assert child.BaseQualifiedName == "External::ABase"
@@ -78,41 +62,47 @@ DCLASS() struct Global { GENERATED_BODY() };
     assert result["Durin::V1::EMode"].UnderlyingType == "uint8"
 
 
-def test_empty_is_not_fallback(compare):
+def test_empty_projection(compare):
     assert compare(r'''
 // DFUNCTION() }
 const char* text = "DSTRUCT() struct False {};";
 const char* raw = R"xyz(DENUM() enum class E { Bad }; })xyz";
 /* DCLASS() class Ghost { }; */
-''', 0) == {}
+''') == {}
 
 
 @pytest.mark.parametrize("tail", [
-    "#if 0\nDCLASS() class Hidden {};\n#endif",
     "#define EXTRA 1",
-    "DCLASS() class B : public C, public D {};",
-    "DCLASS() class B : public TBase<Foo> {};",
+    "DCLASS() class B : public C, virtual public D {};",
     "namespace X {DCLASS() class A : public B {};} namespace Y {DCLASS() class A : public C {};}",
-    "DCLASS() class B { DFUNCTION() void Run() {} };",
+    "DCLASS() class B { DFUNCTION() void Run() noexcept; };",
+    "using namespace Foo;",
+])
+def test_unrelated_declarations_preserve_symbols(compare, tail):
+    result = compare("DSTRUCT() struct First {};\n" + tail)
+    assert "First" in result
+
+
+@pytest.mark.parametrize("tail", [
+    "DCLASS() class B : public TBase<Foo> {};",
     "struct Wrapper { DSTRUCT() struct Nested {}; };",
     "DENUM() enum Unknown : ExternalType { Zero };",
     "DCLASS() class B {",
 ])
-def test_last_declaration_falls_back_once(compare, tail):
-    result = compare("DSTRUCT() struct First {};\n" + tail, 1)
-    assert "First" in result
+def test_invalid_marker_stops_export(compare, tail):
+    compare("DSTRUCT() struct First {};\n" + tail, error="line 2")
 
 
-@pytest.mark.parametrize("source, parses, error", [
-    ("#if NO_SUCH_MACRO\n#endif", 0, "NO_SUCH_MACRO"),
-    ("namespace { DSTRUCT() struct Hidden {}; }", 1, "anonymous namespace"),
-    ("DCLASS() class A { template<class T> DFUNCTION() void Run(T Value); };", 1, "unsupported native"),
-    ("DCLASS() class A { static DFUNCTION() void Run(); };", 1, "unsupported native"),
-    ("DCLASS() class A { DFUNCTION() void A(); };", 1, "requires a supported method"),
-    ("DCLASS() class A { DFUNCTION() void Run(unsigned int); };", 1, "unsupported native"),
+@pytest.mark.parametrize("source, error", [
+    ("#if NO_SUCH_MACRO\n#endif", "NO_SUCH_MACRO"),
+    ("namespace { DSTRUCT() struct Hidden {}; }", "anonymous namespace"),
+    ("DCLASS() class A { template<class T> DFUNCTION() void Run(T Value); };", "unsupported native"),
+    ("DCLASS() class A { static DFUNCTION() void Run(); };", "unsupported native"),
+    ("DCLASS() class A { DFUNCTION() void A(); };", "requires a supported method"),
+    ("DCLASS() class A { DFUNCTION() void Run(unsigned int); };", "unsupported native"),
 ])
-def test_error_phase_and_location(compare, source, parses, error):
-    compare(source, parses, error=error)
+def test_error_phase_and_location(compare, source, error):
+    compare(source, error=error)
 
 
 def test_direct_method_signatures(compare):
@@ -127,7 +117,7 @@ public:
     DFUNCTION() virtual void Run(int32& Output) override final;
 };
 }
-''', 0)
+''')
     get, run = result["Durin::A"].Functions
     assert get["Signature"].is_const and get["Line"] == 7
     assert run["Virtual"] and run["Final"]
@@ -137,18 +127,18 @@ public:
 def test_changed_dependency_checks_reannotation(compare):
     from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
 
-    derived = compare("DCLASS() class Child : public Base { DFUNCTION() void Run() override; };", 0)
-    base = compare("DCLASS() class Base {};", 0)
+    derived = compare("DCLASS() class Child : public Base { DFUNCTION() void Run() override; };")
+    base = compare("DCLASS() class Base {};")
     resolve_module_export_info("Consumer", {"Child.h": derived}, base)
-    changed = compare("DCLASS() class Base { DFUNCTION() virtual void Run(); };", 0)
+    changed = compare("DCLASS() class Base { DFUNCTION() virtual void Run(); };")
     with pytest.raises(ValueError, match="Child::Run repeats DFUNCTION from Base::Run"):
         resolve_module_export_info("Consumer", {"Child.h": derived}, changed)
 
 
-def test_method_fallback(compare):
-    compare("DCLASS() class A { DFUNCTION() void Run(); void Run(int); };", 1)
-    compare("DSTRUCT() struct S { DFUNCTION() void Bad(); };", 1, error="not supported on DSTRUCT")
-    compare("DCLASS() class A { DFUNCTION() static void Run(); };", 1, error="unsupported native")
+def test_method_contract(compare):
+    compare("DCLASS() class A { DFUNCTION() void Run(); void Run(int); };")
+    compare("DSTRUCT() struct S { DFUNCTION() void Bad(); };", error="not supported on DSTRUCT")
+    compare("DCLASS() class A { DFUNCTION() static void Run(); };", error="unsupported native")
 
 
 @pytest.mark.parametrize("target,variant,expected", [
@@ -157,7 +147,7 @@ def test_method_fallback(compare):
     ("Linux", "DurinGame", "LinuxType"),
     ("MacOS", "DurinEditor", "MacType"),
 ])
-def test_target_conditions_always_use_clang(compare, monkeypatch, target, variant, expected):
+def test_target_conditions_use_target_flags(compare, monkeypatch, target, variant, expected):
     monkeypatch.setattr(config, "ARCH", target)
     monkeypatch.setattr(config, "RUNTIME_VARIANT", variant)
     result = compare("""
@@ -170,7 +160,7 @@ DSTRUCT() struct Editor {};
 #else
 DSTRUCT() struct Game {};
 #endif
-""", 1)
+""")
     assert list(result) == [expected]
 
 
@@ -191,7 +181,7 @@ DSTRUCT() struct Game {};
 def test_metadata_is_checked_only_in_reflection(compare, source, error, conditional):
     if conditional:
         source = f"#if DURIN_WITH_EDITOR\n{source}\n#endif\n"
-    compare(source, int(conditional), reflection_error=error)
+    compare(source, reflection_error=error)
 
 
 def test_complex_metadata_and_fields_do_not_require_clang(compare):
@@ -204,6 +194,314 @@ def test_complex_metadata_and_fields_do_not_require_clang(compare):
         DFUNCTION(ScriptCallable, DisplayName="Run")
         void Run();
     };
-    """, 0)
+    """)
     assert result["A"].Functions[0]["Name"] == "Run"
     assert result["A"].Functions[0]["Line"] == 8
+
+
+def test_conditional_members_and_inactive_parents(compare, monkeypatch):
+    variant = config.DurinRuntimeVariantConfig("DataOnly", False, True, "Engine")
+    monkeypatch.setattr(config, "get_runtime_variant_config", lambda *args: variant)
+    result = compare(r"""
+const char* raw = R"tag(
+#if UNKNOWN
+)tag";
+#if DURIN_WITH_EDITOR
+#if 0
+#else
+DSTRUCT() struct Hidden {};
+#endif
+#else
+/* prefix */ #if /* flag */ DURIN_WITH_EDITORONLY_DATA // retained
+#ifdef DURIN_WITH_EDITOR
+DCLASS() class Visible {
+#ifndef _DHT_PARSER
+    DFUNCTION() void Hidden();
+#else
+    DFUNCTION() void Run();
+#endif
+};
+#endif
+#endif
+#endif
+""")
+    assert list(result) == ["Visible"]
+    assert [(f["Name"], f["Line"]) for f in result["Visible"].Functions] == [("Run", 17)]
+    assert compare("#if 0\nDSTRUCT() struct Hidden {};\n#endif") == {}
+    compare("#if 0\n#if UNKNOWN\n#endif\n#endif", error="UNKNOWN")
+
+
+@pytest.mark.parametrize("tail", [
+    "#if 0\n#elifdef _DHT_PARSER\n#endif", "#if 0\n#elifndef _WIN32\n#endif",
+    "#if 1", "#endif", "#else", "#if 1\n#else\n#else\n#endif",
+    "#if 1\n#endif extra", "#undef _DHT_PARSER",
+    "#if 1 \\\n && 1\n#endif", "#if 1 /* comment */ && 0\n#endif",
+])
+def test_unsupported_directives_discard_partial_results(compare, tail):
+    compare("DSTRUCT() struct First {};\n" + tail, error="line|continuation")
+
+
+@pytest.mark.parametrize("variant", ["DurinEditor", "DurinGame"])
+@pytest.mark.parametrize("relative", [
+    "Engine/Public/Asset/AssetImportData.h",
+    "Engine/Public/Asset/SceneAssetImportData.h",
+    "Engine/Public/StaticMesh/StaticMeshSource.h",
+    "Engine/Public/Texture/TextureSource.h",
+    "Engine/Public/Texture/VolumeTextureData.h",
+    "CoreDObject/Public/DObject/MirrorExportTypes.h",
+    "Engine/Public/Components/LightComponent.h",
+])
+def test_workspace_conditionals(compare, monkeypatch, variant, relative):
+    monkeypatch.setattr(config, "RUNTIME_VARIANT", variant)
+    path = config.DURIN_ENGINE_PROJECT_DIR / "Source/Runtime" / relative
+    source = path.read_text(encoding="utf-8")
+    compare(source.replace("ENGINE_API", "FIXTURE_API").replace("COREDOBJECT_API", "FIXTURE_API"))
+
+
+@pytest.mark.parametrize("call", [
+    "ENUM_CLASS_FLAGS(EFlags);",
+    "DECLARE_MULTICAST_DELEGATE(FChanged)",
+    "DECLARE_MULTICAST_DELEGATE_OneParam(FChanged, const Types::Value&)",
+    "UNKNOWN_MACRO()",
+    "MY_MACRO /* gap */ (Outer((1 + 2), {3, 4}), /* ) */ [i] { return i; }); // trailing",
+    'CUSTOM(R"tag(DCLASS() ))tag", "DFUNCTION()", /* GENERATED_BODY() */ 7)',
+    "MULTILINE(\n    Nested(a, b),\n    Other(c))",
+])
+def test_standalone_macro_preserves_declarations(compare, call):
+    source = f"""
+namespace Example {{
+    DSTRUCT() struct Before {{}};
+    {call}
+    // Keep the next annotation attached.
+    DCLASS() class After {{
+        GENERATED_BODY()
+        {call}
+        DFUNCTION() void Run();
+    }};
+}}
+"""
+    raw = compare(source)
+    assert set(raw) == {"Example::Before", "Example::After"}
+    assert raw["Example::After"].Functions[0]["Line"] == source[:source.index("DFUNCTION() void")].count("\n") + 1
+    parsed = parse_reflection_header("Fixture", "Public/Types.h", exported_symbols=raw)
+    assert parsed.classes[0].functions[0].name == "Run"
+
+
+@pytest.mark.parametrize("call", [
+    "UNKNOWN_MACRO(EFlags); DSTRUCT() struct SameLine {};",
+    "UNKNOWN_MACRO(EFlags) + More;",
+    "struct Outer { UNKNOWN_MACRO(EFlags); };",
+    "int value = UNKNOWN_MACRO(EFlags);",
+])
+def test_unknown_calls_are_opaque(compare, call):
+    result = compare("DSTRUCT() struct Before {};\n" + call)
+    assert "Before" in result
+    assert ("SameLine" in result) == ("SameLine" in call)
+
+
+@pytest.mark.parametrize("call", [
+    "UNKNOWN_MACRO(EFlags",
+    "UNKNOWN_MACRO([value})",
+    "UNKNOWN_MACRO(DSTRUCT() struct Hidden {});",
+    "UNKNOWN_MACRO(Outer(DCLASS() class Hidden {}));",
+])
+def test_invalid_macro_boundaries(compare, call):
+    compare("DSTRUCT() struct Before {};\n" + call, error="line 2")
+
+
+def test_macro_before_conditional_marker(compare):
+    raw = compare("""
+SOME_UNKNOWN_MACRO(Foo, Bar)
+#if 1
+DCLASS() class After {
+    GENERATED_BODY()
+    FIRST_MACRO()
+    SECOND_MACRO()
+    DFUNCTION() void Run();
+};
+#endif
+""")
+    assert raw["After"].Functions[0]["Name"] == "Run"
+
+
+def test_local_macro_prefix_is_checked_in_reflection(compare):
+    compare("""
+#define LOCAL_PREFIX() static
+DCLASS() class Owner {
+    LOCAL_PREFIX()
+    DFUNCTION() void Run();
+};
+""", reflection_error="unsupported native")
+
+
+def test_member_macro_does_not_swallow_static_prefix(compare):
+    compare("""
+DCLASS() class Owner {
+    SOME_MACRO();
+    static DFUNCTION() void Run();
+};
+""", error="unsupported native")
+
+
+def test_macro_cannot_hide_function_marker(compare):
+    compare("DECLARE_MULTICAST_DELEGATE(DFUNCTION());", error="unexpected DFUNCTION")
+
+
+@pytest.mark.parametrize("primary", ["Types::Base", "::Types::Base"])
+def test_only_first_base_contributes_reflection(compare, primary):
+    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
+    from durin_header_tool.model.export_info import visible_functions
+
+    raw = compare(f"""
+namespace Types {{
+    DCLASS() class Base {{ GENERATED_BODY() DFUNCTION() virtual void Run(); }};
+    DCLASS() class Other {{ GENERATED_BODY() DFUNCTION() void Extra(); }};
+}}
+namespace Child {{
+    DCLASS()
+    // Marker ownership survives intervening comments.
+    class FIXTURE_API Derived final :
+        public {primary},
+        protected Types::Other,
+        private Native::Interface,
+        public Third,
+        public Fourth,
+        public Fifth,
+        public Sixth {{
+        GENERATED_BODY()
+        DFUNCTION() void Local();
+    }};
+}}
+""")
+    assert raw["Child::Derived"].BaseQualifiedName == primary
+    symbols = resolve_module_export_info("Fixture", {"Types.h": raw}, {}).Symbols
+    derived = symbols["Child::Derived"]
+    assert derived.BaseQualifiedName == "Types::Base"
+    assert set(visible_functions(derived, symbols)) == {"Run", "Local"}
+    parsed = parse_reflection_header("Fixture", "Public/Types.h", exported_symbols=symbols)
+    assert parsed.classes[-1].base_qualified_name == "Types::Base"
+
+
+@pytest.mark.parametrize("primary", ["Missing", "Alias", "virtual Missing", "/* { */ Missing"])
+def test_missing_primary_never_promotes_secondary(compare, primary):
+    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
+    from durin_header_tool.resolver.reflection_resolver import resolve_header_symbols
+
+    raw = compare(f"""
+DCLASS() class Other {{ GENERATED_BODY() }};
+using Alias = Other;
+DCLASS() class Derived : public {primary}, public Other {{ GENERATED_BODY() }};
+""")
+    expected = "Alias" if primary == "Alias" else "Missing"
+    assert raw["Derived"].BaseQualifiedName == expected
+    with pytest.raises(ValueError, match=expected):
+        resolve_module_export_info("Fixture", {"Types.h": raw}, {})
+    parsed = parse_reflection_header("Fixture", "Public/Types.h", exported_symbols=raw)
+    with pytest.raises(ValueError, match=expected):
+        resolve_header_symbols(parsed, raw)
+
+
+@pytest.mark.parametrize("declaration", [
+    "class Derived : public Base, public Template<int> {};",
+    "class Derived : public Base, public virtual Interface {};",
+    "class Derived : public Base, public Interface { DFUNCTION() void Run() noexcept; };",
+])
+def test_complex_secondary_or_method_keeps_primary(compare, declaration):
+    raw = compare("DCLASS() " + declaration)
+    assert raw["Derived"].BaseQualifiedName == "Base"
+
+
+def test_native_struct_base_and_inline_method(compare):
+    raw = compare("""
+DSTRUCT() struct Tick final : public NativeTick { GENERATED_BODY() };
+DCLASS() class Mesh : public Object, public Collision {
+    GENERATED_BODY()
+    DFUNCTION() auto Size() const -> float { if (Ready) { return SizeValue; } return 0; }
+    DFUNCTION() void Reset();
+};
+""")
+    assert not raw["Tick"].BaseQualifiedName
+    assert raw["Mesh"].BaseQualifiedName == "Object"
+    assert [f["Name"] for f in raw["Mesh"].Functions] == ["Size", "Reset"]
+
+
+def test_primary_base_alone_controls_reannotation(compare):
+    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
+
+    for first, second in [("Base", "Other"), ("Other", "Base")]:
+        raw = compare(f"""
+DCLASS() class Base {{ DFUNCTION() virtual void Run(); }};
+DCLASS() class Other {{}};
+DCLASS() class Derived : public {first}, public {second} {{ DFUNCTION() void Run() override; }};
+""")
+        if first == "Base":
+            with pytest.raises(ValueError, match="Derived::Run repeats DFUNCTION from Base::Run"):
+                resolve_module_export_info("Fixture", {"Types.h": raw}, {})
+        else:
+            resolve_module_export_info("Fixture", {"Types.h": raw}, {})
+
+
+def test_editor_actor_subsystem_all_methods_are_direct(compare):
+    path = config.DURIN_ENGINE_PROJECT_DIR / "Source/Editor/DurinEd/Public/Actors/EditorActorSubsystem.h"
+    raw = compare(path.read_text(encoding="utf-8").replace("DURINED_API", "FIXTURE_API"))
+    methods = {f["Name"]: f["Signature"] for f in raw["Durin::DEditorActorSubsystem"].Functions}
+    actors = methods["ScriptGetAllLevelActors"].result
+    assert actors.kind == "Array" and actors.arguments[0].kind == "ObjectPtr"
+    assert actors.arguments[0].target == "AActor"
+    assert methods["ScriptDuplicateActors"].result == actors
+    assert methods["ScriptDestroyActors"].parameters[1] == (actors, "ConstReference")
+
+
+@pytest.mark.parametrize("cpp", [
+    "std::vector<TObjectPtr<Actor>>",
+    "std::unordered_map<std::string, std::vector<Durin::TWeakObjectPtr<Actor>>>",
+    "std::vector<std::unordered_map<int, TSoftObjectPtr<Actor> > >",
+    "std::vector<std::vector<std::vector<std::vector<TObjectPtr<Actor>>>>>",
+])
+def test_composite_function_types_share_export_and_reflection_schema(compare, cpp):
+    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
+
+    raw = compare(f"""
+namespace Durin {{
+DCLASS() class Actor {{ GENERATED_BODY() }};
+DCLASS() class Owner {{
+    GENERATED_BODY()
+    DFUNCTION() {cpp} Echo(const {cpp}& Input, {cpp}& Output, int Count = 1);
+    DFUNCTION() auto Read() const -> {cpp};
+}};
+}}
+""")
+    symbols = resolve_module_export_info("Fixture", {"Public/Types.h": raw}, {}).Symbols
+    echo, read = [f["Signature"] for f in symbols["Durin::Owner"].Functions]
+    assert echo.result == read.result
+    assert echo.parameters[:2] == ((echo.result, "ConstReference"), (echo.result, "Reference"))
+    parsed = parse_reflection_header("Fixture", "Public/Types.h", exported_symbols=symbols)
+    assert [f.signature for f in parsed.classes[-1].functions] == [echo, read]
+
+
+@pytest.mark.parametrize("cpp", [
+    "std::vector<bool>", "std::vector<int, Allocator>", "std::unordered_map<int*, int>",
+    "std::vector<int,>", "std::unordered_map<int, std::vector<int, >>",
+    "std::vector<const Actor*>", "std::vector<std::vector<std::vector<std::vector<std::vector<int>>>>>",
+])
+def test_invalid_function_templates_preserve_diagnostic(compare, cpp):
+    compare(f"DCLASS() class Owner {{ DFUNCTION() void Run({cpp} Value); }};", error="unsupported native")
+
+
+def test_template_default_is_skipped(compare):
+    compare("DCLASS() class Owner { DFUNCTION() void Run(int Value = Factory<int, int>(1, 2)); };")
+
+
+def test_local_conditions_are_never_guessed(compare):
+    compare("#define LOCAL 1\n#if LOCAL\nDSTRUCT() struct Item {};\n#endif", error="line 2")
+
+
+def test_skip_unmarked_members_and_overloads(compare):
+    raw = compare("""
+DCLASS() class Owner {
+    void Run(int);
+    void Helper() { using namespace Example; SOME_CALL(x); Run(1); }
+    DFUNCTION() void Run() noexcept;
+};
+""")
+    assert [f["Name"] for f in raw["Owner"].Functions] == ["Run"]

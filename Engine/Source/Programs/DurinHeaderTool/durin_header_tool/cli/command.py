@@ -24,11 +24,6 @@ def add_common_arguments(parser: argparse.ArgumentParser, *, require_project_fil
         default=TOOL_VERSION,
     )
     parser.add_argument(
-        "--native-libclang-fingerprint",
-        help="Precomputed libclang fingerprint; direct invocations hash the library when omitted.",
-        default="",
-    )
-    parser.add_argument(
         "--workers",
         help="Maximum parser workers; parallelism is used only for sufficiently large header sets.",
         default=1,
@@ -90,8 +85,10 @@ def generate_module_export_file(args):
 
 
 def generate_reflection_files(args):
+    from durin_header_tool import config as configs
     from durin_header_tool.generators.module_reflection_files_generator import generate_reflection_files as generate
 
+    configs.NATIVE_LIBCLANG_FINGERPRINT = args.native_libclang_fingerprint
     generate(args.module, args.workers)
 
 
@@ -141,6 +138,11 @@ def setup_parser(parser: argparse.ArgumentParser):
         "--module",
         help="The name of the module to run the header tool for.",
         required=True,
+    )
+    reflection_parser.add_argument(
+        "--native-libclang-fingerprint",
+        help="Precomputed libclang fingerprint; direct invocations hash the library when omitted.",
+        default="",
     )
     add_common_arguments(reflection_parser)
     reflection_parser.set_defaults(execute=generate_reflection_files)
