@@ -13,6 +13,7 @@ namespace Durin::RHICommandListTest
 {
 	class FSingleWorkerPipelineTests : public Testing::TTaskTest<1>
 	{
+		auto SetUp() -> void override { ASSERT_EQ(GetTaskSchedulerWorkerCount(), 1u); }
 		auto TearDown() -> void override { RHIFlushDeferredResources(); }
 	};
 

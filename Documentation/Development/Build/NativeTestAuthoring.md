@@ -358,10 +358,10 @@ use the same configuration, even if some cases do not use workers.
 
 The default is two workers with no automatic game-thread executor.
 Set `FTaskEnvironmentOptions::bGameThreadExecutor` on the owning scope or
-target environment when required. An inner scope can use a running scheduler
-only if its foreground and background counts and oversubscription ratio
-match, and any requested executor is already accepting tasks. A mismatch
-fails setup without reconfiguring the owner. Only the starter shuts down.
+target environment when required. Only the starter chooses the worker count
+and shuts down the scheduler. Inner scopes reuse the running scheduler and
+check only that a requested game-thread executor is accepting tasks.
+Tests that depend on a specific worker count should assert it directly.
 
 Keep scheduler policy, shutdown and restart tests outside shared Task
 lifetimes. Do not stop or replace a scheduler inside a borrowing scope.
@@ -398,7 +398,7 @@ a subsystem twice when its production module already owns the registration.
 ## Rendering and editor fixtures
 
 - Use `FScopedRenderingThread` from `NativeRenderingThreadEnvironment.h`
-  for a CPU command queue with default workers. It joins the queue and
+  for a CPU command queue with shared or default workers. It joins the queue and
   restores the render frame counter. A CPU double needs no device.
 - Use `FScopedRHIEnvironment` from `NativeRHIEnvironment.h` for an
   exclusive device. The initialization-mode constructor respects the

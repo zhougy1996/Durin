@@ -208,6 +208,7 @@ TEST(FBuildContinuationTests, ServiceDoesNotCloseInjectedCacheUsedByOtherOwners)
 TEST(FBuildContinuationTests, SharedTaskDispatcherCompletesAcrossSessionsWithOneCoreWorker)
 {
 	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	auto Cache = std::make_shared<FContinuationCache>(); Cache->Hit = true;
 	auto Service = Durin::DerivedData::Private::CreateBuildForBackend({.Cache = Cache, .CacheDispatchLimits = {.Concurrency = 1}});
 	ASSERT_TRUE(Service->Register(std::make_shared<FFunction>()));
@@ -365,6 +366,7 @@ TEST(FBuildContinuationTests, SessionResolverStaysAliveThroughBuildCompletion)
 TEST(FBuildContinuationTests, SlowCoreIOLeavesSingleWorkerAvailableAndOwnerWaitsForCallback)
 {
 	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	auto Cache = std::make_shared<FContinuationCache>(); std::promise<void> Entered, Release, WorkerProgress;
 	auto Released = Release.get_future().share(); auto Started = Entered.get_future(); auto Progress = WorkerProgress.get_future();
 	Cache->BeforeGet = [&] { Entered.set_value(); Released.wait(); };
@@ -624,6 +626,7 @@ TEST(FBuildSessionTests, OwnerDestructionCancelsQueuedWork)
 TEST(FBuildSessionTests, TaskSchedulerWaitHelpsNestedBuildWithOneWorker)
 {
 	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	FFixture Fixture;
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Fixture.Service->CreateSession("Fixture", {}, CreateTaskBuildScheduler()));
 	std::atomic<uint32> Calls = 0;
@@ -892,6 +895,7 @@ TEST(FBuildContinuationTests, CancellationWhileStoreRunningWaitsForStoreRetireme
 TEST(FBuildContinuationTests, CompletionAndPersistenceDrainRemainLiveWithOneWorker)
 {
 	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	auto Cache = std::make_shared<FContinuationCache>();
 	auto Service = Durin::DerivedData::Private::CreateBuildForBackend({.Cache = Cache});
 	ASSERT_TRUE(Service->Register(std::make_shared<FFunction>()));
@@ -945,6 +949,7 @@ TEST(FBuildSessionTests, EmptyCompletionIsSupported)
 TEST(FRequestOwnerTests, PublicLaunchRetiresNestedWorkWithOneWorker)
 {
 	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	std::atomic_uint32_t Calls = 0;
 	auto Parent = Tasks::Launch("OwnerPublicLaunchParent", [&] {
 		FRequestOwner Owner;
@@ -1110,6 +1115,7 @@ TEST(FBuildSessionTests, CanceledOwnerAlsoControlsValidationFailure)
 TEST(FRequestOwnerTests, SingleWorkerCancellationHelpsRetiringBuildDispatch)
 {
 	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	FFixture Fixture; auto Session = Fixture.Session();
 	FThreadEvent Finished; std::atomic<uint32> Calls = 0;
 	auto Parent = Tasks::Launch("CancelQueuedBuild", [&] {

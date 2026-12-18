@@ -27,15 +27,14 @@ namespace Durin
 		EXPECT_FALSE(GetGameThreadTaskQueueDiagnostics().bInstalled);
 	}
 
-	TEST(FNativeTaskEnvironmentTests, NestedScopesRespectOwnerConfigurationAndExecutor)
+	TEST(FNativeTaskEnvironmentTests, BorrowersUseOwnerWorkersAndRequireRequestedExecutor)
 	{
 		using Testing::FScopedTaskEnvironment;
 		ASSERT_FALSE(IsTaskSchedulerRunning());
 		{
 			FScopedTaskEnvironment Owner;
 			ASSERT_EQ(GetTaskSchedulerWorkerCount(), 2u);
-			{ FScopedTaskEnvironment Borrower; }
-			EXPECT_THROW((FScopedTaskEnvironment{ {.Workers = 1} }), std::runtime_error);
+			{ FScopedTaskEnvironment Borrower({.Workers = 1}); }
 			EXPECT_THROW((FScopedTaskEnvironment{ {.bGameThreadExecutor = true} }), std::runtime_error);
 			EXPECT_EQ(GetTaskSchedulerWorkerCount(), 2u);
 			EXPECT_FALSE(GetGameThreadTaskQueueDiagnostics().bInstalled);
@@ -43,30 +42,22 @@ namespace Durin
 		EXPECT_FALSE(IsTaskSchedulerRunning());
 
 		{
-			Testing::FTaskEnvironmentOptions Options{.Workers = 1, .bGameThreadExecutor = true};
-			FScopedTaskEnvironment Owner(Options);
+			FScopedTaskEnvironment Owner({.Workers = 1, .bGameThreadExecutor = true});
 			ASSERT_EQ(GetTaskSchedulerWorkerCount(), 1u);
-			{ FScopedTaskEnvironment Borrower(Options); }
+			{ FScopedTaskEnvironment Borrower({.bGameThreadExecutor = true}); }
+			EXPECT_EQ(GetTaskSchedulerWorkerCount(), 1u);
 			EXPECT_TRUE(IsGameThreadAcceptingTasks());
 		}
 		EXPECT_FALSE(IsTaskSchedulerRunning());
 		EXPECT_FALSE(GetGameThreadTaskQueueDiagnostics().bInstalled);
 	}
 
-	TEST(FNativeTaskEnvironmentTests, RejectsInvalidStartupAndSameCountWithDifferentWorkerPolicy)
+	TEST(FNativeTaskEnvironmentTests, RejectsZeroWorkersAtStartup)
 	{
 		using Testing::FScopedTaskEnvironment;
 		ASSERT_FALSE(IsTaskSchedulerRunning());
 		EXPECT_THROW((FScopedTaskEnvironment{ {.Workers = 0} }), std::invalid_argument);
 		EXPECT_FALSE(IsTaskSchedulerRunning());
-		for (const auto Config : {FTaskSchedulerConfig{.NumBackgroundWorkers = 2},
-			FTaskSchedulerConfig{.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}})
-		{
-			ASSERT_TRUE(InitializeTaskScheduler(Config));
-			EXPECT_THROW((FScopedTaskEnvironment{}), std::runtime_error);
-			EXPECT_EQ(GetTaskSchedulerWorkerCount(), 2u);
-			ShutdownTaskScheduler();
-		}
 	}
 
 	namespace LowLevelTasks

@@ -55,7 +55,7 @@ or reference-counted lease system.
 | Entry and source | Startup, dependency and exit behavior |
 | --- | --- |
 | [Test main](../../Engine/Tests/NativeTestSupport/NativeTestMain.cpp) and [RunNativeTests](../../Engine/Tests/NativeTestSupport/Private/NativeTestSupport.cpp) | Register the game thread, establish profiling and work paths, parse GoogleTest flags and optionally load DDC outside discovery. After the run, shut down the selected DDC module if loaded only. Task owners join workers before GoogleTest returns. Preserve discovery, sandbox and death-child handling. |
-| [Task environment](../../Engine/Tests/NativeTestSupport/Public/NativeTaskEnvironment.h) and [Core scheduler](../../Engine/Source/Runtime/Core/Private/Tasks/TaskScheduler.cpp) | Scoped, suite and target adapters check the same live policy before borrowing. Core ignores duplicate initialization. Only the starter can attach an optional game executor during environment setup and join workers at teardown. |
+| [Task environment](../../Engine/Tests/NativeTestSupport/Public/NativeTaskEnvironment.h) and [Core scheduler](../../Engine/Source/Runtime/Core/Private/Tasks/TaskScheduler.cpp) | Scoped, suite and target adapters reuse a running scheduler without comparing worker policies. Core ignores duplicate initialization. Only the starter can attach an optional game executor during environment setup and join workers at teardown. |
 | [Object bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeDObjectTestSupport.h), [asset bootstrap](../../Engine/Tests/NativeTestSupport/Public/NativeAssetRuntimeTestSupport.h) and [package cleanup](../../Engine/Tests/NativeTestSupport/Public/NativeAssetTestSupport.h) | The object helper refreshes thread identity even after a death-test fork, then initializes names, objects and classes once. The asset helper initializes names and asset runtime once before invoking the object helper. Fixture cleanup uses the sandbox-checked package removal helpers. Cases own collision debug registration. Asset configuration tests can restart the runtime separately. |
 | [Static mesh environment](../../Engine/Tests/Native/EngineTests/Private/StaticMesh/StaticMeshTestEnvironment.h) and [authored shaders](../../Engine/Tests/NativeTestSupport/Public/NativeAuthoredShaderEnvironment.h) | Static mesh adds asset compilation, builder modules and a rendering thread to Engine setup, flushes and joins rendering before stopping compilation. The shader environment owns ShaderBuild startup and shutdown. A rendering thread alone does not imply a hardware device. |
 | [RHI lifecycle](../../Engine/Source/Runtime/RHI/Private/RHIGlobals.cpp) and [RHI thread](../../Engine/Source/Runtime/RHI/Private/RHIThread.cpp) | Lifecycle entry requires the registered game thread and a stopped rendering thread. Threaded execution starts an RHI thread requiring scheduler workers. Inline skips that start. Exit broadcasts release, flushes, shuts down caches, stops the RHI thread, drains deferred resources and destroys the backend before unloading its owned module. |
@@ -75,14 +75,14 @@ after the checks below pass.
 | Maximum reuse | Context | Admission and reset |
 | --- | --- | --- |
 | Process | Host, logging, work root, registered game thread, immutable name/class registrations | Preserve child identity refresh and unique writable case paths. Keep optional DDC and module startup restricted to declaring targets. |
-| Process in uniform targets, otherwise suite | Scheduler, stable asset bootstrap, fixed builder modules | Require one owner, matching full worker configuration and unchanged service configuration. Keep game executor attachment explicit. No borrowing across restart, module unload or configuration tests. |
+| Process in uniform targets, otherwise suite | Scheduler, stable asset bootstrap, fixed builder modules | Let one owner select the worker configuration and keep services stable. Keep game executor attachment explicit. No borrowing across restart, module unload or configuration tests. |
 | Suite by opt-in | RHI device and its internal RHI thread, stable admission window | Match actual backend, execution mode, shader source/library, admission kind, platform target lifetime, device flags and scheduler. Keep the window alive through device shutdown. Reject unexpected backend or presentation fallback. |
 | Case initially | Rendering thread, renderer, asset compilation requests | Join and drain before releasing dependencies. Promote the rendering thread only after proving queue, frame and callback isolation. Keep renderer state local until its reset is independently verified. |
 | Always case | Worlds, test subsystem registrations, scenes, packages, temporary files, arenas, GPU references, delegates, probes, overrides and mutable display state | Restore previous values, remove owned registrations, drain outstanding work and check against pre-case state. Never reuse a dirty context. |
 | Exclusive lifecycle or fresh process | Scheduler policy and shutdown, backend selection, failed init, device loss, cold caches, resize/present, module restart, death tests and timing qualification | Let the test own the transition. Use a fresh process for irreversible globals or a required cold start. Preserve existing host, locks and qualification conditions. |
 
-Acquire on the registered thread. Check live configuration before borrowing.
-Reject incompatible owners before mutation. Track successful acquisitions and
+Acquire on the registered thread. Check required services before borrowing.
+Reject a missing requested game executor before mutation. Track successful acquisitions and
 unwind only those owned, including partial setup, skipped cases and fatal
 assertions. A failed initialization must remain visible as a failure.
 
@@ -238,8 +238,8 @@ qualification targets compiled without execution. No macOS or Game run.
 
 Use the existing host as Core and GoogleTest hooks for Task. Ordinary
 suites select `FTaskTest` and leave scheduler details inside the environment.
-Share one scoped owner across the adapters. A nested request must match the effective
-worker split and oversubscription ratio. It cannot install a missing game
+Share one scoped owner across the adapters. A nested scope uses the running
+scheduler without changing its worker policy. It cannot install a missing game
 executor because Core can only detach it by closing the task system.
 Stage 1 temporarily kept automatic Engine startup and runner cleanup.
 Stage 5 retired both after migrating the remaining owners.
@@ -252,7 +252,7 @@ Stage 5 retired both after migrating the remaining owners.
   host thread identity and death-child refresh. Keep the runner fallback
   until the remaining owners are verified in Stage 5.
 - [x] Verify a filtered Core case starts no extra services. Check one and
-  two workers, nested borrowing, incompatible configurations, executor
+  two workers, nested borrowing with different worker counts, executor
   opt-in, failed setup and restart. A borrower must leave its owner running.
   Keep scheduler policy and shutdown tests manual.
 
