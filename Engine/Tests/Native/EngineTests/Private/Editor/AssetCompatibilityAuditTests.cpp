@@ -1,5 +1,6 @@
 #include "AssetCompatibilityAuditTestSupport.h"
 #include "Threading/RunnableThread.h"
+#include "NativeTaskEnvironment.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 
@@ -336,15 +337,18 @@ TEST_F(FAssetCompatibilityAuditTests, CancellationAfterWorkerCompletionIsHonored
 	EXPECT_EQ(Model.GetState(), Durin::EAssetCompatibilityAuditState::Cancelled);
 }
 
-TEST_F(FAssetCompatibilityAuditTests, CrossExecutorShutdownPublishesCurrentTerminalSummary)
+using FAssetCompatibilityAuditShutdownTests = TAssetCompatibilityAuditFixture<testing::Test>;
+
+TEST_F(FAssetCompatibilityAuditShutdownTests, CrossExecutorShutdownPublishesCurrentTerminalSummary)
 {
 	Durin::FAssetCompatibilityAuditModel Model(
 		[](const auto& Input, const auto&, const auto&) { return MakeCompletedRecord(Input); });
 	const auto Data = MakeData("/AuditTests/ShutdownDrain");
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
-	ASSERT_TRUE(Model.RunAudit(Assets, {}));
-
-	Tasks.reset();
+	{
+		Durin::Testing::FScopedTaskEnvironment Tasks({.bGameThreadExecutor = true});
+		ASSERT_TRUE(Model.RunAudit(Assets, {}));
+	}
 
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Completed, Model.GetState());
 	EXPECT_EQ(1u, Model.GetProgress().Completed);

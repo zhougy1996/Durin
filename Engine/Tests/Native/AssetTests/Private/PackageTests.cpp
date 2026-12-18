@@ -1772,15 +1772,11 @@ namespace
 
 namespace
 {
-	class FAsyncAssetLoadTests : public testing::Test
+	template<class Base>
+	class TAssetLoadTests : public Base
 	{
 	protected:
-		std::optional<Durin::Testing::FScopedTaskEnvironment> Workers;
-		auto SetUp() -> void override
-		{
-			InitializeAssetTests();
-			Workers.emplace();
-		}
+		auto SetUp() -> void override { InitializeAssetTests(); }
 		auto TearDown() -> void override
 		{
 			GPackagePostLoadProbe = {};
@@ -1788,7 +1784,6 @@ namespace
 			GAuthoredPostLoadProbe = {};
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			Workers.reset();
 		}
 		auto SaveAsset(std::string_view Name) -> Durin::FPackagePath
 		{
@@ -1812,6 +1807,9 @@ namespace
 			return Done();
 		}
 	};
+
+	using FAsyncAssetLoadTests = TAssetLoadTests<Durin::Testing::FTaskTest>;
+	using FAssetLoadWithoutSchedulerTests = TAssetLoadTests<testing::Test>;
 }
 
 TEST_F(FAsyncAssetLoadTests, RegistryUpdateEventsDistinguishLiveMetadataAndReparsedDiskRows)
@@ -3802,13 +3800,12 @@ TEST_F(FAsyncAssetLoadTests, CatalogChangeRejectsStaleReadBeforePublication)
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 }
 
-TEST_F(FAsyncAssetLoadTests, AsyncFailureWithoutSchedulerIdentifiesRequestedObject)
+TEST_F(FAssetLoadWithoutSchedulerTests, AsyncFailureWithoutSchedulerIdentifiesRequestedObject)
 {
 	using namespace Durin;
 	const auto Path = SaveAsset("AsyncWithoutScheduler");
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
-	Workers.reset();
 	ASSERT_FALSE(IsTaskSchedulerRunning());
 
 	auto Handle = GetStreamableManager().RequestAsyncLoad(ObjectPath);

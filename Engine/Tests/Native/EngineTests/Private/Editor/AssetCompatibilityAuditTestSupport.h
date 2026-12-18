@@ -67,7 +67,8 @@ namespace
 		return Predicate();
 	}
 
-	class FAssetCompatibilityAuditFixture : public testing::Test
+	template<class Base>
+	class TAssetCompatibilityAuditFixture : public Base
 	{
 	protected:
 		void SetUp() override
@@ -82,17 +83,11 @@ namespace
 					.bAutoScan = true}};
 			Mounts = std::make_unique<Durin::Testing::FScopedMountRegistryFixture>(Definitions);
 			ASSERT_TRUE(Mounts->IsValid()) << Mounts->GetError();
-			Tasks.emplace(Durin::Testing::FTaskEnvironmentOptions{.bGameThreadExecutor = true});
 		}
 
-		void TearDown() override
-		{
-			Tasks.reset();
-			Mounts.reset();
-		}
-
-		std::optional<Durin::Testing::FScopedTaskEnvironment> Tasks;
 		std::filesystem::path Root;
 		std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture> Mounts;
 	};
+
+	using FAssetCompatibilityAuditFixture = TAssetCompatibilityAuditFixture<Durin::Testing::TTaskTest<2, true>>;
 }

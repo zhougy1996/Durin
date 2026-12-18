@@ -77,11 +77,7 @@ using FEditorBulkDataTests = Durin::Testing::FTaskTest;
 using FPackageResourceRangeTests = Durin::Testing::FTaskTest;
 using FRuntimeBulkDataTests = Durin::Testing::FTaskTest;
 
-class FPackageResourceTests : public testing::Test
-{
-protected:
-	std::optional<Durin::Testing::FScopedTaskEnvironment> Workers{std::in_place};
-};
+using FPackageResourceTests = Durin::Testing::FTaskTest;
 
 TEST_F(FBulkDataTests, DefaultValueIsEmpty)
 {
@@ -724,9 +720,10 @@ TEST_F(FPackageResourceTests, ReadAndTransformErrorsKeepTheirOriginalDiagnostics
 	}
 }
 
-TEST_F(FPackageResourceTests, FileReadsRemainAvailableAfterCpuSchedulerClosure)
+TEST(FPackageResourceShutdownTests, FileReadsRemainAvailableAfterCpuSchedulerClosure)
 {
-	Workers.reset();
+	{ Durin::Testing::FScopedTaskEnvironment Workers; }
+	ASSERT_FALSE(Durin::IsTaskSchedulerRunning());
 	auto Resource = std::make_shared<FTestPackageResource>();
 	EXPECT_TRUE(Resource->ReadRangeAsync(0, 4).GetResult());
 	EXPECT_DEATH({

@@ -97,9 +97,8 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(1));
 	}
 
-	TEST_F(FTaskCloseTests, LaunchWaitsForAllPrerequisites)
+	TEST_F(FSingleWorkerTaskTests, LaunchWaitsForAllPrerequisites)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		auto Root = Tasks::Launch("Root", [] { return 3; });
 		Tasks::FTaskEvent Gate("Gate");
 		auto Dependent = Tasks::Launch("Dependent", [Root] { return Root.GetResult() + 1; },
@@ -141,9 +140,8 @@ namespace Durin
 		EXPECT_FALSE(Pipe.IsInContext());
 	}
 
-	TEST_F(FTaskCloseTests, PipePublishesCompletionAndUnlocksSuccessorsBeforeDraining)
+	TEST_F(FSingleWorkerTaskTests, PipePublishesCompletionAndUnlocksSuccessorsBeforeDraining)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent Gate("Hold last piped task");
 		auto Last = Pipe.Launch("Last piped task", [] {}, Gate,
@@ -157,9 +155,8 @@ namespace Durin
 		EXPECT_TRUE(Observer.IsCompleted());
 	}
 
-	TEST_F(FTaskCloseTests, PipePrerequisitesDoNotBlockReadyWork)
+	TEST_F(FMultiWorkerTaskTests, PipePrerequisitesDoNotBlockReadyWork)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent Gate("PipePrerequisite");
 		Tasks::FTaskEvent Second("SecondPipePrerequisite");
@@ -179,9 +176,8 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FTaskCloseTests, OneTaskUnlocksThroughPrerequisitesPipeAndNestedCompletion)
+	TEST_F(FMultiWorkerTaskTests, OneTaskUnlocksThroughPrerequisitesPipeAndNestedCompletion)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent Gate("Execution prerequisite"), HeadRelease("Pipe head"), Child("Nested completion");
 		FThreadEvent HeadStarted, BodyRan;
@@ -230,9 +226,8 @@ namespace Durin
 		EXPECT_EQ(Runs.load(), 1024u);
 	}
 
-	TEST_F(FTaskCloseTests, PipeWaitIncludesNestedCompletionAndOtherPipesProgress)
+	TEST_F(FMultiWorkerTaskTests, PipeWaitIncludesNestedCompletionAndOtherPipesProgress)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FPipe Pipe, Other;
 		Tasks::FTaskEvent Nested("PipeNested");
 		FThreadEvent BodyFinished;
@@ -254,9 +249,8 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FTaskCloseTests, PipeLaunchRegistersNoncontiguousTypedHandles)
+	TEST_F(FSingleWorkerTaskTests, PipeLaunchRegistersNoncontiguousTypedHandles)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("Pipe input");
 		auto Input = Tasks::Launch("Typed input", [] { return 42; }, Gate);
 		const std::array Handles{Input, Tasks::TTask<int>{}, Input};
@@ -271,9 +265,8 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FTaskCloseTests, EmptyAndClosedInputsLeaveTheFinalPipeLockOutstanding)
+	TEST_F(FMultiWorkerTaskTests, EmptyAndClosedInputsLeaveTheFinalPipeLockOutstanding)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent ReleaseHead("Hold pipe head"), Closed("Closed input");
 		Closed.Trigger();
@@ -318,9 +311,8 @@ namespace Durin
 		EXPECT_EQ(Runs.load(), 64);
 	}
 
-	TEST_F(FTaskCloseTests, ClosingAnOlderNodePreservesTheNewTail)
+	TEST_F(FMultiWorkerTaskTests, ClosingAnOlderNodePreservesTheNewTail)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent FirstGate("First gate"), SecondGate("Second gate");
 		auto First = Pipe.Launch("First", [&] { Tasks::AddNested(FirstGate); });
@@ -356,9 +348,8 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FTaskCloseTests, PipeFailureCancellationAndContextPreserveTaskSemantics)
+	TEST_F(FMultiWorkerTaskTests, PipeFailureCancellationAndContextPreserveTaskSemantics)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent Gate("PipeCancellation");
 		Tasks::FCancellationToken Cancellation;
@@ -388,9 +379,8 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FTaskCloseTests, PipeSuccessorWaitsForCurrentTaskToLeavePipe)
+	TEST_F(FSingleWorkerTaskTests, PipeSuccessorWaitsForCurrentTaskToLeavePipe)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FPipe Pipe;
 		Tasks::TTask<void> Child;
 		auto Parent = Pipe.Launch("PipeParent", [&] {
@@ -405,9 +395,8 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FTaskCloseTests, HelpedPipePollsAncestorAndDrainsIndependentPipe)
+	TEST_F(FSingleWorkerTaskTests, HelpedPipePollsAncestorAndDrainsIndependentPipe)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FPipe Outer, Inner, Independent;
 		Tasks::FTaskEvent Gate("Independent pipe gate");
 		auto Other = Independent.Launch("Independently completed work", [] {}, Gate);

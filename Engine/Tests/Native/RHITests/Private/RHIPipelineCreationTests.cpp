@@ -17,19 +17,11 @@
 
 namespace Durin
 {
-	class FRHIPipelineCreationTests : public testing::Test
+	// Keep workers available for concurrent admissions while a compile is blocked.
+	class FRHIPipelineCreationTests : public Testing::TTaskTest<4>
 	{
 	protected:
-		auto SetUp() -> void override
-		{
-			Workers.emplace();
-		}
-		std::optional<Testing::FScopedTaskEnvironment> Workers;
-		auto TearDown() -> void override
-		{
-			Workers.reset();
-			RHIFlushDeferredResources();
-		}
+		auto TearDown() -> void override { RHIFlushDeferredResources(); }
 		static auto Capabilities() -> FRHICapabilities
 		{
 			FRHICapabilities Result;
@@ -316,7 +308,6 @@ namespace Durin
 
 	TEST_F(FRHIPipelineCreationTests, ConcurrentWorkerAdmissionsShareCompilationAndCacheClose)
 	{
-		Workers.emplace(Testing::FTaskEnvironmentOptions{.Workers = 4});
 		std::promise<void> Release;
 		auto Released = Release.get_future().share();
 		std::atomic<uint32> Calls = 0;

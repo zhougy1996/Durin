@@ -113,10 +113,8 @@ namespace Durin
 		EXPECT_TRUE(Limiter.Wait(5));
 	}
 
-	TEST(FTaskConcurrencyLimiterTests, HelpingAReleasedSlotRunsOutsideTheWaitingGraphTask)
+	TEST_F(FSingleWorkerTaskTests, HelpingAReleasedSlotRunsOutsideTheWaitingGraphTask)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		std::atomic<int> Runs = 0;
 		FThreadEvent Done;
 		auto Parent = Tasks::Launch("Only worker", [&] {
@@ -250,10 +248,8 @@ namespace Durin
 		EXPECT_EQ(Order, (std::vector<int>{1, 2}));
 	}
 
-	TEST(FTaskConcurrencyLimiterTests, ZeroTimeoutDrainsQueuedWorkOnTheWaitingWorker)
+	TEST_F(FSingleWorkerTaskTests, ZeroTimeoutDrainsQueuedWorkOnTheWaitingWorker)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		FThreadEvent Done;
 		auto Parent = Tasks::Launch("LimiterWaiter", [&] {
 			Tasks::FTaskConcurrencyLimiter Limiter(1);
@@ -337,10 +333,8 @@ namespace Durin
 		ShutdownTaskScheduler();
 	}
 
-	TEST(FTaskConcurrencyLimiterTests, TimeoutAppliesAfterRunningBodiesFinish)
+	TEST_F(FSingleWorkerTaskTests, TimeoutAppliesAfterRunningBodiesFinish)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskConcurrencyLimiter Limiter(2);
 		EXPECT_TRUE(Limiter.Wait(0));
 		FThreadEvent Started, Release, Helping, Returned;
@@ -409,10 +403,8 @@ namespace Durin
 		for (const auto& Run : Runs) EXPECT_EQ(1, Run.load());
 	}
 
-	TEST(FTaskConcurrencyLimiterTests, ConcurrentWaitersObserveBodyCompletion)
+	TEST_F(FSingleWorkerTaskTests, ConcurrentWaitersObserveBodyCompletion)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		FThreadEvent BodyStarted, ReleaseBody;
 		std::atomic<int> Runs = 0, Entered = 0;

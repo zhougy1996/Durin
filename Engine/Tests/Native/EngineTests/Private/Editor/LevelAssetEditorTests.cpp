@@ -232,10 +232,9 @@ namespace
 		auto RenderViewFamily_RenderThread(FRHICommandListImmediate&, const FSceneViewFamily&, FRHITexture*) -> FSceneViewFamilyResult override { return {.Result = ERenderViewResult::Success}; }
 	};
 
-	class FLevelMapLifecycleTests : public testing::Test
+	class FLevelMapLifecycleTests : public Testing::FTaskTest
 	{
 	protected:
-		std::optional<Testing::FScopedTaskEnvironment> Tasks;
 		std::unique_ptr<Testing::FScopedMountRegistryFixture> Mounts;
 		std::filesystem::path Root;
 		std::optional<FWorldSubsystemRegistration> LifecycleRegistration;
@@ -273,7 +272,6 @@ namespace
 		FScopedFeedbackContext FeedbackScope{Feedback};
 		auto SetUp() -> void override
 		{
-			Tasks.emplace();
 			Testing::InitializeAssetSystemForTests();
 			Mounts = std::make_unique<Testing::FScopedMountRegistryFixture>();
 			Root = Testing::CreateTestFixtureDirectory("LevelDiskReload");
@@ -339,7 +337,6 @@ namespace
 			LifecycleRegistration.reset();
 			CollectGarbage(EObjectFlags::Standalone);
 			Mounts.reset();
-			Tasks.reset();
 		}
 	};
 

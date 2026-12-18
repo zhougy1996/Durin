@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
+#include "NativeTaskEnvironment.h"
 #include "RHICommandList.h"
 #include "RHIThread.h"
 #include "RenderResource.h"
@@ -80,18 +80,13 @@ namespace Durin
 			std::atomic<bool>& Destroyed;
 		};
 
-		class FRenderResourceLifecycleTests : public testing::Test
+		template<class Base>
+		class TRenderResourceLifecycleTests : public Base
 		{
 		protected:
 			void SetUp() override
 			{
 				if (!IsFNameInitialized()) FNameInit();
-				if (!GIsGameThreadIdInitialized)
-				{
-					GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-					GIsGameThreadIdInitialized = true;
-				}
-				if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
 				InitRenderingThread();
 			}
 
@@ -101,8 +96,15 @@ namespace Durin
 				EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
 				EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
 				if (IsRenderingThreadRunning()) ShutdownRenderingThread();
-				if (IsTaskSchedulerRunning()) ShutdownTaskScheduler();
 			}
+		};
+
+		using FRenderResourceLifecycleTests = TRenderResourceLifecycleTests<Testing::FTaskTest>;
+
+		// Queue counts and scheduler restarts require a fresh task system.
+		class FIsolatedRenderTaskTests : public TRenderResourceLifecycleTests<testing::Test>
+		{
+			Testing::FScopedTaskEnvironment Scheduler;
 		};
 	}
 
@@ -214,7 +216,7 @@ namespace Durin
 		EXPECT_EQ(Order, (std::vector<int>{4, 5, 1, 2, 3}));
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, ExplicitPumpCanEnterTheOtherQueueOnEachOwner)
+	TEST_F(FIsolatedRenderTaskTests, ExplicitPumpCanEnterTheOtherQueueOnEachOwner)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FRHIThread RHI;
@@ -246,7 +248,7 @@ namespace Durin
 		RHI.EnqueueSynchronous(std::move(Replay));
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, OrdinaryWorkerWaitLeavesBothCallingOwnerQueuesPending)
+	TEST_F(FIsolatedRenderTaskTests, OrdinaryWorkerWaitLeavesBothCallingOwnerQueuesPending)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FRHIThread RHI;
@@ -282,7 +284,7 @@ namespace Durin
 		RHI.EnqueueSynchronous(std::move(Replay));
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, OrdinaryEventAndForeignOwnerWaitLeaveGameMainPending)
+	TEST_F(FIsolatedRenderTaskTests, OrdinaryEventAndForeignOwnerWaitLeaveGameMainPending)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		for (const bool WaitOnEvent : {true, false})
@@ -334,7 +336,7 @@ namespace Durin
 		EXPECT_EQ(2, CommandsRun.load());
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, RenderMainPipeWaitsForGameNestedCompletion)
+	TEST_F(FIsolatedRenderTaskTests, RenderMainPipeWaitsForGameNestedCompletion)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		Tasks::FPipe Pipe;
@@ -414,7 +416,7 @@ namespace Durin
 		EXPECT_TRUE(Limiter.Wait(5.0));
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, RenderThreadHelpsLimitedWorkWithTheOnlyWorkerOccupied)
+	TEST_F(FIsolatedRenderTaskTests, RenderThreadHelpsLimitedWorkWithTheOnlyWorkerOccupied)
 	{
 		ShutdownTaskScheduler();
 		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
@@ -499,7 +501,7 @@ namespace Durin
 		EXPECT_EQ(Order, (std::vector<int>{1, 2, 3}));
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, RenderQueueSupportCompletesChildOfAlreadyRunningWorker)
+	TEST_F(FIsolatedRenderTaskTests, RenderQueueSupportCompletesChildOfAlreadyRunningWorker)
 	{
 		ShutdownTaskScheduler();
 		ASSERT_TRUE(InitializeTaskScheduler(1));
@@ -526,7 +528,7 @@ namespace Durin
 		FlushRenderingCommands();
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, TriggeredEventsWaitForTheirProducers)
+	TEST_F(FIsolatedRenderTaskTests, TriggeredEventsWaitForTheirProducers)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FThreadEvent WorkerStarted, ReleaseWorker;
@@ -619,7 +621,7 @@ namespace Durin
 		EXPECT_EQ(Order, (std::vector<int>{1, 2, 3, 4}));
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, NestedNamedWaitCanClaimItsTargetButCannotDriveTheQueue)
+	TEST_F(FIsolatedRenderTaskTests, NestedNamedWaitCanClaimItsTargetButCannotDriveTheQueue)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FRHIThread RHI;
@@ -661,7 +663,7 @@ namespace Durin
 		}, "Task wait would create a dependency cycle");
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, HostCompletesLocalWorkBeforeStoppingRender)
+	TEST_F(FIsolatedRenderTaskTests, HostCompletesLocalWorkBeforeStoppingRender)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		const auto Gate = Tasks::Launch("Deferred local prerequisite", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
@@ -804,7 +806,7 @@ namespace Durin
 		EXPECT_FALSE(IsRenderingThreadRunning());
 	}
 
-	TEST_F(FRenderResourceLifecycleTests,
+	TEST_F(FIsolatedRenderTaskTests,
 		OwnerTasksDrainBeforeRenderStopsAndSchedulerStopsLast)
 	{
 		ShutdownTaskScheduler();
@@ -991,7 +993,7 @@ namespace Durin
 		EXPECT_TRUE(Fence.IsFenceComplete());
 	}
 
-	TEST_F(FRenderResourceLifecycleTests,
+	TEST_F(FIsolatedRenderTaskTests,
 		PendingFenceSurvivesSchedulerShutdownAndCanBeCreatedAfterward)
 	{
 		FThreadEvent CommandStarted, ReleaseCommand;

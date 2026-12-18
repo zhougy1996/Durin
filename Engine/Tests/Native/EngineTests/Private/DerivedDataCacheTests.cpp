@@ -27,7 +27,6 @@
 #include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
 #include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 
 #include <latch>
 #if defined(_WIN32)
@@ -51,14 +50,6 @@ namespace
 		return Builder.Build();
 	}
 
-	auto EnsureCacheTaskGameThread() -> void
-	{
-		if (!GIsGameThreadIdInitialized)
-		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-		}
-	}
 	static_assert(sizeof(FCacheBucket) == sizeof(void*));
 	static_assert(sizeof(FCacheKey) == 24);
 	static_assert(std::is_trivially_copyable_v<FCacheKey>);
@@ -210,10 +201,10 @@ TEST(FAsyncCacheTests, OwnerDestructionCancelsQueuedBatchBeforeReturning)
 
 
 
-TEST(FAsyncCacheTests, RequestOwnerQueuedCancellationNeedsNoBusyOwnerProgress)
+using FCacheTaskTests = Durin::Testing::FTaskTest;
+
+TEST_F(FCacheTaskTests, RequestOwnerQueuedCancellationNeedsNoBusyOwnerProgress)
 {
-	EnsureCacheTaskGameThread();
-	Durin::Testing::FScopedTaskEnvironment Workers;
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
 	auto Backend = std::make_shared<FAsyncFixtureCache>(); auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy; auto Operation = std::make_shared<FRequestOwner>(); auto& Owner = *Operation;
@@ -232,10 +223,8 @@ TEST(FAsyncCacheTests, RequestOwnerQueuedCancellationNeedsNoBusyOwnerProgress)
 	ASSERT_EQ(Scheduler->Work.size(), 1u); Scheduler->Run(); EXPECT_EQ(Backend->Gets, 1u);
 }
 
-TEST(FAsyncCacheTests, RequestOwnerCancellationWaitsForCallback)
+TEST_F(FCacheTaskTests, RequestOwnerCancellationWaitsForCallback)
 {
-	EnsureCacheTaskGameThread();
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 2});
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
 	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy;
@@ -263,10 +252,8 @@ TEST(FAsyncCacheTests, RequestOwnerCancellationWaitsForCallback)
 	Scheduler->Run();
 }
 
-TEST(FAsyncCacheTests, OwnerDestructionCancelsQueuedRequestWithoutRetainingCache)
+TEST_F(FCacheTaskTests, OwnerDestructionCancelsQueuedRequestWithoutRetainingCache)
 {
-	EnsureCacheTaskGameThread();
-	Durin::Testing::FScopedTaskEnvironment Workers;
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
 	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy;
@@ -281,10 +268,8 @@ TEST(FAsyncCacheTests, OwnerDestructionCancelsQueuedRequestWithoutRetainingCache
 	EXPECT_FALSE(Busy.Poll()); Scheduler->Run();
 }
 
-TEST(FAsyncCacheTests, RequestOwnerInlineOwnerPollingDoesNotCloseProducerSubmission)
+TEST_F(FCacheTaskTests, RequestOwnerInlineOwnerPollingDoesNotCloseProducerSubmission)
 {
-	EnsureCacheTaskGameThread();
-	Durin::Testing::FScopedTaskEnvironment Workers;
 	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), TestSupport::CreateInlineWorkScheduler(), {.Concurrency = 1});
 	auto Operation = std::make_shared<FRequestOwner>();
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationInline"), '9')}};

@@ -1,4 +1,3 @@
-#include "NativeTaskEnvironment.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Materials/MaterialProxyTestAccess.h"
 #include "Tasks/TaskScheduler.h"
@@ -144,7 +143,6 @@ namespace
 		std::promise<void> Gate;
 		std::shared_future<void> Released;
 		bool GateReleased = false;
-		Durin::Testing::FScopedTaskEnvironment Workers;
 		std::unique_ptr<FMaterialPSOTestRHI> RHI;
 		Durin::FShaderRHIRef Shader;
 	};

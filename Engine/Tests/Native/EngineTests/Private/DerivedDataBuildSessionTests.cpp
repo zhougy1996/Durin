@@ -205,10 +205,14 @@ TEST(FBuildContinuationTests, ServiceDoesNotCloseInjectedCacheUsedByOtherOwners)
 	EXPECT_EQ(Calls, 1u); External.Wait();
 }
 
-TEST(FBuildContinuationTests, SharedTaskDispatcherCompletesAcrossSessionsWithOneCoreWorker)
+class FSingleWorkerBuildTests : public Durin::Testing::TTaskTest<1>
 {
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
-	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
+	auto SetUp() -> void override { ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u); }
+};
+using FAsyncBuildTests = Durin::Testing::FTaskTest;
+
+TEST_F(FSingleWorkerBuildTests, SharedTaskDispatcherCompletesAcrossSessionsWithOneCoreWorker)
+{
 	auto Cache = std::make_shared<FContinuationCache>(); Cache->Hit = true;
 	auto Service = Durin::DerivedData::Private::CreateBuildForBackend({.Cache = Cache, .CacheDispatchLimits = {.Concurrency = 1}});
 	ASSERT_TRUE(Service->Register(std::make_shared<FFunction>()));
@@ -363,10 +367,8 @@ TEST(FBuildContinuationTests, SessionResolverStaysAliveThroughBuildCompletion)
 	EXPECT_EQ(Callbacks, 0u); IO->Run(); RequestOwner.Wait(); EXPECT_EQ(Callbacks, 1u); EXPECT_TRUE(Lease.expired());
 }
 
-TEST(FBuildContinuationTests, SlowCoreIOLeavesSingleWorkerAvailableAndOwnerWaitsForCallback)
+TEST_F(FSingleWorkerBuildTests, SlowCoreIOLeavesSingleWorkerAvailableAndOwnerWaitsForCallback)
 {
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
-	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	auto Cache = std::make_shared<FContinuationCache>(); std::promise<void> Entered, Release, WorkerProgress;
 	auto Released = Release.get_future().share(); auto Started = Entered.get_future(); auto Progress = WorkerProgress.get_future();
 	Cache->BeforeGet = [&] { Entered.set_value(); Released.wait(); };
@@ -567,9 +569,8 @@ TEST(FBuildSessionTests, CreateActionUsesTheRegisteredFunctionAndMatchesDefiniti
 	EXPECT_EQ(Completion->CacheKey, Action->GetKey());
 }
 
-TEST(FBuildSessionTests, OwnerWaitIncludesCallbacksAndSessionRemainsReusable)
+TEST_F(FAsyncBuildTests, OwnerWaitIncludesCallbacksAndSessionRemainsReusable)
 {
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 2});
 	FFixture Fixture; auto Session = Fixture.Session(); FRequestOwner Owner;
 	FThreadEvent Entered, Release, Returned;
 	Session->Build(Definition(), {}, Options(), Owner, [&](auto Result) { EXPECT_EQ(Result.Status, EStatus::Ok); Entered.Trigger(); Release.Wait(); });
@@ -623,10 +624,8 @@ TEST(FBuildSessionTests, OwnerDestructionCancelsQueuedWork)
 	EXPECT_EQ(Calls, 1u);
 }
 
-TEST(FBuildSessionTests, TaskSchedulerWaitHelpsNestedBuildWithOneWorker)
+TEST_F(FSingleWorkerBuildTests, TaskSchedulerWaitHelpsNestedBuildWithOneWorker)
 {
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
-	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	FFixture Fixture;
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Fixture.Service->CreateSession("Fixture", {}, CreateTaskBuildScheduler()));
 	std::atomic<uint32> Calls = 0;
@@ -774,9 +773,8 @@ TEST(FBuildContinuationTests, InlineNestedBuildCompletesBeforeOuterCallbackRetur
 	EXPECT_EQ(Calls, 2u);
 }
 
-TEST(FBuildSessionTests, SynchronousCancelWaitsForRunningCallbackAndCaptureRelease)
+TEST_F(FAsyncBuildTests, SynchronousCancelWaitsForRunningCallbackAndCaptureRelease)
 {
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 2});
 	FFixture Fixture; auto Session = Fixture.Session(); FRequestOwner Owner;
 	FThreadEvent Entered, Release, CancelStarted, Returned;
 	auto Capture = std::make_shared<int>(1); std::weak_ptr<int> Weak = Capture;
@@ -892,10 +890,8 @@ TEST(FBuildContinuationTests, CancellationWhileStoreRunningWaitsForStoreRetireme
 
 }
 
-TEST(FBuildContinuationTests, CompletionAndPersistenceDrainRemainLiveWithOneWorker)
+TEST_F(FSingleWorkerBuildTests, CompletionAndPersistenceDrainRemainLiveWithOneWorker)
 {
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
-	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	auto Cache = std::make_shared<FContinuationCache>();
 	auto Service = Durin::DerivedData::Private::CreateBuildForBackend({.Cache = Cache});
 	ASSERT_TRUE(Service->Register(std::make_shared<FFunction>()));
@@ -946,10 +942,8 @@ TEST(FBuildSessionTests, EmptyCompletionIsSupported)
 }
 
 
-TEST(FRequestOwnerTests, PublicLaunchRetiresNestedWorkWithOneWorker)
+TEST_F(FSingleWorkerBuildTests, PublicLaunchRetiresNestedWorkWithOneWorker)
 {
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
-	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	std::atomic_uint32_t Calls = 0;
 	auto Parent = Tasks::Launch("OwnerPublicLaunchParent", [&] {
 		FRequestOwner Owner;
@@ -1112,10 +1106,8 @@ TEST(FBuildSessionTests, CanceledOwnerAlsoControlsValidationFailure)
 	Owner.Wait(); EXPECT_EQ(Calls, 1u); EXPECT_TRUE(Owner.Poll());
 }
 
-TEST(FRequestOwnerTests, SingleWorkerCancellationHelpsRetiringBuildDispatch)
+TEST_F(FSingleWorkerBuildTests, SingleWorkerCancellationHelpsRetiringBuildDispatch)
 {
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
-	ASSERT_EQ(Durin::GetTaskSchedulerWorkerCount(), 1u);
 	FFixture Fixture; auto Session = Fixture.Session();
 	FThreadEvent Finished; std::atomic<uint32> Calls = 0;
 	auto Parent = Tasks::Launch("CancelQueuedBuild", [&] {
@@ -1161,11 +1153,10 @@ TEST(FRequestOwnerTests, MoveTransfersControlAndSupportsRequestView)
 	FRequestOwner Assigned; Assigned = std::move(Moved); EXPECT_TRUE(Assigned.Poll());
 }
 
-TEST(FRequestOwnerTests, KeepAliveAllowsPendingTaskToOutliveFacade)
+TEST_F(FAsyncBuildTests, KeepAliveAllowsPendingTaskToOutliveFacade)
 {
 	FThreadEvent Release, FacadeDestroyed, Finished;
 	std::atomic<uint32> Calls = 0;
-	Durin::Testing::FScopedTaskEnvironment Workers;
 	std::jthread Submitter([&] {
 		{
 			FRequestOwner Owner;
@@ -1261,7 +1252,7 @@ TEST(FRequestOwnerTests, KeepAlivePreservesPublicOwnerUntilBarrierEnds)
 
 
 
-TEST(FBuildSessionTests, PublicOwnerProtocolSupportsIndependentImplementations)
+TEST_F(FAsyncBuildTests, PublicOwnerProtocolSupportsIndependentImplementations)
 {
 	class FOwner final : public IRequestOwner
 	{
@@ -1274,7 +1265,6 @@ TEST(FBuildSessionTests, PublicOwnerProtocolSupportsIndependentImplementations)
 		auto GetPriority() const -> ERequestPriority override { return Control.GetPriority(); }
 		auto IsCanceled() const -> bool override { return Control.IsCanceled(); }
 	};
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 2});
 	class FResolver final : public IBuildInputResolver
 	{
 	public:
@@ -1355,9 +1345,8 @@ TEST(FBuildSessionTests, ResolverFailureAndCancellationUseTheCompletionProtocol)
 	}
 }
 
-TEST(FRequestOwnerTests, CancellationDrainsAcceptedNativeTasks)
+TEST_F(FSingleWorkerBuildTests, CancellationDrainsAcceptedNativeTasks)
 {
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 	FRequestOwner Owner;
 	std::atomic_uint32_t Calls = 0;
 	std::atomic_bool Returned = false;

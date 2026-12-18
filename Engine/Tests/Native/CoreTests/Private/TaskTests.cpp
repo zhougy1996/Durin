@@ -129,10 +129,8 @@ namespace Durin
 	static_assert(std::same_as<decltype(Tasks::Launch("VoidHandleResult", [] { return Tasks::TTask<void>{}; })),
 		Tasks::TTask<Tasks::TTask<void>>>);
 
-	TEST(FTaskCompositionTests, InlineRunsOnFinalUnlockAndPublishesAfterNestedCompletion)
+	TEST_F(FSingleWorkerTaskTests, InlineRunsOnFinalUnlockAndPublishesAfterNestedCompletion)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		constexpr auto Inline = Tasks::EExtendedTaskPriority::Inline;
 		auto Immediate = Tasks::Launch("ImmediateInline", [] { return std::this_thread::get_id(); },
 			Tasks::ETaskPriority::Default, Inline);
@@ -154,10 +152,8 @@ namespace Durin
 		EXPECT_EQ(After.GetResult(), UnlockerId);
 	}
 
-	TEST(FTaskCompositionTests, ReturnedTaskHandlesAreValuesWithoutImplicitCompletionEdges)
+	TEST_F(FSingleWorkerTaskTests, ReturnedTaskHandlesAreValuesWithoutImplicitCompletionEdges)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("ReturnedHandleGate");
 		struct FTrigger { Tasks::FTaskEvent& Event; ~FTrigger() { Event.Trigger(); } } Cleanup{Gate};
 		auto Inner = LaunchOutcome(Gate, 42);
@@ -176,10 +172,8 @@ namespace Durin
 		EXPECT_EQ(Outer.GetResult().GetResult(), 42);
 	}
 
-	TEST(FTaskCompositionTests, ReturnedTaskHandlesJoinOnlyThroughExplicitAddNested)
+	TEST_F(FSingleWorkerTaskTests, ReturnedTaskHandlesJoinOnlyThroughExplicitAddNested)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("NestedReturnedHandleGate");
 		struct FTrigger { Tasks::FTaskEvent& Event; ~FTrigger() { Event.Trigger(); } } Cleanup{Gate};
 		auto Inner = LaunchOutcome(Gate, 42);
@@ -219,10 +213,8 @@ namespace Durin
 		EXPECT_EQ(Destroyed.load(), 1u);
 	}
 
-	TEST(FTaskWaitTests, OrdinaryWaitReportsCompletionIndependentlyOfOutcome)
+	TEST_F(FSingleWorkerTaskTests, OrdinaryWaitReportsCompletionIndependentlyOfOutcome)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		EXPECT_TRUE(Tasks::FTask{}.Wait());
 		EXPECT_TRUE(Tasks::TTask<int>{}.Wait(0));
 		EXPECT_TRUE(Tasks::Wait(std::array<Tasks::FTask, 0>{}, 0));
@@ -252,10 +244,8 @@ namespace Durin
 		EXPECT_TRUE(Tasks::Wait(Tasks::Prerequisites(Canceled, Tasks::FTask{}, Failed), 0));
 	}
 
-	TEST(FTaskWaitTests, CollectionWaitHelpsLaterInputsThatReleaseEarlierOnes)
+	TEST_F(FSingleWorkerTaskTests, CollectionWaitHelpsLaterInputsThatReleaseEarlierOnes)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		auto Parent = Tasks::Launch("BoolWaitParent", [] {
 			Tasks::FTaskEvent Signal("BoolWaitEarlierSignal");
 			auto Child = Tasks::Launch("BoolWaitLaterSignaler", [Signal]() mutable { Signal.Trigger(); });
@@ -388,10 +378,8 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskWaitTests, OrdinaryWaitPreservesDeadlockAndOwnerThreadGuards)
+	TEST_F(FSingleWorkerTaskTests, OrdinaryWaitPreservesDeadlockAndOwnerThreadGuards)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("BoolSelfWaitGate"), Unknown("BoolUnknownSignal");
 		EXPECT_FALSE(Tasks::Wait(Tasks::Prerequisites(Unknown), 0.01));
 		EXPECT_FALSE(Unknown.Wait(0.01));
@@ -406,10 +394,8 @@ namespace Durin
 		Unknown.Trigger();
 	}
 
-	TEST(FTaskCompositionTests, LaunchReadsInputCountOnceForRegistration)
+	TEST_F(FSingleWorkerTaskTests, LaunchReadsInputCountOnceForRegistration)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("Counted launch input");
 		struct FCountedInputs
 		{
@@ -434,10 +420,8 @@ namespace Durin
 		EXPECT_EQ(Runs.load(), 2);
 	}
 
-	TEST(FTaskCompositionTests, LaunchVisitsSizedSinglePassPrerequisitesOnce)
+	TEST_F(FSingleWorkerTaskTests, LaunchVisitsSizedSinglePassPrerequisitesOnce)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent First("Closes during registration"), Last("Last input");
 		const std::array<Tasks::FTask, 4> Handles{First, First, Tasks::FTask{}, Last};
 		std::istringstream Stream("0 1 2 3");
@@ -500,10 +484,8 @@ namespace Durin
 		Pending.Trigger();
 	}
 
-	TEST(FTaskWaitTests, SizedSinglePassWaitRegistersEachInputOnce)
+	TEST_F(FSingleWorkerTaskTests, SizedSinglePassWaitRegistersEachInputOnce)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Pending("Pending");
 		const std::array<Tasks::FTask, 3> Handles{Tasks::FTask{}, Pending, Pending};
 		std::istringstream Stream("0 1 2");
@@ -555,10 +537,8 @@ namespace Durin
 		EXPECT_TRUE(Result.IsCompleted());
 	}
 
-	TEST(FTaskCompositionTests, AnySignalsDownstreamOnceAfterDroppingTheReturnedHandle)
+	TEST_F(FSingleWorkerTaskTests, AnySignalsDownstreamOnceAfterDroppingTheReturnedHandle)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent First("First"), Second("Second"), Last("Last");
 		std::atomic<int> Runs = 0;
 		auto Downstream = Tasks::Launch("After any", [&] { ++Runs; },
@@ -591,10 +571,8 @@ namespace Durin
 		Last.Trigger();
 	}
 
-	TEST(FTaskCompositionTests, AnyWaitsForNestedCompletionAndPreservesTypedResults)
+	TEST_F(FSingleWorkerTaskTests, AnyWaitsForNestedCompletionAndPreservesTypedResults)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Child("Nested child"), Last("Last");
 		auto Parent = Tasks::Launch("Typed parent", [&] { Tasks::AddNested(Child); return 42; },
 			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
@@ -637,10 +615,8 @@ namespace Durin
 		Pending.Trigger();
 	}
 
-	TEST(FTaskWaitTests, WaitAnyAcceptsIndependentInputAlongsideSelfAndDependent)
+	TEST_F(FSingleWorkerTaskTests, WaitAnyAcceptsIndependentInputAlongsideSelfAndDependent)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Start("Bind self handle"), Independent("External completion");
 		FThreadEvent Entered;
 		Tasks::FTask Self;
@@ -694,10 +670,8 @@ namespace Durin
 		EXPECT_TRUE(Local.Wait());
 	}
 
-	TEST(FTaskWaitTests, WaitAnyTimesOutAfterALateDependencyOnTheCaller)
+	TEST_F(FSingleWorkerTaskTests, WaitAnyTimesOutAfterALateDependencyOnTheCaller)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Start("Bind self");
 		Tasks::FTaskEvent Late("Initially independent");
 		FThreadEvent Entered;
@@ -735,10 +709,8 @@ namespace Durin
 		EXPECT_EQ(Runs.load(), 2u);
 	}
 
-	TEST(FTaskWaitTests, WaitAnyReturnsCompletedInput)
+	TEST_F(FSingleWorkerTaskTests, WaitAnyReturnsCompletedInput)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Pending("WaitAnyUnfinished"), Gate("WaitAnyOutcomeGate");
 		auto Work = LaunchOutcome(Gate, 1);
 		Gate.Trigger();
@@ -875,10 +847,8 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskCompositionTests, ErasedHandleReplacementPreservesTypedResultBinding)
+	TEST_F(FSingleWorkerTaskTests, ErasedHandleReplacementPreservesTypedResultBinding)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		auto Typed = Tasks::Launch("TypedBinding", [] { return std::make_unique<int>(42); });
 		auto Copy = Typed;
 		Tasks::FTask Erased = Typed;
@@ -892,10 +862,8 @@ namespace Durin
 		Erased = {};
 	}
 
-	TEST(FTaskCompositionTests, LaunchRegistersTemporaryPrerequisitesBeforeReturning)
+	TEST_F(FSingleWorkerTaskTests, LaunchRegistersTemporaryPrerequisitesBeforeReturning)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent First("TemporaryDependenciesFirst"), Second("TemporaryDependenciesSecond");
 		std::atomic<uint32> Runs = 0;
 		auto Task = Tasks::Launch("TemporaryDependenciesConsumer", [&] { ++Runs; return 42; }, Tasks::Prerequisites(First, Second));
@@ -927,10 +895,8 @@ namespace Durin
 		ShutdownTaskScheduler();
 	}
 
-	TEST(FTaskCompositionTests, WaitAllPollsWithoutHelpingAndTimesOutOnPendingInputs)
+	TEST_F(FSingleWorkerTaskTests, WaitAllPollsWithoutHelpingAndTimesOutOnPendingInputs)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("WaitAllGate");
 		int Runs = 0;
 		auto Ready = Tasks::Launch("WaitAllReady", [&] { ++Runs; }, Gate);
@@ -1046,10 +1012,8 @@ namespace Durin
 		EXPECT_TRUE(Weak.expired());
 	}
 
-	TEST(FTaskCompositionTests, EmptyPrerequisitesDoNotDelayTasksEventsOrDependents)
+	TEST_F(FSingleWorkerTaskTests, EmptyPrerequisitesDoNotDelayTasksEventsOrDependents)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTask Empty;
 		Tasks::TTask<int> EmptyTyped;
 		Tasks::FTaskEvent Gate("NonemptyGate"), Join("EmptyPrerequisiteJoin");
@@ -1075,10 +1039,8 @@ namespace Durin
 		EXPECT_EQ(Independent.GetResult(), 7);
 	}
 
-	TEST(FTaskCompositionTests, PublicGenericHandlesObserveTypedTasksAndEventsTogether)
+	TEST_F(FSingleWorkerTaskTests, PublicGenericHandlesObserveTypedTasksAndEventsTogether)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("PublicHandleGate");
 		auto Unique = Tasks::Launch("PublicHandleUnique", [] { return 42; }, Gate);
 		auto Shared = Tasks::Launch("PublicHandleShared", [] { return 7; }, Gate);
@@ -1233,10 +1195,8 @@ namespace Durin
 		EXPECT_EQ(Destroyed, 1u);
 	}
 
-	TEST(FTaskCompositionTests, DirectMixedPrerequisitesPreserveTypedResults)
+	TEST_F(FSingleWorkerTaskTests, DirectMixedPrerequisitesPreserveTypedResults)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("MixedPrerequisites");
 		auto Unique = Tasks::Launch(DURIN_SOURCE_LOCATION,
 			[] { return std::make_unique<int>(17); }, Gate);
@@ -1252,10 +1212,8 @@ namespace Durin
 		EXPECT_EQ(Shared.GetResult(), 23);
 	}
 
-	TEST(FTaskCompositionTests, EventPrerequisitesReleaseOrdinaryDependents)
+	TEST_F(FSingleWorkerTaskTests, EventPrerequisitesReleaseOrdinaryDependents)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("EventContinuation");
 		std::atomic<uint32> Runs = 0;
 		auto Canceled = Tasks::Launch("CanceledEventDependent", [&] { ++Runs; }, Gate);
@@ -1269,9 +1227,8 @@ namespace Durin
 		EXPECT_EQ(Runs, 1u);
 	}
 
-	TEST(FTaskCompositionTests, TimedWaitPreservesPendingResultsAndSharesCollectionDeadline)
+	TEST_F(FSingleWorkerTaskTests, TimedWaitPreservesPendingResultsAndSharesCollectionDeadline)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("TimedWaitGate");
 		auto Pending = Tasks::Launch("TimedWaitValue", [] { return 42; }, Gate);
 		EXPECT_FALSE(Pending.Wait(0));
@@ -1305,9 +1262,8 @@ namespace Durin
 		EXPECT_EQ(LateRuns.load(), 1u);
 	}
 
-	TEST(FTaskCompositionTests, WaitHelpsOnlyTargetDependenciesAndNestedWork)
+	TEST_F(FSingleWorkerTaskTests, WaitHelpsOnlyTargetDependenciesAndNestedWork)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		std::atomic<uint32> UnrelatedRuns = 0;
 		FThreadEvent ParentStarted;
 		auto Parent = Tasks::Launch("DirectedWaitParent", [&] {
@@ -1333,9 +1289,8 @@ namespace Durin
 		EXPECT_EQ(UnrelatedRuns.load(), 1u);
 	}
 
-	TEST(FTaskCompositionTests, RetractionHandlesSharedDagsAndNewNestedWork)
+	TEST_F(FSingleWorkerTaskTests, RetractionHandlesSharedDagsAndNewNestedWork)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		std::atomic<uint32> Runs = 0, UnrelatedRuns = 0;
 		FThreadEvent ParentStarted;
 		auto Parent = Tasks::Launch("RetractionGraphParent", [&] {
@@ -1404,9 +1359,8 @@ namespace Durin
 		}, "Task wait would create a dependency cycle");
 	}
 
-	TEST(FTaskCompositionTests, ConcurrentRetractionWaitersExecuteSharedDependenciesOnce)
+	TEST_F(FMultiWorkerTaskTests, ConcurrentRetractionWaitersExecuteSharedDependenciesOnce)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(2));
 		FThreadEvent FirstStarted, SecondStarted, Release;
 		Tasks::FTask Target;
 		std::atomic<uint32> Runs = 0;
@@ -1533,9 +1487,8 @@ namespace Durin
 		CpuBlocker.Wait();
 	}
 
-	TEST(FTaskCompositionTests, ZeroTimeoutOnlyPollsAndExplicitRetractionExecutesNestedWork)
+	TEST_F(FSingleWorkerTaskTests, ZeroTimeoutOnlyPollsAndExplicitRetractionExecutesNestedWork)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		FThreadEvent ParentStarted;
 		auto Parent = Tasks::Launch("ZeroNestedWaiter", [&] {
 			ParentStarted.Trigger();
@@ -1557,9 +1510,8 @@ namespace Durin
 		EXPECT_TRUE(Parent.Wait(3));
 	}
 
-	TEST(FTaskCompositionTests, NotifiedWaitResumesForLateEventPrerequisite)
+	TEST_F(FSingleWorkerTaskTests, NotifiedWaitResumesForLateEventPrerequisite)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		for (uint32 Iteration = 0; Iteration < 32; ++Iteration)
 		{
 			Tasks::FTaskEvent Result("LatePrerequisiteTarget");
@@ -1698,9 +1650,8 @@ namespace Durin
 		ShutdownTaskScheduler();
 	}
 
-	TEST(FTaskCompositionTests, DependencyCollectionsPreserveResultsAndBindBeforeContainersExpire)
+	TEST_F(FSingleWorkerTaskTests, DependencyCollectionsPreserveResultsAndBindBeforeContainersExpire)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("CollectionGate"), Extra("ExtraGate"), Join("CollectionJoin");
 		std::vector<Tasks::TTask<int>> Unique;
 		Unique.push_back(Tasks::Launch("CollectionValue", [] { return 42; },
@@ -1728,9 +1679,8 @@ namespace Durin
 		EXPECT_TRUE(SharedJoin.Wait());
 	}
 
-	TEST(FTaskCompositionTests, CollectionWaitAcceptsEventsTypedTasksAndEmptyInputs)
+	TEST_F(FSingleWorkerTaskTests, CollectionWaitAcceptsEventsTypedTasksAndEmptyInputs)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		std::array Events{Tasks::FTaskEvent("SucceededCollectionEvent"),
 			Tasks::FTaskEvent("CanceledCollectionEvent")};
 
@@ -1754,9 +1704,8 @@ namespace Durin
 		EXPECT_TRUE(Tasks::Wait(std::span(Empty)));
 	}
 
-	TEST(FTaskCompositionTests, NestedCompletionReleasesWorkerAndDefersResultPublication)
+	TEST_F(FSingleWorkerTaskTests, NestedCompletionReleasesWorkerAndDefersResultPublication)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("NestedGate");
 		auto Parent = Tasks::Launch("NestedParent", [&] {
 			auto Child = Tasks::Launch("NestedChild", [] { return 21; }, Gate);
@@ -1782,9 +1731,8 @@ namespace Durin
 		Reader.join();
 	}
 
-	TEST(FTaskCompositionTests, TaskEventJoinsCompletionWithoutPropagatingFailure)
+	TEST_F(FSingleWorkerTaskTests, TaskEventJoinsCompletionWithoutPropagatingFailure)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent First("FirstSignal"), Second("SecondSignal"), Join("JoinedSignal");
 		auto Failed = Tasks::Launch("Prerequisite", [] { return false; });
 		EXPECT_TRUE(Failed.Wait());
@@ -1803,9 +1751,8 @@ namespace Durin
 		EXPECT_TRUE(Join.Wait());
 	}
 
-	TEST(FTaskCompositionTests, NestedParentFailureStillDrainsChildren)
+	TEST_F(FSingleWorkerTaskTests, NestedParentFailureStillDrainsChildren)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Signal("FailureSignal");
 		auto Parent = Tasks::Launch("FailedNestedParent", [&] {
 			Tasks::AddNested(Signal);
@@ -1909,9 +1856,8 @@ namespace Durin
 		EXPECT_TRUE(Second.IsCompleted());
 	}
 
-	TEST(FTaskCompositionTests, NestedEventCompletionRacesBodyReturn)
+	TEST_F(FMultiWorkerTaskTests, NestedEventCompletionRacesBodyReturn)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(2));
 		for (int Index = 0; Index != 64; ++Index)
 		{
 			Tasks::FTaskEvent Signal("RacingSignal");
@@ -1927,10 +1873,8 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskCompositionTests, EventMovesTransferHandlesAndConcurrentTriggersRemainOneShot)
+	TEST_F(FSingleWorkerTaskTests, EventMovesTransferHandlesAndConcurrentTriggersRemainOneShot)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("TriggerGate"), Event("IdempotentEvent");
 		Event.AddPrerequisites(Gate);
 		auto Signaler = Event;
@@ -1995,10 +1939,8 @@ namespace Durin
 		EXPECT_TRUE(Join.Wait());
 	}
 
-	TEST(FTaskCompositionTests, EventWaitRetractsPrerequisitesOnTheOnlyWorker)
+	TEST_F(FSingleWorkerTaskTests, EventWaitRetractsPrerequisitesOnTheOnlyWorker)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		auto Parent = Tasks::Launch("EventHelpingParent", [] {
 			Tasks::FTaskEvent Event("EventHelpingJoin");
 			auto Child = Tasks::Launch("EventHelpingChild", [] { return 42; });
@@ -2110,10 +2052,8 @@ namespace Durin
 		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 	}
 
-	TEST(FTaskCompositionTests, ResultAccessWaitsAndExplicitMovesPreserveHandles)
+	TEST_F(FSingleWorkerTaskTests, ResultAccessWaitsAndExplicitMovesPreserveHandles)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::TTask<int> Invalid;
 		EXPECT_FALSE(Invalid.IsValid());
 		EXPECT_TRUE(Invalid.IsCompleted());
@@ -2135,10 +2075,8 @@ namespace Durin
 		EXPECT_EQ(std::monostate{}, EmptyValue.GetResult());
 	}
 
-	TEST(FTaskCompositionTests, OrdinaryDependentsPreserveInputOutcomesMoveOnlyCapturesAndFanOut)
+	TEST_F(FMultiWorkerTaskTests, OrdinaryDependentsPreserveInputOutcomesMoveOnlyCapturesAndFanOut)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FTaskEvent Gate("DependentOutcome");
 		auto Input = LaunchOutcome(Gate, std::make_unique<int>(7));
 		auto MakeDependent = [Input] {
@@ -2161,10 +2099,8 @@ namespace Durin
 		EXPECT_TRUE(Input.IsCompleted());
 	}
 
-	TEST(FTaskCompositionTests, RepeatedPrerequisitesWaitForBothInputsAndExecuteOnce)
+	TEST_F(FSingleWorkerTaskTests, RepeatedPrerequisitesWaitForBothInputsAndExecuteOnce)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Primary("Primary"), Extra("Extra");
 		const std::array<Tasks::FTask, 5> Dependencies{Primary, {}, Extra, Primary, Extra};
 		std::atomic<uint32> Calls = 0;
@@ -2179,10 +2115,8 @@ namespace Durin
 		EXPECT_EQ(Calls.load(), 2u);
 	}
 
-	TEST(FTaskCompositionTests, SharedHandlesRetainBusinessErrorAfterOriginalRelease)
+	TEST_F(FSingleWorkerTaskTests, SharedHandlesRetainBusinessErrorAfterOriginalRelease)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		auto Failed = Tasks::Launch("DomainErrorBeforeShare", []() -> std::expected<int, std::string> { return std::unexpected("expected failure"); });
 		ASSERT_TRUE(Failed.Wait());
 		ASSERT_FALSE(Failed.GetResult());
@@ -2194,10 +2128,8 @@ namespace Durin
 		EXPECT_EQ(Shared.GetResult().error(), Diagnostic);
 	}
 
-	TEST(FTaskCompositionTests, NestedCompletionDoesNotForwardChildFailureOrCancellation)
+	TEST_F(FSingleWorkerTaskTests, NestedCompletionDoesNotForwardChildFailureOrCancellation)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		for (bool Canceled : {false, true})
 		{
 			Tasks::FTaskEvent Gate("NestedOutcome");
@@ -2223,9 +2155,8 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskCompositionTests, NestedRunnerBindsBorrowedPrerequisitesBeforeReturning)
+	TEST_F(FSingleWorkerTaskTests, NestedRunnerBindsBorrowedPrerequisitesBeforeReturning)
 	{
-		FTaskSchedulerTestScope Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
 		auto Check = []<typename T>(const Tasks::TTask<T>& Shared) {
 			for (const bool bDestroyCollection : {false, true})
 			{
@@ -2473,10 +2404,8 @@ namespace Durin
 		EXPECT_EQ(2, Destroyed.load());
 	}
 
-	TEST(FTaskCompositionTests, OrdinaryPrerequisitesWaitForAllInputs)
+	TEST_F(FMultiWorkerTaskTests, OrdinaryPrerequisitesWaitForAllInputs)
 	{
-		FTaskSchedulerTestScope Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		for (bool AlreadyComplete : {false, true})
 		{
 			Tasks::FTaskEvent Ready("PrimaryOutcome");

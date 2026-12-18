@@ -39,12 +39,11 @@ namespace
 		EXPECT_TRUE(FTopLevelAssetPath::TryCreate("/Primary/" + std::string(Name) + "." + std::string(Name), Result));
 		return Result;
 	}
-	class FPrimaryAssetTests : public testing::Test
+	class FPrimaryAssetTests : public Testing::FTaskTest
 	{
 	protected:
 		std::filesystem::path Root;
 		TStrongObjectPtr<DAssetManager> Manager;
-		std::optional<Durin::Testing::FScopedTaskEnvironment> Workers;
 		auto SetUp() -> void override
 		{
 			Testing::InitializeDObjectSystemForTests();
@@ -53,7 +52,6 @@ namespace
 			Testing::RegisterMountPointForTests("/Primary/", Root.generic_string() + "/");
 			ASSERT_TRUE(InitializeAssetRuntime());
 			ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-			Workers.emplace();
 			Manager = TStrongObjectPtr<DAssetManager>(NewObject<DAssetManager>());
 		}
 		auto TearDown() -> void override
@@ -61,7 +59,6 @@ namespace
 			if (Manager) Manager->Shutdown();
 			Manager.Reset();
 			ShutdownAssetRuntime(); CollectGarbage(Durin::EObjectFlags::Standalone);
-			Workers.reset();
 		}
 		auto Write(std::string_view Name, FPrimaryAssetId Primary = {}, FAssetBundleData Bundles = {},
 			std::vector<FPackagePath> Dependencies = {}) -> void

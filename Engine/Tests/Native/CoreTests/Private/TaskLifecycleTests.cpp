@@ -353,9 +353,8 @@ namespace Durin
 		EXPECT_EQ(0u, GetTrackedTaskCount());
 	}
 
-	TEST_F(FTaskCloseTests, VoidTaskCompletesAfterItsPrerequisite)
+	TEST_F(FSingleWorkerTaskTests, VoidTaskCompletesAfterItsPrerequisite)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Ready("VoidOutcome");
 		auto Task = Tasks::Launch("VoidOutcomeTask", [] {}, Ready);
 		EXPECT_FALSE(Task.IsCompleted());
@@ -459,9 +458,8 @@ namespace Durin
 		EXPECT_EQ(Retired.load(), 1u);
 	}
 
-	TEST_F(FTaskCloseTests, WideDependenciesKeepAllRegistrations)
+	TEST_F(FMultiWorkerTaskTests, WideDependenciesKeepAllRegistrations)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		constexpr uint32 Count = 4096;
 		Tasks::FTaskEvent Gate("WideGate");
 		FThreadEvent Registered;
@@ -481,9 +479,8 @@ namespace Durin
 		EXPECT_EQ(Runs.load(), Count);
 	}
 
-	TEST_F(FTaskCloseTests, PrerequisiteClosesDuringRegistrationThenTriggerWaitsForLastInput)
+	TEST_F(FSingleWorkerTaskTests, PrerequisiteClosesDuringRegistrationThenTriggerWaitsForLastInput)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Join("Join"), First("First"), Last("Last");
 		std::atomic<int> Runs = 0;
 		auto Tail = Tasks::Launch("After join", [&] { ++Runs; }, Join);
@@ -660,9 +657,8 @@ namespace Durin
 		Blocker.Wait();
 	}
 
-	TEST_F(FTaskCloseTests, LastPrerequisiteAndRetractionClaimTheBodyOnceAcrossNestedCompletion)
+	TEST_F(FSingleWorkerTaskTests, LastPrerequisiteAndRetractionClaimTheBodyOnceAcrossNestedCompletion)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		for (int Iteration = 0; Iteration < 64; ++Iteration)
 		{
 			Tasks::FTaskEvent Left("Left"), Right("Right"), Nested("Nested");
@@ -707,9 +703,8 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FTaskCloseTests, CompletionPollPublishesBodyAndNestedWritesAcrossRacingRegistration)
+	TEST_F(FSingleWorkerTaskTests, CompletionPollPublishesBodyAndNestedWritesAcrossRacingRegistration)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		for (int Iteration = 0; Iteration < 32; ++Iteration)
 		{
 			int BodyValue = 0, NestedValue = 0;
@@ -772,9 +767,8 @@ namespace Durin
 		EXPECT_TRUE(Join.IsCompleted());
 	}
 
-	TEST_F(FTaskCloseTests, LateEventRegistrationRacingCloseUnlocksItsDependentExactlyOnce)
+	TEST_F(FMultiWorkerTaskTests, LateEventRegistrationRacingCloseUnlocksItsDependentExactlyOnce)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
 		for (int Iteration = 0; Iteration < 64; ++Iteration)
 		{
 			Tasks::FTaskEvent Racing("Racing input"), Gate("Last input"), Join("Late-bound event");
@@ -963,9 +957,8 @@ namespace Durin
 		}, "Task wait would create a dependency cycle");
 	}
 
-	TEST_F(FTaskCloseTests, CancellationRequestsPreserveDependenciesBodiesAndResults)
+	TEST_F(FSingleWorkerTaskTests, CancellationRequestsPreserveDependenciesBodiesAndResults)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		for (bool CancelBeforeLaunch : {false, true})
 		{
 			Tasks::FCancellationToken Cancellation;
@@ -991,9 +984,8 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FTaskCloseTests, NestedParentRetainsItsValueUntilChildCompletes)
+	TEST_F(FSingleWorkerTaskTests, NestedParentRetainsItsValueUntilChildCompletes)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Gate("CooperativeNestedGate");
 		FThreadEvent BodyFinished;
 		auto Parent = Tasks::Launch("CooperativeNestedParent", [&] {
@@ -1038,9 +1030,8 @@ namespace Durin
 		EXPECT_EQ(GetTrackedTaskCount(), 0u);
 	}
 
-	TEST_F(FTaskCloseTests, NestedRetractionReleasesResultPinsAndNotifiesExecutionWaiters)
+	TEST_F(FSingleWorkerTaskTests, NestedRetractionReleasesResultPinsAndNotifiesExecutionWaiters)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
 		for (bool ChildFirst : {false, true})
 		{
 			Tasks::FTaskEvent Outer("MixedDependencyTarget");

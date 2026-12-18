@@ -1,5 +1,4 @@
 #include "NativeRenderingThreadEnvironment.h"
-#include "NativeTaskEnvironment.h"
 #if DURIN_WITH_EDITOR
 #include "../../MaterialTestCompilation.h"
 #endif
@@ -36,7 +35,6 @@
 #include "RHICommandList.h"
 #include "RHIContext.h"
 #include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 #include "RenderingThread.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RendererResourceCoordinator.h"
@@ -261,13 +259,9 @@ namespace
 		FRendererRDGAllocator Allocator{Coordinator};
 		FRHICommandListExecutor Executor{Backend};
 		std::unique_ptr<FSceneTestOwner> Scene;
-		std::optional<Durin::Testing::FScopedTaskEnvironment> Workers;
 		std::optional<Durin::Testing::FScopedRenderingThread> RenderQueue;
 		auto SetUp() -> void override
 		{
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-			GIsGameThreadIdInitialized = true;
-			Workers.emplace();
 			RenderQueue.emplace();
 			GDynamicRHI = &RHI;
 			Scene = std::make_unique<FSceneTestOwner>();
@@ -282,7 +276,6 @@ namespace
 			GDynamicRHI = Previous;
 			RenderQueue.reset();
 			if (auto* Cache = RHI.RHIGetPipelineStateCache()) Cache->Shutdown();
-			Workers.reset();
 		}
 		auto Add(uint64 Id, std::shared_ptr<const FInstanceSceneDataBuffers> Source = {}) -> FSnapshotProxy*
 		{

@@ -221,7 +221,7 @@ namespace
 		if (!Class) GetPrivateStaticClassBody("", "FNamedFileSource", Class, nullptr, sizeof(FNamedFileSource), alignof(FNamedFileSource), EClassFlags::None, InternalConstructor<FNamedFileSource>, &DContentBrowserFileDataSource::StaticClass);
 		return Class;
 	}
-	class FContentBrowserDataTests : public testing::Test
+	class FContentBrowserDataTests : public Testing::TTaskTest<2, true>
 	{
 	protected:
 		TStrongObjectPtr<DEditorEngine> Editor;
@@ -230,12 +230,10 @@ namespace
 		std::unique_ptr<Testing::FScopedMountRegistryFixture> Mounts;
 		std::vector<TStrongObjectPtr<DContentBrowserDataSource>> Extras;
 		std::filesystem::path Root;
-		std::optional<Testing::FScopedTaskEnvironment> Tasks;
 		auto SetUp() -> void override
 		{
 			Testing::InitializeDObjectSystemForTests();
 			ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
-			Tasks.emplace(Testing::FTaskEnvironmentOptions{.bGameThreadExecutor = true});
 			for (auto Name : {"ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource"}) FModuleManager::Get().LoadModuleChecked(Name);
 			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
 			FEditorEngineTestAccess::StartEditor(*Editor);
@@ -262,7 +260,6 @@ namespace
 			Extras.clear();
 			Editor.Reset();
 			Mounts.reset();
-			Tasks.reset();
 		}
 		auto Enumerate() -> std::vector<FContentBrowserItem>
 		{

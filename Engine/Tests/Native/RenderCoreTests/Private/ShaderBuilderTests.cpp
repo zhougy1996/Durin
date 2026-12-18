@@ -80,7 +80,8 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			return std::optional{DerivedData::Private::MakeBuildCacheRecord(Key, std::move(Output).Build().value()).value()};
 		}
 
-		class FShaderBuilderTests : public testing::Test
+		template<class Base>
+		class TShaderBuilderTests : public Base
 		{
 		protected:
 			void SetUp() override
@@ -117,6 +118,9 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			std::unique_ptr<FShaderBuilder> Builder;
 			std::string PreviousDdcRoot;
 		};
+
+		using FShaderBuilderTests = TShaderBuilderTests<testing::Test>;
+		using FAsyncShaderBuilderTests = TShaderBuilderTests<Durin::Testing::FTaskTest>;
 	}
 
     TEST_F(FShaderBuilderTests, PluginVirtualRootCompilesAndInvalidatesOutsideReadOnlySource)
@@ -603,11 +607,9 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		Builder->Close();
 	}
 
-	TEST_F(FShaderBuilderTests, CancelingLastSubscriberRetiresDeliveryWhileRunningCompileFillsCache)
+	TEST_F(FAsyncShaderBuilderTests, CancelingLastSubscriberRetiresDeliveryWhileRunningCompileFillsCache)
 	{
 		using namespace DerivedData;
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Durin::Testing::FScopedTaskEnvironment Workers;
 		struct FObservedCache final : ICacheBackend
 		{
 			mutable std::atomic_uint32_t Gets = 0, Puts = 0;
@@ -703,9 +705,8 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Generated.Wait(), EShaderBuildWaitResult::Completed);
 	}
 
-	TEST_F(FShaderBuilderTests, SharedSubscriberWaitDoesNotJoinPeerCallbacks)
+	TEST_F(FAsyncShaderBuilderTests, SharedSubscriberWaitDoesNotJoinPeerCallbacks)
 	{
-		Durin::Testing::FScopedTaskEnvironment Workers;
 		struct FGate final : DerivedData::ICacheBackend
 		{
 			mutable FThreadEvent Entered, Release;
@@ -816,9 +817,8 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Callbacks, 6u);
 	}
 
-	TEST_F(FShaderBuilderTests, CancellationDuringPreparationAndShutdownRetiresExactlyOnce)
+	TEST_F(FAsyncShaderBuilderTests, CancellationDuringPreparationAndShutdownRetiresExactlyOnce)
 	{
-		Durin::Testing::FScopedTaskEnvironment Workers;
 		FThreadEvent Preparing, Resume;
 		Builder = std::make_unique<FShaderBuilder>();
 		FGeneratedShaderCompileRequest Request; Request.VirtualPath = "/Generated/Materials/QueuedCancellation";
