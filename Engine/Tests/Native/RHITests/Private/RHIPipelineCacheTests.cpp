@@ -11,9 +11,8 @@
 
 namespace Durin::RHICommandListTest
 {
-	class FSingleWorkerPipelineTests : public Testing::TTaskTest<1>
+	class FRHIPipelineCacheTests : public Testing::FTaskTest
 	{
-		auto SetUp() -> void override { ASSERT_EQ(GetTaskSchedulerWorkerCount(), 1u); }
 		auto TearDown() -> void override { RHIFlushDeferredResources(); }
 	};
 
@@ -109,7 +108,7 @@ namespace Durin::RHICommandListTest
 		};
 	}
 
-	TEST_F(FSingleWorkerPipelineTests, RecordedPipelineRequestsRetainPrecacheIdentityAndResolveBeforeReplay)
+	TEST_F(FRHIPipelineCacheTests, RecordedPipelineRequestsRetainPrecacheIdentityAndResolveBeforeReplay)
 	{
 		FScopedPipelineCacheRHI RHI;
 		FThreadEvent Entered, Release;
@@ -205,7 +204,7 @@ namespace Durin::RHICommandListTest
 		EXPECT_FALSE(PipelineStateCache::PrecacheComputePipelineState({}, "unsupported"));
 	}
 
-	TEST_F(FSingleWorkerPipelineTests, PipelineDependenciesHaveNoPerListOrSubmissionCountLimit)
+	TEST_F(FRHIPipelineCacheTests, PipelineDependenciesHaveNoPerListOrSubmissionCountLimit)
 	{
 		for (const bool Threaded : {false, true})
 			for (const bool Pending : {false, true})
@@ -253,7 +252,7 @@ namespace Durin::RHICommandListTest
 				}
 	}
 
-	TEST_F(FSingleWorkerPipelineTests, PendingPipelineDefersSuffixInsideSubmissionAndPreservesFifo)
+	TEST_F(FRHIPipelineCacheTests, PendingPipelineDefersSuffixInsideSubmissionAndPreservesFifo)
 	{
 		for (const bool bOrderedEvent : {false, true})
 		{
@@ -317,7 +316,7 @@ namespace Durin::RHICommandListTest
 		}
 	}
 
-	TEST_F(FSingleWorkerPipelineTests, LateRecordingsPublishDirectPipelineDependenciesBeforeReplay)
+	TEST_F(FRHIPipelineCacheTests, LateRecordingsPublishDirectPipelineDependenciesBeforeReplay)
 	{
 		for (const bool Child : {false, true})
 		{
@@ -495,7 +494,7 @@ namespace Durin::RHICommandListTest
 		Thread.Stop();
 	}
 
-	TEST_F(FSingleWorkerPipelineTests, RecordedReadyPipelineReplaysAfterCacheShutdown)
+	TEST_F(FRHIPipelineCacheTests, RecordedReadyPipelineReplaysAfterCacheShutdown)
 	{
 		FScopedPipelineCacheRHI RHI;
 		FTestComputePipeline Compute;
@@ -516,7 +515,7 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
 	}
 
-	TEST_F(FSingleWorkerPipelineTests, ExitCompletesSubmittedDrawBeforeDeviceShutdown)
+	TEST_F(FRHIPipelineCacheTests, ExitCompletesSubmittedDrawBeforeDeviceShutdown)
 	{
 		struct FExitTestRHI final : FPipelineCacheTestRHI
 		{

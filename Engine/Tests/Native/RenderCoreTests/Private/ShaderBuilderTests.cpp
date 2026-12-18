@@ -607,7 +607,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 	{
 		using namespace DerivedData;
 		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+		Durin::Testing::FScopedTaskEnvironment Workers;
 		struct FObservedCache final : ICacheBackend
 		{
 			mutable std::atomic_uint32_t Gets = 0, Puts = 0;
@@ -705,7 +705,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 
 	TEST_F(FShaderBuilderTests, SharedSubscriberWaitDoesNotJoinPeerCallbacks)
 	{
-		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+		Durin::Testing::FScopedTaskEnvironment Workers;
 		struct FGate final : DerivedData::ICacheBackend
 		{
 			mutable FThreadEvent Entered, Release;
@@ -818,7 +818,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 
 	TEST_F(FShaderBuilderTests, CancellationDuringPreparationAndShutdownRetiresExactlyOnce)
 	{
-		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+		Durin::Testing::FScopedTaskEnvironment Workers;
 		FThreadEvent Preparing, Resume;
 		Builder = std::make_unique<FShaderBuilder>();
 		FGeneratedShaderCompileRequest Request; Request.VirtualPath = "/Generated/Materials/QueuedCancellation";

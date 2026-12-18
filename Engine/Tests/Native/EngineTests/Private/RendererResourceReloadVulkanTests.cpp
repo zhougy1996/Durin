@@ -35,7 +35,7 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment> Environments;
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FTaskEnvironment> Environments;
 }
 
 namespace Durin
@@ -161,7 +161,6 @@ float4 FragmentMain() : SV_Target
 			Testing::FScopedEnvironmentVariable QueuePolicy("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
 			Testing::FScopedEnvironmentVariable ExecutionMode("DURIN_RHI_EXECUTION", Execution);
 			FModuleManager::Get().LoadModule("RenderCore");
-			Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 			Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute);
 			EnqueueRenderCommand("AsyncPoolReuseTest", [](FRHICommandListImmediate& Commands) {
@@ -230,7 +229,6 @@ float4 FragmentMain() : SV_Target
 			"/RendererReloadTests/",
 			SourceRoot.generic_string(),
 			CacheRoot.generic_string());
-		Testing::FScopedTaskEnvironment Workers({.Workers = 1});
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		struct FShaderExit
 		{

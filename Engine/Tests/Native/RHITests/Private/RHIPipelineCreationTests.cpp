@@ -22,7 +22,7 @@ namespace Durin
 	protected:
 		auto SetUp() -> void override
 		{
-			Workers.emplace(Testing::FTaskEnvironmentOptions{.Workers = 1});
+			Workers.emplace();
 		}
 		std::optional<Testing::FScopedTaskEnvironment> Workers;
 		auto TearDown() -> void override

@@ -524,7 +524,7 @@ namespace
 {
 	TEST(FAssetMetadataQueryTests, GameMainWaitPublishesEventsWithoutPollingAQueryRevision)
 	{
-		Testing::FScopedTaskEnvironment Workers({.Workers = 1, .bGameThreadExecutor = true});
+		Testing::FScopedTaskEnvironment Workers({.bGameThreadExecutor = true});
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryEvents/", "QueryEvents/");
 		FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/QueryEvents/Asset", Path));

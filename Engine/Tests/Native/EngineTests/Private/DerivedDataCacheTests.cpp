@@ -213,7 +213,7 @@ TEST(FAsyncCacheTests, OwnerDestructionCancelsQueuedBatchBeforeReturning)
 TEST(FAsyncCacheTests, RequestOwnerQueuedCancellationNeedsNoBusyOwnerProgress)
 {
 	EnsureCacheTaskGameThread();
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	Durin::Testing::FScopedTaskEnvironment Workers;
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
 	auto Backend = std::make_shared<FAsyncFixtureCache>(); auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy; auto Operation = std::make_shared<FRequestOwner>(); auto& Owner = *Operation;
@@ -266,7 +266,7 @@ TEST(FAsyncCacheTests, RequestOwnerCancellationWaitsForCallback)
 TEST(FAsyncCacheTests, OwnerDestructionCancelsQueuedRequestWithoutRetainingCache)
 {
 	EnsureCacheTaskGameThread();
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	Durin::Testing::FScopedTaskEnvironment Workers;
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
 	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy;
@@ -284,7 +284,7 @@ TEST(FAsyncCacheTests, OwnerDestructionCancelsQueuedRequestWithoutRetainingCache
 TEST(FAsyncCacheTests, RequestOwnerInlineOwnerPollingDoesNotCloseProducerSubmission)
 {
 	EnsureCacheTaskGameThread();
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	Durin::Testing::FScopedTaskEnvironment Workers;
 	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), TestSupport::CreateInlineWorkScheduler(), {.Concurrency = 1});
 	auto Operation = std::make_shared<FRequestOwner>();
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationInline"), '9')}};
@@ -608,7 +608,7 @@ TEST(FAsyncCacheTests, OwnerPriorityChangeReordersQueuedCacheRequests)
 
 TEST(FAsyncCacheTests, OwnerCancellationDrainsRequestsAcrossTaskShutdown)
 {
-	std::optional<Durin::Testing::FScopedTaskEnvironment> Workers(std::in_place, Durin::Testing::FTaskEnvironmentOptions{.Workers = 1});
+	std::optional<Durin::Testing::FScopedTaskEnvironment> Workers(std::in_place);
 	class FBlockingCache final : public ICacheBackend
 	{
 	public:

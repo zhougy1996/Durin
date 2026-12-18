@@ -470,7 +470,7 @@ TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAsset
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	Durin::Testing::FScopedTaskEnvironment Tasks({.Workers = 1, .bGameThreadExecutor = true});
+	Durin::Testing::FScopedTaskEnvironment Tasks({.bGameThreadExecutor = true});
 	Testing::FScopedMountRegistryFixture MountFixture;
 	Testing::RegisterMountPointForTests("/PickerSameFrame/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath Path;

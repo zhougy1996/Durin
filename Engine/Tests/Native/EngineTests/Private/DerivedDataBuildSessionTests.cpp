@@ -1165,7 +1165,7 @@ TEST(FRequestOwnerTests, KeepAliveAllowsPendingTaskToOutliveFacade)
 {
 	FThreadEvent Release, FacadeDestroyed, Finished;
 	std::atomic<uint32> Calls = 0;
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	Durin::Testing::FScopedTaskEnvironment Workers;
 	std::jthread Submitter([&] {
 		{
 			FRequestOwner Owner;

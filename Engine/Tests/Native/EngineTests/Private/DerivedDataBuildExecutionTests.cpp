@@ -175,7 +175,7 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 	Run(EStatus::Error, {"begin", "meta", "end", "complete"});
 	Run(EStatus::Canceled, {"begin", "end", "complete"}, true);
 
-	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+	Durin::Testing::FScopedTaskEnvironment Workers;
 	H.Resolver->FailDescribe = false;
 	const auto BuildsBeforeCancel = H.Function->Builds;
 	Scheduler->HoldLocal = true;

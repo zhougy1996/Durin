@@ -144,7 +144,7 @@ namespace
 		std::promise<void> Gate;
 		std::shared_future<void> Released;
 		bool GateReleased = false;
-		Durin::Testing::FScopedTaskEnvironment Workers{Durin::Testing::FTaskEnvironmentOptions{.Workers = 1}};
+		Durin::Testing::FScopedTaskEnvironment Workers;
 		std::unique_ptr<FMaterialPSOTestRHI> RHI;
 		Durin::FShaderRHIRef Shader;
 	};

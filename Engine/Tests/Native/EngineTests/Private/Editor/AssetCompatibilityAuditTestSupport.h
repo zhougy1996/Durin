@@ -82,7 +82,7 @@ namespace
 					.bAutoScan = true}};
 			Mounts = std::make_unique<Durin::Testing::FScopedMountRegistryFixture>(Definitions);
 			ASSERT_TRUE(Mounts->IsValid()) << Mounts->GetError();
-			Tasks.emplace(Durin::Testing::FTaskEnvironmentOptions{.Workers = 1, .bGameThreadExecutor = true});
+			Tasks.emplace(Durin::Testing::FTaskEnvironmentOptions{.bGameThreadExecutor = true});
 		}
 
 		void TearDown() override
