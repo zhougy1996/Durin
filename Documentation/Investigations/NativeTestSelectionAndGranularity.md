@@ -7,7 +7,7 @@
 ## Scope And Verdict
 
 Serialized GPU work still dominates warm RHI verification. The
-[NativeTestRuntime plan](../Plans/NativeTestRuntime.md) covers fixture lifetime
+[NativeTestRuntime plan](../Plans/Archive/2026-12/NativeTestRuntime.md) covers fixture lifetime
 and the removal of Git-based selection. The measurements below describe
 historical workloads. Use explicit selections for new comparisons.
 

@@ -4,7 +4,7 @@ Summary: Simplify native function binding, inheritance and type handling across 
 
 Last reviewed: 2026-12-18
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-18
 
 ## Current Status
@@ -230,8 +230,8 @@ Depends on Stage 4. The default argument review is a decision record.
 
 ## Validation and references
 
-Follow [Build and run](../Agents/BuildAndRun.md) and
-[Testing](../Agents/Testing.md). Use the host preset and combine compatible
+Follow [Build and run](../../../Agents/BuildAndRun.md) and
+[Testing](../../../Agents/Testing.md). Use the host preset and combine compatible
 native targets. Tests build their dependencies. Build additional uncovered
 consumers identified by Stage 0. Reuse passing receipts for unchanged inputs.
 
@@ -246,7 +246,7 @@ Final acceptance covers the DHT suite, benchmark comparisons and all three
 native targets on final relevant inputs. Keep each stage buildable. Update
 Current Status, checklists and the applicable owning contracts with each stage:
 
-- [Reflection generation](../Development/Tooling/ReflectionGeneration.md)
-- [Native function reflection](../Runtime/ObjectSystem/FunctionReflection.md)
-- [Editor function actions](../Editor/Architecture/PropertyEditing/EditorFunctionActions.md)
-- [Python adapter](../Editor/Architecture/Tools/PythonTools.md)
+- [Reflection generation](../../../Development/Tooling/ReflectionGeneration.md)
+- [Native function reflection](../../../Runtime/ObjectSystem/FunctionReflection.md)
+- [Editor function actions](../../../Editor/Architecture/PropertyEditing/EditorFunctionActions.md)
+- [Python adapter](../../../Editor/Architecture/Tools/PythonTools.md)

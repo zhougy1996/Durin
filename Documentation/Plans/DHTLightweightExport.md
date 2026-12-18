@@ -189,7 +189,7 @@ to parallel generation is assumed.
 
 ### Stage 2: Support reflected function declarations
 
-Depends on Stage 1. Use the completed [DFUNCTION simplification](DFunctionSimplification.md)
+Depends on Stage 1. Use the completed [DFUNCTION simplification](Archive/2026-12/DFunctionSimplification.md)
 as background for the current signature and inheritance behavior.
 
 - [x] Read supported DFUNCTION declarations and preserve name, source line,

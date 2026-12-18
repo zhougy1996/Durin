@@ -4,7 +4,7 @@ Summary: Consolidate DHT property extraction and type resolution, remove unused 
 
 Last reviewed: 2026-12-18
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-18
 
 ## Current Status
@@ -146,7 +146,7 @@ parsing dependency headers.
 Work in `Engine/Source/Programs/DurinHeaderTool/`. Preserve the hermetic Clang
 context, source locations, active preprocessor branches, namespace identity,
 target-compiler layout expressions and registration order described in
-[Reflection generation](../Development/Tooling/ReflectionGeneration.md).
+[Reflection generation](../../../Development/Tooling/ReflectionGeneration.md).
 Keep public macros, runtime APIs, export format, worker scheduling and output
 publication unchanged. Only the private reflection cache format may change.
 
@@ -159,7 +159,7 @@ stage must preserve.
 
 - [x] Record the revision, Python and libclang identities, platform, variant,
       selected headers and export inputs. Use the
-      [lexical context benchmark](../../Engine/Source/Programs/DurinHeaderTool/benchmarks/README.md)
+      [lexical context benchmark](../../../../Engine/Source/Programs/DurinHeaderTool/benchmarks/README.md)
       to capture generated header, source and dependency digests. Capture
       canonical module exports separately. Keep raw reports under `Build/`.
 - [x] Map existing DHT tests to the gates below. Add missing fixtures for
@@ -252,7 +252,7 @@ previously selected symbol remains unchanged.
       corrupted output repair. Verify valid cached text repairs outputs
       without invoking Clang.
 - [x] Correct the invalidation description in the
-      [build system contract](../Development/Build/BuildSystem.md). Confirm
+      [build system contract](../../../Development/Build/BuildSystem.md). Confirm
       phase-state and worker tests pass and baseline digests still match.
 
 ### Stage 3: Construct each property once
@@ -299,8 +299,8 @@ the work performed by `export_mode`.
 - [x] Run the DHT Python suite and repeat the Stage 0 comparisons on final
       inputs. Build the selected reflected producer and consumer to verify
       generated C++ compilation and linkage across module boundaries. Follow
-      [build guidance](../Agents/BuildAndRun.md) and
-      [test guidance](../Agents/Testing.md#choose-execution).
+      [build guidance](../../../Agents/BuildAndRun.md) and
+      [test guidance](../../../Agents/Testing.md#choose-execution).
 - [x] Record tested revisions, selections, comparison results and any reused
       evidence in Current Status. Update lasting contracts in their owning
       documents and validate the plan before marking it complete.
