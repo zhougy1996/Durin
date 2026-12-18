@@ -102,6 +102,26 @@ def test_unknown_property_type_fails_in_reflection_after_export(header, separato
     )
 
 
+@pytest.mark.parametrize(("payload", "diagnostic"), [
+    ('Edit, Edit, DisplayName="A", DisplayName="B"',
+     "[DHT-PROP002] DPROPERTY 'Value' at line 4: duplicate property specifier 'Edit'"),
+    ('Category="A", ToolTip="X", ToolTip="Y", Category="B"',
+     "[DHT-META004] DPROPERTY 'Value' at line 4: duplicate metadata key 'ToolTip'"),
+    ('InvalidFlag, LegacyNames="Old", LegacyNames="Older"',
+     "DPROPERTY at line 3, column 5: duplicate LegacyNames metadata"),
+])
+def test_property_diagnostic_priority_and_source_locations(header, payload, diagnostic):
+    name = header(f"""DSTRUCT() struct FRecord {{
+    GENERATED_BODY()
+    DPROPERTY({payload})
+    float Value;
+}};
+""")
+    with pytest.raises(ValueError) as error:
+        parse_reflection_header("Fixture", name)
+    assert str(error.value) == diagnostic
+
+
 def test_same_line_records_build_and_annotate_each_field_once(header, monkeypatch):
     name = header(
         "DSTRUCT() struct FOne { GENERATED_BODY() DPROPERTY(Edit) int32 Value; }; "

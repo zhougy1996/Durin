@@ -168,7 +168,7 @@ def load_module_export_file(module_export_file_path: Path) -> ModuleExportInfo:
     return ModuleExportInfo.from_file(module_export_file_path)
 
 
-def save_module_export_file(export_info: ModuleExportInfo) -> str:
+def save_module_export_file(export_info: ModuleExportInfo) -> bytes:
     output_path = utils.get_module_export_file_path(export_info.Module)
     json_data = {
         "SchemaVersion": export_info.SchemaVersion,
@@ -181,5 +181,4 @@ def save_module_export_file(export_info: ModuleExportInfo) -> str:
     # Cached function summaries have sorted keys, while fresh ones follow
     # insertion order. Sort every object so both paths publish identical bytes.
     content = json.dumps(json_data, indent=4, sort_keys=True)
-    utils.generate_file(output_path, content)
-    return content
+    return utils.generate_file(output_path, content)

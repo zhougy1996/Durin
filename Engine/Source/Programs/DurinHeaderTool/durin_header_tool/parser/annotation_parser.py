@@ -57,8 +57,11 @@ class _ClassSpecifiers:
     legacy_names: tuple[str, ...] = ()
 
 
+AnnotationEntries = tuple[tuple[str, str | None], ...]
+
+
 @lru_cache(maxsize=512)
-def _payload_fields(payload: str) -> tuple[tuple[str, str | None], ...]:
+def _payload_fields(payload: str) -> AnnotationEntries:
     # Validation and model construction share immutable fields, never source locations.
     if not payload:
         return ()
@@ -69,11 +72,11 @@ def _payload_fields(payload: str) -> tuple[tuple[str, str | None], ...]:
     return tuple(fields)
 
 
-def annotation_entries(annotation: str) -> tuple[tuple[str, str | None], ...]:
+def annotation_entries(annotation: str) -> AnnotationEntries:
     return _payload_fields(annotation.partition(",")[2].strip())
 
 
-def _validated_fields(payload: str, location: str) -> tuple[tuple[str, str | None], ...]:
+def _validated_fields(payload: str, location: str) -> AnnotationEntries:
     try:
         return _payload_fields(payload.strip())
     except ValueError as error:
@@ -115,18 +118,24 @@ def _property_name_list(raw_value: str, key: str, location: str) -> list[str]:
     return names
 
 
-def _validate_property_payload(payload: str, line: int, column: int) -> None:
-    location = f"DPROPERTY at line {line}, column {column}"
-    seen_legacy_names = False
-    for key, value in _validated_fields(payload, location):
+@dataclass(frozen=True)
+class PropertyAnnotation:
+    entries: AnnotationEntries
+    legacy_names: tuple[str, ...]
+
+
+def parse_property_annotation(payload: str, location: str = "DPROPERTY") -> PropertyAnnotation:
+    entries = _validated_fields(payload, location)
+    legacy_names = ()
+    for key, value in entries:
         if key != "LegacyNames":
             continue
         if value is None:
             raise ValueError(f"{location}: {key} requires a value")
-        if seen_legacy_names:
+        if legacy_names:
             raise ValueError(f"{location}: duplicate {key} metadata")
-        seen_legacy_names = True
-        _property_name_list(value, key, location)
+        legacy_names = tuple(_property_name_list(value, key, location))
+    return PropertyAnnotation(entries, legacy_names)
 
 
 def _display_name_from_payload(payload: str, macro_name: str, line: int, column: int) -> str:
@@ -250,12 +259,13 @@ class AnnotationUses:
     classes: dict[int, _ClassSpecifiers]
     metadata: dict[int, _DMetaUse]
     functions: dict[int, dict]
+    properties: dict[int, PropertyAnnotation]
 
 
 def validate_annotations(context: HeaderSourceContext) -> AnnotationUses:
     """Validate active marker payloads in diagnostic priority order, keyed by source offset."""
     source, scanner = context.source, context.scanner
-    uses = AnnotationUses({}, {}, {})
+    uses = AnnotationUses(classes={}, metadata={}, functions={}, properties={})
     pending = {name: [] for name in _MARKERS}
     search = 0
     while match := _CALL.search(source, search):
@@ -279,7 +289,9 @@ def validate_annotations(context: HeaderSourceContext) -> AnnotationUses:
             if macro == "DCLASS":
                 uses.classes[offset] = _class_specifiers_from_payload(payload, line, column)
             elif macro == "DPROPERTY":
-                _validate_property_payload(payload, line, column)
+                uses.properties[offset] = parse_property_annotation(
+                    payload, f"DPROPERTY at line {line}, column {column}",
+                )
             elif macro == "DFUNCTION":
                 uses.functions[offset] = function_metadata(payload, f"DFUNCTION at line {line}, column {column}")
             elif macro != "GENERATED_BODY":

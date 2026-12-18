@@ -1,10 +1,14 @@
-from dataclasses import replace
 from pathlib import Path
 import logging
 import time
 
 from durin_header_tool import config as configs
 from durin_header_tool import io as utils
+from durin_header_tool.cache.phase_inputs import (
+    collect_dependency_digests,
+    collect_header_fingerprints,
+    same_cache_context,
+)
 from durin_header_tool.cache.phase_state import (
     ReflectionPhaseState,
     canonical_json_bytes,
@@ -14,7 +18,6 @@ from durin_header_tool.cache.phase_state import (
 )
 from durin_header_tool.model.generated_output import (
     generated_output_names,
-    header_generated_names,
     header_generated_paths,
     module_generated_source_name,
 )
@@ -44,124 +47,35 @@ def _reflection_cache_context_digest() -> str:
     }))
 
 
-def _load_previous_state(module_name: str) -> ReflectionPhaseState | None:
-    return load_reflection_phase_state(module_name)
-
-
-def _generated_output_paths(module_name: str, header: str) -> tuple[Path, Path]:
-    output_dir = utils.get_module_dht_output_dir(module_name)
-    return header_generated_paths(output_dir, header)
-
-
-def _generated_outputs_missing(module_name: str, header: str) -> bool:
-    return any(not output_path.exists() for output_path in _generated_output_paths(module_name, header))
-
-
-def _generated_outputs_damaged(module_name: str, header: str, state: ReflectionPhaseState) -> bool:
-    for output_path in _generated_output_paths(module_name, header):
-        expected_digest = state.generated_output_digests.get(output_path.name)
-        if expected_digest is None or utils.calc_sha256(output_path) != expected_digest:
-            return True
-    return False
-
-
-def _copy_generated_output_digests(
-    module_name: str,
+def _reuse_generated_outputs(
+    output_dir: Path,
     header: str,
-    old_state: ReflectionPhaseState,
-    new_state: ReflectionPhaseState,
-) -> None:
-    for output_name in header_generated_names(header):
-        digest = old_state.generated_output_digests.get(output_name)
-        if digest is not None:
-            new_state.generated_output_digests[output_name] = digest
-
-
-def get_reflection_headers_requiring_regeneration(
-    module_name: str,
-    old_state: ReflectionPhaseState,
-    new_state: ReflectionPhaseState,
-) -> list[str]:
-    if old_state is None:
-        return list(new_state.reflect_headers.keys())
-
-    if _reflection_state_contract_changed(old_state, new_state):
-        return list(new_state.reflect_headers.keys())
-
-    # A newly exported symbol can change unqualified lookup even when every
-    # symbol referenced by the cached result still exists unchanged. Until the
-    # cache records enough lookup context to resolve the original spelling
-    # again, any dependency export change must conservatively invalidate all
-    # reflection headers in this module.
-    if old_state.dependency_exports != new_state.dependency_exports:
-        return list(new_state.reflect_headers.keys())
-
-    headers_requiring_regeneration = []
-    for header, new_fingerprint in new_state.reflect_headers.items():
-        old_fingerprint = old_state.reflect_headers.get(header)
-        old_result = old_state.results_by_header.get(header)
-        if (
-            old_fingerprint != new_fingerprint
-            or old_result is None
-        ):
-            headers_requiring_regeneration.append(header)
-        else:
-            new_state.results_by_header[header] = old_result
-            _copy_generated_output_digests(module_name, header, old_state, new_state)
-    return headers_requiring_regeneration
-
-
-def _reflection_state_contract_changed(
-    old_state: ReflectionPhaseState,
-    new_state: ReflectionPhaseState,
+    previous: ReflectionPhaseState,
+    state: ReflectionPhaseState,
 ) -> bool:
-    return (
-        old_state.schema_version != new_state.schema_version
-        or old_state.tool_fingerprint != new_state.tool_fingerprint
-        or old_state.module != new_state.module
-        or old_state.runtime_variant != new_state.runtime_variant
-        or old_state.platform != new_state.platform
-        or old_state.context_digest != new_state.context_digest
-    )
+    for path in header_generated_paths(output_dir, header):
+        digest = previous.generated_output_digests.get(path.name)
+        if digest is None or not path.exists() or utils.calc_sha256(path) != digest:
+            return False
+        state.generated_output_digests[path.name] = digest
+    return True
 
 
 def make_new_reflection_state(
     module_name: str,
-    old_state: ReflectionPhaseState = None,
+    old_state: ReflectionPhaseState | None = None,
 ) -> ReflectionPhaseState:
-    module_config = configs.get_module_config(module_name)
     state = ReflectionPhaseState(
         module=module_name,
         runtime_variant=configs.RUNTIME_VARIANT,
         platform=configs.ARCH,
         tool_fingerprint=configs.TOOL_FINGERPRINT or TOOL_VERSION,
         context_digest=_reflection_cache_context_digest(),
-        generated_outputs=sorted(generated_output_names(module_name, module_config.reflect_headers)),
+        dependency_exports=collect_dependency_digests(module_name, include_self=True),
     )
-    reuse_old_header_fingerprints = (
-        old_state is not None
-        and not _reflection_state_contract_changed(old_state, state)
-    )
-    dependent_modules_with_export_file = configs.collect_all_dependent_module_with_export_file(module_name)
-
-    for dep_module in dependent_modules_with_export_file:
-        export_file_path = utils.get_module_export_file_path(dep_module)
-        if not export_file_path.exists():
-            raise FileNotFoundError(f"Export file for dependent module '{dep_module}' not found at expected path: {export_file_path}")
-        state.dependency_exports[dep_module] = utils.calc_sha256(export_file_path)
-
-    for header in module_config.reflect_headers:
-        header_file_path = (module_config.module_dir / header).resolve()
-        if not header_file_path.exists():
-            raise FileNotFoundError(f"Reflect header file '{header}' for module '{module_name}' not found at expected path: {header_file_path}")
-
-        old_header_fingerprint = (
-            old_state.reflect_headers.get(header)
-            if reuse_old_header_fingerprints
-            else None
-        )
-        state.reflect_headers[header] = utils.get_file_fingerprint_with_old_cache(header_file_path, old_header_fingerprint)
-
+    previous = old_state if same_cache_context(old_state, state) else None
+    state.reflect_headers = collect_header_fingerprints(module_name, previous)
+    state.generated_outputs = sorted(generated_output_names(module_name, state.reflect_headers))
     return state
 
 
@@ -202,60 +116,67 @@ def _render_reflection_output(
     )
 
 
+def _prepare_reflection_outputs(
+    previous: ReflectionPhaseState | None,
+    state: ReflectionPhaseState,
+) -> tuple[list[ReflectionHeaderGenerationResult], int]:
+    # A new export can shadow a previously resolved name even when the old
+    # symbol still exists. Invalidate the whole module on dependency changes.
+    if not same_cache_context(previous, state):
+        previous = None
+    if previous is not None and previous.dependency_exports != state.dependency_exports:
+        logging.debug("[DHT] Reflection %s: dependency exports changed", state.module)
+        previous = None
+
+    output_dir = utils.get_module_dht_output_dir(state.module)
+    symbols = None
+    pending = []
+    parsed_count = 0
+    for header, fingerprint in state.reflect_headers.items():
+        result = None
+        if previous is not None and previous.reflect_headers.get(header) == fingerprint:
+            result = previous.results_by_header.get(header)
+        if result is not None:
+            if not _reuse_generated_outputs(output_dir, header, previous, state):
+                pending.append(result)
+        else:
+            if symbols is None:
+                symbols = load_available_symbols(state.module)
+            start_time = time.perf_counter()
+            header_info = _resolve_reflection_header(state.module, header, symbols)
+            result = _render_reflection_output(header_info, symbols)
+            parsed_count += 1
+            logging.debug(
+                "[DHT] Reflection %s: generated %s (%d classes, %d properties) in %.0f ms",
+                state.module, header, result.class_count, result.property_count,
+                (time.perf_counter() - start_time) * 1000.0,
+            )
+            pending.append(result)
+        state.results_by_header[header] = result
+    return pending, parsed_count
+
+
 def _write_reflection_output(
-    module_name: str,
+    output_dir: Path,
     result: ReflectionHeaderGenerationResult,
     state: ReflectionPhaseState,
 ) -> None:
-    output_dir = utils.get_module_dht_output_dir(module_name)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    generated_header_name, generated_source_name = header_generated_names(result.header)
-    generated_header_path = output_dir / generated_header_name
-    generated_source_path = output_dir / generated_source_name
-    utils.generate_file(generated_header_path, result.generated_header)
-    utils.generate_file(generated_source_path, result.generated_source)
-    # Hash the published bytes. Text-mode output uses the platform newline
-    # convention, so hashing the in-memory LF text would mark every Windows
-    # output as damaged on the next invocation.
-    state.generated_output_digests[generated_header_name] = utils.calc_sha256(generated_header_path)
-    state.generated_output_digests[generated_source_name] = utils.calc_sha256(generated_source_path)
-    state.results_by_header[result.header] = result
-    logging.debug(
-        "[DHT] Reflection %s: wrote %s.gen.* (%d classes, %d properties) in %.0f ms",
-        module_name,
-        Path(result.header).stem,
-        result.class_count,
-        result.property_count,
-        result.elapsed_ms,
-    )
+    header_path, source_path = header_generated_paths(output_dir, result.header)
+    for path, content in ((header_path, result.generated_header), (source_path, result.generated_source)):
+        state.generated_output_digests[path.name] = sha256_bytes(utils.generate_file(path, content))
 
 
 def _write_reflection_files(
-    module_name: str,
-    headers_to_regenerate: list[str],
-    symbols: dict[str, ExportedSymbolInfo],
     state: ReflectionPhaseState,
+    pending: list[ReflectionHeaderGenerationResult],
 ) -> tuple[int, int]:
+    module_name = state.module
     output_dir = utils.get_module_dht_output_dir(module_name)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Finish parsing the whole batch before publishing any header output.
-    pending = set(headers_to_regenerate)
-    results = []
-    for header in state.reflect_headers:
-        if header not in pending:
-            continue
-        result = state.results_by_header.get(header)
-        if result is None:
-            start_time = time.perf_counter()
-            header_info = _resolve_reflection_header(module_name, header, symbols)
-            result = _render_reflection_output(header_info, symbols)
-            result = replace(result, elapsed_ms=(time.perf_counter() - start_time) * 1000.0)
-        results.append(result)
-
-    for result in results:
-        _write_reflection_output(module_name, result, state)
+    class_count = property_count = 0
+    for result in pending:
+        _write_reflection_output(output_dir, result, state)
+        class_count += result.class_count
+        property_count += result.property_count
 
     module_source = (
         "// Generated module reflection source.\n\n"
@@ -267,75 +188,19 @@ def _write_reflection_files(
         f"\tstatic FRegisterCppPackage_{module_name} GRegisterCppPackage_{module_name};\n"
         "}\n"
     )
-    module_source_name = module_generated_source_name(module_name)
-    module_source_path = output_dir / module_source_name
-    utils.generate_file(module_source_path, module_source)
-    state.generated_output_digests[module_source_name] = utils.calc_sha256(module_source_path)
-    return (
-        sum(result.class_count for result in results),
-        sum(result.property_count for result in results),
-    )
+    utils.generate_file(output_dir / module_generated_source_name(module_name), module_source)
+    return class_count, property_count
 
 
 def generate_reflection_files(module_name: str) -> None:
     start_time = time.perf_counter()
     logging.debug("[DHT] Reflection %s: preparing phase state", module_name)
-    old_state = _load_previous_state(module_name)
+    old_state = load_reflection_phase_state(module_name)
     new_state = make_new_reflection_state(module_name, old_state)
 
-    dep_exports_changed = (
-        old_state is not None
-        and not _reflection_state_contract_changed(old_state, new_state)
-        and old_state.dependency_exports != new_state.dependency_exports
-    )
-
-    headers_to_regenerate = get_reflection_headers_requiring_regeneration(
-        module_name,
-        old_state,
-        new_state,
-    )
-    for header in new_state.reflect_headers:
-        if (
-            header not in headers_to_regenerate
-            and (
-                _generated_outputs_missing(module_name, header)
-                or _generated_outputs_damaged(module_name, header, new_state)
-            )
-        ):
-            headers_to_regenerate.append(header)
-    if dep_exports_changed:
-        logging.debug(
-            "[DHT] Reflection %s: dependency exports changed, %d/%d headers affected",
-            module_name,
-            len(headers_to_regenerate),
-            len(new_state.reflect_headers),
-        )
-
-    total_headers = len(new_state.reflect_headers)
-    skipped_headers = total_headers - len(headers_to_regenerate)
-    logging.debug(
-        "[DHT] Reflection %s: %d/%d headers require regeneration (%d skipped)",
-        module_name,
-        len(headers_to_regenerate),
-        total_headers,
-        skipped_headers,
-    )
-    headers_to_parse = [
-        header for header in headers_to_regenerate
-        if header not in new_state.results_by_header
-    ]
-    if headers_to_parse:
-        symbols = load_available_symbols(module_name)
-    else:
-        symbols = {}
-        logging.debug("[DHT] Reflection %s: no headers require parsing, skipped symbols loading", module_name)
-
-    class_count, property_count = _write_reflection_files(
-        module_name,
-        headers_to_regenerate,
-        symbols,
-        new_state,
-    )
+    # A late parse error must leave previously published files untouched.
+    pending, parsed_count = _prepare_reflection_outputs(old_state, new_state)
+    class_count, property_count = _write_reflection_files(new_state, pending)
     old_outputs = set(old_state.generated_outputs) if old_state else set()
     old_pending_cleanup = set(old_state.pending_cleanup_outputs) if old_state else set()
     new_outputs = set(new_state.generated_outputs)
@@ -350,10 +215,10 @@ def generate_reflection_files(module_name: str) -> None:
         "[DHT] Reflection %s: prepared %d/%d headers (%d parsed, %d rematerialized, "
         "%d classes, %d properties) in %.0f ms",
         module_name,
-        len(headers_to_regenerate),
-        total_headers,
-        len(headers_to_parse),
-        len(headers_to_regenerate) - len(headers_to_parse),
+        len(pending),
+        len(new_state.reflect_headers),
+        parsed_count,
+        len(pending) - parsed_count,
         class_count,
         property_count,
         elapsed_ms,

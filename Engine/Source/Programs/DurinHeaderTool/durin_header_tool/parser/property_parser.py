@@ -22,7 +22,9 @@ from durin_header_tool.resolver.reflection_resolver import (
 )
 
 from durin_header_tool.parser.declaration_reader import Declaration
-from durin_header_tool.parser.annotation_parser import _unescape_string_literal, annotation_entries
+from durin_header_tool.parser.annotation_parser import (
+    AnnotationEntries, PropertyAnnotation, _unescape_string_literal,
+)
 
 from durin_header_tool.model.value_type import CONTAINERS, CPP_TYPES, MAX_DEPTH, VALUE_KINDS, ValueType
 from durin_header_tool.parser.value_spelling import _normalize_type_spelling, _template_parts, _QUALIFIED_TYPE
@@ -55,6 +57,7 @@ _OBJECT_WRAPPER_POLICIES = (_SOFT_OBJECT_POLICY, _WEAK_OBJECT_POLICY)
 @dataclass(frozen=True)
 class HeaderPropertyContext:
     source_context: HeaderSourceContext
+    annotations: dict[int, PropertyAnnotation]
     aliases: dict[str, tuple[int, str]] = field(default_factory=dict)
 
     @property
@@ -66,8 +69,11 @@ class HeaderPropertyContext:
         return self.source_context.scanner
 
     @classmethod
-    def from_source(cls, source: str, *, source_context: HeaderSourceContext | None = None) -> "HeaderPropertyContext":
-        return cls(source_context_for(source, source_context))
+    def from_source(
+        cls, source: str, *, annotations: dict[int, PropertyAnnotation],
+        source_context: HeaderSourceContext | None = None,
+    ) -> "HeaderPropertyContext":
+        return cls(source_context_for(source, source_context), annotations)
 
     def record_alias(self, token: re.Match, scope: str) -> None:
         """Only direct using/typedef declarations reach this hook from the shared reader."""
@@ -155,16 +161,13 @@ _INTEGER_RANGES = {
     "UInt32": (0, (1 << 32) - 1), "UInt64": (0, (1 << 64) - 1),
 }
 
-def _property_flags_from_annotation(annotation: str) -> str:
-    return " | ".join(
-        f"Durin::EPropertyFlags::{key}"
-        for key, _ in annotation_entries(annotation) if key in _PROPERTY_FLAGS
-    ) or "None"
 
-
-def _validate_property_specifiers(annotation: str, location: str) -> None:
+def _property_flags(entries: AnnotationEntries, location: str = "DPROPERTY") -> str:
+    flags = []
     seen: set[str] = set()
-    for specifier, value in annotation_entries(annotation):
+    for specifier, value in entries:
+        if specifier in _PROPERTY_FLAGS:
+            flags.append(f"Durin::EPropertyFlags::{specifier}")
         if value is not None:
             continue
         if specifier not in _PROPERTY_FLAGS:
@@ -176,32 +179,23 @@ def _validate_property_specifiers(annotation: str, location: str) -> None:
                 f"[DHT-PROP002] {location}: duplicate property specifier '{specifier}'"
             )
         seen.add(specifier)
+    return " | ".join(flags) or "None"
 
 
 _QUOTED_VALUE = re.compile(r'"((?:\\.|[^"\\])*)"')
 
 
-def _string_metadata_from_annotation(annotation: str, key: str) -> str:
-    for name, value in annotation_entries(annotation):
+def _string_metadata(entries: AnnotationEntries, key: str) -> str:
+    for name, value in entries:
         if name == key and value is not None and (match := _QUOTED_VALUE.fullmatch(value)):
             return _unescape_string_literal(match.group(1))
     return ""
 
 
-def _string_list_metadata_from_annotation(annotation: str, key: str) -> list[str]:
-    for name, value in annotation_entries(annotation):
-        if name == key and value is not None:
-            match = _QUOTED_VALUE.fullmatch(value)
-            if not match:
-                return []
-            return [item.strip() for item in _unescape_string_literal(match.group(1)).split(";")]
-    return []
-
-
-def _property_metadata_from_annotation(annotation: str) -> list[tuple[str, str]]:
-    payload = _string_metadata_from_annotation(annotation, "MetaData")
+def _property_metadata(entries: AnnotationEntries) -> list[tuple[str, str]]:
+    payload = _string_metadata(entries, "MetaData")
     if not payload:
-        for key, value in annotation_entries(annotation):
+        for key, value in entries:
             if key == "MetaData" and value and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
                 payload = value
                 break
@@ -280,10 +274,10 @@ def _numeric_literal(
 
 
 def _typed_metadata_from_annotation(
-    prop: ReflectedPropertyInfo, annotation: str, location: str
+    prop: ReflectedPropertyInfo, entries: AnnotationEntries, location: str
 ) -> ReflectedPropertyMetadataInfo | None:
     values: dict[str, str] = {}
-    for key, raw_value in annotation_entries(annotation):
+    for key, raw_value in entries:
         if key not in _TYPED_METADATA_KEYS:
             continue
         if key in values:
@@ -355,11 +349,11 @@ def _apply_numeric_metadata(
 
 
 def _deprecation_from_annotation(
-    prop: ReflectedPropertyInfo, annotation: str, location: str
+    prop: ReflectedPropertyInfo, entries: AnnotationEntries, location: str
 ) -> ReflectedPropertyDeprecationInfo | None:
     deprecated = False
     removed_keys = {"CustomVersion", "DeprecatedBefore", "DeprecatedName", "MigratesTo"}
-    for key, value in annotation_entries(annotation):
+    for key, value in entries:
         if key == "Deprecated" and value is None:
             deprecated = True
         if key in removed_keys:
@@ -378,20 +372,20 @@ def _deprecation_from_annotation(
 
 
 def _apply_property_annotation(
-    prop: ReflectedPropertyInfo, annotation: str, location: str = "DPROPERTY",
+    prop: ReflectedPropertyInfo, annotation: PropertyAnnotation, location: str = "DPROPERTY",
 ) -> None:
-    _validate_property_specifiers(annotation, location)
+    entries = annotation.entries
     script = script_exposure(
-        annotation_entries(annotation), {"ScriptReadOnly", "ScriptReadWrite", "ScriptName", "ScriptNoExport"}, location,
+        entries, {"ScriptReadOnly", "ScriptReadWrite", "ScriptName", "ScriptNoExport"}, location,
     )
     if script.get("ScriptReadWrite") and (prop.has_flag("ReadOnly") or prop.has_flag("NonTransactional")):
         raise ValueError(f"{location}: ScriptReadWrite conflicts with ReadOnly/NonTransactional")
-    prop.metadata = _property_metadata_from_annotation(annotation)
+    prop.metadata = _property_metadata(entries)
     if "ScriptName" in script:
         prop.metadata.append(("ScriptName", script["ScriptName"]))
-    prop.legacy_names = _string_list_metadata_from_annotation(annotation, "LegacyNames")
-    prop.typed_metadata = _typed_metadata_from_annotation(prop, annotation, location)
-    prop.deprecation = _deprecation_from_annotation(prop, annotation, location)
+    prop.legacy_names = list(annotation.legacy_names)
+    prop.typed_metadata = _typed_metadata_from_annotation(prop, entries, location)
+    prop.deprecation = _deprecation_from_annotation(prop, entries, location)
     if not prop.has_flag("Transient") and any(t.kind == "WeakObject" for t in prop.value_type.walk()):
         raise ValueError(
             f"[DHT-WEAK007] {location}: weak object properties must be explicitly Transient"
@@ -402,7 +396,7 @@ def _apply_property_annotation(
 class _FieldDeclaration:
     name: str
     line: int
-    annotation: str
+    annotation: PropertyAnnotation
     spelling: str
     array_dim: int | None
 
@@ -462,8 +456,9 @@ def _source_fields(
         spelling = context.expand_aliases(
             spelling.strip(), declaration.symbol.QualifiedName, start, location, symbols,
         )
-        opening = source.index("(", member.token.end())
-        annotation = "DPROPERTY," + source[opening + 1:start - 1].strip()
+        annotation = context.annotations.get(member.token.start())
+        if annotation is None:
+            raise ValueError(f"{location}: missing validated property annotation")
         extent = (dimension or "1").strip()
         dimension = int(extent) if re.fullmatch(r"0|[1-9][0-9]*", extent) else None
         yield _FieldDeclaration(name, line, annotation, spelling, dimension)
@@ -647,13 +642,12 @@ def _record_properties(
             raise ValueError(f"{field.location}: duplicate reflected field")
         seen.add(field.name)
         selected = _classify_type(field.spelling, symbols, owner.Namespace, location=field.location)
-        if not selected:
-            _validate_property_specifiers(field.annotation, field.location)
-            _report_unsupported_field(field, symbols, owner.Namespace, owner.Header)
         dimension = field.array_dim
-        if dimension is not None and not 1 <= dimension <= 65535:
+        if selected and dimension is not None and not 1 <= dimension <= 65535:
             raise ValueError(f"{field.location}: expected positive array extent fitting uint16")
-        flags = _property_flags_from_annotation(field.annotation)
+        flags = _property_flags(field.annotation.entries, field.location)
+        if not selected:
+            _report_unsupported_field(field, symbols, owner.Namespace, owner.Header)
         prop = ReflectedPropertyInfo(field.name, selected, array_dim=dimension, flags=flags)
         _apply_property_annotation(prop, field.annotation, field.location)
         yield prop

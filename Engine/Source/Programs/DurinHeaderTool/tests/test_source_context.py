@@ -62,7 +62,7 @@ def test_changed_source_cannot_reuse_an_old_snapshot():
     with pytest.raises(ValueError, match="different source snapshot"):
         source_context_for(changed, context)
     with pytest.raises(ValueError, match="different source snapshot"):
-        property_parser.HeaderPropertyContext.from_source(changed, source_context=context)
+        property_parser.HeaderPropertyContext.from_source(changed, annotations={}, source_context=context)
 
 
 def test_line_table_is_built_only_on_first_access():

@@ -45,11 +45,3 @@ def generated_output_names(module_name: str, reflect_headers: Iterable[str]) -> 
 def header_generated_paths(output_dir: Path, logical_header: str) -> tuple[Path, Path]:
     header_name, source_name = header_generated_names(logical_header)
     return output_dir / header_name, output_dir / source_name
-
-
-def generated_output_paths(
-    output_dir: Path,
-    module_name: str,
-    reflect_headers: Iterable[str],
-) -> list[Path]:
-    return [output_dir / name for name in generated_output_names(module_name, reflect_headers)]

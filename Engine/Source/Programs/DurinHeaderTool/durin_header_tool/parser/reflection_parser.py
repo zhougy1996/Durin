@@ -19,12 +19,11 @@ from durin_header_tool.parser.declaration_reader import Declaration, read_declar
 from durin_header_tool.parser.preprocessor import active_source
 from durin_header_tool.parser.function_parser import collect_class_methods, function_export, parse_functions
 from durin_header_tool.resolver.reflection_resolver import resolve_symbol_name
-from durin_header_tool.parser.annotation_parser import AnnotationUses, annotation_entries, validate_annotations
+from durin_header_tool.parser.annotation_parser import AnnotationEntries, AnnotationUses, annotation_entries, validate_annotations
 from durin_header_tool.parser.property_parser import (
     HeaderPropertyContext,
     _record_properties,
-    _string_metadata_from_annotation,
-    _string_list_metadata_from_annotation,
+    _string_metadata,
 )
 
 ExportedSymbols: TypeAlias = dict[str, ExportedSymbolInfo]
@@ -55,7 +54,6 @@ def _make_enum(
 ) -> ReflectedEnumInfo:
     symbol = declaration.symbol
     header = symbol.Header
-    annotation = declaration.annotation
     result = ReflectedEnumInfo(
         short_name=symbol.ShortName,
         namespace=symbol.Namespace,
@@ -73,17 +71,24 @@ def _make_enum(
             uses.metadata.pop(marker.token.start())
             opening = context.source.index("(", marker.token.end())
             metadata = "DMETA," + context.source[opening + 1:marker.end - 1].strip()
-            value.script = script_exposure(annotation_entries(metadata), {"ScriptName", "ScriptNoExport"}, header)
-            value.display_name = _string_metadata_from_annotation(metadata, "DisplayName")
+            entries = annotation_entries(metadata)
+            value.script = script_exposure(entries, {"ScriptName", "ScriptNoExport"}, header)
+            value.display_name = _string_metadata(entries, "DisplayName")
         result.values.append(value)
-    result.script = _type_script(annotation, header)
-    result.display_name = _string_metadata_from_annotation(annotation, "DisplayName")
-    result.legacy_names = _string_list_metadata_from_annotation(annotation, "LegacyNames")
+    entries = annotation_entries(declaration.annotation)
+    result.script = _type_script(entries, header)
+    result.display_name = _string_metadata(entries, "DisplayName")
+    result.legacy_names = _type_legacy_names(entries)
     return result
 
 
-def _type_script(annotation: str, header: str) -> dict:
-    return script_exposure(annotation_entries(annotation), {"ScriptType", "ScriptName", "ScriptNoExport"}, header)
+def _type_legacy_names(entries: AnnotationEntries) -> list[str]:
+    names = _string_metadata(entries, "LegacyNames")
+    return [name.strip() for name in names.split(";")] if names else []
+
+
+def _type_script(entries: AnnotationEntries, header: str) -> dict:
+    return script_exposure(entries, {"ScriptType", "ScriptName", "ScriptNoExport"}, header)
 
 
 def _validate_property_legacy_names(
@@ -155,7 +160,9 @@ def parse_reflection_header(
         raise ValueError(f"{header}: {error}") from error
     source = source_context.source
     uses = validate_annotations(source_context)
-    property_context = HeaderPropertyContext.from_source(source, source_context=source_context)
+    property_context = HeaderPropertyContext.from_source(
+        source, source_context=source_context, annotations=uses.properties,
+    )
     declarations = read_declarations(source_context, module_config.api_macro, header,
                                      on_alias=property_context.record_alias, local_macros=local_macros)
 
@@ -170,13 +177,13 @@ def parse_reflection_header(
             enums.append(_make_enum(source_context, declaration, uses))
             continue
 
-        annotation = declaration.annotation
+        entries = annotation_entries(declaration.annotation)
         identity = dict(short_name=symbol.ShortName, namespace=symbol.Namespace, qualified_name=qualified_name,
                         header=header, api=symbol.API, namespace_path=symbol.NamespacePath)
         if symbol.Kind == "struct":
             parse_functions(source_context, declaration)
             record = ReflectedStructInfo(**identity)
-            record.legacy_names = _string_list_metadata_from_annotation(annotation, "LegacyNames")
+            record.legacy_names = _type_legacy_names(entries)
             structs.append(record)
         else:
             base = symbol.BaseQualifiedName
@@ -191,7 +198,7 @@ def parse_reflection_header(
                 legacy_names=list(specifiers.legacy_names),
             )
             classes.append(record)
-        record.script = _type_script(annotation, header)
+        record.script = _type_script(entries, header)
         _collect_record_members(record, property_context, exported_symbols, declaration)
         if isinstance(record, ReflectedClassInfo):
             collect_class_methods(source_context, declaration, record, function_symbols, uses.functions)

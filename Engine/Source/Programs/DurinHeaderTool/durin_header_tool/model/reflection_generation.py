@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -10,7 +10,6 @@ class ReflectionHeaderGenerationResult:
     generated_source: str
     class_count: int
     property_count: int
-    elapsed_ms: float = field(default=0.0, compare=False)
 
     def to_json(self) -> dict[str, object]:
         return {

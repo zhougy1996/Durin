@@ -187,7 +187,7 @@ class TestReflectionWriterIntegration:
 
         manifest = ReflectionPhaseState(module="Fixture")
         with mock.patch.object(utils, "get_module_dht_output_dir", return_value=self.dht_output_dir):
-            _write_reflection_files("Fixture", [], {}, manifest)
+            _write_reflection_files(manifest, [])
         module_content = (self.dht_output_dir / "Fixture.module.gen.cpp").read_text(encoding="utf-8")
         assert 'Durin::RegisterCompiledInPackage("Fixture")' in module_content
 

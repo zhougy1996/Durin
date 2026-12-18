@@ -39,7 +39,7 @@ from durin_header_tool.parser.reflection_parser import (
     parse_reflection_header,
 )
 from durin_header_tool.parser import property_parser, reflection_parser
-from durin_header_tool.parser.annotation_parser import annotation_entries
+from durin_header_tool.parser.annotation_parser import parse_property_annotation
 from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
@@ -75,16 +75,16 @@ class TestReflectionProperties:
         assert [call.args[2] for call in aliases.call_args_list] == ["Durin", "Fixture"]
 
     def test_property_annotation_entries_keep_flags_and_values(self):
-        annotation = 'DPROPERTY, Edit, DisplayName = "Value"'
+        annotation = parse_property_annotation('Edit, DisplayName = "Value"')
 
         prop = ReflectedPropertyInfo("Value", ValueType("Float"))
         property_parser._apply_property_annotation(prop, annotation)
 
-        assert annotation_entries(annotation) == (("Edit", None), ("DisplayName", '"Value"'))
+        assert annotation.entries == (("Edit", None), ("DisplayName", '"Value"'))
 
     def test_metadata_keeps_quoted_delimiters_and_extension_order(self):
-        annotation = (
-            'DPROPERTY, ToolTip="x=1, y=2", Category="A=B", ScriptName="Alias", '
+        annotation = parse_property_annotation(
+            'ToolTip="x=1, y=2", Category="A=B", ScriptName="Alias", '
             'LegacyNames="Old;Older", MetaData="Hint=a=b;Visible"'
         )
         prop = ReflectedPropertyInfo("Value", ValueType("Float"))
@@ -264,20 +264,21 @@ class TestReflectionProperties:
     @pytest.mark.parametrize(
         ("annotation", "diagnostic"),
         [
-            ('DPROPERTY, Step = "1"', "numeric metadata requires the Edit property flag"),
-            ('DPROPERTY, EditorOnly, Step = "1"', "numeric metadata requires the Edit property flag"),
-            ('DPROPERTY, Edit, Step = "nan"', "Step must be finite"),
-            ('DPROPERTY, Edit, Step = "0"', "Step must be positive"),
-            ('DPROPERTY, Edit, ClampMin = "2", ClampMax = "1"', "ClampMin exceeds ClampMax"),
-            ('DPROPERTY, Edit, Units = "Pixels"', "unknown Units value 'Pixels'"),
-            ('DPROPERTY, Edit, Precision = 10', "Precision exceeds the Float limit of 9"),
-            ('DPROPERTY, Edit, Step = "1e-1000"', "Step is outside the float range"),
-            ('DPROPERTY, Edit, DisplayName = "A", DisplayName = "B"', "duplicate metadata key 'DisplayName'"),
-            ('DPROPERTY, Edit, DisplayName = "A", MetaData = "DisplayName=B"', "cannot also be declared through MetaData"),
+            ('Step = "1"', "numeric metadata requires the Edit property flag"),
+            ('EditorOnly, Step = "1"', "numeric metadata requires the Edit property flag"),
+            ('Edit, Step = "nan"', "Step must be finite"),
+            ('Edit, Step = "0"', "Step must be positive"),
+            ('Edit, ClampMin = "2", ClampMax = "1"', "ClampMin exceeds ClampMax"),
+            ('Edit, Units = "Pixels"', "unknown Units value 'Pixels'"),
+            ('Edit, Precision = 10', "Precision exceeds the Float limit of 9"),
+            ('Edit, Step = "1e-1000"', "Step is outside the float range"),
+            ('Edit, DisplayName = "A", DisplayName = "B"', "duplicate metadata key 'DisplayName'"),
+            ('Edit, DisplayName = "A", MetaData = "DisplayName=B"', "cannot also be declared through MetaData"),
         ],
     )
     def test_invalid_typed_metadata_has_stable_diagnostics(self, annotation, diagnostic):
-        flags = property_parser._property_flags_from_annotation(annotation)
+        annotation = parse_property_annotation(annotation)
+        flags = property_parser._property_flags(annotation.entries)
         prop = ReflectedPropertyInfo("Value", ValueType("Float"), flags=flags)
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
             property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value' at line 7")
@@ -286,23 +287,21 @@ class TestReflectionProperties:
     @pytest.mark.parametrize(
         ("annotation", "diagnostic"),
         [
-            ("DPROPERTY, Editoronly", "unknown property specifier 'Editoronly'"),
-            ("DPROPERTY, EditorOnly, EditorOnly", "duplicate property specifier 'EditorOnly'"),
+            ("Editoronly", "unknown property specifier 'Editoronly'"),
+            ("EditorOnly, EditorOnly", "duplicate property specifier 'EditorOnly'"),
         ],
     )
     def test_invalid_property_specifiers_have_stable_diagnostics(self, annotation, diagnostic):
-        prop = ReflectedPropertyInfo("Value", ValueType("Float"))
+        entries = parse_property_annotation(annotation).entries
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            property_parser._apply_property_annotation(
-                prop, annotation, "DPROPERTY 'Value' at line 8"
-            )
+            property_parser._property_flags(entries, "DPROPERTY 'Value' at line 8")
 
 
     def test_integer_metadata_preserves_full_uint64_range(self):
         prop = ReflectedPropertyInfo("Value", ValueType("UInt64"), flags="Durin::EPropertyFlags::Edit")
         property_parser._apply_property_annotation(
             prop,
-            'DPROPERTY, Edit, ClampMin = "0", ClampMax = "18446744073709551615"',
+            parse_property_annotation('Edit, ClampMin = "0", ClampMax = "18446744073709551615"'),
             "DPROPERTY 'Value' at line 9",
         )
         assert prop.typed_metadata is not None
@@ -311,21 +310,22 @@ class TestReflectionProperties:
     def test_integer_metadata_canonicalizes_leading_zeroes(self):
         prop = ReflectedPropertyInfo("Value", ValueType("UInt64"), flags="Durin::EPropertyFlags::Edit")
         property_parser._apply_property_annotation(
-            prop, 'DPROPERTY, Edit, Step = "0008"', "DPROPERTY 'Value' at line 10"
+            prop, parse_property_annotation('Edit, Step = "0008"'), "DPROPERTY 'Value' at line 10"
         )
         assert prop.typed_metadata is not None
         assert prop.typed_metadata.step == "8"
 
     def test_nontransactional_and_transient_flags_are_independent(self):
-        assert property_parser._property_flags_from_annotation("DPROPERTY, NonTransactional") == "Durin::EPropertyFlags::NonTransactional"
-        flags = property_parser._property_flags_from_annotation("DPROPERTY, Transient, NonTransactional")
+        entries = parse_property_annotation("NonTransactional").entries
+        assert property_parser._property_flags(entries) == "Durin::EPropertyFlags::NonTransactional"
+        flags = property_parser._property_flags(parse_property_annotation("Transient, NonTransactional").entries)
         assert "Durin::EPropertyFlags::Transient" in flags
         assert "Durin::EPropertyFlags::NonTransactional" in flags
 
     @pytest.mark.parametrize("similar_flag", ["ReadOnlyForTest", "NonTransactionalForTest"])
     def test_script_read_write_conflicts_require_exact_flags(self, similar_flag):
-        annotation = "DPROPERTY, Edit, ScriptReadWrite"
-        flags = property_parser._property_flags_from_annotation(annotation)
+        annotation = parse_property_annotation("Edit, ScriptReadWrite")
+        flags = property_parser._property_flags(annotation.entries)
         prop = ReflectedPropertyInfo(
             "Value", ValueType("Int32"), flags=f"{flags} | Durin::EPropertyFlags::{similar_flag}"
         )
@@ -346,8 +346,8 @@ class TestReflectionProperties:
         [("Deprecated", "EditorOnly"), ("EditorOnly", "Deprecated")],
     )
     def test_deprecated_editor_only_property_is_accepted(self, specifiers):
-        annotation = "DPROPERTY, " + ", ".join(specifiers)
-        flags = property_parser._property_flags_from_annotation(annotation)
+        annotation = parse_property_annotation(", ".join(specifiers))
+        flags = property_parser._property_flags(annotation.entries)
         prop = ReflectedPropertyInfo("Value_DEPRECATED", ValueType("Int32"), flags=flags)
 
         property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value_DEPRECATED'")
@@ -359,13 +359,14 @@ class TestReflectionProperties:
     @pytest.mark.parametrize(
         ("name", "annotation", "diagnostic"),
         [
-            ("Old", "DPROPERTY, Deprecated", "must end in _DEPRECATED"),
-            ("Old_DEPRECATED", 'DPROPERTY, Deprecated, MigratesTo = "Value"', "does not accept migration metadata"),
-            ("Old_DEPRECATED", "DPROPERTY, Deprecated, Edit", "cannot be combined with Edit or Transient"),
+            ("Old", "Deprecated", "must end in _DEPRECATED"),
+            ("Old_DEPRECATED", 'Deprecated, MigratesTo = "Value"', "does not accept migration metadata"),
+            ("Old_DEPRECATED", "Deprecated, Edit", "cannot be combined with Edit or Transient"),
         ],
     )
     def test_invalid_deprecated_routes_have_stable_diagnostics(self, name, annotation, diagnostic):
-        prop = ReflectedPropertyInfo(name, ValueType("Int32"), flags=property_parser._property_flags_from_annotation(annotation))
+        annotation = parse_property_annotation(annotation)
+        prop = ReflectedPropertyInfo(name, ValueType("Int32"), flags=property_parser._property_flags(annotation.entries))
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
             property_parser._apply_property_annotation(prop, annotation, f"DPROPERTY '{name}' at line 12")
 
@@ -714,7 +715,7 @@ class TestReflectionProperties:
         )
 
         with pytest.raises(ValueError, match=r"\[DHT-WEAK007\].*must be explicitly Transient"):
-            property_parser._apply_property_annotation(prop, "DPROPERTY", "DPROPERTY 'Value'")
+            property_parser._apply_property_annotation(prop, parse_property_annotation(""), "DPROPERTY 'Value'")
 
     @pytest.mark.parametrize(
         ("spelling", "diagnostic"),
@@ -737,7 +738,7 @@ class TestReflectionProperties:
             name="Value", value_type=ValueType("WeakObject", "Durin::DObject"),
         )
         with pytest.raises(ValueError, match="DHT-WEAK007"):
-            property_parser._apply_property_annotation(prop, "DPROPERTY()", "DPROPERTY 'Value'")
+            property_parser._apply_property_annotation(prop, parse_property_annotation(""), "DPROPERTY 'Value'")
 
 
     @pytest.mark.parametrize(
