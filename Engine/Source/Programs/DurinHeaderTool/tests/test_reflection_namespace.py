@@ -17,7 +17,6 @@ from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
     _extract_header_export_symbols_impl,
-    extract_module_export_info,
     resolve_module_export_info,
 )
 from durin_header_tool.generators import module_reflection_files_generator as reflection_generator
@@ -34,16 +33,10 @@ from durin_header_tool.cache.phase_state import ReflectionPhaseState, save_refle
 from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
-    make_generated_enum_helper_name,
-    make_generated_helper_name,
 )
 from durin_header_tool.parser.reflection_parser import (
-    _make_property_from_spelling,
-    _make_property_from_type,
     _parse_translation_unit,
     _scan_generated_body_line,
-    _validate_explicit_container_spelling,
-    _validate_soft_object_spelling,
     make_dht_parse_source,
     parse_reflection_header,
 )
@@ -52,7 +45,6 @@ from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
     resolve_symbol,
-    resolved_symbol_dependencies_for_header,
 )
 from durin_header_tool.resolver import reflection_resolver
 from durin_header_tool.writers.reflection_source_writer import (
@@ -62,7 +54,7 @@ from durin_header_tool.writers.reflection_source_writer import (
 )
 
 
-from reflection_test_support import reflection_fixture
+from reflection_test_support import reflection_fixture, _make_property_from_spelling
 
 
 class TestNamespaceAwareResolution:
@@ -132,8 +124,45 @@ class TestNamespaceAwareResolution:
             "Values", "std::unordered_map<EMode, std::vector<FData>>", symbols,
             declaring_namespace="Durin::Gameplay",
         )
-        assert prop.key.referenced_enum_type == "Durin::Gameplay::EMode"
-        assert prop.value.inner.referenced_struct_type == "Durin::Gameplay::FData"
+        assert prop.key.referenced_type == "Durin::Gameplay::EMode"
+        assert prop.value.inner.referenced_type == "Durin::Gameplay::FData"
+
+    @pytest.mark.parametrize(("argument", "cpp_argument", "factory"), [
+        ("AActor*", "Durin::AActor*", "Raw<Durin::AActor>"),
+        ("TObjectPtr<AActor>", "Durin::TObjectPtr<Durin::AActor>", "ObjectPtr<Durin::AActor>"),
+        ("TSoftObjectPtr<::Other::AActor>", "Durin::TSoftObjectPtr<Other::AActor>",
+         "Create<Durin::TSoftObjectPtr<Other::AActor>>"),
+        ("TWeakObjectPtr<AActor>", "Durin::TWeakObjectPtr<Durin::AActor>",
+         "Create<Durin::TWeakObjectPtr<Durin::AActor>>"),
+    ])
+    def test_writer_uses_resolved_nested_types(self, symbols, argument, cpp_argument, factory):
+        from durin_header_tool.model.reflection_info import ReflectedClassInfo
+        from durin_header_tool.writers.reflection_property_writer import _property_definitions
+
+        owner = ReflectedClassInfo("AOwner", "Durin::Gameplay", "Durin::Gameplay::AOwner",
+                                   "Owner.h", "FIXTURE_API")
+        spelling = f"std::vector<std::unordered_map<EMode, std::vector<{argument}>>>"
+        prop = _make_property_from_spelling("Items", spelling, symbols, declaring_namespace=owner.namespace)
+        expected_map = f"std::unordered_map<Durin::Gameplay::EMode, std::vector<{cpp_argument}>>"
+        assert prop.cpp_type == f"std::vector<{expected_map}>"
+        assert prop.inner.cpp_type == expected_map
+        assert prop.inner.value.inner.cpp_type == cpp_argument
+
+        cpp = _property_definitions(owner, prop, symbols)
+        assert f"ResolveMapOps<{expected_map}>" in cpp
+        assert f"ResolveArrayOps<std::vector<{cpp_argument}>>" in cpp
+        assert "ResolveArrayOps<std::remove_extent_t<decltype(((Durin::Gameplay::AOwner*)0)->Items)>>" in cpp
+        assert "::Durin::Gameplay::Z_Construct_DEnum_EMode" in cpp
+        assert factory in cpp
+
+    def test_global_property_target_is_not_rebound_to_nearer_symbol(self, symbols):
+        symbols["APawn"] = self._symbol("APawn")
+        prop = _make_property_from_spelling(
+            "Values", "std::vector<TObjectPtr<::APawn>>", symbols,
+            declaring_namespace="Durin::Gameplay",
+        )
+        assert prop.inner.referenced_type == "APawn"
+        assert prop.cpp_type == "std::vector<Durin::TObjectPtr<::APawn>>"
 
     def test_unresolved_diagnostic_is_source_qualified_and_sorted(self, symbols):
         from durin_header_tool.model.reflection_info import ReflectedClassInfo, ReflectedHeaderInfo
@@ -144,7 +173,7 @@ class TestNamespaceAwareResolution:
             header="Derived.h", api="FIXTURE_API", base_qualified_name="AMissing",
         )
         header = ReflectedHeaderInfo(
-            "Fixture", "Derived.h", Path("Derived.h"), "Derived.h", "FID",
+            "Fixture", "Derived.h", "Derived.h", "FID",
             classes=[class_info],
         )
         with pytest.raises(ValueError) as raised:
@@ -323,7 +352,7 @@ namespace Beta
             mock.patch.object(configs, "get_module_config", return_value=config),
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
             mock.patch.object(utils, "get_module_dht_output_dir", return_value=self.dht_output_dir),
-            mock.patch("durin_header_tool.parser.reflection_parser._make_property", return_value=None),
+            mock.patch("durin_header_tool.parser.property_parser._get_annotation", return_value=""),
         ):
             header_info = parse_reflection_header("Fixture", header)
 

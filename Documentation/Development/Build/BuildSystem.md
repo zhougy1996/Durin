@@ -83,8 +83,10 @@ Reflected modules also keep two persistent phase-state bundles under
 checksummed canonical JSON records. Their
 identity includes the DHT and native-libclang SHA-256 fingerprints, platform, runtime
 variant, module, normalized logical header, current header content, and the
-phase-specific parser/generator context. Reflection entries additionally key
-the complete canonical available-symbol export set. Ordinary included-header
+phase-specific parser/generator context. Reflection state v3 stores export file
+digests once per module. Each header record holds generated text and counts.
+Older reflection results are regenerated while the output inventory remains
+available for stale-file cleanup. Ordinary included-header
 contents are intentionally absent because DHT parses each reflected header
 against its hermetic prelude and exported-symbol model.
 
@@ -167,8 +169,11 @@ per configuration and passes that fingerprint to every export/reflection command
 direct DHT invocations fall back to hashing the library locally. Schema,
 parser/generator context, native-libclang content,
 platform, runtime variant, and current-header content changes likewise miss
-deterministically. Export semantic changes invalidate only reflection records
-whose resolved-symbol dependency snapshots changed.
+deterministically. A change to the set or digest of any tracked export,
+including the module's own export, invalidates every reflected header in that
+module. A newly exported name can shadow an earlier unqualified lookup even
+when the previous target is unchanged. With stable exports and generation
+context, an isolated header edit only requires parsing that header.
 
 DHT's hermetic parser context also derives predefined platform/compiler macros
 from its declared target. Win64 defines the repository's MSVC/Win32 parser

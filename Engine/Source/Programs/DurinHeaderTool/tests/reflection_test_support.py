@@ -16,8 +16,7 @@ from durin_header_tool import config as configs
 from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
-    _extract_header_export_symbols_impl,
-    extract_module_export_info,
+    extract_header_export_symbols,
     resolve_module_export_info,
 )
 from durin_header_tool.generators import module_reflection_files_generator as reflection_generator
@@ -34,16 +33,10 @@ from durin_header_tool.cache.phase_state import ReflectionPhaseState, save_refle
 from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
-    make_generated_enum_helper_name,
-    make_generated_helper_name,
 )
 from durin_header_tool.parser.reflection_parser import (
-    _make_property_from_spelling,
-    _make_property_from_type,
     _parse_translation_unit,
     _scan_generated_body_line,
-    _validate_explicit_container_spelling,
-    _validate_soft_object_spelling,
     make_dht_parse_source,
     parse_reflection_header,
 )
@@ -52,7 +45,6 @@ from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
     resolve_symbol,
-    resolved_symbol_dependencies_for_header,
 )
 from durin_header_tool.resolver import reflection_resolver
 from durin_header_tool.writers.reflection_source_writer import (
@@ -387,9 +379,7 @@ struct Durin::TDStructOpsTraits<Fixture::FMalformedEquality>
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
             mock.patch.object(utils, "get_module_dht_output_dir", return_value=cls.dht_output_dir),
         ):
-            cls.export_info = extract_module_export_info("Fixture")
-            cls.symbols = dict(cls.export_info.Symbols)
-            cls.symbols.update({
+            dependencies = {
                 "Durin::DObject": ExportedSymbolInfo(
                     Kind="class", ShortName="DObject", Namespace="Durin", QualifiedName="Durin::DObject",
                     Header="DObject/Object.h", API="COREDOBJECT_API",
@@ -406,11 +396,27 @@ struct Durin::TDStructOpsTraits<Fixture::FMalformedEquality>
                     Kind="struct", ShortName="FLinearColor", Namespace="Durin", QualifiedName="Durin::FLinearColor",
                     Header="DObject/MathStructs.h", API="COREDOBJECT_API",
                 ),
-            })
+            }
+            raw = extract_header_export_symbols("Fixture", cls.header)
+            cls.export_info = resolve_module_export_info("Fixture", {cls.header: raw}, dependencies)
+            cls.symbols = {**dependencies, **cls.export_info.Symbols}
             cls.header_info = parse_reflection_header("Fixture", cls.header, exported_symbols=cls.symbols)
+            resolve_header_symbols(cls.header_info, cls.symbols)
             cls.generated_cpp = generate_cpp_content(cls.header_info, cls.symbols)
 
 
 @pytest.fixture(scope="class")
 def reflection_fixture(request, tmp_path_factory):
     build_reflection_fixture(request.cls, tmp_path_factory.mktemp("dht-reflection"))
+
+
+def _make_property_from_spelling(name, spelling, symbols, *, declaring_namespace="", array_dim=1):
+    from durin_header_tool.parser.property_parser import _classify_type, _build_property
+    from durin_header_tool.resolver.reflection_resolver import resolve_property_types
+
+    selected = _classify_type(spelling, symbols, declaring_namespace)
+    if selected:
+        prop = _build_property(name, selected, array_dim=array_dim)
+        resolve_property_types(prop, symbols or {}, declaring_namespace, "Fixture.h", "Fixture")
+        return prop
+    return None

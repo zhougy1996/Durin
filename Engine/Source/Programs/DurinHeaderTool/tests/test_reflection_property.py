@@ -17,7 +17,6 @@ from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
     _extract_header_export_symbols_impl,
-    extract_module_export_info,
     resolve_module_export_info,
 )
 from durin_header_tool.generators import module_reflection_files_generator as reflection_generator
@@ -35,17 +34,10 @@ from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
     ReflectedPropertyInfo,
-    make_generated_enum_helper_name,
-    make_generated_helper_name,
 )
 from durin_header_tool.parser.reflection_parser import (
-    _make_property_from_spelling,
-    _make_property_from_type,
     _parse_translation_unit,
     _scan_generated_body_line,
-    _validate_explicit_container_spelling,
-    _validate_soft_object_spelling,
-    _validate_weak_object_spelling,
     _validate_property_legacy_names,
     make_dht_parse_source,
     parse_reflection_header,
@@ -55,7 +47,6 @@ from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
     resolve_symbol,
-    resolved_symbol_dependencies_for_header,
 )
 from durin_header_tool.resolver import reflection_resolver
 from durin_header_tool.writers.reflection_source_writer import (
@@ -65,7 +56,7 @@ from durin_header_tool.writers.reflection_source_writer import (
 )
 
 
-from reflection_test_support import reflection_fixture
+from reflection_test_support import reflection_fixture, _make_property_from_spelling
 
 
 @pytest.mark.usefixtures("reflection_fixture")
@@ -80,32 +71,39 @@ class TestReflectionProperties:
         with (
             mock.patch.object(
                 property_parser,
-                "_soft_object_alias_names",
-                wraps=property_parser._soft_object_alias_names,
-            ) as soft_aliases,
-            mock.patch.object(
-                property_parser,
-                "_weak_object_alias_names",
-                wraps=property_parser._weak_object_alias_names,
-            ) as weak_aliases,
+                "_object_wrapper_alias_names",
+                wraps=property_parser._object_wrapper_alias_names,
+            ) as aliases,
             mock.patch.object(configs, "get_module_config", return_value=self.module_config),
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
         ):
             parse_reflection_header("Fixture", self.header, exported_symbols=self.symbols)
 
-        soft_aliases.assert_called_once()
-        weak_aliases.assert_called_once()
+        assert [call.args[1].template_name for call in aliases.call_args_list] == [
+            "TSoftObjectPtr", "TWeakObjectPtr",
+        ]
 
     def test_property_annotation_entries_are_parsed_once(self):
         annotation = 'DPROPERTY, Edit, DisplayName = "Value"'
         property_parser._annotation_entries.cache_clear()
 
-        prop = ReflectedPropertyInfo("Value", "float", "Float")
+        prop = ReflectedPropertyInfo("Value", "Float")
         property_parser._apply_property_annotation(prop, annotation)
 
-        cache_info = property_parser._annotation_entries.cache_info()
-        assert cache_info.misses == 1
-        assert cache_info.hits >= 4
+        assert property_parser._annotation_entries(annotation) == (("Edit", None), ("DisplayName", '"Value"'))
+        assert property_parser._annotation_entries.cache_info().misses == 1
+
+    def test_metadata_keeps_quoted_delimiters_and_extension_order(self):
+        annotation = (
+            'DPROPERTY, ToolTip="x=1, y=2", Category="A=B", ScriptName="Alias", '
+            'LegacyNames="Old;Older", MetaData="Hint=a=b;Visible"'
+        )
+        prop = ReflectedPropertyInfo("Value", "Float")
+        property_parser._apply_property_annotation(prop, annotation)
+        assert prop.typed_metadata.tooltip == "x=1, y=2"
+        assert prop.typed_metadata.category == "A=B"
+        assert prop.legacy_names == ["Old", "Older"]
+        assert prop.metadata == [("Hint", "a=b"), ("Visible", "true"), ("ScriptName", "Alias")]
 
     @pytest.mark.parametrize("spelling", ["uint32", "::uint32"])
     def test_fixed_width_integer_spellings_use_global_canonical_type(self, spelling):
@@ -113,8 +111,7 @@ class TestReflectionProperties:
 
         assert prop is not None
         assert prop.kind == "UInt32"
-        assert prop.element_size == "sizeof(::uint32)"
-        assert property_parser._cpp_type_spelling(spelling, None) == "::uint32"
+        assert prop.cpp_type == "::uint32"
 
     def test_property_legacy_names_are_generated_as_first_class_descriptor_data(self):
         statics = "Z_Construct_DClass_ASampleActor_Statics"
@@ -132,21 +129,21 @@ class TestReflectionProperties:
         [
             (
                 [
-                    ReflectedPropertyInfo("Current", "float", "Float", legacy_names=["Current"])
+                    ReflectedPropertyInfo("Current", "Float", legacy_names=["Current"])
                 ],
                 "LegacyNames must not contain the current property name",
             ),
             (
                 [
-                    ReflectedPropertyInfo("First", "float", "Float", legacy_names=["Second"]),
-                    ReflectedPropertyInfo("Second", "float", "Float"),
+                    ReflectedPropertyInfo("First", "Float", legacy_names=["Second"]),
+                    ReflectedPropertyInfo("Second", "Float"),
                 ],
                 "collides with a current property name",
             ),
             (
                 [
-                    ReflectedPropertyInfo("First", "float", "Float", legacy_names=["Old"]),
-                    ReflectedPropertyInfo("Second", "float", "Float", legacy_names=["Old"]),
+                    ReflectedPropertyInfo("First", "Float", legacy_names=["Old"]),
+                    ReflectedPropertyInfo("Second", "Float", legacy_names=["Old"]),
                 ],
                 "share legacy name 'Old'",
             ),
@@ -181,7 +178,6 @@ class TestReflectionProperties:
                 QualifiedName="Beta::EMode",
                 Header="Beta.h",
                 API="BETA_API",
-                UnderlyingSize=4,
             ),
             "Alpha::EMode": ExportedSymbolInfo(
                 Kind="enum",
@@ -190,18 +186,17 @@ class TestReflectionProperties:
                 QualifiedName="Alpha::EMode",
                 Header="Alpha.h",
                 API="ALPHA_API",
-                UnderlyingSize=4,
             ),
         }
 
         assert _make_property_from_spelling("Data", "FData", symbols) is None
         assert _make_property_from_spelling("Mode", "EMode", symbols) is None
         assert (
-            _make_property_from_spelling("Data", "Alpha::FData", symbols).referenced_struct_type
+            _make_property_from_spelling("Data", "Alpha::FData", symbols).referenced_type
             == "Alpha::FData"
         )
         assert (
-            _make_property_from_spelling("Mode", "Alpha::EMode", symbols).referenced_enum_type
+            _make_property_from_spelling("Mode", "Alpha::EMode", symbols).referenced_type
             == "Alpha::EMode"
         )
 
@@ -222,7 +217,6 @@ class TestReflectionProperties:
             QualifiedName="Alpha::EMode",
             Header="Alpha.h",
             API="ALPHA_API",
-            UnderlyingSize=4,
         )
         symbols = {
             struct_symbol.QualifiedName: struct_symbol,
@@ -234,7 +228,7 @@ class TestReflectionProperties:
         struct_type.get_canonical.return_value.spelling = "Alpha::FData"
         struct_type.get_declaration.return_value.kind = clang.cindex.CursorKind.STRUCT_DECL
         struct_type.get_size.return_value = 16
-        ast_struct = _make_property_from_type("Data", struct_type, symbols)
+        ast_struct = property_parser._classify_ast_type(struct_type, symbols, "")
         source_struct = _make_property_from_spelling("Data", "Alpha::FData", symbols)
 
         enum_type = mock.Mock()
@@ -249,16 +243,16 @@ class TestReflectionProperties:
             "_qualified_name",
             return_value="Alpha::EMode",
         ):
-            ast_enum = _make_property_from_type("Mode", enum_type, symbols)
+            ast_enum = property_parser._classify_ast_type(enum_type, symbols, "")
         source_enum = _make_property_from_spelling("Mode", "Alpha::EMode", symbols)
 
-        assert (ast_struct.kind, ast_struct.referenced_struct_type) == (
+        assert (ast_struct.kind, ast_struct.target) == (
             source_struct.kind,
-            source_struct.referenced_struct_type,
+            source_struct.referenced_type,
         )
-        assert (ast_enum.kind, ast_enum.referenced_enum_type) == (
+        assert (ast_enum.kind, ast_enum.target) == (
             source_enum.kind,
-            source_enum.referenced_enum_type,
+            source_enum.referenced_type,
         )
 
 
@@ -323,7 +317,7 @@ class TestReflectionProperties:
     )
     def test_invalid_typed_metadata_has_stable_diagnostics(self, annotation, diagnostic):
         flags = property_parser._property_flags_from_annotation(annotation)
-        prop = ReflectedPropertyInfo("Value", "float", "Float", flags=flags)
+        prop = ReflectedPropertyInfo("Value", "Float", flags=flags)
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
             property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value' at line 7")
 
@@ -336,7 +330,7 @@ class TestReflectionProperties:
         ],
     )
     def test_invalid_property_specifiers_have_stable_diagnostics(self, annotation, diagnostic):
-        prop = ReflectedPropertyInfo("Value", "float", "Float")
+        prop = ReflectedPropertyInfo("Value", "Float")
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
             property_parser._apply_property_annotation(
                 prop, annotation, "DPROPERTY 'Value' at line 8"
@@ -344,7 +338,7 @@ class TestReflectionProperties:
 
 
     def test_integer_metadata_preserves_full_uint64_range(self):
-        prop = ReflectedPropertyInfo("Value", "uint64", "UInt64", flags="Durin::EPropertyFlags::Edit")
+        prop = ReflectedPropertyInfo("Value", "UInt64", flags="Durin::EPropertyFlags::Edit")
         property_parser._apply_property_annotation(
             prop,
             'DPROPERTY, Edit, ClampMin = "0", ClampMax = "18446744073709551615"',
@@ -354,7 +348,7 @@ class TestReflectionProperties:
         assert prop.typed_metadata.clamp_max == "18446744073709551615"
 
     def test_integer_metadata_canonicalizes_leading_zeroes(self):
-        prop = ReflectedPropertyInfo("Value", "uint64", "UInt64", flags="Durin::EPropertyFlags::Edit")
+        prop = ReflectedPropertyInfo("Value", "UInt64", flags="Durin::EPropertyFlags::Edit")
         property_parser._apply_property_annotation(
             prop, 'DPROPERTY, Edit, Step = "0008"', "DPROPERTY 'Value' at line 10"
         )
@@ -372,7 +366,7 @@ class TestReflectionProperties:
         annotation = "DPROPERTY, Edit, ScriptReadWrite"
         flags = property_parser._property_flags_from_annotation(annotation)
         prop = ReflectedPropertyInfo(
-            "Value", "int32", "Int32", flags=f"{flags} | Durin::EPropertyFlags::{similar_flag}"
+            "Value", "Int32", flags=f"{flags} | Durin::EPropertyFlags::{similar_flag}"
         )
 
         property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value'")
@@ -393,7 +387,7 @@ class TestReflectionProperties:
     def test_deprecated_editor_only_property_is_accepted(self, specifiers):
         annotation = "DPROPERTY, " + ", ".join(specifiers)
         flags = property_parser._property_flags_from_annotation(annotation)
-        prop = ReflectedPropertyInfo("Value_DEPRECATED", "int32", "Int32", flags=flags)
+        prop = ReflectedPropertyInfo("Value_DEPRECATED", "Int32", flags=flags)
 
         property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value_DEPRECATED'")
 
@@ -410,7 +404,7 @@ class TestReflectionProperties:
         ],
     )
     def test_invalid_deprecated_routes_have_stable_diagnostics(self, name, annotation, diagnostic):
-        prop = ReflectedPropertyInfo(name, "int32", "Int32", flags=property_parser._property_flags_from_annotation(annotation))
+        prop = ReflectedPropertyInfo(name, "Int32", flags=property_parser._property_flags_from_annotation(annotation))
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
             property_parser._apply_property_annotation(prop, annotation, f"DPROPERTY '{name}' at line 12")
 
@@ -700,6 +694,12 @@ class TestReflectionProperties:
         assert "std::vector" not in alias_definition
 
 
+    def test_map_children_precede_parents_in_declarations_and_definitions(self):
+        names = ["SoftLists_Key", "SoftLists_Value_Inner", "SoftLists_Value", "SoftLists"]
+        for pattern in (" NewProp_{};", "::NewProp_{} ="):
+            offsets = [self.generated_cpp.index(pattern.format(name)) for name in names]
+            assert offsets == sorted(offsets)
+
     def test_soft_objects_emit_typed_expected_class_metadata_without_generic_placeholders(self):
         shape_info = next(info for info in self.header_info.classes if info.short_name == "AContainerShapes")
         properties = {prop.name: prop for prop in shape_info.properties}
@@ -748,7 +748,7 @@ class TestReflectionProperties:
 
     def test_weak_object_requires_exact_transient_flag(self):
         prop = ReflectedPropertyInfo(
-            "Value", "Durin::TWeakObjectPtr<Durin::DObject>", "WeakObject",
+            "Value", "WeakObject",
             flags="Durin::EPropertyFlags::TransientForTest",
         )
 
@@ -768,13 +768,12 @@ class TestReflectionProperties:
     )
     def test_unsupported_weak_object_forms_have_stable_diagnostics(self, spelling, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            _validate_weak_object_spelling(spelling, "Value", 23, self.symbols)
+            property_parser._classify_type(spelling, self.symbols, "", location="DPROPERTY 'Value' at line 23")
 
 
     def test_non_transient_weak_property_is_rejected(self):
         prop = ReflectedPropertyInfo(
-            name="Value", type_name="Durin::TWeakObjectPtr<Durin::DObject>",
-            kind="WeakObject", referenced_type="Durin::DObject",
+            name="Value", kind="WeakObject", referenced_type="Durin::DObject",
         )
         with pytest.raises(ValueError, match="DHT-WEAK007"):
             property_parser._apply_property_annotation(prop, "DPROPERTY()", "DPROPERTY 'Value'")
@@ -823,14 +822,20 @@ class TestReflectionProperties:
     )
     def test_unsupported_soft_object_forms_have_stable_diagnostics(self, spelling, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            _validate_soft_object_spelling(spelling, "Value", 23, self.symbols)
+            property_parser._classify_type(spelling, self.symbols, "", location="DPROPERTY 'Value' at line 23")
 
 
     @pytest.mark.parametrize(
-        "declaration",
-        ["FSoftAlias Value;", "std::vector<FSoftAlias> Value;"],
+        ("declaration", "kind"),
+        [
+            ("FSoftAlias Value;", "Soft"),
+            ("std::vector<FSoftAlias> Value;", "Soft"),
+            ("FWeakAlias Value;", "Weak"),
+            ("std::unordered_map<FSoftAlias, FWeakAlias> Value;", "Soft"),
+            ("std::unordered_map<Durin::FSoftObjectPtr, FWeakAlias> Value;", "Weak"),
+        ],
     )
-    def test_soft_object_alias_is_rejected_before_cpp_generation(self, declaration):
+    def test_wrapper_alias_diagnostics_precede_spelling_checks(self, declaration, kind):
         header = "Public/UnsupportedSoftAlias.h"
         header_path = self.module_dir / header
         header_path.write_text(
@@ -838,6 +843,7 @@ class TestReflectionProperties:
 namespace Fixture
 {
     using FSoftAlias = Durin::TSoftObjectPtr<Durin::DObject>;
+    using FWeakAlias = Durin::TWeakObjectPtr<Durin::DObject>;
     DSTRUCT()
     struct FUnsupportedSoftAlias
     {
@@ -856,8 +862,8 @@ namespace Fixture
             pytest.raises(
                 ValueError,
                 match=re.escape(
-                    "[DHT-SOFT002] DPROPERTY 'Value' at line 10: aliases of "
-                    "TSoftObjectPtr<T> are unsupported; spell the template directly"
+                    f"[DHT-{kind.upper()}002] DPROPERTY 'Value' at line 11: aliases of "
+                    f"T{kind}ObjectPtr<T> are unsupported; spell the template directly"
                 ),
             ),
         ):
@@ -877,7 +883,7 @@ namespace Fixture
     )
     def test_unsupported_container_forms_have_stable_diagnostics(self, spelling, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            _validate_explicit_container_spelling(spelling, "Value", 17)
+            property_parser._classify_type(spelling, self.symbols, "", location="DPROPERTY 'Value' at line 17")
 
 
     def test_unsupported_container_diagnostic_precedes_cpp_generation(self):
@@ -958,7 +964,7 @@ namespace Fixture
             prop = _make_property_from_spelling("Value", f"Durin::{source_type}", symbols)
             assert prop is not None
             assert prop.kind == "Struct"
-            assert symbols[prop.referenced_struct_type].generated_symbol.helper_reference == f"::Durin::Z_Construct_DStruct_{helper_type}"
+            assert symbols[prop.referenced_type].generated_symbol.helper_reference == f"::Durin::Z_Construct_DStruct_{helper_type}"
 
         for source_type in ("FVector3d", "FQuatf", "FMatrix4f"):
             qualified_name = f"Durin::{source_type}"

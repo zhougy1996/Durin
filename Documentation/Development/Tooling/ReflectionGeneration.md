@@ -2,7 +2,7 @@
 
 Summary: Define DurinHeaderTool parsing, symbol exports, and generated C++ contracts.
 
-Last reviewed: 2026-10-17
+Last reviewed: 2026-12-18
 
 ## Parsing Scope And Generated-File Naming
 
@@ -54,11 +54,16 @@ not affect the result.
 
 When libclang provides a declaration identity, DHT verifies it against the
 available reflected exports and required kind. Source spelling remains
-authoritative for explicit container shape, intrinsic Durin math aliases, and
-target-compiler `sizeof(...)` expressions. A `using` declaration written in the
+authoritative for explicit container shape and intrinsic Durin math aliases.
+A `using` declaration written in the
 reflected header can therefore participate through libclang, while an alias or
 namespace import supplied only by a stripped ordinary include remains outside
 the hermetic boundary and is rejected.
+
+Property template names may be separated from `<` by whitespace or comments.
+DHT checks the original arguments at each container level before stripping
+qualifiers. Soft and weak object properties require unqualified class targets
+both directly and inside vectors or map values.
 
 Clang translation units are parsed without function bodies. Reflection consumes
 declaration signatures, fields, constructor and destructor declarations, enum
@@ -83,6 +88,25 @@ context when include removal leaves the source unchanged. Conditional-branch
 masking creates a new context only when its text differs. Contexts are not cached across headers,
 parse calls, targets, or runtime variants, and explicit reuse with different
 source text is rejected.
+
+For each reflected class or struct, DHT matches direct `DPROPERTY` declarations
+to Clang fields by declaration line and name within the original record scope.
+Marker expansion can shift columns on the same line. Nested types and method
+bodies do not contribute fields to the enclosing record. DHT keeps Clang
+field order, then appends missing fields in source order. Source recovery
+accepts literal array extents and requires Clang to evaluate other extents.
+When both paths identify a reflected type, their identities must agree before
+DHT constructs the property and applies its annotation.
+
+Before emission, the resolver visits child properties first and builds each
+container's C++ spelling from its resolved arguments. A referenced class,
+struct or enum uses one export key for registration helpers and dependency
+tracking. Global targets retain the leading `::` in C++ so a nearer name
+cannot change the binding. The writer uses the resolved spelling for nested
+operations and the declared member's `decltype` for top-level operations.
+The parser keeps the original spelling for declaration diagnostics. The
+resolved property carries the C++ type and array extent. The target compiler
+determines element size, so DHT does not query Clang for field sizes.
 
 DFUNCTION parameter extraction separates the declaration from its default
 initializer tokens. Native default expressions do not participate in reflected
@@ -167,11 +191,11 @@ Each reflected module writes:
 <Module>.export
 ```
 
-The export file uses schema v12 JSON:
+The export file uses schema v13 JSON:
 
 ```json
 {
-  "SchemaVersion": 12,
+  "SchemaVersion": 13,
   "Module": "Engine",
   "Symbols": {
     "Durin::AActor": {
@@ -184,7 +208,10 @@ The export file uses schema v12 JSON:
       "NamespacePath": [
         { "Name": "Durin", "IsInline": false }
       ],
-      "BaseQualifiedName": "Durin::DObject"
+      "BaseQualifiedName": "Durin::DObject",
+      "IsScoped": false,
+      "UnderlyingType": "",
+      "Functions": []
     }
   }
 }
@@ -196,16 +223,30 @@ the same local and absolute C++ names through the central generated-symbol
 model. Exports are used for symbol resolution during parsing/generation, not as
 the full runtime reflection database.
 
+Export and reflection share declaration discovery and field validation.
+Export uses temporary field declarations to check annotations, nested weak
+references, legacy names, deprecations and script access. It skips property
+trees, field layout queries, constructor and destructor discovery, generated
+body locations and enum value tables. Enum annotations are still validated.
+Strict module export resolves inheritance and function signatures against
+the complete symbol set. Reflection uses those exports to finish field type
+resolution and construct the properties needed by the C++ writers.
+
 Class exports also contain `Functions`, a list of reflected method `Name`,
-`Signature`, `Virtual`, `Final`, and declaration `Line` summaries. Generated
-summaries also carry `Defaults`, an ordered list of tokenized native expressions
-or null for parameters without defaults. Omitted lists mean no declared defaults
-in handwritten summaries. Defaults affect dependency snapshots and regeneration,
-but not signature compatibility. DHT uses one
+`Signature`, `Virtual`, `Final`, and declaration `Line` summaries. The declaring
+module generates its abstract class flags and parameter default tables during
+full reflection. Editing a default expression regenerates the owner's code
+and preserves dependent caches when the exported summaries, including line
+numbers, stay unchanged. Enum forward declarations use `IsScoped` and
+`UnderlyingType`. The target compiler determines enum kind and size.
+
+DHT uses one
 native-signature validator for annotated declarations and unannotated overrides;
 it rejects incompatible hiding and overrides of reflected final declarations
-across header/module boundaries. All ancestor summaries enter
-a descendant header's incremental dependency snapshot. The hermetic synthetic
+across header/module boundaries. Tests and benchmarks use
+[`reflection_snapshots.py`](../../../Engine/Source/Programs/DurinHeaderTool/reflection_snapshots.py)
+to collect diagnostic dependencies from a resolved header and available symbols.
+Production generation uses module export digests for invalidation. The hermetic synthetic
 prelude exposes supported ancestor method declarations; ordinary includes and
 method bodies remain outside extraction. Generated invokers live inside the
 existing friended class statics helper and call selected typed member pointers. See
@@ -237,14 +278,14 @@ strict recursive objects: `Struct`/`Enum`/`Object`/`ObjectPtr`/`SoftObject`/`Wea
 `Name`, `Array` contains `Inner`, and `Map` contains `Key` and `Value`. Export
 resolution resolves names across the complete module/dependency symbol set;
 unreflected or wrong-kind references fail before generation. Function-only type
-dependencies enter incremental snapshots, including nested and return types.
+dependencies include nested and return types in these diagnostic snapshots.
 The hermetic prelude declares all referenced identities before ancestor methods.
 
-The public export contract uses schema v12. Private export-phase state v3
+Private export-phase state v4
 retains unresolved bare names as `Named` until the complete symbol set resolves
 them to `Struct` or `Enum`, including map keys. Resolved exports reject `Named`
-and unsupported map keys. Tool identity v37 and parser context v20 invalidate
-previous generated sources and cached parse models. Primitive spellings, object
+and unsupported map keys. Tool identity v38 invalidates previous generated
+sources and cached parse models. Primitive spellings, object
 wrappers, and reference qualifiers share the same function type definitions
 between parsing, synthetic ancestor declarations, and generated thunks.
 
@@ -264,7 +305,9 @@ Private generation-state ownership and invalidation follow
 private phase state. Unchanged public exports retain their bytes and timestamps.
 Export generation reparses only changed headers, reusing raw symbol projections
 (including empty ones) for other headers. Resolution merges the complete module
-projection and dependency exports in deterministic header/name order. Timestamp
+projection and dependency exports in deterministic header/name order. The
+export writer sorts JSON object keys recursively so fresh and cached function
+summaries produce identical bytes. Arrays preserve declaration order. Timestamp
 and size are a cheap guard for content hashing: touching unchanged content only
 refreshes cached filesystem metadata.
 
@@ -359,7 +402,7 @@ Generated enum sources additionally install an `FNativeEnumRegistration` keyed
 by the actual C++ enum RTTI identity. `StaticEnum<T>()` uses this resolver without
 requiring forward declarations of unscoped enums. The target compiler supplies
 the runtime enum underlying type and size through `NativeEnumUnderlyingType<T>()`
-and `sizeof(T)`; extraction-time values describe the hermetic parsing context.
+and `sizeof(T)`.
 The generated registration unregisters on module retirement. Function enum
 parameters and container keys use exact `DEnum` identity rather than integer
 coercion; soft/weak parameters use their existing typed property accessors and

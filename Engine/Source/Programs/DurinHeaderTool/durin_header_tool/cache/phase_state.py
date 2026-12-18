@@ -15,8 +15,8 @@ from durin_header_tool.model.reflection_generation import ReflectionHeaderGenera
 
 
 PHASE_STATE_ENVELOPE_SCHEMA_VERSION = 2
-EXPORT_PHASE_STATE_SCHEMA_VERSION = 3
-REFLECTION_PHASE_STATE_SCHEMA_VERSION = 2
+EXPORT_PHASE_STATE_SCHEMA_VERSION = 4
+REFLECTION_PHASE_STATE_SCHEMA_VERSION = 3
 
 
 def canonical_json_bytes(value: object) -> bytes:
@@ -86,9 +86,10 @@ class ExportPhaseState:
             "ResolvedExportDigest",
         }
         _require_exact_fields(data, expected, "export phase state")
+        if _integer(data, "SchemaVersion") != EXPORT_PHASE_STATE_SCHEMA_VERSION:
+            raise ValueError("Incompatible export phase state schema.")
         state = cls(
             module=_string(data, "Module"),
-            schema_version=_integer(data, "SchemaVersion"),
             tool_fingerprint=_string(data, "ToolFingerprint"),
             native_libclang_fingerprint=_string(data, "NativeLibClangFingerprint"),
             platform=_string(data, "Platform"),
@@ -192,6 +193,10 @@ class ReflectionPhaseState:
             _nonempty_key(header, "ReflectHeaders"): FileFingerprint.from_json(raw)
             for header, raw in raw_fingerprints.items()
         }
+        # Keep output ownership for stale-file cleanup across schema changes.
+        # The generator rejects all cached work when the schema differs.
+        if state.schema_version != REFLECTION_PHASE_STATE_SCHEMA_VERSION:
+            return state
         raw_results = data["ResultsByHeader"]
         if not isinstance(raw_results, dict):
             raise ValueError("Reflection phase ResultsByHeader must be an object.")

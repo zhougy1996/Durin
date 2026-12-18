@@ -1,7 +1,9 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 import re
 
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
+from durin_header_tool.parser.script_exposure import script_exposure
 from durin_header_tool.parser.source_context import HeaderSourceContext, source_context_for
 
 _INCLUDE_PATTERN = re.compile(r'^[ \t]*#[ \t]*include\b[^\r\n]*$', re.MULTILINE)
@@ -25,6 +27,15 @@ class _ClassSpecifiers:
 def _annotation_payload(prefix: str, payload: str) -> str:
     payload = payload.strip().replace("\\", "\\\\").replace('"', '\\"')
     return f'{prefix},{payload}' if payload else prefix
+
+
+def annotation_fields(entries: Iterable[str]) -> tuple[tuple[str, str | None], ...]:
+    # Preserve duplicates and distinguish bare flags from explicitly empty values.
+    fields = []
+    for entry in entries:
+        key, sep, value = entry.partition("=")
+        fields.append((key.strip(), value.strip() if sep else None))
+    return tuple(fields)
 
 
 def _macro_arguments(payload: str, location: str) -> list[str]:
@@ -91,7 +102,7 @@ def _display_name_from_payload(payload: str, macro_name: str, line: int, column:
     if not payload.strip():
         return ""
 
-    entries = _macro_arguments(payload, location)
+    fields = annotation_fields(_macro_arguments(payload, location))
 
     display_name = ""
     seen_keys: set[str] = set()
@@ -100,18 +111,19 @@ def _display_name_from_payload(payload: str, macro_name: str, line: int, column:
         if macro_name in ("DSTRUCT", "DENUM")
         else ("DisplayName",)
     )
-    for raw_entry in entries:
-        entry = raw_entry.strip()
-        if not entry:
+    checked_script = False
+    for key, raw_value in fields:
+        if not key and raw_value is None:
             raise ValueError(f"{location}: empty metadata entry")
-        key, separator, raw_value = entry.partition("=")
-        key = key.strip()
         if key.startswith("Script"):
-            from durin_header_tool.parser.script_exposure import script_exposure
-            allowed = {"ScriptType", "ScriptName", "ScriptNoExport"} if macro_name in ("DSTRUCT", "DENUM") else {"ScriptName", "ScriptNoExport"}
-            script_exposure(entries, allowed, location)
+            if not checked_script:
+                allowed = {"ScriptName", "ScriptNoExport"}
+                if macro_name in ("DSTRUCT", "DENUM"):
+                    allowed.add("ScriptType")
+                script_exposure(fields, allowed, location)
+                checked_script = True
             continue
-        if not separator:
+        if raw_value is None:
             raise ValueError(f"{location}: metadata '{key}' requires = \"...\"")
         if key not in allowed_keys:
             raise ValueError(f"{location}: unsupported metadata key '{key}'")
@@ -122,7 +134,6 @@ def _display_name_from_payload(payload: str, macro_name: str, line: int, column:
             _qualified_name_list(raw_value, key, location)
             continue
 
-        raw_value = raw_value.strip()
         match = re.fullmatch(r'"((?:\\.|[^"\\])*)"', raw_value)
         if not match:
             raise ValueError(f"{location}: DisplayName requires a quoted string")

@@ -1,4 +1,5 @@
 """The deliberately small native function signature contract."""
+from durin_header_tool.parser.annotation_rewriter import annotation_fields
 from durin_header_tool.parser.script_exposure import script_exposure
 import re
 
@@ -13,18 +14,17 @@ from durin_header_tool.parser.property_parser import _split_template_args
 
 
 def function_metadata(payload: str, location: str) -> dict:
-    result = script_exposure(CppSourceScanner(payload).split_macro_arguments(), {"ScriptCallable", "ScriptName", "ScriptNoExport"}, location)
-    for entry in CppSourceScanner(payload).split_macro_arguments():
-        key, separator, value = entry.strip().partition("=")
-        key = key.strip()
+    fields = annotation_fields(CppSourceScanner(payload).split_macro_arguments())
+    result = script_exposure(fields, {"ScriptCallable", "ScriptName", "ScriptNoExport"}, location)
+    for key, value in fields:
         if key.startswith("Script"):
             continue
         if key in result:
             raise ValueError(f"{location}: duplicate {key}")
-        if key == "CallInEditor" and not separator:
+        if key == "CallInEditor" and value is None:
             result[key] = True
-        elif key in ("Category", "DisplayName", "ToolTip") and separator:
-            match = re.fullmatch(r'"((?:\\.|[^"\\])*)"', value.strip())
+        elif key in ("Category", "DisplayName", "ToolTip") and value is not None:
+            match = re.fullmatch(r'"((?:\\.|[^"\\])*)"', value)
             if not match:
                 raise ValueError(f"{location}: {key} requires a quoted string")
             result[key] = CppSourceScanner.unescape_string_literal(match.group(1))
@@ -105,7 +105,7 @@ def _parse_value_spelling(spelling, *, allow_unknown, depth=0):
     return None
 
 
-def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace="", allow_unknown=False):
+def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace="", export_mode=False):
     """One signature contract for annotations and unannotated inherited methods."""
     if member.kind != clang.CursorKind.CXX_METHOD:
         return None
@@ -156,7 +156,7 @@ def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=
             if token in (";", "override", "final", "noexcept", "="):
                 break
             prefix.append(token)
-    context = dict(symbols=symbols, namespace=namespace, allow_unknown=allow_unknown)
+    context = dict(symbols=symbols, namespace=namespace, allow_unknown=export_mode)
     result = _value_type(prefix, allow_reference=False, **context)
     if not result:
         return None
@@ -176,7 +176,9 @@ def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=
         default_expression = None
         if "=" in parameter_tokens:
             equals = parameter_tokens.index("=")
-            default_expression = " ".join(parameter_tokens[equals + 1:])
+            # Exports and override checks need only the declaration before '='.
+            if require_concrete and not export_mode:
+                default_expression = " ".join(parameter_tokens[equals + 1:])
             parameter_tokens = parameter_tokens[:equals]
         if argument.spelling:
             if not parameter_tokens or parameter_tokens[-1] != argument.spelling:
@@ -189,7 +191,8 @@ def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=
             return None
         parameter = ReflectedFunctionParameterInfo(argument.spelling or f"p{index}", *value,
                                                    default_expression=default_expression)
-        parameter.default_value = reflected_default(parameter, symbols)
+        if default_expression is not None:
+            parameter.default_value = reflected_default(parameter, symbols)
         parameters.append(parameter)
     return result[0], parameters, member.is_const_method()
 
@@ -203,7 +206,7 @@ def _native_signature(member, *, require_concrete: bool, **context) -> dict | No
             "Parameters": [{"Type": p.kind, "Passing": p.passing} for p in parameters]}
 
 
-def parse_functions(cursor, header: str, symbols=None, namespace="", allow_unknown=False) -> list[ReflectedFunctionInfo]:
+def parse_functions(cursor, header: str, symbols=None, namespace="", export_mode=False) -> list[ReflectedFunctionInfo]:
     members = list(cursor.get_children())
     functions = []
     for member in members:
@@ -211,7 +214,7 @@ def parse_functions(cursor, header: str, symbols=None, namespace="", allow_unkno
         if not annotation.startswith("DFUNCTION"):
             continue
         location = f"{header}:{member.location.line}: DFUNCTION {cursor.spelling}::{member.spelling}"
-        parts = _signature_parts(member, require_concrete=True, symbols=symbols, namespace=namespace, allow_unknown=allow_unknown)
+        parts = _signature_parts(member, require_concrete=True, symbols=symbols, namespace=namespace, export_mode=export_mode)
         if parts is None:
             raise ValueError(f"{location}: unsupported native function signature or parameter/default argument")
         return_kind, parameters, is_const = parts

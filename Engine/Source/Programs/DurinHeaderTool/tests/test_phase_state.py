@@ -10,7 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from durin_header_tool import config as configs
 from durin_header_tool import io as utils
+from durin_header_tool.config.module_config import DurinModuleConfig
+from durin_header_tool.generators import module_export_file_generator as export
+from durin_header_tool.generators import module_reflection_files_generator as reflection
 from durin_header_tool.cache.phase_state import (
     ExportPhaseState,
     ReflectionPhaseState,
@@ -28,14 +32,13 @@ from durin_header_tool.io import FileFingerprint
 from durin_header_tool.generators.module_reflection_files_generator import (
     get_reflection_headers_requiring_regeneration,
 )
-from durin_header_tool.model.export_info import ExportedSymbolInfo
+from durin_header_tool.model.export_info import ExportedSymbolInfo, ModuleExportInfo, save_module_export_file
 from durin_header_tool.model.generated_output import (
     generated_output_names,
     header_generated_names,
     validate_unique_reflected_header_stems,
 )
 from durin_header_tool.model.reflection_generation import ReflectionHeaderGenerationResult
-from durin_header_tool.resolver.reflection_resolver import symbol_dependency_snapshot
 
 
 HEADER = "Public/Fixture/Actor.h"
@@ -65,9 +68,6 @@ def _result() -> ReflectionHeaderGenerationResult:
         generated_source="// source\n",
         class_count=1,
         property_count=2,
-        resolved_symbol_dependencies={
-            "Durin::DObject": {"API": "COREDOBJECT_API"},
-        },
     )
 
 
@@ -147,6 +147,15 @@ def test_export_phase_bundle_round_trips_canonical_checked_state(isolated_state_
     assert content.encode("utf-8") == canonical_json_bytes(json.loads(content))
 
 
+def test_v3_raw_export_cache_is_a_miss(isolated_state_dir):
+    state = ExportPhaseState(
+        schema_version=3, module="Fixture", tool_fingerprint="tool", native_libclang_fingerprint=DIGEST,
+        platform="Win64", runtime_variant="DurinEditor", context_digest=DIGEST,
+    )
+    save_export_phase_state(state)
+    assert load_export_phase_state("Fixture") is None
+
+
 def test_reflection_phase_bundle_round_trips_generated_content(isolated_state_dir):
     result = _result()
     state = ReflectionPhaseState(
@@ -168,6 +177,7 @@ def test_reflection_phase_bundle_round_trips_generated_content(isolated_state_di
     assert reflection_state_path("Fixture") == isolated_state_dir / "reflection-state.json"
     assert loaded == state
     assert loaded.results_by_header[HEADER] == result
+    assert "ResolvedSymbolDependencies" not in result.to_json()
 
 
 def test_corrupt_bundle_is_a_typed_module_miss(isolated_state_dir, caplog):
@@ -245,37 +255,174 @@ def test_invalid_reflection_header_record_only_invalidates_that_record(isolated_
     assert "Ignoring invalid reflection phase record" in caplog.text
 
 
-def test_dependency_export_change_invalidates_headers_when_existing_binding_is_unchanged():
-    symbol = _symbol()
-    result = ReflectionHeaderGenerationResult(
-        header=HEADER,
-        generated_header="// header\n",
-        generated_source="// source\n",
-        class_count=1,
-        property_count=0,
-        resolved_symbol_dependencies={
-            symbol.QualifiedName: symbol_dependency_snapshot(symbol),
-        },
+def test_v2_reflection_results_miss_but_preserve_output_ownership(isolated_state_dir):
+    state = ReflectionPhaseState(
+        module="Fixture", tool_fingerprint="tool", native_libclang_fingerprint=DIGEST,
+        platform="Win64", runtime_variant="DurinEditor", context_digest=DIGEST,
+        reflect_headers={HEADER: _fingerprint()}, results_by_header={HEADER: _result()},
+        generated_outputs=["Actor.gen.h"], pending_cleanup_outputs=["Old.gen.cpp"],
     )
-    common = {
-        "module": "Fixture",
-        "tool_fingerprint": "tool",
-        "native_libclang_fingerprint": DIGEST,
-        "platform": "Win64",
-        "runtime_variant": "DurinEditor",
-        "context_digest": DIGEST,
-        "reflect_headers": {HEADER: _fingerprint()},
-    }
-    old_state = ReflectionPhaseState(
-        **common,
-        dependency_exports={"CoreDObject": "old"},
-        results_by_header={HEADER: result},
+    save_reflection_phase_state(state)
+    path = reflection_state_path("Fixture")
+    envelope = json.loads(path.read_bytes())
+    payload = envelope["Payload"]
+    payload["SchemaVersion"] = 2
+    payload["ResultsByHeader"][HEADER]["ResolvedSymbolDependencies"] = {}
+    envelope["PayloadDigest"] = sha256_bytes(canonical_json_bytes(payload))
+    path.write_bytes(canonical_json_bytes(envelope))
+
+    previous = load_reflection_phase_state("Fixture")
+    assert previous.generated_outputs == state.generated_outputs
+    assert previous.pending_cleanup_outputs == state.pending_cleanup_outputs
+    assert not previous.results_by_header
+    state.results_by_header.clear()
+    assert get_reflection_headers_requiring_regeneration("Fixture", previous, state) == [HEADER]
+
+
+@pytest.fixture
+def reflection_module(tmp_path, isolated_state_dir, monkeypatch):
+    headers = [HEADER, "Public/Fixture/Pawn.h"]
+    module = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=headers)
+    (tmp_path / HEADER).parent.mkdir(parents=True)
+    for name in headers:
+        field = "FItem" if name == HEADER else "int32"
+        (tmp_path / name).write_text(f"""namespace Game::Local {{
+DSTRUCT()
+struct F{Path(name).stem} {{
+    GENERATED_BODY()
+    DPROPERTY()
+    {field} Value;
+}};
+}}
+""", encoding="utf-8")
+    monkeypatch.setattr(configs, "get_module_config", lambda _: module)
+    monkeypatch.setattr(configs, "collect_all_dependent_modules", lambda _: {"Types"})
+    monkeypatch.setattr(configs, "collect_all_dependent_module_with_export_file", lambda _: ["Types"])
+    monkeypatch.setattr(utils, "get_module_dht_output_dir", lambda _: tmp_path / "DHT")
+    monkeypatch.setattr(utils, "get_module_export_file_path", lambda _: tmp_path / "Types.export")
+    monkeypatch.setattr(reflection, "_WORKER_SYMBOLS", None)
+    symbol = ExportedSymbolInfo("struct", "FItem", "Game", "Game::FItem", "Item.h", "TYPES_API")
+    exports = ModuleExportInfo(Module="Types", Symbols={symbol.QualifiedName: symbol})
+    save_module_export_file(exports)
+    return module, exports
+
+
+def test_cold_warm_repair_and_isolated_header_edit(reflection_module):
+    module, _ = reflection_module
+    output = utils.get_module_dht_output_dir("Fixture")
+    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+        reflection.generate_reflection_files("Fixture")
+        assert [call.args[1] for call in parse.call_args_list] == module.reflect_headers
+        parse.reset_mock()
+        header = output / "Actor.gen.h"
+        source = output / "Pawn.gen.cpp"
+        expected = header.read_bytes(), source.read_bytes()
+        with mock.patch.object(reflection, "load_available_symbols") as load:
+            with mock.patch.object(reflection, "_write_reflection_output") as write:
+                reflection.generate_reflection_files("Fixture")
+                write.assert_not_called()
+            header.unlink()
+            source.write_bytes(b"damaged")
+            reflection.generate_reflection_files("Fixture")
+            assert (header.read_bytes(), source.read_bytes()) == expected
+            load.assert_not_called()
+            parse.assert_not_called()
+
+        path = module.module_dir / HEADER
+        path.write_text("\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+        reflection.generate_reflection_files("Fixture")
+        assert [call.args[1] for call in parse.call_args_list] == [HEADER]
+        assert header.read_bytes() != expected[0]
+
+
+def test_mixed_cached_and_fresh_exports_preserve_consumer_cache(reflection_module, monkeypatch):
+    consumer, _ = reflection_module
+    producer = DurinModuleConfig(
+        module_name="Types", module_dir=consumer.module_dir,
+        reflect_headers=["Public/Actions.h", "Public/Item.h"],
     )
-    changed_exports_state = ReflectionPhaseState(
-        **common,
-        dependency_exports={"CoreDObject": "new"},
+    modules = {"Fixture": consumer, "Types": producer}
+    monkeypatch.setattr(configs, "get_module_config", modules.__getitem__)
+    monkeypatch.setattr(configs, "collect_all_dependent_modules", lambda name: {"Types"} if name == "Fixture" else set())
+    (producer.module_dir / "Public/Actions.h").write_text(
+        "DCLASS() class AActions { GENERATED_BODY() DFUNCTION() void Run(int Z = 7, int A = 2); };",
+        encoding="utf-8",
+    )
+    item = producer.module_dir / "Public/Item.h"
+    item.write_text("namespace Game { DSTRUCT() struct FItem { GENERATED_BODY() }; }", encoding="utf-8")
+    export.generate_module_export_file("Types")
+    reflection.generate_reflection_files("Fixture")
+    path = utils.get_module_export_file_path("Types")
+    original = path.read_bytes()
+    modified = path.stat().st_mtime_ns
+    assert "Defaults" not in json.loads(original)["Symbols"]["AActions"]["Functions"][0]
+
+    # The unchanged function summary now comes from the sorted phase bundle.
+    with item.open("a", encoding="utf-8") as stream:
+        stream.write("\n")
+    with mock.patch.object(export, "_parse_header_export_worker", wraps=export._parse_header_export_worker) as parse:
+        export.generate_module_export_file("Types")
+        parse.assert_called_once_with(("Types", "Public/Item.h"))
+    assert path.read_bytes() == original
+    assert path.stat().st_mtime_ns == modified
+    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+        reflection.generate_reflection_files("Fixture")
+        parse.assert_not_called()
+
+
+def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_path, monkeypatch):
+    modules = {}
+    for name in ("Base", "Derived"):
+        root = tmp_path / name
+        (root / "Public").mkdir(parents=True)
+        modules[name] = DurinModuleConfig(module_name=name, module_dir=root, reflect_headers=[f"Public/{name}.h"])
+    monkeypatch.setattr(configs, "get_module_config", modules.__getitem__)
+    monkeypatch.setattr(configs, "collect_all_dependent_modules", lambda name: {"Base"} if name == "Derived" else set())
+    monkeypatch.setattr(configs, "collect_all_dependent_module_with_export_file",
+                        lambda name: ["Base", "Derived"] if name == "Derived" else ["Base"])
+    monkeypatch.setattr(utils, "get_module_dht_state_dir", lambda name: tmp_path / name / "State")
+    monkeypatch.setattr(utils, "get_module_dht_output_dir", lambda name: tmp_path / name / "DHT")
+    monkeypatch.setattr(utils, "get_module_export_file_path", lambda name: tmp_path / name / f"{name}.export")
+    monkeypatch.setattr(reflection, "_WORKER_SYMBOLS", None)
+    (tmp_path / "Derived/Public/Derived.h").write_text(
+        "DCLASS() class AChild : public ABase { GENERATED_BODY() };", encoding="utf-8",
     )
 
-    assert get_reflection_headers_requiring_regeneration(
-        "Fixture", old_state, changed_exports_state
-    ) == [HEADER]
+    def generate(parameter):
+        (tmp_path / "Base/Public/Base.h").write_text(
+            "DCLASS() class ABase { GENERATED_BODY() DFUNCTION() virtual void Run(" + parameter + "); };",
+            encoding="utf-8",
+        )
+        for module in modules:
+            export.generate_module_export_file(module)
+            reflection.generate_reflection_files(module)
+
+    generate("int Value = 7")
+    path = utils.get_module_export_file_path("Base")
+    original = path.read_bytes(), path.stat().st_mtime_ns
+    source = utils.get_module_dht_output_dir("Base") / "Base.gen.cpp"
+    assert "7LL" in source.read_text(encoding="utf-8")
+    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+        generate("int Value = 123")
+        assert "123LL" in source.read_text(encoding="utf-8")
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == original
+        assert [call.args[0] for call in parse.call_args_list] == ["Base"]
+        parse.reset_mock()
+        generate("float Value = 1.5f")
+        assert path.read_bytes() != original[0]
+        assert [call.args[0] for call in parse.call_args_list] == ["Base", "Derived"]
+
+
+def test_nearer_export_changes_lookup_and_invalidates_entire_module(reflection_module):
+    module, exports = reflection_module
+    reflection.generate_reflection_files("Fixture")
+    source = utils.get_module_dht_output_dir("Fixture") / "Actor.gen.cpp"
+    assert exports.Symbols["Game::FItem"].generated_symbol.helper_reference in source.read_text(encoding="utf-8")
+
+    nearer = ExportedSymbolInfo("struct", "FItem", "Game::Local", "Game::Local::FItem", "Local.h", "TYPES_API")
+    exports.Symbols[nearer.QualifiedName] = nearer
+    save_module_export_file(exports)
+    with mock.patch.object(reflection, "parse_reflection_header", wraps=reflection.parse_reflection_header) as parse:
+        reflection.generate_reflection_files("Fixture")
+        assert [call.args[1] for call in parse.call_args_list] == module.reflect_headers
+    assert nearer.generated_symbol.helper_reference in source.read_text(encoding="utf-8")

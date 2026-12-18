@@ -58,15 +58,6 @@ def function_cpp_type(value, *, parser=False):
     return f"::Durin::{FUNCTION_OBJECT_WRAPPERS[kind]}<{cpp}>" if kind in FUNCTION_OBJECT_WRAPPERS else cpp + ("*" if kind == "Object" else "")
 
 
-def function_type_names(value):
-    if isinstance(value, dict):
-        if "Name" in value:
-            yield value["Name"]
-        for key in ("Inner", "Key", "Value"):
-            if key in value:
-                yield from function_type_names(value[key])
-
-
 def resolve_function_type(value, symbols, namespace):
     from durin_header_tool.resolver.reflection_resolver import resolve_symbol, symbol_resolution_diagnostic
     if isinstance(value, str):

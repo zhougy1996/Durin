@@ -13,11 +13,15 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from durin_header_tool import config as configs
-from durin_header_tool.generators.module_reflection_files_generator import _generate_reflection_output_impl
+from durin_header_tool.generators.module_reflection_files_generator import (
+    _render_reflection_output,
+    _resolve_reflection_header,
+)
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser import annotation_rewriter, clang_context, property_parser, reflection_ast_helpers
 from durin_header_tool.parser.source_context import HeaderSourceContext
 from durin_header_tool.resolver.reflection_resolver import load_available_symbols
+from reflection_snapshots import resolved_symbol_dependencies_for_header
 
 
 def main():
@@ -46,7 +50,7 @@ def main():
     # Warm native loading and filesystem caches. Generation itself never reads
     # phase bundles or publishes outputs, so each timed round parses the header.
     for header in headers:
-        _generate_reflection_output_impl(args.module, header, symbols)
+        _render_reflection_output(_resolve_reflection_header(args.module, header, symbols), symbols)
     original = CppSourceScanner.__init__
     original_context_init = HeaderSourceContext.__post_init__
     samples = []
@@ -82,12 +86,14 @@ def main():
                     patches.enter_context(mock.patch.object(module, "source_context_for",
                         count_checks(module.source_context_for)))
                 start = time.perf_counter()
-                result = _generate_reflection_output_impl(args.module, header, symbols)
+                info = _resolve_reflection_header(args.module, header, symbols)
+                result = _render_reflection_output(info, symbols)
                 seconds = time.perf_counter() - start
+            dependencies = resolved_symbol_dependencies_for_header(info, symbols)
             samples.append({"header": header, "iteration": iteration, "seconds": seconds, **counts,
                             "header_sha256": hashlib.sha256(result.generated_header.encode("utf-8")).hexdigest(),
                             "source_sha256": hashlib.sha256(result.generated_source.encode("utf-8")).hexdigest(),
-                            "dependencies_sha256": hashlib.sha256(json.dumps(result.resolved_symbol_dependencies,
+                            "dependencies_sha256": hashlib.sha256(json.dumps(dependencies,
                                 sort_keys=True).encode("utf-8")).hexdigest()})
         current = [sample for sample in samples if sample["header"] == header]
         print(f"{header}: median {statistics.median(s['seconds'] for s in current):.6f}s, "

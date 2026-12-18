@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import logging
@@ -21,6 +22,7 @@ from durin_header_tool.model.generated_output import (
 )
 from durin_header_tool.model.reflection_generation import ReflectionHeaderGenerationResult
 from durin_header_tool.model.reflection_info import (
+    ReflectedHeaderInfo,
     SYMBOL_NAME_SCHEME,
     TOOL_VERSION,
 )
@@ -28,7 +30,6 @@ from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.parser.reflection_parser import PARSER_CONTEXT_VERSION, parse_reflection_header
 from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
-    resolved_symbol_dependencies_for_header,
     resolve_header_symbols,
 )
 from durin_header_tool.runtime.worker_context import initialize_worker_config
@@ -187,20 +188,26 @@ def _cleanup_stale_generated_outputs(module_name: str, output_names: list[str]) 
     )
 
 
-def _generate_reflection_output_impl(
+def _resolve_reflection_header(
     module_name: str,
     header: str,
     symbols: dict[str, ExportedSymbolInfo],
-) -> ReflectionHeaderGenerationResult:
+) -> ReflectedHeaderInfo:
     header_info = parse_reflection_header(module_name, header, exported_symbols=symbols)
     resolve_header_symbols(header_info, symbols)
+    return header_info
+
+
+def _render_reflection_output(
+    header_info: ReflectedHeaderInfo,
+    symbols: dict[str, ExportedSymbolInfo],
+) -> ReflectionHeaderGenerationResult:
     return ReflectionHeaderGenerationResult(
-        header=header,
+        header=header_info.header,
         generated_header=generate_header_content(header_info),
         generated_source=generate_cpp_content(header_info, symbols),
         class_count=len(header_info.classes),
         property_count=sum(len(class_info.properties) for class_info in header_info.classes),
-        resolved_symbol_dependencies=resolved_symbol_dependencies_for_header(header_info, symbols),
     )
 
 
@@ -220,19 +227,10 @@ def _generate_reflection_output_worker(args):
     if _WORKER_SYMBOLS is None:
         raise RuntimeError("reflection worker symbol context was not initialized")
 
-    from durin_header_tool.generators.module_reflection_files_generator import _generate_reflection_output_impl as worker_generate
-
     start_time = time.perf_counter()
-    result = worker_generate(module_name, header, _WORKER_SYMBOLS)
-    return ReflectionHeaderGenerationResult(
-        header=result.header,
-        generated_header=result.generated_header,
-        generated_source=result.generated_source,
-        class_count=result.class_count,
-        property_count=result.property_count,
-        resolved_symbol_dependencies=result.resolved_symbol_dependencies,
-        elapsed_ms=(time.perf_counter() - start_time) * 1000.0,
-    )
+    header_info = _resolve_reflection_header(module_name, header, _WORKER_SYMBOLS)
+    result = _render_reflection_output(header_info, _WORKER_SYMBOLS)
+    return replace(result, elapsed_ms=(time.perf_counter() - start_time) * 1000.0)
 
 
 def _write_reflection_output(
@@ -355,7 +353,6 @@ def generate_reflection_files(module_name: str, max_workers: int = 1) -> None:
         and not _reflection_state_contract_changed(old_state, new_state)
         and old_state.dependency_exports != new_state.dependency_exports
     )
-    symbols: dict[str, ExportedSymbolInfo] = {}
 
     headers_to_regenerate = get_reflection_headers_requiring_regeneration(
         module_name,
@@ -393,9 +390,9 @@ def generate_reflection_files(module_name: str, max_workers: int = 1) -> None:
         if header not in new_state.results_by_header
     ]
     if headers_to_parse:
-        if not symbols:
-            symbols = load_available_symbols(module_name)
+        symbols = load_available_symbols(module_name)
     else:
+        symbols = {}
         logging.debug("[DHT] Reflection %s: no headers require parsing, skipped symbols loading", module_name)
 
     class_count, property_count = _write_reflection_files(

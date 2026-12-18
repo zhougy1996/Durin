@@ -5,7 +5,10 @@ environment. Existing Win64/DurinEditor module exports must be available. The
 script loads symbols once, warms native loading and each selected header, then
 runs three serial uncached parse-and-generation samples per header. No build,
 module output publication, or phase-cache writes occur. Scanner construction and
-input-character counts are collected inside each timed sample.
+input-character counts are collected inside each timed sample. The benchmark
+computes the dependency digest from the same resolved header after timing.
+Samples recorded before reflection state v3 included dependency collection
+in the timed interval.
 The script also records eager line-table allocations and context checks whose
 source objects differ, including their input-character totals. These counters
 capture work that scanner-construction counts alone miss. Lazy line-table

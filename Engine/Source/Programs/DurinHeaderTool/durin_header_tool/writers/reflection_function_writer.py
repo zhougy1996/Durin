@@ -1,3 +1,5 @@
+from durin_header_tool.model.reflection_info import ReflectedFunctionInfo
+from durin_header_tool.writers.reflection_script_writer import script_record
 from durin_header_tool.model.function_signature import function_cpp_type, function_parameter_cpp_type
 from durin_header_tool.writers.reflection_writer_common import _cpp_string_literal, _line
 
@@ -74,3 +76,27 @@ def function_declarations(function, owner: str) -> str:
 def function_layout_record(function, statics: str) -> str:
     return (f"&{statics}::Layout_{function.name}"
             if function.parameters or function.return_kind != "Void" else "nullptr")
+
+
+def function_record(function: ReflectedFunctionInfo, statics: str) -> str:
+    flags = ["Durin::EFunctionFlags::Native"]
+    for enabled, flag in (
+        (function.script.get("ScriptCallable"), "ScriptCallable"),
+        (function.call_in_editor, "CallInEditor"),
+        (function.is_virtual, "Virtual"),
+        (function.is_final, "Final"),
+        (function.is_const, "Const"),
+    ):
+        if enabled:
+            flags.append(f"Durin::EFunctionFlags::{flag}")
+    metadata = ", ".join(_cpp_string_literal(value) for value in (
+        function.category, function.display_name, function.tool_tip,
+    ))
+    defaults = "nullptr, 0"
+    if any(p.default_expression is not None for p in function.parameters):
+        table = f"{statics}::Defaults_{function.name}"
+        defaults = f"{table}, std::size({table})"
+    return (
+        f"{{ {_cpp_string_literal(function.name)}, {function_layout_record(function, statics)}, "
+        f"{' | '.join(flags)}, {metadata}, &{statics}::Invoke_{function.name}, {defaults}, {script_record(function)} }},"
+    )

@@ -2,6 +2,7 @@ import json
 import re
 import sys
 import traceback
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -17,7 +18,6 @@ from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
     _extract_header_export_symbols_impl,
-    extract_module_export_info,
     resolve_module_export_info,
 )
 from durin_header_tool.generators import module_reflection_files_generator as reflection_generator
@@ -34,16 +34,11 @@ from durin_header_tool.cache.phase_state import ReflectionPhaseState, save_refle
 from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
-    make_generated_enum_helper_name,
-    make_generated_helper_name,
+    make_generated_symbol,
 )
 from durin_header_tool.parser.reflection_parser import (
-    _make_property_from_spelling,
-    _make_property_from_type,
     _parse_translation_unit,
     _scan_generated_body_line,
-    _validate_explicit_container_spelling,
-    _validate_soft_object_spelling,
     make_dht_parse_source,
     parse_reflection_header,
 )
@@ -52,7 +47,6 @@ from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
     resolve_symbol,
-    resolved_symbol_dependencies_for_header,
 )
 from durin_header_tool.resolver import reflection_resolver
 from durin_header_tool.writers.reflection_source_writer import (
@@ -73,7 +67,6 @@ class TestReflectionSourceWriter:
             qualified_name="Durin::EValue",
             header="Value.h",
             api="CORE_API",
-            underlying_size=8,
             values=[
                 ReflectedEnumValueInfo(name="Negative", value=-1),
                 ReflectedEnumValueInfo(name="High", value=(1 << 64) - 1),
@@ -110,6 +103,29 @@ class TestReflectionSourceWriter:
 
 @pytest.mark.usefixtures("reflection_fixture")
 class TestReflectionWriterIntegration:
+    def test_definitions_precede_registration_in_type_and_declaration_order(self):
+        header = self.header_info
+        assert header.enums and header.structs and header.classes
+        markers = [
+            f"struct {info.generated_statics_name}\n"
+            for info in (*header.enums, *header.structs, *header.classes)
+        ]
+        markers.extend([
+            "FClassRegisterCompiledInInfo ClassInfo[]",
+            "FEnumRegisterCompiledInInfo EnumInfo[]",
+            f"Z_CompiledInDeferFile_{header.file_id}_Classes(",
+            f"Z_CompiledInDeferFile_{header.file_id}_Enums(",
+        ])
+        positions = [self.generated_cpp.index(marker) for marker in markers]
+        assert positions == sorted(positions)
+        assert all(self.generated_cpp.count(marker) == 1 for marker in markers)
+
+    def test_struct_only_header_omits_compiled_in_registration(self):
+        header = replace(self.header_info, classes=[], enums=[])
+        content = generate_cpp_content(header, self.symbols)
+        assert "namespace Fixture\n{\n\tstruct " + header.structs[0].generated_statics_name in content
+        assert "Z_CompiledInDeferFile_" not in content
+
     def test_class_schema_hooks_bind_without_default_object_construction(self):
         for class_info in self.header_info.classes:
             assert f"&{class_info.qualified_name}::AppendToClassSchema" in self.generated_cpp
@@ -164,20 +180,14 @@ class TestReflectionWriterIntegration:
         assert "InternalConstructor<Fixture::AInfrastructure>" in definition
 
 
-    def test_qualified_helper_name_and_validation(self):
-        assert (
-            make_generated_helper_name("Durin::Gameplay::AActor")
-            == "::Durin::Gameplay::Z_Construct_DClass_AActor"
-        )
-        assert (
-            make_generated_enum_helper_name("Durin::Gameplay::ETeam")
-            == "::Durin::Gameplay::Z_Construct_DEnum_ETeam"
-        )
-        assert (
-            make_generated_helper_name("Durin::Gameplay_AActor")
-            == "::Durin::Z_Construct_DClass_Gameplay_AActor"
-        )
-
+    @pytest.mark.parametrize(("kind", "namespace", "name", "expected"), [
+        ("class", "Durin::Gameplay", "AActor", "::Durin::Gameplay::Z_Construct_DClass_AActor"),
+        ("enum", "Durin::Gameplay", "ETeam", "::Durin::Gameplay::Z_Construct_DEnum_ETeam"),
+        ("struct", "Durin::Gameplay", "FData", "::Durin::Gameplay::Z_Construct_DStruct_FData"),
+        ("class", "Durin", "Gameplay_AActor", "::Durin::Z_Construct_DClass_Gameplay_AActor"),
+    ])
+    def test_qualified_helper_name(self, kind, namespace, name, expected):
+        assert make_generated_symbol(kind, name, namespace=namespace).helper_reference == expected
 
     def test_generated_types_use_module_cpp_package(self):
         assert '"/Cpp/Fixture",' in self.generated_cpp

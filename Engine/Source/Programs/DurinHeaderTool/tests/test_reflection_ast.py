@@ -17,7 +17,6 @@ from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
     _extract_header_export_symbols_impl,
-    extract_module_export_info,
     resolve_module_export_info,
 )
 from durin_header_tool.generators import module_export_file_generator as export_generator
@@ -31,16 +30,10 @@ from durin_header_tool.cache.phase_state import save_reflection_phase_state
 from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
-    make_generated_enum_helper_name,
-    make_generated_helper_name,
 )
 from durin_header_tool.parser.reflection_parser import (
-    _make_property_from_spelling,
-    _make_property_from_type,
     _parse_translation_unit,
     _scan_generated_body_line,
-    _validate_explicit_container_spelling,
-    _validate_soft_object_spelling,
     make_dht_parse_source,
     parse_reflection_header,
 )
@@ -49,7 +42,6 @@ from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
     resolve_symbol,
-    resolved_symbol_dependencies_for_header,
 )
 from durin_header_tool.resolver import reflection_resolver
 from durin_header_tool.writers.reflection_source_writer import (
@@ -70,23 +62,21 @@ class TestReflectionAstAndState:
             content = save_module_export_file(self.export_info)
         data = json.loads(content)
 
-        assert data["SchemaVersion"] == 12
+        assert data["SchemaVersion"] == 13
         actor = data["Symbols"]["Fixture::ASampleActor"]
         assert actor["QualifiedName"] == "Fixture::ASampleActor"
         assert "GeneratedHelperName" not in actor
         assert actor["NamespacePath"] == [{"Name": "Fixture", "IsInline": False}]
         assert actor["BaseQualifiedName"] == "Durin::DObject"
-        assert not actor["IsAbstract"]
-        assert data["Symbols"]["Fixture::AAbstractActor"]["IsAbstract"]
-
-        loaded = load_module_export_file(export_path)
-        assert loaded.Symbols["Fixture::AAbstractActor"].IsAbstract
+        for symbol in data["Symbols"].values():
+            assert {"IsAbstract", "UnderlyingKind", "UnderlyingSize"}.isdisjoint(symbol)
+        assert load_module_export_file(export_path) == self.export_info
 
 
     def test_incompatible_export_schema_is_a_quiet_cache_miss(self, caplog):
         export_path = self.temp_root / "Fixture.export"
         export_path.write_text(
-            json.dumps({"SchemaVersion": 5, "Module": "Fixture", "Symbols": {}}),
+            json.dumps({"SchemaVersion": 12, "Module": "Fixture", "Symbols": {}}),
             encoding="utf-8",
         )
         caplog.set_level(logging.DEBUG)
@@ -196,7 +186,7 @@ class TestReflectionAstAndState:
             content = save_reflection_phase_state(state)
         data = json.loads(content)["Payload"]
 
-        assert data["SchemaVersion"] == 2
+        assert data["SchemaVersion"] == 3
         assert data["ToolFingerprint"] == "fixture-fingerprint"
         assert data["Module"] == "Fixture"
         assert data["RuntimeVariant"] == "DurinEditor"

@@ -1,11 +1,10 @@
 import logging
-import json
 from dataclasses import dataclass
 
 from durin_header_tool import config as configs
 from durin_header_tool import io as utils
 from durin_header_tool.model.export_info import ExportedSymbolInfo, load_module_export_file
-from durin_header_tool.model.reflection_info import ReflectedHeaderInfo
+from durin_header_tool.model.reflection_info import ReflectedHeaderInfo, ReflectedPropertyInfo
 from durin_header_tool.model.reflection_info import namespace_path_from_name
 
 
@@ -100,50 +99,31 @@ def resolve_header_symbols(header: ReflectedHeaderInfo, symbols: ExportedSymbols
                     f"reflected class '{class_info.qualified_name}' base",
                 ))
             class_info.base_qualified_name = resolution.qualified_name
-        for prop in class_info.properties:
-            _resolve_property_symbols(prop, symbols, class_info.namespace, header.header, class_info.qualified_name)
-    for struct_info in header.structs:
-        for prop in struct_info.properties:
-            _resolve_property_symbols(prop, symbols, struct_info.namespace, header.header, struct_info.qualified_name)
+    for owner in (*header.classes, *header.structs):
+        for prop in owner.properties:
+            resolve_property_types(prop, symbols, owner.namespace, header.header, owner.qualified_name)
 
 
-def resolved_symbol_dependencies_for_header(header_info: ReflectedHeaderInfo, symbols: ExportedSymbols) -> dict[str, dict[str, str]]:
-    dependencies: dict[str, dict[str, str]] = {}
-    for class_info in header_info.classes:
-        base_name = class_info.base_qualified_name
-        visited = set()
-        while base_name in symbols and base_name not in visited:
-            visited.add(base_name)
-            dependencies[base_name] = symbol_dependency_snapshot(symbols[base_name])
-            base_name = symbols[base_name].BaseQualifiedName
-        for prop in class_info.properties:
-            _collect_property_dependencies(prop, symbols, dependencies)
-        from durin_header_tool.model.function_signature import function_type_names
-        for function in class_info.functions:
-            for value_type in [function.return_kind, *(p.kind for p in function.parameters)]:
-                for name in function_type_names(value_type):
-                    if name in symbols:
-                        dependencies[name] = symbol_dependency_snapshot(symbols[name])
-    for struct_info in header_info.structs:
-        for prop in struct_info.properties:
-            _collect_property_dependencies(prop, symbols, dependencies)
-    return dependencies
-
-
-def symbol_dependency_snapshot(symbol: ExportedSymbolInfo) -> dict[str, str]:
-    return {
-        "GeneratedHelperReference": symbol.generated_symbol.helper_reference,
-        "NamespacePath": "/".join(
-            ("inline:" if segment.is_inline else "namespace:") + segment.name
-            for segment in symbol.NamespacePath
-        ),
-        "API": symbol.API,
-        "BaseQualifiedName": symbol.BaseQualifiedName,
-        "Functions": json.dumps(symbol.Functions, sort_keys=True),
-        "Kind": symbol.Kind,
-        "UnderlyingKind": symbol.UnderlyingKind,
-        "UnderlyingType": symbol.UnderlyingType,
-    }
+def resolve_property_symbol(
+    spellings: tuple[str, ...],
+    exported_symbols: ExportedSymbols | None,
+    *,
+    kinds: tuple[str, ...],
+    declaring_namespace: str = "",
+) -> str | None:
+    if not exported_symbols:
+        return None
+    ordered_spellings = (
+        *(spelling for spelling in spellings if "::" in spelling),
+        *(spelling for spelling in spellings if "::" not in spelling),
+    )
+    for spelling in dict.fromkeys(ordered_spellings):
+        if resolved := resolve_symbol_name(
+            spelling, exported_symbols,
+            declaring_namespace=declaring_namespace, kinds=kinds,
+        ):
+            return resolved
+    return None
 
 
 def resolve_symbol_name(
@@ -218,39 +198,47 @@ def symbol_resolution_diagnostic(resolution: SymbolResolution, header: str, subj
     )
 
 
-def _resolve_property_symbols(prop, symbols: ExportedSymbols, namespace: str, header: str, owner: str) -> None:
-    for attribute, kinds in (
-        ("referenced_type", ("class",)),
-        ("referenced_enum_type", ("enum",)),
-        ("referenced_struct_type", ("struct",)),
-    ):
-        spelling = getattr(prop, attribute)
-        if not spelling:
-            continue
-        resolution = resolve_symbol(spelling, symbols, declaring_namespace=namespace, kinds=kinds)
-        if not resolution.resolved:
-            raise ValueError(symbol_resolution_diagnostic(
-                resolution, header, f"'{owner}::{prop.name}' property",
-            ))
-        setattr(prop, attribute, resolution.qualified_name)
-    if prop.inner:
-        _resolve_property_symbols(prop.inner, symbols, namespace, header, owner)
-    if prop.key:
-        _resolve_property_symbols(prop.key, symbols, namespace, header, owner)
-    if prop.value:
-        _resolve_property_symbols(prop.value, symbols, namespace, header, owner)
+_CPP_BY_KIND = {
+    **{kind: f"::{kind.lower()}" for kind in (
+        "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64",
+    )},
+    "Float": "float", "Double": "double", "Bool": "bool", "Byte": "std::byte",
+    "String": "std::string", "Name": "Durin::FName", "Guid": "Durin::FGuid",
+    "Blob": "Durin::FByteBuffer", "BulkData": "Durin::FEditorBulkData",
+}
 
 
-def _collect_property_dependencies(prop, symbols: ExportedSymbols, dependencies: dict[str, dict[str, str]]) -> None:
-    if prop.referenced_type in symbols:
-        dependencies[prop.referenced_type] = symbol_dependency_snapshot(symbols[prop.referenced_type])
-    if prop.referenced_enum_type in symbols:
-        dependencies[prop.referenced_enum_type] = symbol_dependency_snapshot(symbols[prop.referenced_enum_type])
-    if prop.referenced_struct_type in symbols:
-        dependencies[prop.referenced_struct_type] = symbol_dependency_snapshot(symbols[prop.referenced_struct_type])
-    if prop.inner:
-        _collect_property_dependencies(prop.inner, symbols, dependencies)
-    if prop.key:
-        _collect_property_dependencies(prop.key, symbols, dependencies)
-    if prop.value:
-        _collect_property_dependencies(prop.value, symbols, dependencies)
+def _property_cpp_type(prop: ReflectedPropertyInfo) -> str:
+    if prop.kind == "Array":
+        return f"std::vector<{prop.inner.cpp_type}>"
+    if prop.kind == "Map":
+        return f"std::unordered_map<{prop.key.cpp_type}, {prop.value.cpp_type}>"
+    if prop.kind == "Object" and not prop.is_object_ptr_wrapper:
+        return f"{prop.cpp_target}*"
+    if prop.kind in ("Object", "SoftObject", "WeakObject"):
+        return f"Durin::T{prop.kind}Ptr<{prop.cpp_target}>"
+    if prop.kind in ("Struct", "Enum"):
+        return prop.cpp_target
+    return _CPP_BY_KIND[prop.kind]
+
+
+def resolve_property_types(
+    root: ReflectedPropertyInfo, symbols: ExportedSymbols, namespace: str, header: str, owner: str,
+) -> None:
+    for prop in root.walk_postorder():
+        if prop.referenced_type:
+            # Classification already selected an export key, including for
+            # explicit global names. Do not look it up again as a short name.
+            kind = {"Enum": "enum", "Struct": "struct"}.get(prop.kind, "class")
+            symbol = symbols.get(prop.referenced_type)
+            if not symbol or symbol.Kind != kind:
+                resolution = resolve_symbol(
+                    prop.referenced_type, symbols, declaring_namespace=namespace, kinds=(kind,),
+                )
+                if not resolution.resolved:
+                    raise ValueError(symbol_resolution_diagnostic(
+                        resolution, header, f"'{owner}::{prop.name}' property",
+                    ))
+                prop.referenced_type = resolution.qualified_name
+
+        prop.cpp_type = _property_cpp_type(prop)

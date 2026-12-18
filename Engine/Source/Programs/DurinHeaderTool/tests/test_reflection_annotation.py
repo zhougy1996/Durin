@@ -17,7 +17,6 @@ from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.extractors.export_symbol_extractor import (
     _extract_header_export_symbols_impl,
-    extract_module_export_info,
     resolve_module_export_info,
 )
 from durin_header_tool.generators import module_reflection_files_generator as reflection_generator
@@ -34,16 +33,10 @@ from durin_header_tool.cache.phase_state import ReflectionPhaseState, save_refle
 from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
-    make_generated_enum_helper_name,
-    make_generated_helper_name,
 )
 from durin_header_tool.parser.reflection_parser import (
-    _make_property_from_spelling,
-    _make_property_from_type,
     _parse_translation_unit,
     _scan_generated_body_line,
-    _validate_explicit_container_spelling,
-    _validate_soft_object_spelling,
     make_dht_parse_source,
     parse_reflection_header,
 )
@@ -53,7 +46,6 @@ from durin_header_tool.resolver.reflection_resolver import (
     load_available_symbols,
     resolve_header_symbols,
     resolve_symbol,
-    resolved_symbol_dependencies_for_header,
 )
 from durin_header_tool.resolver import reflection_resolver
 from durin_header_tool.writers.reflection_source_writer import (
@@ -357,8 +349,11 @@ class FConditional {
         ):
             info = parse_reflection_header("Fixture", header, export_mode=export_mode)
         assert [c.short_name for c in info.classes] == ["FConditional"]
-        assert info.classes[0].generated_body_line > 0
-        assert [p.name for p in info.classes[0].properties] == ["Value"]
+        if export_mode:
+            assert info.classes[0].properties == []
+        else:
+            assert info.classes[0].generated_body_line > 0
+            assert [p.name for p in info.classes[0].properties] == ["Value"]
         assert [f.name for f in info.classes[0].functions] == ["Run"]
 
     def test_target_predefines_are_truthful_and_non_overlapping(self):

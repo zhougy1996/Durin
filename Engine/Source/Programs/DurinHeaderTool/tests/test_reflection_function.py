@@ -11,7 +11,7 @@ from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
-from durin_header_tool.resolver.reflection_resolver import resolved_symbol_dependencies_for_header
+from reflection_snapshots import resolved_symbol_dependencies_for_header
 
 
 def parse(tmp_path, body, symbols=None):
@@ -194,7 +194,7 @@ def test_unannotated_override_default_is_not_signature_identity(tmp_path):
     assert not info.classes[0].functions
 
 
-def test_transitive_function_dependency_invalidates_descendant(tmp_path):
+def test_dependency_snapshot_tracks_transitive_function_changes(tmp_path):
     middle = ExportedSymbolInfo(Kind="class", ShortName="AMiddle", Namespace="",
         QualifiedName="AMiddle", Header="Public/Middle.h", API="FIXTURE_API", BaseQualifiedName="ABase")
     symbols = {"ABase": base_symbol(), "AMiddle": middle}
@@ -487,7 +487,7 @@ def test_enum_reference_export_and_cross_header_overrides(tmp_path, cpp):
     header.write_text("namespace Sample { DCLASS() class AActions { GENERATED_BODY() "
                       f"DFUNCTION() virtual {cpp} Run(const {cpp}& Input); " + "}; }", encoding="utf-8")
     mode = ExportedSymbolInfo(Kind="enum", ShortName="EMode", Namespace="Sample", QualifiedName="Sample::EMode",
-        Header="Public/Mode.h", API="FIXTURE_API", IsScoped=True, UnderlyingType="unsigned char", UnderlyingKind="UInt8", UnderlyingSize=1)
+        Header="Public/Mode.h", API="FIXTURE_API", IsScoped=True, UnderlyingType="unsigned char")
     config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=["Public/Functions.h"])
     with (mock.patch.object(configs, "get_module_config", return_value=config),
           mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
@@ -536,31 +536,14 @@ def test_enum_default_uses_exact_reflected_type(tmp_path):
     assert info.classes[0].functions[0].parameters[0].default_value == "::EMode::Ready"
 
 
-def test_default_only_export_edit_invalidates_dependents_without_signature_change(tmp_path):
-    from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols
-    header = tmp_path / "Public/Functions.h"
-    header.parent.mkdir()
-    config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=["Public/Functions.h"])
-    results = []
-    for value in (7, 9):
-        header.write_text(declaration(f"DFUNCTION() virtual int Run(int Value = {value});"), encoding="utf-8")
-        with (mock.patch.object(configs, "get_module_config", return_value=config),
-              mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
-            results.append(extract_header_export_symbols("Fixture", "Public/Functions.h")["AActions"])
-    assert results[0].Functions[0]["Signature"] == results[1].Functions[0]["Signature"]
-    assert results[0].Functions[0]["Defaults"] == ["7"]
-    assert ExportedSymbolInfo.from_json(results[1].to_json()) == results[1]
-    derived = parse(tmp_path, "DCLASS() class ADerived : public AActions { GENERATED_BODY() };",
-                    {"AActions": results[0]})
-    assert (resolved_symbol_dependencies_for_header(derived, {"AActions": results[0]})
-            != resolved_symbol_dependencies_for_header(derived, {"AActions": results[1]}))
-    corrupt = results[0].to_json()
-    corrupt["Functions"][0]["Defaults"] = [1]
-    with pytest.raises(ValueError, match="defaults"):
-        ExportedSymbolInfo.from_json(corrupt)
+def test_export_rejects_legacy_default_expressions():
+    symbol = base_symbol().to_json()
+    symbol["Functions"][0]["Defaults"] = ["7"]
+    with pytest.raises(ValueError, match="Invalid exported function summary"):
+        ExportedSymbolInfo.from_json(symbol)
 
 
-def test_export_preserves_external_enum_defaults_without_enumerator_declarations(tmp_path):
+def test_external_enum_default_is_local_to_full_parse(tmp_path):
     from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols
     header = tmp_path / "Public/Functions.h"
     header.parent.mkdir()
@@ -576,7 +559,13 @@ def test_export_preserves_external_enum_defaults_without_enumerator_declarations
     with (mock.patch.object(configs, "get_module_config", return_value=config),
           mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
         symbol = extract_header_export_symbols("Fixture", "Public/Functions.h")["Sample::AActions"]
-    assert symbol.Functions[0]["Defaults"] == ['"a,b"', 'EMode :: Ready']
+        mode = ExportedSymbolInfo("enum", "EMode", "Sample", "Sample::EMode", "Mode.h", "FIXTURE_API",
+                                  IsScoped=True, UnderlyingType="uint8")
+        info = parse_reflection_header("Fixture", "Public/Functions.h", {mode.QualifiedName: mode})
+    assert "Defaults" not in symbol.Functions[0]
+    params = info.classes[0].functions[0].parameters
+    assert [p.default_expression for p in params] == ['"a,b"', 'EMode :: Ready']
+    assert params[1].default_value == "::Sample::EMode::Ready"
     assert ExportedSymbolInfo.from_json(symbol.to_json(), allow_unresolved_functions=True) == symbol
 
 

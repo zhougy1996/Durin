@@ -14,6 +14,7 @@ from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
     ReflectedHeaderInfo,
+    PropertyDeclaration,
     ReflectedPropertyInfo,
     ReflectedStructInfo,
 )
@@ -51,18 +52,10 @@ from durin_header_tool.parser.reflection_ast_helpers import (
 )
 from durin_header_tool.parser.property_parser import (
     HeaderPropertyContext,
-    _cpp_type_spelling,
-    _make_property,
-    _make_property_from_spelling,
-    _make_property_from_type,
+    _record_properties,
     _normalize_type_spelling,
-    _scan_source_properties_for_class,
     _string_metadata_from_annotation,
     _string_list_metadata_from_annotation,
-    _underlying_kind_from_type_spelling,
-    _validate_explicit_container_spelling,
-    _validate_soft_object_spelling,
-    _validate_weak_object_spelling,
 )
 from durin_header_tool.parser.clang_context import (
     PARSER_CONTEXT_VERSION,
@@ -92,6 +85,7 @@ def _make_enum(
     header: str,
     annotation: str,
     consumed_dmeta_uses: set[int],
+    *, export_mode: bool,
 ) -> ReflectedEnumInfo:
     qualified_name = _qualified_name(enum_cursor)
     namespace_path = _semantic_namespace_path(enum_cursor)
@@ -100,19 +94,16 @@ def _make_enum(
     for child in enum_cursor.get_children():
         if child.kind == clang.cindex.CursorKind.ENUM_CONSTANT_DECL:
             value_annotation = _get_annotation(child)
-            display_name = ""
             dmeta_use_id = _dmeta_use_id(value_annotation)
+            script = {}
             if dmeta_use_id is not None:
-                display_name = _string_metadata_from_annotation(value_annotation, "DisplayName")
                 consumed_dmeta_uses.add(dmeta_use_id)
-            values.append(
-                ReflectedEnumValueInfo(
-                    name=child.spelling,
-                    value=int(child.enum_value),
-                    display_name=display_name,
-                    script=script_exposure(_annotation_entries(value_annotation), {"ScriptName", "ScriptNoExport"}, header) if dmeta_use_id is not None else {},
-                )
-            )
+                script = script_exposure(_annotation_entries(value_annotation), {"ScriptName", "ScriptNoExport"}, header)
+            if not export_mode:
+                values.append(ReflectedEnumValueInfo(
+                    name=child.spelling, value=int(child.enum_value), script=script,
+                    display_name=_string_metadata_from_annotation(value_annotation, "DisplayName"),
+                ))
     return ReflectedEnumInfo(
         short_name=enum_cursor.spelling,
         script=script_exposure(_annotation_entries(annotation), {"ScriptType", "ScriptName", "ScriptNoExport"}, header),
@@ -123,8 +114,6 @@ def _make_enum(
         namespace_path=namespace_path,
         is_scoped=_is_scoped_enum(enum_cursor),
         underlying_type=underlying_type,
-        underlying_kind=_underlying_kind_from_type_spelling(underlying_type),
-        underlying_size=max(int(enum_cursor.enum_type.get_size() or 0), 0),
         display_name=_string_metadata_from_annotation(annotation, "DisplayName"),
         legacy_names=_string_list_metadata_from_annotation(annotation, "LegacyNames"),
         values=values,
@@ -136,7 +125,7 @@ def _make_enum(
 
 
 def _validate_property_legacy_names(
-    owner_name: str, properties: list[ReflectedPropertyInfo]
+    owner_name: str, properties: list[PropertyDeclaration]
 ) -> None:
     current_names = {prop.name for prop in properties}
     legacy_owners: dict[str, str] = {}
@@ -161,7 +150,7 @@ def _validate_property_legacy_names(
             legacy_owners[legacy_name] = prop.name
 
 
-def _validate_property_deprecations(owner_name: str, properties: list[ReflectedPropertyInfo]) -> None:
+def _validate_property_deprecations(owner_name: str, properties: list[PropertyDeclaration]) -> None:
     routes: set[str] = set()
     for prop in properties:
         route = prop.deprecation
@@ -172,6 +161,47 @@ def _validate_property_deprecations(owner_name: str, properties: list[ReflectedP
                 f"reflected type '{owner_name}' has duplicate deprecated route '{route.historical_name}'"
             )
         routes.add(route.historical_name)
+
+
+def _collect_class_special_member(record: ReflectedClassInfo, member: clang.cindex.Cursor) -> None:
+    if _is_default_constructor(member):
+        record.has_default_constructor = True
+    elif _is_object_initializer_constructor(member):
+        record.has_object_initializer_constructor = True
+    elif member.kind == clang.cindex.CursorKind.DESTRUCTOR:
+        record.has_destructor = True
+
+
+def _collect_record_members(
+    record: ReflectedClassInfo | ReflectedStructInfo,
+    cursor: clang.cindex.Cursor,
+    context: HeaderPropertyContext,
+    symbols: ExportedSymbols | None,
+    export_mode: bool,
+    start: tuple[int, int],
+) -> None:
+    if not export_mode:
+        record.generated_body_line = _scan_generated_body_line(
+            context.source, cursor, context=context.source_context, start=start,
+        )
+    fields = []
+    for member in cursor.get_children():
+        if member.kind == clang.cindex.CursorKind.FIELD_DECL:
+            fields.append(member)
+        elif not export_mode and isinstance(record, ReflectedClassInfo):
+            _collect_class_special_member(record, member)
+
+    declarations = list(_record_properties(
+        cursor, fields, context, context.source_context.scope_bounds(*start),
+        symbols, record.namespace, export_mode=export_mode,
+    ))
+    _validate_property_legacy_names(record.qualified_name, declarations)
+    _validate_property_deprecations(record.qualified_name, declarations)
+    for prop in declarations:
+        if isinstance(record, ReflectedClassInfo) and prop.has_flag("ScriptReadWrite") and not prop.has_flag("Edit"):
+            raise ValueError(f"{record.header}: ScriptReadWrite object property requires Edit")
+        if isinstance(prop, ReflectedPropertyInfo):
+            record.properties.append(prop)
 
 
 def parse_reflection_header(
@@ -213,6 +243,26 @@ def parse_reflection_header(
     structs: list[ReflectedStructInfo] = []
     consumed_dmeta_uses: set[int] = set()
 
+    # Macro expansion changes columns. Locate each reflected record in source
+    # order, including repeated short names in different namespaces on one line.
+    next_record = 0
+
+    def record_start(cursor: clang.cindex.Cursor) -> tuple[int, int]:
+        nonlocal next_record
+        scanner = source_context.scanner
+        line = cursor.location.line
+        start = scanner.position_from_line_column(line, 1)
+        end = scanner.position_from_line_column(line + 1, 1) if line < scanner.line_count else len(source)
+        pattern = re.compile(rf"\b{re.escape(cursor.spelling)}\b")
+        for match in pattern.finditer(source, max(start, next_record), end):
+            if scanner.is_code_position(match.start()):
+                position = scanner.line_column(match.start())
+                bounds = source_context.scope_bounds(*position)
+                if bounds:
+                    next_record = bounds[1] + 1
+                return position
+        return cursor.extent.start.line, cursor.extent.start.column
+
     def visit(parent: clang.cindex.Cursor) -> None:
         children = list(parent.get_children())
         pending_dclass_annotation = ""
@@ -247,42 +297,14 @@ def parse_reflection_header(
                     header=header,
                     api=module_config.api_macro,
                     namespace_path=namespace_path,
-                    generated_body_line=_scan_generated_body_line(source, child, context=source_context),
                     legacy_names=_string_list_metadata_from_annotation(
                         pending_dstruct_annotation, "LegacyNames"
                     ),
                 )
                 if parse_functions(child, header):
                     raise ValueError(f"{header}: DFUNCTION is not supported on DSTRUCT")
-                for member in child.get_children():
-                    if member.kind == clang.cindex.CursorKind.FIELD_DECL:
-                        prop = _make_property(
-                            member,
-                            exported_symbols,
-                            source,
-                            declaring_namespace,
-                            context=property_context,
-                        )
-                        if prop:
-                            reflected_struct.properties.append(prop)
-                existing_property_names = {prop.name for prop in reflected_struct.properties}
-                for prop in _scan_source_properties_for_class(
-                    source,
-                    child,
-                    exported_symbols,
-                    existing_property_names,
-                    reject_unsupported=not export_mode,
-                    declaring_namespace=declaring_namespace,
-                    context=property_context,
-                ):
-                    if prop.name not in existing_property_names:
-                        reflected_struct.properties.append(prop)
-                        existing_property_names.add(prop.name)
-                _validate_property_legacy_names(
-                    reflected_struct.qualified_name, reflected_struct.properties
-                )
-                _validate_property_deprecations(
-                    reflected_struct.qualified_name, reflected_struct.properties
+                _collect_record_members(
+                    reflected_struct, child, property_context, exported_symbols, export_mode, record_start(child),
                 )
                 structs.append(reflected_struct)
                 pending_dstruct_annotation = ""
@@ -327,52 +349,15 @@ def parse_reflection_header(
                     api=module_config.api_macro,
                     namespace_path=namespace_path,
                     base_qualified_name=base_qualified_name,
-                    generated_body_line=_scan_generated_body_line(source, child, context=source_context),
                     is_abstract=class_specifiers.is_abstract,
                     no_class_default_object=class_specifiers.no_class_default_object,
                     display_name=class_specifiers.display_name,
                     default_object_name=class_specifiers.default_object_name,
                     legacy_names=list(class_specifiers.legacy_names),
                 )
-                for member in child.get_children():
-                    if _is_default_constructor(member):
-                        reflected_class.has_default_constructor = True
-                    elif _is_object_initializer_constructor(member):
-                        reflected_class.has_object_initializer_constructor = True
-                    elif member.kind == clang.cindex.CursorKind.DESTRUCTOR:
-                        reflected_class.has_destructor = True
-                    elif member.kind == clang.cindex.CursorKind.FIELD_DECL:
-                        prop = _make_property(
-                            member,
-                            exported_symbols,
-                            source,
-                            declaring_namespace,
-                            context=property_context,
-                        )
-                        if prop:
-                            reflected_class.properties.append(prop)
-                existing_property_names = {prop.name for prop in reflected_class.properties}
-                for prop in _scan_source_properties_for_class(
-                    source,
-                    child,
-                    exported_symbols,
-                    existing_property_names,
-                    reject_unsupported=not export_mode,
-                    declaring_namespace=declaring_namespace,
-                    context=property_context,
-                ):
-                    if prop.name not in existing_property_names:
-                        reflected_class.properties.append(prop)
-                        existing_property_names.add(prop.name)
-                _validate_property_legacy_names(
-                    reflected_class.qualified_name, reflected_class.properties
+                _collect_record_members(
+                    reflected_class, child, property_context, exported_symbols, export_mode, record_start(child),
                 )
-                _validate_property_deprecations(
-                    reflected_class.qualified_name, reflected_class.properties
-                )
-                for prop in reflected_class.properties:
-                    if prop.has_flag("ScriptReadWrite") and not prop.has_flag("Edit"):
-                        raise ValueError(f"{header}: ScriptReadWrite object property requires Edit")
                 function_symbols = dict(exported_symbols or {})
                 for local in [*structs, *enums, *classes, reflected_class]:
                     function_symbols[local.qualified_name] = ExportedSymbolInfo(
@@ -380,7 +365,7 @@ def parse_reflection_header(
                         ShortName=local.short_name, Namespace=local.namespace, QualifiedName=local.qualified_name,
                         Header=local.header, API=local.api, IsScoped=getattr(local, "is_scoped", False))
                 reflected_class.functions = parse_functions(child, header, function_symbols,
-                                                            declaring_namespace, allow_unknown=export_mode)
+                                                            declaring_namespace, export_mode=export_mode)
                 if exported_symbols and not export_mode:
                     validate_function_inheritance(child, reflected_class, header, exported_symbols)
                 classes.append(reflected_class)
@@ -394,7 +379,7 @@ def parse_reflection_header(
                         module_config,
                         header,
                         pending_denum_annotation,
-                        consumed_dmeta_uses,
+                        consumed_dmeta_uses, export_mode=export_mode,
                     )
                 )
                 pending_denum_annotation = ""
@@ -425,4 +410,4 @@ def parse_reflection_header(
     rel = Path(header)
     include_path = _include_path_for_header(header)
     file_id = _file_id_for_header(module_name, header)
-    return ReflectedHeaderInfo(module_name, header, header_path, include_path, file_id, classes, enums, structs)
+    return ReflectedHeaderInfo(module_name, header, include_path, file_id, classes, enums, structs)

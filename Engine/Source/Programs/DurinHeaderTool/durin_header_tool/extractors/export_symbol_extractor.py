@@ -2,12 +2,10 @@ import logging
 import time
 from dataclasses import replace
 
-from durin_header_tool import config as configs
 from durin_header_tool.model.export_info import ExportedSymbolInfo, ModuleExportInfo
 from durin_header_tool.model.function_signature import resolve_function_type, validate_function_signature
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.resolver.reflection_resolver import (
-    load_dependency_symbols,
     resolve_symbol,
     symbol_resolution_diagnostic,
 )
@@ -33,10 +31,8 @@ def _extract_header_export_symbols_impl(
             Header=class_info.header,
             API=class_info.api,
             BaseQualifiedName=class_info.base_qualified_name,
-            IsAbstract=class_info.is_abstract,
             Functions=[{"Name": f.name, "Virtual": f.is_virtual, "Final": f.is_final,
-                        "Signature": f.signature, "Line": f.source_line,
-                        "Defaults": [p.default_expression for p in f.parameters]}
+                        "Signature": f.signature, "Line": f.source_line}
                        for f in class_info.functions],
         )
     for enum_info in header_info.enums:
@@ -50,8 +46,6 @@ def _extract_header_export_symbols_impl(
             API=enum_info.api,
             IsScoped=enum_info.is_scoped,
             UnderlyingType=enum_info.underlying_type,
-            UnderlyingKind=enum_info.underlying_kind,
-            UnderlyingSize=enum_info.underlying_size,
         )
     for struct_info in header_info.structs:
         symbols[struct_info.qualified_name] = ExportedSymbolInfo(
@@ -87,7 +81,7 @@ def extract_header_export_symbols(
 def _resolve_base_name(
     symbol: ExportedSymbolInfo,
     available_symbols: dict[str, ExportedSymbolInfo],
-) -> str | None:
+) -> str:
     base_name = symbol.BaseQualifiedName
     if not base_name:
         return ""
@@ -95,15 +89,17 @@ def _resolve_base_name(
         base_name, available_symbols,
         declaring_namespace=symbol.Namespace, kinds=("class",),
     )
-    return resolution.qualified_name or None
+    if not resolution.resolved:
+        raise ValueError(symbol_resolution_diagnostic(
+            resolution, symbol.Header, f"reflected class '{symbol.QualifiedName}' base",
+        ))
+    return resolution.qualified_name
 
 
 def resolve_module_export_info(
     module_name: str,
     raw_symbols_by_header: dict[str, dict[str, ExportedSymbolInfo]],
     dependency_symbols: dict[str, ExportedSymbolInfo],
-    *,
-    strict: bool = True,
 ) -> ModuleExportInfo:
     raw_symbols = {
         qualified_name: symbol
@@ -113,21 +109,9 @@ def resolve_module_export_info(
     available_symbols = {**dependency_symbols, **raw_symbols}
     export_info = ModuleExportInfo(Module=module_name)
     for qualified_name, raw_symbol in sorted(raw_symbols.items()):
-        resolved_base = _resolve_base_name(raw_symbol, available_symbols)
-        if raw_symbol.BaseQualifiedName and resolved_base is None:
-            if strict:
-                resolution = resolve_symbol(
-                    raw_symbol.BaseQualifiedName, available_symbols,
-                    declaring_namespace=raw_symbol.Namespace, kinds=("class",),
-                )
-                raise ValueError(symbol_resolution_diagnostic(
-                    resolution, raw_symbol.Header,
-                    f"reflected class '{qualified_name}' base",
-                ))
-            resolved_base = raw_symbol.BaseQualifiedName
         export_info.Symbols[qualified_name] = replace(
             raw_symbol,
-            BaseQualifiedName=resolved_base or "",
+            BaseQualifiedName=_resolve_base_name(raw_symbol, available_symbols),
             Functions=[dict(function) for function in raw_symbol.Functions],
         )
         for function in export_info.Symbols[qualified_name].Functions:
@@ -153,19 +137,3 @@ def resolve_module_export_info(
         symbol.Functions = [dict(f, Virtual=f["Virtual"] or f["Name"] in inherited_virtual)
                             for f in symbol.Functions]
     return export_info
-
-
-def extract_module_export_info(module_name: str) -> ModuleExportInfo:
-    module_config = configs.get_module_config(module_name)
-    raw_symbols_by_header = {}
-
-    for header in module_config.reflect_headers:
-        raw_symbols_by_header[header] = extract_header_export_symbols(module_name, header)
-
-    dependency_symbols = load_dependency_symbols(module_name)
-    return resolve_module_export_info(
-        module_name,
-        raw_symbols_by_header,
-        dependency_symbols,
-        strict=False,
-    )

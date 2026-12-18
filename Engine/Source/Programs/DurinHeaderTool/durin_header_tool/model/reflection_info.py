@@ -1,9 +1,9 @@
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
 
 
 SYMBOL_NAME_SCHEME = "namespace-scoped-v2"
-TOOL_VERSION = "37"
+TOOL_VERSION = "38"
 
 
 @dataclass(frozen=True, order=True)
@@ -86,29 +86,6 @@ def make_generated_symbol(
     return GeneratedSymbol(kind, namespace_path or namespace_path_from_name(namespace), short_name)
 
 
-def _generated_symbol_from_qualified_name(kind: str, qualified_name: str) -> GeneratedSymbol:
-    parts = [part for part in qualified_name.removeprefix("::").split("::") if part]
-    if not parts:
-        raise ValueError("A reflected qualified name must not be empty.")
-    return make_generated_symbol(
-        kind,
-        parts[-1],
-        tuple(NamespaceSegment(part) for part in parts[:-1]),
-    )
-
-
-def make_generated_helper_name(qualified_name: str) -> str:
-    return _generated_symbol_from_qualified_name("class", qualified_name).helper_reference
-
-
-def make_generated_enum_helper_name(qualified_name: str) -> str:
-    return _generated_symbol_from_qualified_name("enum", qualified_name).helper_reference
-
-
-def make_generated_struct_helper_name(qualified_name: str) -> str:
-    return _generated_symbol_from_qualified_name("struct", qualified_name).helper_reference
-
-
 @dataclass
 class ReflectedEnumValueInfo:
     name: str
@@ -127,8 +104,6 @@ class ReflectedEnumInfo:
     namespace_path: tuple[NamespaceSegment, ...] = ()
     is_scoped: bool = False
     underlying_type: str = ""
-    underlying_kind: str = "Unknown"
-    underlying_size: int = 0
     display_name: str = ""
     legacy_names: list[str] = field(default_factory=list)
     values: list[ReflectedEnumValueInfo] = field(default_factory=list)
@@ -201,20 +176,13 @@ class ReflectedPropertyDeprecationInfo:
 
 
 @dataclass
-class ReflectedPropertyInfo:
+class PropertyDeclaration:
+    """Field information needed for annotation and record-level validation."""
+
     name: str
-    type_name: str
     kind: str
     referenced_type: str = ""
-    referenced_enum_type: str = ""
-    referenced_struct_type: str = ""
-    array_dim: int = 1
-    element_size: str = "0"
     flags: str = "None"
-    is_object_ptr_wrapper: bool = False
-    inner: "ReflectedPropertyInfo | None" = None
-    key: "ReflectedPropertyInfo | None" = None
-    value: "ReflectedPropertyInfo | None" = None
     metadata: list[tuple[str, str]] = field(default_factory=list)
     typed_metadata: ReflectedPropertyMetadataInfo | None = None
     deprecation: ReflectedPropertyDeprecationInfo | None = None
@@ -223,6 +191,32 @@ class ReflectedPropertyInfo:
     def has_flag(self, name: str) -> bool:
         qualified_name = f"Durin::EPropertyFlags::{name}"
         return any(flag.strip() == qualified_name for flag in self.flags.split("|"))
+
+
+@dataclass
+class ReflectedPropertyInfo(PropertyDeclaration):
+    cpp_type: str = ""
+    array_dim: int = 1
+    is_object_ptr_wrapper: bool = False
+    inner: "ReflectedPropertyInfo | None" = None
+    key: "ReflectedPropertyInfo | None" = None
+    value: "ReflectedPropertyInfo | None" = None
+
+    @property
+    def cpp_target(self) -> str:
+        # A global identity has no namespace separator in the export table.
+        name = self.referenced_type
+        return f"::{name}" if name and "::" not in name else name
+
+    def children(self) -> Iterator["ReflectedPropertyInfo"]:
+        for child in (self.inner, self.key, self.value):
+            if child is not None:
+                yield child
+
+    def walk_postorder(self) -> Iterator["ReflectedPropertyInfo"]:
+        for child in self.children():
+            yield from child.walk_postorder()
+        yield self
 
 
 @dataclass
@@ -369,7 +363,6 @@ class ReflectedStructInfo:
 class ReflectedHeaderInfo:
     module_name: str
     header: str
-    header_path: Path
     include_path: str
     file_id: str
     classes: list[ReflectedClassInfo] = field(default_factory=list)

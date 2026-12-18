@@ -61,9 +61,12 @@ def _cursor_source_line_range(source: str, cursor: clang.cindex.Cursor, *,
 
 
 def _scan_generated_body_line(source: str, class_cursor: clang.cindex.Cursor, *,
-                              context: HeaderSourceContext | None = None) -> int:
+                              context: HeaderSourceContext | None = None,
+                              start: tuple[int, int] | None = None) -> int:
     context = source_context_for(source, context)
-    start_line, end_line = context.scope_line_range(class_cursor.extent.start.line, class_cursor.extent.start.column)
+    start_line, end_line = context.scope_line_range(
+        *(start or (class_cursor.extent.start.line, class_cursor.extent.start.column))
+    )
     if start_line == 0:
         return 0
 

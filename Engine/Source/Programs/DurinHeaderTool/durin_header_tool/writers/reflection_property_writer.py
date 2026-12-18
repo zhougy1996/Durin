@@ -2,12 +2,10 @@
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.reflection_info import (
     ReflectedClassInfo,
-    ReflectedEnumInfo,
-    ReflectedHeaderInfo,
     ReflectedPropertyInfo,
     ReflectedStructInfo,
 )
-from durin_header_tool.parser.property_parser import _cpp_type_spelling
+from durin_header_tool.writers.reflection_writer_common import _cpp_string_literal, _line
 
 
 ExportedSymbols = dict[str, ExportedSymbolInfo]
@@ -40,20 +38,13 @@ PROPERTY_PARAM_BY_KIND = {
     "Struct": "FStructPropertyParams",
 }
 
-TAB = "\t"
-
-
-from durin_header_tool.writers.reflection_writer_common import _bool_literal, _cpp_string_literal, _line
-
 
 def _property_decls(prop: ReflectedPropertyInfo) -> list[str]:
+    return [line for node in prop.walk_postorder() for line in _property_decl(node)]
+
+
+def _property_decl(prop: ReflectedPropertyInfo) -> list[str]:
     decls: list[str] = []
-    if prop.inner:
-        decls.extend(_property_decls(prop.inner))
-    if prop.key:
-        decls.extend(_property_decls(prop.key))
-    if prop.value:
-        decls.extend(_property_decls(prop.value))
     if prop.metadata:
         decls.append(_line(f"static const Durin::DurinCodeGen::FMetaDataPair NewProp_{prop.name}_MetaData[];", 1))
     if prop.typed_metadata:
@@ -65,19 +56,18 @@ def _property_decls(prop: ReflectedPropertyInfo) -> list[str]:
     return decls
 
 
-def _property_definitions(class_info: ReflectedClassInfo, prop: ReflectedPropertyInfo, symbols: ExportedSymbols, nested: bool = False) -> str:
-    content = []
-    if prop.inner:
-        content.append(_property_definitions(class_info, prop.inner, symbols, True))
-    if prop.key:
-        content.append(_property_definitions(class_info, prop.key, symbols, True))
-    if prop.value:
-        content.append(_property_definitions(class_info, prop.value, symbols, True))
-    content.append(_property_definition(class_info, prop, symbols, nested))
-    return "".join(content)
+def _property_definitions(
+    class_info: ReflectedClassInfo | ReflectedStructInfo,
+    prop: ReflectedPropertyInfo,
+    symbols: ExportedSymbols,
+) -> str:
+    return "".join(
+        _property_definition(class_info, node, symbols, nested=node is not prop)
+        for node in prop.walk_postorder()
+    )
 
 
-def _property_definition(class_info: ReflectedClassInfo, prop: ReflectedPropertyInfo, symbols: ExportedSymbols, nested: bool) -> str:
+def _property_definition(class_info: ReflectedClassInfo | ReflectedStructInfo, prop: ReflectedPropertyInfo, symbols: ExportedSymbols, nested: bool) -> str:
     content = ""
     if prop.typed_metadata:
         metadata_name = f"{class_info.generated_statics_name}::NewProp_{prop.name}_TypedMetaData"
@@ -124,16 +114,13 @@ def _property_definition(class_info: ReflectedClassInfo, prop: ReflectedProperty
     if property_flags == "None":
         property_flags = "Durin::EPropertyFlags::None"
     offset = "0" if nested else f"static_cast<::uint32>(STRUCT_OFFSET({class_info.qualified_name}, {prop.name}))"
-    if prop.kind == "Struct":
-        referenced_struct_helper = "nullptr"
-        if prop.referenced_struct_type:
-            referenced_symbol = symbols.get(prop.referenced_struct_type)
-            if referenced_symbol:
-                referenced_struct_helper = referenced_symbol.generated_symbol.helper_reference
-        metadata_arguments = f", {metadata_ref}, {metadata_count}" if prop.metadata else ""
+    symbol = symbols.get(prop.referenced_type)
+    helper = symbol.generated_symbol.helper_reference if symbol else "nullptr"
+    metadata_arguments = f", {metadata_ref}, {metadata_count}" if prop.metadata else ""
+    if prop.kind in ("Struct", "Enum"):
         initializer = (
             f"{{ \"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, "
-            f"{referenced_struct_helper}{metadata_arguments} }}"
+            f"{helper}{metadata_arguments} }}"
         )
         content += _property_assignment(class_info, prop, param_type, initializer)
         return content
@@ -141,12 +128,11 @@ def _property_definition(class_info: ReflectedClassInfo, prop: ReflectedProperty
     key = f"&{class_info.generated_statics_name}::NewProp_{prop.key.name}" if prop.key else "nullptr"
     value = f"&{class_info.generated_statics_name}::NewProp_{prop.value.name}" if prop.value else "nullptr"
     value_type = (
-        _cpp_type_spelling(prop.type_name, symbols, class_info.namespace)
+        prop.cpp_type
         if nested
         else f"std::remove_extent_t<decltype((({class_info.qualified_name}*)0)->{prop.name})>"
     )
     if prop.kind == "Array":
-        metadata_arguments = f", {metadata_ref}, {metadata_count}" if prop.metadata else ""
         initializer = (
             f"{{ \"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, {inner}, "
             f"&Durin::ResolveArrayOps<{value_type}>{metadata_arguments} }}"
@@ -154,7 +140,6 @@ def _property_definition(class_info: ReflectedClassInfo, prop: ReflectedProperty
         content += _property_assignment(class_info, prop, param_type, initializer)
         return content
     if prop.kind == "Map":
-        metadata_arguments = f", {metadata_ref}, {metadata_count}" if prop.metadata else ""
         initializer = (
             f"{{ \"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, {key}, {value}, "
             f"&Durin::ResolveMapOps<{value_type}>{metadata_arguments} }}"
@@ -162,44 +147,19 @@ def _property_definition(class_info: ReflectedClassInfo, prop: ReflectedProperty
         content += _property_assignment(class_info, prop, param_type, initializer)
         return content
     if prop.kind in ("SoftObject", "WeakObject"):
-        referenced_class_helper = "nullptr"
-        if prop.referenced_type:
-            referenced_symbol = symbols.get(prop.referenced_type)
-            if referenced_symbol:
-                referenced_class_helper = referenced_symbol.generated_symbol.helper_reference
-        metadata_arguments = f", {metadata_ref}, {metadata_count}" if prop.metadata else ""
         initializer = (
             f"Durin::DurinCodeGen::{param_type}::Create<{value_type}>("
             f"\"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, "
-            f"{referenced_class_helper}{metadata_arguments})"
-        )
-        content += _property_assignment(class_info, prop, param_type, initializer)
-        return content
-    metadata_arguments = f", {metadata_ref}, {metadata_count}" if prop.metadata else ""
-    if prop.kind == "Enum":
-        referenced_enum_helper = "nullptr"
-        if prop.referenced_enum_type:
-            referenced_symbol = symbols.get(prop.referenced_enum_type)
-            if referenced_symbol:
-                referenced_enum_helper = referenced_symbol.generated_symbol.helper_reference
-        initializer = (
-            f"{{ \"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, "
-            f"{referenced_enum_helper}{metadata_arguments} }}"
+            f"{helper}{metadata_arguments})"
         )
         content += _property_assignment(class_info, prop, param_type, initializer)
         return content
     if prop.kind == "Object":
-        referenced_class_helper = "nullptr"
-        if prop.referenced_type:
-            referenced_symbol = symbols.get(prop.referenced_type)
-            if referenced_symbol:
-                referenced_class_helper = referenced_symbol.generated_symbol.helper_reference
-        target_type = _cpp_type_spelling(prop.referenced_type, symbols)
         factory = "ObjectPtr" if prop.is_object_ptr_wrapper else "Raw"
         initializer = (
-            f"Durin::DurinCodeGen::{param_type}::{factory}<{target_type}>("
+            f"Durin::DurinCodeGen::{param_type}::{factory}<{prop.cpp_target}>("
             f"\"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, "
-            f"{referenced_class_helper}{metadata_arguments})"
+            f"{helper}{metadata_arguments})"
         )
         content += _property_assignment(class_info, prop, param_type, initializer)
         return content
