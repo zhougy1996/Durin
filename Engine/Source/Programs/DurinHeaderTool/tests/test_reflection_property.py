@@ -30,6 +30,7 @@ from durin_header_tool.model.export_info import (
     save_module_export_file,
 )
 from durin_header_tool.cache.phase_state import ReflectionPhaseState, save_reflection_phase_state
+from durin_header_tool.model.value_type import ValueType
 from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
@@ -87,7 +88,7 @@ class TestReflectionProperties:
         annotation = 'DPROPERTY, Edit, DisplayName = "Value"'
         property_parser._annotation_entries.cache_clear()
 
-        prop = ReflectedPropertyInfo("Value", "Float")
+        prop = ReflectedPropertyInfo("Value", ValueType("Float"))
         property_parser._apply_property_annotation(prop, annotation)
 
         assert property_parser._annotation_entries(annotation) == (("Edit", None), ("DisplayName", '"Value"'))
@@ -98,7 +99,7 @@ class TestReflectionProperties:
             'DPROPERTY, ToolTip="x=1, y=2", Category="A=B", ScriptName="Alias", '
             'LegacyNames="Old;Older", MetaData="Hint=a=b;Visible"'
         )
-        prop = ReflectedPropertyInfo("Value", "Float")
+        prop = ReflectedPropertyInfo("Value", ValueType("Float"))
         property_parser._apply_property_annotation(prop, annotation)
         assert prop.typed_metadata.tooltip == "x=1, y=2"
         assert prop.typed_metadata.category == "A=B"
@@ -111,7 +112,7 @@ class TestReflectionProperties:
 
         assert prop is not None
         assert prop.kind == "UInt32"
-        assert prop.cpp_type == "::uint32"
+        assert prop.value_type.cpp(field=True) == "::uint32"
 
     def test_property_legacy_names_are_generated_as_first_class_descriptor_data(self):
         statics = "Z_Construct_DClass_ASampleActor_Statics"
@@ -129,21 +130,21 @@ class TestReflectionProperties:
         [
             (
                 [
-                    ReflectedPropertyInfo("Current", "Float", legacy_names=["Current"])
+                    ReflectedPropertyInfo("Current", ValueType("Float"), legacy_names=["Current"])
                 ],
                 "LegacyNames must not contain the current property name",
             ),
             (
                 [
-                    ReflectedPropertyInfo("First", "Float", legacy_names=["Second"]),
-                    ReflectedPropertyInfo("Second", "Float"),
+                    ReflectedPropertyInfo("First", ValueType("Float"), legacy_names=["Second"]),
+                    ReflectedPropertyInfo("Second", ValueType("Float")),
                 ],
                 "collides with a current property name",
             ),
             (
                 [
-                    ReflectedPropertyInfo("First", "Float", legacy_names=["Old"]),
-                    ReflectedPropertyInfo("Second", "Float", legacy_names=["Old"]),
+                    ReflectedPropertyInfo("First", ValueType("Float"), legacy_names=["Old"]),
+                    ReflectedPropertyInfo("Second", ValueType("Float"), legacy_names=["Old"]),
                 ],
                 "share legacy name 'Old'",
             ),
@@ -317,7 +318,7 @@ class TestReflectionProperties:
     )
     def test_invalid_typed_metadata_has_stable_diagnostics(self, annotation, diagnostic):
         flags = property_parser._property_flags_from_annotation(annotation)
-        prop = ReflectedPropertyInfo("Value", "Float", flags=flags)
+        prop = ReflectedPropertyInfo("Value", ValueType("Float"), flags=flags)
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
             property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value' at line 7")
 
@@ -330,7 +331,7 @@ class TestReflectionProperties:
         ],
     )
     def test_invalid_property_specifiers_have_stable_diagnostics(self, annotation, diagnostic):
-        prop = ReflectedPropertyInfo("Value", "Float")
+        prop = ReflectedPropertyInfo("Value", ValueType("Float"))
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
             property_parser._apply_property_annotation(
                 prop, annotation, "DPROPERTY 'Value' at line 8"
@@ -338,7 +339,7 @@ class TestReflectionProperties:
 
 
     def test_integer_metadata_preserves_full_uint64_range(self):
-        prop = ReflectedPropertyInfo("Value", "UInt64", flags="Durin::EPropertyFlags::Edit")
+        prop = ReflectedPropertyInfo("Value", ValueType("UInt64"), flags="Durin::EPropertyFlags::Edit")
         property_parser._apply_property_annotation(
             prop,
             'DPROPERTY, Edit, ClampMin = "0", ClampMax = "18446744073709551615"',
@@ -348,7 +349,7 @@ class TestReflectionProperties:
         assert prop.typed_metadata.clamp_max == "18446744073709551615"
 
     def test_integer_metadata_canonicalizes_leading_zeroes(self):
-        prop = ReflectedPropertyInfo("Value", "UInt64", flags="Durin::EPropertyFlags::Edit")
+        prop = ReflectedPropertyInfo("Value", ValueType("UInt64"), flags="Durin::EPropertyFlags::Edit")
         property_parser._apply_property_annotation(
             prop, 'DPROPERTY, Edit, Step = "0008"', "DPROPERTY 'Value' at line 10"
         )
@@ -366,7 +367,7 @@ class TestReflectionProperties:
         annotation = "DPROPERTY, Edit, ScriptReadWrite"
         flags = property_parser._property_flags_from_annotation(annotation)
         prop = ReflectedPropertyInfo(
-            "Value", "Int32", flags=f"{flags} | Durin::EPropertyFlags::{similar_flag}"
+            "Value", ValueType("Int32"), flags=f"{flags} | Durin::EPropertyFlags::{similar_flag}"
         )
 
         property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value'")
@@ -387,7 +388,7 @@ class TestReflectionProperties:
     def test_deprecated_editor_only_property_is_accepted(self, specifiers):
         annotation = "DPROPERTY, " + ", ".join(specifiers)
         flags = property_parser._property_flags_from_annotation(annotation)
-        prop = ReflectedPropertyInfo("Value_DEPRECATED", "Int32", flags=flags)
+        prop = ReflectedPropertyInfo("Value_DEPRECATED", ValueType("Int32"), flags=flags)
 
         property_parser._apply_property_annotation(prop, annotation, "DPROPERTY 'Value_DEPRECATED'")
 
@@ -404,7 +405,7 @@ class TestReflectionProperties:
         ],
     )
     def test_invalid_deprecated_routes_have_stable_diagnostics(self, name, annotation, diagnostic):
-        prop = ReflectedPropertyInfo(name, "Int32", flags=property_parser._property_flags_from_annotation(annotation))
+        prop = ReflectedPropertyInfo(name, ValueType("Int32"), flags=property_parser._property_flags_from_annotation(annotation))
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
             property_parser._apply_property_annotation(prop, annotation, f"DPROPERTY '{name}' at line 12")
 
@@ -629,12 +630,12 @@ class TestReflectionProperties:
         qualified_byte_buffer = _make_property_from_spelling("Data", "Durin::FByteBuffer", symbols)
         assert byte is not None and byte.kind == "Byte"
         assert blob is None
-        assert byte_buffer is not None and byte_buffer.kind == "Blob" and byte_buffer.inner is None
+        assert byte_buffer is not None and byte_buffer.kind == "Blob" and not byte_buffer.value_type.arguments
         assert qualified_byte_buffer is not None and qualified_byte_buffer.kind == "Blob"
         bulk = _make_property_from_spelling(
             "Payload", "Durin::FEditorBulkData", symbols
         )
-        assert bulk is not None and bulk.kind == "BulkData" and bulk.inner is None
+        assert bulk is not None and bulk.kind == "BulkData" and not bulk.value_type.arguments
         assert _make_property_from_spelling(
             "Nested", "std::vector<std::vector<std::byte>>", symbols
         ) is None
@@ -706,8 +707,8 @@ class TestReflectionProperties:
         assert properties["SoftReference"].kind == "SoftObject"
         assert properties["SoftReference"].referenced_type == "Durin::DObject"
         assert properties["SoftFixed"].array_dim == 2
-        assert properties["SoftReferences"].inner.kind == "SoftObject"
-        assert properties["SoftLists"].value.inner.kind == "SoftObject"
+        assert properties["SoftReferences"].value_type.arguments[0].kind == "SoftObject"
+        assert properties["SoftLists"].value_type.arguments[1].arguments[0].kind == "SoftObject"
 
         direct_definition = self.property_definition('SoftReference', 'AContainerShapes_Statics')
         assert direct_definition.lstrip() == (
@@ -734,8 +735,8 @@ class TestReflectionProperties:
         assert properties["WeakReference"].kind == "WeakObject"
         assert properties["WeakReference"].referenced_type == "Durin::DObject"
         assert properties["WeakFixed"].array_dim == 2
-        assert properties["WeakReferences"].inner.kind == "WeakObject"
-        assert properties["WeakValues"].value.kind == "WeakObject"
+        assert properties["WeakReferences"].value_type.arguments[0].kind == "WeakObject"
+        assert properties["WeakValues"].value_type.arguments[1].kind == "WeakObject"
         nested_info = next(info for info in self.header_info.structs if info.short_name == "FWeakNested")
         assert nested_info.properties[0].name == "Target"
         assert nested_info.properties[0].kind == "WeakObject"
@@ -748,7 +749,7 @@ class TestReflectionProperties:
 
     def test_weak_object_requires_exact_transient_flag(self):
         prop = ReflectedPropertyInfo(
-            "Value", "WeakObject",
+            "Value", ValueType("WeakObject"),
             flags="Durin::EPropertyFlags::TransientForTest",
         )
 
@@ -773,7 +774,7 @@ class TestReflectionProperties:
 
     def test_non_transient_weak_property_is_rejected(self):
         prop = ReflectedPropertyInfo(
-            name="Value", kind="WeakObject", referenced_type="Durin::DObject",
+            name="Value", value_type=ValueType("WeakObject", "Durin::DObject"),
         )
         with pytest.raises(ValueError, match="DHT-WEAK007"):
             property_parser._apply_property_annotation(prop, "DPROPERTY()", "DPROPERTY 'Value'")
@@ -973,7 +974,7 @@ namespace Fixture
             value_map = _make_property_from_spelling(
                 "Named", f"std::unordered_map<std::string, {qualified_name}>", symbols)
             assert direct is not None and direct.kind == "Struct" and direct.array_dim == 3
-            assert array is not None and array.kind == "Array" and array.inner is not None
-            assert array.inner.kind == "Struct"
-            assert value_map is not None and value_map.kind == "Map" and value_map.value is not None
-            assert value_map.value.kind == "Struct"
+            assert array is not None and array.kind == "Array"
+            assert array.value_type.arguments[0].kind == "Struct"
+            assert value_map is not None and value_map.kind == "Map"
+            assert value_map.value_type.arguments[1].kind == "Struct"

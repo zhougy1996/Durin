@@ -164,7 +164,7 @@ namespace
 	auto Request(DObject* Object, FName Name = "Run") -> FEditorFunctionRequest
 	{
 		const auto* Function = Object->GetClass()->FindFunctionByName(Name);
-		return {FObjectKey(Object), Name, Function->GetRootFunction().GetOuterDClass()->GetQualifiedName()};
+		return {FObjectKey(Object), Name, Function->GetOuterDClass()->GetQualifiedName()};
 	}
 
 	auto MakeActionPackage() -> DPackage*
@@ -455,22 +455,22 @@ TEST(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEdit
 	EXPECT_EQ(Parameters.GetReturnValue<int32>(), 5);
 }
 
-TEST(FEditorFunctionTests, EffectiveOverrideCanRemoveTheInheritedEditorButton)
+TEST(FEditorFunctionTests, DuplicateDescriptorCannotRemoveAnInheritedButton)
+{
+	auto* Class = DOptOutFunctionTarget::StaticClass();
+	EXPECT_EQ(Class->LinkFunctions(), EFunctionLinkError::InheritedName);
+	EXPECT_FALSE(Class->AreFunctionsLinked());
+}
+
+TEST(FEditorFunctionTests, DelayedRequestRejectsAnUnrelatedDeclaringClass)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
-	TStrongObjectPtr<DOptOutFunctionTarget> Target(NewObject<DOptOutFunctionTarget>());
+	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
 	FPropertyViewContext Context{};
-	EXPECT_EQ(CanExecuteEditorFunction(Context, Request(Target)), EEditorFunctionError::FunctionUnavailable);
-	const auto* Effective = Target->GetClass()->FindFunctionByName("Run");
-	EXPECT_EQ(Effective->GetDisplayName(), "Hidden Action");
-	EXPECT_EQ(Effective->GetOuterDClass(), DOptOutFunctionTarget::StaticClass());
-	EXPECT_EQ(Effective->GetRootFunction().GetOuterDClass(), DFunctionTarget::StaticClass());
-	FDetailLayoutBuilder Layout;
-	Layout.ApplyRegisteredCustomizations(Target);
-	Layout.AddDefaultFunctions();
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 0u);
-	Target->ProcessEvent(Effective, nullptr);
-	EXPECT_EQ(Target->Value, 10);
+	auto Action = Request(Target);
+	Action.DeclaringOwner = DDerivedFunctionTarget::StaticClass()->GetQualifiedName();
+	EXPECT_EQ(CanExecuteEditorFunction(Context, Action), EEditorFunctionError::FunctionUnavailable);
+	EXPECT_EQ(Target->Invocations, 0);
 }
 
 TEST(FEditorFunctionTests, DirtyCallbackCancellationInvokesOnceWithoutUndoHistory)
@@ -576,22 +576,21 @@ TEST(FEditorFunctionTests, OversizedPropertyEditCompletesBeforeActionAndLatestAc
 	EXPECT_FALSE(Buffer->CanUndo());
 }
 
-TEST(FEditorFunctionTests, RootIdentityDoesNotDependOnParentDescriptorRegistrationOrder)
+TEST(FEditorFunctionTests, DeclaringIdentityDoesNotDependOnParentDescriptorRegistrationOrder)
 {
 	auto* Base = MakeActionTestClass<DFunctionTarget>("Tests::DLateFunctionBase", DObject::StaticClass());
 	auto* Derived = MakeActionTestClass<DFunctionTarget>("Tests::DEarlyFunctionDerived", Base);
 	const auto Flags = EFunctionFlags::Native | EFunctionFlags::CallInEditor | EFunctionFlags::Virtual;
 	const auto Invoke = +[](DObject&, FFunctionFrame&, void*) {};
-	Derived->RegisterFunctions({DurinCodeGen::ConstructDFunction(Derived, {"LateAction", nullptr, Flags, "Actions", "Late Action", "", Invoke})});
+	Derived->RegisterFunctions({});
 	Base->RegisterFunctions({DurinCodeGen::ConstructDFunction(Base, {"LateAction", nullptr, Flags, "Actions", "Late Action", "", Invoke})});
 	const auto* Function = Derived->FindFunctionByName("LateAction");
 	ASSERT_NE(Function, nullptr);
-	EXPECT_EQ(Function->GetRootFunction().GetOuterDClass(), Base);
+	EXPECT_EQ(Function->GetOuterDClass(), Base);
 	uint32 Count = 0;
 	Derived->ForEachFunction([&](const auto& Effective) {
 		++Count;
-		EXPECT_EQ(Effective.GetOuterDClass(), Derived);
-		EXPECT_EQ(Effective.GetRootFunction().GetOuterDClass(), Base);
+		EXPECT_EQ(&Effective, Function);
 	});
 	EXPECT_EQ(Count, 1u);
 }

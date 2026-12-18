@@ -136,13 +136,6 @@ class CppSourceScanner:
     def is_comment_position(self, position: int) -> bool:
         return self.lexical_state(position) in (self._LINE_COMMENT, self._BLOCK_COMMENT)
 
-    def is_string_position(self, position: int) -> bool:
-        return self.lexical_state(position) in (
-            self._STRING,
-            self._CHARACTER,
-            self._RAW_STRING,
-        )
-
     def find_next_code_position(
         self,
         character: str,

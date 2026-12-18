@@ -1,5 +1,7 @@
-from collections.abc import Iterator
 from dataclasses import dataclass, field
+
+from durin_header_tool.model.value_type import ValueType
+from durin_header_tool.model.function_signature import FunctionSignature
 
 
 SYMBOL_NAME_SCHEME = "namespace-scoped-v2"
@@ -164,11 +166,6 @@ class ReflectedPropertyMetadataInfo:
     ui_max: str = ""
     numeric_kind: str = ""
 
-    def is_empty(self) -> bool:
-        return not any((self.display_name, self.tooltip, self.category, self.units,
-                        self.step, self.precision is not None, self.clamp_min,
-                        self.clamp_max, self.ui_min, self.ui_max))
-
 
 @dataclass
 class ReflectedPropertyDeprecationInfo:
@@ -180,13 +177,20 @@ class PropertyDeclaration:
     """Field information needed for annotation and record-level validation."""
 
     name: str
-    kind: str
-    referenced_type: str = ""
+    value_type: ValueType
     flags: str = "None"
     metadata: list[tuple[str, str]] = field(default_factory=list)
     typed_metadata: ReflectedPropertyMetadataInfo | None = None
     deprecation: ReflectedPropertyDeprecationInfo | None = None
     legacy_names: list[str] = field(default_factory=list)
+
+    @property
+    def kind(self):
+        return "Object" if self.value_type.kind == "ObjectPtr" else self.value_type.kind
+
+    @property
+    def referenced_type(self):
+        return self.value_type.target
 
     def has_flag(self, name: str) -> bool:
         qualified_name = f"Durin::EPropertyFlags::{name}"
@@ -195,34 +199,13 @@ class PropertyDeclaration:
 
 @dataclass
 class ReflectedPropertyInfo(PropertyDeclaration):
-    cpp_type: str = ""
     array_dim: int = 1
-    is_object_ptr_wrapper: bool = False
-    inner: "ReflectedPropertyInfo | None" = None
-    key: "ReflectedPropertyInfo | None" = None
-    value: "ReflectedPropertyInfo | None" = None
-
-    @property
-    def cpp_target(self) -> str:
-        # A global identity has no namespace separator in the export table.
-        name = self.referenced_type
-        return f"::{name}" if name and "::" not in name else name
-
-    def children(self) -> Iterator["ReflectedPropertyInfo"]:
-        for child in (self.inner, self.key, self.value):
-            if child is not None:
-                yield child
-
-    def walk_postorder(self) -> Iterator["ReflectedPropertyInfo"]:
-        for child in self.children():
-            yield from child.walk_postorder()
-        yield self
 
 
 @dataclass
 class ReflectedFunctionParameterInfo:
     name: str
-    kind: str | dict
+    value_type: ValueType
     passing: str = "Value"
     default_expression: str | None = None
     default_value: str | None = None
@@ -236,7 +219,7 @@ class ReflectedFunctionInfo:
     is_final: bool = False
     is_const: bool = False
     return_const: bool = False
-    return_kind: str | dict = "Void"
+    return_type: ValueType = ValueType("Void")
     parameters: list[ReflectedFunctionParameterInfo] = field(default_factory=list)
     call_in_editor: bool = False
     category: str = "Actions"
@@ -245,9 +228,8 @@ class ReflectedFunctionInfo:
     script: dict = field(default_factory=dict)
 
     @property
-    def signature(self) -> dict:
-        return {"Const": self.is_const, "Return": self.return_kind,
-                "Parameters": [{"Type": p.kind, "Passing": p.passing} for p in self.parameters]}
+    def signature(self) -> FunctionSignature:
+        return FunctionSignature.from_parts(self.return_type, self.parameters, self.is_const)
 
 
 @dataclass

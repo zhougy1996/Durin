@@ -240,8 +240,12 @@ and preserves dependent caches when the exported summaries, including line
 numbers, stay unchanged. Enum forward declarations use `IsScoped` and
 `UnderlyingType`. The target compiler determines enum kind and size.
 
-DHT uses one
-native-signature validator for annotated declarations and unannotated overrides;
+A reflected name belongs to one declaring class along each inheritance chain.
+After resolving exports DHT rejects repeated annotations, including transitive
+and cross-module declarations. Remove the derived annotation for a compatible
+virtual override. An unrelated action needs a distinct name. Ordinary overloads
+in the declaring class remain legal. A native method with no reflected ancestor
+can introduce reflection. DHT uses one native-signature validator for annotated declarations and unannotated overrides;
 it rejects incompatible hiding and overrides of reflected final declarations
 across header/module boundaries. Tests and benchmarks use
 [`reflection_snapshots.py`](../../../Engine/Source/Programs/DurinHeaderTool/reflection_snapshots.py)
@@ -263,6 +267,13 @@ used by classes and structs. It preserves record order and installs ownership
 and links together; function layout validation and derived indexes are finalized
 by Link after construction. This generated ABI requires all dependent modules to regenerate
 and relink together; the public signature JSON contract remains unchanged.
+
+DHT uses one immutable ValueType for field, argument and result identity,
+including raw pointers, object wrappers and ordered container children.
+Fields retain their own annotations and fixed array dimensions. Function
+signatures keep passing modes and method constness separate. Only the private
+export pass can defer named type resolution. Synthetic declarations and native
+writers derive C++ spellings from the resolved types.
 
 Function `Signature` is a strict object containing `Const`, `Return` (a canonical
 supported value type, including `Void`), and ordered `Parameters` entries with

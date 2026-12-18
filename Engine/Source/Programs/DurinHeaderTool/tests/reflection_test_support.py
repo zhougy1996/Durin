@@ -411,12 +411,13 @@ def reflection_fixture(request, tmp_path_factory):
 
 
 def _make_property_from_spelling(name, spelling, symbols, *, declaring_namespace="", array_dim=1):
-    from durin_header_tool.parser.property_parser import _classify_type, _build_property
+    from durin_header_tool.parser.property_parser import _classify_type
+    from durin_header_tool.model.reflection_info import ReflectedPropertyInfo
     from durin_header_tool.resolver.reflection_resolver import resolve_property_types
 
     selected = _classify_type(spelling, symbols, declaring_namespace)
     if selected:
-        prop = _build_property(name, selected, array_dim=array_dim)
+        prop = ReflectedPropertyInfo(name, selected, array_dim=array_dim)
         resolve_property_types(prop, symbols or {}, declaring_namespace, "Fixture.h", "Fixture")
         return prop
     return None

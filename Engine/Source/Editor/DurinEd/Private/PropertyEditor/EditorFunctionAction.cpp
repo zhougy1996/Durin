@@ -42,7 +42,7 @@ namespace Durin
 		if (Object->IsTemplateObject()) return EEditorFunctionError::TemplateTarget;
 		const auto* Function = Object->GetClass()->FindFunctionByName(Request.FunctionName);
 		if (!Function || !Function->HasAnyFunctionFlags(EFunctionFlags::CallInEditor) || Function->GetNumParms() != 0
-			|| Function->GetRootFunction().GetOuterDClass()->GetQualifiedName() != Request.RootOwner)
+			|| Function->GetOuterDClass()->GetQualifiedName() != Request.DeclaringOwner)
 			return EEditorFunctionError::FunctionUnavailable;
 		if (!Context.bShouldTransact || !GetTransactionEditor() || !GetTransactionEditor()->GetTransactor())
 			return EEditorFunctionError::MissingTransactor;
@@ -83,7 +83,7 @@ namespace Durin
 			~FExecutionGuard() { bExecutingFunction = false; }
 		} Guard;
 		{
-			FScopedTransaction Transaction(Request.RootOwner.ToString() + "::" + Request.FunctionName.ToString(),
+			FScopedTransaction Transaction(Request.DeclaringOwner.ToString() + "::" + Request.FunctionName.ToString(),
 				Function->GetDisplayName(), Target.Get());
 			if (!Transaction.IsOutstanding())
 			{

@@ -104,7 +104,6 @@ def _source_base_name(source: str, class_cursor: clang.cindex.Cursor, *,
     lines = source_context_for(source, context).lines
     start = max(class_cursor.location.line - 1, 0)
     declaration = " ".join(lines[start:min(start + 6, len(lines))])
-    declaration = declaration.split("{", 1)[0]
     match = re.search(
         rf"\b(?:class|struct)\s+(?:[A-Za-z_]\w*_API\s+)?{re.escape(class_cursor.spelling)}"
         r"\s*(?:final\s*)?:\s*(?:(?:public|protected|private)\s+)?([A-Za-z_]\w*(?:::\w+)*)",

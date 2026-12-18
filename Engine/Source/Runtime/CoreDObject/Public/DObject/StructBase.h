@@ -85,7 +85,6 @@ namespace Durin
 		}
 
 		auto GetSuperStructBase() const -> DStructBase* { return SuperStructBase; }
-		virtual auto GetInheritanceSuper() const -> DStructBase* { return SuperStructBase; }
 		auto GetStructureSize() const -> uint32 { return PropertiesSize; }
 		auto GetMinAlignment() const -> uint32 { return MinAlignment; }
 

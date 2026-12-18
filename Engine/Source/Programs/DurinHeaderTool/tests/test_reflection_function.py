@@ -9,6 +9,8 @@ sys.path.insert(0, str(ROOT))
 from durin_header_tool import config as configs
 from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.model.export_info import ExportedSymbolInfo
+from durin_header_tool.model.value_type import ValueType
+from durin_header_tool.model.function_signature import FunctionSignature, decode_type, encode_type
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
 from reflection_snapshots import resolved_symbol_dependencies_for_header
@@ -102,7 +104,7 @@ def test_unsupported_function_rejected(tmp_path, method):
 
 
 def void_signature():
-    return {"Const": False, "Return": "Void", "Parameters": []}
+    return FunctionSignature(False, ValueType("Void"))
 
 
 @pytest.mark.parametrize("expression", ["17", "MissingFromInclude", "Factory<int, int>(1, 2)",
@@ -111,8 +113,8 @@ def test_default_expression_does_not_change_signature(tmp_path, expression):
     info = parse(tmp_path, declaration(f"DFUNCTION() int Run(int Value = {expression});"))
     function = info.classes[0].functions[0]
     assert function.parameters[0].name == "Value"
-    assert function.parameters[0].kind == "Int32"
-    assert function.signature == {"Const": False, "Return": "Int32",
+    assert function.parameters[0].value_type.kind == "Int32"
+    assert function.signature.to_json() == {"Const": False, "Return": "Int32",
                                   "Parameters": [{"Type": "Int32", "Passing": "Value"}]}
 
 
@@ -148,12 +150,11 @@ def base_symbol(virtual=True):
         Functions=[{"Name": "Run", "Virtual": virtual, "Final": False, "Signature": void_signature(), "Line": 7}])
 
 
-def test_annotated_override_can_remove_editor_flag(tmp_path):
-    info = parse(tmp_path,
-        "DCLASS() class AActions : public ABase { GENERATED_BODY() DFUNCTION() void Run() override; };",
-        {"ABase": base_symbol()})
-    assert info.classes[0].functions[0].is_virtual
-    assert not info.classes[0].functions[0].call_in_editor
+def test_repeated_annotation_reports_both_locations(tmp_path):
+    with pytest.raises(ValueError, match=r"AActions::Run.*ABase::Run.*Base.h:7.*Remove DFUNCTION"):
+        parse(tmp_path,
+              "DCLASS() class AActions : public ABase { GENERATED_BODY() DFUNCTION() void Run() override; };",
+              {"ABase": base_symbol()})
 
 
 @pytest.mark.parametrize("method", ["void Run();", "void Run(int);", "DFUNCTION() void Run();"])
@@ -187,11 +188,25 @@ def test_unannotated_virtual_override_preserves_inherited_slot(tmp_path):
 
 def test_unannotated_override_default_is_not_signature_identity(tmp_path):
     base = base_symbol()
-    base.Functions[0]["Signature"]["Parameters"] = [{"Type": "Int32", "Passing": "Value"}]
+    base.Functions[0]["Signature"] = FunctionSignature(False, ValueType("Void"), ((ValueType("Int32"), "Value"),))
     info = parse(tmp_path,
         "DCLASS() class AActions : public ABase { GENERATED_BODY() void Run(int Value = Missing()) override; };",
         {"ABase": base})
     assert not info.classes[0].functions
+
+
+def test_export_chain_stops_at_missing_or_cyclic_bases():
+    from durin_header_tool.model.export_info import class_chain, visible_functions
+
+    base = base_symbol()
+    base.BaseQualifiedName = "AMissing"
+    assert list(class_chain(base, {})) == [base]
+    child = ExportedSymbolInfo(Kind="class", ShortName="AChild", Namespace="", QualifiedName="AChild",
+                               Header="Public/Child.h", API="FIXTURE_API", BaseQualifiedName="ABase")
+    base.BaseQualifiedName = "AChild"
+    symbols = {"ABase": base, "AChild": child}
+    assert list(class_chain(child, symbols)) == [child, base]
+    assert visible_functions(child, symbols) == {"Run": (base, base.Functions[0])}
 
 
 def test_dependency_snapshot_tracks_transitive_function_changes(tmp_path):
@@ -199,7 +214,7 @@ def test_dependency_snapshot_tracks_transitive_function_changes(tmp_path):
         QualifiedName="AMiddle", Header="Public/Middle.h", API="FIXTURE_API", BaseQualifiedName="ABase")
     symbols = {"ABase": base_symbol(), "AMiddle": middle}
     info = parse(tmp_path,
-        "DCLASS() class AActions : public AMiddle { GENERATED_BODY() DFUNCTION() void Run() override; };", symbols)
+        "DCLASS() class AActions : public AMiddle { GENERATED_BODY() void Run() override; };", symbols)
     before = resolved_symbol_dependencies_for_header(info, symbols)
     assert set(before) == {"ABase", "AMiddle"}
     symbols["ABase"].Functions[0]["Virtual"] = False
@@ -217,13 +232,15 @@ def test_unattached_and_struct_functions_rejected(tmp_path, source):
         parse(tmp_path, source)
 
 
-def test_export_resolves_implicit_virtual_override():
+def test_export_rejects_transitive_reannotation_across_modules():
     from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
     child = ExportedSymbolInfo(Kind="class", ShortName="AChild", Namespace="",
-        QualifiedName="AChild", Header="Public/Child.h", API="FIXTURE_API", BaseQualifiedName="ABase",
+        QualifiedName="AChild", Header="Public/Child.h", API="FIXTURE_API", BaseQualifiedName="AMiddle",
         Functions=[{"Name": "Run", "Virtual": False, "Final": False, "Signature": void_signature(), "Line": 5}])
-    exported = resolve_module_export_info("Fixture", {"Child": {"AChild": child}}, {"ABase": base_symbol()})
-    assert exported.Symbols["AChild"].Functions[0]["Virtual"]
+    middle = ExportedSymbolInfo(Kind="class", ShortName="AMiddle", Namespace="",
+        QualifiedName="AMiddle", Header="Public/Middle.h", API="FIXTURE_API", BaseQualifiedName="ABase")
+    with pytest.raises(ValueError, match=r"Child.h:5.*AChild::Run.*ABase::Run.*Base.h:7.*Remove DFUNCTION"):
+        resolve_module_export_info("Fixture", {"Child": {"AChild": child}}, {"ABase": base_symbol(), "AMiddle": middle})
 
 
 @pytest.mark.parametrize("method", [
@@ -285,7 +302,7 @@ def test_export_rejects_invalid_signature_and_final_fields(key, value):
 def test_supported_value_parameter_and_return(tmp_path, cpp, kind):
     info = parse(tmp_path, declaration(f"DFUNCTION() {cpp} Echo({cpp} Value);"))
     function = info.classes[0].functions[0]
-    assert function.signature == {"Const": False, "Return": kind,
+    assert function.signature.to_json() == {"Const": False, "Return": kind,
                                   "Parameters": [{"Type": kind, "Passing": "Value"}]}
     generated = generate_cpp_content(info, {})
     assert "MakeFunctionLayoutParams<FParams_Echo>" in generated
@@ -297,7 +314,7 @@ def test_const_input_output_and_string_return_generation(tmp_path):
     info = parse(tmp_path, declaration(
         "DFUNCTION() auto Combine(int Value, const std::string& Prefix, std::string& Output) const -> std::string;"))
     function = info.classes[0].functions[0]
-    assert function.is_const and function.return_kind == "String"
+    assert function.is_const and function.return_type.kind == "String"
     assert [p.passing for p in function.parameters] == ["Value", "ConstReference", "Reference"]
     generated = generate_cpp_content(info, {})
     assert "(static_cast<const AActions&>(Target).*Method_Combine)(" in generated
@@ -316,15 +333,12 @@ def test_unsupported_parameter_ownership_or_type_is_rejected(tmp_path, method):
         parse(tmp_path, declaration(method))
 
 
-@pytest.mark.parametrize("annotation", ["", "DFUNCTION() "])
-def test_parameterized_override_uses_exported_signature(tmp_path, annotation):
+def test_parameterized_override_uses_exported_signature(tmp_path):
     symbol = base_symbol()
-    symbol.Functions[0]["Signature"] = {"Const": True, "Return": "String", "Parameters": [
-        {"Type": "Int32", "Passing": "Reference"}]}
+    symbol.Functions[0]["Signature"] = FunctionSignature(True, ValueType("String"), ((ValueType("Int32"), "Reference"),))
     info = parse(tmp_path, "DCLASS() class AActions : public ABase { GENERATED_BODY() "
-                 + annotation + "std::string Run(int& Renamed) const override; };", {"ABase": symbol})
-    if annotation:
-        assert info.classes[0].functions[0].signature == symbol.Functions[0]["Signature"]
+                 "std::string Run(int& Renamed) const override; };", {"ABase": symbol})
+    assert not info.classes[0].functions
     with pytest.raises(ValueError, match="hides reflected ancestor"):
         parse(tmp_path, "DCLASS() class AActions : public ABase { GENERATED_BODY() "
               "std::string Run(int Renamed) const override; };", {"ABase": symbol})
@@ -332,13 +346,13 @@ def test_parameterized_override_uses_exported_signature(tmp_path, annotation):
 
 def test_parameterized_export_roundtrip_and_dependency_snapshot(tmp_path):
     symbol = base_symbol()
-    symbol.Functions[0]["Signature"]["Parameters"] = [{"Type": "String", "Passing": "ConstReference"}]
+    symbol.Functions[0]["Signature"] = FunctionSignature(False, ValueType("Void"), ((ValueType("String"), "ConstReference"),))
     assert ExportedSymbolInfo.from_json(symbol.to_json()) == symbol
     info = parse(tmp_path,
         "DCLASS() class AActions : public ABase { GENERATED_BODY() void Run(const std::string& Value) override; };",
         {"ABase": symbol})
     before = resolved_symbol_dependencies_for_header(info, {"ABase": symbol})
-    symbol.Functions[0]["Signature"]["Parameters"][0]["Passing"] = "Reference"
+    symbol.Functions[0]["Signature"] = FunctionSignature(False, ValueType("Void"), ((ValueType("String"), "Reference"),))
     assert before != resolved_symbol_dependencies_for_header(info, {"ABase": symbol})
 
 
@@ -355,8 +369,8 @@ def test_composite_parameters_return_and_generated_storage(tmp_path, cpp, expect
     const_input = cpp + " const&" if cpp.endswith("*") else "const " + cpp + "&"
     info = parse(tmp_path, source + declaration(f"DFUNCTION() {cpp} Echo({const_input} Input, {cpp}& Output);"))
     function = info.classes[0].functions[0]
-    assert function.return_kind == expected
-    assert [p.kind for p in function.parameters] == [expected, expected]
+    assert encode_type(function.return_type) == expected
+    assert [encode_type(p.value_type) for p in function.parameters] == [expected, expected]
     assert [p.passing for p in function.parameters] == ["ConstReference", "Reference"]
     cpp = generate_cpp_content(info, {})
     assert "TNativePropertyParams<" in cpp and "ReturnValue{}" in cpp
@@ -383,7 +397,7 @@ def test_four_container_levels_allow_object_wrapper_leaf(tmp_path):
     for _ in range(4):
         value = f"std::vector<{value}>"
     info = parse(tmp_path, declaration(f"DFUNCTION() {value} Run(const {value}& Input);"))
-    schema = info.classes[0].functions[0].return_kind
+    schema = encode_type(info.classes[0].functions[0].return_type)
     for _ in range(4):
         assert schema["Kind"] == "Array"
         schema = schema["Inner"]
@@ -392,32 +406,31 @@ def test_four_container_levels_allow_object_wrapper_leaf(tmp_path):
 
 def test_composite_export_resolves_types_across_headers_and_namespaces(tmp_path):
     from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols, resolve_module_export_info
-    from durin_header_tool.model.function_signature import validate_function_signature
-    header = tmp_path / "Public/Functions.h"
+    header = tmp_path / "Public/Base.h"
     header.parent.mkdir()
     header.write_text("namespace Sample { DCLASS() class AActions { GENERATED_BODY() "
                       "DFUNCTION() virtual std::vector<FPayload> Run(const FPayload& Input); }; }", encoding="utf-8")
-    config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=["Public/Functions.h"])
+    config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=["Public/Base.h"])
     payload = ExportedSymbolInfo(Kind="struct", ShortName="FPayload", Namespace="Sample", QualifiedName="Sample::FPayload",
                                  Header="Public/Payload.h", API="FIXTURE_API")
     with (mock.patch.object(configs, "get_module_config", return_value=config),
           mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
-        raw = extract_header_export_symbols("Fixture", "Public/Functions.h")
-    assert raw["Sample::AActions"].Functions[0]["Signature"]["Return"]["Inner"]["Kind"] == "Named"
-    exported = resolve_module_export_info("Fixture", {"Public/Functions.h": raw}, {payload.QualifiedName: payload})
+        raw = extract_header_export_symbols("Fixture", "Public/Base.h")
+    assert raw["Sample::AActions"].Functions[0]["Signature"].result.arguments[0].kind == "Named"
+    exported = resolve_module_export_info("Fixture", {"Public/Base.h": raw}, {payload.QualifiedName: payload})
     base = exported.Symbols["Sample::AActions"]
-    assert base.Functions[0]["Signature"]["Return"]["Inner"]["Name"] == payload.QualifiedName
+    assert base.Functions[0]["Signature"].result.arguments[0].target == payload.QualifiedName
     assert ExportedSymbolInfo.from_json(base.to_json()) == base
     signature = base.Functions[0]["Signature"]
-    assert validate_function_signature(signature)
+    assert signature.valid()
     info = parse(tmp_path, "namespace Sample { DCLASS() class ADerived : public AActions { GENERATED_BODY() "
-                 "DFUNCTION() std::vector<FPayload> Run(const FPayload& Renamed) override; }; }",
+                 "std::vector<FPayload> Run(const FPayload& Renamed) override; }; }",
                  {base.QualifiedName: base, payload.QualifiedName: payload})
-    assert info.classes[0].functions[0].signature == signature
+    assert not info.classes[0].functions
     dependencies = resolved_symbol_dependencies_for_header(info, {base.QualifiedName: base, payload.QualifiedName: payload})
-    assert payload.QualifiedName in dependencies
+    assert base.QualifiedName in dependencies
     with pytest.raises(ValueError, match="DFUNCTION"):
-        resolve_module_export_info("Fixture", {"Public/Functions.h": raw}, {})
+        resolve_module_export_info("Fixture", {"Public/Base.h": raw}, {})
 
 
 @pytest.mark.parametrize("value", [
@@ -441,8 +454,8 @@ def test_enum_and_nonowning_reference_signatures(tmp_path, cpp, kind):
     info = parse(tmp_path, source + declaration(f"DFUNCTION() {cpp} Echo({cpp} Input, const {cpp}& Other, {cpp}& Output);"))
     function = info.classes[0].functions[0]
     expected = {"Kind": kind, "Name": "EMode" if kind == "Enum" else "AActions"}
-    assert function.return_kind == expected
-    assert [p.kind for p in function.parameters] == [expected] * 3
+    assert encode_type(function.return_type) == expected
+    assert [encode_type(p.value_type) for p in function.parameters] == [expected] * 3
     assert [p.passing for p in function.parameters] == ["Value", "ConstReference", "Reference"]
     generated = generate_cpp_content(info, {})
     assert "TNativePropertyParams<" in generated and "ReturnValue{}" in generated
@@ -456,7 +469,7 @@ def test_nonowning_references_nested_under_enum_map_key(tmp_path, wrapper):
     source = "DENUM() enum class EMode : int { Negative = -2 }; "
     cpp = f"std::unordered_map<EMode, std::vector<Durin::{wrapper}<AActions>>>"
     info = parse(tmp_path, source + declaration(f"DFUNCTION() {cpp} Run(const {cpp}& Input);"))
-    schema = info.classes[0].functions[0].return_kind
+    schema = encode_type(info.classes[0].functions[0].return_type)
     assert schema["Key"] == {"Kind": "Enum", "Name": "EMode"}
     assert schema["Value"]["Inner"] == {"Kind": "SoftObject" if wrapper == "TSoftObjectPtr" else "WeakObject", "Name": "AActions"}
 
@@ -482,25 +495,25 @@ def test_unreflected_enum_is_rejected(tmp_path):
 @pytest.mark.parametrize("cpp", ["EMode", "Durin::TSoftObjectPtr<AActions>", "Durin::TWeakObjectPtr<AActions>"])
 def test_enum_reference_export_and_cross_header_overrides(tmp_path, cpp):
     from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols, resolve_module_export_info
-    header = tmp_path / "Public/Functions.h"
+    header = tmp_path / "Public/Base.h"
     header.parent.mkdir()
     header.write_text("namespace Sample { DCLASS() class AActions { GENERATED_BODY() "
                       f"DFUNCTION() virtual {cpp} Run(const {cpp}& Input); " + "}; }", encoding="utf-8")
     mode = ExportedSymbolInfo(Kind="enum", ShortName="EMode", Namespace="Sample", QualifiedName="Sample::EMode",
         Header="Public/Mode.h", API="FIXTURE_API", IsScoped=True, UnderlyingType="unsigned char")
-    config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=["Public/Functions.h"])
+    config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=["Public/Base.h"])
     with (mock.patch.object(configs, "get_module_config", return_value=config),
           mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
-        raw = extract_header_export_symbols("Fixture", "Public/Functions.h")
-    exported = resolve_module_export_info("Fixture", {"Public/Functions.h": raw}, {mode.QualifiedName: mode})
+        raw = extract_header_export_symbols("Fixture", "Public/Base.h")
+    exported = resolve_module_export_info("Fixture", {"Public/Base.h": raw}, {mode.QualifiedName: mode})
     base = exported.Symbols["Sample::AActions"]
     symbols = {base.QualifiedName: base, mode.QualifiedName: mode}
     assert ExportedSymbolInfo.from_json(base.to_json()) == base
     info = parse(tmp_path, "namespace Sample { DCLASS() class ADerived : public AActions { GENERATED_BODY() "
-        f"DFUNCTION() {cpp} Run(const {cpp}& Renamed) override; " + "}; }", symbols)
-    assert info.classes[0].functions[0].signature == base.Functions[0]["Signature"]
+        f"{cpp} Run(const {cpp}& Renamed) override; " + "}; }", symbols)
+    assert not info.classes[0].functions
     dependencies = resolved_symbol_dependencies_for_header(info, symbols)
-    assert (mode.QualifiedName if cpp == "EMode" else base.QualifiedName) in dependencies
+    assert base.QualifiedName in dependencies
 
 
 @pytest.mark.parametrize("cpp, expression, expected", [
@@ -571,10 +584,9 @@ def test_external_enum_default_is_local_to_full_parse(tmp_path):
 
 def test_unresolved_named_types_are_private_to_export_phase_cache():
     from durin_header_tool.cache.phase_state import ExportPhaseState
-    from durin_header_tool.model.function_signature import function_cpp_type
     symbol = base_symbol()
-    symbol.Functions[0]["Signature"]["Return"] = {
-        "Kind": "Map", "Key": {"Kind": "Named", "Name": "EMode"}, "Value": "Int32"}
+    symbol.Functions[0]["Signature"] = FunctionSignature(False, decode_type({
+        "Kind": "Map", "Key": {"Kind": "Named", "Name": "EMode"}, "Value": "Int32"}))
     state = ExportPhaseState(module="Fixture", tool_fingerprint="tool", native_libclang_fingerprint="clang",
                             platform="Win64", runtime_variant="DurinEditor", context_digest="context",
                             raw_symbols_by_header={"Public/Base.h": {symbol.QualifiedName: symbol}})
@@ -582,20 +594,43 @@ def test_unresolved_named_types_are_private_to_export_phase_cache():
     with pytest.raises(ValueError, match="function"):
         ExportedSymbolInfo.from_json(symbol.to_json())
     with pytest.raises(ValueError, match="Unresolved"):
-        function_cpp_type(symbol.Functions[0]["Signature"]["Return"])
+        symbol.Functions[0]["Signature"].result.cpp()
 
 
 @pytest.mark.parametrize("kind", ["struct", "enum"])
 def test_export_resolves_named_map_keys_before_validation(kind):
     from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
     symbol = base_symbol()
-    symbol.Functions[0]["Signature"]["Return"] = {
-        "Kind": "Map", "Key": {"Kind": "Named", "Name": "KeyType"}, "Value": "Int32"}
+    symbol.Functions[0]["Signature"] = FunctionSignature(False, decode_type({
+        "Kind": "Map", "Key": {"Kind": "Named", "Name": "KeyType"}, "Value": "Int32"}))
     key = ExportedSymbolInfo(Kind=kind, ShortName="KeyType", Namespace="", QualifiedName="KeyType", Header="Public/Key.h", API="FIXTURE_API")
     if kind == "struct":
         with pytest.raises(ValueError, match="DFUNCTION"):
             resolve_module_export_info("Fixture", {"Public/Base.h": {symbol.QualifiedName: symbol}}, {"KeyType": key})
     else:
         exported = resolve_module_export_info("Fixture", {"Public/Base.h": {symbol.QualifiedName: symbol}}, {"KeyType": key})
-        result = exported.Symbols[symbol.QualifiedName].Functions[0]["Signature"]["Return"]
+        result = encode_type(exported.Symbols[symbol.QualifiedName].Functions[0]["Signature"].result)
         assert result["Key"] == {"Kind": "Enum", "Name": "KeyType"}
+
+
+@pytest.mark.parametrize("cpp", [
+    "int32", "std::string", "FData", "AActions*", "Durin::TObjectPtr<AActions>",
+    "std::unordered_map<std::string, std::vector<FData>>",
+    "std::vector<Durin::TSoftObjectPtr<AActions>>", "std::vector<::AActions*>",
+])
+def test_field_and_function_share_value_identity(tmp_path, cpp):
+    from durin_header_tool.parser.property_parser import _classify_type
+
+    symbols = {}
+    for kind, name in (("class", "AActions"), ("class", "Sample::AActions"), ("struct", "Sample::FData")):
+        namespace, _, short = name.rpartition("::")
+        symbols[name] = ExportedSymbolInfo(Kind=kind, ShortName=short, Namespace=namespace,
+            QualifiedName=name, Header="Public/Types.h", API="FIXTURE_API")
+    info = parse(tmp_path, "namespace Sample { DCLASS() class AOwner { GENERATED_BODY() "
+                 f"DFUNCTION() {cpp} Echo({cpp} Input); " + "}; }", symbols)
+    function = info.classes[0].functions[0]
+    field = _classify_type(cpp, symbols, "Sample")
+    assert field == function.return_type == function.parameters[0].value_type
+    assert FunctionSignature.from_json(function.signature.to_json()) == function.signature
+    if cpp == "std::vector<::AActions*>":
+        assert field.arguments[0].target == "AActions"

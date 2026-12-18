@@ -202,18 +202,8 @@ namespace Durin
 			}
 			if (Function->HasAnyFunctionFlags(EFunctionFlags::Final) && !Function->HasAnyFunctionFlags(EFunctionFlags::Virtual))
 				return Reject(EFunctionLinkError::InvalidDescriptor, "Final requires a virtual function");
-			const auto* Super = Parent ? Parent->FindFunctionByName(Function->GetFName()) : nullptr;
-			if (!Super) continue;
-			if (!Super->HasAnyFunctionFlags(EFunctionFlags::Virtual) || !Function->HasAnyFunctionFlags(EFunctionFlags::Virtual))
-				return Reject(EFunctionLinkError::NonVirtualOverride, "reflected hiding/overriding requires both functions to be virtual");
-			if (Super->HasAnyFunctionFlags(EFunctionFlags::Final)) return Reject(EFunctionLinkError::FinalOverride, "cannot override a final function");
-			auto Mismatch = Function->GetSignatureMismatch(*Super);
-			if (Mismatch.HasError())
-			{
-				Function->LinkDiagnostic = std::move(Mismatch);
-				FunctionLinkDiagnostic = Function->GetLinkDiagnostic();
-				return EFunctionLinkError::SignatureMismatch;
-			}
+			if (Parent && Parent->FindFunctionByName(Function->GetFName()))
+				return Reject(EFunctionLinkError::InheritedName, "function name already declared by an ancestor");
 		}
 		if (Parent) FunctionMap = Parent->FunctionMap;
 		for (auto& Function : Functions)
@@ -224,10 +214,8 @@ namespace Durin
 		for (const auto& [Name, Function] : FunctionMap) EffectiveFunctions.push_back(Function);
 		bFunctionsLinked = true;
 		std::ranges::sort(EffectiveFunctions, [](const auto* A, const auto* B) {
-			const auto& RootA = A->GetRootFunction();
-			const auto& RootB = B->GetRootFunction();
-			return std::pair(RootA.GetOuterDClass()->GetQualifiedName().ToString(), RootA.GetFName().ToString())
-				< std::pair(RootB.GetOuterDClass()->GetQualifiedName().ToString(), RootB.GetFName().ToString());
+			return std::pair(A->GetOuterDClass()->GetQualifiedName().ToString(), A->GetFName().ToString())
+				< std::pair(B->GetOuterDClass()->GetQualifiedName().ToString(), B->GetFName().ToString());
 		});
 		return EFunctionLinkError::None;
 	}
@@ -307,7 +295,7 @@ namespace Durin
 
 	auto DStructBase::ForEachProperty(const std::function<void(FProperty*)>& Visitor, EPropertyScope Scope) const -> void
 	{
-		if (auto* Super = Scope == EPropertyScope::IncludeInherited ? GetInheritanceSuper() : nullptr)
+		if (auto* Super = Scope == EPropertyScope::IncludeInherited ? GetSuperStructBase() : nullptr)
 		{
 			Super->ForEachProperty(Visitor, Scope);
 		}
@@ -350,7 +338,7 @@ namespace Durin
 
 	auto DStructBase::ValidateInheritedPropertyNames() const -> void
 	{
-		const DStructBase* Super = GetInheritanceSuper();
+		const DStructBase* Super = GetSuperStructBase();
 		if (!Super) return;
 		ForEachProperty([&](const FProperty* Property) {
 			const FProperty* Inherited = Super->FindPropertyByName(Property->NamePrivate);

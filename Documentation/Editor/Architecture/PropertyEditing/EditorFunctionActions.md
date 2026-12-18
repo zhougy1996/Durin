@@ -15,7 +15,8 @@ by name. Category hiding applies to actions, and `ReplaceDefaultProperties()`
 only affects default properties.
 
 A click records an `FEditorFunctionRequest` with the exact object key, function
-name, and root owner. Execute it after all rows and table closure. Successful
+name, and qualified declaring class. Native overrides inherit the same button
+and presentation. A second descriptor with that name fails class linking. Execute it after all rows and table closure. Successful
 invocation invalidates the cached layout and reports `bActionInvoked`, including
 when property values stay the same. `bChanged` reports property edits.
 

@@ -27,11 +27,11 @@ namespace Durin::PythonReflection::Private
         Self->Function = Function; Self->Property = Property; Self->Declaring = Declaring; Self->Owner = Owner;
         Py_XINCREF(Owner); return reinterpret_cast<PyObject*>(Self);
     }
-    static auto Effective(FMember* Self, DObject* Object) -> const DFunction*
+    static auto ResolveCallable(FMember* Self, DObject* Object) -> const DFunction*
     {
-        auto* F = Object->GetClass()->FindFunctionByName(FName(Self->Function->GetName()));
-        if (!F || !F->GetScriptExposure().Has(EScriptExposure::Callable) || F->GetScriptExposure().Has(EScriptExposure::NoExport))
-        { Error(PyExc_AttributeError, Qualified(Object->GetClass()) + "::" + Self->Function->GetName() + ": effective override is not script callable"); return nullptr; }
+        auto* F = Object->GetClass()->FindFunctionByName(Self->Function->GetFName());
+        if (F != Self->Function || !F->GetScriptExposure().Has(EScriptExposure::Callable) || F->GetScriptExposure().Has(EScriptExposure::NoExport))
+        { Error(PyExc_AttributeError, Qualified(Object->GetClass()) + "::" + Self->Function->GetName() + ": function is not script callable"); return nullptr; }
         if (!ModuleAvailable(F->GetOuterDClass())) { Error(Registry->AccessError, "Native function provider is unavailable."); return nullptr; }
         return F;
     }
@@ -53,7 +53,7 @@ namespace Durin::PythonReflection::Private
         if (!Call.IsAdmitted()) return Error(Registry->AccessError, "Script admission closed.");
         if (!ModuleAvailable(Self->Declaring)) return Error(Registry->AccessError, "Native member provider is unavailable.");
         auto* Object = Resolve(reinterpret_cast<FObject*>(Self->Owner), *C); if (!Object) return nullptr;
-        const auto* F = Effective(Self, Object); if (!F) return nullptr;
+        const auto* F = ResolveCallable(Self, Object); if (!F) return nullptr;
         const auto Path = Qualified(Object->GetClass()) + "::" + F->GetName();
         if (ValidateFunctionInvocation(Object, F) != EFunctionInvokeError::None)
             return Error(Registry->AccessError, Path + ": native dispatch rejected");
@@ -126,7 +126,7 @@ namespace Durin::PythonReflection::Private
             auto* Type = Cast<DClass>(ValueType(Owner));
             if (!Type || !Type->IsChildOf(Cast<DClass>(Self->Declaring))) return Error(PyExc_TypeError, "Incompatible native descriptor target.");
             auto* Object = Resolve(reinterpret_cast<FObject*>(Owner), *C); if (!Object) return nullptr;
-            if (Self->Function) return Effective(Self, Object) ? Member(Self->Function, nullptr, Self->Declaring, Owner) : nullptr;
+            if (Self->Function) return ResolveCallable(Self, Object) ? Member(Self->Function, nullptr, Self->Declaring, Owner) : nullptr;
             Data = Object;
         }
         else

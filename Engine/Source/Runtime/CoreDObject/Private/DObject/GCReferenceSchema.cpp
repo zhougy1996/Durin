@@ -224,7 +224,7 @@ namespace Durin::Private
 		FSchemaAssemblyScope AssemblyScope(Type);
 
 		auto Schema = std::make_shared<FGCReferenceSchema>();
-		if (DStructBase* Super = Type->GetInheritanceSuper())
+		if (DStructBase* Super = Type->GetSuperStructBase())
 		{
 			Assemble(Super);
 			if (Super->ReferenceSchema)
@@ -254,7 +254,7 @@ namespace Durin::Private
 		std::vector<DStructBase*> Dependents;
 		for (DStructBase* Candidate : GAssembledTypes)
 		{
-			for (DStructBase* Super = Candidate ? Candidate->GetInheritanceSuper() : nullptr; Super; Super = Super->GetInheritanceSuper())
+			for (DStructBase* Super = Candidate ? Candidate->GetSuperStructBase() : nullptr; Super; Super = Super->GetSuperStructBase())
 			{
 				if (Super == Type)
 				{
@@ -272,7 +272,7 @@ namespace Durin::Private
 		std::ranges::sort(Dependents, [](const DStructBase* Left, const DStructBase* Right) {
 			auto Depth = [](const DStructBase* Candidate) {
 				uint32 Result = 0;
-				for (; Candidate; Candidate = Candidate->GetInheritanceSuper()) ++Result;
+				for (; Candidate; Candidate = Candidate->GetSuperStructBase()) ++Result;
 				return Result;
 			};
 			return Depth(Left) < Depth(Right);

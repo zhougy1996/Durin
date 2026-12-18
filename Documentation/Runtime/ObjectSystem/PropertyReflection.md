@@ -89,9 +89,9 @@ presentation.
 
 `DStructBase::ForEachProperty()`, `FindPropertyByName()`, and the reflected value
 iterator use `EPropertyScope`. `DeclaredOnly` selects the current declaration.
-`IncludeInherited`, the default, follows `GetInheritanceSuper()` and visits
-the oldest base first, in declaration order within each type. Functions retain
-parent metadata identity without inheriting parameter storage. Registration
+`IncludeInherited`, the default, follows `GetSuperStructBase()` and visits
+the oldest base first, in declaration order within each type. Function descriptors have
+no super struct. Inherited methods reuse the declaring descriptor and its layout. Registration
 rejects a current reflected property name that hides an inherited property.
 Layout and chain changes use checked APIs and are rejected after `Link()`.
 

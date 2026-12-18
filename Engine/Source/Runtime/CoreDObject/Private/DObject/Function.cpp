@@ -133,13 +133,8 @@ namespace Durin
 		LinkDiagnostic = {};
 		const auto* Owner = Cast<DClass>(GetOuter());
 		if (!Owner) return FailLink(EFunctionLinkError::InvalidDescriptor, {}, "declaring class is missing");
-		auto* Parent = Owner->GetSuperClass();
-		if (Parent && Parent->LinkFunctions() != EFunctionLinkError::None)
-		{ LinkDiagnostic = Parent->GetFunctionLinkDiagnostic(); return false; }
-		auto* SuperFunction = Parent ? const_cast<DFunction*>(Parent->FindFunctionByName(GetFName())) : nullptr;
-		if (ArePropertiesLinked()) return GetSuperStructBase() == SuperFunction
-			|| FailLink(EFunctionLinkError::InvalidDescriptor, {}, "declaring-class parent changed after function layout linking");
-		SetSuperStructBase(SuperFunction);
+		if (GetSuperStructBase()) return FailLink(EFunctionLinkError::InvalidDescriptor, {}, "function layouts cannot have a super struct");
+		if (ArePropertiesLinked()) return true;
 		if (!InitializeDerivedMembers())
 		{
 			ParameterProperties.clear();
@@ -223,28 +218,21 @@ namespace Durin
 		return true;
 	}
 
-	auto DFunction::GetSignatureMismatch(const DFunction& Other) const -> FFunctionLinkDiagnostic
+	auto DFunction::IsSignatureCompatibleWith(const DFunction& Other) const -> bool
 	{
-		auto Fail = [&](std::string Path, const char* Reason) { return MakeLinkDiagnostic(EFunctionLinkError::SignatureMismatch, std::move(Path), Reason); };
-		if (!ArePropertiesLinked() || !Other.ArePropertiesLinked()) return Fail({}, "both function layouts must be linked before signature comparison");
-		if (GetNumInputParms() != Other.GetNumInputParms()) return Fail({}, "parameter count differs from the overridden function");
-		if (HasAnyFunctionFlags(EFunctionFlags::Const) != Other.HasAnyFunctionFlags(EFunctionFlags::Const)) return Fail({}, "method const qualification differs from the overridden function");
+		if (!ArePropertiesLinked() || !Other.ArePropertiesLinked()
+			|| GetNumInputParms() != Other.GetNumInputParms()
+			|| HasAnyFunctionFlags(EFunctionFlags::Const) != Other.HasAnyFunctionFlags(EFunctionFlags::Const)) return false;
 		constexpr auto Roles = EPropertyFlags::ReferenceParm | EPropertyFlags::ConstParm | EPropertyFlags::OutParm;
 		for (size_t Index = 0; Index < ParameterProperties.size(); ++Index)
 		{
 			const auto* A = ParameterProperties[Index];
 			const auto* B = Other.ParameterProperties[Index];
-			if ((A->GetPropertyFlags() & Roles) != (B->GetPropertyFlags() & Roles)) return Fail(A->NamePrivate.ToString(), "parameter passing flags differ from the overridden function");
-			if (!ArePropertyTypesSame(A, B)) return Fail(A->NamePrivate.ToString(), "native parameter type differs from the overridden function");
+			if ((A->GetPropertyFlags() & Roles) != (B->GetPropertyFlags() & Roles) || !ArePropertyTypesSame(A, B))
+				return false;
 		}
-		if (bool(ReturnProperty) != bool(Other.ReturnProperty) || (ReturnProperty && !ArePropertyTypesSame(ReturnProperty, Other.ReturnProperty)))
-			return Fail("ReturnValue", "native return type differs from the overridden function");
-		return {};
-	}
-
-	auto DFunction::IsSignatureCompatibleWith(const DFunction& Other) const -> bool
-	{
-		return !GetSignatureMismatch(Other).HasError();
+		return ReturnProperty ? Other.ReturnProperty && ArePropertyTypesSame(ReturnProperty, Other.ReturnProperty)
+			: !Other.ReturnProperty;
 	}
 
 	FFunctionParameterBuffer::FFunctionParameterBuffer(const DFunction& Function) : Function(Function)
@@ -301,17 +289,6 @@ namespace Durin
 				FGCReferenceSchemaRegistry::Visit(*Buffer->Function.ParameterReferenceSchema, Buffer->Storage, Collector);
 			}
 		}
-	}
-
-	auto DFunction::GetSuperFunction() const -> const DFunction*
-	{
-		return static_cast<const DFunction*>(GetSuperStructBase());
-	}
-
-	auto DFunction::GetRootFunction() const -> const DFunction&
-	{
-		const auto* Super = GetSuperFunction();
-		return Super ? Super->GetRootFunction() : *this;
 	}
 
 	FFunctionFrame::FFunctionFrame(DObject& InObject, const DFunction& InFunction, FMutableByteView InParameters)

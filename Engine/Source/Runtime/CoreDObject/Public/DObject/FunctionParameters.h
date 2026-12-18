@@ -259,23 +259,4 @@ namespace Durin::DurinCodeGen
 		static_assert(sizeof(T) <= std::numeric_limits<uint16>::max());
 		return {Properties, NumProperties, sizeof(T), alignof(T), &InitializePropertyValue<T>, &DestroyPropertyValue<T>};
 	}
-
-
-	// Generated assertions compare extracted schemas with the actual target-compiler
-	// method type, preventing implicit conversions from hiding a parser/type mismatch.
-	template<typename T> struct TNativeFunctionTraits;
-	template<typename T> struct TNativeFunctionTraits<T const> : TNativeFunctionTraits<T> {};
-	template<typename R, typename C, typename... Args> struct TNativeFunctionTraits<R(C::*)(Args...)>
-	{
-		using ReturnType = R;
-		static constexpr size_t NumArguments = sizeof...(Args);
-		template<size_t Index> using ArgumentType = std::tuple_element_t<Index, std::tuple<Args...>>;
-		static constexpr bool IsConst = false;
-	};
-	template<typename R, typename C, typename... Args> struct TNativeFunctionTraits<R(C::*)(Args...) const>
-		: TNativeFunctionTraits<R(C::*)(Args...)> { static constexpr bool IsConst = true; };
-	template<typename R, typename C, typename... Args> struct TNativeFunctionTraits<R(C::*)(Args...) noexcept>
-		: TNativeFunctionTraits<R(C::*)(Args...)> {};
-	template<typename R, typename C, typename... Args> struct TNativeFunctionTraits<R(C::*)(Args...) const noexcept>
-		: TNativeFunctionTraits<R(C::*)(Args...) const> {};
 }

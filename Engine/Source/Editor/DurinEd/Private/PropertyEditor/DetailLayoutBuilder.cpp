@@ -244,11 +244,9 @@ namespace Durin
 	auto FDetailLayoutBuilder::AddFunction(const DFunction& Function, const FCategory* Category) -> void
 	{
 		if (!InspectedObject) return;
-		const auto* Effective = InspectedObject->GetClass()->FindFunctionByName(Function.GetFName());
-		if (!Effective || !Effective->HasAnyFunctionFlags(EFunctionFlags::CallInEditor) || Effective->GetNumParms() != 0
-			|| &Effective->GetRootFunction() != &Function.GetRootFunction()) return;
-		const DFunction& Root = Effective->GetRootFunction();
-		const FName FunctionName = Effective->GetFName();
+		const FName FunctionName = Function.GetFName();
+		if (!Function.HasAnyFunctionFlags(EFunctionFlags::CallInEditor) || Function.GetNumParms() != 0
+			|| InspectedObject->GetClass()->FindFunctionByName(FunctionName) != &Function) return;
 		if (std::ranges::contains(PlacedFunctionNames, FunctionName)) return;
 		PlacedFunctionNames.push_back(FunctionName);
 
@@ -259,13 +257,13 @@ namespace Durin
 			: Rows.emplace_back(FRow{.Category = Category, .Content = FFunctionGroup{}});
 		auto& Group = std::get<FFunctionGroup>(Row.Content);
 		const FEditorFunctionRequest Request{FObjectKey(InspectedObject), FunctionName,
-			Root.GetOuterDClass()->GetQualifiedName()};
+			Function.GetOuterDClass()->GetQualifiedName()};
 		Group.Buttons.push_back({Request,
-			std::format("{}::{}:{}", Request.RootOwner, Request.FunctionName, Request.Target.GetHash()),
-			Effective->GetDisplayName() + "###FunctionAction", Effective->GetToolTip()});
+			std::format("{}::{}:{}", Request.DeclaringOwner, Request.FunctionName, Request.Target.GetHash()),
+			Function.GetDisplayName() + "###FunctionAction", Function.GetToolTip()});
 		if (!Row.SearchText.empty()) Row.SearchText += '\n';
-		Row.SearchText += std::format("{} {} {} {} {}", FunctionName, Effective->GetOuterDClass()->GetQualifiedName(),
-			Effective->GetDisplayName(), Effective->GetCategory(), Effective->GetToolTip());
+		Row.SearchText += std::format("{} {} {} {} {}", FunctionName, Function.GetOuterDClass()->GetQualifiedName(),
+			Function.GetDisplayName(), Function.GetCategory(), Function.GetToolTip());
 		bVisibleRowsDirty = true;
 	}
 

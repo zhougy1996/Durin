@@ -32,7 +32,6 @@ namespace Durin
 		DECLARE_CLASS_INTRINSIC_API(DFunction, DStructBase, COREDOBJECT_API)
 		COREDOBJECT_API auto Link() -> bool override;
 		auto GetLinkDiagnostic() const -> const FFunctionLinkDiagnostic& { return LinkDiagnostic; }
-		auto GetInheritanceSuper() const -> DStructBase* override { return nullptr; }
 		COREDOBJECT_API auto GetOuterDClass() const -> DClass*;
 		COREDOBJECT_API auto IsSignatureCompatibleWith(const DFunction& Other) const -> bool;
 		auto GetReturnProperty() const -> const FProperty* { require(ArePropertiesLinked()); return ReturnProperty; }
@@ -51,14 +50,11 @@ namespace Durin
 		auto GetCategory() const -> const std::string& { return Category; }
 		auto GetDisplayName() const -> const std::string& { return DisplayName; }
 		auto GetToolTip() const -> const std::string& { return ToolTip; }
-		COREDOBJECT_API auto GetSuperFunction() const -> const DFunction*;
-		COREDOBJECT_API auto GetRootFunction() const -> const DFunction&;
 	private:
 		DFunction(DClass* Owner, const DurinCodeGen::FFunctionParams& Params);
 		auto InitializeDerivedMembers() -> bool;
 		auto MakeLinkDiagnostic(EFunctionLinkError Code, std::string Path, std::string Reason) const -> FFunctionLinkDiagnostic;
 		auto FailLink(EFunctionLinkError Code, std::string Path, std::string Reason) -> bool;
-		auto GetSignatureMismatch(const DFunction& Other) const -> FFunctionLinkDiagnostic;
 		auto RegisterMetadata() -> void;
 		FFunctionLinkDiagnostic LinkDiagnostic;
 		std::shared_ptr<const Private::FGCReferenceSchema> ParameterReferenceSchema;

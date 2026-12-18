@@ -203,27 +203,21 @@ namespace Durin::FunctionFixtures
 			-> std::vector<Durin::TWeakObjectPtr<Durin::DObject>> { return Input; }
 	};
 
-	// Parameter names do not participate in reflected override compatibility.
+	// Native parameter names and defaults do not replace reflected metadata.
 	DCLASS(NoClassDefaultObject)
 	class DParameterDerived : public DParameterTarget
 	{
 		GENERATED_BODY()
 	public:
 		explicit DParameterDerived(const Durin::FObjectInitializer& Initializer) : DParameterTarget(Initializer) {}
-		DFUNCTION()
 		auto NativeDefault(int32 Value = 29) -> int32 override { return Value * 2; }
-		DFUNCTION()
 		auto Scale(int32 Renamed) -> int32 override { return Renamed * 3; }
-		DFUNCTION()
 		auto Transform(const FFunctionPayload& Input, FFunctionPayload& Renamed) -> FFunctionPayload override
 		{ Renamed = Input; Renamed.Text += " derived"; return Renamed; }
-		DFUNCTION()
 		auto EchoState(EFunctionState Renamed, EFunctionState& Output) -> EFunctionState override { Output = Renamed; return EFunctionState::Ready; }
-		DFUNCTION()
 		auto EchoSoft(const Durin::TSoftObjectPtr<Durin::DObject>& Input,
 			Durin::TSoftObjectPtr<Durin::DObject>& Renamed) -> Durin::TSoftObjectPtr<Durin::DObject> override
 		{ Renamed = Input; return Input; }
-		DFUNCTION()
 		auto EchoWeak(Durin::TWeakObjectPtr<Durin::DObject> Input,
 			Durin::TWeakObjectPtr<Durin::DObject>& Renamed) -> Durin::TWeakObjectPtr<Durin::DObject> override
 		{ Renamed = Input; return Input; }
@@ -244,7 +238,6 @@ namespace Durin::FunctionFixtures
 		GENERATED_BODY()
 	public:
 		explicit DDefaultOmitted(const Durin::FObjectInitializer& Initializer) : DParameterTarget(Initializer) {}
-		DFUNCTION()
 		auto NativeDefault(int32 Value) -> int32 override { return Value * 4; }
 	};
 }

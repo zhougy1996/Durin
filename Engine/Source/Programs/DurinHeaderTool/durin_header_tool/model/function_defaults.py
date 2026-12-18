@@ -9,10 +9,10 @@ def reflected_default(parameter, symbols=None):
     if expression is None or parameter.passing == "Reference":
         return None
     compact = re.sub(r"\s+", "", expression)
-    kind = parameter.kind
+    kind = parameter.value_type.kind
     if kind == "Bool":
         return compact if compact in ("true", "false") else None
-    if isinstance(kind, str) and re.fullmatch(r"U?Int(8|16|32|64)", kind):
+    if re.fullmatch(r"U?Int(8|16|32|64)", kind):
         match = re.fullmatch(r"([+-]?)(0[xX][0-9a-fA-F']+|0[bB][01']+|[0-9][0-9']*)([uUlL]*)", compact)
         if not match:
             return None
@@ -62,15 +62,14 @@ def reflected_default(parameter, symbols=None):
         # and adjacent literals. No calls, prefixes, macros or raw strings here.
         literal = r'"(?:[^"\\\r\n]|\\(?:[abfnrtv\\\'"?]|[0-7]{1,3}|x[0-9a-fA-F]+|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}))*"'
         return expression if re.fullmatch(r"(?:" + literal + r"\s*)+", expression) else None
-    if isinstance(kind, dict):
-        if kind["Kind"] == "Object" and compact == "nullptr":
-            return "nullptr"
-        if kind["Kind"] == "Enum":
-            name = kind["Name"]
-            prefix, separator, entry = compact.rpartition("::")
-            symbol = (symbols or {}).get(name)
-            if re.fullmatch(r"[A-Za-z_]\w*", entry) and (
-                    prefix.lstrip(":") in (name, name.rsplit("::", 1)[-1])
-                    or (not separator and symbol and not symbol.IsScoped)):
-                return "::" + name + "::" + entry
+    if kind == "Object" and compact == "nullptr":
+        return "nullptr"
+    if kind == "Enum":
+        name = parameter.value_type.target
+        prefix, separator, entry = compact.rpartition("::")
+        symbol = (symbols or {}).get(name)
+        if re.fullmatch(r"[A-Za-z_]\w*", entry) and (
+                prefix.lstrip(":") in (name, name.rsplit("::", 1)[-1])
+                or (not separator and symbol and not symbol.IsScoped)):
+            return "::" + name + "::" + entry
     return None

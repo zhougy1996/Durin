@@ -74,9 +74,9 @@ def _referenced_declarations(header: ReflectedHeaderInfo, symbols: ExportedSymbo
             reference(cls.base_qualified_name)
     for record in (*header.classes, *header.structs):
         for prop in record.properties:
-            for node in prop.walk_postorder():
-                if node.referenced_type:
-                    reference(node.referenced_type)
+            for node in prop.value_type.walk():
+                if node.target:
+                    reference(node.target)
 
     builder = []
     for path, group in sorted(declarations.items()):

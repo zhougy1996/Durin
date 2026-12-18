@@ -28,7 +28,6 @@ from durin_header_tool.resolver.reflection_resolver import (
 )
 
 ExportedSymbols: TypeAlias = dict[str, ExportedSymbolInfo]
-MAX_CONTAINER_PROPERTY_DEPTH = 4
 
 from durin_header_tool.parser.annotation_rewriter import (
     _DMetaUse,
@@ -321,15 +320,15 @@ def parse_reflection_header(
                 source_base_name = _source_base_name(source, child, context=source_context)
                 ast_base_name = _base_qualified_name(child)
                 base_qualified_name = source_base_name or ast_base_name
-                if exported_symbols and source_base_name and ast_base_name:
+                if exported_symbols and base_qualified_name:
                     source_base_identity = resolve_symbol_name(
-                        source_base_name, exported_symbols,
+                        base_qualified_name, exported_symbols,
                         declaring_namespace=declaring_namespace, kinds=("class",),
                     )
                     ast_base_identity = resolve_symbol_name(
                         ast_base_name, exported_symbols,
                         declaring_namespace=declaring_namespace, kinds=("class",),
-                    )
+                    ) if ast_base_name and ast_base_name != base_qualified_name else None
                     if (
                         source_base_identity and ast_base_identity
                         and source_base_identity != ast_base_identity

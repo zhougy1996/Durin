@@ -156,7 +156,7 @@ namespace Durin::PythonFixtures
         explicit DReflectionBase(const FObjectInitializer& Initializer) : Super(Initializer) {}
         DFUNCTION(ScriptCallable)
         virtual auto VirtualValue(int32 Value) const -> int32 { return Value + 1; }
-        DFUNCTION(ScriptCallable)
+        DFUNCTION()
         virtual auto MaskedValue() const -> int32 { return 1; }
     };
     DCLASS(ScriptType)
@@ -184,9 +184,7 @@ namespace Durin::PythonFixtures
         auto Add(int32 Value, int32 Amount = 5) -> int32 { ++Calls; return Value + Amount; }
         DFUNCTION(ScriptCallable)
         auto NativeOnly(int32 Value = NativeDefault) -> int32 { ++Calls; return Value; }
-        DFUNCTION(ScriptCallable)
-        auto VirtualValue(int32 Value) const -> int32 override { return Value + 10; }
-        DFUNCTION()
+        auto VirtualValue(int32 Renamed) const -> int32 override { return Renamed + 10; }
         auto MaskedValue() const -> int32 override { return 2; }
         DFUNCTION(ScriptCallable)
         auto EchoValue(const FReflectionValue& Value) -> FReflectionValue { ++Calls; return Value; }

@@ -161,7 +161,7 @@ struct FRecord {
         parse_reflection_header("Fixture", name)
     assert str(error.value) == (
         "DPROPERTY 'Value' at line 5: AST/source reflected type disagreement: "
-        "source=('Int32', '', '', '', None, None, None), AST=('Float', '', '', '', None, None, None)"
+        "source=::int32, AST=float"
     )
 
 
@@ -230,7 +230,7 @@ DCLASS() class AOwner {
 }
 """)
     with monkeypatch.context() as patches:
-        patches.setattr(property_parser, "_build_property", Mock(side_effect=AssertionError("property tree")))
+        patches.setattr(property_parser, "ReflectedPropertyInfo", Mock(side_effect=AssertionError("property layout")))
         symbols = extract_header_export_symbols("Fixture", name)
     assert symbols["Sample::EMode"].IsScoped
     assert symbols["Sample::EMode"].UnderlyingType == "int"
@@ -239,7 +239,7 @@ DCLASS() class AOwner {
     assert method["Name"] == "Run" and method["Virtual"]
     assert "Defaults" not in method
     info = parse_reflection_header("Fixture", name, exported_symbols=symbols)
-    assert info.structs[0].properties[0].inner.inner.kind == "Float"
+    assert info.structs[0].properties[0].value_type.arguments[0].arguments[0].kind == "Float"
     assert info.classes[0].properties[0].kind == "Int32"
     assert info.classes[0].functions[0].parameters[0].default_value == "3LL"
     assert info.enums[0].values[0].display_name == "Ready"
@@ -285,9 +285,9 @@ def test_template_whitespace_preserves_container_shape(header):
     };""")
     extract_header_export_symbols("Fixture", name)
     values, groups = parse_reflection_header("Fixture", name).structs[0].properties
-    assert values.inner.kind == "Float"
-    assert groups.key.kind == "Int32"
-    assert groups.value.inner.kind == "Float"
+    assert values.value_type.arguments[0].kind == "Float"
+    assert groups.value_type.arguments[0].kind == "Int32"
+    assert groups.value_type.arguments[1].arguments[0].kind == "Float"
 
 
 def test_nested_templates_are_split_once_per_spelling(header, monkeypatch):
@@ -295,9 +295,10 @@ def test_nested_templates_are_split_once_per_spelling(header, monkeypatch):
         GENERATED_BODY()
         DPROPERTY() std::vector<std::vector<float>> Values;
     };""")
-    split = Mock(wraps=property_parser._split_template_args)
-    monkeypatch.setattr(property_parser, "_split_template_args", split)
-    property_parser._template_parts.cache_clear()
+    from durin_header_tool.parser import value_spelling
+    split = Mock(wraps=value_spelling._split_template_args)
+    monkeypatch.setattr(value_spelling, "_split_template_args", split)
+    value_spelling._template_parts.cache_clear()
     parse_reflection_header("Fixture", name)
     arguments = [call.args[0] for call in split.call_args_list]
     assert arguments.count("std::vector<float>") == arguments.count("float") == 1

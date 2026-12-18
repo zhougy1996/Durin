@@ -124,8 +124,8 @@ class TestNamespaceAwareResolution:
             "Values", "std::unordered_map<EMode, std::vector<FData>>", symbols,
             declaring_namespace="Durin::Gameplay",
         )
-        assert prop.key.referenced_type == "Durin::Gameplay::EMode"
-        assert prop.value.inner.referenced_type == "Durin::Gameplay::FData"
+        assert prop.value_type.arguments[0].target == "Durin::Gameplay::EMode"
+        assert prop.value_type.arguments[1].arguments[0].target == "Durin::Gameplay::FData"
 
     @pytest.mark.parametrize(("argument", "cpp_argument", "factory"), [
         ("AActor*", "Durin::AActor*", "Raw<Durin::AActor>"),
@@ -144,9 +144,9 @@ class TestNamespaceAwareResolution:
         spelling = f"std::vector<std::unordered_map<EMode, std::vector<{argument}>>>"
         prop = _make_property_from_spelling("Items", spelling, symbols, declaring_namespace=owner.namespace)
         expected_map = f"std::unordered_map<Durin::Gameplay::EMode, std::vector<{cpp_argument}>>"
-        assert prop.cpp_type == f"std::vector<{expected_map}>"
-        assert prop.inner.cpp_type == expected_map
-        assert prop.inner.value.inner.cpp_type == cpp_argument
+        assert prop.value_type.cpp(field=True) == f"std::vector<{expected_map}>"
+        assert prop.value_type.arguments[0].cpp(field=True) == expected_map
+        assert prop.value_type.arguments[0].arguments[1].arguments[0].cpp(field=True) == cpp_argument
 
         cpp = _property_definitions(owner, prop, symbols)
         assert f"ResolveMapOps<{expected_map}>" in cpp
@@ -161,8 +161,8 @@ class TestNamespaceAwareResolution:
             "Values", "std::vector<TObjectPtr<::APawn>>", symbols,
             declaring_namespace="Durin::Gameplay",
         )
-        assert prop.inner.referenced_type == "APawn"
-        assert prop.cpp_type == "std::vector<Durin::TObjectPtr<::APawn>>"
+        assert prop.value_type.arguments[0].target == "APawn"
+        assert prop.value_type.cpp(field=True) == "std::vector<Durin::TObjectPtr<::APawn>>"
 
     def test_unresolved_diagnostic_is_source_qualified_and_sorted(self, symbols):
         from durin_header_tool.model.reflection_info import ReflectedClassInfo, ReflectedHeaderInfo

@@ -62,7 +62,7 @@ Metadata uses flat macro arguments.
 `DFunction : DStructBase` is intrinsic reflected metadata. Its declaring `DClass`
 keeps local functions reachable through GC; registered functions have stable
 addresses and the class as their Outer. `DFunction` is the sole descriptor type.
-`GetOuterDClass`, `GetReturnProperty`, `GetSuperFunction`,
+`GetOuterDClass`, `GetReturnProperty`,
 `GetFunctionFlags`, `GetNativeFunc`, and `Invoke` expose the native function model.
 
 `DStructBase` owns root property trees for classes, structs, and functions.
@@ -74,10 +74,8 @@ input indexes and return metadata, validating roles, native types, bounds, align
 and overlap before sealing the function layout. Parameter
 buffers and frames bind directly to DFunction; generated aggregate lifecycle
 callbacks operate on the complete native aggregate.
-Each override has a complete local layout. `SuperStructBase` stores parent
-identity and `GetSuperFunction` reads that identity. `GetInheritanceSuper` returns
-null for functions; property enumeration, value iteration and GC schema assembly
-therefore never add a second copy of the parent's parameters. Function properties do not create class
+A function has one complete layout with no super struct. Inherited lookup
+returns that same descriptor and parameter chain. Function properties do not create class
 defaults or become serialized members of target instances.
 
 `Native`, `Virtual`, `Final`, and `Const` flags are independent
@@ -95,10 +93,9 @@ Generated statics helpers select and call exact typed member pointers;
 the existing generated friend grants access to non-public methods. The generated
 native ABI is `void(DObject&, FFunctionFrame&, void* Result)`. DHT emits a C++
 aggregate with value storage for each parameter and, when present, a return field.
-The target compiler supplies actual size, alignment, and offsets. Generated
-member-function traits assert the extracted parameter types/count, return type,
-and constness against the actual method declaration, preventing implicit native
-conversions from hiding an extraction mismatch. Thunks read typed slots from the
+The target compiler supplies actual size, alignment, and offsets. The explicit
+member-pointer cast selects the overload and checks argument count, types,
+reference passing, return type and method constness at compile time. Thunks read typed slots from the
 frame and assign the returned value into already-initialized result storage.
 Calls preserve ordinary C++ virtual dispatch and non-public generated access.
 
@@ -113,16 +110,16 @@ the class construction guard prevents a second metadata installation or early
 function linking during that recursion.
 After the registration batch installs all class metadata, `LinkFunctions` seals
 function layouts base-first before class default objects are constructed. It validates
-native descriptors, signature compatibility, virtual overrides, and reflected
-final declarations regardless of descriptor registration order. Errors leave
+native descriptors and rejects any inherited name with `InheritedName`,
+including compatible handwritten duplicates. Errors leave
 the failing class unlinked; successfully linked ancestors remain sealed. Linking
 does not call generated parent construct helpers. Layout linking and class
 admission are separate: a successful function Link seals its layout, while
-ProcessEvent requires the complete owning-class override batch to pass. Failed
+ProcessEvent requires the complete owning-class registration batch to pass. Failed
 layout validation leaves fields mutable and clears partial derived metadata;
-callers may repair the layout and retry. A declaring-class parent change after
-function Link is rejected during class linking. Valid layouts remain sealed even if
-another function or override causes the class batch to fail. No further registration is
+callers may repair the layout and retry. Class admission checks the current
+parent even for a previously sealed layout. Valid layouts remain sealed when
+another function causes the batch to fail. No further registration is
 allowed on a linked class. Manually registered classes link on their first lookup
 or enumeration; registration and that first query must occur on the registration
 thread, after ancestor metadata is installed.
@@ -132,8 +129,7 @@ retain the latest link failure: error code, originating class/function, property
 path and reason. Nested paths use `.Inner`, `.Key` and `.Value`. Class linking
 and automatic registration propagate that diagnostic, including failures in an
 ancestor, instead of reducing the failure to an integer code. A successful retry
-clears it. Signature comparison and override linking share the same comparison
-implementation; names remain excluded from compatibility.
+clears it.
 
 `DObject::ProcessEvent(const DFunction*, void*)` is the single public reflection
 dispatch entry and returns `void`. The caller supplies initialized storage of
@@ -162,8 +158,8 @@ if (ValidateFunctionInvocation(Object, Function, {}) == EFunctionInvokeError::No
 The virtual object entry permits interception and delegation. Normal return
 means the synchronous invocation completed, including any return and out writes.
 Overrides must complete the invocation or propagate an exception. The base
-implementation dispatches the supplied descriptor; callers select an effective
-override through class lookup. The `Invoke(Target, Frame, Result)` native entry
+implementation dispatches the supplied declaring descriptor. Virtual calls
+reach the target's C++ override. The `Invoke(Target, Frame, Result)` native entry
 requires an admitted frame matching the target and function. `FFunctionFrame` borrows
 the target, function, and parameter view and links to the previous admitted frame
 on the current thread. `GetCurrentFrame()` is restored on return or exception
@@ -363,35 +359,25 @@ carry provenance without a value. No second parameter property graph is built.
 Defaults exist in non-editor builds and share descriptor/module lifetime.
 Strings are independent owned values; null object defaults add no GC roots.
 
-Defaults are excluded from signature compatibility. An annotated override owns
-its complete local default records, including the absence of defaults; defaults
-are never merged from its parent. An unannotated virtual override keeps the
-inherited descriptor and its defaults, while C++ direct calls retain normal
+Defaults are excluded from signature compatibility. The declaring descriptor
+owns all reflected defaults. Native overrides keep that descriptor and its
+defaults. C++ direct calls retain normal
 static-declaration default selection. These facilities do not change the
 void/no-argument CallInEditor admission rule.
 
 ## Inheritance And Lookup
 
-`FindFunctionByName` returns the nearest local descriptor, optionally searching
-ancestors. `ForEachFunction` returns one effective descriptor per reflected slot,
-ordered by root declaring qualified class name, then method name. Excluding
-ancestors enumerates local descriptors only. A slot's session identity is its
-root declaring qualified class name and method name; `GetRootFunction()` returns
-that root descriptor.
-
-Linking binds each local descriptor's `GetSuperFunction()` to the nearest
-reflected ancestor descriptor and builds the effective name index and ordered
-enumeration list once. Parent/root access requires linked metadata. Derived-before-base
-registration within a module batch preserves the same slot identity and receives
-the same compatibility checks. Queries reuse the linked index/list instead of
-rebuilding inheritance, duplicate suppression, and ordering on each editor draw.
+`FindFunctionByName` uses the linked name index. `ForEachFunction` uses the
+list sorted once by qualified declaring class and method name, the session
+identity of a function. Both support local-only queries. Parent-first linking
+preserves this order for child-first registration. A failed batch publishes
+no local entries.
 
 A base action is inherited without another annotation. Unannotated native
 virtual overrides preserve the slot and metadata and execute by ordinary virtual
 dispatch. Generated calls never explicitly qualify the base implementation.
-Annotated compatible virtual overrides replace the effective descriptor; their
-annotation is complete, so omitted presentation uses defaults and omitting
-`CallInEditor` removes the derived button. Non-virtual same-name hiding and
+Repeating `DFUNCTION` is an error. A distinct action requires its own name.
+Non-virtual same-name hiding and
 overloads against a reflected ancestor name are rejected in configured reflected
 headers, including unannotated hiding. Diagnostics identify both locations.
 

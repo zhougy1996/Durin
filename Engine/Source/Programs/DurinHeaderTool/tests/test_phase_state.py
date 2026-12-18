@@ -385,7 +385,7 @@ def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_p
     monkeypatch.setattr(utils, "get_module_export_file_path", lambda name: tmp_path / name / f"{name}.export")
     monkeypatch.setattr(reflection, "_WORKER_SYMBOLS", None)
     (tmp_path / "Derived/Public/Derived.h").write_text(
-        "DCLASS() class AChild : public ABase { GENERATED_BODY() };", encoding="utf-8",
+        "DCLASS() class AChild : public ABase { GENERATED_BODY() void Run(int Renamed) override; };", encoding="utf-8",
     )
 
     def generate(parameter):
@@ -408,7 +408,8 @@ def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_p
         assert (path.read_bytes(), path.stat().st_mtime_ns) == original
         assert [call.args[0] for call in parse.call_args_list] == ["Base"]
         parse.reset_mock()
-        generate("float Value = 1.5f")
+        with pytest.raises(ValueError, match="hides reflected ancestor"):
+            generate("float Value = 1.5f")
         assert path.read_bytes() != original[0]
         assert [call.args[0] for call in parse.call_args_list] == ["Base", "Derived"]
 

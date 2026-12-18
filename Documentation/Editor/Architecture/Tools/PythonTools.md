@@ -111,8 +111,10 @@ the resolved descriptor before reading its signature, then preflights the
 populated `FFunctionParameterBuffer` before passing its address to the target's
 virtual `DObject::ProcessEvent`. The bridge reports preflight rejection as a
 script access error and translates native C++ exceptions into `RuntimeError`
-before reading return or out values. An unmarked or excluded effective override
-blocks inherited descriptors and previously bound methods.
+before reading return or out values. The declaring descriptor controls exposure,
+script name, keyword names and defaults. Native overrides cannot hide or
+rename a script method. Binding and invocation check descriptor identity and
+provider availability.
 Unsupported signatures are omitted with a qualified member/parameter diagnostic.
 
 The generic bridge converts checked bool/integer/finite-float values, strings,
@@ -226,8 +228,7 @@ name; method/property descriptor docstrings describe Python signatures and
 read/write status. Method documentation includes native tooltips when present.
 `help()` consumes these same docstrings. Defaults shown as `...` denote available
 reflected defaults, rather than their C++ expression; native-only defaults remain
-required arguments. An unexposed effective override still rejects an inherited
-descriptor at invocation, even if ordinary Python inheritance lists its name.
+required arguments.
 
 `durin.generate_stubs()` returns declaration text for the current interpreter's
 published native registry. It reads the runtime namespace tree and actual type

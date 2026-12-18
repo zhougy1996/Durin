@@ -15,6 +15,19 @@
 namespace
 {
 	using namespace Durin;
+	// Exercise the exact cast emitted by DHT against an overload set.
+	template<typename Pointer>
+	concept CSelectsOverloaded = requires { static_cast<Pointer>(&FunctionFixtures::DParameterTarget::Overloaded); };
+	using FBindingTarget = FunctionFixtures::DParameterTarget;
+	static_assert(CSelectsOverloaded<int32 (FBindingTarget::*)(const std::string&) const>);
+	static_assert(CSelectsOverloaded<int32 (FBindingTarget::*)(const std::string&) const noexcept>);
+	static_assert(!CSelectsOverloaded<int32 (FBindingTarget::*)(int32) const>);
+	static_assert(!CSelectsOverloaded<int32 (FBindingTarget::*)(std::string) const>);
+	static_assert(!CSelectsOverloaded<int32 (FBindingTarget::*)() const>);
+	static_assert(!CSelectsOverloaded<float (FBindingTarget::*)(const std::string&) const>);
+	static_assert(!CSelectsOverloaded<int32 (FBindingTarget::*)(const std::string&)>);
+	static_assert(requires { static_cast<const int32 (FBindingTarget::*)(int32)>(&FBindingTarget::ZeroDefault); });
+
 	int32 GFunctionInvocations = 0;
 	DClass* GRecursiveFunctionClass = nullptr;
 	int32 GParameterConstructed = 0, GParameterDestroyed = 0;
@@ -142,12 +155,12 @@ TEST(DFunctionReflectionTests, RecursivePropertyResolutionInstallsFunctionsOnlyO
 	EXPECT_EQ(Count, 2u);
 }
 
-TEST(DFunctionReflectionTests, LinkingResolvesLateParentsAndCachesEffectiveSlots)
+TEST(DFunctionReflectionTests, LinkingResolvesLateParentsAndOrdersInheritedFunctions)
 {
 	auto* Base = MakeFunctionClass("Tests::DFunctionLinkBase");
 	auto* Middle = MakeFunctionClass("Tests::DFunctionLinkMiddle", Base);
 	auto* Derived = MakeFunctionClass("Tests::DFunctionLinkDerived", Middle);
-	Derived->RegisterFunctions({MakeFunction(Derived, "Run"), MakeFunction(Derived, "Local")});
+	Derived->RegisterFunctions({MakeFunction(Derived, "Local")});
 	Base->RegisterFunctions({MakeFunction(Base, "Run"), MakeFunction(Base, "Inherited")});
 	EXPECT_FALSE(Base->AreFunctionsLinked());
 	ASSERT_EQ(Derived->LinkFunctions(), EFunctionLinkError::None);
@@ -155,9 +168,8 @@ TEST(DFunctionReflectionTests, LinkingResolvesLateParentsAndCachesEffectiveSlots
 	ASSERT_TRUE(Middle->AreFunctionsLinked());
 	const auto* Function = Derived->FindFunctionByName("Run");
 	ASSERT_NE(Function, nullptr);
-	EXPECT_EQ(Function->GetSuperFunction(), Base->FindFunctionByName("Run"));
-	EXPECT_EQ(&Function->GetRootFunction(), Base->FindFunctionByName("Run"));
-	EXPECT_TRUE(Function->IsSignatureCompatibleWith(*Function->GetSuperFunction()));
+	EXPECT_EQ(Function, Base->FindFunctionByName("Run"));
+	EXPECT_EQ(Derived->FindFunctionByName("Run", false), nullptr);
 	EXPECT_TRUE((Function->GetNumParms() == 0));
 	EXPECT_EQ(Derived->FindFunctionByName("Inherited", false), nullptr);
 	EXPECT_EQ(Derived->FindFunctionByName("Missing"), nullptr);
@@ -166,7 +178,7 @@ TEST(DFunctionReflectionTests, LinkingResolvesLateParentsAndCachesEffectiveSlots
 	EXPECT_EQ(Names, (std::vector<FName>{"Inherited", "Run", "Local"}));
 	Names.clear();
 	Derived->ForEachFunction([&](const DFunction& Entry) { Names.push_back(Entry.GetFName()); }, false);
-	EXPECT_EQ(Names, (std::vector<FName>{"Run", "Local"}));
+	EXPECT_EQ(Names, (std::vector<FName>{"Local"}));
 	EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::None);
 	EXPECT_EQ(Derived->FindFunctionByName("Run"), Function);
 }
@@ -180,20 +192,20 @@ TEST(DFunctionReflectionTests, LinkingRejectsNonVirtualHidingRegardlessOfRegistr
 		if (bDerivedFirst) Derived->RegisterFunctions({MakeFunction(Derived, "Run")});
 		Base->RegisterFunctions({MakeFunction(Base, "Run", EFunctionFlags::None)});
 		if (!bDerivedFirst) Derived->RegisterFunctions({MakeFunction(Derived, "Run")});
-		EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::NonVirtualOverride);
+		EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::InheritedName);
 		EXPECT_FALSE(Derived->AreFunctionsLinked());
-		EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::NonVirtualOverride);
+		EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::InheritedName);
 	}
 }
 
-TEST(DFunctionReflectionTests, LinkingRejectsFinalOverrideThroughAnIntermediateClass)
+TEST(DFunctionReflectionTests, LinkingRejectsAnInheritedFinalNameThroughAnIntermediateClass)
 {
 	auto* Base = MakeFunctionClass("Tests::DFinalFunctionBase");
 	auto* Middle = MakeFunctionClass("Tests::DFinalFunctionMiddle", Base);
 	auto* Derived = MakeFunctionClass("Tests::DFinalFunctionDerived", Middle);
 	Derived->RegisterFunctions({MakeFunction(Derived, "Run")});
 	Base->RegisterFunctions({MakeFunction(Base, "Run", EFunctionFlags::Virtual | EFunctionFlags::Final)});
-	EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::FinalOverride);
+	EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::InheritedName);
 	EXPECT_FALSE(Derived->AreFunctionsLinked());
 }
 
@@ -397,17 +409,18 @@ TEST(DFunctionReflectionTests, DefaultRequestsPreflightAllIndexesWithoutPartialW
 	EXPECT_EQ(NullBuffer.GetReturnValue<DObject*>(), nullptr);
 }
 
-TEST(DFunctionReflectionTests, DefaultsFollowEffectiveDescriptorsRatherThanNativeOverrideDeclarations)
+TEST(DFunctionReflectionTests, DefaultsBelongToDeclaringDescriptor)
 {
 	using namespace FunctionFixtures;
-	TStrongObjectPtr<DParameterDerived> Annotated(NewObject<DParameterDerived>());
-	const auto* Function = Annotated->GetClass()->FindFunctionByName("NativeDefault");
+	TStrongObjectPtr<DParameterDerived> ChangedDefault(NewObject<DParameterDerived>());
+	const auto* Function = ChangedDefault->GetClass()->FindFunctionByName("NativeDefault");
 	ASSERT_NE(Function, nullptr);
-	EXPECT_EQ(Function->GetParameterDefaultValue<int32>(0), 29);
+	EXPECT_EQ(ChangedDefault->NativeDefault(), 58);
+	EXPECT_EQ(Function->GetParameterDefaultValue<int32>(0), 17);
 	FFunctionParameterBuffer Buffer(*Function);
 	ASSERT_TRUE(Buffer.ApplyDefaults({0}));
-	Annotated->ProcessEvent(Function, Buffer.GetView().data());
-	EXPECT_EQ(Buffer.GetReturnValue<int32>(), 58);
+	ChangedDefault->ProcessEvent(Function, Buffer.GetView().data());
+	EXPECT_EQ(Buffer.GetReturnValue<int32>(), 34);
 	TStrongObjectPtr<DDefaultInherited> Unannotated(NewObject<DDefaultInherited>());
 	Function = Unannotated->GetClass()->FindFunctionByName("NativeDefault");
 	ASSERT_NE(Function, nullptr);
@@ -420,7 +433,7 @@ TEST(DFunctionReflectionTests, DefaultsFollowEffectiveDescriptorsRatherThanNativ
 	EXPECT_EQ(Inherited.GetReturnValue<int32>(), 51);
 	const auto* Omitted = DDefaultOmitted::StaticClass()->FindFunctionByName("NativeDefault");
 	ASSERT_NE(Omitted, nullptr);
-	EXPECT_EQ(Omitted->GetParameterDefault(0), nullptr);
+	EXPECT_EQ(Omitted, Function);
 }
 
 TEST(DFunctionReflectionTests, LinkingRejectsInvalidDefaultRecordsAndOwnsValidValues)
@@ -564,17 +577,16 @@ TEST(DFunctionReflectionTests, GeneratedNameAndGuidValuesRoundTrip)
 	EXPECT_EQ(NameBuffer.GetReturnValue<FName>(), FName("FunctionValue"));
 }
 
-TEST(DFunctionReflectionTests, ParameterizedVirtualOverridePreservesSlotAndIgnoresParameterNames)
+TEST(DFunctionReflectionTests, VirtualDispatchUsesTheDeclaringParameterName)
 {
 	TStrongObjectPtr<FunctionFixtures::DParameterDerived> Target(NewObject<FunctionFixtures::DParameterDerived>());
 	const auto* Base = FunctionFixtures::DParameterTarget::StaticClass()->FindFunctionByName("Scale");
 	const auto* Derived = Target->GetClass()->FindFunctionByName("Scale");
 	ASSERT_NE(Base, nullptr);
 	ASSERT_NE(Derived, nullptr);
-	EXPECT_EQ(Derived->GetSuperFunction(), Base);
-	EXPECT_EQ(Derived->GetSuperStructBase(), Base);
-	EXPECT_EQ(Derived->GetInheritanceSuper(), nullptr);
-	EXPECT_TRUE(Derived->IsSignatureCompatibleWith(*Base));
+	EXPECT_EQ(Derived, Base);
+	EXPECT_EQ(Target->GetClass()->FindFunctionByName("Scale", false), nullptr);
+	EXPECT_EQ(Derived->GetParameterProperty(0)->NamePrivate.ToString(), "Value");
 	size_t Fields = 0;
 	Derived->ForEachProperty([&](FProperty* Property) { ++Fields; EXPECT_EQ(Property->GetOwnerVariant().ToDObject(), Derived); });
 	EXPECT_EQ(Fields, Derived->GetNumParms());
@@ -636,7 +648,21 @@ TEST(DFunctionReflectionTests, VirtualLayoutLinkDoesNotGrantClassDispatchAdmissi
 	Target->ProcessEvent(Function, nullptr);
 }
 
-TEST(DFunctionReflectionTests, ClassLinkRejectsAParentChangedAfterFunctionLayoutLink)
+TEST(DFunctionReflectionTests, FunctionLayoutsRejectInheritedStorageBeforePublication)
+{
+	auto* Owner = MakeFunctionClass("Tests::DInvalidFunctionSuper");
+	auto* Function = MakeFunction(Owner, "Run");
+	Function->SetSuperStructBase(Owner);
+	Owner->RegisterFunctions({Function});
+	EXPECT_EQ(Owner->LinkFunctions(), EFunctionLinkError::InvalidDescriptor);
+	EXPECT_FALSE(Owner->AreFunctionsLinked());
+	EXPECT_FALSE(Function->ArePropertiesLinked());
+	Function->SetSuperStructBase(nullptr);
+	ASSERT_EQ(Owner->LinkFunctions(), EFunctionLinkError::None);
+	EXPECT_EQ(Owner->FindFunctionByName("Run"), Function);
+}
+
+TEST(DFunctionReflectionTests, ClassLinkChecksCurrentParentAfterIndependentLayoutLink)
 {
 	auto* FirstBase = MakeFunctionClass("Tests::DFirstLinkedFunctionBase");
 	auto* SecondBase = MakeFunctionClass("Tests::DSecondLinkedFunctionBase");
@@ -645,14 +671,14 @@ TEST(DFunctionReflectionTests, ClassLinkRejectsAParentChangedAfterFunctionLayout
 	auto* Owner = MakeFunctionClass("Tests::DFunctionParentChange", FirstBase);
 	auto* Function = MakeFunction(Owner, "Run");
 	ASSERT_TRUE(Function->Link());
-	EXPECT_EQ(Function->GetSuperFunction(), FirstBase->FindFunctionByName("Run"));
+	EXPECT_EQ(Function->GetSuperStructBase(), nullptr);
 	Owner->SetSuperStructBase(SecondBase);
 	Owner->RegisterFunctions({Function});
-	EXPECT_EQ(Owner->LinkFunctions(), EFunctionLinkError::InvalidDescriptor);
+	EXPECT_EQ(Owner->LinkFunctions(), EFunctionLinkError::InheritedName);
 	EXPECT_FALSE(Owner->AreFunctionsLinked());
 }
 
-TEST(DFunctionReflectionTests, FailedOverrideBatchDoesNotAdmitEarlierLocalFunctions)
+TEST(DFunctionReflectionTests, FailedDuplicateBatchDoesNotAdmitEarlierLocalFunctions)
 {
 	auto* Base = MakeFunctionClass("Tests::DFunctionAtomicBase");
 	auto* Derived = MakeFunctionClass("Tests::DFunctionAtomicDerived", Base);
@@ -660,11 +686,11 @@ TEST(DFunctionReflectionTests, FailedOverrideBatchDoesNotAdmitEarlierLocalFuncti
 	auto* First = MakeFunction(Derived, "Local");
 	auto* Invalid = MakeFunction(Derived, "Run");
 	Derived->RegisterFunctions({First, Invalid});
-	ASSERT_EQ(Derived->LinkFunctions(), EFunctionLinkError::NonVirtualOverride);
+	ASSERT_EQ(Derived->LinkFunctions(), EFunctionLinkError::InheritedName);
 	TStrongObjectPtr<DObject> Target(NewObject(Derived, Durin::GetTransientPackage(), Durin::NAME_None));
 	EXPECT_EQ(ValidateFunctionInvocation(Target.Get(), First, {}), EFunctionInvokeError::UnlinkedFunction);
 	EXPECT_EQ(ValidateFunctionInvocation(Target.Get(), Invalid, {}), EFunctionInvokeError::UnlinkedFunction);
-	EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::NonVirtualOverride);
+	EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::InheritedName);
 }
 
 #if GTEST_HAS_DEATH_TEST
@@ -844,7 +870,7 @@ TEST(DFunctionReflectionTests, ReturnFieldDoesNotConflictWithAnInputNamedReturnV
 	EXPECT_NE(Owner->FindFunctionByName("Run")->GetParameterProperty(0), Owner->FindFunctionByName("Run")->GetReturnProperty());
 }
 
-TEST(DFunctionReflectionTests, LinkingRejectsAParameterTypeMismatchEvenWhenSizeAndAlignmentMatch)
+TEST(DFunctionReflectionTests, DuplicateNameRejectionIsIndependentOfSignatureComparison)
 {
 	auto* Base = MakeFunctionClass("Tests::DTypedFunctionBase");
 	auto* Derived = MakeFunctionClass("Tests::DTypedFunctionDerived", Base);
@@ -857,12 +883,13 @@ TEST(DFunctionReflectionTests, LinkingRejectsAParameterTypeMismatchEvenWhenSizeA
 	const FPropertyParamsBase* FloatProperties[]{&FloatValue.Params};
 	auto Integer = MakeFunctionLayoutParams<FIntegerArguments>(IntegerProperties, 1);
 	auto Float = MakeFunctionLayoutParams<FFloatArguments>(FloatProperties, 1);
-	Derived->RegisterFunctions({MakeFunction(Derived, "Run", EFunctionFlags::Virtual, &Float)});
+	auto* Local = MakeFunction(Derived, "Run", EFunctionFlags::Virtual, &Float);
+	Derived->RegisterFunctions({Local});
 	Base->RegisterFunctions({MakeFunction(Base, "Run", EFunctionFlags::Virtual, &Integer)});
-	EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::SignatureMismatch);
+	EXPECT_EQ(Derived->LinkFunctions(), EFunctionLinkError::InheritedName);
+	EXPECT_FALSE(Local->IsSignatureCompatibleWith(*Base->FindFunctionByName("Run")));
 	EXPECT_EQ(Derived->GetFunctionLinkDiagnostic().OwnerClass, "Tests::DTypedFunctionDerived");
-	EXPECT_EQ(Derived->GetFunctionLinkDiagnostic().PropertyPath, "Renamed");
-	EXPECT_EQ(Derived->GetFunctionLinkDiagnostic().Reason, "native parameter type differs from the overridden function");
+	EXPECT_EQ(Derived->GetFunctionLinkDiagnostic().Reason, "function name already declared by an ancestor");
 	EXPECT_FALSE(Derived->AreFunctionsLinked());
 }
 
@@ -910,9 +937,7 @@ TEST(DFunctionReflectionTests, GeneratedStructReferencesReturnAndVirtualDispatch
 	const auto* Derived = Target->GetClass()->FindFunctionByName("Transform");
 	ASSERT_NE(Base, nullptr);
 	ASSERT_NE(Derived, nullptr);
-	EXPECT_EQ(Derived->GetSuperFunction(), Base);
-	EXPECT_EQ(Derived->GetSuperStructBase(), Base);
-	EXPECT_EQ(Derived->GetInheritanceSuper(), nullptr);
+	EXPECT_EQ(Derived, Base);
 	const int32 Baseline = FFunctionPayload::Live;
 	{
 		FFunctionParameterBuffer Buffer(*Base);
@@ -1278,7 +1303,7 @@ TEST(DFunctionReflectionTests, WeakArrayReturnDoesNotBecomeAStrongReference)
 	EXPECT_EQ(Buffer.GetReturnValue<FWeakArray>()[0].Get(), nullptr);
 }
 
-TEST(DFunctionReflectionTests, EnumAndNonowningReferenceOverridesPreserveSlotsAndNativeDispatch)
+TEST(DFunctionReflectionTests, EnumAndNonowningReferenceMethodsDispatchThroughInheritedDescriptors)
 {
 	using namespace FunctionFixtures;
 	TStrongObjectPtr<DParameterDerived> Target(NewObject<DParameterDerived>());
@@ -1287,11 +1312,8 @@ TEST(DFunctionReflectionTests, EnumAndNonowningReferenceOverridesPreserveSlotsAn
 		const auto* Base = DParameterTarget::StaticClass()->FindFunctionByName(Name);
 		const auto* Derived = Target->GetClass()->FindFunctionByName(Name);
 		ASSERT_NE(Base, nullptr);
-		ASSERT_NE(Derived, nullptr);
-		EXPECT_EQ(Derived->GetSuperFunction(), Base);
-	EXPECT_EQ(Derived->GetSuperStructBase(), Base);
-	EXPECT_EQ(Derived->GetInheritanceSuper(), nullptr);
-		EXPECT_TRUE(Derived->IsSignatureCompatibleWith(*Base));
+		ASSERT_EQ(Derived, Base);
+		EXPECT_EQ(Target->GetClass()->FindFunctionByName(Name, false), nullptr);
 		FFunctionParameterBuffer Buffer(*Base);
 		if (std::string_view(Name) == "EchoState") Buffer.GetParameter<EFunctionState>(0) = EFunctionState::High;
 		if (std::string_view(Name) == "EchoSoft") Buffer.GetParameter<TSoftObjectPtr<DObject>>(0) = FunctionSoftPath("Override");

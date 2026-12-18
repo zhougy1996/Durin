@@ -938,21 +938,23 @@ assert a.Nothing() is None
 assert a.Calls == 9
 )");
     }
-    TEST_F(PythonReflectionTests, InheritanceUsesEffectiveOverrideAndMasksUnexposedMethods)
+    TEST_F(PythonReflectionTests, InheritanceUsesDeclaringKeywordsAndSkipsNativeOnlyMethods)
     {
         Pass(R"(
 a = durin.get_editor_subsystem(durin.types.Durin.PythonFixtures.DReflectionService)
 assert a.VirtualValue(3) == 13
+assert a.VirtualValue(Value=7) == 17
 base = durin.types.Durin.PythonFixtures.DReflectionBase.VirtualValue.__get__(a, type(a))
 assert base(4) == 14
 assert durin.types.Durin.PythonFixtures.DReflectionBase.VirtualValue(a, 5) == 15
 assert not hasattr(a, 'MaskedValue')
+assert not hasattr(durin.types.Durin.PythonFixtures.DReflectionBase, 'MaskedValue')
 try:
-    durin.types.Durin.PythonFixtures.DReflectionBase.MaskedValue.__get__(a, type(a))()
-except AttributeError:
+    a.VirtualValue(Renamed=3)
+except TypeError:
     pass
 else:
-    raise AssertionError('unexposed override called')
+    raise AssertionError('native override keyword leaked')
 )");
     }
     TEST_F(PythonReflectionTests, InvalidArgumentsNeverEnterNativeMethod)

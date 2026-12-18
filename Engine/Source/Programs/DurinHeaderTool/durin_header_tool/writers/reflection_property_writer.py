@@ -1,4 +1,5 @@
 
+from durin_header_tool.model.value_type import ValueType
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.reflection_info import (
     ReflectedClassInfo,
@@ -31,6 +32,7 @@ PROPERTY_PARAM_BY_KIND = {
     "BulkData": "FBulkDataPropertyParams",
     "Enum": "FEnumPropertyParams",
     "Object": "FObjectPropertyParams",
+    "ObjectPtr": "FObjectPropertyParams",
     "SoftObject": "FSoftObjectPropertyParams",
     "WeakObject": "FWeakObjectPropertyParams",
     "Array": "FArrayPropertyParams",
@@ -39,11 +41,27 @@ PROPERTY_PARAM_BY_KIND = {
 }
 
 
+def _property_nodes(name: str, value: ValueType):
+    """Emit nested storage before its owner. Only the root has field metadata."""
+    if value.kind == "Array":
+        yield from _property_nodes(name + "_Inner", value.arguments[0])
+    elif value.kind == "Map":
+        yield from _property_nodes(name + "_Key", value.arguments[0])
+        yield from _property_nodes(name + "_Value", value.arguments[1])
+    yield name, value
+
+
 def _property_decls(prop: ReflectedPropertyInfo) -> list[str]:
-    return [line for node in prop.walk_postorder() for line in _property_decl(node)]
+    decls = []
+    for name, value in _property_nodes(prop.name, prop.value_type):
+        if name == prop.name:
+            decls.extend(_metadata_decls(prop))
+        param_type = PROPERTY_PARAM_BY_KIND[value.kind]
+        decls.append(_line(f"static const Durin::DurinCodeGen::{param_type} NewProp_{name};", 1))
+    return decls
 
 
-def _property_decl(prop: ReflectedPropertyInfo) -> list[str]:
+def _metadata_decls(prop: ReflectedPropertyInfo) -> list[str]:
     decls: list[str] = []
     if prop.metadata:
         decls.append(_line(f"static const Durin::DurinCodeGen::FMetaDataPair NewProp_{prop.name}_MetaData[];", 1))
@@ -51,8 +69,6 @@ def _property_decl(prop: ReflectedPropertyInfo) -> list[str]:
         decls.append(_line(f"static const Durin::FPropertyMetadataParams NewProp_{prop.name}_TypedMetaData;", 1))
     if prop.legacy_names:
         decls.append(_line(f"static const char* const NewProp_{prop.name}_LegacyNames[];", 1))
-    param_type = PROPERTY_PARAM_BY_KIND[prop.kind]
-    decls.append(_line(f"static const Durin::DurinCodeGen::{param_type} NewProp_{prop.name};", 1))
     return decls
 
 
@@ -62,12 +78,12 @@ def _property_definitions(
     symbols: ExportedSymbols,
 ) -> str:
     return "".join(
-        _property_definition(class_info, node, symbols, nested=node is not prop)
-        for node in prop.walk_postorder()
+        _property_definition(class_info, name, value, symbols, prop if name == prop.name else None)
+        for name, value in _property_nodes(prop.name, prop.value_type)
     )
 
 
-def _property_definition(class_info: ReflectedClassInfo | ReflectedStructInfo, prop: ReflectedPropertyInfo, symbols: ExportedSymbols, nested: bool) -> str:
+def _property_metadata(class_info, prop: ReflectedPropertyInfo) -> tuple[str, str]:
     content = ""
     if prop.typed_metadata:
         metadata_name = f"{class_info.generated_statics_name}::NewProp_{prop.name}_TypedMetaData"
@@ -109,79 +125,39 @@ def _property_definition(class_info: ReflectedClassInfo | ReflectedStructInfo, p
         legacy_names_name = f"{class_info.generated_statics_name}::NewProp_{prop.name}_LegacyNames"
         entries = ", ".join(_cpp_string_literal(name) for name in prop.legacy_names)
         content += f"const char* const {legacy_names_name}[] = {{ {entries} }};\n"
-    param_type = PROPERTY_PARAM_BY_KIND[prop.kind]
-    property_flags = prop.flags
-    if property_flags == "None":
-        property_flags = "Durin::EPropertyFlags::None"
-    offset = "0" if nested else f"static_cast<::uint32>(STRUCT_OFFSET({class_info.qualified_name}, {prop.name}))"
-    symbol = symbols.get(prop.referenced_type)
+    arguments = f", {metadata_ref}, {metadata_count}" if prop.metadata else ""
+    return content, arguments
+
+
+def _property_definition(class_info, name: str, value: ValueType, symbols: ExportedSymbols,
+                         prop: ReflectedPropertyInfo | None) -> str:
+    content, metadata_arguments = _property_metadata(class_info, prop) if prop else ("", "")
+    param_type = PROPERTY_PARAM_BY_KIND[value.kind]
+    flags = prop.flags if prop and prop.flags != "None" else "Durin::EPropertyFlags::None"
+    offset = f"static_cast<::uint32>(STRUCT_OFFSET({class_info.qualified_name}, {name}))" if prop else "0"
+    args = f'"{name}", {flags}, {prop.array_dim if prop else 1}, {offset}'
+    symbol = symbols.get(value.target)
     helper = symbol.generated_symbol.helper_reference if symbol else "nullptr"
-    metadata_arguments = f", {metadata_ref}, {metadata_count}" if prop.metadata else ""
-    if prop.kind in ("Struct", "Enum"):
-        initializer = (
-            f"{{ \"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, "
-            f"{helper}{metadata_arguments} }}"
-        )
-        content += _property_assignment(class_info, prop, param_type, initializer)
-        return content
-    inner = f"&{class_info.generated_statics_name}::NewProp_{prop.inner.name}" if prop.inner else "nullptr"
-    key = f"&{class_info.generated_statics_name}::NewProp_{prop.key.name}" if prop.key else "nullptr"
-    value = f"&{class_info.generated_statics_name}::NewProp_{prop.value.name}" if prop.value else "nullptr"
-    value_type = (
-        prop.cpp_type
-        if nested
-        else f"std::remove_extent_t<decltype((({class_info.qualified_name}*)0)->{prop.name})>"
-    )
-    if prop.kind == "Array":
-        initializer = (
-            f"{{ \"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, {inner}, "
-            f"&Durin::ResolveArrayOps<{value_type}>{metadata_arguments} }}"
-        )
-        content += _property_assignment(class_info, prop, param_type, initializer)
-        return content
-    if prop.kind == "Map":
-        initializer = (
-            f"{{ \"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, {key}, {value}, "
-            f"&Durin::ResolveMapOps<{value_type}>{metadata_arguments} }}"
-        )
-        content += _property_assignment(class_info, prop, param_type, initializer)
-        return content
-    if prop.kind in ("SoftObject", "WeakObject"):
-        initializer = (
-            f"Durin::DurinCodeGen::{param_type}::Create<{value_type}>("
-            f"\"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, "
-            f"{helper}{metadata_arguments})"
-        )
-        content += _property_assignment(class_info, prop, param_type, initializer)
-        return content
-    if prop.kind == "Object":
-        factory = "ObjectPtr" if prop.is_object_ptr_wrapper else "Raw"
-        initializer = (
-            f"Durin::DurinCodeGen::{param_type}::{factory}<{prop.cpp_target}>("
-            f"\"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}, "
-            f"{helper}{metadata_arguments})"
-        )
-        content += _property_assignment(class_info, prop, param_type, initializer)
-        return content
-    if prop.kind == "BulkData":
-        initializer = (
-            f"Durin::DurinCodeGen::{param_type}::Create<{value_type}>("
-            f"\"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}{metadata_arguments})"
-        )
-        content += _property_assignment(class_info, prop, param_type, initializer)
-        return content
-    initializer = f"{{ \"{prop.name}\", {property_flags}, {prop.array_dim}, {offset}{metadata_arguments} }}"
-    content += _property_assignment(class_info, prop, param_type, initializer)
-    return content
-
-
-def _property_assignment(
-    class_info: ReflectedClassInfo,
-    prop: ReflectedPropertyInfo,
-    param_type: str,
-    initializer: str,
-) -> str:
-    if prop.legacy_names:
+    child = f"&{class_info.generated_statics_name}::NewProp_{name}_"
+    cpp = (f"std::remove_extent_t<decltype((({class_info.qualified_name}*)0)->{name})>"
+           if prop else value.cpp(field=True))
+    factory = f"Durin::DurinCodeGen::{param_type}"
+    if value.kind in ("Struct", "Enum"):
+        initializer = f"{{ {args}, {helper}{metadata_arguments} }}"
+    elif value.kind == "Array":
+        initializer = f"{{ {args}, {child}Inner, &Durin::ResolveArrayOps<{cpp}>{metadata_arguments} }}"
+    elif value.kind == "Map":
+        initializer = f"{{ {args}, {child}Key, {child}Value, &Durin::ResolveMapOps<{cpp}>{metadata_arguments} }}"
+    elif value.kind in ("SoftObject", "WeakObject"):
+        initializer = f"{factory}::Create<{cpp}>({args}, {helper}{metadata_arguments})"
+    elif value.kind in ("Object", "ObjectPtr"):
+        method = "ObjectPtr" if value.kind == "ObjectPtr" else "Raw"
+        initializer = f"{factory}::{method}<{value.cpp_target}>({args}, {helper}{metadata_arguments})"
+    elif value.kind == "BulkData":
+        initializer = f"{factory}::Create<{cpp}>({args}{metadata_arguments})"
+    else:
+        initializer = f"{{ {args}{metadata_arguments} }}"
+    if prop and prop.legacy_names:
         if initializer.startswith("{"):
             initializer = f"Durin::DurinCodeGen::{param_type}{initializer}"
         legacy_names = f"{class_info.generated_statics_name}::NewProp_{prop.name}_LegacyNames"
@@ -189,12 +165,12 @@ def _property_assignment(
             f"Durin::DurinCodeGen::WithLegacyNames({initializer}, {legacy_names}, "
             f"{len(prop.legacy_names)})"
         )
-    if prop.typed_metadata:
+    if prop and prop.typed_metadata:
         if initializer.startswith("{"):
             initializer = f"Durin::DurinCodeGen::{param_type}{initializer}"
         typed_metadata = f"{class_info.generated_statics_name}::NewProp_{prop.name}_TypedMetaData"
         initializer = f"Durin::DurinCodeGen::WithTypedMetadata({initializer}, &{typed_metadata})"
-    return (
+    return content + (
         f"const Durin::DurinCodeGen::{param_type} "
-        f"{class_info.generated_statics_name}::NewProp_{prop.name} = {initializer};\n"
+        f"{class_info.generated_statics_name}::NewProp_{name} = {initializer};\n"
     )

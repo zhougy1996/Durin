@@ -7,7 +7,8 @@ from typing import TypeAlias
 import clang.cindex
 
 from durin_header_tool import config as configs
-from durin_header_tool.model.export_info import ExportedSymbolInfo
+from durin_header_tool.model.export_info import ExportedSymbolInfo, visible_functions
+from durin_header_tool.model.function_signature import synthetic_function_declaration
 from durin_header_tool.parser.annotation_rewriter import _DMetaUse, _make_dht_parse_source
 from durin_header_tool.parser.source_context import HeaderSourceContext, source_context_for
 
@@ -148,16 +149,8 @@ def _synthetic_declaration(symbol: ExportedSymbolInfo, symbols=None) -> str:
         keyword = "enum class" if symbol.IsScoped else "enum"
         declaration = f"{keyword} {name} : {underlying};"
     else:
-        functions = {}
-        ancestor = symbol
-        visited = set()
-        while ancestor and ancestor.QualifiedName not in visited:
-            visited.add(ancestor.QualifiedName)
-            for function in ancestor.Functions:
-                functions.setdefault(function["Name"], function)
-            ancestor = (symbols or {}).get(ancestor.BaseQualifiedName)
-        from durin_header_tool.model.function_signature import synthetic_function_declaration
-        methods = " ".join(synthetic_function_declaration(function) for function in functions.values())
+        functions = visible_functions(symbol, symbols or {})
+        methods = " ".join(synthetic_function_declaration(function) for _, function in functions.values())
         declaration = f"{symbol.Kind} {name} {{ public: {methods} }};"
     for namespace in reversed(namespaces):
         declaration = f"namespace {namespace} {{ {declaration} }}"

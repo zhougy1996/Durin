@@ -5,12 +5,19 @@ import re
 
 import clang.cindex as clang
 
+from durin_header_tool.model.export_info import repeated_function_error, visible_functions
 from durin_header_tool.model.reflection_info import ReflectedFunctionInfo, ReflectedFunctionParameterInfo
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.reflection_ast_helpers import _get_annotation
-from durin_header_tool.model.function_signature import validate_function_type, resolve_function_type, FUNCTION_VALUE_KINDS, FUNCTION_OBJECT_WRAPPERS
+from durin_header_tool.model.function_signature import FunctionSignature, valid_function_type
+from durin_header_tool.model.value_type import CONTAINERS, WRAPPERS, VALUE_KINDS, MAX_DEPTH, ValueType
 from durin_header_tool.model.function_defaults import reflected_default
-from durin_header_tool.parser.property_parser import _split_template_args
+from durin_header_tool.parser.value_spelling import _template_parts
+
+
+_FUNCTION_KINDS = {**VALUE_KINDS, "int": "Int32", "signed int": "Int32", "unsigned int": "UInt32",
+                   "short": "Int16", "unsigned short": "UInt16", "signed char": "Int8", "unsigned char": "UInt8"}
+_WRAPPER_KINDS = {name: kind for kind, name in WRAPPERS.items()}
 
 
 def function_metadata(payload: str, location: str) -> dict:
@@ -63,45 +70,36 @@ def _value_type(tokens: list[str], *, allow_reference: bool, symbols=None, names
         tokens = tokens[1:]
     if "const" in tokens:
         return None
-    spelling = " ".join(tokens).replace(" :: ", "::").replace(":: ", "::").lstrip(":")
-    kind = _parse_value_spelling(spelling, allow_unknown=allow_unknown or bool(symbols))
-    if kind and symbols is not None and not allow_unknown:
+    spelling = " ".join(tokens).replace(" :: ", "::").replace(":: ", "::")
+    value = _parse_value_spelling(spelling, allow_unknown=allow_unknown or bool(symbols))
+    if not value or not valid_function_type(value, unresolved=True):
+        return None
+    if symbols is not None and not allow_unknown:
         try:
-            kind = resolve_function_type(kind, symbols, namespace)
-            if not validate_function_type(kind):
-                return None
+            value = value.resolve(symbols, namespace, "DFUNCTION", "function value type")
         except ValueError:
             return None
-    return (kind, passing) if kind else None
+        if not valid_function_type(value):
+            return None
+    return value, passing
 
 
 def _parse_value_spelling(spelling, *, allow_unknown, depth=0):
     spelling = re.sub(r"\s*([<>,*])\s*", r"\1", spelling).strip()
-    primitive = FUNCTION_VALUE_KINDS.get(spelling.removeprefix("Durin::"))
+    primitive = _FUNCTION_KINDS.get(spelling.removeprefix("::").removeprefix("Durin::"))
     if primitive:
-        return primitive
-    templates = [("std::vector", "Array"), ("std::unordered_map", "Map")]
-    templates.extend((prefix + template, kind) for kind, template in FUNCTION_OBJECT_WRAPPERS.items()
-                     for prefix in ("", "Durin::"))
-    for template, kind in templates:
-        if spelling.startswith(template + "<") and spelling.endswith(">"):
-            args = _split_template_args(spelling[len(template) + 1:-1])
-            if kind in FUNCTION_OBJECT_WRAPPERS:
-                value = {"Kind": kind, "Name": args[0].lstrip(":")} if len(args) == 1 and allow_unknown else None
-            else:
-                if depth >= 4:
-                    return None
-                count = 1 if kind == "Array" else 2
-                if len(args) != count:
-                    return None
-                values = [_parse_value_spelling(a.lstrip(":"), allow_unknown=allow_unknown, depth=depth + 1) for a in args]
-                value = ({"Kind": kind, "Inner": values[0]} if count == 1 else
-                         {"Kind": kind, "Key": values[0], "Value": values[1]})
-            return value if validate_function_type(value, depth, allow_unresolved=True) else None
+        return ValueType(primitive)
+    name, args = _template_parts(spelling)
+    if name in CONTAINERS:
+        kind = CONTAINERS[name]
+        if depth >= MAX_DEPTH or len(args) != (1 if kind == "Array" else 2):
+            return None
+        children = tuple(_parse_value_spelling(a, allow_unknown=allow_unknown, depth=depth + 1) for a in args)
+        return ValueType(kind, arguments=children) if all(children) else None
     if allow_unknown:
-        value = {"Kind": "Object" if spelling.endswith("*") else "Named",
-                 "Name": spelling.removesuffix("*").strip().lstrip(":")}
-        return value if validate_function_type(value, depth, allow_unresolved=True) else None
+        if name in _WRAPPER_KINDS:
+            return ValueType(_WRAPPER_KINDS[name], args[0]) if len(args) == 1 else None
+        return ValueType("Object" if spelling.endswith("*") else "Named", spelling.removesuffix("*").strip())
     return None
 
 
@@ -187,7 +185,7 @@ def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=
         elif require_concrete:
             return None
         value = _value_type(parameter_tokens, allow_reference=True, **context)
-        if not value or value[0] == "Void":
+        if not value or value[0].kind == "Void":
             return None
         parameter = ReflectedFunctionParameterInfo(argument.spelling or f"p{index}", *value,
                                                    default_expression=default_expression)
@@ -195,15 +193,6 @@ def _signature_parts(member, *, require_concrete: bool, symbols=None, namespace=
             parameter.default_value = reflected_default(parameter, symbols)
         parameters.append(parameter)
     return result[0], parameters, member.is_const_method()
-
-
-def _native_signature(member, *, require_concrete: bool, **context) -> dict | None:
-    parts = _signature_parts(member, require_concrete=require_concrete, **context)
-    if parts is None:
-        return None
-    result, parameters, is_const = parts
-    return {"Const": is_const, "Return": result,
-            "Parameters": [{"Type": p.kind, "Passing": p.passing} for p in parameters]}
 
 
 def parse_functions(cursor, header: str, symbols=None, namespace="", export_mode=False) -> list[ReflectedFunctionInfo]:
@@ -217,7 +206,7 @@ def parse_functions(cursor, header: str, symbols=None, namespace="", export_mode
         parts = _signature_parts(member, require_concrete=True, symbols=symbols, namespace=namespace, export_mode=export_mode)
         if parts is None:
             raise ValueError(f"{location}: unsupported native function signature or parameter/default argument")
-        return_kind, parameters, is_const = parts
+        return_type, parameters, is_const = parts
         same_name = [m for m in members if m.spelling == member.spelling]
         if (sum(_get_annotation(m).startswith("DFUNCTION") for m in same_name) != 1
                 or any(m.kind not in (clang.CursorKind.CXX_METHOD, clang.CursorKind.FUNCTION_TEMPLATE)
@@ -229,8 +218,8 @@ def parse_functions(cursor, header: str, symbols=None, namespace="", export_mode
         is_override = "override" in declaration_tokens or "final" in declaration_tokens
         functions.append(ReflectedFunctionInfo(
             name=member.spelling, source_line=member.location.line,
-            is_virtual=member.is_virtual_method() or is_override,
-            is_final="final" in declaration_tokens, return_kind=return_kind,
+            is_virtual=member.is_virtual_method() or "virtual" in declaration_tokens or is_override,
+            is_final="final" in declaration_tokens, return_type=return_type,
             parameters=parameters, is_const=is_const, return_const=member.result_type.is_const_qualified(),
             call_in_editor=metadata.get("CallInEditor", False),
             script={key: value for key, value in metadata.items() if key.startswith("Script")},
@@ -241,31 +230,26 @@ def parse_functions(cursor, header: str, symbols=None, namespace="", export_mode
 
 def validate_function_inheritance(cursor, owner, header: str, symbols) -> None:
     """Validate local names against reflected ancestors without included headers."""
-    inherited = {}
-    seen = set()
-    base_name = owner.base_qualified_name
-    while base_name and base_name not in seen:
-        seen.add(base_name)
-        base = symbols.get(base_name)
-        if not base:
-            break
-        for function in base.Functions:
-            inherited.setdefault(function["Name"], (base, function))
-        base_name = base.BaseQualifiedName
+    inherited = visible_functions(symbols.get(owner.base_qualified_name), symbols)
+    if not inherited:
+        return
+    annotated = {f.name for f in owner.functions}
     for member in cursor.get_children():
         if member.spelling not in inherited:
             continue
         base, function = inherited[member.spelling]
         is_override = (member.kind == clang.CursorKind.CXX_METHOD
-                       and (member.is_virtual_method() or any(
-                           c.kind == clang.CursorKind.CXX_OVERRIDE_ATTR for c in member.get_children())))
-        signature = _native_signature(member, require_concrete=False, symbols=symbols, namespace=owner.namespace)
+                       and (member.is_virtual_method() or "override" in _declaration_tokens(member)))
+        parts = _signature_parts(member, require_concrete=False, symbols=symbols, namespace=owner.namespace)
+        signature = FunctionSignature.from_parts(*parts) if parts else None
         compatible = is_override and function["Virtual"] and signature == function["Signature"]
         if function["Final"]:
             raise ValueError(
                 f"{header}:{member.location.line}: {owner.qualified_name}::{member.spelling} "
                 f"cannot override final reflected ancestor {base.QualifiedName}::{member.spelling} "
                 f"at {base.Header}:{function['Line']}")
+        if compatible and member.spelling in annotated:
+            raise repeated_function_error(header, member.location.line, owner.qualified_name, base, function)
         if not compatible:
             raise ValueError(
                 f"{header}:{member.location.line}: {owner.qualified_name}::{member.spelling} "

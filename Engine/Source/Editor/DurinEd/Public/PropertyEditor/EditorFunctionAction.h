@@ -13,7 +13,7 @@ namespace Durin
 	{
 		FObjectKey Target;
 		FName FunctionName;
-		FName RootOwner;
+		FName DeclaringOwner;
 	};
 
 	enum class EEditorFunctionError : uint8

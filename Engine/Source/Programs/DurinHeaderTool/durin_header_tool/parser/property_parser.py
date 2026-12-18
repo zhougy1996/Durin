@@ -1,7 +1,7 @@
 from durin_header_tool.parser.script_exposure import script_exposure
 
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 import math
@@ -38,8 +38,10 @@ from durin_header_tool.parser.reflection_ast_helpers import (
 )
 from durin_header_tool.parser.annotation_rewriter import _annotation_payload, _unescape_string_literal, annotation_fields
 
+from durin_header_tool.model.value_type import CONTAINERS, CPP_TYPES, MAX_DEPTH, VALUE_KINDS, ValueType
+from durin_header_tool.parser.value_spelling import _normalize_type_spelling, _template_parts, _QUALIFIED_TYPE
+
 ExportedSymbols: TypeAlias = dict[str, ExportedSymbolInfo]
-MAX_CONTAINER_PROPERTY_DEPTH = 4
 _RECORD_TOKEN = re.compile(r"\{|\bDPROPERTY\s*\(")
 _BYTE_BUFFER_TYPE_SPELLINGS = frozenset(("FByteBuffer", "Durin::FByteBuffer", "::Durin::FByteBuffer"))
 
@@ -85,35 +87,10 @@ class HeaderPropertyContext:
             ),
         )
 
-_PROPERTY_KIND_BY_TYPE = {
-    "int8": "Int8",
-    "int16": "Int16",
-    "int32": "Int32",
-    "int64": "Int64",
-    "uint8": "UInt8",
-    "uint16": "UInt16",
-    "uint32": "UInt32",
-    "uint64": "UInt64",
-    "::int8": "Int8",
-    "::int16": "Int16",
-    "::int32": "Int32",
-    "::int64": "Int64",
-    "::uint8": "UInt8",
-    "::uint16": "UInt16",
-    "::uint32": "UInt32",
-    "::uint64": "UInt64",
-    "float": "Float",
-    "double": "Double",
-    "bool": "Bool",
-    "std::string": "String",
-    "FName": "Name",
-    "Durin::FName": "Name",
-    "FGuid": "Guid",
-    "Durin::FGuid": "Guid",
-    "std::byte": "Byte",
-    "FEditorBulkData": "BulkData",
-    "Durin::FEditorBulkData": "BulkData",
-}
+_PROPERTY_KIND_BY_TYPE = {name: kind for name, kind in VALUE_KINDS.items() if kind not in ("Void", "Blob")}
+_PROPERTY_KIND_BY_TYPE.update({cpp: kind for kind, cpp in CPP_TYPES.items() if cpp.startswith(("::int", "::uint"))})
+_PROPERTY_KIND_BY_TYPE.update({"Durin::" + name: kind for name, kind in VALUE_KINDS.items()
+                               if kind in ("Name", "Guid", "BulkData")})
 
 _PROPERTY_FLAGS = {
     "Edit", "ScriptReadOnly", "ScriptReadWrite", "ScriptNoExport", "Transient",
@@ -138,19 +115,6 @@ _INTEGER_RANGES = {
     "UInt8": (0, (1 << 8) - 1), "UInt16": (0, (1 << 16) - 1),
     "UInt32": (0, (1 << 32) - 1), "UInt64": (0, (1 << 64) - 1),
 }
-
-def _normalize_type_spelling(type_spelling: str) -> str:
-    return (
-        type_spelling
-        .replace("class ", "")
-        .replace("struct ", "")
-        .replace("enum ", "")
-        .replace("const ", "")
-        .replace(" &", "&")
-        .replace(" *", "*")
-        .strip()
-    )
-
 
 @lru_cache(maxsize=512)
 def _annotation_entries(annotation: str) -> tuple[tuple[str, str | None], ...]:
@@ -384,7 +348,7 @@ def _deprecation_from_annotation(
 
 
 def _apply_property_annotation(
-    prop: PropertyDeclaration, annotation: str, location: str = "DPROPERTY", *, contains_weak: bool = False,
+    prop: PropertyDeclaration, annotation: str, location: str = "DPROPERTY",
 ) -> None:
     _validate_property_specifiers(annotation, location)
     script = script_exposure(
@@ -398,7 +362,7 @@ def _apply_property_annotation(
     prop.legacy_names = _string_list_metadata_from_annotation(annotation, "LegacyNames")
     prop.typed_metadata = _typed_metadata_from_annotation(prop, annotation, location)
     prop.deprecation = _deprecation_from_annotation(prop, annotation, location)
-    if (prop.kind == "WeakObject" or contains_weak) and not prop.has_flag("Transient"):
+    if not prop.has_flag("Transient") and any(t.kind == "WeakObject" for t in prop.value_type.walk()):
         raise ValueError(
             f"[DHT-WEAK007] {location}: weak object properties must be explicitly Transient"
         )
@@ -416,40 +380,6 @@ def _element_type(field_cursor: clang.cindex.Cursor) -> clang.cindex.Type:
     if field_type.kind == clang.cindex.TypeKind.CONSTANTARRAY:
         return field_type.element_type
     return field_type
-
-
-def _split_template_args(args: str) -> list[str]:
-    result: list[str] = []
-    depth = 0
-    start = 0
-    for index, char in enumerate(args):
-        if char == "<":
-            depth += 1
-        elif char == ">":
-            depth -= 1
-        elif char == "," and depth == 0:
-            result.append(args[start:index].strip())
-            start = index + 1
-    tail = args[start:].strip()
-    if tail:
-        result.append(tail)
-    return result
-
-
-_QUALIFIED_TYPE = re.compile(r"^(?:const|volatile)\b|\b(?:const|volatile)$|[*&]$")
-_CONTAINERS = {"std::vector": "Array", "std::unordered_map": "Map"}
-
-
-@lru_cache(maxsize=512)
-def _template_parts(spelling: str) -> tuple[str, tuple[str, ...]]:
-    # Normalize only the template name. Children need their original qualifiers.
-    head, opening, tail = spelling.strip().partition("<")
-    if not opening:
-        return "", ()
-    name = _normalize_type_spelling(head).removeprefix("::")
-    if name.startswith("Durin::T"):
-        name = name.removeprefix("Durin::")
-    return name, tuple(_split_template_args(tail[:-1])) if tail.endswith(">") else ()
 
 
 @dataclass(frozen=True)
@@ -532,17 +462,14 @@ def _reflected_reference_spellings(type_spelling: str) -> tuple[str, ...]:
     if normalized.endswith("*"):
         return _reflected_reference_spellings(normalized[:-1])
     name, args = _template_parts(type_spelling)
-    if name in _CONTAINERS or name == "TObjectPtr" or any(
+    if name in CONTAINERS or name == "TObjectPtr" or any(
         name == policy.template_name for policy in _OBJECT_WRAPPER_POLICIES
     ):
         return tuple(
             reference for arg in args[:2 if name == "std::unordered_map" else 1]
             for reference in _reflected_reference_spellings(arg)
         )
-    if normalized in _PROPERTY_KIND_BY_TYPE or normalized in (
-        "bool", "float", "double", "std::string", "FName", "Durin::FName",
-        "FGuid", "Durin::FGuid",
-    ):
+    if normalized in _PROPERTY_KIND_BY_TYPE:
         return ()
     return (normalized,)
 
@@ -577,36 +504,10 @@ def _reject_wrapper_alias(field: _FieldDeclaration, policy: _ObjectWrapperPolicy
 
 # Temporary type evidence has no field metadata or layout. Only the selected
 # spelling is materialized into a property and its generated children.
-@dataclass(frozen=True)
-class _PropertyType:
-    # Different spellings can resolve to the same reflected identity.
-    spelling: str = field(compare=False)
-    kind: str
-    target: str = ""
-    arguments: tuple["_PropertyType", ...] = ()
-
-    def has_weak_argument(self) -> bool:
-        return any(arg.kind == "WeakObject" or arg.has_weak_argument() for arg in self.arguments)
-
-    def diagnostic_identity(self) -> tuple:
-        inner = key = value = None
-        if self.kind == "Array":
-            inner = self.arguments[0].diagnostic_identity()
-        elif self.kind == "Map":
-            key, value = (arg.diagnostic_identity() for arg in self.arguments)
-        return (
-            self.kind,
-            self.target if self.kind not in ("Enum", "Struct") else "",
-            self.target if self.kind == "Enum" else "",
-            self.target if self.kind == "Struct" else "",
-            inner, key, value,
-        )
-
-
 def _classify_wrapper(
     raw: str, name: str, args: tuple[str, ...], policy: _ObjectWrapperPolicy,
     symbols: ExportedSymbols | None, namespace: str, location: str, map_key: bool,
-) -> _PropertyType | None:
+) -> ValueType | None:
     if not location and (map_key or name != policy.template_name or len(args) != 1):
         return None
     diagnostic = f"DHT-{policy.diagnostic_tag}"
@@ -645,7 +546,7 @@ def _classify_wrapper(
         (pointee,), symbols, kinds=("class",), declaring_namespace=namespace,
     ) if symbols else pointee
     if target:
-        return _PropertyType(_normalize_type_spelling(raw), policy.property_kind, target)
+        return ValueType(policy.property_kind, target)
     if not location:
         return None
     non_object = resolve_property_symbol(
@@ -657,16 +558,16 @@ def _classify_wrapper(
 
 
 def _classify_container(
-    kind: str, spelling: str, args: tuple[str, ...], symbols: ExportedSymbols | None,
+    kind: str, args: tuple[str, ...], symbols: ExportedSymbols | None,
     namespace: str, depth: int, location: str, *, explicit: bool,
-) -> _PropertyType | None:
+) -> ValueType | None:
     array = kind == "Array"
     arity = 1 if array else 2
-    if depth >= MAX_CONTAINER_PROPERTY_DEPTH:
+    if depth >= MAX_DEPTH:
         if location:
             raise ValueError(
                 f"[DHT-CONT005] {location}: container nesting exceeds the supported "
-                f"depth of {MAX_CONTAINER_PROPERTY_DEPTH}"
+                f"depth of {MAX_DEPTH}"
             )
         return None
     if len(args) < arity or (explicit and len(args) != arity):
@@ -697,57 +598,57 @@ def _classify_container(
             children.append(child)
     if len(children) != arity:
         return None
-    return _PropertyType(spelling, kind, arguments=tuple(children))
+    return ValueType(kind, arguments=tuple(children))
 
 
 def _classify_type(
     spelling: str, symbols: ExportedSymbols | None, namespace: str,
     *, canonical: str = "", enum_name: str = "", enum_short_name: str = "",
     depth: int = 0, map_key: bool = False, location: str = "",
-) -> _PropertyType | None:
+) -> ValueType | None:
     # Only source declarations carry a location. Clang evidence can include
     # implicit template defaults and must not issue source-form diagnostics.
     raw = spelling.strip()
     name, args = _template_parts(raw)
     spelling = _normalize_type_spelling(raw)
-    container = name in _CONTAINERS
+    container = name in CONTAINERS
     if not container or map_key or _QUALIFIED_TYPE.search(raw):
         for policy in _OBJECT_WRAPPER_POLICIES:
             if policy.template_name in raw or policy.raw_name in raw:
                 return _classify_wrapper(raw, name, args, policy, symbols, namespace, location, map_key)
     if container and not map_key:
         return _classify_container(
-            _CONTAINERS[name], spelling, args, symbols, namespace, depth, location, explicit=True,
+            CONTAINERS[name], args, symbols, namespace, depth, location, explicit=True,
         )
     if location and map_key and (container or name == "TObjectPtr" or spelling.endswith("*")):
         raise ValueError(f"[DHT-CONT004] {location}: Map key type '{spelling}' is unsupported")
     canonical = _normalize_type_spelling(canonical)
     if spelling in _BYTE_BUFFER_TYPE_SPELLINGS:
-        return _PropertyType(spelling, "Blob") if depth == 0 else None
+        return ValueType("Blob") if depth == 0 else None
     kind = _PROPERTY_KIND_BY_TYPE.get(spelling) or _PROPERTY_KIND_BY_TYPE.get(canonical)
     if kind:
-        return _PropertyType(spelling, kind)
+        return ValueType(kind)
     if spelling == "std::string" or canonical.startswith("std::basic_string<"):
-        return _PropertyType(spelling, "String")
+        return ValueType("String")
 
     struct = resolve_property_symbol(
         (spelling, canonical), symbols, kinds=("struct",), declaring_namespace=namespace,
     )
     if struct:
-        return _PropertyType(spelling, "Struct", struct)
+        return ValueType("Struct", struct)
     enum = resolve_property_symbol(
         (enum_name, canonical, spelling, enum_short_name), symbols,
         kinds=("enum",), declaring_namespace=namespace,
     ) if symbols else enum_name
     if enum:
-        return _PropertyType(spelling, "Enum", enum)
+        return ValueType("Enum", enum)
     if map_key:
         return None
 
     canonical_name, defaults = _template_parts(canonical)
-    if canonical_name in _CONTAINERS:
+    if canonical_name in CONTAINERS:
         return _classify_container(
-            _CONTAINERS[canonical_name], spelling, defaults, symbols, namespace, depth, "", explicit=False,
+            CONTAINERS[canonical_name], defaults, symbols, namespace, depth, "", explicit=False,
         )
 
     if spelling.endswith("*"):
@@ -759,11 +660,11 @@ def _classify_type(
     target = resolve_property_symbol(
         (pointee,), symbols, kinds=("class",), declaring_namespace=namespace,
     ) if symbols else pointee
-    return _PropertyType(spelling, "Object", target) if target else None
+    return ValueType("ObjectPtr" if name == "TObjectPtr" else "Object", target) if target else None
 
 
 def _classify_ast_type(type_info: clang.cindex.Type, symbols: ExportedSymbols | None,
-                       namespace: str) -> _PropertyType | None:
+                       namespace: str) -> ValueType | None:
     declaration = type_info.get_declaration()
     is_enum = declaration.kind == clang.cindex.CursorKind.ENUM_DECL and declaration.spelling
     return _classify_type(
@@ -771,22 +672,6 @@ def _classify_ast_type(type_info: clang.cindex.Type, symbols: ExportedSymbols | 
         enum_name=_qualified_name(declaration) if is_enum else "",
         enum_short_name=declaration.spelling if is_enum else "",
     )
-
-
-def _build_property(
-    name: str, selected: _PropertyType, *, array_dim: int = 1, flags: str = "None",
-) -> ReflectedPropertyInfo:
-    prop = ReflectedPropertyInfo(
-        name=name, kind=selected.kind, array_dim=array_dim,
-        flags=flags, referenced_type=selected.target,
-        is_object_ptr_wrapper=selected.kind == "Object" and _template_parts(selected.spelling)[0] == "TObjectPtr",
-    )
-    if selected.kind == "Array":
-        prop.inner = _build_property(f"{name}_Inner", selected.arguments[0])
-    elif selected.kind == "Map":
-        prop.key = _build_property(f"{name}_Key", selected.arguments[0])
-        prop.value = _build_property(f"{name}_Value", selected.arguments[1])
-    return prop
 
 
 def _make_property(
@@ -808,12 +693,12 @@ def _make_property(
     if source and ast and source != ast:
         raise ValueError(
             f"{field.location}: AST/source reflected type disagreement: "
-            f"source={source.diagnostic_identity()}, AST={ast.diagnostic_identity()}"
+            f"source={source.cpp(field=True)}, AST={ast.cpp(field=True)}"
         )
 
     # Explicit containers keep their source shape even when Clang recovers
     # a different type. Otherwise prefer the AST when available.
-    selected = source if template in _CONTAINERS or not ast else ast
+    selected = source if template in CONTAINERS or not ast else ast
     if not selected or not field.name or field.array_dim is None:
         _validate_property_specifiers(field.annotation, field.location)
         return None
@@ -824,13 +709,11 @@ def _make_property(
     flags = _property_flags_from_annotation(field.annotation)
     if export_mode:
         prop = PropertyDeclaration(
-            name=field.name, kind=selected.kind, referenced_type=selected.target, flags=flags,
+            name=field.name, value_type=selected, flags=flags,
         )
     else:
-        prop = _build_property(field.name, selected, array_dim=field.array_dim, flags=flags)
-    _apply_property_annotation(
-        prop, field.annotation, field.location, contains_weak=selected.has_weak_argument(),
-    )
+        prop = ReflectedPropertyInfo(field.name, selected, array_dim=field.array_dim, flags=flags)
+    _apply_property_annotation(prop, field.annotation, field.location)
     return prop
 
 

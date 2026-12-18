@@ -198,47 +198,9 @@ def symbol_resolution_diagnostic(resolution: SymbolResolution, header: str, subj
     )
 
 
-_CPP_BY_KIND = {
-    **{kind: f"::{kind.lower()}" for kind in (
-        "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64",
-    )},
-    "Float": "float", "Double": "double", "Bool": "bool", "Byte": "std::byte",
-    "String": "std::string", "Name": "Durin::FName", "Guid": "Durin::FGuid",
-    "Blob": "Durin::FByteBuffer", "BulkData": "Durin::FEditorBulkData",
-}
-
-
-def _property_cpp_type(prop: ReflectedPropertyInfo) -> str:
-    if prop.kind == "Array":
-        return f"std::vector<{prop.inner.cpp_type}>"
-    if prop.kind == "Map":
-        return f"std::unordered_map<{prop.key.cpp_type}, {prop.value.cpp_type}>"
-    if prop.kind == "Object" and not prop.is_object_ptr_wrapper:
-        return f"{prop.cpp_target}*"
-    if prop.kind in ("Object", "SoftObject", "WeakObject"):
-        return f"Durin::T{prop.kind}Ptr<{prop.cpp_target}>"
-    if prop.kind in ("Struct", "Enum"):
-        return prop.cpp_target
-    return _CPP_BY_KIND[prop.kind]
-
-
 def resolve_property_types(
     root: ReflectedPropertyInfo, symbols: ExportedSymbols, namespace: str, header: str, owner: str,
 ) -> None:
-    for prop in root.walk_postorder():
-        if prop.referenced_type:
-            # Classification already selected an export key, including for
-            # explicit global names. Do not look it up again as a short name.
-            kind = {"Enum": "enum", "Struct": "struct"}.get(prop.kind, "class")
-            symbol = symbols.get(prop.referenced_type)
-            if not symbol or symbol.Kind != kind:
-                resolution = resolve_symbol(
-                    prop.referenced_type, symbols, declaring_namespace=namespace, kinds=(kind,),
-                )
-                if not resolution.resolved:
-                    raise ValueError(symbol_resolution_diagnostic(
-                        resolution, header, f"'{owner}::{prop.name}' property",
-                    ))
-                prop.referenced_type = resolution.qualified_name
-
-        prop.cpp_type = _property_cpp_type(prop)
+    if any(t.target for t in root.value_type.walk()):
+        root.value_type = root.value_type.resolve(
+            symbols, namespace, header, f"'{owner}::{root.name}' property", classified=True)

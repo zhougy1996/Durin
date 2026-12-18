@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 import json
-from durin_header_tool.model.function_signature import validate_function_signature
+from durin_header_tool.model.function_signature import FunctionSignature
 
 from durin_header_tool import io as utils
 from durin_header_tool.model.reflection_info import (
@@ -52,6 +52,7 @@ class ExportedSymbolInfo:
 
     def to_json(self) -> dict[str, object]:
         result = {field_info.name: getattr(self, field_info.name) for field_info in fields(self)}
+        result["Functions"] = [dict(f, Signature=f["Signature"].to_json()) for f in self.Functions]
         result["NamespacePath"] = [
             {"Name": segment.name, "IsInline": segment.is_inline}
             for segment in self.NamespacePath
@@ -86,6 +87,7 @@ class ExportedSymbolInfo:
         if not isinstance(functions, list):
             raise ValueError("Exported Functions must be an array")
         names = set()
+        decoded_functions = []
         for function in functions:
             if (not isinstance(function, dict)
                     or set(function) != {"Name", "Virtual", "Final", "Signature", "Line"}
@@ -94,11 +96,12 @@ class ExportedSymbolInfo:
                     or not isinstance(function["Virtual"], bool)
                     or not isinstance(function["Final"], bool)
                     or (function["Final"] and not function["Virtual"])
-                    or not validate_function_signature(function["Signature"], allow_unresolved=allow_unresolved_functions)
                     or type(function["Line"]) is not int or function["Line"] < 1):
                 raise ValueError("Invalid exported function summary")
             names.add(function["Name"])
-        decoded = dict(data)
+            signature = FunctionSignature.from_json(function["Signature"], unresolved=allow_unresolved_functions)
+            decoded_functions.append(dict(function, Signature=signature))
+        decoded = dict(data, Functions=decoded_functions)
         decoded["NamespacePath"] = tuple(namespace_path)
         symbol = cls(**decoded)
         if symbol.Namespace != symbol.generated_symbol.namespace:
@@ -109,6 +112,31 @@ class ExportedSymbolInfo:
         if symbol.QualifiedName != expected_qualified_name:
             raise ValueError("Exported symbol QualifiedName disagrees with its semantic fields.")
         return symbol
+
+
+def class_chain(symbol: ExportedSymbolInfo | None, symbols: dict[str, ExportedSymbolInfo]):
+    """Visit the starting class first, stopping at missing or repeated identities."""
+    visited = set()
+    while symbol and symbol.QualifiedName not in visited:
+        visited.add(symbol.QualifiedName)
+        yield symbol
+        symbol = symbols.get(symbol.BaseQualifiedName)
+
+
+def visible_functions(symbol, symbols):
+    functions = {}
+    for owner in class_chain(symbol, symbols):
+        for function in owner.Functions:
+            functions.setdefault(function["Name"], (owner, function))
+    return functions
+
+
+def repeated_function_error(header, line, owner, base, function):
+    name = function["Name"]
+    return ValueError(
+        f"{header}:{line}: {owner}::{name} repeats DFUNCTION from "
+        f"{base.QualifiedName}::{name} at {base.Header}:{function['Line']}. "
+        "Remove DFUNCTION for a compatible virtual override or choose a distinct name.")
 
 
 @dataclass

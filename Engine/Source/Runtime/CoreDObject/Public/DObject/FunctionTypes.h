@@ -35,7 +35,7 @@ namespace Durin
 		InvalidFunction, InvalidParameters, WrongThread
 	};
 	// Linking runs after all local descriptors in a registration batch are installed.
-	enum class EFunctionLinkError : uint8 { None, InheritanceCycle, InvalidDescriptor, NonVirtualOverride, FinalOverride, SignatureMismatch };
+	enum class EFunctionLinkError : uint8 { None, InheritanceCycle, InvalidDescriptor, InheritedName };
 
 	// Owned diagnostic for a failed function/class link attempt; empty after success.
 	struct FFunctionLinkDiagnostic
