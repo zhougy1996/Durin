@@ -370,7 +370,13 @@ def test_mixed_cached_and_fresh_exports_preserve_consumer_cache(reflection_modul
         parse.assert_not_called()
 
 
-def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_path, monkeypatch):
+@pytest.mark.parametrize("direct", [False, True])
+def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_path, monkeypatch, direct):
+    if not direct:
+        from durin_header_tool.extractors import export_symbol_extractor
+        monkeypatch.setattr(export_symbol_extractor, "_extract_header_export_symbols_impl",
+                            export_symbol_extractor._extract_with_clang)
+
     modules = {}
     for name in ("Base", "Derived"):
         root = tmp_path / name
@@ -388,9 +394,10 @@ def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_p
         "DCLASS() class AChild : public ABase { GENERATED_BODY() void Run(int Renamed) override; };", encoding="utf-8",
     )
 
-    def generate(parameter):
+    def generate(parameter, base=""):
         (tmp_path / "Base/Public/Base.h").write_text(
-            "DCLASS() class ABase { GENERATED_BODY() DFUNCTION() virtual void Run(" + parameter + "); };",
+            "DCLASS() class ARoot { GENERATED_BODY() };\n"
+            "DCLASS() class ABase" + base + " { GENERATED_BODY() DFUNCTION() virtual void Run(" + parameter + "); };",
             encoding="utf-8",
         )
         for module in modules:
@@ -408,10 +415,53 @@ def test_default_edit_updates_owner_table_without_reparsing_derived_module(tmp_p
         assert (path.read_bytes(), path.stat().st_mtime_ns) == original
         assert [call.args[0] for call in parse.call_args_list] == ["Base"]
         parse.reset_mock()
-        with pytest.raises(ValueError, match="hides reflected ancestor"):
-            generate("float Value = 1.5f")
-        assert path.read_bytes() != original[0]
+        generate("int Value = 123", " : public ARoot")
+        inherited = path.read_bytes()
+        assert inherited != original[0]
         assert [call.args[0] for call in parse.call_args_list] == ["Base", "Derived"]
+        parse.reset_mock()
+        with pytest.raises(ValueError, match="hides reflected ancestor"):
+            generate("float Value = 1.5f", " : public ARoot")
+        assert path.read_bytes() != inherited
+        assert [call.args[0] for call in parse.call_args_list] == ["Base", "Derived"]
+
+
+@pytest.mark.parametrize("conditional", [False, True])
+def test_cached_export_cannot_hide_invalid_property_metadata(tmp_path, monkeypatch, conditional):
+    module = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=[HEADER])
+    monkeypatch.setattr(configs, "get_module_config", lambda _: module)
+    monkeypatch.setattr(configs, "collect_all_dependent_modules", lambda _: set())
+    monkeypatch.setattr(configs, "collect_all_dependent_module_with_export_file", lambda _: ["Fixture"])
+    monkeypatch.setattr(utils, "get_module_dht_state_dir", lambda _: tmp_path / "State")
+    monkeypatch.setattr(utils, "get_module_dht_output_dir", lambda _: tmp_path / "DHT")
+    monkeypatch.setattr(utils, "get_module_export_file_path", lambda _: tmp_path / "Fixture.export")
+    monkeypatch.setattr(reflection, "_WORKER_SYMBOLS", None)
+    path = tmp_path / HEADER
+    path.parent.mkdir(parents=True)
+
+    def publish(payload):
+        source = f"DSTRUCT() struct FData {{ GENERATED_BODY()\nDPROPERTY({payload}) int32 Value;\n}};"
+        if conditional:
+            source = "#if 1\n" + source + "\n#endif\n"
+        path.write_text(source, encoding="utf-8")
+        export.generate_module_export_file("Fixture")
+
+    publish("Edit")
+    reflection.generate_reflection_files("Fixture")
+    state = reflection_state_path("Fixture")
+    output = utils.get_module_export_file_path("Fixture")
+    original = state.read_bytes(), output.read_bytes(), output.stat().st_mtime_ns
+    publish("InvalidFlag")
+    for _ in range(2):
+        export.generate_module_export_file("Fixture")
+        with pytest.raises(ValueError, match="DHT-PROP001.*InvalidFlag"):
+            reflection.generate_reflection_files("Fixture")
+        assert (state.read_bytes(), output.read_bytes(), output.stat().st_mtime_ns) == original
+
+    publish('Edit, Category="Updated"')
+    reflection.generate_reflection_files("Fixture")
+    assert state.read_bytes() != original[0]
+    assert output.read_bytes() == original[1]
 
 
 def test_nearer_export_changes_lookup_and_invalidates_entire_module(reflection_module):

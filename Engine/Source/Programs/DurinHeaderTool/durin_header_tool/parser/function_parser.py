@@ -212,7 +212,7 @@ def parse_functions(cursor, header: str, symbols=None, namespace="", export_mode
                 or any(m.kind not in (clang.CursorKind.CXX_METHOD, clang.CursorKind.FUNCTION_TEMPLATE)
                        for m in same_name)):
             raise ValueError(f"{location}: reflected overloads are unsupported")
-        metadata = function_metadata(annotation.partition(",")[2], location)
+        metadata = {} if export_mode else function_metadata(annotation.partition(",")[2], location)
         # An override can be semantically unresolved in the hermetic export parse.
         declaration_tokens = _declaration_tokens(member)
         is_override = "override" in declaration_tokens or "final" in declaration_tokens

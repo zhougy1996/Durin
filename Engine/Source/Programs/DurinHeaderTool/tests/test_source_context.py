@@ -104,7 +104,7 @@ def test_generated_body_validates_context_once():
 
 
 @pytest.mark.parametrize("include", ["", '#include "Unused.h"\n'])
-def test_rewriting_reuses_input_context_until_includes_change_source(include):
+def test_rewriting_reuses_input_context_even_with_includes(include):
     body = "// DCLASS(Comment) GENERATED_BODY()\nint Value;\n"
     source = include + body
     context = HeaderSourceContext(source)
@@ -116,10 +116,10 @@ def test_rewriting_reuses_input_context_until_includes_change_source(include):
         original(self, text)
 
     with mock.patch.object(CppSourceScanner, "__init__", counted):
-        rewritten, metadata = annotation_rewriter._make_dht_parse_source(source, context=context)
+        rewritten, uses = annotation_rewriter._make_dht_parse_source(source, context=context)
     assert rewritten == ("\n" if include else "") + body
-    assert metadata == {}
-    assert scans == ([rewritten] if include else [])
+    assert not uses.metadata and not uses.function_lines
+    assert not scans
     assert "lines" not in vars(context)
     if not include:
         assert rewritten is source
@@ -189,7 +189,7 @@ class FType{index} {{
         assert all([f.name for f in item.functions] == ["Run"] for item in info.classes)
         totals.append(sum(calls for text, calls in scanned.items() if len(text) >= len(source)))
     assert totals[0] == totals[1]
-    assert totals[1] <= 10  # Original snapshot plus the fixed annotation rewrite passes.
+    assert totals[1] == 1
 
 
 def test_cached_and_fresh_contexts_generate_identical_outputs(tmp_path):
@@ -237,7 +237,7 @@ def test_repeated_parses_of_the_same_path_have_no_shared_state(tmp_path):
     assert second.classes[0].generated_body_line == first.classes[0].generated_body_line + 2
 
 
-def test_rewriting_rescans_only_when_the_source_snapshot_changes():
+def test_rewriting_never_scans_its_output():
     source = "// DCLASS(Comment)\nDFUNCTION() void Run();\n"
     scans = Counter()
     original = CppSourceScanner.__init__
@@ -251,7 +251,41 @@ def test_rewriting_rescans_only_when_the_source_snapshot_changes():
     assert "// DCLASS(Comment)" in rewritten
     assert 'annotate("DFUNCTION")' in rewritten
     assert scans[source] == 1
-    assert scans[rewritten] == 1
+    assert scans[rewritten] == 0
+
+
+def test_one_scan_preserves_original_coordinates_and_padding():
+    source = ('#include "A.h"\r\n'
+              'DCLASS() DSTRUCT() DENUM() DMETA() DMETA()\r\n'
+              'DFUNCTION(\r\nScriptCallable) DPROPERTY() GENERATED_BODY()\r\n')
+    text, uses = annotation_rewriter._make_dht_parse_source(source)
+    assert text.startswith("\r\n")
+    assert text.count("\n") == source.count("\n")
+    assert all(f"DHT_{name}_2_{col}();" in text for name, col in (("CLASS", 1), ("STRUCT", 10), ("ENUM", 20)))
+    assert [(u.line, u.column) for u in uses.metadata.values()] == [(2, 28), (2, 36)]
+    assert uses.function_lines == [3]
+    assert 'annotate("DMETA:0")' in text and 'annotate("DMETA:1")' in text
+    assert 'annotate("DFUNCTION,ScriptCallable")))\n ' in text
+    assert 'annotate("DPROPERTY")' in text and text.endswith("void DHT_GENERATED_BODY();\r\n")
+
+
+def test_one_scan_ignores_non_code_and_directive_payloads():
+    source = ('#define SAMPLE DFUNCTION(Bad)\n/*\n#include "Comment.h"\n*/\n'
+              'const char* text = R"tag(\n#include "Raw.h"\nDCLASS(Bad))tag";\n')
+    assert annotation_rewriter.make_dht_parse_source(source) is source
+
+
+def test_marker_diagnostic_priority_and_original_columns():
+    with pytest.raises(ValueError, match="DMETA at line 1, column 22"):
+        annotation_rewriter.make_dht_parse_source("DCLASS(Bad) DENUM()  DMETA(Bad)")
+    with pytest.raises(ValueError, match="DSTRUCT at line 1, column 10: missing closing"):
+        annotation_rewriter.make_dht_parse_source("DCLASS() DSTRUCT(")
+
+
+def test_inactive_function_markers_are_filtered_by_clang(tmp_path):
+    info = parse(tmp_path, "DCLASS() class A {\n#if 0\nDFUNCTION() void Hidden();\n#endif\n"
+                 "DFUNCTION() void Visible();\n};")
+    assert [f.name for f in info.classes[0].functions] == ["Visible"]
 
 
 def test_header_context_does_not_survive_its_parse(tmp_path):

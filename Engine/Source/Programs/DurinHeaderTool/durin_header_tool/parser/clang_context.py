@@ -9,13 +9,12 @@ import clang.cindex
 from durin_header_tool import config as configs
 from durin_header_tool.model.export_info import ExportedSymbolInfo, visible_functions
 from durin_header_tool.model.function_signature import synthetic_function_declaration
-from durin_header_tool.parser.annotation_rewriter import _DMetaUse, _make_dht_parse_source
+from durin_header_tool.parser.annotation_rewriter import _AnnotationUses, _make_dht_parse_source
 from durin_header_tool.parser.source_context import HeaderSourceContext, source_context_for
 
 ExportedSymbols: TypeAlias = dict[str, ExportedSymbolInfo]
-PARSER_CONTEXT_VERSION = "target-predefines-v20-canonical-source-context"
+PARSER_CONTEXT_VERSION = "target-predefines-v22-declaration-only-export"
 _FILE_ID_READABLE_PREFIX_LENGTH = 48
-_INCLUDE_PATTERN = re.compile(r'^[ \t]*#[ \t]*include\b[^\r\n]*$', re.MULTILINE)
 _TYPE_DECLARATION_PATTERN = re.compile(r"\b(?:class|struct|enum(?:\s+class)?)\s+([A-Za-z_]\w*)")
 
 
@@ -222,9 +221,9 @@ def _parse_translation_unit(
     exported_symbols: ExportedSymbols | None = None,
     *,
     context: HeaderSourceContext | None = None,
-) -> tuple[clang.cindex.TranslationUnit, dict[int, _DMetaUse]]:
+) -> tuple[clang.cindex.TranslationUnit, _AnnotationUses]:
     index = clang.cindex.Index.create()
-    parsed_source, dmeta_uses = _make_dht_parse_source(source, context=context)
+    parsed_source, uses = _make_dht_parse_source(source, context=context, export_mode=export_mode)
     prelude_path = header_path.parent / f".__dht_prelude_{header_path.stem}.h"
     unsaved_files = [
         (str(header_path), parsed_source),
@@ -237,7 +236,7 @@ def _parse_translation_unit(
         options=(clang.cindex.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES
                  | clang.cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD),
     )
-    return translation_unit, dmeta_uses
+    return translation_unit, uses
 
 
 class _SourceRangeList(ctypes.Structure):

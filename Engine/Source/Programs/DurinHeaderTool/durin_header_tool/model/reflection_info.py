@@ -173,9 +173,7 @@ class ReflectedPropertyDeprecationInfo:
 
 
 @dataclass
-class PropertyDeclaration:
-    """Field information needed for annotation and record-level validation."""
-
+class ReflectedPropertyInfo:
     name: str
     value_type: ValueType
     flags: str = "None"
@@ -183,6 +181,7 @@ class PropertyDeclaration:
     typed_metadata: ReflectedPropertyMetadataInfo | None = None
     deprecation: ReflectedPropertyDeprecationInfo | None = None
     legacy_names: list[str] = field(default_factory=list)
+    array_dim: int = 1
 
     @property
     def kind(self):
@@ -195,11 +194,6 @@ class PropertyDeclaration:
     def has_flag(self, name: str) -> bool:
         qualified_name = f"Durin::EPropertyFlags::{name}"
         return any(flag.strip() == qualified_name for flag in self.flags.split("|"))
-
-
-@dataclass
-class ReflectedPropertyInfo(PropertyDeclaration):
-    array_dim: int = 1
 
 
 @dataclass

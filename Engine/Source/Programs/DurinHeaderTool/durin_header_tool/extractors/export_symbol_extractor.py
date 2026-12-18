@@ -2,6 +2,8 @@ import logging
 import time
 from dataclasses import replace
 
+from durin_header_tool.extractors.declaration_reader import UnsupportedDeclaration, read_declarations
+
 from durin_header_tool.model.export_info import (
     ExportedSymbolInfo, ModuleExportInfo, repeated_function_error, visible_functions,
 )
@@ -13,6 +15,17 @@ from durin_header_tool.resolver.reflection_resolver import (
 
 
 def _extract_header_export_symbols_impl(
+    module_name: str,
+    header: str,
+) -> dict[str, ExportedSymbolInfo]:
+    try:
+        return read_declarations(module_name, header)
+    except UnsupportedDeclaration:
+        pass
+    return _extract_with_clang(module_name, header)
+
+
+def _extract_with_clang(
     module_name: str,
     header: str,
 ) -> dict[str, ExportedSymbolInfo]:

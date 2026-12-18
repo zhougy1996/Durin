@@ -202,7 +202,7 @@ struct FSecond
             mock.patch.object(clang.cindex.Index, "create", return_value=index),
             mock.patch("durin_header_tool.parser.clang_context._clang_args", return_value=[]),
         ):
-            translation_unit, dmeta_uses = _parse_translation_unit(
+            translation_unit, uses = _parse_translation_unit(
                 "Fixture",
                 "Public/FixtureTypes.h",
                 Path("FixtureTypes.h"),
@@ -211,7 +211,7 @@ struct FSecond
             )
 
         assert translation_unit is mock.sentinel.translation_unit
-        assert dmeta_uses == {}
+        assert not uses.metadata and not uses.function_lines
         parse_args = index.parse.call_args.kwargs["args"]
         assert not any(argument.startswith("-I") for argument in parse_args)
         unsaved_files = index.parse.call_args.kwargs["unsaved_files"]

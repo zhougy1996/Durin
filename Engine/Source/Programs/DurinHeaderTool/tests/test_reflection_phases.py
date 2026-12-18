@@ -72,7 +72,7 @@ def test_source_recovery_appends_missing_field_after_ast_fields(header, monkeypa
     ]
 
 
-def test_export_rejects_bad_property_specifier_at_declaration_line(header):
+def test_reflection_rejects_bad_property_specifier_at_declaration_line(header):
     name = header("""DSTRUCT()
 struct FRecord {
     GENERATED_BODY()
@@ -80,8 +80,9 @@ struct FRecord {
     int32 Value;
 };
 """)
+    symbols = extract_header_export_symbols("Fixture", name)
     with pytest.raises(ValueError) as error:
-        extract_header_export_symbols("Fixture", name)
+        parse_reflection_header("Fixture", name, exported_symbols=symbols)
     assert str(error.value) == (
         "[DHT-PROP001] DPROPERTY 'Value' at line 5: unknown property specifier 'InvalidFlag'"
     )
@@ -267,13 +268,15 @@ DCLASS() class AOwner {
     ("DPROPERTY(Transient) std::unordered_map<int32, std::vector<const Durin::TWeakObjectPtr<Durin::DObject>>> Value;", "DHT-WEAK003"),
     ("DPROPERTY() std::vector <bool> Value;", "DHT-CONT002"),
 ])
-def test_export_preserves_field_diagnostics(header, fields, error):
-    name = header("DCLASS() class AOwner { GENERATED_BODY() " + fields + " };")
-    with pytest.raises(ValueError, match=error) as early:
-        extract_header_export_symbols("Fixture", name)
-    with pytest.raises(ValueError) as full:
-        parse_reflection_header("Fixture", name)
-    assert str(early.value) == str(full.value)
+def test_both_export_paths_defer_field_diagnostics(header, fields, error):
+    from durin_header_tool.extractors.export_symbol_extractor import _extract_with_clang
+
+    name = header("namespace Durin { DCLASS() class DObject {}; }\n"
+                  "DCLASS() class AOwner { GENERATED_BODY() " + fields + " };")
+    symbols = extract_header_export_symbols("Fixture", name)
+    assert symbols == _extract_with_clang("Fixture", name)
+    with pytest.raises(ValueError, match=error):
+        parse_reflection_header("Fixture", name, exported_symbols=symbols)
 
 
 def test_template_whitespace_preserves_container_shape(header):

@@ -6,7 +6,11 @@ from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.script_exposure import script_exposure
 from durin_header_tool.parser.source_context import HeaderSourceContext, source_context_for
 
-_INCLUDE_PATTERN = re.compile(r'^[ \t]*#[ \t]*include\b[^\r\n]*$', re.MULTILINE)
+# Marker order determines which invalid annotation is diagnosed first.
+_MARKERS = ("DMETA", "DCLASS", "DSTRUCT", "DENUM", "DPROPERTY", "DFUNCTION", "GENERATED_BODY")
+_EDIT = re.compile(
+    r"^[ \t]*#[ \t]*include\b[^\r\n]*|\b(" + "|".join(_MARKERS) + r")\s*\(", re.MULTILINE,
+)
 
 
 @dataclass(frozen=True)
@@ -199,113 +203,86 @@ def _class_specifiers_from_payload(
     )
 
 
-def _replace_macro_calls(source: str, macro_name: str, replacement, *, context: HeaderSourceContext | None = None) -> str:
-    pattern = re.compile(rf"\b{re.escape(macro_name)}\s*\(")
-    scanner = source_context_for(source, context).scanner
-    search_from = 0
-    pieces: list[str] = []
-    output_from = 0
-    while match := pattern.search(source, search_from):
-        if not scanner.is_code_position(match.start()):
-            search_from = match.end()
-            continue
-        line, column = scanner.line_column(match.start())
-        line_start = match.start() - column + 1
-        if source[line_start:match.start()].lstrip().startswith("#"):
-            search_from = match.end()
-            continue
-
-        closing_parenthesis = scanner.find_matching_parenthesis(match.end() - 1)
-        if closing_parenthesis is None:
-            raise ValueError(f"{macro_name} at line {line}, column {column}: missing closing ')'")
-
-        payload = source[match.end():closing_parenthesis]
-        # Macro payloads may span lines, but the synthetic annotation must not
-        # retain those line breaks in addition to the padding below. Doubling
-        # them shifts every later Clang cursor and can make source recovery
-        # associate properties with the following reflected type.
-        replacement_text = replacement(payload, line, column)
-        replacement_text = replacement_text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
-        replacement_text += "\n" * payload.count("\n")
-        pieces.extend((source[output_from:match.start()], replacement_text))
-        output_from = closing_parenthesis + 1
-        search_from = closing_parenthesis + 1
-    if not pieces:
-        # Keep snapshot identity when no marker was rewritten.
-        return source
-    pieces.append(source[output_from:])
-    return "".join(pieces)
+@dataclass
+class _AnnotationUses:
+    metadata: dict[int, _DMetaUse]
+    function_lines: list[int]
 
 
-def _make_dht_parse_source(source: str, *, context: HeaderSourceContext | None = None) -> tuple[str, dict[int, _DMetaUse]]:
-    # Includes are deliberately not part of DHT's semantic input. Replacing
-    # directive text while retaining its newline keeps every later source
-    # location stable for generated-body and metadata diagnostics.
-    if context is not None:
-        source = source_context_for(source, context).source
-    stripped_source = _INCLUDE_PATTERN.sub("", source)
-    if stripped_source != source:
-        source = stripped_source
-        context = None
-    dmeta_uses: dict[int, _DMetaUse] = {}
+def _replacement(macro: str, payload: str, line: int, column: int, uses: _AnnotationUses,
+                 export_mode: bool) -> str:
+    if macro == "GENERATED_BODY":
+        return "void DHT_GENERATED_BODY();"
 
-    def rewrite_marker(macro_name: str, replacement) -> None:
-        nonlocal source, context
-        if context is None or context.source is not source:
-            context = HeaderSourceContext(source)
-        source = _replace_macro_calls(source, macro_name, replacement, context=context)
-
-    def replace_dmeta(payload: str, line: int, column: int) -> str:
-        _display_name_from_payload(payload, "DMETA", line, column)
-        use_id = len(dmeta_uses)
-        dmeta_uses[use_id] = _DMetaUse(line, column)
-        return f'__attribute__((annotate("{_annotation_payload(f"DMETA:{use_id}", payload)}")))'
-
-    # Record DMETA before rewriting other markers so diagnostics retain its
-    # original source location even when markers share a line.
-    rewrite_marker("DMETA", replace_dmeta)
-    def replace_dclass(payload: str, line: int, column: int) -> str:
+    prefix = macro
+    if export_mode:
+        # Only the declaration markers are needed to identify exported cursors.
+        if macro in ("DPROPERTY", "DMETA"):
+            return " "
+        payload = ""
+    elif macro == "DCLASS":
         _class_specifiers_from_payload(payload, line, column)
-        return (
-            f'__attribute__((annotate("{_annotation_payload("DCLASS", payload)}"))) '
-            f"void DHT_CLASS_{line}_{column}();"
-        )
-
-    rewrite_marker("DCLASS", replace_dclass)
-    def replace_dstruct(payload: str, line: int, column: int) -> str:
-        _display_name_from_payload(payload, "DSTRUCT", line, column)
-        return (
-            f'__attribute__((annotate("{_annotation_payload("DSTRUCT", payload)}"))) '
-            f"void DHT_STRUCT_{line}_{column}();"
-        )
-
-    rewrite_marker("DSTRUCT", replace_dstruct)
-
-    def replace_denum(payload: str, line: int, column: int) -> str:
-        _display_name_from_payload(payload, "DENUM", line, column)
-        return (
-            f'__attribute__((annotate("{_annotation_payload("DENUM", payload)}"))) '
-            f"void DHT_ENUM_{line}_{column}();"
-        )
-
-    rewrite_marker("DENUM", replace_denum)
-    def replace_dproperty(payload: str, line: int, column: int) -> str:
+    elif macro == "DPROPERTY":
         _validate_property_payload(payload, line, column)
-        return f'__attribute__((annotate("{_annotation_payload("DPROPERTY", payload)}")))'
-
-    rewrite_marker("DPROPERTY", replace_dproperty)
-
-    def replace_dfunction(payload: str, line: int, column: int) -> str:
+    elif macro == "DFUNCTION":
         from durin_header_tool.parser.function_parser import function_metadata
         function_metadata(payload, f"DFUNCTION at line {line}, column {column}")
-        return f'__attribute__((annotate("{_annotation_payload("DFUNCTION", payload)}")))'
+    else:
+        _display_name_from_payload(payload, macro, line, column)
+        if macro == "DMETA":
+            use_id = len(uses.metadata)
+            uses.metadata[use_id] = _DMetaUse(line, column)
+            prefix = f"DMETA:{use_id}"
 
-    rewrite_marker("DFUNCTION", replace_dfunction)
-    rewrite_marker(
-        "GENERATED_BODY",
-        lambda _payload, _line, _column: "void DHT_GENERATED_BODY();",
-    )
-    return source, dmeta_uses
+    if macro == "DFUNCTION":
+        uses.function_lines.append(line)
+    annotation = f'__attribute__((annotate("{_annotation_payload(prefix, payload)}")))'
+    if macro in ("DCLASS", "DSTRUCT", "DENUM"):
+        return f"{annotation} void DHT_{macro[1:]}_{line}_{column}();"
+    return annotation
+
+
+def _make_dht_parse_source(source: str, *, context: HeaderSourceContext | None = None,
+                           export_mode: bool = False) -> tuple[str, _AnnotationUses]:
+    context = source_context_for(source, context)
+    source, scanner = context.source, context.scanner
+    uses = _AnnotationUses({}, [])
+    pieces = []
+    pending = {name: [] for name in _MARKERS}
+    search = copied = 0
+    while match := _EDIT.search(source, search):
+        search = match.end()
+        if not scanner.is_code_position(match.start()):
+            continue
+        macro = match[1]
+        if macro is None:
+            # Drop the include, leaving the original newline in the next slice.
+            pieces.append(source[copied:match.start()])
+            copied = search
+            continue
+        line, column = scanner.line_column(match.start())
+        if source[match.start() - column + 1:match.start()].lstrip().startswith("#"):
+            continue
+        close = scanner.find_matching_parenthesis(match.end() - 1)
+        pieces.append(source[copied:match.start()])
+        pending[macro].append((len(pieces), match, close, line, column))
+        pieces.append("")
+        if close is not None:
+            search = copied = close + 1
+
+    # Fill the reserved slots in validation order without rescanning edited text.
+    for macro, calls in pending.items():
+        for slot, match, close, line, column in calls:
+            if close is None:
+                raise ValueError(f"{macro} at line {line}, column {column}: missing closing ')'")
+            payload = source[match.end():close]
+            text = _replacement(macro, payload, line, column, uses, export_mode)
+            text = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+            pieces[slot] = text + "\n" * source.count("\n", match.start(), close)
+    if not pieces:
+        return source, uses
+    pieces.append(source[copied:])
+    return "".join(pieces), uses
 
 
 def make_dht_parse_source(source: str) -> str:

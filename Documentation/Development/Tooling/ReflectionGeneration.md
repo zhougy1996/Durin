@@ -82,12 +82,19 @@ lookup, base-declaration lookup, and function-marker admission share its scanner
 and a lazily created line table. Scope bounds and generated-body lines are computed
 once on demand. Unchanged masking results retain the original source object so
 per-type context checks use identity rather than repeated whole-text comparisons.
-Annotation rewriting reuses a context while text is unchanged and replaces it
-when a rewrite changes the source; its initial pass also reuses the parser's
-context when include removal leaves the source unchanged. Conditional-branch
-masking creates a new context only when its text differs. Contexts are not cached across headers,
-parse calls, targets, or runtime variants, and explicit reuse with different
-source text is rejected.
+
+Annotation rewriting collects include removals and reflection markers in one
+scan of the original snapshot. It validates marker families in the order
+`DMETA`, `DCLASS`, `DSTRUCT`, `DENUM`, `DPROPERTY`, `DFUNCTION` and
+`GENERATED_BODY`, preserving source order within each family. Replacements
+retain line counts. Marker diagnostics and synthetic names use original
+columns even when earlier markers share a line. DHT records `DMETA` locations
+and `DFUNCTION` lines during this scan and filters them using Clang's skipped
+ranges before checking marker ownership.
+
+Conditional-branch masking creates a new context only when its text differs.
+Each context belongs to one header, parse call, target and runtime variant.
+Explicit reuse with different source text is rejected.
 
 For each reflected class or struct, DHT matches direct `DPROPERTY` declarations
 to Clang fields by declaration line and name within the original record scope.
@@ -223,14 +230,18 @@ the same local and absolute C++ names through the central generated-symbol
 model. Exports are used for symbol resolution during parsing/generation, not as
 the full runtime reflection database.
 
-Export and reflection share declaration discovery and field validation.
-Export uses temporary field declarations to check annotations, nested weak
-references, legacy names, deprecations and script access. It skips property
-trees, field layout queries, constructor and destructor discovery, generated
-body locations and enum value tables. Enum annotations are still validated.
-Strict module export resolves inheritance and function signatures against
-the complete symbol set. Reflection uses those exports to finish field type
-resolution and construct the properties needed by the C++ writers.
+Export checks declaration boundaries, preprocessor dependencies, inheritance
+and reflected function signatures. Both extractors skip property collection
+and ignore balanced metadata payloads on types, fields, methods and enum
+values. Malformed delimiters can still prevent declaration discovery.
+Reflection owns field type and metadata validation, including script access,
+weak references, legacy names, deprecations and enumerator marker placement.
+
+A successful standalone Export only establishes the symbol contract. It can
+publish an updated export before Reflection reports invalid metadata. The
+owning header's fingerprint drives Reflection even when the public export
+bytes stay unchanged. Failed validation leaves the last successful reflection
+state in place so the same error is reported on retry.
 
 Class exports also contain `Functions`, a list of reflected method `Name`,
 `Signature`, `Virtual`, `Final`, and declaration `Line` summaries. The declaring
@@ -315,7 +326,24 @@ Private generation-state ownership and invalidation follow
 [Build System](../Build/BuildSystem.md). Consumers must not read
 private phase state. Unchanged public exports retain their bytes and timestamps.
 Export generation reparses only changed headers, reusing raw symbol projections
-(including empty ones) for other headers. Resolution merges the complete module
+(including empty ones) for other headers. For a changed header, DHT first
+tries to read complete declarations from the original source. The direct path
+handles named namespaces, simple reflected types, a single class base and
+supported method signatures. It keeps unresolved type spellings for module
+resolution. It does not evaluate
+preprocessor conditions or materialize runtime defaults.
+
+An unsupported construct anywhere in a header discards all provisional symbols.
+DHT then parses the original header once with Clang in export mode. Examples
+include conditional directives, uncertain macros, nested reflected types,
+complex bases and ambiguous function declarations. The fallback removes
+property and enumerator annotations before parsing and retains only marker
+identities for reflected types and methods. Only a fully processed header may contribute
+an empty projection. Full Reflection continues to use Clang.
+
+Both paths use the same schema and state. The v22 parser context invalidates
+private state from earlier validation rules without changing export schema v13.
+Resolution merges the complete module
 projection and dependency exports in deterministic header/name order. The
 export writer sorts JSON object keys recursively so fresh and cached function
 summaries produce identical bytes. Arrays preserve declaration order. Timestamp

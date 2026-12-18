@@ -18,7 +18,6 @@ from durin_header_tool.model.reflection_info import (
     ReflectedEnumInfo,
     ReflectedEnumValueInfo,
     ReflectedHeaderInfo,
-    PropertyDeclaration,
     ReflectedPropertyInfo,
     ReflectedPropertyDeprecationInfo,
     ReflectedPropertyMetadataInfo,
@@ -205,7 +204,7 @@ def _metadata_decimal(value: str, key: str, location: str) -> Decimal:
     return parsed
 
 
-def _numeric_metadata_kind(prop: PropertyDeclaration) -> str:
+def _numeric_metadata_kind(prop: ReflectedPropertyInfo) -> str:
     if prop.kind in _INTEGER_RANGES:
         return "Signed" if prop.kind.startswith("Int") else "Unsigned"
     if prop.kind in ("Float", "Double"):
@@ -224,7 +223,7 @@ def _numeric_metadata_kind(prop: PropertyDeclaration) -> str:
 
 
 def _numeric_literal(
-    prop: PropertyDeclaration, numeric_kind: str, key: str, raw: str, location: str,
+    prop: ReflectedPropertyInfo, numeric_kind: str, key: str, raw: str, location: str,
 ) -> tuple[str, Decimal]:
     literal = _quoted_annotation_value(raw, key, location)
     value = _metadata_decimal(literal, key, location)
@@ -250,7 +249,7 @@ def _numeric_literal(
 
 
 def _typed_metadata_from_annotation(
-    prop: PropertyDeclaration, annotation: str, location: str
+    prop: ReflectedPropertyInfo, annotation: str, location: str
 ) -> ReflectedPropertyMetadataInfo | None:
     values: dict[str, str] = {}
     for key, raw_value in _annotation_entries(annotation):
@@ -293,7 +292,7 @@ def _typed_metadata_from_annotation(
 
 
 def _apply_numeric_metadata(
-    prop: PropertyDeclaration, result: ReflectedPropertyMetadataInfo, values: dict[str, str], location: str,
+    prop: ReflectedPropertyInfo, result: ReflectedPropertyMetadataInfo, values: dict[str, str], location: str,
 ) -> None:
     numeric_kind = result.numeric_kind
     if "Units" in values:
@@ -325,7 +324,7 @@ def _apply_numeric_metadata(
 
 
 def _deprecation_from_annotation(
-    prop: PropertyDeclaration, annotation: str, location: str
+    prop: ReflectedPropertyInfo, annotation: str, location: str
 ) -> ReflectedPropertyDeprecationInfo | None:
     deprecated = False
     removed_keys = {"CustomVersion", "DeprecatedBefore", "DeprecatedName", "MigratesTo"}
@@ -348,7 +347,7 @@ def _deprecation_from_annotation(
 
 
 def _apply_property_annotation(
-    prop: PropertyDeclaration, annotation: str, location: str = "DPROPERTY",
+    prop: ReflectedPropertyInfo, annotation: str, location: str = "DPROPERTY",
 ) -> None:
     _validate_property_specifiers(annotation, location)
     script = script_exposure(
@@ -676,8 +675,8 @@ def _classify_ast_type(type_info: clang.cindex.Type, symbols: ExportedSymbols | 
 
 def _make_property(
     field: _FieldDeclaration, symbols: ExportedSymbols | None,
-    context: HeaderPropertyContext, namespace: str, *, export_mode: bool,
-) -> PropertyDeclaration | None:
+    context: HeaderPropertyContext, namespace: str,
+) -> ReflectedPropertyInfo | None:
     spelling = field.spelling
     template, _ = _template_parts(spelling)
     source = None
@@ -707,12 +706,7 @@ def _make_property(
             if selected.kind == policy.property_kind and template != policy.template_name:
                 _reject_wrapper_alias(field, policy)
     flags = _property_flags_from_annotation(field.annotation)
-    if export_mode:
-        prop = PropertyDeclaration(
-            name=field.name, value_type=selected, flags=flags,
-        )
-    else:
-        prop = ReflectedPropertyInfo(field.name, selected, array_dim=field.array_dim, flags=flags)
+    prop = ReflectedPropertyInfo(field.name, selected, array_dim=field.array_dim, flags=flags)
     _apply_property_annotation(prop, field.annotation, field.location)
     return prop
 
@@ -720,8 +714,8 @@ def _make_property(
 def _record_properties(
     record: clang.cindex.Cursor, members: list[clang.cindex.Cursor],
     context: HeaderPropertyContext, bounds: tuple[int, int] | None,
-    symbols: ExportedSymbols | None, namespace: str, *, export_mode: bool,
-) -> Iterator[PropertyDeclaration]:
+    symbols: ExportedSymbols | None, namespace: str,
+) -> Iterator[ReflectedPropertyInfo]:
     pending = {(field.line, field.name): field for field in _source_fields(context, bounds)}
     fields = []
     for member in members:
@@ -738,11 +732,11 @@ def _record_properties(
     for field in (*fields, *pending.values()):
         if field.name in known:
             continue
-        prop = _make_property(field, symbols, context, namespace, export_mode=export_mode)
+        prop = _make_property(field, symbols, context, namespace)
         if prop:
             known.add(field.name)
             yield prop
-        elif not export_mode and field.array_dim is None:
+        elif field.array_dim is None:
             raise ValueError(f"{field.location}: cannot recover array extent without Clang")
-        elif not export_mode and field.spelling:
+        elif field.spelling:
             _report_unsupported_field(field, symbols, namespace, str(record.location.file or "<unknown>"))
