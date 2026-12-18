@@ -1,4 +1,4 @@
-#include "NativeRenderingEnvironment.h"
+#include "VulkanRenderingTest.h"
 #include "CoreMinimal.h"
 #include "Asset/AssetCompilingManager.h"
 #include "ComponentPSOPrecacheTestSupport.h"
@@ -53,7 +53,9 @@ namespace
 	using namespace Durin::Tests::Preparation;
 }
 
-TEST(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRetiresChangedOwnersAndComponents)
+using FComponentPSOPrecacheVulkanTests = Durin::Testing::FVulkanRenderingTest;
+
+TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRetiresChangedOwnersAndComponents)
 {
 	Durin::Tests::FScopedComponentPSOPrecacheMode PrecacheMode(Durin::EComponentPSOPrecacheMode::Enabled);
 	using namespace Durin;
@@ -61,9 +63,7 @@ TEST(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRet
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
-	auto& Renderer = Rendering.GetRenderer();
+	auto& Renderer = Rendering->GetRenderer();
 	std::vector<FMaterialPSOPrecacheRequestID> SurvivingRequests;
 	{
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -159,19 +159,17 @@ TEST(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRet
 		EXPECT_NE(SurvivingRequests[0].GetValue(), Root[0].GetValue());
 		PumpUntilFinished(SurvivingRequests);
 	}
-	Rendering.ReleaseRenderer();
+	Rendering->ReleaseRenderer();
 	for (const auto& Request : SurvivingRequests) EXPECT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Stale);
 }
 
-TEST(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateCurrentProxyBatch)
+TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateCurrentProxyBatch)
 {
 	Durin::Tests::FScopedComponentPSOPrecacheMode PrecacheMode(Durin::EComponentPSOPrecacheMode::Enabled);
 	using namespace Durin; using namespace Durin::Tests;
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints()); ASSERT_TRUE(Durin::RefreshAssetRegistry());
-	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
-	auto& Renderer = Rendering.GetRenderer();
+	auto& Renderer = Rendering->GetRenderer();
 	ASSERT_TRUE(DMaterial::InitDefaultMaterials());
 	struct FDefaultMaterialCleanup
 	{

@@ -32,8 +32,9 @@
 #include "VulkanView.h"
 #include "VulkanDevice.h"
 #include "VulkanContext.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
-#include "VulkanValidationTestConfig.h"
+#include "VulkanIntegrationTestFixture.h"
 
 namespace Durin
 {
@@ -296,15 +297,16 @@ namespace Durin
 		}
 	}
 
-	TEST(FVulkanTextureSamplingTests,
+	using FVulkanInlineTextureSamplingTests = VulkanRHI::TVulkanRHITest<ERHIExecutionMode::Inline>;
+	using FVulkanUniformOverflowTests = VulkanRHI::TVulkanRHITest<ERHIExecutionMode::Threaded>;
+	using FVulkanTextureValidationTests = VulkanRHI::TFreshVulkanRHITest<ERHIExecutionMode::Threaded, true>;
+
+	TEST_F(FVulkanInlineTextureSamplingTests,
 		InlineNativeComputeUploadsAndSamplesEveryMipWithKnownColorSpaceValues)
 	{
 #if !DURIN_WITH_EDITOR
 		GTEST_SKIP() << "Offline texture compression is an editor-only capability.";
 #else
-		VulkanRHI::FScopedVulkanTestDevice Scope;
-
-		ASSERT_TRUE(Scope.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			ASSERT_NE(GDynamicRHI, nullptr);
 			auto* VulkanRHI = static_cast<VulkanRHI::IVulkanDynamicRHI*>(GDynamicRHI);
@@ -532,10 +534,8 @@ namespace Durin
 #endif
 	}
 
-	TEST(FVulkanTextureSamplingTests, ThreadedUniformOverflowAllocatesWithoutSynchronousReplay)
+	TEST_F(FVulkanUniformOverflowTests, ThreadedUniformOverflowAllocatesWithoutSynchronousReplay)
 	{
-		VulkanRHI::FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
 		VulkanRHI::ResetVulkanMemoryBaselineStatistics();
 		ASSERT_NE(GRHIThread, nullptr);
 		if (!GIsGameThreadIdInitialized)
@@ -789,12 +789,11 @@ namespace Durin
 		}
 	}
 
-	TEST(FVulkanTextureSamplingTests, CreatesExactCountedBufferAndTextureViews)
-	{
-		VulkanRHI::FScopedVulkanTestDevice Scope;
+	using FVulkanThreadedTextureSamplingTests = VulkanRHI::TVulkanRHITest<ERHIExecutionMode::Threaded>;
 
-		ASSERT_TRUE(Scope.Initialize("inline"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+	TEST_F(FVulkanInlineTextureSamplingTests, CreatesExactCountedBufferAndTextureViews)
+	{
+		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& RHICmdList = FRHICommandListImmediate::Get();
 			FBufferRHIRef Buffer = GDynamicRHI->RHICreateBuffer(RHICmdList,
 				FRHIBufferCreateDesc::Create("FormattedView", 64, 0,
@@ -828,12 +827,9 @@ namespace Durin
 		});
 	}
 
-	TEST(FVulkanTextureSamplingTests, ReusesAutomaticViewsWithoutRepeatedSynchronousCreation)
+	TEST_F(FVulkanInlineTextureSamplingTests, ReusesAutomaticViewsWithoutRepeatedSynchronousCreation)
 	{
-		VulkanRHI::FScopedVulkanTestDevice Scope;
-
-		ASSERT_TRUE(Scope.Initialize("inline"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& RHICmdList = FRHICommandListImmediate::Get();
 			FTextureRHIRef Texture = GDynamicRHI->RHICreateTexture(
 				RHICmdList,
@@ -871,9 +867,8 @@ namespace Durin
 		});
 	}
 
-	TEST(FVulkanTextureSamplingTests, ComputePartialRebindRetainsUnchangedExplicitViews)
+	TEST_F(FVulkanInlineTextureSamplingTests, ComputePartialRebindRetainsUnchangedExplicitViews)
 	{
-		VulkanRHI::FScopedVulkanTestDevice Scope;
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
@@ -881,8 +876,7 @@ namespace Durin
 			(std::filesystem::path(DURIN_TEST_DATA_DIR) / "DeferredBufferVersions.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 1u);
-		ASSERT_TRUE(Scope.Initialize("inline"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		VulkanRHI::RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto& Source = Compiled.CompiledShaders[0];
 			auto ShaderDesc = FRHIShaderCreateDesc::Create(Source.DebugName.c_str(),
@@ -1076,24 +1070,21 @@ namespace Durin
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
-			VulkanRHI::FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize(Mode));
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			for (const bool bCompute : {false, true})
 			for (const bool bDynamic : {false, true})
 			{
 				SCOPED_TRACE(bCompute);
 				SCOPED_TRACE(bDynamic);
-				Scope.RunVariant([&] { CheckBinding(bCompute, bDynamic); });
+				VulkanRHI::RunVulkanTestFrame([&] { CheckBinding(bCompute, bDynamic); });
 				ASSERT_FALSE(HasFatalFailure());
 			}
 		}
 	}
 
-	TEST(FVulkanTextureSamplingTests, GraphPatchesPreserveTexelsAndUntouchedMipAcrossReadback)
+	TEST_F(FVulkanThreadedTextureSamplingTests, GraphPatchesPreserveTexelsAndUntouchedMipAcrossReadback)
 	{
-		VulkanRHI::FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		VulkanRHI::RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			auto Texture = GDynamicRHI->RHICreateTexture(Commands,
@@ -1124,11 +1115,9 @@ namespace Durin
 		});
 	}
 
-	TEST(FVulkanTextureSamplingTests, GraphBufferUploadLeavesTransferWrite)
+	TEST_F(FVulkanThreadedTextureSamplingTests, GraphBufferUploadLeavesTransferWrite)
 	{
-		VulkanRHI::FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			FBufferRHIRef Buffer = GDynamicRHI->RHICreateBuffer(Commands,
 				FRHIBufferCreateDesc::Create("GraphUpload", 16, 4,
@@ -1171,12 +1160,10 @@ namespace Durin
 		});
 	}
 
-	TEST(FVulkanTextureSamplingTests, PublicCopyMatrixPreservesExactBytes)
+	TEST_F(FVulkanThreadedTextureSamplingTests, PublicCopyMatrixPreservesExactBytes)
 	{
 		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
-		VulkanRHI::FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& RHICmdList = FRHICommandListImmediate::Get();
 
 			const FRHITextureCreateDesc SourceDesc = FRHITextureCreateDesc::Create2D(
@@ -1453,14 +1440,8 @@ namespace Durin
 		{
 			SCOPED_TRACE(Mode);
 			SCOPED_TRACE(QueuePolicy);
-			struct FQueuePolicyScope
-			{
-				std::string Previous = std::getenv("DURIN_VULKAN_COMPUTE_QUEUE") ? std::getenv("DURIN_VULKAN_COMPUTE_QUEUE") : "";
-				~FQueuePolicyScope() { _putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Previous.c_str()); }
-			} QueuePolicyScope;
-			_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", QueuePolicy);
-			VulkanRHI::FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize(Mode)) << Mode;
+			Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", QueuePolicy);
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 				FRHIShaderCreateDesc ShaderDesc = FRHIShaderCreateDesc::Create(
@@ -1732,7 +1713,7 @@ namespace Durin
 		}
 	}
 
-	TEST(FVulkanTextureSamplingTests,
+	TEST_F(FVulkanThreadedTextureSamplingTests,
 		PublicTexture3DSamplingAndStorageWrites)
 	{
 		FShaderCompileOptions Options(VulkanShaderTarget);
@@ -1752,9 +1733,7 @@ namespace Durin
 		EXPECT_EQ(Layout.BindingLayouts[0].BindingLayouts[0].Type, ERHIBindingType::Texture);
 		EXPECT_EQ(Layout.BindingLayouts[0].BindingLayouts[2].Type, ERHIBindingType::StorageImage);
 
-		VulkanRHI::FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			FRHIShaderCreateDesc ShaderDesc = FRHIShaderCreateDesc::Create(
 				CompiledShader.DebugName.c_str(), CompiledShader.Frequency,
@@ -1868,7 +1847,7 @@ namespace Durin
 		});
 	}
 
-	TEST(FVulkanTextureSamplingTests,
+	TEST_F(FVulkanThreadedTextureSamplingTests,
 		VolumetricCloudDeterministicInputsUploadAndSample)
 	{
 		FShaderCompileOptions Options(VulkanShaderTarget);
@@ -1884,9 +1863,7 @@ namespace Durin
 		FShaderOperationResult Error;
 		ASSERT_TRUE((Error = BuildPipelineLayoutFromReflection(std::span(&CompiledShader.Reflection, 1), Layout))) << std::string(Error.error());
 
-		VulkanRHI::FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			FRHIShaderCreateDesc ShaderDesc = FRHIShaderCreateDesc::Create(
 				CompiledShader.DebugName.c_str(), CompiledShader.Frequency,
@@ -2051,11 +2028,8 @@ namespace Durin
 		});
 	}
 
-	TEST(FVulkanTextureSamplingTests, DualUseTextureBindsStorageThenSampled)
+	TEST_F(FVulkanTextureValidationTests, DualUseTextureBindsStorageThenSampled)
 	{
-		VulkanRHI::FScopedVulkanValidationTestConfig ValidationConfig;
-		ASSERT_TRUE(ValidationConfig.Set("on"));
-
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"VertexMain", "StorageMain", "SampleMain", "StoreWordMain", "ReadWordMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex,
@@ -2066,8 +2040,6 @@ namespace Durin
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 5u);
 
-		VulkanRHI::FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			const auto& Backend = VulkanRHI::FVulkanDynamicRHI::Get();
 			ASSERT_TRUE(Backend.GetDiagnosticAvailability().bValidationLayerActive);

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "NativeRHIEnvironment.h"
-#include "NativeTestEnvironmentVariable.h"
 #include "Modules/ModuleTestSupport.h"
 #include "RendererModule.h"
 #include "RenderingThread.h"
@@ -9,26 +8,14 @@
 
 namespace Durin::Testing
 {
-	// Hardware rendering owns a fresh device and render queue per case, even in inline RHI mode.
+	// The scope owns the device and render queue. The renderer can be released between cases.
 	class FScopedRenderingEnvironment final
 	{
 	public:
 		explicit FScopedRenderingEnvironment(std::optional<ERHIBackend> Backend = std::nullopt,
 			ERHIInitializationMode Mode = ERHIInitializationMode::Headless)
-			: Device(ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")), [Backend, Mode] {
-				std::optional<FScopedEnvironmentVariable> Override;
-				if (Backend)
-				{
-					if (const char* Requested = std::getenv("DURIN_RHI_BACKEND");
-						Requested && ResolveRHIBackend(Requested) != Backend)
-						throw std::runtime_error("Rendering fixture requires a different RHI backend.");
-					Override.emplace("DURIN_RHI_BACKEND", Backend == ERHIBackend::Vulkan ? "vulkan" : "metal");
-				}
-				RHIInit(Mode);
-			})
+			: Device(Backend, ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")), Mode)
 		{
-			if (Backend && GetActiveRHIBackend() != Backend)
-				throw std::runtime_error("Rendering fixture started an unexpected backend.");
 			InitRenderingThread();
 		}
 

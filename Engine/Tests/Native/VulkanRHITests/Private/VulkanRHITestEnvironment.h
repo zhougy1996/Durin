@@ -4,6 +4,7 @@
 
 #include "NativeRHIEnvironment.h"
 #include "RHIInitialization.h"
+#include <gtest/gtest.h>
 
 namespace Durin { class FRHICommandList; }
 
@@ -14,15 +15,17 @@ namespace Durin::VulkanRHI
 	// Always enqueue A then B. Control translation independently of submission order.
 	auto SubmitPrimaryPair(FRHICommandList&& A, FRHICommandList&& B, EPrimaryOrder Order) -> void;
 
-	// Own one device under a fixed execution, validation and queue configuration.
-	class FScopedVulkanTestDevice final
+	auto RunVulkanTestFrame(const std::function<void()>& Body) -> void;
+
+	// Only for headless tests with fixed settings. RunVulkanTestFrame drains each case.
+	template<ERHIExecutionMode Mode>
+	class TVulkanRHITest : public testing::Test
 	{
-	public:
-		[[nodiscard]] auto Initialize(const char* ExecutionMode,
-			ERHIInitializationMode InitializationMode = ERHIInitializationMode::Headless) -> bool;
-		auto RunVariant(const std::function<void()>& Body) const -> void;
+	protected:
+		static void SetUpTestSuite() { Environment.emplace(ERHIBackend::Vulkan, Mode); }
+		static void TearDownTestSuite() { Environment.reset(); }
 
 	private:
-		std::optional<Testing::FScopedRHIEnvironment> Environment;
+		inline static std::optional<Testing::FScopedRHIEnvironment> Environment;
 	};
 }

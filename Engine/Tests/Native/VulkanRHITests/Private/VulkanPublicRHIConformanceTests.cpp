@@ -6,6 +6,7 @@
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanPipelinePrecacheTestSupport.h"
 #include "VulkanTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
 #include "Application/GenericApplication.h"
 #include "ApplicationCoreGlobals.h"
@@ -25,9 +26,8 @@
 
 namespace Durin::VulkanRHI
 {
-	class FVulkanPublicRHIConformanceTests : public FVulkanIntegrationTest
-	{
-	};
+	using FVulkanPublicRHIConformanceTests = FVulkanIntegrationTest;
+	using FVulkanDescriptorReuseTests = TFreshVulkanRHITest<ERHIExecutionMode::Threaded, true>;
 
 	TEST_F(FVulkanPublicRHIConformanceTests, DynamicOffsetsReuseSparseArrayDescriptorsAndSelectCorrectPixels)
 	{
@@ -239,26 +239,25 @@ namespace Durin::VulkanRHI
 		for (const bool FullValidation : {false, true})
 		{
 			SCOPED_TRACE(FullValidation);
-			_putenv_s("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION", FullValidation ? "on" : "off");
-			FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize("threaded"));
+			Testing::FScopedEnvironmentVariable FullOverride("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION", FullValidation ? "on" : "off");
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
 			for (const uint32 Variant : {0u, 1u, 2u})
 			{
 				SCOPED_TRACE(Variant);
 				FByteBuffer Baseline;
-				Scope.RunVariant([&] { CheckVariant(Variant, std::nullopt, Baseline); });
+				RunVulkanTestFrame([&] { CheckVariant(Variant, std::nullopt, Baseline); });
 				ASSERT_FALSE(HasFatalFailure());
 				for (const auto Order : {EPrimaryOrder::Serial, EPrimaryOrder::AFirst, EPrimaryOrder::BFirst, EPrimaryOrder::Combined})
 				{
 					SCOPED_TRACE(static_cast<int>(Order));
-					Scope.RunVariant([&] { CheckVariant(Variant, Order, Baseline); });
+					RunVulkanTestFrame([&] { CheckVariant(Variant, Order, Baseline); });
 					ASSERT_FALSE(HasFatalFailure());
 				}
 			}
 		}
 	}
 
-	TEST_F(FVulkanPublicRHIConformanceTests, DescriptorSetsReuseCommonStateAcrossMaterialAndCompatiblePipelineChanges)
+	TEST_F(FVulkanDescriptorReuseTests, DescriptorSetsReuseCommonStateAcrossMaterialAndCompatiblePipelineChanges)
 	{
 		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
 		const auto ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "RecoverableResourceFactories.slang";
@@ -268,9 +267,6 @@ namespace Durin::VulkanRHI
 		FSlangShaderCompiler Compiler;
 		const auto Compiled = Compiler.Compile(ShaderPath.string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
-		ASSERT_TRUE(ValidationConfig.Set("on"));
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			{
@@ -633,8 +629,7 @@ namespace Durin::VulkanRHI
 		for (size_t ModeIndex = 0; ModeIndex < Modes.size(); ++ModeIndex)
 		{
 			SCOPED_TRACE(Modes[ModeIndex]);
-			FScopedVulkanTestDevice TestDevice;
-			ASSERT_TRUE(TestDevice.Initialize(Modes[ModeIndex]));
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Modes[ModeIndex]));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 

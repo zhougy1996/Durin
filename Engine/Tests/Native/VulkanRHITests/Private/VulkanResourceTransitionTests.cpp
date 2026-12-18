@@ -430,8 +430,7 @@ namespace Durin::VulkanRHI
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize(Mode));
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				constexpr auto Write = ERHIAccess::TransferWrite;
@@ -488,11 +487,12 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST(FVulkanResourceTransitionTests, UnresolvedBarrierKeepsEntireGraphicsListOrdered)
+	using FVulkanThreadedResourceTransitionTests = TVulkanRHITest<ERHIExecutionMode::Threaded>;
+	using FVulkanInlineResourceTransitionTests = TVulkanRHITest<ERHIExecutionMode::Inline>;
+
+	TEST_F(FVulkanThreadedResourceTransitionTests, UnresolvedBarrierKeepsEntireGraphicsListOrdered)
 	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("OrderedBarrier", 32, 4,
 				EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
@@ -518,11 +518,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanResourceTransitionTests, InternalBarriersValidateWithoutPublishingPartialAccess)
+	TEST_F(FVulkanThreadedResourceTransitionTests, InternalBarriersValidateWithoutPublishingPartialAccess)
 	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("Handoff", 64, 4,
@@ -562,8 +560,7 @@ namespace Durin::VulkanRHI
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			FScopedVulkanTestDevice Scope;
-			ASSERT_TRUE(Scope.Initialize(Mode));
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("FirstUse", 64, 4, EBufferUsageFlags::VertexBuffer));
@@ -648,11 +645,9 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST(FVulkanResourceTransitionTests, RejectedTailPreservesAccessAndOwnership)
+	TEST_F(FVulkanInlineResourceTransitionTests, RejectedTailPreservesAccessAndOwnership)
 	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("inline"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			// Isolate the ordered batch from the driver. These resources never reach a GPU command.
 			auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("BatchBuffer", 64, 4,
 				EBufferUsageFlags::Static | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::ShaderResource));
@@ -739,11 +734,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanResourceTransitionTests, UploadBetweenTransitionsUpdatesOnlyThePatchedInterval)
+	TEST_F(FVulkanThreadedResourceTransitionTests, UploadBetweenTransitionsUpdatesOnlyThePatchedInterval)
 	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("OrderedUpload", 64, 4,
 				EBufferUsageFlags::Static | EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::SourceCopy));
@@ -769,11 +762,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanResourceTransitionTests, GraphAttachmentBoundariesReplayExactViews)
+	TEST_F(FVulkanThreadedResourceTransitionTests, GraphAttachmentBoundariesReplayExactViews)
 	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			FTextureRHIRef Color = RHICreateTexture(FRHITextureCreateDesc::Create2D(
 				"GraphAttachmentColor", 8, 8, EPixelFormat::RGBA8_UNORM).SetNumMips(2)
@@ -838,12 +829,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanResourceTransitionTests, HardwareRecordsBufferAndDisjointTextureTransitions)
+	TEST_F(FVulkanInlineResourceTransitionTests, HardwareRecordsBufferAndDisjointTextureTransitions)
 	{
-		FScopedVulkanTestDevice Scope;
-
-		ASSERT_TRUE(Scope.Initialize("inline"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			FBufferRHIRef Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create(
 				"TransitionHardwareBuffer", 64, 4,
@@ -924,11 +912,9 @@ namespace Durin::VulkanRHI
 
 
 
-	TEST(FVulkanResourceTransitionTests, TransientBufferAliasingOwnsDistinctHandlesAndPreservesCopiedBytes)
+	TEST_F(FVulkanThreadedResourceTransitionTests, TransientBufferAliasingOwnsDistinctHandlesAndPreservesCopiedBytes)
 	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			auto Desc = FRHIBufferCreateDesc::Create("AliasedBuffer", 64, 4,
@@ -963,7 +949,7 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanResourceTransitionTests, TransientImageAliasingPreservesPixelsAcrossGraphs)
+	TEST_F(FVulkanThreadedResourceTransitionTests, TransientImageAliasingPreservesPixelsAcrossGraphs)
 	{
 		class FAllocator final : public FRDGResourceAllocator
 		{
@@ -989,9 +975,7 @@ namespace Durin::VulkanRHI
 				Backing.AllocationDisposition = "fixture";
 			}
 		};
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("threaded"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			FAllocator Allocator;
 			auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("AliasDepth", 8, 8, EPixelFormat::D32)
@@ -1041,11 +1025,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST(FVulkanResourceTransitionTests, RenderGraphTransitionsReplayThroughVulkanStateTracking)
+	TEST_F(FVulkanInlineResourceTransitionTests, RenderGraphTransitionsReplayThroughVulkanStateTracking)
 	{
-		FScopedVulkanTestDevice Scope;
-		ASSERT_TRUE(Scope.Initialize("inline"));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
+		RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			FBufferRHIRef Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create(
 				"GraphBuffer", 64, 4, EBufferUsageFlags::Static

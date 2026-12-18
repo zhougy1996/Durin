@@ -1,4 +1,4 @@
-#include "NativeRenderingEnvironment.h"
+#include "VulkanRenderingTest.h"
 #include "RHIGlobals.h"
 #include "Materials/MaterialInstance.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -132,19 +132,15 @@ namespace
 
 namespace
 {
-    class FMeshPSOPrecacheVulkanTests : public testing::Test
+    class FMeshPSOPrecacheVulkanTests : public Durin::Testing::FVulkanRenderingTest
     {
     protected:
-        std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering;
-
         void SetUp() override
         {
             using namespace Durin;
             if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
             ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
             ASSERT_TRUE(RefreshAssetRegistry());
-            FModuleManager::Get().LoadModule("RenderCore");
-            Rendering.emplace(ERHIBackend::Vulkan);
         }
     };
 }

@@ -3,7 +3,7 @@
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "NativeRenderingEnvironment.h"
+#include "VulkanRenderingTest.h"
 #include "RHIGlobals.h"
 #include "../../MaterialTestCompilation.h"
 #include "PreDisplayReadbackTestSupport.h"
@@ -146,13 +146,13 @@ namespace
 	}
 }
 
-TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelectable)
+using FWaterRenderingPathVulkanTests = Durin::Testing::FVulkanRenderingTest;
+
+TEST_F(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelectable)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
-	auto& Renderer = Rendering.GetRenderer();
+	auto& Renderer = Rendering->GetRenderer();
 	{
 		auto AnimatedInput = MakeWaterPathInput(true), ReferenceInput = MakeWaterPathInput(false);
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(AnimatedInput.Environment));
@@ -254,15 +254,13 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 	}
 }
 
-TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDepth)
+TEST_F(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDepth)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
 	using P = EMaterialProperty;
 	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("Water"));
-	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
-	auto& Renderer = Rendering.GetRenderer();
+	auto& Renderer = Rendering->GetRenderer();
 
 	FMaterialCompilerEnvironment Environment;
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment, VulkanShaderTarget));
@@ -506,14 +504,12 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 	}
 }
 
-TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
+TEST_F(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
 	using P = EMaterialProperty;
-	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
-	auto& Renderer = Rendering.GetRenderer();
+	auto& Renderer = Rendering->GetRenderer();
 
 	FMaterialCompilerEnvironment Environment;
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment, VulkanShaderTarget));
@@ -795,14 +791,12 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	}
 }
 
-TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestCoveredSurface)
+TEST_F(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestCoveredSurface)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
 	using P = EMaterialProperty;
-	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
-	auto& Renderer = Rendering.GetRenderer();
+	auto& Renderer = Rendering->GetRenderer();
 	TStrongObjectPtr<DTextureCube> Cube(NewObject<DTextureCube>());
 	auto CubeData = std::make_unique<FTextureCubePlatformData>();
 	CubeData->PixelFormat = EPixelFormat::RGBA32_FLOAT;

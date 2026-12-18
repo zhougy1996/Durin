@@ -7,13 +7,30 @@
 
 namespace Durin::Testing
 {
-	// Exclusive device ownership. Adapters supply backend and presentation admission.
+	// Own the RHI device and restore the execution settings when the scope ends.
 	class FScopedRHIEnvironment final
 	{
 	public:
 		explicit FScopedRHIEnvironment(ERHIInitializationMode Mode)
-			: FScopedRHIEnvironment(ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")),
-				[Mode] { RHIInit(Mode); }) {}
+			: FScopedRHIEnvironment(std::nullopt, ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")), Mode) {}
+
+		FScopedRHIEnvironment(std::optional<ERHIBackend> Backend, ERHIExecutionMode ExecutionMode,
+			ERHIInitializationMode Mode = ERHIInitializationMode::Headless)
+			: FScopedRHIEnvironment(ExecutionMode, [Backend, Mode] {
+				std::optional<FScopedEnvironmentVariable> Override;
+				if (Backend)
+				{
+					if (const char* Requested = std::getenv("DURIN_RHI_BACKEND");
+						Requested && ResolveRHIBackend(Requested) != Backend)
+						throw std::runtime_error("RHI environment requires a different RHI backend.");
+					Override.emplace("DURIN_RHI_BACKEND", Backend == ERHIBackend::Vulkan ? "vulkan" : "metal");
+				}
+				RHIInit(Mode);
+			})
+		{
+			if (Backend && GetActiveRHIBackend() != Backend)
+				throw std::runtime_error("RHI environment started an unexpected backend.");
+		}
 
 		template<typename TStart>
 		FScopedRHIEnvironment(ERHIExecutionMode Mode, TStart&& Start)

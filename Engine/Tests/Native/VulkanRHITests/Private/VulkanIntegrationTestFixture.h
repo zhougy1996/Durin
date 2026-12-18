@@ -1,7 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "DynamicRHI.h"
+#include "NativeRHIEnvironment.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "Modules/ModuleManager.h"
 #include "RHIGlobals.h"
 #include "VulkanValidationTestConfig.h"
@@ -14,21 +15,30 @@ namespace Durin::VulkanRHI
 	protected:
 		auto SetUp() -> void override
 		{
-			if (const char* Existing = std::getenv("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION"))
-				PreviousDescriptorValidationMode = Existing;
-			_putenv_s("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION", "off");
 			ASSERT_TRUE(ValidationConfig.Set(DURIN_BUILD_DEBUG ? "on" : "off"));
 		}
 
 		auto TearDown() -> void override
 		{
+			RHI.reset();
 			EXPECT_EQ(GDynamicRHI, nullptr);
 			EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("VulkanRHI"));
-			_putenv_s("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION",
-				PreviousDescriptorValidationMode ? PreviousDescriptorValidationMode->c_str() : "");
 		}
 
-		std::optional<std::string> PreviousDescriptorValidationMode;
+		Testing::FScopedEnvironmentVariable DescriptorValidation{"DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION", "off"};
 		FScopedVulkanValidationTestConfig ValidationConfig;
+		std::optional<Testing::FScopedRHIEnvironment> RHI;
+	};
+
+	// Isolate cache contents, counters and validation state between cases.
+	template<ERHIExecutionMode Mode, bool Validation = DURIN_BUILD_DEBUG>
+	class TFreshVulkanRHITest : public FVulkanIntegrationTest
+	{
+	protected:
+		auto SetUp() -> void override
+		{
+			ASSERT_TRUE(ValidationConfig.Set(Validation ? "on" : "off"));
+			RHI.emplace(ERHIBackend::Vulkan, Mode);
+		}
 	};
 }

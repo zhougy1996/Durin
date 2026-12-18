@@ -1,8 +1,7 @@
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "NativeRenderingThreadEnvironment.h"
-#include "NativeRenderingEnvironment.h"
+#include "VulkanRenderingTest.h"
 #include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
 #include "Materials/Material.h"
@@ -191,7 +190,7 @@ namespace
 		ASSERT_TRUE(FThumbnailManagerTestAccess::Validate(Context));
 	}
 
-	class FThumbnailVulkanTests : public testing::Test
+	class FThumbnailVulkanTests : public Durin::Testing::FVulkanRenderingTest
 	{
 	protected:
 		auto SetUp() -> void override
@@ -206,13 +205,7 @@ namespace
 			MountRegistry = std::make_unique<Durin::Testing::FScopedMountRegistryFixture>(Mounts);
 			ASSERT_TRUE(MountRegistry->IsValid()) << MountRegistry->GetError();
 			ASSERT_TRUE(Durin::RefreshAssetRegistry());
-			ASSERT_EQ(Durin::GDynamicRHI, nullptr);
-			{
-				Durin::Testing::FScopedRenderingThread CleanupThread;
-				Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-			}
-			Durin::FModuleManager::Get().LoadModule("RenderCore");
-			Rendering.emplace(Durin::ERHIBackend::Vulkan);
+			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 			auto& Renderer = Rendering->GetRenderer();
 			ASSERT_TRUE(Durin::DMaterial::InitDefaultMaterials());
 			Engine.SetTestRendererModule(&Renderer);
@@ -227,7 +220,7 @@ namespace
 
 		auto TearDown() -> void override
 		{
-			if (!Rendering) return;
+			if (Durin::GEngine != &Engine) return;
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 			// Collect retired thumbnail renderers before unloading their preview assets.
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -255,7 +248,7 @@ namespace
 			Durin::FTexturePreview::ReleaseSharedResources();
 			Durin::DMaterial::ShutdownDefaultMaterials();
 			Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
-			Rendering.reset();
+			FVulkanRenderingTest::TearDown();
 		}
 
 		auto Package(const char* Name) -> Durin::FPackagePath
@@ -320,7 +313,6 @@ namespace
 		std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture> MountRegistry;
 		std::vector<Durin::FPackagePath> Packages;
 		FMaterialTestEngine Engine;
-		std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering;
 		Durin::FThumbnailVisualContract Contract;
 		std::string Error;
 	};

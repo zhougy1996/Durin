@@ -1,4 +1,3 @@
-#include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
@@ -37,27 +36,9 @@ namespace Durin::VulkanRHI
 		EXPECT_EQ(Finalized.load(), Serial ? 0 : Combined ? 1 : 2);
 	}
 
-	auto FScopedVulkanTestDevice::Initialize(const char* ExecutionMode,
-		ERHIInitializationMode InitializationMode) -> bool
+	auto RunVulkanTestFrame(const std::function<void()>& Body) -> void
 	{
-		if (Environment || !ExecutionMode || GDynamicRHI) return false;
-		if (const char* Backend = std::getenv("DURIN_RHI_BACKEND");
-			Backend && ResolveRHIBackend(Backend) != ERHIBackend::Vulkan) return false;
-		const std::string_view Mode(ExecutionMode);
-		if (Mode != "inline" && Mode != "threaded") return false;
-		Environment.emplace(ResolveRHIExecutionMode(ExecutionMode), [&] {
-			// A fixed Vulkan fixture must not follow the host's default Metal selection.
-			Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
-			RHIInit(InitializationMode);
-		});
-		if (GetActiveRHIBackend() == ERHIBackend::Vulkan) return true;
-		Environment.reset();
-		return false;
-	}
-
-	auto FScopedVulkanTestDevice::RunVariant(const std::function<void()>& Body) const -> void
-	{
-		ASSERT_TRUE(Environment && Environment->IsCurrent());
+		ASSERT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			// A real frame boundary retires cached descriptors from the previous variant.

@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "DObject/Package.h"
 #include <gtest/gtest.h>
-#include "Asset/AssetCompilingManager.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -30,7 +29,7 @@ namespace Durin::Tests::Preparation
 		}
 		// Earlier cases may have enabled asynchronous compilation. Capture only
 		// accepted material programs, regardless of the case execution order.
-		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Root);
+		Root->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
 		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(), Name);
 		Durin::FMaterialPropertyOverrides Overrides;
 		Overrides.bOverrideBlendMode = true;
@@ -42,7 +41,7 @@ namespace Durin::Tests::Preparation
 		Overrides.Values.DepthWritePolicy = DepthWrite;
 		Overrides.Values.OpacityMaskThreshold = 0.4f;
 		EXPECT_TRUE(Material->SetParentAndPropertyOverrides(Root, Overrides));
-		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		Material->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
 		return Material->GetRenderProxy();
 	}
 

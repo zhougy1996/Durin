@@ -2,6 +2,7 @@
 #include "RHITransition.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanTestSupport.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "VulkanRHITestEnvironment.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDiagnostics.h"
@@ -16,9 +17,9 @@
 
 namespace Durin::VulkanRHI
 {
-	class FVulkanDiagnosticsIntegrationTests : public FVulkanIntegrationTest
-	{
-	};
+	using FVulkanDiagnosticsIntegrationTests = FVulkanIntegrationTest;
+	using FVulkanValidationTests = TFreshVulkanRHITest<ERHIExecutionMode::Threaded, true>;
+	using FVulkanTimingQueryTests = TFreshVulkanRHITest<ERHIExecutionMode::Threaded>;
 
 	namespace
 	{
@@ -186,8 +187,7 @@ namespace Durin::VulkanRHI
 		{
 			SCOPED_TRACE(Policy);
 			ASSERT_TRUE(ValidationConfig.Set(Policy));
-			FScopedVulkanTestDevice TestDevice;
-			ASSERT_TRUE(TestDevice.Initialize("threaded"));
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				const auto& Availability = static_cast<FVulkanDynamicRHI*>(GDynamicRHI)->GetDiagnosticAvailability();
 				const bool Requested = Policy == "on" && !DURIN_BUILD_SHIPPING;
@@ -198,12 +198,9 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST_F(FVulkanDiagnosticsIntegrationTests,
+	TEST_F(FVulkanValidationTests,
 		PublicBufferNamingAndNestedDiagnosticRegionsRemainBalanced)
 	{
-		ASSERT_TRUE(ValidationConfig.Set("on"));
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			static_cast<FVulkanDynamicRHI*>(GDynamicRHI)->GetDebugUtils().ResetStatistics();
 
@@ -283,17 +280,13 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanDiagnosticsIntegrationTests, OpenRegionsStillRejectPhysicalQueueChanges)
+	class FVulkanSameFamilyQueueTests : public TFreshVulkanRHITest<ERHIExecutionMode::Threaded>
 	{
-		struct FRestoreQueuePolicy
-		{
-			std::string Previous = std::getenv("DURIN_VULKAN_COMPUTE_QUEUE")
-				? std::getenv("DURIN_VULKAN_COMPUTE_QUEUE") : "";
-			~FRestoreQueuePolicy() { _putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", Previous.c_str()); }
-		} RestoreQueuePolicy;
-		_putenv_s("DURIN_VULKAN_COMPUTE_QUEUE", "same-family");
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("threaded"));
+		Testing::FScopedEnvironmentVariable QueueOverride{"DURIN_VULKAN_COMPUTE_QUEUE", "same-family"};
+	};
+
+	TEST_F(FVulkanSameFamilyQueueTests, OpenRegionsStillRejectPhysicalQueueChanges)
+	{
 		const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 		if (Queues.Compute == Queues.Graphics) GTEST_SKIP() << "Independent physical compute queue unavailable.";
 		EXPECT_DEATH(GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
@@ -315,8 +308,7 @@ namespace Durin::VulkanRHI
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
-			FScopedVulkanTestDevice TestDevice;
-			ASSERT_TRUE(TestDevice.Initialize(Mode));
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			EXPECT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps);
 			EXPECT_FALSE(ShouldSampleRHIGPUTiming());
 			SetRHIGPUTimingSamplingEnabled(true);
@@ -440,10 +432,8 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST_F(FVulkanDiagnosticsIntegrationTests, TimingQueryPoolGrowsOnDemandAndReusesReleasedSlots)
+	TEST_F(FVulkanTimingQueryTests, TimingQueryPoolGrowsOnDemandAndReusesReleasedSlots)
 	{
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			std::vector<FGPUTimingQueryRHIRef> Queries;
 			Queries.push_back(GDynamicRHI->RHICreateGPUTimingQuery());
@@ -479,12 +469,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanDiagnosticsIntegrationTests,
+	TEST_F(FVulkanValidationTests,
 		DiagnosticSnapshotComposesAuthoritiesAndResetPreservesLiveState)
 	{
-		ASSERT_TRUE(ValidationConfig.Set("on"));
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			FGPUTimingQueryRHIRef Query = GDynamicRHI->RHICreateGPUTimingQuery();
 			ASSERT_TRUE(Query);
@@ -568,8 +555,7 @@ namespace Durin::VulkanRHI
 		for (size_t Index = 0; Index < Modes.size(); ++Index)
 		{
 			SCOPED_TRACE(Modes[Index]);
-			FScopedVulkanTestDevice TestDevice;
-			ASSERT_TRUE(TestDevice.Initialize(Modes[Index]));
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Modes[Index]));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FGPUTimingQueryRHIRef Query = GDynamicRHI->RHICreateGPUTimingQuery();
 				ASSERT_TRUE(Query);

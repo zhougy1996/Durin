@@ -1,7 +1,7 @@
 #include "DObject/Class.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "NativeRenderingEnvironment.h"
+#include "VulkanRenderingTest.h"
 #include "NativeTaskEnvironment.h"
 #include "SceneImportTaskTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -140,12 +140,11 @@ namespace
 	}
 }
 
-TEST(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
+using FSceneImportVulkanTests = Durin::Testing::FVulkanRenderingTest;
+
+TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 {
 	std::optional<Durin::UnifiedError::FError> ReloadMeshResultError;
-	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
-	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	Durin::FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
 	Durin::Testing::FScopedMountRegistryFixture SavedMountRegistry;
 	Durin::FMountPaths::InitDefaultMountPoints();
@@ -583,7 +582,7 @@ TEST(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		});
 
 	FSceneImportRenderEngine Engine;
-	auto& Renderer = Rendering.GetRenderer();
+	auto& Renderer = Rendering->GetRenderer();
 	Engine.SetRenderer(&Renderer);
 	Durin::GEngine = &Engine;
 	auto* TextureOnly =
@@ -826,12 +825,9 @@ TEST(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	// NativeTestSupport cleans the run directory after the cache scope and suite have shut down.
 }
 
-TEST(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWithoutAnotherMark)
+TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWithoutAnotherMark)
 {
 	using namespace Durin;
-	ASSERT_EQ(GDynamicRHI, nullptr);
-	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	struct FCleanup
 	{
 		~FCleanup()

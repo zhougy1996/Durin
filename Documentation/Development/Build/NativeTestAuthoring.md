@@ -401,11 +401,14 @@ a subsystem twice when its production module already owns the registration.
   for a CPU command queue with shared or default workers. It joins the queue and
   restores the render frame counter. A CPU double needs no device.
 - Use `FScopedRHIEnvironment` from `NativeRHIEnvironment.h` for an
-  exclusive device. The initialization-mode constructor respects the
-  configured execution mode. Use the startup callback for backend or
-  presentation admission. Both inline and threaded RHI reuse a
-  running scheduler or start one for the device lifetime. For custom
-  workers, declare a task scope before the device or rendering environment.
+  exclusive device. Pass the initialization mode to use host settings, or
+  specify the backend and execution mode directly. Reserve the startup
+  callback for custom initialization. Both modes reuse a running scheduler
+  or start one for the device lifetime. For custom workers, declare a task
+  scope before the device or rendering environment.
+- For headless Vulkan RHI cases with fixed settings, use `TVulkanRHITest`
+  and `RunVulkanTestFrame` to share a device and drain each frame. Keep the
+  environment local when switching device settings within a case.
 - Use `FScopedRenderingEnvironment` from `NativeRenderingEnvironment.h`
   for hardware drawing. Request `GetRenderer()` only for scenes that need it.
   Release scene resources before the environment drains the GPU and joins

@@ -61,31 +61,42 @@ namespace Durin::VulkanRHI
 			std::vector<std::shared_ptr<FGenericWindow>> Windows;
 		};
 
-		struct FScopedVulkanTestApplication
+		template<ERHIExecutionMode Mode>
+		class TVulkanViewportTest : public FVulkanIntegrationTest
 		{
-			std::shared_ptr<FGenericApplication> PreviousApp = GApp;
-			bool bInitialized = InitializeApplicationCore();
-
-			~FScopedVulkanTestApplication()
+		protected:
+			void SetUp() override
 			{
+				ASSERT_NO_FATAL_FAILURE(FVulkanIntegrationTest::SetUp());
+				bInitialized = InitializeApplicationCore();
+				ASSERT_TRUE(bInitialized);
+				Application = std::make_shared<FVulkanTestApplication>();
+				GApp = Application;
+				RHI.emplace(ERHIBackend::Vulkan, Mode, ERHIInitializationMode::Windowed);
+			}
+
+			void TearDown() override
+			{
+				FVulkanIntegrationTest::TearDown();
 				GApp = PreviousApp;
+				Application.reset();
 				if (bInitialized) ShutdownApplicationCore();
 			}
+
+			std::shared_ptr<FVulkanTestApplication> Application;
+			std::shared_ptr<FGenericApplication> PreviousApp = GApp;
+			bool bInitialized = false;
 		};
 	}
 
-	class FVulkanResourceIntegrationTests : public FVulkanIntegrationTest
-	{
-	};
+	using FVulkanResourceIntegrationTests = FVulkanIntegrationTest;
+	using FVulkanInlineResourceTests = TFreshVulkanRHITest<ERHIExecutionMode::Inline>;
+	using FVulkanResourceFactoryTests = TFreshVulkanRHITest<ERHIExecutionMode::Threaded>;
 
-	TEST_F(FVulkanResourceIntegrationTests, InlineViewportGameThreadEntryDispatchesNativeWorkToRenderingThread)
+	using FVulkanInlineViewportTests = TVulkanViewportTest<ERHIExecutionMode::Inline>;
+
+	TEST_F(FVulkanInlineViewportTests, InlineViewportGameThreadEntryDispatchesNativeWorkToRenderingThread)
 	{
-		FScopedVulkanTestApplication Platform;
-		ASSERT_TRUE(Platform.bInitialized);
-		auto Application = std::make_shared<FVulkanTestApplication>();
-		GApp = Application;
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("inline", ERHIInitializationMode::Windowed));
 		const auto Window = FVulkanTestApplication::MakeTestWindow();
 		ASSERT_TRUE(Window);
 		Application->Register(Window);
@@ -155,14 +166,10 @@ namespace Durin::VulkanRHI
 		FlushRenderingCommands();
 	}
 
-	TEST_F(FVulkanResourceIntegrationTests, DetachedWindowUsesTheExistingDeviceAndLeavesPrimaryUsable)
+	using FVulkanThreadedViewportTests = TVulkanViewportTest<ERHIExecutionMode::Threaded>;
+
+	TEST_F(FVulkanThreadedViewportTests, DetachedWindowUsesTheExistingDeviceAndLeavesPrimaryUsable)
 	{
-		FScopedVulkanTestApplication Platform;
-		ASSERT_TRUE(Platform.bInitialized);
-		auto Application = std::make_shared<FVulkanTestApplication>();
-		GApp = Application;
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("threaded", ERHIInitializationMode::Windowed));
 		const auto PrimaryWindow = FVulkanTestApplication::MakeTestWindow();
 		ASSERT_TRUE(PrimaryWindow);
 		Application->Register(PrimaryWindow);
@@ -187,10 +194,8 @@ namespace Durin::VulkanRHI
 		EXPECT_NE(First->GetPresentMode(), EViewportPresentMode::Unavailable);
 	}
 
-	TEST_F(FVulkanResourceIntegrationTests, DynamicDiscardBuffersSharePageAndPreserveExtendedPatches)
+	TEST_F(FVulkanInlineResourceTests, DynamicDiscardBuffersSharePageAndPreserveExtendedPatches)
 	{
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -269,8 +274,7 @@ namespace Durin::VulkanRHI
 		for (const char* Mode : {"threaded", "inline"})
 		{
 			SCOPED_TRACE(Mode);
-			FScopedVulkanTestDevice TestDevice;
-			ASSERT_TRUE(TestDevice.Initialize(Mode));
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				const auto BufferDesc = FRHIBufferCreateDesc::Create("IndependentBuffer", 256, 0, EBufferUsageFlags::FormattedBuffer);
@@ -336,8 +340,7 @@ namespace Durin::VulkanRHI
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			FScopedVulkanTestDevice TestDevice;
-			ASSERT_TRUE(TestDevice.Initialize(Mode));
+			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				std::promise<void> ReleaseReplay;
 				auto Released = ReleaseReplay.get_future().share();
@@ -382,11 +385,9 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST_F(FVulkanResourceIntegrationTests,
+	TEST_F(FVulkanInlineResourceTests,
 		CapabilitiesAndExactTextureSupportRejectBeforeNativeCreation)
 	{
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("inline"));
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			const FRHICapabilities* Capabilities = GDynamicRHI->RHIGetCapabilities();
 			ASSERT_NE(Capabilities, nullptr);
@@ -482,11 +483,9 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanResourceIntegrationTests,
+	TEST_F(FVulkanResourceFactoryTests,
 		RuntimeFactoriesCreateAndReuseResourcesOnTheSameRHIThread)
 	{
-		FScopedVulkanTestDevice TestDevice;
-		ASSERT_TRUE(TestDevice.Initialize("threaded"));
 		ResetVulkanMemoryBaselineStatistics();
 		ASSERT_NE(GRHIThread, nullptr);
 		if (!GIsGameThreadIdInitialized)
