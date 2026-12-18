@@ -2,7 +2,7 @@
 
 Summary: Select retained static mesh draw commands during pass relevance and bypass redundant resource preparation for receiver and directional shadow hits.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Status: Active
 Completed:
@@ -25,9 +25,16 @@ experiments only.
 
 The [P1 producer](Archive/2026-12/SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
 publishes LOD section ranges, GPUScene demand, explicit pass exclusions
-and a compact command array per primitive. P3 supplies pass inputs, P4 selects by index,
-and P5 and P6 retire redundant receiver and caster preparation respectively.
+and a compact command array per primitive. P3 supplies pass inputs.
+P4 will select by index before P5 and P6 remove redundant preparation.
 The late lookup below describes the intermediate implementation.
+
+Source review at `3384ede11` found water depth and shading recording from
+prepared mesh passes. The old selection trace and comparison switches
+are gone. [Shadow preparation](ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
+owns the shared-caster proof. Keep the receiver fast path open while
+StaticMeshRenderPreparation.cpp still collects and resolves view inputs
+and the warm-hit counters have yet to establish the bypass.
 
 Stage 0's quiet GPU baseline and remaining parity, failure recovery
 and image checks stay open. The original water demo Debug editor capture
@@ -245,9 +252,9 @@ Historical comparison runs below precede the direct Stage 2 migration.
   owner, LOD readiness, mirrored winding, vertex input, shader, buffer, layout,
   route and generation changes. Verify same-layout numeric and texture target
   updates retain identity and expose current values.
-- [ ] Require agreement with the old selection on eligible sources, variants
-  and resulting commands across multiple views, reversed depth and both GBuffer
-  layouts. Reject stale selections before dereference, including failed frames.
+- [ ] Compare source, variant and draw membership against recorded reference
+  outcomes across multiple views, reversed depth and both GBuffer layouts.
+  Reject stale selections before dereference, including failed frames.
 
 #### Read-only comparison evidence
 
@@ -611,18 +618,18 @@ Depends on Stage 2. Use the same selection and fallback decisions for shadows.
 - [x] Route eligible shadow draws through the common lookup. Preserve unified
   shadow batches, masked casters, per-cascade visibility, bias and LOD.
   Keep separate source validation and current frame data for each pass.
-- [ ] Prove that a shared eligible caster uses the same command across
-  compatible cascades without repeated static resolution. Compare changed,
-  removed and restored casters and mixed LODs. Pass directional shadow image
-  and metric checks and the applicable overlap fixtures from the shadow plan.
+
+The [shadow plan](ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
+owns mixed-LOD reuse, invalidation, image and overlap acceptance. Link its
+results here before closing Stage 5.
 
 ### Stage 4: Separate material and water pass bindings
 
 Depends on Stages 2 and 3. Preserve ordered updates for every submission.
 
-- [ ] Move stable layout lookup out of `DrawWaterSurfaces`. Use existing pass
-  binding groups for view, lighting, instance and water inputs. Bind exact RDG
-  views for the current graph. Avoid per-recording name maps and reflection.
+- [x] SingleLayerWaterRendering.cpp replaced `DrawWaterSurfaces` with
+  prepared depth and shading command passes. RDG supplies current view,
+  instance, base pass and water inputs before the draw loops.
 - [ ] Check current material collection, texture, custom data and time changes
   with retained commands. Rebuild only affected sources on structural changes.
   Verify water depth, coverage, shading and reflection with multiple views,
@@ -635,10 +642,10 @@ Depends on Stages 2 and 3. Preserve ordered updates for every submission.
 
 Depends on Stages 0–4. Close only with evidence for the final relevant inputs.
 
-- [ ] Remove the trace branch of `SelectStaticPipeline`,
-  comparison switches, temporary probes and redundant hit-only scans and
-  containers. Retain the required frame build path. Verify clean
-  error exits and read-scope release. Repeat affected checks after cleanup.
+- [x] Retire `SelectStaticPipeline` tracing and the comparison switches.
+- [ ] Remove remaining temporary probes and redundant hit-only scans and
+  containers as Stage 2 migrates the receiver. Preserve the frame build
+  path and verify clean error exits and read-scope release after cleanup.
 - [ ] Meet the frozen budgets and correctness checks below. Record tested
   revisions, selections, raw artifact locations, results and any coverage gaps.
   Leave unmet gates open. Link shared evidence in the owning plans.

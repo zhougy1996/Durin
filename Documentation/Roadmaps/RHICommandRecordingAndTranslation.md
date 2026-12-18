@@ -11,7 +11,8 @@ Completed:
 
 P0–P14 are complete. [P15 attribution](../Plans/RHIRecordingOverlapTuning.md#stage-1-results)
 found both chain grouping and pending texture fences. Timing is diagnostic
-only. Tuning is on hold. [P15.5 RenderTracing](../Plans/Archive/2026-12/RenderTracing.md)
+only. P15 closed without adopting optional tuning. Renderer P4–P6 own
+the former P21 preparation work. [P15.5 RenderTracing](../Plans/Archive/2026-12/RenderTracing.md)
 replaced the temporary sink and retained Tracy. P16 verified resolved
 transition inputs, correlated texture gates with declared ranges and
 isolated Vulkan barrier encoding. Serial replay now validates complete
@@ -79,10 +80,9 @@ distinguish worker participation from overlap and whole-call gain.
 
 ### Required alignment
 
-- [ ] P15: [Recording and translation attribution](../Plans/RHIRecordingOverlapTuning.md).
-  After P14, explain which dependencies expose work on the critical path.
-  Exit with reproducible controls, a dependency trace and a decision on each
-  optional tuning candidate. Stage 1 supplies the reference for P15.5.
+- [x] P15: [Recording and translation attribution](../Plans/RHIRecordingOverlapTuning.md).
+  Recorded diagnostic controls and deferred optional tuning. P18 covered
+  grouping. Renderer P7 owns the remaining recording waits.
 - [x] P15.5: [RenderTracing](../Plans/Archive/2026-12/RenderTracing.md). Bounded RDG and
   RHI events reproduced the P15 grouping and texture gates with and without
   a Tracy connection. Shipping excludes the recorder. The P15 sink is gone.
@@ -111,13 +111,13 @@ distinguish worker participation from overlap and whole-call gain.
   translation completion and submission close. Prove prefix progress,
   parent/child order, present and frame boundaries on each enabled backend
   or document why the wait remains necessary.
-- [ ] P20: Compute translation coverage. After P17, advance ahead of P19 if P15 identifies material serial compute. Verify independent
+- [ ] P20: Compute translation coverage. Advance ahead of P19 only if new traces identify material serial compute. Verify independent
   graphics-queue compute first, then mixed queues with explicit waits.
   Defer with coverage evidence if no supported workload benefits.
-- [ ] P21: Renderer preparation. Use P15 join data and repeat after the
-  relevant RHI changes. If preparation remains exposed, overlap shadow
-  gathering with view work and reuse stable mesh inputs. Verify equivalent
-  visibility and draws at small and larger scales, or record deferral.
+- P21 merged into [Renderer P4–P6](UE58RendererArchitecture.md#milestones).
+  P4 measures overlap between receiver and shadow work. P5 and P6 verify
+  stable mesh reuse and equivalent visibility and draws at both scales.
+  Use the renderer results for this handoff. Performance remains unverified.
 
 ## Cross-plan constraints
 

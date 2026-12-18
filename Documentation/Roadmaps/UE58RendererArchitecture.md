@@ -2,7 +2,7 @@
 
 Summary: Align scene publication, visibility, mesh pass setup and RDG recording with UE 5.8 through one production rendering path.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Status: Active
 Completed:
@@ -24,9 +24,14 @@ masks, ordering, compaction and recording prerequisites into mesh passes.
 P4 measured admission and ID lock contention and moved dynamic pipeline
 IDs into pass-local tables. The quiet baseline and production dependency
 from cache publication to relevance remain open.
+The source review at `3384ede11` confirmed shared visibility scratch,
+synchronous range completion and per-cascade preparation. P4 owns these
+scheduling changes. P5 and P6 own receiver and caster reuse respectively.
+P7 owns the remaining RDG recording waits. This incorporates the renderer
+work from RHI P21 without a separate scheduling experiment.
 
-The reference checkout at `E:/Programs/Epic Games/UE_5.8` reports 5.8.0,
-CL 53629095. Record the version again when comparing another installation.
+The current reference is `D:/Programs/UE_5.8`, version 5.8.2 CL 56702186.
+P0c, Shader Stage 8, P3 and P4 Stage 0 used this version.
 P0c, Shader Stage 8, P3 and P4 Stage 0 used `D:/Programs/UE_5.8`, version 5.8.2 CL 56702186.
 Earlier plans retain their original reference versions and evidence.
 
@@ -59,8 +64,8 @@ and migrate callers together when existing APIs force earlier waits.
   owns retained hit admission and consumption, [shadow preparation](../Plans/ShadowPreparationOptimization.md)
   owns caster reuse and projection, and [render thread alignment](../Plans/UERenderThreadMechanismAlignment.md)
   owns recording handoff, backend qualification and end-to-end budgets. Reconcile
-  changes in the owning plan before replacing a decision. Reuse the completed
-  [RHI roadmap](RHICommandRecordingAndTranslation.md) for lower-level evidence.
+  changes in the owning plan before replacing a decision. Reuse P17 and
+  P18 evidence from the [RHI roadmap](RHICommandRecordingAndTranslation.md).
 
 ## Milestones
 
@@ -105,16 +110,18 @@ and migrate callers together when existing APIs force earlier waits.
   update. Allow bounds classification to overlap command caching. Exit when
   relevance selects published commands by index, dynamic gathering feeds pass setup,
   and multi-view visibility has no mandatory per-range joins on RenderThread.
-- [ ] P5: Receiver Command Consumption. Integrate P4 with the static selection
-  plan and its baseline gates. Exit when eligible warm hits require no batch
+- [ ] P5: [Receiver Command Consumption](../Plans/UEStaticMeshCommandSelection.md).
+  Integrate P4 with the static selection baseline gates. Exit when eligible warm hits require no batch
   recapture, resolved section arrays or full material resolution. Verify dynamic
   requests and use one selection path across interactive and prepare-only views.
-- [ ] P6: Shadow and Remaining Mesh Passes. After P5, migrate directional
-  cascades, forward, water, translucency and auxiliary consumers. Exit when
+- [ ] P6: [Shadow and Remaining Mesh Passes](../Plans/ShadowPreparationOptimization.md).
+  After P5, migrate directional cascades, forward, water, translucency
+  and auxiliary consumers. Exit when
   each uses the common pass contract with its own relevance and bindings,
   including verified caster reuse, hit proxies and resource recovery.
-- [ ] P7: Frame Lifecycle and Recording Integration. After P6, align scene
-  update, init views, dynamic gathering, GPUScene publication, graph execution
+- [ ] P7: [Frame Lifecycle and Recording Integration](../Plans/UERenderThreadMechanismAlignment.md#stage-4-separate-asynchronous-recording-native-translation-and-submission).
+  After P6, align scene update, init views, dynamic gathering,
+  GPUScene publication, graph execution
   and final observation. Exit when the final consumers use completion events,
   the dedicated parallel raster route and fixed recording-wave joins are
   retired, and required output decisions still observe errors in time.

@@ -2,20 +2,19 @@
 
 Summary: Trace recording, translation and ordered handoff dependencies on an unchanged baseline and gate optional tuning on reproducible whole-call gains.
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-19
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-19
 
 ## Current Status
 
-[P14](Archive/2026-12/RHIPlatformCommandSubmission.md) closed at `4b358b6d1`. Stages 0 and 1 are complete for
-diagnostic attribution. See [Stage 1 results](#stage-1-results). The
-machine was busy. Timing qualification remains open before any tuning.
-[P15.5 RenderTracing](Archive/2026-12/RenderTracing.md) replaced the temporary probes.
-[P16](Archive/2026-12/RHIResourceStatePlanning.md) retains the
-unchanged behavior reference. Stage 2 has not started and does not gate
-the tracing migration.
+P15 closed with [diagnostic attribution](#stage-1-results) and a
+[no-change decision](#stage-2-test-the-smallest-supported-change).
+The noisy controls support no speedup claim. Any future tuning needs a
+fresh quiet baseline. [RenderTracing](Archive/2026-12/RenderTracing.md)
+replaced the temporary probes. [P17](RHIParallelTranslation.md) and
+[P18](Archive/2026-12/RDGParallelPassSets.md) own the subsequent structural changes.
 
 ## Goal
 
@@ -263,7 +262,7 @@ after 30 warmups. Comparable inputs are adjacent rows within one trial.
 The largest A/A deltas were 0.281 ms median and 5.105 ms p95. Detailed
 minus light pooled median was +0.122 ms. These observed differences
 describe noisy controls only. Repeat without Tracy on a quiet lane before
-Stage 2. P16 can use the dependency evidence now.
+any future tuning trial.
 
 #### What actually blocked translation
 
@@ -354,55 +353,34 @@ with `DURIN_P15_OUTPUT` set observed two pending tasks at both complete and
 open joins (154.9 and 81.0 µs in one control). Only complete joins occurred
 in the Vulkan fixture. No editor trace was replayed on this machine.
 
-Proceed with P16 input proof and P17 eligibility. Revisit P18 placement
-before relaxing owner waits. Defer grouping changes, join movement, pool
-or context reuse and compute expansion. The split trial raised allocation
-counts, joins service real results and two compute dispatches per call
-alone do not establish exposed compute cost. No Stage 2 change was tried.
+The split trial raised allocation counts, joins served real results and
+two compute dispatches per call alone did not establish exposed compute cost.
 
 ### Stage 2: Test the smallest supported change
 
-Depends on Stage 1. Select one cause at a time. Record the hypothesis,
-expected counter change, lifetime boundary and rejection condition before
-editing runtime code. Skip implementation if no candidate qualifies.
+- [x] Defer optional tuning. No candidate justified a P15 production change.
+  The [P18 comparison](Archive/2026-12/RDGParallelPassSets.md#release-comparison)
+  already covers compatible short passes. Grouping reduced list count
+  without a consistent timing gain. Avoid repeating that experiment.
+- [x] Leave private pools and contexts exclusive. Inclusive creation costs
+  did not establish exposed cost after nested work and overlap. Revisit
+  only with measured critical-path impact and safe GPU retirement.
+- [x] Hand recording waits to [Renderer P7](../Roadmaps/UE58RendererArchitecture.md#milestones).
+  Ordered collection and compute remain conditional RHI P19/P20 work.
 
-| Evidence | First experiment and safety condition |
-| --- | --- |
-| Renderer join delays unrelated ready work | Move the join only to the first required CPU consumer. Preserve stack-owned outputs, borrowed scene data, ordered statistics, failure drain and render-local progress. Keep already-open pass rules. |
-| Many short chains expose setup cost | Try grouping compatible fullscreen work inside existing RDG dependency and prologue boundaries first. Preserve barriers, queue waits, PSO readiness, mutation fences and early prefix progress. Compare a budget sweep only if chain length explains the loss. |
-| Private pool creation remains exposed | Try bounded reuse by compatible descriptor requirements after GPU retirement. Track reset cost, retained bytes, cancellation, quarantine and shutdown. Keep live pools exclusive to their encoder. |
-| Context construction itself remains exposed | Isolate command pool leasing and descriptor setup first. Consider reuse only with a complete reset and measured incremental gain beyond simpler grouping. Reject stale state or cross-worker ownership. |
-
-- [ ] Compare one change with the matched automatic reference. Require
-  the predicted counter movement and a whole-call median gain beyond the
-  frozen noise allowance in all three paired runs. Reject p95 regression
-  beyond its allowance, increased native submits, extra waits, output
-  differences or unexplained growth in retained resources.
-- [ ] Confirm any gain with detailed probes disabled. Remove losing
-  prototypes and temporary switches. Record why rejected candidates
-  were deferred. Do not introduce a production tuning system.
-
-Exit with a reproducible winner or explicit deferral. Overlap alone cannot
-justify a change. Inconclusive timing leaves the production path unchanged.
+For any later trial, freeze quiet A/A noise first. Require a median gain
+beyond noise in all three paired runs, unchanged outputs and submit counts,
+bounded p95 and retained bytes, and confirmation with detailed probes off.
 
 ### Stage 3: Validate and hand off the baseline
 
-Depends on Stage 2, including a documented no-change result.
-
-- [ ] Follow the [build](../Agents/BuildAndRun.md) and
-  [test](../Agents/Testing.md) workflows. Validate affected RHI, RDG,
-  renderer and Vulkan consumers for the retained changes. Cover delayed
-  publication, serial fallback, failure cleanup, GPU retirement and
-  mixed queues when the corresponding path changes.
-- [ ] Preserve retrievable raw samples, logs and XML under ignored
-  `Build/` or CI artifacts. Record commands, revisions, authority,
-  sample counts, exclusions and normalized results in a new receipt beside
-  the P8 receipt. Preserve the workload and controls through P15.5.
-  Reproduce historical CSV output from the pinned revision only.
-- [ ] Update implemented contracts where behavior changed. Record the
-  decision for each candidate in this plan and the P15 disposition on
-  the roadmap. Validate documents and lifecycle status. Keep the roadmap open
-  for P16 and subsequent milestones.
+- [x] Retain the [pinned reproduction](#reproduction-and-evidence) and
+  [Release controls](#joins-allocation-and-follow-up) for attribution.
+  These cover the diagnostic revision only. No new runtime change or
+  backend qualification is claimed at closure.
+- [x] Use the [current fixture](../Development/Build/Profiling.md#rendertracing)
+  for new measurements. Keep the historical CSV reader at its pinned revision.
+  Record the disposition on the [RHI roadmap](../Roadmaps/RHICommandRecordingAndTranslation.md).
 
 Exit with reproducible evidence, a linked handoff and no unowned diagnostics.
 Keep any remaining platform limitations visible.

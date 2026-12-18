@@ -2,19 +2,26 @@
 
 Summary: Qualify rendering CPU critical-path improvements and separate asynchronous draw recording, native translation, and ordered submission.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 Status: Active
 Completed:
 
 ## Current Status
 
-Stage 0 needs an exclusive timing lane, windowed attribution, and frozen budgets.
-Stages 1–3 have functional delivery. The cache default, RT preparation cost, and
-occlusion overhead still need performance acceptance. Stage 4 is the remaining
-implementation stage. [P2](Archive/2026-12/RDGDispatchPassAndRecordingLifetime.md) supplies the
-complete GBuffer handoff and deferred observation boundary for Stage 4.
-Native translation, submission and critical-path qualification remain open.
-Stage 5 owns combined qualification and final acceptance.
+Stages 1–3 have functional delivery. Stage 0 still needs quiet Release
+controls and frozen budgets for cache retention, preparation and occlusion.
+The Stage 4 source review at `3384ede11` found the GBuffer handoff,
+Vulkan child recording and ordered translation in production. The remaining
+[Renderer P7](../Roadmaps/UE58RendererArchitecture.md#milestones) work is
+to replace fixed recording waits at their consumers. Stage 5 owns combined
+qualification.
+
+The supplied Debug Editor capture `1.tracy` (SHA-256 prefix `36f50fb52ea09995`)
+contains 563 complete ticks. In 557 the first frame fence took longer
+than the second. RenderingThread.cpp waits for RenderThread first and RHI
+second. The 60.79 ms outlier included a 52.73 ms second wait overlapping
+Vulkan frame-slot backpressure. Separate that case from ordinary recording
+costs. The capture has no GPU zones and cannot establish Release gains.
 
 The Stage 1 cache probe is frozen at `c162daf5f`. Its per-frame census scanned
 three tables and built temporary sets solely for the benchmark. The current
@@ -48,11 +55,10 @@ Implemented contracts:
 - Preserve direct, CPU-instanced, indirect, and serial/inline routes.
   GPU async compute, multiple physical GPU queues, Nanite, bindless rendering,
   shadow-map content caching, and presentation policy are outside this plan.
-- Reconfirm local UE version and symbols before Stage 4. The working reference
-  was `D:/Programs/UE_5.8`, UE 5.8.2 CL 56702186. Compare
-  `FParallelMeshDrawCommandPass::DispatchDraw`, `FParallelCommandListSet::Dispatch`,
-  the RHI Dispatch/Translate/Submit pipes, and the Vulkan and Metal
-  `RHIGetParallelCommandContext` implementations.
+- Checked `D:/Programs/UE_5.8`, UE 5.8.2 CL 56702186. Compare
+  `DispatchDraw` in MeshDrawCommands.cpp, `FParallelCommandListSet::Dispatch`
+  in SceneRendering.cpp, dispatch prerequisites in RenderGraphBuilder.cpp
+  and `RHIGetParallelCommandContext` in VulkanSubmission.cpp and MetalRHI.cpp.
 
 ## Implementation Stages
 
@@ -108,29 +114,30 @@ and [RHI readback completion](../Runtime/Rendering/RHI/RHICommandExecution.md#fl
 
 ### Stage 4: Separate asynchronous recording, native translation and submission
 
-Depends on Stage 2 immutable inputs and Stage 0 RHI attribution. Use the Stage 3
+Keep Stage 2 inputs immutable. Use Stage 0 attribution and the Stage 3
 visibility integration cases before closing this stage.
 
-- [ ] Define asynchronous recording results and optional statistics publication.
-  Carry owned inputs and completion prerequisites from Renderer to RDG/RHI so
-  eligible passes can hand off recording without an immediate RT join.
-  Preserve synchronous observations where callers require them.
-- [ ] Preserve terminal failure and cancellation, shutdown completion, deferred
-  cleanup, and independent-CPU wait rules.
-- [ ] Add capability-gated Vulkan secondary command buffers with worker-owned
-  command pools, descriptors and temporary allocations. Keep render-pass
-  inheritance, attachment operations, and execution order on the parent path.
-- [ ] Separate translation dependencies from ordered native submission.
-  Preserve graphics/compute ownership, PSO readiness, fence/serial semantics,
-  resource and command-storage lifetime, frame limits, and backpressure.
-- [ ] Audit Metal and retain serial execution until independent encoder state
-  and native qualification are available. Keep serial/inline fallbacks for
-  unsupported capabilities and small workloads.
-- [ ] Test out-of-order completion, draw order, translucent continuation,
-  timing/capture scopes, indirect fallback, failed PSOs, cancellation, queue
-  pressure, retirement, and shutdown. Demonstrate recording/translation overlap
-  and reduced critical-path wait in traces. Qualify changed backends and apply
-  the frozen budgets before promoting automatic policies.
+- [x] [P2](Archive/2026-12/RDGDispatchPassAndRecordingLifetime.md) handed
+  GBuffer recording and deferred observation to RDG. GBufferRendering.cpp
+  still selects `AddParallelRasterPass` for eligible work.
+- [x] VulkanContext.cpp obtains a secondary context per child, transfers
+  allocations on finalization and keeps attachment execution on the parent.
+  VulkanPublicRHIConformanceTests.cpp exercises `SecondaryDraws`.
+- [x] [P17](RHIParallelTranslation.md) and [P18](Archive/2026-12/RDGParallelPassSets.md)
+  cover eligible primary translation and raster grouping. RHICommandList.cpp
+  schedules `RHI.TranslateJob` and collects through the ordered submit pipe.
+  Reuse the failure, cancellation, PSO and retirement controls for unchanged paths.
+- [x] Keep Metal on the default serial capability in DynamicRHI.h.
+  Native qualification remains subject to Stage 5 for changed contracts.
+- [ ] After Renderer P6, replace the dedicated parallel raster route and
+  fixed waits in RDGExecution.cpp (`RDG.WaitForParallelPassSets` and the
+  final dispatch join) with owned prerequisites through the last consumer.
+  Keep synchronous error and output decisions, optional statistics, bounded
+  frame depth, cancellation, failure drain, shutdown and serial fallback.
+- [ ] Delay one recording and prove unrelated work advances. Check draw
+  order, translucent continuation, capture scopes, indirect fallback and
+  queue pressure. Recheck affected P17 controls and measure critical-path
+  waits against Stage 0 before promoting any automatic policy.
 
 ### Stage 5: Integrate, qualify and publish lasting contracts
 

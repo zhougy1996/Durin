@@ -2,12 +2,20 @@
 
 Summary: Reduce repeated StaticMesh collection, resource resolution and command-hit work across directional shadow cascades while preserving dynamic validation and resource lifetime.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Status: Active
 Completed:
 
 ## Current Status
+
+This plan owns the [Renderer P6](../Roadmaps/UE58RendererArchitecture.md#milestones)
+caster reuse checks, including the shared-caster proof formerly tracked
+in static selection. [P4](UE58VisibilityAndInitViews.md) owns packet
+scheduling and consumer waits. At `3384ede11`, SceneRenderPreparation.cpp
+shares caster discovery but still begins a mesh view per cascade and calls
+`FinishStaticMeshView` for pending work. Shared discovery alone cannot
+establish reuse of the selected command or its validation.
 
 Retained draw selection uses the submitted batch index and the pass variant. Replacing the list retires its command slots before the new indices become visible. Win64 Debug validation passed 180 scene contract cases, 29 isolated Vulkan preparation cases, five water rendering cases and the directional shadow baseline. The preparation regression covers independent sections, simultaneous depth variants and reuse of a numeric mesh index after list replacement.
 
@@ -921,10 +929,12 @@ appropriate primitive/material boundary and views reference compact frame facts.
   validation; reuse each within a command without losing current-value checks.
 - [ ] Reduce repeated complete Batch/Record construction, owner copies and small
   containers where measured; use immutable frame instance facts plus view references.
-- [ ] Keep purpose masks, IDs, LOD selection, binding coherence, duplicate/dynamic
-  geometry checks and changed/invalid/restored input behavior correct.
-- [ ] Verify same-frame/next-frame updates, collections/textures, custom data,
-  transforms, bounds, mirrored winding, proxy removal and dynamic fallbacks.
+- [ ] Verify shared command identity across compatible cascades without
+  repeated static resolution. Cover mixed LODs, changed, removed and restored
+  casters, purpose masks, IDs, binding coherence and duplicate geometry.
+  Check same-frame and next-frame collection, texture, custom data,
+  transform, bounds and winding changes, proxy removal and dynamic fallback.
+  Use the Stage 4 image and overlap runs for this proof.
 - [x] Re-measure collection, hit probes, result transfer and aggregate preparation;
   reject unproven allocation/copy attribution and regressions outside guardrails.
 
@@ -987,8 +997,9 @@ durable contracts, retrievable evidence and no temporary comparison machinery.
 - [ ] Alternate reference/new paths in matched small/high-overlap fixtures with
   three rounds of warm-up and samples; report median/P95, phase boundaries and
   aggregate cost. Confirm the result in the selected optimized configuration.
-- [ ] Add a larger-than-256-candidate correctness/performance case if task-path
-  behavior is affected; report worker work and waits separately from wall time.
+- [ ] If task behavior changes, reuse the [P4 workload](UE58VisibilityAndInitViews.md)
+  with more than 256 candidates. Verify caster membership and draws at both
+  scales and report worker work and waits separately from wall time.
 - [ ] Remove temporary tests, reference switches and detailed probes, restore the
   normal build, and validate final relevant inputs. Retain raw data under `Build/`
   or CI artifacts and record the tested revision/configuration/commands here.

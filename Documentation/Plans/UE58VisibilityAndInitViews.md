@@ -2,7 +2,7 @@
 
 Summary: Give each view indexed visibility and relevance, launch work from scene update, and connect range tasks to mesh pass setup without per-range RenderThread joins.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Status: Active
 Completed:
@@ -31,6 +31,14 @@ cover dynamic admission waits and pass-local pipeline identities.
 The shared ID table was a small part of the measured build cost.
 The host was busy. Keep the quiet baseline open before P4 production migration.
 Earlier host timings describe the measured revision only.
+
+Source review at `3384ede11` places the next change in Stage 1.
+SceneRenderPreparation.cpp still fills `VisibilityScratch` and edits the
+visible list before receiver collection. SceneVisibility.cpp calls
+`RunPreparationRanges`, which waits in RenderPreparationTasks.h.
+SceneOcclusion.cpp still remaps whole batches through `SameMembers`.
+Compare UE 5.8.2 SceneVisibility.cpp's separate `LaunchVisibilityTasks`,
+`ProcessRenderThreadTasks` and `Finish` boundaries before moving the wait.
 
 ## Goal
 
@@ -981,10 +989,11 @@ Depends on Stage 0 and P1–P3. Establish inline semantics first.
   `FViewInfo`. Allocate `PrimitiveVisibilityMap`, definite visibility bits
   and `PrimitiveViewRelevanceMap` for the stable packed scene range. Allocate
   static mesh visibility by mesh index where consumed. Reset on view reuse.
-- [ ] Publish stable participation flags with bounds in the scene update.
-  Maintain add, swap-remove and dirty updates. Keep per-view policy in the
-  view. Derive draw, static, dynamic, main and shadow relevance from existing
-  providers. Preserve hidden, disabled culling and invalid bounds/view rules.
+- [x] Scene.cpp maintains packed bounds and compact visibility flags on
+  insertion, swap removal and updates. It also publishes occlusion eligibility.
+- [ ] Extend those flags with stable participation facts. Derive draw,
+  static, dynamic, main and shadow relevance from existing providers. Keep
+  policy per view and preserve hidden, disabled culling and invalid input rules.
 - [ ] Replace always-allocated classification vectors with direct word writes,
   local counts and opt-in diagnostic records. Iterate set bits or emit compact
   indices only at a consumer. Migrate tests, HitProxy and environment captures
@@ -1083,10 +1092,15 @@ requests, unsupported passes, fallback and ordering against the baseline.
 
 Depends on Stage 4.
 
-- [ ] Cull shadow subjects independently of receiver visibility. Filter stable
-  cast intent before projection. Preserve shared per-light traversal and
-  per-cascade LOD. Schedule independent caster packets without serial
-  LOD or input-validation joins inside the cascade loop.
+- [x] `PrepareDirectionalShadowCasterTable` in DirectionalShadowView.cpp
+  traverses scene primitives once per light, independently of the receiver list.
+  RendererSceneContractTests.cpp covers off-camera casters and cascade masks
+  in `DirectionalShadowCandidatesStartFromSceneAndKeepRelevantOffCameraCasters`
+  and `DirectionalShadowCasterTableBuildsZeroThroughAllCascadeMasksOnce`.
+- [ ] Filter stable cast intent before projection. Preserve per-cascade LOD.
+  Schedule independent caster packets without serial LOD or input-validation
+  joins inside the cascade loop. Measure overlap with receiver preparation
+  on small and large scenes using the shared shadow fixtures.
 - [ ] Replace per-view receiver and pending cascade finish loops with consumer
   prerequisites. Eliminate repeated waits on completed children when a
   continuation covers them. Drain partially launched groups on failure.
