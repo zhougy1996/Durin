@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import os
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from . import DocToolError
+from .git import git_records
 from .markdown import rewrite_markdown
-from .model import DiagnosticSeverity, DocumentKind, DocumentRef, infer_document_kind
-from .validation import validate
+from .model import DiagnosticSeverity, DocumentKind, infer_document_kind
+from .validation import check_document_path, validate
 
 
 @dataclass(frozen=True)
@@ -50,37 +50,11 @@ def content_hash(content: bytes) -> str:
 
 
 def repository_markdown_files(repository: Path) -> list[Path]:
-    result = subprocess.run(
-        [
-            "git",
-            "-c",
-            f"safe.directory={repository.resolve().as_posix()}",
-            "-C",
-            str(repository),
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            "*.md",
-        ],
-        check=False,
-        capture_output=True,
+    paths = git_records(
+        repository, "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.md",
+        purpose="repository Markdown files",
     )
-    if result.returncode != 0:
-        detail = (
-            result.stderr.decode(errors="replace").strip()
-            or "git ls-files failed"
-        )
-        raise DocToolError(
-            f"could not discover repository Markdown files: {detail}"
-        )
-    candidates = (
-        (repository / os.fsdecode(raw_path)).resolve()
-        for raw_path in result.stdout.split(b"\0")
-        if raw_path
-    )
+    candidates = ((repository / path).resolve() for path in paths)
     return sorted(path for path in candidates if path.is_file())
 
 
@@ -101,45 +75,39 @@ def atomic_write(path: Path, content: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _check_move_path(path: Path) -> None:
+    check_document_path(path)
+    kind = infer_document_kind(path)
+    if kind is not DocumentKind.REFERENCE:
+        raise DocToolError(f"{kind.value} documents must be moved through their owning workflow")
+
+
+def _move_path(repository: Path, path: Path, label: str) -> Path:
+    _check_move_path(path)
+    resolved = (repository / path).resolve()
+    if not resolved.is_relative_to(repository / "Documentation"):
+        raise DocToolError(f"document {label} resolves outside Documentation")
+    relative = resolved.relative_to(repository)
+    if relative != path:
+        _check_move_path(relative)
+    return resolved
+
+
 def prepare_move(
     repository_root: Path,
     *,
-    source: DocumentRef,
-    destination: DocumentRef,
+    source: Path,
+    destination: Path,
 ) -> DocumentChangeSet:
     repository_root = repository_root.resolve()
-    absolute_source = (repository_root / source.path).resolve()
-    absolute_destination = (repository_root / destination.path).resolve()
-    documentation_root = (repository_root / "Documentation").resolve()
-    for label, path in (
-        ("source", absolute_source),
-        ("destination", absolute_destination),
-    ):
-        try:
-            path.relative_to(documentation_root)
-        except ValueError as error:
-            raise DocToolError(
-                f"document {label} resolves outside Documentation"
-            ) from error
+    absolute_source = _move_path(repository_root, source, "source")
+    absolute_destination = _move_path(repository_root, destination, "destination")
     if not absolute_source.is_file():
         raise DocToolError(f'document does not exist: "{source.as_posix()}"')
     if absolute_destination.exists():
         raise DocToolError(
             f'document destination already exists: "{destination.as_posix()}"'
         )
-    for ref in (source, destination):
-        kind = infer_document_kind(ref.path)
-        if kind in {
-            DocumentKind.PLAN,
-            DocumentKind.ROADMAP,
-            DocumentKind.INVESTIGATION,
-            DocumentKind.POLICY,
-        }:
-            raise DocToolError(
-                f"{kind.value} documents must be moved through their "
-                "owning workflow"
-            )
-
     return prepare_file_moves(
         repository_root, {absolute_source: absolute_destination}, operation="move"
     )

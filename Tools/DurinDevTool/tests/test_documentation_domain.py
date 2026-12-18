@@ -13,14 +13,13 @@ from DocTool import archive as archive_module
 from DocTool import changes as changes_module
 from DocTool import handler
 from DocTool.archive import apply_lifecycle_archive, preview_lifecycle_archive
-from DocTool.model import DocumentKind, DocumentRef
+from DocTool.model import DocumentKind, ValidationScope
 from DocTool.lifecycle import (
     PLAN_LIFECYCLE, ROADMAP_LIFECYCLE, PlanStatus, load_catalog, parse_plan, render_plan_context,
 )
 from DocTool.rendering import render_listing
 from DocTool import validation
 from DocTool.catalog import document_references, list_documents, load_document_catalog
-from DocTool.validation import ValidationScope
 PLAN_TEMPLATE = '# {title} Plan\n\nSummary: {summary}\n\nLast reviewed: 2026-07-27\n\nStatus: {status}\nCompleted:{completed}\n\n## Current Status\n'
 
 
@@ -87,11 +86,11 @@ def test_document_discovery_accepts_repository_with_different_owner(
     subprocess.run(['git', 'init', '-q', str(repository)], check=True)
     documentation = repository / 'Documentation'
     documentation.mkdir()
-    document = documentation / 'Example.md'
+    document = documentation / '\u6587\u6863 Example.md'
     document.write_text('# Example\n', encoding='utf-8')
     subprocess.run(
         ['git', '-c', f'safe.directory={repository.resolve().as_posix()}',
-         '-C', str(repository), 'add', 'Documentation/Example.md'],
+         '-C', str(repository), 'add', document.relative_to(repository).as_posix()],
         check=True,
     )
 
@@ -119,6 +118,29 @@ def test_document_discovery_accepts_repository_with_different_owner(
     else:
         paths = set(changes_module.repository_markdown_files(repository))
     assert paths == {document.resolve()}
+
+
+@pytest.mark.parametrize("status", ["R ", " C"])
+def test_changed_paths_consume_both_git_names(tmp_path, status):
+    records = f"{status} Documentation/New Name.md\0Documentation/Old.md\0?? Documentation/Next.md\0 M Notes.txt\0"
+    with mock.patch("DocTool.git.subprocess.run", return_value=subprocess.CompletedProcess(
+        ["git"], 0, stdout=records.encode(),
+    )):
+        assert validation._changed_document_paths(tmp_path) == {
+            Path("Documentation/New Name.md"), Path("Documentation/Old.md"), Path("Documentation/Next.md"),
+        }
+
+
+@pytest.mark.parametrize("discover, message", [
+    (validation._changed_document_paths, "could not discover changed documents: git status failed"),
+    (changes_module.repository_markdown_files, "could not discover repository Markdown files: git ls-files failed"),
+])
+def test_git_discovery_reports_command_when_stderr_is_empty(tmp_path, discover, message):
+    with mock.patch("DocTool.git.subprocess.run", return_value=subprocess.CompletedProcess(
+        ["git"], 1, stderr=b"",
+    )):
+        with pytest.raises(DocToolError, match=message):
+            discover(tmp_path)
 
 
 class TestPlanCatalog:
@@ -572,9 +594,21 @@ class TestDocToolCommands:
                         repository_root=self.repository, stdout=io.StringIO(), stderr=io.StringIO())
         assert not markdown_reads
 
-    def test_all_scope_remains_available_for_context_and_validation(self):
-        assert cli.parse(["plan", "context", "Feature", "--scope", "all"]).scope == "all"
-        assert cli.parse(["validate", "--scope", "all"]).scope == "all"
+    @pytest.mark.parametrize("command, default, excluded", [
+        (["validate"], "all", set()),
+        (["plan", "list"], "active", {"changed", "all"}),
+        (["roadmap", "list"], "active", {"changed", "all"}),
+        (["plan", "context", "Feature"], "active", {"changed"}),
+    ])
+    def test_scope_choices_and_defaults(self, command, default, excluded):
+        assert cli.parse(command).scope == default
+        for scope in ValidationScope:
+            args = [*command, "--scope", scope.value]
+            if scope.value in excluded:
+                with pytest.raises(DocToolError):
+                    cli.parse(args)
+            else:
+                assert cli.parse(args).scope == scope.value
 
     def test_archive_applies_by_default_and_supports_dry_run(self) -> None:
         arguments = ['plan', 'archive', '2026-07', '--dry-run']
@@ -742,7 +776,7 @@ class TestOrdinaryDocumentation:
             )
         assert [doc.title for doc in results] == (["Topic"] if query else ["Runtime", "Topic"])
         assert sorted(markdown_reads) == sorted([self.index, self.topic])
-        refs = document_references(self.repository, DocumentRef.parse("Documentation/Runtime/Topic.md"))
+        refs = document_references(self.repository, Path("Documentation/Runtime/Topic.md"))
         assert refs.inbound[0][0].title == "Runtime"
 
     def test_single_file_and_excluded_roots(self, markdown_reads):
@@ -853,7 +887,7 @@ class TestOrdinaryDocumentation:
             encoding='utf-8',
         )
         documents = list_documents(self.repository, query='content browser deletion')
-        assert [document.ref.as_posix() for document in documents] == [
+        assert [document.path.as_posix() for document in documents] == [
             'Documentation/Runtime/ContentBrowser.md'
         ]
         assert documents[0].summary == (
@@ -889,7 +923,7 @@ class TestOrdinaryDocumentation:
         }.items():
             (runtime / name).write_text(text, encoding="utf-8")
         results = list_documents(self.repository, query="LOADING asset")
-        assert [doc.ref.path.name for doc in results] == [
+        assert [doc.path.name for doc in results] == [
             "D.md", "Loading.md", "B.md", "C.md", "Z.md", "A.md",
         ]
 
@@ -916,12 +950,12 @@ class TestOrdinaryDocumentation:
 
     def test_refs_reports_inbound_and_outbound_documents(self) -> None:
         references = document_references(
-            self.repository, DocumentRef.parse('Documentation/Runtime/Topic.md')
+            self.repository, Path('Documentation/Runtime/Topic.md')
         )
         assert [
-            document.ref.as_posix() for document, _ in references.inbound
+            document.path.as_posix() for document, _ in references.inbound
         ] == ['Documentation/Runtime/README.md']
-        assert references.outbound[0][0] == DocumentRef.parse(
+        assert references.outbound[0][0] == Path(
             'Documentation/Runtime/README.md'
         )
 
@@ -981,8 +1015,8 @@ class TestOrdinaryDocumentation:
         assert '"severity": "warning"' in output.getvalue()
 
     def test_move_and_refs_share_destinations_and_preserve_examples(self):
-        source = DocumentRef.parse("Documentation/Runtime/Topic.md")
-        destination = DocumentRef.parse("Documentation/Runtime/New Topic.md")
+        source = Path("Documentation/Runtime/Topic.md")
+        destination = Path("Documentation/Runtime/New Topic.md")
         examples = (
             "# Runtime\r\n~~~~md\r\n```\r\n~~~\r\n[Example](Topic.md)\r\n"
             "Documentation/Runtime/Topic.md\r\n~~~~\r\n"
@@ -1003,13 +1037,55 @@ class TestOrdinaryDocumentation:
         )).encode()
         assert [line for _, line in document_references(self.repository, destination).inbound] == [9, 10]
 
+    @pytest.mark.parametrize("invalid", [
+        "README.md", "Documentation/../README.md", "Documentation/Runtime/Note.txt",
+    ])
+    def test_document_paths_are_checked_before_discovery(self, invalid, markdown_reads):
+        for args in (["refs", invalid], ["move", "Documentation/Runtime/Topic.md", invalid]):
+            with pytest.raises(DocToolError, match="document paths"):
+                cli.run(args, repository_root=self.repository, stdout=io.StringIO(), stderr=io.StringIO())
+        assert not markdown_reads
+
+    def test_move_rejects_invalid_paths_from_direct_callers(self, markdown_reads):
+        source = self.topic.relative_to(self.repository)
+        destination = Path("Documentation/Runtime/New.md")
+        for path in (
+            self.topic, Path("Outside.md"), Path("Documentation/Runtime/../Topic.md"),
+            Path("Documentation/Note.txt"), Path("Documentation/Plans/Feature.md"),
+            Path("Documentation/AGENTS.md"),
+        ):
+            with pytest.raises(DocToolError, match="document paths|owning workflow"):
+                changes_module.prepare_move(self.repository, source=path, destination=destination)
+            with pytest.raises(DocToolError, match="document paths|owning workflow"):
+                changes_module.prepare_move(self.repository, source=source, destination=path)
+        assert not markdown_reads
+
+    @pytest.mark.parametrize("target, message", [
+        ("Outside.md", "outside Documentation"),
+        ("Documentation/Plans/Feature.md", "owning workflow"),
+    ])
+    def test_move_checks_resolved_destination(self, monkeypatch, target, message):
+        destination = Path("Documentation/Runtime/Alias.md")
+        resolve = Path.resolve
+
+        def resolve_alias(path, *args, **kwargs):
+            if path == self.repository / destination:
+                return self.repository / target
+            return resolve(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", resolve_alias)
+        with pytest.raises(DocToolError, match=message):
+            changes_module.prepare_move(
+                self.repository, source=self.topic.relative_to(self.repository), destination=destination,
+            )
+
     def test_move_rejects_new_reference_in_previously_unchanged_file(self):
         other = self.repository / "README.md"
         other.write_text("# Repository\n", encoding="utf-8")
         changes = changes_module.prepare_move(
             self.repository,
-            source=DocumentRef.parse("Documentation/Runtime/Topic.md"),
-            destination=DocumentRef.parse("Documentation/Runtime/New.md"),
+            source=Path("Documentation/Runtime/Topic.md"),
+            destination=Path("Documentation/Runtime/New.md"),
         )
         assert changes.reference_files == (self.index,)
         other.write_text("[Topic](Documentation/Runtime/Topic.md)\n", encoding="utf-8")
@@ -1019,8 +1095,8 @@ class TestOrdinaryDocumentation:
         assert "[Topic](Topic.md)" in self.index.read_text(encoding="utf-8")
 
     def test_move_repairs_links_and_is_fingerprint_checked(self) -> None:
-        source = DocumentRef.parse('Documentation/Runtime/Topic.md')
-        destination = DocumentRef.parse('Documentation/Runtime/Nested/Topic.md')
+        source = Path('Documentation/Runtime/Topic.md')
+        destination = Path('Documentation/Runtime/Nested/Topic.md')
         change_set = changes_module.prepare_move(
             self.repository,
             source=source,
@@ -1038,7 +1114,7 @@ class TestOrdinaryDocumentation:
         second = changes_module.prepare_move(
             self.repository,
             source=destination,
-            destination=DocumentRef.parse(
+            destination=Path(
                 'Documentation/Runtime/Nested/Renamed.md'
             ),
         )
@@ -1047,19 +1123,19 @@ class TestOrdinaryDocumentation:
             changes_module.apply_move(self.repository, second)
 
     def test_catalog_reflects_external_edits_between_calls(self):
-        ref = DocumentRef.parse("Documentation/Runtime/Topic.md")
+        ref = Path("Documentation/Runtime/Topic.md")
         assert load_document_catalog(self.repository).find(ref).title == "Topic"
         self.topic.write_text("# Updated\n", encoding="utf-8")
         assert load_document_catalog(self.repository).find(ref).title == "Updated"
 
     def test_apply_validates_written_files_after_previous_catalog_read(self) -> None:
         load_document_catalog(self.repository, include_archive=True)
-        destination = DocumentRef.parse(
+        destination = Path(
             'Documentation/Runtime/Nested/Topic.md'
         )
         change_set = changes_module.prepare_move(
             self.repository,
-            source=DocumentRef.parse('Documentation/Runtime/Topic.md'),
+            source=Path('Documentation/Runtime/Topic.md'),
             destination=destination,
         )
         invalid_changes = tuple(
@@ -1068,7 +1144,7 @@ class TestOrdinaryDocumentation:
                 content=b'# Topic\n\n[Missing](Missing.md)\n',
             )
             if change.destination
-            == self.repository / destination.path
+            == self.repository / destination
             else change
             for change in change_set.changes
         )
@@ -1080,7 +1156,7 @@ class TestOrdinaryDocumentation:
             )
 
         assert self.topic.exists()
-        assert not (self.repository / destination.path).exists()
+        assert not (self.repository / destination).exists()
 
     def test_move_command_applies_by_default_and_reports_validation(self) -> None:
         output = io.StringIO()

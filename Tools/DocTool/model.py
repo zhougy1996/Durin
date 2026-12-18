@@ -15,31 +15,20 @@ class DocumentKind(str, Enum):
     ROADMAP = "roadmap"
 
 
+class ValidationScope(str, Enum):
+    ALL = "all"
+    CHANGED = "changed"
+    ACTIVE = "active"
+    COMPLETED = "completed"
+    ARCHIVE = "archive"
+
+
+LIFECYCLE_SCOPES = (ValidationScope.ACTIVE, ValidationScope.COMPLETED, ValidationScope.ARCHIVE)
+
+
 class DiagnosticSeverity(str, Enum):
     ERROR = "error"
     WARNING = "warning"
-
-
-@dataclass(frozen=True)
-class DocumentRef:
-    path: Path
-
-    @classmethod
-    def parse(cls, value: str | Path) -> "DocumentRef":
-        path = Path(value)
-        if path.is_absolute():
-            raise ValueError("document paths must be repository-relative")
-        normalized = Path(*path.parts)
-        if not normalized.parts or normalized.parts[0] != "Documentation":
-            raise ValueError('document paths must be inside "Documentation"')
-        if ".." in normalized.parts:
-            raise ValueError("document paths must not leave Documentation")
-        if normalized.suffix.casefold() != ".md":
-            raise ValueError("document paths must use the .md extension")
-        return cls(normalized)
-
-    def as_posix(self) -> str:
-        return self.path.as_posix()
 
 
 @dataclass(frozen=True)
@@ -52,7 +41,7 @@ class DocumentLink:
 
 @dataclass(frozen=True)
 class Document:
-    ref: DocumentRef
+    path: Path
     kind: DocumentKind
     title: str
     links: tuple[DocumentLink, ...]
@@ -66,7 +55,7 @@ class Document:
 class DocumentReferences:
     document: Document
     inbound: tuple[tuple[Document, int], ...]
-    outbound: tuple[tuple[DocumentRef | None, int, str], ...]
+    outbound: tuple[tuple[Path | None, int, str], ...]
 
 
 @dataclass(frozen=True)
@@ -91,13 +80,13 @@ class DocumentCatalog:
     documents: tuple[Document, ...]
     diagnostics: tuple[Diagnostic, ...]
 
-    def find(self, ref: DocumentRef) -> Document | None:
-        key = ref.as_posix().casefold()
+    def find(self, path: Path) -> Document | None:
+        key = path.as_posix().casefold()
         return next(
             (
                 document
                 for document in self.documents
-                if document.ref.as_posix().casefold() == key
+                if document.path.as_posix().casefold() == key
             ),
             None,
         )

@@ -11,7 +11,7 @@ from . import DocToolError, catalog, validation
 from .archive import apply_lifecycle_archive, preview_lifecycle_archive
 from .changes import apply_move, prepare_move
 from .lifecycle import LIFECYCLES, filter_plans, load_catalog, render_plan_context
-from .model import Diagnostic, DiagnosticSeverity, DocumentKind, DocumentRef
+from .model import Diagnostic, DiagnosticSeverity, DocumentKind, ValidationScope
 from .rendering import (
     render_archive, render_change_set, render_diagnostics, render_documents,
     render_listing, render_references,
@@ -25,21 +25,13 @@ class CommandContext:
     stderr: TextIO
 
 
-def document_under(value: str | None) -> Path | None:
-    if value is None:
-        return None
-    path = Path(value)
-    if path.is_absolute() or ".." in path.parts:
-        raise DocToolError("--under must be a repository-relative path")
-    if not path.parts or path.parts[0] != "Documentation":
-        raise DocToolError('--under must select a path inside "Documentation"')
-    return path
-
-
 def list_documents(args: Namespace, ctx: CommandContext) -> int:
+    under = Path(args.under) if args.under is not None else None
+    if under is not None:
+        validation.check_document_path(under, allow_directory=True)
     documents = catalog.list_documents(
         ctx.repository_root,
-        under=document_under(args.under),
+        under=under,
         kinds=tuple(DocumentKind(kind) for kind in args.kinds or ()),
         query=getattr(args, "document_query", None),
         include_archive=args.include_archive,
@@ -53,9 +45,10 @@ def list_documents(args: Namespace, ctx: CommandContext) -> int:
 
 
 def references(args: Namespace, ctx: CommandContext) -> int:
+    path = Path(args.document_path)
+    validation.check_document_path(path)
     result = catalog.document_references(
-        ctx.repository_root,
-        DocumentRef.parse(args.document_path), include_archive=args.include_archive,
+        ctx.repository_root, path, include_archive=args.include_archive,
     )
     print(render_references(result, output_format=args.output_format), file=ctx.stdout)
     return 0
@@ -69,7 +62,7 @@ def _report(diagnostics: Sequence[Diagnostic], count: int, output_format: str, s
 def validate(args: Namespace, ctx: CommandContext) -> int:
     result = validation.validate(
         ctx.repository_root,
-        scope=validation.ValidationScope(args.scope), include_archive=args.include_archive,
+        scope=ValidationScope(args.scope), include_archive=args.include_archive,
         kinds=tuple(DocumentKind(kind) for kind in args.kinds or ()),
     )
     return _report(result.diagnostics, result.document_count, args.output_format, ctx.stdout)
@@ -78,8 +71,8 @@ def validate(args: Namespace, ctx: CommandContext) -> int:
 def move(args: Namespace, ctx: CommandContext) -> int:
     changes = prepare_move(
         ctx.repository_root,
-        source=DocumentRef.parse(args.source_path),
-        destination=DocumentRef.parse(args.destination_path),
+        source=Path(args.source_path),
+        destination=Path(args.destination_path),
     )
     if not args.dry_run:
         apply_move(ctx.repository_root, changes)
@@ -96,7 +89,7 @@ def lifecycle(args: Namespace, ctx: CommandContext) -> int:
     config = LIFECYCLES[label]
     directory = config.directory(ctx.repository_root)
     scope = args.scope
-    if action == "list" and scope == "archive" and not (args.query or "").strip():
+    if action == "list" and scope == ValidationScope.ARCHIVE and not (args.query or "").strip():
         raise DocToolError("archive listings require --query <title-or-filename>")
     query = args.plan_query if action == "context" else args.query
     catalog = load_catalog(
@@ -109,7 +102,7 @@ def lifecycle(args: Namespace, ctx: CommandContext) -> int:
     if not documents and (action == "context" or args.output_format == "markdown"):
         if query or action == "context":
             raise DocToolError(f"no {scope} {label}s match query {query!r}")
-        if scope == "completed":
+        if scope == ValidationScope.COMPLETED:
             print(f"No completed {label}s are awaiting archival.", file=ctx.stdout)
             return 0
         raise DocToolError(f"no {scope} {label}s found")

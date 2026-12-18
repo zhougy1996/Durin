@@ -3,23 +3,26 @@
 from __future__ import annotations
 
 import re
-import subprocess
 from collections.abc import Iterator
-from enum import Enum
 from pathlib import Path
 
 from . import DocToolError
 from .catalog import is_archived, load_document_catalog
+from .git import git_records
 from .lifecycle import LIFECYCLES, load_catalog
-from .model import Diagnostic, DiagnosticSeverity, Document, DocumentCatalog, DocumentKind, ValidationResult
+from .model import (
+    LIFECYCLE_SCOPES, Diagnostic, DiagnosticSeverity, Document, DocumentCatalog,
+    DocumentKind, ValidationResult, ValidationScope,
+)
 
 
-class ValidationScope(str, Enum):
-    ALL = "all"
-    CHANGED = "changed"
-    ACTIVE = "active"
-    COMPLETED = "completed"
-    ARCHIVE = "archive"
+def check_document_path(path: Path, *, allow_directory: bool = False) -> None:
+    if path.anchor or ".." in path.parts:
+        raise DocToolError("document paths must be repository-relative without '..'")
+    if not path.parts or path.parts[0] != "Documentation":
+        raise DocToolError('document paths must be inside "Documentation"')
+    if not allow_directory and path.suffix.casefold() != ".md":
+        raise DocToolError("document paths must use the .md extension")
 
 
 def validate(
@@ -29,8 +32,7 @@ def validate(
     include_archive: bool = False,
     kinds: tuple[DocumentKind, ...] = (),
 ) -> ValidationResult:
-    lifecycle_scope = scope not in {ValidationScope.ALL, ValidationScope.CHANGED}
-    if lifecycle_scope:
+    if scope in LIFECYCLE_SCOPES:
         if not kinds or any(kind.value not in LIFECYCLES for kind in kinds):
             raise DocToolError(f"--scope {scope.value} requires --kind plan or --kind roadmap")
         if include_archive and scope is not ValidationScope.ARCHIVE:
@@ -51,7 +53,7 @@ def _validate_catalog(catalog: DocumentCatalog, scope: ValidationScope) -> Valid
             code="doc.title.missing",
             severity=DiagnosticSeverity.ERROR,
             message="document must contain a level-one Markdown title",
-            path=doc.ref.path,
+            path=doc.path,
         )
         for doc in catalog.documents if not doc.title
     )
@@ -60,7 +62,7 @@ def _validate_catalog(catalog: DocumentCatalog, scope: ValidationScope) -> Valid
     selected: set[Path] = set()
     for config in LIFECYCLES.values():
         sources = {
-            catalog.repository_root / doc.ref.path: doc.search_text
+            catalog.repository_root / doc.path: doc.search_text
             for doc in catalog.documents if doc.kind.value == config.document_label
         }
         if not sources:
@@ -73,10 +75,10 @@ def _validate_catalog(catalog: DocumentCatalog, scope: ValidationScope) -> Valid
     documents = catalog.documents
     if scope is ValidationScope.ARCHIVE:
         # Current titles participate in uniqueness checks, but only archived files are audited.
-        documents = tuple(doc for doc in documents if is_archived(doc.ref.path))
+        documents = tuple(doc for doc in documents if is_archived(doc.path))
         diagnostics = [issue for issue in diagnostics if is_archived(issue.path) or issue.code == "doc.root.missing"]
     elif scope in {ValidationScope.ACTIVE, ValidationScope.COMPLETED}:
-        documents = tuple(doc for doc in documents if doc.ref.path in selected)
+        documents = tuple(doc for doc in documents if doc.path in selected)
 
     for document in documents:
         diagnostics.extend(_link_diagnostics(catalog.repository_root, document))
@@ -86,7 +88,7 @@ def _validate_catalog(catalog: DocumentCatalog, scope: ValidationScope) -> Valid
 
 
 def _link_diagnostics(repository: Path, document: Document) -> Iterator[Diagnostic]:
-    path = document.ref.path
+    path = document.path
     for link in document.links:
         if link.external or link.target.startswith(("#", "?")):
             continue
@@ -113,62 +115,27 @@ def _investigation_diagnostics(document: Document) -> Iterator[Diagnostic]:
             code="doc.investigation.status_missing",
             severity=DiagnosticSeverity.ERROR,
             message="investigation must declare a bold Status field",
-            path=document.ref.path,
+            path=document.path,
         )
     if not re.search(r"^\*\*Last reviewed:\*\*\s+\d{4}-\d{2}-\d{2}$", text, re.MULTILINE):
         yield Diagnostic(
             code="doc.investigation.reviewed_missing",
             severity=DiagnosticSeverity.ERROR,
             message="investigation must declare a Last reviewed date",
-            path=document.ref.path,
+            path=document.path,
         )
 
 
 def _changed_document_paths(repository_root: Path) -> set[Path]:
-    result = subprocess.run(
-        [
-            "git",
-            "-c",
-            f"safe.directory={repository_root.resolve().as_posix()}",
-            "-C",
-            str(repository_root),
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=all",
-            "-z",
-            "--",
-            "Documentation",
-        ],
-        check=False,
-        capture_output=True,
+    entries = git_records(
+        repository_root, "status", "--porcelain=v1", "--untracked-files=all", "--", "Documentation",
+        purpose="changed documents",
     )
-    if result.returncode != 0:
-        detail = (
-            result.stderr.decode(errors="replace").strip()
-            or "git status failed"
-        )
-        raise DocToolError(
-            f"could not discover changed documents: {detail}"
-        )
     paths: set[Path] = set()
-    entries = result.stdout.split(b"\0")
-    index = 0
-    while index < len(entries):
-        entry = entries[index]
-        index += 1
-        if not entry:
-            continue
-        decoded = entry.decode(errors="replace")
-        status = decoded[:2]
-        path_values = [decoded[3:]]
+    for entry in entries:
+        status = entry[:2]
+        paths.add(Path(entry[3:]))
+        # With -z, renames and copies store the original path in the next record.
         if "R" in status or "C" in status:
-            if index < len(entries):
-                path_values.append(
-                    entries[index].decode(errors="replace")
-                )
-                index += 1
-        for path_text in path_values:
-            path = Path(path_text)
-            if path.suffix.casefold() == ".md":
-                paths.add(path)
-    return paths
+            paths.add(Path(next(entries, "")))
+    return {path for path in paths if path.suffix.casefold() == ".md"}

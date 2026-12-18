@@ -3,15 +3,16 @@ from __future__ import annotations
 from durin_cli.specification import ArgumentSpec, CommandSpec, argument
 from durin_cli.options import DRY_RUN
 
-from .model import DocumentKind
+from .model import LIFECYCLE_SCOPES, DocumentKind, ValidationScope
 
 
 OUTPUT = argument("--format", choices=("markdown", "json"), default="markdown", dest="output_format")
-LIST_SCOPES = ("active", "completed", "archive")
+LIST_SCOPES = tuple(scope.value for scope in LIFECYCLE_SCOPES)
+VALIDATION_SCOPES = tuple(scope.value for scope in ValidationScope)
 DOCUMENT_KINDS = tuple(kind.value for kind in DocumentKind)
 
 PLAN_LIST_ARGUMENTS = (
-    argument("--scope", choices=LIST_SCOPES, default="active"),
+    argument("--scope", choices=LIST_SCOPES, default=ValidationScope.ACTIVE.value),
     argument("--query", help="filter by title or filename (required for archive)"),
 )
 PLAN_ARCHIVE_ARGUMENTS = (
@@ -36,7 +37,7 @@ def lifecycle_command(name: str, summary: str) -> CommandSpec:
         commands.append(command(
             "context", "show compact implementation context for one plan", "lifecycle",
             argument("plan_query", metavar="QUERY"),
-            argument("--scope", choices=(*LIST_SCOPES, "all"), default="active"),
+            argument("--scope", choices=(*LIST_SCOPES, ValidationScope.ALL.value), default=ValidationScope.ACTIVE.value),
         ))
     return CommandSpec(
         name, summary, default_subcommand="list",
@@ -79,7 +80,7 @@ def command_spec() -> CommandSpec:
             command(
                 "validate", "validate repository documentation", "validate",
                 DOCUMENT_KIND,
-                argument("--scope", choices=("all", "changed", "active", "completed", "archive"), default="all",
+                argument("--scope", choices=VALIDATION_SCOPES, default=ValidationScope.ALL.value,
                          help="active, completed and archive require --kind plan or --kind roadmap"),
                 DOCUMENT_ARCHIVE,
             ),

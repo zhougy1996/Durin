@@ -15,7 +15,6 @@ from .model import (
     Document,
     DocumentCatalog,
     DocumentKind,
-    DocumentRef,
     DocumentReferences,
     infer_document_kind,
 )
@@ -68,7 +67,7 @@ def _parse_document(
     keywords_match = KEYWORDS_PATTERN.search(metadata_text)
     return (
         Document(
-            ref=DocumentRef(relative_path),
+            path=relative_path,
             kind=infer_document_kind(relative_path),
             title=title,
             links=links,
@@ -95,7 +94,7 @@ def _parse_document(
 
 def _search_rank(document: Document, terms: set[str]) -> tuple[int, int] | None:
     """Prefer earlier fields, then fewer terms missing from the title and path."""
-    heading = f"{document.title} {document.ref.as_posix()}".casefold()
+    heading = f"{document.title} {document.path.as_posix()}".casefold()
     missing = {term for term in terms if term not in heading}
     if not missing:
         return (0, 0)
@@ -162,7 +161,7 @@ def list_documents(
         rank = _search_rank(document, terms) if terms else (0, 0)
         if rank is not None:
             ranked.append((rank, document))
-    ranked.sort(key=lambda item: (item[0], item[1].ref.as_posix().casefold()))
+    ranked.sort(key=lambda item: (item[0], item[1].path.as_posix().casefold()))
     return tuple(document for _, document in ranked)
 
 
@@ -207,22 +206,22 @@ def load_document_catalog(
 
 def document_references(
     repository_root: Path,
-    ref: DocumentRef,
+    path: Path,
     *,
     include_archive: bool = False,
 ) -> DocumentReferences:
     catalog = load_document_catalog(repository_root, include_archive=include_archive)
-    document = catalog.find(ref)
+    document = catalog.find(path)
     if document is None:
-        raise DocToolError(f'document was not found: "{ref.as_posix()}"')
+        raise DocToolError(f'document was not found: "{path.as_posix()}"')
     inbound: list[tuple[Document, int]] = []
     for candidate in catalog.documents:
         for link in candidate.links:
-            if link.resolved_path == ref.path:
+            if link.resolved_path == document.path:
                 inbound.append((candidate, link.line))
     outbound = tuple(
         (
-            DocumentRef(link.resolved_path)
+            link.resolved_path
             if link.resolved_path is not None
             and link.resolved_path.parts
             and link.resolved_path.parts[0] == "Documentation"

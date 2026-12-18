@@ -27,7 +27,7 @@ def render_documents(
                 "schemaVersion": 1,
                 "documents": [
                     {
-                        "path": document.ref.as_posix(),
+                        "path": document.path.as_posix(),
                         "title": document.title,
                         "kind": document.kind.value,
                         **(
@@ -51,7 +51,7 @@ def render_documents(
         "| --- | --- | --- | --- |",
     ]
     lines.extend(
-        f"| [{markdown_cell(document.title)}]({document.ref.as_posix()}) | "
+        f"| [{markdown_cell(document.title)}]({document.path.as_posix()}) | "
         f"{document.kind.value} | {markdown_cell(document.summary)} | "
         f"{markdown_cell(', '.join(document.modules))} |"
         for document in documents
@@ -113,36 +113,36 @@ def render_references(
         return json.dumps(
             {
                 "schemaVersion": 1,
-                "document": references.document.ref.as_posix(),
+                "document": references.document.path.as_posix(),
                 "inbound": [
                     {
-                        "path": document.ref.as_posix(),
+                        "path": document.path.as_posix(),
                         "line": line,
                     }
                     for document, line in references.inbound
                 ],
                 "outbound": [
                     {
-                        "path": ref.as_posix() if ref is not None else None,
+                        "path": path.as_posix() if path is not None else None,
                         "line": line,
                         "target": target,
                     }
-                    for ref, line, target in references.outbound
+                    for path, line, target in references.outbound
                 ],
             },
             indent=2,
         )
-    lines = [f"References for {references.document.ref.as_posix()}:", "Inbound:"]
+    lines = [f"References for {references.document.path.as_posix()}:", "Inbound:"]
     lines.extend(
-        f"  {document.ref.as_posix()}:{line}"
+        f"  {document.path.as_posix()}:{line}"
         for document, line in references.inbound
     )
     if not references.inbound:
         lines.append("  none")
     lines.append("Outbound:")
     lines.extend(
-        f"  {(ref.as_posix() if ref is not None else target)}:{line}"
-        for ref, line, target in references.outbound
+        f"  {(path.as_posix() if path is not None else target)}:{line}"
+        for path, line, target in references.outbound
     )
     if not references.outbound:
         lines.append("  none")
