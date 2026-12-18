@@ -2,9 +2,9 @@
 
 Summary: Simplify C++ rendering test fixtures by sharing stable services, keeping mutable state local and removing redundant lifecycle checks.
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-19
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-18
 
 ## Current Status
@@ -174,7 +174,7 @@ Stage 6 on top of `b84d9af61` (same preset and GPU)
   covering cold and warm generation, unloaded package browsing, scene
   lifetime, manager shutdown and editor reopening.
 
-Final coverage
+Stage 6 acceptance at `c701f1a07`
 
 - Reused the results above for `529a09b09`, `9eaf950c9`, `7c84a9cde`
   and `b84d9af61` outside the targets retested by subsequent stages.
@@ -184,6 +184,59 @@ Final coverage
 - Ordinary tests delegate queue, device and renderer lifetimes to fixtures.
   No fixture variants or device starts were added overall. The only case
   removed was the redundant statistics snapshot. No failures became skips.
+
+### Follow-up cleanup
+
+From `8d8775805` through `b993c1419`, the remaining work focused on
+service ownership and isolation between cases.
+
+- `FEngineTestEnvironment` restores the previous `GEngine` and shuts down
+  only the default materials it initialized. `FRenderSceneHarness` releases
+  the scene, waits for rendering and collects garbage while its engine is
+  still alive. Its destructor replaced 41 explicit shutdown calls.
+- `FRenderingThreadEnvironment` owns the target's queue and flushes it
+  after each case. Material tests use plain `TEST` cases. The preview
+  harness and `ReadMaterialProxy` reuse the queue. Explicit waits remain
+  where commands borrow local data or tests check ordering. Mixed targets
+  keep suite ownership so stopped-queue cases can run.
+- Material compilation, editing and qualification targets share
+  `FMaterialCompileTestEnvironments`. The compiler registers once and
+  drains before queue shutdown. Material cook cases share the renderer
+  and queue while releasing cooked package references between runs.
+  Four static mesh targets use shared task, asset, compiler and queue
+  environments. Sixteen targets use `FAssetForgeBuiltinsEnvironment`.
+- Cached thumbnail assets restore their mount in a fresh registry, covered
+  by `CachedAssetsResolveInFreshMountRegistry`. The audit fixture drains
+  mount notifications before measuring publication by the audit.
+- Shuffle seed `42143` exposed a scene import dependency. The provider
+  shutdown test left `AssetForgeBuiltins` in `StoppedMapped`, so a later
+  glTF import could not load it again in that process. The shutdown
+  assertions now run in a child process. The module manager is unchanged.
+
+### Final regression
+
+On `Win64-Debug-DurinEditor`, **44 targets passed all 1,803 cases with
+zero skips**. The ordinary run at `cb54acd3a` covered 27 targets without
+device initialization (1,595 cases) and 17 Vulkan targets (208 cases).
+Only `SceneImportTests` changed at `b993c1419`. The total uses the 43
+unchanged results and the fresh 48-case ordinary run. The failing pair
+in shutdown-first order and all 48 cases shuffled with seed `42143`
+also passed after the fix.
+
+| Ordinary run metric | Baseline at `2a060576d` | Final |
+| --- | ---: | ---: |
+| RendererSceneContractTests thread starts | 80 | 2 |
+| RendererRDGAllocatorTests thread starts | 8 | 1 |
+| MaterialRuntimeTests thread starts | 81 | 1 |
+| VolumetricCloudSceneContractTests thread starts | 3 | 1 |
+| VulkanRHIIntegrationTests device initializations | 66 | 64 |
+
+Additional isolation checks passed separately from the total above.
+Five material targets ran 328 cases twice with seeds `42137` and `42138`
+at `9a952bf69`. All six cook cases passed with both seeds at `59a617243`.
+At `cb54acd3a`, three audit targets passed 119 cases in ordinary and
+shuffled order (seed `42137`), and 13 audit cases passed 100 shuffled
+iterations. Metal and cooked game presets remain unverified.
 
 ## Goal
 
@@ -200,8 +253,8 @@ Avoid a fixture registry, ownership negotiation, new configuration matrices
 and general cleanup stacks. Reject a migration that only moves a few lines
 into an equally specialized abstraction.
 
-Use the [build workflow](../Agents/BuildAndRun.md) and
-[test workflow](../Agents/Testing.md) for target selection and result reuse.
+Use the [build workflow](../../../Agents/BuildAndRun.md) and
+[test workflow](../../../Agents/Testing.md) for target selection and result reuse.
 For each change to shared state, run affected ordinary targets in one process
 per target in normal and shuffled order. Record the seed and verify case
 counts, skips and relevant log output. Exercise affected cases individually
@@ -336,6 +389,6 @@ Depends on Stage 0. Review candidate deletions alongside Stage 2.
 - [x] Check that ordinary cases need fewer manual lifecycle steps and that
   fixture variants or device starts have not grown without justification.
   Verify no failures were converted to skips.
-- [x] Update [rendering fixture guidance](../Development/Build/NativeTestAuthoring.md#rendering-and-editor-fixtures)
+- [x] Update [rendering fixture guidance](../../../Development/Build/NativeTestAuthoring.md#rendering-and-editor-fixtures)
   for lasting changes. Validate documentation and close the plan under the
-  [plan lifecycle rules](AGENTS.md).
+  [plan lifecycle rules](../../AGENTS.md).
