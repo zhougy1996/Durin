@@ -28,7 +28,6 @@
 #include "SceneView.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Texture/TextureCube.h"
-#include "Texture/TextureCubeRenderResource.h"
 
 #include <gtest/gtest.h>
 #include <glm/gtc/matrix_transform.hpp>

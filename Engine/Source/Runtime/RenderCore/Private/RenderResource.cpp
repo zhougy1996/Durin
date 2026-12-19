@@ -321,6 +321,7 @@ namespace Durin
 	{
 		check(IsInRenderingThread());
 		TextureReference->ResetToFallbackIfMatches_RenderThread(TextureRHI.GetReference());
+		SamplerStateRHI = nullptr;
 		TextureRHI = nullptr;
 	}
 

@@ -82,7 +82,6 @@ namespace Durin
 		EmptyWaterData = nullptr;
 		DefaultTextures.ReleaseResources_RenderThread();
 		EnvironmentLighting.ReleaseResources_RenderThread(FRHICommandListImmediate::Get());
-		SurfaceMaterials.ReleaseResources_RenderThread();
 		RendererPrivate::FCachedMeshDrawCommandStorage::ReleaseRHIForAllResources();
 		FMaterialRenderProxy::ReleaseRHIForAllResources();
 		FUniformBuffer::ReleaseRHIForAllResources();

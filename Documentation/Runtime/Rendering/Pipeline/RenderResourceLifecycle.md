@@ -4,7 +4,7 @@ Summary: Define RenderCore resource state, deferred C++ cleanup, producer teardo
 
 Modules: RenderCore, Engine, Renderer, MonaImGui
 
-Last reviewed: 2026-12-15
+Last reviewed: 2026-12-19
 
 Scene-owned Primitive/Instance buffer mirrors, upload transactions and native
 recovery follow [Persistent GPU scene storage](../Scene/GPUScene.md). This owner
@@ -47,11 +47,19 @@ reference initialization and releases it before the final RHI flush.
 `ReleaseRHI` resets the target and drops the owner's handle. Renderer owns
 the typed material defaults, including the white and black cubes.
 
-RenderCore creates shared loading textures on first use and releases them
-before the final RHI flush. Pending 2D and cube loads own distinct resource
-objects sharing those allocations. Proxy and real objects use the same
-initialization, publication, fence and release path. Fixed-input readers
+Engine strongly retains transient Texture2D and TextureCube defaults for
+the device lifetime. Each default installs immutable platform data before
+`UpdateResource`, so it cannot recursively request a proxy. Its initialization
+precedes the first borrower. Proxies borrow the typed resource pointer and
+retain the RHI texture and sampler during initialization. Fixed-input readers
 check `IsProxy()` before consuming a completed resource.
+
+The main loop releases default resources and drops the strong pointers
+before object shutdown, while the render queue still accepts work. Tests
+that own a rendering environment perform that cleanup in their fixture.
+RenderCore caches sampler states by the complete RHI
+description on the render thread and clears the cache before the last
+RHI flush. Shader reload does not invalidate the cache.
 
 Texture assets apply this rule to their stable `FTextureReference` and concrete
 `FTextureResource` ownership. Their publication, replacement, invalidation, and

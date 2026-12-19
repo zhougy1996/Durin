@@ -2906,6 +2906,17 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 	EXPECT_FLOAT_EQ(Texture->GetAlphaCoverageThreshold(), 0.5f);
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 
+	const auto DataBeforeFilter = Texture->GetPlatformDataShared();
+	auto* Filter = Texture->GetClass()->FindPropertyByName("Filter");
+	ASSERT_NE(Filter, nullptr);
+	ASSERT_TRUE(PropertyView.SubmitPropertyValueEdit(Context,
+		Durin::FPropertyEditTarget::ForMember(Texture, Filter),
+		[](Durin::FProperty* Property, void* Container, uint32 Index) {
+			static_cast<Durin::FEnumProperty*>(Property)->SetValueFromUInt64(
+				Container, static_cast<uint64>(Durin::ETextureFilter::Nearest), Index);
+		}, false)) << Error;
+	EXPECT_EQ(Texture->Filter, Durin::ETextureFilter::Nearest);
+	EXPECT_EQ(Texture->GetPlatformDataShared(), DataBeforeFilter);
 	Transactions->Reset();
 	Durin::FPackagePath AssetPath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/Transactional", AssetPath));

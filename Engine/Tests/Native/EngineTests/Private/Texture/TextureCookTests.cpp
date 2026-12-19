@@ -2,7 +2,7 @@
 #include "NativeTestEnvironments.h"
 #include "NativeAssetEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "NativeRenderingThreadEnvironment.h"
+#include "NativeRenderingEnvironment.h"
 #include "NativeRHIEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeTestEnvironmentVariable.h"
@@ -46,7 +46,6 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Modules/ModuleManager.h"
-#include "Modules/ModuleTestSupport.h"
 #include "NativeTestSupport.h"
 #include "RendererModule.h"
 #include "RHICommandList.h"
@@ -259,6 +258,9 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(Import) << Import.Message;
 	ASSERT_NE(Import.Asset, nullptr);
 	ASSERT_NE(Import.Asset->GetPlatformData(), nullptr);
+	Import.Asset->Filter = Durin::ETextureFilter::Nearest;
+	Import.Asset->AddressX = Durin::ETextureAddress::Mirror;
+	Import.Asset->AddressY = Durin::ETextureAddress::Clamp;
 	const Durin::FTexturePlatformData ExpectedPlatformData = *Import.Asset->GetPlatformData();
 	const Durin::FXxHash128 SourceIdentityBeforeCook =
 		Import.Asset->GetSource().GetIdentity();
@@ -272,8 +274,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	std::optional<Durin::Testing::FScopedRHIEnvironment> DeviceScope(
-		std::in_place, Durin::ERHIInitializationMode::Headless);
+	std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering(std::in_place);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	// Compile the sampling fixture while authored shaders are available.
 	Durin::TStrongObjectPtr<Durin::DMaterial> SampleMaterial(Durin::NewObject<Durin::DMaterial>());
@@ -383,7 +384,6 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_EQ(CookedAssetData->TopLevelAssets.size(), 1u);
 	const Durin::FTopLevelAssetPath CookedAssetPath =
 		CookedAssetData->TopLevelAssets.front().AssetPath;
-	std::optional<Durin::Testing::FScopedRenderingThread> QueueScope(std::in_place);
 	Durin::EnqueueRenderCommand("BeginCookedTextureUploadFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {
 			CommandList.SwitchPipeline(Durin::ERHIPipeline::Graphics);
@@ -396,7 +396,16 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(LoadResult) << (LoadResultError ? LoadResultError->ToString() : "");
 	ASSERT_NE(CookedTexture, nullptr);
 	ASSERT_TRUE(CookedTexture->GetResource());
-	EXPECT_TRUE(CookedTexture->GetResource()->IsProxy());
+	EXPECT_EQ(CookedTexture->Filter, Durin::ETextureFilter::Nearest);
+	EXPECT_EQ(CookedTexture->AddressX, Durin::ETextureAddress::Mirror);
+	EXPECT_EQ(CookedTexture->AddressY, Durin::ETextureAddress::Clamp);
+	const auto* Proxy = static_cast<const Durin::FTexture2DResource*>(CookedTexture->GetResource());
+	ASSERT_TRUE(Proxy->IsProxy());
+	const auto* Default = Proxy->GetProxiedResource();
+	ASSERT_NE(Default, nullptr);
+	EXPECT_FALSE(Default->IsProxy());
+	EXPECT_EQ(Proxy->GetSizeX(), 2u);
+	EXPECT_EQ(Proxy->GetSizeY(), 2u);
 	auto TextureReference = CookedTexture->GetTextureReferenceRHI();
 	ASSERT_TRUE(TextureReference);
 	const auto BulkStateBeforeGet = CookedTexture->GetCookedPlatformData().GetState();
@@ -413,10 +422,12 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	const_cast<Durin::FBulkData&>(Invalidated->GetCookedPlatformData()) = CookedTexture->GetCookedPlatformData();
 	Invalidated->PostLoad();
 	ASSERT_TRUE(Invalidated->GetResource());
-	EXPECT_TRUE(Invalidated->GetResource()->IsProxy());
+	EXPECT_EQ(static_cast<const Durin::FTexture2DResource*>(Invalidated->GetResource())->GetProxiedResource(), Default);
 	EXPECT_NE(Invalidated->GetResource(), CookedTexture->GetResource());
 	Durin::EnqueueRenderCommand("CheckSharedTextureProxy",
-		[TextureReference, Other = Invalidated->GetTextureReferenceRHI()](Durin::FRHICommandListImmediate&) {
+		[Proxy, Default, TextureReference, Other = Invalidated->GetTextureReferenceRHI()](Durin::FRHICommandListImmediate&) {
+			EXPECT_EQ(Proxy->GetSamplerStateRHI(), Default->GetSamplerStateRHI());
+			EXPECT_EQ(Proxy->GetSamplerStateRHI(), Durin::FTextureResource::GetOrCreateSamplerState(Durin::FRHISamplerDesc::LinearRepeat()));
 			ASSERT_NE(TextureReference, Other);
 			EXPECT_FALSE(TextureReference->IsDefaultTexture());
 			EXPECT_EQ(TextureReference->GetReferencedTexture_RenderThread(), Other->GetReferencedTexture_RenderThread());
@@ -453,6 +464,16 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	}
 	ASSERT_TRUE(CookedTexture->GetResource());
 	EXPECT_FALSE(CookedTexture->GetResource()->IsProxy());
+	EXPECT_EQ(CookedTexture->GetTextureReferenceRHI(), TextureReference);
+	Durin::EnqueueRenderCommand("CheckInstalledSampler", [Default, Real = CookedTexture->GetResource()](Durin::FRHICommandListImmediate&) {
+		auto Desc = Durin::FRHISamplerDesc::PointRepeat();
+		Desc.AddressU = Durin::ESamplerAddressMode::MirroredRepeat;
+		Desc.AddressV = Durin::ESamplerAddressMode::ClampToEdge;
+		EXPECT_NE(Real->GetSamplerStateRHI(), Default->GetSamplerStateRHI());
+		EXPECT_EQ(Real->GetSamplerStateRHI(), Durin::FTextureResource::GetOrCreateSamplerState(Desc));
+		Desc.MaxLod = 0;
+		EXPECT_NE(Real->GetSamplerStateRHI(), Durin::FTextureResource::GetOrCreateSamplerState(Desc));
+	});
 	ASSERT_TRUE(CookedTexture->HasPlatformData()); // PostLoad finishes without MapChange or a blocking getter.
 	ASSERT_TRUE(static_cast<Durin::DTexture&>(*CookedTexture).FinishCachePlatformData());
 	ASSERT_NE(CookedTexture->GetPlatformData(), nullptr);
@@ -474,6 +495,8 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	EXPECT_FALSE(Invalidated->HasPendingRenderResourceInitialization());
 	EXPECT_EQ(Invalidated->GetResource(), nullptr);
 	Invalidated->BeginCachePlatformData();
+	ASSERT_TRUE(Invalidated->GetResource());
+	EXPECT_EQ(static_cast<const Durin::FTexture2DResource*>(Invalidated->GetResource())->GetProxiedResource(), Default);
 	const auto RetriedRequest = Durin::FTextureCookTestAccess::GetCookedLoad(*Invalidated);
 	ASSERT_TRUE(RetriedRequest);
 	EXPECT_FALSE(Invalidated->FinishCachePlatformData(0.0));
@@ -494,9 +517,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	EXPECT_EQ(Invalidated->GetPlatformDataShared(), InstalledRetry); // Late wakeup does not install twice.
 	auto* Retired = Invalidated.Get(); Invalidated.Reset(); Durin::MarkAsGarbage(Retired); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-	Durin::FRendererModule Renderer;
-	Durin::FModuleTestHarness RendererLifecycle("TextureCookRendererTest");
-	RendererLifecycle.Start(Renderer);
+	auto& Renderer = Rendering->GetRenderer();
 	Durin::FScenePtr SceneOwner = Renderer.CreateScene();
 	auto& Scene = static_cast<Durin::FScene&>(*SceneOwner);
 	auto* SampleMesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -622,6 +643,16 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	const std::array InvalidBytes{std::byte{0}};
 	auto InvalidCookedData = Durin::FBulkData::TryCreateDetached(InvalidBytes);
 	ASSERT_TRUE(InvalidCookedData);
+	// A failed first load retains its proxy until GC. A failed reload keeps the real allocation.
+	auto* Failed = Durin::NewObject<Durin::DTexture2D>();
+	const_cast<Durin::FBulkData&>(Failed->GetCookedPlatformData()) = *InvalidCookedData;
+	Failed->PostLoad();
+	EXPECT_FALSE(Failed->FinishCachePlatformData(10.0));
+	Durin::FlushRenderingCommands();
+	ASSERT_TRUE(Failed->GetResource());
+	EXPECT_TRUE(Failed->GetResource()->IsProxy());
+	EXPECT_TRUE(Failed->GetResource()->GetTextureRHI_GameThread());
+	Durin::MarkAsGarbage(Failed);
 	const_cast<Durin::FBulkData&>(CookedTexture->GetCookedPlatformData()) = std::move(*InvalidCookedData);
 	CookedTexture->PostLoad();
 	EXPECT_FALSE(CookedTexture->FinishCachePlatformData(10.0));
@@ -644,16 +675,13 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(CookedPath));
 	CookedTexture = nullptr;
-	ASSERT_TRUE(AssetRuntime.Restore());
 	Durin::EnqueueRenderCommand("RetireCookedTextureResource",
 		[Reference = std::move(TextureReference)](
 			Durin::FRHICommandListImmediate&) {});
 	Durin::FlushRenderingCommands();
-	RendererLifecycle.Shutdown();
-	Durin::FlushRenderingCommands();
-	QueueScope.reset();
-	Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
-	DeviceScope.reset();
+	Rendering.reset();
+	EXPECT_EQ(Durin::GetNumInitializedRenderResources(), 0u);
+	ASSERT_TRUE(AssetRuntime.Restore());
 	ASSERT_TRUE(std::filesystem::remove(CookRoot / "Game/CookedTexture.dbulk"));
 	Durin::Testing::RegisterMountPointForTests(
 		"/Game/", (CookRoot / "Game").generic_string() + "/");
@@ -730,9 +758,9 @@ namespace
 		Durin::FTextureReference UploadReference;
 		std::unique_ptr<Durin::FTextureResource> UploadedResource;
 		if constexpr (std::is_same_v<TTexture, Durin::DTexture2D>)
-			UploadedResource = std::make_unique<Durin::FTexture2DResource>(&UploadReference, UploadInput);
+			UploadedResource = std::make_unique<Durin::FTexture2DResource>(&UploadReference, UploadInput, *Texture);
 		else if constexpr (std::is_same_v<TTexture, Durin::DTextureCube>)
-			UploadedResource = std::make_unique<Durin::FTextureCubeResource>(&UploadReference, UploadInput);
+			UploadedResource = std::make_unique<Durin::FTextureCubeResource>(&UploadReference, UploadInput, *Texture);
 		else
 			UploadedResource = std::make_unique<Durin::FVolumeTextureResource>(&UploadReference, UploadInput);
 		UploadInput.reset();

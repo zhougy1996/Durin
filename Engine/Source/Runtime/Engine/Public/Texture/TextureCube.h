@@ -6,6 +6,7 @@
 #include "Texture/TextureBuildOperation.h"
 #include "RHIDefinitions.h"
 #include "Texture/Texture.h"
+#include "Texture/TextureDefines.h"
 #include "Texture/TextureSource.h"
 #include "Texture/TextureCubeData.h"
 
@@ -49,6 +50,9 @@ namespace Durin
 			uint32 InOriginalSourceWidth, uint32 InOriginalSourceHeight,
 			bool bInSRGB, ETextureCubeOutput InOutput = ETextureCubeOutput::LDR) -> void;
 #endif
+		DPROPERTY()
+		ETextureFilter Filter = ETextureFilter::Default;
+
 		auto IsSRGB() const -> bool { return bSRGB; }
 
 		ENGINE_API auto GetSizeX() const -> uint32;

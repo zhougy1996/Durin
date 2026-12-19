@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -515,8 +515,9 @@ binding. A compatible allocation replacement requires no Uniform update
 or material proxy scan. During an admitted first asynchronous load,
 the reference already points to a shared, dimension-compatible texture.
 Completing the upload changes the target for subsequent recordings. The
-sampler still comes from the material field. Uniform data and cached draw
-commands remain valid. A field evaluated before load admission or without
+sampler description still comes from the material field. Surface materials
+and texture resources reuse the same RenderCore sampler for identical
+descriptions. Uniform data and cached draw commands remain valid. A field evaluated before load admission or without
 a compatible reference still needs reevaluation if it bound a concrete default.
 
 Explicit release ends use of the allocation. Before drawing again, queue

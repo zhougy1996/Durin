@@ -32,7 +32,6 @@
 #include "Texture/TextureCube.h"
 #include "Texture/TextureSource.h"
 #include "Texture/TextureCubeBuild.h"
-#include "Texture/TextureCubeRenderResource.h"
 #include "Texture/TextureDerivedData.h"
 #include "Asset/AssetCompilingManager.h"
 

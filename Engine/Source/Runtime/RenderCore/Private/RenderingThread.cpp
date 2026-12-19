@@ -9,7 +9,6 @@
 
 #include "RHI.h"
 #include "RHITextureReference.h"
-#include "TextureProxy.h"
 #include "RHITransition.h"
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
@@ -20,11 +19,10 @@ namespace Durin
 {
 	namespace
 	{
-		std::array<FTextureRHIRef, static_cast<size_t>(ETextureProxy::Count)> TextureProxies;
-
+		std::map<FRHISamplerDesc, FSamplerRHIRef> TextureSamplers;
 		auto CheckRenderingThreadShutdown() -> void
 		{
-			TextureProxies = {};
+			TextureSamplers.clear();
 			FRHITextureReference::DefaultTexture = nullptr;
 			const bool bResourcesReleased =
 				ValidateRenderResourceShutdown_RenderThread();
@@ -241,30 +239,18 @@ namespace Durin
 		}
 	} // namespace FFrameSync
 
-	auto GetTextureProxy_RenderThread(FRHICommandListImmediate& Commands,
-		ETextureProxy Kind) -> const FTextureRHIRef&
+	auto FTextureResource::GetOrCreateSamplerState(const FRHISamplerDesc& Desc) -> FRHISampler*
 	{
-		check(IsInRenderingThread() && Kind < ETextureProxy::Count);
-		auto& Texture = TextureProxies[static_cast<size_t>(Kind)];
-		if (Texture) return Texture;
-
-		using FPixel = std::array<uint8, 4>;
-		constexpr FPixel Light{200, 200, 200, 128}, Dark{128, 128, 128, 128};
-		std::array<FPixel, 4> Pixels{Light, Dark, Dark, Light};
-		if (Kind == ETextureProxy::Normal) Pixels.fill({128, 128, 255, 255});
-		if (Kind == ETextureProxy::DataMask) Pixels.fill({0, 0, 0, 0});
-
-		const bool Cube = Kind == ETextureProxy::Cube;
-		auto Desc = Cube ? FRHITextureCreateDesc::CreateCube("AsyncCubeProxy").SetExtent(2).SetFormat(EPixelFormat::RGBA8_UNORM)
-			: FRHITextureCreateDesc::Create2D("AsyncTextureProxy", 2, 2, EPixelFormat::RGBA8_UNORM);
-		Texture = GDynamicRHI->RHICreateTexture(Commands, Desc.SetFlags(ETextureCreateFlags::ShaderResource));
-		require(Texture);
-		const uint32 Slices = Cube ? TextureCubeFaceCount : 1;
-		for (uint32 Slice = 0; Slice < Slices; ++Slice)
-			Commands.UpdateTexture2D(Texture, 0, Slice, {0, 0, 0, 0, 2, 2}, 2 * sizeof(FPixel), std::as_bytes(std::span(Pixels)));
-		Commands.Transition(std::array{FRHITransitionInfo::Whole(
-			Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
-		return Texture;
+		check(IsInRenderingThread());
+		require(std::isfinite(Desc.MipLodBias) && std::isfinite(Desc.MaxAnisotropy)
+			&& std::isfinite(Desc.MinLod) && std::isfinite(Desc.MaxLod));
+		auto [Entry, Inserted] = TextureSamplers.try_emplace(Desc);
+		if (Inserted)
+		{
+			Entry->second = RHICreateSampler(Desc);
+			require(Entry->second);
+		}
+		return Entry->second.GetReference();
 	}
 
 	auto InitRenderingThread() -> void

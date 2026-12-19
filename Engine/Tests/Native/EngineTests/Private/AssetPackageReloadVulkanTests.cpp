@@ -7,6 +7,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/Load.h"
+#include "Asset/PackageReload.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Asset/PackageSerialization.h"
 #include "AssetRegistry/Scan.h"
@@ -175,6 +176,9 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	DVolumeTexture* Volume = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(WeatherPath, Weather));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(VolumePath, Volume));
+	Weather->Filter = ETextureFilter::Bilinear;
+	Weather->AddressX = ETextureAddress::Mirror;
+	Weather->AddressY = ETextureAddress::Clamp;
 	SetWeather(*Weather, 255);
 	SetDensity(*Volume, 220);
 	auto* Detail = NewObject<DVolumeTexture>();
@@ -228,15 +232,28 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	SaveEvidence("saved", Saved);
 	FAssetEditorSession Session;
 	ASSERT_TRUE(Session.Activate(Weather));
+	Weather->Filter = ETextureFilter::Nearest;
+	Weather->AddressX = Weather->AddressY = ETextureAddress::Wrap;
 	SetWeather(*Weather, 0);
 	Weather->GetPackage()->MarkDirty();
 	const auto EditedWeather = Render();
 	EXPECT_NE(EditedWeather, Saved);
 	SaveEvidence("weather-edited", EditedWeather);
+	// Reject the prepared replacement after upload. The live texture must
+	// survive candidate retirement and still support a subsequent reload.
+	FPackageReloadRequest Request{.Packages = {Weather->GetPackage()}};
+	Request.Budget.MaximumCandidateGpuBytes = 0;
+	EXPECT_EQ(ReloadPackages(Request).Wait().Failure, EPackageReloadFailure::BudgetExceeded);
+	FlushRenderingCommands();
+	ASSERT_EQ(Cloud->GetWeatherTexture(), Weather);
+	EXPECT_EQ(Render(), EditedWeather);
 	ASSERT_TRUE(Session.Discard(Weather));
 	Weather = Cloud->GetWeatherTexture();
 	ASSERT_NE(Weather, nullptr);
 	EXPECT_EQ(Weather->GetSource().GetIdentity(), WeatherIdentity);
+	EXPECT_EQ(Weather->Filter, ETextureFilter::Bilinear);
+	EXPECT_EQ(Weather->AddressX, ETextureAddress::Mirror);
+	EXPECT_EQ(Weather->AddressY, ETextureAddress::Clamp);
 	const auto RestoredWeather = Render();
 	EXPECT_EQ(RestoredWeather, Saved);
 	SaveEvidence("weather-discarded", RestoredWeather);
@@ -280,6 +297,9 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 		ASSERT_TRUE(LoadedValue);
 	}
 	EXPECT_EQ(Weather->GetSource().GetIdentity(), WeatherIdentity);
+	EXPECT_EQ(Weather->Filter, ETextureFilter::Bilinear);
+	EXPECT_EQ(Weather->AddressX, ETextureAddress::Mirror);
+	EXPECT_EQ(Weather->AddressY, ETextureAddress::Clamp);
 	EXPECT_EQ(Volume->GetSource().GetIdentity(), VolumeIdentity);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(WeatherPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(VolumePath));

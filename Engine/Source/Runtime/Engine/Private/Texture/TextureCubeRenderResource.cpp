@@ -1,6 +1,6 @@
 #include "Texture/TextureCubeRenderResource.h"
+#include "TextureSampler.h"
 #include "RHITransition.h"
-#include "TextureProxy.h"
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
@@ -11,29 +11,37 @@ namespace Durin
 {
 	FTextureCubeResource::FTextureCubeResource(
 		FTextureReference* InTextureReference,
-		std::shared_ptr<const FTextureCubePlatformData> InPlatformData)
+		std::shared_ptr<const FTextureCubePlatformData> InPlatformData, const DTextureCube& Owner)
 		: FTextureResource(InTextureReference)
+		, Filter(Owner.Filter)
 		, PlatformData(std::move(InPlatformData))
 	{
 		check(PlatformData && PlatformData->IsValid());
+		Width = PlatformData->Faces[0].Mips.front().Width;
+		Height = PlatformData->Faces[0].Mips.front().Height;
 	}
 
-	FTextureCubeResource::FTextureCubeResource(FTextureReference* InTextureReference)
+	FTextureCubeResource::FTextureCubeResource(FTextureReference* InTextureReference,
+		const FTextureCubeResource* InProxiedResource)
 		: FTextureResource(InTextureReference)
-		, bProxy(true)
-	{}
+		, ProxiedResource(InProxiedResource)
+	{
+		check(ProxiedResource && !ProxiedResource->IsProxy());
+	}
 
 	FTextureCubeResource::~FTextureCubeResource() = default;
 
 	auto FTextureCubeResource::InitRHI(FRHICommandListBase& RHICmdList) -> void
 	{
 		check(IsInRenderingThread());
-		if (IsProxy())
+		if (ProxiedResource)
 		{
-			SetTextureRHI_RenderThread(GetTextureProxy_RenderThread(
-				static_cast<FRHICommandListImmediate&>(RHICmdList), ETextureProxy::Cube));
+			SetTextureRHI_RenderThread(ProxiedResource->GetTextureRHI_RenderThread());
+			SamplerStateRHI = ProxiedResource->GetSamplerStateRHI();
 			return;
 		}
+		SamplerStateRHI = GetOrCreateSamplerState(TexturePrivate::MakeSamplerDesc(
+			Filter, ETextureAddress::Clamp, ETextureAddress::Clamp, ETextureAddress::Clamp));
 		// Commands copy upload bytes; the persistent render resource needs no CPU payload afterward.
 		auto Input = std::move(PlatformData);
 		check(Input != nullptr);

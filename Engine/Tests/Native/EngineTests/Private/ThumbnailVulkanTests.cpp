@@ -76,7 +76,6 @@
 #include "RenderPipelineCreation.h"
 #include "PipelineStateCache.h"
 #include "Threading/ThreadEvent.h"
-#include "Texture/TextureCubeRenderResource.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 
 #include <vulkan/vulkan.hpp>

@@ -14,6 +14,7 @@
 
 #include "Renderers/MeshRenderingCommon.h"
 #include "RenderingThread.h"
+#include "RenderResource.h"
 #include "Resources/DefaultTextureResources.h"
 
 namespace Durin::RendererPrivate
@@ -24,41 +25,10 @@ namespace Durin::RendererPrivate
 	DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader);
 	DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FSurfaceOpaqueShadowFragmentShader);
 
-	struct FSurfaceMaterialResources::FState
-	{
-		struct FSamplerKeyHash
-		{
-			auto operator()(const FMaterialSamplerState& Key) const -> size_t
-			{
-				return static_cast<size_t>(Key.MinFilter)
-					| (static_cast<size_t>(Key.MagFilter) << 8)
-					| (static_cast<size_t>(Key.AddressU) << 16)
-					| (static_cast<size_t>(Key.AddressV) << 24)
-					| (static_cast<size_t>(Key.AddressW) << 32);
-			}
-		};
-		// Samplers remain valid for the device lifetime, including across shader reloads.
-		std::unordered_map<FMaterialSamplerState, FSamplerRHIRef, FSamplerKeyHash> Samplers;
-
-		auto GetSampler(const FMaterialSamplerState& Key) -> FRHISampler*
-		{
-			auto [Entry, Inserted] = Samplers.try_emplace(Key);
-			if (Inserted)
-			{
-				Entry->second = RHICreateSampler(MakeMaterialSamplerDesc(Key));
-				require(Entry->second);
-			}
-			return Entry->second.GetReference();
-		}
-	};
-
 	FSurfaceMaterialResources::FSurfaceMaterialResources(FDefaultTextureResources& InDefaultTextures)
 		: DefaultTextures(InDefaultTextures)
-		, State(std::make_unique<FState>())
 	{
 	}
-
-	FSurfaceMaterialResources::~FSurfaceMaterialResources() = default;
 
 	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> void
 	{
@@ -93,7 +63,7 @@ namespace Durin::RendererPrivate
 
 			const uint32 Base = Index * 2;
 			Resources[Base] = Texture;
-			Resources[Base + 1] = State->GetSampler(Samplers[Index]);
+			Resources[Base + 1] = FTextureResource::GetOrCreateSamplerState(MakeMaterialSamplerDesc(Samplers[Index]));
 			Members[Base] = {ERHIBindingType::Texture};
 			Members[Base + 1] = {ERHIBindingType::Sampler};
 		}
@@ -103,14 +73,7 @@ namespace Durin::RendererPrivate
 	auto FSurfaceMaterialResources::GetFallbackSampler_RenderThread() -> FRHISampler*
 	{
 		check(IsInRenderingThread());
-		return State->GetSampler({});
-	}
-
-	auto FSurfaceMaterialResources::ReleaseResources_RenderThread() -> void
-	{
-		check(IsInRenderingThread());
-		State->Samplers.clear();
-
+		return FTextureResource::GetOrCreateSamplerState(MakeMaterialSamplerDesc({}));
 	}
 
     auto ResolveSurfaceBinding(FMaterialShaderBindingLayout::FEntry& E) -> bool

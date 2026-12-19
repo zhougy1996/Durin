@@ -5,7 +5,6 @@
 #include "PixelFormat.h"
 #include "Texture/Texture2D.h"
 #include "Texture/Texture2DCompilation.h"
-#include "Texture/Texture2DRenderResource.h"
 #include "MonaImGui.h"
 #include "Widgets/MonaImGuiPropertyTable.h"
 
@@ -45,6 +44,7 @@ namespace Durin::TextureEditor
 				auto& Settings = Builder.EditCategory("BuildSettings", "Build Settings");
 				Settings.SetSortOrder(-10);
 				for (const auto& [Name, Label] : std::array{
+					std::pair{"Filter", "Filter"}, std::pair{"AddressX", "Address X"}, std::pair{"AddressY", "Address Y"},
 					std::pair{"Usage", "Usage"}, std::pair{"bSRGB", "sRGB"},
 					std::pair{"MaxResolution", "Max Resolution (0 = source)"},
 					std::pair{"CompressionQuality", "Compression Quality"},

@@ -980,6 +980,8 @@ namespace Durin
 	// Describes immutable filtering, addressing, comparison, and LOD sampler state.
 	struct FRHISamplerDesc
 	{
+		auto operator<=>(const FRHISamplerDesc&) const = default;
+
 		static auto PointClamp() -> FRHISamplerDesc
 		{
 			FRHISamplerDesc Desc;

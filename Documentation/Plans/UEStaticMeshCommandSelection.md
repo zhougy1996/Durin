@@ -9,6 +9,11 @@ Completed:
 
 ## Current Status
 
+[UE Texture Samplers and Material Uniform Updates](UETextureSamplersAndMaterialUniformUpdates.md)
+owns default resource borrowing, sampler ownership and texture-driven
+Uniform recaching. The Stage 2 proxy results below describe the baseline
+before that migration. P5 retains command selection and reuse coverage.
+
 [Mesh Draw Command Resource Ownership](Archive/2026-12/MeshDrawCommandResourceOwnership.md)
 owns the transition from retained buffer address checks to stable compatible
 bindings. Follow its [test decisions](Archive/2026-12/MeshDrawCommandResourceOwnership.md#which-old-tests-define-the-new-contract)
@@ -1052,10 +1057,10 @@ it on completion and :587 recaches affected materials.
 - [x] Draw a pending cube and its completed contents through the same
   logical Uniform, cached command slot and primitive revision.
 
-The resource object follow-up below supersedes direct publication. The material
-supplies the sampler independently and no current Uniform value needs
-texture size or mip count. No reverse lookup or proxy scan is needed.
-If future Uniform expressions bake texture properties, revisit invalidation.
+The resource object follow-up below supersedes direct publication. At
+this baseline the material supplies the sampler independently. Texture
+replacement alone therefore requires no sampler refresh. The separate
+sampler plan supersedes that assumption when ownership moves to textures.
 Missing assets, unavailable devices and evaluation before load admission
 retain the ordinary material fallback rules.
 
@@ -1082,11 +1087,10 @@ TextureCube.cpp:549 expose it on the same resource types as real uploads.
   Verify independent 2D objects and release, shared GPU allocation, and
   replacement of the cube proxy without rebuilding the material binding.
 
-Durin borrows a RenderCore allocation in InitRHI. UE borrows another texture
-resource and its sampler. Durin's sampler belongs to the material and its
-asset dimensions describe installed platform data. Renderers can query the
-shared RHI texture for the proxy dimensions. Cooked asynchronous reads use
-the same proxy path as editor builds.
+At the P5 handoff, proxies borrowed a RenderCore allocation. The
+[texture sampler plan](UETextureSamplersAndMaterialUniformUpdates.md)
+supersedes that implementation for both authored and cooked asynchronous
+loads.
 
 Win64 Release Vulkan validation (2026-12-19). Editor all and Sandbox Game
 built. All 16 threaded Editor targets, nine targets under the inline preset

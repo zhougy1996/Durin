@@ -114,10 +114,11 @@ namespace Durin
 		FTextureReference* TextureReference)
 		-> std::unique_ptr<FTextureResource>
 	{
-		if (!HasPlatformData()) return std::make_unique<FTexture2DResource>(TextureReference, Usage);
+		if (!HasPlatformData())
+			return std::make_unique<FTexture2DResource>(TextureReference, FTexture2DResource::GetDefaultResource(Usage));
 		return std::make_unique<FTexture2DResource>(
 			TextureReference,
-			PlatformData);
+			PlatformData, *this);
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA

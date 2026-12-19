@@ -388,6 +388,7 @@ namespace Durin
 	static auto ShutdownAssetsAndModules() -> void
 	{
 		ShutdownAssetRuntime();
+		DTexture::ReleaseDefaultTextures();
 		FCoreDelegates::OnExit.Broadcast();
 
 		// Modules and executors outlive object destruction.

@@ -4,7 +4,7 @@ Summary: Define texture assets, derived platform data, cooking, GPU upload, mate
 
 Modules: Engine, TextureEditor, RenderCore, RHI
 
-Last reviewed: 2026-10-31
+Last reviewed: 2026-12-19
 
 Durin's Texture2D pipeline has explicit authored-source, derived platform,
 cooked-runtime, render-resource, editor, and material boundaries.
@@ -22,7 +22,10 @@ data, payload validation, resource publication, and compilation readiness querie
   content identity; import data records optional physical-source provenance for
   explicit reimport. Checked-in authored packages store both fields with the
   canonical `DTexture` declaring identity.
-- `Usage` and `bSRGB` remain runtime-authored metadata. `MaxResolution`,
+- Texture2D stores `Usage`, `bSRGB`, `Filter`, `AddressX` and `AddressY` as
+  runtime properties. TextureCube stores `Filter` and clamps all axes.
+  These sampling settings survive cooking independently of mip data.
+  `MaxResolution`,
   `CompressionQuality`, `AlphaMipMode`, and `AlphaCoverageThreshold` are
   editor-only build settings.
 - `FTextureSource` retains a non-persistent, locally locked `LockedMipData`
@@ -340,6 +343,11 @@ Historical synchronous stalls and scheduling calibration remain in
 
 ## Transactional Build-Setting Edits
 
+The Texture Editor exposes filtering and both address axes on Texture2D.
+A committed sampling edit updates an installed resource from the current
+platform data without rebuilding mip data. The general full-object undo
+path can also rebuild the asset.
+
 The Texture Editor changes `Usage`, `bSRGB`, `MaxResolution`,
 `CompressionQuality`, `AlphaMipMode`, and `AlphaCoverageThreshold` through
 reflected-property transactions.
@@ -391,11 +399,19 @@ reference initialization. A separate fence tracks upload readiness.
 
 With an active device, an admitted first asynchronous Texture2D or TextureCube
 load creates an asset-owned `FTexture2DResource` or `FTextureCubeResource`.
-Its `IsProxy()` result is available immediately. During `InitRHI` the proxy
-borrows a counted reference to a shared RenderCore allocation. Color and
-cube assets use gray checkerboards, normals use a flat normal and masks use
-zero. The texture's current usage determines the 2D proxy. Volume textures
-still require published density data.
+The proxy holds a typed `ProxiedResource` pointing to an ordinary texture
+resource. It forwards resource dimensions immediately and borrows the
+allocation and sampler in `InitRHI`. CPU platform data remains absent until
+publication.
+Color and cube assets use gray checkerboards, normals use a flat normal
+and masks use zero. Asset usage selects the 2D default at creation. Volume
+textures still require published density data.
+
+Nearest selects point filtering at the nearest mip. Bilinear uses linear
+texel filtering at the nearest mip. Trilinear and Default use linear
+filtering across mips. Texture2D supports wrap, mirror and clamp on X and
+Y and wraps Z. The resource snapshots these settings at construction.
+During a rebuild the previous resource retains its sampler until replacement.
 
 Authored compilation and cooked decoding use the same resource path.
 Rebuilds keep an existing allocation visible. On success, `UpdateResource()`

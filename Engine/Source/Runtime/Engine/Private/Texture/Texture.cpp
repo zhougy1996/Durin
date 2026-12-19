@@ -173,6 +173,14 @@ namespace Durin
 	{
 		Super::PostEditChangeProperty(Event);
 #if DURIN_WITH_EDITORONLY_DATA
+		if (Event.MemberProperty && Event.Origin == EPropertyChangeOrigin::Edit)
+		{
+			const FName Name = Event.MemberProperty->NamePrivate;
+			if ((Name == FName("Filter") || Name == FName("AddressX") || Name == FName("AddressY"))
+				&& !(Event.ChangeType & EPropertyChangeType::Interactive) && !IsTemplateObject()
+				&& HasPlatformData() && GDynamicRHI && IsRenderingThreadRunning())
+				UpdateResource();
+		}
 		// Named-property edits have their own validation/application path. Its
 		// completion must not reopen compilation after applying the product.
 		if (Event.MemberProperty || (Event.ChangeType & EPropertyChangeType::Interactive) || IsTemplateObject()

@@ -82,6 +82,8 @@ namespace Durin
 
 	class FDeferredRenderResourceCleanup;
 	class FTextureResource;
+	class FRHISampler;
+	struct FRHISamplerDesc;
 	// Transfers unique ownership for destruction after previously accepted resource commands.
 	RENDERCORE_API auto BeginCleanupRenderResource(
 		FDeferredRenderResourceCleanup&& Cleanup) -> void;
@@ -170,6 +172,8 @@ namespace Durin
 			FTextureReference* InTextureReference);
 		RENDERCORE_API ~FTextureResource() override;
 		virtual auto IsProxy() const -> bool { return false; }
+		static RENDERCORE_API auto GetOrCreateSamplerState(const FRHISamplerDesc& Desc) -> FRHISampler*;
+		auto GetSamplerStateRHI() const -> FRHISampler* { return SamplerStateRHI.GetReference(); }
 
 		RENDERCORE_API auto ReleaseRHI() -> void override;
 		auto GetFriendlyName() const -> std::string override
@@ -186,6 +190,7 @@ namespace Durin
 		RENDERCORE_API auto GetTextureRHI_GameThread() const -> FTextureRHIRef;
 
 	protected:
+		TRefCountPtr<FRHISampler> SamplerStateRHI;
 		RENDERCORE_API auto SetTextureRHI_RenderThread(
 			FTextureRHIRef InTexture) -> void;
 

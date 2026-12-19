@@ -177,7 +177,6 @@ namespace Durin
 		{
 		public:
 			explicit FSurfaceMaterialResources(FDefaultTextureResources& InDefaultTextures);
-			~FSurfaceMaterialResources();
 
 			FSurfaceMaterialResources(const FSurfaceMaterialResources&) = delete;
 			auto operator=(const FSurfaceMaterialResources&)
@@ -186,14 +185,11 @@ namespace Durin
 			void UpdateDeferredMaterials(FRHICommandListImmediate& Commands);
 			static auto ResolveCollectionUniforms_RenderThread(const FScene* Scene, const FMaterialShaderMap& Map,
 				std::vector<FRHIUniformBufferRange>& Ranges) -> bool;
-			auto ReleaseResources_RenderThread() -> void;
 			auto GetFallbackSampler_RenderThread() -> FRHISampler*;
 
 		private:
 			auto Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> void;
-			struct FState;
 			FDefaultTextureResources& DefaultTextures;
-			std::unique_ptr<FState> State;
 		};
 
 	} // namespace RendererPrivate

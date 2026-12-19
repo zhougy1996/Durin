@@ -23,7 +23,6 @@
 #include "Texture/VolumeTexture.h"
 #include "Workspace/VolumeTextureEditorWorkspace.h"
 #include "Texture/Texture2DCompilation.h"
-#include "Texture/Texture2DRenderResource.h"
 #include "Import/EditorReimportHandler.h"
 #include "Preview/TexturePreview.h"
 #include "Workspace/TextureEditorWorkspace.h"

@@ -54,6 +54,7 @@
 #include "QualificationViewPreparation.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureCube.h"
+#include "Texture/TextureCubeRenderResource.h"
 #include "Image/Image.h"
 #include "PBRLighting.h"
 #include "GBufferContract.h"
@@ -2597,17 +2598,26 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		}
 		FTextureSource Source;
 		ASSERT_TRUE(Source.InitCube(Faces));
+		Loading->Filter = ETextureFilter::Bilinear;
 		Loading->SetSource(std::move(Source));
 		Loading->BeginCachePlatformData();
 		ASSERT_FALSE(Loading->IsAsyncCacheComplete());
 		ASSERT_TRUE(Loading->GetResource());
-		EXPECT_TRUE(Loading->GetResource()->IsProxy());
+		const auto* CubeProxy = static_cast<const FTextureCubeResource*>(Loading->GetResource());
+		ASSERT_TRUE(CubeProxy->IsProxy());
+		EXPECT_FALSE(CubeProxy->GetProxiedResource()->IsProxy());
+		EXPECT_EQ(CubeProxy->GetSizeX(), 2u);
+		EXPECT_EQ(CubeProxy->GetSizeY(), 2u);
 		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube", Loading.Get()));
 		ASSERT_NO_FATAL_FAILURE(Capture({255,255,255})); // Both checker values light all channels.
 		const auto LoadingHandle = Loading->GetTextureReferenceRHI();
 		EnqueueRenderCommand("CheckPendingCubeBinding", [&](FRHICommandListImmediate&) {
 			ASSERT_TRUE(Held);
-			ASSERT_FALSE(Held->GetResourceTable().empty());
+			ASSERT_GE(Held->GetResourceTable().size(), 2u);
+			EXPECT_EQ(Held->GetResourceTable()[1].GetReference(),
+				FTextureResource::GetOrCreateSamplerState(FRHISamplerDesc::PointRepeat()));
+			EXPECT_EQ(CubeProxy->GetSamplerStateRHI(), CubeProxy->GetProxiedResource()->GetSamplerStateRHI());
+			EXPECT_EQ(CubeProxy->GetSamplerStateRHI(), FTextureResource::GetOrCreateSamplerState(FRHISamplerDesc::LinearClamp()));
 			EXPECT_EQ(Held->GetResourceTable().front().GetReference(), LoadingHandle.GetReference());
 			EXPECT_EQ(LoadingHandle->GetReferencedTexture_RenderThread()->GetDimension(), ETextureDimension::TextureCube);
 		});
@@ -2615,6 +2625,12 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_TRUE(Loading->FinishCachePlatformData(30.0));
 		ASSERT_TRUE(Loading->GetResource());
 		EXPECT_FALSE(Loading->GetResource()->IsProxy());
+		EXPECT_EQ(Loading->GetTextureReferenceRHI(), LoadingHandle);
+		EnqueueRenderCommand("CheckCubeSampler", [Real = Loading->GetResource()](FRHICommandListImmediate&) {
+			auto Desc = FRHISamplerDesc::LinearClamp();
+			Desc.MipmapMode = ESamplerMipmapMode::Nearest;
+			EXPECT_EQ(Real->GetSamplerStateRHI(), FTextureResource::GetOrCreateSamplerState(Desc));
+		});
 		ASSERT_NO_FATAL_FAILURE(Capture(FaceColors[0]));
 		ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Sample->Metadata.Name}));
 

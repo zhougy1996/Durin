@@ -36,6 +36,7 @@ namespace Durin
 
 	public:
 		ENGINE_API ~DTexture() override;
+		static ENGINE_API auto ReleaseDefaultTextures() -> void;
 		ENGINE_API auto BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform) -> void override;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;

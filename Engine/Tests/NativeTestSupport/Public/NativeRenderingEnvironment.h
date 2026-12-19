@@ -3,6 +3,7 @@
 #include "NativeRHIEnvironment.h"
 #include "Modules/ModuleTestSupport.h"
 #include "RendererModule.h"
+#include "Texture/Texture.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 
@@ -34,6 +35,7 @@ namespace Durin::Testing
 		~FScopedRenderingEnvironment()
 		{
 			ReleaseRenderer();
+			DTexture::ReleaseDefaultTextures();
 			EnqueueRenderCommand("DrainTestRendering", [](FRHICommandListImmediate& Commands) {
 				Commands.BlockUntilGPUIdle();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);

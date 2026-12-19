@@ -10,6 +10,23 @@
 
 namespace Durin
 {
+	DENUM()
+	enum class ETextureFilter : uint8
+	{
+		Default,
+		Nearest,
+		Bilinear,
+		Trilinear
+	};
+
+	DENUM()
+	enum class ETextureAddress : uint8
+	{
+		Wrap,
+		Clamp,
+		Mirror
+	};
+
 	// Selects semantic color handling and platform-build defaults for a texture.
 	DENUM()
 	enum class ETextureUsage : uint8

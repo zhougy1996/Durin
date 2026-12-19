@@ -1,6 +1,7 @@
 #include "Texture/Texture2DRenderResource.h"
+#include "Texture/Texture2D.h"
+#include "TextureSampler.h"
 #include "RHITransition.h"
-#include "TextureProxy.h"
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
@@ -10,31 +11,39 @@ namespace Durin
 {
 	FTexture2DResource::FTexture2DResource(
 		FTextureReference* InTextureReference,
-		std::shared_ptr<const FTexturePlatformData> InPlatformData)
+		std::shared_ptr<const FTexturePlatformData> InPlatformData, const DTexture2D& Owner)
 		: FTextureResource(InTextureReference)
+		, Filter(Owner.Filter)
+		, AddressX(Owner.AddressX)
+		, AddressY(Owner.AddressY)
 		, PlatformData(std::move(InPlatformData))
 	{
 		check(PlatformData && PlatformData->IsValid());
+		Width = PlatformData->Mips.front().Width;
+		Height = PlatformData->Mips.front().Height;
 	}
 
-	FTexture2DResource::FTexture2DResource(FTextureReference* InTextureReference, ETextureUsage Usage)
+	FTexture2DResource::FTexture2DResource(FTextureReference* InTextureReference,
+		const FTexture2DResource* InProxiedResource)
 		: FTextureResource(InTextureReference)
-		, ProxyUsage(Usage)
-	{}
+		, ProxiedResource(InProxiedResource)
+	{
+		check(ProxiedResource && !ProxiedResource->IsProxy());
+	}
 
 	FTexture2DResource::~FTexture2DResource() = default;
 
 	auto FTexture2DResource::InitRHI(FRHICommandListBase& RHICmdList) -> void
 	{
 		check(IsInRenderingThread());
-		if (IsProxy())
+		if (ProxiedResource)
 		{
-			const auto Kind = *ProxyUsage == ETextureUsage::Normal ? ETextureProxy::Normal
-				: *ProxyUsage == ETextureUsage::DataMask ? ETextureProxy::DataMask : ETextureProxy::Color;
-			SetTextureRHI_RenderThread(GetTextureProxy_RenderThread(
-				static_cast<FRHICommandListImmediate&>(RHICmdList), Kind));
+			SetTextureRHI_RenderThread(ProxiedResource->GetTextureRHI_RenderThread());
+			SamplerStateRHI = ProxiedResource->GetSamplerStateRHI();
 			return;
 		}
+		SamplerStateRHI = GetOrCreateSamplerState(TexturePrivate::MakeSamplerDesc(
+			Filter, AddressX, AddressY, ETextureAddress::Wrap));
 		// Commands copy upload bytes; the persistent render resource needs no CPU payload afterward.
 		auto Input = std::move(PlatformData);
 		check(Input != nullptr);

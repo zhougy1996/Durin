@@ -65,6 +65,14 @@ namespace Durin
 		ENGINE_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
 
 		auto GetUsage() const -> ETextureUsage { return Usage; }
+		DPROPERTY()
+		ETextureFilter Filter = ETextureFilter::Default;
+
+		DPROPERTY()
+		ETextureAddress AddressX = ETextureAddress::Wrap;
+		DPROPERTY()
+		ETextureAddress AddressY = ETextureAddress::Wrap;
+
 		auto IsSRGB() const -> bool { return bSRGB; }
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetMaxResolution() const -> uint32 { return MaxResolution; }
