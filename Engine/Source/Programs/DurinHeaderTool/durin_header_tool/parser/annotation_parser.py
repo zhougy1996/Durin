@@ -280,10 +280,6 @@ def read_annotations(context: HeaderSourceContext):
             search = close + 1
 
 
-def validate_annotations(context: HeaderSourceContext) -> AnnotationUses:
-    return validate_calls(read_annotations(context))
-
-
 def validate_calls(annotations) -> AnnotationUses:
     """Validate in source order, keyed by source offset."""
     uses = AnnotationUses(classes={}, metadata={}, functions={}, properties={})

@@ -18,7 +18,6 @@ from durin_header_tool.generators.module_reflection_files_generator import (
 )
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.resolver.reflection_resolver import load_available_symbols
-from reflection_snapshots import resolved_symbol_dependencies_for_header
 
 
 def main():
@@ -44,7 +43,7 @@ def main():
         "Public/StaticMesh/StaticMesh.h",
         "Public/Components/PointLightComponent.h",
     ]
-    # Warm native loading and filesystem caches. Generation itself never reads
+    # Warm filesystem caches. Generation itself never reads
     # phase bundles or publishes outputs, so each timed round parses the header.
     for header in headers:
         _render_reflection_output(_resolve_reflection_header(args.module, header, symbols, None), symbols)
@@ -64,12 +63,9 @@ def main():
                 info = _resolve_reflection_header(args.module, header, symbols, None)
                 result = _render_reflection_output(info, symbols)
                 seconds = time.perf_counter() - start
-            dependencies = resolved_symbol_dependencies_for_header(info, symbols)
             samples.append({"header": header, "iteration": iteration, "seconds": seconds, **counts,
                             "header_sha256": hashlib.sha256(result.generated_header.encode("utf-8")).hexdigest(),
-                            "source_sha256": hashlib.sha256(result.generated_source.encode("utf-8")).hexdigest(),
-                            "dependencies_sha256": hashlib.sha256(json.dumps(dependencies,
-                                sort_keys=True).encode("utf-8")).hexdigest()})
+                            "source_sha256": hashlib.sha256(result.generated_source.encode("utf-8")).hexdigest()})
         current = [sample for sample in samples if sample["header"] == header]
         print(f"{header}: median {statistics.median(s['seconds'] for s in current):.6f}s, "
               f"{current[0]['scanners']} scanners", flush=True)
@@ -81,11 +77,11 @@ def main():
     if args.compare:
         previous = json.loads(args.compare.read_text(encoding="utf-8"))
         for header in headers:
-            digests = {(sample["header_sha256"], sample["source_sha256"], sample["dependencies_sha256"])
+            digests = {(sample["header_sha256"], sample["source_sha256"])
                        for sample in [*previous["samples"], *samples] if sample["header"] == header}
             if len(digests) != 1 or not any(s["header"] == header for s in previous["samples"]):
-                raise RuntimeError(f"Generated output or dependencies changed: {header}")
-        print("All generated header, source and dependency digests match.")
+                raise RuntimeError(f"Generated output changed: {header}")
+        print("All generated header and source digests match.")
 
 
 if __name__ == "__main__":

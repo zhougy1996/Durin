@@ -454,7 +454,7 @@ def _classify_wrapper(
     pointee = _normalize_type_spelling(args[0])
     target = resolve_symbol_name(
         pointee, symbols, kinds=("class",), declaring_namespace=namespace,
-    ) if symbols else pointee
+    ) if symbols is not None else pointee
     if target:
         return ValueType(policy.property_kind, target)
     if not location:
@@ -549,7 +549,7 @@ def _classify_type(
         return None
     target = resolve_symbol_name(
         pointee, symbols, kinds=("class",), declaring_namespace=namespace,
-    ) if symbols else pointee
+    ) if symbols is not None else pointee
     return ValueType("ObjectPtr" if name == "TObjectPtr" else "Object", target) if target else None
 
 

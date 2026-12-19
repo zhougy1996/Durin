@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from durin_header_tool import config as configs
 from durin_header_tool import io as utils
 from durin_header_tool.model.export_info import ExportedSymbolInfo, load_module_export_file
-from durin_header_tool.model.reflection_info import ReflectedHeaderInfo, ReflectedPropertyInfo
 from durin_header_tool.model.reflection_info import namespace_path_from_name
 
 
@@ -86,17 +85,6 @@ def load_available_symbols(module_name: str) -> ExportedSymbols:
     return symbols
 
 
-def resolve_header_symbols(header: ReflectedHeaderInfo, symbols: ExportedSymbols) -> None:
-    for class_info in header.classes:
-        base = class_info.base_qualified_name
-        if base and (base not in symbols or symbols[base].Kind != "class"):
-            raise ValueError(f"{header.header}: reflected class '{class_info.qualified_name}' "
-                             f"base '{base}' is not an exported class")
-    for owner in (*header.classes, *header.structs):
-        for prop in owner.properties:
-            resolve_property_types(prop, symbols, owner.namespace, header.header, owner.qualified_name)
-
-
 def resolve_symbol_name(
     short_or_qualified_name: str,
     symbols: ExportedSymbols,
@@ -167,11 +155,3 @@ def symbol_resolution_diagnostic(resolution: SymbolResolution, header: str, subj
         f"from namespace '{resolution.declaring_namespace or '::'}' (allowed kinds: {allowed}); "
         f"lexical lookup: {attempted}; candidates: {candidates}"
     )
-
-
-def resolve_property_types(
-    root: ReflectedPropertyInfo, symbols: ExportedSymbols, namespace: str, header: str, owner: str,
-) -> None:
-    if any(t.target for t in root.value_type.walk()):
-        root.value_type = root.value_type.resolve(
-            symbols, namespace, header, f"'{owner}::{root.name}' property", classified=True)

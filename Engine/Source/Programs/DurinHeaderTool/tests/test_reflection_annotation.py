@@ -1,7 +1,5 @@
-import json
 import re
 import sys
-import traceback
 from pathlib import Path
 from unittest import mock
 
@@ -14,45 +12,12 @@ if str(ROOT) not in sys.path:
 from durin_header_tool import config as configs
 from durin_header_tool import io as utils
 from durin_header_tool.config.module_config import DurinModuleConfig
-from durin_header_tool.extractors.export_symbol_extractor import (
-    extract_header_export_symbols,
-    resolve_module_export_info,
-)
-from durin_header_tool.generators import module_reflection_files_generator as reflection_generator
-from durin_header_tool.generators.module_reflection_files_generator import (
-    _write_reflection_files,
-    make_new_reflection_state,
-)
-from durin_header_tool.model.export_info import (
-    ExportedSymbolInfo,
-    load_module_export_file,
-    save_module_export_file,
-)
-from durin_header_tool.cache.phase_state import ReflectionPhaseState, save_reflection_phase_state
-from durin_header_tool.model.reflection_info import (
-    ReflectedEnumInfo,
-    ReflectedEnumValueInfo,
-)
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
-from durin_header_tool.parser import property_parser, reflection_parser
 from durin_header_tool.parser.reflection_parser import _file_id_for_header
-from durin_header_tool.parser.annotation_parser import validate_annotations
-from durin_header_tool.parser.source_context import HeaderSourceContext
 from durin_header_tool.parser.preprocessor import parser_definitions
-from durin_header_tool.resolver.reflection_resolver import (
-    load_available_symbols,
-    resolve_header_symbols,
-    resolve_symbol,
-)
-from durin_header_tool.resolver import reflection_resolver
-from durin_header_tool.writers.reflection_source_writer import (
-    _enum_definitions,
-    generate_cpp_content,
-    generate_header_content,
-)
-
-
-from reflection_test_support import reflection_fixture
+from durin_header_tool.writers.reflection_header_writer import generate_header_content
+from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
+from reflection_test_support import parse_annotations, read_exports, reflection_fixture
 
 
 @pytest.mark.usefixtures("reflection_fixture")
@@ -80,7 +45,7 @@ class TestReflectionAnnotation:
     )
     def test_invalid_property_legacy_names_have_deterministic_diagnostics(self, source, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            validate_annotations(HeaderSourceContext(source))
+            parse_annotations(source)
 
     @pytest.mark.parametrize(
         ("source", "diagnostic"),
@@ -136,7 +101,7 @@ class TestReflectionAnnotation:
     )
     def test_invalid_enum_metadata_has_deterministic_diagnostics(self, source, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            validate_annotations(HeaderSourceContext(source))
+            parse_annotations(source)
 
 
     @pytest.mark.parametrize(
@@ -160,7 +125,7 @@ class TestReflectionAnnotation:
     )
     def test_invalid_class_specifiers_have_deterministic_diagnostics(self, source, diagnostic):
         with pytest.raises(ValueError, match=re.escape(diagnostic)):
-            validate_annotations(HeaderSourceContext(source))
+            parse_annotations(source)
 
 
     def test_annotation_names_in_comments_and_strings_are_ignored(self):
@@ -168,7 +133,7 @@ class TestReflectionAnnotation:
 const char* Text = "DMETA(Unknown = \\"string\\")";
 /* DMETA(DisplayName = Bare) */
 '''
-        assert not validate_annotations(HeaderSourceContext(source)).metadata
+        assert not parse_annotations(source).metadata
 
 
     def test_multiline_property_annotations_preserve_later_source_lines(self):
@@ -225,7 +190,7 @@ namespace Fixture
         def extract_outputs():
             header_info = parse_reflection_header("Fixture", header, exported_symbols=self.symbols)
             return (
-                extract_header_export_symbols("Fixture", header),
+                read_exports("Fixture", header),
                 generate_header_content(header_info),
                 generate_cpp_content(header_info, self.symbols),
             )
@@ -319,7 +284,7 @@ class FConditional {
             mock.patch.object(configs, "collect_all_dependent_modules", return_value=set()),
         ):
             if export_mode:
-                symbols = extract_header_export_symbols("Fixture", header)
+                symbols = read_exports("Fixture", header)
                 assert [f["Name"] for f in next(iter(symbols.values())).Functions] == ["Run"]
                 return
             info = parse_reflection_header("Fixture", header)

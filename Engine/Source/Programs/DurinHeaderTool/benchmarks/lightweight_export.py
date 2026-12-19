@@ -17,7 +17,8 @@ from durin_header_tool import config, io
 from durin_header_tool.cache.phase_state import (
     canonical_json_bytes, export_state_path, load_export_phase_state, reflection_state_path,
 )
-from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols, project_exports
+from durin_header_tool.extractors.export_symbol_extractor import project_exports
+from durin_header_tool.parser.declaration_reader import read_source
 from durin_header_tool.generators.module_export_file_generator import generate_module_export_file
 from durin_header_tool.model.source import SourceHeader
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
@@ -65,14 +66,14 @@ def serial(root, rounds):
             manifest[key] = [classify(data.decode("utf-8")), hashlib.sha256(data).hexdigest()]
     (root / "inputs.json").write_bytes(canonical_json_bytes(manifest))
     for module, header in list(headers.values())[:4]:
-        extract_header_export_symbols(module, header)
+        project_exports(read_source(module, header))
 
     for index in range(rounds):
         samples = {}
         raw = {}
         for key, (module, header) in headers.items():
             start = time.perf_counter()
-            symbols = extract_header_export_symbols(module, header)
+            symbols = project_exports(read_source(module, header))
             elapsed = time.perf_counter() - start
             samples[key] = elapsed
             raw[key] = {name: symbol.to_json() for name, symbol in symbols.items()}
@@ -169,15 +170,13 @@ def generate(work, scenario, conversions, samples):
         def source_header(module_name, header):
             return header
 
-        def resolved_header(info, symbols):
-            return info.header
-
         with (
             track(export, "read_source", "export_parse", source_header),
             track(reflection_parser, "read_source", "reflection_parse", source_header),
             track(export, "resolve_module_export_info", "export_resolve", lambda name, raw, deps: name),
-            track(reflection, "resolve_header_symbols", "reflection_resolve", resolved_header),
-            track(reflection, "_render_reflection_output", "reflection_render", resolved_header),
+            track(reflection, "_resolve_reflection_header", "reflection_resolve",
+                  lambda module_name, header, symbols, source: header),
+            track(reflection, "_render_reflection_output", "reflection_render", lambda info, symbols: info.header),
         ):
             for phase in (generate_module_export_file, reflection.generate_reflection_files):
                 key = f"{module}/{phase.__name__}"

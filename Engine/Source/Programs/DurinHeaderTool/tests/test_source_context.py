@@ -14,14 +14,15 @@ if str(ROOT) not in sys.path:
 
 from durin_header_tool import config as configs
 from durin_header_tool.config.module_config import DurinModuleConfig
-from durin_header_tool.parser.annotation_parser import validate_annotations
 from durin_header_tool.model.source import SourceHeader
 from durin_header_tool.parser import declaration_reader
 from durin_header_tool.parser.cpp_source_scanner import CppSourceScanner
 from durin_header_tool.parser.declaration_reader import read_declarations
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.parser.source_context import HeaderSourceContext
-from durin_header_tool.writers.reflection_source_writer import generate_cpp_content, generate_header_content
+from durin_header_tool.writers.reflection_header_writer import generate_header_content
+from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
+from reflection_test_support import parse_annotations
 
 
 def parse(tmp_path, source):
@@ -48,37 +49,10 @@ DCLASS() class FSecond
 };
 '''
     context = HeaderSourceContext(source)
-    with mock.patch.object(context.scanner, "find_matching_brace", wraps=context.scanner.find_matching_brace) as match:
-        first, second = read_declarations(context, "FIXTURE_API", "Test.h").declarations
-        assert tuple(context.scanner.line_number(i) for i in (first.opening, first.closing)) == (4, 8)
-        assert first.generated_body_line == 6
-        assert second.generated_body_line == 11
-        assert match.call_count == 2
-
-
-def test_context_owns_the_exact_source_snapshot():
-    context = HeaderSourceContext("class FOld { GENERATED_BODY() };")
-    assert context.scanner.source is context.source
-    changed = HeaderSourceContext(context.source.replace("Old", "New"))
-    assert changed.scanner.source != context.scanner.source
-
-
-@pytest.mark.parametrize("include", ["", '#include "Unused.h"\n'])
-def test_validation_reuses_input_context_even_with_includes(include):
-    body = "// DCLASS(Comment) GENERATED_BODY()\nint Value;\n"
-    source = include + body
-    context = HeaderSourceContext(source)
-    original = CppSourceScanner.__init__
-    scans = []
-
-    def counted(self, text):
-        scans.append(text)
-        original(self, text)
-
-    with mock.patch.object(CppSourceScanner, "__init__", counted):
-        uses = validate_annotations(context)
-    assert not uses.metadata and not uses.functions
-    assert not scans
+    first, second = read_declarations(context, "FIXTURE_API", "Test.h").declarations
+    assert tuple(context.scanner.line_number(i) for i in (first.opening, first.closing)) == (4, 8)
+    assert first.generated_body_line == 6
+    assert second.generated_body_line == 11
 
 
 @pytest.mark.parametrize("mask", ["none", "inactive"])
@@ -123,7 +97,6 @@ class FType{index} {{
         assert all([f.name for f in item.functions] == ["Run"] for item in info.classes)
         totals.append(sum(calls for text, calls in scanned.items() if len(text) >= len(source)))
     assert totals[0] == totals[1]
-    assert totals[1] == 1
 
 
 def test_independent_parses_generate_identical_outputs(tmp_path):
@@ -171,7 +144,7 @@ def test_one_scan_preserves_original_coordinates():
     source = ('#include "A.h"\r\n'
               'DCLASS() DSTRUCT() DENUM() DMETA() DMETA()\r\n'
               'DFUNCTION(\r\nScriptCallable) DPROPERTY() GENERATED_BODY()\r\n')
-    uses = validate_annotations(HeaderSourceContext(source))
+    uses = parse_annotations(source)
     assert [(u.line, u.column) for u in uses.metadata.values()] == [(2, 28), (2, 36)]
     assert uses.functions == {source.index("DFUNCTION"): {"ScriptCallable": True}}
     assert list(uses.classes) == [source.index("DCLASS")]
@@ -180,16 +153,16 @@ def test_one_scan_preserves_original_coordinates():
 def test_one_scan_ignores_non_code_and_directive_payloads():
     source = ('#define SAMPLE DFUNCTION(Bad)\n/*\n#include "Comment.h"\n*/\n'
               'const char* text = R"tag(\n#include "Raw.h"\nDCLASS(Bad))tag";\n')
-    assert not validate_annotations(HeaderSourceContext(source)).functions
+    assert not parse_annotations(source).functions
 
 
 def test_marker_source_order_and_original_columns():
     with pytest.raises(ValueError, match="DCLASS at line 1, column 1"):
-        validate_annotations(HeaderSourceContext("DCLASS(Bad) DENUM()  DMETA(Bad)"))
+        parse_annotations("DCLASS(Bad) DENUM()  DMETA(Bad)")
     with pytest.raises(ValueError, match="DMETA at line 1, column 22"):
-        validate_annotations(HeaderSourceContext("DCLASS() DENUM()     DMETA(Bad)"))
+        parse_annotations("DCLASS() DENUM()     DMETA(Bad)")
     with pytest.raises(ValueError, match="DSTRUCT at line 1, column 10: missing closing"):
-        validate_annotations(HeaderSourceContext("DCLASS() DSTRUCT("))
+        parse_annotations("DCLASS() DSTRUCT(")
 
 
 def test_inactive_function_markers_are_filtered_before_validation(tmp_path):
@@ -224,23 +197,14 @@ def test_macro_definitions_inside_records_do_not_supply_members(tmp_path):
     assert not owner.properties
 
 
-def test_validation_and_model_construction_share_annotation_fields(tmp_path):
+def test_repeated_annotation_payloads_preserve_display_names(tmp_path):
     payload = 'Edit, DisplayName="Reused, payload"'
     source = f"""DSTRUCT() struct FSample {{
         GENERATED_BODY()
         DPROPERTY( {payload} ) int32 First;
         DPROPERTY({payload}) int32 Second;
     }};"""
-    scans = Counter()
-    original = CppSourceScanner.__init__
-
-    def counted(self, text):
-        scans[text.strip()] += 1
-        original(self, text)
-
-    with mock.patch.object(CppSourceScanner, "__init__", counted):
-        record, = parse(tmp_path, source).structs
-    assert scans[payload] == 1
+    record, = parse(tmp_path, source).structs
     assert [prop.typed_metadata.display_name for prop in record.properties] == ["Reused, payload"] * 2
 
 

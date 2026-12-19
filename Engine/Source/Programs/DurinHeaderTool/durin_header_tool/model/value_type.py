@@ -47,17 +47,14 @@ class ValueType:
             return f"{prefix}{WRAPPERS[self.kind]}<{target}>"
         return target + ("*" if self.kind == "Object" else "")
 
-    def resolve(self, symbols, namespace, header, subject, *, classified=False):
+    def resolve(self, symbols, namespace, header, subject):
         from durin_header_tool.resolver.reflection_resolver import resolve_symbol, symbol_resolution_diagnostic
         if self.arguments:
             return ValueType(self.kind, arguments=tuple(
-                child.resolve(symbols, namespace, header, subject, classified=classified) for child in self.arguments))
+                child.resolve(symbols, namespace, header, subject) for child in self.arguments))
         if not self.target:
             return self
         kinds = {"Named": ("struct", "enum"), "Struct": ("struct",), "Enum": ("enum",)}.get(self.kind, ("class",))
-        # Resolved fields can carry an exact global key.
-        if classified and self.target in symbols and symbols[self.target].Kind in kinds:
-            return self
         resolution = resolve_symbol(self.target, symbols, declaring_namespace=namespace, kinds=kinds)
         if not resolution.resolved:
             raise ValueError(symbol_resolution_diagnostic(resolution, header, subject))

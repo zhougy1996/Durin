@@ -25,7 +25,7 @@ from durin_header_tool.parser.property_parser import (
 )
 
 ExportedSymbols: TypeAlias = dict[str, ExportedSymbolInfo]
-PARSER_CONTEXT_VERSION = "source-reflection-v33"
+PARSER_CONTEXT_VERSION = "source-reflection-v34"
 _FILE_ID_READABLE_PREFIX_LENGTH = 48
 
 
@@ -164,18 +164,18 @@ def bind_reflection_header(
     exports = exported_symbols or {}
     local = {decl.qualified_name: ExportedSymbolInfo.from_declaration(raw, decl)
              for decl in raw.declarations if decl.qualified_name not in exports}
-    function_symbols = exports | local if local else exports
+    symbols = exports | local if local else exports
     for symbol in local.values():
         if symbol.BaseQualifiedName:
             symbol.BaseQualifiedName = resolve_symbol_name(
-                symbol.BaseQualifiedName, function_symbols, declaring_namespace=symbol.Namespace, kinds=("class",),
+                symbol.BaseQualifiedName, symbols, declaring_namespace=symbol.Namespace, kinds=("class",),
             ) or symbol.BaseQualifiedName
     classes: list[ReflectedClassInfo] = []
     enums: list[ReflectedEnumInfo] = []
     structs: list[ReflectedStructInfo] = []
     for declaration in raw.declarations:
         qualified_name = declaration.qualified_name
-        symbol = function_symbols[qualified_name]
+        symbol = symbols[qualified_name]
         if symbol.Kind == "enum":
             enums.append(_make_enum(declaration, symbol, uses, annotations))
             continue
@@ -188,11 +188,16 @@ def bind_reflection_header(
             record.legacy_names = _type_legacy_names(entries)
             structs.append(record)
         else:
+            base = symbol.BaseQualifiedName
+            if base and exported_symbols is not None and (
+                base not in symbols or symbols[base].Kind != "class"
+            ):
+                raise ValueError(f"{header}: reflected class '{qualified_name}' base '{base}' is not an exported class")
             specifiers = uses.classes[declaration.marker_offset]
             if specifiers.export_only:
                 continue
             record = ReflectedClassInfo(
-                **identity, base_qualified_name=symbol.BaseQualifiedName, is_abstract=specifiers.is_abstract,
+                **identity, base_qualified_name=base, is_abstract=specifiers.is_abstract,
                 no_class_default_object=specifiers.no_class_default_object,
                 display_name=specifiers.display_name, default_object_name=specifiers.default_object_name,
                 legacy_names=list(specifiers.legacy_names),
@@ -201,7 +206,7 @@ def bind_reflection_header(
         record.script = _type_script(entries, header)
         _collect_record_members(record, property_context, exported_symbols, declaration)
         if isinstance(record, ReflectedClassInfo):
-            collect_class_methods(declaration, symbol, record, function_symbols, uses.functions)
+            collect_class_methods(declaration, symbol, record, symbols, uses.functions)
             if qualified_name in local:
                 symbol.Functions = [function_export(f) for f in record.functions]
 

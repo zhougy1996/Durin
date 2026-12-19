@@ -72,9 +72,7 @@ def test_scanner_matches_parentheses_and_braces_across_comments_and_strings():
 def test_scanner_maps_source_positions():
     scanner = CppSourceScanner("one\ntwo\nthree")
 
-    position = scanner.position_from_line_column(2, 2)
-    assert position == 5
-    assert scanner.line_column(position) == (2, 2)
+    assert scanner.line_column(5) == (2, 2)
     assert scanner.line_number(len(scanner.source)) == 3
 
 

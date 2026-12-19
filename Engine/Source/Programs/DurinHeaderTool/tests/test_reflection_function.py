@@ -11,10 +11,11 @@ from durin_header_tool.config.module_config import DurinModuleConfig
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.value_type import ValueType
 from durin_header_tool.model.function_signature import FunctionSignature, decode_type, encode_type
+from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
 from durin_header_tool.writers.reflection_header_writer import generate_header_content
 from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
-from reflection_snapshots import resolved_symbol_dependencies_for_header
+from reflection_test_support import read_exports
 
 
 def parse(tmp_path, body, symbols=None):
@@ -211,16 +212,15 @@ def test_export_chain_stops_at_missing_or_cyclic_bases():
     assert visible_functions(child, symbols) == {"Run": (base, base.Functions[0])}
 
 
-def test_dependency_snapshot_tracks_transitive_function_changes(tmp_path):
+def test_transitive_override_rechecks_virtual_ancestor(tmp_path):
     middle = ExportedSymbolInfo(Kind="class", ShortName="AMiddle", Namespace="",
         QualifiedName="AMiddle", Header="Public/Middle.h", API="FIXTURE_API", BaseQualifiedName="ABase")
     symbols = {"ABase": base_symbol(), "AMiddle": middle}
-    info = parse(tmp_path,
-        "DCLASS() class AActions : public AMiddle { GENERATED_BODY() void Run() override; };", symbols)
-    before = resolved_symbol_dependencies_for_header(info, symbols)
-    assert set(before) == {"ABase", "AMiddle"}
+    source = "DCLASS() class AActions : public AMiddle { GENERATED_BODY() void Run() override; };"
+    assert not parse(tmp_path, source, symbols).classes[0].functions
     symbols["ABase"].Functions[0]["Virtual"] = False
-    assert before != resolved_symbol_dependencies_for_header(info, symbols)
+    with pytest.raises(ValueError, match="hides reflected ancestor"):
+        parse(tmp_path, source, symbols)
 
 
 @pytest.mark.parametrize("source", [
@@ -235,7 +235,6 @@ def test_unattached_and_struct_functions_rejected(tmp_path, source):
 
 
 def test_export_rejects_transitive_reannotation_across_modules():
-    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
     child = ExportedSymbolInfo(Kind="class", ShortName="AChild", Namespace="",
         QualifiedName="AChild", Header="Public/Child.h", API="FIXTURE_API", BaseQualifiedName="AMiddle",
         Functions=[{"Name": "Run", "Virtual": False, "Final": False, "Signature": void_signature(), "Line": 5}])
@@ -267,7 +266,6 @@ def test_cross_header_final_override_is_rejected(tmp_path, annotation):
 
 
 def test_final_signature_and_native_flags_are_generated_and_exported(tmp_path):
-    from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols
     body = declaration("DFUNCTION() virtual void Run() final;")
     info = parse(tmp_path, body)
     function = info.classes[0].functions[0]
@@ -280,7 +278,7 @@ def test_final_signature_and_native_flags_are_generated_and_exported(tmp_path):
                                reflect_headers=["Public/Functions.h"])
     with (mock.patch.object(configs, "get_module_config", return_value=config),
           mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
-        exported = extract_header_export_symbols("Fixture", "Public/Functions.h")
+        exported = read_exports("Fixture", "Public/Functions.h")
     summary = exported["AActions"].Functions[0]
     assert summary["Final"] and summary["Signature"] == void_signature()
 
@@ -348,16 +346,15 @@ def test_parameterized_override_uses_exported_signature(tmp_path):
               "std::string Run(int Renamed) const override; };", {"ABase": symbol})
 
 
-def test_parameterized_export_roundtrip_and_dependency_snapshot(tmp_path):
+def test_parameterized_export_roundtrip_and_reference_change(tmp_path):
     symbol = base_symbol()
     symbol.Functions[0]["Signature"] = FunctionSignature(False, ValueType("Void"), ((ValueType("String"), "ConstReference"),))
     assert ExportedSymbolInfo.from_json(symbol.to_json()) == symbol
-    info = parse(tmp_path,
-        "DCLASS() class AActions : public ABase { GENERATED_BODY() void Run(const std::string& Value) override; };",
-        {"ABase": symbol})
-    before = resolved_symbol_dependencies_for_header(info, {"ABase": symbol})
+    source = "DCLASS() class AActions : public ABase { GENERATED_BODY() void Run(const std::string& Value) override; };"
+    assert not parse(tmp_path, source, {"ABase": symbol}).classes[0].functions
     symbol.Functions[0]["Signature"] = FunctionSignature(False, ValueType("Void"), ((ValueType("String"), "Reference"),))
-    assert before != resolved_symbol_dependencies_for_header(info, {"ABase": symbol})
+    with pytest.raises(ValueError, match="hides reflected ancestor"):
+        parse(tmp_path, source, {"ABase": symbol})
 
 
 @pytest.mark.parametrize("cpp,expected", [
@@ -409,7 +406,6 @@ def test_four_container_levels_allow_object_wrapper_leaf(tmp_path):
 
 
 def test_composite_export_resolves_types_across_headers_and_namespaces(tmp_path):
-    from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols, resolve_module_export_info
     header = tmp_path / "Public/Base.h"
     header.parent.mkdir()
     header.write_text("namespace Sample { DCLASS() class AActions { GENERATED_BODY() "
@@ -419,7 +415,7 @@ def test_composite_export_resolves_types_across_headers_and_namespaces(tmp_path)
                                  Header="Public/Payload.h", API="FIXTURE_API")
     with (mock.patch.object(configs, "get_module_config", return_value=config),
           mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
-        raw = extract_header_export_symbols("Fixture", "Public/Base.h")
+        raw = read_exports("Fixture", "Public/Base.h")
     assert raw["Sample::AActions"].Functions[0]["Signature"].result.arguments[0].kind == "Named"
     exported = resolve_module_export_info("Fixture", {"Public/Base.h": raw}, {payload.QualifiedName: payload})
     base = exported.Symbols["Sample::AActions"]
@@ -431,8 +427,6 @@ def test_composite_export_resolves_types_across_headers_and_namespaces(tmp_path)
                  "std::vector<FPayload> Run(const FPayload& Renamed) override; }; }",
                  {base.QualifiedName: base, payload.QualifiedName: payload})
     assert not info.classes[0].functions
-    dependencies = resolved_symbol_dependencies_for_header(info, {base.QualifiedName: base, payload.QualifiedName: payload})
-    assert base.QualifiedName in dependencies
     with pytest.raises(ValueError, match="DFUNCTION"):
         resolve_module_export_info("Fixture", {"Public/Base.h": raw}, {})
 
@@ -498,7 +492,6 @@ def test_unreflected_enum_is_rejected(tmp_path):
 
 @pytest.mark.parametrize("cpp", ["EMode", "Durin::TSoftObjectPtr<AActions>", "Durin::TWeakObjectPtr<AActions>"])
 def test_enum_reference_export_and_cross_header_overrides(tmp_path, cpp):
-    from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols, resolve_module_export_info
     header = tmp_path / "Public/Base.h"
     header.parent.mkdir()
     header.write_text("namespace Sample { DCLASS() class AActions { GENERATED_BODY() "
@@ -508,7 +501,7 @@ def test_enum_reference_export_and_cross_header_overrides(tmp_path, cpp):
     config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=["Public/Base.h"])
     with (mock.patch.object(configs, "get_module_config", return_value=config),
           mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
-        raw = extract_header_export_symbols("Fixture", "Public/Base.h")
+        raw = read_exports("Fixture", "Public/Base.h")
     exported = resolve_module_export_info("Fixture", {"Public/Base.h": raw}, {mode.QualifiedName: mode})
     base = exported.Symbols["Sample::AActions"]
     symbols = {base.QualifiedName: base, mode.QualifiedName: mode}
@@ -516,8 +509,6 @@ def test_enum_reference_export_and_cross_header_overrides(tmp_path, cpp):
     info = parse(tmp_path, "namespace Sample { DCLASS() class ADerived : public AActions { GENERATED_BODY() "
         f"{cpp} Run(const {cpp}& Renamed) override; " + "}; }", symbols)
     assert not info.classes[0].functions
-    dependencies = resolved_symbol_dependencies_for_header(info, symbols)
-    assert base.QualifiedName in dependencies
 
 
 @pytest.mark.parametrize("cpp, expression, expected", [
@@ -561,7 +552,6 @@ def test_export_rejects_legacy_default_expressions():
 
 
 def test_external_enum_default_is_local_to_full_parse(tmp_path):
-    from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols
     header = tmp_path / "Public/Functions.h"
     header.parent.mkdir()
     header.write_text('''
@@ -575,7 +565,7 @@ def test_external_enum_default_is_local_to_full_parse(tmp_path):
     config = DurinModuleConfig(module_name="Fixture", module_dir=tmp_path, reflect_headers=["Public/Functions.h"])
     with (mock.patch.object(configs, "get_module_config", return_value=config),
           mock.patch.object(configs, "collect_all_dependent_modules", return_value=set())):
-        symbol = extract_header_export_symbols("Fixture", "Public/Functions.h")["Sample::AActions"]
+        symbol = read_exports("Fixture", "Public/Functions.h")["Sample::AActions"]
         mode = ExportedSymbolInfo("enum", "EMode", "Sample", "Sample::EMode", "Mode.h", "FIXTURE_API",
                                   IsScoped=True, UnderlyingType="uint8")
         info = parse_reflection_header("Fixture", "Public/Functions.h", {mode.QualifiedName: mode})
@@ -599,7 +589,6 @@ def test_unresolved_named_types_cannot_escape_export_resolution():
 
 @pytest.mark.parametrize("kind", ["struct", "enum"])
 def test_export_resolves_named_map_keys_before_validation(kind):
-    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
     symbol = base_symbol()
     symbol.Functions[0]["Signature"] = FunctionSignature(False, decode_type({
         "Kind": "Map", "Key": {"Kind": "Named", "Name": "KeyType"}, "Value": "Int32"}))

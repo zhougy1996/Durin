@@ -244,13 +244,6 @@ class CppSourceScanner:
             position += 1
         return "".join(result)
 
-    def position_from_line_column(self, line: int, column: int) -> int:
-        if line < 1 or line > len(self._line_starts):
-            raise ValueError("line must be a one-based line within the source")
-        if column < 1:
-            raise ValueError("column must be one-based")
-        return min(self._line_starts[line - 1] + column - 1, len(self.source))
-
     def line_column(self, position: int) -> tuple[int, int]:
         self._validate_position(position)
         line_index = bisect_right(self._line_starts, position) - 1
@@ -258,10 +251,6 @@ class CppSourceScanner:
 
     def line_number(self, position: int) -> int:
         return self.line_column(position)[0]
-
-    @property
-    def line_count(self) -> int:
-        return len(self._line_starts)
 
     def _validate_position(self, position: int) -> None:
         if position < 0 or position > len(self.source):

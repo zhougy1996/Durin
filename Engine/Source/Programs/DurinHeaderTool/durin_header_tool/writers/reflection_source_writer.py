@@ -7,7 +7,6 @@ from durin_header_tool.model.reflection_info import (
     ReflectedStructInfo,
 )
 from durin_header_tool.writers.reflection_function_writer import function_declarations, function_record
-from durin_header_tool.writers.reflection_header_writer import generate_header_content
 from durin_header_tool.writers.reflection_property_writer import _property_decls, _property_definitions
 from durin_header_tool.writers.reflection_writer_common import (
     _base_name_for_macro, _bool_literal, _constructor_mode, _cpp_string_literal, _line, _wrap_in_namespace,

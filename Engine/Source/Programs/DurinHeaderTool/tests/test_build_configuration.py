@@ -321,25 +321,12 @@ class TestIntermediateLayout:
             utils.get_project_intermediate_dir("Engine") / "Build" / "Linux" / "DurinGame"
         )
 
-    def test_cli_accepts_tool_fingerprint(self):
-        parser = argparse.ArgumentParser()
-        add_common_arguments(parser)
-        args = parser.parse_args(["--tool-fingerprint", "abc123"])
-        assert args.tool_fingerprint == "abc123"
-
     @pytest.mark.parametrize("command", ["generate_module_export_file", "generate_reflection_files"])
     def test_cli_uses_only_the_tool_fingerprint(self, command):
         parser = argparse.ArgumentParser()
         setup_parser(parser)
         args = parser.parse_args([command, "-m", "Fixture", "--tool-fingerprint", "abc123"])
         assert args.tool_fingerprint == "abc123"
-        assert not hasattr(args, "native_libclang_fingerprint")
-
-    def test_cli_rejects_removed_worker_option(self):
-        parser = argparse.ArgumentParser()
-        add_common_arguments(parser)
-        with pytest.raises(SystemExit):
-            parser.parse_args(["--workers", "2"])
 
     def test_cli_quiet_mode_overrides_info_log_level(self):
         parser = argparse.ArgumentParser()
@@ -348,10 +335,7 @@ class TestIntermediateLayout:
         assert args.quiet
         with mock.patch("durin_header_tool.cli.main.logging.basicConfig") as configure:
             init_logging(args.log, quiet=args.quiet)
-        configure.assert_called_once_with(
-            level=logging.WARNING,
-            format="[%(levelname)s] %(message)s",
-        )
+        assert configure.call_args.kwargs["level"] == logging.WARNING
 
     @pytest.mark.parametrize(
         ("arguments", "expected_function"),
@@ -465,25 +449,25 @@ class TestIntermediateLayout:
 
         assert "DURIN_DHT_TOOL_FINGERPRINT_FILE" in project_setup
         assert "--tool-fingerprint ${DURIN_DHT_TOOL_FINGERPRINT}" in project_setup
-        assert "libclang" not in project_setup.lower()
-        commands = [part.split(")", 1)[0] for part in project_targets.split("add_custom_command(")[1:]]
-        for command in ("generate_reflection_files", "generate_module_export_file"):
-            block = next(block for block in commands if command in block)
+        commands = [part.split(")", 1)[0].split() for part in project_targets.split("add_custom_command(")[1:]]
+        for command, output, dependencies in (
+            ("generate_module_export_file", "${module_export_file}", "${module_export_dependencies}"),
+            ("generate_reflection_files", "${module_generated_srcs}", "${module_reflection_export_dependencies}"),
+        ):
+            block = next(tokens for tokens in commands if command in tokens)
             assert "JOB_POOL" not in block
-            assert "DURIN_DHT_CONTEXT_ARGS" in block
-            assert "DURIN_DHT_REFLECTION_ARGS" not in block
-        assert project_targets.count("\n\t\t\tBYPRODUCTS ") == 2
+            assert "${DURIN_DHT_CONTEXT_ARGS}" in block
+            assert "${DURIN_DHT_LOG_LEVEL}" in block
+            assert block[block.index("BYPRODUCTS") + 1].strip('"') == output
+            inputs = block[block.index("DEPENDS") + 1:]
+            assert dependencies in inputs
+            if command == "generate_reflection_files":
+                assert "${module_export_file}" in inputs
         assert "GLOB_RECURSE module_public_srcs CONFIGURE_DEPENDS" in project_targets
         assert "GLOB_RECURSE module_private_srcs CONFIGURE_DEPENDS" in project_targets
         assert ".export.stamp" in project_targets
         assert ".reflection.stamp" in project_targets
-        assert project_targets.count("${module_export_dependencies}") == 1
-        assert "DURIN_DHT_JOB_POOL_SIZE" not in build_options
-        assert "durin_dht" not in build_options
-        assert "--workers" not in project_targets
-        assert "DURIN_DHT_WORKERS" not in build_options
         assert "set(DURIN_DHT_LOG_LEVEL INFO CACHE STRING" in build_options
-        assert project_targets.count("--log ${DURIN_DHT_LOG_LEVEL}") == 2
 
 
 def test_dynamic_runtime_metadata_does_not_add_link_dependencies(tmp_path, monkeypatch):

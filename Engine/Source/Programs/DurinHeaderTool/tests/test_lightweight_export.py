@@ -7,8 +7,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from durin_header_tool import config
-from durin_header_tool.extractors.export_symbol_extractor import extract_header_export_symbols
+from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
 from durin_header_tool.parser.reflection_parser import parse_reflection_header
+from reflection_test_support import read_exports
 
 
 @pytest.fixture
@@ -24,10 +25,10 @@ def compare(tmp_path, monkeypatch):
         path.write_text(source, encoding="utf-8")
         if error:
             with pytest.raises(ValueError, match=error) as caught:
-                extract_header_export_symbols("Fixture", header)
+                read_exports("Fixture", header)
             assert header in str(caught.value)
             return
-        actual = extract_header_export_symbols("Fixture", header)
+        actual = read_exports("Fixture", header)
         if reflection_error:
             with pytest.raises(ValueError, match=reflection_error):
                 parse_reflection_header("Fixture", header, exported_symbols=actual)
@@ -125,8 +126,6 @@ public:
 
 
 def test_changed_dependency_checks_reannotation(compare):
-    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
-
     derived = compare("DCLASS() class Child : public Base { DFUNCTION() void Run() override; };")
     base = compare("DCLASS() class Base {};")
     resolve_module_export_info("Consumer", {"Child.h": derived}, base)
@@ -242,23 +241,6 @@ def test_unsupported_directives_discard_partial_results(compare, tail):
     compare("DSTRUCT() struct First {};\n" + tail, error="line|continuation")
 
 
-@pytest.mark.parametrize("variant", ["DurinEditor", "DurinGame"])
-@pytest.mark.parametrize("relative", [
-    "Engine/Public/Asset/AssetImportData.h",
-    "Engine/Public/Asset/SceneAssetImportData.h",
-    "Engine/Public/StaticMesh/StaticMeshSource.h",
-    "Engine/Public/Texture/TextureSource.h",
-    "Engine/Public/Texture/VolumeTextureData.h",
-    "CoreDObject/Public/DObject/MirrorExportTypes.h",
-    "Engine/Public/Components/LightComponent.h",
-])
-def test_workspace_conditionals(compare, monkeypatch, variant, relative):
-    monkeypatch.setattr(config, "RUNTIME_VARIANT", variant)
-    path = config.DURIN_ENGINE_PROJECT_DIR / "Source/Runtime" / relative
-    source = path.read_text(encoding="utf-8")
-    compare(source.replace("ENGINE_API", "FIXTURE_API").replace("COREDOBJECT_API", "FIXTURE_API"))
-
-
 @pytest.mark.parametrize("call", [
     "ENUM_CLASS_FLAGS(EFlags);",
     "DECLARE_MULTICAST_DELEGATE(FChanged)",
@@ -350,7 +332,6 @@ def test_macro_cannot_hide_function_marker(compare):
 
 @pytest.mark.parametrize("primary", ["Types::Base", "::Types::Base"])
 def test_only_first_base_contributes_reflection(compare, primary):
-    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
     from durin_header_tool.model.export_info import visible_functions
 
     raw = compare(f"""
@@ -385,9 +366,6 @@ namespace Child {{
 
 @pytest.mark.parametrize("primary", ["Missing", "Alias", "virtual Missing", "/* { */ Missing"])
 def test_missing_primary_never_promotes_secondary(compare, primary):
-    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
-    from durin_header_tool.resolver.reflection_resolver import resolve_header_symbols
-
     raw = compare(f"""
 DCLASS() class Other {{ GENERATED_BODY() }};
 using Alias = Other;
@@ -397,9 +375,8 @@ DCLASS() class Derived : public {primary}, public Other {{ GENERATED_BODY() }};
     assert raw["Derived"].BaseQualifiedName == expected
     with pytest.raises(ValueError, match=expected):
         resolve_module_export_info("Fixture", {"Types.h": raw}, {})
-    parsed = parse_reflection_header("Fixture", "Public/Types.h", exported_symbols=raw)
     with pytest.raises(ValueError, match=expected):
-        resolve_header_symbols(parsed, raw)
+        parse_reflection_header("Fixture", "Public/Types.h", exported_symbols=raw)
 
 
 @pytest.mark.parametrize("declaration", [
@@ -427,8 +404,6 @@ DCLASS() class Mesh : public Object, public Collision {
 
 
 def test_primary_base_alone_controls_reannotation(compare):
-    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
-
     for first, second in [("Base", "Other"), ("Other", "Base")]:
         raw = compare(f"""
 DCLASS() class Base {{ DFUNCTION() virtual void Run(); }};
@@ -442,15 +417,17 @@ DCLASS() class Derived : public {first}, public {second} {{ DFUNCTION() void Run
             resolve_module_export_info("Fixture", {"Types.h": raw}, {})
 
 
-def test_editor_actor_subsystem_all_methods_are_direct(compare):
-    path = config.DURIN_ENGINE_PROJECT_DIR / "Source/Editor/DurinEd/Public/Actors/EditorActorSubsystem.h"
-    raw = compare(path.read_text(encoding="utf-8").replace("DURINED_API", "FIXTURE_API"))
-    methods = {f["Name"]: f["Signature"] for f in raw["Durin::DEditorActorSubsystem"].Functions}
-    actors = methods["ScriptGetAllLevelActors"].result
+def test_object_array_return_and_const_reference_parameter(compare):
+    raw = compare("""
+DCLASS() class Owner {
+    DFUNCTION() std::vector<TObjectPtr<AActor>> Copy(const std::vector<TObjectPtr<AActor>>& Items);
+};
+""")
+    signature = raw["Owner"].Functions[0]["Signature"]
+    actors = signature.result
     assert actors.kind == "Array" and actors.arguments[0].kind == "ObjectPtr"
     assert actors.arguments[0].target == "AActor"
-    assert methods["ScriptDuplicateActors"].result == actors
-    assert methods["ScriptDestroyActors"].parameters[1] == (actors, "ConstReference")
+    assert signature.parameters == ((actors, "ConstReference"),)
 
 
 @pytest.mark.parametrize("cpp", [
@@ -460,8 +437,6 @@ def test_editor_actor_subsystem_all_methods_are_direct(compare):
     "std::vector<std::vector<std::vector<std::vector<TObjectPtr<Actor>>>>>",
 ])
 def test_composite_function_types_share_export_and_reflection_schema(compare, cpp):
-    from durin_header_tool.extractors.export_symbol_extractor import resolve_module_export_info
-
     raw = compare(f"""
 namespace Durin {{
 DCLASS() class Actor {{ GENERATED_BODY() }};

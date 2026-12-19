@@ -33,11 +33,9 @@ from durin_header_tool.model.reflection_info import (
 from durin_header_tool.model.export_info import ExportedSymbolInfo
 from durin_header_tool.model.source import SourceHeader
 from durin_header_tool.parser.reflection_parser import PARSER_CONTEXT_VERSION, parse_reflection_header, bind_reflection_header
-from durin_header_tool.resolver.reflection_resolver import (
-    load_available_symbols,
-    resolve_header_symbols,
-)
-from durin_header_tool.writers.reflection_source_writer import generate_cpp_content, generate_header_content
+from durin_header_tool.resolver.reflection_resolver import load_available_symbols
+from durin_header_tool.writers.reflection_header_writer import generate_header_content
+from durin_header_tool.writers.reflection_source_writer import generate_cpp_content
 
 
 _GENERATOR_OPTIONS_HASH = "cpp-packages-namespace-scoped-v2"
@@ -103,12 +101,9 @@ def _resolve_reflection_header(
     symbols: dict[str, ExportedSymbolInfo],
     source: SourceHeader | None,
 ) -> ReflectedHeaderInfo:
-    if source is not None:
-        header_info = bind_reflection_header(module_name, source, symbols)
-    else:
-        header_info = parse_reflection_header(module_name, header, exported_symbols=symbols)
-    resolve_header_symbols(header_info, symbols)
-    return header_info
+    if source is None:
+        return parse_reflection_header(module_name, header, exported_symbols=symbols)
+    return bind_reflection_header(module_name, source, symbols)
 
 
 def _render_reflection_output(

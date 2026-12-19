@@ -1,5 +1,4 @@
 import json
-import re
 import sys
 from pathlib import Path
 from unittest import mock
@@ -12,36 +11,11 @@ if str(ROOT) not in sys.path:
 
 from durin_header_tool import config as configs
 from durin_header_tool import io as utils
-from durin_header_tool.config.module_config import DurinModuleConfig
-from durin_header_tool.extractors.export_symbol_extractor import (
-    resolve_module_export_info,
-)
 from durin_header_tool.generators.module_reflection_files_generator import make_new_reflection_state
-from durin_header_tool.model.export_info import (
-    ExportedSymbolInfo,
-    load_module_export_file,
-    save_module_export_file,
-)
+from durin_header_tool.model.export_info import load_module_export_file, save_module_export_file
 from durin_header_tool.cache.phase_state import save_reflection_phase_state
-from durin_header_tool.model.reflection_info import (
-    ReflectedEnumInfo,
-    ReflectedEnumValueInfo,
-)
-from durin_header_tool.parser.reflection_parser import parse_reflection_header
-from durin_header_tool.parser import property_parser, reflection_parser
-from durin_header_tool.resolver.reflection_resolver import (
-    load_available_symbols,
-    resolve_header_symbols,
-    resolve_symbol,
-)
+from durin_header_tool.resolver.reflection_resolver import load_available_symbols
 from durin_header_tool.resolver import reflection_resolver
-from durin_header_tool.writers.reflection_source_writer import (
-    _enum_definitions,
-    generate_cpp_content,
-    generate_header_content,
-)
-
-
 from reflection_test_support import reflection_fixture
 
 

@@ -73,80 +73,55 @@ enforced by Setup and DurinDevTool; see
 
 ## Generated Metadata Flow
 
-`add_durin_project(...)` invokes DurinHeaderTool, imports generated project
-metadata from
-`Engine/Intermediate/Build/<Platform>/<RuntimeVariant>/...`,
-resolves active runtime-variant values, and then adds module subdirectories for
-the current project.
+`add_durin_project(...)` invokes DurinHeaderTool (DHT) and imports project
+metadata before adding module subdirectories. Metadata lives under
+`<Project>/Intermediate/Build/<Platform>/<RuntimeVariant>/`. Debug, Release
+and Shipping share DHT files within a worktree for the same platform and
+runtime variant. DurinEditor and DurinGame use separate directories.
 
-DHT uses atomic replacement and cross-process locks scoped by platform, runtime
-variant, project, and module. Conflicting writers serialize while independent
-modules remain parallel. Presets in one worktree intentionally share
-configuration-independent metadata.
+Ninja schedules two single-process commands per reflected module under the
+global job limit. Reflection waits for the module's Export and required
+dependency exports. Independent modules can run concurrently. DHT locks
+conflicting writers by platform, runtime variant, project and module and
+replaces individual files atomically.
 
-Reflected modules also keep two persistent phase-state bundles under
-`<Project>/Intermediate/Build/<Platform>/<RuntimeVariant>/<Module>/DHTState/`:
-`export-state.json` and `reflection-state.json`. They are separate, versioned,
-checksummed canonical JSON records. Their
-identity includes the DHT SHA-256 fingerprint, platform, runtime
-variant, module, normalized logical header, current header content, and the
-module API macro, active DHT flags and phase-specific settings.
+| Phase | Public files in `<Module>/DHT/` | Private state in `<Module>/DHTState/` |
+| --- | --- | --- |
+| Export | `<Module>.export` | `export-state.json` holds source declarations |
+| Reflection | Generated C++ headers and sources | `reflection-state.json` holds generated text, digests and cleanup ownership |
 
-Export state v6 stores immutable source declarations per header. Export
-alone writes this bundle. It projects declarations into public symbols and
-resolves them against current dependency exports. A warm Export verifies
-the bundle checksum, context, header set and fingerprints, dependency digests
-and public export digest. It skips reconstructing typed declarations and
-parsing the public export. During projection it validates each reused source
-record and preserves its serialized value. The private JSON arrays follow
-named tuple field order. Incompatible changes require a source version bump.
+CMake tracks command stamps and public byproducts. DHT preserves timestamps
+when public content is unchanged. Each phase owns its checksummed JSON
+bundle. Reflection reads its own module's source records on demand. Missing,
+stale or invalid records trigger a local read without writing Export state.
+Standalone Reflection still needs the public exports.
 
-When Reflection needs semantic work, it reads matching records from its own
-module's bundle.
-Missing, stale or incompatible records use the same reader locally.
-Standalone Reflection still requires the public exports. It never repairs
-or publishes the private Export bundle.
+- Reuse requires a matching tool fingerprint, schema, module, platform,
+  runtime variant and phase context, including the API macro and active flags.
+  Header size and timestamp guard content hashing. Touching identical bytes
+  preserves source identity.
+- A warm Export checks input fingerprints, record coverage and the public
+  digest without decoding individual declarations. Projection validates
+  records as it uses them and rebuilds damaged entries independently.
+- A changed set or digest of tracked exports, including the module's own,
+  rebinds all reflected headers in the module. A new name can shadow an
+  earlier lookup. With stable exports, a local edit only rebinds that header.
+- A corrupt bundle causes a cache miss. On Reflection schema changes only
+  validated output ownership and pending cleanup names survive for the same
+  module. Rerun after interruption to reconstruct outputs and retry cleanup.
 
-Reflection state v4 stores export
-file digests once per module. Each header record holds generated text and
-counts. On a schema mismatch, DHT retains only the module identity and the
-validated lists of generated and pending output names. These lists remain
-available for stale-file cleanup. Ordinary included-header
-contents are intentionally absent because DHT parses each reflected header
-using its own source snapshot and exported-symbol model.
+`clean` and `rebuild` may remove public files while leaving private state
+available for reconstruction. Project `purge` removes the runtime variant's
+intermediate root, forcing cold generation.
 
-The phase state is reconstruction data, not a generated compiler input. CMake
-owns the public export, generated source, generated header, and command-stamp
-outputs, but does not list `DHTState` as an output, byproduct, or dependency. Consequently,
-`clean` and `rebuild` may delete every generated DHT output while retaining
-valid bundle records; DHT rematerializes missing outputs without reparsing
-headers. DurinDevTool project `purge` owns the enclosing runtime-variant
-intermediate root and removes the cache, so the next generation is deliberately
-cold.
+Set `DURIN_DHT_LOG_LEVEL` to `DEBUG` for per-header timings and cache misses
+or `WARNING` to suppress normal progress. Direct invocations accept `--quiet`.
+See [Reflection Generation](../Tooling/ReflectionGeneration.md) for the
+declaration grammar and public symbol contract.
 
-Ninja schedules each module's Export and Reflection commands alongside
-compiler jobs under the global `-j` limit. Each command occupies one job slot
-and processes headers in module declaration order in a single Python process.
-Independent module phases can run concurrently once their dependencies are
-ready. Reflection waits for the module's own export and required dependency
-exports.
+### Module integration
 
-Export reports how many headers it parsed. Reflection reports how many
-headers it resolved, parsed locally and rematerialized from generated text.
-Per-header timings and cache failures appear at DEBUG level. Invalid bundles
-cause cache misses. When the enclosing checksum remains valid, the next
-Export projection rebuilds only the malformed records. Rerunning the build after an
-interrupted publication reconstructs missing data and retries pending stale
-output cleanup. Set `DURIN_DHT_LOG_LEVEL` to `DEBUG` for
-per-header diagnostics or `WARNING` for Ninja-only progress unless DHT reports
-a problem. Direct DHT invocations may pass `--quiet` to override `--log` and
-retain only warnings and errors.
-
-Generated metadata is part of the source of truth. If a module appears
-incomplete, inspect its `Engine/Intermediate/Build/...` metadata
-and DHT output before assuming source files are missing.
-
-Project entry scripts such as `Engine/CMake/EngineSetup.cmake` and `Sandbox/CMake/SandboxSetup.cmake` run before that helper and may perform project-specific setup such as third-party registration.
+Project entry scripts such as `Engine/CMake/EngineSetup.cmake` and `Sandbox/CMake/SandboxSetup.cmake` run before `add_durin_project(...)` and may perform project-specific setup such as third-party registration.
 
 `add_durin_module(...)` imports generated per-module CMake metadata, wires reflection-generated sources and export files, applies shared PCH settings, and builds the resulting shared or static library.
 
@@ -182,18 +157,7 @@ During configuration, CMake hashes the tracked DHT Python package together with
 and export/reflection build commands depend on the resulting fingerprint. The
 fingerprint is also passed into DHT's persistent phase bundles,
 so a tool implementation change invalidates both CMake's build edge and DHT's
-internal cache. Both phases use the same tool fingerprint. Changes to schema,
-parser/generator context, platform, runtime variant and header content cause cache misses
-deterministically. A change to the set or digest of any tracked export,
-including the module's own export, invalidates semantic results for every
-reflected header in that module while preserving source records. A newly exported name can shadow an earlier unqualified lookup even
-when the previous target is unchanged. With stable exports and generation
-context, an isolated header edit only requires parsing that header.
-
-Export and Reflection use the same platform-independent source reader.
-DHT flags select editor and editor-only data for the runtime variant.
-Platform conditions cannot select reflection markers. The target platform
-still participates in module selection, output paths and cache identity.
+internal cache. Both phases use the same tool fingerprint.
 
 ## Game deployment declarations and completed receipts
 

@@ -3,7 +3,6 @@ import re
 from dataclasses import replace
 
 from durin_header_tool.model.source import SourceHeader
-from durin_header_tool.parser.declaration_reader import read_source
 from durin_header_tool.parser.function_parser import project_functions
 from durin_header_tool.model.export_info import (
     ExportedSymbolInfo, ModuleExportInfo, repeated_function_error, visible_functions,
@@ -15,10 +14,6 @@ from durin_header_tool.resolver.reflection_resolver import (
 
 
 _INTEGER = re.compile(r"u?int(?:8|16|32|64)")
-
-
-def extract_header_export_symbols(module_name: str, header: str) -> dict[str, ExportedSymbolInfo]:
-    return project_exports(read_source(module_name, header))
 
 
 def project_exports(raw: SourceHeader) -> dict[str, ExportedSymbolInfo]:
