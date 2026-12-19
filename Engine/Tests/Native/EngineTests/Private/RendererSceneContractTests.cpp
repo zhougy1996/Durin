@@ -64,6 +64,7 @@
 #include "Renderers/SceneRenderPlan.h"
 #include "SceneViewExtension.h"
 #include "SceneInfo.h"
+#include "Rendering/ParallelMeshBatchProvider.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/SceneViewState.h"
@@ -1608,6 +1609,9 @@ TEST_F(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Durin::FViewInfo RenderView;
 	auto& Resolved = RenderView.Resolved.Scene;
 	Telemetry.Visibility.SubmittedPrimitives = 13;
+	Telemetry.Visibility.FrustumVisiblePrimitives = 11;
+	Telemetry.Visibility.OcclusionCulledPrimitives = 3;
+	Telemetry.Visibility.DrawRelevantPrimitives = 7;
 	Telemetry.Visibility.VisiblePrimitives = 8;
 	Prepared.Receiver.StaticMeshes.PreparedLocalPrimitives = 4;
 	Prepared.Receiver.StaticMeshes.PreparedSplinePrimitives = 1;
@@ -1649,6 +1653,7 @@ TEST_F(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	SceneTelemetry.Publish(Prepared, RenderView, Lights, &Statistics);
 	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 13u);
 	EXPECT_EQ(Statistics.Visibility.VisiblePrimitives, 8u);
+	EXPECT_EQ(Statistics.Visibility, Telemetry.Visibility);
 	EXPECT_EQ(Statistics.StaticMesh.Primitives, 4u);
 	EXPECT_EQ(Statistics.SplineMesh.Primitives, 1u);
 	EXPECT_EQ(Statistics.StaticMesh.Triangles, 100u);
@@ -1973,6 +1978,17 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowCasterTableBuildsZeroThroug
 	EXPECT_EQ(Table.Cascades[0].SceneInfos.size(), 1u);
 	EXPECT_EQ(Table.Cascades[1].SceneInfos.size(), 2u);
 	EXPECT_EQ(Table.Cascades[2].SceneInfos.size(), 3u);
+
+	// A second light owns its projection and membership independently of the atlas.
+	auto Single = Shadow.Cascades[0];
+	Single.CasterVolume.Minimum.x = 9.0;
+	Single.CasterVolume.Maximum.x = 11.0;
+	const auto Other = Durin::PrepareDirectionalShadowCasterTable(Scene, std::span(&Single, 1));
+	EXPECT_EQ(Other.CascadeClassificationTests, 4u);
+	ASSERT_EQ(Other.Cascades[0].SceneInfos.size(), 1u);
+	EXPECT_EQ(Other.Cascades[0].SceneInfos.front()->GetId(), Durin::FPrimitiveComponentId(4));
+	ASSERT_EQ(Table.Cascades[0].SceneInfos.size(), 1u);
+	EXPECT_EQ(Table.Cascades[0].SceneInfos.front()->GetId(), Durin::FPrimitiveComponentId(1));
 }
 
 TEST_F(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAndFifoLifetime)
@@ -2143,6 +2159,277 @@ TEST_F(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVis
 	EXPECT_EQ(Scene.GetPrimitiveSceneInfos()[1]->GetId().Value, 3u);
 	EXPECT_EQ(Scene.GetPrimitiveSceneInfos()[1]->GetIndex(), 1);
 	EXPECT_FALSE(Scene.GetPrimitiveFlagsCompact()[1].bVisible);
+}
+
+TEST_F(FRendererSceneContractTests, MainPassRelevanceFollowsProxyReplacementAndViewReuse)
+{
+	using namespace Durin;
+	FMeshTestScene Mesh;
+	auto& Scene = *Mesh.Owner;
+	FSceneView View;
+	View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+	FSceneVisibilityResult Result;
+	const auto Replace = [&](bool Main, bool Shadow) {
+		auto Proxy = std::make_unique<FStaticMeshSceneProxy>(&Mesh.RenderData, std::vector<FMaterialRenderProxyRef>{});
+		Proxy->SetRenderParticipation({.bCastShadow = Shadow, .bRenderInMainPass = Main});
+		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(1), std::move(Proxy), FMatrix(1.0));
+		FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
+		PrepareSceneVisibility(Scene, View, Result);
+	};
+	Replace(false, true);
+	ASSERT_EQ(Result.PrimitiveViewRelevanceMap.size(), 1u);
+	EXPECT_EQ(Result.Counts.VisiblePrimitives, 1u);
+	EXPECT_EQ(Result.Counts.DrawRelevantPrimitives, 0u);
+	EXPECT_FALSE(Result.PrimitiveViewRelevanceMap[0].bDrawRelevance);
+	EXPECT_TRUE(Result.PrimitiveViewRelevanceMap[0].bShadowRelevance);
+	Replace(true, false);
+	ASSERT_EQ(Result.PrimitiveViewRelevanceMap.size(), 1u);
+	EXPECT_EQ(Result.Counts.DrawRelevantPrimitives, 1u);
+	EXPECT_TRUE(Result.PrimitiveViewRelevanceMap[0].bRenderInMainPass);
+	EXPECT_FALSE(Result.PrimitiveViewRelevanceMap[0].bShadowRelevance);
+	FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, FPrimitiveComponentId(1));
+	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
+	PrepareSceneVisibility(Scene, View, Result);
+	EXPECT_TRUE(Result.PrimitiveViewRelevanceMap.empty());
+	EXPECT_TRUE(Result.PrimitiveDefinitelyUnoccludedMap.empty());
+	EXPECT_TRUE(Result.PrimitiveVisibilityMap.empty());
+	EXPECT_TRUE(Result.StaticMeshVisibilityMap.empty());
+	EXPECT_EQ(Result.Counts, FSceneViewVisibilityStatistics{});
+}
+
+TEST_F(FRendererSceneContractTests, VisibilityWordsPreservePackedOrderAcrossViewsAndRemoval)
+{
+	using namespace Durin;
+	FMeshTestScene Mesh;
+	auto& Scene = *Mesh.Owner;
+	Mesh.RenderData.LocalBounds = FBox(FVector3(-0.5), FVector3(0.5));
+	FViewInfo Main, Auxiliary;
+	Main.ProjectionMatrix = MakePerspectiveProjection();
+	Main.ViewProjectionMatrix = Main.ProjectionMatrix;
+	Auxiliary.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+	auto& Visible = Main.Logical.Visibility;
+	PrepareSceneVisibility(Scene, Main, Visible);
+	EXPECT_TRUE(Visible.FrustumVisibilityMap.empty());
+	{
+		FVisibilityTaskData Empty;
+		Empty.LaunchVisibilityTasks(Scene, std::span(&Main, 1));
+		EXPECT_TRUE(Empty.GetFrustumTask(0).IsCompleted());
+		ASSERT_TRUE(Empty.ProcessRenderThreadTasks(0));
+		EXPECT_TRUE(Visible.SceneInfos.empty());
+	}
+	for (uint64 Index = 0; Index < 1025; ++Index)
+	{
+		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(Index + 1),
+			std::make_unique<FStaticMeshSceneProxy>(&Mesh.RenderData, std::vector<FMaterialRenderProxyRef>{}),
+			Math::TranslationMatrix(FVector3(3.0, Index % 3 == 0 ? 20.0 : 0.0, 0.0)), Index % 5 != 0);
+	}
+	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
+	const auto CheckMain = [&] {
+		PrepareSceneVisibility(Scene, Main, Visible);
+		const auto& Packed = Scene.GetPrimitiveSceneInfos();
+		const auto Inline = ClassifySceneVisibility(Scene.GetPrimitiveBounds(), Scene.GetPrimitiveFlagsCompact(), Main, false);
+		ASSERT_EQ(Inline.Primitives.size(), Packed.size());
+		ASSERT_EQ(Inline.TaskCount, 0u);
+		EXPECT_EQ(Visible.PrimitiveViewRelevanceMap.size(), Packed.size());
+		EXPECT_EQ(Visible.PrimitiveVisibilityMap, Visible.FrustumVisibilityMap);
+		EXPECT_EQ(Visible.PrimitiveDefinitelyUnoccludedMap, Visible.PrimitiveVisibilityMap);
+		std::vector<uint64> Expected((Packed.size() + 63) / 64);
+		size_t Candidate = 0;
+		for (size_t Index = 0; Index < Packed.size(); ++Index)
+		{
+			const auto Source = Packed[Index]->GetId().Value - 1;
+			const bool bExpected = Source % 5 != 0 && Source % 3 != 0;
+			const auto Class = Inline.Primitives[Index];
+			EXPECT_EQ(Class != EPrimitiveVisibilityClassification::Hidden
+				&& Class != EPrimitiveVisibilityClassification::FrustumCulled, bExpected);
+			EXPECT_EQ(bool(Visible.PrimitiveViewRelevanceMap[Index].bDrawRelevance), bExpected);
+			if (!bExpected) continue;
+			Expected[Index / 64] |= uint64{1} << (Index % 64);
+			ASSERT_LT(Candidate, Visible.SceneInfos.size());
+			EXPECT_EQ(Visible.SceneInfos[Candidate++], Packed[Index]);
+		}
+		EXPECT_EQ(Visible.FrustumVisibilityMap, Expected);
+		EXPECT_EQ(Visible.Counts.DrawRelevantPrimitives, Candidate);
+		EXPECT_EQ(Visible.Counts.VisiblePrimitives, Candidate);
+		EXPECT_EQ(Visible.Counts.FrustumVisiblePrimitives, Candidate);
+		EXPECT_EQ(Visible.SceneInfos.size(), Candidate);
+		EXPECT_TRUE(Visible.PrimitiveRecords.empty());
+		EXPECT_EQ(Visible.Counts.HiddenPrimitives + Visible.Counts.FrustumCulledPrimitives + Candidate, Packed.size());
+	};
+	CheckMain();
+	const auto Saved = Visible.FrustumVisibilityMap;
+	PrepareSceneVisibility(Scene, Auxiliary, Auxiliary.Logical.Visibility, true);
+	EXPECT_NE(Auxiliary.Logical.Visibility.FrustumVisibilityMap, Saved);
+	EXPECT_EQ(Visible.FrustumVisibilityMap, Saved);
+	ASSERT_EQ(Auxiliary.Logical.Visibility.PrimitiveRecords.size(), 1025u);
+	ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(Scene, FLightComponentId(1),
+		FDirectionalLightSceneData{.Intensity = 1.0f}, 2), nullptr);
+	FlushRenderingCommands();
+	const auto CheckFamily = [&](bool bTasks) {
+		std::vector<FViewInfo> Views(2);
+		Views[0].ViewLightingChannelMask = 1;
+		Views[1].ViewLightingChannelMask = 2;
+		Views[0].Logical.Requirements = BuildSceneViewRequirements(Main, {});
+		Views[1].Logical.Requirements = BuildSceneViewRequirements(Auxiliary, {});
+		FVisibilityTaskData Work;
+		Work.LaunchVisibilityTasks(Scene, Views, bTasks);
+		EXPECT_EQ(Work.GetFrustumTask(0).IsValid(), bTasks);
+		ASSERT_TRUE(Work.FinishLightVisibility());
+		ASSERT_EQ(Views[0].VisibleLightInfos.size(), 1u);
+		ASSERT_EQ(Views[1].VisibleLightInfos.size(), 1u);
+		EXPECT_FALSE(Views[0].VisibleLightInfos[0].bVisible);
+		EXPECT_TRUE(Views[1].VisibleLightInfos[0].bVisible);
+		for (const size_t Index : {1u, 0u})
+		{
+			ASSERT_TRUE(Work.ProcessRenderThreadTasks(Index));
+			const auto& Expected = Index ? Auxiliary.Logical.Visibility : Visible;
+			const auto& Actual = Views[Index].Logical.Visibility;
+			EXPECT_EQ(Actual.FrustumVisibilityMap, Expected.FrustumVisibilityMap);
+			EXPECT_EQ(Actual.SceneInfos, Expected.SceneInfos);
+			EXPECT_EQ(Actual.Counts.HiddenPrimitives, Expected.Counts.HiddenPrimitives);
+			EXPECT_EQ(Actual.Counts.FrustumCulledPrimitives, Expected.Counts.FrustumCulledPrimitives);
+		}
+		Work.Finish();
+		Tasks::FTask Unconsumed;
+		{
+			FVisibilityTaskData Abandoned;
+			Abandoned.LaunchVisibilityTasks(Scene, Views, bTasks);
+			Unconsumed = Abandoned.GetFrustumTask(1);
+		}
+		EXPECT_TRUE(Unconsumed.IsCompleted());
+	};
+	EnqueueRenderCommand("CheckFamilyRelevance", [&](FRHICommandListImmediate&) {
+		CheckFamily(false);
+		CheckFamily(true);
+	});
+	FlushRenderingCommands();
+	FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, FPrimitiveComponentId(1));
+	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
+	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), 1024u);
+	CheckMain();
+}
+
+TEST_F(FRendererSceneContractTests, ShadowPacketsGatherIndependentlyAndSkipNonCastersBeforeProjection)
+{
+	using namespace Durin;
+	struct FProvider final : FParallelMeshBatchProvider
+	{
+		Tasks::FTask Delay;
+		mutable std::atomic<uint32> Visits = 0;
+		FMeshLODSelectionSnapshot LODs{{0.5f, false}, {0.25f, true}, {0.0f, true}};
+		auto GetParallelLODs() const -> std::span<const FMeshLODSelectionEntry> override { return LODs; }
+		auto GetLocalBounds() const -> FBox override { return FBox(FVector3(-0.01), FVector3(0.01)); }
+		void CollectMeshBatches(const FMeshCollectionContext& Context, FMeshBatchCollector&) const override
+		{
+			if (Delay.IsValid()) require(Delay.Wait());
+			EXPECT_EQ(Context.Purpose, EMeshCollectionPurpose::Shadow);
+			EXPECT_TRUE(Context.PreparedLOD);
+			++Visits;
+		}
+	};
+	FMeshTestScene Mesh;
+	auto& Scene = *Mesh.Owner;
+	Tasks::FTaskEvent Gate("Shadow.DelayedCascade");
+	for (uint32 Index = 0; Index < 3; ++Index)
+	{
+		auto Provider = std::make_unique<FProvider>();
+		if (!Index) Provider->Delay = Gate;
+		Provider->SetRenderParticipation({.bCastShadow = Index != 2, .bRenderInMainPass = false});
+		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(Index + 1),
+			std::move(Provider), Math::TranslationMatrix(FVector3(4.0, 0.0, 0.0)));
+	}
+	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
+	FProjectedShadowInfo Projection;
+	Projection.bEnabled = true;
+	const auto Table = PrepareDirectionalShadowCasterTable(Scene, std::span(&Projection, 1), true);
+	ASSERT_EQ(Table.CascadeClassificationTests, 2u);
+	const auto& Infos = Table.Cascades[0].SceneInfos;
+	ASSERT_EQ(Infos.size(), 2u);
+	ASSERT_TRUE(IsTaskSchedulerRunning());
+	FSceneView Near, Far;
+	Near.Settings.Mode.LODMode = EViewLODMode::ForceLOD0;
+	Far.ViewRect.Width = 1920;
+	Far.ViewRect.Height = 1080;
+	Far.ProjectionMatrix = MakePerspectiveProjection();
+	Far.ViewProjectionMatrix = Far.ProjectionMatrix;
+	FShadowCasterPacket Slow(Near, {Infos[0]}, EStaticMeshPreparationPolicy::Tasks);
+	FShadowCasterPacket Fast(Far, {Infos[1]}, EStaticMeshPreparationPolicy::Tasks);
+	EXPECT_TRUE(Fast.Ready.Wait(5.0));
+	EXPECT_FALSE(Slow.Ready.IsCompleted());
+	Gate.Trigger();
+	ASSERT_TRUE(Slow.Ready.Wait() && Fast.Ready.Wait());
+	ASSERT_TRUE(Slow.bSucceeded && Fast.bSucceeded);
+	for (const auto* Info : Infos)
+		EXPECT_EQ(static_cast<const FProvider&>(Info->GetProxy()).Visits.load(), 1u);
+	ASSERT_TRUE(Slow.Relevance[0].ViewFact.LOD && Fast.Relevance[0].ViewFact.LOD);
+	EXPECT_EQ(Slow.Relevance[0].ViewFact.LOD->Requested, 0u);
+	EXPECT_EQ(Slow.Relevance[0].ViewFact.LOD->Selected, 1u);
+	EXPECT_EQ(Fast.Relevance[0].ViewFact.LOD->Selected, 2u);
+}
+
+TEST_F(FRendererSceneContractTests, RelevanceAdvancesWhileAnotherRangeIsGathering)
+{
+	using namespace Durin;
+	struct FImmutable final : FParallelMeshBatchProvider
+	{
+		Tasks::FTask Delay;
+		std::atomic<uint32>* Visits = nullptr;
+		auto GetLocalBounds() const -> FBox override { return FBox(FVector3(-0.5), FVector3(0.5)); }
+		void CollectMeshBatches(const FMeshCollectionContext&, FMeshBatchCollector&) const override
+		{
+			if (Delay.IsValid()) require(Delay.Wait());
+			++*Visits;
+		}
+	};
+	struct FOwnerOnly final : FPrimitiveSceneProxy
+	{
+		uint32* Visits = nullptr;
+		auto GetLocalBounds() const -> FBox override { return FBox(FVector3(-0.5), FVector3(0.5)); }
+		void CollectMeshBatches(const FMeshCollectionContext&, FMeshBatchCollector&) const override { ++*Visits; }
+	};
+	FMeshTestScene Mesh;
+	auto& Scene = *Mesh.Owner;
+	Tasks::FTaskEvent Gate("Visibility.DelayedProvider");
+	std::atomic<uint32> Early = 0, Late = 0;
+	uint32 OwnerVisits = 0;
+	for (uint32 Index = 0; Index < 1025; ++Index)
+	{
+		std::unique_ptr<FPrimitiveSceneProxy> Proxy;
+		if (Index == 0 || Index == 1024)
+		{
+			auto Provider = std::make_unique<FImmutable>();
+			Provider->Visits = Index ? &Late : &Early;
+			if (Index) Provider->Delay = Gate;
+			Proxy = std::move(Provider);
+		}
+		else
+		{
+			auto Provider = std::make_unique<FOwnerOnly>();
+			Provider->Visits = &OwnerVisits;
+			Proxy = std::move(Provider);
+		}
+		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(Index + 1),
+			std::move(Proxy), FMatrix(1.0), Index <= 1 || Index == 1024);
+	}
+	FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
+	ASSERT_TRUE(IsTaskSchedulerRunning());
+	FViewInfo View;
+	FVisibilityTaskData Work;
+	Work.LaunchVisibilityTasks(Scene, std::span(&View, 1));
+	EXPECT_TRUE(Work.GetRelevanceTask(0, 0).Wait(5.0));
+	EXPECT_FALSE(Work.GetRelevanceTask(0, 2).IsCompleted());
+	EXPECT_EQ(Early.load(), 1u);
+	EXPECT_EQ(Late.load(), 0u);
+	EXPECT_EQ(OwnerVisits, 0u);
+	Gate.Trigger();
+	ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
+	EXPECT_EQ(OwnerVisits, 1u);
+	EXPECT_EQ(Late.load(), 1u);
+	const auto& Infos = View.Logical.Visibility.SceneInfos;
+	ASSERT_EQ(Infos.size(), 3u);
+	EXPECT_EQ(Infos[0]->GetId(), FPrimitiveComponentId(1));
+	EXPECT_EQ(Infos[1]->GetId(), FPrimitiveComponentId(2));
+	EXPECT_EQ(Infos[2]->GetId(), FPrimitiveComponentId(1025));
 }
 
 TEST_F(FRendererSceneContractTests, VisibilityPolicyAndSequentialViewsAreIndependent)

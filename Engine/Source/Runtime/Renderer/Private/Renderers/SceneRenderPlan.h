@@ -89,6 +89,7 @@ namespace Durin
 		FSceneRenderPreparationConfig PreparationConfig;
 		FPreparedReceiverGeometry Receiver;
 		std::shared_ptr<FOcclusionFeedback> OcclusionFeedback;
+		uint32 OcclusionHistoryHits = 0;
 		std::vector<FPreparedDirectionalShadow> DirectionalShadows;
 		auto GetMainShadow() const -> const FPreparedDirectionalShadow*
 		{

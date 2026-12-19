@@ -565,8 +565,7 @@ namespace Durin::RendererPrivate
 	auto FMeshPassProcessor::ShouldDrawBatch(const FMaterialStaticProperties& Material, const FMeshVertexFactoryImplementation& Factory,
 		const FPrimitiveRenderParticipation& Participation, bool bSupportsGBuffer) const -> bool
 	{
-		return SupportsVertexFactory(Factory) && IsMeshRelevant(Material, Participation,
-			bSupportsGBuffer && Factory.GetShaderType(MaterialMeshPassGBuffer) != nullptr);
+		return SupportsVertexFactory(Factory) && IsMeshRelevant(Material, Participation, bSupportsGBuffer);
 	}
 	auto FMeshPassProcessor::SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out, std::string& Error) const -> bool
 	{
@@ -659,7 +658,9 @@ namespace Durin::RendererPrivate
 		Shared.DepthBias = {Raster.DepthBiasConstantFactor, Raster.DepthBiasSlopeFactor, Raster.DepthBiasClamp};
 		FMeshDrawShaderBindings VertexBindings;
 		VertexBindings.Shader = Pipeline.GetState().VertexShader;
-		Shared.VertexBindings = PrepareMeshVertexMaterial(Vertex->GetMaterialBindingLayout(), std::move(VertexBindings),
+		const auto& VertexLayout = Vertex->GetMaterialBindingLayout();
+		if (auto* Counts = GetMeshWorkCounts()) Counts->RecordBinding(&VertexLayout);
+		Shared.VertexBindings = PrepareMeshVertexMaterial(VertexLayout, std::move(VertexBindings),
 			Input.Material.Uniform, Input.Material.CollectionUniforms);
 		if (!Shared.VertexBindings) return FShaderCompletion::Failure("Mesh stable vertex binding collection failed.");
 		const auto& FragmentLayout = Fragment->GetMaterialBindingLayout();
@@ -690,6 +691,7 @@ namespace Durin::RendererPrivate
 	auto FMeshPassProcessor::PrepareShaders(const FMeshPassProcessorBatch& Batch,
 		const std::shared_ptr<const FMaterialShaderMap>& Program, FMeshPassShaders& Out) const -> FShaderOperationResult
 	{
+		if (auto* Counts = GetMeshWorkCounts()) ++Counts->ShaderSelections;
 		FSelection Selection;
 		std::string Error;
 		Out = {};
@@ -927,10 +929,7 @@ namespace Durin::RendererPrivate
 	}
 	auto FMeshPassProcessor::SupportsVertexFactory(const FMeshVertexFactoryImplementation& Factory) const -> bool
 	{
-		// Receivers are collected through Forward before GBuffer routing; shadows
-		// have their own admission and must not reject otherwise valid receivers.
-		return Factory.GetShaderType(GetVertexFactoryPass())
-			&& (GetPass() == EMeshPipelinePass::ShadowDepth || Factory.GetShaderType(MaterialMeshPassForward));
+		return Factory.GetShaderType(GetVertexFactoryPass()) != nullptr;
 	}
 	auto FMeshPassProcessor::CollectPSOInitializers(const FMaterialPSOPrecacheParams& Input,
 		FPSOPrecacheDataArray& Out) -> FPSOCollectorResult
@@ -1011,11 +1010,10 @@ namespace Durin
 	auto FResolvedStaticMeshView::CanPublishGBufferFeedback(FRDGBuilder& Graph) const -> bool
 	{
 		Graph.WaitForDispatchPasses();
-		if (!Observations.GBufferSuccessfulDraws || Observations.GBufferRejectedDraws) return false;
 		size_t Expected = 0;
 		for (const auto& Draw : GetMeshDrawCommandPass(EMeshPipelinePass::GBuffer).GetMeshDrawCommands())
 			Expected += Draw.NumSourceDraws;
-		return Expected == Observations.GBufferSuccessfulDraws;
+		return Observations.HasCompleteGBufferDraws(Expected);
 	}
 
 	auto FResolvedStaticMeshView::FMeshPassDeleter::operator()(FParallelMeshDrawCommandPass* Pass) const -> void

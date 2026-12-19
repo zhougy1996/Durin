@@ -22,11 +22,20 @@ publication and relevance indices. P2 moved complete GBuffer recording
 lifetime into RDG. P3 moved dynamic command construction, element
 masks, ordering, compaction and recording prerequisites into mesh passes.
 P4 measured admission and ID lock contention and moved dynamic pipeline
-IDs into pass-local tables. The quiet baseline and production dependency
-from cache publication to relevance remain open.
-The source review at `3384ede11` confirmed shared visibility scratch,
-synchronous range completion and per-cascade preparation. P4 owns these
-scheduling changes. P5 and P6 own receiver and caster reuse respectively.
+IDs into pass-local tables. Command reference resolution depends on scene
+cache publication. Bounds tests and immutable LOD selection can start earlier.
+P4 Stage 1 completed per-view frustum and occlusion masks, primitive
+relevance and static mesh visibility. Stage 2 launched visibility after
+scene update and deferred frustum waits to per-view collection. Stage 3
+moved occlusion decisions into visibility ranges using completed feedback
+by component ID. Stage 4 computes receiver relevance and gathers immutable
+dynamic providers in those ranges. Stage 5 gathers independent shadow
+packets alongside receiver preparation and publishes mesh results directly
+to view plans. [Stage 6](../Plans/UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
+verified overlap and closed P4. Warm static preparation improved on the
+qualification host. First publication and ordered multi-view collection
+remain costly. P5 owns receiver command consumption. P6 owns projection
+reuse and remaining mesh passes. Carry the split-view case into both.
 P7 owns the remaining RDG recording waits. This incorporates the renderer
 work from RHI P21 without a separate scheduling experiment.
 
@@ -101,13 +110,12 @@ and migrate callers together when existing APIs force earlier waits.
   a second section walk to rediscover factory support.
   The render thread still joins dynamic construction before cross-pass
   batch admission. Recording depends on the subsequent ordering and culling
-  task. P4 must account for this reader when measuring the critical path.
+  task. The P4 qualification includes that reader in InitViews timing.
   Spline instance payload extensions can proceed independently of P1.
   Preserve proxy-owned bindings until the GPUScene capability path replaces
   them for eligible platforms.
-- [ ] P4: [Visibility and Relevance Tasks](../Plans/UE58VisibilityAndInitViews.md).
-  After P3, launch visibility from scene
-  update. Allow bounds classification to overlap command caching. Exit when
+- [x] P4: [Visibility and Relevance Tasks](../Plans/UE58VisibilityAndInitViews.md).
+  Bounds classification can overlap command caching. Exit when
   relevance selects published commands by index, dynamic gathering feeds pass setup,
   and multi-view visibility has no mandatory per-range joins on RenderThread.
 - [ ] P5: [Receiver Command Consumption](../Plans/UEStaticMeshCommandSelection.md).

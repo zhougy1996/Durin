@@ -25,6 +25,7 @@
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Tasks/Task.h"
 #include "Renderers/ViewPreparationMath.h"
+#include "Renderers/SceneVisibility.h"
 
 namespace Durin
 {
@@ -58,8 +59,10 @@ namespace Durin
 	struct FStaticMeshSectionFact
 	{
 		EGeometrySubmissionOutcome InputOutcome = EGeometrySubmissionOutcome::Submitted;
-		bool bSupportsPreparation = false;
+		bool bSupportsForward = false;
+		bool bSupportsShadow = false;
 		bool bSupportsGBuffer = false;
+		auto SupportsAnyPass() const -> bool { return bSupportsForward || bSupportsGBuffer || bSupportsShadow; }
 	};
 	struct FStaticMeshSectionFacts
 	{
@@ -94,24 +97,30 @@ namespace Durin
 		}
 	};
 	struct FStaticMeshBatchList;
-	struct FMeshViewPreparationInput
+	struct FPreparedStaticMeshView;
+	enum class EStaticMeshPreparationPolicy : uint8 { Auto, Inline, Tasks };
+	auto MeshPreparationPolicy() -> EStaticMeshPreparationPolicy;
+
+	// One stable address per cascade until collection has drained. Only the
+	// owner touches mutable providers, scene caches and material state.
+	struct FShadowCasterPacket
 	{
-		FBox WorldBounds;
-		std::optional<FMeshLODSelectionSnapshot> LODs;
-		std::shared_ptr<const FStaticMeshBatchList> StaticBatches;
+		const FSceneView& View;
+		std::vector<const FPrimitiveSceneInfo*> Infos;
+		std::vector<uint32> ThreadBoundIndices;
+		std::vector<FPrimitiveViewRelevance> Relevance;
+		Tasks::FTask Ready;
+		FPreparedStaticMeshView* Destination = nullptr;
+		std::optional<std::array<float, 3>> RasterBias;
+		uint64 Start = 0, End = 0;
+		bool bSucceeded = false;
+
+		RENDERER_API FShadowCasterPacket(const FSceneView& InView, std::vector<const FPrimitiveSceneInfo*>&& InInfos,
+			EStaticMeshPreparationPolicy Policy, bool bMeasure = false);
+		FShadowCasterPacket(const FShadowCasterPacket&) = delete;
+		RENDERER_API ~FShadowCasterPacket();
+		RENDERER_API void GatherThreadBound();
 	};
-	struct FMeshViewPreparationFact
-	{
-		FProjectedScreenSizeResult Projected;
-		std::optional<FPreparedMeshLODSelection> LOD;
-	};
-	struct FMeshViewPreparationFacts
-	{
-		std::vector<FMeshViewPreparationFact> Primitives;
-		size_t TaskCount = 0;
-	};
-	RENDERER_API auto PrepareMeshViewFacts(std::vector<FMeshViewPreparationInput> Inputs,
-		const FSceneView& View, bool bAllowTasks = true) -> FMeshViewPreparationFacts;
 
 	// Command-local facts; retained providers share stable inputs while each view
 	// independently selects LOD and captures instance state.
@@ -288,6 +297,7 @@ namespace Durin
 	struct FPreparedStaticMeshDraw
 	{
 		std::shared_ptr<const FMeshDrawDescription> Command;
+		uint64 CommandVariants = UINT64_MAX;
 		FVisibleMeshDrawSortKey SortKey;
 		std::optional<std::array<float, 3>> RasterBias;
 		uint32 ResolvedIndex = 0;
@@ -409,6 +419,12 @@ namespace Durin
 		size_t GBufferSplineSuccessfulDraws = 0;
 		size_t GBufferSplineRejectedDraws = 0;
 		size_t GBufferSplineSkippedDraws = 0;
+
+		auto HasCompleteGBufferDraws(size_t Expected) const -> bool
+		{
+			return Expected && !GBufferRejectedDraws && GBufferAttemptedDraws == Expected
+				&& GBufferSuccessfulDraws == Expected;
+		}
 	};
 
 	namespace RendererPrivate
@@ -481,6 +497,7 @@ namespace Durin
 		struct FBatch
 		{
 			std::variant<FStaticMeshPreparationCache::FAdmittedBatch, FMeshBatch> Source;
+			uint64 CommandVariants = UINT64_MAX;
 			uint32 StaticMeshIndex = INDEX_NONE_U32;
 			// Views can request different LODs and select the same admitted fallback.
 			uint32 RequestedLOD = 0;
@@ -520,6 +537,7 @@ namespace Durin
 		ERasterMode RasterMode = ERasterMode::Solid;
 		ERenderPreparationMode Mode = ERenderPreparationMode::Full;
 		std::vector<FPrimitive> Primitives;
+		std::optional<std::array<float, 3>> RasterBias;
 	};
 
 	RENDERER_API auto CollectStaticMeshView_RenderThread(
@@ -527,7 +545,8 @@ namespace Durin
 		std::span<const FPrimitiveSceneInfo* const> SceneInfos,
 		const FSceneView& View, ERasterMode RasterMode,
 		ERenderPreparationMode Mode = ERenderPreparationMode::Full,
-		FStaticMeshPreparationCache* SharedCache = nullptr)
+		FStaticMeshPreparationCache* SharedCache = nullptr,
+		FSceneVisibilityResult* ReceiverVisibility = nullptr, FShadowCasterPacket* ShadowPacket = nullptr)
 		-> std::shared_ptr<const FCollectedStaticMeshView>;
 
 	// Every shared-cache decision is resolved before this immutable owner is
@@ -541,13 +560,16 @@ namespace Durin
 		{
 			std::vector<FBatch> Batches;
 			bool bSourceAvailable = true;
-			std::vector<std::shared_ptr<const FBatch>> SharedShadowBatches;
-			auto GetBatch(size_t Index) const -> const FBatch&
-			{
-				return SharedShadowBatches.empty() ? Batches[Index] : *SharedShadowBatches[Index];
-			}
+			size_t FirstSharedShadowBatch = SIZE_MAX;
 		};
 		std::vector<FPrimitive> Primitives;
+		std::vector<std::shared_ptr<const FBatch>> SharedShadowBatches;
+		auto GetBatch(size_t PrimitiveIndex, size_t BatchIndex) const -> const FBatch&
+		{
+			const auto& Primitive = Primitives[PrimitiveIndex];
+			return Primitive.FirstSharedShadowBatch == SIZE_MAX ? Primitive.Batches[BatchIndex]
+				: *SharedShadowBatches[Primitive.FirstSharedShadowBatch + BatchIndex];
+		}
 		size_t MaterialCount = 0;
 	};
 
@@ -580,7 +602,6 @@ namespace Durin
 	RENDERER_API auto MergeStaticMeshPreparationChunks(std::vector<FStaticMeshPreparationChunk> Chunks)
 		-> std::expected<FPreparedStaticMeshView, EStaticMeshPreparationMergeError>;
 
-	enum class EStaticMeshPreparationPolicy : uint8 { Auto, Inline, Tasks };
 	enum class EStaticMeshPreparationFailure : uint8 { MissingChunk, Canceled, Merge };
 	struct FStaticMeshPreparationError
 	{
@@ -592,7 +613,11 @@ namespace Durin
 	{
 		std::optional<FPreparedStaticMeshView> InlineOutput;
 		std::vector<Tasks::FTask> Workers;
-		Tasks::TTask<std::expected<FPreparedStaticMeshView, FStaticMeshPreparationError>> Completion;
+		using FResult = std::expected<FPreparedStaticMeshView, FStaticMeshPreparationError>;
+		// Standalone callers own a stable result slot. Family tasks write directly
+		// into their view plan, whose lifetime encloses the work group.
+		std::unique_ptr<FResult> AsyncOutput;
+		Tasks::FTask Completion;
 		std::function<bool()> IsCancellationRequested;
 		bool bCanceled = false;
 		FStaticMeshPreparationWork() = default;
@@ -603,7 +628,7 @@ namespace Durin
 	};
 	RENDERER_API auto StartStaticMeshPreparation(std::shared_ptr<const FStaticMeshPreparationInputs> Inputs,
 		EStaticMeshPreparationPolicy Policy = EStaticMeshPreparationPolicy::Auto,
-		std::function<bool()> IsCancellationRequested = {}) -> FStaticMeshPreparationWork;
+		std::function<bool()> IsCancellationRequested = {}, FPreparedStaticMeshView* Destination = nullptr) -> FStaticMeshPreparationWork;
 	RENDERER_API auto FinishStaticMeshPreparation(FStaticMeshPreparationWork Work)
 		-> std::expected<FPreparedStaticMeshView, FStaticMeshPreparationError>;
 
@@ -613,7 +638,9 @@ namespace Durin
 		FRHICommandListImmediate& CommandList,
 		std::span<const FPrimitiveSceneInfo* const> SceneInfos,
 		const FSceneView& View, ERasterMode RasterMode, ERenderPreparationMode Mode,
-		FStaticMeshPreparationCache* SharedCache = nullptr) -> FStaticMeshPreparationWork;
+		FStaticMeshPreparationCache* SharedCache = nullptr,
+		FSceneVisibilityResult* ReceiverVisibility = nullptr, FShadowCasterPacket* ShadowPacket = nullptr,
+		FPreparedStaticMeshView* Destination = nullptr) -> FStaticMeshPreparationWork;
 	RENDERER_API auto FinishStaticMeshView(FStaticMeshPreparationWork Work) -> FPreparedStaticMeshView;
 
 	RENDERER_API auto PrepareStaticMeshView_RenderThread(

@@ -4,7 +4,7 @@ Summary: Define optional renderer-owned identity, previous-view metadata, discon
 
 Modules: RenderCore, Renderer, Engine
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-19
 
 ## Public Boundary and Ownership
 
@@ -87,30 +87,45 @@ The level viewport's **Occlusion Culling** setting is under
 Disabling it gives the main view frustum-only admission and invalidates its
 occlusion history. Render requests can also opt out through
 `FSceneViewRenderOptions::bEnableOcclusionHistory`.
-The persistent view's `FHZBOcclusionTester` assigns each frustum candidate a test index by
-primitive component ID. A changed batch projects its bounds conservatively and
-uploads one immutable GPU buffer.
+The persistent view's `FHZBOcclusionTester` retains the producing frame,
+view submission sequence, time, projection and primitive component ID to
+test index mapping in each feedback slot. Each visibility range projects
+eligible bounds and reads immutable history. A zero stride marks an invalid
+projection. An unchanged camera can reuse projected bounds. Identical
+projection data can reuse an immutable GPU buffer across batches.
 After opaque GBuffer depth is available, the GPU reduces 16×16 tiles and tests
 each expanded bound against all covered tiles. Each candidate gets one 32-bit
 result. The graph records this prefix before independent directional-shadow
 passes and requests early dispatch after the readback. Vulkan publishes
 completed readbacks at closed submission boundaries as well as frame begin.
-Before mesh collection, the view selects feedback from its previous
-render and validates it against the current view and scene. It waits for that
-copy if necessary, then maps the results. Traversal order may change. A matching
-index is culled only for a confirmed occluded value. Shadow caster selection
-remains independent.
+Before visibility launch, the render thread copies at most one completed
+readback and unlocks it. It never waits for a pending copy. For a moving
+camera only the preceding view submission qualifies. A stationary camera
+can look past pending copies in the three slots if every intervening view
+has the same camera and compatible scene and includes the primitive.
+A missing submission, failed copy or invalidation breaks this chain.
+Reordering and frustum churn preserve matches by ID. New or returning
+members remain visible. Only a confirmed occluded value with valid bounds
+can hide a primitive. Shadow caster selection remains independent.
+
+An untrusted depth writer discovered by any range invalidates provisional
+culling for the view. Reduction restores the frustum survivors and drops
+pending tests. Finalization computes missing relevance for restored primitives
+without repeating provider callbacks for primitives already gathered.
 
 Each view has three feedback slots. A slot supports up to 4096×4096 pixels and
-4096 candidates (16 KiB of readback). Going over either limit leaves frustum
-admission in effect for the whole view. A full ring skips submission. Missing,
+4096 tests (16 KiB of readback). Oversized outputs disable history. The
+first 4096 eligible candidates in packed order receive tests for the next
+submission. A full ring skips production and retains in-flight copies.
+Only complete, successful GBuffer draws can enqueue a copy. Missing,
 failed or incompatible history leaves each candidate visible. Reuse requires matching
-projection, viewport, depth convention, scene, candidate identities, resource
+projection, viewport, depth convention, scene, resource
 generation and the scene's occlusion revision. A view ignores previous results after more
 than eight seconds idle, a time reset, or a camera step exceeding 45 degrees on
 any view axis or 10,000 world units of translation. Smaller camera steps submit
 fresh projected bounds. Consumption applies the same thresholds against the
-producing view before waiting. Gaps in the global render frame sequence do not
+producing view and rejects results older than eight seconds.
+Gaps in the global render frame sequence do not
 expire the previous render's feedback while the view remains continuous.
 Newly exposed objects can still be briefly hidden within those thresholds.
 An origin-only rebase also resets history.
@@ -124,9 +139,11 @@ for newly appended primitives in one batch and stores the result in
 `PrimitiveFlagsCompact`. Moving an unevaluated entry into the evaluated
 prefix restarts the batch at that slot. Material or geometry invalidation
 requests a full refresh. The ordinary static mesh proxy checks opaque depth eligibility only for slots
-referenced by published LOD sections. An unsupported candidate keeps the
-whole view on frustum admission because unsupported geometry can contribute
-depth that changes independently. The occlusion tester consumes the scene's
+referenced by published LOD sections. Non-main-pass geometry neither
+receives tests nor invalidates shared main depth. A potential main depth
+writer without a stable depth contract forces frustum admission for the
+view and prevents production, even outside the test budget.
+The occlusion tester consumes the scene's
 primitive identity, eligibility and bounds. It does not capture mesh batches,
 geometry records, materials or instance publications.
 

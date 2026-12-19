@@ -31,9 +31,21 @@ namespace Durin
 		struct FLogical final
 		{
 			FSceneViewRequirements Requirements;
+			FSceneVisibilityResult Visibility;
 			std::optional<FSceneRenderPlan> PreparedView;
-			// Shared view collection joins the cascade tasks. Unconsumed work drains on teardown.
-			std::vector<FStaticMeshPreparationWork> PendingShadowCascades;
+			struct FMeshPreparation
+			{
+				FStaticMeshPreparationCache Cache;
+				std::deque<FShadowCasterPacket> Casters;
+				uint64 ReceiverStart = 0, ReceiverEnd = 0;
+				// Receiver followed by cascades in light order.
+				std::vector<FStaticMeshPreparationWork> Work;
+				~FMeshPreparation()
+				{
+					if (Cache.Commands) Cache.Commands->EndSubmission();
+				}
+			};
+			std::unique_ptr<FMeshPreparation> MeshPreparation;
 			RendererEditorAssistance::FPrepared EditorAssistance;
 		};
 

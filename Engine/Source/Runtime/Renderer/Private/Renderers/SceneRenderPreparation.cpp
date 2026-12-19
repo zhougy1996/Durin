@@ -54,68 +54,51 @@ namespace Durin
 	auto FSceneRenderer::PrepareView_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		FViewInfo& ViewInfo
-	) -> std::expected<FSceneRenderPlan, ERenderViewResult>
+	) -> ERenderViewResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareView");
 		const FSceneViewRenderOptions& Options = Family.Options;
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
-		FSceneRenderPlan PreparedView;
-		if (!Scene) return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
+		if (!Scene) return ERenderViewResult::RendererResourcesUnavailable;
+		auto& PreparedView = ViewInfo.Logical.PreparedView.emplace();
 		PreparedView.PreparationConfig = SharedResources.GetPreparationConfig_RenderThread(Scene->GetFeatureLevel());
 		if (!PreparedView.PreparationConfig.Version
 			|| (ViewInfo.Settings.Mode.RasterMode == ERasterMode::Wireframe
 				&& !PreparedView.PreparationConfig.bSupportsWireframe))
-			return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
+			return ERenderViewResult::RendererResourcesUnavailable;
 		ViewInfo.FeatureLevel = PreparedView.PreparationConfig.FeatureLevel;
 		if (!std::isfinite(ViewInfo.MaterialTimeSeconds)
 			|| ViewInfo.MaterialTimeSeconds < 0.0)
 			ViewInfo.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
-		FStaticMeshPreparationCache MeshPreparationCache;
+		ViewInfo.Logical.MeshPreparation = std::make_unique<FViewInfo::FLogical::FMeshPreparation>();
+		auto& Pending = *ViewInfo.Logical.MeshPreparation;
+		auto& MeshPreparationCache = Pending.Cache;
 		MeshPreparationCache.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor()
 			&& Options.bEnableDynamicInstancing;
 		auto* Preparation = Scene->FindMeshPreparation();
-		if (!Preparation) return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
-		auto& Cache = *Preparation;
-		Cache.BeginSubmission();
-		struct FEndCommandSubmission
+		if (!Preparation) return ERenderViewResult::RendererResourcesUnavailable;
+		Preparation->BeginSubmission();
+		MeshPreparationCache.Commands = Preparation;
+		const auto Policy = MeshPreparationPolicy();
+#if DURIN_BUILD_SHIPPING
+		constexpr bool bMeasure = false;
+#else
+		static const bool bMeasure = [] {
+			const auto* Value = std::getenv("DURIN_SHADOW_OVERLAP");
+			return Value && std::string_view(Value) == "1";
+		}();
+#endif
 		{
-			FMeshDrawDescriptionCache& Cache;
-			~FEndCommandSubmission() { Cache.EndSubmission(); }
-		} EndCommandSubmission{Cache};
-		MeshPreparationCache.Commands = &Cache;
-		std::optional<FStaticMeshPreparationWork> ReceiverWork;
-		if (Scene != nullptr)
-		{
-			FSceneVisibilityResult& Visibility = VisibilityScratch;
-			PrepareSceneVisibility(
-				*Scene, ViewInfo.Logical.Requirements.MainViewCulling, Visibility
-			);
-			Telemetry.View.Visibility = {
-				.SubmittedPrimitives = Visibility.Counts.SubmittedPrimitives,
-				.HiddenPrimitives = Visibility.Counts.HiddenPrimitives,
-				.FrustumCulledPrimitives = Visibility.Counts.FrustumCulledPrimitives,
-				.VisiblePrimitives = Visibility.SceneInfos.size(),
-				.InvalidBoundsFallbacks = Visibility.Counts.InvalidBoundsFallbacks,
-				.InvalidViewFallbacks = Visibility.Counts.InvalidViewFallbacks
-			};
-			if (auto* DrawViewState = ViewInfo.Transaction.ViewState)
+			auto& Visibility = ViewInfo.Logical.Visibility;
+			if (Visibility.PendingTests)
 			{
-				if (ViewInfo.Settings.Mode.bEnableOcclusionCulling && Options.bEnableOcclusionHistory
-					&& ViewInfo.Logical.Requirements.MainViewCulling.Frustum)
-				{
-					const auto Before = Visibility.SceneInfos.size();
-					Scene->UpdatePrimitiveOcclusion_RenderThread();
-					PreparedView.OcclusionFeedback = DrawViewState->HZBOcclusionTester.Prepare(CommandList, ViewInfo, *Scene,
-						SharedResources.Coordinator.GetGeneration_RenderThread(), Output.GetSizeX(), Output.GetSizeY(),
-						GRenderFrameCounterRenderThread, FTime::Seconds(), Visibility.SceneInfos);
-					Telemetry.View.Visibility.OcclusionCulledPrimitives = Before - Visibility.SceneInfos.size();
-				}
-				else DrawViewState->HZBOcclusionTester.Invalidate();
+				PreparedView.OcclusionHistoryHits = Visibility.PendingTests->HistoryHits;
+				PreparedView.OcclusionFeedback = ViewInfo.Transaction.ViewState->HZBOcclusionTester.Prepare(
+					CommandList, std::move(Visibility.PendingTests));
 			}
+			Visibility.Occlusion.reset();
+			Telemetry.View.Visibility = Visibility.Counts;
 			PreparedView.Receiver.CullingFrustum = ViewInfo.Logical.Requirements.MainViewCulling.Frustum;
-			ReceiverWork.emplace(BeginStaticMeshView_RenderThread(CommandList, Visibility.SceneInfos, ViewInfo,
-				ViewInfo.Settings.Mode.RasterMode, ERenderPreparationMode::Full, &MeshPreparationCache));
-			Visibility.SceneInfos.clear();
 			auto PrepareShadow = [&](const FDirectionalLightSceneProxy& Selected, bool bMainLight)
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareDirectionalShadows");
@@ -156,7 +139,7 @@ namespace Durin
 					Telemetry.View.DirectionalShadow.ShadowInvalidQualityFallbacks +=
 						Filter.bUsedInvalidQualityFallback ? 1u : 0u;
 					const auto DiscoveryStart = std::chrono::steady_clock::now();
-					const auto CasterTable =
+					auto CasterTable =
 						PrepareDirectionalShadowCasterTable(
 							*Scene, Shadow.View.GetProjections()
 						);
@@ -166,18 +149,14 @@ namespace Durin
 												std::chrono::steady_clock::now() - DiscoveryStart
 						)
 												.count());
-					auto& CascadeWork = ViewInfo.Logical.PendingShadowCascades;
-					CascadeWork.reserve(CascadeWork.size() + Shadow.View.CascadeCount);
-					for (uint32 CascadeIndex = 0;
-						CascadeIndex < Shadow.View.CascadeCount; ++CascadeIndex)
+					for (uint32 Index = 0; Index < Shadow.View.CascadeCount; ++Index)
 					{
-						const auto Start = std::chrono::steady_clock::now();
-						CascadeWork.push_back(BeginStaticMeshView_RenderThread(CommandList, CasterTable.Cascades[CascadeIndex].SceneInfos,
-							Shadow.View.Cascades[CascadeIndex].CasterView,
-							ERasterMode::Solid, ERenderPreparationMode::ShadowDepth, &MeshPreparationCache));
-						Telemetry.View.DirectionalShadow.ShadowStaticSplinePreparationNanoseconds +=
-							static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-								std::chrono::steady_clock::now() - Start).count());
+						const auto& Cascade = Shadow.View.Cascades[Index];
+						auto& Packet = Pending.Casters.emplace_back(Cascade.CasterView,
+							std::move(CasterTable.Cascades[Index].SceneInfos), Policy, bMeasure);
+						Packet.Destination = &Shadow.StaticMeshes[Index];
+						Packet.ThreadBoundIndices = std::move(CasterTable.Cascades[Index].ThreadBoundIndices);
+						Packet.RasterBias = {Cascade.Bias.RasterConstant, Cascade.Bias.RasterSlope, Cascade.Bias.RasterClamp};
 					}
 					Telemetry.View.DirectionalShadow.ShadowSceneTraversals +=
 						CasterTable.SceneTraversals;
@@ -273,8 +252,21 @@ namespace Durin
 				}
 			}
 		}
-		if (Scene != nullptr)
 		{
+			const auto ReceiverStart = bMeasure ? FTime::Nanoseconds() : 0;
+			auto& Visibility = ViewInfo.Logical.Visibility;
+			Pending.Work.reserve(1 + Pending.Casters.size());
+			Pending.Work.push_back(BeginStaticMeshView_RenderThread(CommandList, Visibility.SceneInfos, ViewInfo,
+				ViewInfo.Settings.Mode.RasterMode, ERenderPreparationMode::Full, &MeshPreparationCache, &Visibility,
+				nullptr, &PreparedView.Receiver.StaticMeshes));
+			if (bMeasure)
+			{
+				Pending.ReceiverStart = ReceiverStart;
+				Pending.ReceiverEnd = FTime::Nanoseconds();
+			}
+			Visibility.SceneInfos.clear();
+			for (auto& Packet : Pending.Casters) Packet.GatherThreadBound();
+
 			FVolumetricCloudSceneSnapshot Cloud;
 			if (Scene->GetActiveVolumetricCloud_RenderThread(Cloud))
 			{
@@ -301,58 +293,73 @@ namespace Durin
 				);
 			}
 		}
-		if (ReceiverWork) PreparedView.Receiver.StaticMeshes = FinishStaticMeshView(std::move(*ReceiverWork));
-		Telemetry.View.CombinedTranslucentGeometryDraws = PreparedView.Receiver.StaticMeshes.Translucent.size();
-		return PreparedView;
+		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::FinishShadowCascade(FViewInfo& ViewInfo, FPreparedDirectionalShadow& Shadow, uint32 Index, size_t WorkIndex) -> void
+	auto FSceneRenderer::PrepareFamilyMeshes(FRHICommandListImmediate& Commands) -> bool
 	{
-		auto& Telemetry = ViewInfo.Observation.Telemetry.View.DirectionalShadow;
-		const auto Start = FTime::Nanoseconds();
-		auto& Meshes = Shadow.StaticMeshes[Index];
-		Meshes = FinishStaticMeshView(std::move(ViewInfo.Logical.PendingShadowCascades[WorkIndex]));
-		Telemetry.ShadowStaticSplinePreparationNanoseconds += FTime::Nanoseconds() - Start;
-
-		const auto& Bias = Shadow.View.Cascades[Index].Bias;
-		for (auto* Bucket : {&Meshes.Opaque, &Meshes.Masked})
-			for (auto& Draw : *Bucket)
-				Draw.RasterBias = {Bias.RasterConstant, Bias.RasterSlope, Bias.RasterClamp};
-
-		Telemetry.ShadowStaticSplinePrimitiveFactBuilds += Meshes.SharedPrimitiveFactBuilds;
-		Telemetry.ShadowSelectedLODFactBuilds += Meshes.SelectedLODFactBuilds;
-		Telemetry.ShadowStaticSplineSectionFactBuilds += Meshes.SharedSectionFactBuilds;
-		auto& Cascade = Telemetry.ShadowCascades[Index];
-		Cascade.PreparedStaticMeshCasters += Meshes.PreparedLocalPrimitives;
-		Cascade.PreparedSplineMeshCasters += Meshes.PreparedSplinePrimitives;
-		Cascade.PreparedTriangles += Meshes.SelectedTriangles;
-		Telemetry.ShadowPreparedStaticMeshCasters += Meshes.PreparedLocalPrimitives;
-		Telemetry.ShadowPreparedSplineMeshCasters += Meshes.PreparedSplinePrimitives;
-		Telemetry.ShadowPreparedTriangles += Meshes.SelectedTriangles;
-		Telemetry.ShadowLogicalPreparationNanoseconds += FTime::Nanoseconds() - Start;
+		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareFamilyMeshes");
+		std::vector<Tasks::FTask> Prerequisites;
+		for (auto& View : Views)
+			for (auto& Packet : View.Logical.MeshPreparation->Casters)
+				if (!Packet.Ready.IsCompleted()) Prerequisites.push_back(Packet.Ready);
+		// All immutable gathers and owner callbacks have started. Shared admission
+		// consumes them in view/light/cascade order, independent of completion order.
+		if (!Prerequisites.empty()) require(Tasks::Wait(Prerequisites));
+		Prerequisites.clear();
+		for (auto& View : Views)
+		{
+			auto& Pending = *View.Logical.MeshPreparation;
+			auto& Stats = View.Observation.Telemetry.View.DirectionalShadow;
+			for (auto& Packet : Pending.Casters)
+			{
+				if (!Packet.bSucceeded) return false;
+				const auto Start = FTime::Nanoseconds();
+				Pending.Work.push_back(BeginStaticMeshView_RenderThread(Commands, Packet.Infos, Packet.View,
+					ERasterMode::Solid, ERenderPreparationMode::ShadowDepth, &Pending.Cache, nullptr, &Packet, Packet.Destination));
+				const auto Duration = FTime::Nanoseconds() - Start;
+				Stats.ShadowStaticSplinePreparationNanoseconds += Duration;
+				Stats.ShadowLogicalPreparationNanoseconds += Duration;
+				if (Pending.ReceiverEnd)
+				{
+					const auto First = std::max(Packet.Start, Pending.ReceiverStart);
+					const auto Last = std::min(Packet.End, Pending.ReceiverEnd);
+					DURIN_INFO("ShadowOverlap casters={} async={} gather_ns={} receiver_ns={} overlap_ns={}",
+						Packet.Infos.size(), Packet.Ready.IsValid(), Packet.End - Packet.Start,
+						Pending.ReceiverEnd - Pending.ReceiverStart, Last > First ? Last - First : 0);
+				}
+			}
+			for (const auto& Work : Pending.Work)
+				if (!Work.Completion.IsCompleted()) Prerequisites.push_back(Work.Completion);
+		}
+		// GPUScene needs the final primitive counts from every receiver and cascade.
+		if (!Prerequisites.empty()) require(Tasks::Wait(Prerequisites));
+		return true;
 	}
+
 
 	auto FSceneRenderer::FinishViewCollection(FViewInfo& ViewInfo) -> ERenderViewResult
 	{
 		auto& PreparedView = *ViewInfo.Logical.PreparedView;
+		ViewInfo.Logical.MeshPreparation.reset();
+		if (PreparedView.Receiver.StaticMeshes.bPreparationFailed) return ERenderViewResult::RendererResourcesUnavailable;
+		ViewInfo.Observation.Telemetry.View.CombinedTranslucentGeometryDraws = PreparedView.Receiver.StaticMeshes.Translucent.size();
 		FResolvedSceneResources& ResolvedSceneResources = ViewInfo.Resolved.Scene;
 		ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives = FGPUScenePrimitiveCollector::Collect(PreparedView.Receiver.StaticMeshes, GPUSceneDynamicContext);
 		if (ResolvedSceneResources.Receiver.StaticMeshes.GPUScenePrimitives.Records.size() != PreparedView.Receiver.StaticMeshes.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
 		ResolvedSceneResources.DirectionalShadows.resize(PreparedView.DirectionalShadows.size());
-		size_t WorkIndex = 0;
 		for (size_t I = 0; I < PreparedView.DirectionalShadows.size(); ++I)
 		{
 			auto& Shadow = PreparedView.DirectionalShadows[I];
 			for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
 			{
-				FinishShadowCascade(ViewInfo, Shadow, Cascade, WorkIndex++);
+				if (Shadow.StaticMeshes[Cascade].bPreparationFailed) return ERenderViewResult::RendererResourcesUnavailable;
 				const auto& Prepared = Shadow.StaticMeshes[Cascade];
 				auto& Resolved = ResolvedSceneResources.DirectionalShadows[I].StaticMeshes[Cascade];
 				Resolved.GPUScenePrimitives = FGPUScenePrimitiveCollector::Collect(Prepared, GPUSceneDynamicContext);
 				if (Resolved.GPUScenePrimitives.Records.size() != Prepared.Primitives.size()) return ERenderViewResult::RendererResourcesUnavailable;
 			}
 		}
-		check(WorkIndex == ViewInfo.Logical.PendingShadowCascades.size());
 
 		return ERenderViewResult::Success;
 	}

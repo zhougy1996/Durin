@@ -100,6 +100,13 @@ namespace Durin
 				FPrimitiveRenderParticipation Participation;
 				FRHIUniformBufferRange Uniform;
 				std::vector<FMeshBatch> Meshes;
+				struct FElementSupport
+				{
+					std::shared_ptr<const FMeshVertexFactoryImplementation> Factory;
+					std::shared_ptr<const FVertexFactoryInputBinding> Binding;
+					std::array<std::optional<bool>, MaterialMeshPassShadow + 1> Passes;
+				};
+				std::vector<FElementSupport> Support;
 				std::vector<FStaticMeshBatchRelevance> Relevances;
 				FPrimitiveSceneInfo* Destination = nullptr;
 
@@ -186,7 +193,19 @@ namespace Durin
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.BuildStaticMeshCommandRange");
 			require(Context->Inputs && !Context->bBuilt);
-			for (auto& Primitive : Context->Primitives) Primitive.Relevances.resize(Primitive.Meshes.size());
+			size_t MeshCount = 0;
+			for (auto& Primitive : Context->Primitives)
+			{
+				MeshCount += Primitive.Meshes.size();
+				Primitive.Relevances.resize(Primitive.Meshes.size());
+				Primitive.Support.resize(Primitive.Meshes.size());
+			}
+			// Common opaque variants cover both depth conventions, GBuffer layouts and shadow depth.
+			const auto& Settings = Context->Inputs->Config.Settings;
+			const size_t ForwardVariants = Settings.bForward ? 2 : 0;
+			const size_t GBufferVariants = Settings.bHybrid ? (Context->Inputs->bSupportsModelData ? 4 : 2) : 0;
+			const size_t CommonVariants = ForwardVariants + GBufferVariants + 1;
+			Context->Entries.reserve(MeshCount * CommonVariants);
 			for (const auto Pass : FPassProcessorManager::GetRegisteredPasses(EShadingPath::Deferred))
 			{
 				if (!EnumHasAnyFlags(FPassProcessorManager::GetPassFlags(EShadingPath::Deferred, Pass), EMeshPassFlags::CachedMeshCommands)) continue;
@@ -219,6 +238,9 @@ namespace Durin
 			FCachedMeshDrawCommandStorage& Storage)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PublishStaticMeshCommands");
+			// Neighboring primitives often share a pipeline. A variant is only a
+			// lookup hint. Reuse still requires the complete initializer to match.
+			std::array<FGraphicsMinimalPipelineStateId, MeshPassSlotCount * 4> LastPipelines{};
 			for (auto& Range : Contexts)
 			{
 				auto& Work = *Range.Context;
@@ -240,7 +262,10 @@ namespace Durin
 					const auto* Binding = static_cast<const FVertexFactoryInputBinding*>(Mesh.Binding.get());
 					if (Source.List->Meshes[Index].Binding != Mesh.Binding || Key.Pipeline.Selection.LayoutKey != Binding->GetLayoutKey()
 						|| Key.Pipeline.Selection.FactoryKey != Binding->GetFactoryKey()) continue;
-					Key.Pipeline.PipelineId = GetPersistentPipelineStateId(*Entry.Command.CachedPipelineId);
+					auto& Last = LastPipelines[std::countr_zero(Key.Pipeline.Selection.Variant.Mask())];
+					const auto& State = *Entry.Command.CachedPipelineId;
+					if (!Last || *Last != State) Last = GetPersistentPipelineStateId(State);
+					Key.Pipeline.PipelineId = Last;
 					if (Storage.FindCachedCommand(Key, *Owner, Binding)) continue;
 					Entry.Command.CachedPipelineId = Key.Pipeline.PipelineId;
 					Storage.Publish(Key, std::move(Entry.Command), *Owner, Binding, *Entry.Uniforms);
@@ -286,15 +311,26 @@ namespace Durin
 		const auto& Inputs = *Context.Inputs;
 		const auto& Batch = MeshBatch;
 		const bool bGBuffer = GetVertexFactoryPass() == MaterialMeshPassGBuffer;
-		if (Batch.GetNumElements() != 1 || !(BatchElementMask & 1) || !Source.Participation.IsRelevant(Purpose)) return;
+		if (Batch.GetNumElements() != 1 || !(BatchElementMask & 1)) return;
 		const auto& Transform = Source.Transform;
 		if (!Transform.bValid || FMeshBatchCollector(Purpose).Validate(Batch, &Transform) != EGeometrySubmissionOutcome::Submitted) return;
 		const auto Element = Batch.GetElement(0);
-		const auto Binding = std::dynamic_pointer_cast<const FVertexFactoryInputBinding>(Batch.Binding);
-		const auto Factory = FindMeshVertexFactory(Batch.FactoryKey);
-		if (!Binding || !Binding->Declaration || Binding->Streams.empty() || !Factory || Factory->GetLayoutKey() != Batch.LayoutKey
-			|| !SupportsVertexFactory(*Factory) || !Factory->Supports(GetVertexFactoryPass(), Element.Draw)) return;
-		const bool bSupportsGBuffer = Factory->Supports(MaterialMeshPassGBuffer, Element.Draw) && Factory->GetShaderType(MaterialMeshPassGBuffer);
+		auto& Support = Source.Support[StaticMeshId];
+		if (!Support.Factory)
+		{
+			Support.Binding = std::dynamic_pointer_cast<const FVertexFactoryInputBinding>(Batch.Binding);
+			Support.Factory = FindMeshVertexFactory(Batch.FactoryKey);
+		}
+		const auto& Binding = Support.Binding;
+		const auto& Factory = Support.Factory;
+		if (!Binding || !Binding->Declaration || Binding->Streams.empty() || !Factory || Factory->GetLayoutKey() != Batch.LayoutKey) return;
+		const auto Supports = [&](uint32 Pass) {
+			auto& Result = Support.Passes.at(Pass);
+			if (!Result) Result = Factory->Supports(Pass, Element.Draw);
+			return *Result;
+		};
+		if (!Supports(GetVertexFactoryPass())) return;
+		const bool bSupportsGBuffer = bGBuffer || (Purpose == EMeshCollectionPurpose::Receiver && Supports(MaterialMeshPassGBuffer));
 		const auto& Requested = Batch.StaticInputs->Material;
 		if (!Requested) return;
 		if (!IsMeshRelevant(Requested->GetRenderingThreadProperties(), Source.Participation, bSupportsGBuffer))
@@ -305,7 +341,7 @@ namespace Durin
 		const auto* Proxy = Element.MaterialRenderProxy;
 		const auto* Selected = SelectMaterial(*Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy.GetReference(),
 			*Factory, Inputs.Config.FeatureLevel, bSupportsGBuffer);
-		if (!Selected || !IsMeshRelevant(Selected->GetRenderingThreadProperties(), Source.Participation, bSupportsGBuffer)) return;
+		if (!Selected) return;
 		const auto& Material = *Selected;
 		FPreparedStaticMeshPrimitive Primitive{.CustomPrimitiveData = Batch.CustomPrimitiveData, .CustomInstanceData = Batch.CustomInstanceData,
 			.PrimitiveId = Batch.PrimitiveId, .BatchId = Batch.BatchId, .PrimitiveIdMode = Batch.PrimitiveIdMode,
@@ -489,14 +525,17 @@ namespace Durin
 				const bool bGBuffer = PassType == EMeshPipelinePass::GBuffer;
 				const bool bModelData = bGBuffer && PreparedView.GBufferLayout == EGBufferLayout::WithModelData;
 				const bool bReversedZ = Key.Depth.CompareOp == ERHIDepthCompareOp::GreaterOrEqual;
-				if (CanBorrow && (PassType == EMeshPipelinePass::ShadowDepth || Key.Rasterizer.PolygonMode == ERHIPolygonMode::Fill))
+				const FStaticMeshCommandVariant Variant{PassType, bReversedZ, bModelData};
+				if (CanBorrow && (Draw.CommandVariants & Variant.Mask())
+					&& (PassType == EMeshPipelinePass::ShadowDepth || Key.Rasterizer.PolygonMode == ERHIPolygonMode::Fill))
 				{
 					const auto Selected = DrawLists->SelectStaticCommand(*Owner, *Primitive->StaticMeshes, Draw.StaticMeshIndex,
-						{PassType, bReversedZ, bModelData}, Primitive->CollectedBinding.get());
+						Variant, Primitive->CollectedBinding.get());
 					if (Selected.bExcluded) continue;
 					if (Selected.MatchesMaterial(Draw.Command->MaterialRenderProxy.GetReference(), Material.Uniform.Buffer))
 					{
 						TraceMeshSelection(&ResolvedView, PassType, "static_hit");
+						if (auto* Counts = GetMeshWorkCounts()) ++Counts->StaticHits;
 						ResolvedView.GetMeshDrawCommandPass(PassType).AddCachedMeshDrawCommand(*Selected.Command,
 							PassType == EMeshPipelinePass::ShadowDepth ? Draw.RasterBias : std::nullopt, INDEX_NONE_U32, Draw.ResolvedIndex);
 						Record.AddPass(PassType);
@@ -519,6 +558,7 @@ namespace Durin
 				if (!Processor.ShouldDrawBatch(Batch)) continue;
 				AllHit = false;
 				TraceMeshSelection(&ResolvedView, PassType, "dynamic_build");
+				if (auto* Counts = GetMeshWorkCounts()) ++Counts->DynamicBuilds;
 				if (Material.Uniform.Buffer && Primitive->CollectedBinding->Declaration && Factory->GetLayoutKey() == Key.LayoutKey
 					&& (!bGBuffer || IsGBufferLayoutSupported(Batch.Material, bModelData)))
 				{

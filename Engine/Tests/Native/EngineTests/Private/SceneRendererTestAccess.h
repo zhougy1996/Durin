@@ -27,7 +27,8 @@ namespace Durin
 
 		static auto GatherLights(FSceneRenderer& Renderer) -> FSortedLightSetSceneInfo
 		{
-			Renderer.PrepareFamilyLights();
+			FVisibilityTaskData Visibility;
+			require(Renderer.LaunchVisibilityAndPrepareLights(Visibility));
 			return std::move(Renderer.SortedLights);
 		}
 	};

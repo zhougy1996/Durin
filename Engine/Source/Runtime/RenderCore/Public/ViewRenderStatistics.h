@@ -17,7 +17,15 @@ namespace Durin
 	struct FSceneViewVisibilityStatistics
 	{
 		uint64 SubmittedPrimitives = 0;
+		uint64 HiddenPrimitives = 0;
+		uint64 FrustumCulledPrimitives = 0;
+		uint64 FrustumVisiblePrimitives = 0;
+		uint64 OcclusionCulledPrimitives = 0;
+		// Before pass expansion. A visible shadow-only primitive is not a main-view draw.
 		uint64 VisiblePrimitives = 0;
+		uint64 DrawRelevantPrimitives = 0;
+		uint64 InvalidBoundsFallbacks = 0;
+		uint64 InvalidViewFallbacks = 0;
 
 		auto operator==(const FSceneViewVisibilityStatistics&) const
 			-> bool = default;

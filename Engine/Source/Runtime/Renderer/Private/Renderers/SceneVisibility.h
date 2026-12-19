@@ -6,7 +6,12 @@
 #include "Renderers/ViewPreparationMath.h"
 
 #include "SceneView.h"
+#include "ViewRenderStatistics.h"
 #include "PrimitiveBounds.h"
+#include "Rendering/MeshBatch.h"
+#include "Rendering/PrimitiveRenderParticipation.h"
+#include "StaticMesh/StaticMeshLODSelection.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
@@ -72,25 +77,80 @@ namespace Durin
 		std::span<const FPrimitiveFlagsCompact> Flags,
 		const FSceneView& View, bool bAllowTasks = true) -> FSceneVisibilityClassification;
 
-	struct FSceneVisibilityCounts
+	struct FMeshViewPreparationFact
 	{
-		size_t SubmittedPrimitives = 0;
-		size_t HiddenPrimitives = 0;
-		size_t FrustumCulledPrimitives = 0;
-		size_t InvalidBoundsFallbacks = 0;
-		size_t InvalidViewFallbacks = 0;
+		FProjectedScreenSizeResult Projected;
+		std::optional<FPreparedMeshLODSelection> LOD;
+		void SelectLOD(std::span<const FMeshLODSelectionEntry> LODs, bool bForceLOD0);
 	};
 
-	// Candidate lists and optional diagnostics; storage can be reused between views.
+	struct FDynamicMeshElements;
+	struct FPrimitiveViewRelevance
+	{
+		uint8 bDrawRelevance : 1 = false;
+		uint8 bStaticRelevance : 1 = false;
+		uint8 bDynamicRelevance : 1 = false;
+		uint8 bRenderInMainPass : 1 = false;
+		uint8 bShadowRelevance : 1 = false;
+		// Mesh indices are local to the primitive's published batch list.
+		uint32 FirstStaticMesh = INDEX_NONE_U32;
+		uint32 FirstReference = 0, NumReferences = 0;
+		FMeshViewPreparationFact ViewFact;
+		std::shared_ptr<FDynamicMeshElements> Dynamic;
+	};
+
+	struct FStaticMeshReference
+	{
+		uint32 MeshIndex;
+		uint64 CommandVariants;
+	};
+
+	// All primitive maps use the packed scene index. SceneInfos preserves that order.
 	struct FSceneVisibilityResult
 	{
-		FSceneVisibilityCounts Counts;
+		FSceneViewVisibilityStatistics Counts;
+		std::shared_ptr<const struct FHZBOcclusionFrame> Occlusion;
+		std::shared_ptr<struct FHZBBoundsBatch> PendingTests;
+		std::vector<uint64> FrustumVisibilityMap;
+		std::vector<uint64> PrimitiveVisibilityMap;
+		std::vector<uint64> PrimitiveDefinitelyUnoccludedMap;
+		std::vector<FPrimitiveViewRelevance> PrimitiveViewRelevanceMap;
+		std::vector<uint64> StaticMeshVisibilityMap;
+		std::vector<FStaticMeshReference> StaticReferences;
+		bool bHasReceiverPackets = false;
 		std::vector<FPrimitiveVisibilityRecord> PrimitiveRecords;
 		std::vector<const FPrimitiveSceneInfo*> SceneInfos;
 	};
 
-	auto PrepareSceneVisibility(const FScene& Scene, const FMainViewCullingPolicy& Policy,
-		FSceneVisibilityResult& Result, bool bCollectPrimitiveRecords = false) -> void;
+	struct FViewInfo;
+
+	// One family owns the packets until all scene readers retire, including on early returns.
+	class FVisibilityTaskData final
+	{
+	public:
+		RENDERER_API explicit FVisibilityTaskData(Tasks::FTask Publication = {}, bool bAllowInstanceRanges = false);
+		RENDERER_API ~FVisibilityTaskData();
+		FVisibilityTaskData(const FVisibilityTaskData&) = delete;
+		auto operator=(const FVisibilityTaskData&) -> FVisibilityTaskData& = delete;
+
+		RENDERER_API void LaunchVisibilityTasks(const FScene& Scene, std::span<FViewInfo> Views, bool bAllowTasks = true);
+		RENDERER_API auto FinishLightVisibility() -> bool;
+		RENDERER_API auto GetFrustumTask(size_t ViewIndex) const -> Tasks::FTask;
+		RENDERER_API auto GetRelevanceTask(size_t ViewIndex, size_t RangeIndex) const -> Tasks::FTask;
+		RENDERER_API auto ProcessRenderThreadTasks(size_t ViewIndex) -> bool;
+		RENDERER_API void Finish();
+
+	private:
+		struct FViewPacket;
+		std::unique_ptr<FViewPacket[]> Packets;
+		size_t NumViews = 0;
+		Tasks::FTask Publication;
+		bool bAllowInstanceRanges;
+	};
+
+	auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,
+		FPrimitiveViewRelevance& Relevance, bool bAllowInstanceRanges,
+		EMeshCollectionPurpose Purpose = EMeshCollectionPurpose::Receiver) -> void;
 
 	// Replaces the result while retaining capacity. Records are opt-in; pointers
 	// borrow scene storage and must be consumed before the scene is mutated.

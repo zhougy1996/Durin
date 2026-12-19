@@ -64,7 +64,8 @@ camera far plane and `DirectionalShadow.MaxDistance`. Positive values clamp to
   that light's shadow. `SingleMap` uses one fit without cascade blending.
 
 Caster collection traverses the authoritative scene once per light, including
-off-camera primitives. Evaluate visibility and primitive kind once, then store
+off-camera primitives. Exclude primitives without cast intent before counting
+submissions or projecting bounds. Evaluate visibility and primitive kind once, then store
 per-cascade membership and invalid-bounds masks. Project world AABB centers
 and half-extents once per distinct light basis. Near a rounding-sensitive
 boundary, classify all eight corners with a scale-relative contact tolerance.
@@ -74,7 +75,9 @@ skips projection.
 Static and spline meshes select LOD using the fitted projection resolution.
 The camera's visibility and LOD remain independent. Static meshes share
 [retained batch inputs](../Scene/StaticMeshBatchPublication.md) while each
-cascade owns its instance overlay and LOD selection.
+cascade owns its instance overlay and LOD selection. Each cascade gathers
+immutable providers independently of siblings and camera collection.
+Spline and explicit instance callbacks remain on the render thread.
 
 ## Pass and material contract
 
@@ -187,9 +190,14 @@ Telemetry separates unique casters from per-cascade submissions. CPU timings
 separate fitting and caster preparation from resource preparation. Optional
 GPU timings isolate shadow depth from Scene Color. `ProfilesFiveBoxesWithPersistentDrawCommands`
 and `ProfilesFrozenHighOverlapPreparationFixture` require warm static command
-hits and zero misses with one and three cascades. See
+hits and zero misses with one and three cascades. For a non-shipping
+diagnostic run, set `DURIN_SHADOW_OVERLAP=1`. The high-overlap fixture
+uses 512 primitives and the small fixture keeps five. Each `ShadowOverlap`
+line reports packet gather time, receiver collection through mesh task
+launch and the intersection of the two intervals. Overlaps across cascades
+can coincide, so their sum does not measure frame-time savings. See
 [deferred lighting qualification](DeferredDirectionalLighting.md#memory-and-qualification)
-for production gates.
+for production timing references.
 
 The October 2026 projection and command cache measurements remain in this
 file's Git history at `1d6a38b34`. The completed plans record earlier decisions:

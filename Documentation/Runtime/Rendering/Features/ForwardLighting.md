@@ -4,7 +4,7 @@ Summary: Define scene-light ownership, deterministic view selection, and the sha
 
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-11
+Last reviewed: 2026-12-19
 
 Directional direct lighting may be attenuated by the selected view-local
 shadow described in [Directional Shadows](DirectionalShadows.md). The shadow
@@ -74,8 +74,11 @@ Final output, or a qualification of composed lighting, needs the list. An AO
 diagnostic replaces that isolated output. GBuffer material capture and shadow
 depth alone request no local lights.
 
-`FSceneRenderer::ComputeLightVisibility` fills `FViewInfo::VisibleLightInfos`
-before family sorting. Each scene index addresses one visibility record in each
+`FViewInfo::ComputeLightVisibility` fills `VisibleLightInfos` per view.
+With scheduling enabled, nonempty light lists run as tasks for multiple
+views, at least 1,024 primitives or at least 256 lights. Other lists run
+inline. Family sorting waits only for light visibility.
+Each scene index addresses one visibility record in each
 view. Directionals use the view channel mask. Local lights additionally require
 a consuming view and pass the fitted frustum test when culling is enabled.
 `FLightSceneInfo::ShouldRenderLight` reads this result without repeating the test.

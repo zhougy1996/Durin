@@ -1,7 +1,7 @@
 #include "Renderers/SceneOcclusion.h"
 #include "Renderers/ComputePass.h"
 
-#include "Profiling/Profiling.h"
+#include "PrimitiveBounds.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "Renderers/GBufferRendering.h"
@@ -21,6 +21,7 @@ namespace Durin
 		constexpr uint32 TileSize = 16;
 		constexpr uint32 MaxExtent = 4096;
 		constexpr uint32 MaxCandidates = 4096;
+		constexpr double ProbablyVisibleSeconds = 8.0;
 
 		auto TileCount(uint32 Extent) -> uint32 { return (Extent + TileSize - 1) / TileSize; }
 
@@ -76,18 +77,6 @@ namespace Durin
 		return true;
 	}
 
-	auto FHZBBoundsBatch::MapCandidates(std::span<const FPrimitiveSceneInfo* const> Candidates, std::vector<uint32>& Order) const -> bool
-	{
-		if (Candidates.size() != TestIndices.size()) return false;
-		Order.assign(Candidates.size(), INDEX_NONE_U32);
-		for (uint32 Index = 0; Index < Candidates.size(); ++Index)
-		{
-			const auto It = TestIndices.find(Candidates[Index]->GetId());
-			if (It == TestIndices.end() || Order[It->second] != INDEX_NONE_U32) return false;
-			Order[It->second] = Index;
-		}
-		return true;
-	}
 
 	static auto ProjectBounds(const FSceneView& View, const FMatrix& Matrix, const FBox& Bounds, uint32 Width, uint32 Height) -> FHZBProjectedBounds
 	{
@@ -122,10 +111,6 @@ namespace Durin
 			uint32(Last.y) / TileSize, TileCount(Width), uint32(bReversed), std::nextafter(float(Nearest), bReversed ? 1.f : 0.f)};
 	}
 
-	auto FHZBBoundsBatch::AddBounds(const FSceneView& View, const FMatrix& WorldToClip, const FBox& Box) -> void
-	{
-		Bounds.push_back(ProjectBounds(View, WorldToClip, Box, Key.Width, Key.Height));
-	}
 
 	auto IsOccludedByDepthTiles(const FSceneView& View, const FBox& Bounds, uint32 Width, uint32 Height,
 		std::span<const FVector2f> Tiles) -> bool
@@ -144,7 +129,7 @@ namespace Durin
 
 	auto FHZBOcclusionTester::Invalidate() -> void
 	{
-		CurrentBatch.reset();
+		LastFrame.reset();
 		for (auto& Slot : Slots)
 		{
 			if (!Slot) continue;
@@ -153,28 +138,122 @@ namespace Durin
 		}
 	}
 
-	auto FHZBOcclusionTester::MapResults(FRHICommandListImmediate& Commands, uint64 PreviousFrame,
-		const FOcclusionViewKey& Key) -> std::optional<FMappedResults>
+	auto FHZBOcclusionTester::MapResults(FHZBOcclusionFrame& Frame, double Time) -> void
 	{
-		const auto Slot = std::ranges::find_if(Slots, [PreviousFrame](const auto& Feedback) {
-			return Feedback && Feedback->bValid && Feedback->Frame == PreviousFrame;
-		});
-		if (Slot == Slots.end() || !Key.CanReuseResults((*Slot)->Batch->Key)) return {};
-		auto& Readback = (*Slot)->Readback;
-		if (!Readback.IsReady())
+		// Only cross pending copies for an unchanged camera and uninterrupted view submissions.
+		for (size_t Age = 0; Age < Slots.size() && Age < Sequence; ++Age)
 		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.Occlusion.WaitForFeedback");
-			if (!Readback.Wait(Commands)) return {};
+			const auto Slot = std::ranges::find_if(Slots, [&](const auto& Feedback) {
+				return Feedback && Feedback->bValid && Feedback->Sequence == Sequence - Age;
+			});
+			if (Slot == Slots.end() || Time - (*Slot)->RenderTime > ProbablyVisibleSeconds) return;
+			const auto& Batch = (*Slot)->Batch;
+			if (!Frame.Key.CanReuseResults(Batch->Key))
+			{
+				if (!Age) Invalidate();
+				return;
+			}
+			auto& Readback = (*Slot)->Readback;
+			if (Readback.IsReady())
+			{
+				if (Age && !Frame.Key.SameCamera(Batch->Key)) return;
+				const uint32 Bytes = uint32(Batch->Bounds.size()) * sizeof(uint32);
+				if (Readback.GetDataSize() != Bytes) return;
+				Frame.Values.resize(Batch->Bounds.size());
+				if (const auto* Values = static_cast<const uint32*>(Readback.Lock(Bytes)))
+				{
+					std::copy_n(Values, Frame.Values.size(), Frame.Values.begin());
+					Readback.Unlock();
+					Frame.Previous = Batch;
+				}
+				return;
+			}
+			if (Age == Frame.Intervening.size() || !Readback.IsInFlight() || !Frame.Key.SameCamera(Batch->Key)) return;
+			Frame.Intervening[Age] = Batch;
 		}
-		const uint32 Bytes = uint32(CurrentBatch->Bounds.size()) * sizeof(uint32);
-		if (Readback.GetDataSize() == Bytes)
-			if (const auto* Values = static_cast<const uint32*>(Readback.Lock(Bytes)))
-				return FMappedResults{Readback, Values};
-		return {};
 	}
 
-	auto FHZBOcclusionTester::Reserve(uint64 Frame) -> std::shared_ptr<FOcclusionFeedback>
+	auto FHZBOcclusionTester::BeginView(const FSceneView& View, const FScene& Scene,
+		const FRenderResourceGeneration& Generation, uint32 Width, uint32 Height, uint64 Frame, double RealTimeSeconds)
+		-> std::shared_ptr<const FHZBOcclusionFrame>
 	{
+		if (!Width || !Height || Width > MaxExtent || Height > MaxExtent
+			|| View.Settings.Mode.RenderMode != ERenderMode::Lit || View.Settings.Mode.RasterMode != ERasterMode::Solid
+			|| View.Settings.Mode.VisibilityMode != EViewVisibilityMode::Normal) { Invalidate(); return {}; }
+		if (View.bDiscardHistory || (LastFrame && (Frame <= *LastFrame || RealTimeSeconds < LastRenderTime - 0.0001
+			|| RealTimeSeconds - LastRenderTime > ProbablyVisibleSeconds))) Invalidate();
+		auto Snapshot = std::make_shared<FHZBOcclusionFrame>();
+		Snapshot->WorldToClip = View.GetTranslatedWorldToClip();
+		Snapshot->Key = {Scene.GPUScene, Scene.GetOcclusionRevision_RenderThread(), Generation, View.ViewMatrix,
+			View.ProjectionMatrix, View.ViewProjectionMatrix, View.FeatureLevel, {View.ViewFadeStart, View.ViewRenderDistance},
+			View.ViewLocation, {View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height},
+			Width, Height, View.DepthConvention, View.Settings.Mode.LODMode};
+		if (LastFrame) MapResults(*Snapshot, RealTimeSeconds);
+		++Sequence;
+		LastRenderTime = RealTimeSeconds;
+		LastFrame = Frame;
+		return Snapshot;
+	}
+
+	auto FHZBOcclusionFrame::Test(const FSceneView& View, const FPrimitiveSceneInfo& Info,
+		const FPrimitiveFlagsCompact& Flags, FHZBRange& Range) const -> EOcclusionResult
+	{
+		if (!Flags.bRenderInMainPass) return EOcclusionResult::Unknown;
+		// Even untested geometry beyond the query budget can affect shared depth.
+		if (!Flags.bHasStableDepth) Range.bUntrustedDepth = true;
+		const auto Id = Info.GetId();
+		if (Range.bUntrustedDepth || !Flags.bCanBeOccluded || !Id.IsValid() || Range.Tests.size() >= MaxCandidates)
+			return EOcclusionResult::Unknown;
+
+		uint32 Index = INDEX_NONE_U32;
+		if (Previous)
+			if (const auto Found = Previous->TestIndices.find(Id); Found != Previous->TestIndices.end())
+				Index = Found->second;
+		const bool bMatch = Index != INDEX_NONE_U32;
+		const auto Bounds = bMatch && Key.SameCamera(Previous->Key)
+			? Previous->Bounds[Index] : ProjectBounds(View, WorldToClip, Info.GetOcclusionBounds(), Key.Width, Key.Height);
+		Range.Tests.push_back({Id, Bounds});
+		if (!bMatch || !Bounds.Stride || !Previous->Bounds[Index].Stride) return EOcclusionResult::Unknown;
+		for (const auto& Pending : Intervening)
+		{
+			if (!Pending) break;
+			if (!Pending->TestIndices.contains(Id)) return EOcclusionResult::Unknown;
+		}
+		if (Values[Index] > 1) return EOcclusionResult::Unknown;
+		++Range.HistoryHits;
+		return Values[Index] == 1 ? EOcclusionResult::Occluded : EOcclusionResult::Visible;
+	}
+
+	auto FHZBOcclusionFrame::BuildBatch(std::span<const FHZBRange> Ranges) const -> std::shared_ptr<FHZBBoundsBatch>
+	{
+		size_t Count = 0;
+		for (const auto& Range : Ranges)
+		{
+			if (Range.bUntrustedDepth) return {};
+			Count = std::min<size_t>(MaxCandidates, Count + Range.Tests.size());
+		}
+		if (!Count) return {};
+		auto Batch = std::make_shared<FHZBBoundsBatch>();
+		Batch->Key = Key;
+		for (const auto& Range : Ranges) Batch->HistoryHits += Range.HistoryHits;
+		Batch->Bounds.reserve(Count);
+		Batch->TestIndices.reserve(Count);
+		for (const auto& Range : Ranges)
+			for (const auto& Test : Range.Tests)
+			{
+				if (Batch->Bounds.size() == Count) break;
+				if (!Batch->TestIndices.emplace(Test.Id, uint32(Batch->Bounds.size())).second) return {};
+				Batch->Bounds.push_back(Test.Bounds);
+			}
+		// Identical projection data needs no upload, regardless of component identity.
+		if (Previous && Previous->Bounds == Batch->Bounds) Batch->BoundsBuffer = Previous->BoundsBuffer;
+		return Batch;
+	}
+
+	auto FHZBOcclusionTester::Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
+		-> std::shared_ptr<FOcclusionFeedback>
+	{
+		if (!Batch || !LastFrame) return {};
 		auto* Oldest = &Slots.front();
 		for (auto& Slot : Slots)
 		{
@@ -182,76 +261,21 @@ namespace Durin
 			if (!Slot->Readback.IsInFlight() && (Slot->Frame < (*Oldest)->Frame || (*Oldest)->Readback.IsInFlight())) Oldest = &Slot;
 		}
 		if (*Oldest && (*Oldest)->Readback.IsInFlight()) return {};
-		auto Feedback = std::make_shared<FOcclusionFeedback>();
-		Feedback->Batch = CurrentBatch;
-		Feedback->Frame = Frame;
-		*Oldest = Feedback;
-		return Feedback;
-	}
-
-	auto FHZBOcclusionTester::Prepare(FRHICommandListImmediate& Commands, const FSceneView& View, const FScene& Scene,
-		const FRenderResourceGeneration& Generation, uint32 Width, uint32 Height, uint64 Frame, double RealTimeSeconds,
-		std::vector<const FPrimitiveSceneInfo*>& Candidates) -> std::shared_ptr<FOcclusionFeedback>
-	{
-		if (!Width || !Height || Width > MaxExtent || Height > MaxExtent || Candidates.empty() || Candidates.size() > MaxCandidates
-			|| View.Settings.Mode.RenderMode != ERenderMode::Lit || View.Settings.Mode.RasterMode != ERasterMode::Solid
-			|| View.Settings.Mode.VisibilityMode != EViewVisibilityMode::Normal) { Invalidate(); return {}; }
-		constexpr double ProbablyVisibleSeconds = 8.0;
-		const auto PreviousFrame = LastFrame;
-		if (LastFrame && (Frame <= *LastFrame || RealTimeSeconds < LastRenderTime - 0.0001
-			|| RealTimeSeconds - LastRenderTime > ProbablyVisibleSeconds)) Invalidate();
-		LastRenderTime = RealTimeSeconds;
-		LastFrame = Frame;
-		const FOcclusionViewKey Key{Scene.GPUScene, Scene.GetOcclusionRevision_RenderThread(), Generation, View.ViewMatrix,
-			View.ProjectionMatrix, View.ViewProjectionMatrix, View.FeatureLevel, {View.ViewFadeStart, View.ViewRenderDistance}, View.ViewLocation, {View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height},
-			Width, Height, View.DepthConvention, View.Settings.Mode.LODMode};
-		const bool SameMembers = CurrentBatch && CurrentBatch->MapCandidates(Candidates, CandidateOrder);
-		if (!SameMembers)
+		if (!Batch->BoundsBuffer)
 		{
-			CandidateOrder.resize(Candidates.size());
-			for (uint32 Index = 0; Index < Candidates.size(); ++Index) CandidateOrder[Index] = Index;
-		}
-		if (!SameMembers || !Key.CanReuseResults(CurrentBatch->Key))
-			Invalidate();
-		// Even a sub-threshold camera move needs fresh projected bounds for this frame's GPU test.
-		if (!CurrentBatch || CurrentBatch->Key.View != Key.View || CurrentBatch->Key.Origin != Key.Origin
-			|| CurrentBatch->Key.ViewProjection != Key.ViewProjection)
-		{
-			auto Batch = std::make_shared<FHZBBoundsBatch>();
-			Batch->Key = Key;
-			Batch->Bounds.reserve(Candidates.size());
-			Batch->TestIndices.reserve(Candidates.size());
-			const auto Matrix = View.GetTranslatedWorldToClip();
-			const auto Flags = Scene.GetPrimitiveFlagsCompact();
-			for (const uint32 Index : CandidateOrder)
-			{
-				const auto* Info = Candidates[Index];
-				if (!Info->IsIndexValid() || static_cast<size_t>(Info->GetIndex()) >= Flags.size()
-					|| Scene.GetPrimitiveSceneInfos()[Info->GetIndex()] != Info || !Flags[Info->GetIndex()].bCanBeOccluded
-					|| !Info->GetId().IsValid()
-					|| !Batch->TestIndices.emplace(Info->GetId(), uint32(Batch->Bounds.size())).second)
-				{
-					Invalidate();
-					return {};
-				}
-				Batch->AddBounds(View, Matrix, Info->GetOcclusionBounds());
-			}
 			auto Desc = FRHIBufferCreateDesc::Create("Scene.Occlusion.Bounds", uint32(Batch->Bounds.size() * sizeof(FHZBProjectedBounds)),
 				sizeof(FHZBProjectedBounds), EBufferUsageFlags::StructuredBuffer);
 			Desc.InitialData = {Batch->Bounds.data(), Desc.Size};
 			Batch->BoundsBuffer = GDynamicRHI->RHICreateBuffer(Commands, Desc);
-			if (!Batch->BoundsBuffer) { Invalidate(); return {}; }
-			CurrentBatch = std::move(Batch);
+			if (!Batch->BoundsBuffer) return {};
 		}
-		if (PreviousFrame)
-			if (auto Results = MapResults(Commands, *PreviousFrame, Key))
-			{
-				for (size_t TestIndex = 0; TestIndex < CandidateOrder.size(); ++TestIndex)
-					if (!Results->IsVisible(TestIndex)) Candidates[CandidateOrder[TestIndex]] = nullptr;
-				std::erase(Candidates, nullptr);
-				Results->UnmapResults();
-			}
-		return Reserve(Frame);
+		auto Feedback = std::make_shared<FOcclusionFeedback>();
+		Feedback->Batch = std::move(Batch);
+		Feedback->Frame = *LastFrame;
+		Feedback->Sequence = Sequence;
+		Feedback->RenderTime = LastRenderTime;
+		*Oldest = Feedback;
+		return Feedback;
 	}
 
 	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer, const FResolvedStaticMeshView& Meshes,
@@ -305,7 +329,7 @@ namespace Durin
 		Copy->Source = RDGCopySource({Results, 0, ResultBytes});
 		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.Occlusion.Readback"), ERDGPassType::Copy, Copy,
 			[Feedback, &Meshes, &Graph](FRHICommandListImmediate& Commands, const P& Params) {
-				if (Meshes.CanPublishGBufferFeedback(Graph))
+				if (Meshes.CanPublishGBufferFeedback(Graph) && !Meshes.Observations.ResourcePreparationRejectedDraws)
 					EnqueueRDGBufferReadback(Commands, Params.Source, Feedback->Readback);
 			});
 		Graph.MarkPassRoot(Pass, "Persistent view occlusion feedback");

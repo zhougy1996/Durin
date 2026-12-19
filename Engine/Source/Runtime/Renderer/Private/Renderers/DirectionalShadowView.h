@@ -100,6 +100,7 @@ namespace Durin
 	struct FDirectionalShadowCasterCandidates
 	{
 		std::vector<const FPrimitiveSceneInfo*> SceneInfos;
+		std::vector<uint32> ThreadBoundIndices;
 		size_t Submitted = 0;
 		size_t Hidden = 0;
 		size_t Culled = 0;

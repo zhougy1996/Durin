@@ -4,10 +4,15 @@ Summary: Give each view indexed visibility and relevance, launch work from scene
 
 Last reviewed: 2026-12-19
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-19
 
 ## Current Status
+
+P4 completed on Win64. [Stage 6 qualification](#stage-6-qualification-2026-12-19)
+confirmed overlap and no mandatory range joins. Retain the cache prerequisite
+and the measured first-use and multi-view costs in the P5/P6 baseline.
+The results support the scheduling contract. Performance varies by workload.
 
 Stage 0 has a [dependency audit](#stage-0-dependency-audit-2026-12-16)
 and [diagnostic measurements](#stage-0-after-combined-command-preparation-2026-12-16).
@@ -29,16 +34,20 @@ publication, P2 recording lifetime and P3 pass setup and instance demand.
 [Post-P3 measurements](#post-p3-pass-identity-and-admission-2026-12-17)
 cover dynamic admission waits and pass-local pipeline identities.
 The shared ID table was a small part of the measured build cost.
-The host was busy. Keep the quiet baseline open before P4 production migration.
+The host was busy. Stage 6 repeats the baseline on an exclusive lane.
+Keep small single views inline.
 Earlier host timings describe the measured revision only.
 
-Source review at `3384ede11` places the next change in Stage 1.
-SceneRenderPreparation.cpp still fills `VisibilityScratch` and edits the
-visible list before receiver collection. SceneVisibility.cpp calls
-`RunPreparationRanges`, which waits in RenderPreparationTasks.h.
-SceneOcclusion.cpp still remaps whole batches through `SameMembers`.
-Compare UE 5.8.2 SceneVisibility.cpp's separate `LaunchVisibilityTasks`,
-`ProcessRenderThreadTasks` and `Finish` boundaries before moving the wait.
+[Stage 1](#stage-1-make-visibility-and-relevance-view-owned) is complete
+on Win64. Views own visibility, relevance and receiver mesh selection.
+[Stage 2](#stage-2-launch-visibility-from-scene-update) passed the Win64
+structural and deterministic correctness checks. The family launches
+visibility after scene update and consumes frustum results per view.
+[Stage 3](#stage-3-decouple-occlusion-history-from-gpu-batches) moved
+occlusion into visibility ranges. Stage 4 completed receiver relevance and
+dynamic gathering on Win64. Stage 5 integrated independent cascade packets
+and family mesh prerequisites. Stage 6 completed the exclusive comparison
+and consumer handoff.
 
 ## Goal
 
@@ -113,7 +122,7 @@ Entry is the reviewed checkout. Repeat affected observations after P3.
   shared ID contention with cross-pass admission waits.
 - [x] After P3, confirm publication and a pass setup reader can be chained
   without a blocking getter in the delayed static publication fixture.
-- [ ] Repeat affected baseline measurements on a quiet host.
+- [x] Repeat affected baseline measurements on a quiet host.
 - [x] Capture the sites below per family, view, light and cascade. Separate
   ready checks, queue delay, task execution on the waiting thread, actual
   blocked time, GPU wait and total critical path. Count submitted work and
@@ -124,11 +133,11 @@ Entry is the reviewed checkout. Repeat affected observations after P3.
 
 | Reviewed site | Current trigger | Required disposition |
 | --- | --- | --- |
-| `SceneVisibility.cpp` / `RunPreparationRanges` | 1024 scene primitives | Stage 2 removes immediate join and serial candidate compaction. |
-| `StaticMeshRenderPreparation.cpp` / `PrepareMeshViewFacts` | 256 actual LOD inputs | Stage 4 computes LOD in relevance packets. |
-| `ResolveMeshInputFacts` | 64 entries requiring snapshot validation | Stage 4 reuses stable facts and chains dynamic validation. |
-| `StartStaticMeshPreparation` / `FinishStaticMeshView` | Auto at 256 collected primitives | Stage 5 removes migrated group joins and redundant destructor waits. |
-| `SceneOcclusion.cpp` / `MapResults` | Previous readback pending | Stage 3 uses completed feedback or conservative visibility. |
+| `SceneVisibility.cpp` / `LaunchVisibilityTasks` | Multiple views or 1024 scene primitives | Stage 2 removed the immediate join. Stage 3 gathers only survivors. Stage 4 streams them to relevance. |
+| `FShadowCasterPacket` | Auto at 256 casters per projection | Stage 5 selects LOD in each packet. Auxiliary calls evaluate their own projection inline. |
+| Dynamic stream validation | Per gathered batch | Stage 4 removed the standalone `ResolveMeshInputFacts` join. Published geometry retains checked inputs. |
+| `StartStaticMeshPreparation` / `PrepareFamilyMeshes` | Auto at 256 collected primitives | Finalizers publish directly to view plans. GPUScene reads all counts after one family join. |
+| `SceneOcclusion.cpp` / `MapResults` | Previous readback pending | Stage 3 selects compatible completed feedback without waiting. |
 | `MeshDrawCommandInstancing.cpp` / parallel recording | Multiple recording tasks | Verify P2/P3 handoff. Keep recording waits distinct from visibility costs. |
 
 Exit with a reproducible baseline, agreed dependency edges and a list of
@@ -162,9 +171,9 @@ The production scene update drops the handle and ExecuteFamily explicitly
 joins publication before EndInitViews. The current publication finalizer
 also reads the GPUScene slot table, so any change must order dynamic slot
 allocation after publication and preserve early-exit cleanup. FindCachedMeshDrawCommands remains
-a synchronous fallback. Stage 2 must preserve the handle through scene
-update and route relevance through the dependency before removing that
-join. The separate cross-pass admission reader joins dynamic builds before
+a synchronous fallback. Stage 2 retains the publication join. Stage 4 must
+route command-reading relevance through the cache prerequisite before
+removing that join. The separate cross-pass admission reader joins dynamic builds before
 erasing any borrowed draw span. The table change does not relax that rule.
 
 **Diagnostic receipt.** Win64 Release DurinEditor, MSVC 19.44.35228.0,
@@ -320,7 +329,7 @@ The following modes use `FDirectionalShadowBaselineVulkanTests.Profiles*`.
   results per frame and sums their durations. The original occlusion timing
   scope crossed `QueueCommandList` with an active immediate query. The
   expanded probe omits that query and records GPU duration as `NA`.
-  The stock opt-in occlusion benchmark still needs a legal query boundary.
+  Stage 1 moved the stock benchmark to a GBuffer-only query.
 
 CSV columns are family sequence, site, view, light, cascade, inputs, tasks
 (or selection hash), ready at entry, start, elapsed, task body, parked,
@@ -985,40 +994,91 @@ five-box and ready-occlusion directional qualification cases passed.
 
 Depends on Stage 0 and P1–P3. Establish inline semantics first.
 
-- [ ] Move production results from renderer-wide `VisibilityScratch` into
-  `FViewInfo`. Allocate `PrimitiveVisibilityMap`, definite visibility bits
-  and `PrimitiveViewRelevanceMap` for the stable packed scene range. Allocate
+- [x] Move the frustum mask, counts and candidates from shared scratch
+  into `FViewInfo::Logical.Visibility`. Reset on every classification.
+- [x] Allocate post-occlusion `PrimitiveVisibilityMap`, definite visibility
+  bits and `PrimitiveViewRelevanceMap` for the stable packed scene range. Allocate
   static mesh visibility by mesh index where consumed. Reset on view reuse.
 - [x] Scene.cpp maintains packed bounds and compact visibility flags on
   insertion, swap removal and updates. It also publishes occlusion eligibility.
-- [ ] Extend those flags with stable participation facts. Derive draw,
+- [x] Extend those flags with stable participation facts. Derive draw,
   static, dynamic, main and shadow relevance from existing providers. Keep
   policy per view and preserve hidden, disabled culling and invalid input rules.
-- [ ] Replace always-allocated classification vectors with direct word writes,
-  local counts and opt-in diagnostic records. Iterate set bits or emit compact
-  indices only at a consumer. Migrate tests, HitProxy and environment captures
-  to the same classifier with their own policies. Delete obsolete overloads
-  and scratch after the last caller moves.
-- [ ] Distinguish frustum survivors, occlusion rejects, visible and draw-relevant
+- [x] Write whole words and range-local counts. Materialize candidate pointers
+  by iterating set bits. Main views, HitProxy and environment captures use
+  the same classifier. Per-primitive classifications are diagnostic only.
+- [x] Distinguish frustum survivors, occlusion rejects, visible and draw-relevant
   primitives. Migrate public statistics, overlays and benchmark consumers
   together. Check count conservation before pass expansion.
 
-Exit with identical candidate IDs in inline and legacy reference captures,
-including empty scenes, word boundaries, reordered storage and alternating
-views. Remove the comparison implementation at cutover.
+#### Stage 1 completion, 2026-12-19
+
+On base `6abd945fb`, Win64 Release DurinEditor `all` passed. The packed
+order test compares the inline classifier, selected scene pointers and
+the same ID oracle used before this change at 1,025 and 1,024 entries.
+It includes empty input, a partial word, alternate views and swap removal.
+Proxy replacement covers shadow-only and main-only relevance. Vulkan
+coverage checks dynamic providers, the four-section static mask, delayed
+feedback and reordered IDs. No legacy selection switch remains.
+
+Threaded RHI passed 398 cases across RendererSceneContractTests,
+StaticMeshRenderPreparationVulkanTests, DirectionalShadowBaselineVulkanTests,
+MaterialRenderingVulkanTests, StaticMeshRenderPreparationQualificationTests,
+ViewportTests, RoadViewportQualificationTests, SkyBoxVulkanIntegrationTests
+and EngineViewportHeaderTests. The first three passed 206 cases with
+inline RHI and inline mesh preparation. Reports and CTest logs are under
+`Build/P4Threaded*` and `Build/P4Inline*`. See `Build/P4Stage1All.log`.
+
+The opt-in occlusion benchmark hit the existing open-query assertion at
+`QueueCommandList`. Its CSV now reports `gbuffer_gpu_ns` from the pass
+sample channel. Whole-view GPU times are not comparable. Drain all
+queries outside measured frames. With `DURIN_OCCLUSION_CSV` set, the
+two CSVs agree on all 1,440 rows of visibility, preparation and section
+counts. For 512 frustum survivors, history retained one receiver at high
+overlap and 512 at low overlap. Both controls retained 512. Pixel replay
+passed in both modes. These are correctness checks on a shared host.
+The quiet timing gate remains open.
+
+#### Frustum mask implementation and checks, 2026-12-19
+
+On base `4c850a85b`, the view owns the pre-occlusion mask as in the
+per-view storage model of UE 5.8.2 SceneRendering.h. Durin still filters
+a compact pointer list for HZB. Preserve the mask for independent counts.
+Classification keeps the 1,024-primitive task threshold and eight-task
+limit. A retried range overwrites its words and counters.
+
+Win64 Release DurinEditor, RTX 3090. RendererSceneContractTests passed
+185 cases, including the new 1,025-entry test with two views, a partial
+word, empty input and swap removal down to 1,024. All 14
+StaticMeshRenderPreparationVulkanTests passed. DirectionalShadowBaselineVulkanTests
+passed the five-box, frozen overlap and ready-occlusion caster cases.
+The two profiles retained 10 and 384 command hits respectively with no
+misses. The opt-in occluded/exposed benchmark skipped on the baseline.
+
+Diagnostic only. Each profile used 30 warmups and 120 samples per
+configuration. High-overlap three-cascade logical p95 was 0.387 ms
+before and 1.200, 1.416 and 1.387 ms after. The timer starts after
+main visibility and includes cascade completion. The increase also
+appears in static/spline preparation. Three additional reference runs
+followed by three restored candidate runs gave p95 values of
+0.341/0.992/1.028 and 0.344/0.686/0.843 ms respectively. Their medians
+were 0.297–0.301 and 0.294–0.298 ms. Both versions varied. The increase
+did not reproduce consistently. Quiet alternating runs remain open.
+Local `Build/` reports and CTest logs use prefixes `P4Before`, `P4ViewTests`,
+`P4After`, `P4Repeat2–3`, `P4Control1–3` and `P4Final1–3`.
 
 ### Stage 2: Launch visibility from scene update
 
 Depends on Stage 1.
 
-- [ ] Add `LaunchVisibilityTasks` and family-owned `FVisibilityTaskData`.
+- [x] Add `LaunchVisibilityTasks` and family-owned `FVisibilityTaskData`.
   Stabilize scene arrays and view matrices before dispatch. Retain inputs
   until all readers finish. Remove stack captures and shared mutable scratch.
-- [ ] Launch light visibility and word-aligned frustum ranges for all views
+- [x] Launch light visibility and word-aligned frustum ranges for all views
   before consuming any one view. Chain range continuations with existing task
   prerequisites. Reduce private counts in stable order. Signal empty ranges,
   failures and inline execution through the same completion contract.
-- [ ] Replace the immediate classification join. Keep the legacy whole-batch
+- [x] Replace the immediate classification join. Keep the legacy whole-batch
   occlusion consumer as the only temporary whole-view boundary until Stage 3.
   Route owner-thread work through `ProcessRenderThreadTasks`. Drain work on
   cancellation, graph abandonment, failed view submission and teardown.
@@ -1027,25 +1087,48 @@ Exit with a deterministic barrier test delaying command publication while
 frustum work and another view advance. No command reader may see unpublished
 data. Verify no writes to shared bit words and no leaked work on early exit.
 
+#### Stage 2 completion, 2026-12-19
+
+UE 5.8.2 CL 56702186 separates launch, render-thread processing and finish
+in `Renderer/Private/SceneVisibility.cpp`. Durin uses those boundaries in
+`BeginInitViews`. The family waits for lights before sorting and gathers
+ordered candidates only when each view reaches the legacy HZB consumer.
+Scope exit drains outstanding readers even when collection stops early.
+
+The two-view publication test completed both frustum continuations while
+the cache gate held a dependent command reader. Releasing the gate let
+the reader observe the published command. Contract tests compared inline
+and scheduled results in reverse view order across 1,025 primitives,
+including a partial final word, empty input and abandoned work.
+
+Win64 Release DurinEditor on RTX 3090 Vulkan passed 224 cases across eight
+threaded RHI targets and 206 cases across three inline RHI targets with
+inline mesh preparation. See local `Build/P4S2Final`, `P4S2Scene` and
+`P4S2Inline` CTest logs. Against `P4S2Before` at `6fb5a6a1b`, both modes
+matched all 1,440 CSV rows for submitted, frustum-visible, culled, visible,
+draw-relevant and prepared primitives and section counts. This single-view
+fixture has 512 primitives and takes the inline frustum path. The shared
+host had 26% GPU utilization before the baseline. Timing remains unqualified.
+
 ### Stage 3: Decouple occlusion history from GPU batches
 
 Depends on Stage 2. Replace the batch boundary before streaming relevance.
 
-- [ ] Key history by view state and stable primitive identity. Store producing
+- [x] Key history by view state and stable primitive identity. Store producing
   frame, bounds validity and test index with the producing slot. Retire removed
   identities and expire stale entries. A new frustum member starts visible.
   Remove `SameMembers`, `CandidateOrder` and whole-set remapping.
-- [ ] Separate eligibility to be occluded from depth contribution and depth
+- [x] Separate eligibility to be occluded from depth contribution and depth
   stability. Exclude non-main-pass objects before main depth testing. Keep
   independent shadow eligibility. Retain global invalidation when a changed
   occluder can expose other objects. Narrow it only with proven coverage.
   Untrusted depth writers still invalidate affected feedback unless isolated.
-- [ ] Map completed previous-view feedback once on RenderThread and expose
+- [x] Map completed previous-view feedback once on RenderThread and expose
   immutable results to ranges. Pending, unavailable, stale or over-budget
   results leave untested objects visible. Keep in-flight slots alive. Publish
   only complete successful depth draws. Remove the normal `Readback.Wait`
   and list erase. Preserve cut, rebase, generation and projection resets.
-- [ ] Test camera motion, reordered and changing membership, moving walls,
+- [x] Test camera motion, reordered and changing membership, moving walls,
   mixed unsupported geometry, material depth changes, slot exhaustion, failed
   draws and delayed readback. Track history hits and additional draws so that
   dropping every result cannot pass as an optimization.
@@ -1055,31 +1138,77 @@ churn, unsafe history fails open, and a pending copy cannot block InitViews.
 Keep the current depth tiles for this migration. Multi-mip HZB and GPU
 instance occlusion are separate follow-ups after CPU qualification.
 
+#### Stage 3 completion, 2026-12-19
+
+UE 5.8.2 uses `FPrimitiveOcclusionHistoryKey` and a producing HZB test
+index in `Renderer/Private/SceneVisibility.cpp`. Its `SceneOcclusion.cpp`
+can block in `FHZBOcclusionTester::MapResults` or wait on the tail of the
+feedback ring. Durin snapshots one ready result before range launch.
+Each view owns a bounded history of ID mappings through its three slots.
+Ranges write survivor and definite masks directly and build the next
+tests, including bounds of previously occluded receivers. Collection
+still waits for the reduced view before gathering survivors for Stage 4.
+
+The first threaded replay at base `19d2df4cc` with the initial Stage 3
+changes accepted only the preceding submission. All 717 produced copies
+in enabled blocks became ready after two or three frames. History hits
+were zero. The final policy allows a static camera to cross pending
+copies within the ring only for continuously tested IDs and compatible
+view and scene keys. A moving camera still requires the preceding
+submission. A gap, failed copy or unsafe depth forces conservative
+visibility. See [persistent view state](../Runtime/Rendering/Scene/PersistentViewState.md#main-view-occlusion-history).
+
+Deterministic tests cover reordered, disappearing and returning IDs,
+static and moving cameras, independent views, invalid projections,
+generation changes, delayed and failed copies, ring exhaustion, the
+4096-test budget, unsafe depth writers and incomplete draws. The Vulkan
+replay retains pixel comparisons, caster independence, moving walls,
+material and instance updates, cuts and rebases. The opt-in CSV records
+`history_hits` and requires actual culling in every enabled high-overlap block.
+
+Win64 Release DurinEditor on RTX 3090 Vulkan passed 225 tests across
+eight threaded RHI targets and 207 across three inline RHI targets
+with inline mesh preparation. Local reports use the `Build/P4S3Final`
+and `Build/P4S3Inline` prefixes. Each CSV contains 1,440 measured frames.
+Each row below aggregates 360 frames with occlusion enabled.
+
+| RHI and overlap | Frames with hits | Primitive hits | Culled | Prepared sections | Extra sections vs Stage 2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Threaded high | 349 | 178,688 | 178,339 | 5,981 | 5,621 |
+| Threaded low | 351 | 179,712 | 0 | 184,320 | 0 |
+| Inline high | 360 | 184,320 | 183,960 | 360 | 0 |
+| Inline low | 360 | 184,320 | 0 | 184,320 | 0 |
+
+Stage 2 waited for feedback and prepared one section per high-overlap
+frame. The threaded replay drew 511 additional receivers on each of
+11 frames without usable results. Disabled blocks prepared 184,320
+sections each. These work counts do not establish a frame-time improvement.
+
 ### Stage 4: Stream relevance and dynamic gathering into pass setup
 
 Depends on Stage 3 and the published command and pass interfaces.
 
-- [ ] Feed surviving ranges directly to `ComputeRelevance`. Select LOD once
+- [x] Feed surviving ranges directly to `ComputeRelevance`. Select LOD once
   per applicable view and primitive. Reuse published geometry and vertex
   factory facts. Keep view-dependent material and dynamic input checks.
   Replace the standalone LOD and input validation joins at migrated callers.
-- [ ] Emit per-pass static references or explicit build requests. Separate
+- [x] Emit per-pass static references or explicit build requests. Separate
   common geometry validity from actual pass support. Remove the Forward
   prerequisite from collection, processor admission and matching PSO
   selection together. Test a GBuffer-only factory and unsupported variants.
-- [ ] Check the [layout work counts](#stage-0-shader-contract-remeasurement-2026-12-16)
+- [x] Check the [layout work counts](#stage-0-shader-contract-remeasurement-2026-12-16)
   when integrating cached references and build requests. Verify static
   hits bypass shader selection and measure dynamic layout reuse separately
   from command binding. Coordinate ownership with P1 and P3.
-- [ ] Repeat the [post-refactor counters](#stage-0-after-combined-command-preparation-2026-12-16)
+- [x] Repeat the [post-refactor counters](#stage-0-after-combined-command-preparation-2026-12-16)
   for batch capture, validation, resolved sections and vertex surface layouts.
   Preserve independent dynamic, spline and material replacement controls.
-- [ ] Gather dynamic indices in packet-local buffers with view membership.
+- [x] Gather dynamic indices in packet-local buffers with view membership.
   Dispatch immutable providers on workers and service thread-bound callbacks
   on RenderThread. Merge in deterministic order. Use `FinalizeRelevance`
   and `FinishGatherDynamicMeshElements` to feed P3 directly. Preserve late
   material discovery and the family GPUScene upload dependency.
-- [ ] Remove duplicate participation checks, repeated element support queries
+- [x] Remove duplicate participation checks, repeated element support queries
   and intermediate copies made obsolete by this switch. Keep P5/P6 resource
   admission where those consumers still need it. Document each remaining
   adapter with its removal owner.
@@ -1087,6 +1216,58 @@ Depends on Stage 3 and the published command and pass interfaces.
 Exit when a completed range can advance while an unrelated range is delayed,
 and setup cannot run before its own inputs. Verify static hits, dynamic
 requests, unsupported passes, fallback and ordering against the baseline.
+
+#### Stage 4 completion, 2026-12-19
+
+On base `d65d8ed57`, receiver ranges compute relevance, projection and LOD
+from the surviving bits. The local UE 5.8.2 reference was
+`Renderer/Private/SceneVisibility.cpp`, especially
+`FRelevancePacket::ComputeRelevance`, `GatherDynamicMeshElements` and
+`FinishGatherDynamicMeshElements`. Durin uses a per-view range and explicit
+`FParallelMeshBatchProvider` opt-in. The procedural fixture exercises worker
+collection. Spline and explicit instance callbacks remain on RenderThread.
+The 1,025-primitive test holds range two while range zero finishes. A
+separate publication gate lets two views finish classification while their
+static references still wait for the cache.
+
+Each reference carries the selected mesh index and published variant mask.
+Late material discovery, uniform identity and the family GPUScene upload
+still precede P3 command setup. P3 owns binding-aware cache selection and
+dynamic builds. P1 owns shader layout reuse. GBuffer-only factories now
+prepare lit draws independently of Forward, with wireframe and shadow
+rejection covered alongside PSO selection and material replacement.
+
+Win64 Release DurinEditor, threaded Vulkan, RTX 3090. Representative warm
+families from `Build/P4S4Counts-CTest.log` used `DURIN_MESH_WORK_COUNTS=1`.
+This diagnostic selects 512 primitives for the high-overlap shadow fixture.
+Layouts count distinct vertex layout addresses used by bindings per family.
+
+| Family | Captures / validations | Dynamic input checks | Static fact hits | Resolved sections | Cached draws | Builds | Shader selections | Bindings | Layouts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Static, three cascades | 512 / 512 | 0 | 2,048 | 1,024 | 2,048 | 0 | 0 | 0 | 0 |
+| Mixed GBuffer and spline | 3 / 3 | 0 | 6 | 5 | 5 | 2 | 2 | 2 | 1 |
+| Independent dynamic geometry | 0 / 0 | 4 | 0 | 0 | 0 | 4 | 4 | 4 | 4 |
+
+Static hits bypass shader selection. The mixed family binds one layout
+twice. Static snapshot and resolved section counts match Stage 0. P5/P6
+still consume those adapters for resource admission. Stage 5 owns the
+remaining cascade LOD path, per-view completion and publication drain
+before GPUScene slot changes or early exit. Work counts do not establish
+frame-time improvements.
+
+Win64 Release DurinEditor passed 550 tests across 14 threaded RHI targets
+and 217 across five inline targets with inline mesh preparation. Reports
+use `Build/P4S4Final`, `P4S4Check` (RenderContract and RDG), `P4S4Inline`
+and the separate final `P4S4GBuffer` and `P4S4GBufferInline` reruns.
+Win64 Debug DurinGame passed eight material draw replays using the exported
+Editor corpus (`Build/P4S4Game.xml`).
+
+GBuffer qualification reads transient AO through a staging copy and queries
+device properties on the RHI owner. An enclosing view timing query keeps RDG
+recording on the opening list. GPU budgets in this target emit observations.
+The half/full GTAO median ratios were 68.13% threaded and 67.21% inline
+against the 65% reference. Pixel, memory, route and sample validity checks
+remain mandatory. Quiet-host performance qualification remains open.
 
 ### Stage 5: Integrate cascades and retire redundant waits
 
@@ -1097,16 +1278,16 @@ Depends on Stage 4.
   RendererSceneContractTests.cpp covers off-camera casters and cascade masks
   in `DirectionalShadowCandidatesStartFromSceneAndKeepRelevantOffCameraCasters`
   and `DirectionalShadowCasterTableBuildsZeroThroughAllCascadeMasksOnce`.
-- [ ] Filter stable cast intent before projection. Preserve per-cascade LOD.
+- [x] Filter stable cast intent before projection. Preserve per-cascade LOD.
   Schedule independent caster packets without serial LOD or input-validation
   joins inside the cascade loop. Measure overlap with receiver preparation
   on small and large scenes using the shared shadow fixtures.
-- [ ] Replace per-view receiver and pending cascade finish loops with consumer
+- [x] Replace per-view receiver and pending cascade finish loops with consumer
   prerequisites. Eliminate repeated waits on completed children when a
   continuation covers them. Drain partially launched groups on failure.
   Delete `RunPreparationRanges` when the last caller moves. Keep one inline
   execution policy for small inputs and scheduler-off operation.
-- [ ] Make `Finish` the lifetime boundary for outstanding visibility work.
+- [x] Make `Finish` the lifetime boundary for outstanding visibility work.
   Transfer recording inputs to P2/P3 before releasing packets. Move diagnostic
   reductions off the critical path where no readiness decision depends on them.
 
@@ -1114,18 +1295,83 @@ Exit when a delayed cascade cannot prevent independent collection, an
 occluded receiver can still cast, and no migrated view or cascade waits per
 range on RenderThread. List each residual join and its first required reader.
 
+#### Stage 5 completion, 2026-12-19
+
+Base `1a952e149`. The local UE 5.8.2 reference was
+`Renderer/Private/ShadowSetup.cpp`, particularly
+`BeginGatherShadowPrimitives`, `FinishGatherShadowPrimitives` and
+`FilterDynamicShadows`. Durin keeps a single traversal per light. The
+traversal skips non-casters before projection and records callback indices
+for the render thread. Each fitted cascade owns an ordered candidate list.
+Its worker selects static LOD and gathers immutable providers. The owner
+gathers the remaining providers in deterministic order. Cast intent and
+camera visibility are independent.
+
+The default scheduling threshold is 256 inputs for both caster packets
+and mesh preparation. Small inputs and scheduler-off runs use the same
+inline implementation. `RunPreparationRanges` and `PrepareMeshViewFacts`
+were removed. Draw construction applies cascade bias. Finalizers write to
+stable view-plan slots, and telemetry publication reduces the preparation
+counters only for observed families.
+
+| Remaining synchronization | First required reader |
+| --- | --- |
+| Light visibility | Family light sorting and shadow selection |
+| Per-view relevance event covering reduction and published references | Render-thread callbacks, conservative depth fallback and ordered receiver collection |
+| Scene command cache retirement | GPUScene slot reuse or aborted submission cleanup |
+| Outstanding caster packets across the family | Ordered render-thread admission into shared static, material and transform caches |
+| Outstanding mesh finalizers across the family | GPUScene record counts and allocation before one upload |
+| P3 command setup and P2 recording prerequisites | Command admission and recording consumers retain their own lifetimes |
+
+`FVisibilityTaskData::Finish` releases range readers once collection has
+transferred its inputs. Aborted launches drain uncovered workers. A completed
+continuation covers its children. Auxiliary and HitProxy calls retain the
+synchronous standalone result adapter. No migrated range has an individual
+render-thread wait on the successful path.
+
+Win64 Release DurinEditor, Vulkan on RTX 3090. Threaded RHI passed 239
+tests across 12 targets (`Build/P4S5Verified.xml`). Inline RHI and inline
+mesh preparation passed 211 tests across four targets
+(`Build/P4S5Serial.xml`). Coverage includes a blocked first cascade while
+the second finishes, cast-only and non-casting proxies, per-projection LOD
+fallback, partial launch cleanup, scheduler shutdown and direct output
+without a scheduler. Occlusion replay and shadow atlas checks passed.
+
+The shared directional-shadow fixtures used `DURIN_SHADOW_OVERLAP=1`,
+1920 × 1080, 30 warm-up frames and 120 measured frames per configuration.
+The table reports per-packet medians in microseconds. Overlap measures the
+intersection of packet gathering with receiver collection, resolution and
+task launch. Three cascades yield 360 samples including empty packets.
+Local logs are `Build/P4S5Large-CTest.log` and `Build/P4S5Serial-CTest.log`.
+
+| RHI / mesh scheduling | Scene | Cascades | Overlapping packets | Gather µs | Overlap µs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Threaded / auto | Five boxes | 1 | 0 / 120 | 1.40 | 0 |
+| Threaded / auto | Five boxes | 3 | 0 / 360 | 0.70 | 0 |
+| Threaded / auto | 512 quads | 1 | 120 / 120 | 62.00 | 62.00 |
+| Threaded / auto | 512 quads | 3 | 360 / 360 | 53.60 | 52.65 |
+| Inline / inline | Five boxes | 1 | 0 / 120 | 1.20 | 0 |
+| Inline / inline | Five boxes | 3 | 0 / 360 | 0.70 | 0 |
+| Inline / inline | 512 quads | 1 | 0 / 120 | 48.40 | 0 |
+| Inline / inline | 512 quads | 3 | 0 / 360 | 41.80 | 0 |
+
+The small scene stayed inline. The large scene demonstrated concurrent
+gathering. Multiple cascades can overlap the same receiver interval.
+These instrumented runs changed both execution policies and cannot establish
+frame-time savings. Stage 6 retains the quiet-host comparison.
+
 ### Stage 6: Qualify and hand off
 
 Depends on Stage 5.
 
-- [ ] Run the qualification matrix. Compare with the applicable Stage 0
+- [x] Run the qualification matrix. Compare with the applicable Stage 0
   baseline. Resolve regressions and verify actual overlap in traces.
-- [ ] Audit all workspace callers for obsolete helpers, flags and duplicated
+- [x] Audit all workspace callers for obsolete helpers, flags and duplicated
   paths. Update [scene representation](../Runtime/Rendering/Scene/SceneRepresentation.md),
   [persistent view state](../Runtime/Rendering/Scene/PersistentViewState.md),
   [frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
   and [static mesh rendering](../Runtime/Rendering/Scene/StaticMeshRendering.md).
-- [ ] Record evidence, remaining P5/P6 consumers and the P4 outcome in the
+- [x] Record evidence, remaining P5/P6 consumers and the P4 outcome in the
   roadmap. Close only after the required gates pass.
 
 ## Qualification matrix
@@ -1140,6 +1386,220 @@ remaining gates here. Keep traces and raw samples under ignored `Build/`.
 | Coverage | Required evidence |
 | --- | --- |
 | Scene contracts | Extend `RendererSceneContractTests` for word boundaries, swap removal, hidden/invalid inputs, concurrent views and deterministic task barriers. Exercise inline, threaded and scheduler-off execution. |
-| Mesh and depth | Extend `StaticMeshRenderPreparationVulkanTests` and `DirectionalShadowBaselineVulkanTests`. Compare primitive IDs, LOD, passes, pixels and draw counts for direct, merged and indirect paths, shadow-only objects and four cascades. Explain conservative extra draws separately. |
+| Mesh and depth | Extend `StaticMeshRenderPreparationVulkanTests` and `DirectionalShadowBaselineVulkanTests`. Compare primitive IDs, LOD, passes, pixels and draw counts for direct, merged and indirect paths, shadow-only objects and both supported shadow layouts. Explain conservative extra draws separately. |
 | Integration | Exercise interactive, prepare-only, HitProxy and capture views, immediate and threaded RHI, resource replacement, cancellation and shutdown. Verify no stale reads, duplicate publications or lost output transactions. |
 | Performance | Compare matched cold and warm static, dynamic, multi-view and camera-motion runs. Report median and p95 InitViews wall time, RT blocked time, worker overlap, GPU readback delay, history reuse, work counts and frame time. Require evidence of overlap, zero mandatory per-range RT joins and no unexplained regression beyond the recorded noise criterion. |
+
+The original four-cascade entry assumed a layout Durin cannot submit.
+`EDirectionalShadowCandidate` exposes one map or three cascades. Exercise
+both on Vulkan and verify isolation across three projections plus a separate
+single map. A fourth split in one atlas would change the shadow format and
+shader contract outside P4.
+
+### Stage 6 qualification, 2026-12-19
+
+Local UE 5.8.2 CL 56702186 uses `FRelevancePacket::ComputeRelevance` and
+`FinishGatherDynamicMeshElements` before `SetupMeshPasses` in
+`SceneVisibility.cpp`. `ShadowSetup.cpp` separates `BeginInitDynamicShadows`
+from `FinishGatherShadowPrimitives`. Durin preserves these producer/consumer
+boundaries with per-view relevance and a family join for caster admission.
+The Stage 5 wait table still applies. Normal collection has zero required
+per-range render-thread waits. Only an incomplete launch drains uncovered
+children individually.
+
+The Engine, Sandbox and RoadWeaver source and test audit found no remaining
+`RunPreparationRanges`, `PrepareMeshViewFacts`, `ResolveMeshInputFacts` or
+`PendingShadowCascades` callers. The frustum and relevance task accessors
+support deterministic barrier tests. Recording controls still select RHI
+paths independently of mesh scheduling. Receiver and caster gathering now
+share one dynamic collection and validation helper. P5 owns the remaining
+static batch capture, section resolution and material work. P6 owns reuse
+across shadow projections and the forward, water, translucent and auxiliary
+pass consumers.
+
+#### Comparison protocol
+
+The historical Stage 0 host was busy. Rebuild the last pre-Stage 1 tree
+`4c850a85b` (A) and compare against `287374151` with Stage 6 changes (C).
+The first diagnostic series A1–B3 had Tracy enabled by AUTO and showed
+multi-view pressure. In the candidate, automatically scheduled family
+outputs up to eight 128-primitive chunks use one task to write the view
+slot directly. This avoids a second allocation and move of the prepared
+primitive array per output. Larger views retain parallel chunks and a merge.
+The explicit tasks policy still exercises the chunk implementation.
+
+Series A4–C6 showed why a shorter park is insufficient. Warm static
+median parking dropped from 345 to 2 µs, yet the mixed split view took
+10.70 rather than 9.58 ms in InitViews. First split-view preparation
+parked for 11.62 ms versus 1.43 ms. The dependency on published masks
+blocked collection even though the masks only prune later command lookups.
+Experiment D delayed the lookup until binding and kept all variants eligible
+during publication. This weakened the relevance prerequisite. Reject that
+change. UE `SceneVisibility.cpp` lines 3826 and 4504 require cache completion
+for relevance, line 4861 waits in the serial path, and `ShadowSetup.cpp`
+line 5495 includes the same prerequisite. Durin can project bounds and
+select immutable mesh indices earlier. It still orders reference resolution
+after publication.
+
+Keep D's contiguous shadow references and reserved batch storage. For E,
+follow the per-context command reservation in UE `PrimitiveSceneInfo.cpp`
+(`CacheMeshDrawCommands`). Size the estimate for Durin's depth and layout
+variants. During ordered publication, reuse the last persistent pipeline
+ID for a variant only after comparing the full initializer.
+
+Use `Build/P4S6/probe.py` and the identical generated fixture fragments
+`Afrag` and `Bfrag` in the two checkouts. Run
+`FDirectionalShadowBaselineVulkanTests.ProfilesP4Matrix` in
+`DirectionalShadowBaselineVulkanTests` with one test job, threaded RHI,
+two scheduler workers and `P6_CSV` per process. The fixtures use 1920 × 1080
+with frustum rejection disabled. Five boxes use a single map. The other
+fixtures use three cascades. Static and moving views use 1024 quads. Mixed
+replaces 320 of those with dynamic providers. The split view renders that
+mix twice at 960 × 1080. Motion translates the view by 8 sin(0.05 × frame).
+The last fixture uses 320 splines with dynamic instancing disabled.
+
+First means initial preparation of a new scene with normal disk caches.
+The first wall sample includes qualification preparation and any retries.
+InitViews and parking describe its last invocation. Warm samples time CPU
+frame submission from begin through end submission after 30 warm-up frames.
+They exclude presentation and do not measure displayed FPS. Parking counts
+only actual render-thread event-count parks inside InitViews. It excludes
+task execution while waiting, spinning and other synchronization mechanisms.
+
+#### Release results
+
+Win64-Release-DurinEditor on RTX 3090, driver 616.64, Vulkan 1.4.351,
+SDK 1.4.357.0. Both trees compiled with `DURIN_WITH_TRACY=0`. No validation
+layer was requested. The operator confirmed an exclusive window. Pre-run
+GPU samples ranged from 4 to 25% after the inter-run pause. Preserve
+`Build/P4S6/{E,A}{10,11,12}` CSV, XML, GPU snapshots and CTest logs.
+The two fixture fragments have identical SHA-256. The local probe scripts
+and patches are excluded from production sources.
+
+The following values are median/p95 in µs. First uses three new scenes
+(p95 is the maximum). Warm uses the median of the three run medians and
+the median of their nearest-rank p95s, each over 120 frames. Each pair
+ran E then A. Compare within the same row.
+
+| Scene | Sample | Init A | Init E | Park A | Park E | CPU A | CPU E |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Five boxes | first | 1153.2/1175.2 | 1392.6/1618.4 | 259.3/270.4 | 430.4/485.6 | 2439.3/2601.5 | 3057.8/3177.3 |
+| Five boxes | warm | 63.5/104.6 | 74.0/135.6 | 0.0/0.0 | 0.0/0.0 | 279.9/413.9 | 292.2/415.3 |
+| Static | first | 22956.7/23419.4 | 24898.4/27425.9 | 11328.3/12018.7 | 16060.1/17303.5 | 25237.6/25747.9 | 26805.7/28929.2 |
+| Static | warm | 3597.8/4033.1 | 3421.4/4173.0 | 339.9/448.7 | 3.0/48.3 | 4383.0/4907.4 | 4107.8/4967.2 |
+| Mixed | first | 19287.7/20050.0 | 19757.1/20075.5 | 7057.5/8396.7 | 11292.4/11740.0 | 21187.6/21877.7 | 21875.3/22502.3 |
+| Mixed | warm | 4721.9/5779.5 | 5028.1/5682.7 | 198.6/377.8 | 12.4/391.3 | 5503.8/6728.1 | 5763.0/6477.9 |
+| Split | first | 20892.7/21398.9 | 24391.9/25757.3 | 2695.4/3120.8 | 10280.8/10593.5 | 24461.8/27126.4 | 28472.9/29208.9 |
+| Split | warm | 8716.1/9242.8 | 9798.5/10847.3 | 453.1/628.0 | 345.3/731.7 | 10396.7/11190.4 | 11786.5/12956.1 |
+| Motion | first | 23547.6/23852.2 | 22475.3/22998.5 | 11987.4/13321.9 | 14643.2/14687.3 | 25184.8/25552.5 | 24391.6/25442.7 |
+| Motion | warm | 3101.9/3743.3 | 3261.3/4397.5 | 217.7/341.3 | 2.5/261.9 | 3665.5/4339.5 | 3851.6/5071.2 |
+| Spline | first | 5430.4/5734.6 | 5901.5/7399.1 | 163.2/189.3 | 216.2/348.2 | 14994.1/17592.5 | 14167.4/16741.5 |
+| Spline | warm | 3139.7/3844.5 | 3293.4/4050.7 | 161.0/373.1 | 39.2/189.5 | 17114.4/26083.7 | 16633.3/25944.9 |
+
+#### Work and overlap
+
+In a separate E run, enable both `DURIN_SHADOW_OVERLAP=1` and
+`DURIN_MESH_WORK_COUNTS=1`. `Trace1-CTest.log` records start times and
+durations. `accept.py trace` verifies each interval intersection and
+writes `overlap.json` with logical packet lanes. The table reports
+warm packet overlap in µs and the last family's counts. Multiple packets
+can overlap the same receiver interval. Splines still use owner callbacks.
+
+| Scene | Overlapping packets | Median/p95 | Static captures / validations | Cached command hits | Dynamic builds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Five boxes | 0/120 | 0/0 | 5/5 | 10 | 0 |
+| Static | 360/360 | 75.3/85.0 | 1024/1024 | 4096 | 0 |
+| Mixed | 360/360 | 63.8/79.3 | 704/704 | 2816 | 1280 |
+| Split | 717/720 | 55.6/67.8 | 1408/1408 | 5632 | 2560 |
+| Motion | 360/360 | 75.0/84.9 | 1024/1024 | 4096 | 0 |
+| Spline | 181/360 | 3.6/12.8 | 0/0 | 0 | 1280 |
+
+Warm shadow membership and persistent hits matched A on every measured
+frame. The last view reported 5/5 for boxes, 3072/3072 for static and
+motion, 3072/2112 for mixed and split, and 960/0 for splines. The split
+view's family counts include both views. These workloads show scope for
+P5 and P6 even where the pipeline finds a cached command.
+
+#### Regression review
+
+Apply the Stage 0 rule separately to median and p95. Two or more
+paired increases larger than the corresponding A range flagged boxes
+(InitViews and CPU tail), split views (InitViews, park tail and CPU)
+and motion (InitViews and CPU tails). The reduction in parking alone
+would hide the split-view cost.
+
+Repeat in reverse order A13/E13 with matching timestamps at BeginInitViews
+return, completion of family collection, GPUScene upload, view resolution
+and InitViews return. The probe logs after each measurement. Keep those
+samples separate from the primary series. `phases.py`, `show.py` and
+the CTest logs are under the same local directory.
+
+| Scene | Repeat InitViews A → E, median/p95 µs | Begin median A → E | Remaining collection A → E |
+| --- | ---: | ---: | ---: |
+| Five boxes | 63.5/116.0 → 68.1/108.2 | 44.3 → 36.6 | 1.3 → 14.8 |
+| Static | 3652/4699 → 3190/3810 | 2536 → 1106 | 494 → 1572 |
+| Mixed | 4719/5253 → 4989/5513 | 3212 → 2123 | 293 → 1611 |
+| Split | 9360/11502 → 9761/10426 | 6678 → 4311 | 411 → 3143 |
+| Motion | 3057/3589 → 3172/3855 | 2197 → 1105 | 327 → 1551 |
+| Spline | 3396/3782 → 3290/3834 | 2223 → 1544 | 165 → 703 |
+
+The reference admitted each view's cascades while preparing that view.
+E gathers packets concurrently and defers ordered admission and consumption
+to the family. The cost moved into the collection tail. The repeat still
+shows a net cost on boxes, mixed, motion and split views. Split-view
+resolution and final setup fell from 1085 and 1161 µs to 1052 and 1094 µs.
+The remaining collection work grows from 1611 to 3143 µs when rendering
+two mixed views. Each has its own validation, material and binding inputs.
+The small fixture runs inline and pays packet setup without overlap.
+The split and small p95 increases did not reproduce in the repeat. First
+preparation exposes the publication dependency, particularly in the split
+case. Keep the dependency for correct command selection. These results
+qualify the scheduling change with a measured tradeoff. They do not show
+a general frame-rate improvement.
+
+#### Occlusion replay
+
+`ProfilesOccludedAndExposedMainViews` produced 360 enabled samples per
+scene per revision. A's obsolete whole-view GPU query crossed submission
+boundaries and asserted in OccA1. OccA2 removes that query locally.
+Compare feedback only with OccE1. The old revision lacks a history-hit
+counter. GPU duration is diagnostic and the two scopes are incomparable.
+
+| Scene | Ready age A → E, median/p95 frames | E history hits median/p95 | Culled A → E median | Prepared A → E median |
+| --- | ---: | ---: | ---: | ---: |
+| High occlusion | 2/2 → 3/3 | 512/512 | 511 → 511 | 1 → 1 |
+| Exposed | 2/2 → 2/2 | 512/512 | 0 → 0 | 512 → 512 |
+
+Age excludes unavailable readbacks. High-occlusion E blocks 1 (frames
+0–2) and 2 (frame 0) had zero usable history. All 512 candidates stayed
+visible in those four frames. This accounts for the extra 2044 prepared
+primitives. No pending readback blocked submission.
+
+#### Final verification
+
+On `287374151` plus the Stage 6 source and tests, restore the temporary
+instrumentation byte-for-byte before correctness runs. Win64 Release
+DurinEditor, Tracy off, Vulkan. Set `DURIN_OCCLUSION_CSV` for both runs.
+CTest XML and matching `-CTest.log` files live under `Build/`.
+
+- `P4S6Inline.xml` passed 498 cases with inline RHI and mesh preparation.
+  Targets were `RendererSceneContractTests`, `StaticMeshPreparationTests`,
+  `StaticMeshRenderPreparationVulkanTests`, `DirectionalShadowBaselineVulkanTests`,
+  `ViewportTests`, `RendererResourceReloadVulkanTests`, `ThumbnailVulkanTests`,
+  `EditorRenderingTests` and `WaterSurfaceRenderingVulkanTests`.
+- `P4S6Final.xml` passed 526 cases with threaded RHI and automatic mesh
+  scheduling. It covered the same nine targets plus `MaterialRenderingVulkanTests`,
+  `StaticMeshRenderPreparationQualificationTests`, `SkyBoxVulkanIntegrationTests`,
+  `RoadViewportQualificationTests`, `VolumetricCloudSceneVulkanTests`,
+  `MeshPSOPrecacheVulkanTests`, `MaterialCollectionRenderQualificationTests`
+  and `GBufferQualificationTests`.
+
+The suites cover packed-word boundaries and removal, hidden and invalid
+inputs, delayed publication, scheduler shutdown, packet destruction,
+replacement and cancellation. Direct view output and reordered chunks
+agree with serial preparation. Both shadow layouts check classification
+counts, membership and command hits. The additional projection selects
+only the fourth caster without altering the first three projections.
+HitProxy, capture, prepare-only, interactive, indirect and pixel comparisons
+passed. No remaining P4 gate. Restore the local Release Tracy setting to
+AUTO after qualification.

@@ -1,12 +1,15 @@
 #include "Renderers/SceneVisibility.h"
+#include "Renderers/SceneOcclusion.h"
 #include "Renderers/SceneRenderer.h"
 #include "Renderers/ViewInfo.h"
-#include "Renderers/RenderPreparationTasks.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "Renderers/ViewPreparationMath.h"
 
 #include "Scene.h"
 #include "SceneInfo.h"
+#include "Rendering/ParallelMeshBatchProvider.h"
+#include "StaticMesh/StaticMeshLODSelection.h"
 #include "Math/Operations.h"
 #include "Profiling/Profiling.h"
 
@@ -161,14 +164,9 @@ namespace Durin
 		}
 	}
 
-	void FSceneRenderer::ComputeLightVisibility()
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComputeLightVisibility");
-		for (auto& View : Views) View.ComputeLightVisibility(Scene->GetLightSceneInfos());
-	}
-
 	void FViewInfo::ComputeLightVisibility(std::span<const FLightSceneInfo* const> Lights)
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComputeLightVisibility");
 		const auto& Requirements = Logical.Requirements;
 		const auto& Frustum = Requirements.MainViewCulling.Frustum;
 		VisibleLightInfos.resize(Lights.size());
@@ -192,96 +190,510 @@ namespace Durin
 		return Policy;
 	}
 
-	static auto ClassifySceneVisibility(std::span<const FPrimitiveBounds> Inputs,
-		std::span<const FPrimitiveFlagsCompact> Flags, const FMainViewCullingPolicy& Policy,
-		bool bAllowTasks) -> FSceneVisibilityClassification
+	static auto ClassifyPrimitive(const FPrimitiveBounds& Input, const FPrimitiveFlagsCompact& Flags,
+		const FMainViewCullingPolicy& Policy) -> EPrimitiveVisibilityClassification
 	{
-		check(Inputs.size() == Flags.size());
 		using EClass = EPrimitiveVisibilityClassification;
-		FSceneVisibilityClassification Result;
-		Result.Primitives.resize(Inputs.size());
-		const auto Classify = [&](size_t Index) {
-			const auto& Input = Inputs[Index];
-			EClass Classification;
-			if (!Flags[Index].bVisible) Classification = EClass::Hidden;
-			else if (!Policy.bEnabled) Classification = EClass::VisibleCullingDisabled;
-			else if (!Policy.Frustum) Classification = EClass::VisibleInvalidViewFallback;
-			else
+		if (!Flags.bVisible) return EClass::Hidden;
+		if (!Policy.bEnabled) return EClass::VisibleCullingDisabled;
+		if (!Policy.Frustum) return EClass::VisibleInvalidViewFallback;
+		switch (ClassifyPrimitiveBounds(*Policy.Frustum, Input.BoxSphereBounds))
+		{
+		case EViewBoundsClassification::Inside: return EClass::VisibleInside;
+		case EViewBoundsClassification::Intersecting: return EClass::VisibleIntersecting;
+		case EViewBoundsClassification::Outside: return EClass::FrustumCulled;
+		default: return EClass::VisibleInvalidBoundsFallback;
+		}
+	}
+
+	void FMeshViewPreparationFact::SelectLOD(std::span<const FMeshLODSelectionEntry> LODs, bool bForceLOD0)
+	{
+		const uint32 Requested = bForceLOD0 ? 0u : SelectStaticMeshLOD(Projected.NormalizedScreenSize, LODs);
+		LOD = FPreparedMeshLODSelection{Requested, ResolveAvailableStaticMeshLOD(Requested, LODs)};
+	}
+
+	static auto FinalizeSceneVisibility(std::span<const FPrimitiveFlagsCompact> Flags, FSceneVisibilityResult& Result, bool bOcclusionEnabled) -> void;
+
+	// The scene and view storage stay fixed through Finish. Only the reduction
+	// reads other ranges' counts. No worker calls back into the render thread.
+	struct FFrustumWork
+	{
+		struct FRange
+		{
+			FSceneViewVisibilityStatistics Counts;
+			std::vector<uint32> DynamicIndices;
+			std::vector<FStaticMeshReference> StaticReferences;
+			std::vector<uint32> StaticIndices;
+			bool bReferencesReady = false;
+			bool bComplete = false;
+		};
+
+		std::span<const FPrimitiveBounds> Inputs;
+		std::span<const FPrimitiveFlagsCompact> Flags;
+		std::span<FPrimitiveSceneInfo* const> Infos;
+		std::span<EPrimitiveVisibilityClassification> Diagnostics;
+		FMainViewCullingPolicy Policy;
+		FSceneVisibilityResult* Result = nullptr;
+		static constexpr size_t MaxRanges = 8;
+		std::array<FRange, MaxRanges> Ranges{};
+		std::array<FHZBRange, MaxRanges> OcclusionRanges;
+		const FSceneView* View = nullptr;
+		size_t RangeCount = 0;
+		size_t WordsPerRange = 0;
+		Tasks::FTask Ready;
+		Tasks::FTask RelevanceReady;
+		bool bLaunched = false;
+		bool bDrained = false;
+		std::array<Tasks::FTask, MaxRanges> TasksByRange;
+		Tasks::FTask Publication;
+		std::array<Tasks::FTask, MaxRanges> ReferencesReady;
+		bool bAllowInstanceRanges = false;
+		bool bSucceeded = false;
+
+		void ComputeRelevance(FRange& Range, uint32 Index, const FBoxScreenSizeProjection& Projection)
+		{
+			const auto& Input = Flags[Index];
+			auto& Output = Result->PrimitiveViewRelevanceMap[Index];
+			Output = {};
+			Output.bRenderInMainPass = Output.bDrawRelevance = Input.bRenderInMainPass;
+			Output.bShadowRelevance = Input.bCastShadow;
+			Output.bStaticRelevance = Input.bHasStaticMeshes;
+			Output.bDynamicRelevance = !Input.bHasStaticMeshes;
+			if (!Input.bRenderInMainPass) return;
+			const auto& Info = *Infos[Index];
+			auto& Fact = Output.ViewFact;
+			Fact.Projected = Projection.Project(Info.GetWorldBounds());
+			const bool Force = View->Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
+			if (const auto& Static = Info.GetStaticMeshes())
 			{
-				switch (ClassifyPrimitiveBounds(*Policy.Frustum, Input.BoxSphereBounds))
+				Fact.SelectLOD(Static->LODs, Force);
+				Range.StaticIndices.push_back(Index);
+				Output.FirstReference = static_cast<uint32>(Range.StaticReferences.size());
+				for (const auto& Section : Static->Sections)
+					if (Section.LOD == Fact.LOD->Selected)
+						for (uint32 Offset = 0; Offset < Section.Count; ++Offset)
+							Range.StaticReferences.push_back({Section.First + Offset, UINT64_MAX});
+				Output.NumReferences = static_cast<uint32>(Range.StaticReferences.size()) - Output.FirstReference;
+			}
+			else if (const auto* Parallel = dynamic_cast<const FParallelMeshBatchProvider*>(&Info.GetProxy()))
+			{
+				if (const auto LODs = Parallel->GetParallelLODs(); !LODs.empty()) Fact.SelectLOD(LODs, Force);
+				GatherDynamicMeshElements(Info, *View, Output, bAllowInstanceRanges);
+			}
+			else Range.DynamicIndices.push_back(Index);
+		}
+
+		void ResolveStaticReferences(size_t Index)
+		{
+			auto& Range = Ranges[Index];
+			if (!Range.bComplete) return;
+			for (const auto Primitive : Range.StaticIndices)
+			{
+				const auto& Output = Result->PrimitiveViewRelevanceMap[Primitive];
+				for (auto& Ref : std::span(Range.StaticReferences).subspan(Output.FirstReference, Output.NumReferences))
 				{
-				case EViewBoundsClassification::Inside: Classification = EClass::VisibleInside; break;
-				case EViewBoundsClassification::Intersecting: Classification = EClass::VisibleIntersecting; break;
-				case EViewBoundsClassification::Outside: Classification = EClass::FrustumCulled; break;
-				case EViewBoundsClassification::InvalidBounds: Classification = EClass::VisibleInvalidBoundsFallback; break;
-				default: Classification = EClass::VisibleInvalidBoundsFallback; break;
+					const auto Published = Infos[Primitive]->GetPublishedMeshRelevance(Ref.MeshIndex);
+					// Preserve definitive exclusions for the binding-aware lookup at admission.
+					Ref.CommandVariants = Published.CommandInfosMask;
+					for (auto Mask = Published.ExcludedPasses; Mask; Mask &= Mask - 1)
+						Ref.CommandVariants |= uint64{15} << (4 * std::countr_zero(Mask));
 				}
 			}
-			Result.Primitives[Index] = Classification;
-		};
-		Result.TaskCount = RendererPrivate::RunPreparationRanges("Renderer.ClassifyVisibility", Inputs.size(), 512,
-			bAllowTasks && Inputs.size() >= 1024, Classify);
-		return Result;
+			Range.bReferencesReady = true;
+		}
+
+		void ClassifyRange(size_t Index)
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ClassifyVisibility");
+			using EClass = EPrimitiveVisibilityClassification;
+			const size_t First = Index * WordsPerRange;
+			const size_t End = std::min(First + WordsPerRange, Result->FrustumVisibilityMap.size());
+			FSceneViewVisibilityStatistics Local{};
+			auto& Range = Ranges[Index];
+			Range = {};
+			std::optional<FBoxScreenSizeProjection> Projection;
+			if (View) Projection.emplace(*View);
+			auto& Queries = OcclusionRanges[Index];
+			Queries.Tests.clear();
+			Queries.HistoryHits = 0;
+			Queries.bUntrustedDepth = false;
+			for (size_t Word = First; Word < End; ++Word)
+			{
+				uint64 Mask = 0, Occluded = 0, Definite = 0;
+				const size_t Base = Word * 64;
+				const size_t Limit = std::min(Base + 64, Inputs.size());
+				for (size_t Primitive = Base; Primitive < Limit; ++Primitive)
+				{
+					const auto Class = ClassifyPrimitive(Inputs[Primitive], Flags[Primitive], Policy);
+					if (!Diagnostics.empty()) Diagnostics[Primitive] = Class;
+					if (!Result->PrimitiveRecords.empty()) Result->PrimitiveRecords[Primitive] = {Infos[Primitive], Class};
+					if (Class == EClass::Hidden) ++Local.HiddenPrimitives;
+					else if (Class == EClass::FrustumCulled) ++Local.FrustumCulledPrimitives;
+					else
+					{
+						const uint64 Bit = uint64{1} << (Primitive - Base);
+						Mask |= Bit;
+						if (Result->Occlusion)
+						{
+							const auto Hit = Result->Occlusion->Test(*View, *Infos[Primitive], Flags[Primitive], Queries);
+							if (Hit == EOcclusionResult::Occluded) Occluded |= Bit;
+							if (Hit == EOcclusionResult::Visible) Definite |= Bit;
+						}
+						Local.InvalidViewFallbacks += Class == EClass::VisibleInvalidViewFallback;
+						Local.InvalidBoundsFallbacks += Class == EClass::VisibleInvalidBoundsFallback;
+					}
+				}
+				Result->FrustumVisibilityMap[Word] = Mask;
+				Result->PrimitiveVisibilityMap[Word] = Mask & ~Occluded;
+				Result->PrimitiveDefinitelyUnoccludedMap[Word] = Definite;
+				if (View)
+					for (uint64 Bits = Mask & ~Occluded; Bits; Bits &= Bits - 1)
+						ComputeRelevance(Range, static_cast<uint32>(Base + std::countr_zero(Bits)), *Projection);
+			}
+			Range.Counts = Local;
+			Range.bComplete = true;
+		}
+
+		void Reduce()
+		{
+			auto& Counts = Result->Counts;
+			Counts = {.SubmittedPrimitives = Inputs.size()};
+			for (const auto& Range : std::span(Ranges).first(RangeCount))
+			{
+				if (!Range.bComplete) return;
+				Counts.HiddenPrimitives += Range.Counts.HiddenPrimitives;
+				Counts.FrustumCulledPrimitives += Range.Counts.FrustumCulledPrimitives;
+				Counts.InvalidBoundsFallbacks += Range.Counts.InvalidBoundsFallbacks;
+				Counts.InvalidViewFallbacks += Range.Counts.InvalidViewFallbacks;
+			}
+			Counts.FrustumVisiblePrimitives = Inputs.size() - Counts.HiddenPrimitives - Counts.FrustumCulledPrimitives;
+			if (Result->Occlusion)
+			{
+				Result->PendingTests = Result->Occlusion->BuildBatch(std::span(OcclusionRanges).first(RangeCount));
+				if (!Result->PendingTests)
+				{
+					Result->PrimitiveVisibilityMap = Result->FrustumVisibilityMap;
+					std::ranges::fill(Result->PrimitiveDefinitelyUnoccludedMap, 0);
+				}
+			}
+			bSucceeded = true;
+		}
+
+		void Launch(bool bParallel)
+		{
+			check(Inputs.size() == Flags.size());
+			const size_t Words = (Inputs.size() + 63) / 64;
+			Result->FrustumVisibilityMap.resize(Words);
+			Result->PrimitiveVisibilityMap.resize(Words);
+			Result->PrimitiveDefinitelyUnoccludedMap.resize(Words);
+			Result->PendingTests.reset();
+			Result->bHasReceiverPackets = View != nullptr;
+			Result->StaticReferences.clear();
+			Result->PrimitiveViewRelevanceMap.assign(Infos.size(), {});
+			WordsPerRange = bParallel ? std::max(size_t{8}, (Words + Ranges.size() - 1) / Ranges.size()) : std::max(size_t{1}, Words);
+			RangeCount = (Words + WordsPerRange - 1) / WordsPerRange;
+			if (!bParallel || !RangeCount)
+			{
+				if (RangeCount)
+				{
+					ClassifyRange(0);
+					if (View && !Publication.IsCompleted())
+						ReferencesReady[0] = Tasks::Launch("Renderer.StaticReferences", [this] { ResolveStaticReferences(0); },
+							Tasks::Prerequisites(Publication));
+					else if (View) ResolveStaticReferences(0);
+				}
+				RelevanceReady = ReferencesReady[0];
+				bLaunched = true;
+				Reduce();
+				return;
+			}
+
+			const bool bResolveInRange = View && Publication.IsCompleted();
+			for (size_t Index = 0; Index < RangeCount; ++Index)
+			{
+				TasksByRange[Index] = Tasks::Launch("Renderer.FrustumCull", [this, Index, bResolveInRange] {
+					try
+					{
+						ClassifyRange(Index);
+						if (bResolveInRange) ResolveStaticReferences(Index);
+					}
+					catch (...) { /* Leave this range incomplete for the owner to retry. */ }
+				});
+				if (bResolveInRange) ReferencesReady[Index] = TasksByRange[Index];
+				else if (View)
+					ReferencesReady[Index] = Tasks::Launch("Renderer.StaticReferences",
+						[this, Index] { ResolveStaticReferences(Index); }, Tasks::Prerequisites(TasksByRange[Index], Publication));
+			}
+			Ready = Tasks::Launch("Renderer.ReduceVisibility", [this] {
+				try { Reduce(); }
+				catch (...) { /* Retry reduction on the owner. */ }
+			},
+				std::span(TasksByRange).first(RangeCount));
+			if (View && !bResolveInRange)
+			{
+				Tasks::FTaskEvent Join("Renderer.RelevanceReady");
+				Join.AddPrerequisites(Ready);
+				Join.AddPrerequisites(std::span(ReferencesReady).first(RangeCount));
+				Join.Trigger();
+				RelevanceReady = Join;
+			}
+			else RelevanceReady = Ready;
+			bLaunched = true;
+		}
+
+		void StartView(const FScene& Scene, const FMainViewCullingPolicy& Culling,
+			FSceneVisibilityResult& Output, bool bParallel, bool bCollectRecords = false)
+		{
+			Inputs = Scene.GetPrimitiveBounds();
+			Flags = Scene.GetPrimitiveFlagsCompact();
+			Infos = Scene.GetPrimitiveSceneInfos();
+			check(Inputs.size() == Infos.size());
+			Policy = Culling;
+			Result = &Output;
+			Output.PrimitiveRecords.resize(bCollectRecords ? Infos.size() : 0);
+			Launch(bParallel);
+		}
+
+		void Drain()
+		{
+			if (bDrained) return;
+			if (!RelevanceReady.IsCompleted()) require(RelevanceReady.Wait());
+			if (!bLaunched)
+			{
+				if (!Ready.IsCompleted()) require(Ready.Wait());
+				// A failed launch can leave ranges without a covering continuation.
+				for (size_t Index = 0; Index < RangeCount; ++Index)
+				{
+					const auto& Tail = ReferencesReady[Index].IsValid() ? ReferencesReady[Index] : TasksByRange[Index];
+					if (!Tail.IsCompleted()) require(Tail.Wait());
+				}
+			}
+			bDrained = true;
+		}
+		~FFrustumWork() { Drain(); }
+
+		auto Complete() -> bool
+		{
+			Drain();
+			if (bSucceeded) return true;
+			try
+			{
+				for (size_t Index = 0; Index < RangeCount; ++Index)
+					if (!Ranges[Index].bComplete)
+					{
+						ClassifyRange(Index);
+						if (View) ResolveStaticReferences(Index);
+					}
+				Reduce();
+			}
+			catch (...) { return false; }
+			return bSucceeded;
+		}
+
+		void FinishGatherDynamicMeshElements(FRange& Range)
+		{
+			for (const auto Index : Range.DynamicIndices)
+			{
+				auto& Relevance = Result->PrimitiveViewRelevanceMap[Index];
+				const auto& Info = *Infos[Index];
+				if (const auto LODs = Info.GetProxy().CaptureLODSelection_RenderThread())
+					Relevance.ViewFact.SelectLOD(*LODs, View->Settings.Mode.LODMode == EViewLODMode::ForceLOD0);
+				GatherDynamicMeshElements(Info, *View, Relevance, bAllowInstanceRanges);
+			}
+		}
+
+		auto FinalizeRelevance() -> bool
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareVisibility");
+			if (!Complete()) return false;
+			if (View)
+			{
+				// A depth writer in another range may have invalidated provisional culling.
+				if (Result->Occlusion && !Result->PendingTests && RangeCount)
+				{
+					const FBoxScreenSizeProjection Projection(*View);
+					for (size_t Word = 0; Word < Result->PrimitiveVisibilityMap.size(); ++Word)
+						for (uint64 Bits = Result->PrimitiveVisibilityMap[Word]; Bits; Bits &= Bits - 1)
+						{
+							const uint32 Index = static_cast<uint32>(Word * 64 + std::countr_zero(Bits));
+							const auto& Relevance = Result->PrimitiveViewRelevanceMap[Index];
+							if (!Relevance.bStaticRelevance && !Relevance.bDynamicRelevance)
+								ComputeRelevance(Ranges[Word / WordsPerRange], Index, Projection);
+						}
+				}
+				const auto ActiveRanges = std::span(Ranges).first(RangeCount);
+				if (RangeCount > 1)
+				{
+					size_t Total = 0;
+					for (const auto& Range : ActiveRanges) Total += Range.StaticReferences.size();
+					Result->StaticReferences.reserve(Total);
+				}
+				for (auto& Range : ActiveRanges)
+				{
+					check(Range.bReferencesReady);
+					FinishGatherDynamicMeshElements(Range);
+					if (RangeCount == 1)
+					{
+						Result->StaticReferences = std::move(Range.StaticReferences);
+						continue;
+					}
+					for (const auto Index : Range.StaticIndices)
+						Result->PrimitiveViewRelevanceMap[Index].FirstReference += static_cast<uint32>(Result->StaticReferences.size());
+					Result->StaticReferences.insert(Result->StaticReferences.end(), Range.StaticReferences.begin(), Range.StaticReferences.end());
+				}
+			}
+			Result->SceneInfos.clear();
+			Result->SceneInfos.reserve(Result->Counts.FrustumVisiblePrimitives);
+			for (size_t Word = 0; Word < Result->PrimitiveVisibilityMap.size(); ++Word)
+				for (uint64 Bits = Result->PrimitiveVisibilityMap[Word]; Bits; Bits &= Bits - 1)
+				{
+					const auto* Info = Infos[Word * 64 + std::countr_zero(Bits)];
+					check(Info);
+					Result->SceneInfos.push_back(Info);
+				}
+			FinalizeSceneVisibility(Flags, *Result, bool(Result->Occlusion));
+			return true;
+		}
+	};
+
+	struct FVisibilityTaskData::FViewPacket
+	{
+		FFrustumWork Frustum;
+		Tasks::FTask Lights;
+		bool bLightsReady = false;
+	};
+
+	FVisibilityTaskData::FVisibilityTaskData(Tasks::FTask InPublication, bool bInAllowInstanceRanges)
+		: Publication(std::move(InPublication)), bAllowInstanceRanges(bInAllowInstanceRanges) {}
+	FVisibilityTaskData::~FVisibilityTaskData() { Finish(); }
+
+	void FVisibilityTaskData::LaunchVisibilityTasks(const FScene& Scene, std::span<FViewInfo> Views, bool bAllowTasks)
+	{
+		check(!Packets);
+		Packets = std::make_unique<FViewPacket[]>(Views.size());
+		NumViews = Views.size();
+		const bool bSchedule = bAllowTasks && IsTaskSchedulerRunning();
+		const bool bParallel = bSchedule && (NumViews > 1 || Scene.GetPrimitiveBounds().size() >= 1024);
+		const auto Lights = Scene.GetLightSceneInfos();
+		for (size_t Index = 0; Index < NumViews; ++Index)
+		{
+			auto& Packet = Packets[Index];
+			auto& View = Views[Index];
+			Packet.Frustum.View = &View;
+			Packet.Frustum.Publication = Publication;
+			Packet.Frustum.bAllowInstanceRanges = bAllowInstanceRanges;
+			Packet.Frustum.StartView(Scene, View.Logical.Requirements.MainViewCulling, View.Logical.Visibility, bParallel);
+			auto Compute = [Output = &Packet, Target = &View, Lights] {
+				try
+				{
+					Target->ComputeLightVisibility(Lights);
+					Output->bLightsReady = true;
+				}
+				catch (...) { Output->bLightsReady = false; }
+			};
+			if (bSchedule && !Lights.empty() && (bParallel || Lights.size() >= 256))
+				Packet.Lights = Tasks::Launch("Renderer.LightVisibility", Compute);
+			else Compute();
+		}
+	}
+
+	auto FVisibilityTaskData::FinishLightVisibility() -> bool
+	{
+		for (size_t Index = 0; Index < NumViews; ++Index)
+		{
+			auto& Packet = Packets[Index];
+			if (!Packet.Lights.IsCompleted()) require(Packet.Lights.Wait());
+			if (!Packet.bLightsReady) return false;
+		}
+		return true;
+	}
+
+	auto FVisibilityTaskData::GetFrustumTask(size_t ViewIndex) const -> Tasks::FTask
+	{
+		check(ViewIndex < NumViews);
+		return Packets[ViewIndex].Frustum.Ready;
+	}
+
+	auto FVisibilityTaskData::GetRelevanceTask(size_t ViewIndex, size_t RangeIndex) const -> Tasks::FTask
+	{
+		check(ViewIndex < NumViews && RangeIndex < Packets[ViewIndex].Frustum.RangeCount);
+		return Packets[ViewIndex].Frustum.ReferencesReady[RangeIndex];
+	}
+
+	auto FVisibilityTaskData::ProcessRenderThreadTasks(size_t ViewIndex) -> bool
+	{
+		check(ViewIndex < NumViews);
+		return Packets[ViewIndex].Frustum.FinalizeRelevance();
+	}
+
+	void FVisibilityTaskData::Finish()
+	{
+		for (size_t Index = 0; Index < NumViews; ++Index)
+		{
+			auto& Packet = Packets[Index];
+			if (!Packet.Lights.IsCompleted()) require(Packet.Lights.Wait());
+			Packet.Frustum.Drain();
+		}
+		Packets.reset();
+		NumViews = 0;
 	}
 
 	auto ClassifySceneVisibility(std::span<const FPrimitiveBounds> Inputs,
 		std::span<const FPrimitiveFlagsCompact> Flags,
 		const FSceneView& View, bool bAllowTasks) -> FSceneVisibilityClassification
 	{
-		return ClassifySceneVisibility(Inputs, Flags, ResolveMainViewCullingPolicy(View), bAllowTasks);
+		FSceneVisibilityClassification Result;
+		Result.Primitives.resize(Inputs.size());
+		FSceneVisibilityResult Visibility;
+		auto Work = std::make_unique<FFrustumWork>();
+		Work->Inputs = Inputs;
+		Work->Flags = Flags;
+		Work->Diagnostics = Result.Primitives;
+		Work->Policy = ResolveMainViewCullingPolicy(View);
+		Work->Result = &Visibility;
+		Work->Launch(bAllowTasks && Inputs.size() >= 1024 && IsTaskSchedulerRunning());
+		require(Work->Complete());
+		Result.TaskCount = Work->Ready.IsValid() ? Work->RangeCount : 0;
+		return Result;
 	}
 
-	auto PrepareSceneVisibility(
-		const FScene& Scene,
-		const FMainViewCullingPolicy& Policy,
-		FSceneVisibilityResult& Result,
-		bool bCollectPrimitiveRecords) -> void
+	static auto FinalizeSceneVisibility(std::span<const FPrimitiveFlagsCompact> Flags, FSceneVisibilityResult& Result, bool bOcclusionEnabled) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareVisibility");
-		Result.Counts = {};
-		Result.PrimitiveRecords.clear();
-		Result.SceneInfos.clear();
-		const auto& SceneInfos = Scene.GetPrimitiveSceneInfos();
-		if (bCollectPrimitiveRecords)
-			Result.PrimitiveRecords.reserve(SceneInfos.size());
-
-		const auto Bounds = Scene.GetPrimitiveBounds();
-		check(Bounds.size() == SceneInfos.size());
-		const auto Classified = ClassifySceneVisibility(Bounds, Scene.GetPrimitiveFlagsCompact(), Policy, true);
-		for (size_t Index = 0; Index < SceneInfos.size(); ++Index)
+		auto& Counts = Result.Counts;
+		check(Flags.size() == Counts.SubmittedPrimitives);
+		Counts.VisiblePrimitives = Result.SceneInfos.size();
+		check(Counts.VisiblePrimitives <= Counts.FrustumVisiblePrimitives);
+		Counts.OcclusionCulledPrimitives = Counts.FrustumVisiblePrimitives - Counts.VisiblePrimitives;
+		Counts.DrawRelevantPrimitives = 0;
+		size_t MeshCount = 0;
+		for (const auto* Info : Result.SceneInfos)
 		{
-			const auto* SceneInfo = SceneInfos[Index];
-			check(SceneInfo != nullptr);
-			if (!SceneInfo) continue;
-			++Result.Counts.SubmittedPrimitives;
-			const auto Classification = Classified.Primitives[Index];
-			const bool bVisible = Classification != EPrimitiveVisibilityClassification::Hidden
-				&& Classification != EPrimitiveVisibilityClassification::FrustumCulled;
-			Result.Counts.HiddenPrimitives += Classification == EPrimitiveVisibilityClassification::Hidden;
-			Result.Counts.FrustumCulledPrimitives += Classification == EPrimitiveVisibilityClassification::FrustumCulled;
-			Result.Counts.InvalidViewFallbacks += Classification == EPrimitiveVisibilityClassification::VisibleInvalidViewFallback;
-			Result.Counts.InvalidBoundsFallbacks += Classification == EPrimitiveVisibilityClassification::VisibleInvalidBoundsFallback;
-			const bool bClassificationValid = Classification
-				!= EPrimitiveVisibilityClassification::Invalid;
-			checkf(bClassificationValid,
-				"Every submitted primitive requires a known visibility classification.");
-			if (bCollectPrimitiveRecords)
-				Result.PrimitiveRecords.push_back({SceneInfo, Classification});
-			if (!bVisible)
+			const size_t Index = Info->GetIndex();
+			check(Index < Flags.size());
+			const uint64 Bit = uint64{1} << (Index % 64);
+			check((Result.FrustumVisibilityMap[Index / 64] & Bit) && (Result.PrimitiveVisibilityMap[Index / 64] & Bit));
+			const auto& Input = Flags[Index];
+			auto& Relevance = Result.PrimitiveViewRelevanceMap[Index];
+			if (!Result.bHasReceiverPackets)
 			{
-				continue;
+				Relevance.bRenderInMainPass = Relevance.bDrawRelevance = Input.bRenderInMainPass;
+				Relevance.bShadowRelevance = Input.bCastShadow;
+				Relevance.bStaticRelevance = Input.bHasStaticMeshes;
+				Relevance.bDynamicRelevance = !Input.bHasStaticMeshes;
 			}
-			Result.SceneInfos.push_back(SceneInfo);
+			if (Relevance.bDrawRelevance && Relevance.bStaticRelevance)
+			{
+				require(MeshCount < INDEX_NONE_U32);
+				Relevance.FirstStaticMesh = static_cast<uint32>(MeshCount);
+				MeshCount += Info->GetStaticMeshes()->Meshes.size();
+			}
+			Counts.DrawRelevantPrimitives += Relevance.bDrawRelevance;
 		}
-
-		const bool bCountersConserved = Result.Counts.SubmittedPrimitives
-			== Result.Counts.HiddenPrimitives + Result.Counts.FrustumCulledPrimitives
-				+ Result.SceneInfos.size();
-		check(bCountersConserved);
-		const bool bRecordCountMatches =
-			!bCollectPrimitiveRecords
-			|| Result.PrimitiveRecords.size() == Result.Counts.SubmittedPrimitives;
-		check(bRecordCountMatches);
+		Result.StaticMeshVisibilityMap.assign((MeshCount + 63) / 64, 0);
+		if (!bOcclusionEnabled) Result.PrimitiveDefinitelyUnoccludedMap = Result.PrimitiveVisibilityMap;
+		check(Counts.SubmittedPrimitives == Counts.HiddenPrimitives + Counts.FrustumCulledPrimitives
+			+ Counts.OcclusionCulledPrimitives + Counts.VisiblePrimitives);
+		check(Counts.DrawRelevantPrimitives <= Counts.VisiblePrimitives);
 	}
 
 	auto PrepareSceneVisibility(
@@ -290,7 +702,11 @@ namespace Durin
 		FSceneVisibilityResult& Result,
 		bool bCollectPrimitiveRecords) -> void
 	{
-		PrepareSceneVisibility(Scene, ResolveMainViewCullingPolicy(View), Result, bCollectPrimitiveRecords);
+		auto Work = std::make_unique<FFrustumWork>();
+		Result.Occlusion.reset();
+		Work->StartView(Scene, ResolveMainViewCullingPolicy(View), Result,
+			Scene.GetPrimitiveBounds().size() >= 1024 && IsTaskSchedulerRunning(), bCollectPrimitiveRecords);
+		require(Work->FinalizeRelevance());
 	}
 
 	auto PrepareSceneVisibility(

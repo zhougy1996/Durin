@@ -3,7 +3,7 @@
 Summary: Ordinary StaticMesh retains geometry and material references and shares admitted batches across views of the same submission.
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 ## Publication boundary
 
@@ -111,7 +111,10 @@ for each receiver/shadow view and preserves unavailable-LOD fallback.
 For ordinary StaticMesh with the exact `FStaticMeshBatchBinding` local factory,
 `FMeshDrawDescriptionCache` retains two immutable renderer-owned tables. One
 stores binding compatibility and capabilities per submitted batch.
-Receiver preparation checks Forward and GBuffer support. Shadow preparation
+Receiver preparation checks Forward and GBuffer independently. A GBuffer-only
+factory can supply deferred opaque draws without a Forward shader. Processor
+admission and PSO collection use the selected pass's factory shader.
+Shadow preparation
 checks ShadowDepth support. The other stores the Section draw
 descriptions for that batch and pass policy. A miss builds the selected table
 lazily; warmed views select it without repeating per-section capability and

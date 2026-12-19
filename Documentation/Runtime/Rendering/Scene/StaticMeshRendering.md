@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -271,8 +271,8 @@ culling and automatic projected-size LOD selection. The explicit
 diagnostic policies carried by the immutable submitted view; disabling frustum
 culling never overrides an authored-hidden primitive.
 
-`FitSceneViewToOutput` fits the view to the output before one centralized visibility
-walk. Every live primitive receives exactly one hidden, outside, inside,
+`FitSceneViewToOutput` fits the view before classification. Each visibility
+range owns whole 64-bit words. Every live primitive receives exactly one hidden, outside, inside,
 intersecting, invalid-bounds fallback, invalid-view fallback, or
 culling-disabled classification. Only typed visible family lists feed feature
 preparation. Invalid bounds or frustum inputs stay conservatively visible and
@@ -284,13 +284,12 @@ A section's geometry and factory, GPUScene demand and cached pass variants
 are stable until invalidation. View depth convention, GBuffer layout,
 shadow bias and current instance IDs remain view decisions.
 
-The visibility result is preparation-local and is destroyed before resource
-preparation and the first scene render pass. `FPreparedSceneView` retains only
-the fitted immutable view, copied lighting/sky facts, family-prepared work, and
-value counters needed by execution. Sequential main, auxiliary, present,
-offscreen, fixed-aspect, thumbnail, and preview invocations construct distinct
-prepared values; no SceneInfo list, prepared result, target-size semantic
-cache, or temporal state is shared between views.
+Each `FViewInfo` owns the visibility and relevance maps. Collection merges
+static references in packed order and rebases each primitive's first reference.
+Providers that require the render thread finish gathering there. Receiver
+preparation consumes the ordered scene infos and clears the borrowed list.
+Shadow packets select LOD from their own projection and can include casters
+with no receiver relevance. Each view keeps its own prepared work.
 
 For each `FSceneView`, Renderer walks the visible mesh candidates and projects
 their authoritative world-AABB corners into the fitted content viewport. It

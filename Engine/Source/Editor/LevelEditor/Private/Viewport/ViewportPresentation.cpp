@@ -1446,9 +1446,11 @@ namespace Durin::LevelEditor
 				const FSceneViewStatistics& Statistics = Snapshot.Statistics;
 				DrawRow("Frame interval", std::format("{:.2f} ms",
 					GetStableEditorFrameTimeMilliseconds()));
-				DrawRow("Visible primitives", std::format("{} / {}",
-					FormatViewportStatistic(Statistics.Visibility.VisiblePrimitives),
-					FormatViewportStatistic(Statistics.Visibility.SubmittedPrimitives)));
+				DrawRow("Submitted", FormatViewportStatistic(Statistics.Visibility.SubmittedPrimitives));
+				DrawRow("Passed frustum", FormatViewportStatistic(Statistics.Visibility.FrustumVisiblePrimitives));
+				DrawRow("Occlusion culled", FormatViewportStatistic(Statistics.Visibility.OcclusionCulledPrimitives));
+				DrawRow("Visible", FormatViewportStatistic(Statistics.Visibility.VisiblePrimitives));
+				DrawRow("Main pass relevant", FormatViewportStatistic(Statistics.Visibility.DrawRelevantPrimitives));
 				DrawRow("Triangles", FormatViewportStatistic(Statistics.Summary.Triangles));
 				DrawRow("Draw calls", FormatViewportStatistic(Statistics.Summary.DrawCalls));
 			}

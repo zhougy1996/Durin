@@ -15,6 +15,7 @@
 #include "Renderers/SceneRenderer.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshSelectionDiagnostics.h"
 
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderPlan.h"
@@ -71,9 +72,8 @@ namespace Durin
 			CanonicalizeVolumetricCloudDebugMode(ViewInfo.Settings.VolumetricCloud.DebugMode);
 
 		Timings.Next("PrepareView");
-		auto Preparation = PrepareView_RenderThread(CommandList, ViewInfo);
-		if (!Preparation) return Preparation.error();
-		ViewInfo.Logical.PreparedView = std::move(*Preparation);
+		const auto Preparation = PrepareView_RenderThread(CommandList, ViewInfo);
+		if (Preparation != ERenderViewResult::Success) return Preparation;
 		FSceneRenderPlan& PreparedView = *ViewInfo.Logical.PreparedView;
 		ViewInfo.PipelineState = BuildPerViewPipelineState(ViewInfo);
 		const auto& Settings = PreparedView.PreparationConfig.Settings;
@@ -155,14 +155,32 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	void FSceneRenderer::PrepareFamilyLights()
+	auto FSceneRenderer::LaunchVisibilityAndPrepareLights(FVisibilityTaskData& Visibility) -> bool
 	{
 		for (auto& View : Views)
 			View.Logical.Requirements = BuildSceneViewRequirements(View, Family.Options);
-		if (!Scene) return;
+		if (!Scene) return true;
+		// HZB eligibility shares packed flag bytes with frustum readers.
+		for (auto& View : Views)
+		{
+			auto& History = View.Logical.Visibility.Occlusion;
+			History.reset();
+			auto* State = View.Transaction.ViewState;
+			if (!State) continue;
+			if (!Family.Options.bEnableOcclusionHistory || !View.Settings.Mode.bEnableOcclusionCulling
+				|| !View.Logical.Requirements.MainViewCulling.Frustum)
+			{
+				State->HZBOcclusionTester.Invalidate();
+				continue;
+			}
+			Scene->UpdatePrimitiveOcclusion_RenderThread();
+			History = State->HZBOcclusionTester.BeginView(View, *Scene, SharedResources.Coordinator.GetGeneration_RenderThread(),
+				Output.GetSizeX(), Output.GetSizeY(), GRenderFrameCounterRenderThread, FTime::Seconds());
+		}
+		Visibility.LaunchVisibilityTasks(*Scene, Views);
 		const auto GatherSample = RendererSamples::LocalLightGather.Get();
 		const auto Start = GatherSample ? FTime::Nanoseconds() : 0;
-		ComputeLightVisibility();
+		if (!Visibility.FinishLightVisibility()) return false;
 		GatherAndSortLights(SortedLights);
 		for (auto& View : Views)
 		{
@@ -170,6 +188,7 @@ namespace Durin
 			View.SelectDirectionalLights(SortedLights);
 		}
 		if (GatherSample) GatherSample(FTime::Nanoseconds() - Start);
+		return true;
 	}
 
 	auto FSceneRenderer::InitFamilyLayout() -> ERenderViewResult
@@ -201,16 +220,21 @@ namespace Durin
 	{
 		const auto Layout = InitFamilyLayout();
 		if (Layout != ERenderViewResult::Success) return Layout;
-		if (Scene) Scene->UpdateAllPrimitiveSceneInfos(Graph, SharedResources);
-		PrepareFamilyLights();
+		auto Publication = Scene ? Scene->UpdateAllPrimitiveSceneInfos(Graph, SharedResources) : Tasks::FTask{};
+		for (auto& View : Views) BeginViewSubmission_RenderThread(View);
+		FVisibilityTaskData Visibility(std::move(Publication),
+			FamilyPipelineState.UsesDeferredSceneColor() && Family.Options.bEnableDynamicInstancing);
+		if (!LaunchVisibilityAndPrepareLights(Visibility)) return ERenderViewResult::RendererResourcesUnavailable;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
 			auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
-			BeginViewSubmission_RenderThread(View);
+			if (Scene && !Visibility.ProcessRenderThreadTasks(Index))
+				return ERenderViewResult::RendererResourcesUnavailable;
 			const auto Collected = CollectViewForSubmission(Commands, View, Statistics);
 			if (Collected != ERenderViewResult::Success) return Collected;
 		}
+		Visibility.Finish();
 		SharedResources.DirectionalShadowRenderer.Trim_RenderThread(Views);
 		return ERenderViewResult::Success;
 	}
@@ -218,7 +242,8 @@ namespace Durin
 	auto FSceneRenderer::EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 		FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult
 	{
-		// Finish collection for every view before freezing a shared scene revision for GPU upload.
+		// Freeze one shared scene revision only after the family mesh prerequisites.
+		if (!PrepareFamilyMeshes(Commands)) return ERenderViewResult::RendererResourcesUnavailable;
 		for (auto& View : Views)
 		{
 			const auto CollectionResult = FinishViewCollection(View);
@@ -273,8 +298,12 @@ namespace Durin
 			~FViewSubmissions()
 			{
 				for (auto& View : ActiveViews)
+				{
+					// An aborted launch can still own caster readers and mesh writers.
+					View.Logical.MeshPreparation.reset();
 					if (auto* State = std::exchange(View.Transaction.ViewState, nullptr))
 						State->EndSubmission();
+				}
 			}
 		} Submissions{Views};
 		FRDGBuilder Graph;
@@ -291,6 +320,7 @@ namespace Durin
 		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
 		if (Initialized == ERenderViewResult::Success)
 			Initialized = EndInitViews(Graph, Commands, Result, CullingResources, InstanceCullingManager);
+		if (auto* Counts = RendererPrivate::GetMeshWorkCounts()) Counts->Report();
 		if (InitViewsTimingSink)
 			InitViewsTimingSink(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - InitViewsStart).count());
 		Result.Result = Initialized;

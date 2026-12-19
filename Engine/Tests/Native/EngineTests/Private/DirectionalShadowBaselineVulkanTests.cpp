@@ -59,6 +59,9 @@
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"
 #include "SceneInfo.h"
+#include "Renderers/SceneOcclusion.h"
+#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/ViewInfo.h"
 #include "Scene.h"
 #include "GPUScene.h"
 #include "MeshReadbackTestSupport.h"
@@ -1391,6 +1394,28 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 }
 
 // Drive the real history ring with explicitly completed RHI requests, independent of GPU timing.
+static auto TestOcclusionCandidates(Durin::FHZBOcclusionTester& History, Durin::FRHICommandListImmediate& Commands,
+	const Durin::FSceneView& View, const Durin::FScene& Scene, uint32 Width, uint32 Height,
+	uint64 Frame, double Time, std::vector<const Durin::FPrimitiveSceneInfo*>& Candidates,
+	std::span<uint64> Definite = {}) -> std::shared_ptr<Durin::FOcclusionFeedback>
+{
+	using namespace Durin;
+	const auto Snapshot = History.BeginView(View, Scene, {}, Width, Height, Frame, Time);
+	if (!Snapshot) return {};
+	FHZBRange Range;
+	std::vector<const FPrimitiveSceneInfo*> Visible;
+	for (const auto* Info : Candidates)
+	{
+		const auto Index = Info->GetIndex();
+		const auto Result = Snapshot->Test(View, *Info, Scene.GetPrimitiveFlagsCompact()[Index], Range);
+		if (Result != EOcclusionResult::Occluded) Visible.push_back(Info);
+		if (Result == EOcclusionResult::Visible && !Definite.empty()) Definite[Index / 64] |= uint64{1} << (Index % 64);
+	}
+	auto Batch = Snapshot->BuildBatch(std::span(&Range, 1));
+	if (Batch) Candidates = std::move(Visible);
+	return History.Prepare(Commands, std::move(Batch));
+}
+
 static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Commands, const Durin::FScene& Scene, const Durin::FSceneView& View)
 {
 	using namespace Durin;
@@ -1410,16 +1435,81 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 		auto Prepare = [&](uint64 Frame, size_t ExpectedCandidates) {
 			const auto& Infos = Scene.GetPrimitiveSceneInfos();
 			std::vector<const FPrimitiveSceneInfo*> Candidates(Infos.begin(), Infos.end());
-			auto Slot = History.Prepare(Commands, View, Scene, {}, View.ViewRect.Width, View.ViewRect.Height, Frame, double(Frame), Candidates);
+			std::array<uint64, 1> Definite{};
+			auto Slot = TestOcclusionCandidates(History, Commands, View, Scene, View.ViewRect.Width, View.ViewRect.Height, Frame, double(Frame), Candidates, Definite);
+			if (Frame <= 6) EXPECT_EQ(Definite[0], 0u);
 			EXPECT_EQ(Candidates.size(), ExpectedCandidates);
 			if (ExpectedCandidates == 1 && Candidates.size() == 1) EXPECT_EQ(Candidates.front(), Infos.front());
 			return Slot;
 		};
 		auto Hold = [&](const auto& Slot) {
-			Slot->Readback.EnqueueCopy(Executor.GetImmediateCommandList(), Buffer, Bytes);
+			const uint32 Size = uint32(Slot->Batch->Bounds.size() * sizeof(uint32));
+			Slot->Readback.EnqueueCopy(Executor.GetImmediateCommandList(), Buffer, Size);
 			Executor.Submit(ERHISubmitFlags::None);
 			return Backend.Pending;
 		};
+		{
+			FHZBOcclusionTester Churn;
+			const auto& Infos = Scene.GetPrimitiveSceneInfos();
+			const auto Width = View.ViewRect.Width, Height = View.ViewRect.Height;
+			std::vector<const FPrimitiveSceneInfo*> Both(Infos.begin(), Infos.end());
+			auto First = TestOcclusionCandidates(Churn, Commands, View, Scene, Width, Height, 1, 1., Both);
+			ASSERT_TRUE(First);
+			Hold(First)->Complete(Payload());
+			std::vector<const FPrimitiveSceneInfo*> Receiver{Infos.back()};
+			auto Second = TestOcclusionCandidates(Churn, Commands, View, Scene, Width, Height, 2, 2., Receiver);
+			ASSERT_TRUE(Second);
+			EXPECT_TRUE(Receiver.empty());
+			EXPECT_EQ(Second->Batch->HistoryHits, 1u);
+			EXPECT_EQ(Second->Batch->TestIndices.at(Infos.back()->GetId()), 0u);
+			// One test remains. The re-entering wall must draw even though the receiver still has history.
+			const std::array<uint32, 1> Hidden{1};
+			const auto Data = std::as_bytes(std::span(Hidden));
+			Hold(Second)->Complete(FByteBuffer(Data.begin(), Data.end()));
+			auto Third = TestOcclusionCandidates(Churn, Commands, View, Scene, Width, Height, 3, 3., Both);
+			ASSERT_TRUE(Third);
+			EXPECT_EQ(Third->Batch->HistoryHits, 1u);
+			ASSERT_EQ(Both.size(), 1u);
+			EXPECT_EQ(Both.front(), Infos.front());
+			Hold(Third)->Complete(Payload());
+			std::vector<FViewInfo> Views(2);
+			for (auto& Eye : Views) static_cast<FSceneView&>(Eye) = View;
+			Views.front().Logical.Visibility.Occlusion = Churn.BeginView(View, Scene, {}, Width, Height, 4, 4.);
+			FVisibilityTaskData Work;
+			Work.LaunchVisibilityTasks(Scene, Views);
+			ASSERT_TRUE(Work.ProcessRenderThreadTasks(1));
+			ASSERT_TRUE(Work.ProcessRenderThreadTasks(0));
+			EXPECT_EQ(Views.back().Logical.Visibility.SceneInfos.size(), 2u);
+			EXPECT_EQ(Views.front().Logical.Visibility.SceneInfos, Both);
+			auto Fourth = Churn.Prepare(Commands, std::move(Views.front().Logical.Visibility.PendingTests));
+			ASSERT_TRUE(Fourth);
+			Hold(Fourth)->Complete(Payload());
+			EXPECT_FALSE(Churn.BeginView(View, Scene, {.Device = 2}, Width, Height, 5, 5.)->Previous);
+		}
+		for (bool bLeavesFrustum : {false, true})
+		{
+			FHZBOcclusionTester Static;
+			const auto& Infos = Scene.GetPrimitiveSceneInfos();
+			const auto Width = View.ViewRect.Width, Height = View.ViewRect.Height;
+			std::vector<const FPrimitiveSceneInfo*> Both(Infos.begin(), Infos.end());
+			auto First = TestOcclusionCandidates(Static, Commands, View, Scene, Width, Height, 1, 1., Both);
+			ASSERT_TRUE(First);
+			auto Older = Hold(First);
+			auto Middle = Both;
+			if (bLeavesFrustum) Middle.pop_back();
+			auto Second = TestOcclusionCandidates(Static, Commands, View, Scene, Width, Height, 2, 2., Middle);
+			ASSERT_TRUE(Second);
+			auto PendingCopy = Hold(Second);
+			Older->Complete(Payload());
+			auto Third = TestOcclusionCandidates(Static, Commands, View, Scene, Width, Height, 3, 3., Both);
+			ASSERT_TRUE(Third);
+			EXPECT_EQ(Both.size(), bLeavesFrustum ? 2u : 1u);
+			EXPECT_TRUE(Second->Readback.IsInFlight());
+			EXPECT_GT(Third->Batch->HistoryHits, 0u);
+			PendingCopy->Fail();
+			// Missing production breaks the chain to the otherwise valid first result.
+			EXPECT_FALSE(Static.BeginView(View, Scene, {}, Width, Height, 4, 4.)->Previous);
+		}
 		for (size_t Index = 0; Index < Pending.size(); ++Index)
 		{
 			auto Slot = Prepare(Index + 1, 2);
@@ -1439,7 +1529,9 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 		PreviousOrder->Complete(Payload());
 		const auto& Infos = Scene.GetPrimitiveSceneInfos();
 		std::vector<const FPrimitiveSceneInfo*> Reordered(Infos.rbegin(), Infos.rend());
-		ASSERT_TRUE(History.Prepare(Commands, View, Scene, {}, View.ViewRect.Width, View.ViewRect.Height, 7, 7.0, Reordered));
+		std::array<uint64, 1> Definite{};
+		ASSERT_TRUE(TestOcclusionCandidates(History, Commands, View, Scene, View.ViewRect.Width, View.ViewRect.Height, 7, 7.0, Reordered, Definite));
+		EXPECT_EQ(Definite[0], Slot->Batch->Bounds.front().Stride ? 1u : 0u);
 		ASSERT_EQ(Reordered.size(), 1u);
 		EXPECT_EQ(Reordered.front(), Infos.front());
 		Slot = Prepare(8, 2);
@@ -1452,10 +1544,18 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 			Camera.ViewLocation.x += Distance;
 			Camera.ViewMatrix = MakeTransform({.RotationYDegrees = Angle}) * Math::TranslationMatrix(-Camera.ViewLocation);
 			Camera.ViewProjectionMatrix = Camera.ProjectionMatrix * Camera.ViewMatrix;
-			std::vector<const FPrimitiveSceneInfo*> Candidates(Infos.begin(), Infos.end());
-			Slot = History.Prepare(Commands, Camera, Scene, {}, Camera.ViewRect.Width, Camera.ViewRect.Height, Frame, Time, Candidates);
-			EXPECT_EQ(Candidates.size(), Reuse ? 1u : 2u);
-			if (Reuse && Candidates.size() == 1) EXPECT_EQ(Candidates.front(), Infos.front());
+			const auto Snapshot = History.BeginView(Camera, Scene, {}, Camera.ViewRect.Width, Camera.ViewRect.Height, Frame, Time);
+			EXPECT_TRUE(Snapshot);
+			if (!Snapshot) return PendingResult;
+			EXPECT_EQ(bool(Snapshot->Previous), Reuse);
+			FHZBRange Range;
+			for (const auto* Info : Infos)
+			{
+				const auto Hit = Snapshot->Test(Camera, *Info, Scene.GetPrimitiveFlagsCompact()[Info->GetIndex()], Range);
+				// Extreme synthetic camera translations move these bounds outside the viewport.
+				if (!Range.Tests.back().Bounds.Stride) EXPECT_EQ(Hit, EOcclusionResult::Unknown);
+			}
+			Slot = History.Prepare(Commands, Snapshot->BuildBatch(std::span(&Range, 1)));
 			return PendingResult;
 		};
 		CameraStep(9, 10000, 0, 9.0, true);
@@ -1485,7 +1585,7 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 	Pending[0]->Complete(Payload());
 	EXPECT_EQ(Pending[0]->GetState(), ERHIGPUReadbackState::Canceled);
 	{
-		// Exercise the real Vulkan wait with a copy still recorded on the immediate list.
+		// A recorded Vulkan copy must not force submission or a render-thread wait.
 		const auto BytesToCopy = Payload();
 		auto Desc = FRHIBufferCreateDesc::Create("WaitForOcclusionResults", Bytes, sizeof(uint32), EBufferUsageFlags::SourceCopy);
 		Desc.InitialData = {BytesToCopy.data(), Desc.Size};
@@ -1494,35 +1594,59 @@ static void CheckDelayedOcclusionFeedback(Durin::FRHICommandListImmediate& Comma
 		const auto& Infos = Scene.GetPrimitiveSceneInfos();
 		std::vector<const FPrimitiveSceneInfo*> Candidates(Infos.begin(), Infos.end());
 		FHZBOcclusionTester History;
-		auto Feedback = History.Prepare(Commands, View, Scene, {}, View.ViewRect.Width, View.ViewRect.Height, 20, 20.0, Candidates);
+		auto Feedback = TestOcclusionCandidates(History, Commands, View, Scene, View.ViewRect.Width, View.ViewRect.Height, 20, 20.0, Candidates);
 		ASSERT_TRUE(Feedback);
 		Feedback->Readback.EnqueueCopy(Commands, Source, Bytes);
 		ASSERT_TRUE(Feedback->Readback.IsInFlight());
 		EXPECT_FALSE(Feedback->Readback.IsReady());
-		ASSERT_TRUE(History.Prepare(Commands, View, Scene, {}, View.ViewRect.Width, View.ViewRect.Height, 24, 20.1, Candidates));
-		EXPECT_TRUE(Feedback->Readback.IsReady());
-		ASSERT_EQ(Candidates.size(), 1u);
-		EXPECT_EQ(Candidates.front(), Infos.front());
+		ASSERT_TRUE(TestOcclusionCandidates(History, Commands, View, Scene, View.ViewRect.Width, View.ViewRect.Height, 24, 20.1, Candidates));
+		EXPECT_FALSE(Feedback->Readback.IsReady());
+		EXPECT_TRUE(Feedback->Readback.IsInFlight());
+		ASSERT_EQ(Candidates.size(), 2u);
+		EXPECT_TRUE(Feedback->Readback.Wait(Commands)); // Explicit fixture cleanup only.
 	}
 	EXPECT_EQ(Backend.GPUIdleWaits, 0u);
 }
 
-static void CheckOcclusionHistoryBudget(Durin::FRHICommandListImmediate& Commands, const Durin::FScene& Scene,
-	const Durin::FSceneView& View)
+static void CheckOcclusionHistoryBudget(const Durin::FScene& Scene, const Durin::FSceneView& View)
 {
 	using namespace Durin;
 	FHZBOcclusionTester History;
 	const auto& Infos = Scene.GetPrimitiveSceneInfos();
 	ASSERT_FALSE(Infos.empty());
-	std::vector<const FPrimitiveSceneInfo*> Candidates(Infos.begin(), Infos.end());
-	auto Slot = History.Prepare(Commands, View, Scene, {}, 4096, 4096, 1, 1.0, Candidates);
-	ASSERT_TRUE(Slot);
-	EXPECT_EQ(Slot->Batch->Bounds.size(), Candidates.size());
-	Candidates.resize(4097, Infos.front());
-	EXPECT_FALSE(History.Prepare(Commands, View, Scene, {}, 4096, 4096, 2, 2.0, Candidates));
-	EXPECT_EQ(Candidates.size(), 4097u);
-	Candidates.resize(1);
-	EXPECT_FALSE(History.Prepare(Commands, View, Scene, {}, 4097, 4096, 3, 3.0, Candidates));
+	const auto Snapshot = History.BeginView(View, Scene, {}, 4096, 4096, 1, 1.0);
+	ASSERT_TRUE(Snapshot);
+	std::array<FHZBRange, 2> Ranges;
+	for (uint32 Index = 1; Index <= 4097; ++Index)
+		Ranges[Index / 3000].Tests.push_back({FPrimitiveComponentId(Index), {}});
+	const auto Batch = Snapshot->BuildBatch(Ranges);
+	ASSERT_TRUE(Batch);
+	EXPECT_EQ(Batch->Bounds.size(), 4096u);
+	EXPECT_FALSE(Batch->TestIndices.contains(FPrimitiveComponentId(4097)));
+	auto Flags = Scene.GetPrimitiveFlagsCompact()[Infos.front()->GetIndex()];
+	Flags.bHasStableDepth = false;
+	Flags.bCanBeOccluded = false;
+	Flags.bRenderInMainPass = false;
+	EXPECT_EQ(Snapshot->Test(View, *Infos.front(), Flags, Ranges.back()), EOcclusionResult::Unknown);
+	EXPECT_FALSE(Ranges.back().bUntrustedDepth);
+	Flags.bRenderInMainPass = true;
+	EXPECT_EQ(Snapshot->Test(View, *Infos.front(), Flags, Ranges.back()), EOcclusionResult::Unknown);
+	EXPECT_FALSE(Snapshot->BuildBatch(Ranges));
+	EXPECT_FALSE(History.BeginView(View, Scene, {}, 4097, 4096, 3, 3.0));
+}
+
+TEST(FDirectionalShadowBaselineVulkanTests, OcclusionRequiresCompleteDepthDraws)
+{
+	Durin::FStaticMeshRenderObservations Draws;
+	EXPECT_FALSE(Draws.HasCompleteGBufferDraws(0));
+	Draws.GBufferSuccessfulDraws = Draws.GBufferAttemptedDraws = 1;
+	EXPECT_FALSE(Draws.HasCompleteGBufferDraws(2));
+	Draws.GBufferAttemptedDraws = 2;
+	Draws.GBufferRejectedDraws = 1;
+	EXPECT_FALSE(Draws.HasCompleteGBufferDraws(2));
+	Draws.GBufferRejectedDraws = 0;
+	Draws.GBufferSuccessfulDraws = 2;
+	EXPECT_TRUE(Draws.HasCompleteGBufferDraws(2));
 }
 
 TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKeepsShadowCasters)
@@ -1652,6 +1776,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		EXPECT_TRUE(CasterPresent);
 		EXPECT_EQ(Frame(), Reference);
 		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
+		EXPECT_EQ(GLastTelemetry.Visibility.FrustumVisiblePrimitives, 2u);
+		EXPECT_EQ(GLastTelemetry.Visibility.VisiblePrimitives, 1u);
+		EXPECT_EQ(GLastTelemetry.Visibility.DrawRelevantPrimitives, 1u);
 		EXPECT_FALSE(ReceiverPresent);
 		EXPECT_TRUE(CasterPresent);
 
@@ -1698,7 +1825,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			FSceneView InitializedView(View);
 			InitializedView.SetViewRectangle(View.UnconstrainedViewRect);
 			CheckDelayedOcclusionFeedback(Commands, *Scene, InitializedView);
-			CheckOcclusionHistoryBudget(Commands, *Scene, InitializedView);
+			CheckOcclusionHistoryBudget(*Scene, InitializedView);
 		});
 		FlushRenderingCommands();
 
@@ -2121,17 +2248,10 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 
 	ASSERT_EQ(SingleMap.Logical.size(), MeasuredFrames);
 	ASSERT_EQ(ThreeCascades.Logical.size(), MeasuredFrames);
-	EXPECT_EQ(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowSceneTraversals, 1u);
-	EXPECT_EQ(
-		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowUniqueSubmittedCasters,
-		PrimitiveCount);
 	const size_t UniqueEligible =
 		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowUniqueEligibleStaticMeshCasters
 		+ ThreeCascades.LastTelemetry.DirectionalShadow.ShadowUniqueEligibleSplineMeshCasters;
 	EXPECT_EQ(UniqueEligible, PrimitiveCount);
-	EXPECT_EQ(
-		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowCascadeClassificationTests,
-		UniqueEligible * Durin::DirectionalShadowCascadeCount);
 	if (!bBoxes) EXPECT_GE(ThreeCascades.LastTelemetry.DirectionalShadow.ShadowMembershipPopcount * 2u, UniqueEligible * 3u);
 	EXPECT_EQ(
 		ThreeCascades.LastTelemetry.DirectionalShadow.ShadowStaticSplinePrimitiveFactBuilds,
@@ -2149,7 +2269,12 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 	for (const auto* Profile : {&SingleMap, &ThreeCascades})
 	{
 		const auto& Shadow = Profile->LastTelemetry.DirectionalShadow;
-		EXPECT_GT(Shadow.ShadowPersistentCommandHits, 0u);
+		EXPECT_EQ(Shadow.ShadowSceneTraversals, 1u);
+		EXPECT_EQ(Shadow.ShadowUniqueSubmittedCasters, PrimitiveCount);
+		EXPECT_EQ(Shadow.ShadowCascadeClassificationTests,
+			PrimitiveCount * (Profile == &SingleMap ? 1u : Durin::DirectionalShadowCascadeCount));
+		EXPECT_GT(Shadow.ShadowMembershipPopcount, 0u);
+		EXPECT_EQ(Shadow.ShadowPersistentCommandHits, Shadow.ShadowMembershipPopcount);
 		EXPECT_EQ(Shadow.ShadowPersistentCommandMisses, 0u);
 	}
 	if (bBoxes)
@@ -2212,7 +2337,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 	if (!Output) GTEST_SKIP() << "Set DURIN_OCCLUSION_CSV in an exclusive timing lane.";
 	std::ofstream Csv(Output);
 	ASSERT_TRUE(Csv);
-	Csv << "scene,block,enabled,frame,submitted,frustum_visible,culled,prepared,sections,prep_ns,gpu_ns,produced,ready_age_frames\n";
+	Csv << "scene,block,enabled,frame,submitted,frustum_visible,culled,visible,draw_relevant,prepared,sections,prep_ns,gbuffer_gpu_ns,produced,ready_age_frames,history_hits\n";
 	const bool Reverse = std::getenv("DURIN_OCCLUSION_REVERSE") != nullptr;
 	FModuleManager::Get().LoadModule("RenderCore");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
@@ -2285,16 +2410,19 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 					FGPUTimingQueryRHIRef Query;
 					std::shared_ptr<FOcclusionFeedback> Feedback;
 					bool Produced = false;
+					uint32 HistoryHits = 0;
 					int Age = -1;
 					uint64 Prepare = 0;
-					FVisibilityRenderTelemetry Visibility;
+					FSceneViewVisibilityStatistics Visibility;
 					size_t Prepared = 0, Sections = 0;
 				};
 				for (int Block = 0; Block < 6; ++Block)
 				{
 					Options.bEnableOcclusionHistory = (Block == 1 || Block == 2 || Block == 5) != Reverse;
 					std::array<FSample, Count> Rows;
-					for (auto& Row : Rows) { Row.Query = GDynamicRHI->RHICreateGPUTimingQuery(); ASSERT_TRUE(Row.Query); }
+					// A whole-view immediate query cannot span the graph's owned command lists.
+					std::vector<FGPUTimingQueryRHIRef> Queries;
+					Queries.reserve(1);
 					std::vector<int> Pending;
 					auto Poll = [&](int Frame) {
 						std::erase_if(Pending, [&](int Index) {
@@ -2315,19 +2443,31 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 							auto& Row = Rows[Frame];
 							Row.Prepare = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count();
 							Row.Feedback = Plan.OcclusionFeedback;
+							Row.HistoryHits = Plan.OcclusionHistoryHits;
 							Row.Produced = Row.Feedback != nullptr;
 							if (Row.Feedback) Pending.push_back(Frame);
-							Commands.BeginGPUTimingQuery(Row.Query);
 						};
 						Durin::FSceneViewFamily Family(&Scene, View, Options);
 						Capture.AttachTo(Family);
+						auto Sampling = RendererSamples::GBuffer.Observe(Frame >= 0 ? CapturePreparationTiming : nullptr);
+						Queries.clear();
+						GPreparationTimingQueries = &Queries;
 						Start = std::chrono::steady_clock::now();
-						ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
+						const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
+						Sampling.Stop();
+						GPreparationTimingQueries = nullptr;
+						ASSERT_EQ(Result, ERenderViewResult::Success);
 						if (Frame >= 0)
 						{
 							auto& Row = Rows[Frame];
-							Commands.EndGPUTimingQuery(Row.Query);
+							ASSERT_EQ(Queries.size(), 1u);
+							Row.Query = std::move(Queries.front());
 							Row.Visibility = GLastTelemetry.Visibility;
+							EXPECT_LE(Row.Visibility.OcclusionCulledPrimitives, Row.HistoryHits);
+							EXPECT_LE(Row.HistoryHits, Row.Visibility.FrustumVisiblePrimitives);
+							EXPECT_EQ(Row.Visibility.FrustumVisiblePrimitives,
+								Row.Visibility.OcclusionCulledPrimitives + Row.Visibility.VisiblePrimitives);
+							EXPECT_EQ(Row.Visibility.VisiblePrimitives, Row.Visibility.DrawRelevantPrimitives);
 							Row.Prepared = GLastTelemetry.StaticMesh.PreparedStaticMeshPrimitives;
 							Row.Sections = GLastTelemetry.StaticMesh.PreparedStaticMeshSections;
 						}
@@ -2338,7 +2478,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 						BeginFrame();
 						Poll(Frame);
 						Commands.GetExecutor().SubmitEndFrame();
-						if (Pending.empty() && Rows.back().Query->GetResult().State == ERHIGPUTimingResultState::Ready) break;
+						Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+						if (Pending.empty() && std::ranges::all_of(Rows, [](const FSample& Row) {
+							return Row.Query->GetResult().State == ERHIGPUTimingResultState::Ready;
+						})) break;
 					}
 					for (int Frame = 0; Frame < Count; ++Frame)
 					{
@@ -2346,10 +2489,15 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 						const auto GPU = Row.Query->GetResult();
 						ASSERT_EQ(GPU.State, ERHIGPUTimingResultState::Ready);
 						Csv << (High ? "high" : "low") << ',' << Block << ',' << Options.bEnableOcclusionHistory << ',' << Frame
-							<< ',' << Row.Visibility.SubmittedPrimitives << ',' << Row.Visibility.VisiblePrimitives << ',' << Row.Visibility.OcclusionCulledPrimitives
+							<< ',' << Row.Visibility.SubmittedPrimitives << ',' << Row.Visibility.FrustumVisiblePrimitives << ',' << Row.Visibility.OcclusionCulledPrimitives
+							<< ',' << Row.Visibility.VisiblePrimitives << ',' << Row.Visibility.DrawRelevantPrimitives
 							<< ',' << Row.Prepared << ',' << Row.Sections << ',' << Row.Prepare << ',' << GPU.DurationNanoseconds
-							<< ',' << Row.Produced << ',' << Row.Age << '\n';
+							<< ',' << Row.Produced << ',' << Row.Age << ',' << Row.HistoryHits << '\n';
 					}
+					if (High && Options.bEnableOcclusionHistory)
+						EXPECT_TRUE(std::ranges::any_of(Rows, [](const auto& Row) {
+							return Row.HistoryHits && Row.Visibility.OcclusionCulledPrimitives;
+						}));
 					Csv.flush();
 				}
 			});
@@ -2364,7 +2512,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 
 TEST(FDirectionalShadowBaselineVulkanTests, ProfilesFrozenHighOverlapPreparationFixture)
 {
-	ProfileShadowPreparation(128u, false);
+	const auto* Counts = std::getenv("DURIN_MESH_WORK_COUNTS");
+	const auto* Overlap = std::getenv("DURIN_SHADOW_OVERLAP");
+	const bool Large = (Counts && std::string_view(Counts) == "1") || (Overlap && std::string_view(Overlap) == "1");
+	ProfileShadowPreparation(Large ? 512u : 128u, false);
 }
 
 TEST(FDirectionalShadowBaselineVulkanTests, ProfilesFiveBoxesWithPersistentDrawCommands)

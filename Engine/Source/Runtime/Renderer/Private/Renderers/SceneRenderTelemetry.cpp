@@ -36,8 +36,7 @@ namespace Durin
 	{
 		const auto& Resolved = RenderView.Resolved.Scene;
 		FSceneViewStatistics Result;
-		Result.Visibility.SubmittedPrimitives = Telemetry.Visibility.SubmittedPrimitives;
-		Result.Visibility.VisiblePrimitives = Telemetry.Visibility.VisiblePrimitives;
+		Result.Visibility = Telemetry.Visibility;
 		Result.StaticMesh.Primitives = Prepared.PreparedLocalPrimitives;
 		Result.SplineMesh.Primitives = Prepared.PreparedSplinePrimitives;
 
@@ -193,6 +192,22 @@ namespace Durin
 		for (size_t I = 0; I < Resolved.DirectionalShadows.size(); ++I)
 		{
 			const auto& Shadow = Resolved.DirectionalShadows[I];
+			const auto& Plan = Prepared.DirectionalShadows[I];
+			auto& Stats = View.DirectionalShadow;
+			for (uint32 Index = 0; Index < Plan.View.CascadeCount; ++Index)
+			{
+				const auto& Meshes = Plan.StaticMeshes[Index];
+				Stats.ShadowStaticSplinePrimitiveFactBuilds += Meshes.SharedPrimitiveFactBuilds;
+				Stats.ShadowSelectedLODFactBuilds += Meshes.SelectedLODFactBuilds;
+				Stats.ShadowStaticSplineSectionFactBuilds += Meshes.SharedSectionFactBuilds;
+				auto& Cascade = Stats.ShadowCascades[Index];
+				Cascade.PreparedStaticMeshCasters += Meshes.PreparedLocalPrimitives;
+				Cascade.PreparedSplineMeshCasters += Meshes.PreparedSplinePrimitives;
+				Cascade.PreparedTriangles += Meshes.SelectedTriangles;
+				Stats.ShadowPreparedStaticMeshCasters += Meshes.PreparedLocalPrimitives;
+				Stats.ShadowPreparedSplineMeshCasters += Meshes.PreparedSplinePrimitives;
+				Stats.ShadowPreparedTriangles += Meshes.SelectedTriangles;
+			}
 			if (Shadow.IsEnabled())
 				ReduceShadowTelemetry(std::span(Shadow.StaticMeshes).first(Prepared.DirectionalShadows[I].View.CascadeCount),
 					View, Sink != nullptr);

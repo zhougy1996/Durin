@@ -10,6 +10,24 @@
 #include "Threading/ThreadEvent.h"
 #include <gtest/gtest.h>
 
+TEST(FStaticMeshPreparationTests, FamilyPublicationFallsBackInlineWithoutScheduler)
+{
+	using namespace Durin;
+	ASSERT_FALSE(IsTaskSchedulerRunning());
+	auto Collected = std::make_shared<FCollectedStaticMeshView>();
+	Collected->Primitives.resize(256);
+	for (auto& Primitive : Collected->Primitives) Primitive.bPresent = true;
+	auto Inputs = std::make_shared<FStaticMeshPreparationInputs>();
+	Inputs->Primitives.resize(Collected->Primitives.size());
+	Inputs->Collected = std::move(Collected);
+	FPreparedStaticMeshView Output;
+	auto Work = StartStaticMeshPreparation(std::move(Inputs), EStaticMeshPreparationPolicy::Tasks, {}, &Output);
+	EXPECT_TRUE(Work.Workers.empty());
+	EXPECT_FALSE(Work.Completion.IsValid());
+	EXPECT_EQ(Output.RejectedPrimitives, 256u);
+	EXPECT_FALSE(Output.bPreparationFailed);
+}
+
 TEST(FStaticMeshPreparationTests, SchedulerShutdownDrainsAdmittedMeshPreparation)
 {
 	using namespace Durin;

@@ -26,7 +26,9 @@ experiments only.
 The [P1 producer](Archive/2026-12/SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
 publishes LOD section ranges, GPUScene demand, explicit pass exclusions
 and a compact command array per primitive. P3 supplies pass inputs.
-P4 will select by index before P5 and P6 remove redundant preparation.
+P4 selects mesh indices and command variants during relevance. Preserve
+the [split-view case](UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
+when measuring the remaining per-view capture and binding costs.
 The late lookup below describes the intermediate implementation.
 
 Source review at `3384ede11` found water depth and shading recording from

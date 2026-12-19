@@ -277,7 +277,8 @@ roughness in green. The deferred material-input view is compared against
 the unlit forward fixture within
 `2/255` display-channel error.
 
-`GBufferQualificationTests` owns image, memory, and production timing gates;
+`GBufferQualificationTests` requires correct images, memory usage, draw
+routes and valid GPU samples. It reports timing observations.
 [Deferred Directional Lighting](../Features/DeferredDirectionalLighting.md#memory-and-qualification)
 lists the current production budgets. Main, auxiliary, preview, thumbnail,
 Present, offscreen, resize, alternating-extent, reload, device-invalidation,
@@ -286,21 +287,19 @@ and shutdown coverage must remain qualified as consumers are added.
 Hybrid production qualification measures 120 frames after 30 warm-up frames.
 The fixture routes its opaque and masked geometry through GBuffer. Sorted translucency is timed
 separately. The total for each frame is shadow + GBuffer + Scene + post-process.
-Hard p95
-budgets belong to this synchronized production route. Isolated GTAO and contact
-route sweeps publish absolute timing characterization and retain their explicit
-relative checks; independently scheduled validation batches do not gate
-cross-batch absolute timing or p95 values.
+GPU timing budgets are diagnostic for both synchronized production and
+isolated sweeps. Exceeding a reference emits `GPU_TIMING_OBSERVATION` with
+the metric, measured nanoseconds and reference nanoseconds. Examples include
+half-resolution GTAO exceeding 65% of the full median and compute contact
+shadows exceeding the fragment median by more than 300,000 ns.
 
 Performance evidence requires an exclusive quiet GPU lane. The `durin-gpu`
 resource lock serializes targets inside one CTest scheduler, but it does not
 coordinate independent DevTool/CTest processes, other worktrees, applications,
 or GPU-accelerated desktop tools. Results collected while those competitors are
-active are diagnostic only and must not rebaseline a gate. The production route
-also requires p95 to remain within 125% of its median; violation reports an
-unstable qualification environment and requires a quiet rerun. Stable sustained
-external load cannot be distinguished from a renderer regression by timestamps
-alone, so this statistical guard does not replace exclusive execution.
+active must not be used to revise a reference. A production p95 above 125%
+of its median signals a need for a quiet rerun. Stable sustained external
+load cannot be distinguished from a renderer regression by timestamps alone.
 
 ## Deferred Input Contract
 

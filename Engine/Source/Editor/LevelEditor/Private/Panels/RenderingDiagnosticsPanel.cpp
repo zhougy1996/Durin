@@ -91,6 +91,15 @@ namespace Durin::LevelEditor
 			DrawValueRow(Label, std::format("{}", Count));
 		}
 
+		auto DrawVisibilityRows(const FSceneViewVisibilityStatistics& Visibility) -> void
+		{
+			DrawCountRow("Submitted primitives", Visibility.SubmittedPrimitives);
+			DrawCountRow("Passed frustum", Visibility.FrustumVisiblePrimitives);
+			DrawCountRow("Occlusion culled", Visibility.OcclusionCulledPrimitives);
+			DrawCountRow("Visible primitives", Visibility.VisiblePrimitives);
+			DrawCountRow("Main pass relevant", Visibility.DrawRelevantPrimitives);
+		}
+
 		auto DrawMetricTableBegin(const char* Id) -> bool
 		{
 			if (!ImGui::BeginTable(Id, 2,
@@ -306,9 +315,7 @@ namespace Durin::LevelEditor
 				"Time blocked on render-thread pacing; may include RHI, GPU, Present, and VSync backlog.");
 			DrawCountRow("Triangles", Statistics.Summary.Triangles);
 			DrawCountRow("Draw calls", Statistics.Summary.DrawCalls);
-			DrawValueRow("Visible primitives", std::format("{} / {}",
-				Statistics.Visibility.VisiblePrimitives,
-				Statistics.Visibility.SubmittedPrimitives));
+			DrawVisibilityRows(Statistics.Visibility);
 			ImGui::EndTable();
 		}
 
@@ -372,9 +379,7 @@ namespace Durin::LevelEditor
 		const FSceneViewStatistics& Statistics = Snapshot.Statistics;
 		if (DrawMetricTableBegin("SceneStatistics"))
 		{
-			DrawValueRow("Visible primitives", std::format("{} / {}",
-				Statistics.Visibility.VisiblePrimitives,
-				Statistics.Visibility.SubmittedPrimitives));
+			DrawVisibilityRows(Statistics.Visibility);
 			DrawValueRow("Static mesh", std::format("{} tris, {} draws",
 				Statistics.StaticMesh.Triangles, Statistics.StaticMesh.DrawCalls));
 			DrawValueRow("Spline mesh", std::format("{} tris",

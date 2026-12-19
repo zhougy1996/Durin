@@ -22,7 +22,6 @@
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/RenderPreparationTasks.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/StaticMeshBatchBinding.h"
@@ -1257,28 +1256,6 @@ namespace
         FlushRenderingCommands();
     }
 
-    TEST_F(FGPUSceneTests, PreparationRangesMatchSerialOutputAndVisitEachItemOnce)
-    {
-        EnqueueRenderCommand("PreparationRangeRetryTest", [](FRHICommandListImmediate&) {
-            using RendererPrivate::RunPreparationRanges;
-            constexpr size_t Count = 11;
-            constexpr size_t BatchSize = 4;
-            std::array<size_t, Count> Serial{}, Output{}, Visits{};
-            const auto Value = [](size_t Index) { return Index * Index + 1; };
-            EXPECT_EQ(0u, RunPreparationRanges("SerialReference", Count, BatchSize, false,
-                [&](size_t Index) { Serial[Index] = Value(Index); }));
-
-            RunPreparationRanges("ParallelPreparation", Count, BatchSize, true,
-                [&](size_t Index) {
-                    ++Visits[Index];
-                    Output[Index] = Value(Index);
-                });
-            EXPECT_EQ(Serial, Output);
-            for (size_t Index = 0; Index < Count; ++Index)
-                EXPECT_EQ(1u, Visits[Index]) << Index;
-        });
-        FlushRenderingCommands();
-    }
 
     TEST_F(FGPUSceneTests, ParallelRecordingGroupHonorsPrerequisites)
     {

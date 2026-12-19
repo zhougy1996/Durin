@@ -88,6 +88,11 @@ namespace Durin
 		RENDERER_API auto GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange;
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
 		auto GetStaticMeshes() const -> const std::shared_ptr<const FStaticMeshBatchList>& { return StaticMeshes; }
+		// Read only after the scene cache publication prerequisite.
+		auto GetPublishedMeshRelevance(uint32 Index) const -> FStaticMeshBatchRelevance
+		{
+			return Index < StaticMeshRelevances.size() ? StaticMeshRelevances[Index] : FStaticMeshBatchRelevance{};
+		}
 		auto GetKind() const -> EPrimitiveSceneProxyKind { return Kind; }
 		auto GetLocalBounds() const -> const FBox& { return LocalBounds; }
 		auto GetWorldBounds() const -> const FBox& { return WorldBounds; }

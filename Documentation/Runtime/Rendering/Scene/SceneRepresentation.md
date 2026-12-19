@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -112,6 +112,12 @@ sections. Relevance masks and base offsets become readable together with
 the commands. Removal retires these indices before another owner can reuse
 the slot. Scene release discards remaining updates without creating draw commands.
 
+Visibility indexes bounds, compact flags and scene infos by the same packed
+slot. Swap removal changes that slot for the moved primitive. Rebuild each
+view's maps from the published arrays and match persistent feedback by
+component ID. Range workers may use the arrays until family collection drains
+their tasks, including on an aborted submission.
+
 View families, sky capture and scene picking apply pending changes before
 collection. A render-command fence alone does not publish packed membership.
 Direct tests that inspect packed arrays call the update explicitly.
@@ -131,14 +137,21 @@ proxy. StaticMesh and SplineMesh proxies reject out-of-range indices and
 snapshots whose size differs from the live slot count before changing any
 binding. Slot layout changes require proxy recreation.
 
-View visibility copies world bounds and visible flags into owned value inputs
-before classification. `ClassifySceneVisibility` captures the frustum and these
-values only; its workers never access scene infos, proxies or global counters.
-At 1,024 candidates it uses independent CPU tasks with at most 512 inputs per
-chunk and eight active tasks. Smaller inputs and unavailable schedulers run
-inline. Ordered merge precedes caller-thread pointer mapping and telemetry
-accumulation. Failed task classification publishes no partial result and retries
-the pure computation inline; outstanding tasks are drained before return.
+Scene attachment and batch republication snapshot main-pass and shadow
+intent from the proxy and record whether it published static batches.
+These flags follow the packed bounds through swap removal. Visibility
+updates change the visible bit independently. Occlusion eligibility is
+populated separately when history is requested.
+
+The family populates occlusion eligibility and depth stability before
+dispatch because these bits share storage with flags read by frustum tasks.
+Main-pass participation controls potential depth contribution independently
+of shadow eligibility. Classification borrows
+stable packed bounds and flags until all readers finish. Multiple views
+or at least 1,024 primitives allow up to eight tasks per view with whole-word
+ownership. Smaller single views and scheduler-off views classify inline.
+See [frame preparation](../Pipeline/RendererFramePreparation.md) for
+the view maps, ordered candidate gathering and retry contract.
 Candidate and diagnostic pointers still borrow scene storage and must be consumed
 before mutation. This is not permission to mutate the scene concurrently.
 

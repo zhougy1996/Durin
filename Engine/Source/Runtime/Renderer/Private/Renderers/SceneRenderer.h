@@ -51,8 +51,7 @@ namespace Durin
 		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void;
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
-		RENDERER_API void PrepareFamilyLights();
-		void ComputeLightVisibility();
+		RENDERER_API auto LaunchVisibilityAndPrepareLights(FVisibilityTaskData& Visibility) -> bool;
 		void GatherAndSortLights(FSortedLightSetSceneInfo& OutSortedLights) const;
 		auto AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool;
 		auto InitFamilyLayout() -> ERenderViewResult;
@@ -61,7 +60,7 @@ namespace Durin
 			FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
 			FSceneViewStatistics* Statistics) -> ERenderViewResult;
-		static auto FinishShadowCascade(FViewInfo& View, FPreparedDirectionalShadow& Shadow, uint32 Index, size_t WorkIndex) -> void;
+		auto PrepareFamilyMeshes(FRHICommandListImmediate& Commands) -> bool;
 		auto FinishViewCollection(FViewInfo& View) -> ERenderViewResult;
 		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View) -> ERenderViewResult;
 		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo,
@@ -73,7 +72,7 @@ namespace Durin
 		auto PrepareView_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			FViewInfo& ViewInfo
-		) -> std::expected<FSceneRenderPlan, ERenderViewResult>;
+		) -> ERenderViewResult;
 		auto ResolveSceneRenderResources_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			FViewInfo& ViewInfo
@@ -86,7 +85,6 @@ namespace Durin
 		) -> void;
 
 		FRendererResources& SharedResources;
-		FSceneVisibilityResult VisibilityScratch;
 		const FSceneViewFamily& Family;
 		FRHITexture& Output;
 		FScene* const Scene;

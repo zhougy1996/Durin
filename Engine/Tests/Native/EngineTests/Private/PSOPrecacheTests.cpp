@@ -733,7 +733,7 @@ TEST(FPSOPrecacheTests, VertexFactoryRouteEligibilityUsesTheSharedPassFilter)
     EXPECT_TRUE(Forward.SupportsVertexFactory(NoShadow));
     const FLimitedFactory NoReceiver(*Local, MaterialMeshPassForward);
     EXPECT_FALSE(Forward.SupportsVertexFactory(NoReceiver));
-    EXPECT_FALSE(GBuffer.SupportsVertexFactory(NoReceiver));
+    EXPECT_TRUE(GBuffer.SupportsVertexFactory(NoReceiver));
     EXPECT_TRUE(Shadow.SupportsVertexFactory(NoReceiver));
     const FLimitedFactory NoGBuffer(*Local, MaterialMeshPassGBuffer);
     EXPECT_FALSE(GBuffer.SupportsVertexFactory(NoGBuffer));

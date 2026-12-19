@@ -413,6 +413,13 @@ viewport collect overlays directly. Input uses the camera after navigation and t
 
 ### Viewport Rendering Statistics
 
+Visibility statistics count primitives before pass expansion. Subtract
+hidden and frustum-culled primitives from submitted primitives to obtain
+`FrustumVisiblePrimitives`. Subtract `OcclusionCulledPrimitives` to obtain
+`VisiblePrimitives`. Of these, `DrawRelevantPrimitives` counts main-pass
+participants before material readiness, batching and instancing. A
+shadow-only object can remain visible without contributing a receiver.
+
 A family requests `None` (default), `PrimaryView`, or `AllViews` statistics. Each requested view produces one bounded `FSceneViewStatistics` value on success. Its visibility, mesh, shadow, and light
 breakdowns are feature-owned subvalues. Renderer publishes them after
 successful command recording. For a single view, the headline draw count

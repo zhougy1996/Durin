@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "UniformBuffer.h"
+#include "Tasks/Task.h"
 
 #include "PrimitiveBounds.h"
 #include "RendererAPI.h"
@@ -67,7 +68,7 @@ namespace Durin
 		std::shared_ptr<FGPUScene> GPUScene;
 		// Publish queued primitive changes before any consumer reads the packed scene.
 		RENDERER_API auto UpdateAllPrimitiveSceneInfos() -> void;
-		auto UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> void;
+		auto UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> Tasks::FTask;
 		RENDERER_API auto UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>;
 		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Materials) -> void override;
 		// Missing overrides use defaults. An incompatible or unpublished override fails closed.

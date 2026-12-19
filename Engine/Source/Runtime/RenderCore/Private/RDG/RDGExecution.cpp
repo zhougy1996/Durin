@@ -538,8 +538,10 @@ namespace Durin
 			bool bOpen = false;
 			~FCloseRaster() { if (bOpen) Commands.EndRenderPass(); }
 		};
+		// A whole-view timing query must keep its commands on the opening list.
+		const bool bRecordInline = !CommandList.CanDispatchToRHIThread();
 		auto DispatchPassSets = [&](uint32 First) {
-			if (First >= Compiled->RuntimePasses.size() || !Compiled->RuntimePasses[First].ParallelPassSetEnd
+			if (bRecordInline || First >= Compiled->RuntimePasses.size() || !Compiled->RuntimePasses[First].ParallelPassSetEnd
 				|| !IsTaskSchedulerRunning()) return;
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.DispatchParallelPassSets");
 			require(!Count);
@@ -661,7 +663,8 @@ namespace Durin
 			case ERDGSubmissionBatchType::Upload:
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.RecordUploadBatch");
-				FRHICommandList Uploads;
+				std::optional<FRHICommandList> OwnedUploads;
+				FRHICommandList& Uploads = bRecordInline ? static_cast<FRHICommandList&>(CommandList) : OwnedUploads.emplace();
 				Uploads.SwitchPipeline(ERHIPipeline::Graphics);
 				const uint32 End = Batch.FirstPass + Batch.NumPasses;
 				for (uint32 UploadIndex = Batch.FirstPass; UploadIndex < End; ++UploadIndex)
@@ -680,9 +683,12 @@ namespace Durin
 					Body.Execute(Uploads);
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, UploadIndex));
 				}
-				Uploads.FinishRecording();
-				CommandList.QueueCommandList(std::move(Uploads));
-				bQueuedLists = true;
+				if (OwnedUploads)
+				{
+					OwnedUploads->FinishRecording();
+					CommandList.QueueCommandList(std::move(*OwnedUploads));
+					bQueuedLists = true;
+				}
 				for (uint32 UploadIndex = Batch.FirstPass; UploadIndex < End; ++UploadIndex) ReleasePass(UploadIndex);
 				DispatchPassSets(End);
 				break;
@@ -713,6 +719,12 @@ namespace Durin
 					}
 					if (Declaration.RecordsOwnedList())
 					{
+						if (bRecordInline)
+						{
+							RecordOwnedPassCommands(Index, CommandList);
+							FinishPass(Index);
+							continue;
+						}
 						FRHICommandList List;
 						RecordOwnedPassCommands(Index, List);
 						List.FinishRecording();

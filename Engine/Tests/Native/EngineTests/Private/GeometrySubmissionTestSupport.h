@@ -7,7 +7,7 @@
 #include "Rendering/MeshBatch.h"
 #include "Shader/GlobalShader.h"
 #include "Resources/RenderTargetLayouts.h"
-#include "Rendering/PrimitiveSceneProxy.h"
+#include "Rendering/ParallelMeshBatchProvider.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshRendererShared.h"
 
@@ -19,8 +19,10 @@ namespace Durin::Tests
 		std::shared_ptr<const FUniformBuffer> DeformationUniform;
 		bool bCustom = false;
 		bool bForwardOnly = false;
+		bool bGBufferOnly = false;
 		auto GetFactoryKey() const -> FXxHash64 override
 		{
+			if (bGBufferOnly) return FXxHash64::HashBuffer("GBufferOnlyQualification", sizeof("GBufferOnlyQualification") - 1);
 			if (bForwardOnly) return FXxHash64::HashBuffer("ForwardOnlyQualification", sizeof("ForwardOnlyQualification") - 1);
 			return FXxHash64::HashBuffer(bCustom ? "QualificationVertexFactory" : "LocalVertexFactory",
 				bCustom ? sizeof("QualificationVertexFactory") - 1 : sizeof("LocalVertexFactory") - 1);
@@ -117,7 +119,7 @@ namespace Durin::Tests
 		}
 	};
 
-	class FProceduralProxy final : public FPrimitiveSceneProxy
+	class FProceduralProxy final : public FParallelMeshBatchProvider
 	{
 	public:
 		FProceduralGeometry Geometry;

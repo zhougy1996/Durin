@@ -423,6 +423,15 @@ namespace Durin
 		return MaterialInputs;
 	}
 
+	static auto MakePrimitiveFlags(const FPrimitiveSceneInfo& Info) -> FPrimitiveFlagsCompact
+	{
+		const auto& Participation = Info.GetProxy().GetRenderParticipation();
+		return {.bVisible = Info.IsVisible(),
+			.bRenderInMainPass = Participation.bRenderInMainPass,
+			.bCastShadow = Participation.bCastShadow,
+			.bHasStaticMeshes = bool(Info.GetStaticMeshes())};
+	}
+
 	auto FPrimitiveSceneInfo::AddStaticMeshes() -> void
 	{
 		struct FBatchingSPDI final : FStaticPrimitiveDrawInterface
@@ -461,9 +470,20 @@ namespace Durin
 			if (!PrimitiveUniformBuffer) PrimitiveUniformBuffer = FUniformBuffer::Create();
 			UpdateUniformBuffer(FRHICommandListImmediate::Get());
 		}
-		if (PDI.List.Meshes.empty()) { StaticMeshes.reset(); return; }
-		if (auto LODs = Proxy->CaptureLODSelection_RenderThread()) PDI.List.LODs = std::move(*LODs);
-		StaticMeshes = std::make_shared<const FStaticMeshBatchList>(std::move(PDI.List));
+		if (PDI.List.Meshes.empty()) StaticMeshes.reset();
+		else
+		{
+			if (auto LODs = Proxy->CaptureLODSelection_RenderThread()) PDI.List.LODs = std::move(*LODs);
+			StaticMeshes = std::make_shared<const FStaticMeshBatchList>(std::move(PDI.List));
+		}
+		if (Scene && IsIndexValid())
+		{
+			auto& Flags = Scene->PrimitiveFlagsCompact[PackedIndex];
+			const auto Previous = Flags;
+			Flags = MakePrimitiveFlags(*this);
+			Flags.bCanBeOccluded = Previous.bCanBeOccluded;
+			Flags.bHasStableDepth = Previous.bHasStableDepth;
+		}
 	}
 
 	void FPrimitiveSceneInfo::UpdateUniformBuffer(FRHICommandListBase& Commands)
@@ -630,7 +650,7 @@ namespace Durin
 		GPUScene->UpdateCPUData();
 	}
 
-	auto FScene::UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> void
+	auto FScene::UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> Tasks::FTask
 	{
 		require(Graph.GetState() == ERDGBuilderState::Building);
 		WaitForCacheMeshDrawCommandsTask();
@@ -638,9 +658,9 @@ namespace Durin
 		UpdateSceneUniformBuffers(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread().Device);
 		UpdateAllPrimitiveSceneInfos();
 		const auto Config = Resources.GetPreparationConfig_RenderThread(GetFeatureLevel());
-		if (!Config.Version) return;
+		if (!Config.Version) return {};
 		auto& Storage = GetCachedMeshDrawCommands(FRHICommandListImmediate::Get(), Resources.Coordinator.GetGeneration_RenderThread());
-		Storage.CacheMeshDrawCommands(Graph, *this, UpdateStaticMeshes(), Config);
+		return Storage.CacheMeshDrawCommands(Graph, *this, UpdateStaticMeshes(), Config);
 	}
 
 	auto FScene::UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>
@@ -736,7 +756,7 @@ namespace Durin
 		}
 		Primitives.push_back(&Info);
 		PrimitiveBounds.push_back({FBoxSphereBounds(Info.GetWorldBounds())});
-		PrimitiveFlagsCompact.push_back({Info.IsVisible()});
+		PrimitiveFlagsCompact.push_back(MakePrimitiveFlags(Info));
 		CheckPrimitiveArrays();
 	}
 
@@ -831,7 +851,14 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		for (size_t Index = NumOcclusionFlagsReady; Index < Primitives.size(); ++Index)
-			PrimitiveFlagsCompact[Index].bCanBeOccluded = Primitives[Index]->GetProxy().CanBeOccluded();
+		{
+			auto& Flags = PrimitiveFlagsCompact[Index];
+			const auto& Proxy = Primitives[Index]->GetProxy();
+			Flags.bCanBeOccluded = Flags.bRenderInMainPass && Proxy.CanBeOccluded();
+			// A custom receiver opting into tests does not certify its depth writes.
+			Flags.bHasStableDepth = Flags.bCanBeOccluded && (typeid(Proxy) == typeid(FStaticMeshSceneProxy)
+				|| typeid(Proxy) == typeid(FInstancedStaticMeshSceneProxy));
+		}
 		NumOcclusionFlagsReady = Primitives.size();
 	}
 

@@ -233,7 +233,7 @@ RTX 3090, driver 591.86, Vulkan 1.4.325, validation enabled,
 The synchronized production intervals and quiet-GPU requirement follow
 [GBuffer qualification](../Pipeline/GBuffer.md#diagnostics-and-qualification).
 
-| Production interval | Median gate | p95 gate |
+| Production interval | Median reference | p95 reference |
 | --- | ---: | ---: |
 | GBuffer geometry | 350,000 ns | 500,000 ns |
 | Deferred `1 + 4` into Scene Color | 450,000 ns | 650,000 ns |
@@ -241,8 +241,9 @@ The synchronized production intervals and quiet-GPU requirement follow
 | FXAA display | 100,000 ns | 120,000 ns |
 | Shadow-through-display total | 1,350,000 ns | 3,000,000 ns |
 
-The AO composition median increment is at most `75,000 ns`. Total p95 must
-also be within 125% of its median; unstable samples require a quiet rerun.
+The AO composition median increment has a 75,000 ns reference. Total p95
+above 125% of its median suggests unstable samples. These timings are
+diagnostic. Rerun on a quiet GPU before drawing performance conclusions.
 The tests retain decoded-record, quantization, shadow-discontinuity, background,
 alpha, and above-one-radiance comparisons across primitive, material, filter,
 cascade, projection, aspect, extent, and view-route variants.

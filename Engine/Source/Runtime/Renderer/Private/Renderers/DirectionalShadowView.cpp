@@ -7,6 +7,7 @@
 #include "RHIResources.h"
 #include "Scene.h"
 #include "SceneInfo.h"
+#include "Rendering/ParallelMeshBatchProvider.h"
 
 namespace Durin
 {
@@ -649,6 +650,7 @@ namespace Durin
 			const auto* Info = Primitives[Index];
 			check(Info != nullptr);
 			if (Info == nullptr) continue;
+			if (!Flags[Index].bCastShadow) continue;
 			++Result.UniqueSubmitted;
 			if (!Flags[Index].bVisible)
 			{
@@ -659,6 +661,8 @@ namespace Durin
 				++Result.UniqueEligibleSplineMeshes;
 			else if (Info->GetKind() == EPrimitiveSceneProxyKind::StaticMesh)
 				++Result.UniqueEligibleStaticMeshes;
+			const bool bThreadBound = !Flags[Index].bHasStaticMeshes
+				&& !dynamic_cast<const FParallelMeshBatchProvider*>(&Info->GetProxy());
 			std::array<std::optional<FProjectedCasterBox>, DirectionalShadowCascadeCount> ProjectedBoxes;
 			if (!bDisableCulling && ProjectionCount > 0)
 			{
@@ -680,6 +684,7 @@ namespace Durin
 				if (Classification == EDirectionalShadowBoundsClassification::Outside)
 					continue;
 				auto& Candidates = Result.Cascades[CascadeIndex];
+				if (bThreadBound) Candidates.ThreadBoundIndices.push_back(static_cast<uint32>(Candidates.SceneInfos.size()));
 				Candidates.SceneInfos.push_back(Info);
 				if (Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback)
 					++Candidates.InvalidBoundsFallbacks;
