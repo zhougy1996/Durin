@@ -17,7 +17,9 @@ namespace Durin
 		ENGINE_API FTextureCubeResource(
 			FTextureReference* InTextureReference,
 			std::shared_ptr<const FTextureCubePlatformData> InPlatformData);
+		ENGINE_API explicit FTextureCubeResource(FTextureReference* InTextureReference);
 		ENGINE_API ~FTextureCubeResource() override;
+		auto IsProxy() const -> bool override { return bProxy; }
 
 		ENGINE_API auto InitRHI(FRHICommandListBase& RHICmdList) -> void override;
 		auto GetFriendlyName() const -> std::string override
@@ -26,6 +28,7 @@ namespace Durin
 		}
 
 	private:
+		const bool bProxy = false;
 		std::shared_ptr<const FTextureCubePlatformData> PlatformData;
 	};
 }

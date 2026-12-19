@@ -42,7 +42,7 @@ namespace Durin::MaterialEditor
 			if (!Asset) continue;
 			if (!Asset->IsAsyncCacheComplete() || Asset->HasPendingRenderResourceInitialization()) continue;
 			const auto* Resource = Asset->GetResource();
-			if (!Resource) continue;
+			if (!Resource || Resource->IsProxy()) continue;
 			auto Allocation = Resource->GetTextureRHI_GameThread();
 			if (!Allocation) continue;
 			auto& Entry = Registrations[Allocation.GetReference()];

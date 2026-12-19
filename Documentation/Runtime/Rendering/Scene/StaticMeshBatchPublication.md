@@ -178,21 +178,19 @@ Only the pass selects the slot. Water depth and shading have independent
 slots. Wireframe receivers take the frame path.
 Publication validates the pipeline, factory and declaration. Selection
 checks the live list and input without reconstructing the pass description.
-A matching publication can exclude a pass explicitly through `ExcludedPasses`
-when a batch has no material use or the installed material is irrelevant.
-A rejected pass contributes no command. A missing pass bit alone cannot
-prove exclusion. A missing or incompatible publication still permits a
-frame build after ordinary pass admission. Invalidation clears both
-the negative decisions and the command indices.
+For a cacheable batch, registered cached pass and supported view mode,
+an empty slot contributes no draw. Pass rejection needs no separate bit.
+A later material or scene update can publish commands for the affected
+primitive even while it is hidden. Selection never requests a retry.
 Overlapping cascades share the scene command without a second per-view
 resource cache. Each keeps its own visibility, instance mapping and bias.
 
 The render thread checks the live owner, list, mesh index, vertex input,
-expression cache and exact submission buffer. It immediately adds the
-borrowed command to the visible pass. The scene keeps commands immutable
+and material uniform readiness. Publication owns binding identity.
+The render thread adds the borrowed command to the visible pass. The scene keeps commands immutable
 through culling and parallel recording. Recording finishes before removal,
-slot reuse or release. A binding miss queues a dynamic request in that
-pass. Each published static segment selects one element. Multi-element
+slot reuse or release. Only ineligible work queues a dynamic request.
+Each published static segment selects one element. Multi-element
 view batches use the [pass task and element mask](GPUScene.md) with
 frame-local storage. A dynamic build never writes a persistent slot.
 Scene changes drive republication. Scene update resets the

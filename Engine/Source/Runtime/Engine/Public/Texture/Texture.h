@@ -93,11 +93,11 @@ namespace Durin
 		{
 			return CookedPlatformData;
 		}
-		// Asynchronously uploads installed platform data; direct updates invalidate the prior allocation.
+		// Replaces the resource with installed data or a proxy during an asynchronous load.
 		ENGINE_API auto UpdateResource() -> void;
 		// Releases GPU resources while retaining CPU data, cache work and the reusable reference.
 		ENGINE_API auto ReleaseResource() -> void;
-		// GameThread-only borrowed render representation, valid until replacement or release.
+		// Borrowed on GameThread until replacement or release. Check IsProxy() for real content.
 		ENGINE_API auto GetResource() -> FTextureResource*;
 		ENGINE_API auto GetResource() const -> const FTextureResource*;
 
@@ -114,6 +114,7 @@ namespace Durin
 		// Family source commit only, after prior compilation has retired.
 		ENGINE_API auto AdoptBuildSource(FTextureSource Value) -> void;
 #endif
+		void InitPendingResource();
 		ENGINE_API auto InvalidateRenderResource() -> void;
 		// Restricted to family serializers and loaders.
 		auto GetMutableCookedPlatformData() -> FBulkData&
@@ -145,6 +146,7 @@ namespace Durin
 	private:
 
 
+		void InitTextureReference();
 		auto ReleaseRenderResources() -> void;
 		friend struct FTextureCookTestAccess;
 
@@ -152,7 +154,7 @@ namespace Durin
 		std::unique_ptr<FTextureReference> TextureReference;
 		std::unique_ptr<FTextureResource> RenderResource;
 		FRenderCommandFence ResourceFence;
-		bool bTextureReferenceInitializationQueued = false;
+		mutable FRenderCommandFence TextureReferenceFence;
 
 #if DURIN_WITH_EDITORONLY_DATA
 		DPROPERTY(EditorOnly)

@@ -7,6 +7,10 @@
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Private/NamedTaskThread.h"
 
+#include "RHI.h"
+#include "RHITextureReference.h"
+#include "TextureProxy.h"
+#include "RHITransition.h"
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
 #include "RenderResource.h"
@@ -16,8 +20,12 @@ namespace Durin
 {
 	namespace
 	{
+		std::array<FTextureRHIRef, static_cast<size_t>(ETextureProxy::Count)> TextureProxies;
+
 		auto CheckRenderingThreadShutdown() -> void
 		{
+			TextureProxies = {};
+			FRHITextureReference::DefaultTexture = nullptr;
 			const bool bResourcesReleased =
 				ValidateRenderResourceShutdown_RenderThread();
 			FRHICommandListImmediate::Get().ImmediateFlush(
@@ -233,9 +241,46 @@ namespace Durin
 		}
 	} // namespace FFrameSync
 
+	auto GetTextureProxy_RenderThread(FRHICommandListImmediate& Commands,
+		ETextureProxy Kind) -> const FTextureRHIRef&
+	{
+		check(IsInRenderingThread() && Kind < ETextureProxy::Count);
+		auto& Texture = TextureProxies[static_cast<size_t>(Kind)];
+		if (Texture) return Texture;
+
+		using FPixel = std::array<uint8, 4>;
+		constexpr FPixel Light{200, 200, 200, 128}, Dark{128, 128, 128, 128};
+		std::array<FPixel, 4> Pixels{Light, Dark, Dark, Light};
+		if (Kind == ETextureProxy::Normal) Pixels.fill({128, 128, 255, 255});
+		if (Kind == ETextureProxy::DataMask) Pixels.fill({0, 0, 0, 0});
+
+		const bool Cube = Kind == ETextureProxy::Cube;
+		auto Desc = Cube ? FRHITextureCreateDesc::CreateCube("AsyncCubeProxy").SetExtent(2).SetFormat(EPixelFormat::RGBA8_UNORM)
+			: FRHITextureCreateDesc::Create2D("AsyncTextureProxy", 2, 2, EPixelFormat::RGBA8_UNORM);
+		Texture = GDynamicRHI->RHICreateTexture(Commands, Desc.SetFlags(ETextureCreateFlags::ShaderResource));
+		require(Texture);
+		const uint32 Slices = Cube ? TextureCubeFaceCount : 1;
+		for (uint32 Slice = 0; Slice < Slices; ++Slice)
+			Commands.UpdateTexture2D(Texture, 0, Slice, {0, 0, 0, 0, 2, 2}, 2 * sizeof(FPixel), std::as_bytes(std::span(Pixels)));
+		Commands.Transition(std::array{FRHITransitionInfo::Whole(
+			Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+		return Texture;
+	}
+
 	auto InitRenderingThread() -> void
 	{
 		RenderingThread.Start();
+		if (!GDynamicRHI) return;
+		EnqueueRenderCommand("InitTextureReferenceDefault", [](FRHICommandListImmediate& Commands) {
+			auto& Black = FRHITextureReference::DefaultTexture;
+			Black = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("DefaultBlack", 1, 1, EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::ShaderResource));
+			require(Black);
+			constexpr std::array<uint8, 4> Pixel{0, 0, 0, 255};
+			Commands.UpdateTexture2D(Black, 0, 0, {0, 0, 0, 0, 1, 1}, 4, std::as_bytes(std::span(Pixel)));
+			Commands.Transition(std::array{FRHITransitionInfo::Whole(
+				Black, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
+		});
 	}
 
 	auto ShutdownRenderingThread() -> void

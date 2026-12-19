@@ -1648,7 +1648,6 @@ namespace Durin
 	struct FRHIUniformBufferResource
 	{
 		ERHIBindingType Type = ERHIBindingType::Texture;
-		uint32 FallbackResourceIndex = INDEX_NONE_U32;
 		std::string StaticMemberName;
 		auto operator==(const FRHIUniformBufferResource&) const -> bool = default;
 	};

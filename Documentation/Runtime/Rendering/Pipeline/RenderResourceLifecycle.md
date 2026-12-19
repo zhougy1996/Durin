@@ -41,6 +41,18 @@ has finished. Producers must stop publication, enqueue release, and preserve
 their storage until that cleanup boundary; releasing an RHI reference alone
 does not authorize immediate C++ destruction.
 
+With an active RHI, RenderCore installs a single black 2D texture before
+reference initialization and releases it before the final RHI flush.
+`FTextureReference::InitRHI` creates the counted RHI handle with this target.
+`ReleaseRHI` resets the target and drops the owner's handle. Renderer owns
+the typed material defaults, including the white and black cubes.
+
+RenderCore creates shared loading textures on first use and releases them
+before the final RHI flush. Pending 2D and cube loads own distinct resource
+objects sharing those allocations. Proxy and real objects use the same
+initialization, publication, fence and release path. Fixed-input readers
+check `IsProxy()` before consuming a completed resource.
+
 Texture assets apply this rule to their stable `FTextureReference` and concrete
 `FTextureResource` ownership. Their publication, replacement, invalidation, and
 asset diagnostics are defined by [Texture System](../../Assets/Families/TextureSystem.md).
@@ -120,9 +132,9 @@ next use, preserving the shutdown requirement of an empty registry.
   own copied update bytes and binding payloads until replay, and native allocation
   retirement follows GPU completion. Renderer does not retain historical Uniform
   snapshots or reference-counted binding packets.
-- Texture native replacement may occur without a material publication. Material
-  Uniform resource members preserve TextureReference identity and per-member
-  fallback resources until recording resolves the current target. Same-layout
+- Resident 2D and cube material fields retain stable texture references.
+  Recording resolves the current allocation. Queue a compatible replacement
+  before the next draw using an existing binding. Same-layout
   resource-table updates preserve cached draw bindings. Layout/Shader changes
   retire affected primitive slots through their owning Scene before replacement.
   No global invalidation delegate or per-frame subscription participates.

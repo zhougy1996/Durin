@@ -56,11 +56,9 @@ namespace Durin
 				Color, TextureCubeFaceCount);
 		};
 		constexpr std::array<uint8, 4> WhiteColor{255, 255, 255, 255};
-		constexpr std::array<uint8, 4> BlackColor{0, 0, 0, 255};
 		White = Solid2D("DefaultWhite", EPixelFormat::RGBA8_UNORM, WhiteColor);
-		Black = Solid2D("DefaultBlack", EPixelFormat::RGBA8_UNORM, BlackColor);
 		FlatNormal = Solid2D("DefaultFlatNormal", EPixelFormat::RGBA32_FLOAT, std::array{0.5f, 0.5f, 1.0f, 1.0f});
-		BlackCube = SolidCube("DefaultBlackCube", BlackColor);
+		BlackCube = SolidCube("DefaultBlackCube", {0, 0, 0, 255});
 		WhiteCube = SolidCube("DefaultWhiteCube", WhiteColor);
 		ShadowDepth = CreateShadowDepthTexture(CommandList, "DefaultShadowDepth");
 	}
@@ -72,7 +70,7 @@ namespace Durin
 		switch (Texture)
 		{
 		case EDefaultTexture::White: return White;
-		case EDefaultTexture::Black: return Black;
+		case EDefaultTexture::Black: return FRHITextureReference::DefaultTexture;
 		case EDefaultTexture::FlatNormal: return FlatNormal;
 		}
 		return White;
@@ -95,10 +93,9 @@ namespace Durin
 	{
 		check(IsInRenderingThread());
 		White = nullptr;
-		Black = nullptr;
 		FlatNormal = nullptr;
-		BlackCube = nullptr;
 		WhiteCube = nullptr;
+		BlackCube = nullptr;
 		ShadowDepth = nullptr;
 	}
 
@@ -118,22 +115,6 @@ namespace Durin
 	{
 		check(IsInRenderingThread());
 		return GetDefaultTextureResources().Get_RenderThread(Texture);
-	}
-
-	auto ResolveTexture_RenderThread(
-		const FRHITextureReferenceRef& TextureReference,
-		EDefaultTexture Fallback) -> FRHITexture*
-	{
-		check(IsInRenderingThread());
-		if (TextureReference != nullptr)
-		{
-			if (FRHITexture* Texture =
-					TextureReference->GetReferencedTexture_RenderThread())
-			{
-				return Texture;
-			}
-		}
-		return GetDefaultTexture_RenderThread(Fallback);
 	}
 
 	auto GetDefaultCubeTexture_RenderThread() -> FRHITexture*

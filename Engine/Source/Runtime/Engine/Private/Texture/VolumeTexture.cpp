@@ -165,7 +165,7 @@ namespace Durin
 		FTextureReference* TextureReference)
 		-> std::unique_ptr<FTextureResource>
 	{
-		check(PlatformData && PlatformData->IsValid());
+		if (!HasPlatformData()) return {};
 		return std::make_unique<FVolumeTextureResource>(TextureReference,
 			PlatformData);
 	}

@@ -21,7 +21,6 @@ namespace Durin
 
 	private:
 		FTextureRHIRef White;
-		FTextureRHIRef Black;
 		FTextureRHIRef FlatNormal;
 		FTextureRHIRef BlackCube;
 		FTextureRHIRef WhiteCube;

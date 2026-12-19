@@ -111,6 +111,7 @@ namespace Durin
 			void TearDown() override
 			{
 				FlushRenderingCommands();
+				FRHITextureReference::DefaultTexture = nullptr;
 				DrainDeferredRHIResources();
 				EXPECT_EQ(GetNumInitializedRenderResources(), 0u);
 				EXPECT_EQ(GetNumPendingRenderResourceCleanup(), 0u);
@@ -122,7 +123,11 @@ namespace Durin
 	{
 		EXPECT_FALSE(FSimpleElementTexture::FromTextureReference({}).IsValid());
 		FTextureRHIRef Fallback(new FTestTexture(std::make_shared<FTextureLifetimeEvents>()));
-		FTextureReference Reference(Fallback);
+		FRHITextureReference::DefaultTexture = Fallback;
+		FTextureReference Reference;
+		EXPECT_FALSE(Reference.GetTextureReferenceRHI());
+		Reference.BeginInit_GameThread();
+		FlushRenderingCommands();
 		const auto& RHI = Reference.GetTextureReferenceRHI();
 		const auto InitialCount = RHI->GetRefCount();
 		{
@@ -140,6 +145,9 @@ namespace Durin
 			EXPECT_EQ(RHI->GetRefCount(), InitialCount + 2);
 		}
 		EXPECT_EQ(RHI->GetRefCount(), InitialCount);
+		Reference.BeginRelease_GameThread();
+		FlushRenderingCommands();
+		EXPECT_FALSE(Reference.GetTextureReferenceRHI());
 	}
 
 	TEST_F(FTextureReferenceTests,
@@ -151,27 +159,17 @@ namespace Durin
 		FTextureRHIRef Fallback(new FTestTexture(FallbackEvents));
 		FTextureRHIRef OldTexture(new FTestTexture(OldEvents));
 		FTextureRHIRef NewTexture(new FTestTexture(NewEvents));
-		FTextureReference Reference(Fallback);
+		FRHITextureReference::DefaultTexture = Fallback;
+		FTextureReference Reference;
+		EXPECT_FALSE(Reference.GetTextureReferenceRHI());
+		Reference.BeginInit_GameThread();
+		FlushRenderingCommands();
 		FRHITextureReferenceRef ConsumerReference =
 			Reference.GetTextureReferenceRHI();
 		ASSERT_NE(ConsumerReference, nullptr);
 		EXPECT_EQ(ConsumerReference->GetResourceType(),
 			ERHIResourceType::TextureReference);
 
-		Reference.BeginInit_GameThread();
-		FlushRenderingCommands();
-		EXPECT_EQ(ResolveTexture(ConsumerReference), Fallback.GetReference());
-		ENQUEUE_RENDER_COMMAND(ClearTextureReferenceTest)(
-			[&Reference](FRHICommandListImmediate&) {
-				Reference.Clear_RenderThread();
-			});
-		FlushRenderingCommands();
-		EXPECT_EQ(ResolveTexture(ConsumerReference), nullptr);
-		ENQUEUE_RENDER_COMMAND(ResetTextureReferenceFallbackTest)(
-			[&Reference](FRHICommandListImmediate&) {
-				Reference.ResetToFallback_RenderThread();
-			});
-		FlushRenderingCommands();
 		EXPECT_EQ(ResolveTexture(ConsumerReference), Fallback.GetReference());
 
 		auto OldResource = std::make_unique<FTestTextureResource>(
@@ -224,7 +222,8 @@ namespace Durin
 		{
 			const auto Events = std::make_shared<FTextureLifetimeEvents>();
 			FTextureRHIRef Fallback(new FTestTexture(Events));
-			auto Reference = std::make_unique<FTextureReference>(Fallback);
+			FRHITextureReference::DefaultTexture = Fallback;
+			auto Reference = std::make_unique<FTextureReference>();
 			Reference->BeginInit_GameThread();
 			FlushRenderingCommands();
 			FRHITextureReferenceRef ConsumerReference =
@@ -233,6 +232,7 @@ namespace Durin
 			Reference->BeginRelease_GameThread();
 			FlushRenderingCommands();
 			Reference.reset();
+			FRHITextureReference::DefaultTexture = nullptr;
 			Fallback = nullptr;
 			bool bDestroyedDuringFinalRelease = true;
 

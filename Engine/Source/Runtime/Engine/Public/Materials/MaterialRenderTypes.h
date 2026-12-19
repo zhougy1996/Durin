@@ -135,7 +135,7 @@ namespace Durin
 		}
 		auto IsUpToDate(const FMaterialShaderMap* Map) const -> bool;
 		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
-			std::span<FRHIResource* const> Resources = {}, std::span<const FRHIUniformBufferResource> Members = {}) -> bool;
+			std::span<FRHIResource* const> Resources = {}, std::span<const FRHIUniformBufferResource> Members = {}) -> void;
 	private:
 		std::shared_ptr<const FMaterialShaderMap> CachedShaderMap;
 	};

@@ -70,7 +70,7 @@ namespace Durin
 		ENGINE_API auto ReleaseRHI() -> void override;
 		ENGINE_API static auto ReleaseRHIForAllResources() -> void;
 		ENGINE_API static void UpdateDeferredCachedUniformExpressions(FRHICommandListImmediate& Commands,
-			const std::function<bool(const FMaterial&, FUniformExpressionCache&)>& Publish);
+			const std::function<void(const FMaterial&, FUniformExpressionCache&)>& Publish);
 		auto GetFriendlyName() const -> std::string override { return "MaterialRenderProxy"; }
 
 		ENGINE_API auto AddRef() const -> uint32;

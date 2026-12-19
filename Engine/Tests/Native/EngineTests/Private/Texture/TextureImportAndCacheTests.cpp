@@ -82,7 +82,6 @@ TEST(FTexture2DTests, ImportsSourceAndBuildsIndependentPlatformData)
 	const Durin::FTexturePlatformData* PlatformData = Result.Asset->GetPlatformData();
 	ASSERT_TRUE(SourceData.IsValid());
 	ASSERT_NE(PlatformData, nullptr);
-	EXPECT_NE(Result.Asset->GetTextureReferenceRHI(), nullptr);
 	EXPECT_TRUE(Result.Asset->HasPlatformData());
 	EXPECT_TRUE(SourceData.HasTransparency());
 	EXPECT_EQ(SourceData.GetWidth(), 2u);

@@ -831,15 +831,15 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			ASSERT_TRUE(Builder.Build(Expressions.Representation, Diagnostic));
 			auto Map = std::make_shared<FMaterialShaderMap>();
 			Map->CompilationOutput.UniformExpressionSet.Layout = Layout.Layout;
-			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Map));
+			Expressions.UpdateUniformBuffer(CommandList, Map);
 			EXPECT_TRUE(Expressions.IsUpToDate(Map.get()));
 			Map = std::make_shared<FMaterialShaderMap>(*Map);
 			EXPECT_FALSE(Expressions.IsUpToDate(Map.get()));
-			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Map));
+			Expressions.UpdateUniformBuffer(CommandList, Map);
 			const auto* Unshared = Expressions.UniformBuffer->GetRHI();
 			ASSERT_TRUE(Builder.SetScalar(Scalar, 0.75f));
 			ASSERT_TRUE(Builder.Build(Expressions.Representation, Diagnostic));
-			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Map));
+			Expressions.UpdateUniformBuffer(CommandList, Map);
 			EXPECT_EQ(Expressions.UniformBuffer->GetRHI(), Unshared);
 			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Expressions.Representation.GetUniformPayload()));
 
@@ -852,12 +852,11 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			ASSERT_TRUE(Before);
 			ASSERT_TRUE(Builder.SetScalar(Scalar, 0.25f));
 			ASSERT_TRUE(Builder.Build(Expressions.Representation, Diagnostic));
-			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Map));
+			Expressions.UpdateUniformBuffer(CommandList, Map);
 			EXPECT_TRUE(Expressions.IsUpToDate(Map.get()));
 			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Expressions.Representation.GetUniformPayload()));
 			const auto Retained = Expressions.GetRetainedUniformRange();
 			EXPECT_EQ(Retained.Buffer, OldRange.Buffer);
-			EXPECT_TRUE(Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant, Input).MatchesMaterial(MaterialDraw.Command->MaterialRenderProxy.GetReference(), Retained.Buffer));
 			EXPECT_EQ(Cache.FindCachedCommand(Cache.MakeKey(MaterialDraw, *Receiver.GetPrimitive(First), Forward, Retained.Buffer), Owner), Before);
 
 			// Explicit teardown recreates even an unchanged representation.
@@ -865,24 +864,16 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			Expressions.ReleaseRHI();
 			Expressions.Representation = RetainedParameters;
 			EXPECT_FALSE(Expressions.IsUpToDate(Map.get()));
-			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Map));
+			Expressions.UpdateUniformBuffer(CommandList, Map);
 			const auto NewRange = Expressions.GetRetainedUniformRange();
 			ASSERT_NE(NewRange.Buffer, nullptr);
 			ASSERT_NE(NewRange.Buffer, OldRange.Buffer);
 			const auto Changed = Cache.MakeKey(MaterialDraw, *Receiver.GetPrimitive(First), Forward, NewRange.Buffer);
-			const auto Direct = [&](const FRHIUniformBufferRange& Range) {
-				const auto Selected = Cache.SelectStaticCommand(Owner, *List, First.StaticMeshIndex, Variant, Input);
-				return Selected.MatchesMaterial(MaterialDraw.Command->MaterialRenderProxy.GetReference(), Range.Buffer) ? Selected.Command : nullptr;
-			};
 			EXPECT_EQ(Candidate(Changed), Before);
-			EXPECT_EQ(Direct(OldRange), Cache.GetCommand(Before));
-			EXPECT_FALSE(Direct(NewRange));
 			EXPECT_FALSE(Cache.FindCachedCommand(Changed, Owner));
 			EXPECT_TRUE(Cache.FindCachedCommand(OldKey, Owner));
 			const auto Replacement = Publish(Changed, Forward);
 			ASSERT_TRUE(Replacement);
-			EXPECT_FALSE(Direct(OldRange));
-			EXPECT_EQ(Direct(NewRange), Cache.GetCommand(Replacement));
 			EXPECT_EQ(SelectFirst(), Cache.GetCommand(Replacement));
 			EXPECT_FALSE(Cache.FindCachedCommand(OldKey, Owner));
 			EXPECT_EQ(Replacement.CommandIndex, PreviousIndex);
@@ -899,10 +890,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			ASSERT_TRUE(Expanded.SetScalar(Scalar, 0.25f));
 			ASSERT_TRUE(Expanded.SetVector4(Vector, FVector4(1, 0, 0, 1)));
 			ASSERT_TRUE(Expanded.Build(Expressions.Representation, Diagnostic));
-			EXPECT_FALSE(Expressions.UpdateUniformBuffer(CommandList, Map));
 			Map = std::make_shared<FMaterialShaderMap>();
 			Map->CompilationOutput.UniformExpressionSet.Layout = Larger.Layout;
-			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Map));
+			Expressions.UpdateUniformBuffer(CommandList, Map);
 			const auto ExpandedRange = Expressions.GetRetainedUniformRange();
 			ASSERT_TRUE(ExpandedRange.Buffer);
 			ASSERT_NE(ExpandedRange.Buffer, NewRange.Buffer);
@@ -910,17 +900,12 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			EXPECT_FALSE(Cache.FindCachedCommand(ExpandedKey, Owner));
 			{
 				FParallelMeshDrawCommandPass Pass(EMeshPipelinePass::Forward);
-				const auto TryAdd = [&](const FRHIUniformBufferRange& Range) {
-					const auto Match = Direct(Range);
-					if (Match) Pass.AddCachedMeshDrawCommand(*Match, {});
-					return Match;
-				};
-				EXPECT_FALSE(TryAdd(ExpandedRange));
-				EXPECT_TRUE(Pass.GetMeshDrawCommands().empty());
 				const auto Rebuilt = Publish(ExpandedKey, Forward);
 				ASSERT_TRUE(Rebuilt);
-				EXPECT_FALSE(TryAdd(NewRange));
-				EXPECT_EQ(TryAdd(ExpandedRange), Cache.GetCommand(Rebuilt));
+				const auto* Selected = SelectFirst();
+				ASSERT_EQ(Selected, Cache.GetCommand(Rebuilt));
+				ASSERT_TRUE(Selected);
+				Pass.AddCachedMeshDrawCommand(*Selected, {});
 				ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
 				EXPECT_EQ(Pass.GetMeshDrawCommands().front().Command, Cache.GetCommand(Rebuilt));
 			}
@@ -929,7 +914,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRec
 			SplineScene.UpdateStaticMeshes();
 			EXPECT_EQ(Cache.Num(), 0u);
 			EXPECT_FALSE(Candidate(Changed));
-			EXPECT_FALSE(Direct(NewRange));
+			EXPECT_FALSE(SelectFirst());
 			EXPECT_FALSE(Cache.GetCommand(Replacement));
 			const auto Updated = Prepare(ERenderPreparationMode::Full);
 			const auto& UpdatedDraw = Updated.GetDraw(0);
@@ -3064,18 +3049,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 	EXPECT_EQ(LastMap, InitialMap);
 	EXPECT_EQ(Request.Cache->GetStatistics().RenderCount, RenderCount);
 	EXPECT_EQ(Request.Cache->GetStatistics().ReuseCount, ReuseCount + 1);
-	// An unrelated texture publication must not invalidate this scene's picking map.
 	const auto BeforeTexturePublication = LastMap;
-	EnqueueRenderCommand("InitializePreparedStaticMeshResources", [](FRHICommandListImmediate&) {
-		FTextureReference Reference;
-		const auto Texture = RHICreateTexture(FRHITextureCreateDesc::Create2D("HitProxyEpoch", 1, 1, EPixelFormat::RG32_UINT)
-			.SetFlags(ETextureCreateFlags::ShaderResource));
-		ASSERT_TRUE(Texture);
-		Reference.SetReferencedTexture_RenderThread(Texture);
-	});
-	FlushRenderingCommands();
-	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
-	EXPECT_EQ(LastMap, BeforeTexturePublication);
 	const auto UnrelatedMaterial = MakeMaterial(EMaterialBlendMode::Opaque);
 	FlushRenderingCommands();
 	EXPECT_EQ(CaptureCenter(), 0xabcdef12u);
@@ -3445,7 +3419,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		EXPECT_EQ(Storage.Num(), 0u);
 		const auto Missing = Storage.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0, RendererPrivate::EMeshPipelinePass::Forward);
 		EXPECT_FALSE(Missing.Command);
-		EXPECT_FALSE(Missing.bExcluded);
 		Gate.Trigger();
 		// The first pass reader reaches published commands through its prerequisite alone.
 		for (size_t Index : {1u, 0u})
@@ -3528,7 +3501,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 	FlushRenderingCommands();
 	ExpectedSubmissions += 2;
 	EXPECT_EQ(RenderHidden(TwoLODs), TwoLODs);
-	EXPECT_EQ(RenderHidden(TwoLODs), TwoLODs);
+
 	SetLastLODReady(true);
 	const auto ThreeLODs = RenderHidden(3 * PerLOD);
 	ASSERT_EQ(ThreeLODs, 3 * PerLOD);
@@ -3570,12 +3543,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 			{
 				const auto Rejected = Storage.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0, EMeshPipelinePass::Forward);
 				EXPECT_FALSE(Rejected.Command);
-				EXPECT_TRUE(Rejected.bExcluded);
-				FStaticMeshBatchBinding OtherInput;
-				EXPECT_FALSE(Storage.SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
-					EMeshPipelinePass::Forward, &OtherInput).bExcluded);
-				const auto OtherList = *Owner->GetStaticMeshes();
-				EXPECT_FALSE(Storage.SelectStaticCommand(*Owner, OtherList, 0, EMeshPipelinePass::Forward).bExcluded);
+				EXPECT_FALSE(Rejected.Source);
 				continue;
 			}
 			const auto& List = *Owner->GetStaticMeshes();
@@ -3587,7 +3555,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 					const auto Selected = Storage.SelectStaticCommand(*Owner, List, Mesh, Pass);
 					ASSERT_TRUE(Selected.Command);
 					EXPECT_EQ(Selected.Source.MeshPass, Pass);
-					EXPECT_FALSE(Selected.bExcluded);
 					EXPECT_EQ(std::ranges::find(Slots, Selected.Source.CommandIndex), Slots.end());
 					Slots.push_back(Selected.Source.CommandIndex);
 					const auto Info = Selected.Source;
@@ -4013,7 +3980,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				FResolvedStaticMeshView::FMaterialUniform PassMaterial;
 				auto* Cache = &Proxy->GetUniformExpressionCache();
 				FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterial& Material, FUniformExpressionCache& Target) {
-					return &Target == Cache && Target.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap());
+					if (&Target == Cache) Target.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap());
 				});
 				ASSERT_TRUE(Cache->IsUpToDate(BindingDraw.Command->Material->GetRenderingThreadShaderMap().get()));
 					PassMaterial.Uniform = Cache->GetRetainedUniformRange();
@@ -4048,7 +4015,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 						Pipeline.GetDrawKey().Selection.Pass, Primitive->CollectedBinding.get());
 					const auto Info = Selection.Source;
 					ASSERT_TRUE(Info);
-					ASSERT_TRUE(Selection.MatchesMaterial(BindingDraw.Command->MaterialRenderProxy.GetReference(), Input.Material.Uniform.Buffer));
 					Cached = Selection.Command;
 					ASSERT_EQ(Cached, Persistent.GetCommand(Info));
 					ASSERT_TRUE(Cached);

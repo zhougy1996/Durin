@@ -27,7 +27,7 @@ namespace Durin::TextureEditor
 			}
 			if (TextureCube->HasPendingRenderResourceInitialization()) return false;
 			const auto* Resource = TextureCube->GetResource();
-			if (!Resource || !Resource->GetTextureRHI_GameThread())
+			if (!Resource || Resource->IsProxy() || !Resource->GetTextureRHI_GameThread())
 			{
 				return std::unexpected("The TextureCube render resource is unavailable.");
 			}

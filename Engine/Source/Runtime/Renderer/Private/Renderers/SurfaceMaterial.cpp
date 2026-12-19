@@ -40,16 +40,15 @@ namespace Durin::RendererPrivate
 		// Samplers remain valid for the device lifetime, including across shader reloads.
 		std::unordered_map<FMaterialSamplerState, FSamplerRHIRef, FSamplerKeyHash> Samplers;
 
-		void EnsureSampler(const FMaterialSamplerState& Key)
+		auto GetSampler(const FMaterialSamplerState& Key) -> FRHISampler*
 		{
 			auto [Entry, Inserted] = Samplers.try_emplace(Key);
-			if (Inserted) Entry->second = RHICreateSampler(MakeMaterialSamplerDesc(Key));
-		}
-
-		auto FindSampler(const FMaterialSamplerState& Key) const -> FRHISampler*
-		{
-			const auto Entry = Samplers.find(Key);
-			return Entry == Samplers.end() ? nullptr : Entry->second.GetReference();
+			if (Inserted)
+			{
+				Entry->second = RHICreateSampler(MakeMaterialSamplerDesc(Key));
+				require(Entry->second);
+			}
+			return Entry->second.GetReference();
 		}
 	};
 
@@ -61,50 +60,50 @@ namespace Durin::RendererPrivate
 
 	FSurfaceMaterialResources::~FSurfaceMaterialResources() = default;
 
-	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> bool
+	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> void
 	{
 		const auto& Representation = Cache.Representation;
-		std::vector<FRHIResource*> Resources;
-		std::vector<FRHIUniformBufferResource> Members;
 		const auto Textures = Representation.GetResources();
 		const auto Samplers = Representation.GetSamplers();
 		const auto Fallbacks = Representation.GetTextureFallbacks();
-		const auto& Fields = Representation.GetLayout().Fields;
-		for (size_t Index = 0; Index < Textures.size(); ++Index)
+		std::vector<FRHIResource*> Resources(Textures.size() * 2);
+		std::vector<FRHIUniformBufferResource> Members(Resources.size());
+		for (const auto& Field : Representation.GetLayout().Fields)
 		{
-			FRHITexture* Texture = Textures[Index];
-			EDefaultTexture Fallback;
-			switch (Fallbacks[Index])
+			if (Field.Storage != EMaterialRenderFieldStorage::Resource) continue;
+			const auto Index = Field.CompactIndex;
+			const auto& Reference = Textures[Index];
+			const bool Cube = Field.Type == EMaterialRenderValueType::TextureCube;
+			const auto Dimension = Cube ? ETextureDimension::TextureCube : ETextureDimension::Texture2D;
+			auto* Actual = Reference ? Reference->GetReferencedTexture_RenderThread() : nullptr;
+			FRHITexture* Texture = Reference.GetReference();
+			if (!Actual || Reference->IsDefaultTexture() || Actual->GetDimension() != Dimension)
 			{
-			case EMaterialTextureFallback::White: Fallback = EDefaultTexture::White; break;
-			case EMaterialTextureFallback::Black: Fallback = EDefaultTexture::Black; break;
-			case EMaterialTextureFallback::FlatRGNormal: Fallback = EDefaultTexture::FlatNormal; break;
-			default: return false;
+				EDefaultTexture Fallback;
+				switch (Fallbacks[Index])
+				{
+				case EMaterialTextureFallback::White: Fallback = EDefaultTexture::White; break;
+				case EMaterialTextureFallback::Black: Fallback = EDefaultTexture::Black; break;
+				case EMaterialTextureFallback::FlatRGNormal: Fallback = EDefaultTexture::FlatNormal; break;
+				default: require(false); continue;
+				}
+				Texture = Cube ? DefaultTextures.GetCube_RenderThread(Fallback) : DefaultTextures.Get_RenderThread(Fallback);
+				require(Texture);
 			}
-			const auto Field = std::ranges::find_if(Fields, [&](const auto& V) {
-				return V.Storage == EMaterialRenderFieldStorage::Resource && V.CompactIndex == Index;
-			});
-			if (Field == Fields.end()) return false;
-			const bool Cube = Field->Type == EMaterialRenderValueType::TextureCube;
-			const auto* Actual = Texture ? Textures[Index]->GetReferencedTexture_RenderThread() : nullptr;
-			if (Actual && Actual->GetDimension() != (Cube ? ETextureDimension::TextureCube : ETextureDimension::Texture2D)) return false;
-			FRHITexture* FallbackTexture = Cube ? DefaultTextures.GetCube_RenderThread(Fallback) : DefaultTextures.Get_RenderThread(Fallback);
-			if (!Texture) Texture = FallbackTexture;
-			State->EnsureSampler(Samplers[Index]);
-			auto* Sampler = State->FindSampler(Samplers[Index]);
-			if (!Texture || !Sampler || !FallbackTexture) return false;
-			const uint32 FallbackIndex = static_cast<uint32>(Resources.size()) + 2;
-			Resources.insert(Resources.end(), {Texture, Sampler, FallbackTexture});
-			Members.insert(Members.end(), {{ERHIBindingType::Texture, FallbackIndex}, {ERHIBindingType::Sampler}, {ERHIBindingType::Texture}});
+
+			const uint32 Base = Index * 2;
+			Resources[Base] = Texture;
+			Resources[Base + 1] = State->GetSampler(Samplers[Index]);
+			Members[Base] = {ERHIBindingType::Texture};
+			Members[Base + 1] = {ERHIBindingType::Sampler};
 		}
-		return Cache.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap(), Resources, Members);
+		Cache.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap(), Resources, Members);
 	}
 
 	auto FSurfaceMaterialResources::GetFallbackSampler_RenderThread() -> FRHISampler*
 	{
 		check(IsInRenderingThread());
-		State->EnsureSampler({});
-		return State->FindSampler({});
+		return State->GetSampler({});
 	}
 
 	auto FSurfaceMaterialResources::ReleaseResources_RenderThread() -> void
@@ -215,8 +214,8 @@ namespace Durin::RendererPrivate
                     if (!ValidUniformRange(Range.Buffer, Range.Offset, Range.Size, E.ConstantBufferSize)) return false;
                     R.Resource = Range.Buffer; R.Offset = Range.Offset; R.Size = Range.Size;
                 } else if (E.Storage == FMaterialShaderBindingLayout::EStorage::Texture) {
-                    if (!Member(R, I * 3)) return false;
-                } else if (!Member(R, I * 3 + 1)) return false;
+                    if (!Member(R, I * 2)) return false;
+                } else if (!Member(R, I * 2 + 1)) return false;
                 if (!R.Resource) return false;
                 Resources.push_back(R);
             }
@@ -255,7 +254,7 @@ namespace Durin::RendererPrivate
 	void FSurfaceMaterialResources::UpdateDeferredMaterials(FRHICommandListImmediate& Commands)
 	{
 		FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterial& Material, FUniformExpressionCache& Cache) {
-			return Publish(Commands, Material, Cache);
+			Publish(Commands, Material, Cache);
 		});
 	}
 

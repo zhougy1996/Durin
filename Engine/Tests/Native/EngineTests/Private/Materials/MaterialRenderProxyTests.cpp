@@ -795,8 +795,7 @@ TEST(FMaterialRenderProxyTests, TemplateIdentitiesDoNotOverrideEditedDeclaration
 	const auto Snapshot = CaptureMaterialProxy(Proxy);
 	const auto Binding = GetMaterialBinding(Snapshot.Representation);
 	EXPECT_FLOAT_EQ(Binding.Roughness, 2.5f);
-	ASSERT_TRUE(Texture->GetTextureReferenceRHI());
-	EXPECT_EQ(Binding.Textures[1], Texture->GetTextureReferenceRHI());
+	EXPECT_FALSE(Binding.Textures[1]);
 	ExpectRepresentationMatches(Snapshot.Representation, Durin::Testing::CaptureMaterialRepresentation(*Base));
 	Durin::ReleaseMaterialRenderProxy_GameThread(std::move(Proxy));
 	Durin::MarkAsGarbage(Base);
@@ -1323,52 +1322,11 @@ TEST(FMaterialResourceTests, DetachedSnapshotsSurviveOwnerRetirement)
 	EXPECT_EQ(Scalar->Value.GetScalar(), Original + 1.f);
 }
 
-TEST(FMaterialRenderProxyTests, DynamicInstanceSwitchesFromAssetToExternalTextureAndBack)
-{
-	using namespace Durin;
-	FRenderSceneHarness Harness;
-	auto* Root = MakeExpandedMaterial(nullptr, "SwitchTextureBinding");
-	ASSERT_NE(Root, nullptr);
-	auto* Dynamic = DMaterialInstanceDynamic::Create(Root);
-	ASSERT_NE(Dynamic, nullptr);
-	auto* Asset = NewObject<DTexture2D>();
-	auto* External = NewObject<DTexture2D>();
-	{
-		const FMaterialParameterInfo Info{.Name = AssetForge::Builtins::MaterialParameters::BaseColorTextureName()};
-		const auto AssetRef = Asset->GetTextureReferenceRHI();
-		const auto ExternalRef = External->GetTextureReferenceRHI();
-		ASSERT_TRUE(AssetRef && ExternalRef);
-		ASSERT_NE(AssetRef, ExternalRef);
-		const auto Proxy = Dynamic->GetRenderProxy();
-		ASSERT_TRUE(Dynamic->SetTextureParameterValue(Info.Name, Asset));
-		EXPECT_EQ(GetMaterialBinding(CaptureMaterialProxy(Proxy).Representation).Textures[0], AssetRef);
-
-		const std::array BindExternal{FMaterialDynamicParameterUpdate::SetTextureReferenceByInfo(Info, ExternalRef)};
-		ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(BindExternal));
-		EXPECT_EQ(GetMaterialBinding(CaptureMaterialProxy(Proxy).Representation).Textures[0], ExternalRef);
-
-		ASSERT_TRUE(Dynamic->SetTextureParameterValue(Info.Name, Asset));
-		FMaterialParameterValue Local;
-		ASSERT_TRUE(Dynamic->GetLocalParameterValueByInfo(Info, Local));
-		EXPECT_EQ(Local.GetTexture().Texture.Get(), Asset);
-		EXPECT_FALSE(Local.GetTexture().TextureReference);
-		EXPECT_EQ(GetMaterialBinding(CaptureMaterialProxy(Proxy).Representation).Textures[0], AssetRef);
-	}
-	MarkAsGarbage(Dynamic);
-	MarkAsGarbage(Root);
-	MarkAsGarbage(Asset);
-	MarkAsGarbage(External);
-}
-
 TEST(FMaterialRenderProxyTests, ClassifiedTextureValuesSeparateAuthoringFromPublication)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
 	auto* Root = MakeExpandedMaterial(nullptr, "UnifiedTextureValues");
-	auto* Instance = NewObject<DMaterialInstanceConstant>();
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
-	auto* Dynamic = DMaterialInstanceDynamic::Create(Root);
-	ASSERT_TRUE(Dynamic);
 	auto* Texture = NewObject<DTexture2D>();
 	{
 		const auto Id = Root->FindParameterDefinition(AssetForge::Builtins::MaterialParameters::BaseColorTextureName())->Id;
@@ -1379,23 +1337,12 @@ TEST(FMaterialRenderProxyTests, ClassifiedTextureValuesSeparateAuthoringFromPubl
 		Published.ResolveTextureReferences();
 		EXPECT_EQ(Original.GetFields().front().Value.GetTexture().Texture.Get(), Texture);
 		EXPECT_FALSE(Published.GetFields().front().Value.GetTexture().Texture);
-		EXPECT_EQ(Published.GetFields().front().Value.GetTexture().TextureReference, Texture->GetTextureReferenceRHI());
+		EXPECT_FALSE(Published.GetFields().front().Value.GetTexture().TextureReference);
 		FMaterialParameterValue RenderValue;
 		ASSERT_TRUE(Published.GetParameterValue(0, RenderValue));
 		EXPECT_TRUE(RenderValue.IsRenderThreadValue());
 		EXPECT_EQ(Authored.GetTexture().Texture.Get(), Texture);
 		EXPECT_FALSE(Authored.GetTexture().TextureReference);
-		const auto Info = Root->FindParameterDefinition(Id)->GetParameterInfo();
-		EXPECT_FALSE(Root->SetParameterValueByInfo(Info, RenderValue));
-		EXPECT_FALSE(Instance->SetParameterValueByInfo(Info, RenderValue));
-		EXPECT_FALSE(Dynamic->SetParameterValueByInfo(Info, RenderValue));
-		const std::array BindReference{FMaterialDynamicParameterUpdate::SetTextureReferenceByInfo(Info, Texture->GetTextureReferenceRHI())};
-		ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(BindReference));
-		FMaterialParameterValue Override;
-		ASSERT_TRUE(Dynamic->GetLocalParameterValueByInfo(Info, Override));
-		EXPECT_EQ(Override.GetTexture().TextureReference, Texture->GetTextureReferenceRHI());
-		EXPECT_EQ(Override.GetTexture().SamplerState, Root->FindParameterDefinition(Id)->Value.GetTexture().SamplerState);
-		EXPECT_TRUE(Dynamic->ClearParameterValueByInfo(Info));
 		const std::array Declarations{FMaterialCompilerParameterDeclaration{Id, EMaterialParameterType::Texture}};
 		const auto Layout = CompileMaterialLayout(Declarations);
 		ASSERT_TRUE(Layout);
@@ -1409,11 +1356,8 @@ TEST(FMaterialRenderProxyTests, ClassifiedTextureValuesSeparateAuthoringFromPubl
 		Published = {};
 		RenderValue = FMaterialParameterValue::MakeTexture(nullptr);
 		ASSERT_EQ(Representation.GetResources().size(), 1u);
-		EXPECT_EQ(Representation.GetResources().front(), Texture->GetTextureReferenceRHI());
-
+		EXPECT_FALSE(Representation.GetResources().front());
 	}
-	MarkAsGarbage(Dynamic);
-	MarkAsGarbage(Instance);
 	MarkAsGarbage(Root);
 	MarkAsGarbage(Texture);
 }

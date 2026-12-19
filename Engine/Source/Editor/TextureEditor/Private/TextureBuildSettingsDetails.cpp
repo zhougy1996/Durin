@@ -79,7 +79,7 @@ namespace Durin::TextureEditor
 
 						const auto* Resource = Texture->GetResource();
 						const bool bPending = Texture->HasPendingRenderResourceInitialization();
-						DrawInfoRow("GPU Availability", Resource && !bPending && Resource->GetTextureRHI_GameThread()
+						DrawInfoRow("GPU Availability", Resource && !Resource->IsProxy() && !bPending && Resource->GetTextureRHI_GameThread()
 							? "Available" : "Unavailable");
 
 						DrawInfoRow("GPU Initialization", bPending

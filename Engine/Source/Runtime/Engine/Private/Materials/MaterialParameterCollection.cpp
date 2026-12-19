@@ -37,8 +37,8 @@ namespace Durin
 			FRDGBuilder::WaitForAsyncExecuteTask();
 			const auto Id = Entry.Layout.CollectionId;
 			const auto& Payload = Entry.Layout.DefaultPayload;
-			if (Payload.empty() || Entry.Uniform->Update(Commands, Payload)) CollectionDefaults[Id] = std::move(Entry);
-			else CollectionDefaults.erase(Id);
+			if (!Payload.empty()) Entry.Uniform->Update(Commands, Payload);
+			CollectionDefaults[Id] = std::move(Entry);
 		});
 	}
 

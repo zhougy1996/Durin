@@ -48,7 +48,7 @@ namespace Durin
 			}
 			if (Texture->HasPendingRenderResourceInitialization()) return std::nullopt;
 			const auto* Resource = Texture->GetResource();
-			if (!Resource || !Resource->GetTextureRHI_GameThread())
+			if (!Resource || Resource->IsProxy() || !Resource->GetTextureRHI_GameThread())
 			{
 				return std::unexpected("A referenced material texture render resource is unavailable.");
 			}

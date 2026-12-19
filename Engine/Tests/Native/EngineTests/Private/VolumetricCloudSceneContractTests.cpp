@@ -21,6 +21,7 @@
 #include "NativeDObjectTestSupport.h"
 #include "RendererModule.h"
 #include "RenderResource.h"
+#include "RHITextureReference.h"
 #include "Renderers/VolumetricCloudScenePreparation.h"
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"
@@ -338,6 +339,7 @@ TEST_F(FVolumetricCloudSceneContractTests,
 	Durin::FRendererModule Factory;
 	Durin::FScenePtr Owner = Factory.CreateScene();
 	auto& Scene = static_cast<Durin::FScene&>(*Owner);
+	Durin::FRHITextureReference::DefaultTexture = new FDeferredReadyCloudTexture();
 	Durin::FTextureReference BaseReference;
 	Durin::FTextureReference DetailReference;
 	BaseReference.BeginInit_GameThread();
@@ -372,6 +374,7 @@ TEST_F(FVolumetricCloudSceneContractTests,
 	Durin::FlushRenderingCommands();
 	BaseTexture = nullptr;
 	DetailTexture = nullptr;
+	Durin::FRHITextureReference::DefaultTexture = nullptr;
 }
 
 TEST_F(FVolumetricCloudSceneContractTests, ActorDuplicatePreservesAuthoredIntentAndPersistentIdentity)

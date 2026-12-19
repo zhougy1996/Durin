@@ -568,6 +568,7 @@ namespace Durin
 		if (!Manager) return std::unexpected(FTextureBuildOperationError{ETextureBuildOperationFailure::Unavailable});
 		auto Submitted = Manager->Submit(*this, std::move(Request), std::move(Completion));
 		if (!Submitted) return std::unexpected(ReportTextureCompilationFailure(Submitted.error()));
+		InitPendingResource();
 		return {};
 	}
 

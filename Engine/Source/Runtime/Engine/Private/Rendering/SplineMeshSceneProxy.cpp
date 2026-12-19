@@ -36,10 +36,10 @@ namespace Durin
 			return Result;
 		}
 
-		bool UpdateSplineUniform(FRHICommandListBase& Commands, FUniformBuffer& Buffer, const FSplineMeshParams& Params)
+		void UpdateSplineUniform(FRHICommandListBase& Commands, FUniformBuffer& Buffer, const FSplineMeshParams& Params)
 		{
 			const auto Uniform = MakeSplineMeshUniform(Params);
-			return Buffer.Update(Commands, std::as_bytes(std::span(&Uniform, 1)));
+			Buffer.Update(Commands, std::as_bytes(std::span(&Uniform, 1)));
 		}
 	}
 
@@ -79,7 +79,8 @@ namespace Durin
 		if (!InDynamicData.LocalBounds.bIsValid
 			|| !Math::IsFinite(InDynamicData.LocalBounds.Min)
 			|| !Math::IsFinite(InDynamicData.LocalBounds.Max)) return false;
-		if (!UniformBuffer || !UpdateSplineUniform(Commands, *UniformBuffer, InDynamicData.Params)) return false;
+		if (!UniformBuffer) return false;
+		UpdateSplineUniform(Commands, *UniformBuffer, InDynamicData.Params);
 		DynamicData = std::move(InDynamicData);
 		GeometryBindings.clear();
 		++AcceptedDynamicUpdateCount;

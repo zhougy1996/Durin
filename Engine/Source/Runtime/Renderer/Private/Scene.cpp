@@ -497,7 +497,7 @@ namespace Durin
 			.CustomPrimitiveData = Proxy->GetCustomPrimitiveData(), .CustomInstanceData = Proxy->GetDefaultInstanceCustomData(),
 			.LocalToWorld = Proxy->GetLocalToWorld(), .NormalToWorld = Transform.NormalToWorld,
 			.WorldToLocal = Transform.WorldToLocal, .BoundsCenter = WorldBounds.GetCenter()});
-		if (!PrimitiveUniformBuffer->Update(Commands, std::as_bytes(std::span(&Data, 1)))) RemoveCachedMeshDrawCommands();
+		PrimitiveUniformBuffer->Update(Commands, std::as_bytes(std::span(&Data, 1)));
 	}
 
 	auto FPrimitiveSceneInfo::GetPrimitiveUniformBuffer() const -> FRHIUniformBufferRange
@@ -613,8 +613,8 @@ namespace Durin
 			const auto& Snapshot = *Collection.Snapshot;
 			if (Snapshot.Payload.empty() || Snapshot.Payload.size() != Snapshot.Layout.UniformLayout.UniformPayloadSize) continue;
 			if (!Collection.Uniform) Collection.Uniform = FUniformBuffer::Create();
-			Collection.bDirty = !Collection.Uniform->Update(Commands, Snapshot.Payload);
-			if (Collection.bDirty) bCollectionsDirty = true;
+			Collection.Uniform->Update(Commands, Snapshot.Payload);
+			Collection.bDirty = false;
 		}
 	}
 
@@ -1150,9 +1150,9 @@ namespace Durin
 			const FVolumetricCloudSceneData& Data = Candidate->GetProxy().GetData();
 			if (!Data.bEligible
 				|| (Data.BaseDensityTexture
-					&& !Data.BaseDensityTexture->GetReferencedTexture_RenderThread())
+					&& Data.BaseDensityTexture->IsDefaultTexture())
 				|| (Data.DetailDensityTexture
-					&& !Data.DetailDensityTexture->GetReferencedTexture_RenderThread()))
+					&& Data.DetailDensityTexture->IsDefaultTexture()))
 				continue;
 			if (Active == nullptr)
 			{

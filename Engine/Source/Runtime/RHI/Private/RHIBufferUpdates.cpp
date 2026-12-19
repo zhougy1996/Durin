@@ -56,12 +56,6 @@ namespace Durin
 				if (Member.Type == ERHIBindingType::Sampler && Type != ERHIResourceType::Sampler) return false;
 				if (Member.Type == ERHIBindingType::Texture && Type != ERHIResourceType::Texture
 					&& Type != ERHIResourceType::TextureReference && Type != ERHIResourceType::TextureView) return false;
-				if (Member.FallbackResourceIndex != INDEX_NONE_U32)
-				{
-					const auto Fallback = Member.FallbackResourceIndex;
-					if (Member.Type != ERHIBindingType::Texture || Fallback >= References.size()
-						|| !References[Fallback] || References[Fallback]->GetResourceType() != ERHIResourceType::Texture) return false;
-				}
 			}
 			return true;
 		}

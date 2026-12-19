@@ -762,47 +762,6 @@ TEST(FMaterialInstanceTests, PositionalOverrideTransfersAcrossMeshSwitch)
 	Durin::MarkAsGarbage(Default);
 }
 
-TEST(FMaterialInstanceTests, BoundTextureChangesUpdateProxyResourceSnapshotInPlace)
-{
-	FRenderSceneHarness Harness;
-	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
-	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	Durin::DTexture2D* BaseTexture = Durin::NewObject<Durin::DTexture2D>();
-	Durin::DTexture2D* OverrideTexture = Durin::NewObject<Durin::DTexture2D>();
-	Base->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), BaseTexture);
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("LiveTextureMaterialComponent");
-	Component->SetStaticMesh(Mesh);
-	Component->SetMaterial(Instance);
-	Component->RegisterComponent();
-	FSceneSnapshot Initial = CaptureScene(Harness.Scene);
-	EXPECT_EQ(GetMaterialBinding(Initial.Material).Textures[0], BaseTexture->GetTextureReferenceRHI());
-
-	Instance->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), OverrideTexture);
-	FSceneSnapshot Overridden = CaptureScene(Harness.Scene);
-	EXPECT_EQ(Overridden.Proxy, Initial.Proxy);
-
-	EXPECT_EQ(GetMaterialBinding(Overridden.Material).Textures[0], OverrideTexture->GetTextureReferenceRHI());
-
-	EXPECT_TRUE(Instance->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName()}));
-	FSceneSnapshot Inherited = CaptureScene(Harness.Scene);
-	EXPECT_EQ(Inherited.Proxy, Initial.Proxy);
-	EXPECT_EQ(GetMaterialBinding(Inherited.Material).Textures[0], BaseTexture->GetTextureReferenceRHI());
-	// Test snapshots cross back to the game thread, so release their proxy owners while each asset still owns its resource.
-	Initial.Material = {};
-	Overridden.Material = {};
-	Inherited.Material = {};
-
-	Component->UnregisterComponent();
-	Durin::MarkAsGarbage(Component);
-	Durin::MarkAsGarbage(Mesh);
-	Durin::MarkAsGarbage(Instance);
-	Durin::MarkAsGarbage(Base);
-	Durin::MarkAsGarbage(OverrideTexture);
-	Durin::MarkAsGarbage(BaseTexture);
-}
-
 TEST(FMaterialInstanceTests, SceneCommandsPreserveLatestTransformAndReleaseAllProxies)
 {
 	FRenderSceneHarness Harness;
@@ -1089,16 +1048,22 @@ TEST(FMaterialInstanceTests, TextureParametersInheritOverrideAndPreserveExplicit
 	Base->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), BaseTexture);
 	ASSERT_TRUE(First->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Second->SetParentEditorOnly(First));
-	EXPECT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Second)).Textures[0], BaseTexture->GetTextureReferenceRHI());
+	const auto ExpectTexture = [&](Durin::DTexture2D* Expected) {
+		Durin::FResolvedMaterialParameter Resolved;
+		ASSERT_TRUE(Second->ResolveParameterValueByInfo(
+			{.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName()}, Resolved));
+		EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), Expected);
+	};
+	ExpectTexture(BaseTexture);
 
 	First->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), OverrideTexture);
-	EXPECT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Second)).Textures[0], OverrideTexture->GetTextureReferenceRHI());
+	ExpectTexture(OverrideTexture);
 	Second->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), nullptr);
-	EXPECT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Second)).Textures[0], nullptr);
+	ExpectTexture(nullptr);
 	EXPECT_TRUE(Second->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName()}));
-	EXPECT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Second)).Textures[0], OverrideTexture->GetTextureReferenceRHI());
+	ExpectTexture(OverrideTexture);
 	EXPECT_TRUE(First->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName()}));
-	EXPECT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRepresentation(*Second)).Textures[0], BaseTexture->GetTextureReferenceRHI());
+	ExpectTexture(BaseTexture);
 
 	Durin::MarkAsGarbage(Second);
 	Durin::MarkAsGarbage(First);

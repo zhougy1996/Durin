@@ -166,7 +166,9 @@ namespace Durin
 				for (const auto& Mesh : List->Meshes)
 				{
 					const auto& Frozen = Source.Meshes.emplace_back(Mesh.CaptureMeshBatch(*Info, Materials));
-					if (Frozen.StaticInputs->Material) CaptureMaterial(*Frozen.StaticInputs->Material, *Frozen.StaticInputs->MaterialRenderProxy);
+					const auto& Material = Frozen.StaticInputs->Material;
+					if (!Material || !Mesh.bSupportsCachingMeshDrawCommands) continue;
+					CaptureMaterial(*Material, *Frozen.StaticInputs->MaterialRenderProxy);
 				}
 			}
 			return Ranges;
@@ -281,8 +283,6 @@ namespace Durin
 	{
 		if (MeshBatch.bUseForMaterial)
 			ProcessStaticMeshBatch(Context, MeshBatch, BatchElementMask, StaticMeshId, EMeshCollectionPurpose::Receiver);
-		else
-			Context.Current->Relevances[StaticMeshId].ExcludedPasses |= uint16(1u << static_cast<uint32>(GetPass()));
 	}
 
 	auto FMeshPassProcessor::ProcessStaticMeshBatch(FStaticMeshCommandBuildContext& Context, const FMeshBatch& MeshBatch,
@@ -314,11 +314,7 @@ namespace Durin
 		const bool bSupportsGBuffer = bGBuffer || (Purpose == EMeshCollectionPurpose::Receiver && Supports(MaterialMeshPassGBuffer));
 		const auto& Requested = Batch.StaticInputs->Material;
 		if (!Requested) return;
-		if (!IsMeshRelevant(Requested->GetRenderingThreadProperties(), Source.Participation, bSupportsGBuffer))
-		{
-			Source.Relevances[StaticMeshId].ExcludedPasses |= uint16(1u << static_cast<uint32>(GetPass()));
-			return;
-		}
+		if (!IsMeshRelevant(Requested->GetRenderingThreadProperties(), Source.Participation, bSupportsGBuffer)) return;
 		const auto* Proxy = Element.MaterialRenderProxy;
 		const auto* Selected = SelectMaterial(*Requested, Proxy, Inputs.Default.get(), Inputs.DefaultProxy.GetReference(),
 			*Factory, Inputs.Config.FeatureLevel, bSupportsGBuffer);
@@ -456,6 +452,7 @@ namespace Durin
 	{
 		check(IsInRenderingThread());
 		const auto* DrawLists = Scene ? Scene->FindCachedMeshDrawCommands() : nullptr;
+		const auto CachedPasses = FPassProcessorManager::GetCachedPassMask(EShadingPath::Deferred);
 		ResolvedView.DirectInstanceIds = nullptr;
 		std::array<std::vector<FDynamicMeshCommandBuildRequest>, MeshPassSlotCount> Requests;
 		auto& Successful = ResolvedView.Observations.ResourcePreparationSuccessfulDraws;
@@ -493,28 +490,33 @@ namespace Durin
 			}
 			const auto Requested = std::exchange(Record.PassMask, uint16{0});
 			if (!Requested) { ++Successful; continue; }
-			const bool CanBorrow = Owner && DrawLists && Primitive->StaticMeshes;
+			const bool Cacheable = Owner && Primitive->StaticMeshes
+				&& Draw.StaticMeshIndex < Primitive->StaticMeshes->Meshes.size()
+				&& Primitive->StaticMeshes->Meshes[Draw.StaticMeshIndex].bSupportsCachingMeshDrawCommands;
 			const auto& Key = Draw.Command->PipelineKey;
 			const auto& Material = ResolvedView.MaterialUniforms[Draw.MaterialUniformIndex];
 			bool AllHit = true;
 			for (auto Mask = Requested; Mask; Mask &= Mask - 1)
 			{
 				const auto PassType = static_cast<EMeshPipelinePass>(std::countr_zero(Mask));
-				if (CanBorrow
+				if (Cacheable && (CachedPasses & MeshPassMask(PassType))
 					&& (PassType == EMeshPipelinePass::ShadowDepth || Key.Rasterizer.PolygonMode == ERHIPolygonMode::Fill))
 				{
+					// Eligibility decides the route. Publication, never a frame build,
+					// supplies a missing command when its resources become available.
+					if (!DrawLists) { AllHit = false; continue; }
 					const auto Selected = DrawLists->SelectStaticCommand(*Owner, *Primitive->StaticMeshes, Draw.StaticMeshIndex,
 						PassType, Primitive->CollectedBinding.get());
-					if (Selected.bExcluded) continue;
-					if (Selected.MatchesMaterial(Draw.Command->MaterialRenderProxy.GetReference(), Material.Uniform.Buffer))
+					if (Selected.Command)
 					{
 						TraceMeshSelection(&ResolvedView, PassType, "static_hit");
 						if (auto* Counts = GetMeshWorkCounts()) ++Counts->StaticHits;
 						ResolvedView.GetMeshDrawCommandPass(PassType).AddCachedMeshDrawCommand(*Selected.Command,
 							PassType == EMeshPipelinePass::ShadowDepth ? Draw.RasterBias : std::nullopt, INDEX_NONE_U32, Draw.ResolvedIndex);
 						Record.AddPass(PassType);
-						continue;
 					}
+					else AllHit = false;
+					continue;
 				}
 
 				auto& Pending = Requests[static_cast<size_t>(PassType)];

@@ -1,5 +1,6 @@
 #include "Texture/TextureCubeRenderResource.h"
 #include "RHITransition.h"
+#include "TextureProxy.h"
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
@@ -17,11 +18,22 @@ namespace Durin
 		check(PlatformData && PlatformData->IsValid());
 	}
 
+	FTextureCubeResource::FTextureCubeResource(FTextureReference* InTextureReference)
+		: FTextureResource(InTextureReference)
+		, bProxy(true)
+	{}
+
 	FTextureCubeResource::~FTextureCubeResource() = default;
 
 	auto FTextureCubeResource::InitRHI(FRHICommandListBase& RHICmdList) -> void
 	{
 		check(IsInRenderingThread());
+		if (IsProxy())
+		{
+			SetTextureRHI_RenderThread(GetTextureProxy_RenderThread(
+				static_cast<FRHICommandListImmediate&>(RHICmdList), ETextureProxy::Cube));
+			return;
+		}
 		// Commands copy upload bytes; the persistent render resource needs no CPU payload afterward.
 		auto Input = std::move(PlatformData);
 		check(Input != nullptr);

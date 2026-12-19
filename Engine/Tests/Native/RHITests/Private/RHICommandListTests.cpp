@@ -4009,7 +4009,7 @@ namespace Durin::RHICommandListTest
 		ASSERT_EQ(A->GetStaticSlotLayout().ExpectedLayoutId, First->GetStaticLayoutId());
 		ASSERT_EQ(B->GetStaticSlotLayout().ExpectedLayoutId, First->GetStaticLayoutId());
 		auto WrongLayout = First->GetLayout();
-		WrongLayout.Resources.push_back({ERHIBindingType::StorageBuffer, INDEX_NONE_U32, "ExtraIds"});
+		WrongLayout.Resources.push_back({ERHIBindingType::StorageBuffer, "ExtraIds"});
 		std::array<FRHIResource*, 2> WrongRefs{First->GetResourceTable()[0], Second->GetResourceTable()[0]};
 		auto Wrong = Commands.CreateUniformBuffer(WrongLayout, ERHIBufferLifetimeUsage::SingleFrame, {}, WrongRefs);
 		ASSERT_NE(Wrong->GetStaticLayoutId(), First->GetStaticLayoutId());

@@ -812,7 +812,7 @@ TEST_F(FRendererSceneContractTests, RepublishingStaticMeshesInvalidatesBorrowedB
         ASSERT_FALSE(Source->GetPrimitiveUniformBuffer().Buffer);
         auto Storage = FUniformBuffer::Create();
         auto& Uniform = *Storage;
-        ASSERT_TRUE(Uniform.Update(Commands, FByteBuffer(16)));
+        Uniform.Update(Commands, FByteBuffer(16));
         const TRefCountPtr<FRHIResource> ObservedBuffer(Uniform.GetRange().Buffer);
         const auto InitialReferences = ObservedBuffer->GetRefCount();
         constexpr auto Pass = EMeshPipelinePass::Forward;

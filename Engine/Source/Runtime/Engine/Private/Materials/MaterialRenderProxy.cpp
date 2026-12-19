@@ -28,7 +28,7 @@ namespace Durin
 	}
 
 	void FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(FRHICommandListImmediate& Commands,
-		const std::function<bool(const FMaterial&, FUniformExpressionCache&)>& Publish)
+		const std::function<void(const FMaterial&, FUniformExpressionCache&)>& Publish)
 	{
 		CheckRenderingThread();
 		check(!Commands.IsInsideRenderPass());
@@ -44,8 +44,7 @@ namespace Durin
 			if (!Material || !Material->IsRenderingThreadShaderMapComplete()) continue;
 			if (!Proxy->EvaluateUniformExpressions_RenderThread()) continue;
 			auto& Cache = Proxy->UniformExpressionCache;
-			if (!Cache.IsUpToDate(Material->GetRenderingThreadShaderMap().get())
-				&& !Publish(*Material, Cache)) DeferredUniformExpressions.insert(Proxy);
+			if (!Cache.IsUpToDate(Material->GetRenderingThreadShaderMap().get())) Publish(*Material, Cache);
 		}
 	}
 
@@ -477,7 +476,7 @@ namespace Durin
 			if (Material && Material->IsRenderingThreadShaderMapComplete()
 				&& OutProxy->EvaluateUniformExpressions_RenderThread()) return *Material;
 			OutProxy = OutProxy->GetFallback(Level);
-			require(OutProxy);
+			requiref(OutProxy, "A complete default surface material is required for feature level {}.", static_cast<uint32>(Level));
 		}
 	}
 

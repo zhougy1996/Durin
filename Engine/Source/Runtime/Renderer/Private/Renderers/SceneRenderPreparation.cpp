@@ -279,8 +279,9 @@ namespace Durin
 						Cloud.Desc.Data, ViewInfo.GetMainDirectionalLight());
 				auto ResolveDimension = [](const FRHITextureReferenceRef& Reference,
 										   ETextureDimension Dimension) -> FRHITexture* {
-					FRHITexture* Texture = Reference != nullptr ? Reference->GetReferencedTexture_RenderThread() : nullptr;
-					return Texture != nullptr && Texture->GetDimension() == Dimension ? Texture : nullptr;
+					if (!Reference || Reference->IsDefaultTexture()) return nullptr;
+					auto* Texture = Reference->GetReferencedTexture_RenderThread();
+					return Texture->GetDimension() == Dimension ? Texture : nullptr;
 				};
 				PreparedView.VolumetricCloud->Textures.BaseDensity = ResolveDimension(
 					Cloud.Desc.Data.BaseDensityTexture, ETextureDimension::Texture3D

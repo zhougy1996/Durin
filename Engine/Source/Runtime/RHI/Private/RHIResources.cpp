@@ -21,7 +21,7 @@ namespace Durin
 	{
 		static const FRHIUniformBufferLayout Layout{0, {
 #define INSTANCE_CULLING_DRAW_OFFSET(Name)
-#define INSTANCE_CULLING_ID_SRV(Name) {ERHIBindingType::StorageBuffer, INDEX_NONE_U32, #Name},
+#define INSTANCE_CULLING_ID_SRV(Name) {ERHIBindingType::StorageBuffer, #Name},
 #include "Material/InstanceCullingStaticSlot.inl"
 #undef INSTANCE_CULLING_ID_SRV
 #undef INSTANCE_CULLING_DRAW_OFFSET
@@ -50,7 +50,6 @@ namespace Durin
 		{
 			UpdateCanonicalHashString(Hash, Member.StaticMemberName);
 			UpdateCanonicalHash(Hash, Member.Type);
-			UpdateCanonicalHash(Hash, Member.FallbackResourceIndex);
 		}
 		return Hash.Finalize().HashLow;
 	}
@@ -86,9 +85,17 @@ namespace Durin
 		return Layout;
 	}
 
+	FTextureRHIRef FRHITextureReference::DefaultTexture;
+
+	auto FRHITextureReference::GetReferencedTexture_RenderThread() const -> FRHITexture*
+	{
+		return ReferencedTexture.GetReference();
+	}
+
 	auto FRHITextureReference::SetReferencedTexture_RenderThread(TRefCountPtr<FRHITexture> InTexture) -> void
 	{
-		ReferencedTexture = std::move(InTexture);
+		ReferencedTexture = InTexture ? std::move(InTexture) : DefaultTexture;
+		require(ReferencedTexture);
 	}
 
 

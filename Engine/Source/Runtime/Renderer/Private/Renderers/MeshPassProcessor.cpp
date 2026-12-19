@@ -246,16 +246,10 @@ namespace Durin::RendererPrivate
 		uint32 MeshIndex, EMeshPipelinePass Pass, const FVertexFactoryInputBinding* Input) const
 		-> FSelectedCommand
 	{
-		bool Excluded = false;
-		const auto* Entry = FindStaticEntry(Owner, &List, MeshIndex, Pass, &Excluded);
-		if (!Entry) return {.bExcluded = Excluded && (!Input || List.Meshes[MeshIndex].Binding.get() == Input)};
+		const auto* Entry = FindStaticEntry(Owner, &List, MeshIndex, Pass);
+		if (!Entry) return {};
 		if (Input && Entry->Input != Input) return {};
-		return {Entry->Info, &GetDraw(*Entry).Command, &Entry->Bindings};
-	}
-	auto FCachedMeshDrawCommandStorage::FSelectedCommand::MatchesMaterial(const FMaterialRenderProxy* Proxy,
-		const FRHIResource* Uniform) const -> bool
-	{
-		return Bindings && *Bindings == GetMaterialBindings(Proxy, Uniform);
+		return {Entry->Info, &GetDraw(*Entry).Command};
 	}
 	auto FCachedMeshDrawCommandStorage::GetDraw(const FEntry& Entry) const -> const FStoredDraw&
 	{
@@ -274,17 +268,13 @@ namespace Durin::RendererPrivate
 		return Entry && Entry->Info == Source ? Entry.get() : nullptr;
 	}
 	auto FCachedMeshDrawCommandStorage::FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
-		uint32 MeshIndex, EMeshPipelinePass Pass, bool* Excluded) const -> const FEntry*
+		uint32 MeshIndex, EMeshPipelinePass Pass) const -> const FEntry*
 	{
 		if (!List || Owner.DrawLists != this || Owner.StaticMeshes.get() != List || MeshIndex >= Owner.StaticMeshRelevances.size())
 			return nullptr;
 		const auto& Relevance = Owner.StaticMeshRelevances[MeshIndex];
 		const int32 Offset = Relevance.GetStaticMeshCommandInfoIndex(Pass);
-		if (Offset == INDEX_NONE)
-		{
-			if (Excluded) *Excluded = Relevance.Excludes(Pass);
-			return nullptr;
-		}
+		if (Offset == INDEX_NONE) return nullptr;
 		const int32 Index = Owner.StaticMeshCommandInfos[Offset];
 		if (Index < 0 || static_cast<size_t>(Index) >= Entries.size()) return nullptr;
 		const auto& Entry = Entries[Index];
@@ -828,6 +818,16 @@ namespace Durin::RendererPrivate
 			Entry.Flags = EMeshPassFlags::None;
 			Entry.PSOCollectorIndex = -1;
 		}
+	}
+	auto FPassProcessorManager::GetCachedPassMask(EShadingPath ShadingPath) -> uint16
+	{
+		auto& Registry = PassProcessorRegistry();
+		std::lock_guard Lock(Registry.Mutex);
+		uint16 Mask = 0;
+		for (size_t Index = 0; Index < MeshPassSlotCount; ++Index)
+			if (EnumHasAnyFlags(Registry.Entries[static_cast<size_t>(ShadingPath)][Index].Flags, EMeshPassFlags::CachedMeshCommands))
+				Mask |= MeshPassMask(static_cast<EMeshPipelinePass>(Index));
+		return Mask;
 	}
 	auto FPassProcessorManager::GetPassFlags(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> EMeshPassFlags
 	{

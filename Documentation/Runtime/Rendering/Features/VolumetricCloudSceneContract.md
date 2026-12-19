@@ -46,8 +46,9 @@ also refresh it.
 
 Scene data carries the stable `FRHITextureReference` objects for assigned Base
 and Detail assets. Authored eligibility and texture assignment are frozen in the
-scene proxy, while Renderer rechecks whether each assigned reference currently
-resolves before selecting the active cloud. Successful import or reimport updates
+scene proxy, while Renderer checks that each assigned reference has a
+published density texture before selecting the active cloud. The device
+default does not establish readiness. Successful import or reimport updates
 the existing reference, so a formerly unbuilt asset becomes renderable without
 toggling another component property. Failed replacement preserves the referenced
 last-known-good resource; unload or deletion clears it and removes the candidate

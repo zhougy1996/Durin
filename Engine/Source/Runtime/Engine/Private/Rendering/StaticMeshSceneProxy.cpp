@@ -57,7 +57,7 @@ namespace Durin
 		{
 			RecordMaterialFallbackReason(EMaterialFallbackReason::MissingProxy);
 			Requested = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(FSceneInterface::GetDefaultFeatureLevel());
-			if (!Requested) return nullptr;
+			require(Requested);
 		}
 		const FMaterialRenderProxy* Selected = nullptr;
 		Requested->GetMaterialWithFallback(Requested->GetFeatureLevel(), Selected);

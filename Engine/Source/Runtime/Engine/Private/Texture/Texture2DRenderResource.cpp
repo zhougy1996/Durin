@@ -1,5 +1,6 @@
 #include "Texture/Texture2DRenderResource.h"
 #include "RHITransition.h"
+#include "TextureProxy.h"
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
@@ -16,11 +17,24 @@ namespace Durin
 		check(PlatformData && PlatformData->IsValid());
 	}
 
+	FTexture2DResource::FTexture2DResource(FTextureReference* InTextureReference, ETextureUsage Usage)
+		: FTextureResource(InTextureReference)
+		, ProxyUsage(Usage)
+	{}
+
 	FTexture2DResource::~FTexture2DResource() = default;
 
 	auto FTexture2DResource::InitRHI(FRHICommandListBase& RHICmdList) -> void
 	{
 		check(IsInRenderingThread());
+		if (IsProxy())
+		{
+			const auto Kind = *ProxyUsage == ETextureUsage::Normal ? ETextureProxy::Normal
+				: *ProxyUsage == ETextureUsage::DataMask ? ETextureProxy::DataMask : ETextureProxy::Color;
+			SetTextureRHI_RenderThread(GetTextureProxy_RenderThread(
+				static_cast<FRHICommandListImmediate&>(RHICmdList), Kind));
+			return;
+		}
 		// Commands copy upload bytes; the persistent render resource needs no CPU payload afterward.
 		auto Input = std::move(PlatformData);
 		check(Input != nullptr);

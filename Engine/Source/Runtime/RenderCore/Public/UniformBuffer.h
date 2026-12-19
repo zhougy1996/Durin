@@ -13,7 +13,7 @@ namespace Durin
 		RENDERCORE_API static auto Create() -> std::shared_ptr<FUniformBuffer>;
 		RENDERCORE_API auto Update(FRHICommandListBase& Commands, FByteView Data,
 			std::span<FRHIResource* const> Resources = {}, std::span<const FRHIUniformBufferResource> Members = {})
-			-> bool;
+			-> void;
 		auto GetRange() const -> FRHIUniformBufferRange
 		{ return {Buffer.GetReference(), 0, static_cast<uint32>(Data.size()), {}}; }
 		auto GetData() const -> FByteView { return Data; }

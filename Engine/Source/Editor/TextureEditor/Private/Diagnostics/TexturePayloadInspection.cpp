@@ -87,7 +87,7 @@ namespace Durin
 			if (Texture.IsPendingKill()) return ETexturePayloadState::NotPresent;
 			if (Texture.HasPendingRenderResourceInitialization()) return ETexturePayloadState::Unknown;
 			const auto* Resource = Texture.GetResource();
-			if (Resource) return ETexturePayloadState::Available;
+			if (Resource && !Resource->IsProxy()) return ETexturePayloadState::Available;
 			if (!Texture.IsAsyncCacheComplete())
 				return ETexturePayloadState::Unknown;
 			return ETexturePayloadState::NotPresent;

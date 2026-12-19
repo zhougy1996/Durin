@@ -190,7 +190,7 @@ namespace Durin
 			auto GetFallbackSampler_RenderThread() -> FRHISampler*;
 
 		private:
-			auto Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> bool;
+			auto Publish(FRHICommandListImmediate& Commands, const FMaterial& Material, FUniformExpressionCache& Cache) -> void;
 			struct FState;
 			FDefaultTextureResources& DefaultTextures;
 			std::unique_ptr<FState> State;

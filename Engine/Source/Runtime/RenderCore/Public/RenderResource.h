@@ -130,8 +130,7 @@ namespace Durin
 	class FTextureReference : public FRenderResource
 	{
 	public:
-		RENDERCORE_API explicit FTextureReference(
-			FTextureRHIRef InFallbackTexture = {});
+		FTextureReference() = default;
 		RENDERCORE_API ~FTextureReference() override;
 
 		RENDERCORE_API auto InitRHI(FRHICommandListBase& RHICmdList) -> void override;
@@ -141,8 +140,7 @@ namespace Durin
 			return "FTextureReference";
 		}
 
-		// The stable identity exists at construction and is safe to copy before
-		// queued initialization; only its target is mutated on the rendering thread.
+		// Valid from InitRHI until ReleaseRHI. Replacing the allocation preserves this handle.
 		auto GetTextureReferenceRHI() const
 			-> const FRHITextureReferenceRef&
 		{
@@ -154,7 +152,6 @@ namespace Durin
 		RENDERCORE_API auto SetReferencedTexture_RenderThread(
 			FTextureRHIRef InTexture) -> void;
 		RENDERCORE_API auto ResetToFallback_RenderThread() -> void;
-		RENDERCORE_API auto Clear_RenderThread() -> void;
 
 	private:
 		friend class FTextureResource;
@@ -162,7 +159,6 @@ namespace Durin
 		RENDERCORE_API auto ResetToFallbackIfMatches_RenderThread(
 			FRHITexture* ExpectedTexture) -> void;
 
-		FTextureRHIRef FallbackTextureRHI;
 		FRHITextureReferenceRef TextureReferenceRHI;
 	};
 
@@ -173,6 +169,7 @@ namespace Durin
 		RENDERCORE_API explicit FTextureResource(
 			FTextureReference* InTextureReference);
 		RENDERCORE_API ~FTextureResource() override;
+		virtual auto IsProxy() const -> bool { return false; }
 
 		RENDERCORE_API auto ReleaseRHI() -> void override;
 		auto GetFriendlyName() const -> std::string override

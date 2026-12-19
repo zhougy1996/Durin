@@ -92,8 +92,6 @@ namespace Durin
 
         auto CaptureSkyMeshes(FRHICommandListImmediate& Commands, FScene& Scene, FRendererResources& Resources, const FVector3& Origin, const FGPUTimingQueryRHIRef& Query) -> FTextureRHIRef
         {
-            // Capture can precede the main view's scene update after resource invalidation.
-            Scene.GetCachedMeshDrawCommands(Commands, Resources.Coordinator.GetGeneration_RenderThread());
             auto& Meshes = Resources.StaticMeshRenderer;
             auto& Allocator = Resources.RDGAllocator;
             constexpr uint32 Size = 128;
@@ -104,6 +102,8 @@ namespace Durin
             if (!Cube || !Depth) return {};
             auto Views = std::make_shared<FRHITextureViewCache>();
             FRDGBuilder Graph;
+            // A capture may be the first or only view to consume pending static commands.
+            Scene.UpdateAllPrimitiveSceneInfos(Graph, Resources);
             const auto ColorTarget = Graph.RegisterExternalTexture(Cube, "Sky.MeshCapture",
                 ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead, Views);
             const auto DepthTarget = Graph.RegisterExternalTexture(Depth, "Sky.CaptureDepth",

@@ -275,16 +275,17 @@ and zero for inline preparation.
 - A view selects scene commands after deciding its LOD and pass.
   `PrepareDrawCommands_RenderThread` stages a pass mask and resolves the
   material uniform groups. `SelectStaticCommand` reads the current source
-  by mesh index, pass and input. A material match borrows the scene command directly
-  for the visible pass. For misses the render thread captures a retained
+  by mesh index, pass and input. An eligible pass borrows the published command
+  or contributes no draw. Only for ineligible work does the render thread capture a retained
   material shader map and a reference to the prepared uniform group.
   The return value reports uniform preparation only. Each pass resolves
   minimal pipeline state in its own table and builds dynamic commands in its setup task
   using the [mesh command contract](../Scene/GPUScene.md).
   All family views dispatch construction before admission joins those tasks.
   Admission consumes failures before it can remove or move prepared sections.
-  Water snapshot preparation follows final mesh admission. Sky capture also
-  starts construction for all six faces before consuming face results.
+  Water snapshot preparation follows final mesh admission. Sky capture publishes
+  pending scene commands even when it precedes the main view. It starts
+  construction for all six faces before consuming face results.
   Selection never queues a static update. Registration, changes to batches
   or material resources, and renderer invalidation drive persistent updates.
   A view can request a variant the scene will never publish. Retrying the

@@ -108,7 +108,7 @@ namespace Durin
 				require(!View || StorageView);
 				References.push_back(StorageView);
 			}
-			UniformLayout.Resources.push_back({Member.ShaderBindingType, INDEX_NONE_U32,
+			UniformLayout.Resources.push_back({Member.ShaderBindingType,
 				Type.StaticSlot == ERHIUniformBufferStaticSlot::Count ? "" : Member.ShaderBindingName});
 		}
 		Native = Commands.CreateUniformBuffer(UniformLayout, ERHIBufferLifetimeUsage::SingleFrame, Constants, References);

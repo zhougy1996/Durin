@@ -232,7 +232,10 @@ TEST(FDefaultMaterialTests, LoadsAndRetainsOneNeutralAuthoredProxy)
 			EXPECT_FALSE(Direct.IsTwoSided());
 			Durin::FStaticMeshBatchCaptureContext Capture;
 			ASSERT_TRUE(Direct.GetRenderingThreadShaderMap());
-			EXPECT_EQ(Capture.ResolveMaterial(nullptr)->GetMaterialNoFallback(First->GetFeatureLevel()), &Direct);
+			constexpr auto Reason = Durin::EMaterialFallbackReason::MissingProxy;
+			const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
+			EXPECT_EQ(Capture.ResolveMaterial(nullptr), First.GetReference());
+			EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 1u);
 			for (const auto Level : Durin::SupportedMaterialFeatureLevels)
 			{
 				if (Level > Durin::FSceneInterface::GetDefaultFeatureLevel()) continue;
@@ -307,19 +310,6 @@ TEST(FDefaultMaterialTests, MissingEngineContentSelectsErrorTerminal)
 	const auto Binding = GetMaterialBinding(Error);
 	EXPECT_EQ(Binding.BaseColor, Durin::FVector4f(1.0f, 0.0f, 1.0f, 1.0f));
 	Durin::DMaterial::ShutdownDefaultMaterials();
-}
-
-TEST(FErrorMaterialTests, MissingStructuralProxyUsesErrorWithoutAssetLookup)
-{
-	constexpr auto Reason = Durin::EMaterialFallbackReason::MissingProxy;
-	const auto Before = Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason);
-	Durin::EnqueueRenderCommand("CaptureMissingProxyError",
-		[](Durin::FRHICommandListImmediate&) {
-			Durin::FStaticMeshBatchCaptureContext Capture;
-			EXPECT_EQ(Capture.ResolveMaterial(nullptr), nullptr);
-		});
-	WaitForRenderingThread();
-	EXPECT_EQ(Durin::GetMaterialFallbackDiagnosticsSnapshot().Get(Reason), Before + 1u);
 }
 
 TEST(FMaterialRenderRepresentationTests, ValidPayloadIsAcceptedAsOneCompleteRepresentation)
@@ -481,7 +471,7 @@ TEST(FMaterialRenderRepresentationTests, CompilationPreservesAuthoredInputsAndRe
 	EXPECT_FLOAT_EQ(Binding.UVChannels[0], 2.6f);
 	EXPECT_EQ(Binding.UVScales[0], Durin::FVector2f(2.0f, -3.0f));
 	EXPECT_EQ(Binding.UVOffsets[0], Durin::FVector2f(2048.0f, -2048.0f));
-	EXPECT_EQ(Binding.Textures[1], WrongUsageTexture->GetTextureReferenceRHI());
+	EXPECT_FALSE(Binding.Textures[1]);
 
 	EXPECT_FALSE(Material->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::RoughnessName(),
 		std::numeric_limits<float>::quiet_NaN()));

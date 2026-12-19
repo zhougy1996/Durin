@@ -65,10 +65,7 @@ namespace Durin
 		auto RetireTextureResource(std::unique_ptr<FTextureResource> Resource) -> void
 		{
 			if (!Resource) return;
-			EnqueueRenderCommand("ReleaseTextureResource",
-				[Resource = Resource.get()](FRHICommandListImmediate&) {
-					if (Resource->IsInitialized()) Resource->ReleaseResource();
-				});
+			Resource->BeginRelease_GameThread();
 			BeginCleanupRenderResource(FDeferredRenderResourceCleanup(std::move(Resource)));
 		}
 	}
@@ -93,8 +90,9 @@ namespace Durin
 
 	DTexture::DTexture(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
-		, TextureReference(std::make_unique<FTextureReference>())
 	{
+		if (GDynamicRHI && IsRenderingThreadRunning() && IsInGameThread() && !IsClassDefaultObject())
+			InitTextureReference();
 #if DURIN_WITH_EDITORONLY_DATA
 		Source.BindOwner(this);
 #endif
@@ -181,7 +179,9 @@ namespace Durin
 			|| GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		BlockOnAnyAsyncBuild();
 		if (IsPendingKill()) return;
-		InvalidateAuthoredBuild();
+		// Keep the published allocation visible until the asynchronous replacement is ready.
+		InvalidateAuthoredBuild(true);
+		ResetPlatformData();
 		BeginCachePlatformData();
 #endif
 	}
@@ -256,28 +256,38 @@ namespace Durin
 		Super::BeginDestroy();
 	}
 
+	void DTexture::InitTextureReference()
+	{
+		if (TextureReference) return;
+		TextureReference = std::make_unique<FTextureReference>();
+		TextureReference->BeginInit_GameThread();
+		TextureReferenceFence.BeginFence();
+	}
+
+	void DTexture::InitPendingResource()
+	{
+		// Keep a resident allocation visible during a rebuild.
+		if (!RenderResource && GDynamicRHI && IsRenderingThreadRunning()) UpdateResource();
+	}
+
 	auto DTexture::ReleaseRenderResources() -> void
 	{
 		RetireTextureResource(std::move(RenderResource));
-		if (bTextureReferenceInitializationQueued)
+		if (TextureReference)
 		{
 			TextureReference->BeginRelease_GameThread();
 			BeginCleanupRenderResource(
 				FDeferredRenderResourceCleanup(std::move(TextureReference)));
 		}
-		else
-		{
-			TextureReference.reset();
-		}
-		bTextureReferenceInitializationQueued = false;
 	}
 
 	auto DTexture::GetTextureReferenceRHI() const
 		-> FRHITextureReferenceRef
 	{
-		return TextureReference
-			? TextureReference->GetTextureReferenceRHI()
-			: FRHITextureReferenceRef{};
+		if (!TextureReference) return {};
+		// Only the initial handle publication is ordered here, never an upload or replacement.
+		if (IsInGameThread() && !TextureReferenceFence.IsFenceComplete()) TextureReferenceFence.Wait();
+		return TextureReference->GetTextureReferenceRHI();
 	}
 
 	auto DTexture::GetResource() -> FTextureResource*
@@ -354,14 +364,6 @@ namespace Durin
 	{
 		CheckGameThread();
 		if (IsPendingKill()) return;
-		if (bTextureReferenceInitializationQueued)
-		{
-			// FIFO ordering clears the published allocation before the next upload.
-			EnqueueRenderCommand("InvalidateTextureReference",
-				[Reference = TextureReference.get()](FRHICommandListImmediate&) {
-					Reference->ResetToFallback_RenderThread();
-				});
-		}
 		RetireTextureResource(std::move(RenderResource));
 	}
 
@@ -385,7 +387,7 @@ namespace Durin
 			return;
 		}
 		ReleaseResource();
-		if (!HasPlatformData())
+		if (!HasPlatformData() && IsAsyncCacheComplete())
 		{
 			DURIN_WARN(
 				"Texture render-resource build rejected without valid platform data. (texture: {})",
@@ -397,20 +399,17 @@ namespace Durin
 			DURIN_WARN("Texture upload requires an RHI and open render-command admission. (texture: {})", GetObjectPath());
 			return;
 		}
+		InitTextureReference();
 		RenderResource = CreateResource(TextureReference.get());
-		check(RenderResource != nullptr);
+		if (!RenderResource) return;
 #if DURIN_BUILD_DEBUG
 		RenderResource->SetDebugOwner(GetPackage()
 			? FName(GetPackage()->GetPackagePath()) : FName("<transient DTexture>"));
 #endif
-		const bool bInitializeReference = !bTextureReferenceInitializationQueued;
-		EnqueueRenderCommand("InitTextureResource", [Resource = RenderResource.get(), Reference = TextureReference.get(), bInitializeReference](FRHICommandListImmediate& Commands) {
-			if (bInitializeReference) Reference->InitResource(Commands);
-			Reference->ResetToFallback_RenderThread();
+		EnqueueRenderCommand("InitTextureResource", [Resource = RenderResource.get()](FRHICommandListImmediate& Commands) {
 			Resource->InitResource(Commands);
 			Resource->PublishTexture_RenderThread();
 		});
-		bTextureReferenceInitializationQueued = true;
 		ResourceFence.BeginFence();
 	}
 }

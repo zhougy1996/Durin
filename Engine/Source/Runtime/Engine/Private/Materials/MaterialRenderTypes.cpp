@@ -7,17 +7,17 @@ namespace Durin
 {
 	auto FUniformExpressionCache::UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
 		std::span<FRHIResource* const> Resources, std::span<const FRHIUniformBufferResource> Members)
-		-> bool
+		-> void
 	{
 		CheckRenderingThread();
+		require(!Commands.IsInsideRenderPass());
 		const auto& Material = Representation;
-		if (Commands.IsInsideRenderPass() || !Map || !Material.GetRecordId()
-			|| Map->GetUniformExpressionSet().Layout.Identity != Material.GetLayout().Identity) return false;
+		require(Map && Material.GetRecordId());
+		require(Map->GetUniformExpressionSet().Layout.Identity == Material.GetLayout().Identity);
 		// Retained commands share this logical binding. RHI replay owns the ordered physical versions.
 		if (!UniformBuffer) UniformBuffer = FUniformBuffer::Create();
-		if (!UniformBuffer->Update(Commands, Material.GetUniformPayload(), Resources, Members)) return false;
+		UniformBuffer->Update(Commands, Material.GetUniformPayload(), Resources, Members);
 		CachedShaderMap = Map;
-		return true;
 	}
 	auto MakeErrorMaterialRenderLayout() -> FMaterialRenderLayout
 	{

@@ -177,7 +177,6 @@ TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentit
 	ASSERT_TRUE(AsyncReload);
 	EXPECT_FALSE(AsyncReload->HasPlatformData());
 	EXPECT_FALSE(AsyncReload->IsAsyncCacheComplete());
-	EXPECT_FALSE(AsyncReload->HasPendingRenderResourceInitialization());
 	ASSERT_TRUE(AsyncReload->FinishCachePlatformData(10.0));
 	EXPECT_TRUE(AsyncReload->HasPlatformData());
 	EXPECT_FALSE(Durin::IsGameThreadAcceptingTasks());

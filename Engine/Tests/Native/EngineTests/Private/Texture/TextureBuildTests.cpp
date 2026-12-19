@@ -723,8 +723,6 @@ namespace
 		ASSERT_TRUE(Entered.WaitFor(10));
 		EXPECT_EQ(Probe->GetReadStats().RequestCount, 0u);
 		EXPECT_FALSE(Texture->IsAsyncCacheComplete());
-		EXPECT_FALSE(Texture->HasPendingRenderResourceInitialization());
-		EXPECT_EQ(Texture->GetResource(), nullptr);
 		Texture->BeginCachePlatformData(); // Reuses the active request.
 		Texture->PostLoad(); // Repeated PostLoad also preserves the active request.
 		EXPECT_EQ(Durin::FAssetCompilingManager::Get().GetNumRemainingAssets(), 1u);

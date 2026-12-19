@@ -10,23 +10,20 @@ namespace Durin
 		return CreateRenderResource<FUniformBuffer>();
 	}
 	auto FUniformBuffer::Update(FRHICommandListBase& Commands, FByteView Values,
-		std::span<FRHIResource* const> Resources, std::span<const FRHIUniformBufferResource> Members) -> bool
+		std::span<FRHIResource* const> Resources, std::span<const FRHIUniformBufferResource> Members) -> void
 	{
 		CheckRenderingThread();
 		if (!IsInitialized()) InitResource(Commands);
 		const FRHIUniformBufferLayout Layout{static_cast<uint32>(Values.size()), {Members.begin(), Members.end()}};
 		if (Buffer && Buffer->GetLayout() == Layout && std::ranges::equal(Data, Values)
-			&& std::ranges::equal(Buffer->GetResourceTable(), Resources, [](const auto& A, auto* B) { return A.GetReference() == B; })) return true;
+			&& std::ranges::equal(Buffer->GetResourceTable(), Resources, [](const auto& A, auto* B) { return A.GetReference() == B; })) return;
 		if (!Buffer || Buffer->GetLayout() != Layout)
 		{
-			auto Replacement = Commands.CreateUniformBuffer(Layout, ERHIBufferLifetimeUsage::MultiFrame, Values, Resources);
-			if (!Replacement) return false;
-			Buffer = std::move(Replacement);
+			Buffer = Commands.CreateUniformBuffer(Layout, ERHIBufferLifetimeUsage::MultiFrame, Values, Resources);
+			require(Buffer);
 		}
 		else Commands.UpdateUniformBuffer(Buffer, Values, Resources);
-		if (!Buffer) return false;
 		Data.assign(Values.begin(), Values.end());
-		return true;
 	}
 	auto FUniformBuffer::ReleaseRHIForAllResources() -> void
 	{

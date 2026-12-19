@@ -287,9 +287,6 @@ namespace Durin::RendererPrivate
 		{
 			FCachedMeshDrawCommandInfo Source;
 			const FMeshDrawCommand* Command = nullptr;
-			const std::array<uint64, 2>* Bindings = nullptr;
-			bool bExcluded = false;
-			RENDERER_API auto MatchesMaterial(const FMaterialRenderProxy* Proxy, const FRHIResource* Uniform) const -> bool;
 		};
 		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
 			uint32 MeshIndex, EMeshPipelinePass Pass, const FVertexFactoryInputBinding* Input = nullptr) const
@@ -334,7 +331,7 @@ namespace Durin::RendererPrivate
 		auto ReleaseStateBucket(int32 Id) -> void;
 		auto GetRetainedEntry(const FCachedMeshDrawCommandInfo& Source) const -> const FEntry*;
 		auto FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
-			uint32 MeshIndex, EMeshPipelinePass Pass, bool* Excluded = nullptr) const -> const FEntry*;
+			uint32 MeshIndex, EMeshPipelinePass Pass) const -> const FEntry*;
 		auto RemoveEntry(size_t Index) -> void;
 		std::vector<std::unique_ptr<FStateBucket>> StateBuckets;
 		std::vector<int32> FreeStateBucketIds;
@@ -479,6 +476,7 @@ namespace Durin::RendererPrivate
 	class FPassProcessorManager
 	{
 	public:
+		static auto GetCachedPassMask(EShadingPath ShadingPath) -> uint16;
 		RENDERER_API static auto GetPassFlags(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> EMeshPassFlags;
 		RENDERER_API static auto GetPSOCollectorIndex(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> int32;
 		RENDERER_API static auto IsRegistered(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> bool;

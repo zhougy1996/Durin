@@ -245,19 +245,13 @@ namespace Durin
 		return false;
 	}
 
-	FTextureReference::FTextureReference(FTextureRHIRef InFallbackTexture)
-		: FallbackTextureRHI(std::move(InFallbackTexture))
-		, TextureReferenceRHI(new FRHITextureReference(FallbackTextureRHI))
-	{
-	}
-
 	FTextureReference::~FTextureReference() = default;
 
 	void FTextureReference::InitRHI(FRHICommandListBase&)
 	{
 		check(IsInRenderingThread());
-		check(TextureReferenceRHI);
-		ResetToFallback_RenderThread();
+		check(!TextureReferenceRHI);
+		TextureReferenceRHI = new FRHITextureReference();
 	}
 
 	void FTextureReference::ReleaseRHI()
@@ -272,9 +266,8 @@ namespace Durin
 		-> FRHITexture*
 	{
 		check(IsInRenderingThread());
-		return TextureReferenceRHI
-			? TextureReferenceRHI->GetReferencedTexture_RenderThread()
-			: nullptr;
+		require(TextureReferenceRHI);
+		return TextureReferenceRHI->GetReferencedTexture_RenderThread();
 	}
 
 	void FTextureReference::SetReferencedTexture_RenderThread(
@@ -296,15 +289,6 @@ namespace Durin
 	}
 
 	void FTextureReference::ResetToFallback_RenderThread()
-	{
-		check(IsInRenderingThread());
-		if (TextureReferenceRHI)
-		{
-			SetReferencedTexture_RenderThread(FallbackTextureRHI);
-		}
-	}
-
-	void FTextureReference::Clear_RenderThread()
 	{
 		check(IsInRenderingThread());
 		if (TextureReferenceRHI)

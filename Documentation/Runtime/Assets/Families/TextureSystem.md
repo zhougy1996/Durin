@@ -367,7 +367,9 @@ compilation and invalidates GPU publication before adopting its CPU input.
 Compiler application detaches the active request before installation, so it never
 joins itself. Retained request diagnostics do not override installed CPU-data
 readiness after a synchronous retry or external product replacement.
-Call `UpdateResource()` to upload installed data.
+Call `UpdateResource()` to upload installed data. When a property change
+triggers an asynchronous rebuild, the editor drops the stale CPU product
+and retains the published allocation until it installs the replacement.
 
 ## Render-Thread Boundary
 
@@ -380,21 +382,28 @@ and import pointer plus the sole cooked bulk slot; there are no forwarding
 accessors or duplicate family storage fields. Authored saves emit only the
 canonical base identities.
 
-`DTexture` directly owns the current `FTextureResource`, a stable
-`FTextureReference`, and one `FRenderCommandFence` for resource readiness.
-Concrete `FTexture2DResource`, `FTextureCubeResource`, and
-`FVolumeTextureResource` inherit `FTextureResource` directly. Initialization
-consumes immutable CPU upload input and releases its shared ownership; the
-persistent resource retains its RHI allocation.
+`DTexture` owns its current `FTextureResource` and a reusable
+`FTextureReference`. A non-template texture constructed on GameThread with
+an active device and render queue starts reference initialization. Assets
+created earlier start it on their first admitted upload. Without rendering,
+CPU assets have no RHI handle. The first GameThread snapshot can wait for
+reference initialization. A separate fence tracks upload readiness.
 
-`UpdateResource()` releases the prior resource, constructs its replacement from
-installed platform data on GameThread, and queues reference initialization,
-resource initialization and publication on RenderThread. Each admitted update
-executes in command order. There is no candidate/successor operation, cancellation
-state machine, GPU completion task or GameThread ownership handoff. GPU updates
-need an active RHI and open render-command admission, independently of the task
-scheduler and Game named-thread executor. CPU asynchronous preparation retains
-its existing worker scheduling, invalidation and publication rules.
+With an active device, an admitted first asynchronous Texture2D or TextureCube
+load creates an asset-owned `FTexture2DResource` or `FTextureCubeResource`.
+Its `IsProxy()` result is available immediately. During `InitRHI` the proxy
+borrows a counted reference to a shared RenderCore allocation. Color and
+cube assets use gray checkerboards, normals use a flat normal and masks use
+zero. The texture's current usage determines the 2D proxy. Volume textures
+still require published density data.
+
+Authored compilation and cooked decoding use the same resource path.
+Rebuilds keep an existing allocation visible. On success, `UpdateResource()`
+replaces the proxy with an ordinary resource. Both use the same initialization
+command, reference publication, resource fence, release and deferred deletion.
+Real resources consume immutable upload inputs and release their shared CPU
+ownership after recording. A failed initial load can retain its proxy until
+invalidation, release or a successful retry.
 
 `ReleaseResource()` queues fallback, release and deferred deletion, retaining
 installed CPU data, pending CPU preparation and the reusable texture reference.
@@ -412,7 +421,10 @@ not that GPU execution has finished. Later device/replay failures are not
 recoverable per-texture update results.
 
 `GetResource()` borrows the current render representation on GameThread;
-it returns null after release or when no resource was created.
+it includes the proxy while a first load is pending and returns null after
+release or when no resource was created. A completed fence can describe a
+proxy. Thumbnail capture, texture inspection, material graph previews and
+package reload check `IsProxy()` before accepting the real asset contents.
 `HasPendingRenderResourceInitialization()` checks only that resource's initialization
 fence, returning false for a nonexistent resource. CPU caching is queried separately
 through `IsAsyncCacheComplete()`. After initialization completes, callers can read
@@ -421,7 +433,8 @@ these queries advances work.
 There is no combined update-state enum, retained update-error string or independent
 texture teardown flag. Object `BeginDestroyed`/garbage flags own admission and
 destruction checks; editor diagnostics combine resource and cache facts locally.
-Missing platform data and closed render admission reject before initialization.
+Without a pending load, missing platform data prevents initialization.
+Closed render admission prevents both proxy and real initialization.
 Asset preparation errors retain their existing diagnostics and explicit build
 retry. Native allocation failure and OOM terminate through RHI; the texture
 owner does not catch exceptions and convert them into fallback. Descriptor support
@@ -450,12 +463,13 @@ uses the object's serial key to retire work even after its weak reference expire
 Material and scene bindings retain counted copies of the stable reference and
 observe replacements without reacquiring the asset. Delayed release resets that
 target only when it still matches the released allocation, so retiring an old
-resource cannot unbind its replacement. Explicit release may leave a null
-fallback under the existing family binding policy. Native upload allocation
-failure terminates rather than leaving a failed texture for a GPU retry.
+resource cannot unbind its replacement. Release restores the device black 2D target.
+Queue a compatible replacement before another draw uses the reference, or
+rebind the consumer. Explicit release alone does not select a material default.
+Native upload allocation failure terminates without a GPU retry.
 
 Fixed-input work captures `FTextureResource::GetTextureRHI_GameThread()` after
-checking resource presence and completed initialization. The counted
+checking for a non-proxy resource and completed initialization. The counted
 `FTextureRHIRef` retains neither a UObject nor a C++ resource and does not follow
 replacements. GameThread never reads the
 stable reference's mutable RenderThread target. Ordinary long-lived bindings use

@@ -220,7 +220,7 @@ namespace Durin
 				const auto& Program = Draw.Command->Material->GetRenderingThreadShaderMap();
 				if (!Program || Program->GetCompilationOutput().FeatureLevel != View.GetFeatureLevel()) { bReady = false; break; }
 				for (const auto& Texture : Draw.Command->MaterialRenderProxy->GetUniformExpressionCache().Representation.GetResources())
-					if (Texture && Texture->GetReferencedTexture_RenderThread())
+					if (Texture)
 						bFrameDependent |= EnumHasAnyFlags(Texture->GetReferencedTexture_RenderThread()->GetFlags(), ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage);
 				FMeshPassShaders Shaders;
 				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program, Shaders);

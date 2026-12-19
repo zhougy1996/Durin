@@ -12,10 +12,10 @@ namespace Durin
 	{
 	public:
 
-		auto GetReferencedTexture_RenderThread() const -> FRHITexture*
-		{
-			return ReferencedTexture.GetReference();
-		}
+		// RenderCore installs the device default before any rendering work.
+		static RHI_API FTextureRHIRef DefaultTexture;
+		RHI_API auto GetReferencedTexture_RenderThread() const -> FRHITexture*;
+		auto IsDefaultTexture() const -> bool { return ReferencedTexture == DefaultTexture; }
 
 	protected:
 		~FRHITextureReference() override = default;
@@ -24,10 +24,11 @@ namespace Durin
 		friend class FDynamicRHI;
 		friend class FTextureReference;
 
-		explicit FRHITextureReference(TRefCountPtr<FRHITexture> InTexture)
+		FRHITextureReference()
 			: FRHITexture(ERHIResourceType::TextureReference)
-			, ReferencedTexture(std::move(InTexture))
+			, ReferencedTexture(DefaultTexture)
 		{
+			require(ReferencedTexture);
 		}
 
 		RHI_API auto SetReferencedTexture_RenderThread(

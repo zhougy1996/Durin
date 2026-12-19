@@ -15,7 +15,7 @@ namespace Durin::TextureEditor
 		if (!Texture) return std::unexpected("The renderer cannot visualize this asset.");
 		if (!Texture->IsAsyncCacheComplete() || Texture->HasPendingRenderResourceInitialization()) return false;
 		const auto* Resource = Texture->GetResource();
-		if (!Resource || !Resource->GetTextureRHI_GameThread()) return std::unexpected("Texture2D built render resource is unavailable.");
+		if (!Resource || Resource->IsProxy() || !Resource->GetTextureRHI_GameThread()) return std::unexpected("Texture2D built render resource is unavailable.");
 		return true;
 	}
 

@@ -395,6 +395,10 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 		CookedTexture = LoadResult;
 	ASSERT_TRUE(LoadResult) << (LoadResultError ? LoadResultError->ToString() : "");
 	ASSERT_NE(CookedTexture, nullptr);
+	ASSERT_TRUE(CookedTexture->GetResource());
+	EXPECT_TRUE(CookedTexture->GetResource()->IsProxy());
+	auto TextureReference = CookedTexture->GetTextureReferenceRHI();
+	ASSERT_TRUE(TextureReference);
 	const auto BulkStateBeforeGet = CookedTexture->GetCookedPlatformData().GetState();
 	const auto PlatformBeforeGetIdentity = CookedTexture->GetPlatformDataShared();
 	const Durin::DTexture2D& ConstTexture = *CookedTexture;
@@ -402,12 +406,53 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	EXPECT_FALSE(CookedTexture->HasPlatformData());
 	EXPECT_EQ(CookedTexture->GetCookedPlatformData().GetState(), BulkStateBeforeGet);
 	EXPECT_EQ(CookedTexture->GetPlatformDataShared(), PlatformBeforeGetIdentity);
+	// Complete decode without pumping publication, then invalidate its owner. A
+	// finished old request must not install CPU data or resurrect a GPU update.
+	Durin::TStrongObjectPtr<Durin::DTexture2D> Invalidated(
+		Durin::NewObject<Durin::DTexture2D>());
+	const_cast<Durin::FBulkData&>(Invalidated->GetCookedPlatformData()) = CookedTexture->GetCookedPlatformData();
+	Invalidated->PostLoad();
+	ASSERT_TRUE(Invalidated->GetResource());
+	EXPECT_TRUE(Invalidated->GetResource()->IsProxy());
+	EXPECT_NE(Invalidated->GetResource(), CookedTexture->GetResource());
+	Durin::EnqueueRenderCommand("CheckSharedTextureProxy",
+		[TextureReference, Other = Invalidated->GetTextureReferenceRHI()](Durin::FRHICommandListImmediate&) {
+			ASSERT_NE(TextureReference, Other);
+			EXPECT_FALSE(TextureReference->IsDefaultTexture());
+			EXPECT_EQ(TextureReference->GetReferencedTexture_RenderThread(), Other->GetReferencedTexture_RenderThread());
+		});
+	const auto PendingIdentity = Durin::FTextureCookTestAccess::GetCookedLoad(*Invalidated);
+	ASSERT_TRUE(PendingIdentity);
+	EXPECT_FALSE(Invalidated->FinishCachePlatformData(-1.0));
+	EXPECT_FALSE(Invalidated->FinishCachePlatformData(std::numeric_limits<double>::quiet_NaN()));
+	EXPECT_FALSE(Invalidated->FinishCachePlatformData(std::numeric_limits<double>::infinity()));
+	EXPECT_EQ(Durin::FTextureCookTestAccess::GetCookedLoad(*Invalidated), PendingIdentity);
+	Invalidated->ReleaseResource();
+	Durin::EnqueueRenderCommand("CheckIndependentProxyRelease",
+		[TextureReference, Other = Invalidated->GetTextureReferenceRHI()](Durin::FRHICommandListImmediate&) {
+			EXPECT_TRUE(Other->IsDefaultTexture());
+			EXPECT_FALSE(TextureReference->IsDefaultTexture());
+		});
+	Durin::FlushRenderingCommands();
+	EXPECT_EQ(Durin::FTextureCookTestAccess::GetCookedLoad(*Invalidated), PendingIdentity);
+	EXPECT_FALSE(Invalidated->IsAsyncCacheComplete());
+	EXPECT_FALSE(Invalidated->HasPlatformData());
+	EXPECT_FALSE(Invalidated->HasPendingRenderResourceInitialization());
+	const auto OldRequest = Durin::FTextureCookTestAccess::CopyCookedLoad(*Invalidated);
+	const auto DecodeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (!OldRequest.IsReady() && std::chrono::steady_clock::now() < DecodeDeadline) std::this_thread::yield();
+	ASSERT_TRUE(OldRequest.IsReady());
+	EXPECT_FALSE(Invalidated->FinishCachePlatformData(0.0)); // Query must not publish even a ready result.
+	ASSERT_FALSE(Invalidated->HasPlatformData());
+	Invalidated->SetPlatformData(nullptr); // CPU-product mutation retires the old preparation.
 	const auto CacheDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	while (!CookedTexture->IsAsyncCacheComplete() && std::chrono::steady_clock::now() < CacheDeadline)
 	{
 		Durin::ProcessThreadUntilIdle();
 		std::this_thread::yield();
 	}
+	ASSERT_TRUE(CookedTexture->GetResource());
+	EXPECT_FALSE(CookedTexture->GetResource()->IsProxy());
 	ASSERT_TRUE(CookedTexture->HasPlatformData()); // PostLoad finishes without MapChange or a blocking getter.
 	ASSERT_TRUE(static_cast<Durin::DTexture&>(*CookedTexture).FinishCachePlatformData());
 	ASSERT_NE(CookedTexture->GetPlatformData(), nullptr);
@@ -424,30 +469,6 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ExpectPlatformDataEqual(*CookedTexture->GetPlatformData(), ExpectedPlatformData);
 	EXPECT_EQ(CookedTexture->GetAssetImportData(), nullptr);
 	EXPECT_NE(CookedTexture->GetCookedPlatformData().GetMetadata().LogicalSize, 0u);
-	// Complete decode without pumping publication, then invalidate its owner. A
-	// finished old request must not install CPU data or resurrect a GPU update.
-	Durin::TStrongObjectPtr<Durin::DTexture2D> Invalidated(
-		Durin::NewObject<Durin::DTexture2D>());
-	const_cast<Durin::FBulkData&>(Invalidated->GetCookedPlatformData()) = CookedTexture->GetCookedPlatformData();
-	Invalidated->PostLoad();
-	const auto PendingIdentity = Durin::FTextureCookTestAccess::GetCookedLoad(*Invalidated);
-	ASSERT_TRUE(PendingIdentity);
-	EXPECT_FALSE(Invalidated->FinishCachePlatformData(-1.0));
-	EXPECT_FALSE(Invalidated->FinishCachePlatformData(std::numeric_limits<double>::quiet_NaN()));
-	EXPECT_FALSE(Invalidated->FinishCachePlatformData(std::numeric_limits<double>::infinity()));
-	EXPECT_EQ(Durin::FTextureCookTestAccess::GetCookedLoad(*Invalidated), PendingIdentity);
-	Invalidated->ReleaseResource();
-	EXPECT_EQ(Durin::FTextureCookTestAccess::GetCookedLoad(*Invalidated), PendingIdentity);
-	EXPECT_FALSE(Invalidated->IsAsyncCacheComplete());
-	EXPECT_FALSE(Invalidated->HasPlatformData());
-	EXPECT_FALSE(Invalidated->HasPendingRenderResourceInitialization());
-	const auto OldRequest = Durin::FTextureCookTestAccess::CopyCookedLoad(*Invalidated);
-	const auto DecodeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-	while (!OldRequest.IsReady() && std::chrono::steady_clock::now() < DecodeDeadline) std::this_thread::yield();
-	ASSERT_TRUE(OldRequest.IsReady());
-	EXPECT_FALSE(Invalidated->FinishCachePlatformData(0.0)); // Query must not publish even a ready result.
-	ASSERT_FALSE(Invalidated->HasPlatformData());
-	Invalidated->SetPlatformData(nullptr); // CPU-product mutation retires the old preparation.
 	for (uint32 Frame = 0; Frame < 4; ++Frame) Durin::ProcessThreadUntilIdle();
 	EXPECT_FALSE(Invalidated->HasPlatformData());
 	EXPECT_FALSE(Invalidated->HasPendingRenderResourceInitialization());
@@ -473,9 +494,6 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	EXPECT_EQ(Invalidated->GetPlatformDataShared(), InstalledRetry); // Late wakeup does not install twice.
 	auto* Retired = Invalidated.Get(); Invalidated.Reset(); Durin::MarkAsGarbage(Retired); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 
-	Durin::FRHITextureReferenceRef TextureReference =
-		CookedTexture->GetTextureReferenceRHI();
-	ASSERT_NE(TextureReference, nullptr);
 	Durin::FRendererModule Renderer;
 	Durin::FModuleTestHarness RendererLifecycle("TextureCookRendererTest");
 	RendererLifecycle.Start(Renderer);
@@ -813,7 +831,8 @@ namespace
 		EXPECT_EQ(Texture->GetResource(), nullptr);
 		Durin::FlushRenderingCommands();
 		Durin::EnqueueRenderCommand("CheckInvalidSourceFallback", [StableReference](Durin::FRHICommandListImmediate&) {
-			EXPECT_EQ(StableReference->GetReferencedTexture_RenderThread(), nullptr);
+			EXPECT_TRUE(StableReference->IsDefaultTexture());
+			EXPECT_NE(StableReference->GetReferencedTexture_RenderThread(), nullptr);
 		});
 		Durin::FlushRenderingCommands();
 		InstallUpdateInput(*Texture, std::byte{0x44});

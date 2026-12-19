@@ -275,7 +275,7 @@ durin_add_native_test(MaterialRenderingVulkanTests
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/MaterialRenderingVulkanTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild TextureCompressor VulkanRHI Vulkan::Vulkan
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private

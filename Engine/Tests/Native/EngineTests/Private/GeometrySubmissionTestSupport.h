@@ -73,13 +73,13 @@ namespace Durin::Tests
 			}};
 			if (Layout == ETestTriangleLayout::DepthOverlap)
 			{
-				// Identity projection, forward Z. The middle overlaps, while the outer edges remain exposed.
-				Data[0].Position = {-0.75f, -0.7f, 0.25f};
-				Data[1].Position = { 0.45f, -0.7f, 0.25f};
-				Data[2].Position = {-0.15f,  0.7f, 0.25f};
-				Data[3].Position = {-0.45f, -0.7f, 0.75f};
-				Data[4].Position = { 0.75f, -0.7f, 0.75f};
-				Data[5].Position = { 0.15f,  0.7f, 0.75f};
+				// Identity projection, reversed Z. The middle overlaps, while the outer edges remain exposed.
+				Data[0].Position = {-0.75f, -0.7f, 0.75f};
+				Data[1].Position = { 0.45f, -0.7f, 0.75f};
+				Data[2].Position = {-0.15f,  0.7f, 0.75f};
+				Data[3].Position = {-0.45f, -0.7f, 0.25f};
+				Data[4].Position = { 0.75f, -0.7f, 0.25f};
+				Data[5].Position = { 0.15f,  0.7f, 0.25f};
 			}
 			if (Layout == ETestTriangleLayout::ReversedWinding)
 			{
@@ -105,7 +105,7 @@ namespace Durin::Tests
 			if (bCustom)
 			{
 				auto Deformation = FUniformBuffer::Create();
-				require(Deformation->Update(CommandList, std::as_bytes(std::span(&DisplacementScale, 1))));
+				Deformation->Update(CommandList, std::as_bytes(std::span(&DisplacementScale, 1)));
 				Binding.DeformationUniform = std::move(Deformation);
 				const std::array<FVector4f, 4> InstanceData{{{0.5f,0,0,0}, {0.5f,0,0,0}, {0,0,0,0}, {0,0,0,0}}};
 				auto InstanceDesc = FRHIBufferCreateDesc::Create("IndependentInstances", sizeof(InstanceData), sizeof(FVector4f), EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::Static);

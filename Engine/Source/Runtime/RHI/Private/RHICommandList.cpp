@@ -79,13 +79,7 @@ namespace Durin
 						return Fail("Uniform resource member type does not match its shader binding.");
 					Parameter.Resource = Table[Index].GetReference();
 					Parameter.ResourceIndex = INDEX_NONE_U32;
-					if (Parameter.Type == ERHIBindingType::Texture)
-					{
-						if (Parameter.Resource && Parameter.Resource->GetResourceType() == ERHIResourceType::TextureReference)
-							Parameter.Resource = static_cast<FRHITextureReference*>(Parameter.Resource)->GetReferencedTexture_RenderThread();
-						if (!Parameter.Resource && Member.FallbackResourceIndex < Table.size()) Parameter.Resource = Table[Member.FallbackResourceIndex].GetReference();
-					}
-					if (!Parameter.Resource) return Fail("Uniform resource member has no resource or fallback.");
+					if (!Parameter.Resource) return Fail("Uniform resource member has no resource.");
 				}
 				if (Parameter.Resource == nullptr || Parameter.Type == ERHIBindingType::Sampler) continue;
 				if (Parameter.Type == ERHIBindingType::Texture || Parameter.Type == ERHIBindingType::StorageImage)

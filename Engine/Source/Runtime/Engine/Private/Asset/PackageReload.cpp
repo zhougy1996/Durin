@@ -216,7 +216,8 @@ namespace Durin
 					}
 					if (auto* Texture = Cast<DTexture>(Object);
 						GDynamicRHI && Texture
-						&& (!Texture->GetResource() || !Texture->GetResource()->GetTextureRHI_GameThread()))
+						&& (!Texture->GetResource() || Texture->GetResource()->IsProxy()
+							|| !Texture->GetResource()->GetTextureRHI_GameThread()))
 					{
 						OutResult = MakeResult(Status::Failed, Failure::ResourcePreparationFailed,
 							Stage::PrepareRuntimeProducts, {},

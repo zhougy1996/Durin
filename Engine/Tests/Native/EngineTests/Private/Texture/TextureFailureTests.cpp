@@ -17,6 +17,7 @@
 #include "Texture/TextureCube.h"
 #include "Texture/TextureCubeRenderResource.h"
 #include "RenderResource.h"
+#include "RHITextureReference.h"
 #include "Texture/VolumeTexture.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
@@ -458,6 +459,7 @@ namespace
 		{
 			if (!RenderQueue) return;
 			Durin::FlushRenderingCommands();
+			Durin::FRHITextureReference::DefaultTexture = nullptr;
 			Durin::EnqueueRenderCommand("DrainOwnedTextureTestResources", [](Durin::FRHICommandListImmediate&) {
 				for (;;)
 				{
@@ -505,6 +507,8 @@ namespace
 
 TEST_F(FTextureResourceLifetimeTests, LateReleasePreservesNewTarget)
 {
+	Durin::FTextureRHIRef Fallback(new FUpdateTestTexture());
+	Durin::FRHITextureReference::DefaultTexture = Fallback;
 	Durin::FTextureReference Reference;
 	FUpdateResourceObservations OldEvents, NewEvents;
 	auto Old = std::make_unique<FUpdateTestResource>(Reference, OldEvents);
@@ -520,7 +524,7 @@ TEST_F(FTextureResourceLifetimeTests, LateReleasePreservesNewTarget)
 	EXPECT_EQ(OldEvents.Released, 1);
 	EXPECT_EQ(OldEvents.Destroyed, 1);
 	Retire(std::move(New));
-	EXPECT_EQ(Resolve(Reference), nullptr);
+	EXPECT_EQ(Resolve(Reference), Fallback.GetReference());
 	EXPECT_EQ(NewEvents.Destroyed, 1);
 	EXPECT_EQ(Durin::GetNumInitializedRenderResources(), 1u);
 	Reference.BeginRelease_GameThread();
@@ -529,6 +533,8 @@ TEST_F(FTextureResourceLifetimeTests, LateReleasePreservesNewTarget)
 
 TEST_F(FTextureResourceLifetimeTests, QueuedReleaseRetainsResourceUntilInitializationAndRetirementComplete)
 {
+	Durin::FTextureRHIRef Fallback(new FUpdateTestTexture());
+	Durin::FRHITextureReference::DefaultTexture = Fallback;
 	Durin::FTextureReference Reference;
 	FUpdateResourceObservations Events;
 	auto Resource = std::make_unique<FUpdateTestResource>(Reference, Events);
@@ -553,7 +559,7 @@ TEST_F(FTextureResourceLifetimeTests, QueuedReleaseRetainsResourceUntilInitializ
 	EXPECT_EQ(Events.Initialized, 1);
 	EXPECT_EQ(Events.Released, 1);
 	EXPECT_EQ(Events.Destroyed, 1);
-	EXPECT_EQ(Resolve(Reference), nullptr);
+	EXPECT_EQ(Resolve(Reference), Fallback.GetReference());
 	Reference.BeginRelease_GameThread();
 	Durin::FlushRenderingCommands();
 }

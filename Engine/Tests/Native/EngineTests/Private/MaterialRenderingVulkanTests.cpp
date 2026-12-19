@@ -54,6 +54,7 @@
 #include "QualificationViewPreparation.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureCube.h"
+#include "Image/Image.h"
 #include "PBRLighting.h"
 #include "GBufferContract.h"
 #include "Actors/SkyLightActor.h"
@@ -82,6 +83,8 @@
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DynamicRHI.h"
+#include "RHITextureReference.h"
+#include "RenderResource.h"
 #include "AssetRegistry/Scan.h"
 #include "DObject/DObjectGlobals.h"
 #include "Rendering/StaticMeshSceneProxy.h"
@@ -205,7 +208,9 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 		FSceneTestOwner Owner;
 		FProceduralGeometry Geometry;
 		std::array<FMeshGeometryRecord::FRef, 2> Publications;
-		FTextureReference Reference;
+		FTextureReference Reference, CubeReference;
+		Reference.BeginInit_GameThread();
+		CubeReference.BeginInit_GameThread();
 		std::array<FTextureRHIRef, 2> Textures;
 		const auto MaterialProxy = Material->GetRenderProxy();
 		const FMaterialFieldKey TextureParameterKey(Sample->Metadata.Name.ToString());
@@ -213,6 +218,28 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 		TStrongObjectPtr<DMaterialInstanceDynamic> Bright(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_TRUE(Bright);
 		const auto BrightProxy = Bright->GetRenderProxy();
+		{
+			TStrongObjectPtr<DTexture2D> Asset(NewObject<DTexture2D>());
+			const FMaterialParameterInfo Info{.Name = Sample->Metadata.Name};
+			ASSERT_TRUE(Bright->SetTextureParameterValue(Info.Name, Asset.Get()));
+			FlushRenderingCommands();
+			const auto External = Reference.GetTextureReferenceRHI();
+			ASSERT_TRUE(External);
+			ASSERT_TRUE(Asset->GetTextureReferenceRHI());
+			ASSERT_NE(External, Asset->GetTextureReferenceRHI());
+			const std::array Updates{FMaterialDynamicParameterUpdate::SetTextureReferenceByInfo(Info, External)};
+			ASSERT_TRUE(Bright->ApplyDynamicParameterUpdates(Updates));
+			FMaterialParameterValue Local;
+			ASSERT_TRUE(Bright->GetLocalParameterValueByInfo(Info, Local));
+			EXPECT_EQ(Local.GetTexture().TextureReference, External);
+			EXPECT_FALSE(Material->SetParameterValueByInfo(Info, Local));
+			EXPECT_FALSE(Bright->SetParameterValueByInfo(Info, Local));
+			ASSERT_TRUE(Bright->SetTextureParameterValue(Info.Name, Asset.Get()));
+			ASSERT_TRUE(Bright->GetLocalParameterValueByInfo(Info, Local));
+			EXPECT_EQ(Local.GetTexture().Texture.Get(), Asset.Get());
+			EXPECT_FALSE(Local.GetTexture().TextureReference);
+			ASSERT_TRUE(Bright->ClearParameterValueByInfo(Info));
+		}
 		uint32 TextureIndex = 0, BrightnessIndex = 0;
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 			const std::array<std::array<uint8, 4>, 2> Colors{{{255, 0, 0, 255}, {0, 255, 0, 255}}};
@@ -288,11 +315,20 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 			if (Frame == 6) { Transform = Math::ScaleMatrix(FVector3(0.5)); Owner->UpdatePrimitiveTransform(FPrimitiveComponentId(410), Transform); }
 			if (Frame == 8) Owner->UpdatePrimitiveVisibility(FPrimitiveComponentId(410), false);
 			if (Frame == 9) Owner->UpdatePrimitiveVisibility(FPrimitiveComponentId(410), true);
-			if (Frame == 10)
+			if (Frame == 10 || Frame == 11)
 			{
-				EnqueueRenderCommand("ChangeSampler", [&](FRHICommandListImmediate&) {
+				EnqueueRenderCommand("ChangeMaterialTexture", [&](FRHICommandListImmediate& Commands) {
 					FMaterialTextureValue Texture;
-					Texture.TextureReference = Reference.GetTextureReferenceRHI();
+					if (Frame == 11)
+					{
+						// A cube cannot supply a 2D field. Expect the same pixels as an unresolved reference.
+						auto Cube = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::CreateCube("WrongDimension")
+							.SetExtent(4).SetFormat(EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::ShaderResource));
+						ASSERT_TRUE(Cube);
+						CubeReference.SetReferencedTexture_RenderThread(Cube);
+						Texture.TextureReference = CubeReference.GetTextureReferenceRHI();
+					}
+					else Texture.TextureReference = Reference.GetTextureReferenceRHI();
 					Texture.SamplerState.MagFilter = EMaterialSamplerMagFilter::Nearest;
 					MaterialProxy->UpdateParameter_RenderThread(TextureIndex, Texture);
 				});
@@ -301,7 +337,13 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 			}
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				if (Frame == 2) Reference.SetReferencedTexture_RenderThread(Textures[1]);
-				if (Frame == 4) Reference.Clear_RenderThread();
+				if (Frame == 4)
+				{
+					Reference.ResetToFallback_RenderThread();
+					EXPECT_EQ(Reference.GetReferencedTexture_RenderThread(), FRHITextureReference::DefaultTexture.GetReference());
+					// Re-evaluation chooses the material's white default for the missing texture.
+					MaterialProxy->InvalidateUniformExpressionCache_RenderThread();
+				}
 				View.MaterialTimeSeconds = Frame;
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("EarlyCommandOutput", 192, 108, EPixelFormat::SRGBA8_UNORM)
@@ -312,6 +354,11 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 				SetViewRenderTelemetrySink(nullptr);
 				ASSERT_EQ(Result, ERenderViewResult::Success);
 				ReadGeometryTexture(Commands, Target, Pixels[Frame]);
+				if (Frame == 11)
+				{
+					CubeReference.ResetToFallback_RenderThread();
+					EXPECT_EQ(CubeReference.GetReferencedTexture_RenderThread(), FRHITextureReference::DefaultTexture.GetReference());
+				}
 			});
 			FlushRenderingCommands();
 			ASSERT_EQ(Pixels[Frame].size(), 192u * 108u * 4u) << Frame;
@@ -365,9 +412,12 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 		EXPECT_NE(Expected, Pixels[5]);
 		EXPECT_TRUE(Mixed == Expected);
 		Owner.Reset();
+		Reference.BeginRelease_GameThread();
+		CubeReference.BeginRelease_GameThread();
 		FlushRenderingCommands();
 	}
-
+	CollectGarbage(EObjectFlags::Standalone);
+	FlushRenderingCommands();
 }
 
 TEST_F(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCachedCommands)
@@ -1852,11 +1902,10 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				auto Drain = [&] {
 					FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const FMaterial& Material, FUniformExpressionCache& Target) {
 						EXPECT_NE(&Target, DeletedCache);
-						if (&Target != Cache) return false;
+						if (&Target != Cache) return;
 						++Refreshes;
-						const bool Updated = Target.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap());
+						Target.UpdateUniformBuffer(Commands, Material.GetRenderingThreadShaderMap());
 						if (Refreshes == 1) Pending->InvalidateUniformExpressionCache_RenderThread();
-						return Updated;
 					});
 				};
 				Drain();
@@ -2463,12 +2512,13 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			if (PreviewInstance) return;
 
 			Pixels.clear();
-			static uint64 Hits, Misses;
-			Hits = Misses = 0;
+			static uint64 Hits, Misses, Draws;
+			Hits = Misses = Draws = 0;
 			const auto Result = RenderPreparedGeometryView(Renderer, *Persistent, View, TargetDesc, [] {
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) {
 					Hits = Value.StaticMesh.PersistentCommandHits;
 					Misses = Value.StaticMesh.PersistentCommandMisses;
+					Draws = Value.StaticMesh.StaticMeshSuccessfulDraws;
 				});
 			}, Read);
 			EnqueueRenderCommand("InspectCubeMaterialCommand", [&](FRHICommandListImmediate&) {
@@ -2512,6 +2562,11 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			{
 				EXPECT_EQ(Hits, 0u);
 				EXPECT_GT(Misses, 0u);
+				EXPECT_EQ(Draws, 0u);
+				ASSERT_EQ(Pixels.size(), 96u * 96u * 4u);
+				for (uint32 C = 0; C < 3; ++C)
+					EXPECT_EQ(Pixels[(48 * 96 + 48) * 4 + C], std::byte{0});
+				return;
 			}
 			CheckPixel(48);
 		};
@@ -2526,6 +2581,43 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_EQ(PreviewInstance->GetMaterialResource(), Material->GetMaterialResource());
 		ASSERT_NO_FATAL_FAILURE(Capture(FaceColors[5], PreviewInstance.Get()));
 
+		// No game-thread completion pump between admission and the first draw.
+		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
+		TStrongObjectPtr<DTextureCube> Loading(NewObject<DTextureCube>());
+		FTextureCubeFaceImages Faces;
+		Faces.SourceChannelCount = 4;
+		for (auto& Face : Faces.Faces)
+		{
+			FByteBuffer Red(4 * 4 * 4);
+			for (size_t I = 0; I < Red.size(); I += 4) Red[I] = Red[I + 3] = std::byte{255};
+			auto ImageData = Image::FImage::TryCreate({.Width = 4, .Height = 4,
+				.Format = Image::ERawImageFormat::RGBA8}, std::move(Red));
+			ASSERT_TRUE(ImageData);
+			Face = std::move(*ImageData);
+		}
+		FTextureSource Source;
+		ASSERT_TRUE(Source.InitCube(Faces));
+		Loading->SetSource(std::move(Source));
+		Loading->BeginCachePlatformData();
+		ASSERT_FALSE(Loading->IsAsyncCacheComplete());
+		ASSERT_TRUE(Loading->GetResource());
+		EXPECT_TRUE(Loading->GetResource()->IsProxy());
+		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube", Loading.Get()));
+		ASSERT_NO_FATAL_FAILURE(Capture({255,255,255})); // Both checker values light all channels.
+		const auto LoadingHandle = Loading->GetTextureReferenceRHI();
+		EnqueueRenderCommand("CheckPendingCubeBinding", [&](FRHICommandListImmediate&) {
+			ASSERT_TRUE(Held);
+			ASSERT_FALSE(Held->GetResourceTable().empty());
+			EXPECT_EQ(Held->GetResourceTable().front().GetReference(), LoadingHandle.GetReference());
+			EXPECT_EQ(LoadingHandle->GetReferencedTexture_RenderThread()->GetDimension(), ETextureDimension::TextureCube);
+		});
+		FlushRenderingCommands();
+		ASSERT_TRUE(Loading->FinishCachePlatformData(30.0));
+		ASSERT_TRUE(Loading->GetResource());
+		EXPECT_FALSE(Loading->GetResource()->IsProxy());
+		ASSERT_NO_FATAL_FAILURE(Capture(FaceColors[0]));
+		ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Sample->Metadata.Name}));
+
 		for (uint32 Face = 0; Face < 6; ++Face)
 			for (uint32 Level = 0; Level < 2; ++Level)
 			{
@@ -2537,6 +2629,12 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			}
 		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube",Cubes[1].Get()));
 		Capture(FaceColors[5]); // Replacing the resource inverts mip 1 again.
+		// Replace the allocation under the same reference without editing the material.
+		const auto CubeHandle = Cubes[1]->GetTextureReferenceRHI();
+		Cubes[1]->SetPlatformData(std::make_unique<FTextureCubePlatformData>(*Cubes[0]->GetPlatformData()));
+		Cubes[1]->UpdateResource();
+		ASSERT_NO_FATAL_FAILURE(Capture(FaceColors[0])); // Mip 1 inverts cyan to red.
+		EXPECT_EQ(Cubes[1]->GetTextureReferenceRHI(), CubeHandle);
 		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube",Cubes[2].Get()));
 		ASSERT_TRUE(Instance->SetScalarParameterValue("Mip", 0.f));
 		// Independent cube projection inverse: sc/tc identify texel centers at
@@ -2559,8 +2657,8 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube", nullptr));
 		Capture({255,255,255});
 
-		// Evict after readback without invalidating the primitive. A view miss must
-		// draw this frame and leave the next scene update idle.
+		// A cacheable pass with no slot stays absent across views. Only the explicit
+		// scene invalidation below may republish it. The dynamic control still draws.
 		EnqueueRenderCommand("EvictVisibleStaticCommands", [&](FRHICommandListImmediate&) {
 			Persistent->GetPrimitiveSceneInfos().front()->RemoveCachedMeshDrawCommands();
 		});

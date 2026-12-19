@@ -183,7 +183,7 @@ namespace Durin
 		FTextureReference* TextureReference)
 		-> std::unique_ptr<FTextureResource>
 	{
-		check(PlatformData && PlatformData->IsValid());
+		if (!HasPlatformData()) return std::make_unique<FTextureCubeResource>(TextureReference);
 		return std::make_unique<FTextureCubeResource>(
 			TextureReference,
 			PlatformData);
@@ -211,6 +211,7 @@ namespace Durin
 		{
 			if (!SubmitTexturePlatformCache(*this, std::make_shared<FCubeCacheInput>(*this)))
 				DURIN_ERROR("PostLoad '{}': TextureCube cache admission failed.", GetObjectPath());
+			else InitPendingResource();
 			return;
 		}
 		BlockOnAnyAsyncBuild();
@@ -226,6 +227,7 @@ namespace Durin
 	auto DTextureCube::LoadCookedPlatformData(bool bAsync) -> void
 	{
 		TexturePrivate::LoadCookedPlatformData<FTextureCubePlatformData>(*this, bAsync);
+		if (CookedLoad) InitPendingResource();
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA

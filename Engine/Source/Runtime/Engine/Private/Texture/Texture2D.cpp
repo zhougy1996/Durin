@@ -114,7 +114,7 @@ namespace Durin
 		FTextureReference* TextureReference)
 		-> std::unique_ptr<FTextureResource>
 	{
-		check(PlatformData && PlatformData->IsValid());
+		if (!HasPlatformData()) return std::make_unique<FTexture2DResource>(TextureReference, Usage);
 		return std::make_unique<FTexture2DResource>(
 			TextureReference,
 			PlatformData);
@@ -200,6 +200,7 @@ namespace Durin
 	auto DTexture2D::LoadCookedPlatformData(bool bAsync) -> void
 	{
 		TexturePrivate::LoadCookedPlatformData<FTexturePlatformData>(*this, bAsync);
+		if (CookedLoad) InitPendingResource();
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA

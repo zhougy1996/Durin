@@ -131,8 +131,11 @@ identifies a member of its logical Uniform; canonicalization resolves that membe
 before recording the ordinary RHI parameter command. Direct resources use
 `INDEX_NONE_U32`. The index describes layout membership, not binding identity.
 
-Material texture members can name a concrete fallback member. Recording resolves
-TextureReference targets, including null-to-fallback, before retaining the selected texture. Changing a target never rewrites previously recorded commands.
+Material texture members name a texture or a stable texture reference.
+Recording resolves the current target once and retains it. Changing the
+target never rewrites previously recorded commands. A reset selects the
+device black 2D texture regardless of the previous allocation.
+Material defaults are selected during publication, outside this table.
 Typed Uniform members can reference other Uniforms, such as Scene Collections;
 updates reject ownership cycles by checking the actual resource references, without
 maintaining a dependency registry. Untyped legacy sidecar references cannot contain

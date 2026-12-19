@@ -38,20 +38,12 @@ namespace Durin
 	{
 		uint64 CommandInfosMask = 0;
 		uint32 CommandInfosBase = 0;
-		// Only definitive pass exclusions are stable. Missing resources still allow a frame build.
-		uint16 ExcludedPasses = 0;
 
 		auto GetStaticMeshCommandInfoIndex(RendererPrivate::EMeshPipelinePass Pass) const -> int32
 		{
 			const auto Bit = RendererPrivate::MeshPassMask(Pass);
 			if (!(CommandInfosMask & Bit)) return INDEX_NONE;
 			return static_cast<int32>(CommandInfosBase + std::popcount(CommandInfosMask & (Bit - 1)));
-		}
-
-		auto Excludes(RendererPrivate::EMeshPipelinePass Pass) const -> bool
-		{
-			static_assert(RendererPrivate::MeshPassSlotCount <= 16);
-			return (ExcludedPasses & (1u << static_cast<uint32>(Pass))) != 0;
 		}
 	};
 

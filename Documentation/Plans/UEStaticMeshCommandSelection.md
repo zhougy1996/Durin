@@ -24,7 +24,7 @@ computing relevance. Earlier switches and packet descriptions document historica
 experiments only.
 
 The [P1 producer](Archive/2026-12/SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
-publishes LOD section ranges, GPUScene demand, explicit pass exclusions
+publishes LOD section ranges, GPUScene demand
 and a compact command array per primitive. P3 supplies pass inputs.
 P4 selects mesh indices during relevance. P5 ranks variants in scene storage
 by mesh pass. Preserve
@@ -100,7 +100,7 @@ Keep the logical plan free of resource owners. No second index table is needed.
 | --- | --- | --- |
 | Owner, list, LOD, input | `FPrimitiveSceneInfo::AddStaticMeshes` retires old commands before replacing the list. Geometry notifications and instance replacement rebuild it. Detach drops the owner's entries. | Resolve the live scene handle and compare the current list, selected index, geometry owner and input. Keep provider-only batches on their existing path. |
 | Entry and bucket | `FCachedMeshDrawCommandStorage::Publish` replaces source info even at the same slot. `RemoveEntry` invalidates the old info before index reuse. Buckets can outlive individual sources. | Match the current info and storage, reject retired indices and enter `BeginRecording` after publication. A shared canonical command cannot establish source validity. |
-| Pipeline and route | `SetTransform` invalidates validity and winding changes. `SetPreparationSettings_GameThread` flags a full update for Forward or Hybrid changes. `GetCachedMeshDrawCommands` resets changed generations. | Apply these updates before selection. Use the published input and pass variant. Route receiver wireframe and missing variants to frame construction. |
+| Pipeline and route | `SetTransform` invalidates validity and winding changes. `SetPreparationSettings_GameThread` flags a full update for Forward or Hybrid changes. `GetCachedMeshDrawCommands` resets changed generations. | Apply these updates before selection. Use the published input and pass variant. Route receiver wireframe to frame construction. Skip absent eligible variants. |
 | Material and shaders | `UpdateMaterialBinding`, proxy shader map, properties, compiling state, stable-depth changes and RHI release invalidate affected sources through deferred updates or scene references. | Keep current program readiness and ordered material updates. Recheck source identity after a resubmission. |
 | Uniform and collection resources | Compatible material edits preserve the logical uniform buffer. Layout changes or explicit teardown can replace it. Collections bind separately. | Validate the current binding before recording. Preserve same-buffer updates, collection ranges and current texture targets. |
 | Per-view data | GPUScene, view and pass preparation supply instance IDs, lighting, texture views and cascade bias. | Validate current scene membership and ranges. Rebind per submission and preserve the non-GPUScene primitive uniform path. |
@@ -111,10 +111,10 @@ Keep the logical plan free of resource owners. No second index table is needed.
 | --- | --- |
 | Processor rejects this pass | Omit only the rejected pass. Determine this from relevance independently of slot presence. |
 | Eligible matching slot | Validate the source and current resources. Warmup submits the same draw as interactive rendering. Command admission cannot certify native completion. |
-| Missing ordinary variant | Use the current frame build path if ready. Only scene changes schedule republication. Never infer pass rejection from absence. |
+| Missing ordinary variant | Skip that pass for cacheable meshes. Scene and material updates drive republication. |
 | Stale selection | Discard it and re-resolve against the current source. Reject a removed source. Fail recording on invalid retained metadata and release readers before mutation. |
 | Dynamic or view-only provider | Build frame-local commands without publishing scene entries. |
-| Pending shader or native PSO | Keep the request pending. The scene retries pending static work, shader preparation tracks dependencies and the pipeline owner polls accepted PSOs. Interactive admission keeps only ready draws. |
+| Pending shader or native PSO | Keep the request pending. Shader publication invalidates affected static lists and the pipeline owner polls accepted PSOs. Interactive admission keeps only ready draws. |
 | Terminal resource error or exhaustion | Propagate the existing typed failure through the owning batch. Do not retry as a cache miss or mark the request ready. |
 
 ### Work-count probe
@@ -152,7 +152,7 @@ the command. UE selects inside relevance.
 | --- | --- | --- |
 | Publication and ownership | `SceneVisibility.cpp:3826,4504` orders relevance after cache publication. `PrimitiveSceneInfo.cpp:791` retires an owner's entries and decrements shared bucket references. | Already aligned. Keep the prerequisite, live owner and list checks and the recording lifetime. A shared bucket can survive the source that first published it. Reuse the packed index rather than adding a per-view ownership table. |
 | Cache eligibility | `Engine/Private/PrimitiveSceneProxy.cpp:160–193` checks element count, view dependence and factory capability. | The static draw interface records the single-element and factory decision. Durin has no separate view-dependent arguments flag. An opt-in factory must guarantee stable arguments. Spline still resolves deformation and winding during frame preparation. The current publisher only builds local transforms. |
-| Missing pass | `FDrawCommandRelevancePacket::AddCommandsForMesh` in `SceneVisibility.cpp:1286–1323` queues a dynamic build when caching is ineligible. In the eligible branch a negative index adds no draw. | Missing variants, stale inputs and unpublished work can all return an empty selection. Only an explicit exclusion for the live list and binding permits omission. Preserve explicit build, pending and failure paths for the rest. |
+| Missing pass | `FDrawCommandRelevancePacket::AddCommandsForMesh` in `SceneVisibility.cpp:1286–1323` queues a dynamic build when caching is ineligible. In the eligible branch a negative index adds no draw. | Check eligibility before lookup. Omit absent commands and reject stale sources. Only ineligible work takes the frame path. |
 | Variant policy | UE ranks commands by pass. `MeshDrawCommands.cpp:827` applies view overrides for reverse culling, two-sided rendering and depth access. | Durin ranks by pass alone. Scene depth is reversed-Z and the GBuffer has five targets. Mirrored winding remains independent. |
 | Source versus frame data | UE reads the cached command or state bucket directly at relevance. `Engine/Private/Materials/MaterialRenderProxy.cpp:606` updates an existing uniform buffer when reusable. | The selector needs the live owner, list, index, pass and binding. The caller still derives pass policy from prepared sections and compares the proxy and submitted buffer after ordered uniform updates. Stage 2 must supply these inputs without reconstructing each hit. |
 | Pipeline readiness | `MeshPassProcessor.cpp:56,1291` makes skipping draws during active PSO precaching conditional and defaults it off. | Durin warmup submits an ordinary family and reports pending CPU work through its preparation scope. Native PSO completion belongs to RHI submission. A command hit cannot certify native PSO completion. |
@@ -367,8 +367,7 @@ single-element publication rule. Remove concrete binding RTTI gates and the
 copied variant mask that expanded exclusions into fake hits. Resolve selected
 LOD indices behind the publication dependency. Rank the requested variant
 once against live scene metadata when pass policy and layout are known.
-Only an explicit exclusion suppresses a draw. A cold slot still needs a
-frame build because Durin can publish before shader readiness. Keep uniform
+The Stage 2 follow-up supersedes cold-slot frame builds. Keep uniform
 and PSO validation. Stage 2 owns bypassing prepared sections on hits.
 
 - [x] Add a Renderer-private relevance lookup independent of resolved pipelines
@@ -823,8 +822,8 @@ rejected counts for one and two draws sharing a failed group.
   input, program and exact submission buffer identity without resolving a PSO.
 - [x] Share readiness checks between real-draw warmup and interactive paths.
   Preserve native PSO completion, current uniform updates and GPUScene upload
-  ordering. Test cold, pending, failed, retried and warm submissions. A missing
-  slot alone must never silently discard a required draw.
+  ordering. Test cold, pending, failed, retried and warm submissions. Verify that shader
+  publication restores previously unavailable commands.
 - [x] In a warmed all-hit fixture require zero per-hit section pipeline
   resolutions, static material binding rebuilds and dynamic command builds.
   Verify mixed hits and misses, wireframe, spline, instanced and dynamic
@@ -855,9 +854,8 @@ relevance. Durin can still be publishing commands at that point. Collection
 uses immutable section facts, then the family joins publication before reading
 slots. After uniform updates and GPUScene mapping validation there is one
 selection per requested pass and no second lookup during recording. The
-renderer rejects retired lists. An absent slot on a live list still permits
-a frame build because shader publication can be incomplete. Only an explicit
-exclusion can omit the pass. Wireframe, splines and dynamic providers keep
+renderer rejects retired lists. The follow-up below supersedes the original dynamic
+repair of missing slots. Wireframe, splines and dynamic providers keep
 their frame paths. Shadow admission still captures batches independently.
 
 The old prepare-only interface has been removed. SceneViewWarmup.h calls
@@ -890,6 +888,213 @@ threaded RHI and inline preparation with inline RHI. Reports and full logs
 are Build/P5S2Tasks.xml, Build/P5S2Inline.xml and their matching
 -CTest.log files. No case filters or isolated runs were used. Both Release
 presets were restored to Tracy AUTO after qualification.
+
+#### Stage 2 follow-up: Cache eligibility and publication
+
+Decision (2026-12-19). Supersede the earlier missing-slot compensation
+before Stage 3. Follow UE 5.8 SceneVisibility.cpp:1286 and ShadowSetup.cpp:1278.
+Only ineligible meshes, passes or view overrides may request frame builds.
+A missing eligible slot emits no draw. Keep resource recovery in publication.
+
+- [x] Remove exclusion bits and missing-slot dynamic builds for receivers and shadows.
+- [x] Verify fallback, invalidation and republication without per-view repair.
+
+UE 5.8 BasePassRendering.cpp:1936 and ShadowDepthRendering.cpp:2343 walk
+material proxies when adding batches. ShaderCompiler.cpp:2418 propagates
+material changes to primitives. Durin retains its single feature-level default
+and pass compatibility checks. UE 5.8 MaterialRenderProxy.cpp:865 requires
+a valid fallback. Durin initializes the complete default before creating
+the world and returns a material reference with its parameter proxy.
+A missing shader waits for material publication. A missing command never
+schedules work. Material changes invalidate affected lists before selection.
+
+- [x] Require a usable default at fallback and remove nullable material results.
+- [x] Drain deferred expressions once as in UE 5.8 MaterialRenderProxy.cpp:925.
+  Remove failure flags, automatic requeue and recovery-driven list invalidation.
+  The material update test verifies that a new invalidation during
+  publication survives the drain.
+
+The cube fixture removes commands across two frames and verifies explicit republication.
+
+Initial Win64 Release Vulkan validation on 2026-12-19 passed the Editor all build,
+21 threaded targets, three inline work-count targets and the cooked
+Sandbox Game water demo. Reports are Build/P5Slots.xml, Build/P5SlotsInline.xml
+and Build/P5SlotsGame.xml. Game MeshWork records showed zero dynamic
+builds. Some frames still performed pipeline preparation. Both presets
+returned to Tracy AUTO. Metal and full image comparison remain unverified.
+
+Default material follow-up validation (2026-12-19). Win64 Release Vulkan
+passed the Editor all build, 21 threaded targets and four inline targets.
+The two edited rendering suites passed again alongside MaterialCookTests.
+Cooked Game passed the water demo and all eight material draw cases.
+The overlap fixture now puts the foreground at greater device depth under
+reversed Z and keeps its original pixel checks. Reports are Build/P5Default.xml,
+Build/P5DefaultInline.xml, Build/P5DefaultCookEditor.xml, Build/P5DefaultGame.xml
+and Build/P5DefaultCookGame.xml. Both presets returned to Tracy AUTO.
+
+#### Stage 2 follow-up: Uniform publication
+
+UE 5.8 MaterialRenderProxy.cpp:544 and :606 validate the buffer and issue
+creation or updates directly. MaterialUniformExpressions.cpp:1712 and :1765
+select typed defaults for unavailable or incompatible textures.
+
+- [x] Make surface publication, expression cache updates and RenderCore
+  uniform updates return void. Remove failure branches from primitive,
+  spline and collection consumers. Keep validation of material data and
+  authored spline bounds before submission.
+- [x] Use compiled compact indices for texture bindings. Select a compatible
+  fallback for dimension mismatch. Check pixels and binding identity instead of return values.
+
+Durin keeps layout identity checks in all builds. The shader map must match
+the evaluated payload. A change to the actual RHI layout replaces the
+logical buffer's RHI resource. The texture reference follow-up below removes the
+original per-member fallback resources.
+
+Win64 Release Vulkan validation (2026-12-19). The Editor all build,
+23 threaded Editor targets, four inline targets and both cooked Game
+targets passed. The dimension mismatch case releases the test cube on
+the render thread after readback. The full material suite passed in one
+process after that fix. Reports are Build/P5Uniform.xml,
+Build/P5UniformInline.xml and Build/P5UniformGame.xml. Both presets returned
+to Tracy AUTO. Metal was reviewed in source only.
+
+#### Stage 2 follow-up: Texture reference defaults
+
+UE 5.8 GlobalRenderResources.cpp:248 supplies a black texture.
+DynamicRHI.cpp:573 and :586 select it at reference creation and update.
+MaterialUniformExpressions.cpp:1712 and :1765 select the typed material
+default when a texture cannot supply the required resource.
+
+- [x] Remove explicit clear, per-member fallback indices, hashing, validation
+  and extra texture slots. Use one texture and one sampler per field.
+- [x] Resolve references once at recording. Keep material defaults for
+  unavailable or incompatible inputs. Require published cloud densities.
+  Verify replacement, release, retained draws and resource reload.
+- [x] Publish pending scene commands before capturing sky meshes. The sky
+  integration test requires first lighting without a main view or world tick.
+
+The lifetime follow-up below supersedes the early reference allocation and
+RHI cube default used in this validation.
+
+Win64 Release Vulkan validation (2026-12-19). Editor all and Sandbox Game
+built successfully. All 27 threaded Editor targets, five inline targets and
+both cooked Game targets passed, including headless texture updates and sky
+capture without a main view. Reports are Build/P5Refs.xml,
+Build/P5RefsInline.xml and Build/P5RefsGame.xml. Both presets returned to
+Tracy AUTO. Metal was not run.
+
+#### Stage 2 follow-up: Texture reference lifetime
+
+UE 5.8 Engine/Private/Texture.cpp:205 starts reference initialization for
+renderable non-template textures. RenderCore/Private/RenderResource.cpp:493
+queues initialization and release. InitRHI creates the RHI reference.
+Engine/Private/TextureCube.cpp:513 clears a cube through the ordinary RHI
+path. Engine/Private/Materials/MaterialUniformExpressions.cpp:1765 binds a
+valid cube reference or the white cube.
+
+- [x] Create the RHI handle in InitRHI against one device black 2D texture.
+  Preserve the handle through allocation changes and drop it in ReleaseRHI.
+  CPU-only imports and material authoring require no device references.
+- [x] Remove per-reference fallback inputs and RHI cube state. Keep typed
+  cube defaults in Renderer.
+- [x] Exercise asset and external reference switching on Vulkan. Release
+  test material owners before their device shuts down. Remove headless
+  assertions that required device handles or compared two empty handles.
+
+Durin uses an active device and render queue to admit initialization.
+Textures created before startup can initialize on their first upload.
+GameThread snapshots copy counted handles before queuing work, so their
+first read can wait for reference creation independently of the upload.
+A snapshot taken without rendering has no handle and needs republication.
+
+Win64 Release Vulkan validation (2026-12-19). Editor all and Sandbox Game
+built successfully. All 27 threaded Editor targets, five inline targets and
+two cooked Game targets passed. Reports are Build/P5Life.xml,
+Build/P5LifeInline.xml and Build/P5LifeGame.xml. Both presets returned to
+Tracy AUTO. Metal was not run.
+
+#### Stage 2 follow-up: Shared material texture binding
+
+UE 5.8 MaterialUniformExpressions.cpp:1712 and :1765 publish references for
+resident 2D and cube fields. Texture.cpp:300 and :330 release and replace
+the allocation. MaterialRenderProxy.cpp:695 preserves the logical Uniform
+during parameter invalidation unless the layout requires recreation.
+
+- [x] Bind both resident texture types through TextureReference. Select a
+  typed material default only when evaluating a missing or incompatible input.
+- [x] Remove the per-cube allocation binding and the render resource scan
+  from retirement and upload. Explicit release ends use until replacement
+  or rebinding. Keep ordinary release, cleanup and retained command coverage.
+- [x] Replace the draw during explicit release with a changed-pixel test
+  under the same reference, logical Uniform, command slot and primitive revision.
+  Keep the previous GPU allocation during asynchronous property rebuilds.
+
+Win64 Release Vulkan validation (2026-12-19). All 13 threaded Editor
+targets, five inline targets and both cooked Game targets passed. The
+cube replacement changed mip 1 from cyan to red. Sandbox Game built and
+16 packages cooked. Reports are Build/P5CubeRef.xml, Build/P5CubeRefInline.xml
+and Build/P5CubeRefGame.xml. Both presets returned to Tracy AUTO.
+Metal was not run.
+
+#### Stage 2 follow-up: Shared asynchronous texture proxies
+
+UE 5.8 Texture2D.cpp:234 and :1085 select a texture by usage.
+Rendering/Texture2DResource.cpp:100 and TextureCube.cpp:447 point the
+owner reference at a shared resource. TextureCompiler.cpp:236 replaces
+it on completion and :587 recaches affected materials.
+
+- [x] Publish a shared 2D or cube proxy for an admitted first asynchronous
+  load. Preserve existing allocations during rebuilds. Cover both authored
+  compilation and asynchronous cooked reads. Release proxies at device teardown.
+- [x] Keep the material's stable reference and sampler throughout loading.
+  Remove the need for a material edit to observe the first real allocation.
+  Verify that release of one owner leaves a shared proxy valid for others.
+- [x] Draw a pending cube and its completed contents through the same
+  logical Uniform, cached command slot and primitive revision.
+
+The resource object follow-up below supersedes direct publication. The material
+supplies the sampler independently and no current Uniform value needs
+texture size or mip count. No reverse lookup or proxy scan is needed.
+If future Uniform expressions bake texture properties, revisit invalidation.
+Missing assets, unavailable devices and evaluation before load admission
+retain the ordinary material fallback rules.
+
+Win64 Release Vulkan validation (2026-12-19). Editor all and Sandbox
+Game built. All 14 threaded Editor targets, six inline targets and both
+cooked Game targets passed. The cooked 2D test verified shared allocation
+and independent release. The authored cube test verified the Uniform
+resource table before completion and red pixels after upload. Reports
+are Build/P5Proxy.xml, Build/P5ProxyInline.xml and Build/P5ProxyGame.xml.
+Both presets returned to Tracy AUTO. Metal was not run.
+
+#### Stage 2 follow-up: Texture resource objects during loading
+
+UE 5.8 TextureResource.h:112 defines IsProxy. Texture2DResource.h:44 and
+TextureCube.cpp:549 expose it on the same resource types as real uploads.
+
+- [x] Return an asset-owned proxy from GetResource during admitted asynchronous
+  loads with rendering available. Share only the GPU allocation. Keep existing
+  real resources visible during rebuilds.
+- [x] Use UpdateResource, CreateResource, InitRHI and the existing publication
+  and retirement sequence for both cases. Remove the asset proxy flag and the
+  separate render commands for publishing and clearing loading textures.
+- [x] Check IsProxy in thumbnail, preview, diagnostic and reload consumers.
+  Verify independent 2D objects and release, shared GPU allocation, and
+  replacement of the cube proxy without rebuilding the material binding.
+
+Durin borrows a RenderCore allocation in InitRHI. UE borrows another texture
+resource and its sampler. Durin's sampler belongs to the material and its
+asset dimensions describe installed platform data. Renderers can query the
+shared RHI texture for the proxy dimensions. Cooked asynchronous reads use
+the same proxy path as editor builds.
+
+Win64 Release Vulkan validation (2026-12-19). Editor all and Sandbox Game
+built. All 16 threaded Editor targets, nine targets under the inline preset
+settings and two cooked Game targets passed. TextureTests also passed after
+removing CPU-only assumptions about pending render resources. Reports are
+Build/P5Real.xml, Build/P5RealInline.xml, Build/P5RealGame.xml and
+Build/P5RealTexture.xml. Both presets returned to Tracy AUTO. Metal was
+not run.
 
 ### Stage 3: Reuse commands across directional cascades
 

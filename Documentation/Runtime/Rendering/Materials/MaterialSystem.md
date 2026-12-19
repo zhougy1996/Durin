@@ -123,7 +123,7 @@ Editing a default refreshes world instances
 without requesting a new shader map.
 
 Vertex and pixel shaders bind collection ranges directly. Material uniform
-resource tables contain texture, sampler and fallback resources only. Mesh,
+resource tables contain one texture and one sampler per texture field. Mesh,
 hit-proxy and post-process preparation share the same collection lookup.
 Readers retain the resolved resources without borrowing the scene map.
 
@@ -489,9 +489,16 @@ exists for that configuration. Callers must check completeness before drawing.
 sets OutProxy to the proxy providing its parameters. An instance can use its
 parent's resource while retaining its own proxy. Invalid bindings, incomplete
 maps and absent maps select the feature-level default through `GetFallback`.
-An accepted map remains drawable during recompilation. The default must be
-ready before selection. Mesh capture routes missing proxies to that same
-default and records a diagnostic if it is unavailable.
+An accepted map remains drawable during recompilation. Mesh capture routes
+missing proxies to the same default. The default must be available when
+needed. Exhausting the chain is a contract violation. Shader publication
+invalidates affected static draw lists.
+
+Each deferred request is consumed once. Publication takes validated input.
+Surface, expression cache and RenderCore uniform updates return no status.
+A mismatched shader layout or invalid recording scope violates the contract.
+The RHI owns allocation errors. Material and collection updates never queue
+a retry in response to an upload.
 
 Each configured proxy owns one `FUniformExpressionCache`. Parameter writes
 invalidate its evaluated representation and published map. During selection
@@ -499,10 +506,26 @@ or deferred uniform updates, `EvaluateUniformExpressions_RenderThread`
 validates indexed writes and packs the parameters against the installed map's
 layout. Failure prevents publication and selects fallback during mesh drawing.
 An absent map is separate from invalid parameter data. Missing textures use
-the declared white, black or flat-normal values.
+the declared white, black or flat-normal values. A resolved texture of the
+wrong dimension uses the declared fallback for the field's texture type.
+A reference still pointing to the device default also selects the typed
+material default. Resident 2D and cube fields both retain the stable
+texture reference. Recording resolves the current allocation once per
+binding. A compatible allocation replacement requires no Uniform update
+or material proxy scan. During an admitted first asynchronous load,
+the reference already points to a shared, dimension-compatible texture.
+Completing the upload changes the target for subsequent recordings. The
+sampler still comes from the material field. Uniform data and cached draw
+commands remain valid. A field evaluated before load admission or without
+a compatible reference still needs reevaluation if it bound a concrete default.
+
+Explicit release ends use of the allocation. Before drawing again, queue
+a compatible upload or change the material parameter to select another
+texture or its typed default. The generic RHI reset target is a 2D image
+and cannot supply a cube sampler.
 
 The cache reuses a compatible logical uniform buffer. It records the map only
-after the RHI update succeeds. A replacement map requires evaluation even if
+after recording the RHI update. A replacement map requires evaluation even if
 its layout identity matches. Draws retain the uniform range for ordered
 execution. Post-processing skips unavailable materials and keeps the selected
 map for deferred scene texture binding. Procedural producers supply proxies
