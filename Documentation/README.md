@@ -8,6 +8,7 @@ requires; do not read unrelated topics or scan an entire directory.
 
 | Task trigger | Read first |
 | --- | --- |
+| Code quality in feature work, bug fixes, refactoring, or code review | [Code quality principles](Development/Standards/CodeQuality.md) |
 | Repository-owned C++ change | [C++ coding standards](Development/Standards/CodingStandards.md) |
 | Affected code module or ownership boundary is unknown | [Code modules](Workspace/CodeModules.md) |
 | Setup, build, test, worktree, or runtime problem | [Troubleshooting](Development/Build/Troubleshooting.md) |

@@ -18,6 +18,10 @@ when it changes or needed context is unavailable.
 - When changing a shared API, search its symbols across the source and test
   roots of every project declared in `Durin.dworkspace`; migrate all consumers.
   Validate the owning module and affected consumer targets across those projects.
+- For code changes and reviews, apply the relevant
+  [code quality principles](Documentation/Development/Standards/CodeQuality.md).
+  Before handoff, [review the diff](Documentation/Development/Standards/CodeQuality.md#review-the-diff)
+  for unnecessary complexity and duplicated guarantees.
 
 ## Validation Strategy
 
