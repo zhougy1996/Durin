@@ -7,7 +7,6 @@
 #include "EngineAPI.h"
 
 #include "Asset/Cook.h"
-#include "Asset/MutationExtensions.h"
 #include "Asset/PackageSchema.h"
 #include "Asset/References.h"
 #include "AssetRegistry/References.h"
@@ -58,7 +57,7 @@ namespace Durin::AssetPrivate
 			FPackageLoadTransaction& LoadScope, const FCookState* PreviousState = nullptr);
 		FCookDependencyDiscovery(const FCookDependencyDiscovery&) = delete;
 		auto operator=(const FCookDependencyDiscovery&) -> FCookDependencyDiscovery& = delete;
-		ENGINE_API auto Acquire(std::span<const FPackagePath> Roots, const FAssetReferenceStoreCapture& ExternalRoots,
+		ENGINE_API auto Acquire(std::span<const FPackagePath> Roots,
 			DAssetManager& AssetManager, std::span<const FPackagePath> PackagesToNeverCook = {},
 			FCookDiscoveryTrace* Trace = nullptr) -> FCookInputResult;
 		ENGINE_API auto CheckCancellation() -> FCookInputResult;

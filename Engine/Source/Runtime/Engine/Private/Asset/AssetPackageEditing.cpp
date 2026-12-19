@@ -3,12 +3,9 @@
 #include "DObject/Class.h"
 #include "Asset/PackageEditing.h"
 #include "Misc/UnifiedError.h"
-#include "Asset/LoadErrors.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetLiveLoadGuard.h"
 #include "AssetRuntimeStateInternal.h"
-#include "AssetPackageTaggedCodec.h"
-#include "DObject/PackageLinker.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
@@ -45,24 +42,4 @@ namespace Durin
 			return Error(UnifiedError::FErrorId{"AssetMutation", "ReadOnlyMode"}, "Cooked runtime package mode does not permit authored package mutation.");
 		return {};
 	}
-
-	auto RewriteAssetPackageReferences(FByteView Bytes, FByteView BulkBytes,
-		const FPackagePath& PackagePath, std::span<const FAssetPackageReferenceMapping> Mappings,
-		uint64 ExpectedRewriteCount, FByteBuffer& OutBytes) -> std::expected<void, UnifiedError::FError>
-	{
-		ObjectPackage::FLinkerTables Linker;
-		if (auto Read = AssetPrivate::TaggedPackage::ReadLinker({Bytes, BulkBytes, PackagePath}, Linker); !Read)
-			return Read;
-		if (auto Result = AssetPrivate::TaggedPackage::RewriteReferences(Linker, Mappings, ExpectedRewriteCount); !Result)
-			return Result;
-		FByteBuffer Main, Bulk;
-		if (auto Result = ObjectPackage::WritePackage(Linker, Main, Bulk); !Result)
-			return std::unexpected(ObjectPackage::ToError(Result));
-		if (!std::ranges::equal(Bulk, BulkBytes))
-			return std::unexpected(UnifiedError::FError{PackageReadErrors::CorruptFile,
-				"Reference rewrite unexpectedly changed the package bulk closure."});
-		OutBytes = std::move(Main);
-		return {};
-	}
-
 }

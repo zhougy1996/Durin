@@ -25,7 +25,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Transactions/Transaction.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
-#include "Settings/ProjectDefaultLevelReferenceStore.h"
 #include "Engine/Level.h"
 #include "Engine/Actor.h"
 #include "Actors/PlayerStart.h"
@@ -111,8 +110,6 @@ namespace Durin
 	{
 		Integration->Provider = FModuleStartup::GetModuleName();
 		Integration->StaticMeshPlacement = RegisterStaticMeshActorFactory();
-		ProjectDefaultLevelReferenceStoreHandle = RegisterAssetReferenceStore(
-			std::make_shared<FProjectDefaultLevelReferenceStore>());
 
 		auto& Registry = FLevelEditorCustomizationRegistry::Get();
 		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(AActor::StaticClass(),
@@ -178,9 +175,6 @@ namespace Durin
 			if (Cast<DLevelAssetEditor>(Toolkit->GetOwningAssetEditor())) FToolkitManager::Get().CloseToolkit(*Toolkit);
 		if (GEditor) GEditor->RemoveEditorSubsystems(Integration->Provider);
 		Integration->Levels.reset();
-		UnregisterAssetReferenceStore(
-			ProjectDefaultLevelReferenceStoreHandle);
-		ProjectDefaultLevelReferenceStoreHandle = 0;
 		auto& Registry = FLevelEditorCustomizationRegistry::Get();
 		for (auto It = CustomizationHandles.rbegin(); It != CustomizationHandles.rend(); ++It) Registry.Unregister(*It);
 		CustomizationHandles.clear();

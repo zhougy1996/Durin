@@ -34,6 +34,7 @@ namespace Durin::AssetPrivate
 	class FPackageLoadContext
 	{
 	public:
+		uint64 DiscardedFieldCount = 0;
 		auto IsError() const -> bool { return Failure.has_value(); }
 		auto GetError() const -> const UnifiedError::FError& { require(Failure); return *Failure; }
 		ENGINE_API auto Fail(UnifiedError::FError Error, std::string_view ObjectPath = {}) -> void;

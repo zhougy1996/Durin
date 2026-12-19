@@ -111,23 +111,17 @@ TEST(FProjectGameSettingsTests, RejectsWrongNodeShapesWithoutMutatingTheFile)
 	const Durin::FProjectGameSettingsResult Result =
 		Durin::FProjectGameSettingsStore(File).Load(Settings);
 	EXPECT_EQ(Result.Error, Durin::EProjectGameSettingsError::InvalidGameSection);
-	Durin::FByteBuffer Bytes;
 	const Durin::FProjectGameSettingsResult Update =
-		Durin::FProjectGameSettingsStore(File).BuildDefaultLevelUpdate(
-			"/Game/Levels/New", Bytes);
+		Durin::FProjectGameSettingsStore(File).SaveDefaultLevel("/Game/Levels/New");
 	EXPECT_EQ(Update.Error, Durin::EProjectGameSettingsError::InvalidGameSection);
-	EXPECT_TRUE(Bytes.empty());
 
 	WriteSettings(File,
 		"Game:\n"
 		"  NativeModule: [Sandbox]\n"
 		"  GameModeClass: Durin::Sandbox::ADefaultGameMode\n");
-	Bytes.clear();
 	const Durin::FProjectGameSettingsResult InvalidScalar =
-		Durin::FProjectGameSettingsStore(File).BuildDefaultLevelUpdate(
-			"/Game/Levels/New", Bytes);
+		Durin::FProjectGameSettingsStore(File).SaveDefaultLevel("/Game/Levels/New");
 	EXPECT_EQ(InvalidScalar.Error, Durin::EProjectGameSettingsError::InvalidScalar);
-	EXPECT_TRUE(Bytes.empty());
 
 	WriteSettings(File,
 		"Game:\n"
@@ -157,6 +151,8 @@ TEST(FProjectGameSettingsTests, DefaultDataIsOptionalScalarAndSurvivesDefaultLev
     for (auto Value : {"[bad]", "{bad: value}"})
     {
         WriteSettings(File, "Game:\n  DefaultData: " + std::string(Value) + "\n");
-        EXPECT_FALSE(Durin::FProjectGameSettingsStore(File).Load(Settings));
+        const auto Invalid = Durin::FProjectGameSettingsStore(File).Load(Settings);
+        EXPECT_FALSE(Invalid);
+        EXPECT_NE(Invalid.Message.find("Game.DefaultData"), std::string::npos);
     }
 }

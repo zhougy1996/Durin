@@ -1,18 +1,14 @@
 #include "Asset/RegistryOperations.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
-#include "Asset/References.h"
 #include "AssetRegistry/Scan.h"
 #include "AssetRegistryOperationsInternal.h"
 #include "AssetRegistry/RegistryResult.h"
-#include "AssetMutationRegistryInternal.h"
 
 #include "DObject/Class.h"
 #include "Misc/FilePublication.h"
 #include "Misc/FileTime.h"
-#include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
-#include "Profiling/Profiling.h"
 
 namespace Durin
 {
@@ -107,142 +103,6 @@ namespace Durin
 			return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)});
 		}
 	} // namespace
-
-	auto BuildCookReachability(
-		std::span<const FPackagePath> Roots,
-		std::vector<FPackagePath>& OutPackages
-	) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		return BuildCookReachability(
-			CaptureAssetRegistrySnapshot(), Roots, OutPackages
-		);
-	}
-
-	auto BuildCookReachability(
-		const FAssetRegistrySnapshot& RegistrySnapshot,
-		std::span<const FPackagePath> Roots,
-		std::vector<FPackagePath>& OutPackages
-	) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		OutPackages.clear();
-		FAssetReferenceStoreCapture ExternalRoots;
-		auto Result = CaptureAssetReferenceStores(ExternalRoots);
-		if (!Result)
-		{
-			Result.error().PushContext("operation", "CookReachabilityExternalRootProviderFailed");
-			return Result;
-		}
-		return BuildCookReachability(RegistrySnapshot, ExternalRoots, Roots, OutPackages);
-	}
-
-	auto BuildCookReachability(
-		const FAssetRegistrySnapshot& RegistrySnapshot,
-		const FAssetReferenceStoreCapture& ExternalRoots,
-		std::span<const FPackagePath> Roots,
-		std::vector<FPackagePath>& OutPackages
-	) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		OutPackages.clear();
-		const FAssetCatalogSnapshot& Catalog = RegistrySnapshot.Catalog;
-		const FAssetReferenceIndex& ReferenceIndex = RegistrySnapshot.References;
-		struct FPendingCookPath
-		{
-			FPackagePath Path;
-			std::string ExpectedClass;
-			std::string Source;
-		};
-		std::vector<FPendingCookPath> Pending;
-		Pending.reserve(Roots.size());
-		for (const FPackagePath& Root : Roots)
-			Pending.push_back({Root, {}, "explicit Cook root"});
-		for (const FAssetReferenceStoreSnapshot& Snapshot : ExternalRoots.Stores)
-		{
-			for (const FAssetReferenceStoreOccurrence& Occurrence :
-				 Snapshot.Occurrences)
-				if (Occurrence.bCookRoot)
-					Pending.push_back({Occurrence.TargetPath, Occurrence.ExpectedClass, Occurrence.DisplayRoute});
-		}
-		std::unordered_set<FPackagePath> Visited;
-		while (!Pending.empty())
-		{
-			std::ranges::sort(Pending, [](const FPendingCookPath& Left, const FPendingCookPath& Right) {
-				return Left.Path.GetView() > Right.Path.GetView();
-			});
-			FPendingCookPath Requested = std::move(Pending.back());
-			Pending.pop_back();
-			DClass* ExpectedClass = nullptr;
-			if (!Requested.ExpectedClass.empty())
-			{
-				ExpectedClass = FindClassByQualifiedName(FName(Requested.ExpectedClass));
-				if (!ExpectedClass)
-					return Error(Durin::AssetLoadErrors::UnknownClass, std::format("CookReachabilityUnknownRootClass: {} expects unavailable class {}.", Requested.Source, Requested.ExpectedClass));
-			}
-			const FPackagePathResolveResult SourceResolution = RegistrySnapshot.ResolvePackagePath(
-				Requested.Path
-			);
-			if (!SourceResolution)
-			{
-				auto ResolutionError = AssetPathResolutionError(SourceResolution);
-				ResolutionError.PushContext("operation", std::format("CookReachabilityUnresolvedRoot: {} from {}", Requested.Path.ToString(), Requested.Source));
-				return std::unexpected(std::move(ResolutionError));
-			}
-			if (auto Validation = ValidateResolvedAssetForOperation(
-				RegistrySnapshot, SourceResolution, ExpectedClass); !Validation) return Validation;
-			const FPackagePath Source = SourceResolution.FinalPath;
-			if (!Visited.insert(Source).second) continue;
-			const FPackageData* SourceData = Catalog.FindExact(Source);
-			if (!SourceData || (!SourceData->TopLevelAssets.empty() && std::ranges::all_of(SourceData->TopLevelAssets, &FAssetData::IsRedirector)))
-				return Error(Durin::AssetLoadErrors::InvalidPackageType, std::format("CookReachabilityNonAssetPackage: {} is not a real asset.", Source.ToString()));
-			if (!ReferenceIndex.GetSourceFingerprints().contains(Source))
-				return Error(Durin::AssetLoadErrors::StaleData, std::format("CookReachabilityIncompleteReferenceIndex: {} has no current source entry.", Source.ToString()));
-			for (const FPackagePath& Dependency : SourceData->Dependencies)
-			{
-				const FPackagePathResolveResult Resolution =
-					RegistrySnapshot.ResolvePackagePath(Dependency);
-				if (!Resolution)
-				{
-					auto ResolutionError = AssetPathResolutionError(Resolution);
-					ResolutionError.PushContext("operation", std::format("CookReachabilityUnresolvedHardDependency: {} references {}", Source.ToString(), Dependency.ToString()));
-					return std::unexpected(std::move(ResolutionError));
-				}
-				if (auto Validation = ValidateResolvedAssetForOperation(
-					RegistrySnapshot, Resolution); !Validation) return Validation;
-				Pending.push_back({Dependency, {}, std::format("hard dependency of {}", Source.ToString())});
-			}
-			const auto References = ReadAssetPackageReferences(SourceData->PhysicalPath, Source);
-			if (!References) return std::unexpected(References.error());
-			for (const auto& Reference : References->Edges)
-			{
-				if (Reference.Kind == EAssetReferenceKind::Redirect) continue;
-				DClass* ReferenceClass = nullptr;
-				if (!Reference.ExpectedClass.empty())
-				{
-					ReferenceClass = FindClassByQualifiedName(
-						FName(Reference.ExpectedClass));
-					if (!ReferenceClass)
-						return Error(Durin::AssetLoadErrors::UnknownClass, std::format(
-							"CookReachabilityUnknownReferenceClass: {} expects unavailable class {}.",
-							Reference.DisplayRoute, Reference.ExpectedClass));
-				}
-				const FObjectPathResolveResult Resolution =
-					RegistrySnapshot.ResolveAssetObjectPath(Reference.TargetPath);
-				if (!Resolution)
-				{
-					auto ResolutionError = AssetPathResolutionError(Resolution);
-					ResolutionError.PushContext("operation", std::format("CookReachabilityUnresolvedReference: {} references {}", Source.ToString(), Reference.TargetPath.ToString()));
-					return std::unexpected(std::move(ResolutionError));
-				}
-				if (auto Validation = ValidateResolvedAssetForOperation(
-					RegistrySnapshot, Resolution, ReferenceClass); !Validation) return Validation;
-				Pending.push_back({Resolution.FinalPath.GetPackagePath(), {}, Reference.DisplayRoute});
-			}
-		}
-		OutPackages.assign(Visited.begin(), Visited.end());
-		std::ranges::sort(OutPackages, [](const FPackagePath& Left, const FPackagePath& Right) {
-			return Left.GetView() < Right.GetView();
-		});
-		return {};
-	}
 
 	auto RefreshSavedPackages(
 		std::span<const FPackagePath> Paths) -> std::expected<void, Durin::UnifiedError::FError>

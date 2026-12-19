@@ -54,7 +54,6 @@ namespace Durin
 		case ECookInputError::SchemaEncoding: return std::format("Cook schema encoding limit exceeded: class={}, bytes={}, maximum={}", Failure.Name, Failure.Actual, Failure.Maximum);
 		case ECookInputError::SchemaStorage: return std::format("Cook schema storage limit exceeded: class={}, requested={}, retained={}, maximum={}", Failure.Name, Failure.Actual, Failure.Retained, Failure.MaximumRetained);
 		case ECookInputError::RootLimit: return std::format("Cook root limit exceeded: count={}, maximum={}", Failure.Actual, Failure.Maximum);
-		case ECookInputError::RootClass: return std::format("Cook root class unavailable: package={}, class={}", Failure.Package.ToString(), Failure.Name);
 		case ECookInputError::RuntimeEdgeLimit: return std::format("Cook runtime edge limit exceeded: package={}, edges={}, maximum={}", Failure.Package.ToString(), Failure.Actual, Failure.Maximum);
 		case ECookInputError::ReferenceClass: return std::format("Cook reference class unavailable: package={}, class={}, member={}", Failure.Package.ToString(), Failure.Name, Failure.Member);
 		case ECookInputError::DependencyStorage: return std::format("Cook retained dependency limit exceeded: package={}, name={}, requested={}, retained={}, maximum={}", Failure.Package.ToString(), Failure.Name, Failure.Actual, Failure.Retained, Failure.MaximumRetained);
@@ -592,30 +591,13 @@ namespace Durin::AssetPrivate
 	}
 
 	auto FCookDependencyDiscovery::Acquire(std::span<const FPackagePath> Roots,
-		const FAssetReferenceStoreCapture& ExternalRoots, DAssetManager& AssetManager,
+		DAssetManager& AssetManager,
 		std::span<const FPackagePath> PackagesToNeverCook, FCookDiscoveryTrace* Trace) -> FCookInputResult
 	{
 		const std::unordered_set<FPackagePath> NeverCook(PackagesToNeverCook.begin(), PackagesToNeverCook.end());
 		if (Roots.size() > MaximumCookDependencyRecords)
 			return Fail(FCookInputFailure{.Error = ECookInputError::RootLimit, .Actual = Roots.size(), .Maximum = MaximumCookDependencyRecords});
 		std::vector<FPackagePath> Pending(Roots.begin(), Roots.end());
-		for (const auto& Store : ExternalRoots.Stores)
-			for (const auto& Root : Store.Occurrences)
-				if (Root.bCookRoot)
-				{
-					const DClass* Expected = Root.ExpectedClass.empty() ? nullptr : FindClassByQualifiedName(FName(Root.ExpectedClass));
-					if (!Root.ExpectedClass.empty() && !Expected) return Fail(FCookInputFailure{.Error = ECookInputError::RootClass, .Package = Root.TargetPath, .Name = Root.ExpectedClass});
-					const auto Resolution = Registry.ResolvePackagePath(Root.TargetPath);
-					if (Resolution.State == EAssetPathResolveState::ProjectionPending)
-						return Fail(FCookInputResult{ECookInputStatus::ProjectionPending, "Registry projection is pending synchronization."});
-					if (auto Result = ValidateResolvedAssetForOperation(Registry, Resolution, Expected); !Result)
-						return Fail(Result.error());
-					if (Pending.size() >= MaximumCookDependencyRecords)
-						return Fail(FCookInputFailure{.Error = ECookInputError::RootLimit, .Package = Root.TargetPath, .Actual = Pending.size() + 1, .Maximum = MaximumCookDependencyRecords});
-					Pending.push_back(Root.TargetPath);
-					if (Trace) Trace->Parents.try_emplace(Root.TargetPath, FPackagePath{},
-						"external root " + Store.ProviderId + " " + Root.StableId);
-				}
 		std::unordered_set<FPackagePath> Runtime;
 		std::unordered_set<FPackagePath> Explicit;
 		for (const auto& Root : Pending) {

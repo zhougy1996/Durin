@@ -4,7 +4,7 @@ Summary: Define editor creation, duplication, rename/reference handling, package
 
 Modules: AssetTools, DurinEd, AssetMaintenance, MainFrame, Core, CoreDObject, ApplicationCore
 
-Last reviewed: 2026-11-18
+Last reviewed: 2026-12-19
 
 ## Ownership
 
@@ -93,7 +93,7 @@ reference discovery and writable mounts, then prepares each item independently.
 Dirty/new objects keep their live authored values and hard-pointer identity.
 Moving one export into another package uses checked reparenting and export-index
 maintenance; its siblings stay in their original package. A sole unsaved object
-without referencers or external stores can carry its package to the new identity.
+without referencers or project settings references can carry its package to the new identity.
 Case-only changes update display spelling without creating a redirector.
 Occupied targets reject before identity mutation. Preparation callbacks cannot
 silently replace an edited source; the source revision, mounted destinations and saved source fingerprint are
@@ -102,23 +102,30 @@ revalidated before identity mutation.
 Disk referencers load while the old identity still resolves. Hard pointers remain
 valid across the move, soft references update exact object identities and suffixes,
 and affected writable referencers save with their current authored values.
-Unrelated resident packages are inspected for matching soft values, never saved
-as an implicit global batch. Saved sources retain aliases so unavailable/read-only
+Soft-only repair loads indexed soft referencers. Filter before deduplicating
+sources so a hard edge cannot hide a soft edge from the same package.
+All modes also check fully loaded dirty maps and content packages.
+Visit each candidate once per repair pass. Unindexed clean packages are skipped. Saved sources retain aliases so unavailable/read-only
 referencers remain resolvable. Rename saves the new destination before old aliases;
 a save failure leaves the live new identity and authored values available for retry.
 An already applied identity does not produce another rename event on retry.
-Private per-item `FAssetRenameDataWithReferencers` records extend the public UE-style
-request with referencer package names, failed or skipped referencers, redirector policy and identity outcome.
+Rename retains the requested objects until the post-rename notification.
+It appends committed changes to the notification list as they happen.
+Fix Up processes resolved paths directly and checks persistence before
+retiring aliases. Both operations share package loading, writable-file checks,
+soft path edits and ordinary referencer saves.
+Check writability and the loaded file digest on the first matching reference
+per package. Dirty candidates with no match skip file checks unless the index
+requires a resave, for example after resolving a hard import on load.
 Known unwritable referencers keep their authored soft paths and Dirty state. Feedback identifies
 both the referencer and the old object path. A failed write after a live repair remains retryable.
-Rename and file fix-up share one operation-local reference collection: Registry
-candidates, exact persisted occurrences and owned external-store snapshots.
-Catalog changes after saves refresh candidates; exact occurrences are reused only
-while file stamps and the content hash still match. Store snapshots remain fixed
-through preparation, then providers are recaptured for commit validation and
-post-write verification. Both layers use the same Before/After soft-path record
-and preserve authored descendant suffixes; changed live values reject before
-mutation. These records remain private and introduce no public multi-stage protocol.
+Rename and Fix Up query the current registry snapshot with `FindReferencers`.
+Filter redirect edges for upstream aliases. Selections touching the same owner
+share a save pass. A registry revision change refreshes the snapshot. A package
+edge suffices for a single export. Read current occurrences to distinguish
+siblings. The same archive updates reflected soft fields and native paths
+during serialization, preserving descendant suffixes. Read-only candidates
+are searched without writing. Recheck project file identity before changes.
 Retry saves dirty aliases. Refresh the catalog to reconcile clean fenced packages.
 Uncertain/partial persistence still requires native diagnostics and inspection.
 
@@ -145,23 +152,31 @@ separate from identity events.
 FixedUpRedirectors are supported; checkout prompts have no provider work in this
 branch. Missing discovery, nested identity work and failed reference saves reject
 with feedback. Loaded Dirty referencers repair and save their current values.
-Individual redirector removal retains sibling exports and checks exact persistent
-incoming references, including read-only referencers. Native owners and live hard
-references can veto deletion. Whole selected alias packages with one destination
-package use private staging, external-store revalidation/application/verification,
-reference closure checks and native retirement before deletion. Selected packages connected by
-redirector chains or common persisted referencers share file publication. An unload failure
-reports the retained package and independent groups continue. Browser selections
+Connected selections share a load and save pass per owning package. Resolve
+chains before editing. Ordinary loads resolve hard imports, and an object
+archive visits remaining loaded hard fields alongside soft paths. Ordinary
+saves publish dependencies synchronously. A callback that fences a saved
+referencer blocks removal. Leave mode reports load and save failures without
+rereading saved references. Delete mode checks incoming references against
+the current registry before retiring each package or selected export.
+Only mixed packages require exact object checks to distinguish siblings.
+For whole alias packages, retain recovery copies and use
+`ReleasePackagesForRemoval` and `PublishPackageRemoval`. For mixed packages,
+`FindObjectReferencers` excludes the selection's own strong reference.
+Other native owners and live references can veto deletion. A retry also
+checks whether the active project still needs to reload a committed data
+path before removing the alias. Independent groups continue after failure.
+Browser selections
 carry exact object paths through the provider. Required aliases survive failures.
 
 Object-based `RenameAssets` is the editor rename/move path, including test scenario
 construction. There is no parallel package-file relocation executor or relocation
-failure-injection API. Pure package-byte transformations retain direct codec
-coverage. Alias fix-up staging remains private. Editor tests exercise
+failure-injection API. Cook handles its own output remap. Only redirector
+preimages are kept separately for editor recovery. Editor tests exercise
 `IAssetTools::FixupReferencers` directly.
-External stores still own package-valued occurrences: an unambiguous pure-alias
-package can be rewritten during rename/fix-up, while a mixed package must retain
-its alias if a store cannot distinguish the selected export.
+Map settings identify packages. Keep an alias in a mixed package if a map
+setting cannot distinguish the selected export. DefaultData identifies one
+exact top-level export.
 
 ## Deletion
 

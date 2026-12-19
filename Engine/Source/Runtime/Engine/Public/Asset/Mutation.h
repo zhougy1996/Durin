@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-// Engine package persistence mechanisms and shared reference-provider contracts.
+// Engine package persistence mechanisms.
 #include "Asset/PackageSerialization.h"
 #include "Asset/PackageRemoval.h"
-#include "Asset/MutationExtensions.h"

@@ -4,7 +4,6 @@
 #include "Asset/Load.h"
 #include "Asset/RegistryOperations.h"
 #include "AssetRuntimeStateInternal.h"
-#include "AssetMutationRegistryInternal.h"
 #include "AssetPackageInspectionInternal.h"
 #include "AssetRegistry/RegistryResult.h"
 #include "AssetRegistry/Publication.h"

@@ -2,7 +2,7 @@
 
 Summary: Define offline Cook inputs, dependency reuse, typed failures, and transactional output publication.
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-19
 
 ## Coordinator and input ownership
 
@@ -70,13 +70,19 @@ ABI, platform and engine checks remain separate. This is not a general binary AB
 promise or a replacement for family provider versions/DDC keys. Changes outside
 this source contract still follow their existing input/version declarations.
 
-Optional Game.DefaultData names an exact top-level DPrimaryDataAsset. The existing
-project settings reader captures its scalar value independently of mount admission;
-Cook resolves the path and expected asset type after catalog admission and adds
-its package as a required root. Ordinary reflected references retain its dependency
-closure. Missing objects, wrong types and required-root/NeverCook conflicts fail
-before publication. Project configuration capture and ordinary package input hashes
-cover changes to the entry and its references.
+Engine collects the two optional game roots from the admitted project settings.
+The settings reader can capture scalars before mounts exist. After mount setup,
+runtime and Cook share the exact top-level path parser for `Game.DefaultData`.
+Cook checks the resolved registry export against DPrimaryDataAsset without
+loading the object for root selection. `Game.DefaultLevel` names a package
+that must resolve to one top-level DWorld. Validate each key before deduplicating
+final package paths and keep the setting name as the explanation origin.
+Missing objects, wrong types, ambiguous worlds and required-root conflicts with
+NeverCook fail before publication. Ordinary references retain dependencies.
+
+Cook reads admitted project settings.
+Changes to editor files require a configuration reload to affect project roots.
+`Editor.StartupMap` does not select a game root. See [project settings](../../../Workspace/WorkspaceProjects.md#project-game-settings).
 
 Sandbox declares /Game/Gameplay/PlayerPawnDefaults.PlayerPawnDefaults in that entry.
 Its DPlayerPawnDefaults.Mesh is a serialized hard reference to GrayboxPawn; PlayerPawn
@@ -98,17 +104,14 @@ copy or pin an invocation across the run. The standalone host keeps provider cod
 loaded through work completion and object/resource shutdown. Explicit fixed-input
 service requests retain their no-fallback behavior.
 
-Cook reachability resolves explicit and registered external runtime
-roots before traversal. Redirectors are authoring-only: references are rewritten
-to final real identities and redirector packages are omitted. Missing targets,
+Cook resolves explicit, project and manager-selected roots before traversal.
+CanonicalizeCookOutput remaps package dependencies and imports in the
+output linker tables and verifies the external bulk bytes. Redirectors are
+omitted from game output. The editor repairs authored packages separately
+through ordinary saves. Missing targets,
 cycles, type mismatches, corrupt aliases, duplicate output identities, or
 incomplete reference projections fail before manifest publication.
-External-store registration may supply a capture owner that retains the store
-and provider code until `CaptureAssetReferenceStores` finishes all callbacks.
-Reentrant retirement still rejects the capture, but cannot destroy a pinned
-provider on its callback stack. Unregistration detaches the owner before running
-its destructor. Other mutation/fix-up callbacks retain their caller lifetime
-contract; a capture owner does not extend those operations automatically.
+
 Production Cook runs once in `DurinAssetTool cook`, then exits. The invoking
 workflow saves edits and finishes imports first, and keeps all participating
 packages, companions, external files, shaders, configuration and native code
@@ -122,12 +125,10 @@ locations; see the [tool workflow](../../../Development/Tooling/DurinDevTool.md)
 Cook never saves or repairs authored inputs. Shutdown joins compilation and tasks,
 releases assets/resources, then releases the Renderer inventory library.
 
-The coordinator discovers external root stores once, and inspects exact references
-from stable package files. The standalone `BuildCookReachability` helper remains
-an independent query for callers that need reachability without performing Cook.
-It reports the full authored reference closure and does not supply persistent
-incremental identity. The coordinator separately selects runtime packages using
-the Cook retention policy: references through reflected top-level `EditorOnly`
+The coordinator sorts and deduplicates roots after manager policy runs.
+FCookDependencyDiscovery::Acquire reads exact references from stable package
+files and applies retention policy. Discovery failures retain their typed cause.
+After selection, references through reflected top-level `EditorOnly`
 fields remain validated build inputs but do not add runtime packages when those
 fields are stripped. Unknown custom archive fields retain runtime dependencies.
 
@@ -152,9 +153,8 @@ addition to an Editor Cook round-trip. Never broaden a project's plugin selectio
 to qualify optional plugin content; use an isolated opt-in fixture instead.
 
 Unknown defers to ordinary Cook discovery; AlwaysCook adds managed packages;
-NeverCook excludes optional soft and bundle references. Explicit, default-level
-and external Cook roots, or retained hard dependencies, conflicting with
-NeverCook fail the run before publication. Build-only inputs remain valid inputs
+NeverCook excludes optional soft and bundle references. Cook fails before publication if NeverCook excludes a required root from
+the request, project settings or manager, or a retained hard dependency. Build-only inputs remain valid inputs
 without becoming runtime packages. No required hard dependency is silently cut.
 
 Direct management covers a primary's package and its declared bundle packages.

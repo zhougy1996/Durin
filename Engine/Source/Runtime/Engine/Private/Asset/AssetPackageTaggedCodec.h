@@ -15,7 +15,6 @@
 #include "DObject/PackageFormat.h"
 #include "Asset/PackageBulkData.h"
 #include "Asset/PackageResource.h"
-#include "Asset/PackageEditing.h"
 
 namespace Durin::ObjectPackage
 {
@@ -85,8 +84,6 @@ namespace Durin::AssetPrivate
 			const std::function<void(DPackage*)>& OnSkeletonRollback) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto EncodeLinker(const ObjectPackage::FLinkerTables& Linker,
 			FAssetPackageEncodedClosure& OutClosure) -> ObjectPackage::FPackageWriterResult;
-		auto RewriteReferences(ObjectPackage::FLinkerTables& Linker,
-			std::span<const FAssetPackageReferenceMapping> Mappings,
-			uint64 ExpectedCount) -> std::expected<void, UnifiedError::FError>;
+
 	}
 }

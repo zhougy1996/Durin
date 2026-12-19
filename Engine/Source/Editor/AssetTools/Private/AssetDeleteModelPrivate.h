@@ -1,7 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "AssetDeleteModel.h"
-#include "Asset/MutationExtensions.h"
+#include "AssetTools/ProjectReferences.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/References.h"
 #include "DObject/ObjectKey.h"
@@ -42,7 +42,6 @@ namespace Durin
 		struct FShape { FWeakObjectPtr Package; bool bWasDirty; std::vector<DObject*> Exports; };
 		std::vector<FShape> Shapes;
 		std::unordered_map<std::string, FXxHash128> Bytes;
-		FAssetReferenceStoreCapture Stores;
 		uint64 RegistryRevision = 0;
 		size_t Scanned = 0;
 		std::optional<AssetToolsPrivate::FDeleteReferenceScan> ReferenceScan;
@@ -54,13 +53,12 @@ namespace Durin
 		ASSETTOOLS_API auto PreparePackages(std::vector<FPackagePath> Paths, FFeedbackContext* Warn = nullptr) -> bool;
 		ASSETTOOLS_API auto DeletePackages() -> std::optional<UnifiedError::FError>;
 
-		static auto SafeFile(const std::filesystem::path& Path) -> bool;
 		auto ValidatePackages(std::unordered_map<std::string, FXxHash128>& ConfirmedBytes) const
 			-> std::optional<UnifiedError::FError>;
 
 		auto ScanPackages(std::vector<FPackagePath> SortedPaths, FFeedbackContext& Feedback) -> bool;
 
-		FAssetReferenceStoreCapture ReferenceStores;
+		AssetToolsPrivate::FProjectReferences Settings;
 		std::vector<FAssetDeletionEntry> Entries;
 		std::vector<std::filesystem::path> CompanionScope;
 		bool bPrepared = false;

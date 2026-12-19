@@ -4,7 +4,7 @@ Summary: Define asset identity, canonical DAST packages, runtime residency, load
 
 Modules: Core, AssetRegistry, Engine, CoreDObject, AssetMaintenance, AssetTools
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Durin object assets are stored as versioned `.dasset` packages. A package is a
 residency and persistence container with zero or more independently addressable
@@ -164,9 +164,8 @@ arbitrary path.
 A full read supplies both the Linker tables and Registry metadata. Catalog
 admission derives its header from the validated package under the same read
 access. Exact reference queries traverse the validated Property Tags directly.
-An editor rewrite decodes its own source snapshot and checks
-the rewritten bulk against the original. Disk revalidation and inspection
-of rewritten bytes use fresh reads.
+Editor repair loads and saves authored objects through ordinary persistence.
+Cook validates the external bulk closure when remapping package references.
 
 ## Runtime Lifetime
 
@@ -665,11 +664,11 @@ Asynchronous saves return the same result. `FAssetBatchSaveResult` also records 
 Physical writer reports retain recovery/affected paths as described in
 [writer outcome reports](../../ObjectSystem/PackagePersistence.md#writer-outcome-reports).
 Capture and encoding errors retain their original identities. Runtime initialization, save-readiness and mutation admission,
-byte relocation/reference rewriting and Cook canonicalization return
+and Cook canonicalization return
 `std::expected<void, UnifiedError::FError>` instead of publication reports. Encoding
 failures cross that boundary through `ObjectPackage::ToError`, preserving an
 existing cause. Actual persistence/mutation owners adapt failures into their
-completion reports once. Read-only removal validation, reference-store preparation,
+completion reports once. Read-only removal validation, settings preparation,
 revalidation and verification also use
 `expected<void, FError>`; they do not manufacture write effects.
 AssetTools validation uses bool with optional diagnostics where callers only

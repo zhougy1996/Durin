@@ -4,7 +4,7 @@ Summary: Define metadata-only primary discovery, logical identity redirects, man
 
 Modules: CoreDObject, AssetRegistry, Engine, Launch
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-19
 
 ## Identity And Discovery
 
@@ -74,7 +74,17 @@ fields can explicitly reset defaults. Supported Cook values are Unknown,
 NeverCook and AlwaysCook; distribution-specific values fail settings admission.
 These are policy inputs; Cook enforcement is not part of the loading API.
 The Cook coordinator consumes these same resolved rules through ModifyCook and
-ModifyCookReferences. Priority, recursive management, NeverCook conflicts and
+ModifyCookReferences. To require extra content from an enabled plugin, use
+primary asset rules or the project's configured AssetManager.Class. A native
+ModifyCook override should call the base policy, propagate failures and validate
+typed object selections before appending package paths. ExplainCookRules calls
+that same override once. Use ModifyCookReferences for dependencies of a retained
+package. Plugin admission remains independent of root selection.
+The manager contributes package names. Exact export validation belongs at
+the point where a typed selection is made. Editor startup maps do not add
+game roots.
+
+Priority, recursive management, NeverCook conflicts and
 the unsupported chunk/install boundary are defined by
 [Cooking](../Build/Cooking.md#primary-asset-policy-and-cooked-discovery).
 

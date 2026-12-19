@@ -4,7 +4,7 @@ Summary: Define mounted package discovery, rebuildable catalog/reference project
 
 Modules: Core, AssetRegistry, Engine, AssetTools, ContentBrowser, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-19
 
 Package identity, serialization, loading, and residency are defined by
 [Asset Packages](AssetPackages.md). Authored, derived, and cooked storage
@@ -143,8 +143,7 @@ Public headers remain split by responsibility: `AssetRegistry/Catalog.h` owns
 discovery values and immutable queries, `AssetRegistry/References.h` owns the
 reference projection, `AssetRegistry/Scan.h` owns reconciliation and cache
 lifecycle, `Asset/Load.h` owns runtime resolution and residency,
-`Asset/Mutation.h` aggregates Engine package persistence mechanisms and shared
-reference-provider contracts. `Asset/PackageEditing.h` exposes bounded package-byte
+`Asset/Mutation.h` aggregates Engine package persistence mechanisms. `Asset/PackageEditing.h` exposes bounded package-byte
 transformations used by authoring tools and Cook. `IAssetTools` owns synchronous rename and referencer fix-up;
 `ObjectTools.h` and `AssetDeleteModel.h` own editor deletion.
 Runtime and offline consumers include these capability headers directly; the
@@ -207,18 +206,21 @@ front matter. Both produce identical package metadata and edges.
 An exact object/property occurrence is transient Engine tooling data. Rename
 and redirector fix-up select candidates using package edges, then query
 [exact references](AssetPackages.md#construct-free-inspection-and-mutation).
-Within a repair, reuse requires a matching physical path, reader version,
-size, timestamp and content hash. Fix-up verifies published packages with
-fresh reads. Exact records never enter AssetRegistry state, snapshots,
-publications, or caches.
+Use `FindReferencers` with `EAssetReferenceKind::Redirect` for reverse
+redirect lookup. A package edge is sufficient for a single target export.
+For mixed packages, read current occurrences to disambiguate the selected
+asset. No occurrence cache survives the query. After saving, check the
+published index and re-read ambiguous edges. Loaded fields are also checked
+because unsaved edits may have no disk edge.
 
-Cook reachability resolves explicit and registered external roots, follows
-canonical hard and soft edges, validates final classes and redirects, excludes
-alias packages, and terminates cycles through a visited set. Runtime loading and
-unload guards continue to use package-header hard dependencies. Cook discovers aliases and final participants from a workflow-stable source tree
-in a dedicated process; unrelated Registry revisions do not invalidate reuse. Build dependencies are separately declared and
-persisted, and build-only inputs do not extend runtime reachability. See
-[Cook and publication rules](../Build/Cooking.md)
+The Cook coordinator combines project settings, explicit roots and manager
+policy in one discovery pass. It follows canonical hard
+and soft edges, checks final classes and handles cycles. Redirects can lead to
+a retained package without retaining the alias. Runtime loading and unload guards continue to use
+package-header hard dependencies. Cook discovers aliases and final participants
+from a stable source tree in a dedicated process. Unrelated Registry revisions
+do not invalidate reuse. Build-only inputs do not extend runtime reachability.
+See [Cook and publication rules](../Build/Cooking.md)
 for the standalone host, ordinary loading, and dependency responsibilities.
 
 ## Duplication
@@ -237,7 +239,7 @@ and graph copying, reflected capture and package persistence. Engine owns asset
 publication transactions, package residency, exact
 on-demand package inspection, Cook, bounded package-byte transformations, and
 catalog reconciliation. AssetTools owns object rename and fix-up preparation, validation,
-multifile staging, publication ordering, and retained-backup policy. `Asset/PackageRemoval.h` supplies bounded
+save ordering and alias recovery copies. `Asset/PackageRemoval.h` supplies bounded
 batch residency release and catalog removal against expected package metadata
 and revision. It owns no selection, warning, companion-ownership, or physical
 deletion policy. `IAssetTools` owns asset creation, duplication, import, rename and referencer
@@ -269,8 +271,7 @@ Deletion returns object/folder counts through ObjectTools and exposes incrementa
 analysis through FAssetDeleteModel; see the [deletion contract](../../../Editor/Architecture/Assets/AssetTools.md#deletion).
 No common editor result envelope is introduced.
 
-Native `FSavePackageResult` and private byte-transform records retain disk effects
-and recovery paths at the owning I/O boundary. Package deletion fences
+Native `FSavePackageResult` retains disk effects and recovery paths at the owning I/O boundary. Package deletion fences
 affected entries before reporting a partial failure. A failed operation may
 have already changed files. Callers that need evidence of partial commits
 observe the owning native persistence boundary. Browser commands return booleans and
@@ -359,10 +360,10 @@ Engine's committed live identity publisher emits Registry OnAssetRenamed once,
 with the new exact asset record and old soft object path. Disk publication and
 projection reconciliation do not repeat this identity notification.
 
-The private path-only byte transform still preserves existing export names.
-Its native characterization is distinct from editor rename. Native package codecs
-also rewrite exact object mappings for alias repair and Cook. Registry metadata,
-owned payload closure and source aliases remain bounded checked participants.
+Cook owns the package-only remap in CanonicalizeCookOutput. Editor Fix Up
+uses ordinary saves. Before retiring a pure alias package, AssetTools checks
+the current header against the catalog and compares resident source bytes.
+It rechecks file identity and writable mount safety after release callbacks.
 Loaded material functions notify callers through their existing compile policy
 after identity publication; manual callers retain their accepted generation.
 
@@ -370,43 +371,39 @@ Owned authored payload closure is metadata-derived. DAST companions follow the
 validated BulkData descriptors and writer closure; temporary and backup files are not
 authored payloads. See [bulk publication ownership](../../ObjectSystem/BulkData.md#publication-and-companion-ownership).
 
-Private file staging retains exact participant fingerprints and pre/post images.
-Source changes, read-only participants and preparation
-failures reject before authority changes. Partial file/store publication retains
-backups under `.durin-asset-mutation` for inspection. Registry publication errors
-fence affected paths without rolling back
-valid content. These mechanisms provide no startup replay or multi-file crash
-atomicity. Retried editor identity operations recognize already moved objects;
-private byte repair prepares a new operation from current content.
+Editor Fix Up retains verified preimages of alias files under
+`.durin-asset-mutation` on settings or removal failure. A committed package
+save survives later failures. Registry publication failures fence the affected
+paths. Retry from current content after reconciling fenced paths. There is
+no cross-file atomic commit or startup replay.
 
 Fix-up reports failures and recovery backup locations through editor feedback.
-Reference stores retain their
-owned revalidation, application and verification callbacks; successful rewrites
-are verified before alias deletion. Later failures preserve valid aliases and
+AssetTools checks the original Project.yaml bytes before writing affected
+keys together and verifies the result before alias deletion. Later failures preserve valid aliases and
 previous committed work for a subsequent repair or manual recovery.
 
 ## Deletion And Fix-Up
 
 ObjectTools and FAssetDeleteModel own editor deletion analysis and confirmation.
-The model uses the reference index during scanning and retains the catalog
-snapshot for revalidation. Confirmation warnings count distinct soft-referencing
-packages and individual external occurrences. The model appends warnings to the confirmation
-text in package order and sends each warning to the feedback context.
+The model reuses one registry snapshot for object scanning and package
+analysis. A revision change invalidates that analysis. Recheck live owners
+and disk identity before removal. Only selections with companions need
+the outside ownership scan. Confirmation warnings count distinct soft-referencing
+packages and distinct project keys per package. Partial selection
+matches exact exports and the unique world of a map package. Confirmation text
+and feedback identify the keys that would dangle. These warnings allow the
+user to continue. A changed project file invalidates confirmation.
 AssetTools determines companion ownership using AssetRegistry's bounded reader
 for the current package header and the physical bulk extent. Package deletion
 checks potential owners of the selected companions. Folder deletion checks
 ownership of individual files while enumerating the folder. A
 candidate with a cached zero bulk extent still needs inspection because an
-external edit may add a segment. External reference-store registration stays
-in Engine for shared Cook/fix-up use. Rename and Fix Up use the same owner-thread registry
-to capture snapshots and prepare and apply rewrites. Each dispatch checks the
-registration revision and holds the provider and the module dispatch gate for
-the call. A registration change during capture invalidates the whole capture.
-Prepared plans own the handle, fingerprints, rewrite records and payload bytes.
-Fix Up recaptures before publishing, applies through the registry, and checks
-the resulting fingerprint and references before retiring redirectors. Removing
-a registration invalidates pending plans. Discarding a plan releases its data
-without invoking provider code.
+external edit may add a segment.
+
+Project references use the existing [project settings](../../../Workspace/WorkspaceProjects.md#project-game-settings)
+parser. Rename and Fix Up validate the final primary data export, unique world
+and editor mount before updating the active project. A failed reload retains
+the alias so a retry can use the current disk contents.
 
 Deletion never rewrites persistent paths. ObjectTools and the native asset delete
 model own exact selected exports, reference analysis and confirmation. The model
@@ -423,7 +420,7 @@ normal protection. See [Editor Asset Tools](../../../Editor/Architecture/Assets/
 for the editor-facing model and prompt contract.
 
 AssetTools' private native attempt retains the catalog revision, exact
-companion closure and external-store snapshots. File hashes live only for the
+companion closure and original project bytes. File hashes live only for the
 duration of the deletion attempt.
 File owns its private immutable ordinary-file/mixed-folder scope and physical
 effect records. Execution checks current files and policy without rebuilding an
@@ -447,7 +444,7 @@ other consumers may continue to retain the same object. No type whitelist or
 asset-wide reference exemption bypasses this protection.
 
 AssetTools hashes each distinct package and companion file before releasing
-resident packages. It rechecks live objects, external reference stores and the
+resident packages. It rechecks live objects, project settings and the
 catalog revision after hashing. Immediately before removing each file, the
 delete model checks its path and compares a fresh hash with the recorded one.
 Cached hashes and matching size/timestamps do not replace fresh byte
@@ -456,17 +453,19 @@ check both count as evidence of a partial deletion. An inspection error
 cannot establish that a file is absent. Each prepared deletion can enter
 the destructive phase only once.
 
-Rename can update affected references; explicit Fix Up repairs remaining aliases. It rewrites
-tagged hard and soft package fields plus registered external stores, reopens
-package-level candidates to verify that no exact incoming occurrence remains,
-and may then delete proven aliases. AssetTools retains exact Engine reference
-occurrences only for the synchronous operation.
-Private byte fix-up rejects Dirty, incompatible, read-only, incomplete or stale
-participants before mutation. The editor facade first repairs/saves loaded Dirty
-referencers with their current authored values. Later participant failures retain verified rewrites and valid
-redirectors; a subsequent call prepares a new operation from current content.
+Rename and explicit Fix Up share a serialization pass over the union of indexed
+referencers and dirty owners. The editor updates reflected and native soft
+paths in place. Fix Up also resolves chains and repairs live hard aliases.
+Save each affected package through the editor, even when the only change is
+a hard import resolved by loading. An exact top-level tag requested by a
+native serializer can be consumed without a reflected property. Unrequested
+removed tags are still skipped and counted. Disk inspection alone does not
+execute custom serializers.
 
-External reference stores register with shared ownership and unregister their handle during module shutdown.
+Check publication and remaining incoming references before retiring aliases.
+Unwritable or stale referencers block deletion. Failed saves leave valid
+redirectors for a subsequent repair from current content.
+
 
 ## Related Documentation
 

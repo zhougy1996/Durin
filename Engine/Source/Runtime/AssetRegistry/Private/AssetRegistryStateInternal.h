@@ -20,8 +20,6 @@ namespace Durin::AssetPrivate
 			const FAssetPathQueryOptions& Options = {}) const -> FPackagePathResolveResult;
 		auto ResolveAssetObjectPath(const FSoftObjectPath& Path,
 			const FAssetPathQueryOptions& Options) const -> FObjectPathResolveResult;
-		auto FindRedirectorsTo(const FPackagePath& Destination) const
-			-> std::vector<FPackagePath>;
 		auto CaptureCatalog() const -> FAssetCatalogSnapshot;
 		auto TryCapturePackagesAtRevision(const std::unordered_set<FPackagePath>& Paths, uint64 ExpectedRevision) const
 			-> std::optional<FAssetCatalogSnapshot>;

@@ -1,3 +1,4 @@
+#include "NativeCookTestSupport.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeRenderingThreadEnvironment.h"
@@ -77,6 +78,8 @@ namespace Durin::Testing
 namespace
 {
 	using namespace Durin;
+
+	using Testing::FScopedCookProject;
 
 	class DCookReferenceFixture : public DObject
 	{
@@ -171,33 +174,6 @@ namespace
 		}
 		TSoftObjectPtr<DObject> BundleReference;
         TObjectPtr<DObject> RuntimeReference;
-	};
-
-	class FScopedCookProject
-	{
-	public:
-		FScopedCookProject() : PreviousProject(GetCurrentProject() ? GetCurrentProject()->ProjectFile : ""), PreviousFile(FPaths::ProjectFile()) {}
-		~FScopedCookProject()
-		{
-			EXPECT_TRUE(InitializeCurrentProject({.bOpenProjectBrowser = PreviousProject.empty(), .RequestedProjectFile = PreviousProject,
-				.bRecordInteractiveHistory = false}));
-			EXPECT_TRUE(FPaths::SetProjectFile(PreviousFile));
-			std::string Error;
-			EXPECT_TRUE(ReloadProjectConfig(Error)) << Error;
-		}
-		auto Open(const std::filesystem::path& Root, std::string_view Settings) -> void
-		{
-			const std::string Descriptor = R"({"ProjectName":"CookPrimaryFixture"})";
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Descriptor)), Root / "Fixture.dproject"));
-			std::filesystem::create_directories(Root / "Configs");
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Settings)), Root / "Configs/Project.yaml"));
-			const auto Result = InitializeCurrentProject({.RequestedProjectFile = (Root / "Fixture.dproject").generic_string(), .bRecordInteractiveHistory = false});
-			ASSERT_TRUE(Result) << Result.error().Message;
-			std::string Error;
-			ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
-		}
-	private:
-		std::string PreviousProject, PreviousFile;
 	};
 
 	auto PumpPrimary(const std::shared_ptr<FStreamableHandle>& Handle) -> void
@@ -430,10 +406,11 @@ TEST_F(FCookFunctionalTests, ProjectDefaultDataTracksReferencesAndRejectsInvalid
     EXPECT_TRUE(Result.Explanation->ChangedInputs.empty());
     EXPECT_EQ(Inventory(Request.OutputRoot), Published);
     Request.bDryRun = false;
-    for (const auto Bad : {"/CookPrimary/Missing.Missing", "/CookPrimary/Defaults.Absent", "/CookPrimary/Optional.Optional", "/CookPrimary/Defaults.Defaults:Child", "not-an-object-path"})
+    for (const auto Bad : {"/CookPrimary/Missing.Missing", "/CookPrimary/Defaults.Absent", "/CookPrimary/Optional.Optional", "/CookPrimary/Defaults", "/CookPrimary/Defaults.Defaults:Child", "not-an-object-path"})
     {
         Project.Open(Fixture, "Game:\n  DefaultData: " + std::string(Bad) + "\n");
         EXPECT_FALSE(FCookCoordinator().Run(Request, Result)) << Bad;
+        EXPECT_NE(FormatCookRunError(Result).find("Game.DefaultData"), std::string::npos);
         EXPECT_EQ(Inventory(Request.OutputRoot), Published);
     }
     Project.Open(Fixture, Settings + "AssetManager:\n  AssetRules:\n    - {Id: 'DPrimaryDataAsset:Mesh', Rules: {CookRule: NeverCook}}\n");
@@ -476,7 +453,7 @@ TEST_F(FCookFunctionalTests, NeverCookFiltersOptionalBundlesAndRejectsRequiredRo
 	ASSERT_EQ(Result.Explanation->Chain.size(), 1u);
 	EXPECT_NE(FormatCookRunError(Result).find("NeverCook"), std::string::npos);
 	EXPECT_EQ(Inventory(Request.OutputRoot), Published);
-	Project.Open(Fixture, "Game:\n  DefaultLevel: /CookPrimary/Blocked\n" + Settings);
+	Project.Open(Fixture, "Game:\n  DefaultData: /CookPrimary/Blocked.Blocked\n" + Settings);
 	Request.ExplicitRoots.clear();
 	EXPECT_FALSE(FCookCoordinator().Run(Request, Result));
 	EXPECT_NE(FormatCookRunError(Result).find("NeverCook"), std::string::npos);

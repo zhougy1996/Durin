@@ -7,6 +7,7 @@
 
 namespace Durin
 {
+	class FYamlDocument;
 	class DClass;
 	class DWorld;
 	class DGameMapsSettings;
@@ -72,19 +73,19 @@ namespace Durin
 		ENGINE_API static auto ForProject(const FProjectInfo& Project) -> FProjectGameSettingsStore;
 
 		ENGINE_API auto Load(FProjectGameSettings& OutSettings) const -> FProjectGameSettingsResult;
-		// Reference rewrites must validate the current bytes, even with a published runtime snapshot.
-		ENGINE_API auto LoadFromDisk(FProjectGameSettings& OutSettings) const -> FProjectGameSettingsResult;
-		ENGINE_API auto BuildDefaultLevelUpdate(
-			std::string_view DefaultLevel,
-			FByteBuffer& OutBytes) const -> FProjectGameSettingsResult;
+		// Editor mutations parse and update the same document whose bytes were fingerprinted.
+		ENGINE_API static auto ReadGameSection(const FYamlDocument& Document, FProjectGameSettings& OutSettings)
+			-> FProjectGameSettingsResult;
+		ENGINE_API static auto ReadEditorMap(const FYamlDocument& Config) -> std::expected<FPackagePath, std::string>;
+		ENGINE_API static auto ParseGameDefaultData(std::string_view Value) -> std::expected<FSoftObjectPath, std::string>;
+		ENGINE_API static auto BuildReferenceUpdate(FYamlDocument& Document, std::optional<std::string_view> DefaultLevel,
+			std::optional<std::string_view> StartupMap, std::optional<std::string_view> DefaultData, FByteBuffer& OutBytes) -> FProjectGameSettingsResult;
 		ENGINE_API auto SaveDefaultLevel(std::string_view DefaultLevel) const -> FProjectGameSettingsResult;
 
 		auto GetSettingsFile() const -> const std::filesystem::path& { return SettingsFile; }
 
 	private:
 		friend class DGameMapsSettings;
-		auto BuildMapUpdate(std::optional<std::string_view> DefaultLevel, std::optional<std::string_view> StartupMap,
-			FByteBuffer& OutBytes) const -> FProjectGameSettingsResult;
 		auto SaveMapUpdate(std::optional<std::string_view> DefaultLevel, std::optional<std::string_view> StartupMap) const
 			-> FProjectGameSettingsResult;
 		std::filesystem::path SettingsFile;

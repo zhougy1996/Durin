@@ -108,7 +108,11 @@ namespace Durin::AssetPrivate
 				{
 					if (Consumed[Index]) continue;
 					const auto& Tag = Fields[Index];
-					if (!IsCooking() && LinkerSchema::ResolveTag(Tag).Route == LinkerSchema::EPropertyLoadRoute::Removed) continue;
+					if (!IsCooking() && LinkerSchema::ResolveTag(Tag).Route == LinkerSchema::EPropertyLoadRoute::Removed)
+					{
+						++LoadContext.DiscardedFieldCount;
+						continue;
+					}
 					return LoadContext.Fail(Durin::UnifiedError::FError{Durin::AssetLoadErrors::UnsupportedProperty, std::format("Object '{}' has an unconsumed field '{}::{}' of kind '{}'.",
 							Object.GetObjectPath(), Tag.DeclaringType, Tag.FieldName, static_cast<uint32>(Tag.Type.GetKind()))});
 				}
@@ -318,7 +322,16 @@ namespace Durin::AssetPrivate
 				FProperty* Property = DeclaringStruct ? DeclaringStruct->FindPropertyByName(Descriptor.Name, EPropertyScope::DeclaredOnly) : nullptr;
 				const bool bByteStorage = Property && (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Byte || Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Blob);
 				const auto ExpectedKind = Property && !bByteStorage ? Property->GetKind() : PackagePrivate::GetNativeKind(Descriptor.LogicalType);
-				const auto ExpectedSignature = Property && !bByteStorage ? PackagePrivate::GetSerializedTypeSignature(Property) : PackagePrivate::GetNativeTypeSignature(Descriptor.LogicalType);
+				std::string ExpectedSignature;
+				if (Property && !bByteStorage)
+					ExpectedSignature = PackagePrivate::GetSerializedTypeSignature(Property);
+				else
+				{
+					// Linker tags encode the struct version separately from the type signature.
+					auto Type = Descriptor.LogicalType;
+					Type.NativeFieldVersion = 0;
+					ExpectedSignature = PackagePrivate::GetNativeTypeSignature(Type);
+				}
 				const auto* Deprecation = Property ? Property->GetDeprecation() : nullptr;
 				const std::string Name = Deprecation ? Deprecation->HistoricalName.ToString() : Descriptor.Name.ToString();
 				const std::string Owner = Descriptor.DeclaringType.ToString();
@@ -331,7 +344,10 @@ namespace Durin::AssetPrivate
 					if (Used[Index] || Tag.FieldName != Name || Tag.DeclaringType != Owner) continue;
 					if (LinkerSchema::TypeKind(Tag.Type) != ExpectedKind || LinkerSchema::TypeSignature(Tag.Type) != ExpectedSignature) continue;
 					const auto Route = LinkerSchema::ResolvePropertyForLoad(DeclaringStruct, Name, ExpectedKind, ExpectedSignature).Route;
-					if (!IsCooking() && Route == LinkerSchema::EPropertyLoadRoute::Removed) continue;
+					// A native serializer explicitly requesting this exact top-level field
+					// owns it even when it has no reflected property. Unrequested tags
+					// still follow the removed-field policy in ValidateConsumption.
+					if (!IsCooking() && !bTopLevel && Route == LinkerSchema::EPropertyLoadRoute::Removed) continue;
 					if (!Deprecation && Route == LinkerSchema::EPropertyLoadRoute::Deprecated) continue;
 					if (Tag.Type.GetKind() == K::Struct && Tag.Type.GetNumericParameter()
 						&& Tag.Type.GetNumericParameter() != Descriptor.LogicalType.NativeFieldVersion)

@@ -208,7 +208,13 @@ Game:
 It reads `Editor.StartupMap` and `Game.DefaultLevel` from the existing project
 configuration. The Maps page can apply both changes in one atomic update.
 `FProjectGameSettingsStore` reads the Game section for standalone startup, PIE,
-Cook, and the external asset-reference contributor.
+Cook and editor asset operations. AssetTools reads the active project file
+directly for `Game.DefaultLevel`, `Game.DefaultData` and `Editor.StartupMap`.
+Fix Up resolves map packages and exact data exports from the active settings,
+checks the original file bytes and atomically updates the affected keys.
+Alias removal waits for a successful settings reload. An invalid startup
+selection retains its diagnostic and survives unrelated edits. Runtime and
+Cook use the admitted configuration with its merged layers.
 `DefaultLevel` is optional. `NativeModule` and `GameModeClass`
 must either both be absent/empty for no project GameMode default or both be non-empty
 scalars. Updates to the default level preserve the native pair and unrelated
@@ -221,9 +227,12 @@ matching Worlds. Resolution uses the registered object name, which may differ fr
 Optional `DefaultData` names a top-level `DPrimaryDataAsset` by exact object path.
 Gameplay consumes the project-specific data type; Cook retains that package and
 its ordinary asset references, using the same project setting. It is not a directory
-or additional asset list. The settings reader requires a scalar; path, existence
-and type checks run after asset-domain admission. Default-level updates preserve
-this field. See [Cook input ownership](../Runtime/Assets/Build/Cooking.md#coordinator-and-input-ownership).
+or additional asset list. The settings reader accepts a scalar before mount setup.
+The runtime projection and Cook validate the top-level path after mounts are
+available. Cook checks the resolved export and type in the catalog. Default-level updates preserve
+this field. After Fix Up, reopening the project reads the repaired paths from
+disk. Game Cook reads the admitted project settings.
+Only the game keys contribute project roots. See [Cook input ownership](../Runtime/Assets/Build/Cooking.md#coordinator-and-input-ownership).
 
 Game and Editor ensure that `NativeModule` is active during project startup,
 after Providers and before EngineReady. A project root already loaded by

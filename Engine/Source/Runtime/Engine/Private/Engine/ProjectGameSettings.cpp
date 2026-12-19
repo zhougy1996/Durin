@@ -47,55 +47,67 @@ namespace Durin
 			}
 			return Value.GetValue(OutValue);
 		}
+	}
 
-		auto ReadGameSection(const FYamlDocument& Config, FProjectGameSettings& OutSettings) -> FProjectGameSettingsResult
-		{
-			const auto Game = Config.GetRootView().GetView("Game");
-			if (!Game.IsValid()) return {};
-			if (!Game.IsMap())
-				return Failure(EProjectGameSettingsError::InvalidGameSection, std::format("{} must be a YAML map.", SettingsRoute));
-			if (!ReadOptionalScalar(Game, "DefaultData", OutSettings.DefaultData)
-				|| !ReadOptionalScalar(Game, "DefaultLevel", OutSettings.DefaultLevel)
-				|| !ReadOptionalScalar(Game, "NativeModule", OutSettings.NativeModule)
-				|| !ReadOptionalScalar(Game, "GameModeClass", OutSettings.GameModeClass))
-			{
-				return Failure(EProjectGameSettingsError::InvalidScalar,
-					std::format("{}.DefaultLevel, {}.NativeModule, and {}.GameModeClass must be YAML scalars; Game.DefaultData must be a YAML scalar.",
-						SettingsRoute, SettingsRoute, SettingsRoute));
-			}
-			if (OutSettings.NativeModule.empty() != OutSettings.GameModeClass.empty())
-			{
-				return Failure(EProjectGameSettingsError::IncompleteNativeGameplayPair,
-					std::format("{} requires both Game.NativeModule and Game.GameModeClass; module='{}', class='{}'.",
-						SettingsRoute, OutSettings.NativeModule, OutSettings.GameModeClass));
-			}
-			return {};
-		}
+	auto FProjectGameSettingsStore::ReadEditorMap(const FYamlDocument& Config) -> std::expected<FPackagePath, std::string>
+	{
+		const auto Editor = Config.GetRootView().GetView("Editor");
+		if (Editor.IsValid() && !Editor.IsMap())
+			return std::unexpected("Configs/Project.yaml:Editor must be a YAML map.");
+		std::string Path;
+		if (!ReadOptionalScalar(Editor, "StartupMap", Path))
+			return std::unexpected("Configs/Project.yaml:Editor.StartupMap must be a YAML scalar.");
+		FPackagePath Package;
+		if (!Path.empty())
+			if (const auto Parsed = FPackagePath::TryCreateWithDiagnostic(Path, Package); !Parsed)
+				return std::unexpected(std::format("Editor startup map '{}' is invalid: {}", Path, ToString(Parsed.error())));
+		return Package;
+	}
 
-		auto ReadEditorMap(const FYamlDocument& Config) -> std::expected<FPackagePath, std::string>
+	auto FProjectGameSettingsStore::ReadGameSection(const FYamlDocument& Config, FProjectGameSettings& OutSettings) -> FProjectGameSettingsResult
+	{
+		OutSettings = {};
+		if (Config.IsValid() && !Config.GetRootView().IsMap())
+			return Failure(EProjectGameSettingsError::InvalidRoot, "Project game settings must contain a YAML map at the root.");
+		const auto Game = Config.GetRootView().GetView("Game");
+		if (!Game.IsValid()) return {};
+		if (!Game.IsMap())
+			return Failure(EProjectGameSettingsError::InvalidGameSection, std::format("{} must be a YAML map.", SettingsRoute));
+		if (!ReadOptionalScalar(Game, "DefaultData", OutSettings.DefaultData)
+			|| !ReadOptionalScalar(Game, "DefaultLevel", OutSettings.DefaultLevel)
+			|| !ReadOptionalScalar(Game, "NativeModule", OutSettings.NativeModule)
+			|| !ReadOptionalScalar(Game, "GameModeClass", OutSettings.GameModeClass))
 		{
-			const auto Editor = Config.GetRootView().GetView("Editor");
-			if (Editor.IsValid() && !Editor.IsMap())
-				return std::unexpected("Configs/Project.yaml:Editor must be a YAML map.");
-			std::string Path;
-			if (!ReadOptionalScalar(Editor, "StartupMap", Path))
-				return std::unexpected("Configs/Project.yaml:Editor.StartupMap must be a YAML scalar.");
-			FPackagePath Package;
-			if (!Path.empty())
-				if (const auto Parsed = FPackagePath::TryCreateWithDiagnostic(Path, Package); !Parsed)
-					return std::unexpected(std::format("Editor startup map '{}' is invalid: {}", Path, ToString(Parsed.error())));
-			return Package;
+			return Failure(EProjectGameSettingsError::InvalidScalar,
+				std::format("{}.DefaultLevel, {}.NativeModule, and {}.GameModeClass must be YAML scalars; Game.DefaultData must be a YAML scalar.",
+					SettingsRoute, SettingsRoute, SettingsRoute));
 		}
+		if (OutSettings.NativeModule.empty() != OutSettings.GameModeClass.empty())
+		{
+			return Failure(EProjectGameSettingsError::IncompleteNativeGameplayPair,
+				std::format("{} requires both Game.NativeModule and Game.GameModeClass; module='{}', class='{}'.",
+					SettingsRoute, OutSettings.NativeModule, OutSettings.GameModeClass));
+		}
+		return {};
+	}
+
+	auto FProjectGameSettingsStore::ParseGameDefaultData(std::string_view Value) -> std::expected<FSoftObjectPath, std::string>
+	{
+		if (Value.empty()) return FSoftObjectPath{};
+		FTopLevelAssetPath Asset;
+		if (auto Parsed = FTopLevelAssetPath::TryCreateWithDiagnostic(Value, Asset); !Parsed)
+			return std::unexpected(std::format("Invalid Game.DefaultData '{}': {}", Value, ToString(Parsed.error())));
+		return FSoftObjectPath(Asset);
 	}
 
 	auto ParseGameAndMaps(const FYamlDocument& Document, const std::filesystem::path& File) -> FParsedGameSettings
 	{
 		FParsedGameSettings Settings;
 		auto& Source = Settings.Source;
-		Source.SettingsFile = File.generic_string();
-		Settings.Maps.EditorStartupMap = ReadEditorMap(Document);
+		Settings.Maps.EditorStartupMap = FProjectGameSettingsStore::ReadEditorMap(Document);
 		auto& Game = Settings.Game;
-		Game.Result = ReadGameSection(Document, Source);
+		Game.Result = FProjectGameSettingsStore::ReadGameSection(Document, Source);
+		Source.SettingsFile = File.generic_string();
 		if (!Game.Result)
 		{
 			Settings.Maps.GameDefaultMap = std::unexpected(Game.Result.Message);
@@ -103,8 +115,10 @@ namespace Durin
 		}
 		Game.NativeModule = FName(Source.NativeModule);
 		Game.GameModeClass = FName(Source.GameModeClass);
-		if (!Source.DefaultData.empty())
-			FSoftObjectPath::TryCreate(Source.DefaultData, Game.DefaultData);
+		if (auto Data = FProjectGameSettingsStore::ParseGameDefaultData(Source.DefaultData))
+			Game.DefaultData = std::move(*Data);
+		else
+			Game.Result = Failure(EProjectGameSettingsError::InvalidScalar, std::move(Data.error()));
 		FPackagePath Level;
 		if (const auto Parsed = DGameMapsSettings::ParseGameDefaultMap(Source, Level); !Parsed)
 			Settings.Maps.GameDefaultMap = std::unexpected(std::format("Invalid Game.DefaultLevel '{}': {}", Source.DefaultLevel, ToString(Parsed.error())));
@@ -138,71 +152,38 @@ namespace Durin
 			OutSettings = Active->Source;
 			return Active->Game.Result;
 		}
-		return LoadFromDisk(OutSettings);
-	}
-
-	auto FProjectGameSettingsStore::LoadFromDisk(FProjectGameSettings& OutSettings) const -> FProjectGameSettingsResult
-	{
 		OutSettings = {};
-		OutSettings.SettingsFile = SettingsFile.generic_string();
 		const auto Config = LoadProjectConfig(SettingsFile);
 		if (!Config)
 		{
+			OutSettings.SettingsFile = SettingsFile.generic_string();
 			const auto& Error = Config.error();
 			if (Error.Code == EConfigLoadError::IoError) return Failure(EProjectGameSettingsError::IoError, Error.Message);
 			if (Error.Code == EConfigLoadError::InvalidRoot) return Failure(EProjectGameSettingsError::InvalidRoot, Error.Message);
 			return Failure(EProjectGameSettingsError::MalformedYaml, Error.Message);
 		}
-		return ReadGameSection(**Config, OutSettings);
+		auto Result = ReadGameSection(**Config, OutSettings);
+		OutSettings.SettingsFile = SettingsFile.generic_string();
+		return Result;
 	}
 
-	auto FProjectGameSettingsStore::BuildDefaultLevelUpdate(
-		std::string_view DefaultLevel,
-		FByteBuffer& OutBytes) const -> FProjectGameSettingsResult
-	{
-		return BuildMapUpdate(DefaultLevel, std::nullopt, OutBytes);
-	}
-
-	auto FProjectGameSettingsStore::BuildMapUpdate(std::optional<std::string_view> DefaultLevel,
-		std::optional<std::string_view> StartupMap, FByteBuffer& OutBytes) const -> FProjectGameSettingsResult
+	auto FProjectGameSettingsStore::BuildReferenceUpdate(FYamlDocument& Document, std::optional<std::string_view> DefaultLevel,
+		std::optional<std::string_view> StartupMap, std::optional<std::string_view> DefaultData, FByteBuffer& OutBytes) -> FProjectGameSettingsResult
 	{
 		OutBytes.clear();
-		FYamlDocument Document;
-		FProjectGameSettingsResult Result = LoadDocument(SettingsFile, Document);
-		if (!Result) return Result;
-		if (DefaultLevel && Document.IsValid())
+		if (DefaultLevel || DefaultData)
 		{
-			const FYamlNodeView ExistingGame = Document.GetRootView().GetView("Game");
-			if (ExistingGame.IsValid())
-			{
-				if (!ExistingGame.IsMap())
-					return Failure(EProjectGameSettingsError::InvalidGameSection, std::format("{} must be a YAML map.", SettingsRoute));
-				std::string ExistingDefaultLevel;
-				std::string ExistingNativeModule;
-				std::string ExistingGameModeClass;
-				if (!ReadOptionalScalar(ExistingGame, "DefaultLevel", ExistingDefaultLevel)
-					|| !ReadOptionalScalar(ExistingGame, "NativeModule", ExistingNativeModule)
-					|| !ReadOptionalScalar(ExistingGame, "GameModeClass", ExistingGameModeClass))
-				{
-					return Failure(EProjectGameSettingsError::InvalidScalar,
-						std::format("{}.DefaultLevel, {}.NativeModule, and {}.GameModeClass must be YAML scalars; Game.DefaultData must be a YAML scalar.",
-							SettingsRoute, SettingsRoute, SettingsRoute));
-				}
-				if (ExistingNativeModule.empty() != ExistingGameModeClass.empty())
-				{
-					return Failure(EProjectGameSettingsError::IncompleteNativeGameplayPair,
-						std::format("{} requires both Game.NativeModule and Game.GameModeClass; module='{}', class='{}'.",
-							SettingsRoute, ExistingNativeModule, ExistingGameModeClass));
-				}
-			}
+			FProjectGameSettings Existing;
+			if (auto Checked = ReadGameSection(Document, Existing); !Checked) return Checked;
 		}
 		FYamlNodeRef Root = Document.GetMutableRoot();
 		Root.EnsureMap();
-		if (DefaultLevel)
+		if (DefaultLevel || DefaultData)
 		{
 			FYamlNodeRef Game = Root.GetRef("Game");
 			if (!Game.IsValid()) Game = Root.AddMap("Game");
-			Game.SetChildValue("DefaultLevel", *DefaultLevel);
+			if (DefaultLevel) Game.SetChildValue("DefaultLevel", *DefaultLevel);
+			if (DefaultData) Game.SetChildValue("DefaultData", *DefaultData);
 		}
 		if (StartupMap)
 		{
@@ -228,7 +209,9 @@ namespace Durin
 		std::optional<std::string_view> StartupMap) const -> FProjectGameSettingsResult
 	{
 		FByteBuffer Bytes;
-		FProjectGameSettingsResult Result = BuildMapUpdate(DefaultLevel, StartupMap, Bytes);
+		FYamlDocument Document;
+		if (auto Loaded = LoadDocument(SettingsFile, Document); !Loaded) return Loaded;
+		auto Result = BuildReferenceUpdate(Document, DefaultLevel, StartupMap, std::nullopt, Bytes);
 		if (!Result) return Result;
 		if (auto PublicationError = FFileHelper::SaveArrayToFileAtomically(
 				Bytes,

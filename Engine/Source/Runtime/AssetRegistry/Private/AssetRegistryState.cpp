@@ -328,24 +328,6 @@ namespace Durin
 		return ResolveAssetObjectPathInCatalog(Assets, ProjectionFences, Revision, Path, Options);
 	}
 
-	auto FAssetRegistryState::FindRedirectorsTo(
-		const FPackagePath& Destination) const -> std::vector<FPackagePath>
-	{
-		std::shared_lock Lock(Mutex);
-		std::vector<FPackagePath> Result;
-		for (const auto& [Path, Data] : Assets)
-			if (std::ranges::any_of(Data.TopLevelAssets,
-				[&](const FAssetData& Asset) {
-					return Asset.IsRedirector()
-						&& Asset.RedirectDestination.GetPackagePath() == Destination;
-				}))
-				Result.push_back(Path);
-		std::ranges::sort(Result, [](const FPackagePath& Left, const FPackagePath& Right) {
-			return Left.GetView() < Right.GetView();
-		});
-		return Result;
-	}
-
 	auto FAssetRegistryState::CaptureCatalog() const -> FAssetCatalogSnapshot
 	{
 		std::shared_lock Lock(Mutex);
@@ -752,8 +734,4 @@ namespace Durin
 		return AssetPrivate::GetAssetRegistryState().CaptureFences();
 	}
 
-	auto FindRedirectorsTo(const FPackagePath& Destination) -> std::vector<FPackagePath>
-	{
-		return AssetPrivate::GetAssetRegistryState().FindRedirectorsTo(Destination);
-	}
 }

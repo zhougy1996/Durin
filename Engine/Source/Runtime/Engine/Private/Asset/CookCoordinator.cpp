@@ -18,10 +18,10 @@
 #include "TargetPlatform.h"
 #endif
 
-#include "Asset/Load.h"
+#include "Asset/RegistryOperations.h"
+#include "Engine/Level.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/References.h"
-#include "Asset/MutationExtensions.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/References.h"
 #include "DObject/Class.h"
@@ -314,7 +314,7 @@ namespace Durin
 			if (!Result.ShaderDiagnostic.empty()) return Result.ShaderDiagnostic;
 			return Result.Stage == ECookOperationStage::Discovery ? "CookCancelledBeforeDiscovery" : "CookCancelledBeforePackagePreparation";
 		case ECookRunError::ProjectSettingsFailed: return Result.SettingsCause ? std::format("CookProjectSettingsFailed: {}", Result.SettingsCause->Message) : "Cook project settings failed.";
-		case ECookRunError::InvalidDefaultLevel: return std::format("CookInvalidDefaultLevel: {}: {}", Result.AssetIdentity, Result.DefaultLevelCause ? ToString(*Result.DefaultLevelCause) : "Invalid path");
+		case ECookRunError::InvalidDefaultLevel: return std::format("CookInvalidDefaultLevel: Game.DefaultLevel {}: {}", Result.AssetIdentity, Result.DefaultLevelCause ? ToString(*Result.DefaultLevelCause) : "Invalid path");
 		case ECookRunError::InputFailed: return Result.InputFailure.ToString();
 		case ECookRunError::StaleRegistry: return std::format("CookStaleRegistry: {} disappeared from the captured catalog.", Result.CurrentPackage.ToString());
 		case ECookRunError::MissingTopLevelAsset: return std::format("CookMissingTopLevelAsset: {} has no independently addressable asset.", Result.CurrentPackage.ToString());
@@ -405,13 +405,15 @@ namespace Durin
 				OutResult.SettingsCause = std::make_shared<FProjectGameSettingsResult>(SettingsResult);
 				return Finish(ECookRunStatus::Failed, ECookRunError::ProjectSettingsFailed);
 			}
-			if (!Settings.DefaultData.empty())
+			const auto DefaultData = FProjectGameSettingsStore::ParseGameDefaultData(Settings.DefaultData);
+			if (!DefaultData) return PolicyFailure(DefaultData.error());
+			if (DefaultData->IsValid())
 			{
-				FSoftObjectPath DefaultData;
-				if (!FSoftObjectPath::TryCreate(Settings.DefaultData, DefaultData) || !DefaultData.IsTopLevelAsset()
-					|| !LoadObject<DPrimaryDataAsset>(DefaultData))
+				const auto Data = ResolveAssetObjectPathForOperation(*DefaultData,
+					{.ExpectedClass = DPrimaryDataAsset::StaticClass()});
+				if (!Data || !Data.FinalAssetData || !Data.FinalPath.IsTopLevelAsset())
 					return PolicyFailure("Game.DefaultData must resolve to a primary data asset: " + Settings.DefaultData);
-				Roots.push_back(DefaultData.GetPackagePath());
+				Roots.push_back(Data.FinalPath.GetPackagePath());
 				if (Trace) Trace->Parents.try_emplace(Roots.back(), FPackagePath{}, "Game.DefaultData");
 			}
 			FPackagePath DefaultLevel;
@@ -423,7 +425,10 @@ namespace Durin
 			}
 			if (DefaultLevel.IsValid())
 			{
-				Roots.push_back(std::move(DefaultLevel));
+				FSoftObjectPath World;
+				if (const auto Resolved = ResolveLevelPackage(DefaultLevel, World); !Resolved)
+					return PolicyFailure(std::format("Game.DefaultLevel '{}': {}", Settings.DefaultLevel, Resolved.error()));
+				Roots.push_back(World.GetPackagePath());
 				if (Trace) Trace->Parents.try_emplace(Roots.back(), FPackagePath{}, "Game.DefaultLevel");
 			}
 		}
@@ -555,9 +560,7 @@ namespace Durin
 			try
 			{
 				bPrepared = [&]() -> bool {
-					FAssetReferenceStoreCapture ExternalRoots;
-					if (auto Result = CaptureAssetReferenceStores(ExternalRoots); !Result) return InputFailure(ToCookInputResult(Result.error()));
-					const auto Acquired = Inputs.Acquire(Roots, ExternalRoots, *AssetManager, NeverCook, Trace ? &*Trace : nullptr);
+					const auto Acquired = Inputs.Acquire(Roots, *AssetManager, NeverCook, Trace ? &*Trace : nullptr);
 					if (Trace)
 					{
 						if (Acquired && Trace->Result.Selection == "not-evaluated")

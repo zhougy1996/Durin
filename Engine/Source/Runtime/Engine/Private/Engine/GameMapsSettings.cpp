@@ -8,16 +8,16 @@
 
 namespace Durin
 {
+	auto DGameMapsSettings::IsInProjectMount(std::string_view MountRoot, const FPackagePath& Path) -> bool
+	{
+		if (MountRoot.empty()) return false;
+		const auto Text = Path.GetView();
+		return Text.starts_with(MountRoot) && (MountRoot.ends_with('/')
+			|| (Text.size() > MountRoot.size() && Text[MountRoot.size()] == '/'));
+	}
+
 	namespace
 	{
-		auto IsInProjectMount(const FProjectInfo& Project, const FPackagePath& Path) -> bool
-		{
-			if (Project.MountRoot.empty()) return false;
-			std::string MountRoot = Project.MountRoot;
-			if (!MountRoot.ends_with('/')) MountRoot += '/';
-			return Path.GetView().starts_with(MountRoot);
-		}
-
 		auto ValidateMapSelection(const FSoftObjectPath& Path, std::string& OutError) -> bool
 		{
 			if (!Path.IsValid()) return true;
@@ -47,7 +47,7 @@ namespace Durin
 			OutError = std::format("Editor startup map '{}' is invalid: {}", Package->GetView(), Result.error());
 			return false;
 		}
-		if (!IsInProjectMount(Project, OutPath.GetPackagePath()))
+		if (!IsInProjectMount(Project.MountRoot, OutPath.GetPackagePath()))
 		{
 			OutPath = {};
 			OutError = "The editor startup map is outside the selected project mount.";
@@ -85,7 +85,7 @@ namespace Durin
 	{
 		OutError.clear();
 		if (!StartupMap && !DefaultMap) return true;
-		if (StartupMap && StartupMap->IsValid() && !IsInProjectMount(Project, StartupMap->GetPackagePath()))
+		if (StartupMap && StartupMap->IsValid() && !IsInProjectMount(Project.MountRoot, StartupMap->GetPackagePath()))
 		{
 			OutError = "The editor startup map is outside the selected project mount.";
 			return false;

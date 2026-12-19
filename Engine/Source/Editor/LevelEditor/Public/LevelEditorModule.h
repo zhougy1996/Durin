@@ -14,7 +14,6 @@ namespace Durin
 	class FPackagePath;
 }
 
-namespace Durin { class IAssetReferenceStore; }
 
 namespace Durin { class DAssetEditorSubsystem; class DAssetEditor; class FAssetEditorToolkit; }
 namespace Durin
@@ -52,7 +51,6 @@ namespace Durin
 		auto RegisterContentBrowserExtensions() -> bool;
 		std::vector<LevelEditor::FLevelEditorCustomizationHandle> CustomizationHandles;
 		std::vector<FDetailCustomizationHandle> DetailCustomizationHandles;
-		uint64 ProjectDefaultLevelReferenceStoreHandle = 0;
 		struct FIntegrationState;
 		std::unique_ptr<FIntegrationState> Integration;
 	};

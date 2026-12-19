@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "Delegates/Delegate.h"
 
-#include "Asset/MutationExtensions.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/AssetEditorSession.h"
 #include "MaterialEditorAPI.h"

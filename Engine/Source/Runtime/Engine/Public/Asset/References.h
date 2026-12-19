@@ -2,13 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
-#include "Asset/LoadErrors.h"
-
 
 #include "EngineAPI.h"
 #include "AssetRegistry/References.h"
 #include "AssetRegistry/PackageTypes.h"
-#include "AssetRegistry/Catalog.h"
 
 namespace Durin
 {
@@ -16,7 +13,6 @@ namespace Durin
 	ENGINE_API auto AssetReferenceLess(const FAssetReferenceEdge& Left,
 		const FAssetReferenceEdge& Right) -> bool;
 
-	struct FAssetReferenceStoreCapture;
 	enum class EAssetReferenceRouteKind : uint8
 	{
 		FixedArray,
@@ -71,22 +67,4 @@ namespace Durin
 	ENGINE_API auto ReadAssetPackageHardTargets(std::string_view PhysicalPath, const FPackagePath& PackagePath,
 		const std::unordered_set<FTopLevelAssetPath>& ExcludedOwners)
 		-> std::optional<std::unordered_set<FTopLevelAssetPath>>;
-
-	ENGINE_API auto BuildCookReachability(
-		std::span<const FPackagePath> Roots,
-		std::vector<FPackagePath>& OutPackages
-	) -> std::expected<void, Durin::UnifiedError::FError>;
-	ENGINE_API auto BuildCookReachability(
-		const FAssetRegistrySnapshot& RegistrySnapshot,
-		std::span<const FPackagePath> Roots,
-		std::vector<FPackagePath>& OutPackages
-	) -> std::expected<void, Durin::UnifiedError::FError>;
-	// Uses owned external roots without invoking providers. Still inspects current
-	// package files and reflected types; this is not a pure Registry query.
-	ENGINE_API auto BuildCookReachability(
-		const FAssetRegistrySnapshot& RegistrySnapshot,
-		const FAssetReferenceStoreCapture& ExternalRoots,
-		std::span<const FPackagePath> Roots,
-		std::vector<FPackagePath>& OutPackages
-	) -> std::expected<void, Durin::UnifiedError::FError>;
 } // namespace Durin

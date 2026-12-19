@@ -1,4 +1,3 @@
-#include "Asset/PackageEditing.h"
 #include "Asset/References.h"
 #include "AssetRegistry/Catalog.h"
 #include "Misc/UnifiedError.h"
@@ -9,9 +8,7 @@
 #include "DObject/PackageLinker.h"
 
 #include "DObject/Class.h"
-#include "DObject/DObjectArray.h"
 #include "DObject/DurinPropertyTypes.h"
-#include "DObject/Package.h"
 
 namespace Durin
 {
@@ -23,40 +20,29 @@ namespace Durin
 			return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)});
 		}
 
-		auto GatherObjects(
-			DObject* Object,
-			std::vector<DObject*>& OutObjects) -> void
-		{
-			if (!Object) return;
-			OutObjects.push_back(Object);
-			for (DObject* Inner : GDObjectArray.GetObjectsWithOuter(
-				Object, EObjectQueryScope::LiveOnly))
-				GatherObjects(Inner, OutObjects);
-		}
-
 	constexpr uint32 MaximumReferenceContainerDepth = 4;
 	constexpr uint64 MaximumReferencesPerPackage = 100000;
 	constexpr uint64 MaximumReferenceDisplayRouteBytes = 4 * 1024;
 	constexpr uint64 MaximumReferenceRouteTokenBytes = 1024 * 1024;
 
-	template<typename Predicate>
-	auto ContainsPropertyMatchingImpl(
+	auto ContainsAssetReferenceProperty(
 		const FProperty* Property,
-		const Predicate& Matches,
 		std::unordered_set<const DStruct*>& VisitingStructs) -> bool
 	{
 		if (!Property) return false;
-		if (Matches(Property)) return true;
 		switch (Property->GetKind())
 		{
+		case DurinCodeGen::EPropertyGenFlags::Object:
+		case DurinCodeGen::EPropertyGenFlags::SoftObject:
+			return true;
 		case DurinCodeGen::EPropertyGenFlags::Array:
-			return ContainsPropertyMatchingImpl(
-				static_cast<const FArrayProperty*>(Property)->GetInner(), Matches, VisitingStructs);
+			return ContainsAssetReferenceProperty(
+				static_cast<const FArrayProperty*>(Property)->GetInner(), VisitingStructs);
 		case DurinCodeGen::EPropertyGenFlags::Map:
-			return ContainsPropertyMatchingImpl(
-				static_cast<const FMapProperty*>(Property)->GetKeyProp(), Matches, VisitingStructs)
-				|| ContainsPropertyMatchingImpl(
-					static_cast<const FMapProperty*>(Property)->GetValueProp(), Matches, VisitingStructs);
+			return ContainsAssetReferenceProperty(
+				static_cast<const FMapProperty*>(Property)->GetKeyProp(), VisitingStructs)
+				|| ContainsAssetReferenceProperty(
+					static_cast<const FMapProperty*>(Property)->GetValueProp(), VisitingStructs);
 		case DurinCodeGen::EPropertyGenFlags::Struct:
 		{
 			DStruct* Struct = static_cast<const FStructProperty*>(Property)->GetStruct();
@@ -64,7 +50,7 @@ namespace Durin
 			bool bContainsMatch = false;
 			Struct->ForEachProperty([&](FProperty* Field) {
 				if (!bContainsMatch && Field && !Field->HasAnyPropertyFlags(EPropertyFlags::Transient))
-					bContainsMatch = ContainsPropertyMatchingImpl(Field, Matches, VisitingStructs);
+					bContainsMatch = ContainsAssetReferenceProperty(Field, VisitingStructs);
 			}, EPropertyScope::DeclaredOnly);
 			VisitingStructs.erase(Struct);
 			return bContainsMatch;
@@ -74,26 +60,10 @@ namespace Durin
 		}
 	}
 
-	template<typename Predicate>
-	auto ContainsPropertyMatching(const FProperty* Property, const Predicate& Matches) -> bool
-	{
-		std::unordered_set<const DStruct*> VisitingStructs;
-		return ContainsPropertyMatchingImpl(Property, Matches, VisitingStructs);
-	}
-
 	auto ContainsAssetReferenceProperty(const FProperty* Property) -> bool
 	{
-		return ContainsPropertyMatching(Property, [](const FProperty* Candidate) {
-			return Candidate->GetKind() == DurinCodeGen::EPropertyGenFlags::Object
-				|| Candidate->GetKind() == DurinCodeGen::EPropertyGenFlags::SoftObject;
-		});
-	}
-
-	auto ContainsSoftObjectProperty(const FProperty* Property) -> bool
-	{
-		return ContainsPropertyMatching(Property, [](const FProperty* Candidate) {
-			return Candidate->GetKind() == DurinCodeGen::EPropertyGenFlags::SoftObject;
-		});
+		std::unordered_set<const DStruct*> VisitingStructs;
+		return ContainsAssetReferenceProperty(Property, VisitingStructs);
 	}
 
 	auto CompareReferenceRoute(
@@ -194,105 +164,6 @@ namespace Durin
 		return {};
 	}
 
-	struct FLoadedSoftReferenceCollector
-	{
-		const FPackagePath& TargetPath;
-		std::vector<FSoftObjectPtr*>& Values;
-		std::expected<void, UnifiedError::FError> Result;
-
-		auto VisitFields(DStructBase* Type, void* Container, uint32 Depth, EPropertyScope Scope) -> void
-		{
-			Type->ForEachProperty([&](FProperty* Field) {
-				if (!Result || !Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient)
-					|| !ContainsSoftObjectProperty(Field)) return;
-				const auto Dim = Field->GetArrayDim();
-				for (uint32 Index = 0; Index < Dim && Result; ++Index)
-					VisitValue(Field, Container, Index, Depth + (Dim > 1 ? 1 : 0));
-			}, Scope);
-		}
-
-		auto VisitValue(FProperty* Property, void* Container, uint32 Index, uint32 Depth) -> void;
-	};
-
-	struct FLoadedSoftContainerVisitContext
-	{
-		FLoadedSoftReferenceCollector& Collector;
-		FProperty* Inner;
-		uint32 Depth;
-	};
-
-	auto FLoadedSoftReferenceCollector::VisitValue(FProperty* Property, void* Container, uint32 Index, uint32 Depth) -> void
-	{
-		if (!Property || !Container)
-		{
-			Result = Error(AssetLoadErrors::TypeMismatch, "SoftReferenceMoveSchemaMismatch: live property metadata is unavailable.");
-			return;
-		}
-		if (Depth > MaximumReferenceContainerDepth)
-		{
-			Result = Error(PackageReadErrors::CorruptFile, "SoftReferenceMoveDepthExceeded: live value exceeds four container levels.");
-			return;
-		}
-		switch (Property->GetKind())
-		{
-		case DurinCodeGen::EPropertyGenFlags::SoftObject:
-		{
-			auto* Value = static_cast<FSoftObjectProperty*>(Property)->GetSoftObjectPtr(Container, Index);
-			if (!Value)
-				Result = Error(AssetLoadErrors::TypeMismatch, "SoftReferenceMoveSchemaMismatch: live soft value accessor is unavailable.");
-			else if (!Value->IsNull() && Value->ToSoftObjectPath().GetPackagePath() == TargetPath)
-				Values.push_back(Value);
-			return;
-		}
-		case DurinCodeGen::EPropertyGenFlags::Struct:
-		{
-			DStruct* Struct = static_cast<FStructProperty*>(Property)->GetStruct();
-			if (!Struct || !Struct->HasCompleteAuthoredFields())
-				Result = Error(AssetLoadErrors::TypeMismatch, "SoftReferenceMoveSchemaMismatch: live struct metadata is incomplete.");
-			else
-				VisitFields(Struct, Property->GetValuePtr(Container, Index), Depth, EPropertyScope::DeclaredOnly);
-			return;
-		}
-		case DurinCodeGen::EPropertyGenFlags::Array:
-		{
-			auto* Array = static_cast<FArrayProperty*>(Property);
-			if (!Array->GetInner() || !Array->HasCapability(EArrayOpsFlags::MutableTraversal))
-			{
-				Result = Error(AssetLoadErrors::UnsupportedProperty, "SoftReferenceMoveArrayUnavailable: mutable traversal is required.");
-				return;
-			}
-			FLoadedSoftContainerVisitContext Context{*this, Array->GetInner(), Depth + 1};
-			const auto Status = Array->VisitMutableElements(Container, [](void* Raw, uint64, void* Value) {
-				auto& Ctx = *static_cast<FLoadedSoftContainerVisitContext*>(Raw);
-				Ctx.Collector.VisitValue(Ctx.Inner, Value, 0, Ctx.Depth);
-				return Ctx.Collector.Result.has_value();
-			}, &Context, Index);
-			if (Result && Status != EContainerOpResult::Success)
-				Result = Error(AssetLoadErrors::UnsupportedProperty, "SoftReferenceMoveArrayFailed: mutable traversal failed.");
-			return;
-		}
-		case DurinCodeGen::EPropertyGenFlags::Map:
-		{
-			auto* Map = static_cast<FMapProperty*>(Property);
-			if (!Map->GetValueProp() || !Map->HasCapability(EMapOpsFlags::MutableMappedTraversal))
-			{
-				Result = Error(AssetLoadErrors::UnsupportedProperty, "SoftReferenceMoveMapUnavailable: mutable value traversal is required.");
-				return;
-			}
-			FLoadedSoftContainerVisitContext Context{*this, Map->GetValueProp(), Depth + 1};
-			const auto Status = Map->VisitMutableEntries(Container, [](void* Raw, const void*, void* Value) {
-				auto& Ctx = *static_cast<FLoadedSoftContainerVisitContext*>(Raw);
-				Ctx.Collector.VisitValue(Ctx.Inner, Value, 0, Ctx.Depth);
-				return Ctx.Collector.Result.has_value();
-			}, &Context, Index);
-			if (Result && Status != EContainerOpResult::Success)
-				Result = Error(AssetLoadErrors::UnsupportedProperty, "SoftReferenceMoveMapFailed: mutable value traversal failed.");
-			return;
-		}
-		default:
-			Result = Error(AssetLoadErrors::TypeMismatch, "SoftReferenceMoveSchemaMismatch: unsupported live soft container.");
-		}
-	}
 
 	}
 
@@ -485,25 +356,6 @@ namespace Durin
 		if (OutRemovedImports) *OutRemovedImports = std::move(RemovedImports);
 		OutReferences = std::move(References);
 		return {};
-	}
-
-	auto CollectLoadedAssetPackageSoftReferences(
-		DPackage* Package,
-		const FPackagePath& TargetPath,
-		std::vector<FSoftObjectPtr*>& OutValues) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		if (!Package || Package->GetTopLevelAssets().empty())
-			return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "SoftReferenceMoveInvalidPackage: loaded package has no top-level assets.");
-		std::vector<DObject*> Objects;
-		for (DObject* Asset : Package->GetTopLevelAssets())
-			GatherObjects(Asset, Objects);
-		FLoadedSoftReferenceCollector Collector{TargetPath, OutValues};
-		for (DObject* Object : Objects)
-		{
-			Collector.VisitFields(Object->GetClass(), Object, 0, EPropertyScope::IncludeInherited);
-			if (!Collector.Result) break;
-		}
-		return Collector.Result;
 	}
 
 	auto AssetReferenceLess(const FAssetReferenceEdge& Left, const FAssetReferenceEdge& Right) -> bool

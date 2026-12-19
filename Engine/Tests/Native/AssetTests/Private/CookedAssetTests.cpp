@@ -600,7 +600,7 @@ TEST(FCookedCatalogTests, ManifestHeadersAllowAbsentPrimaryIdentityAndPublishAto
 	EXPECT_EQ(CaptureAssetCatalogSnapshot().Assets, Catalog.Assets);
 }
 
-TEST(FCookInputTests, DiscoveryLimitsAndRootClassRetainFirstCause)
+TEST(FCookInputTests, DiscoveryLimitsRetainFirstCause)
 {
 	(void)MakePackageBytes();
 	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>());
@@ -608,7 +608,7 @@ TEST(FCookInputTests, DiscoveryLimitsAndRootClassRetainFirstCause)
 	FPackageLoadTransaction LoadScope;
 	AssetPrivate::FCookDependencyDiscovery Limited(Request, CaptureAssetRegistrySnapshot(), LoadScope);
 	std::vector<FPackagePath> Roots(MaximumCookDependencyRecords + 1);
-	const auto Rejected = Limited.Acquire(Roots, {}, *Manager);
+	const auto Rejected = Limited.Acquire(Roots, *Manager);
 	EXPECT_FALSE(Rejected);
 	ASSERT_TRUE(Limited.GetFailureInfo());
 	EXPECT_EQ(Limited.GetFailureInfo()->Error, ECookInputError::RootLimit);
@@ -620,21 +620,8 @@ TEST(FCookInputTests, DiscoveryLimitsAndRootClassRetainFirstCause)
 	EXPECT_EQ(Limited.GetFailureInfo()->Error, ECookInputError::RootLimit);
 	EXPECT_EQ(Limited.GetStatus(), ECookInputStatus::LimitExceeded);
 	Request.IsCancelled = {};
-	FPackagePath Target;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestCook/UnknownRoot", Target));
-	FAssetReferenceStoreCapture External;
-	External.Stores.push_back({.ProviderId = "test-root", .Occurrences = {
-		{.TargetPath = Target, .ExpectedClass = "MissingCookRootClass", .bCookRoot = true}}});
-	AssetPrivate::FCookDependencyDiscovery UnknownClass(Request, CaptureAssetRegistrySnapshot(), LoadScope);
-	const auto ClassFailure = UnknownClass.Acquire({}, External, *Manager);
-	External = {};
-	EXPECT_EQ(ClassFailure.Status, ECookInputStatus::InvalidDependency);
-	ASSERT_TRUE(UnknownClass.GetFailureInfo());
-	EXPECT_EQ(UnknownClass.GetFailureInfo()->Error, ECookInputError::RootClass);
-	EXPECT_EQ(UnknownClass.GetFailureInfo()->Package, Target);
-	EXPECT_EQ(UnknownClass.GetFailureInfo()->Name, "MissingCookRootClass");
 	AssetPrivate::FCookDependencyDiscovery Empty(Request, CaptureAssetRegistrySnapshot(), LoadScope);
-    EXPECT_TRUE(Empty.Acquire({}, {}, *Manager));
+    EXPECT_TRUE(Empty.Acquire({}, *Manager));
     EXPECT_TRUE(Empty.GetPackages().empty());
     EXPECT_FALSE(Empty.GetFailureInfo());
 }

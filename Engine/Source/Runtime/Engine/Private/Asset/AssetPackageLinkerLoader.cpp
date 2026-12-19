@@ -377,7 +377,7 @@ namespace Durin::AssetPrivate
 					const auto Binding = LinkerSchema::ResolveTag(Property);
 					if (!Options.bCooked && bDeclaringClassMatches && Binding.Route == EPropertyLoadRoute::Removed)
 					{
-						++DiscardedFields;
+						// A custom serializer can still consume the field during preload.
 						continue;
 					}
 					// Cooked native fields still require exact Archive manifest consumption.
@@ -404,7 +404,7 @@ namespace Durin::AssetPrivate
 				return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Package has no object exports."});
 			}
 
-			Application.Compatibility.DiscardedFieldCount = DiscardedFields;
+			Load.DiscardedFieldCount = DiscardedFields;
 			return;
 		}
 
@@ -649,6 +649,7 @@ namespace Durin::AssetPrivate
 				Loader.Preload(Object);
 				if (Loader.Load.IsError()) return;
 			}
+			Loader.Compatibility.DiscardedFieldCount = Loader.Load.DiscardedFieldCount;
 		}
 
 	}

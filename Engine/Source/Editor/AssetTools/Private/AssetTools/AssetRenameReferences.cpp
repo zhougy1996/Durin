@@ -1,88 +1,117 @@
 #include "AssetTools/AssetRenameReferences.h"
-#include "DObject/Package.h"
 #include "Misc/FileHelper.h"
 #include "HAL/PlatformFile.h"
-#include "Misc/FileTime.h"
 #include "Asset/AssetWriteErrors.h"
+#include "Asset/RegistryOperations.h"
+#include "Engine/GameMapsSettings.h"
+#include "Engine/PrimaryDataAsset.h"
+#include "Engine/Level.h"
+#include "Engine/ProjectConfig.h"
+#include "Engine/ProjectGameSettings.h"
+#include "Project/Project.h"
 
 namespace Durin::AssetToolsPrivate
 {
-	namespace
+	auto FProjectReferences::Read() -> std::expected<void, UnifiedError::FError>
 	{
-		auto ReplacePath(const FSoftObjectPath& Path, const FAssetRenameData& Mapping) -> std::optional<FSoftObjectPath>
+		const auto* Project = GetCurrentProject();
+		if (!Project) return {};
+		File = FProjectGameSettingsStore::ForProject(*Project).GetSettingsFile();
+		std::error_code Error;
+		if (!std::filesystem::exists(File, Error))
 		{
-			const auto Text = Path.ToString(), Prefix = Mapping.OldObjectPath.ToString();
-			FSoftObjectPath Head, After;
-			if (Text.size() < Prefix.size() || (Text.size() > Prefix.size() && Text[Prefix.size()] != ':' && Text[Prefix.size()] != '.')
-				|| !FSoftObjectPath::TryCreate(Text.substr(0, Prefix.size()), Head) || Head != Mapping.OldObjectPath) return {};
-			if (!FSoftObjectPath::TryCreate(Mapping.NewObjectPath.ToString() + Text.substr(Prefix.size()), After)) return {};
-			return After;
+			if (Error) return std::unexpected(UnifiedError::FError{AssetWriteErrors::IoError, Error.message()});
+			return {};
 		}
+		auto Bytes = FFileHelper::LoadFileToArray(File);
+		if (!Bytes) return std::unexpected(ToError(Bytes.error()));
+		Original = std::move(*Bytes);
+		const std::string_view Text(reinterpret_cast<const char*>(Original->data()), Original->size());
+		if (auto Parsed = Document.Parse(Text); !Parsed)
+			return std::unexpected(UnifiedError::FError{AssetWriteErrors::InvalidData, Parsed.error().Message});
+		FProjectGameSettings Game;
+		if (auto Result = FProjectGameSettingsStore::ReadGameSection(Document, Game); !Result)
+			return std::unexpected(UnifiedError::FError{AssetWriteErrors::InvalidData, Result.Message});
+		if (auto Result = DGameMapsSettings::ParseGameDefaultMap(Game, DefaultLevel); !Result)
+			return std::unexpected(UnifiedError::FError{AssetWriteErrors::InvalidData, ToString(Result.error())});
+		auto Data = FProjectGameSettingsStore::ParseGameDefaultData(Game.DefaultData);
+		if (!Data) return std::unexpected(UnifiedError::FError{AssetWriteErrors::InvalidData, Data.error()});
+		DefaultData = *Data;
+		// Leave unrelated malformed editor settings untouched.
+		if (auto Map = FProjectGameSettingsStore::ReadEditorMap(Document)) StartupMap = *Map;
+		return {};
 	}
 
-	auto FAssetReferenceFixup::GetRegistry() -> const FAssetRegistrySnapshot&
+	auto FProjectReferences::IsCurrent() const -> bool
 	{
-		if (!Registry || Registry->Revision != GetAssetCatalogRevision()) Registry = CaptureAssetRegistrySnapshot();
-		return *Registry;
+		const auto* Project = GetCurrentProject();
+		if (!Project) return File.empty();
+		if (File != FProjectGameSettingsStore::ForProject(*Project).GetSettingsFile()) return false;
+		std::error_code Error;
+		if (!Original) return !std::filesystem::exists(File, Error) && !Error;
+		const auto Bytes = FFileHelper::LoadFileToArray(File);
+		return Bytes && *Bytes == *Original;
 	}
 
-	auto FAssetReferenceFixup::GetPackageReferences(const FPackageData& Data)
-		-> std::expected<std::span<const FAssetReferenceEdge>, UnifiedError::FError>
+	auto FProjectReferences::Fixup(std::span<const FPackagePath> Packages, const FTopLevelAssetPath& Selected)
+		-> std::optional<UnifiedError::FError>
 	{
-		if (const auto Found = Packages.find(Data.PackagePath); Found != Packages.end())
+		std::optional<std::string> Level, Startup, Data;
+		for (const auto& Path : Packages)
 		{
-			const auto& [PhysicalPath, Snapshot] = Found->second;
-			const auto& Fingerprint = Snapshot.Fingerprint;
+			if (DefaultLevel != Path && StartupMap != Path) continue;
+			const auto Resolution = ResolvePackagePathForOperation(Path);
+			FSoftObjectPath World;
+			if (!Resolution || Resolution.FinalPath == Path || !ResolveLevelPackage(Resolution.FinalPath, World)
+				|| World.GetPackagePath() != Resolution.FinalPath)
+				return UnifiedError::FError{AssetWriteErrors::InvalidData, "Project maps require a unique destination world."};
+			if (DefaultLevel == Path) Level = Resolution.FinalPath.ToString();
+			if (StartupMap == Path)
+			{
+				const auto* Project = GetCurrentProject();
+				if (!Project || !DGameMapsSettings::IsInProjectMount(Project->MountRoot, Resolution.FinalPath))
+					return UnifiedError::FError{AssetWriteErrors::InvalidData, "Editor.StartupMap is outside the project mount."};
+				Startup = Resolution.FinalPath.ToString();
+			}
+		}
+		if ((Selected.IsValid() && DefaultData.GetAssetPath() == Selected)
+			|| std::ranges::contains(Packages, DefaultData.GetPackagePath()))
+		{
+			const auto Resolved = ResolveAssetObjectPathForOperation(DefaultData, {.ExpectedClass = DPrimaryDataAsset::StaticClass()});
+			if (!Resolved || !Resolved.FinalAssetData || !Resolved.FinalPath.IsTopLevelAsset() || Resolved.FinalPath == DefaultData)
+				return UnifiedError::FError{AssetWriteErrors::InvalidData, "Game.DefaultData requires an exact primary data asset."};
+			Data = Resolved.FinalPath.ToString();
+		}
+		FByteBuffer Updated;
+		if (Level || Startup || Data)
+		{
+			auto Result = FProjectGameSettingsStore::BuildReferenceUpdate(Document, Level, Startup, Data, Updated);
+			if (!Result) return UnifiedError::FError{AssetWriteErrors::InvalidData, Result.Message};
+		}
+		if (!IsCurrent()) return UnifiedError::FError{AssetWriteErrors::StaleData, "Project.yaml changed during Fix Up."};
+		if (Updated.empty())
+		{
+			// A previous write may have committed before the active config failed to reload.
+			const auto& Maps = GetGameMapsSettings();
+			const auto& ActiveData = GetGameSettings().DefaultData;
+			if (!Original || (!std::ranges::contains(Packages, Maps.GameDefaultMap)
+				&& !std::ranges::contains(Packages, Maps.EditorStartupMap)
+				&& !std::ranges::contains(Packages, ActiveData.GetPackagePath())
+				&& (!Selected.IsValid() || ActiveData.GetAssetPath() != Selected))) return {};
+		}
+		else
+		{
 			std::error_code Error;
-			const auto Size = std::filesystem::file_size(Data.PhysicalPath, Error);
-			const auto Time = Error ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(Data.PhysicalPath, Error);
-			if (!Error && PhysicalPath == Data.PhysicalPath && Fingerprint.ReaderVersion == Data.FormatVersion
-				&& Fingerprint.FileSize == Size && Fingerprint.LastWriteTimeTicks == FileTime::ToStableTicks(Time))
-			{
-				const auto Hash = FFileHelper::HashFileXx128(Data.PhysicalPath);
-				if (!Hash) return std::unexpected(ToError(Hash.error()));
-				if (*Hash == Fingerprint.ContentHash) return Snapshot.Edges;
-			}
+			constexpr auto Writable = std::filesystem::perms::owner_write | std::filesystem::perms::group_write
+				| std::filesystem::perms::others_write;
+			if ((std::filesystem::status(File, Error).permissions() & Writable) == std::filesystem::perms::none || Error)
+				return UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "Cannot write project settings."};
+			if (auto Saved = FFileHelper::SaveArrayToFileAtomically(Updated, File); !Saved) return ToError(Saved.error());
+			Original = std::move(Updated);
 		}
-		auto Read = ReadAssetPackageReferences(Data.PhysicalPath, Data.PackagePath);
-		if (!Read) return std::unexpected(std::move(Read.error()));
-		FPackageReferences Facts{Data.PhysicalPath, std::move(*Read)};
-		return Packages.insert_or_assign(Data.PackagePath, std::move(Facts)).first->second.Snapshot.Edges;
-	}
-
-	auto FAssetReferenceFixup::GetStores()
-		-> std::expected<std::span<const FAssetReferenceStoreSnapshot>, UnifiedError::FError>
-	{
-		if (!Stores)
-		{
-			FAssetReferenceStoreCapture Captured;
-			if (auto Read = CaptureAssetReferenceStores(Captured); !Read) return std::unexpected(Read.error());
-			Stores = std::move(Captured);
-		}
-		if (GetAssetReferenceStoreRevision() != Stores->RegistryRevision)
-			return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Reference store registrations changed after collection."});
-		return Stores->Stores;
-	}
-
-	auto CollectSoftObjectPathFixups(DPackage* Package, std::span<const FAssetRenameData> Mappings,
-		std::vector<FSoftObjectPathFixup>& Out) -> std::expected<void, UnifiedError::FError>
-	{
-		std::unordered_set<FPackagePath> Sources;
-		std::unordered_set<FSoftObjectPtr*> Seen;
-		for (const auto& Fixup : Out) Seen.insert(Fixup.Value);
-		for (const auto& Mapping : Mappings) Sources.insert(Mapping.OldObjectPath.GetPackagePath());
-		for (const auto& Source : Sources)
-		{
-			std::vector<FSoftObjectPtr*> Values;
-			if (auto Read = CollectLoadedAssetPackageSoftReferences(Package, Source, Values); !Read) return Read;
-			for (auto* Value : Values)
-			{
-				if (!Value || !Seen.insert(Value).second) continue;
-				for (const auto& Mapping : Mappings)
-					if (auto After = ReplacePath(Value->ToSoftObjectPath(), Mapping))
-					{ Out.push_back({Value, Value->ToSoftObjectPath(), *After, Package}); break; }
-			}
-		}
+		std::string Error;
+		if (!ReloadProjectConfig(Error)) return UnifiedError::FError{AssetWriteErrors::InvalidData, Error};
+		if (!IsCurrent()) return UnifiedError::FError{AssetWriteErrors::StaleData, "Project.yaml changed after Fix Up."};
 		return {};
 	}
 }

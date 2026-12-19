@@ -1,3 +1,4 @@
+#include "NativeCookTestSupport.h"
 #include "Misc/PackageWriter.h"
 #include "AssetDeleteModel.h"
 #include "ObjectTools.h"
@@ -40,7 +41,6 @@
 #include "Engine/World.h"
 #include "Transactions/Transaction.h"
 #include "Asset/PackageSerialization.h"
-#include "Asset/MutationExtensions.h"
 #include "Asset/Redirector.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
@@ -2244,41 +2244,15 @@ TEST_F(FContentBrowserModelTests, DeletionRechecksLevelOpenedAfterConfirmation)
 	World->CleanupWorld();
 }
 
-TEST_F(FContentBrowserModelTests, DeletionRevalidatesExternalProviderFingerprint)
+TEST_F(FContentBrowserModelTests, DeletionRevalidatesProjectSettings)
 {
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/ProviderDeletion", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	struct FStore : IAssetReferenceStore
-	{
-		FPackagePath Target;
-		std::string Fingerprint = "first";
-		auto CaptureSnapshot(FAssetReferenceStoreSnapshot& Snapshot) -> std::expected<void, Durin::UnifiedError::FError> override
-		{
-			Snapshot = {.ProviderId = "deletion-test", .Fingerprint = Fingerprint,
-				.Occurrences = {{.ProviderId = "deletion-test", .StableId = "default", .TargetPath = Target}}};
-			return {};
-		}
-		auto PrepareRewrite(std::span<const FAssetReferenceRewrite>, std::string_view,
-			FAssetReferenceStoreRewriteContribution&) -> std::expected<void, UnifiedError::FError> override
-		{
-			return std::unexpected(Durin::UnifiedError::FError{AssetWriteErrors::InUse, "Deletion must not rewrite references."});
-		}
-		auto ApplyRewrite(const FAssetReferenceStoreRewriteContribution&) -> std::expected<void, UnifiedError::FError> override
-		{
-			return std::unexpected(UnifiedError::FError{AssetWriteErrors::StaleData, "Unexpected reference rewrite."});
-		}
-	};
-	auto Store = std::make_shared<FStore>();
-	Store->Target = Path;
-	struct FStoreReset
-	{
-		FAssetReferenceStoreHandle Handle;
-		~FStoreReset() { UnregisterAssetReferenceStore(Handle); }
-	} Reset{RegisterAssetReferenceStore(Store)};
-	ASSERT_NE(Reset.Handle, 0);
+	Testing::FScopedCookProject Project;
+	Project.Open(Root, "Game:\n  DefaultData: /ContentBrowserTests/ProviderDeletion.ProviderDeletion\n");
 	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
 	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
 	std::string Warning;
@@ -2286,9 +2260,9 @@ TEST_F(FContentBrowserModelTests, DeletionRevalidatesExternalProviderFingerprint
 		if (Severity == ELogLevel::Warn && Message.contains(Path.GetView())) Warning = Message;
 	});
 	ASSERT_TRUE(Packages.PreparePackages({Path}, &Feedback));
-	ASSERT_TRUE(Warning.contains("1 persistent external owner"));
+	ASSERT_TRUE(Warning.contains("1 dangling project setting"));
 	EXPECT_TRUE(DeleteModel.GetProgressText().contains(Warning));
-	Store->Fingerprint = "second";
+	std::ofstream(Root / "Configs/Project.yaml", std::ios::app) << "UserEdit: true\n";
 	const auto DeleteError = Packages.DeletePackages();
 	EXPECT_TRUE(DeleteError && DeleteError->Is(AssetWriteErrors::StaleData));
 	EXPECT_NE(FindResidentPackage(Path), nullptr);

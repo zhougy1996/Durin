@@ -235,16 +235,11 @@ durin_add_native_test(ContentBrowserWorkflowTests
 	EDITOR_ONLY
 )
 
-durin_add_native_test(AssetReferenceStoreTests
+durin_add_native_test(ProjectAssetReferencesTests
 	DOMAINS asset-reference
-	MODULES durin-ed level-editor
-	PRIVATE_SOURCE_OWNER LevelEditor
-	SOURCES Private/Editor/ProjectDefaultLevelReferenceStoreTests.cpp Private/Editor/ProjectGameSettingsTests.cpp
-	PRIVATE_SOURCES ${_durin_level_editor_private}/Settings/ProjectDefaultLevelReferenceStore.cpp
-	INCLUDE_DIRECTORIES
-		${_durin_level_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
+	MODULES durin-ed asset-tools
+	SOURCES Private/Editor/ProjectAssetReferencesTests.cpp Private/Editor/ProjectGameSettingsTests.cpp
+	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	EDITOR_ONLY
 	LIBRARIES Core CoreDObject Engine AssetTools DurinEd
 )

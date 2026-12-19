@@ -367,7 +367,8 @@ TEST(FPackageRegistryContractTests, MultiAssetRedirectsAreExactAcrossScansAndPub
 			}), Name != "Aliases");
 		}
 	}
-	EXPECT_EQ(FindRedirectorsTo(Path("/Multi/TargetB")).size(), 3u);
+	const auto Incoming = CaptureAssetReferenceIndex().FindReferencers(Path("/Multi/TargetB"));
+	EXPECT_EQ(std::ranges::count(Incoming, EAssetReferenceKind::Redirect, &FAssetPackageReferenceEdge::Kind), 3);
 	const auto Warm = RefreshAssetRegistry();
 	ASSERT_TRUE(Warm);
 	EXPECT_EQ(Warm.CatalogStats.Reused, 5u);

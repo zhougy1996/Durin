@@ -94,6 +94,5 @@ namespace Durin
 
 	ASSETREGISTRY_API auto CaptureAssetReferenceIndex() -> FAssetReferenceIndex;
 	ASSETREGISTRY_API auto CaptureAssetRegistrySnapshot() -> FAssetRegistrySnapshot;
-	ASSETREGISTRY_API auto FindRedirectorsTo(const FPackagePath& Destination)
-		-> std::vector<FPackagePath>;
+
 }

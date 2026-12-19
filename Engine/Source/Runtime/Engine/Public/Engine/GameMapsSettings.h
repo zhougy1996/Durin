@@ -26,6 +26,7 @@ namespace Durin
 		DPROPERTY(Edit, Category = "Default Maps")
 		TSoftObjectPtr<DWorld> GameDefaultMap;
 
+		ENGINE_API static auto IsInProjectMount(std::string_view MountRoot, const FPackagePath& Path) -> bool;
 		ENGINE_API static auto LoadEditorStartupMap(const FProjectInfo& Project, FSoftObjectPath& OutPath, std::string& OutError) -> bool;
 		ENGINE_API static auto LoadGameDefaultMap(const FProjectInfo& Project, FSoftObjectPath& OutPath, std::string& OutError) -> bool;
 		ENGINE_API static auto ParseGameDefaultMap(const FProjectGameSettings& Game, FPackagePath& OutPath)

@@ -18,12 +18,17 @@
 #include "Asset/OfflinePreparation.h"
 #include "Asset/LoadAudit.h"
 #include "Asset/PackageLoadTransaction.h"
+#include "Asset/CookDependencyDiscovery.h"
+#include "Engine/AssetManager.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "BulkPackageTestSupport.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshCompilation.h"
 #include "Texture/Texture2DBuild.h"
 #include "Shader/IShaderBuildModule.h"
+#if DURIN_WITH_EDITOR
+#include "NativeCookTestSupport.h"
+#endif
 #include "Asset/RegistryOperations.h"
 #include "Engine/StreamableManager.h"
 #include <gtest/gtest.h>
@@ -34,7 +39,6 @@
 #include "Asset/AssetPackageLinkerSchema.h"
 #include "Asset/AssetPackageLinker.h"
 #include "Asset/Mutation.h"
-#include "Asset/PackageEditing.h"
 #include "Asset/AssetCook.h"
 #include "Asset/References.h"
 #include "Asset/PackageInventory.h"
@@ -78,6 +82,7 @@
 #include "Misc/MountPaths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/FileHelper.h"
+#include "Misc/FeedbackContext.h"
 #include "NativeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetTestSupport.h"
@@ -1500,94 +1505,6 @@ namespace
 		}
 	}
 
-	class FMemoryAssetReferenceStore final
-		: public Durin::IAssetReferenceStore
-	{
-	public:
-		explicit FMemoryAssetReferenceStore(
-			Durin::FPackagePath InPath,
-			bool bInCookRoot = false,
-			std::string InExpectedClass = {}
-		)
-			: Path(std::move(InPath))
-			, ExpectedClass(std::move(InExpectedClass))
-			, bCookRoot(bInCookRoot)
-		{
-		}
-
-		auto CaptureSnapshot(
-			Durin::FAssetReferenceStoreSnapshot& OutSnapshot
-		)
-			-> std::expected<void, Durin::UnifiedError::FError> override
-		{
-			++CaptureCount;
-			if (OnCapture) OnCapture();
-			OutSnapshot = {
-				.ProviderId = "Tests.MemoryReferenceStore",
-				.ProviderVersion = 1,
-				.Fingerprint = Path.ToString(),
-				.Occurrences = {{.ProviderId = "Tests.MemoryReferenceStore", .StableId = "root", .TargetPath = Path, .DisplayRoute = "Root", .ExpectedClass = ExpectedClass, .bCookRoot = bCookRoot}}
-			};
-			return {};
-		}
-
-		auto PrepareRewrite(
-			std::span<const Durin::FAssetReferenceRewrite> Rewrites,
-			std::string_view ExpectedFingerprint,
-			Durin::FAssetReferenceStoreRewriteContribution& OutContribution
-		)
-			-> std::expected<void, Durin::UnifiedError::FError> override
-		{
-			if (ExpectedFingerprint != Path.ToString() || Rewrites.size() != 1
-				|| Rewrites.front().StableId != "root"
-				|| Rewrites.front().SourcePath != Path)
-				return std::unexpected(Durin::UnifiedError::FError{Durin::AssetWriteErrors::StaleData, "Memory reference store preparation is stale."});
-			OutContribution = {
-				.Fingerprint = std::string(ExpectedFingerprint),
-				.Rewrites = {Rewrites.front()},
-				.PostFingerprint = Rewrites.front().DestinationPath.ToString()};
-			return {};
-		}
-
-		auto ApplyRewrite(const Durin::FAssetReferenceStoreRewriteContribution& Prepared)
-			-> std::expected<void, Durin::UnifiedError::FError> override
-		{
-			Path = Prepared.Rewrites.front().DestinationPath;
-			return {};
-		}
-
-		Durin::FPackagePath Path;
-		std::string ExpectedClass;
-		bool bCookRoot = false;
-		uint32 CaptureCount = 0;
-		std::function<void()> OnCapture;
-	};
-
-	class FScopedReferenceStoreRegistration
-	{
-	public:
-		explicit FScopedReferenceStoreRegistration(
-			std::shared_ptr<Durin::IAssetReferenceStore> Store
-		)
-			: Handle(Durin::RegisterAssetReferenceStore(Store))
-		{
-		}
-
-		~FScopedReferenceStoreRegistration()
-		{
-			Reset();
-		}
-
-		auto Reset() -> void
-		{
-			if (Handle == 0) return;
-			Durin::UnregisterAssetReferenceStore(Handle);
-			Handle = 0;
-		}
-
-	private:
-		Durin::FAssetReferenceStoreHandle Handle = 0;
-	};
 
 	auto RestartAssetRuntimeForTests() -> void
 	{
@@ -7412,11 +7329,9 @@ TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossRelo
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
 	FPackagePath TargetPath;
-	FPackagePath ReplacementPath;
 	FPackagePath SourcePath;
 	FPackagePath RelocatedPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedTarget", TargetPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedReplacement", ReplacementPath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedSource", SourcePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/TaggedRelocated", RelocatedPath));
 	DPackageAssetForTest* Target = nullptr;
@@ -7503,16 +7418,6 @@ TEST_F(FPackageAssetTests, TaggedPackagePreservesReferencesAndMetadataAcrossRelo
 	EXPECT_EQ(*SourceBytesAfterRelocation, Main);
 	EXPECT_EQ(Source->GetPackage()->GetPackagePathIdentity(), SourcePath);
 	EXPECT_EQ(FindPackageExact(RelocatedPath), nullptr);
-	const FAssetPackageReferenceMapping Mapping{TargetPath, ReplacementPath};
-	FByteBuffer Rewritten;
-	ASSERT_TRUE(RewriteAssetPackageReferences(Main, Bulk, SourcePath, std::span(&Mapping, 1), 1, Rewritten));
-	std::vector<FAssetReferenceEdge> RewrittenEdges;
-	ObjectPackage::FLinkerTables RewrittenTables;
-	ASSERT_TRUE(ObjectPackage::ReadPackage(Rewritten, Bulk, SourcePath, RewrittenTables));
-	ASSERT_TRUE(TaggedPackage::ExtractReferences(RewrittenTables, {.ContentHash = FXxHash128::HashBuffer(Rewritten)}, RewrittenEdges));
-	EXPECT_EQ(std::ranges::count(RewrittenEdges, MakeTopLevelObjectPath(
-		ReplacementPath, TargetPath.GetPackageName()),
-		&FAssetReferenceEdge::TargetPath), 1);
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	DPackage* Loaded = nullptr;
 	ASSERT_TRUE(TaggedPackage::Load(Context, Loaded, nullptr, {}, {}));
@@ -8159,7 +8064,9 @@ TEST_F(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 	ASSERT_NE(Exact, nullptr);
 	EXPECT_TRUE(Exact->TopLevelAssets.front().IsRedirector());
 	EXPECT_EQ(Exact->TopLevelAssets.front().RedirectDestination.GetPackagePath(), TargetPath);
-	const auto Reverse = Durin::FindRedirectorsTo(TargetPath);
+	std::vector<Durin::FPackagePath> Reverse;
+	for (const auto& Edge : Durin::CaptureAssetReferenceIndex().FindReferencers(TargetPath))
+		if (Edge.Kind == Durin::EAssetReferenceKind::Redirect) Reverse.push_back(Edge.SourcePackage);
 	EXPECT_EQ(Reverse, (std::vector<Durin::FPackagePath>{NormalizedAliasPath, AliasPath}));
 	const Durin::FPackagePathResolveResult Resolved =
 		Durin::ResolvePackagePathForOperation(AliasPath);
@@ -9854,7 +9761,18 @@ TEST_F(FPackageAssetTests, MissingSoftFieldsProduceNoReferencesAndLoadWithDefaul
 	EXPECT_TRUE(Omitted->Map.empty());
 }
 
-TEST_F(FPackageAssetTests, SoftCookReachabilityAddsSoftTargetsButRejectsMissingAndWrongTypes)
+namespace
+{
+	struct FCookDiscoveryFixture
+	{
+		const Durin::FCookRequest Request{.TargetPlatform = Durin::ECookTargetPlatform::Win64, .TargetProfile = Durin::ECookTargetProfile::Game};
+		Durin::TStrongObjectPtr<Durin::DAssetManager> Manager{Durin::NewObject<Durin::DAssetManager>()};
+		Durin::FPackageLoadTransaction Loads;
+		Durin::AssetPrivate::FCookDependencyDiscovery Discovery{Request, Durin::CaptureAssetRegistrySnapshot(), Loads};
+	};
+}
+
+TEST_F(FPackageAssetTests, CookDiscoveryFollowsSoftCyclesAndRejectsMissingAndWrongTypes)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath TargetPath;
@@ -9873,30 +9791,33 @@ TEST_F(FPackageAssetTests, SoftCookReachabilityAddsSoftTargetsButRejectsMissingA
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(OwnerPath, Owner));
 	Owner->Direct = MakeFormerMainObjectPath(TargetPath);
 	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
-	std::vector<Durin::FPackagePath> Reachable;
-	ASSERT_TRUE(Durin::BuildCookReachability(
-		std::span<const Durin::FPackagePath>(&OwnerPath, 1), Reachable
-	));
-	EXPECT_EQ(Reachable, (std::vector<Durin::FPackagePath>{OwnerPath, TargetPath}));
+	using namespace Durin;
+	auto Check = [&](std::vector<FPackagePath> Expected, UnifiedError::FErrorId Error = {}) {
+		FCookDiscoveryFixture CookInputs;
+		const auto Result = CookInputs.Discovery.Acquire(std::span{&OwnerPath, 1}, *CookInputs.Manager);
+		if (Expected.empty())
+		{
+			ASSERT_EQ(Result.Status, ECookInputStatus::InvalidDependency) << Result.ToString();
+			ASSERT_NE(Result.GetError(), nullptr) << Result.ToString();
+			EXPECT_TRUE(Result.GetError()->Is(Error)) << Result.ToString();
+		}
+		else
+			ASSERT_TRUE(Result) << Result.ToString();
+		EXPECT_EQ(CookInputs.Discovery.GetPackages(), Expected);
+	};
+	Check({OwnerPath, TargetPath});
 
 	Owner->Direct = MakeFormerMainObjectPath(MissingPath);
 	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
-	const auto Missing = Durin::BuildCookReachability(std::span{&OwnerPath, 1}, Reachable);
-	ASSERT_FALSE(Missing);
-	EXPECT_TRUE(Reachable.empty());
-	EXPECT_TRUE(Missing.error().Is(Durin::AssetLoadErrors::NotFound));
-	ASSERT_FALSE(Missing.error().GetContexts().empty());
-	EXPECT_EQ(Missing.error().GetContexts().back().Key, "operation");
+	Check({}, AssetLoadErrors::NotFound);
 
 	DMathStructAssetForTest* WrongType = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(WrongTypePath, WrongType));
 	ASSERT_TRUE(Durin::SavePackage(WrongType->GetPackage()));
 	Owner->Direct = MakeFormerMainObjectPath(WrongTypePath);
 	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
-	EXPECT_FALSE(Durin::BuildCookReachability(std::span<const Durin::FPackagePath>(&OwnerPath, 1), Reachable));
+	Check({}, AssetLoadErrors::TypeMismatch);
 
-	Owner->Direct = MakeFormerMainObjectPath(TargetPath);
-	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
 	DSoftPackageAssetForTest* CycleTarget = nullptr;
 	Durin::FPackagePath CyclePath;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/SoftCookCycle", CyclePath));
@@ -9905,78 +9826,7 @@ TEST_F(FPackageAssetTests, SoftCookReachabilityAddsSoftTargetsButRejectsMissingA
 	ASSERT_TRUE(Durin::SavePackage(CycleTarget->GetPackage()));
 	Owner->Direct = MakeFormerMainObjectPath(CyclePath);
 	ASSERT_TRUE(Durin::SavePackage(Owner->GetPackage()));
-	ASSERT_TRUE(Durin::BuildCookReachability(
-		std::span<const Durin::FPackagePath>(&OwnerPath, 1), Reachable
-	));
-	EXPECT_EQ(Reachable, (std::vector<Durin::FPackagePath>{CyclePath, OwnerPath}));
-}
-
-TEST_F(FPackageAssetTests, ExternalRootCaptureRejectsReentrantRegistrationChanges)
-{
-	InitializeAssetTests();
-	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/CaptureRoot", Path));
-	auto First = std::make_shared<FMemoryAssetReferenceStore>(Path, true);
-	auto Later = std::make_shared<FMemoryAssetReferenceStore>(Path, true);
-	FScopedReferenceStoreRegistration FirstRegistration(First);
-	FScopedReferenceStoreRegistration LaterRegistration(Later);
-	First->OnCapture = [&] {
-		FirstRegistration.Reset();
-		LaterRegistration.Reset();
-	};
-	Durin::FAssetReferenceStoreCapture Capture;
-	Capture.Stores.push_back({.ProviderId = "discard-previous-output"});
-	const auto Result = Durin::CaptureAssetReferenceStores(Capture);
-	ASSERT_FALSE(Result);
-	EXPECT_TRUE(Result.error().Is(Durin::AssetLoadErrors::StaleData));
-	EXPECT_TRUE(Capture.Stores.empty());
-	EXPECT_EQ(First->CaptureCount, 1u);
-	EXPECT_EQ(Later->CaptureCount, 0u);
-}
-
-TEST_F(FPackageAssetTests, ExternalRootCapturePinsSelfRetiringProvider)
-{
-	InitializeAssetTests();
-	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/PinnedRoot", Path));
-	auto Store = std::make_shared<FMemoryAssetReferenceStore>(Path, true);
-	std::weak_ptr<FMemoryAssetReferenceStore> WeakStore = Store;
-	const auto Handle = Durin::RegisterAssetReferenceStore(Store);
-	Store->OnCapture = [&] {
-		Durin::UnregisterAssetReferenceStore(Handle);
-		Store.reset();
-		EXPECT_FALSE(WeakStore.expired());
-	};
-	Durin::FAssetReferenceStoreCapture Capture;
-	const auto Result = Durin::CaptureAssetReferenceStores(Capture);
-	ASSERT_FALSE(Result);
-	EXPECT_TRUE(Result.error().Is(Durin::AssetLoadErrors::StaleData));
-	EXPECT_TRUE(Capture.Stores.empty());
-	EXPECT_TRUE(WeakStore.expired());
-	Durin::UnregisterAssetReferenceStore(Handle);
-}
-
-TEST_F(FPackageAssetTests, CookReachabilityUsesOwnedExternalRootsAfterProviderRetirement)
-{
-	InitializeAssetTests();
-	Durin::FPackagePath Path;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/CapturedExternalRoot", Path));
-	DPackageAssetForTest* Asset = nullptr;
-	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Asset));
-	ASSERT_TRUE(Durin::SavePackage(Asset->GetPackage()));
-	Durin::FAssetReferenceStoreCapture Capture;
-	{
-		auto Store = std::make_shared<FMemoryAssetReferenceStore>(Path, true);
-		FScopedReferenceStoreRegistration Registration(Store);
-		ASSERT_TRUE(Durin::CaptureAssetReferenceStores(Capture));
-		EXPECT_EQ(Store->CaptureCount, 1u);
-	}
-	const auto Registry = Durin::CaptureAssetRegistrySnapshot();
-	std::vector<Durin::FPackagePath> Reachable;
-	ASSERT_TRUE(Durin::BuildCookReachability(Registry, Capture, {}, Reachable));
-	EXPECT_EQ(Reachable, std::vector<Durin::FPackagePath>{Path});
-	ASSERT_TRUE(Durin::BuildCookReachability(Registry, {}, Reachable));
-	EXPECT_TRUE(Reachable.empty());
+	Check({CyclePath, OwnerPath});
 }
 
 #if DURIN_WITH_EDITOR
@@ -10015,22 +9865,13 @@ TEST_F(FPackageAssetTests, CookCanonicalizesRedirectedRootsReferencesAndPublishe
 	AuthoredBytes = std::move(*AuthoredBytesRead);
 	ASSERT_TRUE(RenameAssetForTest(OldTargetPath, FinalTargetPath));
 
-	auto RuntimeRoot = std::make_shared<FMemoryAssetReferenceStore>(
-		OldTargetPath,
-		true,
-		DPackageAssetForTest::StaticClass()->GetQualifiedName().ToString()
-	);
-	FScopedReferenceStoreRegistration RuntimeRootRegistration(RuntimeRoot);
-	std::vector<Durin::FPackagePath> Reachable;
-	ASSERT_TRUE(Durin::BuildCookReachability(
-		std::span{&OwnerPath, 1}, Reachable
-	));
-	std::vector ExpectedReachable{OwnerPath, FinalTargetPath};
-	std::ranges::sort(ExpectedReachable, [](const Durin::FPackagePath& Left, const Durin::FPackagePath& Right) {
-		return Left.GetView() < Right.GetView();
-	});
-	EXPECT_EQ(Reachable, ExpectedReachable);
-	EXPECT_EQ(RuntimeRoot->Path, OldTargetPath);
+	{
+		using namespace Durin;
+		FCookDiscoveryFixture CookInputs;
+		const auto Result = CookInputs.Discovery.Acquire(std::array{OwnerPath, OldTargetPath}, *CookInputs.Manager);
+		ASSERT_TRUE(Result) << Result.ToString();
+		EXPECT_EQ(CookInputs.Discovery.GetPackages(), (std::vector{OwnerPath, FinalTargetPath}));
+	}
 
 	Durin::FByteBuffer CanonicalBytes;
 	Durin::FByteBuffer CanonicalBulkBytes;
@@ -10217,9 +10058,12 @@ TEST_F(FPackageAssetTests, ReachabilityAndFixupFollowTwoRedirectsAndPreserveMapR
 	EXPECT_FALSE(Before->Edges.front().Route.front().MapKeyToken.empty());
 	EXPECT_EQ(Before->Edges.front().TargetPath, MakeFormerMainObjectPath(First));
 	EXPECT_EQ(ResolvePackagePath(First).RedirectChain, (std::vector{First, Second}));
-	std::vector<FPackagePath> Reachable;
-	ASSERT_TRUE(BuildCookReachability(std::span{&Source, 1}, Reachable));
-	EXPECT_EQ(Reachable, (std::vector{Final, Source}));
+	{
+		FCookDiscoveryFixture CookInputs;
+		const auto Result = CookInputs.Discovery.Acquire(std::span{&Source, 1}, *CookInputs.Manager);
+		ASSERT_TRUE(Result) << Result.ToString();
+		EXPECT_EQ(CookInputs.Discovery.GetPackages(), (std::vector{Final, Source}));
+	}
 	auto* AliasPackage = LoadPackage(Second);
 	ASSERT_NE(AliasPackage, nullptr);
 	Middle = Cast<DAssetRedirector>(AliasPackage->FindTopLevelAsset(Second.GetPackageName()));
@@ -10386,7 +10230,128 @@ TEST_F(FPackageAssetTests, RenamePreservesExternalAuthoredPathsAndRejectsRealCol
 	EXPECT_NE(Durin::FindPackageExact(NewPath), nullptr);
 }
 
-TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardSoftAndExternalOccurrencesBeforeDeletion)
+TEST_F(FPackageAssetTests, DirtyOwnerChecksDiskAtFirstMatchingPath)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Source;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LateDiskCheck", Source));
+	DPackageAssetForTest* Owner = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Owner));
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	const auto File = FindPackageExact(Source)->PhysicalPath;
+	const auto Original = FFileHelper::LoadFileToArray(File);
+	ASSERT_TRUE(Original);
+	Owner->GetPackage()->MarkDirty();
+	FSoftObjectPath Old, New;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/TestAssets/Before.Before", Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/TestAssets/After.After", New));
+	const FAssetRenameData Repair{Old, New, true};
+	auto Value = New;
+	int Visits = 0;
+	GPackageVersionProbe = [&](FArchive& Ar) {
+		if (!Ar.IsDiscovering()) return;
+		++Visits;
+		// A concurrent edit after traversal starts must still veto the first write.
+		if (Value == Old) std::ofstream(File, std::ios::binary | std::ios::app).put('x');
+		SerializeArchiveSoftObjectValue(Ar, Value);
+		SerializeArchiveSoftObjectValue(Ar, Value);
+	};
+	EXPECT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Repair, 1}));
+	EXPECT_EQ(Visits, 1);
+	EXPECT_TRUE(Owner->GetPackage()->IsDirty());
+	Value = Old;
+	const bool Repaired = IAssetTools::Get().RenameAssets(std::span{&Repair, 1});
+	GPackageVersionProbe = {};
+	const auto Modified = FFileHelper::LoadFileToArray(File);
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Original, File));
+	ASSERT_TRUE(Modified);
+	EXPECT_EQ(Modified->size(), Original->size() + 1);
+	EXPECT_EQ(Visits, 2);
+	EXPECT_FALSE(Repaired);
+	EXPECT_EQ(Value, Old);
+	EXPECT_TRUE(Owner->GetPackage()->IsDirty());
+}
+
+TEST_F(FPackageAssetTests, SoftOnlyRepairVisitsIndexedDirtyNativeAndReflectedReferencesOnce)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Source;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/SoftRepair", Source));
+	DAuthoredArchiveAssetForTest* Owner = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Owner));
+	auto* Sibling = NewObject<DSoftPackageAssetForTest>(Owner->GetPackage(), "Sibling", EObjectFlags::Public);
+	ASSERT_NE(Sibling, nullptr);
+	FSoftObjectPath Old, New;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/TestAssets/SoftRepair.SoftRepair:Before", Old));
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/TestAssets/SoftRepair.SoftRepair:After", New));
+	Owner->SoftReference = Old;
+	Sibling->Direct = Old;
+	GAuthoredArchivePurposes.clear();
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	const auto SaveVisits = std::ranges::count(GAuthoredArchivePurposes, EArchivePurpose::Discovery);
+	Owner->GetPackage()->MarkDirty();
+	GAuthoredArchivePurposes.clear();
+	const FAssetRenameData Repair{Old, New, true};
+	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Repair, 1}));
+	EXPECT_EQ(std::ranges::count(GAuthoredArchivePurposes, EArchivePurpose::Discovery), SaveVisits + 1);
+	EXPECT_EQ(Sibling->Direct.ToSoftObjectPath(), New);
+	EXPECT_EQ(Owner->SoftReference, New);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Source));
+	auto* Reopened = LoadObject<DAuthoredArchiveAssetForTest>(MakeFormerMainObjectPath(Source));
+	ASSERT_NE(Reopened, nullptr);
+	EXPECT_EQ(Reopened->SoftReference, New);
+}
+
+TEST_F(FPackageAssetTests, FixupResavesCustomReferencesAndExternalBulkTogether)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Old, New, Source;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/NativeOld", Old));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/NativeNew", New));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/NativeSource", Source));
+	DPackageAssetForTest* Target = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(New, Target));
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	DAssetRedirector* Alias = nullptr;
+	ASSERT_TRUE(Testing::CreateAssetRedirectorForTests(Old, New, Alias));
+	ASSERT_TRUE(SavePackage(Alias->GetPackage()));
+	DAuthoredArchiveAssetForTest* Owner = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Owner));
+	Owner->NativeValue = 91;
+	Owner->HardReference = Alias;
+	Owner->SoftReference = MakeFormerMainObjectPath(Old);
+	auto* Bulk = NewObject<DBulkPackageAssetForTest>(Owner->GetPackage(), "Bulk", EObjectFlags::Public);
+	ASSERT_TRUE(Bulk->Payload.UpdatePayload(FByteBuffer(EditorBulkDataExternalThreshold + 1, std::byte{0x31})));
+	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
+	std::filesystem::path Companion(FindPackageExact(Source)->PhysicalPath);
+	Companion.replace_extension(".dbulk");
+	const auto Before = FFileHelper::LoadFileToArray(Companion);
+	ASSERT_TRUE(Before);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Source));
+	auto* AliasPackage = LoadPackage(Old);
+	ASSERT_NE(AliasPackage, nullptr);
+	Alias = Cast<DAssetRedirector>(AliasPackage->FindTopLevelAsset(Old.GetPackageName()));
+	ASSERT_NE(Alias, nullptr);
+	IAssetTools::Get().FixupReferencers(std::span{&Alias, 1});
+	EXPECT_FALSE(FindPackageExact(Old));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Source));
+	const auto After = FFileHelper::LoadFileToArray(Companion);
+	ASSERT_TRUE(After);
+	EXPECT_EQ(*After, *Before);
+	FAssetLoadReport Report;
+	auto* Reopened = LoadObject<DAuthoredArchiveAssetForTest>(MakeFormerMainObjectPath(Source), &Report);
+	EXPECT_EQ(Report.DiscardedFieldCount, 0u);
+	ASSERT_NE(Reopened, nullptr);
+	EXPECT_EQ(Reopened->NativeValue, 91);
+	EXPECT_EQ(Reopened->SoftReference, MakeFormerMainObjectPath(New));
+	ASSERT_NE(Reopened->HardReference.Get(), nullptr);
+	EXPECT_EQ(Reopened->HardReference->GetPackage()->GetPackagePathIdentity(), New);
+}
+
+TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardAndSoftOccurrencesBeforeDeletion)
 {
 	InitializeAssetTests();
 	Durin::FPackagePath OldPath;
@@ -10425,14 +10390,11 @@ TEST_F(FPackageAssetTests, RedirectorFixupRewritesHardSoftAndExternalOccurrences
 		return Edge.Kind == Durin::EAssetReferenceKind::SoftObject;
 	}));
 
-	auto Store = std::make_shared<FMemoryAssetReferenceStore>(OldPath);
-	FScopedReferenceStoreRegistration StoreRegistration(Store);
 	auto* AliasPackage = Durin::LoadPackage(OldPath);
 	ASSERT_NE(AliasPackage, nullptr);
 	CreatedAlias = Durin::Cast<Durin::DAssetRedirector>(AliasPackage->FindTopLevelAsset(OldPath.GetPackageName()));
 	ASSERT_NE(CreatedAlias, nullptr);
 	Durin::IAssetTools::Get().FixupReferencers(std::span{&CreatedAlias, 1});
-	EXPECT_EQ(Store->Path, NewPath);
 	EXPECT_EQ(Durin::FindPackageExact(OldPath), nullptr);
 	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().FindReferencers(OldPath).empty());
 	EXPECT_TRUE(Durin::CaptureAssetReferenceIndex().IsComplete());
@@ -10475,8 +10437,11 @@ TEST_F(FPackageAssetTests, SoftReferencedTargetDeletionLeavesDanglingPathWithout
 	ASSERT_EQ(Referencers.size(), 1u);
 	EXPECT_EQ(Referencers.front().SourcePackage, OwnerPath);
 
-	std::vector<Durin::FPackagePath> Reachable;
-	EXPECT_FALSE(Durin::BuildCookReachability(std::span<const Durin::FPackagePath>(&OwnerPath, 1), Reachable));
+	using namespace Durin;
+	FCookDiscoveryFixture CookInputs;
+	const auto Missing = CookInputs.Discovery.Acquire(std::span{&OwnerPath, 1}, *CookInputs.Manager);
+	ASSERT_NE(Missing.GetError(), nullptr) << Missing.ToString();
+	EXPECT_TRUE(Missing.GetError()->Is(AssetLoadErrors::NotFound)) << Missing.ToString();
 }
 
 TEST_F(FPackageAssetTests, DastMapBytesAreCanonicalAcrossInsertionAndBucketHistory)
@@ -11967,75 +11932,7 @@ TEST_F(FPackageAssetTests, SoftReferenceCacheUsesCheapMetadataAndFullValidationW
 }
 
 #if DURIN_WITH_EDITOR
-namespace
-{
-	class FCookShaderStub final : public Durin::IShaderBuildModule
-	{
-	public:
-		uint32 Libraries = 0;
-		Durin::FShaderCompletion InputCompletion;
-		Durin::FShaderCompletion LibraryCompletion;
-		auto GetBuildVersion() const -> uint64 override { return 0x123456789abcdef0ull; }
-		auto GetCompileAdapterVersion() const -> Durin::FShaderCompileAdapterVersion override { return {3, 2, 6}; }
-		auto CompileMounted(std::string_view, const Durin::FShaderCompileOptions&, Durin::FShaderBuildRequestOptions, Durin::FShaderBuildCompletion)
-			-> Durin::FShaderBuildHandle override
-		{ ADD_FAILURE() << "Unexpected Shader job preparation in Cook fixture."; return {}; }
-		auto CompileGenerated(Durin::FGeneratedShaderCompileRequest, Durin::FShaderBuildRequestOptions, Durin::FShaderBuildCompletion)
-			-> Durin::FShaderBuildHandle override
-		{ ADD_FAILURE() << "Unexpected Shader job preparation in Cook fixture."; return {}; }
-		auto GetCompilerEnvironmentIdentity() -> std::string override { return "cook-fixture-compiler-v1"; }
-		auto GetCookInputIdentity(std::string& OutIdentity,
-			const std::function<bool()>& IsCancelled) -> Durin::FShaderCompletion override
-		{
-			OutIdentity.clear();
-			if (IsCancelled && IsCancelled())
-				return Durin::FShaderCompletion::Canceled();
-			if (!InputCompletion) return InputCompletion;
-			OutIdentity = "cook-fixture-input-v1";
-			return {};
-		}
-		auto BuildSourceDependencyManifest(std::string_view, const Durin::FShaderCompileOptions&,
-			std::vector<Durin::FShaderSourceDependencyFingerprint>&) -> Durin::FShaderOperationResult override { return std::unexpected("ShaderBuild module is unavailable."); }
-		auto BuildSourceTree(std::string_view, const Durin::FShaderCompileOptions&)
-			-> std::expected<std::shared_ptr<const Durin::FShaderSourceTree>, std::string> override { return std::unexpected("ShaderBuild module is unavailable."); }
-		auto GetStats() const -> Durin::FShaderBuildStats override { return {}; }
-		auto BuildCookedLibrary(Durin::EShaderTargetPlatform, Durin::EShaderTargetProfile, Durin::FByteBuffer& Out, std::shared_ptr<const Durin::FShaderSourceArtifacts> Sources, const std::function<bool()>&, const Durin::FMaterialShaderCodeTable&) -> Durin::FShaderCompletion override
-		{
-			EXPECT_EQ(Sources, nullptr);
-			++Libraries;
-			Out.clear();
-			if (!LibraryCompletion) return LibraryCompletion;
-			Out = {std::byte{1}, std::byte{2}, std::byte{3}};
-			return {};
-		}
-	};
-
-	// Substitute only the implementation in these synchronous Cook fixtures.
-	class FScopedCookShaderModule
-	{
-	public:
-		FScopedCookShaderModule()
-		{
-			auto& Manager = Durin::FModuleManager::Get();
-			Manager.AddModule("ShaderBuild", "<cook-shader-fixture>");
-			Info = Manager.FindModule("ShaderBuild");
-			OriginalState = Info->State.load();
-			Original = std::move(Info->Module);
-			Info->Module = std::make_unique<FCookShaderStub>();
-			Info->State = Durin::EModuleState::Active;
-		}
-		~FScopedCookShaderModule()
-		{
-			Info->Module = std::move(Original);
-			Info->State = OriginalState;
-		}
-		auto Get() -> FCookShaderStub& { return static_cast<FCookShaderStub&>(*Info->Module); }
-	private:
-		Durin::FModuleManager::FModuleInfoPtr Info;
-		Durin::EModuleState OriginalState;
-		std::unique_ptr<Durin::IModuleInterface> Original;
-	};
-}
+using Durin::Testing::FScopedCookShaderModule;
 
 TEST_F(FPackageAssetTests, CookPropagatesShaderCompletionWithoutPollingForClassification)
 {
@@ -12384,7 +12281,7 @@ TEST_F(FPackageAssetTests, CookReadsOrdinaryLazyBulk)
 	EXPECT_EQ(Result.InputFailure.Status, ECookInputStatus::IoError);
 }
 
-TEST_F(FPackageAssetTests, CookResolvesAliasesAndDiscoversExternalRoots)
+TEST_F(FPackageAssetTests, CookResolvesAliasesAndChangesExplicitRoots)
 {
 	InitializeAssetTests();
 	using namespace Durin;
@@ -12407,17 +12304,15 @@ TEST_F(FPackageAssetTests, CookResolvesAliasesAndDiscoversExternalRoots)
 	MarkObjectHierarchyAsGarbage(Alias->GetPackage());
 	for (const auto& Path : {A, B}) if (auto* Package = FindPackage(Path.GetView())) MarkObjectHierarchyAsGarbage(Package);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	auto Store = std::make_shared<FMemoryAssetReferenceStore>(AliasPath, true);
-	FScopedReferenceStoreRegistration StoreRegistration(Store);
 	FCookRequest Request{.OutputRoot = Testing::GetTestWorkDirectory() / "RootCookOutput",
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game};
+	Request.ExplicitRoots = {AliasPath};
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 1u);
 	EXPECT_EQ(Result.Packages.front().PackagePath, A);
-	EXPECT_EQ(Store->CaptureCount, 1u);
 	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "TestAssets/CookRootAlias.dasset"));
-	Store->Path = B;
+	Request.ExplicitRoots = {B};
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << Durin::FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 1u);
 	EXPECT_EQ(Result.Packages.front().PackagePath, B);

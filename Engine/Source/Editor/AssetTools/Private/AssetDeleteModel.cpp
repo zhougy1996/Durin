@@ -3,7 +3,6 @@
 #include "AssetTools/AssetDeletionInternal.h"
 #include "AssetDeleteModelPrivate.h"
 #include "Asset/Load.h"
-#include "Asset/MutationExtensions.h"
 #include "Asset/PackageEditing.h"
 #include "Asset/References.h"
 #include "Asset/PackageSerialization.h"
@@ -33,7 +32,7 @@ namespace Durin
 		}
 	}
 
-	auto FAssetDeleteModel::FImpl::SafeFile(const std::filesystem::path& Path) -> bool
+	auto AssetToolsPrivate::CanDeleteFile(const std::filesystem::path& Path) -> bool
 	{
 		const auto Mount = ContentStorage::FContentMountPaths::ResolveMountPath(Path.generic_string());
 		if (!Mount || !Mount.Mount->bContentWritable) return false;
@@ -150,7 +149,7 @@ namespace Durin
 			}
 			S.ReferenceScan.emplace(S.Roots);
 			S.RegistryRevision = S.ReferenceScan->Snapshot.Revision;
-			S.bAllowed = !S.Pending.empty() && bool(CheckAssetPackageMutationAllowed()) && bool(CaptureAssetReferenceStores(S.Stores));
+			S.bAllowed = !S.Pending.empty() && bool(CheckAssetPackageMutationAllowed());
 			SetState(EState::Scanning); return;
 		}
 		if (S.State == EState::Scanning)
@@ -173,7 +172,6 @@ namespace Durin
 				}
 				return;
 			}
-			S.ReferenceScan.reset();
 			SetState(EState::UpdateActions); return;
 		}
 		if (S.State == EState::UpdateActions)
@@ -185,7 +183,7 @@ namespace Durin
 			{
 				std::vector<DObject*> Selected;
 				for (auto* Object : S.Roots) if (Object->GetPackage() == Package) Selected.push_back(Object);
-				const auto Entry = FindPackageExact(Package->GetPackagePathIdentity());
+				const auto* Entry = S.ReferenceScan->Snapshot.Catalog.FindExact(Package->GetPackagePathIdentity());
 				if (Entry && Selected.size() == Package->GetTopLevelAssets().size()) AssetPaths.push_back(Entry->PackagePath);
 				else
 				{
@@ -201,21 +199,25 @@ namespace Durin
 							FAssetCompanionOwnership Ownership;
 							const auto Identity = FFileHelper::HashFileXx128(File);
 							if (QueryAssetCompanionOwnership(File, Ownership) || Ownership.Owners.size() != 1
-								|| Ownership.Owners.front() != Entry->PackagePath || !FImpl::SafeFile(File) || !Identity) S.bAllowed = false;
+								|| Ownership.Owners.front() != Entry->PackagePath || !AssetToolsPrivate::CanDeleteFile(File) || !Identity) S.bAllowed = false;
 							else { S.Bytes.emplace(File.generic_string(), *Identity); S.Partial.back().Files.push_back(File); }
 						}
 						const auto Hash = FFileHelper::HashFileXx128(Entry->PhysicalPath);
-						if (!Hash || !FImpl::SafeFile(Entry->PhysicalPath)) S.bAllowed = false;
+						if (!Hash || !AssetToolsPrivate::CanDeleteFile(Entry->PhysicalPath)) S.bAllowed = false;
 						else { S.Bytes.emplace(Entry->PhysicalPath, *Hash); S.Partial.back().Files.emplace_back(Entry->PhysicalPath); }
 					}
 				}
 			}
-			FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) { if (Level >= ELogLevel::Error) S.Diagnostic += std::string(Message) + "\n"; });
+			FFeedbackContext Feedback({}, [&](ELogLevel Level, std::string_view Message) {
+				if (Level >= ELogLevel::Error) S.Diagnostic += std::string(Message) + "\n";
+				else if (Level == ELogLevel::Warn) FFeedbackContext::Get().Warning(Message);
+			});
 			S.bAllowed &= S.PreparePackages(std::move(AssetPaths), &Feedback);
+			S.ReferenceScan.reset();
 			for (const auto& Entry : S.Entries)
 			{
-				S.bAllowed &= FImpl::SafeFile(Entry.RegistryEntry.PhysicalPath);
-				for (const auto& File : Entry.CompanionFiles) S.bAllowed &= FImpl::SafeFile(File);
+				S.bAllowed &= AssetToolsPrivate::CanDeleteFile(Entry.RegistryEntry.PhysicalPath);
+				for (const auto& File : Entry.CompanionFiles) S.bAllowed &= AssetToolsPrivate::CanDeleteFile(File);
 			}
 			if (!S.bAllowed && S.Diagnostic.empty()) S.Diagnostic = "Deletion is blocked by a reference, active native owner, loading state or file protection.";
 			SetState(EState::Finished);
@@ -240,8 +242,7 @@ namespace Durin
 			if (!Package || Package->HasAnyInternalFlags(EObjectInternalFlags::RootSet) || IsPackageLoading(Package->GetPackagePathIdentity()) || Package->IsDirty() != Shape.bWasDirty
 				|| !std::ranges::equal(Package->GetTopLevelAssets(), Shape.Exports)) return false;
 		}
-		FAssetReferenceStoreCapture Stores;
-		if (!CheckAssetPackageMutationAllowed() || !CaptureAssetReferenceStores(Stores) || Stores != S.Stores) return false;
+		if (!CheckAssetPackageMutationAllowed() || !S.Settings.IsCurrent()) return false;
 		AssetToolsPrivate::FDeleteReferenceScan CommitScan(S.Roots);
 		for (const auto& Pending : S.Pending)
 		{
@@ -251,7 +252,7 @@ namespace Durin
 		for (const auto& [Path, Expected] : S.Bytes)
 		{
 			const auto Actual = FFileHelper::HashFileXx128(Path);
-			if (!FImpl::SafeFile(Path) || !Actual || *Actual != Expected) return false;
+			if (!AssetToolsPrivate::CanDeleteFile(Path) || !Actual || *Actual != Expected) return false;
 		}
 		for (const auto& Shape : S.Shapes)
 		{
@@ -262,8 +263,8 @@ namespace Durin
 		if (std::ranges::any_of(S.Roots, HasDeletionBlocker)) return false;
 		for (const auto& Entry : S.Entries)
 		{
-			if (!FImpl::SafeFile(Entry.RegistryEntry.PhysicalPath)) return false;
-			for (const auto& Path : Entry.CompanionFiles) if (!FImpl::SafeFile(Path)) return false;
+			if (!AssetToolsPrivate::CanDeleteFile(Entry.RegistryEntry.PhysicalPath)) return false;
+			for (const auto& Path : Entry.CompanionFiles) if (!AssetToolsPrivate::CanDeleteFile(Path)) return false;
 		}
 		const auto DeleteError = S.DeletePackages();
 		if (DeleteError) FFeedbackContext::Get().Error(DeleteError->ToString());
@@ -272,10 +273,7 @@ namespace Durin
 		{
 			auto* Package = Cast<DPackage>(Partial.Package.Get());
 			if (!Package) break;
-			FAssetReferenceStoreCapture CurrentStores;
-			bool Safe = bool(CheckAssetPackageMutationAllowed()) && bool(CaptureAssetReferenceStores(CurrentStores)) && CurrentStores == S.Stores;
-			Package = Cast<DPackage>(Partial.Package.Get());
-			if (!Package) break;
+			bool Safe = bool(CheckAssetPackageMutationAllowed()) && S.Settings.IsCurrent();
 			S.Roots.clear();
 			for (const auto& Pending : S.Pending) if (auto* Object = Pending->GetObject()) S.Roots.push_back(Object);
 			for (const auto& Object : Partial.Objects) Safe &= Object.IsValid();
@@ -295,7 +293,7 @@ namespace Durin
 			{
 				const auto Identity = FFileHelper::HashFileXx128(File);
 				const auto Expected = S.Bytes.find(File.generic_string());
-				Safe &= FImpl::SafeFile(File) && Identity && Expected != S.Bytes.end() && *Identity == Expected->second;
+				Safe &= AssetToolsPrivate::CanDeleteFile(File) && Identity && Expected != S.Bytes.end() && *Identity == Expected->second;
 			}
 			if (!Safe) { FFeedbackContext::Get().Error("Remaining deletion participants changed after an earlier committed effect."); break; }
 			const FStrongObjectPtr PackageLifetime(Package);

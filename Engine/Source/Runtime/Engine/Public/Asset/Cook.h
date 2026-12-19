@@ -213,7 +213,7 @@ namespace Durin
 		UndeclaredInput, NoReader, DeclarationCount, DeclarationName, DuplicateDeclaration,
 		PackageDeclaration, ExternalDeclaration, ValueDeclaration, ValueStorage, ReservedKind,
 		BulkIdentity, SchemaClass, SchemaDepth, SchemaFields, SchemaField, SchemaType, SchemaEncoding,
-		SchemaStorage, RootLimit, RootClass, RuntimeEdgeLimit, ReferenceClass, DependencyStorage
+		SchemaStorage, RootLimit, RuntimeEdgeLimit, ReferenceClass, DependencyStorage
 	};
 	struct FCookPlanError;
 	struct FCookInputFailure

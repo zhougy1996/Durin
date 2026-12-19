@@ -1,54 +1,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "AssetRenameData.h"
-#include "Asset/References.h"
-#include "Asset/MutationExtensions.h"
-#include "Asset/PackageEditing.h"
-#include "DObject/StrongObjectPtr.h"
+#include "AssetRegistry/References.h"
+#include "AssetTools/ProjectReferences.h"
 
 namespace Durin::AssetToolsPrivate
 {
-	struct FSoftObjectPathFixup
-	{
-		FSoftObjectPtr* Value = nullptr;
-		FSoftObjectPath Before, After;
-		DPackage* Package = nullptr;
-	};
-
-	// UE-style per-item editor record; the public rename request remains FAssetRenameData.
-	struct FAssetRenameDataWithReferencers : FAssetRenameData
-	{
-		explicit FAssetRenameDataWithReferencers(const FAssetRenameData& Data)
-			: FAssetRenameData(Data), Object(Data.Asset.Get()) {}
-		TStrongObjectPtr<DObject> Object;
-		std::vector<FPackagePath> ReferencingPackageNames;
-		std::vector<FSoftObjectPathFixup> SoftReferences;
-		std::vector<FPackagePath> FailedReferencingPackages;
-		bool bRenameFailed = true, bIdentityChanged = false, bCreateRedirector = false;
-	};
-
-	// One synchronous repair's shared facts. Catalog changes refresh package candidates;
-	// exact occurrences are reused only while current file stamps and bytes still match.
-	class FAssetReferenceFixup
-	{
-	public:
-		auto GetRegistry() -> const FAssetRegistrySnapshot&;
-		auto GetPackageReferences(const FPackageData&)
-			-> std::expected<std::span<const FAssetReferenceEdge>, UnifiedError::FError>;
-		auto GetStores()
-			-> std::expected<std::span<const FAssetReferenceStoreSnapshot>, UnifiedError::FError>;
-	private:
-		struct FPackageReferences
-		{
-			std::string PhysicalPath;
-			FAssetPackageReferences Snapshot;
-		};
-		std::optional<FAssetRegistrySnapshot> Registry;
-		std::unordered_map<FPackagePath, FPackageReferences> Packages;
-		std::optional<FAssetReferenceStoreCapture> Stores;
-	};
-
-	auto CollectSoftObjectPathFixups(DPackage*, std::span<const FAssetRenameData>,
-		std::vector<FSoftObjectPathFixup>&) -> std::expected<void, UnifiedError::FError>;
+	auto RemoveRedirectors(std::span<const FPackagePath> Paths, const FAssetRegistrySnapshot& Snapshot,
+		FProjectReferences& Settings) -> std::optional<UnifiedError::FError>;
 }
